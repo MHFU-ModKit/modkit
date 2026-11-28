@@ -48,12 +48,12 @@ def test_changed_files_since_merge_base(git_repo: GitRepo) -> None:
 def test_commits(git_repo: GitRepo) -> None:
     base, mid, top = history(git_repo)
     found = git.commits(base, top)
-    assert [c.sha for c in found] == [mid, top]
+    assert [commit.sha for commit in found] == [mid, top]
     assert found[0].message == "fix(x): mid\n\nbody"
     assert found[0].parents == (base,)
     assert sorted(found[0].files) == ["a.txt", "sub/b.txt"]
     assert sorted(found[1].files) == ["a.txt", "c.txt"]
-    assert not any(c.is_merge for c in found)
+    assert not any(commit.is_merge for commit in found)
 
 
 def test_commits_empty_commit(git_repo: GitRepo) -> None:
@@ -69,7 +69,7 @@ def test_commits_flag_merges(git_repo: GitRepo) -> None:
     left = git_repo.commit({"l": "l"}, "feat(x): left", parents=[root])
     right = git_repo.commit({"g": "g"}, "feat(x): right", parents=[root])
     merge = git_repo.commit({}, "Merge right into left", parents=[left, right])
-    found = {c.sha: c for c in git.commits(root, merge)}
+    found = {commit.sha: commit for commit in git.commits(root, merge)}
     assert found[merge].is_merge
     assert found[merge].parents == (left, right)
     assert not found[left].is_merge
@@ -78,7 +78,7 @@ def test_commits_flag_merges(git_repo: GitRepo) -> None:
 
 def test_commits_oldest_first(git_repo: GitRepo) -> None:
     base, mid, top = history(git_repo)
-    assert [c.sha for c in git.commits(base, top)] == [mid, top]
+    assert [commit.sha for commit in git.commits(base, top)] == [mid, top]
 
 
 def test_materialize(git_repo: GitRepo, tmp_path: Path) -> None:

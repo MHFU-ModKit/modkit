@@ -38,7 +38,9 @@ class Affected:
 def _lock_packages(lock: Path) -> tuple[set[str], list[dict[str, Any]]]:
     data = tomllib.loads(lock.read_text(encoding="utf-8"))
     members = set(data.get("manifest", {}).get("members", []))
-    return members, [p for p in data.get("package", []) if p.get("name") in members]
+    return members, [
+        package for package in data.get("package", []) if package.get("name") in members
+    ]
 
 
 def workspace(registry: Registry, lock: Path) -> dict[str, tuple[str, frozenset[str]]]:
@@ -51,7 +53,7 @@ def workspace(registry: Registry, lock: Path) -> dict[str, tuple[str, frozenset[
         groups = [pkg.get("dependencies", [])]
         groups += list(pkg.get("optional-dependencies", {}).values())
         groups += list(pkg.get("dev-dependencies", {}).values())
-        deps = {d["name"] for group in groups for d in group if d["name"] in members}
+        deps = {dep["name"] for group in groups for dep in group if dep["name"] in members}
         result[pkg["name"]] = (path, frozenset(deps - {pkg["name"]}))
     return result
 
@@ -77,7 +79,7 @@ def _member_unit(registry: Registry, name: str, path: str) -> Unit:
         name=name,
         path=path,
         tests=f"{path}/tests",
-        packages=tuple(sorted(p.parent.name for p in src.glob("*/__init__.py"))),
+        packages=tuple(sorted(init.parent.name for init in src.glob("*/__init__.py"))),
         pyproject=pyproject if (root / pyproject).is_file() else None,
         qt=False,
     )
@@ -85,8 +87,8 @@ def _member_unit(registry: Registry, name: str, path: str) -> Unit:
 
 def all_units(registry: Registry, lock: Path) -> tuple[Unit, ...]:
     """Every module plus every workspace member that is not a module."""
-    units = [_unit(registry, m) for m in registry.modules]
-    module_paths = {m.path for m in registry.modules}
+    units = [_unit(registry, module) for module in registry.modules]
+    module_paths = {module.path for module in registry.modules}
     for name, (path, _deps) in sorted(workspace(registry, lock).items()):
         if path and path not in module_paths:
             units.append(_member_unit(registry, name, path))
@@ -95,14 +97,14 @@ def all_units(registry: Registry, lock: Path) -> tuple[Unit, ...]:
 
 def _dependents(registry: Registry, lock: Path) -> dict[str, set[str]]:
     """Module name -> modules that depend on it, directly."""
-    by_path = {m.path: m.name for m in registry.modules}
-    result: dict[str, set[str]] = {m.name: set() for m in registry.modules}
-    ws = workspace(registry, lock)
-    for path, deps in ws.values():
+    by_path = {module.path: module.name for module in registry.modules}
+    result: dict[str, set[str]] = {module.name: set() for module in registry.modules}
+    members = workspace(registry, lock)
+    for path, deps in members.values():
         if path not in by_path:
             continue
         for dep in deps:
-            dep_path = ws[dep][0]
+            dep_path = members[dep][0]
             if dep_path in by_path:
                 result[by_path[dep_path]].add(by_path[path])
     for module in registry.modules:
@@ -114,18 +116,18 @@ def _dependents(registry: Registry, lock: Path) -> dict[str, set[str]]:
 def compute(registry: Registry, files: Iterable[str], lock: Path) -> Affected:
     """Owners of `files` plus their dependents; any unowned file means all."""
     changed = frozenset(files)
-    owners = {f: registry.owner(f) for f in changed}
+    owners = {file: registry.owner(file) for file in changed}
     if any(owner is None for owner in owners.values()):
         return everything(registry, lock, changed)
     dependents = _dependents(registry, lock)
-    todo = [o.name for o in owners.values() if o is not None]
+    todo = [owner.name for owner in owners.values() if owner is not None]
     modules: set[str] = set()
     while todo:
         name = todo.pop()
         if name not in modules:
             modules.add(name)
             todo.extend(dependents[name])
-    units = tuple(_unit(registry, m) for m in registry.modules if m.name in modules)
+    units = tuple(_unit(registry, module) for module in registry.modules if module.name in modules)
     return Affected(False, changed, frozenset(modules), units)
 
 
@@ -134,7 +136,7 @@ def everything(registry: Registry, lock: Path, changed: frozenset[str] = frozens
     return Affected(
         True,
         changed,
-        frozenset(m.name for m in registry.modules),
+        frozenset(module.name for module in registry.modules),
         all_units(registry, lock),
     )
 
@@ -147,7 +149,7 @@ def _cmd(args: argparse.Namespace) -> int:
     else:
         result = compute(registry, git.changed_files(args.base), lock)
     modules = sorted(result.modules)
-    units = sorted(u.name for u in result.units)
+    units = sorted(unit.name for unit in result.units)
     if args.output == "json":
         print(json.dumps({"all": result.all, "modules": modules, "units": units}))
     elif args.output == "github":
@@ -163,9 +165,9 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `affected` command."""
-    p = sub.add_parser("affected", help="modules and units a change touches")
-    group = p.add_mutually_exclusive_group(required=True)
+    parser = sub.add_parser("affected", help="modules and units a change touches")
+    group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--base")
     group.add_argument("--all", action="store_true")
-    p.add_argument("--output", choices=["text", "json", "github"], default="text")
-    p.set_defaults(func=_cmd)
+    parser.add_argument("--output", choices=["text", "json", "github"], default="text")
+    parser.set_defaults(func=_cmd)

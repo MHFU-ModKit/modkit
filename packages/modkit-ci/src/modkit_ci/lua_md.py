@@ -32,53 +32,60 @@ def _type(type_: str, optional: bool) -> str:
     return type_ + ("?" if optional else "")
 
 
-def _arg(p: Param) -> str:
-    return f"{p.name}{'?' if p.optional else ''}: {p.type}"
+def _arg(param: Param) -> str:
+    return f"{param.name}{'?' if param.optional else ''}: {param.type}"
 
 
-def signature(f: Func) -> str:
+def signature(func: Func) -> str:
     """The call as LuaLS shows it: `name(a: T, b?: U): R1, R2`."""
-    text = f"{f.name}({', '.join(_arg(p) for p in f.params)})"
-    return text + (f": {', '.join(f.returns)}" if f.returns else "")
+    text = f"{func.name}({', '.join(_arg(param) for param in func.params)})"
+    return text + (f": {', '.join(func.returns)}" if func.returns else "")
 
 
-def _func(f: Func) -> list[str]:
-    out = [f"### `{f.name}` {{ #{anchor(f.name)} }}", "", f"```lua\n{signature(f)}\n```", ""]
-    if f.desc:
-        out += [f.desc, ""]
-    if f.params:
+def _func(func: Func) -> list[str]:
+    out = [
+        f"### `{func.name}` {{ #{anchor(func.name)} }}",
+        "",
+        f"```lua\n{signature(func)}\n```",
+        "",
+    ]
+    if func.desc:
+        out += [func.desc, ""]
+    if func.params:
         out += ["| Parameter | Type | Description |", "| --- | --- | --- |"]
         out += [
-            f"| `{p.name}` | `{_type(p.type, p.optional)}` | {_cell(p.desc)} |" for p in f.params
+            f"| `{param.name}` | `{_type(param.type, param.optional)}` | {_cell(param.desc)} |"
+            for param in func.params
         ]
         out.append("")
-    if f.returns:
-        out += ["Returns: " + ", ".join(f"`{r}`" for r in f.returns), ""]
-    for example in f.examples:
+    if func.returns:
+        out += ["Returns: " + ", ".join(f"`{return_type}`" for return_type in func.returns), ""]
+    for example in func.examples:
         out += ["Example:", "", f"```lua\n{example}\n```", ""]
     return out
 
 
-def _const_row(c: Const) -> str:
-    name = f'<a id="{anchor(c.name)}"></a>`{c.name}`'
-    return f"| {name} | `{_cell(_value(c.value))}` | {_cell(c.desc)} |"
+def _const_row(const: Const) -> str:
+    name = f'<a id="{anchor(const.name)}"></a>`{const.name}`'
+    return f"| {name} | `{_cell(_value(const.value))}` | {_cell(const.desc)} |"
 
 
 def _consts(items: Iterable[Const]) -> list[str]:
-    rows = [_const_row(c) for c in items]
+    rows = [_const_row(const) for const in items]
     if not rows:
         return []
     return ["## Constants", "", "| Name | Value | Description |", "| --- | --- | --- |", *rows, ""]
 
 
-def _class(k: Class) -> list[str]:
-    out = [f"### `{k.name}` {{ #{anchor(k.name)} }}", ""]
-    if k.desc:
-        out += [k.desc, ""]
-    if k.fields:
+def _class(klass: Class) -> list[str]:
+    out = [f"### `{klass.name}` {{ #{anchor(klass.name)} }}", ""]
+    if klass.desc:
+        out += [klass.desc, ""]
+    if klass.fields:
         out += ["| Field | Type | Description |", "| --- | --- | --- |"]
         out += [
-            f"| `{f.name}` | `{_type(f.type, f.optional)}` | {_cell(f.desc)} |" for f in k.fields
+            f"| `{field.name}` | `{_type(field.type, field.optional)}` | {_cell(field.desc)} |"
+            for field in klass.fields
         ]
         out.append("")
     return out
@@ -90,10 +97,10 @@ def render(api: LuaApi, title: str) -> str:
     out += _consts(api.consts)
     if api.classes:
         out += ["## Classes", ""]
-        for k in api.classes:
-            out += _class(k)
+        for klass in api.classes:
+            out += _class(klass)
     if api.funcs:
         out += ["## Functions", ""]
-        for f in api.funcs:
-            out += _func(f)
+        for func in api.funcs:
+            out += _func(func)
     return "\n".join(out).rstrip("\n") + "\n"

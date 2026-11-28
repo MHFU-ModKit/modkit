@@ -29,9 +29,9 @@ def _fixture_api(dirs: list[str] = DIRS) -> LuaApi:
 
 
 def test_funcs_ordered() -> None:
-    names = [(f.file, f.line, f.name) for f in _fixture_api().funcs]
+    names = [(func.file, func.line, func.name) for func in _fixture_api().funcs]
     assert names == sorted(names)
-    assert [f.name for f in _fixture_api().funcs] == [
+    assert [func.name for func in _fixture_api().funcs] == [
         "fx.helper",
         "fx.add",
         "fx.pair",
@@ -40,7 +40,7 @@ def test_funcs_ordered() -> None:
 
 
 def test_params_and_returns() -> None:
-    add = {f.name: f for f in _fixture_api().funcs}["fx.add"]
+    add = {func.name: func for func in _fixture_api().funcs}["fx.add"]
     assert add.params == (
         Param("a", "integer", False, "first operand"),
         Param("b", "integer", True, "second operand"),
@@ -50,13 +50,13 @@ def test_params_and_returns() -> None:
 
 
 def test_multiple_returns_and_bare() -> None:
-    funcs = {f.name: f for f in _fixture_api().funcs}
+    funcs = {func.name: func for func in _fixture_api().funcs}
     assert funcs["fx.pair"].returns == ("integer", "integer")
     assert funcs["fx.bare"].desc == "" and funcs["fx.bare"].returns == ()
 
 
 def test_example_split_from_desc() -> None:
-    add = {f.name: f for f in _fixture_api().funcs}["fx.add"]
+    add = {func.name: func for func in _fixture_api().funcs}["fx.add"]
     assert add.desc == "Adds a to b."
     assert add.examples == ("local n = fx.add(1)",)
 
@@ -88,14 +88,14 @@ def test_examples_come_from_source(tmp_path: Path) -> None:
 
 
 def test_consts_values_from_source() -> None:
-    consts = {c.name: c for c in _fixture_api().consts}
+    consts = {const.name: const for const in _fixture_api().consts}
     assert consts["fx.api_version"].value == "3"
     assert consts["fx.MAX"] == Const("fx.MAX", "8", "The item limit.", "meta/fx.d.lua", 15)
     assert consts["fx.MODE"].value == "{ A = 1, B = 2, }"
 
 
 def test_classes_and_fields() -> None:
-    classes = {c.name: c for c in _fixture_api().classes}
+    classes = {cls.name: cls for cls in _fixture_api().classes}
     assert set(classes) == {"fx", "fx.Opts"}
     assert classes["fx"].fields == (
         Field("count", "integer", False, "how many"),
@@ -106,11 +106,11 @@ def test_classes_and_fields() -> None:
 
 
 def test_dir_filter() -> None:
-    assert "fx.outside" not in {f.name for f in _fixture_api().funcs}
+    assert "fx.outside" not in {func.name for func in _fixture_api().funcs}
     narrow = _fixture_api(["lib"])
-    assert [f.name for f in narrow.funcs] == ["fx.helper"]
+    assert [func.name for func in narrow.funcs] == ["fx.helper"]
     assert narrow.classes == () and narrow.consts == ()
-    assert "fx.outside" in {f.name for f in _fixture_api(["other"]).funcs}
+    assert "fx.outside" in {func.name for func in _fixture_api(["other"]).funcs}
 
 
 def test_literal_values() -> None:
@@ -125,7 +125,7 @@ def test_literal_values() -> None:
 def _alias_doc(view: str) -> list[dict[str, Any]]:
     """Alias `t.P` = `table|t.E`, and `t.f(p)` whose param and return LuaLS printed as `view`."""
     alias = {"type": "doc.alias", "file": "lib/t.lua", "view": "table|t.E"}
-    fn = {
+    func_def = {
         "type": "setfield",
         "file": "lib/t.lua",
         "start": [0, 0],
@@ -137,7 +137,7 @@ def _alias_doc(view: str) -> list[dict[str, Any]]:
     }
     return [
         {"type": "type", "name": "t.P", "defines": [alias], "fields": []},
-        {"type": "variable", "name": "t.f", "defines": [fn]},
+        {"type": "variable", "name": "t.f", "defines": [func_def]},
     ]
 
 
@@ -151,19 +151,19 @@ def _alias_doc(view: str) -> list[dict[str, Any]]:
     ],
 )
 def test_alias_expanded(view: str, want: tuple[str, bool]) -> None:
-    (f,) = api_lua.model(_alias_doc(view), FIXTURE, ["lib"]).funcs
-    assert (f.params[0].type, f.params[0].optional) == want
-    assert f.returns == (want[0] + "?" * want[1],)
+    (func,) = api_lua.model(_alias_doc(view), FIXTURE, ["lib"]).funcs
+    assert (func.params[0].type, func.params[0].optional) == want
+    assert func.returns == (want[0] + "?" * want[1],)
 
 
-P = Param
-
-
-def _f(
-    name: str = "m.f", params: tuple[Param, ...] = (), returns: tuple[str, ...] = (), **kw: object
+def _make_func(
+    name: str = "m.f",
+    params: tuple[Param, ...] = (),
+    returns: tuple[str, ...] = (),
+    **overrides: object,
 ) -> Func:
     base = {"desc": "d", "examples": ("x",), "file": "a.lua", "line": 1}
-    return Func(name, params, returns, **{**base, **kw})  # type: ignore[arg-type]
+    return Func(name, params, returns, **{**base, **overrides})  # type: ignore[arg-type]
 
 
 def _api(
@@ -174,53 +174,60 @@ def _api(
     return LuaApi(funcs, consts, classes)
 
 
-def _c(name: str, value: str, desc: str = "d") -> Const:
+def _make_const(name: str, value: str, desc: str = "d") -> Const:
     return Const(name, value, desc, "a.lua", 1)
 
 
-def _k(name: str, *fields: Field, desc: str = "d") -> Class:
+def _make_class(name: str, *fields: Field, desc: str = "d") -> Class:
     return Class(name, fields, desc, "a.lua", 1)
 
 
 def _kinds(base: LuaApi, head: LuaApi) -> list[tuple[str, str]]:
-    return [(f.kind, f.message) for f in api_lua.diff("m", base, head)]
+    return [(finding.kind, finding.message) for finding in api_lua.diff("m", base, head)]
 
 
 def _breaks(base: LuaApi, head: LuaApi) -> list[str]:
-    return [m for k, m in _kinds(base, head) if k == "break"]
+    return [message for kind, message in _kinds(base, head) if kind == "break"]
 
 
 def test_no_change_is_clean() -> None:
-    api = _api((_f(params=(P("a", "integer", False, ""),)),), (_c("m.X", "1"),), (_k("m.K"),))
+    api = _api(
+        (_make_func(params=(Param("a", "integer", False, ""),)),),
+        (_make_const("m.X", "1"),),
+        (_make_class("m.K"),),
+    )
     assert _kinds(api, api) == []
 
 
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        (_api((_f(),)), _api()),
-        (_api(consts=(_c("m.X", "1"),)), _api()),
-        (_api(classes=(_k("m.K"),)), _api()),
-        (_api(classes=(_k("m.K", Field("n", "integer", False, "")),)), _api(classes=(_k("m.K"),))),
+        (_api((_make_func(),)), _api()),
+        (_api(consts=(_make_const("m.X", "1"),)), _api()),
+        (_api(classes=(_make_class("m.K"),)), _api()),
         (
-            _api((_f(params=(P("a", "integer", False, ""),)),)),
-            _api((_f(params=(P("a", "string", False, ""),)),)),
+            _api(classes=(_make_class("m.K", Field("n", "integer", False, "")),)),
+            _api(classes=(_make_class("m.K"),)),
         ),
         (
-            _api((_f(params=(P("a", "integer", True, ""),)),)),
-            _api((_f(params=(P("a", "integer", False, ""),)),)),
-        ),
-        (_api((_f(),)), _api((_f(params=(P("a", "integer", False, ""),)),))),
-        (_api((_f(returns=("integer",)),)), _api((_f(),))),
-        (_api((_f(returns=("integer",)),)), _api((_f(returns=("string",)),))),
-        (_api(consts=(_c("m.X", "1"),)), _api(consts=(_c("m.X", "2"),))),
-        (
-            _api(classes=(_k("m.K", Field("n", "integer", False, "")),)),
-            _api(classes=(_k("m.K", Field("n", "string", False, "")),)),
+            _api((_make_func(params=(Param("a", "integer", False, ""),)),)),
+            _api((_make_func(params=(Param("a", "string", False, ""),)),)),
         ),
         (
-            _api(classes=(_k("m.K", Field("n", "integer", False, "")),)),
-            _api(classes=(_k("m.K", Field("n", "integer", True, "")),)),
+            _api((_make_func(params=(Param("a", "integer", True, ""),)),)),
+            _api((_make_func(params=(Param("a", "integer", False, ""),)),)),
+        ),
+        (_api((_make_func(),)), _api((_make_func(params=(Param("a", "integer", False, ""),)),))),
+        (_api((_make_func(returns=("integer",)),)), _api((_make_func(),))),
+        (_api((_make_func(returns=("integer",)),)), _api((_make_func(returns=("string",)),))),
+        (_api(consts=(_make_const("m.X", "1"),)), _api(consts=(_make_const("m.X", "2"),))),
+        (
+            _api(classes=(_make_class("m.K", Field("n", "integer", False, "")),)),
+            _api(classes=(_make_class("m.K", Field("n", "string", False, "")),)),
+        ),
+        (
+            _api(classes=(_make_class("m.K", Field("n", "integer", False, "")),)),
+            _api(classes=(_make_class("m.K", Field("n", "integer", True, "")),)),
         ),
     ],
     ids=[
@@ -245,15 +252,27 @@ def test_breaks(old: LuaApi, new: LuaApi) -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        (_api((_f(),)), _api((_f(params=(P("a", "integer", True, ""),)),))),
-        (_api((_f(),)), _api((_f(), _f("m.g")))),
-        (_api(classes=(_k("m.K"),)), _api(classes=(_k("m.K", Field("n", "integer", False, "")),))),
-        (_api((_f(returns=("integer",)),)), _api((_f(returns=("integer", "string")),))),
-        (_api(consts=(_c("m.api_version", "1"),)), _api(consts=(_c("m.api_version", "2"),))),
-        (_api(consts=(_c("m.T", "{ A = M.A }"),)), _api(consts=(_c("m.T", "{ A = M.B }"),))),
+        (_api((_make_func(),)), _api((_make_func(params=(Param("a", "integer", True, ""),)),))),
+        (_api((_make_func(),)), _api((_make_func(), _make_func("m.g")))),
         (
-            _api((_f(params=(P("a", "integer", False, ""),)),)),
-            _api((_f(params=(P("z", "integer", False, ""),)),)),
+            _api(classes=(_make_class("m.K"),)),
+            _api(classes=(_make_class("m.K", Field("n", "integer", False, "")),)),
+        ),
+        (
+            _api((_make_func(returns=("integer",)),)),
+            _api((_make_func(returns=("integer", "string")),)),
+        ),
+        (
+            _api(consts=(_make_const("m.api_version", "1"),)),
+            _api(consts=(_make_const("m.api_version", "2"),)),
+        ),
+        (
+            _api(consts=(_make_const("m.T", "{ A = M.A }"),)),
+            _api(consts=(_make_const("m.T", "{ A = M.B }"),)),
+        ),
+        (
+            _api((_make_func(params=(Param("a", "integer", False, ""),)),)),
+            _api((_make_func(params=(Param("z", "integer", False, ""),)),)),
         ),
     ],
     ids=[
@@ -273,11 +292,11 @@ def test_not_breaks(old: LuaApi, new: LuaApi) -> None:
 def test_doc_rules_on_new_items() -> None:
     base = _api()
     head = _api(
-        (_f("m.a", desc=""), _f("m.b", examples=()), _f("m.ok")),
-        (_c("m.X", "1", desc=""),),
-        (_k("m.K", desc=""),),
+        (_make_func("m.a", desc=""), _make_func("m.b", examples=()), _make_func("m.ok")),
+        (_make_const("m.X", "1", desc=""),),
+        (_make_class("m.K", desc=""),),
     )
-    docs = {m for k, m in _kinds(base, head) if k == "doc"}
+    docs = {message for kind, message in _kinds(base, head) if kind == "doc"}
     assert docs == {
         "function m.a has no description",
         "function m.b has no example",
@@ -287,48 +306,54 @@ def test_doc_rules_on_new_items() -> None:
 
 
 def test_removed_param_is_break() -> None:
-    old = _api((_f(params=(P("a", "integer", False, ""), P("b", "integer", True, ""))),))
-    new = _api((_f(params=(P("a", "integer", False, ""),)),))
+    old = _api(
+        (_make_func(params=(Param("a", "integer", False, ""), Param("b", "integer", True, ""))),)
+    )
+    new = _api((_make_func(params=(Param("a", "integer", False, ""),)),))
     assert _breaks(old, new) == ["m.f: param 2 (b) removed"]
 
 
 def test_trailing_optional_param_added_is_not_break() -> None:
-    old = _api((_f(params=(P("a", "integer", False, ""),)),))
-    new = _api((_f(params=(P("a", "integer", False, ""), P("b", "integer", True, ""))),))
+    old = _api((_make_func(params=(Param("a", "integer", False, ""),)),))
+    new = _api(
+        (_make_func(params=(Param("a", "integer", False, ""), Param("b", "integer", True, ""))),)
+    )
     assert _breaks(old, new) == []
 
 
 def test_doc_rule_example_removed() -> None:
-    kinds = _kinds(_api((_f(),)), _api((_f(examples=()),)))
+    kinds = _kinds(_api((_make_func(),)), _api((_make_func(examples=()),)))
     assert kinds == [("doc", "m.f: example removed")]
 
 
 def test_old_undocumented_not_flagged() -> None:
-    old = _api((_f(desc="", examples=()),))
+    old = _api((_make_func(desc="", examples=()),))
     assert _kinds(old, old) == []
 
 
 def test_warning_when_version_stays() -> None:
-    v = _c("m.api_version", "5")
-    kinds = _kinds(_api((_f(),), (v,)), _api((_f(), _f("m.g")), (v,)))
-    assert [k for k, _ in kinds] == ["warning"]
+    version = _make_const("m.api_version", "5")
+    kinds = _kinds(
+        _api((_make_func(),), (version,)), _api((_make_func(), _make_func("m.g")), (version,))
+    )
+    assert [kind for kind, _ in kinds] == ["warning"]
 
 
 def test_no_warning_when_version_rises() -> None:
-    old = _api((_f(),), (_c("m.api_version", "5"),))
-    new = _api((_f(), _f("m.g")), (_c("m.api_version", "6"),))
+    old = _api((_make_func(),), (_make_const("m.api_version", "5"),))
+    new = _api((_make_func(), _make_func("m.g")), (_make_const("m.api_version", "6"),))
     assert _kinds(old, new) == []
 
 
 def test_no_warning_without_declaration_change() -> None:
-    old = _api((_f(),), (_c("m.api_version", "5"),))
-    new = _api((_f(desc="better"),), (_c("m.api_version", "5"),))
+    old = _api((_make_func(),), (_make_const("m.api_version", "5"),))
+    new = _api((_make_func(desc="better"),), (_make_const("m.api_version", "5"),))
     assert _kinds(old, new) == []
 
 
 def test_finding_location() -> None:
-    new = _f(params=(P("a", "integer", False, ""),), file="x/y.lua", line=7)
-    (finding,) = api_lua.diff("m", _api((_f(),)), _api((new,)))
+    new = _make_func(params=(Param("a", "integer", False, ""),), file="x/y.lua", line=7)
+    (finding,) = api_lua.diff("m", _api((_make_func(),)), _api((new,)))
     assert (finding.module, finding.path, finding.line) == ("m", "x/y.lua", 7)
 
 
@@ -352,17 +377,17 @@ def test_real_load_covers_registration_parser() -> None:
     text = (REPO / "framework/lua/meta/mhfu.d.lua").read_text(encoding="utf-8")
     parsed = lua_api.parse(text)
     api = api_lua.load(REPO, ["framework/lua/meta", "framework/lua/lib"])
-    funcs = {f.name for f in api.funcs}
-    consts = {c.name for c in api.consts}
-    assert [f for f in parsed.funcs if f"mhfu.{f}" not in funcs] == []
-    assert [c.name for c in parsed.consts if f"mhfu.{c.name}" not in consts] == []
+    funcs = {func.name for func in api.funcs}
+    consts = {const.name for const in api.consts}
+    assert [func for func in parsed.funcs if f"mhfu.{func}" not in funcs] == []
+    assert [const.name for const in parsed.consts if f"mhfu.{const.name}" not in consts] == []
     assert api_lua._version(api) is not None
 
 
 def test_real_check_against_itself() -> None:
     _need_luals()
     module = registry.load(REPO).get("framework")
-    assert [f for f in api_lua.check(module, REPO, REPO) if f.kind != "doc"] == []
+    assert [finding for finding in api_lua.check(module, REPO, REPO) if finding.kind != "doc"] == []
 
 
 def test_real_examples_match_lua_api() -> None:
@@ -370,7 +395,7 @@ def test_real_examples_match_lua_api() -> None:
     if not hasattr(lua_api, "examples"):
         pytest.skip("lua_api.examples is not on this branch yet")
     text = (REPO / "framework/lua/meta/mhfu.d.lua").read_text(encoding="utf-8")
-    want = {f"mhfu.{k}": len(v) for k, v in lua_api.examples(text).items()}
+    want = {f"mhfu.{name}": len(found) for name, found in lua_api.examples(text).items()}
     api = api_lua.load(REPO, ["framework/lua/meta", "framework/lua/lib"])
-    got = {f.name: len(f.examples) for f in api.funcs if f.examples}
-    assert {k: v for k, v in got.items() if k.startswith("mhfu.")} == want
+    got = {func.name: len(func.examples) for func in api.funcs if func.examples}
+    assert {name: count for name, count in got.items() if name.startswith("mhfu.")} == want

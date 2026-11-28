@@ -110,7 +110,9 @@ def wheel_command(root: Path, module: Module, out: Path) -> list[str]:
 
 
 def _globbed(directory: Path, pattern: str, prefix: str) -> dict[str, Path]:
-    found = {f"{prefix}/{p.name}": p for p in sorted(directory.glob(pattern)) if p.is_file()}
+    found = {
+        f"{prefix}/{path.name}": path for path in sorted(directory.glob(pattern)) if path.is_file()
+    }
     if not found:
         raise BundleError(f"no {pattern} in {directory}")
     return found
@@ -125,9 +127,9 @@ def framework_files(root: Path, build: Path) -> dict[str, Path]:
         files[f"{PLUGIN_DIR}/{prx}"] = build / prx
     lua = root / FRAMEWORK / "lua"
     lib = {
-        f"{PLUGIN_DIR}/mods/lib/{p.name}": p
-        for p in sorted((lua / "lib").glob("*.lua"))
-        if not p.name.startswith("_")
+        f"{PLUGIN_DIR}/mods/lib/{path.name}": path
+        for path in sorted((lua / "lib").glob("*.lua"))
+        if not path.name.startswith("_")
     }
     if not lib:
         raise BundleError(f"no Lua libraries in {lua / 'lib'}")
@@ -144,12 +146,12 @@ def framework_files(root: Path, build: Path) -> dict[str, Path]:
 
 def _write_zip(archive: Path, files: Mapping[str, Path]) -> None:
     archive.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as archive_zip:
         for name in sorted(files):
             info = zipfile.ZipInfo(name, _ZIP_TIME)
             info.external_attr = 0o644 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
-            zf.writestr(info, files[name].read_bytes())
+            archive_zip.writestr(info, files[name].read_bytes())
 
 
 def framework_zip(root: Path, build: Path, module: Module, out: Path, run: Runner = _run) -> Path:
@@ -255,16 +257,16 @@ def _own_asset(module: Module) -> Callable[[str], bool] | None:
     if module.name == FRAMEWORK:
         return f"mhfu_framework-{module.version}.zip".__eq__
     if module.name == BLENDER:
-        return lambda n: n.endswith(f"-{module.version}.zip") and n != docs_name(module)
+        return lambda name: name.endswith(f"-{module.version}.zip") and name != docs_name(module)
     if module.release_type == "python":
-        return lambda n: n.endswith(".whl")
+        return lambda name: name.endswith(".whl")
     return None
 
 
 def complete(module: Module, names: Collection[str]) -> bool:
     """Whether a release holding the assets `names` has everything `bundle` makes for it."""
     own = _own_asset(module)
-    return docs_name(module) in names and (own is None or any(own(n) for n in names))
+    return docs_name(module) in names and (own is None or any(own(name) for name in names))
 
 
 def assets(
@@ -315,8 +317,10 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `bundle` command."""
-    p = sub.add_parser("bundle", help="assemble a module's release assets")
-    p.add_argument("module", help="module name or path")
-    p.add_argument("--out", required=True)
-    p.add_argument("--docs", action="store_true", help="the docs zip instead of the module's own")
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("bundle", help="assemble a module's release assets")
+    parser.add_argument("module", help="module name or path")
+    parser.add_argument("--out", required=True)
+    parser.add_argument(
+        "--docs", action="store_true", help="the docs zip instead of the module's own"
+    )
+    parser.set_defaults(func=_cmd)
