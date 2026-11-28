@@ -21,7 +21,7 @@ def check(
     message: str,
     scopes: Sequence[str],
     *,
-    ci: bool,
+    in_ci: bool,
     files: Sequence[str] = (),
     registry: Registry | None = None,
 ) -> list[str]:
@@ -88,7 +88,7 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     hook = sub.add_parser("commit-msg", help="check a commit message file")
     hook.add_argument("file")
     hook.set_defaults(func=_cmd)
-    ci = sub.add_parser("commits", help="check every commit in base..head")
-    ci.add_argument("--base", required=True)
-    ci.add_argument("--head", default="HEAD")
-    ci.set_defaults(func=_cmd)
+    commits_parser = sub.add_parser("commits", help="check every commit in base..head")
+    commits_parser.add_argument("--base", required=True)
+    commits_parser.add_argument("--head", default="HEAD")
+    commits_parser.set_defaults(func=_cmd)

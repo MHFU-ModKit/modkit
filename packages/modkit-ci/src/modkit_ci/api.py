@@ -87,6 +87,6 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `api` command."""
-    p = sub.add_parser("api", help="fail on an unmarked break or a doc finding")
-    p.add_argument("--base", required=True)
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("api", help="fail on an unmarked break or a doc finding")
+    parser.add_argument("--base", required=True)
+    parser.set_defaults(func=_cmd)
