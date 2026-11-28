@@ -29,7 +29,7 @@ def test_same_input_same_bytes(tmp_path: Path) -> None:
 def test_sorted_with_fixed_stamps(tmp_path: Path) -> None:
     _tree(tmp_path / "x", 1_700_000_000)
     docs.zip_site(tmp_path / "x", tmp_path / "x.zip")
-    with zipfile.ZipFile(tmp_path / "x.zip") as zf:
-        assert zf.namelist() == ["a/c.txt", "b.txt"]
-        assert {i.date_time for i in zf.infolist()} == {archive.ZIP_TIME}
-        assert {i.external_attr >> 16 for i in zf.infolist()} == {archive.MODE}
+    with zipfile.ZipFile(tmp_path / "x.zip") as zip_file:
+        assert zip_file.namelist() == ["a/c.txt", "b.txt"]
+        assert {info.date_time for info in zip_file.infolist()} == {archive.ZIP_TIME}
+        assert {info.external_attr >> 16 for info in zip_file.infolist()} == {archive.MODE}

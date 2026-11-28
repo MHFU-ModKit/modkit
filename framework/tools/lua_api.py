@@ -47,25 +47,25 @@ def parse(text: str) -> Api:
     consts: list[Const] = []
     seen: set[str] = set()
     documented = False
-    for n, raw in enumerate(text.splitlines(), 1):
+    for line_number, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
-        m = FUNC.match(line) or CONST.match(line)
-        if m:
-            name = m[1]
+        match = FUNC.match(line) or CONST.match(line)
+        if match:
+            name = match[1]
             if not documented:
-                raise ValueError(f"line {n}: mhfu.{name} has no doc line")
+                raise ValueError(f"line {line_number}: mhfu.{name} has no doc line")
             if name in seen:
-                raise ValueError(f"line {n}: mhfu.{name} declared twice")
+                raise ValueError(f"line {line_number}: mhfu.{name} declared twice")
             seen.add(name)
-            if m.re is FUNC:
+            if match.re is FUNC:
                 funcs.append(name)
             else:
-                consts.append(Const(name, int(m[2], 0), m[2], m[3]))
+                consts.append(Const(name, int(match[2], 0), match[2], match[3]))
         if not line.startswith("---"):
             documented = False
         elif not line.startswith("---@"):
             documented = True
-    version = [k.value for k in consts if k.name == VERSION]
+    version = [const.value for const in consts if const.name == VERSION]
     if not version:
         raise ValueError(f"mhfu.{VERSION} is not declared")
     return Api(version[0], tuple(funcs), tuple(consts))
@@ -96,20 +96,22 @@ def examples(text: str) -> dict[str, list[str]]:
     """The ```lua fences in the functions' doc blocks: function name -> its examples' code."""
     found: dict[str, list[str]] = {}
     block: list[str] = []
-    for n, raw in enumerate(text.splitlines(), 1):
+    for line_number, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
         if line.startswith("---"):
             block.append(line)
             continue
         try:
             fences = block_fences(block)
-        except ValueError as e:
-            raise ValueError(f"line {n}: {e}") from None
-        if m := FUNC.match(line):
+        except ValueError as error:
+            raise ValueError(f"line {line_number}: {error}") from None
+        if match := FUNC.match(line):
             if fences:
-                found.setdefault(m[1], []).extend(fences)
+                found.setdefault(match[1], []).extend(fences)
         elif fences:
-            raise ValueError(f"line {n}: an example above something that is not a function")
+            raise ValueError(
+                f"line {line_number}: an example above something that is not a function"
+            )
         block = []
     if block_fences(block):
         raise ValueError("an example at the end of the file has no function")

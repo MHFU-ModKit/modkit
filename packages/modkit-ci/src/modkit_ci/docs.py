@@ -211,7 +211,11 @@ def missing_lua(root: Path, reg: Registry, site: Site) -> list[str]:
 
 def zip_site(site_dir: Path, target: Path) -> None:
     """Zip the built site, paths relative to its root."""
-    files = {p.relative_to(site_dir).as_posix(): p for p in site_dir.rglob("*") if p.is_file()}
+    files = {
+        path.relative_to(site_dir).as_posix(): path
+        for path in site_dir.rglob("*")
+        if path.is_file()
+    }
     write_zip(target, files)
 
 

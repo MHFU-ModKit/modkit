@@ -174,4 +174,4 @@ def test_real_repo_schema_dependent() -> None:
     reg = registry.load(Path(__file__).resolve().parents[3])
     dependents = api.affected_modules(reg, ["packages/mhfu/src/mhfu/__init__.py"])
     assert "mhfu-port" in dependents
-    assert "port-manifest" in {s.name for s in reg.get("mhfu-port").schemas}
+    assert "port-manifest" in {schema.name for schema in reg.get("mhfu-port").schemas}
