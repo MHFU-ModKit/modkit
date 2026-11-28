@@ -27,22 +27,22 @@ def check(
 ) -> list[str]:
     """Problems with one commit message; empty when it is valid.
 
-    `ci` also rejects autosquash commits and a breaking one that touches no module
+    `in_ci` also rejects autosquash commits and a breaking one that touches no module
     path of `registry` (needs `registry` and the commit's `files`).
     """
     commit = ConventionalCommit(message, scope_optional=False, scopes=list(scopes))
-    if not ci and commit.is_merge():  # CI skips merges by parent count
+    if not in_ci and commit.is_merge():  # CI skips merges by parent count
         return []
     if commit.has_autosquash_prefix():
-        return ["fixup!/squash! commits must be squashed before merging"] if ci else []
+        return ["fixup!/squash! commits must be squashed before merging"] if in_ci else []
     problems = []
     if not commit.is_valid():
         missing = ", ".join(commit.errors()) or "format"
         problems.append(f"not a valid commit message ({missing}): {_FORMAT}")
     elif not _exact(message, scopes):
         problems.append(f"type must be lowercase and scopes comma-separated: {_FORMAT}")
-    elif ci and registry is not None and conventional.is_breaking(message):
-        if not any(registry.release_owner(f) for f in files):
+    elif in_ci and registry is not None and conventional.is_breaking(message):
+        if not any(registry.release_owner(file) for file in files):
             problems.append(
                 "a breaking change must touch the module it breaks; an empty one marks every module"
             )
@@ -55,7 +55,7 @@ def _exact(message: str, scopes: Sequence[str]) -> bool:
     return (
         parsed is not None
         and parsed.type in ConventionalCommit.DEFAULT_TYPES
-        and all(s in scopes for s in parsed.scopes)
+        and all(scope in scopes for scope in parsed.scopes)
     )
 
 
@@ -67,7 +67,7 @@ def _cmd(args: argparse.Namespace) -> int:
     reg = registry.load()
     if args.command == "commit-msg":
         message = Path(args.file).read_text(encoding="utf-8")
-        problems = check(message, reg.scopes(), ci=False)
+        problems = check(message, reg.scopes(), in_ci=False)
         for problem in problems:
             print(f"{_subject(message)}: {problem}", file=sys.stderr)
         return 1 if problems else 0
@@ -76,7 +76,7 @@ def _cmd(args: argparse.Namespace) -> int:
         if commit.is_merge:
             continue
         for problem in check(
-            commit.message, reg.scopes(), ci=True, files=commit.files, registry=reg
+            commit.message, reg.scopes(), in_ci=True, files=commit.files, registry=reg
         ):
             print(f"{commit.sha[:8]} {_subject(commit.message)}: {problem}", file=sys.stderr)
             failed += 1
