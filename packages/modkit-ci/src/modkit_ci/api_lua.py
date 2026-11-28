@@ -332,9 +332,9 @@ def _func_breaks(old: Func, new: Func) -> list[str]:
     ]
     if len(new.returns) < len(old.returns):
         out.append(f"return {len(new.returns) + 1} removed")
-    for index, (old_ret, new_ret) in enumerate(zip(old.returns, new.returns, strict=False)):
-        if old_ret != new_ret:
-            out.append(f"return {index + 1} type {old_ret} -> {new_ret}")
+    for index, (old_return, new_return) in enumerate(zip(old.returns, new.returns, strict=False)):
+        if old_return != new_return:
+            out.append(f"return {index + 1} type {old_return} -> {new_return}")
     return out
 
 
@@ -379,31 +379,35 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
             add("break", f"{name}: {what}", new)
         if len(new.examples) < len(old.examples):
             add("doc", f"{name}: example removed", new)
-    for name, old_c in base_consts.items():
-        new_c = head_consts.get(name)
-        if new_c is None:
+    for name, old_const in base_consts.items():
+        new_const = head_consts.get(name)
+        if new_const is None:
             add("break", f"constant {name} removed")
         elif (
             _bare(name) != VERSION_NAME
-            and old_c.value != new_c.value
-            and _literal(old_c.value)
-            and _literal(new_c.value)
+            and old_const.value != new_const.value
+            and _literal(old_const.value)
+            and _literal(new_const.value)
         ):
-            add("break", f"constant {name} changed: {old_c.value} -> {new_c.value}", new_c)
-    for name, old_k in base_classes.items():
-        new_k = head_classes.get(name)
-        if new_k is None:
+            add(
+                "break",
+                f"constant {name} changed: {old_const.value} -> {new_const.value}",
+                new_const,
+            )
+    for name, old_class in base_classes.items():
+        new_class = head_classes.get(name)
+        if new_class is None:
             add("break", f"class {name} removed")
             continue
-        new_fields = _by_name(new_k.fields, lambda field: field.name)
-        for old_field in old_k.fields:
+        new_fields = _by_name(new_class.fields, lambda field: field.name)
+        for old_field in old_class.fields:
             new_field = new_fields.get(old_field.name)
             if new_field is None:
-                add("break", f"{name}.{old_field.name} removed", new_k)
+                add("break", f"{name}.{old_field.name} removed", new_class)
             elif (old_field.type, old_field.optional) != (new_field.type, new_field.optional):
                 old_type = old_field.type + ("?" if old_field.optional else "")
                 new_type = new_field.type + ("?" if new_field.optional else "")
-                add("break", f"{name}.{old_field.name} type {old_type} -> {new_type}", new_k)
+                add("break", f"{name}.{old_field.name} type {old_type} -> {new_type}", new_class)
 
     for name, new in head_funcs.items():
         if name not in base_funcs:
@@ -411,12 +415,12 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
                 add("doc", f"function {name} has no description", new)
             if not new.examples:
                 add("doc", f"function {name} has no example", new)
-    for name, new_c in head_consts.items():
-        if name not in base_consts and not new_c.desc:
-            add("doc", f"constant {name} has no description", new_c)
-    for name, new_k in head_classes.items():
-        if name not in base_classes and not new_k.desc:
-            add("doc", f"class {name} has no description", new_k)
+    for name, new_const in head_consts.items():
+        if name not in base_consts and not new_const.desc:
+            add("doc", f"constant {name} has no description", new_const)
+    for name, new_class in head_classes.items():
+        if name not in base_classes and not new_class.desc:
+            add("doc", f"class {name} has no description", new_class)
 
     old_v, new_v = _version(base), _version(head)
     if _signature(base) != _signature(head) and old_v is not None and new_v is not None:
