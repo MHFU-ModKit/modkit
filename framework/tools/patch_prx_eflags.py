@@ -11,21 +11,21 @@ import struct
 import sys
 from pathlib import Path
 
-E_FLAGS_OFFSET = 0x24  # in a 32-bit ELF header
+ELF_FLAGS_OFFSET = 0x24  # in a 32-bit ELF header
 EF_MIPS_ABI = 0x0000F000
 
 
 def clear_abi(path: Path) -> tuple[int, int]:
     """Clear the ABI field of `path`; return (old, new) e_flags."""
-    with path.open("r+b") as f:
-        if f.read(4) != b"\x7fELF":
+    with path.open("r+b") as handle:
+        if handle.read(4) != b"\x7fELF":
             raise ValueError(f"{path}: not an ELF file")
-        f.seek(E_FLAGS_OFFSET)
-        (old,) = struct.unpack("<I", f.read(4))
+        handle.seek(ELF_FLAGS_OFFSET)
+        (old,) = struct.unpack("<I", handle.read(4))
         new = old & ~EF_MIPS_ABI
         if new != old:
-            f.seek(E_FLAGS_OFFSET)
-            f.write(struct.pack("<I", new))
+            handle.seek(ELF_FLAGS_OFFSET)
+            handle.write(struct.pack("<I", new))
     return old, new
 
 

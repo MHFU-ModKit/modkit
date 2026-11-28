@@ -26,16 +26,16 @@ class Game:
         self.slots = {1: a.RAM.start + 0x100000, 2: a.RAM.start + 0x110000}
         self.seq = 0
         self.lua = LuaRuntime()
-        g = self.lua.globals()
+        lua_globals = self.lua.globals()
         self.handlers: list[object] = []
         self.moves: list[tuple[int, int]] = []
         self.stops = 0
         self.wrapped = True
-        g.mhfu = self.lua.table_from(
+        lua_globals.mhfu = self.lua.table_from(
             {
                 "addr": self.lua.execute(a.render_lua(a.table())),
-                "read_u32": lambda at: self.mem.get(at, 0),
-                "read_u8": lambda at: self.mem.get(at, 0) & 0xFF,
+                "read_u32": lambda offset: self.mem.get(offset, 0),
+                "read_u8": lambda offset: self.mem.get(offset, 0) & 0xFF,
                 "write_u32": self.mem.__setitem__,
                 "entity_at": lambda slot: self.slots.get(slot, 0),
                 "on_bigmonster_action": lambda fn, _pri: self.handlers.append(fn),
@@ -65,7 +65,7 @@ class Game:
         self.seq += 1
         words = {CB.MAGIC: MAGIC, CB.SEQ: self.seq, CB.CMD: cmd, CB.SLOT: slot, CB.ARG: arg}
         words[CB.ARG2] = arg2
-        self.mem.update({BR + at: value for at, value in words.items()})
+        self.mem.update({BR + offset: value for offset, value in words.items()})
         self.tick()
         assert self.mem[BR + CB.ACK] == self.seq
 
@@ -160,7 +160,7 @@ def test_own_move_by_name_through_the_port():
 
     def own(name: str, slot: int = 1, arg: int = 1, build: int = 0) -> int:
         raw = name.encode().ljust(CB.NAME.count or 0, b"\0")
-        game.mem.update({BR + CB.NAME + i: c for i, c in enumerate(raw)})
+        game.mem.update({BR + CB.NAME + index: byte for index, byte in enumerate(raw)})
         game.send(MOVE, slot=slot, arg=arg, arg2=build)
         return game.mem[BR + CB.RESULT]
 

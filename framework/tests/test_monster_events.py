@@ -91,12 +91,15 @@ class Game:
         """(kind, part, data, frame) of each event the poll raises."""
         self.lib.mhfu_monster_events_drain()
         out = (Ctx * 64)()
-        n = self.lib.host_raised(out)
-        return [(c.ev.kind, c.ev.part, c.ev.data, c.ev.frame) for c in out[:n]]
+        count = self.lib.host_raised(out)
+        return [
+            (record.ev.kind, record.ev.part, record.ev.data, record.ev.frame)
+            for record in out[:count]
+        ]
 
 
 @pytest.fixture
-def g(lib: ctypes.CDLL) -> Game:
+def game(lib: ctypes.CDLL) -> Game:
     lib.mhfu_move_init()
     lib.host_set(1, ctypes.c_float(228.0))
     game = Game(lib)
@@ -106,140 +109,140 @@ def g(lib: ctypes.CDLL) -> Game:
     return game
 
 
-def test_first_sight_raises_nothing(g: Game) -> None:
-    g.poke(a.ENTITY.AWARE, "B", 1)
-    g.poke(a.ENTITY.FLAGS, "I", 0x8 | 0x20)
-    g.poke(a.ENTITY.BROKEN, "H", 4)
-    g.lib.mhfu_monster_events_host_quest()
-    g.frame()
-    assert g.raised() == []
+def test_first_sight_raises_nothing(game: Game) -> None:
+    game.poke(a.ENTITY.AWARE, "B", 1)
+    game.poke(a.ENTITY.FLAGS, "I", 0x8 | 0x20)
+    game.poke(a.ENTITY.BROKEN, "H", 4)
+    game.lib.mhfu_monster_events_host_quest()
+    game.frame()
+    assert game.raised() == []
 
 
-def test_notice_once(g: Game) -> None:
-    g.poke(a.ENTITY.AWARE, "B", 2)  # the Felyne's bit
-    g.frame()
-    g.poke(a.ENTITY.AWARE, "B", 3)
-    g.frame()
-    g.frame()
-    assert g.raised() == [(NOTICED, 0xFF, 3, 3)]
+def test_notice_once(game: Game) -> None:
+    game.poke(a.ENTITY.AWARE, "B", 2)  # the Felyne's bit
+    game.frame()
+    game.poke(a.ENTITY.AWARE, "B", 3)
+    game.frame()
+    game.frame()
+    assert game.raised() == [(NOTICED, 0xFF, 3, 3)]
 
 
-def test_combat_follows_the_eye_rule(g: Game) -> None:
-    g.poke(a.ENTITY.AWARE, "B", 1)
-    g.poke(a.ENTITY.COMBAT_MODE, "B", 1)
-    g.frame()
-    g.poke(a.ENTITY.SECTION, "H", 99)  # the player is elsewhere
-    g.frame()
-    g.poke(a.ENTITY.SECTION, "H", 0)
-    g.frame()
-    g.poke(a.ENTITY.MAIN_STATE, "B", 5)  # dead
-    g.frame()
-    kinds = [r[0] for r in g.raised()]
+def test_combat_follows_the_eye_rule(game: Game) -> None:
+    game.poke(a.ENTITY.AWARE, "B", 1)
+    game.poke(a.ENTITY.COMBAT_MODE, "B", 1)
+    game.frame()
+    game.poke(a.ENTITY.SECTION, "H", 99)  # the player is elsewhere
+    game.frame()
+    game.poke(a.ENTITY.SECTION, "H", 0)
+    game.frame()
+    game.poke(a.ENTITY.MAIN_STATE, "B", 5)  # dead
+    game.frame()
+    kinds = [row[0] for row in game.raised()]
     assert kinds == [NOTICED, ENTERED, LEFT, ENTERED, LEFT]
 
 
-def test_flinch_with_part_and_pair(g: Game) -> None:
-    g.poke(a.ENTITY.FLINCH_MASK, "B", 0b1010)
-    g.poke(a.ENTITY.MAIN_STATE, "BB", 4, 1)
-    g.frame()
-    g.frame(stale=1)  # the host step did not run: the mask is left over
-    out = g.raised()
+def test_flinch_with_part_and_pair(game: Game) -> None:
+    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b1010)
+    game.poke(a.ENTITY.MAIN_STATE, "BB", 4, 1)
+    game.frame()
+    game.frame(stale=1)  # the host step did not run: the mask is left over
+    out = game.raised()
     assert out == [(FLINCH, 1, 0b1010, 2)]
 
 
-def test_break_and_tail_once(g: Game) -> None:
-    g.poke(a.ENTITY.FLINCH_MASK, "B", 1)
-    g.poke(a.ENTITY.BROKEN, "H", 4)
-    g.poke(a.ENTITY.SEVERED, "B", 1)
-    g.poke(a.ENTITY.SEVER_COUNT, "B", 1)
-    g.frame()
-    g.poke(a.ENTITY.FLINCH_MASK, "B", 0)
-    g.frame()
-    assert g.raised() == [(FLINCH, 0, 1, 2), (BROKEN, 0, 4, 2), (TAIL, 0xFF, 1, 2)]
+def test_break_and_tail_once(game: Game) -> None:
+    game.poke(a.ENTITY.FLINCH_MASK, "B", 1)
+    game.poke(a.ENTITY.BROKEN, "H", 4)
+    game.poke(a.ENTITY.SEVERED, "B", 1)
+    game.poke(a.ENTITY.SEVER_COUNT, "B", 1)
+    game.frame()
+    game.poke(a.ENTITY.FLINCH_MASK, "B", 0)
+    game.frame()
+    assert game.raised() == [(FLINCH, 0, 1, 2), (BROKEN, 0, 4, 2), (TAIL, 0xFF, 1, 2)]
 
 
-def test_enraged_and_calmed_once(g: Game) -> None:
-    g.poke(a.ENTITY.FLAGS, "I", 0x8 | 0x20)
-    g.frame()
-    g.frame()
-    g.poke(a.ENTITY.FLAGS, "I", 0x8)
-    g.frame()
-    assert g.raised() == [(ENRAGED, 0xFF, 1, 2), (CALMED, 0xFF, 0, 4)]
+def test_enraged_and_calmed_once(game: Game) -> None:
+    game.poke(a.ENTITY.FLAGS, "I", 0x8 | 0x20)
+    game.frame()
+    game.frame()
+    game.poke(a.ENTITY.FLAGS, "I", 0x8)
+    game.frame()
+    assert game.raised() == [(ENRAGED, 0xFF, 1, 2), (CALMED, 0xFF, 0, 4)]
 
 
-def test_parts_sharing_a_break_id_each_break(g: Game) -> None:
+def test_parts_sharing_a_break_id_each_break(game: Game) -> None:
     """em75's forelegs break at their first flinch with one BREAK_ID, so ENTITY.BROKEN gains a bit
     for the first only; the head breaks at its second, with another."""
-    g.lib.host_break_row(0, 0x4B, 4, 1, 1)
-    g.lib.host_break_row(1, 0x4B, 6, 1, 1)
-    g.lib.host_break_row(2, 0x4B, 0, 2, 2)
-    g.poke(a.ENTITY.SPECIES, "B", 0x4B)
-    g.flinch_part(4, 1)
-    g.poke(a.ENTITY.BROKEN, "H", 0b10)
-    g.frame()
-    assert g.broke == 1 << 4
-    g.flinch_part(6, 1)  # BROKEN has the bit already
-    g.frame()
-    assert g.broke == 1 << 6
-    g.flinch_part(0, 1)  # the head's first flinch breaks nothing
-    g.frame()
-    assert g.broke == 0
-    g.flinch_part(0, 2)
-    g.poke(a.ENTITY.BROKEN, "H", 0b110)
-    g.frame()
-    assert g.broke == 1 << 0
-    kinds = [(r[0], r[1], r[2]) for r in g.raised() if r[0] == BROKEN]
+    game.lib.host_break_row(0, 0x4B, 4, 1, 1)
+    game.lib.host_break_row(1, 0x4B, 6, 1, 1)
+    game.lib.host_break_row(2, 0x4B, 0, 2, 2)
+    game.poke(a.ENTITY.SPECIES, "B", 0x4B)
+    game.flinch_part(4, 1)
+    game.poke(a.ENTITY.BROKEN, "H", 0b10)
+    game.frame()
+    assert game.broke == 1 << 4
+    game.flinch_part(6, 1)  # BROKEN has the bit already
+    game.frame()
+    assert game.broke == 1 << 6
+    game.flinch_part(0, 1)  # the head's first flinch breaks nothing
+    game.frame()
+    assert game.broke == 0
+    game.flinch_part(0, 2)
+    game.poke(a.ENTITY.BROKEN, "H", 0b110)
+    game.frame()
+    assert game.broke == 1 << 0
+    kinds = [(row[0], row[1], row[2]) for row in game.raised() if row[0] == BROKEN]
     assert kinds == [(BROKEN, 4, 0b10), (BROKEN, 6, 0b10), (BROKEN, 0, 0b100)]
 
 
-def test_a_part_breaks_once(g: Game) -> None:
-    g.lib.host_break_row(0, 0x4B, 6, 1, 1)
-    g.poke(a.ENTITY.SPECIES, "B", 0x4B)
-    g.flinch_part(6, 1)
-    g.frame()
+def test_a_part_breaks_once(game: Game) -> None:
+    game.lib.host_break_row(0, 0x4B, 6, 1, 1)
+    game.poke(a.ENTITY.SPECIES, "B", 0x4B)
+    game.flinch_part(6, 1)
+    game.frame()
     for count in (2, 3):  # later flinches pass the row's count
-        g.flinch_part(6, count)
-        g.frame()
-    assert [r[0] for r in g.raised()].count(BROKEN) == 1
+        game.flinch_part(6, count)
+        game.frame()
+    assert [row[0] for row in game.raised()].count(BROKEN) == 1
 
 
-def test_another_species_row_or_a_stale_frame_breaks_nothing(g: Game) -> None:
-    g.lib.host_break_row(0, 0x4C, 6, 1, 1)
-    g.poke(a.ENTITY.SPECIES, "B", 0x4B)
-    g.flinch_part(6, 1)
-    g.frame()
-    g.lib.host_break_row(1, 0x4B, 6, 1, 1)
-    g.frame(stale=1)  # the host step did not run: the mask is left over
-    assert BROKEN not in [r[0] for r in g.raised()]
+def test_another_species_row_or_a_stale_frame_breaks_nothing(game: Game) -> None:
+    game.lib.host_break_row(0, 0x4C, 6, 1, 1)
+    game.poke(a.ENTITY.SPECIES, "B", 0x4B)
+    game.flinch_part(6, 1)
+    game.frame()
+    game.lib.host_break_row(1, 0x4B, 6, 1, 1)
+    game.frame(stale=1)  # the host step did not run: the mask is left over
+    assert BROKEN not in [row[0] for row in game.raised()]
 
 
-def test_a_break_the_table_does_not_explain_is_still_raised(g: Game) -> None:
-    g.poke(a.ENTITY.FLINCH_MASK, "B", 0b100)
-    g.poke(a.ENTITY.BROKEN, "H", 0b100)
-    g.frame()
-    assert g.broke == 0b100 and g.raised()[-1][:3] == (BROKEN, 2, 0b100)
+def test_a_break_the_table_does_not_explain_is_still_raised(game: Game) -> None:
+    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b100)
+    game.poke(a.ENTITY.BROKEN, "H", 0b100)
+    game.frame()
+    assert game.broke == 0b100 and game.raised()[-1][:3] == (BROKEN, 2, 0b100)
 
 
-def test_a_full_ring_drops(g: Game) -> None:
-    for k in range(40):
-        g.poke(a.ENTITY.FLINCH_MASK, "B", 1 + k % 2)
-        g.frame()
-    block = int(g.lib.mhfu_monster_events())
+def test_a_full_ring_drops(game: Game) -> None:
+    for index in range(40):
+        game.poke(a.ENTITY.FLINCH_MASK, "B", 1 + index % 2)
+        game.frame()
+    block = int(game.lib.mhfu_monster_events())
     (dropped,) = struct.unpack_from("<I", ctypes.string_at(block + a.MONSTER_EVENTS.DROPPED, 4))
-    assert len(g.raised()) == a.MONSTER_EVENTS.RING.count and dropped == 8
+    assert len(game.raised()) == a.MONSTER_EVENTS.RING.count and dropped == 8
 
 
-def test_frame_returns_edges_and_parts(g: Game) -> None:
-    g.poke(a.ENTITY.FLINCH_MASK, "B", 0b100)
-    g.poke(a.ENTITY.BROKEN, "H", 2)
-    assert g.frame() == ((1 << FLINCH) | (1 << BROKEN), 0b100)
-    g.poke(a.ENTITY.FLINCH_MASK, "B", 0)
-    assert g.frame() == (0, 0)
+def test_frame_returns_edges_and_parts(game: Game) -> None:
+    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b100)
+    game.poke(a.ENTITY.BROKEN, "H", 2)
+    assert game.frame() == ((1 << FLINCH) | (1 << BROKEN), 0b100)
+    game.poke(a.ENTITY.FLINCH_MASK, "B", 0)
+    assert game.frame() == (0, 0)
 
 
 def test_the_names_are_the_hosts(lib: ctypes.CDLL) -> None:
     """Lua takes a manifest's `on` by these names: mhfu's, kind for kind, then a terminator."""
-    n = len(monster_events.KINDS)
-    names = (ctypes.c_char_p * (n + 1)).in_dll(lib, "mhfu_monster_event_names")
-    assert tuple(names[i].decode() for i in range(n)) == monster_events.KINDS
-    assert names[n] is None
+    count = len(monster_events.KINDS)
+    names = (ctypes.c_char_p * (count + 1)).in_dll(lib, "mhfu_monster_event_names")
+    assert tuple(names[index].decode() for index in range(count)) == monster_events.KINDS
+    assert names[count] is None

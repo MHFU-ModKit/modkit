@@ -26,7 +26,7 @@ def poll(lib: ctypes.CDLL) -> Callable[..., list[int]]:
 
     def run(slots: dict[int, int]) -> list[int]:
         lib.reg_host_begin()
-        return [s for s, p in slots.items() if lib.reg_host_spawned(s, p)]
+        return [slot for slot, pointer in slots.items() if lib.reg_host_spawned(slot, pointer)]
 
     return run
 

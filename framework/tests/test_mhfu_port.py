@@ -87,11 +87,13 @@ def test_layout_module(lua: Any, tmp_path: Path) -> None:
     """P.define takes its clips from the module mhfu-port generates, unless given its own."""
     from mhfu_port import layout, manifest
 
-    m = manifest.loads(
+    port_manifest = manifest.loads(
         '[port]\nname = "z"\nhost_species = 75\npac = "z.bin"\n[source]\nmodel = 5339\n'
         "[clips.howl]\nslot = 2\n"
     )
-    (tmp_path / layout.module_name(m)).write_text(layout.lua(m, layout.Layout({2: 2, 100: 205})))
+    (tmp_path / layout.module_name(port_manifest)).write_text(
+        layout.lua(port_manifest, layout.Layout({2: 2, 100: 205}))
+    )
     lua.execute(f"package.path = package.path .. ';' .. {str(tmp_path / '?.lua')!r}")
     lua.execute(
         """
@@ -507,7 +509,7 @@ def test_own_moves(lua: Any, tmp_path: Path) -> None:
     """A port's own moves and rules from the module mhfu-port generates, into the seam."""
     from mhfu_port import layout, manifest, moves, travel
 
-    m = manifest.loads(
+    port_manifest = manifest.loads(
         '[port]\nname = "z"\nhost_species = 75\npac = "z.bin"\n[source]\nmodel = 5339\n'
         "[clips.stamp]\nsource = 200\n[clips.dash]\nslot = 20\n"
         "[moves.lunge]\nmain = 1\nsub = 4\nclip = 'dash'\n"
@@ -522,8 +524,8 @@ def test_own_moves(lua: Any, tmp_path: Path) -> None:
     )
     turn = travel.Turn(4, (0, 0x2000, 0x4000), 0x4000, None)
     lay = layout.Layout({20: 20, 46: 200, 9: 9}, turns={46: turn})
-    (tmp_path / moves.module_name(m)).write_text(moves.lua(m, lay))
-    (tmp_path / layout.module_name(m)).write_text(layout.lua(m, lay))
+    (tmp_path / moves.module_name(port_manifest)).write_text(moves.lua(port_manifest, lay))
+    (tmp_path / layout.module_name(port_manifest)).write_text(layout.lua(port_manifest, lay))
     lua.execute(f"package.path = package.path .. ';' .. {str(tmp_path / '?.lua')!r}")
     memory(lua)
     lua.execute(OWN)
