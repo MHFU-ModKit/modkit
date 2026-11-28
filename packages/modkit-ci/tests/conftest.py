@@ -25,6 +25,17 @@ _ENV = {
 }
 
 
+# what modkit-ci reads from a GitHub runner; a test sets the ones it needs
+RUNNER_ENV = ("GITHUB_ACTIONS", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")
+
+
+@pytest.fixture(autouse=True)
+def _off_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests see no runner, so CI and a laptop run the same tests."""
+    for key in RUNNER_ENV:
+        monkeypatch.delenv(key, raising=False)
+
+
 class GitRepo:
     """A temporary repo; the cwd while the fixture lives."""
 
@@ -113,7 +124,7 @@ def write_registry(root: Path, packages: dict[str, Any] | None = None) -> Path:
     packages = PACKAGES if packages is None else packages
     config = {"bootstrap-sha": "0" * 40, "packages": packages}
     (root / CONFIG).write_text(json.dumps(config), encoding="utf-8")
-    (root / MANIFEST).write_text(json.dumps({p: "0.1.0" for p in packages}), encoding="utf-8")
+    (root / MANIFEST).write_text(json.dumps({name: "0.1.0" for name in packages}), encoding="utf-8")
     (root / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     for path, entry in packages.items():
         (root / path).mkdir(parents=True, exist_ok=True)
