@@ -113,7 +113,7 @@ def press(qtbot: Any) -> Callable[..., None]:
     from PySide6.QtCore import Qt  # this conftest also loads where Qt does not
     from PySide6.QtTest import QTest
 
-    def go(widget: Any, key: Any, modifiers: Any = Qt.KeyboardModifier.NoModifier) -> None:
+    def press_key(widget: Any, key: Any, modifiers: Any = Qt.KeyboardModifier.NoModifier) -> None:
         window = widget.window()
         with qtbot.waitActive(window):
             window.show()
@@ -121,7 +121,7 @@ def press(qtbot: Any) -> Callable[..., None]:
         widget.setFocus()
         QTest.keyClick(widget, key, modifiers)
 
-    return go
+    return press_key
 
 
 @pytest.fixture
