@@ -30,16 +30,16 @@ def _prx(
     stub_words: int = 5,
 ) -> Path:
     """A 32-bit MIPS ELF with PT_LOAD, `.lib.ent`, `.rodata.sceResident` and `.lib.stub`."""
-    names = b"".join(n.encode() + b"\0" for n in imports)
+    names = b"".join(name.encode() + b"\0" for name in imports)
     resident = struct.pack(f"<{len(nids)}I", *nids)
     stub_at = BASE + len(resident)
     ent_at = stub_at + len(names)
     stubs = b""
     off = stub_at
-    for n in imports:
+    for name in imports:
         stubs += struct.pack("<IHHBBHII", off, 0, 0x9, stub_words, 0, 1, 0, 0)
         stubs += bytes(4 * (stub_words - 5))
-        off += len(n) + 1
+        off += len(name) + 1
     if ent is None:
         ent = struct.pack("<IHHBBHI", 0, 0, attr, 4, 1, 1, BASE)
     parts = [
@@ -54,7 +54,7 @@ def _prx(
         addrs[name] = (BASE + len(blob), len(blob), len(data))
         blob += data
     assert addrs[".rodata.names"][0] == stub_at and addrs[".lib.ent"][0] == ent_at
-    shstr = b"\0" + b"".join(n.encode() + b"\0" for n, _ in parts) + b".shstrtab\0"
+    shstr = b"\0" + b"".join(name.encode() + b"\0" for name, _ in parts) + b".shstrtab\0"
     first = 52 + 32
     shstr_off = first + len(blob)
     sh_off = shstr_off + len(shstr)
@@ -86,30 +86,30 @@ def test_pass(tmp_path: Path) -> None:
 def test_budget_edge(tmp_path: Path) -> None:
     path = _prx(tmp_path)
     assert _problems(path, MEMSZ) == []
-    assert any("over budget" in p for p in _problems(path, MEMSZ - 1))
+    assert any("over budget" in problem for problem in _problems(path, MEMSZ - 1))
 
 
 def test_no_syslib(tmp_path: Path) -> None:
-    assert any(".lib.ent" in p for p in _problems(_prx(tmp_path, ent=b"")))
+    assert any(".lib.ent" in problem for problem in _problems(_prx(tmp_path, ent=b"")))
 
 
 def test_two_entries(tmp_path: Path) -> None:
     ent = struct.pack("<IHHBBHI", 0, 0, 0x8000, 4, 1, 1, BASE) * 2
-    assert any(".lib.ent" in p for p in _problems(_prx(tmp_path, ent=ent)))
+    assert any(".lib.ent" in problem for problem in _problems(_prx(tmp_path, ent=ent)))
 
 
 def test_wrong_attr(tmp_path: Path) -> None:
-    assert any("attr" in p for p in _problems(_prx(tmp_path, attr=0x0009)))
+    assert any("attr" in problem for problem in _problems(_prx(tmp_path, attr=0x0009)))
 
 
 def test_named_export(tmp_path: Path) -> None:
     ent = struct.pack("<IHHBBHI", BASE, 0, 0x8000, 4, 1, 1, BASE)
-    assert any("name" in p for p in _problems(_prx(tmp_path, ent=ent)))
+    assert any("name" in problem for problem in _problems(_prx(tmp_path, ent=ent)))
 
 
 @pytest.mark.parametrize("nids", [(START, 0), (0, INFO), (INFO, START)])
 def test_wrong_nid(tmp_path: Path, nids: tuple[int, int]) -> None:
-    assert any("NIDs" in p for p in _problems(_prx(tmp_path, nids=nids)))
+    assert any("NIDs" in problem for problem in _problems(_prx(tmp_path, nids=nids)))
 
 
 def test_kernel_ok(tmp_path: Path) -> None:
@@ -119,17 +119,17 @@ def test_kernel_ok(tmp_path: Path) -> None:
 
 def test_kernel_user_import(tmp_path: Path) -> None:
     path = _prx(tmp_path, imports=("ModuleMgrForKernel", "ModuleMgrForUser"))
-    assert any("ModuleMgrForUser" in p for p in _problems(path, kernel=True))
+    assert any("ModuleMgrForUser" in problem for problem in _problems(path, kernel=True))
 
 
 def test_kernel_no_kernel_import(tmp_path: Path) -> None:
     path = _prx(tmp_path, imports=("IoFileMgrForKernel",))
-    assert any("does not import" in p for p in _problems(path, kernel=True))
+    assert any("does not import" in problem for problem in _problems(path, kernel=True))
 
 
 def test_stub_entry_length(tmp_path: Path) -> None:
     path = _prx(tmp_path, imports=("IoFileMgrForKernel", "ModuleMgrForUser"), stub_words=6)
-    assert any("ModuleMgrForUser" in p for p in _problems(path, kernel=True))
+    assert any("ModuleMgrForUser" in problem for problem in _problems(path, kernel=True))
 
 
 def test_user_import_free_without_flag(tmp_path: Path) -> None:

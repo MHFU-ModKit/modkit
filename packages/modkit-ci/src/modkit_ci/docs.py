@@ -301,8 +301,8 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `docs` command."""
-    p = sub.add_parser("docs", help="build the documentation site")
-    p.add_argument("action", choices=["build"])
-    p.add_argument("--out", default="build/docs")
-    p.add_argument("--zip")
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("docs", help="build the documentation site")
+    parser.add_argument("action", choices=["build"])
+    parser.add_argument("--out", default="build/docs")
+    parser.add_argument("--zip")
+    parser.set_defaults(func=_cmd)

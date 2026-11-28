@@ -21,7 +21,7 @@ UNIT = Unit(
     "packages/alpha/pyproject.toml",
     False,
 )
-QT = Unit("beta", "apps/beta", "apps/beta/tests", ("beta",), "apps/beta/pyproject.toml", True)
+QT_UNIT = Unit("beta", "apps/beta", "apps/beta/tests", ("beta",), "apps/beta/pyproject.toml", True)
 BARE = Unit("framework", "framework", "framework/tests", (), None, False)
 
 
@@ -55,12 +55,12 @@ def test_cov(root: Path) -> None:
 def test_cov_without_floor(root: Path) -> None:
     (root / "packages/alpha/pyproject.toml").write_text("[project]\n", encoding="utf-8")
     argv = testrun.pytest_argv(UNIT, cov=True, root=root)
-    assert not any(a.startswith("--cov-fail-under") for a in argv)
+    assert not any(arg.startswith("--cov-fail-under") for arg in argv)
 
 
 def test_no_qt_drops_cov_for_qt_only(root: Path) -> None:
-    assert "--cov=beta" in testrun.pytest_argv(QT, cov=True, root=root)
-    assert testrun.pytest_argv(QT, cov=True, no_qt=True, root=root)[3:] == ["apps/beta/tests"]
+    assert "--cov=beta" in testrun.pytest_argv(QT_UNIT, cov=True, root=root)
+    assert testrun.pytest_argv(QT_UNIT, cov=True, no_qt=True, root=root)[3:] == ["apps/beta/tests"]
     assert "--cov=alpha" in testrun.pytest_argv(UNIT, cov=True, no_qt=True, root=root)
 
 
@@ -129,4 +129,4 @@ def test_cli_double_dash_directly(
     assert main(["test", "alpha", "--", "-x"]) == 0
     assert calls[0][-1] == "-x"
     assert main(["test", "--cov", "alpha", "beta", "--", "-k", "x"]) == 1
-    assert [c[-2:] for c in calls[1:]] == [["-k", "x"]] * 2
+    assert [call[-2:] for call in calls[1:]] == [["-k", "x"]] * 2

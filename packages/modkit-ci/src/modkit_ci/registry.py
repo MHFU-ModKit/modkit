@@ -52,7 +52,7 @@ class Module:
     def packages(self, root: Path) -> tuple[str, ...]:
         """Import names under `<path>/src`."""
         src = root / self.path / "src"
-        return tuple(sorted(p.parent.name for p in src.glob("*/__init__.py")))
+        return tuple(sorted(init_file.parent.name for init_file in src.glob("*/__init__.py")))
 
 
 def _under(path: str, prefix: str) -> bool:
@@ -73,7 +73,7 @@ class Registry:
 
     def scopes(self) -> tuple[str, ...]:
         """Valid commit scopes: module names and `repo`."""
-        return (*(m.name for m in self.modules), REPO)
+        return (*(module.name for module in self.modules), REPO)
 
     def owner(self, path: str) -> Module | None:
         """The module whose longest path (own or extra) is a prefix of `path`."""
@@ -113,7 +113,7 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _strings(where: str, value: Any) -> tuple[str, ...]:
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise RegistryError(f"{where}: expected a list of strings")
     return tuple(value)
 
@@ -182,9 +182,9 @@ def load(root: Path | None = None) -> Registry:
         if unknown:
             raise RegistryError(f"{path}: unknown x-modkit key {unknown[0]}")
         extra_paths = _strings(f"{path}: paths", extra.get("paths", []))
-        for p in extra_paths:
-            if not _is_dir(root, p):
-                raise RegistryError(f"{path}: x-modkit path {p} is not a directory")
+        for extra_path in extra_paths:
+            if not _is_dir(root, extra_path):
+                raise RegistryError(f"{path}: x-modkit path {extra_path} is not a directory")
         api = _strings(f"{path}: api", extra.get("api", []))
         bad_api = sorted(set(api) - set(_API))
         if bad_api:
@@ -192,12 +192,12 @@ def load(root: Path | None = None) -> Registry:
         lua = _strings(f"{path}: lua", extra.get("lua", []))
         if "lua" in api and not lua:
             raise RegistryError(f"{path}: api lua needs x-modkit.lua")
-        for p in lua:
-            if not _is_dir(root, p):
-                raise RegistryError(f"{path}: lua dir {p} is not a directory")
-        schemas = tuple(_schema(path, s) for s in extra.get("schemas", []))
-        qt = extra.get("qt", False)
-        if not isinstance(qt, bool):
+        for lua_dir in lua:
+            if not _is_dir(root, lua_dir):
+                raise RegistryError(f"{path}: lua dir {lua_dir} is not a directory")
+        schemas = tuple(_schema(path, schema) for schema in extra.get("schemas", []))
+        uses_qt = extra.get("qt", False)
+        if not isinstance(uses_qt, bool):
             raise RegistryError(f"{path}: qt is not a bool")
         modules.append(
             Module(
@@ -210,7 +210,7 @@ def load(root: Path | None = None) -> Registry:
                 api=api,
                 lua=lua,
                 schemas=schemas,
-                qt=qt,
+                qt=uses_qt,
             )
         )
     for module in modules:
@@ -229,31 +229,36 @@ def _cmd(args: argparse.Namespace) -> int:
     if args.json:
         rows = [
             {
-                "name": m.name,
-                "path": m.path,
-                "release_type": m.release_type,
-                "version": m.version,
-                "paths": list(m.paths),
-                "depends": list(m.depends),
-                "api": list(m.api),
-                "lua": list(m.lua),
+                "name": module.name,
+                "path": module.path,
+                "release_type": module.release_type,
+                "version": module.version,
+                "paths": list(module.paths),
+                "depends": list(module.depends),
+                "api": list(module.api),
+                "lua": list(module.lua),
                 "schemas": [
-                    {"name": s.name, "load": s.load, "dump": s.dump, "corpus": list(s.corpus)}
-                    for s in m.schemas
+                    {
+                        "name": schema.name,
+                        "load": schema.load,
+                        "dump": schema.dump,
+                        "corpus": list(schema.corpus),
+                    }
+                    for schema in module.schemas
                 ],
-                "qt": m.qt,
+                "qt": module.qt,
             }
-            for m in reg.modules
+            for module in reg.modules
         ]
         print(json.dumps(rows, indent=2))
     else:
-        for m in reg.modules:
-            print(f"{m.name:14} {m.path:24} {m.release_type:7} {m.version}")
+        for module in reg.modules:
+            print(f"{module.name:14} {module.path:24} {module.release_type:7} {module.version}")
     return 0
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `registry` command."""
-    p = sub.add_parser("registry", help="print the module registry")
-    p.add_argument("--json", action="store_true")
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("registry", help="print the module registry")
+    parser.add_argument("--json", action="store_true")
+    parser.set_defaults(func=_cmd)

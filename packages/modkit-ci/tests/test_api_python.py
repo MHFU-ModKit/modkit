@@ -26,7 +26,7 @@ def run(tmp_path: Path, base: dict[str, str], head: dict[str, str]) -> list[Find
 
 
 def kinds(found: list[Finding]) -> list[tuple[str, str]]:
-    return sorted((f.kind, f.message.split(":")[0]) for f in found)
+    return sorted((finding.kind, finding.message.split(":")[0]) for finding in found)
 
 
 def pkg(body: str) -> dict[str, str]:
@@ -130,7 +130,7 @@ def test_new_package(tmp_path: Path) -> None:
 
 def test_package_removed(tmp_path: Path) -> None:
     found = run(tmp_path, {**pkg(""), "q/__init__.py": ""}, pkg(""))
-    assert [(f.kind, "q" in f.message) for f in found] == [("break", True)]
+    assert [(finding.kind, "q" in finding.message) for finding in found] == [("break", True)]
 
 
 def test_alias_not_public(tmp_path: Path) -> None:
@@ -144,5 +144,5 @@ def test_public_objects(tmp_path: Path) -> None:
         '"""P."""\n\nK = 1\n\ndef f():\n    """D."""\n\ndef g():\n    pass\n\ndef _h():\n    pass\n'
     )
     root = tree(tmp_path / "r", pkg(body))
-    got = {p: d for p, _, d in api_python.public_objects(root, MODULE)}
+    got = {path: documented for path, _, documented in api_python.public_objects(root, MODULE)}
     assert got == {"p": True, "p.f": True, "p.g": False}
