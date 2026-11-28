@@ -126,12 +126,12 @@ def test_cli(repo: GitRepo) -> None:
 def schema_repo(git_repo: GitRepo, registry_root: Path) -> GitRepo:
     """beta carries a schema and, as the registry sees it, depends on alpha."""
     shutil.copytree(registry_root, git_repo.path, dirs_exist_ok=True)
-    cfg = git_repo.path / "release-please-config.json"
-    data = json.loads(cfg.read_text(encoding="utf-8"))
-    x = data["packages"]["apps/beta"]["x-modkit"]
-    x["schemas"] = [{"name": "s", "load": "m:load", "corpus": ["apps/beta/*.toml"]}]
-    x["depends"] = ["alpha"]
-    cfg.write_text(json.dumps(data), encoding="utf-8")
+    config_path = git_repo.path / "release-please-config.json"
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    modkit = data["packages"]["apps/beta"]["x-modkit"]
+    modkit["schemas"] = [{"name": "s", "load": "m:load", "corpus": ["apps/beta/*.toml"]}]
+    modkit["depends"] = ["alpha"]
+    config_path.write_text(json.dumps(data), encoding="utf-8")
     base = git_repo.commit({INIT: GOOD}, "chore(repo): base")
     git_repo.branch("base", base)
     return git_repo
