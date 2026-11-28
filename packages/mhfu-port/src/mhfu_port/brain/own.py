@@ -77,7 +77,7 @@ FLOOR = 0.25
 SAMPLES = 100_000
 """Points the overlap of two volume sets is sampled at."""
 MAX_RATE = 0xFFFF
-REST = frozenset(p for ps in p3moveset.END.values() for p in ps)
+REST = frozenset(pair for pairs in p3moveset.END.values() for pair in pairs)
 """The pairs a move ends in, to rest: no hand-over."""
 
 Report = Callable[[Finding], None]
@@ -101,30 +101,37 @@ class Match(NamedTuple):
 class Matcher:
     """Donor attack records against the host's, on the rig the port ships."""
 
-    def __init__(self, m: Manifest, data: Data, hits: p3hits.Hits) -> None:
-        assert m.brain is not None
-        self.hits, self.brain = hits, m.brain
-        species = m.port.host_species
+    def __init__(self, port_manifest: Manifest, data: Data, hits: p3hits.Hits) -> None:
+        assert port_manifest.brain is not None
+        self.hits, self.brain = hits, port_manifest.brain
+        species = port_manifest.port.host_species
         self.table = hitbox.primary_table(hitbox.tables(data.fu.overlay(em_overlay(species))))
-        d, h = build.donor(m, data), build.host(m, data)
-        rec = build.record_map(d, m.build)
-        animated = build.animated(m.build, rec, len(d.skeleton.bones))
-        self.binding = build.binding(m.build, d, h, animated)
+        donor_source, host_source = (
+            build.donor(port_manifest, data),
+            build.host(port_manifest, data),
+        )
+        rec = build.record_map(donor_source, port_manifest.build)
+        animated = build.animated(port_manifest.build, rec, len(donor_source.skeleton.bones))
+        self.binding = build.binding(port_manifest.build, donor_source, host_source, animated)
         self.bind = fk.Rig.from_skeleton(self.binding.rig.skeleton).bind_joints
-        self._host = {i: p for i in self._own_ids(species) if (p := self._host_prims(i))}
+        self._host = {
+            record: prims
+            for record in self._own_ids(species)
+            if (prims := self._host_prims(record))
+        }
         self._memo: dict[int, Match] = {}
 
     def _own_ids(self, species: int) -> range:
         """The host's own records: from 1 to where another species' records start in a table
         that serves several (`hitbox.ID_OFFSETS`), else to the table's end."""
         count = 0 if self.table is None else len(self.table.attacks)
-        starts = [o for o in hitbox.ID_OFFSETS.get(species, {}).values() if o > 0]
+        starts = [offset for offset in hitbox.ID_OFFSETS.get(species, {}).values() if offset > 0]
         return range(1, min(starts, default=count))
 
     def attack(self, host: int) -> hitbox.Attack | None:
         """The host's record `host`."""
-        t = self.table
-        return t.attacks[host] if t is not None and 0 <= host < len(t.attacks) else None
+        table = self.table
+        return table.attacks[host] if table is not None and 0 <= host < len(table.attacks) else None
 
     def match(self, record: int) -> Match:
         if record not in self._memo:
@@ -140,12 +147,17 @@ class Matcher:
             return Match(record, None, 0.0)
         rows = []
         for host, theirs in self._host.items():
-            a = self.attack(host)
-            assert a is not None
-            same_kind = (donor.kind == NO_DAMAGE) == (a.kind == HOST_NO_DAMAGE)
-            family = same_kind and (donor.power == 0) == (a.power == 0)
+            attack = self.attack(host)
+            assert attack is not None
+            same_kind = (donor.kind == NO_DAMAGE) == (attack.kind == HOST_NO_DAMAGE)
+            family = same_kind and (donor.power == 0) == (attack.power == 0)
             rows.append(
-                (not family, -round(overlap(prims, theirs), 2), abs(a.power - donor.power), host)
+                (
+                    not family,
+                    -round(overlap(prims, theirs), 2),
+                    abs(attack.power - donor.power),
+                    host,
+                )
             )
         if not rows:
             return Match(record, None, 0.0)
@@ -156,54 +168,71 @@ class Matcher:
 
     def _donor_prims(self, record: int) -> list[Prim]:
         out = []
-        for v in self.hits.volumes(record):
-            if v.bone in hitzone.MARKER_BONES or v.radius <= 0:
+        for volume in self.hits.volumes(record):
+            if volume.bone in hitzone.MARKER_BONES or volume.radius <= 0:
                 continue
-            j = self.binding.joint_of.get(v.bone)
-            if j is None:
+            joint = self.binding.joint_of.get(volume.bone)
+            if joint is None:
                 continue
-            p = self.bind[j] + np.asarray(v.offset)
-            q = p
-            if v.shape == "capsule":
-                q = self.bind[j] + np.asarray(v.to)
-            elif v.shape == "capsule2" and (j2 := self.binding.joint_of.get(v.bone2)) is not None:
-                q = self.bind[j2] + np.asarray(v.to)
-            out.append((p, q, v.radius))
+            start = self.bind[joint] + np.asarray(volume.offset)
+            end = start
+            if volume.shape == "capsule":
+                end = self.bind[joint] + np.asarray(volume.to)
+            elif (
+                volume.shape == "capsule2"
+                and (second_joint := self.binding.joint_of.get(volume.bone2)) is not None
+            ):
+                end = self.bind[second_joint] + np.asarray(volume.to)
+            out.append((start, end, volume.radius))
         return out
 
     def _host_prims(self, host: int) -> list[Prim]:
         found = None if self.table is None else self.table.volume_for(host)
         out = []
-        for v in [] if found is None else found.volumes:
-            if v.bone in hitzone.MARKER_BONES or v.radius <= 0 or v.bone >= len(self.bind):
+        for volume in [] if found is None else found.volumes:
+            if (
+                volume.bone in hitzone.MARKER_BONES
+                or volume.radius <= 0
+                or volume.bone >= len(self.bind)
+            ):
                 continue
-            p = self.bind[v.bone] + np.asarray(v.offset)
-            out.append((p, self.bind[v.bone] + np.asarray(v.far) if v.capsule else p, v.radius))
+            start = self.bind[volume.bone] + np.asarray(volume.offset)
+            out.append(
+                (
+                    start,
+                    self.bind[volume.bone] + np.asarray(volume.far) if volume.capsule else start,
+                    volume.radius,
+                )
+            )
         return out
 
 
 def _inside(points: Floats, prims: Sequence[Prim]) -> NDArray[np.bool_]:
     out = np.zeros(len(points), bool)
-    for p, q, r in prims:
-        d = q - p
-        length = float(d @ d)
-        t = np.zeros(len(points)) if length == 0 else np.clip((points - p) @ d / length, 0, 1)
-        out |= np.linalg.norm(points - (p + t[:, None] * d), axis=1) <= r
+    for start, end, radius in prims:
+        axis = end - start
+        length = float(axis @ axis)
+        fraction = (
+            np.zeros(len(points))
+            if length == 0
+            else np.clip((points - start) @ axis / length, 0, 1)
+        )
+        out |= np.linalg.norm(points - (start + fraction[:, None] * axis), axis=1) <= radius
     return out
 
 
-def overlap(a: Sequence[Prim], b: Sequence[Prim]) -> float:
+def overlap(left: Sequence[Prim], right: Sequence[Prim]) -> float:
     """How much of the union of two sets of spheres and capsules both hold, by sampling their
     bounding box with a fixed seed."""
-    if not a or not b:
+    if not left or not right:
         return 0.0
-    both = [*a, *b]
-    lo = np.min([np.minimum(p, q) - r for p, q, r in both], axis=0)
-    hi = np.max([np.maximum(p, q) + r for p, q, r in both], axis=0)
-    points = lo + np.random.default_rng(0).random((SAMPLES, 3)) * (hi - lo)
-    ia, ib = _inside(points, a), _inside(points, b)
-    union = int((ia | ib).sum())
-    return float((ia & ib).sum() / union) if union else 0.0
+    both = [*left, *right]
+    box_low = np.min([np.minimum(start, end) - radius for start, end, radius in both], axis=0)
+    box_high = np.max([np.maximum(start, end) + radius for start, end, radius in both], axis=0)
+    points = box_low + np.random.default_rng(0).random((SAMPLES, 3)) * (box_high - box_low)
+    left_inside, right_inside = _inside(points, left), _inside(points, right)
+    union = int((left_inside | right_inside).sum())
+    return float((left_inside & right_inside).sum() / union) if union else 0.0
 
 
 # --- the moves ---
@@ -225,14 +254,20 @@ class Derivation:
 
     def __init__(
         self,
-        m: Manifest,
+        port_manifest: Manifest,
         walk: Walk,
         matcher: Callable[[], Matcher],
         say: Report,
         pairs: Sequence[Pair] = (),
         spare: Callable[[], list[int]] = list,
     ) -> None:
-        self.m, self.walk, self.matcher, self.say, self.spare = m, walk, matcher, say, spare
+        self.m, self.walk, self.matcher, self.say, self.spare = (
+            port_manifest,
+            walk,
+            matcher,
+            say,
+            spare,
+        )
         self.pairs = list(pairs)
         """The pairs being derived; the pairs they hand over to are derived too, and with them
         feed the spare records' power scale, which reads all their matches."""
@@ -241,7 +276,7 @@ class Derivation:
         """The move findings are about."""
         self.made: list[str] = []
         """The moves derived, in order."""
-        self._authored = frozenset(m.moves)
+        self._authored = frozenset(port_manifest.moves)
         self._done: set[Pair] = set()
         self._plans: dict[Pair, Plan] = {}
         self._into: set[Pair] | None = None
@@ -287,15 +322,15 @@ class Derivation:
         if not plan.steps:
             self.find("error", "P3_OWN_NOCLIPS", "its handler plays no clip")
             return None
-        names = [head, *(f"{head}_{k}" for k in range(2, len(plan.steps) + 1))]
+        names = [head, *(f"{head}_{step_number}" for step_number in range(2, len(plan.steps) + 1))]
         made = []
-        for k, step in enumerate(plan.steps):
-            if names[k] in self.m.moves:
+        for step_number, step in enumerate(plan.steps):
+            if names[step_number] in self.m.moves:
                 continue
-            self.item = names[k]
-            after = names[k + 1] if k + 1 < len(names) else None
-            self.m.moves[names[k]] = self._move(step, after, variant)
-            made.append(names[k])
+            self.item = names[step_number]
+            after = names[step_number + 1] if step_number + 1 < len(names) else None
+            self.m.moves[names[step_number]] = self._move(step, after, variant)
+            made.append(names[step_number])
         self.made += made
         return names[-1] if names[-1] in made else None
 
@@ -305,8 +340,8 @@ class Derivation:
         brain = self.m.brain
         listed = brain is not None and len(brain.targets(pair)) > 1
         picks = []
-        for k, arm in enumerate(arms):
-            name = f"{head}_a{k}"
+        for arm_index, arm in enumerate(arms):
+            name = f"{head}_a{arm_index}"
             self.item = name
             if (last := self._chain(name, arm.plan, listed)) is None:
                 self.item = head
@@ -314,7 +349,7 @@ class Derivation:
                 return
             if not listed:
                 self._follow(pair, arm.plan, last)
-            picks += [(lo, hi, name) for lo, hi in arm.arcs]
+            picks += [(low, high, name) for low, high in arm.arcs]
         self.pair, self.item = pair, head
         self.m.moves[head] = Move(pick=sorted(picks), label=f"MHP3rd {pair[0]},{pair[1]}")
         self.made.append(head)
@@ -345,30 +380,30 @@ class Derivation:
 
     @staticmethod
     def _lead(plan: Plan) -> str:
-        over = [f"{a},{b}" for a, b in plan.leaves if (a, b) not in REST]
+        over = [f"{main},{sub}" for main, sub in plan.leaves if (main, sub) not in REST]
         return f"it hands over to pair{'s' if len(over) > 1 else ''} {', '.join(over)}"
 
     def _hand(self, plan: Plan) -> Hand | None:
         """What a complete plan hands over to; None when it ends at rest or did not end."""
-        over = [p for p in plan.leaves if p not in REST]
+        over = [pair for pair in plan.leaves if pair not in REST]
         if not plan.complete or not over:
             return None
         if len(plan.leaves) > 1:
-            ends = ", ".join(f"{a},{b}" for a, b in plan.leaves)
+            ends = ", ".join(f"{main},{sub}" for main, sub in plan.leaves)
             return Hand(text=f"it hands over to one of pairs {ends}, as the run goes: not followed")
         lead = self._lead(plan)
-        (to,) = over
+        (target,) = over
         brain = self.m.brain
-        plays = [] if brain is None else brain.targets(to)
+        plays = [] if brain is None else brain.targets(target)
         if plays and not (len(plays) == 1 and isinstance(plays[0], str)):
             what = f"host pair {plays[0][0]},{plays[0][1]}" if len(plays) == 1 else "several moves"
             return Hand(text=f"{lead}, which [brain.pairs] plays as {what}: not followed")
-        name = plays[0] if plays else own_name(to)
+        name = plays[0] if plays else own_name(target)
         assert isinstance(name, str)
         if name in self._authored:
             return Hand(name)
         make = brain.derived().get(name) if brain is not None else None
-        make = make or (to if name == own_name(to) else None)
+        make = make or (target if name == own_name(target) else None)
         if make is None:
             return Hand(text=f"{lead}, which the port does not play: no pair derives {name}")
         if why := self._unplayable(make):
@@ -382,11 +417,11 @@ class Derivation:
             return "the donor has no such pair"
         if not plan.steps:
             return "its handler plays no clip"
-        if lacking := [s.clip for s in plan.steps if s.clip not in self.walk.lengths]:
+        if lacking := [step.clip for step in plan.steps if step.clip not in self.walk.lengths]:
             return f"it plays clip {lacking[0]}, which the donor lacks"
         if plan.complete:
             return ""
-        why = next((n.text for n in plan.notes if n.code == "unresolved"), "")
+        why = next((note.text for note in plan.notes if note.code == "unresolved"), "")
         return "the walk gave up before its handler ended" + (f" ({why})" if why else "")
 
     def _reach(self, start: Sequence[Pair]) -> list[Pair]:
@@ -421,7 +456,7 @@ class Derivation:
         for record, (near, item) in self._near.items():
             got = self._spares.take(record) if self._spares is not None else None
             if isinstance(got, Spare):
-                a = got.attack
+                attack = got.attack
                 joints = ", ".join(map(str, sorted(set(got.joints))))
                 self.item = item
                 self.find(
@@ -429,7 +464,7 @@ class Derivation:
                     "P3_OWN_SPARE",
                     f"donor record {record} has no host record{near}: spare record {got.id} on "
                     f"set {got.set} ({got.volumes} volume(s) on joint(s) {joints}), power "
-                    f"{a.power}, {got.family}, active {a.active} frames",
+                    f"{attack.power}, {got.family}, active {attack.active} frames",
                 )
 
     def _notes(self, plan: Plan) -> None:
@@ -440,11 +475,13 @@ class Derivation:
             "motion": ("info", "P3_OWN_MOTION"),
             "unresolved": ("warning", "P3_OWN_PARTIAL"),
         }
-        for n in plan.notes:
-            level, code = codes[n.code]
-            self.find(level, code, n.text)
+        for note in plan.notes:
+            level, code = codes[note.code]
+            self.find(level, code, note.text)
         if plan.alternatives:
-            paths = "; ".join(" ".join(map(str, c)) or "none" for c in plan.alternatives)
+            paths = "; ".join(
+                " ".join(map(str, alternative)) or "none" for alternative in plan.alternatives
+            )
             self.find(
                 "info", "P3_OWN_BRANCH", f"other paths through its branches play clips {paths}"
             )
@@ -511,7 +548,10 @@ class Derivation:
         if not stop and not loop and step.ended != "clip":
             stop = min(round(start + step.ticks * self.walk.step), frames)
         if lifted is not None:
-            last = max((i for i, h in enumerate(step.lift) if h >= 0), default=len(step.lift) - 1)
+            last = max(
+                (frame for frame, height in enumerate(step.lift) if height >= 0),
+                default=len(step.lift) - 1,
+            )
             if last < len(step.lift) - 1:
                 stop = min(stop or frames, lifted + last)
         return stop if start < stop else 0
@@ -522,21 +562,27 @@ class Derivation:
         height, or the copy cannot be made."""
         if not step.lift:
             return None
-        n = len(step.lift) - 1
-        if start + n > frames:
+        last_frame = len(step.lift) - 1
+        if start + last_frame > frames:
             self.find(
                 "info",
                 "P3_OWN_AIR",
-                f"clip {step.clip} is {frames} frames and the step plays {n} from {start}: its "
+                f"clip {step.clip} is {frames} frames and the step plays {last_frame} from "
+                f"{start}: its "
                 "height is left out",
             )
             return None
         lift = list(step.lift)
-        for name, c in self.m.clips.items():
-            if (c.source, c.start, c.frames, c.lift) == (step.clip, start, n, lift):
+        for name, clip in self.m.clips.items():
+            if (clip.source, clip.start, clip.frames, clip.lift) == (
+                step.clip,
+                start,
+                last_frame,
+                lift,
+            ):
                 return name
-        taken = {c.slot for c in self.m.clips.values() if c.lift is not None}
-        free = [e for e in self.spare() if e not in taken]
+        taken = {clip.slot for clip in self.m.clips.values() if clip.lift is not None}
+        free = [entry for entry in self.spare() if entry not in taken]
         if not free:
             self.find(
                 "error",
@@ -547,12 +593,15 @@ class Derivation:
         name = f"p3_{step.clip}_air"
         while name in self.m.clips:
             name += "_"
-        self.m.clips[name] = Clip(slot=free[0], source=step.clip, start=start, frames=n, lift=lift)
+        self.m.clips[name] = Clip(
+            slot=free[0], source=step.clip, start=start, frames=last_frame, lift=lift
+        )
         peak = max(lift, key=abs)
         self.find(
             "info",
             "P3_OWN_AIR",
-            f"clip {step.clip} frames {start} to {start + n} carry a height of {peak:+.0f} over "
+            f"clip {step.clip} frames {start} to {start + last_frame} carry a height of "
+            f"{peak:+.0f} over "
             f"rest, as clips.{name} in entry {free[0]}",
         )
         return name
@@ -575,19 +624,19 @@ class Derivation:
     ) -> tuple[int, int, float] | None:
         """`window` counted from clip frame `off`, cut to the frames `played`, and the share of
         it that is left; None, said, where none is."""
-        lo, hi = round(window[0]) - off, round(window[1]) - off
-        a, b = max(lo, played[0]), min(hi, played[1])
-        if hi <= lo or b <= a:
+        low, high = round(window[0]) - off, round(window[1]) - off
+        start, end = max(low, played[0]), min(high, played[1])
+        if high <= low or end <= start:
             self.find(
                 "info", "P3_OWN_MOTION", f"{what} falls outside the frames it plays: left out"
             )
             return None
-        if (a, b) != (lo, hi):
-            share = (b - a) / (hi - lo)
+        if (start, end) != (low, high):
+            share = (end - start) / (high - low)
             self.find(
                 "info", "P3_OWN_MOTION", f"{what} is cut to the frames it plays ({share:.0%})"
             )
-        return a, b, (b - a) / (hi - lo)
+        return start, end, (end - start) / (high - low)
 
     def _lunge(self, step: Step, off: int, played: tuple[int, int]) -> Lunge | None:
         """The step's lunge, its window counted from the move's first clip frame and cut to the
@@ -596,23 +645,25 @@ class Derivation:
         inside = None if got is None else self._inside("a lunge", got.window, off, played)
         if got is None or inside is None:
             return None
-        lo, hi, share = inside
-        return Lunge((lo, hi), got.near, got.span, got.base * share, got.range * share)
+        low, high, share = inside
+        return Lunge((low, high), got.near, got.span, got.base * share, got.range * share)
 
     def _attacks(self, step: Step, start: int, until: int, off: int = 0) -> list[AttackWindow]:
         """The step's attack windows inside `[start, until]`, counted from clip frame `off`."""
         out: list[AttackWindow] = []
-        for h in sorted(step.hits, key=lambda h: (h.frame, h.slot)):
-            frame = max(start, round(h.frame))
-            end = round(until if h.end is None else min(h.end, until))
+        for hit in sorted(step.hits, key=lambda hit: (hit.frame, hit.slot)):
+            frame = max(start, round(hit.frame))
+            end = round(until if hit.end is None else min(hit.end, until))
             if end <= frame:
                 continue
-            if h.carried:
-                self.find("info", "P3_OWN_SPLIT", f"record {h.record} spans clips: split per clip")
-            match = self.matcher().match(h.record)
+            if hit.carried:
+                self.find(
+                    "info", "P3_OWN_SPLIT", f"record {hit.record} spans clips: split per clip"
+                )
+            match = self.matcher().match(hit.record)
             host, life = match.host, None
             if host is None:
-                spare = self._spare(h.record, match, end - frame)
+                spare = self._spare(hit.record, match, end - frame)
                 if spare is None:
                     continue
                 host, life = spare.id, spare.attack.active
@@ -622,13 +673,14 @@ class Derivation:
                 self.find(
                     "info",
                     "P3_OWN_ACTIVE",
-                    f"record {h.record} is active {end - frame} frames, host record {host} {life}",
+                    f"record {hit.record} is active {end - frame} frames, "
+                    f"host record {host} {life}",
                 )
-            out.append(AttackWindow(host, frame - off, end - off, label=f"donor {h.record}"))
-        opens = [h for h in step.hits if h.flags & p3hits.FLAG_OPENS]
-        joins = [h for h in step.hits if h.flags & p3hits.FLAG_JOINS]
+            out.append(AttackWindow(host, frame - off, end - off, label=f"donor {hit.record}"))
+        opens = [hit for hit in step.hits if hit.flags & p3hits.FLAG_OPENS]
+        joins = [hit for hit in step.hits if hit.flags & p3hits.FLAG_JOINS]
         if opens and joins:
-            both = ", ".join(str(h.record) for h in (*opens, *joins))
+            both = ", ".join(str(hit.record) for hit in (*opens, *joins))
             self.find(
                 "info", "P3_OWN_GROUP", f"records {both} land one hit between them in the donor"
             )
@@ -661,23 +713,32 @@ class Derivation:
 
     def _pool(self) -> Spares:
         if self._spares is None:
-            mt = self.matcher()
+            matcher = self.matcher()
             self._spares = Spares(
-                self.m, mt.hits, mt.table, mt.binding.joint_of, mt.bind, self._scale()
+                self.m,
+                matcher.hits,
+                matcher.table,
+                matcher.binding.joint_of,
+                matcher.bind,
+                self._scale(),
             )
         return self._spares
 
     def _scale(self) -> float:
         """Host power over donor power for a spare record: the median over the records of this
         port's pairs that matched (the ones `[brain.attacks]` chose left out)."""
-        mt = self.matcher()
-        plans = (self._plan(p) for p in self._reach([*self.pairs, self.pair]))
-        used = {h.record for plan in plans if plan for s in plan.steps for h in s.hits}
+        matcher = self.matcher()
+        plans = (self._plan(pair) for pair in self._reach([*self.pairs, self.pair]))
+        used = {hit.record for plan in plans if plan for step in plan.steps for hit in step.hits}
         ratios = []
-        for r in sorted(used):
-            got = mt.match(r)
-            host = None if got.host is None or got.given else mt.attack(got.host)
-            donor = self.walk.hits.records[r] if 0 <= r < len(self.walk.hits.records) else None
+        for record in sorted(used):
+            got = matcher.match(record)
+            host = None if got.host is None or got.given else matcher.attack(got.host)
+            donor = (
+                self.walk.hits.records[record]
+                if 0 <= record < len(self.walk.hits.records)
+                else None
+            )
             if host is not None and donor is not None and host.power and donor.power:
                 ratios.append(host.power / donor.power)
         return statistics.median(ratios) if ratios else POWER_SCALE
@@ -708,8 +769,8 @@ class Derivation:
         elif not 1 <= rate <= MAX_RATE:
             self.find("info", "P3_OWN_MOTION", f"turn rate {rate} is out of range: the host's")
             rate = None
-        lo = max(round(turn.window[0]) - off, 0)
-        window = (lo, max(lo + 1, round(turn.window[1]) - off))
+        start = max(round(turn.window[0]) - off, 0)
+        window = (start, max(start + 1, round(turn.window[1]) - off))
         return Steer(turn="hunter", rate=rate, walls=walls, window=window)
 
     def _spread(self, step: Step, walls: bool, off: int, played: tuple[int, int]) -> Steer:
@@ -727,50 +788,58 @@ class Derivation:
             if inside is not None:
                 self.find("info", "P3_OWN_MOTION", f"a turn of {spread.total} units is left out")
             return Steer(walls=walls)
-        lo, hi, share = inside
-        return Steer(turn="fixed", angle=spread.degrees * share, walls=walls, window=(lo, hi))
+        low, high, share = inside
+        return Steer(turn="fixed", angle=spread.degrees * share, walls=walls, window=(low, high))
 
 
-def pairs(b: Brain) -> list[Pair]:
+def pairs(brain_spec: Brain) -> list[Pair]:
     """The donor pairs whose own move the build derives, in order."""
-    return sorted(b.derived().values())
+    return sorted(brain_spec.derived().values())
 
 
-def anchored(m: Manifest, derived: Collection[str]) -> set[str]:
+def anchored(port_manifest: Manifest, derived: Collection[str]) -> set[str]:
     """The derived moves something outside the derived set names: `[brain.pairs]`, the behaviour
     graph, an effect, or the `after` of a move that is not derived."""
     named: set[str] = set()
-    if m.brain is not None:
-        for key in m.brain.pairs:
-            named.update(t for t in m.brain.targets(pair_of(key)) if isinstance(t, str))
-    for blk in m.behaviour.blocks.values():
+    if port_manifest.brain is not None:
+        for key in port_manifest.brain.pairs:
+            named.update(
+                target
+                for target in port_manifest.brain.targets(pair_of(key))
+                if isinstance(target, str)
+            )
+    for blk in port_manifest.behaviour.blocks.values():
         named.update(blk.play)
-    named.update(m.behaviour.moves)
-    named.update(e.move for e in m.effects)
-    named.update(mv.after for n, mv in m.moves.items() if mv.after and n not in derived)
+    named.update(port_manifest.behaviour.moves)
+    named.update(effect.move for effect in port_manifest.effects)
+    named.update(
+        move.after
+        for name, move in port_manifest.moves.items()
+        if move.after and name not in derived
+    )
     return named & set(derived)
 
 
-def _picks(mv: Move, now: Callable[[str], str]) -> list[tuple[int, int, str]] | None:
+def _picks(move: Move, now: Callable[[str], str]) -> list[tuple[int, int, str]] | None:
     """A picker's arcs with each variant named as `now` has it, neighbours on one variant joined."""
-    if mv.pick is None:
+    if move.pick is None:
         return None
     out: list[tuple[int, int, str]] = []
-    for lo, hi, name in sorted(mv.pick):
-        if out and out[-1][2] == now(name) and out[-1][1] + 1 == lo:
-            out[-1] = (out[-1][0], hi, out[-1][2])
+    for low, high, name in sorted(move.pick):
+        if out and out[-1][2] == now(name) and out[-1][1] + 1 == low:
+            out[-1] = (out[-1][0], high, out[-1][2])
         else:
-            out.append((lo, hi, now(name)))
+            out.append((low, high, now(name)))
     return out
 
 
-def share(m: Manifest, derived: Iterable[str]) -> dict[str, str]:
+def share(port_manifest: Manifest, derived: Iterable[str]) -> dict[str, str]:
     """Merge the derived moves equal in every field but `label` (their `after` compared as this
     pass renames it) until none are: equal tails make their predecessors equal. The one kept is an
     anchored move, else the first derived; two anchored moves stay apart. Every `after` that
     named a dropped move names the kept one. Returns each dropped move's kept one."""
     names = list(dict.fromkeys(derived))
-    keep = anchored(m, names)
+    keep = anchored(port_manifest, names)
     gone: dict[str, str] = {}
 
     def now(name: str) -> str:
@@ -780,67 +849,89 @@ def share(m: Manifest, derived: Iterable[str]) -> dict[str, str]:
 
     while True:
         groups: list[tuple[Move, list[str]]] = []
-        for n in (n for n in names if n not in gone):
-            mv = m.moves[n]
+        for name in (name for name in names if name not in gone):
+            move = port_manifest.moves[name]
             key = dataclasses.replace(
-                mv, label="", after=mv.after and now(mv.after), pick=_picks(mv, now)
+                move, label="", after=move.after and now(move.after), pick=_picks(move, now)
             )
             for first, same in groups:
                 if first == key:
-                    same.append(n)
+                    same.append(name)
                     break
             else:
-                groups.append((key, [n]))
+                groups.append((key, [name]))
         merged = False
         for _, same in groups:
-            kept = next((n for n in same if n in keep), same[0])
-            for n in same:
-                if n != kept and n not in keep:
-                    gone[n] = kept
+            kept = next((name for name in same if name in keep), same[0])
+            for name in same:
+                if name != kept and name not in keep:
+                    gone[name] = kept
                     merged = True
         if not merged:
             break
-    for n in names:
+    for name in names:
         # a picker whose variants all came to one is that move
-        pick = None if n in gone else m.moves[n].pick
-        only = {now(v) for _, _, v in pick or ()}
-        if len(only) == 1 and (v := next(iter(only))) not in keep:
-            others = (o for k, o in m.moves.items() if k != n and o.pick)
-            if not any(now(x) == v for o in others for _, _, x in o.pick or ()):
-                m.moves[n] = dataclasses.replace(m.moves[v], label=m.moves[n].label)
-                gone[v] = n
-    for mv in m.moves.values():
-        if mv.after in gone:
-            mv.after = now(mv.after)
-        mv.pick = _picks(mv, now)
-    for n in gone:
-        del m.moves[n]
-    return {n: now(n) for n in gone}
+        pick = None if name in gone else port_manifest.moves[name].pick
+        only = {now(target) for _, _, target in pick or ()}
+        if len(only) == 1 and (target := next(iter(only))) not in keep:
+            others = (
+                other
+                for other_name, other in port_manifest.moves.items()
+                if other_name != name and other.pick
+            )
+            if not any(
+                now(target_name) == target
+                for other in others
+                for _, _, target_name in other.pick or ()
+            ):
+                port_manifest.moves[name] = dataclasses.replace(
+                    port_manifest.moves[target], label=port_manifest.moves[name].label
+                )
+                gone[target] = name
+    for move in port_manifest.moves.values():
+        if move.after in gone:
+            move.after = now(move.after)
+        move.pick = _picks(move, now)
+    for name in gone:
+        del port_manifest.moves[name]
+    return {name: now(name) for name in gone}
 
 
-def expand(m: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
-    """`m` with the own moves its `[brain.pairs]` derive and the clips they play; `m` itself
-    where it derives none. A move already in `m.moves` under a derived name is kept."""
-    wanted = [] if m.brain is None else [p for p in pairs(m.brain) if own_name(p) not in m.moves]
+def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
+    """`port_manifest` with the own moves its `[brain.pairs]` derive and the clips they play;
+    `port_manifest` itself where it derives none. A move already in `port_manifest.moves` under a
+    derived name is kept."""
+    wanted = (
+        []
+        if port_manifest.brain is None
+        else [
+            pair for pair in pairs(port_manifest.brain) if own_name(pair) not in port_manifest.moves
+        ]
+    )
     if not wanted:
-        return m, []
-    assert m.brain is not None
+        return port_manifest, []
+    assert port_manifest.brain is not None
     found: list[Finding] = []
-    out = copy.deepcopy(m)
-    walk = Walk.of(data.p3rd, m.brain.donor, data.p3rd.read(m.source.anim), m.brain.slot)
+    out = copy.deepcopy(port_manifest)
+    walk = Walk.from_monster(
+        data.p3rd,
+        port_manifest.brain.donor,
+        data.p3rd.read(port_manifest.source.anim),
+        port_manifest.brain.slot,
+    )
     cache: list[Matcher] = []
 
     def matcher() -> Matcher:
         if not cache:
-            cache.append(Matcher(m, data, walk.hits))
+            cache.append(Matcher(port_manifest, data, walk.hits))
         return cache[0]
 
     hosted: list[fu.Anim] = []
 
     def spare() -> list[int]:
         if not hosted:
-            hosted.append(build.host(m, data).anim)
-        return layout.spare(out.clips, walk.lengths, hosted[0], m.port.host_species)
+            hosted.append(build.host(port_manifest, data).anim)
+        return layout.spare(out.clips, walk.lengths, hosted[0], port_manifest.port.host_species)
 
     derive = Derivation(out, walk, matcher, found.append, wanted, spare)
     for pair in wanted:
@@ -848,30 +939,31 @@ def expand(m: Manifest, data: Data) -> tuple[Manifest, list[Finding]]:
     derive.finish()
     dropped = share(out, derive.made)
     found[:] = dict.fromkeys(
-        dataclasses.replace(f, item=dropped.get(f.item or "", f.item)) for f in found
+        dataclasses.replace(finding, item=dropped.get(finding.item or "", finding.item))
+        for finding in found
     )
-    species = m.port.host_species
+    species = port_manifest.port.host_species
     if (
-        any(mv.played and mv.carrier is None for mv in out.moves.values())
+        any(move.played and move.carrier is None for move in out.moves.values())
         and moves.hub(species) is None
     ):
         found.append(
             Finding("error", "P3_OWN_CARRIER", f"no carrier is known for host species {species}")
         )
-    if (n := sum(mv.played for mv in out.moves.values())) > OWN_MOVES:
+    if (name := sum(move.played for move in out.moves.values())) > OWN_MOVES:
         found.append(
-            Finding("error", "P3_OWN_SLOTS", f"{n} own moves, the framework holds {OWN_MOVES}")
+            Finding("error", "P3_OWN_SLOTS", f"{name} own moves, the framework holds {OWN_MOVES}")
         )
     return out, found
 
 
-def expanded(m: Manifest, data: Data, report: Report | None = None) -> Manifest:
+def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Manifest:
     """`expand`, each finding handed to `report`; `ManifestError` for the first error."""
-    out, found = expand(m, data)
-    for f in found:
+    out, found = expand(port_manifest, data)
+    for finding in found:
         if report is not None:
-            report(f)
-    errors = [f for f in found if f.level == "error"]
+            report(finding)
+    errors = [finding for finding in found if finding.level == "error"]
     if errors:
         raise ManifestError(f"{errors[0].code}: {errors[0].text}")
     return out

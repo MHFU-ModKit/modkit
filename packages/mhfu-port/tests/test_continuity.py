@@ -32,7 +32,12 @@ def turn(axis: int, degrees: float) -> Channel:
 def held(channels: list[Channel], frames: int) -> Track:
     """Each channel at its first key's value from frame 0 to `frames`."""
     return Track(
-        [Channel(c.bit, [c.keyframes[0], c.keyframes[0]._replace(frame=frames)]) for c in channels]
+        [
+            Channel(
+                channel.bit, [channel.keyframes[0], channel.keyframes[0]._replace(frame=frames)]
+            )
+            for channel in channels
+        ]
     )
 
 
@@ -43,36 +48,42 @@ def clip(body: list[Channel], limb: list[Channel], frames: int = 10) -> Clip:
 
 def moveset(**poses: tuple[float, float]) -> dict[int, Clip]:
     """Clip i holds the body at x degrees and the limb at y degrees about x."""
-    return {int(k[1:]): clip([turn(0, b)], [turn(0, ll)]) for k, (b, ll) in poses.items()}
+    return {
+        int(name[1:]): clip([turn(0, body_angle)], [turn(0, limb_angle)])
+        for name, (body_angle, limb_angle) in poses.items()
+    }
 
 
 def test_a_clip_fits_itself_best_and_a_rotated_one_worse():
-    e = continuity.ends(moveset(c1=(0, 0), c2=(0, 0), c3=(0, 90), c4=(90, 90)), skeleton())
-    got = dict(continuity.fits_after(e, 1))
+    ends = continuity.ends(moveset(c1=(0, 0), c2=(0, 0), c3=(0, 90), c4=(90, 90)), skeleton())
+    got = dict(continuity.fits_after(ends, 1))
     assert got[2] == pytest.approx(0.0) and got[3] == pytest.approx(45.0)
     assert got[4] == pytest.approx(90.0), "both joints turn 90 degrees"
-    assert [i for i, _ in continuity.fits_after(e, 1)] == [2, 3, 4]
-    assert continuity.fits_after(e, 1, top=1) == [(2, pytest.approx(0.0, abs=1e-6))]
+    assert [clip_id for clip_id, _ in continuity.fits_after(ends, 1)] == [2, 3, 4]
+    assert continuity.fits_after(ends, 1, top=1) == [(2, pytest.approx(0.0, abs=1e-6))]
 
 
 def test_equal_scores_go_nearest_first():
-    e = continuity.ends(moveset(c1=(0, 0), c9=(0, 0), c3=(0, 0), c2=(0, 0)), skeleton())
-    assert [i for i, _ in continuity.fits_after(e, 1)] == [2, 3, 9]
+    ends = continuity.ends(moveset(c1=(0, 0), c9=(0, 0), c3=(0, 0), c2=(0, 0)), skeleton())
+    assert [clip_id for clip_id, _ in continuity.fits_after(ends, 1)] == [2, 3, 9]
 
 
 def test_the_body_heading_is_not_a_difference():
     still = clip([turn(0, 30)], [turn(0, 10)])
     faced = clip([turn(0, 30), turn(1, 70)], [turn(0, 10)])  # the same pose, turned about y
-    e = continuity.ends({1: still, 2: faced}, skeleton())
-    assert dict(continuity.fits_after(e, 1))[2] < 1.0
+    ends = continuity.ends({1: still, 2: faced}, skeleton())
+    assert dict(continuity.fits_after(ends, 1))[2] < 1.0
 
 
 def test_the_end_poses_are_the_clips_ends():
     start = Track([Channel(ROT[0], [Keyframe(0, 0), Keyframe(quantize("rot", math.pi / 2), 8)])])
     swing = Clip([Track(), Track(), start, Track()])
     rest = clip([turn(0, 0)], [])
-    e = continuity.ends({1: swing, 2: rest, 3: clip([turn(0, 90)], [])}, skeleton())
-    after_swing, before_swing = dict(continuity.fits_after(e, 1)), dict(continuity.fits_after(e, 2))
+    ends = continuity.ends({1: swing, 2: rest, 3: clip([turn(0, 90)], [])}, skeleton())
+    after_swing, before_swing = (
+        dict(continuity.fits_after(ends, 1)),
+        dict(continuity.fits_after(ends, 2)),
+    )
     assert after_swing[3] == pytest.approx(0.0, abs=0.1), "the swing ends where 3 begins"
     assert before_swing[1] == pytest.approx(0.0), "and begins where the rest ends"
 
@@ -80,7 +91,9 @@ def test_the_end_poses_are_the_clips_ends():
 def test_curves_stand_in_for_clips_and_an_unknown_clip_is_refused():
     clips = moveset(c1=(0, 0), c2=(0, 40))
     rig = fk.Rig.from_skeleton(skeleton())
-    given = continuity.ends({i: fk.Curves(c, rig) for i, c in clips.items()}, skeleton())
+    given = continuity.ends(
+        {clip_id: fk.Curves(clip, rig) for clip_id, clip in clips.items()}, skeleton()
+    )
     assert continuity.fits_after(given, 1) == continuity.fits_after(
         continuity.ends(clips, skeleton()), 1
     )
@@ -113,13 +126,13 @@ def zinogre(data: Data) -> continuity.Ends:
     return continuity.donor_ends(manifest.load(PORTS / "zinogre.toml"), data)
 
 
-def rank(e: continuity.Ends, a: int, b: int) -> int:
-    return [i for i, _ in continuity.fits_after(e, a)].index(b) + 1
+def rank(ends: continuity.Ends, first_id: int, second_id: int) -> int:
+    return [clip_id for clip_id, _ in continuity.fits_after(ends, first_id)].index(second_id) + 1
 
 
-@pytest.mark.parametrize("a, b", [(218, 219), (219, 220), (221, 222), (222, 223)])
-def test_the_backflip_parts_chain(zinogre, a, b):
-    assert rank(zinogre, a, b) <= 3
+@pytest.mark.parametrize("first_id, second_id", [(218, 219), (219, 220), (221, 222), (222, 223)])
+def test_the_backflip_parts_chain(zinogre, first_id, second_id):
+    assert rank(zinogre, first_id, second_id) <= 3
 
 
 def test_the_flinch_roll_parts_chain_crossed(zinogre):
@@ -133,18 +146,24 @@ def test_the_flinch_roll_parts_chain_crossed(zinogre):
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_the_topple_steps_meet(zinogre, side):
     """Fall, lie, get up: each step starts where the last ended, and the last ends upright."""
-    m = manifest.load(PORTS / "zinogre.toml")
-    ids = [m.clips[m.moves[f"topple_{side}{k}"].clip].source for k in ("", "_2", "_3")]
-    for a, b in zip(ids, ids[1:], strict=False):
-        assert dict(continuity.fits_after(zinogre, a))[b] < continuity.GOOD, (a, b)
-    idle = m.clips["idle"].source
+    port_manifest = manifest.load(PORTS / "zinogre.toml")
+    ids = [
+        port_manifest.clips[port_manifest.moves[f"topple_{side}{suffix}"].clip].source
+        for suffix in ("", "_2", "_3")
+    ]
+    for first_id, second_id in zip(ids, ids[1:], strict=False):
+        assert dict(continuity.fits_after(zinogre, first_id))[second_id] < continuity.GOOD, (
+            first_id,
+            second_id,
+        )
+    idle = port_manifest.clips["idle"].source
     assert dict(continuity.fits_after(zinogre, ids[-1]))[idle] < continuity.GOOD
 
 
 def test_the_whole_moveset_ranks_fast(zinogre):
     import time
 
-    t = time.perf_counter()
-    for a in zinogre.ids:
-        continuity.fits_after(zinogre, a)
-    assert time.perf_counter() - t < 1.0
+    start_time = time.perf_counter()
+    for clip_id in zinogre.ids:
+        continuity.fits_after(zinogre, clip_id)
+    assert time.perf_counter() - start_time < 1.0

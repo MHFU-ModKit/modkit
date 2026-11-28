@@ -22,7 +22,7 @@ import numpy as np
 from mhp_formats import FormatError, fu, pmo
 from mhp_formats.anim import Clip, Keyframe, Stream, Track
 from mhp_formats.pac import Pac
-from mhp_formats.psp.ge import Op
+from mhp_formats.psp.ge import Opcode
 from mhp_formats.psp.vtype import Vertices
 from mhp_formats.skeleton import Skeleton
 from numpy.typing import NDArray
@@ -106,79 +106,93 @@ class Report:
 
     def counts(self) -> dict[str, int]:
         """Findings per kind."""
-        return dict(Counter(f.kind for f in self.findings))
+        return dict(Counter(finding.kind for finding in self.findings))
 
     def groups(self) -> dict[int, list[Finding]]:
         """PMO findings per group."""
         out: dict[int, list[Finding]] = {}
-        for f in self.findings:
-            if f.kind.startswith("pmo.") and f.where:
-                out.setdefault(f.where[0], []).append(f)
+        for finding in self.findings:
+            if finding.kind.startswith("pmo.") and finding.where:
+                out.setdefault(finding.where[0], []).append(finding)
         return out
 
     def clips(self) -> dict[tuple[int, int], list[Finding]]:
         """Animation findings per `(stream, slot)`."""
         out: dict[tuple[int, int], list[Finding]] = {}
-        for f in self.findings:
-            if f.kind.startswith("anim.") and len(f.where) >= 2:
-                out.setdefault((f.where[0], f.where[1]), []).append(f)
+        for finding in self.findings:
+            if finding.kind.startswith("anim.") and len(finding.where) >= 2:
+                out.setdefault((finding.where[0], finding.where[1]), []).append(finding)
         return out
 
     def text(self, limit: int = 12) -> str:
         """Per kind: findings, items, and up to `limit` places with their detail, a whole part's
         first."""
-        model = [f for f in self.findings if not f.layout]
+        model = [finding for finding in self.findings if not finding.layout]
         if not self.findings:
             return "no differences"
         lines = [f"{len(model)} model findings, {len(self.findings) - len(model)} layout-only"]
         for layout in (False, True):
             by_kind: dict[str, list[Finding]] = {}
-            for f in self.findings:
-                if f.layout == layout:
-                    by_kind.setdefault(f.kind, []).append(f)
+            for finding in self.findings:
+                if finding.layout == layout:
+                    by_kind.setdefault(finding.kind, []).append(finding)
             if by_kind:
                 lines.append("layout only:" if layout else "model:")
             for kind, found in by_kind.items():
-                items = sum(f.count for f in found)
+                items = sum(finding.count for finding in found)
                 lines.append(f"  {kind}: {len(found)} findings, {items} items")
-                for f in sorted(found, key=lambda f: bool(f.where))[:limit]:
-                    lines.append(f"    {f.place()}: {f.detail}" if f.detail else f"    {f.place()}")
+                for finding in sorted(found, key=lambda finding: bool(finding.where))[:limit]:
+                    lines.append(
+                        f"    {finding.place()}: {finding.detail}"
+                        if finding.detail
+                        else f"    {finding.place()}"
+                    )
                 if len(found) > limit:
                     lines.append(f"    ... {len(found) - limit} more")
         return "\n".join(lines)
 
     def to_json(self) -> dict[str, Any]:
-        return {"counts": self.counts(), "findings": [asdict(f) for f in self.findings]}
+        return {"counts": self.counts(), "findings": [asdict(finding) for finding in self.findings]}
 
 
 def diff(old: bytes, new: bytes) -> Report:
     """Two monster PACs, entry by entry: skeleton, PMO, TMH, animation, the rest as bytes."""
-    a, b = Pac.from_bytes(old), Pac.from_bytes(new)
+    old_pac, new_pac = Pac.from_bytes(old), Pac.from_bytes(new)
     out: list[Finding] = []
-    if len(a.entries) != len(b.entries):
-        out.append(Finding("pac.entries", detail=f"{len(a.entries)} -> {len(b.entries)}"))
-    if a.align != b.align:
-        out.append(Finding("pac.align", detail=f"{a.align} -> {b.align}"))
-    if a.tail != b.tail:
-        out.append(Finding("pac.tail", detail=f"{len(a.tail)} -> {len(b.tail)} bytes"))
+    if len(old_pac.entries) != len(new_pac.entries):
+        out.append(
+            Finding("pac.entries", detail=f"{len(old_pac.entries)} -> {len(new_pac.entries)}")
+        )
+    if old_pac.align != new_pac.align:
+        out.append(Finding("pac.align", detail=f"{old_pac.align} -> {new_pac.align}"))
+    if old_pac.tail != new_pac.tail:
+        out.append(Finding("pac.tail", detail=f"{len(old_pac.tail)} -> {len(new_pac.tail)} bytes"))
     parts: dict[int, Callable[[bytes, bytes], list[Finding]]] = {
         SKELETON: _skeleton,
         MODEL: _model,
         TEXTURES: _textures,
         ANIMATION: _animation,
     }
-    for i, (x, y) in enumerate(zip(a.entries, b.entries, strict=False)):
-        if x == y:
+    for entry_index, (old_entry, new_entry) in enumerate(
+        zip(old_pac.entries, new_pac.entries, strict=False)
+    ):
+        if old_entry == new_entry:
             continue
-        compare = parts.get(i)
+        compare = parts.get(entry_index)
         if compare is None:
-            out.append(Finding("pac.entry", (i,), detail=f"{len(x)} -> {len(y)} bytes"))
+            out.append(
+                Finding(
+                    "pac.entry",
+                    (entry_index,),
+                    detail=f"{len(old_entry)} -> {len(new_entry)} bytes",
+                )
+            )
             continue
         try:
-            found = compare(x, y)
-        except FormatError as e:
-            found = [Finding("pac.entry", (i,), detail=f"does not decode: {e}")]
-        out += found or [Finding("pac.entry", (i,), detail="bytes differ", layout=True)]
+            found = compare(old_entry, new_entry)
+        except FormatError as error:
+            found = [Finding("pac.entry", (entry_index,), detail=f"does not decode: {error}")]
+        out += found or [Finding("pac.entry", (entry_index,), detail="bytes differ", layout=True)]
     return Report(out)
 
 
@@ -190,27 +204,47 @@ def _textures(old: bytes, new: bytes) -> list[Finding]:
 
 
 def _skeleton(old: bytes, new: bytes) -> list[Finding]:
-    a, b = Skeleton.from_bytes(old), Skeleton.from_bytes(new)
+    old_skeleton, new_skeleton = Skeleton.from_bytes(old), Skeleton.from_bytes(new)
     out = []
-    if len(a.bones) != len(b.bones):
-        out.append(Finding("skeleton.bones", detail=f"{len(a.bones)} -> {len(b.bones)}"))
-    for i, (x, y) in enumerate(zip(a.bones, b.bones, strict=False)):
+    if len(old_skeleton.bones) != len(new_skeleton.bones):
+        out.append(
+            Finding(
+                "skeleton.bones", detail=f"{len(old_skeleton.bones)} -> {len(new_skeleton.bones)}"
+            )
+        )
+    for bone_index, (old_bone, new_bone) in enumerate(
+        zip(old_skeleton.bones, new_skeleton.bones, strict=False)
+    ):
         fields = {
-            "skeleton.parent": (x.parent, y.parent),
-            "skeleton.position": (x.position, y.position),
-            "skeleton.stream": (x.stream, y.stream),
-            "skeleton.kind": (x.kind, y.kind),
-            "skeleton.links": ((x.child, x.sibling, x.link), (y.child, y.sibling, y.link)),
-            "skeleton.bind": ((x.rotation, x.scale, x.name), (y.rotation, y.scale, y.name)),
+            "skeleton.parent": (old_bone.parent, new_bone.parent),
+            "skeleton.position": (old_bone.position, new_bone.position),
+            "skeleton.stream": (old_bone.stream, new_bone.stream),
+            "skeleton.kind": (old_bone.kind, new_bone.kind),
+            "skeleton.links": (
+                (old_bone.child, old_bone.sibling, old_bone.link),
+                (new_bone.child, new_bone.sibling, new_bone.link),
+            ),
+            "skeleton.bind": (
+                (old_bone.rotation, old_bone.scale, old_bone.name),
+                (new_bone.rotation, new_bone.scale, new_bone.name),
+            ),
         }
-        for kind, (u, v) in fields.items():
-            if u != v:
-                out.append(Finding(kind, (i,), detail=f"{u} -> {v}"))
-    head = (a.params, a.params_count, a.magic), (b.params, b.params_count, b.magic)
+        for kind, (old_value, new_value) in fields.items():
+            if old_value != new_value:
+                out.append(Finding(kind, (bone_index,), detail=f"{old_value} -> {new_value}"))
+    head = (
+        (old_skeleton.params, old_skeleton.params_count, old_skeleton.magic),
+        (new_skeleton.params, new_skeleton.params_count, new_skeleton.magic),
+    )
     if head[0] != head[1]:
         out.append(Finding("skeleton.params", detail=f"{head[0]} -> {head[1]}"))
-    if a.tail != b.tail:
-        out.append(Finding("skeleton.tail", detail=f"{len(a.tail)} -> {len(b.tail)} bytes"))
+    if old_skeleton.tail != new_skeleton.tail:
+        out.append(
+            Finding(
+                "skeleton.tail",
+                detail=f"{len(old_skeleton.tail)} -> {len(new_skeleton.tail)} bytes",
+            )
+        )
     return out
 
 
@@ -231,39 +265,41 @@ class _Group:
     layout: dict[str, object]
 
     @classmethod
-    def read(cls, model: pmo.Pmo, g: int) -> _Group:
-        group, mesh = model.groups()[g], model.mesh_of(g)
+    def read(cls, model: pmo.Pmo, group_index: int) -> _Group:
+        group, mesh = model.groups()[group_index], model.mesh_of(group_index)
         vertices = group.block.vertices
-        vt = vertices.vtype
-        n = len(vertices)
-        positions = _rows(model.positions(g), n)
-        if vt.layout.position.codes[0] == "f":
+        vertex_type = vertices.vtype
+        vertex_count = len(vertices)
+        positions = _rows(model.positions(group_index), vertex_count)
+        if vertex_type.layout.position.codes[0] == "f":
             step = np.full(3, 1e-6) * np.maximum(np.abs(positions).max(initial=1.0), 1.0)
         else:
-            unit = Vertices(vt, position=[(1, 1, 1)]).positions(model.scale_of(g))[0]
+            unit = Vertices(vertex_type, position=[(1, 1, 1)]).positions(
+                model.scale_of(group_index)
+            )[0]
             step = np.abs(np.array(unit, dtype=np.float64))
         weights: list[dict[int, float]] = []
-        for vi in model.influences(g):
-            w: dict[int, float] = {}
-            for joint, weight in vi:
+        for vertex_influences in model.influences(group_index):
+            vertex_weights: dict[int, float] = {}
+            for joint, weight in vertex_influences:
                 if weight and joint >= 0:
-                    w[joint] = w.get(joint, 0.0) + weight
-            weights.append(w)
-        prims = [c for c in group.block.commands if c.op == Op.PRIM]
+                    vertex_weights[joint] = vertex_weights.get(joint, 0.0) + weight
+            weights.append(vertex_weights)
+        prims = [command for command in group.block.commands if command.op == Opcode.PRIM]
         return cls(
             positions=positions,
             step=step,
-            normals=_rows(vertices.normals(), n),
-            uvs=_rows(vertices.uvs(), n) * (mesh.uv_scale if vertices.texture else 1.0),
-            colors=_rows(vertices.colors(), n),
+            normals=_rows(vertices.normals(), vertex_count),
+            uvs=_rows(vertices.uvs(), vertex_count) * (mesh.uv_scale if vertices.texture else 1.0),
+            colors=_rows(vertices.colors(), vertex_count),
             weights=weights,
-            triangles=model.triangles(g),
+            triangles=model.triangles(group_index),
             layout={
-                "vtype": f"{vt.to_word():#08x}",
+                "vtype": f"{vertex_type.to_word():#08x}",
                 "prims": len(prims),
-                "prim types": sorted({c.arg >> 16 & 7 for c in prims}),
+                "prim types": sorted({command.arg >> 16 & 7 for command in prims}),
                 "indices": len(group.block.indices),
-                "vertex bytes": n * vt.stride,
+                "vertex bytes": vertex_count * vertex_type.stride,
                 "commands": len(group.block.commands),
                 "uv scale": mesh.uv_scale,
                 "palette": len(group.bones),
@@ -271,33 +307,37 @@ class _Group:
         )
 
 
-def _rows(rows: Sequence[Sequence[float]], n: int) -> Floats:
-    """`n` rows as an array, `(n, 0)` for an attribute the vertices lack."""
-    a = np.array(rows, dtype=np.float64)
-    return a.reshape(n, -1) if a.size else np.zeros((n, 0))
+def _rows(rows: Sequence[Sequence[float]], width: int) -> Floats:
+    """`width` rows as an array, `(n, 0)` for an attribute the vertices lack."""
+    array = np.array(rows, dtype=np.float64)
+    return array.reshape(width, -1) if array.size else np.zeros((width, 0))
 
 
 def _model(old: bytes, new: bytes) -> list[Finding]:
-    a, b = pmo.Pmo.from_bytes(old), pmo.Pmo.from_bytes(new)
+    old_model, new_model = pmo.Pmo.from_bytes(old), pmo.Pmo.from_bytes(new)
     out = []
-    ga, gb = a.groups(), b.groups()
-    if len(ga) != len(gb):
+    old_groups, new_groups = old_model.groups(), new_model.groups()
+    if len(old_groups) != len(new_groups):
         out.append(
-            Finding("pmo.groups", count=abs(len(ga) - len(gb)), detail=f"{len(ga)} -> {len(gb)}")
+            Finding(
+                "pmo.groups",
+                count=abs(len(old_groups) - len(new_groups)),
+                detail=f"{len(old_groups)} -> {len(new_groups)}",
+            )
         )
-    for g in range(min(len(ga), len(gb))):
-        out += _group(a, b, g)
+    for group_index in range(min(len(old_groups), len(new_groups))):
+        out += _group(old_model, new_model, group_index)
     layout = []
-    for name, u, v in (
+    for name, old_value, new_value in (
         ("bytes", len(old), len(new)),
-        ("scale", a.scale, b.scale),
-        ("clip", a.clip, b.clip),
-        ("meshes", len(a.meshes), len(b.meshes)),
-        ("materials", len(a.materials), len(b.materials)),
-        ("canonical", _canonical(a, old), _canonical(b, new)),
+        ("scale", old_model.scale, new_model.scale),
+        ("clip", old_model.clip, new_model.clip),
+        ("meshes", len(old_model.meshes), len(new_model.meshes)),
+        ("materials", len(old_model.materials), len(new_model.materials)),
+        ("canonical", _canonical(old_model, old), _canonical(new_model, new)),
     ):
-        if u != v:
-            layout.append(f"{name} {u} -> {v}")
+        if old_value != new_value:
+            layout.append(f"{name} {old_value} -> {new_value}")
     if layout:
         out.append(Finding("pmo.layout", detail=", ".join(layout), layout=True))
     return out
@@ -308,67 +348,95 @@ def _canonical(model: pmo.Pmo, data: bytes) -> bool:
     return model.to_bytes() == data
 
 
-def _group(a: pmo.Pmo, b: pmo.Pmo, g: int) -> list[Finding]:
-    x, y = _Group.read(a, g), _Group.read(b, g)
+def _group(old_model: pmo.Pmo, new_model: pmo.Pmo, group_index: int) -> list[Finding]:
+    old_group, new_group = _Group.read(old_model, group_index), _Group.read(new_model, group_index)
     out = []
-    where = (g,)
-    ma, mb = a.material(g), b.material(g)
-    if _material(ma) != _material(mb):
-        out.append(Finding("pmo.material", where, detail=f"{_material(ma)} -> {_material(mb)}"))
-    ta, tb = (None if m is None else m.texture for m in (ma, mb))
-    if ta != tb:
-        out.append(Finding("pmo.texture", where, detail=f"{ta} -> {tb}"))
-    mesh_a, mesh_b = a.mesh_of(g), b.mesh_of(g)
-    if (mesh_a.lighting, mesh_a.blend) != (mesh_b.lighting, mesh_b.blend):
-        detail = f"lighting/blend {mesh_a.lighting:#x}/{mesh_a.blend:#x} -> "
+    where = (group_index,)
+    old_material, new_material = old_model.material(group_index), new_model.material(group_index)
+    if _material(old_material) != _material(new_material):
         out.append(
-            Finding("pmo.mesh", where, detail=detail + f"{mesh_b.lighting:#x}/{mesh_b.blend:#x}")
+            Finding(
+                "pmo.material",
+                where,
+                detail=f"{_material(old_material)} -> {_material(new_material)}",
+            )
+        )
+    old_texture, new_texture = (
+        None if material is None else material.texture for material in (old_material, new_material)
+    )
+    if old_texture != new_texture:
+        out.append(Finding("pmo.texture", where, detail=f"{old_texture} -> {new_texture}"))
+    old_mesh, new_mesh = old_model.mesh_of(group_index), new_model.mesh_of(group_index)
+    if (old_mesh.lighting, old_mesh.blend) != (new_mesh.lighting, new_mesh.blend):
+        detail = f"lighting/blend {old_mesh.lighting:#x}/{old_mesh.blend:#x} -> "
+        out.append(
+            Finding(
+                "pmo.mesh", where, detail=detail + f"{new_mesh.lighting:#x}/{new_mesh.blend:#x}"
+            )
         )
 
-    tol = STEPS * np.maximum(x.step, y.step)
-    point, pairs = _match(x, y, tol)
-    na, nb = len(x.positions), len(y.positions)
+    tol = STEPS * np.maximum(old_group.step, new_group.step)
+    point, pairs = _match(old_group, new_group, tol)
+    old_count, new_count = len(old_group.positions), len(new_group.positions)
     paired = len(pairs)
-    if na != nb or paired != na:
-        detail = f"{na} -> {nb}, {na - paired} old and {nb - paired} new without a match"
-        out.append(Finding("pmo.vertices", where, max(na, nb) - paired, detail))
+    if old_count != new_count or paired != old_count:
+        detail = (
+            f"{old_count} -> {new_count}, {old_count - paired} old and {new_count - paired} "
+            "new without a match"
+        )
+        out.append(Finding("pmo.vertices", where, max(old_count, new_count) - paired, detail))
     if pairs:
-        i = np.array([p for p, _ in pairs])
-        j = np.array([q for _, q in pairs])
-        out += _positions(x, y, i, j, where)
-        out += _vectors("pmo.normals", x.normals, y.normals, i, j, where)
-        out += _vectors("pmo.uvs", x.uvs, y.uvs, i, j, where)
-        out += _vectors("pmo.colors", x.colors, y.colors, i, j, where)
-        out += _weights(x, y, pairs, where)
-    out += _triangles(x, y, point, where)
-    if x.layout != y.layout:
+        x_indices = np.array([x_vertex for x_vertex, _ in pairs])
+        y_indices = np.array([y_vertex for _, y_vertex in pairs])
+        out += _positions(old_group, new_group, x_indices, y_indices, where)
+        out += _vectors(
+            "pmo.normals", old_group.normals, new_group.normals, x_indices, y_indices, where
+        )
+        out += _vectors("pmo.uvs", old_group.uvs, new_group.uvs, x_indices, y_indices, where)
+        out += _vectors(
+            "pmo.colors", old_group.colors, new_group.colors, x_indices, y_indices, where
+        )
+        out += _weights(old_group, new_group, pairs, where)
+    out += _triangles(old_group, new_group, point, where)
+    if old_group.layout != new_group.layout:
         changed = [
-            f"{k} {x.layout[k]} -> {y.layout[k]}" for k in x.layout if x.layout[k] != y.layout[k]
+            f"{key} {old_group.layout[key]} -> {new_group.layout[key]}"
+            for key in old_group.layout
+            if old_group.layout[key] != new_group.layout[key]
         ]
         out.append(Finding("pmo.layout", where, detail=", ".join(changed), layout=True))
     return out
 
 
-def _material(m: pmo.Material | None) -> str:
-    return "none" if m is None else f"{m.color:08x}/{m.shadow:08x}"
+def _material(material: pmo.Material | None) -> str:
+    return "none" if material is None else f"{material.color:08x}/{material.shadow:08x}"
 
 
-def _match(x: _Group, y: _Group, tol: Floats) -> tuple[NDArray[np.intp], list[tuple[int, int]]]:
+def _match(
+    old_group: _Group, new_group: _Group, tol: Floats
+) -> tuple[NDArray[np.intp], list[tuple[int, int]]]:
     """The point of every vertex (old ones first, then new ones), and old-new vertex pairs."""
-    na = len(x.positions)
-    point = _points(np.concatenate([x.positions, y.positions]), tol)
+    old_count = len(old_group.positions)
+    point = _points(np.concatenate([old_group.positions, new_group.positions]), tol)
     candidates = []
-    for p in range(na):
-        for q in np.flatnonzero(point[na:] == point[p]):
-            candidates.append((_distance(x, y, p, int(q)), abs(p - int(q)), p, int(q)))
+    for old_vertex in range(old_count):
+        for new_vertex in np.flatnonzero(point[old_count:] == point[old_vertex]):
+            candidates.append(
+                (
+                    _distance(old_group, new_group, old_vertex, int(new_vertex)),
+                    abs(old_vertex - int(new_vertex)),
+                    old_vertex,
+                    int(new_vertex),
+                )
+            )
     pairs = _greedy(candidates)
     # a vertex that moved further keeps its partner when everything else about it agrees
-    left_a = set(range(na)) - {p for p, _ in pairs}
-    left_b = set(range(len(y.positions))) - {q for _, q in pairs}
-    for p in sorted(left_a & left_b):
-        if _distance(x, y, p, p) == 0.0:
-            pairs.append((p, p))
-            point[point == point[na + p]] = point[p]
+    left_old = set(range(old_count)) - {old_vertex for old_vertex, _ in pairs}
+    left_new = set(range(len(new_group.positions))) - {new_vertex for _, new_vertex in pairs}
+    for old_vertex in sorted(left_old & left_new):
+        if _distance(old_group, new_group, old_vertex, old_vertex) == 0.0:
+            pairs.append((old_vertex, old_vertex))
+            point[point == point[old_count + old_vertex]] = point[old_vertex]
     return point, sorted(pairs)
 
 
@@ -377,59 +445,74 @@ def _points(positions: Floats, tol: Floats) -> NDArray[np.intp]:
     its lowest member. A sweep along x, so a large group does not need a square matrix."""
     parent = list(range(len(positions)))
 
-    def root(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
+    def root(vertex: int) -> int:
+        while parent[vertex] != vertex:
+            parent[vertex] = parent[parent[vertex]]
+            vertex = parent[vertex]
+        return vertex
 
     order = np.argsort(positions[:, 0], kind="stable")
-    xs = positions[order, 0]
-    ends = np.searchsorted(xs, xs + tol[0], side="right")
-    for k, i in enumerate(order):
-        rest = order[k + 1 : ends[k]]
-        close = rest[(np.abs(positions[rest, 1:] - positions[i, 1:]) <= tol[1:]).all(axis=1)]
-        for j in close:
-            a, b = root(int(i)), root(int(j))
-            parent[max(a, b)] = min(a, b)
-    return np.array([root(i) for i in range(len(positions))], dtype=np.intp)
+    x_values = positions[order, 0]
+    ends = np.searchsorted(x_values, x_values + tol[0], side="right")
+    for rank, vertex in enumerate(order):
+        rest = order[rank + 1 : ends[rank]]
+        close = rest[(np.abs(positions[rest, 1:] - positions[vertex, 1:]) <= tol[1:]).all(axis=1)]
+        for neighbour in close:
+            first_root, second_root = root(int(vertex)), root(int(neighbour))
+            parent[max(first_root, second_root)] = min(first_root, second_root)
+    return np.array([root(vertex) for vertex in range(len(positions))], dtype=np.intp)
 
 
-def _distance(x: _Group, y: _Group, p: int, q: int) -> float:
-    d = float(np.abs(x.uvs[p] - y.uvs[q]).sum()) if x.uvs.size and y.uvs.size else 0.0
-    if x.normals.size and y.normals.size:
-        d += float(np.abs(x.normals[p] - y.normals[q]).sum())
-    wa, wb = x.weights[p], y.weights[q]
-    d += sum(abs(wa.get(k, 0.0) - wb.get(k, 0.0)) for k in wa.keys() | wb.keys())
-    if x.colors.size and y.colors.size:
-        d += float(np.abs(x.colors[p] - y.colors[q]).sum()) / 255
-    return d
+def _distance(old_group: _Group, new_group: _Group, old_vertex: int, new_vertex: int) -> float:
+    distance = (
+        float(np.abs(old_group.uvs[old_vertex] - new_group.uvs[new_vertex]).sum())
+        if old_group.uvs.size and new_group.uvs.size
+        else 0.0
+    )
+    if old_group.normals.size and new_group.normals.size:
+        distance += float(
+            np.abs(old_group.normals[old_vertex] - new_group.normals[new_vertex]).sum()
+        )
+    old_weights, new_weights = old_group.weights[old_vertex], new_group.weights[new_vertex]
+    distance += sum(
+        abs(old_weights.get(joint, 0.0) - new_weights.get(joint, 0.0))
+        for joint in old_weights.keys() | new_weights.keys()
+    )
+    if old_group.colors.size and new_group.colors.size:
+        distance += (
+            float(np.abs(old_group.colors[old_vertex] - new_group.colors[new_vertex]).sum()) / 255
+        )
+    return distance
 
 
 def _greedy(candidates: list[tuple[float, int, int, int]]) -> list[tuple[int, int]]:
     used_a: set[int] = set()
-    used_b: set[int] = set()
+    used_new: set[int] = set()
     pairs = []
-    for _, _, p, q in sorted(candidates):
-        if p not in used_a and q not in used_b:
-            used_a.add(p)
-            used_b.add(q)
-            pairs.append((p, q))
+    for _, _, old_vertex, new_vertex in sorted(candidates):
+        if old_vertex not in used_a and new_vertex not in used_new:
+            used_a.add(old_vertex)
+            used_new.add(new_vertex)
+            pairs.append((old_vertex, new_vertex))
     return pairs
 
 
 def _positions(
-    x: _Group, y: _Group, i: NDArray[np.intp], j: NDArray[np.intp], where: tuple[int, ...]
+    old_group: _Group,
+    new_group: _Group,
+    x_indices: NDArray[np.intp],
+    y_indices: NDArray[np.intp],
+    where: tuple[int, ...],
 ) -> list[Finding]:
-    delta = np.abs(x.positions[i] - y.positions[j])
+    delta = np.abs(old_group.positions[x_indices] - new_group.positions[y_indices])
     moved = int((delta > 0).any(axis=1).sum())
     if not moved:
         return []
-    norm = np.linalg.norm(x.positions[i], axis=1)
+    norm = np.linalg.norm(old_group.positions[x_indices], axis=1)
     rel = np.linalg.norm(delta, axis=1) / np.where(norm > 0, norm, 1.0)
-    steps = float((delta / np.maximum(x.step, y.step)).max())
+    steps = float((delta / np.maximum(old_group.step, new_group.step)).max())
     detail = (
-        f"{moved} of {len(i)} vertices, max {delta.max():.4g} ({steps:.2f} steps), "
+        f"{moved} of {len(x_indices)} vertices, max {delta.max():.4g} ({steps:.2f} steps), "
         f"relative {rel.max():.3g}"
     )
     return [Finding("pmo.positions", where, moved, detail)]
@@ -437,35 +520,48 @@ def _positions(
 
 def _vectors(
     kind: str,
-    a: Floats,
-    b: Floats,
-    i: NDArray[np.intp],
-    j: NDArray[np.intp],
+    old_values: Floats,
+    new_values: Floats,
+    x_indices: NDArray[np.intp],
+    y_indices: NDArray[np.intp],
     where: tuple[int, ...],
 ) -> list[Finding]:
-    if a.shape[1] != b.shape[1]:
-        return [Finding(kind, where, len(i), f"{a.shape[1]} -> {b.shape[1]} components")]
-    if not a.shape[1]:
+    if old_values.shape[1] != new_values.shape[1]:
+        return [
+            Finding(
+                kind,
+                where,
+                len(x_indices),
+                f"{old_values.shape[1]} -> {new_values.shape[1]} components",
+            )
+        ]
+    if not old_values.shape[1]:
         return []
-    delta = np.abs(a[i] - b[j])
+    delta = np.abs(old_values[x_indices] - new_values[y_indices])
     changed = int((delta > 0).any(axis=1).sum())
     if not changed:
         return []
-    return [Finding(kind, where, changed, f"{changed} of {len(i)} vertices, max {delta.max():.4g}")]
+    return [
+        Finding(
+            kind, where, changed, f"{changed} of {len(x_indices)} vertices, max {delta.max():.4g}"
+        )
+    ]
 
 
 def _weights(
-    x: _Group, y: _Group, pairs: list[tuple[int, int]], where: tuple[int, ...]
+    old_group: _Group, new_group: _Group, pairs: list[tuple[int, int]], where: tuple[int, ...]
 ) -> list[Finding]:
     joints = value = 0
     worst = 0.0
-    for p, q in pairs:
-        wa, wb = x.weights[p], y.weights[q]
-        if wa.keys() != wb.keys():
+    for old_vertex, new_vertex in pairs:
+        old_weights, new_weights = old_group.weights[old_vertex], new_group.weights[new_vertex]
+        if old_weights.keys() != new_weights.keys():
             joints += 1
-        elif wa != wb:
+        elif old_weights != new_weights:
             value += 1
-            worst = max(worst, max(abs(wa[k] - wb[k]) for k in wa))
+            worst = max(
+                worst, max(abs(old_weights[joint] - new_weights[joint]) for joint in old_weights)
+            )
     if not joints + value:
         return []
     detail = f"{joints} vertices ride other joints, {value} other weights (max {worst:.4g})"
@@ -473,27 +569,29 @@ def _weights(
 
 
 def _triangles(
-    x: _Group, y: _Group, point: NDArray[np.intp], where: tuple[int, ...]
+    old_group: _Group, new_group: _Group, point: NDArray[np.intp], where: tuple[int, ...]
 ) -> list[Finding]:
-    na = len(x.positions)
-    old = _oriented(point[list(t)] for t in x.triangles)
-    new = _oriented(point[[na + v for v in t]] for t in y.triangles)
-    keys = {k for k, _ in old} | {k for k, _ in new}
+    old_count = len(old_group.positions)
+    old = _oriented(point[list(triangle)] for triangle in old_group.triangles)
+    new = _oriented(
+        point[[old_count + vertex for vertex in triangle]] for triangle in new_group.triangles
+    )
+    keys = {key for key, _ in old} | {key for key, _ in new}
     missing = added = mirrored = duplicated = 0
     for key in keys:
-        o = (old[key, True], old[key, False])
-        n = (new[key, True], new[key, False])
-        if o == n:
+        old_counts = (old[key, True], old[key, False])
+        new_counts = (new[key, True], new[key, False])
+        if old_counts == new_counts:
             continue
-        if not sum(n):
-            missing += sum(o)
-        elif not sum(o):
-            added += sum(n)
+        if not sum(new_counts):
+            missing += sum(old_counts)
+        elif not sum(old_counts):
+            added += sum(new_counts)
         else:
-            if sum(o) != sum(n):
-                duplicated += abs(sum(o) - sum(n))
-            if (o[0] > 0, o[1] > 0) != (n[0] > 0, n[1] > 0):
-                mirrored += min(sum(o), sum(n))
+            if sum(old_counts) != sum(new_counts):
+                duplicated += abs(sum(old_counts) - sum(new_counts))
+            if (old_counts[0] > 0, old_counts[1] > 0) != (new_counts[0] > 0, new_counts[1] > 0):
+                mirrored += min(sum(old_counts), sum(new_counts))
     out = []
     for kind, count in (
         ("pmo.triangles.missing", missing),
@@ -510,46 +608,70 @@ def _triangles(
 def _oriented(triangles: Iterable[NDArray[np.intp]]) -> Counter[tuple[tuple[int, int, int], bool]]:
     """(corner points sorted, winding) of each non-degenerate triangle."""
     out: Counter[tuple[tuple[int, int, int], bool]] = Counter()
-    for t in triangles:
-        a, b, c = (int(v) for v in t)
-        if a == b or b == c or a == c:
+    for triangle in triangles:
+        first, second, third = (int(vertex) for vertex in triangle)
+        if first == second or second == third or first == third:
             continue
-        key = tuple(sorted((a, b, c)))
-        out[(key[0], key[1], key[2]), (a, b, c) in _rotations(key)] += 1
+        key = tuple(sorted((first, second, third)))
+        out[(key[0], key[1], key[2]), (first, second, third) in _rotations(key)] += 1
     return out
 
 
-def _rotations(t: Sequence[int]) -> tuple[tuple[int, int, int], ...]:
-    a, b, c = t
-    return (a, b, c), (b, c, a), (c, a, b)
+def _rotations(triangle: Sequence[int]) -> tuple[tuple[int, int, int], ...]:
+    first, second, third = triangle
+    return (first, second, third), (second, third, first), (third, first, second)
 
 
 # animation -----------------------------------------------------------------------------------
 
 
 def _animation(old: bytes, new: bytes) -> list[Finding]:
-    a, b = fu.Anim.from_bytes(old), fu.Anim.from_bytes(new)
+    old_anim, new_anim = fu.Anim.from_bytes(old), fu.Anim.from_bytes(new)
     out = []
-    if len(a.streams) != len(b.streams):
-        out.append(Finding("anim.streams", detail=f"{len(a.streams)} -> {len(b.streams)} streams"))
-    for s, (x, y) in enumerate(zip(a.streams, b.streams, strict=False)):
-        if len(x) != len(y):
-            out.append(Finding("anim.streams", (s,), detail=f"{len(x)} -> {len(y)} slots"))
-        both = {i for i, (u, v) in enumerate(zip(x, y, strict=False)) if u and v}
-        if _sharing(x, both) != _sharing(y, both):
-            out.append(Finding("anim.layout", (s,), detail="slots share other clips", layout=True))
-        for slot, (u, v) in enumerate(zip_longest(x, y)):
-            if u is None and v is None:
-                continue
-            if v is None:
-                out.append(Finding("anim.clip.missing", (s, slot)))
-            elif u is None:
-                out.append(Finding("anim.clip.added", (s, slot)))
-            else:
-                out += _clip(u, v, (s, slot))
-    if a.tail != b.tail:
+    if len(old_anim.streams) != len(new_anim.streams):
         out.append(
-            Finding("anim.layout", detail=f"tail {len(a.tail)} -> {len(b.tail)} bytes", layout=True)
+            Finding(
+                "anim.streams", detail=f"{len(old_anim.streams)} -> {len(new_anim.streams)} streams"
+            )
+        )
+    for stream_index, (old_stream, new_stream) in enumerate(
+        zip(old_anim.streams, new_anim.streams, strict=False)
+    ):
+        if len(old_stream) != len(new_stream):
+            out.append(
+                Finding(
+                    "anim.streams",
+                    (stream_index,),
+                    detail=f"{len(old_stream)} -> {len(new_stream)} slots",
+                )
+            )
+        both = {
+            slot
+            for slot, (old_clip, new_clip) in enumerate(zip(old_stream, new_stream, strict=False))
+            if old_clip and new_clip
+        }
+        if _sharing(old_stream, both) != _sharing(new_stream, both):
+            out.append(
+                Finding(
+                    "anim.layout", (stream_index,), detail="slots share other clips", layout=True
+                )
+            )
+        for slot, (old_clip, new_clip) in enumerate(zip_longest(old_stream, new_stream)):
+            if old_clip is None and new_clip is None:
+                continue
+            if new_clip is None:
+                out.append(Finding("anim.clip.missing", (stream_index, slot)))
+            elif old_clip is None:
+                out.append(Finding("anim.clip.added", (stream_index, slot)))
+            else:
+                out += _clip(old_clip, new_clip, (stream_index, slot))
+    if old_anim.tail != new_anim.tail:
+        out.append(
+            Finding(
+                "anim.layout",
+                detail=f"tail {len(old_anim.tail)} -> {len(new_anim.tail)} bytes",
+                layout=True,
+            )
         )
     return out
 
@@ -557,43 +679,51 @@ def _animation(old: bytes, new: bytes) -> list[Finding]:
 def _sharing(stream: Stream, slots: set[int]) -> dict[int, int]:
     """For each of `slots`, the first of them holding the same clip object."""
     first: dict[int, int] = {}
-    return {i: first.setdefault(id(stream[i]), i) for i in sorted(slots)}
+    return {slot: first.setdefault(id(stream[slot]), slot) for slot in sorted(slots)}
 
 
-def _clip(a: Clip, b: Clip, where: tuple[int, int]) -> list[Finding]:
+def _clip(old_clip: Clip, new_clip: Clip, where: tuple[int, int]) -> list[Finding]:
     out = []
-    if len(a.tracks) != len(b.tracks):
+    if len(old_clip.tracks) != len(new_clip.tracks):
         out.append(
             Finding(
                 "anim.tracks",
                 where,
-                abs(len(a.tracks) - len(b.tracks)),
-                f"{len(a.tracks)} -> {len(b.tracks)}",
+                abs(len(old_clip.tracks) - len(new_clip.tracks)),
+                f"{len(old_clip.tracks)} -> {len(new_clip.tracks)}",
             )
         )
-    if a.loop != b.loop:
-        out.append(Finding("anim.loop", where, detail=f"{a.loop} -> {b.loop}"))
-    if a.loop_start != b.loop_start:
-        out.append(Finding("anim.loop_start", where, detail=f"{a.loop_start} -> {b.loop_start}"))
+    if old_clip.loop != new_clip.loop:
+        out.append(Finding("anim.loop", where, detail=f"{old_clip.loop} -> {new_clip.loop}"))
+    if old_clip.loop_start != new_clip.loop_start:
+        out.append(
+            Finding(
+                "anim.loop_start", where, detail=f"{old_clip.loop_start} -> {new_clip.loop_start}"
+            )
+        )
     channels: list[int] = []
     keys: list[int] = []
     count = 0
     worst = 0
     order = False
-    for t, (x, y) in enumerate(zip(a.tracks, b.tracks, strict=False)):
-        ca, cb = _channels(x), _channels(y)
-        if ca.keys() != cb.keys():
-            channels.append(t)
+    for track_index, (old_track, new_track) in enumerate(
+        zip(old_clip.tracks, new_clip.tracks, strict=False)
+    ):
+        old_channels, new_channels = _channels(old_track), _channels(new_track)
+        if old_channels.keys() != new_channels.keys():
+            channels.append(track_index)
         differ = False
-        for bit in ca.keys() & cb.keys():
-            n, delta = _keyframes(ca[bit], cb[bit])
-            if n:
-                count += n
+        for bit in old_channels.keys() & new_channels.keys():
+            count_difference, delta = _keyframes(old_channels[bit], new_channels[bit])
+            if count_difference:
+                count += count_difference
                 worst = max(worst, delta)
                 differ = True
         if differ:
-            keys.append(t)
-        order |= ca == cb and [c.bit for c in x.channels] != [c.bit for c in y.channels]
+            keys.append(track_index)
+        order |= old_channels == new_channels and [
+            channel.bit for channel in old_track.channels
+        ] != [channel.bit for channel in new_track.channels]
     if channels:
         out.append(Finding("anim.channels", where, len(channels), f"tracks {_ranges(channels)}"))
     if keys:
@@ -605,26 +735,26 @@ def _clip(a: Clip, b: Clip, where: tuple[int, int]) -> list[Finding]:
 
 
 def _channels(track: Track) -> dict[int, list[Keyframe]]:
-    return {c.bit: c.keyframes for c in track.channels}
+    return {channel.bit: channel.keyframes for channel in track.channels}
 
 
-def _keyframes(a: list[Keyframe], b: list[Keyframe]) -> tuple[int, int]:
+def _keyframes(old_keys: list[Keyframe], new_keys: list[Keyframe]) -> tuple[int, int]:
     """Keyframes that differ, and the largest raw value change between matching ones."""
-    n = abs(len(a) - len(b))
+    difference = abs(len(old_keys) - len(new_keys))
     worst = 0
-    for x, y in zip(a, b, strict=False):
-        if x != y:
-            n += 1
-            worst = max(worst, abs(x.value - y.value))
-    return n, worst
+    for old_key, new_key in zip(old_keys, new_keys, strict=False):
+        if old_key != new_key:
+            difference += 1
+            worst = max(worst, abs(old_key.value - new_key.value))
+    return difference, worst
 
 
 def _ranges(values: list[int]) -> str:
     """`[1, 2, 3, 7]` as `1-3,7`."""
     runs: list[list[int]] = []
-    for v in values:
-        if runs and v == runs[-1][-1] + 1:
-            runs[-1].append(v)
+    for value in values:
+        if runs and value == runs[-1][-1] + 1:
+            runs[-1].append(value)
         else:
-            runs.append([v])
-    return ",".join(str(r[0]) if len(r) == 1 else f"{r[0]}-{r[-1]}" for r in runs)
+            runs.append([value])
+    return ",".join(str(run[0]) if len(run) == 1 else f"{run[0]}-{run[-1]}" for run in runs)

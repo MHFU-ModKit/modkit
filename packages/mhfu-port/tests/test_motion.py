@@ -22,49 +22,63 @@ BODY = (0, 2, 4)
 
 
 def track(*bits: int, value: int = 1, frames: tuple[int, ...] = (0, 10)) -> Track:
-    return Track([Channel(bit, [Keyframe(value, f) for f in frames]) for bit in bits])
+    return Track([Channel(bit, [Keyframe(value, frame) for frame in frames]) for bit in bits])
 
 
-def clip(n: int, frames: tuple[int, ...] = (0, 10), loop_start: float = 0.0) -> Clip:
-    """`n` tracks, track `i` keyed at value `i` so it can be followed."""
-    return Clip([track(*ROT, value=i, frames=frames) for i in range(n)], 1, loop_start)
+def clip(track_count: int, frames: tuple[int, ...] = (0, 10), loop_start: float = 0.0) -> Clip:
+    """`track_count` tracks, track `i` keyed at value `i` so it can be followed."""
+    return Clip(
+        [track(*ROT, value=index, frames=frames) for index in range(track_count)], 1, loop_start
+    )
 
 
 def host(slots: dict[int, set[int]], count: int = 8) -> fu.Anim:
     """Six streams of `count` slots; `slots` fills a stream's slots with a placeholder."""
     streams: list[list[Clip | None]] = [[None] * count for _ in range(6)]
-    for si, filled in slots.items():
+    for stream_index, filled in slots.items():
         for slot in filled:
-            streams[si][slot] = Clip()
+            streams[stream_index][slot] = Clip()
     return fu.Anim(streams)
 
 
 def whole(anim: fu.Anim, parts: Sequence[int], slot: int = 0) -> Clip:
     """The slot's clip over a rig whose parts have these widths."""
-    skeleton = Skeleton([Bone(stream=k) for k, width in enumerate(parts) for _ in range(width)])
+    skeleton = Skeleton(
+        [Bone(stream=stream) for stream, width in enumerate(parts) for _ in range(width)]
+    )
     out = rig_clip(anim, slot, skeleton)
     assert out is not None
     return out
 
 
-def one(c: Clip) -> tuple[dict[int, Clip], dict[int, int]]:
-    """`c` as clip 7, in entry 0."""
-    return {7: c}, {0: 7}
+def one(source_clip: Clip) -> tuple[dict[int, Clip], dict[int, int]]:
+    """`source_clip` as clip 7, in entry 0."""
+    return {7: source_clip}, {0: 7}
 
 
 def test_split():
-    out = motion.build(*one(clip(4)), host({si: {0} for si in BODY}), [2, 1, 1])
-    assert [len(s[0].tracks) if s[0] else None for s in out.streams] == [2, None, 1, None, 1, None]
+    out = motion.build(*one(clip(4)), host({stream_index: {0} for stream_index in BODY}), [2, 1, 1])
+    assert [len(stream[0].tracks) if stream[0] else None for stream in out.streams] == [
+        2,
+        None,
+        1,
+        None,
+        1,
+        None,
+    ]
     assert whole(out, [2, 1, 1]) == Clip(clip(4).tracks, 1, 0.0)
 
 
 def test_map_and_rest():
     donor = clip(3, frames=(0, 7, 40))
     out = motion.build(
-        *one(donor), host({si: {0} for si in BODY}), [2, 2, 1], {1: 2, 2: 0, 3: None}
+        *one(donor),
+        host({stream_index: {0} for stream_index in BODY}),
+        [2, 2, 1],
+        {1: 2, 2: 0, 3: None},
     )
     tracks = whole(out, [2, 2, 1]).tracks
-    assert [t.channels[0].keyframes[0].value for t in tracks] == [0, 2, 0, 0, 0]
+    assert [track.channels[0].keyframes[0].value for track in tracks] == [0, 2, 0, 0, 0]
     assert tracks[1] == donor.tracks[2] and tracks[2] == donor.tracks[0]
     assert tracks[0] == tracks[3] == tracks[4] == motion.rest(40)
     assert tracks[4].mask == sum(ROT)
@@ -83,41 +97,54 @@ def test_rest_span_without_keys():
 
 def test_channels():
     donor = Clip(
-        [Track([Channel(b, [Keyframe(0, 5)]) for b in (0x100, *SCALE, 0x040, 0x008, 0x001)])]
+        [Track([Channel(bit, [Keyframe(0, 5)]) for bit in (0x100, *SCALE, 0x040, 0x008, 0x001)])]
     )
     tracks = whole(motion.build(*one(donor), host({0: {0}}), [1]), [1]).tracks
-    assert [c.bit for c in tracks[0].channels] == [0x001, 0x008, 0x040, 0x100]
+    assert [channel.bit for channel in tracks[0].channels] == [0x001, 0x008, 0x040, 0x100]
 
 
 def test_entries():
-    a, b = clip(1, frames=(0, 4)), clip(1, frames=(0, 6))
-    out = motion.build({1: a, 205: b}, {3: 1, 102: 205, 5: 1}, host({0: {0, 2, 3}}), [1])
-    s, odd = out.streams[0], out.streams[1]
-    assert s[3] is s[5] and s[3] is not None and s[3].tracks == a.tracks
-    assert odd[2] is not None and odd[2].tracks == b.tracks
-    assert [i for i, c in enumerate(s) if c] == [3, 5] and sum(c is not None for c in odd) == 1
+    first_clip, second_clip = clip(1, frames=(0, 4)), clip(1, frames=(0, 6))
+    out = motion.build(
+        {1: first_clip, 205: second_clip}, {3: 1, 102: 205, 5: 1}, host({0: {0, 2, 3}}), [1]
+    )
+    stream, odd = out.streams[0], out.streams[1]
+    assert (
+        stream[3] is stream[5] and stream[3] is not None and stream[3].tracks == first_clip.tracks
+    )
+    assert odd[2] is not None and odd[2].tracks == second_clip.tracks
+    assert [index for index, slot_clip in enumerate(stream) if slot_clip] == [3, 5] and sum(
+        slot_clip is not None for slot_clip in odd
+    ) == 1
     assert motion.filled(out) == [3, 5, 102]
 
 
 def test_keep_host():
-    h = host({0: {0, 2}, 2: {0, 2}})
-    out = motion.build(*one(clip(2)), h, [1, 1], keep_host=True)
-    assert out.streams[0][2] is h.streams[0][2] and out.streams[2][2] is h.streams[2][2]
-    assert out.streams[0][0] is not h.streams[0][0]
-    empty = motion.build(*one(clip(2)), h, [1, 1])
+    host_info = host({0: {0, 2}, 2: {0, 2}})
+    out = motion.build(*one(clip(2)), host_info, [1, 1], keep_host=True)
+    assert (
+        out.streams[0][2] is host_info.streams[0][2]
+        and out.streams[2][2] is host_info.streams[2][2]
+    )
+    assert out.streams[0][0] is not host_info.streams[0][0]
+    empty = motion.build(*one(clip(2)), host_info, [1, 1])
     assert empty.streams[0][2] is None
 
 
 def test_host_slot_counts():
     streams: list[list[Clip | None]] = [[Clip()] * 3, [], [None] * 5]
     out = motion.build(*one(clip(1)), fu.Anim(streams), [1])
-    assert [len(s) for s in out.streams] == [3, 0, 5]
+    assert [len(stream) for stream in out.streams] == [3, 0, 5]
 
 
 def test_loop_start():
-    out = motion.build(*one(clip(2, loop_start=12.5)), host({si: {0} for si in BODY}), [1, 1, 0])
-    assert [s[0].loop_start for s in out.streams if s[0]] == [12.5, 12.5]
-    assert all(s[0] is None for s in out.streams[4:])
+    out = motion.build(
+        *one(clip(2, loop_start=12.5)),
+        host({stream_index: {0} for stream_index in BODY}),
+        [1, 1, 0],
+    )
+    assert [stream[0].loop_start for stream in out.streams if stream[0]] == [12.5, 12.5]
+    assert all(stream[0] is None for stream in out.streams[4:])
     again = fu.Anim.from_bytes(out.to_bytes())
     assert whole(again, [1, 1]) == Clip(clip(2).tracks, 1, 12.5)
 
@@ -126,7 +153,9 @@ def test_errors():
     with pytest.raises(ValueError, match="part 2 plays stream 4"):
         motion.build(*one(clip(3)), host({0: {0}, 2: {0}}), [1, 1, 1])
     with pytest.raises(ValueError, match="stream 6"):
-        motion.build(*one(clip(4)), host({si: {0} for si in BODY}), [1, 1, 1, 1])
+        motion.build(
+            *one(clip(4)), host({stream_index: {0} for stream_index in BODY}), [1, 1, 1, 1]
+        )
     with pytest.raises(ValueError, match="places no clip"):
         motion.build({7: clip(1)}, {}, host({0: {0}}), [1])
     with pytest.raises(ValueError, match="entry 3: the donor has no clip 8"):
@@ -148,18 +177,28 @@ def test_cut_follows_the_curve():
     src = eased()
     got = motion.cut(src, 4, 12)
     assert motion.frames(got) == 12 and (got.loop, got.loop_start) == (0, 0.0)
-    for a, b in zip(src.tracks[0].channels, got.tracks[0].channels, strict=True):
-        for f in np.linspace(0, 12, 49) if a.keyframes else ():
-            assert abs(motion.value_at(b.keyframes, f) - motion.value_at(a.keyframes, f + 4)) < 1
+    for source_channel, built_channel in zip(
+        src.tracks[0].channels, got.tracks[0].channels, strict=True
+    ):
+        for frame in np.linspace(0, 12, 49) if source_channel.keyframes else ():
+            assert (
+                abs(
+                    motion.value_at(built_channel.keyframes, frame)
+                    - motion.value_at(source_channel.keyframes, frame + 4)
+                )
+                < 1
+            )
     assert got.tracks[0].channels[2].keyframes == []
 
 
 def test_cuts_meet():
     src = eased()
     head, rest = motion.cut(src, 0, 4), motion.cut(src, 4, 16)
-    for a, b in zip(head.tracks[0].channels, rest.tracks[0].channels, strict=True):
-        if a.keyframes:
-            assert a.keyframes[-1]._replace(frame=0) == b.keyframes[0]
+    for head_channel, rest_channel in zip(
+        head.tracks[0].channels, rest.tracks[0].channels, strict=True
+    ):
+        if head_channel.keyframes:
+            assert head_channel.keyframes[-1]._replace(frame=0) == rest_channel.keyframes[0]
     assert (rest.loop, rest.loop_start) == (1, 8.0)
     whole = motion.cut(src, 0, 20).tracks[0].channels[0]
     assert whole == src.tracks[0].channels[0]
@@ -172,17 +211,17 @@ def test_cut_refuses(start, length):
 
 
 def test_moveset():
-    a, b = clip(1), clip(2)
-    blob = p3rd.Anim([[None, a], [], [b]]).to_bytes()
+    first_clip, second_clip = clip(1), clip(2)
+    blob = p3rd.Anim([[None, first_clip], [], [second_clip]]).to_bytes()
     got = motion.moveset(blob)
-    assert sorted(got) == [1, 200] and got[200].tracks == b.tracks
+    assert sorted(got) == [1, 200] and got[200].tracks == second_clip.tracks
     with pytest.raises(ValueError, match="slot 100 of stream 0"):
         motion.clip_id(0, 100)
 
 
 def test_pelvis():
     def body(heights: list[int]) -> Clip:
-        return Clip([track(LOC_Y, value=h) if h else track(*ROT) for h in heights])
+        return Clip([track(LOC_Y, value=height) if height else track(*ROT) for height in heights])
 
     clips = [None, body([0, 50, 300]), body([0, 40, 310])]
     assert motion.pelvis(clips) == 2
@@ -196,7 +235,7 @@ def test_lift():
     lifted = motion.lift({0: donor, 2: donor}, 2.5, 1)
     assert lifted[0] is lifted[2] and sorted(lifted) == [0, 2]
     moved = lifted[0].tracks[1].channels
-    assert [k.value for k in moved[1].keyframes] == [140, 140]
+    assert [keyframe.value for keyframe in moved[1].keyframes] == [140, 140]
     assert moved[0] == donor.tracks[1].channels[0]
     assert donor.tracks[1].channels[1].keyframes[0].value == 100
     top = motion.lift({0: donor}, 2.5, 2)[0]
@@ -217,23 +256,34 @@ def _host(data: Data) -> fu.Anim:
 )
 def test_donor(data, anim, split, count, odd, digest):
     """Every donor clip in an entry of its own, whole-rig, and no host clip left over."""
-    h = _host(data)
+    host_info = _host(data)
     clips = motion.moveset(data.p3rd.read(anim))
-    placed = layout.plan({}, clips, h, 75).entries
-    out = motion.build(clips, placed, h, split)
+    placed = layout.plan({}, clips, host_info, 75).entries
+    out = motion.build(clips, placed, host_info, split)
     blob = out.to_bytes()
     assert len(clips) == len(placed) == count and sorted(placed.values()) == sorted(clips)
-    for si, width in enumerate(w for w in split for _ in (0, 1)):
-        stored = [c for c in out.streams[si] if c is not None]
-        assert len(stored) == (odd if si % 2 else count - odd)
-        assert len({id(c) for c in stored}) == len(stored)
-        assert {len(c.tracks) for c in stored} <= {width}
-        assert not any(ch.bit in SCALE for c in stored for t in c.tracks for ch in t.channels)
+    for stream_index, width in enumerate(width for width in split for _ in (0, 1)):
+        stored = [
+            stored_clip for stored_clip in out.streams[stream_index] if stored_clip is not None
+        ]
+        assert len(stored) == (odd if stream_index % 2 else count - odd)
+        assert len({id(stored_clip) for stored_clip in stored}) == len(stored)
+        assert {len(stored_clip.tracks) for stored_clip in stored} <= {width}
+        assert not any(
+            channel.bit in SCALE
+            for stored_clip in stored
+            for track in stored_clip.tracks
+            for channel in track.channels
+        )
     again = fu.Anim.from_bytes(blob)
-    skeleton = Skeleton([Bone(stream=k) for k, width in enumerate(split) for _ in range(width)])
+    skeleton = Skeleton(
+        [Bone(stream=stream) for stream, width in enumerate(split) for _ in range(width)]
+    )
     assert motion.filled(again) == sorted(placed)
-    flat = [rig_clip(again, e, skeleton) for e in placed]
-    assert all(c is not None and len(c.tracks) == sum(split) for c in flat)
+    flat = [rig_clip(again, entry, skeleton) for entry in placed]
+    assert all(
+        stored_clip is not None and len(stored_clip.tracks) == sum(split) for stored_clip in flat
+    )
     assert hashlib.sha256(blob).hexdigest()[:16] == digest
 
 
@@ -243,19 +293,26 @@ def test_zinogre_lift(data):
     assert track is not None
     lifted = motion.lift(clips, 165.3, track)
     assert sorted(lifted) == sorted(clips)
-    for key, a in clips.items():
-        b = lifted[key]
-        for ca, cb in zip(a.tracks[track].channels, b.tracks[track].channels, strict=True):
-            step = 2645 if ca.bit == LOC_Y else 0
-            moved = {kb.value - ka.value for ka, kb in zip(ca.keyframes, cb.keyframes, strict=True)}
+    for key, source_clip in clips.items():
+        lifted_clip = lifted[key]
+        for source_channel, lifted_channel in zip(
+            source_clip.tracks[track].channels, lifted_clip.tracks[track].channels, strict=True
+        ):
+            step = 2645 if source_channel.bit == LOC_Y else 0
+            moved = {
+                lifted_key.value - source_key.value
+                for source_key, lifted_key in zip(
+                    source_channel.keyframes, lifted_channel.keyframes, strict=True
+                )
+            }
             assert moved == {step}
 
 
 def anim_of(*parts: list[Clip | None], odd: Clip | None = None) -> fu.Anim:
     """Part k's slots in stream 2k; `odd` fills stream 1's slot 2."""
     streams: list[list[Clip | None]] = [[None] * 3 for _ in range(6)]
-    for k, slots in enumerate(parts):
-        streams[2 * k] = list(slots)
+    for stream, slots in enumerate(parts):
+        streams[2 * stream] = list(slots)
     streams[1][2] = odd
     return fu.Anim(streams)
 
@@ -263,36 +320,39 @@ def anim_of(*parts: list[Clip | None], odd: Clip | None = None) -> fu.Anim:
 def ids(anim: fu.Anim) -> dict[int, list[int]]:
     """Per executor entry, the clip object of each stream of its bank."""
     out: dict[int, list[int]] = {}
-    for si, s in enumerate(anim.streams):
-        for i, c in enumerate(s):
-            out.setdefault(entry_of(si, i), []).append(id(c))
+    for stream_index, stream in enumerate(anim.streams):
+        for index, slot_clip in enumerate(stream):
+            out.setdefault(entry_of(stream_index, index), []).append(id(slot_clip))
     return out
 
 
 PARTS = [0, 0, 1, 2, 0]
 """Joint -> part; part 0's joints are not one run."""
-RIG = Skeleton([Bone(stream=k) for k in PARTS])
+RIG = Skeleton([Bone(stream=stream) for stream in PARTS])
 
 
 @pytest.fixture
 def pack() -> fu.Anim:
     """Slot 0 on every part, each with its own loop; slot 1 shares part 0's clip and lacks part
     1; part 0's clip carries a track past its joints; slot 2 plays an odd stream only."""
-    body = Clip([track(*ROT, value=v) for v in (0, 1, 4, 99)], 1, 5.0)
+    body = Clip([track(*ROT, value=value) for value in (0, 1, 4, 99)], 1, 5.0)
     head = Clip([track(*ROT, value=2)], 0, 0.0)
     tail = [Clip([track(*ROT, value=3)], 1, 2.0), Clip([track(LOC_Y, value=7)], 1, 2.0)]
     return anim_of([body, body, None], [head, None, None], tail[:2] + [None], odd=Clip())
 
 
 def test_split_deals_parts():
-    whole = Clip([track(*ROT, value=j) for j in range(5)], 1, 3.0)
+    whole = Clip([track(*ROT, value=value) for value in range(5)], 1, 3.0)
     parts = motion.split(whole, PARTS)
-    assert [[t.channels[0].keyframes[0].value for t in c.tracks] for c in parts.values()] == [
+    assert [
+        [track.channels[0].keyframes[0].value for track in part_clip.tracks]
+        for part_clip in parts.values()
+    ] == [
         [0, 1, 4],
         [2],
         [3],
     ]
-    assert {(c.loop, c.loop_start) for c in parts.values()} == {(1, 3.0)}
+    assert {(part_clip.loop, part_clip.loop_start) for part_clip in parts.values()} == {(1, 3.0)}
     with pytest.raises(ValueError, match="4 tracks for 5 joints"):
         motion.split(Clip(whole.tracks[:4]), PARTS)
 
@@ -327,14 +387,20 @@ def test_put_loop(pack):
     assert whole is not None
     whole.loop, whole.loop_start = 0, 9.0
     out = motion.put(pack, 0, whole, RIG)
-    assert {(c.loop, c.loop_start) for s in out.streams[::2] if (c := s[0])} == {(0, 9.0)}
+    assert {
+        (first_clip.loop, first_clip.loop_start)
+        for stream in out.streams[::2]
+        if (first_clip := stream[0])
+    } == {(0, 9.0)}
     assert out.streams[0][1] is pack.streams[0][1]
 
 
 def test_put_copy_keeps_objects(pack):
     whole = rig_clip(pack, 0, RIG)
     assert whole is not None
-    copy = Clip([Track(list(t.channels)) for t in whole.tracks], whole.loop, whole.loop_start)
+    copy = Clip(
+        [Track(list(track.channels)) for track in whole.tracks], whole.loop, whole.loop_start
+    )
     assert ids(motion.put(pack, 0, copy, RIG)) == ids(pack)
 
 
@@ -391,7 +457,9 @@ def test_put_every_monster(mhfu_data):
             if whole is None:
                 continue
             copy = Clip(
-                [Track(list(t.channels)) for t in whole.tracks], whole.loop, whole.loop_start
+                [Track(list(track.channels)) for track in whole.tracks],
+                whole.loop,
+                whole.loop_start,
             )
             out = motion.put(out, slot, copy, skeleton)
             assert ids(out)[slot] == ids(pack)[slot]

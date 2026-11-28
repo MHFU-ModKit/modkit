@@ -36,7 +36,7 @@ def build(
         pmo.Block.build(vertices, triangles), 0, [pmo.BoneSlot(0, 0), pmo.BoneSlot(1, 1)]
     )
     model = pmo.Pmo([pmo.Mesh([group], [0])], [pmo.Material()], (100.0,) * 3, 100.0)
-    skeleton = Skeleton([Bone(parent=p) for p in parents], [0, len(parents)])
+    skeleton = Skeleton([Bone(parent=parent) for parent in parents], [0, len(parents)])
     clip = Clip([Track([Channel(0x008, [Keyframe(0, 0), Keyframe(value, 10)])])], 1, loop_start)
     anim = fu.Anim([[clip, None], [None, None]])
     return Pac(
@@ -47,9 +47,9 @@ def build(
 def kinds(old: bytes, new: bytes) -> dict[str, int]:
     """Items per model finding kind."""
     out: dict[str, int] = {}
-    for f in diff(old, new).findings:
-        if not f.layout:
-            out[f.kind] = out.get(f.kind, 0) + f.count
+    for finding in diff(old, new).findings:
+        if not finding.layout:
+            out[finding.kind] = out.get(finding.kind, 0) + finding.count
     return out
 
 
@@ -61,12 +61,15 @@ def test_same():
 
 def test_restrip_is_layout():
     order = [3, 0, 4, 2, 1]
-    points = [POINTS[i] for i in order]
-    at = {old: new for new, old in enumerate(order)}
-    triangles = [(at[b], at[c], at[a]) for a, b, c in reversed(TRIANGLES)]
+    points = [POINTS[index] for index in order]
+    new_index = {old: new for new, old in enumerate(order)}
+    triangles = [
+        (new_index[second], new_index[third], new_index[first])
+        for first, second, third in reversed(TRIANGLES)
+    ]
     report = diff(build(), build(points, triangles))
     assert report
-    assert all(f.layout for f in report.findings)
+    assert all(finding.layout for finding in report.findings)
 
 
 def test_triangle_kinds():
@@ -86,7 +89,7 @@ def test_added():
 def test_moved_vertex():
     points = [*POINTS[:4], (0.0, 0.5, 10.0)]
     report = diff(build(), build(points, uvs=[(x / 10, y / 10) for x, y, _ in POINTS]))
-    [found] = [f for f in report.findings if not f.layout]
+    [found] = [finding for finding in report.findings if not finding.layout]
     assert (found.kind, found.where, found.count) == ("pmo.positions", (0,), 1)
 
 
@@ -161,18 +164,31 @@ def test_native_restrip(mhfu_data):
     model = pmo.Pmo.from_bytes(pac.entries[1])
     rng = np.random.default_rng(0)
     for group in model.groups():
-        v = group.block.vertices
-        order = [int(i) for i in rng.permutation(len(v))]
-        at = {old: new for new, old in enumerate(order)}
-        rows = [[r[i] for i in order] if r else r for r in (v.weight, v.texture, v.normal)]
-        colors = [v.color[i] for i in order] if v.color else v.color
+        vertices = group.block.vertices
+        order = [int(index) for index in rng.permutation(len(vertices))]
+        new_index = {old: new for new, old in enumerate(order)}
+        rows = [
+            [column[index] for index in order] if column else column
+            for column in (vertices.weight, vertices.texture, vertices.normal)
+        ]
+        colors = [vertices.color[index] for index in order] if vertices.color else vertices.color
         shuffled = Vertices(
-            v.vtype, rows[0], rows[1], colors, rows[2], [v.position[i] for i in order]
+            vertices.vtype,
+            rows[0],
+            rows[1],
+            colors,
+            rows[2],
+            [vertices.position[index] for index in order],
         )
-        triangles = [(at[a], at[b], at[c]) for a, b, c in group.block.triangles()]
-        group.block = pmo.Block.build(shuffled, [t for t in triangles if len(set(t)) == 3])
+        triangles = [
+            (new_index[first], new_index[second], new_index[third])
+            for first, second, third in group.block.triangles()
+        ]
+        group.block = pmo.Block.build(
+            shuffled, [triangle for triangle in triangles if len(set(triangle)) == 3]
+        )
     pac.entries[1] = model.to_bytes()
     assert not diff(raw, raw)
     report = diff(raw, pac.to_bytes())
     assert report
-    assert all(f.layout for f in report.findings)
+    assert all(finding.layout for finding in report.findings)

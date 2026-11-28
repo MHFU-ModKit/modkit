@@ -172,14 +172,14 @@ during = ["b1"]
 """
 
 FULL = "schema = 2\n" + BODY + GRAPH
-V1 = "schema = 1\n" + BODY + RULES
+SCHEMA_1_DOC = "schema = 1\n" + BODY + RULES
 
 
 def _with(extra: str) -> str:
     return MINIMAL + extra
 
 
-def _v1(extra: str) -> str:
+def _schema_1_with(extra: str) -> str:
     return "schema = 1\n" + MINIMAL + extra
 
 
@@ -207,8 +207,8 @@ walls = false
 )
 
 
-def blk(i: str, kind: str, extra: str = "") -> str:
-    return f"[behaviour.blocks.{i}]\nkind = '{kind}'\nat = [0, 0]\n{extra}"
+def blk(block_id: str, kind: str, extra: str = "") -> str:
+    return f"[behaviour.blocks.{block_id}]\nkind = '{kind}'\nat = [0, 0]\n{extra}"
 
 
 BRAIN = "[brain]\ndonor = 23\nsplice = 'base_3'\nentry = 'base_12'\n"
@@ -216,26 +216,38 @@ BRAIN = "[brain]\ndonor = 23\nsplice = 'base_3'\nentry = 'base_12'\n"
 
 def test_brain():
     text = BRAIN + "history = 1\n[brain.pairs]\n'2,3' = [1, 2]\n[brain.when]\nif_tired = false\n"
-    m = M.loads(_with(text))
-    assert m.brain is not None and m.brain.host_pair((2, 3)) == (1, 2)
-    assert m.brain.host_pair((7, 0)) is None and m.brain.when == {"if_tired": False}
-    assert M.loads(M.dumps(m)) == m and "slot" not in M.dumps(m)
+    port_manifest = M.loads(_with(text))
+    assert port_manifest.brain is not None and port_manifest.brain.host_pair((2, 3)) == (1, 2)
+    assert port_manifest.brain.host_pair((7, 0)) is None and port_manifest.brain.when == {
+        "if_tired": False
+    }
+    assert M.loads(M.dumps(port_manifest)) == port_manifest and "slot" not in M.dumps(port_manifest)
 
 
 def test_brain_charge():
-    m = M.loads(_with(BRAIN + "charge = true\n"))
-    assert m.brain is not None and m.brain.charge and "charge = true" in M.dumps(m)
+    port_manifest = M.loads(_with(BRAIN + "charge = true\n"))
+    assert (
+        port_manifest.brain is not None
+        and port_manifest.brain.charge
+        and "charge = true" in M.dumps(port_manifest)
+    )
     assert not M.loads(_with(BRAIN)).brain.charge  # type: ignore[union-attr]
-    assert M.loads(M.dumps(m)) == m
+    assert M.loads(M.dumps(port_manifest)) == port_manifest
 
 
 def test_brain_own_moves():
     own = "[moves.slam]\nanim = 40\n" + BRAIN
     text = own + "[brain.pairs]\n'7,13' = 'own'\n'7,14' = 'slam'\n'2,3' = [1, 2]\n"
-    m = M.loads(_with(text))
-    assert m.brain is not None and m.brain.target((7, 13)) == "p3_7_13"
-    assert m.brain.target((7, 14)) == "slam" and m.brain.host_pair((7, 14)) is None
-    assert m.brain.target((2, 3)) == (1, 2) and M.loads(M.dumps(m)) == m
+    port_manifest = M.loads(_with(text))
+    assert port_manifest.brain is not None and port_manifest.brain.target((7, 13)) == "p3_7_13"
+    assert (
+        port_manifest.brain.target((7, 14)) == "slam"
+        and port_manifest.brain.host_pair((7, 14)) is None
+    )
+    assert (
+        port_manifest.brain.target((2, 3)) == (1, 2)
+        and M.loads(M.dumps(port_manifest)) == port_manifest
+    )
     with pytest.raises(M.ManifestError, match="no own move"):
         M.loads(_with(own + "[brain.pairs]\n'7,14' = 'bite'\n"))
 
@@ -246,23 +258,26 @@ def test_brain_pairs_may_be_lists():
         own
         + "[brain.pairs]\n'7,13' = [[1, 2], 'own']\n'7,14' = [[1, 2], 'slam']\n'2,3' = [[1, 2]]\n"
     )
-    m = M.loads(_with(text))
-    b = m.brain
-    assert b is not None
-    assert b.pairs["7,13"] == [(1, 2), "own"] and b.pairs["2,3"] == [(1, 2)]
-    assert b.targets((7, 13)) == [(1, 2), "p3_7_13"] and b.targets((7, 14)) == [(1, 2), "slam"]
-    assert b.target((7, 13)) == "p3_7_13" and b.target((2, 3)) == (1, 2)
-    assert b.host_pair((2, 3)) == (1, 2) and b.host_pair((7, 14)) is None
-    assert b.targets((9, 9)) == [] and b.target((9, 9)) is None
-    assert M.loads(M.dumps(m)) == m
+    port_manifest = M.loads(_with(text))
+    brain = port_manifest.brain
+    assert brain is not None
+    assert brain.pairs["7,13"] == [(1, 2), "own"] and brain.pairs["2,3"] == [(1, 2)]
+    assert brain.targets((7, 13)) == [(1, 2), "p3_7_13"] and brain.targets((7, 14)) == [
+        (1, 2),
+        "slam",
+    ]
+    assert brain.target((7, 13)) == "p3_7_13" and brain.target((2, 3)) == (1, 2)
+    assert brain.host_pair((2, 3)) == (1, 2) and brain.host_pair((7, 14)) is None
+    assert brain.targets((9, 9)) == [] and brain.target((9, 9)) is None
+    assert M.loads(M.dumps(port_manifest)) == port_manifest
 
 
 def test_a_pair_plays_the_move_another_pair_derives():
     text = BRAIN + "[brain.pairs]\n'7,0' = 'own'\n'7,23' = [[1, 2], 'p3_7_0']\n'7,24' = 'p3_7_0'\n"
-    b = M.loads(_with(text)).brain
-    assert b is not None
-    assert b.derived() == {"p3_7_0": (7, 0)} and b.shared() == {(7, 0)}
-    assert b.targets((7, 23)) == [(1, 2), "p3_7_0"] and b.target((7, 24)) == "p3_7_0"
+    brain = M.loads(_with(text)).brain
+    assert brain is not None
+    assert brain.derived() == {"p3_7_0": (7, 0)} and brain.shared() == {(7, 0)}
+    assert brain.targets((7, 23)) == [(1, 2), "p3_7_0"] and brain.target((7, 24)) == "p3_7_0"
     assert M.loads(M.dumps(M.loads(_with(text)))) == M.loads(_with(text))
     alone = M.loads(_with(BRAIN + "[brain.pairs]\n'7,0' = 'own'\n'7,1' = [[1, 2], 'own']\n")).brain
     assert alone is not None and alone.shared() == set()
@@ -272,11 +287,15 @@ def test_a_pair_plays_the_move_another_pair_derives():
 def test_the_pairs_that_play_a_move_follow_its_name():
     own = "[moves.slam]\nanim = 40\n" + BRAIN
     text = own + "[brain.pairs]\n'7,13' = 'slam'\n'7,14' = [[1, 2], 'slam']\n'7,15' = 'own'\n"
-    b = M.loads(_with(text)).brain
-    assert b is not None and b.users("slam") == ["7,13", "7,14"] and b.users("p3_7_15") == ["7,15"]
-    b.rename_move("slam", "bash")
-    assert b.pairs["7,13"] == "bash" and b.pairs["7,14"] == [(1, 2), "bash"]
-    assert b.pairs["7,15"] == "own" and b.users("slam") == []
+    brain = M.loads(_with(text)).brain
+    assert (
+        brain is not None
+        and brain.users("slam") == ["7,13", "7,14"]
+        and brain.users("p3_7_15") == ["7,15"]
+    )
+    brain.rename_move("slam", "bash")
+    assert brain.pairs["7,13"] == "bash" and brain.pairs["7,14"] == [(1, 2), "bash"]
+    assert brain.pairs["7,15"] == "own" and brain.users("slam") == []
 
 
 def test_a_name_no_pair_derives_is_no_own_move():
@@ -301,10 +320,16 @@ def test_brain_pair_lists_are_checked(pairs, why):
 
 
 def test_minimal():
-    m = M.loads(MINIMAL)
-    assert m.build == M.Build()
-    assert (m.source.game, m.source.geo, m.source.anim) == ("mhp3rd", 101, 102)
-    assert M.dumps(m).startswith("schema = 2\n") and "behaviour" not in M.dumps(m)
+    port_manifest = M.loads(MINIMAL)
+    assert port_manifest.build == M.Build()
+    assert (port_manifest.source.game, port_manifest.source.geo, port_manifest.source.anim) == (
+        "mhp3rd",
+        101,
+        102,
+    )
+    assert M.dumps(port_manifest).startswith("schema = 2\n") and "behaviour" not in M.dumps(
+        port_manifest
+    )
 
 
 def test_derived():
@@ -313,20 +338,24 @@ def test_derived():
 
 
 def test_source_override():
-    s = M.loads(FULL).source
-    assert (s.geo, s.anim) == (7, 102)
-    s.model = 200
-    assert (s.geo, s.anim) == (7, 202)
+    source = M.loads(FULL).source
+    assert (source.geo, source.anim) == (7, 102)
+    source.model = 200
+    assert (source.geo, source.anim) == (7, 202)
 
 
 def test_round_trip():
-    m = M.loads(FULL)
-    assert M.loads(M.dumps(m)) == m
-    assert m.clips["run"].label == 'a "quoted" label\nwith a newline'
-    assert (m.clips["run"].turn, m.clips["stop"].turn) == (-66.5, None)
-    assert m.hurtboxes[0].radius == 230.0 and m.hurtboxes[0].offset == [0.0, 0.0, 0.0]
-    assert B.compile(m)[0].dist == (250.0, 1000.0)
-    assert m.moves["run"].claim == M.Claim([0, 1], sub=7)
+    port_manifest = M.loads(FULL)
+    assert M.loads(M.dumps(port_manifest)) == port_manifest
+    assert port_manifest.clips["run"].label == 'a "quoted" label\nwith a newline'
+    assert (port_manifest.clips["run"].turn, port_manifest.clips["stop"].turn) == (-66.5, None)
+    assert port_manifest.hurtboxes[0].radius == 230.0 and port_manifest.hurtboxes[0].offset == [
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert B.compile(port_manifest)[0].dist == (250.0, 1000.0)
+    assert port_manifest.moves["run"].claim == M.Claim([0, 1], sub=7)
 
 
 def test_defaults_left_out():
@@ -335,18 +364,22 @@ def test_defaults_left_out():
 
 
 def test_sever_below():
-    m = M.loads(_with(SEVER + "sever_below = 50\n"))
-    assert m.parts["p"].sever_below == 50 and "sever_below = 50" in M.dumps(m)
+    port_manifest = M.loads(_with(SEVER + "sever_below = 50\n"))
+    assert port_manifest.parts["p"].sever_below == 50 and "sever_below = 50" in M.dumps(
+        port_manifest
+    )
     assert M.loads(_with(SEVER)).parts["p"].sever_below is None
     assert "sever_below" not in M.dumps(M.loads(_with(SEVER)))
-    assert M.loads(M.dumps(m)) == m
+    assert M.loads(M.dumps(port_manifest)) == port_manifest
 
 
 def test_claim_shorthand():
     for claim in ("1", "{ main = 1 }", "{ main = [1] }"):
-        m = M.loads(_with(f"[moves.m]\nmain = 1\nsub = 4\nanim = 17\nclaim = {claim}\n"))
-        assert m.moves["m"].claim == M.Claim([1])
-        assert m.moves["m"].claim.mask == 2
+        port_manifest = M.loads(
+            _with(f"[moves.m]\nmain = 1\nsub = 4\nanim = 17\nclaim = {claim}\n")
+        )
+        assert port_manifest.moves["m"].claim == M.Claim([1])
+        assert port_manifest.moves["m"].claim.mask == 2
 
 
 @pytest.mark.parametrize(
@@ -394,7 +427,7 @@ def test_bad_type(extra):
 
 def test_bad_v1_type():
     with pytest.raises(ManifestError, match=r"rule\[0\].dist: expected 2 values"):
-        M.loads(_v1("[[rule]]\nfrom_main = [1]\nplay = 'm'\ndist = [1]\n"))
+        M.loads(_schema_1_with("[[rule]]\nfrom_main = [1]\nplay = 'm'\ndist = [1]\n"))
 
 
 def test_bad_section():
@@ -413,10 +446,10 @@ def test_schema():
     with pytest.raises(ManifestError, match="schema"):
         M.loads("schema = 3\n" + MINIMAL)
     with pytest.raises(ManifestError, match="behaviour: is for schema 2"):
-        M.loads(_v1(FULL[FULL.index("[behaviour") :]))
+        M.loads(_schema_1_with(FULL[FULL.index("[behaviour") :]))
     with pytest.raises(ManifestError, match="unknown key.*rule"):
         M.loads("schema = 2\n" + BODY + RULES)
-    assert M.loads(BODY + RULES) == M.loads(V1)
+    assert M.loads(BODY + RULES) == M.loads(SCHEMA_1_DOC)
 
 
 def test_bad_toml_names_path():
@@ -425,18 +458,21 @@ def test_bad_toml_names_path():
 
 
 def test_block_params_are_flat():
-    m = M.loads(FULL)
-    text = M.dumps(m)
+    port_manifest = M.loads(FULL)
+    text = M.dumps(port_manifest)
     assert '[behaviour.blocks.b2]\nkind = "distance"' in text and "params" not in text
-    assert m.behaviour.blocks["b2"].params == {"lo": 250, "hi": 1000}
-    assert m.behaviour.blocks["b2"].at == (220.0, 0.0)
-    assert M.loads(text) == m and "[[rule]]" not in text
+    assert port_manifest.behaviour.blocks["b2"].params == {"lo": 250, "hi": 1000}
+    assert port_manifest.behaviour.blocks["b2"].at == (220.0, 0.0)
+    assert M.loads(text) == port_manifest and "[[rule]]" not in text
 
 
 def test_steer_window():
     hunter = OWN + "[moves.o.steer]\nturn = 'hunter'\nrate = 546\nwindow = [10, 40]\n"
-    m = M.loads(_with(hunter))
-    assert m.moves["o"].steer.window == (10, 40) and M.loads(M.dumps(m)) == m
+    port_manifest = M.loads(_with(hunter))
+    assert (
+        port_manifest.moves["o"].steer.window == (10, 40)
+        and M.loads(M.dumps(port_manifest)) == port_manifest
+    )
     assert "window" not in M.dumps(M.loads(_with(OWN)))
     for window, why in (("[40, 10]", "0 <= from < to"), ("[-1, 4]", "0 <= from < to")):
         with pytest.raises(M.ManifestError, match=why):
@@ -446,18 +482,22 @@ def test_steer_window():
 
 
 def test_attack_levers():
-    m = M.loads(_with("[[attack]]\nid = 34\npower = 18\nkind = 2\nactive = 59\nvolume = 19\n"))
-    (a,) = m.attacks
-    assert (a.kind, a.active, a.is_empty) == (2, 59, False)
-    assert M.loads(M.dumps(m)) == m and M.Attack(1).is_empty
+    port_manifest = M.loads(
+        _with("[[attack]]\nid = 34\npower = 18\nkind = 2\nactive = 59\nvolume = 19\n")
+    )
+    (attack,) = port_manifest.attacks
+    assert (attack.kind, attack.active, attack.is_empty) == (2, 59, False)
+    assert M.loads(M.dumps(port_manifest)) == port_manifest and M.Attack(1).is_empty
     assert not M.Attack(1, active=0).is_empty and not M.Attack(1, kind=1).is_empty
 
 
 def test_brain_attacks():
     text = BRAIN + "[brain.pairs]\n'7,14' = 'own'\n[brain.attacks]\n'26' = 40\n"
-    m = M.loads(_with(text))
-    assert m.brain is not None and m.brain.attacks == {"26": 40}
-    assert M.loads(M.dumps(m)) == m and "attacks" not in M.dumps(M.loads(_with(BRAIN)))
+    port_manifest = M.loads(_with(text))
+    assert port_manifest.brain is not None and port_manifest.brain.attacks == {"26": 40}
+    assert M.loads(M.dumps(port_manifest)) == port_manifest and "attacks" not in M.dumps(
+        M.loads(_with(BRAIN))
+    )
     with pytest.raises(M.ManifestError, match="donor record id"):
         M.loads(_with(BRAIN + "[brain.attacks]\nlegs = 4\n"))
     with pytest.raises(M.ManifestError, match="0 or more"):
@@ -465,7 +505,7 @@ def test_brain_attacks():
 
 
 def test_v1_loads_as_the_graph():
-    old = M.loads(V1)
+    old = M.loads(SCHEMA_1_DOC)
     assert B.compile(old) == B.compile(M.loads(FULL.replace('label = "any run"\n', "")))
     back = M.dumps(old)
     assert back.startswith("schema = 2\n") and "[[rule]]" not in back
@@ -473,11 +513,15 @@ def test_v1_loads_as_the_graph():
 
 
 def test_own_move():
-    m = M.loads(_with(STAMP))
-    o = m.moves["o"]
-    assert o.own and o.pair is None and m.moves == M.loads(M.dumps(m)).moves
-    assert o.attacks == [M.AttackWindow(6, 56, 80)] and o.steer.angle == -90.0
-    assert (o.length, o.start, o.stop) == (90, 24, 90)
+    port_manifest = M.loads(_with(STAMP))
+    move = port_manifest.moves["o"]
+    assert (
+        move.own
+        and move.pair is None
+        and port_manifest.moves == M.loads(M.dumps(port_manifest)).moves
+    )
+    assert move.attacks == [M.AttackWindow(6, 56, 80)] and move.steer.angle == -90.0
+    assert (move.length, move.start, move.stop) == (90, 24, 90)
     assert not M.loads(_with(MOVE)).moves["m"].own
     text = M.dumps(M.loads(_with(OWN)))
     assert "steer" not in text and "start" not in text and "stop" not in text
@@ -490,9 +534,12 @@ CUT = (
 
 
 def test_cuts_share_a_source():
-    m = M.loads(_with(CUT))
-    assert [(c.id, c.cut) for c in m.clips.values()] == [(7, (0, 2)), (7, (2, 9))]
-    assert M.loads(M.dumps(m)) == m and M.Clip(3, frames=5).cut is None
+    port_manifest = M.loads(_with(CUT))
+    assert [(clip.id, clip.cut) for clip in port_manifest.clips.values()] == [
+        (7, (0, 2)),
+        (7, (2, 9)),
+    ]
+    assert M.loads(M.dumps(port_manifest)) == port_manifest and M.Clip(3, frames=5).cut is None
 
 
 @pytest.mark.parametrize(
@@ -630,51 +677,51 @@ def test_invalid_block(extra, why):
 )
 def test_invalid_v1(extra, why):
     with pytest.raises(ManifestError, match=why):
-        M.loads(_v1(MOVE + extra))
+        M.loads(_schema_1_with(MOVE + extra))
 
 
 def test_at_is_two_numbers():
-    m = M.loads(_with(MOVE + blk("b1", "force")))
-    m.behaviour.blocks["b1"].at = (1.0,)  # type: ignore[assignment]
+    port_manifest = M.loads(_with(MOVE + blk("b1", "force")))
+    port_manifest.behaviour.blocks["b1"].at = (1.0,)  # type: ignore[assignment]
     with pytest.raises(ManifestError, match="b1.at: expected 2 numbers"):
-        B.validate(m)
+        B.validate(port_manifest)
     with pytest.raises(ManifestError, match="b1.at: expected 2 values"):
-        M.check(m)
+        M.check(port_manifest)
 
 
 def test_rename_clip():
-    m = M.loads(FULL)
-    m.rename_clip("run", "dash")
-    assert list(m.clips) == ["dash", "stop"]
-    assert m.moves["run"].clip == "dash"
-    M.check(m)
+    port_manifest = M.loads(FULL)
+    port_manifest.rename_clip("run", "dash")
+    assert list(port_manifest.clips) == ["dash", "stop"]
+    assert port_manifest.moves["run"].clip == "dash"
+    M.check(port_manifest)
     with pytest.raises(ManifestError):
-        m.rename_clip("dash", "stop")
+        port_manifest.rename_clip("dash", "stop")
 
 
 def test_check():
-    m = M.loads(FULL)
-    m.moves["stop"].clip = "gone"
+    port_manifest = M.loads(FULL)
+    port_manifest.moves["stop"].clip = "gone"
     with pytest.raises(ManifestError, match="not in clips"):
-        M.check(m)
-    m = M.loads(FULL)
-    m.build.nb = 3.5
+        M.check(port_manifest)
+    port_manifest = M.loads(FULL)
+    port_manifest.build.nb = 3.5
     with pytest.raises(ManifestError, match="expected an integer"):
-        M.check(m)
+        M.check(port_manifest)
 
 
 def test_save(tmp_path):
-    p = tmp_path / "x.toml"
-    p.write_text(FULL)
-    m = M.load(p)
-    assert m.path == p
-    m.clips["run"].label = "edited"
-    M.save(m)
-    assert M.load(p) == m
-    m.effects[0].move = "gone"
+    path = tmp_path / "x.toml"
+    path.write_text(FULL)
+    port_manifest = M.load(path)
+    assert port_manifest.path == path
+    port_manifest.clips["run"].label = "edited"
+    M.save(port_manifest)
+    assert M.load(path) == port_manifest
+    port_manifest.effects[0].move = "gone"
     with pytest.raises(ManifestError):
-        M.save(m)
-    assert M.load(p).effects[0].move == "run"
+        M.save(port_manifest)
+    assert M.load(path).effects[0].move == "run"
     with pytest.raises(ManifestError, match="no path"):
         M.save(M.loads(MINIMAL))
 
@@ -682,16 +729,16 @@ def test_save(tmp_path):
 def test_discover(tmp_path):
     for name in ("b", "a"):
         (tmp_path / f"{name}.toml").write_text(MINIMAL.replace('"x"', f'"{name}"'))
-    assert [m.port.name for m in M.discover(tmp_path)] == ["a", "b"]
+    assert [port_manifest.port.name for port_manifest in M.discover(tmp_path)] == ["a", "b"]
 
 
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
 def test_ports(name):
     path = PORTS / f"{name}.toml"
-    m = M.load(path)
-    assert m.port.name == name and m.port.pac == f"{name}.bin"
-    assert M.dumps(m) == path.read_text(encoding="utf-8")
-    assert not m.hitzones
+    port_manifest = M.load(path)
+    assert port_manifest.port.name == name and port_manifest.port.pac == f"{name}.bin"
+    assert M.dumps(port_manifest) == path.read_text(encoding="utf-8")
+    assert not port_manifest.hitzones
 
 
 def test_rule_capacity_is_the_frameworks():
@@ -715,8 +762,11 @@ LIFTED = (
 
 
 def test_a_lifted_copy_sits_beside_its_source_and_round_trips():
-    m = M.loads(LIFTED + "[clips.whole]\nsource = 2\n")
-    assert m.clips["air"].lift == [0.0, 1.5, 3.0] and M.loads(M.dumps(m)) == m
+    port_manifest = M.loads(LIFTED + "[clips.whole]\nsource = 2\n")
+    assert (
+        port_manifest.clips["air"].lift == [0.0, 1.5, 3.0]
+        and M.loads(M.dumps(port_manifest)) == port_manifest
+    )
     with pytest.raises(ManifestError, match="clip 2 is placed by clips.whole too"):
         M.loads(
             MINIMAL
@@ -760,10 +810,10 @@ AIMED = (
 
 
 def test_code_turn_aim_and_aim_out_round_trip():
-    m = M.loads(MINIMAL + AIMED)
-    mv = m.moves["t"]
-    assert (mv.code_turn, mv.aim_out, mv.steer.turn) == ([0, 3000, -2], 6, "aim")
-    assert M.loads(M.dumps(m)) == m
+    port_manifest = M.loads(MINIMAL + AIMED)
+    move = port_manifest.moves["t"]
+    assert (move.code_turn, move.aim_out, move.steer.turn) == ([0, 3000, -2], 6, "aim")
+    assert M.loads(M.dumps(port_manifest)) == port_manifest
     plain = M.loads(MINIMAL + "[moves.t]\nanim = 9\n").moves["t"]
     assert (plain.code_turn, plain.aim_out) == (None, 0)
 
@@ -802,12 +852,12 @@ pick = [[0, 127, "left"], [128, 255, "right"]]
 
 
 def test_a_picker_round_trips_and_is_no_move_of_its_own():
-    m = M.loads(MINIMAL + PICKED)
-    turn = m.moves["turn"]
+    port_manifest = M.loads(MINIMAL + PICKED)
+    turn = port_manifest.moves["turn"]
     assert turn.pick == [(0, 127, "left"), (128, 255, "right")]
-    assert turn.picker and turn.own and not turn.played and m.moves["left"].played
-    assert M.loads(M.dumps(m)) == m
-    assert M.loads(M.dumps(m)).moves["left"].pick is None
+    assert turn.picker and turn.own and not turn.played and port_manifest.moves["left"].played
+    assert M.loads(M.dumps(port_manifest)) == port_manifest
+    assert M.loads(M.dumps(port_manifest)).moves["left"].pick is None
 
 
 @pytest.mark.parametrize(
@@ -830,10 +880,10 @@ def test_a_picker_is_checked(old, new, why):
 
 
 def test_a_picker_does_not_count_among_the_own_moves():
-    text = "".join(f"[moves.m{k}]\nanim = 9\n" for k in range(M.OWN_MOVES)) + PICKED
+    text = "".join(f"[moves.m{index}]\nanim = 9\n" for index in range(M.OWN_MOVES)) + PICKED
     with pytest.raises(ManifestError, match="own moves, the framework holds"):
         M.loads(MINIMAL + text)
-    few = "".join(f"[moves.m{k}]\nanim = 9\n" for k in range(M.OWN_MOVES - 2))
+    few = "".join(f"[moves.m{index}]\nanim = 9\n" for index in range(M.OWN_MOVES - 2))
     assert len(M.loads(MINIMAL + few + PICKED).moves) == M.OWN_MOVES + 1
 
 

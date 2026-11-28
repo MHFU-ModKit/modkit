@@ -132,7 +132,7 @@ class Fatigue:
         }
         if self.calm:
             out["calm"] = True
-        out["pairs"] = [[m, s, c] for (m, s), c in sorted(self.pairs.items())]
+        out["pairs"] = [[main, sub, cost] for (main, sub), cost in sorted(self.pairs.items())]
         if self.own:
             out["own"] = dict(sorted(self.own.items()))
         return out
@@ -147,11 +147,11 @@ def _charge(code: Code, start: int) -> int | None:
     a1: int | None = None
     pc = start
     while pc in code.text:
-        ins = code.at(pc)
+        ins = code.instruction_at(pc)
         if ins.uniqueId in (InstrId.cpu_jal, InstrId.cpu_j):
             if ins.getInstrIndexAsVram() != STAMINA_ADD:
                 return None
-            slot = code.at(pc + 4)
+            slot = code.instruction_at(pc + 4)
             if slot.uniqueId == InstrId.cpu_addiu and slot.rt == Gpr.a1 and slot.rs == Gpr.zero:
                 a1 = slot.getProcessedImmediate()
             return a1
@@ -167,15 +167,15 @@ def reaction_costs(p3rd: Extracted) -> dict[int, int]:
     """The stamina a reaction costs, by sub: each case of `REACTION_COST`'s jump table."""
     task = p3rd.overlay(p3.GAME_TASK)
     code = Code(task, task.text)
-    fn = code.function(REACTION_COST)
-    table = next((s for s in code.switches.values() if s.jr in fn), None)
+    handler = code.function(REACTION_COST)
+    table = next((switch for switch in code.switches.values() if switch.jr in handler), None)
     if table is None:
         raise ValueError("no sub switch in the reaction cost function")
     out = {}
-    for i, target in enumerate(table.targets):
+    for index, target in enumerate(table.targets):
         added = _charge(code, target)
         if added is not None:
-            out[table.first + i] = -added
+            out[table.first + index] = -added
     return out
 
 
@@ -192,10 +192,10 @@ def stamina_max(p3rd: Extracted) -> int:
 
 def _starts(row: tuple[int, int, int, int, int]) -> tuple[tuple[int, int], bool]:
     """The two starting staminas of a start row and whether the roll is a coin flip."""
-    first, a, second, b, _ = row
+    first, first_stamina, second, second_stamina, _ = row
     if first >= 100:
-        return (a, a), True
-    return (a, b), first == 50 and second >= 100
+        return (first_stamina, first_stamina), True
+    return (first_stamina, second_stamina), first == 50 and second >= 100
 
 
 def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> Donor:
@@ -205,15 +205,17 @@ def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> 
         raise ValueError(f"monster {monster} has {len(found)} slots, not {slot + 1}")
     ovl = p3rd.overlay(found[slot].file)
     block = ovl.u32(found[slot].addr + BLOCK)
-    at = ovl.u32(block + FATIGUE_ROW) if block in ovl.initialised else 0
-    if at not in ovl.initialised:
+    row_address = ovl.u32(block + FATIGUE_ROW) if block in ovl.initialised else 0
+    if row_address not in ovl.initialised:
         raise ValueError(f"monster {monster} has no fatigue row")
-    spawn = START.unpack(ovl.read(ovl.u32(at + ROW_REFILLS) + START.size * row, START.size))
+    spawn = START.unpack(
+        ovl.read(ovl.u32(row_address + ROW_REFILLS) + START.size * row, START.size)
+    )
     starts, even = _starts(spawn)
     costs: dict[Pair, int] = {}
-    cost_at = ovl.u32(at + ROW_COSTS)
-    for k in range(MAX_COSTS):
-        main, sub, added = COST.unpack(ovl.read(cost_at + COST.size * k, COST.size))
+    cost_at = ovl.u32(row_address + ROW_COSTS)
+    for cost_index in range(MAX_COSTS):
+        main, sub, added = COST.unpack(ovl.read(cost_at + COST.size * cost_index, COST.size))
         if main == COST_END:
             break
         costs[main, sub] = -added
@@ -225,7 +227,7 @@ def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> 
         max=stamina_max(p3rd),
         starts=starts,
         even=even,
-        tired=ovl.s16(at),
+        tired=ovl.s16(row_address),
         refill=spawn[4],
         low_hp=ovl.s8(low + LOW_HP_AT) if low in ovl.initialised else 0,
         costs=costs,
@@ -246,11 +248,11 @@ def entered(game: Extracted, species: int) -> dict[int, frozenset[Pair]]:
     """REACTION_CHECK's code -> the reaction pairs its case of the species' AI step enters
     (`EM75_REACTIONS`): every `vt+0x88` call reachable from the case before the code every case
     ends in, whose main is `REACT_MAIN` and sub a literal."""
-    ovl = game.em(species)
+    ovl = game.species_overlay(species)
     code = Code(ovl, ovl.text)
     table = addresses.EM75_REACTIONS
-    cases = [ovl.u32(table + 4 * i) for i in range(table.count or 0)]
-    enters = {c.site for c in code.calls if c.slot == VT_ENTER}
+    cases = [ovl.u32(table + 4 * index) for index in range(table.count or 0)]
+    enters = {call.site for call in code.calls if call.slot == VT_ENTER}
     done = cases[0]
     out: dict[int, frozenset[Pair]] = {}
     for number, start in enumerate(cases):
@@ -261,7 +263,7 @@ def entered(game: Extracted, species: int) -> dict[int, frozenset[Pair]]:
             pc = todo.pop()
             while pc not in seen and pc != done and pc in code.text:
                 seen.add(pc)
-                ins = code.at(pc)
+                ins = code.instruction_at(pc)
                 if pc in enters:
                     main, sub = _arg(code, pc, Gpr.a1), _arg(code, pc, Gpr.a2)
                     if main == REACT_MAIN and sub is not None:
@@ -283,9 +285,9 @@ def entered(game: Extracted, species: int) -> dict[int, frozenset[Pair]]:
 def classify(codes: Entered, clips: Mapping[Pair, int]) -> dict[Pair, str]:
     """Each reaction pair's class: a knockout where a trap code enters it, else a fall where it
     plays `FALL_CLIPS` clips, else a flinch. `clips` counts a pair's clips."""
-    traps = {p for c in TRAPS for p in codes.get(c, ())}
+    traps = {pair for trap in TRAPS for pair in codes.get(trap, ())}
     out = {}
-    for pair in {p for pairs in codes.values() for p in pairs}:
+    for pair in {pair for pairs in codes.values() for pair in pairs}:
         if pair in traps:
             out[pair] = CLASSES[2]
         elif clips.get(pair, 0) >= FALL_CLIPS:
@@ -301,11 +303,11 @@ def host_reactions(game: Extracted, species: int) -> dict[Pair, str]:
     if species not in HOSTS:
         return {}
     codes = entered(game, species)
-    ms = Moveset(game.em(species))
+    moveset = Moveset(game.species_overlay(species))
     clips = {
-        pair: len(ms.animations(ms.pairs[pair]).ids)
-        for pair in {p for pairs in codes.values() for p in pairs}
-        if pair in ms.pairs
+        pair: len(moveset.animations(moveset.pairs[pair]).ids)
+        for pair in {pair for pairs in codes.values() for pair in pairs}
+        if pair in moveset.pairs
     }
     return classify(codes, clips)
 
@@ -320,7 +322,7 @@ def _line(pair: Pair) -> str:
 def derive(
     donor: Donor,
     reactions: Mapping[Pair, str],
-    b: Brain,
+    brain_spec: Brain,
     hold: Collection[Pair] = (),
     pickers: Mapping[str, Collection[str]] | None = None,
 ) -> tuple[Fatigue, list[Finding]]:
@@ -334,11 +336,13 @@ def derive(
         found.append(Finding(level, code, text, None, "fatigue"))
 
     sources: dict[Pair | str, list[tuple[str, int]]] = {}
-    for key in b.pairs:
+    for key in brain_spec.pairs:
         pair = _pair(key)
-        if (target := b.target(pair)) is not None:
+        if (target := brain_spec.target(pair)) is not None:
             sources.setdefault(target, []).append((_line(pair), donor.costs.get(pair, 0)))
-    free = sorted(p for p, c in donor.costs.items() if c and b.target(p) is None)
+    free = sorted(
+        pair for pair, cost in donor.costs.items() if cost and brain_spec.target(pair) is None
+    )
     if free:
         say(
             "info",
@@ -351,9 +355,9 @@ def derive(
     pairs: dict[Pair, int] = {}
     own: dict[str, int] = {}
     for target, costs in sources.items():
-        top = max(c for _, c in costs)
-        if len({c for _, c in costs}) > 1:
-            names = ", ".join(f"{n} ({c})" for n, c in costs)
+        top = max(cost for _, cost in costs)
+        if len({cost for _, cost in costs}) > 1:
+            names = ", ".join(f"{name} ({cost})" for name, cost in costs)
             where = target if isinstance(target, str) else f"host pair {_line(target)}"
             say("info", "P3_FATIGUE_SHARED", f"{where} takes {names}: the larger, {top}")
         if not top:
@@ -388,15 +392,23 @@ def derive(
     return fat, found
 
 
-def carriers(m: Manifest) -> set[Pair]:
+def carriers(port_manifest: Manifest) -> set[Pair]:
     """The pairs own moves ride: the hub for a move that names none, and `[brain.pairs]` playing an
     own move at all rides it."""
-    species = m.port.host_species
-    out = {p for mv in m.moves.values() if mv.played and (p := mv.carrier) is not None}
+    species = port_manifest.port.host_species
+    out = {
+        pair
+        for move in port_manifest.moves.values()
+        if move.played and (pair := move.carrier) is not None
+    }
     hub = moves.hub(species)
-    uses = any(mv.played and mv.carrier is None for mv in m.moves.values()) or (
-        m.brain is not None
-        and any(isinstance(t, str) for k in m.brain.pairs for t in m.brain.targets(_pair(k)))
+    uses = any(move.played and move.carrier is None for move in port_manifest.moves.values()) or (
+        port_manifest.brain is not None
+        and any(
+            isinstance(target, str)
+            for key in port_manifest.brain.pairs
+            for target in port_manifest.brain.targets(_pair(key))
+        )
     )
     if uses and hub is not None:
         out.add(hub)
@@ -408,33 +420,37 @@ def _pair(key: str) -> Pair:
     return int(main), int(sub)
 
 
-def table(m: Manifest, data: Data) -> tuple[Fatigue | None, list[Finding]]:
+def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Finding]]:
     """The table of a port whose `[brain] fatigue` is set, and the findings; None without."""
-    b = m.brain
-    if b is None or not b.fatigue:
+    brain_spec = port_manifest.brain
+    if brain_spec is None or not brain_spec.fatigue:
         return None, []
     try:
-        donor = read(data.p3rd, b.donor, b.slot)
-    except ValueError as e:
-        return None, [Finding("error", "P3_FATIGUE_DONOR", str(e), None, "fatigue")]
-    species = m.port.host_species
+        donor = read(data.p3rd, brain_spec.donor, brain_spec.slot)
+    except ValueError as error:
+        return None, [Finding("error", "P3_FATIGUE_DONOR", str(error), None, "fatigue")]
+    species = port_manifest.port.host_species
     hosts = host_reactions(data.fu, species)
     found: list[Finding] = []
     if not hosts:
         text = f"no reaction table is known for host species {species}: hits cost nothing"
         found.append(Finding("warning", "P3_FATIGUE_REACTIONS", text, None, "fatigue"))
-    picks = {n: {v for _, _, v in mv.pick} for n, mv in m.moves.items() if mv.pick is not None}
-    fat, more = derive(donor, hosts, b, carriers(m), picks)
+    picks = {
+        name: {target for _, _, target in move.pick}
+        for name, move in port_manifest.moves.items()
+        if move.pick is not None
+    }
+    fat, more = derive(donor, hosts, brain_spec, carriers(port_manifest), picks)
     return fat, [*found, *more]
 
 
-def expanded(m: Manifest, data: Data, report: Report | None = None) -> Fatigue | None:
+def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Fatigue | None:
     """`table`, each finding handed to `report`; `ManifestError` for the first error."""
-    fat, found = table(m, data)
-    for f in found:
+    fat, found = table(port_manifest, data)
+    for finding in found:
         if report is not None:
-            report(f)
-    errors = [f for f in found if f.level == "error"]
+            report(finding)
+    errors = [finding for finding in found if finding.level == "error"]
     if errors:
         raise ManifestError(f"{errors[0].code}: {errors[0].text}")
     return fat

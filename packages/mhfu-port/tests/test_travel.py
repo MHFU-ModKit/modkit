@@ -37,12 +37,16 @@ def rig() -> Skeleton:
 
 
 def loc(axis: int, *keys: tuple[int, float], ease: int = 0) -> Channel:
-    return Channel(LOC[axis], [Keyframe(round(v * UNIT), f, ease, -ease) for f, v in keys])
+    return Channel(
+        LOC[axis], [Keyframe(round(value * UNIT), frame, ease, -ease) for frame, value in keys]
+    )
 
 
 def rot(axis: int, *keys: tuple[int, float]) -> Channel:
     """`keys` in degrees."""
-    return Channel(ROT[axis], [Keyframe(round(v / 90 * QUARTER), f) for f, v in keys])
+    return Channel(
+        ROT[axis], [Keyframe(round(value / 90 * QUARTER), frame) for frame, value in keys]
+    )
 
 
 def dash(base: list[Channel], top: list[Channel], turn: float = 0.0) -> Clip:
@@ -72,66 +76,80 @@ def test_root():
 
 
 def test_travel_on_joint0_is_drawn():
-    (t,) = travel.of(pack(dash([loc(2, (0, 0), (40, 1000))], [HIP], 20.0)), rig())
-    assert (t.entry, t.frames, t.carried, t.drawn) == (0, 40, (0.0, 0.0), (0.0, 1000.0))
-    assert t.turn == pytest.approx(20 / 360 * travel.TURN, abs=3)  # raw keys round
-    assert t.seconds() == pytest.approx(40 / 2 / 30)
+    (travel_info,) = travel.measure(pack(dash([loc(2, (0, 0), (40, 1000))], [HIP], 20.0)), rig())
+    assert (travel_info.entry, travel_info.frames, travel_info.carried, travel_info.drawn) == (
+        0,
+        40,
+        (0.0, 0.0),
+        (0.0, 1000.0),
+    )
+    assert travel_info.turn == pytest.approx(20 / 360 * travel.TURN, abs=3)  # raw keys round
+    assert travel_info.seconds() == pytest.approx(40 / 2 / 30)
 
 
 def test_carry_moves_travel_to_root_and_height_to_joint0():
     clip = dash([loc(2, (0, 0), (40, 1000)), loc(1, (0, 165), (40, 165))], [HIP, loc(0, (0, -30))])
     after = travel.carry(pack(clip), rig())
-    (t,) = travel.of(after, rig())
-    assert t.carried == (0.0, 1000.0) and t.drawn == (0.0, 0.0)
-    c = after.streams[0][0]
-    assert c is not None
-    _, at = fk.Curves(c, fk.Rig.from_skeleton(rig())).at(np.array([0.0, 40.0]))
-    assert at[:, 0].tolist() == [[-30.0, 365.0, 0.0], [-30.0, 385.0, 0.0]]
+    (travel_info,) = travel.measure(after, rig())
+    assert travel_info.carried == (0.0, 1000.0) and travel_info.drawn == (0.0, 0.0)
+    first_clip = after.streams[0][0]
+    assert first_clip is not None
+    _, positions = fk.Curves(first_clip, fk.Rig.from_skeleton(rig())).pose(np.array([0.0, 40.0]))
+    assert positions[:, 0].tolist() == [[-30.0, 365.0, 0.0], [-30.0, 385.0, 0.0]]
 
 
 def test_carry_takes_the_turn_out():
     clip = dash([loc(2, (0, 0), (40, 600)), loc(0, (0, 20), (13, -25), (40, 10))], [HIP], 60.0)
-    s = rig()
-    after = travel.carry(pack(clip), s)
-    (t,) = travel.of(after, s)
-    assert abs(t.turn) <= 2  # the clip no longer turns the body
-    (turn,) = travel.turns(after, s).values()
+    built_rig = rig()
+    after = travel.carry(pack(clip), built_rig)
+    (travel_info,) = travel.measure(after, built_rig)
+    assert abs(travel_info.turn) <= 2  # the clip no longer turns the body
+    (turn,) = travel.turns(after, built_rig).values()
     assert turn.data == turn.keys[-1] == pytest.approx(60 / 360 * travel.TURN, abs=3)
-    assert t.carried == pytest.approx((-10.0, 600.0), abs=0.2)  # the source's, as YAW turns
+    assert travel_info.carried == pytest.approx(
+        (-10.0, 600.0), abs=0.2
+    )  # the source's, as YAW turns
 
 
 def test_carry_takes_a_facing_off_the_start_out_too():
     """A body that starts facing aside starts and ends the carried clip facing YAW."""
-    s = rig()
+    built_rig = rig()
     clip = Clip([Track(), Track([HIP]), Track([rot(1, (0, -120), (40, 10))]), Track()])
-    after = travel.carry(pack(clip), s)
-    (turn,) = travel.turns(after, s).values()
+    after = travel.carry(pack(clip), built_rig)
+    (turn,) = travel.turns(after, built_rig).values()
     assert turn.keys[0] == pytest.approx(-120 / 360 * travel.TURN, abs=3)
     assert turn.total == pytest.approx(130 / 360 * travel.TURN, abs=3)
-    c = after.streams[0][0]
-    assert c is not None
-    facing = travel.body_turn(fk.Rig.from_skeleton(s), c, s, np.arange(41.0))
+    first_clip = after.streams[0][0]
+    assert first_clip is not None
+    facing = travel.body_turn(
+        fk.Rig.from_skeleton(built_rig), first_clip, built_rig, np.arange(41.0)
+    )
     assert np.abs(facing).max() < math.radians(0.5)
 
 
 def test_raised_adds_the_lift_to_the_height_joint_0_has_frame_by_frame():
     clip = dash([loc(1, (0, 165), (40, 165))], [HIP])
-    lift = [2.0 * f for f in range(41)]
+    lift = [2.0 * frame for frame in range(41)]
     after = travel.raised(pack(clip), rig(), {0: lift})
-    c = after.streams[0][0]
-    assert c is not None
+    first_clip = after.streams[0][0]
+    assert first_clip is not None
     frames = np.array([0.0, 10.0, 25.0, 40.0])
-    _, at = fk.Curves(c, fk.Rig.from_skeleton(rig())).at(frames)
-    assert at[:, 0, 1] == pytest.approx([165, 185, 215, 245], abs=0.1)
+    _, positions = fk.Curves(first_clip, fk.Rig.from_skeleton(rig())).pose(frames)
+    assert positions[:, 0, 1] == pytest.approx([165, 185, 215, 245], abs=0.1)
 
 
 def test_raised_gives_a_joint_without_height_one():
     clip = dash([loc(2, (0, 0), (40, 100))], [HIP])
     after = travel.raised(pack(clip), rig(), {0: [0.0, 5.0, 0.0] + [0.0] * 38})
-    c = after.streams[0][0]
-    assert c is not None
-    _, at = fk.Curves(c, fk.Rig.from_skeleton(rig())).at(np.array([0.0, 1.0, 40.0]))
-    assert at[:, 0, 1] == pytest.approx([0.0, 5.0, 0.0], abs=0.1) and at[-1, 0, 2] == 100.0
+    first_clip = after.streams[0][0]
+    assert first_clip is not None
+    _, positions = fk.Curves(first_clip, fk.Rig.from_skeleton(rig())).pose(
+        np.array([0.0, 1.0, 40.0])
+    )
+    assert (
+        positions[:, 0, 1] == pytest.approx([0.0, 5.0, 0.0], abs=0.1)
+        and positions[-1, 0, 2] == 100.0
+    )
 
 
 def test_raised_leaves_the_other_entries_and_what_they_share_alone():
@@ -148,23 +166,23 @@ def test_raised_refuses_what_it_cannot_place(entry, values, why):
         travel.raised(pack(clip), rig(), {entry: [0.0] * values})
 
 
-def engine_pose(clip: Clip, frames: np.ndarray, s: Skeleton | None = None) -> np.ndarray:
+def engine_pose(clip: Clip, frames: np.ndarray, skeleton: Skeleton | None = None) -> np.ndarray:
     """World joint positions as the engine draws them: no root translation, the tail tip on."""
-    s = s or rig()
-    r = fk.Rig.from_skeleton(s)
-    rot_, loc_ = fk.Curves(clip, r).at(frames)
-    loc_[:, travel.root(s)] = 0.0
-    tip = tip_of(s)
-    out: np.ndarray = fk.attach(r.world(rot_, loc_), tip.pairs if tip else ())[..., :3, 3]
+    skeleton = skeleton or rig()
+    fk_rig = fk.Rig.from_skeleton(skeleton)
+    rot_, loc_ = fk.Curves(clip, fk_rig).pose(frames)
+    loc_[:, travel.root(skeleton)] = 0.0
+    tip = tip_of(skeleton)
+    out: np.ndarray = fk.attach(fk_rig.world(rot_, loc_), tip.pairs if tip else ())[..., :3, 3]
     return out
 
 
 def turned_by(pose: np.ndarray, turn: travel.Turn | None, frames: np.ndarray) -> np.ndarray:
     """`pose` as YAW turned by `turn` draws it."""
-    th = turn.at(frames) / travel.TURN * math.tau if turn else np.zeros(len(frames))
-    c, si = np.cos(th)[:, None], np.sin(th)[:, None]
+    angle = turn.yaw(frames) / travel.TURN * math.tau if turn else np.zeros(len(frames))
+    cosine, sine = np.cos(angle)[:, None], np.sin(angle)[:, None]
     x, y, z = pose[..., 0], pose[..., 1], pose[..., 2]
-    out: np.ndarray = np.stack([x * c + z * si, y, -x * si + z * c], axis=-1)
+    out: np.ndarray = np.stack([x * cosine + z * sine, y, -x * sine + z * cosine], axis=-1)
     return out
 
 
@@ -173,10 +191,10 @@ def test_carry_keeps_pose():
     base = [loc(0, (0, 5), (40, 9)), loc(1, (0, 165), (40, 165)), loc(2, (3, 0), (37, 800), ease=4)]
     top = [loc(0, (0, -20), (9, 10), (20, -30), (40, 0)), loc(1, (0, 226), (9, 210), (40, 200))]
     clip = dash(base, top, -75.0)
-    s = rig()
-    source = travel.carry(pack(clip), s)  # the travel half alone: the turn below
+    built_rig = rig()
+    source = travel.carry(pack(clip), built_rig)  # the travel half alone: the turn below
     swapped = fu.Anim([[travel._carried(clip, 0, 1)], []])
-    (turn,) = travel.turns(source, s).values()
+    (turn,) = travel.turns(source, built_rig).values()
     for frames, tol in ((travel._grid(40), 0.2), (np.arange(0, 40.25, 0.5), 1.0)):
         want = engine_pose(swapped.streams[0][0], frames)
         got = turned_by(engine_pose(source.streams[0][0], frames), turn, frames)
@@ -188,89 +206,118 @@ def test_port_carries_its_turns_exactly(data, monkeypatch, name, between):
     """Every clip: the source pose == the carried one turned by its curve, within 0.2 units on
     the keys (the engine's cursor at speed 2), `between` off them (a tumble's sudden twist);
     the travel within 0.2 on the keys; a clip that does not turn is left as it was."""
-    m = manifest.load(PORTS / f"{name}.toml")
-    d, h = build.donor(m, data), build.host(m, data)
-    rec = build.record_map(d, m.build)
-    bind = build.binding(m.build, d, h, build.animated(m.build, rec, len(d.skeleton.bones)))
-    with monkeypatch.context() as mp:
-        mp.setattr(travel, "carry", lambda anim, _: anim)
-        raw = build.animation(d, h, bind, rec, build.layout(m, d, h), m.build.ground_lift)
-    s = bind.rig.skeleton
-    r = travel.root(s)
-    part = s.bones[r].stream
-    joints = fk.part_joints([b.stream for b in s.bones])[part]
+    port_manifest = manifest.load(PORTS / f"{name}.toml")
+    donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
+    rec = build.record_map(donor_info, port_manifest.build)
+    bind = build.binding(
+        port_manifest.build,
+        donor_info,
+        host_info,
+        build.animated(port_manifest.build, rec, len(donor_info.skeleton.bones)),
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(travel, "carry", lambda anim, _: anim)
+        raw = build.animation(
+            donor_info,
+            host_info,
+            bind,
+            rec,
+            build.layout(port_manifest, donor_info, host_info),
+            port_manifest.build.ground_lift,
+        )
+    skeleton = bind.rig.skeleton
+    root = travel.root(skeleton)
+    part = skeleton.bones[root].stream
+    joints = fk.part_joints([bone.stream for bone in skeleton.bones])[part]
     streams = range(2 * part, 2 * part + 2)
     swapped = travel._each(
-        raw, streams, lambda c: travel._carried(c, joints.index(0), joints.index(r))
+        raw, streams, lambda c: travel._carried(c, joints.index(0), joints.index(root))
     )
-    carried = travel.carry(raw, s)
-    turns = travel.turns(carried, s)
-    frig = fk.Rig.from_skeleton(s)
-    for e in motion.filled(raw):
-        a, b = fk.rig_clip(swapped, e, s), fk.rig_clip(carried, e, s)
-        assert a is not None and b is not None
-        n = motion.frames(a)
-        if e not in turns:
-            si, slot = fk.entry_slot(part, e)
-            assert carried.streams[si][slot] == swapped.streams[si][slot]
+    carried = travel.carry(raw, skeleton)
+    turns = travel.turns(carried, skeleton)
+    frig = fk.Rig.from_skeleton(skeleton)
+    for entry in motion.filled(raw):
+        swapped_pose, carried_pose = (
+            fk.rig_clip(swapped, entry, skeleton),
+            fk.rig_clip(carried, entry, skeleton),
+        )
+        assert swapped_pose is not None and carried_pose is not None
+        frame_count = motion.frames(swapped_pose)
+        if entry not in turns:
+            stream_index, slot = fk.entry_slot(part, entry)
+            assert carried.streams[stream_index][slot] == swapped.streams[stream_index][slot]
             continue
-        for frames, tol in ((travel._grid(n), 0.2), (np.arange(0, n + 0.25, 0.5), between)):
-            want = engine_pose(a, frames, s)
-            got = turned_by(engine_pose(b, frames, s), turns[e], frames)
-            assert np.abs(got - want).max() < tol, (e, tol)
-        g = travel._grid(n)
-        th = turns[e].at(g)[1:] / travel.TURN * math.tau
-        src = fk.Curves(a, frig).at(g)[1][:, r][:, [0, 2]]
-        step = np.diff(fk.Curves(b, frig).at(g)[1][:, r][:, [0, 2]], axis=0)
+        for frames, tol in (
+            (travel._grid(frame_count), 0.2),
+            (np.arange(0, frame_count + 0.25, 0.5), between),
+        ):
+            want = engine_pose(swapped_pose, frames, skeleton)
+            got = turned_by(engine_pose(carried_pose, frames, skeleton), turns[entry], frames)
+            assert np.abs(got - want).max() < tol, (entry, tol)
+        grid = travel._grid(frame_count)
+        angle = turns[entry].yaw(grid)[1:] / travel.TURN * math.tau
+        src = fk.Curves(swapped_pose, frig).pose(grid)[1][:, root][:, [0, 2]]
+        step = np.diff(fk.Curves(carried_pose, frig).pose(grid)[1][:, root][:, [0, 2]], axis=0)
         moved = np.cumsum(
             np.stack(
                 [
-                    step[:, 0] * np.cos(th) + step[:, 1] * np.sin(th),
-                    -step[:, 0] * np.sin(th) + step[:, 1] * np.cos(th),
+                    step[:, 0] * np.cos(angle) + step[:, 1] * np.sin(angle),
+                    -step[:, 0] * np.sin(angle) + step[:, 1] * np.cos(angle),
                 ],
                 1,
             ),
             0,
         )
-        assert np.abs(moved - (src[1:] - src[0])).max() < 0.2, e
+        assert np.abs(moved - (src[1:] - src[0])).max() < 0.2, entry
 
 
 def test_a_twist_through_a_flip_is_interpolated_between_the_frames_that_hold_one():
     facing = np.radians([0.0, 10, 20, 30, 170, -170, 160, 50, 60])  # the middle is noise
     length = np.array([1.0, 1, 1, 0.9, 0.2, 0.1, 0.2, 0.9, 1])  # per child, of (w, y)
-    w, y = length * np.cos(facing / 2), length * np.sin(facing / 2)
-    got = np.degrees(travel._twist(w, y, 1))
+    scalar, y = length * np.cos(facing / 2), length * np.sin(facing / 2)
+    got = np.degrees(travel._twist(scalar, y, 1))
     assert got == pytest.approx([0, 10, 20, 30, 35, 40, 45, 50, 60], abs=0.01)
-    kids = np.degrees(travel._twist(2 * w, 2 * y, 2))  # the length is of each child
+    kids = np.degrees(travel._twist(2 * scalar, 2 * y, 2))  # the length is of each child
     assert kids == pytest.approx(got)
 
 
 def test_a_twist_is_held_beyond_the_first_and_last_frame_that_holds_one():
     facing = np.radians([-120.0, 130, 20, 30, 40, 90, -150])
     length = np.array([0.1, 0.2, 1, 1, 1, 0.3, 0.1])
-    w, y = length * np.cos(facing / 2), length * np.sin(facing / 2)
-    got = np.degrees(travel._twist(w, y, 1))
+    scalar, y = length * np.cos(facing / 2), length * np.sin(facing / 2)
+    got = np.degrees(travel._twist(scalar, y, 1))
     assert got == pytest.approx([20, 20, 20, 30, 40, 40, 40], abs=0.01)
 
 
 def test_a_clip_with_no_frame_that_holds_a_twist_keeps_its_raw_one():
     facing = np.radians([-120.0, 130, 100])
-    w, y = 0.1 * np.cos(facing / 2), 0.1 * np.sin(facing / 2)
-    raw = np.unwrap(travel._wrap(2 * np.arctan2(y, w)))
-    assert travel._twist(w, y, 1) == pytest.approx(raw)
+    scalar, y = 0.1 * np.cos(facing / 2), 0.1 * np.sin(facing / 2)
+    raw = np.unwrap(travel._wrap(2 * np.arctan2(y, scalar)))
+    assert travel._twist(scalar, y, 1) == pytest.approx(raw)
 
 
 def test_the_zinogres_somersault_keeps_its_facing_through_the_flip(data):
     """Clip 225 rolls upside down for good from frame 32: its body's twist reads -69 degrees,
     then +171, which landed the monster facing backwards. Now it turns 16 degrees a key at most
     and ends within 30 of where it began."""
-    m = manifest.load(PORTS / "zinogre.toml")
-    d, h = build.donor(m, data), build.host(m, data)
-    rec = build.record_map(d, m.build)
-    bind = build.binding(m.build, d, h, build.animated(m.build, rec, len(d.skeleton.bones)))
-    placed = build.layout(m, d, h)
-    anim = build.animation(d, h, bind, rec, placed, m.build.ground_lift)
-    roll = next(c for c in m.clips.values() if c.source == 225 and c.lift is None)
+    port_manifest = manifest.load(PORTS / "zinogre.toml")
+    donor_info, host_info = build.donor(port_manifest, data), build.host(port_manifest, data)
+    rec = build.record_map(donor_info, port_manifest.build)
+    bind = build.binding(
+        port_manifest.build,
+        donor_info,
+        host_info,
+        build.animated(port_manifest.build, rec, len(donor_info.skeleton.bones)),
+    )
+    placed = build.layout(port_manifest, donor_info, host_info)
+    anim = build.animation(
+        donor_info, host_info, bind, rec, placed, port_manifest.build.ground_lift
+    )
+    roll = next(
+        port_clip
+        for port_clip in port_manifest.clips.values()
+        if port_clip.source == 225 and port_clip.lift is None
+    )
     entry = placed.entry(roll)
     assert entry is not None
     keys = np.array(travel.turns(anim, bind.rig.skeleton)[entry].keys) / travel.TURN * 360
@@ -302,10 +349,10 @@ def test_carry_keeps_shared_clips_shared():
 
 
 def test_authored_turn():
-    s = rig()
-    still = travel.carry(pack(dash([], [loc(2, (0, 0), (40, 300))])), s)
-    assert travel.turns(still, s) == {}
-    (eased,) = travel.turns(still, s, {0: -90.0}).values()
+    built_rig = rig()
+    still = travel.carry(pack(dash([], [loc(2, (0, 0), (40, 300))])), built_rig)
+    assert travel.turns(still, built_rig) == {}
+    (eased,) = travel.turns(still, built_rig, {0: -90.0}).values()
     quarter = travel.TURN // 4
     assert (eased.data, eased.keys[0], eased.keys[-1], eased.keys[10]) == (
         0,
@@ -313,10 +360,10 @@ def test_authored_turn():
         -quarter,
         -quarter // 2,
     )
-    turned = travel.carry(pack(dash([], [HIP], 40.0)), s)
-    (more,) = travel.turns(turned, s, {0: 90.0}).values()
+    turned = travel.carry(pack(dash([], [HIP], 40.0)), built_rig)
+    (more,) = travel.turns(turned, built_rig, {0: 90.0}).values()
     assert more.data == pytest.approx(40 / 360 * travel.TURN, abs=3) and more.keys[-1] == quarter
-    assert eased.at(travel._grid(40)).tolist() == list(eased.keys)
+    assert eased.yaw(travel._grid(40)).tolist() == list(eased.keys)
     assert eased.lua()[:8] == f"0000{eased.keys[1] & 0xFFFF:04x}" and len(eased.lua()) == 4 * 21
 
 
@@ -332,10 +379,10 @@ def test_cli(tmp_path, capsys):
 def test_against_a_game_trace(tmp_path, capsys):
     anim = pack(dash([], [loc(2, (0, 0), (40, 1000))]))
     path = pac(tmp_path, anim)
-    root_z = travel.path(anim, rig(), 0, [c - 2 for c in range(2, 22, 2)])[:, 1]
+    root_z = travel.path(anim, rig(), 0, [frame - 2 for frame in range(2, 22, 2)])[:, 1]
     frames = [
-        observe.Frame(i / 30, 1, 4, 0.0, 0.0, 0.5 * z, 0, 0, 0, c, 2.0, 0, 0.5)
-        for i, (c, z) in enumerate(zip(range(2, 22, 2), root_z, strict=True))
+        observe.Frame(index / 30, 1, 4, 0.0, 0.0, 0.5 * z, 0, 0, 0, frame, 2.0, 0, 0.5)
+        for index, (frame, z) in enumerate(zip(range(2, 22, 2), root_z, strict=True))
     ]
     csv = tmp_path / "game.csv"
     observe.write_frames(frames, csv)

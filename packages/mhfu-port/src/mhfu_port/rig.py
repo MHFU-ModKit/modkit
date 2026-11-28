@@ -45,7 +45,7 @@ class Tip:
 
     @property
     def joints(self) -> list[int]:
-        return [j for j, _ in self.pairs]
+        return [joint for joint, _ in self.pairs]
 
 
 def tip_of(skeleton: Skeleton) -> Tip | None:
@@ -54,11 +54,11 @@ def tip_of(skeleton: Skeleton) -> Tip | None:
 
     Of several such offsets, the one whose carriers keep the chain's parent links and end the
     body's tree (a neck can mirror a short chain too); raises when none, or a tie, is left."""
-    n = len(skeleton.bones)
+    bone_count = len(skeleton.bones)
     root = skeleton.params[1] if len(skeleton.params) > 1 else 0
-    if not 0 < root < n or skeleton.bones[root].parent >= 0:
+    if not 0 < root < bone_count or skeleton.bones[root].parent >= 0:
         return None
-    parents = [b.parent for b in skeleton.bones]
+    parents = [bone.parent for bone in skeleton.bones]
     kids = _children(parents)
     chain = sorted(_subtree(kids, root))[1:]
     if not chain:
@@ -66,21 +66,25 @@ def tip_of(skeleton: Skeleton) -> Tip | None:
     bind = _bind_of(skeleton)
     live = sorted(_subtree(kids, 0))
     found: dict[tuple[int, ...], Vec3] = {}
-    for c in live:
-        d = _minus(bind[c], bind[chain[0]])
-        at = [_at(bind, live, _plus(bind[j], d)) for j in chain]
-        hit = tuple(k for k in at if k is not None)
+    for joint in live:
+        offset = _minus(bind[joint], bind[chain[0]])
+        matches = [_joint_near(bind, live, _plus(bind[joint], offset)) for joint in chain]
+        hit = tuple(joint for joint in matches if joint is not None)
         if len(hit) == len(chain):
-            found[hit] = d
+            found[hit] = offset
 
     def fit(carriers: tuple[int, ...]) -> tuple[bool, bool]:
-        of = dict(zip(chain, carriers, strict=True))
-        linked = all(parents[of[j]] == of[parents[j]] for j in chain if parents[j] in of)
-        ends = all(k in carriers for c in carriers for k in kids.get(c, ()))
+        carrier_of = dict(zip(chain, carriers, strict=True))
+        linked = all(
+            parents[carrier_of[joint]] == carrier_of[parents[joint]]
+            for joint in chain
+            if parents[joint] in carrier_of
+        )
+        ends = all(kid in carriers for carrier in carriers for kid in kids.get(carrier, ()))
         return linked, ends
 
     best = max(map(fit, found), default=None)
-    picks = [c for c in found if fit(c) == best]
+    picks = [candidate for candidate in found if fit(candidate) == best]
     if len(picks) != 1:
         why = "no one offset pairs" if not picks else f"{len(picks)} offsets pair"
         raise ValueError(f"{why} the tip chain {root}..{chain[-1]} with the body's joints")
@@ -88,18 +92,20 @@ def tip_of(skeleton: Skeleton) -> Tip | None:
     return Tip(((root, pick[0]), *zip(chain, pick, strict=True)), found[pick])
 
 
-def _at(bind: Sequence[Vec3], joints: Sequence[int], at: Vec3) -> int | None:
-    """The joint of `joints` nearest `at` within `OFFSET_TOL`."""
-    gap, j = min(((math.dist(bind[j], at), j) for j in joints), default=(math.inf, -1))
-    return j if gap < OFFSET_TOL else None
+def _joint_near(bind: Sequence[Vec3], joints: Sequence[int], point: Vec3) -> int | None:
+    """The joint of `joints` nearest `point` within `OFFSET_TOL`."""
+    gap, joint = min(
+        ((math.dist(bind[joint], point), joint) for joint in joints), default=(math.inf, -1)
+    )
+    return joint if gap < OFFSET_TOL else None
 
 
-def _minus(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+def _minus(left: Vec3, right: Vec3) -> Vec3:
+    return (left[0] - right[0], left[1] - right[1], left[2] - right[2])
 
 
-def _plus(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+def _plus(left: Vec3, right: Vec3) -> Vec3:
+    return (left[0] + right[0], left[1] + right[1], left[2] + right[2])
 
 
 @dataclass(frozen=True)
@@ -131,38 +137,38 @@ def from_donor(donor: Skeleton, host: Skeleton, animated: int) -> Rig:
     the donor's shorter chain is padded to the same length. A second root (the tail tip's chain)
     stays unparented at `params[1]`, as on a native rig; raises for one anywhere else.
     """
-    n = len(donor.bones)
-    if not 0 < animated <= n:
-        animated = n
-    parents = [b.parent for b in donor.bones]
-    if any(p >= i for i, p in enumerate(parents)):
+    bone_count = len(donor.bones)
+    if not 0 < animated <= bone_count:
+        animated = bone_count
+    parents = [bone.parent for bone in donor.bones]
+    if any(parent >= index for index, parent in enumerate(parents)):
         raise ValueError("a donor bone's parent does not come before it")
-    roots = [i for i, p in enumerate(parents) if i and p < 0]
+    roots = [index for index, parent in enumerate(parents) if index and parent < 0]
     if roots and roots != [animated]:
         raise ValueError(
             f"donor roots at bones {roots}: only one, at the animated count {animated}, can be "
             "the tail tip's"
         )
-    bind = bind_world(parents, [b.position for b in donor.bones])
+    bind = bind_world(parents, [bone.position for bone in donor.bones])
     lead_pad = max(0, lead_origin(_bind_of(host)) - lead_origin(bind))
 
     streams, order = partition(parents, bind, animated)
     streams[0] += lead_pad
     joint_of = {old: new + lead_pad for new, old in enumerate(order)}
-    out_parents = [j - 1 for j in range(lead_pad)]
+    out_parents = [index - 1 for index in range(lead_pad)]
     # the donor's root hangs off the pad; the tip's root stays a root
     out_parents += [
-        p + lead_pad if p >= 0 else lead_pad - 1 if not new else -1
-        for new, p in enumerate(reorder(parents, order))
+        parent + lead_pad if parent >= 0 else lead_pad - 1 if not new else -1
+        for new, parent in enumerate(reorder(parents, order))
     ]
 
     shape = [Bone() for _ in range(lead_pad)]
     for old in order:
-        b = donor.bones[old]
-        shape.append(Bone(scale=b.scale, rotation=b.rotation, position=b.position))
+        bone = donor.bones[old]
+        shape.append(Bone(scale=bone.scale, rotation=bone.rotation, position=bone.position))
     bones = _linked(shape, out_parents, streams)
     skeleton = Skeleton(bones, [0, sum(streams)], magic=FU_MAGIC)
-    out_bind = bind_world(out_parents, [b.position for b in bones])
+    out_bind = bind_world(out_parents, [bone.position for bone in bones])
     return Rig(skeleton, out_parents, out_bind, streams, joint_of, lead_pad, tip_of(skeleton))
 
 
@@ -174,7 +180,7 @@ def from_host(host: Skeleton) -> Rig:
     streams = _streams_of(host.bones[: host.params[1]])
     if streams is None:
         raise ValueError("the host's animated joints are not contiguous stream runs")
-    parents = [b.parent for b in host.bones]
+    parents = [bone.parent for bone in host.bones]
     return Rig(copy.deepcopy(host), parents, _bind_of(host), streams, {}, 0, tip_of(host))
 
 
@@ -188,21 +194,21 @@ def partition(
     rig comes back unchanged, a donor's head in mid order moves behind the body. Only whole
     subtrees move behind their parent, so a parent stays ahead of its children.
     """
-    n = len(parents)
-    animated = max(0, min(animated, n))
-    identity = list(range(n))
+    bone_count = len(parents)
+    animated = max(0, min(animated, bone_count))
+    identity = list(range(bone_count))
     if animated < 3:
-        return [animated or n], identity
+        return [animated or bone_count], identity
     kids = _children(parents)
     limit = max(1, int(animated * APPENDAGE_SHARE))
     tail = _pick_appendage(parents, kids, bind, limit, set(), animated, head=False)
     head = _pick_appendage(parents, kids, bind, limit, tail, animated, head=True)
     if head & tail or len(head) + len(tail) >= animated:
         head = set()
-    body = [i for i in range(animated) if i not in head and i not in tail]
+    body = [index for index in range(animated) if index not in head and index not in tail]
     if not body:
         return [animated], identity
-    streams = [len(body)] + [len(x) for x in (head, tail) if x]
+    streams = [len(body)] + [len(bones) for bones in (head, tail) if bones]
     return streams, body + sorted(head) + sorted(tail) + identity[animated:]
 
 
@@ -215,44 +221,51 @@ def reorder(parents: Sequence[int], order: Sequence[int]) -> list[int]:
 def lead_origin(bind: Sequence[Vec3]) -> int:
     """How many leading joints sit at the model origin: the structural root chain."""
     count = 0
-    for p in bind:
-        if math.hypot(*p) >= ORIGIN_EPS:
+    for point in bind:
+        if math.hypot(*point) >= ORIGIN_EPS:
             break
         count += 1
     return count
 
 
 def _bind_of(skeleton: Skeleton) -> list[Vec3]:
-    return bind_world([b.parent for b in skeleton.bones], [b.position for b in skeleton.bones])
+    return bind_world(
+        [bone.parent for bone in skeleton.bones], [bone.position for bone in skeleton.bones]
+    )
 
 
 def _linked(bones: list[Bone], parents: list[int], streams: list[int]) -> list[Bone]:
     """`bones` with parent, first child, next sibling and stream set; roots are no siblings."""
-    stream = [s for s, count in enumerate(streams) for _ in range(count)]
+    stream = [stream for stream, count in enumerate(streams) for _ in range(count)]
     stream += [len(streams)] * (len(bones) - len(stream))
     child = [-1] * len(bones)
     sibling = [-1] * len(bones)
     last: dict[int, int] = {}
-    for i, p in enumerate(parents):
-        if p < 0:
+    for index, parent in enumerate(parents):
+        if parent < 0:
             continue
-        if p in last:
-            sibling[last[p]] = i
+        if parent in last:
+            sibling[last[parent]] = index
         else:
-            child[p] = i
-        last[p] = i
-    for i, b in enumerate(bones):
-        b.parent, b.child, b.sibling, b.stream = parents[i], child[i], sibling[i], stream[i]
+            child[parent] = index
+        last[parent] = index
+    for index, bone in enumerate(bones):
+        bone.parent, bone.child, bone.sibling, bone.stream = (
+            parents[index],
+            child[index],
+            sibling[index],
+            stream[index],
+        )
     return bones
 
 
 def _streams_of(bones: Sequence[Bone]) -> list[int] | None:
     """Joints per stream when the stream ids run 0, 1, 2... in joint order, else None."""
     counts: list[int] = []
-    for b in bones:
-        if b.stream == len(counts) - 1:
+    for bone in bones:
+        if bone.stream == len(counts) - 1:
             counts[-1] += 1
-        elif b.stream == len(counts):
+        elif bone.stream == len(counts):
             counts.append(1)
         else:
             return None
@@ -261,17 +274,17 @@ def _streams_of(bones: Sequence[Bone]) -> list[int] | None:
 
 def _children(parents: Sequence[int]) -> dict[int, list[int]]:
     kids: dict[int, list[int]] = {}
-    for i, p in enumerate(parents):
-        kids.setdefault(p, []).append(i)
+    for index, parent in enumerate(parents):
+        kids.setdefault(parent, []).append(index)
     return kids
 
 
 def _subtree(kids: dict[int, list[int]], root: int) -> set[int]:
     out, stack = {root}, [root]
     while stack:
-        for c in kids.get(stack.pop(), ()):
-            out.add(c)
-            stack.append(c)
+        for child in kids.get(stack.pop(), ()):
+            out.add(child)
+            stack.append(child)
     return out
 
 
@@ -288,12 +301,12 @@ def _appendage(
     best = _subtree(kids, leaf)
     if len(best) > limit or max(best) >= ceiling:
         return set()
-    at = leaf
-    while parents[at] > 0:
-        up = _subtree(kids, parents[at])
-        if len(up) > limit or up & taken or max(up) >= ceiling:
+    current = leaf
+    while parents[current] > 0:
+        above = _subtree(kids, parents[current])
+        if len(above) > limit or above & taken or max(above) >= ceiling:
             break
-        at, best = parents[at], up
+        current, best = parents[current], above
     return best
 
 
@@ -309,14 +322,18 @@ def _pick_appendage(
     """The stream at one end of the body (the head at +Z, the tail at -Z), falling back to the
     most extreme multi-joint subtree when the extreme joint's own is a bare leaf."""
     pick = max if head else min
-    live = [i for i in range(ceiling) if i not in taken]
+    live = [bone for bone in range(ceiling) if bone not in taken]
     if not live:
         return set()
     best = _appendage(parents, kids, pick(live, key=lambda i: bind[i][2]), limit, taken, ceiling)
     if len(best) >= 2:
         return best
-    whole = (_subtree(kids, a) for a in range(1, ceiling) if parents[a] >= 0)
-    cands = [st for st in whole if 2 <= len(st) <= limit and max(st) < ceiling and not st & taken]
+    whole = (_subtree(kids, bone) for bone in range(1, ceiling) if parents[bone] >= 0)
+    cands = [
+        subtree
+        for subtree in whole
+        if 2 <= len(subtree) <= limit and max(subtree) < ceiling and not subtree & taken
+    ]
     if not cands:
         return best
-    return pick(cands, key=lambda st: pick(bind[i][2] for i in st))
+    return pick(cands, key=lambda st: pick(bind[bone][2] for bone in st))

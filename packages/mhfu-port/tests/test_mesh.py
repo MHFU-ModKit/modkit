@@ -12,7 +12,7 @@ from mhp_formats import p3rd
 from mhp_formats import pmo as fu
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Block, BoneSlot, Group, Material
-from mhp_formats.psp.ge import Command, Op, Prim
+from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import (
     BITS8,
     BITS16,
@@ -23,38 +23,47 @@ from mhp_formats.psp.vtype import (
 )
 
 SCALE = (64.0, 64.0, 64.0)
-VT = VertexType(texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=2)
+VERTEX_TYPE = VertexType(
+    texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=2
+)
 
 
-def _vertices(vt: VertexType, n: int, **extra: object) -> Vertices:
+def _vertices(vertex_type: VertexType, count: int, **extra: object) -> Vertices:
     return quantize_vertices(
-        vt,
-        [(float(i), 2.0 * i, -float(i)) for i in range(n)],
+        vertex_type,
+        [(float(index), 2.0 * index, -float(index)) for index in range(count)],
         SCALE,
-        uvs=[(i / 8, 0.5) for i in range(n)],
-        weights=[(0.75, 0.25)] * n if vt.weight else None,
+        uvs=[(index / 8, 0.5) for index in range(count)],
+        weights=[(0.75, 0.25)] * count if vertex_type.weight else None,
         **extra,  # type: ignore[arg-type]
     )
 
 
 def _strips() -> Block:
     """Two unindexed strips after one VADDR: the second starts where the first ends."""
-    commands = [Command(Op.ORIGIN), Command(Op.BASE), Command(Op.VADDR)]
-    commands += [Command(Op.VTYPE, VT.to_word()), Command(Op.FFACE)]
+    commands = [Command(Opcode.ORIGIN), Command(Opcode.BASE), Command(Opcode.VADDR)]
+    commands += [Command(Opcode.VTYPE, VERTEX_TYPE.to_word()), Command(Opcode.FFACE)]
     commands += [Command.prim(Prim.TRIANGLE_STRIP, 4), Command.prim(Prim.TRIANGLE_STRIP, 3)]
-    commands += [Command(Op.OFFSETADDR), Command(Op.RET)]
-    return Block(commands, _vertices(VT, 7, normals=[(0.0, 0.5, 0.0)] * 7))
+    commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
+    return Block(commands, _vertices(VERTEX_TYPE, 7, normals=[(0.0, 0.5, 0.0)] * 7))
 
 
 def _list() -> Block:
     """An indexed triangle list of two triangles, which does not alternate winding."""
-    vt = VertexType(texture=BITS16, color=COLOR_4444, position=BITS16, weight=BITS8, index=1)
-    commands = [Command(Op.ORIGIN), Command(Op.BASE), Command(Op.IADDR), Command(Op.VADDR)]
-    commands += [Command(Op.VTYPE, vt.to_word()), Command(Op.FFACE)]
-    commands += [Command.prim(Prim.TRIANGLES, 6), Command(Op.OFFSETADDR), Command(Op.RET)]
+    vertex_type = VertexType(
+        texture=BITS16, color=COLOR_4444, position=BITS16, weight=BITS8, index=1
+    )
+    commands = [
+        Command(Opcode.ORIGIN),
+        Command(Opcode.BASE),
+        Command(Opcode.IADDR),
+        Command(Opcode.VADDR),
+    ]
+    commands += [Command(Opcode.VTYPE, vertex_type.to_word()), Command(Opcode.FFACE)]
+    commands += [Command.prim(Prim.TRIANGLES, 6), Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
     colors = [(255, 0, 0, 255)] * 4
     vertices = quantize_vertices(
-        vt,
+        vertex_type,
         [(0.0, 0.0, 0.0), (8.0, 0.0, 0.0), (0.0, 0.0, 8.0), (8.0, 0.0, 8.0)],
         (16.0, 16.0, 16.0),
         uvs=[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
@@ -96,10 +105,10 @@ def test_donor():
 
 
 def _part(influences: list[list[tuple[int, float]]], texture: int = 0) -> Part:
-    n = len(influences)
-    positions = [(float(i), 0.0, float(i % 2)) for i in range(n)]
-    triangles = [(i, i + 1, i + 2) for i in range(n - 2)]
-    return Part(positions, [], [(0.0, 0.0)] * n, [], triangles, influences, texture)
+    vertex_count = len(influences)
+    positions = [(float(index), 0.0, float(index % 2)) for index in range(vertex_count)]
+    triangles = [(index, index + 1, index + 2) for index in range(vertex_count - 2)]
+    return Part(positions, [], [(0.0, 0.0)] * vertex_count, [], triangles, influences, texture)
 
 
 def test_dominant():
@@ -109,7 +118,7 @@ def test_dominant():
 
 
 def test_drop():
-    parts = [_part([[(b, 1.0)]] * 3) for b in (1, 2, 3)]
+    parts = [_part([[(bone, 1.0)]] * 3) for bone in (1, 2, 3)]
     assert mesh.drop(parts, {2, 9}) == [parts[0], parts[2]]
 
 
@@ -123,7 +132,10 @@ def test_overflow():
     part = _part([[(0, 1.0)]] * 3)
     part.positions = [(63.99, 0.0, -64.0), (64.0, -64.5, 0.0), (0.0, 0.0, 0.0)]
     over = mesh.overflow([part], SCALE)
-    assert [(o.group, o.vertex, o.axis) for o in over] == [(0, 1, 0), (0, 1, 1)]
+    assert [(overflow.group, overflow.vertex, overflow.axis) for overflow in over] == [
+        (0, 1, 0),
+        (0, 1, 1),
+    ]
     assert over[0].lost == pytest.approx(64.0 / 32768) and over[1].lost == pytest.approx(-0.5)
 
 
@@ -133,10 +145,12 @@ def test_build():
     built = mesh.build(skin.source(parts, joint_of), SCALE, tip=None)
     back = fu.Pmo.from_bytes(built.to_bytes())
     assert back == built and back.clip == max(SCALE) and back.scale == SCALE
-    assert [m.texture for m in back.materials] == [2, 6]
-    assert {(m.color, m.shadow) for m in back.materials} == {(mesh.COLOR, mesh.SHADOW)}
+    assert [material.texture for material in back.materials] == [2, 6]
+    assert {(material.color, material.shadow) for material in back.materials} == {
+        (mesh.COLOR, mesh.SHADOW)
+    }
     assert back.meshes[0].materials == [0, 1] and back.meshes[0].lighting == mesh.LIGHTING
-    assert [g.material for g in back.groups()] == [1, 0]
+    assert [group.material for group in back.groups()] == [1, 0]
     assert back.groups()[0].bones == [BoneSlot(0, 1), BoneSlot(1, 2)]
     assert back.influences(0)[0] == [(1, 0.75), (2, 0.25)]
     assert back.positions(0) == parts[0].positions
@@ -145,12 +159,23 @@ def test_build():
     assert back.groups()[1].block.vertices.normals()[0] == mesh.NO_NORMAL
     assert back.groups()[1].block.vertices.uvs() == parts[1].uvs
     tris = back.triangles(1)
-    assert sorted(t for t in tris if len(set(t)) == 3) == [(0, 1, 2), (2, 1, 3)]
+    assert sorted(triangle for triangle in tris if len(set(triangle)) == 3) == [
+        (0, 1, 2),
+        (2, 1, 3),
+    ]
 
 
 def _shape(positions, triangles, joint: int, texture: int = 0) -> Skinned:
-    n = len(positions)
-    part = Part(positions, [], [(0.0, 0.0)] * n, [], triangles, [[(joint, 1.0)]] * n, texture)
+    vertex_count = len(positions)
+    part = Part(
+        positions,
+        [],
+        [(0.0, 0.0)] * vertex_count,
+        [],
+        triangles,
+        [[(joint, 1.0)]] * vertex_count,
+        texture,
+    )
     return Skinned(part, part.influences)
 
 
@@ -164,7 +189,7 @@ def _tail() -> list[Skinned]:
     faces sideways."""
     body = _shape([(x, y, 0.0) for x, y in RING] + [(0.0, 0.0, 20.0)], FAN, 1)
     tube = [(x, y, z) for z in (10.0, 0.0) for x, y in RING]
-    sides = [(k, (k + 1) % 4, 4 + k) for k in range(4)]
+    sides = [(corner, (corner + 1) % 4, 4 + corner) for corner in range(4)]
     cap = [(x, y, 10.0) for x, y in RING] + [(0.0, 0.0, 10.5)]
     fin = [(1.0, 1.0, 10.0), (1.0, -1.0, 10.0), (1.0, 0.0, 4.0)]
     return [
@@ -179,7 +204,7 @@ TIP = Tip(((4, 1), (5, 1), (6, 1)), (0.0, 0.0, -10.0))
 
 
 def test_tip_parts():
-    rows = [s.influences for s in _tail()]
+    rows = [part.influences for part in _tail()]
     assert mesh.tip_parts(rows, TIP.joints) == [1, 2, 3]
     assert mesh.split(rows, TIP) == ([0], [1, 2, 3]) and mesh.split(rows, None) == (
         [0, 1, 2, 3],
@@ -201,10 +226,12 @@ def test_build_tip():
     built = fu.Pmo.from_bytes(mesh.build(_tail(), SCALE, tip=TIP).to_bytes())
     body, tip = built.meshes
     assert len(body.groups) == 1 and body.materials == [0]
-    assert tip.materials == [1, 2, 3] and [g.material for g in tip.groups] == [2, 1, 0]
-    assert [m.texture for m in built.materials] == [0, 1, 3, 3]
+    assert tip.materials == [1, 2, 3] and [group.material for group in tip.groups] == [2, 1, 0]
+    assert [material.texture for material in built.materials] == [0, 1, 3, 3]
     alone = mesh.build(_tail()[:2], SCALE, tip=TIP)
-    assert [alone.materials[i].texture for i in alone.meshes[1].materials] == [3, 3]
+    assert [
+        alone.materials[material_index].texture for material_index in alone.meshes[1].materials
+    ] == [3, 3]
     assert len(mesh.build(_tail(), SCALE, tip=None).meshes) == 1
     parts = _tail()
     parts[2].part.texture = 4
@@ -222,11 +249,15 @@ def test_group():
 
 
 def test_palette_limit():
-    part = _part([[(j, 1.0)] for j in range(9)] + [[(0, 1.0)]])
+    part = _part([[(joint, 1.0)] for joint in range(9)] + [[(0, 1.0)]])
     with pytest.raises(ValueError, match="more than"):
         mesh.build([Skinned(part, part.influences)], SCALE, tip=None)
     assert (
-        len(mesh.build(skin.source([part], {j: j for j in range(9)}), SCALE, tip=None).groups())
+        len(
+            mesh.build(
+                skin.source([part], {joint: joint for joint in range(9)}), SCALE, tip=None
+            ).groups()
+        )
         == 1
     )
 
@@ -242,11 +273,15 @@ def test_game(data: Data, name: str):
     model, geometry, groups, vertices, triangles, digest = DONORS[name]
     donor = mesh.donor(data.p3rd.read(model), data.p3rd.read(geometry))
     parts = mesh.parts(donor)
-    assert len(parts) == groups and sum(len(p.positions) for p in parts) == vertices
-    assert sum(len(p.triangles) for p in parts) == triangles
+    assert len(parts) == groups and sum(len(part.positions) for part in parts) == vertices
+    assert sum(len(part.triangles) for part in parts) == triangles
     assert not mesh.overflow(parts, donor.scale)
-    bones = {b for p in parts for row in p.influences for b, _ in row}
-    built = mesh.build(skin.source(parts, {b: b for b in bones}), donor.scale, tip=None).to_bytes()
+    bones = {bone for part in parts for row in part.influences for bone, _ in row}
+    built = mesh.build(
+        skin.source(parts, {bone: bone for bone in bones}), donor.scale, tip=None
+    ).to_bytes()
     back = fu.Pmo.from_bytes(built)
-    assert [back.positions(g) for g in range(groups)] == [p.positions for p in parts]
+    assert [back.positions(group_index) for group_index in range(groups)] == [
+        part.positions for part in parts
+    ]
     assert hashlib.sha256(built).hexdigest()[:16] == digest

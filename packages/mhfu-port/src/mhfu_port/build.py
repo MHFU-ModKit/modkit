@@ -92,10 +92,12 @@ class Summary:
     host_size: int
 
     def text(self) -> str:
-        em = f"em {self.em}" if self.em is not None else "unmapped (default record offset)"
+        species_text = (
+            f"em {self.em}" if self.em is not None else "unmapped (default record offset)"
+        )
         return "\n".join(
             (
-                f"{self.mode}, skin {self.skin}, {em}",
+                f"{self.mode}, skin {self.skin}, {species_text}",
                 f"streams {'+'.join(map(str, self.streams))}, lead pad {self.lead_pad}",
                 f"{self.groups} groups, {self.vertices} vertices, {self.clips} clips, "
                 f"{self.placed} in the host's {self.entries} executor entries",
@@ -116,102 +118,120 @@ class Built:
 # 1. the inputs
 
 
-def em_of(m: Manifest) -> int | None:
+def em_of(port_manifest: Manifest) -> int | None:
     """The manifest's em id, else the model file's; a negative one opts out of the map."""
-    em = m.source.em_id if m.source.em_id is not None else records.em_for_model(m.source.model)
-    return em if em is not None and em >= 0 else None
+    species = (
+        port_manifest.source.em_id
+        if port_manifest.source.em_id is not None
+        else records.em_for_model(port_manifest.source.model)
+    )
+    return species if species is not None and species >= 0 else None
 
 
-def donor(m: Manifest, data: Data) -> Donor:
+def donor(port_manifest: Manifest, data: Data) -> Donor:
     """The donor's model PAC, geometry and moveset."""
-    raw = data.p3rd.read(m.source.model)
+    raw = data.p3rd.read(port_manifest.source.model)
     entries = Pac.from_bytes(raw).entries
-    skeleton = next((Skeleton.from_bytes(e) for e in entries if Skeleton.sniff(e)), None)
+    skeleton = next(
+        (Skeleton.from_bytes(entry) for entry in entries if Skeleton.sniff(entry)), None
+    )
     if skeleton is None:
-        raise ValueError(f"MHP3rd file {m.source.model} carries no skeleton")
+        raise ValueError(f"MHP3rd file {port_manifest.source.model} carries no skeleton")
     return Donor(
-        model=mesh.donor(raw, data.p3rd.read(m.source.geo)),
+        model=mesh.donor(raw, data.p3rd.read(port_manifest.source.geo)),
         skeleton=skeleton,
-        textures=next((e for e in entries if Tmh.sniff(e)), None),
-        clips=motion.moveset(data.p3rd.read(m.source.anim)),
-        em=em_of(m),
+        textures=next((entry for entry in entries if Tmh.sniff(entry)), None),
+        clips=motion.moveset(data.p3rd.read(port_manifest.source.anim)),
+        em=em_of(port_manifest),
     )
 
 
-def host(m: Manifest, data: Data) -> Host:
+def host(port_manifest: Manifest, data: Data) -> Host:
     """The host species' model PAC."""
-    pac = Pac.from_bytes(data.fu.read(m.port.host_frame))
-    e = pac.entries
+    pac = Pac.from_bytes(data.fu.read(port_manifest.port.host_frame))
+    entry = pac.entries
     return Host(
         pac=pac,
-        skeleton=Skeleton.from_bytes(e[SKELETON]),
-        model=pmo.Pmo.from_bytes(e[MODEL]) if pmo.Pmo.sniff(e[MODEL]) else None,
-        anim=fu.Anim.from_bytes(e[ANIMATION]),
+        skeleton=Skeleton.from_bytes(entry[SKELETON]),
+        model=pmo.Pmo.from_bytes(entry[MODEL]) if pmo.Pmo.sniff(entry[MODEL]) else None,
+        anim=fu.Anim.from_bytes(entry[ANIMATION]),
     )
 
 
 # 2. the record map
 
 
-def record_map(d: Donor, b: Build) -> dict[int, int]:
+def record_map(donor_source: Donor, build_spec: Build) -> dict[int, int]:
     """`{donor bone: record}`; the manifest's `bone_offset` and `skip_bones` override the
     species' table rows."""
     return records.for_moveset(
-        d.clips.values(), d.em, len(d.skeleton.bones), b.bone_offset, b.skip_bones
+        donor_source.clips.values(),
+        donor_source.em,
+        len(donor_source.skeleton.bones),
+        build_spec.bone_offset,
+        build_spec.skip_bones,
     )
 
 
-def animated(b: Build, record_of: Mapping[int, int], bones: int) -> int:
+def animated(build_spec: Build, record_of: Mapping[int, int], bones: int) -> int:
     """The donor bones the port animates: the manifest's count, else up to the last driven
     bone, else (or out of range) the whole rig."""
-    n = b.animated if b.animated is not None else max(record_of, default=bones - 1) + 1
-    return n if 0 < n <= bones else bones
+    animated_count = (
+        build_spec.animated
+        if build_spec.animated is not None
+        else max(record_of, default=bones - 1) + 1
+    )
+    return animated_count if 0 < animated_count <= bones else bones
 
 
 # 3. the rig
 
 
-def binding(b: Build, d: Donor, h: Host, animated: int) -> Binding:
+def binding(build_spec: Build, donor_source: Donor, host_source: Host, animated: int) -> Binding:
     """The donor's own rig with `animated` bones (`source_skeleton`), or the host's with each
     host joint matched to a donor bone and the animated joints left unmatched dead."""
-    if b.source_skeleton:
-        rig = rigs.from_donor(d.skeleton, h.skeleton, animated)
-        bone_of: dict[int, int | None] = {j: bone for bone, j in rig.joint_of.items()}
+    if build_spec.source_skeleton:
+        rig = rigs.from_donor(donor_source.skeleton, host_source.skeleton, animated)
+        bone_of: dict[int, int | None] = {joint: bone for bone, joint in rig.joint_of.items()}
         return Binding("source_skeleton", rig, bone_of, dict(rig.joint_of), frozenset())
-    rig = rigs.from_host(h.skeleton)
-    match = retarget.match(d.skeleton, h.skeleton)
+    rig = rigs.from_host(host_source.skeleton)
+    match = retarget.match(donor_source.skeleton, host_source.skeleton)
     joint_of: dict[int, int] = {}
-    for j in sorted(match):
-        bone = match[j]
+    for joint in sorted(match):
+        bone = match[joint]
         if bone is not None:
-            joint_of.setdefault(bone, j)
-    dead = frozenset(j for j in range(rig.animated) if match.get(j) is None)
+            joint_of.setdefault(bone, joint)
+    dead = frozenset(joint for joint in range(rig.animated) if match.get(joint) is None)
     return Binding("retarget", rig, dict(match), joint_of, dead)
 
 
 # 4. the geometry
 
 
-def parts(d: Donor, b: Build) -> list[Part]:
+def parts(donor_source: Donor, build_spec: Build) -> list[Part]:
     """The donor's draw groups, less those riding a `drop_joints` bone."""
-    out = mesh.parts(d.model)
-    return mesh.drop(out, b.drop_joints) if b.drop_joints else out
+    out = mesh.parts(donor_source.model)
+    return mesh.drop(out, build_spec.drop_joints) if build_spec.drop_joints else out
 
 
-def skin(parts: Sequence[Part], b: Build, bind: Binding, h: Host) -> tuple[list[Skinned], Skin]:
+def skin(
+    parts: Sequence[Part], build_spec: Build, bind: Binding, host_source: Host
+) -> tuple[list[Skinned], Skin]:
     """The parts bound to the rig, and the skin used: `auto` means `source` on the donor's own
     rig when the donor carries weights; `source` without weights and `transfer` without a host
     PMO fall back to `auto`."""
-    weighted = any(v for p in parts for v in p.influences)
-    mode = b.skin
+    weighted = any(vertex_influences for part in parts for vertex_influences in part.influences)
+    mode = build_spec.skin
     if mode == "auto" and bind.mode == "source_skeleton" and weighted:
         mode = "source"
     if mode == "source" and weighted:
         return skins.source(parts, bind.joint_of), "source"
-    if mode == "transfer" and h.model is not None:
-        return skins.transfer(parts, h.model, bind.rig.parents, dead=bind.dead), "transfer"
+    if mode == "transfer" and host_source.model is not None:
+        return skins.transfer(
+            parts, host_source.model, bind.rig.parents, dead=bind.dead
+        ), "transfer"
     rig = bind.rig
-    out = skins.auto(parts, rig.bind, rig.parents, exclude=bind.dead, nb=b.nb)
+    out = skins.auto(parts, rig.bind, rig.parents, exclude=bind.dead, nb=build_spec.nb)
     skins.weld(out, rig.bind)
     return out, "auto"
 
@@ -219,14 +239,14 @@ def skin(parts: Sequence[Part], b: Build, bind: Binding, h: Host) -> tuple[list[
 # 5. the motion
 
 
-def layout(m: Manifest, d: Donor, h: Host) -> Layout:
+def layout(port_manifest: Manifest, donor_source: Donor, host_source: Host) -> Layout:
     """Each donor clip's executor entry: the manifest's, else the packer's."""
-    return layouts.of(m, d.clips, h.anim)
+    return layouts.for_manifest(port_manifest, donor_source.clips, host_source.anim)
 
 
 def animation(
-    d: Donor,
-    h: Host,
+    donor_source: Donor,
+    host_source: Host,
     bind: Binding,
     record_of: Mapping[int, int],
     placed: Layout,
@@ -236,76 +256,97 @@ def animation(
     cuts, its pelvis raised by `lift` world units, the entries `placed` lifts raised frame by frame
     (`travel.raised`), and on its own rig its travel and turns where the engine takes them
     (`travel.carry`). Entries it leaves keep the host's clips on the host's rig."""
-    clips: Mapping[int, Clip] = d.clips
+    clips: Mapping[int, Clip] = donor_source.clips
     if lift:
-        bone_of_record = {r: bone for bone, r in record_of.items()}
-        parents = [bone.parent for bone in d.skeleton.bones]
+        bone_of_record = {record: bone for bone, record in record_of.items()}
+        parents = [bone.parent for bone in donor_source.skeleton.bones]
         pelvis = motion.pelvis(clips.values(), bone_of_record, parents)
         if pelvis is not None:
             clips = motion.lift(clips, lift, pelvis)
     # records are not positional in either mode: joint -> donor bone -> record
-    track_of = {j: record_of.get(bone) for j, bone in bind.bone_of.items() if bone is not None}
+    track_of = {
+        joint: record_of.get(bone) for joint, bone in bind.bone_of.items() if bone is not None
+    }
     keep = bind.mode == "retarget"
     played = layouts.clips(placed, clips)
-    out = motion.build(played, {e: e for e in played}, h.anim, bind.rig.streams, track_of, keep)
+    out = motion.build(
+        played,
+        {entry: entry for entry in played},
+        host_source.anim,
+        bind.rig.streams,
+        track_of,
+        keep,
+    )
     if placed.lifts:
         out = travel.raised(out, bind.rig.skeleton, placed.lifts)
     return out if keep else travel.carry(out, bind.rig.skeleton)
 
 
-def authored(m: Manifest, placed: Layout) -> dict[int, float]:
+def authored(port_manifest: Manifest, placed: Layout) -> dict[int, float]:
     """Entry -> the manifest's `turn` of the clip it holds."""
     out = {}
-    for c in m.clips.values():
-        e = placed.entry(c)
-        if c.turn is not None and e is not None:
-            out[e] = c.turn
+    for clip in port_manifest.clips.values():
+        entry = placed.entry(clip)
+        if clip.turn is not None and entry is not None:
+            out[entry] = clip.turn
     return out
 
 
 # 6. the PAC
 
 
-def pac(h: Host, rig: Rig, model: pmo.Pmo, textures: bytes | None, anim: fu.Anim) -> bytes:
+def pac(
+    host_source: Host, rig: Rig, model: pmo.Pmo, textures: bytes | None, anim: fu.Anim
+) -> bytes:
     """The host's PAC with the port's skeleton, PMO, textures and animation in their entries.
 
     Raises `constraints.ConstraintError` where they break an engine rule."""
     constraints.check(model, rig.skeleton, anim)
-    entries = list(h.pac.entries)
+    entries = list(host_source.pac.entries)
     entries[SKELETON] = rig.skeleton.to_bytes()
     entries[MODEL] = model.to_bytes()
     if textures is not None:
         entries[TEXTURES] = textures
     entries[ANIMATION] = anim.to_bytes()
-    return Pac(entries, h.pac.align, h.pac.tail).to_bytes()
+    return Pac(entries, host_source.pac.align, host_source.pac.tail).to_bytes()
 
 
-def build(m: Manifest, data: Data) -> Built:
+def build(port_manifest: Manifest, data: Data) -> Built:
     """The port's model PAC."""
-    d, h = donor(m, data), host(m, data)
-    record_of = record_map(d, m.build)
-    bind = binding(m.build, d, h, animated(m.build, record_of, len(d.skeleton.bones)))
-    kept = parts(d, m.build)
-    skinned, skin_used = skin(kept, m.build, bind, h)
-    model = mesh.build(skinned, d.model.scale, tip=bind.rig.tip)
-    placed = layout(m, d, h)
-    anim = animation(d, h, bind, record_of, placed, m.build.ground_lift)
-    turned = travel.turns(anim, bind.rig.skeleton, authored(m, placed))
-    frames = {e: motion.frames(c) for e, c in layouts.clips(placed, d.clips).items()}
+    donor_source, host_source = donor(port_manifest, data), host(port_manifest, data)
+    record_of = record_map(donor_source, port_manifest.build)
+    bind = binding(
+        port_manifest.build,
+        donor_source,
+        host_source,
+        animated(port_manifest.build, record_of, len(donor_source.skeleton.bones)),
+    )
+    kept = parts(donor_source, port_manifest.build)
+    skinned, skin_used = skin(kept, port_manifest.build, bind, host_source)
+    model = mesh.build(skinned, donor_source.model.scale, tip=bind.rig.tip)
+    placed = layout(port_manifest, donor_source, host_source)
+    anim = animation(
+        donor_source, host_source, bind, record_of, placed, port_manifest.build.ground_lift
+    )
+    turned = travel.turns(anim, bind.rig.skeleton, authored(port_manifest, placed))
+    frames = {
+        entry: motion.frames(clip)
+        for entry, clip in layouts.clips(placed, donor_source.clips).items()
+    }
     placed = dataclasses.replace(placed, turns=turned, frames=frames)
-    out = pac(h, bind.rig, model, d.textures, anim)
+    out = pac(host_source, bind.rig, model, donor_source.textures, anim)
     summary = Summary(
         mode=bind.mode,
         skin=skin_used,
-        em=d.em,
+        em=donor_source.em,
         lead_pad=bind.rig.lead_pad,
         streams=tuple(bind.rig.streams),
         groups=len(kept),
-        vertices=sum(len(p.positions) for p in kept),
-        clips=len({id(c) for c in d.clips.values()}),
+        vertices=sum(len(part.positions) for part in kept),
+        clips=len({id(clip) for clip in donor_source.clips.values()}),
         placed=len(placed.entries),
         entries=placed.capacity,
         size=len(out),
-        host_size=len(h.pac.to_bytes()),
+        host_size=len(host_source.pac.to_bytes()),
     )
     return Built(out, summary, placed, bind.rig.tip)

@@ -71,8 +71,8 @@ class Species:
         for ident in IDS:
             records, info = struct.unpack("<II", game_task.read(SPECIES_TABLE + 8 * ident, 8))
             pairs = [
-                struct.unpack("<II", game_task.read(records + 8 * k, 8))
-                for k in range(info & 0xFF if records else 0)
+                struct.unpack("<II", game_task.read(records + 8 * index, 8))
+                for index in range(info & 0xFF if records else 0)
             ]
             out[ident] = tuple(
                 Slot(addr, GAME_TASK if file == RESIDENT else file - ENGINE_SKEW)
@@ -82,7 +82,9 @@ class Species:
 
     def descriptors(self, file: int) -> list[int]:
         """Every descriptor in that overlay, of all ids: they share lists and items."""
-        return sorted({s.addr for slots in self.slots.values() for s in slots if s.file == file})
+        return sorted(
+            {slot.addr for slots in self.slots.values() for slot in slots if slot.file == file}
+        )
 
 
 @dataclass(frozen=True)
@@ -184,7 +186,7 @@ class Brain:
 
     @property
     def instructions(self) -> int:
-        return sum(r.instructions for r in self.routines.values())
+        return sum(routine.instructions for routine in self.routines.values())
 
     def entry(self, list_: int, index: int) -> str | None:
         """The routine in a list slot; None if the list or the slot is not there or is empty."""
@@ -194,21 +196,21 @@ class Brain:
 
 def walk(nodes: Iterable[Node]) -> Iterator[Located]:
     """Every node and arm under `nodes`, in source order."""
-    for n in nodes:
-        yield n
-        if isinstance(n, Block):
-            yield from walk(n.head)
-            for arm in n.arms:
+    for node in nodes:
+        yield node
+        if isinstance(node, Block):
+            yield from walk(node.head)
+            for arm in node.arms:
                 yield arm
                 yield from walk(arm.body)
 
 
 def count(nodes: Iterable[Node]) -> int:
     """The instructions, markers and closers under `nodes`: what the game steps over."""
-    return sum(2 if isinstance(n, Block) else 1 for n in walk(nodes))
+    return sum(2 if isinstance(node, Block) else 1 for node in walk(nodes))
 
 
-def decode(code: bytes, va: int = 0, name: str = "") -> Routine:
+def decode(code: bytes, address: int = 0, name: str = "") -> Routine:
     """The routine at the start of `code`, which ends where the item ends: decoding stops at the
     end instruction at depth 0, or where the bytes run out (a problem)."""
     body: list[Node] = []
@@ -216,7 +218,7 @@ def decode(code: bytes, va: int = 0, name: str = "") -> Routine:
     frames: list[tuple[Block, list[Node]]] = []  # open blocks, each with where its next node goes
     pos = 0
     while True:
-        pc = va + pos
+        pc = address + pos
         into = frames[-1][1] if frames else body
         if pos >= len(code):
             problems.append(Problem(CUT, pc))
@@ -228,30 +230,39 @@ def decode(code: bytes, va: int = 0, name: str = "") -> Routine:
             if not frames:
                 break
             continue
-        op = OPS.get(code_byte)
-        if op is None:
+        operation = OPS.get(code_byte)
+        if operation is None:
             problems.append(Problem(UNKNOWN, pc, f"0x{code_byte:02X}"))
             break
-        sub = code[pos + 1] if op.block and pos + 1 < len(code) else 0
-        size = op.length(sub)
+        sub = code[pos + 1] if operation.block and pos + 1 < len(code) else 0
+        size = operation.length(sub)
         if pos + size > len(code):
             problems.append(Problem(CUT, pc))
             break
-        operands = code[pos + 1 + op.block : pos + size]
-        if not op.block:
-            into.append(Insn(op, dict(zip(op.operands, operands, strict=True)), pc))
+        operands = code[pos + 1 + operation.block : pos + size]
+        if not operation.block:
+            into.append(Insn(operation, dict(zip(operation.operands, operands, strict=True)), pc))
         elif sub == OPEN:
-            block = Block(op, dict(zip(op.operands, operands, strict=True)), [], [], pc)
+            block = Block(
+                operation, dict(zip(operation.operands, operands, strict=True)), [], [], pc
+            )
             into.append(block)
             frames.append((block, block.head))
         else:
             value = operands[0] if sub == CASE else None
-            owner = next((i for i in reversed(range(len(frames))) if frames[i][0].op is op), None)
+            owner = next(
+                (
+                    index
+                    for index in reversed(range(len(frames)))
+                    if frames[index][0].op is operation
+                ),
+                None,
+            )
             if owner is None or (owner != len(frames) - 1 and sub == CLOSE):
-                problems.append(Problem(NESTING, pc, op.mnemonic(sub)))
+                problems.append(Problem(NESTING, pc, operation.mnemonic(sub)))
                 break
             if owner != len(frames) - 1:
-                into.append(Leave(op, sub, value, pc))
+                into.append(Leave(operation, sub, value, pc))
             elif sub == CLOSE:
                 frames.pop()[0].close = pc
             else:
@@ -259,21 +270,24 @@ def decode(code: bytes, va: int = 0, name: str = "") -> Routine:
                 frames[-1][0].arms.append(arm)
                 frames[-1] = (frames[-1][0], arm.body)
         pos += size
-    return Routine(name, va, body, problems)
+    return Routine(name, address, body, problems)
 
 
-def _operands(op: P3Op, args: Mapping[str, int]) -> bytes:
-    if args.keys() != set(op.operands):
+def _operands(operation: P3Op, args: Mapping[str, int]) -> bytes:
+    if args.keys() != set(operation.operands):
         raise ValueError(
-            f"{op.name} takes {' '.join(op.operands) or 'no operands'}, got {dict(args)}"
+            f"{operation.name} takes {' '.join(operation.operands) or 'no operands'}, got "
+            f"{dict(args)}"
         )
-    return bytes(args[name] for name in op.operands)
+    return bytes(args[name] for name in operation.operands)
 
 
-def _marker(op: P3Op, sub: int, value: int | None) -> bytes:
+def _marker(operation: P3Op, sub: int, value: int | None) -> bytes:
     if (value is None) == (sub == CASE):
-        raise ValueError(f"{op.mnemonic(sub)} {'needs' if sub == CASE else 'takes no'} value")
-    return bytes([op.code, sub]) + (b"" if value is None else bytes([value]))
+        raise ValueError(
+            f"{operation.mnemonic(sub)} {'needs' if sub == CASE else 'takes no'} value"
+        )
+    return bytes([operation.code, sub]) + (b"" if value is None else bytes([value]))
 
 
 def _own(node: Node) -> bytes:
@@ -289,13 +303,13 @@ def _own(node: Node) -> bytes:
 
 def encode_nodes(nodes: Iterable[Node]) -> bytes:
     out = bytearray()
-    for n in nodes:
-        out += _own(n)
-        if isinstance(n, Block):
-            out += encode_nodes(n.head)
-            for arm in n.arms:
-                out += _marker(n.op, arm.sub, arm.value) + encode_nodes(arm.body)
-            out += _marker(n.op, CLOSE, None)
+    for node in nodes:
+        out += _own(node)
+        if isinstance(node, Block):
+            out += encode_nodes(node.head)
+            for arm in node.arms:
+                out += _marker(node.op, arm.sub, arm.value) + encode_nodes(arm.body)
+            out += _marker(node.op, CLOSE, None)
     return bytes(out)
 
 
@@ -313,46 +327,53 @@ class Region:
         self.descriptors = sorted(descriptors)
         fence: set[int] = set()  # item starts known without reading a list
         starts: set[int] = set()
-        for d in self.descriptors:
-            fence.add(d)
-            fence.update(w for w in self._words(d, DESCRIPTOR_WORDS) if w in self.data)
-            table = [w for w in self.table(d) if w in self.data]
+        for descriptor in self.descriptors:
+            fence.add(descriptor)
+            fence.update(
+                word for word in self._words(descriptor, DESCRIPTOR_WORDS) if word in self.data
+            )
+            table = [word for word in self.table(descriptor) if word in self.data]
             fence.update(table)
             starts.update(table)
         self.lists: dict[int, list[int]] = {}
         while True:
             ordered = sorted(fence)
             self.lists = {
-                s: self._words(s, (self._next(ordered, s) - s) // 4) for s in sorted(starts)
+                start: self._words(start, (self._next(ordered, start) - start) // 4)
+                for start in sorted(starts)
             }
-            grown = fence | {w for words in self.lists.values() for w in words if w in self.data}
+            grown = fence | {
+                word for words in self.lists.values() for word in words if word in self.data
+            }
             if grown == fence:
                 break
             fence = grown
         self.fence = sorted(fence)
 
-    def _words(self, addr: int, n: int) -> list[int]:
-        return list(struct.unpack(f"<{n}I", self.overlay.read(addr, 4 * n)))
+    def _words(self, addr: int, count: int) -> list[int]:
+        return list(struct.unpack(f"<{count}I", self.overlay.read(addr, 4 * count)))
 
-    def _next(self, ordered: Sequence[int], va: int) -> int:
-        i = bisect_right(ordered, va)
-        return ordered[i] if i < len(ordered) else self.data.stop
+    def _next(self, ordered: Sequence[int], address: int) -> int:
+        index = bisect_right(ordered, address)
+        return ordered[index] if index < len(ordered) else self.data.stop
 
     def table(self, descriptor: int) -> list[int]:
         """The descriptor's 13 list addresses; empty when it has no script."""
-        at = self.overlay.u32(descriptor + TABLE_AT)
-        return self._words(at, len(LISTS)) if at in self.data else []
+        table_address = self.overlay.u32(descriptor + TABLE_AT)
+        return self._words(table_address, len(LISTS)) if table_address in self.data else []
 
     def entries(self) -> list[int]:
         """Every routine's address, of all descriptors."""
-        return sorted({w for words in self.lists.values() for w in words if w in self.data})
+        return sorted(
+            {word for words in self.lists.values() for word in words if word in self.data}
+        )
 
-    def limit(self, va: int) -> int:
-        """Where the item at `va` must end: the next item's start."""
-        return self._next(self.fence, va)
+    def limit(self, address: int) -> int:
+        """Where the item at `address` must end: the next item's start."""
+        return self._next(self.fence, address)
 
-    def routine(self, va: int, name: str = "") -> Routine:
-        return decode(self.overlay.read(va, self.limit(va) - va), va, name)
+    def routine(self, address: int, name: str = "") -> Routine:
+        return decode(self.overlay.read(address, self.limit(address) - address), address, name)
 
     def brain(self, ident: int, slot: int, descriptor: int) -> Brain:
         table = self.table(descriptor)
@@ -369,18 +390,18 @@ class Region:
             while words and not words[-1]:
                 words = words[:-1]
             entries: list[str | None] = []
-            for index, va in enumerate(words):
-                if not va:
+            for index, address in enumerate(words):
+                if not address:
                     entries.append(None)
                     continue
-                if va not in self.data:
+                if address not in self.data:
                     raise ValueError(
-                        f"{LISTS[number]} slot {index} points to 0x{va:08X}, no script"
+                        f"{LISTS[number]} slot {index} points to 0x{address:08X}, no script"
                     )
-                if va not in names:
-                    names[va] = f"{LISTS[number]}_{index}"
-                    routines[names[va]] = self.routine(va, names[va])
-                entries.append(names[va])
+                if address not in names:
+                    names[address] = f"{LISTS[number]}_{index}"
+                    routines[names[address]] = self.routine(address, names[address])
+                entries.append(names[address])
             lists.append(List(number, start, entries))
         return Brain(
             ident, slot, self.overlay.name.removesuffix(".ovl"), descriptor, lists, routines
@@ -409,12 +430,16 @@ def render(brain: Brain, routine: str | None = None, raw: bool = False) -> list[
         out.append(f"; id {brain.id} slot {brain.slot} {brain.overlay} 0x{brain.descriptor:08X}")
         for found in brain.lists:
             if found is not None:
-                n = sum(e is not None for e in found.entries)
-                out.append(f"; list {found.index} {LISTS[found.index]} 0x{found.va:08X} ({n})")
-    for r in brain.routines.values() if routine is None else [brain.routines[routine]]:
-        out += ["", f"; {r.name} 0x{r.va:08X}"] if out else [f"; {r.name} 0x{r.va:08X}"]
-        _lines(brain, r.body, 0, raw, out)
-        out += [f"; {p}" for p in r.problems]
+                count = sum(entry is not None for entry in found.entries)
+                out.append(f"; list {found.index} {LISTS[found.index]} 0x{found.va:08X} ({count})")
+    for shown in brain.routines.values() if routine is None else [brain.routines[routine]]:
+        out += (
+            ["", f"; {shown.name} 0x{shown.va:08X}"]
+            if out
+            else [f"; {shown.name} 0x{shown.va:08X}"]
+        )
+        _lines(brain, shown.body, 0, raw, out)
+        out += [f"; {problem}" for problem in shown.problems]
     return out
 
 
@@ -423,33 +448,35 @@ def _lines(brain: Brain, nodes: list[Node], depth: int, raw: bool, out: list[str
         prefix = f"{'' if pc is None else f'{pc:08X}'}  {data.hex(' '):<12}  " if raw else ""
         out.append(prefix + "  " * level + text)
 
-    for n in nodes:
-        put(depth, n.pc, _own(n), _text(brain, n))
-        if isinstance(n, Block):
-            _lines(brain, n.head, depth + 1, raw, out)
-            for arm in n.arms:
+    for node in nodes:
+        put(depth, node.pc, _own(node), _text(brain, node))
+        if isinstance(node, Block):
+            _lines(brain, node.head, depth + 1, raw, out)
+            for arm in node.arms:
                 put(
                     depth,
                     arm.pc,
-                    _marker(n.op, arm.sub, arm.value),
-                    _marker_text(n.op, arm.sub, arm.value),
+                    _marker(node.op, arm.sub, arm.value),
+                    _marker_text(node.op, arm.sub, arm.value),
                 )
                 _lines(brain, arm.body, depth + 1, raw, out)
-            put(depth, n.close, _marker(n.op, CLOSE, None), _marker_text(n.op, CLOSE, None))
+            put(
+                depth, node.close, _marker(node.op, CLOSE, None), _marker_text(node.op, CLOSE, None)
+            )
 
 
 def _text(brain: Brain, node: Node) -> str:
     """A line's words: the mnemonic and its operands, and the routine a call or goto enters."""
     if isinstance(node, Leave):
         return _marker_text(node.op, node.sub, node.value)
-    text = node.op.name + "".join(f" {k}={v}" for k, v in node.args.items())
+    text = node.op.name + "".join(f" {name}={value}" for name, value in node.args.items())
     if (entered := node.op.entry(node.args)) is not None:
         text += f"  ; {brain.entry(*entered) or '?'}"
     return text
 
 
-def _marker_text(op: P3Op, sub: int, value: int | None) -> str:
-    return op.mnemonic(sub) + ("" if value is None else f" {op.case}={value}")
+def _marker_text(operation: P3Op, sub: int, value: int | None) -> str:
+    return operation.mnemonic(sub) + ("" if value is None else f" {operation.case}={value}")
 
 
 @dataclass(frozen=True)
@@ -464,7 +491,9 @@ class Totals:
     """Routines whose encoding is not the bytes they were decoded from."""
 
     def __add__(self, other: Totals) -> Totals:
-        return Totals(*(a + b for a, b in zip(self.fields, other.fields, strict=True)))
+        return Totals(
+            *(left + right for left, right in zip(self.fields, other.fields, strict=True))
+        )
 
     @property
     def fields(self) -> tuple[int, ...]:
@@ -490,8 +519,10 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        t = self.total
-        return not (self.problems or self.missing or t.unknown or t.uncovered or t.mismatched)
+        total = self.total
+        return not (
+            self.problems or self.missing or total.unknown or total.uncovered or total.mismatched
+        )
 
 
 def _padding(region: Region, routine: Routine, data: bytes) -> int:
@@ -525,13 +556,13 @@ def check(extracted: Extracted, ids: Iterable[int] | None = None) -> Report:
                 continue
             try:
                 brain = region.brain(ident, slot, where.addr)
-            except ValueError as e:
-                report.problems.append(f"id {ident} slot {slot}: {e}")
+            except ValueError as error:
+                report.problems.append(f"id {ident} slot {slot}: {error}")
                 continue
-            for r in brain.routines.values():
-                for problem in r.problems:
-                    here = f"id {ident} slot {slot} {r.name}"
-                    if KNOWN.get(ident) == r.name and problem.kind == CUT:
+            for routine in brain.routines.values():
+                for problem in routine.problems:
+                    here = f"id {ident} slot {slot} {routine.name}"
+                    if KNOWN.get(ident) == routine.name and problem.kind == CUT:
                         met.add((ident, slot))
                         report.quirks.append(here)
                     else:
@@ -545,15 +576,15 @@ def check(extracted: Extracted, ids: Iterable[int] | None = None) -> Report:
     ]
     for file, region in regions.items():
         total = Totals()
-        for va in region.entries():
-            r = region.routine(va)
-            data = encode(r)
+        for address in region.entries():
+            routine = region.routine(address)
+            data = encode(routine)
             total += Totals(
                 1,
-                r.instructions,
-                sum(p.kind == UNKNOWN for p in r.problems),
-                _padding(region, r, data) if r.ends else 0,
-                region.overlay.read(va, len(data)) != data,
+                routine.instructions,
+                sum(problem.kind == UNKNOWN for problem in routine.problems),
+                _padding(region, routine, data) if routine.ends else 0,
+                region.overlay.read(address, len(data)) != data,
             )
         report.slots[slot_of[file]] = report.slots.get(slot_of[file], Totals()) + total
     return report

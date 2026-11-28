@@ -41,7 +41,8 @@ def build(donor, occupancy, size):
     """An older build: donor clip N in entry N, the donor's first in the rest."""
     fill = donor[min(donor)]
     streams = [
-        [donor.get(i, fill) if i in used else None for i in range(size)] for used in occupancy
+        [donor.get(slot, fill) if slot in used else None for slot in range(size)]
+        for used in occupancy
     ]
     return reread(fu.Anim(streams))
 
@@ -58,7 +59,7 @@ def port(donor):
 
 
 def test_correspondence(port, donor):
-    got = {s: str(v) for s, v in slots.correspondence(port, donor, LAYOUT).items()}
+    got = {slot: str(source) for slot, source in slots.correspondence(port, donor, LAYOUT).items()}
     assert got == {
         1: "same 1",
         2: "same 2",
@@ -93,9 +94,9 @@ def test_anim_of(port):
 
 
 def test_catalog(port, donor):
-    host = reread(fu.Anim([[clip(8) if i in (1, 2, 7) else None for i in range(8)]]))
+    host = reread(fu.Anim([[clip(8) if slot in (1, 2, 7) else None for slot in range(8)]]))
     drivers = {2: [(1, 0), (0, 3)], 7: [(2, 1)], 99: [(4, 4)]}
-    rows = {r.slot: r for r in slots.catalog(host, drivers, port, donor, LAYOUT, {2: "bite"})}
+    rows = {row.slot: row for row in slots.catalog(host, drivers, port, donor, LAYOUT, {2: "bite"})}
     assert sorted(rows) == [1, 2, 3, 4, 5, 6, 7]
     two = rows[2]
     assert (two.pairs, two.host_streams, two.port_streams) == (((0, 3), (1, 0)), (0,), (0, 2))
@@ -114,7 +115,7 @@ def test_labels(port, donor):
     assert labels == {1: "idle", 5: "roar", 9: "nothing"}
     other = build(donor, [{1, 5, 9}], 10)
     rows = slots.verdicts(labels, {"a": port, "b": other}, donor, LAYOUT, {5: [(0, 1)]})
-    assert [v.transfers for v in rows] == [("a", "b"), (), ()]
+    assert [row.transfers for row in rows] == [("a", "b"), (), ()]
     assert str(rows[1].builds["a"]) == "fill 1" and rows[2].builds["a"] is None
     out = io.StringIO()
     slots.write_verdicts(rows, ["a", "b"], out)
@@ -134,16 +135,21 @@ def test_commands():
 
 
 def test_driven(data):
-    d = slots.driven(Moveset(data.fu.em(TIGREX)))
-    assert d[24] == ((0, 8),) and d[25] == ((0, 9),)  # one handler, told apart by its case
+    driven = slots.driven(Moveset(data.fu.species_overlay(TIGREX)))
+    assert driven[24] == ((0, 8),) and driven[25] == (
+        (0, 9),
+    )  # one handler, told apart by its case
 
 
 def test_cli(data, tmp_path, capsys):
     host = Pac.from_bytes(data.fu.read(monster_pac(TIGREX)))
     donor = motion.moveset(data.p3rd.read(BRUTE_MOVESET))
-    anim = next(i for i, e in enumerate(host.entries) if fu.Anim.sniff(e))
+    anim = next(index for index, entry in enumerate(host.entries) if fu.Anim.sniff(entry))
     streams = fu.Anim.from_bytes(host.entries[anim]).streams
-    used = [{i for i, c in enumerate(s) if c is not None} for s in streams]
+    used = [
+        {slot for slot, slot_clip in enumerate(stream) if slot_clip is not None}
+        for stream in streams
+    ]
     host.entries[anim] = build(donor, used, len(streams[0])).to_bytes()
     port = tmp_path / "port.bin"
     port.write_bytes(host.to_bytes())
@@ -153,10 +159,14 @@ def test_cli(data, tmp_path, capsys):
     out = tmp_path / "slots.csv"
     assert main(["slots", str(port), *common, "-o", str(out)]) == 0
     rows = list(csv.DictReader(out.open()))
-    assert {r["source"].split()[0] for r in rows if r["source"]} == {"same", "fill", "unknown"}
+    assert {row["source"].split()[0] for row in rows if row["source"]} == {
+        "same",
+        "fill",
+        "unknown",
+    }
     # the older build's partial entries hold a clip the layout puts elsewhere
-    assert [r["slot"] for r in rows if r["source"] == "unknown"] == ["24", "25"]
-    same = [r for r in rows if r["source"] == f"same {r['slot']}"]
+    assert [row["slot"] for row in rows if row["source"] == "unknown"] == ["24", "25"]
+    same = [row for row in rows if row["source"] == f"same {row['slot']}"]
 
     labels = tmp_path / "labels.txt"
     labels.write_text(f"{same[0]['slot']} -> seen\n")
@@ -168,6 +178,10 @@ def test_cli(data, tmp_path, capsys):
     named = tmp_path / "named.csv"
     brute = str(PORTS / "brute_tigrex.toml")
     assert main(["slots", str(port), "--manifest", brute, *games, "-o", str(named)]) == 0
-    pinned = {n: str(c.slot) for n, c in manifest.load(brute).clips.items() if c.slot is not None}
-    got = {r["clip"]: r["slot"] for r in csv.DictReader(named.open()) if r["clip"]}
+    pinned = {
+        name: str(port_clip.slot)
+        for name, port_clip in manifest.load(brute).clips.items()
+        if port_clip.slot is not None
+    }
+    got = {row["clip"]: row["slot"] for row in csv.DictReader(named.open()) if row["clip"]}
     assert got == pinned | {"charge": "101"}

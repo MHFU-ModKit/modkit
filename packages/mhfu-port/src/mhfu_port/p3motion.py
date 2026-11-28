@@ -98,40 +98,40 @@ class Curve:
     keys: tuple[Key, ...]
 
     @classmethod
-    def read(cls, mem: Memory, at: int) -> Curve:
-        """The curve whose header, `{u16 keys, s16 hint, u32 table}`, is at `at`."""
-        count, _, table = mem.unpack(_HEADER, at)
+    def read(cls, mem: Memory, address: int) -> Curve:
+        """The curve whose header, `{u16 keys, s16 hint, u32 table}`, is at `address`."""
+        count, _, table = mem.unpack(_HEADER, address)
         if count > MAX_KEYS:
-            raise ValueError(f"the curve at 0x{at:08X} claims {count} keys")
-        keys = tuple(Key(*mem.unpack(_KEY, table + _KEY.size * i)) for i in range(count))
+            raise ValueError(f"the curve at 0x{address:08X} claims {count} keys")
+        keys = tuple(Key(*mem.unpack(_KEY, table + _KEY.size * index)) for index in range(count))
         if not keys:
-            raise ValueError(f"the curve at 0x{at:08X} has no keys")
+            raise ValueError(f"the curve at 0x{address:08X} has no keys")
         return cls(keys)
 
-    def at(self, t: float) -> float:
-        """The value at clip frame `t`: the first key's before it, the last's after."""
+    def value(self, frame: float) -> float:
+        """The value at clip frame `frame`: the first key's before it, the last's after."""
         keys = self.keys
-        if t <= keys[0].time:
+        if frame <= keys[0].time:
             return keys[0].value
-        for a, b in zip(keys, keys[1:], strict=False):
-            if t <= b.time and b.time > a.time:
-                return _hermite(t, a, b)
+        for left, right in zip(keys, keys[1:], strict=False):
+            if frame <= right.time and right.time > left.time:
+                return _hermite(frame, left, right)
         return keys[-1].value
 
-    def delta(self, t: float, step: float) -> float:
-        """The change over the `step` frames up to `t` (from the start at the earliest); 0 at the
-        start."""
-        return 0.0 if t == 0 else self.at(t) - self.at(max(t - step, 0.0))
+    def delta(self, frame: float, step: float) -> float:
+        """The change over the `step` frames up to `frame` (from the start at the earliest); 0 at
+        the start."""
+        return 0.0 if frame == 0 else self.value(frame) - self.value(max(frame - step, 0.0))
 
 
-def _hermite(t: float, a: Key, b: Key) -> float:
-    span = b.time - a.time
-    u = (t - a.time) / span
+def _hermite(frame: float, left: Key, right: Key) -> float:
+    span = right.time - left.time
+    fraction = (frame - left.time) / span
     return (
-        (2 * u**3 - 3 * u**2 + 1) * a.value
-        + (u**3 - 2 * u**2 + u) * span * a.ease_out
-        + (3 * u**2 - 2 * u**3) * b.value
-        + (u**3 - u**2) * span * b.ease_in
+        (2 * fraction**3 - 3 * fraction**2 + 1) * left.value
+        + (fraction**3 - 2 * fraction**2 + fraction) * span * left.ease_out
+        + (3 * fraction**2 - 2 * fraction**3) * right.value
+        + (fraction**3 - fraction**2) * span * right.ease_in
     )
 
 
@@ -182,9 +182,9 @@ def _signed(bits: int) -> int:
 
 def _turned(x: float, z: float, yaw: int) -> tuple[float, float]:
     """`x` and `z` turned about y by `yaw` YAW units, as the donor's rotation does."""
-    a = yaw / TURN * math.tau
-    s, c = math.sin(a), math.cos(a)
-    return x * c + z * s, z * c - x * s
+    angle = yaw / TURN * math.tau
+    sine, cosine = math.sin(angle), math.cos(angle)
+    return x * cosine + z * sine, z * cosine - x * sine
 
 
 @dataclass
@@ -230,13 +230,13 @@ class Motion:
         self.yaw = self.yaw0 = 0
 
     def now(self) -> Pose:
-        c = self.cells
-        return Pose(c.get(X, 0.0), c.get(Y, self.rest), c.get(Z, 0.0))
+        cells = self.cells
+        return Pose(cells.get(X, 0.0), cells.get(Y, self.rest), cells.get(Z, 0.0))
 
     def before_hand_over(self) -> Pose:
         """Where it is without the height this frame's `LIFT` added."""
-        p = self.now()
-        return Pose(p.x, p.y - self.handed, p.z)
+        pose = self.now()
+        return Pose(pose.x, pose.y - self.handed, pose.z)
 
     # --- the helpers ---
 
@@ -255,8 +255,8 @@ class Motion:
         self.lost = self.lost or why
 
     def _axes(self, base: int) -> tuple[float, float, float] | None:
-        c = self.cells
-        x, y, z = (c.get(base + 4 * i) for i in range(3))
+        cells = self.cells
+        x, y, z = (cells.get(base + 4 * axis) for axis in range(3))
         if x is None or y is None or z is None:
             self._lose(f"the cell 0x{base:02X} is not known")
             return None
@@ -264,13 +264,13 @@ class Motion:
 
     def _move(self, yaw: int | None) -> None:
         """Position += velocity, turned by `yaw` YAW units (None: not turned)."""
-        v, p = self._axes(VELOCITY), self._axes(X)
-        if v is None or p is None:
+        velocity, position = self._axes(VELOCITY), self._axes(X)
+        if velocity is None or position is None:
             return
-        x, y, z = v
+        x, y, z = velocity
         if yaw:
             x, z = _turned(x, z, yaw)
-        self.cells.update({X: p[0] + x, Y: p[1] + y, Z: p[2] + z})
+        self.cells.update({X: position[0] + x, Y: position[1] + y, Z: position[2] + z})
 
     def _vel_apply(self, args: Args) -> float | None:
         self._move(self.yaw)
@@ -278,10 +278,10 @@ class Motion:
 
     def _vel_acc(self, args: Args) -> float | None:
         self._move(self.yaw)
-        v, a = self._axes(VELOCITY), self._axes(ACCELERATION)
-        if v is not None and a is not None:
-            for i in range(3):
-                self.cells[VELOCITY + 4 * i] = v[i] + a[i]
+        velocity, acceleration = self._axes(VELOCITY), self._axes(ACCELERATION)
+        if velocity is not None and acceleration is not None:
+            for axis in range(3):
+                self.cells[VELOCITY + 4 * axis] = velocity[axis] + acceleration[axis]
         return None
 
     def _vel_world(self, args: Args) -> float | None:
@@ -308,29 +308,31 @@ class Motion:
 
     def _rot_y(self, args: Args) -> float | None:
         """The handler turns its velocity by the yaw, into world axes."""
-        v = self._axes(VELOCITY)
-        if v is not None:
-            self.cells[VELOCITY], self.cells[VELOCITY + 8] = _turned(v[0], v[2], self.yaw)
+        velocity = self._axes(VELOCITY)
+        if velocity is not None:
+            self.cells[VELOCITY], self.cells[VELOCITY + 8] = _turned(
+                velocity[0], velocity[2], self.yaw
+            )
         return None
 
-    def _curve(self, at: int | None) -> Curve | None:
-        if at is None:
+    def _curve(self, address: int | None) -> Curve | None:
+        if address is None:
             self._lose("a curve is not known")
             return None
-        if at not in self._curves:
+        if address not in self._curves:
             try:
-                self._curves[at] = Curve.read(self.mem, at)
+                self._curves[address] = Curve.read(self.mem, address)
             except (ValueError, LookupError, struct.error) as err:
-                self._lose(f"the curve at 0x{at:08X} cannot be read ({err})")
+                self._lose(f"the curve at 0x{address:08X} cannot be read ({err})")
                 return None
-        return self._curves[at]
+        return self._curves[address]
 
     def _curve_delta(self, args: Args) -> float | None:
-        curve, t = self._curve(args[A1]), _float(args[F12])
-        if curve is None or t is None:
+        curve, frame = self._curve(args[A1]), _float(args[F12])
+        if curve is None or frame is None:
             self._lose("a curve's cursor is not known")
             return None
-        return curve.delta(t, self.step)
+        return curve.delta(frame, self.step)
 
     def _curve_move_init(self, args: Args) -> float | None:
         self._vel_acc_zero(args)
@@ -356,31 +358,38 @@ class Motion:
         return None
 
     def _yaw_spread(self, args: Args) -> float | None:
-        total, lo, hi = args[A1], _float(args[F12]), _float(args[F13])
-        if total is None or lo is None or hi is None or hi <= lo:
+        total, low, high = args[A1], _float(args[F12]), _float(args[F13])
+        if total is None or low is None or high is None or high <= low:
             self._lose("a turn's total or window is not known")
             return None
-        spread = Spread(_signed(total), (lo, hi))
+        spread = Spread(_signed(total), (low, high))
         if spread not in self.events:
             self.events.append(spread)
         if self.cursor is None or self.end is None:
             return None
-        if not lo < min(self.cursor + self.step, self.end) <= hi + self.step:
+        if not low < min(self.cursor + self.step, self.end) <= high + self.step:
             return None
-        part = self.step + min(self.cursor - lo, 0.0)  # the frames of the step inside the window
-        part -= max(part + self.cursor - hi, 0.0)
-        self.yaw += int(part * (spread.total / (hi - lo)))
+        part = self.step + min(self.cursor - low, 0.0)  # the frames of the step inside the window
+        part -= max(part + self.cursor - high, 0.0)
+        self.yaw += int(part * (spread.total / (high - low)))
         return None
 
     def _lunge(self, args: Args) -> float | None:
-        lo, hi, near, far = (_float(args[i]) for i in (F12, F13, F15, F16))
-        v0, v1 = _float(args[F17]), _float(args[F18])
-        if lo is None or hi is None or near is None or far is None or v0 is None or v1 is None:
+        low, high, near, far = (_float(args[slot]) for slot in (F12, F13, F15, F16))
+        speed_start, speed_end = _float(args[F17]), _float(args[F18])
+        if (
+            low is None
+            or high is None
+            or near is None
+            or far is None
+            or speed_start is None
+            or speed_end is None
+        ):
             self._lose("a lunge's window or lengths are not known")
         elif far <= near:
             self._lose("a lunge's distances do not grow")
         else:
-            lunge = Lunge((lo, hi), near, far - near, v0, v1 - v0)
+            lunge = Lunge((low, high), near, far - near, speed_start, speed_end - speed_start)
             if lunge not in self.events:
                 self.events.append(lunge)
         return None

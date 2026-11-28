@@ -88,22 +88,22 @@ class Donor:
     """AI frames after a discharge."""
 
 
-def _stored(code: Code, fn: int, offset: int) -> set[int]:
-    """The constants the function at `fn` stores at `offset`."""
+def _stored(code: Code, function: int, offset: int) -> set[int]:
+    """The constants the function at `function` stores at `offset`."""
     out = set()
-    for ins in code.span(code.function(fn)):
+    for ins in code.span(code.function(function)):
         if ins.uniqueId in p3hits.STORES and ins.getProcessedImmediate() == offset:
-            if (v := code.constant(ins.vram, ins.rt)) is not None:
-                out.add(v)
+            if (value := code.constant(ins.vram, ins.rt)) is not None:
+                out.add(value)
     return out
 
 
 def _chip(walk: Walk, rows: int) -> Chip:
     ovl = walk.ms.ovl
-    at = rows + ROW.size * RANK
-    if at not in ovl.initialised:
-        raise ValueError(f"no chip row at 0x{at:08X}")
-    step, cap = ROW.unpack(ovl.read(at, ROW.size))
+    rank_address = rows + ROW.size * RANK
+    if rank_address not in ovl.initialised:
+        raise ValueError(f"no chip row at 0x{rank_address:08X}")
+    step, cap = ROW.unpack(ovl.read(rank_address, ROW.size))
     return Chip(step, cap)
 
 
@@ -112,22 +112,26 @@ def _reaching(code: Code, targets: Collection[int], depth: int) -> set[int]:
     found: set[int] = set()
     frontier = set(targets)
     for _ in range(depth):
-        frontier = {code.function(site).start for t in frontier for site in code.callers(t)}
+        frontier = {
+            code.function(site).start for callee in frontier for site in code.callers(callee)
+        }
         frontier -= found
         found |= frontier
     return found
 
 
-def _pairs(ms: p3.Moveset) -> dict[str, list[p3.Pair]]:
+def _pairs(moveset: p3.Moveset) -> dict[str, list[p3.Pair]]:
     """The pairs whose handler reaches `CHARGE_ADD` (UP) and `SET_CHARGED` (TRANSFORM)."""
-    walker = Walker(ms.code, {CHARGE_ADD: UP, SET_CHARGED: TRANSFORM}, depth=DEPTH, guards=False)
-    near = _reaching(ms.code, [CHARGE_ADD, SET_CHARGED], DEPTH + 1)
+    walker = Walker(
+        moveset.code, {CHARGE_ADD: UP, SET_CHARGED: TRANSFORM}, depth=DEPTH, guards=False
+    )
+    near = _reaching(moveset.code, [CHARGE_ADD, SET_CHARGED], DEPTH + 1)
     out: dict[str, list[p3.Pair]] = {UP: [], TRANSFORM: []}
-    for pair in ms.pairs.values():
-        if pair.handler is None or ms.code.function(pair.handler).start not in near:
+    for pair in moveset.pairs.values():
+        if pair.handler is None or moveset.code.function(pair.handler).start not in near:
             continue
         sites = walker.run(pair.handler, None, known({p3.MAIN: pair.main, p3.SUB: pair.sub}))
-        for kind in sorted({s.kind for s in sites}):
+        for kind in sorted({site.kind for site in sites}):
             out[kind].append(pair)
     return out
 
@@ -135,40 +139,43 @@ def _pairs(ms: p3.Moveset) -> dict[str, list[p3.Pair]]:
 def read(p3rd: Extracted, anim: bytes, monster: int, slot: int = 0) -> Donor:
     """The charge state of `monster`'s overlay `slot`, with `anim` its animation file (clip
     lengths); ValueError where the species has none or its code is not laid out as expected."""
-    walk = Walk.of(p3rd, monster, anim, slot, track=TRACK, facts=START)
-    ms = walk.ms
-    ins = ms.code.at(CHARGE_ADD) if CHARGE_ADD in ms.code.text else None
+    walk = Walk.from_monster(p3rd, monster, anim, slot, track=TRACK, facts=START)
+    moveset = walk.ms
+    ins = moveset.code.instruction_at(CHARGE_ADD) if CHARGE_ADD in moveset.code.text else None
     if ins is None or ins.getProcessedImmediate() != GAUGE or not ins.doesLoad():
         raise ValueError(f"monster {monster} has no charge state")
-    found = _pairs(ms)
-    if not found[UP] or len({p.handler for p in found[TRANSFORM]}) != 1:
+    found = _pairs(moveset)
+    if not found[UP] or len({pair.handler for pair in found[TRANSFORM]}) != 1:
         raise ValueError(
             f"monster {monster} has {len(found[UP])} charge-up pairs and "
-            f"{len({p.handler for p in found[TRANSFORM]})} transform handlers, not some and one"
+            f"{len({pair.handler for pair in found[TRANSFORM]})} transform handlers, not some and "
+            "one"
         )
     ups: dict[Pair, Gains] = {}
     cooldowns: set[int] = set()
     for pair in found[UP]:
         assert pair.handler is not None
-        own = ms.code.function(pair.handler)
-        cooldowns |= _stored(ms.code, pair.handler, COOLDOWN)
+        own = moveset.code.function(pair.handler)
+        cooldowns |= _stored(moveset.code, pair.handler, COOLDOWN)
         got = []
-        for hp in BANDS:
-            s = walk.settle(pair, hp)
-            if not s.left or any(pc in own for pc in s.undecided):
+        for health in BANDS:
+            settled = walk.settle(pair, health)
+            if not settled.left or any(pc in own for pc in settled.undecided):
                 raise ValueError(f"the charge-up {pair.main},{pair.sub} cannot be run to its end")
-            got.append(s.cells.get((GAUGE, 2), 0))
+            got.append(settled.cells.get((GAUGE, 2), 0))
         ups[pair.main, pair.sub] = (got[0], got[1], got[2], got[3])
-    up = cooldowns
-    out = _stored(ms.code, UNCHARGE, COOLDOWN)
-    if len(up) != 1 or len(out) != 1:
-        raise ValueError(f"monster {monster}'s cooldowns are {sorted(up)} and {sorted(out)}")
+    up_cooldowns = cooldowns
+    out = _stored(moveset.code, UNCHARGE, COOLDOWN)
+    if len(up_cooldowns) != 1 or len(out) != 1:
+        raise ValueError(
+            f"monster {monster}'s cooldowns are {sorted(up_cooldowns)} and {sorted(out)}"
+        )
     first = min(found[TRANSFORM], key=lambda p: (p.main, p.sub))
     return Donor(
         ups=ups,
         transform=(first.main, first.sub),
         gauge=_chip(walk, CHIP_GAUGE_ROWS),
         durability=_chip(walk, CHIP_DURABILITY_ROWS),
-        cooldown_up=up.pop(),
+        cooldown_up=up_cooldowns.pop(),
         cooldown_out=out.pop(),
     )

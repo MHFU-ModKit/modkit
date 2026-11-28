@@ -12,56 +12,58 @@ from __future__ import annotations
 from .manifest import Manifest, ManifestError
 
 
-def chain(m: Manifest, head: str) -> list[str]:
+def chain(port_manifest: Manifest, head: str) -> list[str]:
     """`head` and the moves it hands to in turn, up to the first repeat."""
     out: list[str] = []
     name: str | None = head
-    while name is not None and name in m.moves and name not in out:
+    while name is not None and name in port_manifest.moves and name not in out:
         out.append(name)
-        name = m.moves[name].after
+        name = port_manifest.moves[name].after
     return out
 
 
-def loops(m: Manifest, head: str) -> bool:
+def loops(port_manifest: Manifest, head: str) -> bool:
     """Whether the chain from `head` ends by handing back to one of its own moves."""
-    steps = chain(m, head)
-    return bool(steps) and m.moves[steps[-1]].after is not None
+    steps = chain(port_manifest, head)
+    return bool(steps) and port_manifest.moves[steps[-1]].after is not None
 
 
-def heads(m: Manifest) -> list[str]:
+def heads(port_manifest: Manifest) -> list[str]:
     """Each sequence's head, in the manifest's order."""
-    named = {mv.after for mv in m.moves.values() if mv.after is not None}
-    out = [n for n in m.moves if n not in named]
-    reached = {s for h in out for s in chain(m, h)}
-    for n in sorted(m.moves):  # what is left is rings: every move in one is named by another
-        if n not in reached:
-            out.append(n)
-            reached.update(chain(m, n))
-    order = list(m.moves)
+    named = {move.after for move in port_manifest.moves.values() if move.after is not None}
+    out = [name for name in port_manifest.moves if name not in named]
+    reached = {step for head in out for step in chain(port_manifest, head)}
+    for name in sorted(
+        port_manifest.moves
+    ):  # what is left is rings: every move in one is named by another
+        if name not in reached:
+            out.append(name)
+            reached.update(chain(port_manifest, name))
+    order = list(port_manifest.moves)
     return sorted(out, key=order.index)
 
 
-def groups(m: Manifest) -> dict[str, list[str]]:
+def groups(port_manifest: Manifest) -> dict[str, list[str]]:
     """Each head and the moves of its chain that no earlier head's chain has."""
     out: dict[str, list[str]] = {}
     seen: set[str] = set()
-    for h in heads(m):
-        out[h] = [n for n in chain(m, h) if n not in seen]
-        seen.update(out[h])
+    for head in heads(port_manifest):
+        out[head] = [name for name in chain(port_manifest, head) if name not in seen]
+        seen.update(out[head])
     return out
 
 
-def head_of(m: Manifest, name: str) -> str:
+def head_of(port_manifest: Manifest, name: str) -> str:
     """The head of the sequence `name` belongs to."""
-    for h, steps in groups(m).items():
+    for head, steps in groups(port_manifest).items():
         if name in steps:
-            return h
+            return head
     raise ManifestError(f"no move {name!r}")
 
 
-def step_name(m: Manifest, head: str) -> str:
+def step_name(port_manifest: Manifest, head: str) -> str:
     """The lowest `<head>_<k>` from k = 2 that no move has."""
-    k = 2
-    while f"{head}_{k}" in m.moves:
-        k += 1
-    return f"{head}_{k}"
+    suffix = 2
+    while f"{head}_{suffix}" in port_manifest.moves:
+        suffix += 1
+    return f"{head}_{suffix}"

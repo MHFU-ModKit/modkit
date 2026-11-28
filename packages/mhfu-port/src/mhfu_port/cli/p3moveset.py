@@ -25,29 +25,29 @@ COLUMNS = ("main", "sub", "kind", "handler", "clips", "computed", "next", "attac
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("p3moveset", help="an MHP3rd em overlay's (main, sub) pairs, as CSV")
-    p.add_argument(
+    parser = sub.add_parser("p3moveset", help="an MHP3rd em overlay's (main, sub) pairs, as CSV")
+    parser.add_argument(
         "id", type=int, nargs="?", help="MHP3rd monster id (23 Brute Tigrex, 40 Zinogre)"
     )
-    p.add_argument("--slot", type=int, default=0, help="overlay slot: 0 for m0, 1 for m1, ...")
-    p.add_argument("--overlay", type=Path, help="an em overlay file, instead of a monster id")
-    p.add_argument("--p3rd-data", type=Path, help="extracted MHP3rd (default: $MHP3RD_DATA)")
-    p.add_argument("-o", "--out", type=Path, help="CSV file (default: stdout)")
-    p.set_defaults(run=run)
+    parser.add_argument("--slot", type=int, default=0, help="overlay slot: 0 for m0, 1 for m1, ...")
+    parser.add_argument("--overlay", type=Path, help="an em overlay file, instead of a monster id")
+    parser.add_argument("--p3rd-data", type=Path, help="extracted MHP3rd (default: $MHP3RD_DATA)")
+    parser.add_argument("-o", "--out", type=Path, help="CSV file (default: stdout)")
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:
-    ms = Moveset(_overlay(args))
-    if not ms.pairs:
-        raise ValueError(f"{ms.ovl.name} has no action tick: is it an MHP3rd em overlay?")
+    moveset = Moveset(_overlay(args))
+    if not moveset.pairs:
+        raise ValueError(f"{moveset.ovl.name} has no action tick: is it an MHP3rd em overlay?")
     with args.out.open("w", newline="") if args.out else nullcontext(sys.stdout) as out:
-        write(ms, out)
-    pairs = ms.pairs.values()
+        write(moveset, out)
+    pairs = moveset.pairs.values()
     print(
-        f"{len(pairs)} pairs, {sum(bool(p.clips) for p in pairs)} play clips, "
-        f"{sum(p.computed for p in pairs)} with an id this walk cannot resolve; "
-        f"{len(ms.sites) - len(ms.orphans)} of {len(ms.sites)} play calls reached, "
-        f"{len(ms.translator)} pairs the translator rewrites",
+        f"{len(pairs)} pairs, {sum(bool(pair.clips) for pair in pairs)} play clips, "
+        f"{sum(pair.computed for pair in pairs)} with an id this walk cannot resolve; "
+        f"{len(moveset.sites) - len(moveset.orphans)} of {len(moveset.sites)} play calls reached, "
+        f"{len(moveset.translator)} pairs the translator rewrites",
         file=sys.stderr,
     )
     return 0
@@ -65,27 +65,30 @@ def _overlay(args: argparse.Namespace) -> Overlay:
     return extracted.overlay(slots[args.slot].file)
 
 
-def write(ms: Moveset, out: TextIO) -> None:
+def write(moveset: Moveset, out: TextIO) -> None:
     """One row per pair: the clips and the pairs entered, space-separated."""
-    w = csv.writer(out, lineterminator="\n")
-    w.writerow(COLUMNS)
-    for p in ms.pairs.values():
-        w.writerow(_row(p, ms.translator.get((p.main, p.sub), ())))
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(COLUMNS)
+    for pair in moveset.pairs.values():
+        writer.writerow(_row(pair, moveset.translator.get((pair.main, pair.sub), ())))
 
 
-def _row(p: Pair, rewrites: Iterable[Pairs]) -> tuple[object, ...]:
+def _row(pair: Pair, rewrites: Iterable[Pairs]) -> tuple[object, ...]:
     return (
-        p.main,
-        p.sub,
-        p.kind,
-        "" if p.handler is None else f"0x{p.handler:08X}",
-        " ".join(map(str, p.clips)),
-        "yes" if p.computed else "",
-        _pairs(p.next),
-        " ".join(":".join("?" if v is None else str(v) for v in a) for a in p.attacks),
+        pair.main,
+        pair.sub,
+        pair.kind,
+        "" if pair.handler is None else f"0x{pair.handler:08X}",
+        " ".join(map(str, pair.clips)),
+        "yes" if pair.computed else "",
+        _pairs(pair.next),
+        " ".join(
+            ":".join("?" if value is None else str(value) for value in attack)
+            for attack in pair.attacks
+        ),
         _pairs(sorted(rewrites)),
     )
 
 
 def _pairs(pairs: Iterable[Pairs]) -> str:
-    return " ".join(f"{m}:{s}" for m, s in pairs)
+    return " ".join(f"{main}:{sub}" for main, sub in pairs)

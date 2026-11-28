@@ -67,11 +67,11 @@ class Spare(NamedTuple):
     """The port joints the volumes sit on."""
 
 
-def family(r: Record) -> Family:
+def family(record: Record) -> Family:
     """What kind of node a donor record is."""
-    if r.power == 0 or r.kind == NO_DAMAGE:
+    if record.power == 0 or record.kind == NO_DAMAGE:
         return "roar"
-    return "weak" if r.kind == WEAK else "hit"
+    return "weak" if record.kind == WEAK else "hit"
 
 
 class Row(NamedTuple):
@@ -89,14 +89,14 @@ class Spares:
 
     def __init__(
         self,
-        m: Manifest,
+        port_manifest: Manifest,
         hits: Hits | None,
         table: hitbox.AttackTable | None,
         joint_of: Mapping[int, int],
         bind: Floats,
         scale: float = POWER_SCALE,
     ) -> None:
-        self.m, self.hits, self.table = m, hits, table
+        self.m, self.hits, self.table = port_manifest, hits, table
         self.joint_of, self.bind, self.scale = joint_of, bind, scale
         self._ids: list[int] = []
         self._sets: dict[int, int] = {}
@@ -105,20 +105,36 @@ class Spares:
         self._shared: dict[int, int] = {}
         """Donor volume set -> the host set that carries it."""
         if table is not None:
-            self._free(m, table)
+            self._free(port_manifest, table)
 
-    def _free(self, m: Manifest, table: hitbox.AttackTable) -> None:
-        species = m.port.host_species
-        starts = sorted(o for o in hitbox.ID_OFFSETS.get(species, {}).values() if o > 0)
+    def _free(self, port_manifest: Manifest, table: hitbox.AttackTable) -> None:
+        species = port_manifest.port.host_species
+        starts = sorted(
+            offset for offset in hitbox.ID_OFFSETS.get(species, {}).values() if offset > 0
+        )
         if not starts:
             return
-        asked = set() if m.brain is None else set(m.brain.attacks.values())
-        used = {a.id for a in m.attacks} | asked | RULED.get(species, frozenset())
-        n = len(table.attacks)
-        self._ids = [i for i in range(starts[0] + 1, n) if i not in starts and i not in used]
-        own = {table.attacks[i].volume_set for i in range(min(starts[0], n))}
-        held = {h.set for h in m.hitboxes} | {a.volume for a in m.attacks if a.volume is not None}
-        self._sets = {i: len(s.volumes) for i, s in enumerate(table.volumes) if i not in own | held}
+        asked = set() if port_manifest.brain is None else set(port_manifest.brain.attacks.values())
+        used = (
+            {attack.id for attack in port_manifest.attacks}
+            | asked
+            | RULED.get(species, frozenset())
+        )
+        attack_count = len(table.attacks)
+        self._ids = [
+            index
+            for index in range(starts[0] + 1, attack_count)
+            if index not in starts and index not in used
+        ]
+        own = {table.attacks[index].volume_set for index in range(min(starts[0], attack_count))}
+        held = {hit.set for hit in port_manifest.hitboxes} | {
+            attack.volume for attack in port_manifest.attacks if attack.volume is not None
+        }
+        self._sets = {
+            index: len(volume_set.volumes)
+            for index, volume_set in enumerate(table.volumes)
+            if index not in own | held
+        }
 
     def take(self, record: int, frames: int = 0) -> Spare | str:
         """The spare for donor `record`, allocated at the first ask; `frames` is how long a move
@@ -143,7 +159,11 @@ class Spares:
             return "none of its volumes lands on the port's rig"
         host_set = self._shared.get(donor.volumes)
         if host_set is None:
-            fits = [(n, i) for i, n in self._sets.items() if n >= len(rows)]
+            fits = [
+                (volume_count, set_index)
+                for set_index, volume_count in self._sets.items()
+                if volume_count >= len(rows)
+            ]
             if not fits:
                 return (
                     f"{len(rows)} volume(s), the largest free set holds "
@@ -154,28 +174,29 @@ class Spares:
             del self._sets[host_set]
             label = f"donor {record}"
             self.m.hitboxes += [
-                Hitbox(r.joint, r.radius, host_set, r.shape, r.offset, r.to, 0, label) for r in rows
+                Hitbox(row.joint, row.radius, host_set, row.shape, row.offset, row.to, 0, label)
+                for row in rows
             ]
         fam = family(donor)
-        i = min(self._ids, key=lambda i: self._rank(i, fam))
-        self._ids.remove(i)
+        set_index = min(self._ids, key=lambda set_index: self._rank(set_index, fam))
+        self._ids.remove(set_index)
         power = 0 if fam == "roar" else max(1, min(255, round(donor.power * self.scale)))
         active = max(1, min(MAX_ACTIVE, donor.length))
-        attack = Attack(i, power, None, host_set, HOST_KIND[fam], active, f"donor {record}")
+        attack = Attack(set_index, power, None, host_set, HOST_KIND[fam], active, f"donor {record}")
         self.m.attacks.append(attack)
-        return Spare(i, host_set, fam, len(rows), attack, tuple(r.joint for r in rows))
+        return Spare(set_index, host_set, fam, len(rows), attack, tuple(row.joint for row in rows))
 
-    def _rank(self, i: int, fam: Family) -> tuple[bool, bool, bool, bool, int]:
+    def _rank(self, attack_index: int, fam: Family) -> tuple[bool, bool, bool, bool, int]:
         """Best first: the kind wanted, then the bytes no lever sets plain (`+0x0C` and the angle
         zero, the family byte the host's own records of the kind carry), then the lowest id."""
         assert self.table is not None
-        a = self.table.attacks[i]
+        attack = self.table.attacks[attack_index]
         return (
-            a.kind != HOST_KIND[fam],
-            a.half_0c != 0,
-            a.angle != 0,
-            a.family != HOST_FAMILY_BYTE[fam],
-            i,
+            attack.kind != HOST_KIND[fam],
+            attack.half_0c != 0,
+            attack.angle != 0,
+            attack.family != HOST_FAMILY_BYTE[fam],
+            attack_index,
         )
 
     def _rows(self, volumes: Sequence[Volume]) -> list[Row]:
@@ -183,16 +204,27 @@ class Spares:
         volumes are left out. A capsule across two bones keeps its far end as an offset from the
         first, in bind pose (the match is made there too)."""
         out = []
-        for v in volumes:
-            j = self.joint_of.get(v.bone)
-            if v.bone in hitzone.MARKER_BONES or v.radius <= 0 or j is None:
+        for volume in volumes:
+            joint = self.joint_of.get(volume.bone)
+            if volume.bone in hitzone.MARKER_BONES or volume.radius <= 0 or joint is None:
                 continue
-            offset = [float(x) for x in v.offset]
-            to = None
-            j2 = self.joint_of.get(v.bone2)
-            if v.shape == "capsule":
-                to = [float(x) for x in v.to]
-            elif v.shape == "capsule2" and j2 is not None:
-                to = [float(x) for x in self.bind[j2] + np.asarray(v.to) - self.bind[j]]
-            out.append(Row(j, "sphere" if to is None else "capsule", float(v.radius), offset, to))
+            offset = [float(x) for x in volume.offset]
+            target_offset = None
+            second_joint = self.joint_of.get(volume.bone2)
+            if volume.shape == "capsule":
+                target_offset = [float(x) for x in volume.to]
+            elif volume.shape == "capsule2" and second_joint is not None:
+                target_offset = [
+                    float(x)
+                    for x in self.bind[second_joint] + np.asarray(volume.to) - self.bind[joint]
+                ]
+            out.append(
+                Row(
+                    joint,
+                    "sphere" if target_offset is None else "capsule",
+                    float(volume.radius),
+                    offset,
+                    target_offset,
+                )
+            )
         return out

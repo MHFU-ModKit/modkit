@@ -55,7 +55,7 @@ class Poses:
 
     @property
     def worst(self) -> float:
-        return max((s.worst for s in self.slots), default=0.0)
+        return max((slot.worst for slot in self.slots), default=0.0)
 
     @property
     def ok(self) -> bool:
@@ -72,24 +72,33 @@ def compare(
     and the root hold travel and height either way.
 
     Raises ValueError when the correspondence places too few donor bones to judge."""
-    c = correspondence(donor, port.skeleton)
-    n = len(donor.bones)
-    if len(c.joint_of) < LINED_UP * n:
+    correspondence_result = correspondence(donor, port.skeleton)
+    bone_count = len(donor.bones)
+    if len(correspondence_result.joint_of) < LINED_UP * bone_count:
         raise ValueError(
-            f"only {len(c.joint_of)} of {n} donor bones line up with the port's rig: "
+            f"only {len(correspondence_result.joint_of)} of {bone_count} donor bones line up with "
+            "the port's rig: "
             "is this the donor the port was built from?"
         )
     out = Poses(
-        len(c.joint_of), n, c.pad, sorted(set(range(n)) - set(c.joint_of)), compared=len(c.tree)
+        len(correspondence_result.joint_of),
+        bone_count,
+        correspondence_result.pad,
+        sorted(set(range(bone_count)) - set(correspondence_result.joint_of)),
+        compared=len(correspondence_result.tree),
     )
     rig = fk.Rig.from_skeleton(donor)
     parents = list(port.rig.parents)
     proot = parents.index(0) if 0 in parents else 0
     body = parents.index(proot) if proot in parents[1:] else proot
-    tree = {b: j for b, j in c.tree.items() if j not in (0, proot)}
+    tree = {
+        bone: joint for bone, joint in correspondence_result.tree.items() if joint not in (0, proot)
+    }
     bones = np.array(list(tree), dtype=np.intp)
     joints = np.array(list(tree.values()), dtype=np.intp)
-    anchor = next((b for b, j in c.joint_of.items() if j == body), 0)
+    anchor = next(
+        (bone for bone, joint in correspondence_result.joint_of.items() if joint == body), 0
+    )
     for slot, clip in sorted(clips.items()):
         built = port.clip(slot)
         if built is None:
@@ -104,29 +113,29 @@ def compare(
         if len(keys) < 2:
             continue
         frame = float(keys[len(keys) // 2])
-        ws = rig.world(*want.at(frame))[:, :3, 3]
-        rot, loc = have.at(frame)
-        wb = port.rig.world(rot, loc)[:, :3, 3]
-        lift = float(wb[body, 1] - ws[anchor, 1])
-        th = -rot[proot, 1]
-        rel = wb[joints] - wb[body]
+        want_world = rig.world(*want.pose(frame))[:, :3, 3]
+        rot, loc = have.pose(frame)
+        port_world = port.rig.world(rot, loc)[:, :3, 3]
+        lift = float(port_world[body, 1] - want_world[anchor, 1])
+        turn = -rot[proot, 1]
+        rel = port_world[joints] - port_world[body]
         turned = np.stack(
             [
-                rel[:, 0] * np.cos(th) + rel[:, 2] * np.sin(th),
+                rel[:, 0] * np.cos(turn) + rel[:, 2] * np.sin(turn),
                 rel[:, 1],
-                -rel[:, 0] * np.sin(th) + rel[:, 2] * np.cos(th),
+                -rel[:, 0] * np.sin(turn) + rel[:, 2] * np.cos(turn),
             ],
             axis=1,
         )
-        d = np.sort(np.linalg.norm(ws[bones] - ws[anchor] - turned, axis=1))
+        distances = np.sort(np.linalg.norm(want_world[bones] - want_world[anchor] - turned, axis=1))
         out.slots.append(
             SlotPose(
                 slot,
                 frame,
-                len(d),
-                float(d[len(d) // 2]),
-                float(d[int(len(d) * 0.9)]),
-                float(d[-1]),
+                len(distances),
+                float(distances[len(distances) // 2]),
+                float(distances[int(len(distances) * 0.9)]),
+                float(distances[-1]),
                 lift,
             )
         )
@@ -151,11 +160,11 @@ def rest_floor(port: Port, slot: int = IDLE) -> Floor:
     clip = port.clip(slot)
     if clip is None:
         raise ValueError(f"slot {slot}, the idle, is empty in this port")
-    s = port.surface
-    moving = ~s.riding(port.animated)
+    surface = port.surface
+    moving = ~surface.riding(port.animated)
     if not moving.any():
         raise ValueError("no vertex rides an animated joint")
-    posed = s.skin.apply(fk.deform_matrices(port.rig, clip, 0))
+    posed = surface.skin.apply(fk.deform_matrices(port.rig, clip, 0))
     index = np.flatnonzero(moving)
-    v = int(index[posed[index, 1].argmin()])
-    return Floor(float(posed[v, 1]), v, int(s.dominant[v]))
+    vertex = int(index[posed[index, 1].argmin()])
+    return Floor(float(posed[vertex, 1]), vertex, int(surface.dominant[vertex]))

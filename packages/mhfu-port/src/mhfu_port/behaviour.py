@@ -111,7 +111,7 @@ class Kind:
     own (a signal's name). Empty: the kind is one trigger."""
 
 
-_ON = "on_"
+_ON_PREFIX = "on_"
 _EVENT_WORDS: dict[Event, tuple[str, str, str]] = {
     "noticed": ("On notice", "The monster notices the hunter", "sees the hunter"),
     "combat_entered": ("On combat start", "The monster enters combat", "enters combat"),
@@ -132,25 +132,25 @@ _PART = Param(
 ANY_PART = "any part"
 
 
-def _n(v: object) -> str:
+def _format_number(value: object) -> str:
     """A number without a needless `.0`."""
-    return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
 
 
-def _plural(n: object, word: str) -> str:
-    return f"{_n(n)} {word}{'' if n == 1 else 's'}"
+def _plural(count: object, word: str) -> str:
+    return f"{_format_number(count)} {word}{'' if count == 1 else 's'}"
 
 
-def _span(lo: object, hi: object) -> str:
-    if hi is not None:
-        return f"{_n(lo)} \u2013 {_n(hi)}"
-    return "any distance" if not lo else f"from {_n(lo)}"
+def _span(low: object, high: object) -> str:
+    if high is not None:
+        return f"{_format_number(low)} \u2013 {_format_number(high)}"
+    return "any distance" if not low else f"from {_format_number(low)}"
 
 
-def _share(lo: object, hi: object) -> str:
-    if hi is not None:
-        return f"{_n(lo)} \u2013 {_n(hi)} %"
-    return f"{_n(lo)} % or more" if lo else "any HP"
+def _share(low: object, high: object) -> str:
+    if high is not None:
+        return f"{_format_number(low)} \u2013 {_format_number(high)} %"
+    return f"{_format_number(low)} % or more" if low else "any HP"
 
 
 _TESTS = {"at least": "var_at_least", "below": "var_below", "exactly": "var_equal"}
@@ -168,7 +168,7 @@ def _event(name: Event) -> Kind:
     title, tip, says = _EVENT_WORDS.get(name, (f"On {words}", f"The monster event {words}", words))
     part = name in PART_EVENTS
     return Kind(
-        _ON + name,
+        _ON_PREFIX + name,
         "event",
         title,
         (_PART,) if part else (),
@@ -178,8 +178,8 @@ def _event(name: Event) -> Kind:
 
 
 KINDS: dict[str, Kind] = {
-    k.name: k
-    for k in (
+    kind.name: kind
+    for kind in (
         *map(_event, EVENTS),
         Kind(
             "on_signal",
@@ -395,7 +395,7 @@ KINDS: dict[str, Kind] = {
             "Chance",
             (Param("percent", "int", "Percent", lo=1, hi=100, tip="How often it holds"),),
             "Holds this often; rolled last, once every other block holds",
-            summary=lambda v: f"{_n(v['percent'])} %",
+            summary=lambda v: f"{_format_number(v['percent'])} %",
         ),
         Kind(
             "counter_is",
@@ -515,7 +515,7 @@ class Behaviour:
     """False: the monster's own anger never enrages it; only an Enrage effect or a mod does."""
 
 
-Op = tuple[str, int, int]
+Operation = tuple[str, int, int]
 """A condition or effect: its op name (`addresses.EM_COND` / `EM_EFFECT`), arg and value."""
 
 
@@ -548,8 +548,8 @@ class Rule:
     cooldown: int = 0
     count: int | None = None
     force: bool = False
-    conds: list[Op] = field(default_factory=list)
-    effects: list[Op] = field(default_factory=list)
+    conds: list[Operation] = field(default_factory=list)
+    effects: list[Operation] = field(default_factory=list)
     signal: int | None = None
     label: str = ""
 
@@ -575,179 +575,210 @@ ID = re.compile(r"[a-z][a-z0-9_]*")
 
 def event_of(kind: str) -> Event | None:
     """The monster event an event block fires on; None for any other kind, a signal block's too."""
-    event = kind.removeprefix(_ON)
+    event = kind.removeprefix(_ON_PREFIX)
     return event if KINDS[kind].role == "event" and event in EVENTS else None
 
 
-def new_id(b: Behaviour) -> str:
+def new_id(graph: Behaviour) -> str:
     """The lowest free block id, `b1`, `b2`, ..."""
-    return next(f"b{i}" for i in itertools.count(1) if f"b{i}" not in b.blocks)
+    return next(f"b{number}" for number in itertools.count(1) if f"b{number}" not in graph.blocks)
 
 
-def params(b: Block) -> dict[str, Any]:
-    """`b`'s params with its kind's defaults filled in."""
-    out = {p.name: p.default for p in KINDS[b.kind].params if p.default is not None}
-    return out | b.params
+def params(block: Block) -> dict[str, Any]:
+    """`block`'s params with its kind's defaults filled in."""
+    out = {
+        param.name: param.default for param in KINDS[block.kind].params if param.default is not None
+    }
+    return out | block.params
 
 
-def part_labels(m: Manifest) -> dict[int, str]:
+def part_labels(port_manifest: Manifest) -> dict[int, str]:
     """Every part index with its label: the manifest's first name for it, else `part k`; the
     named ones first."""
     named: dict[int, str] = {}
-    for name, part in m.parts.items():
+    for name, part in port_manifest.parts.items():
         named.setdefault(part.index, name)
-    return {**named, **{k: f"part {k}" for k in PARTS if k not in named}}
+    return {**named, **{part: f"part {part}" for part in PARTS if part not in named}}
 
 
-def summary(m: Manifest, b: Block) -> str:
-    """`b`'s values in a line or two, as its kind words them."""
-    kind = KINDS[b.kind]
-    v = params(b)
-    labels = part_labels(m)
-    for p in kind.params:
-        if p.type == "part":
-            part = v.get(p.name)
-            v[p.name] = ANY_PART if part is None else labels.get(part, f"part {part}")
+def summary(port_manifest: Manifest, block: Block) -> str:
+    """`block`'s values in a line or two, as its kind words them."""
+    kind = KINDS[block.kind]
+    values = params(block)
+    labels = part_labels(port_manifest)
+    for param in kind.params:
+        if param.type == "part":
+            part = values.get(param.name)
+            values[param.name] = ANY_PART if part is None else labels.get(part, f"part {part}")
     words = kind.summary or _generic(kind)
-    return words(v)
+    return words(values)
 
 
 def _generic(kind: Kind) -> Words:
     """`title value` for each value a block has, for a kind that words none."""
     return lambda v: ", ".join(
-        f"{p.title.lower()} {_n(v[p.name])}" for p in kind.params if v.get(p.name) is not None
+        f"{param.title.lower()} {_format_number(v[param.name])}"
+        for param in kind.params
+        if v.get(param.name) is not None
     )
 
 
 # validation
 
 
-def _int(v: object) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
+def _int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _number(v: object) -> float | None:
-    return v if isinstance(v, int | float) and not isinstance(v, bool) else None
+def _number(value: object) -> float | None:
+    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
-def _check_value(p: Param, v: object, w: str) -> None:
-    n = _number(v)
-    if p.type == "int":
-        need(_int(v), w, f"expected an integer, got {v!r}")
-    elif p.type == "float":
-        need(n is not None, w, f"expected a number, got {v!r}")
-    elif p.type == "choice":
-        want = ", ".join(map(repr, p.choices))
-        need(v in p.choices, w, f"expected one of {want}, got {v!r}")
-    elif p.type == "part":
-        need(_int(v) and v in PARTS, w, f"{v!r} is not a part")
-    elif p.type in NAMES:
-        ok = isinstance(v, str) and ID.fullmatch(v) is not None
-        need(ok, w, f"{v!r} is not a name: a lowercase letter, then letters, digits, _")
-    elif p.type == "sides":
-        ok = isinstance(v, list) and bool(v) and all(s in p.choices for s in v)
-        need(ok, w, f"{v!r} is not a list of sides, from " + ", ".join(p.choices))
+def _check_value(param: Param, value: object, where: str) -> None:
+    number = _number(value)
+    if param.type == "int":
+        need(_int(value), where, f"expected an integer, got {value!r}")
+    elif param.type == "float":
+        need(number is not None, where, f"expected a number, got {value!r}")
+    elif param.type == "choice":
+        want = ", ".join(map(repr, param.choices))
+        need(value in param.choices, where, f"expected one of {want}, got {value!r}")
+    elif param.type == "part":
+        need(_int(value) and value in PARTS, where, f"{value!r} is not a part")
+    elif param.type in NAMES:
+        ok = isinstance(value, str) and ID.fullmatch(value) is not None
+        need(ok, where, f"{value!r} is not a name: a lowercase letter, then letters, digits, _")
+    elif param.type == "sides":
+        ok = (
+            isinstance(value, list)
+            and bool(value)
+            and all(choice in param.choices for choice in value)
+        )
+        need(ok, where, f"{value!r} is not a list of sides, from " + ", ".join(param.choices))
     else:
-        ok = isinstance(v, list) and bool(v) and all(_int(k) and k in MAIN_STATES for k in v)
-        need(ok, w, f"{v!r} is not a list of main states, 0..{MAIN_STATES[-1]}")
-    if n is not None:
-        need(p.lo is None or n >= p.lo, w, f"{n} is under {p.lo}")
-        need(p.hi is None or n <= p.hi, w, f"{n} is over {p.hi}")
+        ok = (
+            isinstance(value, list)
+            and bool(value)
+            and all(_int(state) and state in MAIN_STATES for state in value)
+        )
+        need(ok, where, f"{value!r} is not a list of main states, 0..{MAIN_STATES[-1]}")
+    if number is not None:
+        need(param.lo is None or number >= param.lo, where, f"{number} is under {param.lo}")
+        need(param.hi is None or number <= param.hi, where, f"{number} is over {param.hi}")
 
 
-def _check_params(kind: Kind, params: dict[str, Any], w: str) -> None:
-    known = {p.name for p in kind.params}
-    unknown = [k for k in params if k not in known]
-    need(not unknown, w, f"unknown param(s) {', '.join(unknown)} for kind {kind.name}")
-    for p in kind.params:
-        if p.name in params:
-            _check_value(p, params[p.name], f"{w}.{p.name}")
+def _check_params(kind: Kind, params: dict[str, Any], where: str) -> None:
+    known = {param.name for param in kind.params}
+    unknown = [name for name in params if name not in known]
+    need(not unknown, where, f"unknown param(s) {', '.join(unknown)} for kind {kind.name}")
+    for param in kind.params:
+        if param.name in params:
+            _check_value(param, params[param.name], f"{where}.{param.name}")
         else:
-            need(p.optional or p.default is not None, f"{w}.{p.name}", "missing")
+            need(param.optional or param.default is not None, f"{where}.{param.name}", "missing")
 
 
-def _check_at(at: object, w: str) -> None:
-    ok = isinstance(at, tuple | list) and len(at) == 2 and all(_number(v) is not None for v in at)
-    need(ok, w, f"expected 2 numbers, got {at!r}")
+def _check_at(position: object, where: str) -> None:
+    ok = (
+        isinstance(position, tuple | list)
+        and len(position) == 2
+        and all(_number(value) is not None for value in position)
+    )
+    need(ok, where, f"expected 2 numbers, got {position!r}")
 
 
-def _check_names(names: list[str], known: Collection[str], w: str, what: str) -> None:
-    for n in names:
-        need(n in known, w, f"{n!r} is not in {what}")
-    need(len(set(names)) == len(names), w, "names one twice")
+def _check_names(names: list[str], known: Collection[str], where: str, what: str) -> None:
+    for name in names:
+        need(name in known, where, f"{name!r} is not in {what}")
+    need(len(set(names)) == len(names), where, "names one twice")
 
 
 def _cycle(blocks: dict[str, Block]) -> str | None:
     """A block on a cycle through `next`, else None."""
     state: dict[str, bool] = {}  # True: on the walk; False: done
 
-    def visit(i: str) -> str | None:
-        if i in state:
-            return i if state[i] else None
-        state[i] = True
-        found = next((c for n in blocks[i].next if (c := visit(n)) is not None), None)
-        state[i] = False
+    def visit(block_id: str) -> str | None:
+        if block_id in state:
+            return block_id if state[block_id] else None
+        state[block_id] = True
+        found = next(
+            (
+                found_cycle
+                for next_id in blocks[block_id].next
+                if (found_cycle := visit(next_id)) is not None
+            ),
+            None,
+        )
+        state[block_id] = False
         return found
 
-    return next((c for i in blocks if (c := visit(i)) is not None), None)
+    return next(
+        (found_cycle for block_id in blocks if (found_cycle := visit(block_id)) is not None), None
+    )
 
 
-def validate(m: Manifest) -> None:
+def validate(port_manifest: Manifest) -> None:
     """The graph's own rules: known kinds, params that match them, names that exist, no cycle.
     Paths are checked by `compile`."""
-    b = m.behaviour
-    for i, blk in b.blocks.items():
-        w = f"behaviour.blocks.{i}"
-        need(ID.fullmatch(i) is not None, w, "id is a lowercase letter, then letters, digits, _")
-        need(blk.kind in KINDS, w, f"kind {blk.kind!r} is not one of " + ", ".join(KINDS))
-        _check_params(KINDS[blk.kind], blk.params, w)
-        _check_at(blk.at, w + ".at")
-        _check_names(blk.next, b.blocks, w + ".next", "blocks")
-        _check_names(blk.play, m.moves, w + ".play", "moves")
-    for name, node in b.moves.items():
-        w = f"behaviour.moves.{name}"
-        need(name in m.moves, w, "is not in moves")
-        _check_at(node.at, w + ".at")
-        _check_names(node.during, b.blocks, w + ".during", "blocks")
-    cyclic = _cycle(b.blocks)
+    graph = port_manifest.behaviour
+    for block_id, blk in graph.blocks.items():
+        where = f"behaviour.blocks.{block_id}"
+        need(
+            ID.fullmatch(block_id) is not None,
+            where,
+            "id is a lowercase letter, then letters, digits, _",
+        )
+        need(blk.kind in KINDS, where, f"kind {blk.kind!r} is not one of " + ", ".join(KINDS))
+        _check_params(KINDS[blk.kind], blk.params, where)
+        _check_at(blk.at, where + ".at")
+        _check_names(blk.next, graph.blocks, where + ".next", "blocks")
+        _check_names(blk.play, port_manifest.moves, where + ".play", "moves")
+    for name, node in graph.moves.items():
+        where = f"behaviour.moves.{name}"
+        need(name in port_manifest.moves, where, "is not in moves")
+        _check_at(node.at, where + ".at")
+        _check_names(node.during, graph.blocks, where + ".during", "blocks")
+    cyclic = _cycle(graph.blocks)
     need(cyclic is None, f"behaviour.blocks.{cyclic}", "next leads back to the block")
 
 
 # paths
 
 
-def sources(m: Manifest) -> list[tuple[str, str | None]]:
+def sources(port_manifest: Manifest) -> list[tuple[str, str | None]]:
     """Where paths start, as (block, move): each event or state block nothing feeds, with no
     move, and each block a move's while-playing port feeds, with that move."""
-    b = m.behaviour
-    fed = {n for blk in b.blocks.values() for n in blk.next}
-    listed = {n for node in b.moves.values() for n in node.during}
+    graph = port_manifest.behaviour
+    fed = {block_id for blk in graph.blocks.values() for block_id in blk.next}
+    listed = {block_id for node in graph.moves.values() for block_id in node.during}
     out: list[tuple[str, str | None]] = [
-        (i, None)
-        for i, blk in b.blocks.items()
-        if KINDS[blk.kind].role in ("event", "state") and i not in fed | listed
+        (block_id, None)
+        for block_id, blk in graph.blocks.items()
+        if KINDS[blk.kind].role in ("event", "state") and block_id not in fed | listed
     ]
-    return out + [(i, name) for name, node in b.moves.items() for i in node.during]
+    return out + [
+        (block_id, name) for name, node in graph.moves.items() for block_id in node.during
+    ]
 
 
-def paths(m: Manifest) -> list[Path]:
+def paths(port_manifest: Manifest) -> list[Path]:
     """Every complete path in the order the brain runs them: those that play nothing, then the
     rest, each in canvas order."""
-    b = m.behaviour
+    graph = port_manifest.behaviour
     out: list[Path] = []
 
     def walk(trail: tuple[str, ...], during: str | None) -> None:
-        blk = b.blocks[trail[-1]]
-        out.extend(Path(trail, mv, during) for mv in blk.play)
+        blk = graph.blocks[trail[-1]]
+        out.extend(Path(trail, move, during) for move in blk.play)
         if KINDS[blk.kind].role == "effect" and not blk.play and not blk.next:
             out.append(Path(trail, None, during))
-        for n in blk.next:
-            if n not in trail:  # a cycle is `validate`'s to refuse
-                walk((*trail, n), during)
+        for next_id in blk.next:
+            if next_id not in trail:  # a cycle is `validate`'s to refuse
+                walk((*trail, next_id), during)
 
-    for i, during in sources(m):
-        walk((i,), during)
-    return sorted(out, key=lambda p: _priority(m, p))
+    for block_id, during in sources(port_manifest):
+        walk((block_id,), during)
+    return sorted(out, key=lambda p: _priority(port_manifest, p))
 
 
 DURING = "during:"
@@ -773,77 +804,84 @@ class Trigger:
         return tuple(rank for rank, _ in self.rules)
 
 
-def trigger_key(m: Manifest, p: Path) -> str:
-    """The key of the trigger `p` belongs to: its move's, else its root block's kind."""
-    if p.during:
-        return DURING + p.during
-    blk = m.behaviour.blocks[p.blocks[0]]
+def trigger_key(port_manifest: Manifest, path: Path) -> str:
+    """The key of the trigger `path` belongs to: its move's, else its root block's kind."""
+    if path.during:
+        return DURING + path.during
+    blk = port_manifest.behaviour.blocks[path.blocks[0]]
     kind = KINDS[blk.kind]
     return f"{kind.name}:{params(blk).get(kind.by)}" if kind.by else kind.name
 
 
-def triggers(m: Manifest) -> list[Trigger]:
+def triggers(port_manifest: Manifest) -> list[Trigger]:
     """Every trigger, in the order to list them: each event kind (a kind with `by`: each value
     in use, else one empty), each state kind, then each move with a while-playing port, the one
     whose rules come first first. A trigger with no rules is there, empty."""
     held: dict[str, list[tuple[int, Path]]] = {}
-    for rank, p in enumerate(paths(m), 1):
-        held.setdefault(trigger_key(m, p), []).append((rank, p))
+    for rank, path in enumerate(paths(port_manifest), 1):
+        held.setdefault(trigger_key(port_manifest, path), []).append((rank, path))
     out: list[Trigger] = []
     for section in ("event", "state"):
-        for kind in (k for k in KINDS.values() if k.role == section):
+        for kind in (candidate for candidate in KINDS.values() if candidate.role == section):
             if not kind.by:
                 out.append(
                     Trigger(kind.name, section, kind.name, "", tuple(held.get(kind.name, ())))
                 )
                 continue
-            named = sorted(k.partition(":")[2] for k in held if k.startswith(f"{kind.name}:"))
+            named = sorted(key.partition(":")[2] for key in held if key.startswith(f"{kind.name}:"))
             out += [
-                Trigger(f"{kind.name}:{n}", section, kind.name, n, tuple(held[f"{kind.name}:{n}"]))
-                for n in named
+                Trigger(
+                    f"{kind.name}:{name}",
+                    section,
+                    kind.name,
+                    name,
+                    tuple(held[f"{kind.name}:{name}"]),
+                )
+                for name in named
             ] or [Trigger(kind.name, section, kind.name)]
-    first = {k: v[0][0] for k, v in held.items()}
+    first = {key: entries[0][0] for key, entries in held.items()}
     moving = sorted(
-        (n for n, node in m.behaviour.moves.items() if node.during),
+        (name for name, node in port_manifest.behaviour.moves.items() if node.during),
         key=lambda n: (first.get(DURING + n, math.inf), n),
     )
     return out + [
-        Trigger(DURING + n, "move", "", n, tuple(held.get(DURING + n, ()))) for n in moving
+        Trigger(DURING + name, "move", "", name, tuple(held.get(DURING + name, ())))
+        for name in moving
     ]
 
 
-def _priority(m: Manifest, p: Path) -> tuple[Any, ...]:
+def _priority(port_manifest: Manifest, path: Path) -> tuple[Any, ...]:
     """No-play paths first, then higher on the canvas: each block's `(y, x)` in order, then the
     played move's."""
-    b = m.behaviour
+    graph = port_manifest.behaviour
 
-    def row(at: tuple[float, float]) -> tuple[float, float]:
-        return at[1], at[0]
+    def row(position: tuple[float, float]) -> tuple[float, float]:
+        return position[1], position[0]
 
-    node = b.moves.get(p.play) if p.play is not None else None
+    node = graph.moves.get(path.play) if path.play is not None else None
     move = row(node.at) if node is not None else (math.inf, math.inf)
     return (
-        p.play is not None,
-        tuple(row(b.blocks[i].at) for i in p.blocks),
+        path.play is not None,
+        tuple(row(graph.blocks[block_id].at) for block_id in path.blocks),
         move,
-        p.blocks,
-        p.play or "",
-        p.during or "",
+        path.blocks,
+        path.play or "",
+        path.during or "",
     )
 
 
-def loose(m: Manifest) -> list[str]:
+def loose(port_manifest: Manifest) -> list[str]:
     """Block ids on no complete path: an unfinished wiring."""
-    used = {i for p in paths(m) for i in p.blocks}
-    return [i for i in m.behaviour.blocks if i not in used]
+    used = {block_id for path in paths(port_manifest) for block_id in path.blocks}
+    return [block_id for block_id in port_manifest.behaviour.blocks if block_id not in used]
 
 
 # compiling
 
 
-def _dist(p: dict[str, Any]) -> dict[str, Any]:
-    hi = UNLIMITED_DIST if p.get("hi") is None else float(p["hi"])
-    return {"dist": (float(p["lo"]), hi)}
+def _dist(params: dict[str, Any]) -> dict[str, Any]:
+    high = UNLIMITED_DIST if params.get("hi") is None else float(params["hi"])
+    return {"dist": (float(params["lo"]), high)}
 
 
 _APPLY: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -861,19 +899,21 @@ _APPLY: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 """A block kind's fields of the `Rule`; an event block sets `on` and `part` itself."""
 
 
-def _hp(p: dict[str, Any], _: dict[str, int]) -> list[Op]:
-    lo, hi = p["lo"], p.get("hi")
-    if hi is not None and lo >= hi:
+def _health(params: dict[str, Any], _: dict[str, int]) -> list[Operation]:
+    low, high = params["lo"], params.get("hi")
+    if high is not None and low >= high:
         raise ManifestError("hp needs lo < hi")
-    return ([("hp_at_least", 0, lo)] if lo else []) + ([] if hi is None else [("hp_below", 0, hi)])
+    return ([("hp_at_least", 0, low)] if low else []) + (
+        [] if high is None else [("hp_below", 0, high)]
+    )
 
 
-def _sides(p: dict[str, Any], _: dict[str, int]) -> list[Op]:
-    return [("side", sum(1 << SIDES.index(s) for s in set(p["sides"])), 0)]
+def _sides(params: dict[str, Any], _: dict[str, int]) -> list[Operation]:
+    return [("side", sum(1 << SIDES.index(side) for side in set(params["sides"])), 0)]
 
 
-_CONDS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Op]]] = {
-    "monster_hp": _hp,
+_CONDS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Operation]]] = {
+    "monster_hp": _health,
     "part_broken": lambda p, _: [(_BROKEN[p["state"]], p["part"], 0)],
     "rage": lambda p, _: [(_RAGE[p["state"]], 0, 0)],
     "hunter_side": _sides,
@@ -883,7 +923,7 @@ _CONDS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Op]]] = {
         ("var_at_least" if _FLAG[p["state"]] else "var_below", v[p["flag"]], 1)
     ],
 }
-_EFFECTS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Op]]] = {
+_EFFECTS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Operation]]] = {
     "counter_add": lambda p, v: [("var_add", v[p["counter"]], p["by"])],
     "counter_set": lambda p, v: [("var_set", v[p["counter"]], p["to"])],
     "flag_set": lambda p, v: [("var_set", v[p["flag"]], _FLAG[p["state"]])],
@@ -895,111 +935,134 @@ REPEATS = frozenset(_CONDS) | frozenset(_EFFECTS)
 _SIGNAL = "on_signal"
 
 
-def names(m: Manifest, type_: str) -> list[str]:
+def names(port_manifest: Manifest, type_: str) -> list[str]:
     """Every name a `type_` param (`var` or `signal`) of any block holds, sorted: a block of no
     known kind or with no such value adds none. The one place names are collected."""
     found: set[str] = set()
-    for blk in m.behaviour.blocks.values():
+    for blk in port_manifest.behaviour.blocks.values():
         if (kind := KINDS.get(blk.kind)) is None:
             continue
         held = params(blk)
         found |= {
-            held[p.name]
-            for p in kind.params
-            if p.type == type_ and isinstance(held.get(p.name), str)
+            held[param.name]
+            for param in kind.params
+            if param.type == type_ and isinstance(held.get(param.name), str)
         }
     return sorted(found)
 
 
-def _indices(m: Manifest, type_: str) -> dict[str, int]:
-    return {name: i for i, name in enumerate(names(m, type_))}
+def _indices(port_manifest: Manifest, type_: str) -> dict[str, int]:
+    return {name: index for index, name in enumerate(names(port_manifest, type_))}
 
 
-def vars(m: Manifest) -> dict[str, int]:
+def vars(port_manifest: Manifest) -> dict[str, int]:
     """Every counter and flag the graph names -> its index on the monster's board, by name."""
-    return _indices(m, "var")
+    return _indices(port_manifest, "var")
 
 
-def signals(m: Manifest) -> dict[str, int]:
+def signals(port_manifest: Manifest) -> dict[str, int]:
     """Every signal the graph waits for -> its index on the monster's board, by name."""
-    return _indices(m, "signal")
+    return _indices(port_manifest, "signal")
 
 
-def _ops(blocks: list[Block], table: dict[str, Any], v: dict[str, int], w: str) -> list[Op]:
-    out: list[Op] = []
+def _ops(
+    blocks: list[Block], table: dict[str, Any], variables: dict[str, int], where: str
+) -> list[Operation]:
+    out: list[Operation] = []
     for blk in blocks:
         if blk.kind in table:
             try:
-                out += table[blk.kind](params(blk), v)
-            except ManifestError as e:
-                raise ManifestError(f"{w}: {e}") from None
+                out += table[blk.kind](params(blk), variables)
+            except ManifestError as error:
+                raise ManifestError(f"{where}: {error}") from None
     return out
 
 
-def _rule(m: Manifest, p: Path) -> Rule:
-    w = (
+def _rule(port_manifest: Manifest, path: Path) -> Rule:
+    where = (
         "behaviour path "
-        + " > ".join(p.blocks)
-        + (f" plays {p.play}" if p.play is not None else " plays nothing")
+        + " > ".join(path.blocks)
+        + (f" plays {path.play}" if path.play is not None else " plays nothing")
     )
-    blocks = [m.behaviour.blocks[i] for i in p.blocks]
+    blocks = [port_manifest.behaviour.blocks[block_id] for block_id in path.blocks]
     kinds = [blk.kind for blk in blocks]
-    for k in kinds:
-        need(k in REPEATS or kinds.count(k) == 1, w, f"has two {KINDS[k].title!r} blocks")
+    for kind in kinds:
+        need(
+            kind in REPEATS or kinds.count(kind) == 1,
+            where,
+            f"has two {KINDS[kind].title!r} blocks",
+        )
     for role in ("event", "state"):
-        need([KINDS[k].role for k in kinds].count(role) <= 1, w, f"has more than one {role} block")
-    kw: dict[str, Any] = {"play": p.play, "from_move": p.during}
+        need(
+            [KINDS[kind].role for kind in kinds].count(role) <= 1,
+            where,
+            f"has more than one {role} block",
+        )
+    kwargs: dict[str, Any] = {"play": path.play, "from_move": path.during}
     for blk in blocks:
         if blk.kind == _SIGNAL:
-            kw["signal"] = signals(m)[params(blk)["name"]]
+            kwargs["signal"] = signals(port_manifest)[params(blk)["name"]]
         elif (event := event_of(blk.kind)) is not None:
-            kw |= {"on": event, "part": blk.params.get("part")}
+            kwargs |= {"on": event, "part": blk.params.get("part")}
         elif blk.kind not in REPEATS:
-            kw |= _APPLY[blk.kind](params(blk))
-    v = vars(m)
-    kw |= {"conds": _ops(blocks, _CONDS, v, w), "effects": _ops(blocks, _EFFECTS, v, w)}
+            kwargs |= _APPLY[blk.kind](params(blk))
+    variables = vars(port_manifest)
+    kwargs |= {
+        "conds": _ops(blocks, _CONDS, variables, where),
+        "effects": _ops(blocks, _EFFECTS, variables, where),
+    }
     if labels := [blk.label for blk in blocks if blk.label]:
-        kw["label"] = "; ".join(labels)
-    r = Rule(**kw)
-    lo, hi = r.dist
-    need(0 <= lo < hi, w, "dist needs 0 <= lo < hi")
-    need(len(r.conds) <= SEAM_CONDS, w, f"{len(r.conds)} conditions, a rule holds {SEAM_CONDS}")
+        kwargs["label"] = "; ".join(labels)
+    rule = Rule(**kwargs)
+    low, high = rule.dist
+    need(0 <= low < high, where, "dist needs 0 <= lo < hi")
     need(
-        len(r.effects) <= SEAM_EFFECTS, w, f"{len(r.effects)} effects, a rule holds {SEAM_EFFECTS}"
+        len(rule.conds) <= SEAM_CONDS,
+        where,
+        f"{len(rule.conds)} conditions, a rule holds {SEAM_CONDS}",
     )
-    if r.play is None:
-        need(bool(r.effects), w, "plays nothing and has no effect block")
-        need(not (r.force or r.mode), w, "force and mode go with a move to play")
+    need(
+        len(rule.effects) <= SEAM_EFFECTS,
+        where,
+        f"{len(rule.effects)} effects, a rule holds {SEAM_EFFECTS}",
+    )
+    if rule.play is None:
+        need(bool(rule.effects), where, "plays nothing and has no effect block")
+        need(not (rule.force or rule.mode), where, "force and mode go with a move to play")
     else:
-        need(r.from_move != r.play, w, "from and play are the same move")
-        if m.moves[r.play].own:
-            need(r.mode == 0, w, "mode is a pair's: an own move enters its carrier")
+        need(rule.from_move != rule.play, where, "from and play are the same move")
+        if port_manifest.moves[rule.play].own:
+            need(rule.mode == 0, where, "mode is a pair's: an own move enters its carrier")
         else:
-            need(r.on != "flinch", w, "on = flinch plays an own move, in place of the reaction")
-    return r
+            need(
+                rule.on != "flinch",
+                where,
+                "on = flinch plays an own move, in place of the reaction",
+            )
+    return rule
 
 
-def refused(m: Manifest) -> dict[str, str]:
+def refused(port_manifest: Manifest) -> dict[str, str]:
     """Block id -> why, for every block on a path `compile` refuses (the first reason a block
     has); the cap on the paths is `compile`'s alone."""
     out: dict[str, str] = {}
-    for p in paths(m):
+    for path in paths(port_manifest):
         try:
-            _rule(m, p)
-        except ManifestError as e:
-            why = str(e).partition(": ")[2]
-            for i in p.blocks:
-                out.setdefault(i, why)
+            _rule(port_manifest, path)
+        except ManifestError as error:
+            why = str(error).partition(": ")[2]
+            for block_id in path.blocks:
+                out.setdefault(block_id, why)
     return out
 
 
-def compile(m: Manifest) -> list[Rule]:
+def compile(port_manifest: Manifest) -> list[Rule]:
     """One rule per path, in priority order; `ManifestError` for a bad path."""
-    rules = [_rule(m, p) for p in paths(m)]
+    rules = [_rule(port_manifest, path) for path in paths(port_manifest)]
     need(len(rules) <= SEAM_RULES, "behaviour", f"{len(rules)} paths, the seam holds {SEAM_RULES}")
     for what, found, cap in (
-        ("counters and flags", vars(m), BOARD_VARS),
-        ("signals", signals(m), BOARD_SIGNALS),
+        ("counters and flags", vars(port_manifest), BOARD_VARS),
+        ("signals", signals(port_manifest), BOARD_SIGNALS),
     ):
         need(len(found) <= cap, "behaviour", f"{len(found)} {what}, the board holds {cap}")
     return rules
@@ -1008,27 +1071,37 @@ def compile(m: Manifest) -> list[Rule]:
 # editing
 
 
-def uses(m: Manifest, move: str) -> list[str]:
+def uses(port_manifest: Manifest, move: str) -> list[str]:
     """Where the graph names `move`, for a refusal."""
-    out = [f"block {i} plays it" for i, blk in m.behaviour.blocks.items() if move in blk.play]
-    node = m.behaviour.moves.get(move)
+    out = [
+        f"block {block_id} plays it"
+        for block_id, blk in port_manifest.behaviour.blocks.items()
+        if move in blk.play
+    ]
+    node = port_manifest.behaviour.moves.get(move)
     return out + ([f"while {move} plays"] if node is not None and node.during else [])
 
 
-def rename_move(m: Manifest, old: str, new: str) -> None:
+def rename_move(port_manifest: Manifest, old: str, new: str) -> None:
     """Rename `old` in the play lists and the moves table; the manifest's moves are the
     caller's."""
-    need(new == old or new not in m.behaviour.moves, f"behaviour.moves.{new}", "already exists")
-    for blk in m.behaviour.blocks.values():
-        blk.play = [new if n == old else n for n in blk.play]
-    m.behaviour.moves = {new if k == old else k: v for k, v in m.behaviour.moves.items()}
+    need(
+        new == old or new not in port_manifest.behaviour.moves,
+        f"behaviour.moves.{new}",
+        "already exists",
+    )
+    for blk in port_manifest.behaviour.blocks.values():
+        blk.play = [new if name == old else name for name in blk.play]
+    port_manifest.behaviour.moves = {
+        new if name == old else name: node for name, node in port_manifest.behaviour.moves.items()
+    }
 
 
-def drop_move(m: Manifest, move: str) -> None:
+def drop_move(port_manifest: Manifest, move: str) -> None:
     """Remove `move`'s node and its entries in the play lists."""
-    for blk in m.behaviour.blocks.values():
-        blk.play = [n for n in blk.play if n != move]
-    m.behaviour.moves.pop(move, None)
+    for blk in port_manifest.behaviour.blocks.values():
+        blk.play = [name for name in blk.play if name != move]
+    port_manifest.behaviour.moves.pop(move, None)
 
 
 # schema 1
@@ -1045,77 +1118,89 @@ _SINCE_V1 = frozenset({"conds", "effects", "signal"})
 
 
 def _legacy(raw: dict[str, Any], where: str) -> Rule:
-    fields = (f for f in dataclasses.fields(Rule) if f.name not in _SINCE_V1)
-    names = {f.metadata.get("toml", f.name): f.name for f in fields}
+    fields = (
+        schema_field
+        for schema_field in dataclasses.fields(Rule)
+        if schema_field.name not in _SINCE_V1
+    )
+    names = {
+        schema_field.metadata.get("toml", schema_field.name): schema_field.name
+        for schema_field in fields
+    }
     unknown = sorted(set(raw) - set(names))
     need(not unknown, where, f"unknown key(s) {', '.join(unknown)}")
     need("play" in raw, where, "play: missing")
-    kw = {names[k]: v for k, v in raw.items()}
-    if "dist" in kw:
-        kw["dist"] = tuple(kw["dist"])
-    return Rule(**kw)
+    kwargs = {names[key]: value for key, value in raw.items()}
+    if "dist" in kwargs:
+        kwargs["dist"] = tuple(kwargs["dist"])
+    return Rule(**kwargs)
 
 
-def _chain(r: Rule, where: str) -> list[tuple[str, dict[str, Any]]]:
+def _chain(rule: Rule, where: str) -> list[tuple[str, dict[str, Any]]]:
     """The blocks a schema 1 rule becomes, in order."""
-    need(bool(r.from_move or r.from_main or r.on), where, "needs from, from_main or on")
-    need(r.on in (None, *EVENTS), where, "on is one of " + ", ".join(map(repr, EVENTS)))
-    need(r.part is None or r.on in PART_EVENTS, where, "part goes with a flinch or break")
-    need(not (r.receding and r.closing), where, "cannot be receding and closing")
-    lo, hi = r.dist
+    need(bool(rule.from_move or rule.from_main or rule.on), where, "needs from, from_main or on")
+    need(rule.on in (None, *EVENTS), where, "on is one of " + ", ".join(map(repr, EVENTS)))
+    need(rule.part is None or rule.on in PART_EVENTS, where, "part goes with a flinch or break")
+    need(not (rule.receding and rule.closing), where, "cannot be receding and closing")
+    low, high = rule.dist
     chain: list[tuple[str, dict[str, Any]]] = []
-    if r.from_main:
-        chain.append(("host_state", {"mains": list(r.from_main)}))
-    if r.on:
-        chain.append((_ON + r.on, {} if r.part is None else {"part": r.part}))
-    if r.min_frames:
-        chain.append(("played_for", {"frames": r.min_frames}))
-    if r.dist != Rule("").dist:
+    if rule.from_main:
+        chain.append(("host_state", {"mains": list(rule.from_main)}))
+    if rule.on:
+        chain.append((_ON_PREFIX + rule.on, {} if rule.part is None else {"part": rule.part}))
+    if rule.min_frames:
+        chain.append(("played_for", {"frames": rule.min_frames}))
+    if rule.dist != Rule("").dist:
         chain.append(
-            ("distance", ({"lo": lo} if lo else {}) | ({"hi": hi} if hi != UNLIMITED_DIST else {}))
+            (
+                "distance",
+                ({"lo": low} if low else {}) | ({"hi": high} if high != UNLIMITED_DIST else {}),
+            )
         )
-    if r.receding or r.closing:
-        chain.append(("hunter_moving", {"way": "away" if r.receding else "closer"}))
-    if r.mode:
-        chain.append(("mode", {"mode": r.mode}))
-    if r.force:
+    if rule.receding or rule.closing:
+        chain.append(("hunter_moving", {"way": "away" if rule.receding else "closer"}))
+    if rule.mode:
+        chain.append(("mode", {"mode": rule.mode}))
+    if rule.force:
         chain.append(("force", {}))
-    if r.cooldown:
-        chain.append(("cooldown", {"frames": r.cooldown}))
-    if r.count is not None:
-        chain.append(("limit", {"times": r.count}))
-    need(bool(chain), where, f"from {r.from_move!r} alone has no block to carry it")
+    if rule.cooldown:
+        chain.append(("cooldown", {"frames": rule.cooldown}))
+    if rule.count is not None:
+        chain.append(("limit", {"times": rule.count}))
+    need(bool(chain), where, f"from {rule.from_move!r} alone has no block to carry it")
     return chain
 
 
 def migrate(rules: list[dict[str, Any]]) -> Behaviour:
     """The graph a schema 1 `[[rule]]` list becomes: one chain a row, in rule order."""
-    b = Behaviour()
+    graph = Behaviour()
     from_row: dict[str, int] = {}
     play_row: dict[str, int] = {}
     width = 0
     for row, raw in enumerate(rules):
         where = f"rule[{row}]"
-        r = _legacy(raw, where)
+        rule = _legacy(raw, where)
         play: str = raw["play"]  # `_legacy` saw it
-        chain = _chain(r, where)
+        chain = _chain(rule, where)
         ids = []
         for col, (kind, params) in enumerate(chain):
-            ids.append(new_id(b))
-            b.blocks[ids[-1]] = Block(kind, (float(LEFT + col * COLUMN), float(row * ROW)), params)
+            ids.append(new_id(graph))
+            graph.blocks[ids[-1]] = Block(
+                kind, (float(LEFT + col * COLUMN), float(row * ROW)), params
+            )
         for here, there in itertools.pairwise(ids):
-            b.blocks[here].next.append(there)
-        b.blocks[ids[0]].label = r.label
-        b.blocks[ids[-1]].play.append(play)
-        if r.from_move is not None:
-            from_row.setdefault(r.from_move, row)
-            b.moves.setdefault(r.from_move, MoveNode((0.0, 0.0))).during.append(ids[0])
+            graph.blocks[here].next.append(there)
+        graph.blocks[ids[0]].label = rule.label
+        graph.blocks[ids[-1]].play.append(play)
+        if rule.from_move is not None:
+            from_row.setdefault(rule.from_move, row)
+            graph.moves.setdefault(rule.from_move, MoveNode((0.0, 0.0))).during.append(ids[0])
         play_row.setdefault(play, row)
-        b.moves.setdefault(play, MoveNode((0.0, 0.0)))
+        graph.moves.setdefault(play, MoveNode((0.0, 0.0)))
         width = max(width, len(chain))
-    for name, node in b.moves.items():
+    for name, node in graph.moves.items():
         if name in from_row:
             node.at = (0.0, float(from_row[name] * ROW))
         else:
             node.at = (float(LEFT + width * COLUMN), float(play_row[name] * ROW))
-    return b
+    return graph

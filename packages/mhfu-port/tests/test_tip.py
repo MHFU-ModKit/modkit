@@ -20,55 +20,62 @@ NATIVE_REACH = 408.0
 
 @pytest.fixture(scope="module", params=sorted(WANT))
 def port(request: pytest.FixtureRequest, data: object) -> tuple[str, Built, verify.Port]:
-    b = build.build(manifest.load(PORTS / f"{request.param}.toml"), data)  # type: ignore[arg-type]
-    return request.param, b, verify.Port(b.pac)
+    built = build.build(manifest.load(PORTS / f"{request.param}.toml"), data)  # type: ignore[arg-type]
+    return request.param, built, verify.Port(built.pac)
 
 
-def _skin(p: verify.Port, groups: range) -> fk.Skin:
-    pos = [v for g in groups for v in p.model.positions(g)]
-    return fk.Skin(pos, [vi for g in groups for vi in p.model.influences(g)], p.rig.n)
+def _skin(ported: verify.Port, groups: range) -> fk.Skin:
+    pos = [position for group in groups for position in ported.model.positions(group)]
+    return fk.Skin(
+        pos,
+        [influence for group in groups for influence in ported.model.influences(group)],
+        ported.rig.n,
+    )
 
 
 def test_mesh_one(port):
-    name, b, p = port
+    name, built, ported = port
     pairs, first, cut, _ = WANT[name]
-    assert b.tip is not None and b.tip.pairs == pairs
-    body, tip = p.model.meshes
-    assert len(body.groups) == first and len(p.model.groups()) == cut + 1
-    assert [g.material for g in tip.groups][-1] == 1
+    assert built.tip is not None and built.tip.pairs == pairs
+    body, tip = ported.model.meshes
+    assert len(body.groups) == first and len(ported.model.groups()) == cut + 1
+    assert [group.material for group in tip.groups][-1] == 1
     assert not set(tip.materials) & set(body.materials)
 
 
 def test_weld(port):
     """Every chain joint posed as its carrier welds the tip's seam onto the stump within 0.1 u,
     at bind and through the idle; unattached it lies hundreds of units away."""
-    name, b, p = port
-    assert b.tip is not None
-    n = len(p.model.meshes[0].groups)
-    body, tip = _skin(p, range(n)), _skin(p, range(n, len(p.model.groups())))
-    at = tip.apply(p.rig.deform(fk.attach(p.rig.bind_world, b.tip.pairs)))
-    gap = np.linalg.norm(at[:, None] - body.positions[None], axis=-1)
+    name, built, ported = port
+    assert built.tip is not None
+    group_count = len(ported.model.meshes[0].groups)
+    body, tip = (
+        _skin(ported, range(group_count)),
+        _skin(ported, range(group_count, len(ported.model.groups()))),
+    )
+    deformed = tip.apply(ported.rig.deform(fk.attach(ported.rig.bind_world, built.tip.pairs)))
+    gap = np.linalg.norm(deformed[:, None] - body.positions[None], axis=-1)
     seam = np.flatnonzero(gap.min(axis=1) < 0.5)
     partner = gap.argmin(axis=1)[seam]
     assert len(seam) == WANT[name][3]
-    idle = p.clip(1)
+    idle = ported.clip(1)
     assert idle is not None
-    for f in np.linspace(0, motion.frames(idle), 9):
-        world = p.rig.world(*fk.Curves(idle, p.rig).at(f))
-        stump = body.apply(p.rig.deform(world))[partner]
-        welded = tip.apply(p.rig.deform(fk.attach(world, b.tip.pairs)))[seam]
+    for frame in np.linspace(0, motion.frames(idle), 9):
+        world = ported.rig.world(*fk.Curves(idle, ported.rig).pose(frame))
+        stump = body.apply(ported.rig.deform(world))[partner]
+        welded = tip.apply(ported.rig.deform(fk.attach(world, built.tip.pairs)))[seam]
         assert np.linalg.norm(welded - stump, axis=1).max() < 0.1
-        loose = tip.apply(p.rig.deform(world))[seam]
+        loose = tip.apply(ported.rig.deform(world))[seam]
         assert np.linalg.norm(loose - stump, axis=1).max() > 400
 
 
 def test_drop_lies_at_its_root(port):
     """The dropped tail draws the chain from its root's bind: the tip lies about it, as close as
     the native's (`M·v`; the root sits at the origin, so `M·T(-bind_root)·v` reads the same)."""
-    _, b, p = port
-    assert b.tip is not None
-    n = len(p.model.meshes[0].groups)
-    tip = _skin(p, range(n, len(p.model.groups())))
-    root = p.rig.bind_joints[b.tip.pairs[0][0]]
+    _, built, ported = port
+    assert built.tip is not None
+    group_count = len(ported.model.meshes[0].groups)
+    tip = _skin(ported, range(group_count, len(ported.model.groups())))
+    root = ported.rig.bind_joints[built.tip.pairs[0][0]]
     assert np.linalg.norm(root) < 1e-3
     assert np.linalg.norm(tip.positions - root, axis=1).max() < NATIVE_REACH

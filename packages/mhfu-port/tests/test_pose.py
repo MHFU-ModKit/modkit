@@ -40,7 +40,14 @@ def swing(turn=QUARTER, lift=0.0):
 def ported(*clips):
     """The port's clips: donor tracks one joint down, the pad and the leg resting."""
     rest = motion.rest(FRAMES)
-    anim = fu.Anim([[None if c is None else Clip([rest, *c.tracks, rest]) for c in clips]])
+    anim = fu.Anim(
+        [
+            [
+                None if source_clip is None else Clip([rest, *source_clip.tracks, rest])
+                for source_clip in clips
+            ]
+        ]
+    )
     positions = [(0.0, 100.0, 0.0), (0.0, 0.0, 0.0), (0.0, 50.0, 0.0), (5.0, -50.0, 0.0)]
     part = Part(positions, [], [(0.0, 0.0)] * 4, [], [(0, 1, 2), (1, 2, 3)], [], 0)
     skinned = Skinned(part, [[(2, 1.0)], [(3, 1.0)], [(3, 1.0)], [(4, 1.0)]])
@@ -49,27 +56,35 @@ def ported(*clips):
 
 
 def test_compare():
-    r = pose.compare(ported(None, swing(), swing()), DONOR, {1: swing(), 2: swing()}, RECORD_OF)
-    assert (r.matched, r.pad, r.compared, r.ok) == (3, 1, 3, True)
-    assert [(s.slot, s.frame, s.worst) for s in r.slots] == [(1, FRAMES, 0.0), (2, FRAMES, 0.0)]
+    report = pose.compare(
+        ported(None, swing(), swing()), DONOR, {1: swing(), 2: swing()}, RECORD_OF
+    )
+    assert (report.matched, report.pad, report.compared, report.ok) == (3, 1, 3, True)
+    assert [
+        (slot_result.slot, slot_result.frame, slot_result.worst) for slot_result in report.slots
+    ] == [(1, FRAMES, 0.0), (2, FRAMES, 0.0)]
 
 
 def test_lift_is_not_a_difference():
-    r = pose.compare(ported(None, swing(lift=40.0)), DONOR, {1: swing()}, RECORD_OF)
-    (s,) = r.slots
-    assert s.lift == pytest.approx(40.0) and s.worst == pytest.approx(0.0, abs=1e-9) and r.ok
+    report = pose.compare(ported(None, swing(lift=40.0)), DONOR, {1: swing()}, RECORD_OF)
+    (slot_result,) = report.slots
+    assert (
+        slot_result.lift == pytest.approx(40.0)
+        and slot_result.worst == pytest.approx(0.0, abs=1e-9)
+        and report.ok
+    )
 
 
 def test_differs():
-    r = pose.compare(ported(None, swing(turn=2048)), DONOR, {1: swing()}, RECORD_OF)
-    assert not r.ok and r.worst > pose.TOLERANCE
+    report = pose.compare(ported(None, swing(turn=2048)), DONOR, {1: swing()}, RECORD_OF)
+    assert not report.ok and report.worst > pose.TOLERANCE
 
 
 def test_absent_and_partial():
     port = ported(None, swing(), swing())
     port.anim.streams[0][2] = Clip([])  # a slot the host fills in some other part only
-    r = pose.compare(port, DONOR, {1: swing(), 2: swing(), 3: swing()}, RECORD_OF)
-    assert (r.absent, r.partial) == ([3], [(2, 0, 2)])
+    report = pose.compare(port, DONOR, {1: swing(), 2: swing(), 3: swing()}, RECORD_OF)
+    assert (report.absent, report.partial) == ([3], [(2, 0, 2)])
 
 
 def test_refuses_another_rig():
@@ -80,27 +95,34 @@ def test_refuses_another_rig():
 
 
 def test_rest_floor():
-    f = pose.rest_floor(ported(None, swing(lift=30.0)))
+    floor = pose.rest_floor(ported(None, swing(lift=30.0)))
     # the lower vertex rides a joint the animation does not reach, and does not count
-    assert (f.vertex, f.joint, f.height) == (1, 3, pytest.approx(30.0, abs=0.01))
+    assert (floor.vertex, floor.joint, floor.height) == (1, 3, pytest.approx(30.0, abs=0.01))
 
 
 def test_host_floor(data):
     """The control: MHFU's rest pose stands on the origin."""
-    f = pose.rest_floor(verify.Port(data.fu.read(monster_pac(TIGREX))))
-    assert abs(f.height) < 5.0
+    floor = pose.rest_floor(verify.Port(data.fu.read(monster_pac(TIGREX))))
+    assert abs(floor.height) < 5.0
 
 
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
 def test_ports_play_their_donor(data, tmp_path, name):
-    m = manifest.load(PORTS / f"{name}.toml")
-    d = build.donor(m, data)
-    out = build.build(m, data)
+    port_manifest = manifest.load(PORTS / f"{name}.toml")
+    donor_info = build.donor(port_manifest, data)
+    out = build.build(port_manifest, data)
     built = out.pac
-    clips = layout.clips(out.layout, d.clips)
-    r = pose.compare(verify.Port(built), d.skeleton, clips, build.record_map(d, m.build))
-    assert r.ok and {round(s.lift, 1) for s in r.slots} == {m.build.ground_lift}
-    assert len(r.slots) == len(out.layout.entries) and not r.absent and not r.partial
+    clips = layout.clips(out.layout, donor_info.clips)
+    report = pose.compare(
+        verify.Port(built),
+        donor_info.skeleton,
+        clips,
+        build.record_map(donor_info, port_manifest.build),
+    )
+    assert report.ok and {round(slot_result.lift, 1) for slot_result in report.slots} == {
+        port_manifest.build.ground_lift
+    }
+    assert len(report.slots) == len(out.layout.entries) and not report.absent and not report.partial
     path = tmp_path / "port.bin"
     path.write_bytes(built)
     games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]

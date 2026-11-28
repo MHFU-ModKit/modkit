@@ -26,11 +26,11 @@ Weights = dict[int, float]
 def normalised(influences: Sequence[Influence]) -> Weights:
     """The influences a vertex blends: repeated joints summed, empty slots dropped."""
     out: Weights = {}
-    for b, w in influences:
-        if w > WEIGHT_EPS and b >= 0:
-            out[b] = out.get(b, 0.0) + w
+    for bone, weight in influences:
+        if weight > WEIGHT_EPS and bone >= 0:
+            out[bone] = out.get(bone, 0.0) + weight
     total = sum(out.values())
-    return {b: w / total for b, w in out.items()}
+    return {bone: weight / total for bone, weight in out.items()}
 
 
 def expected(
@@ -38,7 +38,12 @@ def expected(
 ) -> list[Weights]:
     """Each donor vertex's weights on the port's joints; a bone with no joint drops and the
     vertex's other weights make up for it."""
-    return [normalised([(joint_of[b], w) for b, w in vi if b in joint_of]) for vi in influences]
+    return [
+        normalised(
+            [(joint_of[bone], weight) for bone, weight in vertex_influences if bone in joint_of]
+        )
+        for vertex_influences in influences
+    ]
 
 
 @dataclass(frozen=True)
@@ -66,12 +71,12 @@ def compare(want: Sequence[Weights], got: Sequence[Sequence[Influence]]) -> Fide
     """The port's influences, vertex by vertex, against `want`."""
     wrong = 0
     errors: list[float] = []
-    for w, g in zip(want, got, strict=False):
-        have = normalised(g)
-        if set(have) != set(w):
+    for want_weights, got_weights in zip(want, got, strict=False):
+        have = normalised(got_weights)
+        if set(have) != set(want_weights):
             wrong += 1
             continue
-        errors += [abs(w[b] - have[b]) for b in w]
+        errors += [abs(want_weights[bone] - have[bone]) for bone in want_weights]
     return Fidelity(
         len(want),
         len(got),
@@ -88,16 +93,32 @@ class Report:
     fidelity: Fidelity
 
 
-def of_build(m: Manifest, data: Data) -> Report:
+def of_build(port_manifest: Manifest, data: Data) -> Report:
     """The porter's own steps up to the PMO, read back, against the donor's weights through the
     binding's joint map."""
-    d, h = build.donor(m, data), build.host(m, data)
-    record_of = build.record_map(d, m.build)
-    bind = build.binding(m.build, d, h, build.animated(m.build, record_of, len(d.skeleton.bones)))
-    parts = build.parts(d, m.build)
-    skinned, used = build.skin(parts, m.build, bind, h)
-    model = pmo.Pmo.from_bytes(mesh.build(skinned, d.model.scale, tip=bind.rig.tip).to_bytes())
-    kept, ends = mesh.split([s.influences for s in skinned], bind.rig.tip)
-    want = expected([vi for i in kept + ends for vi in parts[i].influences], bind.joint_of)
-    got = [vi for g in range(len(model.groups())) for vi in model.influences(g)]
+    donor, host = build.donor(port_manifest, data), build.host(port_manifest, data)
+    record_of = build.record_map(donor, port_manifest.build)
+    bind = build.binding(
+        port_manifest.build,
+        donor,
+        host,
+        build.animated(port_manifest.build, record_of, len(donor.skeleton.bones)),
+    )
+    parts = build.parts(donor, port_manifest.build)
+    skinned, used = build.skin(parts, port_manifest.build, bind, host)
+    model = pmo.Pmo.from_bytes(mesh.build(skinned, donor.model.scale, tip=bind.rig.tip).to_bytes())
+    kept, ends = mesh.split([skin.influences for skin in skinned], bind.rig.tip)
+    want = expected(
+        [
+            vertex_influences
+            for part_index in kept + ends
+            for vertex_influences in parts[part_index].influences
+        ],
+        bind.joint_of,
+    )
+    got = [
+        vertex_influences
+        for group_index in range(len(model.groups()))
+        for vertex_influences in model.influences(group_index)
+    ]
     return Report(used, compare(want, got))

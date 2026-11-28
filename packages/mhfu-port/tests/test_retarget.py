@@ -10,7 +10,9 @@ ORIGIN = (0.0, 0.0, 0.0)
 
 
 def skeleton(parents, local):
-    return Skeleton([Bone(parent=p, position=x) for p, x in zip(parents, local, strict=True)])
+    return Skeleton(
+        [Bone(parent=parent, position=x) for parent, x in zip(parents, local, strict=True)]
+    )
 
 
 def test_match():
@@ -41,7 +43,7 @@ def test_donor(data, model, matched, hip):
     """Onto the Tigrex, whose hip is joint 2."""
     host = Skeleton.from_bytes(Pac.from_bytes(data.fu.read(files.monster_pac(75))).entries[0])
     donor = Skeleton.from_bytes(Pac.from_bytes(data.p3rd.read(model)).entries[0])
-    m = retarget.match(donor, host)
-    bones = [b for b in m.values() if b is not None]
-    assert (len(m), len(bones), len(set(bones))) == (48, matched, matched)
-    assert m[2] == hip
+    matching = retarget.match(donor, host)
+    bones = [bone for bone in matching.values() if bone is not None]
+    assert (len(matching), len(bones), len(set(bones))) == (48, matched, matched)
+    assert matching[2] == hip

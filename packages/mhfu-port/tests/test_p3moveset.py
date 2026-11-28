@@ -29,30 +29,30 @@ LEAVE = next(iter(p3.END))
 
 
 def beq(rs, rt, label):
-    return lambda labels, at: asm.beq(rs, rt, labels[label], at)
+    return lambda labels, address: asm.beq(rs, rt, labels[label], address)
 
 
 def bne(rs, rt, label):
-    return lambda labels, at: asm.bne(rs, rt, labels[label], at)
+    return lambda labels, address: asm.bne(rs, rt, labels[label], address)
 
 
 def jal(label):
-    return lambda labels, at: asm.jal(labels[label])
+    return lambda labels, address: asm.jal(labels[label])
 
 
 def j(label):
-    return lambda labels, at: asm.j(labels[label])
+    return lambda labels, address: asm.j(labels[label])
 
 
 def la(reg, label):
     return (
-        lambda labels, at: asm.lui(reg, asm.hi(labels[label])),
-        lambda labels, at: asm.addiu(reg, reg, asm.lo(labels[label])),
+        lambda labels, address: asm.lui(reg, asm.hi(labels[label])),
+        lambda labels, address: asm.addiu(reg, reg, asm.lo(labels[label])),
     )
 
 
 def addr(label):
-    return lambda labels, at: labels[label]
+    return lambda labels, address: labels[label]
 
 
 def switch(offset, count, table, default):
@@ -100,7 +100,7 @@ TICK = (
     j("tick_end"),
     asm.NOP,
 )
-D0 = (
+THREE_WAY_SWITCH = (
     "d0",
     *switch(p3.SUB, 3, "d0_subs", "d0_end"),
     "d0_end",
@@ -140,7 +140,7 @@ HANDLERS = (
     ),
     *handler("h02", asm.lbu("a1", 0x18E, "a0"), asm.jal(p3.EXECUTOR), asm.NOP),
 )
-D1 = (
+FIVE_WAY_SWITCH = (
     "d1",
     *switch(p3.SUB, 5, "d1_subs", "d1_end"),
     "d1_end",
@@ -195,7 +195,7 @@ DATA = (
     addr("d0_1"),
     addr("d0_2"),
     "d1_subs",
-    *(addr(f"d1_{i}") for i in range(5)),
+    *(addr(f"d1_{index}") for index in range(5)),
     "rec",
     0,
     0,
@@ -223,18 +223,18 @@ DATA = (
 def assemble(text: tuple[Item, ...], data: tuple[Item, ...]) -> tuple[bytes, bytes, dict[str, int]]:
     """The words of text and data, and the address of each label."""
     labels: dict[str, int] = {}
-    n = sum(not isinstance(i, str) for i in text)
-    for start, items in ((TEXT, text), (TEXT + 4 * n, data)):
-        at = start
+    count = sum(not isinstance(item, str) for item in text)
+    for start, items in ((TEXT, text), (TEXT + 4 * count, data)):
+        address = start
         for item in items:
             if isinstance(item, str):
-                labels[item] = at
+                labels[item] = address
             else:
-                at += 4
+                address += 4
     out = []
-    for start, items in ((TEXT, text), (TEXT + 4 * n, data)):
+    for start, items in ((TEXT, text), (TEXT + 4 * count, data)):
         words = []
-        for item in (i for i in items if not isinstance(i, str)):
+        for item in (item for item in items if not isinstance(item, str)):
             words.append(item(labels, start + 4 * len(words)) if callable(item) else item)
         out.append(struct.pack(f"<{len(words)}I", *words))
     return out[0], out[1], labels
@@ -249,14 +249,18 @@ def overlay(text: tuple[Item, ...], data: tuple[Item, ...]) -> tuple[Overlay, di
 @pytest.fixture(scope="module")
 def species() -> tuple[Moveset, dict[str, int]]:
     """Two mains: main 0 tail-calls a handler per sub, main 1 runs its subs inline."""
-    ovl, labels = overlay(TICK + D0 + HANDLERS + D1 + TRANSLATOR, DATA)
+    ovl, labels = overlay(TICK + THREE_WAY_SWITCH + HANDLERS + FIVE_WAY_SWITCH + TRANSLATOR, DATA)
     return Moveset(ovl), labels
 
 
 def test_dispatch(species):
-    ms, at = species
-    assert ms.main_count == 2 and ms.vtable == at["vtable"] and ms.tick_entry == at["tick"]
-    assert sorted(ms.pairs) == [
+    moveset, address_of = species
+    assert (
+        moveset.main_count == 2
+        and moveset.vtable == address_of["vtable"]
+        and moveset.tick_entry == address_of["tick"]
+    )
+    assert sorted(moveset.pairs) == [
         (0, 0),
         (0, 1),
         (0, 2),
@@ -267,13 +271,17 @@ def test_dispatch(species):
         (1, 4),
         (1, 7),
     ]
-    assert [ms.pairs[0, s].handler for s in range(3)] == [at["h00"], at["h01"], at["h02"]]
-    assert ms.pairs[1, 2].handler == at["d1_2"]  # an inline case
+    assert [moveset.pairs[0, sub].handler for sub in range(3)] == [
+        address_of["h00"],
+        address_of["h01"],
+        address_of["h02"],
+    ]
+    assert moveset.pairs[1, 2].handler == address_of["d1_2"]  # an inline case
 
 
 def test_clips(species):
-    ms, _ = species
-    got = {k: (p.clips, p.kind, p.computed) for k, p in ms.pairs.items()}
+    moveset, _ = species
+    got = {pair: (entry.clips, entry.kind, entry.computed) for pair, entry in moveset.pairs.items()}
     assert got[0, 0] == ((5,), "move", False)
     assert got[0, 1] == ((6,), "move", False)
     assert got[0, 2] == ((), "move", True)  # an id from a load
@@ -283,46 +291,46 @@ def test_clips(species):
 
 
 def test_what_a_pair_does(species):
-    ms, _ = species
-    assert ms.pairs[0, 0].next == ((1, 2),)
-    assert ms.pairs[0, 1].attacks == (Attack(3, 11, 1),)
-    assert ms.pairs[0, 0].attacks == (Attack(2, 7, 0),)  # the spawner that takes no flags
-    assert ms.pairs[1, 4].next == tuple(sorted(p3.END[LEAVE]))
-    assert ms.pairs[1, 4].clips == ()
+    moveset, _ = species
+    assert moveset.pairs[0, 0].next == ((1, 2),)
+    assert moveset.pairs[0, 1].attacks == (Attack(3, 11, 1),)
+    assert moveset.pairs[0, 0].attacks == (Attack(2, 7, 0),)  # the spawner that takes no flags
+    assert moveset.pairs[1, 4].next == tuple(sorted(p3.END[LEAVE]))
+    assert moveset.pairs[1, 4].clips == ()
 
 
 def test_sites(species):
-    ms, _ = species
-    assert len(ms.sites) == 7 and not ms.orphans
-    assert ms.pairs[1, 3].sites <= ms.sites and len(ms.pairs[1, 3].sites) == 1
+    moveset, _ = species
+    assert len(moveset.sites) == 7 and not moveset.orphans
+    assert moveset.pairs[1, 3].sites <= moveset.sites and len(moveset.pairs[1, 3].sites) == 1
 
 
 def test_translator(species):
-    ms, _ = species
-    assert ms.translator == {(0, 2): frozenset([(0, 1)]), (1, 7): frozenset([(1, 0)])}
-    alias, target = ms.pairs[1, 7], ms.pairs[1, 0]
+    moveset, _ = species
+    assert moveset.translator == {(0, 2): frozenset([(0, 1)]), (1, 7): frozenset([(1, 0)])}
+    alias, target = moveset.pairs[1, 7], moveset.pairs[1, 0]
     assert (alias.handler, alias.clips, alias.next) == (target.handler, target.clips, target.next)
-    assert ms.pairs[0, 2].computed  # a conditional rewrite leaves the pair its own row
+    assert moveset.pairs[0, 2].computed  # a conditional rewrite leaves the pair its own row
 
 
 BASE = 0x0010_0000
 
 
-def va(i):
-    return BASE + 4 * i
+def virtual_address(index):
+    return BASE + 4 * index
 
 
 def translator(*words, data=()):
     """The translator whose code is `words` at BASE, followed by the data words."""
     blob = struct.pack(f"<{len(words) + len(data)}I", *words, *data)
-    return p3._Translator(Code(Image(blob, BASE), range(BASE, va(len(words)))), BASE)
+    return p3._Translator(Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE)
 
 
 def test_translator_learns_equality():
     run = translator(
         asm.lbu("v1", 0, "a1"),
         asm.lbu("a0", 0x585, "a0"),  # unknown
-        asm.bne("a0", "v1", va(6), va(2)),
+        asm.bne("a0", "v1", virtual_address(6), virtual_address(2)),
         asm.NOP,
         asm.sb("a0", 0, "a2"),  # sub = main where the two compared equal
         asm.NOP,
@@ -333,12 +341,12 @@ def test_translator_learns_equality():
 
 
 def test_translator_through_a_jump_table():
-    table = va(17)
+    table = virtual_address(17)
     run = translator(
         asm.lbu("t0", 0, "a2"),
         asm.addiu("t0", "t0", -4),
         asm.sltiu("at", "t0", 2),
-        asm.beq("at", "zero", va(15), va(3)),
+        asm.beq("at", "zero", virtual_address(15), virtual_address(3)),
         asm.NOP,
         asm.lui("t1", asm.hi(table)),
         asm.addiu("t1", "t1", asm.lo(table)),
@@ -352,7 +360,7 @@ def test_translator_through_a_jump_table():
         asm.NOP,
         asm.RET,
         asm.NOP,
-        data=(va(12), va(12)),
+        data=(virtual_address(12), virtual_address(12)),
     )
     assert run(0, 4) == {(8, 4)} and run(0, 5) == {(8, 5)}
     assert run(0, 6) == {(0, 6)} and run(0, 3) == {(0, 3)}
@@ -362,9 +370,9 @@ def test_translator_forks_on_a_call():
     run = translator(
         PROLOGUE,
         asm.addu("s0", "a2", "zero"),  # a call clobbers a2
-        asm.jal(va(12)),
+        asm.jal(virtual_address(12)),
         asm.NOP,
-        asm.beq("v0", "zero", va(9), va(4)),
+        asm.beq("v0", "zero", virtual_address(9), virtual_address(4)),
         asm.NOP,
         asm.li("at", 5),
         asm.sb("at", 0, "s0"),
@@ -380,7 +388,7 @@ def test_translator_forks_on_a_call():
 
 @pytest.fixture
 def written(tmp_path: Path, species) -> Path:
-    ovl, _ = overlay(TICK + D0 + HANDLERS + D1 + TRANSLATOR, DATA)
+    ovl, _ = overlay(TICK + THREE_WAY_SWITCH + HANDLERS + FIVE_WAY_SWITCH + TRANSLATOR, DATA)
     path = tmp_path / "em000m0.ovl"
     path.write_bytes(ovl.file)
     return path
@@ -391,10 +399,10 @@ def test_cli(written, tmp_path, capsys):
     assert main(["p3moveset", "--overlay", str(written), "-o", str(out)]) == 0
     rows = list(csv.DictReader(io.StringIO(out.read_text())))
     assert tuple(rows[0]) == COLUMNS and len(rows) == 9
-    by = {(r["main"], r["sub"]): r for r in rows}
-    assert by["1", "3"]["clips"] == "13 14" and by["1", "3"]["kind"] == "reaction"
-    assert by["0", "1"]["attacks"] == "3:11:1" and by["0", "0"]["next"] == "1:2"
-    assert by["0", "2"]["computed"] == "yes" and by["0", "2"]["rewrites"] == "0:1"
+    by_pair = {(row["main"], row["sub"]): row for row in rows}
+    assert by_pair["1", "3"]["clips"] == "13 14" and by_pair["1", "3"]["kind"] == "reaction"
+    assert by_pair["0", "1"]["attacks"] == "3:11:1" and by_pair["0", "0"]["next"] == "1:2"
+    assert by_pair["0", "2"]["computed"] == "yes" and by_pair["0", "2"]["rewrites"] == "0:1"
     assert "9 pairs" in capsys.readouterr().err
 
 
@@ -418,7 +426,12 @@ ZINOGRE, ZINOGRE_PACK = 5337, 5341
 
 def pack_ids(path: Path) -> set[int]:
     anim = p3rd.Anim.from_bytes(path.read_bytes())
-    return {si * 100 + slot for si, s in enumerate(anim.streams) for slot, c in enumerate(s) if c}
+    return {
+        stream_index * 100 + slot
+        for stream_index, stream in enumerate(anim.streams)
+        for slot, slot_clip in enumerate(stream)
+        if slot_clip
+    }
 
 
 @pytest.fixture(scope="module")
@@ -433,9 +446,9 @@ def zinogre(mhp3rd_data: Path) -> Moveset:
 
 def test_brute(brute, mhp3rd_data):
     pairs = brute.pairs.values()
-    ids = {c for p in pairs for c in p.clips}
-    assert len(brute.pairs) == 131 and sum(bool(p.clips) for p in pairs) == 128
-    assert not any(p.computed for p in pairs) and len(ids) == 75
+    ids = {clip_id for entry in pairs for clip_id in entry.clips}
+    assert len(brute.pairs) == 131 and sum(bool(entry.clips) for entry in pairs) == 128
+    assert not any(entry.computed for entry in pairs) and len(ids) == 75
     assert ids <= pack_ids(mhp3rd_data / f"file_{BRUTE_PACK:05d}.bin")
     assert len(brute.sites) == 145 and not brute.orphans
     assert brute.translator == {
@@ -446,19 +459,19 @@ def test_brute(brute, mhp3rd_data):
 
 
 def test_brute_variants_ride_the_entry(brute):
-    ids = {k: brute.pairs[k].entry[0] for k in ((2, 4), (2, 20), (2, 23))}
+    ids = {pair: brute.pairs[pair].entry[0] for pair in ((2, 4), (2, 20), (2, 23))}
     assert ids == {(2, 4): 0, (2, 20): 2, (2, 23): 3}  # one handler, a variant per pair
     assert brute.pairs[7, 15].attacks == (Attack(0, 22, 0),)
 
 
 def test_zinogre(zinogre, mhp3rd_data):
     pairs = zinogre.pairs.values()
-    ids = {c for p in pairs for c in p.clips}
-    assert len(zinogre.pairs) == 301 and sum(bool(p.clips) for p in pairs) == 294
-    assert [k for k, p in zinogre.pairs.items() if p.computed] == [(7, 90), (7, 91)]
+    ids = {clip_id for entry in pairs for clip_id in entry.clips}
+    assert len(zinogre.pairs) == 301 and sum(bool(entry.clips) for entry in pairs) == 294
+    assert [pair for pair, entry in zinogre.pairs.items() if entry.computed] == [(7, 90), (7, 91)]
     assert len(zinogre.sites) == 206 and len(zinogre.orphans) == 10
     assert len(ids - pack_ids(mhp3rd_data / f"file_{ZINOGRE_PACK:05d}.bin")) == 2
-    assert {m for m, _ in zinogre.translator} == {7}  # the sources are main 7, not 10
+    assert {main_id for main_id, _ in zinogre.translator} == {7}  # the sources are main 7, not 10
 
 
 def test_zinogre_alias(zinogre):

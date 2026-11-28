@@ -29,10 +29,12 @@ def brain(**pairs: manifest.Pair | str) -> manifest.Brain:
     return manifest.Brain(23, "base_3", "base_12", pairs=pairs, fatigue=True)
 
 
-def derive(b: manifest.Brain, hosts=None, hold=(), donor: fatigue.Donor = DONOR):
-    """The table and the findings but the note on pairs `b` leaves unmapped."""
-    fat, found = fatigue.derive(donor, hosts or {}, b, hold)
-    return fat, [(f.level, f.code) for f in found if f.code != "P3_FATIGUE_UNMAPPED"]
+def derive(port_brain: manifest.Brain, hosts=None, hold=(), donor: fatigue.Donor = DONOR):
+    """The table and the findings but the note on pairs `port_brain` leaves unmapped."""
+    fat, found = fatigue.derive(donor, hosts or {}, port_brain, hold)
+    return fat, [
+        (finding.level, finding.code) for finding in found if finding.code != "P3_FATIGUE_UNMAPPED"
+    ]
 
 
 # ---- the mapping
@@ -58,7 +60,7 @@ def test_an_own_move_is_charged_by_its_head():
 def test_two_donor_pairs_on_one_pair_take_the_larger():
     fat, found = fatigue.derive(DONOR, {}, brain(**{"2,10": (1, 5), "7,13": (1, 5)}), ())
     assert fat.pairs == {(1, 5): 20}
-    assert [(f.level, f.code) for f in found] == [
+    assert [(finding.level, finding.code) for finding in found] == [
         ("info", "P3_FATIGUE_UNMAPPED"),
         ("info", "P3_FATIGUE_SHARED"),
     ]
@@ -84,7 +86,7 @@ def test_own_moves_share_by_name():
 def test_a_costed_pair_with_no_move_is_noted():
     fat, found = fatigue.derive(DONOR, {}, brain(**{"7,1": (3, 3)}), ())
     assert fat.pairs == {(3, 3): 5}
-    assert [(f.level, f.code) for f in found] == [("info", "P3_FATIGUE_UNMAPPED")]
+    assert [(finding.level, finding.code) for finding in found] == [("info", "P3_FATIGUE_UNMAPPED")]
     assert "2,10, 7,13" in found[0].text
 
 
@@ -96,7 +98,7 @@ def test_a_free_pair_is_not_in_the_table():
 def test_the_carrier_of_own_moves_costs_nothing():
     fat, found = fatigue.derive(DONOR, {}, brain(**{"2,10": (0, 2), "7,13": "own"}), {(0, 2)})
     assert fat.pairs == {} and fat.own == {"p3_7_13": 20}
-    assert [(f.level, f.code) for f in found] == [
+    assert [(finding.level, finding.code) for finding in found] == [
         ("info", "P3_FATIGUE_UNMAPPED"),
         ("warning", "P3_FATIGUE_HUB"),
     ]
@@ -120,7 +122,7 @@ def test_a_reaction_pair_that_carries_own_moves_is_dropped():
 
 
 def test_more_pairs_than_the_helper_holds():
-    hosts = {(4, k): "flinch" for k in range(fatigue.POOL + 1)}
+    hosts = {(4, index): "flinch" for index in range(fatigue.POOL + 1)}
     _, found = derive(brain(), hosts)
     assert found == [("error", "P3_FATIGUE_PAIRS")]
     _, found = derive(brain(), dict(list(hosts.items())[: fatigue.POOL]))
@@ -184,11 +186,11 @@ def words(*ins: int) -> Code:
 A1_M200 = 0x2405FF38  # addiu a1, zero, -200
 A0_S0 = 0x02002021  # addu a0, s0, zero
 NOP = 0
-RA = 0x03E00008  # jr ra
+JR_RA = 0x03E00008  # jr ra
 
 
-def jump(op: int) -> int:
-    return op << 26 | fatigue.STAMINA_ADD >> 2
+def jump(opcode: int) -> int:
+    return opcode << 26 | fatigue.STAMINA_ADD >> 2
 
 
 def test_a_case_that_adds_stamina():
@@ -199,7 +201,7 @@ def test_a_case_that_adds_stamina():
 
 def test_a_case_that_adds_nothing():
     elsewhere = 3 << 26 | (BASE + 0x100) >> 2
-    assert fatigue._charge(words(A0_S0, RA, NOP), BASE) is None
+    assert fatigue._charge(words(A0_S0, JR_RA, NOP), BASE) is None
     assert fatigue._charge(words(A1_M200, elsewhere, NOP), BASE) is None
     assert fatigue._charge(words(A0_S0, NOP), BASE) is None
 
@@ -227,29 +229,31 @@ entry = "base_12"
 
 
 def test_carriers_of_a_manifest():
-    m = manifest.loads(TEXT)
-    assert fatigue.carriers(m) == {(0, 2)}
+    port_manifest = manifest.loads(TEXT)
+    assert fatigue.carriers(port_manifest) == {(0, 2)}
     plain = manifest.loads(TEXT.replace('"7,13" = "own"\n', ""))
     assert fatigue.carriers(plain) == set()
 
 
 def test_a_list_with_an_own_move_rides_the_hub():
-    m = manifest.loads(TEXT.replace('"7,13" = "own"', '"7,13" = [[1, 2], "own"]'))
-    assert fatigue.carriers(m) == {(0, 2)}
-    m = manifest.loads(TEXT.replace('"7,13" = "own"', '"7,13" = [[1, 2], [1, 3]]'))
-    assert fatigue.carriers(m) == set()
+    port_manifest = manifest.loads(TEXT.replace('"7,13" = "own"', '"7,13" = [[1, 2], "own"]'))
+    assert fatigue.carriers(port_manifest) == {(0, 2)}
+    port_manifest = manifest.loads(TEXT.replace('"7,13" = "own"', '"7,13" = [[1, 2], [1, 3]]'))
+    assert fatigue.carriers(port_manifest) == set()
 
 
 def test_a_port_without_the_flag_has_no_table():
-    m = manifest.loads(TEXT)
-    assert fatigue.table(m, None) == (None, [])  # type: ignore[arg-type]  # nothing read
-    assert fatigue.expanded(m, None) is None  # type: ignore[arg-type]
+    port_manifest = manifest.loads(TEXT)
+    assert fatigue.table(port_manifest, None) == (None, [])  # type: ignore[arg-type]  # nothing read
+    assert fatigue.expanded(port_manifest, None) is None  # type: ignore[arg-type]
 
 
 def test_the_flag_round_trips():
-    m = manifest.loads(TEXT.replace('entry = "base_12"', 'entry = "base_12"\nfatigue = true'))
-    assert m.brain is not None and m.brain.fatigue
-    assert manifest.loads(manifest.dumps(m)).brain == m.brain
+    port_manifest = manifest.loads(
+        TEXT.replace('entry = "base_12"', 'entry = "base_12"\nfatigue = true')
+    )
+    assert port_manifest.brain is not None and port_manifest.brain.fatigue
+    assert manifest.loads(manifest.dumps(port_manifest)).brain == port_manifest.brain
     assert "fatigue" not in manifest.dumps(manifest.loads(TEXT))
 
 
@@ -269,18 +273,18 @@ def test_brute_parameters(brute):
 
 def test_brute_costs(brute):
     assert len(brute.costs) == 14
-    assert {p: brute.costs[p] for p in [(2, 10), (2, 22), (7, 0), (7, 15)]} == dict.fromkeys(
-        [(2, 10), (2, 22), (7, 0), (7, 15)], 15
-    )
-    assert [brute.costs[7, s] for s in (1, 2, 4, 7, 13, 14)] == [5, 10, 12, 8, 20, 15]
-    assert not {m for m, _ in brute.costs} - {2, 7}
+    assert {
+        pair: brute.costs[pair] for pair in [(2, 10), (2, 22), (7, 0), (7, 15)]
+    } == dict.fromkeys([(2, 10), (2, 22), (7, 0), (7, 15)], 15)
+    assert [brute.costs[7, sub] for sub in (1, 2, 4, 7, 13, 14)] == [5, 10, 12, 8, 20, 15]
+    assert not {main_id for main_id, _ in brute.costs} - {2, 7}
 
 
 def test_the_donor_reaction_classes(data):
     costs = fatigue.reaction_costs(data.p3rd)
-    assert {costs[s] for s in (19, 30, 36, 104, 244)} == {15}
-    assert {costs[s] for s in (31, 35, 64, 253)} == {50}
-    assert {s for s, c in costs.items() if c == 200} == {106, 107}
+    assert {costs[sub] for sub in (19, 30, 36, 104, 244)} == {15}
+    assert {costs[sub] for sub in (31, 35, 64, 253)} == {50}
+    assert {sub for sub, cost in costs.items() if cost == 200} == {106, 107}
     assert not {233, 236, 18, 254} & set(costs)
     assert fatigue.stamina_max(data.p3rd) == 1000
 
@@ -288,44 +292,51 @@ def test_the_donor_reaction_classes(data):
 def test_a_species_without_a_row(data):
     with pytest.raises(ValueError, match="no fatigue row"):
         fatigue.read(data.p3rd, 10)
-    b = manifest.Brain(10, "base_3", "base_12", fatigue=True)
-    m = manifest.loads(TEXT)
-    m.brain = b
-    fat, found = fatigue.table(m, data)
-    assert fat is None and [(f.level, f.code) for f in found] == [("error", "P3_FATIGUE_DONOR")]
+    port_brain = manifest.Brain(10, "base_3", "base_12", fatigue=True)
+    port_manifest = manifest.loads(TEXT)
+    port_manifest.brain = port_brain
+    fat, found = fatigue.table(port_manifest, data)
+    assert fat is None and [(finding.level, finding.code) for finding in found] == [
+        ("error", "P3_FATIGUE_DONOR")
+    ]
     with pytest.raises(manifest.ManifestError, match="P3_FATIGUE_DONOR"):
-        fatigue.expanded(m, data)
+        fatigue.expanded(port_manifest, data)
 
 
 def test_em75_reaction_cases(data):
     codes = fatigue.entered(data.fu, 75)
     assert len(codes) == addresses.EM75_REACTIONS.count
     assert codes[11] == {(4, 4)}  # the tail cut
-    assert {0, 1, 5, 6, 8} <= {s for _, s in codes[12]}  # the flinch, by part and posture
+    assert {0, 1, 5, 6, 8} <= {sub for _, sub in codes[12]}  # the flinch, by part and posture
     assert not codes[0] and codes[15] == codes[16]
-    assert all(m == fatigue.REACT_MAIN for pairs in codes.values() for m, _ in pairs)
+    assert all(main_id == fatigue.REACT_MAIN for pairs in codes.values() for main_id, _ in pairs)
 
 
 def test_em75_reaction_pairs_by_class(data):
     got = fatigue.host_reactions(data.fu, 75)
-    assert {got[4, s] for s in (0, 1, 4, 24)} == {"flinch"}
-    assert {got[4, s] for s in (5, 6, 8, 20)} == {"fall"}
-    assert {p for p, c in got.items() if c == "knockout"} == {(4, 16), (4, 29), (4, 30), (4, 31)}
+    assert {got[4, sub] for sub in (0, 1, 4, 24)} == {"flinch"}
+    assert {got[4, sub] for sub in (5, 6, 8, 20)} == {"fall"}
+    assert {pair for pair, category in got.items() if category == "knockout"} == {
+        (4, 16),
+        (4, 29),
+        (4, 30),
+        (4, 31),
+    }
     assert set(got.values()) == set(fatigue.CLASSES)
 
 
 def brute_manifest(data):
-    m = manifest.load(PORTS / "brute_tigrex.toml")
-    assert m.brain is not None
+    port_manifest = manifest.load(PORTS / "brute_tigrex.toml")
+    assert port_manifest.brain is not None
     for key in ("7,13", "7,14", "7,15"):
-        m.brain.pairs[key] = manifest.OWN
-    m.brain.fatigue = True
-    return m
+        port_manifest.brain.pairs[key] = manifest.OWN
+    port_manifest.brain.fatigue = True
+    return port_manifest
 
 
 def test_brute_table(data):
     fat, found = fatigue.table(brute_manifest(data), data)
-    assert fat is not None and not [f for f in found if f.level == "error"]
+    assert fat is not None and not [finding for finding in found if finding.level == "error"]
     assert (fat.max, fat.starts, fat.tired, fat.refill, fat.low_hp, fat.calm) == (
         1000,
         (400, 600),
@@ -335,7 +346,7 @@ def test_brute_table(data):
         True,
     )
     assert fat.own == {"p3_7_13": 20, "p3_7_14": 15, "p3_7_15": 15}
-    host = {p: c for p, c in fat.pairs.items() if p[0] != fatigue.REACT_MAIN}
+    host = {pair: cost for pair, cost in fat.pairs.items() if pair[0] != fatigue.REACT_MAIN}
     assert host == {
         (1, 4): 15,
         (1, 5): 15,
@@ -345,19 +356,21 @@ def test_brute_table(data):
         (3, 6): 12,
         (3, 34): 8,
     }
-    assert {fat.pairs[4, s] for s in (0, 1)} == {15}
-    assert {fat.pairs[4, s] for s in (5, 6, 8)} == {50}
-    assert {fat.pairs[4, s] for s in (16, 29, 30, 31)} == {200}
+    assert {fat.pairs[4, sub] for sub in (0, 1)} == {15}
+    assert {fat.pairs[4, sub] for sub in (5, 6, 8)} == {50}
+    assert {fat.pairs[4, sub] for sub in (16, 29, 30, 31)} == {200}
     assert (0, 2) not in fat.pairs and len(fat.pairs) <= fatigue.POOL
-    codes = {f.code for f in found}
+    codes = {finding.code for finding in found}
     assert codes == {"P3_FATIGUE_UNMAPPED", "P3_FATIGUE_SHARED"}
 
 
 def test_a_host_without_reactions_says_so(data):
-    m = brute_manifest(data)
-    m.port.host_species = 76
-    _, found = fatigue.table(m, data)
-    assert ("warning", "P3_FATIGUE_REACTIONS") in [(f.level, f.code) for f in found]
+    port_manifest = brute_manifest(data)
+    port_manifest.port.host_species = 76
+    _, found = fatigue.table(port_manifest, data)
+    assert ("warning", "P3_FATIGUE_REACTIONS") in [
+        (finding.level, finding.code) for finding in found
+    ]
 
 
 def test_the_moves_module_carries_the_table(data, tmp_path, capsys):

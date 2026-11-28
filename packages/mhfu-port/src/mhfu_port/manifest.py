@@ -43,7 +43,7 @@ SHAPES: tuple[Shape, ...] = typing.get_args(Shape)
 Turn = Literal["clip", "still", "hunter", "away", "fixed", "aim"]
 DERIVED_TURNS: tuple[Turn, ...] = ("aim",)
 """Turn modes only a derivation makes: they need a `code_turn`, so an editor does not offer them."""
-TURNS: tuple[Turn, ...] = tuple(t for t in typing.get_args(Turn) if t not in DERIVED_TURNS)
+TURNS: tuple[Turn, ...] = tuple(turn for turn in typing.get_args(Turn) if turn not in DERIVED_TURNS)
 """The turn modes a person picks."""
 
 # shared with the behaviour graph, which sits under this module and defines them
@@ -199,7 +199,7 @@ class Claim:
 
     @property
     def mask(self) -> int:
-        return sum(1 << m for m in self.mains)
+        return sum(1 << main for main in self.mains)
 
 
 @dataclass
@@ -429,7 +429,7 @@ class Attack:
     @property
     def is_empty(self) -> bool:
         levers = (self.power, self.element, self.volume, self.kind, self.active)
-        return all(v is None for v in levers)
+        return all(value is None for value in levers)
 
 
 @dataclass
@@ -497,8 +497,8 @@ class Brain:
     def targets(self, pair: Pair) -> list[Target]:
         """What the donor's `pair` plays, in order: host pairs and own moves' names (`OWN`
         resolved to `own_name(pair)`); empty when the map has nothing."""
-        t = self.pairs.get(f"{pair[0]},{pair[1]}")
-        return [own_name(pair) if x == OWN else x for x in targets_of(t)]
+        target = self.pairs.get(f"{pair[0]},{pair[1]}")
+        return [own_name(pair) if target == OWN else target for target in targets_of(target)]
 
     def target(self, pair: Pair) -> Target | None:
         """What the donor's `pair` comes to: its one target, or the last of a list (the move the
@@ -508,18 +508,18 @@ class Brain:
 
     def host_pair(self, pair: Pair) -> Pair | None:
         """The host pair the donor's `pair` enters; None when the map has none or an own move."""
-        t = self.target(pair)
-        return t if isinstance(t, tuple) else None
+        target = self.target(pair)
+        return target if isinstance(target, tuple) else None
 
     def users(self, move: str) -> list[str]:
         """The `[brain.pairs]` keys that play the own move `move`."""
-        return [k for k in self.pairs if move in self.targets(pair_of(k))]
+        return [key for key in self.pairs if move in self.targets(pair_of(key))]
 
     def rename_move(self, old: str, new: str) -> None:
         """Every `[brain.pairs]` item that plays the own move `old` plays `new`."""
         for key, plays in self.pairs.items():
             if old in targets_of(plays):
-                renamed = [new if t == old else t for t in targets_of(plays)]
+                renamed = [new if target == old else target for target in targets_of(plays)]
                 self.pairs[key] = renamed if isinstance(plays, list) else renamed[0]
 
     def derived(self) -> dict[str, Pair]:
@@ -527,17 +527,21 @@ class Brain:
         or the head of a chain). Another pair plays one by naming it: `"7,23" = ["own", "p3_7_0"]`
         turns by its own picker, then plays pair (7, 0)'s move."""
         pairs = {pair_of(key): plays for key, plays in self.pairs.items()}
-        return {own_name(p): p for p, plays in pairs.items() if OWN in targets_of(plays)}
+        return {
+            own_name(pair_key): pair_key
+            for pair_key, plays in pairs.items()
+            if OWN in targets_of(plays)
+        }
 
     def shared(self) -> set[Pair]:
         """The pairs mapped to `OWN` whose move another pair plays, so the script need not enter
         them."""
         names = self.derived()
         return {
-            names[t]
+            names[target]
             for key in self.pairs
-            for t in self.targets(pair_of(key))
-            if isinstance(t, str) and t in names and names[t] != pair_of(key)
+            for target in self.targets(pair_of(key))
+            if isinstance(target, str) and target in names and names[target] != pair_of(key)
         }
 
 
@@ -590,10 +594,10 @@ class Manifest:
             raise ManifestError(f"no clip {old!r}")
         if new in self.clips:
             raise ManifestError(f"clip {new!r} already exists")
-        self.clips = {new if k == old else k: c for k, c in self.clips.items()}
-        for mv in self.moves.values():
-            if mv.clip == old:
-                mv.clip = new
+        self.clips = {new if name == old else name: clip for name, clip in self.clips.items()}
+        for move in self.moves.values():
+            if move.clip == old:
+                move.clip = new
 
 
 # reading
@@ -602,9 +606,9 @@ class Manifest:
 T = TypeVar("T", bound="DataclassInstance")
 
 
-def _key(f: dataclasses.Field[Any]) -> str:
+def _key(schema_field: dataclasses.Field[Any]) -> str:
     """The field's TOML key; empty for a field that is not stored."""
-    key: str = f.metadata.get("toml", f.name)
+    key: str = schema_field.metadata.get("toml", schema_field.name)
     return key
 
 
@@ -613,232 +617,326 @@ def _hints(cls: type) -> dict[str, Any]:
     return typing.get_type_hints(cls)
 
 
-def _fail(where: str, want: str, v: object) -> ManifestError:
-    return ManifestError(f"{where}: expected {want}, got {v!r}")
+def _fail(where: str, want: str, value: object) -> ManifestError:
+    return ManifestError(f"{where}: expected {want}, got {value!r}")
 
 
-def _claim_shorthand(v: object) -> object:
+def _claim_shorthand(value: object) -> object:
     """`claim = 1` and `main = 1` spell a single main."""
-    if isinstance(v, int) and not isinstance(v, bool):
-        v = {"main": v}
-    if isinstance(v, dict) and isinstance(v.get("main"), int) and not isinstance(v["main"], bool):
-        v = {**v, "main": [v["main"]]}
-    return v
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = {"main": value}
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("main"), int)
+        and not isinstance(value["main"], bool)
+    ):
+        value = {**value, "main": [value["main"]]}
+    return value
 
 
-def _value(tp: Any, v: object, where: str) -> Any:
-    origin = typing.get_origin(tp)
-    args = typing.get_args(tp)
+def _value(hint: Any, value: object, where: str) -> Any:
+    origin = typing.get_origin(hint)
+    args = typing.get_args(hint)
     if origin in (typing.Union, types.UnionType):
-        opts = [a for a in args if a is not type(None)]
+        opts = [option for option in args if option is not type(None)]
         if len(opts) > 1 and str in opts:
-            opts = [str] if isinstance(v, str) else [a for a in opts if a is not str]
-        for a in opts[:-1]:  # the first type that reads it, a tuple before a list
+            opts = (
+                [str]
+                if isinstance(value, str)
+                else [option for option in opts if option is not str]
+            )
+        for option in opts[:-1]:  # the first type that reads it, a tuple before a list
             try:
-                return _value(a, v, where)
+                return _value(option, value, where)
             except ManifestError:
                 pass
-        return _value(opts[-1], v, where)
-    if tp is Claim:
-        v = _claim_shorthand(v)
-    if isinstance(tp, type) and dataclasses.is_dataclass(tp):
-        return _read(tp, v, where)
+        return _value(opts[-1], value, where)
+    if hint is Claim:
+        value = _claim_shorthand(value)
+    if isinstance(hint, type) and dataclasses.is_dataclass(hint):
+        return _read(hint, value, where)
     if origin is Literal:
-        if v not in args:
-            raise _fail(where, "one of " + ", ".join(map(repr, args)), v)
-        return v
+        if value not in args:
+            raise _fail(where, "one of " + ", ".join(map(repr, args)), value)
+        return value
     if origin is list:
-        if not isinstance(v, list):
-            raise _fail(where, "a list", v)
-        return [_value(args[0], x, f"{where}[{i}]") for i, x in enumerate(v)]
+        if not isinstance(value, list):
+            raise _fail(where, "a list", value)
+        return [_value(args[0], item, f"{where}[{index}]") for index, item in enumerate(value)]
     if origin is tuple:
-        if not isinstance(v, list) or len(v) != len(args):
-            raise _fail(where, f"{len(args)} values", v)
-        pairs = enumerate(zip(args, v, strict=True))
-        return tuple(_value(a, x, f"{where}[{i}]") for i, (a, x) in pairs)
+        if not isinstance(value, list) or len(value) != len(args):
+            raise _fail(where, f"{len(args)} values", value)
+        pairs = enumerate(zip(args, value, strict=True))
+        return tuple(_value(option, item, f"{where}[{index}]") for index, (option, item) in pairs)
     if origin is dict:
-        if not isinstance(v, dict):
-            raise _fail(where, "a table", v)
-        return {k: _value(args[1], x, f"{where}.{k}") for k, x in v.items()}
-    if tp is float and isinstance(v, int | float) and not isinstance(v, bool):
-        return float(v)
-    if tp is int and isinstance(v, bool):
-        raise _fail(where, "an integer", v)
-    if not isinstance(v, tp):
-        raise _fail(where, {int: "an integer", float: "a number"}.get(tp, tp.__name__), v)
-    return v
+        if not isinstance(value, dict):
+            raise _fail(where, "a table", value)
+        return {key: _value(args[1], item, f"{where}.{key}") for key, item in value.items()}
+    if hint is float and isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    if hint is int and isinstance(value, bool):
+        raise _fail(where, "an integer", value)
+    if not isinstance(value, hint):
+        raise _fail(where, {int: "an integer", float: "a number"}.get(hint, hint.__name__), value)
+    return value
 
 
-def _is_flat(f: dataclasses.Field[Any]) -> bool:
+def _is_flat(schema_field: dataclasses.Field[Any]) -> bool:
     """Whether the dict field's keys sit flat beside the other fields' (`Block.params`)."""
-    return bool(f.metadata.get("flat"))
+    return bool(schema_field.metadata.get("flat"))
 
 
 def _flat(cls: type) -> dataclasses.Field[Any] | None:
-    return next((f for f in dataclasses.fields(cls) if _is_flat(f)), None)
+    return next(
+        (schema_field for schema_field in dataclasses.fields(cls) if _is_flat(schema_field)), None
+    )
 
 
 def _read(cls: type[T], raw: object, where: str) -> T:
     if not isinstance(raw, dict):
         raise _fail(where, "a table", raw)
     flat = _flat(cls)
-    known = {_key(f): f for f in dataclasses.fields(cls) if _key(f) and f is not flat}
+    known = {
+        _key(schema_field): schema_field
+        for schema_field in dataclasses.fields(cls)
+        if _key(schema_field) and schema_field is not flat
+    }
     unknown = sorted(set(raw) - set(known))
     if unknown and flat is None:
         raise ManifestError(f"{where}: unknown key(s) {', '.join(unknown)}")
     kwargs = {}
     if flat is not None:
-        kwargs[flat.name] = {k: v for k, v in raw.items() if k not in known}
+        kwargs[flat.name] = {key: value for key, value in raw.items() if key not in known}
     hints = _hints(cls)
-    for key, f in known.items():
+    for key, schema_field in known.items():
         sub = f"{where}.{key}" if where else key
         if key in raw:
-            kwargs[f.name] = _value(hints[f.name], raw[key], sub)
-        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+            kwargs[schema_field.name] = _value(hints[schema_field.name], raw[key], sub)
+        elif (
+            schema_field.default is dataclasses.MISSING
+            and schema_field.default_factory is dataclasses.MISSING
+        ):
             raise ManifestError(f"{sub}: missing")
     return cls(**kwargs)
 
 
-def _vec3(v: list[float] | None, where: str) -> None:
-    _need(v is None or len(v) == 3, where, "needs x, y, z")
+def _vec3(vector: list[float] | None, where: str) -> None:
+    _need(vector is None or len(vector) == 3, where, "needs x, y, z")
 
 
-def span_problems(mv: Move, frames: int | None = None) -> list[tuple[str, str]]:
+def span_problems(move: Move, frames: int | None = None) -> list[tuple[str, str]]:
     """What is wrong with an own move's `start`, `stop` and attack windows, as (where under the
     move, text); with the clip's `frames`, also what lies past it."""
-    if not 0 <= mv.start <= MAX_FRAME or not 0 <= mv.stop <= MAX_FRAME:
+    if not 0 <= move.start <= MAX_FRAME or not 0 <= move.stop <= MAX_FRAME:
         return [("", f"start and stop are clip frames, 0 to {MAX_FRAME}")]
     out: list[tuple[str, str]] = []
-    if mv.stop and mv.stop <= mv.start:
-        out.append(("", f"stop {mv.stop} is not after start {mv.start}"))
-    if frames is not None and mv.start >= frames:
-        out.append(("", f"start {mv.start} is past the clip's {frames} frames"))
-    if frames is not None and mv.stop > frames:
-        out.append(("", f"stop {mv.stop} is past the clip's {frames} frames"))
-    for i, a in enumerate(mv.attacks):
-        if a.frame < mv.start:
-            out.append((f".attack[{i}]", f"frame {a.frame} is before start {mv.start}"))
-        elif mv.stop and (a.end or a.frame) > mv.stop:
-            out.append((f".attack[{i}]", f"it lasts to {a.end or a.frame}, past stop {mv.stop}"))
+    if move.stop and move.stop <= move.start:
+        out.append(("", f"stop {move.stop} is not after start {move.start}"))
+    if frames is not None and move.start >= frames:
+        out.append(("", f"start {move.start} is past the clip's {frames} frames"))
+    if frames is not None and move.stop > frames:
+        out.append(("", f"stop {move.stop} is past the clip's {frames} frames"))
+    for attack_index, attack in enumerate(move.attacks):
+        if attack.frame < move.start:
+            out.append(
+                (f".attack[{attack_index}]", f"frame {attack.frame} is before start {move.start}")
+            )
+        elif move.stop and (attack.end or attack.frame) > move.stop:
+            out.append(
+                (
+                    f".attack[{attack_index}]",
+                    f"it lasts to {attack.end or attack.frame}, past stop {move.stop}",
+                )
+            )
     return out
 
 
-def _own_move(mv: Move, w: str) -> None:
-    _need(mv.claim is None and mv.hold_max is None, w, "an own move has no claim or hold_max")
-    _need(len(mv.attacks) <= MOVE_ATTACKS, w, f"the move player holds {MOVE_ATTACKS} attacks")
-    for i, a in enumerate(mv.attacks):
-        _need(a.id >= 0 and a.frame >= 0, f"{w}.attack[{i}]", "id and frame are 0 or more")
-        _need(a.end is None or a.end > a.frame, f"{w}.attack[{i}]", "end is after frame")
-    _need(mv.length is None or mv.length >= 1, w, "length is at least 1 AI frame")
-    for sub, text in span_problems(mv):
-        _need(False, w + sub, text)
-    _need(mv.carrier is None or mv.carrier[0] in MAIN_STATES, w, "carrier main is a main state")
-    s = mv.steer
-    fixed = s.turn == "fixed"
-    _need(fixed == (s.angle is not None), f"{w}.steer", "angle goes with turn = fixed")
-    _need(fixed or s.frames is None, f"{w}.steer", "frames goes with turn = fixed")
+def _own_move(move: Move, where: str) -> None:
     _need(
-        not fixed or (s.frames is None) != (s.window is None),
-        f"{w}.steer",
+        move.claim is None and move.hold_max is None, where, "an own move has no claim or hold_max"
+    )
+    _need(len(move.attacks) <= MOVE_ATTACKS, where, f"the move player holds {MOVE_ATTACKS} attacks")
+    for attack_index, attack in enumerate(move.attacks):
+        _need(
+            attack.id >= 0 and attack.frame >= 0,
+            f"{where}.attack[{attack_index}]",
+            "id and frame are 0 or more",
+        )
+        _need(
+            attack.end is None or attack.end > attack.frame,
+            f"{where}.attack[{attack_index}]",
+            "end is after frame",
+        )
+    _need(move.length is None or move.length >= 1, where, "length is at least 1 AI frame")
+    for sub, text in span_problems(move):
+        _need(False, where + sub, text)
+    _need(
+        move.carrier is None or move.carrier[0] in MAIN_STATES,
+        where,
+        "carrier main is a main state",
+    )
+    steer = move.steer
+    fixed = steer.turn == "fixed"
+    _need(fixed == (steer.angle is not None), f"{where}.steer", "angle goes with turn = fixed")
+    _need(fixed or steer.frames is None, f"{where}.steer", "frames goes with turn = fixed")
+    _need(
+        not fixed or (steer.frames is None) != (steer.window is None),
+        f"{where}.steer",
         "turn = fixed takes frames or window",
     )
-    _need(s.frames is None or 1 <= s.frames <= 0x7FFF, f"{w}.steer", "frames is 1..32767")
-    _need(s.angle is None or abs(s.angle) < 360, f"{w}.steer", "angle is under one turn")
-    _need(s.rate is None or 1 <= s.rate <= 0xFFFF, f"{w}.steer", "rate is 1..65535")
-    _need(s.turn != "aim" or bool(mv.code_turn), f"{w}.steer", "turn = aim needs a code_turn")
     _need(
-        mv.code_turn is None or all(-0x8000 <= v < 0x8000 for v in mv.code_turn),
-        w,
+        steer.frames is None or 1 <= steer.frames <= 0x7FFF, f"{where}.steer", "frames is 1..32767"
+    )
+    _need(
+        steer.angle is None or abs(steer.angle) < 360, f"{where}.steer", "angle is under one turn"
+    )
+    _need(steer.rate is None or 1 <= steer.rate <= 0xFFFF, f"{where}.steer", "rate is 1..65535")
+    _need(
+        steer.turn != "aim" or bool(move.code_turn),
+        f"{where}.steer",
+        "turn = aim needs a code_turn",
+    )
+    _need(
+        move.code_turn is None or all(-0x8000 <= value < 0x8000 for value in move.code_turn),
+        where,
         "code_turn values are signed 16 bits",
     )
-    _need(0 <= mv.aim_out <= 0xFF, w, "aim_out is 0 to 255 AI frames")
-    if s.window is not None:
+    _need(0 <= move.aim_out <= 0xFF, where, "aim_out is 0 to 255 AI frames")
+    if steer.window is not None:
         _need(
-            s.turn in ("hunter", "away", "fixed"),
-            f"{w}.steer",
+            steer.turn in ("hunter", "away", "fixed"),
+            f"{where}.steer",
             "window goes with turn = hunter, away or fixed",
         )
-        _need(0 <= s.window[0] < s.window[1], f"{w}.steer", "window is 0 <= from < to")
+        _need(0 <= steer.window[0] < steer.window[1], f"{where}.steer", "window is 0 <= from < to")
 
 
-def _picker(m: Manifest, mv: Move, w: str) -> None:
+def _picker(port_manifest: Manifest, move: Move, where: str) -> None:
     """A picker's arcs cover 0 to 255 once and name own moves that are no pickers; it has nothing
     else a move has."""
-    assert mv.pick is not None
+    assert move.pick is not None
     bare = Move()
-    others = (f.name for f in dataclasses.fields(Move) if f.name not in ("pick", "label"))
-    _need(all(getattr(mv, k) == getattr(bare, k) for k in others), w, "a picker has only pick")
-    _need(bool(mv.pick), f"{w}.pick", "needs an arc")
-    at = 0
-    for lo, hi, name in sorted(mv.pick):
-        _need(0 <= lo <= hi < 256, f"{w}.pick", f"arc {lo}-{hi} is not within 0 to 255")
-        _need(lo == at, f"{w}.pick", f"the arcs leave a gap or overlap at {lo}")
-        at = hi + 1
-        target = m.moves.get(name)
-        _need(target is not None and target.played, f"{w}.pick", f"{name!r} is no own move")
-    _need(at == 256, f"{w}.pick", f"the arcs end at {at - 1}, not 255")
+    others = (
+        schema_field.name
+        for schema_field in dataclasses.fields(Move)
+        if schema_field.name not in ("pick", "label")
+    )
+    _need(
+        all(getattr(move, field_name) == getattr(bare, field_name) for field_name in others),
+        where,
+        "a picker has only pick",
+    )
+    _need(bool(move.pick), f"{where}.pick", "needs an arc")
+    expected = 0
+    for low, high, name in sorted(move.pick):
+        _need(0 <= low <= high < 256, f"{where}.pick", f"arc {low}-{high} is not within 0 to 255")
+        _need(low == expected, f"{where}.pick", f"the arcs leave a gap or overlap at {low}")
+        expected = high + 1
+        target = port_manifest.moves.get(name)
+        _need(target is not None and target.played, f"{where}.pick", f"{name!r} is no own move")
+    _need(expected == 256, f"{where}.pick", f"the arcs end at {expected - 1}, not 255")
 
 
-def _brain(b: Brain) -> None:
-    _need(b.donor > 0 and b.slot >= 0, "brain", "donor is a monster id and slot 0 or more")
-    _need(b.history in (None, *script_vars.BYTE), "brain.history", "is a script variable, 1 to 4")
-    for key, plays in b.pairs.items():
-        m = _PAIR.fullmatch(key)
-        w = f"brain.pairs.{key}"
-        _need(m is not None and all(int(x) in BYTE for x in m.groups()), w, "is main,sub")
-        _need(not isinstance(plays, list) or bool(plays), w, "a list needs a target")
-        for t in targets_of(plays):
-            if isinstance(t, tuple):
-                main, sub = t
+def _brain(brain: Brain) -> None:
+    _need(brain.donor > 0 and brain.slot >= 0, "brain", "donor is a monster id and slot 0 or more")
+    _need(
+        brain.history in (None, *script_vars.BYTE), "brain.history", "is a script variable, 1 to 4"
+    )
+    for key, plays in brain.pairs.items():
+        match = _PAIR.fullmatch(key)
+        where = f"brain.pairs.{key}"
+        _need(
+            match is not None and all(int(group) in BYTE for group in match.groups()),
+            where,
+            "is main,sub",
+        )
+        _need(not isinstance(plays, list) or bool(plays), where, "a list needs a target")
+        for target in targets_of(plays):
+            if isinstance(target, tuple):
+                main, sub = target
                 _need(
-                    main in MAIN_STATES and sub in BYTE, w, "a host pair is a main state and a sub"
+                    main in MAIN_STATES and sub in BYTE,
+                    where,
+                    "a host pair is a main state and a sub",
                 )
-    for key, record in b.attacks.items():
+    for key, record in brain.attacks.items():
         _need(key.isdecimal(), f"brain.attacks.{key}", "is a donor record id")
         _need(record >= 0, f"brain.attacks.{key}", "a host record id is 0 or more")
 
 
-def _validate(m: Manifest) -> None:
+def _validate(port_manifest: Manifest) -> None:
     """The rules the types cannot say: bounds and cross-references."""
     slots: dict[int, str] = {}
     sources: dict[int, str] = {}
-    for name, c in m.clips.items():
-        w = f"clips.{name}"
-        _need(c.slot is not None or c.source is not None, w, "needs a source or a slot")
-        if c.slot is not None:
-            _need(c.slot not in slots, w, f"slot {c.slot} is clips.{slots.get(c.slot)}")
-            slots[c.slot] = name
-        cid = c.id
-        _need(cid >= 0, w, "source is 0 or more")
-        if c.start is not None:
-            _need(c.slot is not None and c.frames is not None, w, "start needs slot and frames")
-            _need(c.start >= 0, w, "start is 0 or more")
-            _need(c.frames is not None and c.frames >= 1, w, "frames is at least 1")
-        if c.lift is not None:
-            _need(c.start is not None, w, "lift goes with start: it is a copy of a cut")
-            n = None if c.frames is None else c.frames + 1
-            _need(len(c.lift) == n, w, "lift has one value per clip frame, 0 to frames")
-            _need(all(abs(v) < LIFT_RANGE for v in c.lift), w, f"lift is within {LIFT_RANGE} units")
+    for name, clip in port_manifest.clips.items():
+        where = f"clips.{name}"
+        _need(clip.slot is not None or clip.source is not None, where, "needs a source or a slot")
+        if clip.slot is not None:
+            _need(
+                clip.slot not in slots, where, f"slot {clip.slot} is clips.{slots.get(clip.slot)}"
+            )
+            slots[clip.slot] = name
+        cid = clip.id
+        _need(cid >= 0, where, "source is 0 or more")
+        if clip.start is not None:
+            _need(
+                clip.slot is not None and clip.frames is not None,
+                where,
+                "start needs slot and frames",
+            )
+            _need(clip.start >= 0, where, "start is 0 or more")
+            _need(clip.frames is not None and clip.frames >= 1, where, "frames is at least 1")
+        if clip.lift is not None:
+            _need(clip.start is not None, where, "lift goes with start: it is a copy of a cut")
+            frame_count = None if clip.frames is None else clip.frames + 1
+            _need(
+                len(clip.lift) == frame_count,
+                where,
+                "lift has one value per clip frame, 0 to frames",
+            )
+            _need(
+                all(abs(value) < LIFT_RANGE for value in clip.lift),
+                where,
+                f"lift is within {LIFT_RANGE} units",
+            )
             continue  # a copy beside its source: it does not place the source
         held = sources.get(cid)
-        cuts = held is not None and c.start is not None and m.clips[held].start is not None
-        _need(held is None or cuts, w, f"clip {cid} is placed by clips.{held} too")
+        cuts = (
+            held is not None
+            and clip.start is not None
+            and port_manifest.clips[held].start is not None
+        )
+        _need(held is None or cuts, where, f"clip {cid} is placed by clips.{held} too")
         sources[cid] = name
     claimed: dict[tuple[int, int | None], str] = {}
-    for name, mv in m.moves.items():
-        w = f"moves.{name}"
-        _need(mv.picker or mv.clip is not None or mv.anim is not None, w, "needs clip or anim")
-        _need(mv.clip is None or mv.clip in m.clips, w, f"clip {mv.clip!r} is not in clips")
-        _need(mv.after is None or mv.after in m.moves, w, f"after {mv.after!r} is not in moves")
-        _need(mv.after != name, w, "after names the move itself")
-        _need(mv.hold_max is None or mv.hold_max >= 1, w, "hold_max is at least 1 tick")
-        _need((mv.main is None) == (mv.sub is None), w, "needs both main and sub, or neither")
-        if mv.picker:
-            _need(mv.main is None and mv.sub is None, w, "a picker is an own move")
-        elif mv.own:
-            _own_move(mv, w)
+    for name, move in port_manifest.moves.items():
+        where = f"moves.{name}"
+        _need(
+            move.picker or move.clip is not None or move.anim is not None,
+            where,
+            "needs clip or anim",
+        )
+        _need(
+            move.clip is None or move.clip in port_manifest.clips,
+            where,
+            f"clip {move.clip!r} is not in clips",
+        )
+        _need(
+            move.after is None or move.after in port_manifest.moves,
+            where,
+            f"after {move.after!r} is not in moves",
+        )
+        _need(move.after != name, where, "after names the move itself")
+        _need(move.hold_max is None or move.hold_max >= 1, where, "hold_max is at least 1 tick")
+        _need(
+            (move.main is None) == (move.sub is None), where, "needs both main and sub, or neither"
+        )
+        if move.picker:
+            _need(move.main is None and move.sub is None, where, "a picker is an own move")
+        elif move.own:
+            _own_move(move, where)
         else:
-            plain = Move(mv.main, mv.sub)
+            plain = Move(move.main, move.sub)
             fields = (
                 "attacks",
                 "steer",
@@ -853,72 +951,100 @@ def _validate(m: Manifest) -> None:
                 "host_attacks",
             )
             _need(
-                all(getattr(mv, k) == getattr(plain, k) for k in fields),
-                w,
+                all(
+                    getattr(move, field_name) == getattr(plain, field_name) for field_name in fields
+                ),
+                where,
                 "attack, steer, length, start, stop, travel, lunge, code_turn, aim_out, carrier "
                 "and host_attacks are for an own move",
             )
-        if mv.claim is not None:
-            _need(bool(mv.claim.mains), w, "claim needs a main")
-            for k in mv.claim.mains:
-                _need(k in MAIN_STATES, w, f"claim main {k} is not a main state")
-                key = (k, mv.claim.sub)
-                _need(key not in claimed, w, f"claims main {k} as moves.{claimed.get(key)} does")
+        if move.claim is not None:
+            _need(bool(move.claim.mains), where, "claim needs a main")
+            for main in move.claim.mains:
+                _need(main in MAIN_STATES, where, f"claim main {main} is not a main state")
+                key = (main, move.claim.sub)
+                _need(
+                    key not in claimed,
+                    where,
+                    f"claims main {main} as moves.{claimed.get(key)} does",
+                )
                 claimed[key] = name
-    if m.brain is not None:
-        _brain(m.brain)
-        derived = m.brain.derived()
-        for donor, plays in m.brain.pairs.items():
-            for t in targets_of(plays):
-                if isinstance(t, str) and t != OWN and t not in derived:
-                    target = m.moves.get(t)
+    if port_manifest.brain is not None:
+        _brain(port_manifest.brain)
+        derived = port_manifest.brain.derived()
+        for donor, plays in port_manifest.brain.pairs.items():
+            for move_target in targets_of(plays):
+                if (
+                    isinstance(move_target, str)
+                    and move_target != OWN
+                    and move_target not in derived
+                ):
+                    target = port_manifest.moves.get(move_target)
                     _need(
                         target is not None and target.own,
                         f"brain.pairs.{donor}",
-                        f"{t!r} is no own move",
+                        f"{move_target!r} is no own move",
                     )
-    for name, p in m.parts.items():
-        _need(p.index in PARTS, f"parts.{name}", f"index {p.index} is not a part")
-        _need(p.hitzone_row in (None, *ROWS), f"parts.{name}", "hitzone_row is not a row")
-        if p.sever_below is not None:
-            _need(p.severable, f"parts.{name}", "sever_below goes with severable")
+    for name, part in port_manifest.parts.items():
+        _need(part.index in PARTS, f"parts.{name}", f"index {part.index} is not a part")
+        _need(part.hitzone_row in (None, *ROWS), f"parts.{name}", "hitzone_row is not a row")
+        if part.sever_below is not None:
+            _need(part.severable, f"parts.{name}", "sever_below goes with severable")
             _need(
-                1 <= p.sever_below <= 100, f"parts.{name}", "sever_below is an HP percent, 1..100"
+                1 <= part.sever_below <= 100,
+                f"parts.{name}",
+                "sever_below is an HP percent, 1..100",
             )
-    gated = [n for n, p in m.parts.items() if p.sever_below is not None]
+    gated = [name for name, part in port_manifest.parts.items() if part.sever_below is not None]
     _need(len(gated) <= 1, "parts", f"{', '.join(gated)} all set sever_below; the gate holds one")
-    for i, h in enumerate(m.hurtboxes):
-        w = f"hurtbox[{i}]"
-        _need(h.part in (None, *PARTS), w, f"part {h.part} is not a part")
-        _need(h.hitzone_row in (None, *ROWS), w, f"hitzone_row {h.hitzone_row} is not a row")
-        _vec3(h.offset, w + ".offset")
-        _vec3(h.to, w + ".to")
-    for i, hz in enumerate(m.hitzones):
-        w = f"hitzone[{i}]"
-        _need(len(hz.rows) == len(ROWS), w, f"needs {len(ROWS)} rows")
-        for j, row in enumerate(hz.rows):
-            _need(len(row) == hitzone.GRID_COLS, f"{w}.rows[{j}]", ", ".join(hitzone.COLUMNS))
-            _need(all(v in BYTE for v in row), f"{w}.rows[{j}]", "a percentage is 0..255")
-    for i, hb in enumerate(m.hitboxes):
-        _need(hb.set >= 0, f"hitbox[{i}]", "set is 0 or more")
-        _vec3(hb.offset, f"hitbox[{i}].offset")
-        _vec3(hb.to, f"hitbox[{i}].to")
+    for index, hurtbox in enumerate(port_manifest.hurtboxes):
+        where = f"hurtbox[{index}]"
+        _need(hurtbox.part in (None, *PARTS), where, f"part {hurtbox.part} is not a part")
+        _need(
+            hurtbox.hitzone_row in (None, *ROWS),
+            where,
+            f"hitzone_row {hurtbox.hitzone_row} is not a row",
+        )
+        _vec3(hurtbox.offset, where + ".offset")
+        _vec3(hurtbox.to, where + ".to")
+    for index, zone in enumerate(port_manifest.hitzones):
+        where = f"hitzone[{index}]"
+        _need(len(zone.rows) == len(ROWS), where, f"needs {len(ROWS)} rows")
+        for row_index, row in enumerate(zone.rows):
+            _need(
+                len(row) == hitzone.GRID_COLS,
+                f"{where}.rows[{row_index}]",
+                ", ".join(hitzone.COLUMNS),
+            )
+            _need(
+                all(value in BYTE for value in row),
+                f"{where}.rows[{row_index}]",
+                "a percentage is 0..255",
+            )
+    for index, hitbox in enumerate(port_manifest.hitboxes):
+        _need(hitbox.set >= 0, f"hitbox[{index}]", "set is 0 or more")
+        _vec3(hitbox.offset, f"hitbox[{index}].offset")
+        _vec3(hitbox.to, f"hitbox[{index}].to")
     ids: set[int] = set()
-    for i, a in enumerate(m.attacks):
-        w = f"attack[{i}]"
-        _need(a.id >= 0, w, "id is 0 or more")
-        _need(a.id not in ids, w, f"record {a.id} is declared twice")
-        ids.add(a.id)
-        for lever in (a.power, a.element, a.volume, a.kind, a.active):
-            _need(lever in (None, *BYTE), w, f"{lever} is not a byte")
-    for i, e in enumerate(m.effects):
-        _need(e.move in m.moves, f"effect[{i}]", f"move {e.move!r} is not in moves")
-    for name, mv in m.moves.items():
-        if mv.picker:  # after the loop above: a variant may come later
-            _picker(m, mv, f"moves.{name}")
-    own = sum(mv.played for mv in m.moves.values())
+    for index, attack in enumerate(port_manifest.attacks):
+        where = f"attack[{index}]"
+        _need(attack.id >= 0, where, "id is 0 or more")
+        _need(attack.id not in ids, where, f"record {attack.id} is declared twice")
+        ids.add(attack.id)
+        for lever in (attack.power, attack.element, attack.volume, attack.kind, attack.active):
+            _need(lever in (None, *BYTE), where, f"{lever} is not a byte")
+    for index, error in enumerate(port_manifest.effects):
+        _need(
+            error.move in port_manifest.moves,
+            f"effect[{index}]",
+            f"move {error.move!r} is not in moves",
+        )
+    for name, move in port_manifest.moves.items():
+        if move.picker:  # after the loop above: a variant may come later
+            _picker(port_manifest, move, f"moves.{name}")
+    own = sum(move.played for move in port_manifest.moves.values())
     _need(own <= OWN_MOVES, "moves", f"{own} own moves, the framework holds {OWN_MOVES}")
-    validate(m)
+    validate(port_manifest)
 
 
 def loads(text: str, path: str | Path | None = None) -> Manifest:
@@ -930,17 +1056,19 @@ def loads(text: str, path: str | Path | None = None) -> Manifest:
         _need(old or schema == SCHEMA, "schema", f"{schema!r} is not {LEGACY_SCHEMA} or {SCHEMA}")
         legacy = raw.pop("rule", []) if old else []
         _need(not old or "behaviour" not in raw, "behaviour", f"is for schema {SCHEMA}")
-        m = _read(Manifest, raw, "")
+        port_manifest = _read(Manifest, raw, "")
         if old:
             rules = _value(list[Rule], legacy, "rule")
-            m.behaviour = migrate([typing.cast(dict[str, Any], _plain(r)) for r in rules])
-        _validate(m)
-    except tomllib.TOMLDecodeError as e:
-        raise ManifestError(f"{path or '<string>'}: {e}") from e
-    except ManifestError as e:
-        raise ManifestError(f"{path}: {e}" if path else str(e)) from None
-    m.path = Path(path) if path else None
-    return m
+            port_manifest.behaviour = migrate(
+                [typing.cast(dict[str, Any], _plain(rule)) for rule in rules]
+            )
+        _validate(port_manifest)
+    except tomllib.TOMLDecodeError as error:
+        raise ManifestError(f"{path or '<string>'}: {error}") from error
+    except ManifestError as error:
+        raise ManifestError(f"{path}: {error}" if path else str(error)) from None
+    port_manifest.path = Path(path) if path else None
+    return port_manifest
 
 
 def load(path: str | Path) -> Manifest:
@@ -950,56 +1078,56 @@ def load(path: str | Path) -> Manifest:
 # writing
 
 
-def _is_default(f: dataclasses.Field[Any], v: object) -> bool:
-    if f.default is not dataclasses.MISSING:
-        return bool(v == f.default)
-    if f.default_factory is not dataclasses.MISSING:
-        return bool(v == f.default_factory())
+def _is_default(schema_field: dataclasses.Field[Any], value: object) -> bool:
+    if schema_field.default is not dataclasses.MISSING:
+        return bool(value == schema_field.default)
+    if schema_field.default_factory is not dataclasses.MISSING:
+        return bool(value == schema_field.default_factory())
     return False
 
 
-def _plain(v: object) -> object:
-    if dataclasses.is_dataclass(v) and not isinstance(v, type):
+def _plain(value: object) -> object:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
         out: dict[str, Any] = {}
-        for f in dataclasses.fields(v):
-            x = getattr(v, f.name)
-            if _is_flat(f):
-                out |= typing.cast(dict[str, Any], _plain(x))
-            elif _key(f) and not _is_default(f, x):
-                out[_key(f)] = _plain(x)
+        for schema_field in dataclasses.fields(value):
+            item = getattr(value, schema_field.name)
+            if _is_flat(schema_field):
+                out |= typing.cast(dict[str, Any], _plain(item))
+            elif _key(schema_field) and not _is_default(schema_field, item):
+                out[_key(schema_field)] = _plain(item)
         return out
-    if isinstance(v, dict):
-        return {k: _plain(x) for k, x in v.items()}
-    if isinstance(v, list | tuple):
-        return [_plain(x) for x in v]
-    return v
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    return value
 
 
-def dumps(m: Manifest) -> str:
+def dumps(port_manifest: Manifest) -> str:
     """The manifest as TOML, defaults left out."""
-    body = typing.cast(dict[str, Any], _plain(m))
+    body = typing.cast(dict[str, Any], _plain(port_manifest))
     return tomli_w.dumps({"schema": SCHEMA, **body})
 
 
-def check(m: Manifest) -> None:
-    """Raise `ManifestError` unless `m` would load back as it is."""
+def check(port_manifest: Manifest) -> None:
+    """Raise `ManifestError` unless `port_manifest` would load back as it is."""
     try:
-        back = loads(dumps(m))
-    except TypeError as e:
-        raise ManifestError(str(e)) from e
-    _need(back == m, "manifest", "does not survive a round trip; check its types")
+        back = loads(dumps(port_manifest))
+    except TypeError as error:
+        raise ManifestError(str(error)) from error
+    _need(back == port_manifest, "manifest", "does not survive a round trip; check its types")
 
 
-def save(m: Manifest, path: str | Path | None = None) -> Path:
-    """Write `m` to `path`, by default where it was loaded from, after `check`."""
-    target = Path(path) if path is not None else m.path
+def save(port_manifest: Manifest, path: str | Path | None = None) -> Path:
+    """Write `port_manifest` to `path`, by default where it was loaded from, after `check`."""
+    target = Path(path) if path is not None else port_manifest.path
     if target is None:
         raise ManifestError("the manifest has no path to save to")
-    check(m)
-    target.write_text(dumps(m), encoding="utf-8")
+    check(port_manifest)
+    target.write_text(dumps(port_manifest), encoding="utf-8")
     return target
 
 
 def discover(root: str | Path) -> list[Manifest]:
     """Every `*.toml` in `root`, by file name."""
-    return [load(p) for p in sorted(Path(root).glob("*.toml"))]
+    return [load(path) for path in sorted(Path(root).glob("*.toml"))]

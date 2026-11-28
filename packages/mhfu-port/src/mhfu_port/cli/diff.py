@@ -16,12 +16,12 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("diff", help="compare two monster PACs structurally")
-    p.add_argument("old", type=Path)
-    p.add_argument("new", type=Path)
-    p.add_argument("--json", action="store_true", help="every finding, as JSON")
-    p.add_argument("--limit", type=int, default=12, help="examples per kind in the text")
-    p.set_defaults(run=run)
+    parser = sub.add_parser("diff", help="compare two monster PACs structurally")
+    parser.add_argument("old", type=Path)
+    parser.add_argument("new", type=Path)
+    parser.add_argument("--json", action="store_true", help="every finding, as JSON")
+    parser.add_argument("--limit", type=int, default=12, help="examples per kind in the text")
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:

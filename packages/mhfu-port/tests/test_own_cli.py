@@ -42,8 +42,12 @@ def test_the_cli_needs_an_own_pair(tmp_path, capsys):
 
 
 def test_the_list_shows_the_frames_a_move_plays():
-    m = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\nstart = 24\nstop = 86\n")
-    assert describe(m, "p3_7_13", 3).startswith("  p3_7_13 (slot 3)  clip 61 charge  frames 24-86")
+    port_manifest = manifest.loads(
+        TEXT + "[moves.p3_7_13]\nclip = 'charge'\nstart = 24\nstop = 86\n"
+    )
+    assert describe(port_manifest, "p3_7_13", 3).startswith(
+        "  p3_7_13 (slot 3)  clip 61 charge  frames 24-86"
+    )
     plain = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\nstart = 24\n")
     assert "frames 24-end" in describe(plain, "p3_7_13", 3)
     assert "frames" not in describe(
@@ -52,22 +56,26 @@ def test_the_list_shows_the_frames_a_move_plays():
 
 
 def test_the_list_shows_the_motion_a_move_makes_by_code():
-    m = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\n")
-    mv = m.moves["p3_7_13"]
-    mv.travel = [(0.0, 0.0), (2.0, 5.5)]
-    mv.lunge = manifest.Lunge((0, 8), 1.0, 2.0, -3.0, 5.0)
-    mv.steer = manifest.Steer(turn="fixed", angle=-90.0, window=(2, 8))
-    line = describe(m, "p3_7_13", 3)
+    port_manifest = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\n")
+    move = port_manifest.moves["p3_7_13"]
+    move.travel = [(0.0, 0.0), (2.0, 5.5)]
+    move.lunge = manifest.Lunge((0, 8), 1.0, 2.0, -3.0, 5.0)
+    move.steer = manifest.Steer(turn="fixed", angle=-90.0, window=(2, 8))
+    line = describe(port_manifest, "p3_7_13", 3)
     assert "turns -90 degrees in frames (2, 8)" in line and "travels 2, 5.5 over 2 samples" in line
     assert "lunges -3 to 2" in line and "rises" not in line
-    m.clips["charge"].lift = [0.0, 3.0, -9.0]
-    assert "rises -9" in describe(m, "p3_7_13", 3)
+    port_manifest.clips["charge"].lift = [0.0, 3.0, -9.0]
+    assert "rises -9" in describe(port_manifest, "p3_7_13", 3)
 
 
 def test_the_list_names_the_pair_and_the_chain_a_step_is_shared_with():
-    m = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\nlabel = 'MHP3rd 7,13'\n")
-    assert describe(m, "p3_7_13", 3).endswith("clip 61 charge  (MHP3rd 7,13)")
-    assert describe(m, "p3_7_13", 3, "p3_7_12").endswith("(MHP3rd 7,13)  shared with p3_7_12")
+    port_manifest = manifest.loads(
+        TEXT + "[moves.p3_7_13]\nclip = 'charge'\nlabel = 'MHP3rd 7,13'\n"
+    )
+    assert describe(port_manifest, "p3_7_13", 3).endswith("clip 61 charge  (MHP3rd 7,13)")
+    assert describe(port_manifest, "p3_7_13", 3, "p3_7_12").endswith(
+        "(MHP3rd 7,13)  shared with p3_7_12"
+    )
 
 
 def test_the_cli_lists_the_chains_across_hand_overs(data, capsys):
@@ -102,18 +110,22 @@ def test_the_cli_lists_the_moves(data, capsys):
 
 
 def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
-    m = brute()
-    donor = motion.moveset(data.p3rd.read(m.source.anim))
-    placed = layout.of(m, donor, slots.anim_of(data.fu.read(m.port.host_frame)))
+    port_manifest = brute()
+    donor = motion.moveset(data.p3rd.read(port_manifest.source.anim))
+    placed = layout.for_manifest(
+        port_manifest, donor, slots.anim_of(data.fu.read(port_manifest.port.host_frame))
+    )
     seen: list = []
-    modules(m, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
-    text = (tmp_path / moves.module_name(m)).read_text()
+    modules(port_manifest, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
+    text = (tmp_path / moves.module_name(port_manifest)).read_text()
     entry = placed.ids[59]
     assert f'p3_7_14_a0 = {{ entry = {entry}, slot = 10, clip = "p3_59"' in text
     assert "p3_7_14 = " not in text, "a picker has no slot, and no cost: its variants do"
     assert "attacks = { { 135, 7, 165 }, { 138, 8, 148 } }" in text
     assert 'turn = "hunter", rate = 546, window = { 10, 40 }' in text
-    assert 'after = "p3_7_14_a0_2"' in text and any(f.code == "P3_OWN_SPARE" for f in seen)
+    assert 'after = "p3_7_14_a0_2"' in text and any(
+        finding.code == "P3_OWN_SPARE" for finding in seen
+    )
 
 
 def test_the_splice_enters_the_derived_moves(data, capsys):

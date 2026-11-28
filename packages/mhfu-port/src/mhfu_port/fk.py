@@ -40,34 +40,34 @@ def bind_world(parents: Sequence[int], local: Sequence[Vec3]) -> list[Vec3]:
     out: list[Vec3] = [(0.0, 0.0, 0.0)] * len(parents)
     effective = effective_parents(parents)
     for level in _levels(effective):
-        for i in level:
-            x, y, z = local[i]
-            p = effective[i]
-            if p >= 0:
-                px, py, pz = out[p]
-                x, y, z = px + x, py + y, pz + z
-            out[i] = (x, y, z)
+        for index in level:
+            x, y, z = local[index]
+            parent = effective[index]
+            if parent >= 0:
+                parent_x, parent_y, parent_z = out[parent]
+                x, y, z = parent_x + x, parent_y + y, parent_z + z
+            out[index] = (x, y, z)
     return out
 
 
 def effective_parents(parents: Sequence[int]) -> NDArray[np.intp]:
     """The parents the FK walks: -1 for a root, for a parent outside the skeleton, and for the
     joint that closes a cycle when the joints are resolved in order."""
-    n = len(parents)
-    out: list[int | None] = [None] * n
-    for i in range(n):
+    bone_count = len(parents)
+    out: list[int | None] = [None] * bone_count
+    for index in range(bone_count):
         chain: list[int] = []
-        j = i
-        while out[j] is None:
-            chain.append(j)
-            p = parents[j]
-            if not 0 <= p < n or p in chain:
-                out[j] = -1
+        ancestor = index
+        while out[ancestor] is None:
+            chain.append(ancestor)
+            parent = parents[ancestor]
+            if not 0 <= parent < bone_count or parent in chain:
+                out[ancestor] = -1
                 chain.pop()
                 break
-            j = p
-        for k in chain:
-            out[k] = parents[k]
+            ancestor = parent
+        for member in chain:
+            out[member] = parents[member]
     return np.array(out, dtype=np.intp)
 
 
@@ -79,25 +79,28 @@ def _levels(parents: NDArray[np.intp]) -> list[NDArray[np.intp]]:
         if not ready.any():
             raise ValueError("the parents have a cycle")
         depth[ready] = depth[parents[ready]] + 1
-    return [np.flatnonzero(depth == d) for d in range(int(depth.max(initial=-1)) + 1)]
+    return [
+        np.flatnonzero(depth == level_depth)
+        for level_depth in range(int(depth.max(initial=-1)) + 1)
+    ]
 
 
 def euler_xyz(rot: ArrayLike) -> Floats:
     """`(..., 3)` radians to `(..., 3, 3)` rotations, Rz·Ry·Rx."""
-    r = np.asarray(rot, dtype=np.float64)
-    cx, cy, cz = np.cos(r[..., 0]), np.cos(r[..., 1]), np.cos(r[..., 2])
-    sx, sy, sz = np.sin(r[..., 0]), np.sin(r[..., 1]), np.sin(r[..., 2])
-    m = np.empty((*r.shape[:-1], 3, 3))
-    m[..., 0, 0] = cy * cz
-    m[..., 0, 1] = cz * sx * sy - cx * sz
-    m[..., 0, 2] = cx * cz * sy + sx * sz
-    m[..., 1, 0] = cy * sz
-    m[..., 1, 1] = cx * cz + sx * sy * sz
-    m[..., 1, 2] = -cz * sx + cx * sy * sz
-    m[..., 2, 0] = -sy
-    m[..., 2, 1] = cy * sx
-    m[..., 2, 2] = cy * cx
-    return m
+    angles = np.asarray(rot, dtype=np.float64)
+    cos_x, cos_y, cos_z = np.cos(angles[..., 0]), np.cos(angles[..., 1]), np.cos(angles[..., 2])
+    sin_x, sin_y, sin_z = np.sin(angles[..., 0]), np.sin(angles[..., 1]), np.sin(angles[..., 2])
+    matrix = np.empty((*angles.shape[:-1], 3, 3))
+    matrix[..., 0, 0] = cos_y * cos_z
+    matrix[..., 0, 1] = cos_z * sin_x * sin_y - cos_x * sin_z
+    matrix[..., 0, 2] = cos_x * cos_z * sin_y + sin_x * sin_z
+    matrix[..., 1, 0] = cos_y * sin_z
+    matrix[..., 1, 1] = cos_x * cos_z + sin_x * sin_y * sin_z
+    matrix[..., 1, 2] = -cos_z * sin_x + cos_x * sin_y * sin_z
+    matrix[..., 2, 0] = -sin_y
+    matrix[..., 2, 1] = cos_y * sin_x
+    matrix[..., 2, 2] = cos_y * cos_x
+    return matrix
 
 
 class Rig:
@@ -115,7 +118,9 @@ class Rig:
 
     @classmethod
     def from_skeleton(cls, skeleton: Skeleton) -> Rig:
-        return cls([b.parent for b in skeleton.bones], [b.position for b in skeleton.bones])
+        return cls(
+            [bone.parent for bone in skeleton.bones], [bone.position for bone in skeleton.bones]
+        )
 
     @property
     def n(self) -> int:
@@ -128,12 +133,12 @@ class Rig:
 
     def world(self, rot: ArrayLike | None = None, loc: ArrayLike | None = None) -> Floats:
         """World matrices; a missing rotation is zero, a missing location the bind offset."""
-        r = np.zeros((self.n, 3)) if rot is None else np.asarray(rot, dtype=np.float64)
-        t = self.bind_local if loc is None else np.asarray(loc, dtype=np.float64)
-        r, t = np.broadcast_arrays(r, t)
-        local = np.zeros((*r.shape[:-1], 4, 4))
-        local[..., :3, :3] = euler_xyz(r)
-        local[..., :3, 3] = t
+        rotation = np.zeros((self.n, 3)) if rot is None else np.asarray(rot, dtype=np.float64)
+        location = self.bind_local if loc is None else np.asarray(loc, dtype=np.float64)
+        rotation, location = np.broadcast_arrays(rotation, location)
+        local = np.zeros((*rotation.shape[:-1], 4, 4))
+        local[..., :3, :3] = euler_xyz(rotation)
+        local[..., :3, 3] = location
         local[..., 3, 3] = 1.0
         world = np.empty_like(local)
         world[..., self.levels[0], :, :] = local[..., self.levels[0], :, :]
@@ -149,27 +154,28 @@ class Rig:
 
 
 def spline(
-    t: ArrayLike,
-    t0: ArrayLike,
-    x0: ArrayLike,
-    m0: ArrayLike,
-    t1: ArrayLike,
-    x1: ArrayLike,
-    m1: ArrayLike,
+    time: ArrayLike,
+    start_time: ArrayLike,
+    start_value: ArrayLike,
+    start_slope: ArrayLike,
+    end_time: ArrayLike,
+    end_value: ArrayLike,
+    end_slope: ArrayLike,
 ) -> Floats:
-    """The cubic through `(t0, x0)` and `(t1, x1)` with slopes `m0` and `m1` there; `x0` where
-    `t1 <= t0`."""
-    t, t0, x0, m0, t1, x1, m1 = (
-        np.asarray(a, dtype=np.float64) for a in (t, t0, x0, m0, t1, x1, m1)
+    """The cubic through `(t0, x0)` and `(t1, x1)` with slopes `start_slope` and `end_slope` there;
+    `start_value` where `end_time <= t0`."""
+    time, start_time, start_value, start_slope, end_time, end_value, end_slope = (
+        np.asarray(array, dtype=np.float64)
+        for array in (time, start_time, start_value, start_slope, end_time, end_value, end_slope)
     )
-    span = t1 - t0
-    s = np.where(span > 0, (t - t0) / np.where(span > 0, span, 1.0), 0.0)
-    d = s * span
+    span = end_time - start_time
+    fraction = np.where(span > 0, (time - start_time) / np.where(span > 0, span, 1.0), 0.0)
+    elapsed = fraction * span
     out: Floats = (
-        x0 * (1 - 3 * s**2 + 2 * s**3)
-        + x1 * (3 * s**2 - 2 * s**3)
-        + m0 * d * (1 - s) ** 2
-        + m1 * d * (s**2 - s)
+        start_value * (1 - 3 * fraction**2 + 2 * fraction**3)
+        + end_value * (3 * fraction**2 - 2 * fraction**3)
+        + start_slope * elapsed * (1 - fraction) ** 2
+        + end_slope * elapsed * (fraction**2 - fraction)
     )
     return out
 
@@ -183,20 +189,30 @@ class Curves:
 
     def __init__(self, clip: Clip, rig: Rig, tracks: Mapping[int, int] | None = None) -> None:
         self.bind_local = rig.bind_local
-        track_of = {j: j for j in range(min(rig.n, len(clip.tracks)))} if tracks is None else tracks
+        track_of = (
+            {joint: joint for joint in range(min(rig.n, len(clip.tracks)))}
+            if tracks is None
+            else tracks
+        )
         rows: dict[tuple[int, int, int], list[tuple[float, ...]]] = {}
-        for joint, t in sorted(track_of.items()):
-            if not (0 <= joint < rig.n and 0 <= t < len(clip.tracks)):
+        for joint, track_index in sorted(track_of.items()):
+            if not (0 <= joint < rig.n and 0 <= track_index < len(clip.tracks)):
                 continue
-            for channel in clip.tracks[t].channels:
+            for channel in clip.tracks[track_index].channels:
                 named = channel_kind(channel.bit)
                 if named is None or named[0] not in _KINDS or not channel.keyframes:
                     continue
                 kind, axis = named
                 rows[_KINDS.index(kind), joint, axis] = sorted(
                     (
-                        (k.frame, *(dequantize(kind, x) for x in (k.value, k.ease_in, k.ease_out)))
-                        for k in channel.keyframes
+                        (
+                            keyframe.frame,
+                            *(
+                                dequantize(kind, x)
+                                for x in (keyframe.value, keyframe.ease_in, keyframe.ease_out)
+                            ),
+                        )
+                        for keyframe in channel.keyframes
                     ),
                     key=lambda key: key[0],
                 )
@@ -206,14 +222,14 @@ class Curves:
         self._values = np.zeros((len(rows), width))
         self._ease_in = np.zeros((len(rows), width))
         self._ease_out = np.zeros((len(rows), width))
-        self._lens = np.array([len(k) for k in rows.values()], dtype=np.intp)
-        for i, keys in enumerate(rows.values()):
+        self._lens = np.array([len(row) for row in rows.values()], dtype=np.intp)
+        for row_index, keys in enumerate(rows.values()):
             frame, value, ease_in, ease_out = zip(*keys, strict=True)
-            self._frames[i, : len(keys)] = frame
-            self._values[i, : len(keys)] = value
-            self._ease_in[i, : len(keys)] = ease_in
-            self._ease_out[i, : len(keys)] = ease_out
-        self.driven: tuple[int, ...] = tuple(sorted({j for _, j, _ in rows}))
+            self._frames[row_index, : len(keys)] = frame
+            self._values[row_index, : len(keys)] = value
+            self._ease_in[row_index, : len(keys)] = ease_in
+            self._ease_out[row_index, : len(keys)] = ease_out
+        self.driven: tuple[int, ...] = tuple(sorted({joint for _, joint, _ in rows}))
         """Joints with at least one channel."""
         finite = self._frames[np.isfinite(self._frames)]
         self.last_frame = int(finite.max()) if finite.size else 0
@@ -222,31 +238,31 @@ class Curves:
         """Every frame some channel keys, and 0, sorted."""
         return np.union1d(self._frames[np.isfinite(self._frames)], [0.0])
 
-    def at(self, frame: ArrayLike) -> tuple[Floats, Floats]:
+    def pose(self, frame: ArrayLike) -> tuple[Floats, Floats]:
         """`(rot, loc)`, each `(*frame.shape, joints, 3)`; frames may be fractional."""
-        f = np.asarray(frame, dtype=np.float64)
-        flat = f.reshape(-1, 1, 1)
-        n = len(self.bind_local)
-        rot = np.zeros((len(flat), n, 3))
-        loc = np.broadcast_to(self.bind_local, (len(flat), n, 3)).copy()
+        frames = np.asarray(frame, dtype=np.float64)
+        flat = frames.reshape(-1, 1, 1)
+        joint_count = len(self.bind_local)
+        rot = np.zeros((len(flat), joint_count, 3))
+        loc = np.broadcast_to(self.bind_local, (len(flat), joint_count, 3)).copy()
         if len(self._lens):
-            hi = (self._frames < flat).sum(axis=-1)
-            lo = np.maximum(hi - 1, 0)
-            hi = np.minimum(hi, self._lens - 1)
+            upper = (self._frames < flat).sum(axis=-1)
+            lower = np.maximum(upper - 1, 0)
+            upper = np.minimum(upper, self._lens - 1)
             row = np.arange(len(self._lens))
             value = spline(
                 flat[..., 0],
-                self._frames[row, lo],
-                self._values[row, lo],
-                self._ease_out[row, lo],
-                self._frames[row, hi],
-                self._values[row, hi],
-                self._ease_in[row, hi],
+                self._frames[row, lower],
+                self._values[row, lower],
+                self._ease_out[row, lower],
+                self._frames[row, upper],
+                self._values[row, upper],
+                self._ease_in[row, upper],
             )
             kind, joint, axis = self._rows.T
             rot[:, joint[kind == 0], axis[kind == 0]] = value[:, kind == 0]
             loc[:, joint[kind == 1], axis[kind == 1]] = value[:, kind == 1]
-        shape = (*f.shape, n, 3)
+        shape = (*frames.shape, joint_count, 3)
         return rot.reshape(shape), loc.reshape(shape)
 
 
@@ -254,9 +270,9 @@ def attach(world: ArrayLike, pairs: Iterable[tuple[int, int]]) -> Floats:
     """`world` with each `(joint, carrier)`'s joint posed as its carrier, as the game copies
     `JOINT+0x90` onto a tail tip's chain while the tail is whole (`rig.Tip`)."""
     out: Floats = np.array(world, dtype=np.float64)
-    js = list(pairs)
-    if js:
-        joint, carrier = (list(x) for x in zip(*js, strict=True))
+    joint_pairs = list(pairs)
+    if joint_pairs:
+        joint, carrier = (list(x) for x in zip(*joint_pairs, strict=True))
         out[..., joint, :, :] = out[..., carrier, :, :]
     return out
 
@@ -270,7 +286,7 @@ def world_matrices(
     """World matrices at `frame`; the bind pose without a clip."""
     if clip is None:
         return rig.bind_world.copy()
-    return rig.world(*Curves(clip, rig, tracks).at(frame))
+    return rig.world(*Curves(clip, rig, tracks).pose(frame))
 
 
 def deform_matrices(
@@ -296,15 +312,22 @@ class Skin:
         self.positions: Floats = np.array(positions, dtype=np.float64).reshape(-1, 3)
         if len(influences) != len(self.positions):
             raise ValueError(f"{len(self.positions)} vertices, {len(influences)} influence lists")
-        kept = [[(b, w) for b, w in vi if w > WEIGHT_EPS and 0 <= b < joints] for vi in influences]
+        kept = [
+            [
+                (joint, weight)
+                for joint, weight in vertex_influences
+                if weight > WEIGHT_EPS and 0 <= joint < joints
+            ]
+            for vertex_influences in influences
+        ]
         width = max(map(len, kept), default=1) or 1
         self.joints = np.zeros((len(kept), width), dtype=np.intp)
         self.weights: Floats = np.zeros((len(kept), width))
-        for v, vi in enumerate(kept):
-            total = sum(w for _, w in vi)
-            for k, (b, w) in enumerate(vi):
-                self.joints[v, k] = b
-                self.weights[v, k] = w / total
+        for vertex, vertex_influences in enumerate(kept):
+            total = sum(weight for _, weight in vertex_influences)
+            for rank, (joint, weight) in enumerate(vertex_influences):
+                self.joints[vertex, rank] = joint
+                self.weights[vertex, rank] = weight / total
         self.rest: Floats = 1.0 - self.weights.sum(axis=1)
         """1 for a vertex that stays put, else 0 (up to rounding)."""
 
@@ -315,19 +338,23 @@ class Skin:
 
     def apply(self, deform: ArrayLike) -> Floats:
         """Positions under `(..., joints, 4, 4)` deform matrices: `(..., vertices, 3)`."""
-        d = np.asarray(deform, dtype=np.float64)
-        blended: Floats = np.einsum("vk,...vkij->...vij", self.weights, d[..., self.joints, :3, :])
+        matrices = np.asarray(deform, dtype=np.float64)
+        blended: Floats = np.einsum(
+            "vk,...vkij->...vij", self.weights, matrices[..., self.joints, :3, :]
+        )
         out: Floats = np.einsum("...vij,vj->...vi", blended[..., :3], self.positions)
         return out + blended[..., 3] + self.positions * self.rest[:, None]
 
     def apply_normals(self, deform: ArrayLike, normals: ArrayLike) -> Floats:
         """Directions under the same blend, rotation only, renormalised."""
-        d = np.asarray(deform, dtype=np.float64)
-        n = np.asarray(normals, dtype=np.float64).reshape(-1, 3)
-        if len(n) != len(self.positions):
-            raise ValueError(f"{len(self.positions)} vertices, {len(n)} normals")
-        blended: Floats = np.einsum("vk,...vkij->...vij", self.weights, d[..., self.joints, :3, :3])
-        out: Floats = np.einsum("...vij,vj->...vi", blended, n) + n * self.rest[:, None]
+        matrices = np.asarray(deform, dtype=np.float64)
+        vectors = np.asarray(normals, dtype=np.float64).reshape(-1, 3)
+        if len(vectors) != len(self.positions):
+            raise ValueError(f"{len(self.positions)} vertices, {len(vectors)} normals")
+        blended: Floats = np.einsum(
+            "vk,...vkij->...vij", self.weights, matrices[..., self.joints, :3, :3]
+        )
+        out: Floats = np.einsum("...vij,vj->...vi", blended, vectors) + vectors * self.rest[:, None]
         length = np.linalg.norm(out, axis=-1, keepdims=True)
         unit: Floats = np.divide(out, length, out=np.zeros_like(out), where=length > 1e-12)
         return unit
@@ -358,8 +385,8 @@ def part_clip(anim: AnimPack, part: int, entry: int) -> Clip | None:
     """The clip skeleton part `part` plays for executor entry `entry`; None where it has none."""
     if not 0 <= entry < PART_STREAMS * ENTRY_BANK:
         return None
-    s, slot = entry_slot(part, entry)
-    stream = anim.streams[s] if 0 <= s < len(anim.streams) else []
+    stream_index, slot = entry_slot(part, entry)
+    stream = anim.streams[stream_index] if 0 <= stream_index < len(anim.streams) else []
     return stream[slot] if slot < len(stream) else None
 
 
@@ -369,7 +396,7 @@ def rig_clip(anim: AnimPack, slot: int, skeleton: Skeleton) -> Clip | None:
     `slot`."""
     tracks = [Track() for _ in skeleton.bones]
     first: Clip | None = None
-    for part, joints in part_joints([b.stream for b in skeleton.bones]).items():
+    for part, joints in part_joints([bone.stream for bone in skeleton.bones]).items():
         clip = part_clip(anim, part, slot)
         if clip is None:
             continue

@@ -99,27 +99,33 @@ def root(skeleton: Skeleton) -> int:
     return child
 
 
-def of(anim: fu.Anim, skeleton: Skeleton, entries: Iterable[int] | None = None) -> list[Travel]:
+def measure(
+    anim: fu.Anim, skeleton: Skeleton, entries: Iterable[int] | None = None
+) -> list[Travel]:
     """Each entry's travel (every filled entry by default)."""
-    r = root(skeleton)
+    root_joint = root(skeleton)
     rig = fk.Rig.from_skeleton(skeleton)
-    above = _above(skeleton, r)
+    above = _above(skeleton, root_joint)
     out = []
-    for e in motion.filled(anim) if entries is None else entries:
-        clip = fk.rig_clip(anim, e, skeleton)
+    for entry in motion.filled(anim) if entries is None else entries:
+        clip = fk.rig_clip(anim, entry, skeleton)
         if clip is None:
             continue
-        n = motion.frames(clip)
-        rot, loc = fk.Curves(clip, rig).at(_grid(n))
+        frame_count = motion.frames(clip)
+        rot, loc = fk.Curves(clip, rig).pose(_grid(frame_count))
         moved = loc[-1] - loc[0]
         drawn = moved[above].sum(axis=0)
-        heading = body_turn(rig, clip, skeleton, np.arange(n + 1.0))
+        heading = body_turn(rig, clip, skeleton, np.arange(frame_count + 1.0))
         turn = heading[-1] - heading[0]
-        x, z = _turn_xz(np.diff(loc[:, r], axis=0), -rot[1:, r, Y]).sum(axis=1).tolist()
+        x, z = (
+            _turn_xz(np.diff(loc[:, root_joint], axis=0), -rot[1:, root_joint, Y])
+            .sum(axis=1)
+            .tolist()
+        )
         out.append(
             Travel(
-                e,
-                n,
+                entry,
+                frame_count,
                 bool(clip.loop),
                 (x, z),
                 (float(drawn[X]), float(drawn[Z])),
@@ -134,9 +140,9 @@ def path(anim: fu.Anim, skeleton: Skeleton, entry: int, frames: ArrayLike) -> fk
     clip = fk.rig_clip(anim, entry, skeleton)
     if clip is None:
         raise ValueError(f"no clip in entry {entry}")
-    r = root(skeleton)
-    _, loc = fk.Curves(clip, fk.Rig.from_skeleton(skeleton)).at(np.asarray(frames, float))
-    out: fk.Floats = loc[:, r][:, [X, Z]]
+    root_joint = root(skeleton)
+    _, loc = fk.Curves(clip, fk.Rig.from_skeleton(skeleton)).pose(np.asarray(frames, float))
+    out: fk.Floats = loc[:, root_joint][:, [X, Z]]
     return out
 
 
@@ -154,26 +160,32 @@ def carry(anim: fu.Anim, skeleton: Skeleton) -> fu.Anim:
     travel turn with it (baked every KEY_STEP frames), so the clip played with YAW following
     `turns` draws the source's pose and path. Raises ValueError where joint 0 rotates, is not
     the root's parent or sits off the origin, or where the root already rotates."""
-    r = root(skeleton)
+    root_joint = root(skeleton)
     bones = skeleton.bones
-    if bones[r].parent != 0 or any(bones[j].position != (0.0, 0.0, 0.0) for j in (0, r)):
+    if bones[root_joint].parent != 0 or any(
+        bones[joint].position != (0.0, 0.0, 0.0) for joint in (0, root_joint)
+    ):
         raise ValueError("carry needs joint 0 at the origin as the root's only parent")
-    part = bones[r].stream
+    part = bones[root_joint].stream
     if bones[0].stream != part:
         raise ValueError(f"joint 0 plays part {bones[0].stream}, the root part {part}")
-    joints = fk.part_joints([b.stream for b in bones])[part]
-    t0, tr = joints.index(0), joints.index(r)
+    joints = fk.part_joints([bone.stream for bone in bones])[part]
+    pad_track, root_track = joints.index(0), joints.index(root_joint)
     streams = range(PART_STREAMS * part, min(PART_STREAMS * (part + 1), len(anim.streams)))
-    swapped = _each(anim, streams, lambda c: _carried(c, t0, tr) if len(c.tracks) > tr else c)
+    swapped = _each(
+        anim,
+        streams,
+        lambda c: _carried(c, pad_track, root_track) if len(c.tracks) > root_track else c,
+    )
     rig = fk.Rig.from_skeleton(skeleton)
     turned: dict[int, Clip] = {}
-    for e in motion.filled(swapped):
-        si, slot = fk.entry_slot(part, e)
-        own = swapped.streams[si][slot] if si < len(swapped.streams) else None
-        whole = fk.rig_clip(swapped, e, skeleton)
-        if own is None or whole is None or id(own) in turned or len(own.tracks) <= tr:
+    for entry in motion.filled(swapped):
+        stream_index, slot = fk.entry_slot(part, entry)
+        own = swapped.streams[stream_index][slot] if stream_index < len(swapped.streams) else None
+        whole = fk.rig_clip(swapped, entry, skeleton)
+        if own is None or whole is None or id(own) in turned or len(own.tracks) <= root_track:
             continue
-        turned[id(own)] = _turned(own, whole, rig, skeleton, t0, tr)
+        turned[id(own)] = _turned(own, whole, rig, skeleton, pad_track, root_track)
     return _each(swapped, streams, lambda c: turned.get(id(c), c))
 
 
@@ -184,47 +196,54 @@ def raised(anim: fu.Anim, skeleton: Skeleton, lifts: Mapping[int, Sequence[float
     joint 0 already carries; the entry's clip is its own, so one that shared a stored clip stops
     sharing it. Raises ValueError for an entry joint 0 has no clip in, or one a lift outruns."""
     part = skeleton.bones[0].stream
-    t0 = fk.part_joints([b.stream for b in skeleton.bones])[part].index(0)
-    out = [list(s) for s in anim.streams]
-    for e, lift in lifts.items():
-        si, slot = fk.entry_slot(part, e)
-        clip = out[si][slot] if si < len(out) and slot < len(out[si]) else None
-        if clip is None or t0 >= len(clip.tracks):
-            raise ValueError(f"entry {e}: joint 0 has no clip to raise")
+    pad_track = fk.part_joints([bone.stream for bone in skeleton.bones])[part].index(0)
+    out = [list(stream) for stream in anim.streams]
+    for entry, lift in lifts.items():
+        stream_index, slot = fk.entry_slot(part, entry)
+        clip = (
+            out[stream_index][slot]
+            if stream_index < len(out) and slot < len(out[stream_index])
+            else None
+        )
+        if clip is None or pad_track >= len(clip.tracks):
+            raise ValueError(f"entry {entry}: joint 0 has no clip to raise")
         if len(lift) != motion.frames(clip) + 1:
-            raise ValueError(f"entry {e}: {len(lift)} lift values for {motion.frames(clip)} frames")
-        base = clip.tracks[t0]
+            raise ValueError(
+                f"entry {entry}: {len(lift)} lift values for {motion.frames(clip)} frames"
+            )
+        base = clip.tracks[pad_track]
         y = _sum(_locs(base).get(Y), _lift_channel(lift))
         tracks = list(clip.tracks)
-        tracks[t0] = _track(base, {**_locs(base), Y: y}, motion.frames(clip))
-        out[si][slot] = Clip(tracks, clip.loop, clip.loop_start)
+        tracks[pad_track] = _track(base, {**_locs(base), Y: y}, motion.frames(clip))
+        out[stream_index][slot] = Clip(tracks, clip.loop, clip.loop_start)
     return fu.Anim(out, anim.tail)
 
 
 def _lift_channel(lift: Sequence[float]) -> Channel:
     """A location-Y channel through `lift` at every frame, each key's slope the change across it
     per frame."""
-    raw = [quantize("loc", v) for v in lift]
-    n = len(raw)
+    raw = [quantize("loc", value) for value in lift]
+    count = len(raw)
     keys = []
-    for f in range(n):
-        slope = (raw[min(f + 1, n - 1)] - raw[max(f - 1, 0)]) / max(
-            min(f + 1, n - 1) - max(f - 1, 0), 1
+    for frame in range(count):
+        slope = (raw[min(frame + 1, count - 1)] - raw[max(frame - 1, 0)]) / max(
+            min(frame + 1, count - 1) - max(frame - 1, 0), 1
         )
-        keys.append(Keyframe(s16(raw[f]), f, s16(slope), s16(slope)))
+        keys.append(Keyframe(s16(raw[frame]), frame, s16(slope), s16(slope)))
     return Channel(_LOC[Y], keys)
 
 
-def _each(anim: fu.Anim, streams: Iterable[int], fn: Callable[[Clip], Clip]) -> fu.Anim:
-    """`anim` with `fn` of each clip in `streams`, once per stored clip, so shared stay shared."""
+def _each(anim: fu.Anim, streams: Iterable[int], transform: Callable[[Clip], Clip]) -> fu.Anim:
+    """`anim` with `transform` of each clip in `streams`, once per stored clip, so shared stay
+    shared."""
     done: dict[int, Clip] = {}
-    out = [list(s) for s in anim.streams]
-    for si in streams:
-        for slot, clip in enumerate(out[si]):
+    out = [list(stream) for stream in anim.streams]
+    for stream_index in streams:
+        for slot, clip in enumerate(out[stream_index]):
             if clip is not None:
                 if id(clip) not in done:
-                    done[id(clip)] = fn(clip)
-                out[si][slot] = done[id(clip)]
+                    done[id(clip)] = transform(clip)
+                out[stream_index][slot] = done[id(clip)]
     return fu.Anim(out, anim.tail)
 
 
@@ -235,31 +254,35 @@ def body_turn(rig: fk.Rig, clip: Clip, skeleton: Skeleton, frames: ArrayLike) ->
     turn between its first and last pose. Where the body is near upside down (`FLIP`) its twist
     is ill-defined: those frames take the facing interpolated between the nearest frames that
     are not, held beyond the first and last; a clip with no such frame keeps its raw twist."""
-    f = np.asarray(frames, dtype=np.float64)
-    r = root(skeleton)
+    sampled = np.asarray(frames, dtype=np.float64)
+    root_joint = root(skeleton)
     kids = [
-        j
-        for j, b in enumerate(skeleton.bones)
-        if b.parent == r and j < len(clip.tracks)
-        if any(c.bit in _ROT and c.keyframes for c in clip.tracks[j].channels)
+        joint
+        for joint, bone in enumerate(skeleton.bones)
+        if bone.parent == root_joint and joint < len(clip.tracks)
+        if any(channel.bit in _ROT and channel.keyframes for channel in clip.tracks[joint].channels)
     ]
-    if not kids or len(f) < 2:
-        return np.zeros(len(f))
-    q = _quat(rig.world(*fk.Curves(clip, rig).at(f))[:, kids, :3, :3])
-    flip = np.cumprod(np.where(np.einsum("tkq,tkq->tk", q[1:], q[:-1]) < 0, -1.0, 1.0), axis=0)
-    q[1:] *= flip[..., None]
-    w, y = q[..., 0].sum(axis=1), q[..., 2].sum(axis=1)
-    twist = _twist(w, y, len(kids))
+    if not kids or len(sampled) < 2:
+        return np.zeros(len(sampled))
+    quaternions = _quat(rig.world(*fk.Curves(clip, rig).pose(sampled))[:, kids, :3, :3])
+    flip = np.cumprod(
+        np.where(np.einsum("tkq,tkq->tk", quaternions[1:], quaternions[:-1]) < 0, -1.0, 1.0), axis=0
+    )
+    quaternions[1:] *= flip[..., None]
+    scalar_sum, y = quaternions[..., 0].sum(axis=1), quaternions[..., 2].sum(axis=1)
+    twist = _twist(scalar_sum, y, len(kids))
     net = _wrap(twist[-1] - twist[0])
-    out: fk.Floats = twist - (twist[-1] - twist[0] - net) * (f - f[0]) / (f[-1] - f[0])
+    out: fk.Floats = twist - (twist[-1] - twist[0] - net) * (sampled - sampled[0]) / (
+        sampled[-1] - sampled[0]
+    )
     return out
 
 
-def _twist(w: fk.Floats, y: fk.Floats, kids: int) -> fk.Floats:
+def _twist(scalar_sum: fk.Floats, y: fk.Floats, kids: int) -> fk.Floats:
     """`2 atan2(y, w)` unwrapped, the frames where `hypot(w, y)` is under `FLIP` per child
     interpolated from those where it is not."""
-    raw = 2 * np.arctan2(y, w)
-    sure = np.flatnonzero(np.hypot(w, y) >= FLIP * kids)
+    raw = 2 * np.arctan2(y, scalar_sum)
+    sure = np.flatnonzero(np.hypot(scalar_sum, y) >= FLIP * kids)
     if not len(sure) or len(sure) == len(raw):
         out: fk.Floats = np.unwrap(_wrap(raw))
         return out
@@ -267,23 +290,25 @@ def _twist(w: fk.Floats, y: fk.Floats, kids: int) -> fk.Floats:
     return out
 
 
-def _wrap(a: ArrayLike) -> fk.Floats:
+def _wrap(angle: ArrayLike) -> fk.Floats:
     """Radians within half a turn."""
-    out: fk.Floats = (np.asarray(a, dtype=np.float64) + math.pi) % math.tau - math.pi
+    out: fk.Floats = (np.asarray(angle, dtype=np.float64) + math.pi) % math.tau - math.pi
     return out
 
 
-def _quat(m: fk.Floats) -> fk.Floats:
+def _quat(matrices: fk.Floats) -> fk.Floats:
     """`(..., 3, 3)` rotations to `(..., 4)` quaternions (w, x, y, z), w >= 0."""
-    d = np.stack([m[..., 0, 0], m[..., 1, 1], m[..., 2, 2]], axis=-1)
-    w = np.sqrt(np.maximum(0.0, 1 + d[..., 0] + d[..., 1] + d[..., 2])) / 2
-    x = np.sqrt(np.maximum(0.0, 1 + d[..., 0] - d[..., 1] - d[..., 2])) / 2
-    y = np.sqrt(np.maximum(0.0, 1 - d[..., 0] + d[..., 1] - d[..., 2])) / 2
-    z = np.sqrt(np.maximum(0.0, 1 - d[..., 0] - d[..., 1] + d[..., 2])) / 2
-    x = np.copysign(x, m[..., 2, 1] - m[..., 1, 2])
-    y = np.copysign(y, m[..., 0, 2] - m[..., 2, 0])
-    z = np.copysign(z, m[..., 1, 0] - m[..., 0, 1])
-    out: fk.Floats = np.stack([w, x, y, z], axis=-1)
+    diagonal = np.stack([matrices[..., 0, 0], matrices[..., 1, 1], matrices[..., 2, 2]], axis=-1)
+    scalar = (
+        np.sqrt(np.maximum(0.0, 1 + diagonal[..., 0] + diagonal[..., 1] + diagonal[..., 2])) / 2
+    )
+    x = np.sqrt(np.maximum(0.0, 1 + diagonal[..., 0] - diagonal[..., 1] - diagonal[..., 2])) / 2
+    y = np.sqrt(np.maximum(0.0, 1 - diagonal[..., 0] + diagonal[..., 1] - diagonal[..., 2])) / 2
+    z = np.sqrt(np.maximum(0.0, 1 - diagonal[..., 0] - diagonal[..., 1] + diagonal[..., 2])) / 2
+    x = np.copysign(x, matrices[..., 2, 1] - matrices[..., 1, 2])
+    y = np.copysign(y, matrices[..., 0, 2] - matrices[..., 2, 0])
+    z = np.copysign(z, matrices[..., 1, 0] - matrices[..., 0, 1])
+    out: fk.Floats = np.stack([scalar, x, y, z], axis=-1)
     return out
 
 
@@ -293,55 +318,79 @@ def _grid(frames: int) -> fk.Floats:
     return out
 
 
-def _turned(own: Clip, whole: Clip, rig: fk.Rig, skeleton: Skeleton, t0: int, tr: int) -> Clip:
+def _turned(
+    own: Clip, whole: Clip, rig: fk.Rig, skeleton: Skeleton, pad_track: int, root_track: int
+) -> Clip:
     """The root's part clip `own` with the body's turn over `whole` taken out (`carry`)."""
-    n = motion.frames(whole)
-    theta = body_turn(rig, whole, skeleton, np.arange(n + 1.0)) if n > 0 else np.zeros(1)
+    frame_count = motion.frames(whole)
+    theta = (
+        body_turn(rig, whole, skeleton, np.arange(frame_count + 1.0))
+        if frame_count > 0
+        else np.zeros(1)
+    )
     if max(abs(theta[0]), abs(theta[-1])) < TURN_MIN:
         return own
-    r = root(skeleton)
-    top = own.tracks[tr]
-    if any(c.bit in _ROT and any(k.value for k in c.keyframes) for c in top.channels):
+    root_joint = root(skeleton)
+    top = own.tracks[root_track]
+    if any(
+        channel.bit in _ROT and any(keyframe.value for keyframe in channel.keyframes)
+        for channel in top.channels
+    ):
         raise ValueError("the root rotates, so a turn cannot go on it")
-    grid = _grid(n)
-    th = theta[grid.astype(int)]
-    turn = _curve(grid, th)
+    grid = _grid(frame_count)
+    turn_samples = theta[grid.astype(int)]
+    turn = _curve(grid, turn_samples)
     curves = fk.Curves(whole, rig)
 
     def back(joint: int) -> Callable[[fk.Floats], fk.Floats]:
         """`joint`'s x and z at frames, turned back by the curve."""
-        return lambda f: _turn_xz(curves.at(f)[1][:, joint], -turn(f))
+        return lambda f: _turn_xz(curves.pose(f)[1][:, joint], -turn(f))
 
-    def bake(at: fk.Floats, values: fk.Floats, joint: int) -> list[Channel]:
-        ins, outs = _ease(back(joint), at, -1), _ease(back(joint), at, 1)
-        return [Channel(0, _keys(at, values[k], ins[k], outs[k], "loc")) for k in (0, 1)]
+    def bake(sample_frames: fk.Floats, values: fk.Floats, joint: int) -> list[Channel]:
+        ins, outs = _ease(back(joint), sample_frames, -1), _ease(back(joint), sample_frames, 1)
+        return [
+            Channel(0, _keys(sample_frames, values[axis], ins[axis], outs[axis], "loc"))
+            for axis in (0, 1)
+        ]
 
-    base, travel = own.tracks[t0], Track([ch for ch in top.channels if ch.bit not in _ROT])
+    base, travel = (
+        own.tracks[pad_track],
+        Track([channel for channel in top.channels if channel.bit not in _ROT]),
+    )
     tracks = list(own.tracks)
     sways, travels = _locs(base), _locs(top)
     if X in sways or Z in sways:
-        fast = np.flatnonzero(np.abs(np.diff(th)) > FAST_TURN)
-        dense = [f for k in fast for f in range(int(grid[k]), int(grid[k + 1]) + 1)]
-        at = np.union1d(grid, [k.frame for c in sways.values() for k in c.keyframes] + dense)
-        at = at[(at >= 0) & (at <= n)]
-        x, z = bake(at, back(0)(at), 0)
-        tracks[t0] = _track(base, {X: x, Y: sways.get(Y), Z: z}, n)
+        fast = np.flatnonzero(np.abs(np.diff(turn_samples)) > FAST_TURN)
+        dense = [
+            frame for knot in fast for frame in range(int(grid[knot]), int(grid[knot + 1]) + 1)
+        ]
+        sample_frames = np.union1d(
+            grid, [keyframe.frame for sway in sways.values() for keyframe in sway.keyframes] + dense
+        )
+        sample_frames = sample_frames[(sample_frames >= 0) & (sample_frames <= frame_count)]
+        x, z = bake(sample_frames, back(0)(sample_frames), 0)
+        tracks[pad_track] = _track(base, {X: x, Y: sways.get(Y), Z: z}, frame_count)
     if X in travels or Z in travels:
-        loc = curves.at(grid)[1][:, r]
-        steps = _turn_xz(np.diff(loc, axis=0), -th[1:])
+        loc = curves.pose(grid)[1][:, root_joint]
+        steps = _turn_xz(np.diff(loc, axis=0), -turn_samples[1:])
         path = loc[0, [X, Z]][:, None] + np.hstack([[[0.0], [0.0]], np.cumsum(steps, axis=1)])
-        x, z = bake(grid, path, r)
-        travel = _track(travel, {X: x, Y: None, Z: z}, n)
-    slope = -np.gradient(th, grid)
-    rot = Channel(_ROT_Y, _keys(grid, -th, slope, slope, "rot"))
-    tracks[tr] = Track(sorted([*travel.channels, rot], key=lambda ch: ch.bit))
+        x, z = bake(grid, path, root_joint)
+        travel = _track(travel, {X: x, Y: None, Z: z}, frame_count)
+    slope = -np.gradient(turn_samples, grid)
+    rot = Channel(_ROT_Y, _keys(grid, -turn_samples, slope, slope, "rot"))
+    tracks[root_track] = Track(sorted([*travel.channels, rot], key=lambda ch: ch.bit))
     return Clip(tracks, own.loop, own.loop_start)
 
 
-def _turn_xz(v: fk.Floats, th: fk.Floats) -> fk.Floats:
-    """`(2, n)`: the x and z of `(n, 3)` vectors turned by `th` the way YAW grows."""
-    c, s = np.cos(th), np.sin(th)
-    out: fk.Floats = np.stack([v[:, X] * c + v[:, Z] * s, -v[:, X] * s + v[:, Z] * c])
+def _turn_xz(vectors: fk.Floats, theta: fk.Floats) -> fk.Floats:
+    """`(2, n)`: the x and z of `(n, 3)` vectors turned by `theta` the way YAW grows."""
+    cosine, sine = np.cos(theta), np.sin(theta)
+    out: fk.Floats = np.stack(
+        [
+            vectors[:, X] * cosine + vectors[:, Z] * sine,
+            -vectors[:, X] * sine + vectors[:, Z] * cosine,
+        ]
+    )
     return out
 
 
@@ -349,9 +398,14 @@ _EPS = 1e-3
 """Clip frames a one-sided slope is measured over."""
 
 
-def _ease(fn: Callable[[fk.Floats], fk.Floats], at: fk.Floats, side: int) -> fk.Floats:
-    """The slope of `fn` at `at` from the left (`side` -1) or the right (1), per clip frame."""
-    out: fk.Floats = (fn(at + side * _EPS) - fn(at)) / (side * _EPS)
+def _ease(
+    curve_func: Callable[[fk.Floats], fk.Floats], sample_frames: fk.Floats, side: int
+) -> fk.Floats:
+    """The slope of `curve_func` at `sample_frames` from the left (`side` -1) or the right (1),
+    per clip frame."""
+    out: fk.Floats = (curve_func(sample_frames + side * _EPS) - curve_func(sample_frames)) / (
+        side * _EPS
+    )
     return out
 
 
@@ -360,25 +414,34 @@ def _curve(grid: fk.Floats, values: fk.Floats) -> Callable[[ArrayLike], fk.Float
     outside it: what the root's turn and `Turn.at` follow."""
     slope = np.gradient(values, grid) if len(grid) > 1 else np.zeros(1)
 
-    def at(frame: ArrayLike) -> fk.Floats:
-        f = np.clip(np.asarray(frame, dtype=np.float64), grid[0], grid[-1])
+    def evaluate(frame: ArrayLike) -> fk.Floats:
+        clamped = np.clip(np.asarray(frame, dtype=np.float64), grid[0], grid[-1])
         if len(grid) < 2:
-            return np.full(f.shape, float(values[0]))
-        hi = np.clip(np.searchsorted(grid, f, side="right"), 1, len(grid) - 1)
-        lo = hi - 1
-        return fk.spline(f, grid[lo], values[lo], slope[lo], grid[hi], values[hi], slope[hi])
+            return np.full(clamped.shape, float(values[0]))
+        upper = np.clip(np.searchsorted(grid, clamped, side="right"), 1, len(grid) - 1)
+        lower = upper - 1
+        return fk.spline(
+            clamped,
+            grid[lower],
+            values[lower],
+            slope[lower],
+            grid[upper],
+            values[upper],
+            slope[upper],
+        )
 
-    return at
+    return evaluate
 
 
 def _keys(
-    at: fk.Floats, values: fk.Floats, ins: fk.Floats, outs: fk.Floats, kind: Kind
+    sample_frames: fk.Floats, values: fk.Floats, ins: fk.Floats, outs: fk.Floats, kind: Kind
 ) -> list[Keyframe]:
-    """Keys through `values` at frames `at`, entering and leaving with slopes `ins`, `outs`."""
-    q = dequantize(kind, 1)
+    """Keys through `values` at frames `sample_frames`, entering and leaving with slopes `ins`,
+    `outs`."""
+    unit = dequantize(kind, 1)
     return [
-        Keyframe(s16(v / q), int(f), s16(i / q), s16(o / q))
-        for f, v, i, o in zip(at, values, ins, outs, strict=True)
+        Keyframe(s16(value / unit), int(frame), s16(ease_in / unit), s16(ease_out / unit))
+        for frame, value, ease_in, ease_out in zip(sample_frames, values, ins, outs, strict=True)
     ]
 
 
@@ -401,36 +464,36 @@ class Turn:
         """YAW units turned over the clip."""
         return self.keys[-1] - self.keys[0]
 
-    def at(self, frame: ArrayLike) -> fk.Floats:
+    def yaw(self, frame: ArrayLike) -> fk.Floats:
         """YAW units at clip frame `frame`, on the curve the root's turn follows."""
         return _curve(_grid(self.frames), np.asarray(self.keys, dtype=np.float64))(frame)
 
     def lua(self) -> str:
         """The keys as 4 hex digits each, YAW's own 16 bits: the port's turns module."""
-        return "".join(f"{k & 0xFFFF:04x}" for k in self.keys)
+        return "".join(f"{key & 0xFFFF:04x}" for key in self.keys)
 
 
 def turn_of(clip: Clip, skeleton: Skeleton, authored: float | None = None) -> Turn | None:
     """YAW's curve over a carried whole-rig `clip`: the turn `carry` put on its root, plus the
     difference to the manifest's `authored` degrees eased in (smoothstep), as a scale would blow
     a small turn's sway up. None where neither turns it."""
-    r = root(skeleton)
-    n = motion.frames(clip)
-    turns = r < len(clip.tracks) and any(
-        c.bit == _ROT_Y and c.keyframes for c in clip.tracks[r].channels
+    root_joint = root(skeleton)
+    frame_count = motion.frames(clip)
+    turns = root_joint < len(clip.tracks) and any(
+        channel.bit == _ROT_Y and channel.keyframes for channel in clip.tracks[root_joint].channels
     )
-    if n <= 0 or (not turns and authored is None):
+    if frame_count <= 0 or (not turns and authored is None):
         return None
-    grid = _grid(n)
-    rot, _ = fk.Curves(clip, fk.Rig.from_skeleton(skeleton)).at(grid)
-    data = -rot[:, r, Y]
+    grid = _grid(frame_count)
+    rot, _ = fk.Curves(clip, fk.Rig.from_skeleton(skeleton)).pose(grid)
+    data = -rot[:, root_joint, Y]
     net = float(data[-1] - data[0])
     theta = data
     if authored is not None:
-        u = grid / n
-        theta = data + (math.radians(authored) - net) * (3 * u**2 - 2 * u**3)
-    keys = tuple(int(k) for k in np.round(theta / math.tau * TURN))
-    return Turn(n, keys, round(net / math.tau * TURN), authored)
+        progress = grid / frame_count
+        theta = data + (math.radians(authored) - net) * (3 * progress**2 - 2 * progress**3)
+    keys = tuple(int(key) for key in np.round(theta / math.tau * TURN))
+    return Turn(frame_count, keys, round(net / math.tau * TURN), authored)
 
 
 def turns(
@@ -438,65 +501,88 @@ def turns(
 ) -> dict[int, Turn]:
     """`turn_of` each filled entry of a carried `anim`, `authored` degrees by entry."""
     out = {}
-    for e in motion.filled(anim):
-        clip = fk.rig_clip(anim, e, skeleton)
-        t = None if clip is None else turn_of(clip, skeleton, (authored or {}).get(e))
-        if t is not None:
-            out[e] = t
+    for entry in motion.filled(anim):
+        clip = fk.rig_clip(anim, entry, skeleton)
+        turn = None if clip is None else turn_of(clip, skeleton, (authored or {}).get(entry))
+        if turn is not None:
+            out[entry] = turn
     return out
 
 
-def _carried(clip: Clip, t0: int, tr: int) -> Clip:
-    base, top = clip.tracks[t0], clip.tracks[tr]
-    if any(c.bit in _ROT and any(k.value for k in c.keyframes) for c in base.channels):
+def _carried(clip: Clip, pad_track: int, root_track: int) -> Clip:
+    base, top = clip.tracks[pad_track], clip.tracks[root_track]
+    if any(
+        channel.bit in _ROT and any(keyframe.value for keyframe in channel.keyframes)
+        for channel in base.channels
+    ):
         raise ValueError("joint 0 rotates, so its travel cannot move to the root")
-    b, t = _locs(base), _locs(top)
-    height = t.get(Y)
-    if height is None or not any(k.value for k in height.keyframes):
+    base_locs, top_locs = _locs(base), _locs(top)
+    height = top_locs.get(Y)
+    if height is None or not any(keyframe.value for keyframe in height.keyframes):
         return clip
     span = motion.frames(clip) or 2
-    new_base = _track(base, {X: t.get(X), Y: _sum(b.get(Y), t.get(Y)), Z: t.get(Z)}, span)
-    new_top = _track(top, {X: b.get(X), Y: None, Z: b.get(Z)}, span)
+    new_base = _track(
+        base,
+        {X: top_locs.get(X), Y: _sum(base_locs.get(Y), top_locs.get(Y)), Z: top_locs.get(Z)},
+        span,
+    )
+    new_top = _track(top, {X: base_locs.get(X), Y: None, Z: base_locs.get(Z)}, span)
     tracks = list(clip.tracks)
-    tracks[t0], tracks[tr] = new_base, new_top
+    tracks[pad_track], tracks[root_track] = new_base, new_top
     return Clip(tracks, clip.loop, clip.loop_start)
 
 
 def _locs(track: Track) -> dict[int, Channel]:
-    return {a: c for a, bit in _LOC.items() for c in track.channels if c.bit == bit}
+    return {
+        axis: channel
+        for axis, bit in _LOC.items()
+        for channel in track.channels
+        if channel.bit == bit
+    }
 
 
 def _track(old: Track, loc: dict[int, Channel | None], span: int) -> Track:
     """`old` with its location channels replaced by `loc`'s; a track left empty that had
     channels rests instead of collapsing its joint."""
-    kept = [c for c in old.channels if c.bit not in _LOC.values()]
-    moved = [Channel(_LOC[a], list(c.keyframes)) for a, c in loc.items() if c is not None]
+    kept = [channel for channel in old.channels if channel.bit not in _LOC.values()]
+    moved = [
+        Channel(_LOC[axis], list(channel.keyframes))
+        for axis, channel in loc.items()
+        if channel is not None
+    ]
     channels = sorted(kept + moved, key=lambda c: c.bit)
     if not channels and old.channels:
         return motion.rest(span)
     return Track(channels)
 
 
-def _sum(a: Channel | None, b: Channel | None) -> Channel | None:
-    """The channel whose spline is `a`'s plus `b`'s: keyed on both key sets, each key's value and
-    its two slopes summed, which is exact between keys (raw units, rounded)."""
-    if a is None or b is None:
-        return a or b
-    frames = sorted({k.frame for k in a.keyframes} | {k.frame for k in b.keyframes})
+def _sum(left: Channel | None, right: Channel | None) -> Channel | None:
+    """The channel whose spline is `left`'s plus `right`'s: keyed on both key sets, each key's value
+    and its two slopes summed, which is exact between keys (raw units, rounded)."""
+    if left is None or right is None:
+        return left or right
+    frames = sorted(
+        {keyframe.frame for keyframe in left.keyframes}
+        | {keyframe.frame for keyframe in right.keyframes}
+    )
     keys = []
-    for f in frames:
-        v = value_at(a.keyframes, f) + value_at(b.keyframes, f)
-        ease_in = slope_at(a.keyframes, f, left=True) + slope_at(b.keyframes, f, left=True)
-        ease_out = slope_at(a.keyframes, f, left=False) + slope_at(b.keyframes, f, left=False)
-        keys.append(Keyframe(*(s16(x) for x in (v, f, ease_in, ease_out))))
-    return Channel(a.bit, keys)
+    for frame in frames:
+        value = value_at(left.keyframes, frame) + value_at(right.keyframes, frame)
+        ease_in = slope_at(left.keyframes, frame, left=True) + slope_at(
+            right.keyframes, frame, left=True
+        )
+        ease_out = slope_at(left.keyframes, frame, left=False) + slope_at(
+            right.keyframes, frame, left=False
+        )
+        keys.append(Keyframe(*(s16(x) for x in (value, frame, ease_in, ease_out))))
+    return Channel(left.bit, keys)
 
 
 def _above(skeleton: Skeleton, joint: int) -> list[int]:
     """`joint`'s ancestors."""
     out = []
-    p = skeleton.bones[joint].parent
-    while 0 <= p < len(skeleton.bones) and p not in out:
-        out.append(p)
-        p = skeleton.bones[p].parent
+    parent = skeleton.bones[joint].parent
+    while 0 <= parent < len(skeleton.bones) and parent not in out:
+        out.append(parent)
+        parent = skeleton.bones[parent].parent
     return out

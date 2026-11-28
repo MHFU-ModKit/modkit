@@ -60,13 +60,13 @@ class Charge:
     def module(self) -> dict[str, Any]:
         """The moves module's `charge` table: `mhfu.em_charge`'s, `ups` and `transform` by name."""
         return {
-            "ups": {name: list(g) for name, g in sorted(self.ups.items())},
+            "ups": {name: list(levels) for name, levels in sorted(self.ups.items())},
             "transform": self.transform,
             "chip_gauge": self.chip_gauge,
             "chip_durability": self.chip_durability,
             "cooldown_up": self.cooldown_up,
             "cooldown_out": self.cooldown_out,
-            "discharge": [list(p) for p in self.discharge],
+            "discharge": [list(pair) for pair in self.discharge],
         }
 
 
@@ -77,7 +77,7 @@ def _line(pair: Pair) -> str:
 def derive(
     donor: p3charge.Donor,
     reactions: Mapping[Pair, str],
-    b: Brain,
+    brain_spec: Brain,
     moves: Mapping[str, bool] | None = None,
 ) -> tuple[Charge | None, list[Finding]]:
     """The helper's table from the donor's charge state: each charge-up pair's gain on the own move
@@ -93,7 +93,7 @@ def derive(
     def own(pair: Pair, what: str) -> str | None:
         """The own move the donor `pair` plays, or None, said: the transform's is an error."""
         level = "error" if what == "transform" else "warning"
-        target = b.target(pair)
+        target = brain_spec.target(pair)
         if isinstance(target, str):
             if moves is None or moves.get(target, False):
                 return target
@@ -122,20 +122,20 @@ def derive(
             )
         ups[name] = gains
     for name, pairs in sources.items():
-        if len({donor.ups[p] for p in pairs}) > 1:
-            names = ", ".join(f"{_line(p)} {donor.ups[p]}" for p in pairs)
+        if len({donor.ups[pair] for pair in pairs}) > 1:
+            names = ", ".join(f"{_line(pair)} {donor.ups[pair]}" for pair in pairs)
             say("info", "P3_CHARGE_SHARED", f"{name} takes {names}: the larger, {ups[name]}")
     transform = own(donor.transform, "transform")
     if len(ups) > UPS:
         say("error", "P3_CHARGE_UPS", f"{len(ups)} charge-up moves, the helper holds {UPS}")
-    knockouts = tuple(sorted(p for p, k in reactions.items() if k == KNOCKOUT))
+    knockouts = tuple(sorted(pair for pair, reaction in reactions.items() if reaction == KNOCKOUT))
     if len(knockouts) > PAIRS:
         say(
             "error",
             "P3_CHARGE_PAIRS",
             f"{len(knockouts)} discharge pairs, the helper holds {PAIRS}",
         )
-    if any(f.level == "error" for f in found) or transform is None:
+    if any(finding.level == "error" for finding in found) or transform is None:
         return None, found
     named = frozenset([donor.transform, *donor.ups])
     return (
@@ -153,17 +153,19 @@ def derive(
     )
 
 
-def table(m: Manifest, data: Data) -> tuple[Charge | None, list[Finding]]:
-    """The table of a port whose `[brain] charge` is set, and the findings; None without. `m` is
-    the manifest with its derived own moves (`own.expand`)."""
-    b = m.brain
-    if b is None or not b.charge:
+def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Finding]]:
+    """The table of a port whose `[brain] charge` is set, and the findings; None without.
+    `port_manifest` is the manifest with its derived own moves (`own.expand`)."""
+    brain_spec = port_manifest.brain
+    if brain_spec is None or not brain_spec.charge:
         return None, []
     try:
-        donor = p3charge.read(data.p3rd, data.p3rd.read(m.source.anim), b.donor, b.slot)
-    except ValueError as e:
-        return None, [Finding("error", "P3_CHARGE_DONOR", str(e), None, "charge")]
-    species = m.port.host_species
+        donor = p3charge.read(
+            data.p3rd, data.p3rd.read(port_manifest.source.anim), brain_spec.donor, brain_spec.slot
+        )
+    except ValueError as error:
+        return None, [Finding("error", "P3_CHARGE_DONOR", str(error), None, "charge")]
+    species = port_manifest.port.host_species
     hosts = fatigue.host_reactions(data.fu, species)
     found: list[Finding] = []
     if not hosts:
@@ -171,17 +173,19 @@ def table(m: Manifest, data: Data) -> tuple[Charge | None, list[Finding]]:
             f"no reaction table is known for host species {species}: a knockout does not discharge"
         )
         found.append(Finding("warning", "P3_CHARGE_REACTIONS", text, None, "charge"))
-    ch, more = derive(donor, hosts, b, {n: mv.played for n, mv in m.moves.items()})
-    return ch, [*found, *more]
+    charging, more = derive(
+        donor, hosts, brain_spec, {name: move.played for name, move in port_manifest.moves.items()}
+    )
+    return charging, [*found, *more]
 
 
-def expanded(m: Manifest, data: Data, report: Report | None = None) -> Charge | None:
+def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Charge | None:
     """`table`, each finding handed to `report`; `ManifestError` for the first error."""
-    ch, found = table(m, data)
-    for f in found:
+    charging, found = table(port_manifest, data)
+    for finding in found:
         if report is not None:
-            report(f)
-    errors = [f for f in found if f.level == "error"]
+            report(finding)
+    errors = [finding for finding in found if finding.level == "error"]
     if errors:
         raise ManifestError(f"{errors[0].code}: {errors[0].text}")
-    return ch
+    return charging

@@ -48,39 +48,41 @@ def synthetic(skeleton_at: int = 0) -> bytes:
 
 
 def test_bundled_modules_import_without_the_live_chain():
-    blocked = "".join(f"sys.modules[{m!r}] = None\n" for m in LIVE)
-    imports = "".join(f"import mhfu_port.{m}\n" for m in BUNDLED)
-    r = subprocess.run(
+    blocked = "".join(f"sys.modules[{module!r}] = None\n" for module in LIVE)
+    imports = "".join(f"import mhfu_port.{module}\n" for module in BUNDLED)
+    completed = subprocess.run(
         [sys.executable, "-c", f"import sys\n{blocked}{imports}"], capture_output=True, text=True
     )
-    assert r.returncode == 0, r.stderr
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_mhfu():
-    m = Model.from_bytes(synthetic(), "t")
-    assert m.game == MHFU and m.rig.n == 3 and isinstance(m.anim, fu.Anim)
-    (g,) = m.groups
-    assert (g.n_vertices, g.n_faces, g.material, g.texture) == (3, 1, 0, 0)
-    assert np.allclose(g.positions[1], (0.0, 100.0, 50.0), atol=0.01)
-    assert g.uvs is not None and np.allclose(g.uvs[1], (1.0, 0.0), atol=1e-3)
-    (t,) = m.textures
-    assert (t.width, t.height) == (2, 2) and t.rgba[0, 1].tolist() == [4, 5, 6, 7]
-    walk, head = m.clips
+    model = Model.from_bytes(synthetic(), "t")
+    assert model.game == MHFU and model.rig.n == 3 and isinstance(model.anim, fu.Anim)
+    (group,) = model.groups
+    assert (group.n_vertices, group.n_faces, group.material, group.texture) == (3, 1, 0, 0)
+    assert np.allclose(group.positions[1], (0.0, 100.0, 50.0), atol=0.01)
+    assert group.uvs is not None and np.allclose(group.uvs[1], (1.0, 0.0), atol=1e-3)
+    (texture,) = model.textures
+    assert (texture.width, texture.height) == (2, 2) and texture.rgba[0, 1].tolist() == [4, 5, 6, 7]
+    walk, head = model.clips
     assert (walk.slot, walk.frames, walk.loop, walk.tracks) == (1, 10, True, 3)
     assert walk.whole_rig and walk.driven == (0, 1, 2) and walk.name == "clip_01"
-    assert not head.whole_rig and head.driven == (2,) and "are partial" in m.notes[0]
-    rot, loc = m.curves(1).at(10.0)
-    assert np.allclose(m.rig.world(rot, loc)[2, :3, 3], (50.0, 100.0, 0.0), atol=0.05)
-    assert m.group_range(0) == (0, 3) and len(m.merged.positions) == m.n_vertices == 3
+    assert not head.whole_rig and head.driven == (2,) and "are partial" in model.notes[0]
+    rot, loc = model.curves(1).pose(10.0)
+    assert np.allclose(model.rig.world(rot, loc)[2, :3, 3], (50.0, 100.0, 0.0), atol=0.05)
+    assert model.group_range(0) == (0, 3) and len(model.merged.positions) == model.n_vertices == 3
 
 
 def test_names():
-    m = Model.from_bytes(synthetic(), "t")
-    m.rename({1: ["walk", "amble"]})
-    assert m.clip("walk") is m.clip(1) is m.clip("amble") and m.clip(1).name == "amble"
-    m.rename({})
+    model = Model.from_bytes(synthetic(), "t")
+    model.rename({1: ["walk", "amble"]})
+    assert (
+        model.clip("walk") is model.clip(1) is model.clip("amble") and model.clip(1).name == "amble"
+    )
+    model.rename({})
     with pytest.raises(KeyError):
-        m.clip("walk")
+        model.clip("walk")
 
 
 def test_refused():
@@ -95,30 +97,35 @@ def test_refused():
 def test_from_path(tmp_path):
     path = tmp_path / "file_09999.bin"
     path.write_bytes(synthetic())
-    m = Model.from_path(path)
-    assert (m.name, m.path, m.pac) == ("file_09999", path, path.read_bytes())
+    model = Model.from_path(path)
+    assert (model.name, model.path, model.pac) == ("file_09999", path, path.read_bytes())
 
 
 def test_donor(mhp3rd_data, tmp_path):
     """The moveset is the emNNN file after the model PAC, or the one named."""
-    m = Model.from_path(mhp3rd_data / "file_05248.bin")
-    assert m.game == MHP3RD and m.anim is None and m.record_to_bone and len(m.clips) > 40
-    assert not m.notes, m.notes
+    model = Model.from_path(mhp3rd_data / "file_05248.bin")
+    assert (
+        model.game == MHP3RD
+        and model.anim is None
+        and model.record_to_bone
+        and len(model.clips) > 40
+    )
+    assert not model.notes, model.notes
     renamed = tmp_path / "brute.pac"
     shutil.copy(mhp3rd_data / "file_05248.bin", renamed)
     with pytest.raises(ModelError, match="companion file"):
         Model.from_path(renamed)
     still = Model.from_path(renamed, geometry=mhp3rd_data / "file_05249.bin")
-    assert not still.clips and len(still.groups) == len(m.groups)
-    assert [n.split(":")[0] for n in still.notes] == [
+    assert not still.clips and len(still.groups) == len(model.groups)
+    assert [note.split(":")[0] for note in still.notes] == [
         "brute.pac is not a file_NNNNN name",
         "no MHP3rd moveset was loaded",
     ]
     named = Model.from_path(
         renamed, 58, mhp3rd_data / "file_05249.bin", mhp3rd_data / "file_05250.bin"
     )
-    assert [c.frames for c in named.clips] == [c.frames for c in m.clips]
-    assert named.record_to_bone == m.record_to_bone and not named.notes
-    assert m.pac is not None and m.em_id == 58
-    again = Model.from_bytes(m.pac, m.name, m.geometry, m.moveset, m.em_id)
-    assert again.record_to_bone == m.record_to_bone and len(again.clips) == len(m.clips)
+    assert [clip.frames for clip in named.clips] == [clip.frames for clip in model.clips]
+    assert named.record_to_bone == model.record_to_bone and not named.notes
+    assert model.pac is not None and model.em_id == 58
+    again = Model.from_bytes(model.pac, model.name, model.geometry, model.moveset, model.em_id)
+    assert again.record_to_bone == model.record_to_bone and len(again.clips) == len(model.clips)

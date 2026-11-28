@@ -42,18 +42,18 @@ def test_donor(data, model, records_, driven):
     """Every record maps to a bone, the driven range is the donor's animated count, and every
     location record lands at or above the fork."""
     entries = Pac.from_bytes(data.p3rd.read(model)).entries
-    skeleton = next(Skeleton.from_bytes(e) for e in entries if detect(e) is Skeleton)
-    clips = [c for c in Anim.from_bytes(data.p3rd.read(model + 2)).streams[0] if c]
-    assert {len(c.tracks) for c in clips} == {records_}
+    skeleton = next(Skeleton.from_bytes(entry) for entry in entries if detect(entry) is Skeleton)
+    clips = [clip for clip in Anim.from_bytes(data.p3rd.read(model + 2)).streams[0] if clip]
+    assert {len(clip.tracks) for clip in clips} == {records_}
     bones = records.for_monster(records.em_for_model(model), records_, len(skeleton.bones))
-    mapping = {r: b for b, r in bones.items()}
+    mapping = {record: bone for bone, record in bones.items()}
     assert len(mapping) == records_
     assert max(mapping.values()) + 1 == driven == skeleton.params[1]
     loc = {
-        mapping[r]
-        for c in clips
-        for r, t in enumerate(c.tracks)
-        if any((channel_kind(ch.bit) or ("",))[0] == "loc" for ch in t.channels)
+        mapping[record]
+        for clip in clips
+        for record, track in enumerate(clip.tracks)
+        if any((channel_kind(channel.bit) or ("",))[0] == "loc" for channel in track.channels)
     }
     assert loc
-    assert records.loc_below_fork([b.parent for b in skeleton.bones], loc) == []
+    assert records.loc_below_fork([bone.parent for bone in skeleton.bones], loc) == []
