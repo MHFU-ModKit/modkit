@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+# Names say what they hold (the Python side's pylint rule): three characters or more. Kept short:
+# `_`, coordinates, `ok`, `id`, the Lua C API's `L`, the MIPS register names. A declaration names
+# its parameters as the definition does.
+Checks: '-*,readability-identifier-length,readability-inconsistent-declaration-parameter-name'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/framework/(include|src|mods|boot|tests)/'
+CheckOptions:
+  readability-identifier-length.MinimumVariableNameLength: 3
+  readability-identifier-length.MinimumParameterNameLength: 3
+  readability-identifier-length.MinimumLoopCounterNameLength: 3
+  readability-identifier-length.MinimumExceptionNameLength: 3
+  readability-identifier-length.IgnoredVariableNames: '^_*(x|y|z|ok|id|L|at|v[01]|a[0-3]|t[0-9]|s[0-7]|k[01]|gp|sp|fp|ra|pc|hi|lo|rs|rt|rd)$'
+  readability-identifier-length.IgnoredParameterNames: '^_*(x|y|z|ok|id|L|at|v[01]|a[0-3]|t[0-9]|s[0-7]|k[01]|gp|sp|fp|ra|pc|hi|lo|rs|rt|rd)$'
+  readability-identifier-length.IgnoredLoopCounterNames: '^_*(x|y|z)$'
+  readability-identifier-length.IgnoredExceptionVariableNames: '^_$'

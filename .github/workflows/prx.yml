@@ -28,3 +28,6 @@ jobs:
       - name: Build and check the PRX
         if: steps.affected.outputs.all == 'true' || contains(fromJSON(steps.affected.outputs.modules), 'framework')
         run: make -C framework
+      - name: Short names in C and C++ (clang-tidy)
+        if: steps.affected.outputs.all == 'true' || contains(fromJSON(steps.affected.outputs.modules), 'framework')
+        run: make -C framework tidy
