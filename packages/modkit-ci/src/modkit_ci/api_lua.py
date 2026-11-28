@@ -79,25 +79,25 @@ class LuaApi:
 
 
 def _under(file: str, dirs: Sequence[str]) -> bool:
-    return any(file == d or file.startswith(d.rstrip("/") + "/") for d in dirs)
+    return any(file == dir_ or file.startswith(dir_.rstrip("/") + "/") for dir_ in dirs)
 
 
 def _members(view: str) -> list[str]:
     """The members of a union view: its `|`s outside brackets and quotes."""
     out: list[str] = []
     depth, quote, start = 0, "", 0
-    for i, ch in enumerate(view):
+    for index, char in enumerate(view):
         if quote:
-            quote = "" if ch == quote else quote
-        elif ch in "\"'":
-            quote = ch
-        elif ch in "<([{":
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in "<([{":
             depth += 1
-        elif ch in ">)]}":
+        elif char in ">)]}":
             depth -= 1
-        elif ch == "|" and depth == 0:
-            out.append(view[start:i].strip())
-            start = i + 1
+        elif char == "|" and depth == 0:
+            out.append(view[start:index].strip())
+            start = index + 1
     out.append(view[start:].strip())
     return out
 
@@ -105,12 +105,12 @@ def _members(view: str) -> list[str]:
 def _expand(view: str, aliases: Mapping[str, str], seen: frozenset[str] = frozenset()) -> str:
     """`view` with each alias member replaced by its expansion; LuaLS prints either, run to run."""
     out: list[str] = []
-    for m in _members(view):
-        if m in aliases and m not in seen:
-            parts = _members(_expand(aliases[m], aliases, seen | {m}))
+    for member in _members(view):
+        if member in aliases and member not in seen:
+            parts = _members(_expand(aliases[member], aliases, seen | {member}))
         else:
-            parts = [m]
-        out += [p for p in parts if p not in out]
+            parts = [member]
+        out += [part for part in parts if part not in out]
     return "|".join(out)
 
 
@@ -171,18 +171,18 @@ def _param(arg: Mapping[str, Any], aliases: Mapping[str, str]) -> Param:
 
 def _slice(root: Path, member: Mapping[str, Any], cache: dict[str, list[str]]) -> str:
     """The source text of a member's value expression, whitespace collapsed."""
-    ext = member["extends"]
+    extends = member["extends"]
     file = str(member["file"])
     if file not in cache:
         path = root / file
         cache[file] = path.read_text(encoding="utf-8").split("\n") if path.is_file() else []
     lines = cache[file]
-    (l0, c0), (l1, c1) = ext["start"], ext["finish"]
-    if l1 >= len(lines):
-        return str(ext.get("view", ""))
-    parts = [lines[n] for n in range(l0, l1 + 1)]
-    parts[-1] = parts[-1][:c1]
-    parts[0] = parts[0][c0:] if l0 != l1 else parts[0][c0:c1]
+    (start_line, start_col), (end_line, end_col) = extends["start"], extends["finish"]
+    if end_line >= len(lines):
+        return str(extends.get("view", ""))
+    parts = [lines[row] for row in range(start_line, end_line + 1)]
+    parts[-1] = parts[-1][:end_col]
+    parts[0] = parts[0][start_col:] if start_line != end_line else parts[0][start_col:end_col]
     return _SPACE.sub(" ", " ".join(parts)).strip()
 
 
@@ -193,12 +193,14 @@ def _func(
     cache: dict[str, list[str]],
     aliases: Mapping[str, str],
 ) -> Func:
-    ext = member["extends"]
+    extends = member["extends"]
     line = int(member["start"][0]) + 1
     return Func(
         name=name,
-        params=tuple(_param(a, aliases) for a in ext.get("args", [])),
-        returns=tuple(_typed(str(r.get("view", "any")), aliases) for r in ext.get("returns", [])),
+        params=tuple(_param(arg, aliases) for arg in extends.get("args", [])),
+        returns=tuple(
+            _typed(str(ret.get("view", "any")), aliases) for ret in extends.get("returns", [])
+        ),
         desc=_prose(str(member.get("rawdesc", ""))),
         examples=_examples(root, str(member["file"]), line, cache),
         file=str(member["file"]),
@@ -212,58 +214,66 @@ def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
     consts: list[Const] = []
     classes: list[Class] = []
     cache: dict[str, list[str]] = {}
-    class_names = {str(e["name"]) for e in doc if e.get("type") == "type"}
+    class_names = {str(entry["name"]) for entry in doc if entry.get("type") == "type"}
     aliases = {
-        str(e["name"]): str(d["view"])
-        for e in doc
-        for d in e.get("defines", [])
-        if d.get("type") == "doc.alias"
+        str(entry["name"]): str(define["view"])
+        for entry in doc
+        for define in entry.get("defines", [])
+        if define.get("type") == "doc.alias"
     }
 
-    def member(owner: str, m: Mapping[str, Any]) -> None:
-        if not _under(str(m["file"]), dirs):
+    def add_member(owner: str, item: Mapping[str, Any]) -> None:
+        if not _under(str(item["file"]), dirs):
             return
-        kind = m["type"]
-        if str(m["name"]).startswith("__"):
+        kind = item["type"]
+        if str(item["name"]).startswith("__"):
             return  # metamethod plumbing, not API
         if kind in ("setfield", "setmethod"):
             sep = ":" if kind == "setmethod" else "."
-            name = f"{owner}{sep}{m['name']}" if owner else str(m["name"])
-            if m["extends"]["type"] == "function":
-                funcs.append(_func(name, m, root, cache, aliases))
+            name = f"{owner}{sep}{item['name']}" if owner else str(item["name"])
+            if item["extends"]["type"] == "function":
+                funcs.append(_func(name, item, root, cache, aliases))
             else:
-                desc = _prose(str(m.get("rawdesc", "")))
-                value = _slice(root, m, cache)
-                consts.append(Const(name, value, desc, str(m["file"]), int(m["start"][0]) + 1))
+                desc = _prose(str(item.get("rawdesc", "")))
+                value = _slice(root, item, cache)
+                consts.append(
+                    Const(name, value, desc, str(item["file"]), int(item["start"][0]) + 1)
+                )
 
     for entry in doc:
         name = str(entry.get("name", ""))
         defines = entry.get("defines", [])
         if entry.get("type") == "type":
-            own = [d for d in defines if d["type"] == "doc.class" and _under(d["file"], dirs)]
+            own = [
+                define
+                for define in defines
+                if define["type"] == "doc.class" and _under(define["file"], dirs)
+            ]
             if own:
                 fields = tuple(
                     Field(
-                        str(f["name"]), *_view(str(f["view"]), aliases), str(f.get("rawdesc", ""))
+                        str(field["name"]),
+                        *_view(str(field["view"]), aliases),
+                        str(field.get("rawdesc", "")),
                     )
-                    for f in entry.get("fields", [])
-                    if f["type"] == "doc.field" and _under(str(f["file"]), dirs)
+                    for field in entry.get("fields", [])
+                    if field["type"] == "doc.field" and _under(str(field["file"]), dirs)
                 )
                 first = own[0]
                 desc = _prose(str(first.get("rawdesc", "")))
                 line = int(first["start"][0]) + 1
                 classes.append(Class(name, fields, desc, str(first["file"]), line))
-            for f in entry.get("fields", []):
-                member(name, f)
+            for field in entry.get("fields", []):
+                add_member(name, field)
         elif entry.get("type") == "variable":
             owner, _, short = name.rpartition(".")
             if owner in class_names or name in class_names:
                 continue  # reached through its class
-            for d in defines:
-                if d["type"] in ("setglobal", "setfield", "setmethod"):
-                    member(owner, {**d, "name": short})
+            for define in defines:
+                if define["type"] in ("setglobal", "setfield", "setmethod"):
+                    add_member(owner, {**define, "name": short})
     for items in (funcs, consts, classes):
-        items.sort(key=lambda i: (i.file, i.line))
+        items.sort(key=lambda item: (item.file, item.line))
     return LuaApi(tuple(funcs), tuple(consts), tuple(classes))
 
 
@@ -274,11 +284,11 @@ def load(root: Path, dirs: Sequence[str]) -> LuaApi:
     return model(raw, root, dirs)
 
 
-T = TypeVar("T")
+Item = TypeVar("Item")
 
 
-def _by_name(items: Sequence[T], key: Callable[[T], str]) -> dict[str, T]:
-    return {key(i): i for i in items}
+def _by_name(items: Sequence[Item], key: Callable[[Item], str]) -> dict[str, Item]:
+    return {key(item): item for item in items}
 
 
 def _bare(name: str) -> str:
@@ -304,37 +314,44 @@ def _literal(value: str) -> bool:
 def _func_breaks(old: Func, new: Func) -> list[str]:
     out: list[str] = []
     out += [
-        f"param {i + 1} ({p.name}) removed"
-        for i, p in enumerate(old.params)
-        if i >= len(new.params)
+        f"param {index + 1} ({param.name}) removed"
+        for index, param in enumerate(old.params)
+        if index >= len(new.params)
     ]
-    for i, (a, b) in enumerate(zip(old.params, new.params, strict=False)):
-        if a.type != b.type:
-            out.append(f"param {i + 1} ({a.name}) type {a.type} -> {b.type}")
-        elif a.optional and not b.optional:
-            out.append(f"param {i + 1} ({a.name}) is now required")
+    for index, (old_param, new_param) in enumerate(zip(old.params, new.params, strict=False)):
+        if old_param.type != new_param.type:
+            out.append(
+                f"param {index + 1} ({old_param.name}) type {old_param.type} -> {new_param.type}"
+            )
+        elif old_param.optional and not new_param.optional:
+            out.append(f"param {index + 1} ({old_param.name}) is now required")
     out += [
-        f"required param {p.name} added" for p in new.params[len(old.params) :] if not p.optional
+        f"required param {param.name} added"
+        for param in new.params[len(old.params) :]
+        if not param.optional
     ]
     if len(new.returns) < len(old.returns):
         out.append(f"return {len(new.returns) + 1} removed")
-    for i, (r, s) in enumerate(zip(old.returns, new.returns, strict=False)):
-        if r != s:
-            out.append(f"return {i + 1} type {r} -> {s}")
+    for index, (old_ret, new_ret) in enumerate(zip(old.returns, new.returns, strict=False)):
+        if old_ret != new_ret:
+            out.append(f"return {index + 1} type {old_ret} -> {new_ret}")
     return out
 
 
 def _signature(api: LuaApi) -> dict[str, object]:
     """Every declaration reduced to what a caller depends on."""
-    sig: dict[str, object] = {}
-    for f in api.funcs:
-        sig[f.name] = ([(p.type, p.optional) for p in f.params], f.returns)
-    for c in api.consts:
-        keep = _bare(c.name) != VERSION_NAME and _literal(c.value)
-        sig[c.name] = c.value if keep else None
-    for k in api.classes:
-        sig[k.name] = [(f.name, f.type, f.optional) for f in k.fields]
-    return sig
+    signature: dict[str, object] = {}
+    for func in api.funcs:
+        signature[func.name] = (
+            [(param.type, param.optional) for param in func.params],
+            func.returns,
+        )
+    for const in api.consts:
+        keep = _bare(const.name) != VERSION_NAME and _literal(const.value)
+        signature[const.name] = const.value if keep else None
+    for cls in api.classes:
+        signature[cls.name] = [(field.name, field.type, field.optional) for field in cls.fields]
+    return signature
 
 
 def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
@@ -346,12 +363,15 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
         line = item.line if item else None
         out.append(Finding(module, kind, message, file, line))
 
-    bf, hf = _by_name(base.funcs, lambda f: f.name), _by_name(head.funcs, lambda f: f.name)
-    bc, hc = _by_name(base.consts, lambda c: c.name), _by_name(head.consts, lambda c: c.name)
-    bk, hk = _by_name(base.classes, lambda c: c.name), _by_name(head.classes, lambda c: c.name)
+    base_funcs = _by_name(base.funcs, lambda func: func.name)
+    head_funcs = _by_name(head.funcs, lambda func: func.name)
+    base_consts = _by_name(base.consts, lambda const: const.name)
+    head_consts = _by_name(head.consts, lambda const: const.name)
+    base_classes = _by_name(base.classes, lambda cls: cls.name)
+    head_classes = _by_name(head.classes, lambda cls: cls.name)
 
-    for name, old in bf.items():
-        new = hf.get(name)
+    for name, old in base_funcs.items():
+        new = head_funcs.get(name)
         if new is None:
             add("break", f"function {name} removed")
             continue
@@ -359,8 +379,8 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
             add("break", f"{name}: {what}", new)
         if len(new.examples) < len(old.examples):
             add("doc", f"{name}: example removed", new)
-    for name, old_c in bc.items():
-        new_c = hc.get(name)
+    for name, old_c in base_consts.items():
+        new_c = head_consts.get(name)
         if new_c is None:
             add("break", f"constant {name} removed")
         elif (
@@ -370,32 +390,32 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
             and _literal(new_c.value)
         ):
             add("break", f"constant {name} changed: {old_c.value} -> {new_c.value}", new_c)
-    for name, old_k in bk.items():
-        new_k = hk.get(name)
+    for name, old_k in base_classes.items():
+        new_k = head_classes.get(name)
         if new_k is None:
             add("break", f"class {name} removed")
             continue
-        new_fields = _by_name(new_k.fields, lambda f: f.name)
-        for f in old_k.fields:
-            g = new_fields.get(f.name)
-            if g is None:
-                add("break", f"{name}.{f.name} removed", new_k)
-            elif (f.type, f.optional) != (g.type, g.optional):
-                old_t = f.type + ("?" if f.optional else "")
-                new_t = g.type + ("?" if g.optional else "")
-                add("break", f"{name}.{f.name} type {old_t} -> {new_t}", new_k)
+        new_fields = _by_name(new_k.fields, lambda field: field.name)
+        for old_field in old_k.fields:
+            new_field = new_fields.get(old_field.name)
+            if new_field is None:
+                add("break", f"{name}.{old_field.name} removed", new_k)
+            elif (old_field.type, old_field.optional) != (new_field.type, new_field.optional):
+                old_type = old_field.type + ("?" if old_field.optional else "")
+                new_type = new_field.type + ("?" if new_field.optional else "")
+                add("break", f"{name}.{old_field.name} type {old_type} -> {new_type}", new_k)
 
-    for name, new in hf.items():
-        if name not in bf:
+    for name, new in head_funcs.items():
+        if name not in base_funcs:
             if not new.desc:
                 add("doc", f"function {name} has no description", new)
             if not new.examples:
                 add("doc", f"function {name} has no example", new)
-    for name, new_c in hc.items():
-        if name not in bc and not new_c.desc:
+    for name, new_c in head_consts.items():
+        if name not in base_consts and not new_c.desc:
             add("doc", f"constant {name} has no description", new_c)
-    for name, new_k in hk.items():
-        if name not in bk and not new_k.desc:
+    for name, new_k in head_classes.items():
+        if name not in base_classes and not new_k.desc:
             add("doc", f"class {name} has no description", new_k)
 
     old_v, new_v = _version(base), _version(head)
