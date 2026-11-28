@@ -33,86 +33,90 @@ class Served:
 
 @pytest.fixture
 def served():
-    s = Served()
-    yield s
-    s.close()
+    instance = Served()
+    yield instance
+    instance.close()
 
 
 def test_round_trip(served):
-    with Client.connect(port=served.fake.port) as c:
-        c.write_u32(BASE, 42)
-        assert c.read_u32(BASE) == 42
-        assert c.server == "PPSSPP v1.20.4-fake"
-    assert c.closed
+    with Client.connect(port=served.fake.port) as client:
+        client.write_u32(BASE, 42)
+        assert client.read_u32(BASE) == 42
+        assert client.server == "PPSSPP v1.20.4-fake"
+    assert client.closed
 
 
 def test_breakpoint_hits(served):
-    with Client.connect(port=served.fake.port) as c:
-        with c.breakpoint(BASE) as hits:
+    with Client.connect(port=served.fake.port) as client:
+        with client.breakpoint(BASE) as hits:
             served.run(served.fake.execute(BASE))
             assert hits.next(1).stopped
-            c.resume()
+            client.resume()
         assert not served.fake.breakpoints
 
 
 def test_events_iterate(served):
-    with Client.connect(port=served.fake.port) as c, c.events("log") as events:
+    with Client.connect(port=served.fake.port) as client, client.events("log") as events:
         served.run(served.fake.log("x"))
         assert next(events).message == "x"
 
 
 def test_call_from_its_own_loop_raises(served):
-    with Client.connect(port=served.fake.port) as c:
+    with Client.connect(port=served.fake.port) as client:
 
         async def inside():
-            c.status()
+            client.status()
 
         with pytest.raises(RuntimeError, match="deadlock"):
-            c._loop.run(inside())
+            client._loop.run(inside())
 
 
 def test_close_fails_a_call_waiting_in_another_thread(served):
-    c = Client.connect(port=served.fake.port)
+    client = Client.connect(port=served.fake.port)
     served.fake.stepping = True  # gpu.stats.get never answers while stopped
     errors = []
 
     def wait():
         try:
-            c.frame_stats()
-        except Exception as e:
-            errors.append(e)
+            client.frame_stats()
+        except Exception as error:
+            errors.append(error)
 
     waiter = threading.Thread(target=wait)
     waiter.start()
     time.sleep(0.1)
-    c.close()
+    client.close()
     waiter.join(2)
-    assert [type(e) for e in errors] == [Disconnected]
+    assert [type(error) for error in errors] == [Disconnected]
     with pytest.raises(Disconnected):
-        c.status()
+        client.status()
 
 
 def test_close_from_many_threads(served):
     errors: list[BaseException] = []
 
-    def close(c: Client) -> None:
+    def close(client: Client) -> None:
         try:
-            c.close()
-        except BaseException as e:
-            errors.append(e)
+            client.close()
+        except BaseException as error:
+            errors.append(error)
 
     for _ in range(40):
-        c = Client.connect(port=served.fake.port)
-        closers = [threading.Thread(target=close, args=(c,), daemon=True) for _ in range(4)]
-        for t in closers:
-            t.start()
-        for t in closers:
-            t.join(2)
-        assert not any(t.is_alive() for t in closers)
-        assert c.closed
+        client = Client.connect(port=served.fake.port)
+        closers = [threading.Thread(target=close, args=(client,), daemon=True) for _ in range(4)]
+        for thread in closers:
+            thread.start()
+        for thread in closers:
+            thread.join(2)
+        assert not any(thread.is_alive() for thread in closers)
+        assert client.closed
     assert errors == []
 
 
 def test_every_async_method_is_mirrored():
-    public = {n for n, v in vars(AsyncClient).items() if not n.startswith("_") and callable(v)}
+    public = {
+        name
+        for name, value in vars(AsyncClient).items()
+        if not name.startswith("_") and callable(value)
+    }
     assert public <= set(vars(Client))

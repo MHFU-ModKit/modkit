@@ -190,7 +190,7 @@ class AppEmulator:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         self.stop()
 
@@ -205,10 +205,12 @@ def settings(ini: str, values: Mapping[str, str]) -> str:
             line = f"{key} = {missing.pop(key)}"
         lines.append(line)
     if missing:
-        at = next((i + 1 for i, s in enumerate(lines) if s.strip() == "[General]"), None)
-        if at is None:
-            lines[:0], at = ["[General]"], 1
-        lines[at:at] = [f"{k} = {v}" for k, v in missing.items()]
+        position = next(
+            (index + 1 for index, text in enumerate(lines) if text.strip() == "[General]"), None
+        )
+        if position is None:
+            lines[:0], position = ["[General]"], 1
+        lines[position:position] = [f"{name} = {value}" for name, value in missing.items()]
     return "\n".join(lines) + "\n"
 
 
@@ -230,7 +232,7 @@ def hide(pid: int) -> bool:
 
 
 def _bundle(binary: StrPath) -> Path | None:
-    return next((p for p in Path(binary).parents if p.suffix == ".app"), None)
+    return next((parent for parent in Path(binary).parents if parent.suffix == ".app"), None)
 
 
 def _clone(src: Path, dst: Path) -> None:

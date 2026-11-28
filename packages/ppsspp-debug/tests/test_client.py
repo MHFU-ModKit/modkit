@@ -41,9 +41,9 @@ async def test_error_reply_raises(client):
 
 
 async def test_unknown_event_is_unsupported():
-    async with FakePPSSPP() as stock, AsyncClient.connect(port=stock.port) as c:
+    async with FakePPSSPP() as stock, AsyncClient.connect(port=stock.port) as client:
         with pytest.raises(Unsupported):
-            await c.speed()
+            await client.speed()
 
 
 @patched_only
@@ -67,9 +67,9 @@ async def test_save_screenshot(client, tmp_path):
 
 
 async def test_save_screenshot_on_stock(tmp_path):
-    async with FakePPSSPP() as stock, AsyncClient.connect(port=stock.port) as c:
+    async with FakePPSSPP() as stock, AsyncClient.connect(port=stock.port) as client:
         with pytest.raises(Unsupported):
-            await c.save_screenshot(tmp_path / "a.png")
+            await client.save_screenshot(tmp_path / "a.png")
 
 
 async def test_pause_and_resume(client, fake):
@@ -144,7 +144,7 @@ async def test_breakpoint_stop_is_not_a_watchpoint_hit(client, fake):
 
 
 async def test_resume_answered_by_a_new_stop(client, fake):
-    async def trip_again(ws, msg):
+    async def trip_again(websocket, msg):
         await fake.stop()
 
     fake._table["cpu.resume"] = trip_again
@@ -254,8 +254,8 @@ async def test_log_survives_other_connections(client, fake):
 async def test_stream_drops_oldest(client, fake, monkeypatch):
     monkeypatch.setattr(_client, "QUEUE_LIMIT", 3)
     async with client.events("log") as events:
-        for i in range(5):
-            await fake.log(str(i))
+        for index in range(5):
+            await fake.log(str(index))
         await client.status()
         assert events.dropped == 2
         assert (await events.next(1)).message == "2"
@@ -271,7 +271,7 @@ async def test_input(client, fake):
     await client.analog(0.5, -1)
     with pytest.raises(ValueError):
         await client.analog(2, 0)
-    sent = [m for m in fake.received if m["event"].startswith("input.")]
+    sent = [message for message in fake.received if message["event"].startswith("input.")]
     assert sent[1]["buttons"] == {"up": True, "ltrigger": True}
     assert sent[2]["buttons"]["rtrigger"] is False
 
@@ -289,7 +289,9 @@ async def test_game(client, fake):
 
 async def test_disasm_and_evaluate(client):
     lines = await client.disasm(BASE, 3)
-    assert [(i.address, str(i)) for i in lines] == [(BASE + 4 * n, "nop") for n in range(3)]
+    assert [(index.address, str(index)) for index in lines] == [
+        (BASE + 4 * index, "nop") for index in range(3)
+    ]
     assert await client.evaluate("0x10") == 16
 
 
@@ -299,8 +301,8 @@ async def test_request_reaches_any_event(client):
 
 async def test_connect_waits_out_a_slow_handshake():
     async with FakePPSSPP(handshake_delay=0.5) as slow:
-        async with AsyncClient.connect(port=slow.port, timeout=5) as c:
-            assert c.server == "PPSSPP v1.20.4-fake"
+        async with AsyncClient.connect(port=slow.port, timeout=5) as client:
+            assert client.server == "PPSSPP v1.20.4-fake"
 
 
 async def test_connect_retries_until_listening(unused_tcp_port):
@@ -312,8 +314,8 @@ async def test_connect_retries_until_listening(unused_tcp_port):
         await late.__aenter__()
 
     starting = asyncio.create_task(start_later())
-    async with AsyncClient.connect(port=unused_tcp_port, timeout=5) as c:
-        assert c.port == unused_tcp_port
+    async with AsyncClient.connect(port=unused_tcp_port, timeout=5) as client:
+        assert client.port == unused_tcp_port
     await starting
     await late.__aexit__(None, None, None)
 
@@ -326,10 +328,10 @@ async def test_connect_gives_up(unused_tcp_port):
 async def test_disconnect_fails_pending_requests():
     server = FakePPSSPP()
     async with server:
-        c = await AsyncClient.connect(port=server.port)
+        client = await AsyncClient.connect(port=server.port)
         server.stepping = True
-        pending = asyncio.create_task(c.frame_stats())
+        pending = asyncio.create_task(client.frame_stats())
         await asyncio.sleep(0.05)
     with pytest.raises(Disconnected):
         await pending
-    assert c.closed
+    assert client.closed
