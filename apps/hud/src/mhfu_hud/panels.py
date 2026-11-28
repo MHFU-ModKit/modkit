@@ -9,7 +9,7 @@ from mhfu.addresses import Field
 
 from . import widgets as W
 from .state import Cell, CellValue, Context, GameSnapshot, MonsterHUD, PlayerHUD
-from .theme import C, font, hp_color
+from .theme import Palette, font, hp_color
 
 QUEST_TIMER_FPS = 30
 """QUEST.TIMER counts frames of the 30 Hz game logic, not the 60 Hz display."""
@@ -27,8 +27,8 @@ def fmt_value(field: Field, value: CellValue) -> str:
     kind = field.type.split("[", 1)[0]
     if isinstance(value, tuple):
         if kind in ("f32", "vec3"):
-            return ", ".join(f"{float(v):.1f}" for v in value)
-        return "/".join(str(v) for v in value)
+            return ", ".join(f"{float(element):.1f}" for element in value)
+        return "/".join(str(element) for element in value)
     if kind in ("ptr", "vtable", "u32", "fn", "code"):
         return f"0x{int(value):08X}"
     if kind == "f32":
@@ -40,17 +40,17 @@ def fmt_cell(cell: Cell) -> str:
     return fmt_value(cell.field, cell.value)
 
 
-def action_text(m: MonsterHUD) -> str:
+def action_text(monster: MonsterHUD) -> str:
     """The decoded action per slot where the species decodes, else the raw inputs."""
-    if m.actions is None:
-        return "input " + "/".join(str(v) for v in m.anim_input)
-    if len(set(m.actions)) == 1:
-        return f"action {m.actions[0]}"
-    return "actions " + "/".join(str(v) for v in m.actions)
+    if monster.actions is None:
+        return "input " + "/".join(str(element) for element in monster.anim_input)
+    if len(set(monster.actions)) == 1:
+        return f"action {monster.actions[0]}"
+    return "actions " + "/".join(str(element) for element in monster.actions)
 
 
-def state_text(m: MonsterHUD) -> str:
-    main, sub = m.state
+def state_text(monster: MonsterHUD) -> str:
+    main, sub = monster.state
     return f"({main}, {sub})"
 
 
@@ -65,22 +65,37 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
     """HP and stamina bars with their numbers, like the game's own top-left HUD."""
     rect = pygame.Rect(rect)
     W.panel(surface, rect, title="VITALS")
-    x, y, w = rect.x, rect.y, rect.width
+    x, y, width = rect.x, rect.y, rect.width
 
     if player.weapon_drawn is None:
-        badge, bc = "WEAPON ?", C.PLACEHOLDER
+        badge, badge_colour = "WEAPON ?", Palette.PLACEHOLDER
     elif player.weapon_drawn:
-        badge, bc = "DRAWN", C.ACCENT
+        badge, badge_colour = "DRAWN", Palette.ACCENT
     else:
-        badge, bc = "SHEATHED", C.TEXT_DIM
-    W.text(surface, badge, (x + w - 10, y + 6), size=11, color=bc, bold=True, align="right")
+        badge, badge_colour = "SHEATHED", Palette.TEXT_DIM
+    W.text(
+        surface,
+        badge,
+        (x + width - 10, y + 6),
+        size=11,
+        color=badge_colour,
+        bold=True,
+        align="right",
+    )
 
     hp_row = y + 30
-    W.text(surface, "HP", (x + 12, hp_row + 1), size=14, color=C.TEXT_DIM, bold=True)
-    hp_bar = pygame.Rect(x + 44, hp_row, w - 134, 16)
+    W.text(surface, "HP", (x + 12, hp_row + 1), size=14, color=Palette.TEXT_DIM, bold=True)
+    hp_bar = pygame.Rect(x + 44, hp_row, width - 134, 16)
     if player.hp is None:
         W.placeholder_box(surface, hp_bar, "not loaded")
-        W.text(surface, "--/--", (x + w - 10, hp_row), size=14, color=C.PLACEHOLDER, align="right")
+        W.text(
+            surface,
+            "--/--",
+            (x + width - 10, hp_row),
+            size=14,
+            color=Palette.PLACEHOLDER,
+            align="right",
+        )
     else:
         hp_max = max(1, player.hp_max)
         frac = player.hp / hp_max
@@ -89,28 +104,35 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
         W.text(
             surface,
             f"{player.hp}/{hp_max}",
-            (x + w - 10, hp_row),
+            (x + width - 10, hp_row),
             size=14,
-            color=C.TEXT,
+            color=Palette.TEXT,
             bold=True,
             align="right",
         )
 
     st_row = y + 56
-    W.text(surface, "STA", (x + 12, st_row + 1), size=14, color=C.TEXT_DIM, bold=True)
-    st_bar = pygame.Rect(x + 44, st_row, w - 134, 16)
+    W.text(surface, "STA", (x + 12, st_row + 1), size=14, color=Palette.TEXT_DIM, bold=True)
+    st_bar = pygame.Rect(x + 44, st_row, width - 134, 16)
     if player.stamina is None:
         W.placeholder_box(surface, st_bar, "not loaded")
-        W.text(surface, "--/--", (x + w - 10, st_row), size=14, color=C.PLACEHOLDER, align="right")
+        W.text(
+            surface,
+            "--/--",
+            (x + width - 10, st_row),
+            size=14,
+            color=Palette.PLACEHOLDER,
+            align="right",
+        )
     else:
         st_max = max(1, player.stamina_max)
-        W.bar(surface, st_bar, player.stamina / st_max, C.STAMINA)
+        W.bar(surface, st_bar, player.stamina / st_max, Palette.STAMINA)
         W.text(
             surface,
             f"{player.stamina}/{st_max}",
-            (x + w - 10, st_row),
+            (x + width - 10, st_row),
             size=14,
-            color=C.TEXT,
+            color=Palette.TEXT,
             bold=True,
             align="right",
         )
@@ -125,9 +147,9 @@ def fmt_timer(frames: int) -> str:
 def draw_raw_strip(surface: pygame.Surface, rect: RectLike, snapshot: GameSnapshot) -> pygame.Rect:
     """A row of raw memory oracles: the debug truth behind the HUD."""
     rect = pygame.Rect(rect)
-    W.panel(surface, rect, fill=C.PANEL)
-    big = sum(1 for m in snapshot.monsters if m.big)
-    bag_used = sum(1 for s in snapshot.player.bag if not s.empty)
+    W.panel(surface, rect, fill=Palette.PANEL)
+    big = sum(1 for monster in snapshot.monsters if monster.big)
+    bag_used = sum(1 for slot in snapshot.player.bag if not slot.empty)
     cells = [
         ("CONTEXT", snapshot.context.value),
         ("SCREEN", snapshot.screen_state),
@@ -138,19 +160,21 @@ def draw_raw_strip(surface: pygame.Surface, rect: RectLike, snapshot: GameSnapsh
         ("BAG", f"{bag_used}/{len(snapshot.player.bag) or 24}"),
         ("POLL ms", f"{snapshot.poll_latency_ms:.0f}"),
     ]
-    cw = rect.width / len(cells)
-    for i, (label, value) in enumerate(cells):
-        cx = rect.x + cw * i + 10
-        size = 15 if font(15).size(str(value))[0] <= cw - 14 else 11  # a narrow strip
-        W.text(surface, label, (cx, rect.y + 7), size=10, color=C.TEXT_FAINT, bold=True)
-        W.text(surface, value, (cx, rect.y + 20 + (15 - size) // 2), size=size, color=C.TEXT)
+    cell_width = rect.width / len(cells)
+    for cell_index, (label, value) in enumerate(cells):
+        cell_x = rect.x + cell_width * cell_index + 10
+        size = 15 if font(15).size(str(value))[0] <= cell_width - 14 else 11  # a narrow strip
+        W.text(surface, label, (cell_x, rect.y + 7), size=10, color=Palette.TEXT_FAINT, bold=True)
+        W.text(
+            surface, value, (cell_x, rect.y + 20 + (15 - size) // 2), size=size, color=Palette.TEXT
+        )
     return rect
 
 
 def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
     """The whole canvas for a context without a layout: disconnected, menus, loading."""
-    surface.fill(C.BG)
-    w, h = surface.get_size()
+    surface.fill(Palette.BG)
+    width, height = surface.get_size()
     ctx = snapshot.context
     headline = {
         Context.DISCONNECTED: "NOT CONNECTED",
@@ -159,39 +183,45 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         Context.LOADING: "LOADING AREA...",
     }.get(ctx, ctx.value.upper())
     color = {
-        Context.DISCONNECTED: C.ERR,
-        Context.BOOT: C.WARN,
-        Context.MENU: C.TEXT_DIM,
-        Context.LOADING: C.ACCENT,
-    }.get(ctx, C.TEXT_DIM)
+        Context.DISCONNECTED: Palette.ERR,
+        Context.BOOT: Palette.WARN,
+        Context.MENU: Palette.TEXT_DIM,
+        Context.LOADING: Palette.ACCENT,
+    }.get(ctx, Palette.TEXT_DIM)
 
     W.text(
         surface,
         "MHFU LIVE HUD",
-        (w // 2, h // 2 - 96),
+        (width // 2, height // 2 - 96),
         size=22,
-        color=C.TEXT_DIM,
+        color=Palette.TEXT_DIM,
         bold=True,
         align="center",
     )
     W.text(
-        surface, headline, (w // 2, h // 2 - 56), size=40, color=color, bold=True, align="center"
+        surface,
+        headline,
+        (width // 2, height // 2 - 56),
+        size=40,
+        color=color,
+        bold=True,
+        align="center",
     )
     W.text(
         surface,
         snapshot.status_text,
-        (w // 2, h // 2 + 4),
+        (width // 2, height // 2 + 4),
         size=16,
-        color=C.TEXT_DIM,
+        color=Palette.TEXT_DIM,
         align="center",
     )
     if snapshot.game_title:
         W.text(
             surface,
             snapshot.game_title,
-            (w // 2, h // 2 + 34),
+            (width // 2, height // 2 + 34),
             size=14,
-            color=C.TEXT_FAINT,
+            color=Palette.TEXT_FAINT,
             align="center",
         )
     hint = (
@@ -200,4 +230,11 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
     )
     if ctx in (Context.MENU, Context.LOADING, Context.BOOT):
         hint = "The HUD switches automatically once you enter a village or quest."
-    W.text(surface, hint, (w // 2, h // 2 + 80), size=13, color=C.TEXT_FAINT, align="center")
+    W.text(
+        surface,
+        hint,
+        (width // 2, height // 2 + 80),
+        size=13,
+        color=Palette.TEXT_FAINT,
+        align="center",
+    )

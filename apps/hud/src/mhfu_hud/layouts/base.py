@@ -17,7 +17,7 @@ from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..edits import Edit, WriterStatus
 from ..state import GameSnapshot
-from ..theme import C
+from ..theme import Palette
 
 
 class Reader(Protocol):
@@ -74,11 +74,13 @@ class Layout:
     ) -> None:
         """`image` scaled to cover `rect`, cropped and centred."""
         if image is None:
-            pygame.draw.rect(surface, C.PANEL, rect)
+            pygame.draw.rect(surface, Palette.PANEL, rect)
             return
-        iw, ih = image.get_size()
-        scale = max(rect.width / iw, rect.height / ih)
-        scaled = pygame.transform.smoothscale(image, (int(iw * scale) + 1, int(ih * scale) + 1))
+        image_width, image_height = image.get_size()
+        scale = max(rect.width / image_width, rect.height / image_height)
+        scaled = pygame.transform.smoothscale(
+            image, (int(image_width * scale) + 1, int(image_height * scale) + 1)
+        )
         prev = surface.get_clip()
         surface.set_clip(rect)
         surface.blit(scaled, scaled.get_rect(center=rect.center))

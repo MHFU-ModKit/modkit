@@ -66,7 +66,7 @@ def test_change(writer, recorder, snaps):
 
 
 def test_master(writer, recorder, snaps):
-    writer.stage(Edit.of(Kind.SIZE, 0x4B))
+    writer.stage(Edit.for_species(Kind.SIZE, 0x4B))
     writer.toggle()
     assert not writer.status.active
     assert writer.apply(snaps["quest"]) == 0
@@ -74,7 +74,7 @@ def test_master(writer, recorder, snaps):
 
 
 def test_thread(writer, source, recorder, snaps):
-    writer.stage(Edit.of(Kind.SIZE, 0x4B))
+    writer.stage(Edit.for_species(Kind.SIZE, 0x4B))
     writer.start()
     try:
         source.queue.put(snaps["quest"])
@@ -105,7 +105,9 @@ def test_live(fake, tmp_path):
 def test_quest_prep(app, writer):
     app.tab = TAB_QUEST_PREP
     prep, snap = app.quest_prep, app.reader.snapshot
-    prep.selected_species = next(i for i, (n, _) in enumerate(PICKER_SPECIES) if n == "Tigrex")
+    prep.selected_species = next(
+        index for index, (name, _) in enumerate(PICKER_SPECIES) if name == "Tigrex"
+    )
     for key in (pygame.K_RETURN, pygame.K_EQUALS, pygame.K_EQUALS, pygame.K_MINUS):
         assert prep.handle_key(key, snap)
     (staged,) = writer.status.staged
@@ -132,6 +134,6 @@ def test_quest_prep_read_only(app_ro):
 
 
 def test_picker_names_once():
-    names = [n for n, _ in PICKER_SPECIES]
+    names = [name for name, _ in PICKER_SPECIES]
     assert len(names) == len(set(names))
     assert dict(PICKER_SPECIES)["Nargacuga"] == 0x51, "a checked id binds the picker"
