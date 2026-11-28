@@ -58,7 +58,7 @@ def test_example_fence_kept() -> None:
 
 
 def test_long_value_cut() -> None:
-    row = next(r for r in render(API, "t").splitlines() if "mhfu.big" in r)
+    row = next(line for line in render(API, "t").splitlines() if "mhfu.big" in line)
     assert "...`" in row and len(row) < 200
 
 

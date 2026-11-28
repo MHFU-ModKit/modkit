@@ -59,7 +59,7 @@ def _stage(tree: Path, tmp_path: Path) -> tuple[docs.Site, Path]:
 
 
 def _titles(entries: list[object]) -> list[str]:
-    return [next(iter(e)) for e in entries if isinstance(e, dict)]
+    return [next(iter(entry)) for entry in entries if isinstance(entry, dict)]
 
 
 def test_staging_mirror(tree: Path, tmp_path: Path) -> None:
@@ -80,11 +80,11 @@ def test_staging_mirror(tree: Path, tmp_path: Path) -> None:
 
 def test_nav_order(tree: Path, tmp_path: Path) -> None:
     site, _ = _stage(tree, tmp_path)
-    top = {k: v for e in site.nav for k, v in e.items()}
+    top = {key: value for entry in site.nav for key, value in entry.items()}
     assert list(top) == ["Home", "Guides", "Formats", "Reference"]
     assert _titles(top["Guides"]) == ["alpha", "data", "beta"]
     assert _titles(top["Formats"]) == ["Formats", "Alpha format", "Zeta format"]
-    ref = {k: v for e in top["Reference"] for k, v in e.items()}
+    ref = {key: value for entry in top["Reference"] for key, value in entry.items()}
     assert _titles(ref["Lua"]) == ["framework"]
     assert _titles(ref["Python"]) == ["alpha"]
 
@@ -106,17 +106,20 @@ def test_python_pages_and_totals(tree: Path, tmp_path: Path) -> None:
 
 def test_config(tree: Path, tmp_path: Path) -> None:
     site, _ = _stage(tree, tmp_path)
-    cfg = docs.config(site, "stage/docs", "site")
-    assert cfg["nav"] == site.nav
-    assert cfg["use_directory_urls"] is False
-    assert cfg["extra"]["polyfills"] == [docs.SHIM_PAGE]
-    names = [p if isinstance(p, str) else next(iter(p)) for p in cfg["plugins"]]
+    site_config = docs.config(site, "stage/docs", "site")
+    assert site_config["nav"] == site.nav
+    assert site_config["use_directory_urls"] is False
+    assert site_config["extra"]["polyfills"] == [docs.SHIM_PAGE]
+    names = [
+        plugin if isinstance(plugin, str) else next(iter(plugin))
+        for plugin in site_config["plugins"]
+    ]
     assert names == ["search", "offline", "mkdocstrings"]
-    handler = cfg["plugins"][2]["mkdocstrings"]["handlers"]["python"]
+    handler = site_config["plugins"][2]["mkdocstrings"]["handlers"]["python"]
     assert handler["paths"] == site.src_paths
     assert handler["options"]["allow_inspection"] is False
     yaml = pytest.importorskip("yaml")
-    assert yaml.safe_load(json.dumps(cfg)) == cfg
+    assert yaml.safe_load(json.dumps(site_config)) == site_config
 
 
 def test_declared_functions(tree: Path) -> None:
@@ -152,8 +155,8 @@ def test_build_fails_on_missing_function(
     assert "mhfu.foo" in capsys.readouterr().out
 
 
-def _fake_zensical(cfg: Path, cwd: Path) -> list[str]:
-    config = json.loads(cfg.read_text(encoding="utf-8"))
+def _fake_zensical(config_path: Path, cwd: Path) -> list[str]:
+    config = json.loads(config_path.read_text(encoding="utf-8"))
     site = cwd / config["site_dir"]
     (site / "sub").mkdir(parents=True)
     (site / "index.html").write_text("<html/>", encoding="utf-8")
@@ -209,14 +212,14 @@ def test_real_build(tmp_path: Path) -> None:
         pytest.skip("LuaLS is not installed")
     target = tmp_path / "docs.zip"
     assert docs.build(REPO, tmp_path / "out", target) == 0
-    with zipfile.ZipFile(target) as z:
-        assert "index.html" in z.namelist()
-        page = z.read("reference/lua/framework.html").decode("utf-8")
-        for name in z.namelist():
+    with zipfile.ZipFile(target) as archive:
+        assert "index.html" in archive.namelist()
+        page = archive.read("reference/lua/framework.html").decode("utf-8")
+        for name in archive.namelist():
             if name.endswith(".html"):
-                found = set(EXTERNAL.findall(z.read(name).decode("utf-8")))
+                found = set(EXTERNAL.findall(archive.read(name).decode("utf-8")))
                 assert found <= ALLOWED_EXTERNAL, (name, found)
-        assert any("iframe-worker" in n for n in z.namelist())
+        assert any("iframe-worker" in member for member in archive.namelist())
     reg = registry.load(REPO)
     for name in docs._declared(REPO, reg.get("framework")):
         assert f'id="mhfu.{name}"' in page

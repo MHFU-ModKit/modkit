@@ -79,7 +79,7 @@ def _guides(root: Path, docs: Path, reg: Registry) -> list[Any]:
 def _formats(root: Path, docs: Path) -> list[Any]:
     out: list[Any] = []
     folder = root / "docs" / "formats"
-    for src in sorted(folder.glob("*.md"), key=lambda p: (p.name != "README.md", p.name)):
+    for src in sorted(folder.glob("*.md"), key=lambda path: (path.name != "README.md", path.name)):
         rel = _copy(root, docs, f"docs/formats/{src.name}")
         if rel:
             out.append({_title(src, src.stem): rel})
@@ -110,10 +110,10 @@ def _python_pages(root: Path, module: Module, docs: Path, site: Site) -> list[An
     """One page per public Python module; the totals are counted on the way."""
     pages: list[Any] = []
     public = bare = 0
-    for path, obj, documented in api_python.public_objects(root, module):
+    for path, member, documented in api_python.public_objects(root, module):
         public += 1
         bare += not documented
-        if obj.is_module:
+        if member.is_module:
             rel = f"reference/python/{module.name}/{path}.md"
             page = docs / rel
             page.parent.mkdir(parents=True, exist_ok=True)
@@ -220,29 +220,36 @@ def missing_lua(root: Path, reg: Registry, site: Site) -> list[str]:
 def zip_site(site_dir: Path, target: Path) -> None:
     """Zip the built site, paths relative to its root."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(site_dir.rglob("*")):
             if path.is_file():
-                z.write(path, path.relative_to(site_dir).as_posix())
+                archive.write(path, path.relative_to(site_dir).as_posix())
 
 
 def warnings_of(output: str) -> list[str]:
     """Zensical's `Warning:` blocks as `file:line:col: message`."""
     lines = _ANSI.sub("", output).splitlines()
     out: list[str] = []
-    for n, line in enumerate(lines):
+    for index, line in enumerate(lines):
         if line.startswith("Warning:"):
-            where = next((m[1] for x in lines[n + 1 : n + 3] if (m := _WHERE.search(x))), "")
+            where = next(
+                (
+                    match[1]
+                    for text in lines[index + 1 : index + 3]
+                    if (match := _WHERE.search(text))
+                ),
+                "",
+            )
             out.append(f"{where}: {line[8:].strip()}" if where else line[8:].strip())
     return out
 
 
-def _zensical(cfg: Path, cwd: Path) -> list[str]:
+def _zensical(config_path: Path, cwd: Path) -> list[str]:
     """Run `zensical build --strict`; the warnings it printed. Raises DocsError on failure."""
     if importlib.util.find_spec("zensical") is None:
         raise DocsError("zensical is not installed: uv sync --group docs")
     proc = subprocess.run(
-        [sys.executable, "-m", "zensical", "build", "-f", str(cfg), "--clean", "--strict"],
+        [sys.executable, "-m", "zensical", "build", "-f", str(config_path), "--clean", "--strict"],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -276,12 +283,12 @@ def build(root: Path, out: Path, zip_path: Path | None = None) -> int:
     if missing:
         print(f"error: Lua functions missing from the reference: {', '.join(missing)}")
         return 1
-    cfg = out / "mkdocs.yml"
-    cfg.write_text(
+    config_path = out / "mkdocs.yml"
+    config_path.write_text(
         json.dumps(config(site, "stage/docs", "site"), indent=2) + "\n", encoding="utf-8"
     )
     try:
-        _zensical(cfg, out)
+        _zensical(config_path, out)
     except DocsError as err:
         print(f"error: {err}")
         return 1
