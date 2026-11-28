@@ -84,9 +84,9 @@ def test_marker_without_break(repo: GitRepo, capsys: pytest.CaptureFixture[str])
 
 
 def test_merge_does_not_mark(repo: GitRepo) -> None:
-    a = repo.commit({INIT: 'def f(a, b):\n    """Doc."""\n'}, "fix(alpha): sig")
+    fix_commit = repo.commit({INIT: 'def f(a, b):\n    """Doc."""\n'}, "fix(alpha): sig")
     base = repo.git("rev-parse", "base")
-    repo.commit({"x.txt": "x"}, "feat(alpha)!: merge", parents=[a, base])
+    repo.commit({"x.txt": "x"}, "feat(alpha)!: merge", parents=[fix_commit, base])
     assert api.run("base") == 1
 
 
@@ -140,13 +140,19 @@ def schema_repo(git_repo: GitRepo, registry_root: Path) -> GitRepo:
 @pytest.fixture
 def schema_runs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     runs: list[str] = []
-    monkeypatch.setattr(api_schema, "check", lambda m, base, head: runs.append(m.name) or [])
+    monkeypatch.setattr(
+        api_schema, "check", lambda module, base, head: runs.append(module.name) or []
+    )
     deps = {"packages/alpha/": {"alpha", "beta"}, "framework/": {"framework"}}
     monkeypatch.setattr(
         api,
         "affected_modules",
         lambda reg, files: {
-            m for f in files for p, ms in deps.items() if f.startswith(p) for m in ms
+            name
+            for file in files
+            for prefix, names in deps.items()
+            if file.startswith(prefix)
+            for name in names
         },
     )
     return runs
