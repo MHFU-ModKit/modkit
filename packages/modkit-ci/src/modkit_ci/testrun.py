@@ -13,9 +13,9 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `test` command."""
-    p = sub.add_parser("test", help="run test units")
-    p.add_argument("units", nargs="+")
-    p.add_argument("--cov", action="store_true")
-    p.add_argument("--no-qt", action="store_true")
-    p.add_argument("pytest_args", nargs=argparse.REMAINDER)
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("test", help="run test units")
+    parser.add_argument("units", nargs="+")
+    parser.add_argument("--cov", action="store_true")
+    parser.add_argument("--no-qt", action="store_true")
+    parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
+    parser.set_defaults(func=_cmd)
