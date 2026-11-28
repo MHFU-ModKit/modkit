@@ -95,12 +95,12 @@ def test_framework_layout(registry_root: Path, tmp_path: Path) -> None:
     module = _load(registry_root).get("framework")
     archive = bundle.framework_zip(registry_root, build, module, tmp_path / "out", _addresses)
     assert archive.name == "mhfu_framework-0.1.0.zip"
-    with zipfile.ZipFile(archive) as zf:
-        assert sorted(zf.namelist()) == sorted(LAYOUT)
-        assert b"Copyright (c) 2000 Someone" in zf.read("THIRD_PARTY_NOTICES.txt")
-        assert zf.read("LICENSES/MIT.txt") == b"MIT"
-        assert zf.read("sdk/meta/addresses.gen.lua") == b"-- generated\n"
-        assert zf.read("sdk/examples/a.lua") == b"a"
+    with zipfile.ZipFile(archive) as archive_zip:
+        assert sorted(archive_zip.namelist()) == sorted(LAYOUT)
+        assert b"Copyright (c) 2000 Someone" in archive_zip.read("THIRD_PARTY_NOTICES.txt")
+        assert archive_zip.read("LICENSES/MIT.txt") == b"MIT"
+        assert archive_zip.read("sdk/meta/addresses.gen.lua") == b"-- generated\n"
+        assert archive_zip.read("sdk/examples/a.lua") == b"a"
 
 
 def test_framework_zip_is_reproducible(registry_root: Path, tmp_path: Path) -> None:
@@ -144,7 +144,7 @@ def test_assets_by_kind(registry_root: Path, tmp_path: Path) -> None:
         (tmp_path / "pkg_beta-0.1.0-py3-none-any.whl").write_bytes(b"w")
 
     made = bundle.assets(registry_root, reg.get("beta"), tmp_path, run=run)
-    assert [p.name for p in made] == ["pkg_beta-0.1.0-py3-none-any.whl"]
+    assert [path.name for path in made] == ["pkg_beta-0.1.0-py3-none-any.whl"]
     assert calls[0][:4] == ["uv", "build", "--package", "pkg-beta"]
 
 
@@ -169,13 +169,13 @@ def test_blender_pin_format() -> None:
 
 
 def _tarball(stem: str) -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:xz") as tar:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:xz") as tar:
         body = b"#!/bin/sh\n"
         info = tarfile.TarInfo(f"{stem}/blender")
         info.size, info.mode = len(body), 0o755
         tar.addfile(info, io.BytesIO(body))
-    return buf.getvalue()
+    return buffer.getvalue()
 
 
 @pytest.fixture
@@ -325,4 +325,4 @@ def test_release_titles_pass_the_commit_check() -> None:
     for module in reg.modules:
         title = _title(config, module)
         assert title == f"chore(repo): release {module.name} 0.2.0"
-        assert commits.check(title, reg.scopes(), ci=True, registry=reg) == []
+        assert commits.check(title, reg.scopes(), in_ci=True, registry=reg) == []
