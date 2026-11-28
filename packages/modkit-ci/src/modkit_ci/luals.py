@@ -37,8 +37,8 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `luals` command."""
-    p = sub.add_parser("luals", help="LuaLS helper: path, check, doc")
-    p.add_argument("action", nargs="?", choices=["path", "check", "doc"], default="path")
-    p.add_argument("root", nargs="?")
-    p.add_argument("-o", "--output")
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("luals", help="LuaLS helper: path, check, doc")
+    parser.add_argument("action", nargs="?", choices=["path", "check", "doc"], default="path")
+    parser.add_argument("root", nargs="?")
+    parser.add_argument("-o", "--output")
+    parser.set_defaults(func=_cmd)
