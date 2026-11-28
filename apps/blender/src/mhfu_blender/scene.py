@@ -26,9 +26,9 @@ BONE_LENGTH = 0.02
 def bone_names(model: Model) -> list[str]:
     """`j07`, or `j07 AL-00` where the skeleton names the bone."""
     out = []
-    for j, bone in enumerate(model.skeleton.bones):
+    for joint, bone in enumerate(model.skeleton.bones):
         label = (bone.name or b"").split(b"\0")[0].decode("ascii", "replace").strip()
-        out.append(f"j{j:02d} {label}" if label else f"j{j:02d}")
+        out.append(f"j{joint:02d} {label}" if label else f"j{joint:02d}")
     return out
 
 
@@ -44,7 +44,7 @@ def build(context: Any, model: Model, scale: float = 0.01, clips: bool = True) -
         owner[key] = value
     names = bone_names(model)
     _bones(context, owner, model, names)
-    materials = [_material(model.name, t) for t in model.textures]
+    materials = [_material(model.name, texture) for texture in model.textures]
     for group in model.groups:
         _mesh(collection, owner, group, names, materials, model.name)
     if clips and model.clips:
@@ -80,8 +80,8 @@ def _bones(context: Any, owner: Any, model: Model, names: Sequence[str]) -> None
     finally:
         bpy.ops.object.mode_set(mode="OBJECT")
         layer.objects.active = previous
-    for j, name in enumerate(names):
-        data.bones[name][stored.JOINT] = j
+    for joint, name in enumerate(names):
+        data.bones[name][stored.JOINT] = joint
         owner.pose.bones[name].rotation_mode = "XYZ"
 
 
@@ -99,14 +99,14 @@ def _material(prefix: str, texture: TextureImage) -> Any:
         material.use_nodes = True
     tree: Any = material.node_tree
     nodes = tree.nodes
-    shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+    shader = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
     sample = nodes.new("ShaderNodeTexImage")
     sample.image = image
     sample.interpolation = "Closest"
-    uv = nodes.new("ShaderNodeUVMap")
-    uv.uv_map = "UV"
-    uv.location = (sample.location[0] - 250, sample.location[1])
-    tree.links.new(uv.outputs["UV"], sample.inputs["Vector"])
+    uv_node = nodes.new("ShaderNodeUVMap")
+    uv_node.uv_map = "UV"
+    uv_node.location = (sample.location[0] - 250, sample.location[1])
+    tree.links.new(uv_node.outputs["UV"], sample.inputs["Vector"])
     tree.links.new(sample.outputs["Color"], shader.inputs["Base Color"])
     tree.links.new(sample.outputs["Alpha"], shader.inputs["Alpha"])
     return material
@@ -145,8 +145,8 @@ def _mesh(
         vertices, slot = np.nonzero((skin.joints == joint) & (skin.weights > 0))
         weights = skin.weights[vertices, slot]
         target = obj.vertex_groups.new(name=names[joint])
-        for w in np.unique(weights):
-            target.add(vertices[weights == w].tolist(), float(w), "REPLACE")
+        for weight in np.unique(weights):
+            target.add(vertices[weights == weight].tolist(), float(weight), "REPLACE")
     modifier: Any = obj.modifiers.new("Armature", "ARMATURE")
     modifier.object = owner
 
@@ -154,11 +154,11 @@ def _mesh(
 def vertex_normals(mesh: Any) -> curves.Floats:
     """`(vertices, 3)`: each vertex's normal as Blender shows it, its corners' mean at unit
     length; NaN for a vertex on no face."""
-    n, loops = len(mesh.vertices), np.zeros(len(mesh.loops), dtype=np.int32)
+    vertex_count, loops = len(mesh.vertices), np.zeros(len(mesh.loops), dtype=np.int32)
     mesh.loops.foreach_get("vertex_index", loops)
     corner = np.zeros(3 * len(loops), dtype=np.float32)
     mesh.corner_normals.foreach_get("vector", corner)
-    out = np.zeros((n, 3))
+    out = np.zeros((vertex_count, 3))
     np.add.at(out, loops, corner.reshape(-1, 3))
     length = np.linalg.norm(out, axis=1, keepdims=True)
     unit: curves.Floats = np.where(length > 0, out / np.where(length > 0, length, 1.0), np.nan)
@@ -173,9 +173,11 @@ def _actions(owner: Any, model: Model, names: Sequence[str]) -> None:
         action[stored.LOOP] = int(clip.source.loop)
         action[stored.LOOP_START] = float(clip.source.loop_start)
         found = curves.to_curves(clip.source, names, model.rig.bind_local, clip.joint_tracks)
-        for c in found:
-            if c.prop not in (curves.ROTATION, curves.LOCATION):
-                extra.setdefault((c.bone, c.prop), float(c.co[0, 1]) if len(c.co) else 0.0)
+        for curve in found:
+            if curve.prop not in (curves.ROTATION, curves.LOCATION):
+                extra.setdefault(
+                    (curve.bone, curve.prop), float(curve.co[0, 1]) if len(curve.co) else 0.0
+                )
         animation.write(action, owner, found)
         slots[str(clip.slot)] = action
     for (bone, prop), value in extra.items():

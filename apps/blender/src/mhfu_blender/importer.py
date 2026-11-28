@@ -31,7 +31,9 @@ def monster(context: Any) -> Any:
 def clips(owner: Any) -> dict[str, Any]:
     """`stored.CLIPS` of `owner`: slot (as text) to Action."""
     found = owner.get(stored.CLIPS)
-    return {} if found is None else {k: v for k, v in found.items() if v is not None}
+    return (
+        {} if found is None else {key: value for key, value in found.items() if value is not None}
+    )
 
 
 class IMPORT_SCENE_OT_mhfu_model(bpy.types.Operator, ImportHelper):  # type: ignore[misc]
@@ -80,8 +82,8 @@ class IMPORT_SCENE_OT_mhfu_model(bpy.types.Operator, ImportHelper):  # type: ign
                 Path(self.geometry) if self.geometry else None,
                 Path(self.moveset) if self.moveset else None,
             )
-        except (ModelError, OSError) as e:
-            self.report({"ERROR"}, str(e))
+        except (ModelError, OSError) as error:
+            self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         scene.build(context, model, self.scale, self.clips)
         for note in model.notes:

@@ -33,7 +33,7 @@ def run(*args: str | Path, env: dict[str, str] | None = None, capture: bool = Fa
     sys.stdout.flush()  # keeps our lines in order with the command's
     pipe = subprocess.PIPE if capture else None
     done = subprocess.run(
-        [str(a) for a in args], check=True, text=True, cwd=ROOT, env=env, stdout=pipe
+        [str(arg) for arg in args], check=True, text=True, cwd=ROOT, env=env, stdout=pipe
     )
     return done.stdout or ""
 
@@ -56,7 +56,9 @@ def stage_wheels(wheels: Path) -> None:
     members, pins, skipped = [], [], set()
     for package in locked("--package", PROJECT["name"], "--no-default-groups"):
         name = package["name"]
-        pure = [w for w in package.get("wheels", []) if w["url"].endswith("-none-any.whl")]
+        pure = [
+            wheel for wheel in package.get("wheels", []) if wheel["url"].endswith("-none-any.whl")
+        ]
         if "directory" in package:
             members.append(name)
         elif pure and name not in PROVIDED:
@@ -78,8 +80,10 @@ def build(blender: str) -> Path:
         stage = Path(tmp) / ID
         shutil.copytree(SOURCE, stage, ignore=shutil.ignore_patterns("__pycache__"))
         stage_wheels(stage / "wheels")
-        wheels = sorted(f"./wheels/{w.name}" for w in (stage / "wheels").glob("*.whl"))
-        print("bundled:", ", ".join(w.removeprefix("./wheels/") for w in wheels))
+        wheels = sorted(
+            f"./wheels/{wheel_path.name}" for wheel_path in (stage / "wheels").glob("*.whl")
+        )
+        print("bundled:", ", ".join(wheel_name.removeprefix("./wheels/") for wheel_name in wheels))
         manifest = stage / "blender_manifest.toml"
         text = manifest.read_text()
         table = text.index("\n[") + 1  # top-level keys go before the first table
@@ -97,15 +101,17 @@ def _marker(package: dict[str, Any]) -> str:
 
 def pytest_dir(python: str) -> Path:
     """pytest at uv.lock's pins for Blender's Python, installed once under .cache/."""
-    pins = [p for p in locked("--only-group", "dev", "--no-emit-workspace") if "version" in p]
-    version = next(p["version"] for p in pins if p["name"] == "pytest")
+    pins = [pin for pin in locked("--only-group", "dev", "--no-emit-workspace") if "version" in pin]
+    version = next(pin["version"] for pin in pins if pin["name"] == "pytest")
     target = CACHE / f"pytest-{version}-py{python}"
     if target.is_dir():
         return target
     CACHE.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:  # renamed into place once complete
         constraints = Path(tmp) / "constraints.txt"
-        constraints.write_text("".join(f"{p['name']}=={p['version']}{_marker(p)}\n" for p in pins))
+        constraints.write_text(
+            "".join(f"{pin['name']}=={pin['version']}{_marker(pin)}\n" for pin in pins)
+        )
         install = Path(tmp) / "pytest"
         run("uv", "pip", "install", "--quiet", "--only-binary=:all:", "--target", install,
             "--python-version", python, "-c", constraints, "pytest")  # fmt: skip

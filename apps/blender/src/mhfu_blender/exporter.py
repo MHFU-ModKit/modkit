@@ -62,7 +62,7 @@ def export(context: Any, owner: Any) -> tuple[Model, write.Written]:
     context.view_layer.update()
     model = stored.model(owner)
     skeleton = write.skeleton(model, joints(owner, model))
-    bind = np.array([b.position for b in skeleton.bones], dtype=np.float64)
+    bind = np.array([bone.position for bone in skeleton.bones], dtype=np.float64)
     groups, notes = geometry(owner)
     found = clips(owner) if model.game == MHFU else {}
     slots = {
@@ -76,35 +76,35 @@ def export(context: Any, owner: Any) -> tuple[Model, write.Written]:
 
 def joints(owner: Any, model: Model) -> curves.Floats:
     """Each joint's bind position, from its bone's rest head; the bones must be the model's."""
-    n = model.rig.n
+    joint_count = model.rig.n
     by_joint: dict[int, Any] = {}
     for bone in owner.data.bones:
         if stored.JOINT not in bone:
             raise write.ExportError(f"bone {bone.name!r} is new: the skeleton keeps its joints")
-        j = int(bone[stored.JOINT])
-        if j in by_joint or not 0 <= j < n:
-            raise write.ExportError(f"bone {bone.name!r} claims joint {j} of {n}")
-        by_joint[j] = bone
-    if len(by_joint) != n:
-        missing = sorted(set(range(n)) - set(by_joint))
+        joint = int(bone[stored.JOINT])
+        if joint in by_joint or not 0 <= joint < joint_count:
+            raise write.ExportError(f"bone {bone.name!r} claims joint {joint} of {joint_count}")
+        by_joint[joint] = bone
+    if len(by_joint) != joint_count:
+        missing = sorted(set(range(joint_count)) - set(by_joint))
         raise write.ExportError(f"joints {missing} have no bone: the skeleton keeps its joints")
-    for j, bone in sorted(by_joint.items()):
+    for joint, bone in sorted(by_joint.items()):
         parent = -1 if bone.parent is None else int(bone.parent[stored.JOINT])
-        if parent != model.rig.parents[j]:
+        if parent != model.rig.parents[joint]:
             raise write.ExportError(
                 f"bone {bone.name!r} hangs off joint {parent}, the model's off "
-                f"{model.rig.parents[j]}: the hierarchy is fixed"
+                f"{model.rig.parents[joint]}: the hierarchy is fixed"
             )
-    return np.array([by_joint[j].head_local for j in range(n)], dtype=np.float64)
+    return np.array([by_joint[joint].head_local for joint in range(joint_count)], dtype=np.float64)
 
 
 def turned(owner: Any) -> list[str]:
     """A note when a bone's rest orientation was turned: the engine has none, so its poses
     differ from Blender's."""
     names = [
-        b.name
-        for b in owner.data.bones
-        if np.abs(np.array(b.matrix_local)[:3, :3] - np.eye(3)).max() > ROTATED_EPS
+        bone.name
+        for bone in owner.data.bones
+        if np.abs(np.array(bone.matrix_local)[:3, :3] - np.eye(3)).max() > ROTATED_EPS
     ]
     if not names:
         return []
@@ -113,7 +113,9 @@ def turned(owner: Any) -> list[str]:
 
 def geometry(owner: Any) -> tuple[dict[int, write.Geometry], list[str]]:
     """Each group's object under `owner`, read in the armature's space."""
-    joint_of = {b.name: int(b[stored.JOINT]) for b in owner.data.bones if stored.JOINT in b}
+    joint_of = {
+        bone.name: int(bone[stored.JOINT]) for bone in owner.data.bones if stored.JOINT in bone
+    }
     inverse = np.linalg.inv(np.array(owner.matrix_world, dtype=np.float64))
     out: dict[int, write.Geometry] = {}
     names: dict[int, str] = {}
@@ -121,13 +123,15 @@ def geometry(owner: Any) -> tuple[dict[int, write.Geometry], list[str]]:
     for obj in owner.children_recursive:
         if obj.type != "MESH" or stored.GROUP not in obj:
             continue
-        g = int(obj[stored.GROUP])
-        if g in out:
-            raise write.ExportError(f"{names[g]!r} and {obj.name!r} are both group {g}")
-        names[g] = obj.name
+        group_index = int(obj[stored.GROUP])
+        if group_index in out:
+            raise write.ExportError(
+                f"{names[group_index]!r} and {obj.name!r} are both group {group_index}"
+            )
+        names[group_index] = obj.name
         matrix = inverse @ np.array(obj.matrix_world, dtype=np.float64)
-        out[g], note = _group(obj, matrix, joint_of)
-        notes += [f"{obj.name}: {n}" for n in note]
+        out[group_index], note = _group(obj, matrix, joint_of)
+        notes += [f"{obj.name}: {text}" for text in note]
     return out, notes
 
 
@@ -135,8 +139,8 @@ def _group(
     obj: Any, matrix: curves.Floats, joint_of: dict[str, int]
 ) -> tuple[write.Geometry, list[str]]:
     mesh = obj.data
-    n = len(mesh.vertices)
-    positions = _floats(mesh.vertices, "co", n, 3)
+    vertex_count = len(mesh.vertices)
+    positions = _floats(mesh.vertices, "co", vertex_count, 3)
     loops = _ints(mesh.loops, "vertex_index", len(mesh.loops))
     normals = scene.vertex_normals(mesh)
     if np.abs(matrix - np.eye(4)).max() > IDENTITY_EPS:
@@ -144,9 +148,9 @@ def _group(
         normals = normals @ np.linalg.inv(matrix[:3, :3])
         normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     shown = mesh.attributes.get(stored.NORMAL)
-    turned = np.ones(n, dtype=bool)
+    turned = np.ones(vertex_count, dtype=bool)
     if shown is not None and shown.domain == "POINT" and shown.data_type == "FLOAT_VECTOR":
-        before = _floats(shown.data, "vector", n, 3)
+        before = _floats(shown.data, "vector", vertex_count, 3)
         turned = np.abs(np.nan_to_num(normals) - before).max(axis=1, initial=0.0) > NORMAL_EPS
     notes = []
     corners = _corners(mesh)
@@ -155,13 +159,21 @@ def _group(
     if layer is not None:
         uvs = _floats(layer.data, "uv", len(loops), 2)[corners]
         uvs[..., 1] = 1.0 - uvs[..., 1]
-    groups = [joint_of.get(vg.name, -1) for vg in obj.vertex_groups]
-    stray = sorted(vg.name for vg, j in zip(obj.vertex_groups, groups, strict=True) if j < 0)
+    groups = [joint_of.get(vertex_group.name, -1) for vertex_group in obj.vertex_groups]
+    stray = sorted(
+        vertex_group.name
+        for vertex_group, joint in zip(obj.vertex_groups, groups, strict=True)
+        if joint < 0
+    )
     if stray:
         notes.append(f"vertex groups {', '.join(stray[:5])} name no bone: left out")
     influences = [
-        [(groups[e.group], e.weight) for e in v.groups if groups[e.group] >= 0]
-        for v in mesh.vertices
+        [
+            (groups[weight_entry.group], weight_entry.weight)
+            for weight_entry in vertex.groups
+            if groups[weight_entry.group] >= 0
+        ]
+        for vertex in mesh.vertices
     ]
     triangles = loops[corners].astype(np.int32)
     return write.Geometry(positions, triangles, normals, turned, uvs, influences), notes
@@ -178,24 +190,24 @@ def _corners(mesh: Any) -> Any:
     return _ints(mesh.loop_triangles, "loops", 3 * len(mesh.loop_triangles)).reshape(-1, 3)
 
 
-def _floats(items: Any, name: str, n: int, width: int) -> curves.Floats:
-    flat = np.zeros(n * width, dtype=np.float32)
+def _floats(items: Any, name: str, count: int, width: int) -> curves.Floats:
+    flat = np.zeros(count * width, dtype=np.float32)
     items.foreach_get(name, flat)
-    out: curves.Floats = flat.astype(np.float64).reshape(n, width)
+    out: curves.Floats = flat.astype(np.float64).reshape(count, width)
     return out
 
 
-def _ints(items: Any, name: str, n: int) -> Any:
-    out = np.zeros(n, dtype=np.int32)
+def _ints(items: Any, name: str, count: int) -> Any:
+    out = np.zeros(count, dtype=np.int32)
     items.foreach_get(name, out)
     return out
 
 
-def report(op: Any, out: write.Written) -> None:
+def report(operator: Any, out: write.Written) -> None:
     for note in out.notes:
-        op.report({"WARNING"}, note)
+        operator.report({"WARNING"}, note)
     for result in out.results:
-        op.report({"WARNING"}, str(result))
+        operator.report({"WARNING"}, str(result))
 
 
 class EXPORT_SCENE_OT_mhfu_pac(bpy.types.Operator, ExportHelper):  # type: ignore[misc]
@@ -229,8 +241,8 @@ class EXPORT_SCENE_OT_mhfu_pac(bpy.types.Operator, ExportHelper):  # type: ignor
         try:
             model, out = export(context, owner)
             Path(self.filepath).write_bytes(out.pac)
-        except (write.ExportError, ModelError, OSError) as e:
-            self.report({"ERROR"}, str(e))
+        except (write.ExportError, ModelError, OSError) as error:
+            self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         report(self, out)
         size = f"{len(out.pac)} bytes"
@@ -270,8 +282,8 @@ class MHFU_OT_push(bpy.types.Operator):
             model, out = export(context, owner)
             fid = None if self.file_id < 0 else self.file_id
             placed = write.place(out.pac, model, memstick(context), fid)
-        except (write.ExportError, ModelError, OSError) as e:
-            self.report({"ERROR"}, str(e))
+        except (write.ExportError, ModelError, OSError) as error:
+            self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         report(self, out)
         how = "relocated: larger than the source" if placed.grown else "in place"

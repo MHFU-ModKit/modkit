@@ -80,10 +80,10 @@ def data_path(bone: str, prop: str) -> str:
 
 def parse_path(path: str) -> tuple[str, str] | None:
     """`(bone, prop)` of a pose-bone data path, None for any other."""
-    m = _PATH.match(path)
-    if m is None:
+    match = _PATH.match(path)
+    if match is None:
         return None
-    return _unescape(m[1]), m[2] if m[2] is not None else _unescape(m[3])
+    return _unescape(match[1]), match[2] if match[2] is not None else _unescape(match[3])
 
 
 @dataclass
@@ -109,10 +109,10 @@ def points(keys: Sequence[Keyframe], step: float, offset: float = 0.0) -> tuple[
 
     A handle sits a third of the way to the neighbouring key, or one frame out where there is
     none; its y comes from its x as Blender stores it, so the slope reads back exactly."""
-    n = len(keys)
-    frame = np.array([k.frame for k in keys], dtype=np.float64)
-    value = np.array([k.value for k in keys], dtype=np.float64) * step - offset
-    co = np.stack([frame, value], axis=-1).reshape(n, 2)
+    key_count = len(keys)
+    frame = np.array([key.frame for key in keys], dtype=np.float64)
+    value = np.array([key.value for key in keys], dtype=np.float64) * step - offset
+    coords = np.stack([frame, value], axis=-1).reshape(key_count, 2)
     gap = np.diff(frame)
     before = np.concatenate([[0.0], gap])
     after = np.concatenate([gap, [0.0]])
@@ -120,13 +120,13 @@ def points(keys: Sequence[Keyframe], step: float, offset: float = 0.0) -> tuple[
     for span, ease, sign in ((before, "ease_in", -1.0), (after, "ease_out", 1.0)):
         reach = np.where(span > 0, span / 3, 1.0)
         x = (frame + sign * reach).astype(np.float32).astype(np.float64)
-        slope = np.array([getattr(k, ease) for k in keys], dtype=np.float64) * step
-        out.append(np.stack([x, value + slope * (x - frame)], axis=-1).reshape(n, 2))
-    return co, out[0], out[1]
+        slope = np.array([getattr(key, ease) for key in keys], dtype=np.float64) * step
+        out.append(np.stack([x, value + slope * (x - frame)], axis=-1).reshape(key_count, 2))
+    return coords, out[0], out[1]
 
 
 def keyframes(
-    co: Floats,
+    coords: Floats,
     left: Floats,
     right: Floats,
     step: float,
@@ -137,20 +137,34 @@ def keyframes(
 
     A key's ease is its handle's slope; a Linear segment gives both its ends the chord's slope.
     Other interpolation modes are read as Bezier."""
-    co, left, right = (np.asarray(a, dtype=np.float64).reshape(-1, 2) for a in (co, left, right))
-    n = len(co)
-    frame, value = co[:, 0], co[:, 1]
+    coords, left, right = (
+        np.asarray(array, dtype=np.float64).reshape(-1, 2) for array in (coords, left, right)
+    )
+    key_count = len(coords)
+    frame, value = coords[:, 0], coords[:, 1]
     ease_in = _slope(value - left[:, 1], frame - left[:, 0])
     ease_out = _slope(right[:, 1] - value, right[:, 0] - frame)
-    linear = np.array([i < n - 1 and m == LINEAR for i, m in enumerate(interpolation)], dtype=bool)
+    linear = np.array(
+        [index < key_count - 1 and mode == LINEAR for index, mode in enumerate(interpolation)],
+        dtype=bool,
+    )
     if linear.any():
-        k = np.flatnonzero(linear)
-        chord = _slope(value[k + 1] - value[k], frame[k + 1] - frame[k])
-        ease_out[k] = chord
-        ease_in[k + 1] = chord
+        linear_keys = np.flatnonzero(linear)
+        chord = _slope(
+            value[linear_keys + 1] - value[linear_keys], frame[linear_keys + 1] - frame[linear_keys]
+        )
+        ease_out[linear_keys] = chord
+        ease_in[linear_keys + 1] = chord
     return [
-        Keyframe(_raw(v + offset, step), _raw(f, 1.0), _raw(i, step), _raw(o, step))
-        for f, v, i, o in zip(frame, value, ease_in, ease_out, strict=True)
+        Keyframe(
+            _raw(key_value + offset, step),
+            _raw(key_frame, 1.0),
+            _raw(key_ease_in, step),
+            _raw(key_ease_out, step),
+        )
+        for key_frame, key_value, key_ease_in, key_ease_out in zip(
+            frame, value, ease_in, ease_out, strict=True
+        )
     ]
 
 
@@ -165,11 +179,15 @@ def to_curves(
     `joint_tracks` maps joint to track (a donor's records); without it track j drives joint j.
     Tracks no joint plays have no curve."""
     out = []
-    for joint, t in _track_of(joint_tracks, len(bones), len(clip.tracks)).items():
-        for channel in clip.tracks[t].channels:
-            to = target(channel.bit)
-            co, left, right = points(channel.keyframes, to.step, _offset(to, bind_local, joint))
-            out.append(Curve(bones[joint], to.prop, to.index, co, left, right))
+    for joint, track_index in _track_of(joint_tracks, len(bones), len(clip.tracks)).items():
+        for channel in clip.tracks[track_index].channels:
+            channel_target = target(channel.bit)
+            coords, left, right = points(
+                channel.keyframes, channel_target.step, _offset(channel_target, bind_local, joint)
+            )
+            out.append(
+                Curve(bones[joint], channel_target.prop, channel_target.index, coords, left, right)
+            )
     return out
 
 
@@ -188,53 +206,65 @@ def to_clip(
     the channel, the rest by bit; a track no joint plays comes from `base`. Without `base` the
     clip has a track for every joint, or for every mapped track. Curves of other bones and
     properties are ignored."""
-    n = len(bind_local)
+    joint_count = len(bind_local)
     width = len(base.tracks) if base is not None else 0
     if joint_tracks is not None:
         width = max(width, max(joint_tracks.values(), default=-1) + 1)
-    track_of = _track_of(joint_tracks, n, width or n)
-    width = width or n
-    by_track: dict[int, dict[int, list[Keyframe]]] = {t: {} for t in track_of.values()}
-    for c in curves:
-        joint = joints.get(c.bone)
-        bit = bit_of(c.prop, c.index)
+    track_of = _track_of(joint_tracks, joint_count, width or joint_count)
+    width = width or joint_count
+    by_track: dict[int, dict[int, list[Keyframe]]] = {
+        track_index: {} for track_index in track_of.values()
+    }
+    for curve in curves:
+        joint = joints.get(curve.bone)
+        bit = bit_of(curve.prop, curve.index)
         if joint is None or bit is None or joint not in track_of:
             continue
-        to = target(bit)
-        offset = _offset(to, bind_local, joint)
+        channel_target = target(bit)
+        offset = _offset(channel_target, bind_local, joint)
         by_track[track_of[joint]][bit] = keyframes(
-            c.co, c.left, c.right, to.step, offset, c.interpolation
+            curve.co, curve.left, curve.right, channel_target.step, offset, curve.interpolation
         )
     native = [] if base is None else list(base.tracks)
     tracks = native + [Track() for _ in range(width - len(native))]
-    for t, found in by_track.items():
-        order = [ch.bit for ch in native[t].channels] if t < len(native) else []
-        bits = [b for b in order if b in found] + sorted(set(found) - set(order))
-        tracks[t] = Track([Channel(b, found[b]) for b in bits])
+    for track_index, found in by_track.items():
+        order = (
+            [channel.bit for channel in native[track_index].channels]
+            if track_index < len(native)
+            else []
+        )
+        bits = [bit for bit in order if bit in found] + sorted(set(found) - set(order))
+        tracks[track_index] = Track([Channel(bit, found[bit]) for bit in bits])
     return Clip(tracks, loop, loop_start)
 
 
-def _offset(to: Target, bind_local: Floats, joint: int) -> float:
+def _offset(channel_target: Target, bind_local: Floats, joint: int) -> float:
     """What a location curve leaves out: the joint's bind offset on that axis."""
-    return float(bind_local[joint][to.index]) if to.prop == LOCATION else 0.0
+    return (
+        float(bind_local[joint][channel_target.index]) if channel_target.prop == LOCATION else 0.0
+    )
 
 
 def _track_of(joint_tracks: Mapping[int, int] | None, joints: int, tracks: int) -> dict[int, int]:
     if joint_tracks is None:
-        return {j: j for j in range(min(joints, tracks))}
-    return {j: t for j, t in sorted(joint_tracks.items()) if 0 <= j < joints and 0 <= t < tracks}
+        return {joint: joint for joint in range(min(joints, tracks))}
+    return {
+        joint: track_index
+        for joint, track_index in sorted(joint_tracks.items())
+        if 0 <= joint < joints and 0 <= track_index < tracks
+    }
 
 
-def _slope(dy: Floats, dx: Floats) -> Floats:
-    out: Floats = np.divide(dy, dx, out=np.zeros_like(dy), where=dx > 0)
+def _slope(delta_y: Floats, delta_x: Floats) -> Floats:
+    out: Floats = np.divide(delta_y, delta_x, out=np.zeros_like(delta_y), where=delta_x > 0)
     return out
 
 
 def _raw(x: float, step: float) -> int:
-    v = x / step
-    if not math.isfinite(v):
+    scaled = x / step
+    if not math.isfinite(scaled):
         return 0
-    return max(_S16[0], min(_S16[1], round(v)))
+    return max(_S16[0], min(_S16[1], round(scaled)))
 
 
 def _escape(name: str) -> str:

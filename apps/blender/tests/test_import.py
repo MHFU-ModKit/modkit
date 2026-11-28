@@ -67,19 +67,26 @@ def test_synthetic(
     assert owner.type == "ARMATURE" and bytes(owner[stored.PAC]) == synthetic
     assert (owner[stored.GAME], owner[stored.PATH]) == ("mhfu", str(path))
     bones = owner.data.bones
-    assert [(b.name, b[stored.JOINT]) for b in bones] == [("j00", 0), ("j01", 1), ("j02", 2)]
-    for b, head in zip(bones, [(0, 10, 0), (0, 110, 0), (0, 110, 50)], strict=True):
-        assert np.allclose(np.array(b.matrix_local), np.array(_translation(head)), atol=1e-5)
+    assert [(bone.name, bone[stored.JOINT]) for bone in bones] == [
+        ("j00", 0),
+        ("j01", 1),
+        ("j02", 2),
+    ]
+    for bone, head in zip(bones, [(0, 10, 0), (0, 110, 0), (0, 110, 50)], strict=True):
+        assert np.allclose(np.array(bone.matrix_local), np.array(_translation(head)), atol=1e-5)
     (mesh,) = owner.children
     assert mesh[stored.GROUP] == 0 and mesh.parent == owner
     assert (len(mesh.data.vertices), len(mesh.data.polygons)) == (3, 1)
-    weights = {mesh.vertex_groups[g.group].name: g.weight for g in mesh.data.vertices[1].groups}
+    weights = {
+        mesh.vertex_groups[weight_entry.group].name: weight_entry.weight
+        for weight_entry in mesh.data.vertices[1].groups
+    }
     assert weights == pytest.approx({"j01": 0.25, "j02": 0.75}, abs=1e-3)
     tree = mesh.data.materials[0].node_tree
-    image = next(n for n in tree.nodes if n.type == "TEX_IMAGE")
+    image = next(node for node in tree.nodes if node.type == "TEX_IMAGE")
     assert image.inputs["Vector"].links[0].from_node.type == "UVMAP"
     clips = owner[stored.CLIPS]
-    assert {k: v.name for k, v in clips.items()} == {"1": "clip_01", "2": "clip_02"}
+    assert {slot: action.name for slot, action in clips.items()} == {"1": "clip_01", "2": "clip_02"}
     assert (clips["1"][stored.LOOP], clips["1"][stored.LOOP_START]) == (1, 4.0)
     assert "mhfu_ch_001" in owner.pose.bones["j01"]
     model = Model.from_bytes(synthetic, "file_09999")
@@ -104,8 +111,8 @@ def test_saved(
     blend = tmp_path / "saved.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(blend))
     bpy.ops.wm.open_mainfile(filepath=str(blend))
-    owner = next(o for o in bpy.data.objects if stored.PAC in o)
-    assert not any(a.use_fake_user for a in bpy.data.actions)
+    owner = next(obj for obj in bpy.data.objects if stored.PAC in obj)
+    assert not any(action.use_fake_user for action in bpy.data.actions)
     assert len(owner[stored.CLIPS]) == 2
     check_round_trip(module, owner)
 
@@ -144,10 +151,10 @@ def test_brute(
     check_poses(posed, module, owner, model, 4)
 
 
-def _translation(at: tuple[float, float, float]) -> np.ndarray:
-    m = np.eye(4)
-    m[:3, 3] = at
-    return m
+def _translation(point: tuple[float, float, float]) -> np.ndarray:
+    matrix = np.eye(4)
+    matrix[:3, 3] = point
+    return matrix
 
 
 def test_legacy_actions(

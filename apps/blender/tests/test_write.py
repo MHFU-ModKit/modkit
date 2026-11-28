@@ -30,25 +30,29 @@ def model(two_mesh: bytes) -> Model:
 def held(write: ModuleType, model: Model) -> dict[int, Any]:
     """Each group as an untouched import holds it."""
     out = {}
-    for g in model.groups:
-        skin = g.skin
+    for group in model.groups:
+        skin = group.skin
         influences = [
-            [(int(j), float(w)) for j, w in zip(js, ws, strict=True) if w > 0]
-            for js, ws in zip(skin.joints, skin.weights, strict=True)
+            [
+                (int(joint), float(weight))
+                for joint, weight in zip(joints, weights, strict=True)
+                if weight > 0
+            ]
+            for joints, weights in zip(skin.joints, skin.weights, strict=True)
         ]
-        normals = np.zeros((g.n_vertices, 3)) if g.normals is None else g.normals
+        normals = np.zeros((group.n_vertices, 3)) if group.normals is None else group.normals
         length = np.linalg.norm(normals, axis=1, keepdims=True)
         normals = normals / np.where(length > 0, length, 1.0)
-        uvs = None if g.uvs is None else g.uvs[g.triangles]
-        turned = np.zeros(g.n_vertices, dtype=bool)
-        out[g.index] = write.Geometry(
-            g.positions.copy(), g.triangles.copy(), normals, turned, uvs, influences
+        uvs = None if group.uvs is None else group.uvs[group.triangles]
+        turned = np.zeros(group.n_vertices, dtype=bool)
+        out[group.index] = write.Geometry(
+            group.positions.copy(), group.triangles.copy(), normals, turned, uvs, influences
         )
     return out
 
 
 def export(write: ModuleType, model: Model, groups: dict[int, Any] | None = None, **kw: Any) -> Any:
-    clips = kw.pop("clips", {c.slot: c.source for c in model.clips})
+    clips = kw.pop("clips", {clip.slot: clip.source for clip in model.clips})
     skeleton = kw.pop("skeleton", model.skeleton)
     return write.write(model, skeleton, held(write, model) if groups is None else groups, clips)
 
@@ -66,8 +70,10 @@ def test_move_vertex(write: ModuleType, model: Model) -> None:
     back = Model.from_bytes(out.pac, "back")
     step = 256.0 / 32768
     assert np.abs(back.groups[1].positions - groups[1].positions).max() <= step / 2 + 1e-9
-    for g in (0, 2):
-        assert np.array_equal(back.groups[g].positions, model.groups[g].positions)
+    for group_index in (0, 2):
+        assert np.array_equal(
+            back.groups[group_index].positions, model.groups[group_index].positions
+        )
 
 
 def test_turn_normal_and_uv(write: ModuleType, model: Model) -> None:
@@ -103,10 +109,10 @@ def test_new_joint_rebuilds_and_repatches(write: ModuleType, model: Model) -> No
     back = Model.from_bytes(out.pac, "back")
     pmo = Pmo.from_bytes(Pac.from_bytes(out.pac).entries[1])
     assert pmo.palette(2)[:2] == [1, 2] and pmo.groups()[2].bones
-    for g in (1, 2):
-        want, got = model.groups[g].skin, back.groups[g].skin
+    for group_index in (1, 2):
+        want, got = model.groups[group_index].skin, back.groups[group_index].skin
         want_joints = want.joints.copy()
-        if g == 1:
+        if group_index == 1:
             want_joints[0, 0] = 0
         assert np.array_equal(got.joints[got.weights > 0], want_joints[want.weights > 0])
 
@@ -124,11 +130,13 @@ def test_added_geometry(write: ModuleType, model: Model) -> None:
     assert out.rebuilt == [1] and len(out.pac) > len(model.pac or b"")
     assert len(out.pac) % write.PAD == 0
     back = Model.from_bytes(out.pac, "back")
-    assert [g.n_vertices for g in back.groups] == [3, 5, 4]
-    assert [g.n_faces for g in back.groups] == [1, 3, 2]
+    assert [group.n_vertices for group in back.groups] == [3, 5, 4]
+    assert [group.n_faces for group in back.groups] == [1, 3, 2]
     assert np.allclose(back.groups[1].positions, geo.positions, atol=256 / 32768)
     raw = Pac.from_bytes(out.pac).entries[1]
-    meshes, groups_at = (int.from_bytes(raw[at : at + 4], "little") for at in (0x20, 0x24))
+    meshes, groups_at = (
+        int.from_bytes(raw[offset : offset + 4], "little") for offset in (0x20, 0x24)
+    )
     assert groups_at - meshes == 0x30, "two 0x18 mesh records"
     assert back.clips[0].source == model.clips[0].source
 
@@ -142,7 +150,10 @@ def test_seam_splits(write: ModuleType, model: Model) -> None:
     back = Model.from_bytes(out.pac, "back").groups[1]
     assert (back.n_vertices, back.n_faces) == (5, 2)
     assert back.uvs is not None
-    corner = {tuple(back.uvs[v]) for v in np.flatnonzero((back.positions == (10, 120, 0)).all(1))}
+    corner = {
+        tuple(back.uvs[vertex])
+        for vertex in np.flatnonzero((back.positions == (10, 120, 0)).all(1))
+    }
     assert corner == {(0.0, 1.0), (0.25, 0.75)}
 
 
@@ -198,13 +209,15 @@ def test_donor(write: ModuleType, donor: bytes) -> None:
     out = export(write, model)
     entries = Pac.from_bytes(out.pac).entries
     skeleton = Skeleton.from_bytes(entries[0])
-    assert skeleton.magic == FU_MAGIC and {b.name for b in skeleton.bones} == {None}
-    assert [b.position for b in skeleton.bones] == [b.position for b in model.skeleton.bones]
-    assert entries[2] == next(e for e in Pac.from_bytes(source).entries if Tmh.sniff(e))
+    assert skeleton.magic == FU_MAGIC and {bone.name for bone in skeleton.bones} == {None}
+    assert [bone.position for bone in skeleton.bones] == [
+        bone.position for bone in model.skeleton.bones
+    ]
+    assert entries[2] == next(entry for entry in Pac.from_bytes(source).entries if Tmh.sniff(entry))
     assert len(out.pac) % write.PAD == 0 and "manifest" in out.notes[0]
     back = Model.from_bytes(out.pac, "back")
     assert back.game == "mhfu" and back.clips == []
-    assert [g.n_vertices for g in back.groups] == [4] and back.groups[0].n_faces == 2
+    assert [group.n_vertices for group in back.groups] == [4] and back.groups[0].n_faces == 2
     assert np.allclose(back.groups[0].positions, model.groups[0].positions)
     with pytest.raises(write.ExportError, match="port"):
         write.place(out.pac, model)

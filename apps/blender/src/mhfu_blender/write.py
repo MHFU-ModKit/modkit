@@ -117,7 +117,7 @@ def skeleton(model: Model, joints: ArrayLike) -> Skeleton:
     bones = []
     for bone, offset in zip(source.bones, local, strict=True):
         if np.abs(offset - bone.position).max() > BIND_EPS:
-            x, y, z = (float(np.float32(c)) for c in offset)
+            x, y, z = (float(np.float32(component)) for component in offset)
             bone = replace(bone, position=(x, y, z))
         bones.append(bone)
     return replace(source, bones=bones)
@@ -154,8 +154,8 @@ def place(data: bytes, model: Model, root: str | None = None, file_id: int | Non
     try:
         fid = file_id if file_id is not None else inject.file_id_from_name(model.name)
         folder = inject.default_inject_dir(True, root)
-    except (ValueError, FileNotFoundError) as e:
-        raise ExportError(str(e)) from None
+    except (ValueError, FileNotFoundError) as error:
+        raise ExportError(str(error)) from None
     grown = len(data) > len(model.pac)
     put = inject.write_relocate_bytes if grown else inject.write_inject_bytes
     return Placed(put(data, fid, folder, orig=model.pac), fid, grown)
@@ -177,8 +177,8 @@ def _mhfu(
     for slot, clip in sorted(clips.items()):
         try:
             anim = motion.put(anim, slot, clip, skeleton)
-        except ValueError as e:
-            raise ExportError(str(e)) from None
+        except ValueError as error:
+            raise ExportError(str(error)) from None
     before = constraints.validate(
         pmo.Pmo.from_bytes(entries[MODEL]), model.skeleton, model.anim, model.skeleton
     )
@@ -203,22 +203,22 @@ def _geometry(
 ) -> list[int]:
     """Write `edits` into `out`'s groups; the groups rebuilt."""
     table = out.groups()
-    palettes = [out.palette(g) for g in range(len(table))]
+    palettes = [out.palette(group_index) for group_index in range(len(table))]
     rebuilt, cleared = [], []
-    for g, group in enumerate(table):
-        edit = edits.get(g)
+    for group_index, group in enumerate(table):
+        edit = edits.get(group_index)
         if edit is None:
             group.block.clear(keep_layout=True)
-            cleared.append(g)
+            cleared.append(group_index)
             continue
-        geo = _split(g, edit, notes)
-        _bounds(geo, out.scale_of(g), g)
-        same = len(geo.positions) == groups[g].n_vertices and np.array_equal(
-            geo.triangles, groups[g].triangles
+        geo = _split(group_index, edit, notes)
+        _bounds(geo, out.scale_of(group_index), group_index)
+        same = len(geo.positions) == groups[group_index].n_vertices and np.array_equal(
+            geo.triangles, groups[group_index].triangles
         )
-        if not (same and _in_place(out, g, geo, palettes[g])):
-            _rebuild(out, g, geo)
-            rebuilt.append(g)
+        if not (same and _in_place(out, group_index, geo, palettes[group_index])):
+            _rebuild(out, group_index, geo)
+            rebuilt.append(group_index)
     if cleared:
         notes.append(f"groups {few(cleared)} have no object: they draw nothing")
     if rebuilt:
@@ -226,27 +226,27 @@ def _geometry(
     return rebuilt
 
 
-def _in_place(out: pmo.Pmo, g: int, geo: _Mesh, palette: list[int]) -> bool:
-    """Write `geo` into group `g`'s own vertices; False where its weights need joints the
+def _in_place(out: pmo.Pmo, group_index: int, geo: _Mesh, palette: list[int]) -> bool:
+    """Write `geo` into group `group_index`'s own vertices; False where its weights need joints the
     group's palette lacks, which only a rebuild gives them."""
-    vertices = out.groups()[g].block.vertices
-    vt = vertices.vtype
-    lay = vt.layout
-    if vt.morph_count != 1 or vt.through:
+    vertices = out.groups()[group_index].block.vertices
+    vtype = vertices.vtype
+    lay = vtype.layout
+    if vtype.morph_count != 1 or vtype.through:
         return False
-    weights = _new_weights(vertices, geo.influences, palette, g)
+    weights = _new_weights(vertices, geo.influences, palette, group_index)
     if weights is None:
         return False
-    for i, row in weights.items():
-        vertices.weight[i] = row
-    vertices.position = quantize(geo.positions.tolist(), out.scale_of(g), lay.position)
+    for row_index, row in weights.items():
+        vertices.weight[row_index] = row
+    vertices.position = quantize(geo.positions.tolist(), out.scale_of(group_index), lay.position)
     if lay.normal is not None:
         turned = np.asarray(geo.turned & np.isfinite(geo.normals).all(axis=1))
         normals = geo.normals[turned].tolist()
         _rows(vertices.normal, quantize(normals, (1.0, 1.0, 1.0), lay.normal), turned)
     if lay.texture is not None and geo.uvs is not None:
         kept = np.asarray(~np.isnan(geo.uvs).any(axis=1))
-        uvs = (geo.uvs[kept] / _uv_scale(out, g)).tolist()
+        uvs = (geo.uvs[kept] / _uv_scale(out, group_index)).tolist()
         _rows(vertices.texture, quantize(uvs, (1.0, 1.0), lay.texture), kept)
     return True
 
@@ -255,40 +255,40 @@ def _new_weights(
     vertices: Vertices,
     influences: Sequence[Sequence[tuple[int, float]]],
     palette: list[int],
-    g: int,
+    group_index: int,
 ) -> dict[int, tuple[float, ...]] | None:
     """The weight rows of the vertices whose weights changed, over the palette's slots; None
     where a joint is in no slot. A rigid group's vertices must stay on its one joint."""
-    vt = vertices.vtype
-    if not vt.weight:
+    vtype = vertices.vtype
+    if not vtype.weight:
         rigid = _weights([(palette[0], 1.0)] if palette else [])
         same = all(_close(_weights(row), rigid) for row in influences)
         return {} if same else None
-    lay = vt.layout.weight
+    lay = vtype.layout.weight
     assert lay is not None
-    slots = (palette + [-1] * vt.weight_count)[: vt.weight_count]
+    slots = (palette + [-1] * vtype.weight_count)[: vtype.weight_count]
     out = {}
-    for i, (stored, row) in enumerate(zip(vertices.weights(), influences, strict=True)):
+    for row_index, (stored, row) in enumerate(zip(vertices.weights(), influences, strict=True)):
         new = _weights(row)
         if _close(_weights(list(zip(slots, stored, strict=True))), new):
             continue
-        _weighted(g, [new])
-        weights = [0.0] * vt.weight_count
-        for joint, w in new.items():
+        _weighted(group_index, [new])
+        weights = [0.0] * vtype.weight_count
+        for joint, weight in new.items():
             if joint not in slots:
                 return None
-            weights[slots.index(joint)] += w
-        out[i] = quantize_weights([weights], lay)[0]
+            weights[slots.index(joint)] += weight
+        out[row_index] = quantize_weights([weights], lay)[0]
     return out
 
 
-def _rebuild(out: pmo.Pmo, g: int, geo: _Mesh) -> None:
-    group = out.groups()[g]
-    part = _part(g, geo, 0, _uv_scale(out, g))
+def _rebuild(out: pmo.Pmo, group_index: int, geo: _Mesh) -> None:
+    group = out.groups()[group_index]
+    part = _part(group_index, geo, 0, _uv_scale(out, group_index))
     try:
-        new = mesh.group(Skinned(part, part.influences), out.scale_of(g), group.material)
-    except ValueError as e:
-        raise ExportError(f"group {g}: {e}") from None
+        new = mesh.group(Skinned(part, part.influences), out.scale_of(group_index), group.material)
+    except ValueError as error:
+        raise ExportError(f"group {group_index}: {error}") from None
     group.block, group.bones = new.block, new.bones
 
 
@@ -296,14 +296,18 @@ def _repatch(table: list[pmo.Group], palettes: list[list[int]], rebuilt: set[int
     """Give each group not rebuilt the palette slots it had: the palette runs on from group to
     group, and a rebuilt group's patch changes what the ones after it inherit."""
     running: dict[int, int] = {}
-    for g, group in enumerate(table):
+    for group_index, group in enumerate(table):
         running.update(group.bones)
-        if g in rebuilt:
+        if group_index in rebuilt:
             continue
-        vt = group.block.vertices.vtype
-        had = palettes[g]
-        wanted = range(min(vt.weight_count if vt.weight else 1, len(had)))
-        fix = [BoneSlot(s, had[s]) for s in wanted if had[s] >= 0 and running.get(s) != had[s]]
+        vtype = group.block.vertices.vtype
+        had = palettes[group_index]
+        wanted = range(min(vtype.weight_count if vtype.weight else 1, len(had)))
+        fix = [
+            BoneSlot(slot_index, had[slot_index])
+            for slot_index in wanted
+            if had[slot_index] >= 0 and running.get(slot_index) != had[slot_index]
+        ]
         if fix:
             group.bones = [*group.bones, *fix]
             running.update(fix)
@@ -316,30 +320,35 @@ def _donor(model: Model, skeleton: Skeleton, groups: Mapping[int, Geometry]) -> 
     assert model.pac is not None
     entries = Pac.from_bytes(model.pac).entries
     scale = mesh.donor(model.pac, model.geometry).scale
-    kept = [g for g in range(len(model.groups)) if g in groups]
+    kept = [group_index for group_index in range(len(model.groups)) if group_index in groups]
     notes: list[str] = []
     skinned = []
-    for g in kept:
-        part = _part(g, _split(g, groups[g], notes), model.groups[g].material or 0, (1.0, 1.0))
+    for group_index in kept:
+        part = _part(
+            group_index,
+            _split(group_index, groups[group_index], notes),
+            model.groups[group_index].material or 0,
+            (1.0, 1.0),
+        )
         skinned.append(Skinned(part, part.influences))
-    over = mesh.overflow([s.part for s in skinned], scale)
+    over = mesh.overflow([part.part for part in skinned], scale)
     if over:
-        o = over[0]
+        first_over = over[0]
         raise ExportError(
             f"{len(over)} positions outside the model's {_box(scale)} box, first group "
-            f"{kept[o.group]} vertex {o.vertex}"
+            f"{kept[first_over.group]} vertex {first_over.vertex}"
         )
-    bones = [replace(b, name=None) for b in skeleton.bones]
+    bones = [replace(bone, name=None) for bone in skeleton.bones]
     fu_skeleton = Skeleton(bones, list(skeleton.params), magic=FU_MAGIC)
     try:
         out = mesh.build(skinned, scale, tip=rig.tip_of(fu_skeleton))
-    except ValueError as e:
-        raise ExportError(str(e)) from None
+    except ValueError as error:
+        raise ExportError(str(error)) from None
     notes[:0] = ["no clips: an in-game monster from an MHP3rd one is a port, built from a manifest"]
     results = _judge(constraints.validate(out, fu_skeleton), [])
-    tmh = next((e for e in entries if Tmh.sniff(e)), b"")
+    tmh = next((entry for entry in entries if Tmh.sniff(entry)), b"")
     pac = [fu_skeleton.to_bytes(), out.to_bytes(), tmh, EMPTY_ANIM.to_bytes()]
-    dropped = [g for g in range(len(model.groups)) if g not in groups]
+    dropped = [group_index for group_index in range(len(model.groups)) if group_index not in groups]
     if dropped:
         notes.append(f"groups {few(dropped)} have no object: left out")
     return Written(_padded(Pac(pac).to_bytes(), 0), results, kept, notes)
@@ -348,7 +357,7 @@ def _donor(model: Model, skeleton: Skeleton, groups: Mapping[int, Geometry]) -> 
 # shared
 
 
-def _split(g: int, geo: Geometry, notes: list[str]) -> _Mesh:
+def _split(group_index: int, geo: Geometry, notes: list[str]) -> _Mesh:
     """`geo` with one UV per vertex: a vertex whose corners carry several keeps its first corner's
     and gets a copy, appended, for each other UV."""
     triangles = np.asarray(geo.triangles, dtype=np.int64).reshape(-1, 3)
@@ -356,93 +365,101 @@ def _split(g: int, geo: Geometry, notes: list[str]) -> _Mesh:
     if geo.uvs is None:
         return _Mesh(geo.positions, triangles, geo.normals, geo.turned, None, influences)
     corners = np.asarray(geo.uvs, dtype=np.float64).reshape(-1, 2)
-    n = len(geo.positions)
-    uvs = np.full((n, 2), np.nan)
-    claimed = np.zeros(n, dtype=bool)
+    vertex_count = len(geo.positions)
+    uvs = np.full((vertex_count, 2), np.nan)
+    claimed = np.zeros(vertex_count, dtype=bool)
     target: dict[tuple[int, float, float], int] = {}
     copies: list[int] = []
     flat = triangles.ravel().copy()
-    for c, (v, (u, w)) in enumerate(zip(flat.tolist(), corners.tolist(), strict=True)):
-        to = target.get((v, u, w))
-        if to is None:
-            if claimed[v]:
-                to = n + len(copies)
-                copies.append(c)
+    for corner, (vertex, (tex_u, tex_v)) in enumerate(
+        zip(flat.tolist(), corners.tolist(), strict=True)
+    ):
+        new_index = target.get((vertex, tex_u, tex_v))
+        if new_index is None:
+            if claimed[vertex]:
+                new_index = vertex_count + len(copies)
+                copies.append(corner)
             else:
-                to, claimed[v] = v, True
-                uvs[v] = u, w
-            target[v, u, w] = to
-        flat[c] = to
+                new_index, claimed[vertex] = vertex, True
+                uvs[vertex] = tex_u, tex_v
+            target[vertex, tex_u, tex_v] = new_index
+        flat[corner] = new_index
     if not copies:
         return _Mesh(geo.positions, triangles, geo.normals, geo.turned, uvs, influences)
     source = triangles.ravel()[copies]
-    notes.append(f"group {g}: {len(copies)} vertices split along UV seams")
+    notes.append(f"group {group_index}: {len(copies)} vertices split along UV seams")
     return _Mesh(
         np.vstack([geo.positions, geo.positions[source]]),
         flat.reshape(-1, 3),
         np.vstack([geo.normals, geo.normals[source]]),
         np.concatenate([geo.turned, geo.turned[source]]),
         np.vstack([uvs, corners[copies]]),
-        influences + [influences[v] for v in source.tolist()],
+        influences + [influences[vertex] for vertex in source.tolist()],
     )
 
 
-def _part(g: int, geo: _Mesh, texture: int, uv_scale: tuple[float, float]) -> Part:
-    """Group `g`'s `geo` as a part to build a group from; a value Blender lacks is zero."""
+def _part(group_index: int, geo: _Mesh, texture: int, uv_scale: tuple[float, float]) -> Part:
+    """Group `group_index`'s `geo` as a part to build a group from; a value Blender lacks is
+    zero."""
     normals = np.nan_to_num(geo.normals)
     uvs = np.zeros((len(geo.positions), 2)) if geo.uvs is None else np.nan_to_num(geo.uvs)
-    influences = _weighted(g, [_weights(row) for row in geo.influences])
+    influences = _weighted(group_index, [_weights(row) for row in geo.influences])
     return Part(
         _vec3(geo.positions),
         _vec3(normals),
-        [(u, v) for u, v in (uvs / uv_scale).tolist()],
+        [(tex_u, tex_v) for tex_u, tex_v in (uvs / uv_scale).tolist()],
         [],
-        [(a, b, c) for a, b, c in np.asarray(geo.triangles).tolist()],
+        [
+            (first_vertex, second_vertex, third_vertex)
+            for first_vertex, second_vertex, third_vertex in np.asarray(geo.triangles).tolist()
+        ],
         [sorted(row.items()) for row in influences],
         texture,
     )
 
 
-def _weighted(g: int, rows: list[dict[int, float]]) -> list[dict[int, float]]:
+def _weighted(group_index: int, rows: list[dict[int, float]]) -> list[dict[int, float]]:
     """`rows`; raises where a vertex has no weight, which collapses it to the origin."""
-    bare = [i for i, row in enumerate(rows) if not row]
+    bare = [row_index for row_index, row in enumerate(rows) if not row]
     if bare:
-        raise ExportError(f"group {g}: {len(bare)} vertices have no weight; weight them")
+        raise ExportError(f"group {group_index}: {len(bare)} vertices have no weight; weight them")
     return rows
 
 
 def _weights(row: Sequence[tuple[int, float]]) -> dict[int, float]:
     """Joint to weight, normalised; slots of no joint and weights the import drops left out."""
     out: dict[int, float] = {}
-    for joint, w in row:
-        if joint >= 0 and w > fk.WEIGHT_EPS:
-            out[joint] = out.get(joint, 0.0) + float(w)
+    for joint, weight in row:
+        if joint >= 0 and weight > fk.WEIGHT_EPS:
+            out[joint] = out.get(joint, 0.0) + float(weight)
     total = sum(out.values())
-    return {j: w / total for j, w in out.items()} if total > 0 else {}
+    return {joint: weight / total for joint, weight in out.items()} if total > 0 else {}
 
 
-def _close(a: Mapping[int, float], b: Mapping[int, float]) -> bool:
-    return all(abs(a.get(j, 0.0) - b.get(j, 0.0)) <= WEIGHT_EPS for j in {*a, *b})
+def _close(left: Mapping[int, float], right: Mapping[int, float]) -> bool:
+    return all(
+        abs(left.get(joint, 0.0) - right.get(joint, 0.0)) <= WEIGHT_EPS for joint in {*left, *right}
+    )
 
 
 def _rows(target: list[Row], rows: list[Row], mask: NDArray[np.bool_]) -> None:
-    for i, row in zip(np.flatnonzero(mask), rows, strict=True):
-        target[i] = row
+    for row_index, row in zip(np.flatnonzero(mask), rows, strict=True):
+        target[row_index] = row
 
 
-def _bounds(geo: _Mesh, scale: Vec3, g: int) -> None:
+def _bounds(geo: _Mesh, scale: Vec3, group_index: int) -> None:
     part = Part(_vec3(geo.positions), [], [], [], [], [], 0)
     over = mesh.overflow([part], scale)
     if over:
         raise ExportError(
-            f"group {g}: {len(over)} positions outside the model's {_box(scale)} box, "
+            f"group {group_index}: {len(over)} positions outside the model's {_box(scale)} box, "
             f"first vertex {over[0].vertex}"
         )
 
 
-def _uv_scale(out: pmo.Pmo, g: int) -> tuple[float, float]:
-    su, sv = out.mesh_of(g).uv_scale
-    return su or 1.0, sv or 1.0
+def _uv_scale(out: pmo.Pmo, group_index: int) -> tuple[float, float]:
+    scale_u, scale_v = out.mesh_of(group_index).uv_scale
+    return scale_u or 1.0, scale_v or 1.0
 
 
 def _judge(
@@ -450,7 +467,7 @@ def _judge(
 ) -> list[constraints.Result]:
     """`after` less its errors; raises on an error `before` lacks."""
     known = set(before)
-    errors = [r for r in after if r.level == "error" and r not in known]
+    errors = [result for result in after if result.level == "error" and result not in known]
     if errors:
         raise ExportError("\n".join(map(str, errors)))
     return after
@@ -467,7 +484,7 @@ def _vec3(rows: Floats) -> list[Vec3]:
 
 
 def _box(scale: Vec3) -> str:
-    return "x".join(f"{2 * s:g}" for s in scale)
+    return "x".join(f"{2 * half_size:g}" for half_size in scale)
 
 
 def few(items: Sequence[int], limit: int = 8) -> str:
