@@ -46,12 +46,12 @@ class Spawner:
     @property
     def ids(self) -> list[int]:
         """The distinct literal ids."""
-        return sorted({s.id for s in self.sites if s.id is not None})
+        return sorted({site.id for site in self.sites if site.id is not None})
 
     @property
     def literal(self) -> int:
         """Sites passing a literal id."""
-        return sum(s.id is not None for s in self.sites)
+        return sum(site.id is not None for site in self.sites)
 
     @property
     def moveset(self) -> bool:
@@ -61,10 +61,12 @@ class Spawner:
 def family(code: Code) -> dict[int, Spawner]:
     """Every ATTACK_SPAWNERS function the overlay calls, with its call sites."""
     out: dict[int, Spawner] = {}
-    for c in code.calls:
-        if c.target is not None and c.target in SPAWNERS:
-            sp = out.setdefault(c.target, Spawner(c.target))
-            sp.sites.append(Site(c.site, literal(code, c.site, ID), code.function(c.site).start))
+    for call in code.calls:
+        if call.target is not None and call.target in SPAWNERS:
+            spawn_info = out.setdefault(call.target, Spawner(call.target))
+            spawn_info.sites.append(
+                Site(call.site, literal(code, call.site, ID), code.function(call.site).start)
+            )
     return dict(sorted(out.items()))
 
 
@@ -72,7 +74,7 @@ def spawner(code: Code) -> Spawner | None:
     """The species' own spawner: of those called like a moveset, the one with the most
     literal sites. None for em01 and em33, which have no attack table either."""
     return max(
-        (s for s in family(code).values() if s.moveset),
+        (candidate for candidate in family(code).values() if candidate.moveset),
         key=lambda s: (s.literal, -s.fn),
         default=None,
     )
@@ -80,26 +82,34 @@ def spawner(code: Code) -> Spawner | None:
 
 def extras(code: Code, main: Spawner | None) -> list[Spawner]:
     """The other spawners the overlay calls (em75's projectiles); not joined to a table."""
-    return [s for fn, s in family(code).items() if main is None or fn != main.fn]
+    return [
+        extra
+        for function_start, extra in family(code).items()
+        if main is None or function_start != main.fn
+    ]
 
 
 def by_handler(code: Code) -> dict[int, list[int]]:
     """Function -> the literal attack ids it passes to the species' spawner."""
-    sp = spawner(code)
+    spawn_info = spawner(code)
     out: dict[int, set[int]] = defaultdict(set)
-    for s in [] if sp is None else sp.sites:
-        if s.id is not None:
-            out[s.fn].add(s.id)
-    return {fn: sorted(ids) for fn, ids in sorted(out.items())}
+    for site in [] if spawn_info is None else spawn_info.sites:
+        if site.id is not None:
+            out[site.fn].add(site.id)
+    return {function_start: sorted(ids) for function_start, ids in sorted(out.items())}
 
 
-def fit(sp: Spawner | None, table: AttackTable | None) -> str:
+def fit(spawn_info: Spawner | None, table: AttackTable | None) -> str:
     """How far the spawner's ids join the table: `measured` (em75, traced in the running game),
     `consistent`, `ids_exceed_table`, `no_spawner` or `no_table`."""
-    if sp is None:
+    if spawn_info is None:
         return "no_spawner"
     if table is None:
         return "no_table"
-    if sp.fn == a.TIGREX_ATTACK_SPAWN:
+    if spawn_info.fn == a.TIGREX_ATTACK_SPAWN:
         return "measured"
-    return "consistent" if sp.ids and sp.ids[-1] < len(table.attacks) else "ids_exceed_table"
+    return (
+        "consistent"
+        if spawn_info.ids and spawn_info.ids[-1] < len(table.attacks)
+        else "ids_exceed_table"
+    )

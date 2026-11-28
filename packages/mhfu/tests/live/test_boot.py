@@ -52,53 +52,53 @@ class Boot:
                 self.fake.poke("B", a.MAP_SUBSECTION, 35)
 
 
-def test_cold_boot_to_the_village(s, fake):
+def test_cold_boot_to_the_village(live_session, fake):
     Boot(fake)
-    boot.to_village(s, "deutsch")
-    assert s.game.language_cursor == boot.LANGUAGES.index("deutsch")
-    assert s.game.scene == a.SCENE_VILLAGE
+    boot.to_village(live_session, "deutsch")
+    assert live_session.game.language_cursor == boot.LANGUAGES.index("deutsch")
+    assert live_session.game.scene == a.SCENE_VILLAGE
     assert fake.presses == ["down", "down", "cross", "start"] + ["cross"] * 4
 
 
-def test_logos_that_flash_a_village_scene(s, fake):
+def test_logos_that_flash_a_village_scene(live_session, fake):
     Boot(fake)
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)  # the logos reuse village scene ids
-    boot.to_village(s, "english")
-    assert s.game.scene == a.SCENE_VILLAGE
+    boot.to_village(live_session, "english")
+    assert live_session.game.scene == a.SCENE_VILLAGE
 
 
-def test_main_menu_is_a_no_op_on_the_main_menu(s, fake):
+def test_main_menu_is_a_no_op_on_the_main_menu(live_session, fake):
     fake.poke("B", a.SCREEN_STATE, Screen.MENU)
-    boot.boot_to_main_menu(s)
+    boot.boot_to_main_menu(live_session)
     assert fake.presses == []
 
 
-def test_past_the_title_in_the_village(s, fake):
+def test_past_the_title_in_the_village(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_VILLAGE)
     fake.poke("I", a.PLAYER_ENTITY + a.ENTITY.VTABLE, a.PLAYER_ENTITY_VTABLE)
-    assert not boot.boot_to_title(s)
+    assert not boot.boot_to_title(live_session)
     with pytest.raises(RuntimeError, match="past the title"):
-        boot.boot_to_main_menu(s)
+        boot.boot_to_main_menu(live_session)
     assert fake.presses == []
 
 
-def test_unknown_language(s):
+def test_unknown_language(live_session):
     with pytest.raises(ValueError, match="one of"):
-        boot.select_language(s, "german")
+        boot.select_language(live_session, "german")
 
 
 @pytest.mark.parametrize("fake", [True], indirect=True)
-def test_fast_forward(s, fake):
+def test_fast_forward(live_session, fake):
     speeds = []
     fake.on_press.append(lambda _: speeds.append(fake.fast_forward))
     Boot(fake)
-    with boot.fast_forward(s) as fast:
-        assert fast and boot.is_fast(s)
-        boot.to_village(s, "deutsch")
-    assert not boot.is_fast(s)
+    with boot.fast_forward(live_session) as fast:
+        assert fast and boot.is_fast(live_session)
+        boot.to_village(live_session, "deutsch")
+    assert not boot.is_fast(live_session)
     assert speeds == [True] * 3 + [False] + [True] * 4  # the title at the game's own rate
 
 
-def test_stock_ppsspp_runs_at_its_own_rate(s):
-    with boot.fast_forward(s) as fast:
-        assert not fast and not boot.is_fast(s)
+def test_stock_ppsspp_runs_at_its_own_rate(live_session):
+    with boot.fast_forward(live_session) as fast:
+        assert not fast and not boot.is_fast(live_session)

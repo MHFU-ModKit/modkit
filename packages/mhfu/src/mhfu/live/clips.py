@@ -37,7 +37,7 @@ from ..structs import BigMonster, ClipBlock
 from .quests import Log
 from .rig import Rig, big_monsters
 from .session import Launcher, Session
-from .shell_anim import Bridge, Op
+from .shell_anim import Bridge, Opcode
 
 EMPTY = 0xFFFF_FFFF
 """A slot table's empty slot."""
@@ -81,16 +81,19 @@ class Pack:
             raise ValueError(f"no animation pack at 0x{base:08X}")
         header = struct.unpack(f"<{2 * count}I", mem.read(base, 8 * count))
         streams = []
-        for s in range(count):
-            slots, at = header[2 * s : 2 * s + 2]
-            streams.append(struct.unpack(f"<{slots}I", mem.read(base + at, 4 * slots)))
+        for stream in range(count):
+            slots, offset = header[2 * stream : 2 * stream + 2]
+            streams.append(struct.unpack(f"<{slots}I", mem.read(base + offset, 4 * slots)))
         return cls(base, tuple(streams))
 
     def holding(self, node: int) -> tuple[tuple[int, int], ...]:
         """Every (stream, slot) whose clip is `node`."""
         off = node - self.base
         return tuple(
-            (s, i) for s, slots in enumerate(self.streams) for i, o in enumerate(slots) if o == off
+            (stream, slot)
+            for stream, slots in enumerate(self.streams)
+            for slot, slot_offset in enumerate(slots)
+            if slot_offset == off
         )
 
     def filled(self, stream: int, slot: int) -> bool:
@@ -105,9 +108,9 @@ class Pack:
         ACTION_INPUT_STEP would read the next part's streams."""
         parts = len(self.streams) * ENTRY_BANK // ACTION_INPUT_STEP
         return [
-            e
-            for e in range(ACTION_INPUT_STEP)
-            if any(self.filled(*entry_clip(e, k)) for k in range(parts))
+            entry
+            for entry in range(ACTION_INPUT_STEP)
+            if any(self.filled(*entry_clip(entry, part)) for part in range(parts))
         ]
 
 
@@ -162,9 +165,9 @@ class Expect:
 def read_expect(path: Path) -> dict[int, Expect]:
     """`mhfu-port slots <pac> -o FILE`: entry -> Expect, for the entries the port fills."""
     out = {}
-    with path.open(newline="") as f:
-        for row in csv.DictReader(f):
-            streams = tuple(int(s) for s in row["port_streams"].split())
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            streams = tuple(int(stream) for stream in row["port_streams"].split())
             if streams:
                 frames = int(row["port_frames"]) if row["port_frames"] else None
                 out[int(row["slot"])] = Expect(streams, frames)
@@ -176,19 +179,21 @@ def verdict(played: Played, expect: Expect | None) -> list[str]:
     bad = []
     if not played.dispatched:
         bad.append("no dispatch")
-    for p in played.parts:
-        if expect is not None and p.asked[0] not in expect.streams:
+    for part in played.parts:
+        if expect is not None and part.asked[0] not in expect.streams:
             continue
-        if not p.taken:
-            bad.append(f"part {p.part} was not dispatched")
-        elif p.empty:
-            bad.append(f"part {p.part} keeps {_places(p.held)}: {_place(p.asked)} is empty")
-        elif not p.resolved:
-            bad.append(f"part {p.part} plays {_places(p.held)}, not {_place(p.asked)}")
-        if expect is not None and expect.frames is not None and p.end != expect.frames:
-            bad.append(f"part {p.part} is {p.end:g} frames, the build {expect.frames}")
-        if not p.moved:
-            bad.append(f"part {p.part} stands at {p.phase:g}")
+        if not part.taken:
+            bad.append(f"part {part.part} was not dispatched")
+        elif part.empty:
+            bad.append(
+                f"part {part.part} keeps {_places(part.held)}: {_place(part.asked)} is empty"
+            )
+        elif not part.resolved:
+            bad.append(f"part {part.part} plays {_places(part.held)}, not {_place(part.asked)}")
+        if expect is not None and expect.frames is not None and part.end != expect.frames:
+            bad.append(f"part {part.part} is {part.end:g} frames, the build {expect.frames}")
+        if not part.moved:
+            bad.append(f"part {part.part} stands at {part.phase:g}")
     return bad
 
 
@@ -200,37 +205,40 @@ def _places(held: tuple[tuple[int, int], ...]) -> str:
     return " / ".join(map(_place, held)) or "a clip outside the pack"
 
 
-def monster(s: Session, slot: int | None = None) -> tuple[int, BigMonster]:
+def monster(session: Session, slot: int | None = None) -> tuple[int, BigMonster]:
     """(registry slot, monster): `slot`'s, else the first big monster's."""
-    found = {m.base: m for m in big_monsters(s)}
-    for k, base in enumerate(s.game.registry):
-        if k and base in found and slot in (None, k):
-            return k, found[base]
+    found = {candidate.base: candidate for candidate in big_monsters(session)}
+    for index, base in enumerate(session.game.registry):
+        if index and base in found and slot in (None, index):
+            return index, found[base]
     where = f"slot {slot}" if slot is not None else "the entity registry"
     raise LookupError(f"no big monster in {where}")
 
 
-def bridge(s: Session) -> Bridge:
-    b = Bridge(s.mem)
-    if not b.reachable():
+def bridge(session: Session) -> Bridge:
+    link = Bridge(session.mem)
+    if not link.reachable():
         raise ConnectionError(
             "bridge not reachable: extra RAM is unmapped; it needs the plugin's memory=64 and "
             "cli_bridge.lua, from a cold boot"
         )
-    return b
+    return link
 
 
-def _left(m: BigMonster, pair: tuple[int, int]) -> bool:
-    return (m.main_state, m.sub_state) != pair
+def _left(big_monster: BigMonster, pair: tuple[int, int]) -> bool:
+    return (big_monster.main_state, big_monster.sub_state) != pair
 
 
-def _taken(m: BigMonster, entry: int) -> list[bool]:
+def _taken(big_monster: BigMonster, entry: int) -> list[bool]:
     """Per part, whether its input reads `entry`."""
-    return [input_action(v, k) == entry for k, v in enumerate(m.anim_input)]
+    return [
+        input_action(action_input, part) == entry
+        for part, action_input in enumerate(big_monster.anim_input)
+    ]
 
 
 def play(
-    s: Session,
+    session: Session,
     entry: int,
     *,
     slot: int | None = None,
@@ -245,61 +253,67 @@ def play(
 
     An entry the inputs already read restarts at once, and its dispatch shows as a part's
     cursor going back; on an empty entry nothing shows it."""
-    k, m = monster(s, slot)
-    link = link or bridge(s)
-    blocks = [ClipBlock.of(s.mem, m.base, p) for p in range(a.ENTITY.CLIP_BLOCKS.count)]
-    stale = any(_taken(m, entry))
-    if not link.request(s, Op.FORCE_ACTION, k, entry)[1]:
+    slot_index, big_monster = monster(session, slot)
+    link = link or bridge(session)
+    blocks = [
+        ClipBlock.at_part(session.mem, big_monster.base, part)
+        for part in range(a.ENTITY.CLIP_BLOCKS.count)
+    ]
+    stale = any(_taken(big_monster, entry))
+    if not link.request(session, Opcode.FORCE_ACTION, slot_index, entry)[1]:
         raise TimeoutError("no ack: the game is paused or cli_bridge.lua is not loaded")
-    pack = pack or Pack.read(s.mem, m.action_table)
-    before = [b.phase for b in blocks]
+    pack = pack or Pack.read(session.mem, big_monster.action_table)
+    before = [block.phase for block in blocks]
 
     def dispatched() -> bool:
-        taken = _taken(m, entry)
+        taken = _taken(big_monster, entry)
         if not stale:
             return any(taken)
-        return any(t and b.phase < was for t, b, was in zip(taken, blocks, before, strict=False))
+        return any(
+            is_taken and block.phase < was
+            for is_taken, block, was in zip(taken, blocks, before, strict=False)
+        )
 
-    start, kicked = s.now(), False
-    while not (done := dispatched()) and s.now() - start < timeout:
-        if not kicked and (stale or s.now() - start >= kick_after):
-            s.mem.write(m.base + a.ENTITY.PHASE, bytes(3))
+    start, kicked = session.now(), False
+    while not (done := dispatched()) and session.now() - start < timeout:
+        if not kicked and (stale or session.now() - start >= kick_after):
+            session.mem.write(big_monster.base + a.ENTITY.PHASE, bytes(3))
             kicked = True
-        s.sleep(0.1)
-    waited = s.now() - start
-    s.sleep(SETTLE)
-    taken = _taken(m, entry)
-    pair = (m.main_state, m.sub_state)
-    blocks = [b for b in blocks if b.node]
-    phases = [b.phase for b in blocks]
-    s.sleep(WATCH)
+        session.sleep(0.1)
+    waited = session.now() - start
+    session.sleep(SETTLE)
+    taken = _taken(big_monster, entry)
+    pair = (big_monster.main_state, big_monster.sub_state)
+    blocks = [block for block in blocks if block.node]
+    phases = [block.phase for block in blocks]
+    session.sleep(WATCH)
     parts = []
-    for p, b in enumerate(blocks):
-        end, phase, node = b.end, b.phase, b.node
+    for part, block in enumerate(blocks):
+        end, phase, node = block.end, block.phase, block.node
         parts.append(
             Part(
-                p,
-                taken[p],
-                entry_clip(entry, p),
+                part,
+                taken[part],
+                entry_clip(entry, part),
                 pack.holding(node),
-                not pack.filled(*entry_clip(entry, p)),
+                not pack.filled(*entry_clip(entry, part)),
                 end,
-                b.speed,
+                block.speed,
                 phase,
-                phase != phases[p] or phase >= end,
+                phase != phases[part] or phase >= end,
             )
         )
     return Played(entry, tuple(parts), done, kicked, waited, pair)
 
 
-def release(s: Session, slot: int | None = None, link: Bridge | None = None) -> bool:
+def release(session: Session, slot: int | None = None, link: Bridge | None = None) -> bool:
     """End a hold; False without an ack."""
-    k, _ = monster(s, slot)
-    return (link or bridge(s)).request(s, Op.CLEAR, k)[1]
+    slot_index, _ = monster(session, slot)
+    return (link or bridge(session)).request(session, Opcode.CLEAR, slot_index)[1]
 
 
 def sweep(
-    s: Session,
+    session: Session,
     entries: Iterable[int],
     *,
     slot: int | None = None,
@@ -310,24 +324,30 @@ def sweep(
     the brain has left the pair it was in: a handler may put the body back on its idle after the
     dispatch (the Tigrex's (0,8) and (0,9)), or dispatch every frame, which restarts a held clip
     each time. The hold ends when the sweep does."""
-    _, m = monster(s, slot)
-    link = bridge(s)
-    pack = Pack.read(s.mem, m.action_table)
+    _, big_monster = monster(session, slot)
+    link = bridge(session)
+    pack = Pack.read(session.mem, big_monster.action_table)
     try:
-        for e in entries:
-            for n in range(1, TRIES + 1):
-                p = play(
-                    s, e, slot=slot, link=link, pack=pack, kick_after=kick_after, timeout=timeout
+        for entry in entries:
+            for attempt in range(1, TRIES + 1):
+                played = play(
+                    session,
+                    entry,
+                    slot=slot,
+                    link=link,
+                    pack=pack,
+                    kick_after=kick_after,
+                    timeout=timeout,
                 )
-                if all(q.taken and q.moved for q in p.parts) or n == TRIES:
+                if all(part.taken and part.moved for part in played.parts) or attempt == TRIES:
                     break
-                release(s, slot, link)
-                s.sleep(RECOVER)
+                release(session, slot, link)
+                session.sleep(RECOVER)
                 with suppress(TimeoutError):
-                    s.wait(partial(_left, m, p.pair), LEAVE, "another pair")
-            yield replace(p, tries=n)
+                    session.wait(partial(_left, big_monster, played.pair), LEAVE, "another pair")
+            yield replace(played, tries=attempt)
     finally:
-        release(s, slot, link)
+        release(session, slot, link)
 
 
 # --- a port in the lane's game ---
@@ -397,9 +417,9 @@ def deploy(
         path.write_text(text, encoding="utf-8")
     wrote = list(out)
     if prx is not None:
-        to = mods.parent / PRX.name
-        to.write_bytes(prx.read_bytes())
-        wrote.append(to)
+        destination = mods.parent / PRX.name
+        destination.write_bytes(prx.read_bytes())
+        wrote.append(destination)
     return wrote
 
 
@@ -424,9 +444,9 @@ def ride(
     deploy(name, pac, host, replace, stick, prx, brain=brain)
     rig = Rig.open(launcher, quest=quest, rank=rank, log=log)
     try:
-        s = rig.s
-        s.wait(lambda: big_monsters(s), 30.0, "the port's monster")
-        bridge(s)
+        session = rig.s
+        session.wait(lambda: big_monsters(session), 30.0, "the port's monster")
+        bridge(session)
     except BaseException:
         rig.close()
         raise

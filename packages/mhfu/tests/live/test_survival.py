@@ -21,35 +21,38 @@ def spawn(fake):
     fake.poke("f", a.SPECIES_TABLE + 0x4B * a.SPECIES.stride + a.SPECIES.SIGHT_RADIUS, 5000.0)
 
 
-def test_big_monsters(s, fake):
+def test_big_monsters(live_session, fake):
     spawn(fake)
-    assert [m.base for m in survival.big_monsters(s)] == [TIGREX]
+    assert [monster.base for monster in survival.big_monsters(live_session)] == [TIGREX]
 
 
-def test_levers(s, fake):
+def test_levers(live_session, fake):
     spawn(fake)
-    survival.hold_timer(s)
-    survival.top_up_hp(s, 150)
-    survival.calm(s, survival.big_monsters(s))
+    survival.hold_timer(live_session)
+    survival.top_up_hp(live_session, 150)
+    survival.calm(live_session, survival.big_monsters(live_session))
     assert fake.peek("I", a.QUEST_SINGLETON + a.QUEST.TIMER) == (survival.FULL_TIMER,)
     assert fake.peek("I", a.QUEST_TIMER_MIRROR) == (survival.FULL_TIMER,)
     assert fake.peek("2H", a.PLAYER_ENTITY + a.ENTITY.HP_CAP) == (150, 0)
     assert fake.peek("H", a.PLAYER_ENTITY + a.ENTITY.HP) == (150,)
     assert fake.peek("f", TIGREX + a.ENTITY.ENGAGE) == (0.0,)
-    assert s.game.species(0x4B).sight_radius == 0.0
+    assert live_session.game.species(0x4B).sight_radius == 0.0
 
 
-def test_cull(s, fake):
+def test_cull(live_session, fake):
     spawn(fake)
     fake.poke("21I", a.ENTITY_REGISTRY, *[0, 0, 0, POPO, FAR_POPO, 0, 0, 0, 0, TIGREX] + [0] * 11)
     fake.poke("H", a.AREA_INDEX, AREA)
-    for e, section in ((POPO, AREA), (FAR_POPO, AREA + 1), (TIGREX, AREA)):
-        fake.poke("H", e + a.ENTITY.SECTION, section)
-        fake.poke("H", e + a.ENTITY.HP, 120)
-    assert survival.cull(s) == 1 and survival.cull(s) == 0
-    hp = [fake.peek("H", e + a.ENTITY.HP)[0] for e in (POPO, FAR_POPO, TIGREX)]
-    assert hp == [0, 120, 120], "the one in the player's section, never the big one"
-    with survival.Guard(s, tick=0.01, calm_monsters=False, cull_small=True) as guard:
+    for entity_address, section in ((POPO, AREA), (FAR_POPO, AREA + 1), (TIGREX, AREA)):
+        fake.poke("H", entity_address + a.ENTITY.SECTION, section)
+        fake.poke("H", entity_address + a.ENTITY.HP, 120)
+    assert survival.cull(live_session) == 1 and survival.cull(live_session) == 0
+    healths = [
+        fake.peek("H", entity_address + a.ENTITY.HP)[0]
+        for entity_address in (POPO, FAR_POPO, TIGREX)
+    ]
+    assert healths == [0, 120, 120], "the one in the player's section, never the big one"
+    with survival.Guard(live_session, tick=0.01, calm_monsters=False, cull_small=True) as guard:
         fake.poke("H", POPO + a.ENTITY.HP, 50)
         deadline = time.monotonic() + 5
         while guard.culled < 1 and time.monotonic() < deadline:
@@ -57,10 +60,10 @@ def test_cull(s, fake):
     assert guard.culled == 1 and "1 small monster(s) culled" in guard.report()
 
 
-def test_guard(s, fake):
+def test_guard(live_session, fake):
     spawn(fake)
     lines = []
-    with survival.Guard(s, tick=0.01, log=lines.append) as guard:
+    with survival.Guard(live_session, tick=0.01, log=lines.append) as guard:
         deadline = time.monotonic() + 5
         while guard.hp_writes < 3 and time.monotonic() < deadline:
             time.sleep(0.01)

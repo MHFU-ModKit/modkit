@@ -18,16 +18,16 @@ def reader(*parts: str, base: int = BASE):
     """A byte reader over hex strings laid end to end; past them is unmapped."""
     blob = bytes.fromhex("".join(parts))
 
-    def read(pc: int) -> int:
-        if not base <= pc < base + len(blob):
-            raise Unmapped(f"0x{pc:08X}")
-        return blob[pc - base]
+    def read(address: int) -> int:
+        if not base <= address < base + len(blob):
+            raise Unmapped(f"0x{address:08X}")
+        return blob[address - base]
 
     return read
 
 
-def names(r: script.Routine) -> list[str]:
-    return [i.mnemonic for i in r.insns]
+def names(routine: script.Routine) -> list[str]:
+    return [insn.mnemonic for insn in routine.insns]
 
 
 LENGTHS = [
@@ -66,9 +66,9 @@ LENGTHS = [
 ]
 
 
-@pytest.mark.parametrize(("hexed", "n"), LENGTHS)
-def test_length(hexed, n):
-    assert script.length(reader(hexed + "ee" * 8), BASE) == n
+@pytest.mark.parametrize(("hexed", "length"), LENGTHS)
+def test_length(hexed, length):
+    assert script.length(reader(hexed + "ee" * 8), BASE) == length
 
 
 def test_unknown_opcode():
@@ -79,22 +79,25 @@ def test_unknown_opcode():
 
 def test_table():
     assert len(script.OPCODES) == 130
-    for code, op in script.OPCODES.items():
-        assert op.code == code
-        assert op.kind in {"flow", "condition", "action", "state", "random", "wait", "other"}
-        assert op.marker in script.OPCODES
-        if op.coded:
-            marks = script.BLOCKS[op.shape]
-            assert set(op.lengths) == {0, *marks}
+    for code, opcode in script.OPCODES.items():
+        assert opcode.code == code
+        assert opcode.kind in {"flow", "condition", "action", "state", "random", "wait", "other"}
+        assert opcode.marker in script.OPCODES
+        if opcode.coded:
+            marks = script.BLOCKS[opcode.shape]
+            assert set(opcode.lengths) == {0, *marks}
             assert list(marks.values()).count("end") == 1
-    assert len({op.name for op in script.OPCODES.values()}) == 130
+    assert len({opcode.name for opcode in script.OPCODES.values()}) == 130
     assert script.OPCODES[0x85].marker == 0x80
-    assert {o.code for o in script.OPCODES.values() if o.flow is Flow.GOTO} == {0x04, 0x07}
+    assert {opcode.code for opcode in script.OPCODES.values() if opcode.flow is Flow.GOTO} == {
+        0x04,
+        0x07,
+    }
 
 
 def test_roles():
-    op = script.OPCODES[0x1C]
-    assert [op.role(s) for s in (0, 1, 2, 3, 4, None)] == [
+    opcode = script.OPCODES[0x1C]
+    assert [opcode.role(slot) for slot in (0, 1, 2, 3, 4, None)] == [
         "open",
         "mid",
         "mid",
@@ -102,7 +105,7 @@ def test_roles():
         None,
         None,
     ]
-    assert op.mnemonic(2) == "switch_hp.default" and op.mnemonic(0) == "switch_hp"
+    assert opcode.mnemonic(2) == "switch_hp.default" and opcode.mnemonic(0) == "switch_hp"
     assert script.OPCODES[0x80].mnemonic(0xFF) == "random.end"
     assert script.OPCODES[0x05].role(None) is None
 
@@ -138,8 +141,8 @@ def test_fetch_refs():
 
 
 def test_if_else():
-    r = script.decode(reader("3900", "05000100", "3901", "05000200", "3902", "ff00"), BASE)
-    assert r.clean and names(r) == [
+    routine = script.decode(reader("3900", "05000100", "3901", "05000200", "3902", "ff00"), BASE)
+    assert routine.clean and names(routine) == [
         "if_latch",
         "enter",
         "if_latch.else",
@@ -147,135 +150,149 @@ def test_if_else():
         "if_latch.end",
         "end.base",
     ]
-    assert [i.depth for i in r.insns] == [0, 1, 0, 1, 0, 0]
-    head = r.insns[0]
+    assert [insn.depth for insn in routine.insns] == [0, 1, 0, 1, 0, 0]
+    head = routine.insns[0]
     assert head.succ == (BASE + 2, BASE + 8)  # the true body and the else's body
-    assert r.insns[2].succ == (BASE + 14,)  # reaching else skips to after the end
-    assert r.insns[-1].succ == ()
+    assert routine.insns[2].succ == (BASE + 14,)  # reaching else skips to after the end
+    assert routine.insns[-1].succ == ()
 
 
 def test_if_nested_same_op():
     code = ("3900", "3900", "ff00", "3902", "3901", "05000100", "3902", "ff00")
-    r = script.decode(reader(*code), BASE)
-    assert r.clean
-    assert r.insns[0].succ[1] == BASE + 2 + 2 + 2 + 2 + 2  # past the outer else, not the inner end
-    assert [i.depth for i in r.insns] == [0, 1, 2, 1, 0, 1, 0, 0]
+    routine = script.decode(reader(*code), BASE)
+    assert routine.clean
+    assert (
+        routine.insns[0].succ[1] == BASE + 2 + 2 + 2 + 2 + 2
+    )  # past the outer else, not the inner end
+    assert [insn.depth for insn in routine.insns] == [0, 1, 2, 1, 0, 1, 0, 0]
     assert script.markers(reader(*code), BASE) == [BASE + 8, BASE + 14]
 
 
 def test_if_unlike_ops_nest():
-    r = script.decode(reader("3900", "0b0000", "0b02", "ff00", "3902", "ff00"), BASE)
-    assert r.clean and [i.depth for i in r.insns] == [0, 1, 1, 1, 0, 0]
+    routine = script.decode(reader("3900", "0b0000", "0b02", "ff00", "3902", "ff00"), BASE)
+    assert routine.clean and [insn.depth for insn in routine.insns] == [0, 1, 1, 1, 0, 0]
 
 
 def test_if_no_else():
-    r = script.decode(reader("3900", "ff00", "3902", "ff00"), BASE)
-    assert r.insns[0].succ == (BASE + 2, BASE + 6)
-    assert len(r.insns) == 4
+    routine = script.decode(reader("3900", "ff00", "3902", "ff00"), BASE)
+    assert routine.insns[0].succ == (BASE + 2, BASE + 6)
+    assert len(routine.insns) == 4
 
 
 SWITCH = ("1c0002", "1c0105", "05000100", "1c0109", "05000200", "1c02", "05000300", "1c03", "ff00")
 
 
 def test_switch():
-    r = script.decode(reader(*SWITCH), BASE)
-    assert r.clean and len(r.insns) == 9
-    assert names(r)[:2] == ["switch_hp", "switch_hp.case"]
-    assert [i.depth for i in r.insns] == [0, 0, 1, 0, 1, 0, 1, 0, 0]
-    assert r.insns[0].args == {"n": 2}
-    assert r.insns[1].args == {"case": 5}
+    routine = script.decode(reader(*SWITCH), BASE)
+    assert routine.clean and len(routine.insns) == 9
+    assert names(routine)[:2] == ["switch_hp", "switch_hp.case"]
+    assert [insn.depth for insn in routine.insns] == [0, 0, 1, 0, 1, 0, 1, 0, 0]
+    assert routine.insns[0].args == {"n": 2}
+    assert routine.insns[1].args == {"case": 5}
     # the header reaches each case body and the default's; the default catches whatever
     # matches no case, so the end is reached only by falling through
-    assert r.insns[0].succ == (BASE + 6, BASE + 13, BASE + 19)
-    assert r.insns[2].succ == (BASE + 10,)  # a body runs into the next case's marker ...
-    assert r.insns[3].succ == (BASE + 25,)  # ... which skips to the end
+    assert routine.insns[0].succ == (BASE + 6, BASE + 13, BASE + 19)
+    assert routine.insns[2].succ == (BASE + 10,)  # a body runs into the next case's marker ...
+    assert routine.insns[3].succ == (BASE + 25,)  # ... which skips to the end
 
 
 def test_switch_no_default():
-    r = script.decode(
+    routine = script.decode(
         reader("1c0002", "1c0105", "05000100", "1c0109", "05000200", "1c03", "ff00"), BASE
     )
     end = BASE + 3 + 3 + 4 + 3 + 4 + 2
-    assert r.clean and end in r.insns[0].succ
+    assert routine.clean and end in routine.insns[0].succ
 
 
 def test_switch_section_labels():
-    r = script.decode(reader("150001", "15010074", "05000100", "1503", "ff00"), BASE)
-    assert r.clean and r.insns[1].args == {"section": 0x74}
+    routine = script.decode(reader("150001", "15010074", "05000100", "1503", "ff00"), BASE)
+    assert routine.clean and routine.insns[1].args == {"section": 0x74}
 
 
 def test_random():
-    r = script.decode(
+    routine = script.decode(
         reader("800002", "800110", "05000100", "800210", "05000200", "80ff", "ff00"), BASE
     )
-    assert r.clean and r.insns[0].kind == "random"
-    assert r.insns[0].succ == (BASE + 6, BASE + 13)  # each branch's body; no fall-through
-    assert [i.depth for i in r.insns] == [0, 0, 1, 0, 1, 0, 0]
-    assert r.insns[1].args == {"weight": 16}
+    assert routine.clean and routine.insns[0].kind == "random"
+    assert routine.insns[0].succ == (BASE + 6, BASE + 13)  # each branch's body; no fall-through
+    assert [insn.depth for insn in routine.insns] == [0, 0, 1, 0, 1, 0, 0]
+    assert routine.insns[1].args == {"weight": 16}
 
 
 def test_random_shifted():
-    r = script.decode(
+    routine = script.decode(
         reader("85000205", "800110", "05000100", "800210", "05000200", "80ff", "ff00"), BASE
     )
-    assert r.clean and names(r)[:2] == ["random_shifted", "random.branch"]
-    assert r.insns[0].args == {"n": 2, "shift": 5}
+    assert routine.clean and names(routine)[:2] == ["random_shifted", "random.branch"]
+    assert routine.insns[0].args == {"n": 2, "shift": 5}
 
 
 def test_range():
-    r = script.decode(
+    routine = script.decode(
         reader("830001", "8301", "05000100", "8302", "05000200", "83ff", "ff00"), BASE
     )
-    assert r.clean and names(r)[1] == "switch_range.bucket"
-    assert r.insns[0].succ == (BASE + 5, BASE + 11)
+    assert routine.clean and names(routine)[1] == "switch_range.bucket"
+    assert routine.insns[0].succ == (BASE + 5, BASE + 11)
 
 
 def test_zone():
-    r = script.decode(reader("6200", "05000100", "6202", "05000200", "62ff", "ff00"), BASE)
-    assert r.clean and r.insns[0].succ == (BASE + 2, BASE + 8)
+    routine = script.decode(reader("6200", "05000100", "6202", "05000200", "62ff", "ff00"), BASE)
+    assert routine.clean and routine.insns[0].succ == (BASE + 2, BASE + 8)
 
 
 def test_repeat():
-    r = script.decode(reader("240003", "05000100", "2401", "ff00"), BASE)
-    assert r.clean and r.insns[2].succ == (BASE + 9, BASE + 3)  # on, and back to the body
-    assert [i.depth for i in r.insns] == [0, 1, 0, 0]
+    routine = script.decode(reader("240003", "05000100", "2401", "ff00"), BASE)
+    assert routine.clean and routine.insns[2].succ == (
+        BASE + 9,
+        BASE + 3,
+    )  # on, and back to the body
+    assert [insn.depth for insn in routine.insns] == [0, 1, 0, 0]
 
 
 def test_calls_and_gotos():
-    r = script.decode(reader("8103", "820102", "1604", "0f0102030405", "07", "02"), BASE)
-    assert [i.succ for i in r.insns[:4]] == [(BASE + 2,), (BASE + 5,), (BASE + 7,), (BASE + 13,)]
-    assert r.insns[4].succ == () and r.clean
-    assert len(r.insns) == 5  # the byte after a goto is not code
+    routine = script.decode(reader("8103", "820102", "1604", "0f0102030405", "07", "02"), BASE)
+    assert [insn.succ for insn in routine.insns[:4]] == [
+        (BASE + 2,),
+        (BASE + 5,),
+        (BASE + 7,),
+        (BASE + 13,),
+    ]
+    assert routine.insns[4].succ == () and routine.clean
+    assert len(routine.insns) == 5  # the byte after a goto is not code
 
 
 def test_end_kinds():
     for kind in (0, 3, 5, 0xF5, 0xFB, 0xFF):
         assert script.decode(reader(f"ff{kind:02x}"), BASE).clean
-    r = script.decode(reader("ff07"), BASE)
-    assert [p.kind for p in r.problems] == ["end"] and not r.insns
+    routine = script.decode(reader("ff07"), BASE)
+    assert [problem.kind for problem in routine.problems] == ["end"] and not routine.insns
 
 
 def test_unknown_opcode_problem():
-    r = script.decode(reader("3900", "05000100", "00", "3902", "ff00"), BASE)
-    assert not r.clean and r.unknown == 1  # the scan and the path both find it: one problem
-    assert r.problems[0].pc == BASE + 6
-    assert names(r) == ["if_latch", "enter"]
+    routine = script.decode(reader("3900", "05000100", "00", "3902", "ff00"), BASE)
+    assert (
+        not routine.clean and routine.unknown == 1
+    )  # the scan and the path both find it: one problem
+    assert routine.problems[0].pc == BASE + 6
+    assert names(routine) == ["if_latch", "enter"]
 
 
 def test_bad_sub_code():
-    r = script.decode(reader("3907"), BASE)
-    assert [p.kind for p in r.problems] == ["sub-code"] and r.unknown == 0
+    routine = script.decode(reader("3907"), BASE)
+    assert [problem.kind for problem in routine.problems] == ["sub-code"] and routine.unknown == 0
 
 
 def test_unclosed_block():
-    r = script.decode(reader("3900", "05000100", "ff00", "95"), BASE)
-    assert [p.kind for p in r.problems] == ["structure"]
-    assert names(r) == ["if_latch", "enter", "end.base"]
+    routine = script.decode(reader("3900", "05000100", "ff00", "95"), BASE)
+    assert [problem.kind for problem in routine.problems] == ["structure"]
+    assert names(routine) == ["if_latch", "enter", "end.base"]
 
 
 def test_runs_off_the_end():
-    r = script.decode(reader("05000100", "0b00"), BASE)
-    assert [p.kind for p in r.problems] == ["unmapped"] and len(r.insns) == 1
+    routine = script.decode(reader("05000100", "0b00"), BASE)
+    assert [problem.kind for problem in routine.problems] == ["unmapped"] and len(
+        routine.insns
+    ) == 1
 
 
 def test_sentinel_stops_scan():
@@ -285,20 +302,20 @@ def test_sentinel_stops_scan():
 
 def test_stats():
     code = ("3900", "05000100", "3901", "05000100", "3902", "0b0001", "ff00", "0b02", "ff00")
-    s = script.Stats.of([script.decode(reader(*code), BASE)])
-    assert (s.routines, s.instructions, s.unknown, s.unterminated) == (1, 9, 0, 0)
-    assert s.by_kind == {"condition": 2, "action": 2, "flow": 2}  # markers are not counted
-    assert s.enters == {(0, 1): 2} and s.conditions == {0x39: 1, 0x0B: 1}
-    assert s.by_op == {0x05: 2, 0x0B: 1, 0x39: 1, 0xFF: 2}
-    assert s.as_dict()["conditions"] == {
+    stats = script.Stats.from_routines([script.decode(reader(*code), BASE)])
+    assert (stats.routines, stats.instructions, stats.unknown, stats.unterminated) == (1, 9, 0, 0)
+    assert stats.by_kind == {"condition": 2, "action": 2, "flow": 2}  # markers are not counted
+    assert stats.enters == {(0, 1): 2} and stats.conditions == {0x39: 1, 0x0B: 1}
+    assert stats.by_op == {0x05: 2, 0x0B: 1, 0x39: 1, 0xFF: 2}
+    assert stats.as_dict()["conditions"] == {
         "0x0B": {"name": "if_combat_mode", "count": 1},
         "0x39": {"name": "if_latch", "count": 1},
     }
 
 
 def test_stats_share():
-    a = script.decode(reader("ff00"), BASE)
-    assert script.Stats.of([a, a]).instructions == 1
+    decoded = script.decode(reader("ff00"), BASE)
+    assert script.Stats.from_routines([decoded, decoded]).instructions == 1
 
 
 def overlay(data: bytes) -> Overlay:
@@ -317,126 +334,136 @@ def synthetic() -> tuple[Overlay, dict[str, int]]:
         "int10": "fffd",
     }
     slots = {"base": 2, "call": 2, "walk": 4, "int10": 2}  # the lists, in field order
-    at: dict[str, int] = {}
+    addresses: dict[str, int] = {}
     lists: list[int] = []
     pos = BASE + 0x80  # the data follows the 0x40 header and the 0x40 of text
-    for n in slots.values():
+    for slot_size in slots.values():
         lists.append(pos)
-        pos += 4 * n
-    at["header"] = pos
+        pos += 4 * slot_size
+    addresses["header"] = pos
     pos += 4 * 15
     code = b""
     for name, hexed in routines.items():
-        at[name], code = pos + len(code), code + bytes.fromhex(hexed)
-    at["array"] = pos + len(code)
+        addresses[name], code = pos + len(code), code + bytes.fromhex(hexed)
+    addresses["array"] = pos + len(code)
     code += bytes([1, 2, 3, 0, 0, 0, 0, 0])
     words = [
-        [at["base"], 0],
-        [at["call"], 0],
-        [at["step"], at["array"], at["arrive"], at["array"]],
-        [at["int10"], 0],
+        [addresses["base"], 0],
+        [addresses["call"], 0],
+        [addresses["step"], addresses["array"], addresses["arrive"], addresses["array"]],
+        [addresses["int10"], 0],
     ]
-    data = b"".join(struct.pack(f"<{len(w)}I", *w) for w in words)
+    data = b"".join(struct.pack(f"<{len(word_list)}I", *word_list) for word_list in words)
     fields = struct.pack("<15I", *lists, *[0] * 11)
-    return overlay(data + fields + code), at
+    return overlay(data + fields + code), addresses
 
 
 def test_header():
-    ovl, at = synthetic()
-    h = Header.read(ovl, at["header"])
-    assert len(h.fields) == 15 and set(h.lists) == {0, 1, 2, 3}
-    assert h.lists[0] == (at["base"], 0)
-    assert h.interrupts == {0x10: at["int10"]}
-    assert [(str(s), w) for s, w in h.entries()][:3] == [
-        ("base[0]", at["base"]),
-        ("call[0]", at["call"]),
-        ("walk[0]", at["step"]),
+    ovl, addresses = synthetic()
+    header = Header.read(ovl, addresses["header"])
+    assert len(header.fields) == 15 and set(header.lists) == {0, 1, 2, 3}
+    assert header.lists[0] == (addresses["base"], 0)
+    assert header.interrupts == {0x10: addresses["int10"]}
+    assert [(str(slot), word) for slot, word in header.entries()][:3] == [
+        ("base[0]", addresses["base"]),
+        ("call[0]", addresses["call"]),
+        ("walk[0]", addresses["step"]),
     ]
-    assert h.target(Ref("call", 1, 0)) == at["call"]
-    assert h.target(Ref("call", 1, 1)) is None and h.target(Ref("call", 1, 9)) is None
-    assert h.target(Ref("call", 40, 0)) is None
+    assert header.target(Ref("call", 1, 0)) == addresses["call"]
+    assert header.target(Ref("call", 1, 1)) is None and header.target(Ref("call", 1, 9)) is None
+    assert header.target(Ref("call", 40, 0)) is None
 
 
 def test_header_rejects_data():
-    ovl, at = synthetic()
+    ovl, addresses = synthetic()
     with pytest.raises(BadScript, match="not a script header"):
-        Header.read(ovl, at["base"])
+        Header.read(ovl, addresses["base"])
 
 
 def test_disassemble():
-    ovl, at = synthetic()
-    lst = script.disassemble(ovl.u8, Header.read(ovl, at["header"]))
-    assert set(lst.routines) == {at[k] for k in ("base", "call", "step", "arrive", "int10")}
-    assert all(r.clean for r in lst.routines.values())
-    assert lst.sources[at["step"]] == (Source(2, 0),)
-    assert lst.sources[at["arrive"]] == (Source(2, 2),)
-    assert lst.stages == (at["array"],)
-    assert [str(s) for s in lst.idle] == ["walk[3]"]  # nothing names the second array's slot
-    assert [(ref.field, ref.index) for _, ref in lst.unresolved] == [(1, 5)]
-    assert "walk_loop" in lst.text() and "; call -> ?" in lst.text()
-    assert lst.text([at["call"]]).splitlines()[0] == f"; routine 0x{at['call']:08X}  call[0]"
-    assert json.dumps(lst.to_dict())
+    ovl, addresses = synthetic()
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    assert set(listing.routines) == {
+        addresses[key] for key in ("base", "call", "step", "arrive", "int10")
+    }
+    assert all(routine.clean for routine in listing.routines.values())
+    assert listing.sources[addresses["step"]] == (Source(2, 0),)
+    assert listing.sources[addresses["arrive"]] == (Source(2, 2),)
+    assert listing.stages == (addresses["array"],)
+    assert [str(slot) for slot in listing.idle] == [
+        "walk[3]"
+    ]  # nothing names the second array's slot
+    assert [(ref.field, ref.index) for _, ref in listing.unresolved] == [(1, 5)]
+    assert "walk_loop" in listing.text() and "; call -> ?" in listing.text()
+    assert (
+        listing.text([addresses["call"]]).splitlines()[0]
+        == f"; routine 0x{addresses['call']:08X}  call[0]"
+    )
+    assert json.dumps(listing.to_dict())
 
 
 def test_overlap():
-    ovl, at = synthetic()
-    ovl.write(at["call"] - 2, bytes([0x10, 0x10]))  # base no longer ends: it runs into call
-    lst = script.disassemble(ovl.u8, Header.read(ovl, at["header"]))
-    assert [p.kind for p in lst.routines[at["base"]].problems] == ["overlap"]
-    assert lst.routines[at["call"]].clean
+    ovl, addresses = synthetic()
+    ovl.write(addresses["call"] - 2, bytes([0x10, 0x10]))  # base no longer ends: it runs into call
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    assert [problem.kind for problem in listing.routines[addresses["base"]].problems] == ["overlap"]
+    assert listing.routines[addresses["call"]].clean
 
 
 def test_game(game):
     unresolved = 0
     for species in EM_SPECIES:
         listings = script.Scripts(game, species).listings()
-        for va, listing in listings.items():
-            assert listing.header.va == va
-            s = listing.stats()
-            assert s.routines > 15 and s.unknown == 0 and s.unterminated == 0, (species, va)
-            assert set(listing.header.interrupts) <= {0x02 << k for k in range(7)}
+        for header_address, listing in listings.items():
+            assert listing.header.va == header_address
+            stats = listing.stats()
+            assert stats.routines > 15 and stats.unknown == 0 and stats.unterminated == 0, (
+                species,
+                header_address,
+            )
+            assert set(listing.header.interrupts) <= {0x02 << bit for bit in range(7)}
             unresolved += len(listing.unresolved)
     assert unresolved == 1  # em82 calls a slot that is empty
 
 
 def test_game_tigrex(game):
-    sc = script.Scripts(game, 75)
-    assert list(sc.variants()) == [sc.header_at(0)]
-    lst = sc.disassemble()
-    base = lst.header.lists[0][0]
-    assert lst.routines[base].insns[0].mnemonic == "if_latch"
-    assert lst.header.interrupts[0x08] in lst.routines
-    notice = lst.routines[lst.header.interrupts[0x20]]
+    scripts = script.Scripts(game, 75)
+    assert list(scripts.variants()) == [scripts.header_at(0)]
+    listing = scripts.disassemble()
+    base = listing.header.lists[0][0]
+    assert listing.routines[base].insns[0].mnemonic == "if_latch"
+    assert listing.header.interrupts[0x08] in listing.routines
+    notice = listing.routines[listing.header.interrupts[0x20]]
     assert notice.insns[-1].mnemonic == "end.notice"
 
 
 def test_game_rows(game):
-    sc = script.Scripts(game, 75)
+    scripts = script.Scripts(game, 75)
     for row in (76, 81, 88):
-        assert sc.stats(row).unterminated == 0
-    assert sc.stats(70).unterminated == 0  # a species whose header sits in game_task
+        assert scripts.stats(row).unterminated == 0
+    assert scripts.stats(70).unterminated == 0  # a species whose header sits in game_task
 
 
 def test_game_variant(game):
-    sc = script.Scripts(game, 1)
-    assert len(sc.variants()) > 1
+    scripts = script.Scripts(game, 1)
+    assert len(scripts.variants()) > 1
     with pytest.raises(ValueError, match="map type"):
-        sc.header_at(17)
+        scripts.header_at(17)
     with pytest.raises(ValueError, match="not in the table"):
-        sc.header_at(0, row=100_000)
+        scripts.header_at(0, row=100_000)
     with pytest.raises(ValueError, match="neither game_task nor em01"):
-        sc.header(0, row=0)
+        scripts.header(0, row=0)
 
 
 def test_cli(game, capsys):
     data = str(game.root)
     assert main(["script", "75", "--stats", "--data", data]) == 0
     assert "0 unknown opcodes, 0 unterminated" in capsys.readouterr().out
-    sc = script.Scripts(game, 75)
-    entry = sc.header().lists[0][0]
+    scripts = script.Scripts(game, 75)
+    entry = scripts.header().lists[0][0]
     assert main(["script", "em75", "--routine", hex(entry), "--json", "--data", data]) == 0
     doc = json.loads(capsys.readouterr().out)
-    assert [r["entry"] for r in doc["routines"]] == [entry]
+    assert [routine["entry"] for routine in doc["routines"]] == [entry]
     assert doc["stats"]["routines"] == 1
     assert main(["script", "75", "--routine", hex(entry), "--data", data]) == 0
     assert capsys.readouterr().out.startswith(f"; routine 0x{entry:08X}  base[0]")
@@ -454,4 +481,4 @@ def test_cli_needs_species(game):
 
 
 def test_shapes():
-    assert {op.shape for op in script.OPCODES.values()} == set(Shape)
+    assert {opcode.shape for opcode in script.OPCODES.values()} == set(Shape)

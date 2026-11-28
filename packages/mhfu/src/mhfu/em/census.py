@@ -49,56 +49,58 @@ class Census:
 
 
 def parse(lines: Iterable[str]) -> Census:
-    c = Census()
+    census = Census()
     states: list[tuple[int, int, int, int, bool]] = []
     ticks: list[tuple[int, bool, int, int, int]] = []
     main = sub = -1
     forced = False
     for line in lines:
-        if m := STATE.search(line):
-            main, sub, forced = int(m[1]), int(m[2]), "FORCED" in m[5]
-            states.append((int(m[4]), main, sub, int(m[3]), forced))
-        elif (m := TICK.search(line)) and not forced:
-            ticks.append((int(m[1]), bool(m[4]), int(m[7]), main, sub))
-    c.forced = sum(s[4] for s in states)
-    c.transitions = len(states) - c.forced
-    for (t, ma, su, a1, force), (t2, *_, cut) in zip(states, states[1:], strict=False):
-        if not (force or cut) and 0 <= t2 - t <= MAX_DWELL:
-            c.dwell[ma, su].append(t2 - t)
-            c.anims[ma, su].add(a1)
+        if match := STATE.search(line):
+            main, sub, forced = int(match[1]), int(match[2]), "FORCED" in match[5]
+            states.append((int(match[4]), main, sub, int(match[3]), forced))
+        elif (match := TICK.search(line)) and not forced:
+            ticks.append((int(match[1]), bool(match[4]), int(match[7]), main, sub))
+    census.forced = sum(state[4] for state in states)
+    census.transitions = len(states) - census.forced
+    for (tick, main_action, sub_action, a1, force), (next_tick, *_, cut) in zip(
+        states, states[1:], strict=False
+    ):
+        if not (force or cut) and 0 <= next_tick - tick <= MAX_DWELL:
+            census.dwell[main_action, sub_action].append(next_tick - tick)
+            census.anims[main_action, sub_action].add(a1)
     for prev, row in zip(ticks, ticks[1:], strict=False):
-        t, same, dist, ma, su = row
+        tick, same, dist, main_action, sub_action = row
         if (
             same
             and prev[1]
-            and prev[3:] == (ma, su)
-            and t - prev[0] == 1
+            and prev[3:] == (main_action, sub_action)
+            and tick - prev[0] == 1
             and dist < MAX_DIST
             and prev[2] < MAX_DIST
         ):
-            c.moved[ma, su].append(abs(prev[2] - dist))
-    return c
+            census.moved[main_action, sub_action].append(abs(prev[2] - dist))
+    return census
 
 
 def load(path: Path, since: int = 0) -> tuple[Census | None, str]:
     """The census in a log from byte `since` on, or None and why there is none."""
     if not path.exists():
         return None, f"no log at {path}"
-    c = parse(path.read_bytes()[since:].decode("utf-8", "replace").splitlines())
-    if not c.dwell:
+    census = parse(path.read_bytes()[since:].decode("utf-8", "replace").splitlines())
+    if not census.dwell:
         return None, (
-            f"{path} has {c.transitions} [state] line(s) and no usable transitions — "
+            f"{path} has {census.transitions} [state] line(s) and no usable transitions — "
             "the observe-only probe was not deployed for this run"
         )
-    return c, ""
+    return census, ""
 
 
 def _mean(values: list[int]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def verdict(c: Census, pair: Pair) -> str:
-    dwell, move = _mean(c.dwell.get(pair, [])), _mean(c.moved.get(pair, []))
+def verdict(census: Census, pair: Pair) -> str:
+    dwell, move = _mean(census.dwell.get(pair, [])), _mean(census.moved.get(pair, []))
     if dwell is None:
         return "never entered"
     if dwell < SHORT:
@@ -108,20 +110,20 @@ def verdict(c: Census, pair: Pair) -> str:
     return "holds, " + ("still" if move < STILL else "drifts" if move < DRIFT else "moves")
 
 
-def measured(c: Census, pair: Pair) -> dict[str, Any]:
+def measured(census: Census, pair: Pair) -> dict[str, Any]:
     """One pair's measured block of the species intel; `entered` 0 is a finding, not a gap."""
-    d, mv = c.dwell.get(pair, []), c.moved.get(pair, [])
-    dwell, move = _mean(d), _mean(mv)
+    dwells, moves = census.dwell.get(pair, []), census.moved.get(pair, [])
+    dwell, move = _mean(dwells), _mean(moves)
     out: dict[str, Any] = {
-        "entered": len(d),
+        "entered": len(dwells),
         "dwell_ticks": 0.0 if dwell is None else round(dwell, 2),
-        "a1": sorted(c.anims.get(pair, ())),
+        "a1": sorted(census.anims.get(pair, ())),
         "move_per_tick": None if move is None else round(move, 1),
-        "move_samples": len(mv),
+        "move_samples": len(moves),
     }
-    if not d:
+    if not dwells:
         out["note"] = (
-            f"0 of {c.transitions} observed transitions entered this pair — "
+            f"0 of {census.transitions} observed transitions entered this pair — "
             "forced, it bounces out in one tick"
         )
     elif move is None:

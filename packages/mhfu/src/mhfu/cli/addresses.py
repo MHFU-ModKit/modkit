@@ -16,13 +16,13 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser(
+    parser = sub.add_parser(
         "addresses", help="print the address table as a C header, Lua module or C data"
     )
-    p.add_argument("lang", choices=sorted(addresses.RENDER))
-    p.add_argument("-o", "--output", type=Path, help="write here instead of stdout")
-    p.add_argument("--table", type=Path, help="read this TOML instead of the packaged one")
-    p.set_defaults(run=run)
+    parser.add_argument("lang", choices=sorted(addresses.RENDER))
+    parser.add_argument("-o", "--output", type=Path, help="write here instead of stdout")
+    parser.add_argument("--table", type=Path, help="read this TOML instead of the packaged one")
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:

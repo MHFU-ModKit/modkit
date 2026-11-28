@@ -17,22 +17,29 @@ def table(tmp_path, monkeypatch):
 
 
 def test_own_names_win(table):
-    fn = next(x for x in a.table().addresses.values() if x.type == "fn")
+    function_entry = next(x for x in a.table().addresses.values() if x.type == "fn")
     table.write_text(
-        json.dumps({"source": "t", "names": {f"0x{fn:08X}": {"name": "other", "symbol": "s"}}})
+        json.dumps(
+            {"source": "t", "names": {f"0x{function_entry:08X}": {"name": "other", "symbol": "s"}}}
+        )
     )
-    assert symbols.name(fn) == fn.name
+    assert symbols.name(function_entry) == function_entry.name
 
 
-FN = 0x08800010  # noaddr: any address the table names
+FUNCTION_ADDRESS = 0x08800010  # noaddr: any address the table names
 
 
 def test_generated_names(table):
     table.write_text(
-        json.dumps({"source": "t", "names": {f"0x{FN:08X}": {"name": "f()", "symbol": "f__Fv"}}})
+        json.dumps(
+            {
+                "source": "t",
+                "names": {f"0x{FUNCTION_ADDRESS:08X}": {"name": "f()", "symbol": "f__Fv"}},
+            }
+        )
     )
-    assert symbols.name(FN) == "f()"
-    assert symbols.name(FN + 4) is None
+    assert symbols.name(FUNCTION_ADDRESS) == "f()"
+    assert symbols.name(FUNCTION_ADDRESS + 4) is None
 
 
 def test_no_table(table):

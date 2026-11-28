@@ -26,7 +26,9 @@ def reach(module: str) -> tuple[str, ...]:
     """The modules whose addresses `module`'s code means: itself, and what is loaded whenever it
     is. Task overlays share one address, so BOOT.BIN and game_sub calling there is ambiguous."""
     fixed = {"eboot": ("eboot",), "game_sub": ("game_sub", "eboot")}
-    return fixed.get(module, (module, *(m for m in SHARED if m != module)))
+    return fixed.get(
+        module, (module, *(shared_module for shared_module in SHARED if shared_module != module))
+    )
 
 
 def placeholder(symbol: str) -> bool:
@@ -67,8 +69,8 @@ class Decomp:
             return {}
         out: dict[int, str] = {}
         for line in found[0].read_text(encoding="utf-8").splitlines():
-            if m := _LINE.match(line):
-                out.setdefault(int(m[2], 16), m[1])
+            if match := _LINE.match(line):
+                out.setdefault(int(match[2], 16), match[1])
         return out
 
     @cached_property
@@ -95,15 +97,15 @@ class Decomp:
         """Module -> JP address -> symbol, for the named (not placeholder) symbols in each
         module's range. A module's own file is read first; the others add what they name in the
         modules they reach."""
-        out: dict[str, dict[int, str]] = {m: {} for m in texts}
-        files = {m: self.symbols(m) for m in texts}
+        out: dict[str, dict[int, str]] = {module: {} for module in texts}
+        files = {module: self.symbols(module) for module in texts}
         for own in (True, False):
             for module, symbols in files.items():
-                for va, symbol in symbols.items():
+                for address, symbol in symbols.items():
                     if placeholder(symbol):
                         continue
                     for owner in reach(module)[:1] if own else reach(module)[1:]:
-                        if owner in texts and va in texts[owner]:
-                            out[owner].setdefault(va, symbol)
+                        if owner in texts and address in texts[owner]:
+                            out[owner].setdefault(address, symbol)
                             break
         return out

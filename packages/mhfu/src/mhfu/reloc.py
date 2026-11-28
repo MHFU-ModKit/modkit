@@ -8,7 +8,7 @@ by analysis: j/jal targets, lui/lo pairs and data words that point into its own 
 `load` to the end of its bss, plus the header's load address and ctor list. Below an em
 overlay's load address lies game_sub's bss, not the overlay's: references there stay.
 
-    moved = relocate(game.em(75), 0x100000)
+    moved = relocate(game.species_overlay(75), 0x100000)
 """
 
 from __future__ import annotations
@@ -38,60 +38,75 @@ class Sites:
     words: tuple[int, ...]
 
 
-def footprint(ov: Overlay) -> range:
+def footprint(overlay: Overlay) -> range:
     """The overlay's own memory: its image and bss."""
-    return range(ov.load, ov.bss.stop)
+    return range(overlay.load, overlay.bss.stop)
 
 
-def sites(ov: Overlay, code: Code | None = None) -> Sites:
+def sites(overlay: Overlay, code: Code | None = None) -> Sites:
     """Every reference into the footprint; raises ValueError if a lui serves one inside and one
     outside, which no single delta can keep both right."""
-    code = code or Code(ov, ov.text)
-    foot = footprint(ov)
-    jumps = [i.vram for i in code if i.isJumpWithAddress() and i.getInstrIndexAsVram() in foot]
-    inside = {p.hi for p in code.pairs if p.value in foot}
-    torn = sorted(p.hi for p in code.pairs if p.hi in inside and p.value not in foot)
+    code = code or Code(overlay, overlay.text)
+    foot = footprint(overlay)
+    jumps = [
+        instruction.vram
+        for instruction in code
+        if instruction.isJumpWithAddress() and instruction.getInstrIndexAsVram() in foot
+    ]
+    inside = {pair.hi for pair in code.pairs if pair.value in foot}
+    torn = sorted(pair.hi for pair in code.pairs if pair.hi in inside and pair.value not in foot)
     if torn:
-        raise ValueError(f"{ov.name}: lui at 0x{torn[0]:08X} forms addresses in and out of it")
-    words = [a for a in range(ov.initialised.start, ov.initialised.stop, 4) if ov.u32(a) in foot]
+        raise ValueError(f"{overlay.name}: lui at 0x{torn[0]:08X} forms addresses in and out of it")
+    words = [
+        address
+        for address in range(overlay.initialised.start, overlay.initialised.stop, 4)
+        if overlay.u32(address) in foot
+    ]
     return Sites(tuple(jumps), tuple(sorted(inside)), tuple(words))
 
 
-def relocate(ov: Overlay, delta: int, where: Sites | None = None) -> bytes:
+def relocate(overlay: Overlay, delta: int, where: Sites | None = None) -> bytes:
     """The overlay file moved by `delta` bytes, its disc padding kept."""
     if delta % ALIGN:
         raise ValueError(f"delta 0x{delta:X} is not a multiple of 0x{ALIGN:X}")
-    where = where or sites(ov)
-    out = bytearray(ov.file)
+    where = where or sites(overlay)
+    out = bytearray(overlay.file)
 
-    def put(va: int, word: int) -> None:
-        struct.pack_into("<I", out, va - ov.base, word & 0xFFFF_FFFF)
+    def put(address: int, word: int) -> None:
+        struct.pack_into("<I", out, address - overlay.base, word & 0xFFFF_FFFF)
 
-    for a in where.jumps:
-        put(a, _with_target(ov.u32(a), a, decode(ov.u32(a), a).getInstrIndexAsVram() + delta))
-    for a in where.his:
-        hi = decode(ov.u32(a), a).getProcessedImmediate()
-        put(a, _with_immediate(ov.u32(a), a, hi + (delta >> 16)))
-    for a in where.words:
-        put(a, ov.u32(a) + delta)
-    foot = footprint(ov)
+    for address in where.jumps:
+        put(
+            address,
+            _with_target(
+                overlay.u32(address),
+                address,
+                decode(overlay.u32(address), address).getInstrIndexAsVram() + delta,
+            ),
+        )
+    for address in where.his:
+        high_half = decode(overlay.u32(address), address).getProcessedImmediate()
+        put(address, _with_immediate(overlay.u32(address), address, high_half + (delta >> 16)))
+    for address in where.words:
+        put(address, overlay.u32(address) + delta)
+    foot = footprint(overlay)
     for offset in HEADER_ADDRESSES:
-        value = ov.u32(ov.base + offset)
+        value = overlay.u32(overlay.base + offset)
         if value in foot or value == foot.stop:  # an end may sit at the very end
-            put(ov.base + offset, value + delta)
+            put(overlay.base + offset, value + delta)
     return bytes(out)
 
 
 # rabbitizer only decodes, so the two field writes are checked by decoding them back
-def _with_target(word: int, va: int, target: int) -> int:
+def _with_target(word: int, address: int, target: int) -> int:
     new = word & ~_TARGET | (target >> 2) & _TARGET
-    if decode(new, va).getInstrIndexAsVram() != target:
-        raise ValueError(f"0x{va:08X}: 0x{target:08X} is out of the jump's reach")
+    if decode(new, address).getInstrIndexAsVram() != target:
+        raise ValueError(f"0x{address:08X}: 0x{target:08X} is out of the jump's reach")
     return new
 
 
-def _with_immediate(word: int, va: int, value: int) -> int:
+def _with_immediate(word: int, address: int, value: int) -> int:
     new = word & ~_IMMEDIATE | value & _IMMEDIATE
-    if decode(new, va).getProcessedImmediate() != value & _IMMEDIATE:
-        raise ValueError(f"0x{va:08X}: 0x{value:X} does not fit the immediate")
+    if decode(new, address).getProcessedImmediate() != value & _IMMEDIATE:
+        raise ValueError(f"0x{address:08X}: 0x{value:X} does not fit the immediate")
     return new

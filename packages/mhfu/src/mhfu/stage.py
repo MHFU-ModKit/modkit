@@ -49,9 +49,9 @@ def variant_name(variant: int) -> str:
     return f"st{files.STAGE_VARIANT:03d}_{variant % 4 + 1}{'abcd'[variant // 4]}"
 
 
-def _mapped(mem: Memory, address: int, n: int) -> bool:
+def _mapped(mem: Memory, address: int, size: int) -> bool:
     try:
-        mem.read(address, n)
+        mem.read(address, size)
     except Unmapped:
         return False
     return True
@@ -99,14 +99,14 @@ class Sphere(View):
     tail = u32(a.STAGE_SPHERE.TAIL)
 
 
-def _params_score(mem: Image, va: int) -> int | None:
-    """How many NO_SLOT pads the object at `va` has, or None if it is no parameter object."""
-    p = StageParams(mem, va)
+def _params_score(mem: Image, address: int) -> int | None:
+    """How many NO_SLOT pads the object at `address` has, or None if it is no parameter object."""
+    params = StageParams(mem, address)
     try:
-        table, slots = p.surfaces, p.slots
+        table, slots = params.surfaces, params.slots
     except Unmapped:
         return None
-    if table not in mem or any(s != NO_SLOT and s >= SLOT_LIMIT for s in slots):
+    if table not in mem or any(slot != NO_SLOT and slot >= SLOT_LIMIT for slot in slots):
         return None
     pads = slots.count(NO_SLOT)
     return pads if pads >= 2 else None
@@ -124,12 +124,16 @@ class StageOverlay:
         """The parameter object is what a constant getter returns: of those, the object that
         pads the most slot ids with NO_SLOT."""
         mem, code = ovl, Code(ovl, ovl.text)
-        returned = (code.constant(i.vram, Gpr.v0) for i in code if i.isReturn())
+        returned = (
+            code.constant(instruction.vram, Gpr.v0)
+            for instruction in code
+            if instruction.isReturn()
+        )
         best: tuple[int, int] | None = None
-        for va in dict.fromkeys(v for v in returned if v is not None):
-            score = _params_score(mem, va)
+        for address in dict.fromkeys(value for value in returned if value is not None):
+            score = _params_score(mem, address)
             if score is not None and (best is None or score > best[0]):
-                best = (score, va)
+                best = (score, address)
         return cls(mem, StageParams(mem, best[1]) if best else None)
 
     @classmethod
@@ -141,12 +145,12 @@ class StageOverlay:
         return self.mem.name
 
     def exits(self) -> list[Exit]:
-        p = self.params
-        return _records(Exit, self.mem, p.exits, p.exit_count) if p else []
+        params = self.params
+        return _records(Exit, self.mem, params.exits, params.exit_count) if params else []
 
     def spheres(self) -> list[Sphere]:
-        p = self.params
-        return _records(Sphere, self.mem, p.spheres, p.sphere_count) if p else []
+        params = self.params
+        return _records(Sphere, self.mem, params.spheres, params.sphere_count) if params else []
 
     def surface_table(self, count: int | None = None) -> list[int] | None:
         """The raw surface-property masks, or None without a parameter object.
@@ -155,15 +159,24 @@ class StageOverlay:
         object points at, at most SURFACE_IDS entries. Mask bits are named in
         `mhp_formats.fu.stage.SURFACE_BITS`.
         """
-        p = self.params
-        if not p:
+        params = self.params
+        if not params:
             return None
-        base = p.surfaces
+        base = params.surfaces
         if count is None:
-            ends = (p.base, p.spheres, p.exits, p.objects_a, p.objects_b, self.mem.end)
-            count = min(SURFACE_IDS, (min(e for e in ends if e > base) - base) // 4)
+            ends = (
+                params.base,
+                params.spheres,
+                params.exits,
+                params.objects_a,
+                params.objects_b,
+                self.mem.end,
+            )
+            count = min(SURFACE_IDS, (min(end for end in ends if end > base) - base) // 4)
         return [
-            self.mem.u32(base + 4 * k) for k in range(count) if base + 4 * k + 4 <= self.mem.end
+            self.mem.u32(base + 4 * index)
+            for index in range(count)
+            if base + 4 * index + 4 <= self.mem.end
         ]
 
 
@@ -172,10 +185,10 @@ def _records(kind: type[R], mem: Image, base: int, count: int) -> list[R]:
     assert kind.struct
     stride = kind.struct.step
     out = []
-    for k in range(count if base else 0):
-        if not _mapped(mem, base + k * stride, stride):
+    for index in range(count if base else 0):
+        if not _mapped(mem, base + index * stride, stride):
             break
-        out.append(kind(mem, base + k * stride))
+        out.append(kind(mem, base + index * stride))
     return out
 
 
@@ -244,11 +257,13 @@ class MapRow(View):
 def map_table(mem: Memory) -> list[tuple[int, ...]]:
     """The stages of each map row, entry area first; `mem` covers game_sub.ovl."""
     out = []
-    for i in range(MAP_ROWS):
-        row = MapRow(mem, a.MAP_TABLE + i * a.MAP_ROW.step)
-        n = row.count
+    for row_index in range(MAP_ROWS):
+        row = MapRow(mem, a.MAP_TABLE + row_index * a.MAP_ROW.step)
+        stage_count = row.count
         try:
-            out.append(mem.unpack(struct.Struct(f"<{n}H"), row.stages) if n else ())
+            out.append(
+                mem.unpack(struct.Struct(f"<{stage_count}H"), row.stages) if stage_count else ()
+            )
         except Unmapped:
             out.append(())
     return out
@@ -262,10 +277,10 @@ def maps_of(table: list[tuple[int, ...]]) -> dict[int, tuple[int, ...]]:
     """The map rows each stage is in; a few stages serve several maps."""
     out: dict[int, list[int]] = {}
     for row, stages in enumerate(table):
-        for n in stages:
-            if row not in out.setdefault(n, []):
-                out[n].append(row)
-    return {n: tuple(rows) for n, rows in out.items()}
+        for stage in stages:
+            if row not in out.setdefault(stage, []):
+                out[stage].append(row)
+    return {stage: tuple(rows) for stage, rows in out.items()}
 
 
 def exit_fault(stage: int, target: int, table: list[tuple[int, ...]]) -> str:
@@ -294,8 +309,8 @@ def resident_files(mem: Memory) -> dict[int, ResourceSlot]:
     if not base:
         return {}
     out = {}
-    for k in range(RESOURCE_SLOTS):
-        slot = ResourceSlot(mem, base + k * a.RESOURCE_SLOT.step)
+    for slot_index in range(RESOURCE_SLOTS):
+        slot = ResourceSlot(mem, base + slot_index * a.RESOURCE_SLOT.step)
         if slot.file_id != FREE_FILE and slot.data and slot.flags & LOADED:
             out[slot.file_id - files.ENGINE_SKEW] = slot
     return out
@@ -339,39 +354,39 @@ class GatherSpot(View):
     @property
     def kind(self) -> str | None:
         """'end', 'unused', 'spot', or None for no spot record."""
-        (x, y, z), r = self.position, self.radius
-        if not all(_finite(v) for v in (x, y, z, r)):
+        (x, y, z), radius = self.position, self.radius
+        if not all(_finite(value) for value in (x, y, z, radius)):
             return None
-        if x == SPOT_END_X and r == 0.0:
+        if x == SPOT_END_X and radius == 0.0:
             return "end"
-        if (x, y, z, r) == (0.0, 0.0, 0.0, 0.0):
+        if (x, y, z, radius) == (0.0, 0.0, 0.0, 0.0):
             return "unused"
-        if 0.0 < r <= MAX_SPOT_RADIUS and _in_world(x) and _in_world(z):
+        if 0.0 < radius <= MAX_SPOT_RADIUS and _in_world(x) and _in_world(z):
             return "spot"
         return None
 
 
-def _finite(v: float) -> bool:
-    return math.isfinite(v) and abs(v) <= 1e30
+def _finite(value: float) -> bool:
+    return math.isfinite(value) and abs(value) <= 1e30
 
 
-def _in_world(v: float) -> bool:
-    return WORLD[0] < v < WORLD[1]
+def _in_world(value: float) -> bool:
+    return WORLD[0] < value < WORLD[1]
 
 
 def snapshot(mem: Memory, region: range = USER_RAM) -> Image:
     """`region` of `mem`, read once in CHUNK-sized pieces."""
     data = bytearray()
-    for at in range(region.start, region.stop, CHUNK):
-        data += mem.read(at, min(CHUNK, region.stop - at))
+    for address in range(region.start, region.stop, CHUNK):
+        data += mem.read(address, min(CHUNK, region.stop - address))
     return Image(bytes(data), region.start)
 
 
-def _spot_fits(spot: GatherSpot, k: int) -> bool:
+def _spot_fits(spot: GatherSpot, index: int) -> bool:
     kind = spot.kind
-    if k % SPOT_GROUP == SPOT_GROUP - 1:
+    if index % SPOT_GROUP == SPOT_GROUP - 1:
         return kind == "end"
-    return kind in ("spot", "unused") and spot.id == k // SPOT_GROUP * 4 + k % SPOT_GROUP
+    return kind in ("spot", "unused") and spot.id == index // SPOT_GROUP * 4 + index % SPOT_GROUP
 
 
 def find_spots(image: Image) -> list[GatherSpot]:
@@ -381,22 +396,25 @@ def find_spots(image: Image) -> list[GatherSpot]:
     """
     stride = a.GATHER_SPOT.step
     end_x = struct.pack("<f", SPOT_END_X)
-    at = image.data.find(end_x)
-    while at >= 0:
-        start = at - (SPOT_GROUP - 1) * stride
+    position = image.data.find(end_x)
+    while position >= 0:
+        start = position - (SPOT_GROUP - 1) * stride
         if start >= 0 and start % 4 == 0 and start + SPOT_PROBE * stride < len(image.data):
             base = image.base + start
-            if all(_spot_fits(GatherSpot(image, base + k * stride), k) for k in range(SPOT_PROBE)):
-                out, k = [], 0
-                while _mapped(image, base + k * stride, stride):
-                    spot = GatherSpot(image, base + k * stride)
-                    if not _spot_fits(spot, k):
+            if all(
+                _spot_fits(GatherSpot(image, base + index * stride), index)
+                for index in range(SPOT_PROBE)
+            ):
+                out, index = [], 0
+                while _mapped(image, base + index * stride, stride):
+                    spot = GatherSpot(image, base + index * stride)
+                    if not _spot_fits(spot, index):
                         break
                     if spot.kind != "end":
                         out.append(spot)
-                    k += 1
+                    index += 1
                 return out
-        at = image.data.find(end_x, at + 1)
+        position = image.data.find(end_x, position + 1)
     return []
 
 
@@ -431,7 +449,7 @@ class SmallSpawn(View):
             and self.mark == SPAWN_MARK
             and self.index <= MAX_SPAWN_INDEX
             and self.seed != 0
-            and all(_finite(v) for v in (x, y, z))
+            and all(_finite(value) for value in (x, y, z))
             and abs(x) > 1.0
             and abs(z) > 1.0
             and (self.hp == NO_HP or self.hp < MAX_SPAWN_HP)
@@ -449,14 +467,14 @@ def find_spawns(image: Image) -> list[SmallSpawn]:
     stride, at_kind = a.SMALL_SPAWN.step, a.SMALL_SPAWN.KIND
     marker = struct.pack("<HH", SPAWN_KIND, SPAWN_MARK)
     out = []
-    at = image.data.find(marker)
-    while at >= 0:
-        start = at - at_kind
+    position = image.data.find(marker)
+    while position >= 0:
+        start = position - at_kind
         if start >= 0 and start % 4 == 0 and start + stride < len(image.data):
             spawn = SmallSpawn(image, image.base + start)
             if spawn.valid():
                 out.append(spawn)
-        at = image.data.find(marker, at + 1)
+        position = image.data.find(marker, position + 1)
     return out
 
 
@@ -506,26 +524,26 @@ class Triangle(NamedTuple):
     address: int
 
 
-def fix_up(chunk: bytes, at: int) -> bytes:
-    """A HITS chunk as the loader leaves it at address `at`: its two header offsets and every
+def fix_up(chunk: bytes, address: int) -> bytes:
+    """A HITS chunk as the loader leaves it at address `address`: its two header offsets and every
     grid word made addresses (offsets count from the chunk + HITS_BASE), and every list word
     (a triangle index * 56) the triangle's address."""
     out = bytearray(chunk)
     head = list(_HITS_HEAD.unpack_from(out, 0))
-    nx, nz, grid, tris = head[4], head[5], head[8], head[9]
-    tris_at = at + HITS_BASE + tris
-    head[8], head[9] = at + HITS_BASE + grid, tris_at
+    cells_x, cells_z, grid, tris = head[4], head[5], head[8], head[9]
+    tris_at = address + HITS_BASE + tris
+    head[8], head[9] = address + HITS_BASE + grid, tris_at
     _HITS_HEAD.pack_into(out, 0, *head)
     lists = set()
-    for k in range(nx * nz):
-        pos = HITS_GRID_AT + 4 * k
-        lst = _U32.unpack_from(out, pos)[0]
-        _U32.pack_into(out, pos, at + HITS_BASE + lst)
-        lists.add(HITS_BASE + lst)
-    for i in lists:  # once each: cells may share a list
-        while (w := _U32.unpack_from(out, i)[0]) != LIST_END:
-            _U32.pack_into(out, i, tris_at + w)
-            i += 4
+    for cell in range(cells_x * cells_z):
+        pos = HITS_GRID_AT + 4 * cell
+        list_offset = _U32.unpack_from(out, pos)[0]
+        _U32.pack_into(out, pos, address + HITS_BASE + list_offset)
+        lists.add(HITS_BASE + list_offset)
+    for cursor in lists:  # once each: cells may share a list
+        while (word := _U32.unpack_from(out, cursor)[0]) != LIST_END:
+            _U32.pack_into(out, cursor, tris_at + word)
+            cursor += 4
     return bytes(out)
 
 
@@ -535,9 +553,11 @@ class Floor:
     added triangles) is read live. `read(..., chunk=WALL_CHUNK)` gives the walls instead."""
 
     def __init__(self, mem: Memory, chunk: Image, stage: int) -> None:
-        _, _, cx, cz, nx, nz, _, _, grid, tris = chunk.unpack(_HITS_HEAD, chunk.base)
+        _, _, cell_width, cell_depth, cells_x, cells_z, _, _, grid, tris = chunk.unpack(
+            _HITS_HEAD, chunk.base
+        )
         self.mem, self.chunk, self.stage = mem, chunk, stage
-        self.cell, self.grid, self.grid_at = (cx, cz), (nx, nz), grid
+        self.cell, self.grid, self.grid_at = (cell_width, cell_depth), (cells_x, cells_z), grid
         self.tris_at = tris
 
     @classmethod
@@ -549,11 +569,11 @@ class Floor:
         what = "floor" if chunk == FLOOR_CHUNK else f"chunk {chunk}"
         if mem.u32(coll) <= chunk:
             raise NotLoaded(f"st{stage:03d} has no {what}")
-        at = coll + mem.unpack(_PAC_ROW, coll + 4 + 8 * chunk)[0]
-        tag, size, *_, grid, _ = mem.unpack(_HITS_HEAD, at)
-        if tag != HITS_TAG or grid != at + HITS_GRID_AT:
-            raise NotLoaded(f"st{stage:03d}'s {what} at 0x{at:08X} is not fixed up")
-        return cls(mem, Image(mem.read(at, size), at), stage)
+        chunk_address = coll + mem.unpack(_PAC_ROW, coll + 4 + 8 * chunk)[0]
+        tag, size, *_, grid, _ = mem.unpack(_HITS_HEAD, chunk_address)
+        if tag != HITS_TAG or grid != chunk_address + HITS_GRID_AT:
+            raise NotLoaded(f"st{stage:03d}'s {what} at 0x{chunk_address:08X} is not fixed up")
+        return cls(mem, Image(mem.read(chunk_address, size), chunk_address), stage)
 
     @classmethod
     def from_file(cls, game: Extracted, stage: int, chunk: int = FLOOR_CHUNK) -> Floor:
@@ -563,18 +583,50 @@ class Floor:
         coll = _PAC_ROW.unpack_from(pac, 4 + 8 * COLLISION_ENTRY)[0]
         if not coll or _U32.unpack_from(pac, coll)[0] <= chunk:
             raise NotLoaded(f"st{stage:03d} has no collision chunk {chunk}")
-        at = coll + _PAC_ROW.unpack_from(pac, coll + 4 + 8 * chunk)[0]
-        size = _HITS_HEAD.unpack_from(pac, at)[1]
-        image = Image(fix_up(pac[at : at + size], at), at)
+        chunk_address = coll + _PAC_ROW.unpack_from(pac, coll + 4 + 8 * chunk)[0]
+        size = _HITS_HEAD.unpack_from(pac, chunk_address)[1]
+        image = Image(
+            fix_up(pac[chunk_address : chunk_address + size], chunk_address), chunk_address
+        )
         return cls(image, image, stage)
 
     def triangles(self) -> Iterator[Triangle]:
         """The chunk's own triangle array, in file order; a push's added triangles are not
         in it."""
-        for at in range(self.tris_at, self.chunk.end - _TRI.size + 1, _TRI.size):
-            w, x0, y0, z0, x1, y1, z1, x2, y2, z2, n0, n1, n2, d = self.chunk.unpack(_TRI, at)
-            v0, v1, v2, n = (x0, y0, z0), (x1, y1, z1), (x2, y2, z2), (n0, n1, n2)
-            yield Triangle(w & 0xFF, w >> 8 & 0xFF, w >> 16, v0, v1, v2, n, d, at)
+        for address in range(self.tris_at, self.chunk.end - _TRI.size + 1, _TRI.size):
+            (
+                flags,
+                first_x,
+                first_y,
+                first_z,
+                second_x,
+                second_y,
+                second_z,
+                third_x,
+                third_y,
+                third_z,
+                normal_x,
+                normal_y,
+                normal_z,
+                plane_distance,
+            ) = self.chunk.unpack(_TRI, address)
+            first_vertex, second_vertex, third_vertex, normal = (
+                (first_x, first_y, first_z),
+                (second_x, second_y, second_z),
+                (third_x, third_y, third_z),
+                (normal_x, normal_y, normal_z),
+            )
+            yield Triangle(
+                flags & 0xFF,
+                flags >> 8 & 0xFF,
+                flags >> 16,
+                first_vertex,
+                second_vertex,
+                third_vertex,
+                normal,
+                plane_distance,
+                address,
+            )
 
     def _unpack(self, fmt: struct.Struct, address: int) -> tuple[Any, ...]:
         source = self.chunk if address in self.chunk else self.mem
@@ -582,35 +634,52 @@ class Floor:
 
     def heights(self, x: float, z: float) -> list[float]:
         """Every floor height under (x, z): the triangles its grid cell lists that hold it."""
-        ix, iz = int(x // self.cell[0]), int(z // self.cell[1])
-        nx, nz = self.grid
-        if not (0 <= ix < nx and 0 <= iz < nz):
+        column, row = int(x // self.cell[0]), int(z // self.cell[1])
+        cells_x, cells_z = self.grid
+        if not (0 <= column < cells_x and 0 <= row < cells_z):
             return []
-        at = self._unpack(_U32, self.grid_at + 4 * (ix * nz + iz))[0]
+        address = self._unpack(_U32, self.grid_at + 4 * (column * cells_z + row))[0]
         out = []
-        while (tri := self._unpack(_U32, at)[0]) != LIST_END:
-            _, x0, _, z0, x1, _, z1, x2, _, z2, n0, n1, n2, d = self._unpack(_TRI, tri)
-            if abs(n1) >= LEVEL and _inside((x, z), (x0, z0), (x1, z1), (x2, z2)):
-                out.append(-(n0 * x + n2 * z + d) / n1)
-            at += 4
+        while (tri := self._unpack(_U32, address)[0]) != LIST_END:
+            (
+                _,
+                first_x,
+                _,
+                first_z,
+                second_x,
+                _,
+                second_z,
+                third_x,
+                _,
+                third_z,
+                normal_x,
+                normal_y,
+                normal_z,
+                plane_distance,
+            ) = self._unpack(_TRI, tri)
+            if abs(normal_y) >= LEVEL and _inside(
+                (x, z), (first_x, first_z), (second_x, second_z), (third_x, third_z)
+            ):
+                out.append(-(normal_x * x + normal_z * z + plane_distance) / normal_y)
+            address += 4
         return out
 
     def height(self, x: float, z: float, near: float | None = None) -> float | None:
         """The floor under (x, z): the highest, or the one nearest height `near`; None for
         none, which is off this stage."""
-        ys = self.heights(x, z)
-        if not ys:
+        heights = self.heights(x, z)
+        if not heights:
             return None
-        return max(ys) if near is None else min(ys, key=lambda y: abs(y - near))
+        return max(heights) if near is None else min(heights, key=lambda y: abs(y - near))
 
 
-def _inside(p: tuple[float, float], *corners: tuple[float, float]) -> bool:
-    """`p` in the triangle's xz projection, edges included, either winding."""
-    (ax, az), (bx, bz), (cx, cz) = corners
-    px, pz = p
-    s = (
-        (bx - ax) * (pz - az) - (bz - az) * (px - ax),
-        (cx - bx) * (pz - bz) - (cz - bz) * (px - bx),
-        (ax - cx) * (pz - cz) - (az - cz) * (px - cx),
+def _inside(point: tuple[float, float], *corners: tuple[float, float]) -> bool:
+    """`point` in the triangle's xz projection, edges included, either winding."""
+    (first_x, first_z), (second_x, second_z), (third_x, third_z) = corners
+    point_x, point_z = point
+    edges = (
+        (second_x - first_x) * (point_z - first_z) - (second_z - first_z) * (point_x - first_x),
+        (third_x - second_x) * (point_z - second_z) - (third_z - second_z) * (point_x - second_x),
+        (first_x - third_x) * (point_z - third_z) - (first_z - third_z) * (point_x - third_x),
     )
-    return all(v >= -EDGE for v in s) or all(v <= EDGE for v in s)
+    return all(edge >= -EDGE for edge in edges) or all(edge <= EDGE for edge in edges)

@@ -21,9 +21,9 @@ def memory(head: int, records: dict[int, bytes], *extra: Image, watch: bytes = b
     struct.pack_into("<I", moves, a.MOVE_STATE.EVENTS, EVENTS)
     block = bytearray(a.MONSTER_EVENTS.size or 0)
     struct.pack_into("<I", block, a.MONSTER_EVENTS.HEAD, head)
-    for k, raw in records.items():
-        at = a.MONSTER_EVENTS.RING + (k % 32) * 0x14
-        block[at : at + 0x14] = raw
+    for slot, raw in records.items():
+        address = a.MONSTER_EVENTS.RING + (slot % 32) * 0x14
+        block[address : address + 0x14] = raw
     row = a.MONSTER_EVENTS.WATCH + (a.MONSTER_WATCH.size or 0)  # the second watch
     block[row : row + len(watch)] = watch
     return Space(
@@ -41,7 +41,7 @@ def record(kind: int, frame: int, part: int = 0xFF) -> bytes:
 
 
 def test_reads_the_ring_from_its_tail() -> None:
-    mem = memory(35, {k: record(4, k, 0) for k in range(3, 35)})
+    mem = memory(35, {slot: record(4, slot, 0) for slot in range(3, 35)})
     head, found = monster_events.read(mem)
     assert head == 35 and len(found) == 32 and found[0].frame == 3
     assert found[-1] == monster_events.Event("flinch", ENT, 34, 1034, (0, 2), 0, 1)
@@ -50,7 +50,7 @@ def test_reads_the_ring_from_its_tail() -> None:
 def test_since_and_no_part() -> None:
     mem = memory(2, {0: record(1, 10), 1: record(6, 11)})
     _, found = monster_events.read(mem, since=1)
-    assert [(e.kind, e.part) for e in found] == [("tail_cut", None)]
+    assert [(event.kind, event.part) for event in found] == [("tail_cut", None)]
 
 
 def test_no_block() -> None:
@@ -66,8 +66,8 @@ def test_state() -> None:
     watch = bytearray(a.MONSTER_WATCH.size or 0)
     struct.pack_into("<I", watch, a.MONSTER_WATCH.ENTITY, ENT)
     watch[a.MONSTER_WATCH.COMBAT] = 1
-    st = monster_events.state(memory(0, {}, Image(bytes(ent), ENT), player, watch=watch), ENT)
-    assert st == monster_events.State(True, True, True, False, False, (1, 0), 4, 2)
+    state = monster_events.state(memory(0, {}, Image(bytes(ent), ENT), player, watch=watch), ENT)
+    assert state == monster_events.State(True, True, True, False, False, (1, 0), 4, 2)
     ent[a.ENTITY.COMBAT_MODE] = 1
-    st = monster_events.state(memory(0, {}, Image(bytes(ent), ENT), player), ENT)
-    assert (st.noticing, st.combat) == (False, None)
+    state = monster_events.state(memory(0, {}, Image(bytes(ent), ENT), player), ENT)
+    assert (state.noticing, state.combat) == (False, None)

@@ -40,7 +40,7 @@ from . import ir
 from .budget import ROUTE_LISTS
 from .check import is_terminal
 from .editset import Applied, EditSet
-from .opcodes import LISTS, Flow, Op, Ref, Shape, operands, slot
+from .opcodes import LISTS, Flow, Opcode, Ref, Shape, operands, slot
 
 __all__ = [
     "ENTRY",
@@ -202,7 +202,7 @@ class Stmt:
 
     id: str
     kind: cat.Kind
-    op: Op
+    op: Opcode
     title: str
     summary: str
     confidence: cat.Confidence
@@ -276,32 +276,35 @@ class RoutineGraph:
 
     @cached_property
     def _out(self) -> dict[str, tuple[Edge, ...]]:
-        by: dict[str, list[Edge]] = defaultdict(list)
-        for e in self.edges:
-            by[e.src].append(e)
-        return {k: tuple(v) for k, v in by.items()}
+        grouped: dict[str, list[Edge]] = defaultdict(list)
+        for edge in self.edges:
+            grouped[edge.src].append(edge)
+        return {key: tuple(edges) for key, edges in grouped.items()}
 
     def out(self, nid: str) -> tuple[Edge, ...]:
         """The edges that leave a node."""
         return self._out.get(nid, ())
 
-    def port(self, e: Edge) -> Port | None:
+    def port(self, edge: Edge) -> Port | None:
         """The port a port or loop edge starts at."""
-        src = self.nodes[e.src]
-        return src.ports[e.port] if isinstance(src, Stmt) and e.port is not None else None
+        src = self.nodes[edge.src]
+        return src.ports[edge.port] if isinstance(src, Stmt) and edge.port is not None else None
 
     def crumbs(self, key: str) -> tuple[Crumb, ...]:
         """The way into a scope: the routine, then each block and the port taken."""
         chain: list[Crumb] = []
         while key != ROOT:
-            s = self.scopes[key]
-            if s.owner is None or s.port is None or s.parent is None:
+            scope = self.scopes[key]
+            if scope.owner is None or scope.port is None or scope.parent is None:
                 raise KeyError(key)
-            owner = self.nodes[s.owner]
+            owner = self.nodes[scope.owner]
             if not isinstance(owner, Stmt):
                 raise KeyError(key)
-            chain += [Crumb(owner.ports[s.port].name, key), Crumb(owner.title, s.parent, owner.id)]
-            key = s.parent
+            chain += [
+                Crumb(owner.ports[scope.port].name, key),
+                Crumb(owner.title, scope.parent, owner.id),
+            ]
+            key = scope.parent
         return (Crumb(self.name, ROOT), *reversed(chain))
 
 
@@ -316,41 +319,47 @@ class _Site:
     index: int | None
 
 
-def _link_kind(op: Op) -> str:
-    if op.name in _ROUTE:
+def _link_kind(opcode: Opcode) -> str:
+    if opcode.name in _ROUTE:
         return "route"
-    return "goto" if op.flow is Flow.GOTO else op.name
+    return "goto" if opcode.flow is Flow.GOTO else opcode.name
 
 
-def _tagged(n: ir.Node) -> list[str]:
+def _tagged(node: ir.Node) -> list[str]:
     """The names of the list operands that `ir.refs` gives a ref for, in its order."""
-    op = n.op
-    layout = op.args if op.coded else op.plain_layout(n.args)
-    return [o.name for o in operands(layout) if o.ref and isinstance(n.args.get(o.name), int)]
+    opcode = node.op
+    layout = opcode.args if opcode.coded else opcode.plain_layout(node.args)
+    return [
+        operand.name
+        for operand in operands(layout)
+        if operand.ref and isinstance(node.args.get(operand.name), int)
+    ]
 
 
-def _sites(n: ir.Node) -> tuple[_Site, ...]:
+def _sites(node: ir.Node) -> tuple[_Site, ...]:
     """The routines an instruction leads to, by list and slot; data (a stage array) is no link."""
-    op = n.op
-    if op.name in ROUTE_LISTS:
-        return (_Site(_link_kind(op), "", LISTS[ROUTE_LISTS[op.name]], None),)
-    refs = ir.refs(n)
+    opcode = node.op
+    if opcode.name in ROUTE_LISTS:
+        return (_Site(_link_kind(opcode), "", LISTS[ROUTE_LISTS[opcode.name]], None),)
+    refs = ir.refs(node)
     if not refs:
         return ()
-    names = _tagged(n)
+    names = _tagged(node)
     out = []
-    for i, r in enumerate(refs):
-        if r.kind == "stages" or slot(r.field).kind == "data":
+    for index, ref in enumerate(refs):
+        if ref.kind == "stages" or slot(ref.field).kind == "data":
             continue
-        role = names[i - len(op.fixed)] if i >= len(op.fixed) else ""
-        out.append(_Site(_link_kind(op), "" if role == "routine" else role, r.field, r.index))
+        role = names[index - len(opcode.fixed)] if index >= len(opcode.fixed) else ""
+        out.append(
+            _Site(_link_kind(opcode), "" if role == "routine" else role, ref.field, ref.index)
+        )
     return tuple(out)
 
 
 # ---- a routine
 
 
-class _At(NamedTuple):
+class _Placement(NamedTuple):
     """A list of nodes: the scope it makes and where that sits."""
 
     key: str
@@ -373,8 +382,8 @@ class _Body(NamedTuple):
 
 
 class _Build:
-    def __init__(self, proj: Projection, r: ir.Routine, seen: tuple[ir.Header, ...]) -> None:
-        self.proj, self.r, self.seen = proj, r, seen
+    def __init__(self, proj: Projection, routine: ir.Routine, seen: tuple[ir.Header, ...]) -> None:
+        self.proj, self.r, self.seen = proj, routine, seen
         self.made: dict[str, GNode] = {}
         self.order: list[str] = []
         self.scopes: dict[str, Scope] = {}
@@ -387,7 +396,7 @@ class _Build:
         name = self.r.name
         self.order.append(ENTRY)
         self.made[ENTRY] = Entry(name)
-        body = self.body(self.r.body, _At(ROOT, None, None, None, 0, False, False))
+        body = self.body(self.r.body, _Placement(ROOT, None, None, None, 0, False, False))
         if body.first is None:
             self.made[ENTRY] = Entry(name, falls_off=True)
         else:
@@ -398,131 +407,142 @@ class _Build:
         self.scopes[ROOT] = replace(root, nodes=(ENTRY, *root.nodes))
         return RoutineGraph(
             name,
-            {k: self.made[k] for k in self.order},
+            {key: self.made[key] for key in self.order},
             self.scopes,
             tuple(self.edges),
-            tuple(h.name for h in self.seen),
+            tuple(header.name for header in self.seen),
             body.size,
             body.dirty or name in self.proj.touched,
         )
 
-    def body(self, nodes: list[ir.Node], at: _At) -> _Body:
+    def body(self, nodes: list[ir.Node], placement: _Placement) -> _Body:
         """A list of nodes as a scope, its statements chained by `next`."""
         stmts: list[str] = []
         flow: list[str] = []
         first: str | None = None
         flowing: str | None = None
-        ended, size, dirty = False, 0, at.marked
-        for n in nodes:
-            exit_, got, inner = self.stmt(n, at.key, at.depth, at.dead or ended)
+        ended, size, dirty = False, 0, placement.marked
+        for node in nodes:
+            exit_, got, inner = self.stmt(
+                node, placement.key, placement.depth, placement.dead or ended
+            )
             if first is None:
-                first = n.id
+                first = node.id
             if flowing is not None:
-                self.edge(EdgeKind.NEXT, flowing, n.id)
+                self.edge(EdgeKind.NEXT, flowing, node.id)
             flowing = exit_
             ended = ended or exit_ is None
-            stmts.append(n.id)
-            flow.append(n.id)
-            if exit_ is not None and exit_ != n.id:
+            stmts.append(node.id)
+            flow.append(node.id)
+            if exit_ is not None and exit_ != node.id:
                 flow.append(exit_)
             size += got
             dirty = dirty or inner
-        self.scopes[at.key] = Scope(
-            at.key, at.parent, at.owner, at.port, at.depth, tuple(stmts), tuple(flow), size, dirty
+        self.scopes[placement.key] = Scope(
+            placement.key,
+            placement.parent,
+            placement.owner,
+            placement.port,
+            placement.depth,
+            tuple(stmts),
+            tuple(flow),
+            size,
+            dirty,
         )
         return _Body(first, None if ended else flowing, not ended, size, dirty)
 
-    def stmt(self, n: ir.Node, key: str, depth: int, dead: bool) -> tuple[str | None, int, bool]:
+    def stmt(self, node: ir.Node, key: str, depth: int, dead: bool) -> tuple[str | None, int, bool]:
         """Build a statement and all under it: its exit, None where it is terminal, its size and
         whether it or anything in it is edited."""
-        if not n.id:
+        if not node.id:
             raise ValueError(f"{self.r.name}: a node has no id")
-        self.order.append(n.id)
-        terminal = is_terminal(n)
+        self.order.append(node.id)
+        terminal = is_terminal(node)
         ports: tuple[Port, ...] = ()
         join: str | None = None
         size, inner = 1, False
-        if isinstance(n, ir.Block):
-            ports, join, more, inner = self.block(n, key, depth, dead, terminal)
+        if isinstance(node, ir.Block):
+            ports, join, more, inner = self.block(node, key, depth, dead, terminal)
             size += more
-        edited = self.proj._flagged(n)
-        self.made[n.id] = Stmt(
-            id=n.id,
-            kind=cat.kind_of(n),
-            op=n.op,
-            title=cat.title(n),
-            summary=cat.summary(n, self.proj.words, self.refs(n)),
-            confidence=cat.confidence(n),
-            args=dict(n.args),
-            pc=n.pc,
-            origin=n.origin,
-            close=n.close if isinstance(n, ir.Block) else None,
+        edited = self.proj._flagged(node)
+        self.made[node.id] = Stmt(
+            id=node.id,
+            kind=cat.kind_of(node),
+            op=node.op,
+            title=cat.title(node),
+            summary=cat.summary(node, self.proj.words, self.refs(node)),
+            confidence=cat.confidence(node),
+            args=dict(node.args),
+            pc=node.pc,
+            origin=node.origin,
+            close=node.close if isinstance(node, ir.Block) else None,
             scope=key,
             depth=depth,
             size=size,
             ports=ports,
             join=join,
-            end=_end_of(n),
-            chance=cat.chance(n) if isinstance(n, ir.Block) else None,
-            yields=n.op.resume,
+            end=_end_of(node),
+            chance=cat.chance(node) if isinstance(node, ir.Block) else None,
+            yields=node.op.resume,
             terminal=terminal,
             dead=dead,
             falls_off=False,
             edited=edited,
-            new=n.pc is None and n.origin != n.id,
+            new=node.pc is None and node.origin != node.id,
             inner_edits=inner,
         )
-        self.links(n)
+        self.links(node)
         if join is not None:
             self.order.append(join)
-            self.made[join] = Join(join, n.id, key, depth, dead, False)
-        return (None if terminal else join or n.id), size, edited or inner
+            self.made[join] = Join(join, node.id, key, depth, dead, False)
+        return (None if terminal else join or node.id), size, edited or inner
 
     def block(
-        self, b: ir.Block, key: str, depth: int, dead: bool, terminal: bool
+        self, block: ir.Block, key: str, depth: int, dead: bool, terminal: bool
     ) -> tuple[tuple[Port, ...], str | None, int, bool]:
         """The ports of a block, each with its body a scope, and the join they meet at."""
-        shape = b.op.shape
+        shape = block.op.shape
         loop = shape is Shape.REPEAT
-        spec = cat.ports(b, self.proj.words)
+        spec = cat.ports(block, self.proj.words)
         wanted: list[tuple[str, list[ir.Node] | None, int | None]] = []
         if spec.head is not None:
-            wanted.append((spec.head, b.head, None))
+            wanted.append((spec.head, block.head, None))
         wanted += [
-            (name, a.body, k) for k, (a, name) in enumerate(zip(b.arms, spec.arms, strict=True))
+            (name, arm.body, index)
+            for index, (arm, name) in enumerate(zip(block.arms, spec.arms, strict=True))
         ]
-        if (shape is Shape.IF and not b.arms) or (
-            shape is Shape.SWITCH and not any(a.sub == 2 for a in b.arms)
+        if (shape is Shape.IF and not block.arms) or (
+            shape is Shape.SWITCH and not any(arm.sub == 2 for arm in block.arms)
         ):
-            wanted.append((_implicit(b), None, None))
-        join = None if terminal or loop or not wanted else join_id(b.id)
-        weights = [a.args.get("weight") for a in b.arms] if shape is Shape.RANDOM else []
-        steps = [w for w in weights if isinstance(w, int)]
+            wanted.append((_implicit(block), None, None))
+        join = None if terminal or loop or not wanted else join_id(block.id)
+        weights = [arm.args.get("weight") for arm in block.arms] if shape is Shape.RANDOM else []
+        steps = [weight for weight in weights if isinstance(weight, int)]
         shares = cat.shares(steps) if weights and len(steps) == len(weights) else ()
         ports: list[Port] = []
         size, dirty = 0, False
-        for i, (name, body, k) in enumerate(wanted):
-            arm = b.arms[k] if k is not None else None
+        for index, (name, body, arm_index) in enumerate(wanted):
+            arm = block.arms[arm_index] if arm_index is not None else None
             if body is None:
                 if join is not None:
-                    self.edge(EdgeKind.PORT, b.id, join, i)
+                    self.edge(EdgeKind.PORT, block.id, join, index)
                 ports.append(Port.implicit(name))
                 continue
-            skey = head_key(b.id) if arm is None else arm.id
+            skey = head_key(block.id) if arm is None else arm.id
             marked = arm is not None and self.proj._flagged(arm)
-            sub = self.body(body, _At(skey, key, b.id, i, depth + 1, dead, marked))
+            sub = self.body(body, _Placement(skey, key, block.id, index, depth + 1, dead, marked))
             if sub.first is not None:
-                self.edge(EdgeKind.PORT, b.id, sub.first, i)
+                self.edge(EdgeKind.PORT, block.id, sub.first, index)
             elif loop:
-                self.edge(EdgeKind.LOOP, b.id, b.id, i)
+                self.edge(EdgeKind.LOOP, block.id, block.id, index)
             elif join is not None:
-                self.edge(EdgeKind.PORT, b.id, join, i)
+                self.edge(EdgeKind.PORT, block.id, join, index)
             if sub.tail is not None:
                 if loop:
-                    self.edge(EdgeKind.LOOP, sub.tail, b.id)
+                    self.edge(EdgeKind.LOOP, sub.tail, block.id)
                 elif join is not None:
                     self.edge(EdgeKind.JOIN, sub.tail, join)
-            weight = weights[k] if k is not None and weights else None
+            weight = weights[arm_index] if arm_index is not None and weights else None
             ports.append(
                 Port(
                     name=name,
@@ -532,7 +552,7 @@ class _Build:
                     sub=None if arm is None else arm.sub,
                     args={} if arm is None else dict(arm.args),
                     weight=weight if isinstance(weight, int) else None,
-                    share=shares[k] if k is not None and shares else None,
+                    share=shares[arm_index] if arm_index is not None and shares else None,
                     falls=sub.falls,
                     size=sub.size,
                     pc=None if arm is None else arm.pc,
@@ -544,37 +564,43 @@ class _Build:
             dirty = dirty or sub.dirty
         return tuple(ports), join, size, dirty
 
-    def refs(self, n: ir.Node) -> dict[str, str]:
+    def refs(self, node: ir.Node) -> dict[str, str]:
         """The routine each list operand leads to, where every header seen agrees."""
         out = {}
-        for s in _sites(n):
-            found = {t for h in self.seen for t in self.proj._targets(h, s)}
-            if s.index is not None and len(found) == 1 and (t := next(iter(found))) is not None:
-                out[s.role or "routine"] = t
+        for site in _sites(node):
+            found = {target for header in self.seen for target in self.proj._targets(header, site)}
+            if (
+                site.index is not None
+                and len(found) == 1
+                and (target := next(iter(found))) is not None
+            ):
+                out[site.role or "routine"] = target
         return out
 
-    def links(self, n: ir.Node) -> None:
-        for s in _sites(n):
-            by: dict[str | None, list[str]] = {}
-            for h in self.seen:
-                for target in self.proj._targets(h, s):
-                    by.setdefault(target, []).append(h.name)
-            for target, names in (by or {None: []}).items():
-                link = Link(s.kind, s.role, slot(s.field).name, s.index, target, tuple(names))
-                self.edges.append(Edge(EdgeKind.LINK, n.id, None, None, link))
+    def links(self, node: ir.Node) -> None:
+        for site in _sites(node):
+            grouped: dict[str | None, list[str]] = {}
+            for header in self.seen:
+                for target in self.proj._targets(header, site):
+                    grouped.setdefault(target, []).append(header.name)
+            for target, names in (grouped or {None: []}).items():
+                link = Link(
+                    site.kind, site.role, slot(site.field).name, site.index, target, tuple(names)
+                )
+                self.edges.append(Edge(EdgeKind.LINK, node.id, None, None, link))
 
 
-def _end_of(n: ir.Node) -> cat.EndKind | None:
-    if isinstance(n, ir.Insn) and n.op.flow is Flow.END:
-        kind = n.args.get("kind")
+def _end_of(node: ir.Node) -> cat.EndKind | None:
+    if isinstance(node, ir.Insn) and node.op.flow is Flow.END:
+        kind = node.args.get("kind")
         return cat.end_kind(kind) if isinstance(kind, int) else None
     return None
 
 
-def _implicit(b: ir.Block) -> str:
+def _implicit(block: ir.Block) -> str:
     """The name of the port a block has no arm for: an if's else, a switch's default."""
-    arm = ir.Arm(1 if b.op.shape is Shape.IF else 2, {}, [])
-    return cat.ports(replace(b, arms=[*b.arms, arm])).arms[-1]
+    arm = ir.Arm(1 if block.op.shape is Shape.IF else 2, {}, [])
+    return cat.ports(replace(block, arms=[*block.arms, arm])).arms[-1]
 
 
 # ---- overview
@@ -673,20 +699,22 @@ class Overview:
     routines: dict[str, RoutineInfo]
 
     def header(self, name: str) -> HeaderView:
-        return next(h for h in self.headers if h.name == name)
+        return next(header for header in self.headers if header.name == name)
 
 
-def edited_ids(by: EditSet | Applied) -> frozenset[str]:
+def edited_ids(source: EditSet | Applied) -> frozenset[str]:
     """The ids an edit changes: the native nodes an edit set edits, or in an applied program the
     new code of the routines it touched."""
-    if isinstance(by, EditSet):
-        return frozenset(k for k, v in by.nodes.items() if not v.is_empty())
-    touched = set(by.touched)
+    if isinstance(source, EditSet):
+        return frozenset(
+            node_id for node_id, node_edit in source.nodes.items() if not node_edit.is_empty()
+        )
+    touched = set(source.touched)
     return frozenset(
         x.id
-        for r in by.program.routines()
-        if r.name in touched
-        for x in ir.walk(r.body)
+        for routine in source.program.routines()
+        if routine.name in touched
+        for x in ir.walk(routine.body)
         if x.pc is None and x.id
     )
 
@@ -705,8 +733,8 @@ class Projection:
         self.touched = frozenset(source.touched) if isinstance(source, Applied) else frozenset()
         self.edited = frozenset(edited)
         self.words = words
-        self.routines = {r.name: r for r in self.p.routines()}
-        self.headers = {h.name: h for h in self.p.headers()}
+        self.routines = {routine.name: routine for routine in self.p.routines()}
+        self.headers = {header.name: header for header in self.p.headers()}
         self.tables = self.p.tables()
         self._graphs: dict[tuple[str, str | None], RoutineGraph] = {}
         self._names: dict[tuple[str, int, int | None], tuple[str | None, ...]] = {}
@@ -721,27 +749,33 @@ class Projection:
         every header that runs it (all of them where none does). KeyError for an unknown name."""
         key = (name, header)
         if key not in self._graphs:
-            r = self.routines[name]
+            routine = self.routines[name]
             seen: tuple[ir.Header, ...] = ()
             if header is not None:
                 seen = (self.headers[header],)
             else:
                 run = self.reach.get(name, ())
-                seen = tuple(self.headers[n] for n in run) or tuple(self.headers.values())
-            self._graphs[key] = _Build(self, r, seen).run()
+                seen = tuple(self.headers[header_name] for header_name in run) or tuple(
+                    self.headers.values()
+                )
+            self._graphs[key] = _Build(self, routine, seen).run()
         return self._graphs[key]
 
-    def _targets(self, h: ir.Header, s: _Site) -> tuple[str | None, ...]:
+    def _targets(self, header: ir.Header, site: _Site) -> tuple[str | None, ...]:
         """The routines a link site leads to under one header; None for a slot with nothing."""
-        key = (h.name, s.field, s.index)
+        key = (header.name, site.field, site.index)
         if key not in self._names:
-            if s.index is None:
-                t = h.fields[s.field] if s.field < len(h.fields) else None
-                slots = self.tables[t].slots if isinstance(t, str) and t in self.tables else []
+            if site.index is None:
+                target = header.fields[site.field] if site.field < len(header.fields) else None
+                slots = (
+                    self.tables[target].slots
+                    if isinstance(target, str) and target in self.tables
+                    else []
+                )
                 names = [x for x in slots if isinstance(x, str) and x in self.routines]
                 self._names[key] = tuple(dict.fromkeys(names)) or (None,)
             else:
-                found = self.p.entry(h, Ref("goto", s.field, s.index), self.tables)
+                found = self.p.entry(header, Ref("goto", site.field, site.index), self.tables)
                 self._names[key] = (found if found in self.routines else None,)
         return self._names[key]
 
@@ -754,106 +788,123 @@ class Projection:
         return self._overview
 
     def _build_overview(self) -> Overview:
-        p, reach = self.p, self.reach
+        program, reach = self.p, self.reach
         sites = {
-            r.name: [
-                (n.id, k, s)
-                for n in ir.walk(r.body)
-                if isinstance(n, ir.Insn | ir.Block)
-                for k, s in enumerate(_sites(n))
+            routine.name: [
+                (node.id, index, site)
+                for node in ir.walk(routine.body)
+                if isinstance(node, ir.Insn | ir.Block)
+                for index, site in enumerate(_sites(node))
             ]
-            for r in p.routines()
+            for routine in program.routines()
         }
         callers: dict[str, Counter[str]] = defaultdict(Counter)
         counted: set[tuple[str, str, int, str]] = set()
         views = []
-        for h in p.headers():
-            names = tuple(r.name for r in p.routines() if h.name in reach[r.name])
+        for header in program.headers():
+            names = tuple(
+                routine.name for routine in program.routines() if header.name in reach[routine.name]
+            )
             calls: Counter[tuple[str, str, str]] = Counter()
             for src in names:
-                for nid, k, s in sites[src]:
-                    for dst in self._targets(h, s):
+                for nid, index, site in sites[src]:
+                    for dst in self._targets(header, site):
                         if dst is None:
                             continue
-                        calls[(src, dst, s.kind)] += 1
-                        if dst != src and (src, nid, k, dst) not in counted:
-                            counted.add((src, nid, k, dst))
+                        calls[(src, dst, site.kind)] += 1
+                        if dst != src and (src, nid, index, dst) not in counted:
+                            counted.add((src, nid, index, dst))
                             callers[dst][src] += 1
-            groups = self._groups(h)
-            listed = {n for g in groups for n in g.routines}
+            groups = self._groups(header)
+            listed = {name for group in groups for name in group.routines}
             views.append(
                 HeaderView(
-                    h.name,
-                    h.variants,
-                    self._entry_points(h),
+                    header.name,
+                    header.variants,
+                    self._entry_points(header),
                     groups,
                     names,
-                    tuple(n for n in names if n not in listed),
-                    tuple(CallEdge(*k, c) for k, c in calls.items()),
+                    tuple(name for name in names if name not in listed),
+                    tuple(CallEdge(*edge_key, call) for edge_key, call in calls.items()),
                 )
             )
         entries: dict[str, dict[str, None]] = defaultdict(dict)
-        for v in views:
-            for e in v.entry_points:
-                if e.routine is not None:
-                    entries[e.routine][e.point.title] = None
+        for view in views:
+            for entry in view.entry_points:
+                if entry.routine is not None:
+                    entries[entry.routine][entry.point.title] = None
         infos = {}
-        for r in p.routines():
-            nodes, edited = 0, r.name in self.touched
-            for x in ir.walk(r.body):
+        for routine in program.routines():
+            nodes, edited = 0, routine.name in self.touched
+            for x in ir.walk(routine.body):
                 nodes += isinstance(x, ir.Insn | ir.Block)
                 edited = edited or self._flagged(x)
-            hs = reach[r.name]
-            infos[r.name] = RoutineInfo(
-                r.name,
+            header_names = reach[routine.name]
+            infos[routine.name] = RoutineInfo(
+                routine.name,
                 nodes,
-                hs,
-                tuple(sorted({v for n in hs for v in self.headers[n].variants})),
-                tuple(Caller(src, c) for src, c in callers[r.name].items()),
-                tuple(entries[r.name]),
+                header_names,
+                tuple(
+                    sorted(
+                        {
+                            variant
+                            for header_name in header_names
+                            for variant in self.headers[header_name].variants
+                        }
+                    )
+                ),
+                tuple(Caller(src, call) for src, call in callers[routine.name].items()),
+                tuple(entries[routine.name]),
                 edited,
-                r.va is None,
-                cat.hint(r, self.words),
+                routine.va is None,
+                cat.hint(routine, self.words),
             )
-        return Overview(p.row, tuple(views), infos)
+        return Overview(program.row, tuple(views), infos)
 
-    def _entry_points(self, h: ir.Header) -> tuple[EntryRoutine, ...]:
+    def _entry_points(self, header: ir.Header) -> tuple[EntryRoutine, ...]:
         out = []
-        for pt in cat.ENTRY_POINTS:
-            name = self.p.entry(h, Ref("goto", LISTS[pt.list_name], pt.index), self.tables)
-            out.append(EntryRoutine(pt, name if name in self.routines else None))
+        for entry_point in cat.ENTRY_POINTS:
+            name = self.p.entry(
+                header, Ref("goto", LISTS[entry_point.list_name], entry_point.index), self.tables
+            )
+            out.append(EntryRoutine(entry_point, name if name in self.routines else None))
         return tuple(out)
 
-    def _groups(self, h: ir.Header) -> tuple[Group, ...]:
-        by: dict[str, list[ListView]] = {}
-        for f, t in enumerate(h.fields):
-            if not isinstance(t, str) or t not in self.tables:
+    def _groups(self, header: ir.Header) -> tuple[Group, ...]:
+        grouped: dict[str, list[ListView]] = {}
+        for field_index, table_name in enumerate(header.fields):
+            if not isinstance(table_name, str) or table_name not in self.tables:
                 continue
-            info = cat.list_info(f)
-            slots = tuple(self._slot(i, e) for i, e in enumerate(self.tables[t].slots))
-            by.setdefault(info.group, []).append(ListView(f, t, info, slots))
+            info = cat.list_info(field_index)
+            slots = tuple(
+                self._slot(index, entry)
+                for index, entry in enumerate(self.tables[table_name].slots)
+            )
+            grouped.setdefault(info.group, []).append(
+                ListView(field_index, table_name, info, slots)
+            )
         return tuple(
             Group(
-                g,
-                tuple(by[g]),
+                group,
+                tuple(grouped[group]),
                 tuple(
                     dict.fromkeys(
-                        s.name
-                        for v in by[g]
-                        for s in v.slots
-                        if s.name is not None and s.kind == "routine"
+                        slot_info.name
+                        for view in grouped[group]
+                        for slot_info in view.slots
+                        if slot_info.name is not None and slot_info.kind == "routine"
                     )
                 ),
             )
-            for g in cat.GROUPS
-            if g in by
+            for group in cat.GROUPS
+            if group in grouped
         )
 
-    def _slot(self, index: int, e: ir.Entry) -> ListSlot:
-        match e:
+    def _slot(self, index: int, entry: ir.Entry) -> ListSlot:
+        match entry:
             case None:
                 return ListSlot(index, None, "empty")
             case ir.External():
                 return ListSlot(index, None, "extern")
             case _:
-                return ListSlot(index, e, "routine" if e in self.routines else "data")
+                return ListSlot(index, entry, "routine" if entry in self.routines else "data")

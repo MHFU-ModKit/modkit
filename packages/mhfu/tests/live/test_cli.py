@@ -28,9 +28,14 @@ def test_start(monkeypatch, fake, capsys):
     monkeypatch.setattr(Session, "launch", launch)
     assert main(["start", "--docker", "--container", "rig", "--state", "/config/a.ppst"]) == 0
     assert capsys.readouterr().out == f"{fake.port}\n"
-    [(launcher, kw)] = calls
+    [(launcher, launch_kwargs)] = calls
     assert launcher == Launcher(docker=True, container="rig")
-    assert kw == {"state": "/config/a.ppst", "cold": False, "timeout": 60.0, "stop_on_exit": False}
+    assert launch_kwargs == {
+        "state": "/config/a.ppst",
+        "cold": False,
+        "timeout": 60.0,
+        "stop_on_exit": False,
+    }
 
 
 def test_start_fails_cleanly(monkeypatch, capsys):

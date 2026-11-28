@@ -71,8 +71,8 @@ def _pack(field: Field) -> struct.Struct:
     return fmt
 
 
-_FIRST = min(int(f) for f in _FIELDS)
-_SPAN = max(int(f) + _pack(f).size for f in _FIELDS) - _FIRST
+_FIRST = min(int(field) for field in _FIELDS)
+_SPAN = max(int(field) + _pack(field).size for field in _FIELDS) - _FIRST
 """The bytes from the lowest field to the end of the highest: one request reads them all."""
 
 
@@ -117,7 +117,7 @@ class ScriptState:
 def slot(context: int) -> int:
     """The `SCRIPT_PCS` index the game resumes `context` from: the first `CONTEXTS` bit it holds,
     else the base routine's (an interrupt without a slot of its own shares it)."""
-    return next((i for i, bit in enumerate(CONTEXTS) if context & bit), 0)
+    return next((index for index, bit in enumerate(CONTEXTS) if context & bit), 0)
 
 
 def read(mem: Memory, entity: int) -> ScriptState:
@@ -128,7 +128,7 @@ def read(mem: Memory, entity: int) -> ScriptState:
         return _pack(field).unpack_from(raw, field - _FIRST)
 
     pcs = get(_E.SCRIPT_PCS)
-    starts = (get(f)[0] for f in INTERRUPT_STARTS.values())
+    starts = (get(interrupt_field)[0] for interrupt_field in INTERRUPT_STARTS.values())
     return ScriptState(
         entity,
         get(_E.SPECIES)[0],
@@ -153,8 +153,8 @@ def read(mem: Memory, entity: int) -> ScriptState:
 
 def monsters(mem: Memory) -> dict[int, ScriptState]:
     """Registry slot to state, for the monsters whose script header is set."""
-    found = ((slot, read(mem, e.base)) for slot, e in Game(mem).monsters().items())
-    return {slot: s for slot, s in found if s.header in a.RAM}
+    found = ((slot, read(mem, monster.base)) for slot, monster in Game(mem).monsters().items())
+    return {slot: script_state for slot, script_state in found if script_state.header in a.RAM}
 
 
 DISPATCH_FORMAT = "{usec} {s1} {v0}"
@@ -190,32 +190,32 @@ class Trace:
 
 def _step(hit: Hit, start: int) -> Step | None:
     try:
-        usec, pc, opcode = (int(f, 16) for f in (hit.message or "").split())
+        usec, pc, opcode = (int(word, 16) for word in (hit.message or "").split())
     except ValueError:
         return None
     return Step((usec - start) % WRAP, pc, opcode)
 
 
-def trace(s: Session, entity: int, seconds: float) -> Trace:
+def trace(session: Session, entity: int, seconds: float) -> Trace:
     """The script instructions `entity` runs in `seconds` emulated seconds, from one log-only
     breakpoint at AI_SCRIPT_DISPATCH, so the game keeps running; removed on return and on error.
 
     PPSSPP logs to its newest debugger connection only: pause other readers meanwhile.
     TimeoutError when the emulated clock does not get there (a paused game).
     """
-    client = s.client
+    client = session.client
     window = int(seconds * 1e6)
     steps: list[Step] = []
     unread = 0
     start = client.evaluate("usec")
     limit = PATIENCE * seconds + PATIENCE_BASE
-    give_up = s.now() + limit
+    give_up = session.now() + limit
     condition = f"s3 == {entity:#x}"
     with client.trace(
         [a.AI_SCRIPT_DISPATCH], condition=condition, log_format=DISPATCH_FORMAT
     ) as hits:
         while True:
-            if s.now() > give_up:
+            if session.now() > give_up:
                 raise TimeoutError(f"the game did not run {seconds:g} emulated s in {limit:g} s")
             try:
                 hit = hits.next(DRAIN)

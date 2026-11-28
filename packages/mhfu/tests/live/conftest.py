@@ -33,16 +33,16 @@ class Scripted(FakePPSSPP):
     def peek(self, fmt: str, address: int) -> tuple:
         return struct.unpack_from("<" + fmt, self.memory, address - self.base)
 
-    async def _press(self, ws, msg):
+    async def _press(self, websocket, msg):
         self.presses.append(msg["button"])
         for hook in self.on_press:
             hook(msg["button"])
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _read(self, ws, msg):
+    async def _read(self, websocket, msg):
         for hook in self.on_read:
             hook(msg["address"])
-        await super()._read(ws, msg)
+        await super()._read(websocket, msg)
 
 
 class Clock:
@@ -82,12 +82,12 @@ def fake(request):
 
 @pytest.fixture
 def clock(monkeypatch) -> Clock:
-    c = Clock()
-    monkeypatch.setattr(session, "time", c)
-    return c
+    fake_clock = Clock()
+    monkeypatch.setattr(session, "time", fake_clock)
+    return fake_clock
 
 
 @pytest.fixture
-def s(fake, clock):
+def live_session(fake, clock):
     with Session.attach(fake.port, timeout=5) as live:
         yield live

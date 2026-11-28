@@ -49,55 +49,73 @@ FIELDS = (
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("clips", help="play executor entries and read each body part's clip")
-    cmds = p.add_subparsers(dest="clips_command", required=True, metavar="COMMAND")
+    played = sub.add_parser("clips", help="play executor entries and read each body part's clip")
+    cmds = played.add_subparsers(dest="clips_command", required=True, metavar="COMMAND")
 
-    c = cmds.add_parser("ride", help="deploy a port's rider and bridge, cold boot into the quest")
-    launcher_args(c)
-    c.add_argument("name", help="the port, as `mhfu-port inject` placed it")
-    c.add_argument("--pac", help="its file in the inject directory (default NAME.bin)")
-    c.add_argument("--host", type=int, default=clips.TIGREX, help="species it rides")
-    c.add_argument("--replace", type=int, default=clips.GIADROME, help="species it replaces")
-    c.add_argument("--quest", default="Giadrome", help="substring of the quest's name")
-    c.add_argument("--rank", type=int, default=1, help="0 = 1 star ...")
-    c.set_defaults(run=ride)
+    command_parser = cmds.add_parser(
+        "ride", help="deploy a port's rider and bridge, cold boot into the quest"
+    )
+    launcher_args(command_parser)
+    command_parser.add_argument("name", help="the port, as `mhfu-port inject` placed it")
+    command_parser.add_argument("--pac", help="its file in the inject directory (default NAME.bin)")
+    command_parser.add_argument("--host", type=int, default=clips.TIGREX, help="species it rides")
+    command_parser.add_argument(
+        "--replace", type=int, default=clips.GIADROME, help="species it replaces"
+    )
+    command_parser.add_argument("--quest", default="Giadrome", help="substring of the quest's name")
+    command_parser.add_argument("--rank", type=int, default=1, help="0 = 1 star ...")
+    command_parser.set_defaults(run=ride)
 
-    c = cmds.add_parser("play", help="hold one entry and print what each body part plays")
-    _common(c)
-    c.add_argument("entry", type=int)
-    c.add_argument("--hold", action="store_true", help="keep the hold (`mhfu clips release`)")
-    c.set_defaults(run=play)
+    command_parser = cmds.add_parser(
+        "play", help="hold one entry and print what each body part plays"
+    )
+    _common(command_parser)
+    command_parser.add_argument("entry", type=int)
+    command_parser.add_argument(
+        "--hold", action="store_true", help="keep the hold (`mhfu clips release`)"
+    )
+    command_parser.set_defaults(run=play)
 
-    c = cmds.add_parser("sweep", help="play entries in turn and check each part's clip")
-    _common(c)
-    c.add_argument("entries", nargs="*", help="N or N-M; default --expect's, else the pack's")
-    c.add_argument("--expect", type=Path, help="`mhfu-port slots` CSV of the build")
-    c.add_argument("--out", type=Path, help="one CSV row per entry and part")
-    c.set_defaults(run=sweep)
+    command_parser = cmds.add_parser(
+        "sweep", help="play entries in turn and check each part's clip"
+    )
+    _common(command_parser)
+    command_parser.add_argument(
+        "entries", nargs="*", help="N or N-M; default --expect's, else the pack's"
+    )
+    command_parser.add_argument("--expect", type=Path, help="`mhfu-port slots` CSV of the build")
+    command_parser.add_argument("--out", type=Path, help="one CSV row per entry and part")
+    command_parser.set_defaults(run=sweep)
 
-    c = cmds.add_parser("release", help="end a hold")
-    _common(c)
-    c.set_defaults(run=release)
+    command_parser = cmds.add_parser("release", help="end a hold")
+    _common(command_parser)
+    command_parser.set_defaults(run=release)
 
 
-def _common(c: argparse.ArgumentParser) -> None:
-    launcher_args(c)
-    c.add_argument("--slot", type=int, help="the monster's registry slot (default the first)")
-    c.add_argument("--kick", type=float, default=2.0, help="seconds before restarting the action")
-    c.add_argument("--timeout", type=float, default=6.0, help="seconds to wait for a dispatch")
+def _common(command_parser: argparse.ArgumentParser) -> None:
+    launcher_args(command_parser)
+    command_parser.add_argument(
+        "--slot", type=int, help="the monster's registry slot (default the first)"
+    )
+    command_parser.add_argument(
+        "--kick", type=float, default=2.0, help="seconds before restarting the action"
+    )
+    command_parser.add_argument(
+        "--timeout", type=float, default=6.0, help="seconds to wait for a dispatch"
+    )
 
 
 def entries(words: Iterable[str]) -> list[int]:
     """`N` and `N-M` words."""
     out: list[int] = []
-    for w in words:
-        lo, _, hi = w.partition("-")
-        out.extend(range(int(lo), int(hi or lo) + 1))
+    for word in words:
+        low, _, high = word.partition("-")
+        out.extend(range(int(low), int(high or low) + 1))
     return out
 
 
-def _fail(args: argparse.Namespace, e: Exception) -> int:
-    print(f"mhfu clips {args.clips_command}: {e}", file=sys.stderr)
+def _fail(args: argparse.Namespace, error: Exception) -> int:
+    print(f"mhfu clips {args.clips_command}: {error}", file=sys.stderr)
     return 1
 
 
@@ -119,63 +137,73 @@ def ride(args: argparse.Namespace) -> int:
             log=log,
         )
         with rig:
-            slot, m = clips.monster(rig.s)
-            log(f"{m.name} in registry slot {slot} at 0x{m.base:08X}; bridge up")
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as e:
-        return _fail(args, e)
+            slot, monster = clips.monster(rig.s)
+            log(f"{monster.name} in registry slot {slot} at 0x{monster.base:08X}; bridge up")
+    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
+        return _fail(args, error)
     return 0
 
 
-def _rows(p: clips.Played, expect: clips.Expect | None) -> list[list[object]]:
-    bad = "; ".join(clips.verdict(p, expect)) or "ok"
+def _rows(played: clips.Played, expect: clips.Expect | None) -> list[list[object]]:
+    bad = "; ".join(clips.verdict(played, expect)) or "ok"
     return [
         [
-            p.entry,
-            q.part,
-            int(q.taken),
-            q.asked[0],
-            q.asked[1],
-            " ".join(f"{s}:{i}" for s, i in q.held),
-            f"{q.end:g}",
-            f"{q.speed:g}",
-            int(q.moved),
-            int(p.kicked),
-            f"{p.waited:.1f}",
-            "{},{}".format(*p.pair),
-            p.tries,
+            played.entry,
+            part.part,
+            int(part.taken),
+            part.asked[0],
+            part.asked[1],
+            " ".join(f"{stream}:{slot}" for stream, slot in part.held),
+            f"{part.end:g}",
+            f"{part.speed:g}",
+            int(part.moved),
+            int(played.kicked),
+            f"{played.waited:.1f}",
+            "{},{}".format(*played.pair),
+            played.tries,
             bad,
         ]
-        for q in p.parts
+        for part in played.parts
     ]
 
 
 def play(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
-            s = rig.s
-            p = clips.play(
-                s, args.entry, slot=args.slot, kick_after=args.kick, timeout=args.timeout
+            session = rig.s
+            played = clips.play(
+                session, args.entry, slot=args.slot, kick_after=args.kick, timeout=args.timeout
             )
             if not args.hold:
-                clips.release(s, args.slot)
-    except (ConnectionError, DebuggerError, LookupError, TimeoutError, ValueError) as e:
-        return _fail(args, e)
-    how = "after restarting the action" if p.kicked else "on its own"
-    took = f"dispatched in {p.waited:.1f} s {how}" if p.dispatched else "NOT dispatched"
-    print(f"entry {p.entry}: {took}")
-    for q in p.parts:
-        plays = " / ".join(f"stream {s} slot {i}" for s, i in q.held) or "a clip outside the pack"
-        if not q.taken:
+                clips.release(session, args.slot)
+    except (ConnectionError, DebuggerError, LookupError, TimeoutError, ValueError) as error:
+        return _fail(args, error)
+    how = "after restarting the action" if played.kicked else "on its own"
+    took = f"dispatched in {played.waited:.1f} s {how}" if played.dispatched else "NOT dispatched"
+    print(f"entry {played.entry}: {took}")
+    for part in played.parts:
+        plays = (
+            " / ".join(f"stream {stream} slot {slot}" for stream, slot in part.held)
+            or "a clip outside the pack"
+        )
+        if not part.taken:
             note = "; not dispatched to this part"
-        elif q.empty:
-            note = f"; stream {q.asked[0]} slot {q.asked[1]} is empty"
+        elif part.empty:
+            note = f"; stream {part.asked[0]} slot {part.asked[1]} is empty"
         else:
             note = (
-                "" if q.resolved else f"; the resolver names stream {q.asked[0]} slot {q.asked[1]}"
+                ""
+                if part.resolved
+                else f"; the resolver names stream {part.asked[0]} slot {part.asked[1]}"
             )
-        state = "moving" if q.moved else "standing"
-        print(f"  part {q.part}: {plays}, {q.end:g} frames at speed {q.speed:g}, {state}{note}")
-    return 0 if p.dispatched and all(q.resolved for q in p.parts if q.taken) else 1
+        state = "moving" if part.moved else "standing"
+        print(
+            f"  part {part.part}: {plays}, {part.end:g} frames at speed {part.speed:g}, "
+            f"{state}{note}"
+        )
+    return (
+        0 if played.dispatched and all(part.resolved for part in played.parts if part.taken) else 1
+    )
 
 
 def sweep(args: argparse.Namespace) -> int:
@@ -188,29 +216,33 @@ def sweep(args: argparse.Namespace) -> int:
                 out = csv.writer(stack.enter_context(args.out.open("w", newline="")))
                 out.writerow(FIELDS)
             rig = stack.enter_context(Rig.attach(launcher(args)))
-            s = rig.s
+            session = rig.s
             todo = entries(args.entries) or sorted(expect)
             if not todo:
-                _, m = clips.monster(s, args.slot)
-                todo = clips.Pack.read(s.mem, m.action_table).entries()
+                _, monster = clips.monster(session, args.slot)
+                todo = clips.Pack.read(session.mem, monster.action_table).entries()
             print(f"{len(todo)} entries, about {len(todo) * 3 // 60 + 1} min", flush=True)
             played = clips.sweep(
-                s, todo, slot=args.slot, kick_after=args.kick, timeout=args.timeout
+                session, todo, slot=args.slot, kick_after=args.kick, timeout=args.timeout
             )
-            for p in played:
-                wrong = clips.verdict(p, expect.get(p.entry))
+            for played_entry in played:
+                wrong = clips.verdict(played_entry, expect.get(played_entry.entry))
                 good, bad = good + (not wrong), bad + bool(wrong)
-                frames = "/".join(f"{q.end:g}" for q in p.parts)
-                where = " ".join(f"{s_}:{i}" for q in p.parts for s_, i in q.held[:1])
-                tries = f" (try {p.tries})" if p.tries > 1 else ""
+                frames = "/".join(f"{part.end:g}" for part in played_entry.parts)
+                where = " ".join(
+                    f"{stream}:{slot}"
+                    for part in played_entry.parts
+                    for stream, slot in part.held[:1]
+                )
+                tries = f" (try {played_entry.tries})" if played_entry.tries > 1 else ""
                 say = "; ".join(wrong) or "ok"
-                print(f"{p.entry:4d}  {frames:<14} {where:<16} {say}{tries}", flush=True)
+                print(f"{played_entry.entry:4d}  {frames:<14} {where:<16} {say}{tries}", flush=True)
                 if out:
-                    out.writerows(_rows(p, expect.get(p.entry)))
+                    out.writerows(_rows(played_entry, expect.get(played_entry.entry)))
     except KeyboardInterrupt:
         print("interrupted")
-    except (ConnectionError, DebuggerError, LookupError, TimeoutError, ValueError) as e:
-        return _fail(args, e)
+    except (ConnectionError, DebuggerError, LookupError, TimeoutError, ValueError) as error:
+        return _fail(args, error)
     print(f"{good}/{good + bad} entries right on every part")
     return 0 if not bad else 1
 
@@ -219,7 +251,7 @@ def release(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
             acked = clips.release(rig.s, args.slot)
-    except (ConnectionError, DebuggerError, LookupError) as e:
-        return _fail(args, e)
+    except (ConnectionError, DebuggerError, LookupError) as error:
+        return _fail(args, error)
     print("released" if acked else "no ack: the game is paused or cli_bridge.lua is not loaded")
     return 0 if acked else 1

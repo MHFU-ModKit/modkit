@@ -26,19 +26,19 @@ def cycle(fake, *scenes):
     )
 
 
-def test_control(s, fake):
+def test_control(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_VILLAGE)
-    assert dialog.has_control(s) and not dialog.prompt_showing(s)
+    assert dialog.has_control(live_session) and not dialog.prompt_showing(live_session)
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_PROMPT)
-    assert dialog.has_control(s) and dialog.prompt_showing(s)
+    assert dialog.has_control(live_session) and dialog.prompt_showing(live_session)
     fake.poke("I", a.SCENE_OBJECT, ZONE[0])
-    assert not dialog.has_control(s)
+    assert not dialog.has_control(live_session)
 
 
 @pytest.mark.parametrize("scene", sorted(a.FREE_ROAM_SCENES))
-def test_free_roam(s, fake, scene):
+def test_free_roam(live_session, fake, scene):
     fake.poke("I", a.SCENE_OBJECT, scene)
-    assert dialog.has_control(s) and not dialog.prompt_showing(s)
+    assert dialog.has_control(live_session) and not dialog.prompt_showing(live_session)
 
 
 def test_scene_name():
@@ -46,12 +46,12 @@ def test_scene_name():
     assert dialog.scene_name(0) == "unknown 0x00000000"
 
 
-def test_settled_control_sees_a_page_break(s, fake):
+def test_settled_control_sees_a_page_break(live_session, fake):
     show(fake, a.SCENE_ROAM, a.SCENE_ROAM, a.SCENE_DIALOG)
-    assert not dialog.settled_control(s)
+    assert not dialog.settled_control(live_session)
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)
     fake.on_read.clear()
-    assert dialog.settled_control(s)
+    assert dialog.settled_control(live_session)
 
 
 @pytest.mark.parametrize(
@@ -64,49 +64,49 @@ def test_settled_control_sees_a_page_break(s, fake):
         ((a.SCENE_VILLAGE, a.SCENE_ROAM), False),
     ],
 )
-def test_prompt_zone(s, fake, scenes, zone):
+def test_prompt_zone(live_session, fake, scenes, zone):
     cycle(fake, *scenes)
-    assert dialog.in_prompt_zone(s) is zone
+    assert dialog.in_prompt_zone(live_session) is zone
 
 
-def test_modal_is_up(s, fake):
+def test_modal_is_up(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, ZONE[0])
-    assert dialog.modal_is_up(s)
+    assert dialog.modal_is_up(live_session)
     cycle(fake, *ZONE)
-    assert not dialog.modal_is_up(s)
+    assert not dialog.modal_is_up(live_session)
 
 
-def test_press_until_scene(s, fake):
+def test_press_until_scene(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_MAIN_MENU)
     fake.on_press.append(
         lambda b: len(fake.presses) == 2 and fake.poke("I", a.SCENE_OBJECT, a.SCENE_CHAR_SELECT)
     )
-    assert dialog.press_until_scene(s, a.SCENE_CHAR_SELECT) == a.SCENE_CHAR_SELECT
+    assert dialog.press_until_scene(live_session, a.SCENE_CHAR_SELECT) == a.SCENE_CHAR_SELECT
     assert fake.presses == ["cross", "cross"]
 
 
-def test_wait_for_scene_names_the_screen(s, fake):
+def test_wait_for_scene_names_the_screen(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_DIALOG)
     with pytest.raises(TimeoutError, match="quest_rank .* the scene is dialog"):
-        dialog.wait_for_scene(s, a.SCENE_QUEST_RANK)
+        dialog.wait_for_scene(live_session, a.SCENE_QUEST_RANK)
 
 
-def test_dismiss(s, fake):
+def test_dismiss(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_DIALOG)
     fake.on_press.append(
         lambda b: b == "circle" and fake.poke("I", a.SCENE_OBJECT, a.SCENE_VILLAGE)
     )
-    assert dialog.dismiss(s)
+    assert dialog.dismiss(live_session)
     assert fake.presses == ["circle"]
 
 
-def test_dismiss_leaves_a_prompt_zone_alone(s, fake):
+def test_dismiss_leaves_a_prompt_zone_alone(live_session, fake):
     cycle(fake, *ZONE)
-    assert dialog.dismiss(s)
+    assert dialog.dismiss(live_session)
     assert fake.presses == []
 
 
-def test_dismiss_gives_up(s, fake):
+def test_dismiss_gives_up(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_DIALOG)
-    assert not dialog.dismiss(s, timeout=3)
+    assert not dialog.dismiss(live_session, timeout=3)
     assert fake.presses and set(fake.presses) == {"circle"}

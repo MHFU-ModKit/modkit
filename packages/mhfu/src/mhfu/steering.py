@@ -34,10 +34,10 @@ Point = tuple[float, float]
 
 def sample(value: float) -> int:
     """`value` world units as a sample's 16 bits; ValueError past `REACH`."""
-    q = round(value * SCALE)
-    if not -0x8000 <= q < 0x8000:
+    quantized = round(value * SCALE)
+    if not -0x8000 <= quantized < 0x8000:
         raise ValueError(f"{value} is past the +-{REACH} a travel sample holds")
-    return q
+    return quantized
 
 
 def samples(path: Iterable[Point]) -> list[tuple[int, int]]:
@@ -59,23 +59,23 @@ def turn_values(values: Iterable[int]) -> list[int]:
     out = list(values)
     if len(out) > MOST_TURNS:
         raise ValueError(f"{len(out)} code-turn values, a move holds {MOST_TURNS}")
-    for v in out:
-        if not -0x8000 <= v < 0x8000:
-            raise ValueError(f"{v} is past the +-32768 YAW units a code-turn value holds")
+    for value in out:
+        if not -0x8000 <= value < 0x8000:
+            raise ValueError(f"{value} is past the +-32768 YAW units a code-turn value holds")
     return out
 
 
 def turns_hex(values: Iterable[int]) -> str:
     """A code turn as a moves module's `steer.code_turn`."""
-    return "".join(f"{v & 0xFFFF:04x}" for v in turn_values(values))
+    return "".join(f"{value & 0xFFFF:04x}" for value in turn_values(values))
 
 
 def parse_turns(text: str) -> tuple[int, ...]:
     """A `steer.code_turn` string's values."""
-    if len(text) % 4 or not all(c in "0123456789abcdefABCDEF" for c in text):
+    if len(text) % 4 or not all(char in "0123456789abcdefABCDEF" for char in text):
         raise ValueError("code_turn is 4 hex digits a value")
-    words = [int(text[i : i + 4], 16) for i in range(0, len(text), 4)]
-    return tuple(w - 0x10000 if w >= 0x8000 else w for w in words)
+    words = [int(text[index : index + 4], 16) for index in range(0, len(text), 4)]
+    return tuple(word - 0x10000 if word >= 0x8000 else word for word in words)
 
 
 def hex_of(path: Iterable[Point]) -> str:
@@ -85,24 +85,24 @@ def hex_of(path: Iterable[Point]) -> str:
 
 def parse(text: str) -> tuple[Point, ...]:
     """A `steer.travel` string's path."""
-    if len(text) % 8 or not all(c in "0123456789abcdefABCDEF" for c in text):
+    if len(text) % 8 or not all(char in "0123456789abcdefABCDEF" for char in text):
         raise ValueError("travel is 8 hex digits a sample")
-    words = [int(text[i : i + 4], 16) for i in range(0, len(text), 4)]
-    held = [w - 0x10000 if w >= 0x8000 else w for w in words]
+    words = [int(text[index : index + 4], 16) for index in range(0, len(text), 4)]
+    held = [word - 0x10000 if word >= 0x8000 else word for word in words]
     return path_of(zip(held[0::2], held[1::2], strict=True))
 
 
-def at(path: Sequence[Point], clip_frame: float, start: float = 0) -> Point:
+def point_at(path: Sequence[Point], clip_frame: float, start: float = 0) -> Point:
     """The curve at `clip_frame`: straight lines between samples `STEP` frames apart from
     `start`, held before the first and after the last; (0, 0) for an empty path."""
     if not path:
         return 0.0, 0.0
-    u = (clip_frame - start) / STEP
-    if u <= 0:
+    position = (clip_frame - start) / STEP
+    if position <= 0:
         return path[0]
-    if u >= len(path) - 1:
+    if position >= len(path) - 1:
         return path[-1]
-    i = int(u)
-    t = u - i
-    (x0, z0), (x1, z1) = path[i], path[i + 1]
-    return x0 + (x1 - x0) * t, z0 + (z1 - z0) * t
+    index = int(position)
+    fraction = position - index
+    (x_start, z_start), (x_end, z_end) = path[index], path[index + 1]
+    return x_start + (x_end - x_start) * fraction, z_start + (z_end - z_start) * fraction

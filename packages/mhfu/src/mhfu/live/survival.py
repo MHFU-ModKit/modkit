@@ -26,45 +26,45 @@ FULL_TIMER = 90000  # quest frames at 30 Hz, 50 minutes, what a new quest starts
 BIG_MONSTER_VTABLES = frozenset({a.TIGREX_VTABLE})
 
 
-def big_monsters(s: Session, vtables: Collection[int] = BIG_MONSTER_VTABLES) -> list[Entity]:
+def big_monsters(session: Session, vtables: Collection[int] = BIG_MONSTER_VTABLES) -> list[Entity]:
     """Registry entities whose class is one of `vtables`."""
-    return [e for e in s.game.monsters().values() if e.vtable in vtables]
+    return [entity for entity in session.game.monsters().values() if entity.vtable in vtables]
 
 
-def is_big(e: Entity, targets: Collection[int]) -> bool:
+def is_big(entity: Entity, targets: Collection[int]) -> bool:
     """A quest target's species (`Quest.target_species`) or a known big-monster class."""
-    return e.species in targets or e.vtable in BIG_MONSTER_VTABLES
+    return entity.species in targets or entity.vtable in BIG_MONSTER_VTABLES
 
 
-def cull(s: Session) -> int:
+def cull(session: Session) -> int:
     """Zero the HP of every living small monster in the player's section; how many."""
-    targets, area = s.game.quest.target_species - {0}, s.game.area_index
-    small = [e for e in s.game.monsters().values() if not is_big(e, targets)]
-    found = [e for e in small if e.section == area and e.hp > 0]
-    for e in found:
-        e.hp = 0
+    targets, area = session.game.quest.target_species - {0}, session.game.area_index
+    small = [entity for entity in session.game.monsters().values() if not is_big(entity, targets)]
+    found = [entity for entity in small if entity.section == area and entity.hp > 0]
+    for entity in found:
+        entity.hp = 0
     return len(found)
 
 
-def hold_timer(s: Session, frames: int = FULL_TIMER) -> None:
+def hold_timer(session: Session, frames: int = FULL_TIMER) -> None:
     """Set the quest clock; both cells, or the second one runs on."""
-    s.game.quest.timer = frames
-    s.game.quest_timer_mirror = frames
+    session.game.quest.timer = frames
+    session.game.quest_timer_mirror = frames
 
 
-def top_up_hp(s: Session, hp: int = 100) -> None:
-    player = s.game.player
-    player.hp_cap = hp
-    player.hp = hp
+def top_up_hp(session: Session, health: int = 100) -> None:
+    player = session.game.player
+    player.hp_cap = health
+    player.hp = health
 
 
-def calm(s: Session, monsters: Iterable[Entity]) -> None:
+def calm(session: Session, monsters: Iterable[Entity]) -> None:
     """Zero the sight radius of each monster's species and each monster's ENGAGE."""
     monsters = list(monsters)
-    for species in {m.species for m in monsters}:
-        s.game.species(species).sight_radius = 0.0
-    for m in monsters:
-        m.engage = 0.0
+    for species in {monster.species for monster in monsters}:
+        session.game.species(species).sight_radius = 0.0
+    for monster in monsters:
+        monster.engage = 0.0
 
 
 class Guard:
@@ -80,9 +80,9 @@ class Guard:
 
     def __init__(
         self,
-        s: Session,
+        session: Session,
         *,
-        hp: int | None = 100,
+        health: int | None = 100,
         timer: bool = True,
         calm_monsters: bool = True,
         cull_small: bool = False,
@@ -92,8 +92,8 @@ class Guard:
         timer_frames: int = FULL_TIMER,
         log: Callable[[str], None] | None = None,
     ) -> None:
-        self.s = s
-        self.hp = hp
+        self.s = session
+        self.hp = health
         self.timer = timer
         self.calm_monsters = calm_monsters
         self.cull_small = cull_small
@@ -118,7 +118,7 @@ class Guard:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        traceback: TracebackType | None,
     ) -> None:
         self._stop.set()
         if self._thread is not None:
@@ -134,8 +134,10 @@ class Guard:
                     next_timer = now + self.timer_every
                 if self.calm_monsters and now >= next_rescan:
                     found = big_monsters(self.s)
-                    if [m.base for m in found] != [m.base for m in self.monsters]:
-                        self.log(f"guard: big monsters {[hex(m.base) for m in found]}")
+                    if [monster.base for monster in found] != [
+                        monster.base for monster in self.monsters
+                    ]:
+                        self.log(f"guard: big monsters {[hex(monster.base) for monster in found]}")
                         self.monsters = found
                     next_rescan = now + self.rescan
                 if self.calm_monsters:
@@ -147,8 +149,8 @@ class Guard:
                     self.hp_writes += 1
             except Disconnected:
                 return
-            except (DebuggerError, TimeoutError) as e:
-                self.log(f"guard: {e}")
+            except (DebuggerError, TimeoutError) as error:
+                self.log(f"guard: {error}")
             self._stop.wait(self.tick)
 
     def report(self) -> str:

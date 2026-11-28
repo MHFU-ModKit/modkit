@@ -35,7 +35,7 @@ from .opcodes import (
     END_KINDS,
     NUMBERED,
     Flow,
-    Op,
+    Opcode,
     Operand,
     operands,
     slot,
@@ -78,7 +78,7 @@ class ParseError(ValueError):
         self.column = column
 
 
-def _at(tok: Token, message: str) -> ParseError:
+def _error_at(tok: Token, message: str) -> ParseError:
     return ParseError(message, tok.line or 0, tok.column or 1)
 
 
@@ -126,9 +126,9 @@ class _Line:
 
 class _Lines(Transformer[Token, list[_Line]]):
     def line(self, children: list[Token | _Line]) -> _Line:
-        toks = [c for c in children if isinstance(c, Token)]
-        kids = [c for c in children if isinstance(c, _Line)]
-        cut = next((i for i, t in enumerate(toks) if t.type == "COLON"), None)
+        toks = [child for child in children if isinstance(child, Token)]
+        kids = [child for child in children if isinstance(child, _Line)]
+        cut = next((index for index, token in enumerate(toks) if token.type == "COLON"), None)
         if cut is None:
             return _Line(toks, None, [], kids)
         return _Line(toks[:cut], toks[cut], toks[cut + 1 :], kids)
@@ -145,12 +145,12 @@ def _lark() -> Lark:
 def _lines(text: str) -> list[_Line]:
     try:
         out = _lark().parse(text.replace("\r\n", "\n") + "\n")
-    except UnexpectedToken as e:
-        if e.token.type == "_INDENT":  # it borrows its position from the newline before it
-            raise ParseError("unexpected indent", e.token.end_line or 0) from None
-        raise ParseError(f"unexpected {e.token.type}", e.line, e.column) from None
-    except UnexpectedInput as e:
-        raise ParseError("unexpected character", e.line, e.column) from None
+    except UnexpectedToken as error:
+        if error.token.type == "_INDENT":  # it borrows its position from the newline before it
+            raise ParseError("unexpected indent", error.token.end_line or 0) from None
+        raise ParseError(f"unexpected {error.token.type}", error.line, error.column) from None
+    except UnexpectedInput as error:
+        raise ParseError("unexpected character", error.line, error.column) from None
     assert isinstance(out, list)
     return out
 
@@ -175,15 +175,17 @@ class _Reader:
     def define(self, tok: Token) -> str:
         name = str(tok)
         if _NAME.fullmatch(name) is None or name in _KEYWORDS:
-            raise _at(tok, f"{name!r} is no name: letters, digits and _, not starting with a digit")
+            raise _error_at(
+                tok, f"{name!r} is no name: letters, digits and _, not starting with a digit"
+            )
         if name in self.named:
-            raise _at(tok, f"{name} is named already, on line {self.named[name].line}")
+            raise _error_at(tok, f"{name} is named already, on line {self.named[name].line}")
         self.named[name] = tok
         return name
 
     def use(self, tok: Token, name: str) -> str:
         if _NAME.fullmatch(name) is None:
-            raise _at(tok, f"{name!r} is no name")
+            raise _error_at(tok, f"{name!r} is no name")
         # `name` is all of the token or what follows its `@`
         self.used.append(
             Token("WORD", name, None, tok.line, (tok.column or 1) + len(tok) - len(name))
@@ -191,62 +193,72 @@ class _Reader:
         return name
 
     def number(self, tok: Token, what: str) -> int:
-        n = _number(str(tok))
-        if n is None or n < 0:
-            raise _at(tok, f"{what} is {str(tok)!r}, not a number")
-        return n
+        number = _number(str(tok))
+        if number is None or number < 0:
+            raise _error_at(tok, f"{what} is {str(tok)!r}, not a number")
+        return number
 
     def data(self, toks: Sequence[Token]) -> bytes:
-        for t in toks:
-            if _BYTE.fullmatch(t) is None:
-                raise _at(t, f"{str(t)!r} is no byte: two hex digits")
-        return bytes(int(t, 16) for t in toks)
+        for token in toks:
+            if _BYTE.fullmatch(token) is None:
+                raise _error_at(token, f"{str(token)!r} is no byte: two hex digits")
+        return bytes(int(token, 16) for token in toks)
 
     # lists and headers
 
     def entries(self, toks: Sequence[Token]) -> list[ir.Entry]:
         out: list[ir.Entry] = []
-        it = iter(toks)
-        for t in it:
-            if t == "-":
+        token_iter = iter(toks)
+        for token in token_iter:
+            if token == "-":
                 out.append(None)
-            elif t == "extern":
-                addr = next(it, None)
+            elif token == "extern":
+                addr = next(token_iter, None)
                 if addr is None:
-                    raise _at(t, "extern takes an address")
+                    raise _error_at(token, "extern takes an address")
                 out.append(ir.External(self.number(addr, "the address")))
             else:
-                out.append(self.use(t, str(t)))
+                out.append(self.use(token, str(token)))
         return out
 
     def variants(self, tok: Token) -> tuple[int, ...]:
         out: set[int] = set()
         for part in str(tok).split(","):
-            lo, _, hi = part.partition("-")
-            if not lo.isdecimal() or not (hi.isdecimal() or not hi) or int(hi or lo) < int(lo):
-                raise _at(tok, f"{str(tok)!r} is no list of map types: `0-4,6`")
-            out.update(range(int(lo), int(hi or lo) + 1))
+            first, _, last = part.partition("-")
+            if (
+                not first.isdecimal()
+                or not (last.isdecimal() or not last)
+                or int(last or first) < int(first)
+            ):
+                raise _error_at(tok, f"{str(tok)!r} is no list of map types: `0-4,6`")
+            out.update(range(int(first), int(last or first) + 1))
         return tuple(sorted(out))
 
-    def header(self, ln: _Line) -> ir.Header:
-        w = ln.words
-        if ln.colon is not None or len(w) not in (2, 4) or (len(w) == 4 and w[2] != "variants"):
-            raise _at(ln.first, "a header is `header NAME [variants 0-16]`")
-        name = self.define(w[1])
+    def header(self, line: _Line) -> ir.Header:
+        words = line.words
+        if (
+            line.colon is not None
+            or len(words) not in (2, 4)
+            or (len(words) == 4 and words[2] != "variants")
+        ):
+            raise _error_at(line.first, "a header is `header NAME [variants 0-16]`")
+        name = self.define(words[1])
         fields: list[ir.Entry] = []
-        for k, kid in enumerate(ln.kids):
-            if kid.name != slot(k).name:
-                raise _at(kid.first, f"field {k} is {slot(k).name}, not {kid.name}")
+        for index, kid in enumerate(line.kids):
+            if kid.name != slot(index).name:
+                raise _error_at(kid.first, f"field {index} is {slot(index).name}, not {kid.name}")
             entry = self.entries(kid.words[1:])
             if kid.colon is not None or kid.kids or len(entry) != 1:
-                raise _at(kid.first, f"{kid.name} takes one entry: a name, `-` or `extern ADDR`")
+                raise _error_at(
+                    kid.first, f"{kid.name} takes one entry: a name, `-` or `extern ADDR`"
+                )
             fields.append(entry[0])
-        return ir.Header(name, fields, self.variants(w[3]) if len(w) == 4 else ())
+        return ir.Header(name, fields, self.variants(words[3]) if len(words) == 4 else ())
 
-    def table(self, ln: _Line) -> ir.Table:
-        if ln.colon is None or len(ln.words) != 2 or ln.kids:
-            raise _at(ln.first, "a list is `table NAME: entries`")
-        return ir.Table(self.define(ln.words[1]), self.entries(ln.rest))
+    def table(self, line: _Line) -> ir.Table:
+        if line.colon is None or len(line.words) != 2 or line.kids:
+            raise _error_at(line.first, "a list is `table NAME: entries`")
+        return ir.Table(self.define(line.words[1]), self.entries(line.rest))
 
     # bytes
 
@@ -257,181 +269,206 @@ class _Reader:
         `own` is the name of the item they belong to, which may label its first byte."""
         out = bytearray()
         labels: dict[str, int] = {}
-        for ln in kids:
-            if ln.colon is None or ln.kids or len(ln.words) > (own is not None):
-                raise _at(ln.first, "a row of bytes is `label: 00 01` or `: 00 01`")
-            if ln.words:
-                label = ln.words[0]
+        for line in kids:
+            if line.colon is None or line.kids or len(line.words) > (own is not None):
+                raise _error_at(line.first, "a row of bytes is `label: 00 01` or `: 00 01`")
+            if line.words:
+                label = line.words[0]
                 if not (str(label) == own and not out):
                     self.define(label)
                 labels[str(label)] = len(out)
-            out += self.data(ln.rest)
+            out += self.data(line.rest)
         return out, labels
 
-    def blob(self, ln: _Line) -> ir.Blob:
-        if ln.colon is not None or len(ln.words) != 1:
-            raise _at(ln.first, "a blob is `blob`, then rows of bytes")
-        return ir.Blob(bytes(self.rows(ln.kids)[0]))
+    def blob(self, line: _Line) -> ir.Blob:
+        if line.colon is not None or len(line.words) != 1:
+            raise _error_at(line.first, "a blob is `blob`, then rows of bytes")
+        return ir.Blob(bytes(self.rows(line.kids)[0]))
 
-    def data_item(self, ln: _Line) -> ir.Data:
-        if ln.colon is not None or len(ln.words) != 2:
-            raise _at(ln.first, "a data run is `data NAME`")
-        name = self.define(ln.words[1])
-        raw, labels = self.rows(ln.kids, name)
+    def data_item(self, line: _Line) -> ir.Data:
+        if line.colon is not None or len(line.words) != 2:
+            raise _error_at(line.first, "a data run is `data NAME`")
+        name = self.define(line.words[1])
+        raw, labels = self.rows(line.kids, name)
         return ir.Data(name, bytes(raw), labels)
 
     # code
 
-    def routine(self, ln: _Line) -> ir.Routine:
-        if ln.colon is not None or len(ln.words) != 2:
-            raise _at(ln.first, "a routine is `routine NAME`")
-        name = self.define(ln.words[1])
-        cut = next((i for i, k in enumerate(ln.kids) if k.name == "tail"), len(ln.kids))
-        body = self.nodes(ln.kids[:cut])
-        return ir.Routine(name, body, self.tail(ln.kids[cut:]))
+    def routine(self, line: _Line) -> ir.Routine:
+        if line.colon is not None or len(line.words) != 2:
+            raise _error_at(line.first, "a routine is `routine NAME`")
+        name = self.define(line.words[1])
+        cut = next(
+            (index for index, kid in enumerate(line.kids) if kid.name == "tail"), len(line.kids)
+        )
+        body = self.nodes(line.kids[:cut])
+        return ir.Routine(name, body, self.tail(line.kids[cut:]))
 
     def tail(self, kids: list[_Line]) -> bytes:
         if not kids:
             return b""
         head, *more = kids
         if head.colon is not None or head.kids:
-            raise _at(head.first, "tail takes bytes: `tail 00 01`")
+            raise _error_at(head.first, "tail takes bytes: `tail 00 01`")
         out = bytearray(self.data(head.words[1:]))
-        for ln in more:
-            if ln.words or ln.colon is None or ln.kids:
-                raise _at(ln.first, "only `: 00 01` rows follow the tail")
-            out += self.data(ln.rest)
+        for line in more:
+            if line.words or line.colon is None or line.kids:
+                raise _error_at(line.first, "only `: 00 01` rows follow the tail")
+            out += self.data(line.rest)
         return bytes(out)
 
-    def value(self, o: Operand, tok: Token, op: Op) -> ir.Value:
+    def value(self, operand: Operand, tok: Token, opcode: Opcode) -> ir.Value:
         text = str(tok)
         if text.startswith("@"):
-            if o.ref is None:
-                raise _at(tok, f"{o.name} is no list index: it takes a number, not {text}")
+            if operand.ref is None:
+                raise _error_at(
+                    tok, f"{operand.name} is no list index: it takes a number, not {text}"
+                )
             return ir.Sym(self.use(tok, text[1:]))
-        if op.flow is Flow.END and o.name == "kind" and text in _END_CODES:
+        if opcode.flow is Flow.END and operand.name == "kind" and text in _END_CODES:
             return _END_CODES[text]
-        n = _number(text)
-        if n is None:
-            raise _at(tok, f"{o.name} is {text!r}, not a number")
+        number = _number(text)
+        if number is None:
+            raise _error_at(tok, f"{operand.name} is {text!r}, not a number")
         try:
-            n.to_bytes(o.size, "big", signed=o.signed)
+            number.to_bytes(operand.size, "big", signed=operand.signed)
         except OverflowError:
-            raise _at(tok, f"{o.name} {n} does not fit {o.size} byte(s)") from None
-        return n
+            raise _error_at(
+                tok, f"{operand.name} {number} does not fit {operand.size} byte(s)"
+            ) from None
+        return number
 
     def bind(
-        self, ln: _Line, what: str, layout: Sequence[Operand], toks: Sequence[Token], op: Op
+        self,
+        line: _Line,
+        what: str,
+        layout: Sequence[Operand],
+        toks: Sequence[Token],
+        opcode: Opcode,
     ) -> dict[str, ir.Value]:
         if len(toks) != len(layout):
-            names = f" ({' '.join(o.name for o in layout)})" if layout else ""
-            raise _at(ln.first, f"{what} takes {len(layout)} operand(s){names}, not {len(toks)}")
-        return {o.name: self.value(o, t, op) for o, t in zip(layout, toks, strict=True)}
+            names = f" ({' '.join(operand.name for operand in layout)})" if layout else ""
+            raise _error_at(
+                line.first, f"{what} takes {len(layout)} operand(s){names}, not {len(toks)}"
+            )
+        return {
+            operand.name: self.value(operand, token, opcode)
+            for operand, token in zip(layout, toks, strict=True)
+        }
 
     def nodes(self, lines: Sequence[_Line]) -> list[ir.Node]:
         """The nodes of a list of lines; an arm belongs to the block before it on its level."""
         out: list[ir.Node] = []
         last: ir.Block | None = None
-        for ln in lines:
-            if ln.colon is not None:
-                raise _at(ln.colon, "unexpected `:`")
-            op = BY_NAME.get(ln.name)
-            if op is None:
-                self.arm(ln, last)
-            elif op.coded:
-                args = self.bind(ln, op.name, list(op.opener), ln.words[1:], op)
-                last = ir.Block(op, args, self.nodes(ln.kids), [])
+        for line in lines:
+            if line.colon is not None:
+                raise _error_at(line.colon, "unexpected `:`")
+            opcode = BY_NAME.get(line.name)
+            if opcode is None:
+                self.arm(line, last)
+            elif opcode.coded:
+                args = self.bind(line, opcode.name, list(opcode.opener), line.words[1:], opcode)
+                last = ir.Block(opcode, args, self.nodes(line.kids), [])
                 out.append(last)
             else:
-                if ln.kids:
-                    raise _at(
-                        ln.kids[0].first, f"{op.name} is an instruction: nothing goes under it"
+                if line.kids:
+                    raise _error_at(
+                        line.kids[0].first,
+                        f"{opcode.name} is an instruction: nothing goes under it",
                     )
-                words = ln.words[1:]
-                first = _number(str(words[0])) if words and op.by else None
-                layout = operands(op.layout(first) if first is not None else op.args)
-                out.append(ir.Insn(op, self.bind(ln, op.name, layout, words, op)))
+                words = line.words[1:]
+                first = _number(str(words[0])) if words and opcode.by else None
+                layout = operands(opcode.layout(first) if first is not None else opcode.args)
+                out.append(ir.Insn(opcode, self.bind(line, opcode.name, layout, words, opcode)))
                 last = None
         return out
 
-    def arm(self, ln: _Line, block: ir.Block | None) -> None:
-        name = ln.name
+    def arm(self, line: _Line, block: ir.Block | None) -> None:
+        name = line.name
         if block is None:
             known = "belongs to no block here" if name in _ARMS else "is no instruction"
-            raise _at(ln.first, f"{name} {known}")
-        op = block.op
-        marks = _MARKERS[op.shape]
-        subs = [sub for sub, n in marks.items() if n == name]
+            raise _error_at(line.first, f"{name} {known}")
+        opcode = block.op
+        marks = _MARKERS[opcode.shape]
+        subs = [sub for sub, mark_name in marks.items() if mark_name == name]
         if not subs:
             have = ", ".join(sorted(set(marks.values()))) or "none"
-            raise _at(ln.first, f"{op.name} takes no {name} (its arms: {have})")
-        if op.shape in NUMBERED:
+            raise _error_at(line.first, f"{opcode.name} takes no {name} (its arms: {have})")
+        if opcode.shape in NUMBERED:
             sub = 1
             if len(block.arms) >= len(marks):
-                raise _at(ln.first, f"{op.name} has at most {len(marks)} arms")
+                raise _error_at(line.first, f"{opcode.name} has at most {len(marks)} arms")
         else:
             sub = subs[0]
             prev = block.arms[-1].sub if block.arms else 0
             if sub < prev or (sub == prev and name in _ONCE):
-                raise _at(ln.first, f"{name} is out of order in {op.name}")
-        args = self.bind(ln, name, operands(op.layout(sub)), ln.words[1:], op)
-        block.arms.append(ir.Arm(sub, args, self.nodes(ln.kids)))
+                raise _error_at(line.first, f"{name} is out of order in {opcode.name}")
+        args = self.bind(line, name, operands(opcode.layout(sub)), line.words[1:], opcode)
+        block.arms.append(ir.Arm(sub, args, self.nodes(line.kids)))
 
     # the program
 
-    def region(self, ln: _Line) -> tuple[int, int, int, str]:
+    def region(self, line: _Line) -> tuple[int, int, int, str]:
         """Row, base, end and sha1 of the first line: `row N at ADDR [end ADDR sha1 HEX]`."""
-        w = ln.words
-        ok = ln.colon is None and not ln.kids and len(w) >= 4 and w[0] == "row" and w[2] == "at"
-        more = [str(t) for t in w[4:]]
+        words = line.words
+        ok = (
+            line.colon is None
+            and not line.kids
+            and len(words) >= 4
+            and words[0] == "row"
+            and words[2] == "at"
+        )
+        more = [str(token) for token in words[4:]]
         ok = ok and (not more or (len(more) in (3, 4) and more[0] == "end" and more[2] == "sha1"))
         if not ok:
-            raise _at(ln.first, "the first line is `row N at ADDR [end ADDR sha1 HEX]`")
-        end = self.number(w[5], "the end") if more else 0
+            raise _error_at(line.first, "the first line is `row N at ADDR [end ADDR sha1 HEX]`")
+        end = self.number(words[5], "the end") if more else 0
         return (
-            self.number(w[1], "the row"),
-            self.number(w[3], "the base"),
+            self.number(words[1], "the row"),
+            self.number(words[3], "the base"),
             end,
             more[3] if len(more) == 4 else "",
         )
 
-    def item(self, ln: _Line) -> ir.Item:
-        match ln.name:
+    def item(self, line: _Line) -> ir.Item:
+        match line.name:
             case "routine":
-                return self.routine(ln)
+                return self.routine(line)
             case "table":
-                return self.table(ln)
+                return self.table(line)
             case "data":
-                return self.data_item(ln)
+                return self.data_item(line)
             case "blob":
-                return self.blob(ln)
+                return self.blob(line)
             case "header":
-                return self.header(ln)
-        raise _at(ln.first, f"{ln.name} starts no item: routine, table, data, blob or header")
+                return self.header(line)
+        raise _error_at(
+            line.first, f"{line.name} starts no item: routine, table, data, blob or header"
+        )
 
     def names(self) -> None:
         """Every name a list entry or label uses must be an item or a data label."""
         for tok in sorted(self.used, key=lambda t: (t.line or 0, t.column or 0)):
             if str(tok) not in self.named:
-                raise _at(tok, f"nothing is named {tok}")
+                raise _error_at(tok, f"nothing is named {tok}")
 
 
 # ---- identity
 
 
-def _key(n: ir.Node) -> Hashable:
-    if isinstance(n, ir.Insn):
-        return "insn", n.op.code, frozenset(n.args.items())
-    return "block", n.op.code, frozenset(n.args.items()), tuple(a.sub for a in n.arms)
+def _key(node: ir.Node) -> Hashable:
+    if isinstance(node, ir.Insn):
+        return "insn", node.op.code, frozenset(node.args.items())
+    return "block", node.op.code, frozenset(node.args.items()), tuple(arm.sub for arm in node.arms)
 
 
 def _opcodes(
-    a: Sequence[Hashable], b: Sequence[Hashable]
+    left: Sequence[Hashable], right: Sequence[Hashable]
 ) -> Iterator[tuple[str, int, int, int, int]]:
-    if list(a) == list(b):
-        yield "equal", 0, len(a), 0, len(b)
+    if list(left) == list(right):
+        yield "equal", 0, len(left), 0, len(right)
     else:
-        yield from SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+        yield from SequenceMatcher(None, left, right, autojunk=False).get_opcodes()
 
 
 class _Native:
@@ -441,74 +478,98 @@ class _Native:
         self.like = like
 
     def items(self, items: list[ir.Item]) -> None:
-        named = {(type(i), i.name): i for i in self.like.items if not isinstance(i, ir.Blob)}
-        blobs = [b for b in self.like.items if isinstance(b, ir.Blob)]
-        for it in items:
-            if isinstance(it, ir.Blob):
-                same = next((b for b in blobs if b.data == it.data), None)
+        named = {
+            (type(item), item.name): item
+            for item in self.like.items
+            if not isinstance(item, ir.Blob)
+        }
+        blobs = [blob for blob in self.like.items if isinstance(blob, ir.Blob)]
+        for item in items:
+            if isinstance(item, ir.Blob):
+                same = next((blob for blob in blobs if blob.data == item.data), None)
                 if same is not None:
                     blobs.remove(same)
-                    it.va = same.va
+                    item.va = same.va
                 continue
-            old = named.get((type(it), it.name))
+            old = named.get((type(item), item.name))
             if old is None:
                 continue
-            it.va = old.va
-            if isinstance(it, ir.Routine) and isinstance(old, ir.Routine):
-                self.align(it.body, old.body)
+            item.va = old.va
+            if isinstance(item, ir.Routine) and isinstance(old, ir.Routine):
+                self.align(item.body, old.body)
 
     def align(self, new: list[ir.Node], old: list[ir.Node]) -> None:
         """Give each node of `new` that is `old`'s code its identity. Where the lists differ,
         blocks of one opcode still share their insides, so adding an arm keeps the rest."""
-        for tag, i1, i2, j1, j2 in _opcodes([_key(n) for n in new], [_key(n) for n in old]):
+        for tag, new_start, new_stop, old_start, old_stop in _opcodes(
+            [_key(node) for node in new], [_key(node) for node in old]
+        ):
             if tag == "equal":
-                for a, b in zip(new[i1:i2], old[j1:j2], strict=True):
-                    self.adopt(a, b)
+                for new_node, old_node in zip(
+                    new[new_start:new_stop], old[old_start:old_stop], strict=True
+                ):
+                    self.adopt(new_node, old_node)
             elif tag == "replace":
-                nb = [n for n in new[i1:i2] if isinstance(n, ir.Block)]
-                ob = [n for n in old[j1:j2] if isinstance(n, ir.Block)]
+                new_blocks = [
+                    node for node in new[new_start:new_stop] if isinstance(node, ir.Block)
+                ]
+                old_blocks = [
+                    node for node in old[old_start:old_stop] if isinstance(node, ir.Block)
+                ]
                 same = SequenceMatcher(
-                    None, [b.op.code for b in nb], [b.op.code for b in ob], autojunk=False
+                    None,
+                    [block.op.code for block in new_blocks],
+                    [block.op.code for block in old_blocks],
+                    autojunk=False,
                 )
-                for m in same.get_matching_blocks():
-                    for k in range(m.size):
-                        self.adopt(nb[m.a + k], ob[m.b + k])
+                for block_match in same.get_matching_blocks():
+                    for offset in range(block_match.size):
+                        self.adopt(
+                            new_blocks[block_match.a + offset], old_blocks[block_match.b + offset]
+                        )
 
-    def adopt(self, a: ir.Node, b: ir.Node) -> None:
-        if isinstance(a, ir.Insn) and isinstance(b, ir.Insn):
-            a.id, a.pc = b.id, b.pc
-        elif isinstance(a, ir.Block) and isinstance(b, ir.Block):
-            if (a.op.code, a.args) == (b.op.code, b.args):  # not a changed opener
-                a.id, a.pc, a.close = b.id, b.pc, b.close
-            self.align(a.head, b.head)
-            self.arms(a.arms, b.arms)
+    def adopt(self, new_node: ir.Node, old_node: ir.Node) -> None:
+        if isinstance(new_node, ir.Insn) and isinstance(old_node, ir.Insn):
+            new_node.id, new_node.pc = old_node.id, old_node.pc
+        elif isinstance(new_node, ir.Block) and isinstance(old_node, ir.Block):
+            if (new_node.op.code, new_node.args) == (
+                old_node.op.code,
+                old_node.args,
+            ):  # not a changed opener
+                new_node.id, new_node.pc, new_node.close = old_node.id, old_node.pc, old_node.close
+            self.align(new_node.head, old_node.head)
+            self.arms(new_node.arms, old_node.arms)
 
     def arms(self, new: list[ir.Arm], old: list[ir.Arm]) -> None:
-        def key(a: ir.Arm) -> Hashable:
-            return a.sub, frozenset(a.args.items())
+        def key(arm: ir.Arm) -> Hashable:
+            return arm.sub, frozenset(arm.args.items())
 
-        for tag, i1, i2, j1, j2 in _opcodes([key(a) for a in new], [key(a) for a in old]):
-            pairs = zip(new[i1:i2], old[j1:j2], strict=False)
+        for tag, new_start, new_stop, old_start, old_stop in _opcodes(
+            [key(arm) for arm in new], [key(arm) for arm in old]
+        ):
+            pairs = zip(new[new_start:new_stop], old[old_start:old_stop], strict=False)
             if tag == "equal":
-                for a, b in pairs:
-                    a.id, a.pc = b.id, b.pc
-                    self.align(a.body, b.body)
-            elif tag == "replace" and i2 - i1 == j2 - j1:  # a changed arm, its body as it was
-                for a, b in pairs:
-                    if a.sub == b.sub:
-                        self.align(a.body, b.body)
+                for new_arm, old_arm in pairs:
+                    new_arm.id, new_arm.pc = old_arm.id, old_arm.pc
+                    self.align(new_arm.body, old_arm.body)
+            elif (
+                tag == "replace" and new_stop - new_start == old_stop - old_start
+            ):  # a changed arm, its body as it was
+                for new_arm, old_arm in pairs:
+                    if new_arm.sub == old_arm.sub:
+                        self.align(new_arm.body, old_arm.body)
 
 
-def _name(nodes: Iterable[ir.Located], k: int) -> None:
-    """Give the nodes with no id (arms too) `n<k>`, `n<k+1>`, ..."""
-    for n in nodes:
-        if not n.id:
-            n.id, k = f"n{k}", k + 1
+def _name(nodes: Iterable[ir.Located], number: int) -> None:
+    """Give the nodes with no id (arms too) `node<k>`, `node<k+1>`, ..."""
+    for node in nodes:
+        if not node.id:
+            node.id, number = f"n{number}", number + 1
 
 
-def _number_new(p: ir.Program, like: ir.Program | None) -> None:
+def _number_new(program: ir.Program, like: ir.Program | None) -> None:
     """Give the nodes with no id (arms too) an `n<k>` past every id of the program and `like`."""
-    _name(p.nodes(), int(p.fresh(like.nodes() if like else ())[1:]))
+    _name(program.nodes(), int(program.fresh(like.nodes() if like else ())[1:]))
 
 
 def parse(text: str, like: ir.Program | None = None) -> ir.Program:
@@ -517,17 +578,17 @@ def parse(text: str, like: ir.Program | None = None) -> ir.Program:
     lines = _lines(text)
     if not lines:
         raise ParseError("the text is empty: the first line is `row N at ADDR`", 1)
-    rd = _Reader()
-    row, base, end, sha1 = rd.region(lines[0])
+    reader = _Reader()
+    row, base, end, sha1 = reader.region(lines[0])
     if like is not None:
         if row != like.row:
-            raise _at(lines[0].first, f"the text is row {row}, not row {like.row}")
+            raise _error_at(lines[0].first, f"the text is row {row}, not row {like.row}")
         if (base, end, sha1) != (like.base, like.end, like.sha1):
-            raise _at(
+            raise _error_at(
                 lines[0].first, "the text belongs to another game build: its region is not this one"
             )
-    items = [rd.item(ln) for ln in lines[1:]]
-    rd.names()
+    items = [reader.item(line) for line in lines[1:]]
+    reader.names()
     if like is None:
         prog = ir.Program(row, base, items)
     else:

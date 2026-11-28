@@ -47,9 +47,9 @@ MODAL = frozenset(
 """Known menus; not complete and cannot be, since each NPC's option list has its own scene."""
 
 _NAMES = {
-    int(v): v.name.removeprefix("SCENE_").lower()
-    for v in a.table().addresses.values()
-    if v.name.startswith("SCENE_") and v != a.SCENE_OBJECT
+    int(address): address.name.removeprefix("SCENE_").lower()
+    for address in a.table().addresses.values()
+    if address.name.startswith("SCENE_") and address != a.SCENE_OBJECT
 }
 
 
@@ -58,54 +58,54 @@ def scene_name(scene: int) -> str:
     return _NAMES.get(scene, f"unknown 0x{scene:08X}")
 
 
-def has_control(s: Session) -> bool:
+def has_control(session: Session) -> bool:
     """True while the player can move; an unknown scene counts as a menu.
 
     A prompt zone's scene is unknown too, so this reads False while standing in one: ask
     `modal_is_up` whether a press opened something.
     """
-    return s.game.scene in FREE
+    return session.game.scene in FREE
 
 
-def settled_control(s: Session, hold: float = 0.4) -> bool:
+def settled_control(session: Session, hold: float = 0.4) -> bool:
     """True once the player has had control for `hold` seconds.
 
     The scene drops back to free roam for a frame between two pages of a conversation, so a
     single `has_control` read says the talk is over while it is not.
     """
-    return s.holds(lambda: has_control(s), hold)
+    return session.holds(lambda: has_control(session), hold)
 
 
-def prompt_showing(s: Session) -> bool:
+def prompt_showing(session: Session) -> bool:
     """True while anything is on screen: a prompt zone, a speech box, a menu."""
-    return s.game.scene not in WALKING
+    return session.game.scene not in WALKING
 
 
-def in_prompt_zone(s: Session, samples: int = 12) -> bool:
+def in_prompt_zone(session: Session, samples: int = 12) -> bool:
     """True while the player stands in a square-prompt zone: walkable, but with an unknown scene.
 
     A zone flips between values every few frames while a menu holds one, and neither is a known
     menu. An unknown menu that alternates between two values of its own reads as a zone.
     """
     seen = []
-    for i in range(samples):
-        if i:
-            s.sleep(POLL)
-        seen.append(s.game.scene)
+    for sample in range(samples):
+        if sample:
+            session.sleep(POLL)
+        seen.append(session.game.scene)
     distinct = set(seen)
     if distinct & MODAL or distinct <= WALKING:
         return False
     return len(distinct) >= 2
 
 
-def modal_is_up(s: Session) -> bool:
+def modal_is_up(session: Session) -> bool:
     """True only for a real menu or speech box, not for a prompt zone."""
-    return not has_control(s) and not in_prompt_zone(s)
+    return not has_control(session) and not in_prompt_zone(session)
 
 
-def one_of(s: Session, scenes: frozenset[int]) -> int:
+def one_of(session: Session, scenes: frozenset[int]) -> int:
     """The scene if it is one of `scenes`, else 0."""
-    scene = s.game.scene
+    scene = session.game.scene
     return scene if scene in scenes else 0
 
 
@@ -113,17 +113,17 @@ def _names(scenes: frozenset[int]) -> str:
     return " or ".join(sorted(scene_name(x) for x in scenes))
 
 
-def wait_for_scene(s: Session, *scenes: int, timeout: float = 10.0) -> int:
+def wait_for_scene(session: Session, *scenes: int, timeout: float = 10.0) -> int:
     """Wait until the scene is one of `scenes`, and return it."""
     want = frozenset(scenes)
     try:
-        return s.wait(lambda: one_of(s, want), timeout, f"scene {_names(want)}")
-    except TimeoutError as e:
-        raise TimeoutError(f"{e}; the scene is {scene_name(s.game.scene)}") from None
+        return session.wait(lambda: one_of(session, want), timeout, f"scene {_names(want)}")
+    except TimeoutError as error:
+        raise TimeoutError(f"{error}; the scene is {scene_name(session.game.scene)}") from None
 
 
 def press_until_scene(
-    s: Session,
+    session: Session,
     *scenes: int,
     button: Button = "cross",
     frames: int = 5,
@@ -134,30 +134,35 @@ def press_until_scene(
     want = frozenset(scenes)
     what = f"scene {_names(want)}"
     try:
-        return s.press_until(
-            lambda: one_of(s, want), what, button, frames=frames, attempts=attempts, window=window
+        return session.press_until(
+            lambda: one_of(session, want),
+            what,
+            button,
+            frames=frames,
+            attempts=attempts,
+            window=window,
         )
-    except TimeoutError as e:
-        raise TimeoutError(f"{e}; the scene is {scene_name(s.game.scene)}") from None
+    except TimeoutError as error:
+        raise TimeoutError(f"{error}; the scene is {scene_name(session.game.scene)}") from None
 
 
 def dismiss(
-    s: Session, timeout: float = 12.0, *, hold: float = 0.5, skip_in_zone: bool = True
+    session: Session, timeout: float = 12.0, *, hold: float = 0.5, skip_in_zone: bool = True
 ) -> bool:
     """Press circle until the player has had control for `hold` seconds; False on timeout.
 
     In a prompt zone circle is not a cancel (at the hall door it joins the online hall), and
     the player has control there anyway, so with `skip_in_zone` a zone returns at once.
     """
-    if skip_in_zone and in_prompt_zone(s):
+    if skip_in_zone and in_prompt_zone(session):
         return True
-    deadline = s.now() + timeout
-    while s.now() < deadline:
-        if settled_control(s, hold):
+    deadline = session.now() + timeout
+    while session.now() < deadline:
+        if settled_control(session, hold):
             return True
-        s.press("circle", 4)
+        session.press("circle", 4)
         try:
-            s.wait(lambda: has_control(s), 0.6, "control")
+            session.wait(lambda: has_control(session), 0.6, "control")
         except TimeoutError:
             pass
-    return has_control(s)
+    return has_control(session)

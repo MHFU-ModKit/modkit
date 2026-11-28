@@ -25,7 +25,7 @@ from ..views import View, vec3
 from . import dialog
 from .session import Session
 
-XZ = tuple[float, float]
+GroundPoint = tuple[float, float]
 
 PROGRESS = 4.0  # units of closing distance that count as progress
 DETOUR = math.radians(70.0)  # off the direct line, to clear a corner after a stall
@@ -44,8 +44,8 @@ class Camera(View):
 
     @property
     def yaw(self) -> float:
-        (ex, _, ez), (lx, _, lz) = self.eye, self.look
-        return math.atan2(lx - ex, lz - ez)
+        (eye_x, _, eye_z), (look_x, _, look_z) = self.eye, self.look
+        return math.atan2(look_x - eye_x, look_z - eye_z)
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class Pose:
     yaw: float  # radians, the way the player faces
 
     @property
-    def xz(self) -> XZ:
+    def xz(self) -> GroundPoint:
         return self.x, self.z
 
 
@@ -65,43 +65,43 @@ class Walk:
     """How a walk ended: `reason` is "arrived", "blocked" or "timeout"."""
 
     reached: bool
-    at: XZ
+    at: GroundPoint
     remaining: float
     elapsed: float
     reason: str
     detours: int = 0
 
 
-def where(s: Session) -> XZ:
-    x, _, z = s.game.player.translation
+def where(session: Session) -> GroundPoint:
+    x, _, z = session.game.player.translation
     return x, z
 
 
-def pose(s: Session) -> Pose:
-    player = s.game.player
+def pose(session: Session) -> Pose:
+    player = session.game.player
     x, y, z = player.translation
     return Pose(x, y, z, player.facing)
 
 
-def world_angle(start: XZ, end: XZ) -> float:
+def world_angle(start: GroundPoint, end: GroundPoint) -> float:
     return math.atan2(end[0] - start[0], end[1] - start[1])
 
 
 def stick_for(angle: float, view_yaw: float, magnitude: float = 1.0) -> tuple[float, float]:
     """The stick that walks along world `angle` under a camera at `view_yaw`."""
-    d = view_yaw - angle
-    return magnitude * math.sin(d), magnitude * math.cos(d)
+    delta = view_yaw - angle
+    return magnitude * math.sin(delta), magnitude * math.cos(delta)
 
 
-def distance(p: XZ, q: XZ) -> float:
-    return math.hypot(q[0] - p[0], q[1] - p[1])
+def distance(first: GroundPoint, second: GroundPoint) -> float:
+    return math.hypot(second[0] - first[0], second[1] - first[1])
 
 
 class Stick:
     """The left stick; `set` sends only a vector that moved, `release` centres it."""
 
-    def __init__(self, s: Session) -> None:
-        self.s = s
+    def __init__(self, session: Session) -> None:
+        self.s = session
         self.sent: tuple[float, float] | None = None
 
     def set(self, x: float, y: float) -> None:
@@ -118,7 +118,7 @@ class Stick:
 
 
 def walk_to(
-    s: Session,
+    session: Session,
     x: float,
     z: float,
     *,
@@ -141,21 +141,21 @@ def walk_to(
     overshoot.
     """
     target = (x, z)
-    start = s.now()
-    here = where(s)
+    start = session.now()
+    here = where(session)
     best = distance(here, target)
     stalled = detours = 0
     side = 1
-    camera = Camera(s.mem)
+    camera = Camera(session.mem)
     yaw, age = camera.yaw, 0
-    stick = Stick(s)
+    stick = Stick(session)
 
     def end(reached: bool, reason: str) -> Walk:
-        return Walk(reached, here, distance(here, target), s.now() - start, reason, detours)
+        return Walk(reached, here, distance(here, target), session.now() - start, reason, detours)
 
     try:
-        while s.now() < start + timeout:
-            here = where(s)
+        while session.now() < start + timeout:
+            here = where(session)
             age += 1
             if age >= CAMERA_EVERY:
                 yaw, age = camera.yaw, 0
@@ -174,33 +174,33 @@ def walk_to(
                 detours += 1
                 side = -side
                 stick.toward(world_angle(here, target) + side * DETOUR, yaw)
-                detour(s, here, tick)
-                best, stalled = distance(where(s), target), 0
+                detour(session, here, tick)
+                best, stalled = distance(where(session), target), 0
                 yaw, age = camera.yaw, 0
                 continue
             magnitude = 1.0 if remaining >= slow_radius else WALK
             stick.toward(world_angle(here, target), yaw, magnitude)
-            s.sleep(tick)
-        here = where(s)
+            session.sleep(tick)
+        here = where(session)
         return end(False, "timeout")
     finally:
         if release:
             stick.release()
 
 
-def detour(s: Session, origin: XZ, tick: float) -> None:
+def detour(session: Session, origin: GroundPoint, tick: float) -> None:
     """Hold the stick as set until the hunter is DETOUR_DISTANCE from `origin`, at most
     DETOUR_SECONDS: a distance, not a time, so fast-forward does not stretch it."""
-    end = s.now() + DETOUR_SECONDS
-    while s.now() < end:
-        s.sleep(tick)
-        if distance(where(s), origin) >= DETOUR_DISTANCE:
+    end = session.now() + DETOUR_SECONDS
+    while session.now() < end:
+        session.sleep(tick)
+        if distance(where(session), origin) >= DETOUR_DISTANCE:
             return
 
 
 def walk_path(
-    s: Session,
-    points: Iterable[XZ],
+    session: Session,
+    points: Iterable[GroundPoint],
     *,
     tolerance: float = 60.0,
     timeout: float = 40.0,
@@ -212,10 +212,10 @@ def walk_path(
     points = list(points)
     if not points:
         raise ValueError("no waypoints")
-    for i, (x, z) in enumerate(points):
-        last = i == len(points) - 1
+    for index, (x, z) in enumerate(points):
+        last = index == len(points) - 1
         walk = walk_to(
-            s,
+            session,
             x,
             z,
             tolerance=tolerance,
@@ -227,13 +227,13 @@ def walk_path(
         )
         if not walk.reached or walk.reason == "until":
             if not last:
-                Stick(s).release()
+                Stick(session).release()
             break
     return walk
 
 
 def face(
-    s: Session,
+    session: Session,
     x: float,
     z: float,
     tolerance_deg: float = 25.0,
@@ -241,25 +241,25 @@ def face(
     tick: float = 0.1,
 ) -> bool:
     """Turn the player toward world (x, z). There is no turn in place, so this walks slowly."""
-    stick = Stick(s)
-    camera = Camera(s.mem)
-    deadline = s.now() + timeout
+    stick = Stick(session)
+    camera = Camera(session.mem)
+    deadline = session.now() + timeout
     try:
-        while s.now() < deadline:
-            p = pose(s)
-            want = world_angle(p.xz, (x, z))
-            error = (want - p.yaw + math.pi) % (2 * math.pi) - math.pi
+        while session.now() < deadline:
+            current_pose = pose(session)
+            want = world_angle(current_pose.xz, (x, z))
+            error = (want - current_pose.yaw + math.pi) % (2 * math.pi) - math.pi
             if abs(math.degrees(error)) <= tolerance_deg:
                 return True
             stick.toward(want, camera.yaw, 0.45)
-            s.sleep(tick)
+            session.sleep(tick)
         return False
     finally:
         stick.release()
 
 
 def creep_to(
-    s: Session,
+    session: Session,
     x: float,
     z: float,
     until: Callable[[Session], bool] | None = None,
@@ -277,32 +277,32 @@ def creep_to(
     `wedge_eps` in `wedge_after` seconds is pressed against something solid and stops.
     """
     done = until or dialog.prompt_showing
-    stick = Stick(s)
-    camera = Camera(s.mem)
+    stick = Stick(session)
+    camera = Camera(session.mem)
     yaw, age = camera.yaw, 0
-    end = s.now() + seconds
-    last, moved = where(s), s.now()
+    end = session.now() + seconds
+    last, moved = where(session), session.now()
     try:
-        while s.now() < end:
-            if done(s):
+        while session.now() < end:
+            if done(session):
                 return True
-            here = where(s)
+            here = where(session)
             if distance(here, last) > wedge_eps:
-                last, moved = here, s.now()
-            elif s.now() - moved > wedge_after:
+                last, moved = here, session.now()
+            elif session.now() - moved > wedge_after:
                 break
             age += 1
             if age >= CAMERA_EVERY:
                 yaw, age = camera.yaw, 0
             stick.toward(world_angle(here, (x, z)), yaw, magnitude)
-            s.sleep(tick)
+            session.sleep(tick)
     finally:
         stick.release()
-    return done(s)
+    return done(session)
 
 
 def push(
-    s: Session,
+    session: Session,
     heading_deg: float,
     seconds: float,
     magnitude: float = 1.0,
@@ -314,22 +314,22 @@ def push(
     Stops early once `until(s)` holds (say, the section changed).
     """
     angle = math.radians(heading_deg)
-    stick = Stick(s)
-    camera = Camera(s.mem)
-    end = s.now() + seconds
+    stick = Stick(session)
+    camera = Camera(session.mem)
+    end = session.now() + seconds
     try:
-        while s.now() < end:
+        while session.now() < end:
             stick.toward(angle, camera.yaw, magnitude)
-            s.sleep(tick)
-            if until is not None and until(s):
+            session.sleep(tick)
+            if until is not None and until(session):
                 break
     finally:
         stick.release()
-    return pose(s)
+    return pose(session)
 
 
 def climb(
-    s: Session,
+    session: Session,
     heading_deg: float,
     hold: float = 5.0,
     square_up: float = 1.2,
@@ -346,21 +346,21 @@ def climb(
     `onto` units on: distances, so a fast-forwarded game does not run on past the ledge.
     """
     angle = math.radians(heading_deg)
-    stick = Stick(s)
-    camera = Camera(s.mem)
-    start = pose(s)
+    stick = Stick(session)
+    camera = Camera(session.mem)
+    start = pose(session)
 
     def steer() -> None:
         stick.toward(angle, camera.yaw)
 
     try:
-        _hold(s, square_up, tick, steer, lambda p: distance(p.xz, start.xz) >= onto)
+        _hold(session, square_up, tick, steer, lambda p: distance(p.xz, start.xz) >= onto)
         stick.release()
-        before = pose(s)
-        s.press("circle", 4)
-        s.sleep(0.6)
+        before = pose(session)
+        session.press("circle", 4)
+        session.sleep(0.6)
         _hold(
-            s,
+            session,
             hold,
             tick,
             steer,
@@ -368,21 +368,21 @@ def climb(
         )
     finally:
         stick.release()
-    s.sleep(0.6)
-    return before, pose(s)
+    session.sleep(0.6)
+    return before, pose(session)
 
 
 def _hold(
-    s: Session,
+    session: Session,
     seconds: float,
     tick: float,
     steer: Callable[[], None],
     enough: Callable[[Pose], bool],
 ) -> None:
     """Steer every tick for `seconds`, or until `enough(pose)`."""
-    end = s.now() + seconds
-    while s.now() < end:
+    end = session.now() + seconds
+    while session.now() < end:
         steer()
-        s.sleep(tick)
-        if enough(pose(s)):
+        session.sleep(tick)
+        if enough(pose(session)):
             return

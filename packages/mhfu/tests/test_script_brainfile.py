@@ -23,57 +23,59 @@ def enter(main, sub):
 
 def sample():
     """An edit set with every kind of edit, code built by hand and as text."""
-    es = EditSet(75, SHA, also=[76, 88])
-    es.node("75:00000001").args["weight"] = 10
-    es.node("75:00000002").delete = True
-    es.node("75:00000003").bypass = "then"
-    es.node("75:00000004").move = Anchor("after", "75:00000005")
-    es.node("75:00000006").arms = ["75:00000008", "75:00000007"]
-    es.inserts["u2"] = Insert(
+    edit_set = EditSet(75, SHA, also=[76, 88])
+    edit_set.node("75:00000001").args["weight"] = 10
+    edit_set.node("75:00000002").delete = True
+    edit_set.node("75:00000003").bypass = "then"
+    edit_set.node("75:00000004").move = Anchor("after", "75:00000005")
+    edit_set.node("75:00000006").arms = ["75:00000008", "75:00000007"]
+    edit_set.inserts["u2"] = Insert(
         Anchor("before", "75:00000009"),
         [edit.if_("if_enraged", then=[enter(3, 0), edit.insn("call", ir.Sym("spin"))])],
     )
-    es.inserts["u10"] = Insert(
+    edit_set.inserts["u10"] = Insert(
         Anchor("into", "75:0000000A", 0),
         parse.nodes("if_in_pair 0 1\n  enter 3 0 0\nelse\n  call 2\nrepeat 2\n  enter 0 1 0\n"),
     )
-    es.inserts["u3"] = Insert(Anchor("after", "u2.0"), [], ir.Arm(1, {"weight": 4}, [enter(0, 2)]))
-    es.routines["spin"] = [
+    edit_set.inserts["u3"] = Insert(
+        Anchor("after", "u2.0"), [], ir.Arm(1, {"weight": 4}, [enter(0, 2)])
+    )
+    edit_set.routines["spin"] = [
         edit.random([(16, [enter(3, 3)]), (8, [enter(3, 27)])]),
         edit.switch("switch_hp", cases=[(1, [enter(2, 0)])], default=[enter(2, 1)]),
         edit.insn("end", 1),
     ]
-    es.lists["h0.call"] = ListEdit({1: "spin", 3: None}, ["spin"], fork=True)
-    es.lists["h0.deep0"] = ListEdit({0: ir.External(0x1234)})
-    es.names["base_0"] = "Top"
-    es.notes["75:00000001"] = "more of the bite"
-    return es
+    edit_set.lists["h0.call"] = ListEdit({1: "spin", 3: None}, ["spin"], fork=True)
+    edit_set.lists["h0.deep0"] = ListEdit({0: ir.External(0x1234)})
+    edit_set.names["base_0"] = "Top"
+    edit_set.notes["75:00000001"] = "more of the bite"
+    return edit_set
 
 
 def filled():
-    bf = brainfile.new(75, "Tigrex")
-    bf.pairs.update({(3, 27): "tail spin", (0, 2): "alert hub"})
-    bf.put(sample())
-    return bf
+    brain_file = brainfile.new(75, "Tigrex")
+    brain_file.pairs.update({(3, 27): "tail spin", (0, 2): "alert hub"})
+    brain_file.put(sample())
+    return brain_file
 
 
 # ---- the format
 
 
 def test_a_new_file_is_a_header():
-    bf = brainfile.new(75, "Tigrex")
-    bf.pairs[(1, 4)] = "charge"
-    assert brainfile.dumps(bf) == (
+    brain_file = brainfile.new(75, "Tigrex")
+    brain_file.pairs[(1, 4)] = "charge"
+    assert brainfile.dumps(brain_file) == (
         'schema = 1\noverlay = 75\nlabel = "Tigrex"\n\n[pairs]\n"1,4" = "charge"\n'
     )
     assert brainfile.dumps(brainfile.new(7)) == "schema = 1\noverlay = 7\n"
 
 
 def test_names_of_variables_and_ranges():
-    bf = brainfile.new(75)
-    bf.vars.update({4: "in_hunt_area", 2: ""})
-    bf.ranges[5] = "out of reach"
-    text = brainfile.dumps(bf)
+    brain_file = brainfile.new(75)
+    brain_file.vars.update({4: "in_hunt_area", 2: ""})
+    brain_file.ranges[5] = "out of reach"
+    text = brainfile.dumps(brain_file)
     assert text.endswith('[vars]\n4 = "in_hunt_area"\n\n[ranges]\n5 = "out of reach"\n')
     back = brainfile.loads(text)
     assert (back.vars, back.ranges) == ({4: "in_hunt_area"}, {5: "out of reach"})
@@ -81,24 +83,26 @@ def test_names_of_variables_and_ranges():
 
 
 def test_round_trip_in_normal_form():
-    bf = filled()
-    text = brainfile.dumps(bf)
+    brain_file = filled()
+    text = brainfile.dumps(brain_file)
     back = brainfile.loads(text)
     assert brainfile.dumps(back) == text
-    assert (back.overlay, back.label, back.pairs) == (75, "Tigrex", bf.pairs)
-    assert editset.equal(back.rows[75], bf.rows[75])
+    assert (back.overlay, back.label, back.pairs) == (75, "Tigrex", brain_file.pairs)
+    assert editset.equal(back.rows[75], brain_file.rows[75])
 
 
 def test_normal_form_is_sorted():
     text = brainfile.dumps(filled())
     sections = re.findall(r"^\[(.*)\]$", text, re.M)
     assert sections[:2] == ["pairs", "row.75"]
-    assert [s for s in sections if re.fullmatch(r"row\.75\.insert\.u\d+", s)] == [
+    assert [section for section in sections if re.fullmatch(r"row\.75\.insert\.u\d+", section)] == [
         "row.75.insert.u2",
         "row.75.insert.u3",
         "row.75.insert.u10",
     ]
-    nodes = [s for s in sections if ".node." in s and not s.endswith("move")]
+    nodes = [
+        section for section in sections if ".node." in section and not section.endswith("move")
+    ]
     assert len(nodes) == 4 and nodes == sorted(nodes)
     assert tomllib.loads(text)["row"]["75"]["also"] == [76, 88]
 
@@ -111,61 +115,63 @@ def test_code_is_text():
 
 def test_the_repo_file_is_in_normal_form():
     path = REPO / "brains" / "em75.toml"
-    bf = brainfile.load(path)
-    assert (bf.overlay, bf.label, bf.rows) == (75, "Tigrex", {})
-    assert bf.pairs[(0, 2)] == "alert hub"
-    assert brainfile.dumps(bf) == path.read_text()
+    brain_file = brainfile.load(path)
+    assert (brain_file.overlay, brain_file.label, brain_file.rows) == (75, "Tigrex", {})
+    assert brain_file.pairs[(0, 2)] == "alert hub"
+    assert brainfile.dumps(brain_file) == path.read_text()
 
 
 def test_every_brain_file_in_the_repo_is_named_for_its_overlay():
     for path in sorted((REPO / "brains").glob("em*.toml")):
-        bf = brainfile.load(path)
-        assert path.name == brainfile.filename(bf.overlay)
-        assert brainfile.dumps(bf) == path.read_text()
+        brain_file = brainfile.load(path)
+        assert path.name == brainfile.filename(brain_file.overlay)
+        assert brainfile.dumps(brain_file) == path.read_text()
     assert brainfile.filename(1) == "em01.toml" and brainfile.filename(75) == "em75.toml"
 
 
 def test_only_what_differs_is_written():
-    bf = brainfile.new(75)
-    bf.put(EditSet(75, SHA))
-    bf.put(EditSet(81, SHA, also=[]))
-    assert brainfile.dumps(bf) == "schema = 1\noverlay = 75\n"
+    brain_file = brainfile.new(75)
+    brain_file.put(EditSet(75, SHA))
+    brain_file.put(EditSet(81, SHA, also=[]))
+    assert brainfile.dumps(brain_file) == "schema = 1\noverlay = 75\n"
     only_notes = EditSet(75, SHA)
     only_notes.notes["75:00000001"] = "keep"
-    bf.put(only_notes)
-    assert "[row.75.note]" in brainfile.dumps(bf)
+    brain_file.put(only_notes)
+    assert "[row.75.note]" in brainfile.dumps(brain_file)
     pruned = EditSet(75, SHA)
     pruned.node("75:00000001")  # an edit with nothing in it
-    bf.put(pruned)
-    assert "row" not in tomllib.loads(brainfile.dumps(bf))
+    brain_file.put(pruned)
+    assert "row" not in tomllib.loads(brainfile.dumps(brain_file))
 
 
 def test_the_build_is_written_in_lower_case_and_also_sorted():
-    bf = brainfile.new(75)
-    es = sample()
-    es.build, es.also = SHA.upper(), [88, 76, 88]
-    bf.put(es)
-    d = tomllib.loads(brainfile.dumps(bf))["row"]["75"]
-    assert d["build"] == SHA and d["also"] == [76, 88]
+    brain_file = brainfile.new(75)
+    edit_set = sample()
+    edit_set.build, edit_set.also = SHA.upper(), [88, 76, 88]
+    brain_file.put(edit_set)
+    row_data = tomllib.loads(brainfile.dumps(brain_file))["row"]["75"]
+    assert row_data["build"] == SHA and row_data["also"] == [76, 88]
 
 
 def test_edits_are_found_by_row_and_alias():
-    bf = filled()
+    brain_file = filled()
     other = EditSet(81, SHA)
     other.names["x"] = "y"
-    bf.put(other)
-    assert bf.edits(75) is bf.rows[75]
-    assert bf.edits(76) is bf.rows[75] and bf.edits(88) is bf.rows[75]
-    assert bf.edits(81) is other
-    assert bf.edits(82) is None
+    brain_file.put(other)
+    assert brain_file.edits(75) is brain_file.rows[75]
+    assert (
+        brain_file.edits(76) is brain_file.rows[75] and brain_file.edits(88) is brain_file.rows[75]
+    )
+    assert brain_file.edits(81) is other
+    assert brain_file.edits(82) is None
 
 
 def test_copy_is_deep():
-    bf = filled()
-    twin = bf.copy()
+    brain_file = filled()
+    twin = brain_file.copy()
     twin.rows[75].inserts.clear()
     twin.pairs.clear()
-    assert bf.rows[75].inserts and bf.pairs
+    assert brain_file.rows[75].inserts and brain_file.pairs
 
 
 # ---- snippets
@@ -192,14 +198,14 @@ def test_a_snippet_reads_back_as_built(nodes):
 def test_snippet_text_has_no_comments_or_ids():
     text = brainfile.code(snippet_cases()[1])
     assert text == "if_enraged\n  enter 3 0 0\nelse\n  enter 0 1 0\n"
-    assert all(n.id == "" and n.pc is None for n in ir.walk(parse.nodes(text)))
+    assert all(node.id == "" and node.pc is None for node in ir.walk(parse.nodes(text)))
 
 
 def test_snippets_are_numbered_past_a_program():
-    p = ir.Program(1, 0, [ir.Routine("r", [edit.insn("end", 1)])])
-    p.routines()[0].body[0].id = "n7"
-    got = parse.nodes("if_enraged\n  enter 3 0 0\n", like=p)
-    assert [n.id for n in ir.walk(got)] == ["n8", "n9"]
+    program = ir.Program(1, 0, [ir.Routine("r", [edit.insn("end", 1)])])
+    program.routines()[0].body[0].id = "n7"
+    got = parse.nodes("if_enraged\n  enter 3 0 0\n", like=program)
+    assert [node.id for node in ir.walk(got)] == ["n8", "n9"]
 
 
 def test_a_snippet_error_names_its_line():
@@ -213,9 +219,9 @@ def test_a_snippet_error_names_its_line():
 
 
 def loads_error(text):
-    with pytest.raises(BrainFileError) as e:
+    with pytest.raises(BrainFileError) as error:
         brainfile.loads(text)
-    return str(e.value)
+    return str(error.value)
 
 
 def test_a_file_that_is_wrong():
@@ -277,14 +283,14 @@ def test_a_file_is_refused_with_its_path(tmp_path):
 
 
 def test_a_file_that_cannot_be_written():
-    bf = brainfile.new(75)
-    bf.overlay = 76
+    brain_file = brainfile.new(75)
+    brain_file.overlay = 76
     with pytest.raises(BrainFileError, match="not one of the em overlays"):
-        brainfile.dumps(bf)
-    bf = brainfile.new(75)
-    bf.rows[75] = EditSet(81, SHA)
+        brainfile.dumps(brain_file)
+    brain_file = brainfile.new(75)
+    brain_file.rows[75] = EditSet(81, SHA)
     with pytest.raises(BrainFileError, match="under row 75 are row 81's"):
-        brainfile.dumps(bf)
+        brainfile.dumps(brain_file)
     with pytest.raises(BrainFileError):
         brainfile.new(3)
 
@@ -294,14 +300,14 @@ def test_a_file_that_cannot_be_written():
 
 def test_save_and_load(tmp_path):
     path = tmp_path / "brains" / "em75.toml"
-    bf = filled()
-    assert brainfile.save(bf, path) == path
-    assert path.read_text() == brainfile.dumps(bf)
-    assert editset.equal(brainfile.load(path).rows[75], bf.rows[75])
-    bf.label = "again"
-    brainfile.save(bf, path)
+    brain_file = filled()
+    assert brainfile.save(brain_file, path) == path
+    assert path.read_text() == brainfile.dumps(brain_file)
+    assert editset.equal(brainfile.load(path).rows[75], brain_file.rows[75])
+    brain_file.label = "again"
+    brainfile.save(brain_file, path)
     assert 'label = "again"' in path.read_text()
-    assert [p.name for p in path.parent.iterdir()] == ["em75.toml"]
+    assert [child.name for child in path.parent.iterdir()] == ["em75.toml"]
 
 
 def test_save_replaces_through_a_temp_file(tmp_path):
@@ -309,7 +315,7 @@ def test_save_replaces_through_a_temp_file(tmp_path):
     path.write_text("old")
     brainfile.save(brainfile.new(75), path)
     assert path.read_text() == "schema = 1\noverlay = 75\n"
-    assert [p.name for p in tmp_path.iterdir()] == ["em75.toml"]
+    assert [child.name for child in tmp_path.iterdir()] == ["em75.toml"]
 
 
 # ---- with the game
@@ -318,7 +324,7 @@ def test_save_replaces_through_a_temp_file(tmp_path):
 @pytest.fixture(scope="module")
 def lifts(game):
     """Every species row of every overlay as lifted, by overlay."""
-    return {em: script.lift.lift_all(script.Scripts(game, em)) for em in EM_SPECIES}
+    return {species: script.lift.lift_all(script.Scripts(game, species)) for species in EM_SPECIES}
 
 
 def test_twins_are_rows_that_lift_the_same(lifts):
@@ -326,25 +332,30 @@ def test_twins_are_rows_that_lift_the_same(lifts):
     assert brainfile.twins(lifts[1]) == [[1, 37, 42], [11, 41, 49]]
     assert brainfile.twins(lifts[33]) == []
     assert [76, 88] in brainfile.twins(lifts[75])
-    assert sorted(r for g in brainfile.twins(lifts[14]) for r in g) == [14, 26, 43, 44]
+    assert sorted(row for twin_group in brainfile.twins(lifts[14]) for row in twin_group) == [
+        14,
+        26,
+        43,
+        44,
+    ]
 
 
 def test_snippet_ids_survive_a_save_and_load(game, lifts, tmp_path):
-    lf = lifts[75][75]
-    es = EditSet.of(lf)
-    first = lf.routines()[0].body[0]
-    es.inserts["u1"] = Insert(
+    lifted = lifts[75][75]
+    edit_set = EditSet.from_lift(lifted)
+    first = lifted.routines()[0].body[0]
+    edit_set.inserts["u1"] = Insert(
         Anchor("before", first.id), parse.nodes("if_enraged\n  enter 3 0 0\n")
     )
-    es.inserts["u2"] = Insert(Anchor("after", "u1.0"), parse.nodes("enter 0 1 0\n"))
-    bf = brainfile.new(75)
-    bf.put(es)
-    before = build.compile(bf, game, 75, lift=lf)
-    brainfile.save(bf, tmp_path / "em75.toml")
-    after = build.compile(brainfile.load(tmp_path / "em75.toml"), game, 75, lift=lf)
+    edit_set.inserts["u2"] = Insert(Anchor("after", "u1.0"), parse.nodes("enter 0 1 0\n"))
+    brain_file = brainfile.new(75)
+    brain_file.put(edit_set)
+    before = build.compile(brain_file, game, 75, lift=lifted)
+    brainfile.save(brain_file, tmp_path / "em75.toml")
+    after = build.compile(brainfile.load(tmp_path / "em75.toml"), game, 75, lift=lifted)
 
     def ids(built):
-        return [n.id for r in built.program.routines() for n in ir.walk(r.body)]
+        return [node.id for routine in built.program.routines() for node in ir.walk(routine.body)]
 
     assert before.ok and after.ok
     assert ids(before) == ids(after)

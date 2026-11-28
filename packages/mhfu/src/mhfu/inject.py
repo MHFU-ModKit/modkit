@@ -91,8 +91,8 @@ def lane(env: Mapping[str, str] | None = None) -> Lane | None:
 def memstick(root: str | os.PathLike[str] | None = None) -> Path:
     """`root`, else the stick of `lane()`, else `$MHFU_MEMSTICK`, else `detect`; a folder holding
     `PSP` means that one."""
-    if root is None and (ln := lane()) is not None:
-        root = ln.stick
+    if root is None and (lane_number := lane()) is not None:
+        root = lane_number.stick
     given = root if root is not None else os.environ.get(MEMSTICK_ENV)
     if not given:
         found = detect()
@@ -110,36 +110,36 @@ def memstick(root: str | os.PathLike[str] | None = None) -> Path:
 def default_inject_dir(create: bool = True, root: str | os.PathLike[str] | None = None) -> str:
     """The inject directory on the memory stick (`memstick(root)`), created unless `create` is
     off."""
-    d = memstick(root) / INJECT_SUBDIR
+    folder = memstick(root) / INJECT_SUBDIR
     if create:
-        d.mkdir(parents=True, exist_ok=True)
-    return str(d)
+        folder.mkdir(parents=True, exist_ok=True)
+    return str(folder)
 
 
 def default_mods_dir(root: str | os.PathLike[str] | None = None) -> Path:
     """The framework's Lua mods directory on the memory stick (`memstick(root)`);
     FileNotFoundError without one."""
-    d = memstick(root) / MODS_SUBDIR
-    if not d.is_dir():
-        raise FileNotFoundError(f"no framework mods directory at {d}")
-    return d
+    folder = memstick(root) / MODS_SUBDIR
+    if not folder.is_dir():
+        raise FileNotFoundError(f"no framework mods directory at {folder}")
+    return folder
 
 
 def default_brain_dir(create: bool = True, root: str | os.PathLike[str] | None = None) -> Path:
     """The brain directory on the memory stick (`memstick(root)`), created unless `create` is
     off."""
-    d = memstick(root) / BRAIN_SUBDIR
+    folder = memstick(root) / BRAIN_SUBDIR
     if create:
-        d.mkdir(parents=True, exist_ok=True)
-    return d
+        folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def file_id_from_name(name: str | os.PathLike[str]) -> int:
     """The file id in a `file_NNNNN.bin` name or path."""
-    m = _NAME.search(Path(name).name)
-    if not m:
+    match = _NAME.search(Path(name).name)
+    if not match:
         raise ValueError(f"no file id in {str(name)!r}")
-    return int(m[1])
+    return int(match[1])
 
 
 def inject_filename(file_id: int) -> str:
@@ -159,10 +159,10 @@ def relocate_filename(file_id: int) -> str:
 def _atomic_write(dst: Path, data: bytes) -> None:
     """Write through a temp file, so the polling PRX never sees half a file."""
     tmp = dst.with_name(dst.name + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, dst)
 
 
@@ -180,11 +180,11 @@ def _place(
     inject_dir: str | os.PathLike[str] | None,
     orig: bytes | None,
 ) -> str:
-    d = Path(inject_dir if inject_dir is not None else default_inject_dir())
-    d.mkdir(parents=True, exist_ok=True)
+    folder = Path(inject_dir if inject_dir is not None else default_inject_dir())
+    folder.mkdir(parents=True, exist_ok=True)
     if orig is not None:
-        _atomic_write(d / orig_filename(file_id), orig)
-    dst = d / name
+        _atomic_write(folder / orig_filename(file_id), orig)
+    dst = folder / name
     _atomic_write(dst, data)
     return str(dst)
 

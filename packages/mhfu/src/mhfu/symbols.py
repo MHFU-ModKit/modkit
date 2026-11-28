@@ -32,17 +32,21 @@ def names_path() -> Path:
     return Path(os.environ.get("MHFU_NAMES", default)).expanduser()
 
 
-def name(va: int) -> str | None:
-    """The addresses.toml name of `va`, else the names table's, else None."""
-    if (own := _own().get(va)) is not None:
+def name(address: int) -> str | None:
+    """The addresses.toml name of `address`, else the names table's, else None."""
+    if (own := _own().get(address)) is not None:
         return own
-    entry = generated().get(va)
+    entry = generated().get(address)
     return None if entry is None else str(entry["name"])
 
 
 @functools.cache
 def _own() -> dict[int, str]:
-    return {int(a): n for n, a in addresses.table().addresses.items() if a.type in CODE_TYPES}
+    return {
+        int(address): name
+        for name, address in addresses.table().addresses.items()
+        if address.type in CODE_TYPES
+    }
 
 
 @functools.cache
@@ -52,12 +56,12 @@ def generated() -> dict[int, dict[str, Any]]:
     if not path.exists():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
-    return {int(va, 16): entry for va, entry in data["names"].items()}
+    return {int(address_text, 16): entry for address_text, entry in data["names"].items()}
 
 
-def own(va: int) -> str | None:
-    """The addresses.toml name of `va` alone."""
-    return _own().get(va)
+def own(address: int) -> str | None:
+    """The addresses.toml name of `address` alone."""
+    return _own().get(address)
 
 
 @functools.cache
@@ -68,4 +72,6 @@ def functions() -> dict[int, dict[str, Any]]:
     if not path.exists():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
-    return {int(va, 16): entry for va, entry in data.get("functions", {}).items()}
+    return {
+        int(address_text, 16): entry for address_text, entry in data.get("functions", {}).items()
+    }

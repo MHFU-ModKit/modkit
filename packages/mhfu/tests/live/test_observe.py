@@ -41,7 +41,7 @@ def engine() -> SimpleNamespace:
 def hit(callee: int, usec: int, ra: int, main: int, sub: int, *args: int) -> Hit:
     """A hit logged in `log_format`: a0..a3, then the register of a register call."""
     words = [usec, ra, main | sub << 8, *args, *[0] * (4 - len(args))]
-    return Hit("exec", callee, callee, False, message=" ".join(f"{w:08x}" for w in words))
+    return Hit("exec", callee, callee, False, message=" ".join(f"{word:08x}" for word in words))
 
 
 def bkp(callee: int, *fields: int) -> str:
@@ -49,12 +49,12 @@ def bkp(callee: int, *fields: int) -> str:
     return f"BKP PC={callee:08x}: {hit(callee, *fields).message}"
 
 
-def snap(t: int, main: int, sub: int, **at: int) -> ob.Snapshot:
+def snap(tick: int, main: int, sub: int, **at: int) -> ob.Snapshot:
     data = bytearray(ob.SNAPSHOT_SIZE)
     data[a.ENTITY.MAIN_STATE], data[a.ENTITY.SUB_STATE] = main, sub
     for offset, value in at.items():
         data[int(offset[1:], 16)] = value
-    return ob.Snapshot(t, bytes(data))
+    return ob.Snapshot(tick, bytes(data))
 
 
 def test_outbound():
@@ -73,8 +73,8 @@ def test_parse():
 
 def test_parse_write():
     line = Hit("memory", ENT + 0x27E, None, False, message=f"00000010 {OUT1:08x} 00000401")
-    w = ob.parse_write(line, 0, ENT, lambda pc: pc - 8)
-    assert w == ob.Write(0x27E, OUT1, OUT1 - 8, (1, 4), 0x10)
+    write = ob.parse_write(line, 0, ENT, lambda pc: pc - 8)
+    assert write == ob.Write(0x27E, OUT1, OUT1 - 8, (1, 4), 0x10)
     assert ob.parse_write(Hit("memory", ENT, None, False, message="x"), 0, ENT) is None
 
 
@@ -91,10 +91,10 @@ def test_field_name():
 
 
 def test_writes_report():
-    r = ob.Run(ENT, ())
-    r.writes = [ob.Write(0x200, OUT1 + 4, OUT1, (1, 4), 1)] * 2
-    r.writes.append(ob.Write(0x27C, OUT2, None, (0, 6), 2))
-    text = ob.writes_report([r])
+    trace_run = ob.Run(ENT, ())
+    trace_run.writes = [ob.Write(0x200, OUT1 + 4, OUT1, (1, 4), 1)] * 2
+    trace_run.writes.append(ob.Write(0x27C, OUT2, None, (0, 6), 2))
+    text = ob.writes_report([trace_run])
     assert f"(1,4) writes\n  POSITION: {OUT1:08X} - @{OUT1 + 4:08X} x2" in text
     assert f"(0,6) writes\n  +0x27C: ? @{OUT2:08X} x1" in text
 
@@ -103,7 +103,10 @@ def test_diff_names_fields_and_words():
     before = snap(0, 0, 2, x1D5=1, x1D8=7)
     after = snap(1, 1, 4, x1D5=0, x1D8=9, x090=3)
     got = ob.diff(before.data, after.data, churn={0x090})
-    assert [(c.name, c.before, c.after, c.churn) for c in got] == [
+    assert [
+        (field_change.name, field_change.before, field_change.after, field_change.churn)
+        for field_change in got
+    ] == [
         ("+0x090", 0, 3, True),
         ("PHASE", 1, 0, False),
         ("+0x1D8", 7, 9, False),
@@ -116,20 +119,20 @@ def test_pair_changes_mark_churn():
     snaps = [snap(0, 0, 2, x090=1), snap(1, 0, 2, x090=2), snap(2, 1, 4, x090=3, x414=60)]
     [change] = ob.pair_changes(snaps)
     assert (change.before.pair, change.after.pair) == ((0, 2), (1, 4))
-    churning = {c.name for c in change.changes if c.churn}
-    stable = {c.name for c in change.changes if not c.churn}
+    churning = {field_change.name for field_change in change.changes if field_change.churn}
+    stable = {field_change.name for field_change in change.changes if not field_change.churn}
     assert churning == {"+0x090"}
     assert stable == {"MAIN_STATE", "SUB_STATE", "ACTION_BUDGET"}
     assert "(0,2) -> (1,4)" in ob.changes_report([change])
 
 
 def run(targets, calls, transitions, pairs=((0, 2), (0, 2))) -> ob.Run:
-    r = ob.Run(ENT, tuple(targets))
-    r.snapshots = [snap(0, *pairs[0]), snap(3_000_000, *pairs[1])]
-    r.calls = [ob.parse(h, 0) for h in calls]
-    r.transitions = [ob.Transition.of(ob.parse(h, 0)) for h in transitions]
-    r.seconds = 3.0
-    return r
+    trace_run = ob.Run(ENT, tuple(targets))
+    trace_run.snapshots = [snap(0, *pairs[0]), snap(3_000_000, *pairs[1])]
+    trace_run.calls = [ob.parse(hit, 0) for hit in calls]
+    trace_run.transitions = [ob.Transition.from_call(ob.parse(hit, 0)) for hit in transitions]
+    trace_run.seconds = 3.0
+    return trace_run
 
 
 def test_by_pair_counts_per_entry_of_the_runs_that_traced():
@@ -144,7 +147,7 @@ def test_by_pair_counts_per_entry_of_the_runs_that_traced():
         ((1, 4), 1_000_000, 2_000_000),
         ((0, 2), 2_000_000, 3_000_000),
     ]
-    pairs = {p.pair: p for p in ob.by_pair([first, second])}
+    pairs = {pair_entry.pair: pair_entry for pair_entry in ob.by_pair([first, second])}
     assert (pairs[1, 4].entries, pairs[1, 4].seconds) == (2, 2.0)
     [out1, out2] = pairs[1, 4].callees
     assert (out1.va, out1.count, out1.per_entry, out1.sites, out1.a1) == (
@@ -178,21 +181,21 @@ def emulated_clock(fake, script):
     """`cpu.evaluate` answers usec in steps of 0.25 s and plays `script(fake, n)` on each."""
     calls = [0]
 
-    async def evaluate(ws, msg):
-        n = calls[0] = calls[0] + 1
-        await script(n)
-        await fake._reply(ws, msg, uintValue=250_000 * n, floatValue="0")
+    async def evaluate(websocket, msg):
+        call_number = calls[0] = calls[0] + 1
+        await script(call_number)
+        await fake._reply(websocket, msg, uintValue=250_000 * call_number, floatValue="0")
 
     fake._table["cpu.evaluate"] = evaluate
 
 
-def test_run_traces_and_snapshots(s, fake):
+def test_run_traces_and_snapshots(live_session, fake):
     setup_monster(fake)
-    obs = ob.Observer(s, engine(), 75)
+    obs = ob.Observer(live_session, engine(), 75)
     assert list(obs.callees) == [OUT2, OUT1]
 
-    async def script(n):
-        if n == 3:
+    async def script(read_count):
+        if read_count == 3:
             assert {OUT1, OUT2, a.SET_AI_STATE} <= set(fake.breakpoints)
             await fake.log(
                 f"BKP PC={a.SET_AI_STATE:08x}: " + hit(0, 750_000, 0, 0, 2, ENT, 1, 4).message
@@ -204,29 +207,32 @@ def test_run_traces_and_snapshots(s, fake):
             await fake.log(f"BKP PC={OUT1:08x}: garbage")
 
     emulated_clock(fake, script)
-    r = obs.run(obs.callees, seconds=1.0, rate=4)
+    trace_run = obs.run(obs.callees, seconds=1.0, rate=4)
     assert not fake.breakpoints
-    assert r.entity == ENT and r.seconds == pytest.approx(1.0, abs=0.3)
-    assert [(c.callee, c.site, c.pair, c.args[1]) for c in r.calls] == [
-        (OUT1, CODE + 8, (1, 4), 17)
+    assert trace_run.entity == ENT and trace_run.seconds == pytest.approx(1.0, abs=0.3)
+    assert [
+        (call_entry.callee, call_entry.site, call_entry.pair, call_entry.args[1])
+        for call_entry in trace_run.calls
+    ] == [(OUT1, CODE + 8, (1, 4), 17)]
+    assert [(transition.before, transition.after) for transition in trace_run.transitions] == [
+        ((0, 2), (1, 4))
     ]
-    assert [(t.before, t.after) for t in r.transitions] == [((0, 2), (1, 4))]
-    assert r.unparsed == 1
-    assert r.snapshots[0].pair == (0, 2) and r.snapshots[-1].pair == (1, 4)
-    assert r.stats and r.speed == pytest.approx(1.0)
-    [change] = ob.pair_changes(r.snapshots)
-    assert {c.name for c in change.changes} >= {"MAIN_STATE", "SUB_STATE"}
+    assert trace_run.unparsed == 1
+    assert trace_run.snapshots[0].pair == (0, 2) and trace_run.snapshots[-1].pair == (1, 4)
+    assert trace_run.stats and trace_run.speed == pytest.approx(1.0)
+    [change] = ob.pair_changes(trace_run.snapshots)
+    assert {field_change.name for field_change in change.changes} >= {"MAIN_STATE", "SUB_STATE"}
 
 
-def test_run_engine_indirect_and_writes(s, fake):
+def test_run_engine_indirect_and_writes(live_session, fake):
     setup_monster(fake)
-    e = engine()
-    e.zone = lambda va: "em" if CODE <= va < CODE + 0x80 else None
-    obs = ob.Observer(s, e, 75)
+    engine_overlay = engine()
+    engine_overlay.zone = lambda va: "em" if CODE <= va < CODE + 0x80 else None
+    obs = ob.Observer(live_session, engine_overlay, 75)
     obs.indirect = {CODE + 0x18: "t9"}
 
-    async def script(n):
-        if n == 3:
+    async def script(read_count):
+        if read_count == 3:
             assert fake.breakpoints[OUT3]["condition"] == f"t0 == {ENT:#x}"
             assert "{t9}" in fake.breakpoints[CODE + 0x18]["logFormat"]
             assert (ENT + 0x278, 4) in fake.watchpoints
@@ -235,31 +241,38 @@ def test_run_engine_indirect_and_writes(s, fake):
             await fake.log(f"CHK Write32(CPU) at {ENT + 0x278:08x}: 000AAE60 {CODE + 4:08x} 0401")
 
     emulated_clock(fake, script)
-    r = obs.run(
+    trace_run = obs.run(
         seconds=1.0, rate=0, indirect=obs.indirect, engine={OUT3: "t0"}, writes=[(0x278, 4)]
     )
     assert not fake.breakpoints and not fake.watchpoints
-    assert sorted((c.callee, c.site) for c in r.calls) == [(OUT2, CODE + 0x18), (OUT3, CODE + 0x1C)]
-    assert r.writes == [ob.Write(0x278, CODE + 4, CODE, (1, 4), 450_000)]  # from the first usec
-    assert r.traced() == {OUT2, OUT3}
+    assert sorted((call_entry.callee, call_entry.site) for call_entry in trace_run.calls) == [
+        (OUT2, CODE + 0x18),
+        (OUT3, CODE + 0x1C),
+    ]
+    assert trace_run.writes == [
+        ob.Write(0x278, CODE + 4, CODE, (1, 4), 450_000)
+    ]  # from the first usec
+    assert trace_run.traced() == {OUT2, OUT3}
     with pytest.raises(ValueError, match="both"):
         obs.run([OUT3], seconds=1, engine=[OUT3])
 
 
-def test_run_refuses_another_overlay(s, fake):
+def test_run_refuses_another_overlay(live_session, fake):
     setup_monster(fake)
-    e = engine()
-    e.codes[75] = Code(Image(struct.pack("<32I", *([1] * 32)), CODE), range(CODE, CODE + 0x80))
+    engine_overlay = engine()
+    engine_overlay.codes[75] = Code(
+        Image(struct.pack("<32I", *([1] * 32)), CODE), range(CODE, CODE + 0x80)
+    )
     with pytest.raises(ValueError, match="not the overlay loaded"):
-        ob.Observer(s, e, 75).run(seconds=1)
+        ob.Observer(live_session, engine_overlay, 75).run(seconds=1)
 
 
-def test_cost_arms_nothing_for_zero(s, fake):
+def test_cost_arms_nothing_for_zero(live_session, fake):
     setup_monster(fake)
-    obs = ob.Observer(s, engine(), 75)
+    obs = ob.Observer(live_session, engine(), 75)
     armed = []
 
-    async def script(n):
+    async def script(read_count):
         armed.append(len(fake.breakpoints))
 
     emulated_clock(fake, script)
@@ -268,18 +281,18 @@ def test_cost_arms_nothing_for_zero(s, fake):
     assert max(armed) == 3 and 0 in armed
 
 
-def test_cli_trace(s, fake, monkeypatch, capsys, tmp_path):
+def test_cli_trace(live_session, fake, monkeypatch, capsys, tmp_path):
     from contextlib import contextmanager
 
     from mhfu.cli import main
     from mhfu.cli import observe as cli
 
     setup_monster(fake)
-    obs = ob.Observer(s, engine(), 75)
+    obs = ob.Observer(live_session, engine(), 75)
     monkeypatch.setattr(cli, "_observer", contextmanager(lambda args: (yield obs)))
 
-    async def script(n):
-        if n == 2:
+    async def script(read_count):
+        if read_count == 2:
             await fake.log(bkp(OUT1, 600_000, CODE + 0x10, 0, 2))
 
     emulated_clock(fake, script)

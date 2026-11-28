@@ -15,14 +15,14 @@ OUTSIDE = 0x0011_0000
 
 def overlay():
     data_at = CODE + 4 * 16
-    ptr, ext = data_at + 8, OUTSIDE + 0x760
+    ptr, outside_address = data_at + 8, OUTSIDE + 0x760
     words = [
         asm.lui("a0", asm.hi(ptr)),
         asm.jal(CODE + 4 * 14),  # 1 into the image
         asm.addiu("a0", "a0", asm.lo(ptr)),
-        asm.lui("v0", asm.hi(ext)),
+        asm.lui("v0", asm.hi(outside_address)),
         asm.jal(OUTSIDE),  # 4 out of it
-        asm.lw("a1", asm.lo(ext), "v0"),  # below load: another overlay's bss
+        asm.lw("a1", asm.lo(outside_address), "v0"),  # below load: another overlay's bss
         asm.beq("a0", "zero", CODE + 4 * 10, CODE + 4 * 6, likely=True),
         asm.lui("v1", asm.hi(ptr)),  # 7 only on the taken path
         asm.RET,
@@ -42,47 +42,51 @@ def overlay():
 
 
 def test_sites():
-    ov = overlay()
-    s = reloc.sites(ov)
-    assert s.jumps == (CODE + 4,)
-    assert s.his == (CODE, CODE + 4 * 7)
-    assert s.words == (CODE + 4 * 16, CODE + 4 * 19)
+    built_overlay = overlay()
+    sites = reloc.sites(built_overlay)
+    assert sites.jumps == (CODE + 4,)
+    assert sites.his == (CODE, CODE + 4 * 7)
+    assert sites.words == (CODE + 4 * 16, CODE + 4 * 19)
 
 
 def test_relocate():
-    ov, d = overlay(), 0x20000
-    moved = Overlay(reloc.relocate(ov, d))
-    moves_by(ov, moved, d)
-    calls = [i.getInstrIndexAsVram() for i in Code(moved, moved.text) if i.isJumpWithAddress()]
-    assert calls == [CODE + 4 * 14 + d, OUTSIDE]
-    assert moved.load == LOAD + d
-    assert moved.ctors == range(ov.ctors.start + d, ov.ctors.stop + d)
+    built_overlay, delta = overlay(), 0x20000
+    moved = Overlay(reloc.relocate(built_overlay, delta))
+    moves_by(built_overlay, moved, delta)
+    calls = [
+        insn.getInstrIndexAsVram() for insn in Code(moved, moved.text) if insn.isJumpWithAddress()
+    ]
+    assert calls == [CODE + 4 * 14 + delta, OUTSIDE]
+    assert moved.load == LOAD + delta
+    assert moved.ctors == range(built_overlay.ctors.start + delta, built_overlay.ctors.stop + delta)
 
 
 def test_round_trip():
-    ov = overlay()
-    assert reloc.relocate(ov, 0) == ov.file
-    there = Overlay(reloc.relocate(ov, -0x30000))
-    assert reloc.relocate(there, 0x30000) == ov.file
+    built_overlay = overlay()
+    assert reloc.relocate(built_overlay, 0) == built_overlay.file
+    there = Overlay(reloc.relocate(built_overlay, -0x30000))
+    assert reloc.relocate(there, 0x30000) == built_overlay.file
     with pytest.raises(ValueError):
-        reloc.relocate(ov, 0x8000)
+        reloc.relocate(built_overlay, 0x8000)
 
 
-def moves_by(ov, moved, delta):
+def moves_by(built_overlay, moved, delta):
     """Every reference into the footprint moved by delta, nothing else changed."""
-    foot = reloc.footprint(ov)
-    before, after = Code(ov, ov.text), Code(moved, moved.text)
-    for p, q in zip(before.pairs, after.pairs, strict=True):
-        assert (p.hi + delta, p.lo + delta) == (q.hi, q.lo)
-        assert q.value == (p.value + delta if p.value in foot else p.value)
-    for a in range(ov.initialised.start, ov.initialised.stop, 4):
-        w = ov.u32(a)
-        assert moved.u32(a + delta) == (w + delta if w in foot else w)
+    foot = reloc.footprint(built_overlay)
+    before, after = Code(built_overlay, built_overlay.text), Code(moved, moved.text)
+    for before_pair, after_pair in zip(before.pairs, after.pairs, strict=True):
+        assert (before_pair.hi + delta, before_pair.lo + delta) == (after_pair.hi, after_pair.lo)
+        assert after_pair.value == (
+            before_pair.value + delta if before_pair.value in foot else before_pair.value
+        )
+    for address in range(built_overlay.initialised.start, built_overlay.initialised.stop, 4):
+        word = built_overlay.u32(address)
+        assert moved.u32(address + delta) == (word + delta if word in foot else word)
 
 
 @pytest.mark.parametrize("species", files.EM_SPECIES[::4])
 def test_em_overlays(game, species):
-    ov = game.em(species)
-    moved = Overlay(reloc.relocate(ov, 0x100000))
-    moves_by(ov, moved, 0x100000)
-    assert reloc.relocate(moved, -0x100000) == ov.file
+    built_overlay = game.species_overlay(species)
+    moved = Overlay(reloc.relocate(built_overlay, 0x100000))
+    moves_by(built_overlay, moved, 0x100000)
+    assert reloc.relocate(moved, -0x100000) == built_overlay.file

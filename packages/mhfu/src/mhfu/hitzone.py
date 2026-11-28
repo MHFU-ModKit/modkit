@@ -106,10 +106,10 @@ def pack(
     far: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> bytes:
     """One record's bytes."""
-    v = HitVolume(Image(bytes(STRIDE), 0))
-    v.bone, v.shape, v.row, v.part, v.flags = bone, shape, row, part, flags
-    v.radius, v.offset, v.far = radius, offset, far
-    return v.raw
+    volume = HitVolume(Image(bytes(STRIDE), 0))
+    volume.bone, volume.shape, volume.row, volume.part, volume.flags = bone, shape, row, part, flags
+    volume.radius, volume.offset, volume.far = radius, offset, far
+    return volume.raw
 
 
 @dataclass
@@ -122,39 +122,46 @@ class VolumeSet:
 
     @property
     def parts(self) -> list[int]:
-        return sorted({v.part & PART_MASK for v in self.volumes})
+        return sorted({volume.part & PART_MASK for volume in self.volumes})
 
     @property
     def rows(self) -> list[int]:
-        return sorted({v.row for v in self.volumes})
+        return sorted({volume.row for volume in self.volumes})
 
     @property
     def bones(self) -> list[int]:
-        return sorted({v.bone for v in self.volumes})
+        return sorted({volume.bone for volume in self.volumes})
 
     @property
     def rigged(self) -> bool:
         """Some record sits on a real joint rather than a marker bone."""
-        return any(v.bone not in MARKER_BONES for v in self.volumes)
+        return any(volume.bone not in MARKER_BONES for volume in self.volumes)
 
 
-def sentinel(mem: Memory, va: int) -> bool:
-    return mem.u16(va + a.HIT_VOLUME.BONE) == SENTINEL_BONE
+def sentinel(mem: Memory, address: int) -> bool:
+    return mem.u16(address + a.HIT_VOLUME.BONE) == SENTINEL_BONE
 
 
-def _plausible(v: HitVolume) -> bool:
+def _plausible(volume: HitVolume) -> bool:
     """A record, or a sentinel, as far as its values go."""
-    if (v.bone, v.shape, v.row, v.part) == (SENTINEL_BONE,) * 4:
+    if (volume.bone, volume.shape, volume.row, volume.part) == (SENTINEL_BONE,) * 4:
         return True
-    if v.bone > MAX_BONE or v.shape > CAPSULE or v.row > MAX_ROW or v.part > MAX_PART:
+    if (
+        volume.bone > MAX_BONE
+        or volume.shape > CAPSULE
+        or volume.row > MAX_ROW
+        or volume.part > MAX_PART
+    ):
         return False
-    return 0.0 <= v.radius < MAX_RADIUS and all(abs(c) <= MAX_OFFSET for c in (*v.offset, *v.far))
+    return 0.0 <= volume.radius < MAX_RADIUS and all(
+        abs(coordinate) <= MAX_OFFSET for coordinate in (*volume.offset, *volume.far)
+    )
 
 
-def _member(ovl: Overlay, va: int) -> bool:
-    if va < ovl.base or va + STRIDE > ovl.end:
+def _member(ovl: Overlay, address: int) -> bool:
+    if address < ovl.base or address + STRIDE > ovl.end:
         return False
-    return _plausible(HitVolume(ovl, va)) and any(ovl.read(va, STRIDE))
+    return _plausible(HitVolume(ovl, address)) and any(ovl.read(address, STRIDE))
 
 
 def find_sets(ovl: Overlay) -> list[VolumeSet]:
@@ -166,58 +173,64 @@ def find_sets(ovl: Overlay) -> list[VolumeSet]:
     """
     data = range(ovl.initialised.start, min(ovl.initialised.stop, ovl.end))
     runs = []
-    for va in range(data.start, data.stop - STRIDE, 4):
-        if not _member(ovl, va) or _member(ovl, va - STRIDE):
+    for address in range(data.start, data.stop - STRIDE, 4):
+        if not _member(ovl, address) or _member(ovl, address - STRIDE):
             continue
-        n = 0
-        while _member(ovl, va + n * STRIDE):
-            n += 1
-        if n >= MIN_SET:
-            runs.append((va, n))
+        run_length = 0
+        while _member(ovl, address + run_length * STRIDE):
+            run_length += 1
+        if run_length >= MIN_SET:
+            runs.append((address, run_length))
     taken: list[tuple[int, int]] = []
-    for start, n in sorted(runs, key=lambda r: (-r[1], r[0])):
-        end = start + n * STRIDE
-        if not any(start < e and s < end for s, e in taken):
+    for start, run_length in sorted(runs, key=lambda r: (-r[1], r[0])):
+        end = start + run_length * STRIDE
+        if not any(start < taken_end and taken_start < end for taken_start, taken_end in taken):
             taken.append((start, end))
     sets: list[VolumeSet] = []
     for start, end in sorted(taken):
         base, cur = start, list[HitVolume]()
-        for va in range(start, end, STRIDE):
-            if sentinel(ovl, va):
+        for address in range(start, end, STRIDE):
+            if sentinel(ovl, address):
                 _emit(sets, base, cur)
-                base, cur = va + STRIDE, []
+                base, cur = address + STRIDE, []
             else:
-                cur.append(HitVolume(ovl, va))
+                cur.append(HitVolume(ovl, address))
         _emit(sets, base, cur)
     return sets
 
 
-def _emit(sets: list[VolumeSet], va: int, volumes: list[HitVolume]) -> None:
-    if len(volumes) >= MIN_SET and any(v.radius > 0.0 for v in volumes):
-        sets.append(VolumeSet(va, volumes, _classify(volumes)))
+def _emit(sets: list[VolumeSet], address: int, volumes: list[HitVolume]) -> None:
+    if len(volumes) >= MIN_SET and any(volume.radius > 0.0 for volume in volumes):
+        sets.append(VolumeSet(address, volumes, _classify(volumes)))
 
 
 def _classify(volumes: list[HitVolume]) -> str:
-    if len({v.bone for v in volumes}) < 2:
+    if len({volume.bone for volume in volumes}) < 2:
         return UNKNOWN
-    if len({v.part & PART_MASK for v in volumes}) > 1 or len({v.row for v in volumes}) > 1:
+    if (
+        len({volume.part & PART_MASK for volume in volumes}) > 1
+        or len({volume.row for volume in volumes}) > 1
+    ):
         return HURTBOX
-    if all(v.part == 0 and v.row == 0 and v.offset == (0.0, 0.0, 0.0) for v in volumes):
+    if all(
+        volume.part == 0 and volume.row == 0 and volume.offset == (0.0, 0.0, 0.0)
+        for volume in volumes
+    ):
         return VOLUME
     return UNKNOWN
 
 
-def walk_set(mem: Memory, va: int, limit: int = MAX_WALK) -> VolumeSet | None:
-    """The set at `va`, read as the engine does: records up to the sentinel, no checks.
+def walk_set(mem: Memory, address: int, limit: int = MAX_WALK) -> VolumeSet | None:
+    """The set at `address`, read as the engine does: records up to the sentinel, no checks.
     None if it leaves `mem` or finds no sentinel within `limit` records."""
     volumes: list[HitVolume] = []
     try:
-        for k in range(limit):
-            at = va + k * STRIDE
-            mem.read(at, STRIDE)
-            if sentinel(mem, at):
-                return VolumeSet(va, volumes)
-            volumes.append(HitVolume(mem, at))
+        for volume_index in range(limit):
+            volume_address = address + volume_index * STRIDE
+            mem.read(volume_address, STRIDE)
+            if sentinel(mem, volume_address):
+                return VolumeSet(address, volumes)
+            volumes.append(HitVolume(mem, volume_address))
     except Unmapped:
         pass
     return None
@@ -226,36 +239,36 @@ def walk_set(mem: Memory, va: int, limit: int = MAX_WALK) -> VolumeSet | None:
 # --- through the species row ---
 
 
-def space(game: Extracted, em: int) -> Space:
-    """game_task.ovl and the overlay of species `em`, as the game has them in one quest."""
-    return Space([game.overlay(files.GAME_TASK), game.em(em)])
+def space(game: Extracted, species: int) -> Space:
+    """game_task.ovl and the overlay of species `species`, as the game has them in one quest."""
+    return Space([game.overlay(files.GAME_TASK), game.species_overlay(species)])
 
 
 def _data(ovl: Overlay) -> range:
     return range(ovl.initialised.start, min(ovl.initialised.stop, ovl.end))
 
 
-def own_set(mem: Memory, ovl: Overlay, n: int) -> VolumeSet | None:
-    """The set species `n` walks, from its row's pointer; None unless it points into `ovl`'s
+def own_set(mem: Memory, ovl: Overlay, species: int) -> VolumeSet | None:
+    """The set species `species` walks, from its row's pointer; None unless it points into `ovl`'s
     data. Its record count is the capacity for an in-place replacement."""
     try:
-        va = Species.at(mem, n).hurtbox_set
+        address = Species.for_species(mem, species).hurtbox_set
     except Unmapped:
         return None
-    return walk_set(mem, va) if va in _data(ovl) else None
+    return walk_set(mem, address) if address in _data(ovl) else None
 
 
 def species_sets(mem: Memory, ovl: Overlay) -> dict[int, int]:
     """`{set_va: species}` for every species whose row points into `ovl`; one overlay can serve
     several species ids (em75: 75, 76, 81 and 88)."""
     out: dict[int, int] = {}
-    for n in SPECIES_IDS:
+    for species in SPECIES_IDS:
         try:
-            va = Species.at(mem, n).hurtbox_set
+            address = Species.for_species(mem, species).hurtbox_set
         except Unmapped:
             continue
-        if va in _data(ovl):
-            out.setdefault(va, n)
+        if address in _data(ovl):
+            out.setdefault(address, species)
     return out
 
 
@@ -266,8 +279,8 @@ class HitzoneGrid(View):
 
     @property
     def rows(self) -> list[tuple[int, ...]]:
-        p = self.percent
-        return [p[r * GRID_COLS : (r + 1) * GRID_COLS] for r in range(GRID_ROWS)]
+        percents = self.percent
+        return [percents[row * GRID_COLS : (row + 1) * GRID_COLS] for row in range(GRID_ROWS)]
 
 
 @dataclass
@@ -280,10 +293,10 @@ class Hitzones:
     states: list[HitzoneGrid]
 
 
-def species_hitzones(mem: Memory, n: int) -> Hitzones | None:
-    """Species `n`'s grids, or None without them. The state count is not stored: the pointer
+def species_hitzones(mem: Memory, species: int) -> Hitzones | None:
+    """Species `species`'s grids, or None without them. The state count is not stored: the pointer
     table follows the last grid, so the grids are the contiguous run before it."""
-    row = Species.at(mem, n)
+    row = Species.for_species(mem, species)
     grid = a.HITZONE_GRID.step
     try:
         mem.read(row.base, a.SPECIES.stride)
@@ -292,34 +305,34 @@ def species_hitzones(mem: Memory, n: int) -> Hitzones | None:
     except Unmapped:
         return None
     grids = []
-    for i in range(MAX_STATES):
+    for state in range(MAX_STATES):
         try:
-            va = mem.u32(table + 4 * i)
-            mem.read(va, grid)
+            address = mem.u32(table + 4 * state)
+            mem.read(address, grid)
         except Unmapped:
             break
-        if va % 4 or va >= table:
+        if address % 4 or address >= table:
             break
-        grids.append(va)
-    if not grids or grids != [grids[0] + i * grid for i in range(len(grids))]:
+        grids.append(address)
+    if not grids or grids != [grids[0] + index * grid for index in range(len(grids))]:
         return None
-    return Hitzones(n, row.base, table, [HitzoneGrid(mem, va) for va in grids])
+    return Hitzones(species, row.base, table, [HitzoneGrid(mem, address) for address in grids])
 
 
 def all_hitzones(mem: Memory) -> dict[int, Hitzones]:
     out = {}
-    for n in SPECIES_IDS:
-        hz = species_hitzones(mem, n)
-        if hz is not None:
-            out[n] = hz
+    for species in SPECIES_IDS:
+        hitzones = species_hitzones(mem, species)
+        if hitzones is not None:
+            out[species] = hitzones
     return out
 
 
-def owner(game: Extracted, n: int) -> int:
-    """The em overlay species whose data holds species `n`'s set (Tigrex 76 -> 75)."""
+def owner(game: Extracted, species: int) -> int:
+    """The em overlay species whose data holds species `species`'s set (Tigrex 76 -> 75)."""
     task = game.overlay(files.GAME_TASK)
-    for em in files.EM_SPECIES:
-        ovl = game.em(em)
-        if own_set(Space([task, ovl]), ovl, n) is not None:
-            return em
-    raise ValueError(f"no big-monster overlay holds species {n}'s hit volumes")
+    for overlay_species in files.EM_SPECIES:
+        ovl = game.species_overlay(overlay_species)
+        if own_set(Space([task, ovl]), ovl, species) is not None:
+            return overlay_species
+    raise ValueError(f"no big-monster overlay holds species {species}'s hit volumes")

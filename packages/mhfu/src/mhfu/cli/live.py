@@ -16,25 +16,27 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("start", help="start the game with its debugger open and print the port")
-    launcher_args(p)
-    p.add_argument(
+    parser = sub.add_parser(
+        "start", help="start the game with its debugger open and print the port"
+    )
+    launcher_args(parser)
+    parser.add_argument(
         "--state",
         help="savestate to load at launch, as the emulator sees it; skips the cold boot, "
         "so plugins do not load",
     )
-    p.add_argument("--cold", action="store_true", help="restart an emulator already running")
-    p.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for the game")
-    p.set_defaults(run=start)
+    parser.add_argument("--cold", action="store_true", help="restart an emulator already running")
+    parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for the game")
+    parser.set_defaults(run=start)
 
-    p = sub.add_parser("stop", help="stop the emulator")
-    launcher_args(p, paths=False)
-    p.set_defaults(run=stop)
+    parser = sub.add_parser("stop", help="stop the emulator")
+    launcher_args(parser, paths=False)
+    parser.set_defaults(run=stop)
 
 
-def launcher_args(p: argparse.ArgumentParser, paths: bool = True) -> None:
+def launcher_args(parser: argparse.ArgumentParser, paths: bool = True) -> None:
     """Where the emulator runs: the options `launcher` reads back."""
-    where = p.add_mutually_exclusive_group()
+    where = parser.add_mutually_exclusive_group()
     where.add_argument(
         "--docker",
         dest="docker",
@@ -45,11 +47,11 @@ def launcher_args(p: argparse.ArgumentParser, paths: bool = True) -> None:
     where.add_argument(
         "--local", dest="docker", action="store_false", help="PPSSPP on this machine (default)"
     )
-    p.add_argument("--container", help="container name (MHFU_CONTAINER, default ppsspp)")
-    p.add_argument("--lane", type=int, help="a hidden PPSSPP of its own, numbered (MHFU_LANE)")
+    parser.add_argument("--container", help="container name (MHFU_CONTAINER, default ppsspp)")
+    parser.add_argument("--lane", type=int, help="a hidden PPSSPP of its own, numbered (MHFU_LANE)")
     if paths:
-        p.add_argument("--ppsspp", help="local PPSSPP binary (MHFU_PPSSPP)")
-        p.add_argument("--iso", help="game image as the emulator sees it (MHFU_ISO)")
+        parser.add_argument("--ppsspp", help="local PPSSPP binary (MHFU_PPSSPP)")
+        parser.add_argument("--iso", help="game image as the emulator sees it (MHFU_ISO)")
 
 
 def launcher(args: argparse.Namespace) -> Launcher:
@@ -61,7 +63,7 @@ def launcher(args: argparse.Namespace) -> Launcher:
         "iso": getattr(args, "iso", None),
     }
     return dataclasses.replace(
-        Launcher.from_env(), **{k: v for k, v in given.items() if v is not None}
+        Launcher.from_env(), **{key: value for key, value in given.items() if value is not None}
     )
 
 
@@ -74,8 +76,8 @@ def start(args: argparse.Namespace) -> int:
             timeout=args.timeout,
             stop_on_exit=False,
         )
-    except (ConnectionError, RuntimeError, TimeoutError) as e:
-        print(f"mhfu start: {e}", file=sys.stderr)
+    except (ConnectionError, RuntimeError, TimeoutError) as error:
+        print(f"mhfu start: {error}", file=sys.stderr)
         return 1
     with session:
         print(session.port)

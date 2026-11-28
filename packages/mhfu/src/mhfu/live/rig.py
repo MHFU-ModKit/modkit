@@ -79,44 +79,46 @@ def state_file(slot: int, lane: int) -> Path:
     return Lane(lane).stick / "PPSSPP_STATE" / f"{a.GAME_ID}_{GAME_VERSION}_{slot}.ppst"
 
 
-def floor(s: Session) -> Floor:
+def floor(session: Session) -> Floor:
     """The walkable floor of the stage on screen, read with the CPU stopped (one frame)."""
-    with s.client.paused():
-        return Floor.read(s.mem, map_manager(s.mem).stage)
+    with session.client.paused():
+        return Floor.read(session.mem, map_manager(session.mem).stage)
 
 
-def _player(s: Session) -> Player:
-    player = s.game.player
+def _player(session: Session) -> Player:
+    player = session.game.player
     if not player.loaded:
         raise RuntimeError("no player entity: the game is loading or on a menu")
     return player
 
 
-def teleport(s: Session, x: float, z: float, near: float | None = None) -> Vec3:
+def teleport(session: Session, x: float, z: float, near: float | None = None) -> Vec3:
     """Put the player at (x, z) on the floor (the highest there, or the one nearest `near`).
 
     Within the stage on screen only: crossing to another section is a load, not a write.
     """
-    player = _player(s)
-    y = floor(s).height(x, z, near)
+    player = _player(session)
+    y = floor(session).height(x, z, near)
     if y is None:
         raise OffFloor(f"no floor of this stage under ({x:.0f}, {z:.0f})")
     player.position = (x, y, z)
     return x, y, z
 
 
-def big_monsters(s: Session) -> list[BigMonster]:
+def big_monsters(session: Session) -> list[BigMonster]:
     """Registry entities of a quest target species or a known big-monster class."""
-    targets = s.game.quest.target_species - {0}
+    targets = session.game.quest.target_species - {0}
     return [
-        BigMonster(s.mem, e.base) for e in s.game.monsters().values() if survival.is_big(e, targets)
+        BigMonster(session.mem, monster.base)
+        for monster in session.game.monsters().values()
+        if survival.is_big(monster, targets)
     ]
 
 
-def _first(s: Session, monster: BigMonster | None) -> BigMonster:
+def _first(session: Session, monster: BigMonster | None) -> BigMonster:
     if monster is not None:
         return monster
-    found = big_monsters(s)
+    found = big_monsters(session)
     if not found:
         raise LookupError("no big monster in the entity registry")
     return found[0]
@@ -133,7 +135,7 @@ class Summoned:
 
 
 def summon(
-    s: Session,
+    session: Session,
     monster: BigMonster | None = None,
     *,
     distance: float = SUMMON_DISTANCE,
@@ -146,53 +148,53 @@ def summon(
     where the floor ends along it the bearing turns in BEARING_STEP steps. One relocation and
     one visibility fix (ENTITY.SECTION, DRAW_GATE), then the draw is read back from memory.
     """
-    player = _player(s)
-    monster = _first(s, monster)
-    px, py, pz = player.position
-    ground = floor(s)
+    player = _player(session)
+    monster = _first(session, monster)
+    player_x, player_y, player_z = player.position
+    ground = floor(session)
     start = math.degrees(player.facing) if bearing is None else bearing
-    for k in range(int(360 / BEARING_STEP)):
-        turn = (k + 1) // 2 * BEARING_STEP * (1 if k % 2 else -1)
+    for step in range(int(360 / BEARING_STEP)):
+        turn = (step + 1) // 2 * BEARING_STEP * (1 if step % 2 else -1)
         angle = math.radians(start + turn)
-        x, z = px + distance * math.sin(angle), pz + distance * math.cos(angle)
-        y = ground.height(x, z, near=py)
+        x, z = player_x + distance * math.sin(angle), player_z + distance * math.cos(angle)
+        y = ground.height(x, z, near=player_y)
         if y is not None:
             break
     else:
         raise OffFloor(f"no floor {distance:.0f} from the player in any direction")
     monster.position = (x, y, z)
-    monster.yaw = round(math.atan2(px - x, pz - z) / math.tau * TURN) % TURN
-    area = s.game.area_index
+    monster.yaw = round(math.atan2(player_x - x, player_z - z) / math.tau * TURN) % TURN
+    area = session.game.area_index
     if monster.section != area:
         monster.section = area
     flags = monster.flags
     if not flags & DRAW_GATE:
         monster.flags = flags | DRAW_GATE
-    drawn = _drawn(s, monster, timeout)
-    return Summoned(monster, (x, y, z), math.hypot(x - px, z - pz), drawn)
+    drawn = _drawn(session, monster, timeout)
+    return Summoned(monster, (x, y, z), math.hypot(x - player_x, z - player_z), drawn)
 
 
-def _drawn(s: Session, monster: BigMonster, timeout: float) -> bool:
+def _drawn(session: Session, monster: BigMonster, timeout: float) -> bool:
     try:
-        s.wait(lambda: s.holds(lambda: monster.drawn, DRAWN_FOR), timeout, "the draw")
+        session.wait(lambda: session.holds(lambda: monster.drawn, DRAWN_FOR), timeout, "the draw")
     except TimeoutError:
         return False
     return True
 
 
-def hold(s: Session, monster: BigMonster | None = None) -> BigMonster:
+def hold(session: Session, monster: BigMonster | None = None) -> BigMonster:
     """Stop a big monster's AI script choosing its next move (the first by default).
 
     It ends what it is doing and waits in a hub; its reactions (flinch, break, tail cut) still
     play, and the first one ends the hold: the reaction zeroes SCRIPT_WAIT.
     """
-    monster = _first(s, monster)
+    monster = _first(session, monster)
     monster.script_wait = HOLD
     return monster
 
 
 def aim(
-    s: Session,
+    session: Session,
     bone: int,
     monster: BigMonster | None = None,
     *,
@@ -205,28 +207,31 @@ def aim(
     floor nearest the monster's height, not a ledge above it. With `turn` the monster is turned
     first so the bone is on the player's side of its body (a tail end-on).
     """
-    player, monster = _player(s), _first(s, monster)
-    f = player.facing
+    player, monster = _player(session), _first(session, monster)
+    facing = player.facing
     if turn:
-        mx, _, mz = monster.position
-        bx, _, bz = monster.joint(bone)
-        miss = f + math.pi - math.atan2(bx - mx, bz - mz)
+        monster_x, _, monster_z = monster.position
+        bone_x, _, bone_z = monster.joint(bone)
+        miss = facing + math.pi - math.atan2(bone_x - monster_x, bone_z - monster_z)
         monster.yaw = (monster.yaw + round(miss / math.tau * TURN)) % TURN
-        s.sleep(SETTLE)
-    bx, _, bz = monster.joint(bone)
+        session.sleep(SETTLE)
+    bone_x, _, bone_z = monster.joint(bone)
     return teleport(
-        s, bx - distance * math.sin(f), bz - distance * math.cos(f), monster.position[1]
+        session,
+        bone_x - distance * math.sin(facing),
+        bone_z - distance * math.cos(facing),
+        monster.position[1],
     )
 
 
 def pin_hp(
-    s: Session, hp: int | None = None, *, tick: float = 0.5, cull: bool = False
+    session: Session, health: int | None = None, *, tick: float = 0.5, cull: bool = False
 ) -> survival.Guard:
     """A Guard holding the player's HP (the maximum by default) and the quest clock, and with
     `cull` no small monster in the player's section; enter it to start, leave it to stop. Big
     monsters stay free to attack."""
-    pinned = _player(s).max_hp if hp is None else hp
-    return survival.Guard(s, hp=pinned, calm_monsters=False, cull_small=cull, tick=tick)
+    pinned = _player(session).max_hp if health is None else health
+    return survival.Guard(session, health=pinned, calm_monsters=False, cull_small=cull, tick=tick)
 
 
 # After a launch with a state, memory is read only with the CPU stopped: PPSSPP deadlocks on a
@@ -234,21 +239,21 @@ def pin_hp(
 # when the state's memory size is not the boot's (a plugin.ini `memory =` line).
 
 
-def _paused(s: Session) -> bool:
+def _paused(session: Session) -> bool:
     """Stopped the CPU; False while PPSSPP says it has not started."""
     try:
-        s.client.pause()
-    except DebuggerError as e:
-        if e.message != "CPU not started":
+        session.client.pause()
+    except DebuggerError as error:
+        if error.message != "CPU not started":
             raise
         return False
     return True
 
 
-def _loaded(s: Session) -> bool:
+def _loaded(session: Session) -> bool:
     """The player is in memory; False while memory is not up."""
     try:
-        return s.game.player.loaded
+        return session.game.player.loaded
     except Unmapped:
         return False
 
@@ -260,8 +265,8 @@ class Rig:
     The emulator keeps running unless `stop_on_exit`, so the next rig attaches in a second.
     """
 
-    def __init__(self, s: Session, launcher: Launcher | None = None) -> None:
-        self.s = s
+    def __init__(self, session: Session, launcher: Launcher | None = None) -> None:
+        self.s = session
         self.launcher = launcher or Launcher.from_env()
         self.guards: list[survival.Guard] = []
         self.fast = False
@@ -307,17 +312,17 @@ class Rig:
                 return rig
             except (DebuggerError, TimeoutError):
                 rig.s.close()
-        s = Session.launch(launcher, state=path, stop_on_exit=stop_on_exit)
+        session = Session.launch(launcher, state=path, stop_on_exit=stop_on_exit)
         try:
-            s.wait(lambda: _paused(s), 10.0, "the CPU to stop")
+            session.wait(lambda: _paused(session), 10.0, "the CPU to stop")
             try:
-                s.wait(lambda: _loaded(s), 30.0, "the player after the load")
+                session.wait(lambda: _loaded(session), 30.0, "the player after the load")
             finally:
-                s.client.resume()
+                session.client.resume()
         except BaseException:
-            s.close()
+            session.close()
             raise
-        return cls(s, launcher)
+        return cls(session, launcher)
 
     @classmethod
     def attach(cls, launcher: Launcher | None = None) -> Rig:
@@ -379,10 +384,10 @@ class Rig:
         return aim(self.s, bone, monster, distance=distance, turn=turn)
 
     def pin_hp(
-        self, hp: int | None = None, *, tick: float = 0.5, cull: bool = False
+        self, health: int | None = None, *, tick: float = 0.5, cull: bool = False
     ) -> survival.Guard:
         """`pin_hp`, stopped with the rig if it is still running."""
-        guard = pin_hp(self.s, hp, tick=tick, cull=cull)
+        guard = pin_hp(self.s, health, tick=tick, cull=cull)
         self.guards.append(guard)
         return guard
 
@@ -401,7 +406,7 @@ class Rig:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        traceback: TracebackType | None,
     ) -> None:
         self.close()
 
@@ -434,12 +439,12 @@ class Rig:
         return film(self.s, folder, seconds, fps, scale=scale, columns=columns)
 
 
-def shot(s: Session, path: str | Path, scale: int = 1) -> Path:
+def shot(session: Session, path: str | Path, scale: int = 1) -> Path:
     """The frame on screen as a PNG at `path`, while the game runs: at most `scale` times
     480x272, 0 for the render size. PPSSPP on this machine or in a lane; the modkit's build."""
     out = Path(path).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    s.client.save_screenshot(out, scale)
+    session.client.save_screenshot(out, scale)
     return out
 
 
@@ -463,7 +468,7 @@ class Film:
 
 
 def film(
-    s: Session,
+    session: Session,
     folder: str | Path,
     seconds: float,
     fps: float,
@@ -482,17 +487,17 @@ def film(
     frames: list[Path] = []
     times: list[float] = []
     costs: list[float] = []
-    start, slot = s.now(), 0
+    start, slot = session.now(), 0
     while (due := slot / fps) < seconds:
-        if (wait := start + due - s.now()) > 0:
-            s.sleep(wait)
-        asked = s.now()
-        frames.append(shot(s, out / f"{len(frames):04d}.png", scale))
+        if (wait := start + due - session.now()) > 0:
+            session.sleep(wait)
+        asked = session.now()
+        frames.append(shot(session, out / f"{len(frames):04d}.png", scale))
         times.append(asked - start)
-        costs.append(s.now() - asked)
-        slot = max(slot + 1, round((s.now() - start) * fps))
-    speed = s.client.frame_stats().speed
-    labels = [f"{k}  {t:.2f}s" for k, t in enumerate(times)]
+        costs.append(session.now() - asked)
+        slot = max(slot + 1, round((session.now() - start) * fps))
+    speed = session.client.frame_stats().speed
+    labels = [f"{index}  {timestamp:.2f}s" for index, timestamp in enumerate(times)]
     sheet = contact_sheet(frames, out / "sheet.png", labels, columns)
     return Film(frames, times, costs, speed, sheet)
 
@@ -502,18 +507,18 @@ def contact_sheet(
 ) -> Path:
     """`frames` in rows of `columns` on one PNG, each labelled in its top left corner."""
     images: list[Image.Image] = []
-    for f in frames:
-        with Image.open(f) as opened:
+    for frame in frames:
+        with Image.open(frame) as opened:
             images.append(opened.convert("RGB"))
-    w, h = images[0].size
+    width, height = images[0].size
     gap = 2
     cols = min(columns, len(images))
     rows = math.ceil(len(images) / cols)
-    sheet = Image.new("RGB", (cols * (w + gap) - gap, rows * (h + gap) - gap))
+    sheet = Image.new("RGB", (cols * (width + gap) - gap, rows * (height + gap) - gap))
     draw = ImageDraw.Draw(sheet)
-    font = ImageFont.load_default(size=max(12, h // 12))
-    for k, (image, label) in enumerate(zip(images, labels, strict=True)):
-        x, y = k % cols * (w + gap), k // cols * (h + gap)
+    font = ImageFont.load_default(size=max(12, height // 12))
+    for index, (image, label) in enumerate(zip(images, labels, strict=True)):
+        x, y = index % cols * (width + gap), index // cols * (height + gap)
         sheet.paste(image, (x, y))
         left, top, right, bottom = draw.textbbox((x + 4, y + 3), label, font=font)
         draw.rectangle((left - 3, top - 2, right + 3, bottom + 2), fill="black")

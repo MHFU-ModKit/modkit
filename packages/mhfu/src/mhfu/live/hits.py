@@ -111,7 +111,10 @@ def target(vtable: int, game: Extracted | None = None) -> Target:
             )
         return Target(int(a.TIGREX_ATTACK_SPAWN), 75)
     engine = Engine.load(game)
-    species = next((s for s, o in engine.owners.items() if o.vtable.va == vtable), None)
+    species = next(
+        (species_id for species_id, owner in engine.owners.items() if owner.vtable.va == vtable),
+        None,
+    )
     if species is None:
         raise NoSpawner(f"no species overlay owns the entity class at {vtable:#x}")
     spawner = attacks.spawner(engine.codes[species])
@@ -122,9 +125,11 @@ def target(vtable: int, game: Extracted | None = None) -> Target:
 
 def table_tags(game: Extracted, species: int) -> dict[int, str]:
     """The overlay's attack tables by handle: its moveset's (the primary one) ``, the rest `@tN`."""
-    tables = hitbox.tables(game.em(species))
+    tables = hitbox.tables(game.species_overlay(species))
     primary = hitbox.primary_table(tables)
-    return {t.handle: "" if t is primary else f"@t{k}" for k, t in enumerate(tables)}
+    return {
+        table.handle: "" if table is primary else f"@t{index}" for index, table in enumerate(tables)
+    }
 
 
 # --- the log ---
@@ -199,18 +204,18 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
     """A hit logged in `log_format`; None for any line that is not about the monster or the
     hunter (the monster's own HP changes, say) or not in the format."""
     try:
-        words = [int(f, 16) for f in (hit.message or "").split()]
+        words = [int(word, 16) for word in (hit.message or "").split()]
     except ValueError:
         return None
     kind = kinds.get(hit.pc or hit.address)
     if kind is None or len(words) != FIELDS:
         return None
-    usec, _ra, pair, a0, a1, a2, a3, anim, mx, mz, px, pz = words
+    usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, player_x, player_z = words
     common: dict[str, Any] = {
         "t": ((usec - start) % WRAP) / 1e6,
         "pair": (pair & 0xFF, pair >> 8),
         "entry": anim - ACTION_INPUT_BASE if anim >= ACTION_INPUT_BASE else None,
-        "dist": math.hypot(_f32(mx) - _f32(px), _f32(mz) - _f32(pz)),
+        "dist": math.hypot(_f32(monster_x) - _f32(player_x), _f32(monster_z) - _f32(player_z)),
     }
     if kind == STATE and a0 == entity:
         return Event(kind, to=(a1 & 0xFF, a2 & 0xFF), **common)
@@ -245,7 +250,7 @@ class PairRow:
     @property
     def ids(self) -> Counter[str]:
         """What the pair spawned: its nodes' ids, else its spawner's."""
-        return self.node_ids or Counter({str(k): v for k, v in self.spawn_ids.items()})
+        return self.node_ids or Counter({str(key): value for key, value in self.spawn_ids.items()})
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -253,7 +258,7 @@ class PairRow:
             "dwell_s": round(self.dwell_s, 1),
             "spawns": self.spawns,
             "spawn_in_reach": self.spawn_in_reach,
-            "spawn_ids": {str(k): v for k, v in sorted(self.spawn_ids.items())},
+            "spawn_ids": {str(key): value for key, value in sorted(self.spawn_ids.items())},
             "nodes": self.nodes,
             "node_in_reach": self.node_in_reach,
             "node_ids": dict(sorted(self.node_ids.items())),
@@ -284,7 +289,7 @@ class Census:
     events: list[Event] = field(default_factory=list)
 
     def total(self, name: str) -> int:
-        return sum(getattr(r, name) for r in self.pairs.values())
+        return sum(getattr(pair_row, name) for pair_row in self.pairs.values())
 
     @property
     def warnings(self) -> list[str]:
@@ -320,14 +325,17 @@ class Census:
             "seconds": round(self.seconds, 1),
             "reach": self.reach,
             "ended": self.ended,
-            "fired": {k: self.fired[k] for k in KINDS},
+            "fired": {kind: self.fired[kind] for kind in KINDS},
             "skipped": self.skipped,
             "dropped": self.dropped,
             "warnings": self.warnings,
-            "pairs": {f"{p[0]},{p[1]}": r.to_json() for p, r in sorted(self.pairs.items())},
-            "trips": {f"{p[0]},{p[1]}": n for p, n in sorted(self.trips.items())},
-            "loose_hits": [e.to_json() for e in self.loose],
-            "events": [e.to_json() for e in self.events],
+            "pairs": {
+                f"{pair[0]},{pair[1]}": pair_row.to_json()
+                for pair, pair_row in sorted(self.pairs.items())
+            },
+            "trips": {f"{pair[0]},{pair[1]}": count for pair, count in sorted(self.trips.items())},
+            "loose_hits": [event.to_json() for event in self.loose],
+            "events": [event.to_json() for event in self.events],
         }
 
 
@@ -341,44 +349,44 @@ def census(
     (the first from the window's start); a hit is credited to the pair that built the monster's
     last node within NODE_WINDOW, else to the pair it was in."""
     out = Census(seconds, reach, events=list(events))
-    out.fired.update(e.kind for e in events)
+    out.fired.update(logged_event.kind for logged_event in events)
 
-    def row(p: Pair) -> PairRow:
-        return out.pairs.setdefault(p, PairRow())
+    def row(pair: Pair) -> PairRow:
+        return out.pairs.setdefault(pair, PairRow())
 
     held: Pair | None = None
     since = 0.0
     node: Event | None = None
-    for ev in events:
-        if ev.kind == STATE and ev.to is not None:
-            held = ev.pair if held is None else held
-            row(held).dwell_s += ev.t - since
-            held, since = ev.to, ev.t
-            row(ev.to).entries += 1
-        elif ev.kind == SPAWN and ev.id is not None:
-            r = row(ev.pair)
-            r.spawns += 1
-            r.spawn_ids[ev.id] += 1
-            r.spawn_in_reach += ev.dist <= reach
-        elif ev.kind == NODE and ev.id is not None and ev.table is not None:
-            r = row(ev.pair)
-            r.nodes += 1
-            r.node_ids[f"{ev.id}{tag(ev.table)}"] += 1
-            r.node_in_reach += ev.dist <= reach
-            node = ev
-        elif ev.kind == HP and ev.delta is not None and ev.delta < 0:
-            owner = ev.pair
-            if node is not None and ev.t - node.t <= NODE_WINDOW:
+    for event in events:
+        if event.kind == STATE and event.to is not None:
+            held = event.pair if held is None else held
+            row(held).dwell_s += event.t - since
+            held, since = event.to, event.t
+            row(event.to).entries += 1
+        elif event.kind == SPAWN and event.id is not None:
+            pair_row = row(event.pair)
+            pair_row.spawns += 1
+            pair_row.spawn_ids[event.id] += 1
+            pair_row.spawn_in_reach += event.dist <= reach
+        elif event.kind == NODE and event.id is not None and event.table is not None:
+            pair_row = row(event.pair)
+            pair_row.nodes += 1
+            pair_row.node_ids[f"{event.id}{tag(event.table)}"] += 1
+            pair_row.node_in_reach += event.dist <= reach
+            node = event
+        elif event.kind == HP and event.delta is not None and event.delta < 0:
+            owner = event.pair
+            if node is not None and event.t - node.t <= NODE_WINDOW:
                 owner = node.pair
-            elif -ev.delta < TRIP:
+            elif -event.delta < TRIP:
                 out.trips[owner] += 1
             else:
-                out.loose.append(ev)
-            r = row(owner)
-            r.hits += 1
-            r.hits_in_reach += ev.dist <= reach
-            r.damage -= ev.delta
-            r.deltas.append(ev.delta)
+                out.loose.append(event)
+            pair_row = row(owner)
+            pair_row.hits += 1
+            pair_row.hits_in_reach += event.dist <= reach
+            pair_row.damage -= event.delta
+            pair_row.deltas.append(event.delta)
     if held is not None:
         row(held).dwell_s += seconds - since
     return out
@@ -388,7 +396,7 @@ def census(
 
 
 def run(
-    s: Session,
+    session: Session,
     monster: BigMonster,
     aim: Target,
     seconds: float,
@@ -398,7 +406,7 @@ def run(
 ) -> Census:
     """Trace `monster` for `seconds` of emulated time, then `census` it. `keep` is called every
     LOOK emulated seconds and returns `ok` or the reason to end the window early."""
-    client, entity = s.client, monster.base
+    client, entity = session.client, monster.base
     kinds = aim.kinds
     condition = f"a0 == {entity:#x} || a1 == {entity:#x} || a0 == {int(a.PLAYER_ENTITY):#x}"
     start = client.evaluate("usec")
@@ -411,7 +419,7 @@ def run(
     ended, used, next_look = "time", 0.0, LOOK
     wall = checked = time.monotonic()
     with client.trace(kinds, condition=condition, log_format=log_format(entity)) as stream:
-        missing = set(kinds) - {b.address for b in client.breakpoints()}
+        missing = set(kinds) - {registered.address for registered in client.breakpoints()}
         if missing:
             where = ", ".join(f"{x:#x}" for x in sorted(missing))
             raise RuntimeError(f"breakpoints not armed: {where}")
@@ -421,11 +429,11 @@ def run(
             except TimeoutError:
                 hit = None
             if hit is not None:
-                ev = parse(hit, start, entity, kinds)
-                if ev is None:
+                event = parse(hit, start, entity, kinds)
+                if event is None:
                     skipped += 1
                 else:
-                    events.append(ev)
+                    events.append(event)
                 if time.monotonic() - checked < CHECK:
                     continue
             checked = time.monotonic()
@@ -442,7 +450,9 @@ def run(
                 break
         dropped = stream.dropped
     used = min(now(), seconds)
-    result = census([e for e in events if e.t <= used], used, reach, aim.tag)
+    result = census(
+        [logged_event for logged_event in events if logged_event.t <= used], used, reach, aim.tag
+    )
     result.ended, result.skipped, result.dropped = ended, skipped, dropped
     return result
 
@@ -458,33 +468,33 @@ class Keeper:
 
     def __init__(
         self,
-        s: Session,
+        session: Session,
         monster: BigMonster,
         summon: Callable[[], object],
         *,
         engage: bool = False,
     ) -> None:
-        self.s, self.monster, self.summon, self.engage = s, monster, summon, engage
-        self.area = s.game.area_index
+        self.s, self.monster, self.summon, self.engage = session, monster, summon, engage
+        self.area = session.game.area_index
         self.summons = 0
         self._dead = 0
         self._idle = 0
 
     def __call__(self) -> str:
-        s, m = self.s, self.monster
-        if s.game.area_index != self.area:
+        session, monster = self.s, self.monster
+        if session.game.area_index != self.area:
             return "left"
-        self._dead = self._dead + 1 if s.game.player.hp == 0 else 0
+        self._dead = self._dead + 1 if session.game.player.hp == 0 else 0
         if self._dead >= 3:
             return "dead"
         if not self.engage:
             return "ok"
-        combat = s.mem.u8(m.base + int(a.ENTITY.COMBAT_MODE))
+        combat = session.mem.u8(monster.base + int(a.ENTITY.COMBAT_MODE))
         self._idle = 0 if combat else self._idle + 1
-        px, _, pz = s.game.player.position
-        mx, _, mz = m.position
-        far = math.hypot(px - mx, pz - mz) > self.FAR
-        if m.section != self.area or (combat and far) or self._idle >= self.IDLE:
+        player_x, _, player_z = session.game.player.position
+        monster_x, _, monster_z = monster.position
+        far = math.hypot(player_x - monster_x, player_z - monster_z) > self.FAR
+        if monster.section != self.area or (combat and far) or self._idle >= self.IDLE:
             self.summon()
             self.summons += 1
             self._idle = 0
@@ -494,7 +504,7 @@ class Keeper:
 # --- the report ---
 
 
-def report(c: Census) -> str:
+def report(summary: Census) -> str:
     """One line per pair: entries, dwell, spawns, hits and damage, each with how many were in
     reach, then the ids; the totals, and every breakpoint that logged nothing."""
     head = (
@@ -502,21 +512,24 @@ def report(c: Census) -> str:
         f"{'hits':>6}{'in reach':>9}{'damage':>8}  ids"
     )
     lines = [head]
-    for p, r in sorted(c.pairs.items()):
-        ids = " ".join(f"{k}x{n}" for k, n in sorted(r.ids.items()))
+    for pair, pair_row in sorted(summary.pairs.items()):
+        ids = " ".join(f"{spawn_id}x{count}" for spawn_id, count in sorted(pair_row.ids.items()))
         lines.append(
-            f"({p[0]},{p[1]})".ljust(8)
-            + f"{r.entries:8d}{r.dwell_s:7.1f}s{r.spawns:8d}{r.spawn_in_reach:9d}"
-            + f"{r.hits:6d}{r.hits_in_reach:9d}{r.damage:8d}  {ids or '-'}"
+            f"({pair[0]},{pair[1]})".ljust(8)
+            + f"{pair_row.entries:8d}{pair_row.dwell_s:7.1f}s"
+            + f"{pair_row.spawns:8d}{pair_row.spawn_in_reach:9d}"
+            + f"{pair_row.hits:6d}{pair_row.hits_in_reach:9d}{pair_row.damage:8d}  {ids or '-'}"
         )
-    dists = [e.dist for e in c.events if e.kind == SPAWN]
+    dists = [event.dist for event in summary.events if event.kind == SPAWN]
     near = f", median spawn distance {statistics.median(dists):.0f}" if dists else ""
     lines.append(
-        f"{c.seconds:.0f} s ({c.ended}), reach {c.reach:g}: {c.total('entries')} entries, "
-        f"{c.total('spawns')} spawns ({c.total('spawn_in_reach')} in reach{near}), "
-        f"{c.total('hits')} hits for {c.total('damage')}, {sum(c.trips.values())} trip(s)"
+        f"{summary.seconds:.0f} s ({summary.ended}), reach {summary.reach:g}: "
+        f"{summary.total('entries')} entries, "
+        f"{summary.total('spawns')} spawns ({summary.total('spawn_in_reach')} in reach{near}), "
+        f"{summary.total('hits')} hits for {summary.total('damage')}, "
+        f"{sum(summary.trips.values())} trip(s)"
     )
-    fired = ", ".join(f"{k} {c.fired[k]}" for k in KINDS)
-    lines.append(f"lines: {fired}; {c.skipped} skipped, {c.dropped} dropped")
-    lines += [f"! {w}" for w in c.warnings]
+    fired = ", ".join(f"{kind} {summary.fired[kind]}" for kind in KINDS)
+    lines.append(f"lines: {fired}; {summary.skipped} skipped, {summary.dropped} dropped")
+    lines += [f"! {warning}" for warning in summary.warnings]
     return "\n".join(lines)

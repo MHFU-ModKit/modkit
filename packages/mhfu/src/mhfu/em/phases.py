@@ -68,7 +68,7 @@ def body(code: Code, handler: int) -> list[int]:
         pc = todo.pop()
         while pc in code.text and pc not in runs:
             runs.add(pc)
-            ins = code.at(pc)
+            ins = code.instruction_at(pc)
             if not ins.hasDelaySlot():
                 pc += 4
                 continue
@@ -79,8 +79,8 @@ def body(code: Code, handler: int) -> list[int]:
                     break
             elif ins.isReturn():
                 break
-            elif (sw := code.switch(pc)) is not None:
-                todo += sw.targets
+            elif (switch := code.switch(pc)) is not None:
+                todo += switch.targets
                 break
             elif ins.uniqueId == InstrId.cpu_j:
                 todo.append(ins.getInstrIndexAsVram())
@@ -88,7 +88,7 @@ def body(code: Code, handler: int) -> list[int]:
             elif not ins.doesLink():
                 break
             pc += 8
-    return sorted(va for va in runs | slots if va in code.text)
+    return sorted(address for address in runs | slots if address in code.text)
 
 
 def gates(code: Code, handler: int) -> Gates:
@@ -100,9 +100,9 @@ def gates(code: Code, handler: int) -> Gates:
     clip = budget = 0
     stores = []
     frames = _frames(code, handler)
-    for ins in map(code.at, body(code, handler)):
-        u = ins.uniqueId
-        if u == InstrId.cpu_jal:
+    for ins in map(code.instruction_at, body(code, handler)):
+        unique_id = ins.uniqueId
+        if unique_id == InstrId.cpu_jal:
             target = ins.getInstrIndexAsVram()
             if target == a.CLIP_CURSOR_REACHED:
                 reached.append(frames.get(ins.vram))
@@ -112,11 +112,11 @@ def gates(code: Code, handler: int) -> Gates:
         if not (ins.doesLoad() or ins.doesStore()):
             continue
         off = ins.getProcessedImmediate()
-        if u in _HALF_OR_WORD and off == a.ENTITY.CLIP_FLAGS:
+        if unique_id in _HALF_OR_WORD and off == a.ENTITY.CLIP_FLAGS:
             clip += 1
-        elif u == InstrId.cpu_lw and off == a.ENTITY.ACTION_BUDGET:
+        elif unique_id == InstrId.cpu_lw and off == a.ENTITY.ACTION_BUDGET:
             budget += 1
-        elif u == InstrId.cpu_sb and off == a.ENTITY.PHASE:
+        elif unique_id == InstrId.cpu_sb and off == a.ENTITY.PHASE:
             stores.append(ins.vram)
     return Gates(tuple(reached), tuple(crosses), clip, budget, tuple(stores))
 
@@ -124,8 +124,8 @@ def gates(code: Code, handler: int) -> Gates:
 def _frames(code: Code, handler: int) -> dict[int, float]:
     """{predicate call: frame} where every path agrees on a literal."""
     seen: dict[int, set[int | None]] = {}
-    for s in _frame_walker(code).run(handler):
-        seen.setdefault(s.site, set()).add(s.args[0])
+    for call_site in _frame_walker(code).run(handler):
+        seen.setdefault(call_site.site, set()).add(call_site.args[0])
     out = {}
     for site, values in seen.items():
         bits = values.pop() if len(values) == 1 else None
@@ -163,7 +163,7 @@ def budget_seeds(code: Code, handler: int) -> tuple[int, ...]:
     if not stores:
         return ()
     walker = Walker(code, {}, depth=0, guards=False, probes=stores)
-    return tuple(sorted({s.args[0] for s in walker.run(handler) if s.args[0] is not None}))
+    return tuple(sorted({site.args[0] for site in walker.run(handler) if site.args[0] is not None}))
 
 
 def _imm(ins: Instruction) -> int:

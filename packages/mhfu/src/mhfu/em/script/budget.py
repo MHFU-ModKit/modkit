@@ -52,10 +52,12 @@ __all__ = ["LIMIT", "WARN", "Budget", "Draw", "Restart", "Run", "contexts", "nee
 LIMIT = 999
 """Dispatches in one run: the 1000th is not made."""
 WARN = 900
-_NO = -1
+_NO_RETURN = -1
 _RETURN_SLOT = {"return": 0, "return2": 1, "return_ret": 2}
 _ROUTE_RETURNS = frozenset({"route", "route2", "loop_next", "walk_step", "walk_loop"})
-_INTERRUPT_ENDS = frozenset({"forget", "notice"} | {n for n in END_KINDS.values() if "int_" in n})
+_INTERRUPT_ENDS = frozenset(
+    {"forget", "notice"} | {kind for kind in END_KINDS.values() if "int_" in kind}
+)
 _CALL_SLOT = {"call": 0, "call_deep": 1, "call_ret": 2, "walk": 3, "route_run": 3, "call_spot": 3}
 _CALL_LABEL = {"call": "call", "call_ret": "ret", "call_deep": "deep", "walk": "walk"}
 ROUTE_LISTS = {"route_run": "loop", "call_spot": "node"}
@@ -111,7 +113,7 @@ class _Site:
     new: bool
     dirty: bool = False
     """An opener whose block or one of its arms is new: its distribution is new or edited."""
-    next: int = _NO
+    next: int = _NO_RETURN
     to: tuple[int, ...] = ()
     node: ir.Insn | None = None
     arg: int = 0
@@ -120,7 +122,7 @@ class _Site:
     """A random that is the first node of a branch of a random: it reads that draw."""
 
 
-class _St(NamedTuple):
+class _State(NamedTuple):
     site: int
     rets: tuple[int, int, int, int]
     depth: int
@@ -133,8 +135,8 @@ class _St(NamedTuple):
 class _Step(NamedTuple):
     leaf: str
     """Empty when the run goes on to `nxt`; else how it ends here."""
-    nxt: tuple[_St, ...]
-    resume: _St | None = None
+    nxt: tuple[_State, ...]
+    resume: _State | None = None
     restart: bool = False
 
 
@@ -146,8 +148,8 @@ class _Val:
 
     def __init__(self) -> None:
         self.v: list[int | None] = [None] * 4
-        self.p: list[tuple[_St, int] | None] = [None] * 4
-        self.unb: _St | None = None
+        self.p: list[tuple[_State, int] | None] = [None] * 4
+        self.unb: _State | None = None
         """A state on a cycle with no yield, or the next one on the way to it."""
 
 
@@ -160,407 +162,440 @@ class _Graph:
     """A program's routines as sites: a site is one dispatch, and its `next` or `to` the sites
     it can go to. Where a block falls through to a marker, the marker is a site."""
 
-    def __init__(self, p: ir.Program) -> None:
-        self.p = p
+    def __init__(self, program: ir.Program) -> None:
+        self.p = program
         self.sites: list[_Site] = []
         self.entry: dict[str, int] = {}
         self.nested: set[int] = set()
-        for r in p.routines():
-            self.nested |= nested(r.body).keys()
-        for r in p.routines():
-            fall = self._add(_Site("fall", "", r.va is None))
-            self.entry[r.name] = self._list(r.body, fall)
+        for routine in program.routines():
+            self.nested |= nested(routine.body).keys()
+        for routine in program.routines():
+            fall = self._add(_Site("fall", "", routine.va is None))
+            self.entry[routine.name] = self._list(routine.body, fall)
 
-    def _add(self, s: _Site) -> int:
-        self.sites.append(s)
+    def _add(self, site: _Site) -> int:
+        self.sites.append(site)
         return len(self.sites) - 1
 
     def _list(self, nodes: Sequence[ir.Node], after: int) -> int:
         cur = after
-        for n in reversed(nodes):
-            cur = self._insn(n, cur) if isinstance(n, ir.Insn) else self._block(n, cur)
+        for node in reversed(nodes):
+            cur = self._insn(node, cur) if isinstance(node, ir.Insn) else self._block(node, cur)
         return cur
 
-    def _insn(self, n: ir.Insn, nxt: int) -> int:
-        name = n.op.name
+    def _insn(self, insn: ir.Insn, nxt: int) -> int:
+        name = insn.op.name
         kind = _SITE.get(name, "call" if name in _CALL_SLOT else "op")
-        return self._add(_Site(kind, n.id, n.pc is None, next=nxt, node=n))
+        return self._add(_Site(kind, insn.id, insn.pc is None, next=nxt, node=insn))
 
-    def _block(self, b: ir.Block, after: int) -> int:
-        new, shape = b.pc is None, b.op.shape
-        dirty = new or any(a.pc is None for a in b.arms)
+    def _block(self, block: ir.Block, after: int) -> int:
+        new, shape = block.pc is None, block.op.shape
+        dirty = new or any(arm.pc is None for arm in block.arms)
         if shape is Shape.REPEAT:
-            count = b.args.get("count")
-            end = self._add(_Site("rep_end", b.id, new, next=after))
-            body = self._list(b.head, end)
+            count = block.args.get("count")
+            end = self._add(_Site("rep_end", block.id, new, next=after))
+            body = self._list(block.head, end)
             self.sites[end].to = (body,)
-            n = count if isinstance(count, int) and count >= 1 else 1
-            return self._add(_Site("rep_open", b.id, new, dirty, next=body, arg=n))
-        mark = self._add(_Site("marker", b.id, new, next=after))
-        to = [self._list(b.head, mark)] if shape is Shape.IF else []
-        arms = [a for a in b.arms if a.args.get("weight") != 0] if shape is Shape.RANDOM else b.arms
-        to += [self._list(a.body, mark) for a in arms]
-        skips = shape is Shape.SWITCH or (shape is Shape.IF and not b.arms)
-        if skips and not any(a.sub == 2 for a in b.arms):
-            to.append(after)
-        draws, inside = int(shape is Shape.RANDOM), id(b) in self.nested
-        return self._add(_Site("open", b.id, new, dirty, to=tuple(to), arg=draws, nested=inside))
+            repeats = count if isinstance(count, int) and count >= 1 else 1
+            return self._add(_Site("rep_open", block.id, new, dirty, next=body, arg=repeats))
+        mark = self._add(_Site("marker", block.id, new, next=after))
+        branch_targets = [self._list(block.head, mark)] if shape is Shape.IF else []
+        arms = (
+            [arm for arm in block.arms if arm.args.get("weight") != 0]
+            if shape is Shape.RANDOM
+            else block.arms
+        )
+        branch_targets += [self._list(arm.body, mark) for arm in arms]
+        skips = shape is Shape.SWITCH or (shape is Shape.IF and not block.arms)
+        if skips and not any(arm.sub == 2 for arm in block.arms):
+            branch_targets.append(after)
+        draws, inside = int(shape is Shape.RANDOM), id(block) in self.nested
+        return self._add(
+            _Site("open", block.id, new, dirty, to=tuple(branch_targets), arg=draws, nested=inside)
+        )
 
 
 class _Walk:
     """The states one header's lists lead to: their steps, and the longest run from each."""
 
-    def __init__(self, g: _Graph, h: ir.Header) -> None:
-        self.g, self.h = g, h
-        self.tables = g.p.tables()
+    def __init__(self, graph: _Graph, header: ir.Header) -> None:
+        self.g, self.h = graph, header
+        self.tables = graph.p.tables()
         base = self.names(0)
-        self.base0 = g.entry.get(base[0] or "") if base else None
-        self.memo: dict[_St, _Val] = {}
-        self.found: list[tuple[_St, str]] = []
+        self.base0 = graph.entry.get(base[0] or "") if base else None
+        self.memo: dict[_State, _Val] = {}
+        self.found: list[tuple[_State, str]] = []
         """The resume points met, with the id of the enter that makes each."""
-        self._seen: set[_St] = set()
+        self._seen: set[_State] = set()
 
     def names(self, field: int) -> list[str | None]:
-        t = self.h.fields[field] if field < len(self.h.fields) else None
-        if not isinstance(t, str) or t not in self.tables:
+        table_name = self.h.fields[field] if field < len(self.h.fields) else None
+        if not isinstance(table_name, str) or table_name not in self.tables:
             return []
-        return [e if isinstance(e, str) else None for e in self.tables[t].slots]
+        return [
+            slot_name if isinstance(slot_name, str) else None
+            for slot_name in self.tables[table_name].slots
+        ]
 
-    def root(self, name: str) -> _St:
-        return _St(self.g.entry[name], (_NO,) * 4, 0, 0, False)
+    def root(self, name: str) -> _State:
+        return _State(self.g.entry[name], (_NO_RETURN,) * 4, 0, 0, False)
 
-    def entries(self) -> Iterator[tuple[str, _St]]:
+    def entries(self) -> Iterator[tuple[str, _State]]:
         """The routines a run starts in: the base list and the first of each interrupt list."""
-        for f in (0, *(i for i, s in enumerate(SLOTS) if s.interrupt)):
-            for k, name in enumerate(self.names(f)):
-                if name in self.g.entry and (f == 0 or k == 0):
+        for field_index in (
+            0,
+            *(slot_index for slot_index, slot_info in enumerate(SLOTS) if slot_info.interrupt),
+        ):
+            for index, name in enumerate(self.names(field_index)):
+                if name in self.g.entry and (field_index == 0 or index == 0):
                     yield name, self.root(name)
 
-    def _targets(self, n: ir.Insn) -> list[int]:
-        if n.op.name in ROUTE_LISTS:
-            names = self.names(LISTS[ROUTE_LISTS[n.op.name]])
+    def _targets(self, insn: ir.Insn) -> list[int]:
+        if insn.op.name in ROUTE_LISTS:
+            names = self.names(LISTS[ROUTE_LISTS[insn.op.name]])
         else:
-            want = "walk" if n.op.name == "walk" else "call"
-            names = [self.g.p.entry(self.h, r, self.tables) for r in ir.refs(n) if r.kind == want]
+            want = "walk" if insn.op.name == "walk" else "call"
+            names = [
+                self.g.p.entry(self.h, ref, self.tables)
+                for ref in ir.refs(insn)
+                if ref.kind == want
+            ]
         return [self.g.entry[x] for x in dict.fromkeys(names) if x in self.g.entry]
 
-    def step(self, st: _St) -> _Step:
-        s = self.g.sites[st.site]
-        match s.kind:
+    def step(self, state: _State) -> _Step:
+        site = self.g.sites[state.site]
+        match site.kind:
             case "op" | "marker":
-                return _Step("", (st._replace(site=s.next),))
+                return _Step("", (state._replace(site=site.next),))
             case "open":
-                return _Step("", tuple(st._replace(site=t) for t in s.to))
+                return _Step("", tuple(state._replace(site=target) for target in site.to))
             case "rep_open":
-                return _Step("", (st._replace(site=s.next, rem=s.arg - 1),))
+                return _Step("", (state._replace(site=site.next, rem=site.arg - 1),))
             case "rep_end":
-                if st.rem > 0:
-                    return _Step("", (st._replace(site=s.to[0], rem=st.rem - 1),))
-                return _Step("", (st._replace(site=s.next),))
+                if state.rem > 0:
+                    return _Step("", (state._replace(site=site.to[0], rem=state.rem - 1),))
+                return _Step("", (state._replace(site=site.next),))
             case "enter":
-                return _Step("enter", (), _St(s.next, st.rets, st.depth, st.rem, False))
+                return _Step(
+                    "enter", (), _State(site.next, state.rets, state.depth, state.rem, False)
+                )
             case "fall":
                 return _Step("reset", ())
             case "restart":
-                return self._restart(st)
-        assert s.node is not None
-        match s.kind:
+                return self._restart(state)
+        assert site.node is not None
+        match site.kind:
             case "goto":
-                return self._goto(st, s.node)
+                return self._goto(state, site.node)
             case "call":
-                return self._call(st, s.node, s.next)
-        return self._end(st, s.node)
+                return self._call(state, site.node, site.next)
+        return self._end(state, site.node)
 
-    def _restart(self, st: _St) -> _Step:
+    def _restart(self, state: _State) -> _Step:
         if self.base0 is None:
             return _Step("reset", ())
-        if st.again:
+        if state.again:
             return _Step("loop", (), restart=True)
-        return _Step("", (st._replace(site=self.base0, again=True),), restart=True)
+        return _Step("", (state._replace(site=self.base0, again=True),), restart=True)
 
-    def _goto(self, st: _St, n: ir.Insn) -> _Step:
-        refs = ir.refs(n)
+    def _goto(self, state: _State, insn: ir.Insn) -> _Step:
+        refs = ir.refs(insn)
         if not refs:
             return _Step("reset", ())
         if refs[0].index == 0:
-            return self._restart(st)
+            return self._restart(state)
         name = self.g.p.entry(self.h, refs[0], self.tables)
         if name not in self.g.entry:
             return _Step("reset", ())
-        return _Step("", (st._replace(site=self.g.entry[name]),))
+        return _Step("", (state._replace(site=self.g.entry[name]),))
 
-    def _call(self, st: _St, n: ir.Insn, back: int) -> _Step:
-        at = _CALL_SLOT[n.op.name]
-        rets, depth = list(st.rets), st.depth
-        if at == 0:
+    def _call(self, state: _State, insn: ir.Insn, back: int) -> _Step:
+        rets_index = _CALL_SLOT[insn.op.name]
+        rets, depth = list(state.rets), state.depth
+        if rets_index == 0:
             if depth == 0:
                 rets[0] = back
             depth = 1
-        elif at == 1:
+        elif rets_index == 1:
             if depth == 1:
                 rets[1] = back
             depth = 2
         else:
-            rets[at] = back
-        into = st._replace(rets=(rets[0], rets[1], rets[2], rets[3]), depth=depth)
-        out = tuple(into._replace(site=t) for t in self._targets(n))
-        if at == 3:  # a route that is not armed is passed over
-            out += (st._replace(site=back),)
+            rets[rets_index] = back
+        into = state._replace(rets=(rets[0], rets[1], rets[2], rets[3]), depth=depth)
+        out = tuple(into._replace(site=target) for target in self._targets(insn))
+        if rets_index == 3:  # a route that is not armed is passed over
+            out += (state._replace(site=back),)
         return _Step("", out) if out else _Step("reset", ())
 
-    def _end(self, st: _St, n: ir.Insn) -> _Step:
-        k = n.args.get("kind")
-        kind = END_KINDS.get(k) if isinstance(k, int) else None
+    def _end(self, state: _State, insn: ir.Insn) -> _Step:
+        kind_code = insn.args.get("kind")
+        kind = END_KINDS.get(kind_code) if isinstance(kind_code, int) else None
         if kind == "base":
-            return self._restart(st)
+            return self._restart(state)
         if kind in _INTERRUPT_ENDS:
             return _Step("int", ())
-        at = _RETURN_SLOT.get(kind or "", 3 if kind in _ROUTE_RETURNS else _NO)
-        if at == _NO or st.rets[at] == _NO:
+        rets_index = _RETURN_SLOT.get(kind or "", 3 if kind in _ROUTE_RETURNS else _NO_RETURN)
+        if rets_index == _NO_RETURN or state.rets[rets_index] == _NO_RETURN:
             return _Step("end", ())
-        depth = {0: 0, 1: 1}.get(at, st.depth)
-        rets = tuple(_NO if i == at else r for i, r in enumerate(st.rets))
-        return _Step("", (st._replace(site=st.rets[at], rets=rets, depth=depth),))  # type: ignore[arg-type]
+        depth = {0: 0, 1: 1}.get(rets_index, state.depth)
+        rets = tuple(
+            _NO_RETURN if index == rets_index else return_site
+            for index, return_site in enumerate(state.rets)
+        )
+        return _Step("", (state._replace(site=state.rets[rets_index], rets=rets, depth=depth),))  # type: ignore[arg-type]
 
-    def solve(self, root: _St) -> _Val:
+    def solve(self, root: _State) -> _Val:
         """The longest paths from `root`, memoised; a walk with no recursion."""
         memo, sites = self.memo, self.g.sites
         if root in memo:
             return memo[root]
-        onstack: set[_St] = set()
-        frames: list[tuple[_St, _Step, list[int]]] = []
+        onstack: set[_State] = set()
+        frames: list[tuple[_State, _Step, list[int]]] = []
 
-        def push(st: _St) -> None:
-            stp = self.step(st)
+        def push(state: _State) -> None:
+            stp = self.step(state)
             if stp.resume is not None and stp.resume not in self._seen:
                 self._seen.add(stp.resume)
-                self.found.append((stp.resume, sites[st.site].id))
-            frames.append((st, stp, [0]))
-            onstack.add(st)
+                self.found.append((stp.resume, sites[state.site].id))
+            frames.append((state, stp, [0]))
+            onstack.add(state)
 
         push(root)
         while frames:
-            st, stp, at = frames[-1]
-            if at[0] < len(stp.nxt):
-                nx = stp.nxt[at[0]]
-                at[0] += 1
-                if nx not in memo and nx not in onstack:
-                    push(nx)
+            state, stp, cursor = frames[-1]
+            if cursor[0] < len(stp.nxt):
+                next_site = stp.nxt[cursor[0]]
+                cursor[0] += 1
+                if next_site not in memo and next_site not in onstack:
+                    push(next_site)
                 continue
             frames.pop()
-            onstack.discard(st)
-            memo[st] = self._combine(st, stp, sites[st.site])
+            onstack.discard(state)
+            memo[state] = self._combine(state, stp, sites[state.site])
         return memo[root]
 
-    def _combine(self, st: _St, stp: _Step, s: _Site) -> _Val:
+    def _combine(self, state: _State, stp: _Step, site: _Site) -> _Val:
         out = _Val()
         if not stp.nxt:
             lead = 1 if stp.leaf == "int" else 0
             out.v[lead] = 1
-            out.v[lead + 2] = 1 if s.new else None
+            out.v[lead + 2] = 1 if site.new else None
             return out
-        for nx in stp.nxt:
-            nv = self.memo.get(nx)
-            if nv is None:  # still being walked: a cycle
-                out.unb = out.unb or nx
+        for next_site in stp.nxt:
+            next_value = self.memo.get(next_site)
+            if next_value is None:  # still being walked: a cycle
+                out.unb = out.unb or next_site
                 continue
-            if nv.unb is not None:
-                out.unb = out.unb or nx
-            for c in _CHANNELS:
-                src = c & 1 if s.new else c
-                got = nv.v[src]
-                if got is not None and (out.v[c] is None or got + 1 > out.v[c]):  # type: ignore[operator]
-                    out.v[c], out.p[c] = got + 1, (nx, src)
+            if next_value.unb is not None:
+                out.unb = out.unb or next_site
+            for channel in _CHANNELS:
+                src = channel & 1 if site.new else channel
+                got = next_value.v[src]
+                if got is not None and (out.v[channel] is None or got + 1 > out.v[channel]):  # type: ignore[operator]
+                    out.v[channel], out.p[channel] = got + 1, (next_site, src)
         return out
 
-    def path(self, st: _St, ch: int) -> tuple[tuple[str, ...], str, bool]:
+    def path(self, state: _State, channel: int) -> tuple[tuple[str, ...], str, bool]:
         """The ids along the longest path of a channel, how it ends and whether it is new."""
         sites, ids, new = self.g.sites, [], False
         while True:
-            s = sites[st.site]
-            if s.id:
-                ids.append(s.id)
-            new = new or s.new
-            ptr = self.memo[st].p[ch]
+            site = sites[state.site]
+            if site.id:
+                ids.append(site.id)
+            new = new or site.new
+            ptr = self.memo[state].p[channel]
             if ptr is None:
-                return tuple(ids), self.step(st).leaf, new
-            st, ch = ptr
+                return tuple(ids), self.step(state).leaf, new
+            state, channel = ptr
 
-    def cycle(self, st: _St) -> tuple[tuple[str, ...], bool]:
-        """The ids from `st` to where a cycle with no yield closes, and whether it is new."""
+    def cycle(self, state: _State) -> tuple[tuple[str, ...], bool]:
+        """The ids from `state` to where a cycle with no yield closes, and whether it is new."""
         sites, ids, new, seen = self.g.sites, [], False, set()
-        while st not in seen:
-            seen.add(st)
-            s = sites[st.site]
-            if s.id:
-                ids.append(s.id)
-            new = new or s.new
-            nxt = self.memo[st].unb
+        while state not in seen:
+            seen.add(state)
+            site = sites[state.site]
+            if site.id:
+                ids.append(site.id)
+            new = new or site.new
+            nxt = self.memo[state].unb
             if nxt is None:
                 break
-            st = nxt
+            state = nxt
         return tuple(ids), new
 
 
 class Budget:
     """The longest runs of a resolved program, per entry."""
 
-    def __init__(self, p: ir.Program) -> None:
-        self.graph = _Graph(p)
-        self.walks = [_Walk(self.graph, h) for h in p.headers()]
+    def __init__(self, program: ir.Program) -> None:
+        self.graph = _Graph(program)
+        self.walks = [_Walk(self.graph, header) for header in program.headers()]
         self.runs: dict[str, Run] = {}
         """The longest run per entry: each base and interrupt routine, and `after <id>` for the
         resume point behind each enter."""
         self.new: dict[str, Run] = {}
         """The same, through new or edited code only; entries with no such path are left out."""
-        self._roots: list[dict[_St, str]] = []
+        self._roots: list[dict[_State, str]] = []
         self._conts: list[tuple[_Cont | None, _Cont | None]] = []
-        for w in self.walks:
-            self._header(w)
+        for walk in self.walks:
+            self._header(walk)
 
     @property
     def worst(self) -> Run | None:
         return max(self.runs.values(), key=lambda r: r.count, default=None)
 
-    def _header(self, w: _Walk) -> None:
-        roots: dict[_St, str] = {}
-        self._solve(w, [(st, n) for n, st in w.entries()], roots)
-        cont = self._cont(w)
-        for st, label in roots.items():
-            self._report(w, st, label, cont)
+    def _header(self, walk: _Walk) -> None:
+        roots: dict[_State, str] = {}
+        self._solve(walk, [(state, name) for name, state in walk.entries()], roots)
+        cont = self._cont(walk)
+        for state, label in roots.items():
+            self._report(walk, state, label, cont)
         self._roots.append(roots)
         self._conts.append(cont)
 
     @staticmethod
-    def _solve(w: _Walk, starts: list[tuple[_St, str]], roots: dict[_St, str]) -> list[_St]:
+    def _solve(
+        walk: _Walk, starts: list[tuple[_State, str]], roots: dict[_State, str]
+    ) -> list[_State]:
         """Solve the starts and the resume points they lead to; the new roots, in order."""
-        out: list[_St] = []
+        out: list[_State] = []
         todo = deque(starts)
-        taken = len(w.found)
+        taken = len(walk.found)
         while todo:
-            st, label = todo.popleft()
-            if st in roots:
+            state, label = todo.popleft()
+            if state in roots:
                 continue
-            roots[st] = label
-            out.append(st)
-            w.solve(st)
-            todo.extend((r, f"after {eid}") for r, eid in w.found[taken:])
-            taken = len(w.found)
+            roots[state] = label
+            out.append(state)
+            walk.solve(state)
+            todo.extend((root, f"after {eid}") for root, eid in walk.found[taken:])
+            taken = len(walk.found)
         return out
 
     @staticmethod
-    def _cont(w: _Walk) -> tuple[_Cont | None, _Cont | None]:
+    def _cont(walk: _Walk) -> tuple[_Cont | None, _Cont | None]:
         """The longest run from base[0], which an interrupt's end restarts in the same run: any,
         and through new code."""
-        if w.base0 is None:
+        if walk.base0 is None:
             return None, None
-        st = w.root(w.names(0)[0] or "")
-        val = w.solve(st)
+        state = walk.root(walk.names(0)[0] or "")
+        solution = walk.solve(state)
         best: list[_Cont | None] = [None, None]
-        for k, chans in enumerate(((0, 1), (2, 3))):
-            got = [(v, ch) for ch in chans if (v := val.v[ch]) is not None]
+        for index, chans in enumerate(((0, 1), (2, 3))):
+            got = [
+                (value, channel) for channel in chans if (value := solution.v[channel]) is not None
+            ]
             if got:
-                v, ch = max(got)
-                best[k] = _Cont(v, w.path(st, ch)[0])
+                value, channel = max(got)
+                best[index] = _Cont(value, walk.path(state, channel)[0])
         return best[0], best[1]
 
     def _report(
-        self, w: _Walk, st: _St, label: str, cont: tuple[_Cont | None, _Cont | None]
+        self, walk: _Walk, state: _State, label: str, cont: tuple[_Cont | None, _Cont | None]
     ) -> None:
         for out, new in ((self.runs, False), (self.new, True)):
             floor = out[label].count if label in out else -1
-            if run := self._run(w, st, label, cont, new, floor):
+            if run := self._run(walk, state, label, cont, new, floor):
                 out[label] = run
 
     @cached_property
     def direct(self) -> dict[str, Run]:
         """The longest run per entry with no restart of base[0] in it."""
         out: dict[str, Run] = {}
-        for w, roots, cont in zip(self.walks, self._roots, self._conts, strict=True):
-            for st, label in roots.items():
-                st = st._replace(again=True)
-                w.solve(st)
+        for walk, roots, cont in zip(self.walks, self._roots, self._conts, strict=True):
+            for state, label in roots.items():
+                state = state._replace(again=True)
+                walk.solve(state)
                 floor = out[label].count if label in out else -1
-                if run := self._run(w, st, label, cont, False, floor):
+                if run := self._run(walk, state, label, cont, False, floor):
                     out[label] = run
         return out
 
     @staticmethod
     def _run(
-        w: _Walk,
-        st: _St,
+        walk: _Walk,
+        state: _State,
         label: str,
         cont: tuple[_Cont | None, _Cont | None],
         new: bool,
         floor: int,
     ) -> Run | None:
-        """The longest run from `st`, or with `new` the longest through new code; None unless it
+        """The longest run from `state`, or with `new` the longest through new code; None unless it
         is longer than `floor`."""
-        val = w.memo[st]
-        if val.unb is not None:
+        solution = walk.memo[state]
+        if solution.unb is not None:
             if floor > LIMIT:
                 return None
-            ids, touched = w.cycle(val.unb)
+            ids, touched = walk.cycle(solution.unb)
             if new and not touched:
                 return None
-            return Run(label, w.h.name, LIMIT + 1, LIMIT + 1, ids, "unbounded", touched, True)
+            return Run(label, walk.h.name, LIMIT + 1, LIMIT + 1, ids, "unbounded", touched, True)
         any_, new_ = cont
-        v = val.v
+        values = solution.v
         cands: list[tuple[int, int | None, _Cont | None]] = (
-            [(2, v[2], None), (3, v[3], any_), (1, v[1], new_)]
+            [(2, values[2], None), (3, values[3], any_), (1, values[1], new_)]
             if new
-            else [(0, v[0], None), (1, v[1], any_)]
+            else [(0, values[0], None), (1, values[1], any_)]
         )
         best: tuple[int, int, _Cont | None] | None = None
-        for ch, got, tail in cands:
-            if got is None or (new and ch == 1 and tail is None):
+        for channel, got, tail in cands:
+            if got is None or (new and channel == 1 and tail is None):
                 continue
-            n = got + (tail.ops if tail else 0)
-            if best is None or n > best[0]:
-                best = (n, ch, tail)
+            op_count = got + (tail.ops if tail else 0)
+            if best is None or op_count > best[0]:
+                best = (op_count, channel, tail)
         if best is None or best[0] <= floor:
             return None
-        n, ch, tail = best
-        ids, ends, touched = w.path(st, ch)
-        own = val.v[ch]
+        op_count, channel, tail = best
+        ids, ends, touched = walk.path(state, channel)
+        own = solution.v[channel]
         assert own is not None
         if tail:
             ids += tail.path
-        return Run(label, w.h.name, n, own, ids, "int" if ch in (1, 3) else ends, new or touched)
+        return Run(
+            label,
+            walk.h.name,
+            op_count,
+            own,
+            ids,
+            "int" if channel in (1, 3) else ends,
+            new or touched,
+        )
 
     @cached_property
     def restarts(self) -> list[Restart]:
         """Where base[0] can restart itself with no yield through a new or edited node."""
         found: dict[str, Restart] = {}
         sites = self.graph.sites
-        if not any(s.new and s.kind in ("restart", "goto", "end") for s in sites):
+        if not any(site.new and site.kind in ("restart", "goto", "end") for site in sites):
             return []
-        for w in self.walks:
-            if w.base0 is None:
+        for walk in self.walks:
+            if walk.base0 is None:
                 continue
-            key0 = (w.root(w.names(0)[0] or ""), False)
-            parent: dict[tuple[_St, bool], tuple[_St, bool] | None] = {key0: None}
+            key0 = (walk.root(walk.names(0)[0] or ""), False)
+            parent: dict[tuple[_State, bool], tuple[_State, bool] | None] = {key0: None}
             todo = deque([key0])
             while todo:
                 key = todo.popleft()
-                st, decided = key
-                s = sites[st.site]
-                stp = w.step(st)
+                state, decided = key
+                site = sites[state.site]
+                stp = walk.step(state)
                 if stp.restart:
-                    if s.new and s.id not in found:
+                    if site.new and site.id not in found:
                         ids = []
-                        at: tuple[_St, bool] | None = key
-                        while at is not None:
-                            ids.append(sites[at[0].site].id)
-                            at = parent[at]
-                        path = tuple(i for i in reversed(ids) if i)
-                        found[s.id] = Restart(s.id, w.h.name, path, not decided)
+                        chain_key: tuple[_State, bool] | None = key
+                        while chain_key is not None:
+                            ids.append(sites[chain_key[0].site].id)
+                            chain_key = parent[chain_key]
+                        path = tuple(site_id for site_id in reversed(ids) if site_id)
+                        found[site.id] = Restart(site.id, walk.h.name, path, not decided)
                     continue
-                decided = decided or s.kind == "open"
-                for nx in stp.nxt:
-                    if (nx, decided) not in parent:
-                        parent[(nx, decided)] = key
-                        todo.append((nx, decided))
+                decided = decided or site.kind == "open"
+                for next_site in stp.nxt:
+                    if (next_site, decided) not in parent:
+                        parent[(next_site, decided)] = key
+                        todo.append((next_site, decided))
         return list(found.values())
 
     @cached_property
@@ -570,25 +605,25 @@ class Budget:
         its parent's draw, not a later one, and is not among them."""
         found: dict[str, Draw] = {}
         sites = self.graph.sites
-        if not any(s.dirty and s.arg for s in sites):
+        if not any(site.dirty and site.arg for site in sites):
             return []
-        for w, roots in zip(self.walks, self._roots, strict=True):
-            seen: set[tuple[_St, bool]] = set()
-            todo = deque((r, False) for r in roots)
+        for walk, roots in zip(self.walks, self._roots, strict=True):
+            seen: set[tuple[_State, bool]] = set()
+            todo = deque((root, False) for root in roots)
             while todo:
                 key = todo.popleft()
                 if key in seen:
                     continue
                 seen.add(key)
-                st, drew = key
-                s = sites[st.site]
-                if s.kind == "open" and s.arg:
-                    if drew and s.dirty and not s.nested and s.id not in found:
-                        found[s.id] = Draw(s.id, w.h.name)
+                state, drew = key
+                site = sites[state.site]
+                if site.kind == "open" and site.arg:
+                    if drew and site.dirty and not site.nested and site.id not in found:
+                        found[site.id] = Draw(site.id, walk.h.name)
                     drew = True
-                stp = w.step(st)
+                stp = walk.step(state)
                 if not stp.restart:  # a restart re-rolls: that pass is a run of its own
-                    todo.extend((nx, drew) for nx in stp.nxt)
+                    todo.extend((next_site, drew) for next_site in stp.nxt)
         return list(found.values())
 
 
@@ -604,10 +639,10 @@ _NEEDS = {
     "walk_loop": "walk",
     "forget": "int_0x20",
     "notice": "int_0x20",
-    **{n: n for n in END_KINDS.values() if n.startswith("int_")},
+    **{kind: kind for kind in END_KINDS.values() if kind.startswith("int_")},
 }
 """The context an end kind belongs to: the label of the list its routine runs from."""
-_ENTRY_LABELS = frozenset({"base", *(s.name for s in SLOTS if s.interrupt)})
+_ENTRY_LABELS = frozenset({"base", *(slot_info.name for slot_info in SLOTS if slot_info.interrupt)})
 
 
 def needs(kind: int) -> str | None:
@@ -616,26 +651,34 @@ def needs(kind: int) -> str | None:
     return _NEEDS.get(name) if name else None
 
 
-def contexts(p: ir.Program) -> dict[str, frozenset[str]]:
+def contexts(program: ir.Program) -> dict[str, frozenset[str]]:
     """What each routine can run as, by the labels `needs` names: the lists it is in (`base`,
     `call`, `ret`, `walk`, `loop`, `node`, an interrupt's name, `deep` for any call_deep list),
     and what reaches it: a call gives the callee its own label and the caller's `base` or
     interrupt, a goto gives everything. A routine nothing reaches has none."""
-    tables = p.tables()
-    lab: dict[str, set[str]] = {r.name: set() for r in p.routines()}
-    edges: dict[str, list[tuple[str, str | None]]] = {r.name: [] for r in p.routines()}
-    for h in p.headers():
-        for f, t in enumerate(h.fields):
-            sl = slot(f)
-            if not isinstance(t, str) or t not in tables or sl.kind == "data":
+    tables = program.tables()
+    lab: dict[str, set[str]] = {routine.name: set() for routine in program.routines()}
+    edges: dict[str, list[tuple[str, str | None]]] = {
+        routine.name: [] for routine in program.routines()
+    }
+    for header in program.headers():
+        for field_index, table_name in enumerate(header.fields):
+            slot_info = slot(field_index)
+            if (
+                not isinstance(table_name, str)
+                or table_name not in tables
+                or slot_info.kind == "data"
+            ):
                 continue
-            for e in tables[t].slots:
-                if isinstance(e, str) and e in lab:
-                    lab[e].add("deep" if sl.name.startswith("deep") else sl.name)
-        for r in p.routines():
-            for n in ir.walk(r.body):
-                if isinstance(n, ir.Insn):
-                    edges[r.name] += _calls(p, h, n, tables)
+            for slot_name in tables[table_name].slots:
+                if isinstance(slot_name, str) and slot_name in lab:
+                    lab[slot_name].add(
+                        "deep" if slot_info.name.startswith("deep") else slot_info.name
+                    )
+        for routine in program.routines():
+            for node in ir.walk(routine.body):
+                if isinstance(node, ir.Insn):
+                    edges[routine.name] += _calls(program, header, node, tables)
     todo = list(lab)
     while todo:
         name = todo.pop()
@@ -644,25 +687,27 @@ def contexts(p: ir.Program) -> dict[str, frozenset[str]]:
             if not want <= lab[dst]:
                 lab[dst] |= want
                 todo.append(dst)
-    return {k: frozenset(v) for k, v in lab.items()}
+    return {context: frozenset(names) for context, names in lab.items()}
 
 
 def _calls(
-    p: ir.Program, h: ir.Header, n: ir.Insn, tables: dict[str, ir.Table]
+    program: ir.Program, header: ir.Header, insn: ir.Insn, tables: dict[str, ir.Table]
 ) -> list[tuple[str, str | None]]:
-    """The routines an instruction goes to under header `h`, each with the label a call gives
+    """The routines an instruction goes to under header `header`, each with the label a call gives
     it, None for a goto."""
-    name = n.op.name
+    name = insn.op.name
     out: list[tuple[str, str | None]] = []
     if name in ROUTE_LISTS:
-        f = LISTS[ROUTE_LISTS[name]]
-        t = h.fields[f] if f < len(h.fields) else None
-        for e in tables[t].slots if isinstance(t, str) and t in tables else []:
-            if isinstance(e, str):
-                out.append((e, ROUTE_LISTS[name]))
-    elif n.op.flow in (Flow.GOTO, Flow.CALL):
-        for r in ir.refs(n):
-            found = p.entry(h, r, tables)
-            if found and r.kind in ("goto", "call", "walk"):
-                out.append((found, None if n.op.flow is Flow.GOTO else _CALL_LABEL[name]))
+        field_index = LISTS[ROUTE_LISTS[name]]
+        table_name = header.fields[field_index] if field_index < len(header.fields) else None
+        for slot_name in (
+            tables[table_name].slots if isinstance(table_name, str) and table_name in tables else []
+        ):
+            if isinstance(slot_name, str):
+                out.append((slot_name, ROUTE_LISTS[name]))
+    elif insn.op.flow in (Flow.GOTO, Flow.CALL):
+        for ref in ir.refs(insn):
+            found = program.entry(header, ref, tables)
+            if found and ref.kind in ("goto", "call", "walk"):
+                out.append((found, None if insn.op.flow is Flow.GOTO else _CALL_LABEL[name]))
     return out

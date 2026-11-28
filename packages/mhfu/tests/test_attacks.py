@@ -44,32 +44,32 @@ def test_spawner():
     assert list(family) == [MOVESET, SHARED]
     main = attacks.spawner(code)
     assert main == family[MOVESET] and main.ids == [1, 2, 5] and main.literal == 4
-    assert [s.fn for s in main.sites] == [BASE] * 2 + [BASE + 36] * 3
-    assert [s.fn for s in attacks.extras(code, main)] == [SHARED]
+    assert [site.fn for site in main.sites] == [BASE] * 2 + [BASE + 36] * 3
+    assert [site.fn for site in attacks.extras(code, main)] == [SHARED]
     assert family[SHARED].ids == [34] and not family[SHARED].moveset
     assert attacks.by_handler(code) == {BASE: [1, 2], BASE + 36: [2, 5]}
 
 
 def test_fit():
     table = hitbox.AttackTable(0, 0, None, [None] * 5)
-    sp = attacks.Spawner(MOVESET, [attacks.Site(0, 4, 0)])
-    assert attacks.fit(sp, table) == "consistent"
+    spawner = attacks.Spawner(MOVESET, [attacks.Site(0, 4, 0)])
+    assert attacks.fit(spawner, table) == "consistent"
     assert attacks.fit(attacks.Spawner(MOVESET, [attacks.Site(0, 5, 0)]), table) == (
         "ids_exceed_table"
     )
     assert attacks.fit(attacks.Spawner(a.TIGREX_ATTACK_SPAWN), table) == "measured"
-    assert attacks.fit(sp, None) == "no_table"
+    assert attacks.fit(spawner, None) == "no_table"
     assert attacks.fit(None, table) == "no_spawner"
 
 
 def test_game(game):
     for species in files.EM_SPECIES:
-        ovl = game.em(species)
-        sp = attacks.spawner(Code(ovl, ovl.text))
+        ovl = game.species_overlay(species)
+        spawner = attacks.spawner(Code(ovl, ovl.text))
         if species in (1, 33):
-            assert sp is None
+            assert spawner is None
             continue
-        assert sp is not None and sp.fn in attacks.SPAWNERS
-        assert (sp.fn == a.TIGREX_ATTACK_SPAWN) == (species == 75)
-        fit = attacks.fit(sp, hitbox.primary_table(hitbox.tables(ovl)))
+        assert spawner is not None and spawner.fn in attacks.SPAWNERS
+        assert (spawner.fn == a.TIGREX_ATTACK_SPAWN) == (species == 75)
+        fit = attacks.fit(spawner, hitbox.primary_table(hitbox.tables(ovl)))
         assert fit in ("measured", "consistent", "ids_exceed_table")

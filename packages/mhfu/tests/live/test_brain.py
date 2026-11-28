@@ -45,11 +45,11 @@ def block(rules: dict[str, dict[str, int]] | None = None, *, entity: int = MONST
     struct.pack_into("<I", raw, a.EM_CFG.AI_TICKS, 1234)
     struct.pack_into("<I", raw, BOARD_AT, entity)
     for slot, fields in (rules or {}).items():
-        at = RULES + int(slot.removeprefix("r")) * a.EM_RULE.step
+        address = RULES + int(slot.removeprefix("r")) * a.EM_RULE.step
         for name, value in fields.items():
             field = getattr(a.EM_RULE, name)
             fmt = {"u8": "B", "u32": "I"}[field.type]
-            struct.pack_into("<" + fmt, raw, at + int(field), value)
+            struct.pack_into("<" + fmt, raw, address + int(field), value)
     return raw
 
 
@@ -58,11 +58,13 @@ def registry(*monsters: int) -> Image:
     return Image(ptrs, int(a.ENTITY_REGISTRY))
 
 
-def memory(cfg: bytearray, at: int = BLOCK, monsters: tuple[int, ...] = (MONSTER,)) -> Counting:
-    """The PRX window with `cfg` in it at `at`, and the entity registry."""
+def memory(
+    block_bytes: bytearray, block_address: int = BLOCK, monsters: tuple[int, ...] = (MONSTER,)
+) -> Counting:
+    """The PRX window with `block_bytes` in it at `block_address`, and the entity registry."""
     window = bytearray(0x100000)
-    k = at - int(a.FRAMEWORK_PRX)
-    window[k : k + len(cfg)] = cfg
+    offset = block_address - int(a.FRAMEWORK_PRX)
+    window[offset : offset + len(block_bytes)] = block_bytes
     return Counting([Image(bytes(window), int(a.FRAMEWORK_PRX)), registry(*monsters)])
 
 
@@ -86,7 +88,9 @@ def test_a_canary_whose_board_names_no_live_monster_is_refused() -> None:
     mem = memory(block(entity=MONSTER + 0x100))
     assert brain.locate(session(mem)) is None
     assert {size for _, size in mem.reads if size > 0x1000} == {brain.CHUNK}
-    assert max(at for at, _ in mem.reads) < int(a.FRAMEWORK_PRX) + brain.WINDOW, "no scan of RAM"
+    assert max(address for address, _ in mem.reads) < int(a.FRAMEWORK_PRX) + brain.WINDOW, (
+        "no scan of RAM"
+    )
     assert brain.locate(session(memory(block(entity=0)))) is None
 
 
@@ -96,12 +100,12 @@ def test_no_canary_no_block() -> None:
 
 def test_a_block_outside_the_window_is_found_in_user_ram(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(brain, "WINDOW", 0x1000)
-    at = int(a.USER_RAM) + 0x1000
+    address = int(a.USER_RAM) + 0x1000
     ram = bytes(0x1000) + bytes(block()).ljust(0x3F000, b"\0")
     mem = Counting(
         [Image(bytes(0x1000), int(a.FRAMEWORK_PRX)), Image(ram, int(a.USER_RAM)), registry(MONSTER)]
     )
-    assert brain.locate(session(mem)) == at
+    assert brain.locate(session(mem)) == address
 
 
 def test_the_rules_are_decoded() -> None:
@@ -119,8 +123,8 @@ def test_the_rules_are_decoded() -> None:
     }
     mem = memory(block(rules))
     got = brain.read(session(mem), BLOCK)
-    assert (got.cfg, got.ticks) == (BLOCK, 1234)
-    assert [s.index for s in got.slots] == [0, 2, 4, 5], (
+    assert (got.config_address, got.ticks) == (BLOCK, 1234)
+    assert [slot.index for slot in got.slots] == [0, 2, 4, 5], (
         "slots nothing is installed in are left out"
     )
     first, second, spent, quiet = got.slots
@@ -148,8 +152,10 @@ def test_a_signal_is_one_byte_of_the_board() -> None:
     before = mem.read(BLOCK, len(block()))
     brain.fire_signal(session(mem), BLOCK, 3)
     after = mem.read(BLOCK, len(block()))
-    at = int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.SIGNALS) + 3
-    assert [k for k in range(len(before)) if before[k] != after[k]] == [at] and after[at] == 1
+    address = int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.SIGNALS) + 3
+    assert [index for index in range(len(before)) if before[index] != after[index]] == [
+        address
+    ] and after[address] == 1
 
 
 @needs_board
@@ -163,8 +169,8 @@ def test_a_signal_the_board_lacks_is_refused() -> None:
 @needs_board
 def test_rage_is_one_byte_of_the_board() -> None:
     mem = memory(block())
-    at = BLOCK + int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.RAGE)
+    address = BLOCK + int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.RAGE)
     brain.set_rage(session(mem), BLOCK, True)
-    assert mem.read(at, 1) == bytes([brain.RAGE_ON])
+    assert mem.read(address, 1) == bytes([brain.RAGE_ON])
     brain.set_rage(session(mem), BLOCK, False)
-    assert mem.read(at, 1) == bytes([brain.RAGE_OFF])
+    assert mem.read(address, 1) == bytes([brain.RAGE_OFF])

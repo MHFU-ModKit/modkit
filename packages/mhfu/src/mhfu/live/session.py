@@ -80,7 +80,7 @@ class Launcher:
             iso=env.get("MHFU_ISO"),
             container=env.get("MHFU_CONTAINER", "ppsspp"),
             docker_cli=env.get("MHFU_DOCKER", "docker"),
-            lane=ln.number if (ln := inject.lane(env)) else None,
+            lane=lane_info.number if (lane_info := inject.lane(env)) else None,
         )
 
     def binary(self) -> str:
@@ -126,16 +126,16 @@ def stop_local(grace: float = 3.0) -> int:
     """Terminate every PPSSPP process of this user outside a lane, killing those alive after
     `grace` s."""
     stopped = []
-    for p in emulators():
+    for process in emulators():
         try:
-            p.terminate()
-            stopped.append(p)
+            process.terminate()
+            stopped.append(process)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
     _, alive = psutil.wait_procs(stopped, timeout=grace)
-    for p in alive:
+    for process in alive:
         try:
-            p.kill()
+            process.kill()
         except psutil.NoSuchProcess:
             pass
     return len(stopped)
@@ -236,7 +236,7 @@ class Session:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        traceback: TracebackType | None,
     ) -> None:
         self.close()
 

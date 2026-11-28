@@ -65,25 +65,25 @@ class Taken:
     area: int | None  # AREA_INDEX landed in; None when not departed
 
 
-def read_card(s: Session) -> Card:
-    c = s.game.quest_card
+def read_card(session: Session) -> Card:
+    card = session.game.quest_card
     return Card(
-        s.game.quest_index,
-        c.name,
-        c.objective,
-        c.fail_condition,
-        c.description,
-        tuple(c.monsters),
-        c.client,
+        session.game.quest_index,
+        card.name,
+        card.objective,
+        card.fail_condition,
+        card.description,
+        tuple(card.monsters),
+        card.client,
     )
 
 
-def in_quest_list(s: Session) -> bool:
-    return s.game.scene in QUEST_LIST
+def in_quest_list(session: Session) -> bool:
+    return session.game.scene in QUEST_LIST
 
 
 def advance_until(
-    s: Session, scenes: Collection[int], what: str, attempts: int = ADVANCE_PRESSES
+    session: Session, scenes: Collection[int], what: str, attempts: int = ADVANCE_PRESSES
 ) -> int:
     """Press cross through a conversation until one of `scenes` is up, and return it.
 
@@ -91,27 +91,27 @@ def advance_until(
     """
     want = frozenset(scenes)
 
-    def up() -> int:
-        return dialog.one_of(s, want)
+    def scroll_up() -> int:
+        return dialog.one_of(session, want)
 
     for _ in range(attempts):
-        if scene := up():
+        if scene := scroll_up():
             return scene
-        if dialog.settled_control(s):  # control flickers back between pages
+        if dialog.settled_control(session):  # control flickers back between pages
             break
-        s.press("cross", 5)
+        session.press("cross", 5)
         try:
-            return s.wait(up, ADVANCE_WINDOW, what)
+            return session.wait(scroll_up, ADVANCE_WINDOW, what)
         except TimeoutError:
             pass
-    if scene := up():
+    if scene := scroll_up():
         return scene
-    scene = s.game.scene
+    scene = session.game.scene
     raise TimeoutError(f"never reached {what}; the scene is {dialog.scene_name(scene)}")
 
 
 def open_board(
-    s: Session,
+    session: Session,
     rank: int | str = 0,
     *,
     board: Board = "elder",
@@ -127,25 +127,25 @@ def open_board(
     want = QUEST_RANK_MENU.index(rank)
     ended: str | None = None
     for _ in range(tries):
-        dialog.dismiss(s)
+        dialog.dismiss(session)
         if board == "hall":
-            if not hall.talk_to_counter(s, counter):
+            if not hall.talk_to_counter(session, counter):
                 continue
-        elif village.talk_to(s, village.ELDER) is None:
+        elif village.talk_to(session, village.ELDER) is None:
             continue
         try:
-            advance_until(s, {a.SCENE_QUEST_RANK}, "the quest-rank menu")
+            advance_until(session, {a.SCENE_QUEST_RANK}, "the quest-rank menu")
         except TimeoutError:
-            line = s.game.text()
+            line = session.game.text()
             if board == "hall" and line == ended:
                 raise LockedRankError(f"the hall's {counter} is locked; it said {line!r}") from None
             ended = line
             continue
-        QUEST_RANK_MENU.goto(s, want)
+        QUEST_RANK_MENU.goto(session, want)
         try:
-            advance_until(s, QUEST_LIST, "the quest list", attempts=RANK_PRESSES)
+            advance_until(session, QUEST_LIST, "the quest list", attempts=RANK_PRESSES)
         except TimeoutError:
-            if s.game.scene == a.SCENE_QUEST_RANK:
+            if session.game.scene == a.SCENE_QUEST_RANK:
                 raise LockedRankError(
                     f"rank {RANKS[want]} ignores cross; locked on this save"
                 ) from None
@@ -156,47 +156,49 @@ def open_board(
     )
 
 
-def page(s: Session, direction: Button = "right", timeout: float = 4.0) -> int:
+def page(session: Session, direction: Button = "right", timeout: float = 4.0) -> int:
     """Step the list once and return the new index; the list debounces like every menu."""
-    start = s.game.quest_index
-    s.press_until(
-        lambda: s.game.quest_index != start,
+    start = session.game.quest_index
+    session.press_until(
+        lambda: session.game.quest_index != start,
         f"the quest list to move {direction}",
         direction,
         frames=2,
         attempts=max(1, round(timeout / PAGE_WINDOW)),
         window=PAGE_WINDOW,
     )
-    return s.game.quest_index
+    return session.game.quest_index
 
 
-def _lap(s: Session, limit: int, stop: Callable[[Card], bool] = lambda c: False) -> list[Card]:
+def _lap(
+    session: Session, limit: int, stop: Callable[[Card], bool] = lambda card: False
+) -> list[Card]:
     """Cards from the current one round the list back to it, or up to the first `stop` card.
 
     A list that never moves holds one quest.
     """
-    cards = [read_card(s)]
-    for i in range(limit):
+    cards = [read_card(session)]
+    for press in range(limit):
         if stop(cards[-1]):
             break
         try:
-            index = page(s)
+            index = page(session)
         except TimeoutError:
-            if i:
+            if press:
                 raise
             break
         if index == cards[0].index:
             break
-        cards.append(read_card(s))
+        cards.append(read_card(session))
     return cards
 
 
-def list_quests(s: Session, limit: int = 60) -> list[Card]:
+def list_quests(session: Session, limit: int = 60) -> list[Card]:
     """Every quest of the open rank, in list order; the total is not in memory, so this laps."""
-    return sorted(_lap(s, limit), key=lambda c: c.index)
+    return sorted(_lap(session, limit), key=lambda card: card.index)
 
 
-def select(s: Session, name: str, limit: int = 60, names_only: bool = False) -> Card | None:
+def select(session: Session, name: str, limit: int = 60, names_only: bool = False) -> Card | None:
     """Page to the quest matching `name`, a case-insensitive substring; None if none does.
 
     The rank is read whole first, so the pick does not depend on where the cursor starts: the
@@ -205,37 +207,38 @@ def select(s: Session, name: str, limit: int = 60, names_only: bool = False) -> 
     `names_only`.
     """
     want = name.casefold()
-    cards = list_quests(s, limit)
-    named = [c for c in cards if want in c.name.casefold()]
+    cards = list_quests(session, limit)
+    named = [card for card in cards if want in card.name.casefold()]
     mentioned = [
-        c
-        for c in cards
-        if not names_only and want in " ".join([c.objective, c.description, *c.monsters]).casefold()
+        card
+        for card in cards
+        if not names_only
+        and want in " ".join([card.objective, card.description, *card.monsters]).casefold()
     ]
     picks = named or mentioned
     if not picks:
         return None
     for _ in range(limit):
-        if s.game.quest_index == picks[0].index:
-            return read_card(s)
-        page(s)
+        if session.game.quest_index == picks[0].index:
+            return read_card(session)
+        page(session)
     raise TimeoutError(f"lost {picks[0].name!r} paging back to it")
 
 
-def under_contract(s: Session) -> bool:
+def under_contract(session: Session) -> bool:
     """True in the village while a quest is under contract."""
-    return s.game.screen_state == Screen.CONTRACT
+    return session.game.screen_state == Screen.CONTRACT
 
 
-def accept(s: Session, timeout: float = 25.0) -> str:
+def accept(session: Session, timeout: float = 25.0) -> str:
     """Take the quest on the card and press through to free roam; returns its name.
 
     Cross through the fee question is yes. Stops only on settled control, since a circle on the
     question during a page break would decline the quest.
     """
-    name = s.game.quest_card.name
-    s.press_until(
-        lambda: dialog.settled_control(s),
+    name = session.game.quest_card.name
+    session.press_until(
+        lambda: dialog.settled_control(session),
         "free roam after accepting",
         frames=4,
         attempts=max(1, round(timeout / ADVANCE_WINDOW)),
@@ -244,15 +247,15 @@ def accept(s: Session, timeout: float = 25.0) -> str:
     return name
 
 
-def depart(s: Session, board: Board = "elder", attempts: int = 6) -> int:
+def depart(session: Session, board: Board = "elder", attempts: int = 6) -> int:
     """Leave on the quest under contract from the village exit or the hall's back door."""
     if board == "hall":
-        return hall.depart(s, attempts=attempts)
-    return village.depart(s, attempts=attempts)
+        return hall.depart(session, attempts=attempts)
+    return village.depart(session, attempts=attempts)
 
 
 def take(
-    s: Session,
+    session: Session,
     rank: int | str,
     name: str,
     *,
@@ -273,25 +276,27 @@ def take(
     failure: Exception | None = None
     for attempt in range(attempts):
         final = attempt == attempts - 1
-        open_board(s, rank, board=board, counter=counter)
+        open_board(session, rank, board=board, counter=counter)
         say(f"{board} board, rank {RANKS[QUEST_RANK_MENU.index(rank)]}")
-        card = select(s, name)
+        card = select(session, name)
         if card is None:
             raise LookupError(
                 f"no quest matching {name!r} at rank {RANKS[QUEST_RANK_MENU.index(rank)]}"
             )
         say(f"selected {card.name!r}: {card.objective}")
         try:
-            accept(s)
+            accept(session)
             if board == "elder":
-                s.wait(lambda: under_contract(s), CONTRACT_WINDOW, "the quest under contract")
+                session.wait(
+                    lambda: under_contract(session), CONTRACT_WINDOW, "the quest under contract"
+                )
             say(f"accepted {card.name!r}")
             if not leave:
                 return Taken(card, None)
-            return Taken(card, depart(s, board, attempts=6 if final else 2))
-        except TimeoutError as e:
-            failure = e
-            say(f"no contract took (attempt {attempt + 1}/{attempts}): {e}")
+            return Taken(card, depart(session, board, attempts=6 if final else 2))
+        except TimeoutError as error:
+            failure = error
+            say(f"no contract took (attempt {attempt + 1}/{attempts}): {error}")
     raise NoContractError(
         f"could not get {name!r} under contract in {attempts} attempts"
     ) from failure

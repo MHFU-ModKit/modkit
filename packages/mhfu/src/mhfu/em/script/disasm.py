@@ -37,7 +37,7 @@ from .opcodes import (
     FIRST_DEEP,
     OPCODES,
     Flow,
-    Op,
+    Opcode,
     Ref,
     Shape,
     operands,
@@ -77,7 +77,7 @@ class BadScript(ValueError):
         self.problem = Problem(kind, pc, text)
 
 
-def op_at(read: Reader, pc: int) -> Op:
+def op_at(read: Reader, pc: int) -> Opcode:
     code = read(pc)
     try:
         return OPCODES[code]
@@ -91,8 +91,8 @@ def length(read: Reader, pc: int) -> int:
     """Bytes of the instruction at `pc`, as the game's skipper counts them, except that a header
     counts apart from the marker after it, which the skipper steps with it. A sub-code the
     opcode has none for counts as one byte; `Op.valid` tells it apart."""
-    op = op_at(read, pc)
-    return op.lengths.get(read(pc + 1), op.size) if op.lengths else op.size
+    opcode = op_at(read, pc)
+    return opcode.lengths.get(read(pc + 1), opcode.size) if opcode.lengths else opcode.size
 
 
 @dataclass(frozen=True)
@@ -112,27 +112,27 @@ def sweep(read: Reader, pc: int, step: Callable[[Reader, int], int], guard: int)
     with `step`: a block of the same marker inside is skipped whole, one of another opcode is
     stepped over. It stops at SENTINEL, where `step` gives 0, and after `guard` steps between
     two markers."""
-    op = op_at(read, pc)
-    end = CLOSE[op.shape]
+    opcode = op_at(read, pc)
+    end = CLOSE[opcode.shape]
     found: list[int] = []
     depth = since = longest = 0
-    at = pc
+    address = pc
     while True:
-        n = step(read, at)
-        if n == 0:
+        step_size = step(read, address)
+        if step_size == 0:
             return Scan(found, max(longest, since), "stall")
-        at += n
+        address += step_size
         since += 1
-        if read(at) == SENTINEL:
+        if read(address) == SENTINEL:
             return Scan(found, max(longest, since), "sentinel")
-        if read(at) == op.marker:
-            sub = read(at + 1)
+        if read(address) == opcode.marker:
+            sub = read(address + 1)
             if sub == 0:
                 depth += 1
             elif sub == end and depth:
                 depth -= 1
             elif not depth:
-                found.append(at)
+                found.append(address)
                 longest, since = max(longest, since), 0
                 if sub == end:
                     return Scan(found, longest, None)
@@ -154,7 +154,7 @@ class Insn:
     """One decoded instruction."""
 
     pc: int
-    op: Op
+    op: Opcode
     sub: int | None
     """The byte after the opcode of an instruction that has a sub-code, else None."""
     raw: bytes
@@ -184,31 +184,33 @@ class Insn:
         return self.op.mnemonic(self.sub)
 
 
-def _operands(op: Op, sub: int | None, raw: bytes) -> dict[str, int]:
-    key = sub if op.coded else (raw[1] if op.by and len(raw) > 1 else None)
+def _operands(opcode: Opcode, sub: int | None, raw: bytes) -> dict[str, int]:
+    key = sub if opcode.coded else (raw[1] if opcode.by and len(raw) > 1 else None)
     out: dict[str, int] = {}
-    at = 1 if sub is None else 2
-    for o in operands(op.layout(key)):
-        out[o.name] = int.from_bytes(raw[at : at + o.size], "big", signed=o.signed)
-        at += o.size
+    offset = 1 if sub is None else 2
+    for operand in operands(opcode.layout(key)):
+        out[operand.name] = int.from_bytes(
+            raw[offset : offset + operand.size], "big", signed=operand.signed
+        )
+        offset += operand.size
     return out
 
 
 def fetch(read: Reader, pc: int) -> Insn:
     """The instruction at `pc` without its flow: length, operands and the routines it names."""
-    op = op_at(read, pc)
-    sub = read(pc + 1) if op.coded else None
-    if sub is not None and not op.valid(sub):
-        raise BadScript("sub-code", pc, f"{op.name} at 0x{pc:08X} has no sub-code 0x{sub:02X}")
-    raw = bytes(read(pc + i) for i in range(length(read, pc)))
-    args = _operands(op, sub, raw)
-    if op.flow is Flow.END and args["kind"] not in END_KINDS:
+    opcode = op_at(read, pc)
+    sub = read(pc + 1) if opcode.coded else None
+    if sub is not None and not opcode.valid(sub):
+        raise BadScript("sub-code", pc, f"{opcode.name} at 0x{pc:08X} has no sub-code 0x{sub:02X}")
+    raw = bytes(read(pc + offset) for offset in range(length(read, pc)))
+    args = _operands(opcode, sub, raw)
+    if opcode.flow is Flow.END and args["kind"] not in END_KINDS:
         raise BadScript(
             "end", pc, f"end 0x{args['kind']:02X} at 0x{pc:08X} is no kind the game acts on"
         )
     # a route's lists are not followed: its bodies are roots already, its stage arrays data
-    refs = tuple(r for r in op.refs(args, sub) if r.kind != "route")
-    return Insn(pc, op, sub, raw, args, refs=refs)
+    refs = tuple(ref for ref in opcode.refs(args, sub) if ref.kind != "route")
+    return Insn(pc, opcode, sub, raw, args, refs=refs)
 
 
 @dataclass(frozen=True)
@@ -225,13 +227,13 @@ class Routine:
         return not self.problems
 
     @cached_property
-    def at(self) -> dict[int, Insn]:
-        return {i.pc: i for i in self.insns}
+    def by_pc(self) -> dict[int, Insn]:
+        return {insn.pc: insn for insn in self.insns}
 
     @property
     def unknown(self) -> int:
         """Opcodes the game's dispatch has no case for."""
-        return sum(p.kind == "opcode" for p in self.problems)
+        return sum(problem.kind == "opcode" for problem in self.problems)
 
 
 def _flow(
@@ -241,9 +243,9 @@ def _flow(
     markers of the block it opens, which belong to the routine whether or not a path runs
     through them. `ends` holds the end marker of each marker an opener's scan found, so an arm
     is not scanned again."""
-    op, pc, nxt = ins.op, ins.pc, ins.pc + ins.length
+    opcode, pc, nxt = ins.op, ins.pc, ins.pc + ins.length
     role = ins.role
-    if op.flow in (Flow.GOTO, Flow.END):
+    if opcode.flow in (Flow.GOTO, Flow.END):
         return [], []
     if role is None:
         return [nxt], []
@@ -255,15 +257,15 @@ def _flow(
     found = markers(read, pc)
     end = found[-1]
     ends.update(dict.fromkeys(found, end))
-    bodies = [m + length(read, m) for m in found[:-1]]
-    match op.shape:
+    bodies = [address + length(read, address) for address in found[:-1]]
+    match opcode.shape:
         case Shape.IF:
             return [nxt, bodies[0] if bodies else end + length(read, end)], found
         case Shape.REPEAT:
             loops[end] = nxt
             return [nxt], found
         case Shape.SWITCH:
-            default = any(read(m + 1) == 2 for m in found)
+            default = any(read(address + 1) == 2 for address in found)
             return [*bodies, *([] if default else [end + length(read, end)])], found
         case Shape.ZONE:
             return [nxt, *bodies], found
@@ -286,13 +288,13 @@ def decode(read: Reader, entry: int) -> Routine:
         while pc not in insns:
             try:
                 ins = fetch(read, pc)
-            except (BadScript, Unmapped) as e:
-                problems.append(_problem(e, pc))
+            except (BadScript, Unmapped) as error:
+                problems.append(_problem(error, pc))
                 break
             try:
                 succ, found = _flow(read, ins, loops, ends)
-            except (BadScript, Unmapped) as e:
-                problems.append(_problem(e, pc))
+            except (BadScript, Unmapped) as error:
+                problems.append(_problem(error, pc))
                 succ, found = [pc + ins.length], []
             if found:
                 blocks.append((pc, found[-1]))
@@ -301,16 +303,16 @@ def decode(read: Reader, entry: int) -> Routine:
             if not succ:
                 break
             pc = succ[0]
-    starts, stops = sorted(s for s, _ in blocks), sorted(e for _, e in blocks)
+    starts, stops = sorted(start for start, _ in blocks), sorted(stop for _, stop in blocks)
     placed = tuple(
-        replace(i, succ=succs[pc], depth=_depth(i, starts, stops))
-        for pc, i in sorted(insns.items())
+        replace(insn, succ=succs[pc], depth=_depth(insn, starts, stops))
+        for pc, insn in sorted(insns.items())
     )
     return Routine(entry, placed, tuple(dict.fromkeys(problems)))
 
 
-def _problem(e: BadScript | Unmapped, pc: int) -> Problem:
-    return e.problem if isinstance(e, BadScript) else Problem("unmapped", pc, str(e))
+def _problem(error: BadScript | Unmapped, pc: int) -> Problem:
+    return error.problem if isinstance(error, BadScript) else Problem("unmapped", pc, str(error))
 
 
 def _depth(ins: Insn, starts: list[int], stops: list[int]) -> int:
@@ -331,8 +333,8 @@ class Source:
         return f"{slot(self.field).name}[{self.index}]"
 
 
-def _word(read: Reader, at: int) -> int:
-    return int.from_bytes(bytes(read(at + i) for i in range(4)), "little")
+def _word(read: Reader, address: int) -> int:
+    return int.from_bytes(bytes(read(address + offset) for offset in range(4)), "little")
 
 
 def _plausible(word: int, window: range) -> bool:
@@ -355,9 +357,13 @@ class Header:
 
     @classmethod
     def read(
-        cls, mem: Memory | Reader, va: int, window: range | None = None, data: range | None = None
+        cls,
+        mem: Memory | Reader,
+        address: int,
+        window: range | None = None,
+        data: range | None = None,
     ) -> Header:
-        """The header at `va`, read through a memory or a byte reader. `window` is where its
+        """The header at `address`, read through a memory or a byte reader. `window` is where its
         words may point (an overlay's data and bss by default) and `data` where its lists can
         be read (the overlay's initialised data)."""
         if window is None or data is None:
@@ -367,45 +373,56 @@ class Header:
             data = data or range(mem.text.stop, mem.initialised.stop)
         u32 = mem.u32 if isinstance(mem, Memory) else partial(_word, mem)
         words = []
-        for i in range(_MAX_FIELDS):
+        for index in range(_MAX_FIELDS):
             try:
-                words.append(u32(va + 4 * i))
+                words.append(u32(address + 4 * index))
             except Unmapped:
                 break
-        valid = next((i for i, w in enumerate(words) if not _plausible(w, window)), len(words))
+        valid = next(
+            (index for index, word in enumerate(words) if not _plausible(word, window)), len(words)
+        )
         if valid < FIRST_DEEP or not words[0]:
-            raise BadScript("structure", va, f"0x{va:08X} is not a script header")
-        last = max(i for i in range(valid) if words[i] or i < FIRST_DEEP)
+            raise BadScript("structure", address, f"0x{address:08X} is not a script header")
+        last = max(index for index in range(valid) if words[index] or index < FIRST_DEEP)
         fields = tuple(words[: last + 1])
-        bounds = sorted({va, data.stop, *(w for w in fields if w)})
+        bounds = sorted({address, data.stop, *(word for word in fields if word)})
         pointers = {}
-        for f, p in enumerate(fields):
-            if p in data:
-                stop = next((b for b in bounds if b > p), data.stop)
-                n = 0
-                while p + 4 * n < stop and _plausible(u32(p + 4 * n), window):
-                    n += 1
-                pointers[f] = tuple(u32(p + 4 * i) for i in range(n))
-        lists = {f: ws for f, ws in pointers.items() if slot(f).kind != "data"}
-        return cls(va, fields, lists, pointers)
+        for field_index, pointer in enumerate(fields):
+            if pointer in data:
+                stop = next((bound for bound in bounds if bound > pointer), data.stop)
+                count = 0
+                while pointer + 4 * count < stop and _plausible(u32(pointer + 4 * count), window):
+                    count += 1
+                pointers[field_index] = tuple(u32(pointer + 4 * index) for index in range(count))
+        lists = {
+            field_index: pointer_list
+            for field_index, pointer_list in pointers.items()
+            if slot(field_index).kind != "data"
+        }
+        return cls(address, fields, lists, pointers)
 
     def entries(self) -> list[tuple[Source, int]]:
         """Every nonzero slot of the routine lists and the walk list, in header order."""
-        return [(Source(f, i), w) for f, ws in self.lists.items() for i, w in enumerate(ws) if w]
+        return [
+            (Source(field_index, index), pointer)
+            for field_index, pointer_list in self.lists.items()
+            for index, pointer in enumerate(pointer_list)
+            if pointer
+        ]
 
     @property
     def interrupts(self) -> dict[int, int]:
         """The routine each pending-interrupt bit starts, by bit."""
         return {
-            slot(f).interrupt: ws[0]
-            for f, ws in self.lists.items()
-            if slot(f).interrupt and ws and ws[0]
+            slot(field_index).interrupt: pointer_list[0]
+            for field_index, pointer_list in self.lists.items()
+            if slot(field_index).interrupt and pointer_list and pointer_list[0]
         }
 
     def target(self, ref: Ref) -> int | None:
         """The entry a reference names; None when its slot is empty or past its list."""
-        ws = self.lists.get(ref.field, ())
-        return (ws[ref.index] or None) if ref.index < len(ws) else None
+        pointer_list = self.lists.get(ref.field, ())
+        return (pointer_list[ref.index] or None) if ref.index < len(pointer_list) else None
 
 
 @dataclass(frozen=True)
@@ -427,29 +444,34 @@ class Stats:
     """Tests by opcode, an if or a switch counted where it opens."""
 
     @classmethod
-    def of(cls, routines: Iterable[Routine]) -> Stats:
+    def from_routines(cls, routines: Iterable[Routine]) -> Stats:
         """The routines' counts; an instruction two routines share counts once."""
-        rs = list(routines)
+        routine_list = list(routines)
         seen: dict[int, Insn] = {}
-        for r in rs:
-            seen |= r.at
-        real = [i for i in seen.values() if i.role not in ("mid", "close")]
-        enters = Counter((i.args["main"], i.args["sub"]) for i in real if i.op.name == "enter")
-        tests = Counter(i.op.code for i in real if i.kind == "condition")
+        for routine in routine_list:
+            seen |= routine.by_pc
+        real = [insn for insn in seen.values() if insn.role not in ("mid", "close")]
+        enters = Counter(
+            (insn.args["main"], insn.args["sub"]) for insn in real if insn.op.name == "enter"
+        )
+        tests = Counter(insn.op.code for insn in real if insn.kind == "condition")
         return cls(
-            len(rs),
+            len(routine_list),
             len(seen),
-            sum(r.unknown for r in rs),
-            sum(not r.clean for r in rs),
-            dict(Counter(i.kind for i in real)),
-            dict(sorted(Counter(i.op.code for i in real).items())),
+            sum(routine.unknown for routine in routine_list),
+            sum(not routine.clean for routine in routine_list),
+            dict(Counter(insn.kind for insn in real)),
+            dict(sorted(Counter(insn.op.code for insn in real).items())),
             dict(sorted(enters.items())),
             dict(sorted(tests.items())),
         )
 
     def as_dict(self) -> dict[str, object]:
         def named(counts: Mapping[int, int]) -> dict[str, object]:
-            return {f"0x{c:02X}": {"name": OPCODES[c].name, "count": n} for c, n in counts.items()}
+            return {
+                f"0x{code:02X}": {"name": OPCODES[code].name, "count": count}
+                for code, count in counts.items()
+            }
 
         return {
             "routines": self.routines,
@@ -458,7 +480,10 @@ class Stats:
             "unterminated": self.unterminated,
             "by_kind": dict(self.by_kind),
             "by_op": named(self.by_op),
-            "enters": {f"{m},{s}": n for (m, s), n in self.enters.items()},
+            "enters": {
+                f"{main_action},{sub_action}": count
+                for (main_action, sub_action), count in self.enters.items()
+            },
             "conditions": named(self.conditions),
         }
 
@@ -481,10 +506,12 @@ class Listing:
 
     def pick(self, entries: Iterable[int] | None = None) -> list[Routine]:
         """The routines at these entries, by address; by default all of them."""
-        return [self.routines[e] for e in sorted(self.routines if entries is None else entries)]
+        return [
+            self.routines[entry] for entry in sorted(self.routines if entries is None else entries)
+        ]
 
     def stats(self, entries: Iterable[int] | None = None) -> Stats:
-        return Stats.of(self.pick(entries))
+        return Stats.from_routines(self.pick(entries))
 
     def target(self, ref: Ref) -> int | None:
         return self.header.target(ref)
@@ -492,55 +519,67 @@ class Listing:
     def text(self, entries: Iterable[int] | None = None) -> str:
         """The listing of the routines at these entries, by default every one."""
         out = []
-        for r in self.pick(entries):
-            tags = ", ".join(map(str, self.sources.get(r.entry, ())))
-            head = f"; routine 0x{r.entry:08X}" + (f"  {tags}" if tags else "")
-            out.append(head + ("" if r.clean else "  UNCLEAN"))
-            out += [self.line(i) for i in r.insns]
-            out += [f"; {p.kind}: {p.text}" for p in r.problems]
+        for routine in self.pick(entries):
+            tags = ", ".join(map(str, self.sources.get(routine.entry, ())))
+            head = f"; routine 0x{routine.entry:08X}" + (f"  {tags}" if tags else "")
+            out.append(head + ("" if routine.clean else "  UNCLEAN"))
+            out += [self.line(insn) for insn in routine.insns]
+            out += [f"; {problem.kind}: {problem.text}" for problem in routine.problems]
             out.append("")
         return "\n".join(out)
 
     def line(self, ins: Insn) -> str:
-        args = "" if ins.op.flow is Flow.END else " ".join(f"{k}={v}" for k, v in ins.args.items())
+        args = (
+            ""
+            if ins.op.flow is Flow.END
+            else " ".join(f"{name}={value}" for name, value in ins.args.items())
+        )
         text = f"{ins.pc:08X}  {ins.raw.hex(' '):<20s}  {'  ' * ins.depth}{ins.mnemonic} {args}"
         for ref in ins.refs:
-            t = self.target(ref)
-            text += f"  ; {ref.kind} -> " + ("?" if t is None else f"{t:08X}")
+            target = self.target(ref)
+            text += f"  ; {ref.kind} -> " + ("?" if target is None else f"{target:08X}")
         return text.rstrip()
 
     def to_dict(self, entries: Iterable[int] | None = None) -> dict[str, object]:
         return {
             "header": self.header.va,
-            "interrupts": {f"0x{b:02X}": e for b, e in sorted(self.header.interrupts.items())},
+            "interrupts": {
+                f"0x{bit:02X}": interrupt
+                for bit, interrupt in sorted(self.header.interrupts.items())
+            },
             "routines": [
                 {
-                    "entry": r.entry,
-                    "sources": [str(s) for s in self.sources.get(r.entry, ())],
-                    "clean": r.clean,
-                    "problems": [vars(p) for p in r.problems],
-                    "insns": [self._insn(i) for i in r.insns],
+                    "entry": routine.entry,
+                    "sources": [str(source) for source in self.sources.get(routine.entry, ())],
+                    "clean": routine.clean,
+                    "problems": [vars(problem) for problem in routine.problems],
+                    "insns": [self._insn(insn) for insn in routine.insns],
                 }
-                for r in self.pick(entries)
+                for routine in self.pick(entries)
             ],
             "stats": self.stats(entries).as_dict(),
         }
 
-    def _insn(self, i: Insn) -> dict[str, object]:
+    def _insn(self, insn: Insn) -> dict[str, object]:
         return {
-            "pc": i.pc,
-            "op": i.op.code,
-            "name": i.mnemonic,
-            "sub": i.sub,
-            "raw": i.raw.hex(),
-            "args": dict(i.args),
-            "length": i.length,
-            "kind": i.kind,
-            "depth": i.depth,
-            "succ": list(i.succ),
+            "pc": insn.pc,
+            "op": insn.op.code,
+            "name": insn.mnemonic,
+            "sub": insn.sub,
+            "raw": insn.raw.hex(),
+            "args": dict(insn.args),
+            "length": insn.length,
+            "kind": insn.kind,
+            "depth": insn.depth,
+            "succ": list(insn.succ),
             "refs": [
-                {"kind": r.kind, "field": r.field, "index": r.index, "target": self.target(r)}
-                for r in i.refs
+                {
+                    "kind": ref.kind,
+                    "field": ref.field,
+                    "index": ref.index,
+                    "target": self.target(ref),
+                }
+                for ref in insn.refs
             ],
         }
 
@@ -550,9 +589,9 @@ def disassemble(read: Reader, header: Header, decoded: dict[int, Routine] | None
     `decoded` keeps routines by entry across calls on the same bytes."""
     cache = {} if decoded is None else decoded
     sources: dict[int, list[Source]] = {}
-    for src, w in header.entries():
+    for src, word in header.entries():
         if slot(src.field).kind == "routines":
-            sources.setdefault(w, []).append(src)
+            sources.setdefault(word, []).append(src)
     routines: dict[int, Routine] = {}
     stages: set[int] = set()
     named: set[tuple[int, int]] = set()
@@ -567,25 +606,28 @@ def disassemble(read: Reader, header: Header, decoded: dict[int, Routine] | None
         routines[entry] = cache[entry]
         for ins in routines[entry].insns:
             for ref in ins.refs:
-                t = header.target(ref)
-                if t is None:
+                target = header.target(ref)
+                if target is None:
                     unresolved.append((ins.pc, ref))
                     continue
                 if ref.kind == "stages":
-                    stages.add(t)
+                    stages.add(target)
                     named.add((ref.field, ref.index))
                 elif ref.kind == "walk":
                     named.add((ref.field, ref.index))
-                    if Source(ref.field, ref.index) not in sources.setdefault(t, []):
-                        sources[t].append(Source(ref.field, ref.index))
-                    todo.append(t)
-    for e, r in routines.items():
-        into = [x for x in routines if x != e and x in r.at]
+                    if Source(ref.field, ref.index) not in sources.setdefault(target, []):
+                        sources[target].append(Source(ref.field, ref.index))
+                    todo.append(target)
+    for entry_address, routine in routines.items():
+        into = [x for x in routines if x != entry_address and x in routine.by_pc]
         if into:
             texts = ", ".join(f"0x{x:08X}" for x in into)
-            routines[e] = replace(
-                r,
-                problems=(*r.problems, Problem("overlap", e, f"runs into the routine at {texts}")),
+            routines[entry_address] = replace(
+                routine,
+                problems=(
+                    *routine.problems,
+                    Problem("overlap", entry_address, f"runs into the routine at {texts}"),
+                ),
             )
     idle = tuple(
         src
@@ -595,7 +637,10 @@ def disassemble(read: Reader, header: Header, decoded: dict[int, Routine] | None
     return Listing(
         header,
         dict(sorted(routines.items())),
-        {e: tuple(sorted(ss, key=lambda s: (s.field, s.index))) for e, ss in sources.items()},
+        {
+            entry_address: tuple(sorted(entry_sources, key=lambda s: (s.field, s.index)))
+            for entry_address, entry_sources in sources.items()
+        },
         tuple(sorted(stages)),
         tuple(unresolved),
         idle,
@@ -605,9 +650,9 @@ def disassemble(read: Reader, header: Header, decoded: dict[int, Routine] | None
 def merge(listings: Iterable[Listing]) -> Stats:
     """The counts over several headers' listings; a routine two of them reach counts once."""
     routines: dict[int, Routine] = {}
-    for lst in listings:
-        routines |= lst.routines
-    return Stats.of(routines.values())
+    for listing in listings:
+        routines |= listing.routines
+    return Stats.from_routines(routines.values())
 
 
 class Scripts:
@@ -615,7 +660,7 @@ class Scripts:
 
     def __init__(self, game: Extracted, species: int) -> None:
         self.species = species
-        self._open(game.overlay(GAME_TASK), game.em(species))
+        self._open(game.overlay(GAME_TASK), game.species_overlay(species))
 
     def _open(self, task: Overlay, ovl: Overlay) -> None:
         """Reads from `task` and `ovl` (one image may be both), with nothing decoded yet."""
@@ -640,25 +685,25 @@ class Scripts:
     def variants(self, row: int | None = None) -> dict[int, tuple[int, ...]]:
         """The distinct headers of a row, with the map types that use each."""
         out: dict[int, list[int]] = {}
-        for v in range(VARIANTS):
-            out.setdefault(self.header_at(v, row), []).append(v)
-        return {va: tuple(vs) for va, vs in out.items()}
+        for variant in range(VARIANTS):
+            out.setdefault(self.header_at(variant, row), []).append(variant)
+        return {address: tuple(variant_numbers) for address, variant_numbers in out.items()}
 
-    def header_in(self, va: int) -> Header:
-        """The header at `va`, in this overlay or in game_task."""
-        holder = next((o for o in (self.ovl, self.task) if va in o), None)
+    def header_in(self, address: int) -> Header:
+        """The header at `address`, in this overlay or in game_task."""
+        holder = next((overlay for overlay in (self.ovl, self.task) if address in overlay), None)
         if holder is None:
-            raise ValueError(f"0x{va:08X} is in neither game_task nor em{self.species:02d}")
-        return Header.read(holder, va)
+            raise ValueError(f"0x{address:08X} is in neither game_task nor em{self.species:02d}")
+        return Header.read(holder, address)
 
     def header(self, variant: int = 0, row: int | None = None) -> Header:
         return self.header_in(self.header_at(variant, row))
 
-    def listing(self, va: int) -> Listing:
-        """Every routine the header at `va` reaches; each header is disassembled once."""
-        if va not in self._listings:
-            self._listings[va] = disassemble(self.read, self.header_in(va), self._decoded)
-        return self._listings[va]
+    def listing(self, address: int) -> Listing:
+        """Every routine the header at `address` reaches; each header is disassembled once."""
+        if address not in self._listings:
+            self._listings[address] = disassemble(self.read, self.header_in(address), self._decoded)
+        return self._listings[address]
 
     def decode(self, entry: int) -> Routine:
         """The routine at `entry`, decoded once for every header and the lift."""
@@ -671,7 +716,7 @@ class Scripts:
 
     def listings(self, row: int | None = None) -> dict[int, Listing]:
         """One listing per distinct header of the row, by header address."""
-        return {va: self.listing(va) for va in self.variants(row)}
+        return {address: self.listing(address) for address in self.variants(row)}
 
     def stats(self, row: int | None = None) -> Stats:
         return merge(self.listings(row).values())
@@ -680,18 +725,18 @@ class Scripts:
     def rows(self) -> tuple[int, ...]:
         """The species rows whose headers all sit in this overlay: its own and its siblings'. A
         row of another overlay points at the same addresses and does not decode cleanly here."""
-        return tuple(r for r in range(SPECIES_ROWS) if self._serves(r))
+        return tuple(row for row in range(SPECIES_ROWS) if self._serves(row))
 
     def _serves(self, row: int) -> bool:
         try:
-            for va in self.variants(row):
-                if va not in self.ovl.initialised:
+            for address in self.variants(row):
+                if address not in self.ovl.initialised:
                     return False
-                first = self.header_in(va).lists[0][0]
+                first = self.header_in(address).lists[0][0]
                 if not self.decode(first).clean:
                     return False
-                s = self.listing(va).stats()
-                if s.unknown or s.unterminated or s.routines < _MIN_ROUTINES:
+                stats = self.listing(address).stats()
+                if stats.unknown or stats.unterminated or stats.routines < _MIN_ROUTINES:
                     return False
         except (BadScript, Unmapped, ValueError, KeyError, IndexError):
             return False

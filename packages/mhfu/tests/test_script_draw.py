@@ -6,11 +6,13 @@ from mhfu.em.script import draw, edit
 
 def pick(weights, *inside):
     """A pick of `weights`, the first branch opening with `inside`."""
-    return edit.random([(w, list(inside) * (k == 0)) for k, w in enumerate(weights)])
+    return edit.random(
+        [(weight, list(inside) * (index == 0)) for index, weight in enumerate(weights)]
+    )
 
 
 @pytest.mark.parametrize(
-    ("weights", "lo", "hi", "want"),
+    ("weights", "low", "high", "want"),
     [
         ([5, 27], 0, 32, [range(5), range(5, 32)]),
         ([5, 27], 0, 8, [range(5), range(5, 8)]),
@@ -24,10 +26,10 @@ def pick(weights, *inside):
         ([4, 255, 4], 0, 32, [range(4), range(4, 32), range(0)]),
     ],
 )
-def test_spans(weights, lo, hi, want):
-    assert draw.spans(weights, lo, hi) == want
-    assert [draw.take(weights, d) for d in range(lo, hi)] == [
-        k for k, r in enumerate(want) for _ in r
+def test_spans(weights, low, high, want):
+    assert draw.spans(weights, low, high) == want
+    assert [draw.take(weights, position) for position in range(low, high)] == [
+        index for index, span in enumerate(want) for _ in span
     ]
 
 

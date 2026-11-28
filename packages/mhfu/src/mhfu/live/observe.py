@@ -62,12 +62,19 @@ def outbound(code: Code) -> dict[int, tuple[int, ...]]:
     for call in code.calls:
         if call.link and call.target is not None and call.target not in code.text:
             sites.setdefault(call.target, []).append(call.site)
-    return {t: tuple(s) for t, s in sorted(sites.items(), key=lambda kv: (-len(kv[1]), kv[0]))}
+    return {
+        target: tuple(site_list)
+        for target, site_list in sorted(sites.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    }
 
 
 def indirect(code: Code) -> dict[int, str]:
     """`code`'s register calls whose target static analysis cannot see: site -> register."""
-    return {c.site: code.at(c.site).rs.name for c in code.calls if c.target is None}
+    return {
+        call.site: code.instruction_at(call.site).rs.name
+        for call in code.calls
+        if call.target is None
+    }
 
 
 def _pair_ref(entity: int) -> str:
@@ -105,7 +112,7 @@ class Call:
 def parse(hit: Hit, start: int) -> Call | None:
     """A hit logged in `log_format`; None for any other line."""
     try:
-        usec, ra, pair, *args = (int(f, 16) for f in (hit.message or "").split())
+        usec, ra, pair, *args = (int(word, 16) for word in (hit.message or "").split())
     except ValueError:
         return None
     pc = hit.pc or hit.address
@@ -136,7 +143,7 @@ def parse_write(
 ) -> Write | None:
     """A watchpoint hit logged in `write_format`; None for any other line."""
     try:
-        usec, pc, pair = (int(f, 16) for f in (hit.message or "").split())
+        usec, pc, pair = (int(word, 16) for word in (hit.message or "").split())
     except ValueError:
         return None
     return Write(hit.address - entity, pc, function(pc), _unpair(pair), (usec - start) % WRAP)
@@ -152,7 +159,8 @@ class Transition:
     site: int
 
     @classmethod
-    def of(cls, call: Call) -> Transition:
+    def from_call(cls, call: Call) -> Transition:
+        """The transition a traced call records."""
         _, main, sub, _ = call.args
         return cls(call.t, call.pair, (main & 0xFF, sub & 0xFF), call.site)
 
@@ -182,10 +190,10 @@ class Change:
 @cache
 def _fields() -> tuple[tuple[str, int, struct.Struct], ...]:
     out = []
-    for f in a.ENTITY.fields.values():
-        fmt = layout(f.type)
-        if fmt is not None and f + fmt.size <= SNAPSHOT_SIZE:
-            out.append((f.name, int(f), fmt))
+    for entity_field in a.ENTITY.fields.values():
+        fmt = layout(entity_field.type)
+        if fmt is not None and entity_field + fmt.size <= SNAPSHOT_SIZE:
+            out.append((entity_field.name, int(entity_field), fmt))
     return tuple(sorted(out, key=lambda x: x[1]))
 
 
@@ -196,7 +204,9 @@ def _value(fmt: struct.Struct, data: bytes, offset: int) -> Any:
 
 def diff(before: bytes, after: bytes, churn: Collection[int] = ()) -> list[Change]:
     """The ENTITY fields that differ, then words no field covers, by offset."""
-    changed = {i for i, (x, y) in enumerate(zip(before, after, strict=True)) if x != y}
+    changed = {
+        byte_index for byte_index, (x, y) in enumerate(zip(before, after, strict=True)) if x != y
+    }
     covered: set[int] = set()
     out = []
     for name, offset, fmt in _fields():
@@ -207,7 +217,7 @@ def diff(before: bytes, after: bytes, churn: Collection[int] = ()) -> list[Chang
             out.append(
                 Change(name, offset, _value(fmt, before, offset), _value(fmt, after, offset), noisy)
             )
-    for word in sorted({i & ~3 for i in changed - covered}):
+    for word in sorted({byte_index & ~3 for byte_index in changed - covered}):
         noisy = not set(churn).isdisjoint(range(word, word + 4))
         x, y = _value(_U32, before, word), _value(_U32, after, word)
         out.append(Change(f"+0x{word:03X}", word, x, y, noisy))
@@ -219,7 +229,11 @@ def churn(snapshots: Sequence[Snapshot]) -> frozenset[int]:
     out: set[int] = set()
     for x, y in zip(snapshots, snapshots[1:], strict=False):
         if x.pair == y.pair:
-            out.update(i for i, (p, q) in enumerate(zip(x.data, y.data, strict=True)) if p != q)
+            out.update(
+                offset
+                for offset, (earlier, later) in enumerate(zip(x.data, y.data, strict=True))
+                if earlier != later
+            )
     return frozenset(out)
 
 
@@ -262,7 +276,7 @@ class Run:
 
     def traced(self) -> set[int]:
         """Callees this run would have seen: those armed, and what its register calls hit."""
-        seen = {c.callee for c in self.calls if c.site in self.indirect}
+        seen = {call.callee for call in self.calls if call.site in self.indirect}
         return set(self.targets) | set(self.engine) | seen
 
     def timeline(self) -> list[tuple[Pair, int, int]]:
@@ -272,22 +286,22 @@ class Run:
             return []
         end = self.snapshots[-1].t
         out, pair, since = [], self.snapshots[0].pair, self.snapshots[0].t
-        for tr in sorted(self.transitions, key=lambda x: x.t):
-            if tr.t > end:
+        for transition in sorted(self.transitions, key=lambda x: x.t):
+            if transition.t > end:
                 break
-            out.append((pair, since, tr.t))
-            pair, since = tr.after, tr.t
+            out.append((pair, since, transition.t))
+            pair, since = transition.after, transition.t
         out.append((pair, since, end))
         return out
 
     @property
     def speed(self) -> float | None:
         """Median emulation speed, a multiple of real time."""
-        return statistics.median(s.speed for s in self.stats) if self.stats else None
+        return statistics.median(stat.speed for stat in self.stats) if self.stats else None
 
     @property
     def fps(self) -> float | None:
-        return statistics.median(s.fps for s in self.stats) if self.stats else None
+        return statistics.median(stat.fps for stat in self.stats) if self.stats else None
 
 
 class _Reader:
@@ -307,7 +321,7 @@ class _Reader:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        traceback: TracebackType | None,
     ) -> None:
         self._stop.set()
         self._thread.join()
@@ -328,10 +342,10 @@ class _Reader:
 class Observer:
     """One species' big monster in a running game, and the calls its overlay makes."""
 
-    def __init__(self, s: Session, engine: Engine, species: int) -> None:
+    def __init__(self, session: Session, engine: Engine, species: int) -> None:
         if species not in engine.owners:
             raise ValueError(f"no entity vtable for em{species}")
-        self.s, self.engine, self.species = s, engine, species
+        self.s, self.engine, self.species = session, engine, species
         self.code = engine.codes[species]
         self.callees = outbound(self.code)
         """Callee -> its call sites in the overlay."""
@@ -351,13 +365,13 @@ class Observer:
         if zone is None:
             return None
         if zone not in self._zones:
-            e = self.engine
+            engine = self.engine
             if zone == "em":
                 code = self.code
             elif zone == "game_task":
-                code = e.task_code
+                code = engine.task_code
             else:
-                mem = e.eboot if zone == "eboot" else e.game_sub
+                mem = engine.eboot if zone == "eboot" else engine.game_sub
                 code = Code(mem, mem.text)
             self._zones[zone] = code
         code = self._zones[zone]
@@ -365,13 +379,17 @@ class Observer:
 
     def entities(self) -> list[int]:
         """Registry entities of this species, by vtable."""
-        return [e.base for e in self.s.game.monsters().values() if e.vtable == self.vtable]
+        return [
+            entity.base
+            for entity in self.s.game.monsters().values()
+            if entity.vtable == self.vtable
+        ]
 
     def check_loaded(self, count: int = 8) -> None:
         """Raise unless the overlay in memory is this species': its AI step must match."""
         step = self.engine.eboot.u32(self.vtable + a.MONSTER_VTABLE.AI_STEP)
-        live = [i.encoding for i in self.s.client.disasm(step, count)]
-        if live != [self.code.at(step + 4 * k).getRaw() for k in range(count)]:
+        live = [instruction.encoding for instruction in self.s.client.disasm(step, count)]
+        if live != [self.code.instruction_at(step + 4 * index).getRaw() for index in range(count)]:
             raise ValueError(f"em{self.species} is not the overlay loaded")
 
     def usec(self) -> int:
@@ -396,11 +414,11 @@ class Observer:
         `(offset, size)` spans, and with `marks` the pair changes; snapshot the monster `rate`
         times a second (0: at the ends only) for `seconds` of emulated time; `state` is loaded
         first."""
-        targets = tuple(int(t) for t in targets)
+        targets = tuple(int(target) for target in targets)
         holders = (
-            {int(k): v for k, v in engine.items()}
+            {int(function): value for function, value in engine.items()}
             if isinstance(engine, Mapping)
-            else dict.fromkeys((int(k) for k in engine), "a0")
+            else dict.fromkeys((int(function) for function in engine), "a0")
         )
         writes = tuple((int(offset), int(size)) for offset, size in writes)
         if overlap := set(targets) & set(holders):
@@ -414,7 +432,13 @@ class Observer:
             if not found:
                 raise ValueError(f"no em{self.species} monster in the entity registry")
             entity = found[0]
-        run = Run(entity, targets, tuple(int(i) for i in indirect), tuple(holders), writes)
+        run = Run(
+            entity,
+            targets,
+            tuple(int(indirect_site) for indirect_site in indirect),
+            tuple(holders),
+            writes,
+        )
         start = self.usec()
 
         def take(sink: list[Any], convert: Callable[[Call], Any]) -> Callable[[Hit], None]:
@@ -428,11 +452,11 @@ class Observer:
             return put
 
         def put_write(hit: Hit) -> None:
-            w = parse_write(hit, start, entity, self.function)
-            if w is None:
+            write = parse_write(hit, start, entity, self.function)
+            if write is None:
                 run.unparsed += 1
             else:
-                run.writes.append(w)
+                run.writes.append(write)
 
         def snap() -> Snapshot:
             data = client.read(entity, SNAPSHOT_SIZE)
@@ -441,28 +465,31 @@ class Observer:
         fmt = log_format(entity)
         calls = take(run.calls, lambda c: c)
         wanted = [_Trace(calls, run.targets, condition=self.condition, log_format=fmt)]
-        for reg, sites in _by_value({s: self.indirect[s] for s in run.indirect}).items():
+        for reg, sites in _by_value({site: self.indirect[site] for site in run.indirect}).items():
             wanted.append(_Trace(calls, sites, log_format=log_format(entity, reg)))
         for reg, fns in _by_value(holders).items():
             wanted.append(_Trace(calls, fns, condition=f"{reg} == {entity:#x}", log_format=fmt))
         spans = tuple((entity + off, size) for off, size in run.watched)
         wanted.append(_Trace(put_write, writes=spans, log_format=write_format(entity)))
         if marks:
-            marked = take(run.transitions, Transition.of)
+            marked = take(run.transitions, Transition.from_call)
             condition = f"a0 == {entity:#x}"
             wanted.append(_Trace(marked, (a.SET_AI_STATE,), condition=condition, log_format=fmt))
         streams: list[SyncStream[Hit]] = []
         # the traces end before their readers do, so the hits queued by then are all taken
         with ExitStack() as readers, ExitStack() as traces:
-            for w in wanted:
-                if not (w.addresses or w.writes):
+            for write in wanted:
+                if not (write.addresses or write.writes):
                     continue
                 hits = traces.enter_context(
                     client.trace(
-                        w.addresses, writes=w.writes, condition=w.condition, log_format=w.log_format
+                        write.addresses,
+                        writes=write.writes,
+                        condition=write.condition,
+                        log_format=write.log_format,
                     )
                 )
-                readers.enter_context(_Reader(hits, w.sink))
+                readers.enter_context(_Reader(hits, write.sink))
                 streams.append(hits)
             log(
                 f"{len(run.targets)} callee(s), {len(run.indirect)} register call(s), "
@@ -485,10 +512,10 @@ class Observer:
             run.seconds = last.t / 1e6
             self.s.sleep(DRAIN)  # the log of the calls before `last` is still on its way
             traces.close()
-        run.dropped = sum(s.dropped for s in streams)
-        run.calls = [c for c in run.calls if c.t <= last.t]
-        run.writes = [w for w in run.writes if w.t <= last.t]
-        run.transitions = [tr for tr in run.transitions if tr.t <= last.t]
+        run.dropped = sum(stream.dropped for stream in streams)
+        run.calls = [recorded_call for recorded_call in run.calls if recorded_call.t <= last.t]
+        run.writes = [write for write in run.writes if write.t <= last.t]
+        run.transitions = [transition for transition in run.transitions if transition.t <= last.t]
         return run
 
 
@@ -507,7 +534,7 @@ def _by_value(mapping: Mapping[int, str]) -> dict[str, tuple[int, ...]]:
     out: dict[str, list[int]] = collections.defaultdict(list)
     for key, value in mapping.items():
         out[value].append(key)
-    return {k: tuple(v) for k, v in out.items()}
+    return {index: tuple(values) for index, values in out.items()}
 
 
 @dataclass(frozen=True)
@@ -531,10 +558,12 @@ def cost(
     """For each count, a soak tracing that many callees, the most-called first, without
     snapshots; 0 arms nothing at all."""
     out = []
-    for k in counts:
-        targets = list(obs.callees)[:k]
-        run = obs.run(targets, seconds=seconds, rate=0, state=state, marks=bool(k), log=log)
-        out.append(Cost(k + bool(k), run.speed, run.fps, len(run.calls) + len(run.transitions)))
+    for callee in counts:
+        targets = list(obs.callees)[:callee]
+        run = obs.run(targets, seconds=seconds, rate=0, state=state, marks=bool(callee), log=log)
+        out.append(
+            Cost(callee + bool(callee), run.speed, run.fps, len(run.calls) + len(run.transitions))
+        )
     return out
 
 
@@ -542,7 +571,7 @@ def batches(targets: Sequence[int], budget: int | None) -> list[tuple[int, ...]]
     """`targets` in runs of at most `budget` breakpoints each (one run without a budget)."""
     if not budget or budget >= len(targets):
         return [tuple(targets)]
-    return [tuple(targets[i : i + budget]) for i in range(0, len(targets), budget)]
+    return [tuple(targets[start : start + budget]) for start in range(0, len(targets), budget)]
 
 
 @dataclass(frozen=True)
@@ -572,49 +601,57 @@ def by_pair(runs: Sequence[Run]) -> list[PairCalls]:
     entries: collections.Counter[tuple[int, Pair]] = collections.Counter()
     seconds: dict[Pair, float] = collections.defaultdict(float)
     order: dict[Pair, None] = {}
-    for r, run in enumerate(runs):
+    for index, run in enumerate(runs):
         for pair, since, until in run.timeline():
-            entries[r, pair] += 1
+            entries[index, pair] += 1
             seconds[pair] += (until - since) / 1e6
             order.setdefault(pair, None)
     calls: dict[tuple[Pair, int], list[Call]] = collections.defaultdict(list)
     traced: dict[int, list[int]] = collections.defaultdict(list)
-    for r, run in enumerate(runs):
-        for va in run.traced():
-            traced[va].append(r)
-        for c in run.calls:
-            calls[c.pair, c.callee].append(c)
-            order.setdefault(c.pair, None)
+    for index, run in enumerate(runs):
+        for address in run.traced():
+            traced[address].append(index)
+        for call in run.calls:
+            calls[call.pair, call.callee].append(call)
+            order.setdefault(call.pair, None)
     out = []
     for pair in order:
         callees = []
-        for (p, va), cs in calls.items():
-            if p != pair:
+        for (call_pair, address), call_list in calls.items():
+            if call_pair != pair:
                 continue
-            n = sum(entries[r, pair] for r in traced[va])
-            sites = collections.Counter(c.site for c in cs)
-            a1 = collections.Counter(c.args[1] for c in cs)
-            callees.append(Callee(va, len(cs), len(cs) / n if n else 0.0, dict(sites), dict(a1)))
+            entry_count = sum(entries[run_index, pair] for run_index in traced[address])
+            sites = collections.Counter(call.site for call in call_list)
+            a1 = collections.Counter(call.args[1] for call in call_list)
+            callees.append(
+                Callee(
+                    address,
+                    len(call_list),
+                    len(call_list) / entry_count if entry_count else 0.0,
+                    dict(sites),
+                    dict(a1),
+                )
+            )
         callees.sort(key=lambda c: (-c.count, c.va))
-        total = sum(entries[r, pair] for r in range(len(runs)))
+        total = sum(entries[run_index, pair] for run_index in range(len(runs)))
         out.append(PairCalls(pair, total, seconds[pair], tuple(callees)))
     return out
 
 
-def _pair(p: Pair) -> str:
-    return f"({p[0]},{p[1]})"
+def _pair(pair: Pair) -> str:
+    return f"({pair[0]},{pair[1]})"
 
 
 def _counts(counter: dict[int, int], limit: int, small: bool = False) -> str:
     """`value:count`, the most counted first; `small` values in decimal, as action ids are."""
     top = sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
 
-    def show(k: int) -> str:
+    def show(callee: int) -> str:
         if not small:
-            return f"{k:08X}"
-        return str(k) if k < 0x10000 else f"{k:#x}"
+            return f"{callee:08X}"
+        return str(callee) if callee < 0x10000 else f"{callee:#x}"
 
-    text = " ".join(f"{show(k)}:{n}" for k, n in top[:limit])
+    text = " ".join(f"{show(callee)}:{count}" for callee, count in top[:limit])
     return text + (f" +{len(top) - limit}" if len(top) > limit else "")
 
 
@@ -622,23 +659,31 @@ def report(runs: Sequence[Run], *, sites: int = 3, a1_limit: int = 6) -> str:
     """Per pair, the callees most called first, with their call sites and, when few, their
     a1 values (decimal, as action ids are written); then the pair sequence of the first run."""
     lines = []
-    traced = {va for run in runs for va in run.traced()}
+    traced = {address for run in runs for address in run.traced()}
     calls = sum(len(run.calls) for run in runs)
     lines.append(
         f"{len(runs)} run(s), {len(traced)} callee(s) traced, "
-        f"{sum(r.seconds for r in runs):.1f} emulated s, {calls} call(s)"
+        f"{sum(traced_run.seconds for traced_run in runs):.1f} emulated s, {calls} call(s)"
     )
-    for pc in by_pair(runs):
-        n = sum(c.count for c in pc.callees)
-        lines.append(f"{_pair(pc.pair)}  {pc.entries} entries, {pc.seconds:.1f} s, {n} calls")
-        for c in pc.callees:
-            a1 = f"  a1 {_counts(c.a1, a1_limit, True)}" if len(c.a1) <= a1_limit else ""
+    for pair_calls in by_pair(runs):
+        total = sum(callee.count for callee in pair_calls.callees)
+        lines.append(
+            f"{_pair(pair_calls.pair)}  {pair_calls.entries} entries, {pair_calls.seconds:.1f} s, "
+            f"{total} calls"
+        )
+        for callee in pair_calls.callees:
+            a1_counts = (
+                f"  a1 {_counts(callee.a1, a1_limit, True)}" if len(callee.a1) <= a1_limit else ""
+            )
             lines.append(
-                f"  {c.va:08X} {c.count:6} {c.per_entry:8.1f}/entry  {c.name or '-'}"
-                f"  at {_counts(c.sites, sites)}{a1}"
+                f"  {callee.va:08X} {callee.count:6} {callee.per_entry:8.1f}/entry  "
+                f"{callee.name or '-'}"
+                f"  at {_counts(callee.sites, sites)}{a1_counts}"
             )
     if runs:
-        steps = [f"{_pair(p)} {(b - f) / 1e6:.1f}s" for p, f, b in runs[0].timeline()]
+        steps = [
+            f"{_pair(pair)} {(end - start) / 1e6:.1f}s" for pair, start, end in runs[0].timeline()
+        ]
         lines.append("sequence: " + " -> ".join(steps))
     return "\n".join(lines)
 
@@ -656,17 +701,23 @@ def writes_report(runs: Sequence[Run], *, limit: int = 4) -> str:
     writes first."""
     per: dict[Pair, dict[str, collections.Counter[tuple[int | None, int]]]] = {}
     for run in runs:
-        for w in run.writes:
-            fields = per.setdefault(w.pair, {})
-            fields.setdefault(field_name(w.offset), collections.Counter())[w.function, w.pc] += 1
+        for write in run.writes:
+            fields = per.setdefault(write.pair, {})
+            fields.setdefault(field_name(write.offset), collections.Counter())[
+                write.function, write.pc
+            ] += 1
     lines = []
     for pair, fields in per.items():
         lines.append(f"{_pair(pair)} writes")
         for name, writers in sorted(fields.items()):
             shown = []
-            for (fn, pc), n in writers.most_common(limit):
-                label = f"{fn:08X} {symbols.name(fn) or '-'}" if fn is not None else "?"
-                shown.append(f"{label} @{pc:08X} x{n}")
+            for (function, pc), count in writers.most_common(limit):
+                label = (
+                    f"{function:08X} {symbols.name(function) or '-'}"
+                    if function is not None
+                    else "?"
+                )
+                shown.append(f"{label} @{pc:08X} x{count}")
             more = f" +{len(writers) - limit}" if len(writers) > limit else ""
             lines.append(f"  {name}: " + ", ".join(shown) + more)
     return "\n".join(lines)
@@ -676,19 +727,24 @@ def _show(value: Any) -> str:
     if isinstance(value, float):
         return f"{value:g}"
     if isinstance(value, tuple):
-        return "(" + ",".join(_show(v) for v in value) + ")"
+        return "(" + ",".join(_show(item) for item in value) + ")"
     return f"{value:#x}" if value > 9 else str(value)
 
 
 def changes_report(changes: Sequence[PairChange]) -> str:
     """Each pair change: the fields that moved with it, then those that churn anyway."""
     lines = []
-    for pc in changes:
-        stable = [c for c in pc.changes if not c.churn]
-        noisy = [c.name for c in pc.changes if c.churn]
-        head = f"{_pair(pc.before.pair)} -> {_pair(pc.after.pair)} at {pc.after.t / 1e6:.2f} s"
+    for pair_change in changes:
+        stable = [change for change in pair_change.changes if not change.churn]
+        noisy = [change.name for change in pair_change.changes if change.churn]
+        head = (
+            f"{_pair(pair_change.before.pair)} -> {_pair(pair_change.after.pair)} at "
+            f"{pair_change.after.t / 1e6:.2f} s"
+        )
         lines.append(head)
-        lines.extend(f"  {c.name} {_show(c.before)} -> {_show(c.after)}" for c in stable)
+        lines.extend(
+            f"  {change.name} {_show(change.before)} -> {_show(change.after)}" for change in stable
+        )
         if noisy:
             lines.append("  churning: " + " ".join(noisy))
     return "\n".join(lines)
@@ -745,14 +801,14 @@ class Frame:
 
 def frame_format(entity: int) -> str:
     """What the frame breakpoint logs: the clock and each field of `Frame`, in hex."""
-    return " ".join(["{usec}", *(f"{{[{entity + off:#x},{n}]}}" for off, n in _FRAME_REFS)])
+    return " ".join(["{usec}", *(f"{{[{entity + off:#x},{size}]}}" for off, size in _FRAME_REFS)])
 
 
 def parse_frame(hit: Hit, start: int) -> Frame | None:
     """A hit logged in `frame_format`; None for any other line."""
     try:
         usec, pair, x, y, z, yaw, walls, stuck, clip, speed, entry, scale = (
-            int(f, 16) for f in (hit.message or "").split()
+            int(word, 16) for word in (hit.message or "").split()
         )
     except ValueError:
         return None
@@ -775,25 +831,25 @@ def parse_frame(hit: Hit, start: int) -> Frame | None:
     )
 
 
-def track(s: Session, entity: int, seconds: float) -> list[Frame]:
+def track(session: Session, entity: int, seconds: float) -> list[Frame]:
     """Every AI frame of big monster `entity` for `seconds` emulated seconds, from one log-only
     breakpoint: the game keeps running."""
     out: list[Frame] = []
-    start = s.client.evaluate("usec")
+    start = session.client.evaluate("usec")
     condition = f"s2 == {entity:#x}"
-    with s.client.trace(
+    with session.client.trace(
         [a.MONSTER_AI_STEP_CALL], condition=condition, log_format=frame_format(entity)
     ) as hits:
         while not out or out[-1].t < seconds:
             try:
                 hit = hits.next(DRAIN)
             except (TimeoutError, Disconnected):
-                if (s.client.evaluate("usec") - start) % WRAP > (seconds + 1) * 1e6:
+                if (session.client.evaluate("usec") - start) % WRAP > (seconds + 1) * 1e6:
                     break
                 continue
-            f = parse_frame(hit, start)
-            if f is not None:
-                out.append(f)
+            frame = parse_frame(hit, start)
+            if frame is not None:
+                out.append(frame)
     return out
 
 
@@ -807,65 +863,69 @@ class Leg:
     @property
     def path(self) -> float:
         """Units travelled in x and z."""
-        fs = self.frames
-        return sum(math.hypot(q.x - p.x, q.z - p.z) for p, q in zip(fs, fs[1:], strict=False))
+        leg_frames = self.frames
+        return sum(
+            math.hypot(later.x - earlier.x, later.z - earlier.z)
+            for earlier, later in zip(leg_frames, leg_frames[1:], strict=False)
+        )
 
     @property
     def turn(self) -> int:
         """YAW units turned, signed, the short way each frame."""
-        fs = self.frames
+        leg_frames = self.frames
         return sum(
-            ((q.yaw - p.yaw + 0x8000) & 0xFFFF) - 0x8000 for p, q in zip(fs, fs[1:], strict=False)
+            ((later.yaw - earlier.yaw + 0x8000) & 0xFFFF) - 0x8000
+            for earlier, later in zip(leg_frames, leg_frames[1:], strict=False)
         )
 
     @property
     def wall(self) -> Frame | None:
         """The first frame with a wall touched."""
-        return next((f for f in self.frames if f.walls), None)
+        return next((frame for frame in self.frames if frame.walls), None)
 
 
 def legs(frames: Sequence[Frame]) -> list[Leg]:
     """`frames` cut wherever the entry changes or its clip restarts."""
     out: list[list[Frame]] = []
-    for f in frames:
+    for frame in frames:
         last = out[-1][-1] if out else None
-        if last is None or f.entry != last.entry or f.clip < last.clip:
-            out.append([f])
+        if last is None or frame.entry != last.entry or frame.clip < last.clip:
+            out.append([frame])
         else:
-            out[-1].append(f)
-    return [Leg(fs[0].entry, tuple(fs)) for fs in out]
+            out[-1].append(frame)
+    return [Leg(leg_frames[0].entry, tuple(leg_frames)) for leg_frames in out]
 
 
 def write_frames(frames: Iterable[Frame], path: Path) -> None:
-    with path.open("w", newline="") as f:
-        out = csv.writer(f)
+    with path.open("w", newline="") as handle:
+        out = csv.writer(handle)
         out.writerow(FRAME_FIELDS)
-        for fr in frames:
-            out.writerow([getattr(fr, name) for name in FRAME_FIELDS])
+        for frame in frames:
+            out.writerow([getattr(frame, name) for name in FRAME_FIELDS])
 
 
 def read_frames(path: Path) -> list[Frame]:
     """`write_frames`' file."""
-    with path.open(newline="") as f:
-        return [_frame(r) for r in csv.DictReader(f)]
+    with path.open(newline="") as handle:
+        return [_frame(row) for row in csv.DictReader(handle)]
 
 
-def _frame(r: Mapping[str, str]) -> Frame:
+def _frame(row: Mapping[str, str]) -> Frame:
     i, x = int, float
     return Frame(
-        x(r["t"]),
-        i(r["main"]),
-        i(r["sub"]),
-        x(r["x"]),
-        x(r["y"]),
-        x(r["z"]),
-        i(r["yaw"]),
-        i(r["walls"]),
-        i(r["stuck"]),
-        x(r["clip"]),
-        x(r["speed"]),
-        i(r["entry"]),
-        x(r["scale"]),
+        x(row["t"]),
+        i(row["main"]),
+        i(row["sub"]),
+        x(row["x"]),
+        x(row["y"]),
+        x(row["z"]),
+        i(row["yaw"]),
+        i(row["walls"]),
+        i(row["stuck"]),
+        x(row["clip"]),
+        x(row["speed"]),
+        i(row["entry"]),
+        x(row["scale"]),
     )
 
 
@@ -873,12 +933,17 @@ def legs_report(found: Sequence[Leg]) -> str:
     """One line per leg: entry, cursor span, frames, path, turn, the first wall touched."""
     lines = ["entry  clip from->to  frames   path  turn deg  pairs        wall"]
     for leg in found:
-        fs = leg.frames
-        pairs = " ".join(dict.fromkeys(_pair((f.main, f.sub)) for f in fs))
-        w = leg.wall
-        wall = f"{w.walls:#010x} class {2 if w.stuck else 1} at {w.clip:g}" if w else "-"
+        leg_frames = leg.frames
+        pairs = " ".join(dict.fromkeys(_pair((frame.main, frame.sub)) for frame in leg_frames))
+        wall_hit = leg.wall
+        wall = (
+            f"{wall_hit.walls:#010x} class {2 if wall_hit.stuck else 1} at {wall_hit.clip:g}"
+            if wall_hit
+            else "-"
+        )
         lines.append(
-            f"{leg.entry:5d}  {fs[0].clip:6.1f}->{fs[-1].clip:<6.1f} {len(fs):6d} {leg.path:6.0f}"
+            f"{leg.entry:5d}  {leg_frames[0].clip:6.1f}->{leg_frames[-1].clip:<6.1f} "
+            f"{len(leg_frames):6d} {leg.path:6.0f}"
             f"  {leg.turn * 360 / 0x10000:8.1f}  {pairs:12} {wall}"
         )
     return "\n".join(lines)

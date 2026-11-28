@@ -25,10 +25,11 @@ def bits(value: float) -> int:
     return struct.unpack("<I", struct.pack("<f", value))[0]
 
 
-def line(address: int, t: float, pair, args, entry=46, dist=300.0) -> Hit:
-    """A line in `log_format` `t` seconds into the window, the monster `dist` west of the hunter."""
+def line(address: int, timestamp: float, pair, args, entry=46, dist=300.0) -> Hit:
+    """A line in `log_format` `timestamp` seconds into the window, the monster `dist` west of
+    the hunter."""
     words = [
-        (START + round(t * 1e6)) % hits.WRAP,
+        (START + round(timestamp * 1e6)) % hits.WRAP,
         0x0900_0000,  # noaddr: $ra, not read
         pair[0] | pair[1] << 8,
         *args,
@@ -38,48 +39,48 @@ def line(address: int, t: float, pair, args, entry=46, dist=300.0) -> Hit:
         bits(1000.0 + dist),
         bits(2000.0),
     ]
-    return Hit("exec", address, address, False, message=" ".join(f"{w:08x}" for w in words))
+    return Hit("exec", address, address, False, message=" ".join(f"{word:08x}" for word in words))
 
 
-def state(t, pair, to, **kw):
-    return line(STATE, t, pair, (ENT, to[0], to[1], 0), **kw)
+def state(timestamp, pair, next_pair, **kw):
+    return line(STATE, timestamp, pair, (ENT, next_pair[0], next_pair[1], 0), **kw)
 
 
-def spawn(t, pair, attack, **kw):
-    return line(SPAWNER, t, pair, (0, ENT, attack, 0), **kw)
+def spawn(timestamp, pair, attack, **kw):
+    return line(SPAWNER, timestamp, pair, (0, ENT, attack, 0), **kw)
 
 
-def node(t, pair, attack, table, **kw):
-    return line(SETTER, t, pair, (0x0900_9000, ENT, attack, table), **kw)  # noaddr: a node
+def node(timestamp, pair, attack, table, **kw):
+    return line(SETTER, timestamp, pair, (0x0900_9000, ENT, attack, table), **kw)  # noaddr: a node
 
 
-def damage(t, pair, delta, **kw):
-    return line(HP, t, pair, (PLAYER, delta & 0xFFFF_FFFF, 0, 0), **kw)
+def damage(timestamp, pair, delta, **kw):
+    return line(HP, timestamp, pair, (PLAYER, delta & 0xFFFF_FFFF, 0, 0), **kw)
 
 
 KINDS = {STATE: hits.STATE, SPAWNER: hits.SPAWN, SETTER: hits.NODE, HP: hits.HP}
 
 
 def parsed(*raw):
-    events = [hits.parse(h, START, ENT, KINDS) for h in raw]
+    events = [hits.parse(hit, START, ENT, KINDS) for hit in raw]
     assert None not in events
     return events
 
 
 def test_parse():
-    ev = hits.parse(state(1.5, (0, 2), (1, 4), dist=400.0), START, ENT, KINDS)
-    assert ev == hits.Event(hits.STATE, 1.5, (0, 2), 46, 400.0, to=(1, 4))
+    event = hits.parse(state(1.5, (0, 2), (1, 4), dist=400.0), START, ENT, KINDS)
+    assert event == hits.Event(hits.STATE, 1.5, (0, 2), 46, 400.0, to=(1, 4))
     assert hits.parse(spawn(2, (1, 4), 6), START, ENT, KINDS).id == 6
-    n = hits.parse(node(2, (1, 4), 6, OTHER), START, ENT, KINDS)
-    assert (n.id, n.table, n.pair) == (6, OTHER, (1, 4))
+    node_event = hits.parse(node(2, (1, 4), 6, OTHER), START, ENT, KINDS)
+    assert (node_event.id, node_event.table, node_event.pair) == (6, OTHER, (1, 4))
     assert hits.parse(damage(3, (1, 4), -77), START, ENT, KINDS).delta == -77
     assert hits.parse(damage(3, (1, 4), 20), START, ENT, KINDS).delta == 20
     assert hits.parse(spawn(2, (1, 4), 6, entry=-1000), START, ENT, KINDS).entry is None
 
 
 def test_parse_wraps_the_clock():
-    h = state(0.5, (0, 2), (1, 4))
-    assert hits.parse(h, START - 2_000_000 + hits.WRAP, ENT, KINDS).t == pytest.approx(2.5)
+    hit = state(0.5, (0, 2), (1, 4))
+    assert hits.parse(hit, START - 2_000_000 + hits.WRAP, ENT, KINDS).t == pytest.approx(2.5)
 
 
 def test_parse_skips_what_is_not_ours():
@@ -118,36 +119,38 @@ def tag(handle):
 
 
 def test_census_accounts_per_pair():
-    c = hits.census(window(), 10.0, tag=tag)
-    assert sorted(c.pairs) == [(0, 2), (0, 3), (1, 4)]
-    charge = c.pairs[1, 4]
+    census = hits.census(window(), 10.0, tag=tag)
+    assert sorted(census.pairs) == [(0, 2), (0, 3), (1, 4)]
+    charge = census.pairs[1, 4]
     assert (charge.entries, charge.dwell_s) == (1, 2.0)
     assert (charge.spawns, charge.spawn_in_reach, dict(charge.spawn_ids)) == (1, 1, {6: 1})
     assert (charge.nodes, charge.node_in_reach, dict(charge.node_ids)) == (1, 1, {"6": 1})
     assert (charge.hits, charge.hits_in_reach, charge.damage) == (1, 1, 77)
-    wait = c.pairs[0, 3]
+    wait = census.pairs[0, 3]
     assert (wait.entries, wait.dwell_s) == (1, 7.0)
     assert (wait.spawns, wait.spawn_in_reach) == (1, 0)
     assert dict(wait.node_ids) == {"2@t1": 1, "5@shared": 1} and wait.node_in_reach == 0
     assert (wait.hits, wait.damage, wait.deltas) == (2, 49, [-9, -40])
-    assert c.pairs[0, 2].dwell_s == 1.0 and c.pairs[0, 2].entries == 0  # held from the start
-    assert dict(c.trips) == {(0, 3): 1}
-    assert [(e.t, e.delta) for e in c.loose] == [(9.0, -40)]
-    assert dict(c.fired) == {"state": 2, "spawn": 2, "node": 3, "hp": 4}
-    assert (c.total("hits"), c.total("damage"), c.total("entries")) == (3, 126, 2)
-    assert c.warnings == []
+    assert (
+        census.pairs[0, 2].dwell_s == 1.0 and census.pairs[0, 2].entries == 0
+    )  # held from the start
+    assert dict(census.trips) == {(0, 3): 1}
+    assert [(event.t, event.delta) for event in census.loose] == [(9.0, -40)]
+    assert dict(census.fired) == {"state": 2, "spawn": 2, "node": 3, "hp": 4}
+    assert (census.total("hits"), census.total("damage"), census.total("entries")) == (3, 126, 2)
+    assert census.warnings == []
 
 
 def test_reach_is_the_callers():
-    c = hits.census(window(), 10.0, reach=1000.0, tag=tag)
-    assert c.pairs[0, 3].spawn_in_reach == 1 and c.reach == 1000.0
+    census = hits.census(window(), 10.0, reach=1000.0, tag=tag)
+    assert census.pairs[0, 3].spawn_in_reach == 1 and census.reach == 1000.0
     narrow = hits.census(window(), 10.0, reach=500.0, tag=tag)
     assert narrow.pairs[1, 4].spawn_in_reach == 0 and narrow.pairs[1, 4].hits_in_reach == 1
 
 
 def test_a_hit_belongs_to_the_pair_that_built_the_node():
     # the move ended 1 s before the hunter was hit: the node outlived it
-    c = hits.census(
+    census = hits.census(
         parsed(
             node(1.0, (3, 3), 1, PRIMARY),
             state(1.5, (3, 3), (0, 1)),
@@ -157,35 +160,44 @@ def test_a_hit_belongs_to_the_pair_that_built_the_node():
         6.0,
         tag=tag,
     )
-    assert c.pairs[3, 3].damage == 50 and c.pairs[0, 1].damage == 50
-    assert [e.t for e in c.loose] == [5.0]
+    assert census.pairs[3, 3].damage == 50 and census.pairs[0, 1].damage == 50
+    assert [event.t for event in census.loose] == [5.0]
 
 
 def test_ids_fall_back_to_the_spawner():
-    c = hits.census(parsed(spawn(1, (1, 4), 6), spawn(2, (1, 4), 6)), 3.0)
-    assert dict(c.pairs[1, 4].ids) == {"6": 2}
+    census = hits.census(parsed(spawn(1, (1, 4), 6), spawn(2, (1, 4), 6)), 3.0)
+    assert dict(census.pairs[1, 4].ids) == {"6": 2}
 
 
 def test_no_events_is_an_empty_census():
-    c = hits.census([], 5.0)
-    assert c.pairs == {} and c.total("hits") == 0
-    assert [w.split(" ")[1] for w in c.warnings] == ["state", "spawn", "node", "hp"]
+    census = hits.census([], 5.0)
+    assert census.pairs == {} and census.total("hits") == 0
+    assert [warning.split(" ")[1] for warning in census.warnings] == [
+        "state",
+        "spawn",
+        "node",
+        "hp",
+    ]
 
 
 def test_warnings_name_each_breakpoint_that_logged_nothing():
     only_state = hits.census(parsed(state(1, (0, 2), (1, 4))), 5.0)
-    assert [w.split(" ")[1] for w in only_state.warnings] == ["spawn", "node", "hp"]
+    assert [warning.split(" ")[1] for warning in only_state.warnings] == ["spawn", "node", "hp"]
     assert "no attack spawned in 5 s, or it did not take" in only_state.warnings[0]
     nodes = hits.census(parsed(state(1, (0, 2), (1, 4)), node(2, (1, 4), 6, PRIMARY)), 5.0)
-    assert any("nodes were built but the spawner logged nothing" in w for w in nodes.warnings)
+    assert any(
+        "nodes were built but the spawner logged nothing" in warning for warning in nodes.warnings
+    )
     spawns = hits.census(parsed(state(1, (0, 2), (1, 4)), spawn(2, (1, 4), 6, dist=10)), 5.0)
-    assert any("no node was built" in w for w in spawns.warnings)
-    assert any("1 spawn(s) in reach and not one HP change" in w for w in spawns.warnings)
+    assert any("no node was built" in warning for warning in spawns.warnings)
+    assert any(
+        "1 spawn(s) in reach and not one HP change" in warning for warning in spawns.warnings
+    )
 
 
 def test_report():
-    c = hits.census(window(), 10.0, tag=tag)
-    lines = hits.report(c).splitlines()
+    census = hits.census(window(), 10.0, tag=tag)
+    lines = hits.report(census).splitlines()
     assert lines[0].split() == [
         "pair",
         "entries",
@@ -210,9 +222,9 @@ def test_report():
 
 
 def test_json_round():
-    c = hits.census(window(), 10.0, tag=tag)
-    c.skipped = 2
-    doc = json.loads(json.dumps(c.to_json()))
+    census = hits.census(window(), 10.0, tag=tag)
+    census.skipped = 2
+    doc = json.loads(json.dumps(census.to_json()))
     assert doc["pairs"]["1,4"]["damage"] == 77 and doc["pairs"]["0,3"]["hit_deltas"] == [-40, -9]
     assert doc["pairs"]["0,3"]["node_ids"] == {"2@t1": 1, "5@shared": 1}
     assert doc["fired"] == {"state": 2, "spawn": 2, "node": 3, "hp": 4}
@@ -229,10 +241,10 @@ def test_json_round():
 
 
 def test_target_for_em75_needs_no_game():
-    t = hits.target(int(a.TIGREX_VTABLE))
-    assert t.spawner == SPAWNER and t.species == 75
-    assert t.kinds == {STATE: "state", SPAWNER: "spawn", SETTER: "node", HP: "hp"}
-    assert t.tag(PRIMARY) == "@09001000"  # noaddr: a synthetic handle
+    target = hits.target(int(a.TIGREX_VTABLE))
+    assert target.spawner == SPAWNER and target.species == 75
+    assert target.kinds == {STATE: "state", SPAWNER: "spawn", SETTER: "node", HP: "hp"}
+    assert target.tag(PRIMARY) == "@09001000"  # noaddr: a synthetic handle
     with pytest.raises(hits.NoSpawner, match="not em75's.*--data"):
         hits.target(int(a.POPO_VTABLE))
 
@@ -241,10 +253,11 @@ def test_target_from_the_game(game):
     from mhfu.em.abi import Engine
 
     engine = Engine.load(game)
-    t = hits.target(engine.owners[75].vtable.va, game)
-    assert t.spawner == SPAWNER and t.species == 75
-    assert sorted(set(t.tags.values())) == ["", "@t1", "@t2", "@t3", "@t4"]
-    assert t.tag(0x09D6_1250) == "" and t.tag(0x09D6_1780) == "@t2"  # noaddr: em75's tables
+    target = hits.target(engine.owners[75].vtable.va, game)
+    assert target.spawner == SPAWNER and target.species == 75
+    assert sorted(set(target.tags.values())) == ["", "@t1", "@t2", "@t3", "@t4"]
+    plain, marked = target.tag(0x09D6_1250), target.tag(0x09D6_1780)  # noaddr: em75's tables
+    assert plain == "" and marked == "@t2"
     seven = hits.target(engine.owners[7].vtable.va, game)
     assert seven.species == 7 and seven.spawner != SPAWNER
     for species in (1, 33):
@@ -262,16 +275,18 @@ def emulated_clock(fake, script):
     call (as test_observe's)."""
     calls = [0]
 
-    async def evaluate(ws, msg):
-        n = calls[0] = calls[0] + 1
-        await script(n)
-        await fake._reply(ws, msg, uintValue=START + 250_000 * (n - 1), floatValue="0")
+    async def evaluate(websocket, msg):
+        call_number = calls[0] = calls[0] + 1
+        await script(call_number)
+        await fake._reply(
+            websocket, msg, uintValue=START + 250_000 * (call_number - 1), floatValue="0"
+        )
 
     fake._table["cpu.evaluate"] = evaluate
 
 
-async def bkp(fake, address, h):
-    await fake.log(f"BKP PC={address:08x}: {h.message}")
+async def bkp(fake, address, hit):
+    await fake.log(f"BKP PC={address:08x}: {hit.message}")
 
 
 @pytest.fixture
@@ -288,14 +303,16 @@ def quest(fake):
     return fake
 
 
-def test_run_arms_four_breakpoints_and_counts_what_they_log(s, quest, monkeypatch):
+def test_run_arms_four_breakpoints_and_counts_what_they_log(live_session, quest, monkeypatch):
     monkeypatch.setattr(hits, "DRAIN", 0.02)
-    monster = BigMonster(s.mem, ENT)
+    monster = BigMonster(live_session.mem, ENT)
     seen = {}
 
-    async def script(n):
-        if n == 2:
-            seen.update({addr: bp for addr, bp in quest.breakpoints.items()})
+    async def script(read_count):
+        if read_count == 2:
+            seen.update(
+                {addr: armed_breakpoint for addr, armed_breakpoint in quest.breakpoints.items()}
+            )
             await bkp(quest, STATE, state(0.3, (0, 2), (1, 4)))
             await bkp(quest, SPAWNER, spawn(0.4, (1, 4), 6, dist=500))
             await bkp(quest, SETTER, node(0.4, (1, 4), 6, PRIMARY, dist=500))
@@ -304,20 +321,20 @@ def test_run_arms_four_breakpoints_and_counts_what_they_log(s, quest, monkeypatc
             await quest.log(f"BKP PC={SPAWNER:08x}: garbage")
 
     emulated_clock(quest, script)
-    c = hits.run(s, monster, hits.Target(SPAWNER, 75, TAGS), 2.0)
+    census = hits.run(live_session, monster, hits.Target(SPAWNER, 75, TAGS), 2.0)
     assert sorted(seen) == sorted([STATE, SPAWNER, SETTER, HP])
     condition = f"a0 == {ENT:#x} || a1 == {ENT:#x} || a0 == {PLAYER:#x}"
-    assert {bp["condition"] for bp in seen.values()} == {condition}
-    assert not any(bp["enabled"] for bp in seen.values())
+    assert {armed_breakpoint["condition"] for armed_breakpoint in seen.values()} == {condition}
+    assert not any(armed_breakpoint["enabled"] for armed_breakpoint in seen.values())
     assert not quest.breakpoints
-    assert c.ended == "time" and c.seconds == pytest.approx(2.0, abs=0.3)
-    assert c.pairs[1, 4].damage == 77 and c.pairs[1, 4].spawn_in_reach == 1
-    assert dict(c.pairs[1, 4].node_ids) == {"6": 1}
-    assert c.skipped == 2 and c.dropped == 0
-    assert c.warnings == []
+    assert census.ended == "time" and census.seconds == pytest.approx(2.0, abs=0.3)
+    assert census.pairs[1, 4].damage == 77 and census.pairs[1, 4].spawn_in_reach == 1
+    assert dict(census.pairs[1, 4].node_ids) == {"6": 1}
+    assert census.skipped == 2 and census.dropped == 0
+    assert census.warnings == []
 
 
-def test_run_ends_when_the_keeper_says(s, quest, monkeypatch):
+def test_run_ends_when_the_keeper_says(live_session, quest, monkeypatch):
     monkeypatch.setattr(hits, "DRAIN", 0.02)
     emulated_clock(quest, lambda n: _nothing())
     asked = []
@@ -326,8 +343,10 @@ def test_run_ends_when_the_keeper_says(s, quest, monkeypatch):
         asked.append(1)
         return "dead" if len(asked) == 2 else "ok"
 
-    c = hits.run(s, BigMonster(s.mem, ENT), hits.Target(SPAWNER), 30.0, keep=keep)
-    assert c.ended == "dead" and len(asked) == 2 and c.seconds < 4.0
+    census = hits.run(
+        live_session, BigMonster(live_session.mem, ENT), hits.Target(SPAWNER), 30.0, keep=keep
+    )
+    assert census.ended == "dead" and len(asked) == 2 and census.seconds < 4.0
     assert not quest.breakpoints
 
 
@@ -335,65 +354,69 @@ async def _nothing():
     return None
 
 
-def test_run_refuses_a_breakpoint_that_did_not_arm(s, quest, monkeypatch):
+def test_run_refuses_a_breakpoint_that_did_not_arm(live_session, quest, monkeypatch):
     monkeypatch.setattr(hits, "DRAIN", 0.02)
 
-    async def only_one(ws, msg):
+    async def only_one(websocket, msg):
         armed = {"address": STATE, "enabled": False, "log": True, "condition": None}
-        await quest._reply(ws, msg, breakpoints=[{**armed, "logFormat": None, "symbol": None}])
+        await quest._reply(
+            websocket, msg, breakpoints=[{**armed, "logFormat": None, "symbol": None}]
+        )
 
     quest._table["cpu.breakpoint.list"] = only_one
     emulated_clock(quest, lambda n: _nothing())
     with pytest.raises(RuntimeError, match="breakpoints not armed"):
-        hits.run(s, BigMonster(s.mem, ENT), hits.Target(SPAWNER), 1.0)
+        hits.run(live_session, BigMonster(live_session.mem, ENT), hits.Target(SPAWNER), 1.0)
     assert not quest.breakpoints
 
 
 # --- the keeper ---
 
 
-def keeper(s, quest, summoned, **kw):
-    return hits.Keeper(s, BigMonster(s.mem, ENT), lambda: summoned.append(1), **kw)
+def keeper(live_session, quest, summoned, **kw):
+    return hits.Keeper(
+        live_session, BigMonster(live_session.mem, ENT), lambda: summoned.append(1), **kw
+    )
 
 
-def test_keeper_ends_the_window_when_the_hunter_dies_or_leaves(s, quest):
-    k = keeper(s, quest, [])
-    assert k() == "ok"
+def test_keeper_ends_the_window_when_the_hunter_dies_or_leaves(live_session, quest):
+    keep = keeper(live_session, quest, [])
+    assert keep() == "ok"
     quest.poke("H", PLAYER + a.ENTITY.HP, 0)
-    assert [k(), k(), k()] == ["ok", "ok", "dead"]
+    assert [keep(), keep(), keep()] == ["ok", "ok", "dead"]
     quest.poke("H", PLAYER + a.ENTITY.HP, 10)
-    assert k() == "ok"  # three in a row, not three in all
+    assert keep() == "ok"  # three in a row, not three in all
     quest.poke("H", a.AREA_INDEX, AREA + 1)
-    assert k() == "left"
+    assert keep() == "left"
 
 
-def test_keeper_leaves_the_monster_alone_without_engage(s, quest):
+def test_keeper_leaves_the_monster_alone_without_engage(live_session, quest):
     summoned = []
     quest.poke("H", ENT + a.ENTITY.SECTION, AREA + 1)
-    assert keeper(s, quest, summoned)() == "ok" and summoned == []
+    assert keeper(live_session, quest, summoned)() == "ok" and summoned == []
 
 
-def test_keeper_brings_it_back_when_far_out_of_section_or_idle(s, quest):
+def test_keeper_brings_it_back_when_far_out_of_section_or_idle(live_session, quest):
     summoned = []
-    k = keeper(s, quest, summoned, engage=True)
+    keep = keeper(live_session, quest, summoned, engage=True)
     quest.poke("3f", ENT + a.ENTITY.POSITION, 400.0, 0.0, 0.0)
-    assert k() == "ok" and summoned == []  # near, out of combat: not yet
+    assert keep() == "ok" and summoned == []  # near, out of combat: not yet
     quest.poke("3f", ENT + a.ENTITY.POSITION, 3000.0, 0.0, 0.0)
     quest.poke("B", ENT + a.ENTITY.COMBAT_MODE, 1)
-    k()
-    assert len(summoned) == 1 and k.summons == 1  # in combat and far
+    keep()
+    assert len(summoned) == 1 and keep.summons == 1  # in combat and far
     quest.poke("3f", ENT + a.ENTITY.POSITION, 400.0, 0.0, 0.0)
-    k()
+    keep()
     assert len(summoned) == 1  # in combat and near
     quest.poke("H", ENT + a.ENTITY.SECTION, AREA + 1)
-    k()
+    keep()
     assert len(summoned) == 2  # out of the section
     quest.poke("H", ENT + a.ENTITY.SECTION, AREA)
     quest.poke("B", ENT + a.ENTITY.COMBAT_MODE, 0)
     for _ in range(hits.Keeper.IDLE - 1):
-        k()
+        keep()
     assert len(summoned) == 2
-    k()
+    keep()
     assert len(summoned) == 3  # out of combat for IDLE looks
 
 
@@ -407,8 +430,8 @@ def cli(quest, clock, monkeypatch, tmp_path):
     monkeypatch.setattr(Session, "launch", lambda *a, **kw: Session.attach(quest.port, timeout=5))
     monkeypatch.delenv("MHFU_DATA", raising=False)
 
-    async def script(n):
-        if n == 3:
+    async def script(read_count):
+        if read_count == 3:
             await bkp(quest, STATE, state(0.3, (0, 2), (1, 4)))
             await bkp(quest, SPAWNER, spawn(0.4, (1, 4), 6, dist=500))
             await bkp(quest, SETTER, node(0.4, (1, 4), 6, PRIMARY, dist=500))

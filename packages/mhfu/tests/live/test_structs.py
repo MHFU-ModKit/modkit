@@ -11,35 +11,39 @@ MONSTER = a.RAM.start + 0x90_0000  # a heap address inside the `ram` fixture
 
 
 def test_entity(ram):
-    e = Entity(ram, MONSTER)
-    e.hp, e.position, e.species = 900, (1.0, 2.0, 3.0), 0x4B
+    entity = Entity(ram, MONSTER)
+    entity.hp, entity.position, entity.species = 900, (1.0, 2.0, 3.0), 0x4B
     rotation = [0.0] * 12
     rotation[8], rotation[10] = 1.0, 1.0  # forward (1, 0, 1)
-    e.rotation = tuple(rotation)
-    assert (e.hp, e.position, e.species) == (900, (1.0, 2.0, 3.0), 0x4B)
-    assert math.degrees(e.facing) == pytest.approx(45)
+    entity.rotation = tuple(rotation)
+    assert (entity.hp, entity.position, entity.species) == (900, (1.0, 2.0, 3.0), 0x4B)
+    assert math.degrees(entity.facing) == pytest.approx(45)
 
 
 def test_slot_actions(ram):
-    e = Entity(ram, MONSTER)
-    e.anim_input = (0x413, 0x4DB, 0x5A3)
-    assert e.slot_actions is None  # not a known executor species
-    e.vtable = a.TIGREX_VTABLE
-    assert (e.name, e.action, e.slot_actions) == ("Tigrex", 0x2B, (0x2B, 0x2B, 0x2B))
+    entity = Entity(ram, MONSTER)
+    entity.anim_input = (0x413, 0x4DB, 0x5A3)
+    assert entity.slot_actions is None  # not a known executor species
+    entity.vtable = a.TIGREX_VTABLE
+    assert (entity.name, entity.action, entity.slot_actions) == ("Tigrex", 0x2B, (0x2B, 0x2B, 0x2B))
 
 
 def test_resize(ram):
-    e = Entity(ram, MONSTER)
-    e.resize(1.5)
-    assert (e.size_scale, e.render_scale, e.size_radius) == (1.5, (1.5, 1.5, 1.5), 1.5)
+    entity = Entity(ram, MONSTER)
+    entity.resize(1.5)
+    assert (entity.size_scale, entity.render_scale, entity.size_radius) == (
+        1.5,
+        (1.5, 1.5, 1.5),
+        1.5,
+    )
 
 
 def test_player(ram):
-    g = Game(ram)
-    assert not g.player.loaded
-    g.player.vtable = a.PLAYER_ENTITY_VTABLE
-    assert g.player.loaded
-    assert g.player.base == a.PLAYER_ENTITY
+    game = Game(ram)
+    assert not game.player.loaded
+    game.player.vtable = a.PLAYER_ENTITY_VTABLE
+    assert game.player.loaded
+    assert game.player.base == a.PLAYER_ENTITY
 
 
 def test_monsters_skip_gaps_and_slot_0(ram):
@@ -47,15 +51,18 @@ def test_monsters_skip_gaps_and_slot_0(ram):
     registry[0] = a.ACTION_EXECUTOR  # slot 0 holds a stale code address
     registry[2], registry[7] = MONSTER, MONSTER + 0x2000
     Game(ram).registry = tuple(registry)
-    assert {k: e.base for k, e in Game(ram).monsters().items()} == {2: MONSTER, 7: MONSTER + 0x2000}
+    assert {slot: entity.base for slot, entity in Game(ram).monsters().items()} == {
+        2: MONSTER,
+        7: MONSTER + 0x2000,
+    }
 
 
 def test_text(ram):
-    g = Game(ram)
-    assert g.text() == ""
+    game = Game(ram)
+    assert game.text() == ""
     ram.write(MONSTER, "Hallo Jäger\nZeile\0rest".encode())
-    g.dialog_text = MONSTER
-    assert g.text() == "Hallo Jäger\nZeile"
+    game.dialog_text = MONSTER
+    assert game.text() == "Hallo Jäger\nZeile"
 
 
 def test_quest_card(ram):
@@ -73,28 +80,28 @@ def test_card_fields_stop_at_the_next():
 
 
 def test_quest(ram):
-    q = Game(ram).quest
-    q.timer = 36000
-    first, second = q.targets
+    quest = Game(ram).quest
+    quest.timer = 36000
+    first, second = quest.targets
     second.em_id, second.count = 0x4B, 2
-    assert q.timer == 36000
+    assert quest.timer == 36000
     assert (second.em_id, second.count) == (0x4B, 2)
     assert first.base + a.QUEST_TARGET.size == second.base
     first.em_id = 0x14D  # an empty group does not count
-    assert q.target_species == {0x4B}
+    assert quest.target_species == {0x4B}
 
 
 def test_quest_records(ram):
     data = MONSTER
     ram.write_u32(data + a.QUEST_DATA.LIST_A, 0x100)
-    for i, record in enumerate([0x200, 0x240]):
-        node = data + 0x100 + i * a.QUEST_LIST_NODE.size
+    for index, record in enumerate([0x200, 0x240]):
+        node = data + 0x100 + index * a.QUEST_LIST_NODE.size
         ram.write_u32(node + a.QUEST_LIST_NODE.HEADER, 0x300)
         ram.write_u32(node + a.QUEST_LIST_NODE.RECORD, record)
-        ram.write_u16(data + record + a.QUEST_RECORD.EM_ID, 0x46 + i)
-    q = Game(ram).quest
-    q.records = data
-    assert [r.em_id for r in q.data.monsters()] == [0x46, 0x47]
+        ram.write_u16(data + record + a.QUEST_RECORD.EM_ID, 0x46 + index)
+    quest = Game(ram).quest
+    quest.records = data
+    assert [monster_record.em_id for monster_record in quest.data.monsters()] == [0x46, 0x47]
 
 
 def test_species(ram):

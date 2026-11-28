@@ -82,8 +82,8 @@ def test_named_address(game, capsys):
 
 
 def test_switch(game, capsys):
-    ovl = game.em(75)
-    s = next(iter(Code(ovl, ovl.text).switches.values()))
-    head, *cases = run(capsys, "switch", hex(s.jr), "--overlay", "em75")
-    assert head.startswith(f"jr 0x{s.jr:08X}  table 0x{s.table:08X}")
-    assert [int(c.split()[1], 16) for c in cases] == list(s.targets)
+    ovl = game.species_overlay(75)
+    switch = next(iter(Code(ovl, ovl.text).switches.values()))
+    head, *cases = run(capsys, "switch", hex(switch.jr), "--overlay", "em75")
+    assert head.startswith(f"jr 0x{switch.jr:08X}  table 0x{switch.table:08X}")
+    assert [int(case.split()[1], 16) for case in cases] == list(switch.targets)

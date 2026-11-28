@@ -52,8 +52,8 @@ NATIVE = (
 
 
 def program():
-    def read(pc):
-        return NATIVE[pc - N] if 0 <= pc - N < len(NATIVE) else script.SENTINEL
+    def read(address):
+        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
 
     body0, end0 = lift.routine(read, N, ROW)
     body1, _ = lift.routine(read, N + 0x10, ROW)
@@ -66,15 +66,15 @@ def program():
         ir.Header("h0", ["base_l", None, "walk_l"], tuple(range(17)), N + 0x38),
         ir.Blob(NATIVE[0x44:0x4C], N + 0x44),
     ]
-    p = ir.Program(ROW, N, items, N + len(NATIVE))
-    return p, asm.assemble(p)
+    ir_program = ir.Program(ROW, N, items, N + len(NATIVE))
+    return ir_program, asm.assemble(ir_program)
 
 
 def edited():
     """The program with a new enter in front of base_0, which moves its other instructions."""
-    p, _ = program()
-    edit.put(p, "base_0", [edit.insn("enter", 0, 9, 0)], 0)
-    return p, asm.assemble(p)
+    ir_program, _ = program()
+    edit.put(ir_program, "base_0", [edit.insn("enter", 0, 9, 0)], 0)
+    return ir_program, asm.assemble(ir_program)
 
 
 STICK = bytes.fromhex(
@@ -114,8 +114,8 @@ def fields(raw):
 
 
 def test_golden_stick():
-    p, img = program()
-    assert container(p, img, 0, origin=False) == STICK
+    ir_program, img = program()
+    assert container(ir_program, img, 0, origin=False) == STICK
     magic, version, row, words = fields(STICK)
     assert (magic, version, row, words[1]) == (b"MHAI", 1, ROW, 0)
     assert words[2:] == [0x40, 76, 0x90, 5, 0xA8, 1, 0xB0, 0, 0xB0, 0]
@@ -124,31 +124,43 @@ def test_golden_stick():
 
 
 def test_golden_full():
-    p, img = program()
-    assert container(p, img, LOAD) == FULL
+    ir_program, img = program()
+    assert container(ir_program, img, LOAD) == FULL
     magic, version, row, words = fields(FULL)
     assert (magic, version, row, words[1]) == (b"MHAI", 1, ROW, LOAD)
-    assert words[0] == int.from_bytes(hashlib.sha1(img.at(0)).digest()[:4], "little")
+    assert words[0] == int.from_bytes(hashlib.sha1(img.placed_at(0)).digest()[:4], "little")
     assert words[2:] == [0x40, 76, 0x90, 5, 0xA8, 1, 0xB0, 11, 0x108, 7]
     assert len(FULL) == 0x108 + 7 * 16
 
 
 def test_the_id_is_the_images_at_base_0():
-    p, img = program()
-    ids = {fields(container(p, img, load))[3][0] for load in (0, LOAD, N)}
+    ir_program, img = program()
+    ids = {fields(container(ir_program, img, load))[3][0] for load in (0, LOAD, N)}
     assert len(ids) == 1
     other, other_img = edited()
     assert fields(container(other, other_img))[3][0] not in ids
 
 
 def test_read_back():
-    c = Container.read(FULL)
-    p, img = program()
-    assert (c.row, c.load, c.head.extent, c.image) == (ROW, LOAD, len(FULL), img.at(LOAD))
-    assert c.relocs == tuple(img.relocs) == (40, 44, 48, 56, 64)
-    assert c.patches == ((N + 0x38, HEADER),) and c.headers == {N + 0x38: LOAD + HEADER}
-    assert c.origin == tuple(sorted(img.origin.items())) and len(c.origin) == 11
-    assert [(i.native - N, i.offset, i.size, i.kind) for i in c.items] == [
+    read_container = Container.read(FULL)
+    ir_program, img = program()
+    assert (
+        read_container.row,
+        read_container.load,
+        read_container.head.extent,
+        read_container.image,
+    ) == (ROW, LOAD, len(FULL), img.placed_at(LOAD))
+    assert read_container.relocs == tuple(img.relocs) == (40, 44, 48, 56, 64)
+    assert read_container.patches == ((N + 0x38, HEADER),) and read_container.headers == {
+        N + 0x38: LOAD + HEADER
+    }
+    assert (
+        read_container.origin == tuple(sorted(img.origin.items()))
+        and len(read_container.origin) == 11
+    )
+    assert [
+        (item.native - N, item.offset, item.size, item.kind) for item in read_container.items
+    ] == [
         (0x00, 0, 16, Kind.ROUTINE),
         (0x10, 16, 16, Kind.ROUTINE),
         (0x20, 32, 8, Kind.DATA),
@@ -157,7 +169,7 @@ def test_read_back():
         (0x38, 56, 12, Kind.HEADER),
         (0x44, 68, 8, Kind.BLOB),
     ]
-    assert c.entry(LOAD + HEADER) == LOAD
+    assert read_container.entry(LOAD + HEADER) == LOAD
 
 
 def test_read_ignores_what_follows():
@@ -165,19 +177,19 @@ def test_read_ignores_what_follows():
 
 
 def test_a_stick_container_has_no_maps_and_loads_anywhere():
-    c = Container.read(STICK)
-    assert (c.load, c.origin, c.items) == (0, (), ())
-    assert c.patches == ((N + 0x38, HEADER),) and c.entry(HEADER) == 0
-    p, img = program()
-    placed = c.place(LOAD)
-    assert placed == container(p, img, LOAD, origin=False)
-    assert Container.read(placed).image == img.at(LOAD)
-    assert c.place(0) == STICK
+    read_container = Container.read(STICK)
+    assert (read_container.load, read_container.origin, read_container.items) == (0, (), ())
+    assert read_container.patches == ((N + 0x38, HEADER),) and read_container.entry(HEADER) == 0
+    ir_program, img = program()
+    placed = read_container.place(LOAD)
+    assert placed == container(ir_program, img, LOAD, origin=False)
+    assert Container.read(placed).image == img.placed_at(LOAD)
+    assert read_container.place(0) == STICK
 
 
-def poke(raw, at, value, size=4):
+def poke(raw, offset, value, size=4):
     out = bytearray(raw)
-    out[at : at + size] = value.to_bytes(size, "little")
+    out[offset : offset + size] = value.to_bytes(size, "little")
     return bytes(out)
 
 
@@ -202,25 +214,37 @@ def test_read_refuses(raw, why):
 
 
 def test_rebase_and_native():
-    c = Container.read(FULL)
-    at = LOAD
+    read_container = Container.read(FULL)
+    address = LOAD
     found = {
-        N: at,  # an instruction start
-        N + 0x04: at + 4,
-        N + 0x0A: at + 0x0A,  # the end of base_0's last instruction
-        N + 0x16: at + 0x16,  # a marker
-        N + 0x24: at + 0x24,  # inside the route
-        N + 0x2C: at + 0x2C,  # inside a list
-        N + 0x38: at + 0x38,  # a header
+        N: address,  # an instruction start
+        N + 0x04: address + 4,
+        N + 0x0A: address + 0x0A,  # the end of base_0's last instruction
+        N + 0x16: address + 0x16,  # a marker
+        N + 0x24: address + 0x24,  # inside the route
+        N + 0x2C: address + 0x2C,  # inside a list
+        N + 0x38: address + 0x38,  # a header
     }
     for native, image in found.items():
-        assert c.rebase(native) == image
-        assert c.native(image) == native
+        assert read_container.rebase(native) == image
+        assert read_container.native(image) == native
     for native in (N + 0x0C, N + 0x13, N + 0x40, N + 0x44, N - 4, N + 0x4C, N + 0x1000):
-        assert c.rebase(native) is None  # a tail, mid-instruction, a header's inside, a blob, out
-    for image in (at + 0x0C, at + 0x13, at + 0x44, at - 4, at + 76, at + 0x1000):
-        assert c.native(image) is None
-    assert all(c.native(c.rebase(n)) == n for n, _ in c.origin)
+        assert (
+            read_container.rebase(native) is None
+        )  # a tail, mid-instruction, a header's inside, a blob, out
+    for image in (
+        address + 0x0C,
+        address + 0x13,
+        address + 0x44,
+        address - 4,
+        address + 76,
+        address + 0x1000,
+    ):
+        assert read_container.native(image) is None
+    assert all(
+        read_container.native(read_container.rebase(native_address)) == native_address
+        for native_address, _ in read_container.origin
+    )
 
 
 def test_native_is_the_lowest_of_several():
@@ -238,13 +262,13 @@ def test_names_cover_the_entity_words():
 # ---- a game to push into
 
 
-def ent(k):
-    return ENT + 0x1000 * k
+def ent(entity_index):
+    return ENT + 0x1000 * entity_index
 
 
-def state(k=0, **over):
-    s = ScriptState(
-        ent(k),
+def state(entity_index=0, **over):
+    script_state = ScriptState(
+        ent(entity_index),
         ROW,
         N + 0x38,
         (N + 4, N + 8, N + 0x16, N + 0x1C),
@@ -260,32 +284,32 @@ def state(k=0, **over):
         N + 0x12,
         1,
     )
-    return replace(s, **over)
+    return replace(script_state, **over)
 
 
-def entity_image(s):
+def entity_image(script_state):
     raw = bytearray(0x800)
 
     def put(field, *values):
         layout(field.type).pack_into(raw, field, *values)
 
-    put(E.SPECIES, s.species)
-    put(E.SCRIPT_WAKE, s.wake)
-    put(E.SCRIPT_PENDING, s.pending)
-    put(E.SCRIPT_CONTEXT, s.context)
-    put(E.SCRIPT_HEADER, s.header)
-    put(E.SCRIPT_PCS, *s.pcs)
-    put(E.SCRIPT_INT_08, s.interrupts[0x08])
-    put(E.SCRIPT_INT_02, s.interrupts[0x02])
-    put(E.SCRIPT_INT_04, s.interrupts[0x04])
-    put(E.SCRIPT_CALL_RETURN, s.call_return)
-    put(E.SCRIPT_RET_RETURN, s.ret_return)
-    put(E.SCRIPT_ROUTE, s.route)
-    put(E.SCRIPT_DEEP_RETURN, s.deep_return)
-    put(E.SCRIPT_LOOP_RETURN, s.loop_return)
-    put(E.SCRIPT_BASE, s.base)
-    put(E.SCRIPT_WAIT, s.wait)
-    put(E.SCRIPT_SPOT_RETURN, s.spot_return)
+    put(E.SPECIES, script_state.species)
+    put(E.SCRIPT_WAKE, script_state.wake)
+    put(E.SCRIPT_PENDING, script_state.pending)
+    put(E.SCRIPT_CONTEXT, script_state.context)
+    put(E.SCRIPT_HEADER, script_state.header)
+    put(E.SCRIPT_PCS, *script_state.pcs)
+    put(E.SCRIPT_INT_08, script_state.interrupts[0x08])
+    put(E.SCRIPT_INT_02, script_state.interrupts[0x02])
+    put(E.SCRIPT_INT_04, script_state.interrupts[0x04])
+    put(E.SCRIPT_CALL_RETURN, script_state.call_return)
+    put(E.SCRIPT_RET_RETURN, script_state.ret_return)
+    put(E.SCRIPT_ROUTE, script_state.route)
+    put(E.SCRIPT_DEEP_RETURN, script_state.deep_return)
+    put(E.SCRIPT_LOOP_RETURN, script_state.loop_return)
+    put(E.SCRIPT_BASE, script_state.base)
+    put(E.SCRIPT_WAIT, script_state.wait)
+    put(E.SCRIPT_SPOT_RETURN, script_state.spot_return)
     return bytes(raw)
 
 
@@ -296,28 +320,28 @@ def row_at():
 def parts(states=(), *, words=None):
     """Address and bytes of the synthetic game: the native region, the row, the registry, the
     entities."""
-    slots = [s.entity for s in states]
+    slots = [script_state.entity for script_state in states]
     registry = u32s(0, *slots, *[0] * (20 - len(slots)))
     return [
         (N, NATIVE),
         (row_at(), u32s(*(words or [N + 0x38] * 17))),
         (int(a.ENTITY_REGISTRY), registry),
-        *((s.entity, entity_image(s)) for s in states),
+        *((script_state.entity, entity_image(script_state)) for script_state in states),
     ]
 
 
 def world(states=(), **kw):
-    images = [Image(data, at) for at, data in parts(states, **kw)]
+    images = [Image(data, address) for address, data in parts(states, **kw)]
     return Space([*images, Image(bytes(inject.PUSH_SIZE), PUSH)])
 
 
-def make_plan(mem, p, img):
+def make_plan(mem, ir_program, img):
     snap = inject._snapshot(mem, ROW)
-    return inject.plan(p, img, snap.live, snap.row_words, snap.home)
+    return inject.plan(ir_program, img, snap.live, snap.row_words, snap.home)
 
 
-def row_words_at(mem, at):
-    return list(struct.unpack("<17I", mem.read(at, 68)))
+def row_words_at(mem, address):
+    return list(struct.unpack("<17I", mem.read(address, 68)))
 
 
 def row_words(mem):
@@ -330,7 +354,7 @@ def pushed_world(*states, **kw):
     return mem
 
 
-def at(addr):
+def pushed_address(addr):
     """Where the unedited program has the native address in the pushed image."""
     return LOAD + addr - N
 
@@ -340,11 +364,13 @@ def at(addr):
 
 def test_plan_fresh_push():
     mem = world([state(0), state(1, context=0x00)])
-    p, img = program()
-    plan = make_plan(mem, p, img)
-    assert [w.what for w in plan.writes[:2]] == ["container", f"row {ROW} headers"]
+    ir_program, img = program()
+    plan = make_plan(mem, ir_program, img)
+    assert [write.what for write in plan.writes[:2]] == ["container", f"row {ROW} headers"]
     assert plan.writes[0].at == PUSH and plan.writes[0].data == FULL
-    assert plan.notes == tuple(f"entity 0x{ent(k):08X} rebased" for k in (0, 1))
+    assert plan.notes == tuple(
+        f"entity 0x{ent(entity_index):08X} rebased" for entity_index in (0, 1)
+    )
     pushed = apply(mem, plan)
     assert pushed.mismatched == []
     assert mem.read(PUSH, len(FULL)) == FULL
@@ -362,23 +388,28 @@ def test_plan_fresh_push():
 
 def test_plan_writes_what_changes_in_runs():
     mem = world([state(0)])
-    p, img = program()
-    plan = make_plan(mem, p, img)
+    ir_program, img = program()
+    plan = make_plan(mem, ir_program, img)
     first, *rest = plan.writes[2:]
     assert first.at == ent(0) + int(E.SCRIPT_HEADER)
-    labels = [label for w in (first, *rest) for _, label in w.pieces]
+    labels = [label for write in (first, *rest) for _, label in write.pieces]
     assert labels[0] == f"SCRIPT_HEADER 0x{N + 0x38:08X} -> 0x{LOAD + HEADER:08X}"
-    assert [len(w.pieces) for w in (first, *rest)] == [6, 1, 1, 1]  # runs of the words that moved
+    assert [len(write.pieces) for write in (first, *rest)] == [
+        6,
+        1,
+        1,
+        1,
+    ]  # runs of the words that moved
     assert len(labels) == 9  # the header, four PCs, an interrupt start, two returns, the route
     assert len(first.guards) == 2  # every word and the base, then the context byte
-    assert all(not w.guards for w in rest)
+    assert all(not write.guards for write in rest)
 
 
 def test_plan_restarts_what_cannot_map():
-    s = state(0, pcs=(N + 4, N + 8, N + 0x0C, N + 0x1C), pending=0x12, base=2)
-    mem = world([s])
-    p, img = program()
-    plan = make_plan(mem, p, img)
+    script_state = state(0, pcs=(N + 4, N + 8, N + 0x0C, N + 0x1C), pending=0x12, base=2)
+    mem = world([script_state])
+    ir_program, img = program()
+    plan = make_plan(mem, ir_program, img)
     assert plan.notes == (
         f"entity 0x{ent(0):08X} restarted: SCRIPT_PCS[2] 0x{N + 0x0C:08X} has no place in the "
         "new script",
@@ -391,8 +422,8 @@ def test_plan_restarts_what_cannot_map():
 
 
 def test_plan_counts_the_stuck_words():
-    s = state(0, pcs=(N + 4, N + 0x0C, N + 0x0D, N + 0x1C))
-    plan = make_plan(world([s]), *program())
+    script_state = state(0, pcs=(N + 4, N + 0x0C, N + 0x0D, N + 0x1C))
+    plan = make_plan(world([script_state]), *program())
     assert "SCRIPT_PCS[1] 0x" in plan.notes[0] and "and 1 more" in plan.notes[0]
 
 
@@ -452,15 +483,15 @@ class Reads(Space):
         return super().read(address, size)
 
 
-def staged(at=AT, raw=STICK, span=SPAN):
-    """Zeros around `raw` placed at `at`, its image relocated as the framework stages it."""
-    mem = Image(bytes(span), at - span // 2)
-    mem.write(at, Container.read(raw).place(at + inject.IMAGE_OFF))
+def staged(address=AT, raw=STICK, span=SPAN):
+    """Zeros around `raw` placed at `address`, its image relocated as the framework stages it."""
+    mem = Image(bytes(span), address - span // 2)
+    mem.write(address, Container.read(raw).place(address + inject.IMAGE_OFF))
     return mem
 
 
-def header_in(at=AT, offset=HEADER):
-    return at + inject.IMAGE_OFF + offset
+def header_in(address=AT, offset=HEADER):
+    return address + inject.IMAGE_OFF + offset
 
 
 def test_around_finds_a_stick_container():
@@ -556,7 +587,7 @@ def test_around_reads_few_requests():
 
 
 def stick_world(*states):
-    images = [Image(data, at) for at, data in parts(states)]
+    images = [Image(data, address) for address, data in parts(states)]
     return Space([*images, Image(bytes(inject.PUSH_SIZE), PUSH), staged()])
 
 
@@ -570,10 +601,14 @@ def test_status_names_a_stick_container():
 
     now = inject.status(mem, find)
     box = inject.around(mem, header_in())
-    assert [(m.pushed, m.container) for m in now.monsters] == [(False, None), (False, box.head)]
+    assert [(monster.pushed, monster.container) for monster in now.monsters] == [
+        (False, None),
+        (False, box.head),
+    ]
     assert asked == [N + 0x38, header_in()]
     assert (
-        now.container is None and [m.container for m in inject.status(mem).monsters] == [None] * 2
+        now.container is None
+        and [monster.container for monster in inject.status(mem).monsters] == [None] * 2
     )
 
 
@@ -602,13 +637,13 @@ def test_plan_maps_the_spot_return():
 def test_plan_repushes_over_the_old_container():
     mem = pushed_world(state(0), state(1), state(2))
     mem.write_u32(ent(1) + int(E.SCRIPT_PCS), LOAD + 0x0C)  # a place only the old image has
-    p, img = edited()
-    plan = make_plan(mem, p, img)
+    ir_program, img = edited()
+    plan = make_plan(mem, ir_program, img)
     assert plan.writes[0].guards == ((PUSH, FULL[: inject.GUARD]),)
-    assert [n.rpartition(" ")[2] for n in plan.notes] == ["rebased", "script", "rebased"]
+    assert [note.rpartition(" ")[2] for note in plan.notes] == ["rebased", "script", "rebased"]
     assert "restarted: SCRIPT_PCS[0] 0x" in plan.notes[1]
     apply(mem, plan)
-    assert Container.read(mem.read(PUSH, len(plan.writes[0].data))).image == img.at(LOAD)
+    assert Container.read(mem.read(PUSH, len(plan.writes[0].data))).image == img.placed_at(LOAD)
     got = live_script.read(mem, ent(0))
     assert got.header == LOAD + HEADER
     assert got.pcs == (LOAD + 8, LOAD + 12, LOAD + 0x16, LOAD + 0x1C)  # N + 4, N + 8 moved on
@@ -629,10 +664,10 @@ def test_plan_repush_of_the_same_script_changes_no_entity():
 
 def test_plan_takes_a_stick_container():
     mem = world([state(0)])
-    p, img = program()
+    ir_program, img = program()
     snap = inject._snapshot(mem, ROW)
-    plan = inject.plan(p, Container.read(STICK), snap.live, snap.row_words, snap.home)
-    assert plan.writes[0].data == container(p, img, LOAD, origin=False)
+    plan = inject.plan(ir_program, Container.read(STICK), snap.live, snap.row_words, snap.home)
+    assert plan.writes[0].data == container(ir_program, img, LOAD, origin=False)
     assert plan.notes[0].startswith(f"entity 0x{ent(0):08X} restarted: SCRIPT_PCS[0]")
     assert "and 7 more" in plan.notes[0]
     apply(mem, plan)  # no maps: every monster restarts, at the base routine
@@ -642,25 +677,27 @@ def test_plan_takes_a_stick_container():
 
 
 def test_plan_takes_over_a_staged_container():
-    on = AT + inject.IMAGE_OFF  # the stick image, every word of the monster in it
-    s = state(
+    staged_load = AT + inject.IMAGE_OFF  # the stick image, every word of the monster in it
+    script_state = state(
         0,
         header=header_in(),
-        pcs=(on + 4, on + 8, on + 0x16, on + 0x1C),
-        interrupts={0x08: on + 0x10, 0x02: 0, 0x04: 0},
-        call_return=on + 0x16,
-        route=on + 0x24,
-        loop_return=on + 0x12,
+        pcs=(staged_load + 4, staged_load + 8, staged_load + 0x16, staged_load + 0x1C),
+        interrupts={0x08: staged_load + 0x10, 0x02: 0, 0x04: 0},
+        call_return=staged_load + 0x16,
+        route=staged_load + 0x24,
+        loop_return=staged_load + 0x12,
     )
-    images = [Image(data, at) for at, data in parts([s], words=[header_in()] * 17)]
+    images = [
+        Image(data, address) for address, data in parts([script_state], words=[header_in()] * 17)
+    ]
     mem = Space([*images, Image(bytes(inject.PUSH_SIZE), PUSH), staged()])
-    p, img = edited()
+    ir_program, img = edited()
     snap = inject._snapshot(mem, ROW)
-    found = inject._staged(mem, p, snap)
-    assert [(b.row, b.load) for b in found] == [(ROW, on)]
+    found = inject._staged(mem, ir_program, snap)
+    assert [(box.row, box.load) for box in found] == [(ROW, staged_load)]
     with pytest.raises(Refused, match="none of row"):  # what a push did before it looked around
-        inject.plan(p, img, snap.live, snap.row_words, snap.home)
-    plan = inject.plan(p, img, snap.live, snap.row_words, snap.home, found)
+        inject.plan(ir_program, img, snap.live, snap.row_words, snap.home)
+    plan = inject.plan(ir_program, img, snap.live, snap.row_words, snap.home, found)
     assert plan.notes[0].startswith(f"entity 0x{ent(0):08X} restarted: SCRIPT_PCS[0]")
     apply(mem, plan)  # a stick container has no maps: its monsters restart at the base routine
     got = live_script.read(mem, ent(0))
@@ -672,14 +709,14 @@ def test_plan_takes_over_a_staged_container():
 
 
 def test_guards_cover_the_row_the_entities_and_the_home():
-    p, img = program()
+    ir_program, img = program()
 
     def dump(mem):
         return mem.read(PUSH, len(FULL)), mem.read(row_at(), 68), mem.read(ent(0), 0x800)
 
     def stale(change):
         mem = world([state(0)])
-        plan = make_plan(mem, p, img)
+        plan = make_plan(mem, ir_program, img)
         change(mem)
         held = dump(mem)
         with pytest.raises(Refused, match="does not hold what this plan was built against"):
@@ -695,49 +732,49 @@ def test_guards_cover_the_row_the_entities_and_the_home():
 
 
 def test_foreign_block_refuses():
-    p, img = program()
+    ir_program, img = program()
     words = [N + 0x38] * 17
     with pytest.raises(Refused, match="no script container"):
-        inject.plan(p, img, [], words, b"\x7fELF" + bytes(60))
+        inject.plan(ir_program, img, [], words, b"\x7fELF" + bytes(60))
     with pytest.raises(Refused, match="no script container"):
-        inject.plan(p, img, [], words, bytes(15) + b"\x01" + bytes(48))
+        inject.plan(ir_program, img, [], words, bytes(15) + b"\x01" + bytes(48))
 
 
 def test_other_rows_container_refuses():
-    p, img = program()
-    other = container(replace(p, row=ROW + 1), img, LOAD)
+    ir_program, img = program()
+    other = container(replace(ir_program, row=ROW + 1), img, LOAD)
     with pytest.raises(Refused, match=f"row {ROW + 1}'s script, not row {ROW}'s"):
-        inject.plan(p, img, [], [N + 0x38] * 17, other)
+        inject.plan(ir_program, img, [], [N + 0x38] * 17, other)
 
 
 def test_a_cut_container_refuses():
-    p, img = program()
+    ir_program, img = program()
     with pytest.raises(Refused, match="does not read"):
-        inject.plan(p, img, [], [N + 0x38] * 17, FULL[:100])
+        inject.plan(ir_program, img, [], [N + 0x38] * 17, FULL[:100])
     with pytest.raises(Refused, match="version 2"):
-        inject.plan(p, img, [], [N + 0x38] * 17, poke(FULL, 4, 2, 2))
+        inject.plan(ir_program, img, [], [N + 0x38] * 17, poke(FULL, 4, 2, 2))
 
 
 def test_too_big_refuses(monkeypatch):
-    p, img = program()
+    ir_program, img = program()
     monkeypatch.setattr(inject, "PUSH_SIZE", len(FULL) - 1)
     with pytest.raises(Refused, match=f"holds {len(FULL) - 1}"):
-        inject.plan(p, img, [], [N + 0x38] * 17, bytes(16))
+        inject.plan(ir_program, img, [], [N + 0x38] * 17, bytes(16))
     monkeypatch.setattr(inject, "PUSH_SIZE", len(FULL))
-    inject.plan(p, img, [], [N + 0x38] * 17, bytes(16))
+    inject.plan(ir_program, img, [], [N + 0x38] * 17, bytes(16))
 
 
 @pytest.mark.parametrize("words", [[0] * 17, [0x1234] * 17, [N + 0x44] * 17])
 def test_no_header_word_of_the_row_refuses(words):
-    p, img = program()
+    ir_program, img = program()
     with pytest.raises(Refused, match=f"none of row {ROW}'s header words"):
-        inject.plan(p, img, [], words, bytes(16))
+        inject.plan(ir_program, img, [], words, bytes(16))
 
 
 def test_a_row_is_17_words():
-    p, img = program()
+    ir_program, img = program()
     with pytest.raises(ValueError, match="17 header words"):
-        inject.plan(p, img, [], [N + 0x38] * 16, bytes(16))
+        inject.plan(ir_program, img, [], [N + 0x38] * 16, bytes(16))
 
 
 # ---- restoring
@@ -835,8 +872,8 @@ class Emu:
         def trip():
             until = time.monotonic() + 5
             while time.monotonic() < until:
-                if (bp := self.fake.breakpoints.get(a.SCRIPT_TICK)) is not None:
-                    self.conditions.append(bp["condition"])
+                if (armed := self.fake.breakpoints.get(a.SCRIPT_TICK)) is not None:
+                    self.conditions.append(armed["condition"])
                     self.run(self.fake.execute(a.SCRIPT_TICK))
                     return
                 time.sleep(0.005)
@@ -846,7 +883,7 @@ class Emu:
         return thread
 
     def events(self):
-        return [m["event"] for m in self.fake.received]
+        return [message["event"] for message in self.fake.received]
 
     def close(self):
         self.run(self.fake.__aexit__(None, None, None))
@@ -857,9 +894,9 @@ class Emu:
 
 @pytest.fixture
 def emu():
-    e = Emu()
-    yield e
-    e.close()
+    emulator = Emu()
+    yield emulator
+    emulator.close()
 
 
 def play(emu, states=(), **kw):
@@ -874,28 +911,28 @@ def test_push_status_restore(emu):
         state(1, pcs=(N + 4, N + 8, N + 0x0C, N + 0x1C)),
         state(2, species=ROW + 1, header=N + 0x44),
     ]
-    p, img = program()
-    with play(emu, states) as s:
-        before = inject.status(s.mem)
+    ir_program, img = program()
+    with play(emu, states) as push_session:
+        before = inject.status(push_session.mem)
         assert before.mapped and before.container is None and not before.foreign
-        assert before.rows == {} and [m.pushed for m in before.monsters] == [False] * 3
+        assert before.rows == {} and [monster.pushed for monster in before.monsters] == [False] * 3
 
         ticking = emu.tick()
-        pushed = inject.push(s, p, img)
+        pushed = inject.push(push_session, ir_program, img)
         ticking.join()
         assert pushed.mismatched == [] and "stopped at SCRIPT_TICK" in pushed.where
         assert emu.conditions == [f"a0 == {ent(0):#x} || a0 == {ent(1):#x}"]
         assert not emu.fake.breakpoints and not emu.fake.stepping
         assert emu.get(PUSH, len(FULL)) == FULL
-        assert live_script.read(s.mem, ent(0)).header == LOAD + HEADER
-        assert live_script.read(s.mem, ent(1)).pcs == (LOAD,) * 4
+        assert live_script.read(push_session.mem, ent(0)).header == LOAD + HEADER
+        assert live_script.read(push_session.mem, ent(1)).pcs == (LOAD,) * 4
         assert emu.get(ent(2), 0x800) == entity_image(states[2])
 
-        now = inject.status(s.mem)
+        now = inject.status(push_session.mem)
         assert now.container is not None and now.container.row == ROW and now.mapped
         assert (now.container.load, now.container.extent) == (LOAD, len(FULL))
         assert now.rows == {ROW: tuple(range(17))}
-        assert [(m.slot, m.species, m.pushed) for m in now.monsters] == [
+        assert [(monster.slot, monster.species, monster.pushed) for monster in now.monsters] == [
             (1, ROW, True),
             (2, ROW, True),
             (3, ROW + 1, False),
@@ -903,23 +940,23 @@ def test_push_status_restore(emu):
         assert now.monsters[0].pc == LOAD + 8  # context 0x20 resumes at pcs[1]
 
         ticking = emu.tick()
-        done = inject.restore(s, ROW)
+        done = inject.restore(push_session, ROW)
         ticking.join()
         assert done.mismatched == [] and not emu.fake.stepping and not emu.fake.breakpoints
-        assert live_script.read(s.mem, ent(0)) == state(0)
-        got = live_script.read(s.mem, ent(1))
+        assert live_script.read(push_session.mem, ent(0)) == state(0)
+        got = live_script.read(push_session.mem, ent(1))
         assert got.header == N + 0x38 and got.pcs == (N,) * 4
         assert emu.get(row_at(), 68) == u32s(*[N + 0x38] * 17)
         assert emu.get(PUSH, inject.GUARD) == bytes(inject.GUARD)
-        after = inject.status(s.mem)
+        after = inject.status(push_session.mem)
         assert after.container is None and after.rows == {}
-        assert not any(m.pushed for m in after.monsters)
+        assert not any(monster.pushed for monster in after.monsters)
 
 
 def test_push_pauses_when_no_monster_ticks(emu):
-    p, img = program()
-    with play(emu, [state(0)]) as s:
-        pushed = inject.push(s, p, img, timeout=0.2)
+    ir_program, img = program()
+    with play(emu, [state(0)]) as push_session:
+        pushed = inject.push(push_session, ir_program, img, timeout=0.2)
     assert pushed.where == "the game, paused" and pushed.mismatched == []
     assert "cpu.breakpoint.add" in emu.events() and not emu.fake.stepping
     assert emu.get(PUSH, len(FULL)) == FULL
@@ -927,18 +964,20 @@ def test_push_pauses_when_no_monster_ticks(emu):
 
 
 def test_status_does_not_look_around_a_pushed_container(emu):
-    p, img = program()
-    with play(emu, [state(0)]) as s:
-        inject.push(s, p, img, timeout=0.2)
-        now = inject.status(s.mem, lambda header: pytest.fail("asked"))
+    ir_program, img = program()
+    with play(emu, [state(0)]) as push_session:
+        inject.push(push_session, ir_program, img, timeout=0.2)
+        now = inject.status(push_session.mem, lambda header: pytest.fail("asked"))
     assert now.container is not None
-    assert [(m.pushed, m.container) for m in now.monsters] == [(True, now.container)]
+    assert [(monster.pushed, monster.container) for monster in now.monsters] == [
+        (True, now.container)
+    ]
 
 
 def test_push_without_a_monster_stops_nowhere(emu):
-    p, img = program()
-    with play(emu) as s:
-        pushed = inject.push(s, p, img)
+    ir_program, img = program()
+    with play(emu) as push_session:
+        pushed = inject.push(push_session, ir_program, img)
     assert pushed.where == "the game, paused" and not emu.fake.stepping
     assert "cpu.breakpoint.add" not in emu.events()
     assert pushed.plan.notes == (f"no live monster runs row {ROW}'s script",)
@@ -946,11 +985,11 @@ def test_push_without_a_monster_stops_nowhere(emu):
 
 
 def test_push_refuses_outside_a_quest(emu):
-    p, img = program()
-    with play(emu, [state(0)], words=[0] * 17) as s:
+    ir_program, img = program()
+    with play(emu, [state(0)], words=[0] * 17) as push_session:
         ticking = emu.tick()
         with pytest.raises(Refused, match="none of row 5's header words"):
-            inject.push(s, p, img, timeout=0.5)
+            inject.push(push_session, ir_program, img, timeout=0.5)
         ticking.join()
     assert not emu.fake.stepping and not emu.fake.breakpoints
     assert emu.get(PUSH, 64) == bytes(64)
@@ -958,8 +997,8 @@ def test_push_refuses_outside_a_quest(emu):
 
 
 def test_push_refuses_a_stale_plan(emu, monkeypatch):
-    p, img = program()
-    with play(emu, [state(0)]) as s:
+    ir_program, img = program()
+    with play(emu, [state(0)]) as push_session:
         real = inject.plan
 
         def stale(*args, **kw):
@@ -970,7 +1009,7 @@ def test_push_refuses_a_stale_plan(emu, monkeypatch):
         monkeypatch.setattr(inject, "plan", stale)
         ticking = emu.tick()
         with pytest.raises(Refused, match="row 5 headers"):
-            inject.push(s, p, img)
+            inject.push(push_session, ir_program, img)
         ticking.join()
     assert not emu.fake.stepping and emu.get(PUSH, 64) == bytes(64)
 
@@ -978,13 +1017,13 @@ def test_push_refuses_a_stale_plan(emu, monkeypatch):
 def test_push_needs_the_64_mb_mode():
     short = Emu(size=PUSH - BASE)
     try:
-        p, img = program()
-        with play(short, [state(0)]) as s:
+        ir_program, img = program()
+        with play(short, [state(0)]) as push_session:
             with pytest.raises(Refused, match="64 MB"):
-                inject.push(s, p, img)
+                inject.push(push_session, ir_program, img)
             with pytest.raises(Refused, match="64 MB"):
-                inject.restore(s, ROW)
-            now = inject.status(s.mem)
+                inject.restore(push_session, ROW)
+            now = inject.status(push_session.mem)
             assert not now.mapped and now.container is None and len(now.monsters) == 1
         assert not short.fake.stepping and "cpu.breakpoint.add" not in short.events()
     finally:
@@ -992,12 +1031,12 @@ def test_push_needs_the_64_mb_mode():
 
 
 def test_status_sees_a_foreign_block(emu):
-    with play(emu) as s:
+    with play(emu) as push_session:
         emu.put(PUSH, b"\x7fELF" + bytes(60))
-        now = inject.status(s.mem)
+        now = inject.status(push_session.mem)
         assert now.foreign and now.container is None
         emu.put(PUSH, poke(FULL, 4, 2, 2)[:64])
-        assert inject.status(s.mem).foreign
+        assert inject.status(push_session.mem).foreign
 
 
 # ---- the game's own scripts
@@ -1006,9 +1045,9 @@ def test_status_sees_a_foreign_block(emu):
 @pytest.fixture(scope="module", params=[75, 1], ids=["em75", "em01"])
 def lifted(game, request):
     """em75 (one header) and em01 (seven, and floats between them), lifted and assembled."""
-    sc = script.Scripts(game, request.param)
-    prog = lift.lift(sc, request.param)
-    return sc, prog, asm.assemble(prog)
+    scripts = script.Scripts(game, request.param)
+    prog = lift.lift(scripts, request.param)
+    return scripts, prog, asm.assemble(prog)
 
 
 FIELDS = {
@@ -1023,28 +1062,33 @@ FIELDS = {
 def planned(plan):
     """Address and value of every word a plan writes."""
     out = {}
-    for w in plan.writes:
-        at = w.at
-        for data, _ in w.pieces:
+    for write in plan.writes:
+        address = write.at
+        for data, _ in write.pieces:
             if len(data) == 4:
-                out[at] = struct.unpack("<I", data)[0]
-            at += len(data)
+                out[address] = struct.unpack("<I", data)[0]
+            address += len(data)
     return out
 
 
 def test_game_container_maps(lifted):
     _, prog, img = lifted
-    c = Container.read(container(prog, img, LOAD))
-    assert c.headers == {va: LOAD + off for va, off in img.headers.items()}
-    assert all(c.native(c.rebase(n)) == n for n, _ in c.origin)
-    assert all(c.entry(h) for h in c.headers.values())
-    for it in c.items:
-        if it.kind in (Kind.TABLE, Kind.DATA):
-            last = it.size - 1
-            assert c.rebase(it.native) == LOAD + it.offset
-            assert c.native(LOAD + it.offset + last) == it.native + last
+    read_container = Container.read(container(prog, img, LOAD))
+    assert read_container.headers == {address: LOAD + off for address, off in img.headers.items()}
+    assert all(
+        read_container.native(read_container.rebase(native_address)) == native_address
+        for native_address, _ in read_container.origin
+    )
+    assert all(read_container.entry(header) for header in read_container.headers.values())
+    for item in read_container.items:
+        if item.kind in (Kind.TABLE, Kind.DATA):
+            last = item.size - 1
+            assert read_container.rebase(item.native) == LOAD + item.offset
+            assert read_container.native(LOAD + item.offset + last) == item.native + last
     stick = Container.read(container(prog, img, 0, origin=False))
-    assert stick.image == img.at(0) and stick.place(LOAD) == container(prog, img, LOAD, False)
+    assert stick.image == img.placed_at(0) and stick.place(LOAD) == container(
+        prog, img, LOAD, False
+    )
 
 
 def test_game_around_finds_every_header(lifted):
@@ -1052,27 +1096,33 @@ def test_game_around_finds_every_header(lifted):
     raw = container(prog, img, 0, origin=False)
     mem = Reads(staged(raw=raw, span=0x20000))
     boxes = [inject.around(mem, header_in(offset=off)) for off in img.headers.values()]
-    assert all(b is not None and b.head.id == Container.read(raw).head.id for b in boxes)
+    assert all(box is not None and box.head.id == Container.read(raw).head.id for box in boxes)
     offsets = img.headers.values()
-    assert all(inject.around(mem, header_in(offset=o), boxes[0]) is boxes[0] for o in offsets)
+    assert all(
+        inject.around(mem, header_in(offset=offset), boxes[0]) is boxes[0] for offset in offsets
+    )
     assert len(img.data) < inject.SCAN
 
 
 def test_game_every_planned_word_is_an_instruction_start(lifted):
-    sc, prog, img = lifted
-    words = [sc.header_at(k, prog.row) for k in range(17)]
+    scripts, prog, img = lifted
+    words = [scripts.header_at(row_index, prog.row) for row_index in range(17)]
     native, states = {}, []
-    for h in prog.headers():
-        native[h.va] = {i.pc: i for r in sc.listing(h.va).routines.values() for i in r.insns}
-        pcs = sorted(native[h.va])
-        for k in range(0, len(pcs) - 3, 4):
-            chunk = tuple(pcs[k : k + 4])
+    for header in prog.headers():
+        native[header.va] = {
+            item.pc: item
+            for routine in scripts.listing(header.va).routines.values()
+            for item in routine.insns
+        }
+        pcs = sorted(native[header.va])
+        for row_index in range(0, len(pcs) - 3, 4):
+            chunk = tuple(pcs[row_index : row_index + 4])
             states.append(
                 replace(
                     state(),
                     entity=ENT + 0x800 * len(states),
                     species=prog.row,
-                    header=h.va,
+                    header=header.va,
                     pcs=chunk,
                     context=0,
                     interrupts={0x08: chunk[0], 0x02: 0, 0x04: 0},
@@ -1083,29 +1133,35 @@ def test_game_every_planned_word_is_an_instruction_start(lifted):
             )
     assert len(states) > 400
     plan = inject.plan(prog, img, states, words, bytes(16))
-    assert plan.notes == tuple(f"entity 0x{s.entity:08X} rebased" for s in states)
+    assert plan.notes == tuple(
+        f"entity 0x{script_state.entity:08X} rebased" for script_state in states
+    )
 
     put = planned(plan)
-    moved_header = {va: LOAD + off for va, off in img.headers.items()}
+    moved_header = {address: LOAD + off for address, off in img.headers.items()}
     at_row = inject._row_at(prog.row)
-    assert [put[at_row + 4 * k] for k in range(17)] == [moved_header[w] for w in words]
-    space = Space([Image(img.at(LOAD), LOAD), sc.ovl])
-    window = range(sc.ovl.text.stop, LOAD + len(img.data))
+    assert [put[at_row + 4 * row_index] for row_index in range(17)] == [
+        moved_header[header_word] for header_word in words
+    ]
+    space = Space([Image(img.placed_at(LOAD), LOAD), scripts.ovl])
+    window = range(scripts.ovl.text.stop, LOAD + len(img.data))
     moved = {}
-    for va, at in moved_header.items():
-        decoded = script.Header.read(space, at, window, range(LOAD, LOAD + len(img.data)))
-        moved[va] = {
-            i.pc: i
-            for r in script.disassemble(space.u8, decoded).routines.values()
-            for i in r.insns
+    for address, moved_address in moved_header.items():
+        decoded = script.Header.read(
+            space, moved_address, window, range(LOAD, LOAD + len(img.data))
+        )
+        moved[address] = {
+            insn.pc: insn
+            for routine in script.disassemble(space.u8, decoded).routines.values()
+            for insn in routine.insns
         }
-        assert len(moved[va]) == len(native[va])
+        assert len(moved[address]) == len(native[address])
     for before in states:
         word = {name: before.entity + int(field) for name, field in FIELDS.items()}
         assert put[word["header"]] == moved_header[before.header]
         old = [*before.pcs, before.interrupts[0x08], before.call_return, before.loop_return]
-        offsets = [word["pcs"] + 4 * k for k in range(4)]
+        offsets = [word["pcs"] + 4 * row_index for row_index in range(4)]
         offsets += [word["int_08"], word["call_return"], word["loop_return"]]
-        for was, at in zip(old, offsets, strict=True):
-            assert put[at] in moved[before.header], hex(put[at])
-            assert moved[before.header][put[at]].raw == native[before.header][was].raw
+        for was, moved_address in zip(old, offsets, strict=True):
+            assert put[moved_address] in moved[before.header], hex(put[moved_address])
+            assert moved[before.header][put[moved_address]].raw == native[before.header][was].raw

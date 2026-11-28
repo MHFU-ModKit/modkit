@@ -125,19 +125,19 @@ class Space(Memory):
     """Several images as one address space; an access must fall inside one of them."""
 
     def __init__(self, images: Iterable[Image]) -> None:
-        self.images = sorted(images, key=lambda i: i.base)
-        for a, b in zip(self.images, self.images[1:], strict=False):
-            if b.base < a.end:
-                raise ValueError(f"{a!r} overlaps {b!r}")
+        self.images = sorted(images, key=lambda image: image.base)
+        for left, right in zip(self.images, self.images[1:], strict=False):
+            if right.base < left.end:
+                raise ValueError(f"{left!r} overlaps {right!r}")
 
     def image(self, address: int) -> Image:
-        for i in self.images:
-            if address in i:
-                return i
+        for image in self.images:
+            if address in image:
+                return image
         raise Unmapped(f"0x{address:08X} is in none of {self.images}")
 
     def __contains__(self, address: object) -> bool:
-        return any(address in i for i in self.images)
+        return any(address in image for image in self.images)
 
     def read(self, address: int, size: int) -> bytes:
         return self.image(address).read(address, size)
@@ -150,7 +150,7 @@ class Space(Memory):
 
     def reader(self) -> Callable[[int], int]:
         """`u8` for a hot loop: the byte at an address, looked up in the images' bytes directly."""
-        spans = [(i.base, i.end, i.data) for i in self.images]
+        spans = [(image.base, image.end, image.data) for image in self.images]
 
         def read(address: int) -> int:
             for base, end, data in spans:
@@ -170,8 +170,8 @@ class Live(Memory):
     def read(self, address: int, size: int) -> bytes:
         try:
             return self.client.read(address, size)
-        except DebuggerError as e:
-            raise Unmapped(f"0x{address:08X}+{size}: {e}") from e
+        except DebuggerError as error:
+            raise Unmapped(f"0x{address:08X}+{size}: {error}") from error
 
     def write(self, address: int, data: bytes) -> None:
         self.client.write(address, data)

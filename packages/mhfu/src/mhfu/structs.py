@@ -26,10 +26,14 @@ the small-monster-shaped AI keeps its own ids there."""
 
 def _named(suffix: str) -> dict[int, str]:
     table = a.table().addresses
-    return {int(v): n.removesuffix(suffix) for n, v in table.items() if n.endswith(suffix)}
+    return {
+        int(value): name.removesuffix(suffix)
+        for name, value in table.items()
+        if name.endswith(suffix)
+    }
 
 
-SPECIES_NAMES = {v: n.replace("_", " ").title() for v, n in _named("_VTABLE").items()}
+SPECIES_NAMES = {value: name.replace("_", " ").title() for value, name in _named("_VTABLE").items()}
 """Entity vtable -> name; the vtable tells a species apart better than ENTITY.SPECIES."""
 
 SPECIES_IDS = {
@@ -104,11 +108,12 @@ class Species(View):
     @property
     def limits(self) -> tuple[tuple[float, ...], tuple[float, ...]]:
         """The distance limits of range sets 0 and 1."""
-        s = self.range_sets
-        return s[0:4], s[8:12]
+        sets = self.range_sets
+        return sets[0:4], sets[8:12]
 
     @classmethod
-    def at(cls, mem: Memory, species: int) -> Species:
+    def for_species(cls, mem: Memory, species: int) -> Species:
+        """The species-table row of `species`."""
         return cls(mem, a.SPECIES_TABLE + species * a.SPECIES.stride)
 
 
@@ -154,8 +159,8 @@ class Entity(View):
     @property
     def facing(self) -> float:
         """Radians in the game's atan2(dx, dz) convention, from the forward row of ROTATION."""
-        r = self.rotation
-        return math.atan2(r[8], r[10])
+        rotation = self.rotation
+        return math.atan2(rotation[8], rotation[10])
 
     @property
     def name(self) -> str:
@@ -171,7 +176,9 @@ class Entity(View):
         """The action id per body slot; None for a species outside EXECUTOR_VTABLES."""
         if self.vtable not in EXECUTOR_VTABLES:
             return None
-        return tuple(input_action(v, k) for k, v in enumerate(self.anim_input))
+        return tuple(
+            input_action(input_value, slot) for slot, input_value in enumerate(self.anim_input)
+        )
 
     def resize(self, scale: float) -> None:
         """Set the drawn size; SIZE_SCALE alone is re-derived every frame."""
@@ -221,8 +228,8 @@ class QuestData(View):
         """The big-monster records, in list order."""
         first, stride = self.base + self.list_a, a.QUEST_LIST_NODE.step
         out = []
-        for i in range(limit):
-            node = QuestListNode(self.mem, first + i * stride)
+        for index in range(limit):
+            node = QuestListNode(self.mem, first + index * stride)
             if node.header == 0:
                 break
             out.append(QuestRecord(self.mem, self.base + node.record))
@@ -241,23 +248,26 @@ class Quest(View):
     @property
     def targets(self) -> list[QuestTarget]:
         first, stride = self.base + a.QUEST.TARGETS, a.QUEST_TARGET.step
-        return [QuestTarget(self.mem, first + i * stride) for i in range(TARGET_GROUPS)]
+        return [QuestTarget(self.mem, first + group * stride) for group in range(TARGET_GROUPS)]
 
     @property
     def target_species(self) -> frozenset[int]:
         """Species of the big-monster target groups that hold a monster."""
-        return frozenset(t.em_id & EM_ID_SPECIES for t in self.targets if t.count)
+        return frozenset(target.em_id & EM_ID_SPECIES for target in self.targets if target.count)
 
     @property
     def data(self) -> QuestData:
         return QuestData(self.mem, self.records)
 
 
-def _text_limits(s: Struct, last: int) -> dict[str, int]:
+def _text_limits(struct: Struct, last: int) -> dict[str, int]:
     """Each text field's room: up to the next field, `last` bytes for the final one."""
-    fields = sorted(s.fields.values())
+    fields = sorted(struct.fields.values())
     ends = [*fields[1:], None]
-    return {f.name: end - f if end else last for f, end in zip(fields, ends, strict=True)}
+    return {
+        struct_field.name: end - struct_field if end else last
+        for struct_field, end in zip(fields, ends, strict=True)
+    }
 
 
 _CARD = _text_limits(a.QUEST_CARD, 64)
@@ -293,7 +303,7 @@ class QuestCard(View):
 
     @property
     def monsters(self) -> list[str]:
-        return [m for m in self._text("MONSTERS").split("\n") if m]
+        return [monster for monster in self._text("MONSTERS").split("\n") if monster]
 
     @property
     def client(self) -> str:
@@ -348,7 +358,7 @@ class Game(View):
         return NpcMenu(self.mem, a.NPC_MENU_STATE)
 
     def species(self, species: int) -> Species:
-        return Species.at(self.mem, species)
+        return Species.for_species(self.mem, species)
 
     def text(self, limit: int = 512) -> str:
         """The dialogue line on screen, whole even while it types out.
@@ -362,7 +372,9 @@ class Game(View):
     def monsters(self) -> dict[int, Entity]:
         """Every entity in registry slots 1..20; the registry is sparse, so nulls are skipped."""
         slots = enumerate(self.registry)
-        return {slot: Entity(self.mem, p) for slot, p in slots if slot and p in a.RAM}
+        return {
+            slot: Entity(self.mem, pointer) for slot, pointer in slots if slot and pointer in a.RAM
+        }
 
 
 # --- rig ---
@@ -413,7 +425,8 @@ class ClipBlock(View):
     flags = u16(a.CLIP_BLOCK.FLAGS)
 
     @classmethod
-    def of(cls, mem: Memory, entity: int, part: int) -> ClipBlock:
+    def at_part(cls, mem: Memory, entity: int, part: int) -> ClipBlock:
+        """The clip block of `part` of the monster at `entity`."""
         assert a.CLIP_BLOCK.size
         return cls(mem, entity + a.ENTITY.CLIP_BLOCKS + part * a.CLIP_BLOCK.size)
 

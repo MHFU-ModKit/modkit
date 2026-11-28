@@ -59,7 +59,7 @@ class Built:
 
     @property
     def ok(self) -> bool:
-        return not any(f.level == "error" for f in self.findings)
+        return not any(finding.level == "error" for finding in self.findings)
 
     runs: Budget | None = field(default=None, repr=False)
 
@@ -72,41 +72,43 @@ class Built:
         return self.runs
 
     @classmethod
-    def of(cls, lift: ir.Program, es: EditSet, intel: SpeciesIntel | None = None) -> Built:
-        """`es` applied to `lift`, vetted and packed. `es` is for `lift`'s row, or lists it in
-        `also`; anything else is a DOC_BUILD finding."""
-        applied = editset.apply(lift, es)
+    def from_lift(
+        cls, lift: ir.Program, edit_set: EditSet, intel: SpeciesIntel | None = None
+    ) -> Built:
+        """`edit_set` applied to `lift`, vetted and packed. `edit_set` is for `lift`'s row, or lists
+        it in `also`; anything else is a DOC_BUILD finding."""
+        applied = editset.apply(lift, edit_set)
         findings = list(applied.findings)
         program = applied.program
         try:
             image = asm.assemble(program)
-        except asm.AssembleError as e:
-            findings.append(Finding("error", "ASSEMBLE", str(e)))
-            return cls(lift.row, lift, es, applied, findings)
+        except asm.AssembleError as error:
+            findings.append(Finding("error", "ASSEMBLE", str(error)))
+            return cls(lift.row, lift, edit_set, applied, findings)
         runs = None
         if program is not lift:  # nothing edited, nothing for the checks to hold to the rules
             runs = Budget(program)
             findings += check.check(program, image, runs)
             if intel is not None:
                 findings += _pairs(program, applied.touched, intel)
-        built = cls(lift.row, lift, es, applied, findings, image, runs=runs)
+        built = cls(lift.row, lift, edit_set, applied, findings, image, runs=runs)
         if built.ok:
             built.container = stick.build(program, image)
             built.id = inject.Head.parse(built.container).id
         return built
 
 
-def _pairs(p: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> list[Finding]:
+def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> list[Finding]:
     """PAIR_UNKNOWN: a new or edited `enter` of a pair the species' intel has no record of, or
     that its census measured as never entered. An unmeasured pair says nothing."""
     if not (intel.has_static or intel.has_census):
         return []
     out = []
-    for r in (r for r in p.routines() if r.name in touched):
-        for n in ir.walk(r.body):
-            if not (isinstance(n, ir.Insn) and n.pc is None and n.op.name == "enter"):
+    for routine in (routine for routine in program.routines() if routine.name in touched):
+        for node in ir.walk(routine.body):
+            if not (isinstance(node, ir.Insn) and node.pc is None and node.op.name == "enter"):
                 continue
-            main, sub = n.args.get("main"), n.args.get("sub")
+            main, sub = node.args.get("main"), node.args.get("sub")
             if not (isinstance(main, int) and isinstance(sub, int)):
                 continue
             known = intel.pair(main, sub)
@@ -117,7 +119,7 @@ def _pairs(p: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> list[F
             else:
                 continue
             text = f"enter ({main}, {sub}): {why}"
-            out.append(Finding("warning", "PAIR_UNKNOWN", text, n.id, r.name))
+            out.append(Finding("warning", "PAIR_UNKNOWN", text, node.id, routine.name))
     return out
 
 
@@ -128,7 +130,7 @@ def lift_row(game: Extracted, overlay: int, row: int) -> ir.Program:
 
 
 def compile(  # noqa: A001
-    bf: BrainFile,
+    brain_file: BrainFile,
     game: Extracted | None,
     row: int,
     *,
@@ -139,14 +141,14 @@ def compile(  # noqa: A001
     builds the game's own bytes. `lift` is the row's lift when the caller has it (then `game`
     is not read), and `intel` the overlay's species intel, which adds PAIR_UNKNOWN; ValueError
     if the overlay does not serve the row, or the intel is another species'."""
-    if intel is not None and intel.host_species != bf.overlay:
+    if intel is not None and intel.host_species != brain_file.overlay:
         raise ValueError(
-            f"the intel is em{intel.host_species:02d}'s, the file em{bf.overlay:02d}'s"
+            f"the intel is em{intel.host_species:02d}'s, the file em{brain_file.overlay:02d}'s"
         )
     if lift is None:
         if game is None:
             raise ValueError("name the game, or give the row's lift")
-        lift = lift_row(game, bf.overlay, row)
+        lift = lift_row(game, brain_file.overlay, row)
     elif lift.row != row:
         raise ValueError(f"the lift is row {lift.row}'s, not row {row}'s")
-    return Built.of(lift, bf.edits(row) or EditSet.of(lift), intel)
+    return Built.from_lift(lift, brain_file.edits(row) or EditSet.from_lift(lift), intel)

@@ -58,15 +58,15 @@ def _overlay(load, words):
     return Overlay(header.ljust(TEXT, b"\0") + text)
 
 
-def _caller(at):
+def _caller(address_of):
     return [
         asm.addiu("sp", "sp", -0x10),
         asm.sw("ra", 0, "sp"),
-        asm.lui("a0", asm.hi(at("DATA"))),
-        asm.addiu("a0", "a0", asm.lo(at("DATA"))),
-        asm.jal(at("leaf")),
+        asm.lui("a0", asm.hi(address_of("DATA"))),
+        asm.addiu("a0", "a0", asm.lo(address_of("DATA"))),
+        asm.jal(address_of("leaf")),
         asm.NOP,
-        asm.jal(at("grown")),
+        asm.jal(address_of("grown")),
         asm.NOP,
         asm.lw("ra", 0, "sp"),
         asm.RET,
@@ -75,34 +75,53 @@ def _caller(at):
 
 
 def _const(*values):
-    return lambda at: [*(asm.li(f"v{k % 2}", v) for k, v in enumerate(values)), asm.RET, asm.NOP]
+    return lambda at: [
+        *(asm.li(f"v{index % 2}", value) for index, value in enumerate(values)),
+        asm.RET,
+        asm.NOP,
+    ]
 
 
 def _build(load, data, funcs):
     """An overlay of `funcs` (name, body), each body given a lookup of the addresses."""
-    at = {"DATA": data}
-    va = load + TEXT + 0x40
+    addresses = {"DATA": data}
+    address = load + TEXT + 0x40
     for name, body in funcs:
-        at[name] = va
-        va += 4 * len(body(lambda _: 0))
-    return _overlay(load, [w for _, body in funcs for w in body(at.__getitem__)]), at
+        addresses[name] = address
+        address += 4 * len(body(lambda _: 0))
+    return _overlay(
+        load, [word for _, body in funcs for word in body(addresses.__getitem__)]
+    ), addresses
 
 
 def _sides():
     leaf = ("leaf", lambda at: [asm.lw("v0", 0x10, "a0"), asm.RET, asm.NOP])
     tail = ("tail", lambda at: [asm.lbu("v0", 0x1E8, "a0"), asm.RET, asm.NOP])
-    jp = [("caller", _caller), leaf, ("grown", _const(1, 2, 3, 4)), tail, ("tweak", _const(5, 6))]
-    eu = [("caller", _caller), leaf, ("new1", _const(7)), ("new2", _const(8))]
-    eu += [("grown", _const(1, 2, 3, 9)), tail, ("tweak", _const(5, 7))]
-    return _build(JP_LOAD, JP_DATA, jp), _build(EU_LOAD, EU_DATA, eu)
+    jp_funcs = [
+        ("caller", _caller),
+        leaf,
+        ("grown", _const(1, 2, 3, 4)),
+        tail,
+        ("tweak", _const(5, 6)),
+    ]
+    eu_funcs = [("caller", _caller), leaf, ("new1", _const(7)), ("new2", _const(8))]
+    eu_funcs += [("grown", _const(1, 2, 3, 9)), tail, ("tweak", _const(5, 7))]
+    return _build(JP_LOAD, JP_DATA, jp_funcs), _build(EU_LOAD, EU_DATA, eu_funcs)
 
 
 def test_match():
-    (jp, at_j), (eu, at_e) = _sides()
-    mod = Module("eboot", jp, eu)
-    assert mod.jp.starts[at_j["caller"]].words == mod.eu.starts[at_e["caller"]].words
-    how = {n: mod.matches.get(at_j[n]) for n in ("caller", "leaf", "grown", "tail", "tweak")}
-    assert {n: m and (m.how, m.eu == at_e[n]) for n, m in how.items()} == {
+    (jp_overlay, jp_addresses), (eu_overlay, eu_addresses) = _sides()
+    mod = Module("eboot", jp_overlay, eu_overlay)
+    assert (
+        mod.jp.starts[jp_addresses["caller"]].words == mod.eu.starts[eu_addresses["caller"]].words
+    )
+    how = {
+        name: mod.matches.get(jp_addresses[name])
+        for name in ("caller", "leaf", "grown", "tail", "tweak")
+    }
+    assert {
+        name: match and (match.how, match.eu == eu_addresses[name]) for name, match in how.items()
+    } == {
         "caller": ("exact", True),
         "leaf": ("exact", True),
         "grown": None,  # a stretch that changed length
@@ -110,10 +129,13 @@ def test_match():
         "tweak": ("order", True),
     }
     assert names._propagate({"eboot": mod}) == {"agree": 2}
-    grown = mod.matches[at_j["grown"]]
-    assert (grown.how, grown.eu, grown.ratio) == ("call", at_e["grown"], 0.833)
-    assert mod.to_eu(at_j["caller"] + 8) == (at_e["caller"] + 8, mod.matches[at_j["caller"]])
-    assert mod.to_eu(at_j["tweak"] + 4) is None  # inside a function that changed
+    grown = mod.matches[jp_addresses["grown"]]
+    assert (grown.how, grown.eu, grown.ratio) == ("call", eu_addresses["grown"], 0.833)
+    assert mod.to_eu(jp_addresses["caller"] + 8) == (
+        eu_addresses["caller"] + 8,
+        mod.matches[jp_addresses["caller"]],
+    )
+    assert mod.to_eu(jp_addresses["tweak"] + 4) is None  # inside a function that changed
 
 
 def test_decomp(tmp_path):
@@ -146,8 +168,10 @@ def test_blank_boot(tmp_path):
     (tmp_path / "PSP_GAME" / "SYSDIR").mkdir(parents=True)
     (tmp_path / "PSP_GAME" / "SYSDIR" / "BOOT.BIN").write_bytes(bytes(64))
     with pytest.raises(FileNotFoundError, match="decrypted EBOOT"):
-        Extracted.find(tmp_path).code(files.JP)
-    assert files.JP.em(75) == 6056 and files.EU.em(75) == files.em_overlay(75)
+        Extracted.find(tmp_path).code(files.JP_RELEASE)
+    assert files.JP_RELEASE.species_file(75) == 6056 and files.EU_RELEASE.species_file(
+        75
+    ) == files.em_overlay(75)
 
 
 def test_symbols_lookups(tmp_path, monkeypatch):
@@ -170,9 +194,9 @@ def _need(var: str) -> Path:
 
 @pytest.fixture(scope="module")
 def table():
-    eu = Extracted.find(_need("MHFU_DATA"))
-    jp = Extracted.find(_need("MHP2G_DATA"))
-    return names.build(eu, jp, Decomp.find(_need("MHP2G_DECOMP")))
+    eu_data = Extracted.find(_need("MHFU_DATA"))
+    jp_data = Extracted.find(_need("MHP2G_DATA"))
+    return names.build(eu_data, jp_data, Decomp.find(_need("MHP2G_DECOMP")))
 
 
 ACT_CK = 0x08865CB8  # noaddr: ObjBase::act_ck, which act_set calls

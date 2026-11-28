@@ -63,8 +63,8 @@ class _Named(int):
     @property
     def count(self) -> int | None:
         """The n of a `type[n]` entry; None for a single value."""
-        m = _TYPE.match(self.type)
-        return int(m[2]) if m and m[2] and m[2].isdigit() else None
+        match = _TYPE.match(self.type)
+        return int(match[2]) if match and match[2] and match[2].isdigit() else None
 
 
 class Address(_Named):
@@ -226,7 +226,7 @@ def parse(data: dict[str, Any]) -> Table:
     structs: dict[str, Struct] = {}
     for name, entry in raw.items():
         where = f"struct.{name}"
-        size, _, offsets = layout.of(name)
+        size, _, offsets = layout.layout_of(name)
         fields: dict[str, Field] = {}
         by_offset: dict[int, str] = {}
         for fname, fentry in raw_fields[name].items():
@@ -244,11 +244,17 @@ def parse(data: dict[str, Any]) -> Table:
             problems.append(f"{where}: has no fields")
         structs[name] = Struct(name, entry.get("doc", ""), fields, size, entry.get("stride"))
 
-    typed: list[tuple[str, _Named]] = [(f"address.{n}", a) for n, a in addresses.items()]
-    typed += [(f"struct.{s.name}.{n}", f) for s in structs.values() for n, f in s.fields.items()]
+    typed: list[tuple[str, _Named]] = [
+        (f"address.{name}", address) for name, address in addresses.items()
+    ]
+    typed += [
+        (f"struct.{struct.name}.{field_name}", struct_field)
+        for struct in structs.values()
+        for field_name, struct_field in struct.fields.items()
+    ]
     for where, named in typed:
-        m = _TYPE.match(named.type)
-        if m and m[1] not in _BASE_TYPES and m[1] not in structs:
+        match = _TYPE.match(named.type)
+        if match and match[1] not in _BASE_TYPES and match[1] not in structs:
             problems.append(f"{where}: unknown type {named.type!r}")
 
     enums: dict[str, Enum] = {}
@@ -263,7 +269,7 @@ def parse(data: dict[str, Any]) -> Table:
         if (
             not isinstance(names, list)
             or not names
-            or not all(isinstance(n, str) and _LOWER.match(n) for n in names)
+            or not all(isinstance(name, str) and _LOWER.match(name) for name in names)
             or len(set(names)) != len(names)
         ):
             problems.append(f"{where}: names are distinct lower_snake_case strings")
@@ -279,20 +285,22 @@ def parse(data: dict[str, Any]) -> Table:
         if not isinstance(entry, dict) or set(entry) != {"of", "doc"}:
             problems.append(f"{where}: expects exactly of and doc")
             continue
-        of = entry["of"]
+        member_names = entry["of"]
         if (
-            not isinstance(of, list)
-            or not of
-            or not all(isinstance(n, str) for n in of)
-            or len(set(of)) != len(of)
+            not isinstance(member_names, list)
+            or not member_names
+            or not all(isinstance(member, str) for member in member_names)
+            or len(set(member_names)) != len(member_names)
         ):
             problems.append(f"{where}: of is a list of distinct address names")
             continue
-        missing = [n for n in of if n not in addresses]
+        missing = [member for member in member_names if member not in addresses]
         if missing:
             problems.append(f"{where}: {', '.join(missing)} is not an address")
         elif _doc_ok(where, entry["doc"], problems):
-            sets[name] = AddressSet(tuple(addresses[n] for n in of), name, entry["doc"])
+            sets[name] = AddressSet(
+                tuple(addresses[member] for member in member_names), name, entry["doc"]
+            )
 
     # every generated name (Python and Lua namespace, C macro) must be unique
     for name in addresses.keys() & structs.keys():
@@ -304,17 +312,39 @@ def parse(data: dict[str, Any]) -> Table:
     for name in consts.keys() & (addresses.keys() | structs.keys() | enums.keys() | sets.keys()):
         problems.append(f"{name}: is a const and an address, struct, enum or set")
     macros: dict[str, str] = {}
-    members = [(f"address.{n}", n) for n in addresses]
-    members += [(f"address.{n}_COUNT", f"{n}_COUNT") for n, a in addresses.items() if a.count]
-    for s in structs.values():
-        names = [*s.fields, *(["SIZE"] if s.size else []), *(["STRIDE"] if s.stride else [])]
-        names += [f"{f}_COUNT" for f, v in s.fields.items() if v.count]
-        members += [(f"struct.{s.name}.{m}", f"{s.name}_{m}") for m in names]
-    for e in enums.values():
-        names = [*(n.upper() for n in e.names), "COUNT", "NAMES"]
-        members += [(f"enum.{e.name}.{m}", f"{e.name}_{m}") for m in names]
-    members += [(f"set.{n}{m}", f"{n}{m}") for n in sets for m in ("", "_COUNT")]
-    members += [(f"const.{n}", n) for n in consts]
+    members = [(f"address.{name}", name) for name in addresses]
+    members += [
+        (f"address.{name}_COUNT", f"{name}_COUNT")
+        for name, address in addresses.items()
+        if address.count
+    ]
+    for struct in structs.values():
+        names = [
+            *struct.fields,
+            *(["SIZE"] if struct.size else []),
+            *(["STRIDE"] if struct.stride else []),
+        ]
+        names += [
+            f"{field_name}_COUNT"
+            for field_name, struct_field in struct.fields.items()
+            if struct_field.count
+        ]
+        members += [
+            (f"struct.{struct.name}.{field_name}", f"{struct.name}_{field_name}")
+            for field_name in names
+        ]
+    for enum in enums.values():
+        names = [*(member_name.upper() for member_name in enum.names), "COUNT", "NAMES"]
+        members += [
+            (f"enum.{enum.name}.{member_name}", f"{enum.name}_{member_name}")
+            for member_name in names
+        ]
+    members += [
+        (f"set.{set_name}{suffix}", f"{set_name}{suffix}")
+        for set_name in sets
+        for suffix in ("", "_COUNT")
+    ]
+    members += [(f"const.{const_name}", const_name) for const_name in consts]
     for where, macro in members:
         if macro in macros:
             problems.append(f"{where}: MHFU_{macro} clashes with {macros[macro]}")
@@ -336,26 +366,26 @@ def _entry_ok(
     if not isinstance(entry[key], int) and entry[key] != word:
         problems.append(f"{where}: {key} must be an integer" + (f' or "{word}"' if word else ""))
         return False
-    t = entry["type"]
+    type_text = entry["type"]
     if (
-        not isinstance(t, str)
-        or not (m := _TYPE.match(t))
-        or not (m[1] in _BASE_TYPES or _NAME.match(m[1]))
+        not isinstance(type_text, str)
+        or not (match := _TYPE.match(type_text))
+        or not (match[1] in _BASE_TYPES or _NAME.match(match[1]))
     ):
-        problems.append(f"{where}: unknown type {t!r}")
+        problems.append(f"{where}: unknown type {type_text!r}")
         return False
     return _doc_ok(where, entry["doc"], problems)
 
 
 def _counted(where: str, type_: str, consts: dict[str, Const], problems: list[str]) -> str:
     """`type_` with a const's name in its `[n]` replaced by the number."""
-    m = _TYPE.match(type_)
-    if not m or not m[2] or m[2].isdigit():
+    match = _TYPE.match(type_)
+    if not match or not match[2] or match[2].isdigit():
         return type_
-    if not consts.get(m[2]):
-        problems.append(f"{where}: [{m[2]}] is not a const above zero")
+    if not consts.get(match[2]):
+        problems.append(f"{where}: [{match[2]}] is not a const above zero")
         return type_
-    return f"{m[1]}[{int(consts[m[2]])}]"
+    return f"{match[1]}[{int(consts[match[2]])}]"
 
 
 class _Layout:
@@ -373,7 +403,7 @@ class _Layout:
         self.done: dict[str, tuple[int | None, int, dict[str, int]]] = {}
         self.busy: set[str] = set()
 
-    def of(self, name: str) -> tuple[int | None, int, dict[str, int]]:
+    def layout_of(self, name: str) -> tuple[int | None, int, dict[str, int]]:
         """(size or None, alignment, offset by field) of struct `name`."""
         if name in self.done:
             return self.done[name]
@@ -410,19 +440,19 @@ class _Layout:
 
     def sized(self, type_: str) -> tuple[int, int] | None:
         """(bytes, alignment) of a field's type, None where it has no size."""
-        m = _TYPE.match(type_)
-        if not m:
+        match = _TYPE.match(type_)
+        if not match:
             return None
-        if m[1] in _SIZES:
-            size, align = _SIZES[m[1]], 4 if m[1] == "vec3" else _SIZES[m[1]]
-        elif m[1] in self.entries:
-            size_, align = self.of(m[1])[:2]
+        if match[1] in _SIZES:
+            size, align = _SIZES[match[1]], 4 if match[1] == "vec3" else _SIZES[match[1]]
+        elif match[1] in self.entries:
+            size_, align = self.layout_of(match[1])[:2]
             if size_ is None:
                 return None
             size = size_
         else:
             return None
-        return size * (int(m[2]) if m[2] and m[2].isdigit() else 1), align
+        return size * (int(match[2]) if match[2] and match[2].isdigit() else 1), align
 
 
 def _doc_ok(where: str, doc: Any, problems: list[str]) -> bool:
@@ -435,7 +465,7 @@ def _doc_ok(where: str, doc: Any, problems: list[str]) -> bool:
     return True
 
 
-def render_c(t: Table) -> str:
+def render_c(table: Table) -> str:
     """The table as a C header of MHFU_ macros."""
     out = [
         f"/* MHFU {GAME_ID} addresses, generated from mhfu/addresses.toml by",
@@ -444,38 +474,56 @@ def render_c(t: Table) -> str:
         "#define MHFU_ADDRESSES_GEN_H",
         "",
     ]
-    for a in t.addresses.values():
-        out += [f"/* {a.type}: {a.doc} */", f"#define MHFU_{a.name} 0x{int(a):08X}u"]
-        if a.count:
-            out.append(f"#define MHFU_{a.name}_COUNT {a.count}")  # an int, for int loop indices
-    for s in t.structs.values():
-        out += ["", f"/* struct {s.name}: {s.doc} */"]
-        if s.size:
-            out.append(f"#define MHFU_{s.name}_SIZE 0x{s.size:X}u")
-        if s.stride:
-            out.append(f"#define MHFU_{s.name}_STRIDE 0x{s.stride:X}u")
-        for f in s.fields.values():
-            out += [f"/* {f.type}: {f.doc} */", f"#define MHFU_{s.name}_{f.name} 0x{int(f):X}u"]
-            if f.count:
-                out.append(f"#define MHFU_{s.name}_{f.name}_COUNT {f.count}")
-    for e in t.enums.values():
-        out += ["", f"/* enum {e.name}: {e.doc} */"]
-        out += [f"#define MHFU_{e.name}_{n.upper()} {k}" for k, n in enumerate(e.names, 1)]
-        out.append(f"#define MHFU_{e.name}_COUNT {len(e.names)}")
-        out.append(f"#define MHFU_{e.name}_NAMES " + ", ".join(f'"{n}"' for n in e.names))
-    for st in t.sets.values():
-        out += ["", f"/* set: {st.doc} */"]
+    for address in table.addresses.values():
+        out += [
+            f"/* {address.type}: {address.doc} */",
+            f"#define MHFU_{address.name} 0x{int(address):08X}u",
+        ]
+        if address.count:
+            out.append(
+                f"#define MHFU_{address.name}_COUNT {address.count}"
+            )  # an int, for int loop indices
+    for struct in table.structs.values():
+        out += ["", f"/* struct {struct.name}: {struct.doc} */"]
+        if struct.size:
+            out.append(f"#define MHFU_{struct.name}_SIZE 0x{struct.size:X}u")
+        if struct.stride:
+            out.append(f"#define MHFU_{struct.name}_STRIDE 0x{struct.stride:X}u")
+        for struct_field in struct.fields.values():
+            out += [
+                f"/* {struct_field.type}: {struct_field.doc} */",
+                f"#define MHFU_{struct.name}_{struct_field.name} 0x{int(struct_field):X}u",
+            ]
+            if struct_field.count:
+                out.append(
+                    f"#define MHFU_{struct.name}_{struct_field.name}_COUNT {struct_field.count}"
+                )
+    for enum in table.enums.values():
+        out += ["", f"/* enum {enum.name}: {enum.doc} */"]
+        out += [
+            f"#define MHFU_{enum.name}_{member_name.upper()} {number}"
+            for number, member_name in enumerate(enum.names, 1)
+        ]
+        out.append(f"#define MHFU_{enum.name}_COUNT {len(enum.names)}")
         out.append(
-            f"#define MHFU_{st.name} {{ " + ", ".join(f"MHFU_{a.name}" for a in st.of) + " }"
+            f"#define MHFU_{enum.name}_NAMES "
+            + ", ".join(f'"{member_name}"' for member_name in enum.names)
         )
-        out.append(f"#define MHFU_{st.name}_COUNT {len(st.of)}")
-    for c in t.consts.values():
-        out += ["", f"/* const: {c.doc} */", f"#define MHFU_{c.name} {int(c)}"]
+    for address_set in table.sets.values():
+        out += ["", f"/* set: {address_set.doc} */"]
+        out.append(
+            f"#define MHFU_{address_set.name} {{ "
+            + ", ".join(f"MHFU_{address.name}" for address in address_set.of)
+            + " }"
+        )
+        out.append(f"#define MHFU_{address_set.name}_COUNT {len(address_set.of)}")
+    for const in table.consts.values():
+        out += ["", f"/* const: {const.doc} */", f"#define MHFU_{const.name} {int(const)}"]
     out += ["", "#endif", ""]
     return "\n".join(out)
 
 
-def render_lua(t: Table) -> str:
+def render_lua(table: Table) -> str:
     """The table as a Lua module returning mhfu.addr, annotated for LuaLS."""
     out = [
         f"-- MHFU {GAME_ID} addresses, generated from mhfu/addresses.toml by",
@@ -484,38 +532,54 @@ def render_lua(t: Table) -> str:
         "---@class mhfu.addr",
         "local addr = {",
     ]
-    for a in t.addresses.values():
-        out += [f"    ---{a.type}: {a.doc}", f"    {a.name} = 0x{int(a):08X},"]
-        if a.count:
-            out += [f"    ---elements in {a.name}", f"    {a.name}_COUNT = {a.count},"]
-    for s in t.structs.values():
-        out += [f"    ---struct: {s.doc}", f"    {s.name} = {{"]
-        if s.size:
-            out += ["        ---the struct's size in bytes", f"        SIZE = 0x{s.size:X},"]
-        if s.stride:
+    for address in table.addresses.values():
+        out += [
+            f"    ---{address.type}: {address.doc}",
+            f"    {address.name} = 0x{int(address):08X},",
+        ]
+        if address.count:
+            out += [
+                f"    ---elements in {address.name}",
+                f"    {address.name}_COUNT = {address.count},",
+            ]
+    for struct in table.structs.values():
+        out += [f"    ---struct: {struct.doc}", f"    {struct.name} = {{"]
+        if struct.size:
+            out += ["        ---the struct's size in bytes", f"        SIZE = 0x{struct.size:X},"]
+        if struct.stride:
             out += [
                 "        ---bytes from one row to the next",
-                f"        STRIDE = 0x{s.stride:X},",
+                f"        STRIDE = 0x{struct.stride:X},",
             ]
-        for f in s.fields.values():
-            out += [f"        ---{f.type}: {f.doc}", f"        {f.name} = 0x{int(f):X},"]
-            if f.count:
-                out += [f"        ---elements in {f.name}", f"        {f.name}_COUNT = {f.count},"]
+        for struct_field in struct.fields.values():
+            out += [
+                f"        ---{struct_field.type}: {struct_field.doc}",
+                f"        {struct_field.name} = 0x{int(struct_field):X},",
+            ]
+            if struct_field.count:
+                out += [
+                    f"        ---elements in {struct_field.name}",
+                    f"        {struct_field.name}_COUNT = {struct_field.count},",
+                ]
         out.append("    },")
-    for e in t.enums.values():
-        out += [f"    ---enum, numbered from 1: {e.doc}"]
-        out.append(f"    {e.name} = {{ " + ", ".join(f'"{n}"' for n in e.names) + " },")
-    for st in t.sets.values():
-        out += [f"    ---set, member = address: {st.doc}", f"    {st.name} = {{"]
-        out += [f"        {a.name} = 0x{int(a):08X}," for a in st.of]
+    for enum in table.enums.values():
+        out += [f"    ---enum, numbered from 1: {enum.doc}"]
+        out.append(
+            f"    {enum.name} = {{ "
+            + ", ".join(f'"{member_name}"' for member_name in enum.names)
+            + " },"
+        )
+    for address_set in table.sets.values():
+        out += [f"    ---set, member = address: {address_set.doc}", f"    {address_set.name} = {{"]
+        out += [f"        {address.name} = 0x{int(address):08X}," for address in address_set.of]
         out.append("    },")
-    for c in t.consts.values():
-        out += [f"    ---const: {c.doc}", f"    {c.name} = {int(c)},"]
+    for const in table.consts.values():
+        out += [f"    ---const: {const.doc}", f"    {const.name} = {int(const)},"]
     out += ["}", "", "return addr", ""]
     return "\n".join(out)
 
 
-def render_c_table(t: Table) -> str:
+def render_c_table(table: Table) -> str:
     """The table as C data with addresses.gen.h's values: what lua_host builds mhfu.addr from,
     one entry at a time."""
     out = [
@@ -535,28 +599,32 @@ def render_c_table(t: Table) -> str:
         "",
     ]
     rows = []
-    for a in t.addresses.values():
-        rows.append(f'    {{ "{a.name}", MHFU_{a.name}, 0, 0 }},')
-        if a.count:
-            rows.append(f'    {{ "{a.name}_COUNT", MHFU_{a.name}_COUNT, 0, 0 }},')
-    for s in t.structs.values():
-        names = ["SIZE"] * bool(s.size) + ["STRIDE"] * bool(s.stride)
-        for f in s.fields.values():
-            names += [f.name] + [f"{f.name}_COUNT"] * bool(f.count)
-        out.append(f"static const mhfu_addr_field k_addr_{s.name}[] = {{")
-        out += [f'    {{ "{n}", MHFU_{s.name}_{n} }},' for n in names]
+    for address in table.addresses.values():
+        rows.append(f'    {{ "{address.name}", MHFU_{address.name}, 0, 0 }},')
+        if address.count:
+            rows.append(f'    {{ "{address.name}_COUNT", MHFU_{address.name}_COUNT, 0, 0 }},')
+    for struct in table.structs.values():
+        names = ["SIZE"] * bool(struct.size) + ["STRIDE"] * bool(struct.stride)
+        for struct_field in struct.fields.values():
+            names += [struct_field.name] + [f"{struct_field.name}_COUNT"] * bool(struct_field.count)
+        out.append(f"static const mhfu_addr_field k_addr_{struct.name}[] = {{")
+        out += [
+            f'    {{ "{field_name}", MHFU_{struct.name}_{field_name} }},' for field_name in names
+        ]
         out += ["    { 0, 0 },", "};"]
-        rows.append(f'    {{ "{s.name}", 0, k_addr_{s.name}, 0 }},')
-    for e in t.enums.values():
-        out.append(f"static const char *const k_addr_{e.name}[] = {{ MHFU_{e.name}_NAMES, 0 }};")
-        rows.append(f'    {{ "{e.name}", 0, 0, k_addr_{e.name} }},')
-    for st in t.sets.values():
-        out.append(f"static const mhfu_addr_field k_addr_{st.name}[] = {{")
-        out += [f'    {{ "{a.name}", MHFU_{a.name} }},' for a in st.of]
+        rows.append(f'    {{ "{struct.name}", 0, k_addr_{struct.name}, 0 }},')
+    for enum in table.enums.values():
+        out.append(
+            f"static const char *const k_addr_{enum.name}[] = {{ MHFU_{enum.name}_NAMES, 0 }};"
+        )
+        rows.append(f'    {{ "{enum.name}", 0, 0, k_addr_{enum.name} }},')
+    for address_set in table.sets.values():
+        out.append(f"static const mhfu_addr_field k_addr_{address_set.name}[] = {{")
+        out += [f'    {{ "{address.name}", MHFU_{address.name} }},' for address in address_set.of]
         out += ["    { 0, 0 },", "};"]
-        rows.append(f'    {{ "{st.name}", 0, k_addr_{st.name}, 0 }},')
-    for c in t.consts.values():
-        rows.append(f'    {{ "{c.name}", MHFU_{c.name}, 0, 0 }},')
+        rows.append(f'    {{ "{address_set.name}", 0, k_addr_{address_set.name}, 0 }},')
+    for const in table.consts.values():
+        rows.append(f'    {{ "{const.name}", MHFU_{const.name}, 0, 0 }},')
     out += [
         "",
         "static const mhfu_addr_entry k_mhfu_addr[] = {",
@@ -572,23 +640,32 @@ RENDER = {"c": render_c, "c-table": render_c_table, "lua": render_lua}
 
 
 def __getattr__(name: str) -> Any:
-    t = table()
-    if name in t.addresses:
-        return t.addresses[name]
-    if name in t.structs:
-        return t.structs[name]
-    if name in t.enums:
-        return t.enums[name]
-    if name in t.sets:
-        return t.sets[name]
-    if name in t.consts:
-        return t.consts[name]
+    parsed = table()
+    if name in parsed.addresses:
+        return parsed.addresses[name]
+    if name in parsed.structs:
+        return parsed.structs[name]
+    if name in parsed.enums:
+        return parsed.enums[name]
+    if name in parsed.sets:
+        return parsed.sets[name]
+    if name in parsed.consts:
+        return parsed.consts[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    t = table()
-    return sorted({*globals(), *t.addresses, *t.structs, *t.enums, *t.sets, *t.consts})
+    parsed = table()
+    return sorted(
+        {
+            *globals(),
+            *parsed.addresses,
+            *parsed.structs,
+            *parsed.enums,
+            *parsed.sets,
+            *parsed.consts,
+        }
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

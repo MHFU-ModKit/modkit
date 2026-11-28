@@ -26,31 +26,35 @@ def register(sub: Subparsers) -> None:
         "--overlay", metavar="OVL", help="a file id, game_task, game_sub, emNN or stageNNN"
     )
 
-    p = sub.add_parser("dis", parents=[source], help="disassemble BOOT.BIN or an overlay")
-    p.add_argument("address", type=_address, metavar="ADDR")
-    p.add_argument("count", type=int, nargs="?", default=32, metavar="COUNT")
-    p.set_defaults(run=dis)
+    parser = sub.add_parser("dis", parents=[source], help="disassemble BOOT.BIN or an overlay")
+    parser.add_argument("address", type=_address, metavar="ADDR")
+    parser.add_argument("count", type=int, nargs="?", default=32, metavar="COUNT")
+    parser.set_defaults(run=dis)
 
-    p = sub.add_parser("xref", parents=[source], help="calls, lui/lo pairs and data words to ADDR")
-    p.add_argument("address", type=_address, metavar="ADDR")
-    p.set_defaults(run=xref)
+    parser = sub.add_parser(
+        "xref", parents=[source], help="calls, lui/lo pairs and data words to ADDR"
+    )
+    parser.add_argument("address", type=_address, metavar="ADDR")
+    parser.set_defaults(run=xref)
 
-    p = sub.add_parser("switch", parents=[source], help="the jump table a jr dispatches through")
-    p.add_argument("address", type=_address, metavar="ADDR", help="the jr, or its table")
-    p.set_defaults(run=switch)
+    parser = sub.add_parser(
+        "switch", parents=[source], help="the jump table a jr dispatches through"
+    )
+    parser.add_argument("address", type=_address, metavar="ADDR", help="the jr, or its table")
+    parser.set_defaults(run=switch)
 
-    p = sub.add_parser(
+    parser = sub.add_parser(
         "reloc",
         help="move an overlay by DELTA bytes (a multiple of 0x10000)",
         epilog="A negative DELTA goes after --: mhfu reloc em75 -o out.bin -- -0x60000",
     )
-    p.add_argument(
+    parser.add_argument(
         "overlay", metavar="OVL", help="a file id, game_task, game_sub, emNN or stageNNN"
     )
-    p.add_argument("delta", type=lambda s: int(s, 0), metavar="DELTA")
-    p.add_argument("-o", "--output", type=Path, required=True)
-    p.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    p.set_defaults(run=move)
+    parser.add_argument("delta", type=lambda jump_table: int(jump_table, 0), metavar="DELTA")
+    parser.add_argument("-o", "--output", type=Path, required=True)
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.set_defaults(run=move)
 
 
 def _address(text: str) -> int:
@@ -91,14 +95,17 @@ def _data(image: Eboot | Overlay) -> list[range]:
     if isinstance(image, Overlay):
         return [image.initialised]
     return [
-        r
-        for name, r in image.sections.items()
-        if name not in _NOT_DATA and r and r.start in image and r.stop <= image.end
+        section_range
+        for name, section_range in image.sections.items()
+        if name not in _NOT_DATA
+        and section_range
+        and section_range.start in image
+        and section_range.stop <= image.end
     ]
 
 
-def _in(code: Code, va: int) -> str:
-    return f"  in 0x{code.function(va).start:08X}" if va in code.text else ""
+def _enclosing_function(code: Code, address: int) -> str:
+    return f"  in 0x{code.function(address).start:08X}" if address in code.text else ""
 
 
 def dis(args: argparse.Namespace) -> int:
@@ -118,20 +125,26 @@ def xref(args: argparse.Namespace) -> int:
     for ins in code:
         if ins.isJumpWithAddress() and ins.getInstrIndexAsVram() == target:
             found += 1
-            print(f"{'call' if ins.doesLink() else 'jump'}   0x{ins.vram:08X}{_in(code, ins.vram)}")
-    for c in code.calls:
-        if c.target == target and not code.at(c.site).isJumpWithAddress():
+            print(
+                f"{'call' if ins.doesLink() else 'jump'}   "
+                f"0x{ins.vram:08X}{_enclosing_function(code, ins.vram)}"
+            )
+    for call in code.calls:
+        if call.target == target and not code.instruction_at(call.site).isJumpWithAddress():
             found += 1
-            print(f"call   0x{c.site:08X}{_in(code, c.site)}  through a register")
-    for p in code.pairs:
-        if p.value == target:
+            print(
+                f"call   0x{call.site:08X}{_enclosing_function(code, call.site)}  through a "
+                "register"
+            )
+    for pair in code.pairs:
+        if pair.value == target:
             found += 1
-            print(f"hi/lo  0x{p.hi:08X} 0x{p.lo:08X}{_in(code, p.lo)}")
-    for r in _data(image):
-        for a in range(r.start, r.stop - 3, 4):
-            if image.u32(a) == target:
+            print(f"hi/lo  0x{pair.hi:08X} 0x{pair.lo:08X}{_enclosing_function(code, pair.lo)}")
+    for data_range in _data(image):
+        for address in range(data_range.start, data_range.stop - 3, 4):
+            if image.u32(address) == target:
                 found += 1
-                print(f"data   0x{a:08X}")
+                print(f"data   0x{address:08X}")
     if not found:
         print(f"no references to 0x{target:08X}")
     return 0
@@ -140,17 +153,23 @@ def xref(args: argparse.Namespace) -> int:
 def switch(args: argparse.Namespace) -> int:
     image = _image(args)
     code = Code(image, image.text)
-    s = code.switch(args.address) or next(
-        (s for s in code.switches.values() if s.table == args.address), None
+    jump_table = code.switch(args.address) or next(
+        (jump_table for jump_table in code.switches.values() if jump_table.table == args.address),
+        None,
     )
-    if s is None:
+    if jump_table is None:
         raise ValueError(f"0x{args.address:08X} is neither a jump-table jr nor its table")
     operand = (
-        "" if s.operand is None else f", on {s.operand.disassemble()} at 0x{s.operand.vram:08X}"
+        ""
+        if jump_table.operand is None
+        else f", on {jump_table.operand.disassemble()} at 0x{jump_table.operand.vram:08X}"
     )
-    print(f"jr 0x{s.jr:08X}  table 0x{s.table:08X}  {len(s.targets)} cases from {s.first}{operand}")
-    for i, target in enumerate(s.targets):
-        print(f"  {s.first + i:4d}  0x{target:08X}")
+    print(
+        f"jr 0x{jump_table.jr:08X}  table 0x{jump_table.table:08X}  {len(jump_table.targets)} "
+        f"cases from {jump_table.first}{operand}"
+    )
+    for index, target in enumerate(jump_table.targets):
+        print(f"  {jump_table.first + index:4d}  0x{target:08X}")
     return 0
 
 

@@ -5,9 +5,9 @@ ends, resolved to the pair it enters, with the guards on the path.
 
     from mhfu.em.chain import Chain
     from mhfu.em.moveset import Moveset
-    ch = Chain(Moveset(game.em(75)))    # the species byte is the overlay's own unless given
-    ch.pairs[1, 4].next                 # Edge(site, kind, main, id, mode, via, to, guards, alts)
-    ch.enter.resolve(1, 4)              # the pairs enter(1, 4) lands in
+    ch = Chain(Moveset(game.species_overlay(75)))    # the species byte is the overlay's own unless
+    given ch.pairs[1, 4].next                 # Edge(site, kind, main, id, mode, via, to, guards,
+    alts) ch.enter.resolve(1, 4)              # the pairs enter(1, 4) lands in
     ch.enter.table()                    # {main: {id: pairs}} over each translator's switch
     ch.brain                            # {function: edges} for enter calls outside the handlers
     ch.predecessors()                   # {pair: pairs that hand off to it}
@@ -78,8 +78,8 @@ class Link:
 class Enter:
     """The species' enter-action and the translators it switches into."""
 
-    def __init__(self, ms: Moveset, cells: Mapping[int, int]) -> None:
-        self.ms, self.code = ms, ms.code
+    def __init__(self, moveset: Moveset, cells: Mapping[int, int]) -> None:
+        self.ms, self.code = moveset, moveset.code
         self.cells = dict(cells)
         """Byte cells every walk takes as given: the species byte."""
 
@@ -88,9 +88,9 @@ class Enter:
         """Functions that call ACT_SET or SET_AI_STATE themselves."""
         code = self.code
         return frozenset(
-            code.function(c.site).start
-            for c in code.calls
-            if c.target in ACT_SETS and c.site in code.text
+            code.function(call.site).start
+            for call in code.calls
+            if call.target in ACT_SETS and call.site in code.text
         )
 
     @cached_property
@@ -98,12 +98,16 @@ class Enter:
         """The function that calls the most translators, at least two; with one translator
         and no such caller, that translator switches on the main itself."""
         callers: dict[int, set[int]] = {}
-        for c in self.code.calls:
-            if c.target in self.translators:
-                fn = self.code.function(c.site).start
-                if fn != c.target:
-                    callers.setdefault(fn, set()).add(c.target)
-        found = sorted((-len(ts), fn) for fn, ts in callers.items() if len(ts) >= 2)
+        for call in self.code.calls:
+            if call.target in self.translators:
+                function_start = self.code.function(call.site).start
+                if function_start != call.target:
+                    callers.setdefault(function_start, set()).add(call.target)
+        found = sorted(
+            (-len(call_sites), function_start)
+            for function_start, call_sites in callers.items()
+            if len(call_sites) >= 2
+        )
         if found:
             return found[0][1]
         return next(iter(self.translators)) if len(self.translators) == 1 else None
@@ -138,11 +142,11 @@ class Enter:
         """The pairs enter(main, id, mode) can set, none for an id that enters nothing;
         None when one is not a literal."""
         pairs = set()
-        for s in self.landings(main, id, mode, facts):
-            m, sub = s.args[0], s.args[1]
-            if m is None or sub is None:
+        for landing in self.landings(main, id, mode, facts):
+            main_action, sub = landing.args[0], landing.args[1]
+            if main_action is None or sub is None:
                 return None
-            pairs.add((m, sub))
+            pairs.add((main_action, sub))
         return tuple(sorted(pairs))
 
     def table(self) -> dict[int, dict[int, tuple[Pair, ...] | None]]:
@@ -150,46 +154,46 @@ class Enter:
         out: dict[int, dict[int, tuple[Pair, ...] | None]] = {}
         if self.switch is None:
             return out
-        for i, label in enumerate(self.switch.targets):
+        for index, label in enumerate(self.switch.targets):
             call = self.ms.case_call(label)
             if call is None or call.target not in self.translators:
                 continue
-            sw = self.ms.switch_in(call.target)
-            if sw is None:
+            switch = self.ms.switch_in(call.target)
+            if switch is None:
                 continue
-            main = i + self.switch.first
-            ids = range(sw.first, sw.first + len(sw.targets))
-            out[main] = {n: self.resolve(main, n) for n in ids}
+            main = index + self.switch.first
+            ids = range(switch.first, switch.first + len(switch.targets))
+            out[main] = {attack_id: self.resolve(main, attack_id) for attack_id in ids}
         return out
 
 
 class Chain:
     """The successor graph of one em overlay."""
 
-    def __init__(self, ms: Moveset, species: int | None = None) -> None:
-        self.ms, self.code = ms, ms.code
-        self.species = ms.ovl.species if species is None else species
+    def __init__(self, moveset: Moveset, species: int | None = None) -> None:
+        self.ms, self.code = moveset, moveset.code
+        self.species = moveset.ovl.species if species is None else species
         self.cells = {} if self.species is None else {a.ENTITY.SPECIES: self.species}
-        self.enter = Enter(ms, self.cells)
+        self.enter = Enter(moveset, self.cells)
 
     @cached_property
     def wrappers(self) -> frozenset[int]:
         """Functions that make an enter or act_set call, or tail-call a function that does."""
         code = self.code
         found = {
-            code.function(c.site).start
-            for c in code.calls
-            if c.target in ACT_SETS or c.target == a.ENTER_ACTION or c.slot == ENTER_SLOT
+            code.function(call.site).start
+            for call in code.calls
+            if call.target in ACT_SETS or call.target == a.ENTER_ACTION or call.slot == ENTER_SLOT
         }
         tails = [
-            (code.function(c.site).start, code.function(c.target).start)
-            for c in code.calls
-            if not c.link and c.target is not None and c.target in code.text
+            (code.function(call.site).start, code.function(call.target).start)
+            for call in code.calls
+            if not call.link and call.target is not None and call.target in code.text
         ]
         grew = True
         while grew:
             before = len(found)
-            found |= {fn for fn, target in tails if target in found}
+            found |= {function_start for function_start, target in tails if target in found}
             grew = len(found) > before
         return frozenset(found)
 
@@ -212,16 +216,16 @@ class Chain:
             names=names,
         )
 
-    def hands_off(self, fn: int) -> bool:
-        """Whether `fn` makes an enter call itself or calls a helper that does."""
+    def hands_off(self, function_start: int) -> bool:
+        """Whether `function_start` makes an enter call itself or calls a helper that does."""
         code = self.code
-        where = code.function(fn)
+        where = code.function(function_start)
         return where.start in self.wrappers or any(
-            c.target is not None
-            and c.target in code.text
-            and code.function(c.target).start in self.helpers
-            for c in code.calls
-            if c.site in where
+            call.target is not None
+            and call.target in code.text
+            and code.function(call.target).start in self.helpers
+            for call in code.calls
+            if call.site in where
         )
 
     @cached_property
@@ -240,42 +244,56 @@ class Chain:
     @cached_property
     def brain(self) -> dict[int, tuple[Edge, ...]]:
         """Enter calls in functions that are neither handlers, translators nor enter-action."""
-        handlers = {p.handler for p in self.ms.pairs.values()}
+        handlers = {pair.handler for pair in self.ms.pairs.values()}
         skip = handlers | self.enter.translators | self.enter.functions
-        found = {fn: self.edges(self.walker.run(fn)) for fn in sorted(self.wrappers - skip)}
-        return {fn: edges for fn, edges in found.items() if edges}
+        found = {
+            function_start: self.edges(self.walker.run(function_start))
+            for function_start in sorted(self.wrappers - skip)
+        }
+        return {function_start: edges for function_start, edges in found.items() if edges}
 
     def predecessors(self) -> dict[Pair, list[Pair]]:
         """{pair: the pairs whose handlers can land in it}."""
         out: dict[Pair, list[Pair]] = {}
         for key, link in self.pairs.items():
-            for e in link.next:
-                for t in e.to:
-                    if key not in out.setdefault(t, []):
-                        out[t].append(key)
-        return {k: sorted(v) for k, v in out.items()}
+            for edge in link.next:
+                for target in edge.to:
+                    if key not in out.setdefault(target, []):
+                        out[target].append(key)
+        return {pair: sorted(sources) for pair, sources in out.items()}
 
     def edges(self, sites: Iterable[Site]) -> tuple[Edge, ...]:
         """One edge per (site, landing pairs); the shortest guard set leads, the rest are alts."""
         found: dict[tuple[int, tuple[Pair, ...] | None], tuple[Site, list[tuple[str, ...]]]] = {}
-        for s in sites:
-            main, id, mode = s.args
-            to: tuple[Pair, ...] | None = None
+        for call_site in sites:
+            main, id, mode = call_site.args
+            landings: tuple[Pair, ...] | None = None
             if main is not None and id is not None:
-                if s.kind == "enter":
-                    to = self.enter.resolve(main, id, mode, dict(s.facts))
+                if call_site.kind == "enter":
+                    landings = self.enter.resolve(main, id, mode, dict(call_site.facts))
                 else:
-                    to = ((main, id),)
-            guards = simplify(s.guards)
-            _, sets = found.setdefault((s.site, to), (s, []))
+                    landings = ((main, id),)
+            guards = simplify(call_site.guards)
+            _, sets = found.setdefault((call_site.site, landings), (call_site, []))
             if guards not in sets:
                 sets.append(guards)
         out = []
-        for (site, to), (s, sets) in found.items():
+        for (site, landings), (call_site, sets) in found.items():
             sets.sort(key=len)
-            main, id, mode = s.args
+            main, id, mode = call_site.args
             alts = tuple(sets[1:])
-            edge = Edge(site, s.kind, main, id, mode, s.via, to or (), sets[0], alts, to is None)
+            edge = Edge(
+                site,
+                call_site.kind,
+                main,
+                id,
+                mode,
+                call_site.via,
+                landings or (),
+                sets[0],
+                alts,
+                landings is None,
+            )
             out.append(edge)
         return tuple(out)
 
@@ -284,11 +302,11 @@ def simplify(guards: Iterable[str]) -> tuple[str, ...]:
     """A path's guards, readable: a subject pinned with `==` drops its `!=` tests, and repeats
     go. A bare cell test stays."""
     guards = list(guards)
-    pinned = {g.split("==")[0] for g in guards if "==" in g}
+    pinned = {guard.split("==")[0] for guard in guards if "==" in guard}
     out: list[str] = []
-    for g in guards:
-        if "!=" in g and g.split("!=")[0] in pinned:
+    for guard in guards:
+        if "!=" in guard and guard.split("!=")[0] in pinned:
             continue
-        if g not in out:
-            out.append(g)
+        if guard not in out:
+            out.append(guard)
     return tuple(out)

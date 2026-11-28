@@ -59,14 +59,14 @@ def test_points_without_a_map(monkeypatch, capsys):
 def test_goto(doc, cli, monkeypatch, capsys):
     went = []
 
-    def goto(s, point, plan, log=None):
+    def goto(live_session, point, plan, log=None):
         went.append(point)
         return point.at
 
     monkeypatch.setattr(route, "goto", goto)
     assert cli("goto", "wall") == 0
     assert cli("goto", "--at", "98", "1", "2", "3") == 0
-    assert [p.name for p in went] == ["wall", "--at"] and went[1].stage == 98
+    assert [waypoint.name for waypoint in went] == ["wall", "--at"] and went[1].stage == 98
     assert capsys.readouterr().out.splitlines()[0] == "player -> (10900, 650.0, 9100)"
     assert cli("goto", "door") == 1
 
@@ -74,8 +74,8 @@ def test_goto(doc, cli, monkeypatch, capsys):
 def test_walk(doc, cli, monkeypatch, capsys):
     calls = []
 
-    def walk(s, point, plan, climbs=(), log=None):
-        calls.append((point.name, [c.name for c in climbs]))
+    def walk(live_session, point, plan, climbs=(), log=None):
+        calls.append((point.name, [climb.name for climb in climbs]))
         return navigation.Walk(True, point.xz, 0.0, 1.0, "arrived")
 
     monkeypatch.setattr(route, "walk", walk)

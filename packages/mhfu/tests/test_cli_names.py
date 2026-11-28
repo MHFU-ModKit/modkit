@@ -9,10 +9,10 @@ from mhfu import names, symbols
 from mhfu.cli import main
 from mhfu.cli import names as cli
 
-FN = 0x0010_0000  # noaddr: any address the table names
+FUNCTION_ADDRESS = 0x0010_0000  # noaddr: any address the table names
 TABLE = {
     "names": {
-        f"0x{FN:08X}": {
+        f"0x{FUNCTION_ADDRESS:08X}": {
             "name": "ObjBase::draw()",
             "symbol": "draw__7ObjBaseFv",
             "how": "exact",
@@ -21,7 +21,7 @@ TABLE = {
         }
     },
     "functions": {
-        f"0x{FN:08X}": {"jp": "0x00F00000", "module": "eboot", "how": "exact"},
+        f"0x{FUNCTION_ADDRESS:08X}": {"jp": "0x00F00000", "module": "eboot", "how": "exact"},
         f"0x{a.ACT_SET:08X}": {"jp": "0x00F00100", "module": "game_task", "how": "exact"},
     },
     "data": {},
@@ -52,16 +52,22 @@ def run(capsys, *args, code=0):
 
 
 def test_show(table, capsys):
-    assert "ObjBase::draw()" in run(capsys, "names", "show", hex(FN))
+    assert "ObjBase::draw()" in run(capsys, "names", "show", hex(FUNCTION_ADDRESS))
     out = run(capsys, "names", "show", "ACT_SET")
     assert "ACT_SET  (addresses.toml)" in out and '"jp": "0x00F00100"' in out
-    assert run(capsys, "names", "show", "draw__").startswith(f"0x{FN:08X}  ObjBase::draw()")
+    assert run(capsys, "names", "show", "draw__").startswith(
+        f"0x{FUNCTION_ADDRESS:08X}  ObjBase::draw()"
+    )
     run(capsys, "names", "show", "nothing", code=1)
 
 
 def test_coverage(table, capsys, monkeypatch):
-    monkeypatch.setattr(cli.Extracted, "find", lambda path: SimpleNamespace(em=lambda n: n))
-    monkeypatch.setattr(cli.names, "outbound", lambda em: Counter({FN: 3, a.ACT_SET: 1, 4: 1}))
+    monkeypatch.setattr(
+        cli.Extracted, "find", lambda path: SimpleNamespace(species_overlay=lambda species: species)
+    )
+    monkeypatch.setattr(
+        cli.names, "outbound", lambda em: Counter({FUNCTION_ADDRESS: 3, a.ACT_SET: 1, 4: 1})
+    )
     out = run(capsys, "names", "coverage")
     assert "eboot            3       2        2      1       1" in out
     assert "em75 outbound: 3 targets, 5 call sites" in out

@@ -36,19 +36,21 @@ def test_file_ids():
 def test_pac_species():
     assert files.pac_species(files.monster_pac(75)) == 75
     ids = range(1, files.SPECIES_ROWS)
-    assert all(files.pac_species(files.monster_pac(s)) == s for s in ids)
+    assert all(files.pac_species(files.monster_pac(species)) == species for species in ids)
     last = files.monster_pac(files.SPECIES_ROWS - 1)
-    assert [files.pac_species(f) for f in (files.MONSTER_PAC, last + 1, 0, 5808)] == [None] * 4
+    assert [
+        files.pac_species(file_number) for file_number in (files.MONSTER_PAC, last + 1, 0, 5808)
+    ] == [None] * 4
 
 
 def test_extracted_game(game):
     task = game.overlay(files.GAME_TASK)
     assert task.name == "game_task.ovl"
     for species in files.EM_SPECIES:  # the ctor list follows text and data directly
-        em = game.em(species)
-        assert em.ctors.start == em.initialised.stop
-        assert em.read(em.text.start, 64) == bytes(64)
-        assert em.species == species
+        overlay = game.species_overlay(species)
+        assert overlay.ctors.start == overlay.initialised.stop
+        assert overlay.read(overlay.text.start, 64) == bytes(64)
+        assert overlay.species == species
     eboot = game.eboot()
     assert eboot.entry in eboot.text
     first = next(mips.instructions(eboot, eboot.text.start, eboot.text.start + 4))

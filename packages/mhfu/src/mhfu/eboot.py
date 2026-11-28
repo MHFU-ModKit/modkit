@@ -18,7 +18,7 @@ class Eboot(Image):
 
     def __init__(self, data: bytes, name: str = "BOOT.BIN") -> None:
         elf = ELFFile(io.BytesIO(data))
-        loads = [s for s in elf.iter_segments() if s["p_type"] == "PT_LOAD"]
+        loads = [segment for segment in elf.iter_segments() if segment["p_type"] == "PT_LOAD"]
         if len(loads) != 1:
             raise ValueError(f"{name}: expected one PT_LOAD segment, found {len(loads)}")
         seg = loads[0]
@@ -26,9 +26,9 @@ class Eboot(Image):
         super().__init__(data[start : start + seg["p_filesz"]], seg["p_vaddr"], name)
         self.entry: int = elf.header["e_entry"]
         self.sections = {
-            s.name: range(s["sh_addr"], s["sh_addr"] + s["sh_size"])
-            for s in elf.iter_sections()
-            if s["sh_addr"]
+            section.name: range(section["sh_addr"], section["sh_addr"] + section["sh_size"])
+            for section in elf.iter_sections()
+            if section["sh_addr"]
         }
         self.text = self.sections[".text"]
 
