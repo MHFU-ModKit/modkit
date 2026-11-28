@@ -9,14 +9,14 @@ from pathlib import Path
 import pytest
 from modkit_ci.findings import Finding, annotate, summary
 
-F = Finding("mhfu", "break", "removed foo", "src/a.py", 12)
+FINDING = Finding("mhfu", "break", "removed foo", "src/a.py", 12)
 
 
 def test_annotate_github(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    annotate([F, Finding("hud", "doc", "a\nb 50%")], "error")
+    annotate([FINDING, Finding("hud", "doc", "a\nb 50%")], "error")
     out = capsys.readouterr().out.splitlines()
     assert out == [
         "::error file=src/a.py,line=12,title=mhfu break::removed foo",
@@ -36,7 +36,7 @@ def test_annotate_local(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    annotate([F], "warning")
+    annotate([FINDING], "warning")
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == "warning: mhfu break: src/a.py:12: removed foo\n"
@@ -45,7 +45,7 @@ def test_annotate_local(
 def test_summary_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     target = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(target))
-    summary("API", [F, Finding("hud", "doc", "a|b")])
+    summary("API", [FINDING, Finding("hud", "doc", "a|b")])
     summary("Again", [])
     text = target.read_text()
     assert "### API" in text
@@ -56,9 +56,9 @@ def test_summary_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def test_summary_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    summary("API", [F])
+    summary("API", [FINDING])
 
 
 def test_annotate_plain_off_runner(capsys: pytest.CaptureFixture[str]) -> None:
-    annotate([F], "error")
+    annotate([FINDING], "error")
     assert capsys.readouterr().err.startswith("error: mhfu break: src/a.py:12: ")

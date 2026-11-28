@@ -31,18 +31,27 @@ def _escape(text: str) -> str:
 def annotate(findings: Iterable[Finding], level: Level) -> None:
     """Print each finding as a workflow command on GitHub, else as a stderr line."""
     on_github = os.environ.get("GITHUB_ACTIONS") == "true"
-    for f in findings:
+    for finding in findings:
         if on_github:
             props = []
-            if f.path:
-                props.append(f"file={f.path}")
-                if f.line is not None:
-                    props.append(f"line={f.line}")
-            props.append(f"title={f.module} {f.kind}")
-            print(f"::{level} {','.join(props)}::{_escape(f.message)}", flush=True)
+            if finding.path:
+                props.append(f"file={finding.path}")
+                if finding.line is not None:
+                    props.append(f"line={finding.line}")
+            props.append(f"title={finding.module} {finding.kind}")
+            print(f"::{level} {','.join(props)}::{_escape(finding.message)}", flush=True)
         else:
-            where = f"{f.path}:{f.line}: " if f.path and f.line else f"{f.path}: " if f.path else ""
-            print(f"{level}: {f.module} {f.kind}: {where}{f.message}", file=sys.stderr)
+            where = (
+                f"{finding.path}:{finding.line}: "
+                if finding.path and finding.line
+                else f"{finding.path}: "
+                if finding.path
+                else ""
+            )
+            print(
+                f"{level}: {finding.module} {finding.kind}: {where}{finding.message}",
+                file=sys.stderr,
+            )
 
 
 def summary(title: str, findings: Sequence[Finding]) -> None:
@@ -53,10 +62,14 @@ def summary(title: str, findings: Sequence[Finding]) -> None:
     lines = [f"### {title}", ""]
     if findings:
         lines += ["| Module | Kind | Where | Message |", "|---|---|---|---|"]
-        for f in findings:
-            where = f"{f.path}:{f.line}" if f.path and f.line else f.path or ""
-            message = f.message.replace("|", "\\|").replace("\n", " ")
-            lines.append(f"| {f.module} | {f.kind} | {where} | {message} |")
+        for finding in findings:
+            where = (
+                f"{finding.path}:{finding.line}"
+                if finding.path and finding.line
+                else finding.path or ""
+            )
+            message = finding.message.replace("|", "\\|").replace("\n", " ")
+            lines.append(f"| {finding.module} | {finding.kind} | {where} | {message} |")
     else:
         lines.append("No findings.")
     with Path(target).open("a", encoding="utf-8") as out:
