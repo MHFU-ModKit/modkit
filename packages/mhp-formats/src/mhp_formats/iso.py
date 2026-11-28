@@ -20,7 +20,9 @@ def data_file_name(file_id: int, data: bytes) -> str:
 
     `file_NNNNN` is engine file NNNNN + 1 (counted from the table's second word), as every
     existing reference to these files has it."""
-    magic = (ext for head, ext in _EXTENSIONS if len(data) >= 8 and data.startswith(head))
+    magic = (
+        extension for head, extension in _EXTENSIONS if len(data) >= 8 and data.startswith(head)
+    )
     return f"file_{file_id - 1:05d}{next(magic, '.bin')}"
 
 
@@ -35,8 +37,8 @@ def extract(
     iso = pycdlib.PyCdlib()
     try:
         iso.open(str(iso_path))
-    except pycdlib.pycdlibexception.PyCdlibException as e:
-        raise FormatError(f"{iso_path}: not an ISO image ({e})") from e
+    except pycdlib.pycdlibexception.PyCdlibException as error:
+        raise FormatError(f"{iso_path}: not an ISO image ({error})") from error
     try:
         files = _files(iso)
         game = _identify(iso, files)
@@ -46,8 +48,8 @@ def extract(
             if name != DATA_BIN:
                 progress(name)
                 (out / name).parent.mkdir(parents=True, exist_ok=True)
-                with (out / name).open("wb") as f:
-                    iso.get_file_from_iso_fp(f, iso_path=path)
+                with (out / name).open("wb") as handle:
+                    iso.get_file_from_iso_fp(handle, iso_path=path)
         progress(f"decrypting {DATA_BIN} of {game.name} ({game.value})")
         databin = DataBin.from_bytes(decrypt(_read(iso, files[DATA_BIN]), game))
     finally:
@@ -69,8 +71,8 @@ def _files(iso: Any) -> dict[str, str]:
 
 
 def _read(iso: Any, path: str) -> bytes:
-    with iso.open_file_from_iso(iso_path=path) as f:
-        return bytes(f.read())
+    with iso.open_file_from_iso(iso_path=path) as handle:
+        return bytes(handle.read())
 
 
 def _identify(iso: Any, files: dict[str, str]) -> Game:
@@ -80,5 +82,5 @@ def _identify(iso: Any, files: dict[str, str]) -> Game:
     try:
         return Game(code)
     except ValueError:
-        known = ", ".join(f"{g.value} ({g.name})" for g in Game)
+        known = ", ".join(f"{game.value} ({game.name})" for game in Game)
         raise FormatError(f"unsupported game {code}: known are {known}") from None

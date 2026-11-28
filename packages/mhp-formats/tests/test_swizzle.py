@@ -10,12 +10,12 @@ def test_layout():
     linear = bytes(range(256))
     blocks = swizzle(linear, pitch)
     rows = [linear[y * pitch : (y + 1) * pitch] for y in range(8)]
-    assert blocks == b"".join(r[:16] for r in rows) + b"".join(r[16:] for r in rows)
+    assert blocks == b"".join(row[:16] for row in rows) + b"".join(row[16:] for row in rows)
 
 
 @pytest.mark.parametrize(("pitch", "bands"), [(16, 1), (16, 3), (48, 2), (512, 4)])
 def test_inverse(pitch, bands):
-    data = bytes((i * 37 + i // 251) & 0xFF for i in range(pitch * 8 * bands))
+    data = bytes((index * 37 + index // 251) & 0xFF for index in range(pitch * 8 * bands))
     assert unswizzle(swizzle(data, pitch), pitch) == data
     assert swizzle(unswizzle(data, pitch), pitch) == data
     assert swizzle(data, pitch) != data or pitch == 16

@@ -55,13 +55,15 @@ class Skeleton:
     """Bytes after the skeleton (a standalone file pads to 0x800)."""
 
     def roots(self) -> list[int]:
-        return [i for i, bone in enumerate(self.bones) if bone.parent == -1]
+        return [index for index, bone in enumerate(self.bones) if bone.parent == -1]
 
     @staticmethod
     def sniff(data: bytes) -> bool:
         if len(data) < 24:
             return False
-        magic, count, size, tag = (int.from_bytes(data[i : i + 4], "little") for i in (0, 4, 8, 12))
+        magic, count, size, tag = (
+            int.from_bytes(data[offset : offset + 4], "little") for offset in (0, 4, 8, 12)
+        )
         return magic in (FU_MAGIC, P3RD_MAGIC) and count > 0 and size <= len(data) and tag == 0
 
     @classmethod
@@ -70,23 +72,23 @@ class Skeleton:
             raise FormatError("not a skeleton")
         try:
             head = _HEAD.parse(data)
-            at = 12 + head.params_size
+            cursor = 12 + head.params_size
             if head.params_size < 12 or head.params_size % 4:
                 raise FormatError(f"parameter section of {head.params_size:#x} bytes")
-            params = Array((head.params_size - 12) // 4, Int32ul).parse(data[24:at])
+            params = Array((head.params_size - 12) // 4, Int32ul).parse(data[24:cursor])
             bones = []
             for index in range(head.count - 1):
-                bone, at = _read_bone(data, at, index)
+                bone, cursor = _read_bone(data, cursor, index)
                 bones.append(bone)
-        except ConstructError as e:
-            raise FormatError(f"skeleton: {e}") from None
-        if at != head.size:
-            raise FormatError(f"bones end at {at:#x}, the header says {head.size:#x}")
+        except ConstructError as error:
+            raise FormatError(f"skeleton: {error}") from None
+        if cursor != head.size:
+            raise FormatError(f"bones end at {cursor:#x}, the header says {head.size:#x}")
         count = None if head.params_count == len(params) else head.params_count
-        return cls(bones, list(params), count, head.magic, data[at:])
+        return cls(bones, list(params), count, head.magic, data[cursor:])
 
     def to_bytes(self) -> bytes:
-        body = b"".join(_write_bone(bone, i) for i, bone in enumerate(self.bones))
+        body = b"".join(_write_bone(bone, index) for index, bone in enumerate(self.bones))
         params = Array(len(self.params), Int32ul).build(self.params)
         head = _Head(
             magic=self.magic,
@@ -133,9 +135,9 @@ _FU_REST = 0x10C - _RECORD
 _NAME = 8
 
 
-def _read_bone(data: bytes, at: int, index: int) -> tuple[Bone, int]:
-    rec = _BONE_RECORD.parse(data[at : at + _RECORD])
-    rest = data[at + _RECORD : at + rec.size]
+def _read_bone(data: bytes, cursor: int, index: int) -> tuple[Bone, int]:
+    rec = _BONE_RECORD.parse(data[cursor : cursor + _RECORD])
+    rest = data[cursor + _RECORD : cursor + rec.size]
     if rec.tag & ~0xFFFF != BONE_TAG or rec.index != index or rec.size < _RECORD:
         raise FormatError(f"bone {index}: tag {rec.tag:#x}, index {rec.index}, size {rec.size:#x}")
     if len(rest) != rec.size - _RECORD:
@@ -160,7 +162,7 @@ def _read_bone(data: bytes, at: int, index: int) -> tuple[Bone, int]:
         rec.stream,
         name,
     )
-    return bone, at + rec.size
+    return bone, cursor + rec.size
 
 
 def _write_bone(bone: Bone, index: int) -> bytes:
@@ -185,5 +187,5 @@ def _write_bone(bone: Bone, index: int) -> bytes:
     return _BONE_RECORD.build(rec) + rest
 
 
-def _vec3(v: list[float]) -> Vec3:
-    return v[0], v[1], v[2]
+def _vec3(values: list[float]) -> Vec3:
+    return values[0], values[1], values[2]

@@ -13,7 +13,9 @@ from mhp_formats.pac import Pac
 
 def _clip(bones=3):
     tracks = [Track([Channel(0x40, [Keyframe(44, 0), Keyframe(50, 90)])])]
-    tracks += [Track([Channel(b, [Keyframe(-0x8000, 0, 1, 2)]) for b in (0x20, 8)])] * (bones - 2)
+    tracks += [Track([Channel(bit, [Keyframe(-0x8000, 0, 1, 2)]) for bit in (0x20, 8)])] * (
+        bones - 2
+    )
     return Clip([Track(), *tracks], loop=1, loop_start=56.0)
 
 
@@ -30,7 +32,7 @@ def test_clip_layout():
 
 
 def test_channel_order_kept():
-    clip = Clip([Track([Channel(b, [Keyframe(b, 0)]) for b in (0x40, 8, 0x800, 1)])])
+    clip = Clip([Track([Channel(bit, [Keyframe(bit, 0)]) for bit in (0x40, 8, 0x800, 1)])])
     assert Anim.from_bytes(Anim([[clip]]).to_bytes()).streams[0][0] == clip
 
 
@@ -39,7 +41,7 @@ def test_slot_zero():
     pack = Anim([[_clip(), None, None, _clip(), None, _clip()]])
     data = pack.to_bytes()
     assert struct.unpack_from("<5I", data) == (6, 0x10, 0, 0x28, 0x28)
-    assert [i for i, c in enumerate(Anim.from_bytes(data).streams[0]) if c] == [0, 3, 5]
+    assert [slot for slot, clip in enumerate(Anim.from_bytes(data).streams[0]) if clip] == [0, 3, 5]
 
 
 def test_clip_sets():
@@ -49,7 +51,7 @@ def test_clip_sets():
     data = pack.to_bytes()
     assert struct.unpack_from("<8I", data) == (7, 0x20, 2, 0x3C, 0, 0x44, 0, 0x44)
     back = Anim.from_bytes(data)
-    assert [len(s) for s in back.streams] == [7, 2, 0]
+    assert [len(stream) for stream in back.streams] == [7, 2, 0]
     assert back.streams[0][1] == idle
     assert back.streams[1][0] == roar
 
@@ -96,8 +98,8 @@ def test_unwritable(clip):
 def _walk(name, data):
     yield name, data
     if Pac.sniff(data):
-        for i, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(f"{name}[{i}]", entry)
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from _walk(f"{name}[{index}]", entry)
 
 
 def _blobs(data_dir: Path):
@@ -126,21 +128,29 @@ def _pack(data_dir, number, entry=None):
 
 def test_brute(mhp3rd_data):
     streams = _pack(mhp3rd_data, 5250).streams
-    assert [len(s) for s in streams] == [70, 20, 0]
-    moveset = [i for i, c in enumerate(streams[0]) if c]
+    assert [len(stream) for stream in streams] == [70, 20, 0]
+    moveset = [slot for slot, clip in enumerate(streams[0]) if clip]
     assert (len(moveset), moveset[0], moveset[-1]) == (58, 1, 65)
-    assert {len(c.tracks) for s in streams for c in s if c} == {43}
+    assert {len(clip.tracks) for stream in streams for clip in stream if clip} == {43}
 
 
 def test_quest_packs(mhp3rd_data):
     pack = _pack(mhp3rd_data, 4016, 3)
-    assert [len(s) for s in pack.streams] == [53, 48]
-    assert [sum(c is not None for c in s) for s in pack.streams] == [12, 27]
+    assert [len(stream) for stream in pack.streams] == [53, 48]
+    assert [sum(clip is not None for clip in stream) for stream in pack.streams] == [12, 27]
     clips = filter(None, pack.streams[0])
-    assert sum(len(ch.keyframes) for c in clips for t in c.tracks for ch in t.channels) > 500
+    assert (
+        sum(
+            len(channel.keyframes)
+            for clip in clips
+            for track in clip.tracks
+            for channel in track.channels
+        )
+        > 500
+    )
     pack = _pack(mhp3rd_data, 4000, 3)
-    assert [len(s) for s in pack.streams] == [5, 0]
+    assert [len(stream) for stream in pack.streams] == [5, 0]
     for clip in filter(None, pack.streams[0]):
-        for channel in (ch for t in clip.tracks for ch in t.channels):
-            frames = [k.frame for k in channel.keyframes]
+        for channel in (channel for track in clip.tracks for channel in track.channels):
+            frames = [key.frame for key in channel.keyframes]
             assert frames == sorted(set(frames))

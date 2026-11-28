@@ -28,7 +28,7 @@ from construct_typed import (
 
 from ._base import FormatError
 from .psp.color import Color, pack
-from .psp.ge import Command, DisplayList, Op, Prim, origins
+from .psp.ge import Command, DisplayList, Opcode, Prim, origins
 from .psp.strip import Stripper
 from .psp.vtype import COLOR_5650, VertexType, Vertices, quantize
 
@@ -43,8 +43,8 @@ _TABLE_ALIGN = 16
 _INDEX = {1: "B", 2: "H", 3: "I"}
 
 
-def _up(n: int, align: int) -> int:
-    return -(-n // align) * align
+def _align_up(value: int, align: int) -> int:
+    return -(-value // align) * align
 
 
 class BoneSlot(NamedTuple):
@@ -108,20 +108,25 @@ class Block:
     @classmethod
     def build(cls, vertices: Vertices, triangles: Sequence[Triangle]) -> Self:
         """A block drawing `triangles` as strips, indexed u8 up to 256 vertices, else u16."""
-        n = len(vertices)
-        if n > 0x10000:
-            raise ValueError(f"{n} vertices do not fit 16-bit indices")
-        if any(not 0 <= i < n for tri in triangles for i in tri):
-            raise ValueError(f"a triangle indexes past the {n} vertices")
-        vtype = replace(vertices.vtype, index=1 if n <= 0x100 else 2)
-        commands = [Command(Op.ORIGIN), Command(Op.BASE), Command(Op.IADDR), Command(Op.VADDR)]
-        commands += [Command(Op.VTYPE, vtype.to_word()), Command(Op.FFACE)]
+        vertex_count = len(vertices)
+        if vertex_count > 0x10000:
+            raise ValueError(f"{vertex_count} vertices do not fit 16-bit indices")
+        if any(not 0 <= vertex_index < vertex_count for tri in triangles for vertex_index in tri):
+            raise ValueError(f"a triangle indexes past the {vertex_count} vertices")
+        vtype = replace(vertices.vtype, index=1 if vertex_count <= 0x100 else 2)
+        commands = [
+            Command(Opcode.ORIGIN),
+            Command(Opcode.BASE),
+            Command(Opcode.IADDR),
+            Command(Opcode.VADDR),
+        ]
+        commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
         indices: list[int] = []
         stripper = Stripper(triangles)
         while strip := stripper.strip(0xFFFF):
             commands.append(Command.prim(Prim.TRIANGLE_STRIP, len(strip)))
             indices += strip
-        commands += [Command(Op.OFFSETADDR), Command(Op.RET)]
+        commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
         return cls(commands, _copy(vertices, vtype), indices)
 
     def triangles(self) -> list[Triangle]:
@@ -132,7 +137,10 @@ class Block:
         out: list[Triangle] = []
         for draw in DisplayList(_resolve(self, places)).draws(mem, 0):
             first = (draw.vertex_addr - places.vertices) // stride
-            out += [(a + first, b + first, c + first) for a, b, c in draw.triangles()]
+            out += [
+                (first_vertex + first, second_vertex + first, third_vertex + first)
+                for first_vertex, second_vertex, third_vertex in draw.triangles()
+            ]
         return out
 
     def clear(self, keep_layout: bool = False) -> None:
@@ -140,22 +148,25 @@ class Block:
         vertices stay; otherwise the PRIMs, the indices and the vertices go."""
         self.indices = []
         if keep_layout:
-            self.commands = [Command(Op.NOP) if c.op == Op.PRIM else c for c in self.commands]
+            self.commands = [
+                Command(Opcode.NOP) if command.op == Opcode.PRIM else command
+                for command in self.commands
+            ]
             return
-        self.commands = [c for c in self.commands if c.op != Op.PRIM]
+        self.commands = [command for command in self.commands if command.op != Opcode.PRIM]
         self.vertices = Vertices(self.vertices.vtype)
 
     def clear_prims(self, prims: Iterable[int]) -> int:
         """Collapse the numbered primitives onto their first index, which draws nothing and moves
         no byte of the layout. Returns how many collapsed."""
         spans = self.spans()
-        n = 0
-        for p in sorted(_chosen(prims, len(spans))):
-            lo, count = spans[p]
+        collapsed = 0
+        for prim in sorted(_chosen(prims, len(spans))):
+            first, count = spans[prim]
             if count:
-                self.indices[lo : lo + count] = [self.indices[lo]] * count
-                n += 1
-        return n
+                self.indices[first : first + count] = [self.indices[first]] * count
+                collapsed += 1
+        return collapsed
 
     def budget(self, prims: Iterable[int] | None = None) -> Budget:
         """What `pack` can fit into the numbered primitives (all when None)."""
@@ -163,11 +174,11 @@ class Block:
         chosen = _chosen(prims, len(spans))
         return Budget(
             prims=len(chosen),
-            slots=sum(spans[p][1] for p in chosen),
+            slots=sum(spans[prim][1] for prim in chosen),
             triangles=sum(
-                c - 2 if kinds[p] & 0xFF == Prim.TRIANGLE_STRIP else c // 3
-                for p in chosen
-                if (c := spans[p][1]) >= 3
+                prim_size - 2 if kinds[prim] & 0xFF == Prim.TRIANGLE_STRIP else prim_size // 3
+                for prim in chosen
+                if (prim_size := spans[prim][1]) >= 3
             ),
             vertices=len(self.vertices) - len(self._drawn(spans, set(range(len(spans))) - chosen)),
         )
@@ -194,12 +205,12 @@ class Block:
         `collapse` makes the chosen primitives left over draw nothing.
         Either way no vertex moves that a primitive left as it was still draws.
         """
-        vt = self.vertices.vtype
-        if vt.through:
+        vtype = self.vertices.vtype
+        if vtype.through:
             raise ValueError("pack needs transformed vertices")
         spans, kinds = self.spans(), self._kinds()
         chosen = sorted(_chosen(prims, len(spans)))
-        writer = _Writer(vt, positions, scale, uvs, color)
+        writer = _Writer(vtype, positions, scale, uvs, color)
         run = _Pack(self, spans, kinds, chosen, triangles, writer, collapse)
         if not reindex:
             result = run.in_place()
@@ -211,8 +222,12 @@ class Block:
         # a vertex may be written only if no primitive keeping its indices draws it; which of
         # the chosen ones keep theirs is known only after packing, so widen and repack
         while True:  # `keep` only grows, so this ends
-            after = {p for p in chosen if result.last is None or p > result.last}
-            extra = {i for p in after for i in source[spans[p][0] : sum(spans[p])]}
+            after = {prim for prim in chosen if result.last is None or prim > result.last}
+            extra = {
+                vertex_index
+                for prim in after
+                for vertex_index in source[spans[prim][0] : sum(spans[prim])]
+            }
             if extra <= keep:
                 break
             keep |= extra
@@ -225,25 +240,29 @@ class Block:
         """(first index, count) of each primitive in `indices`."""
         if not self.vertices.vtype.index:
             raise ValueError("the block draws without indices")
-        spans, at = [], 0
-        for c in self.commands:
-            if c.op == Op.PRIM:
-                spans.append((at, c.arg & 0xFFFF))
-                at += c.arg & 0xFFFF
+        spans, cursor = [], 0
+        for command in self.commands:
+            if command.op == Opcode.PRIM:
+                spans.append((cursor, command.arg & 0xFFFF))
+                cursor += command.arg & 0xFFFF
         return spans
 
     def _kinds(self) -> list[int]:
         """Per primitive, its type plus 256 when FFACE 1 is in force."""
         face_order, out = 0, []
-        for c in self.commands:
-            if c.op == Op.FFACE:
-                face_order = c.arg & 1
-            elif c.op == Op.PRIM:
-                out.append(c.arg >> 16 & 7 | face_order << 8)
+        for command in self.commands:
+            if command.op == Opcode.FFACE:
+                face_order = command.arg & 1
+            elif command.op == Opcode.PRIM:
+                out.append(command.arg >> 16 & 7 | face_order << 8)
         return out
 
     def _drawn(self, spans: list[tuple[int, int]], prims: set[int]) -> set[int]:
-        return {i for p in prims for i in self.indices[spans[p][0] : sum(spans[p])]}
+        return {
+            vertex_index
+            for prim in prims
+            for vertex_index in self.indices[spans[prim][0] : sum(spans[prim])]
+        }
 
 
 class _Result(NamedTuple):
@@ -257,13 +276,13 @@ class _Writer:
 
     def __init__(
         self,
-        vt: VertexType,
+        vtype: VertexType,
         positions: Sequence[Vec3],
         scale: Vec3,
         uvs: Sequence[tuple[float, float]] | None,
         color: tuple[int, int, int, int] | None,
     ) -> None:
-        lay = vt.layout
+        lay = vtype.layout
         self.positions = quantize(positions, scale, lay.position)
         self.uvs: list[tuple[float, ...]] | None = None
         self.color: int | None = None
@@ -274,7 +293,7 @@ class _Writer:
         if color is not None:
             if lay.color is None:
                 raise ValueError("the vertex type has no colour")
-            self.color = pack(color, Color(vt.color - COLOR_5650))
+            self.color = pack(color, Color(vtype.color - COLOR_5650))
         self.writes: dict[int, int] = {}
 
     def commit(self, vertices: Vertices) -> None:
@@ -300,20 +319,25 @@ class _Pack:
     writer: _Writer
     collapse: bool
 
-    def _take(self, stripper: Stripper, p: int, count: int) -> tuple[list[int], int]:
-        """Source vertices for the `count` slots of primitive `p`, and the triangles they make."""
-        face_order = self.kinds[p] >> 8
-        if self.kinds[p] & 0xFF == Prim.TRIANGLE_STRIP:
+    def _take(self, stripper: Stripper, prim: int, count: int) -> tuple[list[int], int]:
+        """Source vertices for the `count` slots of primitive `prim`, and the triangles they
+        make."""
+        face_order = self.kinds[prim] >> 8
+        if self.kinds[prim] & 0xFF == Prim.TRIANGLE_STRIP:
             strip = stripper.strip(count, face_order)
             return strip + strip[-1:] * (count - len(strip)), max(0, len(strip) - 2)
         loose = stripper.loose(count // 3, face_order)
-        src = [i for tri in loose for i in tri]
+        src = [vertex_index for tri in loose for vertex_index in tri]
         return src + src[-1:] * (count - len(src)), len(loose)
 
     def reindexed(self, keep: set[int]) -> _Result:
         """One pass that points indices at vertex slots outside `keep`."""
         self.writer.writes = {}
-        pool = [i for i in range(len(self.block.vertices)) if i not in keep][::-1]
+        pool = [
+            vertex_index
+            for vertex_index in range(len(self.block.vertices))
+            if vertex_index not in keep
+        ][::-1]
         slot_of: dict[int, int] = {}
         stripper = Stripper(self.triangles)
         indices = self.block.indices
@@ -322,33 +346,35 @@ class _Pack:
         last: int | None = None
 
         def slot(src: int) -> int | None:
-            s = slot_of.get(src)
-            if s is None and pool:
-                s = slot_of[src] = pool.pop()
-                self.writer.writes[s] = src
-            return s
+            slot_index = slot_of.get(src)
+            if slot_index is None and pool:
+                slot_index = slot_of[src] = pool.pop()
+                self.writer.writes[slot_index] = src
+            return slot_index
 
-        for p in self.chosen:
-            lo, count = self.spans[p]
+        for prim in self.chosen:
+            first, count = self.spans[prim]
             if count < 3:
                 continue
             if not len(stripper):
                 if not self.collapse:
                     continue
-                s = slot(0)
-                if s is None:
+                slot_index = slot(0)
+                if slot_index is None:
                     ran_out = True
                     break
-                indices[lo : lo + count] = [s] * count
-                used, last = used + 1, p
+                indices[first : first + count] = [slot_index] * count
+                used, last = used + 1, prim
                 continue
-            src, made = self._take(stripper, p, count)
-            row = [slot(i) for i in src]
+            src, made = self._take(stripper, prim, count)
+            row = [slot(vertex_index) for vertex_index in src]
             if None in row:
                 ran_out = True
                 break
-            indices[lo : lo + count] = [s for s in row if s is not None]
-            placed, used, last = placed + made, used + 1, p
+            indices[first : first + count] = [
+                slot_index for slot_index in row if slot_index is not None
+            ]
+            placed, used, last = placed + made, used + 1, prim
         packed = Packed(
             prims=len(self.chosen),
             used=used,
@@ -367,41 +393,44 @@ class _Pack:
         themselves collapses whole. Any other primitive keeps drawing exactly as it was."""
         self.writer.writes = {}
         indices = self.block.indices
-        slots = {p: indices[lo : lo + n] for p, (lo, n) in enumerate(self.spans)}
+        slots = {
+            prim: indices[first : first + span_size]
+            for prim, (first, span_size) in enumerate(self.spans)
+        }
         owners: dict[int, set[int]] = {}
-        for p, run in slots.items():
+        for prim, run in slots.items():
             if len(run) >= 3:
-                for v in run:
-                    owners.setdefault(v, set()).add(p)
+                for vertex in run:
+                    owners.setdefault(vertex, set()).add(prim)
         stripper = Stripper(self.triangles)
         placed = used = 0
         last: int | None = None
         written: set[int] = set()
         passed: list[int] = []
         rest: list[int] = []
-        for p in self.chosen:
-            run = slots[p]
+        for prim in self.chosen:
+            run = slots[prim]
             if len(run) < 3:
                 continue
             if not len(stripper):
-                rest.append(p)
+                rest.append(prim)
                 continue
-            if len(set(run)) != len(run) or any(owners[v] != {p} for v in run):
-                passed.append(p)  # checked before taking triangles, or the skip would drop them
-                rest.append(p)
+            if len(set(run)) != len(run) or any(owners[vertex] != {prim} for vertex in run):
+                passed.append(prim)  # checked before taking triangles, or the skip would drop them
+                rest.append(prim)
                 continue
-            src, made = self._take(stripper, p, len(run))
+            src, made = self._take(stripper, prim, len(run))
             self.writer.writes.update(zip(run, src, strict=True))
-            written.add(p)
-            placed, used, last = placed + made, used + 1, p
+            written.add(prim)
+            placed, used, last = placed + made, used + 1, prim
         if self.collapse:
             for group in _sharing(rest, slots):
-                verts = {v for p in group for v in slots[p]}
-                if all(owners[v] <= group for v in verts):
+                verts = {vertex for prim in group for vertex in slots[prim]}
+                if all(owners[vertex] <= group for vertex in verts):
                     self.writer.writes.update(dict.fromkeys(verts, 0))
                     written |= group
                     used += len(group)
-        untouched = {v for p, run in slots.items() if p not in written for v in run}
+        untouched = {vertex for prim, run in slots.items() if prim not in written for vertex in run}
         packed = Packed(
             prims=len(self.chosen),
             used=used,
@@ -417,22 +446,22 @@ class _Pack:
 
 def _sharing(prims: list[int], slots: dict[int, list[int]]) -> list[set[int]]:
     """`prims` grouped into sets that share vertices, directly or through each other."""
-    parent = {p: p for p in prims}
+    parent = {prim: prim for prim in prims}
 
-    def root(p: int) -> int:
-        while parent[p] != p:
-            parent[p] = parent[parent[p]]
-            p = parent[p]
-        return p
+    def root(prim: int) -> int:
+        while parent[prim] != prim:
+            parent[prim] = parent[parent[prim]]
+            prim = parent[prim]
+        return prim
 
     first: dict[int, int] = {}
-    for p in prims:
-        for v in slots[p]:
-            q = first.setdefault(v, p)
-            parent[root(p)] = root(q)
+    for prim in prims:
+        for vertex in slots[prim]:
+            first_prim = first.setdefault(vertex, prim)
+            parent[root(prim)] = root(first_prim)
     groups: dict[int, set[int]] = {}
-    for p in prims:
-        groups.setdefault(root(p), set()).add(p)
+    for prim in prims:
+        groups.setdefault(root(prim), set()).add(prim)
     return list(groups.values())
 
 
@@ -440,15 +469,21 @@ def _chosen(prims: Iterable[int] | None, count: int) -> set[int]:
     if prims is None:
         return set(range(count))
     chosen = set(prims)
-    if any(not 0 <= p < count for p in chosen):
+    if any(not 0 <= prim < count for prim in chosen):
         raise ValueError(f"a primitive number is outside 0..{count - 1}")
     return chosen
 
 
 def _copy(vertices: Vertices, vtype: VertexType) -> Vertices:
-    v = vertices
+    source = vertices
     return Vertices(
-        vtype, [*v.weight], [*v.texture], [*v.color], [*v.normal], [*v.position], v.padding
+        vtype,
+        [*source.weight],
+        [*source.texture],
+        [*source.color],
+        [*source.normal],
+        [*source.position],
+        source.padding,
     )
 
 
@@ -564,47 +599,51 @@ class Pmo:
         """Every group in table order; `g` below is a position here."""
         return [group for mesh in self.meshes for group in mesh.groups]
 
-    def mesh_of(self, g: int) -> Mesh:
-        at = g
+    def mesh_of(self, group_index: int) -> Mesh:
+        remaining = group_index
         for mesh in self.meshes:
-            if 0 <= at < len(mesh.groups):
+            if 0 <= remaining < len(mesh.groups):
                 return mesh
-            at -= len(mesh.groups)
-        raise IndexError(f"no group {g}")
+            remaining -= len(mesh.groups)
+        raise IndexError(f"no group {group_index}")
 
-    def scale_of(self, g: int) -> Vec3:
-        """The scale `positions` applies to group `g`."""
+    def scale_of(self, group_index: int) -> Vec3:
+        """The scale `positions` applies to group `group_index`."""
         return self.scale
 
-    def positions(self, g: int) -> list[Vec3]:
-        rows = self.groups()[g].block.vertices.positions(self.scale_of(g))
+    def positions(self, group_index: int) -> list[Vec3]:
+        rows = self.groups()[group_index].block.vertices.positions(self.scale_of(group_index))
         return [(x, y, z) for x, y, z in rows]
 
-    def triangles(self, g: int) -> list[Triangle]:
-        return self.groups()[g].block.triangles()
+    def triangles(self, group_index: int) -> list[Triangle]:
+        return self.groups()[group_index].block.triangles()
 
-    def material(self, g: int) -> Material | None:
+    def material(self, group_index: int) -> Material | None:
         """None when the remap points past the material table."""
-        remap, index = self.mesh_of(g).materials, self.groups()[g].material
-        at = remap[index] if index < len(remap) else -1
-        return self.materials[at] if 0 <= at < len(self.materials) else None
+        remap, index = self.mesh_of(group_index).materials, self.groups()[group_index].material
+        material_index = remap[index] if index < len(remap) else -1
+        return self.materials[material_index] if 0 <= material_index < len(self.materials) else None
 
-    def palette(self, g: int) -> list[int]:
-        """The skeleton bone in each matrix slot once group `g` has patched it; -1 for unset."""
+    def palette(self, group_index: int) -> list[int]:
+        """The skeleton bone in each matrix slot once group `group_index` has patched it; -1 for
+        unset."""
         slots: dict[int, int] = {}
-        for group in self.groups()[: g + 1]:
+        for group in self.groups()[: group_index + 1]:
             slots.update(group.bones)
-        return [slots.get(s, -1) for s in range(max(slots, default=-1) + 1)]
+        return [slots.get(slot_index, -1) for slot_index in range(max(slots, default=-1) + 1)]
 
-    def influences(self, g: int) -> list[list[Influence]]:
+    def influences(self, group_index: int) -> list[list[Influence]]:
         """Each vertex's (bone, weight) pairs; without weights, weight 1 on slot 0's bone."""
-        palette = self.palette(g)
-        vertices = self.groups()[g].block.vertices
+        palette = self.palette(group_index)
+        vertices = self.groups()[group_index].block.vertices
         if not vertices.vtype.weight:
             rigid = [(palette[0], 1.0)] if palette else []
             return [list(rigid) for _ in vertices.position]
         return [
-            [(palette[k] if k < len(palette) else -1, w) for k, w in enumerate(row)]
+            [
+                (palette[slot_index] if slot_index < len(palette) else -1, weight)
+                for slot_index, weight in enumerate(row)
+            ]
             for row in vertices.weights()
         ]
 
@@ -639,14 +678,14 @@ class Pmo:
         holes: list[list[int]] = []
         grown: list[Block] = []
         for block in blocks:
-            lo = old[id(block)]
-            places = _places(block, lo, self.ALIGN)
-            if places.end <= extent[lo]:
+            old_start = old[id(block)]
+            places = _places(block, old_start, self.ALIGN)
+            if places.end <= extent[old_start]:
                 placed[id(block)] = places
-                holes.append([places.end, extent[lo]])
+                holes.append([places.end, extent[old_start]])
             else:
                 grown.append(block)
-                holes.append([lo, extent[lo]])
+                holes.append([old_start, extent[old_start]])
         holes.sort()
         for block in grown:
             for hole in holes:
@@ -669,9 +708,11 @@ class Pmo:
         tables = self._tables(groups, placed, region_size)
         if len(tables) != head.geometry:
             raise ValueError("an in-place layout needs tables of the original's size")
-        moved = {id(b) for b in grown}
+        moved = {id(block) for block in grown}
         out = bytes(tables) + region + original[head.size :]
-        return out, [g for g, group in enumerate(groups) if id(group.block) in moved]
+        return out, [
+            group_index for group_index, group in enumerate(groups) if id(group.block) in moved
+        ]
 
     # reading and writing ---------------------------------------------------------------------
 
@@ -691,30 +732,33 @@ class Pmo:
             records = cls._meshes(data, head)
             groups = _read_groups(data, head, sum(counts.group_count for _, counts in records))
             materials = list(Array(head.material_count, _MATERIAL).parse(data[head.materials :]))
-        except ConstructError as e:
-            raise FormatError(f"PMO tables: {e}") from None
+        except ConstructError as error:
+            raise FormatError(f"PMO tables: {error}") from None
         remap_size = sum(counts.material_count for _, counts in records)
-        palette_size = sum(g.bone_count for g in groups)
+        palette_size = sum(group.bone_count for group in groups)
         if head.remaps + remap_size > len(data) or head.bones + 2 * palette_size > len(data):
             raise FormatError("the remap table or the bone palette runs past the data")
         remap = data[head.remaps : head.remaps + remap_size] if head.remaps else range(remap_size)
-        palette = [BoneSlot(*p) for p in _BONE.iter_unpack(data[head.bones :][: 2 * palette_size])]
+        palette = [
+            BoneSlot(*bone_fields)
+            for bone_fields in _BONE.iter_unpack(data[head.bones :][: 2 * palette_size])
+        ]
         meshes: list[Mesh] = []
         blocks: dict[int, Block] = {}
         at_group = at_material = at_bone = 0
-        for i, (mesh, counts) in enumerate(records):
+        for record_index, (mesh, counts) in enumerate(records):
             if (counts.group_start, counts.material_start) != (at_group, at_material):
-                raise FormatError(f"mesh {i} does not start where the one before ends")
+                raise FormatError(f"mesh {record_index} does not start where the one before ends")
             mesh.materials = list(remap[at_material : at_material + counts.material_count])
-            for g in groups[at_group : at_group + counts.group_count]:
-                if g.bone_start != at_bone:
-                    raise FormatError(f"a group's bones start at {g.bone_start}, not {at_bone}")
-                block = blocks.get(g.list_offset)
+            for group in groups[at_group : at_group + counts.group_count]:
+                if group.bone_start != at_bone:
+                    raise FormatError(f"a group's bones start at {group.bone_start}, not {at_bone}")
+                block = blocks.get(group.list_offset)
                 if block is None:
-                    block = blocks[g.list_offset] = _read_block(mem, base, g)
-                bones = palette[at_bone : at_bone + g.bone_count]
-                mesh.groups.append(Group(block, g.material, bones))
-                at_bone += g.bone_count
+                    block = blocks[group.list_offset] = _read_block(mem, base, group)
+                bones = palette[at_bone : at_bone + group.bone_count]
+                mesh.groups.append(Group(block, group.material, bones))
+                at_bone += group.bone_count
             meshes.append(mesh)
             at_group += counts.group_count
             at_material += counts.material_count
@@ -725,7 +769,10 @@ class Pmo:
 
     @classmethod
     def _meshes(cls, data: bytes, head: _Header) -> list[tuple[Mesh, _MeshCounts]]:
-        return [cls._mesh(r) for r in Array(head.mesh_count, cls._MESH).parse(data[head.meshes :])]
+        return [
+            cls._mesh(record)
+            for record in Array(head.mesh_count, cls._MESH).parse(data[head.meshes :])
+        ]
 
     @classmethod
     def _mesh(cls, record: DataclassMixin) -> tuple[Mesh, _MeshCounts]:
@@ -754,7 +801,7 @@ class Pmo:
         for block in _unique_blocks(groups):
             places = placed[id(block)] = _places(block, len(region), self.ALIGN)
             region += _emit(block, places, len(region))
-        region += bytes(_up(len(region), 16) - len(region))
+        region += bytes(_align_up(len(region), 16) - len(region))
         return self._tables(groups, placed, len(region)), bytes(region)
 
     def _tables(
@@ -774,8 +821,8 @@ class Pmo:
             if not self._remap_table() and remap != list(range(len(remap))):
                 raise ValueError("without a remap table every mesh's materials run in order")
             meshes_at = len(out)
-            out += b"".join(self._MESH.build(r) for r in records)
-            out += bytes(_up(len(out), _TABLE_ALIGN) - len(out))
+            out += b"".join(self._MESH.build(record) for record in records)
+            out += bytes(_align_up(len(out), _TABLE_ALIGN) - len(out))
             groups_at = len(out)
             bones: list[BoneSlot] = []
             for group in groups:
@@ -794,12 +841,12 @@ class Pmo:
             if self._remap_table():
                 remaps_at = len(out)
                 out += bytes(remap)
-                out += bytes(_up(len(out), _TABLE_ALIGN) - len(out))
+                out += bytes(_align_up(len(out), _TABLE_ALIGN) - len(out))
             bones_at = len(out)
-            out += b"".join(_BONE.pack(*b) for b in bones)
-            out += bytes(_up(len(out), _TABLE_ALIGN) - len(out))
+            out += b"".join(_BONE.pack(*bone) for bone in bones)
+            out += bytes(_align_up(len(out), _TABLE_ALIGN) - len(out))
             materials_at = len(out)
-            out += b"".join(_MATERIAL.build(m) for m in self.materials)
+            out += b"".join(_MATERIAL.build(material) for material in self.materials)
             head = _Header(
                 version=self.VERSION,
                 size=len(out) + region_size,
@@ -815,8 +862,8 @@ class Pmo:
                 geometry=len(out),
             )
             out[:_HEADER_SIZE] = _HEADER.build(head)
-        except (ConstructError, struct.error) as e:
-            raise ValueError(f"a PMO table value does not fit: {e}") from None
+        except (ConstructError, struct.error) as error:
+            raise ValueError(f"a PMO table value does not fit: {error}") from None
         return out
 
 
@@ -836,9 +883,9 @@ def _unique_blocks(groups: list[Group]) -> list[Block]:
 
 
 def _read_block(mem: bytes, base: int, rec: _GroupRecord) -> Block:
-    at = base + rec.list_offset
-    dl = DisplayList.from_bytes(mem, at)
-    vtypes = {c.arg for c in dl.commands if c.op == Op.VTYPE}
+    address = base + rec.list_offset
+    display_list = DisplayList.from_bytes(mem, address)
+    vtypes = {command.arg for command in display_list.commands if command.op == Opcode.VTYPE}
     if len(vtypes) != 1:
         raise FormatError(f"the list at {rec.list_offset:#x} sets {len(vtypes)} vertex types")
     vtype = VertexType.from_word(vtypes.pop())
@@ -846,26 +893,28 @@ def _read_block(mem: bytes, base: int, rec: _GroupRecord) -> Block:
     vertex_at, index_at = base + rec.vertex_offset, base + rec.index_offset
     count = 0
     indices: list[int] = []
-    for draw in dl.draws(mem, at):
+    for draw in display_list.draws(mem, address):
         first, rest = divmod(draw.vertex_addr - vertex_at, stride)
         if rest or first < 0:
             raise FormatError(f"a draw of the list at {rec.list_offset:#x} misses its vertices")
         count = max(count, first + (draw.count if draw.index_addr is None else draw.vertex_count))
         indices += draw.indices if draw.index_addr is not None else ()
     commands = []
-    for (op, arg), origin in zip(dl.commands, origins(dl.commands), strict=True):
-        if op in (Op.VADDR, Op.IADDR):
+    for (opcode, arg), origin in zip(
+        display_list.commands, origins(display_list.commands), strict=True
+    ):
+        if opcode in (Opcode.VADDR, Opcode.IADDR):
             if origin is None:
                 raise FormatError(f"the list at {rec.list_offset:#x} addresses without ORIGIN")
-            if op == Op.VADDR:
-                arg, rest = divmod(at + origin + arg - vertex_at, stride)
+            if opcode == Opcode.VADDR:
+                arg, rest = divmod(address + origin + arg - vertex_at, stride)
             elif vtype.index:
-                arg, rest = divmod(at + origin + arg - index_at, vtype.index_size)
+                arg, rest = divmod(address + origin + arg - index_at, vtype.index_size)
             else:
                 raise FormatError(f"the list at {rec.list_offset:#x} sets IADDR, draws unindexed")
             if rest or not 0 <= arg < 1 << 24:
                 raise FormatError(f"the list at {rec.list_offset:#x} points outside its buffers")
-        commands.append(Command(op, arg))
+        commands.append(Command(opcode, arg))
     return Block(commands, Vertices.from_bytes(mem, vtype, count, vertex_at), indices)
 
 
@@ -878,36 +927,36 @@ class _Places(NamedTuple):
     end: int
 
 
-def _places(block: Block, at: int, align: int) -> _Places:
-    vt = block.vertices.vtype
-    list_at = _up(at, align)
-    vertex_at = _up(list_at + 4 * len(block.commands), align)
-    end = vertex_at + len(block.vertices) * vt.stride
-    if not vt.index:
+def _places(block: Block, start: int, align: int) -> _Places:
+    vtype = block.vertices.vtype
+    list_at = _align_up(start, align)
+    vertex_at = _align_up(list_at + 4 * len(block.commands), align)
+    end = vertex_at + len(block.vertices) * vtype.stride
+    if not vtype.index:
         if block.indices:
             raise ValueError("indices on a vertex type without an index format")
         return _Places(list_at, vertex_at, 0, end)
-    index_at = _up(end, align)
-    return _Places(list_at, vertex_at, index_at, index_at + len(block.indices) * vt.index_size)
+    index_at = _align_up(end, align)
+    return _Places(list_at, vertex_at, index_at, index_at + len(block.indices) * vtype.index_size)
 
 
 def _resolve(block: Block, places: _Places) -> list[Command]:
     """The block's commands with the arguments the layout writes."""
-    vt = block.vertices.vtype
+    vtype = block.vertices.vtype
     out = []
-    for (op, arg), origin in zip(block.commands, origins(block.commands), strict=True):
-        if op == Op.VTYPE:
-            arg = vt.to_word()
-        elif op in (Op.VADDR, Op.IADDR):
+    for (opcode, arg), origin in zip(block.commands, origins(block.commands), strict=True):
+        if opcode == Opcode.VTYPE:
+            arg = vtype.to_word()
+        elif opcode in (Opcode.VADDR, Opcode.IADDR):
             if origin is None:
                 raise ValueError("VADDR and IADDR need an ORIGIN before them")
-            if op == Op.VADDR:
-                arg = places.vertices + arg * vt.stride - places.list - origin
-            elif vt.index:
-                arg = places.indices + arg * vt.index_size - places.list - origin
+            if opcode == Opcode.VADDR:
+                arg = places.vertices + arg * vtype.stride - places.list - origin
+            elif vtype.index:
+                arg = places.indices + arg * vtype.index_size - places.list - origin
             else:
                 raise ValueError("IADDR on a vertex type without an index format")
-        out.append(Command(op, arg))
+        out.append(Command(opcode, arg))
     return out
 
 
@@ -917,8 +966,8 @@ def _index_bytes(block: Block) -> bytes:
         return b""
     try:
         return struct.pack(f"<{len(block.indices)}{code}", *block.indices)
-    except struct.error as e:
-        raise ValueError(f"an index does not fit {code}: {e}") from None
+    except struct.error as error:
+        raise ValueError(f"an index does not fit {code}: {error}") from None
 
 
 def _emit(block: Block, places: _Places, start: int = 0, with_vertices: bool = True) -> bytes:

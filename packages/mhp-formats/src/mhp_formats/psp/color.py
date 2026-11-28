@@ -21,8 +21,8 @@ class Color(IntEnum):
     ABGR8888 = 3
 
 
-_5TO8 = bytes(v << 3 | v >> 2 for v in range(32))
-_6TO8 = bytes(v << 2 | v >> 4 for v in range(64))
+_5TO8 = bytes(value << 3 | value >> 2 for value in range(32))
+_6TO8 = bytes(value << 2 | value >> 4 for value in range(64))
 
 
 def unpack(value: int, fmt: Color) -> Rgba:
@@ -31,44 +31,58 @@ def unpack(value: int, fmt: Color) -> Rgba:
     if fmt == Color.BGR5650:
         return _5TO8[value & 31], _6TO8[value >> 5 & 63], _5TO8[value >> 11 & 31], 255
     if fmt == Color.ABGR5551:
-        r, g, b = _5TO8[value & 31], _5TO8[value >> 5 & 31], _5TO8[value >> 10 & 31]
-        return r, g, b, 255 * (value >> 15 & 1)
+        red, green, blue = _5TO8[value & 31], _5TO8[value >> 5 & 31], _5TO8[value >> 10 & 31]
+        return red, green, blue, 255 * (value >> 15 & 1)
     return (value & 15) * 17, (value >> 4 & 15) * 17, (value >> 8 & 15) * 17, (value >> 12) * 17
 
 
 def pack(rgba: Rgba, fmt: Color) -> int:
-    r, g, b, a = rgba
+    red, green, blue, alpha = rgba
     if fmt == Color.ABGR8888:
-        return r | g << 8 | b << 16 | a << 24
+        return red | green << 8 | blue << 16 | alpha << 24
     if fmt == Color.BGR5650:
-        return _q(r, 5) | _q(g, 6) << 5 | _q(b, 5) << 11
+        return _quantize(red, 5) | _quantize(green, 6) << 5 | _quantize(blue, 5) << 11
     if fmt == Color.ABGR5551:
-        return _q(r, 5) | _q(g, 5) << 5 | _q(b, 5) << 10 | (a >= 128) << 15
-    return _q(r, 4) | _q(g, 4) << 4 | _q(b, 4) << 8 | _q(a, 4) << 12
+        return (
+            _quantize(red, 5)
+            | _quantize(green, 5) << 5
+            | _quantize(blue, 5) << 10
+            | (alpha >= 128) << 15
+        )
+    return (
+        _quantize(red, 4)
+        | _quantize(green, 4) << 4
+        | _quantize(blue, 4) << 8
+        | _quantize(alpha, 4) << 12
+    )
 
 
 def to_rgba(data: bytes, fmt: Color) -> bytes:
     """Packed little-endian colours -> RGBA8."""
     if fmt == Color.ABGR8888:
         return bytes(data)
-    return bytes(c for v in _words(data) for c in unpack(v, fmt))
+    return bytes(channel for word in _words(data) for channel in unpack(word, fmt))
 
 
 def from_rgba(rgba: bytes, fmt: Color) -> bytes:
     """RGBA8 -> packed little-endian colours."""
     if fmt == Color.ABGR8888:
         return bytes(rgba)
-    px = memoryview(rgba).cast("B")
+    pixels = memoryview(rgba).cast("B")
     words = array(
-        "H", (pack((r, g, b, a), fmt) for r, g, b, a in zip(*[iter(px)] * 4, strict=True))
+        "H",
+        (
+            pack((red, green, blue, alpha), fmt)
+            for red, green, blue, alpha in zip(*[iter(pixels)] * 4, strict=True)
+        ),
     )
     if sys.byteorder == "big":
         words.byteswap()
     return words.tobytes()
 
 
-def _q(v: int, bits: int) -> int:
-    return round(v * ((1 << bits) - 1) / 255)
+def _quantize(value: int, bits: int) -> int:
+    return round(value * ((1 << bits) - 1) / 255)
 
 
 def _words(data: bytes) -> array[int]:

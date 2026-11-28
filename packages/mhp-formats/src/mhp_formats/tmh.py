@@ -51,9 +51,9 @@ def _entries(mode: int, data: bytes) -> int:
     return len(data) * 8 // _BPP[mode]
 
 
-def _image_size(c: Any) -> int:
-    clut = c.clut
-    return 32 + len(c.pixels) + (16 + len(clut["data"]) if clut is not None else 0)
+def _image_size(context: Any) -> int:
+    clut = context.clut
+    return 32 + len(context.pixels) + (16 + len(clut["data"]) if clut is not None else 0)
 
 
 _CLUT = Struct(
@@ -99,8 +99,11 @@ class Clut:
         return _entries(self.mode, self.data)
 
     def colours(self) -> list[Rgba]:
-        c = to_rgba(self.data, Color(self.mode))
-        return [(c[i], c[i + 1], c[i + 2], c[i + 3]) for i in range(0, len(c), 4)]
+        rgba = to_rgba(self.data, Color(self.mode))
+        return [
+            (rgba[offset], rgba[offset + 1], rgba[offset + 2], rgba[offset + 3])
+            for offset in range(0, len(rgba), 4)
+        ]
 
 
 @dataclass
@@ -123,8 +126,11 @@ class TmhImage:
 
     def palette_colours(self, palette: int = 0) -> list[Rgba]:
         """The colours of one palette; a CLUT may hold several of 16 or 256, one after another."""
-        c = self._palette(palette)
-        return [(c[i], c[i + 1], c[i + 2], c[i + 3]) for i in range(0, len(c), 4)]
+        rgba = self._palette(palette)
+        return [
+            (rgba[offset], rgba[offset + 1], rgba[offset + 2], rgba[offset + 3])
+            for offset in range(0, len(rgba), 4)
+        ]
 
     def decode(self, palette: int = 0) -> bytes:
         """RGBA8, `width * height * 4` bytes, top row first, through CLUT palette `palette`."""
@@ -153,13 +159,15 @@ class TmhImage:
         if self.mode < 4:
             stream = from_rgba(rgba, Color(self.mode))
         else:
-            n = len(self._palette(palette)) // 4
+            colour_count = len(self._palette(palette)) // 4
             assert clut is not None  # _palette raised otherwise
-            indices, pal = quantize(rgba, n, colours)
+            indices, pal = quantize(rgba, colour_count, colours)
             stream = _pack_indices(self.mode, indices)
             size = _BPP[clut.mode] // 8
-            start, end = palette * n * size, (palette + 1) * n * size
-            packed = from_rgba(bytes(v for c in pal for v in c), Color(clut.mode))
+            start, end = palette * colour_count * size, (palette + 1) * colour_count * size
+            packed = from_rgba(
+                bytes(channel for colour in pal for channel in colour), Color(clut.mode)
+            )
             clut = Clut(clut.mode, clut.data[:start] + packed + clut.data[end:])
         if self.swizzled:
             # bytes a short last band stores past the image stay as they were
@@ -172,11 +180,11 @@ class TmhImage:
         """One palette of the CLUT as RGBA8."""
         if self.clut is None:
             raise FormatError(f"format {self.mode} has no CLUT to index")
-        n = 1 << _BPP[self.mode] if self.mode in (4, 5) else self.clut.entries
-        if palette < 0 or palette * n >= self.clut.entries:
+        colour_count = 1 << _BPP[self.mode] if self.mode in (4, 5) else self.clut.entries
+        if palette < 0 or palette * colour_count >= self.clut.entries:
             raise ValueError(f"the image has no palette {palette}")
         return to_rgba(self.clut.data, Color(self.clut.mode))[
-            palette * n * 4 : (palette + 1) * n * 4
+            palette * colour_count * 4 : (palette + 1) * colour_count * 4
         ]
 
     def _stored_size(self) -> int:
@@ -203,13 +211,13 @@ class TmhImage:
         across = -(-self.width // 4)
         pitch = across * 16
         out = bytearray(pitch * 4 * -(-self.height // 4))
-        for at in range(0, need, 8):
-            colours = _dxt1_colours(self.pixels, at)
-            down, left = divmod(at // 8, across)
+        for offset in range(0, need, 8):
+            colours = _dxt1_colours(self.pixels, offset)
+            down, left = divmod(offset // 8, across)
             for y in range(4):
-                bits = self.pixels[at + y]
+                bits = self.pixels[offset + y]
                 row = (down * 4 + y) * pitch + left * 16
-                out[row : row + 16] = b"".join(colours[bits >> s & 3] for s in (0, 2, 4, 6))
+                out[row : row + 16] = b"".join(colours[bits >> shift & 3] for shift in (0, 2, 4, 6))
         return b"".join(out[y * pitch : y * pitch + self.width * 4] for y in range(self.height))
 
 
@@ -229,43 +237,43 @@ class Tmh:
     def from_bytes(cls, data: bytes) -> Self:
         try:
             bank = _BANK.parse(data)
-        except ConstructError as e:
-            raise FormatError(f"not a TMH bank: {e}") from e
+        except ConstructError as error:
+            raise FormatError(f"not a TMH bank: {error}") from error
         images = [
             TmhImage(
-                i.mode,
-                i.width,
-                i.height,
-                i.pixels,
-                Clut(i.clut.mode, i.clut.data) if i.clut is not None else None,
-                i.reserved,
+                image.mode,
+                image.width,
+                image.height,
+                image.pixels,
+                Clut(image.clut.mode, image.clut.data) if image.clut is not None else None,
+                image.reserved,
             )
-            for i in bank.images
+            for image in bank.images
         ]
         return cls(images, bank.reserved, bank.tail)
 
     def to_bytes(self) -> bytes:
         images = [
             {
-                "reserved": i.reserved,
-                "mode": i.mode,
-                "width": i.width,
-                "height": i.height,
-                "pixels": i.pixels,
-                "clut": {"mode": i.clut.mode, "data": i.clut.data} if i.clut else None,
+                "reserved": image.reserved,
+                "mode": image.mode,
+                "width": image.width,
+                "height": image.height,
+                "pixels": image.pixels,
+                "clut": {"mode": image.clut.mode, "data": image.clut.data} if image.clut else None,
             }
-            for i in self.images
+            for image in self.images
         ]
         try:
             return _BANK.build({"reserved": self.reserved, "images": images, "tail": self.tail})
-        except ConstructError as e:
-            raise FormatError(f"not a TMH bank: {e}") from e
+        except ConstructError as error:
+            raise FormatError(f"not a TMH bank: {error}") from error
 
 
 def quantize(
-    rgba: bytes, n: int, colours: Sequence[Rgba] | None = None
+    rgba: bytes, colour_count: int, colours: Sequence[Rgba] | None = None
 ) -> tuple[list[int], list[Rgba]]:
-    """RGBA8 -> (an index per pixel, `n` colours).
+    """RGBA8 -> (an index per pixel, `colour_count` colours).
 
     Without `colours`, a median cut over the distinct colours weighted by how often each occurs,
     so a mostly flat texture does not spend half its palette on one colour."""
@@ -273,54 +281,70 @@ def quantize(
         raise ValueError("RGBA8 comes in 4-byte pixels")
     words = memoryview(rgba).cast("I")
     hist = Counter(words)
-    rgbas = {w: _word_rgba(w) for w in hist}
+    rgbas = {word: _word_rgba(word) for word in hist}
     if colours is None:
-        colours = _median_cut([(rgbas[w], k) for w, k in hist.items()], n)
-    palette = [(int(c[0]), int(c[1]), int(c[2]), int(c[3])) for c in colours]
-    if len(palette) > n:
-        raise ValueError(f"{len(palette)} colours, the mode holds {n}")
-    exact = {c: i for i, c in enumerate(palette)}
+        colours = _median_cut([(rgbas[word], count) for word, count in hist.items()], colour_count)
+    palette = [
+        (int(colour[0]), int(colour[1]), int(colour[2]), int(colour[3])) for colour in colours
+    ]
+    if len(palette) > colour_count:
+        raise ValueError(f"{len(palette)} colours, the mode holds {colour_count}")
+    exact = {colour: index for index, colour in enumerate(palette)}
     # matched once per distinct colour, not per pixel
-    nearest = {w: exact[c] if c in exact else _nearest(palette, c) for w, c in rgbas.items()}
-    return list(map(nearest.__getitem__, words)), palette + [(0, 0, 0, 0)] * (n - len(palette))
-
-
-def _nearest(palette: list[Rgba], c: Rgba) -> int:
-    return min(
-        range(len(palette)),
-        key=lambda i: sum((p - v) ** 2 for p, v in zip(palette[i], c, strict=True)),
+    nearest = {
+        word: exact[colour] if colour in exact else _nearest(palette, colour)
+        for word, colour in rgbas.items()
+    }
+    return list(map(nearest.__getitem__, words)), palette + [(0, 0, 0, 0)] * (
+        colour_count - len(palette)
     )
 
 
-def _median_cut(weighted: list[tuple[Rgba, int]], n: int) -> list[Rgba]:
-    if len(weighted) <= n:
-        return sorted(c for c, _ in weighted)
+def _nearest(palette: list[Rgba], colour: Rgba) -> int:
+    return min(
+        range(len(palette)),
+        key=lambda i: sum(
+            (palette_channel - colour_channel) ** 2
+            for palette_channel, colour_channel in zip(palette[i], colour, strict=True)
+        ),
+    )
+
+
+def _median_cut(weighted: list[tuple[Rgba, int]], colour_count: int) -> list[Rgba]:
+    if len(weighted) <= colour_count:
+        return sorted(colour for colour, _ in weighted)
     boxes = [weighted]
-    while len(boxes) < n:
-        spreads = [_spread(b) if len(b) > 1 else (-1, 0) for b in boxes]
+    while len(boxes) < colour_count:
+        spreads = [_spread(box) if len(box) > 1 else (-1, 0) for box in boxes]
         widest = max(range(len(boxes)), key=lambda i: spreads[i][0])
         if spreads[widest][0] < 0:
             break
         channel = spreads[widest][1]
         box = sorted(boxes.pop(widest), key=lambda t: t[0][channel])
-        total, acc, cut = sum(k for _, k in box), 0, 1
-        for j, (_, k) in enumerate(box):
-            acc += k
+        total, acc, cut = sum(count for _, count in box), 0, 1
+        for index, (_, count) in enumerate(box):
+            acc += count
             if acc * 2 >= total:
-                cut = max(1, min(j + 1, len(box) - 1))
+                cut = max(1, min(index + 1, len(box) - 1))
                 break
         boxes += [box[:cut], box[cut:]]
     out = []
     for box in boxes:
-        total = sum(k for _, k in box)
-        r, g, b, a = (round(sum(c[j] * k for c, k in box) / total) for j in range(4))
-        out.append((r, g, b, a))
+        total = sum(count for _, count in box)
+        red, green, blue, alpha = (
+            round(sum(colour[channel] * count for colour, count in box) / total)
+            for channel in range(4)
+        )
+        out.append((red, green, blue, alpha))
     return out
 
 
 def _spread(box: list[tuple[Rgba, int]]) -> tuple[int, int]:
     """(widest channel range, that channel)."""
-    ranges = [max(c[j] for c, _ in box) - min(c[j] for c, _ in box) for j in range(4)]
+    ranges = [
+        max(colour[channel] for colour, _ in box) - min(colour[channel] for colour, _ in box)
+        for channel in range(4)
+    ]
     widest = max(range(4), key=ranges.__getitem__)
     return ranges[widest], widest
 
@@ -335,21 +359,21 @@ def _round8(rows: int) -> int:
     return -(-rows // BLOCK_ROWS) * BLOCK_ROWS
 
 
-def _word_rgba(w: int) -> Rgba:
-    b = w.to_bytes(4, sys.byteorder)
-    return (b[0], b[1], b[2], b[3])
+def _word_rgba(word: int) -> Rgba:
+    word_bytes = word.to_bytes(4, sys.byteorder)
+    return (word_bytes[0], word_bytes[1], word_bytes[2], word_bytes[3])
 
 
-def _le(typecode: str, data: bytes | list[int]) -> array[int]:
+def _little_endian(typecode: str, data: bytes | list[int]) -> array[int]:
     """A little-endian array: `data` as bytes to read, as ints to write."""
-    a = array(typecode, data)
+    words = array(typecode, data)
     if sys.byteorder == "big":
-        a.byteswap()
-    return a
+        words.byteswap()
+    return words
 
 
-_LOW = bytes(v & 15 for v in range(256))
-_HIGH = bytes(v >> 4 for v in range(256))
+_LOW = bytes(value & 15 for value in range(256))
+_HIGH = bytes(value >> 4 for value in range(256))
 
 
 def _indices(mode: int, stream: bytes) -> bytes | array[int]:
@@ -360,17 +384,19 @@ def _indices(mode: int, stream: bytes) -> bytes | array[int]:
         return bytes(out)
     if mode == 5:
         return stream
-    return _le("H" if mode == 6 else "I", stream)
+    return _little_endian("H" if mode == 6 else "I", stream)
 
 
 def _pack_indices(mode: int, indices: list[int]) -> bytes:
     if mode == 4:
         low = bytes(indices[0::2])
         high = bytes(indices[1::2]).ljust(len(low), b"\0")
-        return bytes(a | b << 4 for a, b in zip(low, high, strict=True))
+        return bytes(
+            low_value | high_value << 4 for low_value, high_value in zip(low, high, strict=True)
+        )
     if mode == 5:
         return bytes(indices)
-    return _le("H" if mode == 6 else "I", indices).tobytes()
+    return _little_endian("H" if mode == 6 else "I", indices).tobytes()
 
 
 def _lookup(indices: bytes | array[int], palette: bytes) -> bytes:
@@ -379,21 +405,44 @@ def _lookup(indices: bytes | array[int], palette: bytes) -> bytes:
         raise FormatError(f"a pixel indexes colour {max(indices)} of {len(palette) // 4}")
     if isinstance(indices, bytes):
         out = bytearray(4 * len(indices))
-        for c in range(4):
-            out[c::4] = indices.translate(palette[c::4].ljust(256, b"\0"))
+        for channel in range(4):
+            out[channel::4] = indices.translate(palette[channel::4].ljust(256, b"\0"))
         return bytes(out)
-    return b"".join(palette[4 * i : 4 * i + 4] for i in indices)
+    return b"".join(palette[4 * index : 4 * index + 4] for index in indices)
 
 
-def _dxt1_colours(data: bytes, at: int) -> list[bytes]:
+def _dxt1_colours(data: bytes, block_offset: int) -> list[bytes]:
     """A DXT1 block's four colours. The PSP stores the index lines first, then the two ends, and
     widens the ends by a plain shift, not by bit replication."""
-    ends = [int.from_bytes(data[at + k : at + k + 2], "little") for k in (4, 6)]
-    e1, e2 = ([c >> 8 & 0xF8, c >> 3 & 0xFC, c << 3 & 0xF8] for c in ends)
+    ends = [
+        int.from_bytes(data[block_offset + offset : block_offset + offset + 2], "little")
+        for offset in (4, 6)
+    ]
+    first_end, second_end = (
+        [end_word >> 8 & 0xF8, end_word >> 3 & 0xFC, end_word << 3 & 0xF8] for end_word in ends
+    )
     if ends[0] > ends[1]:
-        c3 = bytes((2 * a + b) // 3 for a, b in zip(e1, e2, strict=True)) + b"\xff"
-        c4 = bytes((a + 2 * b) // 3 for a, b in zip(e1, e2, strict=True)) + b"\xff"
+        third_colour = (
+            bytes(
+                (2 * first_channel + second_channel) // 3
+                for first_channel, second_channel in zip(first_end, second_end, strict=True)
+            )
+            + b"\xff"
+        )
+        fourth_colour = (
+            bytes(
+                (first_channel + 2 * second_channel) // 3
+                for first_channel, second_channel in zip(first_end, second_end, strict=True)
+            )
+            + b"\xff"
+        )
     else:
-        c3 = bytes((a + b) // 2 for a, b in zip(e1, e2, strict=True)) + b"\xff"
-        c4 = bytes(4)
-    return [bytes(e1) + b"\xff", bytes(e2) + b"\xff", c3, c4]
+        third_colour = (
+            bytes(
+                (first_channel + second_channel) // 2
+                for first_channel, second_channel in zip(first_end, second_end, strict=True)
+            )
+            + b"\xff"
+        )
+        fourth_colour = bytes(4)
+    return [bytes(first_end) + b"\xff", bytes(second_end) + b"\xff", third_colour, fourth_colour]

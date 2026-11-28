@@ -3,7 +3,7 @@
 """The PSP's own encodings, shared by every format: GE display lists, vertex types, swizzle."""
 
 from .color import Color
-from .ge import Command, DisplayList, Draw, Op, Prim, triangles
+from .ge import Command, DisplayList, Draw, Opcode, Prim, triangles
 from .strip import Stripper
 from .vtype import VertexType, Vertices, quantize_vertices
 
@@ -12,7 +12,7 @@ __all__ = [
     "Command",
     "DisplayList",
     "Draw",
-    "Op",
+    "Opcode",
     "Prim",
     "Stripper",
     "VertexType",

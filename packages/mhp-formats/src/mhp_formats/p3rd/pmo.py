@@ -59,7 +59,9 @@ class Pmo(pmo.Pmo):
         """The PMO's geometry is in a companion file, which `from_bytes` then needs."""
         if not Pmo.sniff(data):
             return False
-        size, geometry = (int.from_bytes(data[i : i + 4], "little") for i in (8, 0x34))
+        size, geometry = (
+            int.from_bytes(data[offset : offset + 4], "little") for offset in (8, 0x34)
+        )
         return size > len(data) and geometry == len(data)
 
     @classmethod

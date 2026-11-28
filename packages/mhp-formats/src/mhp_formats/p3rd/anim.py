@@ -29,26 +29,26 @@ class Anim(AnimPack):
         if end > len(data):
             raise FormatError(f"clip at {off:#x}: size {size:#x} runs past the data")
         tracks = []
-        at = off + _CLIP.size
+        cursor = off + _CLIP.size
         for _ in range(count):
-            channels, size = _TRACK.unpack_from(data, at)
-            track_end = at + size
+            channels, size = _TRACK.unpack_from(data, cursor)
+            track_end = cursor + size
             if track_end > end:
-                raise FormatError(f"track at {at:#x} runs past its clip")
-            at += _TRACK.size
+                raise FormatError(f"track at {cursor:#x} runs past its clip")
+            cursor += _TRACK.size
             track = Track()
             for _ in range(channels):
-                bit, keys, size = _CHANNEL.unpack_from(data, at)
-                if size != _CHANNEL.size + 8 * keys or at + size > track_end:
-                    raise FormatError(f"channel at {at:#x}: size {size:#x}")
-                keyframes = read_keyframes(data[at + _CHANNEL.size : at + size])
+                bit, keys, size = _CHANNEL.unpack_from(data, cursor)
+                if size != _CHANNEL.size + 8 * keys or cursor + size > track_end:
+                    raise FormatError(f"channel at {cursor:#x}: size {size:#x}")
+                keyframes = read_keyframes(data[cursor + _CHANNEL.size : cursor + size])
                 track.channels.append(Channel(bit, keyframes))
-                at += size
-            if at != track_end:
-                raise FormatError(f"track ending at {at:#x}, not {track_end:#x}")
+                cursor += size
+            if cursor != track_end:
+                raise FormatError(f"track ending at {cursor:#x}, not {track_end:#x}")
             tracks.append(track)
-        if at != end:
-            raise FormatError(f"clip at {off:#x} ends at {at:#x}, not {end:#x}")
+        if cursor != end:
+            raise FormatError(f"clip at {off:#x} ends at {cursor:#x}, not {end:#x}")
         return Clip(tracks, loop, loop_start), end
 
     @staticmethod
@@ -62,8 +62,8 @@ class Anim(AnimPack):
                 keys = len(channel.keyframes)
                 try:
                     out += _CHANNEL.pack(channel.bit, keys, _CHANNEL.size + 8 * keys)
-                except struct.error as e:
-                    raise ValueError(f"channel does not fit its u16 header: {e}") from None
+                except struct.error as error:
+                    raise ValueError(f"channel does not fit its u16 header: {error}") from None
                 out += write_keyframes(channel.keyframes)
             size = len(out) - track_start
             if size > 0xFFFF:

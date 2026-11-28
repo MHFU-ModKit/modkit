@@ -47,7 +47,7 @@ class DataBin:
         if toc is None:
             raise FormatError("not a decrypted DATA.BIN: its table does not describe the file")
         starts, sizes, used = toc
-        files = [data[a * BLOCK : b * BLOCK] for a, b in pairwise(starts)]
+        files = [data[start * BLOCK : stop * BLOCK] for start, stop in pairwise(starts)]
         return cls(files, sizes, data[used : starts[0] * BLOCK])
 
     def replace(self, file_id: int, data: bytes) -> None:
@@ -59,7 +59,7 @@ class DataBin:
     def to_bytes(self) -> bytes:
         if self.files and not self.files[-1]:
             raise ValueError("DATA.BIN cannot end on an empty file: its table would lose it")
-        lengths = [_blocks(len(f)) for f in self.files]
+        lengths = [_blocks(len(file_data)) for file_data in self.files]
         for file_id, size in self.sizes.items():
             if not 0 <= file_id < len(lengths):
                 raise ValueError(f"a size is recorded for file {file_id}, which does not exist")
@@ -68,11 +68,11 @@ class DataBin:
         used = 4 * (len(self.files) + 1 + 2 * len(self.sizes))
         toc_len = _blocks(used) * BLOCK
         starts = accumulate(lengths, initial=toc_len // BLOCK)
-        words = [*starts, *(v for record in sorted(self.sizes.items()) for v in record)]
+        words = [*starts, *(word for record in sorted(self.sizes.items()) for word in record)]
         fill = self.toc_fill[: toc_len - used]
         out = [Array(len(words), Int32ul).build(words), fill, bytes(toc_len - used - len(fill))]
-        for f in self.files:
-            out += (f, bytes(-len(f) % BLOCK))
+        for file_data in self.files:
+            out += (file_data, bytes(-len(file_data) % BLOCK))
         return b"".join(out)
 
 
@@ -90,8 +90,8 @@ def _iso_extra(module: str) -> Any:
     """Import a dependency of the `iso` extra."""
     try:
         return importlib.import_module(module)
-    except ImportError as e:
-        raise ImportError(f"{module} is missing: install mhp-formats[iso]") from e
+    except ImportError as error:
+        raise ImportError(f"{module} is missing: install mhp-formats[iso]") from error
 
 
 def _crypt(data: bytes, game: Game, encrypting: bool) -> bytes:
@@ -109,9 +109,9 @@ def _crypt(data: bytes, game: Game, encrypting: bool) -> bytes:
         raise FormatError("not a DATA.BIN: its table does not describe the file")
     out = bytearray(data)
     out[:toc_len] = run(data[:toc_len], 0)
-    for file_id, (a, b) in enumerate(pairwise(starts)):
+    for file_id, (start, stop) in enumerate(pairwise(starts)):
         if file_id not in cipher._exceptions:  # the files each game stores plain
-            out[a * BLOCK : b * BLOCK] = run(data[a * BLOCK : b * BLOCK], a)
+            out[start * BLOCK : stop * BLOCK] = run(data[start * BLOCK : stop * BLOCK], start)
     return bytes(out)
 
 
@@ -125,8 +125,8 @@ def _cipher(game: Game) -> Any:
     return psp.DataCipher({Game.MHFU: psp.MHP2G_EU, Game.MHP3RD: psp.MHP3_JP}[game])
 
 
-def _blocks(n: int) -> int:
-    return -(-n // BLOCK)
+def _blocks(size: int) -> int:
+    return -(-size // BLOCK)
 
 
 def _in_last_block(size: int, blocks: int) -> bool:
@@ -139,8 +139,12 @@ def _words(toc: bytes) -> list[int]:
 
 def _starts(words: list[int], total: int) -> list[int] | None:
     """Each file's first block and then the end, `total`: the words up to the first reaching it."""
-    end = next((i for i, w in enumerate(words) if w >= total), None)
-    if end is None or words[end] != total or any(a > b for a, b in pairwise(words[: end + 1])):
+    end = next((index for index, word in enumerate(words) if word >= total), None)
+    if (
+        end is None
+        or words[end] != total
+        or any(left > right for left, right in pairwise(words[: end + 1]))
+    ):
         return None
     return words[: end + 1]
 
@@ -157,15 +161,15 @@ def _toc(data: bytes) -> tuple[list[int], dict[int, int], int] | None:
         return None
     # the records have no count: they run while ids ascend and each size fits its file
     sizes: dict[int, int] = {}
-    k, last = len(starts), -1
-    while k + 1 < len(words):
-        file_id, size = words[k], words[k + 1]
+    word_index, last = len(starts), -1
+    while word_index + 1 < len(words):
+        file_id, size = words[word_index], words[word_index + 1]
         if not last < file_id < len(starts) - 1:
             break
         if not _in_last_block(size, starts[file_id + 1] - starts[file_id]):
             break
         sizes[file_id] = size
-        k, last = k + 2, file_id
-    if _blocks(4 * k) != toc_len // BLOCK:
+        word_index, last = word_index + 2, file_id
+    if _blocks(4 * word_index) != toc_len // BLOCK:
         return None  # a spare block, which `to_bytes` would not write
-    return starts, sizes, 4 * k
+    return starts, sizes, 4 * word_index

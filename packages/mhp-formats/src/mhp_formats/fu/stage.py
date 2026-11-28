@@ -12,7 +12,7 @@ two header offsets, every grid word and every list word into pointers.
 import struct
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple, Self
+from typing import Any, NamedTuple, Self
 
 from construct import Array, Const, Float32l, GreedyBytes, Int8ul, Int16ul, Int32sl, Int32ul
 from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_noinit
@@ -127,25 +127,42 @@ class Tri:
     plane_d: float
 
     @classmethod
-    def from_verts(cls, v0: Vec3, v1: Vec3, v2: Vec3, flags: TriFlags | None = None) -> Self:
+    def from_verts(
+        cls,
+        first_vertex: Vec3,
+        second_vertex: Vec3,
+        third_vertex: Vec3,
+        flags: TriFlags | None = None,
+    ) -> Self:
         """Derive the normal and plane, rounded to the float32 the file holds."""
-        a = [v1[k] - v0[k] for k in range(3)]
-        b = [v2[k] - v0[k] for k in range(3)]
-        n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-        length = sum(c * c for c in n) ** 0.5
+        first_edge = [second_vertex[axis] - first_vertex[axis] for axis in range(3)]
+        second_edge = [third_vertex[axis] - first_vertex[axis] for axis in range(3)]
+        cross = (
+            first_edge[1] * second_edge[2] - first_edge[2] * second_edge[1],
+            first_edge[2] * second_edge[0] - first_edge[0] * second_edge[2],
+            first_edge[0] * second_edge[1] - first_edge[1] * second_edge[0],
+        )
+        length = sum(component * component for component in cross) ** 0.5
         if length < 1e-9:
-            raise ValueError(f"degenerate triangle: {v0} {v1} {v2}")
-        unit = _f32v(tuple(c / length for c in n))
-        p0 = _f32v(v0)
-        d = _f32(-sum(unit[k] * p0[k] for k in range(3)))
-        return cls(flags or TriFlags(), p0, _f32v(v1), _f32v(v2), unit, d)
+            raise ValueError(f"degenerate triangle: {first_vertex} {second_vertex} {third_vertex}")
+        unit = _f32v(tuple(component / length for component in cross))
+        base_point = _f32v(first_vertex)
+        plane_offset = _f32(-sum(unit[axis] * base_point[axis] for axis in range(3)))
+        return cls(
+            flags or TriFlags(),
+            base_point,
+            _f32v(second_vertex),
+            _f32v(third_vertex),
+            unit,
+            plane_offset,
+        )
 
     def to_bytes(self) -> bytes:
-        f = self.flags
+        tri_flags = self.flags
         return _TRI.pack(
-            f.surface_id,
-            f.material,
-            f.exclude,
+            tri_flags.surface_id,
+            tri_flags.material,
+            tri_flags.exclude,
             *self.v0,
             *self.v1,
             *self.v2,
@@ -155,8 +172,14 @@ class Tri:
 
     def vertical(self) -> bool:
         """The xz projection is a line; retail cell lists may leave these out."""
-        (ax, az), (bx, bz), (cx, cz) = _xz(self)
-        return abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) < 1e-3
+        (first_x, first_z), (second_x, second_z), (third_x, third_z) = _corners_xz(self)
+        return (
+            abs(
+                (second_x - first_x) * (third_z - first_z)
+                - (third_x - first_x) * (second_z - first_z)
+            )
+            < 1e-3
+        )
 
 
 class PlaneCheck(NamedTuple):
@@ -181,6 +204,13 @@ class GridCheck(NamedTuple):
     """Triangles in no list at all."""
 
 
+def _read_tri(record: tuple[Any, ...]) -> Tri:
+    """One 56-byte HITS triangle record as a `Tri`."""
+    surface_id, material, exclude = record[:3]
+    first, second, third, normal = (tuple(record[start : start + 3]) for start in range(3, 15, 3))
+    return Tri(TriFlags(surface_id, material, exclude), first, second, third, normal, record[15])
+
+
 @dataclass
 class Hits:
     """One `HITS` chunk: an xz broadphase grid over its triangles."""
@@ -201,11 +231,15 @@ class Hits:
     def from_bytes(cls, data: bytes) -> Self:
         if len(data) < GRID_AT or not cls.sniff(data):
             raise FormatError("not a HITS chunk")
-        h = _HEADER.parse(data)
-        ncells = h.nx * h.nz
+        header = _HEADER.parse(data)
+        ncells = header.nx * header.nz
         lists_at = GRID_AT + 4 * ncells
-        tri_at = BASE + h.tris
-        if h.size != len(data) or h.grid != GRID_AT - BASE or not lists_at <= tri_at <= len(data):
+        tri_at = BASE + header.tris
+        if (
+            header.size != len(data)
+            or header.grid != GRID_AT - BASE
+            or not lists_at <= tri_at <= len(data)
+        ):
             raise FormatError("HITS header does not describe the chunk")
         if (len(data) - tri_at) % TRI_SIZE:
             raise FormatError("HITS triangle array is not whole 56-byte records")
@@ -221,34 +255,39 @@ class Hits:
             except ValueError:
                 raise FormatError("HITS cell list has no terminator") from None
             run = words[pos:end]
-            if any(w % TRI_SIZE or w // TRI_SIZE >= ntri for w in run):
+            if any(offset % TRI_SIZE or offset // TRI_SIZE >= ntri for offset in run):
                 raise FormatError("HITS cell list names no triangle")
-            cells.append([w // TRI_SIZE for w in run])
+            cells.append([offset // TRI_SIZE for offset in run])
             pos = end + 1
         if lists_at + 4 * pos != tri_at:
             raise FormatError("HITS cell lists do not end at the triangle array")
-        tris = [
-            Tri(TriFlags(s, m, e), (x0, y0, z0), (x1, y1, z1), (x2, y2, z2), (nx, ny, nz), d)
-            for s, m, e, x0, y0, z0, x1, y1, z1, x2, y2, z2, nx, ny, nz, d in _TRI.iter_unpack(
-                data[tri_at:]
-            )
-        ]
-        return cls((h.nx, h.nz), (h.cell_x, h.cell_z), (h.origin_x, h.origin_z), cells, tris)
+        tris = [_read_tri(record) for record in _TRI.iter_unpack(data[tri_at:])]
+        return cls(
+            (header.nx, header.nz),
+            (header.cell_x, header.cell_z),
+            (header.origin_x, header.origin_z),
+            cells,
+            tris,
+        )
 
     def to_bytes(self) -> bytes:
-        nx, nz = self.grid
-        if len(self.cells) != nx * nz:
-            raise ValueError(f"{len(self.cells)} cell lists for a {nx}x{nz} grid")
-        if any(not 0 <= t < len(self.tris) for run in self.cells for t in run):
+        grid_x, grid_z = self.grid
+        if len(self.cells) != grid_x * grid_z:
+            raise ValueError(f"{len(self.cells)} cell lists for a {grid_x}x{grid_z} grid")
+        if any(not 0 <= tri_index < len(self.tris) for run in self.cells for tri_index in run):
             raise ValueError("a cell list names a triangle the chunk does not have")
         heads = self.heads()
-        words = [w for run in self.cells for w in (*(t * TRI_SIZE for t in run), TERM)]
+        words = [
+            word
+            for run in self.cells
+            for word in (*(tri_index * TRI_SIZE for tri_index in run), TERM)
+        ]
         header = _Header(
             size=self.tri_offset + TRI_SIZE * len(self.tris),
             cell_x=self.cell[0],
             cell_z=self.cell[1],
-            nx=nx,
-            nz=nz,
+            nx=grid_x,
+            nz=grid_z,
             origin_x=self.origin[0],
             origin_z=self.origin[1],
             grid=GRID_AT - BASE,
@@ -257,15 +296,15 @@ class Hits:
         out = bytearray(_HEADER.build(header))
         out += struct.pack(f"<{len(heads)}I", *heads)
         out += struct.pack(f"<{len(words)}I", *words)
-        out += b"".join(t.to_bytes() for t in self.tris)
+        out += b"".join(tri.to_bytes() for tri in self.tris)
         return bytes(out)
 
     def heads(self) -> list[int]:
         """The grid as `to_bytes` writes it: each cell list's offset from the chunk + BASE."""
-        out, at = [], GRID_AT - BASE + 4 * len(self.cells)
+        out, cursor = [], GRID_AT - BASE + 4 * len(self.cells)
         for run in self.cells:
-            out.append(at)
-            at += 4 * (len(run) + 1)
+            out.append(cursor)
+            cursor += 4 * (len(run) + 1)
         return out
 
     @property
@@ -275,31 +314,43 @@ class Hits:
 
     def cell_of(self, x: float, z: float) -> int | None:
         """Grid index holding a world xz, or None outside the lattice."""
-        ix = int((x - self.origin[0]) // self.cell[0])
-        iz = int((z - self.origin[1]) // self.cell[1])
-        if not (0 <= ix < self.grid[0] and 0 <= iz < self.grid[1]):
+        column = int((x - self.origin[0]) // self.cell[0])
+        row = int((z - self.origin[1]) // self.cell[1])
+        if not (0 <= column < self.grid[0] and 0 <= row < self.grid[1]):
             return None
-        return ix * self.grid[1] + iz
+        return column * self.grid[1] + row
 
     def verify(self) -> PlaneCheck:
         """Plane self-check: `|normal| == 1` and v0 on the plane, both within 2%."""
         ok = 0
-        for t in self.tris:
-            length = sum(c * c for c in t.normal) ** 0.5
-            resid = abs(sum(a * b for a, b in zip(t.normal, t.v0, strict=True)) + t.plane_d)
-            scale = max(max(abs(c) for c in t.v0), 1.0)
+        for tri in self.tris:
+            length = sum(component * component for component in tri.normal) ** 0.5
+            resid = abs(
+                sum(
+                    normal_value * vertex_value
+                    for normal_value, vertex_value in zip(tri.normal, tri.v0, strict=True)
+                )
+                + tri.plane_d
+            )
+            scale = max(max(abs(component) for component in tri.v0), 1.0)
             ok += abs(length - 1.0) < 0.02 and resid / scale < 0.02
         return PlaneCheck(ok, len(self.tris) - ok)
 
     def grid_check(self) -> GridCheck:
         have = [set(run) for run in self.cells]
         want = cell_map(self.tris, self.grid, self.cell, self.origin)
-        missing = [t for h, w in zip(have, want, strict=True) for t in w - h]
+        missing = [
+            tri_index
+            for have_set, want_set in zip(have, want, strict=True)
+            for tri_index in want_set - have_set
+        ]
         return GridCheck(
-            entries=sum(len(h) for h in have),
+            entries=sum(len(have_set) for have_set in have),
             missing=len(missing),
-            missing_vertical=sum(self.tris[t].vertical() for t in missing),
-            extra=sum(len(h - w) for h, w in zip(have, want, strict=True)),
+            missing_vertical=sum(self.tris[tri_index].vertical() for tri_index in missing),
+            extra=sum(
+                len(have_set - want_set) for have_set, want_set in zip(have, want, strict=True)
+            ),
             unlisted=len(self.tris) - len(set().union(*have)),
         )
 
@@ -322,7 +373,7 @@ class Collision:
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
         pac = Pac.from_bytes(data)
-        return cls([Hits.from_bytes(e) for e in pac.entries], pac.align, pac.tail)
+        return cls([Hits.from_bytes(entry) for entry in pac.entries], pac.align, pac.tail)
 
     def to_bytes(self) -> bytes:
         return self._pac().to_bytes()
@@ -332,11 +383,11 @@ class Collision:
         return self._pac().table()
 
     def _pac(self) -> Pac:
-        return Pac([c.to_bytes() for c in self.chunks], self.align, self.tail)
+        return Pac([chunk.to_bytes() for chunk in self.chunks], self.align, self.tail)
 
     def verify(self) -> PlaneCheck:
-        checks = [c.verify() for c in self.chunks]
-        return PlaneCheck(sum(c.ok for c in checks), sum(c.bad for c in checks))
+        checks = [chunk.verify() for chunk in self.chunks]
+        return PlaneCheck(sum(chunk.ok for chunk in checks), sum(chunk.bad for chunk in checks))
 
 
 @dataclass
@@ -373,17 +424,17 @@ class Stage:
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
         pac = Pac.from_bytes(data)
-        e = pac.entries
-        if len(e) < _ROLES:
-            raise FormatError(f"a stage has at least {_ROLES} entries, not {len(e)}")
+        entries = pac.entries
+        if len(entries) < _ROLES:
+            raise FormatError(f"a stage has at least {_ROLES} entries, not {len(entries)}")
         return cls(
-            terrain=e[0],
-            textures=e[1],
-            props=e[2],
-            environment=Environment.from_bytes(e[3]) if e[3] else None,
-            params=e[4],
-            collision=Collision.from_bytes(e[5]) if e[5] else None,
-            extra=e[_ROLES:],
+            terrain=entries[0],
+            textures=entries[1],
+            props=entries[2],
+            environment=Environment.from_bytes(entries[3]) if entries[3] else None,
+            params=entries[4],
+            collision=Collision.from_bytes(entries[5]) if entries[5] else None,
+            extra=entries[_ROLES:],
             align=pac.align,
             tail=pac.tail,
         )
@@ -424,34 +475,44 @@ def _f32(x: float) -> float:
     return value
 
 
-def _f32v(v: Sequence[float]) -> Vec3:
-    return _f32(v[0]), _f32(v[1]), _f32(v[2])
+def _f32v(values: Sequence[float]) -> Vec3:
+    return _f32(values[0]), _f32(values[1]), _f32(values[2])
 
 
-def _xz(t: Tri) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
-    return (t.v0[0], t.v0[2]), (t.v1[0], t.v1[2]), (t.v2[0], t.v2[2])
+def _corners_xz(tri: Tri) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
+    return (tri.v0[0], tri.v0[2]), (tri.v1[0], tri.v1[2]), (tri.v2[0], tri.v2[2])
 
 
 def _tri_hits_rect(
-    p: tuple[float, float],
-    q: tuple[float, float],
-    r: tuple[float, float],
-    x0: float,
-    x1: float,
-    z0: float,
-    z1: float,
+    first_corner: tuple[float, float],
+    second_corner: tuple[float, float],
+    third_corner: tuple[float, float],
+    x_min: float,
+    x_max: float,
+    z_min: float,
+    z_max: float,
 ) -> bool:
     """2D separating-axis test of a triangle against an axis-aligned rectangle.
 
     Only the triangle's edges are tried: callers pass rectangles that overlap its bounding box.
     """
-    corners = ((x0, z0), (x1, z0), (x1, z1), (x0, z1))
-    cen = ((p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0)
-    for a, b in ((p, q), (q, r), (r, p)):
-        nx, nz = b[1] - a[1], a[0] - b[0]
-        d = [nx * (c[0] - a[0]) + nz * (c[1] - a[1]) for c in corners]
-        inside = nx * (cen[0] - a[0]) + nz * (cen[1] - a[1])
-        if (inside >= 0 and max(d) < 0) or (inside < 0 and min(d) > 0):
+    corners = ((x_min, z_min), (x_max, z_min), (x_max, z_max), (x_min, z_max))
+    cen = (
+        (first_corner[0] + second_corner[0] + third_corner[0]) / 3.0,
+        (first_corner[1] + second_corner[1] + third_corner[1]) / 3.0,
+    )
+    for start, end in (
+        (first_corner, second_corner),
+        (second_corner, third_corner),
+        (third_corner, first_corner),
+    ):
+        normal_x, normal_z = end[1] - start[1], start[0] - end[0]
+        distances = [
+            normal_x * (corner[0] - start[0]) + normal_z * (corner[1] - start[1])
+            for corner in corners
+        ]
+        inside = normal_x * (cen[0] - start[0]) + normal_z * (cen[1] - start[1])
+        if (inside >= 0 and max(distances) < 0) or (inside < 0 and min(distances) > 0):
             return False
     return True
 
@@ -464,19 +525,31 @@ def cells_for_tri(
     pad: float = 0.0,
 ) -> list[int]:
     """Every grid index the triangle's xz projection overlaps; `pad` widens each cell."""
-    nx, nz = grid
-    cx, cz = cell
-    p, q, r = _xz(tri)
-    lox = min(p[0], q[0], r[0]) - origin[0] - pad
-    hix = max(p[0], q[0], r[0]) - origin[0] + pad
-    loz = min(p[1], q[1], r[1]) - origin[1] - pad
-    hiz = max(p[1], q[1], r[1]) - origin[1] + pad
+    grid_x, grid_z = grid
+    cell_width, cell_depth = cell
+    first_corner, second_corner, third_corner = _corners_xz(tri)
+    lox = min(first_corner[0], second_corner[0], third_corner[0]) - origin[0] - pad
+    hix = max(first_corner[0], second_corner[0], third_corner[0]) - origin[0] + pad
+    loz = min(first_corner[1], second_corner[1], third_corner[1]) - origin[1] - pad
+    hiz = max(first_corner[1], second_corner[1], third_corner[1]) - origin[1] + pad
     out = []
-    for ix in range(max(0, int(lox // cx)), min(nx - 1, int(hix // cx)) + 1):
-        for iz in range(max(0, int(loz // cz)), min(nz - 1, int(hiz // cz)) + 1):
-            x0, z0 = origin[0] + ix * cx, origin[1] + iz * cz
-            if _tri_hits_rect(p, q, r, x0 - pad, x0 + cx + pad, z0 - pad, z0 + cz + pad):
-                out.append(ix * nz + iz)
+    for column in range(
+        max(0, int(lox // cell_width)), min(grid_x - 1, int(hix // cell_width)) + 1
+    ):
+        for row in range(
+            max(0, int(loz // cell_depth)), min(grid_z - 1, int(hiz // cell_depth)) + 1
+        ):
+            x_min, z_min = origin[0] + column * cell_width, origin[1] + row * cell_depth
+            if _tri_hits_rect(
+                first_corner,
+                second_corner,
+                third_corner,
+                x_min - pad,
+                x_min + cell_width + pad,
+                z_min - pad,
+                z_min + cell_depth + pad,
+            ):
+                out.append(column * grid_z + row)
     return out
 
 
@@ -489,9 +562,9 @@ def cell_map(
 ) -> list[set[int]]:
     """Triangle indices per grid cell, from the exact overlap."""
     out: list[set[int]] = [set() for _ in range(grid[0] * grid[1])]
-    for t, tri in enumerate(tris):
-        for i in cells_for_tri(tri, grid, cell, origin, pad):
-            out[i].add(t)
+    for tri_index, tri in enumerate(tris):
+        for cell_index in cells_for_tri(tri, grid, cell, origin, pad):
+            out[cell_index].add(tri_index)
     return out
 
 
@@ -503,8 +576,14 @@ def fit_grid(
 ) -> tuple[int, int]:
     """Smallest (nx, nz) covering every triangle, clamped to `cap`."""
     tris = list(tris)
-    hix = max((v[0] for t in tris for v in (t.v0, t.v1, t.v2)), default=0.0) - origin[0]
-    hiz = max((v[2] for t in tris for v in (t.v0, t.v1, t.v2)), default=0.0) - origin[1]
+    hix = (
+        max((vertex[0] for tri in tris for vertex in (tri.v0, tri.v1, tri.v2)), default=0.0)
+        - origin[0]
+    )
+    hiz = (
+        max((vertex[2] for tri in tris for vertex in (tri.v0, tri.v1, tri.v2)), default=0.0)
+        - origin[1]
+    )
     return (
         max(1, min(cap, int(hix // cell[0]) + 1)),
         max(1, min(cap, int(hiz // cell[1]) + 1)),
@@ -521,5 +600,5 @@ def build_hits(
     """A chunk over these triangles, its cell lists from the exact overlap."""
     tris = list(tris)
     grid = grid or fit_grid(tris, cell, origin)
-    cells = [sorted(c) for c in cell_map(tris, grid, cell, origin, pad)]
+    cells = [sorted(cell) for cell in cell_map(tris, grid, cell, origin, pad)]
     return Hits(grid, cell, origin, cells, tris)

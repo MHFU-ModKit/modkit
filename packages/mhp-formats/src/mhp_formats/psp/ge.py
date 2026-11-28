@@ -17,7 +17,7 @@ from .._base import FormatError
 from .vtype import VertexType
 
 
-class Op(IntEnum):
+class Opcode(IntEnum):
     """The command opcodes (the top byte of a word) the games' lists use, and their kin."""
 
     NOP = 0x00
@@ -69,11 +69,11 @@ class Command(NamedTuple):
 
     @classmethod
     def prim(cls, prim: int, count: int) -> Self:
-        return cls(Op.PRIM, prim << 16 | count)
+        return cls(Opcode.PRIM, prim << 16 | count)
 
 
-_END = (Op.RET, Op.END)
-_UNFOLLOWED = (Op.JUMP, Op.BJUMP, Op.CALL, Op.BEZIER, Op.SPLINE)
+_END = (Opcode.RET, Opcode.END)
+_UNFOLLOWED = (Opcode.JUMP, Opcode.BJUMP, Opcode.CALL, Opcode.BEZIER, Opcode.SPLINE)
 
 
 @dataclass(slots=True)
@@ -120,7 +120,7 @@ class DisplayList:
         raise FormatError(f"the display list at {offset:#x} has no RET or END")
 
     def to_bytes(self) -> bytes:
-        return struct.pack(f"<{len(self.commands)}I", *(c.word for c in self.commands))
+        return struct.pack(f"<{len(self.commands)}I", *(command.word for command in self.commands))
 
     def draws(self, mem: bytes, base: int) -> Iterator[Draw]:
         """Walk the list as the GE would, sitting at `base` in `mem` (which ORIGIN reads).
@@ -132,31 +132,35 @@ class DisplayList:
         iaddr: int | None = None
         vtype: VertexType | None = None
         regs = _registers(self.commands)
-        for i, ((op, arg), reg) in enumerate(zip(self.commands, regs, strict=True)):
+        for index, ((opcode, arg), reg) in enumerate(zip(self.commands, regs, strict=True)):
             offset_addr = reg.offset_addr + (base if reg.relative else 0)
-            if op == Op.PRIM:
+            if opcode == Opcode.PRIM:
                 if vtype is None or vaddr is None:
-                    raise FormatError(f"PRIM at command {i} before VTYPE and VADDR")
+                    raise FormatError(f"PRIM at command {index} before VTYPE and VADDR")
                 prim, count = arg >> 16 & 7, arg & 0xFFFF
                 if vtype.index:
                     if iaddr is None:
-                        raise FormatError(f"indexed PRIM at command {i} before IADDR")
+                        raise FormatError(f"indexed PRIM at command {index} before IADDR")
                     indices = _read_indices(mem, iaddr, count, vtype.index_code)
-                    yield Draw(i, prim, count, vtype, vaddr, iaddr, indices, face_order)
+                    yield Draw(index, prim, count, vtype, vaddr, iaddr, indices, face_order)
                     iaddr += count * vtype.index_size
                 else:
-                    yield Draw(i, prim, count, vtype, vaddr, None, tuple(range(count)), face_order)
+                    yield Draw(
+                        index, prim, count, vtype, vaddr, None, tuple(range(count)), face_order
+                    )
                     vaddr += count * vtype.stride
-            elif op == Op.VADDR:
+            elif opcode == Opcode.VADDR:
                 vaddr = _address(offset_addr, reg.base_reg, arg)
-            elif op == Op.IADDR:
+            elif opcode == Opcode.IADDR:
                 iaddr = _address(offset_addr, reg.base_reg, arg)
-            elif op == Op.VTYPE:
+            elif opcode == Opcode.VTYPE:
                 vtype = _vtype(arg)
-            elif op == Op.FFACE:
+            elif opcode == Opcode.FFACE:
                 face_order = arg & 1
-            elif op in _UNFOLLOWED:
-                raise FormatError(f"command {i} is {Op(op).name}, which the walker does not follow")
+            elif opcode in _UNFOLLOWED:
+                raise FormatError(
+                    f"command {index} is {Opcode(opcode).name}, which the walker does not follow"
+                )
 
 
 def origins(commands: Sequence[Command]) -> list[int | None]:
@@ -178,12 +182,12 @@ def _registers(commands: Sequence[Command]) -> Iterator[_Registers]:
     offset_addr = base_reg = 0
     relative = False
     origin: int | None = None
-    for i, (op, arg) in enumerate(commands):
-        if op == Op.ORIGIN:
-            offset_addr, relative, origin = 4 * i, True, 4 * i
-        elif op == Op.OFFSETADDR:
+    for index, (opcode, arg) in enumerate(commands):
+        if opcode == Opcode.ORIGIN:
+            offset_addr, relative, origin = 4 * index, True, 4 * index
+        elif opcode == Opcode.OFFSETADDR:
             offset_addr, relative, origin = arg << 8, False, None
-        elif op == Op.BASE:
+        elif opcode == Opcode.BASE:
             base_reg = arg
             if arg & 0x0F0000:
                 origin = None
@@ -202,8 +206,8 @@ def _address(offset_addr: int, base_reg: int, arg: int) -> int:
 def _read_indices(mem: bytes, addr: int, count: int, code: str) -> tuple[int, ...]:
     try:
         return struct.unpack_from(f"<{count}{code}", mem, addr)
-    except struct.error as e:
-        raise FormatError(f"{count} indices at {addr:#x} run past {len(mem):#x}") from e
+    except struct.error as error:
+        raise FormatError(f"{count} indices at {addr:#x} run past {len(mem):#x}") from error
 
 
 def triangles(prim: int, indices: Sequence[int], face_order: int = 0) -> list[tuple[int, int, int]]:
@@ -212,28 +216,28 @@ def triangles(prim: int, indices: Sequence[int], face_order: int = 0) -> list[tu
     A strip alternates winding from one triangle to the next; a list and a fan do not.
     Points, lines and rectangles draw none. Degenerate triangles are kept.
     """
-    n = len(indices)
+    index_count = len(indices)
     swap = face_order & 1
     if prim == Prim.TRIANGLES:
         return [
-            (indices[k + 1], indices[k], indices[k + 2])
+            (indices[start + 1], indices[start], indices[start + 2])
             if swap
-            else (indices[k], indices[k + 1], indices[k + 2])
-            for k in range(0, n - 2, 3)
+            else (indices[start], indices[start + 1], indices[start + 2])
+            for start in range(0, index_count - 2, 3)
         ]
     if prim == Prim.TRIANGLE_STRIP:
         return [
-            (indices[k + 1], indices[k], indices[k + 2])
-            if (k + swap) & 1
-            else (indices[k], indices[k + 1], indices[k + 2])
-            for k in range(n - 2)
+            (indices[start + 1], indices[start], indices[start + 2])
+            if (start + swap) & 1
+            else (indices[start], indices[start + 1], indices[start + 2])
+            for start in range(index_count - 2)
         ]
     if prim == Prim.TRIANGLE_FAN:
         return [
-            (indices[k + 1], indices[0], indices[k + 2])
+            (indices[start + 1], indices[0], indices[start + 2])
             if swap
-            else (indices[0], indices[k + 1], indices[k + 2])
-            for k in range(n - 2)
+            else (indices[0], indices[start + 1], indices[start + 2])
+            for start in range(index_count - 2)
         ]
     if 0 <= prim <= Prim.RECTANGLES:
         return []

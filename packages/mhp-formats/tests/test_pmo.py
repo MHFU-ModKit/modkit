@@ -8,7 +8,7 @@ from mhp_formats import FormatError
 from mhp_formats.fu.stage import Stage
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Block, BoneSlot, Group, Material, Mesh, Pmo
-from mhp_formats.psp.ge import Command, Op, Prim
+from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import (
     BITS8,
     BITS16,
@@ -25,10 +25,10 @@ QUAD = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0)]
 QUAD_TRIS = [(0, 1, 2), (2, 1, 3)]
 
 
-def _quad(dx: float = 0.0) -> Block:
+def _quad(offset_x: float = 0.0) -> Block:
     vertices = quantize_vertices(
         SKINNED,
-        [(x + dx, y, z) for x, y, z in QUAD],
+        [(x + offset_x, y, z) for x, y, z in QUAD],
         (2.0, 2.0, 2.0),
         normals=[(0.0, 1.0, 0.0)] * 4,
         uvs=[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
@@ -56,9 +56,9 @@ def _model() -> Pmo:
     )
 
 
-def _grid(n: int = 4) -> Block:
+def _grid(size: int = 4) -> Block:
     """A stage-like block: an n x n vertex grid drawn one strip per row, then a loose triangle."""
-    positions = [(float(x), 0.0, float(z)) for z in range(n) for x in range(n)]
+    positions = [(float(x), 0.0, float(z)) for z in range(size) for x in range(size)]
     vertices = quantize_vertices(
         STAGE,
         positions,
@@ -66,18 +66,25 @@ def _grid(n: int = 4) -> Block:
         uvs=[(0.25, 0.25)] * len(positions),
         colors=[(255, 255, 255, 255)] * len(positions),
     )
-    vt = VertexType(texture=BITS16, color=COLOR_5650, position=BITS16, index=BITS8)
-    vertices.vtype = vt
-    commands = [Command(Op.ORIGIN), Command(Op.BASE), Command(Op.IADDR), Command(Op.VADDR)]
-    commands += [Command(Op.VTYPE, vt.to_word()), Command(Op.FFACE)]
+    vtype = VertexType(texture=BITS16, color=COLOR_5650, position=BITS16, index=BITS8)
+    vertices.vtype = vtype
+    commands = [
+        Command(Opcode.ORIGIN),
+        Command(Opcode.BASE),
+        Command(Opcode.IADDR),
+        Command(Opcode.VADDR),
+    ]
+    commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
     indices: list[int] = []
-    for z in range(n - 1):
-        row = [i for x in range(n) for i in (z * n + x, (z + 1) * n + x)]
+    for z in range(size - 1):
+        row = [
+            vertex_index for x in range(size) for vertex_index in (z * size + x, (z + 1) * size + x)
+        ]
         commands.append(Command.prim(Prim.TRIANGLE_STRIP, len(row)))
         indices += row
-    commands += [Command(Op.FFACE, 1), Command.prim(Prim.TRIANGLES, 3)]
-    indices += [0, 1, n]
-    commands += [Command(Op.OFFSETADDR), Command(Op.RET)]
+    commands += [Command(Opcode.FFACE, 1), Command.prim(Prim.TRIANGLES, 3)]
+    indices += [0, 1, size]
+    commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
     return Block(commands, vertices, indices)
 
 
@@ -86,7 +93,9 @@ def test_round_trip():
     data = pmo.to_bytes()
     assert Pmo.sniff(data)
     assert Pmo.from_bytes(data) == pmo
-    size, meshes, groups, remaps = (struct.unpack_from("<I", data, at)[0] for at in (8, 32, 36, 40))
+    size, meshes, groups, remaps = (
+        struct.unpack_from("<I", data, offset)[0] for offset in (8, 32, 36, 40)
+    )
     assert size == len(data) - 3
     assert (meshes, groups) == (0x40, 0x70)
     assert data[remaps : remaps + 3] == bytes([1, 0, 1])
@@ -106,8 +115,10 @@ def test_views():
     assert pmo.positions(1)[3] == (1.5, 0.0, 1.0)
     assert pmo.scale_of(2) == (2.0, 2.0, 2.0)
     assert pmo.triangles(0) == QUAD_TRIS
-    assert [pmo.material(g) for g in range(3)] == [pmo.materials[i] for i in (1, 0, 1)]
-    assert [pmo.palette(g) for g in range(3)] == [[3, 4], [3, 5], [3, 5]]
+    assert [pmo.material(group_index) for group_index in range(3)] == [
+        pmo.materials[material_index] for material_index in (1, 0, 1)
+    ]
+    assert [pmo.palette(group_index) for group_index in range(3)] == [[3, 4], [3, 5], [3, 5]]
     assert pmo.influences(0)[1] == [(3, 0.5), (4, 0.5)]
     pmo.meshes[0].groups[0].material = 7
     pmo.meshes[1].materials = [9]
@@ -135,26 +146,30 @@ def test_shared_block():
 
 
 def test_build_index_width():
-    vt = VertexType(position=FLOAT)
-    rows = [(float(i), 0.0, 0.0) for i in range(257)]
-    assert Block.build(quantize_vertices(vt, rows[:256]), [(0, 1, 255)]).vertices.vtype.index == 1
-    wide = Block.build(quantize_vertices(vt, rows), [(0, 1, 256)])
+    vtype = VertexType(position=FLOAT)
+    rows = [(float(index), 0.0, 0.0) for index in range(257)]
+    assert (
+        Block.build(quantize_vertices(vtype, rows[:256]), [(0, 1, 255)]).vertices.vtype.index == 1
+    )
+    wide = Block.build(quantize_vertices(vtype, rows), [(0, 1, 256)])
     assert wide.vertices.vtype.index == 2
     assert Pmo([Mesh([Group(wide)], [0])], [Material()]).to_bytes()
     with pytest.raises(ValueError):
-        Block.build(quantize_vertices(vt, rows[:3]), [(0, 1, 3)])
+        Block.build(quantize_vertices(vtype, rows[:3]), [(0, 1, 3)])
     with pytest.raises(ValueError):
-        Block.build(Vertices(vt, position=[(0.0, 0.0, 0.0)] * 0x10001), [])
+        Block.build(Vertices(vtype, position=[(0.0, 0.0, 0.0)] * 0x10001), [])
 
 
 def test_quantize_vertices():
-    v = quantize_vertices(STAGE, [(1.0, -9.0, 0.5)], (2.0, 2.0, 2.0), uvs=[(0.5, 2.0)],
+    vertices = quantize_vertices(STAGE, [(1.0, -9.0, 0.5)], (2.0, 2.0, 2.0), uvs=[(0.5, 2.0)],
                           colors=[(8, 4, 8, 255)])  # fmt: skip
-    assert v.position == [(16384, -32768, 8192)]
-    assert v.texture == [(16384, 65535)]
-    assert v.color == [1 | 1 << 5 | 1 << 11]
-    f = quantize_vertices(VertexType(position=FLOAT), [(1.0, 2.0, 3.0)], (2.0, 4.0, 1.0))
-    assert f.positions((2.0, 4.0, 1.0)) == [(1.0, 2.0, 3.0)]
+    assert vertices.position == [(16384, -32768, 8192)]
+    assert vertices.texture == [(16384, 65535)]
+    assert vertices.color == [1 | 1 << 5 | 1 << 11]
+    float_vertices = quantize_vertices(
+        VertexType(position=FLOAT), [(1.0, 2.0, 3.0)], (2.0, 4.0, 1.0)
+    )
+    assert float_vertices.positions((2.0, 4.0, 1.0)) == [(1.0, 2.0, 3.0)]
     for kwargs in ({}, {"uvs": [(0.0, 0.0)], "colors": [(0, 0, 0, 0)], "normals": [(0, 0, 1)]}):
         with pytest.raises(ValueError):
             quantize_vertices(STAGE, [(0.0, 0.0, 0.0)], **kwargs)  # type: ignore[arg-type]
@@ -173,7 +188,7 @@ def test_clear():
     block.clear()
     assert pmo.triangles(0) == [] and pmo.triangles(1) == []
     assert len(pmo.groups()[0].block.vertices) == 4 and len(block.vertices) == 0
-    assert Op.NOP in [c.op for c in pmo.groups()[0].block.commands]
+    assert Opcode.NOP in [command.op for command in pmo.groups()[0].block.commands]
     back = Pmo.from_bytes(pmo.to_bytes())
     assert back.triangles(0) == [] and len(back.groups()[0].block.vertices) == 0  # undrawn
     assert back.groups()[1] == pmo.groups()[1]
@@ -185,7 +200,7 @@ def test_clear_prims():
     assert block.clear_prims([0, 3]) == 2
     after = block.triangles()
     assert after[6:18] == before[6:18]
-    assert all(len(set(t)) == 1 for t in after[:6] + after[18:])
+    assert all(len(set(triangle)) == 1 for triangle in after[:6] + after[18:])
     with pytest.raises(ValueError):
         block.clear_prims([4])
     quads = _quads()
@@ -216,9 +231,15 @@ def test_pack():
         positions, tris, (8.0, 8.0, 8.0), uvs=[(0.5, 0.5)] * 7, color=(0, 0, 0, 255)
     )
     assert packed == (4, 4, 3, 0, 0, 7, 9, False)
-    drawn = {t for t in block.triangles() if len(set(t)) == 3}
-    got = {tuple(tuple(block.vertices.positions((8.0, 8.0, 8.0))[i]) for i in t) for t in drawn}
-    assert got == {tuple(positions[i] for i in t) for t in tris}
+    drawn = {triangle for triangle in block.triangles() if len(set(triangle)) == 3}
+    got = {
+        tuple(
+            tuple(block.vertices.positions((8.0, 8.0, 8.0))[vertex_index])
+            for vertex_index in triangle
+        )
+        for triangle in drawn
+    }
+    assert got == {tuple(positions[vertex_index] for vertex_index in triangle) for triangle in tris}
     assert block.vertices.texture[block.indices[0]] == (16384, 16384)
     assert block.vertices.color[block.indices[0]] == 0
 
@@ -231,7 +252,7 @@ def _quads() -> Block:
     block.vertices.color = block.vertices.color[:14]
     strip = Command.prim(Prim.TRIANGLE_STRIP, 4)
     block.commands[6:6] = [Command.prim(Prim.TRIANGLE_STRIP, 0), strip, strip]
-    block.commands[9:9] = [Command(Op.FFACE, 1), Command.prim(Prim.TRIANGLES, 6)]
+    block.commands[9:9] = [Command(Opcode.FFACE, 1), Command.prim(Prim.TRIANGLES, 6)]
     block.commands[11:11] = [Command.prim(Prim.TRIANGLE_STRIP, 2)]
     block.indices = [*range(8), 8, 9, 10, 10, 9, 11, 12, 13]
     return block
@@ -252,14 +273,19 @@ def test_pack_list():
     packed = block.pack(QUAD, QUAD_TRIS, (8.0, 8.0, 8.0), [3])
     assert (packed.used, packed.triangles, packed.vertices_used) == (1, 2, 4)
     positions = block.vertices.positions((8.0, 8.0, 8.0))
-    drawn = [tuple(positions[i] for i in t) for t in block.triangles()[4:6]]
-    assert drawn == [tuple(QUAD[i] for i in t) for t in QUAD_TRIS]
+    drawn = [
+        tuple(positions[vertex_index] for vertex_index in triangle)
+        for triangle in block.triangles()[4:6]
+    ]
+    assert drawn == [
+        tuple(QUAD[vertex_index] for vertex_index in triangle) for triangle in QUAD_TRIS
+    ]
 
 
 def test_pack_runs_out():
     block = _grid()
-    positions = [(float(i), 0.0, 0.0) for i in range(30)]
-    tris = [(i, i + 1, i + 2) for i in range(0, 27, 3)]
+    positions = [(float(index), 0.0, 0.0) for index in range(30)]
+    tris = [(index, index + 1, index + 2) for index in range(0, 27, 3)]
     packed = block.pack(positions, tris, (8.0, 8.0, 8.0), [0])
     assert packed.ran_out and packed.used == 0
     packed = block.pack([(0.0, 0.0, 0.0)], [], (8.0, 8.0, 8.0), [1])
@@ -270,8 +296,16 @@ def _bent(block: Block, before: list) -> int:
     """Drawn triangles with some corners moved and some not: a primitive the pack left as it
     was still drawing a vertex the pack wrote."""
     after = block.vertices.position
-    moved = {i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b}
-    return sum(0 < len(moved.intersection(t)) < 3 for t in block.triangles() if len(set(t)) == 3)
+    moved = {
+        index
+        for index, (old_row, new_row) in enumerate(zip(before, after, strict=True))
+        if old_row != new_row
+    }
+    return sum(
+        0 < len(moved.intersection(triangle)) < 3
+        for triangle in block.triangles()
+        if len(set(triangle)) == 3
+    )
 
 
 def test_pack_skips_shared():
@@ -283,7 +317,10 @@ def test_pack_skips_shared():
     assert block.vertices.position == before
     packed = block.pack(QUAD, [(0, 1, 2)], (8.0, 8.0, 8.0), reindex=False)
     assert (packed.used, packed.skipped) == (4, 0)  # chosen whole, so they collapse together
-    assert all(len({block.vertices.position[i] for i in t}) == 1 for t in block.triangles())
+    assert all(
+        len({block.vertices.position[vertex_index] for vertex_index in triangle}) == 1
+        for triangle in block.triangles()
+    )
     with pytest.raises(ValueError):
         block.pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0), [9])
 
@@ -335,7 +372,7 @@ def test_pack_rejects():
     block = _grid()
     with pytest.raises(ValueError):
         _quad().pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0), color=(0, 0, 0, 0))
-    unindexed = Block([Command(Op.PRIM, 3)], Vertices(VertexType(texture=BITS16)))
+    unindexed = Block([Command(Opcode.PRIM, 3)], Vertices(VertexType(texture=BITS16)))
     with pytest.raises(ValueError):
         unindexed.pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0))
     block.vertices.vtype = VertexType(color=COLOR_5650, position=BITS16, index=BITS8)
@@ -362,7 +399,9 @@ def test_inplace():
     data, moved = pmo.to_bytes_inplace(original)
     assert len(data) == len(original) and moved == []
     assert data[: len(data) // 2] != original[: len(data) // 2]
-    grown.block = Block.build(_grid(5).vertices, [(i, i + 1, i + 5) for i in range(20)])
+    grown.block = Block.build(
+        _grid(5).vertices, [(index, index + 1, index + 5) for index in range(20)]
+    )
     data, moved = pmo.to_bytes_inplace(original)
     back = Pmo.from_bytes(data)
     assert moved == [2] and back.groups()[2].block == grown.block
@@ -374,7 +413,11 @@ def test_inplace_leaves_old_bytes():
     original = pmo.to_bytes()
     pmo.groups()[0].block.indices[-3:] = [0, 0, 0]
     data, _ = pmo.to_bytes_inplace(original)
-    changed = [i for i, (a, b) in enumerate(zip(data, original, strict=True)) if a != b]
+    changed = [
+        index
+        for index, (data_byte, original_byte) in enumerate(zip(data, original, strict=True))
+        if data_byte != original_byte
+    ]
     assert len(changed) == 2
 
 
@@ -421,9 +464,9 @@ def test_unwritable():
         Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
 
 
-def _patched(data: bytes, at: int, fmt: str, *values: int) -> bytes:
+def _patched(data: bytes, offset: int, fmt: str, *values: int) -> bytes:
     out = bytearray(data)
-    struct.pack_into(fmt, out, at, *values)
+    struct.pack_into(fmt, out, offset, *values)
     return bytes(out)
 
 
@@ -431,10 +474,15 @@ def test_rejects():
     data = _model().to_bytes()
     groups = struct.unpack_from("<I", data, 36)[0]
     geometry = struct.unpack_from("<I", data, 52)[0]
-    lists = [geometry + struct.unpack_from("<I", data, groups + 16 * g + 4)[0] for g in range(3)]
-    iaddr, vaddr = (w & 0xFFFFFF for w in struct.unpack_from("<2I", data, lists[0] + 8))
-    absolute = _patched(data, lists[0], "<4I", 0, Op.BASE << 24, Op.IADDR << 24 | lists[0] + iaddr,
-                        Op.VADDR << 24 | lists[0] + vaddr)  # fmt: skip
+    lists = [
+        geometry + struct.unpack_from("<I", data, groups + 16 * group_index + 4)[0]
+        for group_index in range(3)
+    ]
+    iaddr, vaddr = (word & 0xFFFFFF for word in struct.unpack_from("<2I", data, lists[0] + 8))
+    base, index_op, vertex_op = Opcode.BASE << 24, Opcode.IADDR << 24, Opcode.VADDR << 24
+    absolute = _patched(
+        data, lists[0], "<4I", 0, base, index_op | lists[0] + iaddr, vertex_op | lists[0] + vaddr
+    )
     bad = [
         b"",
         data[:4] + b"102\0" + data[8:],
@@ -445,9 +493,9 @@ def test_rejects():
         _patched(data, 0x40 + 0x18 + 0x12, "<H", 1),
         _patched(data, groups + 16 + 2, "<H", 0),
         _patched(data, lists[0], "<I", 0),
-        _patched(data, lists[0], "<I", Op.VTYPE << 24),
-        _patched(data, lists[0] + 8, "<I", Op.IADDR << 24 | 1),
-        _patched(data, lists[0] + 12, "<I", Op.VADDR << 24 | 0x401),
+        _patched(data, lists[0], "<I", Opcode.VTYPE << 24),
+        _patched(data, lists[0] + 8, "<I", Opcode.IADDR << 24 | 1),
+        _patched(data, lists[0] + 12, "<I", Opcode.VADDR << 24 | 0x401),
         _patched(data, groups + 8, "<I", 0x1000),
         _patched(data, 0x1C, "<H", 0xFFFF),
         absolute,
@@ -459,25 +507,25 @@ def test_rejects():
 
 
 def test_unindexed_iaddr():
-    vt = VertexType(position=BITS16)
+    vtype = VertexType(position=BITS16)
     block = Block(
         [
-            Command(Op.ORIGIN),
-            Command(Op.VADDR),
-            Command(Op.VTYPE, vt.to_word()),
+            Command(Opcode.ORIGIN),
+            Command(Opcode.VADDR),
+            Command(Opcode.VTYPE, vtype.to_word()),
             Command.prim(3, 3),
         ],
-        Vertices(vt, position=[(0, 0, 0)] * 3),
+        Vertices(vtype, position=[(0, 0, 0)] * 3),
     )
-    block.commands.append(Command(Op.RET))
+    block.commands.append(Command(Opcode.RET))
     data = Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
     assert Pmo.from_bytes(data).groups()[0].block == block
-    block.commands.insert(1, Command(Op.IADDR))
+    block.commands.insert(1, Command(Opcode.IADDR))
     with pytest.raises(ValueError):
         Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
     geometry = struct.unpack_from("<I", data, 52)[0]
     with pytest.raises(FormatError):
-        Pmo.from_bytes(_patched(data, geometry + 12, "<I", Op.IADDR << 24))
+        Pmo.from_bytes(_patched(data, geometry + 12, "<I", Opcode.IADDR << 24))
     block.indices = [0]
     with pytest.raises(ValueError):
         Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
@@ -488,7 +536,9 @@ def _pmos(data_dir: Path):
         data = path.read_bytes()
         if Stage.sniff(data):
             stage = Stage.from_bytes(data)
-            yield from ((f"{path.name} stage", p) for p in (stage.terrain, stage.props) if p)
+            yield from (
+                (f"{path.name} stage", entry) for entry in (stage.terrain, stage.props) if entry
+            )
             continue
         yield from _walk(path.name, data)
 
@@ -497,8 +547,8 @@ def _walk(name: str, data: bytes):
     if Pmo.sniff(data):
         yield name, data
     elif Pac.sniff(data):
-        for i, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(f"{name}[{i}]", entry)
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from _walk(f"{name}[{index}]", entry)
 
 
 def test_round_trip_mhfu(mhfu_data):
@@ -514,6 +564,12 @@ def test_tigrex(mhfu_data):
     pac = Pac.from_bytes((mhfu_data / "file_06185.bin").read_bytes())
     pmo = Pmo.from_bytes(pac.entries[1])
     assert len(pmo.meshes) == 7 and len(pmo.groups()) == 214
-    assert sum(len(g.block.vertices) for g in pmo.groups()) > 4000
-    bones = {b for g in range(214) for row in pmo.influences(g) for b, w in row if w}
+    assert sum(len(group.block.vertices) for group in pmo.groups()) > 4000
+    bones = {
+        bone
+        for group_index in range(214)
+        for row in pmo.influences(group_index)
+        for bone, weight in row
+        if weight
+    }
     assert min(bones) >= 0 and max(bones) < 64

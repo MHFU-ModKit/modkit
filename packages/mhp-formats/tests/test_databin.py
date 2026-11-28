@@ -14,8 +14,8 @@ def _raw(words: list[int], blocks: int) -> bytes:
 
 
 def test_layout():
-    db = DataBin([b"a" * 10, b"", b"b" * 3000], {0: 10, 2: 3000}, toc_fill=b"\xaa" * 8)
-    data = db.to_bytes()
+    data_bin = DataBin([b"a" * 10, b"", b"b" * 3000], {0: 10, 2: 3000}, toc_fill=b"\xaa" * 8)
+    data = data_bin.to_bytes()
     assert len(data) == 4 * BLOCK
     assert struct.unpack("<8I", data[:32]) == (1, 2, 2, 4, 0, 10, 2, 3000)
     assert data[32:48] == b"\xaa" * 8 + bytes(8)
@@ -35,25 +35,27 @@ def test_empty():
 
 
 def test_toc_grows():
-    db = DataBin([b"x"] * 600, {i: 1 for i in range(0, 600, 2)}, toc_fill=b"\xaa" * 4000)
-    data = db.to_bytes()
+    data_bin = DataBin(
+        [b"x"] * 600, {index: 1 for index in range(0, 600, 2)}, toc_fill=b"\xaa" * 4000
+    )
+    data = data_bin.to_bytes()
     assert struct.unpack("<2I", data[:8]) == (3, 4)
     assert data[3 * BLOCK - 4 : 3 * BLOCK] == b"\xaa" * 4
     assert DataBin.from_bytes(data).to_bytes() == data
 
 
 def test_replace():
-    db = DataBin([b"a" * BLOCK, b"b" * 5, b"c" * BLOCK], {1: 5})
-    db.replace(1, b"B" * (BLOCK + 1))
-    db.replace(2, b"C")
-    data = db.to_bytes()
+    data_bin = DataBin([b"a" * BLOCK, b"b" * 5, b"c" * BLOCK], {1: 5})
+    data_bin.replace(1, b"B" * (BLOCK + 1))
+    data_bin.replace(2, b"C")
+    data = data_bin.to_bytes()
     assert struct.unpack("<6I", data[:24]) == (1, 2, 4, 5, 1, BLOCK + 1)
-    assert db.sizes == {1: BLOCK + 1}
+    assert data_bin.sizes == {1: BLOCK + 1}
     assert data[4 * BLOCK :] == b"C" + bytes(BLOCK - 1)
 
 
 @pytest.mark.parametrize(
-    ("db", "match"),
+    ("data_bin", "match"),
     [
         (DataBin([b"a", b""]), "empty file"),
         (DataBin([b"a"], {0: BLOCK + 1}), "last block"),
@@ -61,19 +63,19 @@ def test_replace():
         (DataBin([b"a"], {1: 1}), "does not exist"),
     ],
 )
-def test_rejects_write(db, match):
+def test_rejects_write(data_bin, match):
     with pytest.raises(ValueError, match=match):
-        db.to_bytes()
+        data_bin.to_bytes()
 
 
 @pytest.mark.parametrize(("words", "sizes"), [([0, 5000], {}), ([1, 5, 0, 5], {1: 5})])
 def test_records_end(words, sizes):
     # the size records have no count: they stop at one that does not fit, the rest is fill
     data = _raw([1, 2, 3, *words], 1) + b"f" * 2 * BLOCK
-    db = DataBin.from_bytes(data)
-    assert db.sizes == sizes
-    assert db.toc_fill.startswith(struct.pack("<2I", *words[-2:]))
-    assert db.to_bytes() == data
+    data_bin = DataBin.from_bytes(data)
+    assert data_bin.sizes == sizes
+    assert data_bin.toc_fill.startswith(struct.pack("<2I", *words[-2:]))
+    assert data_bin.to_bytes() == data
 
 
 @pytest.mark.parametrize(
@@ -99,7 +101,7 @@ def test_rejects(data):
     ("game", "plain", "secret"), [(Game.MHFU, 42, 41), (Game.MHP2G, 22, 21), (Game.MHP3RD, 17, 16)]
 )
 def test_cipher(game, plain, secret):
-    data = DataBin([bytes([i]) * BLOCK for i in range(64)], {3: BLOCK}).to_bytes()
+    data = DataBin([bytes([index]) * BLOCK for index in range(64)], {3: BLOCK}).to_bytes()
     sealed = encrypt(data, game)
     assert len(sealed) == len(data)
     assert decrypt(sealed, game) == data

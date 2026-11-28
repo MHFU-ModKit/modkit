@@ -32,28 +32,28 @@ class Anim(AnimPack):
         if tag != CLIP_TAG or end > len(data):
             raise FormatError(f"clip at {off:#x}: tag {tag:#x}, size {size:#x}")
         tracks = []
-        at = off + _CLIP.size
+        cursor = off + _CLIP.size
         for _ in range(count):
-            tag, channels, size = _SECTION.unpack_from(data, at)
-            track_end = at + size
+            tag, channels, size = _SECTION.unpack_from(data, cursor)
+            track_end = cursor + size
             if track_end > end:
-                raise FormatError(f"track at {at:#x} runs past its clip")
-            at += _SECTION.size
+                raise FormatError(f"track at {cursor:#x} runs past its clip")
+            cursor += _SECTION.size
             track = Track()
             for _ in range(channels):
-                bit, keys, size = _SECTION.unpack_from(data, at)
+                bit, keys, size = _SECTION.unpack_from(data, cursor)
                 if bit & ~0xFFF != CHANNEL_TAG or size != _SECTION.size + 8 * keys:
-                    raise FormatError(f"channel at {at:#x}: tag {bit:#x}, size {size:#x}")
-                if at + size > track_end:
-                    raise FormatError(f"channel at {at:#x} runs past its track")
-                keyframes = read_keyframes(data[at + _SECTION.size : at + size])
+                    raise FormatError(f"channel at {cursor:#x}: tag {bit:#x}, size {size:#x}")
+                if cursor + size > track_end:
+                    raise FormatError(f"channel at {cursor:#x} runs past its track")
+                keyframes = read_keyframes(data[cursor + _SECTION.size : cursor + size])
                 track.channels.append(Channel(bit & 0xFFF, keyframes))
-                at += size
-            if at != track_end or tag != TRACK_TAG | track.mask:
-                raise FormatError(f"track ending at {at:#x}: tag {tag:#x}, end {track_end:#x}")
+                cursor += size
+            if cursor != track_end or tag != TRACK_TAG | track.mask:
+                raise FormatError(f"track ending at {cursor:#x}: tag {tag:#x}, end {track_end:#x}")
             tracks.append(track)
-        if at != end:
-            raise FormatError(f"clip at {off:#x} ends at {at:#x}, not {end:#x}")
+        if cursor != end:
+            raise FormatError(f"clip at {off:#x} ends at {cursor:#x}, not {end:#x}")
         return Clip(tracks, loop, loop_start), end
 
     @staticmethod

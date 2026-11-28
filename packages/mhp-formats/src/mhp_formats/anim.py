@@ -114,8 +114,8 @@ def read_keyframes(view: memoryview) -> list[Keyframe]:
 def write_keyframes(keyframes: list[Keyframe]) -> bytes:
     try:
         return struct.pack(f"<{4 * len(keyframes)}h", *chain.from_iterable(keyframes))
-    except struct.error as e:
-        raise ValueError(f"a keyframe does not fit s16: {e}") from None
+    except struct.error as error:
+        raise ValueError(f"a keyframe does not fit s16: {error}") from None
 
 
 @dataclass
@@ -155,8 +155,8 @@ class AnimPack:
                         raise FormatError(f"clip at {off:#x}, expected the next one at {cursor:#x}")
                     try:
                         clip, cursor = cls._read_clip(view, off)
-                    except struct.error as e:
-                        raise FormatError(f"clip at {off:#x} runs past the data") from e
+                    except struct.error as error:
+                        raise FormatError(f"clip at {off:#x} runs past the data") from error
                     clips[off] = clip
                 stream.append(clip)
             streams.append(stream)
@@ -204,15 +204,15 @@ def _layout(data: bytes) -> tuple[list[list[int]], int] | None:
         return None
     words = Array(hsize // 4, Int32ul).parse(data)
     run = hsize
-    for i in range(0, hsize // 4 - 2, 2):
-        if words[i + 1] != run:
+    for word_index in range(0, hsize // 4 - 2, 2):
+        if words[word_index + 1] != run:
             return None
-        run += 4 * words[i]
+        run += 4 * words[word_index]
     if words[-2] != 0 or words[-1] != run or run > len(data):
         return None
     flat = Array((run - hsize) // 4, Int32ul).parse(data[hsize:run])
     tables = []
-    for i in range(0, hsize // 4 - 2, 2):
-        start = (words[i + 1] - hsize) // 4
-        tables.append(list(flat[start : start + words[i]]))
+    for word_index in range(0, hsize // 4 - 2, 2):
+        start = (words[word_index + 1] - hsize) // 4
+        tables.append(list(flat[start : start + words[word_index]]))
     return tables, run
