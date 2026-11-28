@@ -36,15 +36,15 @@ def _out(*args: str) -> str:
     return _run(*args).stdout.decode("utf-8")
 
 
-def merge_base(a: str, b: str = "HEAD") -> str:
+def merge_base(ref: str, other: str = "HEAD") -> str:
     """The best common ancestor of two refs."""
-    return _out("merge-base", a, b).strip()
+    return _out("merge-base", ref, other).strip()
 
 
 def changed_files(base: str, head: str = "HEAD") -> list[str]:
     """Files changed on `head` since it left `base` (merge-base diff, no rename detection)."""
     out = _out("diff", "--no-renames", "--name-only", "-z", f"{base}...{head}")
-    return [f for f in out.split("\0") if f]
+    return [name for name in out.split("\0") if name]
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ def commits(base: str, head: str = "HEAD") -> list[Commit]:
                 sha=sha.strip("\0\n"),
                 parents=tuple(parents.split()),
                 message=message.rstrip("\n"),
-                files=tuple(f for f in files.lstrip("\0\n").split("\0") if f),
+                files=tuple(name for name in files.lstrip("\0\n").split("\0") if name),
             )
         )
     return result
