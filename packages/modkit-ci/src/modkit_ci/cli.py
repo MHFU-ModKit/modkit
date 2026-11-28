@@ -26,8 +26,8 @@ _MODULES = (registry, affected, testrun, coverage, commits, api, luals, docs, bu
 def _split(argv: list[str]) -> tuple[list[str], bool, list[str]]:
     if "--" not in argv:
         return argv, False, []
-    i = argv.index("--")
-    return argv[:i], True, argv[i + 1 :]
+    split = argv.index("--")
+    return argv[:split], True, argv[split + 1 :]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

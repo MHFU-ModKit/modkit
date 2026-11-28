@@ -91,6 +91,6 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `coverage` command."""
-    p = sub.add_parser("coverage", help="fail when a coverage floor fell or the excludes grew")
-    p.add_argument("--base", required=True)
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("coverage", help="fail when a coverage floor fell or the excludes grew")
+    parser.add_argument("--base", required=True)
+    parser.set_defaults(func=_cmd)

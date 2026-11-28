@@ -45,7 +45,7 @@ def run(
     extra: Sequence[str] = (),
 ) -> int:
     """Run the named units one after another; 1 if any failed or is unknown."""
-    units = {u.name: u for u in all_units(registry, registry.root / "uv.lock")}
+    units = {unit.name: unit for unit in all_units(registry, registry.root / "uv.lock")}
     failed: list[str] = []
     for name in names:
         unit = units.get(name)
@@ -70,8 +70,8 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `test` command."""
-    p = sub.add_parser("test", help="run test units")
-    p.add_argument("units", nargs="+")
-    p.add_argument("--cov", action="store_true")
-    p.add_argument("--no-qt", action="store_true")
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("test", help="run test units")
+    parser.add_argument("units", nargs="+")
+    parser.add_argument("--cov", action="store_true")
+    parser.add_argument("--no-qt", action="store_true")
+    parser.set_defaults(func=_cmd)
