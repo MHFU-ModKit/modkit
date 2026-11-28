@@ -45,7 +45,7 @@ def test_every_linked_library_has_a_notice() -> None:
 
 
 def test_notices_name_the_known_libraries() -> None:
-    parts = {c.name.split()[0]: c for c in licences.components(ROOT)}
+    parts = {part.name.split()[0]: part for part in licences.components(ROOT)}
     assert parts["Lua"].spdx == "MIT"
     assert parts["TLSF"].spdx == "BSD-3-Clause"
     assert parts["PSPSDK"].spdx == "BSD-3-Clause"
@@ -54,7 +54,7 @@ def test_notices_name_the_known_libraries() -> None:
 
 def test_tlsf_notice_matches_the_vendored_header() -> None:
     header = (ROOT / "framework/third_party/tlsf/tlsf.h").read_text(encoding="utf-8")
-    tlsf = next(c for c in licences.components(ROOT) if c.name.startswith("TLSF"))
+    tlsf = next(part for part in licences.components(ROOT) if part.name.startswith("TLSF"))
     for line in tlsf.copyright:
         assert line.replace("Copyright (c) ", "") in header
 
@@ -82,12 +82,17 @@ def _reuse_licence(path: str) -> str:
     found = ""
     for note in tomllib.loads((ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]:
         patterns = [note["path"]] if isinstance(note["path"], str) else note["path"]
-        if any(p == "**" or path.startswith(p.removesuffix("/**") + "/") for p in patterns):
+        if any(
+            pattern == "**" or path.startswith(pattern.removesuffix("/**") + "/")
+            for pattern in patterns
+        ):
             found = note["SPDX-License-Identifier"]
     return found
 
 
-@pytest.mark.parametrize("module", [m for m in REGISTRY.modules if m.release_type == "python"])
+@pytest.mark.parametrize(
+    "module", [mod for mod in REGISTRY.modules if mod.release_type == "python"]
+)
 def test_pyproject_declares_the_reuse_licence(module: registry.Module) -> None:
     project = tomllib.loads((ROOT / module.path / "pyproject.toml").read_text())["project"]
     assert project["license"] == _reuse_licence(module.path + "/x")
@@ -97,18 +102,22 @@ def test_pyproject_declares_the_reuse_licence(module: registry.Module) -> None:
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv builds the wheels")
-@pytest.mark.parametrize("module", [m for m in REGISTRY.modules if m.release_type == "python"])
+@pytest.mark.parametrize(
+    "module", [mod for mod in REGISTRY.modules if mod.release_type == "python"]
+)
 def test_built_wheel_names_its_licence(module: registry.Module, tmp_path: Path) -> None:
     project = tomllib.loads((ROOT / module.path / "pyproject.toml").read_text())["project"]
     cmd = ["uv", "build", "--package", project["name"], "--wheel"]
     subprocess.run([*cmd, "--out-dir", str(tmp_path)], cwd=ROOT, check=True, capture_output=True)
     (wheel,) = tmp_path.glob("*.whl")
-    with zipfile.ZipFile(wheel) as zf:
-        metadata = next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))
-        text = zf.read(metadata).decode()
-        names = zf.namelist()
+    with zipfile.ZipFile(wheel) as archive_zip:
+        metadata = next(
+            name for name in archive_zip.namelist() if name.endswith(".dist-info/METADATA")
+        )
+        text = archive_zip.read(metadata).decode()
+        names = archive_zip.namelist()
         assert f"License-Expression: {project['license']}" in text
         assert "License-File: LICENSE" in text
-        licence = next(n for n in names if n.endswith("/licenses/LICENSE"))
+        licence = next(name for name in names if name.endswith("/licenses/LICENSE"))
         want = (ROOT / "LICENSES" / f"{project['license']}.txt").read_bytes()
-        assert zf.read(licence) == want
+        assert archive_zip.read(licence) == want

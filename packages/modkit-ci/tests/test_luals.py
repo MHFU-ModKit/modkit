@@ -18,13 +18,13 @@ FIXTURE = Path(__file__).parent / "fixtures" / "lua"
 
 
 def _archive() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         body = b"#!/bin/sh\n"
         info = tarfile.TarInfo("bin/lua-language-server")
         info.size, info.mode = len(body), 0o755
         tar.addfile(info, io.BytesIO(body))
-    return buf.getvalue()
+    return buffer.getvalue()
 
 
 @pytest.fixture(autouse=True)

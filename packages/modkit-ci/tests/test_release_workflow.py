@@ -17,13 +17,18 @@ JOBS: dict[str, Any] = FLOW["jobs"]
 
 
 def _steps(*names: str, uses: str) -> list[dict[str, Any]]:
-    return [s for n in names for s in JOBS[n]["steps"] if s.get("uses", "").startswith(uses)]
+    return [
+        step
+        for job_name in names
+        for step in JOBS[job_name]["steps"]
+        if step.get("uses", "").startswith(uses)
+    ]
 
 
 def test_every_checkout_drops_the_token() -> None:
     checkouts = _steps(*JOBS, uses="actions/checkout")
     assert len(checkouts) == 4
-    assert all(c["with"]["persist-credentials"] is False for c in checkouts)
+    assert all(checkout["with"]["persist-credentials"] is False for checkout in checkouts)
 
 
 def test_app_tokens_are_narrow_and_use_the_client_id() -> None:
@@ -34,9 +39,9 @@ def test_app_tokens_are_narrow_and_use_the_client_id() -> None:
         assert step["with"]["client-id"] == "${{ secrets.RELEASE_APP_CLIENT_ID }}"
         assert step["with"]["private-key"] == "${{ secrets.RELEASE_APP_KEY }}"
     perms = {
-        n: {k for k in s["with"] if k.startswith("permission-")}
-        for n in ("please", "lock")
-        for s in _steps(n, uses="actions/create-github-app-token")
+        job: {key for key in step["with"] if key.startswith("permission-")}
+        for job in ("please", "lock")
+        for step in _steps(job, uses="actions/create-github-app-token")
     }
     assert perms["lock"] == {"permission-contents"}
     assert perms["please"] == {
@@ -80,8 +85,8 @@ def test_docs_leg_syncs_the_docs_group() -> None:
 
 def test_lock_pushes_with_the_token_in_the_push_step_only() -> None:
     steps = JOBS["lock"]["steps"]
-    holders = [s for s in steps if "TOKEN" in s.get("env", {})]
-    assert [s["name"] for s in holders] == ["Commit the refreshed lock"]
+    holders = [step for step in steps if "TOKEN" in step.get("env", {})]
+    assert [step["name"] for step in holders] == ["Commit the refreshed lock"]
 
 
 def test_branch_list_is_deduplicated_and_same_repo() -> None:
@@ -98,5 +103,5 @@ def test_dispatch_has_its_own_group() -> None:
 
 @pytest.mark.parametrize("name", ["docs", "assets"])
 def test_upload_token_only_in_the_upload_step(name: str) -> None:
-    holders = [s for s in JOBS[name]["steps"] if "GH_TOKEN" in s.get("env", {})]
+    holders = [step for step in JOBS[name]["steps"] if "GH_TOKEN" in step.get("env", {})]
     assert len(holders) == 1

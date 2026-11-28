@@ -18,9 +18,9 @@ Edit = Callable[[dict[str, Any]], None]
 
 
 def edited(root: Path, edit: Edit) -> Path:
-    cfg = json.loads((root / CONFIG).read_text())
-    edit(cfg["packages"])
-    (root / CONFIG).write_text(json.dumps(cfg))
+    config = json.loads((root / CONFIG).read_text())
+    edit(config["packages"])
+    (root / CONFIG).write_text(json.dumps(config))
     return root
 
 
