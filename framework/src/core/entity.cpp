@@ -13,7 +13,10 @@ static const uint32_t SIZE_MIRRORS[5] = {
 };
 
 /* User RAM plus the memory=64 extra RAM, where clones live; the engine ticks entities there too. */
-static int in_ram(uint32_t a) { return a >= MHFU_MAIN_RAM && a < MHFU_EXTRA_RAM_END; }
+static int in_ram(uint32_t address)
+{
+    return address >= MHFU_MAIN_RAM && address < MHFU_EXTRA_RAM_END;
+}
 
 extern "C" {
 
@@ -25,8 +28,8 @@ uint32_t mhfu_entity_at(int slot)
 
 int mhfu_entity_slot_of(uint32_t ent)
 {
-    for (int s = 1; s < MHFU_ENTITY_REGISTRY_COUNT; s++)
-        if (mhfu_entity_at(s) == ent) return s;
+    for (int slot = 1; slot < MHFU_ENTITY_REGISTRY_COUNT; slot++)
+        if (mhfu_entity_at(slot) == ent) return slot;
     return -1;
 }
 
@@ -50,42 +53,42 @@ float mhfu_entity_size(uint32_t ent)
     return in_ram(ent) ? mhfu_mem_read_f32(ent + MHFU_ENTITY_SIZE_SCALE) : 0.0f;
 }
 
-void mhfu_entity_set_size(uint32_t ent, float v)
+void mhfu_entity_set_size(uint32_t ent, float size)
 {
     if (!in_ram(ent)) return;
-    for (int i = 0; i < 5; i++) mhfu_mem_write_f32(ent + SIZE_MIRRORS[i], v);
+    for (int mirror = 0; mirror < 5; mirror++) mhfu_mem_write_f32(ent + SIZE_MIRRORS[mirror], size);
 }
 
 mhfu_vec3_t mhfu_entity_pos(uint32_t ent)
 {
-    mhfu_vec3_t p = { 0.0f, 0.0f, 0.0f };
-    if (!in_ram(ent)) return p;
-    p.x = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 0);
-    p.y = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 4);
-    p.z = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 8);
-    return p;
+    mhfu_vec3_t position = { 0.0f, 0.0f, 0.0f };
+    if (!in_ram(ent)) return position;
+    position.x = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 0);
+    position.y = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 4);
+    position.z = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 8);
+    return position;
 }
 
-void mhfu_entity_set_pos(uint32_t ent, mhfu_vec3_t p)
+void mhfu_entity_set_pos(uint32_t ent, mhfu_vec3_t position)
 {
     if (!in_ram(ent)) return;
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_POSITION + 0, p.x);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_POSITION + 4, p.y);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_POSITION + 8, p.z);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_POSITION + 0, position.x);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_POSITION + 4, position.y);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_POSITION + 8, position.z);
     /* keep the transform translation row in sync */
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_TRANSLATION + 0, p.x);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_TRANSLATION + 4, p.y);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_TRANSLATION + 8, p.z);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_TRANSLATION + 0, position.x);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_TRANSLATION + 4, position.y);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_TRANSLATION + 8, position.z);
 }
 
 int mhfu_entity_list(mhfu_monster_type_t type, uint32_t *out, int max)
 {
-    int n = 0;
-    for (int s = 1; s < MHFU_ENTITY_REGISTRY_COUNT && n < max; s++) {
-        uint32_t p = mhfu_entity_at(s);
-        if (p && mhfu_entity_monster_type(p) == (uint8_t)type) out[n++] = p;
+    int count = 0;
+    for (int slot = 1; slot < MHFU_ENTITY_REGISTRY_COUNT && count < max; slot++) {
+        uint32_t entity = mhfu_entity_at(slot);
+        if (entity && mhfu_entity_monster_type(entity) == (uint8_t)type) out[count++] = entity;
     }
-    return n;
+    return count;
 }
 
 uint16_t mhfu_entity_yaw(uint32_t ent)
@@ -101,9 +104,9 @@ uint8_t mhfu_entity_ai_state(uint32_t ent)
 {
     return in_ram(ent) ? *(volatile uint8_t *)(ent + MHFU_ENTITY_ANIM_SPEED) : 0;
 }
-void mhfu_entity_set_ai_state(uint32_t ent, uint8_t s)
+void mhfu_entity_set_ai_state(uint32_t ent, uint8_t state)
 {
-    if (in_ram(ent)) *(volatile uint8_t *)(ent + MHFU_ENTITY_ANIM_SPEED) = s;
+    if (in_ram(ent)) *(volatile uint8_t *)(ent + MHFU_ENTITY_ANIM_SPEED) = state;
 }
 
 int mhfu_entity_engaged(uint32_t ent)
@@ -129,17 +132,17 @@ void mhfu_entity_make_visible(uint32_t ent, uint16_t section)
     if (!in_ram(ent)) return;
     if (*(volatile uint16_t *)(ent + MHFU_ENTITY_SECTION) != section)
         *(volatile uint16_t *)(ent + MHFU_ENTITY_SECTION) = section;
-    uint32_t fl = mhfu_mem_read_u32(ent + MHFU_ENTITY_FLAGS);
-    if ((fl & 0x8000u) == 0) mhfu_mem_write_u32(ent + MHFU_ENTITY_FLAGS, fl | 0x8000u);
+    uint32_t flags = mhfu_mem_read_u32(ent + MHFU_ENTITY_FLAGS);
+    if ((flags & 0x8000u) == 0) mhfu_mem_write_u32(ent + MHFU_ENTITY_FLAGS, flags | 0x8000u);
 }
 
 void mhfu_entity_force_aggro(uint32_t ent, mhfu_vec3_t target)
 {
     if (!in_ram(ent)) return;
-    mhfu_vec3_t p = mhfu_entity_pos(ent);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 0, target.x - p.x);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 4, target.y - p.y);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 8, target.z - p.z);
+    mhfu_vec3_t position = mhfu_entity_pos(ent);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 0, target.x - position.x);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 4, target.y - position.y);
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 8, target.z - position.z);
     mhfu_mem_write_f32(ent + MHFU_ENTITY_ENGAGE, 1.0f);
     *(volatile uint8_t *)(ent + MHFU_ENTITY_ANIM_SPEED)   = 2;
     *(volatile uint8_t *)(ent + MHFU_ENTITY_TARGET_ACQUIRED) = 1;
@@ -181,9 +184,9 @@ static uint32_t clone_alloc(uint32_t bytes)
             uint32_t cand = MHFU_CLONE_POOL;
             int mapped = 0;
             if (cand + need <= MHFU_EXTRA_RAM_END) {
-                volatile uint32_t *p = (volatile uint32_t *)cand;
-                uint32_t save = *p; *p = 0xA5C30001u;
-                mapped = (*p == 0xA5C30001u); *p = save;
+                volatile uint32_t *probe = (volatile uint32_t *)cand;
+                uint32_t save = *probe; *probe = 0xA5C30001u;
+                mapped = (*probe == 0xA5C30001u); *probe = save;
             }
             if (!mapped) {
                 mhfu_log("[clone] no partmem + no extra RAM (add `memory = 64` to plugin.ini)");
@@ -196,9 +199,9 @@ static uint32_t clone_alloc(uint32_t bytes)
         }
     }
     if (g_clone_bump + bytes > g_clone_end) { mhfu_log("[clone] pool exhausted"); return 0; }
-    uint32_t a = g_clone_bump;
+    uint32_t address = g_clone_bump;
     g_clone_bump += bytes;
-    return a;
+    return address;
 }
 
 uint32_t mhfu_entity_clone(uint32_t src)
@@ -211,14 +214,14 @@ uint32_t mhfu_entity_clone(uint32_t src)
     int32_t  delta  = (int32_t)dst - (int32_t)src;
 
     /* 1. copy the whole struct */
-    for (uint32_t o = 0; o < stride; o += 4)
-        mhfu_mem_write_u32(dst + o, mhfu_mem_read_u32(src + o));
+    for (uint32_t offset = 0; offset < stride; offset += 4)
+        mhfu_mem_write_u32(dst + offset, mhfu_mem_read_u32(src + offset));
 
     /* 2. rebase pointers into the struct; shared model, skeleton and species buffers stay */
-    for (uint32_t o = 0; o < stride; o += 4) {
-        uint32_t v = mhfu_mem_read_u32(dst + o);
-        if (v >= src && v < src + stride)
-            mhfu_mem_write_u32(dst + o, (uint32_t)((int32_t)v + delta));
+    for (uint32_t offset = 0; offset < stride; offset += 4) {
+        uint32_t word = mhfu_mem_read_u32(dst + offset);
+        if (word >= src && word < src + stride)
+            mhfu_mem_write_u32(dst + offset, (uint32_t)((int32_t)word + delta));
     }
 
     /* 3. fresh list links, spawn calm */
@@ -228,7 +231,7 @@ uint32_t mhfu_entity_clone(uint32_t src)
 
     /* 4. append to the live tail of the update list (walked forward through NEXT_OBJ) */
     uint32_t tail = src, next;
-    for (int g = 0; g < 64; g++) {
+    for (int step = 0; step < 64; step++) {
         next = mhfu_mem_read_u32(tail + MHFU_ENTITY_NEXT_OBJ);
         if (!next || !in_ram(next)) break;
         tail = next;
@@ -237,9 +240,9 @@ uint32_t mhfu_entity_clone(uint32_t src)
     mhfu_mem_write_u32(dst  + MHFU_ENTITY_PREV_OBJ, tail);
 
     /* 5. publish in the first free registry slot */
-    for (int s = 1; s < MHFU_ENTITY_REGISTRY_COUNT; s++) {
-        if (mhfu_entity_at(s) == 0) {
-            *(volatile uint32_t *)(MHFU_ENTITY_REGISTRY + s * 4) = dst;
+    for (int slot = 1; slot < MHFU_ENTITY_REGISTRY_COUNT; slot++) {
+        if (mhfu_entity_at(slot) == 0) {
+            *(volatile uint32_t *)(MHFU_ENTITY_REGISTRY + slot * 4) = dst;
             break;
         }
     }
@@ -251,9 +254,9 @@ uint32_t mhfu_entity_clone(uint32_t src)
  * node can damage the player. A clone gets a copy of a native node spliced in. */
 static uint32_t coll_head_cell(void)
 {
-    uint32_t g = mhfu_mem_read_u32(MHFU_COLLISION_WORLD_PTR);
-    if (!in_ram(g)) return 0;
-    return g + MHFU_COLLISION_WORLD_LIST_HEAD;
+    uint32_t world = mhfu_mem_read_u32(MHFU_COLLISION_WORLD_PTR);
+    if (!in_ram(world)) return 0;
+    return world + MHFU_COLLISION_WORLD_LIST_HEAD;
 }
 
 uint32_t mhfu_entity_node(uint32_t ent)
@@ -263,12 +266,12 @@ uint32_t mhfu_entity_node(uint32_t ent)
 
 int mhfu_entity_node_linked(uint32_t node)
 {
-    uint32_t hc = coll_head_cell();
-    if (!hc || !in_ram(node)) return 0;
-    uint32_t n = mhfu_mem_read_u32(hc);
-    for (int i = 0; i < 64 && in_ram(n); i++) {
-        if (n == node) return 1;
-        n = mhfu_mem_read_u32(n + MHFU_COLLISION_NODE_NEXT);
+    uint32_t head_cell = coll_head_cell();
+    if (!head_cell || !in_ram(node)) return 0;
+    uint32_t current = mhfu_mem_read_u32(head_cell);
+    for (int step = 0; step < 64 && in_ram(current); step++) {
+        if (current == node) return 1;
+        current = mhfu_mem_read_u32(current + MHFU_COLLISION_NODE_NEXT);
     }
     return 0;
 }
@@ -276,53 +279,53 @@ int mhfu_entity_node_linked(uint32_t node)
 int mhfu_entity_node_relink(uint32_t node)
 {
     if (!in_ram(node) || mhfu_entity_node_linked(node)) return 0;
-    uint32_t hc = coll_head_cell();
-    if (!hc) return 0;
-    mhfu_mem_write_u32(node + MHFU_COLLISION_NODE_NEXT, mhfu_mem_read_u32(hc));
-    mhfu_mem_write_u32(hc, node);
+    uint32_t head_cell = coll_head_cell();
+    if (!head_cell) return 0;
+    mhfu_mem_write_u32(node + MHFU_COLLISION_NODE_NEXT, mhfu_mem_read_u32(head_cell));
+    mhfu_mem_write_u32(head_cell, node);
     return 1;
 }
 
 void mhfu_entity_node_sync(uint32_t node, uint32_t ent)
 {
     if (!in_ram(node) || !in_ram(ent)) return;
-    mhfu_vec3_t p = mhfu_entity_pos(ent);
-    mhfu_mem_write_f32(node + MHFU_COLLISION_NODE_POSITION + 0, p.x);
-    mhfu_mem_write_f32(node + MHFU_COLLISION_NODE_POSITION + 4, p.y);
-    mhfu_mem_write_f32(node + MHFU_COLLISION_NODE_POSITION + 8, p.z);
+    mhfu_vec3_t position = mhfu_entity_pos(ent);
+    mhfu_mem_write_f32(node + MHFU_COLLISION_NODE_POSITION + 0, position.x);
+    mhfu_mem_write_f32(node + MHFU_COLLISION_NODE_POSITION + 4, position.y);
+    mhfu_mem_write_f32(node + MHFU_COLLISION_NODE_POSITION + 8, position.z);
 }
 
 void mhfu_entity_node_detach(uint32_t node)
 {
-    uint32_t hc = coll_head_cell();
-    if (!hc || !in_ram(node)) return;
+    uint32_t head_cell = coll_head_cell();
+    if (!head_cell || !in_ram(node)) return;
     uint32_t nxt  = mhfu_mem_read_u32(node + MHFU_COLLISION_NODE_NEXT);
-    uint32_t head = mhfu_mem_read_u32(hc);
-    if (head == node) { mhfu_mem_write_u32(hc, nxt); return; }
+    uint32_t head = mhfu_mem_read_u32(head_cell);
+    if (head == node) { mhfu_mem_write_u32(head_cell, nxt); return; }
     uint32_t cur = head;
-    for (int i = 0; i < 64 && in_ram(cur); i++) {
-        uint32_t cn = mhfu_mem_read_u32(cur + MHFU_COLLISION_NODE_NEXT);
-        if (cn == node) { mhfu_mem_write_u32(cur + MHFU_COLLISION_NODE_NEXT, nxt); return; }
-        cur = cn;
+    for (int step = 0; step < 64 && in_ram(cur); step++) {
+        uint32_t next_node = mhfu_mem_read_u32(cur + MHFU_COLLISION_NODE_NEXT);
+        if (next_node == node) { mhfu_mem_write_u32(cur + MHFU_COLLISION_NODE_NEXT, nxt); return; }
+        cur = next_node;
     }
 }
 
 uint32_t mhfu_entity_node_clone(uint32_t tmpl, uint32_t ent, uint16_t uid)
 {
     if (!in_ram(tmpl) || !in_ram(ent)) return 0;
-    uint32_t hc = coll_head_cell();
-    if (!hc) return 0;
+    uint32_t head_cell = coll_head_cell();
+    if (!head_cell) return 0;
     uint32_t node = clone_alloc(MHFU_COLLISION_NODE_SIZE);
     if (!node) return 0;
     int32_t delta = (int32_t)node - (int32_t)tmpl;
 
     /* copy the template node and rebase its pointers into itself */
-    for (uint32_t o = 0; o < MHFU_COLLISION_NODE_SIZE; o += 4)
-        mhfu_mem_write_u32(node + o, mhfu_mem_read_u32(tmpl + o));
-    for (uint32_t o = 0; o < MHFU_COLLISION_NODE_SIZE; o += 4) {
-        uint32_t v = mhfu_mem_read_u32(node + o);
-        if (v >= tmpl && v < tmpl + MHFU_COLLISION_NODE_SIZE)
-            mhfu_mem_write_u32(node + o, (uint32_t)((int32_t)v + delta));
+    for (uint32_t offset = 0; offset < MHFU_COLLISION_NODE_SIZE; offset += 4)
+        mhfu_mem_write_u32(node + offset, mhfu_mem_read_u32(tmpl + offset));
+    for (uint32_t offset = 0; offset < MHFU_COLLISION_NODE_SIZE; offset += 4) {
+        uint32_t word = mhfu_mem_read_u32(node + offset);
+        if (word >= tmpl && word < tmpl + MHFU_COLLISION_NODE_SIZE)
+            mhfu_mem_write_u32(node + offset, (uint32_t)((int32_t)word + delta));
     }
 
     /* The id stays the template's by default: the engine may index a table with it, and a
@@ -342,19 +345,20 @@ uint32_t mhfu_entity_node_clone(uint32_t tmpl, uint32_t ent, uint16_t uid)
     if (uid != 0) {
         *(volatile uint16_t *)(node + MHFU_COLLISION_NODE_ID) = uid;
         *(volatile uint16_t *)(node + MHFU_COLLISION_NODE_REGISTER_ID) = uid;
-        volatile uint8_t *cnt =
+        volatile uint8_t *count_cell =
             (volatile uint8_t *)(MHFU_PLAYER_ENTITY + MHFU_ENTITY_COMBATANT_COUNT);
-        uint8_t c = *cnt;
-        if (c < 0x10) {
-            *(volatile uint16_t *)(MHFU_PLAYER_ENTITY + MHFU_ENTITY_COMBATANT_IDS + c * 2) = uid;
-            mhfu_mem_write_u32(ent + MHFU_ENTITY_COMBAT_LINK, c);
-            *cnt = (uint8_t)(c + 1);
+        uint8_t combatant_count = *count_cell;
+        if (combatant_count < 0x10) {
+            *(volatile uint16_t *)(MHFU_PLAYER_ENTITY + MHFU_ENTITY_COMBATANT_IDS
+                                   + combatant_count * 2) = uid;
+            mhfu_mem_write_u32(ent + MHFU_ENTITY_COMBAT_LINK, combatant_count);
+            *count_cell = (uint8_t)(combatant_count + 1);
         }
     }
 
     /* head-insert, as MHFU_COMBAT_REGISTER does */
-    mhfu_mem_write_u32(node + MHFU_COLLISION_NODE_NEXT, mhfu_mem_read_u32(hc));
-    mhfu_mem_write_u32(hc, node);
+    mhfu_mem_write_u32(node + MHFU_COLLISION_NODE_NEXT, mhfu_mem_read_u32(head_cell));
+    mhfu_mem_write_u32(head_cell, node);
     return node;
 }
 

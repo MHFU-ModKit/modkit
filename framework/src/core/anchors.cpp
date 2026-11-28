@@ -30,16 +30,16 @@ static uint32_t word_at(uint32_t addr) { return *(volatile uint32_t *)addr; }
 /* both anchors hold their sv.q stores (opcode 0x3E) */
 static int resident(void)
 {
-    for (int i = 0; i < N_ANCHORS; i++)
-        if ((word_at(g_anchors[i].addr) >> 26) != 0x3E) return 0;
+    for (int index = 0; index < N_ANCHORS; index++)
+        if ((word_at(g_anchors[index].addr) >> 26) != 0x3E) return 0;
     return 1;
 }
 
-static void patch(anchor_t *a)
+static void patch(anchor_t *anchor)
 {
-    int rc = mhfu_hook_detour_now(a->addr, a->expect[0], a->expect[1], a->pre, OWNER);
-    if (rc == MHFU_HOOK_OK || rc != a->rc) mhfu_log("[events] anchor @0x%08lx rc=%d", (unsigned long)a->addr, rc);
-    a->rc = rc;
+    int status = mhfu_hook_detour_now(anchor->addr, anchor->expect[0], anchor->expect[1], anchor->pre, OWNER);
+    if (status == MHFU_HOOK_OK || status != anchor->rc) mhfu_log("[events] anchor @0x%08lx rc=%d", (unsigned long)anchor->addr, status);
+    anchor->rc = status;
 }
 
 /* Waits until the EBOOT is resident at both anchors, installs, then watches forever and
@@ -58,17 +58,17 @@ extern "C" int mhfu_event_install_thread(SceSize args, void *argp)
         }
         sceKernelDelayThread(100 * 1000);
     }
-    for (int i = 0; i < N_ANCHORS; i++) {
-        g_anchors[i].expect[0] = word_at(g_anchors[i].addr);
-        g_anchors[i].expect[1] = word_at(g_anchors[i].addr + 4);
-        patch(&g_anchors[i]);
+    for (int index = 0; index < N_ANCHORS; index++) {
+        g_anchors[index].expect[0] = word_at(g_anchors[index].addr);
+        g_anchors[index].expect[1] = word_at(g_anchors[index].addr + 4);
+        patch(&g_anchors[index]);
     }
     for (;;) {
         sceKernelDelayThread(500 * 1000);
-        for (int i = 0; i < N_ANCHORS; i++) {
-            anchor_t *a = &g_anchors[i];
-            if (word_at(a->addr) == a->expect[0] && word_at(a->addr + 4) == a->expect[1])
-                patch(a);
+        for (int index = 0; index < N_ANCHORS; index++) {
+            anchor_t *anchor = &g_anchors[index];
+            if (word_at(anchor->addr) == anchor->expect[0] && word_at(anchor->addr + 4) == anchor->expect[1])
+                patch(anchor);
         }
     }
     return 0;

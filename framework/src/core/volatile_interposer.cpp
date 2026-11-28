@@ -28,13 +28,13 @@ static int               g_vol_installed;
 
 static const char k_owner[] = "mhfu_vol";
 
-static void vol_push(uint8_t kind, uint32_t a0, uint32_t ptr, uint32_t size, int rc)
+static void vol_push(uint8_t kind, uint32_t a0, uint32_t ptr, uint32_t size, int status)
 {
-    uint32_t h = g_vol_head;
-    vol_evt_t *e = &g_vol_ring[h % VOL_RING];
-    e->kind = kind; e->a0 = a0; e->ptr = ptr; e->size = size; e->rc = rc;
-    e->scr = mhfu_world_screen_state(); e->area = mhfu_world_area_index(); e->seq = ++g_vol_seq;
-    g_vol_head = h + 1;                              /* publish after fill */
+    uint32_t head = g_vol_head;
+    vol_evt_t *event = &g_vol_ring[head % VOL_RING];
+    event->kind = kind; event->a0 = a0; event->ptr = ptr; event->size = size; event->rc = status;
+    event->scr = mhfu_world_screen_state(); event->area = mhfu_world_area_index(); event->seq = ++g_vol_seq;
+    g_vol_head = head + 1;                              /* publish after fill */
 }
 
 /* The game locks the whole partition once at quest depart and never unlocks. Right
@@ -47,21 +47,21 @@ static int      g_proxy_done;
 /* Read a PAC into [dst, dst+cap); its size, 0 on failure. */
 static uint32_t proxy_read_pac(const char *path, uint32_t dst, uint32_t cap)
 {
-    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-    if (fd < 0) { mhfu_xram_log("[proxy] open FAILED %s rc=0x%08X", path, (unsigned)fd); return 0; }
-    SceOff sz = sceIoLseek(fd, 0, PSP_SEEK_END);
-    sceIoLseek(fd, 0, PSP_SEEK_SET);
-    uint32_t fsz = (uint32_t)sz;
-    if (fsz < 0x40 || fsz > cap) {
-        sceIoClose(fd);
-        mhfu_xram_log("[proxy] %s size=%uB > cap=%uB -> skip", path, (unsigned)fsz, (unsigned)cap);
+    SceUID file = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (file < 0) { mhfu_xram_log("[proxy] open FAILED %s rc=0x%08X", path, (unsigned)file); return 0; }
+    SceOff end_offset = sceIoLseek(file, 0, PSP_SEEK_END);
+    sceIoLseek(file, 0, PSP_SEEK_SET);
+    uint32_t file_size = (uint32_t)end_offset;
+    if (file_size < 0x40 || file_size > cap) {
+        sceIoClose(file);
+        mhfu_xram_log("[proxy] %s size=%uB > cap=%uB -> skip", path, (unsigned)file_size, (unsigned)cap);
         return 0;
     }
-    int rd = sceIoRead(fd, (void *)dst, (int)fsz);
-    sceIoClose(fd);
-    if (rd != (int)fsz) { mhfu_xram_log("[proxy] read short rc=0x%08X", (unsigned)rd); return 0; }
-    sceKernelDcacheWritebackRange((void *)dst, fsz);
-    return fsz;
+    int read_size = sceIoRead(file, (void *)dst, (int)file_size);
+    sceIoClose(file);
+    if (read_size != (int)file_size) { mhfu_xram_log("[proxy] read short rc=0x%08X", (unsigned)read_size); return 0; }
+    sceKernelDcacheWritebackRange((void *)dst, file_size);
+    return file_size;
 }
 
 /* Stage unstaged relocate entries into the top of the lock and point their buf there.
@@ -70,14 +70,14 @@ static uint32_t proxy_stage(uint32_t lock_base, uint32_t lock_size)
 {
     if (!g_proxy_enabled || g_proxy_done) return g_proxy_reserved;
     uint32_t reserve = 0;                          /* grown sizes, 16 KB-aligned */
-    for (int i = 0; i < MHFU_INJECT_MAX; i++) {
-        inject_entry_t *e = &mhfu_inject_tab[i];
-        if (!e->used || !e->relocate || e->ready) continue;
-        SceUID fd = sceIoOpen(e->path, PSP_O_RDONLY, 0);
-        if (fd < 0) continue;
-        uint32_t fsz = (uint32_t)sceIoLseek(fd, 0, PSP_SEEK_END);
-        sceIoClose(fd);
-        reserve += (fsz + 0x3FFFu) & ~0x3FFFu;
+    for (int slot = 0; slot < MHFU_INJECT_MAX; slot++) {
+        inject_entry_t *entry = &mhfu_inject_tab[slot];
+        if (!entry->used || !entry->relocate || entry->ready) continue;
+        SceUID file = sceIoOpen(entry->path, PSP_O_RDONLY, 0);
+        if (file < 0) continue;
+        uint32_t file_size = (uint32_t)sceIoLseek(file, 0, PSP_SEEK_END);
+        sceIoClose(file);
+        reserve += (file_size + 0x3FFFu) & ~0x3FFFu;
     }
     if (reserve == 0) return 0;
     if (reserve > lock_size / 2) {                 /* never take more than half */
@@ -90,16 +90,16 @@ static uint32_t proxy_stage(uint32_t lock_base, uint32_t lock_size)
     mhfu_xram_log("[proxy] reserve=%uKB top=[0x%08X,0x%08X) game gets [0x%08X,0x%08X)",
                   (unsigned)(reserve / 1024), (unsigned)bump, (unsigned)(lock_base + lock_size),
                   (unsigned)lock_base, (unsigned)bump);
-    for (int i = 0; i < MHFU_INJECT_MAX; i++) {
-        inject_entry_t *e = &mhfu_inject_tab[i];
-        if (!e->used || !e->relocate || e->ready) continue;
+    for (int slot = 0; slot < MHFU_INJECT_MAX; slot++) {
+        inject_entry_t *entry = &mhfu_inject_tab[slot];
+        if (!entry->used || !entry->relocate || entry->ready) continue;
         uint32_t cap = (lock_base + lock_size) - bump;
-        uint32_t fsz = proxy_read_pac(e->path, bump, cap);
-        if (!fsz) continue;
-        mhfu_inject_relocate_ready(e, bump, (fsz + 0x3FFFu) & ~0x3FFFu, fsz);
+        uint32_t file_size = proxy_read_pac(entry->path, bump, cap);
+        if (!file_size) continue;
+        mhfu_inject_relocate_ready(entry, bump, (file_size + 0x3FFFu) & ~0x3FFFu, file_size);
         mhfu_xram_log("[proxy] staged file=%u grown=%uB @0x%08X (volatile top)",
-                      (unsigned)e->file_id, (unsigned)fsz, (unsigned)bump);
-        bump += e->buf_cap;
+                      (unsigned)entry->file_id, (unsigned)file_size, (unsigned)bump);
+        bump += entry->buf_cap;
     }
     g_proxy_reserved = reserve;
     g_proxy_done = 1;
@@ -110,27 +110,27 @@ static uint32_t proxy_stage(uint32_t lock_base, uint32_t lock_size)
  * mid-load: log only through the ring. */
 extern "C" int mhfu_vol_lock(int unk, void **pptr, int *psize)
 {
-    int rc = sceKernelVolatileMemLock(unk, pptr, psize);
-    if (rc >= 0 && pptr && psize) {
+    int status = sceKernelVolatileMemLock(unk, pptr, psize);
+    if (status >= 0 && pptr && psize) {
         uint32_t base = (uint32_t)(uintptr_t)*pptr;
         uint32_t full = (uint32_t)*psize;
         uint32_t reserve = proxy_stage(base, full);
         if (reserve) {
             *psize = full - reserve;                         /* the game gets the bottom */
-            vol_push(3, (uint32_t)unk, base, *psize, rc);   /* 3 = shrunk */
+            vol_push(3, (uint32_t)unk, base, *psize, status);   /* 3 = shrunk */
         } else {
-            vol_push(1, (uint32_t)unk, base, full, rc);
+            vol_push(1, (uint32_t)unk, base, full, status);
         }
     } else {
-        vol_push(1, (uint32_t)unk, 0, 0, rc);
+        vol_push(1, (uint32_t)unk, 0, 0, status);
     }
-    return rc;
+    return status;
 }
 extern "C" int mhfu_vol_unlock(int unk)
 {
-    int rc = sceKernelVolatileMemUnlock(unk);
-    vol_push(2, (uint32_t)unk, 0, 0, rc);
-    return rc;
+    int status = sceKernelVolatileMemUnlock(unk);
+    vol_push(2, (uint32_t)unk, 0, 0, status);
+    return status;
 }
 
 /* Real PSP only, idempotent. The delay slot (the resolved syscall) becomes a NOP before
@@ -155,21 +155,21 @@ extern "C" void mhfu_vol_flush(void)
 {
     if (!g_vol_installed || !mhfu_world_ms0_io_safe()) return;
     while (g_vol_tail != g_vol_head) {
-        vol_evt_t *e = &g_vol_ring[g_vol_tail % VOL_RING];
-        if (e->kind == 1)
+        vol_evt_t *event = &g_vol_ring[g_vol_tail % VOL_RING];
+        if (event->kind == 1)
             mhfu_xram_log("[vobs] #%u LOCK(unk=%u) -> rc=0x%08X ptr=0x%08X size=%uKB @scr=%u area=%u",
-                          (unsigned)e->seq, (unsigned)e->a0, (unsigned)e->rc, (unsigned)e->ptr,
-                          (unsigned)(e->size / 1024), (unsigned)e->scr, (unsigned)e->area);
-        else if (e->kind == 3)
+                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->rc, (unsigned)event->ptr,
+                          (unsigned)(event->size / 1024), (unsigned)event->scr, (unsigned)event->area);
+        else if (event->kind == 3)
             mhfu_xram_log("[vobs] #%u LOCK SHRUNK(unk=%u) -> game gets base=0x%08X size=%uKB "
                           "(we reserved %uKB top) @scr=%u area=%u",
-                          (unsigned)e->seq, (unsigned)e->a0, (unsigned)e->ptr,
-                          (unsigned)(e->size / 1024), (unsigned)(g_proxy_reserved / 1024),
-                          (unsigned)e->scr, (unsigned)e->area);
+                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->ptr,
+                          (unsigned)(event->size / 1024), (unsigned)(g_proxy_reserved / 1024),
+                          (unsigned)event->scr, (unsigned)event->area);
         else
             mhfu_xram_log("[vobs] #%u UNLOCK(unk=%u) -> rc=0x%08X @scr=%u area=%u",
-                          (unsigned)e->seq, (unsigned)e->a0, (unsigned)e->rc,
-                          (unsigned)e->scr, (unsigned)e->area);
+                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->rc,
+                          (unsigned)event->scr, (unsigned)event->area);
         g_vol_tail++;
     }
 }

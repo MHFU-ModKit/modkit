@@ -152,13 +152,23 @@ static void end_node(uint32_t node, uint32_t vtable)
     mhfu_call(mhfu_mem_read_u32(vtable + MHFU_ATTACK_NODE_VTABLE_END), node);
 }
 #else
-extern "C" void     mhfu_host_enter(uint32_t ent, uint32_t m, uint32_t s, uint32_t mode);
+extern "C" void     mhfu_host_enter(uint32_t ent, uint32_t main_state, uint32_t sub_state,
+                                     uint32_t mode);
 extern "C" void     mhfu_host_execute(uint32_t ent, uint32_t entry, uint32_t start);
 extern "C" uint32_t mhfu_host_spawn(uint32_t spawner, uint32_t ent, uint32_t id);
 extern "C" void     mhfu_host_end(uint32_t node, uint32_t vtable);
-static void     enter(uint32_t e, uint32_t m, uint32_t s, uint32_t mode) { mhfu_host_enter(e, m, s, mode); }
-static void     execute(uint32_t e, uint32_t entry, uint32_t start) { mhfu_host_execute(e, entry, start); }
-static uint32_t spawn(uint32_t sp, uint32_t e, uint32_t id) { return mhfu_host_spawn(sp, e, id); }
+static void     enter(uint32_t ent, uint32_t main_state, uint32_t sub_state, uint32_t mode)
+{
+    mhfu_host_enter(ent, main_state, sub_state, mode);
+}
+static void     execute(uint32_t ent, uint32_t entry, uint32_t start)
+{
+    mhfu_host_execute(ent, entry, start);
+}
+static uint32_t spawn(uint32_t spawner, uint32_t ent, uint32_t id)
+{
+    return mhfu_host_spawn(spawner, ent, id);
+}
 static void     end_node(uint32_t node, uint32_t vtable) { mhfu_host_end(node, vtable); }
 extern "C" void *mhfu_host_at(uint32_t addr);
 #endif
@@ -173,7 +183,7 @@ static void *direct(uint32_t addr)
 #endif
 }
 
-static volatile mhfu_move_state_t *S;
+static volatile mhfu_move_state_t *g_state;
 
 static uint32_t pair_of(uint32_t ent)
 {
@@ -186,14 +196,14 @@ static uint32_t clip_block(uint32_t ent, int part)
 }
 static uint32_t carrier(void)
 {
-    return ((uint32_t)S->move.carrier_main << 8) | S->move.carrier_sub;
+    return ((uint32_t)g_state->move.carrier_main << 8) | g_state->move.carrier_sub;
 }
 
 extern "C" uint32_t mhfu_move_target_pos(uint32_t entity)
 {
-    uint32_t t = mhfu_mem_read_u32(entity + MHFU_ENTITY_TARGET);
-    if (!t || !mhfu_mem_valid(t)) t = MHFU_PLAYER_ENTITY;
-    return t + MHFU_ENTITY_POSITION;
+    uint32_t target = mhfu_mem_read_u32(entity + MHFU_ENTITY_TARGET);
+    if (!target || !mhfu_mem_valid(target)) target = MHFU_PLAYER_ENTITY;
+    return target + MHFU_ENTITY_POSITION;
 }
 
 /* YAW along the clip's turn and the spec's mode, POSITION along its travel; the wall result
@@ -202,18 +212,18 @@ extern "C" uint32_t mhfu_move_target_pos(uint32_t entity)
  * pushed out of walls and set on the floor as the root motion is. */
 static int steer(uint32_t ent)
 {
-    uint32_t b = clip_block(ent, 0);
-    void *e = direct(ent);
-    if (!e) return MHFU_STEER_GO;
+    uint32_t block = clip_block(ent, 0);
+    void *entity_memory = direct(ent);
+    if (!entity_memory) return MHFU_STEER_GO;
     const mhfu_vec3_t *target = (const mhfu_vec3_t *)direct(mhfu_move_target_pos(ent));
     mhfu_steer_clip_t clip;
-    clip.start = (float)S->move.start;
-    clip.cursor = mhfu_mem_read_f32(b + MHFU_CLIP_BLOCK_PHASE);
-    clip.loop_start = mhfu_mem_read_f32(b + MHFU_CLIP_BLOCK_LOOP_START);
-    clip.end = mhfu_mem_read_f32(b + MHFU_CLIP_BLOCK_END);
-    clip.speed = mhfu_mem_read_f32(b + MHFU_CLIP_BLOCK_SPEED);
-    clip.blend = (int32_t)mhfu_mem_read_u32(b + MHFU_CLIP_BLOCK_BLEND);
-    return mhfu_steer_move(e, target, &S->steer, S->frames, &clip);
+    clip.start = (float)g_state->move.start;
+    clip.cursor = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
+    clip.loop_start = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_LOOP_START);
+    clip.end = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_END);
+    clip.speed = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_SPEED);
+    clip.blend = (int32_t)mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_BLEND);
+    return mhfu_steer_move(entity_memory, target, &g_state->steer, g_state->frames, &clip);
 }
 
 static uint32_t step(uint32_t ent);
@@ -221,96 +231,99 @@ static uint32_t step(uint32_t ent);
 /* the roar, the hub and the AI script's combat entry still to come (SET_COMBAT_MODE) */
 static int noticing(uint32_t ent)
 {
-    mhfu_monster_state_t st;
-    return mhfu_monster_state(ent, &st) && st.noticing;
+    mhfu_monster_state_t monster_state;
+    return mhfu_monster_state(ent, &monster_state) && monster_state.noticing;
 }
 
 /* attack i's node, if it is still ours and live, through its end state */
-static void end_attack(int i, uint32_t ent)
+static void end_attack(int attack_index, uint32_t ent)
 {
-    uint32_t node = S->spawn_node[i];
-    if (!node || S->ended_frame[i] != NEVER) return;
-    S->ended_frame[i] = S->frames;
+    uint32_t node = g_state->spawn_node[attack_index];
+    if (!node || g_state->ended_frame[attack_index] != NEVER) return;
+    g_state->ended_frame[attack_index] = g_state->frames;
     uint8_t state = 0xFF;
     int reused = 0;
-    for (int j = 0; j < S->move.attack_count; j++)
-        if (j != i && S->spawn_node[j] == node && S->spawn_frame[j] != NEVER
-            && S->spawn_frame[j] > S->spawn_frame[i])
+    for (int other_index = 0; other_index < g_state->move.attack_count; other_index++)
+        if (other_index != attack_index && g_state->spawn_node[other_index] == node
+            && g_state->spawn_frame[other_index] != NEVER
+            && g_state->spawn_frame[other_index] > g_state->spawn_frame[attack_index])
             reused = 1;
-    if (!reused && mhfu_mem_read_u32(node) == S->node_vtable[i]
+    if (!reused && mhfu_mem_read_u32(node) == g_state->node_vtable[attack_index]
         && mhfu_mem_read_u32(node + MHFU_ATTACK_NODE_OWNER) == ent)
         state = mhfu_mem_read_u8(node + MHFU_ATTACK_NODE_STATE);
-    S->ended_state[i] = state;
-    if (state != 0 && state != 0xFF) end_node(node, S->node_vtable[i]);
+    g_state->ended_state[attack_index] = state;
+    if (state != 0 && state != 0xFF) end_node(node, g_state->node_vtable[attack_index]);
 }
 
 static void end_attacks(uint32_t ent)
 {
-    for (int i = 0; i < S->move.attack_count; i++)
-        if (S->move.attacks[i].end) end_attack(i, ent);
+    for (int attack_index = 0; attack_index < g_state->move.attack_count; attack_index++)
+        if (g_state->move.attacks[attack_index].end) end_attack(attack_index, ent);
 }
 
 static void finish(int why, uint32_t pair)
 {
-    end_attacks(S->entity);
+    end_attacks(g_state->entity);
     mhfu_em_mute_events(0);
-    S->end = (uint8_t)why;
-    S->end_pair = (uint16_t)pair;
-    S->end_frame = S->frames;
-    S->skipping = 0;
-    S->state = MHFU_MOVE_DONE;
+    g_state->end = (uint8_t)why;
+    g_state->end_pair = (uint16_t)pair;
+    g_state->end_frame = g_state->frames;
+    g_state->skipping = 0;
+    g_state->state = MHFU_MOVE_DONE;
 }
 
 static void copy_words(volatile void *dst, const volatile void *src, unsigned bytes)
 {
-    volatile uint32_t *to = (volatile uint32_t *)dst;
-    const volatile uint32_t *from = (const volatile uint32_t *)src;
-    for (unsigned k = 0; k < bytes / 4; k++) to[k] = from[k];
+    volatile uint32_t *to_words = (volatile uint32_t *)dst;
+    const volatile uint32_t *from_words = (const volatile uint32_t *)src;
+    for (unsigned word_index = 0; word_index < bytes / 4; word_index++)
+        to_words[word_index] = from_words[word_index];
 }
 
-/* the move in S->move from its first frame on; 0 once it ended already */
+/* the move in g_state->move from its first frame on; 0 once it ended already */
 static int begin(uint32_t ent)
 {
-    if (S->move.part >= MHFU_ENTITY_CLIP_BLOCKS_COUNT) S->move.part = 0;
-    if (S->move.attack_count > MHFU_MOVE_MAX_ATTACKS) S->move.attack_count = MHFU_MOVE_MAX_ATTACKS;
-    S->entity = ent;
-    S->started++;
-    S->frames = S->skipped = S->end_frame = 0;
-    S->end = S->skipping = 0;
-    S->end_pair = 0;
-    S->steer.keep = 0;
-    S->steer.out_frames = 0;
-    for (int k = 0; k < MHFU_ENTITY_CLIP_BLOCKS_COUNT; k++) {
-        S->node[k] = 0;
-        S->clip_end[k] = S->peak[k] = -1.0f;
+    if (g_state->move.part >= MHFU_ENTITY_CLIP_BLOCKS_COUNT) g_state->move.part = 0;
+    if (g_state->move.attack_count > MHFU_MOVE_MAX_ATTACKS)
+        g_state->move.attack_count = MHFU_MOVE_MAX_ATTACKS;
+    g_state->entity = ent;
+    g_state->started++;
+    g_state->frames = g_state->skipped = g_state->end_frame = 0;
+    g_state->end = g_state->skipping = 0;
+    g_state->end_pair = 0;
+    g_state->steer.keep = 0;
+    g_state->steer.out_frames = 0;
+    for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
+        g_state->node[clip_index] = 0;
+        g_state->clip_end[clip_index] = g_state->peak[clip_index] = -1.0f;
     }
-    for (int i = 0; i < MHFU_MOVE_MAX_ATTACKS; i++) {
-        S->spawn_frame[i] = S->ended_frame[i] = NEVER;
-        S->spawn_cursor[i] = -1.0f;
-        S->spawn_node[i] = S->node_vtable[i] = 0;
-        S->ended_state[i] = 0;
+    for (int attack_index = 0; attack_index < MHFU_MOVE_MAX_ATTACKS; attack_index++) {
+        g_state->spawn_frame[attack_index] = g_state->ended_frame[attack_index] = NEVER;
+        g_state->spawn_cursor[attack_index] = -1.0f;
+        g_state->spawn_node[attack_index] = g_state->node_vtable[attack_index] = 0;
+        g_state->ended_state[attack_index] = 0;
     }
     uint32_t now = pair_of(ent);
     if (now != carrier()) {
         finish(MHFU_MOVE_END_REFUSED, now);
         return 0;
     }
-    S->state = MHFU_MOVE_ENTERING;
-    if (!S->move.host_attacks) mhfu_em_mute_events(ent);
+    g_state->state = MHFU_MOVE_ENTERING;
+    if (!g_state->move.host_attacks) mhfu_em_mute_events(ent);
     return 1;
 }
 
 static void start(uint32_t ent)
 {
-    copy_words(&S->move, &S->next, sizeof(mhfu_move_t));
-    S->pending = 0;
+    copy_words(&g_state->move, &g_state->next, sizeof(mhfu_move_t));
+    g_state->pending = 0;
     /* the notice has woken the AI script, and so has the hub's entry after a reaction: its next
      * pair would cut the carrier at once. Quiet it, as the stuck end does; the hub wakes it again
      * once the carrier ends */
     const int quiet = noticing(ent)
-                   || (S->next.carrier_main == MHFU_MOVE_HUB_MAIN
-                       && S->next.carrier_sub == MHFU_MOVE_HUB_SUB);
-    enter(ent, S->next.carrier_main, S->next.carrier_sub, 0);
+                   || (g_state->next.carrier_main == MHFU_MOVE_HUB_MAIN
+                       && g_state->next.carrier_sub == MHFU_MOVE_HUB_SUB);
+    enter(ent, g_state->next.carrier_main, g_state->next.carrier_sub, 0);
     if (quiet) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
     begin(ent);
 }
@@ -321,15 +334,16 @@ static void dispatch(uint32_t ent);
  * carrier's phase 0 when PHASE moved on, so the clip goes in now, else at the next step */
 static void react(uint32_t ent, uint32_t original)
 {
-    if (S->state == MHFU_MOVE_ENTERING || S->state == MHFU_MOVE_PLAYING)
-        finish(MHFU_MOVE_END_REACTION, pair_of(S->entity));
-    if (S->pending && S->next_entity == ent) S->pending = 0;   /* asked before the hit */
-    S->reactions++;
-    S->react_pair = original;
-    S->react_parts = mhfu_mem_read_u8(ent + MHFU_ENTITY_FLINCH_MASK);
-    S->react_part = mhfu_mem_read_u8(ent + MHFU_ENTITY_MOST_DAMAGED_PART);
-    copy_words(&S->move, &S->react, sizeof(mhfu_move_t));
-    copy_words(&S->steer.next, &S->react_steer, sizeof(mhfu_steer_spec_t));
+    if (g_state->state == MHFU_MOVE_ENTERING || g_state->state == MHFU_MOVE_PLAYING)
+        finish(MHFU_MOVE_END_REACTION, pair_of(g_state->entity));
+    /* asked before the hit */
+    if (g_state->pending && g_state->next_entity == ent) g_state->pending = 0;
+    g_state->reactions++;
+    g_state->react_pair = original;
+    g_state->react_parts = mhfu_mem_read_u8(ent + MHFU_ENTITY_FLINCH_MASK);
+    g_state->react_part = mhfu_mem_read_u8(ent + MHFU_ENTITY_MOST_DAMAGED_PART);
+    copy_words(&g_state->move, &g_state->react, sizeof(mhfu_move_t));
+    copy_words(&g_state->steer.next, &g_state->react_steer, sizeof(mhfu_steer_spec_t));
     if (begin(ent) && mhfu_mem_read_u8(ent + MHFU_ENTITY_PHASE)) dispatch(ent);
 }
 
@@ -338,36 +352,41 @@ static void dispatch(uint32_t ent)
 {
     uint32_t now = pair_of(ent);
     if (now != carrier()) { finish(MHFU_MOVE_END_PAIR, now); return; }
-    execute(ent, S->move.entry, S->move.start);
-    for (int k = 0; k < MHFU_ENTITY_CLIP_BLOCKS_COUNT; k++) {
-        S->node[k] = mhfu_mem_read_u32(clip_block(ent, k) + MHFU_CLIP_BLOCK_NODE);
-        S->clip_end[k] = mhfu_mem_read_f32(clip_block(ent, k) + MHFU_CLIP_BLOCK_END);
+    execute(ent, g_state->move.entry, g_state->move.start);
+    for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
+        g_state->node[clip_index] =
+            mhfu_mem_read_u32(clip_block(ent, clip_index) + MHFU_CLIP_BLOCK_NODE);
+        g_state->clip_end[clip_index] =
+            mhfu_mem_read_f32(clip_block(ent, clip_index) + MHFU_CLIP_BLOCK_END);
     }
     int32_t blend = (int32_t)mhfu_mem_read_u32(clip_block(ent, 0) + MHFU_CLIP_BLOCK_BLEND);
-    S->steer.blend = (uint16_t)(blend < 0 ? 0 : blend > 0xFFFF ? 0xFFFF : blend);
-    S->state = MHFU_MOVE_PLAYING;
+    g_state->steer.blend = (uint16_t)(blend < 0 ? 0 : blend > 0xFFFF ? 0xFFFF : blend);
+    g_state->state = MHFU_MOVE_PLAYING;
 }
 
 static int crosses(float prev, float cursor, uint16_t frame)
 {
-    float f = (float)frame;
-    return prev < f && f <= cursor;
+    float frame_float = (float)frame;
+    return prev < frame_float && frame_float <= cursor;
 }
 
 static void attacks(uint32_t ent, float prev, float cursor)
 {
-    for (int i = 0; i < S->move.attack_count; i++) {
-        const mhfu_move_attack_t *at = (const mhfu_move_attack_t *)&S->move.attacks[i];
-        if (S->spawn_frame[i] == NEVER && crosses(prev, cursor, at->frame)) {
-            uint32_t spawner = S->move.spawner ? S->move.spawner : MHFU_TIGREX_ATTACK_SPAWN;
-            uint32_t node = spawn(spawner, ent, at->id);
-            S->spawn_node[i] = node;
-            S->node_vtable[i] = node ? mhfu_mem_read_u32(node) : 0;
-            S->spawn_frame[i] = S->frames;
-            S->spawn_cursor[i] = cursor;
+    for (int attack_index = 0; attack_index < g_state->move.attack_count; attack_index++) {
+        const mhfu_move_attack_t *attack =
+            (const mhfu_move_attack_t *)&g_state->move.attacks[attack_index];
+        if (g_state->spawn_frame[attack_index] == NEVER && crosses(prev, cursor, attack->frame)) {
+            uint32_t spawner =
+                g_state->move.spawner ? g_state->move.spawner : MHFU_TIGREX_ATTACK_SPAWN;
+            uint32_t node = spawn(spawner, ent, attack->id);
+            g_state->spawn_node[attack_index] = node;
+            g_state->node_vtable[attack_index] = node ? mhfu_mem_read_u32(node) : 0;
+            g_state->spawn_frame[attack_index] = g_state->frames;
+            g_state->spawn_cursor[attack_index] = cursor;
         }
-        if (at->end && S->spawn_frame[i] != NEVER && crosses(prev, cursor, at->end))
-            end_attack(i, ent);
+        if (attack->end && g_state->spawn_frame[attack_index] != NEVER
+            && crosses(prev, cursor, attack->end))
+            end_attack(attack_index, ent);
     }
 }
 
@@ -377,23 +396,23 @@ static void attacks(uint32_t ent, float prev, float cursor)
  * to the target it still leaves goes to the successor to spread when the move has AIM_OUT. */
 static int chain(uint32_t ent)
 {
-    mhfu_move_t mv;
-    const mhfu_steer_spec_t *sp;
-    if (!mhfu_em_chain(ent, &mv, &sp)) return 0;
-    const uint8_t out = S->move.aim_out;
+    mhfu_move_t next_move;
+    const mhfu_steer_spec_t *next_spec;
+    if (!mhfu_em_chain(ent, &next_move, &next_spec)) return 0;
+    const uint8_t out = g_state->move.aim_out;
     int16_t left = 0;
-    void *e = out ? direct(ent) : 0;
-    if (e)
-        left = mhfu_steer_aim(e, (const mhfu_vec3_t *)direct(mhfu_move_target_pos(ent)),
-                              S->steer.base);
+    void *entity_memory = out ? direct(ent) : 0;
+    if (entity_memory)
+        left = mhfu_steer_aim(entity_memory, (const mhfu_vec3_t *)direct(mhfu_move_target_pos(ent)),
+                              g_state->steer.base);
     end_attacks(ent);
     mhfu_em_mute_events(0);
-    copy_words(&S->move, &mv, sizeof(mv));
-    copy_words(&S->steer.next, sp, sizeof(*sp));
+    copy_words(&g_state->move, &next_move, sizeof(next_move));
+    copy_words(&g_state->steer.next, next_spec, sizeof(*next_spec));
     if (begin(ent)) {
-        S->steer.keep = 1;
-        S->steer.out_total = left;
-        S->steer.out_frames = out;
+        g_state->steer.keep = 1;
+        g_state->steer.out_total = left;
+        g_state->steer.out_frames = out;
         dispatch(ent);
     }
     return 1;
@@ -402,66 +421,68 @@ static int chain(uint32_t ent)
 /* 1 when the host step skips this frame */
 static uint32_t play(uint32_t ent)
 {
-    S->frames++;
+    g_state->frames++;
     uint32_t now = pair_of(ent);
     if (now != carrier()) { finish(MHFU_MOVE_END_PAIR, now); return 0; }
-    int p = S->move.part;
-    float prev = S->peak[p];
-    const float before = (float)S->move.start - 1.0f;   /* an attack before START never spawns */
+    int part = g_state->move.part;
+    float prev = g_state->peak[part];
+    /* an attack before START never spawns */
+    const float before = (float)g_state->move.start - 1.0f;
     if (prev < before) prev = before;
-    for (int k = 0; k < MHFU_ENTITY_CLIP_BLOCKS_COUNT; k++) {
-        uint32_t b = clip_block(ent, k);
-        float cur = mhfu_mem_read_f32(b + MHFU_CLIP_BLOCK_PHASE);
-        if (mhfu_mem_read_u32(b + MHFU_CLIP_BLOCK_NODE) == S->node[k] && cur > S->peak[k])
-            S->peak[k] = cur;
+    for (int clip_index = 0; clip_index < MHFU_ENTITY_CLIP_BLOCKS_COUNT; clip_index++) {
+        uint32_t block = clip_block(ent, clip_index);
+        float cur = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
+        if (mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_NODE) == g_state->node[clip_index]
+            && cur > g_state->peak[clip_index])
+            g_state->peak[clip_index] = cur;
     }
-    uint32_t b = clip_block(ent, p);
-    if (mhfu_mem_read_u32(b + MHFU_CLIP_BLOCK_NODE) != S->node[p]) {
+    uint32_t block = clip_block(ent, part);
+    if (mhfu_mem_read_u32(block + MHFU_CLIP_BLOCK_NODE) != g_state->node[part]) {
         finish(MHFU_MOVE_END_LOST, now);
         return 0;
     }
-    const float cursor = mhfu_mem_read_f32(b + MHFU_CLIP_BLOCK_PHASE);
+    const float cursor = mhfu_mem_read_f32(block + MHFU_CLIP_BLOCK_PHASE);
     attacks(ent, prev, cursor);
     int wall = steer(ent);
     if (wall == MHFU_STEER_STUCK) {
         /* as the Tigrex charge ends on such a wall; the AI script waits for the hub after it */
-        const volatile mhfu_steer_spec_t *sp = &S->steer.now;
-        enter(ent, sp->stuck_main, sp->stuck_sub, sp->stuck_mode);
+        const volatile mhfu_steer_spec_t *steer_now = &g_state->steer.now;
+        enter(ent, steer_now->stuck_main, steer_now->stuck_sub, steer_now->stuck_mode);
         mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
         finish(MHFU_MOVE_END_STUCK, pair_of(ent));
         return 0;
     }
-    int done = !(mhfu_mem_read_u16(b + MHFU_CLIP_BLOCK_FLAGS) & 1) || wall == MHFU_STEER_WALL;
-    int timed = (S->move.length && S->frames >= S->move.length)
-             || (S->move.stop && cursor >= (float)S->move.stop);
+    int done = !(mhfu_mem_read_u16(block + MHFU_CLIP_BLOCK_FLAGS) & 1) || wall == MHFU_STEER_WALL;
+    int timed = (g_state->move.length && g_state->frames >= g_state->move.length)
+             || (g_state->move.stop && cursor >= (float)g_state->move.stop);
     if (done || timed) {
         if (chain(ent)) return 0;
-        if (S->move.back_main != MHFU_MOVE_NO_PAIR || timed) {
-            int back = S->move.back_main != MHFU_MOVE_NO_PAIR;
-            enter(ent, back ? S->move.back_main : S->move.carrier_main,
-                  back ? S->move.back_sub : S->move.carrier_sub,
-                  back ? S->move.back_mode : 0);
+        if (g_state->move.back_main != MHFU_MOVE_NO_PAIR || timed) {
+            int back = g_state->move.back_main != MHFU_MOVE_NO_PAIR;
+            enter(ent, back ? g_state->move.back_main : g_state->move.carrier_main,
+                  back ? g_state->move.back_sub : g_state->move.carrier_sub,
+                  back ? g_state->move.back_mode : 0);
             /* the hub's entry wakes the AI script, which would pick a pair before the next move
              * starts, a frame on */
-            if (S->move.hold_script) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
+            if (g_state->move.hold_script) mhfu_mem_write_u8(ent + MHFU_ENTITY_SCRIPT_WAKE, 0);
             finish(wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_BACK, pair_of(ent));
             return 0;
         }
         /* the host step runs the carrier's last phase now; AFTER reads what it picked */
         end_attacks(ent);
         mhfu_em_mute_events(0);
-        S->end = wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_CLIP;
-        S->end_frame = S->frames;
-        S->skipping = 0;
-        S->state = MHFU_MOVE_AFTER;
+        g_state->end = wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_CLIP;
+        g_state->end_frame = g_state->frames;
+        g_state->skipping = 0;
+        g_state->state = MHFU_MOVE_AFTER;
         return 0;
     }
-    if (!S->move.skip || mhfu_mem_read_u8(ent + MHFU_ENTITY_HIT_PENDING)) {
-        S->skipping = 0;
+    if (!g_state->move.skip || mhfu_mem_read_u8(ent + MHFU_ENTITY_HIT_PENDING)) {
+        g_state->skipping = 0;
         return 0;
     }
-    S->skipping = 1;
-    S->skipped++;
+    g_state->skipping = 1;
+    g_state->skipped++;
     return 1;
 }
 
@@ -469,35 +490,35 @@ static uint32_t step(uint32_t ent)
 {
     uint32_t original;
     uint32_t hits = mhfu_em_react_hits(&original);
-    if (ent == S->react_entity && hits != S->react_seen) {
-        S->react_seen = hits;
+    if (ent == g_state->react_entity && hits != g_state->react_seen) {
+        g_state->react_seen = hits;
         react(ent, original);
         return 0;
     }
     uint32_t skip = 0;
-    if (S->pending == STOP) {
-        S->pending = 0;
-        if (S->state == MHFU_MOVE_ENTERING || S->state == MHFU_MOVE_PLAYING)
-            finish(MHFU_MOVE_END_STOPPED, pair_of(S->entity));
-    } else if (S->pending && ent == S->next_entity) {
+    if (g_state->pending == STOP) {
+        g_state->pending = 0;
+        if (g_state->state == MHFU_MOVE_ENTERING || g_state->state == MHFU_MOVE_PLAYING)
+            finish(MHFU_MOVE_END_STOPPED, pair_of(g_state->entity));
+    } else if (g_state->pending && ent == g_state->next_entity) {
         if (mhfu_em_cut_waits(ent)) {
             /* the tail cut runs to its drop first */
-        } else if (!S->next.force && noticing(ent) && S->waited < MHFU_MOVE_WAIT) {
-            S->waited++;
+        } else if (!g_state->next.force && noticing(ent) && g_state->waited < MHFU_MOVE_WAIT) {
+            g_state->waited++;
         } else {
-            if (S->state == MHFU_MOVE_ENTERING || S->state == MHFU_MOVE_PLAYING)
-                finish(MHFU_MOVE_END_REPLACED, pair_of(S->entity));
+            if (g_state->state == MHFU_MOVE_ENTERING || g_state->state == MHFU_MOVE_PLAYING)
+                finish(MHFU_MOVE_END_REPLACED, pair_of(g_state->entity));
             start(ent);
             return 0;
         }
     }
-    if (ent == S->entity) {
-        switch (S->state) {
+    if (ent == g_state->entity) {
+        switch (g_state->state) {
         case MHFU_MOVE_ENTERING: dispatch(ent); break;
         case MHFU_MOVE_PLAYING:  skip = play(ent); break;
         case MHFU_MOVE_AFTER:
-            S->end_pair = (uint16_t)pair_of(ent);
-            S->state = MHFU_MOVE_DONE;
+            g_state->end_pair = (uint16_t)pair_of(ent);
+            g_state->state = MHFU_MOVE_DONE;
             break;
         default: break;
         }
@@ -507,59 +528,59 @@ static uint32_t step(uint32_t ent)
 
 /* --- public ----------------------------------------------------------------------------- */
 
-extern "C" void mhfu_move_init_spec(mhfu_move_t *mv, uint16_t entry)
+extern "C" void mhfu_move_init_spec(mhfu_move_t *move, uint16_t entry)
 {
-    uint8_t *b = (uint8_t *)mv;
-    for (unsigned k = 0; k < sizeof(*mv); k++) b[k] = 0;
-    mv->entry = entry;
-    mv->carrier_main = MHFU_MOVE_HUB_MAIN;
-    mv->carrier_sub = MHFU_MOVE_HUB_SUB;
-    mv->back_main = MHFU_MOVE_NO_PAIR;
+    uint8_t *bytes = (uint8_t *)move;
+    for (unsigned byte_index = 0; byte_index < sizeof(*move); byte_index++) bytes[byte_index] = 0;
+    move->entry = entry;
+    move->carrier_main = MHFU_MOVE_HUB_MAIN;
+    move->carrier_sub = MHFU_MOVE_HUB_SUB;
+    move->back_main = MHFU_MOVE_NO_PAIR;
 }
 
-extern "C" int mhfu_move_play(uint32_t entity, const mhfu_move_t *mv)
+extern "C" int mhfu_move_play(uint32_t entity, const mhfu_move_t *move)
 {
-    if (!S || !mv || !entity || !mhfu_em_installed()) return 0;
-    S->pending = 0;
-    copy_words(&S->next, mv, sizeof(mhfu_move_t));
-    S->next_entity = entity;
-    S->waited = 0;
-    S->pending = 1;
+    if (!g_state || !move || !entity || !mhfu_em_installed()) return 0;
+    g_state->pending = 0;
+    copy_words(&g_state->next, move, sizeof(mhfu_move_t));
+    g_state->next_entity = entity;
+    g_state->waited = 0;
+    g_state->pending = 1;
     mhfu_em_step(step);
     return 1;
 }
 
 extern "C" void mhfu_move_stop(void)
 {
-    if (!S || !mhfu_em_installed()) return;
-    S->pending = STOP;
+    if (!g_state || !mhfu_em_installed()) return;
+    g_state->pending = STOP;
     mhfu_em_step(step);
 }
 
-extern "C" void mhfu_move_steer(const mhfu_steer_spec_t *s)
+extern "C" void mhfu_move_steer(const mhfu_steer_spec_t *steer_spec)
 {
-    if (!S || !s) return;
-    copy_words(&S->steer.next, s, sizeof(mhfu_steer_spec_t));
+    if (!g_state || !steer_spec) return;
+    copy_words(&g_state->steer.next, steer_spec, sizeof(mhfu_steer_spec_t));
 }
 
-extern "C" const volatile mhfu_move_state_t *mhfu_move_state(void) { return S; }
+extern "C" const volatile mhfu_move_state_t *mhfu_move_state(void) { return g_state; }
 
-extern "C" int mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *mv,
+extern "C" int mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *move,
                                const mhfu_steer_spec_t *steer)
 {
-    if (!S || kind != MHFU_REACT_FLINCH) return 0;
-    S->react_entity = 0;
+    if (!g_state || kind != MHFU_REACT_FLINCH) return 0;
+    g_state->react_entity = 0;
     mhfu_em_react(0, 0, 0, 0, 0, 0, 0);
-    if (!mv || !entity) return 1;
+    if (!move || !entity) return 1;
     if (!mhfu_em_installed()) return 0;
-    copy_words(&S->react, mv, sizeof(mhfu_move_t));
-    if (steer) copy_words(&S->react_steer, steer, sizeof(mhfu_steer_spec_t));
-    else mhfu_steer_init_spec((mhfu_steer_spec_t *)&S->react_steer);
-    S->react_kind = (uint8_t)kind;
-    S->react_seen = mhfu_em_react_hits(0);
-    S->react_entity = entity;
+    copy_words(&g_state->react, move, sizeof(mhfu_move_t));
+    if (steer) copy_words(&g_state->react_steer, steer, sizeof(mhfu_steer_spec_t));
+    else mhfu_steer_init_spec((mhfu_steer_spec_t *)&g_state->react_steer);
+    g_state->react_kind = (uint8_t)kind;
+    g_state->react_seen = mhfu_em_react_hits(0);
+    g_state->react_entity = entity;
     mhfu_em_react(entity, REACT_MAIN, FLINCH_SUBS, MHFU_ENTITY_FLINCH_MASK, ALL_PARTS,
-                  mv->carrier_main, mv->carrier_sub);
+                  move->carrier_main, move->carrier_sub);
     mhfu_em_step(step);
     return 1;
 }
@@ -567,15 +588,15 @@ extern "C" int mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *mv,
 extern "C" void mhfu_move_react_arm(uint32_t entity, uint8_t parts, uint8_t carrier_main,
                                     uint8_t carrier_sub)
 {
-    if (!S) return;
+    if (!g_state) return;
     if (!entity) {
-        S->react_entity = 0;
+        g_state->react_entity = 0;
         mhfu_em_react(0, 0, 0, 0, 0, 0, 0);
         return;
     }
-    if (!S->react_entity) S->react_seen = mhfu_em_react_hits(0);
-    S->react_kind = MHFU_REACT_FLINCH;
-    S->react_entity = entity;
+    if (!g_state->react_entity) g_state->react_seen = mhfu_em_react_hits(0);
+    g_state->react_kind = MHFU_REACT_FLINCH;
+    g_state->react_entity = entity;
     mhfu_em_react(entity, REACT_MAIN, FLINCH_SUBS, MHFU_ENTITY_FLINCH_MASK, parts, carrier_main,
                   carrier_sub);
     mhfu_em_step(step);
@@ -583,14 +604,16 @@ extern "C" void mhfu_move_react_arm(uint32_t entity, uint8_t parts, uint8_t carr
 
 extern "C" int mhfu_move_react_pending(uint32_t entity)
 {
-    return S && entity && entity == S->react_entity && mhfu_em_react_hits(0) != S->react_seen;
+    return g_state && entity && entity == g_state->react_entity
+        && mhfu_em_react_hits(0) != g_state->react_seen;
 }
 
-extern "C" void mhfu_move_react_take(const mhfu_move_t *mv, const volatile mhfu_steer_spec_t *s)
+extern "C" void mhfu_move_react_take(const mhfu_move_t *move,
+                                       const volatile mhfu_steer_spec_t *steer_spec)
 {
-    if (!S) return;
-    copy_words(&S->react, mv, sizeof(mhfu_move_t));
-    copy_words(&S->react_steer, s, sizeof(mhfu_steer_spec_t));
+    if (!g_state) return;
+    copy_words(&g_state->react, move, sizeof(mhfu_move_t));
+    copy_words(&g_state->react_steer, steer_spec, sizeof(mhfu_steer_spec_t));
 }
 
 /* em_vhook latched onto the species at this spawn (its handler runs first): the step goes in */
@@ -604,17 +627,17 @@ static void on_quest(const mhfu_event_ctx_t *ctx)
 {
     (void)ctx;
     /* em_vhook drops the step with the wrapped vtable; nothing carries over */
-    S->pending = 0;
-    S->state = MHFU_MOVE_IDLE;
-    S->entity = S->next_entity = 0;
-    S->react_entity = 0;
+    g_state->pending = 0;
+    g_state->state = MHFU_MOVE_IDLE;
+    g_state->entity = g_state->next_entity = 0;
+    g_state->react_entity = 0;
     mhfu_em_react(0, 0, 0, 0, 0, 0, 0);
 }
 
 #ifndef MHFU_HOST
 extern "C" int mhfu_move_init(void)
 {
-    if (S) return 0;
+    if (g_state) return 0;
     /* Low, as em_vhook's: High lands in the extra-RAM window */
     SceUID blk = sceKernelAllocPartitionMemory(2, OWNER, PSP_SMEM_Low,
                                                sizeof(mhfu_move_state_t) + 64, 0);
@@ -622,29 +645,31 @@ extern "C" int mhfu_move_init(void)
         mhfu_log("[%s] partition alloc FAILED (%d)", OWNER, (int)blk);
         return -1;
     }
-    uintptr_t at = ((uintptr_t)sceKernelGetBlockHeadAddr(blk) + 63) & ~(uintptr_t)63;
-    S = (volatile mhfu_move_state_t *)at;
-    volatile uint8_t *b = (volatile uint8_t *)S;
-    for (unsigned k = 0; k < sizeof(mhfu_move_state_t); k++) b[k] = 0;
-    S->magic = MAGIC;
-    mhfu_steer_init_spec((mhfu_steer_spec_t *)&S->steer.next);
+    uintptr_t block_address = ((uintptr_t)sceKernelGetBlockHeadAddr(blk) + 63) & ~(uintptr_t)63;
+    g_state = (volatile mhfu_move_state_t *)block_address;
+    volatile uint8_t *bytes = (volatile uint8_t *)g_state;
+    for (unsigned byte_index = 0; byte_index < sizeof(mhfu_move_state_t); byte_index++)
+        bytes[byte_index] = 0;
+    g_state->magic = MAGIC;
+    mhfu_steer_init_spec((mhfu_steer_spec_t *)&g_state->steer.next);
     if (mhfu_on_quest_beginning(on_quest, 0, OWNER) != MHFU_HOOK_OK
         || mhfu_on_monster_spawned(on_spawn, 0, OWNER) != MHFU_HOOK_OK)
         mhfu_log("[%s] event registration failed", OWNER);
-    mhfu_log("[%s] block @0x%08X", OWNER, (unsigned)at);
-    int rc = mhfu_monster_events_init();
-    S->events = (uint32_t)(uintptr_t)mhfu_monster_events();
-    return rc;
+    mhfu_log("[%s] block @0x%08X", OWNER, (unsigned)block_address);
+    int status = mhfu_monster_events_init();
+    g_state->events = (uint32_t)(uintptr_t)mhfu_monster_events();
+    return status;
 }
 #else
 static mhfu_move_state_t g_host_block;
 extern "C" int mhfu_move_init(void)
 {
-    S = &g_host_block;
-    volatile uint8_t *b = (volatile uint8_t *)S;
-    for (unsigned k = 0; k < sizeof(mhfu_move_state_t); k++) b[k] = 0;
-    S->magic = MAGIC;
-    mhfu_steer_init_spec((mhfu_steer_spec_t *)&S->steer.next);
+    g_state = &g_host_block;
+    volatile uint8_t *bytes = (volatile uint8_t *)g_state;
+    for (unsigned byte_index = 0; byte_index < sizeof(mhfu_move_state_t); byte_index++)
+        bytes[byte_index] = 0;
+    g_state->magic = MAGIC;
+    mhfu_steer_init_spec((mhfu_steer_spec_t *)&g_state->steer.next);
     return mhfu_monster_events_init();
 }
 

@@ -38,15 +38,16 @@ unsigned mhfu_lua_slab_largest(void)
     return largest;
 }
 
-static void *lua_slab_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
+static void *lua_slab_alloc(void *user_data, void *old_block, size_t old_size, size_t new_size)
 {
-    (void)ud; (void)osize;
-    if (ptr) g_live -= (unsigned)tlsf_block_size(ptr);
-    if (nsize == 0) { tlsf_free(g_tlsf, ptr); return 0; }
-    void *p = tlsf_realloc(g_tlsf, ptr, nsize);
-    if (p || ptr) g_live += (unsigned)tlsf_block_size(p ? p : ptr);   /* a failed grow keeps ptr */
+    (void)user_data; (void)old_size;
+    if (old_block) g_live -= (unsigned)tlsf_block_size(old_block);
+    if (new_size == 0) { tlsf_free(g_tlsf, old_block); return 0; }
+    void *block = tlsf_realloc(g_tlsf, old_block, new_size);
+    if (block || old_block)    /* a failed grow keeps old_block */
+        g_live += (unsigned)tlsf_block_size(block ? block : old_block);
     if (g_live > mhfu_lua_slab_peak) mhfu_lua_slab_peak = g_live;
-    return p;
+    return block;
 }
 
 /* ------------------------------------------------------------------ VM */
@@ -79,9 +80,9 @@ int mhfu_lua_vm_held(void) { return g_holder >= 0 && g_holder == sceKernelGetThr
  * game thread so no waiter hangs, then park this thread. */
 static int lua_host_panic(lua_State *L)
 {
-    const char *msg = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : 0;
+    const char *message = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : 0;
     mhfu_log("[lua_host] PANIC (VM disabled, game kept alive): %s",
-             msg ? msg : "?");
+             message ? message : "?");
     g_paniced = 1;
     g_holder = -1;
     mhfu_lua_exec_panic();

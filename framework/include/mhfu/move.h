@@ -142,17 +142,17 @@ typedef struct {
 
 /* entry on the carrier (0,2), em75's alert hub (one dispatch, then the brain once the clip
  * ends; (0,1) becomes (0,2) under ENTITY+0x4B9): no back pair, no attacks, timed on part 0 */
-void mhfu_move_init_spec(mhfu_move_t *mv, uint16_t entry);
+void mhfu_move_init_spec(mhfu_move_t *move, uint16_t entry);
 
 /* Starts mv on entity at its next AI step, ending a move it plays; 0 while nothing is wrapped. */
-int  mhfu_move_play(uint32_t entity, const mhfu_move_t *mv);
+int  mhfu_move_play(uint32_t entity, const mhfu_move_t *move);
 
 /* Ends the move at the next AI step; the carrier keeps running and hands off itself. */
 void mhfu_move_stop(void);
 
 /* The steering the next move takes on its first playing frame (STEER_STATE.NEXT): give one
  * before each mhfu_move_play, mhfu_steer_init_spec's for none. */
-void mhfu_move_steer(const mhfu_steer_spec_t *s);
+void mhfu_move_steer(const mhfu_steer_spec_t *steer);
 
 /* The block, or 0 before the framework's init. */
 const volatile mhfu_move_state_t *mhfu_move_state(void);
@@ -165,7 +165,7 @@ uint32_t mhfu_move_target_pos(uint32_t entity);
 /* Replaces reaction `kind` of entity with mv (and steer, NULL for none) from the next one on, until
  * called again or a brain rule on the flinch is installed; mv NULL stops it. 0 while nothing is
  * wrapped. */
-int  mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *mv,
+int  mhfu_move_react(int kind, uint32_t entity, const mhfu_move_t *move,
                      const mhfu_steer_spec_t *steer);
 
 #ifdef __cplusplus

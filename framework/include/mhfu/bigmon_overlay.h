@@ -27,7 +27,7 @@ typedef struct {
 int mhfu_ovl_load_relocated(const char *path, mhfu_ovl_region_t *out);
 
 /* Run the relocated overlay's static initializers once, after placement and before use. */
-void mhfu_ovl_run_static_inits(const mhfu_ovl_region_t *r);
+void mhfu_ovl_run_static_inits(const mhfu_ovl_region_t *region);
 
 #ifdef __cplusplus
 }

@@ -25,15 +25,15 @@ static void script_path(script_path_t &out, const char *name)
     snprintf(out, sizeof(out), "%s/%.*s", LUA_MODS_DIR, NAME_CAP - 1, name);
 }
 
-static int ends_with_lua(const char *s)
+static int ends_with_lua(const char *text)
 {
-    int n = (int)strlen(s);
-    if (n < 5) return 0;                 /* need at least "x.lua" */
-    if (s[0] == '_') return 0;           /* '_'-prefixed = private partial (e.g. _prelude) */
-    return s[n-4] == '.'
-        && (s[n-3]|0x20) == 'l'
-        && (s[n-2]|0x20) == 'u'
-        && (s[n-1]|0x20) == 'a';
+    int length = (int)strlen(text);
+    if (length < 5) return 0;                 /* need at least "x.lua" */
+    if (text[0] == '_') return 0;           /* '_'-prefixed = private partial (e.g. _prelude) */
+    return text[length-4] == '.'
+        && (text[length-3]|0x20) == 'l'
+        && (text[length-2]|0x20) == 'u'
+        && (text[length-1]|0x20) == 'a';
 }
 
 /* Scripts compile straight from the file through this buffer, so no whole script is held in
@@ -42,15 +42,15 @@ static char g_readbuf[2048];
 
 typedef struct { SceUID fd; int total; int err; } reader_t;
 
-static const char *read_chunk(lua_State *L, void *ud, size_t *size)
+static const char *read_chunk(lua_State *L, void *user_data, size_t *size)
 {
     (void)L;
-    reader_t *r = (reader_t *)ud;
-    int n = sceIoRead(r->fd, g_readbuf, sizeof(g_readbuf));
-    if (n < 0) r->err = n;
-    if (n <= 0) { *size = 0; return 0; }
-    r->total += n;
-    *size = (size_t)n;
+    reader_t *reader = (reader_t *)user_data;
+    int bytes_read = sceIoRead(reader->fd, g_readbuf, sizeof(g_readbuf));
+    if (bytes_read < 0) reader->err = bytes_read;
+    if (bytes_read <= 0) { *size = 0; return 0; }
+    reader->total += bytes_read;
+    *size = (size_t)bytes_read;
     return g_readbuf;
 }
 
@@ -60,24 +60,24 @@ static int compile_script(lua_State *L, const char *name)
 {
     script_path_t path;
     script_path(path, name);
-    reader_t r = { sceIoOpen(path, PSP_O_RDONLY, 0), 0, 0 };
-    if (r.fd < 0) { mhfu_log("[lua_host] open FAILED %s rc=0x%08X", path, (unsigned)r.fd); return -1; }
+    reader_t reader = { sceIoOpen(path, PSP_O_RDONLY, 0), 0, 0 };
+    if (reader.fd < 0) { mhfu_log("[lua_host] open FAILED %s rc=0x%08X", path, (unsigned)reader.fd); return -1; }
     char chunk[NAME_CAP + 1];
     snprintf(chunk, sizeof(chunk), "@%.*s", NAME_CAP - 1, name);   /* '@': a file name */
-    int rc = lua_load(L, read_chunk, &r, chunk, 0);
-    sceIoClose(r.fd);
-    if (r.err < 0) {
-        mhfu_log("[lua_host] read FAILED %s rc=0x%08X", name, (unsigned)r.err);
+    int load_status = lua_load(L, read_chunk, &reader, chunk, 0);
+    sceIoClose(reader.fd);
+    if (reader.err < 0) {
+        mhfu_log("[lua_host] read FAILED %s rc=0x%08X", name, (unsigned)reader.err);
         lua_pop(L, 1);
         return -1;
     }
-    if (rc != LUA_OK) {
+    if (load_status != LUA_OK) {
         mhfu_log("[lua_host] compile FAILED %s: %s (largest free block %uB)",
                  name, lua_tostring(L, -1), mhfu_lua_slab_largest());
         lua_pop(L, 1);
         return -1;
     }
-    return r.total;
+    return reader.total;
 }
 
 /* What the VM holds once a script has run, for the log. */
@@ -91,14 +91,14 @@ static unsigned live_after(lua_State *L)
  * is single-threaded; hot reload takes the lock). 0 ok / -1 err. */
 static int load_lua_file(lua_State *L, const char *name)
 {
-    int n = compile_script(L, name);
-    if (n < 0) return -1;
+    int size = compile_script(L, name);
+    if (size < 0) return -1;
     if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
         mhfu_log("[lua_host] run FAILED %s: %s", name, lua_tostring(L, -1));
         lua_pop(L, 1);
         return -1;
     }
-    mhfu_log("[lua_host] loaded mod %s (%dB), live=%uB", name, n, live_after(L));
+    mhfu_log("[lua_host] loaded mod %s (%dB), live=%uB", name, size, live_after(L));
     return 0;
 }
 
@@ -115,25 +115,25 @@ typedef struct {
     ScePspDateTime mtime;
 } tracked_t;
 static tracked_t g_tracked[MAX_TRACKED];
-static int       g_ntracked;
+static int       g_tracked_count;
 static int       g_refusal_logged;
 static int       g_boot_load;             /* the boot load reads ms0 before gameplay */
 
 static int find_tracked(const char *name)
 {
-    for (int i = 0; i < g_ntracked; i++)
-        if (strcmp(g_tracked[i].name, name) == 0) return i;
+    for (int slot = 0; slot < g_tracked_count; slot++)
+        if (strcmp(g_tracked[slot].name, name) == 0) return slot;
     return -1;
 }
 
 /* name's slot, added when new; -1 past the cap or for a name that does not fit. */
 static int track_slot(const char *name)
 {
-    int i = find_tracked(name);
-    if (i >= 0) return i;
-    if (g_ntracked >= MAX_TRACKED || strlen(name) >= NAME_CAP) return -1;
-    snprintf(g_tracked[g_ntracked].name, NAME_CAP, "%s", name);
-    return g_ntracked++;
+    int slot = find_tracked(name);
+    if (slot >= 0) return slot;
+    if (g_tracked_count >= MAX_TRACKED || strlen(name) >= NAME_CAP) return -1;
+    snprintf(g_tracked[g_tracked_count].name, NAME_CAP, "%s", name);
+    return g_tracked_count++;
 }
 
 static void log_refusal(const char *name)
@@ -144,17 +144,17 @@ static void log_refusal(const char *name)
 }
 
 /* Records the file's (size, mtime): -1 no file, 1 it differs from the recorded one, else 0. */
-static int restat(tracked_t *t)
+static int restat(tracked_t *tracked)
 {
     script_path_t path;
-    script_path(path, t->name);
-    SceIoStat st;
-    memset(&st, 0, sizeof(st));
-    if (sceIoGetstat(path, &st) < 0) return -1;
-    int changed = t->size != st.st_size
-        || memcmp(&t->mtime, &st.sce_st_mtime, sizeof(ScePspDateTime)) != 0;
-    t->size  = st.st_size;
-    t->mtime = st.sce_st_mtime;
+    script_path(path, tracked->name);
+    SceIoStat file_stat;
+    memset(&file_stat, 0, sizeof(file_stat));
+    if (sceIoGetstat(path, &file_stat) < 0) return -1;
+    int changed = tracked->size != file_stat.st_size
+        || memcmp(&tracked->mtime, &file_stat.sce_st_mtime, sizeof(ScePspDateTime)) != 0;
+    tracked->size  = file_stat.st_size;
+    tracked->mtime = file_stat.sce_st_mtime;
     return changed;
 }
 
@@ -176,8 +176,8 @@ static int run_library(lua_State *L)
 static int lib_searcher(lua_State *L)
 {
     const char *mod = luaL_checkstring(L, 1);
-    for (const char *c = mod; *c; c++)
-        if (!isalnum((unsigned char)*c) && *c != '_') {
+    for (const char *letter = mod; *letter; letter++)
+        if (!isalnum((unsigned char)*letter) && *letter != '_') {
             lua_pushfstring(L, "no library '%s': names are letters, digits and _", mod);
             return 1;
         }
@@ -193,22 +193,22 @@ static int lib_searcher(lua_State *L)
     }
     script_path_t path;
     script_path(path, name);
-    SceIoStat st;
-    memset(&st, 0, sizeof(st));
-    if (sceIoGetstat(path, &st) < 0) {
+    SceIoStat file_stat;
+    memset(&file_stat, 0, sizeof(file_stat));
+    if (sceIoGetstat(path, &file_stat) < 0) {
         lua_pushfstring(L, "no file 'mods/%s'", name);
         return 1;
     }
-    int idx = track_slot(name);
-    if (idx < 0) {
+    int slot = track_slot(name);
+    if (slot < 0) {
         log_refusal(name);
         return luaL_error(L, "mods/%s not loaded: hot reload tracks at most %d files",
                           name, MAX_TRACKED);
     }
-    restat(&g_tracked[idx]);
-    int n = compile_script(L, name);
-    if (n < 0) return luaL_error(L, "mods/%s did not load (framework.log has why)", name);
-    lua_pushinteger(L, n);
+    restat(&g_tracked[slot]);
+    int size = compile_script(L, name);
+    if (size < 0) return luaL_error(L, "mods/%s did not load (framework.log has why)", name);
+    lua_pushinteger(L, size);
     lua_pushstring(L, name);
     lua_pushcclosure(L, run_library, 3);
     lua_pushstring(L, path);
@@ -225,7 +225,7 @@ void mhfu_lua_install_require(lua_State *L)
     lua_pop(L, 1);
     /* the rest of package reads files or loads C */
     static const char *const drop[] = { "loadlib", "searchpath", "path", "cpath", 0 };
-    for (int i = 0; drop[i]; i++) { lua_pushnil(L); lua_setfield(L, -2, drop[i]); }
+    for (int position = 0; drop[position]; position++) { lua_pushnil(L); lua_setfield(L, -2, drop[position]); }
     lua_pop(L, 1);
 }
 
@@ -257,32 +257,32 @@ static int rerun_library(lua_State *L, const char *name)
 
 int mhfu_lua_load_dir(lua_State *L)
 {
-    SceUID d = sceIoDopen(LUA_MODS_DIR);
-    if (d < 0) {
-        mhfu_log("[lua_host] mods dir absent (%s) rc=0x%08X", LUA_MODS_DIR, (unsigned)d);
+    SceUID dir = sceIoDopen(LUA_MODS_DIR);
+    if (dir < 0) {
+        mhfu_log("[lua_host] mods dir absent (%s) rc=0x%08X", LUA_MODS_DIR, (unsigned)dir);
         return 0;
     }
     g_boot_load = 1;
     int loaded = 0;
-    SceIoDirent ent;
+    SceIoDirent dir_entry;
     for (;;) {
-        memset(&ent, 0, sizeof(ent));
-        int r = sceIoDread(d, &ent);
-        if (r <= 0) break;                              /* end of dir / error */
-        if (FIO_S_ISDIR(ent.d_stat.st_mode)) continue;  /* skip subdirs, lib/ among them */
-        if (!ends_with_lua(ent.d_name)) continue;
-        if (track_slot(ent.d_name) < 0) { log_refusal(ent.d_name); continue; }
-        if (load_lua_file(L, ent.d_name) == 0) loaded++;
+        memset(&dir_entry, 0, sizeof(dir_entry));
+        int read_status = sceIoDread(dir, &dir_entry);
+        if (read_status <= 0) break;                              /* end of dir / error */
+        if (FIO_S_ISDIR(dir_entry.d_stat.st_mode)) continue;  /* skip subdirs, lib/ among them */
+        if (!ends_with_lua(dir_entry.d_name)) continue;
+        if (track_slot(dir_entry.d_name) < 0) { log_refusal(dir_entry.d_name); continue; }
+        if (load_lua_file(L, dir_entry.d_name) == 0) loaded++;
     }
     g_boot_load = 0;
-    sceIoDclose(d);
+    sceIoDclose(dir);
     return loaded;
 }
 
 /* After the boot load, so the first poll does not see every file as changed. */
 void mhfu_lua_prime_tracked(void)
 {
-    for (int i = 0; i < g_ntracked; i++) restat(&g_tracked[i]);
+    for (int slot = 0; slot < g_tracked_count; slot++) restat(&g_tracked[slot]);
 }
 
 /* The VM is held: the tick may have changed hands, and the old closures are garbage. */
@@ -300,42 +300,42 @@ void mhfu_lua_hot_reload_scan(void)
 {
     /* Memory Stick I/O while the savedata utility loads or saves freezes the PSP. */
     if (!mhfu_world_ms0_io_safe()) return;
-    SceUID d = sceIoDopen(LUA_MODS_DIR);
-    if (d < 0) return;
+    SceUID dir = sceIoDopen(LUA_MODS_DIR);
+    if (dir < 0) return;
     int reloaded = 0;
-    SceIoDirent ent;
+    SceIoDirent dir_entry;
     for (;;) {
-        memset(&ent, 0, sizeof(ent));
-        if (sceIoDread(d, &ent) <= 0) break;
-        if (FIO_S_ISDIR(ent.d_stat.st_mode)) continue;
-        if (!ends_with_lua(ent.d_name)) continue;
+        memset(&dir_entry, 0, sizeof(dir_entry));
+        if (sceIoDread(dir, &dir_entry) <= 0) break;
+        if (FIO_S_ISDIR(dir_entry.d_stat.st_mode)) continue;
+        if (!ends_with_lua(dir_entry.d_name)) continue;
 
-        int idx = find_tracked(ent.d_name);
-        int fresh = idx < 0;
-        if (fresh && (idx = track_slot(ent.d_name)) < 0) {
-            if (!g_refusal_logged) log_refusal(ent.d_name);
+        int slot = find_tracked(dir_entry.d_name);
+        int fresh = slot < 0;
+        if (fresh && (slot = track_slot(dir_entry.d_name)) < 0) {
+            if (!g_refusal_logged) log_refusal(dir_entry.d_name);
             continue;
         }
-        int changed = restat(&g_tracked[idx]);   /* recorded first (no retry spin) */
+        int changed = restat(&g_tracked[slot]);   /* recorded first (no retry spin) */
         if (changed < 0 || (!fresh && !changed)) continue;
 
         if (!mhfu_lua_enter()) break;          /* VM busy/dead — try later */
-        mhfu_log("[lua_host] hot-reload %s ...", ent.d_name);
-        if (load_lua_file(mhfu_lua_vm, ent.d_name) == 0) {
+        mhfu_log("[lua_host] hot-reload %s ...", dir_entry.d_name);
+        if (load_lua_file(mhfu_lua_vm, dir_entry.d_name) == 0) {
             after_reload(mhfu_lua_vm);
             reloaded++;
         }
         mhfu_lua_leave();
     }
-    sceIoDclose(d);
+    sceIoDclose(dir);
 
-    for (int i = 0; i < g_ntracked; i++) {
-        tracked_t *t = &g_tracked[i];
-        if (strncmp(t->name, LIB_PREFIX, sizeof(LIB_PREFIX) - 1) != 0) continue;
-        if (restat(t) != 1) continue;
+    for (int slot = 0; slot < g_tracked_count; slot++) {
+        tracked_t *tracked = &g_tracked[slot];
+        if (strncmp(tracked->name, LIB_PREFIX, sizeof(LIB_PREFIX) - 1) != 0) continue;
+        if (restat(tracked) != 1) continue;
         if (!mhfu_lua_enter()) break;
-        mhfu_log("[lua_host] hot-reload %s ...", t->name);
-        if (rerun_library(mhfu_lua_vm, t->name) == 0) {
+        mhfu_log("[lua_host] hot-reload %s ...", tracked->name);
+        if (rerun_library(mhfu_lua_vm, tracked->name) == 0) {
             after_reload(mhfu_lua_vm);
             reloaded++;
         }

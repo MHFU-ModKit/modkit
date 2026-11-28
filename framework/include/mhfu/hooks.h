@@ -38,7 +38,8 @@ typedef void (*mhfu_wrap_fn)(mhfu_regs_t *regs);
  * Queued land at the next title or menu screen; a vtable swap is a data write and takes at
  * any time. */
 
-mhfu_hook_rc_t mhfu_hook_vtable(uint32_t slot_addr, uint32_t fn, const char *owner);
+mhfu_hook_rc_t mhfu_hook_vtable(uint32_t slot_addr, uint32_t wrapper_address,
+                                const char *owner);
 /* Patches now: only for code the JIT has not translated yet. */
 mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner);
 

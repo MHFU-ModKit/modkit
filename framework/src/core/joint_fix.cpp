@@ -27,7 +27,7 @@
  * Clobbers t0-t5, which the builder does not read before writing at the resume point. */
 extern "C" int mhfu_joint_fix_emit(uint32_t *out, int cap, uint32_t skel_word)
 {
-    const uint32_t w[] = {
+    const uint32_t words[] = {
         mips_lw(MIPS_REG_T0, 0, MIPS_REG_A2),
         mips_lui(MIPS_REG_T1, (uint16_t)(MHFU_SKELETON_MAGIC >> 16)),
         mips_ori(MIPS_REG_T1, MIPS_REG_T1, (uint16_t)MHFU_SKELETON_MAGIC),
@@ -43,10 +43,10 @@ extern "C" int mhfu_joint_fix_emit(uint32_t *out, int cap, uint32_t skel_word)
         mips_j(MHFU_JOINT_BUILDER_RESUME),
         MIPS_NOP,
     };
-    const int n = (int)(sizeof(w) / sizeof(w[0]));
-    if (n > cap) return 0;
-    for (int i = 0; i < n; i++) out[i] = w[i];
-    return n;
+    const int word_count = (int)(sizeof(words) / sizeof(words[0]));
+    if (word_count > cap) return 0;
+    for (int index = 0; index < word_count; index++) out[index] = words[index];
+    return word_count;
 }
 
 #ifndef MHFU_HOST
@@ -69,16 +69,16 @@ extern "C" void mhfu_joint_fix_skeleton(uint32_t skel)
 
 extern "C" void mhfu_joint_fix_init(void)
 {
-    int n = mhfu_joint_fix_emit(g_stub, STUB_INSNS, (uint32_t)(uintptr_t)&g_skel);
-    for (int i = n; i < STUB_INSNS; i++) g_stub[i] = MIPS_NOP;
+    int word_count = mhfu_joint_fix_emit(g_stub, STUB_INSNS, (uint32_t)(uintptr_t)&g_skel);
+    for (int index = word_count; index < STUB_INSNS; index++) g_stub[index] = MIPS_NOP;
     mhfu_hook_flush_caches();
 
     /* EBOOT code: queued for the JIT-cold title/menu window */
-    mhfu_hook_rc_t rc = mhfu_hook_word_when_quiet(
+    mhfu_hook_rc_t status = mhfu_hook_word_when_quiet(
         MHFU_JOINT_BUILDER_HOOK, mips_move(MIPS_REG_S2, MIPS_REG_A2),
         mips_j((uint32_t)(uintptr_t)g_stub), OWNER);
     mhfu_log("[joint] fix %s @0x%08X -> stub 0x%08X (rc=%d)",
-             rc == MHFU_HOOK_OK ? "queued" : "FAILED", MHFU_JOINT_BUILDER_HOOK,
-             (unsigned)(uintptr_t)g_stub, (int)rc);
+             status == MHFU_HOOK_OK ? "queued" : "FAILED", MHFU_JOINT_BUILDER_HOOK,
+             (unsigned)(uintptr_t)g_stub, (int)status);
 }
 #endif

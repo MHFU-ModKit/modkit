@@ -21,7 +21,7 @@ struct Sema {
 /* Never destroyed: the exec thread is detached and still waits on one at exit, and glibc's
  * condition-variable destructor blocks until its waiters wake, so pytest would never exit. */
 Sema *const      g_semas = new Sema[8];
-std::atomic<int> g_n_semas{0};
+std::atomic<int> g_sema_count{0};
 std::atomic<int> g_next_tid{100};
 thread_local int t_tid = 0;
 
@@ -45,17 +45,17 @@ void vm_leave() { g_vm_holder = 0; g_vm.unlock(); }
 enum { KIND_DOUBLE = 1, KIND_PANIC = 2 };
 
 /* Holds the VM for a while, so overlapping producers would cross their requests. */
-void serve(mhfu_lua_req_t *q)
+void serve(mhfu_lua_req_t *request)
 {
     vm_enter();
     std::this_thread::sleep_for(std::chrono::microseconds(100));
-    if (q->kind == KIND_PANIC) {   /* as lua_host_panic: unlock, answer, park */
+    if (request->kind == KIND_PANIC) {   /* as lua_host_panic: unlock, answer, park */
         vm_leave();
         mhfu_lua_exec_panic();
         while (!g_release_parked) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return;
     }
-    q->out = q->in * 2;
+    request->out = request->in * 2;
     vm_leave();
 }
 
@@ -69,27 +69,27 @@ void mhfu_log(const char *, ...) {}
 
 int sceKernelCreateSema(const char *, unsigned int, int init, int max, void *)
 {
-    int id = g_n_semas++;
+    int id = g_sema_count++;
     g_semas[id].count = init;
     g_semas[id].max = max;
     return id;
 }
 int sceKernelDeleteSema(int) { return 0; }
-int sceKernelSignalSema(int id, int n)
+int sceKernelSignalSema(int id, int count)
 {
-    Sema &s = g_semas[id];
-    std::lock_guard<std::mutex> lock(s.m);
-    if (s.count + n > s.max) return -1;
-    s.count += n;
-    s.cv.notify_all();
+    Sema &sema = g_semas[id];
+    std::lock_guard<std::mutex> lock(sema.m);
+    if (sema.count + count > sema.max) return -1;
+    sema.count += count;
+    sema.cv.notify_all();
     return 0;
 }
-int sceKernelWaitSema(int id, int n, unsigned int *)
+int sceKernelWaitSema(int id, int count, unsigned int *)
 {
-    Sema &s = g_semas[id];
-    std::unique_lock<std::mutex> lock(s.m);
-    s.cv.wait(lock, [&] { return s.count >= n; });
-    s.count -= n;
+    Sema &sema = g_semas[id];
+    std::unique_lock<std::mutex> lock(sema.m);
+    sema.cv.wait(lock, [&] { return sema.count >= count; });
+    sema.count -= count;
     return 0;
 }
 int sceKernelCreateThread(const char *, entry_t entry, int, int, unsigned int, void *)
@@ -109,21 +109,21 @@ int  host_start(void) { return mhfu_lua_exec_start(serve); }
 void host_stop(void) { mhfu_lua_exec_stop(); }
 void host_release_parked(void) { g_release_parked = 1; }
 
-uint32_t host_marshal(int kind, uint32_t in)
+uint32_t host_marshal(int kind, uint32_t input_value)
 {
-    mhfu_lua_req_t q = {};
-    q.kind = kind;
-    q.in = in;
-    return mhfu_lua_marshal(&q);
+    mhfu_lua_req_t request = {};
+    request.kind = kind;
+    request.in = input_value;
+    return mhfu_lua_marshal(&request);
 }
 
 /* A thread inside the VM reaching a marshalled hook, as mhfu_tick calling into the engine. */
-uint32_t host_marshal_in_vm(uint32_t in)
+uint32_t host_marshal_in_vm(uint32_t input_value)
 {
     vm_enter();
-    uint32_t r = host_marshal(KIND_DOUBLE, in);
+    uint32_t result = host_marshal(KIND_DOUBLE, input_value);
     vm_leave();
-    return r;
+    return result;
 }
 
 } /* extern "C" */

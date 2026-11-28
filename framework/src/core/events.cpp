@@ -16,7 +16,7 @@
 #ifndef MHFU_HOST
 #include <pspthreadman.h>
 static int  no_switch(void)  { return sceKernelSuspendDispatchThread(); }
-static void switch_on(int s) { sceKernelResumeDispatchThread(s); }
+static void switch_on(int state) { sceKernelResumeDispatchThread(state); }
 static void nap(void)        { sceKernelDelayThread(1000); }
 #else
 static int  no_switch(void)  { return 0; }
@@ -59,100 +59,100 @@ static int install(mhfu_event_id_t id)
 /* Runs id's installer until one succeeds; a second thread waits for the first. */
 static int install_once(mhfu_event_id_t id)
 {
-    event_t *e = &g_events[id];
+    event_t *event = &g_events[id];
     for (;;) {
-        int f = no_switch();
-        int st = e->inst;
-        if (st == INST_NONE) e->inst = INST_BUSY;
-        switch_on(f);
-        if (st == INST_DONE) return 0;
-        if (st == INST_NONE) break;
+        int guard = no_switch();
+        int install_state = event->inst;
+        if (install_state == INST_NONE) event->inst = INST_BUSY;
+        switch_on(guard);
+        if (install_state == INST_DONE) return 0;
+        if (install_state == INST_NONE) break;
         nap();
     }
-    int rc = install(id);
-    e->inst = rc < 0 ? INST_NONE : INST_DONE;
-    if (rc < 0) mhfu_log("[events] event %d: hook not installed (rc=%d)", (int)id, rc);
-    return rc < 0 ? -1 : 0;
+    int status = install(id);
+    event->inst = status < 0 ? INST_NONE : INST_DONE;
+    if (status < 0) mhfu_log("[events] event %d: hook not installed (rc=%d)", (int)id, status);
+    return status < 0 ? -1 : 0;
 }
 
 /* Called with dispatch suspended. */
-static int index_of(const event_t *e, mhfu_event_fn_t cb, const char *owner)
+static int index_of(const event_t *event, mhfu_event_fn_t callback, const char *owner)
 {
-    for (int i = 0; i < e->n; i++)
-        if (e->h[i].fn == cb && strcmp(e->h[i].owner, owner) == 0) return i;
+    for (int slot = 0; slot < event->n; slot++)
+        if (event->h[slot].fn == callback && strcmp(event->h[slot].owner, owner) == 0) return slot;
     return -1;
 }
 
-static mhfu_hook_rc_t insert(event_t *e, mhfu_event_fn_t cb, int priority, const char *owner)
+static mhfu_hook_rc_t insert(event_t *event, mhfu_event_fn_t callback, int priority, const char *owner)
 {
-    if (index_of(e, cb, owner) >= 0) return MHFU_HOOK_OK;
-    if (e->n >= MHFU_EVENT_MAX_HANDLERS) return MHFU_HOOK_NOSPACE;
-    int pos = e->n;
-    while (pos > 0 && e->h[pos - 1].priority < priority) {   /* after equal priorities */
-        e->h[pos] = e->h[pos - 1];
+    if (index_of(event, callback, owner) >= 0) return MHFU_HOOK_OK;
+    if (event->n >= MHFU_EVENT_MAX_HANDLERS) return MHFU_HOOK_NOSPACE;
+    int pos = event->n;
+    while (pos > 0 && event->h[pos - 1].priority < priority) {   /* after equal priorities */
+        event->h[pos] = event->h[pos - 1];
         pos--;
     }
-    e->h[pos].fn = cb;
-    e->h[pos].priority = priority;
-    e->h[pos].owner = owner;
-    e->n = e->n + 1;
-    e->seq = e->seq + 1;
+    event->h[pos].fn = callback;
+    event->h[pos].priority = priority;
+    event->h[pos].owner = owner;
+    event->n = event->n + 1;
+    event->seq = event->seq + 1;
     return MHFU_HOOK_OK;
 }
 
-static void remove_owner(event_t *e, const char *owner)
+static void remove_owner(event_t *event, const char *owner)
 {
-    int k = 0;
-    for (int i = 0; i < e->n; i++)
-        if (strcmp(e->h[i].owner, owner) != 0) e->h[k++] = e->h[i];
-    if (k == e->n) return;
-    e->n = k;
-    e->seq = e->seq + 1;
+    int kept = 0;
+    for (int slot = 0; slot < event->n; slot++)
+        if (strcmp(event->h[slot].owner, owner) != 0) event->h[kept++] = event->h[slot];
+    if (kept == event->n) return;
+    event->n = kept;
+    event->seq = event->seq + 1;
 }
 
 extern "C" {
 
-mhfu_hook_rc_t mhfu_event_on(mhfu_event_id_t id, mhfu_event_fn_t cb, int priority,
+mhfu_hook_rc_t mhfu_event_on(mhfu_event_id_t id, mhfu_event_fn_t callback, int priority,
                              const char *owner)
 {
-    if (!valid(id) || !cb || !owner || !*owner) return MHFU_HOOK_BADARG;
-    event_t *e = &g_events[id];
+    if (!valid(id) || !callback || !owner || !*owner) return MHFU_HOOK_BADARG;
+    event_t *event = &g_events[id];
 
-    int f = no_switch();
-    int dup  = index_of(e, cb, owner) >= 0;
-    int full = e->n >= MHFU_EVENT_MAX_HANDLERS;
-    switch_on(f);
+    int guard = no_switch();
+    int dup  = index_of(event, callback, owner) >= 0;
+    int full = event->n >= MHFU_EVENT_MAX_HANDLERS;
+    switch_on(guard);
     if (dup) return MHFU_HOOK_OK;
     if (full) return MHFU_HOOK_NOSPACE;
     if (install_once(id) != 0) return MHFU_HOOK_CONFLICT;
 
-    f = no_switch();
-    mhfu_hook_rc_t rc = insert(e, cb, priority, owner);
-    switch_on(f);
-    return rc;
+    guard = no_switch();
+    mhfu_hook_rc_t status = insert(event, callback, priority, owner);
+    switch_on(guard);
+    return status;
 }
 
 void mhfu_event_release(const char *owner)
 {
     if (!owner) return;
-    for (int id = 0; id < MHFU_EVENT_COUNT_; id++) {
-        int f = no_switch();
-        remove_owner(&g_events[id], owner);
-        switch_on(f);
+    for (int event_id = 0; event_id < MHFU_EVENT_COUNT_; event_id++) {
+        int guard = no_switch();
+        remove_owner(&g_events[event_id], owner);
+        switch_on(guard);
     }
 }
 
 int mhfu_event_handlers(mhfu_event_id_t id, mhfu_handler_t *out)
 {
     if (!valid(id)) return 0;
-    const event_t *e = &g_events[id];
+    const event_t *event = &g_events[id];
     for (;;) {
-        uint32_t seq = e->seq;
+        uint32_t seq = event->seq;
         BARRIER();
-        int n = e->n;
-        for (int i = 0; i < n; i++) out[i] = e->h[i];
+        int count = event->n;
+        for (int slot = 0; slot < count; slot++) out[slot] = event->h[slot];
         BARRIER();
-        if (e->seq == seq) return n;
+        if (event->seq == seq) return count;
     }
 }
 
@@ -163,9 +163,9 @@ int mhfu_event_count(mhfu_event_id_t id)
 
 void mhfu_event_fire(mhfu_event_id_t id, const void *ctx)
 {
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(id, h);
-    for (int i = 0; i < n; i++) ((void (*)(const void *))h[i].fn)(ctx);
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int count = mhfu_event_handlers(id, handlers);
+    for (int slot = 0; slot < count; slot++) ((void (*)(const void *))handlers[slot].fn)(ctx);
 }
 
 } /* extern "C" */

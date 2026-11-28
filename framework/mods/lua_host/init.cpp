@@ -16,9 +16,9 @@ static void register_mhfu_api(lua_State *L)
 {
     lua_newtable(L);                       /* the mhfu table */
     luaL_setfuncs(L, k_mhfu_funcs, 0);
-    for (int i = 0; k_mhfu_consts[i].name; i++) {
-        lua_pushinteger(L, k_mhfu_consts[i].value);
-        lua_setfield(L, -2, k_mhfu_consts[i].name);
+    for (int position = 0; k_mhfu_consts[position].name; position++) {
+        lua_pushinteger(L, k_mhfu_consts[position].value);
+        lua_setfield(L, -2, k_mhfu_consts[position].name);
     }
     mhfu_lua_addr_install(L);
     lua_setglobal(L, "mhfu");
@@ -30,9 +30,9 @@ static void remove_unsafe_globals(lua_State *L)
         "dofile", "loadfile", "load", "loadstring",
         "collectgarbage", "rawget", "rawset", "rawequal", "rawlen", 0
     };
-    for (int i = 0; unsafe[i]; i++) {
+    for (int position = 0; unsafe[position]; position++) {
         lua_pushnil(L);
-        lua_setglobal(L, unsafe[i]);
+        lua_setglobal(L, unsafe[position]);
     }
 }
 
@@ -133,11 +133,11 @@ static int lua_host_init(void)
 
     if (mhfu_lua_exec_start(mhfu_lua_serve) != 0) return -1;
 
-    SceUID th = sceKernelCreateThread("mhfu_lua_host",
+    SceUID thread = sceKernelCreateThread("mhfu_lua_host",
                                       (SceKernelThreadEntry)worker,
                                       0x18, 0x10000, 0, 0);
-    if (th < 0) { mhfu_log("[lua_host] CreateThread FAILED"); return -1; }
-    sceKernelStartThread(th, 0, 0);
+    if (thread < 0) { mhfu_log("[lua_host] CreateThread FAILED"); return -1; }
+    sceKernelStartThread(thread, 0, 0);
     mhfu_log("[lua_host] init OK, exec + poll threads started");
     return 0;
 }

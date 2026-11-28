@@ -50,7 +50,7 @@ typedef void (*mhfu_event_fn_t)(void);
 /* BADARG on a bad id, callback or owner; NOSPACE when the event is full; CONFLICT when its
  * hook cannot be installed. The same owner and callback again is OK and adds nothing. The
  * owner string is kept, not copied: a mod id or another literal. */
-mhfu_hook_rc_t mhfu_event_on(mhfu_event_id_t id, mhfu_event_fn_t cb, int priority,
+mhfu_hook_rc_t mhfu_event_on(mhfu_event_id_t id, mhfu_event_fn_t callback, int priority,
                              const char *owner);
 
 /* Drop every callback owner registered; the framework calls it on mod shutdown. */
@@ -96,25 +96,25 @@ typedef void (*mhfu_map_section_cb_t)    (const mhfu_map_section_ctx_t *ctx);
 typedef void (*mhfu_monster_spawn_cb_t)  (const mhfu_monster_spawn_ctx_t *ctx);
 typedef void (*mhfu_quest_targets_cb_t)  (const mhfu_quest_ctx_t *ctx);
 
-static inline mhfu_hook_rc_t mhfu_on_quest_beginning(mhfu_quest_cb_t cb, int priority,
+static inline mhfu_hook_rc_t mhfu_on_quest_beginning(mhfu_quest_cb_t callback, int priority,
                                                      const char *owner) {
-    return mhfu_event_on(MHFU_EVENT_QUEST_BEGINNING, (mhfu_event_fn_t)cb, priority, owner);
+    return mhfu_event_on(MHFU_EVENT_QUEST_BEGINNING, (mhfu_event_fn_t)callback, priority, owner);
 }
-static inline mhfu_hook_rc_t mhfu_on_quest_entered(mhfu_quest_cb_t cb, int priority,
+static inline mhfu_hook_rc_t mhfu_on_quest_entered(mhfu_quest_cb_t callback, int priority,
                                                    const char *owner) {
-    return mhfu_event_on(MHFU_EVENT_QUEST_ENTERED, (mhfu_event_fn_t)cb, priority, owner);
+    return mhfu_event_on(MHFU_EVENT_QUEST_ENTERED, (mhfu_event_fn_t)callback, priority, owner);
 }
-static inline mhfu_hook_rc_t mhfu_on_map_section_entered(mhfu_map_section_cb_t cb,
+static inline mhfu_hook_rc_t mhfu_on_map_section_entered(mhfu_map_section_cb_t callback,
                                                          int priority, const char *owner) {
-    return mhfu_event_on(MHFU_EVENT_MAP_SECTION_ENTERED, (mhfu_event_fn_t)cb, priority, owner);
+    return mhfu_event_on(MHFU_EVENT_MAP_SECTION_ENTERED, (mhfu_event_fn_t)callback, priority, owner);
 }
-static inline mhfu_hook_rc_t mhfu_on_monster_spawned(mhfu_monster_spawn_cb_t cb, int priority,
+static inline mhfu_hook_rc_t mhfu_on_monster_spawned(mhfu_monster_spawn_cb_t callback, int priority,
                                                      const char *owner) {
-    return mhfu_event_on(MHFU_EVENT_MONSTER_SPAWNED, (mhfu_event_fn_t)cb, priority, owner);
+    return mhfu_event_on(MHFU_EVENT_MONSTER_SPAWNED, (mhfu_event_fn_t)callback, priority, owner);
 }
-static inline mhfu_hook_rc_t mhfu_on_quest_targets_building(mhfu_quest_targets_cb_t cb,
+static inline mhfu_hook_rc_t mhfu_on_quest_targets_building(mhfu_quest_targets_cb_t callback,
                                                             int priority, const char *owner) {
-    return mhfu_event_on(MHFU_EVENT_QUEST_TARGETS_BUILDING, (mhfu_event_fn_t)cb, priority,
+    return mhfu_event_on(MHFU_EVENT_QUEST_TARGETS_BUILDING, (mhfu_event_fn_t)callback, priority,
                          owner);
 }
 

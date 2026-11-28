@@ -8,25 +8,25 @@
 #include "lua_host.h"
 #include "addresses_table.gen.inc"   /* k_mhfu_addr */
 
-static void push_entry(lua_State *L, const mhfu_addr_entry *e)
+static void push_entry(lua_State *L, const mhfu_addr_entry *entry)
 {
-    int n = 0;
-    if (e->fields) {
-        while (e->fields[n].name) n++;
-        lua_createtable(L, 0, n);
-        for (int i = 0; i < n; i++) {
-            lua_pushinteger(L, (lua_Integer)e->fields[i].value);
-            lua_setfield(L, -2, e->fields[i].name);
+    int count = 0;
+    if (entry->fields) {
+        while (entry->fields[count].name) count++;
+        lua_createtable(L, 0, count);
+        for (int position = 0; position < count; position++) {
+            lua_pushinteger(L, (lua_Integer)entry->fields[position].value);
+            lua_setfield(L, -2, entry->fields[position].name);
         }
-    } else if (e->names) {
-        while (e->names[n]) n++;
-        lua_createtable(L, n, 0);
-        for (int i = 0; i < n; i++) {
-            lua_pushstring(L, e->names[i]);
-            lua_rawseti(L, -2, i + 1);
+    } else if (entry->names) {
+        while (entry->names[count]) count++;
+        lua_createtable(L, count, 0);
+        for (int position = 0; position < count; position++) {
+            lua_pushstring(L, entry->names[position]);
+            lua_rawseti(L, -2, position + 1);
         }
     } else {
-        lua_pushinteger(L, (lua_Integer)e->value);
+        lua_pushinteger(L, (lua_Integer)entry->value);
     }
 }
 
@@ -35,9 +35,9 @@ static int addr_index(lua_State *L)
 {
     if (lua_type(L, 2) != LUA_TSTRING) return 0;
     const char *key = lua_tostring(L, 2);
-    for (const mhfu_addr_entry *e = k_mhfu_addr; e->name; e++) {
-        if (strcmp(e->name, key) != 0) continue;
-        push_entry(L, e);
+    for (const mhfu_addr_entry *entry = k_mhfu_addr; entry->name; entry++) {
+        if (strcmp(entry->name, key) != 0) continue;
+        push_entry(L, entry);
         lua_pushvalue(L, 2);
         lua_pushvalue(L, -2);
         lua_rawset(L, 1);
@@ -49,8 +49,8 @@ static int addr_index(lua_State *L)
 /* __pairs: builds every entry, then iterates with the base library's next (upvalue 1). */
 static int addr_pairs(lua_State *L)
 {
-    for (const mhfu_addr_entry *e = k_mhfu_addr; e->name; e++) {
-        lua_getfield(L, 1, e->name);
+    for (const mhfu_addr_entry *entry = k_mhfu_addr; entry->name; entry++) {
+        lua_getfield(L, 1, entry->name);
         lua_pop(L, 1);
     }
     lua_pushvalue(L, lua_upvalueindex(1));

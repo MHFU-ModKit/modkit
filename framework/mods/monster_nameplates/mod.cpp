@@ -21,7 +21,7 @@ typedef struct {
     uint32_t text;   /* UTF-16LE, 0-terminated */
 } text_desc_t;
 
-static int g_on;
+static int g_enabled;
 static int g_tap_age = DOUBLE_TAP;
 static int g_prev_select;
 
@@ -30,46 +30,46 @@ static float g_view[16], g_proj[16];
 
 static void load_matrices(void)
 {
-    for (int i = 0; i < 16; i++) {
-        g_view[i] = mhfu_mem_read_f32(MHFU_CAM_VIEW_MATRIX + i * 4);
-        g_proj[i] = mhfu_mem_read_f32(MHFU_CAM_PROJ_MATRIX + i * 4);
+    for (int index = 0; index < 16; index++) {
+        g_view[index] = mhfu_mem_read_f32(MHFU_CAM_VIEW_MATRIX + index * 4);
+        g_proj[index] = mhfu_mem_read_f32(MHFU_CAM_PROJ_MATRIX + index * 4);
     }
 }
 
-static void mat_vec(const float *m, const float *v, float *out)
+static void mat_vec(const float *matrix, const float *vector, float *out)
 {
-    for (int r = 0; r < 4; r++)
-        out[r] = m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3];
+    for (int row = 0; row < 4; row++)
+        out[row] = matrix[row] * vector[0] + matrix[4 + row] * vector[1] + matrix[8 + row] * vector[2] + matrix[12 + row] * vector[3];
 }
 
 /* World point to screen pixel; 0 when it is behind the camera. */
-static int project(mhfu_vec3_t p, float *sx, float *sy)
+static int project(mhfu_vec3_t point, float *screen_x, float *screen_y)
 {
-    float world[4] = { p.x, p.y, p.z, 1.0f }, eye[4], clip[4];
+    float world[4] = { point.x, point.y, point.z, 1.0f }, eye[4], clip[4];
     mat_vec(g_view, world, eye);
     mat_vec(g_proj, eye, clip);
     if (clip[3] < 1.0f) return 0;
-    *sx = SCREEN_CX + clip[0] / clip[3] * SCREEN_CX;
-    *sy = SCREEN_CY - clip[1] / clip[3] * SCREEN_CY;
+    *screen_x = SCREEN_CX + clip[0] / clip[3] * SCREEN_CX;
+    *screen_y = SCREEN_CY - clip[1] / clip[3] * SCREEN_CY;
     return 1;
 }
 
-/* Appends s to the label at n; returns the new length. */
-static int put_str(uint16_t *w, int n, const char *s)
+/* Appends text to the label at length; returns the new length. */
+static int put_str(uint16_t *label, int length, const char *text)
 {
-    while (*s && n < LABEL_LEN - 1) w[n++] = (uint8_t)*s++;
-    w[n] = 0;
-    return n;
+    while (*text && length < LABEL_LEN - 1) label[length++] = (uint8_t)*text++;
+    label[length] = 0;
+    return length;
 }
 
-static int put_uint(uint16_t *w, int n, unsigned v)
+static int put_uint(uint16_t *label, int length, unsigned value)
 {
     char digits[12];
-    int k = 0;
-    do { digits[k++] = (char)('0' + v % 10); v /= 10; } while (v);
-    while (k && n < LABEL_LEN - 1) w[n++] = (uint8_t)digits[--k];
-    w[n] = 0;
-    return n;
+    int digit_count = 0;
+    do { digits[digit_count++] = (char)('0' + value % 10); value /= 10; } while (value);
+    while (digit_count && length < LABEL_LEN - 1) label[length++] = (uint8_t)digits[--digit_count];
+    label[length] = 0;
+    return length;
 }
 
 static uint16_t    g_labels[MAX_LABELS][LABEL_LEN];
@@ -93,9 +93,9 @@ static void poll_toggle(void)
     if (g_tap_age < DOUBLE_TAP) g_tap_age++;
     if (select && !g_prev_select) {
         if (g_tap_age < DOUBLE_TAP) {
-            g_on = !g_on;
+            g_enabled = !g_enabled;
             g_tap_age = DOUBLE_TAP;
-            mhfu_log("[nameplates] %s", g_on ? "on" : "off");
+            mhfu_log("[nameplates] %s", g_enabled ? "on" : "off");
         } else {
             g_tap_age = 0;
         }
@@ -107,42 +107,42 @@ static void poll_toggle(void)
 static void hud_post(mhfu_regs_t *regs)
 {
     poll_toggle();
-    if (!g_on || mhfu_world_screen_state() != MHFU_WORLD_SCREEN_IN_AREA) return;
+    if (!g_enabled || mhfu_world_screen_state() != MHFU_WORLD_SCREEN_IN_AREA) return;
     load_matrices();
     int drawn = 0;
     for (int slot = 1; slot < MHFU_ENTITY_REGISTRY_COUNT && drawn < MAX_LABELS; slot++) {
-        uint32_t ent = mhfu_entity_at(slot);
-        uint8_t type = mhfu_entity_monster_type(ent);   /* 0 for an empty or bad slot */
-        uint16_t hp = mhfu_entity_hp(ent);
-        if (type == 0 || type == 0xFF || hp == 0 || hp > 60000) continue;
+        uint32_t entity = mhfu_entity_at(slot);
+        uint8_t type = mhfu_entity_monster_type(entity);   /* 0 for an empty or bad slot */
+        uint16_t health = mhfu_entity_hp(entity);
+        if (type == 0 || type == 0xFF || health == 0 || health > 60000) continue;
 
-        mhfu_vec3_t head = mhfu_entity_pos(ent);
-        float size = mhfu_entity_size(ent);
+        mhfu_vec3_t head = mhfu_entity_pos(entity);
+        float size = mhfu_entity_size(entity);
         head.y += 150.0f + (size > 0.0f ? size : 1.0f) * 120.0f;
-        float sx, sy;
-        if (!project(head, &sx, &sy)) continue;
+        float screen_x, screen_y;
+        if (!project(head, &screen_x, &screen_y)) continue;
 
         /* "Tigrex #slot hp": the slot tells identical clones apart */
-        uint16_t *w = g_labels[drawn++];
+        uint16_t *label = g_labels[drawn++];
         const char *name = mhfu_monster_name(type);
-        int n = put_str(w, 0, name ? name : "Monster");
-        n = put_str(w, n, " #");
-        n = put_uint(w, n, (unsigned)slot);
-        n = put_str(w, n, " ");
-        put_uint(w, n, hp);
-        draw_label(regs->a0, (int)sx - 20, (int)sy, w);
+        int length = put_str(label, 0, name ? name : "Monster");
+        length = put_str(label, length, " #");
+        length = put_uint(label, length, (unsigned)slot);
+        length = put_str(label, length, " ");
+        put_uint(label, length, health);
+        draw_label(regs->a0, (int)screen_x - 20, (int)screen_y, label);
     }
 }
 
-static int np_init(void)
+static int nameplates_init(void)
 {
-    mhfu_hook_rc_t rc = mhfu_hook_call(MHFU_HUD_DRAW_CALL, MHFU_HUD_DRAW, 0, hud_post, MOD_ID);
-    if (rc != MHFU_HOOK_OK) {
-        mhfu_log("[nameplates] install failed rc=%d", (int)rc);
+    mhfu_hook_rc_t result = mhfu_hook_call(MHFU_HUD_DRAW_CALL, MHFU_HUD_DRAW, 0, hud_post, MOD_ID);
+    if (result != MHFU_HOOK_OK) {
+        mhfu_log("[nameplates] install failed rc=%d", (int)result);
         return -1;
     }
     mhfu_log("[nameplates] installed; double-tap SELECT to toggle");
     return 0;
 }
 
-MHFU_MOD(.id = MOD_ID, .version = "0.2", .init = np_init);
+MHFU_MOD(.id = MOD_ID, .version = "0.2", .init = nameplates_init);

@@ -27,9 +27,9 @@ mhfu.on_quest_targets_building(function(quest)
   end
 end)
 
-mhfu.on_bigmonster_spawn(function(_, species, slot, hp)
+mhfu.on_bigmonster_spawn(function(_, species, slot, health)
   if species == TIGREX then
-    mhfu.log(string.format("[second_monster] Tigrex in slot %d, hp %d", slot, hp))
+    mhfu.log(string.format("[second_monster] Tigrex in slot %d, hp %d", slot, health))
   end
 end)
 

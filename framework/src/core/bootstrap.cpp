@@ -36,11 +36,11 @@ static void reserve_self_memory(void)
         mhfu_log("[framework] self-guard FAILED rc=0x%08X for [0x%08X,0x%08X) — narrow fallback",
                  (unsigned)guard, (unsigned)base, (unsigned)end);
         /* fallback: reserve only the zone where that stack meets our import stubs */
-        SceUID b2 = sceKernelAllocPartitionMemory(
+        SceUID narrow_block = sceKernelAllocPartitionMemory(
             PSP_MEMORY_PARTITION_USER, "mhfu_zone_guard", PSP_SMEM_Addr,
             0x4000, (void *)MHFU_PRX_STACK_GUARD);
         mhfu_log("[framework] narrow self-guard [0x%08X,+0x4000) rc/blk=0x%X",
-                 (unsigned)MHFU_PRX_STACK_GUARD, (unsigned)b2);
+                 (unsigned)MHFU_PRX_STACK_GUARD, (unsigned)narrow_block);
     }
 }
 
@@ -49,12 +49,12 @@ static void reserve_self_memory(void)
 static void reserve_stage_scratch(void)
 {
     if (mhfu_xram_mode != XRAM_RAW) return;
-    SceUID blk = sceKernelAllocPartitionMemory(
+    SceUID block = sceKernelAllocPartitionMemory(
         PSP_MEMORY_PARTITION_USER, "mhfu_stage_scratch", PSP_SMEM_Addr,
         MHFU_STAGE_SCRATCH_COUNT, (void *)MHFU_STAGE_SCRATCH);
     mhfu_log("[framework] stage scratch [0x%08X,+%uKB) %s rc/blk=0x%X",
              (unsigned)MHFU_STAGE_SCRATCH, (unsigned)(MHFU_STAGE_SCRATCH_COUNT / 1024),
-             blk >= 0 ? "reserved" : "NOT reserved", (unsigned)blk);
+             block >= 0 ? "reserved" : "NOT reserved", (unsigned)block);
 }
 
 PSP_MODULE_INFO(MOD_NAME, 0, 1, 1);
@@ -64,14 +64,14 @@ PSP_HEAP_SIZE_KB(256);
 
 static void start_thread(const char *name, int (*entry)(SceSize, void *))
 {
-    SceUID th = sceKernelCreateThread(name, (SceKernelThreadEntry)entry,
+    SceUID thread = sceKernelCreateThread(name, (SceKernelThreadEntry)entry,
                                       0x18, 0x1000, 0, NULL);
-    if (th >= 0) {
-        sceKernelStartThread(th, 0, NULL);
+    if (thread >= 0) {
+        sceKernelStartThread(thread, 0, NULL);
         mhfu_log("[framework] thread '%s' started (uid=0x%08lx)",
-                 name, (unsigned long)th);
+                 name, (unsigned long)thread);
     } else {
-        mhfu_log("[framework] thread '%s' create failed: %d", name, th);
+        mhfu_log("[framework] thread '%s' create failed: %d", name, thread);
     }
 }
 
@@ -112,13 +112,13 @@ static int framework_main(SceSize args, void *argp)
  * thread, with a 256 KB stack for the Lua VM setup, and return at once. */
 extern "C" int module_start(SceSize args, void *argp)
 {
-    SceUID th = sceKernelCreateThread("mhfu_framework", framework_main, 0x18,
+    SceUID thread = sceKernelCreateThread("mhfu_framework", framework_main, 0x18,
                                       0x40000, THREAD_ATTR_USER, NULL);
-    if (th >= 0) {
-        sceKernelStartThread(th, args, argp);
+    if (thread >= 0) {
+        sceKernelStartThread(thread, args, argp);
         return 0;
     }
-    return th;
+    return thread;
 }
 
 /* newlib references _exit; the framework never exits. */

@@ -11,32 +11,32 @@ static const int SECTOR_SHIFT = 11; /* 32 sectors of 0x800 YAW units */
 #define INLINE static inline __attribute__((always_inline))
 
 /* atan(a) for a in [0, 1], within 1e-5 rad (Abramowitz and Stegun 4.4.49). */
-INLINE float atan01(float a)
+INLINE float atan01(float ratio)
 {
-    float s = a * a;
-    return a * (0.9998660f +
-                s * (-0.3302995f + s * (0.1801410f + s * (-0.0851330f + s * 0.0208351f))));
+    float squared = ratio * ratio;
+    return ratio * (0.9998660f +
+                squared * (-0.3302995f + squared * (0.1801410f + squared * (-0.0851330f + squared * 0.0208351f))));
 }
 
 /* The public functions below, inlined so a step runs with no call and no stack frame. */
-INLINE uint16_t bearing(float dx, float dz)
+INLINE uint16_t bearing(float delta_x, float delta_z)
 {
-    const float PI = 3.14159265f;
-    float ax = __builtin_fabsf(dx), az = __builtin_fabsf(dz);
-    if (ax == 0 && az == 0) return 0;
-    float r = ax < az ? atan01(ax / az) : PI / 2 - atan01(az / ax);
-    if (dz < 0) r = PI - r;
-    if (dx < 0) r = -r;
-    float u = r * (MHFU_STEER_TURN / (2 * PI));
-    return (uint16_t)(int32_t)(u < 0 ? u - 0.5f : u + 0.5f);
+    const float PI_RADIANS = 3.14159265f;
+    float abs_x = __builtin_fabsf(delta_x), abs_z = __builtin_fabsf(delta_z);
+    if (abs_x == 0 && abs_z == 0) return 0;
+    float radians = abs_x < abs_z ? atan01(abs_x / abs_z) : PI_RADIANS / 2 - atan01(abs_z / abs_x);
+    if (delta_z < 0) radians = PI_RADIANS - radians;
+    if (delta_x < 0) radians = -radians;
+    float units = radians * (MHFU_STEER_TURN / (2 * PI_RADIANS));
+    return (uint16_t)(int32_t)(units < 0 ? units - 0.5f : units + 0.5f);
 }
 
 INLINE uint16_t toward(uint16_t yaw, uint16_t want, uint16_t rate)
 {
-    int32_t d = (uint16_t)(want - yaw); /* TURN_TOWARD turns a half turn the positive way */
-    if (d > 0x8000) d -= MHFU_STEER_TURN;
-    if (d > rate) return (uint16_t)(yaw + rate);
-    if (d < -(int32_t)rate) return (uint16_t)(yaw - rate);
+    int32_t turn = (uint16_t)(want - yaw); /* TURN_TOWARD turns a half turn the positive way */
+    if (turn > 0x8000) turn -= MHFU_STEER_TURN;
+    if (turn > rate) return (uint16_t)(yaw + rate);
+    if (turn < -(int32_t)rate) return (uint16_t)(yaw - rate);
     return want;
 }
 
@@ -47,16 +47,16 @@ INLINE int32_t share(int32_t total, uint16_t frames, uint16_t frame)
     return total * (frame + 1) / frames - total * frame / frames;
 }
 
-/* clip frame `at` is in the window [from, to); both 0 is the whole move */
-INLINE int in_window(uint16_t from, uint16_t to, float at)
+/* clip frame `frame` is in the window [from, to); both 0 is the whole move */
+INLINE int in_window(uint16_t from, uint16_t until, float frame)
 {
-    return (!from && !to) || (at >= (float)from && at < (float)to);
+    return (!from && !until) || (frame >= (float)from && frame < (float)until);
 }
 
 INLINE uint32_t ahead(uint16_t dir)
 {
-    uint32_t s = dir >> SECTOR_SHIFT;
-    return (AHEAD << s) | (AHEAD >> ((32 - s) & 31));
+    uint32_t sector = dir >> SECTOR_SHIFT;
+    return (AHEAD << sector) | (AHEAD >> ((32 - sector) & 31));
 }
 
 INLINE int wall(uint32_t sectors, uint8_t stuck, uint16_t dir)
@@ -67,102 +67,102 @@ INLINE int wall(uint32_t sectors, uint8_t stuck, uint16_t dir)
 
 /* YAW at clip frame `cursor`: keys every KEY_STEP frames, the last at `end` when that is
  * nearer, joined by straight lines the short way; held outside them. */
-INLINE uint16_t curve(const volatile mhfu_steer_spec_t *s, float cursor, float end)
+INLINE uint16_t curve(const volatile mhfu_steer_spec_t *spec, float cursor, float end)
 {
-    uint32_t n = s->key_count < MHFU_STEER_KEYS ? s->key_count : MHFU_STEER_KEYS;
-    if (!n) return 0;
-    if (cursor <= 0) return s->keys[0];
-    uint32_t i = (uint32_t)(cursor / MHFU_STEER_KEY_STEP);
-    if (i >= n - 1) return s->keys[n - 1];
-    float f0 = (float)(i * MHFU_STEER_KEY_STEP), f1 = (float)((i + 1) * MHFU_STEER_KEY_STEP);
-    if (i + 1 == n - 1 && end > f0 && end < f1) f1 = end;
-    float t = (cursor - f0) / (f1 - f0);
-    if (t > 1) t = 1;
-    float d = (float)(int16_t)(uint16_t)(s->keys[i + 1] - s->keys[i]) * t;
-    return (uint16_t)(s->keys[i] + (int32_t)(d < 0 ? d - 0.5f : d + 0.5f));
+    uint32_t count = spec->key_count < MHFU_STEER_KEYS ? spec->key_count : MHFU_STEER_KEYS;
+    if (!count) return 0;
+    if (cursor <= 0) return spec->keys[0];
+    uint32_t index = (uint32_t)(cursor / MHFU_STEER_KEY_STEP);
+    if (index >= count - 1) return spec->keys[count - 1];
+    float frame_start = (float)(index * MHFU_STEER_KEY_STEP), frame_end = (float)((index + 1) * MHFU_STEER_KEY_STEP);
+    if (index + 1 == count - 1 && end > frame_start && end < frame_end) frame_end = end;
+    float fraction = (cursor - frame_start) / (frame_end - frame_start);
+    if (fraction > 1) fraction = 1;
+    float delta = (float)(int16_t)(uint16_t)(spec->keys[index + 1] - spec->keys[index]) * fraction;
+    return (uint16_t)(spec->keys[index] + (int32_t)(delta < 0 ? delta - 0.5f : delta + 0.5f));
 }
 
 /* sin and cos of YAW `yaw`: the quadrant by integer steps, the rest by series on [-pi/4, pi/4) */
-INLINE void yaw_sincos(uint16_t yaw, float *s, float *c)
+INLINE void yaw_sincos(uint16_t yaw, float *sin_out, float *cos_out)
 {
     const float RAD = 6.28318531f / MHFU_STEER_TURN;
-    uint32_t q = (((uint32_t)yaw + 0x2000u) >> 14) & 3u;
-    float r = (float)(int16_t)(uint16_t)(yaw - (q << 14)) * RAD, r2 = r * r;
-    float sn = r * (1 + r2 * (-1.0f / 6 + r2 * (1.0f / 120 + r2 * (-1.0f / 5040 + r2 / 362880))));
-    float cs = 1 + r2 * (-0.5f + r2 * (1.0f / 24 + r2 * (-1.0f / 720 + r2 / 40320)));
-    *s = q == 0 ? sn : q == 1 ? cs : q == 2 ? -sn : -cs;
-    *c = q == 0 ? cs : q == 1 ? -sn : q == 2 ? -cs : sn;
+    uint32_t quadrant = (((uint32_t)yaw + 0x2000u) >> 14) & 3u;
+    float angle = (float)(int16_t)(uint16_t)(yaw - (quadrant << 14)) * RAD, angle_squared = angle * angle;
+    float sine = angle * (1 + angle_squared * (-1.0f / 6 + angle_squared * (1.0f / 120 + angle_squared * (-1.0f / 5040 + angle_squared / 362880))));
+    float cosine = 1 + angle_squared * (-0.5f + angle_squared * (1.0f / 24 + angle_squared * (-1.0f / 720 + angle_squared / 40320)));
+    *sin_out = quadrant == 0 ? sine : quadrant == 1 ? cosine : quadrant == 2 ? -sine : -cosine;
+    *cos_out = quadrant == 0 ? cosine : quadrant == 1 ? -sine : quadrant == 2 ? -cosine : sine;
 }
 
-/* the travel curve at clip frame `at`, `start` the frame of its first sample: the samples joined
+/* the travel curve at clip frame `frame`, `start` the frame of its first sample: the samples joined
  * by straight lines, held outside them; (0, 0) without any */
-INLINE void path(const volatile mhfu_steer_spec_t *s, float start, float at, float *x, float *z)
+INLINE void path(const volatile mhfu_steer_spec_t *spec, float start, float frame, float *x, float *z)
 {
     const float UNIT = 1.0f / MHFU_STEER_TRAVEL_SCALE;
-    uint32_t n = s->sample_count < MHFU_STEER_SAMPLES ? s->sample_count : MHFU_STEER_SAMPLES;
+    uint32_t count = spec->sample_count < MHFU_STEER_SAMPLES ? spec->sample_count : MHFU_STEER_SAMPLES;
     *x = *z = 0;
-    if (!n) return;
-    float u = (at - start) / MHFU_STEER_KEY_STEP;
-    uint32_t i = 0;
-    float t = 0;
-    if (u >= (float)(n - 1)) {
-        i = n - 1;
-    } else if (u > 0) {
-        i = (uint32_t)u;
-        t = u - (float)i;
+    if (!count) return;
+    float position = (frame - start) / MHFU_STEER_KEY_STEP;
+    uint32_t index = 0;
+    float fraction = 0;
+    if (position >= (float)(count - 1)) {
+        index = count - 1;
+    } else if (position > 0) {
+        index = (uint32_t)position;
+        fraction = position - (float)index;
     }
-    float x0 = s->samples[i].x, z0 = s->samples[i].z;
-    if (t > 0) {
-        x0 += ((float)s->samples[i + 1].x - x0) * t;
-        z0 += ((float)s->samples[i + 1].z - z0) * t;
+    float sample_x = spec->samples[index].x, sample_z = spec->samples[index].z;
+    if (fraction > 0) {
+        sample_x += ((float)spec->samples[index + 1].x - sample_x) * fraction;
+        sample_z += ((float)spec->samples[index + 1].z - sample_z) * fraction;
     }
-    *x = x0 * UNIT;
-    *z = z0 * UNIT;
+    *x = sample_x * UNIT;
+    *z = sample_z * UNIT;
 }
 
-/* how much of a spread across the clip frames (lo, hi] the cursor has covered at `at`: 0 to 1 */
-INLINE float ramp(uint16_t lo, uint16_t hi, float at)
+/* how much of a spread across the clip frames (low, high] the cursor has covered at `frame`: 0 to 1 */
+INLINE float ramp(uint16_t low, uint16_t high, float frame)
 {
-    if (hi <= lo || at >= (float)hi) return 1;
-    return at <= (float)lo ? 0 : (at - (float)lo) / (float)(hi - lo);
+    if (high <= low || frame >= (float)high) return 1;
+    return frame <= (float)low ? 0 : (frame - (float)low) / (float)(high - low);
 }
 
-INLINE int32_t round_to(float v) { return (int32_t)(v < 0 ? v - 0.5f : v + 0.5f); }
+INLINE int32_t round_to(float value) { return (int32_t)(value < 0 ? value - 0.5f : value + 0.5f); }
 
-/* the code turn at clip frame `at`, `start` the frame of its first value: the values joined by
+/* the code turn at clip frame `frame`, `start` the frame of its first value: the values joined by
  * straight lines, held outside them; 0 without any */
-INLINE float code_turn(const volatile mhfu_steer_spec_t *s, float start, float at)
+INLINE float code_turn(const volatile mhfu_steer_spec_t *spec, float start, float frame)
 {
-    uint32_t n = s->turn_count < MHFU_STEER_TURNS ? s->turn_count : MHFU_STEER_TURNS;
-    if (!n) return 0;
-    float u = (at - start) / MHFU_STEER_KEY_STEP;
-    uint32_t i = 0;
-    float t = 0;
-    if (u >= (float)(n - 1)) {
-        i = n - 1;
-    } else if (u > 0) {
-        i = (uint32_t)u;
-        t = u - (float)i;
+    uint32_t count = spec->turn_count < MHFU_STEER_TURNS ? spec->turn_count : MHFU_STEER_TURNS;
+    if (!count) return 0;
+    float position = (frame - start) / MHFU_STEER_KEY_STEP;
+    uint32_t index = 0;
+    float fraction = 0;
+    if (position >= (float)(count - 1)) {
+        index = count - 1;
+    } else if (position > 0) {
+        index = (uint32_t)position;
+        fraction = position - (float)index;
     }
-    float v = s->turns[i];
-    if (t > 0) v += ((float)s->turns[i + 1] - v) * t;
-    return v;
+    float value = spec->turns[index];
+    if (fraction > 0) value += ((float)spec->turns[index + 1] - value) * fraction;
+    return value;
 }
 
 /* what the code turn turns in all, from its first value to its last */
-INLINE float code_turn_total(const volatile mhfu_steer_spec_t *s)
+INLINE float code_turn_total(const volatile mhfu_steer_spec_t *spec)
 {
-    uint32_t n = s->turn_count < MHFU_STEER_TURNS ? s->turn_count : MHFU_STEER_TURNS;
-    return n ? (float)s->turns[n - 1] - (float)s->turns[0] : 0.0f;
+    uint32_t count = spec->turn_count < MHFU_STEER_TURNS ? spec->turn_count : MHFU_STEER_TURNS;
+    return count ? (float)spec->turns[count - 1] - (float)spec->turns[0] : 0.0f;
 }
 
 /* the YAW units from `base` to the bearing of `target` from `pos`, the short way */
 INLINE int16_t aim_of(const volatile float *pos, const mhfu_vec3_t *target, uint16_t base)
 {
     if (!target) return 0;
-    float dx = target->x - pos[0], dz = target->z - pos[2];
-    if (dx == 0 && dz == 0) return 0;
-    return (int16_t)(uint16_t)(bearing(dx, dz) - base);
+    float delta_x = target->x - pos[0], delta_z = target->z - pos[2];
+    if (delta_x == 0 && delta_z == 0) return 0;
+    return (int16_t)(uint16_t)(bearing(delta_x, delta_z) - base);
 }
 
 /* A turn rate at clip speed 1 as it is at `speed` (the donor's ent[0xAC4]): CLIP_BLOCK.SPEED is 2
@@ -170,13 +170,13 @@ INLINE int16_t aim_of(const volatile float *pos, const mhfu_vec3_t *target, uint
 INLINE uint16_t paced(uint16_t rate, float speed)
 {
     if (!(speed > 0)) return 0;
-    float r = (float)rate * speed * 0.5f + 0.5f;
-    return r >= 65535.0f ? 0xFFFF : (uint16_t)r;
+    float scaled = (float)rate * speed * 0.5f + 0.5f;
+    return scaled >= 65535.0f ? 0xFFFF : (uint16_t)scaled;
 }
 
 extern "C" {
 
-uint16_t mhfu_steer_bearing(float dx, float dz) { return bearing(dx, dz); }
+uint16_t mhfu_steer_bearing(float delta_x, float delta_z) { return bearing(delta_x, delta_z); }
 
 uint16_t mhfu_steer_toward(uint16_t yaw, uint16_t want, uint16_t rate)
 {
@@ -196,177 +196,177 @@ int16_t mhfu_steer_aim(const void *entity, const mhfu_vec3_t *target, uint16_t b
                   target, base);
 }
 
-void mhfu_steer_sincos(uint16_t yaw, float *s, float *c) { yaw_sincos(yaw, s, c); }
+void mhfu_steer_sincos(uint16_t yaw, float *sine, float *cosine) { yaw_sincos(yaw, sine, cosine); }
 
 int mhfu_steer_wall(uint32_t sectors, uint8_t stuck, uint16_t dir)
 {
     return wall(sectors, stuck, dir);
 }
 
-int mhfu_steer_step(void *entity, const mhfu_vec3_t *hunter, const mhfu_steer_t *p,
+int mhfu_steer_step(void *entity, const mhfu_vec3_t *hunter, const mhfu_steer_t *steer,
                     uint16_t frame)
 {
-    volatile uint8_t *e = (volatile uint8_t *)entity;
-    if (p->walls) {
-        uint32_t sectors = *(volatile uint32_t *)(e + MHFU_ENTITY_WALL_SECTORS);
-        int w = wall(sectors, e[MHFU_ENTITY_STUCK_WALL], p->dir);
-        if (w != MHFU_STEER_GO) return w;
+    volatile uint8_t *entity_bytes = (volatile uint8_t *)entity;
+    if (steer->walls) {
+        uint32_t sectors = *(volatile uint32_t *)(entity_bytes + MHFU_ENTITY_WALL_SECTORS);
+        int wall_state = wall(sectors, entity_bytes[MHFU_ENTITY_STUCK_WALL], steer->dir);
+        if (wall_state != MHFU_STEER_GO) return wall_state;
     }
-    volatile uint16_t *yaw = (volatile uint16_t *)(e + MHFU_ENTITY_YAW);
-    if (p->turn == MHFU_STEER_HUNTER || p->turn == MHFU_STEER_AWAY) {
-        if (in_window(p->win_from, p->win_to, (float)frame)) {
-            volatile float *pos = (volatile float *)(e + MHFU_ENTITY_POSITION);
+    volatile uint16_t *yaw = (volatile uint16_t *)(entity_bytes + MHFU_ENTITY_YAW);
+    if (steer->turn == MHFU_STEER_HUNTER || steer->turn == MHFU_STEER_AWAY) {
+        if (in_window(steer->win_from, steer->win_to, (float)frame)) {
+            volatile float *pos = (volatile float *)(entity_bytes + MHFU_ENTITY_POSITION);
             uint16_t want = bearing(hunter->x - pos[0], hunter->z - pos[2]);
-            if (p->turn == MHFU_STEER_AWAY) want = (uint16_t)(want + MHFU_STEER_TURN / 2);
-            *yaw = toward(*yaw, want, p->rate);
+            if (steer->turn == MHFU_STEER_AWAY) want = (uint16_t)(want + MHFU_STEER_TURN / 2);
+            *yaw = toward(*yaw, want, steer->rate);
         }
-    } else if (p->turn == MHFU_STEER_FIXED) {
-        *yaw = (uint16_t)(*yaw + share(p->total, p->frames, frame));
+    } else if (steer->turn == MHFU_STEER_FIXED) {
+        *yaw = (uint16_t)(*yaw + share(steer->total, steer->frames, frame));
     }
     return MHFU_STEER_GO;
 }
 
-void mhfu_steer_init_spec(mhfu_steer_spec_t *s)
+void mhfu_steer_init_spec(mhfu_steer_spec_t *spec)
 {
-    uint8_t *b = (uint8_t *)s;
-    for (unsigned k = 0; k < sizeof(*s); k++) b[k] = 0;
-    s->stuck_sub = 6;
-    s->stuck_mode = 1;
+    uint8_t *bytes = (uint8_t *)spec;
+    for (unsigned index = 0; index < sizeof(*spec); index++) bytes[index] = 0;
+    spec->stuck_sub = 6;
+    spec->stuck_mode = 1;
 }
 
-uint16_t mhfu_steer_curve(const volatile mhfu_steer_spec_t *s, float cursor)
+uint16_t mhfu_steer_curve(const volatile mhfu_steer_spec_t *spec, float cursor)
 {
-    return curve(s, cursor, (float)(MHFU_STEER_KEYS * MHFU_STEER_KEY_STEP));
+    return curve(spec, cursor, (float)(MHFU_STEER_KEYS * MHFU_STEER_KEY_STEP));
 }
 
-int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer_state_t *st,
+int mhfu_steer_move(void *entity, const mhfu_vec3_t *target, volatile mhfu_steer_state_t *state,
                     uint32_t frame, const mhfu_steer_clip_t *clip)
 {
-    volatile uint8_t *e = (volatile uint8_t *)entity;
-    volatile uint16_t *yaw = (volatile uint16_t *)(e + MHFU_ENTITY_YAW);
-    volatile float *pos = (volatile float *)(e + MHFU_ENTITY_POSITION);
-    volatile mhfu_steer_spec_t *sp = &st->now;
+    volatile uint8_t *entity_bytes = (volatile uint8_t *)entity;
+    volatile uint16_t *yaw = (volatile uint16_t *)(entity_bytes + MHFU_ENTITY_YAW);
+    volatile float *pos = (volatile float *)(entity_bytes + MHFU_ENTITY_POSITION);
+    volatile mhfu_steer_spec_t *spec = &state->now;
     const float start = clip->start, cursor = clip->cursor;
     const float loop_start = clip->loop_start, end = clip->end;
-    const float size = *(volatile float *)(e + MHFU_ENTITY_SIZE_SCALE);
-    float before = st->cursor;
+    const float size = *(volatile float *)(entity_bytes + MHFU_ENTITY_SIZE_SCALE);
+    float before = state->cursor;
     bool loop = false;
     if (frame <= 1) {
-        volatile uint32_t *to = (volatile uint32_t *)&st->now;
-        volatile uint32_t *from = (volatile uint32_t *)&st->next;
-        for (unsigned k = 0; k < sizeof(mhfu_steer_spec_t) / 4; k++) to[k] = from[k];
-        if (!st->keep) st->base = *yaw;
-        st->yaw0 = st->base;   /* travel is in the entity's own frame, not the drawn one */
-        st->keep = 0;
-        st->ramp = (int16_t)(uint16_t)(*yaw - st->base - curve(sp, start, end));
-        st->wall = MHFU_STEER_GO;
+        volatile uint32_t *dest_words = (volatile uint32_t *)&state->now;
+        volatile uint32_t *from = (volatile uint32_t *)&state->next;
+        for (unsigned word = 0; word < sizeof(mhfu_steer_spec_t) / 4; word++) dest_words[word] = from[word];
+        if (!state->keep) state->base = *yaw;
+        state->yaw0 = state->base;   /* travel is in the entity's own frame, not the drawn one */
+        state->keep = 0;
+        state->ramp = (int16_t)(uint16_t)(*yaw - state->base - curve(spec, start, end));
+        state->wall = MHFU_STEER_GO;
         before = start;
-        st->turn_scale = 1;
-        if (sp->steer.turn == MHFU_STEER_AIM) {
-            float total = code_turn_total(sp);
-            st->turn_scale = total != 0 ? (float)aim_of(pos, target, st->base) / total : 0.0f;
+        state->turn_scale = 1;
+        if (spec->steer.turn == MHFU_STEER_AIM) {
+            float total = code_turn_total(spec);
+            state->turn_scale = total != 0 ? (float)aim_of(pos, target, state->base) / total : 0.0f;
         }
-        st->lunge_x = st->lunge_z = 0;
-        if (sp->lunge.hi && target) {
-            float dx = target->x - pos[0], dz = target->z - pos[2];
-            float d = __builtin_sqrtf(dx * dx + dz * dz);
-            float near = sp->lunge.near * size, span = sp->lunge.span * size;
-            if (d > 0 && d >= near) {
-                float t = span > 0 ? (d - near) / span : 1;
-                float length = (sp->lunge.base + sp->lunge.range * (t < 1 ? t : 1)) * size;
-                st->lunge_x = length * dx / d;
-                st->lunge_z = length * dz / d;
+        state->lunge_x = state->lunge_z = 0;
+        if (spec->lunge.hi && target) {
+            float delta_x = target->x - pos[0], delta_z = target->z - pos[2];
+            float distance = __builtin_sqrtf(delta_x * delta_x + delta_z * delta_z);
+            float near = spec->lunge.near * size, span = spec->lunge.span * size;
+            if (distance > 0 && distance >= near) {
+                float fraction = span > 0 ? (distance - near) / span : 1;
+                float length = (spec->lunge.base + spec->lunge.range * (fraction < 1 ? fraction : 1)) * size;
+                state->lunge_x = length * delta_x / distance;
+                state->lunge_z = length * delta_z / distance;
             }
         }
     } else {
-        if (sp->steer.walls) {
-            int w = wall(*(volatile uint32_t *)(e + MHFU_ENTITY_WALL_SECTORS),
-                         e[MHFU_ENTITY_STUCK_WALL], sp->steer.dir);
-            if (w != MHFU_STEER_GO) {
-                st->wall = (uint8_t)w;
-                return w;
+        if (spec->steer.walls) {
+            int wall_state = wall(*(volatile uint32_t *)(entity_bytes + MHFU_ENTITY_WALL_SECTORS),
+                         entity_bytes[MHFU_ENTITY_STUCK_WALL], spec->steer.dir);
+            if (wall_state != MHFU_STEER_GO) {
+                state->wall = (uint8_t)wall_state;
+                return wall_state;
             }
         }
         loop = cursor < before;
         if (loop) /* the turn of the frames it skipped back over stays */
-            st->base = (uint16_t)(st->base + curve(sp, end, end) - curve(sp, loop_start, end));
+            state->base = (uint16_t)(state->base + curve(spec, end, end) - curve(spec, loop_start, end));
     }
-    st->cursor = cursor;
-    uint8_t mode = sp->steer.turn;
+    state->cursor = cursor;
+    uint8_t mode = spec->steer.turn;
     if ((mode == MHFU_STEER_HUNTER || mode == MHFU_STEER_AWAY) && target
-        && in_window(sp->steer.win_from, sp->steer.win_to, cursor)) {
+        && in_window(spec->steer.win_from, spec->steer.win_to, cursor)) {
         uint16_t want = bearing(target->x - pos[0], target->z - pos[2]);
         if (mode == MHFU_STEER_AWAY) want = (uint16_t)(want + MHFU_STEER_TURN / 2);
-        st->base = toward(st->base, want, paced(sp->steer.rate, clip->speed));
-    } else if (mode == MHFU_STEER_FIXED && sp->steer.win_to) {
-        uint16_t lo = sp->steer.win_from, hi = sp->steer.win_to;
-        float total = (float)sp->steer.total;
-        if (hi > lo && sp->steer.total < MHFU_STEER_TURN && sp->steer.total > -MHFU_STEER_TURN) {
-            int32_t turned = round_to(total * ramp(lo, hi, cursor))
-                           - round_to(total * ramp(lo, hi, before));
+        state->base = toward(state->base, want, paced(spec->steer.rate, clip->speed));
+    } else if (mode == MHFU_STEER_FIXED && spec->steer.win_to) {
+        uint16_t low = spec->steer.win_from, high = spec->steer.win_to;
+        float total = (float)spec->steer.total;
+        if (high > low && spec->steer.total < MHFU_STEER_TURN && spec->steer.total > -MHFU_STEER_TURN) {
+            int32_t turned = round_to(total * ramp(low, high, cursor))
+                           - round_to(total * ramp(low, high, before));
             if (loop)
-                turned += round_to(total * ramp(lo, hi, end))
-                        - round_to(total * ramp(lo, hi, loop_start));
-            st->base = (uint16_t)(st->base + turned);
+                turned += round_to(total * ramp(low, high, end))
+                        - round_to(total * ramp(low, high, loop_start));
+            state->base = (uint16_t)(state->base + turned);
         }
     } else if (mode == MHFU_STEER_FIXED && frame >= 1) {
-        st->base = (uint16_t)(st->base + share(sp->steer.total, sp->steer.frames,
+        state->base = (uint16_t)(state->base + share(spec->steer.total, spec->steer.frames,
                                                (uint16_t)(frame - 1)));
     }
-    if (sp->turn_count) {
-        const float s = st->turn_scale;
-        int32_t turned = round_to(s * code_turn(sp, start, cursor))
-                       - round_to(s * code_turn(sp, start, before));
+    if (spec->turn_count) {
+        const float scale = state->turn_scale;
+        int32_t turned = round_to(scale * code_turn(spec, start, cursor))
+                       - round_to(scale * code_turn(spec, start, before));
         if (loop)
-            turned += round_to(s * code_turn(sp, start, end))
-                    - round_to(s * code_turn(sp, start, loop_start));
-        st->base = (uint16_t)(st->base + turned);
+            turned += round_to(scale * code_turn(spec, start, end))
+                    - round_to(scale * code_turn(spec, start, loop_start));
+        state->base = (uint16_t)(state->base + turned);
     }
-    if (frame >= 1 && frame <= st->out_frames)
-        st->base = (uint16_t)(st->base + share(st->out_total, st->out_frames, (uint16_t)(frame - 1)));
+    if (frame >= 1 && frame <= state->out_frames)
+        state->base = (uint16_t)(state->base + share(state->out_total, state->out_frames, (uint16_t)(frame - 1)));
     int32_t jump = 0;
-    if (st->blend && clip->blend > 0)
-        jump = round_to((float)st->ramp * (float)(clip->blend < st->blend ? clip->blend : st->blend)
-                        / (float)st->blend);
-    *yaw = (uint16_t)(st->base + curve(sp, cursor, end) + jump);
-    st->yaw = *yaw;
+    if (state->blend && clip->blend > 0)
+        jump = round_to((float)state->ramp * (float)(clip->blend < state->blend ? clip->blend : state->blend)
+                        / (float)state->blend);
+    *yaw = (uint16_t)(state->base + curve(spec, cursor, end) + jump);
+    state->yaw = *yaw;
 
-    float mx = 0, mz = 0;
-    if (sp->sample_count) {
-        float x0, z0, x1, z1, s, c;
-        path(sp, start, before, &x0, &z0);
-        path(sp, start, cursor, &x1, &z1);
-        float lx = x1 - x0, lz = z1 - z0;
+    float move_x = 0, move_z = 0;
+    if (spec->sample_count) {
+        float start_x, start_z, end_x, end_z, sin_yaw, cos_yaw;
+        path(spec, start, before, &start_x, &start_z);
+        path(spec, start, cursor, &end_x, &end_z);
+        float local_x = end_x - start_x, local_z = end_z - start_z;
         if (loop) {
-            path(sp, start, loop_start, &x0, &z0);
-            path(sp, start, end, &x1, &z1);
-            lx += x1 - x0;
-            lz += z1 - z0;
+            path(spec, start, loop_start, &start_x, &start_z);
+            path(spec, start, end, &end_x, &end_z);
+            local_x += end_x - start_x;
+            local_z += end_z - start_z;
         }
-        yaw_sincos(st->yaw0, &s, &c);
-        mx = (lx * c + lz * s) * size;
-        mz = (lz * c - lx * s) * size;
+        yaw_sincos(state->yaw0, &sin_yaw, &cos_yaw);
+        move_x = (local_x * cos_yaw + local_z * sin_yaw) * size;
+        move_z = (local_z * cos_yaw - local_x * sin_yaw) * size;
     }
-    if (sp->lunge.hi) {
-        uint16_t lo = sp->lunge.lo, hi = sp->lunge.hi;
-        float f = ramp(lo, hi, cursor) - ramp(lo, hi, before);
-        if (loop) f += ramp(lo, hi, end) - ramp(lo, hi, loop_start);
-        mx += st->lunge_x * f;
-        mz += st->lunge_z * f;
+    if (spec->lunge.hi) {
+        uint16_t low = spec->lunge.lo, high = spec->lunge.hi;
+        float lunge_fraction = ramp(low, high, cursor) - ramp(low, high, before);
+        if (loop) lunge_fraction += ramp(low, high, end) - ramp(low, high, loop_start);
+        move_x += state->lunge_x * lunge_fraction;
+        move_z += state->lunge_z * lunge_fraction;
     }
-    if (mx != 0 || mz != 0) {
-        pos[0] += mx;
-        pos[2] += mz;
+    if (move_x != 0 || move_z != 0) {
+        pos[0] += move_x;
+        pos[2] += move_z;
     }
     return MHFU_STEER_GO;
 }
 
 #ifndef MHFU_HOST
-int mhfu_steer_frame(uint32_t entity, const mhfu_steer_t *p, uint16_t frame)
+int mhfu_steer_frame(uint32_t entity, const mhfu_steer_t *steer, uint16_t frame)
 {
     const mhfu_vec3_t *hunter =
         (const mhfu_vec3_t *)(MHFU_PLAYER_ENTITY + MHFU_ENTITY_POSITION);
-    return mhfu_steer_step((void *)entity, hunter, p, frame);
+    return mhfu_steer_step((void *)entity, hunter, steer, frame);
 }
 #endif
 

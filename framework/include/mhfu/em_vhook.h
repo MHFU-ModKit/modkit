@@ -139,13 +139,13 @@ int  mhfu_em_request(uint8_t main_state, uint8_t sub_state, uint8_t mode);
  * takes, in a frame its gates and conditions hold, enters its move's carrier instead, and the
  * move plays from the next AI frame (all such rules share the first's carrier). A no-play rule on
  * the flinch never replaces it. A rule has one trigger of `on` and `signal`. */
-void mhfu_em_rule(int slot, const mhfu_em_rule_t *r);
+void mhfu_em_rule(int slot, const mhfu_em_rule_t *rule);
 
 /* fn(entity) runs at each AI step of the wrapped species, on the game thread, before the host
  * step; nonzero skips the host step this frame. One step at a time; 0 clears it, and so does
  * the quest's end. */
 typedef uint32_t (*mhfu_em_step_fn)(uint32_t entity);
-void mhfu_em_step(mhfu_em_step_fn fn);
+void mhfu_em_step(mhfu_em_step_fn callback);
 
 /* The animation events (MONSTER_VTABLE.ANIM_EVENTS: the playing entry's attacks, effects and
  * sounds at clip frames) of entity are skipped until this is called again; 0 skips none. */
@@ -163,9 +163,9 @@ void mhfu_em_status(mhfu_em_status_t *out);
  * the chain. */
 #define MHFU_EM_TIP_MAX 8
 
-/* pairs[i] = {joint, carrier}; n 0 clears. 0 while nothing is wrapped or n is over
+/* pairs[i] = {joint, carrier}; count 0 clears. 0 while nothing is wrapped or count is over
  * MHFU_EM_TIP_MAX. Dropped with the wrap at the quest's end. */
-int  mhfu_em_tip(const uint8_t (*pairs)[2], int n);
+int  mhfu_em_tip(const uint8_t (*pairs)[2], int count);
 
 /* --- own moves ------------------------------------------------------------------------------
  * A port's own moves, by slot, in partition memory. The brain, in C on the wrapped AI step, plays
@@ -232,11 +232,11 @@ typedef struct {
 
 /* Empties every slot and the pools: turn keys, travel samples, lunges, code turns. */
 void mhfu_em_moves_clear(void);
-/* Slot `slot` plays mv, steered by s; `after` is a slot or MHFU_EM_NO_MOVE. Its keys, travel
+/* Slot `slot` plays `move`, steered by `spec`; `after` is a slot or MHFU_EM_NO_MOVE. Its keys, travel
  * samples, code turn and lunge are copied into the pools unless a pool holds that run already,
  * anywhere, value for value (a lunge byte for byte): then the slot points there. 0 for a bad slot
  * or no room left in a pool for what is new. */
-int  mhfu_em_move(int slot, const mhfu_move_t *mv, const mhfu_steer_spec_t *s, uint8_t after);
+int  mhfu_em_move(int slot, const mhfu_move_t *move, const mhfu_steer_spec_t *spec, uint8_t after);
 /* Combo `id` (MHFU_EM_MOVES..255): an enter of it plays slot `first` on the hub, then `then` in
  * place, as the AFTER of a move is (mhfu_em_chain), once `first` ends. 0 for an id that is no
  * combo's, a slot with no move, or a `first` that does not ride the hub; the check is here, where
@@ -254,7 +254,7 @@ int  mhfu_em_playing(void);
  * carrier and the move has no back pair of its own; else 0, and the old way follows (the carrier
  * is entered, and the brain plays the AFTER once the move ends into it). The one place a
  * successor is chosen. */
-int  mhfu_em_chain(uint32_t entity, mhfu_move_t *mv, const mhfu_steer_spec_t **steer);
+int  mhfu_em_chain(uint32_t entity, mhfu_move_t *move, const mhfu_steer_spec_t **steer);
 /* The registry, or 0 before the framework's init. */
 const volatile mhfu_em_moves_t *mhfu_em_moves(void);
 
@@ -286,12 +286,12 @@ typedef struct {
  * next AI frame: enrage sets the start pending unless the monster is enraged, calm sets one frame
  * of rage left while it is. mhfu_em_rage queues one on the board for that frame, since Lua must
  * not write the flags from its thread: 1 queued, 0 while nothing is wrapped. */
-int  mhfu_em_rage(int on);
+int  mhfu_em_rage(int enabled);
 
 /* Off keeps the species' anger from ever starting rage (ENTITY.ANGER_THRESHOLD raised once per
  * monster, when it takes the board and when this is called); on restores the species' value.
  * On is the default, and the quest's end sets it. */
-void mhfu_em_natural_rage(int on);
+void mhfu_em_natural_rage(int enabled);
 
 /* The tail cut only below pct percent of the monster's HP (1..100), 0 for any. The cut's gate
  * (OBJ_VTABLE.CUT_GATE) of the wrapped species' vtable is wrapped, and it refuses at or above
@@ -299,12 +299,12 @@ void mhfu_em_natural_rage(int on);
  * its own refusals. 0 while nothing is wrapped or pct is out of range. */
 int  mhfu_em_sever_gate(int pct);
 
-/* Counter k's value; 0 for a bad k. */
-int  mhfu_em_var(int k);
-/* Counter k = v, cut to a s16; nothing for a bad k. */
-void mhfu_em_set_var(int k, int v);
-/* Raises signal k; 1, or 0 for a bad k. */
-int  mhfu_em_signal(int k);
+/* The counter's value; 0 for a bad index. */
+int  mhfu_em_var(int index);
+/* Counter index = value, cut to a s16; nothing for a bad index. */
+void mhfu_em_set_var(int index, int value);
+/* Raises the signal at index; 1, or 0 for a bad index. */
+int  mhfu_em_signal(int index);
 /* The board, or 0 before the framework's init. */
 const volatile mhfu_em_board_t *mhfu_em_board(void);
 

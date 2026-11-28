@@ -98,9 +98,9 @@ typedef struct {
 typedef void (*mhfu_monster_event_cb_t)(const mhfu_monster_event_ctx_t *ctx);
 
 /* id is one of MHFU_EVENT_BIGMONSTER_NOTICED .. _CALMED; callbacks run on the poll thread. */
-static inline mhfu_hook_rc_t mhfu_on_monster_event(mhfu_event_id_t id, mhfu_monster_event_cb_t cb,
+static inline mhfu_hook_rc_t mhfu_on_monster_event(mhfu_event_id_t id, mhfu_monster_event_cb_t callback,
                                                    int priority, const char *owner) {
-    return mhfu_event_on(id, (mhfu_event_fn_t)cb, priority, owner);
+    return mhfu_event_on(id, (mhfu_event_fn_t)callback, priority, owner);
 }
 
 /* A big monster now, from the cells the events step reads: what a mod asks before it plays. */

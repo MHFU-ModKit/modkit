@@ -33,11 +33,11 @@ typedef struct {
 /* The route for `raw` (xram's RAW mode) when the installs keep `taken` bytes of blocks already. */
 static inline brain_stage_t brain_stage_plan(int raw, uint32_t taken)
 {
-    brain_stage_t p = {BRAIN_STAGE_RAW, 0};
-    if (raw) return p;
-    p.route = BRAIN_STAGE_PART;
-    p.budget = taken < BRAIN_STAGE_PART_MAX ? BRAIN_STAGE_PART_MAX - taken : 0;
-    return p;
+    brain_stage_t plan = {BRAIN_STAGE_RAW, 0};
+    if (raw) return plan;
+    plan.route = BRAIN_STAGE_PART;
+    plan.budget = taken < BRAIN_STAGE_PART_MAX ? BRAIN_STAGE_PART_MAX - taken : 0;
+    return plan;
 }
 
 static inline const char *brain_stage_name(int route)
@@ -57,21 +57,21 @@ enum {
 };
 #define BRAIN_PATCH_BYTES 8  /* {u32 native header address, u32 image offset} */
 
-static inline uint16_t brain_u16(const uint8_t *p)
+static inline uint16_t brain_u16(const uint8_t *bytes)
 {
-    uint16_t v;
-    memcpy(&v, p, 2);
-    return v;
+    uint16_t value;
+    memcpy(&value, bytes, 2);
+    return value;
 }
 
-static inline uint32_t brain_u32(const uint8_t *p)
+static inline uint32_t brain_u32(const uint8_t *bytes)
 {
-    uint32_t v;
-    memcpy(&v, p, 4);
-    return v;
+    uint32_t value;
+    memcpy(&value, bytes, 4);
+    return value;
 }
 
-static inline void brain_put(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static inline void brain_put(uint8_t *target, uint32_t value) { memcpy(target, &value, 4); }
 
 /* Where a checked container's parts are: offsets from the file's first byte. */
 typedef struct {
@@ -81,60 +81,65 @@ typedef struct {
     uint32_t patches, npatches;
 } brain_view_t;
 
-static inline int brain_inside(uint32_t file_size, uint32_t off, uint32_t n, uint32_t each)
+static inline int brain_inside(uint32_t file_size, uint32_t off, uint32_t count, uint32_t each)
 {
-    return (uint64_t)off + (uint64_t)n * each <= file_size;
+    return (uint64_t)off + (uint64_t)count * each <= file_size;
 }
 
-/* 0 when f starts with a stick container's head for a row below `rows` (n bytes read, at least
- * BRAIN_HEAD of them), else a MHFU_BRAIN_E_*; v takes the head's fields. Where its sections lie
+/* 0 when file starts with a stick container's head for a row below `rows` (bytes_read, at least
+ * BRAIN_HEAD of them), else a MHFU_BRAIN_E_*; view takes the head's fields. Where its sections lie
  * is for brain_check, which needs the whole file. */
-static inline int brain_head(const uint8_t *f, uint32_t n, uint32_t rows, brain_view_t *v)
+static inline int brain_head(const uint8_t *file, uint32_t bytes_read, uint32_t rows,
+                             brain_view_t *view)
 {
-    if (n < BRAIN_HEAD) return MHFU_BRAIN_E_SHORT;
-    if (brain_u32(f) != BRAIN_MAGIC) return MHFU_BRAIN_E_MAGIC;
-    if (brain_u16(f + BRAIN_AT_VERSION) != BRAIN_VERSION) return MHFU_BRAIN_E_VERSION;
-    if (brain_u32(f + BRAIN_AT_LOAD) != 0) return MHFU_BRAIN_E_LOAD;
-    v->row = brain_u16(f + BRAIN_AT_ROW);
-    if (v->row >= rows) return MHFU_BRAIN_E_ROW;
-    v->id = brain_u32(f + BRAIN_AT_ID);
-    v->image = brain_u32(f + BRAIN_AT_IMAGE);
-    v->size = brain_u32(f + BRAIN_AT_IMAGE + 4);
-    v->relocs = brain_u32(f + BRAIN_AT_RELOCS);
-    v->nrelocs = brain_u32(f + BRAIN_AT_RELOCS + 4);
-    v->patches = brain_u32(f + BRAIN_AT_PATCHES);
-    v->npatches = brain_u32(f + BRAIN_AT_PATCHES + 4);
+    if (bytes_read < BRAIN_HEAD) return MHFU_BRAIN_E_SHORT;
+    if (brain_u32(file) != BRAIN_MAGIC) return MHFU_BRAIN_E_MAGIC;
+    if (brain_u16(file + BRAIN_AT_VERSION) != BRAIN_VERSION) return MHFU_BRAIN_E_VERSION;
+    if (brain_u32(file + BRAIN_AT_LOAD) != 0) return MHFU_BRAIN_E_LOAD;
+    view->row = brain_u16(file + BRAIN_AT_ROW);
+    if (view->row >= rows) return MHFU_BRAIN_E_ROW;
+    view->id = brain_u32(file + BRAIN_AT_ID);
+    view->image = brain_u32(file + BRAIN_AT_IMAGE);
+    view->size = brain_u32(file + BRAIN_AT_IMAGE + 4);
+    view->relocs = brain_u32(file + BRAIN_AT_RELOCS);
+    view->nrelocs = brain_u32(file + BRAIN_AT_RELOCS + 4);
+    view->patches = brain_u32(file + BRAIN_AT_PATCHES);
+    view->npatches = brain_u32(file + BRAIN_AT_PATCHES + 4);
     return 0;
 }
 
 /* Two heads of one script: the same row, image hash and size, and counts of relocs and patches.
  * A reinstall of it changes nothing, so it stages nothing. */
-static inline int brain_same(const brain_view_t *a, const brain_view_t *b)
+static inline int brain_same(const brain_view_t *left, const brain_view_t *right)
 {
-    return a->row == b->row && a->id == b->id && a->size == b->size && a->nrelocs == b->nrelocs
-           && a->npatches == b->npatches;
+    return left->row == right->row && left->id == right->id && left->size == right->size
+           && left->nrelocs == right->nrelocs && left->npatches == right->npatches;
 }
 
-/* 0 when f, n bytes read from a file, is a stick container for a row below `rows`, else a
- * MHFU_BRAIN_E_*. Everything the other functions read from f lies inside it, and inside the image
- * for a reloc word and a header: a 4-aligned word, a header with an address. */
-static inline int brain_check(const uint8_t *f, uint32_t n, uint32_t rows, brain_view_t *v)
+/* 0 when file, bytes_read from a file, is a stick container for a row below `rows`, else a
+ * MHFU_BRAIN_E_*. Everything the other functions read from file lies inside it, and inside the
+ * image for a reloc word and a header: a 4-aligned word, a header with an address. */
+static inline int brain_check(const uint8_t *file, uint32_t bytes_read, uint32_t rows,
+                              brain_view_t *view)
 {
-    const int rc = brain_head(f, n, rows, v);
-    if (rc) return rc;
-    if (v->image < BRAIN_HEAD || v->image % 4 || !brain_inside(n, v->image, v->size, 1)
-        || !brain_inside(n, v->relocs, v->nrelocs, 4)
-        || !brain_inside(n, v->patches, v->npatches, BRAIN_PATCH_BYTES))
+    const int status = brain_head(file, bytes_read, rows, view);
+    if (status) return status;
+    if (view->image < BRAIN_HEAD || view->image % 4
+        || !brain_inside(bytes_read, view->image, view->size, 1)
+        || !brain_inside(bytes_read, view->relocs, view->nrelocs, 4)
+        || !brain_inside(bytes_read, view->patches, view->npatches, BRAIN_PATCH_BYTES))
         return MHFU_BRAIN_E_SECTION;
-    for (uint32_t i = 0; i < v->nrelocs; i++) {
-        const uint32_t at = brain_u32(f + v->relocs + 4 * i);
-        if (at % 4 || !brain_inside(v->size, at, 1, 4)) return MHFU_BRAIN_E_RELOC;
+    for (uint32_t reloc_index = 0; reloc_index < view->nrelocs; reloc_index++) {
+        const uint32_t word_offset = brain_u32(file + view->relocs + 4 * reloc_index);
+        if (word_offset % 4 || !brain_inside(view->size, word_offset, 1, 4))
+            return MHFU_BRAIN_E_RELOC;
     }
-    if (!v->npatches) return MHFU_BRAIN_E_PATCH;
-    for (uint32_t i = 0; i < v->npatches; i++) {
-        const uint8_t *e = f + v->patches + BRAIN_PATCH_BYTES * i;
-        const uint32_t at = brain_u32(e + 4);
-        if (!brain_u32(e) || at % 4 || at >= v->size) return MHFU_BRAIN_E_PATCH;
+    if (!view->npatches) return MHFU_BRAIN_E_PATCH;
+    for (uint32_t patch_index = 0; patch_index < view->npatches; patch_index++) {
+        const uint8_t *patch = file + view->patches + BRAIN_PATCH_BYTES * patch_index;
+        const uint32_t image_offset = brain_u32(patch + 4);
+        if (!brain_u32(patch) || image_offset % 4 || image_offset >= view->size)
+            return MHFU_BRAIN_E_PATCH;
     }
     return 0;
 }
@@ -142,75 +147,75 @@ static inline int brain_check(const uint8_t *f, uint32_t n, uint32_t rows, brain
 /* The image's pointer words written for `load` (each had base 0), and `load` in the header; a
  * file read fresh, which brain_check passed. MHFU_BRAIN_E_LOAD for one placed already, so a
  * second pass cannot add `load` twice. */
-static inline int brain_relocate(uint8_t *f, const brain_view_t *v, uint32_t load)
+static inline int brain_relocate(uint8_t *file, const brain_view_t *view, uint32_t load)
 {
-    if (brain_u32(f + BRAIN_AT_LOAD) != 0) return MHFU_BRAIN_E_LOAD;
-    for (uint32_t i = 0; i < v->nrelocs; i++) {
-        uint8_t *w = f + v->image + brain_u32(f + v->relocs + 4 * i);
-        brain_put(w, brain_u32(w) + load);
+    if (brain_u32(file + BRAIN_AT_LOAD) != 0) return MHFU_BRAIN_E_LOAD;
+    for (uint32_t reloc_index = 0; reloc_index < view->nrelocs; reloc_index++) {
+        uint8_t *word = file + view->image + brain_u32(file + view->relocs + 4 * reloc_index);
+        brain_put(word, brain_u32(word) + load);
     }
-    brain_put(f + BRAIN_AT_LOAD, load);
+    brain_put(file + BRAIN_AT_LOAD, load);
     return 0;
 }
 
-/* The row's BRAIN_WORDS words, in `row` and at address `at`: each lying wholly inside the chunk
- * [buf, buf + bytes) that holds a header's native address becomes load + its image offset (each
- * word on its own, so a row split over two chunks takes two calls). How many changed, their map
- * types as bits ORed into *mask unless it is 0. f is the relocated container at `load`. */
-static inline int brain_patch_row(const uint8_t *f, const brain_view_t *v, uint32_t load,
-                                  uint8_t *row, uint32_t at, uint32_t buf, uint32_t bytes,
+/* The row's BRAIN_WORDS words, in `row` and at `address`: each lying wholly inside the chunk
+ * [buffer, buffer + bytes) that holds a header's native address becomes load + its image offset
+ * (each word on its own, so a row split over two chunks takes two calls). How many changed, their
+ * map types as bits ORed into *mask unless it is 0. file is the relocated container at `load`. */
+static inline int brain_patch_row(const uint8_t *file, const brain_view_t *view, uint32_t load,
+                                  uint8_t *row, uint32_t address, uint32_t buffer, uint32_t bytes,
                                   uint32_t *mask)
 {
-    int n = 0;
-    for (uint32_t k = 0; k < BRAIN_WORDS; k++) {
-        const uint64_t word = (uint64_t)at + 4 * k;
-        if (word < buf || word + 4 > (uint64_t)buf + bytes) continue;
-        const uint32_t w = brain_u32(row + 4 * k);
-        for (uint32_t i = 0; i < v->npatches; i++) {
-            const uint8_t *e = f + v->patches + BRAIN_PATCH_BYTES * i;
-            if (brain_u32(e) != w) continue;
-            brain_put(row + 4 * k, load + brain_u32(e + 4));
-            if (mask) *mask |= 1u << k;
-            n++;
+    int changed_count = 0;
+    for (uint32_t word_index = 0; word_index < BRAIN_WORDS; word_index++) {
+        const uint64_t word = (uint64_t)address + 4 * word_index;
+        if (word < buffer || word + 4 > (uint64_t)buffer + bytes) continue;
+        const uint32_t native = brain_u32(row + 4 * word_index);
+        for (uint32_t patch_index = 0; patch_index < view->npatches; patch_index++) {
+            const uint8_t *patch = file + view->patches + BRAIN_PATCH_BYTES * patch_index;
+            if (brain_u32(patch) != native) continue;
+            brain_put(row + 4 * word_index, load + brain_u32(patch + 4));
+            if (mask) *mask |= 1u << word_index;
+            changed_count++;
             break;
         }
     }
-    return n;
+    return changed_count;
 }
 
 /* brain_patch_row's inverse over the whole row, for the install that is replaced: a word that
  * holds load + a header's image offset goes back to that header's native address. How many. */
-static inline int brain_unpatch_row(const uint8_t *f, const brain_view_t *v, uint32_t load,
+static inline int brain_unpatch_row(const uint8_t *file, const brain_view_t *view, uint32_t load,
                                     uint8_t *row)
 {
-    int n = 0;
-    for (uint32_t k = 0; k < BRAIN_WORDS; k++) {
-        const uint32_t w = brain_u32(row + 4 * k);
-        for (uint32_t i = 0; i < v->npatches; i++) {
-            const uint8_t *e = f + v->patches + BRAIN_PATCH_BYTES * i;
-            if (load + brain_u32(e + 4) != w) continue;
-            brain_put(row + 4 * k, brain_u32(e));
-            n++;
+    int changed_count = 0;
+    for (uint32_t word_index = 0; word_index < BRAIN_WORDS; word_index++) {
+        const uint32_t current = brain_u32(row + 4 * word_index);
+        for (uint32_t patch_index = 0; patch_index < view->npatches; patch_index++) {
+            const uint8_t *patch = file + view->patches + BRAIN_PATCH_BYTES * patch_index;
+            if (load + brain_u32(patch + 4) != current) continue;
+            brain_put(row + 4 * word_index, brain_u32(patch));
+            changed_count++;
             break;
         }
     }
-    return n;
+    return changed_count;
 }
 
-/* Bit k set when the row's word k lies in the image [load, load + size). */
+/* Bit word_index set when the row's word word_index lies in the image [load, load + size). */
 static inline uint32_t brain_row_words(const uint8_t *row, uint32_t load, uint32_t size)
 {
     uint32_t mask = 0;
-    for (uint32_t k = 0; k < BRAIN_WORDS; k++) {
-        const uint32_t w = brain_u32(row + 4 * k);
-        if (w >= load && w - load < size) mask |= 1u << k;
+    for (uint32_t word_index = 0; word_index < BRAIN_WORDS; word_index++) {
+        const uint32_t word = brain_u32(row + 4 * word_index);
+        if (word >= load && word - load < size) mask |= 1u << word_index;
     }
     return mask;
 }
 
-static inline const char *brain_error_text(int rc)
+static inline const char *brain_error_text(int status)
 {
-    switch (rc) {
+    switch (status) {
     case MHFU_BRAIN_E_ARG:     return "no path";
     case MHFU_BRAIN_E_STAGE:   return "not staged (unreadable, or no room left to keep it)";
     case MHFU_BRAIN_E_SHORT:   return "shorter than a container's header";

@@ -14,8 +14,8 @@
 -- on the stick: a monster a port drives is forced through that port's latch, any other through
 -- the bridge's own hook, registered on first use.
 
-local BR        = mhfu.addr.CLI_BRIDGE_BLOCK
-local CB        = mhfu.addr.CLI_BRIDGE
+local BLOCK     = mhfu.addr.CLI_BRIDGE_BLOCK
+local FIELDS    = mhfu.addr.CLI_BRIDGE
 local MAGIC     = 0x4D484252          -- 'MHBR'
 local FREEZE    = 0x100 | 0x10000     -- ENTITY.FREEZE_GATE bits that halt the AI tick
 local OFF_GATE  = mhfu.addr.ENTITY.FREEZE_GATE
@@ -41,26 +41,26 @@ local g_slot     = 1                   -- target registry slot
 local g_frozen   = nil                 -- slot whose AI tick we halted, or nil
 
 local function entity(slot)
-  local e = mhfu.entity_at(slot)
-  if e and e ~= 0 then return e end
+  local found = mhfu.entity_at(slot)
+  if found and found ~= 0 then return found end
   return nil
 end
 
--- a NUL-terminated name of at most n bytes at `at`
-local function name_at(at, n)
-  local t = {}
-  for i = 0, n - 1 do
-    local c = mhfu.read_u8(at + i)
-    if c == 0 then break end
-    t[#t + 1] = string.char(c)
+-- a NUL-terminated name of at most max_length bytes at `address`
+local function name_at(address, max_length)
+  local chars = {}
+  for index = 0, max_length - 1 do
+    local byte = mhfu.read_u8(address + index)
+    if byte == 0 then break end
+    chars[#chars + 1] = string.char(byte)
   end
-  return table.concat(t)
+  return table.concat(chars)
 end
 
 local function port_of(ent)
   if not PORTS then return nil end
-  for _, p in pairs(PORTS.ports) do
-    if p.ent == ent then return p end
+  for _, candidate in pairs(PORTS.ports) do
+    if candidate.ent == ent then return candidate end
   end
   return nil
 end
@@ -72,8 +72,8 @@ local function own_hook()
   if _G.__cli_bridge_hooked then return end
   _G.__cli_bridge_hooked = true
   mhfu.on_bigmonster_action(function(ctx)
-    local f, e = cli_bridge_force()
-    if f ~= nil and ctx.entity == e then return f end
+    local forced_id, forced_ent = cli_bridge_force()
+    if forced_id ~= nil and ctx.entity == forced_ent then return forced_id end
     return ctx.action_id
   end, 90)
 end
@@ -85,10 +85,10 @@ local function force(slot, id)
   local ent = entity(slot)
   if g_port then g_port:release() end
   g_force, g_ent, g_port = id, ent, nil
-  local p = ent and port_of(ent)
-  if p then
-    p:latch(id, HOLD)
-    g_port = p
+  local port = ent and port_of(ent)
+  if port then
+    port:latch(id, HOLD)
+    g_port = port
   else
     own_hook()
   end
@@ -103,8 +103,8 @@ end
 local function unfreeze(slot)
   local ent = slot and entity(slot)
   if not ent then return end
-  local f = mhfu.read_u32(ent + OFF_GATE)
-  if (f & FREEZE) ~= 0 then mhfu.write_u32(ent + OFF_GATE, f & ~FREEZE) end
+  local flags = mhfu.read_u32(ent + OFF_GATE)
+  if (flags & FREEZE) ~= 0 then mhfu.write_u32(ent + OFF_GATE, flags & ~FREEZE) end
 end
 
 -- the monster moves again: nothing held, nothing halted
@@ -119,40 +119,40 @@ end
 function cli_bridge_tick()
   -- poll the command block: a SEQ not yet in ACK is new, and a reload of this script finds the
   -- ACK in the block, so it never applies a command twice
-  if mhfu.read_u32(BR + CB.MAGIC) == MAGIC then
-    local seq = mhfu.read_u32(BR + CB.SEQ)
-    if seq ~= mhfu.read_u32(BR + CB.ACK) then
-      local cmd = mhfu.read_u32(BR + CB.CMD)
-      local a0  = mhfu.read_u32(BR + CB.SLOT)
-      local a1  = mhfu.read_u32(BR + CB.ARG)   -- action id / on-off
-      g_slot = a0
+  if mhfu.read_u32(BLOCK + FIELDS.MAGIC) == MAGIC then
+    local seq = mhfu.read_u32(BLOCK + FIELDS.SEQ)
+    if seq ~= mhfu.read_u32(BLOCK + FIELDS.ACK) then
+      local cmd = mhfu.read_u32(BLOCK + FIELDS.CMD)
+      local target_slot = mhfu.read_u32(BLOCK + FIELDS.SLOT)
+      local argument    = mhfu.read_u32(BLOCK + FIELDS.ARG)   -- action id / on-off
+      g_slot = target_slot
       if cmd == CMD_FORCE then
-        force(a0, a1)
+        force(target_slot, argument)
       elseif cmd == CMD_FREEZE then
-        g_freeze = (a1 ~= 0)
-        if not g_freeze then release(a0) end
+        g_freeze = (argument ~= 0)
+        if not g_freeze then release(target_slot) end
       elseif cmd == CMD_CLEAR then
         unforce()
         g_freeze = false
-        release(a0)
+        release(target_slot)
         mhfu.move_stop()
-        mhfu.write_u32(BR + CB.STATUS, 0)   -- nothing held
-      elseif cmd == CMD_MOVE and (a1 & ARG_OWN) ~= 0 then
-        local ent = entity(a0)
-        local p = ent and port_of(ent)
-        local ok, why = false, nil
-        if p then
-          ok, why = p:move(name_at(BR + CB.NAME, CB.NAME_COUNT),
-                           { force = (a1 & ARG_FORCE) ~= 0, build = mhfu.read_u32(BR + CB.ARG2) })
+        mhfu.write_u32(BLOCK + FIELDS.STATUS, 0)   -- nothing held
+      elseif cmd == CMD_MOVE and (argument & ARG_OWN) ~= 0 then
+        local ent = entity(target_slot)
+        local port = ent and port_of(ent)
+        local ok, reason = false, nil
+        if port then
+          ok, reason = port:move(name_at(BLOCK + FIELDS.NAME, FIELDS.NAME_COUNT),
+                           { force = (argument & ARG_FORCE) ~= 0, build = mhfu.read_u32(BLOCK + FIELDS.ARG2) })
         end
-        mhfu.write_u32(BR + CB.RESULT, ok and 1 or why == "stale" and STALE or 0)
+        mhfu.write_u32(BLOCK + FIELDS.RESULT, ok and 1 or reason == "stale" and STALE or 0)
       elseif cmd == CMD_MOVE then
-        local ent = entity(a0)
+        local ent = entity(target_slot)
         -- a refused move leaves the block's PENDING and STARTED as they were
-        if ent ~= nil then mhfu.move_play(ent, BR + CB.MOVE) end
+        if ent ~= nil then mhfu.move_play(ent, BLOCK + FIELDS.MOVE) end
       end
-      mhfu.write_u32(BR + CB.ACK, seq)
-      mhfu.log(string.format("[cli_bridge] cmd=%d slot=%d a1=%d (seq=%d)%s", cmd, a0, a1, seq,
+      mhfu.write_u32(BLOCK + FIELDS.ACK, seq)
+      mhfu.log(string.format("[cli_bridge] cmd=%d slot=%d a1=%d (seq=%d)%s", cmd, target_slot, argument, seq,
                              g_port and (" via port " .. g_port.name) or ""))
     end
   end
@@ -162,13 +162,13 @@ function cli_bridge_tick()
 
   if g_force ~= nil then
     unfreeze(g_slot)   -- keep the AI tick alive so the forced action keeps (re)playing
-    mhfu.write_u32(BR + CB.STATUS, g_force)   -- the action being held
+    mhfu.write_u32(BLOCK + FIELDS.STATUS, g_force)   -- the action being held
   elseif g_freeze then
     -- halt the AI tick -> the monster holds its current pose
     if g_frozen ~= g_slot then unfreeze(g_frozen) end
     g_frozen = g_slot
-    local f = mhfu.read_u32(ent + OFF_GATE)
-    if (f & FREEZE) ~= FREEZE then mhfu.write_u32(ent + OFF_GATE, f | FREEZE) end
+    local flags = mhfu.read_u32(ent + OFF_GATE)
+    if (flags & FREEZE) ~= FREEZE then mhfu.write_u32(ent + OFF_GATE, flags | FREEZE) end
   end
 end
 
@@ -181,12 +181,12 @@ if not _G.__cli_bridge_installed then
   _G.__cli_bridge_prev_tick = _G.mhfu_tick   -- sandbox has no rawget; plain read is fine
   _G.__cli_bridge_installed = true
   function mhfu_tick()
-    local p = _G.__cli_bridge_prev_tick
-    if p then pcall(p) end
+    local previous_tick = _G.__cli_bridge_prev_tick
+    if previous_tick then pcall(previous_tick) end
     cli_bridge_tick()
   end
 end
 
-mhfu.write_u32(BR + CB.MOVE_STATE, mhfu.move_block())
-mhfu.log(string.format("[cli_bridge] ready, polling 0x%08X%s", BR,
+mhfu.write_u32(BLOCK + FIELDS.MOVE_STATE, mhfu.move_block())
+mhfu.log(string.format("[cli_bridge] ready, polling 0x%08X%s", BLOCK,
                        PORTS and "; ported monsters through mhfu_port" or ""))

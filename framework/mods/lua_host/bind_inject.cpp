@@ -10,8 +10,8 @@ int lb_load_relocated_overlay(lua_State *L)
     const char *path = luaL_checkstring(L, 1);
     int run_inits = lua_isnoneornil(L, 2) ? 0 : lua_toboolean(L, 2);
     static mhfu_ovl_region_t reg;   /* keep alive (region stays mapped) */
-    int rc = mhfu_ovl_load_relocated(path, &reg);
-    if (rc != 0) { lua_pushnil(L); lua_pushinteger(L, rc); return 2; }
+    int status = mhfu_ovl_load_relocated(path, &reg);
+    if (status != 0) { lua_pushnil(L); lua_pushinteger(L, status); return 2; }
     if (run_inits) mhfu_ovl_run_static_inits(&reg);
     lua_pushinteger(L, (lua_Integer)reg.new_load);   /* region_base: the footprint's start */
     lua_pushinteger(L, (lua_Integer)reg.new_load);

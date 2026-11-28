@@ -16,21 +16,21 @@ typedef struct {
     volatile uint32_t forget;                             /* set from any thread */
 } registry_watch_t;
 
-static inline void watch_forget(registry_watch_t *w) { w->forget = 1; }
+static inline void watch_forget(registry_watch_t *watch) { watch->forget = 1; }
 
 /* the start of a poll pass: carries out a forget on the poll's own thread */
-static inline void watch_begin(registry_watch_t *w)
+static inline void watch_begin(registry_watch_t *watch)
 {
-    if (!w->forget) return;
-    w->forget = 0;
-    for (int k = 0; k < MHFU_ENTITY_REGISTRY_COUNT; k++) w->last[k] = 0;
+    if (!watch->forget) return;
+    watch->forget = 0;
+    for (int slot = 0; slot < MHFU_ENTITY_REGISTRY_COUNT; slot++) watch->last[slot] = 0;
 }
 
 /* `cur` is what slot holds (0 for empty): 1 when it is a monster to report */
-static inline int watch_spawned(registry_watch_t *w, int slot, uint32_t cur)
+static inline int watch_spawned(registry_watch_t *watch, int slot, uint32_t cur)
 {
-    if (cur == w->last[slot]) return 0;
-    w->last[slot] = cur;
+    if (cur == watch->last[slot]) return 0;
+    watch->last[slot] = cur;
     return cur != 0;
 }
 

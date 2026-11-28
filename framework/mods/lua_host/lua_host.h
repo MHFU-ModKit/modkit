@@ -34,7 +34,7 @@ void     mhfu_lua_leave(void);
 
 /* --- the event bridge (events.cpp); the exec thread in marshal.h --- */
 /* Runs one marshalled request's Lua; the exec thread's server. */
-void mhfu_lua_serve(mhfu_lua_req_t *q);
+void mhfu_lua_serve(mhfu_lua_req_t *request);
 
 /* Sets mhfu.addr on the table at the top of the stack (addr.cpp). */
 void mhfu_lua_addr_install(lua_State *L);

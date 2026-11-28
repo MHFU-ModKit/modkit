@@ -27,13 +27,13 @@ int mhfu_entity_is_bigmonster(uint32_t ent);
 uint8_t     mhfu_entity_monster_type(uint32_t ent);
 uint16_t    mhfu_entity_hp(uint32_t ent);
 float       mhfu_entity_size(uint32_t ent);
-void        mhfu_entity_set_size(uint32_t ent, float v);       /* every size mirror */
+void        mhfu_entity_set_size(uint32_t ent, float size);       /* every size mirror */
 mhfu_vec3_t mhfu_entity_pos(uint32_t ent);
-void        mhfu_entity_set_pos(uint32_t ent, mhfu_vec3_t p);  /* and the translation row */
+void        mhfu_entity_set_pos(uint32_t ent, mhfu_vec3_t position);  /* and the translation row */
 uint16_t    mhfu_entity_yaw(uint32_t ent);
 void        mhfu_entity_set_yaw(uint32_t ent, uint16_t yaw);
 uint8_t     mhfu_entity_ai_state(uint32_t ent);                /* byte at ENTITY.ANIM_SPEED; 2 = engaged */
-void        mhfu_entity_set_ai_state(uint32_t ent, uint8_t s);
+void        mhfu_entity_set_ai_state(uint32_t ent, uint8_t state);
 int         mhfu_entity_engaged(uint32_t ent);                 /* ENGAGE >= 0.5 */
 void        mhfu_entity_set_engaged(uint32_t ent, int engaged);
 uint16_t    mhfu_entity_section(uint32_t ent);

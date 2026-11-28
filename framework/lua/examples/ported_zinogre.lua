@@ -29,14 +29,15 @@ port.mod("ported_zinogre", function(P)
   }
 
   local last = -GAP
-  zin:brain(function(s)
-    if s.move or not s.native or s.dist < 1500 or s.dist > 3000 or s.tick - last < GAP then
+  zin:brain(function(state)
+    if state.move or not state.native or state.dist < 1500 or state.dist > 3000
+       or state.tick - last < GAP then
       return
     end
-    zin:face(s.px, s.pz)
+    zin:face(state.px, state.pz)
     if zin:move("dash") then
-      last = s.tick
-      P.log("[ported_zinogre] dash at the hunter, %d away", math.floor(s.dist))
+      last = state.tick
+      P.log("[ported_zinogre] dash at the hunter, %d away", math.floor(state.dist))
     end
   end)
 end)

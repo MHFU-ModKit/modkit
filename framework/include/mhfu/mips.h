@@ -102,9 +102,9 @@ static inline uint32_t mips_jalr(uint32_t rs) {
 }
 
 /* R-type with shamt 0. */
-static inline uint32_t mips_r3(uint32_t rd, uint32_t rs, uint32_t rt, uint32_t fn) {
+static inline uint32_t mips_r3(uint32_t rd, uint32_t rs, uint32_t rt, uint32_t function_field) {
     return ((rs & 0x1Fu) << 21) | ((rt & 0x1Fu) << 16)
-         | ((rd & 0x1Fu) << 11) | (fn & 0x3Fu);
+         | ((rd & 0x1Fu) << 11) | (function_field & 0x3Fu);
 }
 
 static inline uint32_t mips_addu(uint32_t rd, uint32_t rs, uint32_t rt) {
@@ -172,24 +172,24 @@ static inline uint32_t mips_sb(uint32_t rt, int16_t off, uint32_t base) {
          | ((uint32_t)(uint16_t)off);
 }
 
-/* LWC1 ft, offset(base): load a float into COP1 register ft. */
-static inline uint32_t mips_lwc1(uint32_t ft, int16_t off, uint32_t base) {
-    return (0x31u << 26) | ((base & 0x1Fu) << 21) | ((ft & 0x1Fu) << 16)
+/* LWC1 fpr, offset(base): load a float into COP1 register fpr. */
+static inline uint32_t mips_lwc1(uint32_t fpr, int16_t off, uint32_t base) {
+    return (0x31u << 26) | ((base & 0x1Fu) << 21) | ((fpr & 0x1Fu) << 16)
          | ((uint32_t)(uint16_t)off);
 }
 
-/* COP1 single precision: fd = fs OP ft; funct 0 add, 1 sub, 2 mul. */
-static inline uint32_t mips_fop_s(uint32_t fd, uint32_t fs, uint32_t ft, uint32_t funct) {
-    return (0x11u << 26) | (0x10u << 21) | ((ft & 0x1Fu) << 16)
-         | ((fs & 0x1Fu) << 11) | ((fd & 0x1Fu) << 6) | (funct & 0x3Fu);
+/* COP1 single precision: dest_fpr = left_fpr OP right_fpr; funct 0 add, 1 sub, 2 mul. */
+static inline uint32_t mips_fop_s(uint32_t dest_fpr, uint32_t left_fpr, uint32_t right_fpr, uint32_t funct) {
+    return (0x11u << 26) | (0x10u << 21) | ((right_fpr & 0x1Fu) << 16)
+         | ((left_fpr & 0x1Fu) << 11) | ((dest_fpr & 0x1Fu) << 6) | (funct & 0x3Fu);
 }
-static inline uint32_t mips_add_s(uint32_t fd, uint32_t fs, uint32_t ft) { return mips_fop_s(fd, fs, ft, 0x00u); }
-static inline uint32_t mips_sub_s(uint32_t fd, uint32_t fs, uint32_t ft) { return mips_fop_s(fd, fs, ft, 0x01u); }
-static inline uint32_t mips_mul_s(uint32_t fd, uint32_t fs, uint32_t ft) { return mips_fop_s(fd, fs, ft, 0x02u); }
+static inline uint32_t mips_add_s(uint32_t dest_fpr, uint32_t left_fpr, uint32_t right_fpr) { return mips_fop_s(dest_fpr, left_fpr, right_fpr, 0x00u); }
+static inline uint32_t mips_sub_s(uint32_t dest_fpr, uint32_t left_fpr, uint32_t right_fpr) { return mips_fop_s(dest_fpr, left_fpr, right_fpr, 0x01u); }
+static inline uint32_t mips_mul_s(uint32_t dest_fpr, uint32_t left_fpr, uint32_t right_fpr) { return mips_fop_s(dest_fpr, left_fpr, right_fpr, 0x02u); }
 
-/* MFC1 rt, fs: the raw bits of COP1 register fs into GPR rt. */
-static inline uint32_t mips_mfc1(uint32_t rt, uint32_t fs) {
-    return (0x11u << 26) | ((rt & 0x1Fu) << 16) | ((fs & 0x1Fu) << 11);
+/* MFC1 rt, fpr: the raw bits of COP1 register fpr into GPR rt. */
+static inline uint32_t mips_mfc1(uint32_t rt, uint32_t fpr) {
+    return (0x11u << 26) | ((rt & 0x1Fu) << 16) | ((fpr & 0x1Fu) << 11);
 }
 
 #endif /* MHFU_MIPS_H */

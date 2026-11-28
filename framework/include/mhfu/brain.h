@@ -52,7 +52,7 @@ typedef struct {
 int mhfu_brain_install(const char *path);
 
 /* The words of a MHFU_BRAIN_E_* code. */
-const char *mhfu_brain_error(int rc);
+const char *mhfu_brain_error(int status);
 
 /* row's install into out; 0 if the row has none. */
 int mhfu_brain_status(int row, mhfu_brain_status_t *out);

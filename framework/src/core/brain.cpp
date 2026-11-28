@@ -40,24 +40,24 @@ static uint32_t slot_of(uint32_t row)
 
 static uint32_t row_addr(uint32_t row) { return MHFU_SCRIPT_HEADERS + row * MHFU_SPECIES_STRIDE; }
 
-/* The words of r's row inside [buf, buf + bytes) to the image, logged when any moved. */
-static void apply(brain_rec_t *r, uint32_t buf, uint32_t bytes)
+/* The words of record's row inside [chunk_addr, chunk_addr + bytes) to the image, logged when any moved. */
+static void apply(brain_rec_t *record, uint32_t chunk_addr, uint32_t bytes)
 {
-    const uint32_t at = row_addr(r->view.row);
+    const uint32_t row_address = row_addr(record->view.row);
     uint32_t mask = 0;
-    const int n = brain_patch_row((const uint8_t *)(uintptr_t)r->file, &r->view, r->load,
-                                  (uint8_t *)(uintptr_t)at, at, buf, bytes, &mask);
-    if (!n) return;
-    r->patched += (uint32_t)n;
+    const int patch_count = brain_patch_row((const uint8_t *)(uintptr_t)record->file, &record->view, record->load,
+                                  (uint8_t *)(uintptr_t)row_address, row_address, chunk_addr, bytes, &mask);
+    if (!patch_count) return;
+    record->patched += (uint32_t)patch_count;
     mhfu_log("[brain] row %u: %d word(s) to image 0x%08X, map types 0x%05X, in 0x%08X+0x%X",
-             (unsigned)r->view.row, n, (unsigned)r->load, (unsigned)mask, (unsigned)buf,
+             (unsigned)record->view.row, patch_count, (unsigned)record->load, (unsigned)mask, (unsigned)chunk_addr,
              (unsigned)bytes);
 }
 
-static void on_chunk(uint32_t buf, uint32_t bytes)
+static void on_chunk(uint32_t chunk_addr, uint32_t bytes)
 {
-    const uint32_t n = g_count;
-    for (uint32_t i = 0; i < n; i++) apply(live(i), buf, bytes);
+    const uint32_t slot_count = g_count;
+    for (uint32_t slot = 0; slot < slot_count; slot++) apply(live(slot), chunk_addr, bytes);
 }
 
 /* The container into its route's memory, at install, not at the first quest-load patch: the read
@@ -70,15 +70,15 @@ static uint32_t stage(const char *path, uint32_t *size, int *route)
     *route = plan.route;
     if (plan.route == BRAIN_STAGE_RAW) return mhfu_xram_stage_file(path, size);
     uint32_t taken = 0;
-    const uint32_t at = mhfu_xram_stage_part(path, plan.budget, size, &taken);
-    g_taken += at ? taken : 0;
-    return at;
+    const uint32_t address = mhfu_xram_stage_part(path, plan.budget, size, &taken);
+    g_taken += address ? taken : 0;
+    return address;
 }
 
-static int fail(const char *path, int rc)
+static int fail(const char *path, int status)
 {
-    mhfu_log("[brain] %s: %s", path, brain_error_text(rc));
-    return rc;
+    mhfu_log("[brain] %s: %s", path, brain_error_text(status));
+    return status;
 }
 
 extern "C" int mhfu_brain_install(const char *path)
@@ -89,13 +89,13 @@ extern "C" int mhfu_brain_install(const char *path)
     uint8_t head[BRAIN_HEAD];
     if (mhfu_xram_peek(path, head, sizeof(head)) != sizeof(head))
         return fail(path, MHFU_BRAIN_E_STAGE);
-    brain_view_t v;
-    int rc = brain_head(head, sizeof(head), BRAIN_ROWS, &v);
-    if (rc) return fail(path, rc);
-    uint32_t slot = slot_of(v.row);
-    if (slot < g_count && brain_same(&live(slot)->view, &v)) {
-        mhfu_log("[brain] row %u id %08X unchanged", (unsigned)v.row, (unsigned)v.id);
-        return (int)v.row;
+    brain_view_t view;
+    int status = brain_head(head, sizeof(head), BRAIN_ROWS, &view);
+    if (status) return fail(path, status);
+    uint32_t slot = slot_of(view.row);
+    if (slot < g_count && brain_same(&live(slot)->view, &view)) {
+        mhfu_log("[brain] row %u id %08X unchanged", (unsigned)view.row, (unsigned)view.id);
+        return (int)view.row;
     }
     if (slot == MHFU_BRAIN_MAX) return fail(path, MHFU_BRAIN_E_FULL);
 
@@ -103,14 +103,14 @@ extern "C" int mhfu_brain_install(const char *path)
     int route = 0;
     const uint32_t file = stage(path, &size, &route);   /* a failed install keeps it */
     if (!file) return fail(path, MHFU_BRAIN_E_STAGE);
-    rc = brain_check((const uint8_t *)(uintptr_t)file, size, BRAIN_ROWS, &v);
-    if (rc) return fail(path, rc);
+    status = brain_check((const uint8_t *)(uintptr_t)file, size, BRAIN_ROWS, &view);
+    if (status) return fail(path, status);
 
-    slot = slot_of(v.row);   /* the file may have changed since the head was read */
+    slot = slot_of(view.row);   /* the file may have changed since the head was read */
     if (slot == MHFU_BRAIN_MAX) return fail(path, MHFU_BRAIN_E_FULL);
-    const uint32_t load = file + v.image;
-    rc = brain_relocate((uint8_t *)(uintptr_t)file, &v, load);
-    if (rc) return fail(path, rc);
+    const uint32_t load = file + view.image;
+    status = brain_relocate((uint8_t *)(uintptr_t)file, &view, load);
+    if (status) return fail(path, status);
     if (!s_listening) {
         if (mhfu_ai_on_chunk(on_chunk) != 0) return fail(path, MHFU_BRAIN_E_HOOK);
         s_listening = 1;
@@ -120,11 +120,11 @@ extern "C" int mhfu_brain_install(const char *path)
     brain_rec_t old = {};
     if (!fresh) old = *live(slot);
     const uint32_t next = fresh ? 0 : 1 - g_cur[slot];
-    brain_rec_t *r = &g_rec[slot][next];
-    r->file = file;
-    r->load = load;
-    r->view = v;
-    r->patched = 0;
+    brain_rec_t *record = &g_rec[slot][next];
+    record->file = file;
+    record->load = load;
+    record->view = view;
+    record->patched = 0;
     __asm__ __volatile__("" ::: "memory");   /* the record, then the flip */
     g_cur[slot] = next;
     __asm__ __volatile__("" ::: "memory");
@@ -133,30 +133,30 @@ extern "C" int mhfu_brain_install(const char *path)
     /* the row now: back to native what the replaced install pointed at, then to this image */
     if (!fresh)
         brain_unpatch_row((const uint8_t *)(uintptr_t)old.file, &old.view, old.load,
-                          (uint8_t *)(uintptr_t)row_addr(v.row));
+                          (uint8_t *)(uintptr_t)row_addr(view.row));
     mhfu_log("[brain] row %u id %08X image 0x%08X %u bytes, staged %s, partition kept %u of %u",
-             (unsigned)v.row, (unsigned)v.id, (unsigned)load, (unsigned)v.size,
+             (unsigned)view.row, (unsigned)view.id, (unsigned)load, (unsigned)view.size,
              brain_stage_name(route), (unsigned)g_taken, (unsigned)BRAIN_STAGE_PART_MAX);
-    apply(r, row_addr(v.row), 4 * BRAIN_WORDS);
-    return (int)v.row;
+    apply(record, row_addr(view.row), 4 * BRAIN_WORDS);
+    return (int)view.row;
 }
 
-extern "C" const char *mhfu_brain_error(int rc) { return brain_error_text(rc); }
+extern "C" const char *mhfu_brain_error(int status) { return brain_error_text(status); }
 
 extern "C" int mhfu_brain_status(int row, mhfu_brain_status_t *out)
 {
     if (!out || row < 0) return 0;
-    const uint32_t n = g_count;
-    for (uint32_t i = 0; i < n; i++) {
-        const brain_rec_t *r = live(i);
-        if (r->view.row != (uint32_t)row) continue;
-        out->id = r->view.id;
-        out->image = r->load;
-        out->size = r->view.size;
-        out->headers = r->view.npatches;
-        out->patched = r->patched;
-        out->words = brain_row_words((const uint8_t *)(uintptr_t)row_addr((uint32_t)row), r->load,
-                                     r->view.size);
+    const uint32_t slot_count = g_count;
+    for (uint32_t slot = 0; slot < slot_count; slot++) {
+        const brain_rec_t *record = live(slot);
+        if (record->view.row != (uint32_t)row) continue;
+        out->id = record->view.id;
+        out->image = record->load;
+        out->size = record->view.size;
+        out->headers = record->view.npatches;
+        out->patched = record->patched;
+        out->words = brain_row_words((const uint8_t *)(uintptr_t)row_addr((uint32_t)row), record->load,
+                                     record->view.size);
         return 1;
     }
     return 0;
