@@ -34,38 +34,39 @@ def sections() -> dict[str, set[str]]:
         if SECTION.match(line):
             here = line
             found[here] = set()
-        elif m := tool.FUNC.match(line):
-            found[here].add(m[1])
+        elif match := tool.FUNC.match(line):
+            found[here].add(match[1])
     return found
 
 
 def run(lua: Any, code: str) -> Any:
     stub = "".join(
-        f"do local f = mhfu.{fn}; mhfu.{fn} = function(...) f(...); return {value} end end\n"
-        for fn, value in RETURNS.items()
+        f"do local original = mhfu.{func_name}; "
+        f"mhfu.{func_name} = function(...) original(...); return {value} end end\n"
+        for func_name, value in RETURNS.items()
     )
     lua.execute(stub + code)
-    m = lua.globals().mhfu
-    for call in list(m.calls.values()):
+    api = lua.globals().mhfu
+    for call in list(api.calls.values()):
         if call[1] in HANDLERS:
             call[2](*HANDLERS[call[1]])
-    return m
+    return api
 
 
 @pytest.mark.parametrize(
-    ("name", "code"), EXAMPLES, ids=[f"{n}-{i}" for i, (n, _) in enumerate(EXAMPLES)]
+    ("name", "code"), EXAMPLES, ids=[f"{name}-{index}" for index, (name, _) in enumerate(EXAMPLES)]
 )
 def test_example_calls_its_function(lua: Any, name: str, code: str) -> None:
-    m = run(lua, code)
-    called = [c[1] for c in m.calls.values()]
+    api = run(lua, code)
+    called = [call[1] for call in api.calls.values()]
     if name == "log":  # the fake keeps log lines apart from calls
-        called += ["log"] * len(m.logs)
+        called += ["log"] * len(api.logs)
     assert name in called
 
 
 def test_every_section_has_an_example() -> None:
     documented = {name for name, _ in EXAMPLES}
-    bare = [s for s, funcs in sections().items() if not funcs & documented]
+    bare = [section for section, funcs in sections().items() if not funcs & documented]
     assert not bare
     assert len(sections()) >= 19
 

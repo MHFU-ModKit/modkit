@@ -44,16 +44,16 @@ def components(root: Path) -> tuple[Component, ...]:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))["component"]
         return tuple(
             Component(
-                name=c["name"],
-                source=c["source"],
-                spdx=c["spdx"],
-                text=bool(c["text"]),
-                libs=tuple(c.get("libs", ())),
-                dirs=tuple(c.get("dirs", ())),
-                copyright=tuple(c["copyright"]),
-                notice=str(c.get("notice", "")).strip(),
+                name=entry["name"],
+                source=entry["source"],
+                spdx=entry["spdx"],
+                text=bool(entry["text"]),
+                libs=tuple(entry.get("libs", ())),
+                dirs=tuple(entry.get("dirs", ())),
+                copyright=tuple(entry["copyright"]),
+                notice=str(entry.get("notice", "")).strip(),
             )
-            for c in raw
+            for entry in raw
         )
     except (OSError, KeyError, tomllib.TOMLDecodeError) as err:
         raise NoticeError(f"{path}: {err!r}") from err
@@ -61,7 +61,7 @@ def components(root: Path) -> tuple[Component, ...]:
 
 def licence_ids(parts: tuple[Component, ...]) -> list[str]:
     """The ids whose texts the zip carries: the repo's own plus every component with `text`."""
-    return sorted({OWN_LICENCE, *(c.spdx for c in parts if c.text)})
+    return sorted({OWN_LICENCE, *(part.spdx for part in parts if part.text)})
 
 
 def render(parts: tuple[Component, ...]) -> str:
@@ -70,14 +70,14 @@ def render(parts: tuple[Component, ...]) -> str:
         "The PRXs statically link the components below. The licence texts are in LICENSES/.",
         "",
     ]
-    for c in parts:
+    for part in parts:
         out += [
-            f"{c.name} - {c.spdx}",
-            f"  Source: {c.source}",
-            *(f"  {line}" for line in c.copyright),
+            f"{part.name} - {part.spdx}",
+            f"  Source: {part.source}",
+            *(f"  {line}" for line in part.copyright),
         ]
-        if c.notice:
-            out += ["", *(f"  {line}" if line else "" for line in c.notice.splitlines())]
+        if part.notice:
+            out += ["", *(f"  {line}" if line else "" for line in part.notice.splitlines())]
         out.append("")
     return "\n".join(out)
 
@@ -95,8 +95,8 @@ def linked_libs(makefile: str) -> set[str]:
 def uncovered(root: Path) -> list[str]:
     """Linked libraries and third_party directories no component names."""
     parts = components(root)
-    named = {lib for c in parts for lib in c.libs}
-    dirs = {d for c in parts for d in c.dirs}
+    named = {lib for part in parts for lib in part.libs}
+    dirs = {directory for part in parts for directory in part.dirs}
     linked = linked_libs((root / MAKEFILE).read_text(encoding="utf-8"))
-    vendored = {p.name for p in (root / THIRD_PARTY).iterdir() if p.is_dir()}
-    return sorted((linked - named) | {f"third_party/{d}" for d in vendored - dirs})
+    vendored = {path.name for path in (root / THIRD_PARTY).iterdir() if path.is_dir()}
+    return sorted((linked - named) | {f"third_party/{name}" for name in vendored - dirs})

@@ -55,22 +55,22 @@ INVALID = [
 
 @pytest.mark.parametrize("message", VALID)
 def test_hook_accepts(message: str) -> None:
-    assert commits.check(message, SCOPES, ci=False) == []
+    assert commits.check(message, SCOPES, in_ci=False) == []
 
 
 @pytest.mark.parametrize("message", INVALID)
 def test_hook_rejects(message: str) -> None:
-    assert commits.check(message, SCOPES, ci=False)
+    assert commits.check(message, SCOPES, in_ci=False)
 
 
 def test_ci_rejects_autosquash() -> None:
-    assert commits.check("fixup! feat(alpha): x", SCOPES, ci=True)
-    assert commits.check("squash! feat(alpha): x", SCOPES, ci=True)
+    assert commits.check("fixup! feat(alpha): x", SCOPES, in_ci=True)
+    assert commits.check("squash! feat(alpha): x", SCOPES, in_ci=True)
 
 
 @pytest.mark.parametrize("message", ["Merge the two loaders into one", "merge: x"])
 def test_ci_rejects_merge_titled(message: str) -> None:
-    assert commits.check(message, SCOPES, ci=True)
+    assert commits.check(message, SCOPES, in_ci=True)
 
 
 def test_ci_one_parent_merge_title(repo: GitRepo, capsys: pytest.CaptureFixture[str]) -> None:
@@ -103,13 +103,13 @@ def test_hook_scopes_come_from_registry(
 @pytest.fixture
 def repo(git_repo: GitRepo, registry_root: Path) -> GitRepo:
     files = {
-        p.relative_to(registry_root).as_posix(): p.read_text(encoding="utf-8")
-        for p in registry_root.rglob("*")
-        if p.is_file()
+        path.relative_to(registry_root).as_posix(): path.read_text(encoding="utf-8")
+        for path in registry_root.rglob("*")
+        if path.is_file()
     }
-    for d in registry_root.rglob("*"):  # git keeps no empty dirs
-        if d.is_dir():
-            files[f"{d.relative_to(registry_root).as_posix()}/.keep"] = ""
+    for directory in registry_root.rglob("*"):  # git keeps no empty dirs
+        if directory.is_dir():
+            files[f"{directory.relative_to(registry_root).as_posix()}/.keep"] = ""
     git_repo.commit(files, "chore(repo): base")
     return git_repo
 

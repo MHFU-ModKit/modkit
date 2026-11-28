@@ -84,9 +84,9 @@ def test_marker_without_break(repo: GitRepo, capsys: pytest.CaptureFixture[str])
 
 
 def test_merge_does_not_mark(repo: GitRepo) -> None:
-    a = repo.commit({INIT: 'def f(a, b):\n    """Doc."""\n'}, "fix(alpha): sig")
+    fix_commit = repo.commit({INIT: 'def f(a, b):\n    """Doc."""\n'}, "fix(alpha): sig")
     base = repo.git("rev-parse", "base")
-    repo.commit({"x.txt": "x"}, "feat(alpha)!: merge", parents=[a, base])
+    repo.commit({"x.txt": "x"}, "feat(alpha)!: merge", parents=[fix_commit, base])
     assert api.run("base") == 1
 
 
@@ -126,12 +126,12 @@ def test_cli(repo: GitRepo) -> None:
 def schema_repo(git_repo: GitRepo, registry_root: Path) -> GitRepo:
     """beta carries a schema and, as the registry sees it, depends on alpha."""
     shutil.copytree(registry_root, git_repo.path, dirs_exist_ok=True)
-    cfg = git_repo.path / "release-please-config.json"
-    data = json.loads(cfg.read_text(encoding="utf-8"))
-    x = data["packages"]["apps/beta"]["x-modkit"]
-    x["schemas"] = [{"name": "s", "load": "m:load", "corpus": ["apps/beta/*.toml"]}]
-    x["depends"] = ["alpha"]
-    cfg.write_text(json.dumps(data), encoding="utf-8")
+    config_path = git_repo.path / "release-please-config.json"
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    modkit = data["packages"]["apps/beta"]["x-modkit"]
+    modkit["schemas"] = [{"name": "s", "load": "m:load", "corpus": ["apps/beta/*.toml"]}]
+    modkit["depends"] = ["alpha"]
+    config_path.write_text(json.dumps(data), encoding="utf-8")
     base = git_repo.commit({INIT: GOOD}, "chore(repo): base")
     git_repo.branch("base", base)
     return git_repo
@@ -140,13 +140,19 @@ def schema_repo(git_repo: GitRepo, registry_root: Path) -> GitRepo:
 @pytest.fixture
 def schema_runs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     runs: list[str] = []
-    monkeypatch.setattr(api_schema, "check", lambda m, base, head: runs.append(m.name) or [])
+    monkeypatch.setattr(
+        api_schema, "check", lambda module, base, head: runs.append(module.name) or []
+    )
     deps = {"packages/alpha/": {"alpha", "beta"}, "framework/": {"framework"}}
     monkeypatch.setattr(
         api,
         "affected_modules",
         lambda reg, files: {
-            m for f in files for p, ms in deps.items() if f.startswith(p) for m in ms
+            name
+            for file in files
+            for prefix, names in deps.items()
+            if file.startswith(prefix)
+            for name in names
         },
     )
     return runs

@@ -23,22 +23,24 @@ def resolve(spec: str) -> Callable[..., Any]:
 
 
 def _corpus(schema: Schema, root: Path) -> list[Path]:
-    return sorted({p for pattern in schema.corpus for p in root.glob(pattern) if p.is_file()})
+    return sorted(
+        {path for pattern in schema.corpus for path in root.glob(pattern) if path.is_file()}
+    )
 
 
 def _check_schema(module: Module, schema: Schema, base_root: Path) -> list[Finding]:
     try:
         load = resolve(schema.load)
         dump = resolve(schema.dump) if schema.dump else None
-    except (ImportError, AttributeError) as e:
-        return [Finding(module.name, "break", f"{schema.name}: loader is gone: {e}")]
+    except (ImportError, AttributeError) as error:
+        return [Finding(module.name, "break", f"{schema.name}: loader is gone: {error}")]
     out: list[Finding] = []
     for file in _corpus(schema, base_root):
         rel = file.relative_to(base_root).as_posix()
         try:
             loaded = load(file)
-        except Exception as e:  # noqa: BLE001  # any loader failure is the finding
-            msg = f"{schema.name}: {rel} no longer loads: {type(e).__name__}: {e}"
+        except Exception as error:  # noqa: BLE001  # any loader failure is the finding
+            msg = f"{schema.name}: {rel} no longer loads: {type(error).__name__}: {error}"
             out.append(Finding(module.name, "break", msg, rel))
             continue
         if dump is not None and dump(loaded) != file.read_text(encoding="utf-8"):
@@ -49,4 +51,6 @@ def _check_schema(module: Module, schema: Schema, base_root: Path) -> list[Findi
 
 def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
     """Base corpus files that no longer load or round-trip at head."""
-    return [f for s in module.schemas for f in _check_schema(module, s, base_root)]
+    return [
+        finding for schema in module.schemas for finding in _check_schema(module, schema, base_root)
+    ]

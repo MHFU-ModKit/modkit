@@ -17,9 +17,9 @@ def _reg(root: Path) -> Registry:
 
 
 def _outputs(**tags: str) -> dict[str, str]:
-    paths = [p.replace("_", "/") for p in tags]
+    paths = [tag_key.replace("_", "/") for tag_key in tags]
     return {"paths_released": json.dumps(paths)} | {
-        f"{p}--tag_name": tag for p, tag in zip(paths, tags.values(), strict=True)
+        f"{path}--tag_name": tag for path, tag in zip(paths, tags.values(), strict=True)
     }
 
 
@@ -29,7 +29,7 @@ def _leg(module: str, tag: str, **needs: bool) -> dict[str, object]:
 
 def _complete(reg: Registry) -> release.ListAssets:
     def assets_of(tag: str) -> list[str]:
-        module = next(m for m in reg.modules if bundle.tag(m) == tag)
+        module = next(mod for mod in reg.modules if bundle.tag(mod) == tag)
         return [bundle.docs_name(module), "x.whl", "mhfu_framework-0.1.0.zip"]
 
     return assets_of

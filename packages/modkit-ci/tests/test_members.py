@@ -19,13 +19,16 @@ pytestmark = pytest.mark.skipif(
 def members() -> list[Path]:
     globs = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["tool"]["uv"]["workspace"]
     return sorted(
-        p for g in globs["members"] for p in ROOT.glob(g) if (p / "pyproject.toml").is_file()
+        path
+        for pattern in globs["members"]
+        for path in ROOT.glob(pattern)
+        if (path / "pyproject.toml").is_file()
     )
 
 
 def test_members_are_modules_or_private() -> None:
     reg = registry.load(ROOT)
-    module_paths = {m.path for m in reg.modules}
+    module_paths = {module.path for module in reg.modules}
     for path in members():
         rel = path.relative_to(ROOT).as_posix()
         project = tomllib.loads((path / "pyproject.toml").read_text("utf-8"))["project"]
@@ -35,8 +38,10 @@ def test_members_are_modules_or_private() -> None:
 
 def test_lock_members_match_directories() -> None:
     reg = registry.load(ROOT)
-    ws = affected.workspace(reg, ROOT / "uv.lock")
-    assert {p for p, _ in ws.values()} == {p.relative_to(ROOT).as_posix() for p in members()}
+    members_by_name = affected.workspace(reg, ROOT / "uv.lock")
+    assert {path for path, _ in members_by_name.values()} == {
+        path.relative_to(ROOT).as_posix() for path in members()
+    }
 
 
 def test_mhp_formats_dependents() -> None:
@@ -67,7 +72,7 @@ def test_ci_package_means_all() -> None:
     reg = registry.load(ROOT)
     result = affected.compute(reg, ["packages/modkit-ci/src/modkit_ci/cli.py"], ROOT / "uv.lock")
     assert result.all
-    assert {"modkit-ci", "modkit-testing"} <= {u.name for u in result.units}
+    assert {"modkit-ci", "modkit-testing"} <= {unit.name for unit in result.units}
 
 
 def test_port_lua_affects_its_users() -> None:

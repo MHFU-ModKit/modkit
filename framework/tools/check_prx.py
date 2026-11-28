@@ -40,14 +40,14 @@ def _bytes_at(elf: ELFFile, addr: int, size: int) -> bytes:
 
 def _cstr(elf: ELFFile, addr: int) -> str:
     out = b""
-    while (c := _bytes_at(elf, addr + len(out), 1)) not in (b"", b"\0"):
-        out += c
+    while (char := _bytes_at(elf, addr + len(out), 1)) not in (b"", b"\0"):
+        out += char
     return out.decode("ascii", "replace")
 
 
 def memsz(elf: ELFFile) -> int:
     """`p_memsz` of the PT_LOAD segment."""
-    loads = [s for s in elf.iter_segments() if s["p_type"] == "PT_LOAD"]
+    loads = [segment for segment in elf.iter_segments() if segment["p_type"] == "PT_LOAD"]
     if len(loads) != 1:
         raise ValueError(f"expected one PT_LOAD, found {len(loads)}")
     return int(loads[0]["p_memsz"])
@@ -103,8 +103,8 @@ def kernel_problems(elf: ELFFile) -> list[str]:
 
 def check(path: Path, budget: int, *, kernel: bool = False) -> list[str]:
     """All problems of the PRX at `path`; empty when it passes."""
-    with path.open("rb") as f:
-        elf = ELFFile(f)
+    with path.open("rb") as file:
+        elf = ELFFile(file)
         size = memsz(elf)
         problems = [f"memsz {size} over budget {budget}"] if size > budget else []
         problems += syslib_problems(elf)
@@ -114,16 +114,18 @@ def check(path: Path, budget: int, *, kernel: bool = False) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--kernel", action="store_true", help="a kernel bootstrap: check its imports")
-    ap.add_argument("prx", type=Path)
-    ap.add_argument("budget", type=int, help="ceiling on PT_LOAD p_memsz, bytes")
-    args = ap.parse_args(argv)
-    with args.prx.open("rb") as f:
-        print(f"{args.prx}: memsz {memsz(ELFFile(f))} of {args.budget}")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--kernel", action="store_true", help="a kernel bootstrap: check its imports"
+    )
+    parser.add_argument("prx", type=Path)
+    parser.add_argument("budget", type=int, help="ceiling on PT_LOAD p_memsz, bytes")
+    args = parser.parse_args(argv)
+    with args.prx.open("rb") as file:
+        print(f"{args.prx}: memsz {memsz(ELFFile(file))} of {args.budget}")
     problems = check(args.prx, args.budget, kernel=args.kernel)
-    for p in problems:
-        print(f"{args.prx}: {p}", file=sys.stderr)
+    for problem in problems:
+        print(f"{args.prx}: {problem}", file=sys.stderr)
     return 1 if problems else 0
 
 

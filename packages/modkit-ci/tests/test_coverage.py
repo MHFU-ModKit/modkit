@@ -23,11 +23,15 @@ def toml(floor: int | None) -> str:
 
 def snapshot(root: Path) -> dict[str, str | None]:
     files: dict[str, str | None] = {
-        p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
-        for p in root.rglob("*")
-        if p.is_file()
+        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+        for path in root.rglob("*")
+        if path.is_file()
     }
-    files |= {f"{p.relative_to(root).as_posix()}/.keep": "" for p in root.rglob("*") if p.is_dir()}
+    files |= {
+        f"{path.relative_to(root).as_posix()}/.keep": ""
+        for path in root.rglob("*")
+        if path.is_dir()
+    }
     return files
 
 
@@ -68,7 +72,7 @@ def test_excludes_grew() -> None:
         "n": frozenset("x"),
     }
     found = coverage.check_excludes(base, head)
-    assert [(f.module, f.message) for f in found] == [
+    assert [(finding.module, finding.message) for finding in found] == [
         ("a", "coverage excludes grew: run.omit: b.py")
     ]
     assert coverage.check_excludes(head, base) == []

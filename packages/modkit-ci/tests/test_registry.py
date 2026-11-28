@@ -18,15 +18,15 @@ Edit = Callable[[dict[str, Any]], None]
 
 
 def edited(root: Path, edit: Edit) -> Path:
-    cfg = json.loads((root / CONFIG).read_text())
-    edit(cfg["packages"])
-    (root / CONFIG).write_text(json.dumps(cfg))
+    config = json.loads((root / CONFIG).read_text())
+    edit(config["packages"])
+    (root / CONFIG).write_text(json.dumps(config))
     return root
 
 
 def test_load(registry_root: Path) -> None:
     reg = registry.load(registry_root)
-    assert [m.name for m in reg.modules] == ["framework", "alpha", "sub", "beta"]
+    assert [module.name for module in reg.modules] == ["framework", "alpha", "sub", "beta"]
     alpha = reg.get("alpha")
     assert alpha.paths == ("packages/alpha", "data")
     assert alpha.version == "0.1.0"
@@ -66,7 +66,7 @@ def test_load_uses_find_root(registry_root: Path, monkeypatch: pytest.MonkeyPatc
 
 def test_real_repo_loads() -> None:
     reg = registry.load(registry.find_root(Path(__file__)))
-    assert [m.name for m in reg.modules] == [
+    assert [module.name for module in reg.modules] == [
         "framework",
         "mhfu",
         "mhfu-port",
@@ -78,7 +78,7 @@ def test_real_repo_loads() -> None:
         "ppsspp",
     ]
     assert reg.get("framework").depends == ("mhfu", "mhfu-port")
-    assert {s.name for s in reg.get("mhfu").schemas} == {"brain-file"}
+    assert {schema.name for schema in reg.get("mhfu").schemas} == {"brain-file"}
 
 
 def who(module: Module | None) -> str | None:
@@ -110,22 +110,22 @@ def test_release_owner(registry_root: Path) -> None:
 
 
 def _set(path: str, key: str, value: Any) -> Edit:
-    def edit(pk: dict[str, Any]) -> None:
-        pk[path][key] = value
+    def edit(raw: dict[str, Any]) -> None:
+        raw[path][key] = value
 
     return edit
 
 
-def _x(path: str, key: str, value: Any) -> Edit:
-    def edit(pk: dict[str, Any]) -> None:
-        pk[path].setdefault("x-modkit", {})[key] = value
+def _extra(path: str, key: str, value: Any) -> Edit:
+    def edit(raw: dict[str, Any]) -> None:
+        raw[path].setdefault("x-modkit", {})[key] = value
 
     return edit
 
 
 def _drop(path: str, key: str) -> Edit:
-    def edit(pk: dict[str, Any]) -> None:
-        del pk[path][key]
+    def edit(raw: dict[str, Any]) -> None:
+        del raw[path][key]
 
     return edit
 
@@ -141,14 +141,14 @@ CASES = {
     "duplicate component": _set("apps/beta", "component", "alpha"),
     "component repo": _set("apps/beta", "component", REPO),
     "bad release type": _set("apps/beta", "release-type", "node"),
-    "unknown key": _x("apps/beta", "colour", "red"),
-    "unknown dependency": _x("apps/beta", "depends", ["ghost"]),
-    "api lua without lua": _x("apps/beta", "api", ["lua"]),
-    "unknown api": _x("apps/beta", "api", ["rust"]),
-    "path not a dir": _x("apps/beta", "paths", ["nowhere"]),
-    "lua dir missing": _x("apps/beta", "lua", ["nowhere"]),
-    "schema without load": _x("apps/beta", "schemas", [{"name": "s", "corpus": []}]),
-    "qt not a bool": _x("apps/beta", "qt", "yes"),
+    "unknown key": _extra("apps/beta", "colour", "red"),
+    "unknown dependency": _extra("apps/beta", "depends", ["ghost"]),
+    "api lua without lua": _extra("apps/beta", "api", ["lua"]),
+    "unknown api": _extra("apps/beta", "api", ["rust"]),
+    "path not a dir": _extra("apps/beta", "paths", ["nowhere"]),
+    "lua dir missing": _extra("apps/beta", "lua", ["nowhere"]),
+    "schema without load": _extra("apps/beta", "schemas", [{"name": "s", "corpus": []}]),
+    "qt not a bool": _extra("apps/beta", "qt", "yes"),
 }
 
 
@@ -185,7 +185,7 @@ def test_cli_json(registry_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.chdir(registry_root)
     assert cli.main(["registry", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)
-    assert [r["name"] for r in rows] == ["framework", "alpha", "sub", "beta"]
+    assert [row["name"] for row in rows] == ["framework", "alpha", "sub", "beta"]
 
 
 def test_cli_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

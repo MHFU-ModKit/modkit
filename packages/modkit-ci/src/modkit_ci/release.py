@@ -105,8 +105,8 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `release-plan` command."""
-    p = sub.add_parser("release-plan", help="the asset legs of a release run, as JSON")
-    p.add_argument("--outputs", help="release-please-action's outputs as JSON (push)")
-    p.add_argument("--module", help="module name or path to re-run (dispatch)")
-    p.add_argument("--tag", help="tag of the dispatched module, default the manifest's")
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("release-plan", help="the asset legs of a release run, as JSON")
+    parser.add_argument("--outputs", help="release-please-action's outputs as JSON (push)")
+    parser.add_argument("--module", help="module name or path to re-run (dispatch)")
+    parser.add_argument("--tag", help="tag of the dispatched module, default the manifest's")
+    parser.set_defaults(func=_cmd)

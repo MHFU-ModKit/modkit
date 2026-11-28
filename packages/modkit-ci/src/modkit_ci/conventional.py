@@ -29,7 +29,7 @@ def header(message: str) -> Header | None:
     if match is None or not match["delim"] or not (match["subject"] or "").strip():
         return None
     raw = match["scope"].strip("()")
-    scopes = tuple(s.strip() for s in raw.split(",") if s.strip())
+    scopes = tuple(scope.strip() for scope in raw.split(",") if scope.strip())
     return Header(match["type"], scopes, "!" in match["delim"], match["subject"].strip())
 
 
