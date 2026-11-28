@@ -13,7 +13,7 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `bundle` command."""
-    p = sub.add_parser("bundle", help="assemble a module's release assets")
-    p.add_argument("module")
-    p.add_argument("--out", required=True)
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("bundle", help="assemble a module's release assets")
+    parser.add_argument("module")
+    parser.add_argument("--out", required=True)
+    parser.set_defaults(func=_cmd)

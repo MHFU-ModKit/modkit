@@ -44,7 +44,7 @@ def workspace(registry: Registry, lock: Path) -> dict[str, tuple[str, frozenset[
 
 def _cmd(args: argparse.Namespace) -> int:
     # stub: everything is affected until the real computation lands
-    names = sorted(m.name for m in load().modules)
+    names = sorted(module.name for module in load().modules)
     if args.output == "json":
         print(json.dumps({"all": True, "modules": names, "units": names}))
     elif args.output == "github":
@@ -57,9 +57,9 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `affected` command."""
-    p = sub.add_parser("affected", help="modules and units a change touches")
-    group = p.add_mutually_exclusive_group(required=True)
+    parser = sub.add_parser("affected", help="modules and units a change touches")
+    group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--base")
     group.add_argument("--all", action="store_true")
-    p.add_argument("--output", choices=["text", "json", "github"], default="text")
-    p.set_defaults(func=_cmd)
+    parser.add_argument("--output", choices=["text", "json", "github"], default="text")
+    parser.set_defaults(func=_cmd)
