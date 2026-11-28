@@ -199,7 +199,8 @@ def _func(
         name=name,
         params=tuple(_param(arg, aliases) for arg in extends.get("args", [])),
         returns=tuple(
-            _typed(str(ret.get("view", "any")), aliases) for ret in extends.get("returns", [])
+            _typed(str(returned.get("view", "any")), aliases)
+            for returned in extends.get("returns", [])
         ),
         desc=_prose(str(member.get("rawdesc", ""))),
         examples=_examples(root, str(member["file"]), line, cache),
@@ -422,10 +423,10 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
         if name not in base_classes and not new_class.desc:
             add("doc", f"class {name} has no description", new_class)
 
-    old_v, new_v = _version(base), _version(head)
-    if _signature(base) != _signature(head) and old_v is not None and new_v is not None:
-        if new_v <= old_v:
-            add("warning", f"declarations changed but {VERSION_NAME} is still {new_v}")
+    old_version, new_version = _version(base), _version(head)
+    if _signature(base) != _signature(head) and old_version is not None and new_version is not None:
+        if new_version <= old_version:
+            add("warning", f"declarations changed but {VERSION_NAME} is still {new_version}")
     return out
 
 
