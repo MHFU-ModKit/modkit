@@ -44,8 +44,8 @@ class PortRig:
     def describe(self, bone: int) -> str:
         if not 0 <= bone < self.n_bones:
             return f"joint {bone} does not exist on this rig ({self.n_bones} joints)"
-        n = self.vertices.get(bone, 0)
-        bits = [f"joint {bone}", f"{n} vertices" if n else "no geometry"]
+        vertex_count = self.vertices.get(bone, 0)
+        bits = [f"joint {bone}", f"{vertex_count} vertices" if vertex_count else "no geometry"]
         if self.driven is not None:
             bits.append("driven" if bone in self.driven else "NOT ANIMATED")
         return ", ".join(bits)
@@ -79,34 +79,36 @@ class Alignment:
 
     @property
     def errors(self) -> list[Finding]:
-        return [f for f in self.findings if f.level == "error"]
+        return [finding for finding in self.findings if finding.level == "error"]
 
     @property
     def warnings(self) -> list[Finding]:
-        return [f for f in self.findings if f.level == "warning"]
+        return [finding for finding in self.findings if finding.level == "warning"]
 
     @property
     def gates(self) -> list[float]:
         """Every frame the handler or the clip's entry events name, of either kind."""
-        return sorted({m.frame for m in self.markers if m.kind in (GATE, WINDOW)})
+        return sorted({marker.frame for marker in self.markers if marker.kind in (GATE, WINDOW)})
 
     def marker_map(self) -> dict[float, str]:
         out: dict[float, str] = {}
-        for m in self.markers:
-            out[m.frame] = f"{out[m.frame]} {m.label}" if m.frame in out else m.label
+        for marker in self.markers:
+            out[marker.frame] = (
+                f"{out[marker.frame]} {marker.label}" if marker.frame in out else marker.label
+            )
         return out
 
     def report(self) -> str:
         clip = f"  clip {self.clip}" if self.clip else ""
         lines = [f"{self.move} -> ({self.main},{self.sub}){clip}", f"  {self.headline}"]
-        return "\n".join(lines + [f"  {f}" for f in self.findings])
+        return "\n".join(lines + [f"  {finding}" for finding in self.findings])
 
     def _add(self, level: Level, code: str, message: str) -> None:
         self.findings.append(Finding(level, code, message, self.move))
 
 
 def align(
-    m: Manifest,
+    manifest: Manifest,
     move: str,
     intel: SpeciesIntel | None = None,
     clip_frames: int | None = None,
@@ -116,28 +118,32 @@ def align(
     """What the host pair of `move` expects, against its clip in the anim `ids` (MHP3rd id ->
     anim, a layout's) or its pin gives it; `clip_frames` from the build wins over the
     manifest's `frames`, since a rebuild moves clips."""
-    mv = m.moves.get(move)
-    if mv is None:
-        raise KeyError(f"no move named {move!r} (have: {', '.join(sorted(m.moves)) or 'none'})")
-    if mv.pair is None:
+    move_def = manifest.moves.get(move)
+    if move_def is None:
+        raise KeyError(
+            f"no move named {move!r} (have: {', '.join(sorted(manifest.moves)) or 'none'})"
+        )
+    if move_def.pair is None:
         raise KeyError(f"{move!r} is an own move: it rides no host action")
-    c = m.clips.get(mv.clip) if mv.clip else None
+    clip_def = manifest.clips.get(move_def.clip) if move_def.clip else None
     return align_pair(
-        m,
-        *mv.pair,
+        manifest,
+        *move_def.pair,
         intel,
         move=move,
-        clip=mv.clip,
-        slot=layout.where(c, ids or {}) if c else mv.anim,
-        clip_frames=clip_frames if clip_frames is not None else (c.frames if c else None),
-        impact=c.impact_frame if c else None,
-        allow_unentered=mv.allow_unentered,
+        clip=move_def.clip,
+        slot=layout.where(clip_def, ids or {}) if clip_def else move_def.anim,
+        clip_frames=clip_frames
+        if clip_frames is not None
+        else (clip_def.frames if clip_def else None),
+        impact=clip_def.impact_frame if clip_def else None,
+        allow_unentered=move_def.allow_unentered,
         rig=rig,
     )
 
 
 def align_pair(
-    m: Manifest,
+    manifest: Manifest,
     main: int,
     sub: int,
     intel: SpeciesIntel | None = None,
@@ -150,38 +156,38 @@ def align_pair(
     rig: PortRig | None = None,
 ) -> Alignment:
     """The same for a pair not bound yet: choosing the pair is the authoring act."""
-    a = Alignment(move or f"({main},{sub})", main, sub, clip, slot, clip_frames, impact)
+    alignment = Alignment(move or f"({main},{sub})", main, sub, clip, slot, clip_frames, impact)
     if intel is None:
-        a.headline = (
-            f"no action data for {species.label(m.port.host_species)}, so nothing is known"
+        alignment.headline = (
+            f"no action data for {species.label(manifest.port.host_species)}, so nothing is known"
             f" about ({main},{sub})."
         )
-        a._add("warning", "INTEL_ABSENT", a.headline)
-        _impact_marker(a)
-        return a
-    a.pair = intel.pair(main, sub)
-    _census(a, intel, allow_unentered)
-    if a.pair is None:
-        a.headline = (
+        alignment._add("warning", "INTEL_ABSENT", alignment.headline)
+        _impact_marker(alignment)
+        return alignment
+    alignment.pair = intel.pair(main, sub)
+    _census(alignment, intel, allow_unentered)
+    if alignment.pair is None:
+        alignment.headline = (
             f"({main},{sub}) is in neither the overlay's jump tables nor the census, so there "
             "is nothing to check the clip against."
         )
-        _events(a, intel)
-        _impact_marker(a)
-        _our_effects(a, m, move, rig)
-        return a
-    _gates(a, a.pair)
-    _events(a, intel)
-    _ends_on(a, a.pair)
-    _effects(a, a.pair, rig)
-    _our_effects(a, m, move, rig)
-    _impact_marker(a)
-    a.headline = _headline(a)
-    return a
+        _events(alignment, intel)
+        _impact_marker(alignment)
+        _our_effects(alignment, manifest, move, rig)
+        return alignment
+    _gates(alignment, alignment.pair)
+    _events(alignment, intel)
+    _ends_on(alignment, alignment.pair)
+    _effects(alignment, alignment.pair, rig)
+    _our_effects(alignment, manifest, move, rig)
+    _impact_marker(alignment)
+    alignment.headline = _headline(alignment)
+    return alignment
 
 
 def align_all(
-    m: Manifest,
+    manifest: Manifest,
     intel: SpeciesIntel | None = None,
     clip_frames: Mapping[int, int] | None = None,
     rig: PortRig | None = None,
@@ -189,164 +195,192 @@ def align_all(
 ) -> list[Alignment]:
     """Every move; `clip_frames` maps slot to last keyframe, `ids` as `align`."""
     out = []
-    for name, mv in sorted(m.moves.items()):
-        c = m.clips.get(mv.clip) if mv.clip else None
-        at = None if c is None else layout.where(c, ids or {})
-        end = None if clip_frames is None or at is None else clip_frames.get(at)
-        out.append(align(m, name, intel, end, rig, ids))
+    for name, move_def in sorted(manifest.moves.items()):
+        clip_def = manifest.clips.get(move_def.clip) if move_def.clip else None
+        slot = None if clip_def is None else layout.where(clip_def, ids or {})
+        end = None if clip_frames is None or slot is None else clip_frames.get(slot)
+        out.append(align(manifest, name, intel, end, rig, ids))
     return out
 
 
-def _census(a: Alignment, intel: SpeciesIntel, allow_unentered: bool) -> None:
-    b = intel.bindable(a.main, a.sub, override=allow_unentered)
-    p = a.pair
-    if p is not None and p.never_entered:
-        a._add(
+def _census(alignment: Alignment, intel: SpeciesIntel, allow_unentered: bool) -> None:
+    binding = intel.bindable(alignment.main, alignment.sub, override=allow_unentered)
+    pair_intel = alignment.pair
+    if pair_intel is not None and pair_intel.never_entered:
+        alignment._add(
             "warning" if allow_unentered else "error",
             "NEVER_ENTERED",
-            f"the game was watched and never enters ({a.main},{a.sub}): its code waits for "
+            f"the game was watched and never enters ({alignment.main},{alignment.sub}): its code "
+            "waits for "
             "something nothing set up and returns at once, so forced, the move lasts one tick "
             "and the clip restarts from frame 0 twice a second. 411 of 411 did."
             + ("  (allow_unentered is set, so this is your call.)" if allow_unentered else ""),
         )
         return
-    if p is not None and p.measured:
-        travel = "" if p.move_per_tick is None else f", travelling {p.move_per_tick:.0f} u/tick"
-        a._add(
+    if pair_intel is not None and pair_intel.measured:
+        travel = (
+            ""
+            if pair_intel.move_per_tick is None
+            else f", travelling {pair_intel.move_per_tick:.0f} u/tick"
+        )
+        alignment._add(
             "info",
             "DWELL",
-            f"the game entered ({a.main},{a.sub}) {p.entered} time(s) on its own and stayed "
-            f"{p.dwell_ticks:.1f} tick(s) ({p.dwell_ticks / 2:.1f} s at 2 Hz){travel}",
+            f"the game entered ({alignment.main},{alignment.sub}) {pair_intel.entered} time(s) on "
+            "its own and stayed "
+            f"{pair_intel.dwell_ticks:.1f} tick(s) ({pair_intel.dwell_ticks / 2:.1f} s at 2 "
+            f"Hz){travel}",
         )
-        if b.code == "SHORT_DWELL":
-            a._add("warning", "SHORT_DWELL", b.reason)
+        if binding.code == "SHORT_DWELL":
+            alignment._add("warning", "SHORT_DWELL", binding.reason)
         return
-    if b.code == "NO_HANDLER" and not b.ok:
-        a._add("error", "NO_HANDLER", b.reason)
+    if binding.code == "NO_HANDLER" and not binding.ok:
+        alignment._add("error", "NO_HANDLER", binding.reason)
     why = f" ({intel.census_reason})" if intel.census_reason else ""
-    a._add(
+    alignment._add(
         "warning",
         "UNMEASURED",
-        f"({a.main},{a.sub}) was never measured in the game{why}, so whether the game ever "
+        f"({alignment.main},{alignment.sub}) was never measured in the game{why}, so whether the "
+        "game ever "
         "enters it is unknown, not never. Everything here is read from the code.",
     )
 
 
-def _gates(a: Alignment, p: PairIntel) -> None:
+def _gates(alignment: Alignment, pair_intel: PairIntel) -> None:
     for frames, kind, what in (
-        (p.fixed_event_frames, GATE, "hit check: the code waits for frame {:g}"),
-        (p.fixed_window_frames, WINDOW, "a timing window opens or closes at {:g}"),
+        (pair_intel.fixed_event_frames, GATE, "hit check: the code waits for frame {:g}"),
+        (pair_intel.fixed_window_frames, WINDOW, "a timing window opens or closes at {:g}"),
     ):
-        for f in sorted(set(frames)):
-            past = a.frames is not None and f > a.frames
-            a.markers.append(Marker(float(f), kind, f"{f:g}", what.format(f), past))
-    if p.handler is None:
-        a._add(
+        for frame in sorted(set(frames)):
+            past = alignment.frames is not None and frame > alignment.frames
+            alignment.markers.append(
+                Marker(float(frame), kind, f"{frame:g}", what.format(frame), past)
+            )
+    if pair_intel.handler is None:
+        alignment._add(
             "warning",
             "INLINE_CASE",
-            f"the dispatcher's case for ({p.main},{p.sub}) runs inline and calls no handler, so "
+            f"the dispatcher's case for ({pair_intel.main},{pair_intel.sub}) runs inline and calls "
+            "no handler, so "
             "nothing offline can say what frames it tests.",
         )
         return
-    if not a.gates:
-        a._add(
+    if not alignment.gates:
+        alignment._add(
             "info",
             "NO_FIXED_FRAMES",
             "this handler tests no fixed frame numbers, so the clip's internal timing is yours.",
         )
         return
-    late = sorted(mk.frame for mk in a.markers if mk.unreachable)
+    late = sorted(marker.frame for marker in alignment.markers if marker.unreachable)
     if late:
-        s = "s" if len(late) > 1 else ""
-        a._add(
+        plural = "s" if len(late) > 1 else ""
+        alignment._add(
             "error",
             "GATE_BEYOND_CLIP",
-            f"the handler tests frame{s} {', '.join(f'{f:g}' for f in late)} but the clip ends at "
-            f"{a.frames}: the cursor never gets there, so "
-            + ("those branches never run" if s else "that branch never runs")
+            f"the handler tests frame{plural} {', '.join(f'{frame:g}' for frame in late)} but the "
+            "clip ends at "
+            f"{alignment.frames}: the cursor never gets there, so "
+            + ("those branches never run" if plural else "that branch never runs")
             + ". A ported clip may be any length, but not shorter than the frames the handler "
             "names.",
         )
 
 
-def _events(a: Alignment, intel: SpeciesIntel) -> None:
+def _events(alignment: Alignment, intel: SpeciesIntel) -> None:
     """The attacks the host's animation events spawn in the entry the clip plays in. They are
     keyed by that entry, not by the pair, so they run for any clip there."""
-    if a.slot is None:
+    if alignment.slot is None:
         return
     if not intel.has_events:
-        a._add(
+        alignment._add(
             "info",
             "EVENTS_ABSENT",
             "this species document predates the animation events, so the attacks they spawn are "
             "not checked: rebuild it with `mhfu intel`.",
         )
         return
-    entry = intel.events.get(a.slot)
+    entry = intel.events.get(alignment.slot)
     if entry is None or not entry.attacks:
         return
-    at: dict[float, list[int | None]] = {}
+    ids_at_frame: dict[float, list[int | None]] = {}
     for spawn in entry.attacks:
         if spawn.frame is not None:
-            at.setdefault(spawn.frame, []).append(spawn.id)
-    for frame, ids in sorted(at.items()):
-        detail = f"the animation events of entry {a.slot} spawn attack {', '.join(_ids(ids))} here"
-        past = a.frames is not None and frame > a.frames
-        a.markers.append(Marker(frame, GATE, "atk" + ",".join(_ids(ids)), detail, past))
+            ids_at_frame.setdefault(spawn.frame, []).append(spawn.id)
+    for frame, ids in sorted(ids_at_frame.items()):
+        detail = (
+            f"the animation events of entry {alignment.slot} spawn attack "
+            f"{', '.join(_ids(ids))} here"
+        )
+        past = alignment.frames is not None and frame > alignment.frames
+        alignment.markers.append(Marker(frame, GATE, "atk" + ",".join(_ids(ids)), detail, past))
     unframed = sum(spawn.frame is None for spawn in entry.attacks)
-    named = _ids(sum(at.values(), []))
-    framed = f"attack{_s(named)} {', '.join(named)} at frame{_s(at)} {_gate_list(sorted(at))}"
-    a._add(
+    named = _ids(sum(ids_at_frame.values(), []))
+    framed = (
+        f"attack{_plural(named)} {', '.join(named)} at frame{_plural(ids_at_frame)} "
+        f"{_gate_list(sorted(ids_at_frame))}"
+    )
+    alignment._add(
         "info",
         "EVENT_ATTACKS",
-        f"entry {a.slot}'s animation events spawn "
-        + (framed if at else "no attack at a known frame")
-        + (f"{'; ' if at else ', '}{unframed} behind a frame read from data" if unframed else "")
+        f"entry {alignment.slot}'s animation events spawn "
+        + (framed if ids_at_frame else "no attack at a known frame")
+        + (
+            f"{'; ' if ids_at_frame else ', '}{unframed} behind a frame read from data"
+            if unframed
+            else ""
+        )
         + ", for whatever clip plays there.",
     )
-    late = {f: ids for f, ids in at.items() if a.frames is not None and f > a.frames}
+    late = {
+        frame: ids
+        for frame, ids in ids_at_frame.items()
+        if alignment.frames is not None and frame > alignment.frames
+    }
     if late:
         gone = _ids(sum(late.values(), []))
         never = "those attacks never spawn" if len(gone) > 1 else "that attack never spawns"
-        a._add(
+        alignment._add(
             "error",
             "GATE_BEYOND_CLIP",
-            f"entry {a.slot}'s animation events spawn attack{_s(gone)} {', '.join(gone)} at "
-            f"frame{_s(late)} {_gate_list(sorted(late))} but the clip ends at {a.frames}: the "
+            f"entry {alignment.slot}'s animation events spawn attack{_plural(gone)} "
+            f"{', '.join(gone)} at "
+            f"frame{_plural(late)} {_gate_list(sorted(late))} but the clip ends at "
+            f"{alignment.frames}: the "
             f"cursor never gets there, so {never}. A ported clip may be any length, but not "
             "shorter than the frames the events name.",
         )
 
 
-def _s(many: Sized) -> str:
+def _plural(many: Sized) -> str:
     return "s" if len(many) > 1 else ""
 
 
 def _ids(ids: Sequence[int | None]) -> list[str]:
     """Attack ids, each once, lowest first; `?` where the code computes one."""
     ordered = sorted(set(ids), key=lambda i: (i is None, i or 0))
-    return ["?" if i is None else str(i) for i in ordered]
+    return ["?" if value is None else str(value) for value in ordered]
 
 
-def _ends_on(a: Alignment, p: PairIntel) -> None:
-    if p.ends_on_clip:
-        a._add(
+def _ends_on(alignment: Alignment, pair_intel: PairIntel) -> None:
+    if pair_intel.ends_on_clip:
+        alignment._add(
             "info",
             "ENDS_ON_CLIP",
             "the action lasts as long as the clip does, so its total length is free; only the "
             "frames above are fixed.",
         )
         return
-    if p.budget.gated:
-        seeds = p.budget.phase0_seeds
+    if pair_intel.budget.gated:
+        seeds = pair_intel.budget.phase0_seeds
         who = (
             "a slot-32 POST-hook can own the budget (phase 0 only consumes it)"
-            if p.budget.post_hook_owns
+            if pair_intel.budget.post_hook_owns
             else "the handler RE-SEEDS the budget in its phase-0 block"
             + (f" with {', '.join(map(str, seeds))}" if seeds else "")
             + ", so a post-hook is overwritten one frame later"
         )
-        a._add(
+        alignment._add(
             "warning",
             "ENDS_ON_BUDGET",
             "this action ends on the frame BUDGET, not on the clip: a longer clip is cut off "
@@ -354,8 +388,8 @@ def _ends_on(a: Alignment, p: PairIntel) -> None:
             f"stops. The budget is settable: {who}.",
         )
         return
-    end = p.ends_on or "unknown"
-    a._add(
+    end = pair_intel.ends_on or "unknown"
+    alignment._add(
         "warning",
         "ENDS_ON_" + end.upper().replace("+", "_"),
         f"what ends this action reads as {end!r} rather than clip-done, so the clip's length is "
@@ -363,46 +397,51 @@ def _ends_on(a: Alignment, p: PairIntel) -> None:
     )
 
 
-def _effects(a: Alignment, p: PairIntel, rig: PortRig | None) -> None:
-    if not p.effects:
+def _effects(alignment: Alignment, pair_intel: PairIntel, rig: PortRig | None) -> None:
+    if not pair_intel.effects:
         return
-    unframed = sum(e.frame is None for e in p.effects)
-    a._add(
+    unframed = sum(effect.frame is None for effect in pair_intel.effects)
+    alignment._add(
         "info",
         "HOST_EFFECTS",
-        f"the host handler spawns {', '.join(map(str, p.effects))}. "
+        f"the host handler spawns {', '.join(map(str, pair_intel.effects))}. "
         + (
             f"{unframed} of them name no frame, so WHEN it fires is not decidable offline."
             if unframed
             else "Every one names its frame."
         ),
     )
-    for e in p.effects:
-        if e.frame is None:
+    for effect in pair_intel.effects:
+        if effect.frame is None:
             continue
-        past = a.frames is not None and e.frame > a.frames
-        detail = f"the base monster spawns effect {e.id} at its joint {e.bone} on frame {e.frame}"
-        a.markers.append(Marker(float(e.frame), EFFECT, f"fx{e.id}", detail, past))
+        past = alignment.frames is not None and effect.frame > alignment.frames
+        detail = (
+            f"the base monster spawns effect {effect.id} at its joint {effect.bone} on frame "
+            f"{effect.frame}"
+        )
+        alignment.markers.append(
+            Marker(float(effect.frame), EFFECT, f"fx{effect.id}", detail, past)
+        )
         if past:
-            a._add(
+            alignment._add(
                 "warning",
                 "EFFECT_BEYOND_CLIP",
-                f"effect {e.id} fires at frame {e.frame}, past this clip's last frame "
-                f"({a.frames}): it never spawns.",
+                f"effect {effect.id} fires at frame {effect.frame}, past this clip's last frame "
+                f"({alignment.frames}): it never spawns.",
             )
-    bones = sorted({e.bone for e in p.effects if e.bone is not None})
+    bones = sorted({effect.bone for effect in pair_intel.effects if effect.bone is not None})
     if rig is not None:
         for bone in bones:
-            ids = ", ".join(str(e.id) for e in p.effects if e.bone == bone)
+            ids = ", ".join(str(effect.id) for effect in pair_intel.effects if effect.bone == bone)
             if not 0 <= bone < rig.n_bones:
-                a._add(
+                alignment._add(
                     "error",
                     "EFFECT_BONE_RANGE",
                     f"the host anchors effect(s) {ids} to its bone {bone}, and this port's rig "
                     f"has only {rig.n_bones} joints.",
                 )
             elif rig.driven is not None and bone not in rig.driven:
-                a._add(
+                alignment._add(
                     "warning",
                     "EFFECT_BONE_UNDRIVEN",
                     f"bone {bone}, where the host anchors effect(s) {ids}, is driven by NO clip "
@@ -410,7 +449,7 @@ def _effects(a: Alignment, p: PairIntel, rig: PortRig | None) -> None:
                 )
     if bones:
         where = "" if rig is None else "  On YOUR rig: " + "; ".join(map(rig.describe, bones)) + "."
-        a._add(
+        alignment._add(
             "warning",
             "EFFECT_BONES_ARE_THE_HOSTS",
             f"bone {', '.join(map(str, bones))} {'is' if len(bones) == 1 else 'are'} the HOST "
@@ -419,36 +458,42 @@ def _effects(a: Alignment, p: PairIntel, rig: PortRig | None) -> None:
         )
 
 
-def _our_effects(a: Alignment, m: Manifest, move: str | None, rig: PortRig | None) -> None:
-    for i, e in enumerate(m.effects):
-        if move is None or e.move != move:
+def _our_effects(
+    alignment: Alignment, manifest: Manifest, move: str | None, rig: PortRig | None
+) -> None:
+    for index, effect in enumerate(manifest.effects):
+        if move is None or effect.move != move:
             continue
-        past = a.frames is not None and e.frame > a.frames
-        on = "" if rig is None else f" ({rig.describe(e.bone)})"
-        detail = f"your port spawns effect {e.id} at its joint {e.bone} on frame {e.frame}{on}"
-        a.markers.append(Marker(float(e.frame), OURS, f"fx{e.id}*", detail, past))
+        past = alignment.frames is not None and effect.frame > alignment.frames
+        bone_label = "" if rig is None else f" ({rig.describe(effect.bone)})"
+        detail = (
+            f"your port spawns effect {effect.id} at its joint {effect.bone} on frame "
+            f"{effect.frame}{bone_label}"
+        )
+        alignment.markers.append(Marker(float(effect.frame), OURS, f"fx{effect.id}*", detail, past))
         if past:
-            a._add(
+            alignment._add(
                 "warning",
                 "OUR_EFFECT_BEYOND_CLIP",
-                f"effect[{i}] fires at frame {e.frame}, past the clip's last frame ({a.frames}).",
+                f"effect[{index}] fires at frame {effect.frame}, past the clip's last frame "
+                f"({alignment.frames}).",
             )
-        if rig is not None and not 0 <= e.bone < rig.n_bones:
-            a._add(
+        if rig is not None and not 0 <= effect.bone < rig.n_bones:
+            alignment._add(
                 "error",
                 "OUR_EFFECT_BONE_RANGE",
-                f"effect[{i}] names bone {e.bone}; this rig has {rig.n_bones} joints.",
+                f"effect[{index}] names bone {effect.bone}; this rig has {rig.n_bones} joints.",
             )
 
 
-def _impact_marker(a: Alignment) -> None:
-    if a.impact is not None:
-        detail = f"where your clip's own hit lands (clips.{a.clip}.impact_frame)"
-        a.markers.append(Marker(float(a.impact), IMPACT, "impact", detail))
+def _impact_marker(alignment: Alignment) -> None:
+    if alignment.impact is not None:
+        detail = f"where your clip's own hit lands (clips.{alignment.clip}.impact_frame)"
+        alignment.markers.append(Marker(float(alignment.impact), IMPACT, "impact", detail))
 
 
 def _gate_list(gates: Sequence[float], cap: int = 6) -> str:
-    return ", ".join(f"{f:g}" for f in gates[:cap]) + (" ..." if len(gates) > cap else "")
+    return ", ".join(f"{frame:g}" for frame in gates[:cap]) + (" ..." if len(gates) > cap else "")
 
 
 def nearest(gates: Sequence[float], impact: float) -> tuple[float, float]:
@@ -470,7 +515,7 @@ def timing(gates: Sequence[float], impact: float | None, frames: int | None) -> 
     """`on time`, `6 late`, `checks 40, 70`; a check past the clip's last frame is the error."""
     if not gates:
         return Timing("–", None, "The code checks no fixed frame: the clip's timing is yours.")
-    late = [f for f in gates if frames is not None and f > frames]
+    late = [frame for frame in gates if frames is not None and frame > frames]
     if late:
         return Timing(
             "clip too short",
@@ -497,29 +542,36 @@ def timing(gates: Sequence[float], impact: float | None, frames: int | None) -> 
     )
 
 
-def _headline(a: Alignment) -> str:
+def _headline(alignment: Alignment) -> str:
     """The handler's frames against the clip's impact, in one sentence."""
-    gates = a.gates
-    s = "s" if len(gates) > 1 else ""
-    if a.impact is None:
+    gates = alignment.gates
+    plural = "s" if len(gates) > 1 else ""
+    if alignment.impact is None:
         if not gates:
-            return f"({a.main},{a.sub}) checks no fixed frames, so only the clip's length matters."
+            return (
+                f"({alignment.main},{alignment.sub}) checks no fixed frames, so only the clip's "
+                "length matters."
+            )
         return (
-            f"the base monster's code checks frame{s} {_gate_list(gates)}; your clip has no impact"
+            f"the base monster's code checks frame{plural} {_gate_list(gates)}; your clip has no "
+            "impact"
             " frame yet: scrub to where it hits, set it in Timeline, and the gap is the answer."
         )
     if not gates:
         return (
-            f"your clip's impact is at frame {a.impact:g}, and ({a.main},{a.sub}) checks no fixed"
+            f"your clip's impact is at frame {alignment.impact:g}, and "
+            f"({alignment.main},{alignment.sub}) checks no fixed"
             " frames: nothing has to line up."
         )
-    near, gap = nearest(gates, a.impact)
-    head = f"the base monster's code checks frame{s} {_gate_list(gates)}; your clip's impact is"
-    head += f" at frame {a.impact:g}"
+    near, gap = nearest(gates, alignment.impact)
+    head = (
+        f"the base monster's code checks frame{plural} {_gate_list(gates)}; your clip's impact is"
+    )
+    head += f" at frame {alignment.impact:g}"
     if abs(gap) <= IMPACT_TOLERANCE:
         return f"{head}, on the {near:g} check ({gap:+.1f})."
     side = "after" if gap > 0 else "before"
-    a._add(
+    alignment._add(
         "warning",
         "IMPACT_OFF_GATE",
         f"the impact lands {abs(gap):.1f} frame(s) {side} the nearest tested frame ({near:g}): "

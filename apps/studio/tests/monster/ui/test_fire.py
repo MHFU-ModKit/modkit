@@ -32,17 +32,17 @@ TIP = (
 )
 
 
-def graph(m: Any) -> None:
+def graph(manifest: Any) -> None:
     """A rule on the signal `bellow` (board signal 0), one on `roar` (1), a flinch, and one each on
     enraged and calmed."""
     for name in ("stamp", "howl"):
-        m.moves[name] = Move(clip="walk")
-    b = m.behaviour
-    b.blocks["b1"] = Block("on_signal", (260.0, 0.0), {"name": "bellow"}, play=["stamp"])
-    b.blocks["b2"] = Block("on_signal", (260.0, 100.0), {"name": "roar"}, play=["howl"])
-    b.blocks["b3"] = Block("on_flinch", (260.0, 200.0), play=["stamp"])
-    b.blocks["b4"] = Block("on_enraged", (260.0, 300.0), play=["howl"])
-    b.blocks["b5"] = Block("on_calmed", (260.0, 400.0), play=["stamp"])
+        manifest.moves[name] = Move(clip="walk")
+    behaviour = manifest.behaviour
+    behaviour.blocks["b1"] = Block("on_signal", (260.0, 0.0), {"name": "bellow"}, play=["stamp"])
+    behaviour.blocks["b2"] = Block("on_signal", (260.0, 100.0), {"name": "roar"}, play=["howl"])
+    behaviour.blocks["b3"] = Block("on_flinch", (260.0, 200.0), play=["stamp"])
+    behaviour.blocks["b4"] = Block("on_enraged", (260.0, 300.0), play=["howl"])
+    behaviour.blocks["b5"] = Block("on_calmed", (260.0, 400.0), play=["stamp"])
 
 
 class Mem:
@@ -70,7 +70,7 @@ class Session:
 
 
 @pytest.fixture
-def ws(workspace: MonsterWorkspace) -> MonsterWorkspace:
+def running_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     assert workspace.doc is not None
     workspace.doc.edit(graph)
     workspace.sync()
@@ -79,55 +79,55 @@ def ws(workspace: MonsterWorkspace) -> MonsterWorkspace:
 
 
 @pytest.fixture
-def game(ws: MonsterWorkspace) -> FakeGame:
-    g = FakeGame(ws.manifest)  # type: ignore[arg-type]
-    ws.read_brain = g
-    return g
+def game(running_workspace: MonsterWorkspace) -> FakeGame:
+    game = FakeGame(running_workspace.manifest)  # type: ignore[arg-type]
+    running_workspace.read_brain = game
+    return game
 
 
 @pytest.fixture
-def mem(ws: MonsterWorkspace) -> Mem:
-    m = Mem()
-    ws.game_session = m.session
-    return m
+def mem(running_workspace: MonsterWorkspace) -> Mem:
+    mem = Mem()
+    running_workspace.game_session = mem.session
+    return mem
 
 
 @pytest.fixture
-def clock(ws: MonsterWorkspace) -> list[float]:
+def clock(running_workspace: MonsterWorkspace) -> list[float]:
     now = [100.0]
-    ws.watch.clock = lambda: now[0]
+    running_workspace.watch.clock = lambda: now[0]
     return now
 
 
 @pytest.fixture
 def panel(
-    qtbot: Any, ws: MonsterWorkspace, game: FakeGame, mem: Mem, clock: list[float]
+    qtbot: Any, running_workspace: MonsterWorkspace, game: FakeGame, mem: Mem, clock: list[float]
 ) -> BehaviourPanel:
-    studio = Studio([ws])
-    p = BehaviourPanel(ws, studio)
-    studio.listen(p.sync)
-    qtbot.addWidget(p)
-    p.resize(1100, 640)
-    p.show()
-    qtbot.waitExposed(p)
-    p.sync()
+    studio = Studio([running_workspace])
+    panel = BehaviourPanel(running_workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    panel.resize(1100, 640)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel.sync()
     qtbot.wait(20)
-    return p
+    return panel
 
 
-def scope(qtbot: Any, p: BehaviourPanel, key: str) -> None:
-    out = p.outline
+def scope(qtbot: Any, panel: BehaviourPanel, key: str) -> None:
+    out = panel.outline
     QTest.mouseClick(out.viewport(), LEFT, NONE, out.visualItemRect(out.item_of(key)).center())
     qtbot.wait(40)
 
 
-def watching(qtbot: Any, p: BehaviourPanel, clock: list[float]) -> None:
-    QTest.mouseClick(p.watch, LEFT, NONE)
+def watching(qtbot: Any, panel: BehaviourPanel, clock: list[float]) -> None:
+    QTest.mouseClick(panel.watch, LEFT, NONE)
 
     def step() -> bool:
         clock[0] += 1.0
-        p._tick()
-        return p.ws.fires is not None
+        panel._tick()
+        return panel.ws.fires is not None
 
     qtbot.waitUntil(step, timeout=3000)
 
@@ -252,9 +252,9 @@ def test_a_disabled_fire_on_enraged_writes_nothing(
     qtbot: Any, panel: BehaviourPanel, mem: Mem
 ) -> None:
     scope(qtbot, panel, ENRAGED)
-    t = panel._current()
-    assert t is not None and panel.ws.fire_blocker(t) is not None
-    panel.ws.fire(t)
+    trigger = panel._current()
+    assert trigger is not None and panel.ws.fire_blocker(trigger) is not None
+    panel.ws.fire(trigger)
     assert mem.writes == [] and mem.opened == 0
 
 
@@ -272,9 +272,9 @@ def test_a_click_is_one_act_and_one_session(
 
 def test_a_disabled_fire_writes_nothing(qtbot: Any, panel: BehaviourPanel, mem: Mem) -> None:
     scope(qtbot, panel, ROAR)
-    t = panel._current()
-    assert t is not None and panel.ws.fire_blocker(t) is not None
-    panel.ws.fire(t)
+    trigger = panel._current()
+    assert trigger is not None and panel.ws.fire_blocker(trigger) is not None
+    panel.ws.fire(trigger)
     assert mem.writes == [] and mem.opened == 0
     assert panel.ws.message.startswith("not fired: ")
 
@@ -290,7 +290,10 @@ def test_a_write_that_fails_says_so(
 
 
 def test_only_a_trigger_in_the_table_can_fire(panel: BehaviourPanel) -> None:
-    flinch = next(t for t in panel._triggers if t.key == FLINCH)
+    flinch = next(trigger for trigger in panel._triggers if trigger.key == FLINCH)
     assert set(rg.FIRE) == {"on_signal", "on_enraged", "on_calmed"} and flinch.kind not in rg.FIRE
     assert panel.ws.fire_blocker(flinch) == "nothing in the studio raises this trigger"
-    assert triggers.title(next(t for t in panel._triggers if t.key == ROAR)) == "Signal · roar"
+    assert (
+        triggers.title(next(trigger for trigger in panel._triggers if trigger.key == ROAR))
+        == "Signal · roar"
+    )

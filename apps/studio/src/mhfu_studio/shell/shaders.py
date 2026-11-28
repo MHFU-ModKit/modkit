@@ -58,9 +58,9 @@ def program(ctx: moderngl.Context, vertex: str, fragment: str) -> moderngl.Progr
     if prog is None:
         try:
             prog = ctx.program(vertex_shader=vertex, fragment_shader=fragment)
-        except Exception as e:
+        except Exception as error:
             renderer = ctx.info.get("GL_RENDERER", "?")
-            raise RuntimeError(f"shader failed to compile on {renderer}:\n{e}") from e
+            raise RuntimeError(f"shader failed to compile on {renderer}:\n{error}") from error
         store[(vertex, fragment)] = prog
     return prog
 
@@ -71,7 +71,7 @@ def line_program(ctx: moderngl.Context) -> moderngl.Program:
 
 def uniform(prog: moderngl.Program, name: str) -> moderngl.Uniform:
     """`prog[name]`, typed; a name that is not an active uniform is a KeyError."""
-    u = prog[name]
-    if not isinstance(u, moderngl.Uniform):
+    gl_uniform = prog[name]
+    if not isinstance(gl_uniform, moderngl.Uniform):
         raise KeyError(f"{name} is not a uniform of this program")
-    return u
+    return gl_uniform

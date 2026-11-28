@@ -20,15 +20,17 @@ def mouse(kind: QEvent.Type, x: float, y: float, button: B, held: B, mods: M = M
     return QMouseEvent(kind, QPointF(x, y), QPointF(x, y), button, held, mods)
 
 
-def wheel(dy: int, mods: M = M.NoModifier) -> QWheelEvent:
-    p, phase = QPointF(1, 2), Qt.ScrollPhase.NoScrollPhase
-    return QWheelEvent(p, p, QPoint(0, 0), QPoint(0, dy), B.NoButton, mods, phase, False)
+def wheel(delta_y: int, mods: M = M.NoModifier) -> QWheelEvent:
+    position, phase = QPointF(1, 2), Qt.ScrollPhase.NoScrollPhase
+    return QWheelEvent(
+        position, position, QPoint(0, 0), QPoint(0, delta_y), B.NoButton, mods, phase, False
+    )
 
 
 def test_pointer(qapp: object) -> None:
     held, mods = B.LeftButton | B.RightButton, M.ShiftModifier | M.ControlModifier
-    e = mouse(T.MouseButtonPress, 5, 6, B.LeftButton, held, mods)
-    got = view.pointer("press", e, (100, 50))
+    event = mouse(T.MouseButtonPress, 5, 6, B.LeftButton, held, mods)
+    got = view.pointer("press", event, (100, 50))
     assert got == Pointer(
         "press", 5, 6, (100, 50), Button.LEFT, Button.LEFT | Button.RIGHT, Mod.SHIFT | Mod.CTRL
     )
@@ -40,72 +42,72 @@ def test_wheel(qapp: object) -> None:
 
 
 def test_keys(qapp: object) -> None:
-    def k(code: Qt.Key, mods: M = M.NoModifier) -> Key | None:
+    def map_key(code: Qt.Key, mods: M = M.NoModifier) -> Key | None:
         return view.key(QKeyEvent(T.KeyPress, code, mods))
 
-    assert k(Qt.Key.Key_Escape) == Key("Escape")
-    assert k(Qt.Key.Key_Delete) == Key("Delete")
-    assert k(Qt.Key.Key_F, M.ControlModifier) == Key("F", Mod.CTRL)
-    assert k(Qt.Key.Key_1) == Key("1")
-    assert k(Qt.Key.Key_Shift, M.ShiftModifier) is None
+    assert map_key(Qt.Key.Key_Escape) == Key("Escape")
+    assert map_key(Qt.Key.Key_Delete) == Key("Delete")
+    assert map_key(Qt.Key.Key_F, M.ControlModifier) == Key("F", Mod.CTRL)
+    assert map_key(Qt.Key.Key_1) == Key("1")
+    assert map_key(Qt.Key.Key_Shift, M.ShiftModifier) is None
 
 
 def test_press_holds_orbit(qtbot: Any) -> None:
-    ws = FakeWorkspace()
-    ws.vp = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
-    cam = ws.vp.camera
-    v = view.GLView(Studio([ws]))
-    qtbot.addWidget(v)
-    v.resize(300, 200)
+    workspace = FakeWorkspace()
+    workspace.vp = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
+    cam = workspace.vp.camera
+    gl_view = view.GLView(Studio([workspace]))
+    qtbot.addWidget(gl_view)
+    gl_view.resize(300, 200)
 
-    def drag(button: B, dx: float) -> None:
-        v.mousePressEvent(mouse(T.MouseButtonPress, 50, 50, button, button))
-        v.mouseMoveEvent(mouse(T.MouseMove, 50 + dx, 50, B.NoButton, button))
-        v.mouseReleaseEvent(mouse(T.MouseButtonRelease, 50 + dx, 50, button, B.NoButton))
+    def drag(button: B, delta_x: float) -> None:
+        gl_view.mousePressEvent(mouse(T.MouseButtonPress, 50, 50, button, button))
+        gl_view.mouseMoveEvent(mouse(T.MouseMove, 50 + delta_x, 50, B.NoButton, button))
+        gl_view.mouseReleaseEvent(mouse(T.MouseButtonRelease, 50 + delta_x, 50, button, B.NoButton))
 
-    ws.consume = Gesture.ORBIT
+    workspace.consume = Gesture.ORBIT
     yaw = cam.yaw
     drag(B.LeftButton, 40)
     assert cam.yaw == yaw
     target = cam.target.copy()
     drag(B.RightButton, 40)
     assert (cam.target != target).any(), "ORBIT consumed, PAN not"
-    ws.consume = Gesture.NONE
+    workspace.consume = Gesture.NONE
     drag(B.LeftButton, 40)
     assert cam.yaw != yaw
-    assert [p.kind for p in ws.pointers[:3]] == ["press", "move", "release"]
+    assert [pointer.kind for pointer in workspace.pointers[:3]] == ["press", "move", "release"]
 
 
 def test_wheel_dollies(qtbot: Any) -> None:
-    ws = FakeWorkspace()
-    ws.vp = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
-    v = view.GLView(Studio([ws]))
-    qtbot.addWidget(v)
-    before = ws.vp.camera.distance
-    v.wheelEvent(wheel(120))
-    assert ws.vp.camera.distance != before
+    workspace = FakeWorkspace()
+    workspace.vp = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
+    gl_view = view.GLView(Studio([workspace]))
+    qtbot.addWidget(gl_view)
+    before = workspace.vp.camera.distance
+    gl_view.wheelEvent(wheel(120))
+    assert workspace.vp.camera.distance != before
 
 
 def test_keys_reach_workspace(qtbot: Any) -> None:
-    ws = FakeWorkspace()
-    studio = Studio([ws])
+    workspace = FakeWorkspace()
+    studio = Studio([workspace])
     changes: list[int] = []
     studio.listen(lambda: changes.append(1))
-    v = view.GLView(studio)
-    qtbot.addWidget(v)
-    v.keyPressEvent(QKeyEvent(T.KeyPress, Qt.Key.Key_X, M.NoModifier))
-    v.keyPressEvent(QKeyEvent(T.KeyPress, Qt.Key.Key_Delete, M.NoModifier))
-    assert [k.name for k in ws.keys] == ["X", "Delete"] and changes == [1]
+    gl_view = view.GLView(studio)
+    qtbot.addWidget(gl_view)
+    gl_view.keyPressEvent(QKeyEvent(T.KeyPress, Qt.Key.Key_X, M.NoModifier))
+    gl_view.keyPressEvent(QKeyEvent(T.KeyPress, Qt.Key.Key_Delete, M.NoModifier))
+    assert [key.name for key in workspace.keys] == ["X", "Delete"] and changes == [1]
 
 
 def test_overlay_paints(qapp: object) -> None:
     img = QImage(80, 40, QImage.Format.Format_ARGB32)
     img.fill(Qt.GlobalColor.transparent)
-    p = QPainter(img)
-    o = view.QtOverlay(p, QFont())
-    o.rect((2, 2), (20, 20), fill=Ink.SELECTION)
-    o.circle((30, 10), 4, color=(1.0, 0.0, 0.0, 1.0), width=2)
-    o.text((40, 2), "Hi", size=14)
-    p.end()
+    painter = QPainter(img)
+    overlay = view.QtOverlay(painter, QFont())
+    overlay.rect((2, 2), (20, 20), fill=Ink.SELECTION)
+    overlay.circle((30, 10), 4, color=(1.0, 0.0, 0.0, 1.0), width=2)
+    overlay.text((40, 2), "Hi", size=14)
+    painter.end()
     assert img.pixelColor(10, 10).rgb() == theme.color(Ink.SELECTION).rgb()
     assert any(img.pixelColor(x, y).alpha() for x in range(40, 80) for y in range(0, 20))

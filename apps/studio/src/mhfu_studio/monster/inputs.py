@@ -32,27 +32,29 @@ class Built:
         return build_id(self.name, self.pac)
 
 
-def built(m: Manifest, pac: Path | None = None, data: Data | None = None) -> Built:
+def built(manifest: Manifest, pac: Path | None = None, data: Data | None = None) -> Built:
     """The PAC at `pac`, else the port built in memory from the extracted games."""
     if pac is not None:
         return Built(pac.read_bytes(), pac.name)
-    b = build.build(m, data or places.games())
-    return Built(b.pac, m.port.pac, b.layout)
+    built_port = build.build(manifest, data or places.games())
+    return Built(built_port.pac, manifest.port.pac, built_port.layout)
 
 
-def host_anim(m: Manifest, data: Data) -> fu.Anim:
-    return build.host(m, data).anim
+def host_anim(manifest: Manifest, data: Data) -> fu.Anim:
+    return build.host(manifest, data).anim
 
 
-def donor_clips(m: Manifest, data: Data) -> dict[int, Clip]:
+def donor_clips(manifest: Manifest, data: Data) -> dict[int, Clip]:
     """The donor's clips by MHP3rd id."""
-    return motion.moveset(data.p3rd.read(m.source.anim))
+    return motion.moveset(data.p3rd.read(manifest.source.anim))
 
 
-def placed(m: Manifest, data: Data | None) -> Layout:
+def placed(manifest: Manifest, data: Data | None) -> Layout:
     """The manifest's layout on its donor and host; its pins alone without the games."""
     try:
         games = data or places.games()
-        return layout.of(m, donor_clips(m, games), host_anim(m, games))
+        return layout.for_manifest(
+            manifest, donor_clips(manifest, games), host_anim(manifest, games)
+        )
     except (OSError, ValueError):
-        return layout.pinned(m)
+        return layout.pinned(manifest)

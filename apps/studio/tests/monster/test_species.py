@@ -15,7 +15,7 @@ def test_root(tmp_path):
     (tmp_path / "emx.json").write_text("{}")
     assert sp.available(tmp_path) == [75]
     assert sp.find(75, tmp_path).host_species == 75 and sp.find(7, tmp_path) is None
-    assert [h.species for h in sp.survey(tmp_path)] == [75]
+    assert [host.species for host in sp.survey(tmp_path)] == [75]
 
 
 def test_of_model_file(tmp_path):
@@ -39,7 +39,7 @@ def test_cache(tmp_path, monkeypatch):
     ovl.write_bytes(b"one")
     builds = []
 
-    def build(g, species):
+    def build(game_data, species):
         builds.append(species)
         sha1 = hashlib.sha1(ovl.read_bytes()).hexdigest()
         return {"host_species": species, "overlay": {"sha1": sha1}, "pairs": [], "events": {}}

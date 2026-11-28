@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import numpy as np
 from mhp_formats.fu.stage import Stage, Tri, build_hits
-from mhp_formats.psp.ge import Command, Op, Prim
+from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.strip import Stripper
 from mhp_formats.psp.vtype import BITS8, BITS16, quantize
 
@@ -36,11 +36,11 @@ def rebuild(
     if not which <= set(range(len(coll.chunks))):
         raise ValueError(f"no collision chunk {sorted(which)}")
     out = []
-    for k, c in enumerate(coll.chunks):
-        if k in which:
-            tris = [*c.tris, *extra]
-            c = build_hits(tris, None if refit else c.grid, c.cell, c.origin, pad)
-        out.append(c)
+    for chunk_index, chunk in enumerate(coll.chunks):
+        if chunk_index in which:
+            tris = [*chunk.tris, *extra]
+            chunk = build_hits(tris, None if refit else chunk.grid, chunk.cell, chunk.origin, pad)
+        out.append(chunk)
     return replace(stage, collision=replace(coll, chunks=out))
 
 
@@ -59,57 +59,70 @@ def grow(
     groups = pmo.groups()
     if group is None:
         centre = np.mean(np.asarray(mesh.positions), axis=0)
-        drawn = [g for g, grp in enumerate(groups) if len(grp.block.vertices)]
+        drawn = [group_index for group_index, grp in enumerate(groups) if len(grp.block.vertices)]
         group = min(drawn, key=lambda g: _nearest(pmo.positions(g), centre)[1])
     block = groups[group].block
     if sum(grp.block is block for grp in groups) > 1:
         raise ValueError(f"group {group} shares its block with another group")
-    v = block.vertices
-    if not len(v) or v.vtype.index not in (BITS8, BITS16):
+    vertices = block.vertices
+    if not len(vertices) or vertices.vtype.index not in (BITS8, BITS16):
         raise ValueError(f"group {group} draws no indexed vertices to grow")
     have = pmo.positions(group)
-    base = len(v)
-    rows = quantize(mesh.positions, pmo.scale, v.vtype.layout.position)
+    base = len(vertices)
+    rows = quantize(mesh.positions, pmo.scale, vertices.vtype.layout.position)
     uvs = None
-    if mesh.uvs is not None and v.vtype.layout.texture is not None:
-        uvs = quantize(mesh.uvs, (1.0, 1.0), v.vtype.layout.texture)
-    per = len(v.padding) // base
-    for k, p in enumerate(mesh.positions):
-        src = _nearest(have, p)[0]
+    if mesh.uvs is not None and vertices.vtype.layout.texture is not None:
+        uvs = quantize(mesh.uvs, (1.0, 1.0), vertices.vtype.layout.texture)
+    per = len(vertices.padding) // base
+    for index, point in enumerate(mesh.positions):
+        src = _nearest(have, point)[0]
         for name in ("weight", "texture", "normal"):
-            column = getattr(v, name)
+            column = getattr(vertices, name)
             if column:
                 column.append(column[src])
-        if v.color:
-            v.color.append(v.color[src])
-        v.position.append(rows[k])
+        if vertices.color:
+            vertices.color.append(vertices.color[src])
+        vertices.position.append(rows[index])
         if uvs is not None:
-            v.texture[-1] = uvs[k]
+            vertices.texture[-1] = uvs[index]
         if per:
-            v.padding += v.padding[src * per : (src + 1) * per]
-    if len(v) > 0x100 and v.vtype.index == BITS8:
-        v.vtype = replace(v.vtype, index=BITS16)
-    if len(v) > 0x10000:
-        raise ValueError(f"group {group} would hold {len(v)} vertices, past 16-bit indices")
-    prims = [k for k, c in enumerate(block.commands) if c.op == Op.PRIM]
-    at = prims[-1] + 1 if prims else len(block.commands) - 1
-    face = next((c.arg & 1 for c in reversed(block.commands[:at]) if c.op == Op.FFACE), 0)
-    shifted = [(a + base, b + base, c + base) for a, b, c in mesh.triangles]
+            vertices.padding += vertices.padding[src * per : (src + 1) * per]
+    if len(vertices) > 0x100 and vertices.vtype.index == BITS8:
+        vertices.vtype = replace(vertices.vtype, index=BITS16)
+    if len(vertices) > 0x10000:
+        raise ValueError(f"group {group} would hold {len(vertices)} vertices, past 16-bit indices")
+    prims = [index for index, command in enumerate(block.commands) if command.op == Opcode.PRIM]
+    command_index = prims[-1] + 1 if prims else len(block.commands) - 1
+    face = next(
+        (
+            command.arg & 1
+            for command in reversed(block.commands[:command_index])
+            if command.op == Opcode.FFACE
+        ),
+        0,
+    )
+    shifted = [
+        (first + base, second + base, third + base) for first, second, third in mesh.triangles
+    ]
     tris = Stripper(shifted).loose(len(shifted), face)
-    block.commands.insert(at, Command.prim(Prim.TRIANGLES, 3 * len(tris)))
-    block.indices += [i for t in tris for i in t]
+    block.commands.insert(command_index, Command.prim(Prim.TRIANGLES, 3 * len(tris)))
+    block.indices += [vertex_index for triangle in tris for vertex_index in triangle]
     data = pmo.to_bytes()
-    st = stage.stage
-    edited = replace(st, terrain=data) if sub == TERRAIN else replace(st, props=data)
-    line = f"{stage.label} sub {sub} g{group}: {base} -> {len(v)} vertices, +{len(tris)} faces"
+    stage_data = stage.stage
+    edited = (
+        replace(stage_data, terrain=data) if sub == TERRAIN else replace(stage_data, props=data)
+    )
+    line = (
+        f"{stage.label} sub {sub} g{group}: {base} -> {len(vertices)} vertices, +{len(tris)} faces"
+    )
     if solid is not None:
-        extra = [Tri.from_verts(*c) for c in mesh.corners()]
+        extra = [Tri.from_verts(*corners) for corners in mesh.corners()]
         edited = rebuild(edited, extra, [solid])
         line += f", +{len(extra)} collision triangles in chunk {solid}"
     return edited, line
 
 
-def _nearest(points: Sequence[Vec3], p: Sequence[float]) -> tuple[int, float]:
-    d = ((np.asarray(points, np.float64) - np.asarray(p, np.float64)) ** 2).sum(axis=1)
-    k = int(np.argmin(d))
-    return k, float(d[k])
+def _nearest(points: Sequence[Vec3], point: Sequence[float]) -> tuple[int, float]:
+    distances = ((np.asarray(points, np.float64) - np.asarray(point, np.float64)) ** 2).sum(axis=1)
+    nearest = int(np.argmin(distances))
+    return nearest, float(distances[nearest])

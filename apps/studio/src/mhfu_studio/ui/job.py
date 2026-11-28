@@ -42,8 +42,8 @@ class ProcessRunner(QObject):
         self._rest = b""
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")  # else a line shows only when the job ends
-        for k, v in places.environ().items():
-            env.insert(k, v)
+        for name, value in places.environ().items():
+            env.insert(name, value)
         self.proc.setProcessEnvironment(env)
         self.proc.start(argv[0], argv[1:])
         if stdin:
@@ -107,8 +107,8 @@ class JobLog(QDialog):
         close = kit.button("Close", tip="Closes this window; a running job goes on", on=self.close)
         buttons = QHBoxLayout()
         buttons.addWidget(self.state, 1)
-        for b in (self.stop, self.copy, close):
-            buttons.addWidget(b)
+        for button in (self.stop, self.copy, close):
+            buttons.addWidget(button)
         lay = QVBoxLayout(self)
         lay.addWidget(self.text, 1)
         lay.addLayout(buttons)

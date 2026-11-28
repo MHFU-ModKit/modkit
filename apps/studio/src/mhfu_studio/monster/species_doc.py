@@ -49,12 +49,12 @@ class SpeciesDocument:
     """Every edit is one undo step and must leave a file that checks (`BrainFile.check`): `edit`
     refuses the change otherwise. Use it from the GUI thread; a worker reads `snapshot`."""
 
-    def __init__(self, bf: BrainFile, path: Path | None = None) -> None:
-        self._history = History(bf, BrainFile.copy)
+    def __init__(self, brain_file: BrainFile, path: Path | None = None) -> None:
+        self._history = History(brain_file, BrainFile.copy)
         self._path = path
-        self._saved = bf.copy()
+        self._saved = brain_file.copy()
         self._version = 0
-        self._seen = (0, bf)
+        self._seen = (0, brain_file)
 
     @classmethod
     def open(cls, path: str | Path) -> SpeciesDocument:
@@ -106,10 +106,10 @@ class SpeciesDocument:
     def edit(self, change: Callable[[BrainFile], object]) -> None:
         """Runs `change` on a copy and commits it; raises `BrainFileError` and keeps the current
         state when the result is no file."""
-        bf = self.brainfile.copy()
-        change(bf)
-        bf.check()
-        self._history.commit(bf)
+        brain_file = self.brainfile.copy()
+        change(brain_file)
+        brain_file.check()
+        self._history.commit(brain_file)
         self._publish()
 
     def save(self, path: Path | None = None) -> Path:
@@ -132,8 +132,10 @@ class SpeciesDocument:
         """File-level problems: what would not save and read back. Builds are `Builds`'."""
         try:
             brainfile.loads(brainfile.dumps(self.brainfile))
-        except (ValueError, TypeError) as e:
-            return [Finding("error", "BRAIN_FILE", str(e), self._path.name if self._path else "")]
+        except (ValueError, TypeError) as error:
+            return [
+                Finding("error", "BRAIN_FILE", str(error), self._path.name if self._path else "")
+            ]
         return []
 
     def can_undo(self) -> bool:
@@ -155,9 +157,9 @@ class SpeciesDocument:
         self._seen = (self._version, self.brainfile)
 
 
-def _is_document(d: SpeciesDocument) -> Document:
+def _is_document(document: SpeciesDocument) -> Document:
     """mypy checks here that `SpeciesDocument` is a shell `Document`."""
-    return d
+    return document
 
 
 @dataclass(frozen=True)
@@ -170,16 +172,16 @@ class _Entry:
     built: Built
 
 
-def _same(a: EditSet | None, b: EditSet | None) -> bool:
+def _same(left: EditSet | None, right: EditSet | None) -> bool:
     """Whether two edit sets build the same: names and notes change no bytes, and an edit set
     of nothing else builds what none does."""
-    if a is b or ((a is None or a.is_empty()) and (b is None or b.is_empty())):
+    if left is right or ((left is None or left.is_empty()) and (right is None or right.is_empty())):
         return True
-    return a is not None and b is not None and equal(_built(a), _built(b))
+    return left is not None and right is not None and equal(_built(left), _built(right))
 
 
-def _built(es: EditSet) -> EditSet:
-    out = es.copy()
+def _built(edit_set: EditSet) -> EditSet:
+    out = edit_set.copy()
     out.names, out.notes = {}, {}
     return out
 
@@ -201,12 +203,12 @@ class Builds:
         program and `intel` its overlay's species intel (adds PAIR_UNKNOWN). Computes unless that
         build is held (em75: tens of ms, em01: about two seconds). Two callers for one row both
         compute."""
-        version, bf = self._doc.snapshot()
-        held = self._held(row, version, bf)
+        version, brain_file = self._doc.snapshot()
+        held = self._held(row, version, brain_file)
         if held is not None and held.lift is lift and held.intel is intel:
             return held.built
-        built = build.compile(bf, None, row, lift=lift, intel=intel)
-        self._keep(row, _Entry(version, lift, intel, bf.edits(row), built))
+        built = build.compile(brain_file, None, row, lift=lift, intel=intel)
+        self._keep(row, _Entry(version, lift, intel, brain_file.edits(row), built))
         return built
 
     def latest(self, row: int) -> Built | None:
@@ -221,18 +223,18 @@ class Builds:
         held = self._held(row, *self._doc.snapshot())
         return None if held is None else held.built
 
-    def _held(self, row: int, version: int, bf: BrainFile) -> _Entry | None:
-        """The row's entry when it is the build of `bf`'s edits for the row; a later version
+    def _held(self, row: int, version: int, brain_file: BrainFile) -> _Entry | None:
+        """The row's entry when it is the build of `brain_file`'s edits for the row; a later version
         with the same edits is the same build, and moves the entry up to it."""
         with self._lock:
             held = self._rows.get(row)
         if held is None:
             return None
         if held.version != version:
-            es = bf.edits(row)
-            if not _same(held.edits, es):
+            edit_set = brain_file.edits(row)
+            if not _same(held.edits, edit_set):
                 return None
-            held = _Entry(version, held.lift, held.intel, es, held.built)
+            held = _Entry(version, held.lift, held.intel, edit_set, held.built)
             self._keep(row, held)
         return held
 

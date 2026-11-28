@@ -55,8 +55,8 @@ from .core.edit import (
     OBJECT,
     CollisionSelection,
     EditError,
+    EditOperation,
     EditSession,
-    Op,
     Selection,
     compose,
     count,
@@ -99,15 +99,15 @@ NOUNS = {
     FACE: "a triangle",
     COLLISION: "a collision triangle",
 }
-TOOLS = {t.id: t for g in GROUPS for t in g.tools}
+TOOLS = {tool.id: tool for group in GROUPS for tool in group.tools}
 TRANSFORMS = (MOVE, ROTATE, SCALE)
 
 
-def climbs(ops: Sequence[Op]) -> bool:
+def climbs(ops: Sequence[EditOperation]) -> bool:
     """A collision op setting a climbable material: read at area load, so the push holds."""
-    for o in ops:
-        flags = o.get("flags")
-        if o.get("op") == "collision" and isinstance(flags, dict):
+    for operation in ops:
+        flags = operation.get("flags")
+        if operation.get("op") == "collision" and isinstance(flags, dict):
             if flags.get("material") in CLIMB:
                 return True
     return False
@@ -169,11 +169,11 @@ class MapWorkspace(Workspace):
         try:
             game: Extracted | None = places.extracted(places.MHFU)
             atlas = Atlas(game) if game is not None else None
-        except places.Missing as e:
-            game, atlas, self.data_error = None, None, e.words
-        except (OSError, ValueError) as e:
+        except places.Missing as error:
+            game, atlas, self.data_error = None, None, error.words
+        except (OSError, ValueError) as error:
             game, atlas = None, None
-            self.data_error = f"the MHFU extraction does not read as the game ({e})"
+            self.data_error = f"the MHFU extraction does not read as the game ({error})"
         else:
             self.data_error = ""
         if (game and game.root) == (self.game and self.game.root):
@@ -199,8 +199,8 @@ class MapWorkspace(Workspace):
         doc.game = self.game
         self.doc = doc
         self._seen = -1
-        n = len(doc.stages)
-        self.message = f"opened {doc.name} ({doc.path}): edits in {count(n, 'area')}"
+        stage_count = len(doc.stages)
+        self.message = f"opened {doc.name} ({doc.path}): edits in {count(stage_count, 'area')}"
         if self.scene is not None:
             self.load_stage(self.scene.stage, row=self.row)
         elif doc.stages:
@@ -219,8 +219,8 @@ class MapWorkspace(Workspace):
         return self.vp
 
     def shown(self) -> Hashable | None:
-        sc = self.scene
-        return None if sc is None else (self.doc.path, sc.stage)
+        scene = self.scene
+        return None if scene is None else (self.doc.path, scene.stage)
 
     def start(self) -> Sequence[Shelf]:
         named = self.named_areas()
@@ -244,18 +244,22 @@ class MapWorkspace(Workspace):
             return ()
         out: list[Choice] = []
         seen: set[int] = set()
-        for r in self.atlas.live_rows():
-            named = [s for s in r.sections if s.stage in STAGE_NAMES and s.present]
+        for row in self.atlas.live_rows():
+            named = [
+                section
+                for section in row.sections
+                if section.stage in STAGE_NAMES and section.present
+            ]
             named.sort(key=lambda s: (s.stage != VILLAGE, not s.is_entry, stage_name(s.stage)))
-            for sec in (s for s in named if s.stage not in seen):
+            for sec in (section for section in named if section.stage not in seen):
                 seen.add(sec.stage)
                 out.append(
                     Choice(
                         stage_name(sec.stage),
-                        f"Loads {stage_title(sec.stage)} of {row_name(r.index)}",
-                        key=f"area:{sec.stage}:{r.index}",
+                        f"Loads {stage_title(sec.stage)} of {row_name(row.index)}",
+                        key=f"area:{sec.stage}:{row.index}",
                         detail=stage_id(sec.stage),
-                        group=row_name(r.index),
+                        group=row_name(row.index),
                     )
                 )
         return tuple(out)
@@ -270,12 +274,12 @@ class MapWorkspace(Workspace):
             raise ValueError(self.load_error or f"{stage_title(int(stage))} did not load")
 
     def next_steps(self) -> Sequence[Step]:
-        sc, sess = self.scene, self.session
-        if sc is None or sess is None:
+        scene, sess = self.scene, self.session
+        if scene is None or sess is None:
             return ()
         edits = bool(sess.ops)
         picked = edits or not self.selection.empty or not self.col_sel.empty
-        sent = self._sent == (sc.stage, sess.revision)
+        sent = self._sent == (scene.stage, sess.revision)
         return (
             Step("Pick an object", picked),
             Step("Move it", edits, TOOLS[MOVE].key),
@@ -357,11 +361,11 @@ class MapWorkspace(Workspace):
     def status(self) -> str:
         if self.data_error:
             return self.data_error
-        sc = self.scene
-        if sc is None:
+        scene = self.scene
+        if scene is None:
             return "no area loaded"
         where = "" if self.row is None else f" in {row_name(self.row)}"
-        return f"{stage_title(sc.stage)}{where}, loaded in {self.load_time:.2f} s"
+        return f"{stage_title(scene.stage)}{where}, loaded in {self.load_time:.2f} s"
 
     def close(self) -> None:
         if self.vp is not None:
@@ -372,29 +376,32 @@ class MapWorkspace(Workspace):
         self.sync_renderer()
 
     def hud(self) -> str:
-        sc = self.scene
-        return stage_title(sc.stage) if sc else plain(self.data_error) or "no area loaded"
+        scene = self.scene
+        return stage_title(scene.stage) if scene else plain(self.data_error) or "no area loaded"
 
     def hint(self) -> str:
-        sc, t = self.scene, self.tools
-        if sc is None:
+        scene, tools = self.scene, self.tools
+        if scene is None:
             return plain(self.data_error) or "Click an area in Areas to load it"
-        if t.tool == POINT:
+        if tools.tool == POINT:
             return "Click the ground to set a named point \u00b7 drag turns the view"
-        sel = self.col_sel if t.kind == COLLISION else self.selection
+        sel = self.col_sel if tools.kind == COLLISION else self.selection
         if sel.empty:
-            if t.tool == SELECT:
+            if tools.tool == SELECT:
                 return (
-                    f"Click {NOUNS[t.kind]} to select it \u00b7 shift-click adds \u00b7 drag"
+                    f"Click {NOUNS[tools.kind]} to select it \u00b7 shift-click adds \u00b7 drag"
                     " draws a box \u00b7 Alt-drag turns the view \u00b7 right-drag pans"
                 )
             return (
-                f"Click {NOUNS[t.kind]} to {VERBS[t.tool]} it \u00b7 drag turns the view"
+                f"Click {NOUNS[tools.kind]} to {VERBS[tools.tool]} it \u00b7 drag turns the view"
                 " \u00b7 right-drag pans"
             )
-        acts = [f"drag a handle to {VERBS[t.tool]} it"] if t.gizmo_visible else []
-        acts += [f"{TOOLS[x].key} {TOOLS[x].label.lower()}" for x in TRANSFORMS if x != t.tool]
-        acts += [f"{keys(k.keys[:1])} {w}" for k, w in ((REMOVE, "remove"), (FRAME, "frame"))]
+        acts = [f"drag a handle to {VERBS[tools.tool]} it"] if tools.gizmo_visible else []
+        acts += [f"{TOOLS[x].key} {TOOLS[x].label.lower()}" for x in TRANSFORMS if x != tools.tool]
+        acts += [
+            f"{keys(shortcut.keys[:1])} {verb}"
+            for shortcut, verb in ((REMOVE, "remove"), (FRAME, "frame"))
+        ]
         acts.append(f"{keys(CLEAR.keys)} deselect")
         return f"{self.selected()}: " + " \u00b7 ".join(acts)
 
@@ -417,7 +424,7 @@ class MapWorkspace(Workspace):
         return self.tools.pointer(ev)
 
     def key(self, ev: KeyEvent) -> bool:
-        return any(ev.name in k.keys for k in KEYS) and self.tools.key(ev)
+        return any(ev.name in shortcut.keys for shortcut in KEYS) and self.tools.key(ev)
 
     def shortcuts(self) -> Sequence[Shortcut]:
         return KEYS
@@ -427,66 +434,77 @@ class MapWorkspace(Workspace):
         self._points(o)
         self.tools.paint(o)
 
-    def _points(self, o: Overlay) -> None:
+    def _points(self, overlay: Overlay) -> None:
         """The area's named points: a ring on the ground and the name above it."""
-        vp, here = self.vp, self.points_here()
-        if vp is None or not here:
+        viewport, here = self.vp, self.points_here()
+        if viewport is None or not here:
             return
-        w, h = o.size
-        pts = vp.camera.project(np.array([p.at for p in here], np.float64), o.size)
-        for p, (x, y, z) in zip(here, pts, strict=True):
-            if 0.0 <= z <= 1.0 and 0.0 <= x <= w and 0.0 <= y <= h:
-                color = POINT_COLORS[p.kind]
-                width = 3.0 if p.name == self.point else 1.5
-                o.circle((float(x), float(y)), 6.0, color=color, width=width)
-                o.text((float(x) + 8.0, float(y) - 16.0), p.name, color)
+        overlay_width, overlay_height = overlay.size
+        pts = viewport.camera.project(
+            np.array([point.at for point in here], np.float64), overlay.size
+        )
+        for point, (x, y, z) in zip(here, pts, strict=True):
+            if 0.0 <= z <= 1.0 and 0.0 <= x <= overlay_width and 0.0 <= y <= overlay_height:
+                color = POINT_COLORS[point.kind]
+                width = 3.0 if point.name == self.point else 1.5
+                overlay.circle((float(x), float(y)), 6.0, color=color, width=width)
+                overlay.text((float(x) + 8.0, float(y) - 16.0), point.name, color)
 
-    def _labels(self, o: Overlay) -> None:
+    def _labels(self, overlay: Overlay) -> None:
         """The exits', arrivals' and spheres' names at their places, in their colours."""
-        vp = self.vp
-        labels = vp.labels() if vp is not None else []
-        if vp is None or not labels:
+        viewport = self.vp
+        labels = viewport.labels() if viewport is not None else []
+        if viewport is None or not labels:
             return
-        w, h = o.size
-        pts = vp.camera.project(np.array([lb.pos for lb in labels]), o.size)
-        for lb, (x, y, z) in zip(labels, pts, strict=True):
-            if 0.0 <= z <= 1.0 and 0.0 <= x <= w and 0.0 <= y <= h:
-                r, g, b, _ = lb.color
-                o.text((float(x) + 6.0, float(y) - 8.0), lb.text, (r, g, b, 0.95))
+        overlay_width, overlay_height = overlay.size
+        pts = viewport.camera.project(np.array([label.pos for label in labels]), overlay.size)
+        for label, (x, y, z) in zip(labels, pts, strict=True):
+            if 0.0 <= z <= 1.0 and 0.0 <= x <= overlay_width and 0.0 <= y <= overlay_height:
+                red, green, blue, _ = label.color
+                overlay.text((float(x) + 6.0, float(y) - 8.0), label.text, (red, green, blue, 0.95))
 
     def reveal(self, target: Hashable, focus: str = "") -> None:
         """A finding's (stage, op index): load the stage, select what the op names, and land on
         `focus` (the edit in Selection's list)."""
         if not isinstance(target, tuple) or len(target) != 2:
             return
-        stage, i = target
+        stage, op_index = target
         if not isinstance(stage, int):
             return
         if self.scene is None or self.scene.stage != stage:
             self.load_stage(stage)
-        sess, sc = self.session, self.scene
-        if sc is None or sc.stage != stage:
+        sess, scene = self.session, self.scene
+        if scene is None or scene.stage != stage:
             return
-        if sess is None or sc is None or not isinstance(i, int) or not 0 <= i < len(sess.ops):
+        if (
+            sess is None
+            or scene is None
+            or not isinstance(op_index, int)
+            or not 0 <= op_index < len(sess.ops)
+        ):
             return
-        op = sess.ops[i]
-        self.message = f"{O.place(stage_title(stage), i)}: {describe_op(op)}"
-        self.shown_op, self.landing = i, focus
+        operation = sess.ops[op_index]
+        self.message = f"{O.place(stage_title(stage), op_index)}: {describe_op(operation)}"
+        self.shown_op, self.landing = op_index, focus
         if focus:
             self._focus = "Selection"
-        g = op.get("group")
-        if isinstance(g, int) and op.get("vertices"):
+        group = operation.get("group")
+        if isinstance(group, int) and operation.get("vertices"):
             try:
-                n = sc.group(int(op.get("sub", 0)), g).n_vertices
+                vertex_count = scene.group(int(operation.get("sub", 0)), group).n_vertices
             except KeyError:
                 return
-            ids = np.array([v for v in op["vertices"] if 0 <= v < n], np.int64)
-            self.tools.select(Selection(OBJECT, {(int(op.get("sub", 0)), g): ids}, {}))
+            ids = np.array(
+                [vertex for vertex in operation["vertices"] if 0 <= vertex < vertex_count], np.int64
+            )
+            self.tools.select(Selection(OBJECT, {(int(operation.get("sub", 0)), group): ids}, {}))
             self.frame_selection()
             self._focus = "Selection"
-        elif op.get("op") == "collision" and "tri" in op:
+        elif operation.get("op") == "collision" and "tri" in operation:
             self.tools.set_kind(COLLISION)
-            self.tools.select_collision(CollisionSelection([(int(op.get("chunk", 1)), op["tri"])]))
+            self.tools.select_collision(
+                CollisionSelection([(int(operation.get("chunk", 1)), operation["tri"])])
+            )
             self._focus = self._focus or "Collision"
 
     def refresh(self) -> None:
@@ -504,9 +522,9 @@ class MapWorkspace(Workspace):
 
     def send(self) -> Job:
         job = self.push_job()
-        sc, sess = self.scene, self.session
-        if sc is not None and sess is not None:
-            self._sending = (job, sc.stage, sess.revision)
+        scene, sess = self.scene, self.session
+        if scene is not None and sess is not None:
+            self._sending = (job, scene.stage, sess.revision)
         return job
 
     def ended(self, job: Job, ok: bool) -> None:
@@ -518,14 +536,18 @@ class MapWorkspace(Workspace):
         """Why the loaded section cannot be sent (restored) now; None when it can."""
         if self.game is None:
             return "no game files" + (f": {self.data_error}" if self.data_error else "")
-        sc, sess = self.scene, self.session
-        if sc is None or sess is None:
+        scene, sess = self.scene, self.session
+        if scene is None or sess is None:
             return "no area loaded"
         if restore:
             return None
         if not sess.ops:
-            return f"no edits to {stage_name(sc.stage)} yet"
-        bad = [f for f in O.check(sess.ops, base_dir=sess.base_dir) if f.level == "error"]
+            return f"no edits to {stage_name(scene.stage)} yet"
+        bad = [
+            finding
+            for finding in O.check(sess.ops, base_dir=sess.base_dir)
+            if finding.level == "error"
+        ]
         if bad:
             return f"{bad[0].where} has an error: {bad[0].message}"
         return None
@@ -537,14 +559,14 @@ class MapWorkspace(Workspace):
         why = self.push_blocker(restore=restore)
         if why is not None:
             raise ValueError(why)
-        sc, sess, game = self.scene, self.session, self.game
-        assert sc is not None and sess is not None and game is not None
-        label = stage_name(sc.stage)
-        argv = ["map", "push", "--stage", str(sc.stage), "--data", str(game.root)]
+        scene, sess, game = self.scene, self.session, self.game
+        assert scene is not None and sess is not None and game is not None
+        label = stage_name(scene.stage)
+        argv = ["map", "push", "--stage", str(scene.stage), "--data", str(game.root)]
         if restore:
             return Job(f"restore {label} in the game", (*argv, "--restore"))
         catch = f"{self.catch:g}"
-        argv += ["--ops", "-", "--catch", catch, *(f"--{h}" for h in halves)]
+        argv += ["--ops", "-", "--catch", catch, *(f"--{half}" for half in halves)]
         if sess.base_dir is not None:
             argv += ["--base", str(sess.base_dir)]
         if (not halves or "collision" in halves) and climbs(sess.ops):
@@ -554,9 +576,11 @@ class MapWorkspace(Workspace):
 
     def in_village(self) -> bool:
         """The loaded section is in row 0 (the village), whose files the game never re-reads."""
-        sc, atlas = self.scene, self.atlas
+        scene, atlas = self.scene, self.atlas
         return (
-            sc is not None and atlas is not None and any(r == 0 for r, _ in atlas.rows_of(sc.stage))
+            scene is not None
+            and atlas is not None
+            and any(row == 0 for row, _ in atlas.rows_of(scene.stage))
         )
 
     # sections
@@ -566,11 +590,11 @@ class MapWorkspace(Workspace):
         if self.game is None or self.atlas is None:
             self.load_error = self.data_error
             return False
-        t0 = time.monotonic()
+        start_time = time.monotonic()
         try:
             scene = open_stage(self.game, stage)
-        except SceneError as e:
-            self.load_error = str(e)
+        except SceneError as error:
+            self.load_error = str(error)
             return False
         self.load_error = ""
         self.scene = scene
@@ -582,12 +606,12 @@ class MapWorkspace(Workspace):
         self.catch = 0.0 if self.in_village() else QUEST_CATCH
         self.selected_group = None
         entry = self.doc.stage(stage)
-        ops: list[Op] = entry.ops if entry is not None else []
+        ops: list[EditOperation] = entry.ops if entry is not None else []
         self.session = EditSession(scene, ops, self.doc.directory)
         self.doc.session = self.session
         self._seen = self.session.revision
         if ops:
-            refused = [f for f in self.session.findings if f.level == "error"]
+            refused = [finding for finding in self.session.findings if finding.level == "error"]
             self.message = f"{stage_name(stage)}: {count(len(ops), 'edit')} applied" + (
                 f", {len(refused)} refused: {refused[0].message}" if refused else ""
             )
@@ -595,16 +619,20 @@ class MapWorkspace(Workspace):
         self.col_sel = CollisionSelection()
         self.tools.reseat()
         self._show()
-        self.load_time = time.monotonic() - t0
+        self.load_time = time.monotonic() - start_time
         return True
 
     def _show(self) -> None:
         """The loaded section into the viewport, when there is one."""
-        sc, vp, atlas = self.scene, self.vp, self.atlas
-        if sc is not None and vp is not None and atlas is not None:
-            vp.set_scene(sc, atlas.arrivals(sc.stage))
+        scene, viewport, atlas = self.scene, self.vp, self.atlas
+        if scene is not None and viewport is not None and atlas is not None:
+            viewport.set_scene(scene, atlas.arrivals(scene.stage))
             self._clear_flags()
-        self.add.at = [float(v) for v in vp.framed.center] if vp is not None else [0.0] * 3
+        self.add.at = (
+            [float(value) for value in viewport.framed.center]
+            if viewport is not None
+            else [0.0] * 3
+        )
 
     def _clear_flags(self) -> None:
         sess = self.session
@@ -616,36 +644,37 @@ class MapWorkspace(Workspace):
     def sync_renderer(self) -> None:
         """What the session changed -> the GPU; the selections re-derived over rebuilt groups;
         a list that got its first op joins the document."""
-        vp, sess, sc = self.vp, self.session, self.scene
-        if sess is None or sc is None:
+        viewport, sess, scene = self.vp, self.session, self.scene
+        if sess is None or scene is None:
             return
         if sess.revision != self._seen:
             self._seen = sess.revision
-            if sess.ops and self.doc.stage(sc.stage) is None:
-                self.doc.ensure_stage(sc.stage, ops=sess.ops, row=self.row)
-        if vp is None or vp.mesh is None:
+            if sess.ops and self.doc.stage(scene.stage) is None:
+                self.doc.ensure_stage(scene.stage, ops=sess.ops, row=self.row)
+        if viewport is None or viewport.mesh is None:
             return
         if sess.rebuilt:
-            vp.mesh.rebuild(set(sess.rebuilt))
+            viewport.mesh.rebuild(set(sess.rebuilt))
             sess.rebuilt.clear()
             sess.dirty.clear()
-            self.set_selection(self.selection.refresh(sc))
+            self.set_selection(self.selection.refresh(scene))
         if sess.dirty:
-            vp.mesh.sync(sess.dirty)
+            viewport.mesh.sync(sess.dirty)
         if sess.textures_changed:
-            vp.mesh.reload_textures()
+            viewport.mesh.reload_textures()
             sess.textures_changed = False
-        if sess.collision_changed and vp.collision is not None:
-            vp.collision.rebuild()
+        if sess.collision_changed and viewport.collision is not None:
+            viewport.collision.rebuild()
             sess.collision_changed = sess.collision_preview = False
             keep = [
-                (c, t)
-                for c, t in self.col_sel.tris
-                if t < sc.chunk(c).n_triangles and sc.chunk(c).alive[t]
+                (chunk_index, tri_index)
+                for chunk_index, tri_index in self.col_sel.tris
+                if tri_index < scene.chunk(chunk_index).n_triangles
+                and scene.chunk(chunk_index).alive[tri_index]
             ]
             self.set_collision_selection(CollisionSelection(keep))
-        elif sess.collision_preview and vp.collision is not None:
-            vp.collision.refresh_all()
+        elif sess.collision_preview and viewport.collision is not None:
+            viewport.collision.refresh_all()
             sess.collision_preview = False
 
     def asset_scene(self, stage: int) -> MapScene | None:
@@ -667,8 +696,8 @@ class MapWorkspace(Workspace):
         mesh = self.vp.mesh if self.vp is not None else None
         if mesh is not None:
             mesh.clear_highlight(HL_SELECTED)
-            for k, ids in sel.vertices.items():
-                mesh.highlight(k, ids, HL_SELECTED, replace=False)
+            for key, ids in sel.vertices.items():
+                mesh.highlight(key, ids, HL_SELECTED, replace=False)
         keys = list(sel.vertices)
         self.selected_group = keys[0] if len(keys) == 1 and sel.kind == GROUP else None
         if mesh is not None:
@@ -694,22 +723,24 @@ class MapWorkspace(Workspace):
         else:
             self.tools.reseat()
 
-    def after_commit(self, ops: Sequence[Op]) -> None:
+    def after_commit(self, ops: Sequence[EditOperation]) -> None:
         if not ops:
             return
         more = f" (+{len(ops) - 3})" if len(ops) > 3 else ""
-        self.message = "applied: " + "; ".join(describe_op(o) for o in ops[:3]) + more
+        self.message = (
+            "applied: " + "; ".join(describe_op(operation) for operation in ops[:3]) + more
+        )
         warnings = self.session.warnings() if self.session else []
         if warnings:
             self.message += "   [!] " + warnings[0]
         self._check_range()
 
-    def do(self, what: str, fn: Callable[..., Any], *a: Any, **kw: Any) -> Any:
+    def perform(self, what: str, callback: Callable[..., Any], *a: Any, **kw: Any) -> Any:
         """Runs a session edit and reports it in the HUD, or its refusal."""
         try:
-            ops = fn(*a, **kw)
-        except EditError as e:
-            self.message = f"{what} refused: {plain(str(e))}"
+            ops = callback(*a, **kw)
+        except EditError as error:
+            self.message = f"{what} refused: {plain(str(error))}"
             return None
         if isinstance(ops, list):
             self.after_commit(ops)
@@ -724,14 +755,14 @@ class MapWorkspace(Workspace):
             return
         if self.tools.kind == COLLISION:
             if not self.col_sel.empty:
-                self.do("delete", self.session.collision_delete, list(self.col_sel.tris))
+                self.perform("delete", self.session.collision_delete, list(self.col_sel.tris))
         elif not self.selection.empty:
             self.remove_selected(solid=False)
 
     def remove_selected(self, *, solid: bool) -> None:
         if self.session is None or self.selection.empty:
             return
-        if self.do("remove", self.session.remove, self.selection, solid=solid):
+        if self.perform("remove", self.session.remove, self.selection, solid=solid):
             self.tools.select(
                 Selection(self.tools.kind if self.tools.kind != COLLISION else OBJECT)
             )
@@ -739,66 +770,70 @@ class MapWorkspace(Workspace):
     def _check_range(self) -> None:
         bad = self.session.range_check() if self.session else {}
         if bad:
-            where = ", ".join(f"{group_name(k)}: {n}" for k, n in bad.items())
+            where = ", ".join(f"{group_name(key)}: {bad_count}" for key, bad_count in bad.items())
             self.message += (
                 f"   [!] vertices past what the model can store ({where}): export pulls them back"
             )
 
     def frame_selection(self) -> None:
         """The camera on the selection of the current pick kind, else on the whole section."""
-        vp, sc = self.vp, self.scene
-        if vp is None or sc is None:
+        viewport, scene = self.vp, self.scene
+        if viewport is None or scene is None:
             return
         sel = self.col_sel if self.tools.kind == COLLISION else self.selection
         if sel.empty:
-            vp.frame_all()
+            viewport.frame_all()
             return
-        lo, hi = sel.bounds(sc)
-        b = Bounds(lo.astype(float), hi.astype(float))
-        if b.radius < SMALL:
-            b = Bounds(b.center - 4 * SMALL, b.center + 4 * SMALL)
-        vp.camera.frame(b)
+        low, high = sel.bounds(scene)
+        bounds = Bounds(low.astype(float), high.astype(float))
+        if bounds.radius < SMALL:
+            bounds = Bounds(bounds.center - 4 * SMALL, bounds.center + 4 * SMALL)
+        viewport.camera.frame(bounds)
 
     def apply_numeric(
-        self, by: Sequence[float], rotate: Sequence[float], scale: Sequence[float]
+        self, shift: Sequence[float], rotate: Sequence[float], scale: Sequence[float]
     ) -> None:
-        sess, sc = self.session, self.scene
-        if sess is None or sc is None:
+        sess, scene = self.session, self.scene
+        if sess is None or scene is None:
             return
         if self.tools.kind == COLLISION:
             if not self.col_sel.empty:
-                m = compose(pivot=self.col_sel.centroid(sc), by=by, rotate=rotate, scale=scale)
+                matrix = compose(
+                    pivot=self.col_sel.centroid(scene), by=shift, rotate=rotate, scale=scale
+                )
                 sess.begin_collision(self.col_sel)
-                if self.do("transform", sess.commit_collision, m):
-                    self.tools.turned(m)
+                if self.perform("transform", sess.commit_collision, matrix):
+                    self.tools.turned(matrix)
             return
         if not self.selection.empty:
-            m = compose(pivot=self.selection.centroid(sc), by=by, rotate=rotate, scale=scale)
-            if self.do("transform", sess.apply_now, self.selection, m):
-                self.tools.turned(m)
+            matrix = compose(
+                pivot=self.selection.centroid(scene), by=shift, rotate=rotate, scale=scale
+            )
+            if self.perform("transform", sess.apply_now, self.selection, matrix):
+                self.tools.turned(matrix)
 
     # named points
 
     def points_here(self) -> list[Point]:
         """The document's points on the loaded area, or on its twin of the other time of day."""
-        sc = self.scene
-        return [] if sc is None else P.on_stage(self.doc.points, sc.stage, self.game)
+        scene = self.scene
+        return [] if scene is None else P.on_stage(self.doc.points, scene.stage, self.game)
 
-    def place_point(self, at: tuple[float, float, float] | None) -> Point | None:
-        """A new point on the loaded area at `at`, picked for the Points panel."""
-        sc = self.scene
-        if sc is None:
+    def place_point(self, position: tuple[float, float, float] | None) -> Point | None:
+        """A new point on the loaded area at `position`, picked for the Points panel."""
+        scene = self.scene
+        if scene is None:
             return None
-        if at is None:
+        if position is None:
             self.message = "no ground under the pointer: click the floor to set a point"
             return None
-        p = Point(self.doc.new_point_name(), sc.stage, at)
-        self.doc.put_point(p)
-        self.point = p.name
-        x, y, z = at
-        self.message = f"set {p.name} at ({x:.0f}, {y:.0f}, {z:.0f}): name it in Points"
+        point = Point(self.doc.new_point_name(), scene.stage, position)
+        self.doc.put_point(point)
+        self.point = point.name
+        x, y, z = position
+        self.message = f"set {point.name} at ({x:.0f}, {y:.0f}, {z:.0f}): name it in Points"
         self._focus = "Points"
-        return p
+        return point
 
     def edit_point(self, which: str, /, **changes: Any) -> str | None:
         """Change the point named `which` (fields of `Point`); the refusal in words, None when
@@ -813,8 +848,8 @@ class MapWorkspace(Workspace):
             new = dataclasses.replace(new, heading=0.0)
         try:
             self.doc.put_point(new, replacing=which)
-        except P.PointError as e:
-            return str(e)
+        except P.PointError as error:
+            return str(error)
         self.point = new.name
         return None
 
@@ -824,9 +859,9 @@ class MapWorkspace(Workspace):
             self.point = None
 
     def select_group(self, key: Key | None) -> None:
-        sc = self.scene
-        if sc is not None:
-            self.tools.select(Selection.group(sc, key) if key is not None else Selection(GROUP))
+        scene = self.scene
+        if scene is not None:
+            self.tools.select(Selection.group(scene, key) if key is not None else Selection(GROUP))
 
 
 register("map", MapWorkspace)

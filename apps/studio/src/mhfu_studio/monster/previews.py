@@ -24,15 +24,15 @@ class Reel:
     missing: tuple[int, ...] = ()
     """Anims the action plays that the model has no clip for."""
 
-    def caption(self, at: int = 0) -> str:
-        """`anim 47 · 60 frames · 1 of 2`, of the clip `at` playing; else why there is none."""
+    def caption(self, index: int = 0) -> str:
+        """`anim 47 · 60 frames · 1 of 2`, of the clip `index` playing; else why there is none."""
         if not self.clips:
             return self.why
-        c = self.clips[at]
-        named = f" {c.names[0]}" if c.names else ""
-        parts = [f"anim {c.slot}{named}", f"{c.frames} frames"]
+        clip = self.clips[index]
+        named = f" {clip.names[0]}" if clip.names else ""
+        parts = [f"anim {clip.slot}{named}", f"{clip.frames} frames"]
         if len(self.clips) > 1:
-            parts.append(f"{at + 1} of {len(self.clips)}")
+            parts.append(f"{index + 1} of {len(self.clips)}")
         if self.missing:
             parts.append(f"no clip for {', '.join(map(str, self.missing))}")
         return " · ".join(parts)

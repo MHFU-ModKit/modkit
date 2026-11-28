@@ -40,38 +40,40 @@ class Options:
     """The stump: the tail tip hidden (`Scene.severed`)."""
 
 
-def configure(vp: MonsterViewport, o: Options) -> None:
+def configure(viewport: MonsterViewport, options: Options) -> None:
     """The flags onto a viewport whose scene is set; the window's startup shares it."""
-    if vp.mesh is None:
+    if viewport.mesh is None:
         raise ValueError("no scene in the viewport")
-    vp.show_ground = o.grid
-    vp.show_skeleton = o.bones
-    vp.wireframe = o.wireframe
-    vp.strip_root = o.in_place
-    if o.shading not in MODES:
-        raise ValueError(f"shading is one of {', '.join(MODES)}, not {o.shading!r}")
-    vp.mesh.mode = MODES.index(o.shading)
-    vp.tag_joints(o.hilite)
-    if o.only not in ONLY:
-        raise ValueError(f"only is 'tagged' or 'rest', not {o.only!r}")
-    vp.mesh.isolate = ONLY[o.only]
+    viewport.show_ground = options.grid
+    viewport.show_skeleton = options.bones
+    viewport.wireframe = options.wireframe
+    viewport.strip_root = options.in_place
+    if options.shading not in MODES:
+        raise ValueError(f"shading is one of {', '.join(MODES)}, not {options.shading!r}")
+    viewport.mesh.mode = MODES.index(options.shading)
+    viewport.tag_joints(options.hilite)
+    if options.only not in ONLY:
+        raise ValueError(f"only is 'tagged' or 'rest', not {options.only!r}")
+    viewport.mesh.isolate = ONLY[options.only]
 
 
-def clip_of(scene: Scene, vp: MonsterViewport, o: Options) -> Clip | None:
-    if o.bind:
+def clip_of(scene: Scene, viewport: MonsterViewport, options: Options) -> Clip | None:
+    if options.bind:
         return None
-    if o.clip is None:
-        return vp.clip
+    if options.clip is None:
+        return viewport.clip
     try:
-        return scene.clip(o.clip)
+        return scene.clip(options.clip)
     except KeyError:
-        have = ", ".join(f"{c.slot}" + (f" {c.name}" if c.names else "") for c in scene.clips)
-        raise ValueError(f"no clip {o.clip!r} in {scene.name} (have: {have})") from None
+        have = ", ".join(
+            f"{clip.slot}" + (f" {clip.name}" if clip.names else "") for clip in scene.clips
+        )
+        raise ValueError(f"no clip {options.clip!r} in {scene.name} (have: {have})") from None
 
 
 def render(
     scene: Scene,
-    o: Options,
+    options: Options,
     size: tuple[int, int] = (1280, 800),
     samples: int = 4,
     ctx: moderngl.Context | None = None,
@@ -79,22 +81,22 @@ def render(
     """`<clip>_f<frame>_<view>` per frame and view (`bind_<view>` for the bind pose), each framed
     on its own pose."""
     images: dict[str, Image8] = {}
-    scene.severed = o.severed
-    with offscreen(lambda c: MonsterViewport(c, size, samples), ctx) as vp:
-        vp.set_scene(scene)
-        configure(vp, o)
-        clip = clip_of(scene, vp, o)
+    scene.severed = options.severed
+    with offscreen(lambda context: MonsterViewport(context, size, samples), ctx) as viewport:
+        viewport.set_scene(scene)
+        configure(viewport, options)
+        clip = clip_of(scene, viewport, options)
         if clip is None:
             frames: Sequence[float | None] = [None]
-        elif o.frames is None:
-            frames = [vp.frame if o.clip is None else clip.frames * 0.5]
+        elif options.frames is None:
+            frames = [viewport.frame if options.clip is None else clip.frames * 0.5]
         else:
-            frames = list(o.frames)
-        for f in frames:
-            vp.set_pose(clip, 0.0 if f is None else f)
-            name = "bind" if clip is None else f"{clip.name}_f{f:g}"
-            for view in o.views:
-                vp.camera.frame(vp.bounds()).look(view)
-                vp.draw()
-                images[f"{name}_{view}"] = vp.target.read()
-        return Shots(images, describe(vp.ctx), vp.clear_color())
+            frames = list(options.frames)
+        for frame in frames:
+            viewport.set_pose(clip, 0.0 if frame is None else frame)
+            name = "bind" if clip is None else f"{clip.name}_f{frame:g}"
+            for view in options.views:
+                viewport.camera.frame(viewport.bounds()).look(view)
+                viewport.draw()
+                images[f"{name}_{view}"] = viewport.target.read()
+        return Shots(images, describe(viewport.ctx), viewport.clear_color())

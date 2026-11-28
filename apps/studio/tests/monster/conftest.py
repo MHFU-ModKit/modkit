@@ -59,7 +59,7 @@ def doc(tmp_path: Path) -> Callable[[str], PortDocument]:
 
 
 def pair(main: int, sub: int, **over: Any) -> dict[str, Any]:
-    d = {
+    record = {
         "main": main,
         "sub": sub,
         "handler": "0x100",
@@ -71,7 +71,7 @@ def pair(main: int, sub: int, **over: Any) -> dict[str, Any]:
         "effects": [],
         "measured": None,
     }
-    return d | over
+    return record | over
 
 
 @pytest.fixture
@@ -280,7 +280,10 @@ PARTS = {
         },
         {"va": "0x2000", "kind": "hurtbox", "species": [76], "spheres": [sphere(1, 3, 3)]},
     ],
-    "grid": {"present": True, "states": [{"va": "0x3000", "rows": [[i] * 10 for i in range(7)]}]},
+    "grid": {
+        "present": True,
+        "states": [{"va": "0x3000", "rows": [[row] * 10 for row in range(7)]}],
+    },
 }
 #: as an overlay has them: sets from 0, records from 0 with record 0 (and here 1-5) blank
 ATTACKS = {
@@ -301,7 +304,7 @@ ATTACKS = {
                 {"index": 3, "va": "0x7100", "spheres": [sphere(127, radius=50.0)]},
             ],
             "attacks": [
-                *({"id": i} for i in range(6)),
+                *({"id": index} for index in range(6)),
                 {"id": 6, "power": 64, "element": "0x10", "volume": 2, "raw": "0140"},
                 {"id": 7, "power": 30, "volume": 3, "raw": "011e"},
             ],
@@ -331,7 +334,7 @@ def port_doc(tmp_path: Path) -> PortDocument:
 
 
 def _workspace(
-    gl: Any,
+    gl_funcs: Any,
     doc: PortDocument,
     pac: bytes,
     intel: SpeciesIntel,
@@ -341,20 +344,20 @@ def _workspace(
     monkeypatch.delenv("MHFU_DATA", raising=False)
     monkeypatch.delenv("MHP3RD_DATA", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    ws = MonsterWorkspace()
-    ws.intel_cache[75] = intel
-    ws.hosts = [HostSummary.of(intel)]
-    ws.setup(gl)
+    monster_workspace = MonsterWorkspace()
+    monster_workspace.intel_cache[75] = intel
+    monster_workspace.hosts = [HostSummary.from_species_intel(intel)]
+    monster_workspace.setup(gl_funcs)
     scene = Scene.from_bytes(pac, "t", manifest=doc.manifest, path=tmp_path / "t.bin")
-    ws.load(scene, doc)
-    ws.host_scenes[75] = Scene.from_bytes(pac, "em75")
-    yield ws
-    ws.close()
+    monster_workspace.load(scene, doc)
+    monster_workspace.host_scenes[75] = Scene.from_bytes(pac, "em75")
+    yield monster_workspace
+    monster_workspace.close()
 
 
 @pytest.fixture
 def workspace(
-    gl: Any,
+    gl_context: Any,
     port_doc: PortDocument,
     synthetic_pac: bytes,
     intel75: SpeciesIntel,
@@ -363,12 +366,12 @@ def workspace(
 ) -> Iterator[Any]:
     """The workspace on a viewport, the port loaded, the host em75 its intel and its own PAC
     the synthetic one; no game data is looked for."""
-    yield from _workspace(gl, port_doc, synthetic_pac, intel75, monkeypatch, tmp_path)
+    yield from _workspace(gl_context, port_doc, synthetic_pac, intel75, monkeypatch, tmp_path)
 
 
 @pytest.fixture
 def carried(
-    gl: Any,
+    gl_context: Any,
     port_doc: PortDocument,
     carried_pac: bytes,
     intel75: SpeciesIntel,
@@ -376,18 +379,21 @@ def carried(
     tmp_path: Path,
 ) -> Iterator[Any]:
     """`workspace` on `carried_pac`: a rig YAW turns."""
-    yield from _workspace(gl, port_doc, carried_pac, intel75, monkeypatch, tmp_path)
+    yield from _workspace(gl_context, port_doc, carried_pac, intel75, monkeypatch, tmp_path)
 
 
 @pytest.fixture
 def zinogre_toml(ports: Path, tmp_path: Path) -> Path:
     """A copy of the Zinogre's manifest named only welcome_howl and the clips its moves play: the
     shipped names change as the owner names clips, so the tests keep their own."""
-    m = manifest.load(ports / "zinogre.toml")
+    port_manifest = manifest.load(ports / "zinogre.toml")
     howl = manifest.Clip(source=2, label="the howling he does when he notices you")
-    used = {mv.clip for mv in m.moves.values()}
-    m.clips = {"welcome_howl": howl, **{n: c for n, c in m.clips.items() if n in used}}
-    return manifest.save(m, tmp_path / "zinogre.toml")
+    used = {move.clip for move in port_manifest.moves.values()}
+    port_manifest.clips = {
+        "welcome_howl": howl,
+        **{name: clip_entry for name, clip_entry in port_manifest.clips.items() if name in used},
+    }
+    return manifest.save(port_manifest, tmp_path / "zinogre.toml")
 
 
 SIDES = ("front", "left", "right", "behind")
@@ -438,19 +444,23 @@ def new_kinds(monkeypatch: pytest.MonkeyPatch) -> tuple[behaviour.Kind, ...]:
     if not {"var", "signal", "sides"} <= set(typing.get_args(behaviour.ParamType)):
         real = behaviour._check_value
 
-        def check(p: behaviour.Param, v: object, where: str) -> None:
-            if p.type in ("var", "signal"):
-                ok = isinstance(v, str) and behaviour.ID.fullmatch(v) is not None
-                behaviour.need(ok, where, f"{v!r} is not a name")
-            elif p.type == "sides":
-                ok = isinstance(v, list) and bool(v) and all(k in p.choices for k in v)
-                behaviour.need(ok, where, f"{v!r} is not a list of sides")
+        def check(param: behaviour.Param, value: object, where: str) -> None:
+            if param.type in ("var", "signal"):
+                ok = isinstance(value, str) and behaviour.ID.fullmatch(value) is not None
+                behaviour.need(ok, where, f"{value!r} is not a name")
+            elif param.type == "sides":
+                ok = (
+                    isinstance(value, list)
+                    and bool(value)
+                    and all(choice in param.choices for choice in value)
+                )
+                behaviour.need(ok, where, f"{value!r} is not a list of sides")
             else:
-                real(p, v, where)
+                real(param, value, where)
 
         monkeypatch.setattr(behaviour, "_check_value", check)
-    for k in NEW_KINDS:
-        monkeypatch.setitem(behaviour.KINDS, k.name, k)
+    for kind in NEW_KINDS:
+        monkeypatch.setitem(behaviour.KINDS, kind.name, kind)
     return NEW_KINDS
 
 
@@ -470,21 +480,21 @@ def end(kind: int = 1) -> ir.Insn:
     return ins("end", kind=kind)
 
 
-def routine(name: str, *body: ir.Node, va: int) -> ir.Routine:
-    return ir.Routine(name, list(body), va=va)
+def routine(name: str, *body: ir.Node, address: int) -> ir.Routine:
+    return ir.Routine(name, list(body), va=address)
 
 
 def header(name: str, variants: tuple[int, ...], **lists: str | None) -> ir.Header:
     """A header whose fields are the lists named by `slot=table` (base, call, int_0x10, ...)."""
     names = ("base", "call", "walk", "int_0x10", "int_0x20", "stages")
-    fields: list[ir.Entry] = [lists.get(n) for n in names]
+    fields: list[ir.Entry] = [lists.get(list_name) for list_name in names]
     return ir.Header(name, fields, variants, va=0x3000)
 
 
 def program() -> ir.Program:
     """r_a is in both headers' base lists; its `goto 1` leads to r_b for h0 and to r_d for h1.
     r_c is the shared call list's; r_i is h0's interrupt; r_x is in no list."""
-    r_a = routine(
+    routine_a = routine(
         "r_a",
         ir.Block(
             BY_NAME["if_latch"],
@@ -493,15 +503,15 @@ def program() -> ir.Program:
             [ir.Arm(1, {}, [enter(1, 4)])],
         ),
         ins("goto", routine=1),
-        va=0x2000,
+        address=0x2000,
     )
     items: list[ir.Item] = [
-        r_a,
-        routine("r_b", enter(0, 3), end(), va=0x2040),
-        routine("r_c", ins("wait", frames=5), end(), va=0x2060),
-        routine("r_d", enter(7, 7), end(), va=0x2080),
-        routine("r_i", end(0xFD), va=0x20A0),
-        routine("r_x", end(), va=0x20C0),
+        routine_a,
+        routine("r_b", enter(0, 3), end(), address=0x2040),
+        routine("r_c", ins("wait", frames=5), end(), address=0x2060),
+        routine("r_d", enter(7, 7), end(), address=0x2080),
+        routine("r_i", end(0xFD), address=0x20A0),
+        routine("r_x", end(), address=0x20C0),
         ir.Table("h0_base_l", ["r_a", "r_b"], 0x2100),
         ir.Table("h1_base_l", ["r_a", "r_d"], 0x2110),
         ir.Table("call_l", ["r_c", None], 0x2120),
@@ -516,10 +526,10 @@ def program() -> ir.Program:
         ),
         header("h1", (4, 5, 6, 8), base="h1_base_l", call="call_l"),
     ]
-    p = ir.Program(75, 0x2000, items)
-    for k, n in enumerate(p.nodes()):
-        n.id, n.pc = f"n{k}", 0x1000 + 4 * k
-    return p
+    brain_program = ir.Program(75, 0x2000, items)
+    for index, node in enumerate(brain_program.nodes()):
+        node.id, node.pc = f"n{index}", 0x1000 + 4 * index
+    return brain_program
 
 
 @pytest.fixture
@@ -535,16 +545,16 @@ def brain_ws(
     """A workspace on an empty game folder whose decode is `program()` and whose scan serves
     rows 75, 76 and 88 from em75, noting what it decoded."""
     game = Extracted(tmp_path)
-    w = MonsterWorkspace(Data(game, game))
-    w.intel_cache[75] = intel75
+    monster_workspace = MonsterWorkspace(Data(game, game))
+    monster_workspace.intel_cache[75] = intel75
 
-    def decode(g: Extracted, row: int) -> ir.Program:
-        decoded.append((g.root, row))
-        p = program()
-        p.row = row
-        return p
+    def decode(extracted: Extracted, row: int) -> ir.Program:
+        decoded.append((extracted.root, row))
+        decoded_program = program()
+        decoded_program.row = row
+        return decoded_program
 
-    w.decode_brain = decode
-    w.scan_brain = lambda g: {75: 75, 76: 75, 88: 75}
-    yield w
-    w.close()
+    monster_workspace.decode_brain = decode
+    monster_workspace.scan_brain = lambda g: {75: 75, 76: 75, 88: 75}
+    yield monster_workspace
+    monster_workspace.close()

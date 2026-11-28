@@ -24,123 +24,133 @@ T, B = QEvent.Type, Qt.MouseButton
 MINE = ("Selection", "Add", "Groups", "Collision")
 
 
-def errors(w: Window) -> list[str]:
+def errors(window: Window) -> list[str]:
     """Every action, panel build and sync that raised: none may."""
-    return [label for label, _ in w.studio.errors]
+    return [label for label, _ in window.studio.errors]
 
 
-def open_map(make_window: Callable[..., Window], ws: MapWorkspace) -> Window:
+def open_map(make_window: Callable[..., Window], workspace: MapWorkspace) -> Window:
     no_gl_or_skip()
-    assert ws.vp is not None and ws.scene is not None
-    w = make_window(ws)
-    w.sync()
-    return w
+    assert workspace.vp is not None and workspace.scene is not None
+    window = make_window(workspace)
+    window.sync()
+    return window
 
 
-def at(w: Window, p: Any) -> tuple[float, float]:
-    ws = w.studio.active
-    assert isinstance(ws, MapWorkspace) and ws.vp is not None
-    x, y, _ = ws.vp.camera.project(np.asarray(p, np.float64), (w.view.width(), w.view.height()))[0]
+def screen_of(window: Window, point: Any) -> tuple[float, float]:
+    workspace = window.studio.active
+    assert isinstance(workspace, MapWorkspace) and workspace.vp is not None
+    x, y, _ = workspace.vp.camera.project(
+        np.asarray(point, np.float64), (window.view.width(), window.view.height())
+    )[0]
     return float(x), float(y)
 
 
-def mouse(w: Window, kind: QEvent.Type, p: tuple[float, float], held: bool) -> None:
+def mouse(window: Window, kind: QEvent.Type, point: tuple[float, float], held: bool) -> None:
     button = B.NoButton if kind == T.MouseMove else B.LeftButton
-    e = QMouseEvent(
+    event = QMouseEvent(
         kind,
-        QPointF(*p),
-        QPointF(*p),
+        QPointF(*point),
+        QPointF(*point),
         button,
         B.LeftButton if held else B.NoButton,
         Qt.KeyboardModifier.NoModifier,
     )
-    {T.MouseButtonPress: w.view.mousePressEvent, T.MouseMove: w.view.mouseMoveEvent}.get(
-        kind, w.view.mouseReleaseEvent
-    )(e)
+    {T.MouseButtonPress: window.view.mousePressEvent, T.MouseMove: window.view.mouseMoveEvent}.get(
+        kind, window.view.mouseReleaseEvent
+    )(event)
 
 
-def click(w: Window, p: tuple[float, float]) -> None:
-    mouse(w, T.MouseButtonPress, p, True)
-    mouse(w, T.MouseButtonRelease, p, False)
-    w.sync()
+def click(window: Window, point: tuple[float, float]) -> None:
+    mouse(window, T.MouseButtonPress, point, True)
+    mouse(window, T.MouseButtonRelease, point, False)
+    window.sync()
 
 
-def drag(w: Window, a: tuple[float, float], b: tuple[float, float]) -> None:
-    mouse(w, T.MouseButtonPress, a, True)
-    mouse(w, T.MouseMove, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), True)
-    mouse(w, T.MouseMove, b, True)
-    mouse(w, T.MouseButtonRelease, b, False)
-    w.sync()
+def drag(window: Window, start: tuple[float, float], end: tuple[float, float]) -> None:
+    mouse(window, T.MouseButtonPress, start, True)
+    mouse(window, T.MouseMove, ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2), True)
+    mouse(window, T.MouseMove, end, True)
+    mouse(window, T.MouseButtonRelease, end, False)
+    window.sync()
 
 
-def arm(w: Window, t: float) -> tuple[float, float]:
-    """A point `t` arm's lengths along the gizmo's x arrow."""
-    ws = w.studio.active
-    assert isinstance(ws, MapWorkspace) and ws.vp is not None
-    pivot = ws.tools.pose()[:3, 3]
-    reach = ARM_PX * world_per_px(ws.vp.camera, pivot, w.view.height())
-    return at(w, pivot + np.array([t * reach, 0.0, 0.0]))
+def arm(window: Window, fraction: float) -> tuple[float, float]:
+    """A point `fraction` arm's lengths along the gizmo's x arrow."""
+    workspace = window.studio.active
+    assert isinstance(workspace, MapWorkspace) and workspace.vp is not None
+    pivot = workspace.tools.pose()[:3, 3]
+    reach = ARM_PX * world_per_px(workspace.vp.camera, pivot, window.view.height())
+    return screen_of(window, pivot + np.array([fraction * reach, 0.0, 0.0]))
 
 
-def panel(w: Window, label: str) -> Any:
-    d = w.findChild(QDockWidget, f"map/{label}")
-    assert d is not None, label
-    return d.widget()
+def panel(window: Window, label: str) -> Any:
+    dock = window.findChild(QDockWidget, f"map/{label}")
+    assert dock is not None, label
+    return dock.widget()
 
 
-def test_opens_on_the_village(make_window: Callable[..., Window], ws: MapWorkspace) -> None:
-    w = open_map(make_window, ws)
-    assert ws.scene is not None and ws.scene.stage == 139 and ws.row == 0
-    assert w.hint.text().startswith("Click an object") and errors(w) == []
+def test_opens_on_the_village(make_window: Callable[..., Window], workspace: MapWorkspace) -> None:
+    window = open_map(make_window, workspace)
+    assert workspace.scene is not None and workspace.scene.stage == 139 and workspace.row == 0
+    assert window.hint.text().startswith("Click an object") and errors(window) == []
     for label in MINE:
-        p = panel(w, label)
-        p.sync()
-        assert p.gate.currentWidget() is p.gate.page, label
-        assert kit.missing_tips(p) == [], label
-    assert isinstance(panel(w, "Selection"), SelectionPanel)
+        dock_panel = panel(window, label)
+        dock_panel.sync()
+        assert dock_panel.gate.currentWidget() is dock_panel.gate.page, label
+        assert kit.missing_tips(dock_panel) == [], label
+    assert isinstance(panel(window, "Selection"), SelectionPanel)
 
 
-def test_default_docks(ws: MapWorkspace) -> None:
-    assert [d.label for d in ws.docks() if d.shown] == ["Areas", "Selection"]
+def test_default_docks(workspace: MapWorkspace) -> None:
+    assert [dock.label for dock in workspace.docks() if dock.shown] == ["Areas", "Selection"]
 
 
-def test_click_drag_undo(make_window: Callable[..., Window], ws: MapWorkspace) -> None:
-    w = open_map(make_window, ws)
-    assert ws.vp is not None and ws.scene is not None and ws.session is not None
-    ws.vp.camera.look("top")
-    g = ws.scene.group(0, 1)
-    click(w, at(w, g.positions[g.component_vertices(1)].mean(0)))
-    assert ws.selection.parts == {(0, 1): [1]}
-    assert panel(w, "Selection").what.text() == "1 object in group 1"
-    ws.set_tool(TOOL, MOVE)
-    start = ws.selection.centroid(ws.scene)
-    yaw = ws.vp.camera.yaw
-    drag(w, arm(w, 0.7), arm(w, 1.7))
-    assert len(ws.session.ops) == 1 and ws.vp.camera.yaw == yaw, "the drag must not orbit"
-    ws.frame(0.0)
-    assert ws.selection.centroid(ws.scene)[0] - start[0] > 100.0
-    assert w.undo_action.isEnabled()
-    w.undo_action.trigger()
-    w.sync()
-    assert not ws.session.ops and panel(w, "Selection").count.text() == "No edits yet"
-    w.view.keyPressEvent(QKeyEvent(T.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
-    assert ws.selection.empty
-    assert errors(w) == []
+def test_click_drag_undo(make_window: Callable[..., Window], workspace: MapWorkspace) -> None:
+    window = open_map(make_window, workspace)
+    assert (
+        workspace.vp is not None and workspace.scene is not None and workspace.session is not None
+    )
+    workspace.vp.camera.look("top")
+    group = workspace.scene.group(0, 1)
+    click(window, screen_of(window, group.positions[group.component_vertices(1)].mean(0)))
+    assert workspace.selection.parts == {(0, 1): [1]}
+    assert panel(window, "Selection").what.text() == "1 object in group 1"
+    workspace.set_tool(TOOL, MOVE)
+    start = workspace.selection.centroid(workspace.scene)
+    yaw = workspace.vp.camera.yaw
+    drag(window, arm(window, 0.7), arm(window, 1.7))
+    assert len(workspace.session.ops) == 1 and workspace.vp.camera.yaw == yaw, (
+        "the drag must not orbit"
+    )
+    workspace.frame(0.0)
+    assert workspace.selection.centroid(workspace.scene)[0] - start[0] > 100.0
+    assert window.undo_action.isEnabled()
+    window.undo_action.trigger()
+    window.sync()
+    assert not workspace.session.ops and panel(window, "Selection").count.text() == "No edits yet"
+    window.view.keyPressEvent(
+        QKeyEvent(T.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    )
+    assert workspace.selection.empty
+    assert errors(window) == []
 
 
-def test_real_village(make_window: Callable[..., Window], mhfu_data: Path, gl: Any) -> None:
-    ws = MapWorkspace(Extracted.find(mhfu_data))
-    ws.setup(gl)
-    assert ws.vp is not None
-    ws.vp.resize((640, 400))
-    w = open_map(make_window, ws)
-    assert ws.vp is not None and ws.scene is not None and ws.session is not None
-    assert ws.scene.stage == 139 and "Pokke" in ws.scene.name
-    click(w, (w.view.width() / 2, w.view.height() / 2))
-    assert not ws.selection.empty, "the middle of the village is not empty"
-    ws.set_tool(TOOL, MOVE)
-    drag(w, arm(w, 0.7), arm(w, 1.5))
-    assert len(ws.session.ops) == 1 and ws.session.ops[0]["op"] == "transform"
-    w.undo_action.trigger()
-    assert not ws.session.ops
-    assert errors(w) == []
+def test_real_village(make_window: Callable[..., Window], mhfu_data: Path, gl_context: Any) -> None:
+    workspace = MapWorkspace(Extracted.find(mhfu_data))
+    workspace.setup(gl_context)
+    assert workspace.vp is not None
+    workspace.vp.resize((640, 400))
+    window = open_map(make_window, workspace)
+    assert (
+        workspace.vp is not None and workspace.scene is not None and workspace.session is not None
+    )
+    assert workspace.scene.stage == 139 and "Pokke" in workspace.scene.name
+    click(window, (window.view.width() / 2, window.view.height() / 2))
+    assert not workspace.selection.empty, "the middle of the village is not empty"
+    workspace.set_tool(TOOL, MOVE)
+    drag(window, arm(window, 0.7), arm(window, 1.5))
+    assert len(workspace.session.ops) == 1 and workspace.session.ops[0]["op"] == "transform"
+    window.undo_action.trigger()
+    assert not workspace.session.ops
+    assert errors(window) == []

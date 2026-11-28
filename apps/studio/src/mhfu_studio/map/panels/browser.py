@@ -37,20 +37,22 @@ TREE_TIP = (
 )
 
 
-def row_text(r: MapRow) -> str:
-    return f"{r.name}  ({len(r.sections)} area{'' if len(r.sections) == 1 else 's'})"
+def row_text(row: MapRow) -> str:
+    return f"{row.name}  ({len(row.sections)} area{'' if len(row.sections) == 1 else 's'})"
 
 
-def section_text(s: Section) -> tuple[str, str]:
+def section_text(section: Section) -> tuple[str, str]:
     """The area's name and, small beside it, its id."""
-    return STAGE_NAMES.get(s.stage, "Area"), stage_id(s.stage)
+    return STAGE_NAMES.get(section.stage, "Area"), stage_id(section.stage)
 
 
-def section_tip(s: Section, row: str) -> str:
-    if not s.present:
-        return f"{stage_id(s.stage)} is an empty stub the game never loads"
-    where = "the entry area" if s.is_entry else f"area {s.slot}"
-    return f"{stage_title(s.stage)}: {where} of {row}, {s.size:,} bytes. Click to load it."
+def section_tip(section: Section, row: str) -> str:
+    if not section.present:
+        return f"{stage_id(section.stage)} is an empty stub the game never loads"
+    where = "the entry area" if section.is_entry else f"area {section.slot}"
+    return (
+        f"{stage_title(section.stage)}: {where} of {row}, {section.size:,} bytes. Click to load it."
+    )
 
 
 class BrowserPanel(kit.Panel):
@@ -80,8 +82,8 @@ class BrowserPanel(kit.Panel):
         )
         self.exits.picked.connect(self._exit)
         self.arrivals = kit.label(role="muted")
-        for w in (self.title, self.exits, self.arrivals):
-            self.here.body.addWidget(w)
+        for widget in (self.title, self.exits, self.arrivals):
+            self.here.body.addWidget(widget)
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -99,20 +101,20 @@ class BrowserPanel(kit.Panel):
         atlas = self.ws.atlas
         if atlas is None or self._items:
             return
-        for r in atlas.live_rows():
-            top = QTreeWidgetItem([row_text(r)])
-            top.setToolTip(0, f"{r.name}: click to show or hide its areas")
-            for s in r.sections:
-                it = QTreeWidgetItem(list(section_text(s)))
-                tip = section_tip(s, r.name)
+        for row in atlas.live_rows():
+            top = QTreeWidgetItem([row_text(row)])
+            top.setToolTip(0, f"{row.name}: click to show or hide its areas")
+            for section in row.sections:
+                item = QTreeWidgetItem(list(section_text(section)))
+                tip = section_tip(section, row.name)
                 for col in (0, 1):
-                    it.setToolTip(col, tip)
-                if s.present:
-                    it.setData(0, DATA, (r.index, s.stage))
+                    item.setToolTip(col, tip)
+                if section.present:
+                    item.setData(0, DATA, (row.index, section.stage))
                 else:
-                    it.setFlags(Qt.ItemFlag.NoItemFlags)
-                top.addChild(it)
-                self._items[(r.index, s.stage)] = it
+                    item.setFlags(Qt.ItemFlag.NoItemFlags)
+                top.addChild(item)
+                self._items[(row.index, section.stage)] = item
             self.tree.addTopLevelItem(top)
             top.setFirstColumnSpanned(True)
 
@@ -129,34 +131,39 @@ class BrowserPanel(kit.Panel):
             self.studio.act(f"load {stage_id(stage)}", lambda: self.ws.load_stage(stage))()
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws, section=False):
+        workspace = self.ws
+        if not self.gate.check(workspace, section=False):
             return
         self._build()
-        self.error.setText(plain(ws.load_error))
-        self.error.setVisible(bool(ws.load_error))
-        sc = ws.scene
-        now = (ws.row, sc.stage) if sc is not None and ws.row is not None else None
+        self.error.setText(plain(workspace.load_error))
+        self.error.setVisible(bool(workspace.load_error))
+        scene = workspace.scene
+        now = (
+            (workspace.row, scene.stage)
+            if scene is not None and workspace.row is not None
+            else None
+        )
         if now != self._shown or theme.current() is not self._theme:
             self._mark(now)
-        self.here.setVisible(sc is not None)
-        if sc is None:
+        self.here.setVisible(scene is not None)
+        if scene is None:
             return
-        self.title.setText(stage_title(sc.stage))
-        self.exits.setVisible(bool(sc.exits))
+        self.title.setText(stage_title(scene.stage))
+        self.exits.setVisible(bool(scene.exits))
         rebuilt = self.exits.set_items(
             [
                 kit.Item(
-                    f"Exit {e.index} \u2192 {stage_title(e.target)}",
-                    e.target,
-                    f"Walking into exit {e.index} takes the player there. Click to load it.",
+                    f"Exit {stage_exit.index} \u2192 {stage_title(stage_exit.target)}",
+                    stage_exit.target,
+                    f"Walking into exit {stage_exit.index} takes the player there. Click to load "
+                    "it.",
                 )
-                for e in sc.exits
+                for stage_exit in scene.exits
             ]
         )
         if rebuilt:
             fit(self.exits)
-        self.arrivals.setText(self._arrivals(sc.stage))
+        self.arrivals.setText(self._arrivals(scene.stage))
 
     def _mark(self, now: tuple[int, int] | None) -> None:
         """The loaded area bold with a pin, and in view; the last one plain again."""
@@ -167,24 +174,27 @@ class BrowserPanel(kit.Panel):
                 item.setForeground(1, muted)
         pin = theme.icon("ph.map-pin-fill", accent=True)
         for key in (self._shown, now):
-            it = self._items.get(key) if key is not None else None
-            if it is not None:
-                f = it.font(0)
-                f.setBold(key == now)
-                it.setFont(0, f)
-                it.setIcon(0, pin if key == now else QIcon())
+            tree_item = self._items.get(key) if key is not None else None
+            if tree_item is not None:
+                font = tree_item.font(0)
+                font.setBold(key == now)
+                tree_item.setFont(0, font)
+                tree_item.setIcon(0, pin if key == now else QIcon())
         self._shown = now
-        it = self._items.get(now) if now is not None else None
-        top = it.parent() if it is not None else None
-        if it is not None and top is not None:
+        tree_item = self._items.get(now) if now is not None else None
+        top = tree_item.parent() if tree_item is not None else None
+        if tree_item is not None and top is not None:
             top.setExpanded(True)
             # after the layout settles: a dock just shown has no height yet
-            QTimer.singleShot(0, self.tree, lambda: self.tree.scrollToItem(it))
+            QTimer.singleShot(0, self.tree, lambda: self.tree.scrollToItem(tree_item))
 
     def _arrivals(self, stage: int) -> str:
         """Where the player arrives from, read once per stage."""
         if stage not in self._arrived and self.ws.atlas is not None:
-            names = [stage_title(n) for n in sorted({n for n, _ in self.ws.atlas.arrivals(stage)})]
+            names = [
+                stage_title(stage)
+                for stage in sorted({stage for stage, _ in self.ws.atlas.arrivals(stage)})
+            ]
             self._arrived[stage] = (
                 f"The player arrives here from {', '.join(names)}."
                 if names

@@ -72,9 +72,14 @@ SLACK = 0.5
 again."""
 
 
-def floats(c: QColor, alpha: float | None = None) -> RGBA:
+def floats(colour: QColor, alpha: float | None = None) -> RGBA:
     """A colour as the (r, g, b, a) floats the canvas takes."""
-    return (c.redF(), c.greenF(), c.blueF(), c.alphaF() if alpha is None else alpha)
+    return (
+        colour.redF(),
+        colour.greenF(),
+        colour.blueF(),
+        colour.alphaF() if alpha is None else alpha,
+    )
 
 
 def roles() -> dict[str, RGBA]:
@@ -84,8 +89,8 @@ def roles() -> dict[str, RGBA]:
 
 def tags() -> dict[str, RGBA]:
     """The colour of each flag and mark, in the theme."""
-    out = {k: floats(theme.edit(k)) for k in theme.EDIT_KINDS}
-    out |= {k: floats(theme.mark(k)) for k in theme.MARK_KINDS}
+    out = {kind: floats(theme.edit(kind)) for kind in theme.EDIT_KINDS}
+    out |= {kind: floats(theme.mark(kind)) for kind in theme.MARK_KINDS}
     out[INNER] = floats(theme.edit("edited"), 0.55)
     return out
 
@@ -98,10 +103,12 @@ def split_palette() -> list[tuple[str, list[tuple[str, tuple[PaletteEntry, ...]]
         if len(entries) <= LONG_GROUP:
             out.append((group, [("", entries)]))
             continue
-        by: dict[str, list[PaletteEntry]] = {}
-        for e in entries:
-            by.setdefault(e.theme, []).append(e)
-        out.append((group, [(t, tuple(es)) for t, es in by.items()]))
+        by_theme: dict[str, list[PaletteEntry]] = {}
+        for entry in entries:
+            by_theme.setdefault(entry.theme, []).append(entry)
+        out.append(
+            (group, [(theme_name, tuple(entries)) for theme_name, entries in by_theme.items()])
+        )
     return out
 
 
@@ -126,12 +133,12 @@ class GraphPane(QWidget):
     """A link was followed: the routine it leads to; the panel goes there."""
 
     def __init__(
-        self, ws: MonsterWorkspace, studio: Studio, preview: MovePopup | None = None
+        self, workspace: MonsterWorkspace, studio: Studio, preview: MovePopup | None = None
     ) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         #: a Move node under the mouse in miniature, shared with the operand bar's
-        self.preview = preview or MovePopup(ws, studio, self)
+        self.preview = preview or MovePopup(workspace, studio, self)
         self._at: tuple[int, str, str] | None = None
         self._scene: model.Scene | None = None
         #: what was drawn last (nodes at the origin, frames) and the sizes it was drawn at
@@ -186,9 +193,9 @@ class GraphPane(QWidget):
         self.pages.show_page(False)
         # a scroll area takes the arrow keys, so these are shortcuts, not a key handler
         for keys, make in (("Alt+Up", brain_edit.earlier), ("Alt+Down", brain_edit.later)):
-            sc = QShortcut(QKeySequence(keys), self)
-            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            sc.activated.connect(partial(self._shift, make))
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(partial(self._shift, make))
 
     # -- what the panel calls -- #
 
@@ -284,14 +291,14 @@ class GraphPane(QWidget):
         scene = plan.place(self._sizes)
         look = _Look(self.ws, row, scene)
         nodes, frames = look.nodes(scene), look.frames(scene)
-        key = (tuple(dataclasses.replace(n, at=(0.0, 0.0)) for n in nodes), tuple(frames))
+        key = (tuple(dataclasses.replace(node, at=(0.0, 0.0)) for node in nodes), tuple(frames))
         if key == self._key:
             self._scene = scene
             return
         links = _links(scene)
         self.view.show(nodes, links, frames)
         drawn = self.view.sizes()
-        if any(_differs(b.size, drawn[b.id]) for b in scene.nodes):
+        if any(_differs(box.size, drawn[box.id]) for box in scene.nodes):
             scene = plan.place(drawn)
             self.view.show(look.nodes(scene), _links(scene), look.frames(scene))
         self._sizes, self._key, self._scene = drawn, key, scene
@@ -300,22 +307,24 @@ class GraphPane(QWidget):
         if crumbs != self._crumbs:
             self._crumbs = crumbs
             while (item := self.trail.takeAt(0)) is not None:
-                if (w := item.widget()) is not None:
-                    w.deleteLater()
-            for k, c in enumerate(crumbs):
-                if k:
+                if (widget := item.widget()) is not None:
+                    widget.deleteLater()
+            for index, crumb in enumerate(crumbs):
+                if index:
                     self.trail.addWidget(kit.label(SEP, role="muted", wrap=False))
-                if k == len(crumbs) - 1:  # the scope shown now: its name, not a way to it
-                    here = kit.label(c.label, role="heading", wrap=False)
+                if index == len(crumbs) - 1:  # the scope shown now: its name, not a way to it
+                    here = kit.label(crumb.label, role="heading", wrap=False)
                     here.setToolTip("The scope shown now")
                     self.trail.addWidget(here)
                     continue
-                b = QToolButton()
-                b.setText(c.label)
-                b.setAutoRaise(True)
-                b.setToolTip(f"Opens {c.label}" + (" and selects its block" if c.node else ""))
-                b.clicked.connect(lambda _=False, c=c: self._goto(c.scope, c.node))
-                self.trail.addWidget(b)
+                button = QToolButton()
+                button.setText(crumb.label)
+                button.setAutoRaise(True)
+                button.setToolTip(
+                    f"Opens {crumb.label}" + (" and selects its block" if crumb.node else "")
+                )
+                button.clicked.connect(lambda _=False, c=crumb: self._goto(c.scope, c.node))
+                self.trail.addWidget(button)
 
     def _tools(self, row: int) -> None:
         """The empty canvas's menu offers the palette to a file that takes edits."""
@@ -324,9 +333,12 @@ class GraphPane(QWidget):
             self._palette = editable
             groups = (
                 [
-                    (f"Add at the end: {group}" + (f" · {t}" if t else ""), _kinds(entries))
-                    for group, by in split_palette()
-                    for t, entries in by
+                    (
+                        f"Add at the end: {group}" + (f" · {theme_name}" if theme_name else ""),
+                        _kinds(entries),
+                    )
+                    for group, by_theme in split_palette()
+                    for theme_name, entries in by_theme
                 ]
                 if editable
                 else []
@@ -341,17 +353,17 @@ class GraphPane(QWidget):
     def _follow(self) -> None:
         """With Follow on, the scope follows the monster to its NEXT node when that moves, if
         the node is in the routine shown (the panel goes to another routine itself)."""
-        f = self.ws.follow
-        node = f.next_node if f.on else None
+        follow = self.ws.follow
+        node = follow.next_node if follow.on else None
         if node is None or node == self._followed or self._at is None:
-            self._followed = node if f.on else None
+            self._followed = node if follow.on else None
             return
         self._followed = node
         row, routine, scope = self._at
-        rg = self.ws.brain_routine_graph(row, routine, self.ws.brain_header)
-        if rg is None or node not in rg.nodes:
+        routine_graph = self.ws.brain_routine_graph(row, routine, self.ws.brain_header)
+        if routine_graph is None or node not in routine_graph.nodes:
             return
-        want = model.scope_for(rg, node, scope)
+        want = model.scope_for(routine_graph, node, scope)
         if want is not None and want != scope:
             self.show_scope(row, routine, want)
             self.scope_opened.emit(routine, want)
@@ -360,8 +372,8 @@ class GraphPane(QWidget):
     def _reveal(self, node: str) -> None:
         """Scrolls to `node` when it is not in view."""
         rect = self.view.viewer.mapToScene(self.view.viewer.viewport().rect()).boundingRect()
-        at = self.view.node_rect(node)
-        if at is not None and not rect.contains(at):
+        node_box = self.view.node_rect(node)
+        if node_box is not None and not rect.contains(node_box):
             self.view.frame([node])
 
     # -- the user's intents -- #
@@ -412,10 +424,10 @@ class GraphPane(QWidget):
         menu.popup(QCursor.pos())
 
     def _openers(self, menu: QMenu, box: model.Box) -> None:
-        for o in box.opens:
-            a = menu.addAction(f"{o.name} · {_nodes(o.size)}")
-            a.setToolTip(f"Opens the {o.name} branch as a scope of its own")
-            a.triggered.connect(lambda _=False, s=o.scope: self._goto(s))
+        for opener in box.opens:
+            action = menu.addAction(f"{opener.name} · {_nodes(opener.size)}")
+            action.setToolTip(f"Opens the {opener.name} branch as a scope of its own")
+            action.triggered.connect(lambda _=False, s=opener.scope: self._goto(s))
 
     def _goto(self, scope: str, select: str | None = None) -> None:
         if self._at is None:
@@ -447,7 +459,7 @@ class GraphPane(QWidget):
         """`node` is a node or an arm's frame of the scope shown."""
         scene = self._scene
         return scene is not None and (
-            self._box(node) is not None or any(f.id == node for f in scene.frames)
+            self._box(node) is not None or any(frame.id == node for frame in scene.frames)
         )
 
     def _box(self, node: str) -> model.Box | None:
@@ -460,14 +472,14 @@ class GraphPane(QWidget):
         scene = self._scene
         return scene is not None and isinstance(scene.plan.rg.nodes.get(node), Stmt)
 
-    def _run(self, g: Gesture) -> None:
+    def _run(self, gesture: Gesture) -> None:
         """One gesture, one undo step; a refusal puts its reason in the pane and the status
         bar, and the scope stays as it was."""
         if self._at is None:
             return
         row = self._at[0]
         done: list[bool] = []
-        self.studio.act(g.label, lambda: done.append(self.ws.edit_brain(g, row)))()
+        self.studio.act(gesture.label, lambda: done.append(self.ws.edit_brain(gesture, row)))()
         refused = not done or not done[0]
         self.status.setText(self.ws.message if refused else "")
         self.status.setToolTip(self.ws.message if refused else "")
@@ -477,21 +489,29 @@ class GraphPane(QWidget):
         id) or an arm."""
         if self._scene is None or self._at is None:
             return None
-        rg = self._scene.plan.rg
+        routine_graph = self._scene.plan.rg
         if scope == ROOT:
-            return rg.name
-        s = rg.scopes[scope]
-        owner = rg.nodes.get(s.owner) if s.owner is not None else None
-        if not isinstance(owner, Stmt) or s.port is None:
+            return routine_graph.name
+        scope_info = routine_graph.scopes[scope]
+        owner = routine_graph.nodes.get(scope_info.owner) if scope_info.owner is not None else None
+        if not isinstance(owner, Stmt) or scope_info.port is None:
             return None
-        return owner.ports[s.port].arm or owner.id
+        return owner.ports[scope_info.port].arm or owner.id
 
-    def _create(self, op: str, x: float, y: float) -> None:
+    def _create(self, opcode: str, x: float, y: float) -> None:
         """The empty canvas's menu: a new node at the end of the scope."""
         if self._scene is None or not self._editable():
             return
         end = self._end_of(self._scene.scope)
-        entry = next((e for es in brain_edit.PALETTE.values() for e in es if e.op == op), None)
+        entry = next(
+            (
+                entry
+                for entries in brain_edit.PALETTE.values()
+                for entry in entries
+                if entry.op == opcode
+            ),
+            None,
+        )
         if end is not None and entry is not None:
             self._run(brain_edit.insert_entry(Place.end(end), entry, self.ws.brain_pairs()))
 
@@ -503,8 +523,8 @@ class GraphPane(QWidget):
         scene = self._scene
         if scene is None:
             return
-        frames = {f.id: f for f in scene.frames}
-        arms = [i for i in ids if i in frames]
+        frames = {frame.id: frame for frame in scene.frames}
+        arms = [arm_id for arm_id in ids if arm_id in frames]
         if len(arms) == 1 and set(ids) <= {arms[0], *frames[arms[0]].nodes}:
             ids = arms  # a frame selects what it holds too
         if len(ids) != 1:
@@ -514,14 +534,14 @@ class GraphPane(QWidget):
         if self._is_stmt(node):
             self._run(brain_edit.delete(node))
             return
-        for b in scene.nodes:
-            if any(p.arm == node for p in b.ports):
-                self._run(self._remove(b.id, node))
+        for box in scene.nodes:
+            if any(port.arm == node for port in box.ports):
+                self._run(self._remove(box.id, node))
                 return
 
     def _remove(self, block: str, arm: str) -> Gesture:
-        rg = self._scene.plan.rg if self._scene is not None else None
-        stmt = None if rg is None else rg.nodes.get(block)
+        routine_graph = self._scene.plan.rg if self._scene is not None else None
+        stmt = None if routine_graph is None else routine_graph.nodes.get(block)
         if isinstance(stmt, Stmt) and stmt.op.shape is Shape.IF:
             return brain_edit.remove_else(arm)
         return brain_edit.remove_arm(arm)
@@ -534,7 +554,7 @@ class GraphPane(QWidget):
         scene, box = self._scene, self._box(node)
         if scene is None or box is None or self._at is None:
             return
-        rg = scene.plan.rg
+        routine_graph = scene.plan.rg
         editable = self._editable()
         if box.compact:
             sub = menu.addMenu("Open")
@@ -543,7 +563,7 @@ class GraphPane(QWidget):
         self._links_menu(menu, box)
         if not editable:
             return
-        found = rg.nodes.get(node)
+        found = routine_graph.nodes.get(node)
         end = self._end_of(scene.scope)
         pairs = self.ws.brain_pairs()
 
@@ -551,7 +571,7 @@ class GraphPane(QWidget):
             return lambda e: brain_edit.insert_entry(place, e, pairs)
 
         if isinstance(found, script_graph.Entry):
-            self._palette_menu(menu, "Insert at the start", insert(Place.start(rg.name)))
+            self._palette_menu(menu, "Insert at the start", insert(Place.start(routine_graph.name)))
         elif isinstance(found, script_graph.Join):
             self._palette_menu(menu, "Insert after", insert(Place.after(found.owner)))
         elif isinstance(found, Stmt):
@@ -561,8 +581,8 @@ class GraphPane(QWidget):
             self._palette_menu(menu, "Insert at the end of the scope", insert(Place.end(end)))
         if isinstance(found, Stmt):
             self._statement_menu(menu, node, found)
-        if box.edited or box.new or box.inner or (node == ENTRY and rg.edited):
-            ref = rg.name if node == ENTRY else node
+        if box.edited or box.new or box.inner or (node == ENTRY and routine_graph.edited):
+            ref = routine_graph.name if node == ENTRY else node
             self._act(
                 menu,
                 "Back to the game's",
@@ -570,33 +590,33 @@ class GraphPane(QWidget):
                 "Undoes the edits to"
                 " this node (a routine: to all of it) and what is anchored in it",
             )
-        ref = rg.name if node == ENTRY else node
-        a = menu.addAction("Note…")
-        a.setToolTip("Writes a note on this node, which shows in its tip and the file")
-        a.triggered.connect(lambda _=False: self._note(ref))
+        ref = routine_graph.name if node == ENTRY else node
+        action = menu.addAction("Note…")
+        action.setToolTip("Writes a note on this node, which shows in its tip and the file")
+        action.triggered.connect(lambda _=False: self._note(ref))
         self._names_menu(menu, node, found)
 
     def _names_menu(self, menu: QMenu, node: str, found: object) -> None:
         """Naming what a node names: the routine at the entry, a variable, where a link leads."""
-        scene, at = self._scene, self._at
-        if scene is None or at is None:
+        scene, place = self._scene, self._at
+        if scene is None or place is None:
             return
-        rg = scene.plan.rg
+        routine_graph = scene.plan.rg
         asks: list[tuple[str, str, str | int]] = []
         if node == ENTRY:
-            asks.append(("Rename routine…", brain_names.ROUTINE, rg.name))
+            asks.append(("Rename routine…", brain_names.ROUTINE, routine_graph.name))
         if isinstance(found, Stmt) and (var := var_of(found.op, found.args)) is not None:
             asks.append((f"Name variable {var}…", brain_names.VARS, var))
         box = self._box(node)
         for link in () if box is None else box.links:
-            if link.target is not None and link.target != rg.name:
+            if link.target is not None and link.target != routine_graph.name:
                 asks.append((f"Rename {link.target}…", brain_names.ROUTINE, link.target))
         for title, table, key in dict.fromkeys(asks):
-            a = menu.addAction(title)
-            a.setToolTip("A name shown wherever the script names it; the brain file keeps it")
-            a.triggered.connect(
+            action = menu.addAction(title)
+            action.setToolTip("A name shown wherever the script names it; the brain file keeps it")
+            action.triggered.connect(
                 lambda _=False, t=table, k=key: brain_names.rename(
-                    self, self.ws, self.studio, at[0], t, k
+                    self, self.ws, self.studio, place[0], t, k
                 )
             )
 
@@ -604,9 +624,9 @@ class GraphPane(QWidget):
         for link in box.links:
             if link.target is None:
                 continue
-            a = menu.addAction(f"Follow: {link.text}")
-            a.setToolTip("Goes to that routine; Back in the code returns")
-            a.triggered.connect(lambda _=False, t=link.target: self.link_followed.emit(t))
+            action = menu.addAction(f"Follow: {link.text}")
+            action.setToolTip("Goes to that routine; Back in the code returns")
+            action.triggered.connect(lambda _=False, t=link.target: self.link_followed.emit(t))
 
     def _statement_menu(self, menu: QMenu, node: str, stmt: Stmt) -> None:
         self._act(menu, "Delete", brain_edit.delete(node), "Takes this node, and all in it, away")
@@ -648,7 +668,7 @@ class GraphPane(QWidget):
         if shape is Shape.REPEAT:
             return
         if shape is Shape.IF:
-            if any(p.scope is None and not p.head for p in stmt.ports):
+            if any(port.scope is None and not port.head for port in stmt.ports):
                 self._act(
                     menu, "Add else", brain_edit.add_else(node), "Gives this if an else branch"
                 )
@@ -661,20 +681,23 @@ class GraphPane(QWidget):
                     brain_edit.add_arm(node, default=True),
                     "Adds the branch taken when no case matches",
                 )
-        arms = [p for p in stmt.ports if p.arm]
+        arms = [port for port in stmt.ports if port.arm]
         if arms:
             sub = menu.addMenu("Remove")
             sub.setToolTipsVisible(True)
-            for p in arms:
-                label = f"{p.name} ({_nodes(p.size)})"
+            for port in arms:
+                label = f"{port.name} ({_nodes(port.size)})"
                 self._act(
-                    sub, label, self._remove(node, p.arm), "Takes this branch, and all in it, away"
+                    sub,
+                    label,
+                    self._remove(node, port.arm),
+                    "Takes this branch, and all in it, away",
                 )
 
-    def _act(self, menu: QMenu, title: str, g: Gesture, tip: str) -> None:
-        a = menu.addAction(title)
-        a.setToolTip(tip)
-        a.triggered.connect(lambda _=False: self._run(g))
+    def _act(self, menu: QMenu, title: str, gesture: Gesture, tip: str) -> None:
+        action = menu.addAction(title)
+        action.setToolTip(tip)
+        action.triggered.connect(lambda _=False: self._run(gesture))
 
     def _palette_menu(
         self,
@@ -687,20 +710,20 @@ class GraphPane(QWidget):
         runs `make`. `groups` limits it to those groups, and then names none of them."""
         sub = parent.addMenu(title)
         sub.setToolTipsVisible(True)
-        for group, by in split_palette():
+        for group, by_theme in split_palette():
             if groups is not None and group not in groups:
                 continue
             top = sub
             if groups is None:
                 top = sub.addMenu(group)
                 top.setToolTipsVisible(True)
-            for t, entries in by:
-                menu = top.addMenu(t) if t else top
+            for theme_name, entries in by_theme:
+                menu = top.addMenu(theme_name) if theme_name else top
                 menu.setToolTipsVisible(True)
-                for e in entries:
-                    a = menu.addAction(e.title)
-                    a.setToolTip(e.meaning)
-                    a.triggered.connect(lambda _=False, e=e: self._run(make(e)))
+                for entry in entries:
+                    action = menu.addAction(entry.title)
+                    action.setToolTip(entry.meaning)
+                    action.triggered.connect(lambda _=False, e=entry: self._run(make(e)))
 
     def _note(self, ref: str) -> None:
         if self._at is None:
@@ -711,195 +734,204 @@ class GraphPane(QWidget):
             self._run(brain_edit.set_note(ref, text))
 
 
-def _nodes(n: int) -> str:
-    return "empty" if n == 0 else f"{n} node" + "s" * (n != 1)
+def _nodes(count: int) -> str:
+    return "empty" if count == 0 else f"{count} node" + "s" * (count != 1)
 
 
 def _kinds(entries: Sequence[PaletteEntry]) -> list[tuple[str, str, str]]:
-    return [(e.op, e.title, e.meaning) for e in entries]
+    return [(entry.op, entry.title, entry.meaning) for entry in entries]
 
 
-def _differs(a: Size, b: Size) -> bool:
-    return abs(a[0] - b[0]) > SLACK or abs(a[1] - b[1]) > SLACK
+def _differs(left: Size, right: Size) -> bool:
+    return abs(left[0] - right[0]) > SLACK or abs(left[1] - right[1]) > SLACK
 
 
 def _links(scene: model.Scene) -> list[LinkSpec]:
-    return [LinkSpec(w.src, w.src_port, w.dst, w.dst_port) for w in scene.wires]
+    return [LinkSpec(wire.src, wire.src_port, wire.dst, wire.dst_port) for wire in scene.wires]
 
 
 class _Look:
     """What the workspace adds to a scope as it is now: Follow's marks, Count's badges and what
     never ran, the file's notes. It turns a scene into the specs the canvas draws."""
 
-    def __init__(self, ws: MonsterWorkspace, row: int, scene: model.Scene) -> None:
+    def __init__(self, workspace: MonsterWorkspace, row: int, scene: model.Scene) -> None:
         self.rg = scene.plan.rg
-        self.notes = ws.brain_notes(row)
-        counted = ws.count.result
-        self.count = None if ws.count.stale else counted
-        self.marks = _marks(ws, row, scene)
+        self.notes = workspace.brain_notes(row)
+        counted = workspace.count.result
+        self.count = None if workspace.count.stale else counted
+        self.marks = _marks(workspace, row, scene)
         self.ports = _port_keys(scene)
 
     def nodes(self, scene: model.Scene) -> list[NodeSpec]:
-        return [self.node(b) for b in scene.nodes]
+        return [self.node(box) for box in scene.nodes]
 
-    def node(self, b: model.Box) -> NodeSpec:
-        n = self.count
-        ran = None if n is None else (n.nodes.get(b.id) if b.id != ENTRY else self._starts(n))
-        never = n is not None and b.id in n.never
+    def node(self, box: model.Box) -> NodeSpec:
+        count = self.count
+        ran = (
+            None
+            if count is None
+            else (count.nodes.get(box.id) if box.id != ENTRY else self._starts(count))
+        )
+        never = count is not None and box.id in count.never
         badge = " ".join(
             [
                 *([f"{TIMES}{ran}"] if ran is not None else []),
                 *(
-                    [f"{LEVEL_MARK.get(b.level or '', LEVEL_MARK['warning'])}{b.findings}"]
-                    if b.findings
+                    [f"{LEVEL_MARK.get(box.level or '', LEVEL_MARK['warning'])}{box.findings}"]
+                    if box.findings
                     else []
                 ),
             ]
         )
-        kinds = self.marks.get(b.id, ())
-        link = b.badge
-        if b.compact:
-            link = f"{ARROW} " + " · ".join(f"{o.name} {o.size}" for o in b.opens)
+        kinds = self.marks.get(box.id, ())
+        link = box.badge
+        if box.compact:
+            link = f"{ARROW} " + " · ".join(f"{opener.name} {opener.size}" for opener in box.opens)
         return NodeSpec(
-            b.id,
-            b.title,
-            b.kind,
-            b.at,
-            b.inputs,
-            b.outputs,
-            b.summary,
+            box.id,
+            box.title,
+            box.kind,
+            box.at,
+            box.inputs,
+            box.outputs,
+            box.summary,
             badge,
-            b.dead or never,
-            self._tip(b, ran, never),
-            captions=self._captions(b),
+            box.dead or never,
+            self._tip(box, ran, never),
+            captions=self._captions(box),
             link=link,
-            flag=_flag(b),
-            marks=tuple(k for k, _ in kinds),
+            flag=_flag(box),
+            marks=tuple(kind for kind, _ in kinds),
         )
 
-    def _starts(self, n: brain_game.Counted) -> int | None:
-        total = n.routines.get(self.rg.name)
+    def _starts(self, counted: brain_game.Counted) -> int | None:
+        total = counted.routines.get(self.rg.name)
         return None if total is None else total.starts
 
-    def _captions(self, b: model.Box) -> tuple[str, ...]:
-        if not b.ports:
+    def _captions(self, box: model.Box) -> tuple[str, ...]:
+        if not box.ports:
             return ()
         got = self.count
         out = []
-        for p in b.ports:
-            taken = None if got is None else got.taken.get(self.ports[b.id][p.key])
-            out.append(p.name + (f" {TIMES}{taken}" if taken is not None else ""))
-        return (*out, *([""] if b.exit else []))
+        for port in box.ports:
+            taken = None if got is None else got.taken.get(self.ports[box.id][port.key])
+            out.append(port.name + (f" {TIMES}{taken}" if taken is not None else ""))
+        return (*out, *([""] if box.exit else []))
 
-    def _tip(self, b: model.Box, ran: int | None, never: bool) -> str:
-        lines = [b.tip]
-        lines += [link.text for link in b.links]
-        if b.compact:
+    def _tip(self, box: model.Box, ran: int | None, never: bool) -> str:
+        lines = [box.tip]
+        lines += [link.text for link in box.links]
+        if box.compact:
             lines.append("Double-click to open its branches")
-        elif any(link.target for link in b.links):
+        elif any(link.target for link in box.links):
             lines.append("Double-click or Return follows the link")
-        if note := self.notes.get(b.id):
+        if note := self.notes.get(box.id):
             lines.append(f"Note: {note}")
         if ran is not None:
             lines.append(f"Ran {ran} times in the count")
         elif never:
             lines.append("Did not run in the count")
-        lines += [label for _, label in self.marks.get(b.id, ()) if label]
+        lines += [label for _, label in self.marks.get(box.id, ()) if label]
         return "\n".join(lines)
 
     def frames(self, scene: model.Scene) -> list[FrameSpec]:
         got = self.count
         out = []
-        for f in scene.frames:
-            taken = None if got is None else got.taken.get(f.id)
+        for frame in scene.frames:
+            taken = None if got is None else got.taken.get(frame.id)
             mark = (f" {brain_game.DOT} {TIMES}{taken}" if taken is not None else "") + (
-                f" {brain_game.DOT} edited" if f.edited else ""
+                f" {brain_game.DOT} edited" if frame.edited else ""
             )
             out.append(
                 FrameSpec(
-                    f.id, f.title, f.nodes, f.role, mark=mark, flag="edited" if f.edited else ""
+                    frame.id,
+                    frame.title,
+                    frame.nodes,
+                    frame.role,
+                    mark=mark,
+                    flag="edited" if frame.edited else "",
                 )
             )
         return out
 
 
-def _flag(b: model.Box) -> str:
+def _flag(box: model.Box) -> str:
     """How a node was changed: dead code, new code, an edited node, or a block with edits in it."""
-    if b.dead:
+    if box.dead:
         return "dead"
-    if b.new:
+    if box.new:
         return "new"
-    if b.edited:
+    if box.edited:
         return "edited"
-    return INNER if b.inner else ""
+    return INNER if box.inner else ""
 
 
 def _port_keys(scene: model.Scene) -> dict[str, dict[str, str]]:
     """For each block drawn with ports, the key `Counted.taken` has for each port."""
-    rg = scene.plan.rg
+    routine_graph = scene.plan.rg
     out: dict[str, dict[str, str]] = {}
-    for b in scene.nodes:
-        stmt = rg.nodes.get(b.id)
-        if b.ports and isinstance(stmt, Stmt):
-            out[b.id] = {
-                p.key: brain_game.port_key(b.id, gp)
-                for p, gp in zip(b.ports, stmt.ports, strict=True)
+    for box in scene.nodes:
+        stmt = routine_graph.nodes.get(box.id)
+        if box.ports and isinstance(stmt, Stmt):
+            out[box.id] = {
+                port.key: brain_game.port_key(box.id, stmt_port)
+                for port, stmt_port in zip(box.ports, stmt.ports, strict=True)
             }
     return out
 
 
 def _marks(
-    ws: MonsterWorkspace, row: int, scene: model.Scene
+    workspace: MonsterWorkspace, row: int, scene: model.Scene
 ) -> dict[str, tuple[tuple[str, str], ...]]:
     """Follow's marks by node: (kind, label) in the order a line shows them. A node inside a
     compact block marks the block."""
-    f = ws.follow
-    if not f.on:
+    follow = workspace.follow
+    if not follow.on:
         return {}
-    view = ws.brain_view(row, ws.brain_header)
-    by: dict[str, list[tuple[str, str]]] = {}
+    view = workspace.brain_view(row, workspace.brain_header)
+    by_theme: dict[str, list[tuple[str, str]]] = {}
     if view is not None:
-        for at, here in f.marks.items():
-            node = view.lines[at].node if 0 <= at < len(view.lines) else None
+        for mark_row, here in follow.marks.items():
+            node = view.lines[mark_row].node if 0 <= mark_row < len(view.lines) else None
             if node is not None:
-                by.setdefault(node, []).extend((m.kind, m.label) for m in here)
-    if f.next_node is not None and not any(
-        k == brain_game.NEXT for k, _ in by.get(f.next_node, ())
+                by_theme.setdefault(node, []).extend((mark.kind, mark.label) for mark in here)
+    if follow.next_node is not None and not any(
+        kind == brain_game.NEXT for kind, _ in by_theme.get(follow.next_node, ())
     ):
-        by.setdefault(f.next_node, []).append((brain_game.NEXT, ""))
-    drawn = {b.id: b for b in scene.nodes}
+        by_theme.setdefault(follow.next_node, []).append((brain_game.NEXT, ""))
+    drawn = {box.id: box for box in scene.nodes}
     out: dict[str, list[tuple[str, str]]] = {}
     covers = _covers(scene)
-    for node, marks in by.items():
+    for node, marks in by_theme.items():
         for target in [node] if node in drawn else [covers[node]] if node in covers else []:
             out.setdefault(target, []).extend(marks)
-    order = {k: i for i, k in enumerate(brain_game.KINDS)}
+    order = {kind: rank for rank, kind in enumerate(brain_game.KINDS)}
     return {
-        n: tuple(sorted(dict.fromkeys(ms), key=lambda m: order.get(m[0], len(order))))
-        for n, ms in out.items()
+        node: tuple(sorted(dict.fromkeys(marks), key=lambda m: order.get(m[0], len(order))))
+        for node, marks in out.items()
     }
 
 
 def _covers(scene: model.Scene) -> dict[str, str]:
     """The compact block that stands for each node inside it."""
-    rg = scene.plan.rg
+    routine_graph = scene.plan.rg
     out: dict[str, str] = {}
 
     def inside(block: Stmt) -> Iterable[str]:
-        for p in block.ports:
-            if p.scope is None:
+        for port in block.ports:
+            if port.scope is None:
                 continue
-            for sid in rg.scopes[p.scope].body:
+            for sid in routine_graph.scopes[port.scope].body:
                 yield sid
-                n = rg.nodes[sid]
-                if isinstance(n, Stmt):
-                    yield from inside(n)
-                    yield from (p.arm for p in n.ports if p.arm)
+                node = routine_graph.nodes[sid]
+                if isinstance(node, Stmt):
+                    yield from inside(node)
+                    yield from (port.arm for port in node.ports if port.arm)
 
-    for b in scene.nodes:
-        stmt = rg.nodes.get(b.id)
-        if b.compact and isinstance(stmt, Stmt):
+    for box in scene.nodes:
+        stmt = routine_graph.nodes.get(box.id)
+        if box.compact and isinstance(stmt, Stmt):
             for nid in inside(stmt):
-                out[nid] = b.id
-            out.update({p.arm: b.id for p in stmt.ports if p.arm})
+                out[nid] = box.id
+            out.update({port.arm: box.id for port in stmt.ports if port.arm})
     return out

@@ -20,81 +20,123 @@ Mesh = tuple[Array, Array, Array]
 SHAPES = ("box", "plane", "ramp", "cylinder", "sphere")
 
 
-def _finish(verts: Any, tris: Any, uvs: Any, at: Point, rotate_y: float = 0.0) -> Mesh:
-    v = np.asarray(verts, np.float64).reshape(-1, 3)
+def _finish(verts: Any, tris: Any, uvs: Any, position: Point, rotate_y: float = 0.0) -> Mesh:
+    verts_array = np.asarray(verts, np.float64).reshape(-1, 3)
     if rotate_y:
-        a = math.radians(rotate_y)
-        c, s = math.cos(a), math.sin(a)
-        v = v @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]).T
-    v = v + np.asarray(at, np.float64)
+        angle = math.radians(rotate_y)
+        cos_angle, sin_angle = math.cos(angle), math.sin(angle)
+        verts_array = (
+            verts_array
+            @ np.array([[cos_angle, 0, sin_angle], [0, 1, 0], [-sin_angle, 0, cos_angle]]).T
+        )
+    verts_array = verts_array + np.asarray(position, np.float64)
     return (
-        v.astype(np.float32),
+        verts_array.astype(np.float32),
         np.asarray(tris, np.int32).reshape(-1, 3),
         np.asarray(uvs, np.float32).reshape(-1, 2),
     )
 
 
-def box(size: Point = (400.0, 300.0, 400.0), at: Point = (0, 0, 0), rotate_y: float = 0.0) -> Mesh:
-    """A closed box standing on `at`, 24 vertices so every face has its own UVs."""
-    sx, sy, sz = (float(s) / 2.0 for s in size)
-    h = 2 * sy
+def box(
+    size: Point = (400.0, 300.0, 400.0), position: Point = (0, 0, 0), rotate_y: float = 0.0
+) -> Mesh:
+    """A closed box standing on `position`, 24 vertices so every face has its own UVs."""
+    half_x, half_y, half_z = (float(size_value) / 2.0 for size_value in size)
+    height = 2 * half_y
     quads: list[list[tuple[float, float, float]]] = [  # corners counter-clockwise from outside
-        [(sx, 0, -sz), (sx, 0, sz), (sx, h, sz), (sx, h, -sz)],
-        [(-sx, 0, sz), (-sx, 0, -sz), (-sx, h, -sz), (-sx, h, sz)],
-        [(-sx, h, -sz), (sx, h, -sz), (sx, h, sz), (-sx, h, sz)],
-        [(-sx, 0, sz), (sx, 0, sz), (sx, 0, -sz), (-sx, 0, -sz)],
-        [(sx, 0, sz), (-sx, 0, sz), (-sx, h, sz), (sx, h, sz)],
-        [(-sx, 0, -sz), (sx, 0, -sz), (sx, h, -sz), (-sx, h, -sz)],
+        [
+            (half_x, 0, -half_z),
+            (half_x, 0, half_z),
+            (half_x, height, half_z),
+            (half_x, height, -half_z),
+        ],
+        [
+            (-half_x, 0, half_z),
+            (-half_x, 0, -half_z),
+            (-half_x, height, -half_z),
+            (-half_x, height, half_z),
+        ],
+        [
+            (-half_x, height, -half_z),
+            (half_x, height, -half_z),
+            (half_x, height, half_z),
+            (-half_x, height, half_z),
+        ],
+        [(-half_x, 0, half_z), (half_x, 0, half_z), (half_x, 0, -half_z), (-half_x, 0, -half_z)],
+        [
+            (half_x, 0, half_z),
+            (-half_x, 0, half_z),
+            (-half_x, height, half_z),
+            (half_x, height, half_z),
+        ],
+        [
+            (-half_x, 0, -half_z),
+            (half_x, 0, -half_z),
+            (half_x, height, -half_z),
+            (-half_x, height, -half_z),
+        ],
     ]
     verts: list[tuple[float, float, float]] = []
     tris: list[tuple[int, int, int]] = []
     uvs: list[tuple[int, int]] = []
     for quad in quads:
-        b = len(verts)
+        base = len(verts)
         verts += quad
         uvs += [(0, 1), (1, 1), (1, 0), (0, 0)]
-        tris += [(b, b + 1, b + 2), (b, b + 2, b + 3)]
-    return _finish(verts, tris, uvs, at, rotate_y)
+        tris += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
+    return _finish(verts, tris, uvs, position, rotate_y)
 
 
 def plane(
-    size: Point = (1000.0, 1000.0), at: Point = (0, 0, 0), divisions: int = 1, rotate_y: float = 0.0
+    size: Point = (1000.0, 1000.0),
+    position: Point = (0, 0, 0),
+    divisions: int = 1,
+    rotate_y: float = 0.0,
 ) -> Mesh:
-    """A horizontal quad, or an n x n grid of them, centred on `at`."""
-    n = max(1, int(divisions))
-    sx, sz = float(size[0]), float(size[1])
+    """A horizontal quad, or an n x n grid of them, centred on `position`."""
+    steps = max(1, int(divisions))
+    size_x, size_z = float(size[0]), float(size[1])
     verts, uvs = [], []
-    for j in range(n + 1):
-        for i in range(n + 1):
-            u, w = i / n, j / n
-            verts.append((-sx / 2 + u * sx, 0.0, -sz / 2 + w * sz))
-            uvs.append((u, w))
+    for row in range(steps + 1):
+        for column in range(steps + 1):
+            tex_u, tex_v = column / steps, row / steps
+            verts.append((-size_x / 2 + tex_u * size_x, 0.0, -size_z / 2 + tex_v * size_z))
+            uvs.append((tex_u, tex_v))
     tris = []
-    for j in range(n):
-        for i in range(n):
-            a = j * (n + 1) + i
-            b, c, d = a + 1, a + n + 1, a + n + 2
-            tris += [(a, c, b), (b, c, d)]
-    return _finish(verts, tris, uvs, at, rotate_y)
+    for row in range(steps):
+        for column in range(steps):
+            first = row * (steps + 1) + column
+            second, third, fourth = first + 1, first + steps + 1, first + steps + 2
+            tris += [(first, third, second), (second, third, fourth)]
+    return _finish(verts, tris, uvs, position, rotate_y)
 
 
-def ramp(size: Point = (400.0, 200.0, 800.0), at: Point = (0, 0, 0), rotate_y: float = 0.0) -> Mesh:
-    """A wedge rising along +Z to `size[1]`, standing on `at`."""
-    sx, h, sz = float(size[0]) / 2, float(size[1]), float(size[2]) / 2
-    p = [(-sx, 0, -sz), (sx, 0, -sz), (sx, 0, sz), (-sx, 0, sz), (sx, h, sz), (-sx, h, sz)]
+def ramp(
+    size: Point = (400.0, 200.0, 800.0), position: Point = (0, 0, 0), rotate_y: float = 0.0
+) -> Mesh:
+    """A wedge rising along +Z to `size[1]`, standing on `position`."""
+    half_x, height, half_z = float(size[0]) / 2, float(size[1]), float(size[2]) / 2
+    corners = [
+        (-half_x, 0, -half_z),
+        (half_x, 0, -half_z),
+        (half_x, 0, half_z),
+        (-half_x, 0, half_z),
+        (half_x, height, half_z),
+        (-half_x, height, half_z),
+    ]
     verts: list[tuple[float, float, float]] = []
     tris: list[tuple[int, int, int]] = []
     uvs: list[tuple[float, float]] = []
 
-    def quad(a: int, b: int, c: int, d: int) -> None:
+    def quad(first: int, second: int, third: int, fourth: int) -> None:
         base = len(verts)
-        verts.extend([p[a], p[b], p[c], p[d]])
+        verts.extend([corners[first], corners[second], corners[third], corners[fourth]])
         uvs.extend([(0, 1), (1, 1), (1, 0), (0, 0)])
         tris.extend([(base, base + 1, base + 2), (base, base + 2, base + 3)])
 
-    def tri(a: int, b: int, c: int) -> None:
+    def tri(first: int, second: int, third: int) -> None:
         base = len(verts)
-        verts.extend([p[a], p[b], p[c]])
+        verts.extend([corners[first], corners[second], corners[third]])
         uvs.extend([(0, 1), (1, 1), (0.5, 0)])
         tris.append((base, base + 1, base + 2))
 
@@ -103,57 +145,65 @@ def ramp(size: Point = (400.0, 200.0, 800.0), at: Point = (0, 0, 0), rotate_y: f
     quad(2, 3, 5, 4)  # the tall back
     tri(1, 2, 4)
     tri(3, 0, 5)
-    return _finish(verts, tris, uvs, at, rotate_y)
+    return _finish(verts, tris, uvs, position, rotate_y)
 
 
 def cylinder(
     radius: float = 200.0,
     height: float = 400.0,
-    at: Point = (0, 0, 0),
+    position: Point = (0, 0, 0),
     segments: int = 8,
     closed: bool = True,
 ) -> Mesh:
-    """A vertical cylinder standing on `at`."""
-    n = max(3, int(segments))
+    """A vertical cylinder standing on `position`."""
+    segment_count = max(3, int(segments))
     verts, uvs, tris = [], [], []
-    for k in range(n + 1):
-        a = 2 * math.pi * (k % n) / n
-        x, z = radius * math.cos(a), radius * math.sin(a)
+    for segment in range(segment_count + 1):
+        angle = 2 * math.pi * (segment % segment_count) / segment_count
+        x, z = radius * math.cos(angle), radius * math.sin(angle)
         verts += [(x, 0.0, z), (x, height, z)]
-        uvs += [(k / n, 1.0), (k / n, 0.0)]
-    for k in range(n):
-        b = 2 * k
-        tris += [(b, b + 2, b + 3), (b, b + 3, b + 1)]
+        uvs += [(segment / segment_count, 1.0), (segment / segment_count, 0.0)]
+    for segment in range(segment_count):
+        base = 2 * segment
+        tris += [(base, base + 2, base + 3), (base, base + 3, base + 1)]
     if closed:
         top, bot = len(verts), len(verts) + 1
         verts += [(0.0, height, 0.0), (0.0, 0.0, 0.0)]
         uvs += [(0.5, 0.5), (0.5, 0.5)]
-        for k in range(n):
-            tris += [(top, 2 * k + 3, 2 * k + 1), (bot, 2 * k, 2 * k + 2)]
-    return _finish(verts, tris, uvs, at)
+        for segment in range(segment_count):
+            tris += [(top, 2 * segment + 3, 2 * segment + 1), (bot, 2 * segment, 2 * segment + 2)]
+    return _finish(verts, tris, uvs, position)
 
 
-def sphere(radius: float = 200.0, at: Point = (0, 0, 0), rings: int = 6, segments: int = 8) -> Mesh:
-    """A UV sphere centred on `at`."""
-    r, n = max(2, int(rings)), max(3, int(segments))
+def sphere(
+    radius: float = 200.0, position: Point = (0, 0, 0), rings: int = 6, segments: int = 8
+) -> Mesh:
+    """A UV sphere centred on `position`."""
+    ring_count, segment_count = max(2, int(rings)), max(3, int(segments))
     verts, uvs = [], []
-    for j in range(r + 1):
-        phi = math.pi * j / r
-        for i in range(n + 1):
-            th = 2 * math.pi * (i % n) / n
-            s = radius * math.sin(phi)
-            verts.append((s * math.cos(th), radius * math.cos(phi), s * math.sin(th)))
-            uvs.append((i / n, j / r))
+    for ring in range(ring_count + 1):
+        phi = math.pi * ring / ring_count
+        for segment in range(segment_count + 1):
+            theta = 2 * math.pi * (segment % segment_count) / segment_count
+            ring_radius = radius * math.sin(phi)
+            verts.append(
+                (
+                    ring_radius * math.cos(theta),
+                    radius * math.cos(phi),
+                    ring_radius * math.sin(theta),
+                )
+            )
+            uvs.append((segment / segment_count, ring / ring_count))
     tris = []
-    for j in range(r):
-        for i in range(n):
-            a = j * (n + 1) + i
-            b, c, d = a + 1, a + n + 1, a + n + 2
-            if j:
-                tris.append((a, b, c))
-            if j < r - 1:
-                tris.append((b, d, c))
-    return _finish(verts, tris, uvs, at)
+    for ring in range(ring_count):
+        for segment in range(segment_count):
+            first = ring * (segment_count + 1) + segment
+            second, third, fourth = first + 1, first + segment_count + 1, first + segment_count + 2
+            if ring:
+                tris.append((first, second, third))
+            if ring < ring_count - 1:
+                tris.append((second, fourth, third))
+    return _finish(verts, tris, uvs, position)
 
 
 def make(kind: str, **kw: Any) -> Mesh:
@@ -167,16 +217,16 @@ def triangle_count(kind: str, **kw: Any) -> int:
     if kind == "box":
         return 12
     if kind == "plane":
-        n = max(1, int(kw.get("divisions", 1)))
-        return 2 * n * n
+        count = max(1, int(kw.get("divisions", 1)))
+        return 2 * count * count
     if kind == "ramp":
         return 8
     if kind == "cylinder":
-        n = max(3, int(kw.get("segments", 8)))
-        return 2 * n + (2 * n if kw.get("closed", True) else 0)
+        count = max(3, int(kw.get("segments", 8)))
+        return 2 * count + (2 * count if kw.get("closed", True) else 0)
     if kind == "sphere":
-        r, n = max(2, int(kw.get("rings", 6))), max(3, int(kw.get("segments", 8)))
-        return 2 * r * n - 2 * n
+        ring_count, count = max(2, int(kw.get("rings", 6))), max(3, int(kw.get("segments", 8)))
+        return 2 * ring_count * count - 2 * count
     raise KeyError(kind)
 
 
@@ -184,24 +234,28 @@ def from_group(
     scene: MapScene,
     key: Key,
     vertex_ids: Array,
-    at: Point | None = None,
+    position: Point | None = None,
     scale: float = 1.0,
     rotate_y: float = 0.0,
 ) -> Mesh:
     """A native object (the faces whose corners are all in `vertex_ids`) re-based so its
-    bottom centre sits on `at`: a crate copied from another section, or duplicated here."""
-    g = scene.group(*key)
+    bottom centre sits on `position`: a crate copied from another section, or duplicated here."""
+    group = scene.group(*key)
     ids = np.asarray(vertex_ids, np.int64)
-    found = np.nonzero(np.isin(g.triangles, ids).all(1))[0] if g.n_faces else np.zeros(0, int)
-    used = np.unique(g.triangles[found]) if len(found) else ids
-    remap = {int(v): i for i, v in enumerate(used)}
-    v = g.positions[used].astype(np.float64)
-    lo, hi = v.min(0), v.max(0)
-    centre = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
-    v = (v - centre) * float(scale)
-    tris = [[remap[int(i)] for i in t] for t in g.triangles[found]]
-    uvs = g.uvs[used] if g.uvs is not None else np.zeros((len(used), 2), np.float32)
-    return _finish(v, tris, uvs, centre if at is None else at, rotate_y)
+    found = (
+        np.nonzero(np.isin(group.triangles, ids).all(1))[0] if group.n_faces else np.zeros(0, int)
+    )
+    used = np.unique(group.triangles[found]) if len(found) else ids
+    remap = {int(old_index): new_index for new_index, old_index in enumerate(used)}
+    old_index = group.positions[used].astype(np.float64)
+    low, high = old_index.min(0), old_index.max(0)
+    centre = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+    old_index = (old_index - centre) * float(scale)
+    tris = [
+        [remap[int(new_index)] for new_index in triangle] for triangle in group.triangles[found]
+    ]
+    uvs = group.uvs[used] if group.uvs is not None else np.zeros((len(used), 2), np.float32)
+    return _finish(old_index, tris, uvs, centre if position is None else position, rotate_y)
 
 
 def write_obj(
@@ -213,16 +267,20 @@ def write_obj(
     lines += [f"v {x:.3f} {y:.3f} {z:.3f}" for x, y, z in np.asarray(verts, np.float64)]
     has_uv = uvs is not None and len(uvs) == len(verts)
     if has_uv and uvs is not None:
-        lines += [f"vt {u:.5f} {w:.5f}" for u, w in np.asarray(uvs, np.float64)]
-    for a, b, c in np.asarray(tris, np.int64).reshape(-1, 3) + 1:
-        lines.append(f"f {a}/{a} {b}/{b} {c}/{c}" if has_uv else f"f {a} {b} {c}")
+        lines += [f"vt {tex_u:.5f} {tex_v:.5f}" for tex_u, tex_v in np.asarray(uvs, np.float64)]
+    for first, second, third in np.asarray(tris, np.int64).reshape(-1, 3) + 1:
+        lines.append(
+            f"f {first}/{first} {second}/{second} {third}/{third}"
+            if has_uv
+            else f"f {first} {second} {third}"
+        )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
-def next_asset_name(directory: Path, stem: str, ext: str = ".obj") -> str:
+def next_asset_name(directory: Path, stem: str, extension: str = ".obj") -> str:
     """`assets/<stem>_<n><ext>`, the first n not taken, relative to `directory`."""
-    n = 1
-    while (directory / "assets" / f"{stem}_{n}{ext}").exists():
-        n += 1
-    return f"assets/{stem}_{n}{ext}"
+    number = 1
+    while (directory / "assets" / f"{stem}_{number}{extension}").exists():
+        number += 1
+    return f"assets/{stem}_{number}{extension}"

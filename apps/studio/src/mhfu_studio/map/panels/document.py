@@ -39,12 +39,14 @@ def summary(manifest: dict[str, object]) -> str:
     stages = manifest.get("stages")
     for rec in stages if isinstance(stages, list) else []:
         bits = []
-        for sub, m in rec["mesh"].items():
+        for sub, mesh_record in rec["mesh"].items():
             model = "second model" if int(sub) else "model"
-            bits.append(model if m["safe"] else f"{model} left out: it does not fit")
+            bits.append(model if mesh_record["safe"] else f"{model} left out: it does not fit")
         if rec["collision"]:
-            c = rec["collision"]
-            bits.append(f"collision ({c['added']} added, {c['moved']} moved)")
+            collision_record = rec["collision"]
+            bits.append(
+                f"collision ({collision_record['added']} added, {collision_record['moved']} moved)"
+            )
         if rec["texture"]:
             bits.append("textures")
         parts.append(f"{stage_title(rec['stage'])}: {', '.join(bits) or 'nothing'}")
@@ -115,14 +117,14 @@ class DocumentPanel(kit.Panel):
 
     def new(self, directory: Path) -> None:
         """A document in `directory` holding the loaded section's list; not saved yet."""
-        ws = self.ws
-        doc = MapDocument(directory.name, ws.row, directory)
-        doc.game = ws.game
-        if ws.scene is not None and ws.session is not None:
-            doc.ensure_stage(ws.scene.stage, ops=ws.session.ops)
-            doc.session = ws.session
-            ws.session.base_dir = directory
-        ws.doc = doc
+        workspace = self.ws
+        doc = MapDocument(directory.name, workspace.row, directory)
+        doc.game = workspace.game
+        if workspace.scene is not None and workspace.session is not None:
+            doc.ensure_stage(workspace.scene.stage, ops=workspace.session.ops)
+            doc.session = workspace.session
+            workspace.session.base_dir = directory
+        workspace.doc = doc
         self.studio.findings.stale()
         self.studio.message = f"new document {doc.name}: not saved yet"
 
@@ -153,8 +155,8 @@ class DocumentPanel(kit.Panel):
             return "Save the document first: the export reads its assets from its folder."
         try:
             manifest = doc.export(out)
-        except (ValueError, OSError) as e:
-            return f"Export failed: {plain(str(e))}"
+        except (ValueError, OSError) as error:
+            return f"Export failed: {plain(str(error))}"
         return f"Exported to {plain(str(out))}:\n{summary(manifest)}"
 
     def _export(self) -> None:
@@ -165,26 +167,26 @@ class DocumentPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        ws = self.ws
-        self.nodata.setVisible(ws.atlas is None)
-        doc, sc = ws.doc, ws.scene
+        workspace = self.ws
+        self.nodata.setVisible(workspace.atlas is None)
+        doc, scene = workspace.doc, workspace.scene
         self.intro.setVisible(doc.directory is None and not doc.stages)
         if not self.name.hasFocus() and self.name.text() != doc.name:
             with QSignalBlocker(self.name):
                 self.name.setText(doc.name)
         self.dirty.setVisible(doc.dirty)
         self.where.setText(plain(str(doc.directory)) if doc.directory else "not saved yet")
-        loaded = sc.stage if sc is not None else None
+        loaded = scene.stage if scene is not None else None
         rebuilt = self.stages.set_items(
             [
                 kit.Item(
-                    f"{stage_title(s.number)}: {count(len(s.ops), 'edit')}"
-                    + ("  (loaded)" if s.number == loaded else ""),
-                    s.number,
-                    f"Its edits are saved in {s.ops_file}. Click to load it."
-                    + ("" if s.ops else " With no edit left it is not saved."),
+                    f"{stage_title(stage.number)}: {count(len(stage.ops), 'edit')}"
+                    + ("  (loaded)" if stage.number == loaded else ""),
+                    stage.number,
+                    f"Its edits are saved in {stage.ops_file}. Click to load it."
+                    + ("" if stage.ops else " With no edit left it is not saved."),
                 )
-                for s in doc.stages
+                for stage in doc.stages
             ]
         )
         if rebuilt:

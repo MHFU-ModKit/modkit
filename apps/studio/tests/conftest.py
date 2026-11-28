@@ -55,16 +55,16 @@ def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(scope="session")
-def gl() -> Iterator[Any]:
+def gl_context() -> Iterator[Any]:
     """A headless moderngl context, or a skip that says why there is none."""
     try:
         from mhfu_studio.shell.context import ContextError, headless
-    except ImportError as e:
-        pytest.skip(f"no GL layer: {e}")
+    except ImportError as error:
+        pytest.skip(f"no GL layer: {error}")
     try:
         ctx = headless()
-    except ContextError as e:
-        pytest.skip(str(e))
+    except ContextError as error:
+        pytest.skip(str(error))
     yield ctx
     ctx.release()
 
@@ -136,12 +136,12 @@ def make_window(qtbot: Any, tmp_path: Path) -> Callable[..., Any]:
     def make(*workspaces: Any, show: bool = True) -> Window:
         found = list(workspaces) or [FakeWorkspace("map", ".toml"), FakeWorkspace("monster")]
         settings = QSettings(str(tmp_path / "studio.ini"), QSettings.Format.IniFormat)
-        w = Window(Studio(found), settings)
-        qtbot.addWidget(w)
+        window = Window(Studio(found), settings)
+        qtbot.addWidget(window)
         if show:
-            w.resize(1000, 700)
-            w.show()
-            qtbot.waitExposed(w)
-        return w
+            window.resize(1000, 700)
+            window.show()
+            qtbot.waitExposed(window)
+        return window
 
     return make

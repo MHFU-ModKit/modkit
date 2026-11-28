@@ -35,11 +35,14 @@ SYNTHETIC = (
 MONSTER = shots.Options(views=("three", "side"), frames=(0, 20, 40), grid=False)
 
 
-def stats_of(gl: Any, scene: Scene, *options: shots.Options) -> dict[str, Stats]:
+def stats_of(gl_funcs: Any, scene: Scene, *options: shots.Options) -> dict[str, Stats]:
     out: dict[str, Stats] = {}
-    for o in options:
-        s: Shots = shots.render(scene, o, SIZE, 4, gl)
-        out |= {k: measure(v, s.clear, s.renderer) for k, v in s.images.items()}
+    for option in options:
+        rendered: Shots = shots.render(scene, option, SIZE, 4, gl_funcs)
+        out |= {
+            name: measure(image, rendered.clear, rendered.renderer)
+            for name, image in rendered.images.items()
+        }
     return out
 
 
@@ -48,17 +51,19 @@ def check(stats: dict[str, Stats], name: str) -> None:
     if UPDATE:
         save_golden(path, stats)
         return
-    errors = [f for f in compare_all(stats, load_golden(path)) if f.level != "info"]
+    errors = [
+        finding for finding in compare_all(stats, load_golden(path)) if finding.level != "info"
+    ]
     assert errors == [], "\n".join(map(str, errors))
 
 
 def elsewhere(stats: dict[str, Stats]) -> dict[str, Stats]:
     """The same statistics claiming another renderer: only the statistics are compared."""
-    return {k: dataclasses.replace(s, renderer="elsewhere") for k, s in stats.items()}
+    return {name: dataclasses.replace(stat, renderer="elsewhere") for name, stat in stats.items()}
 
 
-def test_synthetic(gl: Any, rig: Scene) -> None:
-    check(stats_of(gl, rig, *SYNTHETIC), "synthetic")
+def test_synthetic(gl_context: Any, rig: Scene) -> None:
+    check(stats_of(gl_context, rig, *SYNTHETIC), "synthetic")
 
 
 @pytest.fixture
@@ -78,14 +83,16 @@ def broken_skinning(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 def shifted_palette(scene: Scene) -> Scene:
     """Every influence one joint further along: a bone palette off by one."""
-    sk = scene.merged
-    sk.joints[:] = np.where(sk.weights > 0, (sk.joints + 1) % scene.rig.n, sk.joints)
+    skeleton = scene.merged
+    skeleton.joints[:] = np.where(
+        skeleton.weights > 0, (skeleton.joints + 1) % scene.rig.n, skeleton.joints
+    )
     return scene
 
 
 @pytest.mark.parametrize("fault", ["fk", "skinning", "palette"])
 def test_the_golden_catches(
-    gl: Any, make_rig: Callable[..., Scene], fault: str, request: pytest.FixtureRequest
+    gl_context: Any, make_rig: Callable[..., Scene], fault: str, request: pytest.FixtureRequest
 ) -> None:
     if UPDATE:
         pytest.skip("rewriting the goldens")
@@ -94,16 +101,18 @@ def test_the_golden_catches(
         shifted_palette(scene)
     else:
         request.getfixturevalue(f"broken_{'fk' if fault == 'fk' else 'skinning'}")
-    got = elsewhere(stats_of(gl, scene, *SYNTHETIC))
+    got = elsewhere(stats_of(gl_context, scene, *SYNTHETIC))
     found = [
-        f for f in compare_all(got, load_golden(GOLDEN / "synthetic.json")) if f.level == "error"
+        finding
+        for finding in compare_all(got, load_golden(GOLDEN / "synthetic.json"))
+        if finding.level == "error"
     ]
-    posed = {f.where for f in found}
+    posed = {finding.where for finding in found}
     assert found and posed - {"bind_three"}, f"{fault}: the statistics did not move"
 
 
 def test_render_command(
-    gl: Any, rig_bytes: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    gl_context: Any, rig_bytes: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(flags.MOUNT_ENV, raising=False)
     pac = tmp_path / "rig.bin"
@@ -111,7 +120,7 @@ def test_render_command(
     out = tmp_path / "out"
     args = ["render", "monster", str(pac), "--slot", "1", "--frames", "0,20", "--view", "three"]
     assert cli.main([*args, "--size", "160x120", "-o", str(out), "--sheet"]) == 0
-    assert sorted(p.name for p in out.glob("*.png")) == [
+    assert sorted(path.name for path in out.glob("*.png")) == [
         "clip_01_f0_three.png",
         "clip_01_f20_three.png",
         "sheet.png",
@@ -123,10 +132,10 @@ def test_render_command(
     assert cli.main(["render", "monster", str(pac), "--only", "rest", "--hilite", "3"]) == 1
 
 
-def test_tigrex(gl: Any, mhfu_data: Path) -> None:
-    check(stats_of(gl, Scene.from_path(mhfu_data / "file_06185.bin"), MONSTER), "tigrex")
+def test_tigrex(gl_context: Any, mhfu_data: Path) -> None:
+    check(stats_of(gl_context, Scene.from_path(mhfu_data / "file_06185.bin"), MONSTER), "tigrex")
 
 
 @pytest.mark.parametrize("name", ["zinogre", "brute_tigrex"])
-def test_port(gl: Any, built: Callable[[str], bytes], name: str) -> None:
-    check(stats_of(gl, Scene.from_bytes(built(name), name), MONSTER), name)
+def test_port(gl_context: Any, built: Callable[[str], bytes], name: str) -> None:
+    check(stats_of(gl_context, Scene.from_bytes(built(name), name), MONSTER), name)

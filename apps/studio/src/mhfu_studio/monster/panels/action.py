@@ -66,51 +66,59 @@ class Strip(QWidget):
         if key == self._key:
             return
         self._key = key
-        while (it := self.lay.takeAt(0)) is not None:
-            if (w := it.widget()) is not None:
-                w.deleteLater()
-        for w in build():
-            self.lay.addWidget(w)
+        while (item := self.lay.takeAt(0)) is not None:
+            if (widget := item.widget()) is not None:
+                widget.deleteLater()
+        for widget in build():
+            self.lay.addWidget(widget)
         if isinstance(self.lay, QHBoxLayout):
             self.lay.addStretch(1)
 
 
-def species_choices(ws: MonsterWorkspace) -> list[int]:
-    return species.available(ws.intel_root) if ws.intel_root else list(files.EM_SPECIES)
+def species_choices(workspace: MonsterWorkspace) -> list[int]:
+    return (
+        species.available(workspace.intel_root) if workspace.intel_root else list(files.EM_SPECIES)
+    )
 
 
-def pair_row(p: PairIntel) -> list[str]:
+def pair_row(pair_intel: PairIntel) -> list[str]:
     """action, ends, checks, effects, then: "stays" never ends itself, "?" is not known."""
-    gates = ", ".join(f"{f:g}" for f in p.tested_frames[:4]) or "·"
-    nxt = " ".join(f"({m},{s})" for m, s in p.successors[:4])
-    after = "?" if p.next is None else "stays" if not p.next else nxt
-    if len(p.successors) > 4:
+    gates = ", ".join(f"{frame:g}" for frame in pair_intel.tested_frames[:4]) or "·"
+    nxt = " ".join(f"({main},{sub})" for main, sub in pair_intel.successors[:4])
+    after = "?" if pair_intel.next is None else "stays" if not pair_intel.next else nxt
+    if len(pair_intel.successors) > 4:
         after += " +"
-    ends = graph.ends_text(p) or "?"
-    return [f"({p.main},{p.sub})", ends, gates, str(len(p.effects)) if p.effects else "", after]
+    ends = graph.ends_text(pair_intel) or "?"
+    return [
+        f"({pair_intel.main},{pair_intel.sub})",
+        ends,
+        gates,
+        str(len(pair_intel.effects)) if pair_intel.effects else "",
+        after,
+    ]
 
 
-def row_level(r: ActionRow) -> Level | None:
+def row_level(row: ActionRow) -> Level | None:
     """An idle copy is loud on every row (forced, it looks like an override that never fired);
     a missing clip or a bad timing only on your own moves."""
-    mine = r.group == actions.MOVE
-    if mine and (r.timing.level == "error" or r.plays.kind == clips.MISSING):
+    mine = row.group == actions.MOVE
+    if mine and (row.timing.level == "error" or row.plays.kind == clips.MISSING):
         return "error"
-    if r.plays.kind == clips.FILLER or (mine and r.timing.level == "warning"):
+    if row.plays.kind == clips.FILLER or (mine and row.timing.level == "warning"):
         return "warning"
     return None
 
 
-def stretch(t: kit.Table, column: int) -> None:
+def stretch(table: kit.Table, column: int) -> None:
     """`column`, a clip's name, takes the width the dock has left, eliding."""
-    head = t.horizontalHeader()
+    head = table.horizontalHeader()
     head.setStretchLastSection(False)
     head.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
 
 
-def matches(r: ActionRow, needle: str) -> bool:
-    words = [*r.cells(), r.plays.name, f"anim {r.plays.slot}", r.label]
-    words += [f"({m},{s})" for m, s in r.alike]
+def matches(row: ActionRow, needle: str) -> bool:
+    words = [*row.cells(), row.plays.name, f"anim {row.plays.slot}", row.label]
+    words += [f"({main},{sub})" for main, sub in row.alike]
     return needle in " ".join(words).lower()
 
 
@@ -201,8 +209,8 @@ class ActionsPanel(kit.Panel):
         self.picker = QWidget()
         lay = QVBoxLayout(self.picker)
         lay.setContentsMargins(0, 0, 0, 0)
-        for w in (self.clip_filter, self.clips, kit.row(self.use, self.cancel, stretch=True)):
-            lay.addWidget(w)
+        for widget in (self.clip_filter, self.clips, kit.row(self.use, self.cancel, stretch=True)):
+            lay.addWidget(widget)
         self.picker.setVisible(False)
         self.refused = kit.Alert(role="muted")
 
@@ -212,7 +220,7 @@ class ActionsPanel(kit.Panel):
         self.dots = kit.Alert()
 
         picked = kit.Section("This action", tip="The picked action, and the clip it plays")
-        for w in (
+        for widget in (
             self.title,
             self.plays,
             self.headline,
@@ -226,7 +234,7 @@ class ActionsPanel(kit.Panel):
             self.holds,
             self.dots,
         ):
-            picked.body.addWidget(w)
+            picked.body.addWidget(widget)
         self.picked = picked
 
         # how moves reach the game
@@ -243,8 +251,8 @@ class ActionsPanel(kit.Panel):
         game = kit.Section(
             "How this reaches the game", tip="Moves live in your mod's Lua, not in the manifest"
         )
-        for w in (self.lua_note, kit.row(self.copy, stretch=True), self.lua):
-            game.body.addWidget(w)
+        for widget in (self.lua_note, kit.row(self.copy, stretch=True), self.lua):
+            game.body.addWidget(widget)
 
         # expert: every action, the hand-off graph, the code, another monster's actions
         self.more = kit.More(
@@ -255,10 +263,10 @@ class ActionsPanel(kit.Panel):
         self._build_more()
 
         page = QWidget()
-        pl = QVBoxLayout(page)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(10)
-        for w in (
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(10)
+        for widget in (
             kit.row(self.host_note, self.beside, stretch=True),
             self.no_intel,
             kit.row(self.filter, self.count),
@@ -267,8 +275,8 @@ class ActionsPanel(kit.Panel):
             game,
             self.more,
         ):
-            pl.addWidget(w)
-        pl.addStretch(1)
+            page_layout.addWidget(widget)
+        page_layout.addStretch(1)
         self.no_scene = NoScene(studio)
         self.no_scene.say(
             "No port manifest",
@@ -282,15 +290,15 @@ class ActionsPanel(kit.Panel):
         self.poll.timeout.connect(self.sync)
 
     def _build_more(self) -> None:
-        ws, act = self.ws, self.studio.act
+        workspace, act = self.ws, self.studio.act
         self.species = kit.choice(
             [],
             tip="Whose actions the graph and the table read. Your base monster's are the ones"
             " the game runs for your port; another one is for comparing, not for moves.",
-            on=lambda sp: act("browse", lambda: ws.browse_species(int(sp)))(),
+            on=lambda sp: act("browse", lambda: workspace.browse_species(int(sp)))(),
         )
         self._species_key: object = None
-        self._choices = species_choices(ws)
+        self._choices = species_choices(workspace)
         self.browsing = kit.Alert()
         self.compare = kit.check(
             "Compare the monsters",
@@ -306,8 +314,8 @@ class ActionsPanel(kit.Panel):
             tip="Click a monster to read its actions. Timed actions wait for clip frames; timer"
             " ones end on a countdown. Hidden: groups whose actions the studio cannot list.",
         )
-        self.hosts.picked.connect(lambda sp: act("browse", lambda: ws.browse_species(sp))())
-        self.graph = HandOffs(ws, self.studio)
+        self.hosts.picked.connect(lambda sp: act("browse", lambda: workspace.browse_species(sp))())
+        self.graph = HandOffs(workspace, self.studio)
         self.pairs_filter = kit.text_field(
             tip="Shows only the actions whose row has this text: an action like 1,4, a frame,"
             " where it goes, or 'timer'",
@@ -321,7 +329,9 @@ class ActionsPanel(kit.Panel):
             " finishes it; Checks: frames its code waits for; Then: where it goes next.",
         )
         self._pairs_key: object = None
-        self.pairs.picked.connect(lambda pr: act("pick action", lambda: ws.select_action(*pr))())
+        self.pairs.picked.connect(
+            lambda pr: act("pick action", lambda: workspace.select_action(*pr))()
+        )
         self.handler = kit.label(role="mono", selectable=True)
         self.handler.setToolTip("Where the action's code is in the game, and the anims it names")
         self.then = Strip(column=True)
@@ -346,7 +356,7 @@ class ActionsPanel(kit.Panel):
         )
         browse = kit.Form()
         browse.row("Actions of", self.species)
-        for w in (
+        for widget in (
             browse,
             self.browsing,
             self.compare,
@@ -365,7 +375,7 @@ class ActionsPanel(kit.Panel):
             self.show_effects,
             self.effects,
         ):
-            self.more.body.addWidget(w)
+            self.more.body.addWidget(widget)
 
     # ---- actions ----------------------------------------------------------------------- #
 
@@ -374,12 +384,12 @@ class ActionsPanel(kit.Panel):
         if not isinstance(key, tuple):
             return
         main, sub, move = key
-        ws = self.ws
+        workspace = self.ws
 
         def run() -> None:
-            if not ws.browsing_the_host and ws.host_species is not None:
-                ws.browse_species(ws.host_species)
-            ws.select_action(main, sub, move)
+            if not workspace.browsing_the_host and workspace.host_species is not None:
+                workspace.browse_species(workspace.host_species)
+            workspace.select_action(main, sub, move)
 
         self.studio.act("pick action", run)()
 
@@ -394,9 +404,9 @@ class ActionsPanel(kit.Panel):
         if self.ws.manifest is not before:
             self._open_picker(False)
 
-    def _open_picker(self, on: bool) -> None:
-        self.picker.setVisible(on)
-        if on:
+    def _open_picker(self, show: bool) -> None:
+        self.picker.setVisible(show)
+        if show:
             self.sync()
 
     def _rename(self) -> None:
@@ -405,32 +415,36 @@ class ActionsPanel(kit.Panel):
             self.studio.act("rename move", lambda: self.ws.rename_move(new))()
 
     def _copy(self) -> None:
-        m = self.ws.manifest
-        text = "" if m is None else actions.lua_moves(m)
+        manifest = self.ws.manifest
+        text = "" if manifest is None else actions.lua_moves(manifest)
         if not text:
             self.ws.message = "no moves to copy yet: use a clip for an action first"
             return
         QGuiApplication.clipboard().setText(text + "\n")
-        n = 0 if m is None else sum(mv.pair is not None for mv in m.moves.values())
-        self.ws.message = f"copied {n} moves as Lua: paste them into your mod's P.define{{…}}"
+        count = (
+            0
+            if manifest is None
+            else sum(move_def.pair is not None for move_def in manifest.moves.values())
+        )
+        self.ws.message = f"copied {count} moves as Lua: paste them into your mod's P.define{{…}}"
 
     # ---- sync -------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        ws = self.ws
-        m = ws.manifest
-        self.pages.show_page(m is not None)
-        if m is None:
+        workspace = self.ws
+        manifest = workspace.manifest
+        self.pages.show_page(manifest is not None)
+        if manifest is None:
             self.poll.stop()
             return
-        self.host_note.setText(f"Base monster: {species.label(ws.host_species)}")
-        kit.put(self.beside, ws.show_host)
-        gap = ws.intel_gap("action")
+        self.host_note.setText(f"Base monster: {species.label(workspace.host_species)}")
+        kit.put(self.beside, workspace.show_host)
+        gap = workspace.intel_gap("action")
         self.no_intel.setText(gap)
         self.no_intel.setVisible(bool(gap))
         self._sync_rows()
         self._sync_picked()
-        lua = actions.lua_moves(m)
+        lua = actions.lua_moves(manifest)
         self.lua.setText(lua or "No moves yet: use a clip for an action and its Lua shows here.")
         self.copy.setEnabled(bool(lua))
         if self.more.toggle.isChecked():
@@ -439,16 +453,16 @@ class ActionsPanel(kit.Panel):
             self.poll.stop()
 
     def _sync_rows(self) -> None:
-        ws = self.ws
-        rows = ws.action_rows()
+        workspace = self.ws
+        rows = workspace.action_rows()
         needle = self.filter.text().strip().lower()
-        shown = [r for r in rows if not needle or matches(r, needle)]
+        shown = [row for row in rows if not needle or matches(row, needle)]
         self.table.set_rows(
-            [r.cells() for r in shown],
-            [r.key for r in shown],
-            colors=[COVERAGE.get(r.plays.kind or "") for r in shown],
-            tips=[r.tip() for r in shown],
-            levels=[row_level(r) for r in shown],
+            [row.cells() for row in shown],
+            [row.key for row in shown],
+            colors=[COVERAGE.get(row.plays.kind or "") for row in shown],
+            tips=[row.tip() for row in shown],
+            levels=[row_level(row) for row in shown],
         )
         self.table.fit(ROWS)
         self.count.setText(f"{len(shown)} of {len(rows)}")
@@ -456,212 +470,254 @@ class ActionsPanel(kit.Panel):
 
     def _selected_key(self, rows: list[ActionRow]) -> object:
         """The row of the picked action: its own, or the one it is listed alike under."""
-        ws = self.ws
-        if ws.pair is None:
+        workspace = self.ws
+        if workspace.pair is None:
             return None
-        for r in rows:
-            if r.move == ws.move and (r.pair == ws.pair or ws.pair in r.alike):
-                return r.key
+        for row in rows:
+            if row.move == workspace.move and (
+                row.pair == workspace.pair or workspace.pair in row.alike
+            ):
+                return row.key
         return None
 
     def _sync_picked(self) -> None:
-        ws, m, pair = self.ws, self.ws.manifest, self.ws.pair
+        workspace, manifest, pair = self.ws, self.ws.manifest, self.ws.pair
         self.picked.setVisible(pair is not None)
-        if pair is None or m is None:
+        if pair is None or manifest is None:
             self.picker.setVisible(False)
             return
-        if (pair, ws.move) != self._picker_for:  # another action closes the list
-            self._picker_for = (pair, ws.move)
+        if (pair, workspace.move) != self._picker_for:  # another action closes the list
+            self._picker_for = (pair, workspace.move)
             self.picker.setVisible(False)
-        host = ws.browsing_the_host
-        bound = ws.move is not None and ws.move in m.moves
-        now = ws.plays(*pair, ws.move)
+        host = workspace.browsing_the_host
+        bound = workspace.move is not None and workspace.move in manifest.moves
+        now = workspace.plays(*pair, workspace.move)
         name = f"({pair[0]},{pair[1]})"
-        self.title.setText(f"{ws.move} {name}" if bound else name)
+        self.title.setText(f"{workspace.move} {name}" if bound else name)
         frames = "" if now.frames is None else f", {now.frames} frames"
         anim = "" if now.slot is None or not now.name else f" (anim {now.slot})"
         self.plays.setText(f"Plays {now.text()}{anim}{frames}" if host else "")
         self.plays.setToolTip(now.why)
         self.plays.setVisible(host)
-        al = ws.alignment
-        self.headline.setText("" if al is None else plain(al.headline))
-        self.headline.setVisible(al is not None)
-        vp = ws.vp
-        on_screen = None if vp is None or vp.clip is None else vp.clip.slot
+        alignment = workspace.alignment
+        self.headline.setText("" if alignment is None else plain(alignment.headline))
+        self.headline.setVisible(alignment is not None)
+        viewport = workspace.vp
+        on_screen = None if viewport is None or viewport.clip is None else viewport.clip.slot
         trying = host and on_screen is not None and on_screen != now.slot
         self.preview.setVisible(trying)
         if trying:
-            found = ws.manifest_clip(on_screen) if on_screen is not None else None
+            found = workspace.manifest_clip(on_screen) if on_screen is not None else None
             label = f" {found[0]}" if found else ""
             self.preview.setText(
                 f"On screen: anim {on_screen}{label}, not what plays now. Use this clip keeps it."
             )
-        refusal = self._refusal(al)
+        refusal = self._refusal(alignment)
         self.refused.setText(refusal)
         self.refused.setVisible(bool(refusal))
-        can = not refusal and ws.label_session is not None
+        can = not refusal and workspace.label_session is not None
         self.change.setVisible(can)
         self.unbind.setVisible(bound and host)
         self.name_form.setVisible(bound and host)
-        if bound and (pair, ws.move) != self._name_for:
-            self._name_for = (pair, ws.move)
-            kit.put(self.name, ws.move or "")
+        if bound and (pair, workspace.move) != self._name_for:
+            self._name_for = (pair, workspace.move)
+            kit.put(self.name, workspace.move or "")
         if not can:
             self.picker.setVisible(False)
         if self.picker.isVisible():
             self._sync_picker(on_screen, now.slot, bound and not now.claimed)
-        self._hits(al)
-        self._holds(al)
-        self._dots(al)
+        self._hits(alignment)
+        self._holds(alignment)
+        self._dots(alignment)
 
-    def _refusal(self, al: Alignment | None) -> str:
+    def _refusal(self, alignment: Alignment | None) -> str:
         """Why no clip can be used here: another monster's action, or one the game never
         enters (`allow_unentered` belongs in the file, beside the reason)."""
-        ws = self.ws
-        if not ws.browsing_the_host:
+        workspace = self.ws
+        if not workspace.browsing_the_host:
             return (
-                f"These are {species.label(ws.browsing_species)}'s actions, for comparing: the"
-                f" game runs {species.label(ws.host_species)}'s for your port."
+                f"These are {species.label(workspace.browsing_species)}'s actions, for comparing: "
+                "the"
+                f" game runs {species.label(workspace.host_species)}'s for your port."
             )
-        if al is not None and any(f.code == "NEVER_ENTERED" for f in al.errors):
+        if alignment is not None and any(
+            finding.code == "NEVER_ENTERED" for finding in alignment.errors
+        ):
             return "No clip here: the game was watched and never enters this action."
         return ""
 
     def _sync_picker(self, on_screen: int | None, plays: int | None, bound: bool) -> None:
-        ws, sc = self.ws, self.ws.scene
-        if sc is None:
+        workspace, scene = self.ws, self.ws.scene
+        if scene is None:
             return
-        cov = ws.vocabulary().coverage
+        cov = workspace.vocabulary().coverage
         needle = self.clip_filter.text().strip().lower()
         rows, data, colors = [], [], []
-        for c in sc.clips:
-            sl = cov.slots.get(c.slot)
-            found = ws.manifest_clip(c.slot)
+        for clip in scene.clips:
+            slot_coverage = cov.slots.get(clip.slot)
+            found = workspace.manifest_clip(clip.slot)
             name = found[0] if found else ""
-            kind = "" if sl is None else clips.KIND_WORDS[sl.kind][0]
+            kind = "" if slot_coverage is None else clips.KIND_WORDS[slot_coverage.kind][0]
             label = found[1].label if found else ""
-            cells = [str(c.slot), name, kind, f"{c.frames} loop" if c.loop else str(c.frames)]
+            cells = [
+                str(clip.slot),
+                name,
+                kind,
+                f"{clip.frames} loop" if clip.loop else str(clip.frames),
+            ]
             if needle and needle not in " ".join([*cells, label]).lower():
                 continue
             rows.append(cells)
-            data.append(c.slot)
-            colors.append(None if sl is None else COVERAGE[sl.kind])
+            data.append(clip.slot)
+            colors.append(None if slot_coverage is None else COVERAGE[slot_coverage.kind])
         self.clips.set_rows(rows, data, colors=colors)
         self.clips.fit(CLIP_ROWS)
         self.clips.select_data(on_screen)
         same = on_screen is not None and on_screen == plays and bound
         self.use.setEnabled(on_screen is not None and not same)
 
-    def _hits(self, al: Alignment | None) -> None:
+    def _hits(self, alignment: Alignment | None) -> None:
         """What the action hits with: the attack records its code spawns, and their groups."""
-        ws = self.ws
-        p = None if al is None else al.pair
-        host = ws.host_attacks()
-        recs = [] if host is None or p is None else host.records_for(p.attack_ids, ws.host_species)
+        workspace = self.ws
+        pair_intel = None if alignment is None else alignment.pair
+        host = workspace.host_attacks()
+        recs = (
+            []
+            if host is None or pair_intel is None
+            else host.records_for(pair_intel.attack_ids, workspace.host_species)
+        )
         text = ""
-        if host is not None and p is not None and ws.browsing_the_host and p.attack_ids:
+        if (
+            host is not None
+            and pair_intel is not None
+            and workspace.browsing_the_host
+            and pair_intel.attack_ids
+        ):
             if recs:
                 text = "Hits with " + "; ".join(
-                    f"attack {a.id} (power {a.power}) using hit group {a.volume}" for a in recs
+                    f"attack {attack.id} (power {attack.power}) using hit group {attack.volume}"
+                    for attack in recs
                 )
             else:
                 text = (
-                    f"Hits with attack {', '.join(map(str, p.attack_ids))}, whose hit group"
-                    f" cannot be matched for {species.label(ws.host_species)}."
+                    f"Hits with attack {', '.join(map(str, pair_intel.attack_ids))}, whose hit "
+                    "group"
+                    f" cannot be matched for {species.label(workspace.host_species)}."
                 )
         self.hits_text.setText(plain(text))
         self.hits_text.setVisible(bool(text))
-        sets = sorted({a.volume for a in recs}) if ws.browsing_the_host else []
+        sets = sorted({attack.volume for attack in recs}) if workspace.browsing_the_host else []
         act = self.studio.act
         self.hits.setVisible(bool(sets))
         self.hits.fill(
             tuple(sets),
             lambda: [
                 kit.button(
-                    f"Edit hit group {s} in Hitboxes",
-                    tip=f"Opens hit group {s} in Hitboxes: yours when you have it, else the"
+                    f"Edit hit group {volume_set} in Hitboxes",
+                    tip=f"Opens hit group {volume_set} in Hitboxes: yours when you have it, else "
+                    "the"
                     " base monster's to copy",
-                    on=act("edit set", partial(ws.edit_set, s)),
+                    on=act("edit set", partial(workspace.edit_set, volume_set)),
                     icon="ph.arrow-square-out",
                 )
-                for s in sets
+                for volume_set in sets
             ],
         )
 
-    def _holds(self, al: Alignment | None) -> None:
-        p = None if al is None else al.pair
-        holds = p is not None and p.next is not None and not p.next
+    def _holds(self, alignment: Alignment | None) -> None:
+        pair_intel = None if alignment is None else alignment.pair
+        holds = pair_intel is not None and pair_intel.next is not None and not pair_intel.next
         self.holds.setVisible(holds)
-        if p is not None:
+        if pair_intel is not None:
             self.holds.setText(
-                f"({p.main},{p.sub}) never ends by itself: played from your mod, the monster stays"
+                f"({pair_intel.main},{pair_intel.sub}) never ends by itself: played from your mod, "
+                "the monster stays"
                 " in it. Its move needs an after = in the manifest."
             )
 
-    def _dots(self, al: Alignment | None) -> None:
+    def _dots(self, alignment: Alignment | None) -> None:
         """The worst finding on one line; every one in More, codes in the tips."""
-        found = [] if al is None else al.findings
-        bad = [f for f in found if f.level != "info" and f.code not in EVERYWHERE]
+        found = [] if alignment is None else alignment.findings
+        bad = [
+            finding
+            for finding in found
+            if finding.level != "info" and finding.code not in EVERYWHERE
+        ]
         first = max(bad, key=lambda f: f.level == "error", default=None)
         self.dots.setVisible(first is not None)
-        if first is not None and al is not None:
+        if first is not None and alignment is not None:
             self.dots.setText(plain(first.message))
-            self.dots.setToolTip(" · ".join(f.code for f in bad))
+            self.dots.setToolTip(" · ".join(finding.code for finding in bad))
             self.dots.set_level(worst(bad))
 
     def _sync_more(self) -> None:
-        ws = self.ws
+        workspace = self.ws
         self._sync_species()
-        intel = ws.intel
+        intel = workspace.intel
         self.graph.sync()
         self.pairs.setVisible(intel is not None)
         if intel is not None:
             self._sync_pairs(intel)
-        al = ws.alignment
-        p = None if al is None else al.pair
-        a1 = "" if p is None else ",".join(map(str, p.a1)) or "-"
+        alignment = workspace.alignment
+        pair_intel = None if alignment is None else alignment.pair
+        a1 = "" if pair_intel is None else ",".join(map(str, pair_intel.a1)) or "-"
         self.handler.setText(
-            f"code at 0x{p.handler:08X}   anims {a1}" if p is not None and p.handler else ""
+            f"code at 0x{pair_intel.handler:08X}   anims {a1}"
+            if pair_intel is not None and pair_intel.handler
+            else ""
         )
         self.handler.setVisible(bool(self.handler.text()))
-        self._then(al)
-        self._findings(al)
-        fx = [] if intel is None else intel.framed_effects()
-        self.show_effects.setVisible(bool(fx))
-        self.show_effects.setText(f"Effects of no action ({len(fx)})")
-        self.effects.setVisible(bool(fx) and self.show_effects.isChecked())
-        if fx and self.effects.isVisible():
-            rig = ws.port_rig()
+        self._then(alignment)
+        self._findings(alignment)
+        effects = [] if intel is None else intel.framed_effects()
+        self.show_effects.setVisible(bool(effects))
+        self.show_effects.setText(f"Effects of no action ({len(effects)})")
+        self.effects.setVisible(bool(effects) and self.show_effects.isChecked())
+        if effects and self.effects.isVisible():
+            rig = workspace.port_rig()
             self.effects.set_rows(
-                [[str(e.id), "?" if e.bone is None else str(e.bone), str(e.frame)] for e in fx],
+                [
+                    [
+                        str(effect.id),
+                        "?" if effect.bone is None else str(effect.bone),
+                        str(effect.frame),
+                    ]
+                    for effect in effects
+                ],
                 tips=[
-                    "" if rig is None or e.bone is None else f"on your rig: {rig.describe(e.bone)}"
-                    for e in fx
+                    ""
+                    if rig is None or effect.bone is None
+                    else f"on your rig: {rig.describe(effect.bone)}"
+                    for effect in effects
                 ],
             )
             self.effects.fit(6)
 
     def _sync_species(self) -> None:
-        ws = self.ws
-        ids, cur, hs = self._choices, ws.browsing_species, ws.host_species
-        if (tuple(ids), hs) != self._species_key:
-            self._species_key = (tuple(ids), hs)
+        workspace = self.ws
+        ids, cur, host_species = self._choices, workspace.browsing_species, workspace.host_species
+        if (tuple(ids), host_species) != self._species_key:
+            self._species_key = (tuple(ids), host_species)
             self.species.blockSignals(True)
             self.species.clear()
-            for s in ids:
-                self.species.addItem(species.label(s) + (", base" if s == hs else ""), s)
+            for species_id in ids:
+                self.species.addItem(
+                    species.label(species_id) + (", base" if species_id == host_species else ""),
+                    species_id,
+                )
             self.species.blockSignals(False)
         kit.put(self.species, cur)
-        self.browsing.setVisible(not ws.browsing_the_host)
+        self.browsing.setVisible(not workspace.browsing_the_host)
         self.browsing.setText(
-            f"Reading the actions of {species.label(cur)}: the game runs {species.label(hs)}'s"
+            f"Reading the actions of {species.label(cur)}: the game runs "
+            f"{species.label(host_species)}'s"
             " for your port, not these. This compares; changing the base monster is a rebuild."
         )
-        on = self.compare.isChecked()
-        hosts = ws.host_options() if on else None
-        waiting = on and hosts is None
+        comparing = self.compare.isChecked()
+        hosts = workspace.host_options() if comparing else None
+        waiting = comparing and hosts is None
         self.hosts_wait.setVisible(waiting)
-        self.hosts.setVisible(on and not waiting)
+        self.hosts.setVisible(comparing and not waiting)
         if waiting:
             self.poll.start()
         else:
@@ -670,16 +726,17 @@ class ActionsPanel(kit.Panel):
             self.hosts.set_rows(
                 [
                     [
-                        species.label(h.species) + (", base" if h.species == hs else ""),
-                        str(h.pairs),
-                        str(h.timed),
-                        str(h.budget),
-                        str(h.effects),
-                        f"{h.opaque_mains}/8",
+                        species.label(host.species)
+                        + (", base" if host.species == host_species else ""),
+                        str(host.pairs),
+                        str(host.timed),
+                        str(host.budget),
+                        str(host.effects),
+                        f"{host.opaque_mains}/8",
                     ]
-                    for h in hosts
+                    for host in hosts
                 ],
-                [h.species for h in hosts],
+                [host.species for host in hosts],
             )
             self.hosts.fit()
             self.hosts.select_data(cur)
@@ -688,12 +745,16 @@ class ActionsPanel(kit.Panel):
         needle = self.pairs_filter.text().strip().lower()
         if (id(intel), needle) != self._pairs_key:
             self._pairs_key = (id(intel), needle)
-            shown = [p for p in intel if not needle or needle in " ".join(pair_row(p)).lower()]
+            shown = [
+                pair_intel
+                for pair_intel in intel
+                if not needle or needle in " ".join(pair_row(pair_intel)).lower()
+            ]
             self.pairs.set_rows(
-                [pair_row(p) for p in shown],
-                [(p.main, p.sub) for p in shown],
-                tips=["\n".join(map(str, p.next or ())) for p in shown],
-                levels=["warning" if p.budget.gated else None for p in shown],
+                [pair_row(pair_intel) for pair_intel in shown],
+                [(pair_intel.main, pair_intel.sub) for pair_intel in shown],
+                tips=["\n".join(map(str, pair_intel.next or ())) for pair_intel in shown],
+                levels=["warning" if pair_intel.budget.gated else None for pair_intel in shown],
             )
             self.pairs_count.setText(
                 f"{len(shown)} of {len(intel)} actions of {species.label(self.ws.browsing_species)}"
@@ -701,58 +762,73 @@ class ActionsPanel(kit.Panel):
         self.pairs.fit(ROWS)
         self.pairs.select_data(self.ws.pair)
 
-    def _then(self, al: Alignment | None) -> None:
+    def _then(self, alignment: Alignment | None) -> None:
         """Where the GAME goes after this action, beside what the move DECLARES."""
-        ws, act = self.ws, self.studio.act
-        p = None if al is None else al.pair
-        nxt = () if p is None or not p.next else tuple(p.next)
+        workspace, act = self.ws, self.studio.act
+        pair_intel = None if alignment is None else alignment.pair
+        nxt = () if pair_intel is None or not pair_intel.next else tuple(pair_intel.next)
 
         def build() -> list[QWidget]:
             out: list[QWidget] = [kit.label("When it ends, the game goes to", role="muted")]
-            for e in nxt:
-                tgt = "/".join(f"({m},{s})" for m, s in e.to) or "?"
-                b = kit.button(
+            for entry in nxt:
+                tgt = "/".join(f"({main},{sub})" for main, sub in entry.to) or "?"
+                button = kit.button(
                     tgt,
-                    tip=plain(f"Picks {tgt}, the action this one goes to: {e}"),
-                    on=act("then", partial(ws.select_action, *e.to[0]) if e.to else lambda: None),
+                    tip=plain(f"Picks {tgt}, the action this one goes to: {entry}"),
+                    on=act(
+                        "then",
+                        partial(workspace.select_action, *entry.to[0])
+                        if entry.to
+                        else lambda: None,
+                    ),
                 )
-                why = kit.label(f"when {e.reason}" if e.reason else "always", role="muted")
-                out.append(kit.row(b, why, stretch=True))
+                why = kit.label(f"when {entry.reason}" if entry.reason else "always", role="muted")
+                out.append(kit.row(button, why, stretch=True))
             return out
 
         self.then.setVisible(bool(nxt))
-        self.then.fill(tuple(str(e) for e in nxt), build)
-        m = ws.manifest
-        mv = None if m is None or al is None or not al.move else m.moves.get(al.move)
+        self.then.fill(tuple(str(entry) for entry in nxt), build)
+        manifest = workspace.manifest
+        move_def = (
+            None
+            if manifest is None or alignment is None or not alignment.move
+            else manifest.moves.get(alignment.move)
+        )
         text = ""
-        if m is not None and mv is not None and mv.after:
-            nm = m.moves.get(mv.after)
-            pr = None if nm is None else nm.pair
-            to = (
+        if manifest is not None and move_def is not None and move_def.after:
+            next_move = manifest.moves.get(move_def.after)
+            pair = None if next_move is None else next_move.pair
+            target = (
                 " (no such move!)"
-                if nm is None
+                if next_move is None
                 else " (own move)"
-                if pr is None
-                else f" ({pr[0]},{pr[1]})"
+                if pair is None
+                else f" ({pair[0]},{pair[1]})"
             )
-            text = f"your move goes on to {mv.after}{to}"
+            text = f"your move goes on to {move_def.after}{target}"
         self.declared.setText(text)
         self.declared.setVisible(bool(text))
 
-    def _findings(self, al: Alignment | None) -> None:
-        found = [] if al is None else al.findings
+    def _findings(self, alignment: Alignment | None) -> None:
+        found = [] if alignment is None else alignment.findings
         self.show_findings.setVisible(bool(found))
         self.show_findings.setText(f"Every finding ({len(found)})")
         self.findings.setVisible(bool(found) and self.show_findings.isChecked())
-        key = None if al is None else (al.move, al.main, al.sub, al.clip, tuple(found))
+        key = (
+            None
+            if alignment is None
+            else (alignment.move, alignment.main, alignment.sub, alignment.clip, tuple(found))
+        )
         if key == self._findings_key:
             return
         self._findings_key = key
-        while (it := self.findings_lay.takeAt(0)) is not None:
-            if (w := it.widget()) is not None:
-                w.deleteLater()
+        while (item := self.findings_lay.takeAt(0)) is not None:
+            if (widget := item.widget()) is not None:
+                widget.deleteLater()
         marks = {"error": "x", "warning": "!", "info": "·"}
-        for f in found:
-            lb = kit.Alert(plain(f"{marks.get(f.level, '·')}  {f.message}"), f.level)
-            lb.setToolTip(f.code)
-            self.findings_lay.addWidget(lb)
+        for finding in found:
+            alert = kit.Alert(
+                plain(f"{marks.get(finding.level, '·')}  {finding.message}"), finding.level
+            )
+            alert.setToolTip(finding.code)
+            self.findings_lay.addWidget(alert)

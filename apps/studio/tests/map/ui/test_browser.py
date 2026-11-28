@@ -13,17 +13,20 @@ from mhfu_studio.ui import kit
 from PySide6.QtCore import Qt
 
 
-def panel(qtbot: Any, ws: MapWorkspace) -> BrowserPanel:
-    p = BrowserPanel(ws, Studio([ws]))
-    qtbot.addWidget(p)
-    p.sync()
-    return p
+def panel(qtbot: Any, workspace: MapWorkspace) -> BrowserPanel:
+    browser_panel = BrowserPanel(workspace, Studio([workspace]))
+    qtbot.addWidget(browser_panel)
+    browser_panel.sync()
+    return browser_panel
 
 
 def test_no_data(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MHFU_DATA", raising=False)
-    p = panel(qtbot, MapWorkspace())
-    assert p.gate.currentWidget() is p.gate.empty and kit.missing_tips(p) == []
+    browser_panel = panel(qtbot, MapWorkspace())
+    assert (
+        browser_panel.gate.currentWidget() is browser_panel.gate.empty
+        and kit.missing_tips(browser_panel) == []
+    )
 
 
 def test_unnamed_section() -> None:
@@ -31,38 +34,43 @@ def test_unnamed_section() -> None:
 
 
 def test_click_loads(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
-    ws = MapWorkspace(game, atlas)
-    p = panel(qtbot, ws)
-    assert kit.missing_tips(p) == [] and p.tree.topLevelItemCount() == 1
-    assert p.here.isHidden()
-    p.tree.itemClicked.emit(p._items[(0, 98)], 0)
-    assert ws.scene is not None and (ws.scene.stage, ws.row) == (98, 0)
-    p.sync()
-    assert p._items[(0, 98)].font(0).bold() and not p.here.isHidden()
-    assert p.title.text() == "Snowy base camp (st098)" and "no exits" in p.arrivals.text()
+    workspace = MapWorkspace(game, atlas)
+    browser_panel = panel(qtbot, workspace)
+    assert kit.missing_tips(browser_panel) == [] and browser_panel.tree.topLevelItemCount() == 1
+    assert browser_panel.here.isHidden()
+    browser_panel.tree.itemClicked.emit(browser_panel._items[(0, 98)], 0)
+    assert workspace.scene is not None and (workspace.scene.stage, workspace.row) == (98, 0)
+    browser_panel.sync()
+    assert browser_panel._items[(0, 98)].font(0).bold() and not browser_panel.here.isHidden()
+    assert (
+        browser_panel.title.text() == "Snowy base camp (st098)"
+        and "no exits" in browser_panel.arrivals.text()
+    )
 
 
 def test_follows_the_workspace(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
-    ws = MapWorkspace(game, atlas)
-    p = panel(qtbot, ws)
-    ws.load_stage(98, row=0)
-    p.sync()
-    ws.load_stage(139, row=0)
-    p.sync()
-    bold = [k for k, it in p._items.items() if it.font(0).bold()]
-    assert bold == [(0, 139)] and not p._items[(0, 139)].icon(0).isNull()
-    assert not ws.load_stage(131) and ws.load_error
-    p.sync()
-    assert not p.error.isHidden() and p.error.text()
+    workspace = MapWorkspace(game, atlas)
+    browser_panel = panel(qtbot, workspace)
+    workspace.load_stage(98, row=0)
+    browser_panel.sync()
+    workspace.load_stage(139, row=0)
+    browser_panel.sync()
+    bold = [key for key, item in browser_panel._items.items() if item.font(0).bold()]
+    assert bold == [(0, 139)] and not browser_panel._items[(0, 139)].icon(0).isNull()
+    assert not workspace.load_stage(131) and workspace.load_error
+    browser_panel.sync()
+    assert not browser_panel.error.isHidden() and browser_panel.error.text()
 
 
 def test_real_exits(qtbot: Any, shipped: Extracted) -> None:
-    ws = MapWorkspace(shipped)
-    p = panel(qtbot, ws)
-    assert ws.atlas is not None and p.tree.topLevelItemCount() == len(ws.atlas.live_rows())
-    p.tree.itemClicked.emit(p._items[(11, 98)], 0)
-    p.sync()
-    assert p.exits.count() > 0 and "arrives here from" in p.arrivals.text()
-    target = p.exits.item(0).data(Qt.ItemDataRole.UserRole)
-    p.exits.itemClicked.emit(p.exits.item(0))
-    assert ws.scene is not None and ws.scene.stage == target and ws.row == 11
+    workspace = MapWorkspace(shipped)
+    browser_panel = panel(qtbot, workspace)
+    assert workspace.atlas is not None and browser_panel.tree.topLevelItemCount() == len(
+        workspace.atlas.live_rows()
+    )
+    browser_panel.tree.itemClicked.emit(browser_panel._items[(11, 98)], 0)
+    browser_panel.sync()
+    assert browser_panel.exits.count() > 0 and "arrives here from" in browser_panel.arrivals.text()
+    target = browser_panel.exits.item(0).data(Qt.ItemDataRole.UserRole)
+    browser_panel.exits.itemClicked.emit(browser_panel.exits.item(0))
+    assert workspace.scene is not None and workspace.scene.stage == target and workspace.row == 11

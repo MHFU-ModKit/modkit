@@ -21,18 +21,18 @@ TICK = "\u2713"
 HIDE_TIP = "Hides these steps for this workspace; View > Next steps brings them back"
 
 
-def hidden(ws: Workspace) -> bool:
-    return settings.store.get(f"steps/{ws.name}") == "hidden"
+def hidden(workspace: Workspace) -> bool:
+    return settings.store.get(f"steps/{workspace.name}") == "hidden"
 
 
-def hide(ws: Workspace, on: bool = True) -> None:
-    settings.store.put(f"steps/{ws.name}", "hidden" if on else None)
+def hide(workspace: Workspace, hidden_now: bool = True) -> None:
+    settings.store.put(f"steps/{workspace.name}", "hidden" if hidden_now else None)
 
 
-def text(i: int, s: Step) -> str:
+def text(number: int, step: Step) -> str:
     """`2 Move it (W)`, a done one ticked."""
-    key = f" ({about.native(s.key)})" if s.key and not s.done else ""
-    return f"{TICK if s.done else i} {s.text}{key}"
+    key = f" ({about.native(step.key)})" if step.key and not step.done else ""
+    return f"{TICK if step.done else number} {step.text}{key}"
 
 
 class Steps(QWidget):
@@ -62,8 +62,8 @@ class Steps(QWidget):
         self.studio.act("hide next steps", lambda: hide(self.studio.active))()
 
     def steps(self, on_start: bool) -> tuple[Step, ...]:
-        ws = self.studio.active
-        return () if on_start or hidden(ws) else tuple(ws.next_steps())
+        workspace = self.studio.active
+        return () if on_start or hidden(workspace) else tuple(workspace.next_steps())
 
     def sync(self, on_start: bool) -> None:
         steps = self.steps(on_start)
@@ -72,31 +72,33 @@ class Steps(QWidget):
             return
         self._shown = steps
         while (item := self.items.takeAt(0)) is not None:
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-        nxt = next((i for i, s in enumerate(steps) if not s.done), None)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        nxt = next((index for index, step in enumerate(steps) if not step.done), None)
         self.labels = []
-        for i, s in enumerate(steps):
-            role: kit.LabelRole = "muted" if s.done else "next" if i == nxt else "body"
-            lb = kit.label(text(i + 1, s), role=role, wrap=False)
-            lb.setToolTip(f"Done: {s.text}" if s.done else "Next" if i == nxt else "Later")
-            self.items.addWidget(lb)
-            lb.show()  # now, not a loop turn later: `_fit` measures it
-            self.labels.append(lb)
+        for index, step in enumerate(steps):
+            role: kit.LabelRole = "muted" if step.done else "next" if index == nxt else "body"
+            label = kit.label(text(index + 1, step), role=role, wrap=False)
+            label.setToolTip(
+                f"Done: {step.text}" if step.done else "Next" if index == nxt else "Later"
+            )
+            self.items.addWidget(label)
+            label.show()  # now, not a loop turn later: `_fit` measures it
+            self.labels.append(label)
         self._fit()
 
-    def resizeEvent(self, e: QResizeEvent) -> None:
-        super().resizeEvent(e)
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
         self._fit()
 
     def _fit(self) -> None:
         """Done steps shrink to their tick, the first first, until the line fits."""
         shown = self._shown or ()
-        for i, (lb, s) in enumerate(zip(self.labels, shown, strict=True)):
-            lb.setText(text(i + 1, s))
-        for lb, s in zip(self.labels, shown, strict=True):
+        for index, (label, step) in enumerate(zip(self.labels, shown, strict=True)):
+            label.setText(text(index + 1, step))
+        for label, step in zip(self.labels, shown, strict=True):
             if self.sizeHint().width() <= self.width():
                 break
-            if s.done:
-                lb.setText(TICK)
+            if step.done:
+                label.setText(TICK)

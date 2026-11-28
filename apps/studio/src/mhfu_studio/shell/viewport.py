@@ -42,7 +42,7 @@ class Viewport:
 
     def bounds(self) -> Bounds:
         """What `frame_all` frames."""
-        return Bounds.of([(0.0, 0.0, 0.0)])
+        return Bounds.from_points([(0.0, 0.0, 0.0)])
 
     def frame_all(self) -> None:
         self.camera.frame(self.bounds())
@@ -56,19 +56,19 @@ class Viewport:
         Restores the framebuffer bound on entry: left bound, what draws next lands in the
         target and the window stays black while every offscreen check passes.
         """
-        ctx, t = self.ctx, self.target
+        ctx, target = self.ctx, self.target
         prev = bound_framebuffer(ctx)
         try:
-            t.use()
-            t.clear(self.clear_color())
+            target.use()
+            target.clear(self.clear_color())
             ctx.enable(ctx.DEPTH_TEST | ctx.BLEND | ctx.PROGRAM_POINT_SIZE)
             ctx.blend_func = ctx.SRC_ALPHA, ctx.ONE_MINUS_SRC_ALPHA
-            self.draw_scene(self.camera.mvp(t.aspect))
-            t.resolve()
+            self.draw_scene(self.camera.mvp(target.aspect))
+            target.resolve()
         finally:
             if prev is not None:
                 prev.use()  # also restores the GL viewport rectangle
-        return t.texture
+        return target.texture
 
     def release(self) -> None:
         """Frees GL objects; subclasses release theirs, then call this."""
@@ -78,7 +78,10 @@ class Viewport:
         return self
 
     def __exit__(
-        self, t: type[BaseException] | None, e: BaseException | None, tb: TracebackType | None
+        self,
+        exc_kind: type[BaseException] | None,
+        exc_value: BaseException | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         self.release()
 

@@ -134,27 +134,31 @@ def fetch(
     `seen` (`Follow.seen`) the one around the followed monster's header, wherever it sits; without,
     the one pushed at SCRIPT_PUSH (`known`, the last read's, is not read again). The seam the tests
     fake; it runs on a worker."""
-    with attach() as s:
-        found = {k: m for k, m in script.monsters(s.mem).items() if m.species == row}
+    with attach() as session:
+        found = {
+            key: monster
+            for key, monster in script.monsters(session.mem).items()
+            if monster.species == row
+        }
         if not found:
             return Read(row, found, None)
         if seen is None:
-            return Read(row, found, inject.pushed(s.mem, known))
-        return Read(row, found, locate(s.mem, found[min(found)].header, seen))
+            return Read(row, found, inject.pushed(session.mem, known))
+        return Read(row, found, locate(session.mem, found[min(found)].header, seen))
 
 
 def context_words(context: int) -> str:
     return "the base routine" if context == CONTEXTS[0] else f"interrupt 0x{context:02X}"
 
 
-def row_at(view: BrainView, at: int | None) -> tuple[int, str] | None:
-    """The row of the line at the native address `at`, and a word when it is the end of a block
+def row_at(view: BrainView, address: int | None) -> tuple[int, str] | None:
+    """The row of the line at the native address `address`, and a word when it is the end of a block
     (which has no line: it answers with its opener); None when the view has nothing there."""
-    if at is None:
+    if address is None:
         return None
-    if (row := view.at.get(at)) is not None:
+    if (row := view.at.get(address)) is not None:
         return row, ""
-    if (row := view.closes.get(at)) is not None:
+    if (row := view.closes.get(address)) is not None:
         return row, BLOCK_END
     return None
 
@@ -163,7 +167,12 @@ def instead(view: BrainView, pair: tuple[int, int]) -> str:
     """What the monster plays when it is not the move the script asked for, as an `enter` of it
     in this script names it."""
     named = next(
-        (view.labels[r] for r, p in view.enters.items() if p == pair and r in view.labels), ""
+        (
+            view.labels[row]
+            for row, entered_pair in view.enters.items()
+            if entered_pair == pair and row in view.labels
+        ),
+        "",
     )
     return f"plays {pair[0]} {pair[1]} instead" + (f" ({named})" if named else "")
 
@@ -186,11 +195,11 @@ def native_find(view: BrainView, native: Native) -> Find:
     """Places by the game's own addresses, `native` mapping the live ones."""
 
     def find(pc: int) -> Spot | None:
-        at = native(pc)
-        found = row_at(view, at)
-        if at is None or found is None:
+        address = native(pc)
+        found = row_at(view, address)
+        if address is None or found is None:
             return None
-        return Spot(found[0], found[1], view.ends.get(at))
+        return Spot(found[0], found[1], view.ends.get(address))
 
     return find
 
@@ -203,8 +212,14 @@ class Layout:
         self.size = len(image.data)
         self.items = image.items
         row_of = view.row_of
-        self.at = {off: row_of[n] for off, n in edit.ids_by_offset(image).items() if n in row_of}
-        self.closes = {off: row_of[b] for b, off in image.closes.items() if b in row_of}
+        self.at = {
+            off: row_of[node_id]
+            for off, node_id in edit.ids_by_offset(image).items()
+            if node_id in row_of
+        }
+        self.closes = {
+            off: row_of[block_id] for block_id, off in image.closes.items() if block_id in row_of
+        }
         self.ends: dict[int, int] = {}
         for row in view.enters:
             where = image.nodes.get(view.lines[row].node or "")
@@ -221,7 +236,14 @@ class Layout:
 
     def header(self, off: int, names: set[str]) -> str | None:
         """The header, of `names`, whose words sit at image offset `off`."""
-        return next((n for n, (at, _) in self.items.items() if at == off and n in names), None)
+        return next(
+            (
+                node_id
+                for node_id, (offset, _) in self.items.items()
+                if offset == off and node_id in names
+            ),
+            None,
+        )
 
 
 def spot_marks(view: BrainView, state: ScriptState, find: Find) -> tuple[int | None, Marks]:
@@ -237,13 +259,15 @@ def spot_marks(view: BrainView, state: ScriptState, find: Find) -> tuple[int | N
             out.setdefault(here.played, []).append(Mark(PLAYING, label))
     parked: dict[int, list[int]] = {}
     running = slot(state.context)
-    for i, (context, pc) in enumerate(zip(CONTEXTS, state.pcs, strict=True)):
-        if i != running and (where := find(pc)) is not None:
+    for index, (context, pc) in enumerate(zip(CONTEXTS, state.pcs, strict=True)):
+        if index != running and (where := find(pc)) is not None:
             parked.setdefault(where.row, []).append(context)
     for row, contexts in parked.items():
-        words = ", ".join(context_words(c) for c in contexts)
+        words = ", ".join(context_words(context_kind) for context_kind in contexts)
         out.setdefault(row, []).append(Mark(PARKED, f"parked in {words}"))
-    ordered = {r: tuple(sorted(ms, key=lambda m: KINDS.index(m.kind))) for r, ms in out.items()}
+    ordered = {
+        row: tuple(sorted(marks, key=lambda m: KINDS.index(m.kind))) for row, marks in out.items()
+    }
     return (None if here is None else here.row), ordered
 
 
@@ -277,8 +301,8 @@ class Follow:
         """The build the view shows that a monster ran, and whether it was pushed."""
         self._layout: tuple[BrainView, asm.Image, Layout] | None = None
 
-    def set(self, on: bool) -> None:
-        self.on = on
+    def set(self, enabled: bool) -> None:
+        self.on = enabled
         self.reset()
 
     def reset(self) -> None:
@@ -290,13 +314,13 @@ class Follow:
         self.status = READING if self.on else ""
         self._asked = self._lost = float("-inf")
 
-    def hold(self, on: bool) -> None:
+    def hold(self, enabled: bool) -> None:
         """Stops the reads while a trace has the debugger's log (it goes to the newest
         connection), or lets them go on: a read in flight is dropped."""
-        if on == self.paused:
+        if enabled == self.paused:
             return
-        self.paused = on
-        if not on:
+        self.paused = enabled
+        if not enabled:
             self._job = None
             self._asked = self._lost = float("-inf")
 
@@ -348,8 +372,8 @@ class Follow:
     def _took(self, job: Future[Read]) -> None:
         try:
             got = job.result()
-        except (LookupError, OSError, ValueError, DebuggerError) as e:
-            self._read, self._why = None, f"the game did not answer: {e}"
+        except (LookupError, OSError, ValueError, DebuggerError) as error:
+            self._read, self._why = None, f"the game did not answer: {error}"
             self._lost = self.clock()
             return
         self._read, self._why = got, ""
@@ -397,7 +421,9 @@ class Follow:
         """A view of the game's own script: the monster's, or a container's mapped back to it."""
         native: Native = (lambda pc: pc) if box is None else box.native
         header = native(state.header)
-        want = next((h.header for h in heads if h.va is not None and h.va == header), None)
+        want = next(
+            (head.header for head in heads if head.va is not None and head.va == header), None
+        )
         why = NOT_SHOWN if box is None else PUSHED
         if box is not None:
             self.target = Target(state.entity, OTHER, box.head.id, box.load)
@@ -428,7 +454,7 @@ class Follow:
         if built.id is None or built.image is None:
             self.target = Target(entity, OTHER, None, None)
             self.status = f"{who} {DOT} {NOT_BUILT}"
-        elif box is None and any(h.va is not None and h.va == state.header for h in heads):
+        elif box is None and any(head.va is not None and head.va == state.header for head in heads):
             self.target = Target(entity, NATIVE, None, None)
             self.status = f"{who} {DOT} " + (replaced("the game's own script") if pushed else OWN)
         elif box is None:
@@ -456,7 +482,7 @@ class Follow:
         if self._layout is None or self._layout[0] is not view or self._layout[1] is not image:
             self._layout = (view, image, Layout(view, image))
         lay = self._layout[2]
-        want = lay.header(state.header - box.load, {h.header for h in heads})
+        want = lay.header(state.header - box.load, {head.header for head in heads})
         if want is None:
             self.status = f"{who} {DOT} {NOT_SHOWN}"
             return
@@ -532,7 +558,7 @@ class Basis:
     def starts(self) -> dict[int, str]:
         """The node id at each live address a node starts at."""
         if self.image is None:
-            return {n.pc: n.id for n in self.program.nodes() if n.pc is not None}
+            return {node.pc: node.id for node in self.program.nodes() if node.pc is not None}
         return {self.load + off: nid for off, nid in edit.ids_by_offset(self.image).items()}
 
     @property
@@ -544,25 +570,27 @@ class Basis:
 
 def tally(trace: Trace, basis: Basis) -> Counted:
     """`trace` as counts per node of `basis`, and what follows from them."""
-    at, extent = basis.starts(), basis.extent
+    starts, extent = basis.starts(), basis.extent
     stmts: dict[str, list[str]] = {}
-    for r in basis.program.routines():
-        stmts[r.name] = [n.id for n in ir.walk(r.body) if isinstance(n, ir.Insn | ir.Block)]
+    for routine in basis.program.routines():
+        stmts[routine.name] = [
+            node.id for node in ir.walk(routine.body) if isinstance(node, ir.Insn | ir.Block)
+        ]
     ids = {nid for names in stmts.values() for nid in names}
     hits: Counter[str] = Counter()
     outside = 0
-    for pc, n in trace.counts.items():
+    for pc, node_id in trace.counts.items():
         if pc not in extent:
-            outside += n
+            outside += node_id
         else:
-            nid = at.get(pc)
+            nid = starts.get(pc)
             if nid is not None and nid in ids:  # a marker's pc is inside, and no statement
-                hits[nid] += n
+                hits[nid] += node_id
     routines = {}
-    for r in basis.program.routines():
-        ops = sum(hits[nid] for nid in stmts[r.name])
+    for routine in basis.program.routines():
+        ops = sum(hits[nid] for nid in stmts[routine.name])
         if ops:
-            routines[r.name] = Total(hits[r.body[0].id] if r.body else 0, ops)
+            routines[routine.name] = Total(hits[routine.body[0].id] if routine.body else 0, ops)
     return Counted(
         trace.entity,
         trace.seconds,
@@ -577,43 +605,52 @@ def tally(trace: Trace, basis: Basis) -> Counted:
     )
 
 
-def _taken(p: ir.Program, hits: Counter[str]) -> dict[str, int]:
+def _taken(program: ir.Program, hits: Counter[str]) -> dict[str, int]:
     """The ports of the blocks that ran, by `port_key`, from the first node of each port's body."""
     out: dict[str, int] = {}
-    head = next((h.name for h in p.headers()), None)
-    proj = graph.Projection(p)
-    for r in p.routines():
-        ran = [n.id for n in ir.walk(r.body) if isinstance(n, ir.Block) and hits[n.id]]
+    head = next((header.name for header in program.headers()), None)
+    proj = graph.Projection(program)
+    for routine in program.routines():
+        ran = [
+            node.id
+            for node in ir.walk(routine.body)
+            if isinstance(node, ir.Block) and hits[node.id]
+        ]
         if not ran:
             continue
-        g = proj.routine(r.name, head)
+        routine_graph = proj.routine(routine.name, head)
         for bid in ran:
-            b = g.nodes[bid]
-            if not isinstance(b, graph.Stmt):
+            block = routine_graph.nodes[bid]
+            if not isinstance(block, graph.Stmt):
                 continue
-            firsts = [g.scopes[x.scope].body if x.scope is not None else () for x in b.ports]
-            counts = [hits[f[0]] if f else None for f in firsts]
-            empty = [i for i, c in enumerate(counts) if c is None]
-            if len(empty) == 1 and b.op.shape in (Shape.IF, Shape.SWITCH, Shape.RANDOM):
-                rest = hits[bid] - sum(c for c in counts if c is not None)
+            firsts = [
+                routine_graph.scopes[x.scope].body if x.scope is not None else ()
+                for x in block.ports
+            ]
+            counts = [hits[first[0]] if first else None for first in firsts]
+            empty = [position for position, count in enumerate(counts) if count is None]
+            if len(empty) == 1 and block.op.shape in (Shape.IF, Shape.SWITCH, Shape.RANDOM):
+                rest = hits[bid] - sum(count for count in counts if count is not None)
                 counts[empty[0]] = max(rest, 0)
             out |= {
-                port_key(bid, x): c for x, c in zip(b.ports, counts, strict=True) if c is not None
+                port_key(bid, x): count
+                for x, count in zip(block.ports, counts, strict=True)
+                if count is not None
             }
     return out
 
 
-def basis_of(t: Target, built: Built | None, lift: ir.Program | None) -> Basis | str:
-    """The script the monster `t` runs, as far as it can be counted against; else why not."""
-    if t.runs == BUILD:
-        if built is None or built.image is None or built.id != t.id or t.load is None:
+def basis_of(target: Target, built: Built | None, lift: ir.Program | None) -> Basis | str:
+    """The script the monster `target` runs, as far as it can be counted against; else why not."""
+    if target.runs == BUILD:
+        if built is None or built.image is None or built.id != target.id or target.load is None:
             return "the monster runs an older build than the view shows: Send or Push, then count"
-        return Basis(built.program, built.id, built.image, t.load)
+        return Basis(built.program, built.id, built.image, target.load)
     program = lift or (None if built is None else built.lift)
-    if t.runs == NATIVE:
+    if target.runs == NATIVE:
         return NO_LIFT if program is None else Basis(program, None)
-    if t.id is not None:
-        return f"the monster runs another build (id {t.id:08X}): Send or Push, then count"
+    if target.id is not None:
+        return f"the monster runs another build (id {target.id:08X}): Send or Push, then count"
     return "the monster runs a script this view does not show"
 
 
@@ -638,8 +675,8 @@ class Count:
     @property
     def stale(self) -> bool:
         """The counts are of a build the view no longer shows."""
-        r = self.result
-        return r is not None and r.id is not None and r.id != self._now
+        result = self.result
+        return result is not None and result.id is not None and result.id != self._now
 
     @property
     def status(self) -> str:
@@ -661,16 +698,16 @@ class Count:
         if self.busy:
             return False
         self.result, self._now = None, None if built is None else built.id
-        t = self.follow.target
-        if t is None:
+        target = self.follow.target
+        if target is None:
             self._note = NOT_FOLLOWING
             return False
-        basis = basis_of(t, built, lift)
+        basis = basis_of(target, built, lift)
         if isinstance(basis, str):
             self._note = basis
             return False
         self._basis = basis
-        self._job = run(t.entity, seconds)
+        self._job = run(target.entity, seconds)
         self.follow.hold(True)
         self._note = f"counting {seconds:g} s…"
         return True
@@ -698,12 +735,12 @@ class Count:
         basis, self._basis = self._basis, None
         try:
             got = job.result()
-        except TimeoutError as e:
-            self._note = f"the count timed out: {e}; is the game paused?"
-        except DebuggerError as e:
-            self._note = f"the debugger failed the count: {e}"
-        except (LookupError, OSError, ValueError) as e:
-            self._note = f"the game did not answer: {e}"
+        except TimeoutError as error:
+            self._note = f"the count timed out: {error}; is the game paused?"
+        except DebuggerError as error:
+            self._note = f"the debugger failed the count: {error}"
+        except (LookupError, OSError, ValueError) as error:
+            self._note = f"the game did not answer: {error}"
         else:
             if basis is not None:
                 self._count(got, basis)

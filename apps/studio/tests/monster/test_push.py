@@ -34,10 +34,10 @@ class Sparse(Memory):
         self.bytes: dict[int, int] = {}
 
     def read(self, address: int, size: int) -> bytes:
-        return bytes(self.bytes.get(address + i, 0) for i in range(size))
+        return bytes(self.bytes.get(address + index, 0) for index in range(size))
 
     def write(self, address: int, data: bytes) -> None:
-        self.bytes.update((address + i, b) for i, b in enumerate(data))
+        self.bytes.update((address + index, byte) for index, byte in enumerate(data))
 
 
 @dataclass
@@ -46,88 +46,99 @@ class Game:
     species: list[int] = field(default_factory=lambda: [75])
 
     def monsters(self) -> dict[int, Monster]:
-        return {i + 1: Monster(s) for i, s in enumerate(self.species)}
+        return {index + 1: Monster(species) for index, species in enumerate(self.species)}
 
 
-def memory(p: Plan) -> Sparse:
+def memory(plan: Plan) -> Sparse:
     """The plan's guards in place, zeroes elsewhere."""
     mem = Sparse()
-    for w in p.writes:
-        for at, b in w.guards:
-            mem.write(at, b)
+    for write in plan.writes:
+        for address, byte in write.guards:
+            mem.write(address, byte)
     return mem
 
 
 @pytest.fixture
-def ws(port_doc: PortDocument, synthetic_pac: bytes, intel75: SpeciesIntel) -> MonsterWorkspace:
-    w = MonsterWorkspace()
-    w.intel_cache[75] = intel75
-    w.load(Scene.from_bytes(synthetic_pac, "t", manifest=port_doc.manifest), port_doc)
-    return w
+def push_workspace(
+    port_doc: PortDocument, synthetic_pac: bytes, intel75: SpeciesIntel
+) -> MonsterWorkspace:
+    workspace = MonsterWorkspace()
+    workspace.intel_cache[75] = intel75
+    workspace.load(Scene.from_bytes(synthetic_pac, "t", manifest=port_doc.manifest), port_doc)
+    return workspace
 
 
 @pytest.fixture
-def game(ws: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> Game:
+def game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> Game:
     """The fake game `push.attach` hands over, never a real PPSSPP."""
-    m, host, _ = ws._module()
-    g = Game(memory(RT.plan(m, host)))
+    port_manifest, host, _ = push_workspace._module()
+    fake_game = Game(memory(RT.plan(port_manifest, host)))
 
     @contextmanager
     def attach() -> Iterator[tuple[Any, str]]:
-        yield g, "lane 9's game"
+        yield fake_game, "lane 9's game"
 
     monkeypatch.setattr(push, "attach", attach)
-    return g
+    return fake_game
 
 
-def test_push(ws: MonsterWorkspace, game: Game) -> None:
-    assert ws.push_blocker() is None
-    ws.push()
-    assert ws.message.startswith("pushed 4 write(s), 202 bytes, into lane 9's game in ")
-    assert ws.message.endswith("read back matches")
-    assert game.mem.read(0x1000, 2 * REC) == RT.plan(*ws._module()[:2]).writes[0].data[: 2 * REC]
+def test_push(push_workspace: MonsterWorkspace, game: Game) -> None:
+    assert push_workspace.push_blocker() is None
+    push_workspace.push()
+    assert push_workspace.message.startswith("pushed 4 write(s), 202 bytes, into lane 9's game in ")
+    assert push_workspace.message.endswith("read back matches")
+    assert (
+        game.mem.read(0x1000, 2 * REC)
+        == RT.plan(*push_workspace._module()[:2]).writes[0].data[: 2 * REC]
+    )
 
 
-def test_push_refused(ws: MonsterWorkspace, game: Game) -> None:
+def test_push_refused(push_workspace: MonsterWorkspace, game: Game) -> None:
     game.species = [77]
-    ws.push()
-    assert ws.message == (
+    push_workspace.push()
+    assert push_workspace.message == (
         "push failed: no Tigrex (em75) in lane 9's game: its tables are loaded only while one is"
         " in the quest"
     )
     game.species = [75]
     game.mem.write(0x7000 + 2 * REC, b"\0\0")
-    ws.push()
+    push_workspace.push()
     assert (
-        "push failed: the game does not hold the tables this plan was built against" in (ws.message)
-        and "attack set 2: 0x00007050 reads 0000, the plan expects FFFF" in ws.message
+        "push failed: the game does not hold the tables this plan was built against"
+        in (push_workspace.message)
+        and "attack set 2: 0x00007050 reads 0000, the plan expects FFFF" in push_workspace.message
     )
     assert game.mem.read(0x1000, REC) == bytes(REC), "nothing written"
 
 
-def test_no_game(ws: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:
     from mhfu.live import rig
 
     monkeypatch.setenv("MHFU_LANE", "9")
     monkeypatch.setattr(rig, "running", lambda launcher: False)
-    ws.push()
-    assert ws.message == "push failed: no game attached: no PPSSPP with its debugger runs on lane 9"
+    push_workspace.push()
+    assert (
+        push_workspace.message
+        == "push failed: no game attached: no PPSSPP with its debugger runs on lane 9"
+    )
 
 
-def test_blockers(ws: MonsterWorkspace) -> None:
-    assert ws.doc is not None
-    ws.intel_cache[75] = None
-    ws.intel_errors[75] = "set MHFU_DATA"
-    assert ws.push_blocker() == (
+def test_blockers(push_workspace: MonsterWorkspace) -> None:
+    assert push_workspace.doc is not None
+    push_workspace.intel_cache[75] = None
+    push_workspace.intel_errors[75] = "set MHFU_DATA"
+    assert push_workspace.push_blocker() == (
         "cannot push hitboxes or attacks. No attack data for Tigrex (em75): set MHFU_DATA."
     )
     assert (MonsterWorkspace().push_blocker() or "").startswith("no port open")
 
 
-def test_stick_differs(ws: MonsterWorkspace, tmp_path: Path) -> None:
-    m = ws._module()[0]
-    assert push.stick_differs(m, tmp_path) == ""
+def test_stick_differs(push_workspace: MonsterWorkspace, tmp_path: Path) -> None:
+    port_manifest = push_workspace._module()[0]
+    assert push.stick_differs(port_manifest, tmp_path) == ""
     (tmp_path / "t_hit.lua").write_text('    id = "0badf00d",\n')
-    assert "t_hit.lua (id 0badf00d) puts its own tables back" in push.stick_differs(m, tmp_path)
-    (tmp_path / "t_hit.lua").write_text(f'    id = "{RT.content_id(m)}",\n')
-    assert push.stick_differs(m, tmp_path) == ""
+    assert "t_hit.lua (id 0badf00d) puts its own tables back" in push.stick_differs(
+        port_manifest, tmp_path
+    )
+    (tmp_path / "t_hit.lua").write_text(f'    id = "{RT.content_id(port_manifest)}",\n')
+    assert push.stick_differs(port_manifest, tmp_path) == ""

@@ -26,8 +26,12 @@ def test_missing_tips_names_bare_controls(qapp: object) -> None:
     root = QWidget()
     lay = QVBoxLayout(root)
     bare = QPushButton("bare")
-    for w in (bare, kit.number(tip="how far"), kit.choice([("a", "A")], tip="which", on=print)):
-        lay.addWidget(w)
+    for widget in (
+        bare,
+        kit.number(tip="how far"),
+        kit.choice([("a", "A")], tip="which", on=print),
+    ):
+        lay.addWidget(widget)
     lay.addWidget(kit.Vec3(tip="by"))
     lay.addWidget(kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=print))
     assert kit.missing_tips(root) == [bare]
@@ -36,11 +40,11 @@ def test_missing_tips_names_bare_controls(qapp: object) -> None:
 def test_a_tip_is_said_once(qapp: object) -> None:
     form = kit.Form()
     name = form.row("Far", kit.number(tip="how far"))
-    v = kit.Vec3(tip="by")
+    vec3 = kit.Vec3(tip="by")
     seg = kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=print, tips={"b": "only b"})
-    assert name.toolTip() == "" and v.toolTip() == "by"
-    assert [b.toolTip() for b in v.boxes] == ["", "", ""]
-    assert [b.toolTip() for b in seg.buttons.values()] == ["", "only b"]
+    assert name.toolTip() == "" and vec3.toolTip() == "by"
+    assert [box.toolTip() for box in vec3.boxes] == ["", "", ""]
+    assert [button.toolTip() for button in seg.buttons.values()] == ["", "only b"]
 
 
 def test_segmented_reports_clicks_not_sets(qtbot: Any) -> None:
@@ -58,16 +62,16 @@ def test_segments_fit_bold(qtbot: Any) -> None:
     seg = kit.Segmented([("a", "Base monster (read only)"), ("b", "Yours")], tip="m", on=print)
     qtbot.addWidget(seg)
     seg.show()
-    for b in seg.buttons.values():
+    for button in seg.buttons.values():
         plain = QToolButton(seg)
-        plain.setText(b.text())
+        plain.setText(button.text())
         plain.ensurePolished()
-        bold = QFont(b.font())
+        bold = QFont(button.font())
         bold.setWeight(QFont.Weight.DemiBold)
-        more = QFontMetrics(bold).horizontalAdvance(b.text()) - b.fontMetrics().horizontalAdvance(
-            b.text()
-        )
-        assert more > 0 and b.width() >= plain.sizeHint().width() + more
+        more = QFontMetrics(bold).horizontalAdvance(
+            button.text()
+        ) - button.fontMetrics().horizontalAdvance(button.text())
+        assert more > 0 and button.width() >= plain.sizeHint().width() + more
 
 
 def test_items_rebuild_on_change_only(qtbot: Any) -> None:
@@ -83,22 +87,22 @@ def test_items_rebuild_on_change_only(qtbot: Any) -> None:
 
 
 def test_vec3_resets(qtbot: Any) -> None:
-    v = kit.Vec3((1.0, 2.0, 3.0), tip="by")
-    qtbot.addWidget(v)
-    v.set([4, 5, 6])
-    assert v.value() == [4.0, 5.0, 6.0]
-    v.reset()
-    assert v.value() == [1.0, 2.0, 3.0]
+    vec3 = kit.Vec3((1.0, 2.0, 3.0), tip="by")
+    qtbot.addWidget(vec3)
+    vec3.set([4, 5, 6])
+    assert vec3.value() == [4.0, 5.0, 6.0]
+    vec3.reset()
+    assert vec3.value() == [1.0, 2.0, 3.0]
 
 
 def test_table_picks_row_data(qtbot: Any) -> None:
-    t = kit.Table(["name", "size"], tip="rows")
-    qtbot.addWidget(t)
-    t.set_rows([("a", "1"), ("b", "2")], data=["A", "B"])
+    table = kit.Table(["name", "size"], tip="rows")
+    qtbot.addWidget(table)
+    table.set_rows([("a", "1"), ("b", "2")], data=["A", "B"])
     got: list[object] = []
-    t.picked.connect(got.append)
-    t.cellClicked.emit(1, 0)
-    assert got == ["B"] and not t.set_rows([("a", "1"), ("b", "2")], data=["A", "B"])
+    table.picked.connect(got.append)
+    table.cellClicked.emit(1, 0)
+    assert got == ["B"] and not table.set_rows([("a", "1"), ("b", "2")], data=["A", "B"])
 
 
 def test_refill_rebuilds_on_change_only(qtbot: Any) -> None:
@@ -119,89 +123,89 @@ def test_put_is_quiet(qtbot: Any) -> None:
         kit.Segmented([("a", "A"), ("b", "B")], tip="s", on=got.append),
         kit.Vec3(tip="v", on=got.append),
     ]
-    for w, v in zip(boxes, (2.5, 3, True, "b", "b", (1, 2, 3)), strict=True):
-        qtbot.addWidget(w)
-        kit.put(w, v)
+    for widget, value in zip(boxes, (2.5, 3, True, "b", "b", (1, 2, 3)), strict=True):
+        qtbot.addWidget(widget)
+        kit.put(widget, value)
     assert not got and boxes[0].value() == 2.5 and boxes[3].currentData() == "b"
     assert boxes[5].value() == [1.0, 2.0, 3.0]
 
 
 def test_vec3_fits_a_dock(qtbot: Any) -> None:
-    v = kit.Vec3(tip="by", decimals=1)
-    qtbot.addWidget(v)
-    assert v.minimumSizeHint().width() <= 3 * kit.MIN_FIELD + 16
+    vec3 = kit.Vec3(tip="by", decimals=1)
+    qtbot.addWidget(vec3)
+    assert vec3.minimumSizeHint().width() <= 3 * kit.MIN_FIELD + 16
 
 
 def test_table_carries_swatch_tip_level(qtbot: Any) -> None:
-    t = kit.Table(["slot", "name"], tip="rows", swatch_column=1)
-    qtbot.addWidget(t)
-    t.set_rows(
+    table = kit.Table(["slot", "name"], tip="rows", swatch_column=1)
+    qtbot.addWidget(table)
+    table.set_rows(
         [("1", "walk"), ("2", "run")],
         colors=[(1.0, 0.0, 0.0), None],
         tips=["first", ""],
         levels=["error", None],
     )
-    assert t.item(0, 1).icon().isNull() is False and t.item(0, 0).icon().isNull()
-    assert t.item(1, 1).icon().isNull() and t.item(0, 0).toolTip() == "first"
-    assert t.item(0, 0).foreground().color() == theme.level("error")
-    assert not t.set_rows(
+    assert table.item(0, 1).icon().isNull() is False and table.item(0, 0).icon().isNull()
+    assert table.item(1, 1).icon().isNull() and table.item(0, 0).toolTip() == "first"
+    assert table.item(0, 0).foreground().color() == theme.level("error")
+    assert not table.set_rows(
         [("1", "walk"), ("2", "run")],
         colors=[(1.0, 0.0, 0.0), None],
         tips=["first", ""],
         levels=["error", None],
     )
-    assert t.set_rows([("1", "walk"), ("2", "run")], levels=["warning", None])
+    assert table.set_rows([("1", "walk"), ("2", "run")], levels=["warning", None])
 
 
 def test_table_levels_follow_the_theme(qtbot: Any) -> None:
     theme.apply(theme.theme("Ember", True))
-    t = kit.Table(["a"], tip="rows")
-    qtbot.addWidget(t)
-    t.set_rows([("x",)], levels=["warning"])
+    table = kit.Table(["a"], tip="rows")
+    qtbot.addWidget(table)
+    table.set_rows([("x",)], levels=["warning"])
     theme.apply(theme.theme("Moss", False))
-    assert t.item(0, 0).foreground().color() == theme.level("warning")
+    assert table.item(0, 0).foreground().color() == theme.level("warning")
     theme.apply(theme.theme("Ember", True))
 
 
 def test_table_header_aligns_left(qtbot: Any) -> None:
-    t = kit.Table(["a"], tip="rows")
-    qtbot.addWidget(t)
-    assert t.horizontalHeader().defaultAlignment() & Qt.AlignmentFlag.AlignLeft
+    table = kit.Table(["a"], tip="rows")
+    qtbot.addWidget(table)
+    assert table.horizontalHeader().defaultAlignment() & Qt.AlignmentFlag.AlignLeft
 
 
 def test_fit_caps_rows(qtbot: Any) -> None:
-    t = kit.Table(["a"], tip="rows")
-    qtbot.addWidget(t)
-    t.set_rows([(str(i),) for i in range(20)])
-    t.fit(3)
-    three = t.height()
-    t.fit(6)
-    assert t.height() > three
-    t.set_rows([("x",)])
-    t.fit(6)
-    assert t.height() < three
+    table = kit.Table(["a"], tip="rows")
+    qtbot.addWidget(table)
+    table.set_rows([(str(row),) for row in range(20)])
+    table.fit(3)
+    three = table.height()
+    table.fit(6)
+    assert table.height() > three
+    table.set_rows([("x",)])
+    table.fit(6)
+    assert table.height() < three
 
 
 def test_grid_edits(qtbot: Any) -> None:
-    g = kit.Grid(["a", "b"], tip="values", hi=100)
-    qtbot.addWidget(g)
+    grid = kit.Grid(["a", "b"], tip="values", high=100)
+    qtbot.addWidget(grid)
     got: list[tuple[int, int, int]] = []
-    g.edited.connect(lambda r, c, v: got.append((r, c, v)))
-    assert g.set_cells([["1", "2"]], editable=[True, False], tips=["row"])
-    assert not g.set_cells([["1", "2"]], editable=[True, False], tips=["row"])
-    assert not g.item(0, 1).flags() & Qt.ItemFlag.ItemIsEditable
-    g.item(0, 0).setText("0x10")
-    g.item(0, 0).setText("500")
+    grid.edited.connect(lambda r, c, v: got.append((r, c, v)))
+    assert grid.set_cells([["1", "2"]], editable=[True, False], tips=["row"])
+    assert not grid.set_cells([["1", "2"]], editable=[True, False], tips=["row"])
+    assert not grid.item(0, 1).flags() & Qt.ItemFlag.ItemIsEditable
+    grid.item(0, 0).setText("0x10")
+    grid.item(0, 0).setText("500")
     assert got == [(0, 0, 16)]
-    assert g.set_cells([["1", "2"]], editable=[True, False], tips=["row"])  # the old value back
+    assert grid.set_cells([["1", "2"]], editable=[True, False], tips=["row"])  # the old value back
 
 
 def test_swatch(qtbot: Any) -> None:
-    s = kit.Swatch(tip="its colour")
-    qtbot.addWidget(s)
-    assert s.isHidden()
-    s.set((0.2, 0.4, 0.6, 0.5))
-    assert not s.isHidden() and not s.pixmap().isNull()
+    swatch = kit.Swatch(tip="its colour")
+    qtbot.addWidget(swatch)
+    assert swatch.isHidden()
+    swatch.set((0.2, 0.4, 0.6, 0.5))
+    assert not swatch.isHidden() and not swatch.pixmap().isNull()
     assert (
         kit.swatch_icon((0.2, 0.4, 0.6)).pixmap(kit.SWATCH).toImage().pixelColor(1, 1).alpha()
         == 255
@@ -226,12 +230,12 @@ def test_hidden_page_takes_no_height(qtbot: Any) -> None:
     page = QWidget()
     QVBoxLayout(page).addWidget(kit.label("words that wrap " * 200))
     pages = kit.Pages(page, kit.Empty("Nothing", "Open something"))
-    p = kit.Panel()
-    p.body.addWidget(pages)
-    qtbot.addWidget(p)
-    p.resize(300, 300)
-    p.show()
-    bar = p.findChild(QScrollArea).verticalScrollBar()
+    panel = kit.Panel()
+    panel.body.addWidget(pages)
+    qtbot.addWidget(panel)
+    panel.resize(300, 300)
+    panel.show()
+    bar = panel.findChild(QScrollArea).verticalScrollBar()
     qtbot.waitUntil(lambda: bar.maximum() > 0)
     pages.show_page(False)
     qtbot.waitUntil(lambda: bar.maximum() == 0)
@@ -240,23 +244,25 @@ def test_hidden_page_takes_no_height(qtbot: Any) -> None:
 
 
 def test_numbers_use_a_point(qtbot: Any) -> None:
-    b = kit.number(tip="n", value=9.0, decimals=1)
-    qtbot.addWidget(b)
-    assert b.text() == "9.0"
+    number_box = kit.number(tip="n", value=9.0, decimals=1)
+    qtbot.addWidget(number_box)
+    assert number_box.text() == "9.0"
 
 
 def test_alert_recolours(qtbot: Any) -> None:
     theme.apply(theme.theme("Ember", True))
-    a = kit.Alert("careful")
-    qtbot.addWidget(a)
-    a.show()
-    assert a.palette().color(a.foregroundRole()) == theme.level("warning")
-    a.set_level("error")
-    assert a.level == "error" and a.palette().color(a.foregroundRole()) == theme.level("error")
+    alert = kit.Alert("careful")
+    qtbot.addWidget(alert)
+    alert.show()
+    assert alert.palette().color(alert.foregroundRole()) == theme.level("warning")
+    alert.set_level("error")
+    assert alert.level == "error" and alert.palette().color(alert.foregroundRole()) == theme.level(
+        "error"
+    )
     theme.apply(theme.theme("Moss", False))
-    assert a.palette().color(a.foregroundRole()) == theme.level("error")
-    a.set_level(None)
-    assert a.palette().color(a.foregroundRole()).name() == theme.current().text
+    assert alert.palette().color(alert.foregroundRole()) == theme.level("error")
+    alert.set_level(None)
+    assert alert.palette().color(alert.foregroundRole()).name() == theme.current().text
 
 
 def test_elided_takes_the_spare_room_and_never_widens_its_row(qtbot: Any) -> None:
@@ -275,51 +281,62 @@ def test_elided_takes_the_spare_room_and_never_widens_its_row(qtbot: Any) -> Non
 
 
 def test_wheel_needs_focus(qtbot: Any) -> None:
-    p = kit.Panel()
+    panel = kit.Panel()
     slider = kit.Slider(0.0, 1.0, 0.5, tip="s")
     choice = kit.choice([("a", "A"), ("b", "B")], tip="c", on=print)
-    for w in (kit.number(tip="n"), kit.integer(tip="i"), choice, slider):
-        p.body.addWidget(w)
-    qtbot.addWidget(p)
-    p.show()
-    p.activateWindow()
-    qtbot.waitUntil(lambda: QApplication.activeWindow() is p)
+    for widget in (kit.number(tip="n"), kit.integer(tip="i"), choice, slider):
+        panel.body.addWidget(widget)
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.activeWindow() is panel)
 
-    def roll(f: Any) -> tuple[bool, Any]:
-        """Whether `f` took a wheel step down, and its value after."""
-        at = QPointF(5, 5)
-        e = QWheelEvent(
-            at, f.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton,
-            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
-        )  # fmt: skip
-        QApplication.sendEvent(f, e)
-        return e.isAccepted(), f.currentIndex() if f is choice else f.value()
+    def roll(wheel_target: Any) -> tuple[bool, Any]:
+        """Whether `wheel_target` took a wheel step down, and its value after."""
+        wheel_point = QPointF(5, 5)
+        event = QWheelEvent(
+            wheel_point,
+            wheel_target.mapToGlobal(wheel_point),
+            QPoint(),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(wheel_target, event)
+        return (
+            event.isAccepted(),
+            wheel_target.currentIndex() if wheel_target is choice else wheel_target.value(),
+        )
 
-    for f in [*p.findChildren(QAbstractSpinBox), choice, slider.slider]:
-        took, before = roll(f)
-        assert not took, f"{type(f).__name__}: an ignored wheel goes on to the panel"
-        assert roll(f)[1] == before
-        f.setFocus()
-        assert roll(f)[1] != before, type(f).__name__
+    for wheel_target in [*panel.findChildren(QAbstractSpinBox), choice, slider.slider]:
+        took, before = roll(wheel_target)
+        assert not took, f"{type(wheel_target).__name__}: an ignored wheel goes on to the panel"
+        assert roll(wheel_target)[1] == before
+        wheel_target.setFocus()
+        assert roll(wheel_target)[1] != before, type(wheel_target).__name__
 
 
 def test_more_opens(qtbot: Any) -> None:
-    m = kit.More(tip="expert controls")
-    qtbot.addWidget(m)
-    m.body.addWidget(kit.button("x", tip="x", on=lambda: None))
-    m.show()
-    assert not m.inner.isVisible() and not kit.missing_tips(m)
-    qtbot.mouseClick(m.toggle, Qt.MouseButton.LeftButton)
-    assert m.inner.isVisible()
+    more = kit.More(tip="expert controls")
+    qtbot.addWidget(more)
+    more.body.addWidget(kit.button("x", tip="x", on=lambda: None))
+    more.show()
+    assert not more.inner.isVisible() and not kit.missing_tips(more)
+    qtbot.mouseClick(more.toggle, Qt.MouseButton.LeftButton)
+    assert more.inner.isVisible()
 
 
 def test_open_more_is_not_filled(qtbot: Any) -> None:
     theme.apply(theme.theme("Ember", True))
-    m = kit.More(tip="expert controls")
-    qtbot.addWidget(m)
-    m.show()
-    m.set_open(True)
-    img = m.toggle.grab().toImage()
+    more = kit.More(tip="expert controls")
+    qtbot.addWidget(more)
+    more.show()
+    more.set_open(True)
+    img = more.toggle.grab().toImage()
     accent = QColor(theme.current().accent)
-    px = {img.pixelColor(x, y).rgb() for x in range(img.width()) for y in range(img.height())}
-    assert m.toggle.isChecked() and accent.rgb() not in px
+    pixel_colours = {
+        img.pixelColor(x, y).rgb() for x in range(img.width()) for y in range(img.height())
+    }
+    assert more.toggle.isChecked() and accent.rgb() not in pixel_colours

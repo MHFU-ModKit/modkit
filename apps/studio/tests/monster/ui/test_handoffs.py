@@ -16,17 +16,17 @@ from PySide6.QtWidgets import QApplication
 LEFT = Qt.MouseButton.LeftButton
 
 
-def make(qtbot: Any, ws: MonsterWorkspace) -> HandOffs:
+def make(qtbot: Any, workspace: MonsterWorkspace) -> HandOffs:
     """Shown, and synced on every change as the window would."""
-    studio = Studio([ws])
-    p = HandOffs(ws, studio)
-    studio.listen(p.sync)
-    qtbot.addWidget(p)
-    p.resize(900, 420)
-    p.show()
-    qtbot.waitExposed(p)
-    p.sync()
-    return p
+    studio = Studio([workspace])
+    panel = HandOffs(workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    panel.resize(900, 420)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel.sync()
+    return panel
 
 
 @pytest.fixture
@@ -34,25 +34,25 @@ def panel(qtbot: Any, workspace: MonsterWorkspace) -> HandOffs:
     return make(qtbot, workspace)
 
 
-def at(p: HandOffs, pair: tuple[int, int]) -> QPoint:
-    return p.canvas.mapFromScene(p.canvas.nodes[pair].rect().center())
+def handoff_point(panel: HandOffs, pair: tuple[int, int]) -> QPoint:
+    return panel.canvas.mapFromScene(panel.canvas.nodes[pair].rect().center())
 
 
-def empty_spot(p: HandOffs) -> QPoint:
+def empty_spot(panel: HandOffs) -> QPoint:
     """Canvas with no node under it, below the layout."""
-    r = p.canvas.mapFromScene(p.canvas.nodes_rect().bottomLeft())
-    return QPoint(r.x() + 4, r.y() + 30)
+    spot = panel.canvas.mapFromScene(panel.canvas.nodes_rect().bottomLeft())
+    return QPoint(spot.x() + 4, spot.y() + 30)
 
 
-def drag(widget: Any, a: QPoint, b: QPoint, button: Qt.MouseButton = LEFT) -> None:
-    QTest.mousePress(widget, button, Qt.KeyboardModifier.NoModifier, a)
-    for i in range(1, 6):
-        QTest.mouseMove(widget, a + (b - a) * (i / 5))
-    QTest.mouseRelease(widget, button, Qt.KeyboardModifier.NoModifier, b)
+def drag(widget: Any, start: QPoint, end: QPoint, button: Qt.MouseButton = LEFT) -> None:
+    QTest.mousePress(widget, button, Qt.KeyboardModifier.NoModifier, start)
+    for index in range(1, 6):
+        QTest.mouseMove(widget, start + (end - start) * (index / 5))
+    QTest.mouseRelease(widget, button, Qt.KeyboardModifier.NoModifier, end)
 
 
 def wheel(widget: Any, pos: QPoint, notches: int) -> None:
-    ev = QWheelEvent(
+    event = QWheelEvent(
         QPointF(pos),
         QPointF(widget.mapToGlobal(pos)),
         QPoint(0, 0),
@@ -62,7 +62,7 @@ def wheel(widget: Any, pos: QPoint, notches: int) -> None:
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
-    QApplication.sendEvent(widget, ev)
+    QApplication.sendEvent(widget, event)
 
 
 def test_loaded(panel: HandOffs) -> None:
@@ -73,8 +73,8 @@ def test_loaded(panel: HandOffs) -> None:
 
 
 def test_click_picks_the_action(panel: HandOffs, workspace: MonsterWorkspace) -> None:
-    vp = panel.canvas.viewport()
-    QTest.mouseClick(vp, LEFT, Qt.KeyboardModifier.NoModifier, at(panel, (1, 4)))
+    viewport = panel.canvas.viewport()
+    QTest.mouseClick(viewport, LEFT, Qt.KeyboardModifier.NoModifier, handoff_point(panel, (1, 4)))
     panel.sync()
     assert workspace.graph.picked == (1, 4) == panel.canvas.picked == workspace.pair
     assert workspace.move == "charge", "as a row does: the move bound on it"
@@ -82,12 +82,12 @@ def test_click_picks_the_action(panel: HandOffs, workspace: MonsterWorkspace) ->
     assert workspace.vp.clip.slot == 1 and workspace.vp.playback.phase == 0.0
     lines, hint = panel.canvas.info_lines()
     assert not hint and lines[0].startswith("(1,4)  charge")
-    hot = [e for e in panel.canvas.edges if e.hot]
-    assert hot and all(e.zValue() > 1 for e in hot)
-    QTest.mouseClick(vp, LEFT, Qt.KeyboardModifier.NoModifier, empty_spot(panel))
+    hot = [edge for edge in panel.canvas.edges if edge.hot]
+    assert hot and all(edge.zValue() > 1 for edge in hot)
+    QTest.mouseClick(viewport, LEFT, Qt.KeyboardModifier.NoModifier, empty_spot(panel))
     panel.sync()
     assert workspace.graph.picked is None and workspace.pair == (1, 4)
-    QTest.mouseClick(vp, LEFT, Qt.KeyboardModifier.NoModifier, at(panel, (0, 3)))
+    QTest.mouseClick(viewport, LEFT, Qt.KeyboardModifier.NoModifier, handoff_point(panel, (0, 3)))
     panel.sync()
     assert panel.canvas.selected == (0, 3) and "(0,3)" in panel.walk.text()
 
@@ -96,12 +96,12 @@ def test_drag_moves_a_node(panel: HandOffs, workspace: MonsterWorkspace) -> None
     node = workspace.graph.layout(workspace.intel, dict(workspace.manifest.moves), None).nodes[
         (1, 4)
     ]  # type: ignore[union-attr]
-    x0, y0 = node.x, node.y
-    a = at(panel, (1, 4))
-    drag(panel.canvas.viewport(), a, a + QPoint(60, 30))
-    k = panel.canvas.zoom()
-    assert node.x == pytest.approx(x0 + 60 / k, abs=2 / k)
-    assert node.y == pytest.approx(y0 + 30 / k, abs=2 / k)
+    x_before, y_before = node.x, node.y
+    spot = handoff_point(panel, (1, 4))
+    drag(panel.canvas.viewport(), spot, spot + QPoint(60, 30))
+    zoom = panel.canvas.zoom()
+    assert node.x == pytest.approx(x_before + 60 / zoom, abs=2 / zoom)
+    assert node.y == pytest.approx(y_before + 30 / zoom, abs=2 / zoom)
     assert workspace.graph.picked is None, "a drag is not a click"
     rebuilt = HandOffs(workspace, Studio([workspace]))
     rebuilt.sync()
@@ -109,25 +109,25 @@ def test_drag_moves_a_node(panel: HandOffs, workspace: MonsterWorkspace) -> None
 
 
 def test_drag_canvas_pans(panel: HandOffs) -> None:
-    c = panel.canvas
-    a = empty_spot(panel)
-    before = c.mapToScene(a)
-    drag(c.viewport(), a, a + QPoint(50, 0))
-    assert c.mapToScene(a).x() == pytest.approx(before.x() - 50 / c.zoom(), abs=2)
-    before = c.mapToScene(a)
-    drag(c.viewport(), a, a + QPoint(0, 40), Qt.MouseButton.RightButton)
-    assert c.mapToScene(a).y() == pytest.approx(before.y() - 40 / c.zoom(), abs=2)
+    canvas = panel.canvas
+    spot = empty_spot(panel)
+    before = canvas.mapToScene(spot)
+    drag(canvas.viewport(), spot, spot + QPoint(50, 0))
+    assert canvas.mapToScene(spot).x() == pytest.approx(before.x() - 50 / canvas.zoom(), abs=2)
+    before = canvas.mapToScene(spot)
+    drag(canvas.viewport(), spot, spot + QPoint(0, 40), Qt.MouseButton.RightButton)
+    assert canvas.mapToScene(spot).y() == pytest.approx(before.y() - 40 / canvas.zoom(), abs=2)
 
 
 def test_wheel_zooms(panel: HandOffs) -> None:
-    c = panel.canvas
-    z = c.zoom()
-    wheel(c.viewport(), at(panel, (1, 4)), 1)
-    assert c.zoom() == pytest.approx(min(z * handoffs.STEP, handoffs.ZOOM[1]))
-    wheel(c.viewport(), at(panel, (1, 4)), 40)
-    assert c.zoom() == pytest.approx(handoffs.ZOOM[1])
+    canvas = panel.canvas
+    z = canvas.zoom()
+    wheel(canvas.viewport(), handoff_point(panel, (1, 4)), 1)
+    assert canvas.zoom() == pytest.approx(min(z * handoffs.STEP, handoffs.ZOOM[1]))
+    wheel(canvas.viewport(), handoff_point(panel, (1, 4)), 40)
+    assert canvas.zoom() == pytest.approx(handoffs.ZOOM[1])
     panel.fit.click()
-    assert handoffs.FIT_ZOOM[0] <= c.zoom() <= handoffs.FIT_ZOOM[1]
+    assert handoffs.FIT_ZOOM[0] <= canvas.zoom() <= handoffs.FIT_ZOOM[1]
 
 
 def test_scope_switches(panel: HandOffs, workspace: MonsterWorkspace) -> None:
@@ -140,8 +140,8 @@ def test_scope_switches(panel: HandOffs, workspace: MonsterWorkspace) -> None:
 
 
 def test_relayout_forgets_drags(panel: HandOffs, workspace: MonsterWorkspace) -> None:
-    a = at(panel, (1, 4))
-    drag(panel.canvas.viewport(), a, a + QPoint(80, 0))
+    spot = handoff_point(panel, (1, 4))
+    drag(panel.canvas.viewport(), spot, spot + QPoint(80, 0))
     moved = panel.canvas.nodes[(1, 4)].pos().x()
     panel.relayout.click()
     assert panel.canvas.nodes[(1, 4)].pos().x() < moved
@@ -152,7 +152,7 @@ def test_a_short_canvas_keeps_the_roots(panel: HandOffs, qtbot: Any) -> None:
     panel.resize(420, 200)
     qtbot.wait(10)
     panel.fit.click()
-    c = panel.canvas
-    assert c.zoom() == pytest.approx(handoffs.FIT_ZOOM[0])
-    root = c.mapFromScene(c.nodes[(1, 4)].rect()).boundingRect()
-    assert c.viewport().rect().contains(root.topLeft())
+    canvas = panel.canvas
+    assert canvas.zoom() == pytest.approx(handoffs.FIT_ZOOM[0])
+    root = canvas.mapFromScene(canvas.nodes[(1, 4)].rect()).boundingRect()
+    assert canvas.viewport().rect().contains(root.topLeft())

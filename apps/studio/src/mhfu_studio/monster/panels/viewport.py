@@ -7,21 +7,30 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mhfu_studio.monster.render.skeleton import C_SELECTED, project
+from mhfu_studio.monster.render.skeleton import COLOR_SELECTED, project
 from mhfu_studio.shell.overlay import Ink, Overlay
 
 if TYPE_CHECKING:
     from mhfu_studio.monster.workspace import MonsterWorkspace
 
 
-def joint_labels(ws: MonsterWorkspace, o: Overlay) -> None:
+def joint_labels(workspace: MonsterWorkspace, canvas: Overlay) -> None:
     """Every joint's index with `show_joint_ids`, else only the selected one's, in its colour."""
-    vp = ws.vp
-    sk = None if vp is None else vp.skeleton
-    if vp is None or sk is None or (not ws.show_joint_ids and sk.selected is None):
+    viewport = workspace.vp
+    skeleton = None if viewport is None else viewport.skeleton
+    if (
+        viewport is None
+        or skeleton is None
+        or (not workspace.show_joint_ids and skeleton.selected is None)
+    ):
         return
-    xy, ok = project(vp.camera, sk.positions, o.size)
-    for j in range(len(xy)):
-        if ok[j] and (ws.show_joint_ids or j == sk.selected):
-            at = (float(xy[j][0]) + 6.0, float(xy[j][1]) - 7.0)
-            o.text(at, str(j), C_SELECTED if j == sk.selected else Ink.TEXT)
+    screen_points, ok = project(viewport.camera, skeleton.positions, canvas.size)
+    for joint in range(len(screen_points)):
+        if ok[joint] and (workspace.show_joint_ids or joint == skeleton.selected):
+            label_point = (
+                float(screen_points[joint][0]) + 6.0,
+                float(screen_points[joint][1]) - 7.0,
+            )
+            canvas.text(
+                label_point, str(joint), COLOR_SELECTED if joint == skeleton.selected else Ink.TEXT
+            )

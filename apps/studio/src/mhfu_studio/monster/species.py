@@ -39,8 +39,8 @@ def label(species: int | None) -> str:
 
 def of_model_file(path: Path) -> int | None:
     """The species whose model PAC the extracted file `file_0NNNN` is; None for any other name."""
-    m = _MODEL.fullmatch(Path(path).stem)
-    return files.pac_species(int(m[1])) if m else None
+    match = _MODEL.fullmatch(Path(path).stem)
+    return files.pac_species(int(match[1])) if match else None
 
 
 def cache_root() -> Path:
@@ -59,8 +59,8 @@ def _name(species: int) -> str:
 
 def available(root: Path) -> list[int]:
     """Species with an `emNN.json` in `root`."""
-    stems = (p.stem[2:] for p in root.glob("em*.json"))
-    return sorted(int(s) for s in stems if s.isdigit())
+    stems = (path.stem[2:] for path in root.glob("em*.json"))
+    return sorted(int(stem) for stem in stems if stem.isdigit())
 
 
 def cached(species: int, game: Extracted, root: Path | None = None) -> SpeciesIntel:
@@ -68,9 +68,9 @@ def cached(species: int, game: Extracted, root: Path | None = None) -> SpeciesIn
     path = (root or cache_dir()) / _name(species)
     sha1 = hashlib.sha1(game.read(files.em_overlay(species))).hexdigest()
     if path.is_file():
-        si = SpeciesIntel.load(path)
-        if si.overlay.get("sha1") == sha1 and si.has_events:
-            return si
+        species_intel = SpeciesIntel.load(path)
+        if species_intel.overlay.get("sha1") == sha1 and species_intel.has_events:
+            return species_intel
     from mhfu.em import intel
 
     doc = intel.build(intel.Game(game), species)
@@ -95,8 +95,10 @@ def load(species: int, root: Path | None = None, data: str | Path | None = None)
         )
     try:
         game = places.extracted(given=data)
-    except FileNotFoundError as e:
-        raise LookupError(f"it is built from the extracted game, and there is none ({e})") from e
+    except FileNotFoundError as error:
+        raise LookupError(
+            f"it is built from the extracted game, and there is none ({error})"
+        ) from error
     return cached(species, game)
 
 
@@ -113,5 +115,9 @@ def find(
 def survey(root: Path | None = None, data: str | Path | None = None) -> list[HostSummary]:
     """Every host overlay summarised; builds the whole cache on first use."""
     ids = available(root) if root is not None else list(files.EM_SPECIES)
-    found = (find(s, root, data) for s in ids)
-    return [HostSummary.of(si) for si in found if si is not None]
+    found = (find(species_id, root, data) for species_id in ids)
+    return [
+        HostSummary.from_species_intel(species_intel)
+        for species_intel in found
+        if species_intel is not None
+    ]

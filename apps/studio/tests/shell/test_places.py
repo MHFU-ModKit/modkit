@@ -10,15 +10,15 @@ from mhfu_studio.shell.places import BRAINS, MEMSTICK, MHFU, MHP3RD, Missing
 from ppsspp_debug import Lane
 
 
-def extraction(at: Path) -> Path:
-    (at / "data_files").mkdir(parents=True)
-    return at
+def extraction(folder: Path) -> Path:
+    (folder / "data_files").mkdir(parents=True)
+    return folder
 
 
 @pytest.fixture(autouse=True)
 def _none(monkeypatch: pytest.MonkeyPatch) -> None:
-    for p in (*places.PLACES, BRAINS):
-        monkeypatch.delenv(p.env, raising=False)
+    for place in (*places.PLACES, BRAINS):
+        monkeypatch.delenv(place.env, raising=False)
     monkeypatch.delenv(inject.LANE_ENV, raising=False)
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", ())
 
@@ -52,10 +52,10 @@ def test_bad_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_missing_words(monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(Missing) as e:
+    with pytest.raises(Missing) as error:
         places.games()
-    assert "set MHFU_DATA" in str(e.value) and isinstance(e.value, FileNotFoundError)
-    assert "MHFU_DATA" not in e.value.words and "start page" in e.value.words
+    assert "set MHFU_DATA" in str(error.value) and isinstance(error.value, FileNotFoundError)
+    assert "MHFU_DATA" not in error.value.words and "start page" in error.value.words
     assert places.find(MHFU).says() == "No MHFU extraction found"
 
 

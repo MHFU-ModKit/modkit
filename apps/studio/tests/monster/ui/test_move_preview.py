@@ -33,9 +33,9 @@ class Fake:
         self.size = size
 
     def show(self, scene: Any, clips: Sequence[Clip]) -> None:
-        self.shown, self.at = [c.slot for c in clips], 0
+        self.shown, self.at = [clip.slot for clip in clips], 0
 
-    def advance(self, dt: float) -> None:
+    def advance(self, delta_time: float) -> None:
         self.frames += 1
         self.at = self.frames // 3 % len(self.shown)
 
@@ -47,33 +47,33 @@ class Fake:
 def bench(
     qtbot: Any, tmp_path: Path, synthetic_pac: bytes, intel75: SpeciesIntel
 ) -> Iterator[Bench]:
-    ws, clock = built(tmp_path, synthetic_pac, intel75)
-    yield Bench(qtbot, ws, clock)
-    ws.close()
+    workspace, clock = built(tmp_path, synthetic_pac, intel75)
+    yield Bench(qtbot, workspace, clock)
+    workspace.close()
 
 
 @pytest.fixture
 def rig(qtbot: Any, tmp_path: Path, synthetic_pac: bytes, intel75: SpeciesIntel) -> Iterator[Rig]:
-    ws, clock = built(tmp_path, synthetic_pac, intel75)
-    yield Rig(qtbot, ws, clock)
-    ws.close()
+    workspace, clock = built(tmp_path, synthetic_pac, intel75)
+    yield Rig(qtbot, workspace, clock)
+    workspace.close()
 
 
-def hover(w: QWidget, at: QPoint) -> None:
-    """The mouse moves over `w` at `at`, no button held."""
-    ev = QMouseEvent(
+def hover(widget: QWidget, point: QPoint) -> None:
+    """The mouse moves over `widget` at `point`, no button held."""
+    event = QMouseEvent(
         QEvent.Type.MouseMove,
-        QPointF(at),
-        QPointF(w.mapToGlobal(at)),
+        QPointF(point),
+        QPointF(widget.mapToGlobal(point)),
         Qt.MouseButton.NoButton,
         Qt.MouseButton.NoButton,
         Qt.KeyboardModifier.NoModifier,
     )
-    QApplication.sendEvent(w, ev)
+    QApplication.sendEvent(widget, event)
 
 
 def item(box: Any, prefix: str) -> int:
-    return next(i for i in range(box.count()) if box.itemText(i).startswith(prefix))
+    return next(index for index in range(box.count()) if box.itemText(index).startswith(prefix))
 
 
 def test_the_choice_shows_its_move_once_the_mouse_rests(bench: Bench, qtbot: Any) -> None:
@@ -92,16 +92,16 @@ def test_the_open_list_follows_the_mouse(bench: Bench, qtbot: Any) -> None:
     bench.show(hub_id(bench.program))
     box, popup = bench.combo("pair"), bench.bar.preview
     box.showPopup()
-    k = item(box, "(1, 4)")
-    box.highlighted.emit(k)
+    first_index = item(box, "(1, 4)")
+    box.highlighted.emit(first_index)
     qtbot.waitUntil(popup.isVisible, timeout=2000)
-    assert popup.title.text() == box.itemText(k)
+    assert popup.title.text() == box.itemText(first_index)
     assert popup.caption.text() == f"anim 1 · {bench.ws.scene.clip(1).frames} frames\n" + (
         "The picture needs the 3D view shown once"
     )
-    j = item(box, "(1, 3)")
-    box.highlighted.emit(j)
-    assert popup.title.text() == box.itemText(j), "at once while it is up"
+    second_index = item(box, "(1, 3)")
+    box.highlighted.emit(second_index)
+    assert popup.title.text() == box.itemText(second_index), "at once while it is up"
     box.hidePopup()
     assert not popup.isVisible()
 

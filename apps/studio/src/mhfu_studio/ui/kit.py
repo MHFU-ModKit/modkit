@@ -56,15 +56,17 @@ LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 Slot = Callable[..., object]
 
 
-def _tip(w: QWidget, tip: str) -> None:
+def _tip(widget: QWidget, tip: str) -> None:
     if not tip.strip():
-        raise ValueError(f"{type(w).__name__} {w.objectName() or ''}: a control needs a tip")
-    w.setToolTip(tip)
+        raise ValueError(
+            f"{type(widget).__name__} {widget.objectName() or ''}: a control needs a tip"
+        )
+    widget.setToolTip(tip)
 
 
-def _call(fn: Slot) -> Callable[..., None]:
+def _call(slot: Slot) -> Callable[..., None]:
     def run(*_: object) -> None:
-        fn()
+        slot()
 
     return run
 
@@ -76,44 +78,46 @@ def button(
     text: str, *, tip: str, on: Slot, role: Role = "normal", icon: str | None = None
 ) -> QPushButton:
     """`on` takes no arguments; wrap it in `studio.act` when it changes the document."""
-    b = QPushButton(text)
-    _tip(b, tip)
+    widget = QPushButton(text)
+    _tip(widget, tip)
     if role != "normal":
-        b.setProperty("role", role)
+        widget.setProperty("role", role)
     if icon:
-        theme.bind(b, icon)
-    b.setCursor(Qt.CursorShape.PointingHandCursor)
-    b.clicked.connect(_call(on))
-    return b
+        theme.bind(widget, icon)
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+    widget.clicked.connect(_call(on))
+    return widget
 
 
 def icon_button(icon: str, *, tip: str, on: Slot, checkable: bool = False) -> QToolButton:
-    b = QToolButton()
-    _tip(b, tip)
-    theme.bind(b, icon)
-    b.setCheckable(checkable)
-    b.setCursor(Qt.CursorShape.PointingHandCursor)
-    b.clicked.connect(_call(on))
-    return b
+    widget = QToolButton()
+    _tip(widget, tip)
+    theme.bind(widget, icon)
+    widget.setCheckable(checkable)
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+    widget.clicked.connect(_call(on))
+    return widget
 
 
 def check(text: str, *, tip: str, on: Callable[[bool], object], checked: bool = False) -> QCheckBox:
-    b = QCheckBox(text)
-    _tip(b, tip)
-    b.setChecked(checked)
-    b.toggled.connect(on)
-    return b
+    checkbox = QCheckBox(text)
+    _tip(checkbox, tip)
+    checkbox.setChecked(checked)
+    checkbox.toggled.connect(on)
+    return checkbox
 
 
 class Segment(QToolButton):
     """A button the theme draws bold when checked: as wide as its text in bold, else cut."""
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        s, text = super().sizeHint(), self.text()
+        size, text = super().sizeHint(), self.text()
         bold = QFont(self.font())
         bold.setWeight(QFont.Weight.DemiBold)  # the theme's 600
-        w = QFontMetrics(bold).horizontalAdvance(text) - self.fontMetrics().horizontalAdvance(text)
-        return QSize(s.width() + max(w, 0), s.height())
+        extra_width = QFontMetrics(bold).horizontalAdvance(
+            text
+        ) - self.fontMetrics().horizontalAdvance(text)
+        return QSize(size.width() + max(extra_width, 0), size.height())
 
 
 class Segmented(QWidget):
@@ -136,17 +140,17 @@ class Segmented(QWidget):
         lay.setContentsMargins(2, 2, 2, 2)
         lay.setSpacing(2)
         self.group = QButtonGroup(self)
-        self.ids = [c for c, _ in choices]
+        self.ids = [choice_id for choice_id, _ in choices]
         self.buttons: dict[str, QToolButton] = {}
-        for i, (cid, label) in enumerate(choices):
-            b = Segment()
-            b.setText(label)
-            b.setCheckable(True)
-            b.setToolTip((tips or {}).get(cid, ""))  # else the row's
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.group.addButton(b, i)
-            lay.addWidget(b)
-            self.buttons[cid] = b
+        for index, (cid, label) in enumerate(choices):
+            segment = Segment()
+            segment.setText(label)
+            segment.setCheckable(True)
+            segment.setToolTip((tips or {}).get(cid, ""))  # else the row's
+            segment.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.group.addButton(segment, index)
+            lay.addWidget(segment)
+            self.buttons[cid] = segment
         self.set(current if current is not None else self.ids[0])
         self.group.idClicked.connect(lambda i: on(self.ids[i]))
 
@@ -165,16 +169,16 @@ class Segmented(QWidget):
 class _WheelNeedsFocus(QObject):
     """A wheel over a field without focus scrolls the panel instead of changing the value."""
 
-    def eventFilter(self, obj: QObject, ev: QEvent) -> bool:  # noqa: N802
-        if ev.type() != QEvent.Type.Wheel or not isinstance(obj, QWidget) or obj.hasFocus():
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() != QEvent.Type.Wheel or not isinstance(obj, QWidget) or obj.hasFocus():
             return False
-        ev.ignore()  # Qt hands an ignored wheel event on to the parent
+        event.ignore()  # Qt hands an ignored wheel event on to the parent
         return True
 
 
-def _wheel_needs_focus(w: QWidget) -> None:
-    w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # not WheelFocus: a wheel does not take it
-    w.installEventFilter(_WheelNeedsFocus(w))
+def _wheel_needs_focus(widget: QWidget) -> None:
+    widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # not WheelFocus: a wheel does not take it
+    widget.installEventFilter(_WheelNeedsFocus(widget))
 
 
 def number(
@@ -183,55 +187,61 @@ def number(
     value: float = 0.0,
     step: float = 1.0,
     decimals: int = 0,
-    lo: float = -1e9,
-    hi: float = 1e9,
+    low: float = -1e9,
+    high: float = 1e9,
     suffix: str = "",
     on: Callable[[float], object] | None = None,
 ) -> QDoubleSpinBox:
     """`on` fires when an edit is done (Return, focus out, a step), not on every keystroke."""
-    b = _double(value=value, step=step, decimals=decimals, lo=lo, hi=hi, suffix=suffix)
-    _tip(b, tip)
+    spin = _double(value=value, step=step, decimals=decimals, low=low, high=high, suffix=suffix)
+    _tip(spin, tip)
     if on is not None:
-        b.valueChanged.connect(on)
-    return b
+        spin.valueChanged.connect(on)
+    return spin
 
 
 def _double(
-    *, value: float, step: float, decimals: int, lo: float = -1e9, hi: float = 1e9, suffix: str = ""
+    *,
+    value: float,
+    step: float,
+    decimals: int,
+    low: float = -1e9,
+    high: float = 1e9,
+    suffix: str = "",
 ) -> QDoubleSpinBox:
-    b = QDoubleSpinBox()
-    b.setRange(lo, hi)
-    b.setDecimals(decimals)
-    b.setSingleStep(step)
-    b.setValue(value)
-    b.setSuffix(suffix)
-    b.setKeyboardTracking(False)
-    b.setAccelerated(True)
-    b.setMinimumWidth(MIN_FIELD)  # else the range's widest text sets it, wider than a dock
-    _wheel_needs_focus(b)
-    return b
+    spin = QDoubleSpinBox()
+    spin.setRange(low, high)
+    spin.setDecimals(decimals)
+    spin.setSingleStep(step)
+    spin.setValue(value)
+    spin.setSuffix(suffix)
+    spin.setKeyboardTracking(False)
+    spin.setAccelerated(True)
+    spin.setMinimumWidth(MIN_FIELD)  # else the range's widest text sets it, wider than a dock
+    _wheel_needs_focus(spin)
+    return spin
 
 
 def integer(
     *,
     tip: str,
     value: int = 0,
-    lo: int = -(2**31),
-    hi: int = 2**31 - 1,
+    low: int = -(2**31),
+    high: int = 2**31 - 1,
     step: int = 1,
     on: Callable[[int], object] | None = None,
 ) -> QSpinBox:
-    b = QSpinBox()
-    _tip(b, tip)
-    b.setRange(lo, hi)
-    b.setSingleStep(step)
-    b.setValue(value)
-    b.setKeyboardTracking(False)
-    b.setMinimumWidth(MIN_FIELD)
-    _wheel_needs_focus(b)
+    spin = QSpinBox()
+    _tip(spin, tip)
+    spin.setRange(low, high)
+    spin.setSingleStep(step)
+    spin.setValue(value)
+    spin.setKeyboardTracking(False)
+    spin.setMinimumWidth(MIN_FIELD)
+    _wheel_needs_focus(spin)
     if on is not None:
-        b.valueChanged.connect(on)
-    return b
+        spin.valueChanged.connect(on)
+    return spin
 
 
 class Vec3(QWidget):
@@ -251,24 +261,24 @@ class Vec3(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        self.default = [float(v) for v in value]
+        self.default = [float(component) for component in value]
         self.boxes = []
-        for axis, v in zip("xyz", self.default, strict=True):
-            b = _double(value=v, step=step, decimals=decimals)
-            b.setPrefix(f"{axis}  ")
+        for axis, component in zip("xyz", self.default, strict=True):
+            spin = _double(value=component, step=step, decimals=decimals)
+            spin.setPrefix(f"{axis}  ")
             if on is not None:
-                b.valueChanged.connect(lambda _v: on(self.value()))
-            lay.addWidget(b, 1)
-            self.boxes.append(b)
+                spin.valueChanged.connect(lambda _v: on(self.value()))
+            lay.addWidget(spin, 1)
+            self.boxes.append(spin)
 
     def value(self) -> list[float]:
-        return [b.value() for b in self.boxes]
+        return [spin.value() for spin in self.boxes]
 
-    def set(self, v: Sequence[float]) -> None:
-        for b, x in zip(self.boxes, v, strict=True):
-            b.blockSignals(True)
-            b.setValue(float(x))
-            b.blockSignals(False)
+    def set(self, values: Sequence[float]) -> None:
+        for spin, x in zip(self.boxes, values, strict=True):
+            spin.blockSignals(True)
+            spin.setValue(float(x))
+            spin.blockSignals(False)
 
     def reset(self) -> None:
         self.set(self.default)
@@ -279,8 +289,8 @@ class Slider(QWidget):
 
     def __init__(
         self,
-        lo: float,
-        hi: float,
+        low: float,
+        high: float,
         value: float,
         *,
         tip: str,
@@ -288,7 +298,7 @@ class Slider(QWidget):
         on: Callable[[float], object] | None = None,
     ) -> None:
         super().__init__()
-        self.lo, self.hi, self.decimals = lo, hi, decimals
+        self.lo, self.hi, self.decimals = low, high, decimals
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -303,19 +313,19 @@ class Slider(QWidget):
         self._on = on
         self.set(value)
 
-    def _moved(self, i: int) -> None:
-        v = self.value()
-        self.label.setText(f"{v:.{self.decimals}f}")
+    def _moved(self, position: int) -> None:
+        value = self.value()
+        self.label.setText(f"{value:.{self.decimals}f}")
         if self._on is not None:
-            self._on(v)
+            self._on(value)
 
     def value(self) -> float:
         return self.lo + (self.hi - self.lo) * self.slider.value() / 1000
 
-    def set(self, v: float) -> None:
+    def set(self, value: float) -> None:
         self.slider.blockSignals(True)
         span = (self.hi - self.lo) or 1.0
-        self.slider.setValue(round((min(max(v, self.lo), self.hi) - self.lo) / span * 1000))
+        self.slider.setValue(round((min(max(value, self.lo), self.hi) - self.lo) / span * 1000))
         self.slider.blockSignals(False)
         self.label.setText(f"{self.value():.{self.decimals}f}")
 
@@ -328,22 +338,22 @@ def choice(
     current: str | None = None,
 ) -> QComboBox:
     """(id, label) pairs; `on(id)` fires on a user's pick."""
-    b = QComboBox()
-    _tip(b, tip)
-    _wheel_needs_focus(b)
+    box = QComboBox()
+    _tip(box, tip)
+    _wheel_needs_focus(box)
     for cid, text in items:
-        b.addItem(text, cid)
+        box.addItem(text, cid)
     if current is not None:
-        b.setCurrentIndex(max(b.findData(current), 0))
-    b.activated.connect(lambda i: on(b.itemData(i)))
-    return b
+        box.setCurrentIndex(max(box.findData(current), 0))
+    box.activated.connect(lambda i: on(box.itemData(i)))
+    return box
 
 
 def refill(box: QComboBox, items: Sequence[tuple[str, str]], current: str | None = None) -> bool:
     """Sets `box`'s (id, label) items and current id without signals; rebuilds only on change."""
     box.blockSignals(True)
     try:
-        now = [(box.itemData(i), box.itemText(i)) for i in range(box.count())]
+        now = [(box.itemData(row), box.itemText(row)) for row in range(box.count())]
         changed = now != list(items)
         if changed:
             box.clear()
@@ -364,36 +374,36 @@ def text_field(
     on: Callable[[str], object] | None = None,
 ) -> QLineEdit:
     """`on(text)` fires when editing is done."""
-    e = QLineEdit(text)
-    _tip(e, tip)
-    e.setPlaceholderText(placeholder)
+    line_edit = QLineEdit(text)
+    _tip(line_edit, tip)
+    line_edit.setPlaceholderText(placeholder)
     if on is not None:
-        e.editingFinished.connect(lambda: on(e.text()))
-    return e
+        line_edit.editingFinished.connect(lambda: on(line_edit.text()))
+    return line_edit
 
 
-def put(w: QWidget, value: object) -> None:
+def put(widget: QWidget, value: object) -> None:
     """Shows `value` in a control without firing its slot: a `sync()` must never act. A text
     field being typed in keeps what is typed."""
-    if isinstance(w, Vec3 | Slider):
-        w.set(value)  # type: ignore[arg-type]
+    if isinstance(widget, Vec3 | Slider):
+        widget.set(value)  # type: ignore[arg-type]
         return
-    with QSignalBlocker(w):
-        if isinstance(w, QSpinBox):
-            w.setValue(int(value))  # type: ignore[call-overload]
-        elif isinstance(w, QDoubleSpinBox):
-            w.setValue(float(value))  # type: ignore[arg-type]
-        elif isinstance(w, QAbstractButton):
-            w.setChecked(bool(value))
-        elif isinstance(w, QLineEdit):
-            if not w.hasFocus() and w.text() != str(value):
-                w.setText(str(value))
-        elif isinstance(w, QComboBox):
-            w.setCurrentIndex(max(w.findData(value), 0))
-        elif isinstance(w, Segmented):
-            w.set(str(value))
+    with QSignalBlocker(widget):
+        if isinstance(widget, QSpinBox):
+            widget.setValue(int(value))  # type: ignore[call-overload]
+        elif isinstance(widget, QDoubleSpinBox):
+            widget.setValue(float(value))  # type: ignore[arg-type]
+        elif isinstance(widget, QAbstractButton):
+            widget.setChecked(bool(value))
+        elif isinstance(widget, QLineEdit):
+            if not widget.hasFocus() and widget.text() != str(value):
+                widget.setText(str(value))
+        elif isinstance(widget, QComboBox):
+            widget.setCurrentIndex(max(widget.findData(value), 0))
+        elif isinstance(widget, Segmented):
+            widget.set(str(value))
         else:
-            raise TypeError(f"put: {type(w).__name__}")
+            raise TypeError(f"put: {type(widget).__name__}")
 
 
 # ---- text -------------------------------------------------------------------------------- #
@@ -406,13 +416,13 @@ LabelRole = Literal[
 def label(
     text: str = "", *, role: LabelRole = "body", wrap: bool = True, selectable: bool = False
 ) -> QLabel:
-    w = QLabel(text)
+    widget = QLabel(text)
     if role != "body":
-        w.setProperty("role", role)
-    w.setWordWrap(wrap)
+        widget.setProperty("role", role)
+    widget.setWordWrap(wrap)
     if selectable:
-        w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    return w
+        widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return widget
 
 
 class Alert(QLabel):
@@ -434,8 +444,8 @@ class Alert(QLabel):
 
     @property
     def level(self) -> Level | None:
-        lv: Level | None = self.property("level")
-        return lv
+        current: Level | None = self.property("level")
+        return current
 
     def set_level(self, level: Level | None) -> None:
         if self.level != level:
@@ -455,27 +465,27 @@ class Elided(Alert):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setFont(self.font())
-        p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        painter = QPainter(self)
+        painter.setFont(self.font())
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
         room = self.contentsRect()
         shown = self.fontMetrics().elidedText(
             self.text(), Qt.TextElideMode.ElideRight, room.width()
         )
-        p.drawText(room, int(LEFT), shown)
+        painter.drawText(room, int(LEFT), shown)
 
 
-def pill(lv: Level, text: str | None = None) -> Alert:
+def pill(level: Level, text: str | None = None) -> Alert:
     """A one-line `Alert` that names its level unless given `text`."""
-    return Alert(lv if text is None else text, lv, wrap=False)
+    return Alert(level if text is None else text, level, wrap=False)
 
 
 def swatch_icon(color: Sequence[float]) -> QIcon:
     """A square of a data colour (RGB or RGBA, drawn opaque): the view's own, so a row and
     what it names in the view match."""
-    pm = QPixmap(SWATCH, SWATCH)
-    pm.fill(theme.color((float(color[0]), float(color[1]), float(color[2]), 1.0)))
-    return QIcon(pm)
+    pixmap = QPixmap(SWATCH, SWATCH)
+    pixmap.fill(theme.color((float(color[0]), float(color[1]), float(color[2]), 1.0)))
+    return QIcon(pixmap)
 
 
 class Swatch(QLabel):
@@ -501,15 +511,15 @@ def row(
 ) -> QWidget:
     """`widgets` side by side; `stretch` leaves the spare room at the end, `grow` gives it to one
     of them instead."""
-    w = QWidget()
-    lay = QHBoxLayout(w)
+    widget = QWidget()
+    lay = QHBoxLayout(widget)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(spacing)
     for x in widgets:
         lay.addWidget(x, int(x is grow))
     if stretch:
         lay.addStretch(1)
-    return w
+    return widget
 
 
 class Form(QWidget):
@@ -524,9 +534,9 @@ class Form(QWidget):
         self.layout_.setVerticalSpacing(6)
 
     def row(self, text: str, widget: QWidget) -> QLabel:
-        lb = label(text, role="muted", wrap=False)
-        self.layout_.addRow(lb, widget)
-        return lb
+        caption = label(text, role="muted", wrap=False)
+        self.layout_.addRow(caption, widget)
+        return caption
 
 
 class Section(QFrame):
@@ -572,10 +582,10 @@ class More(QFrame):
         lay.addWidget(self.inner)
         self.inner.setVisible(False)
 
-    def set_open(self, on: bool) -> None:
-        self.toggle.setChecked(on)
-        self.toggle.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
-        self.inner.setVisible(on)
+    def set_open(self, opened: bool) -> None:
+        self.toggle.setChecked(opened)
+        self.toggle.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
+        self.inner.setVisible(opened)
 
 
 class Pages(QStackedWidget):
@@ -590,8 +600,8 @@ class Pages(QStackedWidget):
         empty.hide()
         self.addWidget(page)
 
-    def show_page(self, on: bool) -> None:
-        cur, other = (self.page, self.empty) if on else (self.empty, self.page)
+    def show_page(self, shown: bool) -> None:
+        cur, other = (self.page, self.empty) if shown else (self.empty, self.page)
         if self.currentWidget() is not cur:
             self.addWidget(cur)
             self.setCurrentWidget(cur)
@@ -609,13 +619,13 @@ class Empty(QWidget):
         lay.addStretch(1)
         self.title = label(title, role="title")
         self.hint = label(hint, role="muted")
-        for w in (self.title, self.hint):
-            w.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-            lay.addWidget(w)
+        for widget in (self.title, self.hint):
+            widget.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            lay.addWidget(widget)
         if action is not None:
-            text, tip, on = action
-            b = button(text, tip=tip, on=on, role="primary")
-            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            text, tip, callback = action
+            action_button = button(text, tip=tip, on=callback, role="primary")
+            lay.addWidget(action_button, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addStretch(2)
 
     def say(self, title: str, hint: str) -> None:
@@ -654,39 +664,41 @@ class Items(QListWidget):
             return False
         self._shown = items
         self.clear()
-        for it in items:
-            w = QListWidgetItem(it.text)
-            w.setData(Qt.ItemDataRole.UserRole, it.data)
-            if it.tip:
-                w.setToolTip(it.tip)
-            if it.level is not None:
-                w.setForeground(theme.level(it.level))
-            self.addItem(w)
+        for item in items:
+            list_item = QListWidgetItem(item.text)
+            list_item.setData(Qt.ItemDataRole.UserRole, item.data)
+            if item.tip:
+                list_item.setToolTip(item.tip)
+            if item.level is not None:
+                list_item.setForeground(theme.level(item.level))
+            self.addItem(list_item)
         if not items and self.empty:
-            w = QListWidgetItem(self.empty)
-            w.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.addItem(w)
+            list_item = QListWidgetItem(self.empty)
+            list_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(list_item)
         return True
 
-    def changeEvent(self, e: QEvent) -> None:  # noqa: N802
-        super().changeEvent(e)
-        if e.type() == QEvent.Type.StyleChange:  # a theme switch: level colours follow
-            for i, it in enumerate(self._shown or []):
-                if it.level is not None:
-                    self.item(i).setForeground(theme.level(it.level))
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange:  # a theme switch: level colours follow
+            for index, item in enumerate(self._shown or []):
+                if item.level is not None:
+                    self.item(index).setForeground(theme.level(item.level))
 
-    def _pick(self, w: QListWidgetItem) -> None:
-        data = w.data(Qt.ItemDataRole.UserRole)
+    def _pick(self, list_item: QListWidgetItem) -> None:
+        data = list_item.data(Qt.ItemDataRole.UserRole)
         if data is not None:
             self.picked.emit(data)
 
 
 def fit_rows(table: QTableWidget, most: int) -> None:
     """`table` as tall as its rows, up to `most` of them, with room for a sideways scroll bar."""
-    n = max(1, min(table.rowCount(), most))
+    visible_rows = max(1, min(table.rowCount(), most))
     head = table.horizontalHeader().sizeHint().height()
     bar = table.horizontalScrollBar().sizeHint().height()
-    table.setFixedHeight(head + n * table.verticalHeader().defaultSectionSize() + bar + 4)
+    table.setFixedHeight(
+        head + visible_rows * table.verticalHeader().defaultSectionSize() + bar + 4
+    )
 
 
 #: a shown row: cells, data, swatch colour, tip, level
@@ -730,53 +742,64 @@ class Table(QTableWidget):
     ) -> bool:
         """True when it rebuilt."""
         keyed: list[_Row] = []
-        for i, r in enumerate(rows):
-            c = None if colors is None else colors[i]
-            d = None if data is None else data[i]
-            tip, lv = "" if tips is None else tips[i], None if levels is None else levels[i]
-            keyed.append((tuple(r), d, None if c is None else tuple(c), tip, lv))
+        for index, row in enumerate(rows):
+            row_colour = None if colors is None else colors[index]
+            row_data = None if data is None else data[index]
+            tip, level = (
+                "" if tips is None else tips[index],
+                None if levels is None else levels[index],
+            )
+            keyed.append(
+                (
+                    tuple(row),
+                    row_data,
+                    None if row_colour is None else tuple(row_colour),
+                    tip,
+                    level,
+                )
+            )
         if keyed == self._shown:
             return False
         self._shown = keyed
         self.setRowCount(len(keyed))
-        for i, (cells, d, color, tip, lv) in enumerate(keyed):
-            for j, text in enumerate(cells):
-                it = QTableWidgetItem(text)
-                it.setData(Qt.ItemDataRole.UserRole, d)
+        for index, (cells, row_data, color, tip, level) in enumerate(keyed):
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, row_data)
                 if tip:
-                    it.setToolTip(tip)
-                if lv is not None:
-                    it.setForeground(theme.level(lv))
-                if color is not None and j == self.swatch_column:
-                    it.setIcon(swatch_icon(color))
-                self.setItem(i, j, it)
+                    item.setToolTip(tip)
+                if level is not None:
+                    item.setForeground(theme.level(level))
+                if color is not None and column == self.swatch_column:
+                    item.setIcon(swatch_icon(color))
+                self.setItem(index, column, item)
         return True
 
     def fit(self, most: int = 8) -> None:
         fit_rows(self, most)
 
-    def changeEvent(self, e: QEvent) -> None:  # noqa: N802
-        super().changeEvent(e)
-        if e.type() == QEvent.Type.StyleChange:  # a theme switch: level colours follow
-            for i, row in enumerate(self._shown or []):
-                lv = row[4]
-                if lv is None:
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange:  # a theme switch: level colours follow
+            for index, row in enumerate(self._shown or []):
+                level = row[4]
+                if level is None:
                     continue
-                for j in range(self.columnCount()):
-                    it = self.item(i, j)
-                    if it is not None:
-                        it.setForeground(theme.level(lv))
+                for column in range(self.columnCount()):
+                    item = self.item(index, column)
+                    if item is not None:
+                        item.setForeground(theme.level(level))
 
-    def select_data(self, d: Hashable) -> None:
-        for i, row in enumerate(self._shown or []):
-            if row[1] == d:
-                self.selectRow(i)
+    def select_data(self, data: Hashable) -> None:
+        for index, row in enumerate(self._shown or []):
+            if row[1] == data:
+                self.selectRow(index)
                 return
         self.clearSelection()
 
-    def _pick(self, r: int) -> None:
-        if self._shown is not None and 0 <= r < len(self._shown):
-            self.picked.emit(self._shown[r][1])
+    def _pick(self, row: int) -> None:
+        if self._shown is not None and 0 <= row < len(self._shown):
+            self.picked.emit(self._shown[row][1])
 
 
 class Grid(QTableWidget):
@@ -790,13 +813,13 @@ class Grid(QTableWidget):
         columns: Sequence[str],
         *,
         tip: str,
-        lo: int = 0,
-        hi: int = 255,
+        low: int = 0,
+        high: int = 255,
         rows: Sequence[str] = (),
     ) -> None:
         super().__init__(len(rows), len(columns))
         _tip(self, tip)
-        self.lo, self.hi = lo, hi
+        self.lo, self.hi = low, high
         self.setHorizontalHeaderLabels(list(columns))
         if rows:
             self.setVerticalHeaderLabels(list(rows))
@@ -830,30 +853,30 @@ class Grid(QTableWidget):
             self.setRowCount(len(cells))
             if headers is not None:
                 self.setVerticalHeaderLabels(list(headers))
-            for r, row in enumerate(cells):
-                for c, text in enumerate(row):
-                    it = QTableWidgetItem(text)
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    on = editable if isinstance(editable, bool) else editable[c]
-                    if not on:
-                        it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                    if tips is not None and tips[r]:
-                        it.setToolTip(tips[r])
-                    self.setItem(r, c, it)
+            for row_index, row in enumerate(cells):
+                for column, text in enumerate(row):
+                    item = QTableWidgetItem(text)
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    is_editable = editable if isinstance(editable, bool) else editable[column]
+                    if not is_editable:
+                        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if tips is not None and tips[row_index]:
+                        item.setToolTip(tips[row_index])
+                    self.setItem(row_index, column, item)
         return True
 
     def fit(self, most: int = 10) -> None:
         fit_rows(self, most)
 
-    def _changed(self, it: QTableWidgetItem) -> None:
+    def _changed(self, item: QTableWidgetItem) -> None:
         try:
-            v = int(it.text().strip(), 0)
+            value = int(item.text().strip(), 0)
         except ValueError:
-            v = None
-        if v is None or not self.lo <= v <= self.hi:
+            value = None
+        if value is None or not self.lo <= value <= self.hi:
             self._shown = None  # the next sync puts the old value back
             return
-        self.edited.emit(it.row(), it.column(), v)
+        self.edited.emit(item.row(), item.column(), value)
 
 
 # ---- panels ------------------------------------------------------------------------------ #
@@ -895,21 +918,21 @@ def missing_tips(root: QWidget) -> list[QWidget]:
     """Controls under `root` (itself included) without a tooltip; a control's own parts
     (a spin box's line edit, a `Vec3`'s fields, a tab bar's scroll arrows) do not count."""
     out: list[QWidget] = []
-    for w in [root, *root.findChildren(QWidget)]:
-        if not isinstance(w, INTERACTIVE) or w.toolTip().strip():
+    for widget in [root, *root.findChildren(QWidget)]:
+        if not isinstance(widget, INTERACTIVE) or widget.toolTip().strip():
             continue
-        p, inside = w.parentWidget(), False
-        while p is not None and p is not root.parentWidget():
-            if isinstance(p, (*INTERACTIVE, Segmented, Vec3)) or _is_chrome(p):
+        parent, inside = widget.parentWidget(), False
+        while parent is not None and parent is not root.parentWidget():
+            if isinstance(parent, (*INTERACTIVE, Segmented, Vec3)) or _is_chrome(parent):
                 inside = True
                 break
-            p = p.parentWidget()
-        if not inside and not _is_chrome(w):
-            out.append(w)
+            parent = parent.parentWidget()
+        if not inside and not _is_chrome(widget):
+            out.append(widget)
     return out
 
 
-def _is_chrome(w: QWidget) -> bool:
+def _is_chrome(widget: QWidget) -> bool:
     """Scroll bars, header sections and the like: parts of a container, not controls."""
-    name = type(w).__name__
-    return name in {"QScrollBar", "QHeaderView", "QTabBar"} or w.objectName().startswith("qt_")
+    name = type(widget).__name__
+    return name in {"QScrollBar", "QHeaderView", "QTabBar"} or widget.objectName().startswith("qt_")

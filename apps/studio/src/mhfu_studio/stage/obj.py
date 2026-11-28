@@ -22,48 +22,53 @@ class ObjMesh:
 
     def corners(self) -> list[tuple[Vec3, Vec3, Vec3]]:
         return [
-            (self.positions[a], self.positions[b], self.positions[c]) for a, b, c in self.triangles
+            (self.positions[first_index], self.positions[second_index], self.positions[third_index])
+            for first_index, second_index, third_index in self.triangles
         ]
 
 
 def read_obj(path: Path) -> ObjMesh:
     """Only `v`, `vt` and `f` are read; a polygon is fanned from its first corner."""
     pos: list[Vec3] = []
-    uv: list[tuple[float, float]] = []
+    tex_coords: list[tuple[float, float]] = []
     corners: dict[tuple[int, int | None], int] = {}
     order: list[tuple[int, int | None]] = []
     tris: list[Triangle] = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        w = line.split()
-        if not w:
+        words = line.split()
+        if not words:
             continue
-        if w[0] == "v":
-            pos.append((float(w[1]), float(w[2]), float(w[3])))
-        elif w[0] == "vt":
-            uv.append((float(w[1]), float(w[2])))
-        elif w[0] == "f":
+        if words[0] == "v":
+            pos.append((float(words[1]), float(words[2]), float(words[3])))
+        elif words[0] == "vt":
+            tex_coords.append((float(words[1]), float(words[2])))
+        elif words[0] == "f":
             face = []
-            for token in w[1:]:
+            for token in words[1:]:
                 parts = token.split("/")
-                vi = _index(int(parts[0]), len(pos))
-                ti = _index(int(parts[1]), len(uv)) if len(parts) > 1 and parts[1] else None
-                key = (vi, ti)
+                position_index = _index(int(parts[0]), len(pos))
+                uv_index = (
+                    _index(int(parts[1]), len(tex_coords)) if len(parts) > 1 and parts[1] else None
+                )
+                key = (position_index, uv_index)
                 if key not in corners:
                     corners[key] = len(order)
                     order.append(key)
                 face.append(corners[key])
-            tris += [(face[0], face[k], face[k + 1]) for k in range(1, len(face) - 1)]
-    has_uv = any(ti is not None for _, ti in order)
+            tris += [(face[0], face[index], face[index + 1]) for index in range(1, len(face) - 1)]
+    has_uv = any(uv_index is not None for _, uv_index in order)
     return ObjMesh(
-        [pos[vi] for vi, _ in order],
-        [uv[ti] if ti is not None else (0.0, 0.0) for _, ti in order] if has_uv else None,
+        [pos[position_index] for position_index, _ in order],
+        [tex_coords[uv_index] if uv_index is not None else (0.0, 0.0) for _, uv_index in order]
+        if has_uv
+        else None,
         tris,
     )
 
 
-def _index(i: int, n: int) -> int:
+def _index(number: int, count: int) -> int:
     """OBJ indices count from 1; a negative one counts back from the last seen."""
-    k = i - 1 if i > 0 else n + i
-    if not 0 <= k < n:
-        raise ValueError(f"an OBJ face names element {i} of {n}")
-    return k
+    index = number - 1 if number > 0 else count + number
+    if not 0 <= index < count:
+        raise ValueError(f"an OBJ face names element {number} of {count}")
+    return index

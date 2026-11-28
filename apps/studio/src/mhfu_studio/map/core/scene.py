@@ -20,7 +20,7 @@ from mhfu.files import Extracted
 from mhfu.stage import stage_name, stage_title
 from mhp_formats.fu.stage import Hits, Tri
 from mhp_formats.pmo import Block, Budget, Material, Pmo
-from mhp_formats.psp.ge import Op, triangles
+from mhp_formats.psp.ge import Opcode, triangles
 from mhp_formats.tmh import Tmh
 
 from mhfu_studio.stage.collision import Plan
@@ -58,8 +58,8 @@ class SceneError(RuntimeError):
 
 def group_name(key: Key) -> str:
     """`group 8`; one of the props model (sub 2) is `group 8 (second model)`."""
-    sub, g = key
-    return f"group {g}" + (" (second model)" if sub else "")
+    sub, group = key
+    return f"group {group}" + (" (second model)" if sub else "")
 
 
 @dataclass
@@ -144,8 +144,12 @@ class MeshGroup:
         if not len(self.triangles) or not len(ids):
             return np.zeros(0, np.int64)
         inside = np.asarray(np.isin(self.triangles, ids).all(1))
-        pf = self.prim_of_face
-        out = [int(p) for p in np.unique(pf[inside]) if inside[pf == p].all()]
+        prim_of_face = self.prim_of_face
+        out = [
+            int(prim)
+            for prim in np.unique(prim_of_face[inside])
+            if inside[prim_of_face == prim].all()
+        ]
         return np.array(out, np.int64)
 
     def prim_faces(self, prims: Iterable[int]) -> Array:
@@ -157,12 +161,14 @@ class MeshGroup:
     def free_prims(self) -> Array:
         """Primitives that draw nothing (cleared, or degenerate as shipped)."""
         drawn = np.unique(self.prim_of_face)
-        big = np.array([p for p, (_, c) in enumerate(self.prims) if c >= 3], np.int64)
+        big = np.array(
+            [prim for prim, (_, tri_count) in enumerate(self.prims) if tri_count >= 3], np.int64
+        )
         return np.setdiff1d(big, drawn)
 
     def prim_capacity(self, prims: Iterable[int]) -> int:
         """Triangles a `pack` can put into those primitives."""
-        chosen = [int(p) for p in prims if 0 <= int(p) < len(self.prims)]
+        chosen = [int(prim) for prim in prims if 0 <= int(prim) < len(self.prims)]
         return self.block.budget(chosen).triangles if chosen else 0
 
 
@@ -203,7 +209,7 @@ class CollisionChunk:
         return np.nonzero((self.klass == CLIMB) & self.alive)[0]
 
     def cells_of(self, tri: int) -> list[int]:
-        return [i for i, members in enumerate(self.cells) if tri in members]
+        return [cell for cell, members in enumerate(self.cells) if tri in members]
 
     def vertical(self, tri: int) -> bool:
         return bool(abs(float(self.normals[tri][1])) < CLIMB_MAX_UP)
@@ -257,68 +263,81 @@ class MapScene:
 
     @property
     def terrain(self) -> list[MeshGroup]:
-        return [g for g in self.groups if g.sub == 0]
+        return [group for group in self.groups if group.sub == 0]
 
     @property
     def props(self) -> list[MeshGroup]:
-        return [g for g in self.groups if g.sub == 2]
+        return [group for group in self.groups if group.sub == 2]
 
     @property
     def floor(self) -> CollisionChunk | None:
-        return next((c for c in self.collision if c.index == 1), None)
+        return next((chunk for chunk in self.collision if chunk.index == 1), None)
 
     @property
     def walls(self) -> CollisionChunk | None:
-        return next((c for c in self.collision if c.index == 0), None)
+        return next((chunk for chunk in self.collision if chunk.index == 0), None)
 
     def group(self, sub: int, vg_rec: int) -> MeshGroup:
-        for g in self.groups:
-            if g.sub == sub and g.vg_rec == vg_rec:
-                return g
+        for group in self.groups:
+            if group.sub == sub and group.vg_rec == vg_rec:
+                return group
         raise KeyError((sub, vg_rec))
 
     def chunk(self, index: int) -> CollisionChunk:
-        for c in self.collision:
-            if c.index == index:
-                return c
+        for chunk in self.collision:
+            if chunk.index == index:
+                return chunk
         raise KeyError(index)
 
     def texture(self, slot: int | None) -> TextureImage | None:
-        return next((t for t in self.textures if t.index == slot), None)
+        return next((texture for texture in self.textures if texture.index == slot), None)
 
     def playable_bounds(self) -> tuple[Array, Array]:
         """The floor's box, else the near-field groups'; backdrop never counts."""
-        f = self.floor
-        if f is not None and f.n_triangles:
-            v = f.verts.reshape(-1, 3)
-            return v.min(0), v.max(0)
-        near = [g for g in self.groups if not g.backdrop and g.n_vertices]
+        floor = self.floor
+        if floor is not None and floor.n_triangles:
+            verts = floor.verts.reshape(-1, 3)
+            return verts.min(0), verts.max(0)
+        near = [group for group in self.groups if not group.backdrop and group.n_vertices]
         if not near:
             return np.zeros(3, np.float32), np.zeros(3, np.float32)
-        lo = np.min([g.positions.min(0) for g in near], 0)
-        hi = np.max([g.positions.max(0) for g in near], 0)
-        return lo, hi
+        low = np.min([group.positions.min(0) for group in near], 0)
+        high = np.max([group.positions.max(0) for group in near], 0)
+        return low, high
 
     def climbable(self) -> list[tuple[int, int]]:
         """(chunk, tri) of every climbable triangle."""
-        return [(c.index, int(t)) for c in self.collision for t in c.climbable()]
+        return [
+            (chunk.index, int(tri_index))
+            for chunk in self.collision
+            for tri_index in chunk.climbable()
+        ]
 
     def floor_height(self, x: float, z: float) -> float | None:
         """The highest walkable floor under (x, z), or None."""
-        f = self.floor
-        if f is None or not f.n_triangles:
+        floor = self.floor
+        if floor is None or not floor.n_triangles:
             return None
-        v = f.verts
-        p = np.array([x, z], np.float64)
-        a, b, c = v[:, 0, [0, 2]], v[:, 1, [0, 2]], v[:, 2, [0, 2]]
-        d0, d1, d2 = _edge(a, b, p), _edge(b, c, p), _edge(c, a, p)
-        inside = ((d0 >= 0) & (d1 >= 0) & (d2 >= 0)) | ((d0 <= 0) & (d1 <= 0) & (d2 <= 0))
-        idx = np.nonzero(inside & f.alive)[0]
-        n, d = f.normals[idx].astype(np.float64), f.plane_d[idx].astype(np.float64)
-        ok = np.abs(n[:, 1]) > 1e-6
+        verts = floor.verts
+        point = np.array([x, z], np.float64)
+        first, second, third = verts[:, 0, [0, 2]], verts[:, 1, [0, 2]], verts[:, 2, [0, 2]]
+        edge_first, edge_second, edge_third = (
+            _edge(first, second, point),
+            _edge(second, third, point),
+            _edge(third, first, point),
+        )
+        inside = ((edge_first >= 0) & (edge_second >= 0) & (edge_third >= 0)) | (
+            (edge_first <= 0) & (edge_second <= 0) & (edge_third <= 0)
+        )
+        inside_indices = np.nonzero(inside & floor.alive)[0]
+        normals, plane_offsets = (
+            floor.normals[inside_indices].astype(np.float64),
+            floor.plane_d[inside_indices].astype(np.float64),
+        )
+        ok = np.abs(normals[:, 1]) > 1e-6
         if not ok.any():
             return None
-        y = -(n[ok, 0] * x + n[ok, 2] * z + d[ok]) / n[ok, 1]
+        y = -(normals[ok, 0] * x + normals[ok, 2] * z + plane_offsets[ok]) / normals[ok, 1]
         return float(y.max())
 
     # re-derived from rebuilt bytes by the edit session
@@ -327,8 +346,10 @@ class MapScene:
         """Re-decode one PMO and swap its groups in place (same order, same keys)."""
         groups, mats, scale = _decode_pmo(sub, blob, self._playable(), self.notes)
         self.materials[sub], self.pmo_scale[sub] = mats, scale
-        by_key = {g.key: g for g in groups}
-        self.groups = [by_key.get(g.key, g) if g.sub == sub else g for g in self.groups]
+        by_key = {group.key: group for group in groups}
+        self.groups = [
+            by_key.get(group.key, group) if group.sub == sub else group for group in self.groups
+        ]
         self._resolve_textures(groups)
         return groups
 
@@ -340,24 +361,26 @@ class MapScene:
         if plan is None:
             self.collision = _decode_collision(self.file.chunks, self.surface_table)
             return
-        shipped = [len(c.tris) for c in self.file.chunks]
+        shipped = [len(chunk.tris) for chunk in self.file.chunks]
         self.collision = _decode_collision(
             plan.collision().chunks, self.surface_table, shipped, set(plan.deleted)
         )
 
     def _playable(self) -> tuple[Array, Array] | None:
-        f = self.floor
-        if f is None or not f.n_shipped:
+        floor = self.floor
+        if floor is None or not floor.n_shipped:
             return None
-        v = f.verts[: f.n_shipped].reshape(-1, 3)
-        return v.min(0), v.max(0)
+        verts = floor.verts[: floor.n_shipped].reshape(-1, 3)
+        return verts.min(0), verts.max(0)
 
     def _resolve_textures(self, groups: Iterable[MeshGroup]) -> None:
-        slots = {t.index for t in self.textures}
-        for g in groups:
-            if g.texture is not None and g.texture not in slots:
-                self.notes.append(f"{g.label} names texture slot {g.texture}, not in the bank")
-                g.texture = None
+        slots = {texture.index for texture in self.textures}
+        for group in groups:
+            if group.texture is not None and group.texture not in slots:
+                self.notes.append(
+                    f"{group.label} names texture slot {group.texture}, not in the bank"
+                )
+                group.texture = None
 
     def summary(self) -> str:
         lines = [
@@ -365,56 +388,65 @@ class MapScene:
             f"  fog {self.fog_rgba}   subs {self.sub_sizes}",
         ]
         for sub, label in ((0, "terrain"), (2, "props")):
-            gs = [g for g in self.groups if g.sub == sub]
+            sub_groups = [group for group in self.groups if group.sub == sub]
             lines.append(
-                f"  {label}: {len(gs)} groups, {sum(g.n_vertices for g in gs)} verts,"
-                f" {sum(g.n_faces for g in gs)} faces,"
-                f" pack budget {sum(g.budget.triangles for g in gs)} triangles"
+                f"  {label}: {len(sub_groups)} groups, "
+                f"{sum(group.n_vertices for group in sub_groups)} verts,"
+                f" {sum(group.n_faces for group in sub_groups)} faces,"
+                f" pack budget {sum(group.budget.triangles for group in sub_groups)} triangles"
             )
-        for c in self.collision:
+        for chunk in self.collision:
             kinds = " ".join(
-                f"{k}={int((c.klass == k).sum())}" for k in CLASSES if (c.klass == k).any()
+                f"{class_name}={int((chunk.klass == class_name).sum())}"
+                for class_name in CLASSES
+                if (chunk.klass == class_name).any()
             )
-            lines.append(f"  collision chunk {c.index}: {c.n_triangles} triangles  {kinds}")
+            lines.append(f"  collision chunk {chunk.index}: {chunk.n_triangles} triangles  {kinds}")
         lines.append(f"  textures: {len(self.textures)}")
-        for e in self.exits:
-            lines.append(f"  exit {e.index} -> {stage_title(e.target)}")
-        lines += [f"  note: {n}" for n in self.notes]
+        for stage_exit in self.exits:
+            lines.append(f"  exit {stage_exit.index} -> {stage_title(stage_exit.target)}")
+        lines += [f"  note: {note}" for note in self.notes]
         return "\n".join(lines)
 
 
-def _edge(a: Array, b: Array, p: Array) -> Array:
-    out: Array = (b[:, 0] - a[:, 0]) * (p[1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (p[0] - a[:, 0])
+def _edge(start: Array, end: Array, point: Array) -> Array:
+    out: Array = (end[:, 0] - start[:, 0]) * (point[1] - start[:, 1]) - (
+        end[:, 1] - start[:, 1]
+    ) * (point[0] - start[:, 0])
     return out
 
 
 def faces(block: Block) -> tuple[Array, Array, list[tuple[int, int]]]:
     """The triangles a block draws (degenerate ones left out), the primitive each comes from,
     and (type, index count) per primitive."""
-    vt = block.vertices.vtype
-    face_order = first = at = 0
+    vertex_type = block.vertices.vtype
+    face_order = first = cursor = 0
     tris: list[tuple[int, int, int]] = []
     owner: list[int] = []
     prims: list[tuple[int, int]] = []
-    for c in block.commands:
-        if c.op == Op.FFACE:
-            face_order = c.arg & 1
-        elif c.op == Op.VADDR:
-            first = c.arg
-        elif c.op == Op.PRIM:
-            prim, count = c.arg >> 16 & 7, c.arg & 0xFFFF
-            p = len(prims)
+    for command in block.commands:
+        if command.op == Opcode.FFACE:
+            face_order = command.arg & 1
+        elif command.op == Opcode.VADDR:
+            first = command.arg
+        elif command.op == Opcode.PRIM:
+            prim, count = command.arg >> 16 & 7, command.arg & 0xFFFF
+            prim_count = len(prims)
             prims.append((prim, count))
-            if vt.index:
-                idx: Sequence[int] = block.indices[at : at + count]
-                at += count
+            if vertex_type.index:
+                indices: Sequence[int] = block.indices[cursor : cursor + count]
+                cursor += count
             else:
-                idx = range(count)
-            for a, b, d in triangles(prim, idx, face_order):
-                if a != b and b != d and a != d:
-                    tris.append((a + first, b + first, d + first))
-                    owner.append(p)
-            if not vt.index:
+                indices = range(count)
+            for corner_first, corner_second, corner_third in triangles(prim, indices, face_order):
+                if (
+                    corner_first != corner_second
+                    and corner_second != corner_third
+                    and corner_first != corner_third
+                ):
+                    tris.append((corner_first + first, corner_second + first, corner_third + first))
+                    owner.append(prim_count)
+            if not vertex_type.index:
                 first += count
     if not tris:
         return np.zeros((0, 3), np.int32), np.zeros(0, np.int32), prims
@@ -424,33 +456,33 @@ def faces(block: Block) -> tuple[Array, Array, list[tuple[int, int]]]:
 def weld_components(positions: Array, tris: Array) -> tuple[Array, int]:
     """Connected components after welding vertices that share a position; a vertex no face
     draws is its own. Returns (component per vertex, count)."""
-    n = len(positions)
-    if n == 0:
+    count = len(positions)
+    if count == 0:
         return np.zeros(0, np.int32), 0
     _, weld = np.unique(np.round(positions, 3), axis=0, return_inverse=True)
     weld = weld.reshape(-1).astype(np.int64)
     parent = np.arange(int(weld.max()) + 1, dtype=np.int64)
 
-    def find(a: Array) -> Array:
+    def find(nodes: Array) -> Array:
         while True:  # path halving, vectorised until stable
-            p = parent[a]
-            gp = parent[p]
-            if np.array_equal(p, gp):
-                return p
-            parent[a] = gp
-            a = gp
+            roots = parent[nodes]
+            grandparent = parent[roots]
+            if np.array_equal(roots, grandparent):
+                return roots
+            parent[nodes] = grandparent
+            nodes = grandparent
 
     if len(tris):
         edges = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], 0)
         edges = weld[edges]
         edges = edges[edges[:, 0] != edges[:, 1]]
         while len(edges):
-            ra, rb = find(edges[:, 0]), find(edges[:, 1])
-            lo, hi = np.minimum(ra, rb), np.maximum(ra, rb)
-            changed = lo != hi
+            root_first, root_second = find(edges[:, 0]), find(edges[:, 1])
+            low, high = np.minimum(root_first, root_second), np.maximum(root_first, root_second)
+            changed = low != high
             if not changed.any():
                 break
-            np.minimum.at(parent, hi[changed], lo[changed])
+            np.minimum.at(parent, high[changed], low[changed])
     _, comp = np.unique(find(weld), return_inverse=True)
     comp = comp.reshape(-1).astype(np.int32)
     return comp, int(comp.max()) + 1
@@ -463,50 +495,63 @@ def _decode_pmo(
         return [], [], (1.0, 1.0, 1.0)
     pmo = Pmo.from_bytes(blob)
     out, seen = [], set()
-    for g, group in enumerate(pmo.groups()):
+    for group_index, group in enumerate(pmo.groups()):
         if id(group.block) in seen:
-            notes.append(f"sub{sub} g{g} shares its GE block with an earlier group")
+            notes.append(f"sub{sub} g{group_index} shares its GE block with an earlier group")
             continue
         seen.add(id(group.block))
-        out.append(_decode_group(sub, g, pmo, playable, notes))
+        out.append(_decode_group(sub, group_index, pmo, playable, notes))
     return out, pmo.materials, pmo.scale
 
 
 def _decode_group(
-    sub: int, g: int, pmo: Pmo, playable: tuple[Array, Array] | None, notes: list[str]
+    sub: int, group_index: int, pmo: Pmo, playable: tuple[Array, Array] | None, notes: list[str]
 ) -> MeshGroup:
-    block = pmo.groups()[g].block
-    v = block.vertices
-    vt = v.vtype
-    n = len(v)
-    step = vt.morph_count
-    if n and not vt.through:
-        pos = np.asarray(v.positions(pmo.scale), np.float32).reshape(-1, 3)[::step]
+    block = pmo.groups()[group_index].block
+    vertices = block.vertices
+    vertex_type = vertices.vtype
+    count = len(vertices)
+    step = vertex_type.morph_count
+    if count and not vertex_type.through:
+        pos = np.asarray(vertices.positions(pmo.scale), np.float32).reshape(-1, 3)[::step]
     else:
-        pos = np.zeros((n, 3), np.float32)
-        if n:
-            notes.append(f"sub{sub} g{g}: screen-space positions, not decoded")
-    uvs = np.asarray(v.uvs(), np.float32).reshape(-1, 2)[::step] if n and vt.texture else None
-    cols = np.asarray(v.colors(), np.uint8).reshape(-1, 4)[::step] if n and v.color else None
+        pos = np.zeros((count, 3), np.float32)
+        if count:
+            notes.append(f"sub{sub} g{group_index}: screen-space positions, not decoded")
+    uvs = (
+        np.asarray(vertices.uvs(), np.float32).reshape(-1, 2)[::step]
+        if count and vertex_type.texture
+        else None
+    )
+    cols = (
+        np.asarray(vertices.colors(), np.uint8).reshape(-1, 4)[::step]
+        if count and vertices.color
+        else None
+    )
     tris, owner, prims = faces(block)
-    mat = pmo.material(g)
-    material = next((k for k, m in enumerate(pmo.materials) if m is mat), None)
+    mat = pmo.material(group_index)
+    material = next(
+        (index for index, material in enumerate(pmo.materials) if material is mat), None
+    )
     if material is None:
-        notes.append(f"sub{sub} g{g}: its material remap points past the table")
+        notes.append(f"sub{sub} g{group_index}: its material remap points past the table")
     texture = mat.texture if mat is not None else None
     untextured = texture == UNTEXTURED
     backdrop = False
-    if n and playable is not None:
-        lo, hi = playable
-        gl, gh = pos.min(0), pos.max(0)
-        m = BACKDROP_MARGIN
+    if count and playable is not None:
+        low, high = playable
+        bounds_low, bounds_high = pos.min(0), pos.max(0)
+        margin = BACKDROP_MARGIN
         backdrop = bool(
-            gl[0] < lo[0] - m or gh[0] > hi[0] + m or gl[2] < lo[2] - m or gh[2] > hi[2] + m
+            bounds_low[0] < low[0] - margin
+            or bounds_high[0] > high[0] + margin
+            or bounds_low[2] < low[2] - margin
+            or bounds_high[2] > high[2] + margin
         )
     comp, ncomp = weld_components(pos, tris)
     return MeshGroup(
         sub,
-        g,
+        group_index,
         block,
         material,
         None if untextured else texture,
@@ -527,15 +572,15 @@ def _decode_textures(blob: bytes, notes: list[str]) -> list[TextureImage]:
     if not Tmh.sniff(blob):
         return []
     out = []
-    for k, img in enumerate(Tmh.from_bytes(blob).images):
+    for slot, img in enumerate(Tmh.from_bytes(blob).images):
         try:
             rgba = img.decode()
-        except (NotImplementedError, ValueError) as e:
-            notes.append(f"texture slot {k}: {e}")
+        except (NotImplementedError, ValueError) as error:
+            notes.append(f"texture slot {slot}: {error}")
             continue
         pixels = np.frombuffer(rgba, np.uint8).reshape(img.height, img.width, 4).copy()
         colours = img.clut.entries if img.clut else None
-        out.append(TextureImage(k, img.width, img.height, pixels, img.mode, colours))
+        out.append(TextureImage(slot, img.width, img.height, pixels, img.mode, colours))
     return out
 
 
@@ -544,16 +589,18 @@ def classify(
 ) -> Array:
     """Per-triangle class. Sink and wade describe what the hunter stands in (flat surfaces),
     so they never outrank a wall; CLIMB is assigned last."""
-    t = len(flags)
+    tri_count = len(flags)
     sid = (flags & 0xFF).astype(np.uint8)
     mat = ((flags >> 8) & 0xFF).astype(np.uint8)
-    klass = np.full(t, WALL, dtype="<U5")
-    vertical = np.abs(normals[:, 1]) < CLIMB_MAX_UP if t else np.zeros(0, bool)
+    klass = np.full(tri_count, WALL, dtype="<U5")
+    vertical = np.abs(normals[:, 1]) < CLIMB_MAX_UP if tri_count else np.zeros(0, bool)
     if chunk == 1:
         klass[~vertical] = FLOOR
-    if surface_table and t:
+    if surface_table and tri_count:
         table = list(surface_table)
-        bits = np.array([table[s] if s < len(table) else 0 for s in sid], np.uint32)
+        bits = np.array(
+            [table[surface_id] if surface_id < len(table) else 0 for surface_id in sid], np.uint32
+        )
         klass[~vertical & ((bits & SURF_WADE) != 0)] = WADE
         klass[~vertical & ((bits & SURF_SINK) != 0) & ((bits & SURF_WADE) == 0)] = SINK
     klass[vertical & np.isin(mat, CLIMB_MATERIALS)] = CLIMB
@@ -567,34 +614,34 @@ def _decode_collision(
     deleted: set[tuple[int, int]] | None = None,
 ) -> list[CollisionChunk]:
     out = []
-    for ci, hits in enumerate(chunks):
+    for chunk_index, hits in enumerate(chunks):
         tris: list[Tri] = hits.tris
-        t = len(tris)
+        tri_count = len(tris)
         verts = np.array([(x.v0, x.v1, x.v2) for x in tris], np.float32).reshape(-1, 3, 3)
         normals = np.array([x.normal for x in tris], np.float32).reshape(-1, 3)
-        plane_d = np.array([x.plane_d for x in tris], np.float32)
+        plane_offsets = np.array([x.plane_d for x in tris], np.float32)
         flags = np.array([x.flags.word for x in tris], np.uint32)
-        alive = np.ones(t, bool)
-        for c, k in deleted or ():
-            if c == ci and k < t:
-                alive[k] = False
+        alive = np.ones(tri_count, bool)
+        for deleted_chunk, tri_index in deleted or ():
+            if deleted_chunk == chunk_index and tri_index < tri_count:
+                alive[tri_index] = False
         out.append(
             CollisionChunk(
-                ci,
+                chunk_index,
                 verts,
                 normals,
-                plane_d,
+                plane_offsets,
                 flags,
                 (flags & 0xFF).astype(np.uint8),
                 ((flags >> 8) & 0xFF).astype(np.uint8),
                 (flags >> 16).astype(np.uint16),
-                classify(ci, normals, flags, surface_table),
+                classify(chunk_index, normals, flags, surface_table),
                 hits.grid,
                 hits.cell,
                 hits.origin,
                 [list(run) for run in hits.cells],
                 alive,
-                t if shipped is None else shipped[ci],
+                tri_count if shipped is None else shipped[chunk_index],
             )
         )
     return out
@@ -610,14 +657,14 @@ def build(
     notes: Sequence[str] = (),
 ) -> MapScene:
     """A scene of a stage file and what its overlay says about it."""
-    st = file.stage
-    if st.collision is None and not st.terrain:
+    stage_data = file.stage
+    if stage_data.collision is None and not stage_data.terrain:
         raise SceneError(f"{file.label} is a placeholder ({len(file.data)} bytes)")
-    env = st.environment
+    env = stage_data.environment
     fog = env.fog_rgba if env is not None else [0, 0, 0, 255]
     table = list(surface_table) if surface_table is not None else None
     collision = _decode_collision(file.chunks, table)
-    floor = next((c for c in collision if c.index == 1 and c.n_triangles), None)
+    floor = next((chunk for chunk in collision if chunk.index == 1 and chunk.n_triangles), None)
     playable = (
         None
         if floor is None
@@ -628,9 +675,9 @@ def build(
     materials: dict[int, list[Material]] = {}
     scale: dict[int, Vec3] = {}
     for sub in MESHES:
-        gs, mats, sc = _decode_pmo(sub, file.entry(sub), playable, out)
-        groups += gs
-        materials[sub], scale[sub] = mats, sc
+        sub_groups, mats, sub_scale = _decode_pmo(sub, file.entry(sub), playable, out)
+        groups += sub_groups
+        materials[sub], scale[sub] = mats, sub_scale
     scene = MapScene(
         file.number,
         name or stage_name(file.number),
@@ -656,31 +703,33 @@ def open_stage(game: Extracted, stage: int) -> MapScene:
     try:
         file = StageFile.read(game, stage)
         file.stage  # noqa: B018  # parse now, so a bad file fails here
-    except (OSError, ValueError) as e:
-        raise SceneError(f"st{stage:03d}: {e}") from None
+    except (OSError, ValueError) as error:
+        raise SceneError(f"st{stage:03d}: {error}") from None
     notes: list[str] = []
     exits: list[ExitRecord] = []
     spheres: list[Sphere] = []
     table = None
     try:
-        ov = S.StageOverlay.read(game, stage)
-        ids = [t.flags.surface_id for h in file.chunks for t in h.tris]
-        table = ov.surface_table(count=max(ids) + 1 if ids else 1)
+        overlay = S.StageOverlay.read(game, stage)
+        ids = [tri.flags.surface_id for hits in file.chunks for tri in hits.tris]
+        table = overlay.surface_table(count=max(ids) + 1 if ids else 1)
         exits = [
             ExitRecord(
-                i,
-                e.target,
-                stage_name(e.target),
-                e.flag,
-                e.trigger,
-                e.radius,
-                e.height,
-                e.dest,
-                e.yaw,
+                index,
+                stage_exit.target,
+                stage_name(stage_exit.target),
+                stage_exit.flag,
+                stage_exit.trigger,
+                stage_exit.radius,
+                stage_exit.height,
+                stage_exit.dest,
+                stage_exit.yaw,
             )
-            for i, e in enumerate(ov.exits())
+            for index, stage_exit in enumerate(overlay.exits())
         ]
-        spheres = [Sphere(s.id, s.position, s.radius) for s in ov.spheres()]
-    except (OSError, ValueError) as e:
-        notes.append(f"overlay: {e}")
+        spheres = [
+            Sphere(sphere.id, sphere.position, sphere.radius) for sphere in overlay.spheres()
+        ]
+    except (OSError, ValueError) as error:
+        notes.append(f"overlay: {error}")
     return build(file, exits=exits, spheres=spheres, surface_table=table, notes=notes)

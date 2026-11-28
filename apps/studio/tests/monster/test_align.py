@@ -29,19 +29,32 @@ def events(entry: int, *attacks: list) -> dict:
     return {"present": True, "entries": [{"entry": entry, "gates": [], "attacks": list(attacks)}]}
 
 
-def codes(a):
-    return {f.code: f.level for f in a.findings}
+def codes(alignment):
+    return {finding.code: finding.level for finding in alignment.findings}
 
 
 def test_headline(make, species, make_pair):
-    m = make(MOVE)
-    a = AL.align(m, "lunge", species([make_pair(1, 4, event_frames=[40.0, 60.0])]))
-    assert "checks frames 40, 60" in a.headline and "on the 40 check (+1.0)" in a.headline
-    a = AL.align(m, "lunge", species([make_pair(1, 4, event_frames=[50.0])]))
-    assert "9.0 frame(s) early" in a.headline and codes(a)["IMPACT_OFF_GATE"] == "warning"
-    a = AL.align(m, "lunge", species([make_pair(1, 4)]))
-    assert "only the clip's length" not in a.headline and "nothing has to line up" in a.headline
-    assert codes(a)["NO_FIXED_FRAMES"] == "info" and codes(a)["ENDS_ON_CLIP"] == "info"
+    port_manifest = make(MOVE)
+    alignment = AL.align(
+        port_manifest, "lunge", species([make_pair(1, 4, event_frames=[40.0, 60.0])])
+    )
+    assert (
+        "checks frames 40, 60" in alignment.headline
+        and "on the 40 check (+1.0)" in alignment.headline
+    )
+    alignment = AL.align(port_manifest, "lunge", species([make_pair(1, 4, event_frames=[50.0])]))
+    assert (
+        "9.0 frame(s) early" in alignment.headline
+        and codes(alignment)["IMPACT_OFF_GATE"] == "warning"
+    )
+    alignment = AL.align(port_manifest, "lunge", species([make_pair(1, 4)]))
+    assert (
+        "only the clip's length" not in alignment.headline
+        and "nothing has to line up" in alignment.headline
+    )
+    assert (
+        codes(alignment)["NO_FIXED_FRAMES"] == "info" and codes(alignment)["ENDS_ON_CLIP"] == "info"
+    )
 
 
 def test_timing_words():
@@ -58,142 +71,178 @@ def test_timing_words():
 
 
 def test_no_impact(make, species, make_pair):
-    m = make(MOVE.replace("impact_frame = 41\n", ""))
-    a = AL.align(m, "lunge", species([make_pair(1, 4, event_frames=[40.0])]))
-    assert "has no impact frame yet" in a.headline
-    a = AL.align(m, "lunge", species([make_pair(1, 4)]))
-    assert "only the clip's length matters" in a.headline
+    port_manifest = make(MOVE.replace("impact_frame = 41\n", ""))
+    alignment = AL.align(port_manifest, "lunge", species([make_pair(1, 4, event_frames=[40.0])]))
+    assert "has no impact frame yet" in alignment.headline
+    alignment = AL.align(port_manifest, "lunge", species([make_pair(1, 4)]))
+    assert "only the clip's length matters" in alignment.headline
 
 
 def test_gates(make, species, make_pair):
-    si = species([make_pair(1, 4, event_frames=[40.0, 110.0], window_frames=[-5.0, 130.0])])
-    a = AL.align(make(MOVE), "lunge", si)
-    gate = next(f for f in a.findings if f.code == "GATE_BEYOND_CLIP")
+    species_intel = species(
+        [make_pair(1, 4, event_frames=[40.0, 110.0], window_frames=[-5.0, 130.0])]
+    )
+    alignment = AL.align(make(MOVE), "lunge", species_intel)
+    gate = next(finding for finding in alignment.findings if finding.code == "GATE_BEYOND_CLIP")
     assert gate.level == "error" and "frames 110, 130 but the clip ends at 100" in gate.message
-    assert sorted(mk.frame for mk in a.markers if mk.unreachable) == [110.0, 120.0, 130.0]
-    assert a.gates == [-5.0, 40.0, 110.0, 130.0]
-    assert a.marker_map()[110.0] == "110" and a.marker_map()[41.0] == "impact"
-    assert not AL.align(make(MOVE), "lunge", si, clip_frames=200).errors
+    assert sorted(marker.frame for marker in alignment.markers if marker.unreachable) == [
+        110.0,
+        120.0,
+        130.0,
+    ]
+    assert alignment.gates == [-5.0, 40.0, 110.0, 130.0]
+    assert alignment.marker_map()[110.0] == "110" and alignment.marker_map()[41.0] == "impact"
+    assert not AL.align(make(MOVE), "lunge", species_intel, clip_frames=200).errors
 
 
 def test_entry_events(make, species, make_pair):
-    m, pair = make(MOVE), make_pair(1, 4)
-    si = species([pair], events=events(6, [7, 120.0], [8, 120.0], [9, 40.0]))
-    a = AL.align(m, "lunge", si)  # the clip is pinned at entry 6 and ends at 100
-    late = next(f for f in a.findings if f.code == "GATE_BEYOND_CLIP")
+    port_manifest, pair = make(MOVE), make_pair(1, 4)
+    species_intel = species([pair], events=events(6, [7, 120.0], [8, 120.0], [9, 40.0]))
+    alignment = AL.align(
+        port_manifest, "lunge", species_intel
+    )  # the clip is pinned at entry 6 and ends at 100
+    late = next(finding for finding in alignment.findings if finding.code == "GATE_BEYOND_CLIP")
     assert late.level == "error"
     assert (
         "animation events spawn attacks 7, 8 at frame 120 but the clip ends at 100" in late.message
     )
     assert "those attacks never spawn" in late.message
-    info = next(f for f in a.findings if f.code == "EVENT_ATTACKS")
+    info = next(finding for finding in alignment.findings if finding.code == "EVENT_ATTACKS")
     assert "attacks 7, 8, 9 at frames 40, 120, for whatever clip plays there" in info.message
-    gates = {mk.frame: mk for mk in a.markers if mk.kind == AL.GATE}
+    gates = {marker.frame: marker for marker in alignment.markers if marker.kind == AL.GATE}
     assert (gates[40.0].label, gates[40.0].unreachable) == ("atk9", False)
     assert (gates[120.0].label, gates[120.0].unreachable) == ("atk7,8", True)
-    assert a.gates == [40.0, 120.0]
-    assert not AL.align(m, "lunge", si, clip_frames=200).errors
+    assert alignment.gates == [40.0, 120.0]
+    assert not AL.align(port_manifest, "lunge", species_intel, clip_frames=200).errors
 
 
 def test_entry_events_are_keyed_by_the_entry(make, species, make_pair):
-    m, pair = make(MOVE), make_pair(1, 4, event_frames=[40.0])
+    port_manifest, pair = make(MOVE), make_pair(1, 4, event_frames=[40.0])
     elsewhere = species([pair], events=events(5, [7, 120.0]))
-    assert "EVENT_ATTACKS" not in codes(AL.align(m, "lunge", elsewhere))
+    assert "EVENT_ATTACKS" not in codes(AL.align(port_manifest, "lunge", elsewhere))
     one = species([pair], events=events(6, [7, 120.0]))
-    late = next(f for f in AL.align(m, "lunge", one).findings if f.code == "GATE_BEYOND_CLIP")
+    late = next(
+        finding
+        for finding in AL.align(port_manifest, "lunge", one).findings
+        if finding.code == "GATE_BEYOND_CLIP"
+    )
     assert "attack 7 at frame 120 but" in late.message
     assert "that attack never spawns" in late.message
-    unpinned = AL.align_pair(m, 1, 4, one, clip_frames=100)
+    unpinned = AL.align_pair(port_manifest, 1, 4, one, clip_frames=100)
     assert "EVENT_ATTACKS" not in codes(unpinned)
-    pinned = AL.align_pair(m, 1, 4, one, slot=6, clip_frames=100)
+    pinned = AL.align_pair(port_manifest, 1, 4, one, slot=6, clip_frames=100)
     assert codes(pinned)["GATE_BEYOND_CLIP"] == "error"
 
 
 def test_entry_events_without_a_handler(make, species, make_pair):
-    m, ev = make(MOVE), events(6, [7, 120.0])
-    inline = species([make_pair(1, 4, handler=None)], events=ev)
-    assert codes(AL.align(m, "lunge", inline))["GATE_BEYOND_CLIP"] == "error"
-    unknown = AL.align_pair(m, 3, 3, species([], events=ev), slot=6, clip_frames=100)
+    port_manifest, event_table = make(MOVE), events(6, [7, 120.0])
+    inline = species([make_pair(1, 4, handler=None)], events=event_table)
+    assert codes(AL.align(port_manifest, "lunge", inline))["GATE_BEYOND_CLIP"] == "error"
+    unknown = AL.align_pair(
+        port_manifest, 3, 3, species([], events=event_table), slot=6, clip_frames=100
+    )
     assert codes(unknown)["GATE_BEYOND_CLIP"] == "error" and "neither" in unknown.headline
 
 
 def test_entry_events_the_code_does_not_frame(make, species, make_pair):
-    m, pair = make(MOVE), make_pair(1, 4)
-    a = AL.align(m, "lunge", species([pair], events=events(6, [7, None], [8, 20.0])))
-    info = next(f for f in a.findings if f.code == "EVENT_ATTACKS")
+    port_manifest, pair = make(MOVE), make_pair(1, 4)
+    alignment = AL.align(
+        port_manifest, "lunge", species([pair], events=events(6, [7, None], [8, 20.0]))
+    )
+    info = next(finding for finding in alignment.findings if finding.code == "EVENT_ATTACKS")
     assert "attack 8 at frame 20; 1 behind a frame read from data" in info.message
-    a = AL.align(m, "lunge", species([pair], events=events(6, [7, None])))
-    info = next(f for f in a.findings if f.code == "EVENT_ATTACKS")
+    alignment = AL.align(port_manifest, "lunge", species([pair], events=events(6, [7, None])))
+    info = next(finding for finding in alignment.findings if finding.code == "EVENT_ATTACKS")
     assert "spawn no attack at a known frame, 1 behind a frame read from data" in info.message
-    assert not a.errors and not [mk for mk in a.markers if mk.kind == AL.GATE]
+    assert not alignment.errors and not [
+        marker for marker in alignment.markers if marker.kind == AL.GATE
+    ]
 
 
 def test_events_absent_from_an_old_document(make, species, make_pair):
-    a = AL.align(make(MOVE), "lunge", species([make_pair(1, 4)]))
-    assert codes(a)["EVENTS_ABSENT"] == "info"
+    alignment = AL.align(make(MOVE), "lunge", species([make_pair(1, 4)]))
+    assert codes(alignment)["EVENTS_ABSENT"] == "info"
     empty = species([make_pair(1, 4)], events={"present": False, "entries": []})
     assert "EVENTS_ABSENT" not in codes(AL.align(make(MOVE), "lunge", empty))
 
 
 def test_ends_on(make, species, make_pair):
-    m = make(MOVE)
+    port_manifest = make(MOVE)
     budget = {"gated": True, "phase0_seeds": [150], "post_hook_owns": False}
-    a = AL.align(m, "lunge", species([make_pair(1, 4, ends_on="budget", budget=budget)]))
-    ends = next(f for f in a.findings if f.code == "ENDS_ON_BUDGET")
+    alignment = AL.align(
+        port_manifest, "lunge", species([make_pair(1, 4, ends_on="budget", budget=budget)])
+    )
+    ends = next(finding for finding in alignment.findings if finding.code == "ENDS_ON_BUDGET")
     assert (
         ends.level == "warning"
         and "RE-SEEDS the budget in its phase-0 block with 150" in ends.message
     )
-    a = AL.align(m, "lunge", species([make_pair(1, 4, ends_on="cursor")]))
-    assert codes(a)["ENDS_ON_CURSOR"] == "warning"
+    alignment = AL.align(port_manifest, "lunge", species([make_pair(1, 4, ends_on="cursor")]))
+    assert codes(alignment)["ENDS_ON_CURSOR"] == "warning"
 
 
 def test_census(make, species, make_pair):
-    m = make(MOVE)
+    port_manifest = make(MOVE)
     never = species([make_pair(1, 4, measured={"entered": 0})], census=True)
-    assert codes(AL.align(m, "lunge", never))["NEVER_ENTERED"] == "error"
+    assert codes(AL.align(port_manifest, "lunge", never))["NEVER_ENTERED"] == "error"
     allowed = make(MOVE.replace('clip = "lunge"\n', 'clip = "lunge"\nallow_unentered = true\n'))
     assert codes(AL.align(allowed, "lunge", never))["NEVER_ENTERED"] == "warning"
-    absent = codes(AL.align(m, "lunge", species([make_pair(1, 4)])))
+    absent = codes(AL.align(port_manifest, "lunge", species([make_pair(1, 4)])))
     assert absent["UNMEASURED"] == "warning" and "NEVER_ENTERED" not in absent
     used = species(
         [make_pair(1, 4, measured={"entered": 9, "dwell_ticks": 2.0, "move_per_tick": 300.0})],
         census=True,
     )
-    c = codes(AL.align(m, "lunge", used))
-    assert c["DWELL"] == "info" and c["SHORT_DWELL"] == "warning"
+    finding_codes = codes(AL.align(port_manifest, "lunge", used))
+    assert finding_codes["DWELL"] == "info" and finding_codes["SHORT_DWELL"] == "warning"
 
 
 def test_effects(make, species, make_pair):
-    m = make(MOVE)
-    si = species([make_pair(1, 4, effects=EFFECTS)])
+    port_manifest = make(MOVE)
+    species_intel = species([make_pair(1, 4, effects=EFFECTS)])
     rig = AL.PortRig(36, driven={37}, vertices={37: 12})
-    a = AL.align(m, "lunge", si, clip_frames=50, rig=rig)
-    c = codes(a)
-    assert c["HOST_EFFECTS"] == "info" and c["EFFECT_BEYOND_CLIP"] == "warning"
-    assert c["EFFECT_BONE_RANGE"] == "error" and c["EFFECT_BONE_UNDRIVEN"] == "warning"
-    assert c["OUR_EFFECT_BEYOND_CLIP"] == "warning"
-    hosts = next(f for f in a.findings if f.code == "EFFECT_BONES_ARE_THE_HOSTS")
+    alignment = AL.align(port_manifest, "lunge", species_intel, clip_frames=50, rig=rig)
+    finding_codes = codes(alignment)
+    assert (
+        finding_codes["HOST_EFFECTS"] == "info" and finding_codes["EFFECT_BEYOND_CLIP"] == "warning"
+    )
+    assert (
+        finding_codes["EFFECT_BONE_RANGE"] == "error"
+        and finding_codes["EFFECT_BONE_UNDRIVEN"] == "warning"
+    )
+    assert finding_codes["OUR_EFFECT_BEYOND_CLIP"] == "warning"
+    hosts = next(
+        finding for finding in alignment.findings if finding.code == "EFFECT_BONES_ARE_THE_HOSTS"
+    )
     assert "joint 3, no geometry, NOT ANIMATED" in hosts.message
-    kinds = {mk.kind for mk in a.markers}
+    kinds = {marker.kind for marker in alignment.markers}
     assert {AL.EFFECT, AL.OURS, AL.IMPACT} <= kinds
-    assert codes(AL.align(m, "lunge", si, rig=AL.PortRig(30)))["OUR_EFFECT_BONE_RANGE"] == "error"
+    assert (
+        codes(AL.align(port_manifest, "lunge", species_intel, rig=AL.PortRig(30)))[
+            "OUR_EFFECT_BONE_RANGE"
+        ]
+        == "error"
+    )
 
 
 def test_without_intel(make, species):
-    m = make(MOVE)
-    a = AL.align(m, "lunge")
-    assert codes(a) == {"INTEL_ABSENT": "warning"} and "em75" in a.headline
-    a = AL.align_pair(m, 3, 3, species([]))
-    assert "neither the overlay's jump tables nor the census" in a.headline
+    port_manifest = make(MOVE)
+    alignment = AL.align(port_manifest, "lunge")
+    assert codes(alignment) == {"INTEL_ABSENT": "warning"} and "em75" in alignment.headline
+    alignment = AL.align_pair(port_manifest, 3, 3, species([]))
+    assert "neither the overlay's jump tables nor the census" in alignment.headline
 
 
 def test_align_all(make, species, make_pair):
-    m = make(MOVE)
-    out = AL.align_all(m, species([make_pair(1, 4, event_frames=[90.0])]), clip_frames={6: 80})
-    assert [a.move for a in out] == ["lunge"] and out[0].frames == 80 and out[0].errors
+    port_manifest = make(MOVE)
+    out = AL.align_all(
+        port_manifest, species([make_pair(1, 4, event_frames=[90.0])]), clip_frames={6: 80}
+    )
+    assert (
+        [alignment.move for alignment in out] == ["lunge"] and out[0].frames == 80 and out[0].errors
+    )
     with pytest.raises(KeyError, match="no move named"):
-        AL.align(m, "bite")
+        AL.align(port_manifest, "bite")
     assert "lunge -> (1,4)  clip lunge" in out[0].report()
 
 
@@ -205,18 +254,30 @@ def test_port_rig():
 
 
 def test_em75_events(em75, make):
-    m = make(MOVE)
-    a = AL.align_pair(m, 3, 4, em75, slot=41, clip_frames=100)
-    late = next(f for f in a.findings if f.code == "GATE_BEYOND_CLIP" and "events" in f.message)
+    port_manifest = make(MOVE)
+    alignment = AL.align_pair(port_manifest, 3, 4, em75, slot=41, clip_frames=100)
+    late = next(
+        finding
+        for finding in alignment.findings
+        if finding.code == "GATE_BEYOND_CLIP" and "events" in finding.message
+    )
     assert "attack 3 at frame 120 but the clip ends at 100" in late.message
-    assert [mk.frame for mk in a.markers if mk.label.startswith("atk")] == [90.0, 120.0]
-    assert not [f for f in AL.align_pair(m, 3, 4, em75, slot=41, clip_frames=260).errors]
-    assert "EVENT_ATTACKS" not in codes(AL.align_pair(m, 3, 4, em75, slot=61, clip_frames=100))
+    assert [marker.frame for marker in alignment.markers if marker.label.startswith("atk")] == [
+        90.0,
+        120.0,
+    ]
+    assert not [
+        finding
+        for finding in AL.align_pair(port_manifest, 3, 4, em75, slot=41, clip_frames=260).errors
+    ]
+    assert "EVENT_ATTACKS" not in codes(
+        AL.align_pair(port_manifest, 3, 4, em75, slot=61, clip_frames=100)
+    )
 
 
 def test_em75(em75):
-    p = em75.pair(1, 4)
-    assert p is not None and p.handler is not None
-    timed = [q for q in em75 if q.tested_frames]
+    pair = em75.pair(1, 4)
+    assert pair is not None and pair.handler is not None
+    timed = [pair for pair in em75 if pair.tested_frames]
     assert len(em75) == 242 and len(timed) > 100
-    assert all(e.frame is not None for e in em75.framed_effects())
+    assert all(effect.frame is not None for effect in em75.framed_effects())

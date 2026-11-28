@@ -122,10 +122,18 @@ def row_of(view: BrainView, key: Key | None) -> int | None:
     return view.routine_row.get(routine)
 
 
-def dead_ids(rg: RoutineGraph) -> frozenset[str]:
+def dead_ids(routine_graph: RoutineGraph) -> frozenset[str]:
     """The ids of the statements that never run, and of the arms of those that are blocks."""
-    dead = {i for i, n in rg.nodes.items() if isinstance(n, Stmt) and n.dead}
-    arms = {k for k, s in rg.scopes.items() if s.owner in dead and k != head_key(s.owner or "")}
+    dead = {
+        node_id
+        for node_id, node in routine_graph.nodes.items()
+        if isinstance(node, Stmt) and node.dead
+    }
+    arms = {
+        key
+        for key, scope in routine_graph.scopes.items()
+        if scope.owner in dead and key != head_key(scope.owner or "")
+    }
     return frozenset(dead | arms)
 
 
@@ -159,8 +167,8 @@ class BrainModel(QAbstractItemModel):
         self._glosses = {}
         self._at = [0] * (0 if view is None else len(view.lines))
         for siblings in () if view is None else (view.top, *view.children):
-            for k, row in enumerate(siblings):
-                self._at[row] = k
+            for position, row in enumerate(siblings):
+                self._at[row] = position
         self.endResetModel()
 
     def set_words(self, words: cat.Words) -> bool:
@@ -172,13 +180,13 @@ class BrainModel(QAbstractItemModel):
 
     def gloss(self, row: int) -> str:
         """What a line says quietly after it: what an `enter` plays, else `BrainView.gloss`."""
-        v = self.view
-        if v is None:
+        view = self.view
+        if view is None:
             return ""
-        if row in v.labels:
-            return v.labels[row]
+        if row in view.labels:
+            return view.labels[row]
         if row not in self._glosses:
-            self._glosses[row] = v.gloss(row, self.words)
+            self._glosses[row] = view.gloss(row, self.words)
         return self._glosses[row]
 
     def set_marks(self, marks: Marks) -> None:
@@ -194,18 +202,18 @@ class BrainModel(QAbstractItemModel):
 
     def edit_kind(self, row: int) -> str:
         """`edited` for a game line the edits changed, `new` for code they add, else empty."""
-        v = self.view
-        if v is None or row not in v.edited:
+        view = self.view
+        if view is None or row not in view.edited:
             return ""
-        ln = v.lines[row]
-        fresh = ln.pc is None and (ln.node is None or ln.node not in self.changed)
+        line = view.lines[row]
+        fresh = line.pc is None and (line.node is None or line.node not in self.changed)
         return "new" if fresh else "edited"
 
     def is_dead(self, row: int) -> bool:
-        v = self.view
-        if v is None or (node := v.lines[row].node) is None:
+        view = self.view
+        if view is None or (node := view.lines[row].node) is None:
             return False
-        name = v.routine_at(row)
+        name = view.routine_at(row)
         if name is None:
             return False
         if name not in self._never:
@@ -213,22 +221,22 @@ class BrainModel(QAbstractItemModel):
         return node in self._never[name]
 
     def _note(self, row: int) -> str:
-        v = self.view
-        if v is None:
+        view = self.view
+        if view is None:
             return ""
-        node = v.lines[row].node
+        node = view.lines[row].node
         if node is not None:
             return self.notes.get(node, "")
-        name = v.routine_at(row)
+        name = view.routine_at(row)
         return "" if name is None else self.notes.get(name, "")
 
     def _below(self, parent: QModelIndex | QPersistentModelIndex) -> Sequence[int]:
-        v = self.view
-        if v is None:
+        view = self.view
+        if view is None:
             return ()
         if not parent.isValid():
-            return v.top
-        return v.children[parent.internalId()] if parent.column() == 0 else ()
+            return view.top
+        return view.children[parent.internalId()] if parent.column() == 0 else ()
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = NO_INDEX) -> int:  # noqa: N802
         return len(self._below(parent))
@@ -249,21 +257,25 @@ class BrainModel(QAbstractItemModel):
             return super().parent()
         if self.view is None or not child.isValid():
             return QModelIndex()
-        up = self.view.parent[child.internalId()]
-        return QModelIndex() if up < 0 else self.createIndex(self._at[up], 0, up)
+        parent_row = self.view.parent[child.internalId()]
+        return (
+            QModelIndex()
+            if parent_row < 0
+            else self.createIndex(self._at[parent_row], 0, parent_row)
+        )
 
     def data(self, index: QModelIndex | QPersistentModelIndex, role: int = 0) -> Any:
-        v = self.view
-        if v is None or not index.isValid():
+        view = self.view
+        if view is None or not index.isValid():
             return None
         row = index.internalId()
         if role == Qt.ItemDataRole.DisplayRole:
-            ln = v.lines[row]
-            return address(ln.pc) if index.column() == PC else ln.text
+            line = view.lines[row]
+            return address(line.pc) if index.column() == PC else line.text
         if role == KIND:
-            return v.lines[row].kind
+            return view.lines[row].kind
         if role == LINK:
-            return v.target_row(row) is not None
+            return view.target_row(row) is not None
         if role == LABEL:
             return self.gloss(row)
         if role == MARKS:
@@ -275,7 +287,7 @@ class BrainModel(QAbstractItemModel):
         if role == NOTE:
             return self._note(row)
         if role == COUNT:
-            node = v.lines[row].node
+            node = view.lines[row].node
             return None if node is None else self.counts.get(node)
         return None
 
@@ -328,7 +340,9 @@ class Lines(QStyledItemDelegate):
                 parts.append((f"{TIMES}{count}", theme.text(muted=True), False))
             if note := index.data(NOTE):
                 parts.append((HASH + note, quiet, False))
-            parts += [(BACK + m.label, theme.mark(m.kind), False) for m in marks if m.label]
+            parts += [
+                (BACK + mark.label, theme.mark(mark.kind), False) for mark in marks if mark.label
+            ]
             for words, colour, underline in parts:
                 font.setUnderline(underline)
                 painter.setFont(font)
@@ -403,9 +417,9 @@ class Code(QTreeView):
     style does: on macOS Qt's own Return renames. With `editing` set, the context menu and the keys
     of the gestures work."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio, model: BrainModel) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio, model: BrainModel) -> None:
         super().__init__()
-        self.ws, self.studio, self.brain = ws, studio, model
+        self.ws, self.studio, self.brain = workspace, studio, model
         self.editing = False
         self.ask_note = ask_note
         self.setStyleSheet(ROW_QSS)
@@ -425,78 +439,80 @@ class Code(QTreeView):
         self.delegate = Lines(self)
         self.setItemDelegate(self.delegate)
         model.dead = self._dead
-        for keys, fn in (
+        for keys, handler in (
             ("Alt+Up", lambda: self._shift(-1)),
             ("Alt+Down", lambda: self._shift(1)),
             ("Delete", self._delete),
             ("Backspace", self._delete),  # the Mac's delete key
         ):
-            go = QShortcut(QKeySequence(keys), self)
-            go.setContext(Qt.ShortcutContext.WidgetShortcut)
-            go.activated.connect(fn)
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(handler)
 
     # ---- where the cursor is ----------------------------------------------------------- #
 
     def row(self) -> int | None:
-        ix = self.currentIndex()
-        return int(ix.internalId()) if ix.isValid() else None
+        index = self.currentIndex()
+        return int(index.internalId()) if index.isValid() else None
 
     def selected(self) -> list[int]:
         """The rows selected, in the view's order."""
-        return sorted(int(ix.internalId()) for ix in self.selectionModel().selectedRows(TEXT))
+        return sorted(int(index.internalId()) for index in self.selectionModel().selectedRows(TEXT))
 
     def picked(self) -> list[int]:
         """The rows selected, a folded one with everything under it."""
-        v = self.brain.view
-        if v is None:
+        view = self.brain.view
+        if view is None:
             return []
         rows: set[int] = set()
-        for r in self.selected():
-            folded = v.children[r] and not self.isExpanded(self.brain.index_of(r))
-            rows.update(v.span(r) if folded else (r,))
+        for row in self.selected():
+            folded = view.children[row] and not self.isExpanded(self.brain.index_of(row))
+            rows.update(view.span(row) if folded else (row,))
         return sorted(rows)
 
     def reveal(self, row: int) -> None:
         """Selects line `row`, opening its routine and folding the others, except those that hold
         a mark of Follow the game."""
-        v, m = self.brain.view, self.brain
-        if v is None:
+        view, model = self.brain.view, self.brain
+        if view is None:
             return
-        top = v.top_of(row)
-        kept = {top, *(v.top_of(r) for r in m.marks)}
-        for r in v.top:
-            if r not in kept and self.isExpanded(m.index_of(r)):
-                self.collapse(m.index_of(r))
-        for r in (*v.ancestors(row), top):
-            self.expand(m.index_of(r))
-        ix = m.index_of(row, TEXT)
-        self.setCurrentIndex(ix)
-        self.scrollTo(ix, QAbstractItemView.ScrollHint.PositionAtCenter)
+        top = view.top_of(row)
+        kept = {top, *(view.top_of(mark_row) for mark_row in model.marks)}
+        for mark_row in view.top:
+            if mark_row not in kept and self.isExpanded(model.index_of(mark_row)):
+                self.collapse(model.index_of(mark_row))
+        for mark_row in (*view.ancestors(row), top):
+            self.expand(model.index_of(mark_row))
+        index = model.index_of(row, TEXT)
+        self.setCurrentIndex(index)
+        self.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def keep(self) -> Kept:
         """What to take over to the view of the next build."""
-        v = self.brain.view
-        if v is None:
+        view = self.brain.view
+        if view is None:
             return Kept(None, (), 0)
         here = self.row()
         opened = tuple(
-            n for n, r in v.routine_row.items() if self.isExpanded(self.brain.index_of(r))
+            name
+            for name, row in view.routine_row.items()
+            if self.isExpanded(self.brain.index_of(row))
         )
         return Kept(
-            None if here is None else key_of(v, here), opened, self.verticalScrollBar().value()
+            None if here is None else key_of(view, here), opened, self.verticalScrollBar().value()
         )
 
     def restore(self, kept: Kept) -> None:
         """After `BrainModel.set_view` of the next build: the same routines open, the cursor on
         the same line (a routine's, when its line is gone) and the tree where it was."""
-        v, m = self.brain.view, self.brain
-        if v is None:
+        view, model = self.brain.view, self.brain
+        if view is None:
             return
         for name in kept.opened:
-            if (row := v.routine_row.get(name)) is not None:
-                self.expand(m.index_of(row))
-        if (row := row_of(v, kept.current)) is not None:
-            self.setCurrentIndex(m.index_of(row, TEXT))
+            if (row := view.routine_row.get(name)) is not None:
+                self.expand(model.index_of(row))
+        if (row := row_of(view, kept.current)) is not None:
+            self.setCurrentIndex(model.index_of(row, TEXT))
         self.verticalScrollBar().setValue(kept.scroll)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
@@ -526,41 +542,47 @@ class Code(QTreeView):
     # ---- what a line is ---------------------------------------------------------------- #
 
     def _graph(self, routine: str) -> RoutineGraph | None:
-        v = self.brain.view
-        return None if v is None else self.ws.brain_routine_graph(v.row, routine, v.header)
+        view = self.brain.view
+        return None if view is None else self.ws.brain_routine_graph(view.row, routine, view.header)
 
     def _dead(self, routine: str) -> Collection[str]:
-        rg = self._graph(routine)
-        return () if rg is None else dead_ids(rg)
+        routine_graph = self._graph(routine)
+        return () if routine_graph is None else dead_ids(routine_graph)
 
     def spot(self, row: int) -> Spot | None:
         """What line `row` is; None for a line of a list, a header or data."""
-        v, m = self.brain.view, self.brain
-        if v is None or (routine := v.routine_at(row)) is None:
+        view, model = self.brain.view, self.brain
+        if view is None or (routine := view.routine_at(row)) is None:
             return None
-        node, edit = v.node_at(row), m.edit_kind(row)
+        node, edit = view.node_at(row), model.edit_kind(row)
         if node is None:
             return (
-                Spot("routine", routine, routine, edit) if v.routine_row[routine] == row else None
+                Spot("routine", routine, routine, edit)
+                if view.routine_row[routine] == row
+                else None
             )
-        rg = self._graph(routine)
-        if rg is None:
+        routine_graph = self._graph(routine)
+        if routine_graph is None:
             return Spot("node", node, routine, edit)
-        if node in rg.scopes:  # an arm: its block is the scope's owner
-            owner = rg.nodes.get(rg.scopes[node].owner or "")
+        if node in routine_graph.scopes:  # an arm: its block is the scope's owner
+            owner = routine_graph.nodes.get(routine_graph.scopes[node].owner or "")
             shape = owner.op.shape if isinstance(owner, Stmt) else None
             return Spot("arm", node, routine, edit, shape=shape)
-        stmt = rg.nodes.get(node)
+        stmt = routine_graph.nodes.get(node)
         if not isinstance(stmt, Stmt):
             return Spot("node", node, routine, edit)
-        scope = rg.scopes[stmt.scope]
+        scope = routine_graph.scopes[stmt.scope]
         into = stmt.scope == head_key(scope.owner or "")
         ref = routine if stmt.scope == ROOT else (scope.owner or "") if into else stmt.scope
-        arms = sum(1 for k, s in rg.scopes.items() if s.owner == node and k != head_key(node))
-        at = scope.body.index(node) if node in scope.body else 0
+        arms = sum(
+            1
+            for key, scope in routine_graph.scopes.items()
+            if scope.owner == node and key != head_key(node)
+        )
+        position = scope.body.index(node) if node in scope.body else 0
         shape = stmt.op.shape if stmt.block else None
         return Spot(
-            "node", node, routine, edit, stmt.op.name, ref, at, len(scope.body), shape, arms
+            "node", node, routine, edit, stmt.op.name, ref, position, len(scope.body), shape, arms
         )
 
     # ---- gestures ---------------------------------------------------------------------- #
@@ -569,25 +591,25 @@ class Code(QTreeView):
         """The gesture `make` builds, as one undo step. A gesture the constructor refuses, or the
         workspace does, says why in the message and changes nothing."""
         try:
-            g = make()
-        except EditError as e:
-            self.ws.message = f"{label}: {e}"
+            gesture = make()
+        except EditError as error:
+            self.ws.message = f"{label}: {error}"
             self.studio.changed()
             return
-        self.studio.act(g.label, lambda: self.ws.edit_brain(g))()
+        self.studio.act(gesture.label, lambda: self.ws.edit_brain(gesture))()
 
     def _single(self) -> Spot | None:
         """The line the cursor is on, when gestures are on and it is the only one selected."""
-        v, row = self.brain.view, self.row()
-        if not self.editing or v is None or row is None or not self.ws.brain_editable(v.row):
+        view, row = self.brain.view, self.row()
+        if not self.editing or view is None or row is None or not self.ws.brain_editable(view.row):
             return None
         return self.spot(row) if len(self.selected()) <= 1 else None
 
-    def _shift(self, by: int) -> None:
+    def _shift(self, steps: int) -> None:
         spot = self._single()
         if spot is not None and spot.what == "node":
-            move = be.earlier if by < 0 else be.later
-            self.run("Move up" if by < 0 else "Move down", lambda: move(spot.ref))
+            move = be.earlier if steps < 0 else be.later
+            self.run("Move up" if steps < 0 else "Move down", lambda: move(spot.ref))
 
     def _delete(self) -> None:
         spot = self._single()
@@ -596,14 +618,14 @@ class Code(QTreeView):
 
     def _outer(self) -> list[Spot]:
         """The outermost nodes selected, when nothing else is selected: what Wrap takes."""
-        v = self.brain.view
-        if v is None:
+        view = self.brain.view
+        if view is None:
             return []
         rows = set(self.selected())
         out = []
-        for r in sorted(rows):
-            if rows.isdisjoint(v.ancestors(r)):
-                spot = self.spot(r)
+        for row in sorted(rows):
+            if rows.isdisjoint(view.ancestors(row)):
+                spot = self.spot(row)
                 if spot is None or spot.what != "node":
                     return []
                 out.append(spot)
@@ -612,21 +634,25 @@ class Code(QTreeView):
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
         """The menu of the line under the pointer, or of the cursor's line for the Menu key."""
         key = event.reason() == QContextMenuEvent.Reason.Keyboard
-        ix = (self.currentIndex() if key else self.indexAt(event.pos())).siblingAtColumn(TEXT)
-        if not ix.isValid():
+        index = (self.currentIndex() if key else self.indexAt(event.pos())).siblingAtColumn(TEXT)
+        if not index.isValid():
             return
-        if not self.selectionModel().isSelected(ix):
-            self.setCurrentIndex(ix)
-        at = self.viewport().mapToGlobal(self.visualRect(ix).center()) if key else event.globalPos()
+        if not self.selectionModel().isSelected(index):
+            self.setCurrentIndex(index)
+        global_point = (
+            self.viewport().mapToGlobal(self.visualRect(index).center())
+            if key
+            else event.globalPos()
+        )
         if (menu := self.menu()) is not None:
             menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            menu.popup(at)
+            menu.popup(global_point)
 
     def menu(self) -> QMenu | None:
         """The gestures on the line the cursor is on, or on the lines selected; None when there is
         no brain file to edit, or nothing to do there."""
-        v, row = self.brain.view, self.row()
-        if not self.editing or v is None or row is None or not self.ws.brain_editable(v.row):
+        view, row = self.brain.view, self.row()
+        if not self.editing or view is None or row is None or not self.ws.brain_editable(view.row):
             return None
         if len(self.selected()) > 1:
             spots = self._outer()
@@ -648,12 +674,12 @@ class Code(QTreeView):
         return menu
 
     def _item(
-        self, menu: QMenu, text: str, tip: str, fn: Callable[[], object], enabled: bool = True
+        self, menu: QMenu, text: str, tip: str, callback: Callable[[], object], enabled: bool = True
     ) -> None:
         act = menu.addAction(text)
         act.setToolTip(tip)
         act.setEnabled(enabled)
-        act.triggered.connect(lambda _=False: fn())
+        act.triggered.connect(lambda _=False: callback())
 
     def _add(
         self,
@@ -674,15 +700,19 @@ class Code(QTreeView):
     ) -> QMenu:
         """A submenu of the palette: a submenu a group, a long one split by theme."""
         sub = self._sub(menu, title)
-        groups = {g: got for g, es in be.PALETTE.items() if (got := [e for e in es if keep(e)])}
+        groups = {
+            group: got
+            for group, entries in be.PALETTE.items()
+            if (got := [entry for entry in entries if keep(entry)])
+        }
         sub.setEnabled(bool(groups))
         for group, got in groups.items():
             into = self._sub(sub, group)
             long = len(got) > TIER
-            for theme_ in dict.fromkeys(e.theme for e in got) if long else [""]:
-                at = self._sub(into, theme_) if long else into
-                for e in (x for x in got if x.theme == theme_ or not long):
-                    self._add(at, e.title, partial(pick, e), e.meaning)
+            for theme_ in dict.fromkeys(entry.theme for entry in got) if long else [""]:
+                target_menu = self._sub(into, theme_) if long else into
+                for entry in (x for x in got if x.theme == theme_ or not long):
+                    self._add(target_menu, entry.title, partial(pick, entry), entry.meaning)
         return sub
 
     def _sub(self, menu: QMenu, title: str) -> QMenu:
@@ -707,10 +737,10 @@ class Code(QTreeView):
             menu, "Delete", lambda: be.delete(ref), "Takes the line out, with all in it (Del)"
         )
 
-        def alike(e: be.PaletteEntry) -> bool:
-            op = e.entry.op
-            return op.name != spot.op and (
-                op.shape is spot.shape if spot.shape is not None else not op.coded
+        def alike(entry: be.PaletteEntry) -> bool:
+            opcode = entry.entry.op
+            return opcode.name != spot.op and (
+                opcode.shape is spot.shape if spot.shape is not None else not opcode.coded
             )
 
         self._palette(menu, "Replace with", lambda e: be.replace(ref, e.op), alike)
@@ -733,7 +763,7 @@ class Code(QTreeView):
         self._words(menu, spot)
 
     def _wrap(self, menu: QMenu, spots: Sequence[Spot]) -> None:
-        refs = [s.ref for s in spots]
+        refs = [spot.ref for spot in spots]
         sub = self._palette(
             menu,
             "Wrap in",
@@ -761,9 +791,9 @@ class Code(QTreeView):
 
     def _words(self, menu: QMenu, spot: Spot) -> None:
         """Back to the game's, for the line and for its routine; a note."""
-        v, ref = self.brain.view, spot.ref
+        view, ref = self.brain.view, spot.ref
         menu.addSeparator()
-        if v is None:
+        if view is None:
             return
         if spot.what != "routine" and spot.edit == "edited":
             self._add(
@@ -773,7 +803,7 @@ class Code(QTreeView):
                 "Drops the edits to this line, and the code and moves hanging on it",
             )
         mine = spot.routine
-        kind = self.brain.edit_kind(v.routine_row[mine])
+        kind = self.brain.edit_kind(view.routine_row[mine])
         if kind == "new":
             self._add(
                 menu,
@@ -798,8 +828,8 @@ class Code(QTreeView):
                 "A name for the routine, shown wherever the script names it",
                 lambda: self._rename(brain_names.ROUTINE, ref),
             )
-        n = v.nodes.get(ref)
-        var = None if n is None or isinstance(n, ir.Arm) else var_of(n.op, n.args)
+        node = view.nodes.get(ref)
+        var = None if node is None or isinstance(node, ir.Arm) else var_of(node.op, node.args)
         if var is not None:
             self._item(
                 menu,
@@ -809,8 +839,8 @@ class Code(QTreeView):
             )
 
     def _rename(self, table: str, key: str | int) -> None:
-        if (v := self.brain.view) is not None:
-            brain_names.rename(self, self.ws, self.studio, v.row, table, key)
+        if (view := self.brain.view) is not None:
+            brain_names.rename(self, self.ws, self.studio, view.row, table, key)
 
     def _note(self, spot: Spot) -> None:
         """Asks for the note; blank takes it away, Cancel leaves it as it was."""

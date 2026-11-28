@@ -15,8 +15,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QSpinBox, QToolButton
 
 COUNT = Param("n", "int", "Times", 1, lo=1, hi=9, tip="how often")
-HP = Param("hp", "float", "HP below", optional=True, lo=0, hi=1, tip="a fraction")
-OP = Param("op", "choice", "Compare", choices=("below", "above"), tip="which way")
+HEALTH_PARAM = Param("hp", "float", "HP below", optional=True, lo=0, hi=1, tip="a fraction")
+OPERATOR_PARAM = Param("op", "choice", "Compare", choices=("below", "above"), tip="which way")
 PART = Param("part", "part", "Part", optional=True, tip="a part")
 MAINS = Param("mains", "mains", "Mains", tip="mains")
 HEADS = [("Head", 1), ("Tail", 2)]
@@ -24,25 +24,25 @@ PARTS = [("any", None), *HEADS]
 MAINS_AT = [("one", 1), ("two", 2), ("three", 3)]
 
 
-def told(c: ParamControl) -> list[object]:
+def told(control: ParamControl) -> list[object]:
     """What a control says each time it reports an edit."""
     out: list[object] = []
-    c.edited.connect(lambda: out.append(c.get_value()))
+    control.edited.connect(lambda: out.append(control.get_value()))
     return out
 
 
 def test_each_control_tells_the_users_edit(qtbot: Any) -> None:
-    spin, real = ParamControl(COUNT), ParamControl(HP)
-    combo = ParamControl(OP, [("below", "below"), ("above", "above")])
+    spin, real = ParamControl(COUNT), ParamControl(HEALTH_PARAM)
+    combo = ParamControl(OPERATOR_PARAM, [("below", "below"), ("above", "above")])
     part, mains = ParamControl(PART, PARTS), ParamControl(MAINS, MAINS_AT)
     note = ParamControl(None)
     kinds = (QSpinBox, QDoubleSpinBox, QComboBox, QComboBox, QToolButton, QLineEdit)
-    got = [c.ctl for c in (spin, real, combo, part, mains, note)]
-    assert [type(w) for w in got] == list(kinds)
-    seen = {id(c): told(c) for c in (spin, real, combo, part, mains, note)}
+    got = [control.ctl for control in (spin, real, combo, part, mains, note)]
+    assert [type(widget) for widget in got] == list(kinds)
+    seen = {id(control): told(control) for control in (spin, real, combo, part, mains, note)}
     spin.set_value(3)
     mains.set_value((1,))
-    assert all(v == [] for v in seen.values()), "set_value is not an edit"
+    assert all(edits == [] for edits in seen.values()), "set_value is not an edit"
     got[0].setValue(5)
     got[1].setValue(0.25)
     got[2].setCurrentIndex(1)
@@ -50,7 +50,7 @@ def test_each_control_tells_the_users_edit(qtbot: Any) -> None:
     mains.ctl.menu().actions()[2].trigger()
     got[5].setText("why")
     got[5].editingFinished.emit()
-    assert [seen[id(c)] for c in (spin, real, combo, part, mains, note)] == [
+    assert [seen[id(control)] for control in (spin, real, combo, part, mains, note)] == [
         [5],
         [0.25],
         ["above"],
@@ -61,7 +61,7 @@ def test_each_control_tells_the_users_edit(qtbot: Any) -> None:
 
 
 def test_optional_numbers_have_none(qtbot: Any) -> None:
-    real = ParamControl(HP)
+    real = ParamControl(HEALTH_PARAM)
     assert real.ctl.specialValueText() == "none"
     real.set_value(0.5)
     assert real.get_value() == 0.5
@@ -75,7 +75,7 @@ def test_optional_numbers_have_none(qtbot: Any) -> None:
 def test_an_option_of_none_is_the_owners_own_none(qtbot: Any) -> None:
     part = ParamControl(PART, PARTS)
     ctl = part.ctl
-    assert [ctl.itemText(i) for i in range(ctl.count())] == ["any", "Head", "Tail"]
+    assert [ctl.itemText(index) for index in range(ctl.count())] == ["any", "Head", "Tail"]
     assert part.get_value() is None
     told_ = told(part)
     ctl.setCurrentIndex(2)
@@ -116,7 +116,7 @@ def detail(**kw: Any) -> Detail:
         "id": "b1",
         "title": "Check",
         "tip": "checks",
-        "params": (OP, HP, PART),
+        "params": (OPERATOR_PARAM, HEALTH_PARAM, PART),
         "values": {"op": "above", "hp": 0.5, "part": 2},
         "options": {"part": PARTS},
         "label": "a note",
@@ -139,7 +139,7 @@ def test_the_bar_takes_choices_from_the_param(qtbot: Any) -> None:
     qtbot.addWidget(bar)
     bar.show_detail(detail())
     combo = bar.controls["op"].ctl
-    assert [combo.itemText(i) for i in range(combo.count())] == ["below", "above"]
+    assert [combo.itemText(index) for index in range(combo.count())] == ["below", "above"]
     assert bar.controls["op"].get_value() == "above" and bar.controls["part"].get_value() == 2
     assert bar.note is not None and bar.note.get_value() == "a note"
 
@@ -188,7 +188,9 @@ def test_the_same_node_again_updates_quietly_and_keeps_the_editors(qtbot: Any) -
     assert bar.controls["part"].get_value() == 1 and bar.note is not None
     assert bar.note.get_value() == ""
     bar.show_detail(detail(id="b2"))
-    assert all(bar.controls[k] is not editors[k] for k in editors), "another node: new editors"
+    assert all(bar.controls[name] is not editors[name] for name in editors), (
+        "another node: new editors"
+    )
 
 
 def test_a_node_without_params_or_a_note_shows_its_name_only(qtbot: Any) -> None:
@@ -196,7 +198,7 @@ def test_a_node_without_params_or_a_note_shows_its_name_only(qtbot: Any) -> None
     qtbot.addWidget(bar)
     bar.show_detail(Detail("move:x", "x", "own move", note=False))
     assert bar.controls == {} and bar.note is None
-    texts = [w.text() for w in bar.findChildren(QLabel)]
+    texts = [widget.text() for widget in bar.findChildren(QLabel)]
     assert texts == ["x", "own move"]
 
 
@@ -241,7 +243,7 @@ def test_a_name_is_an_editable_combo_over_the_names_in_use(qtbot: Any) -> None:
     bar, _ = shown(qtbot)
     counter = combo(bar, "counter")
     assert counter.isEditable()
-    assert [counter.itemText(i) for i in range(counter.count())] == ["armor", "hits"]
+    assert [counter.itemText(index) for index in range(counter.count())] == ["armor", "hits"]
     assert (bar.controls["counter"].get_value(), bar.controls["name"].get_value()) == (
         "hits",
         "rage",
@@ -255,7 +257,12 @@ def test_sides_are_a_multi_select_over_the_choices(qtbot: Any) -> None:
     bar, _ = shown(qtbot)
     sides = bar.controls["sides"]
     assert isinstance(sides.ctl, QToolButton) and sides.get_value() == ("front",)
-    assert [a.text() for a in sides.ctl.menu().actions()] == ["front", "left", "right", "behind"]
+    assert [action.text() for action in sides.ctl.menu().actions()] == [
+        "front",
+        "left",
+        "right",
+        "behind",
+    ]
     assert sides.ctl.text() == "front"
     bar.show_detail(named(values={"sides": ("left", "behind")}))
     assert sides.get_value() == ("left", "behind") and sides.ctl.text() == "left, behind"
@@ -274,11 +281,11 @@ def test_each_new_control_says_its_edit_once(qtbot: Any) -> None:
     edit.editingFinished.emit()
     assert got == [("e", "counter", "fresh_1")]
     got.clear()
-    sig = signal.lineEdit()
-    assert sig is not None
-    sig.selectAll()
-    QTest.keyClicks(sig, "calm")
-    QTest.keyClick(sig, Qt.Key.Key_Return)
+    line_edit = signal.lineEdit()
+    assert line_edit is not None
+    line_edit.selectAll()
+    QTest.keyClicks(line_edit, "calm")
+    QTest.keyClick(line_edit, Qt.Key.Key_Return)
     assert got == [("e", "name", "calm")]
     got.clear()
     sides = bar.controls["sides"].ctl
@@ -331,7 +338,7 @@ def test_an_accepted_name_stays_and_is_an_option(qtbot: Any) -> None:
     edit = counter.lineEdit()
     assert edit is not None
 
-    def take(i: str, name: str, value: object) -> None:
+    def take(index: str, name: str, value: object) -> None:
         opts = [("armor", "armor"), ("fresh", "fresh"), ("hits", "hits")]
         bar.show_detail(named(values={"counter": value}, options={"counter": opts}))
 

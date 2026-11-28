@@ -50,18 +50,18 @@ GRID_TIP = (
 )
 
 
-def wearers(sc: MapScene) -> dict[int, list[str]]:
+def wearers(scene: MapScene) -> dict[int, list[str]]:
     """Per slot, the groups wearing it."""
     out: dict[int, list[str]] = {}
-    for g in sc.groups:
-        if g.texture is not None:
-            out.setdefault(g.texture, []).append(g.label)
+    for group in scene.groups:
+        if group.texture is not None:
+            out.setdefault(group.texture, []).append(group.label)
     return out
 
 
-def describe(t: TextureImage) -> str:
-    colours = f"{t.colours} colours" if t.colours else "direct colour"
-    return f"{t.width} x {t.height}, {colours}"
+def describe(texture: TextureImage) -> str:
+    colours = f"{texture.colours} colours" if texture.colours else "direct colour"
+    return f"{texture.width} x {texture.height}, {colours}"
 
 
 class TexturesPanel(kit.Panel):
@@ -98,10 +98,10 @@ class TexturesPanel(kit.Panel):
         self.from_stage = kit.integer(
             tip="The area, by its stNNN number, to take a slot from. The Assets panel shows the"
             " map's areas and their slots as pictures.",
-            lo=min(files.STAGES),
-            hi=max(files.STAGES),
+            low=min(files.STAGES),
+            high=max(files.STAGES),
         )
-        self.from_slot = kit.integer(tip="The slot of that area to copy", lo=0, hi=255)
+        self.from_slot = kit.integer(tip="The slot of that area to copy", low=0, high=255)
         self.copy = kit.button(
             "Copy that slot here",
             tip="Replaces the slot with that area's slot",
@@ -126,8 +126,8 @@ class TexturesPanel(kit.Panel):
         form.row("", self.copy)
         form.row("Thumbnails", self.zoom)
         more = kit.More(tip="The palette, copying a slot by number, the thumbnails' size")
-        for w in (self.keep, form, self.info):
-            more.body.addWidget(w)
+        for widget in (self.keep, form, self.info):
+            more.body.addWidget(widget)
         side = QWidget()
         lay = QVBoxLayout(side)
         lay.setContentsMargins(0, 0, 8, 0)
@@ -160,11 +160,11 @@ class TexturesPanel(kit.Panel):
         self.gate = Gate(page, "see its textures")
         self.body.addWidget(self.gate)
 
-    def resizeEvent(self, e: QResizeEvent) -> None:  # noqa: N802
-        super().resizeEvent(e)
-        wide = e.size().width() > WIDE
-        d = QBoxLayout.Direction
-        self.split.setDirection(d.LeftToRight if wide else d.TopToBottom)
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        wide = event.size().width() > WIDE
+        direction = QBoxLayout.Direction
+        self.split.setDirection(direction.LeftToRight if wide else direction.TopToBottom)
         self.side.setMaximumWidth(SIDE + 60 if wide else QWIDGETSIZE_MAX)
 
     # ---- actions ---------------------------------------------------------------------- #
@@ -175,17 +175,23 @@ class TexturesPanel(kit.Panel):
 
     def png(self, source: Path) -> None:
         """Copies a PNG into the document's assets/ and spends the target slot on it."""
-        ws, sess = self.ws, self.ws.session
+        workspace, sess = self.ws, self.ws.session
         if sess is None:
             return
         if sess.base_dir is None:
-            ws.message = "save the document first: the image is copied into its assets/"
+            workspace.message = "save the document first: the image is copied into its assets/"
             return
-        name = next_asset_name(sess.base_dir, f"tex{ws.tex_target}", ".png")
+        name = next_asset_name(sess.base_dir, f"tex{workspace.tex_target}", ".png")
         dst = sess.base_dir / name
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dst)
-        ws.do("texture", sess.import_texture, ws.tex_target, png=name, keep_palette=ws.tex_keep)
+        workspace.perform(
+            "texture",
+            sess.import_texture,
+            workspace.tex_target,
+            png=name,
+            keep_palette=workspace.tex_keep,
+        )
 
     def _png(self) -> None:
         got, _ = QFileDialog.getOpenFileName(
@@ -195,22 +201,28 @@ class TexturesPanel(kit.Panel):
             self.studio.act("import picture", lambda: self.png(Path(got)))()
 
     def copy_slot(self) -> None:
-        ws, sess = self.ws, self.ws.session
+        workspace, sess = self.ws, self.ws.session
         if sess is not None:
             source = (self.from_stage.value(), self.from_slot.value())
-            keep = ws.tex_keep
-            ws.do("texture", sess.import_texture, ws.tex_target, from_=source, keep_palette=keep)
+            keep = workspace.tex_keep
+            workspace.perform(
+                "texture",
+                sess.import_texture,
+                workspace.tex_target,
+                from_=source,
+                keep_palette=keep,
+            )
 
     def fill(self, rgb: tuple[int, int, int]) -> None:
-        ws, sess = self.ws, self.ws.session
+        workspace, sess = self.ws, self.ws.session
         if sess is not None:
             self.rgb = rgb
-            ws.do("texture", sess.import_texture, ws.tex_target, rgb=list(rgb))
+            workspace.perform("texture", sess.import_texture, workspace.tex_target, rgb=list(rgb))
 
     def _flat(self) -> None:
-        r, g, b = self.rgb
+        red, green, blue = self.rgb
         got = QColorDialog.getColor(
-            theme.color((r / 255, g / 255, b / 255, 1.0)),
+            theme.color((red / 255, green / 255, blue / 255, 1.0)),
             self,
             f"A flat colour for slot {self.ws.tex_target}",
         )
@@ -221,28 +233,31 @@ class TexturesPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws):
+        workspace = self.ws
+        if not self.gate.check(workspace):
             return
-        sc, sess = ws.scene, ws.session
-        assert sc is not None and sess is not None
-        if sc.stage != self._stage:  # a section loaded: copy from it unless told otherwise
-            self._stage = sc.stage
+        scene, sess = workspace.scene, workspace.session
+        assert scene is not None and sess is not None
+        if scene.stage != self._stage:  # a section loaded: copy from it unless told otherwise
+            self._stage = scene.stage
             with QSignalBlocker(self.from_stage):
-                self.from_stage.setValue(sc.stage)
-        slot = ws.tex_target
-        t = sc.texture(slot)
-        self.target.setText(f"Slot {slot}: {describe(t)}" if t else f"Slot {slot}: not in the bank")
+                self.from_stage.setValue(scene.stage)
+        slot = workspace.tex_target
+        texture = scene.texture(slot)
+        self.target.setText(
+            f"Slot {slot}: {describe(texture)}" if texture else f"Slot {slot}: not in the bank"
+        )
         with QSignalBlocker(self.keep):
-            self.keep.setChecked(ws.tex_keep)
+            self.keep.setChecked(workspace.tex_keep)
         self.picture.setEnabled(sess.base_dir is not None)
         self.unsaved.setVisible(sess.base_dir is None)
         self.info.setText(
-            f"{len(sc.textures)} slots, {sc.sub_sizes[1]:,} bytes. Every slot is in use and the"
+            f"{len(scene.textures)} slots, {scene.sub_sizes[1]:,} bytes. Every slot is in use and "
+            "the"
             " bank cannot grow, so an import replaces one."
         )
-        if self._worn is None or self._worn[0] is not sc.groups:
-            self._worn = (sc.groups, wearers(sc))
+        if self._worn is None or self._worn[0] is not scene.groups:
+            self._worn = (scene.groups, wearers(scene))
         worn = self._worn[1]
         self.worn.setText(
             f"Worn by {count(len(worn[slot]), 'group')}." if slot in worn else "Nothing wears it."
@@ -257,31 +272,31 @@ class TexturesPanel(kit.Panel):
                     f"Worn by: {', '.join(worn.get(x.index, ['nothing']))}\n"
                     "Click to make it the slot an import replaces.",
                 )
-                for x in sc.textures
+                for x in scene.textures
             ]
         )
         self._icons(force=rebuilt)
-        row = next((i for i, x in enumerate(sc.textures) if x.index == slot), -1)
+        row = next((index for index, x in enumerate(scene.textures) if x.index == slot), -1)
         if self.grid.currentRow() != row:
             with QSignalBlocker(self.grid):
                 self.grid.setCurrentRow(row)
 
     def _icons(self, *, force: bool = False) -> None:
         """Thumbnails for the grid, made again only when the pixels or the size change."""
-        sc = self.ws.scene
-        if sc is None:
+        scene = self.ws.scene
+        if scene is None:
             return
         side = round(self.zoom.value())
         last = self._iconed
-        if not force and last is not None and last[0] is sc.textures and last[1] == side:
+        if not force and last is not None and last[0] is scene.textures and last[1] == side:
             return
-        self._iconed = (sc.textures, side)
+        self._iconed = (scene.textures, side)
         self.grid.setIconSize(QSize(side, side))
         self.grid.setGridSize(QSize(side + 28, side + 44))
-        for i, t in enumerate(sc.textures):
-            it = self.grid.item(i)
-            if it is not None:
-                pix, icon = thumbnail(t, side), QIcon()
+        for index, texture in enumerate(scene.textures):
+            item = self.grid.item(index)
+            if item is not None:
+                pix, icon = thumbnail(texture, side), QIcon()
                 for mode in (QIcon.Mode.Normal, QIcon.Mode.Selected):  # no selection tint
                     icon.addPixmap(pix, mode)
-                it.setIcon(icon)
+                item.setIcon(icon)

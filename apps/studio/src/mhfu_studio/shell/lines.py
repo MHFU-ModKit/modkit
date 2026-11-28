@@ -68,56 +68,68 @@ class Lines:
         self._vao.render(mode=self.mode, vertices=self.count)
 
     def release(self) -> None:
-        for o in (self._vao, self._vbo):
-            if o is not None:
-                o.release()
+        for gl_object in (self._vao, self._vbo):
+            if gl_object is not None:
+                gl_object.release()
         self._vao = self._vbo = None
 
 
 def tinted(pos: npt.ArrayLike, rgba: Sequence[float]) -> Geometry:
     """Positions with one colour for all."""
-    p = np.asarray(pos, dtype="f4").reshape(-1, 3)
-    return p, np.tile(np.asarray(rgba, dtype="f4"), (len(p), 1))
+    positions = np.asarray(pos, dtype="f4").reshape(-1, 3)
+    return positions, np.tile(np.asarray(rgba, dtype="f4"), (len(positions), 1))
 
 
 def axes_geometry(length: float, origin: Sequence[float] = (0.0, 0.0, 0.0)) -> Geometry:
     """The three world axes from `origin`."""
-    o = np.asarray(origin, dtype=np.float64)
+    origin_array = np.asarray(origin, dtype=np.float64)
     pos, col = [], []
-    for a in range(3):
-        d = np.zeros(3)
-        d[a] = length
-        pos += [o, o + d]
-        col += [(*AXIS_COLORS[a], 1.0)] * 2
+    for axis in range(3):
+        unit = np.zeros(3)
+        unit[axis] = length
+        pos += [origin_array, origin_array + unit]
+        col += [(*AXIS_COLORS[axis], 1.0)] * 2
     return np.array(pos, dtype="f4"), np.array(col, dtype="f4")
 
 
-def bounds_geometry(b: Bounds, rgba: Sequence[float] = BOX_COLOR) -> Geometry:
+def bounds_geometry(bounds: Bounds, rgba: Sequence[float] = BOX_COLOR) -> Geometry:
     """The twelve edges of a box."""
-    (x0, y0, z0), (x1, y1, z1) = b.lo, b.hi
-    c = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)])
+    (min_x, min_y, min_z), (max_x, max_y, max_z) = bounds.lo, bounds.hi
+    corners = np.array(
+        [[x, y, z] for x in (min_x, max_x) for y in (min_y, max_y) for z in (min_z, max_z)]
+    )
     # corner index = 4*ix + 2*iy + iz
     edges = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7)]
     edges += [(0, 4), (1, 5), (2, 6), (3, 7)]
-    return tinted([c[i] for e in edges for i in e], rgba)
+    return tinted([corners[corner_index] for edge in edges for corner_index in edge], rgba)
 
 
-def circle_geometry(center: Sequence[float], radius: float, n: int = 32, axis: str = "y") -> F32:
-    """A closed ring of `n` segments around `axis`, as `(2n, 3)` line endpoints."""
-    c = np.asarray(center, dtype=np.float64)
-    t = np.linspace(0, 2 * math.pi, n, endpoint=False)
-    a, b, flat = radius * np.cos(t), radius * np.sin(t), np.zeros(n)
-    x, y, z = {"y": (a, flat, b), "x": (flat, a, b), "z": (a, b, flat)}[axis]
-    ring = np.stack([c[0] + x, c[1] + y, c[2] + z], 1)
+def circle_geometry(
+    center: Sequence[float], radius: float, segments: int = 32, axis: str = "y"
+) -> F32:
+    """A closed ring of `segments` segments around `axis`, as `(2n, 3)` line endpoints."""
+    center_array = np.asarray(center, dtype=np.float64)
+    angles = np.linspace(0, 2 * math.pi, segments, endpoint=False)
+    cos_values, sin_values, flat = (
+        radius * np.cos(angles),
+        radius * np.sin(angles),
+        np.zeros(segments),
+    )
+    x, y, z = {
+        "y": (cos_values, flat, sin_values),
+        "x": (flat, cos_values, sin_values),
+        "z": (cos_values, sin_values, flat),
+    }[axis]
+    ring = np.stack([center_array[0] + x, center_array[1] + y, center_array[2] + z], 1)
     return np.stack([ring, np.roll(ring, -1, axis=0)], 1).reshape(-1, 3).astype("f4")
 
 
 def concat(*parts: Geometry | None) -> Geometry:
     """Several geometries as one batch."""
-    real = [p for p in parts if p is not None and len(p[0])]
+    real = [part for part in parts if part is not None and len(part[0])]
     if not real:
         return np.zeros((0, 3), "f4"), np.zeros((0, 4), "f4")
     return (
-        np.concatenate([p[0] for p in real]).astype("f4"),
-        np.concatenate([p[1] for p in real]).astype("f4"),
+        np.concatenate([part[0] for part in real]).astype("f4"),
+        np.concatenate([part[1] for part in real]).astype("f4"),
     )

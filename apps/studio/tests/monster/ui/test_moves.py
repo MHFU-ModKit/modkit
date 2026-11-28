@@ -11,17 +11,17 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 
 
-def make(qtbot: Any, ws: MonsterWorkspace) -> MovesPanel:
+def make(qtbot: Any, workspace: MonsterWorkspace) -> MovesPanel:
     """Shown, and synced on every change as the window would."""
-    studio = Studio([ws])
-    p = MovesPanel(ws, studio)
-    studio.listen(p.sync)
-    qtbot.addWidget(p)
-    p.resize(460, 900)
-    p.show()
-    qtbot.waitExposed(p)
-    p.sync()
-    return p
+    studio = Studio([workspace])
+    panel = MovesPanel(workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    panel.resize(460, 900)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel.sync()
+    return panel
 
 
 @pytest.fixture
@@ -30,14 +30,17 @@ def panel(qtbot: Any, workspace: MonsterWorkspace) -> MovesPanel:
     return make(qtbot, workspace)
 
 
-def rows(p: MovesPanel) -> list[list[str]]:
-    t = p.table
-    return [[t.item(r, c).text() for c in range(t.columnCount())] for r in range(t.rowCount())]
+def rows(panel: MovesPanel) -> list[list[str]]:
+    table = panel.table
+    return [
+        [table.item(row, column).text() for column in range(table.columnCount())]
+        for row in range(table.rowCount())
+    ]
 
 
 def test_empty(qtbot: Any) -> None:
-    p = make(qtbot, MonsterWorkspace())
-    assert p.pages.currentWidget() is p.no_scene and kit.missing_tips(p) == []
+    panel = make(qtbot, MonsterWorkspace())
+    assert panel.pages.currentWidget() is panel.no_scene and kit.missing_tips(panel) == []
 
 
 def test_new_from_the_clip_on_screen(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
@@ -57,8 +60,8 @@ def test_fields(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
     panel.sub.setValue(7)
     panel.host_attacks.click()
     panel.after.activated.emit(panel.after.findData("charge"))
-    mv = workspace.own_move()
-    assert mv is not None and (mv.length, mv.carrier, mv.host_attacks, mv.after) == (
+    move = workspace.own_move()
+    assert move is not None and (move.length, move.carrier, move.host_attacks, move.after) == (
         40,
         (0, 7),
         True,
@@ -66,8 +69,8 @@ def test_fields(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
     ), "the carrier starts at the base monster's first hub"
     panel.length.setValue(0)
     panel.hub.click()
-    mv = workspace.own_move()
-    assert mv is not None and (mv.length, mv.carrier) == (None, None)
+    move = workspace.own_move()
+    assert move is not None and (move.length, move.carrier) == (None, None)
     assert panel.length.text() == "until the clip ends" and not panel.main.isEnabled()
 
 
@@ -79,9 +82,9 @@ def test_steer(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
     panel.angle.setValue(90.0)
     panel.walls.click()
     panel.dir.setValue(180.0)
-    mv = workspace.own_move()
-    assert mv is not None
-    assert mv.steer == Steer("fixed", angle=90.0, frames=5, walls=False, dir=180.0)
+    move = workspace.own_move()
+    assert move is not None
+    assert move.steer == Steer("fixed", angle=90.0, frames=5, walls=False, dir=180.0)
     panel.turn.buttons["hunter"].click()
     assert panel.rate.isVisible() and not panel.angle.isVisible()
     assert panel.rate.text() == "the charge's"
@@ -102,11 +105,15 @@ def test_an_aim_move_shows_and_round_trips(panel: MovesPanel, workspace: Monster
     assert panel.turn.value == "aim" and aim.isChecked() and aim.isEnabled()
     assert not panel.rate.isVisible() and not panel.angle.isVisible()
     panel.turn.buttons["hunter"].click()
-    mv = workspace.own_move()
-    assert mv is not None and mv.steer.turn == "hunter" and not aim.isChecked()
+    move = workspace.own_move()
+    assert move is not None and move.steer.turn == "hunter" and not aim.isChecked()
     aim.click()
-    mv = workspace.own_move()
-    assert mv is not None and (mv.steer.turn, mv.steer.rate, mv.code_turn) == ("aim", None, turn)
+    move = workspace.own_move()
+    assert move is not None and (move.steer.turn, move.steer.rate, move.code_turn) == (
+        "aim",
+        None,
+        turn,
+    )
     assert panel.turn.value == "aim" and kit.missing_tips(panel) == []
 
 
@@ -114,9 +121,9 @@ def test_rename_and_delete(panel: MovesPanel, workspace: MonsterWorkspace) -> No
     panel.new.click()
     panel.name.setText("stomp")
     panel.name.editingFinished.emit()
-    assert workspace.move == "stomp" and [r[0] for r in rows(panel)] == ["charge", "stomp"]
+    assert workspace.move == "stomp" and [row[0] for row in rows(panel)] == ["charge", "stomp"]
     panel.delete.click()
-    assert workspace.move is None and [r[0] for r in rows(panel)] == ["charge"]
+    assert workspace.move is None and [row[0] for row in rows(panel)] == ["charge"]
     assert not panel.editor.isVisible()
 
 
@@ -131,8 +138,8 @@ def test_attacks_and_findings(panel: MovesPanel, workspace: MonsterWorkspace) ->
     panel.sync()
     assert panel.attacks.item(0).text() == "attack 6: frames 2-5 (power 64, hit group 2)"
     assert panel.attacks.item(1).text() == "attack 3: frames 6-9 (no record)"
-    alerts = [w.text() for w in panel.found.findChildren(kit.Alert)]
-    assert any("has no attack record 3" in a for a in alerts) and panel.found.isVisible()
+    alerts = [widget.text() for widget in panel.found.findChildren(kit.Alert)]
+    assert any("has no attack record 3" in alert for alert in alerts) and panel.found.isVisible()
     panel.attacks.picked.emit(0)
     assert workspace.picked_window == 0
 
@@ -155,18 +162,22 @@ def test_force_says_what_the_block_says(panel: MovesPanel) -> None:
 
 def test_play_in_game_button(qtbot: Any, workspace: MonsterWorkspace) -> None:
     workspace.play_slot(1)
-    p = make(qtbot, workspace)
-    p.table.picked.emit("charge")
-    assert not p.in_game.isEnabled() and "rides the base monster's" in p.game_hint.text()
-    p.new.click()
-    assert not p.in_game.isEnabled() and "nothing to build" in p.game_hint.text()
-    assert not p.force.isEnabled() and '"!"' in p.force.toolTip()
+    panel = make(qtbot, workspace)
+    panel.table.picked.emit("charge")
+    assert not panel.in_game.isEnabled() and "rides the base monster's" in panel.game_hint.text()
+    panel.new.click()
+    assert not panel.in_game.isEnabled() and "nothing to build" in panel.game_hint.text()
+    assert not panel.force.isEnabled() and '"!"' in panel.force.toolTip()
     played: list[bool] = []
     workspace.play_move_blocker = lambda: None  # type: ignore[method-assign]
     workspace.play_move_in_game = played.append  # type: ignore[method-assign,assignment]
-    q = make(qtbot, workspace)
-    assert q.in_game.isEnabled() and q.force.isEnabled() and not q.game_hint.isVisible()
-    q.in_game.click()
-    q.force.click()
-    q.in_game.click()
+    shown_panel = make(qtbot, workspace)
+    assert (
+        shown_panel.in_game.isEnabled()
+        and shown_panel.force.isEnabled()
+        and not shown_panel.game_hint.isVisible()
+    )
+    shown_panel.in_game.click()
+    shown_panel.force.click()
+    shown_panel.in_game.click()
     assert played == [False, True]

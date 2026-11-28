@@ -67,10 +67,10 @@ def connect(port: int | None = None) -> Iterator[Client]:
     """PPSSPP's debugger; none running is a refusal (ValueError), not a traceback."""
     try:
         client = Client.connect(port=port)
-    except ConnectionError as e:
-        raise ValueError(str(e)) from None
-    with client as c:
-        yield c
+    except ConnectionError as error:
+        raise ValueError(str(error)) from None
+    with client as connection:
+        yield connection
 
 
 def undo_path(stage: int) -> Path:
@@ -112,22 +112,22 @@ class Bytes:
 
     @property
     def size(self) -> int:
-        return sum(n for _, n in self.runs)
+        return sum(length for _, length in self.runs)
 
     def apply(self, mem: Memory, pac: int) -> None:
-        for o, n in self.runs:
-            mem.write(pac + self.offset + o, self.data[o : o + n])
+        for offset, length in self.runs:
+            mem.write(pac + self.offset + offset, self.data[offset : offset + length])
 
     def verify(self, mem: Memory, pac: int) -> bool:
-        return all(self._holds(mem, pac, o, n) for o, n in self.runs)
+        return all(self._holds(mem, pac, offset, length) for offset, length in self.runs)
 
     def intact(self, mem: Memory, pac: int) -> bool:
         # the loader copies the file whole, so the first run going back is the signal; reading
         # every run each poll costs more than the window a reload leaves
         return not self.runs or self._holds(mem, pac, *self.runs[0])
 
-    def _holds(self, mem: Memory, pac: int, o: int, n: int) -> bool:
-        return mem.read(pac + self.offset + o, n) == self.data[o : o + n]
+    def _holds(self, mem: Memory, pac: int, offset: int, length: int) -> bool:
+        return mem.read(pac + self.offset + offset, length) == self.data[offset : offset + length]
 
 
 class ScratchError(ValueError):
@@ -160,9 +160,13 @@ class Collision:
 
     @property
     def scratch_used(self) -> int:
-        p = self.plan
-        lists = sum(4 * (len(r) + 1) for cells in p.cells.values() for r in cells.values())
-        return TRI_SIZE * len(p.added) + lists
+        collision_plan = self.plan
+        lists = sum(
+            4 * (len(ref_list) + 1)
+            for cells in collision_plan.cells.values()
+            for ref_list in cells.values()
+        )
+        return TRI_SIZE * len(collision_plan.added) + lists
 
     def check_scratch(self, mem: Memory) -> None:
         """Raise ScratchError unless the plan fits the scratch and every byte it would write
@@ -175,45 +179,61 @@ class Collision:
             )
         here = mem.read(self.scratch, need)
         mine = self.owned.ljust(need, b"\0")
-        foreign = [i for i, (x, y) in enumerate(zip(here, mine, strict=True)) if x and x != y]
+        foreign = [
+            word_index
+            for word_index, (x, y) in enumerate(zip(here, mine, strict=True))
+            if x and x != y
+        ]
         if foreign:
-            at = foreign[0]
+            first_foreign = foreign[0]
             raise ScratchError(
-                f"scratch at 0x{self.scratch + at:08X} holds data this document did not write;"
+                f"scratch at 0x{self.scratch + first_foreign:08X} holds data this document did not "
+                "write;"
                 " refusing to write over it (give --scratch free memory)"
             )
 
     def adopt(self, saved: dict[str, Any]) -> None:
         """Take a previous push's undo file as this one's own: the scratch it wrote."""
-        at, data = saved.get("scratch", [self.scratch, ""])
-        if at == self.scratch:
+        address, data = saved.get("scratch", [self.scratch, ""])
+        if address == self.scratch:
             self.owned = bytes.fromhex(data)
 
     def apply(self, mem: Memory, pac: int) -> None:
-        p = self.plan
-        chunks = sorted({c for c, _, _ in p.moved} | {c for c, _ in p.added} | set(p.cells))
-        live = {c: self.pointers(mem, pac, c) for c in chunks}
+        collision_plan = self.plan
+        chunks = sorted(
+            {chunk_index for chunk_index, _, _ in collision_plan.moved}
+            | {chunk_index for chunk_index, _ in collision_plan.added}
+            | set(collision_plan.cells)
+        )
+        live = {chunk_index: self.pointers(mem, pac, chunk_index) for chunk_index in chunks}
         self.check_scratch(mem)
         writes: list[tuple[int, bytes]] = []
-        for c, t, tri in p.moved:
-            writes.append((live[c][2] + TRI_SIZE * t, tri.to_bytes()))
+        for chunk_index, tri_index, tri in collision_plan.moved:
+            writes.append((live[chunk_index][2] + TRI_SIZE * tri_index, tri.to_bytes()))
         blob = bytearray()
         added = {}
-        for k, (_, tri) in enumerate(p.added):
-            added[k] = self.scratch + len(blob)
+        for added_index, (_, tri) in enumerate(collision_plan.added):
+            added[added_index] = self.scratch + len(blob)
             blob += tri.to_bytes()
         probe = None
-        for c, cells in sorted(p.cells.items()):
-            _, grid, tris = live[c]
+        for chunk_index, cells in sorted(collision_plan.cells.items()):
+            _, grid, tris = live[chunk_index]
             for cell, refs in sorted(cells.items()):
-                at = self.scratch + len(blob)
-                words = [added[r.number] if r.added else tris + TRI_SIZE * r.number for r in refs]
-                blob += b"".join(w.to_bytes(4, "little") for w in [*words, TERM])
-                writes.append((grid + 4 * cell, at.to_bytes(4, "little")))
-                probe = probe or (c, GRID_POINTER, 4 * cell, at.to_bytes(4, "little"))
-        if probe is None and p.moved:
-            c, t, tri = p.moved[0]
-            probe = (c, TRIS_POINTER, TRI_SIZE * t, tri.to_bytes())
+                address = self.scratch + len(blob)
+                words = [
+                    added[ref.number] if ref.added else tris + TRI_SIZE * ref.number for ref in refs
+                ]
+                blob += b"".join(word.to_bytes(4, "little") for word in [*words, TERM])
+                writes.append((grid + 4 * cell, address.to_bytes(4, "little")))
+                probe = probe or (
+                    chunk_index,
+                    GRID_POINTER,
+                    4 * cell,
+                    address.to_bytes(4, "little"),
+                )
+        if probe is None and collision_plan.moved:
+            chunk_index, tri_index, tri = collision_plan.moved[0]
+            probe = (chunk_index, TRIS_POINTER, TRI_SIZE * tri_index, tri.to_bytes())
         # what the last push left past this one's end is ours and no longer linked: clear it
         mem.write(self.scratch, bytes(blob).ljust(len(self.owned), b"\0"))
         self.owned = bytes(blob)
@@ -232,8 +252,8 @@ class Collision:
             return True
         chunk, pointer, offset, data = self._probe
         _, grid, tris = self.pointers(mem, pac, chunk)
-        at = (grid if pointer == GRID_POINTER else tris) + offset
-        return mem.read(at, len(data)) == data
+        address = (grid if pointer == GRID_POINTER else tris) + offset
+        return mem.read(address, len(data)) == data
 
     def save_undo(self, path: Path, pac: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -244,23 +264,23 @@ class Collision:
 
 def chunk_pointers(mem: Memory, stage: StageFile, pac: int, chunk: int) -> tuple[int, int, int]:
     """(chunk + BASE, grid, triangle array) of a resident chunk, as the loader fixed them up."""
-    at = pac + stage.chunk_offset(chunk)
-    grid, tris = mem.u32(at + GRID_POINTER), mem.u32(at + TRIS_POINTER)
+    address = pac + stage.chunk_offset(chunk)
+    grid, tris = mem.u32(address + GRID_POINTER), mem.u32(address + TRIS_POINTER)
     want = pac + stage.tri_offset(chunk, 0)
     if tris != want:
         raise NotThisStage(f"chunk {chunk}: triangles at 0x{tris:08X}, the file says 0x{want:08X}")
-    return at + BASE, grid, tris
+    return address + BASE, grid, tris
 
 
 def undo(mem: Memory, path: Path) -> int:
     """Take an undo file's writes back out, newest first, where each still holds what the push
     wrote (a reload or another push has replaced the rest); returns how many."""
-    n = 0
+    restored_count = 0
     for addr, old, new in reversed(json.loads(path.read_text())["undo"]):
         if mem.read(addr, len(new) // 2) == bytes.fromhex(new):
             mem.write(addr, bytes.fromhex(old))
-            n += 1
-    return n
+            restored_count += 1
+    return restored_count
 
 
 @dataclass
@@ -286,7 +306,7 @@ class Push:
 
 def prepare(
     stage: StageFile,
-    ops: Sequence[O.Op],
+    ops: Sequence[O.EditOperation],
     base_dir: Path,
     *,
     mesh: bool = True,
@@ -307,13 +327,13 @@ def prepare(
                 out.log.append(f"sub {sub}: the same as the file")
             else:
                 out.mesh.append(_entry(stage, sub, edit))
-    if collision and any(O.touches_collision(op) for op in ops):
-        p = plan(stage, ops, base_dir)
-        out.log += p.log
-        out.findings += p.findings
-        if not p.empty:
-            out.collision = Collision(stage, p, scratch, scratch_size)
-    if textures and any(O.touches_textures(op) for op in ops):
+    if collision and any(O.touches_collision(operation) for operation in ops):
+        collision_plan = plan(stage, ops, base_dir)
+        out.log += collision_plan.log
+        out.findings += collision_plan.findings
+        if not collision_plan.empty:
+            out.collision = Collision(stage, collision_plan, scratch, scratch_size)
+    if textures and any(O.touches_textures(operation) for operation in ops):
         bank = build(stage, ops, base_dir)
         out.log += bank.log
         out.findings += bank.findings
@@ -328,14 +348,17 @@ def _entry(stage: StageFile, sub: int, edit: MeshEdit | TextureEdit) -> Bytes:
 
 def describe(push: Push) -> list[str]:
     """What the push will write, a line per half."""
-    out = [f"{b.name}: {len(b.runs)} runs, {b.size} bytes to write" for b in push.mesh]
+    out = [
+        f"{patch.name}: {len(patch.runs)} runs, {patch.size} bytes to write" for patch in push.mesh
+    ]
     if push.textures:
         out.append(f"textures: {len(push.textures.runs)} runs, {push.textures.size} bytes")
     if push.collision:
-        p = push.collision.plan
-        cells = sum(len(c) for c in p.cells.values())
+        collision_plan = push.collision.plan
+        cells = sum(len(cell) for cell in collision_plan.cells.values())
         out.append(
-            f"collision: {len(p.moved)} moved, {len(p.added)} added, {cells} cells relinked,"
+            f"collision: {len(collision_plan.moved)} moved, {len(collision_plan.added)} added, "
+            f"{cells} cells relinked,"
             f" {push.collision.scratch_used} bytes of scratch"
         )
     return out
@@ -357,8 +380,8 @@ def default_catch(push: Push, log: Log = print) -> float:
 
 def climbs(plan: Plan) -> int:
     """Triangles the plan makes climbable: what only an area load picks up."""
-    tris = [t for _, _, t in plan.moved] + [t for _, t in plan.added]
-    return sum(t.flags.material in CLIMB for t in tris)
+    tris = [tri for _, _, tri in plan.moved] + [tri for _, tri in plan.added]
+    return sum(tri.flags.material in CLIMB for tri in tris)
 
 
 def run(
@@ -388,9 +411,12 @@ def run(
             if saved.get("stage") == stage.number:
                 push.collision.adopt(saved)
         push.collision.check_scratch(mem)  # before anything is written
-    for b in push.mesh:
-        b.apply(mem, pac)
-        log(f"{b.name}: written at 0x{pac + b.offset:08X}, verified {b.verify(mem, pac)}")
+    for patch in push.mesh:
+        patch.apply(mem, pac)
+        log(
+            f"{patch.name}: written at 0x{pac + patch.offset:08X}, verified "
+            f"{patch.verify(mem, pac)}"
+        )
     if push.mesh and catch_for:
         if lost := shadowed(push):
             log(
@@ -400,8 +426,8 @@ def run(
         catch(client, mem, push, catch_for, log)
         pac = pac_address(mem, stage.number) or pac
     if push.collision:
-        if saved is not None and undo_file is not None and (n := undo(mem, undo_file)):
-            log(f"collision: took the last push's {n} writes back out")
+        if saved is not None and undo_file is not None and (restored_count := undo(mem, undo_file)):
+            log(f"collision: took the last push's {restored_count} writes back out")
         push.collision.apply(mem, pac)
         log(f"collision: applied at 0x{pac:08X}")
         if undo_file is not None:
@@ -420,10 +446,12 @@ def shadowed(push: Push) -> int:
     """Edited mesh bytes a catch loses: those in the loader's piece that holds the watchpoint."""
     if not push.mesh:
         return 0
-    tail = max(b.offset + len(b.original) for b in push.mesh) - 4
+    tail = max(patch.offset + len(patch.original) for patch in push.mesh) - 4
     start = tail & ~(CATCH_CHUNK - 1)
     return sum(
-        max(0, b.offset + o + n - max(b.offset + o, start)) for b in push.mesh for o, n in b.runs
+        max(0, patch.offset + offset + length - max(patch.offset + offset, start))
+        for patch in push.mesh
+        for offset, length in patch.runs
     )
 
 
@@ -480,7 +508,7 @@ def _watch(
     left stopped, when a write there is another file's; "moved" when the PAC moved; None
     when time ran out."""
     stage = push.stage
-    tail = max(b.offset + len(b.original) for b in push.mesh) - 4
+    tail = max(patch.offset + len(patch.original) for patch in push.mesh) - 4
     ident_at = stage.table[TERRAIN][0] + IDENT_AT
     ident = stage.data[ident_at : ident_at + IDENT_SIZE]
     with client.watchpoint(addr + tail, 4, write=True) as hits:
@@ -495,9 +523,9 @@ def _watch(
             here = pac_address(mem, stage.number) or addr
             if mem.read(here + ident_at, IDENT_SIZE) != ident:
                 return "reused"
-            for b in push.mesh:
-                b.apply(mem, here)
-            return here, all(b.verify(mem, here) for b in push.mesh)
+            for patch in push.mesh:
+                patch.apply(mem, here)
+            return here, all(patch.verify(mem, here) for patch in push.mesh)
     return None
 
 
@@ -525,13 +553,13 @@ def hold(
                         else f"the PAC is back at 0x{pac:08X}"
                     )
                     last = pac
-                for p in patches:
-                    if not p.intact(mem, pac):
-                        p.apply(mem, pac)
+                for patch in patches:
+                    if not patch.intact(mem, pac):
+                        patch.apply(mem, pac)
                         again += 1
-                        log(f"{p.name}: re-applied at 0x{pac:08X}")
-        except (NotThisStage, Unmapped) as e:
-            log(f"(waiting: {e})")
+                        log(f"{patch.name}: re-applied at 0x{pac:08X}")
+        except (NotThisStage, Unmapped) as error:
+            log(f"(waiting: {error})")
         time.sleep(period)
     log(f"held {seconds:.0f} s: {moves} PAC moves, {again} re-applies")
     return moves, again
@@ -546,10 +574,10 @@ def restore(mem: Memory, stage: StageFile, log: Log = print) -> None:
         off, size = stage.table[sub]
         if size:
             mem.write(pac + off, stage.data[off : off + size])
-    for c, hits in enumerate(stage.chunks):
-        base, grid, tris = chunk_pointers(mem, stage, pac, c)
-        heads = b"".join((base + h).to_bytes(4, "little") for h in hits.heads())
+    for chunk_index, hits in enumerate(stage.chunks):
+        base, grid, tris = chunk_pointers(mem, stage, pac, chunk_index)
+        heads = b"".join((base + head).to_bytes(4, "little") for head in hits.heads())
         mem.write(grid, heads)
-        at = stage.tri_offset(c, 0)
-        mem.write(tris, stage.data[at : at + TRI_SIZE * len(hits.tris)])
+        address = stage.tri_offset(chunk_index, 0)
+        mem.write(tris, stage.data[address : address + TRI_SIZE * len(hits.tris)])
     log(f"{stage.label}: the file's meshes, textures and collision are back")

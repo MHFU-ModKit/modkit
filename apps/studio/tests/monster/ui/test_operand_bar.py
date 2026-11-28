@@ -43,17 +43,17 @@ from .test_brain_graph import (  # noqa: F401  (`_isolated` is autouse here too)
 class Bench:
     """A workspace over `rich()`, a studio and a bar that syncs as the window would."""
 
-    def __init__(self, qtbot: Any, ws: MonsterWorkspace, clock: Clock) -> None:
-        self.ws, self.clock = ws, clock
-        self.studio = Studio([ws])
-        self.bar = OperandBar(ws, self.studio)
+    def __init__(self, qtbot: Any, workspace: MonsterWorkspace, clock: Clock) -> None:
+        self.ws, self.clock = workspace, clock
+        self.studio = Studio([workspace])
+        self.bar = OperandBar(workspace, self.studio)
         self.studio.listen(self.bar.sync)
         qtbot.addWidget(self.bar)
         self.bar.resize(1300, 60)
         self.bar.show()
         qtbot.waitExposed(self.bar)
         self.program = rich()
-        settle(ws, clock)
+        settle(workspace, clock)
 
     def show(self, ref: str | None) -> None:
         self.bar.show_node(ROW, ref)
@@ -90,16 +90,16 @@ class Bench:
 def bench(
     qtbot: Any, tmp_path: Path, synthetic_pac: bytes, intel75: SpeciesIntel
 ) -> Iterator[Bench]:
-    ws, clock = built(tmp_path, synthetic_pac, intel75)
-    yield Bench(qtbot, ws, clock)
-    ws.close()
+    workspace, clock = built(tmp_path, synthetic_pac, intel75)
+    yield Bench(qtbot, workspace, clock)
+    workspace.close()
 
 
-def switch_arm(p: ir.Program) -> str:
-    sw = node_of(p, "base_1", lambda n: isinstance(n, ir.Block))
-    block = p.item("base_1")
+def switch_arm(program: ir.Program) -> str:
+    switch = node_of(program, "base_1", lambda n: isinstance(n, ir.Block))
+    block = program.item("base_1")
     assert isinstance(block, ir.Routine)
-    return next(a.id for n in ir.walk(block.body) if n.id == sw for a in n.arms)  # type: ignore[union-attr]
+    return next(arm.id for node in ir.walk(block.body) if node.id == switch for arm in node.arms)  # type: ignore[union-attr]
 
 
 # ---- an enter -------------------------------------------------------------------------------- #
@@ -110,10 +110,14 @@ def test_an_enter_offers_its_pair_with_the_names_the_intel_gives(bench: Bench) -
     labels = bench.ws.brain_pairs()
     assert labels  # the intel names the pairs it knows
     box = bench.combo("pair")
-    texts = [box.itemText(i) for i in range(box.count())]
+    texts = [box.itemText(index) for index in range(box.count())]
     assert texts[0] == cat.pair_text(3, 0, labels)  # the current one first
-    assert texts[1:] == [cat.pair_text(*p, labels) for p in sorted(labels) if p != (3, 0)]
-    assert all(labels[p] in t for p, t in zip(sorted(labels), texts[1:], strict=False) if labels[p])
+    assert texts[1:] == [cat.pair_text(*pair, labels) for pair in sorted(labels) if pair != (3, 0)]
+    assert all(
+        labels[pair] in text
+        for pair, text in zip(sorted(labels), texts[1:], strict=False)
+        if labels[pair]
+    )
     assert bench.bar.title.text() == "Move"
     assert (bench.spin("main").value(), bench.spin("sub").value()) == (3, 0)
 
@@ -122,8 +126,12 @@ def test_picking_a_pair_is_one_undo_step(bench: Bench) -> None:
     hub = hub_id(bench.program)
     bench.show(hub)
     box = bench.combo("pair")
-    other = next(p for p in bench.ws.brain_pairs() if p != (3, 0))
-    index = next(i for i, c in enumerate(bench.ws.brain_bar(ROW, hub).pairs) if c.value == other)  # type: ignore[union-attr]
+    other = next(pair for pair in bench.ws.brain_pairs() if pair != (3, 0))
+    index = next(
+        position
+        for position, pair in enumerate(bench.ws.brain_bar(ROW, hub).pairs)
+        if pair.value == other
+    )  # type: ignore[union-attr]
     bench.pick("pair", index)
     assert bench.studio.message == "Set move"
     bar = bench.ws.brain_bar(ROW, hub)
@@ -156,7 +164,7 @@ def test_a_call_offers_the_routines_of_its_list(bench: Bench) -> None:
     call = call_id(bench.program)
     bench.show(call)
     box = bench.combo("routine")
-    assert [box.itemText(i) for i in range(box.count())] == ["0  call_0", "1  empty"]
+    assert [box.itemText(index) for index in range(box.count())] == ["0  call_0", "1  empty"]
     assert box.currentIndex() == 0
     bench.pick("routine", 1)
     assert bench.studio.message == "Set Routine"
@@ -219,7 +227,7 @@ def test_an_op_swaps_for_one_that_keeps_its_operands(bench: Bench) -> None:
 
 def test_a_pick_shows_its_weights_and_what_is_left(bench: Bench) -> None:
     bench.show(pick_id(bench.program))
-    assert [s.value() for s in bench.bar.weights] == [8, 16, 8]
+    assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
     assert bench.bar.total is not None and bench.bar.total.text() == "32 of 32"
     assert bench.bar.total.level is None
     assert isinstance(bench.bar.fields["even"], QPushButton)
@@ -230,14 +238,18 @@ def test_a_weight_moves_the_others_and_is_one_step(bench: Bench) -> None:
     bench.show(pick)
     bench.bar.weights[0].setValue(16)
     assert bench.studio.message == "Weights"
-    assert [s.value() for s in bench.bar.weights] == [16, 11, 5]  # the rest keep their share
+    assert [weight.value() for weight in bench.bar.weights] == [
+        16,
+        11,
+        5,
+    ]  # the rest keep their share
     assert bench.bar.total.text() == "32 of 32"  # type: ignore[union-attr]
     bench.settle()
-    assert [s.value() for s in bench.bar.weights] == [16, 11, 5]
+    assert [weight.value() for weight in bench.bar.weights] == [16, 11, 5]
     box = bench.ws.brain_view(ROW)
     assert box is not None
     bench.undone()
-    assert [s.value() for s in bench.bar.weights] == [8, 16, 8]
+    assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
 
 
 def test_even_gives_every_branch_a_share(bench: Bench) -> None:
@@ -246,7 +258,7 @@ def test_even_gives_every_branch_a_share(bench: Bench) -> None:
     bench.bar.fields["even"].click()  # type: ignore[attr-defined]
     assert bench.studio.message == "Even"
     bench.settle()
-    assert [s.value() for s in bench.bar.weights] == [11, 11, 10]
+    assert [weight.value() for weight in bench.bar.weights] == [11, 11, 10]
     bench.undone()
 
 
@@ -255,11 +267,11 @@ def test_an_arm_of_a_pick_shows_the_picks_weights_too(bench: Bench) -> None:
     assert box is not None
     pick = pick_id(bench.program)
     arm = next(
-        p.arm
-        for p in bench.ws.brain_routine_graph(ROW, "base_0").nodes[pick].ports  # type: ignore[union-attr]
+        port.arm
+        for port in bench.ws.brain_routine_graph(ROW, "base_0").nodes[pick].ports  # type: ignore[union-attr]
     )
     bench.show(arm)
-    assert [s.value() for s in bench.bar.weights] == [8, 16, 8]
+    assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
     assert "weight" not in bench.bar.fields  # one weight cannot move alone
 
 
@@ -273,8 +285,8 @@ def test_a_refusal_says_why_and_puts_the_control_back(
     bench.show(hub)
     asked: list[str] = []
 
-    def refuse(g: be.Gesture, row: int | None = None) -> bool:
-        asked.append(g.label)
+    def refuse(gesture: be.Gesture, row: int | None = None) -> bool:
+        asked.append(gesture.label)
         bench.ws.message = "Set move: not now"
         return False
 
@@ -297,7 +309,7 @@ def test_a_gesture_the_model_refuses_leaves_the_file_alone(bench: Bench) -> None
     assert not doc.dirty and bench.bar.note.text() == ""
     bench.bar._apply(be.set_weights(pick, [20, 20, 20]))  # adds up to 60
     assert not doc.dirty and "add up to 60" in bench.bar.note.text()
-    assert [s.value() for s in bench.bar.weights] == [8, 16, 8]
+    assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
 
 
 def test_a_refused_weight_leaves_the_spins_as_they_were(
@@ -306,7 +318,7 @@ def test_a_refused_weight_leaves_the_spins_as_they_were(
     bench.show(pick_id(bench.program))
     monkeypatch.setattr(bench.ws, "edit_brain", lambda g, row=None: False)
     bench.bar.weights[0].setValue(16)  # the rest would be [11, 5]
-    assert [s.value() for s in bench.bar.weights] == [8, 16, 8]
+    assert [weight.value() for weight in bench.bar.weights] == [8, 16, 8]
     assert bench.bar.total is not None and bench.bar.total.text() == "32 of 32"
 
 
@@ -365,8 +377,14 @@ def test_the_bar_goes_when_its_node_does(bench: Bench) -> None:
 
 
 def test_every_control_has_a_tip(bench: Bench) -> None:
-    p = bench.program
-    for ref in (hub_id(p), call_id(p), pick_id(p), big_id(p), switch_arm(p)):
+    program = bench.program
+    for ref in (
+        hub_id(program),
+        call_id(program),
+        pick_id(program),
+        big_id(program),
+        switch_arm(program),
+    ):
         bench.show(ref)
         assert bench.bar.fields
         assert kit.missing_tips(bench.bar) == [], ref
@@ -376,7 +394,7 @@ def test_every_control_has_a_tip(bench: Bench) -> None:
 
 
 @pytest.mark.parametrize(
-    ("weights", "at", "value", "want"),
+    ("weights", "arm_index", "value", "want"),
     [
         ([16, 16], 0, 20, [20, 12]),
         ([16, 16], 1, 0, [32, 0]),
@@ -389,7 +407,7 @@ def test_every_control_has_a_tip(bench: Bench) -> None:
     ],
 )
 def test_the_others_share_what_is_left(
-    weights: list[int], at: int, value: int, want: list[int]
+    weights: list[int], arm_index: int, value: int, want: list[int]
 ) -> None:
-    got = rebalance(weights, at, value)
+    got = rebalance(weights, arm_index, value)
     assert got == want and sum(got) == cat.DRAW

@@ -16,59 +16,69 @@ from PySide6.QtWidgets import QPushButton
 from ..conftest import OTHER, STAGE
 
 
-def panel(qtbot: Any, ws: MapWorkspace, studio: Studio) -> PointsPanel:
-    p = PointsPanel(ws, studio)
-    qtbot.addWidget(p)
-    studio.listen(p.sync)
-    p.sync()
-    return p
+def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> PointsPanel:
+    points_panel = PointsPanel(workspace, studio)
+    qtbot.addWidget(points_panel)
+    studio.listen(points_panel.sync)
+    points_panel.sync()
+    return points_panel
 
 
-def button(p: PointsPanel, text: str) -> QPushButton:
-    return next(b for b in p.findChildren(QPushButton) if b.text() == text)
+def button(points_panel: PointsPanel, text: str) -> QPushButton:
+    return next(
+        push_button
+        for push_button in points_panel.findChildren(QPushButton)
+        if push_button.text() == text
+    )
 
 
-def test_set_name_and_save(qtbot: Any, ws: MapWorkspace, studio: Studio, doc_dir: Path) -> None:
-    ws.load_stage(STAGE, row=0)
-    p = panel(qtbot, ws, studio)
-    assert kit.missing_tips(p) == [] and p.form.isHidden()
-    button(p, "Set a point").click()
-    assert ws.tools.tool == POINT
-    studio.act("place", lambda: ws.place_point((1200.0, 0.0, 1500.0)))()
-    assert not p.form.isHidden() and p.name.text() == "point_1"
-    p.name.setText("wall")
-    p.name.editingFinished.emit()
-    p.note.setText("the Tigrex sticks here")
-    p.note.editingFinished.emit()
-    p.kind.activated.emit(p.kind.findData("climb"))
-    assert p.heading.isEnabled()
-    p.heading.setValue(157.0)
-    assert ws.doc.points == [
+def test_set_name_and_save(
+    qtbot: Any, workspace: MapWorkspace, studio: Studio, doc_dir: Path
+) -> None:
+    workspace.load_stage(STAGE, row=0)
+    points_panel = panel(qtbot, workspace, studio)
+    assert kit.missing_tips(points_panel) == [] and points_panel.form.isHidden()
+    button(points_panel, "Set a point").click()
+    assert workspace.tools.tool == POINT
+    studio.act("place", lambda: workspace.place_point((1200.0, 0.0, 1500.0)))()
+    assert not points_panel.form.isHidden() and points_panel.name.text() == "point_1"
+    points_panel.name.setText("wall")
+    points_panel.name.editingFinished.emit()
+    points_panel.note.setText("the Tigrex sticks here")
+    points_panel.note.editingFinished.emit()
+    points_panel.kind.activated.emit(points_panel.kind.findData("climb"))
+    assert points_panel.heading.isEnabled()
+    points_panel.heading.setValue(157.0)
+    assert workspace.doc.points == [
         Point("wall", STAGE, (1200.0, 0.0, 1500.0), "climb", 157.0, "the Tigrex sticks here")
     ]
-    ws.doc.save(doc_dir)
-    assert points.load(doc_dir) == ws.doc.points  # what `mhfu rig goto` reads
-    button(p, "Copy goto command").click()
+    workspace.doc.save(doc_dir)
+    assert points.load(doc_dir) == workspace.doc.points  # what `mhfu rig goto` reads
+    button(points_panel, "Copy goto command").click()
     assert QGuiApplication.clipboard().text() == command("wall", doc_dir)
     assert command("wall", doc_dir) == f"mhfu rig goto wall --map {doc_dir}"
 
 
-def test_refused_name(qtbot: Any, ws: MapWorkspace, studio: Studio) -> None:
-    ws.load_stage(STAGE, row=0)
-    ws.doc.put_point(Point("a", STAGE, (0.0, 0.0, 0.0)))
-    ws.doc.put_point(Point("b", STAGE, (1.0, 0.0, 1.0)))
-    ws.point = "b"
-    p = panel(qtbot, ws, studio)
-    p.name.setText("a")
-    p.name.editingFinished.emit()
-    assert "already named a" in studio.message and ws.doc.point("b") is not None
+def test_refused_name(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> None:
+    workspace.load_stage(STAGE, row=0)
+    workspace.doc.put_point(Point("a", STAGE, (0.0, 0.0, 0.0)))
+    workspace.doc.put_point(Point("b", STAGE, (1.0, 0.0, 1.0)))
+    workspace.point = "b"
+    points_panel = panel(qtbot, workspace, studio)
+    points_panel.name.setText("a")
+    points_panel.name.editingFinished.emit()
+    assert "already named a" in studio.message and workspace.doc.point("b") is not None
 
 
-def test_pick_loads_its_area_and_remove(qtbot: Any, ws: MapWorkspace, studio: Studio) -> None:
-    ws.load_stage(STAGE, row=0)
-    ws.doc.put_point(Point("far", OTHER, (5.0, 0.0, 5.0)))
-    p = panel(qtbot, ws, studio)
-    p.items.picked.emit("far")
-    assert ws.scene is not None and ws.scene.stage == OTHER and ws.point == "far"
-    button(p, "Remove").click()
-    assert ws.doc.points == [] and ws.point is None and p.form.isHidden()
+def test_pick_loads_its_area_and_remove(
+    qtbot: Any, workspace: MapWorkspace, studio: Studio
+) -> None:
+    workspace.load_stage(STAGE, row=0)
+    workspace.doc.put_point(Point("far", OTHER, (5.0, 0.0, 5.0)))
+    points_panel = panel(qtbot, workspace, studio)
+    points_panel.items.picked.emit("far")
+    assert (
+        workspace.scene is not None and workspace.scene.stage == OTHER and workspace.point == "far"
+    )
+    button(points_panel, "Remove").click()
+    assert workspace.doc.points == [] and workspace.point is None and points_panel.form.isHidden()

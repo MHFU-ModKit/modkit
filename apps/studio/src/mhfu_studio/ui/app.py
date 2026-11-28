@@ -67,14 +67,14 @@ def build(
     if workspace is not None:
         try:
             studio.switch(workspace)
-        except KeyError as e:
-            raise ValueError(e.args[0]) from None
+        except KeyError as error:
+            raise ValueError(error.args[0]) from None
     if path is not None and not studio.open(path):
         raise ValueError(studio.message)
-    w = Window(studio, settings)
+    window = Window(studio, settings)
     if size is not None:
-        w.resize(*size)
-    return w
+        window.resize(*size)
+    return window
 
 
 def main(
@@ -82,6 +82,6 @@ def main(
 ) -> int:
     """Runs the window until it closes."""
     app = application()
-    w = build(path, workspace, size)
-    w.show()
+    window = build(path, workspace, size)
+    window.show()
     return int(app.exec())

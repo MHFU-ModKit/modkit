@@ -105,14 +105,16 @@ def default_pose(scene: Scene) -> tuple[Clip | None, float]:
     whole-rig clips, those driving the most joints, the median length (the longest is a sleep
     loop, the shortest a twitch), at mid-clip. Native Tigrex: slot 3."""
     pool = (
-        [c for c in scene.clips if c.loop and c.whole_rig]
-        or [c for c in scene.clips if c.whole_rig]
+        [clip for clip in scene.clips if clip.loop and clip.whole_rig]
+        or [clip for clip in scene.clips if clip.whole_rig]
         or list(scene.clips)
     )
     if not pool:
         return None, 0.0
-    most = max(len(c.driven) for c in pool)
-    widest = sorted((c for c in pool if len(c.driven) == most), key=lambda c: c.frames)
+    most = max(len(clip.driven) for clip in pool)
+    widest = sorted(
+        (clip for clip in pool if len(clip.driven) == most), key=lambda clip: clip.frames
+    )
     clip = widest[(len(widest) - 1) // 2]
     return clip, clip.frames * 0.5
 
@@ -131,14 +133,14 @@ class SkinnedMesh:
         self.tint = (1.0, 1.0, 1.0)
         self.light = LIGHT
         #: the deformed extent of the last pose: what the camera frames
-        self.bounds = Bounds.of(np.zeros((1, 3)))
+        self.bounds = Bounds.from_points(np.zeros((1, 3)))
         self._skin = scene.merged
-        n = len(self._skin.positions)
+        vertex_count = len(self._skin.positions)
         self._normals = merged_normals(scene)
         self._textures = _upload_textures(ctx, scene)
         self._batches = _index_batches(ctx, scene)
         self._tags = BoneTags(ctx, scene.rig.n)
-        self._dyn = ctx.buffer(reserve=max(n * 6 * 4, 4), dynamic=True)
+        self._dyn = ctx.buffer(reserve=max(vertex_count * 6 * 4, 4), dynamic=True)
         self._static = ctx.buffer(static_attributes(scene).tobytes())
         self._vaos = {
             tex: ctx.vertex_array(
@@ -162,7 +164,7 @@ class SkinnedMesh:
             nrm = self._skin.apply_normals(pose.deform, self._normals)
         data = np.concatenate([np.asarray(pos, "f4"), np.asarray(nrm, "f4")], axis=1)
         self._dyn.write(np.ascontiguousarray(data, "f4").tobytes())
-        self.bounds = Bounds.of(pos if len(pos) else np.zeros((1, 3)))
+        self.bounds = Bounds.from_points(pos if len(pos) else np.zeros((1, 3)))
 
     def tag_joints(self, joints: Iterable[int]) -> None:
         """Paint the geometry these joints dominate red; what `isolate` acts on."""
@@ -173,23 +175,23 @@ class SkinnedMesh:
         return self._tags.joints
 
     def render(self, mvp: Mat, *, wireframe: bool = False) -> None:
-        p = self.prog
-        uniform(p, "u_mvp").write(gl_bytes(mvp))
-        uniform(p, "u_mode").value = int(self.mode)
-        uniform(p, "u_isolate").value = int(self.isolate)
-        uniform(p, "u_n_bones").value = int(self.scene.rig.n)
-        uniform(p, "u_light").value = tuple(self.light)
-        uniform(p, "u_tint").value = tuple(self.tint)
-        uniform(p, "u_alpha").value = float(self.alpha)
-        uniform(p, "u_tex").value = 0
-        uniform(p, "u_bone_tag").value = 1
+        gl_program = self.prog
+        uniform(gl_program, "u_mvp").write(gl_bytes(mvp))
+        uniform(gl_program, "u_mode").value = int(self.mode)
+        uniform(gl_program, "u_isolate").value = int(self.isolate)
+        uniform(gl_program, "u_n_bones").value = int(self.scene.rig.n)
+        uniform(gl_program, "u_light").value = tuple(self.light)
+        uniform(gl_program, "u_tint").value = tuple(self.tint)
+        uniform(gl_program, "u_alpha").value = float(self.alpha)
+        uniform(gl_program, "u_tex").value = 0
+        uniform(gl_program, "u_bone_tag").value = 1
         self._tags.tex.use(1)
         was = self.ctx.wireframe
         self.ctx.wireframe = bool(wireframe)
         try:
             for tex, vao in self._vaos.items():
                 image = None if tex is None else self._textures.get(tex)
-                uniform(p, "u_has_tex").value = int(image is not None)
+                uniform(gl_program, "u_has_tex").value = int(image is not None)
                 if image is not None:
                     image.use(0)
                 vao.render()
@@ -219,13 +221,13 @@ def merged_normals(scene: Scene) -> npt.NDArray[np.float64]:
     """Bind normals in `Scene.merged` order, unit length; +Y for a group with none."""
     out = np.zeros((scene.n_vertices, 3))
     out[:, 1] = 1.0
-    for i, g in enumerate(scene.groups):
-        if g.normals is None or not g.n_vertices:
+    for index, group in enumerate(scene.groups):
+        if group.normals is None or not group.n_vertices:
             continue
-        lo, hi = scene.group_range(i)
-        length = np.linalg.norm(g.normals, axis=1, keepdims=True)
-        out[lo:hi] = np.divide(
-            g.normals, length, out=np.zeros_like(g.normals), where=length > 1e-12
+        start, end = scene.group_range(index)
+        length = np.linalg.norm(group.normals, axis=1, keepdims=True)
+        out[start:end] = np.divide(
+            group.normals, length, out=np.zeros_like(group.normals), where=length > 1e-12
         )
     return out
 
@@ -235,25 +237,29 @@ def static_attributes(scene: Scene) -> npt.NDArray[np.float32]:
     and uploaded row for row, so GL's t = 0 is the image's top row, as the game's v."""
     out = np.zeros((scene.n_vertices, 4), "f4")
     out[:, 3] = -1.0
-    for i, g in enumerate(scene.groups):
-        if not g.n_vertices:
+    for index, group in enumerate(scene.groups):
+        if not group.n_vertices:
             continue
-        lo, hi = scene.group_range(i)
-        if g.uvs is not None:
-            out[lo:hi, :2] = g.uvs
-        out[lo:hi, 2] = float(i)
-        out[lo:hi, 3] = g.skin.dominant()
+        start, end = scene.group_range(index)
+        if group.uvs is not None:
+            out[start:end, :2] = group.uvs
+        out[start:end, 2] = float(index)
+        out[start:end, 3] = group.skin.dominant()
     return out
 
 
 def _upload_textures(ctx: moderngl.Context, scene: Scene) -> dict[int, moderngl.Texture]:
     out = {}
-    for i, t in enumerate(scene.textures):
-        tex = ctx.texture((t.width, t.height), 4, np.ascontiguousarray(t.rgba, np.uint8).tobytes())
+    for index, texture in enumerate(scene.textures):
+        tex = ctx.texture(
+            (texture.width, texture.height),
+            4,
+            np.ascontiguousarray(texture.rgba, np.uint8).tobytes(),
+        )
         tex.build_mipmaps()
         tex.repeat_x = tex.repeat_y = True
         tex.anisotropy = 4.0
-        out[i] = tex
+        out[index] = tex
     return out
 
 
@@ -262,31 +268,34 @@ def _index_batches(ctx: moderngl.Context, scene: Scene) -> dict[int | None, mode
     untextured groups."""
     parts: dict[int | None, list[npt.NDArray[np.int64]]] = {}
     hidden = scene.hidden()
-    for i, g in enumerate(scene.groups):
-        if g.n_faces and i not in hidden:
-            lo, _ = scene.group_range(i)
-            parts.setdefault(g.texture, []).append(g.triangles.astype(np.int64) + lo)
-    return {t: ctx.buffer(np.concatenate(p).astype("i4").tobytes()) for t, p in parts.items()}
+    for index, group in enumerate(scene.groups):
+        if group.n_faces and index not in hidden:
+            start, _ = scene.group_range(index)
+            parts.setdefault(group.texture, []).append(group.triangles.astype(np.int64) + start)
+    return {
+        texture: ctx.buffer(np.concatenate(pieces).astype("i4").tobytes())
+        for texture, pieces in parts.items()
+    }
 
 
 class BoneTags:
     """A `(joints, 1)` R8 texture, 255 where a joint is tagged; sampled nearest."""
 
-    def __init__(self, ctx: moderngl.Context, n: int) -> None:
-        self.n = max(int(n), 1)
+    def __init__(self, ctx: moderngl.Context, bone_count: int) -> None:
+        self.n = max(int(bone_count), 1)
         self.joints: tuple[int, ...] = ()
         self.tex = ctx.texture((self.n, 1), 1, bytes(self.n))
         self.tex.filter = (ctx.NEAREST, ctx.NEAREST)
         self.tex.repeat_x = self.tex.repeat_y = False
 
     def set(self, joints: Iterable[int]) -> None:
-        js = tuple(sorted({int(j) for j in joints if 0 <= int(j) < self.n}))
-        if js == self.joints:
+        valid_joints = tuple(sorted({int(joint) for joint in joints if 0 <= int(joint) < self.n}))
+        if valid_joints == self.joints:
             return
-        self.joints = js
-        buf = np.zeros(self.n, np.uint8)
-        buf[list(js)] = 255
-        self.tex.write(buf.tobytes())
+        self.joints = valid_joints
+        tags = np.zeros(self.n, np.uint8)
+        tags[list(valid_joints)] = 255
+        self.tex.write(tags.tobytes())
 
     def release(self) -> None:
         self.tex.release()

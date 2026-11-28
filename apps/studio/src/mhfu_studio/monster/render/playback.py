@@ -106,11 +106,12 @@ class Playback:
         self.phase = 0.0
         self._carry = 0.0
 
-    def advance(self, dt: float) -> None:
-        """`dt` real seconds at 30 Hz, the fraction of a game frame carried; no-op paused."""
+    def advance(self, delta_time: float) -> None:
+        """`delta_time` real seconds at 30 Hz, the fraction of a game frame carried; no-op
+        paused."""
         if not self.playing or self.end <= 0:
             return
-        want = max(0.0, min(float(dt), MAX_STEP)) * GAME_HZ + self._carry
+        want = max(0.0, min(float(delta_time), MAX_STEP)) * GAME_HZ + self._carry
         whole = int(want + 1e-9)  # 144 fractions of 1/144 s sum to 29.999999999999996
         self._carry = max(0.0, want - whole)
         for _ in range(whole):
@@ -149,20 +150,20 @@ class Playback:
 
 def leading_chain(parents: np.ndarray | list[int]) -> tuple[int, ...]:
     """The body fork and its ancestors, root first: where a location channel may land."""
-    par = [int(p) for p in parents]
+    par = [int(parent) for parent in parents]
     if not par:
         return ()
     fork = records.body_fork(par)
-    chain, seen, j = [fork], {fork}, par[fork]
-    while 0 <= j < len(par) and j not in seen:
-        chain.append(j)
-        seen.add(j)
-        j = par[j]
+    chain, seen, joint = [fork], {fork}, par[fork]
+    while 0 <= joint < len(par) and joint not in seen:
+        chain.append(joint)
+        seen.add(joint)
+        joint = par[joint]
     return tuple(reversed(chain))
 
 
 def root_joints(scene: Scene) -> tuple[int, ...]:
-    return tuple(int(i) for i in np.flatnonzero(scene.rig.parents < 0))
+    return tuple(int(root) for root in np.flatnonzero(scene.rig.parents < 0))
 
 
 def travel_joints(scene: Scene) -> tuple[int, ...]:
@@ -180,9 +181,9 @@ class Carry:
     shift: tuple[float, float] = (0.0, 0.0)
 
     def matrix(self) -> np.ndarray:
-        m = yaw_matrix(self.yaw)
-        m[0, 3], m[2, 3] = self.shift
-        return m
+        matrix = yaw_matrix(self.yaw)
+        matrix[0, 3], matrix[2, 3] = self.shift
+        return matrix
 
 
 def pose_at(
@@ -202,16 +203,16 @@ def pose_at(
     if clip is None:
         return scene.bind_pose()
     curves = scene.curves(clip)
-    rot, loc = curves.at(float(frame))
+    rot, loc = curves.pose(float(frame))
     if strip_root:
-        js = list(travel_joints(scene))
-        if js:
+        joints = list(travel_joints(scene))
+        if joints:
             loc = loc.copy()
-            loc[js] = curves.at(0.0)[1][js]
+            loc[joints] = curves.pose(0.0)[1][joints]
     world = scene.world(rot, loc)
-    th = yaw_at(scene, clip, frame, steer, speed)
-    if th:
-        world = yaw_matrix(th) @ world
+    angle = yaw_at(scene, clip, frame, steer, speed)
+    if angle:
+        world = yaw_matrix(angle) @ world
     if carry is not None:
         world = carry.matrix() @ world
     return Pose(scene.rig, float(frame), world, clip.slot)
@@ -240,11 +241,11 @@ def carry_after(
     return Carry(yaw, (float(end[0] - turned[0]), float(end[2] - turned[2])))
 
 
-def yaw_matrix(th: float) -> np.ndarray:
-    """A turn of `th` radians about y, positive the way YAW grows: +z toward +x."""
+def yaw_matrix(angle: float) -> np.ndarray:
+    """A turn of `angle` radians about y, positive the way YAW grows: +z toward +x."""
     yaw = np.eye(4)
-    yaw[0, 0] = yaw[2, 2] = math.cos(th)
-    yaw[0, 2], yaw[2, 0] = math.sin(th), -math.sin(th)
+    yaw[0, 0] = yaw[2, 2] = math.cos(angle)
+    yaw[0, 2], yaw[2, 0] = math.sin(angle), -math.sin(angle)
     return yaw
 
 
@@ -259,11 +260,15 @@ def yaw_at(
     `steer` as the move player turns it (`fixed` evenly over its AI frames; `still`, `hunter`
     and `away` not at all here, as the studio has no hunter)."""
     if steer is None or steer.turn == "clip":
-        t = turn_of(scene, clip)
-        return 0.0 if t is None else float(t.at(float(frame)) - t.keys[0]) / travel.TURN * math.tau
+        turn = turn_of(scene, clip)
+        return (
+            0.0
+            if turn is None
+            else float(turn.yaw(float(frame)) - turn.keys[0]) / travel.TURN * math.tau
+        )
     if steer.turn == "fixed" and steer.angle is not None and steer.frames:
-        ai = min(float(frame) / max(speed, 1e-6), float(steer.frames))
-        return math.radians(steer.angle) * ai / steer.frames
+        step_frame = min(float(frame) / max(speed, 1e-6), float(steer.frames))
+        return math.radians(steer.angle) * step_frame / steer.frames
     return 0.0
 
 
@@ -284,11 +289,15 @@ def turn_of(scene: Scene, clip: Clip) -> travel.Turn | None:
     out of it, or the manifest's; None on a donor or a rig without a root."""
     if scene.game != MHFU or clip.joint_tracks is not None:
         return None
-    m = scene.manifest
+    manifest = scene.manifest
     authored = None
-    if m is not None:
-        given = (c.turn for c in m.clips.values() if _plays(c, scene, clip.slot))
-        authored = next((t for t in given if t is not None), None)
+    if manifest is not None:
+        given = (
+            manifest_clip.turn
+            for manifest_clip in manifest.clips.values()
+            if _plays(manifest_clip, scene, clip.slot)
+        )
+        authored = next((turn for turn in given if turn is not None), None)
     cache = _TURNS.setdefault(scene, {})
     key = (clip.slot, authored)
     if key not in cache:
@@ -299,9 +308,12 @@ def turn_of(scene: Scene, clip: Clip) -> travel.Turn | None:
     return cache[key]
 
 
-def _plays(c: ManifestClip, scene: Scene, slot: int) -> bool:
-    """`c` is the clip in anim `slot`, or the preview of a clip in none (`preview_slot`)."""
-    return layout.where(c, scene.placed) == slot or (slot < 0 and preview_slot(c.id) == slot)
+def _plays(manifest_clip: ManifestClip, scene: Scene, slot: int) -> bool:
+    """`manifest_clip` is the clip in anim `slot`, or the preview of a clip in none
+    (`preview_slot`)."""
+    return layout.where(manifest_clip, scene.placed) == slot or (
+        slot < 0 and preview_slot(manifest_clip.id) == slot
+    )
 
 
 def root_travel(scene: Scene, clip: Clip) -> tuple[float, float]:
@@ -310,7 +322,7 @@ def root_travel(scene: Scene, clip: Clip) -> tuple[float, float]:
     if not roots or clip.frames <= 0:
         return 0.0, 0.0
     steps = max(2, min(int(clip.frames / DEFAULT_SPEED) + 1, 200))
-    loc = scene.curves(clip).at(np.linspace(0.0, clip.frames, steps))[1]
+    loc = scene.curves(clip).pose(np.linspace(0.0, clip.frames, steps))[1]
     path = loc[:, roots].sum(axis=1)
-    d = np.linalg.norm(path - path[0], axis=1)
-    return float(np.linalg.norm(path[-1] - path[0])), float(d.max())
+    distances = np.linalg.norm(path - path[0], axis=1)
+    return float(np.linalg.norm(path[-1] - path[0])), float(distances.max())

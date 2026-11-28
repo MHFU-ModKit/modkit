@@ -47,22 +47,22 @@ class Stats:
         return asdict(self)
 
     @classmethod
-    def from_json(cls, d: Mapping[str, Any]) -> Stats:
-        def floats(v: Any) -> tuple[float, ...]:
-            return tuple(float(x) for x in v)
+    def from_json(cls, data: Mapping[str, Any]) -> Stats:
+        def floats(values: Any) -> tuple[float, ...]:
+            return tuple(float(x) for x in values)
 
-        w, h = (int(x) for x in d["size"])
-        r, g, b, a = floats(d["clear"])
-        mr, mg, mb, ma = floats(d["mean"])
+        width, height = (int(x) for x in data["size"])
+        red, green, blue, alpha = floats(data["clear"])
+        mean_red, mean_green, mean_blue, mean_alpha = floats(data["mean"])
         return cls(
-            size=(w, h),
-            renderer=str(d["renderer"]),
-            sha256=str(d["sha256"]),
-            clear=(r, g, b, a),
-            coverage=float(d["coverage"]),
-            cells=floats(d["cells"]),
-            mean=(mr, mg, mb, ma),
-            histogram=tuple(floats(c) for c in d["histogram"]),
+            size=(width, height),
+            renderer=str(data["renderer"]),
+            sha256=str(data["sha256"]),
+            clear=(red, green, blue, alpha),
+            coverage=float(data["coverage"]),
+            cells=floats(data["cells"]),
+            mean=(mean_red, mean_green, mean_blue, mean_alpha),
+            histogram=tuple(floats(channel) for channel in data["histogram"]),
         )
 
 
@@ -82,30 +82,31 @@ class Tolerance:
 def measure(rgba: npt.NDArray[np.uint8], clear: Sequence[float], renderer: str) -> Stats:
     """The statistics of `(h, w, 4)` uint8 drawn over the clear colour `clear` (0..1)."""
     img = np.ascontiguousarray(rgba, dtype=np.uint8)
-    h, w = img.shape[:2]
+    height, width = img.shape[:2]
     rgb = img[:, :, :3].astype(np.int16)
-    bg = np.round(np.asarray(clear[:3], dtype=np.float64) * 255).astype(np.int16)
-    covered = np.abs(rgb - bg).max(axis=2) > COVER_THRESHOLD
-    n = float(h * w)
+    background = np.round(np.asarray(clear[:3], dtype=np.float64) * 255).astype(np.int16)
+    covered = np.abs(rgb - background).max(axis=2) > COVER_THRESHOLD
+    pixel_count = float(height * width)
     hist = tuple(
         tuple(
-            round(float(c) / n, 6) for c in np.bincount(img[:, :, i].ravel() >> 4, minlength=BINS)
+            round(float(count) / pixel_count, 6)
+            for count in np.bincount(img[:, :, channel].ravel() >> 4, minlength=BINS)
         )
-        for i in range(3)
+        for channel in range(3)
     )
-    m = [round(float(v), 4) for v in img.reshape(-1, 4).mean(axis=0)]
+    mean = [round(float(value), 4) for value in img.reshape(-1, 4).mean(axis=0)]
     return Stats(
-        size=(w, h),
+        size=(width, height),
         renderer=renderer,
         sha256=hashlib.sha256(img.tobytes()).hexdigest(),
         clear=(float(clear[0]), float(clear[1]), float(clear[2]), float(clear[3])),
         coverage=round(float(covered.mean()), 6),
         cells=tuple(
-            round(float(c.mean()), 6)
+            round(float(column.mean()), 6)
             for band in np.array_split(covered, GRID, axis=0)
-            for c in np.array_split(band, GRID, axis=1)
+            for column in np.array_split(band, GRID, axis=1)
         ),
-        mean=(m[0], m[1], m[2], m[3]),
+        mean=(mean[0], mean[1], mean[2], mean[3]),
         histogram=hist,
     )
 
@@ -133,19 +134,24 @@ def compare(got: Stats, want: Stats, tol: Tolerance | None = None, name: str = "
                 where=name,
             )
         )
-    d = abs(got.coverage - want.coverage)
-    if d > tol.coverage:
-        bad("coverage", f"coverage {got.coverage:.4f}, golden {want.coverage:.4f} (off {d:.4f})")
-    cell = max(abs(a - b) for a, b in zip(got.cells, want.cells, strict=True))
+    coverage_delta = abs(got.coverage - want.coverage)
+    if coverage_delta > tol.coverage:
+        bad(
+            "coverage",
+            f"coverage {got.coverage:.4f}, golden {want.coverage:.4f} (off {coverage_delta:.4f})",
+        )
+    cell = max(
+        abs(got_cell - want_cell) for got_cell, want_cell in zip(got.cells, want.cells, strict=True)
+    )
     if cell > tol.cells:
         bad("cells", f"a cell's coverage moved by {cell:.4f}: the picture shifted")
-    for ch, a, b in zip("RGBA", got.mean, want.mean, strict=True):
-        if abs(a - b) > tol.mean:
-            bad("mean", f"mean {ch} {a:.2f}, golden {b:.2f}")
-    for ch, ha, hb in zip("RGB", got.histogram, want.histogram, strict=True):
-        moved = sum(abs(x - y) for x, y in zip(ha, hb, strict=True)) / 2
+    for channel, got_value, want_value in zip("RGBA", got.mean, want.mean, strict=True):
+        if abs(got_value - want_value) > tol.mean:
+            bad("mean", f"mean {channel} {got_value:.2f}, golden {want_value:.2f}")
+    for channel, got_bins, want_bins in zip("RGB", got.histogram, want.histogram, strict=True):
+        moved = sum(abs(x - y) for x, y in zip(got_bins, want_bins, strict=True)) / 2
         if moved > tol.histogram:
-            bad("histogram", f"{moved:.4f} of the pixels moved bins in {ch}")
+            bad("histogram", f"{moved:.4f} of the pixels moved bins in {channel}")
     return out
 
 
@@ -171,7 +177,7 @@ def load_golden(path: Path) -> dict[str, Stats]:
     data = json.loads(Path(path).read_text())
     if data.get("version") != GOLDEN_VERSION:
         raise ValueError(f"{path}: golden version {data.get('version')}, want {GOLDEN_VERSION}")
-    return {k: Stats.from_json(v) for k, v in data["images"].items()}
+    return {name: Stats.from_json(record) for name, record in data["images"].items()}
 
 
 def save_golden(path: Path, stats: Mapping[str, Stats]) -> Path:
@@ -179,9 +185,11 @@ def save_golden(path: Path, stats: Mapping[str, Stats]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     images = [
         f"  {json.dumps(name)}: {{\n"
-        + ",\n".join(f"   {json.dumps(k)}: {json.dumps(v)}" for k, v in s.to_json().items())
+        + ",\n".join(
+            f"   {json.dumps(name)}: {json.dumps(value)}" for name, value in stat.to_json().items()
+        )
         + "\n  }"
-        for name, s in stats.items()
+        for name, stat in stats.items()
     ]
     body = ",\n".join(images)
     path.write_text(f'{{\n "version": {GOLDEN_VERSION},\n "images": {{\n{body}\n }}\n}}\n')

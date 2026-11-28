@@ -67,7 +67,7 @@ class PointsPanel(kit.Panel):
             on=lambda k: self._edit("kind", kind=k),
         )
         self.heading = kit.number(
-            tip=CLIMB_TIP, lo=-180, hi=360, step=5, suffix=" deg",
+            tip=CLIMB_TIP, low=-180, high=360, step=5, suffix=" deg",
             on=lambda v: self._edit("heading", heading=float(v)),
         )  # fmt: skip
         self.at = kit.Vec3(
@@ -123,12 +123,12 @@ class PointsPanel(kit.Panel):
 
     def pick(self, name: str) -> None:
         """Edit the point `name`, loading its area when another is loaded."""
-        ws, p = self.ws, self.ws.doc.point(name)
-        if p is None:
+        workspace, point = self.ws, self.ws.doc.point(name)
+        if point is None:
             return
-        ws.point = name
-        if p not in ws.points_here():
-            ws.load_stage(p.stage)
+        workspace.point = name
+        if point not in workspace.points_here():
+            workspace.load_stage(point.stage)
 
     def _edit(self, what: str, **changes: Any) -> None:
         name = self.ws.point
@@ -159,30 +159,30 @@ class PointsPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws, section=False):
+        workspace = self.ws
+        if not self.gate.check(workspace, section=False):
             return
-        here = {p.name for p in ws.points_here()}
-        ordered = sorted(ws.doc.points, key=lambda p: p.name not in here)
+        here = {point.name for point in workspace.points_here()}
+        ordered = sorted(workspace.doc.points, key=lambda p: p.name not in here)
         self.items.set_items(
             [
                 kit.Item(
-                    f"{p.name}  ({stage_title(p.stage)})"
-                    + ("" if p.kind == "point" else f", {p.kind}"),
-                    p.name,
-                    plain(p.note) or command(p.name, ws.doc.directory),
+                    f"{point.name}  ({stage_title(point.stage)})"
+                    + ("" if point.kind == "point" else f", {point.kind}"),
+                    point.name,
+                    plain(point.note) or command(point.name, workspace.doc.directory),
                 )
-                for p in ordered
+                for point in ordered
             ]
         )
-        p = ws.doc.point(ws.point) if ws.point else None
-        self.form.setVisible(p is not None)
-        if p is None:
+        point = workspace.doc.point(workspace.point) if workspace.point else None
+        self.form.setVisible(point is not None)
+        if point is None:
             return
-        kit.put(self.name, p.name)
-        kit.put(self.kind, p.kind)
-        kit.put(self.heading, p.heading or 0.0)
-        self.heading.setEnabled(p.kind == "climb")
-        kit.put(self.at, p.at)
-        kit.put(self.note, p.note)
-        self.where.setText(f"{stage_title(p.stage)} (st{p.stage:03d})")
+        kit.put(self.name, point.name)
+        kit.put(self.kind, point.kind)
+        kit.put(self.heading, point.heading or 0.0)
+        self.heading.setEnabled(point.kind == "climb")
+        kit.put(self.at, point.at)
+        kit.put(self.note, point.note)
+        self.where.setText(f"{stage_title(point.stage)} (st{point.stage:03d})")

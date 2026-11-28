@@ -23,16 +23,16 @@ from mhfu_studio.monster.parts import VolumeAdoption, volume_fields
 LEVERS = ("power", "element", "volume")
 
 
-def hitbox_of(s: HitSphere, set_index: int, label: str = "") -> Hitbox:
-    capsule = s.is_capsule and s.b is not None
+def hitbox_of(sphere: HitSphere, set_index: int, label: str = "") -> Hitbox:
+    capsule = sphere.is_capsule and sphere.b is not None
     return Hitbox(
-        bone=s.bone,
-        radius=s.radius,
+        bone=sphere.bone,
+        radius=sphere.radius,
         set=set_index,
         shape="capsule" if capsule else "sphere",
-        offset=list(s.a),
-        to=list(s.b) if capsule and s.b is not None else None,
-        flags=s.flags,
+        offset=list(sphere.a),
+        to=list(sphere.b) if capsule and sphere.b is not None else None,
+        flags=sphere.flags,
         label=label,
     )
 
@@ -43,9 +43,9 @@ class AttackSession:
 
     _FIELDS = ("bone", "radius", "set", "shape", "offset", "to", "flags", "label")
 
-    def __init__(self, doc: PortDocument, n_bones: int | None = None) -> None:
+    def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
-        self.n_bones = n_bones
+        self.n_bones = bone_count
         self.capacities: dict[int, int] = {}
 
     @property
@@ -56,18 +56,22 @@ class AttackSession:
         return list(self.m.hitboxes)
 
     def sets(self) -> list[int]:
-        return sorted({h.set for h in self.m.hitboxes})
+        return sorted({hitbox.set for hitbox in self.m.hitboxes})
 
     def volumes_of(self, set_index: int) -> list[tuple[int, Hitbox]]:
         """`(index into volumes(), volume)` for one set."""
-        return [(i, h) for i, h in enumerate(self.m.hitboxes) if h.set == set_index]
+        return [
+            (hitbox_index, hitbox)
+            for hitbox_index, hitbox in enumerate(self.m.hitboxes)
+            if hitbox.set == set_index
+        ]
 
     def volume_changed(self, index: int) -> bool:
         saved = self.doc.saved_manifest.hitboxes
         return index >= len(saved) or saved[index] != self.m.hitboxes[index]
 
     def attack(self, id: int) -> Attack | None:
-        return next((a for a in self.m.attacks if a.id == id), None)
+        return next((attack for attack in self.m.attacks if attack.id == id), None)
 
     def attacks(self) -> list[Attack]:
         return sorted(self.m.attacks, key=lambda a: a.id)
@@ -77,7 +81,11 @@ class AttackSession:
         return 0 if cap is None else max(0, len(self.volumes_of(set_index)) - cap)
 
     def over_capacity_all(self) -> dict[int, int]:
-        return {s: n for s in self.sets() if (n := self.over_capacity(s))}
+        return {
+            set_index: over_count
+            for set_index in self.sets()
+            if (over_count := self.over_capacity(set_index))
+        }
 
     def edit_volume(self, index: int, **fields: Any) -> Hitbox:
         cur = self._volume(index)
@@ -94,20 +102,26 @@ class AttackSession:
 
     def keep_only(self, index: int) -> int:
         """Drop every other volume of the same set (the other sets are other attacks)."""
-        st = self._volume(index).set
-        keep = [h for i, h in enumerate(self.m.hitboxes) if h.set != st or i == index]
+        volume_set = self._volume(index).set
+        keep = [
+            hitbox
+            for hitbox_index, hitbox in enumerate(self.m.hitboxes)
+            if hitbox.set != volume_set or hitbox_index == index
+        ]
         gone = len(self.m.hitboxes) - len(keep)
         self.doc.edit(lambda m: setattr(m, "hitboxes", keep))
         return gone
 
-    def add_volume(self, h: Hitbox) -> int:
-        h = dataclasses.replace(h, **volume_fields(h, dataclasses.asdict(h), self._FIELDS))
-        self.doc.edit(lambda m: m.hitboxes.append(h))
+    def add_volume(self, hitbox: Hitbox) -> int:
+        hitbox = dataclasses.replace(
+            hitbox, **volume_fields(hitbox, dataclasses.asdict(hitbox), self._FIELDS)
+        )
+        self.doc.edit(lambda m: m.hitboxes.append(hitbox))
         return len(self.m.hitboxes) - 1
 
     def drop_set(self, set_index: int) -> int:
         """Remove the port's volumes of one set: the host's stands at runtime."""
-        keep = [h for h in self.m.hitboxes if h.set != set_index]
+        keep = [hitbox for hitbox in self.m.hitboxes if hitbox.set != set_index]
         gone = len(self.m.hitboxes) - len(keep)
         if gone:
             self.doc.edit(lambda m: setattr(m, "hitboxes", keep))
@@ -121,13 +135,15 @@ class AttackSession:
         label: str = "",
     ) -> VolumeAdoption:
         """Replace the port's volumes of one set with the host's, markers kept in order."""
-        new = [hitbox_of(s, set_index, label) for s in spheres]
-        keep = [h for h in self.m.hitboxes if h.set != set_index] + new
+        new = [hitbox_of(sphere, set_index, label) for sphere in spheres]
+        keep = [hitbox for hitbox in self.m.hitboxes if hitbox.set != set_index] + new
         self.doc.edit(lambda m: setattr(m, "hitboxes", keep))
         off = [
-            h.bone
-            for h in new
-            if not h.is_marker and self.n_bones is not None and not 0 <= h.bone < self.n_bones
+            hitbox.bone
+            for hitbox in new
+            if not hitbox.is_marker
+            and self.n_bones is not None
+            and not 0 <= hitbox.bone < self.n_bones
         ]
         return VolumeAdoption(len(new), off, source)
 
@@ -136,15 +152,18 @@ class AttackSession:
         bad = sorted(set(levers) - {*LEVERS, "label"})
         if bad:
             raise ManifestError(f"an attack record has no lever {bad[0]!r}: only {LEVERS}")
-        for k in LEVERS:
-            v = levers.get(k)
-            if v is not None and int(v) not in BYTE:
-                raise ManifestError(f"{k} {v!r} is outside a byte")
+        for lever in LEVERS:
+            value = levers.get(lever)
+            if value is not None and int(value) not in BYTE:
+                raise ManifestError(f"{lever} {value!r} is outside a byte")
         new = dataclasses.replace(self.attack(id) or Attack(id), **levers)
 
-        def apply(m: Manifest) -> None:
-            at = next((i for i, a in enumerate(m.attacks) if a.id == id), len(m.attacks))
-            m.attacks[at : at + 1] = [new]
+        def apply(manifest: Manifest) -> None:
+            position = next(
+                (position for position, attack in enumerate(manifest.attacks) if attack.id == id),
+                len(manifest.attacks),
+            )
+            manifest.attacks[position : position + 1] = [new]
 
         self.doc.edit(apply)
         return new
@@ -152,7 +171,9 @@ class AttackSession:
     def clear_attack(self, id: int) -> None:
         """Drop the port's record `id`: the host's stands."""
         if self.attack(id) is not None:
-            self.doc.edit(lambda m: setattr(m, "attacks", [a for a in m.attacks if a.id != id]))
+            self.doc.edit(
+                lambda m: setattr(m, "attacks", [attack for attack in m.attacks if attack.id != id])
+            )
 
     def _volume(self, index: int) -> Hitbox:
         if not 0 <= index < len(self.m.hitboxes):
@@ -160,18 +181,19 @@ class AttackSession:
         return self.m.hitboxes[index]
 
 
-def summarise(m: Manifest, host_records: int | None = None) -> list[str]:
-    sets = sorted({h.set for h in m.hitboxes})
+def summarise(manifest: Manifest, host_records: int | None = None) -> list[str]:
+    sets = sorted({hitbox.set for hitbox in manifest.hitboxes})
     out = [
-        f"hitboxes: {len(m.hitboxes)} volume(s) over set(s) {', '.join(map(str, sets))}"
-        if m.hitboxes
+        f"hitboxes: {len(manifest.hitboxes)} volume(s) over set(s) {', '.join(map(str, sets))}"
+        if manifest.hitboxes
         else "hitboxes: none authored; the port hits with the host's own sets"
     ]
-    if m.attacks:
+    if manifest.attacks:
         tuned = (
-            f"{a.id}({','.join(k for k in LEVERS if getattr(a, k) is not None)})" for a in m.attacks
+            f"{attack.id}({','.join(name for name in LEVERS if getattr(attack, name) is not None)})"
+            for attack in manifest.attacks
         )
-        out.append(f"attacks: {len(m.attacks)} record(s) tuned: " + ", ".join(tuned))
+        out.append(f"attacks: {len(manifest.attacks)} record(s) tuned: " + ", ".join(tuned))
     elif host_records is not None:
         out.append(f"attacks: none tuned; the host's {host_records} record(s) stand")
     return out

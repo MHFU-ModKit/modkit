@@ -18,15 +18,15 @@ if TYPE_CHECKING:
 class PushRow(QWidget):
     """The push button and why it cannot run."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = ws
+        self.ws = workspace
         self.push = kit.button(
             "Push to game",
             tip="Writes your hitboxes, hurtboxes and damage grid straight into the game running"
             " in PPSSPP (the lane MHFU_LANE names, if set) and reads them back, saved or not."
             " Nothing goes on the memory stick; the next quest puts the game's own back.",
-            on=studio.act("push", ws.push),
+            on=studio.act("push", workspace.push),
             icon="ph.lightning",
         )
         self.hint = kit.label(role="muted")

@@ -37,43 +37,82 @@ FACE_COLORS = (
 )
 
 
-def box(lo: tuple[float, float, float], hi: tuple[float, float, float]) -> Geometry:
+def box(low: tuple[float, float, float], high: tuple[float, float, float]) -> Geometry:
     """A solid box: 12 triangles, one colour per face."""
-    x0, y0, z0 = lo
-    x1, y1, z1 = hi
+    min_x, min_y, min_z = low
+    max_x, max_y, max_z = high
     quads = [
-        ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)),
-        ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)),
-        ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)),
-        ((x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)),
-        ((x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0)),
-        ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)),
+        (
+            (min_x, min_y, min_z),
+            (min_x, min_y, max_z),
+            (min_x, max_y, max_z),
+            (min_x, max_y, min_z),
+        ),
+        (
+            (max_x, min_y, min_z),
+            (max_x, max_y, min_z),
+            (max_x, max_y, max_z),
+            (max_x, min_y, max_z),
+        ),
+        (
+            (min_x, min_y, min_z),
+            (max_x, min_y, min_z),
+            (max_x, min_y, max_z),
+            (min_x, min_y, max_z),
+        ),
+        (
+            (min_x, max_y, min_z),
+            (min_x, max_y, max_z),
+            (max_x, max_y, max_z),
+            (max_x, max_y, min_z),
+        ),
+        (
+            (min_x, min_y, min_z),
+            (min_x, max_y, min_z),
+            (max_x, max_y, min_z),
+            (max_x, min_y, min_z),
+        ),
+        (
+            (min_x, min_y, max_z),
+            (max_x, min_y, max_z),
+            (max_x, max_y, max_z),
+            (min_x, max_y, max_z),
+        ),
     ]
-    pos = [q[i] for q in quads for i in (0, 1, 2, 0, 2, 3)]
-    col = [(*FACE_COLORS[f], 1.0) for f in range(6) for _ in range(6)]
+    pos = [quad[corner] for quad in quads for corner in (0, 1, 2, 0, 2, 3)]
+    col = [(*FACE_COLORS[face], 1.0) for face in range(6) for _ in range(6)]
     return np.array(pos, dtype="f4"), np.array(col, dtype="f4")
 
 
 def geometry() -> dict[str, Geometry]:
     """The scene's batches: `solid` and `glass` are triangles, `wire` lines, `dots` points."""
     solid = concat(box((-0.5, 0.0, -0.5), (0.5, 1.0, 0.5)), box((0.7, 0.0, -1.1), (1.1, 1.4, -0.7)))
-    e = float(BOUNDS.hi[0])
-    quad = [(-e, 0, -e), (e, 0, -e), (e, 0, e), (-e, 0, -e), (e, 0, e), (-e, 0, e)]
-    ticks = np.linspace(-e, e, 13)
-    grid = [((t, 0.002, -e), (t, 0.002, e)) for t in ticks]
-    grid += [((-e, 0.002, t), (e, 0.002, t)) for t in ticks]
+    extent = float(BOUNDS.hi[0])
+    quad = [
+        (-extent, 0, -extent),
+        (extent, 0, -extent),
+        (extent, 0, extent),
+        (-extent, 0, -extent),
+        (extent, 0, extent),
+        (-extent, 0, extent),
+    ]
+    ticks = np.linspace(-extent, extent, 13)
+    grid = [((tick, 0.002, -extent), (tick, 0.002, extent)) for tick in ticks]
+    grid += [((-extent, 0.002, tick), (extent, 0.002, tick)) for tick in ticks]
     wire = concat(
         tinted(grid, (0.7, 0.72, 0.8, 0.6)),
         axes_geometry(1.2, (0.0, 0.003, 0.0)),
         bounds_geometry(BOUNDS),
         tinted(circle_geometry((0.0, 0.5, 0.0), 1.25, 48), (0.95, 0.45, 0.85, 1.0)),
     )
-    g = np.linspace(-1.0, 1.0, 5)
+    grid_values = np.linspace(-1.0, 1.0, 5)
     return {
         "solid": solid,
         "glass": tinted(quad, (0.55, 0.65, 0.85, 0.35)),
         "wire": wire,
-        "dots": tinted([(x, 1.5, z) for x in g for z in g], (1.0, 1.0, 1.0, 1.0)),
+        "dots": tinted(
+            [(x, 1.5, z) for x in grid_values for z in grid_values], (1.0, 1.0, 1.0, 1.0)
+        ),
     }
 
 
@@ -103,8 +142,8 @@ class Selftest(Viewport):
             self.glass.render(mvp)
 
     def release(self) -> None:
-        for b in (self.solid, self.glass, self.wire, self.dots):
-            b.release()
+        for resource in (self.solid, self.glass, self.wire, self.dots):
+            resource.release()
         super().release()
 
 
@@ -112,5 +151,5 @@ def render(
     ctx: moderngl.Context | None = None, size: tuple[int, int] = (480, 320), samples: int = 4
 ) -> Shots:
     """Every view in `VIEWS`."""
-    with offscreen(lambda c: Selftest(c, size, samples), ctx) as vp:
-        return views(vp, VIEWS)
+    with offscreen(lambda c: Selftest(c, size, samples), ctx) as viewport:
+        return views(viewport, VIEWS)

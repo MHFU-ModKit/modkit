@@ -47,15 +47,15 @@ class MovePreview:
         """Plays `clips` in turn from the first; the scene's model is made once per scene."""
         if self.vp.scene is not scene:
             self.vp.set_scene(scene, frame_camera=False)
-        self.clips = tuple(c for c in clips if c.frames > 0)  # an empty one never ends
+        self.clips = tuple(clip for clip in clips if clip.frames > 0)  # an empty one never ends
         if self.clips:
             self._start(0)
 
-    def advance(self, dt: float) -> None:
-        """`dt` real seconds; at a clip's end the next starts."""
+    def advance(self, delta_time: float) -> None:
+        """`delta_time` real seconds; at a clip's end the next starts."""
         if not self.clips:
             return
-        self.vp.tick(dt)
+        self.vp.tick(delta_time)
         if not self.vp.playback.playing:
             self._start((self.at + 1) % len(self.clips))
         self._follow()
@@ -74,9 +74,9 @@ class MovePreview:
     def release(self) -> None:
         self.vp.release()
 
-    def _start(self, k: int) -> None:
-        self.at = k
-        clip = self.clips[k]
+    def _start(self, index: int) -> None:
+        self.at = index
+        clip = self.clips[index]
         self._aim = fit(self.vp, clip)
         self.vp.play_clip(clip)
         self.vp.playback.loop = False  # once, then the next
@@ -87,33 +87,35 @@ class MovePreview:
         self.vp.camera.target = self._aim + ground(self.vp)
 
 
-def ground(vp: MonsterViewport) -> npt.NDArray[np.float64]:
+def ground(viewport: MonsterViewport) -> npt.NDArray[np.float64]:
     """Where the body is on the ground now: its fork joint's x and z."""
-    sc, sk = vp.scene, vp.skeleton
-    if sc is None or sk is None:
+    scene, skeleton = viewport.scene, viewport.skeleton
+    if scene is None or skeleton is None:
         return np.zeros(3)
-    x, _, z = sk.positions[travel_joints(sc)[-1]]
+    x, _, z = skeleton.positions[travel_joints(scene)[-1]]
     return np.array([x, 0.0, z])
 
 
-def fit(vp: MonsterViewport, clip: Clip, fill: float = FILL) -> npt.NDArray[np.float64]:
-    """Sets `vp`'s camera so each of `clip`'s poses, taken where the body stands, fits `fill`
+def fit(viewport: MonsterViewport, clip: Clip, fill: float = FILL) -> npt.NDArray[np.float64]:
+    """Sets `viewport`'s camera so each of `clip`'s poses, taken where the body stands, fits `fill`
     of the picture; returns the aim from the body's place (`ground`). Each pose's own box, not
     one around them all, which a turn would make twice the animal."""
     boxes = []
-    for k in range(SAMPLES):
-        vp.set_pose(clip, clip.frames * k / (SAMPLES - 1))
-        b, at = vp.bounds(), ground(vp)
-        boxes.append(Bounds(b.lo - at, b.hi - at))
-    cam = vp.camera
+    for sample in range(SAMPLES):
+        viewport.set_pose(clip, clip.frames * sample / (SAMPLES - 1))
+        bounds, ground_point = viewport.bounds(), ground(viewport)
+        boxes.append(Bounds(bounds.lo - ground_point, bounds.hi - ground_point))
+    cam = viewport.camera
     cam.frame(Bounds.union(*boxes)).look(VIEW)
-    corners = np.array([c for b in boxes for c in product(*zip(b.lo, b.hi, strict=True))])
-    size = np.asarray(vp.target.size, dtype=np.float64)
+    corners = np.array(
+        [corner for box in boxes for corner in product(*zip(box.lo, box.hi, strict=True))]
+    )
+    size = np.asarray(viewport.target.size, dtype=np.float64)
     for _ in range(3):  # the picture shrinks about as the distance grows
-        px = cam.project(corners, vp.target.size)[:, :2]
-        lo, hi = px.min(axis=0), px.max(axis=0)
-        off = (lo + hi - size) / 2.0  # pixels off centre, y down
+        pixels = cam.project(corners, viewport.target.size)[:, :2]
+        pixel_min, pixel_max = pixels.min(axis=0), pixels.max(axis=0)
+        off = (pixel_min + pixel_max - size) / 2.0  # pixels off centre, y down
         per_px = 2.0 * cam.distance * math.tan(math.radians(cam.fov) / 2.0) / size[1]
         cam.target = cam.target + (off[0] * cam.view[0, :3] - off[1] * cam.view[1, :3]) * per_px
-        cam.distance *= max(float(((hi - lo) / size).max()) / fill, 1e-3)
+        cam.distance *= max(float(((pixel_max - pixel_min) / size).max()) / fill, 1e-3)
     return np.asarray(cam.target, dtype=np.float64)

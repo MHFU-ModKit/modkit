@@ -92,18 +92,18 @@ class ParamControl(QObject):
         return combo
 
     def _number(self, param: Param) -> QWidget:
-        lo = -_FAR if param.lo is None else param.lo
-        hi = _FAR if param.hi is None else param.hi
+        low = -_FAR if param.lo is None else param.lo
+        high = _FAR if param.hi is None else param.hi
         box: QSpinBox | QDoubleSpinBox
         if param.type == "int":
             box = QSpinBox()
-            box.setRange(int(lo) - param.optional, int(hi))
+            box.setRange(int(low) - param.optional, int(high))
         else:
             box = QDoubleSpinBox()
-            step = 0.1 if hi - lo >= 1 else 0.01
+            step = 0.1 if high - low >= 1 else 0.01
             box.setDecimals(3)
             box.setSingleStep(step)
-            box.setRange(lo - step * param.optional, hi)
+            box.setRange(low - step * param.optional, high)
         if param.optional:
             box.setSpecialValueText(NONE)  # the least value shows as "none"
         box.setKeyboardTracking(False)  # one change per edit, not per keystroke
@@ -130,7 +130,9 @@ class ParamControl(QObject):
                 else None
             )
         return tuple(
-            v for (_, v), a in zip(self._opts, self._actions(), strict=True) if a.isChecked()
+            option_value
+            for (_, option_value), action in zip(self._opts, self._actions(), strict=True)
+            if action.isChecked()
         )
 
     def set_value(self, value: object) -> None:
@@ -153,8 +155,8 @@ class ParamControl(QObject):
                 ctl.setCurrentIndex(self._vals.index(value))
             else:
                 picked = list(cast(Any, value or ()))
-                for (_, v), a in zip(self._opts, self._actions(), strict=True):
-                    a.setChecked(v in picked)
+                for (_, option_value), action in zip(self._opts, self._actions(), strict=True):
+                    action.setChecked(option_value in picked)
                 self._summary()
 
     def same(self, value: object) -> bool:
@@ -179,10 +181,10 @@ class ParamControl(QObject):
         if isinstance(ctl, QComboBox) and self._names:
             with QSignalBlocker(ctl):
                 ctl.clear()
-                ctl.addItems([str(v) for _, v in self._opts])
+                ctl.addItems([str(option_value) for _, option_value in self._opts])
         elif isinstance(ctl, QComboBox):
-            none = self.optional and all(v is not None for _, v in self._opts)
-            self._vals = ([None] if none else []) + [v for _, v in self._opts]
+            none = self.optional and all(option_value is not None for _, option_value in self._opts)
+            self._vals = ([None] if none else []) + [option_value for _, option_value in self._opts]
             with QSignalBlocker(ctl):
                 ctl.clear()
                 ctl.addItems([NONE] * none + [label for label, _ in self._opts])
@@ -202,8 +204,8 @@ class ParamControl(QObject):
     def _summary(self) -> None:
         names = [
             label
-            for (label, _), a in zip(self._opts, self._actions(), strict=True)
-            if a.isChecked()
+            for (label, _), action in zip(self._opts, self._actions(), strict=True)
+            if action.isChecked()
         ]
         text = ", ".join(names) if 0 < len(names) <= 2 else f"{len(names)} picked"
         cast(QToolButton, self.ctl).setText(text if names else (NONE if self.optional else "-"))
@@ -290,90 +292,90 @@ class PropertyBar(QWidget):
         self.play: QPushButton | None = None
         self._owned: list[QWidget] = []
 
-    def show_detail(self, d: Detail | None) -> None:
-        """The editors of `d`; the same node again only brings their values up to date, so a
+    def show_detail(self, detail: Detail | None) -> None:
+        """The editors of `detail`; the same node again only brings their values up to date, so a
         refused edit goes back and an accepted one shows as the document holds it."""
-        if d is None:
+        if detail is None:
             self._clear()
             return
         shape = (
-            d.id,
-            d.title,
-            d.note,
-            tuple((p.name, p.type) for p in d.params),
-            None if d.plays is None else d.plays.moves,
-            d.play,
+            detail.id,
+            detail.title,
+            detail.note,
+            tuple((param.name, param.type) for param in detail.params),
+            None if detail.plays is None else detail.plays.moves,
+            detail.play,
         )
         if shape != self._shape:
             self._clear()
-            self._build(d)
+            self._build(detail)
             self._shape = shape
-        self._id, self._label = d.id, d.label
-        for p in d.params:
-            c = self.controls[p.name]
-            c.set_options(self._options(d, p))
-            want = d.values.get(p.name)
-            if (want is not None or c.optional) and not c.same(want):
-                c.set_value(want)
-        if self.note is not None and not self.note.same(d.label):
-            self.note.set_value(d.label)
-        if self.plays is not None and d.plays is not None:
-            self._plays = d.plays
-            if not self.plays.same(d.plays.current):
-                self.plays.set_value(d.plays.current)
+        self._id, self._label = detail.id, detail.label
+        for param in detail.params:
+            control = self.controls[param.name]
+            control.set_options(self._options(detail, param))
+            want = detail.values.get(param.name)
+            if (want is not None or control.optional) and not control.same(want):
+                control.set_value(want)
+        if self.note is not None and not self.note.same(detail.label):
+            self.note.set_value(detail.label)
+        if self.plays is not None and detail.plays is not None:
+            self._plays = detail.plays
+            if not self.plays.same(detail.plays.current):
+                self.plays.set_value(detail.plays.current)
 
     @staticmethod
-    def _options(d: Detail, p: Param) -> list[Option]:
-        got = d.options.get(p.name)
-        return list(got) if got is not None else [(c, c) for c in p.choices]
+    def _options(detail: Detail, param: Param) -> list[Option]:
+        got = detail.options.get(param.name)
+        return list(got) if got is not None else [(choice, choice) for choice in param.choices]
 
     def _noted(self, text: str) -> None:
         if text != self._label:
             self.label_changed.emit(self._id, text)
 
     def _clear(self) -> None:
-        for w in self._owned:
-            self._lay.removeWidget(w)
-            w.deleteLater()
-        for c in [
+        for widget in self._owned:
+            self._lay.removeWidget(widget)
+            widget.deleteLater()
+        for control in [
             *self.controls.values(),
             *([self.note] if self.note else []),
             *([self.plays] if self.plays else []),
         ]:
-            c.deleteLater()
+            control.deleteLater()
         self._owned, self.controls, self.note, self._shape = [], {}, None, None
         self.plays, self.play = None, None
 
-    def _add(self, w: QWidget, stretch: int = 0) -> None:
-        self._lay.addWidget(w, stretch)
-        self._owned.append(w)
+    def _add(self, widget: QWidget, stretch: int = 0) -> None:
+        self._lay.addWidget(widget, stretch)
+        self._owned.append(widget)
 
-    def _build(self, d: Detail) -> None:
-        self._id = d.id
-        title = kit.label(d.title, role="title", wrap=False)
-        title.setToolTip(d.tip)
+    def _build(self, detail: Detail) -> None:
+        self._id = detail.id
+        title = kit.label(detail.title, role="title", wrap=False)
+        title.setToolTip(detail.tip)
         self._add(title)
-        if d.plays is not None:
-            self._build_plays(d.plays)
-        for p in d.params:
-            self._add(kit.label(p.title, role="muted", wrap=False))
-            c = ParamControl(p, self._options(d, p))
-            c.edited.connect(
-                lambda c=c, n=p.name: self.param_changed.emit(self._id, n, c.get_value())
+        if detail.plays is not None:
+            self._build_plays(detail.plays)
+        for param in detail.params:
+            self._add(kit.label(param.title, role="muted", wrap=False))
+            control = ParamControl(param, self._options(detail, param))
+            control.edited.connect(
+                lambda c=control, n=param.name: self.param_changed.emit(self._id, n, c.get_value())
             )
-            self.controls[p.name] = c
-            self._add(c.ctl)
-        if d.note:
+            self.controls[param.name] = control
+            self._add(control.ctl)
+        if detail.note:
             self._add(kit.label("Note", role="muted", wrap=False))
             note = self.note = ParamControl(None)
-            note.ctl.setToolTip(d.note_tip)
+            note.ctl.setToolTip(detail.note_tip)
             note.edited.connect(lambda: self._noted(str(note.get_value())))
             self._add(note.ctl, 1)
         else:
-            self._add(kit.label(d.tip.split("\n")[0], role="muted", wrap=False), 1)
-        if d.play is not None:
-            move = d.play.move
-            off = d.play.off
+            self._add(kit.label(detail.tip.split("\n")[0], role="muted", wrap=False), 1)
+        if detail.play is not None:
+            move = detail.play.move
+            off = detail.play.off
             self.play = kit.button(
                 "Play",
                 tip=f"Play in game: {off}"
@@ -396,9 +398,11 @@ class PropertyBar(QWidget):
             tip="The move this rule plays when it fires; nothing leaves the rule unfinished,"
             " and an unfinished rule does not run",
         )
-        options: list[Option] = [(plays.none, None), *((m, m) for m in plays.moves)]
-        c = self.plays = ParamControl(param, options)
-        c.edited.connect(
-            lambda: self.plays_changed.emit(self._plays.block, self._plays.current, c.get_value())
+        options: list[Option] = [(plays.none, None), *((move, move) for move in plays.moves)]
+        control = self.plays = ParamControl(param, options)
+        control.edited.connect(
+            lambda: self.plays_changed.emit(
+                self._plays.block, self._plays.current, control.get_value()
+            )
         )
-        self._add(c.ctl)
+        self._add(control.ctl)

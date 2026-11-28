@@ -74,7 +74,7 @@ CANVAS_TIP = (
     " that action and read where it goes; drag to move or pan, wheel to zoom."
 )
 #: the canvas's height inside the panel
-CANVAS_H = 340
+CANVAS_HEIGHT = 340
 WALK_TIP = (
     "Read from the base monster's code, not watched in the game. An action with no arrow out"
     " never ends by itself: the game enters it only its own way, which sets it up."
@@ -87,34 +87,63 @@ LEGEND: tuple[tuple[str, Color], ...] = (
 )
 
 
-def _alpha(c: QColor, a: float) -> QColor:
-    c.setAlphaF(c.alphaF() * a)
-    return c
+def _alpha(colour: QColor, alpha: float) -> QColor:
+    colour.setAlphaF(colour.alphaF() * alpha)
+    return colour
 
 
-def bezier(p1: Point, p2: Point, p3: Point, p4: Point, t: float) -> Point:
-    u = 1.0 - t
+def bezier(
+    start_point: Point, control_1: Point, control_2: Point, end_point: Point, fraction: float
+) -> Point:
+    remaining = 1.0 - fraction
     return (
-        u**3 * p1[0] + 3 * u * u * t * p2[0] + 3 * u * t * t * p3[0] + t**3 * p4[0],
-        u**3 * p1[1] + 3 * u * u * t * p2[1] + 3 * u * t * t * p3[1] + t**3 * p4[1],
+        remaining**3 * start_point[0]
+        + 3 * remaining * remaining * fraction * control_1[0]
+        + 3 * remaining * fraction * fraction * control_2[0]
+        + fraction**3 * end_point[0],
+        remaining**3 * start_point[1]
+        + 3 * remaining * remaining * fraction * control_1[1]
+        + 3 * remaining * fraction * fraction * control_2[1]
+        + fraction**3 * end_point[1],
     )
 
 
-def curve(s: QRectF, d: QRectF) -> tuple[Point, Point, Point, Point]:
-    """An arrow's control points from `s` to `d`: sideways between columns, else stacked."""
-    if d.left() > s.left() + NODE_W * 0.5:
-        p1, p4 = (s.right(), s.center().y()), (d.left(), d.center().y())
-        bend = max(30.0, (d.left() - s.right()) * 0.5)
-        return p1, (p1[0] + bend, p1[1]), (p4[0] - bend, p4[1]), p4
-    if d.left() < s.left() - NODE_W * 0.5:
-        p1, p4 = (s.left(), s.center().y()), (d.right(), d.center().y())
-        bend = max(30.0, (s.left() - d.right()) * 0.5)
-        return p1, (p1[0] - bend, p1[1]), (p4[0] + bend, p4[1]), p4
-    down = d.top() > s.top()
-    p1 = (s.center().x(), s.bottom() if down else s.top())
-    p4 = (d.center().x(), d.top() if down else d.bottom())
+def curve(source: QRectF, dest: QRectF) -> tuple[Point, Point, Point, Point]:
+    """An arrow's control points from `source` to `dest`: sideways between columns, else stacked."""
+    if dest.left() > source.left() + NODE_W * 0.5:
+        start_point, end_point = (
+            (source.right(), source.center().y()),
+            (dest.left(), dest.center().y()),
+        )
+        bend = max(30.0, (dest.left() - source.right()) * 0.5)
+        return (
+            start_point,
+            (start_point[0] + bend, start_point[1]),
+            (end_point[0] - bend, end_point[1]),
+            end_point,
+        )
+    if dest.left() < source.left() - NODE_W * 0.5:
+        start_point, end_point = (
+            (source.left(), source.center().y()),
+            (dest.right(), dest.center().y()),
+        )
+        bend = max(30.0, (source.left() - dest.right()) * 0.5)
+        return (
+            start_point,
+            (start_point[0] - bend, start_point[1]),
+            (end_point[0] + bend, end_point[1]),
+            end_point,
+        )
+    down = dest.top() > source.top()
+    start_point = (source.center().x(), source.bottom() if down else source.top())
+    end_point = (dest.center().x(), dest.top() if down else dest.bottom())
     lift = 40.0 if down else -40.0
-    return p1, (p1[0], p1[1] + lift), (p4[0], p4[1] - lift), p4
+    return (
+        start_point,
+        (start_point[0], start_point[1] + lift),
+        (end_point[0], end_point[1] - lift),
+        end_point,
+    )
 
 
 class NodeItem(QGraphicsItem):
@@ -138,44 +167,48 @@ class NodeItem(QGraphicsItem):
         """In the scene."""
         return QRectF(self.pos().x(), self.pos().y(), NODE_W, NODE_H)
 
-    def paint(self, p: QPainter, opt: QStyleOptionGraphicsItem, w: QWidget | None = None) -> None:
-        c, n = self.canvas, self.node
-        edge, width = theme.color(KINDS[n.kind]), 1.0
-        if n.pair == c.selected:
+    def paint(
+        self, painter: QPainter, opt: QStyleOptionGraphicsItem, widget: QWidget | None = None
+    ) -> None:
+        canvas, node = self.canvas, self.node
+        edge, width = theme.color(KINDS[node.kind]), 1.0
+        if node.pair == canvas.selected:
             edge, width = theme.color(Ink.HOT), 2.0
-        if n.pair == c.picked:
+        if node.pair == canvas.picked:
             edge, width = theme.color(Ink.SELECTION), 2.5
-        elif n.pair == c.hover and n.pair != c.selected:
+        elif node.pair == canvas.hover and node.pair != canvas.selected:
             edge, width = theme.color(Ink.HOVER), 2.0
         box = QRectF(0, 0, NODE_W, NODE_H)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c.palette().color(QPalette.ColorRole.Base))
-        p.drawRoundedRect(box, 6, 6)
-        p.setBrush(_alpha(theme.color(KINDS[n.kind]), 0.22))
-        p.setPen(QPen(edge, width))
-        p.drawRoundedRect(box, 6, 6)
-        text, dim = c.palette().color(QPalette.ColorRole.Text), c.dim()
-        p.setFont(c.small)
-        lod = QStyleOptionGraphicsItem.levelOfDetailFromTransform(p.worldTransform())
-        lines = n.lines[:1] if lod < 0.5 else n.lines[:3]
-        for i, line in enumerate(lines):
-            p.setPen(text if i == 0 else dim)
-            p.drawText(QRectF(7, 4 + i * 16, NODE_W - 12, 16), Qt.AlignmentFlag.AlignLeft, line)
-        if n.hub and lod >= 0.5:
-            p.setPen(dim)
-            p.drawText(QRectF(7, NODE_H - 17, NODE_W - 12, 16), 0, "brain picks next")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(canvas.palette().color(QPalette.ColorRole.Base))
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setBrush(_alpha(theme.color(KINDS[node.kind]), 0.22))
+        painter.setPen(QPen(edge, width))
+        painter.drawRoundedRect(box, 6, 6)
+        text, dim = canvas.palette().color(QPalette.ColorRole.Text), canvas.dim()
+        painter.setFont(canvas.small)
+        lod = QStyleOptionGraphicsItem.levelOfDetailFromTransform(painter.worldTransform())
+        lines = node.lines[:1] if lod < 0.5 else node.lines[:3]
+        for row, line in enumerate(lines):
+            painter.setPen(text if row == 0 else dim)
+            painter.drawText(
+                QRectF(7, 4 + row * 16, NODE_W - 12, 16), Qt.AlignmentFlag.AlignLeft, line
+            )
+        if node.hub and lod >= 0.5:
+            painter.setPen(dim)
+            painter.drawText(QRectF(7, NODE_H - 17, NODE_W - 12, 16), 0, "brain picks next")
 
     def itemChange(self, change: QGraphicsItem.GraphicsItemChange, value: Any) -> Any:  # noqa: N802
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             self.node.x, self.node.y = self.pos().x(), self.pos().y()
-            for e in self.edges:
-                e.adjust()
+            for edge in self.edges:
+                edge.adjust()
         return super().itemChange(change, value)
 
-    def hoverEnterEvent(self, e: QGraphicsSceneHoverEvent) -> None:  # noqa: N802
+    def hoverEnterEvent(self, event: QGraphicsSceneHoverEvent) -> None:  # noqa: N802
         self.canvas.set_hover(self.node.pair)
 
-    def hoverLeaveEvent(self, e: QGraphicsSceneHoverEvent) -> None:  # noqa: N802
+    def hoverLeaveEvent(self, event: QGraphicsSceneHoverEvent) -> None:  # noqa: N802
         if self.canvas.hover == self.node.pair:
             self.canvas.set_hover(None)
 
@@ -197,17 +230,24 @@ class EdgeItem(QGraphicsItem):
 
     def adjust(self) -> None:
         self.prepareGeometryChange()
-        s, path = self.src.rect(), QPainterPath()
+        source, path = self.src.rect(), QPainterPath()
         if self.src is self.dst:
-            path.moveTo(s.right() - 10, s.top())
+            path.moveTo(source.right() - 10, source.top())
             path.cubicTo(
-                s.right() + 24, s.top() - 26, s.right() - 44, s.top() - 26, s.right() - 30, s.top()
+                source.right() + 24,
+                source.top() - 26,
+                source.right() - 44,
+                source.top() - 26,
+                source.right() - 30,
+                source.top(),
             )
             self._ends = None
         else:
-            self._ends = p1, p2, p3, p4 = curve(s, self.dst.rect())
-            path.moveTo(*p1)
-            path.cubicTo(QPointF(*p2), QPointF(*p3), QPointF(*p4))
+            self._ends = start_point, control_1, control_2, end_point = curve(
+                source, self.dst.rect()
+            )
+            path.moveTo(*start_point)
+            path.cubicTo(QPointF(*control_1), QPointF(*control_2), QPointF(*end_point))
         self._path = path
 
     @property
@@ -218,52 +258,61 @@ class EdgeItem(QGraphicsItem):
         # room for the arrow head and a label beside the curve
         return self._path.boundingRect().adjusted(-12, -24, 300, 24)
 
-    def paint(self, p: QPainter, opt: QStyleOptionGraphicsItem, w: QWidget | None = None) -> None:
-        c, a = self.canvas, self.arrow
+    def paint(
+        self, painter: QPainter, opt: QStyleOptionGraphicsItem, widget: QWidget | None = None
+    ) -> None:
+        canvas, arrow = self.canvas, self.arrow
         if self.hot:
             col, width = theme.color(Ink.SELECTION), 2.2
-        elif c.selected in (a.src, a.dst):
+        elif canvas.selected in (arrow.src, arrow.dst):
             col, width = _alpha(theme.color(Ink.HOT), 0.85), 1.6
         else:
-            col, width = _alpha(c.dim(), 0.6), 1.0
+            col, width = _alpha(canvas.dim(), 0.6), 1.0
         pen = QPen(col, width)
         pen.setCosmetic(True)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(self._path)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(self._path)
         if self._ends is None:
             return
-        p1, p2, p3, p4 = self._ends
-        self._head(p, p3, p4, col)
-        if self.hot and a.label:
-            x, y = bezier(p1, p2, p3, p4, self.t)
-            self._pill(p, x, y - 9, a.label if len(a.label) < 44 else a.label[:41] + "...")
+        start_point, control_1, control_2, end_point = self._ends
+        self._head(painter, control_2, end_point, col)
+        if self.hot and arrow.label:
+            x, y = bezier(start_point, control_1, control_2, end_point, self.t)
+            self._pill(
+                painter,
+                x,
+                y - 9,
+                arrow.label if len(arrow.label) < 44 else arrow.label[:41] + "...",
+            )
 
-    def _head(self, p: QPainter, frm: Point, to: Point, col: QColor, size: float = 7.0) -> None:
-        dx, dy = to[0] - frm[0], to[1] - frm[1]
-        n = (dx * dx + dy * dy) ** 0.5 or 1.0
-        ux, uy = dx / n, dy / n
-        bx, by, half = to[0] - ux * size, to[1] - uy * size, size * 0.5
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(col)
+    def _head(
+        self, painter: QPainter, frm: Point, end: Point, col: QColor, size: float = 7.0
+    ) -> None:
+        delta_x, delta_y = end[0] - frm[0], end[1] - frm[1]
+        length = (delta_x * delta_x + delta_y * delta_y) ** 0.5 or 1.0
+        unit_x, unit_y = delta_x / length, delta_y / length
+        base_x, base_y, half = end[0] - unit_x * size, end[1] - unit_y * size, size * 0.5
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
         tri = [
-            QPointF(*to),
-            QPointF(bx - uy * half, by + ux * half),
-            QPointF(bx + uy * half, by - ux * half),
+            QPointF(*end),
+            QPointF(base_x - unit_y * half, base_y + unit_x * half),
+            QPointF(base_x + unit_y * half, base_y - unit_x * half),
         ]
-        p.drawPolygon(QPolygonF(tri))
+        painter.drawPolygon(QPolygonF(tri))
 
-    def _pill(self, p: QPainter, x: float, y: float, text: str) -> None:
+    def _pill(self, painter: QPainter, x: float, y: float, text: str) -> None:
         """Text on a backing of its own, readable over arrows and boxes."""
-        c = self.canvas
-        p.setFont(c.small)
-        r = p.fontMetrics().boundingRect(text)
-        box = QRectF(x - 4, y - 2, r.width() + 8, r.height() + 4)
-        p.setPen(QPen(_alpha(theme.color(Ink.SELECTION), 0.6), 1.0))
-        p.setBrush(_alpha(c.palette().color(QPalette.ColorRole.Base), 0.94))
-        p.drawRoundedRect(box, 4, 4)
-        p.setPen(c.palette().color(QPalette.ColorRole.Text))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        canvas = self.canvas
+        painter.setFont(canvas.small)
+        rect = painter.fontMetrics().boundingRect(text)
+        box = QRectF(x - 4, y - 2, rect.width() + 8, rect.height() + 4)
+        painter.setPen(QPen(_alpha(theme.color(Ink.SELECTION), 0.6), 1.0))
+        painter.setBrush(_alpha(canvas.palette().color(QPalette.ColorRole.Base), 0.94))
+        painter.drawRoundedRect(box, 4, 4)
+        painter.setPen(canvas.palette().color(QPalette.ColorRole.Text))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class GraphView(QGraphicsView):
@@ -315,17 +364,18 @@ class GraphView(QGraphicsView):
         fit = fit or self.lay is None
         if lay is not self.lay:
             self.lay, self.hover = lay, None
-            sc = self.scene()
-            sc.clear()
-            self.nodes = {k: NodeItem(self, n) for k, n in lay.nodes.items()}
+            scene = self.scene()
+            scene.clear()
+            self.nodes = {key: NodeItem(self, node) for key, node in lay.nodes.items()}
             for item in self.nodes.values():
-                sc.addItem(item)
+                scene.addItem(item)
             self.edges = [
-                EdgeItem(self, a, self.nodes[a.src], self.nodes[a.dst]) for a in lay.arrows
+                EdgeItem(self, arrow, self.nodes[arrow.src], self.nodes[arrow.dst])
+                for arrow in lay.arrows
             ]
-            for e in self.edges:
-                sc.addItem(e)
-            sc.setSceneRect(
+            for edge in self.edges:
+                scene.addItem(edge)
+            scene.setSceneRect(
                 QRectF(0, 0, lay.width, lay.height).adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN)
             )
         if fit:
@@ -345,13 +395,13 @@ class GraphView(QGraphicsView):
     def restyle(self) -> None:
         """The focused node's arrows on top, their labels staggered along the curves."""
         hot = 0
-        for e in self.edges:
-            if e.hot:
-                e.setZValue(3)
-                e.t = (0.30, 0.50, 0.70, 0.40, 0.60)[hot % 5]
+        for edge in self.edges:
+            if edge.hot:
+                edge.setZValue(3)
+                edge.t = (0.30, 0.50, 0.70, 0.40, 0.60)[hot % 5]
                 hot += 1
             else:
-                e.setZValue(0)
+                edge.setZValue(0)
         self.scene().update()
         self.viewport().update()
 
@@ -369,9 +419,9 @@ class GraphView(QGraphicsView):
         self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
         z = min(max(self.zoom(), FIT_ZOOM[0]), FIT_ZOOM[1])
         self.scale(z / self.zoom(), z / self.zoom())
-        w, h = self.viewport().width() / z, self.viewport().height() / z
-        x = rect.center().x() if rect.width() <= w else rect.left() + w / 2
-        y = rect.center().y() if rect.height() <= h else rect.top() + h / 2
+        width, height = self.viewport().width() / z, self.viewport().height() / z
+        x = rect.center().x() if rect.width() <= width else rect.left() + width / 2
+        y = rect.center().y() if rect.height() <= height else rect.top() + height / 2
         self.centerOn(x, y)
         self._fit_pending = False
 
@@ -380,75 +430,77 @@ class GraphView(QGraphicsView):
             self.fit()
 
     def node_at(self, pos: QPointF) -> Pair | None:
-        for it in self.items(pos.toPoint()):
-            if isinstance(it, NodeItem):
-                return it.node.pair
+        for item in self.items(pos.toPoint()):
+            if isinstance(item, NodeItem):
+                return item.node.pair
         return None
 
     # ---- input ------------------------------------------------------------------------- #
 
-    def wheelEvent(self, e: QWheelEvent) -> None:  # noqa: N802
-        notches = e.angleDelta().y() / 120.0
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        notches = event.angleDelta().y() / 120.0
         if notches:
             want = min(max(self.zoom() * STEP**notches, ZOOM[0]), ZOOM[1])
-            k = want / self.zoom()
-            self.scale(k, k)
-        e.accept()
+            factor = want / self.zoom()
+            self.scale(factor, factor)
+        event.accept()
 
-    def mousePressEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        if e.button() in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
-            self._pan = e.position()
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
+            self._pan = event.position()
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
-            e.accept()
+            event.accept()
             return
-        if e.button() == Qt.MouseButton.LeftButton:
-            self._press = (self.node_at(e.position()), e.position())
-        super().mousePressEvent(e)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press = (self.node_at(event.position()), event.position())
+        super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, e: QMouseEvent) -> None:  # noqa: N802
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._pan is not None:
-            d = e.position() - self._pan
-            self._pan = e.position()
-            h, v = self.horizontalScrollBar(), self.verticalScrollBar()
-            h.setValue(h.value() - round(d.x()))
-            v.setValue(v.value() - round(d.y()))
-            e.accept()
+            delta = event.position() - self._pan
+            self._pan = event.position()
+            horizontal_bar, vertical_bar = self.horizontalScrollBar(), self.verticalScrollBar()
+            horizontal_bar.setValue(horizontal_bar.value() - round(delta.x()))
+            vertical_bar.setValue(vertical_bar.value() - round(delta.y()))
+            event.accept()
             return
-        super().mouseMoveEvent(e)
+        super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        if self._pan is not None and e.button() != Qt.MouseButton.LeftButton:
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._pan is not None and event.button() != Qt.MouseButton.LeftButton:
             self._pan = None
             self.viewport().unsetCursor()
-            e.accept()
+            event.accept()
             return
-        super().mouseReleaseEvent(e)
-        if e.button() == Qt.MouseButton.LeftButton and self._press is not None:
-            pair, at = self._press
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
+            pair, press_point = self._press
             self._press = None
-            if (e.position() - at).manhattanLength() < QApplication.startDragDistance():
+            if (
+                event.position() - press_point
+            ).manhattanLength() < QApplication.startDragDistance():
                 self.panel.pick(pair)
 
-    def resizeEvent(self, e: QResizeEvent) -> None:  # noqa: N802
-        super().resizeEvent(e)
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
         self._fit_if_sized()
 
-    def showEvent(self, e: QShowEvent) -> None:  # noqa: N802
-        super().showEvent(e)
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
         self._fit_if_sized()
 
     # ---- painting ---------------------------------------------------------------------- #
 
-    def drawBackground(self, p: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
-        p.fillRect(rect, self.palette().color(QPalette.ColorRole.Base))
+    def drawBackground(self, painter: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
+        painter.fillRect(rect, self.palette().color(QPalette.ColorRole.Base))
 
-    def drawForeground(self, p: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
+    def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
         """The info box and the legend, in view coordinates."""
-        p.save()
-        p.resetTransform()
-        self._info_box(p)
-        self._legend(p)
-        p.restore()
+        painter.save()
+        painter.resetTransform()
+        self._info_box(painter)
+        self._legend(painter)
+        painter.restore()
 
     def info_lines(self) -> tuple[list[str], bool]:
         """The focused node's hand-offs, or how to get them; and whether they are the hint."""
@@ -458,53 +510,58 @@ class GraphView(QGraphicsView):
         intel, moves = self.info
         return graph.info_lines(intel, pair, lay, moves), False
 
-    def _info_box(self, p: QPainter) -> None:
+    def _info_box(self, painter: QPainter) -> None:
         lines, hint = self.info_lines()
-        p.setFont(self.mono)
-        fm = p.fontMetrics()
+        painter.setFont(self.mono)
+        metrics = painter.fontMetrics()
         most = self.viewport().width() * 0.6
-        lines = [fm.elidedText(t, Qt.TextElideMode.ElideRight, int(most)) for t in lines]
-        lh = fm.height() + 2
-        bw = max(fm.horizontalAdvance(t) for t in lines) + 20.0
-        box = QRectF(self.viewport().width() - bw - 8, 8, bw, lh * len(lines) + 12.0)
-        p.setPen(QPen(_alpha(self.dim(), 0.5), 1.0))
-        p.setBrush(_alpha(self.palette().color(QPalette.ColorRole.Base), 0.92))
-        p.drawRoundedRect(box, 6, 6)
+        lines = [metrics.elidedText(text, Qt.TextElideMode.ElideRight, int(most)) for text in lines]
+        line_height = metrics.height() + 2
+        box_width = max(metrics.horizontalAdvance(text) for text in lines) + 20.0
+        box = QRectF(
+            self.viewport().width() - box_width - 8, 8, box_width, line_height * len(lines) + 12.0
+        )
+        painter.setPen(QPen(_alpha(self.dim(), 0.5), 1.0))
+        painter.setBrush(_alpha(self.palette().color(QPalette.ColorRole.Base), 0.92))
+        painter.drawRoundedRect(box, 6, 6)
         text = self.palette().color(QPalette.ColorRole.Text)
-        for i, t in enumerate(lines):
+        for row, line_text in enumerate(lines):
             if hint:
-                p.setPen(self.dim())
-            elif t.startswith("  ->"):
-                p.setPen(theme.color(Ink.HOT))
+                painter.setPen(self.dim())
+            elif line_text.startswith("  ->"):
+                painter.setPen(theme.color(Ink.HOT))
             else:
-                p.setPen(text)
-            p.drawText(QPointF(box.left() + 10, box.top() + 6 + fm.ascent() + i * lh), t)
+                painter.setPen(text)
+            painter.drawText(
+                QPointF(box.left() + 10, box.top() + 6 + metrics.ascent() + row * line_height),
+                line_text,
+            )
 
-    def _legend(self, p: QPainter) -> None:
-        p.setFont(self.small)
-        fm = p.fontMetrics()
+    def _legend(self, painter: QPainter) -> None:
+        painter.setFont(self.small)
+        metrics = painter.fontMetrics()
         x, y = 8.0, self.viewport().height() - 18.0
         for name, color in LEGEND:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.color(color))
-            p.drawRoundedRect(QRectF(x, y + 3, 10, 10), 2, 2)
-            p.setPen(self.dim())
-            p.drawText(QPointF(x + 14, y + 3 + fm.ascent() - 1), name)
-            x += 14 + fm.horizontalAdvance(name) + 12
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.color(color))
+            painter.drawRoundedRect(QRectF(x, y + 3, 10, 10), 2, 2)
+            painter.setPen(self.dim())
+            painter.drawText(QPointF(x + 14, y + 3 + metrics.ascent() - 1), name)
+            x += 14 + metrics.horizontalAdvance(name) + 12
 
 
 class HandOffs(QWidget):
     """The graph with its scope and view buttons; `sync()` re-reads the workspace."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         act = studio.act
         self.scope = kit.Segmented(
             SCOPES,
             tip="Which actions the graph starts from",
             tips=SCOPE_TIPS,
-            on=lambda s: act("graph scope", lambda: ws.graph.set_scope(s))(),
+            on=lambda s: act("graph scope", lambda: workspace.graph.set_scope(s))(),
         )
         self.fit = kit.icon_button(
             "ph.arrows-in", tip="Fits the whole graph in view", on=lambda: self.canvas.fit()
@@ -512,19 +569,19 @@ class HandOffs(QWidget):
         self.relayout = kit.icon_button(
             "ph.arrows-clockwise",
             tip="Puts every node back where the layout places it, undoing your drags",
-            on=act("re-layout", lambda: ws.graph.relayout()),
+            on=act("re-layout", lambda: workspace.graph.relayout()),
         )
         self.walk = kit.label(role="muted")
         self.walk.setToolTip(WALK_TIP)
         self.canvas = GraphView(self)
         self.note = kit.Empty("Nothing to draw", "")
         self.pages = kit.Pages(self.canvas, self.note)
-        self.pages.setFixedHeight(CANVAS_H)
+        self.pages.setFixedHeight(CANVAS_HEIGHT)
         self.tools = kit.row(self.scope, self.fit, self.relayout, stretch=True)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        for w in (self.tools, self.walk, self.pages):
-            lay.addWidget(w)
+        for widget in (self.tools, self.walk, self.pages):
+            lay.addWidget(widget)
 
     def pick(self, pair: Pair | None) -> None:
         """A click on a node picks its action (`select_action`); on empty canvas, only the
@@ -535,28 +592,30 @@ class HandOffs(QWidget):
             self.studio.act("pick action", lambda: self.ws.select_action(*pair))()
 
     def sync(self) -> None:
-        ws = self.ws
-        m, intel = ws.manifest, ws.intel
-        if m is None:
+        workspace = self.ws
+        manifest, intel = workspace.manifest, workspace.intel
+        if manifest is None:
             return
-        kit.put(self.scope, ws.graph.scope)
+        kit.put(self.scope, workspace.graph.scope)
         self.walk.setText(self._walk_line(intel))
-        sp = ws.browsing_species or 0
+        species_id = workspace.browsing_species or 0
         if intel is None:
-            self.note.say("No action data", f"There is no action data for {species.label(sp)}.")
+            self.note.say(
+                "No action data", f"There is no action data for {species.label(species_id)}."
+            )
             self.pages.show_page(False)
             return
-        moves = dict(m.moves)
-        lay = ws.graph.layout(intel, moves, ws.pair)
+        moves = dict(manifest.moves)
+        lay = workspace.graph.layout(intel, moves, workspace.pair)
         if lay.empty:
             self.note.say("Nothing to draw", lay.note)
             self.pages.show_page(False)
             return
         self.pages.show_page(True)
         self.canvas.info = (intel, moves)
-        self.canvas.show_layout(lay, ws.graph.fresh)
-        ws.graph.fresh = False
-        self.canvas.set_state(ws.pair, ws.graph.picked)
+        self.canvas.show_layout(lay, workspace.graph.fresh)
+        workspace.graph.fresh = False
+        self.canvas.set_state(workspace.pair, workspace.graph.picked)
         self.canvas.viewport().update()
 
     def _walk_line(self, intel: SpeciesIntel | None) -> str:
@@ -565,7 +624,7 @@ class HandOffs(QWidget):
             return f"{name}: where its actions lead is not known"
         if sel is not None and intel.pair(*sel) is not None:
             return graph.walk_line(intel, sel)
-        hubs = " ".join(f"({m},{s})" for m, s in intel.hubs)
+        hubs = " ".join(f"({main},{sub})" for main, sub in intel.hubs)
         return (
             f"{name}: an arrow is where an action goes when it ends; at {hubs} the brain picks"
             " the next one"

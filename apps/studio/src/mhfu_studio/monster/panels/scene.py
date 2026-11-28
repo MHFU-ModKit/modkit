@@ -55,23 +55,23 @@ GAMES = {"mhfu": "MHFU model", "mhp3rd": "MHP3rd model"}
 
 
 def _look(name: str) -> Callable[[MonsterViewport], object]:
-    return lambda vp: vp.camera.look(name)
+    return lambda viewport: viewport.camera.look(name)
 
 
 def _page() -> tuple[QWidget, QVBoxLayout]:
-    w = QWidget()
-    lay = QVBoxLayout(w)
+    widget = QWidget()
+    lay = QVBoxLayout(widget)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(8)
-    return w, lay
+    return widget, lay
 
 
 class ScenePanel(kit.Panel):
     """What the opened port holds."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = ws
+        self.ws = workspace
         page, lay = _page()
         self.name = kit.label(role="title")
         self.game = kit.label(role="muted")
@@ -96,58 +96,58 @@ class ScenePanel(kit.Panel):
         self.notes_box.body.addWidget(self.notes)
         self.more = kit.More(tip="The mesh's counts")
         self.more.body.addWidget(detail)
-        for w in (self.name, self.game, form, self.notes_box, self.more):
-            lay.addWidget(w)
+        for widget in (self.name, self.game, form, self.notes_box, self.more):
+            lay.addWidget(widget)
         self.pages = kit.Pages(page, NoScene(studio))
         self.body.addWidget(self.pages)
         self.body.addStretch(1)
 
     def sync(self) -> None:
-        sc = self.ws.scene
-        self.pages.show_page(sc is not None)
-        if sc is None:
+        scene = self.ws.scene
+        self.pages.show_page(scene is not None)
+        if scene is None:
             return
-        self.name.setText(sc.name)
-        self.game.setText(GAMES.get(sc.game, sc.game))
-        hs = self.ws.host_species
+        self.name.setText(scene.name)
+        self.game.setText(GAMES.get(scene.game, scene.game))
+        host_species = self.ws.host_species
         for key, value in (
-            ("host", "" if hs is None else base_name(self.ws)),
-            ("bones", sc.rig.n),
-            ("groups", len(sc.groups)),
-            ("vertices", sc.n_vertices),
-            ("textures", len(sc.textures)),
-            ("clips", len(sc.clips)),
+            ("host", "" if host_species is None else base_name(self.ws)),
+            ("bones", scene.rig.n),
+            ("groups", len(scene.groups)),
+            ("vertices", scene.n_vertices),
+            ("textures", len(scene.textures)),
+            ("clips", len(scene.clips)),
         ):
             label, field = self.values[key]
             field.setText(str(value))
             label.setVisible(value != "")
             field.setVisible(value != "")
-        self.notes_box.setVisible(bool(sc.notes))
-        self.notes.setText("\n".join(f"• {n}" for n in sc.notes))
+        self.notes_box.setVisible(bool(scene.notes))
+        self.notes.setText("\n".join(f"• {note}" for note in scene.notes))
 
 
 class ViewPanel(kit.Panel):
     """What the view shows and from where; nothing here changes the port."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         page, lay = _page()
 
         cam = kit.Section("Camera", tip="Where you look from; drag in the view to orbit")
         grid = QGridLayout()
         grid.setSpacing(4)
-        for i, (key, text) in enumerate(VIEWS.items()):
-            b = kit.button(
+        for index, (key, text) in enumerate(VIEWS.items()):
+            button = kit.button(
                 text,
                 tip=f"Looks at the monster from the {text.lower()} view",
                 on=self._vp_act(f"look {key}", _look(key)),
             )
-            grid.addWidget(b, i // 3, i % 3)
+            grid.addWidget(button, index // 3, index % 3)
         frame = kit.button(
             "Frame",
             tip="Fits the camera to what is on screen, the base monster beside included",
-            on=self._vp_act("frame", lambda vp: vp.camera.frame(vp.bounds())),
+            on=self._vp_act("frame", lambda viewport: viewport.camera.frame(viewport.bounds())),
             icon="ph.frame-corners",
         )
         grid.addWidget(frame, 2, 0, 1, 3)
@@ -158,18 +158,20 @@ class ViewPanel(kit.Panel):
             40.0,
             tip="The lens: narrow flattens the monster like a telephoto, wide exaggerates depth",
             decimals=0,
-            on=lambda v: self._vp_act("field of view", lambda vp: setattr(vp.camera, "fov", v))(),
+            on=lambda v: self._vp_act(
+                "field of view", lambda viewport: setattr(viewport.camera, "fov", v)
+            )(),
         )
         fov = kit.Form()
         fov.row("Field of view", self.fov)
 
         model = kit.Section("Model", tip="How the monster's mesh is drawn")
         self.shading = kit.Segmented(
-            [(k, label) for k, (label, _) in SHADING.items()],
+            [(key, label) for key, (label, _) in SHADING.items()],
             tip="How the mesh is coloured",
-            tips={k: tip for k, (_, tip) in SHADING.items()},
+            tips={key: tip for key, (_, tip) in SHADING.items()},
             on=lambda m: self._vp_act(
-                "shading", lambda vp: setattr(vp.mesh, "mode", MODES.index(m))
+                "shading", lambda viewport: setattr(viewport.mesh, "mode", MODES.index(m))
             )(),
         )
         self.mesh = self._toggle("Mesh", "show_mesh", "Draws the model; off leaves the bones")
@@ -191,7 +193,9 @@ class ViewPanel(kit.Panel):
         self.ids = kit.check(
             "Joint numbers",
             tip="Writes every joint's number beside it; off shows only the picked joint's",
-            on=lambda on: studio.act("joint numbers", lambda: setattr(ws, "show_joint_ids", on))(),
+            on=lambda on: studio.act(
+                "joint numbers", lambda: setattr(workspace, "show_joint_ids", on)
+            )(),
         )
         bones.body.addWidget(kit.row(self.bones, self.xray, stretch=True))
         bones.body.addWidget(self.ids)
@@ -217,39 +221,43 @@ class ViewPanel(kit.Panel):
         self.more.body.addWidget(fov)
         self.more.body.addWidget(kit.row(self.axes, self.box, self.points, stretch=True))
 
-        for w in (cam, model, bones, around, self.more):
-            lay.addWidget(w)
+        for widget in (cam, model, bones, around, self.more):
+            lay.addWidget(widget)
         self.empty = NoScene(studio)
         self.pages = kit.Pages(page, self.empty)
         self.body.addWidget(self.pages)
         self.body.addStretch(1)
 
-    def _vp_act(self, label: str, fn: Callable[[MonsterViewport], object]) -> Callable[..., None]:
+    def _vp_act(
+        self, label: str, action: Callable[[MonsterViewport], object]
+    ) -> Callable[..., None]:
         def run() -> None:
             if self.ws.vp is not None:
-                fn(self.ws.vp)
+                action(self.ws.vp)
 
         return self.studio.act(label, run)
 
     def _toggle(self, text: str, attr: str, tip: str) -> QCheckBox:
         return kit.check(
-            text, tip=tip, on=lambda on: self._vp_act(text, lambda vp: setattr(vp, attr, on))()
+            text,
+            tip=tip,
+            on=lambda on: self._vp_act(text, lambda viewport: setattr(viewport, attr, on))(),
         )
 
-    def _host(self, on: bool) -> None:
-        self.ws.show_host = on
+    def _host(self, enabled: bool) -> None:
+        self.ws.show_host = enabled
         self.ws.sync_reference()
 
     def sync(self) -> None:
-        ws, vp = self.ws, self.ws.vp
-        ready = vp is not None and vp.mesh is not None
+        workspace, viewport = self.ws, self.ws.vp
+        ready = viewport is not None and viewport.mesh is not None
         self.pages.show_page(ready)
-        if vp is None or vp.mesh is None:
-            if ws.scene is not None:
+        if viewport is None or viewport.mesh is None:
+            if workspace.scene is not None:
                 self.empty.say("No 3D view", self.studio.error or "The view starts in a moment.")
             return
-        self.fov.set(vp.camera.fov)
-        kit.put(self.shading, MODES[vp.mesh.mode])
+        self.fov.set(viewport.camera.fov)
+        kit.put(self.shading, MODES[viewport.mesh.mode])
         for box, attr in (
             (self.mesh, "show_mesh"),
             (self.wire, "wireframe"),
@@ -260,43 +268,50 @@ class ViewPanel(kit.Panel):
             (self.box, "show_bounds"),
             (self.points, "show_points"),
         ):
-            kit.put(box, getattr(vp, attr))
-        kit.put(self.ids, ws.show_joint_ids)
-        kit.put(self.host, ws.show_host)
-        sp = ws.browsing_species
-        name = None if sp is None else species.NAMES.get(sp, species.label(sp))
+            kit.put(box, getattr(viewport, attr))
+        kit.put(self.ids, workspace.show_joint_ids)
+        kit.put(self.host, workspace.show_host)
+        species_id = workspace.browsing_species
+        name = (
+            None if species_id is None else species.NAMES.get(species_id, species.label(species_id))
+        )
         self.host.setText(
-            "Base monster beside" if sp is None or ws.browsing_the_host else f"{name} beside"
+            "Base monster beside"
+            if species_id is None or workspace.browsing_the_host
+            else f"{name} beside"
         )
 
 
 class JointsPanel(kit.Panel):
     """The skeleton's joints: pick one to find it, tag some to isolate their geometry."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         self._picked: int | None = None
         page, lay = _page()
         self.head = kit.label(role="mono", selectable=True)
         self.head.setToolTip(FORK_TIP)
         self.undriven = kit.Alert()
         self.isolate = kit.Segmented(
-            [(k, text) for k, text, _ in ISOLATE],
+            [(key, text) for key, text, _ in ISOLATE],
             tip="Which geometry the view draws, by the tagged joints",
-            tips={k: tip for k, _, tip in ISOLATE},
-            on=lambda k: self._mesh_act("isolate", [i for i, *_ in ISOLATE].index(k)),
+            tips={key: tip for key, _, tip in ISOLATE},
+            on=lambda key: self._mesh_act("isolate", [index for index, *_ in ISOLATE].index(key)),
         )
         clear = kit.button(
             "Clear tags",
             tip="Untags every joint",
-            on=self._vp_act("clear tags", lambda vp: vp.tag_joints(())),
+            on=self._vp_act("clear tags", lambda viewport: viewport.tag_joints(())),
         )
         lead = kit.button(
             "Tag the lead chain",
             tip="Tags the root-to-fork chain: the joints a clip's travel may ride",
             on=self._vp_act(
-                "tag lead", lambda vp: vp.tag_joints(vp.skeleton.lead if vp.skeleton else ())
+                "tag lead",
+                lambda viewport: viewport.tag_joints(
+                    viewport.skeleton.lead if viewport.skeleton else ()
+                ),
             ),
         )
         self.table = kit.Table(
@@ -307,8 +322,8 @@ class JointsPanel(kit.Panel):
         )
         self.table.cellClicked.connect(self._clicked)
         self._tags: tuple[object, frozenset[int]] | None = None
-        for w in (self.undriven, self.isolate, kit.row(clear, stretch=True)):
-            lay.addWidget(w)
+        for widget in (self.undriven, self.isolate, kit.row(clear, stretch=True)):
+            lay.addWidget(widget)
         lay.addWidget(self.table, 1)
         self.more = kit.More(tip="The fork and the lead chain: where a clip's travel may ride")
         self.more.body.addWidget(self.head)
@@ -317,86 +332,97 @@ class JointsPanel(kit.Panel):
         self.pages = kit.Pages(page, NoScene(studio))
         self.body.addWidget(self.pages)
 
-    def _vp_act(self, label: str, fn: Callable[[MonsterViewport], object]) -> Callable[..., None]:
+    def _vp_act(
+        self, label: str, action: Callable[[MonsterViewport], object]
+    ) -> Callable[..., None]:
         def run() -> None:
-            vp = self.ws.vp
-            if vp is not None and vp.skeleton is not None:
-                fn(vp)
+            viewport = self.ws.vp
+            if viewport is not None and viewport.skeleton is not None:
+                action(viewport)
 
         return self.studio.act(label, run)
 
     def _mesh_act(self, label: str, isolate: int) -> None:
-        self._vp_act(label, lambda vp: setattr(vp.mesh, "isolate", isolate))()
+        self._vp_act(label, lambda viewport: setattr(viewport.mesh, "isolate", isolate))()
 
     def _clicked(self, row: int, column: int) -> None:
-        vp = self.ws.vp
-        if vp is None or vp.mesh is None:
+        viewport = self.ws.vp
+        if viewport is None or viewport.mesh is None:
             return
         if column == 0:
-            tags = set(vp.mesh.tagged) ^ {row}
-            self.studio.act("tag joint", lambda: vp.tag_joints(sorted(tags)))()
+            tags = set(viewport.mesh.tagged) ^ {row}
+            self.studio.act("tag joint", lambda: viewport.tag_joints(sorted(tags)))()
         else:
-            j = None if vp.selected_joint == row else row
-            self.studio.act("pick joint", lambda: vp.select_joint(j))()
+            joint = None if viewport.selected_joint == row else row
+            self.studio.act("pick joint", lambda: viewport.select_joint(joint))()
 
     def sync(self) -> None:
-        ws, vp = self.ws, self.ws.vp
-        sk = None if vp is None else vp.skeleton
-        self.pages.show_page(sk is not None)
-        if vp is None or sk is None or vp.mesh is None:
+        workspace, viewport = self.ws, self.ws.vp
+        skeleton_overlay = None if viewport is None else viewport.skeleton
+        self.pages.show_page(skeleton_overlay is not None)
+        if viewport is None or skeleton_overlay is None or viewport.mesh is None:
             return
-        self.head.setText(f"fork {sk.fork}   lead chain {', '.join(map(str, sk.lead)) or '-'}")
-        if ws.undriven:
-            joints = ", ".join(map(str, sorted(ws.undriven)))
+        self.head.setText(
+            f"fork {skeleton_overlay.fork}   lead chain "
+            f"{', '.join(map(str, skeleton_overlay.lead)) or '-'}"
+        )
+        if workspace.undriven:
+            joints = ", ".join(map(str, sorted(workspace.undriven)))
             self.undriven.setText(
-                f"{sum(ws.undriven.values())} vertices hang on joints no clip moves ({joints}):"
+                f"{sum(workspace.undriven.values())} vertices hang on joints no clip moves "
+                f"({joints}):"
                 " they stay put, which is why they sit apart from the animal."
             )
-        self.undriven.setVisible(bool(ws.undriven))
-        kit.put(self.isolate, ISOLATE[vp.mesh.isolate][0])
-        counts = ws.joint_counts()
-        n = len(sk.positions)
-        rows = [("", str(j), str(counts.get(j, 0) or "")) for j in range(n)]
-        colors = [joint_color(sk, j) for j in range(n)]
-        tips = [role(sk, j) for j in range(n)]
-        rebuilt = self.table.set_rows(rows, list(range(n)), colors=colors, tips=tips)
-        tags = (theme.current(), frozenset(vp.mesh.tagged))
+        self.undriven.setVisible(bool(workspace.undriven))
+        kit.put(self.isolate, ISOLATE[viewport.mesh.isolate][0])
+        counts = workspace.joint_counts()
+        joint_count = len(skeleton_overlay.positions)
+        rows = [("", str(joint), str(counts.get(joint, 0) or "")) for joint in range(joint_count)]
+        colors = [joint_color(skeleton_overlay, joint) for joint in range(joint_count)]
+        tips = [role(skeleton_overlay, joint) for joint in range(joint_count)]
+        rebuilt = self.table.set_rows(rows, list(range(joint_count)), colors=colors, tips=tips)
+        tags = (theme.current(), frozenset(viewport.mesh.tagged))
         if rebuilt or tags != self._tags:
             self._tags = tags
-            on, off = theme.icon("ph.check-square-fill", accent=True), theme.icon("ph.square")
-            for j in range(n):
-                it = self.table.item(j, 0)
-                if it is not None:
-                    it.setIcon(on if j in tags[1] else off)
-                    it.setToolTip("Tagged: click to untag" if j in tags[1] else "Click to tag")
-        if sk.selected is None:
+            checked_icon, off = (
+                theme.icon("ph.check-square-fill", accent=True),
+                theme.icon("ph.square"),
+            )
+            for joint in range(joint_count):
+                item = self.table.item(joint, 0)
+                if item is not None:
+                    item.setIcon(checked_icon if joint in tags[1] else off)
+                    item.setToolTip(
+                        "Tagged: click to untag" if joint in tags[1] else "Click to tag"
+                    )
+        if skeleton_overlay.selected is None:
             self.table.clearSelection()
-        elif self._picked != sk.selected:
-            self.table.select_data(sk.selected)
-            it = self.table.item(sk.selected, 1)
-            if it is not None:
-                self.table.scrollToItem(it)
-        self._picked = sk.selected
+        elif self._picked != skeleton_overlay.selected:
+            self.table.select_data(skeleton_overlay.selected)
+            item = self.table.item(skeleton_overlay.selected, 1)
+            if item is not None:
+                self.table.scrollToItem(item)
+        self._picked = skeleton_overlay.selected
 
 
-def role(sk: SkeletonOverlay, j: int) -> str:
+def role(skeleton_overlay: SkeletonOverlay, joint: int) -> str:
     """A joint's part in the rig, in words: fork, lead chain, still."""
     bits = []
-    if j == sk.fork:
+    if joint == skeleton_overlay.fork:
         bits.append(ROLES["fork"])
-    elif j in sk.lead:
+    elif joint in skeleton_overlay.lead:
         bits.append(ROLES["lead"])
-    if sk.driven is not None and j not in sk.driven:
+    if skeleton_overlay.driven is not None and joint not in skeleton_overlay.driven:
         bits.append(ROLES["still"])
     return ". ".join(bits)
 
 
-def joint_color(sk: SkeletonOverlay, j: int) -> tuple[float, float, float, float]:
+def joint_color(skeleton_overlay: SkeletonOverlay, joint: int) -> tuple[float, float, float, float]:
     """The joint's colour in the view."""
-    if j == sk.selected:
-        return skeleton.C_SELECTED
-    if j == sk.fork:
-        return skeleton.C_FORK
-    if j in sk.lead:
-        return skeleton.C_LEAD
-    return skeleton.C_JOINT
+    if joint == skeleton_overlay.selected:
+        return skeleton.COLOR_SELECTED
+    if joint == skeleton_overlay.fork:
+        return skeleton.COLOR_FORK
+    if joint in skeleton_overlay.lead:
+        return skeleton.COLOR_LEAD
+    return skeleton.COLOR_JOINT

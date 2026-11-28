@@ -44,7 +44,7 @@ Owner = Callable[[], object | None]
 
 
 def modes() -> list[tuple[str, str]]:
-    return [(str(i), MODE_NAMES[m]) for i, m in enumerate(MODES)]
+    return [(str(index), MODE_NAMES[mode]) for index, mode in enumerate(MODES)]
 
 
 class ViewPanel(kit.Panel):
@@ -56,7 +56,7 @@ class ViewPanel(kit.Panel):
         def mesh() -> object | None:
             return ws.vp.mesh if ws.vp is not None else None
 
-        def vp() -> object | None:
+        def current_viewport() -> object | None:
             return ws.vp
 
         def lens() -> object | None:
@@ -81,7 +81,12 @@ class ViewPanel(kit.Panel):
             )
         )
         draw.body.addWidget(
-            self._toggle("Wireframe", "Draws the triangle edges over the surfaces", vp, "wireframe")
+            self._toggle(
+                "Wireframe",
+                "Draws the triangle edges over the surfaces",
+                current_viewport,
+                "wireframe",
+            )
         )
 
         layers = kit.Section("Layers", tip="What is drawn besides the area itself")
@@ -91,7 +96,7 @@ class ViewPanel(kit.Panel):
             ("Arrivals", "Where the player lands coming in from another area", "show_arrivals"),
             ("Labels", "Names over the exits, arrivals and marker spheres", "show_labels"),
         ):
-            layers.body.addWidget(self._toggle(text, tip, vp, attr))
+            layers.body.addWidget(self._toggle(text, tip, current_viewport, attr))
         layers.body.addWidget(
             kit.label(
                 "Collision: Show collision on the toolbar (C); the Collision panel sets how it"
@@ -108,11 +113,11 @@ class ViewPanel(kit.Panel):
                 kit.row(
                     *(
                         kit.button(
-                            n.capitalize(),
-                            tip=VIEW_TIPS.get(n, f"The {n} view"),
-                            on=self._look(n),
+                            name.capitalize(),
+                            tip=VIEW_TIPS.get(name, f"The {name} view"),
+                            on=self._look(name),
                         )
-                        for n in part
+                        for name in part
                     ),
                     stretch=True,
                 )
@@ -161,65 +166,70 @@ class ViewPanel(kit.Panel):
             (
                 "Fog colour as background",
                 "Fills the empty background with the area's fog colour, as the game does",
-                vp,
+                current_viewport,
                 "use_fog_background",
             ),
             (
                 "Collision grid",
                 "The grid the game looks collision up in; a triangle is solid only where its"
                 " cells list it",
-                vp,
+                current_viewport,
                 "show_lattice",
             ),
             (
                 "Marker spheres",
                 "Spots the area's code places, such as the supply box's prompt",
-                vp,
+                current_viewport,
                 "show_spheres",
             ),
-            ("Play area box", "The box around the area's playable part", vp, "show_bounds"),
-            ("Axes", "The world's x, y and z axes at the origin", vp, "show_axes"),
+            (
+                "Play area box",
+                "The box around the area's playable part",
+                current_viewport,
+                "show_bounds",
+            ),
+            ("Axes", "The world's x, y and z axes at the origin", current_viewport, "show_axes"),
         ):
             more.body.addWidget(self._toggle(text, tip, owner, attr))
 
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        for s in (draw, layers, camera, more):
-            lay.addWidget(s)
+        for section in (draw, layers, camera, more):
+            lay.addWidget(section)
         lay.addStretch(1)
         self.gate = Gate(page, "")
         self.body.addWidget(self.gate)
 
     def _toggle(self, text: str, tip: str, owner: Owner, attr: str) -> QCheckBox:
         """A checkbox showing `owner().attr`."""
-        b = kit.check(text, tip=tip, on=lambda v: self._set(owner, attr, v))
-        self._toggles.append((b, owner, attr))
-        return b
+        checkbox = kit.check(text, tip=tip, on=lambda v: self._set(owner, attr, v))
+        self._toggles.append((checkbox, owner, attr))
+        return checkbox
 
     def _set(self, owner: Owner, attr: str, value: object) -> None:
         def run() -> None:
-            o = owner()
-            if o is not None:
-                setattr(o, attr, value)
+            target = owner()
+            if target is not None:
+                setattr(target, attr, value)
 
         self.studio.act(f"view {attr}", run)()
 
     def _look(self, view: str) -> Callable[[], None]:
         return self._camera(f"{view} view", lambda v: v.look(view))
 
-    def _camera(self, label: str, fn: Callable[[MapViewport], object]) -> Callable[[], None]:
+    def _camera(self, label: str, callback: Callable[[MapViewport], object]) -> Callable[[], None]:
         def run() -> None:
             if self.ws.vp is not None:
-                fn(self.ws.vp)
+                callback(self.ws.vp)
 
         return self.studio.act(label, run)
 
     def sync(self) -> None:
-        ws, vp = self.ws, self.ws.vp
-        if not self.gate.check(ws, section=False):
+        workspace, viewport = self.ws, self.ws.vp
+        if not self.gate.check(workspace, section=False):
             return
-        if vp is None:
+        if viewport is None:
             why = self.studio.error
             self.gate.need(
                 "No 3D view" if why else "The view is starting",
@@ -228,16 +238,16 @@ class ViewPanel(kit.Panel):
                 else "The view sets itself up when it first draws; its settings show here then.",
             )
             return
-        for b, owner, attr in self._toggles:
-            o = owner()
-            b.setEnabled(o is not None)
-            if o is not None:
-                with QSignalBlocker(b):
-                    b.setChecked(bool(getattr(o, attr)))
-        mesh = vp.mesh
+        for checkbox, owner, attr in self._toggles:
+            target = owner()
+            checkbox.setEnabled(target is not None)
+            if target is not None:
+                with QSignalBlocker(checkbox):
+                    checkbox.setChecked(bool(getattr(target, attr)))
+        mesh = viewport.mesh
         self.mode.setEnabled(mesh is not None)
         self.gain.setEnabled(mesh is not None)
         if mesh is not None:
             kit.refill(self.mode, modes(), str(mesh.mode))
             self.gain.set(mesh.gain)
-        self.fov.set(vp.camera.fov)
+        self.fov.set(viewport.camera.fov)

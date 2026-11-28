@@ -209,8 +209,8 @@ def find(place: Place) -> Found:
         if given:
             try:
                 return Found(place, place.check(Path(given).expanduser()), source, given)
-            except (OSError, ValueError) as e:
-                return Found(place, None, source, given, str(e))
+            except (OSError, ValueError) as error:
+                return Found(place, None, source, given, str(error))
     got = place.guess()
     return Found(place, got, "found" if got is not None else "")
 
@@ -225,10 +225,10 @@ def remember(place: Place, path: Path | str | None) -> Found:
 
 def path(place: Place) -> Path:
     """`find`'s path; `Missing` when there is none."""
-    f = find(place)
-    if f.path is None:
-        raise Missing(f)
-    return f.path
+    found = find(place)
+    if found.path is None:
+        raise Missing(found)
+    return found.path
 
 
 def extracted(place: Place = MHFU, given: str | Path | None = None) -> Extracted:
@@ -236,9 +236,9 @@ def extracted(place: Place = MHFU, given: str | Path | None = None) -> Extracted
     return Extracted.find(given) if given is not None else Extracted(path(place))
 
 
-def games(fu: str | Path | None = None, p3rd: str | Path | None = None) -> Data:
-    """Both extractions a port reads, `fu` and `p3rd` over the places."""
-    return Data(extracted(MHFU, fu), extracted(MHP3RD, p3rd))
+def games(freedom_unite: str | Path | None = None, p3rd: str | Path | None = None) -> Data:
+    """Both extractions a port reads, `freedom_unite` and `p3rd` over the places."""
+    return Data(extracted(MHFU, freedom_unite), extracted(MHP3RD, p3rd))
 
 
 def brains_dir(given: str | Path | None = None) -> Path:
@@ -258,5 +258,5 @@ def mods_dir() -> Path:
 
 def environ() -> dict[str, str]:
     """Each found place as its variable, for a command the window runs."""
-    found = (find(p) for p in PLACES)
-    return {f.place.env: str(f.path) for f in found if f.path is not None}
+    found = (find(place) for place in PLACES)
+    return {found.place.env: str(found.path) for found in found if found.path is not None}

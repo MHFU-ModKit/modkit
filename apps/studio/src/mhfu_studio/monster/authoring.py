@@ -27,29 +27,29 @@ from mhfu_studio.monster.document import PortDocument
 
 #: the Move fields the Moves panel edits
 FIELDS = ("clip", "length", "carrier", "host_attacks", "after", "label")
-STEER_FIELDS = tuple(f.name for f in dataclasses.fields(Steer))
+STEER_FIELDS = tuple(field.name for field in dataclasses.fields(Steer))
 Part = Literal["new", "start", "end", "body"]
 #: points from a window's edge that grab the edge rather than the span
 EDGE_PX = 5.0
 
 
-def own(m: Manifest, name: str) -> Move:
-    mv = m.moves.get(name)
-    if mv is None:
+def own(manifest: Manifest, name: str) -> Move:
+    move_def = manifest.moves.get(name)
+    if move_def is None:
         raise ManifestError(f"no move {name!r}")
-    if not mv.own:
+    if not move_def.own:
         raise ManifestError(
-            f"{name} rides the base monster's ({mv.main},{mv.sub}): not an own move"
+            f"{name} rides the base monster's ({move_def.main},{move_def.sub}): not an own move"
         )
-    return mv
+    return move_def
 
 
-def free_name(m: Manifest, base: str) -> str:
+def free_name(manifest: Manifest, base: str) -> str:
     """`base`, else `base_2`, `base_3` ...: a move name not taken."""
-    n, name = 1, base
-    while name in m.moves:
-        n += 1
-        name = f"{base}_{n}"
+    suffix, name = 1, base
+    while name in manifest.moves:
+        suffix += 1
+        name = f"{base}_{suffix}"
     return name
 
 
@@ -58,16 +58,16 @@ def new_move(doc: PortDocument, name: str, clip: str) -> str:
     if name in doc.manifest.moves:
         raise ManifestError(f"moves.{name} already exists")
 
-    def make(m: Manifest) -> None:
-        m.moves[name] = Move(clip=clip)
+    def make(manifest: Manifest) -> None:
+        manifest.moves[name] = Move(clip=clip)
 
     doc.edit(make)
     return f"moves.{name}: an own move on {clip}"
 
 
-def _edit(doc: PortDocument, name: str, fn: Callable[[Move], object]) -> None:
+def _edit(doc: PortDocument, name: str, callback: Callable[[Move], object]) -> None:
     own(doc.manifest, name)
-    doc.edit(lambda m: fn(m.moves[name]))
+    doc.edit(lambda m: callback(m.moves[name]))
 
 
 def set_fields(doc: PortDocument, name: str, **fields: Any) -> str:
@@ -78,12 +78,12 @@ def set_fields(doc: PortDocument, name: str, **fields: Any) -> str:
     if "carrier" in fields and fields["carrier"] is not None:
         fields["carrier"] = tuple(int(x) for x in fields["carrier"])
 
-    def change(mv: Move) -> None:
-        for k, v in fields.items():
-            setattr(mv, k, v)
+    def change(move_def: Move) -> None:
+        for field, value in fields.items():
+            setattr(move_def, field, value)
 
     _edit(doc, name, change)
-    return f"moves.{name}: " + ", ".join(f"{k} = {v}" for k, v in fields.items())
+    return f"moves.{name}: " + ", ".join(f"{field} = {value}" for field, value in fields.items())
 
 
 def set_steer(doc: PortDocument, name: str, frames_hint: int = 1, **fields: Any) -> str:
@@ -94,28 +94,30 @@ def set_steer(doc: PortDocument, name: str, frames_hint: int = 1, **fields: Any)
     if bad:
         raise ManifestError(f"not a steer field: {', '.join(bad)}")
 
-    def change(mv: Move) -> None:
-        s = dataclasses.replace(mv.steer, **fields)
-        if s.turn == "fixed":
-            s.angle = 0.0 if s.angle is None else float(s.angle)
-            s.frames = max(1, frames_hint) if s.frames is None else s.frames
+    def change(move_def: Move) -> None:
+        steer = dataclasses.replace(move_def.steer, **fields)
+        if steer.turn == "fixed":
+            steer.angle = 0.0 if steer.angle is None else float(steer.angle)
+            steer.frames = max(1, frames_hint) if steer.frames is None else steer.frames
         elif "turn" in fields:
-            s.angle = s.frames = None
-        if s.turn not in ("hunter", "away"):
-            s.rate = None
-        mv.steer = s
+            steer.angle = steer.frames = None
+        if steer.turn not in ("hunter", "away"):
+            steer.rate = None
+        move_def.steer = steer
 
     _edit(doc, name, change)
-    return f"moves.{name}.steer: " + ", ".join(f"{k} = {v}" for k, v in fields.items())
+    return f"moves.{name}.steer: " + ", ".join(
+        f"{field} = {value}" for field, value in fields.items()
+    )
 
 
-def add_window(doc: PortDocument, name: str, w: AttackWindow) -> int:
-    """Appends `w` to own move `name`'s attacks; its index."""
-    n = len(own(doc.manifest, name).attacks)
-    if n >= MOVE_ATTACKS:
+def add_window(doc: PortDocument, name: str, window: AttackWindow) -> int:
+    """Appends `window` to own move `name`'s attacks; its index."""
+    new_index = len(own(doc.manifest, name).attacks)
+    if new_index >= MOVE_ATTACKS:
         raise ManifestError(f"the move player holds {MOVE_ATTACKS} attacks a move: {name} has them")
-    _edit(doc, name, lambda mv: mv.attacks.append(dataclasses.replace(w)))
-    return n
+    _edit(doc, name, lambda mv: mv.attacks.append(dataclasses.replace(window)))
+    return new_index
 
 
 def set_window(doc: PortDocument, name: str, index: int, **fields: Any) -> str:
@@ -124,11 +126,13 @@ def set_window(doc: PortDocument, name: str, index: int, **fields: Any) -> str:
     if not 0 <= index < len(attacks):
         raise ManifestError(f"{name} has no attack {index}")
 
-    def change(mv: Move) -> None:
-        mv.attacks[index] = dataclasses.replace(mv.attacks[index], **fields)
+    def change(move_def: Move) -> None:
+        move_def.attacks[index] = dataclasses.replace(move_def.attacks[index], **fields)
 
     _edit(doc, name, change)
-    return f"moves.{name} attack {index}: " + ", ".join(f"{k} = {v}" for k, v in fields.items())
+    return f"moves.{name} attack {index}: " + ", ".join(
+        f"{field} = {value}" for field, value in fields.items()
+    )
 
 
 def remove_window(doc: PortDocument, name: str, index: int) -> str:
@@ -143,7 +147,9 @@ def live(attacks: Sequence[AttackWindow], phase: float) -> list[int]:
     """The windows whose attack is out at clip frame `phase`: spawned, not yet ended (one
     without an end lives as its record says, here to the clip's end)."""
     return [
-        i for i, a in enumerate(attacks) if a.frame <= phase and (a.end is None or phase < a.end)
+        index
+        for index, attack in enumerate(attacks)
+        if attack.frame <= phase and (attack.end is None or phase < attack.end)
     ]
 
 
@@ -180,13 +186,13 @@ class WindowDrag:
             return (None, "new") if lane < MOVE_ATTACKS else None
         if not 0 <= lane < len(attacks):
             return None
-        a = attacks[lane]
-        end = self.frames if a.end is None else a.end
-        if abs(frame - a.frame) <= slop:
+        attack = attacks[lane]
+        end = self.frames if attack.end is None else attack.end
+        if abs(frame - attack.frame) <= slop:
             return lane, "start"
         if abs(frame - end) <= slop:
             return lane, "end"
-        if a.frame < frame < end:
+        if attack.frame < frame < end:
             return lane, "body"
         return None
 
@@ -206,14 +212,14 @@ class WindowDrag:
 
     def release(self, frame: float) -> bool:
         """Commits the drag; whether it changed anything."""
-        g = self.grab
-        if g is None:
+        grab = self.grab
+        if grab is None:
             return False
-        w = self._moved(frame)
+        window = self._moved(frame)
         self.cancel()
-        if w == g.was:
+        if window == grab.was:
             return False
-        self._commit(g.index, w)
+        self._commit(grab.index, window)
         return True
 
     def cancel(self) -> None:
@@ -224,20 +230,26 @@ class WindowDrag:
         return self.grab is not None
 
     def _moved(self, frame: float) -> AttackWindow:
-        g = self.grab
-        assert g is not None
-        n = self.frames
-        f = min(max(round(frame), 0), n)
-        if g.part == "new" or g.was is None:
-            a, b = sorted((min(max(round(g.at), 0), n), f))
-            a = min(a, n - 1)
-            return AttackWindow(self.id, a, None if b <= a else b)
-        w = g.was
-        if g.part == "start":
-            hi = (n if w.end is None else w.end) - 1
-            return dataclasses.replace(w, frame=min(f, hi))
-        if g.part == "end":
-            return dataclasses.replace(w, end=max(f, w.frame + 1))
-        span = 0 if w.end is None else w.end - w.frame
-        start = min(max(w.frame + round(frame - g.at), 0), n - 1 - max(span - 1, 0))
-        return dataclasses.replace(w, frame=start, end=None if w.end is None else start + span)
+        grab = self.grab
+        assert grab is not None
+        frame_count = self.frames
+        clamped = min(max(round(frame), 0), frame_count)
+        if grab.part == "new" or grab.was is None:
+            window_start, window_end = sorted((min(max(round(grab.at), 0), frame_count), clamped))
+            window_start = min(window_start, frame_count - 1)
+            return AttackWindow(
+                self.id, window_start, None if window_end <= window_start else window_end
+            )
+        window = grab.was
+        if grab.part == "start":
+            high = (frame_count if window.end is None else window.end) - 1
+            return dataclasses.replace(window, frame=min(clamped, high))
+        if grab.part == "end":
+            return dataclasses.replace(window, end=max(clamped, window.frame + 1))
+        span = 0 if window.end is None else window.end - window.frame
+        start = min(
+            max(window.frame + round(frame - grab.at), 0), frame_count - 1 - max(span - 1, 0)
+        )
+        return dataclasses.replace(
+            window, frame=start, end=None if window.end is None else start + span
+        )

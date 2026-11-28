@@ -95,22 +95,29 @@ class Ground:
     def _build(self) -> None:
         if self._built == self.extent:
             return
-        e = self.extent
-        quad = [(-e, 0, -e), (e, 0, -e), (e, 0, e), (-e, 0, -e), (e, 0, e), (-e, 0, e)]
+        extent = self.extent
+        quad = [
+            (-extent, 0, -extent),
+            (extent, 0, -extent),
+            (extent, 0, extent),
+            (-extent, 0, -extent),
+            (extent, 0, extent),
+            (-extent, 0, extent),
+        ]
         self._vbo.write(np.array(quad, "f4").tobytes())
         self._built = self.extent
 
     def render(self, mvp: Mat) -> None:
         self._build()
-        p = self.prog
-        uniform(p, "u_mvp").write(gl_bytes(mvp))
-        uniform(p, "u_cell").value = self.cell
-        uniform(p, "u_major").value = 5.0
-        uniform(p, "u_extent").value = self.extent
-        uniform(p, "u_minor_color").value = (0.32, 0.34, 0.38)
-        uniform(p, "u_major_color").value = (0.46, 0.48, 0.53)
-        uniform(p, "u_axis_x").value = AXIS_COLORS[0]
-        uniform(p, "u_axis_z").value = AXIS_COLORS[2]
+        gl_program = self.prog
+        uniform(gl_program, "u_mvp").write(gl_bytes(mvp))
+        uniform(gl_program, "u_cell").value = self.cell
+        uniform(gl_program, "u_major").value = 5.0
+        uniform(gl_program, "u_extent").value = self.extent
+        uniform(gl_program, "u_minor_color").value = (0.32, 0.34, 0.38)
+        uniform(gl_program, "u_major_color").value = (0.46, 0.48, 0.53)
+        uniform(gl_program, "u_axis_x").value = AXIS_COLORS[0]
+        uniform(gl_program, "u_axis_z").value = AXIS_COLORS[2]
         self._vao.render(mode=self.ctx.TRIANGLES)
 
     def release(self) -> None:
@@ -124,11 +131,13 @@ def point_cloud_geometry(
     high: Sequence[float] = (0.95, 0.80, 0.45),
 ) -> Geometry:
     """Points tinted by height, so a silhouette reads as a shape."""
-    p = np.ascontiguousarray(positions, "f4").reshape(-1, 3)
-    if not len(p):
-        return p, np.zeros((0, 4), "f4")
-    h = p[:, 1]
-    span = float(h.max() - h.min())
-    t = ((h - h.min()) / span if span > 1e-6 else np.zeros(len(p)))[:, None]
-    col = np.asarray(low, "f4") * (1 - t) + np.asarray(high, "f4") * t
-    return p, np.concatenate([col, np.ones((len(p), 1), "f4")], axis=1).astype("f4")
+    points = np.ascontiguousarray(positions, "f4").reshape(-1, 3)
+    if not len(points):
+        return points, np.zeros((0, 4), "f4")
+    heights = points[:, 1]
+    span = float(heights.max() - heights.min())
+    height_fraction = ((heights - heights.min()) / span if span > 1e-6 else np.zeros(len(points)))[
+        :, None
+    ]
+    col = np.asarray(low, "f4") * (1 - height_fraction) + np.asarray(high, "f4") * height_fraction
+    return points, np.concatenate([col, np.ones((len(points), 1), "f4")], axis=1).astype("f4")

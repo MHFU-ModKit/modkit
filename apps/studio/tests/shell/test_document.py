@@ -5,36 +5,36 @@ from mhfu_studio.shell.findings import Finding, worst
 
 
 def test_undo_redo_and_dirty() -> None:
-    h = History([1])
-    h.edit(lambda v: v.append(2))
-    h.edit(lambda v: v.append(3))
-    assert h.value == [1, 2, 3] and h.dirty
-    h.undo()
-    assert h.value == [1, 2]
-    h.saved()
-    h.redo()
-    assert h.value == [1, 2, 3] and h.dirty
-    h.undo()
-    assert not h.dirty and h.can_redo()
-    h.edit(lambda v: v.append(9))
-    assert not h.can_redo() and h.value == [1, 2, 9]
+    history = History([1])
+    history.edit(lambda v: v.append(2))
+    history.edit(lambda v: v.append(3))
+    assert history.value == [1, 2, 3] and history.dirty
+    history.undo()
+    assert history.value == [1, 2]
+    history.saved()
+    history.redo()
+    assert history.value == [1, 2, 3] and history.dirty
+    history.undo()
+    assert not history.dirty and history.can_redo()
+    history.edit(lambda v: v.append(9))
+    assert not history.can_redo() and history.value == [1, 2, 9]
 
 
 def test_undo_keeps_snapshots_apart() -> None:
-    h = History({"a": [1]})
-    h.edit(lambda v: v["a"].append(2))
-    h.undo()
-    assert h.value == {"a": [1]}
+    history = History({"a": [1]})
+    history.edit(lambda v: v["a"].append(2))
+    history.undo()
+    assert history.value == {"a": [1]}
 
 
 def test_limit() -> None:
-    h = History(0, limit=2)
-    for i in range(1, 5):
-        h.commit(i)
-    h.undo()
-    h.undo()
-    h.undo()
-    assert h.value == 2 and not h.can_undo()
+    history = History(0, limit=2)
+    for step in range(1, 5):
+        history.commit(step)
+    history.undo()
+    history.undo()
+    history.undo()
+    assert history.value == 2 and not history.can_undo()
 
 
 def test_worst() -> None:

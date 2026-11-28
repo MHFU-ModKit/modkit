@@ -33,72 +33,72 @@ class Upper(Viewport):
 
 
 @pytest.mark.parametrize("samples", [0, 4])
-def test_read_is_upright(gl: Any, samples: int) -> None:
-    with Upper(gl, samples) as vp:
-        vp.draw()
-        img = vp.target.read()
+def test_read_is_upright(gl_context: Any, samples: int) -> None:
+    with Upper(gl_context, samples) as viewport:
+        viewport.draw()
+        img = viewport.target.read()
     assert img.shape == (32, 64, 4)
     assert img[2, 32, 0] == 255 and img[29, 32, 0] < 40
 
 
-def test_draw_restores_the_bound_framebuffer(gl: Any) -> None:
-    other = Target(gl, (8, 8), 0)
-    with Upper(gl) as vp:
+def test_draw_restores_the_bound_framebuffer(gl_context: Any) -> None:
+    other = Target(gl_context, (8, 8), 0)
+    with Upper(gl_context) as viewport:
         other.use()
-        bound = gl.fbo
-        vp.draw()
-        assert gl.fbo is bound
-        assert gl.viewport == (0, 0, 8, 8)
+        bound = gl_context.fbo
+        viewport.draw()
+        assert gl_context.fbo is bound
+        assert gl_context.viewport == (0, 0, 8, 8)
     other.release()
 
 
-def test_resize_and_release(gl: Any) -> None:
-    t = Target(gl, (0, 0), 64)
-    assert t.size == (1, 1) and t.samples <= 64
-    assert t.resize((10, 4)) and not t.resize((10, 4))
-    t.release()
+def test_resize_and_release(gl_context: Any) -> None:
+    target = Target(gl_context, (0, 0), 64)
+    assert target.size == (1, 1) and target.samples <= 64
+    assert target.resize((10, 4)) and not target.resize((10, 4))
+    target.release()
     with pytest.raises(RuntimeError):
-        _ = t.texture
+        _ = target.texture
 
 
-def test_lines(gl: Any) -> None:
-    b = Lines(gl)
+def test_lines(gl_context: Any) -> None:
+    lines = Lines(gl_context)
     with pytest.raises(ValueError):
-        b.set(np.zeros((3, 3)), np.zeros((2, 4)))
-    b.set(*tinted(np.zeros((4, 3)), RED))
-    assert b.count == 4
-    b.clear()
-    b.render(np.eye(4))
-    b.release()
+        lines.set(np.zeros((3, 3)), np.zeros((2, 4)))
+    lines.set(*tinted(np.zeros((4, 3)), RED))
+    assert lines.count == 4
+    lines.clear()
+    lines.render(np.eye(4))
+    lines.release()
 
 
-def test_program_cache(gl: Any) -> None:
-    assert line_program(gl) is program(gl, LINE_VS, LINE_FS)
+def test_program_cache(gl_context: Any) -> None:
+    assert line_program(gl_context) is program(gl_context, LINE_VS, LINE_FS)
     with pytest.raises(KeyError):
-        uniform(line_program(gl), "u_nothing")
+        uniform(line_program(gl_context), "u_nothing")
     with pytest.raises(RuntimeError, match="compile"):
-        program(gl, LINE_VS, "#version 330 core\nvoid main() { nope; }")
+        program(gl_context, LINE_VS, "#version 330 core\nvoid main() { nope; }")
 
 
-def test_depth_write_off(gl: Any) -> None:
-    with depth_write_off(gl):
-        assert not gl.depth_mask
-    assert gl.depth_mask
+def test_depth_write_off(gl_context: Any) -> None:
+    with depth_write_off(gl_context):
+        assert not gl_context.depth_mask
+    assert gl_context.depth_mask
 
 
-def test_selftest_draws(gl: Any, tmp_path: Any) -> None:
-    shots = selftest.render(gl, (160, 120), 4)
-    bg = np.round(np.array(shots.clear[:3]) * 255)
+def test_selftest_draws(gl_context: Any, tmp_path: Any) -> None:
+    shots = selftest.render(gl_context, (160, 120), 4)
+    background = np.round(np.array(shots.clear[:3]) * 255)
     for name, img in shots.images.items():
-        drawn = (np.abs(img[:, :, :3] - bg).max(axis=2) > 12).mean()
+        drawn = (np.abs(img[:, :, :3] - background).max(axis=2) > 12).mean()
         assert 0.05 < drawn < 0.9, name
     assert not np.array_equal(shots.images["front"], shots.images["top"])
     assert write_png(tmp_path / "a" / "b.png", shots.images["top"]).stat().st_size > 100
 
 
-def test_standalone_hands_the_context_back(gl: Any) -> None:
+def test_standalone_hands_the_context_back(gl_context: Any) -> None:
     with standalone() as other:
-        assert other is not gl
-    with Upper(gl) as vp:
-        vp.draw()
-        assert vp.target.read()[2, 32, 0] == 255
+        assert other is not gl_context
+    with Upper(gl_context) as viewport:
+        viewport.draw()
+        assert viewport.target.read()[2, 32, 0] == 255

@@ -27,10 +27,10 @@ class Groups:
 
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    arg_parser = argparse.ArgumentParser(
         prog="studio", description="Author MHFU mods offline. With no command, opens the window."
     )
-    top = ap.add_subparsers(dest="command", metavar="COMMAND")
+    top = arg_parser.add_subparsers(dest="command", metavar="COMMAND")
 
     def group(name: str, help: str) -> Subparsers:
         return top.add_parser(name, help=help).add_subparsers(
@@ -45,16 +45,16 @@ def parser() -> argparse.ArgumentParser:
     )
     for area in AREAS:
         import_module(f"mhfu_studio.{area}.commands").register(groups)
-    return ap
+    return arg_parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = parser()
-    args = ap.parse_args(argv)
+    arg_parser = parser()
+    args = arg_parser.parse_args(argv)
     if args.command is None:
-        args = ap.parse_args(["open"])
+        args = arg_parser.parse_args(["open"])
     try:
         return int(args.run(args) or 0)
-    except (FileNotFoundError, ValueError) as e:
-        print(f"studio {args.command}: {e}", file=sys.stderr)
+    except (FileNotFoundError, ValueError) as error:
+        print(f"studio {args.command}: {error}", file=sys.stderr)
         return 1

@@ -18,77 +18,83 @@ if TYPE_CHECKING:
 
 def register(groups: Groups) -> None:
     """Adds this area's commands; nothing heavy may be imported at module level."""
-    m = groups.map
+    map_group = groups.map
 
     def command(name: str, help: str) -> argparse.ArgumentParser:
-        c = m.add_parser(name, help=help)
-        c.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-        return c
+        parser = map_group.add_parser(name, help=help)
+        parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+        return parser
 
-    c = command(
+    parser = command(
         "exits", "where each exit lands on its target's floor (`mhfu stage exits`: the rest)"
     )
-    c.add_argument("stage", type=int, nargs="?", help="one stage's exits, each with its floor")
-    c.set_defaults(run=exits)
+    parser.add_argument("stage", type=int, nargs="?", help="one stage's exits, each with its floor")
+    parser.set_defaults(run=exits)
 
-    c = command("surfaces", "triangles per surface class, over every stage or one")
-    c.add_argument("stage", type=int, nargs="?")
-    c.set_defaults(run=surfaces)
+    parser = command("surfaces", "triangles per surface class, over every stage or one")
+    parser.add_argument("stage", type=int, nargs="?")
+    parser.set_defaults(run=surfaces)
 
-    c = command("budget", "how much geometry each vertex group's primitives can be packed with")
-    c.add_argument("stage", type=int)
-    c.add_argument("--sub", type=int, choices=(0, 2), help="0 terrain, 2 props (default both)")
-    c.set_defaults(run=budget)
+    parser = command(
+        "budget", "how much geometry each vertex group's primitives can be packed with"
+    )
+    parser.add_argument("stage", type=int)
+    parser.add_argument("--sub", type=int, choices=(0, 2), help="0 terrain, 2 props (default both)")
+    parser.set_defaults(run=budget)
 
-    c = command("textures", "a stage's texture bank, and what wears each slot")
-    c.add_argument("stage", type=int)
-    c.add_argument("--export", type=Path, metavar="DIR", help="write every image as PNG here")
-    c.set_defaults(run=textures)
+    parser = command("textures", "a stage's texture bank, and what wears each slot")
+    parser.add_argument("stage", type=int)
+    parser.add_argument("--export", type=Path, metavar="DIR", help="write every image as PNG here")
+    parser.set_defaults(run=textures)
 
-    c = command("verify", "self-checks: collision planes, texture re-encode, in-place PMO layout")
-    c.add_argument("stages", type=int, nargs="*", help="default: every stage")
-    c.set_defaults(run=verify)
+    parser = command(
+        "verify", "self-checks: collision planes, texture re-encode, in-place PMO layout"
+    )
+    parser.add_argument("stages", type=int, nargs="*", help="default: every stage")
+    parser.set_defaults(run=verify)
 
-    def edit_list(c: argparse.ArgumentParser, required: bool) -> None:
-        c.add_argument(
+    def edit_list(parser: argparse.ArgumentParser, required: bool) -> None:
+        parser.add_argument(
             "--ops", type=Path, required=required, help="the edit list (JSON); - reads stdin"
         )
-        c.add_argument(
+        parser.add_argument(
             "--base",
             type=Path,
             metavar="DIR",
             help="where its OBJ and PNG files are (default: the list's folder)",
         )
 
-    c = command("edit", "an edit list applied offline: the bytes each half writes")
-    c.add_argument("stage", type=int)
-    edit_list(c, required=True)
-    c.add_argument("--out", type=Path, metavar="DIR", help="write stNNN_subK.bin and the plan")
-    c.set_defaults(run=edit)
+    parser = command("edit", "an edit list applied offline: the bytes each half writes")
+    parser.add_argument("stage", type=int)
+    edit_list(parser, required=True)
+    parser.add_argument("--out", type=Path, metavar="DIR", help="write stNNN_subK.bin and the plan")
+    parser.set_defaults(run=edit)
 
-    c = command("push", "push an edit list into the running game (PPSSPP's debugger)")
-    c.add_argument("--stage", type=int, required=True)
-    edit_list(c, required=False)
-    c.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
+    parser = command("push", "push an edit list into the running game (PPSSPP's debugger)")
+    parser.add_argument("--stage", type=int, required=True)
+    edit_list(parser, required=False)
+    parser.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
     for half in ("mesh", "collision", "textures"):
-        c.add_argument(f"--{half}", action="store_true", help=f"push the {half} (default: all)")
-    c.add_argument(
+        parser.add_argument(
+            f"--{half}", action="store_true", help=f"push the {half} (default: all)"
+        )
+    parser.add_argument(
         "--catch",
         type=float,
         help="seconds to watch for the area reload and re-apply the mesh on it (default: none"
         " in the village, 120 in a quest area); the game runs slower meanwhile",
     )
-    c.add_argument(
+    parser.add_argument(
         "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
     )
-    c.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
-    c.add_argument("--undo", type=Path, metavar="FILE", help="replay a collision undo file")
-    c.add_argument("--scratch", type=lambda s: int(s, 0), help="free RAM for added collision")
-    c.add_argument(
+    parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
+    parser.add_argument("--undo", type=Path, metavar="FILE", help="replay a collision undo file")
+    parser.add_argument("--scratch", type=lambda s: int(s, 0), help="free RAM for added collision")
+    parser.add_argument(
         "--scratch-size", type=int, help="bytes free at --scratch (default: STAGE_SCRATCH's)"
     )
-    c.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
-    c.set_defaults(run=push)
+    parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
+    parser.set_defaults(run=push)
 
 
 def _game(args: argparse.Namespace) -> Extracted:
@@ -104,17 +110,18 @@ def exits(args: argparse.Namespace) -> int:
 
     stages = [args.stage] if args.stage is not None else list(files.STAGES)
     found = landings(_game(args), stages)
-    for k in found:
-        if args.stage is None and k.lands:
+    for landing in found:
+        if args.stage is None and landing.lands:
             continue
-        x, y, z = k.dest
-        floor = f"floor {k.floor:.0f}" if k.floor is not None else "-"
-        note = f"   !! {k.fault}" if k.fault else ""
+        x, y, z = landing.dest
+        floor = f"floor {landing.floor:.0f}" if landing.floor is not None else "-"
+        note = f"   !! {landing.fault}" if landing.fault else ""
         print(
-            f"st{k.stage:03d} -> st{k.target:03d}  land ({x:7.0f} {y:6.0f} {z:7.0f})  {floor}{note}"
+            f"st{landing.stage:03d} -> st{landing.target:03d}  land ({x:7.0f} {y:6.0f} {z:7.0f})  "
+            f"{floor}{note}"
         )
-    yes = sum(k.lands for k in found)
-    where = len({k.stage for k in found})
+    yes = sum(landing.lands for landing in found)
+    where = len({landing.stage for landing in found})
     print(
         f"{len(found)} exits over {where} stages: {yes} land on the target's floor,"
         f" {len(found) - yes} do not"
@@ -135,33 +142,49 @@ def surfaces(args: argparse.Namespace) -> int:
     def bits(mask: int | None) -> str:
         if mask is None:
             return "past the table"
-        names = [SURFACE_BITS[b].split(":")[0] for b in sorted(SURFACE_BITS) if mask & b]
+        names = [SURFACE_BITS[bit].split(":")[0] for bit in sorted(SURFACE_BITS) if mask & bit]
         unknown = mask & ~sum(SURFACE_BITS)
         return "+".join(names + ([f"0x{unknown:X}?"] if unknown else [])) or "plain"
 
     if args.stage is None:
         print("mask    triangles  stages  classes")
-        for mask, c in sorted(
+        for mask, count in sorted(
             checks.census(game).items(), key=lambda kv: (kv[0] is None, kv[0] or 0)
         ):
             name = "-" if mask is None else f"0x{mask:04X}"
-            print(f"{name:<7} {c.triangles:10d} {len(c.stages):7d}  {bits(mask)}")
+            print(f"{name:<7} {count.triangles:10d} {len(count.stages):7d}  {bits(mask)}")
         return 0
     from mhfu import stage as S
 
-    st = StageFile.read(game, args.stage).stage
+    stage = StageFile.read(game, args.stage).stage
     table = S.StageOverlay.read(game, args.stage).surface_table() or []
-    ids = checks.surface_ids(st)
+    ids = checks.surface_ids(stage)
     print(f"st{args.stage:03d}: triangles per surface id (`mhfu stage surfaces` has the table)")
-    for sid in sorted({s for _, s in ids}):
+    for sid in sorted({surface_id for _, surface_id in ids}):
         mask = table[sid] if sid < len(table) else None
-        per = ", ".join(f"chunk {c} {n}" for (c, s), n in sorted(ids.items()) if s == sid)
+        per = ", ".join(
+            f"chunk {chunk_index} {count}"
+            for (chunk_index, surface_id), count in sorted(ids.items())
+            if surface_id == sid
+        )
         print(f"  id {sid}  {bits(mask):<24} {per}")
-    chunks = st.collision.chunks if st.collision else []
-    mats = Counter(t.flags.material for h in chunks for t in h.tris)
-    masks = Counter((c, t.flags.exclude) for c, h in enumerate(chunks) for t in h.tris)
-    print("  materials:", ", ".join(f"{m}:{n}" for m, n in sorted(mats.items())))
-    print("  query masks:", ", ".join(f"c{c} 0x{m:04X}:{n}" for (c, m), n in sorted(masks.items())))
+    chunks = stage.collision.chunks if stage.collision else []
+    mats = Counter(tri.flags.material for hits in chunks for tri in hits.tris)
+    masks = Counter(
+        (chunk_index, tri.flags.exclude)
+        for chunk_index, hits in enumerate(chunks)
+        for tri in hits.tris
+    )
+    print(
+        "  materials:", ", ".join(f"{material}:{count}" for material, count in sorted(mats.items()))
+    )
+    print(
+        "  query masks:",
+        ", ".join(
+            f"c{chunk_index} 0x{material:04X}:{count}"
+            for (chunk_index, material), count in sorted(masks.items())
+        ),
+    )
     return 0
 
 
@@ -169,17 +192,18 @@ def budget(args: argparse.Namespace) -> int:
     from . import mesh
     from .file import MESHES, StageFile
 
-    sf = StageFile.read(_game(args), args.stage)
+    stage_file = StageFile.read(_game(args), args.stage)
     for sub in [args.sub] if args.sub is not None else list(MESHES):
-        rows = mesh.budget(sf, sub)
+        rows = mesh.budget(stage_file, sub)
         if not rows:
             continue
-        print(f"{sf.label} sub {sub}: {len(rows)} vertex groups")
+        print(f"{stage_file.label} sub {sub}: {len(rows)} vertex groups")
         print("  group  prims  slots  pack  free vertices")
-        for g, prims, slots, tris, free in rows:
-            print(f"  g{g:<5d} {prims:5d} {slots:6d} {tris:5d} {free:6d}")
+        for group, prims, slots, tris, free in rows:
+            print(f"  g{group:<5d} {prims:5d} {slots:6d} {tris:5d} {free:6d}")
         print(
-            f"  total  pack {sum(r[3] for r in rows)} triangles, {sum(r[4] for r in rows)} vertices"
+            f"  total  pack {sum(row[3] for row in rows)} triangles, {sum(row[4] for row in rows)} "
+            "vertices"
         )
     return 0
 
@@ -190,24 +214,24 @@ def textures(args: argparse.Namespace) -> int:
     from . import textures as T
     from .file import TEXTURES, StageFile
 
-    sf = StageFile.read(_game(args), args.stage)
-    images = Tmh.from_bytes(sf.entry(TEXTURES)).images
-    use = T.usage(sf)
-    off, size = sf.table[TEXTURES]
-    print(f"{sf.label} bank: {size} bytes at PAC+0x{off:X}, {len(images)} images")
+    stage_file = StageFile.read(_game(args), args.stage)
+    images = Tmh.from_bytes(stage_file.entry(TEXTURES)).images
+    use = T.usage(stage_file)
+    off, size = stage_file.table[TEXTURES]
+    print(f"{stage_file.label} bank: {size} bytes at PAC+0x{off:X}, {len(images)} images")
     print("  slot  size      mode  colours  triangles  groups")
-    for k, img in enumerate(images):
-        u = use.get(k, T.Usage(0, []))
+    for slot, img in enumerate(images):
+        usage = use.get(slot, T.Usage(0, []))
         colours = str(img.clut.entries) if img.clut else "direct"
-        worn = ", ".join(f"sub{s}.g{g}" for s, g in u.groups) or "-"
+        worn = ", ".join(f"sub{sub}.g{group}" for sub, group in usage.groups) or "-"
         print(
-            f"  {k:<5d} {img.width:3d}x{img.height:<5d} {img.mode:<5d} {colours:<8}"
-            f" {u.triangles:9d}  {worn}"
+            f"  {slot:<5d} {img.width:3d}x{img.height:<5d} {img.mode:<5d} {colours:<8}"
+            f" {usage.triangles:9d}  {worn}"
         )
-    free = [k for k in range(len(images)) if k not in use]
+    free = [slot for slot in range(len(images)) if slot not in use]
     print(f"  worn by no group: {free or 'none'}")
     if args.export:
-        for path in T.export(sf, args.export):
+        for path in T.export(stage_file, args.export):
             print(f"  wrote {path}")
     return 0
 
@@ -219,19 +243,23 @@ def verify(args: argparse.Namespace) -> int:
 
     game = _game(args)
     stages = args.stages or list(files.STAGES[1:])
-    p = checks.planes(game, stages)
-    print(f"collision planes: {p.stages} stages, {len(p.failing)} under {checks.PLANE_FLOOR:.0%}")
-    for n, frac in p.failing:
-        print(f"  st{n:03d} {frac:.3f}")
-    t = textures.verify(game, stages)
+    planes = checks.planes(game, stages)
     print(
-        f"textures: {t.stages} banks, {t.images} images, {t.exact} re-encode byte for byte,"
-        f" {t.pixels} pixel for pixel, {len(t.failed)} fail"
+        f"collision planes: {planes.stages} stages, {len(planes.failing)} under "
+        f"{checks.PLANE_FLOOR:.0%}"
     )
-    for n, k, why in t.failed[:10]:
-        print(f"  st{n:03d} slot {k}: {why}")
-    n, bad = checks.inplace(game, stages)
-    print(f"meshes: {n} PMOs, {len(bad)} do not lay out over themselves unchanged")
+    for stage_number, frac in planes.failing:
+        print(f"  st{stage_number:03d} {frac:.3f}")
+    texture_result = textures.verify(game, stages)
+    print(
+        f"textures: {texture_result.stages} banks, {texture_result.images} images, "
+        f"{texture_result.exact} re-encode byte for byte,"
+        f" {texture_result.pixels} pixel for pixel, {len(texture_result.failed)} fail"
+    )
+    for stage_number, slot, why in texture_result.failed[:10]:
+        print(f"  st{stage_number:03d} slot {slot}: {why}")
+    checked_count, bad = checks.inplace(game, stages)
+    print(f"meshes: {checked_count} PMOs, {len(bad)} do not lay out over themselves unchanged")
     for name in bad:
         print(f"  {name}")
     return 1 if bad else 0
@@ -247,8 +275,8 @@ def read_list(args: argparse.Namespace) -> tuple[list[dict[str, Any]], Path]:
     if args.ops == Path("-"):
         try:
             ops = O.parse(json.loads(sys.stdin.read()))
-        except json.JSONDecodeError as e:
-            raise ValueError(f"stdin: {e}") from None
+        except json.JSONDecodeError as error:
+            raise ValueError(f"stdin: {error}") from None
         return ops, args.base or Path(".")
     return O.load(args.ops), args.base or args.ops.parent
 
@@ -257,15 +285,15 @@ def _load(args: argparse.Namespace) -> tuple[StageFile, list[dict[str, Any]], Pa
     from . import ops as O
     from .file import StageFile
 
-    sf = StageFile.read(_game(args), args.stage)
+    stage_file = StageFile.read(_game(args), args.stage)
     ops, base = read_list(args)
-    findings = O.check(ops, base_dir=base, where=sf.label)
-    for f in findings:
-        print(f)
-    if any(f.level == "error" for f in findings):
+    findings = O.check(ops, base_dir=base, where=stage_file.label)
+    for finding in findings:
+        print(finding)
+    if any(finding.level == "error" for finding in findings):
         name = "stdin" if args.ops == Path("-") else args.ops
         raise ValueError(f"{name} has errors; nothing written")
-    return sf, ops, base
+    return stage_file, ops, base
 
 
 def edit(args: argparse.Namespace) -> int:
@@ -275,42 +303,45 @@ def edit(args: argparse.Namespace) -> int:
     from . import ops as O
     from . import textures as T
 
-    sf, ops, base = _load(args)
+    stage_file, ops, base = _load(args)
     out: dict[str, bytes] = {}
     worst = 0
-    for sub, e in mesh.edits(sf, ops, base).items():
-        print("\n".join(e.log))
-        runs = e.runs()
-        safe = "resident-safe" if e.safe else "NOT resident-safe"
-        print(f"{sf.label} sub {sub}: {sum(n for _, n in runs)} bytes in {len(runs)} runs, {safe}")
-        out[f"{sf.label}_sub{sub}.bin"] = e.data
-        worst |= not e.safe
-        for f in e.findings:
-            print(f)
-    plan = None
-    if any(O.touches_collision(op) for op in ops):
-        plan = collision.plan(sf, ops, base)
-        print("\n".join(plan.log))
-        cells = sum(len(c) for c in plan.cells.values())
+    for sub, stage_edit in mesh.edits(stage_file, ops, base).items():
+        print("\n".join(stage_edit.log))
+        runs = stage_edit.runs()
+        safe = "resident-safe" if stage_edit.safe else "NOT resident-safe"
         print(
-            f"{sf.label} collision: {len(plan.moved)} moved, {len(plan.added)} added,"
+            f"{stage_file.label} sub {sub}: {sum(size for _, size in runs)} bytes in {len(runs)} "
+            f"runs, {safe}"
+        )
+        out[f"{stage_file.label}_sub{sub}.bin"] = stage_edit.data
+        worst |= not stage_edit.safe
+        for finding in stage_edit.findings:
+            print(finding)
+    plan = None
+    if any(O.touches_collision(operation) for operation in ops):
+        plan = collision.plan(stage_file, ops, base)
+        print("\n".join(plan.log))
+        cells = sum(len(cell_refs) for cell_refs in plan.cells.values())
+        print(
+            f"{stage_file.label} collision: {len(plan.moved)} moved, {len(plan.added)} added,"
             f" {len(plan.deleted)} deleted, {cells} cells relinked"
         )
-        for f in plan.findings:
-            print(f)
-    if any(O.touches_textures(op) for op in ops):
-        bank = T.build(sf, ops, base)
+        for finding in plan.findings:
+            print(finding)
+    if any(O.touches_textures(operation) for operation in ops):
+        bank = T.build(stage_file, ops, base)
         print("\n".join(bank.log))
-        out[f"{sf.label}_sub1.bin"] = bank.data
-        for f in bank.findings:
-            print(f)
+        out[f"{stage_file.label}_sub1.bin"] = bank.data
+        for finding in bank.findings:
+            print(finding)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         for name, data in out.items():
             (args.out / name).write_bytes(data)
             print(f"wrote {args.out / name}")
         if plan is not None:
-            path = args.out / f"{sf.label}_collision.json"
+            path = args.out / f"{stage_file.label}_collision.json"
             path.write_text(json.dumps(collision.serialise(plan), indent=1))
             print(f"wrote {path}")
     return int(worst)
@@ -324,7 +355,7 @@ def push(args: argparse.Namespace) -> int:
     from .file import StageFile
 
     if args.restore or args.undo:
-        sf = StageFile.read(_game(args), args.stage)
+        stage_file = StageFile.read(_game(args), args.stage)
         if args.dry:
             return 0
         with live.connect(args.port) as client:
@@ -332,23 +363,25 @@ def push(args: argparse.Namespace) -> int:
             if args.undo:
                 print(f"undo: {live.undo(mem, args.undo)} writes put back")
             else:
-                live.restore(mem, sf)
+                live.restore(mem, stage_file)
         return 0
     if args.ops is None:
         raise ValueError("give --ops, or --restore or --undo")
-    sf, ops, base = _load(args)
-    halves = {h: getattr(args, h) for h in ("mesh", "collision", "textures")}
+    stage_file, ops, base = _load(args)
+    halves = {half: getattr(args, half) for half in ("mesh", "collision", "textures")}
     if not any(halves.values()):
         halves = dict.fromkeys(halves, True)
     scratch = args.scratch or a.STAGE_SCRATCH
     size = args.scratch_size or a.STAGE_SCRATCH.count or 0
-    p = live.prepare(sf, ops, base, scratch=scratch, scratch_size=size, **halves)
-    for line in [*p.log, *map(str, p.findings), *live.describe(p)]:
+    prepared = live.prepare(stage_file, ops, base, scratch=scratch, scratch_size=size, **halves)
+    for line in [*prepared.log, *map(str, prepared.findings), *live.describe(prepared)]:
         print(line)
-    catch = live.default_catch(p, print) if args.catch is None else args.catch
+    catch = live.default_catch(prepared, print) if args.catch is None else args.catch
     if args.dry:
         return 0
     with live.connect(args.port) as client:
-        undo = live.undo_path(sf.number)
-        live.run(client, Live(client), p, catch_for=catch, hold_for=args.hold, undo_file=undo)
+        undo = live.undo_path(stage_file.number)
+        live.run(
+            client, Live(client), prepared, catch_for=catch, hold_for=args.hold, undo_file=undo
+        )
     return 0

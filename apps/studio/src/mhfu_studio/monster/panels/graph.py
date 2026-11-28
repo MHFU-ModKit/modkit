@@ -45,9 +45,9 @@ ENDS = {
 }
 
 
-def ends_text(p: PairIntel, short: bool = False) -> str:
+def ends_text(pair_intel: PairIntel, short: bool = False) -> str:
     """`on a timer`; empty when unknown."""
-    words = ENDS["budget"] if p.budget.gated else ENDS.get(p.ends_on, ("", ""))
+    words = ENDS["budget"] if pair_intel.budget.gated else ENDS.get(pair_intel.ends_on, ("", ""))
     return words[short]
 
 
@@ -95,17 +95,21 @@ class Layout:
         return not self.nodes
 
 
-def _label(p: PairIntel, move: str | None) -> list[str]:
-    lines = [f"({p.main},{p.sub})" + (f"  {move}" if move else "")]
-    if p.a1:
-        lines.append("anim " + ",".join(map(str, p.a1[:4])) + ("+" if p.a1_computed else ""))
-    elif p.a1_computed:
+def _label(pair_intel: PairIntel, move: str | None) -> list[str]:
+    lines = [f"({pair_intel.main},{pair_intel.sub})" + (f"  {move}" if move else "")]
+    if pair_intel.a1:
+        lines.append(
+            "anim "
+            + ",".join(map(str, pair_intel.a1[:4]))
+            + ("+" if pair_intel.a1_computed else "")
+        )
+    elif pair_intel.a1_computed:
         lines.append("anim worked out live")
     bits = []
-    if p.attack_ids:
-        bits.append("attack " + ",".join(map(str, p.attack_ids[:3])))
-    if ends_text(p):
-        bits.append("ends: " + ends_text(p, short=True))
+    if pair_intel.attack_ids:
+        bits.append("attack " + ",".join(map(str, pair_intel.attack_ids[:3])))
+    if ends_text(pair_intel):
+        bits.append("ends: " + ends_text(pair_intel, short=True))
     if bits:
         lines.append("  ".join(bits))
     return lines
@@ -144,28 +148,32 @@ def _roots(
     siblings: dict[Pair, tuple[Pair, ...]] = {}
     if scope == "attacks":
         groups: dict[tuple[object, ...], list[Pair]] = {}
-        for p in intel:
-            if p.attack_ids and p.next is not None:
-                sig = (p.handler, tuple(p.successors), p.attack_ids)
-                groups.setdefault(sig, []).append((p.main, p.sub))
+        for pair_intel in intel:
+            if pair_intel.attack_ids and pair_intel.next is not None:
+                signature = (
+                    pair_intel.handler,
+                    tuple(pair_intel.successors),
+                    pair_intel.attack_ids,
+                )
+                groups.setdefault(signature, []).append((pair_intel.main, pair_intel.sub))
         roots = []
         for members in groups.values():
             members.sort()
             head = (
                 selected
                 if selected in members
-                else next((m for m in members if m in bound), members[0])
+                else next((member for member in members if member in bound), members[0])
             )
             roots.append(head)
             if len(members) > 1:
-                siblings[head] = tuple(m for m in members if m != head)
+                siblings[head] = tuple(member for member in members if member != head)
     elif scope == "selected":
         roots = [selected] if selected else []
     else:
         roots = sorted(bound)
         if extra_root and selected and selected not in roots:
             roots.append(selected)
-    return [r for r in roots if intel.pair(*r) is not None], siblings
+    return [root for root in roots if intel.pair(*root) is not None], siblings
 
 
 def _build(
@@ -182,8 +190,8 @@ def _build(
         return lay
     bound: dict[Pair, str] = {}
     for name in sorted(moves):
-        if (pr := moves[name].pair) is not None:
-            bound.setdefault(pr, name)
+        if (pair := moves[name].pair) is not None:
+            bound.setdefault(pair, name)
     hubs = set(intel.hubs)
     roots, siblings = _roots(intel, bound, selected, scope, extra_root)
     if not roots:
@@ -193,48 +201,48 @@ def _build(
     layer_of = dict.fromkeys(roots, 0)
     order = list(roots)
     frontier = list(roots)
-    for d in range(1, depth + 1):
+    for level in range(1, depth + 1):
         nxt: list[Pair] = []
         for key in frontier:
-            p = intel.pair(*key)
-            if p is None or (key in hubs and key not in roots):
+            pair_intel = intel.pair(*key)
+            if pair_intel is None or (key in hubs and key not in roots):
                 continue
-            for t in p.successors:
-                if intel.pair(*t) is None:
+            for target in pair_intel.successors:
+                if intel.pair(*target) is None:
                     continue
-                if t not in layer_of:
-                    layer_of[t] = d
-                    order.append(t)
-                    nxt.append(t)
-                elif layer_of[t] < d and t not in hubs:
+                if target not in layer_of:
+                    layer_of[target] = level
+                    order.append(target)
+                    nxt.append(target)
+                elif layer_of[target] < level and target not in hubs:
                     # longest path keeps arrows forward, for a root another root reaches too
-                    layer_of[t] = d
-                    if t not in nxt:
-                        nxt.append(t)
+                    layer_of[target] = level
+                    if target not in nxt:
+                        nxt.append(target)
         frontier = nxt
         if not frontier:
             break
-    terminal = [k for k in order if k in hubs and k not in roots]
-    inner = [layer_of[k] for k in order if k not in terminal]
+    terminal = [key for key in order if key in hubs and key not in roots]
+    inner = [layer_of[key] for key in order if key not in terminal]
     last = max(inner) + 1 if inner else 0
     for key in terminal:
         layer_of[key] = last
 
     if selected and scope == "selected":
         preds = [
-            (q.main, q.sub)
-            for q in intel.predecessors(*selected)
-            if (q.main, q.sub) not in layer_of
+            (predecessor.main, predecessor.sub)
+            for predecessor in intel.predecessors(*selected)
+            if (predecessor.main, predecessor.sub) not in layer_of
         ][:14]
         if preds:
-            layer_of = {k: v + 1 for k, v in layer_of.items()} | dict.fromkeys(preds, 0)
+            layer_of = {key: layer + 1 for key, layer in layer_of.items()} | dict.fromkeys(preds, 0)
             order = preds[::-1] + order
 
     for key in order:
-        p = intel.pair(*key)
-        if p is None:
+        pair_intel = intel.pair(*key)
+        if pair_intel is None:
             continue
-        lines = _label(p, bound.get(key))
+        lines = _label(pair_intel, bound.get(key))
         if key in terminal:
             lines = lines[:2]
         sib = siblings.get(key, ())
@@ -247,24 +255,26 @@ def _build(
             hub=key in hubs,
             move=bound.get(key),
             entry=key in roots,
-            attacks=bool(p.attack_ids),
+            attacks=bool(pair_intel.attack_ids),
             siblings=sib,
         )
     seen: dict[tuple[Pair, Pair], Arrow] = {}
     for key in order:
-        p = intel.pair(*key)
-        if p is None or key in terminal:
+        pair_intel = intel.pair(*key)
+        if pair_intel is None or key in terminal:
             continue
-        for e in p.next or ():
-            for t in e.to:
-                if t not in lay.nodes:
+        for entry in pair_intel.next or ():
+            for target in entry.to:
+                if target not in lay.nodes:
                     continue
-                a = seen.get((key, t))
-                if a is None:
-                    seen[key, t] = a = Arrow(key, t, e.reason, e.guards, e.mode)
-                    lay.arrows.append(a)
-                elif e.reason and e.reason not in a.label:
-                    a.label = f"{a.label} / {e.reason}" if a.label else e.reason
+                arrow = seen.get((key, target))
+                if arrow is None:
+                    seen[key, target] = arrow = Arrow(
+                        key, target, entry.reason, entry.guards, entry.mode
+                    )
+                    lay.arrows.append(arrow)
+                elif entry.reason and entry.reason not in arrow.label:
+                    arrow.label = f"{arrow.label} / {entry.reason}" if arrow.label else entry.reason
     _place(lay)
     return lay
 
@@ -272,96 +282,115 @@ def _build(
 def _place(lay: Layout) -> None:
     """Rows by the barycentre of the predecessors, one pass; columns by layer."""
     cols: dict[int, list[Node]] = {}
-    for n in lay.nodes.values():
-        cols.setdefault(n.layer, []).append(n)
+    for node in lay.nodes.values():
+        cols.setdefault(node.layer, []).append(node)
     pos_of: dict[Pair, float] = {}
     for layer in sorted(cols):
         col = cols[layer]
 
-        def bary(n: Node) -> tuple[float, Pair]:
-            ys = [pos_of[a.src] for a in lay.arrows if a.dst == n.pair and a.src in pos_of]
-            return (sum(ys) / len(ys) if ys else 1e9), n.pair
+        def bary(node: Node) -> tuple[float, Pair]:
+            source_positions = [
+                pos_of[arrow.src]
+                for arrow in lay.arrows
+                if arrow.dst == node.pair and arrow.src in pos_of
+            ]
+            return (
+                sum(source_positions) / len(source_positions) if source_positions else 1e9
+            ), node.pair
 
         col.sort(key=(lambda n: (0.0, n.pair)) if layer == 0 else bary)
-        for i, n in enumerate(col):
-            n.row = i
-            pos_of[n.pair] = float(i)
-    tallest = max(len(c) for c in cols.values())
+        for index, node in enumerate(col):
+            node.row = index
+            pos_of[node.pair] = float(index)
+    tallest = max(len(column) for column in cols.values())
     for layer, col in cols.items():
         top = (tallest - len(col)) * (NODE_H + GAP_Y) / 2.0
-        for n in col:
-            n.x = PAD + layer * (NODE_W + GAP_X)
-            n.y = PAD + top + n.row * (NODE_H + GAP_Y)
+        for node in col:
+            node.x = PAD + layer * (NODE_W + GAP_X)
+            node.y = PAD + top + node.row * (NODE_H + GAP_Y)
     lay.width = PAD * 2 + (max(cols) + 1) * (NODE_W + GAP_X) - GAP_X
     lay.height = PAD * 2 + tallest * (NODE_H + GAP_Y) - GAP_Y
 
 
 def walk_line(intel: SpeciesIntel, pair: Pair) -> str:
     """Where a pair hands to, on one line."""
-    p = intel.pair(*pair)
-    if p is None or p.next is None:
+    pair_intel = intel.pair(*pair)
+    if pair_intel is None or pair_intel.next is None:
         return f"({pair[0]},{pair[1]}): where it goes is not known"
-    if not p.next:
+    if not pair_intel.next:
         return (
-            f"({p.main},{p.sub}) never ends by itself: it stays until the brain or a flinch"
+            f"({pair_intel.main},{pair_intel.sub}) never ends by itself: it stays until the brain "
+            "or a flinch"
             " moves it"
         )
     bits = [
-        "/".join(f"({m},{s})" for m, s in e.to) + (f" when {e.reason}" if e.reason else "")
-        for e in p.next
+        "/".join(f"({main},{sub})" for main, sub in entry.to)
+        + (f" when {entry.reason}" if entry.reason else "")
+        for entry in pair_intel.next
     ]
-    return f"({p.main},{p.sub}) goes to " + "  |  ".join(bits)
+    return f"({pair_intel.main},{pair_intel.sub}) goes to " + "  |  ".join(bits)
 
 
 def info_lines(
     intel: SpeciesIntel, pair: Pair, lay: Layout, moves: Mapping[str, Move]
 ) -> list[str]:
     """A node's hand-offs as text: the readable form of its arrows."""
-    p = intel.pair(*pair)
-    if p is None:
+    pair_intel = intel.pair(*pair)
+    if pair_intel is None:
         return [f"({pair[0]},{pair[1]})"]
-    head = f"({p.main},{p.sub})"
-    for name, mv in sorted(moves.items()):
-        if (mv.main, mv.sub) == pair:
-            head += f"  {name} -> clip {mv.clip or '?'}"
-            if mv.after:
-                head += f"  (after = {mv.after})"
+    head = f"({pair_intel.main},{pair_intel.sub})"
+    for name, move_def in sorted(moves.items()):
+        if (move_def.main, move_def.sub) == pair:
+            head += f"  {name} -> clip {move_def.clip or '?'}"
+            if move_def.after:
+                head += f"  (after = {move_def.after})"
     lines = [head]
-    n = lay.nodes.get(pair)
-    if n is not None and n.siblings:
-        more = " ..." if len(n.siblings) > 8 else ""
+    node = lay.nodes.get(pair)
+    if node is not None and node.siblings:
+        more = " ..." if len(node.siblings) > 8 else ""
         lines.append(
-            f"  + {len(n.siblings)} alike: "
-            + " ".join(f"({m},{s})" for m, s in n.siblings[:8])
+            f"  + {len(node.siblings)} alike: "
+            + " ".join(f"({main},{sub})" for main, sub in node.siblings[:8])
             + more
         )
     bits = []
-    if p.handler:
-        bits.append(f"handler 0x{p.handler:08X}")
-    if p.a1:
-        bits.append("anim " + ",".join(map(str, p.a1[:5])) + ("+" if p.a1_computed else ""))
-    if p.attack_ids:
-        bits.append("attack " + ",".join(map(str, p.attack_ids)))
-    if ends_text(p):
-        bits.append("ends " + ends_text(p))
+    if pair_intel.handler:
+        bits.append(f"handler 0x{pair_intel.handler:08X}")
+    if pair_intel.a1:
+        bits.append(
+            "anim "
+            + ",".join(map(str, pair_intel.a1[:5]))
+            + ("+" if pair_intel.a1_computed else "")
+        )
+    if pair_intel.attack_ids:
+        bits.append("attack " + ",".join(map(str, pair_intel.attack_ids)))
+    if ends_text(pair_intel):
+        bits.append("ends " + ends_text(pair_intel))
     if bits:
         lines.append("  " + "   ".join(bits))
-    if p.next:
+    if pair_intel.next:
         lines.append("goes to:")
-        for e in p.next[:10]:
-            tgt = "/".join(f"({m},{s})" for m, s in e.to) or "(computed)"
-            lines.append(f"  -> {tgt:<12} {e.describe() or 'always'}")
-        if len(p.next) > 10:
-            lines.append(f"  ... {len(p.next) - 10} more")
-    elif p.next is not None:
+        for entry in pair_intel.next[:10]:
+            tgt = "/".join(f"({main},{sub})" for main, sub in entry.to) or "(computed)"
+            lines.append(f"  -> {tgt:<12} {entry.describe() or 'always'}")
+        if len(pair_intel.next) > 10:
+            lines.append(f"  ... {len(pair_intel.next) - 10} more")
+    elif pair_intel.next is not None:
         lines.append("goes to: nothing, it never ends by itself")
-    if p.prev:
-        more = " ..." if len(p.prev) > 10 else ""
-        lines.append("comes from: " + " ".join(f"({m},{s})" for m, s in p.prev[:10]) + more)
+    if pair_intel.prev:
+        more = " ..." if len(pair_intel.prev) > 10 else ""
+        lines.append(
+            "comes from: "
+            + " ".join(f"({main},{sub})" for main, sub in pair_intel.prev[:10])
+            + more
+        )
     else:
         lines.append("comes from: the brain (no action leads here)")
-    if p.measured:
-        lines.append(f"measured: entered {p.entered} times, lasts {p.dwell_ticks:.1f} ticks")
+    if pair_intel.measured:
+        lines.append(
+            f"measured: entered {pair_intel.entered} times, lasts {pair_intel.dwell_ticks:.1f} "
+            "ticks"
+        )
     return lines
 
 
@@ -385,7 +414,7 @@ class MoveGraph:
             id(intel),
             self.scope,
             selected,
-            tuple(sorted((n, m.main, m.sub) for n, m in moves.items())),
+            tuple(sorted((name, move_def.main, move_def.sub) for name, move_def in moves.items())),
         )
         if self._layout is None or key != self._key:
             old, self._layout, self._key = (
@@ -394,8 +423,8 @@ class MoveGraph:
                 key,
             )
             if old is not None and old.nodes.keys() == self._layout.nodes.keys():
-                for k, n in self._layout.nodes.items():
-                    n.x, n.y = old.nodes[k].x, old.nodes[k].y
+                for node_pair, name in self._layout.nodes.items():
+                    name.x, name.y = old.nodes[node_pair].x, old.nodes[node_pair].y
             else:
                 self.fresh = True
             if self.picked not in self._layout.nodes:

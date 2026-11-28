@@ -8,5 +8,5 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _ui(asked: list[Any], gl_back: None) -> None:
+def _ui_setup(asked: list[Any], gl_back: None) -> None:
     """No question blocks; the GL context comes back after the test's windows close."""

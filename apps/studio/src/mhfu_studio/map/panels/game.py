@@ -73,8 +73,8 @@ class GamePanel(kit.Panel):
         self.catch = kit.number(
             tip=CATCH_TIP,
             value=ws.catch,
-            lo=0,
-            hi=600,
+            low=0,
+            high=600,
             suffix=" s",
             on=studio.act("catch", self._set_catch),
         )
@@ -87,8 +87,8 @@ class GamePanel(kit.Panel):
             tip="Empties the log",
             on=studio.act("clear log", lambda: studio.log.clear()),
         )
-        for w in (form, self.village, kit.row(self.clear, stretch=True)):
-            more.body.addWidget(w)
+        for widget in (form, self.village, kit.row(self.clear, stretch=True)):
+            more.body.addWidget(widget)
 
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -117,9 +117,9 @@ class GamePanel(kit.Panel):
         log = self.studio.log
         if log == self._lines:
             return
-        n = len(self._lines)
-        if len(log) > n and log[:n] == self._lines:
-            for line in log[n:]:
+        line_count = len(self._lines)
+        if len(log) > line_count and log[:line_count] == self._lines:
+            for line in log[line_count:]:
                 self.log.appendPlainText(plain(line))
         else:
             self.log.setPlainText("\n".join(plain(line) for line in log))
@@ -127,17 +127,17 @@ class GamePanel(kit.Panel):
 
     def sync(self) -> None:
         self._show_log()
-        ws, studio = self.ws, self.studio
-        if not self.gate.check(ws):
+        workspace, studio = self.ws, self.studio
+        if not self.gate.check(workspace):
             return
         with QSignalBlocker(self.catch):
-            self.catch.setValue(ws.catch)
-        self.village.setVisible(ws.in_village() and ws.catch > 0)
+            self.catch.setValue(workspace.catch)
+        self.village.setVisible(workspace.in_village() and workspace.catch > 0)
         job = studio.job
-        why = ws.push_blocker()
-        for b in self.pushes:
-            b.setEnabled(job is None and why is None)
-        self.restore.setEnabled(job is None and ws.push_blocker(restore=True) is None)
+        why = workspace.push_blocker()
+        for button in self.pushes:
+            button.setEnabled(job is None and why is None)
+        self.restore.setEnabled(job is None and workspace.push_blocker(restore=True) is None)
         self.clear.setEnabled(bool(studio.log))
         self.running.setText(plain(f"{job.title}… (running)" if job else why or ""))
         self.running.setVisible(bool(self.running.text()))

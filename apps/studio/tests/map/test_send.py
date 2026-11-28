@@ -26,9 +26,9 @@ CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 0, "flags": {"mate
 
 
 def loaded(game: Extracted, atlas: Atlas, stage: int = 139) -> MapWorkspace:
-    ws = MapWorkspace(game, atlas)
-    assert ws.load_stage(stage)
-    return ws
+    workspace = MapWorkspace(game, atlas)
+    assert workspace.load_stage(stage)
+    return workspace
 
 
 def stdin(monkeypatch: pytest.MonkeyPatch, job: Job) -> None:
@@ -38,19 +38,19 @@ def stdin(monkeypatch: pytest.MonkeyPatch, job: Job) -> None:
 def test_blockers(game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MHFU_DATA", raising=False)
     assert (MapWorkspace().send_blocker() or "").startswith("no game files: ")
-    ws = MapWorkspace(game, atlas)
-    assert ws.send_blocker() == "no area loaded" == ws.push_blocker(restore=True)
-    ws.load_stage(139)
+    workspace = MapWorkspace(game, atlas)
+    assert workspace.send_blocker() == "no area loaded" == workspace.push_blocker(restore=True)
+    workspace.load_stage(139)
     assert (
-        ws.send_blocker() == "no edits to Pokke village yet"
-        and ws.push_blocker(restore=True) is None
+        workspace.send_blocker() == "no edits to Pokke village yet"
+        and workspace.push_blocker(restore=True) is None
     )
-    assert ws.session is not None
-    ws.session.ops.append({"op": "bogus"})
-    assert (ws.send_blocker() or "").startswith("Edit 1 has an error: `bogus` is not an op")
-    ws.session.ops[:] = [MOVE]
-    assert ws.send_blocker() is None
-    studio = Studio([ws])
+    assert workspace.session is not None
+    workspace.session.ops.append({"op": "bogus"})
+    assert (workspace.send_blocker() or "").startswith("Edit 1 has an error: `bogus` is not an op")
+    workspace.session.ops[:] = [MOVE]
+    assert workspace.send_blocker() is None
+    studio = Studio([workspace])
     studio.job = Job("x", ())
     assert studio.send_blocker() == "busy: x"
     with pytest.raises(ValueError, match="no edits"):
@@ -63,38 +63,46 @@ def test_job_round_trips(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    ws = loaded(game, atlas)
-    assert ws.session is not None and ws.session.push([MOVE]) and ws.doc.directory is None
-    job = ws.send()
+    workspace = loaded(game, atlas)
+    assert (
+        workspace.session is not None
+        and workspace.session.push([MOVE])
+        and workspace.doc.directory is None
+    )
+    job = workspace.send()
     assert job.title == "send Pokke village to the game" and job.argv[:2] == ("map", "push")
     args = parser().parse_args(list(job.argv))
     assert (args.stage, args.catch, args.hold, args.base) == (139, 0.0, 0.0, None)
     assert args.data == game.root and not (args.mesh or args.collision or args.textures)
     stdin(monkeypatch, job)
-    assert read_list(args) == (ws.session.ops, Path("."))
+    assert read_list(args) == (workspace.session.ops, Path("."))
     stdin(monkeypatch, job)
     assert main([*job.argv, "--dry"]) == 0
     assert "sub 0: 1 runs" in capsys.readouterr().out
 
 
 def test_job_follows_the_section(game: Extracted, doc_dir: Path) -> None:
-    ws = loaded(game, Atlas(game, [(139,), (98,)]), 98)
-    assert ws.catch == QUEST_CATCH and not ws.in_village() and ws.session is not None
-    ws.session.ops += [MOVE, CLIMB]
-    argv = ws.push_job().argv
+    workspace = loaded(game, Atlas(game, [(139,), (98,)]), 98)
+    assert (
+        workspace.catch == QUEST_CATCH
+        and not workspace.in_village()
+        and workspace.session is not None
+    )
+    workspace.session.ops += [MOVE, CLIMB]
+    argv = workspace.push_job().argv
     assert argv[argv.index("--catch") + 1] == "120" and argv[-2:] == ("--hold", "120")
-    ws.catch = 30
-    mesh = ws.push_job(("mesh",))
+    workspace.catch = 30
+    mesh = workspace.push_job(("mesh",))
     assert mesh.title == "send Snowy base camp's mesh to the game" and "--hold" not in mesh.argv
     assert mesh.argv[mesh.argv.index("--catch") + 1] == "30" and "--mesh" in mesh.argv
-    ws.doc.save(doc_dir)
-    argv = ws.push_job(("collision",)).argv
+    workspace.doc.save(doc_dir)
+    argv = workspace.push_job(("collision",)).argv
     assert argv[argv.index("--base") + 1] == str(doc_dir) and argv[-2:] == ("--hold", "30")
-    back = ws.push_job(restore=True)
+    back = workspace.push_job(restore=True)
     assert back.title == "restore Snowy base camp in the game" and back.argv[-1] == "--restore"
     assert back.stdin == b"" and "--ops" not in back.argv
-    ws.load_stage(139)
-    assert ws.catch == 0 and ws.in_village()
+    workspace.load_stage(139)
+    assert workspace.catch == 0 and workspace.in_village()
 
 
 def test_every_route_shares_the_undo(
@@ -109,17 +117,17 @@ def test_every_route_shares_the_undo(
 
     undos: list[Path] = []
 
-    def run(client: str, mem: str, p: live.Push, **kw: Any) -> None:
+    def run(client: str, mem: str, push_plan: live.Push, **kw: Any) -> None:
         undos.append(kw["undo_file"])
 
     monkeypatch.setattr(Client, "connect", staticmethod(connect))
     monkeypatch.setattr(memory, "Live", lambda client: "mem")
     monkeypatch.setattr(live, "pac_address", lambda mem, n: 0x1000)
     monkeypatch.setattr(live, "run", run)
-    ws = loaded(game, atlas)
-    assert ws.session is not None
-    ws.session.ops.append(MOVE)
-    job = ws.send()
+    workspace = loaded(game, atlas)
+    assert workspace.session is not None
+    workspace.session.ops.append(MOVE)
+    job = workspace.send()
     stdin(monkeypatch, job)
     assert main(list(job.argv)) == 0
     doc = MapDocument("t", 0, doc_dir)
@@ -147,11 +155,11 @@ def test_no_ppsspp_is_a_plain_refusal(
         raise ConnectionError("no PPSSPP debugger")
 
     monkeypatch.setattr(Client, "connect", staticmethod(connect))
-    ws = loaded(game, atlas)
-    assert ws.session is not None
-    ws.session.ops.append(MOVE)
-    job = ws.send()
+    workspace = loaded(game, atlas)
+    assert workspace.session is not None
+    workspace.session.ops.append(MOVE)
+    job = workspace.send()
     stdin(monkeypatch, job)
     assert main(list(job.argv)) == 1
     assert capsys.readouterr().err.strip() == "studio map: no PPSSPP debugger"
-    assert main(list(ws.push_job(restore=True).argv)) == 1
+    assert main(list(workspace.push_job(restore=True).argv)) == 1

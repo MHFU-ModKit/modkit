@@ -33,40 +33,48 @@ def native(seq: QKeySequence | str) -> str:
 def menu_rows(actions: Iterable[QAction], where: str = "") -> list[Row]:
     """Every menu action with a shortcut, submenus too."""
     out: list[Row] = []
-    for a in actions:
-        sub = a.menu()
+    for action in actions:
+        sub = action.menu()
         if isinstance(sub, QMenu):
-            out += menu_rows(sub.actions(), f"{where} > {a.text()}" if where else a.text())
-        elif not a.shortcut().isEmpty():
-            out.append((f"{where} menu", native(a.shortcut()), a.text().rstrip("…")))
+            out += menu_rows(
+                sub.actions(), f"{where} > {action.text()}" if where else action.text()
+            )
+        elif not action.shortcut().isEmpty():
+            out.append((f"{where} menu", native(action.shortcut()), action.text().rstrip("…")))
     return out
 
 
 def rows(studio: Studio, menus: Iterable[QAction]) -> list[Row]:
     """The menus, each workspace's tools and view keys, the mouse."""
-    out = [(where.replace("&", ""), k, does) for where, k, does in menu_rows(menus)]
-    for ws in studio.workspaces:
-        name = ws.name.capitalize()
-        for g in ws.tool_groups():
-            out += [(f"{name} toolbar", native(t.key), f"{g.label}: {t.label}") for t in g.tools]
-        out += [(f"{name} view", keys(s.keys), s.does) for s in ws.shortcuts()]
-    out += [("The view", keys(s.keys), s.does) for s in MOUSE]
-    return [r for r in out if r[1]]
+    out = [(where.replace("&", ""), shortcut, does) for where, shortcut, does in menu_rows(menus)]
+    for workspace in studio.workspaces:
+        name = workspace.name.capitalize()
+        for group in workspace.tool_groups():
+            out += [
+                (f"{name} toolbar", native(tool.key), f"{group.label}: {tool.label}")
+                for tool in group.tools
+            ]
+        out += [
+            (f"{name} view", keys(shortcut.keys), shortcut.does)
+            for shortcut in workspace.shortcuts()
+        ]
+    out += [("The view", keys(shortcut.keys), shortcut.does) for shortcut in MOUSE]
+    return [row for row in out if row[1]]
 
 
 def _dialog(title: str, parent: QWidget) -> tuple[QDialog, QVBoxLayout]:
-    d = QDialog(parent)
-    d.setWindowTitle(title)
-    lay = QVBoxLayout(d)
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    lay = QVBoxLayout(dialog)
     lay.setContentsMargins(16, 14, 16, 14)
     lay.setSpacing(10)
-    return d, lay
+    return dialog, lay
 
 
-def _close(d: QDialog, lay: QVBoxLayout) -> None:
+def _close(dialog: QDialog, lay: QVBoxLayout) -> None:
     row = QHBoxLayout()
     row.addStretch(1)
-    row.addWidget(kit.button("Close", tip=CLOSE_TIP, on=d.close))
+    row.addWidget(kit.button("Close", tip=CLOSE_TIP, on=dialog.close))
     lay.addLayout(row)
 
 
@@ -108,13 +116,13 @@ class About:
         facts.row("Version", kit.label(version, selectable=True))
         self.renderer = kit.label(selectable=True)
         facts.row("Renderer", self.renderer)
-        self.open = {ws.name: kit.label(selectable=True) for ws in studio.workspaces}
-        for name, lb in self.open.items():
-            facts.row(name.capitalize(), lb)
+        self.open = {workspace.name: kit.label(selectable=True) for workspace in studio.workspaces}
+        for name, label in self.open.items():
+            facts.row(name.capitalize(), label)
         lay.addWidget(facts)
         _close(self.dialog, lay)
 
     def sync(self) -> None:
         self.renderer.setText(self.studio.renderer or "no 3D view yet")
-        for ws in self.studio.workspaces:
-            self.open[ws.name].setText(ws.status() or "nothing open")
+        for workspace in self.studio.workspaces:
+            self.open[workspace.name].setText(workspace.status() or "nothing open")

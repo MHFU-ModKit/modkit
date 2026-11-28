@@ -40,18 +40,18 @@ class Target:
 
     def resize(self, size: tuple[int, int]) -> bool:
         """Rebuilds at `size` (at least 1x1) if it changed; returns whether it did."""
-        w, h = max(1, int(size[0])), max(1, int(size[1]))
-        if (w, h) == self.size:
+        width, height = max(1, int(size[0])), max(1, int(size[1]))
+        if (width, height) == self.size:
             return False
         self.release()
-        self.size = (w, h)
+        self.size = (width, height)
         ctx = self.ctx
-        self._tex = ctx.texture((w, h), 4)
+        self._tex = ctx.texture((width, height), 4)
         self._tex.repeat_x = self._tex.repeat_y = False
         self._resolve = ctx.framebuffer(color_attachments=[self._tex])
-        self._depth = ctx.depth_renderbuffer((w, h), samples=self.samples)
+        self._depth = ctx.depth_renderbuffer((width, height), samples=self.samples)
         if self.samples:
-            self._color = ctx.renderbuffer((w, h), 4, samples=self.samples)
+            self._color = ctx.renderbuffer((width, height), 4, samples=self.samples)
             self._fbo = ctx.framebuffer([self._color], self._depth)
         else:
             self._fbo = ctx.framebuffer([self._tex], self._depth)
@@ -69,7 +69,10 @@ class Target:
         return self
 
     def __exit__(
-        self, t: type[BaseException] | None, e: BaseException | None, tb: TracebackType | None
+        self,
+        exc_kind: type[BaseException] | None,
+        exc_value: BaseException | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         self.release()
 
@@ -110,8 +113,8 @@ class Target:
         if self._resolve is None:
             raise RuntimeError("the target was released")
         raw = self._resolve.read(components=4, alignment=1)
-        w, h = self.size
-        img = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 4)
+        width, height = self.size
+        img = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 4)
         return img[::-1].copy() if flip else img.copy()
 
     def save(self, path: Path | str) -> Path:

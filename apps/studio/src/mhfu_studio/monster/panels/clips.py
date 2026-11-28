@@ -56,11 +56,11 @@ FIT_COLUMN = 5
 
 
 def _page() -> tuple[QWidget, QVBoxLayout]:
-    w = QWidget()
-    lay = QVBoxLayout(w)
+    widget = QWidget()
+    lay = QVBoxLayout(widget)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(6)
-    return w, lay
+    return widget, lay
 
 
 class ClipsPanel(kit.Panel):
@@ -83,11 +83,11 @@ class ClipsPanel(kit.Panel):
         self.kinds: dict[str, tuple[kit.Swatch, kit.Alert]] = {}
         row: list[QWidget] = []
         for kind in KINDS:
-            sw = kit.Swatch(COVERAGE[kind], KIND_TIPS[kind])
+            swatch = kit.Swatch(COVERAGE[kind], KIND_TIPS[kind])
             text = kit.Alert(level=None, wrap=False)
             text.setToolTip(KIND_TIPS[kind])
-            self.kinds[kind] = (sw, text)
-            row += [sw, text]
+            self.kinds[kind] = (swatch, text)
+            row += [swatch, text]
         self.kind_row = kit.row(*row, stretch=True)
         lay.addWidget(self.kind_row)
         self.filler = kit.Alert()
@@ -103,8 +103,8 @@ class ClipsPanel(kit.Panel):
             tip="Names that stopped meaning what they say in this build; hover one for why"
         )
         self.suspect.setMaximumHeight(110)
-        for w in (self.filler, self.dropped, self.notes, self.health, self.suspect):
-            lay.addWidget(w)
+        for widget in (self.filler, self.dropped, self.notes, self.health, self.suspect):
+            lay.addWidget(widget)
 
         self.filter = kit.text_field(
             tip="Shows only the clips whose id, stream, anim #, name, kind or label contains this"
@@ -167,8 +167,8 @@ class ClipsPanel(kit.Panel):
         self.anim = kit.integer(
             tip="The anim (executor entry) to play this clip in. Place pins it there; a clip"
             " pinned there swaps into this one's anim, any other takes the anim this frees.",
-            lo=0,
-            hi=0,
+            low=0,
+            high=0,
         )
         self.place = kit.button(
             "Place",
@@ -181,8 +181,8 @@ class ClipsPanel(kit.Panel):
             tip="Degrees the monster turns over the clip, + the way YAW grows (to its left):"
             " clips like a turn on the spot carry none of their own. The ring in the view"
             " drags it too.",
-            lo=-359,
-            hi=359,
+            low=-359,
+            high=359,
             suffix="\u00b0",
             on=lambda v: self.studio.act("clip turn", lambda: self.ws.set_clip_turn(v))(),
         )
@@ -251,17 +251,17 @@ class ClipsPanel(kit.Panel):
     def _play(self, key: object) -> None:
         if not isinstance(key, tuple):
             return
-        what, n = key
+        what, clip_id = key
         if what == "clip":
-            self.studio.act(f"play clip {n}", lambda: self.ws.play_source(n))()
+            self.studio.act(f"play clip {clip_id}", lambda: self.ws.play_source(clip_id))()
         else:
-            self.studio.act(f"play anim {n}", lambda: self.ws.play_slot(n))()
+            self.studio.act(f"play anim {clip_id}", lambda: self.ws.play_slot(clip_id))()
 
     def _stepped(self, row: int, _col: int, before: int, _before_col: int) -> None:
         """A new current row plays: the arrow keys, or the press of a click."""
-        it = self.table.item(row, 0)
-        if row != before and it is not None:
-            self._stepped_to = it.data(Qt.ItemDataRole.UserRole)
+        item = self.table.item(row, 0)
+        if row != before and item is not None:
+            self._stepped_to = item.data(Qt.ItemDataRole.UserRole)
             self._play(self._stepped_to)
 
     def _clicked(self, key: object) -> None:
@@ -281,10 +281,10 @@ class ClipsPanel(kit.Panel):
         """Apply, then the next row plays, the name box ready for it."""
         name, label = self.name.text().strip(), self.label.text()
         self._apply()
-        c = None if self.ws.manifest is None else self.ws.manifest.clips.get(name)
-        if c is None or c.label != label:
+        clip = None if self.ws.manifest is None else self.ws.manifest.clips.get(name)
+        if clip is None or clip.label != label:
             return  # refused: stay on the clip
-        keys = [r.key for r in self._rows]
+        keys = [row.key for row in self._rows]
         if self._picked in keys and keys.index(self._picked) + 1 < len(keys):
             self._play(keys[keys.index(self._picked) + 1])
         self.name.setText(self.ws.name_buf)
@@ -292,8 +292,8 @@ class ClipsPanel(kit.Panel):
         self.name.setFocus()
         self.name.selectAll()
 
-    def _gizmo(self, on: bool) -> None:
-        self.ws.turn.shown = on
+    def _gizmo(self, enabled: bool) -> None:
+        self.ws.turn.shown = enabled
 
     def _new_move(self) -> None:
         before = self.ws.manifest
@@ -311,68 +311,72 @@ class ClipsPanel(kit.Panel):
     # showing
 
     def sync(self) -> None:
-        ws, sc = self.ws, self.ws.scene
-        has = sc is not None and bool(sc.clips)
+        workspace, scene = self.ws, self.ws.scene
+        has = scene is not None and bool(scene.clips)
         self.pages.show_page(has)
-        if sc is None or not has:
-            if sc is not None:
+        if scene is None or not has:
+            if scene is not None:
                 self.empty.say("No clips", "This PAC has no animation in it.")
             return
-        vocab = ws.vocabulary()
-        self._rows = ws.source_rows()
-        donor = ws.browser() is not None and any(r.id is not None for r in self._rows)
+        vocab = workspace.vocabulary()
+        self._rows = workspace.source_rows()
+        donor = workspace.browser() is not None and any(row.id is not None for row in self._rows)
         self._picked = self._editing()
         if donor:
-            ids = [r for r in self._rows if r.id is not None]
-            streams = len({r.stream for r in ids})
-            named = sum(bool(r.name) for r in ids)
+            ids = [row for row in self._rows if row.id is not None]
+            streams = len({row.stream for row in ids})
+            named = sum(bool(row.name) for row in ids)
             self.count.setText(f"{len(ids)} clips in {streams} streams, {named} named")
         else:
-            self.count.setText(f"{len(sc.clips)} clips, {sum(c.loop for c in sc.clips)} looping")
+            self.count.setText(
+                f"{len(scene.clips)} clips, {sum(clip.loop for clip in scene.clips)} looping"
+            )
         self.build.setText(f"build {vocab.build}" if vocab.build else "build not identified")
         self._coverage(vocab)
         self.table.setColumnHidden(0, not donor)
         self._table(vocab)
         self._editor(vocab)
-        findings.take(ws, {V.CLIP_NAME: self.name})
+        findings.take(workspace, {V.CLIP_NAME: self.name})
 
     def _editing(self) -> tuple[str, int] | None:
         """The row picked for naming: the one in the picked anim, else a clip in none."""
-        ws = self.ws
-        if ws.edit_slot is not None:
-            return next((r.key for r in self._rows if r.entry == ws.edit_slot), None)
-        if ws.edit_clip is not None and any(r.id == ws.edit_clip for r in self._rows):
-            return "clip", ws.edit_clip
+        workspace = self.ws
+        if workspace.edit_slot is not None:
+            return next((row.key for row in self._rows if row.entry == workspace.edit_slot), None)
+        if workspace.edit_clip is not None and any(
+            row.id == workspace.edit_clip for row in self._rows
+        ):
+            return "clip", workspace.edit_clip
         return None
 
     def _playing(self) -> tuple[str, int] | None:
-        vp = self.ws.vp
-        clip = None if vp is None else vp.clip
+        viewport = self.ws.vp
+        clip = None if viewport is None else viewport.clip
         if clip is None:
             return None
         cid = self.ws.playing_clip()
-        if cid is not None and any(r.id == cid for r in self._rows):
+        if cid is not None and any(row.id == cid for row in self._rows):
             return "clip", cid
         return "anim", clip.slot
 
     def _coverage(self, vocab: Vocabulary) -> None:
         cov = vocab.coverage
-        n = cov.counts()
+        counts = cov.counts()
         self.kind_row.setVisible(cov.has_source)
-        for kind, (sw, text) in self.kinds.items():
-            text.setText(f"{n[kind]} {clips.KIND_WORDS[kind][n[kind] != 1]}")
-            text.set_level("warning" if kind == clips.FILLER and n[kind] else None)
-            text.setVisible(bool(n[kind]))
-            sw.setVisible(bool(n[kind]))
-        self.filler.setText(FILLER_WARNING.format(n=n[clips.FILLER]))
-        self.filler.setVisible(cov.has_source and n[clips.FILLER] > 0)
-        out = [r.id for r in self._rows if r.id is not None and r.entry is None]
+        for kind, (swatch, text) in self.kinds.items():
+            text.setText(f"{counts[kind]} {clips.KIND_WORDS[kind][counts[kind] != 1]}")
+            text.set_level("warning" if kind == clips.FILLER and counts[kind] else None)
+            text.setVisible(bool(counts[kind]))
+            swatch.setVisible(bool(counts[kind]))
+        self.filler.setText(FILLER_WARNING.format(n=counts[clips.FILLER]))
+        self.filler.setVisible(cov.has_source and counts[clips.FILLER] > 0)
+        out = [row.id for row in self._rows if row.id is not None and row.entry is None]
         self.dropped.setText(
             f"{len(out)} of the original's clips are in no anim: " + ", ".join(map(str, out))
         )
         self.dropped.setVisible(bool(out))
         notes = [*vocab.notes, *([self.ws.browser_note] if self.ws.browser_note else [])]
-        self.notes.setText("\n".join(f"• {n}" for n in notes))
+        self.notes.setText("\n".join(f"• {note}" for note in notes))
         self.notes.setVisible(bool(notes))
         bad = vocab.suspect
         self.health.setText(f"{len(bad)} name(s) do not match this build")
@@ -381,48 +385,53 @@ class ClipsPanel(kit.Panel):
         self.suspect.set_items(
             [
                 kit.Item(
-                    f"{t.name} (anim {t.slot}): {STATUS[t.status]}", t.slot, t.message, "warning"
+                    f"{track.name} (anim {track.slot}): {STATUS[track.status]}",
+                    track.slot,
+                    track.message,
+                    "warning",
                 )
-                for t in bad
+                for track in bad
             ]
         )
 
     def _table(self, vocab: Vocabulary) -> None:
-        ws, vp = self.ws, self.ws.vp
-        kit.put(self.filter, ws.clip_filter)
-        needle = ws.clip_filter.strip().lower()
-        speed = DEFAULT_SPEED if vp is None or vp.actor is None else vp.playback.speed
+        workspace, viewport = self.ws, self.ws.vp
+        kit.put(self.filter, workspace.clip_filter)
+        needle = workspace.clip_filter.strip().lower()
+        speed = (
+            DEFAULT_SPEED if viewport is None or viewport.actor is None else viewport.playback.speed
+        )
         fit = self._fits()
         rows, data, colors, tips, levels = [], [], [], [], []
-        for r in rated_first(self._rows, fit):
-            cov = None if r.entry is None else vocab.coverage.slots.get(r.entry)
+        for row in rated_first(self._rows, fit):
+            cov = None if row.entry is None else vocab.coverage.slots.get(row.entry)
             text = " ".join(
                 [
-                    "" if r.id is None else f"{r.id} stream {r.stream}",
-                    f"anim {r.entry}" if r.entry is not None else "unplaced",
-                    r.name or "unnamed",
+                    "" if row.id is None else f"{row.id} stream {row.stream}",
+                    f"anim {row.entry}" if row.entry is not None else "unplaced",
+                    row.name or "unnamed",
                     kind_text(cov),
-                    r.label,
-                    *r.used,
+                    row.label,
+                    *row.used,
                 ]
             )
             if needle and needle not in text.lower():
                 continue
-            net = 0.0 if r.entry is None else ws.travel(r.entry)[0]
+            net = 0.0 if row.entry is None else workspace.travel(row.entry)[0]
             rows.append(
                 (
-                    "" if r.id is None else str(r.id),
-                    "·" if r.entry is None else str(r.entry),
-                    f"{r.frames} loop" if r.loop else str(r.frames),
+                    "" if row.id is None else str(row.id),
+                    "·" if row.entry is None else str(row.entry),
+                    f"{row.frames} loop" if row.loop else str(row.frames),
                     f"{net:.0f}" if net >= 1.0 else "",
-                    r.name,
-                    fit_text(fit.get(r.id)) if r.id is not None else "",
-                    ", ".join(r.used),
+                    row.name,
+                    fit_text(fit.get(row.id)) if row.id is not None else "",
+                    ", ".join(row.used),
                 )
             )
-            data.append(r.key)
+            data.append(row.key)
             colors.append(None if cov is None else COVERAGE[cov.kind])
-            tips.append(row_tip(r, cov, speed, fit.get(r.id) if r.id is not None else None))
+            tips.append(row_tip(row, cov, speed, fit.get(row.id) if row.id is not None else None))
             levels.append(level_of(cov))
         playing = self._playing()
         with QSignalBlocker(self.table):
@@ -434,28 +443,28 @@ class ClipsPanel(kit.Panel):
 
     def _fits(self) -> dict[int, float]:
         """How well each clip follows the one on screen, when the table is ordered by it."""
-        ws = self.ws
-        kit.put(self.order, ws.clip_order)
-        by_fit = ws.clip_order == "fit"
+        workspace = self.ws
+        kit.put(self.order, workspace.clip_order)
+        by_fit = workspace.clip_order == "fit"
         self.table.setColumnHidden(FIT_COLUMN, not by_fit)
-        fit = ws.fits_after() if by_fit else {}
+        fit = workspace.fits_after() if by_fit else {}
         self.order_note.setVisible(by_fit and not fit)
         self.order_note.setText(
-            ws.ends_note or "Play a clip of the original to rank the rest by it"
+            workspace.ends_note or "Play a clip of the original to rank the rest by it"
         )
         return fit
 
     def _editor(self, vocab: Vocabulary) -> None:
-        ws = self.ws
-        row = next((r for r in self._rows if r.key == self._picked), None)
-        editing = ws.manifest is not None and row is not None
-        for w in (self.slot, self.why, self.name, self.label, self.apply, self.slot_kind):
-            w.setVisible(editing)
+        workspace = self.ws
+        row = next((row for row in self._rows if row.key == self._picked), None)
+        editing = workspace.manifest is not None and row is not None
+        for widget in (self.slot, self.why, self.name, self.label, self.apply, self.slot_kind):
+            widget.setVisible(editing)
         placeable = editing and row is not None and row.id is not None
         self.anim.setVisible(placeable)
         self.place.setVisible(placeable)
         self.slot_swatch.setVisible(False)
-        if ws.manifest is None:
+        if workspace.manifest is None:
             self.edit_hint.setText("Names and labels live in a manifest: open a port manifest.")
         elif row is None:
             self.edit_hint.setText("Click a clip above to play it and name it.")
@@ -479,20 +488,20 @@ class ClipsPanel(kit.Panel):
         self.why.set_level(level_of(cov))
         self.in_game.setEnabled(row.entry is not None)
         self._turn()
-        br = ws.browser()
-        if placeable and br is not None:
-            self.anim.setMaximum(max(br.layout().capacity - 1, 0))
+        browser = workspace.browser()
+        if placeable and browser is not None:
+            self.anim.setMaximum(max(browser.layout().capacity - 1, 0))
             kit.put(self.anim, row.entry if row.entry is not None else 0)
         if row.key != self._loaded:  # a new pick loads its name; typing stays
             self._loaded = row.key
-            kit.put(self.name, ws.name_buf)
-            kit.put(self.label, ws.label_buf)
+            kit.put(self.name, workspace.name_buf)
+            kit.put(self.label, workspace.label_buf)
 
     def _turn(self) -> None:
         """The clip on screen's turn: the one set here, else its own body's."""
         got = self.ws.clip_turn()
-        for w in (self.turn, self.own_turn, self.gizmo, self.turn_label):
-            w.setVisible(got is not None)
+        for widget in (self.turn, self.own_turn, self.gizmo, self.turn_label):
+            widget.setVisible(got is not None)
         if got is None:
             return
         deg, given = got
@@ -513,7 +522,7 @@ def level_of(cov: SlotCoverage | None) -> Level | None:
 
 def rated_first(rows: list[SourceClip], fit: dict[int, float]) -> list[SourceClip]:
     """`rows` with the clips `fit` rates first, best first, the rest as they were."""
-    place = {cid: k for k, cid in enumerate(fit)}
+    place = {cid: rank for rank, cid in enumerate(fit)}
     return sorted(rows, key=lambda r: len(place) if r.id is None else place.get(r.id, len(place)))
 
 
@@ -521,14 +530,19 @@ def fit_text(degrees: float | None) -> str:
     return "" if degrees is None else f"{degrees:.0f}\u00b0 {continuity.word(degrees)}"
 
 
-def row_tip(r: SourceClip, cov: SlotCoverage | None, speed: float, fit: float | None = None) -> str:
+def row_tip(
+    source_clip: SourceClip, cov: SlotCoverage | None, speed: float, fit: float | None = None
+) -> str:
     lines = []
-    if r.id is not None:
-        lines.append(f"MHP3rd clip {r.id}: stream {r.stream}, slot {r.id % 100}")
-    lines.append(cov.why() if cov else UNPLACED if r.entry is None else "Kind unknown")
-    lines.append(f"{wall_clock(r.frames, speed):.2f} s at speed {speed:.2f}")
+    if source_clip.id is not None:
+        lines.append(
+            f"MHP3rd clip {source_clip.id}: stream {source_clip.stream}, slot "
+            f"{source_clip.id % 100}"
+        )
+    lines.append(cov.why() if cov else UNPLACED if source_clip.entry is None else "Kind unknown")
+    lines.append(f"{wall_clock(source_clip.frames, speed):.2f} s at speed {speed:.2f}")
     if fit is not None:
         lines.append(f"{fit_text(fit)} from the end of the clip on screen")
-    if r.label:
-        lines.append(r.label)
+    if source_clip.label:
+        lines.append(source_clip.label)
     return "\n".join(lines)

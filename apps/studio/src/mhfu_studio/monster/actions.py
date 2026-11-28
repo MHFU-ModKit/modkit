@@ -114,30 +114,37 @@ class ActionRow:
             lines.append(self.timing.detail)
         if self.alike:
             more = " …" if len(self.alike) > 8 else ""
-            near = " ".join(f"({m},{s})" for m, s in self.alike[:8])
+            near = " ".join(f"({main},{sub})" for main, sub in self.alike[:8])
             lines.append(f"Same code and anim as {near}{more}")
         return "\n".join(lines)
 
 
-def bound_move(m: Manifest | None, main: int, sub: int) -> str | None:
+def bound_move(manifest: Manifest | None, main: int, sub: int) -> str | None:
     """The first move bound on the action."""
-    if m is None:
+    if manifest is None:
         return None
-    return next((n for n, mv in m.moves.items() if (mv.main, mv.sub) == (main, sub)), None)
+    return next(
+        (
+            name
+            for name, move_def in manifest.moves.items()
+            if (move_def.main, move_def.sub) == (main, sub)
+        ),
+        None,
+    )
 
 
-def claimer(m: Manifest | None, main: int, sub: int) -> str | None:
+def claimer(manifest: Manifest | None, main: int, sub: int) -> str | None:
     """The move whose `claim` takes the action over when the base monster's brain picks it."""
-    for name, mv in ({} if m is None else m.moves).items():
-        c = mv.claim
-        if c is not None and main in c.mains and c.sub in (None, sub):
+    for name, move_def in ({} if manifest is None else manifest.moves).items():
+        claim = move_def.claim
+        if claim is not None and main in claim.mains and claim.sub in (None, sub):
             return name
     return None
 
 
 def plays_now(
-    m: Manifest | None,
-    p: PairIntel | None,
+    manifest: Manifest | None,
+    pair_intel: PairIntel | None,
     main: int,
     sub: int,
     move: str | None,
@@ -145,24 +152,32 @@ def plays_now(
 ) -> Plays:
     """`move`'s clip (else the move bound on the action, else one claiming it); without one,
     the port's slot for the first of the base monster's anims the build has."""
-    move = move if m is not None and move in m.moves else bound_move(m, main, sub)
+    move = (
+        move if manifest is not None and move in manifest.moves else bound_move(manifest, main, sub)
+    )
     claimed = False
     if move is None:
-        move = claimer(m, main, sub)
+        move = claimer(manifest, main, sub)
         claimed = move is not None
-    if m is not None and move is not None:
-        mv = m.moves[move]
-        slot = clips.at(m.clips[mv.clip], cov.sources()) if mv.clip else mv.anim
-        return _plays(m, slot, cov, move, claimed)
-    a1 = () if p is None else p.a1
+    if manifest is not None and move is not None:
+        move_def = manifest.moves[move]
+        slot = (
+            clips.anim_of(manifest.clips[move_def.clip], cov.sources())
+            if move_def.clip
+            else move_def.anim
+        )
+        return _plays(manifest, slot, cov, move, claimed)
+    a1 = () if pair_intel is None else pair_intel.a1
     if not a1:
-        return Plays(None, computed=p is not None and p.a1_computed)
-    slot = next((a for a in a1 if a in cov.slots), a1[0])
-    return _plays(m, slot, cov, also=tuple(a for a in a1 if a != slot))
+        return Plays(None, computed=pair_intel is not None and pair_intel.a1_computed)
+    slot = next((candidate for candidate in a1 if candidate in cov.slots), a1[0])
+    return _plays(
+        manifest, slot, cov, also=tuple(candidate for candidate in a1 if candidate != slot)
+    )
 
 
 def _plays(
-    m: Manifest | None,
+    manifest: Manifest | None,
     slot: int | None,
     cov: clips.Coverage,
     move: str | None = None,
@@ -171,18 +186,18 @@ def _plays(
 ) -> Plays:
     if slot is None:
         return Plays(None, move=move, claimed=claimed)
-    sc = cov.slots.get(slot)
-    found = None if m is None else clips.entry(m, slot, cov.sources())
-    if sc is None:
+    slot_coverage = cov.slots.get(slot)
+    found = None if manifest is None else clips.entry(manifest, slot, cov.sources())
+    if slot_coverage is None:
         kind = clips.MISSING if cov.slots else None
         why = f"Anim {slot} is not in this build." if cov.slots else ""
     else:
-        kind, why = sc.kind, sc.why()
+        kind, why = slot_coverage.kind, slot_coverage.why()
     return Plays(
         slot,
         found[0] if found else "",
         kind,
-        None if sc is None else sc.frames,
+        None if slot_coverage is None else slot_coverage.frames,
         None if found is None else found[1].impact_frame,
         move,
         claimed,
@@ -191,16 +206,16 @@ def _plays(
     )
 
 
-def entered(p: PairIntel, hubs: set[Pair]) -> bool:
+def entered(pair_intel: PairIntel, hubs: set[Pair]) -> bool:
     """Seen entered by the census; unmeasured, another action hands to it or the brain picks it."""
-    if p.entered is not None:
-        return p.entered > 0
-    return bool(p.prev) or (p.main, p.sub) in hubs
+    if pair_intel.entered is not None:
+        return pair_intel.entered > 0
+    return bool(pair_intel.prev) or (pair_intel.main, pair_intel.sub) in hubs
 
 
 def row(
-    m: Manifest | None,
-    p: PairIntel | None,
+    manifest: Manifest | None,
+    pair_intel: PairIntel | None,
     main: int,
     sub: int,
     group: str,
@@ -210,18 +225,18 @@ def row(
     move: str | None = None,
     alike: tuple[Pair, ...] = (),
 ) -> ActionRow:
-    plays = plays_now(m, p, main, sub, move, cov)
-    ids = () if p is None else p.attack_ids
+    plays = plays_now(manifest, pair_intel, main, sub, move, cov)
+    ids = () if pair_intel is None else pair_intel.attack_ids
     sets = tuple(attacks.sets_for(ids, species)) if attacks is not None and ids else ()
-    mv = None if m is None or move is None else m.moves.get(move)
-    gates = [] if p is None else p.tested_frames
+    move_def = None if manifest is None or move is None else manifest.moves.get(move)
+    gates = [] if pair_intel is None else pair_intel.tested_frames
     return ActionRow(
         main,
         sub,
         group,
         plays,
         move,
-        "" if mv is None else mv.label,
+        "" if move_def is None else move_def.label,
         alike,
         ids,
         sets,
@@ -230,7 +245,7 @@ def row(
 
 
 def rows(
-    m: Manifest,
+    manifest: Manifest,
     intel: SpeciesIntel | None,
     cov: clips.Coverage,
     attacks: AttackIntel | None = None,
@@ -243,49 +258,78 @@ def rows(
         return None if intel is None else intel.pair(main, sub)
 
     out = [
-        row(m, pair_of(*pr), *pr, MOVE, cov, attacks, species, name)
-        for name, mv in m.moves.items()
-        if (pr := mv.pair) is not None
+        row(manifest, pair_of(*pair), *pair, MOVE, cov, attacks, species, name)
+        for name, move_def in manifest.moves.items()
+        if (pair := move_def.pair) is not None
     ]
     if intel is None:
         return out
-    bound = {mv.pair for mv in m.moves.values()}
+    bound = {move_def.pair for move_def in manifest.moves.values()}
     hubs = set(intel.hubs)
     groups: dict[object, list[PairIntel]] = {}
-    for p in sorted(intel, key=lambda p: (p.main, p.sub)):
-        if (p.main, p.sub) in bound or p.never_entered:
+    for pair_intel in sorted(intel, key=lambda pair_intel: (pair_intel.main, pair_intel.sub)):
+        if (pair_intel.main, pair_intel.sub) in bound or pair_intel.never_entered:
             continue
-        group = ATTACK if p.attack_ids else ENTERED if entered(p, hubs) else None
+        group = ATTACK if pair_intel.attack_ids else ENTERED if entered(pair_intel, hubs) else None
         if group is None:
             continue
-        sig = (group, p.handler, tuple(p.successors), p.attack_ids, p.a1)
-        groups.setdefault(sig if p.handler is not None else (p.main, p.sub, group), []).append(p)
+        signature = (
+            group,
+            pair_intel.handler,
+            tuple(pair_intel.successors),
+            pair_intel.attack_ids,
+            pair_intel.a1,
+        )
+        groups.setdefault(
+            signature
+            if pair_intel.handler is not None
+            else (pair_intel.main, pair_intel.sub, group),
+            [],
+        ).append(pair_intel)
     for group in (ATTACK, ENTERED):
-        for ps in groups.values():
-            p = ps[0]
-            if (ATTACK if p.attack_ids else ENTERED) == group:
-                alike = tuple((q.main, q.sub) for q in ps[1:])
-                out.append(row(m, p, p.main, p.sub, group, cov, attacks, species, None, alike))
+        for group_pairs in groups.values():
+            pair_intel = group_pairs[0]
+            if (ATTACK if pair_intel.attack_ids else ENTERED) == group:
+                alike = tuple((other.main, other.sub) for other in group_pairs[1:])
+                out.append(
+                    row(
+                        manifest,
+                        pair_intel,
+                        pair_intel.main,
+                        pair_intel.sub,
+                        group,
+                        cov,
+                        attacks,
+                        species,
+                        None,
+                        alike,
+                    )
+                )
     return out
 
 
 # the moves as a mod's Lua declares them
 
 
-def lua_moves(m: Manifest) -> str:
+def lua_moves(manifest: Manifest) -> str:
     """The `moves` field of a mod's `P.define{…}` with the pair moves; empty without one. Its
     clips come from the layout module `mhfu-port inject` writes with the PAC, not from a copy
     here; own moves come from the module mhfu-port generates for them."""
-    pairs = {n: mv for n, mv in m.moves.items() if mv.pair is not None}
+    pairs = {
+        name: move_def for name, move_def in manifest.moves.items() if move_def.pair is not None
+    }
     if not pairs:
         return ""
-    source = m.path.name if m.path is not None else m.port.name
+    source = manifest.path.name if manifest.path is not None else manifest.port.name
     return "\n".join(
         [
             f"-- from {source}, for your mod's P.define{{ ... }}; the clips are in "
-            f"{layout.module_name(m)}",
+            f"{layout.module_name(manifest)}",
             "moves = {",
-            *(f"  {lua_key(n)} = {lua_value(pair_move(mv))}," for n, mv in pairs.items()),
+            *(
+                f"  {lua_key(name)} = {lua_value(pair_move(move_def))},"
+                for name, move_def in pairs.items()
+            ),
             "},",
         ]
     )

@@ -21,23 +21,23 @@ def test_tip_says_what_fixes_it() -> None:
 
 
 def test_land_opens_scrolls_and_focuses(qtbot: Any) -> None:
-    p = kit.Panel()
+    panel = kit.Panel()
     filler = QWidget()
     filler.setFixedHeight(900)
     more = kit.More(tip="hidden things")
     field = kit.text_field(tip="a name")
     more.body.addWidget(field)
-    for w in (filler, more):
-        p.body.addWidget(w)
-    qtbot.addWidget(p)
-    p.resize(240, 200)
-    p.show()
-    qtbot.waitExposed(p)
-    ws = SimpleNamespace(landing="name")
-    findings.take(ws, {"other": filler})
-    assert ws.landing == "name", "not this panel's"
-    findings.take(ws, {"name": field})
-    assert ws.landing == "" and more.toggle.isChecked()
-    qtbot.waitUntil(lambda: p.focusWidget() is field)
-    area = p.findChild(QScrollArea)
+    for widget in (filler, more):
+        panel.body.addWidget(widget)
+    qtbot.addWidget(panel)
+    panel.resize(240, 200)
+    panel.show()
+    qtbot.waitExposed(panel)
+    workspace = SimpleNamespace(landing="name")
+    findings.take(workspace, {"other": filler})
+    assert workspace.landing == "name", "not this panel's"
+    findings.take(workspace, {"name": field})
+    assert workspace.landing == "" and more.toggle.isChecked()
+    qtbot.waitUntil(lambda: panel.focusWidget() is field)
+    area = panel.findChild(QScrollArea)
     assert area is not None and area.verticalScrollBar().value() > 0

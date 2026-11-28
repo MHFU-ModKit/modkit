@@ -61,8 +61,8 @@ class SelectionPanel(kit.Panel):
             on=studio.act("clear selection", ws.tools.clear),
             icon="ph.selection-slash",
         )
-        for w in (self.what, self.hint):
-            lay.addWidget(w)
+        for widget in (self.what, self.hint):
+            lay.addWidget(widget)
         lay.addWidget(kit.row(self.frame, self.clear, stretch=True))
 
         self.transform = kit.Section(
@@ -129,8 +129,8 @@ class SelectionPanel(kit.Panel):
         self.groups = kit.label(role="muted", selectable=True)
         self.budget = kit.label(role="muted")
         self.budget.setToolTip(BUDGET_TIP)
-        for w in (self.stats, self.groups, self.budget):
-            more.body.addWidget(w)
+        for widget in (self.stats, self.groups, self.budget):
+            more.body.addWidget(widget)
         lay.addWidget(more)
         lay.addStretch(1)
         self.gate = Gate(page, "select things and edit them")
@@ -142,41 +142,41 @@ class SelectionPanel(kit.Panel):
         self.ws.apply_numeric(self.by.value(), self.turn.value(), self.factor.value())
 
     def _reset(self) -> None:
-        for v in (self.by, self.turn, self.factor):
-            v.reset()
+        for field in (self.by, self.turn, self.factor):
+            field.reset()
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws):
+        workspace = self.ws
+        if not self.gate.check(workspace):
             return
-        sc, sess = ws.scene, ws.session
-        assert sc is not None and sess is not None
-        col = ws.tools.kind == COLLISION
-        sel: Any = ws.col_sel if col else ws.selection
-        said = ws.selected()
+        scene, sess = workspace.scene, workspace.session
+        assert scene is not None and sess is not None
+        col = workspace.tools.kind == COLLISION
+        sel: Any = workspace.col_sel if col else workspace.selection
+        said = workspace.selected()
         self.what.setText("Nothing selected" if sel.empty else said[:1].upper() + said[1:])
         self.hint.setVisible(sel.empty)
         lines, groups = [], []
         if not sel.empty:
-            lo, hi = sel.bounds(sc)
-            c, size = (lo + hi) * 0.5, hi - lo
+            low, high = sel.bounds(scene)
+            centre, size = (low + high) * 0.5, high - low
             if col:
                 lines.append("The Collision panel changes these triangles.")
             else:
-                s = ws.selection
-                spans = s.straddling(sc)
+                selection = workspace.selection
+                spans = selection.straddling(scene)
                 lines.append(
-                    f"{s.n_vertices} vertices, {count(s.n_faces(sc), 'face')}"
+                    f"{selection.n_vertices} vertices, {count(selection.n_faces(scene), 'face')}"
                     + (f", {spans} spanning two groups" if spans else "")
                 )
-                for k in list(s.vertices)[:SHOWN_GROUPS]:
-                    g = sc.group(*k)
-                    tex = "no texture" if g.untextured else f"texture slot {g.texture}"
-                    groups.append(f"{g.label}: {tex}, {count(g.n_components, 'object')}")
-                if len(s.vertices) > SHOWN_GROUPS:
-                    groups.append(f"and {len(s.vertices) - SHOWN_GROUPS} more groups")
+                for key in list(selection.vertices)[:SHOWN_GROUPS]:
+                    group = scene.group(*key)
+                    tex = "no texture" if group.untextured else f"texture slot {group.texture}"
+                    groups.append(f"{group.label}: {tex}, {count(group.n_components, 'object')}")
+                if len(selection.vertices) > SHOWN_GROUPS:
+                    groups.append(f"and {len(selection.vertices) - SHOWN_GROUPS} more groups")
             lines.append(
-                f"centre {c[0]:.0f}, {c[1]:.0f}, {c[2]:.0f}"
+                f"centre {centre[0]:.0f}, {centre[1]:.0f}, {centre[2]:.0f}"
                 f"   size {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f}"
             )
         self.stats.setText("\n".join(lines))
@@ -192,31 +192,35 @@ class SelectionPanel(kit.Panel):
         if read != self._read:
             self._read = read
             self._read_session()
-        if ws.landing == O.EDIT:  # a finding on an edit: that line, picked
+        if workspace.landing == O.EDIT:  # a finding on an edit: that line, picked
             for row in range(self.ops.count()):
-                it = self.ops.item(row)
-                if it.data(Qt.ItemDataRole.UserRole) == ws.shown_op:
-                    self.ops.setCurrentItem(it)
-        findings.take(ws, {O.EDIT: self.ops})
+                item = self.ops.item(row)
+                if item.data(Qt.ItemDataRole.UserRole) == workspace.shown_op:
+                    self.ops.setCurrentItem(item)
+        findings.take(workspace, {O.EDIT: self.ops})
 
     def _read_session(self) -> None:
         """The budget, the range check and the edit list: they change only with an edit."""
         sess = self.ws.session
         assert sess is not None
-        b = sess.budget()
+        budget = sess.budget()
         self.budget.setText(
-            f"Space left to draw: {b['free']} triangles free, {b['drawn']} of {b['total']} drawn"
+            f"Space left to draw: {budget['free']} triangles free, {budget['drawn']} of "
+            f"{budget['total']} drawn"
         )
         bad = sess.range_check()
-        where = ", ".join(f"{group_name(k)}: {n}" for k, n in bad.items())
+        where = ", ".join(f"{group_name(key)}: {op_count}" for key, op_count in bad.items())
         self.range.setText(f"Vertices past what the model can store ({where})" if bad else "")
         self.range.setVisible(bool(bad))
-        n = len(sess.ops)
-        self.count.setText(count(n, "edit") if n else "No edits yet")
+        op_count = len(sess.ops)
+        self.count.setText(count(op_count, "edit") if op_count else "No edits yet")
         newest = reversed(list(enumerate(sess.ops)))
         self.ops.set_items(
-            [kit.Item(f"{O.edit_number(i)}. {describe_op(op)}", i) for i, op in newest]
+            [
+                kit.Item(f"{O.edit_number(index)}. {describe_op(operation)}", index)
+                for index, operation in newest
+            ]
         )
-        warnings = [plain(w) for w in sess.warnings()[:3]]
+        warnings = [plain(warning) for warning in sess.warnings()[:3]]
         self.warnings.setText("\n".join(warnings))
         self.warnings.setVisible(bool(warnings))

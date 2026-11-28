@@ -115,10 +115,10 @@ def test_clips(games, ports, tmp_path, capsys):
     assert main(args) == 0
     assert "+[clips.clip_07]" in capsys.readouterr().out and "clip_07" not in path.read_text()
     assert main([*args, "--write"]) == 0
-    m = manifest.load(path)
-    assert m.clips["clip_07"].labelled_build.startswith("unrecorded: l.txt")
-    assert (m.clips["clip_03"].source, m.clips["clip_07"].source) == (24, 7)
-    assert m.clips["clip_07"].slot is None, "a name pins nothing"
+    port_manifest = manifest.load(path)
+    assert port_manifest.clips["clip_07"].labelled_build.startswith("unrecorded: l.txt")
+    assert (port_manifest.clips["clip_03"].source, port_manifest.clips["clip_07"].source) == (24, 7)
+    assert port_manifest.clips["clip_07"].slot is None, "a name pins nothing"
 
 
 def test_ports_check(games, ports, tmp_path, monkeypatch, capsys):

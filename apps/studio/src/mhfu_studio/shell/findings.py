@@ -27,11 +27,11 @@ class Finding:
     fix: str = ""
 
     def __str__(self) -> str:
-        at = f" {self.where}:" if self.where else ""
-        return f"{self.level}{at} {self.message} [{self.code}]"
+        prefix = f" {self.where}:" if self.where else ""
+        return f"{self.level}{prefix} {self.message} [{self.code}]"
 
 
 def worst(findings: Iterable[Finding]) -> Level | None:
     """The most severe level present, or None when there are no findings."""
-    present = {f.level for f in findings}
-    return next((lv for lv in LEVELS if lv in present), None)
+    present = {finding.level for finding in findings}
+    return next((level for level in LEVELS if level in present), None)

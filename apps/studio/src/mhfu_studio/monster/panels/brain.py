@@ -88,7 +88,7 @@ if TYPE_CHECKING:
 POLL_MS = 150
 #: how many polls wait for a build's budget before it is given up on
 BUDGET_TRIES = 40
-LISTS_W = 220
+LISTS_WIDTH = 220
 PICK = "Pick a monster"
 NO_GAME = "No game files"
 SETUP = "Choose your MHFU extraction under Setup on the start page."
@@ -110,39 +110,44 @@ DOT = 6.0
 FROM = "\u2190 "
 
 
-def details(r: brain_graph.OutlineRow) -> list[tuple[str, Literal["muted"] | Level]]:
+def details(row: brain_graph.OutlineRow) -> list[tuple[str, Literal["muted"] | Level]]:
     """The second line of an outline row, as (words, what colours them): `muted`, or a finding's
     level."""
     out: list[tuple[str, Literal["muted"] | Level]] = []
-    if r.entry:
-        weak = r.confidence is not None and r.confidence < cat.Confidence.HIGH
+    if row.entry:
+        weak = row.confidence is not None and row.confidence < cat.Confidence.HIGH
         out.append(
-            (f"{r.entry} ({r.confidence.label})" if weak and r.confidence else r.entry, "muted")
+            (
+                f"{row.entry} ({row.confidence.label})" if weak and row.confidence else row.entry,
+                "muted",
+            )
         )
-    if r.hint:
-        out.append((r.hint, "muted"))
-    if r.shared:
+    if row.hint:
+        out.append((row.hint, "muted"))
+    if row.shared:
         out.append(("shared", "muted"))
-    out.append((f"{r.nodes} node{'' if r.nodes == 1 else 's'}", "muted"))
-    if r.findings:
-        level: Level = next((lv for lv in LEVELS if lv == r.level), "info")
-        out.append((f"{r.findings} finding{'' if r.findings == 1 else 's'}", level))
+    out.append((f"{row.nodes} node{'' if row.nodes == 1 else 's'}", "muted"))
+    if row.findings:
+        level: Level = next(
+            (level_name for level_name in LEVELS if level_name == row.level), "info"
+        )
+        out.append((f"{row.findings} finding{'' if row.findings == 1 else 's'}", level))
     return out
 
 
-def tip_of(r: brain_graph.OutlineRow) -> str:
+def tip_of(row: brain_graph.OutlineRow) -> str:
     """What the outline says of a routine when the pointer rests on it."""
-    lines = [r.text]
-    if r.hint:
-        lines.append(f"What it does: {r.hint}")
-    if r.entry:
-        sure = r.confidence.label if r.confidence else "unknown"
-        lines.append(f"The game starts it as: {r.entry} (confidence {sure})")
-    if r.where:
-        lines.append(f"Named by the list slots: {', '.join(r.where)}")
-    if r.shared:
+    lines = [row.text]
+    if row.hint:
+        lines.append(f"What it does: {row.hint}")
+    if row.entry:
+        sure = row.confidence.label if row.confidence else "unknown"
+        lines.append(f"The game starts it as: {row.entry} (confidence {sure})")
+    if row.where:
+        lines.append(f"Named by the list slots: {', '.join(row.where)}")
+    if row.shared:
         lines.append("Several map types run it: an edit here changes all of them")
-    if r.new:
+    if row.new:
         lines.append("A routine of your own")
     lines.append("F2 or the context menu names it")
     return "\n".join(lines)
@@ -185,16 +190,16 @@ class Lists(QTreeWidget):
 
     def show_lists(self, outline: Sequence[brain.Outline]) -> None:
         self.clear()
-        for o in outline:
-            top = QTreeWidgetItem([f"{o.name} ({len(o.items)})"])
+        for group in outline:
+            top = QTreeWidgetItem([f"{group.name} ({len(group.items)})"])
             top.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.addTopLevelItem(top)
-            for it in o.items:
-                slot = QTreeWidgetItem([f"{it.index} {it.name or '-'}"])
-                if it.row is None:
+            for item in group.items:
+                slot = QTreeWidgetItem([f"{item.index} {item.name or '-'}"])
+                if item.row is None:
                     slot.setFlags(Qt.ItemFlag.NoItemFlags)
                 else:
-                    slot.setData(0, self.ROW, it.row)
+                    slot.setData(0, self.ROW, item.row)
                 top.addChild(slot)
         self.expandAll()
 
@@ -249,8 +254,8 @@ class _Rows(QStyledItemDelegate):
         painter.drawText(top, int(side), row.text)
         line = QRectF(room.left(), top.bottom() + 1, room.width(), room.bottom() - top.bottom())
         painter.setFont(quiet)
-        for k, (words, how) in enumerate(details(row)):
-            words = words if k == 0 else f" \u00b7 {words}"
+        for word_index, (words, how) in enumerate(details(row)):
+            words = words if word_index == 0 else f" \u00b7 {words}"
             ink = theme.text(muted=True) if how == "muted" else theme.level(how)
             painter.setPen(high if chosen else ink)
             painter.drawText(line, int(side), words)
@@ -318,43 +323,44 @@ class Routines(QTreeWidget):
         row = None if item is None else item.data(0, ROW)
         return row.routine if isinstance(row, brain_graph.OutlineRow) else None
 
-    def show_outline(self, o: brain_graph.Outline | None, names: Mapping[str, str]) -> None:
-        """Shows `o`, keeping the groups shut, the row picked and the scroll of the one before."""
+    def show_outline(self, outline: brain_graph.Outline | None, names: Mapping[str, str]) -> None:
+        """Shows `outline`, keeping the groups shut, the row picked and the scroll of the one
+        before."""
         here, scroll = self.routine(), self.verticalScrollBar().value()
         shut: set[str] = set()
-        for i in range(self.topLevelItemCount()):
-            if (group := self.topLevelItem(i)) is not None and not group.isExpanded():
+        for index in range(self.topLevelItemCount()):
+            if (group := self.topLevelItem(index)) is not None and not group.isExpanded():
                 shut.add(group.data(0, GROUP))
         self.names = dict(names)
         self.items.clear()
         self.blockSignals(True)
         self.clear()
-        for g in () if o is None else o.groups:
-            top = QTreeWidgetItem([f"{g.name} ({len(g.rows)})", ""])
+        for outline_group in () if outline is None else outline.groups:
+            top = QTreeWidgetItem([f"{outline_group.name} ({len(outline_group.rows)})", ""])
             top.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            top.setData(0, GROUP, g.name)
+            top.setData(0, GROUP, outline_group.name)
             top.setFirstColumnSpanned(True)
             font = top.font(0)
             font.setBold(True)
             top.setFont(0, font)
-            top.setToolTip(0, "\n".join(f"{x.title}: {x.meaning}" for x in g.lists))
+            top.setToolTip(0, "\n".join(f"{x.title}: {x.meaning}" for x in outline_group.lists))
             self.addTopLevelItem(top)
-            for r in g.rows:
+            for row in outline_group.rows:
                 item = QTreeWidgetItem(
-                    [r.text, f"{FROM}{r.reached_from}" if r.reached_from else ""]
+                    [row.text, f"{FROM}{row.reached_from}" if row.reached_from else ""]
                 )
-                item.setData(0, ROW, r)
-                item.setToolTip(0, tip_of(r))
-                if r.reached_from:
+                item.setData(0, ROW, row)
+                item.setToolTip(0, tip_of(row))
+                if row.reached_from:
                     item.setToolTip(
-                        1, f"Reached from {r.reached_from} routines: click to list them"
+                        1, f"Reached from {row.reached_from} routines: click to list them"
                     )
                 item.setTextAlignment(
                     1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
                 top.addChild(item)
-                self.items.setdefault(r.routine, item)
-            top.setExpanded(g.name not in shut)
+                self.items.setdefault(row.routine, item)
+            top.setExpanded(outline_group.name not in shut)
         self.blockSignals(False)
         self.select(here)
         self.verticalScrollBar().setValue(scroll)
@@ -382,12 +388,12 @@ class Routines(QTreeWidget):
         """What leads to `row`'s routine, one entry a caller."""
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
-        for c in row.callers:
-            sites = f"{c.sites} call{'' if c.sites == 1 else 's'}"
-            act = menu.addAction(f"{brain_graph.named(c.routine, self.names)} ({sites})")
-            act.setToolTip(f"Shows the first of the {sites} in {c.routine}")
+        for caller in row.callers:
+            sites = f"{caller.sites} call{'' if caller.sites == 1 else 's'}"
+            act = menu.addAction(f"{brain_graph.named(caller.routine, self.names)} ({sites})")
+            act.setToolTip(f"Shows the first of the {sites} in {caller.routine}")
             act.triggered.connect(
-                lambda _=False, who=c.routine: self.reached.emit(who, row.routine)
+                lambda _=False, who=caller.routine: self.reached.emit(who, row.routine)
             )
         return menu
 
@@ -397,8 +403,8 @@ class Routines(QTreeWidget):
             return
         super().keyPressEvent(event)
 
-    def _menu(self, at: QPoint) -> None:
-        item = self.itemAt(at)
+    def _menu(self, point: QPoint) -> None:
+        item = self.itemAt(point)
         row = None if item is None else item.data(0, ROW)
         if not isinstance(row, brain_graph.OutlineRow):
             return
@@ -407,7 +413,7 @@ class Routines(QTreeWidget):
         act = menu.addAction("Rename\u2026")
         act.setToolTip("A name for the routine, shown wherever the script names it")
         act.triggered.connect(lambda _=False: self.renamed.emit(row.routine))
-        menu.popup(self.viewport().mapToGlobal(at))
+        menu.popup(self.viewport().mapToGlobal(point))
 
     def _clicked(self, item: QTreeWidgetItem, column: int) -> None:
         row = item.data(0, ROW)
@@ -581,7 +587,7 @@ class BrainPanel(kit.Panel):
         self.split.setChildrenCollapsible(False)
         self.split.addWidget(self.side)
         self.split.addWidget(centre)
-        self.split.setSizes([LISTS_W, 1000])
+        self.split.setSizes([LISTS_WIDTH, 1000])
         self.split.setStretchFactor(1, 1)
         self.note = kit.Empty("", "")
         self.main = kit.Pages(self.split, self.note)
@@ -608,13 +614,13 @@ class BrainPanel(kit.Panel):
         self.pages = kit.Pages(page, self.gate)
         self.body.addWidget(self.pages)
 
-        for keys, fn in (
+        for keys, handler in (
             ("Alt+Left", lambda: self._step(True)),
             ("Alt+Right", lambda: self._step(False)),
         ):
-            go = QShortcut(QKeySequence(keys), self)
-            go.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            go.activated.connect(fn)
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(handler)
         look = QShortcut(QKeySequence.StandardKey.Find, self)
         look.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         look.activated.connect(self._look)
@@ -658,9 +664,13 @@ class BrainPanel(kit.Panel):
     def sync(self) -> None:
         """Only notices another species or document, a change of the file and a request to show a
         place; everything slower waits for `_pull`'s timer."""
-        ws, sp = self.ws, self.ws.brain_species
-        if not self._loaded or sp != self._species or ws.species_doc is not self._doc:
-            self._load(sp)
+        workspace, species_id = self.ws, self.ws.brain_species
+        if (
+            not self._loaded
+            or species_id != self._species
+            or workspace.species_doc is not self._doc
+        ):
+            self._load(species_id)
         elif self._editing:
             self._noticed()
         self._place()
@@ -681,8 +691,8 @@ class BrainPanel(kit.Panel):
         self.poll.stop()
         self._arm()
 
-    def _load(self, sp: int | None) -> None:
-        self._loaded, self._species, self._header = True, sp, None
+    def _load(self, species_id: int | None) -> None:
+        self._loaded, self._species, self._header = True, species_id, None
         self._doc = self.ws.species_doc
         self._built = self._outline = self._want = None
         self._focused, self._version = 0, -1
@@ -708,33 +718,35 @@ class BrainPanel(kit.Panel):
         """Asks the workspace for what the panel waits for, and shows it; the timer runs until
         it is all there (a decode takes seconds, the scan of the species a few more, a build
         longer on a big overlay)."""
-        ws, sp = self.ws, self._species
-        view = None if sp is None else ws.brain_view(sp, self._header)
-        rows = ws.brain_rows()  # after the decode: the worker takes them in order
-        editing = sp is not None and ws.brain_editable(sp)
-        waiting = rows is None and not ws.brain_note
+        workspace, species_id = self.ws, self._species
+        view = None if species_id is None else workspace.brain_view(species_id, self._header)
+        rows = workspace.brain_rows()  # after the decode: the worker takes them in order
+        editing = species_id is not None and workspace.brain_editable(species_id)
+        waiting = rows is None and not workspace.brain_note
         self._fill_species(rows)
-        if ws.brain_note:
+        if workspace.brain_note:
             if self._view is not None:
                 self._clear()
-            self.gate.say(NO_GAME, ws.brain_note if "Setup" in ws.brain_note else SETUP)
+            self.gate.say(
+                NO_GAME, workspace.brain_note if "Setup" in workspace.brain_note else SETUP
+            )
             self.pages.show_page(False)
         else:
             self.pages.show_page(True)
-            if sp is None:
+            if species_id is None:
                 self._say("No monster to read", "Pick a monster in the list above.")
             elif view is not None:
                 if view is not self._view or editing != self._editing:
                     self._show(view, editing)
-            elif err := ws.brain_error(sp):
+            elif err := workspace.brain_error(species_id):
                 if self._view is not None:
                     self._clear()
                 self._say("No AI script to show", err)
             else:
                 waiting = True
                 if self._view is None:  # a header on its way keeps the one shown
-                    self._say(f"Reading {species.label(sp)}'s AI script\u2026", "")
-        if sp is not None and self._editing and not ws.brain_note:
+                    self._say(f"Reading {species.label(species_id)}'s AI script\u2026", "")
+        if species_id is not None and self._editing and not workspace.brain_note:
             waiting = self._editor() or waiting
         if waiting and self.isVisible():
             self.poll.start()
@@ -768,7 +780,7 @@ class BrainPanel(kit.Panel):
             self.history.rows[:], self.history.at = trail
         self.lists.show_lists(() if editing else view.outline)
         heads = self.ws.brain_headers(view.row)
-        kit.refill(self.variant, [(h.header, h.words) for h in heads], view.header)
+        kit.refill(self.variant, [(head.header, head.words) for head in heads], view.header)
         self.variant.setVisible(len(heads) > 1)
         self._modes(editing)
         self._gutter()
@@ -789,39 +801,39 @@ class BrainPanel(kit.Panel):
 
     def _trail(self, old: brain.BrainView, view: brain.BrainView) -> tuple[list[int], int]:
         """The history as the rows of `view`: each stop follows its line, a gone one drops."""
-        h = self.history
+        history = self.history
         rows: list[int] = []
-        at = -1
-        for i, row in enumerate(h.rows):
+        position = -1
+        for index, row in enumerate(history.rows):
             now = row_of(view, key_of(old, row))
             if now is not None and (not rows or rows[-1] != now):
                 rows.append(now)
-            if i <= h.at:
-                at = len(rows) - 1
-        return rows, at
+            if index <= history.at:
+                position = len(rows) - 1
+        return rows, position
 
     def _modes(self, editing: bool) -> None:
         """What only a script that takes edits has: the outline of its routines, the graph, the
         operand bar and the bar of what to do with the script."""
         self.left.setCurrentWidget(self.outline if editing else self.lists)
-        for w in (self.graph_slot, self.bar_slot, self.tools, self.names):
-            w.setVisible(editing)
+        for widget in (self.graph_slot, self.bar_slot, self.tools, self.names):
+            widget.setVisible(editing)
 
-    def _ready(self, on: bool) -> None:
+    def _ready(self, enabled: bool) -> None:
         """The controls that work on a script, enabled once there is one."""
-        for w in (self.query, self.copy):
-            w.setEnabled(on)
-        self.count.setVisible(on)
-        if not on:
+        for widget in (self.query, self.copy):
+            widget.setEnabled(enabled)
+        self.count.setVisible(enabled)
+        if not enabled:
             self.variant.setVisible(False)
         self._arrows()
 
     def _fill_species(self, rows: dict[int, int] | None) -> None:
-        sp = self._species
-        shown = sorted({*(rows or ()), *(() if sp is None else (sp,))})
-        items = [("", PICK)] if sp is None else []
-        items += [(str(r), species.label(r)) for r in shown]
-        kit.refill(self.species, items, "" if sp is None else str(sp))
+        species_id = self._species
+        shown = sorted({*(rows or ()), *(() if species_id is None else (species_id,))})
+        items = [("", PICK)] if species_id is None else []
+        items += [(str(species_id), species.label(species_id)) for species_id in shown]
+        kit.refill(self.species, items, "" if species_id is None else str(species_id))
 
     def _pick_species(self, cid: str) -> None:
         if not cid:
@@ -861,34 +873,34 @@ class BrainPanel(kit.Panel):
     def _editor(self) -> bool:
         """What a script that takes edits has beyond a view: the findings, the outline, Count's
         answer, the status and the buttons. True while something is still on its way."""
-        ws, sp, v = self.ws, self._species, self._view
-        if sp is None or v is None:
+        workspace, species_id, view = self.ws, self._species, self._view
+        if species_id is None or view is None:
             return False
-        ws.poll_count()
-        built = ws.brain_built(sp)
+        workspace.poll_count()
+        built = workspace.brain_built(species_id)
         if built is not self._built:
             self._built, self._tries = built, 0
             self.studio.findings.stale()
-        names = ws.brain_names(sp)
-        outline = ws.brain_outline(sp, v.header)
+        names = workspace.brain_names(species_id)
+        outline = workspace.brain_outline(species_id, view.header)
         if outline is not self._outline:
             self._outline = outline
             self.outline.show_outline(outline, names)
             self.outline.select(self._routine())
-        self._names(sp, built)
-        pending, err = ws.brain_pending(sp), ws.brain_error(sp)
-        budget = None if pending or err else ws.brain_budget(sp)
+        self._names(species_id, built)
+        pending, err = workspace.brain_pending(species_id), workspace.brain_error(species_id)
+        budget = None if pending or err else workspace.brain_budget(species_id)
         self._tries += budget is None and not pending and not err
         self._counted()
         self._status(pending, err, budget)
         self._buttons()
         asking = budget is None and not pending and not err and self._tries < BUDGET_TRIES
-        return pending or asking or ws.count.busy
+        return pending or asking or workspace.count.busy
 
-    def _names(self, sp: int, built: Built | None) -> None:
+    def _names(self, species_id: int, built: Built | None) -> None:
         """The file's names and notes on the lines and in the Names list, after they change:
         neither makes a new build."""
-        words, notes = self.ws.brain_words(sp), self.ws.brain_notes(sp)
+        words, notes = self.ws.brain_words(species_id), self.ws.brain_notes(species_id)
         changed = self.model.set_words(words) or notes != self.model.notes
         self.model.notes = notes
         if changed:
@@ -896,7 +908,7 @@ class BrainPanel(kit.Panel):
         doc = self.ws.species_doc
         if built is not None and doc is not None:
             if self._uses is None or self._uses[0] is not built:  # once a build: the survey scans
-                overlay = brain.em_overlay(self.ws.fu, doc.overlay)
+                overlay = brain.em_overlay(self.ws.extracted, doc.overlay)
                 self._uses = (built, brain.uses(built.program, overlay))
             self.names.show_names(words, self._uses[1])
 
@@ -905,8 +917,8 @@ class BrainPanel(kit.Panel):
             brain_names.rename(self, self.ws, self.studio, self._species, table, key)
 
     def _routine(self) -> str | None:
-        v, row = self._view, self.tree.row()
-        return None if v is None or row is None else v.routine_at(row)
+        view, row = self._view, self.tree.row()
+        return None if view is None or row is None else view.routine_at(row)
 
     def _status(self, pending: bool, err: str, budget: Budget | None) -> None:
         parts: list[str] = []
@@ -925,17 +937,17 @@ class BrainPanel(kit.Panel):
 
     def _buttons(self) -> None:
         """Count when a followed monster can be counted, Send and Push when the script can go."""
-        ws, f = self.ws, self.ws.follow
+        workspace, follow = self.ws, self.ws.follow
         why = ""
-        if ws.count.busy:
+        if workspace.count.busy:
             why = "counting\u2026"
-        elif not f.on or f.target is None:
+        elif not follow.on or follow.target is None:
             why = brain_game.NOT_FOLLOWING
         self.counting.setEnabled(not why)
         self.counting.setToolTip(COUNT_TIP if not why else f"{COUNT_TIP}. Not now: {why}")
         for button, blocker, tip in (
-            (self.send, ws.brain_send_blocker, SEND_TIP),
-            (self.push, ws.brain_push_blocker, PUSH_TIP),
+            (self.send, workspace.brain_send_blocker, SEND_TIP),
+            (self.push, workspace.brain_push_blocker, PUSH_TIP),
         ):
             blocked = blocker()
             button.setEnabled(blocked is None)
@@ -953,9 +965,9 @@ class BrainPanel(kit.Panel):
 
     def _counted(self) -> None:
         """Count's answer on the lines, while it is of the build shown."""
-        ws = self.ws
-        got = ws.count.result
-        nodes = {} if got is None or ws.count.stale or not self._editing else got.nodes
+        workspace = self.ws
+        got = workspace.count.result
+        nodes = {} if got is None or workspace.count.stale or not self._editing else got.nodes
         if nodes != self.model.counts:
             self.model.counts = nodes
             self.tree.viewport().update()
@@ -973,26 +985,28 @@ class BrainPanel(kit.Panel):
 
     def _arm_poll(self) -> None:
         """Polls while a build or a count is on its way."""
-        sp = self._species
+        species_id = self._species
         if (
             self.isVisible()
-            and sp is not None
-            and (self.ws.count.busy or self.ws.brain_pending(sp))
+            and species_id is not None
+            and (self.ws.count.busy or self.ws.brain_pending(species_id))
         ):
             self.poll.start()
 
     # ---- where the other views send the cursor ---------------------------------------- #
 
     def _focus_check(self) -> None:
-        """A place was asked for (`ws.show_brain_node`) by another view: go there."""
-        ws, v = self.ws, self._view
-        if not self._editing or v is None or ws.brain_focused == self._focused:
+        """A place was asked for (`workspace.show_brain_node`) by another view: go there."""
+        workspace, view = self.ws, self._view
+        if not self._editing or view is None or workspace.brain_focused == self._focused:
             return
-        self._focused = ws.brain_focused
+        self._focused = workspace.brain_focused
         self._leave()
-        self._want = (ws.brain_focus, ws.brain_routine)
-        head = ws.brain_header
-        if head not in (None, v.header) and any(h.header == head for h in ws.brain_headers(v.row)):
+        self._want = (workspace.brain_focus, workspace.brain_routine)
+        head = workspace.brain_header
+        if head not in (None, view.header) and any(
+            candidate.header == head for candidate in workspace.brain_headers(view.row)
+        ):
             self._header = head
             self._pull()  # that header's view, which seeks there
             return
@@ -1000,45 +1014,45 @@ class BrainPanel(kit.Panel):
 
     def _seek(self) -> None:
         """Goes to the place asked for, once the view has it."""
-        v, want = self._view, self._want
-        if v is None or want is None:
+        view, want = self._view, self._want
+        if view is None or want is None:
             return
         node, routine = want
         row = None
         if node:
-            row = v.row_for(node, routine)
+            row = view.row_for(node, routine)
         elif routine is not None:
-            row = v.routine_row.get(routine)
+            row = view.routine_row.get(routine)
         if row is None:
             return
         self._want = None
         with self._silent():
             self._mark()
-            self.history.go(row)
+            self.history.visit(row)
             self.tree.reveal(row)
         self._arrows()
-        self.outline.select(v.routine_at(row))
+        self.outline.select(view.routine_at(row))
 
     def _show_node(self, node: str | None, routine: str | None, *, own: bool) -> None:
         """Tells the workspace the place picked, so that every view goes there: `own` when it is
         this panel's cursor, which is there already."""
-        ws, v = self.ws, self._view
+        workspace, view = self.ws, self._view
 
-        def go() -> None:
-            if v is not None:
-                ws.brain_header = v.header
-            if ws.show_brain_node(node, routine) and own:
-                self._focused = ws.brain_focused
+        def apply() -> None:
+            if view is not None:
+                workspace.brain_header = view.header
+            if workspace.show_brain_node(node, routine) and own:
+                self._focused = workspace.brain_focused
 
-        self.studio.act("show a place in the script", go)()
+        self.studio.act("show a place in the script", apply)()
 
     def on_node(self, node: str | None) -> None:
         """The graph pane picked a node (or the id of a routine): the code, the outline and the
         workspace follow."""
-        v = self._view
-        if node is None or v is None or not self._editing:
+        view = self._view
+        if node is None or view is None or not self._editing:
             return
-        if v.row_for(node) is None and node in v.routine_row:
+        if view.row_for(node) is None and node in view.routine_row:
             self._show_node(None, node, own=False)
         else:
             self._show_node(node, None, own=False)
@@ -1046,51 +1060,61 @@ class BrainPanel(kit.Panel):
     def on_scope(self, routine: str, scope: str) -> None:
         """The graph pane opened a scope of a routine: the code goes to the arm or block it is,
         the outline to the routine, and the workspace keeps it for the next place."""
-        ws, v = self.ws, self._view
-        if v is None or not self._editing:
+        workspace, view = self.ws, self._view
+        if view is None or not self._editing:
             return
-        rg = ws.brain_routine_graph(v.row, routine, v.header)
-        owner = None if rg is None or scope not in rg.scopes else rg.scopes[scope].owner
+        routine_graph = workspace.brain_routine_graph(view.row, routine, view.header)
+        owner = (
+            None
+            if routine_graph is None or scope not in routine_graph.scopes
+            else routine_graph.scopes[scope].owner
+        )
 
-        def go() -> None:
-            ws.brain_routine, ws.brain_scope, ws.brain_header = routine, scope, v.header
-            row = v.routine_row.get(routine)
+        def apply() -> None:
+            workspace.brain_routine, workspace.brain_scope, workspace.brain_header = (
+                routine,
+                scope,
+                view.header,
+            )
+            row = view.routine_row.get(routine)
             if owner is not None:
-                row = v.row_for(scope if scope in v.row_of else owner)
+                row = view.row_for(scope if scope in view.row_of else owner)
             if row is not None:
                 with self._silent():
                     self._mark()
-                    self.history.go(row)
+                    self.history.visit(row)
                     self.tree.reveal(row)
                 self._arrows()
             self.outline.select(routine)
 
-        self.studio.act("show a scope of the script", go)()
+        self.studio.act("show a scope of the script", apply)()
 
     def _place(self) -> None:
         """The graph pane and the operand bar at the workspace's place, once it moved."""
-        ws, v = self.ws, self._view
-        if not self._editing or v is None or ws.brain_routine is None:
+        workspace, view = self.ws, self._view
+        if not self._editing or view is None or workspace.brain_routine is None:
             return
-        at = (v.row, ws.brain_routine, ws.brain_scope, ws.brain_focus)
-        if at == self._placed:
+        place = (view.row, workspace.brain_routine, workspace.brain_scope, workspace.brain_focus)
+        if place == self._placed:
             return
-        self._placed = at
-        self.graph.show_scope(v.row, ws.brain_routine, ws.brain_scope)
-        self.graph.select(ws.brain_focus)
-        self.operands.show_node(v.row, ws.brain_focus)
+        self._placed = place
+        self.graph.show_scope(view.row, workspace.brain_routine, workspace.brain_scope)
+        self.graph.select(workspace.brain_focus)
+        self.operands.show_node(view.row, workspace.brain_focus)
 
     def _reached(self, caller: str, routine: str) -> None:
         """A caller picked in a routine's "reached from" list: its first call of the routine."""
-        v = self._view
+        view = self._view
         site = None
-        if v is not None and caller in v.routine_row and routine in v.routine_row:
-            kids = v.children[v.routine_row[routine]]
-            first = v.lines[kids[0]].node if kids else None
+        if view is not None and caller in view.routine_row and routine in view.routine_row:
+            kids = view.children[view.routine_row[routine]]
+            first = view.lines[kids[0]].node if kids else None
             hits = [
-                r for r in v.span(v.routine_row[caller]) if first and v.lines[r].target == first
+                row
+                for row in view.span(view.routine_row[caller])
+                if first and view.lines[row].target == first
             ]
-            site = v.lines[hits[0]].node if hits else None
+            site = view.lines[hits[0]].node if hits else None
         self._show_node(site, caller, own=False)
 
     # ---- getting around ---------------------------------------------------------------- #
@@ -1102,7 +1126,7 @@ class BrainPanel(kit.Panel):
         """Selects line `row`, folding the other routines; Back leads to where the cursor was."""
         self._leave()
         self._mark()
-        self.history.go(row)
+        self.history.visit(row)
         self.tree.reveal(row)
         self._arrows()
 
@@ -1110,7 +1134,7 @@ class BrainPanel(kit.Panel):
         """Puts the cursor in the history, when it got where it is by no step of the history."""
         here = self._cursor()
         if here is not None and here != self.history.current:
-            self.history.go(here)
+            self.history.visit(here)
 
     def _step(self, back: bool) -> None:
         if back:
@@ -1127,9 +1151,9 @@ class BrainPanel(kit.Panel):
 
     def _follow(self, row: int) -> None:
         """A call, goto or walk line goes to the routine it leads to."""
-        v = self._view
-        if v is not None and (to := v.target_row(row)) is not None:
-            self.goto(to)
+        view = self._view
+        if view is not None and (target := view.target_row(row)) is not None:
+            self.goto(target)
 
     def _opened(self, index: QModelIndex) -> None:
         """A routine opened shows all it holds, nested blocks too."""
@@ -1150,8 +1174,8 @@ class BrainPanel(kit.Panel):
     # ---- find -------------------------------------------------------------------------- #
 
     def _rematch(self) -> None:
-        v = self._view
-        self._matches = [] if v is None else v.find(self.query.text())
+        view = self._view
+        self._matches = [] if view is None else view.find(self.query.text())
         self._fresh = True
         self._count()
 
@@ -1164,22 +1188,27 @@ class BrainPanel(kit.Panel):
             self._announce()
 
     def _announce(self) -> None:
-        v, row = self._view, self._cursor()
-        if not self._editing or v is None or row is None or (routine := v.routine_at(row)) is None:
+        view, row = self._view, self._cursor()
+        if (
+            not self._editing
+            or view is None
+            or row is None
+            or (routine := view.routine_at(row)) is None
+        ):
             return
         self.outline.select(routine)
-        self._show_node(v.node_at(row), routine, own=True)
+        self._show_node(view.node_at(row), routine, own=True)
 
     def _count(self) -> None:
-        n, here = len(self._matches), self._cursor()
+        count, here = len(self._matches), self._cursor()
         if not self.query.text().strip():
             text = ""
-        elif not n:
+        elif not count:
             text = "No match"
         elif here in self._matches:
-            text = f"{self._matches.index(here) + 1} of {n}"
+            text = f"{self._matches.index(here) + 1} of {count}"
         else:
-            text = f"{n} match{'' if n == 1 else 'es'}"
+            text = f"{count} match{'' if count == 1 else 'es'}"
         self.count.setText(text)
 
     def _find(self, step: int) -> None:
@@ -1189,11 +1218,14 @@ class BrainPanel(kit.Panel):
         if not found:
             return
         here = self._cursor()
-        at = -1 if here is None else here
+        cursor_row = -1 if here is None else here
         if step > 0:
-            row = next((r for r in found if r > at or (self._fresh and r == at)), found[0])
+            row = next(
+                (row for row in found if row > cursor_row or (self._fresh and row == cursor_row)),
+                found[0],
+            )
         else:
-            row = next((r for r in reversed(found) if r < at), found[-1])
+            row = next((row for row in reversed(found) if row < cursor_row), found[-1])
         self._fresh = False
         self.goto(row)
 
@@ -1204,26 +1236,26 @@ class BrainPanel(kit.Panel):
     # ---- copying and addresses --------------------------------------------------------- #
 
     def _put(self, rows: Sequence[int]) -> None:
-        v = self._view
-        if v is None or not rows:
+        view = self._view
+        if view is None or not rows:
             self.studio.message = "nothing to copy: pick a line first"
             return
-        QGuiApplication.clipboard().setText("\n".join(v.lines[r].text for r in rows))
+        QGuiApplication.clipboard().setText("\n".join(view.lines[row].text for row in rows))
         self.studio.message = f"copied {len(rows)} line{'' if len(rows) == 1 else 's'}"
 
     def _copy(self) -> None:
         """The lines selected; with one selected, or none, the routine the cursor is in."""
-        v, rows, here = self._view, self.tree.picked(), self._cursor()
-        if v is not None and len(rows) < 2:
+        view, rows, here = self._view, self.tree.picked(), self._cursor()
+        if view is not None and len(rows) < 2:
             row = rows[0] if rows else here
-            rows = [] if row is None else list(v.span(v.top_of(row)))
+            rows = [] if row is None else list(view.span(view.top_of(row)))
         self._put(rows)
 
     def _copy_lines(self) -> None:
         """The standard Copy key: the lines selected, as in any text view."""
         self._put(self.tree.picked())
 
-    def _addresses(self, on: bool) -> None:
+    def _addresses(self, enabled: bool) -> None:
         self._gutter()
 
     # ---- follow the game --------------------------------------------------------------- #
@@ -1241,9 +1273,9 @@ class BrainPanel(kit.Panel):
             width = tag_width(max(brain_game.KINDS, key=len).upper()) + PAD
         head.resizeSection(PC, round(width))
 
-    def _following(self, on: bool) -> None:
-        self.ws.follow.set(on)
-        if not on and self.ws.count.busy:
+    def _following(self, enabled: bool) -> None:
+        self.ws.follow.set(enabled)
+        if not enabled and self.ws.count.busy:
             self.ws.count.reset()  # a count in flight ends with Follow; a finished one stays
         self._seen = None
         self._gutter()
@@ -1272,27 +1304,31 @@ class BrainPanel(kit.Panel):
 
     def _marks(self) -> None:
         """Shows what Follow says: its status and marks, and goes where the monster is."""
-        f, v = self.ws.follow, self._view
-        self.model.set_marks(f.marks if f.on and v is not None else {})
-        if v is not None:
+        follow, view = self.ws.follow, self._view
+        self.model.set_marks(follow.marks if follow.on and view is not None else {})
+        if view is not None:
             for row in self.model.marks:  # a routine holding a mark is open
-                self.tree.expand(self.model.index_of(v.top_of(row)))
-        next_in = None if not f.on or v is None or f.next_row is None else v.routine_at(f.next_row)
+                self.tree.expand(self.model.index_of(view.top_of(row)))
+        next_in = (
+            None
+            if not follow.on or view is None or follow.next_row is None
+            else view.routine_at(follow.next_row)
+        )
         self.outline.mark(next_in)
-        text = f.status
-        if f.on and f.target is not None and f.target.runs == brain_game.BUILD:
+        text = follow.status
+        if follow.on and follow.target is not None and follow.target.runs == brain_game.BUILD:
             text += f" {brain_game.DOT} {YOURS}"
-        self.live.setVisible(f.on)
+        self.live.setVisible(follow.on)
         self.live.setText(text)
         self.live.setToolTip(text)
-        self.live.set_level(None if f.next_row is not None else "warning")
-        if not f.on or v is None:
+        self.live.set_level(None if follow.next_row is not None else "warning")
+        if not follow.on or view is None:
             return
-        if f.header is not None and f.header != v.header:
-            self._switch(f.header)
-        elif f.next_row is not None and f.next_row != self._seen:
-            self._seen = f.next_row
+        if follow.header is not None and follow.header != view.header:
+            self._switch(follow.header)
+        elif follow.next_row is not None and follow.next_row != self._seen:
+            self._seen = follow.next_row
             if self._editing and next_in is not None and next_in != self.graph.routine:
-                self.graph.show_scope(v.row, next_in, ROOT)  # the pane then follows inside it
+                self.graph.show_scope(view.row, next_in, ROOT)  # the pane then follows inside it
             with self._silent():
-                self.tree.reveal(f.next_row)
+                self.tree.reveal(follow.next_row)

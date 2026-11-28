@@ -201,7 +201,7 @@ class Workspace(Protocol):
         """Releases GL objects; the context goes away after this."""
         ...
 
-    def frame(self, dt: float) -> None:
+    def frame(self, delta_time: float) -> None:
         """Once per frame before the viewport draws (advance playback, sync edits)."""
 
     def hud(self) -> str:
@@ -277,14 +277,14 @@ class Workspace(Protocol):
         """Whether `tool` of `group` is on, for the toolbar's checked state."""
         return False
 
-    def set_tool(self, group: str, tool: str, on: bool = True) -> None:
+    def set_tool(self, group: str, tool: str, enabled: bool = True) -> None:
         """Turns `tool` on (excluding the rest of its group unless the group `toggles`)."""
 
-    def pointer(self, ev: Pointer) -> Gesture:
+    def pointer(self, event: Pointer) -> Gesture:
         """A mouse event over the viewport; returns the camera gestures it consumed."""
         return Gesture.NONE
 
-    def key(self, ev: Key) -> bool:
+    def key(self, event: Key) -> bool:
         """A key over the viewport; True when it was used."""
         return False
 
@@ -292,7 +292,7 @@ class Workspace(Protocol):
         """The keys `key` acts on."""
         return ()
 
-    def paint(self, o: Overlay) -> None:
+    def paint(self, overlay: Overlay) -> None:
         """Drawn over the picture after every frame: gizmo, labels, a selection box."""
 
     def take_focus(self) -> str | None:
@@ -328,4 +328,4 @@ def discover(areas: Sequence[str]) -> dict[str, Factory]:
 
 def pick(workspaces: Sequence[Workspace], path: Path) -> Workspace | None:
     """The first workspace that can open `path`."""
-    return next((w for w in workspaces if w.can_open(path)), None)
+    return next((workspace for workspace in workspaces if workspace.can_open(path)), None)

@@ -71,7 +71,7 @@ class Rec:
 
 
 def make(
-    qtbot: Any, ns: list[NodeSpec] | None = None, ls: list[LinkSpec] | None = None
+    qtbot: Any, node_specs: list[NodeSpec] | None = None, link_specs: list[LinkSpec] | None = None
 ) -> GraphView:
     view = GraphView()
     qtbot.addWidget(view)
@@ -79,7 +79,9 @@ def make(
     view.set_roles(ROLES)
     view.show()
     qtbot.waitExposed(view)
-    view.show(nodes() if ns is None else ns, LINKS if ls is None else ls)
+    view.show(
+        nodes() if node_specs is None else node_specs, LINKS if link_specs is None else link_specs
+    )
     qtbot.wait(20)
     return view
 
@@ -88,27 +90,31 @@ def pipes(view: GraphView) -> set[LinkSpec]:
     return set(view._pipes())
 
 
-def at(view: GraphView, scene: QPointF) -> QPoint:
+def view_point(view: GraphView, scene: QPointF) -> QPoint:
     return view.viewer.mapFromScene(scene)
 
 
 def port_at(view: GraphView, node: str, port: str) -> QPoint:
-    s = view._shown[node]
-    item = (s.outs | s.ins)[port] if port in s.outs else s.ins[port]
-    return at(view, item.mapToScene(item.boundingRect().center()))
+    shown_node = view._shown[node]
+    item = (
+        (shown_node.outs | shown_node.ins)[port]
+        if port in shown_node.outs
+        else shown_node.ins[port]
+    )
+    return view_point(view, item.mapToScene(item.boundingRect().center()))
 
 
 def title_at(view: GraphView, node: str) -> QPoint:
     item = view._shown[node].view
-    return at(view, item.mapToScene(QPointF(item.boundingRect().width() / 2, 8)))
+    return view_point(view, item.mapToScene(QPointF(item.boundingRect().width() / 2, 8)))
 
 
-def drag(view: GraphView, a: QPoint, b: QPoint) -> None:
-    vp = view.viewer.viewport()
-    QTest.mousePress(vp, LEFT, NONE, a)
-    for i in range(1, 6):
-        QTest.mouseMove(vp, a + (b - a) * (i / 5))
-    QTest.mouseRelease(vp, LEFT, NONE, b)
+def drag(view: GraphView, start: QPoint, end: QPoint) -> None:
+    viewport = view.viewer.viewport()
+    QTest.mousePress(viewport, LEFT, NONE, start)
+    for index in range(1, 6):
+        QTest.mouseMove(viewport, start + (end - start) * (index / 5))
+    QTest.mouseRelease(viewport, LEFT, NONE, end)
 
 
 # ---- show ---------------------------------------------------------------------------------- #
@@ -118,23 +124,34 @@ def test_show_draws(qtbot: Any) -> None:
     view = make(qtbot)
     assert set(view._shown) == {"t", "c", "m"} and pipes(view) == set(LINKS)
     assert view._shown["t"].view.badge == "2" and view._shown["m"].view.toolTip() == "spins"
-    assert [view._shown[i].view.summary for i in "tcm"] == ["", "above 0.5", "3 times"]
+    assert [view._shown[block_id].view.summary for block_id in "tcm"] == [
+        "",
+        "above 0.5",
+        "3 times",
+    ]
     assert view._shown["c"].view.xy_pos == [300.0, 0.0]
-    assert all(not s.view.widgets for s in view._shown.values()), "a node holds no editor"
+    assert all(not shown_node.view.widgets for shown_node in view._shown.values()), (
+        "a node holds no editor"
+    )
 
 
 def test_show_again_updates_in_place(qtbot: Any) -> None:
     view = make(qtbot)
-    items = {i: s.view for i, s in view._shown.items()}
+    items = {block_id: shown_node.view for block_id, shown_node in view._shown.items()}
     view.select(["c"])
     zoom, rect = view.viewer.get_zoom(), view.viewer.scene_rect()
-    ns = nodes()
-    ns[0] = replace(ns[0], title="On damage", badge="9", dim=True, at=(0, 90))
-    ns[1] = replace(ns[1], summary="below 0.1")
-    view.show(ns, [LINKS[0]])
-    assert {i: s.view for i, s in view._shown.items()} == items
-    t = items["t"]
-    assert (t.name, t.badge, t.opacity() < 1, t.xy_pos) == ("On damage", "9", True, [0.0, 90.0])
+    node_specs = nodes()
+    node_specs[0] = replace(node_specs[0], title="On damage", badge="9", dim=True, at=(0, 90))
+    node_specs[1] = replace(node_specs[1], summary="below 0.1")
+    view.show(node_specs, [LINKS[0]])
+    assert {block_id: shown_node.view for block_id, shown_node in view._shown.items()} == items
+    item = items["t"]
+    assert (item.name, item.badge, item.opacity() < 1, item.xy_pos) == (
+        "On damage",
+        "9",
+        True,
+        [0.0, 90.0],
+    )
     assert items["c"].summary == "below 0.1"
     assert pipes(view) == {LINKS[0]}
     assert view.selected() == ["c"]
@@ -163,10 +180,13 @@ def test_show_keeps_the_selection_through_additions(qtbot: Any) -> None:
 def test_show_is_idempotent_and_quiet(qtbot: Any) -> None:
     view = make(qtbot)
     rec = Rec(view, qtbot)
-    before = {i: s.view for i, s in view._shown.items()}
+    before = {block_id: shown_node.view for block_id, shown_node in view._shown.items()}
     for _ in range(3):
         view.show(nodes(), LINKS)
-    assert rec.got() == [] and {i: s.view for i, s in view._shown.items()} == before
+    assert (
+        rec.got() == []
+        and {block_id: shown_node.view for block_id, shown_node in view._shown.items()} == before
+    )
     assert len(view.viewer.all_pipes()) == 2
     assert view.selected() == []
 
@@ -174,9 +194,9 @@ def test_show_is_idempotent_and_quiet(qtbot: Any) -> None:
 def test_new_ports_rebuild_the_node(qtbot: Any) -> None:
     view = make(qtbot)
     old = view._shown["c"].view
-    ns = nodes()
-    ns[1] = replace(ns[1], outputs=("out", "else"))
-    view.show(ns, [*LINKS, LinkSpec("c", "else", "m", "in")])
+    node_specs = nodes()
+    node_specs[1] = replace(node_specs[1], outputs=("out", "else"))
+    view.show(node_specs, [*LINKS, LinkSpec("c", "else", "m", "in")])
     assert view._shown["c"].view is not old and "else" in view._shown["c"].outs
     assert len(pipes(view)) == 3
 
@@ -194,17 +214,20 @@ def test_a_bad_spec_is_refused_before_anything_is_drawn(qtbot: Any) -> None:
 
 def test_roles_colour_the_nodes(qtbot: Any) -> None:
     view = make(qtbot)
-    colours = {i: tuple(s.view.border_color) for i, s in view._shown.items()}
+    colours = {
+        block_id: tuple(shown_node.view.border_color)
+        for block_id, shown_node in view._shown.items()
+    }
     assert len(set(colours.values())) == 3
     view.set_roles({})
-    assert len({tuple(s.view.border_color) for s in view._shown.values()}) == 1
+    assert len({tuple(shown_node.view.border_color) for shown_node in view._shown.values()}) == 1
 
 
 # ---- intents ------------------------------------------------------------------------------- #
 
 
 def test_drag_a_link(qtbot: Any) -> None:
-    view = make(qtbot, ls=[LINKS[0]])
+    view = make(qtbot, link_specs=[LINKS[0]])
     rec = Rec(view, qtbot)
     drag(view, port_at(view, "c", "out"), port_at(view, "m", "in"))
     assert rec.got() == [("link_requested", ("c", "out", "m", "in"))]
@@ -214,14 +237,14 @@ def test_drag_a_link(qtbot: Any) -> None:
 
 
 def test_drag_a_link_from_the_input_side(qtbot: Any) -> None:
-    view = make(qtbot, ls=[])
+    view = make(qtbot, link_specs=[])
     rec = Rec(view, qtbot)
     drag(view, port_at(view, "c", "in"), port_at(view, "t", "out"))
     assert rec.got() == [("link_requested", ("t", "out", "c", "in"))]
 
 
 def test_an_accepted_link_is_drawn(qtbot: Any) -> None:
-    view = make(qtbot, ls=[LINKS[0]])
+    view = make(qtbot, link_specs=[LINKS[0]])
     view.link_requested.connect(lambda *a: view.show(nodes(), [*view._links, LinkSpec(*a)]))
     drag(view, port_at(view, "c", "out"), port_at(view, "m", "in"))
     qtbot.wait(20)
@@ -240,7 +263,9 @@ def test_drag_a_wire_off_is_an_unlink_and_a_refusal_puts_it_back(qtbot: Any) -> 
     view = make(qtbot)
     rec = Rec(view, qtbot)
     pipe = view._pipes()[LINKS[1]]
-    mid = at(view, pipe.path().pointAtPercent(0.7))  # nearer the input end: that end is picked up
+    mid = view_point(
+        view, pipe.path().pointAtPercent(0.7)
+    )  # nearer the input end: that end is picked up
     drag(view, mid, mid + QPoint(0, 150))
     assert rec.got() == [("unlink_requested", ("c", "out", "m", "in"))]
     assert pipes(view) == set(LINKS)  # the owner said nothing: the wire is back
@@ -253,7 +278,7 @@ def spare() -> list[NodeSpec]:
 
 def reroute(view: GraphView) -> None:
     """Picks up the c to m wire at its m end and drops it on x."""
-    mid = at(view, view._pipes()[LINKS[1]].path().pointAtPercent(0.7))
+    mid = view_point(view, view._pipes()[LINKS[1]].path().pointAtPercent(0.7))
     drag(view, mid, port_at(view, "x", "in"))
 
 
@@ -290,7 +315,7 @@ def test_an_accepted_unlink_stays_gone(qtbot: Any) -> None:
     view = make(qtbot)
     view.unlink_requested.connect(lambda *a: view.show(nodes(), [LINKS[0]]))
     pipe = view._pipes()[LINKS[1]]
-    mid = at(view, pipe.path().pointAtPercent(0.7))
+    mid = view_point(view, pipe.path().pointAtPercent(0.7))
     drag(view, mid, mid + QPoint(0, 150))
     qtbot.wait(20)
     assert pipes(view) == {LINKS[0]}
@@ -299,10 +324,10 @@ def test_an_accepted_unlink_stays_gone(qtbot: Any) -> None:
 def test_drag_a_node(qtbot: Any) -> None:
     view = make(qtbot)
     rec = Rec(view, qtbot)
-    a = title_at(view, "c")
-    drag(view, a, a + QPoint(40, 60))
+    title = title_at(view, "c")
+    drag(view, title, title + QPoint(40, 60))
     got = rec.got()
-    moved = [c for c in got if c[0] == "moved"]
+    moved = [call for call in got if call[0] == "moved"]
     assert len(moved) == 1 and moved[0][1][0] == "c"
     x, y = moved[0][1][1:]
     assert (x, y) != (300.0, 0.0) and y > 0
@@ -313,11 +338,11 @@ def test_a_click_is_not_a_move_and_a_group_drag_moves_each_node_once(qtbot: Any)
     view = make(qtbot)
     rec = Rec(view, qtbot)
     QTest.mouseClick(view.viewer.viewport(), LEFT, NONE, title_at(view, "c"))
-    assert [c for c in rec.got() if c[0] == "moved"] == []
+    assert [call for call in rec.got() if call[0] == "moved"] == []
     view.select(["c", "m"])
-    a = title_at(view, "c")
-    drag(view, a, a + QPoint(0, 50))
-    moved = [c[1][0] for c in rec.got() if c[0] == "moved"]
+    title = title_at(view, "c")
+    drag(view, title, title + QPoint(0, 50))
+    moved = [call[1][0] for call in rec.got() if call[0] == "moved"]
     assert sorted(moved) == ["c", "m"]
 
 
@@ -325,13 +350,15 @@ def test_an_accepted_move_stays(qtbot: Any) -> None:
     view = make(qtbot)
     placed: list[tuple[float, float]] = []
 
-    def take(i: str, x: float, y: float) -> None:
+    def take(index: str, x: float, y: float) -> None:
         placed.append((x, y))
-        view.show([replace(n, at=(x, y)) if n.id == i else n for n in nodes()], LINKS)
+        view.show(
+            [replace(node, at=(x, y)) if node.id == index else node for node in nodes()], LINKS
+        )
 
     view.moved.connect(take)
-    a = title_at(view, "c")
-    drag(view, a, a + QPoint(40, 60))
+    title = title_at(view, "c")
+    drag(view, title, title + QPoint(40, 60))
     qtbot.wait(20)
     assert len(placed) == 1 and view._shown["c"].view.xy_pos == list(placed[0])
 
@@ -343,7 +370,9 @@ def test_delete_key(qtbot: Any) -> None:
     view.viewer.setFocus()
     QTest.keyClick(view.viewer, Qt.Key.Key_Delete)
     got = rec.got()
-    assert [c for c in got if c[0] == "delete_requested"] == [("delete_requested", (["c", "m"],))]
+    assert [call for call in got if call[0] == "delete_requested"] == [
+        ("delete_requested", (["c", "m"],))
+    ]
     assert len(view._shown) == 3  # nothing is deleted until the owner says
 
 
@@ -359,12 +388,12 @@ def test_delete_key_on_a_wire(qtbot: Any) -> None:
 def test_pick(qtbot: Any) -> None:
     view = make(qtbot)
     rec = Rec(view, qtbot)
-    vp = view.viewer.viewport()
-    QTest.mouseClick(vp, LEFT, NONE, title_at(view, "t"))
+    viewport = view.viewer.viewport()
+    QTest.mouseClick(viewport, LEFT, NONE, title_at(view, "t"))
     assert rec.got() == [("picked", ("t",))]
-    QTest.mouseClick(vp, LEFT, NONE, title_at(view, "m"))
+    QTest.mouseClick(viewport, LEFT, NONE, title_at(view, "m"))
     assert rec.got() == [("picked", ("m",))]
-    QTest.mouseClick(vp, LEFT, NONE, at(view, QPointF(300, 400)))
+    QTest.mouseClick(viewport, LEFT, NONE, view_point(view, QPointF(300, 400)))
     assert rec.got() == [("picked", (None,))]
 
 
@@ -383,15 +412,15 @@ def size(view: GraphView, node: str) -> tuple[float, float]:
 
 def test_a_node_is_as_wide_as_its_least_and_as_tall_as_its_summary(qtbot: Any) -> None:
     view = make(qtbot)
-    assert all(size(view, i)[0] == NODE_W for i in "tcm")
+    assert all(size(view, index)[0] == NODE_W for index in "tcm")
     none, one = size(view, "t")[1], size(view, "c")[1]
-    ns = nodes()
-    ns[1] = replace(ns[1], summary=LONG)
-    view.show(ns, LINKS)
+    node_specs = nodes()
+    node_specs[1] = replace(node_specs[1], summary=LONG)
+    view.show(node_specs, LINKS)
     two = size(view, "c")[1]
     assert none <= one < two and size(view, "c")[0] == NODE_W
-    ns[1] = replace(ns[1], summary="x " * 400)
-    view.show(ns, LINKS)
+    node_specs[1] = replace(node_specs[1], summary="x " * 400)
+    view.show(node_specs, LINKS)
     assert size(view, "c")[1] == two, "no more than two lines"
 
 
@@ -401,20 +430,20 @@ def test_the_summary_wraps_to_two_lines_and_elides() -> None:
     assert wrap("", metrics, 100) == [] and wrap("short", metrics, 100) == ["short"]
     lines = wrap(LONG, metrics, 120)
     assert len(lines) == 2 and lines[1].endswith("\u2026") and lines[0].startswith("a summary")
-    assert all(metrics.horizontalAdvance(ln) <= 120 for ln in lines)
+    assert all(metrics.horizontalAdvance(line) <= 120 for line in lines)
     assert wrap("unbreakable" * 30, metrics, 100)[0].endswith("\u2026")
 
 
 def test_a_redraw_keeps_the_node_sizes_when_zoomed_out(qtbot: Any) -> None:
     view = make(qtbot)
-    before = {i: size(view, i) for i in "tcm"}
+    before = {index: size(view, index) for index in "tcm"}
     view.viewer.scale(0.15, 0.15)
     view.grab()  # a paint: NodeGraphQt draws a small node as a box, and a redraw must not follow
-    ns = nodes()
-    ns[1] = replace(ns[1], summary="below 0.1")
-    ns[2] = replace(ns[2], summary="4 times", title="Spin")
-    view.show(ns, LINKS)
-    assert {i: size(view, i) for i in before} == before
+    node_specs = nodes()
+    node_specs[1] = replace(node_specs[1], summary="below 0.1")
+    node_specs[2] = replace(node_specs[2], summary="4 times", title="Spin")
+    view.show(node_specs, LINKS)
+    assert {index: size(view, index) for index in before} == before
 
 
 def test_the_palette_creates(qtbot: Any) -> None:
@@ -424,7 +453,7 @@ def test_the_palette_creates(qtbot: Any) -> None:
         [("Triggers", [("hit", "On hit", "when hit")]), ("Moves", [("m", "Move", "a move")])]
     )
     menu = view.viewer.context_menus()["graph"]
-    groups = [a.text() for a in menu.actions()]
+    groups = [action.text() for action in menu.actions()]
     assert groups == ["Triggers", "Moves"]
     act = menu.actions()[0].menu().actions()[0]
     assert (act.text(), act.toolTip()) == ("On hit", "when hit")
@@ -437,14 +466,14 @@ def test_the_palette_creates(qtbot: Any) -> None:
     assert (name, kind) == ("create_requested", "hit")
     assert (x, y) == pytest.approx((want.x(), want.y()), abs=1.0)
     view.set_palette([("Only", [("a", "A", "tip")])])
-    assert [a.text() for a in menu.actions()] == ["Only"]
+    assert [action.text() for action in menu.actions()] == ["Only"]
 
 
 def test_the_undo_stack_stays_empty(qtbot: Any) -> None:
     view = make(qtbot)
     drag(view, port_at(view, "c", "out"), port_at(view, "m", "in"))
-    a = title_at(view, "c")
-    drag(view, a, a + QPoint(30, 30))
+    title = title_at(view, "c")
+    drag(view, title, title + QPoint(30, 30))
     view.show([*nodes(), NodeSpec("x", "X", "move", (0, 300))], [])
     qtbot.wait(20)
     stack = view._graph.undo_stack()
@@ -485,23 +514,23 @@ HERE = QPoint(500, 200)
 
 def scroll(
     view: GraphView,
-    dx: int,
-    dy: int,
+    delta_x: int,
+    delta_y: int,
     *,
     pad: bool = True,
     pixels: bool = True,
     keys: Qt.KeyboardModifier = NONE,
 ) -> None:
     """A wheel event over the canvas: a touchpad's (pixels, a phase) or a mouse wheel's."""
-    vp = view.viewer.viewport()
+    viewport = view.viewer.viewport()
     phase = Qt.ScrollPhase.ScrollUpdate if pad else Qt.ScrollPhase.NoScrollPhase
-    px = QPoint(dx, dy) if pad and pixels else QPoint()
+    pixel_delta = QPoint(delta_x, delta_y) if pad and pixels else QPoint()
     device = PAD if pad else QPointingDevice.primaryPointingDevice()
-    ev = QWheelEvent(
+    event = QWheelEvent(
         QPointF(HERE),
-        QPointF(vp.mapToGlobal(HERE)),
-        px,
-        QPoint(dx, dy),
+        QPointF(viewport.mapToGlobal(HERE)),
+        pixel_delta,
+        QPoint(delta_x, delta_y),
         Qt.MouseButton.NoButton,
         keys,
         phase,
@@ -509,65 +538,65 @@ def scroll(
         Qt.MouseEventSource.MouseEventNotSynthesized,
         device,
     )
-    QApplication.sendEvent(vp, ev)
+    QApplication.sendEvent(viewport, event)
 
 
-def pinch(view: GraphView, by: float) -> None:
+def pinch(view: GraphView, factor: float) -> None:
     pos = QPointF(HERE)
     glob = QPointF(view.viewer.viewport().mapToGlobal(HERE))
-    ev = QNativeGestureEvent(
-        Qt.NativeGestureType.ZoomNativeGesture, PAD, 2, pos, pos, glob, by, QPointF()
+    event = QNativeGestureEvent(
+        Qt.NativeGestureType.ZoomNativeGesture, PAD, 2, pos, pos, glob, factor, QPointF()
     )
-    QApplication.sendEvent(view.viewer.viewport(), ev)
+    QApplication.sendEvent(view.viewer.viewport(), event)
 
 
 def look(view: GraphView) -> tuple[float, float, float]:
     """The scale, and the scene point under the canvas's centre."""
-    v = view.viewer
-    c = v.mapToScene(v.viewport().rect().center())
-    return v.transform().m11(), c.x(), c.y()
+    viewer = view.viewer
+    centre = viewer.mapToScene(viewer.viewport().rect().center())
+    return viewer.transform().m11(), centre.x(), centre.y()
 
 
 def test_two_finger_scroll_pans(qtbot: Any) -> None:
     view = make(qtbot)
     rec = Rec(view, qtbot)
-    s, x, y = look(view)
+    shown_node, x, y = look(view)
     scroll(view, 40, -30)
-    assert look(view) == pytest.approx((s, x - 40 / s, y + 30 / s))
+    assert look(view) == pytest.approx((shown_node, x - 40 / shown_node, y + 30 / shown_node))
     assert rec.got() == [], "a pan is no edit"
 
 
 def test_a_touchpad_scroll_of_angles_pans_too(qtbot: Any) -> None:
     view = make(qtbot)
-    s, x, y = look(view)
+    shown_node, x, y = look(view)
     scroll(view, 60, 0, pixels=False)
-    s2, x2, y2 = look(view)
-    assert (s2, y2) == pytest.approx((s, y)) and x2 < x
+    shown_after, x_after, y_after = look(view)
+    assert (shown_after, y_after) == pytest.approx((shown_node, y)) and x_after < x
 
 
 def test_a_mouse_wheel_zooms(qtbot: Any) -> None:
     view = make(qtbot)
-    s = look(view)[0]
+    shown_node = look(view)[0]
     scroll(view, 0, 120, pad=False)
-    assert look(view)[0] > s
+    assert look(view)[0] > shown_node
     scroll(view, 0, -240, pad=False)
-    assert look(view)[0] < s
+    assert look(view)[0] < shown_node
 
 
 def test_ctrl_scroll_zooms_on_a_touchpad(qtbot: Any) -> None:
     view = make(qtbot)
-    s = look(view)[0]
+    shown_node = look(view)[0]
     scroll(view, 0, 40, keys=Qt.KeyboardModifier.ControlModifier)
-    assert look(view)[0] > s
+    assert look(view)[0] > shown_node
 
 
 def test_a_pinch_zooms(qtbot: Any) -> None:
     view = make(qtbot)
-    s = look(view)[0]
+    shown_node = look(view)[0]
     pinch(view, 0.25)
-    assert look(view)[0] == pytest.approx(s * 1.25)
+    assert look(view)[0] == pytest.approx(shown_node * 1.25)
     pinch(view, -0.2)
-    assert look(view)[0] == pytest.approx(s * 1.25 * 0.8)
+    assert look(view)[0] == pytest.approx(shown_node * 1.25 * 0.8)
 
 
 def test_zoom_keeps_to_its_limits(qtbot: Any) -> None:
@@ -590,7 +619,9 @@ def test_the_first_show_frames_the_nodes_and_later_ones_do_not(qtbot: Any) -> No
     qtbot.waitExposed(view)
     view.show(nodes(), LINKS)
     seen = view.viewer.mapToScene(view.viewer.viewport().rect()).boundingRect()
-    assert all(seen.contains(s.view.sceneBoundingRect()) for s in view._shown.values())
+    assert all(
+        seen.contains(shown_node.view.sceneBoundingRect()) for shown_node in view._shown.values()
+    )
     view.viewer.set_zoom(0.3)
     zoom = view.viewer.get_zoom()
     view.show([*nodes(), NodeSpec("far", "Far", "move", (9000, 9000))], LINKS)
@@ -606,38 +637,40 @@ def test_a_view_shown_late_frames_when_it_is_shown(qtbot: Any) -> None:
     qtbot.waitExposed(view)
     qtbot.wait(20)
     seen = view.viewer.mapToScene(view.viewer.viewport().rect()).boundingRect()
-    assert all(seen.contains(s.view.sceneBoundingRect()) for s in view._shown.values())
+    assert all(
+        seen.contains(shown_node.view.sceneBoundingRect()) for shown_node in view._shown.values()
+    )
 
 
 def test_show_80_nodes_is_cheap_after_the_first_time(qtbot: Any) -> None:
     """About 2 ms where it was measured (the first build, 0.2 s); the bound is a guard against
     anything that grows with the square."""
-    ns = [
+    node_specs = [
         NodeSpec(
-            f"n{i}",
-            f"Node {i}",
-            "condition" if i % 3 else "move",
-            (i % 10 * 300.0, i // 10 * 200.0),
+            f"n{index}",
+            f"Node {index}",
+            "condition" if index % 3 else "move",
+            (index % 10 * 300.0, index // 10 * 200.0),
             ("in",),
             ("out",),
             "above 0.5",
         )
-        for i in range(80)
+        for index in range(80)
     ]
-    ls = [LinkSpec(f"n{i}", "out", f"n{i + 1}", "in") for i in range(79)]
+    link_specs = [LinkSpec(f"n{index}", "out", f"n{index + 1}", "in") for index in range(79)]
     view = GraphView()
     qtbot.addWidget(view)
     view.resize(1000, 600)
     view.show()
     qtbot.waitExposed(view)
-    view.show(ns, ls)
-    t0 = time.perf_counter()
-    view.show(ns, ls)
-    again = time.perf_counter() - t0
-    ns[7] = replace(ns[7], summary="below 0.1", badge="3")
-    t0 = time.perf_counter()
-    view.show(ns, ls)
-    one = time.perf_counter() - t0
+    view.show(node_specs, link_specs)
+    start_time = time.perf_counter()
+    view.show(node_specs, link_specs)
+    again = time.perf_counter() - start_time
+    node_specs[7] = replace(node_specs[7], summary="below 0.1", badge="3")
+    start_time = time.perf_counter()
+    view.show(node_specs, link_specs)
+    one = time.perf_counter() - start_time
     assert again < 0.25 and one < 0.25
 
 
@@ -650,8 +683,8 @@ def test_settled_follows_the_intents_of_a_gesture(qtbot: Any) -> None:
     qtbot.wait(20)
     assert calls == ["unlink_requested", "link_requested", "settled"]
     calls.clear()
-    a = title_at(view, "c")
-    drag(view, a, a + QPoint(30, 30))
+    title = title_at(view, "c")
+    drag(view, title, title + QPoint(30, 30))
     qtbot.wait(20)
     assert calls == ["settled"]
 
@@ -660,7 +693,7 @@ def test_the_owner_may_show_when_settled(qtbot: Any) -> None:
     view = make(qtbot)
     view.settled.connect(lambda: view.show(nodes(), [LINKS[0]]))
     pipe = view._pipes()[LINKS[1]]
-    mid = at(view, pipe.path().pointAtPercent(0.7))
+    mid = view_point(view, pipe.path().pointAtPercent(0.7))
     drag(view, mid, mid + QPoint(0, 150))
     qtbot.wait(20)
     assert pipes(view) == {LINKS[0]}
@@ -673,7 +706,7 @@ def test_the_canvas_takes_a_colour_and_frames_nodes(qtbot: Any) -> None:
     assert tuple(scene.background_color) == (26, 51, 77) and tuple(scene.grid_color) != (26, 51, 77)
     view.set_canvas((0.9, 0.9, 0.9, 1.0))
     assert sum(scene.grid_color) < sum(scene.background_color), "a darker grid on a light canvas"
-    view.viewer.zoom_to_nodes([s.view for s in view._shown.values()])
+    view.viewer.zoom_to_nodes([shown_node.view for shown_node in view._shown.values()])
     view.frame(["m"])
     centre = view.viewer.mapToScene(view.viewer.viewport().rect().center())
     node = view._shown["m"].view
@@ -685,9 +718,11 @@ def test_a_nodes_tip_shows_over_its_title(qtbot: Any) -> None:
     view = make(qtbot)
     item = view._shown["m"].view
     assert item.text_item.toolTip() == ""
-    vp = view.viewer.viewport()
+    viewport = view.viewer.viewport()
     where = view.viewer.mapFromScene(item.mapToScene(QPointF(item.width / 2, 8)))
-    QApplication.sendEvent(vp, QHelpEvent(QEvent.Type.ToolTip, where, vp.mapToGlobal(where)))
+    QApplication.sendEvent(
+        viewport, QHelpEvent(QEvent.Type.ToolTip, where, viewport.mapToGlobal(where))
+    )
     qtbot.wait(20)
     assert QToolTip.text() == "spins"
     QToolTip.hideText()
@@ -697,7 +732,7 @@ def test_faded_links_are_drawn_back_and_come_forward_again(qtbot: Any) -> None:
     view = make(qtbot)
 
     def ops() -> dict[LinkSpec, float]:
-        return {w: p.opacity() for w, p in view._pipes().items()}
+        return {wire: pipe.opacity() for wire, pipe in view._pipes().items()}
 
     assert set(ops().values()) == {1.0}
     view.show(nodes(), LINKS, faded=[LINKS[0]])

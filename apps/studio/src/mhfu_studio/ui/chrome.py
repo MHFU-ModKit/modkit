@@ -77,7 +77,7 @@ class TitleBar(QWidget):
         lay.setSpacing(12)
         lay.addWidget(kit.label("MHFU Studio", role="title", wrap=False))
         self.switcher = kit.Segmented(
-            [(n, n.capitalize()) for n in studio.names],
+            [(name, name.capitalize()) for name in studio.names],
             tip=SWITCH_TIP,
             on=self._switch,
             current=studio.active.name,
@@ -103,66 +103,66 @@ class TitleBar(QWidget):
         lay.addWidget(self.send)
         self.buttons: list[QToolButton] = []
         if not native:
-            for icon, tip, on in (
+            for icon, tip, callback in (
                 ("ph.minus", "Minimises the window", win.showMinimized),
                 ("ph.square", "Maximises the window, or gives it back its size", self._zoom),
                 ("ph.x", "Closes the studio; it asks first about unsaved edits", win.close),
             ):
-                b = kit.icon_button(icon, tip=tip, on=on)
-                lay.addWidget(b)
-                self.buttons.append(b)
+                button = kit.icon_button(icon, tip=tip, on=callback)
+                lay.addWidget(button)
+                self.buttons.append(button)
 
     def _switch(self, name: str) -> None:
         self.studio.act(f"switch to {name}", lambda: self.studio.switch(name))()
 
     def _zoom(self) -> None:
-        w = self.window()
-        if w.isMaximized():
-            w.showNormal()
+        window = self.window()
+        if window.isMaximized():
+            window.showNormal()
         else:
-            w.showMaximized()
+            window.showMaximized()
 
     def sync(self) -> None:
-        ws = self.studio.active
-        self.switcher.set(ws.name)
-        self.doc.setText(doc_name(ws))
-        dirty = ws.document is not None and ws.document.dirty
+        workspace = self.studio.active
+        self.switcher.set(workspace.name)
+        self.doc.setText(doc_name(workspace))
+        dirty = workspace.document is not None and workspace.document.dirty
         self.chip.setText("● unsaved" if dirty else "")
 
-    def showEvent(self, e: QShowEvent) -> None:  # noqa: N802
-        super().showEvent(e)
-        h = self.window().windowHandle()
-        if self.native and h is not None and not self._watching:
-            h.safeAreaMarginsChanged.connect(self._fit)
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
+        window_handle = self.window().windowHandle()
+        if self.native and window_handle is not None and not self._watching:
+            window_handle.safeAreaMarginsChanged.connect(self._fit)
             self._watching = True
             self._fit()
 
     def _fit(self, *_: object) -> None:
         """As tall as the native title area, so the traffic lights sit centred in the bar."""
-        h = self.window().windowHandle()
-        top = h.safeAreaMargins().top() if h is not None else 0
+        window_handle = self.window().windowHandle()
+        top = window_handle.safeAreaMargins().top() if window_handle is not None else 0
         self.setFixedHeight(top if top > 0 else MAC_HEIGHT)
 
-    def mousePressEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        h = self.window().windowHandle()
-        if e.button() == Qt.MouseButton.LeftButton and h is not None:
-            h.startSystemMove()
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        window_handle = self.window().windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and window_handle is not None:
+            window_handle.startSystemMove()
         else:
-            super().mousePressEvent(e)
+            super().mousePressEvent(event)
 
-    def mouseDoubleClickEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        if e.button() == Qt.MouseButton.LeftButton:
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
             self._zoom()
 
 
 def _cursor(edges: Qt.Edge) -> Qt.CursorShape:
-    e, c = Qt.Edge, Qt.CursorShape
-    across = bool(edges & (e.LeftEdge | e.RightEdge))
-    along = bool(edges & (e.TopEdge | e.BottomEdge))
+    edge, cursor = Qt.Edge, Qt.CursorShape
+    across = bool(edges & (edge.LeftEdge | edge.RightEdge))
+    along = bool(edges & (edge.TopEdge | edge.BottomEdge))
     if across and along:
-        falling = edges in (e.LeftEdge | e.TopEdge, e.RightEdge | e.BottomEdge)
-        return c.SizeFDiagCursor if falling else c.SizeBDiagCursor
-    return c.SizeHorCursor if across else c.SizeVerCursor
+        falling = edges in (edge.LeftEdge | edge.TopEdge, edge.RightEdge | edge.BottomEdge)
+        return cursor.SizeFDiagCursor if falling else cursor.SizeBDiagCursor
+    return cursor.SizeHorCursor if across else cursor.SizeVerCursor
 
 
 class Grip(QWidget):
@@ -173,10 +173,10 @@ class Grip(QWidget):
         self.edges = edges
         self.setCursor(_cursor(edges))
 
-    def mousePressEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        h = self.window().windowHandle()
-        if e.button() == Qt.MouseButton.LeftButton and h is not None:
-            h.startSystemResize(self.edges)
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        window_handle = self.window().windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and window_handle is not None:
+            window_handle.startSystemResize(self.edges)
 
 
 class Grips(QObject):
@@ -185,36 +185,56 @@ class Grips(QObject):
     def __init__(self, win: QWidget) -> None:
         super().__init__(win)
         self.win = win
-        e = Qt.Edge
+        edge = Qt.Edge
         self.grips = [
             Grip(win, edges)
             for edges in (
-                e.LeftEdge,
-                e.RightEdge,
-                e.TopEdge,
-                e.BottomEdge,
-                e.LeftEdge | e.TopEdge,
-                e.RightEdge | e.TopEdge,
-                e.LeftEdge | e.BottomEdge,
-                e.RightEdge | e.BottomEdge,
+                edge.LeftEdge,
+                edge.RightEdge,
+                edge.TopEdge,
+                edge.BottomEdge,
+                edge.LeftEdge | edge.TopEdge,
+                edge.RightEdge | edge.TopEdge,
+                edge.LeftEdge | edge.BottomEdge,
+                edge.RightEdge | edge.BottomEdge,
             )
         ]
         win.installEventFilter(self)
 
-    def eventFilter(self, obj: QObject, ev: QEvent) -> bool:  # noqa: N802
-        if ev.type() in (QEvent.Type.Resize, QEvent.Type.WindowStateChange, QEvent.Type.Show):
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.WindowStateChange, QEvent.Type.Show):
             self.place()
         return False
 
     def place(self) -> None:
-        w, h, g = self.win.width(), self.win.height(), GRIP
+        width, height, grip_size = self.win.width(), self.win.height(), GRIP
         free = not (self.win.isMaximized() or self.win.isFullScreen())
-        e = Qt.Edge
+        edge = Qt.Edge
         for grip in self.grips:
-            x = 0 if grip.edges & e.LeftEdge else w - g if grip.edges & e.RightEdge else g
-            y = 0 if grip.edges & e.TopEdge else h - g if grip.edges & e.BottomEdge else g
-            gw = g if grip.edges & (e.LeftEdge | e.RightEdge) else w - 2 * g
-            gh = g if grip.edges & (e.TopEdge | e.BottomEdge) else h - 2 * g
-            grip.setGeometry(x, y, gw, gh)
+            x = (
+                0
+                if grip.edges & edge.LeftEdge
+                else width - grip_size
+                if grip.edges & edge.RightEdge
+                else grip_size
+            )
+            y = (
+                0
+                if grip.edges & edge.TopEdge
+                else height - grip_size
+                if grip.edges & edge.BottomEdge
+                else grip_size
+            )
+            grip_width = (
+                grip_size
+                if grip.edges & (edge.LeftEdge | edge.RightEdge)
+                else width - 2 * grip_size
+            )
+            grip_height = (
+                grip_size
+                if grip.edges & (edge.TopEdge | edge.BottomEdge)
+                else height - 2 * grip_size
+            )
+            grip.setGeometry(x, y, grip_width, grip_height)
             grip.setVisible(free)
             grip.raise_()

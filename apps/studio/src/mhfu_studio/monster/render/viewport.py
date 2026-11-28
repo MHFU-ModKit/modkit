@@ -35,8 +35,8 @@ BACKGROUND: RGBA = (0.102, 0.110, 0.129, 1.0)
 
 def scene_bounds(scene: Scene) -> Bounds:
     """The bind extent: the geometry, or the joints when there is none."""
-    parts = [Bounds.of(g.positions) for g in scene.groups if g.n_vertices]
-    return Bounds.union(*parts) if parts else Bounds.of(scene.rig.bind_joints)
+    parts = [Bounds.from_points(group.positions) for group in scene.groups if group.n_vertices]
+    return Bounds.union(*parts) if parts else Bounds.from_points(scene.rig.bind_joints)
 
 
 def joint_size(bind: Bounds) -> float:
@@ -70,7 +70,7 @@ class Actor:
 
     def pose(self, clip: Clip | None, frame: float = 0.0) -> None:
         self.clip, self.frame = clip, float(frame)
-        p = pose_at(
+        pose = pose_at(
             self.scene,
             clip,
             frame,
@@ -79,11 +79,11 @@ class Actor:
             speed=self.playback.speed,
             carry=self.carry,
         )
-        self.mesh.set_pose(p)  # bind included: the tail tip moves onto the tail
-        self.skeleton.set_positions(p.joints)
-        for ov in (self.hitboxes, self.attacks):
-            if ov is not None:
-                ov.set_pose(p.world)
+        self.mesh.set_pose(pose)  # bind included: the tail tip moves onto the tail
+        self.skeleton.set_positions(pose.joints)
+        for overlay in (self.hitboxes, self.attacks):
+            if overlay is not None:
+                overlay.set_pose(pose.world)
         if self.hitboxes is not None or self.attacks is not None:
             self.skeleton.set_driven(None if clip is None else clip.driven)
 
@@ -107,17 +107,17 @@ class Actor:
         old = getattr(self, which)
         if old is not None:
             old.release()
-        ov = HitboxOverlay(self.ctx, vols, self.scene.rig.n, palette) if vols else None
-        setattr(self, which, ov)
-        if ov is not None:
+        overlay = HitboxOverlay(self.ctx, vols, self.scene.rig.n, palette) if vols else None
+        setattr(self, which, overlay)
+        if overlay is not None:
             self.repose()
-        return ov
+        return overlay
 
-    def tick(self, dt: float) -> bool:
+    def tick(self, delta_time: float) -> bool:
         if self.clip is None:
             return False
         before = self.playback.phase
-        self.playback.advance(dt)
+        self.playback.advance(delta_time)
         if self.playback.phase == before:
             return False
         self.pose(self.clip, self.playback.phase)
@@ -128,9 +128,9 @@ class Actor:
         return self.mesh.bounds if self.mesh.bounds.radius > 0 else self.bind_bounds
 
     def release(self) -> None:
-        for o in (self.mesh, self.skeleton, self.hitboxes, self.attacks):
-            if o is not None:
-                o.release()
+        for layer in (self.mesh, self.skeleton, self.hitboxes, self.attacks):
+            if layer is not None:
+                layer.release()
         self.hitboxes = self.attacks = None
 
 
@@ -150,13 +150,13 @@ class Reference(Actor):
 
     @property
     def bounds(self) -> Bounds:
-        b = super().bounds
-        return Bounds(b.lo + self.offset, b.hi + self.offset)
+        base_bounds = super().bounds
+        return Bounds(base_bounds.lo + self.offset, base_bounds.hi + self.offset)
 
     def model(self) -> Mat:
-        m = np.eye(4)
-        m[:3, 3] = self.offset
-        return m
+        matrix = np.eye(4)
+        matrix[:3, 3] = self.offset
+        return matrix
 
 
 class MonsterViewport(Viewport):
@@ -183,7 +183,7 @@ class MonsterViewport(Viewport):
         self.point_size = 2.0
         self.actor: Actor | None = None
         self.reference: Reference | None = None
-        self.bind_bounds = Bounds.of(np.zeros((1, 3)))
+        self.bind_bounds = Bounds.from_points(np.zeros((1, 3)))
         #: the host's own volumes for the reference, kept so a reference attached later gets
         #: them: the panels that set them and the one that attaches it run in either order
         self._ref_volumes: dict[str, list[Volume]] = {"hitboxes": [], "attacks": []}
@@ -233,10 +233,10 @@ class MonsterViewport(Viewport):
         return self.actor is not None and self.actor.strip_root
 
     @strip_root.setter
-    def strip_root(self, on: bool) -> None:
-        for a in (self.actor, self.reference):
-            if a is not None:
-                a.strip_root = on
+    def strip_root(self, enabled: bool) -> None:
+        for actor in (self.actor, self.reference):
+            if actor is not None:
+                actor.strip_root = enabled
         self.repose()
 
     def set_scene(self, scene: Scene, *, frame_camera: bool = True, posed: bool = True) -> None:
@@ -246,7 +246,7 @@ class MonsterViewport(Viewport):
         self.bind_bounds = self.actor.bind_bounds
         self._ground.fit(self.bind_bounds)
         self._axes.set(*axes_geometry(self.bind_bounds.radius * 0.6))
-        pts = [g.positions for g in scene.groups if g.n_vertices]
+        pts = [group.positions for group in scene.groups if group.n_vertices]
         cloud = np.concatenate(pts) if pts else scene.rig.bind_joints
         self._points.set(*point_cloud_geometry(cloud))
         if posed:
@@ -274,9 +274,9 @@ class MonsterViewport(Viewport):
             self.actor.pose(clip, frame)
 
     def repose(self) -> None:
-        for a in (self.actor, self.reference):
-            if a is not None:
-                a.repose()
+        for actor in (self.actor, self.reference):
+            if actor is not None:
+                actor.repose()
 
     def play_clip(self, clip: Clip | None, frame: float = 0.0) -> None:
         """The port on `clip` at `frame`; the host beside restarts its clip there, in step."""
@@ -287,27 +287,31 @@ class MonsterViewport(Viewport):
 
     def restart(self) -> None:
         """Both animals back to frame 0."""
-        for a in (self.actor, self.reference):
-            if a is not None:
-                a.playback.rewind()
-                a.pose(a.clip, 0.0)
+        for actor in (self.actor, self.reference):
+            if actor is not None:
+                actor.playback.rewind()
+                actor.pose(actor.clip, 0.0)
 
     def play_pause(self) -> None:
         """The port's transport; a play from the end of a one-shot restarts both."""
-        pb = self.playback
-        if not pb.playing and pb.at_end:
+        playback = self.playback
+        if not playback.playing and playback.at_end:
             self.restart()
-        pb.toggle()
+        playback.toggle()
 
-    def tick(self, dt: float) -> bool:
-        """Advances both transports `dt` real seconds; whether anything re-posed. The host
+    def tick(self, delta_time: float) -> bool:
+        """Advances both transports `delta_time` real seconds; whether anything re-posed. The host
         advances whatever the port does: it is most worth watching when the port has no clip."""
         moved = False
         if self.reference is not None and self.actor is not None:
-            pb, rp = self.actor.playback, self.reference.playback
-            rp.speed, rp.loop, rp.playing = pb.speed, pb.loop, pb.playing
-            moved = self.reference.tick(dt)
-        if self.actor is not None and self.actor.tick(dt):
+            playback, reference_playback = self.actor.playback, self.reference.playback
+            reference_playback.speed, reference_playback.loop, reference_playback.playing = (
+                playback.speed,
+                playback.loop,
+                playback.playing,
+            )
+            moved = self.reference.tick(delta_time)
+        if self.actor is not None and self.actor.tick(delta_time):
             moved = True
         return moved
 
@@ -323,9 +327,9 @@ class MonsterViewport(Viewport):
     def _set(self, which: str, vols: list[Volume], palette: Palette) -> HitboxOverlay | None:
         if self.actor is None:
             return None
-        ov = self.actor.overlay(which, vols, palette)
-        setattr(self, f"show_{which}", ov is not None)
-        return ov
+        overlay = self.actor.overlay(which, vols, palette)
+        setattr(self, f"show_{which}", overlay is not None)
+        return overlay
 
     def clear_hitboxes(self) -> None:
         self._clear("hitboxes")
@@ -354,9 +358,9 @@ class MonsterViewport(Viewport):
         self._ref_volumes[which] = list(vols or [])
         if self.reference is None:
             return None
-        ov = self.reference.overlay(which, self._ref_volumes[which], palette)
+        overlay = self.reference.overlay(which, self._ref_volumes[which], palette)
         self.sync_focus(which)
-        return ov
+        return overlay
 
     def sync_focus(self, which: str = "hitboxes") -> None:
         """The reference shows the same group filter and selection as the port: isolating a
@@ -421,26 +425,26 @@ class MonsterViewport(Viewport):
         return Bounds.union(own, self.reference.bounds)
 
     def draw_scene(self, mvp: Mat) -> None:
-        ctx, a = self.ctx, self.actor
+        ctx, actor = self.ctx, self.actor
         ref = self.reference if self.reference is not None and self.reference.visible else None
-        actors: list[tuple[Actor, Mat]] = [] if a is None else [(a, mvp)]
+        actors: list[tuple[Actor, Mat]] = [] if actor is None else [(actor, mvp)]
         if ref is not None:
             actors.append((ref, mvp @ ref.model()))
         if self.show_mesh:
-            for act, m in actors:
-                act.mesh.render(m, wireframe=self.wireframe)
+            for act, matrix in actors:
+                act.mesh.render(matrix, wireframe=self.wireframe)
         if self.show_skeleton:
             with _xray(ctx, self.skeleton_xray):
-                for act, m in actors:
-                    act.skeleton.render(m)
+                for act, matrix in actors:
+                    act.skeleton.render(matrix)
         if self.show_hitboxes or self.show_attacks:
             with _xray(ctx, self.hitboxes_xray):
                 for which in ("hitboxes", "attacks"):
                     if getattr(self, f"show_{which}"):
-                        for act, m in actors:
-                            ov = getattr(act, which)
-                            if ov is not None:
-                                ov.render(m)
+                        for act, matrix in actors:
+                            overlay = getattr(act, which)
+                            if overlay is not None:
+                                overlay.render(matrix)
         if self.show_points:
             self._points.point_size = self.point_size
             self._points.render(mvp)
@@ -462,21 +466,21 @@ class MonsterViewport(Viewport):
 
     def release(self) -> None:
         self._release_scene()
-        for o in (self._ground, self._axes, self._box, self._points):
-            o.release()
+        for layer in (self._ground, self._axes, self._box, self._points):
+            layer.release()
         super().release()
 
     def __repr__(self) -> str:
         name = self.scene.name if self.scene is not None else "no scene"
-        w, h = self.target.size
-        return f"<MonsterViewport {name} {w}x{h} {self.camera!r}>"
+        width, height = self.target.size
+        return f"<MonsterViewport {name} {width}x{height} {self.camera!r}>"
 
 
 class _xray:
     """Depth testing off inside, when `on`."""
 
-    def __init__(self, ctx: moderngl.Context, on: bool) -> None:
-        self.ctx, self.on = ctx, on
+    def __init__(self, ctx: moderngl.Context, enabled: bool) -> None:
+        self.ctx, self.on = ctx, enabled
 
     def __enter__(self) -> None:
         if self.on:

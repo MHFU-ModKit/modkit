@@ -20,7 +20,7 @@ from mhfu_studio.map.core.scene import ExitRecord, MapScene, Sphere, build, open
 from mhfu_studio.stage.file import StageFile
 from mhp_formats.fu.stage import Collision, Environment, Stage, Tri, TriFlags, build_hits
 from mhp_formats.pmo import Block, Group, Material, Mesh, Pmo
-from mhp_formats.psp.ge import Command, Op, Prim
+from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import BITS16, COLOR_8888, VertexType, quantize_vertices
 from mhp_formats.tmh import Clut, Tmh, TmhImage
 
@@ -34,32 +34,45 @@ FOG = [0x40, 0x60, 0x80, 0xFF]
 Vec3 = tuple[float, float, float]
 
 
-def grid(n: int, at: Vec3, step: float = STEP) -> list[Vec3]:
-    ox, oy, oz = at
-    return [(ox + step * x, oy, oz + step * z) for z in range(n) for x in range(n)]
+def grid(size: int, origin: Vec3, step: float = STEP) -> list[Vec3]:
+    origin_x, origin_y, origin_z = origin
+    return [
+        (origin_x + step * x, origin_y, origin_z + step * z)
+        for z in range(size)
+        for x in range(size)
+    ]
 
 
 def block(grids: Sequence[tuple[int, Vec3]], shade: int = 200, step: float = STEP) -> Block:
     """Grids of n x n vertices in one block, each row of quads one strip."""
     positions: list[Vec3] = []
-    commands = [Command(Op.ORIGIN), Command(Op.BASE), Command(Op.IADDR), Command(Op.VADDR)]
-    vt = VertexType(texture=BITS16, color=COLOR_8888, position=BITS16, index=BITS16)
-    commands += [Command(Op.VTYPE, vt.to_word()), Command(Op.FFACE)]
+    commands = [
+        Command(Opcode.ORIGIN),
+        Command(Opcode.BASE),
+        Command(Opcode.IADDR),
+        Command(Opcode.VADDR),
+    ]
+    vertex_type = VertexType(texture=BITS16, color=COLOR_8888, position=BITS16, index=BITS16)
+    commands += [Command(Opcode.VTYPE, vertex_type.to_word()), Command(Opcode.FFACE)]
     indices: list[int] = []
     uvs: list[tuple[float, float]] = []
-    for n, at in grids:
+    for size, origin in grids:
         base = len(positions)
-        positions += grid(n, at, step)
-        uvs += [(x / (n - 1), z / (n - 1)) for z in range(n) for x in range(n)]
-        for z in range(n - 1):
-            row = [base + i for x in range(n) for i in (z * n + x, (z + 1) * n + x)]
+        positions += grid(size, origin, step)
+        uvs += [(x / (size - 1), z / (size - 1)) for z in range(size) for x in range(size)]
+        for z in range(size - 1):
+            row = [
+                base + index for x in range(size) for index in (z * size + x, (z + 1) * size + x)
+            ]
             commands.append(Command.prim(Prim.TRIANGLE_STRIP, len(row)))
             indices += row
-    commands += [Command(Op.OFFSETADDR), Command(Op.RET)]
-    colours = [(shade, (shade + 7 * i) % 256, 255 - shade, 255) for i in range(len(positions))]
+    commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
+    colours = [
+        (shade, (shade + 7 * index) % 256, 255 - shade, 255) for index in range(len(positions))
+    ]
     plain = VertexType(texture=BITS16, color=COLOR_8888, position=BITS16)
     vertices = quantize_vertices(plain, positions, SCALE, uvs=uvs, colors=colours)
-    vertices.vtype = vt
+    vertices.vtype = vertex_type
     return Block(commands, vertices, indices)
 
 
@@ -83,28 +96,33 @@ def props() -> Pmo:
 
 def bank() -> Tmh:
     """An opaque 8 bpp 16 x 16 and a 4 bpp 32 x 8 whose colour 0 is clear."""
-    pal256 = b"".join(bytes((k, 255 - k, (3 * k) % 256, 255)) for k in range(256))
-    pal16 = b"".join(bytes((16 * k, 128, 255 - 16 * k, 0 if k == 0 else 255)) for k in range(16))
+    pal256 = b"".join(bytes((level, 255 - level, (3 * level) % 256, 255)) for level in range(256))
+    pal16 = b"".join(
+        bytes((16 * level, 128, 255 - 16 * level, 0 if level == 0 else 255)) for level in range(16)
+    )
     return Tmh(
         [
-            TmhImage(5, 16, 16, bytes((7 * k) % 256 for k in range(256)), Clut(3, pal256)),
-            TmhImage(4, 32, 8, bytes((k * 13) % 256 for k in range(128)), Clut(3, pal16)),
+            TmhImage(5, 16, 16, bytes((7 * level) % 256 for level in range(256)), Clut(3, pal256)),
+            TmhImage(4, 32, 8, bytes((level * 13) % 256 for level in range(128)), Clut(3, pal16)),
         ]
     )
 
 
 def floor_tris() -> list[Tri]:
     out = []
-    for x0 in (0.0, 1000.0):
-        a, b = (x0, 0.0, 0.0), (x0 + 1000.0, 0.0, 0.0)
-        c, d = (x0 + 1000.0, 0.0, 2000.0), (x0, 0.0, 2000.0)
-        sink = TriFlags(1, 3, 0) if x0 else TriFlags(0, 3, 0)
-        out += [Tri.from_verts(a, d, c, sink), Tri.from_verts(a, c, b, TriFlags(0, 3, 0))]
+    for x_start in (0.0, 1000.0):
+        near_left, near_right = (x_start, 0.0, 0.0), (x_start + 1000.0, 0.0, 0.0)
+        far_right, far_left = (x_start + 1000.0, 0.0, 2000.0), (x_start, 0.0, 2000.0)
+        sink = TriFlags(1, 3, 0) if x_start else TriFlags(0, 3, 0)
+        out += [
+            Tri.from_verts(near_left, far_left, far_right, sink),
+            Tri.from_verts(near_left, far_right, near_right, TriFlags(0, 3, 0)),
+        ]
     return out
 
 
 def wall_tris() -> list[Tri]:
-    a, b, c, d = (
+    foot_start, top_start, top_end, foot_end = (
         (1500.0, 0.0, 300.0),
         (1500.0, 800.0, 300.0),
         (1500.0, 800.0, 900.0),
@@ -114,7 +132,10 @@ def wall_tris() -> list[Tri]:
             900.0,
         ),
     )
-    return [Tri.from_verts(a, b, c, TriFlags(0, 10, 0)), Tri.from_verts(a, c, d)]
+    return [
+        Tri.from_verts(foot_start, top_start, top_end, TriFlags(0, 10, 0)),
+        Tri.from_verts(foot_start, top_end, foot_end),
+    ]
 
 
 def stage_bytes() -> bytes:
@@ -145,8 +166,8 @@ def game(tmp_path: Path) -> Extracted:
     """An extraction holding st139 and st098, both the synthetic section."""
     data = tmp_path / "game" / "data_files"
     data.mkdir(parents=True)
-    for n in (STAGE, OTHER):
-        (data / f"file_{files.stage_pac(n):05d}.bin").write_bytes(stage_bytes())
+    for stage in (STAGE, OTHER):
+        (data / f"file_{files.stage_pac(stage):05d}.bin").write_bytes(stage_bytes())
     return Extracted(tmp_path / "game")
 
 
@@ -166,9 +187,9 @@ def scene(game: Extracted) -> MapScene:
 
 @pytest.fixture
 def doc_dir(tmp_path: Path) -> Path:
-    d = tmp_path / "doc"
-    d.mkdir()
-    return d
+    folder = tmp_path / "doc"
+    folder.mkdir()
+    return folder
 
 
 @pytest.fixture(scope="module")
