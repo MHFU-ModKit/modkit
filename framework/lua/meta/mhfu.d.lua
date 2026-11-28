@@ -77,8 +77,8 @@ function mhfu.write_u16(addr, v) end
 ---
 ---```lua
 ----- let a forced action's AI tick run again; once, not per tick
----local at = mhfu.entity_at(1) + mhfu.addr.ENTITY.FREEZE_GATE
----mhfu.write_u32(at, mhfu.read_u32(at) & ~(0x100 | 0x10000))
+---local gate_addr = mhfu.entity_at(1) + mhfu.addr.ENTITY.FREEZE_GATE
+---mhfu.write_u32(gate_addr, mhfu.read_u32(gate_addr) & ~(0x100 | 0x10000))
 ---```
 ---@param addr integer
 ---@param v integer
@@ -422,7 +422,7 @@ function mhfu.inject_locate(file_id) end
 ---The controller now.
 ---
 ---```lua
----local pressed, lx, ly = mhfu.buttons()
+---local pressed, stick_x, stick_y = mhfu.buttons()
 ---if pressed & mhfu.CTRL_SELECT ~= 0 then mhfu.log("select held") end
 ---```
 ---@return integer buttons the mhfu.CTRL_* bits held
@@ -530,8 +530,8 @@ function mhfu.em_clear() end
 ---The seam's counters and its last enter-actions.
 ---
 ---```lua
----local st = mhfu.em_status()
----mhfu.log("rule fires " .. st.brain_fires .. ", last pair " .. st.last_main .. "," .. st.last_sub)
+---local status = mhfu.em_status()
+---mhfu.log("rule fires " .. status.brain_fires .. ", last pair " .. status.last_main .. "," .. status.last_sub)
 ---```
 ---@return mhfu.EmStatus
 function mhfu.em_status() end
@@ -703,8 +703,8 @@ function mhfu.on_quest_targets_building(fn, priority) end
 ---Calls fn when a big monster enters the entity registry (5 Hz poll).
 ---
 ---```lua
----mhfu.on_bigmonster_spawn(function(ent, species, slot, hp)
----  mhfu.log(string.format("type %d spawned in slot %d with %d HP", species, slot, hp))
+---mhfu.on_bigmonster_spawn(function(ent, species, slot, health)
+---  mhfu.log(string.format("type %d spawned in slot %d with %d HP", species, slot, health))
 ---end)
 ---```
 ---@param fn fun(ent: integer, species: integer, slot: integer, hp: integer)
@@ -1100,8 +1100,8 @@ function mhfu.on_bigmonster_part_broken(fn, priority) end
 ---Calls fn when a big monster's tail is cut; ev.data is its tail-cut count.
 ---
 ---```lua
----mhfu.on_bigmonster_tail_cut(function(ev)
----  mhfu.log("tail cut " .. ev.data .. " times")
+---mhfu.on_bigmonster_tail_cut(function(event)
+---  mhfu.log("tail cut " .. event.data .. " times")
 ---end)
 ---```
 ---@param fn fun(ev: mhfu.MonsterEvent)
