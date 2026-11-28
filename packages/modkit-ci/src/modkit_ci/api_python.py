@@ -63,8 +63,9 @@ def _where(obj: griffe.Object, head_root: Path) -> tuple[str | None, int | None]
     return path.resolve().relative_to(head_root.resolve()).as_posix(), obj.lineno
 
 
-def _describe(b: griffe.Breakage) -> str:
-    return f"{b.obj.path}: {b.kind.value}" + (f" ({b.details})" if b.details else "")
+def _describe(breakage: griffe.Breakage) -> str:
+    details = f" ({breakage.details})" if breakage.details else ""
+    return f"{breakage.obj.path}: {breakage.kind.value}{details}"
 
 
 def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
@@ -76,11 +77,11 @@ def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
         if new is None:
             out.append(Finding(module.name, "break", f"package {package} was removed"))
             continue
-        before = {p: d for p, _, d in _objects(old)} if old else {}
+        before = {obj_path: documented for obj_path, _, documented in _objects(old)} if old else {}
         if old:
-            for b in griffe.find_breaking_changes(old, new):
-                path, line = _where(b.obj, head_root)
-                out.append(Finding(module.name, "break", _describe(b), path, line))
+            for breakage in griffe.find_breaking_changes(old, new):
+                path, line = _where(breakage.obj, head_root)
+                out.append(Finding(module.name, "break", _describe(breakage), path, line))
         for obj_path, obj, documented in _objects(new):
             if documented:
                 continue

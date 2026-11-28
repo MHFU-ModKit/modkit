@@ -12,7 +12,7 @@ def test_corpus_found():
     assert CORPUS
 
 
-@pytest.mark.parametrize("path", CORPUS, ids=lambda p: p.parent.name)
+@pytest.mark.parametrize("path", CORPUS, ids=lambda path: path.parent.name)
 def test_corpus_loads(path: Path):
     doc = check_file(path)
     assert doc.stages and doc.stage(107).ops is doc.stage(98).ops

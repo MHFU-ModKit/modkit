@@ -18,13 +18,13 @@ FIXTURE = Path(__file__).parent / "fixtures" / "lua"
 
 
 def _archive() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         body = b"#!/bin/sh\n"
         info = tarfile.TarInfo("bin/lua-language-server")
         info.size, info.mode = len(body), 0o755
         tar.addfile(info, io.BytesIO(body))
-    return buf.getvalue()
+    return buffer.getvalue()
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +146,7 @@ def test_unknown_platform_skips_download(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
 def test_pins_cover_both_hosts() -> None:
     assert set(luals.SHA256) == {"linux-x64", "darwin-arm64"}
-    assert all(len(h) == 64 for h in luals.SHA256.values())
+    assert all(len(digest) == 64 for digest in luals.SHA256.values())
 
 
 def test_fixture_doc_is_current(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

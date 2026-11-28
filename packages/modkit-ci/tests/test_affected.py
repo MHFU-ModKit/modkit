@@ -62,17 +62,17 @@ def run(reg: registry.Registry, *files: str) -> affected.Affected:
 
 
 def test_workspace_edges(reg: registry.Registry) -> None:
-    ws = affected.workspace(reg, reg.root / "uv.lock")
-    assert ws["beta-app"] == ("apps/beta", frozenset({"alpha"}))
-    assert ws["sub"][1] == frozenset({"beta-app", "alpha"})
-    assert "requests" not in ws["beta-app"][1]
+    workspace_map = affected.workspace(reg, reg.root / "uv.lock")
+    assert workspace_map["beta-app"] == ("apps/beta", frozenset({"alpha"}))
+    assert workspace_map["sub"][1] == frozenset({"beta-app", "alpha"})
+    assert "requests" not in workspace_map["beta-app"][1]
 
 
 def test_owner_and_dependents(reg: registry.Registry) -> None:
     result = run(reg, "packages/alpha/src/alpha/x.py")
     assert not result.all
     assert result.modules == {"alpha", "beta", "sub", "framework"}
-    assert [u.name for u in result.units] == ["framework", "alpha", "sub", "beta"]
+    assert [unit.name for unit in result.units] == ["framework", "alpha", "sub", "beta"]
 
 
 def test_transitive_dependents(reg: registry.Registry) -> None:
@@ -100,7 +100,7 @@ def test_root_file_means_all(reg: registry.Registry) -> None:
     result = run(reg, "apps/beta/a.py", "pyproject.toml")
     assert result.all
     assert result.modules == {"framework", "alpha", "sub", "beta"}
-    assert {u.name for u in result.units} == {"framework", "alpha", "sub", "beta", "tool"}
+    assert {unit.name for unit in result.units} == {"framework", "alpha", "sub", "beta", "tool"}
 
 
 def test_non_module_member_means_all(reg: registry.Registry) -> None:
@@ -114,14 +114,16 @@ def test_no_files_nothing(reg: registry.Registry) -> None:
 
 
 def test_unit_fields(reg: registry.Registry) -> None:
-    unit = next(u for u in run(reg, "packages/alpha/a").units if u.name == "alpha")
+    unit = next(unit for unit in run(reg, "packages/alpha/a").units if unit.name == "alpha")
     assert unit.tests == "packages/alpha/tests"
     assert unit.packages == ("alpha",)
     assert unit.pyproject == "packages/alpha/pyproject.toml"
-    beta = next(u for u in run(reg, "apps/beta/a").units if u.name == "beta")
+    beta = next(unit for unit in run(reg, "apps/beta/a").units if unit.name == "beta")
     assert beta.qt
-    fw = next(u for u in run(reg, "framework/a").units if u.name == "framework")
-    assert fw.pyproject is None
+    framework_unit = next(
+        unit for unit in run(reg, "framework/a").units if unit.name == "framework"
+    )
+    assert framework_unit.pyproject is None
 
 
 def test_cli_outputs(
@@ -148,14 +150,14 @@ def test_cli_base(
     git_repo: GitRepo, registry_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     files = {
-        p.relative_to(registry_root).as_posix(): p.read_text(encoding="utf-8")
-        for p in registry_root.rglob("*")
-        if p.is_file()
+        path.relative_to(registry_root).as_posix(): path.read_text(encoding="utf-8")
+        for path in registry_root.rglob("*")
+        if path.is_file()
     }
     files |= {
-        f"{p.relative_to(registry_root).as_posix()}/.keep": ""
-        for p in registry_root.rglob("*")
-        if p.is_dir()
+        f"{path.relative_to(registry_root).as_posix()}/.keep": ""
+        for path in registry_root.rglob("*")
+        if path.is_dir()
     }
     files["uv.lock"] = LOCK
     base = git_repo.commit(files, "init")

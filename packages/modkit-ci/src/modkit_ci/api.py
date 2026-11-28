@@ -30,7 +30,7 @@ def affected_modules(reg: registry.Registry, files: list[str]) -> set[str]:
 
     Integration: return `affected.compute(reg, files, reg.root / "uv.lock").modules` here.
     """
-    return {m.name for f in files if (m := reg.owner(f))}
+    return {module.name for file in files if (module := reg.owner(file))}
 
 
 def _module_checks(
@@ -51,7 +51,7 @@ def run(base: str) -> int:
     reg = registry.load()
     merge_base = git.merge_base(base)
     files = git.changed_files(merge_base)
-    changed = {m for f in files if (m := reg.owner(f))}
+    changed = {module for file in files if (module := reg.owner(file))}
     affected = affected_modules(reg, files)
     marked = marked_modules(reg, merge_base)
     results: list[Finding] = []
@@ -65,16 +65,20 @@ def run(base: str) -> int:
                 own=module in changed,
                 dependent=module in changed or module.name in affected,
             )
-    errors = [f for f in results if f.kind == "doc"]
-    errors += [f for f in results if f.kind == "break" and f.module not in marked]
-    accepted = [f for f in results if f.kind == "break" and f.module in marked]
+    errors = [finding for finding in results if finding.kind == "doc"]
+    errors += [
+        finding for finding in results if finding.kind == "break" and finding.module not in marked
+    ]
+    accepted = [
+        finding for finding in results if finding.kind == "break" and finding.module in marked
+    ]
     notices = [
-        Finding(m, "warning", "marked breaking, but no break was found")
-        for m in sorted(marked)
-        if reg.get(m) in changed and not any(f.module == m for f in accepted)
+        Finding(name, "warning", "marked breaking, but no break was found")
+        for name in sorted(marked)
+        if reg.get(name) in changed and not any(finding.module == name for finding in accepted)
     ]
     findings.annotate(errors, "error")
-    findings.annotate([f for f in results if f.kind == "warning"], "warning")
+    findings.annotate([finding for finding in results if finding.kind == "warning"], "warning")
     findings.annotate(accepted, "notice")
     findings.annotate(notices, "notice")
     findings.summary("API check", [*errors, *accepted, *notices])
@@ -87,6 +91,6 @@ def _cmd(args: argparse.Namespace) -> int:
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the `api` command."""
-    p = sub.add_parser("api", help="fail on an unmarked break or a doc finding")
-    p.add_argument("--base", required=True)
-    p.set_defaults(func=_cmd)
+    parser = sub.add_parser("api", help="fail on an unmarked break or a doc finding")
+    parser.add_argument("--base", required=True)
+    parser.set_defaults(func=_cmd)

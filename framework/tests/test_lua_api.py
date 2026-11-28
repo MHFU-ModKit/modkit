@@ -103,7 +103,7 @@ def test_examples_by_function() -> None:
     assert tool.examples(EXAMPLE) == {
         "read_u8": ['local x = mhfu.read_u8(0)\n\nif x then mhfu.log("x") end']
     }
-    assert [e.strip() for e in tool.examples(twice)["read_u8"]][1] == "mhfu.read_u8(1)"
+    assert [example.strip() for example in tool.examples(twice)["read_u8"]][1] == "mhfu.read_u8(1)"
     assert tool.examples(DECL) == {}
 
 

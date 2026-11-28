@@ -47,16 +47,16 @@ def test_clean(loader: None, tmp_path: Path) -> None:
 
 def test_load_fails(loader: None, tmp_path: Path) -> None:
     base = corpus(tmp_path / "b", {"a.txt": "ok\n", "b.txt": "bad\n"})
-    [f] = api_schema.check(module(), base, tmp_path / "h")
-    assert (f.kind, f.path) == ("break", "corpus/b.txt")
-    assert "bad document" in f.message
+    [finding] = api_schema.check(module(), base, tmp_path / "h")
+    assert (finding.kind, finding.path) == ("break", "corpus/b.txt")
+    assert "bad document" in finding.message
 
 
 def test_dump_differs(loader: None, tmp_path: Path) -> None:
     base = corpus(tmp_path / "b", {"a.txt": "ok  \n"})
-    [f] = api_schema.check(module(), base, tmp_path / "h")
-    assert (f.kind, f.path) == ("break", "corpus/a.txt")
-    assert "round-trip" in f.message
+    [finding] = api_schema.check(module(), base, tmp_path / "h")
+    assert (finding.kind, finding.path) == ("break", "corpus/a.txt")
+    assert "round-trip" in finding.message
 
 
 def test_no_dump_skips_round_trip(loader: None, tmp_path: Path) -> None:
@@ -72,17 +72,17 @@ def test_head_only_file_ignored(loader: None, tmp_path: Path) -> None:
 
 def test_loader_gone(loader: None, tmp_path: Path) -> None:
     base = corpus(tmp_path / "b", {"a.txt": "ok\n"})
-    [f] = api_schema.check(module(load="fx_loader:missing"), base, tmp_path / "h")
-    assert f.kind == "break" and "loader is gone" in f.message
+    [finding] = api_schema.check(module(load="fx_loader:missing"), base, tmp_path / "h")
+    assert finding.kind == "break" and "loader is gone" in finding.message
 
 
 def test_repo_corpus_round_trips() -> None:
     reg = registry.load()
     checked = 0
-    for m in reg.modules:
-        for schema in m.schemas:
+    for module in reg.modules:
+        for schema in module.schemas:
             files = api_schema._corpus(schema, reg.root)
-            assert files, f"{m.name} {schema.name}: empty corpus"
+            assert files, f"{module.name} {schema.name}: empty corpus"
             checked += len(files)
-        assert api_schema.check(m, reg.root, reg.root) == []
+        assert api_schema.check(module, reg.root, reg.root) == []
     assert checked
