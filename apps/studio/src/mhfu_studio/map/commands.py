@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from mhfu_studio.cli import Groups
 from mhfu_studio.harness import flags
+from mhfu_studio.map import stage_commands
 
 if TYPE_CHECKING:
     from mhfu.files import Extracted
@@ -81,6 +82,7 @@ def register(groups: Groups) -> None:
     )
     flags.add_flags(render_parser)
     render_parser.set_defaults(run=render)
+    stage_commands.register(groups)
 
 
 def _game(args: argparse.Namespace) -> Extracted:
