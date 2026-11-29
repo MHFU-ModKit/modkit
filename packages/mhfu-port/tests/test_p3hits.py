@@ -2,7 +2,6 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -647,20 +646,19 @@ BRUTE, BRUTE_MODEL = 23, 5248
 ZINOGRE, ZINOGRE_MODEL = 40, 5339
 
 
-def walker(mhp3rd_data: Path, monster: int, model: int) -> tuple[Walk, p3moveset.Moveset]:
-    extracted = Extracted.find(mhp3rd_data)
-    walker = Walk.from_monster(extracted, monster, extracted.read(Source(model=model).anim))
+def walker(p3rd: Extracted, monster: int, model: int) -> tuple[Walk, p3moveset.Moveset]:
+    walker = Walk.from_monster(p3rd, monster, p3rd.read(Source(model=model).anim))
     return walker, walker.moveset
 
 
 @pytest.fixture(scope="module")
-def brute(mhp3rd_data):
-    return walker(mhp3rd_data, BRUTE, BRUTE_MODEL)
+def brute(p3rd):
+    return walker(p3rd, BRUTE, BRUTE_MODEL)
 
 
 @pytest.fixture(scope="module")
-def zinogre(mhp3rd_data):
-    return walker(mhp3rd_data, ZINOGRE, ZINOGRE_MODEL)
+def zinogre(p3rd):
+    return walker(p3rd, ZINOGRE, ZINOGRE_MODEL)
 
 
 def test_brute_hit_block(brute):

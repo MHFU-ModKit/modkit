@@ -14,18 +14,18 @@ from mhfu.em.intel import HostSummary, SpeciesIntel
 from mhfu.files import Extracted
 from mhfu_ai_script import ir
 from mhfu_ai_script.opcodes import BY_NAME
-from mhfu_port import behaviour, build, manifest, mesh
+from mhfu_port import behaviour, build, manifest
+from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
 from mhfu_port.manifest import Manifest
-from mhfu_port.mesh import Part, Skinned
+from mhfu_port.testing import model_pac
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhp_formats import Channel, Clip, Keyframe, Pac, Tmh, TmhImage, Track, fu
-from mhp_formats.anim import quantize
-from mhp_formats.skeleton import Bone, Skeleton
+from mhp_formats import Channel, Clip, Keyframe, Track
 
 shipped = mhfu_fixtures.game
+games = port_fixtures.data
 
 BASE = """
 [port]
@@ -121,49 +121,14 @@ def synthetic_pac() -> bytes:
     """An MHFU model PAC: 3 joints in two parts (0, 0, 1), one textured group of 3 vertices,
     a 2x2 texture; slot 1 plays on both parts and turns joint 1 by 90 degrees about Y by frame 10,
     slot 2 only on part 1."""
-    return _pac()
+    return model_pac()
 
 
 @pytest.fixture
 def carried_pac() -> bytes:
     """`synthetic_pac` as a carried build has it: joint 0's child is the root the engine moves
     by (joint 1), and slot 1 leaves the turn to YAW, so it carries none."""
-    return _pac(carried=True)
-
-
-def _pac(carried: bool = False) -> bytes:
-    bones = [
-        Bone(parent=-1, child=1 if carried else -1, position=(0.0, 0.0, 0.0), stream=0),
-        Bone(parent=0, position=(0.0, 100.0, 0.0), stream=0),
-        Bone(parent=1, position=(0.0, 0.0, 50.0), stream=1),
-    ]
-    skel = Skeleton(bones, [0, 3])
-    verts = [(0.0, 100.0, 0.0), (0.0, 100.0, 50.0), (10.0, 100.0, 0.0)]
-    part = Part(
-        verts,
-        [],
-        [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
-        [],
-        [(0, 1, 2)],
-        [[(1, 1.0)], [(2, 1.0)], [(1, 1.0)]],
-        0,
-    )
-    model = mesh.build([Skinned(part, part.influences)], (256.0, 256.0, 256.0), tip=None)
-    image = TmhImage(3, 2, 2, bytes(range(16)))
-    turn = [Keyframe(0, 0), Keyframe(0 if carried else quantize("rot", 1.5707963), 10)]
-    body = Clip(
-        [Track([Channel(0x008, [Keyframe(0, 0), Keyframe(0, 10)])]), Track([Channel(0x010, turn)])],
-        1,
-    )
-    head = Clip([Track([Channel(0x008, [Keyframe(0, 0), Keyframe(0, 6)])])])
-    anim = fu.Anim([[None, body, None], [None, None, None], [None, head, head]])
-    entries = [skel.to_bytes(), model.to_bytes(), Tmh([image]).to_bytes(), anim.to_bytes()]
-    return Pac(entries).to_bytes()
-
-
-@pytest.fixture(scope="session")
-def games(mhfu_data: Path, mhp3rd_data: Path) -> Data:
-    return Data.find(mhfu_data, mhp3rd_data)
+    return model_pac(carried=True)
 
 
 @pytest.fixture(scope="session")

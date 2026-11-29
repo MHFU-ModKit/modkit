@@ -6,45 +6,14 @@ import sys
 
 import numpy as np
 import pytest
-from mhfu_port import mesh
-from mhfu_port.mesh import Part, Skinned
 from mhfu_port.model import MHFU, MHP3RD, Model, ModelError
-from mhp_formats import Channel, Clip, Keyframe, Pac, Tmh, TmhImage, Track, fu
-from mhp_formats.anim import quantize
-from mhp_formats.skeleton import Bone, Skeleton
+from mhfu_port.testing import model_pac
+from mhp_formats import Pac, fu
 
 BUNDLED = ("model", "fk", "motion", "mesh", "records", "constraints")
 """The modules a Blender extension imports: mhfu's standard-library modules (`mhfu.entries`)
 but not its live chain, whose native wheels the extension cannot bundle."""
 LIVE = ("ppsspp_debug", "psutil", "rabbitizer", "elftools")
-
-
-def synthetic(skeleton_at: int = 0) -> bytes:
-    """3 joints in two parts (0, 0, 1), one textured group of 3 vertices, a 2x2 texture; slot 1
-    plays on both parts and turns joint 1 by 90 degrees about Y by frame 10, slot 2 only on
-    part 1."""
-    bones = [
-        Bone(parent=-1, position=(0.0, 0.0, 0.0), stream=0),
-        Bone(parent=0, position=(0.0, 100.0, 0.0), stream=0),
-        Bone(parent=1, position=(0.0, 0.0, 50.0), stream=1),
-    ]
-    verts = [(0.0, 100.0, 0.0), (0.0, 100.0, 50.0), (10.0, 100.0, 0.0)]
-    uvs = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
-    part = Part(verts, [], uvs, [], [(0, 1, 2)], [[(1, 1.0)], [(2, 1.0)], [(1, 1.0)]], 0)
-    model = mesh.build([Skinned(part, part.influences)], (256.0, 256.0, 256.0), tip=None)
-    turn = [Keyframe(0, 0), Keyframe(quantize("rot", 1.5707963), 10)]
-    still = Track([Channel(0x008, [Keyframe(0, 0), Keyframe(0, 10)])])
-    body = Clip([still, Track([Channel(0x010, turn)])], 1)
-    head = Clip([Track([Channel(0x008, [Keyframe(0, 0), Keyframe(0, 6)])])])
-    anim = fu.Anim([[None, body, None], [None, None, None], [None, head, head]])
-    entries = [
-        Skeleton(bones, [0, 3]).to_bytes(),
-        model.to_bytes(),
-        Tmh([TmhImage(3, 2, 2, bytes(range(16)))]).to_bytes(),
-        anim.to_bytes(),
-    ]
-    entries[0], entries[skeleton_at] = entries[skeleton_at], entries[0]
-    return Pac(entries).to_bytes()
 
 
 def test_bundled_modules_import_without_the_live_chain():
@@ -57,7 +26,7 @@ def test_bundled_modules_import_without_the_live_chain():
 
 
 def test_mhfu():
-    model = Model.from_bytes(synthetic(), "t")
+    model = Model.from_bytes(model_pac(), "t")
     assert model.game == MHFU and model.rig.joint_count == 3 and isinstance(model.anim, fu.Anim)
     (group,) = model.groups
     assert (group.vertex_count, group.face_count, group.material, group.texture) == (3, 1, 0, 0)
@@ -75,7 +44,7 @@ def test_mhfu():
 
 
 def test_names():
-    model = Model.from_bytes(synthetic(), "t")
+    model = Model.from_bytes(model_pac(), "t")
     model.rename({1: ["walk", "amble"]})
     assert (
         model.clip("walk") is model.clip(1) is model.clip("amble") and model.clip(1).name == "amble"
@@ -91,12 +60,12 @@ def test_refused():
     with pytest.raises(ModelError, match="no skeleton"):
         Model.from_bytes(Pac([b"abc" * 8]).to_bytes(), "x")
     with pytest.raises(ModelError, match="the skeleton is entry 1"):
-        Model.from_bytes(synthetic(skeleton_at=1), "x")
+        Model.from_bytes(model_pac(skeleton_at=1), "x")
 
 
 def test_from_path(tmp_path):
     path = tmp_path / "file_09999.bin"
-    path.write_bytes(synthetic())
+    path.write_bytes(model_pac())
     model = Model.from_path(path)
     assert (model.name, model.path, model.pac) == ("file_09999", path, path.read_bytes())
 

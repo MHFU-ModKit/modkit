@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from pathlib import Path
 
 import pytest
 from mhfu.files import Extracted
-from mhfu_port import p3species
+from mhfu_port import fixtures, p3species
 from mhfu_port.brain import p3, p3ops
 from mhfu_port.brain.p3ops import BY_NAME, OPS, Kind
 from mhfu_port.cli import main
+
+extracted = fixtures.p3rd
 
 ROUTINES = {
     "flat": "00 03 02 2f 05 ff",
@@ -227,11 +228,6 @@ def test_render_has_a_line_per_instruction():
     for name in ROUTINES:
         lines = p3.render(brain_of(name), name)
         assert len(lines) - 1 == routine(name).instructions
-
-
-@pytest.fixture(scope="module")
-def extracted(mhp3rd_data: Path) -> Extracted:
-    return Extracted.find(mhp3rd_data)
 
 
 @pytest.fixture(scope="module")

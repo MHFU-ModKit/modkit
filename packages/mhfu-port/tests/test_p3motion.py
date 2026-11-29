@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
-from pathlib import Path
 
 import pytest
+from mhfu.files import Extracted
 from mhfu.memory import Image
 from mhfu_port import p3motion
 from mhfu_port.p3motion import (
@@ -235,15 +235,13 @@ def test_clip_reads_answer_the_cursor_and_the_clips_end():
     assert kinematics.call(p3motion.CURSOR, ()) is None
 
 
-def test_the_zinogres_curves_give_the_numbers_the_donor_walks(mhp3rd_data: Path):
+def test_the_zinogres_curves_give_the_numbers_the_donor_walks(p3rd: Extracted):
     """The somersault's three curves, read from the overlay, at the cursors the research took
     them at (units a frame at a step of 2): the first rows of its table."""
-    from mhfu.files import Extracted
     from mhfu_port.p3species import Species
 
-    extracted = Extracted.find(mhp3rd_data)
-    found = Species.read(extracted).slots[40][0]
-    ovl = extracted.overlay(found.file)
+    found = Species.read(p3rd).slots[40][0]
+    ovl = p3rd.overlay(found.file)
     curve_addresses = (0x09DD9850, 0x09DD96E8, 0x09DD9580)  # noaddr: curves
     x, y, z = (Curve.read(ovl, address) for address in curve_addresses)
     got = {
