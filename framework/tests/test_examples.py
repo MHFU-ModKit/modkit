@@ -11,6 +11,7 @@ import pytest
 from mhfu import addresses
 
 LUA = Path(__file__).parents[1] / "lua"
+PORT_LIBRARY = Path(__file__).parents[1] / "modules" / "port-runtime" / "lib" / "mhfu_port.lua"
 TIGREX, GIADROME, POPO = 0x4B, 0x4D, 0x46
 ENT = addresses.RAM.start + 0x100000
 QUEST = addresses.RAM.start + 0x200000
@@ -131,9 +132,7 @@ def test_ported_brute_reports_section_changes(lua: Any) -> None:
     ]
 
 
-@pytest.mark.skipif(
-    not (LUA / "lib" / "mhfu_port.lua").exists(), reason="lib/mhfu_port.lua not written yet"
-)
+@pytest.mark.skipif(not PORT_LIBRARY.exists(), reason="mhfu_port.lua not written yet")
 def test_ported_brute_loads_on_mhfu_port(lua: Any) -> None:
     mhfu = run(lua, "ported_brute")
     fid, pac, orig = calls(mhfu, "inject_relocate")[0]

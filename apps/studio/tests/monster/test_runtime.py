@@ -228,7 +228,7 @@ def test_only_a_port_with_own_moves_to_derive_is_expanded(make):
 
 
 def test_library():
-    assert runtime.library() == FRAMEWORK / "lua" / "lib" / runtime.LIBRARY
+    assert runtime.library() == FRAMEWORK / "modules" / "port-runtime" / "lib" / runtime.LIBRARY
 
 
 def test_host(intel75):

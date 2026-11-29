@@ -87,13 +87,8 @@ def test_ci_package_means_all() -> None:
 
 def test_port_lua_affects_its_users() -> None:
     reg = registry.load(ROOT)
-    result = affected.compute(reg, ["framework/lua/lib/mhfu_port.lua"], ROOT / "uv.lock")
+    result = affected.compute(
+        reg, ["framework/modules/port-runtime/lib/mhfu_port.lua"], ROOT / "uv.lock"
+    )
     assert not result.all
-    assert {
-        "framework",
-        "mhfu-live",
-        "studio",
-        "monster-ai",
-        "village-npc",
-        "port-runtime",
-    } <= result.modules
+    assert {"port-runtime", "framework", "mhfu-live", "studio"} <= result.modules

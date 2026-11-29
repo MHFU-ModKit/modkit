@@ -66,9 +66,14 @@
       "component": "port-runtime",
       "release-type": "simple",
       "x-modkit": {
+        "api": [
+          "lua"
+        ],
+        "lua": [
+          "framework/modules/port-runtime/lib"
+        ],
         "depends": [
-          "framework",
-          "mhfu"
+          "framework"
         ]
       }
     },
