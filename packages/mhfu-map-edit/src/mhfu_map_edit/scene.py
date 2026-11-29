@@ -204,21 +204,44 @@ class CollisionChunk:
 
 @dataclass
 class ExitRecord:
-    """Walk into the cylinder, land at `dest` in `target` facing `yaw` (0x4000 = 90 deg)."""
+    """Walk into the cylinder, land at `exit.dest` in `exit.target` facing `exit.yaw`
+    (0x4000 = 90 deg)."""
 
     index: int
-    target: int
     target_name: str
-    flag: int
-    trigger: Vec3
-    radius: float
-    height: float
-    dest: Vec3
-    yaw: int
+    exit: mhfu_stage.Exit
 
     @property
     def yaw_degrees(self) -> float:
-        return self.yaw * 360.0 / TURN
+        return self.exit.yaw * 360.0 / TURN
+
+    @property
+    def target(self) -> int:
+        return self.exit.target
+
+    @property
+    def flag(self) -> int:
+        return self.exit.flag
+
+    @property
+    def trigger(self) -> Vec3:
+        return self.exit.trigger
+
+    @property
+    def radius(self) -> float:
+        return self.exit.radius
+
+    @property
+    def height(self) -> float:
+        return self.exit.height
+
+    @property
+    def dest(self) -> Vec3:
+        return self.exit.dest
+
+    @property
+    def yaw(self) -> int:
+        return self.exit.yaw
 
 
 @dataclass
@@ -393,7 +416,7 @@ class MapScene:
             )
         lines.append(f"  textures: {len(self.textures)}")
         for stage_exit in self.exits:
-            lines.append(f"  exit {stage_exit.index} -> {stage_title(stage_exit.target)}")
+            lines.append(f"  exit {stage_exit.index} -> {stage_title(stage_exit.exit.target)}")
         lines += [f"  note: {note}" for note in self.notes]
         return "\n".join(lines)
 
@@ -693,17 +716,7 @@ def open_stage(game: Extracted, stage: int) -> MapScene:
         ids = [tri.flags.surface_id for hits in file.chunks for tri in hits.tris]
         table = overlay.surface_table(count=max(ids) + 1 if ids else 1)
         exits = [
-            ExitRecord(
-                index,
-                stage_exit.target,
-                stage_name(stage_exit.target),
-                stage_exit.flag,
-                stage_exit.trigger,
-                stage_exit.radius,
-                stage_exit.height,
-                stage_exit.dest,
-                stage_exit.yaw,
-            )
+            ExitRecord(index, stage_name(stage_exit.target), stage_exit)
             for index, stage_exit in enumerate(overlay.exits())
         ]
         spheres = [

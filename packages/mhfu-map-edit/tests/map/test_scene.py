@@ -210,7 +210,8 @@ def test_mesh_and_collision_share_a_frame(camp: MapScene):
 
 def test_camp_overlay(camp: MapScene):
     (stage_exit,) = camp.exits
-    assert (stage_exit.target, stage_exit.target_name, stage_exit.trigger, stage_exit.radius) == (
+    record = stage_exit.exit
+    assert (record.target, stage_exit.target_name, record.trigger, record.radius) == (
         99,
         "Snowy area 1",
         (13200.0, 0.0, 13900.0),

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from mhfu import addresses, files
 from mhfu.files import Extracted
 from mhfu.memory import Live, Memory
-from mhfu.testing import write_game
+from mhfu.testing import stage_exit, write_game
 from mhp_formats.fu.stage import (
     BASE,
     GRID_POINTER,
@@ -61,14 +61,10 @@ SECTION_FOG = [0x40, 0x60, 0x80, 0xFF]
 SECTION_EXITS = [
     ExitRecord(
         0,
-        SECTION_OTHER_STAGE,
         "st098",
-        0,
-        (1800.0, 0.0, 1800.0),
-        200.0,
-        300.0,
-        (10.0, 0.0, 10.0),
-        0x4000,
+        stage_exit(
+            SECTION_OTHER_STAGE, (1800.0, 0.0, 1800.0), 200.0, 300.0, (10.0, 0.0, 10.0), 0x4000
+        ),
     )
 ]
 SECTION_SPHERES = [Sphere(24, (600.0, 100.0, 600.0), 150.0)]
