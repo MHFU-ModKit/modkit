@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Qt pieces the monster panels share: the source switch, a volume's form, the no-scene state,
-the see-through switch and the Send hitboxes to game row."""
+"""Qt pieces the monster panels share: the volume panel, the source switch, a volume's form, the
+no-scene state, the see-through switch and the Send hitboxes to game row."""
 
 from __future__ import annotations
 
@@ -129,6 +129,51 @@ def see_through(workspace: MonsterWorkspace, studio: Studio) -> QCheckBox:
 def sync_see_through(box: QCheckBox, workspace: MonsterWorkspace) -> None:
     kit.put(box, workspace.viewport is not None and workspace.viewport.hitboxes_xray)
     box.setEnabled(workspace.viewport is not None)
+
+
+class VolumePanel(kit.Panel):
+    """The Hitboxes and Parts panels' shared frame: the Show section, the page, the tail."""
+
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
+        super().__init__()
+        self.workspace, self.studio = workspace, studio
+        self.page = QWidget()
+        self.lay = QVBoxLayout(self.page)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(8)
+
+    def _act(self, label: str, action: Callable[[], object]) -> None:
+        self.studio.act(label, action)()
+
+    def add_show_section(
+        self,
+        *,
+        tip: str,
+        what: str,
+        on_source: Callable[[str], object],
+        draw_tip: str,
+        on_draw: Callable[[bool], object],
+    ) -> None:
+        """The Show section: whose volumes, whether the view draws them, the see-through switch."""
+        show = kit.Section("Show", tip=tip)
+        self.source = source_switch(self.workspace, what, on_source)
+        self.draw = kit.check("Show in view", tip=draw_tip, on=on_draw)
+        self.xray = see_through(self.workspace, self.studio)
+        self.no_intel = kit.Alert(level="info")
+        for widget in (self.source, kit.row(self.draw, self.xray, stretch=True), self.no_intel):
+            show.body.addWidget(widget)
+        self.lay.addWidget(show)
+
+    def finish(self, more: kit.More, export: QWidget, lands: dict[str, QWidget]) -> None:
+        """Closes the page: the More section's export row, the pages, where a finding lands."""
+        more.body.addWidget(kit.row(export, stretch=True))
+        self.lay.addWidget(more)
+
+        self.pages = kit.Pages(self.page, NoScene(self.studio))
+        self.body.addWidget(self.pages)
+        self.body.addStretch(1)
+        #: where a finding lands (`validate.FOCUS`)
+        self.lands = lands
 
 
 class SendRow(QWidget):

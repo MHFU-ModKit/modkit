@@ -6,7 +6,6 @@ a move spawns an attack by id, the attack names a hit group, the group's spheres
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from mhfu import hitzone
@@ -25,15 +24,13 @@ from .common import bone_span
 from .parts import HOST_BONES
 from .push import PushRow
 from .widgets import (
-    NoScene,
     SendRow,
     VolumeForm,
+    VolumePanel,
     base_name,
     export_button,
     place,
-    see_through,
     shared_note,
-    source_switch,
     sync_see_through,
     sync_source,
     tiles,
@@ -71,34 +68,20 @@ def moves_hitting(workspace: MonsterWorkspace, set_index: int) -> tuple[list[str
     return names, others
 
 
-class HitboxesPanel(kit.Panel):
+class HitboxesPanel(VolumePanel):
     """Where the monster hits you: show, copy, pick a hit group, a hitbox, change it, send."""
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         self._records: list[AttackRecord] = []
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        show = kit.Section("Show", tip="Whose hitboxes, and whether the view draws them")
-        self.source = source_switch(
-            workspace,
-            "hitboxes and attacks",
-            lambda source: self._act("hitboxes", lambda: self._source(source)),
+        lay = self.lay
+        self.add_show_section(
+            tip="Whose hitboxes, and whether the view draws them",
+            what="hitboxes and attacks",
+            on_source=lambda source: self._act("hitboxes", lambda: self._source(source)),
+            draw_tip="Draws the hitboxes on the monster, one colour per hit group",
+            on_draw=lambda enabled: self._act("show hitboxes", lambda: self._show(enabled)),
         )
-        self.draw = kit.check(
-            "Show in view",
-            tip="Draws the hitboxes on the monster, one colour per hit group",
-            on=lambda enabled: self._act("show hitboxes", lambda: self._show(enabled)),
-        )
-        self.xray = see_through(workspace, studio)
-        self.no_intel = kit.Alert(level="info")
-        for widget in (self.source, kit.row(self.draw, self.xray, stretch=True), self.no_intel):
-            show.body.addWidget(widget)
-        lay.addWidget(show)
 
         start = kit.Section(
             "Start from the base monster", tip="Copy the base monster's hitboxes into yours"
@@ -133,6 +116,7 @@ class HitboxesPanel(kit.Panel):
             " many you have, how many fit.",
         )
         self.sets.picked.connect(self._pick_set)
+        widget: QWidget
         for widget in (self.move_only, self.no_attack, self.orphans, self.sets_head, self.sets):
             sets.body.addWidget(widget)
         self.sets_box = sets
@@ -281,25 +265,19 @@ class HitboxesPanel(kit.Panel):
         self.more.body.addWidget(kit.row(self.to_host, stretch=True))
         self.more.body.addWidget(kit.row(self.keep, stretch=True))
         self.more.body.addLayout(self.again)
-        self.more.body.addWidget(kit.row(self.export, stretch=True))
-        lay.addWidget(self.more)
-
-        self.pages = kit.Pages(page, NoScene(studio))
-        self.body.addWidget(self.pages)
-        self.body.addStretch(1)
-        #: where a finding lands (`validate.FOCUS`)
-        self.lands = {
-            validate.HIT_JOINT: self.form.bone,
-            validate.HIT_RADIUS: self.form.radius,
-            validate.HIT_END: self.form.far,
-            validate.HIT_GROUP: self.sets,
-            validate.ATTACK_STATS: self.records,
-        }
+        self.finish(
+            self.more,
+            self.export,
+            {
+                validate.HIT_JOINT: self.form.bone,
+                validate.HIT_RADIUS: self.form.radius,
+                validate.HIT_END: self.form.far,
+                validate.HIT_GROUP: self.sets,
+                validate.ATTACK_STATS: self.records,
+            },
+        )
 
     # ---- actions --------------------------------------------------------------------- #
-
-    def _act(self, label: str, action: Callable[[], object]) -> None:
-        self.studio.act(label, action)()
 
     def _source(self, key: str) -> None:
         self.workspace.attacks_source = key

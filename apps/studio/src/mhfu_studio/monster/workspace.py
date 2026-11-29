@@ -77,14 +77,14 @@ from mhfu_studio.monster import (
     sequences,
     species,
 )
-from mhfu_studio.monster.attacks import AttackSession, hitbox_of
+from mhfu_studio.monster.attacks import AttackSession
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.clip_browser import ClipBrowser, SourceClip
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
-from mhfu_studio.monster.parts import PartSession
+from mhfu_studio.monster.parts import PartSession, hitbox_of
 from mhfu_studio.monster.render.preview import MovePreview
 from mhfu_studio.monster.species_doc import Builds, SpeciesDocument
 from mhfu_studio.monster.tools import HIT, HOST, HURT, NOUN, PORT, VolumeTools, describe
