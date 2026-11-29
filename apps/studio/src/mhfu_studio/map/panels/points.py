@@ -41,9 +41,9 @@ def command(name: str, folder: object) -> str:
 
 
 class PointsPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self.items = kit.Items(
             tip="The document's named points; this area's first. Click one to edit it (and"
             " load its area).",
@@ -53,7 +53,7 @@ class PointsPanel(kit.Panel):
         add = kit.button(
             "Set a point",
             tip="Turns on the Point tool: the next click on the ground sets a point there",
-            on=studio.act("point tool", lambda: ws.set_tool(TOOL, POINT)),
+            on=studio.act("point tool", lambda: workspace.set_tool(TOOL, POINT)),
             icon="ph.map-pin",
         )
         self.name = kit.text_field(
@@ -64,20 +64,23 @@ class PointsPanel(kit.Panel):
             KINDS,
             tip="A point is somewhere to go; a waypoint a stop on the way; a climb the foot of"
             " a ledge, which a walk may climb",
-            on=lambda k: self._edit("kind", kind=k),
+            on=lambda kind: self._edit("kind", kind=kind),
         )
         self.heading = kit.number(
             tip=CLIMB_TIP, low=-180, high=360, step=5, suffix=" deg",
-            on=lambda v: self._edit("heading", heading=float(v)),
+            on=lambda heading: self._edit("heading", heading=float(heading)),
         )  # fmt: skip
-        self.at = kit.Vec3(
+        self.position = kit.Vec3(
             tip="Where the point is, in the area's world units; y is the ground",
             decimals=0,
             step=10,
-            on=lambda v: self._edit("place", at=(v[0], v[1], v[2])),
+            on=lambda position: self._edit(
+                "place", position=(position[0], position[1], position[2])
+            ),
         )
         self.note = kit.text_field(
-            tip="Anything to remember about the point", on=lambda t: self._edit("note", note=t)
+            tip="Anything to remember about the point",
+            on=lambda text: self._edit("note", note=text),
         )
         self.where = kit.label(role="muted", selectable=True)
         copy = kit.button(
@@ -96,7 +99,7 @@ class PointsPanel(kit.Panel):
         form.row("Name", self.name)
         form.row("Kind", self.kind)
         form.row("Climb", self.heading)
-        form.row("At", self.at)
+        form.row("At", self.position)
         form.row("Note", self.note)
         form.row("Area", self.where)
         self.form = QWidget()
@@ -123,7 +126,7 @@ class PointsPanel(kit.Panel):
 
     def pick(self, name: str) -> None:
         """Edit the point `name`, loading its area when another is loaded."""
-        workspace, point = self.ws, self.ws.doc.point(name)
+        workspace, point = self.workspace, self.workspace.doc.point(name)
         if point is None:
             return
         workspace.point = name
@@ -131,14 +134,14 @@ class PointsPanel(kit.Panel):
             workspace.load_stage(point.stage)
 
     def _edit(self, what: str, **changes: Any) -> None:
-        name = self.ws.point
+        name = self.workspace.point
         if name is not None:
             self.studio.act(
-                f"point {what}", lambda: self._say(self.ws.edit_point(name, **changes))
+                f"point {what}", lambda: self._say(self.workspace.edit_point(name, **changes))
             )()
 
     def _rename(self, text: str) -> None:
-        if self.ws.point is not None and text.strip() != self.ws.point:
+        if self.workspace.point is not None and text.strip() != self.workspace.point:
             self._edit("name", name=text.strip())
 
     def _say(self, refusal: str | None) -> None:
@@ -146,24 +149,24 @@ class PointsPanel(kit.Panel):
             self.studio.message = f"point not changed: {refusal}"
 
     def _remove(self) -> None:
-        name = self.ws.point
+        name = self.workspace.point
         if name is not None:
-            self.studio.act(f"remove {name}", lambda: self.ws.remove_point(name))()
+            self.studio.act(f"remove {name}", lambda: self.workspace.remove_point(name))()
 
     def _copy(self) -> None:
-        if self.ws.point is not None:
-            text = command(self.ws.point, self.ws.doc.directory)
+        if self.workspace.point is not None:
+            text = command(self.workspace.point, self.workspace.doc.directory)
             QGuiApplication.clipboard().setText(text)
             self.studio.message = f"copied: {text}"
 
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace, section=False):
             return
         here = {point.name for point in workspace.points_here()}
-        ordered = sorted(workspace.doc.points, key=lambda p: p.name not in here)
+        ordered = sorted(workspace.doc.points, key=lambda point: point.name not in here)
         self.items.set_items(
             [
                 kit.Item(
@@ -183,6 +186,6 @@ class PointsPanel(kit.Panel):
         kit.put(self.kind, point.kind)
         kit.put(self.heading, point.heading or 0.0)
         self.heading.setEnabled(point.kind == "climb")
-        kit.put(self.at, point.at)
+        kit.put(self.position, point.position)
         kit.put(self.note, point.note)
         self.where.setText(f"{stage_title(point.stage)} (st{point.stage:03d})")

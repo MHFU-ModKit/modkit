@@ -144,7 +144,7 @@ GROUPS = (
 
 class ViewportTools:
     def __init__(self, workspace: MapWorkspace) -> None:
-        self.ws = workspace
+        self.workspace = workspace
         self.tool = SELECT
         self.kind = OBJECT
         self.space_local = False
@@ -170,12 +170,12 @@ class ViewportTools:
         if self.tool in (SELECT, POINT):
             return False
         if self.kind == COLLISION:
-            return self.layer_shown and not self.ws.col_sel.empty
-        return not self.ws.selection.empty
+            return self.layer_shown and not self.workspace.col_sel.empty
+        return not self.workspace.selection.empty
 
     @property
     def layer_shown(self) -> bool:
-        viewport = self.ws.viewport
+        viewport = self.workspace.viewport
         return viewport is not None and viewport.show_collision
 
     @property
@@ -185,9 +185,9 @@ class ViewportTools:
     def pose(self) -> Array:
         """The gizmo's pose: the running drag's, else the selection's turn at its centre."""
         if self._pose is None:
-            scene = self.ws.scene
+            scene = self.workspace.scene
             assert scene is not None
-            sel = self.ws.col_sel if self.kind == COLLISION else self.ws.selection
+            sel = self.workspace.col_sel if self.kind == COLLISION else self.workspace.selection
             pose = np.eye(4)
             pose[:3, :3] = self._turn
             pose[:3, 3] = sel.centroid(scene)
@@ -221,7 +221,7 @@ class ViewportTools:
         self._show(enabled)
 
     def _show(self, enabled: bool) -> None:
-        viewport = self.ws.viewport
+        viewport = self.workspace.viewport
         if viewport is not None:
             if not enabled:
                 self.end_gizmo()
@@ -242,7 +242,7 @@ class ViewportTools:
             # the collision layer is what gets picked; the mesh selection is dropped
             self._layer_was = self.layer_shown
             self._show(True)
-            self.ws.set_selection(Selection(OBJECT))
+            self.workspace.set_selection(Selection(OBJECT))
         else:
             if self._layer_was is not None:
                 self._show(self._layer_was)
@@ -252,11 +252,11 @@ class ViewportTools:
 
     def select(self, sel: Selection) -> None:
         self.end_gizmo()
-        self.ws.set_selection(sel)
+        self.workspace.set_selection(sel)
 
     def select_collision(self, sel: CollisionSelection) -> None:
         self.end_gizmo()
-        self.ws.set_collision_selection(sel)
+        self.workspace.set_collision_selection(sel)
 
     def clear(self) -> None:
         """Selects nothing of the current pick kind."""
@@ -280,7 +280,7 @@ class ViewportTools:
 
     def pointer(self, event: Pointer) -> Gesture:
         """Hover, clicks, the box and the gizmo; returns the camera gestures they took."""
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.viewport is None or workspace.scene is None or workspace.session is None:
             return Gesture.NONE
         if event.kind == "wheel":
@@ -305,7 +305,7 @@ class ViewportTools:
         return Gesture.NONE
 
     def key(self, event: Key) -> bool:
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.scene is None or event.mods & (Mod.CTRL | Mod.ALT):
             return False
         if event.name == "Escape":
@@ -326,8 +326,8 @@ class ViewportTools:
 
     def paint(self, overlay: Overlay) -> None:
         """The gizmo and the rubber band."""
-        viewport = self.ws.viewport
-        if viewport is None or self.ws.scene is None:
+        viewport = self.workspace.viewport
+        if viewport is None or self.workspace.scene is None:
             return
         if self.gizmo_visible:
             operation = OPERATIONS[self.tool]
@@ -370,7 +370,7 @@ class ViewportTools:
 
     def _visible_chunks(self) -> list[int]:
         """The chunks a pick may hit: none while the layer is hidden."""
-        viewport, scene = self.ws.viewport, self.ws.scene
+        viewport, scene = self.workspace.viewport, self.workspace.scene
         assert viewport is not None and scene is not None
         col = viewport.collision
         if not viewport.show_collision:
@@ -383,7 +383,7 @@ class ViewportTools:
 
     def _pick_col(self, origin: Array, direction: Array) -> tuple[int, int] | None:
         """The nearest visible collision triangle (chunk and class toggles honoured)."""
-        viewport, scene = self.ws.viewport, self.ws.scene
+        viewport, scene = self.workspace.viewport, self.workspace.scene
         assert viewport is not None and scene is not None
         hit = pick_collision(scene, origin, direction, chunks=self._visible_chunks())
         if hit is None:
@@ -396,7 +396,7 @@ class ViewportTools:
     def ground(self, origin: Array, direction: Array) -> tuple[float, float, float] | None:
         """Where the ray meets the walkable floor (the collision's floor chunk), else the
         drawn mesh; None for neither."""
-        scene = self.ws.scene
+        scene = self.workspace.scene
         assert scene is not None
         hit = pick_collision(scene, origin, direction, chunks=[FLOOR_CHUNK])
         if hit is not None:
@@ -411,13 +411,13 @@ class ViewportTools:
         return x, y, z
 
     def _pick_mesh(self, origin: Array, direction: Array) -> Hit | None:
-        viewport, scene = self.ws.viewport, self.ws.scene
+        viewport, scene = self.workspace.viewport, self.workspace.scene
         assert viewport is not None and scene is not None and viewport.mesh is not None
         hidden = [group.key for group in scene.groups if viewport.mesh.is_hidden(group.key)]
         return pick(scene, origin, direction, hidden=hidden, backdrop=viewport.mesh.show_backdrop)
 
     def _hover(self, mouse: tuple[float, float], size: tuple[int, int]) -> None:
-        viewport = self.ws.viewport
+        viewport = self.workspace.viewport
         assert viewport is not None
         origin, direction = viewport.camera.ray(mouse[0], mouse[1], size)
         if self.kind == COLLISION:
@@ -434,14 +434,14 @@ class ViewportTools:
     def _set_col_hover(self, pair: tuple[int, int] | None) -> None:
         if pair != self.col_hover:
             self.col_hover = pair
-            viewport = self.ws.viewport
+            viewport = self.workspace.viewport
             if viewport is not None and viewport.collision is not None:
                 viewport.collision.hover(pair)
 
     def _part_of(self, hit: Hit) -> int:
         if self.kind == GROUP:
             return 0
-        scene = self.ws.scene
+        scene = self.workspace.scene
         assert scene is not None
         group = scene.group(*hit.key)
         if self.kind == FACE:
@@ -456,7 +456,7 @@ class ViewportTools:
             and hit.key == old.key
             and self._part_of(hit) == self._part_of(old)
         )
-        viewport, scene = self.ws.viewport, self.ws.scene
+        viewport, scene = self.workspace.viewport, self.workspace.scene
         if same or viewport is None or viewport.mesh is None or scene is None:
             return
         viewport.mesh.clear_highlight(HL_HOVER)
@@ -466,7 +466,7 @@ class ViewportTools:
                 viewport.mesh.highlight(key, ids, HL_HOVER, replace=False)
 
     def click(self, mouse: tuple[float, float], size: tuple[int, int], shift: bool) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         viewport, scene = workspace.viewport, workspace.scene
         assert viewport is not None and scene is not None
         origin, direction = viewport.camera.ray(mouse[0], mouse[1], size)
@@ -496,7 +496,7 @@ class ViewportTools:
             self.select(picked)
 
     def box_select(self, box: Box, size: tuple[int, int], shift: bool) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         viewport, scene = workspace.viewport, workspace.scene
         assert viewport is not None and scene is not None and viewport.mesh is not None
         left, top, right, bottom = box
@@ -510,7 +510,7 @@ class ViewportTools:
             )
             for chunk_index in self._visible_chunks():
                 chunk = scene.chunk(chunk_index)
-                if not chunk.n_triangles:
+                if not chunk.triangle_count:
                     continue
                 proj = viewport.camera.project(chunk.verts.reshape(-1, 3), size)
                 inside = in_rect(proj, left, top, right, bottom).reshape(-1, 3).all(1) & chunk.alive
@@ -525,7 +525,7 @@ class ViewportTools:
         keep = shift and workspace.selection.kind == self.kind
         out = workspace.selection if keep else Selection(self.kind)
         for group in scene.groups:
-            if not group.n_vertices or viewport.mesh.is_hidden(group.key):
+            if not group.vertex_count or viewport.mesh.is_hidden(group.key):
                 continue
             if group.backdrop and not viewport.mesh.show_backdrop:
                 continue
@@ -547,7 +547,7 @@ class ViewportTools:
     # the gizmo
 
     def _gizmo(self, event: Pointer) -> Manipulation:
-        workspace = self.ws
+        workspace = self.workspace
         viewport, sess = workspace.viewport, workspace.session
         assert viewport is not None and sess is not None
         snap = self.snaps[self.tool] if self.snap else None
@@ -585,7 +585,7 @@ class ViewportTools:
         """Abandons a running drag; the selection goes back where it was."""
         if self._pose0 is not None:
             self.manipulator.cancel()
-            sess = self.ws.session
+            sess = self.workspace.session
             if sess is not None and sess.previewing:
                 sess.cancel()
             self._pose0 = None

@@ -4,18 +4,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
 from mhfu_port import manifest
 from mhfu_port.manifest import Claim, Manifest, Move
-from mhfu_studio.monster import actions as A
-from mhfu_studio.monster import clips as C
+from mhfu_studio.monster import actions, clips
 from mhfu_studio.monster.document import PortDocument
 
 FRAMEWORK = Path(__file__).parents[4] / "framework"
 #: slot 1 the original's own clip, 2 an idle copy
-COV = C.Coverage(
-    {1: C.SlotCoverage(1, C.CARRIED, 10, True), 2: C.SlotCoverage(2, C.FILLER, 6, False)},
+COV = clips.Coverage(
+    {
+        1: clips.SlotCoverage(1, clips.CARRIED, 10, True),
+        2: clips.SlotCoverage(2, clips.FILLER, 6, False),
+    },
     has_source=True,
 )
 
@@ -32,20 +34,20 @@ def intel(intel75: SpeciesIntel, make_pair: Any) -> SpeciesIntel:
     return SpeciesIntel(intel75.doc | {"pairs": [*intel75.doc["pairs"], *more]})
 
 
-def rows(port_manifest: Manifest, intel: SpeciesIntel) -> list[A.ActionRow]:
-    return A.rows(port_manifest, intel, COV, intel.attacks, 75)
+def rows(port_manifest: Manifest, intel: SpeciesIntel) -> list[actions.ActionRow]:
+    return actions.rows(port_manifest, intel, COV, intel.attacks, 75)
 
 
 def test_rows(intel: SpeciesIntel, port_doc: PortDocument) -> None:
     action_rows = rows(port_doc.manifest, intel)
     assert [(row.group, row.pair, row.move) for row in action_rows] == [
-        (A.MOVE, (1, 4), "charge"),
-        (A.ATTACK, (3, 9), None),
-        (A.ENTERED, (0, 1), None),
-        (A.ENTERED, (0, 3), None),
-        (A.ENTERED, (0, 6), None),
-        (A.ENTERED, (2, 9), None),
-        (A.ENTERED, (4, 1), None),
+        (actions.MOVE, (1, 4), "charge"),
+        (actions.ATTACK, (3, 9), None),
+        (actions.ENTERED, (0, 1), None),
+        (actions.ENTERED, (0, 3), None),
+        (actions.ENTERED, (0, 6), None),
+        (actions.ENTERED, (2, 9), None),
+        (actions.ENTERED, (4, 1), None),
     ], "(1,3) is entered by nothing known, (4,2) never"
     assert action_rows[1].alike == ((3, 10),) and action_rows[2].alike == ((0, 2),)
     assert action_rows[0].cells() == ["charge (1,4)", "walk", "group 2", "clip too short"]
@@ -79,21 +81,27 @@ anim = 1
 claim = 1
 """
     )
-    bite = A.plays_now(port_manifest, intel.pair(3, 9), 3, 9, None, COV)
+    bite = actions.plays_now(port_manifest, intel.pair(3, 9), 3, 9, None, COV)
     assert (bite.slot, bite.name, bite.move, bite.impact, bite.frames) == (2, "bite", "bite", 3, 6)
-    via = A.plays_now(port_manifest, intel.pair(1, 3), 1, 3, None, COV)
+    via = actions.plays_now(port_manifest, intel.pair(1, 3), 1, 3, None, COV)
     assert via.claimed and via.text() == "anim 1 (via rush) · own clip"
-    keeps = A.plays_now(port_manifest, intel.pair(0, 6), 0, 6, None, C.Coverage())
+    keeps = actions.plays_now(port_manifest, intel.pair(0, 6), 0, 6, None, clips.Coverage())
     assert keeps.kind is None and keeps.text() == "anim 14", "no build to look the anim up in"
-    assert A.plays_now(port_manifest, None, 9, 9, None, COV).text() == "keeps the last clip"
-    assert A.bound_move(port_manifest, 3, 9) == "bite" and A.claimer(port_manifest, 1, 30) == "rush"
+    assert actions.plays_now(port_manifest, None, 9, 9, None, COV).text() == "keeps the last clip"
+    assert (
+        actions.bound_move(port_manifest, 3, 9) == "bite"
+        and actions.claimer(port_manifest, 1, 30) == "rush"
+    )
 
 
 def test_plays_the_build_has_first(make_pair: Any, species: Any) -> None:
     species_intel = species([make_pair(1, 4, a1=[9, 2, 1])])
-    now = A.plays_now(None, species_intel.pair(1, 4), 1, 4, None, COV)
+    now = actions.plays_now(None, species_intel.pair(1, 4), 1, 4, None, COV)
     assert (now.slot, now.also) == (2, (9, 1)), "the 3D view's anim, then the rest as listed"
-    assert A.plays_now(None, species_intel.pair(1, 4), 1, 4, None, C.Coverage()).also == (2, 1)
+    assert actions.plays_now(None, species_intel.pair(1, 4), 1, 4, None, clips.Coverage()).also == (
+        2,
+        1,
+    )
 
 
 def test_timing_in_the_row(make: Any, intel: SpeciesIntel) -> None:
@@ -155,7 +163,7 @@ def define(snippet: str) -> Any:
           mhfu = setmetatable({ api_version = 1, addr = addr },
                               { __index = function() return function() return 0 end end })
         end"""
-    )(lua_runtime.execute(a.render_lua(a.table())))
+    )(lua_runtime.execute(addresses.render_lua(addresses.table())))
     lua_runtime.execute(
         f'port = require("mhfu_port").define{{ name = "t", species = 75,\n{snippet}\n}}'
     )
@@ -188,7 +196,7 @@ def back(port: Any) -> tuple[dict[str, int], dict[str, tuple[object, ...]]]:
 
 def test_lua_round_trips(make: Any) -> None:
     port_manifest = make(LUA)
-    text = A.lua_moves(port_manifest)
+    text = actions.lua_moves(port_manifest)
     assert 'halt = { main = 0, sub = 3, clip = "stop", claim = { main = { 3 } } },' in text
     assert "claim = { main = { 0, 1 }, sub = 7 }" in text and "label" not in text
     clips, moves = back(define(text))
@@ -196,18 +204,20 @@ def test_lua_round_trips(make: Any) -> None:
     assert moves == {
         name: lua_fields(move) for name, move in port_manifest.moves.items() if not move.own
     }
-    assert A.lua_moves(make("")) == ""
+    assert actions.lua_moves(make("")) == ""
 
 
 def test_lua_keyword_names(make: Any) -> None:
-    text = A.lua_moves(make(LUA.replace('"halt"', '"end"').replace("moves.halt", "moves.end")))
+    text = actions.lua_moves(
+        make(LUA.replace('"halt"', '"end"').replace("moves.halt", "moves.end"))
+    )
     assert '["end"] = ' in text
     assert "end" in back(define(text))[1]
 
 
 def test_lua_of_the_zinogre(ports: Path) -> None:
     port_manifest = manifest.load(ports / "zinogre.toml")
-    text = A.lua_moves(port_manifest)
+    text = actions.lua_moves(port_manifest)
     assert text.startswith("-- from zinogre.toml") and "are in zinogre_clips.lua" in text
     clips, moves = back(define(text))
     assert clips == {}

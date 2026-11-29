@@ -11,17 +11,17 @@ from mhfu_studio.shell import settings
 
 class QtStore:
     def __init__(self, qt_settings: QSettings) -> None:
-        self.qs = qt_settings
+        self.qt_settings = qt_settings
 
     def get(self, key: str) -> str | None:
-        value = self.qs.value(key)
+        value = self.qt_settings.value(key)
         return value if isinstance(value, str) and value else None
 
     def put(self, key: str, value: str | None) -> None:
         if value is None:
-            self.qs.remove(key)
+            self.qt_settings.remove(key)
         else:
-            self.qs.setValue(key, value)
+            self.qt_settings.setValue(key, value)
 
 
 def install(qt_settings: QSettings) -> None:

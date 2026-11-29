@@ -9,7 +9,7 @@ from mhfu_studio.map.document import MapDocument
 from mhfu_studio.map.panels.selection import SelectionPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
-from mhfu_studio.stage import ops as O
+from mhfu_studio.stage import ops
 from PySide6.QtCore import Qt
 
 
@@ -28,7 +28,7 @@ def test_an_edit_error_selects_the_edit(
     finding = next(
         finding for finding in workspace.document.findings() if finding.code == "unknown-key"
     )
-    assert finding.target == (98, 1) and finding.focus == O.EDIT
+    assert finding.target == (98, 1) and finding.focus == ops.EDIT
     selection_panel = SelectionPanel(workspace, studio)
     qtbot.addWidget(selection_panel)
     selection_panel.show()

@@ -49,7 +49,7 @@ def tube(chain: list[tuple[int, float]], z_start: float, z_end: float, texture: 
     segs, radius = 12, 60.0
     z_values = np.linspace(z_start, z_end, 9)
     pos, nrm, uvs, infl = [], [], [], []
-    order = sorted(chain, key=lambda jz: jz[1])
+    order = sorted(chain, key=lambda pair: pair[1])
     for ring, z in enumerate(z_values):
         lower_index = next(
             index
@@ -164,7 +164,7 @@ def rig(rig_bytes: bytes) -> Scene:
 
 @pytest.fixture
 def make_rig() -> Callable[..., Scene]:
-    return lambda **kw: Scene.from_bytes(rig_pac(**kw), "rig")
+    return lambda **kwargs: Scene.from_bytes(rig_pac(**kwargs), "rig")
 
 
 @pytest.fixture

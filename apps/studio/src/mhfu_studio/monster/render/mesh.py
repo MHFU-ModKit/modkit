@@ -139,7 +139,7 @@ class SkinnedMesh:
         self._normals = merged_normals(scene)
         self._textures = _upload_textures(ctx, scene)
         self._batches = _index_batches(ctx, scene)
-        self._tags = BoneTags(ctx, scene.rig.n)
+        self._tags = BoneTags(ctx, scene.rig.joint_count)
         self._dyn = ctx.buffer(reserve=max(vertex_count * 6 * 4, 4), dynamic=True)
         self._static = ctx.buffer(static_attributes(scene).tobytes())
         self._vaos = {
@@ -179,7 +179,7 @@ class SkinnedMesh:
         uniform(gl_program, "u_mvp").write(gl_bytes(mvp))
         uniform(gl_program, "u_mode").value = int(self.mode)
         uniform(gl_program, "u_isolate").value = int(self.isolate)
-        uniform(gl_program, "u_n_bones").value = int(self.scene.rig.n)
+        uniform(gl_program, "u_n_bones").value = int(self.scene.rig.joint_count)
         uniform(gl_program, "u_light").value = tuple(self.light)
         uniform(gl_program, "u_tint").value = tuple(self.tint)
         uniform(gl_program, "u_alpha").value = float(self.alpha)
@@ -219,10 +219,10 @@ class SkinnedMesh:
 
 def merged_normals(scene: Scene) -> npt.NDArray[np.float64]:
     """Bind normals in `Scene.merged` order, unit length; +Y for a group with none."""
-    out = np.zeros((scene.n_vertices, 3))
+    out = np.zeros((scene.vertex_count, 3))
     out[:, 1] = 1.0
     for index, group in enumerate(scene.groups):
-        if group.normals is None or not group.n_vertices:
+        if group.normals is None or not group.vertex_count:
             continue
         start, end = scene.group_range(index)
         length = np.linalg.norm(group.normals, axis=1, keepdims=True)
@@ -235,10 +235,10 @@ def merged_normals(scene: Scene) -> npt.NDArray[np.float64]:
 def static_attributes(scene: Scene) -> npt.NDArray[np.float32]:
     """`(vertices, 4)`: u, v, group, dominant joint. No v-flip: the decoded TMH is top-down
     and uploaded row for row, so GL's t = 0 is the image's top row, as the game's v."""
-    out = np.zeros((scene.n_vertices, 4), "f4")
+    out = np.zeros((scene.vertex_count, 4), "f4")
     out[:, 3] = -1.0
     for index, group in enumerate(scene.groups):
-        if not group.n_vertices:
+        if not group.vertex_count:
             continue
         start, end = scene.group_range(index)
         if group.uvs is not None:
@@ -269,7 +269,7 @@ def _index_batches(ctx: moderngl.Context, scene: Scene) -> dict[int | None, mode
     parts: dict[int | None, list[npt.NDArray[np.int64]]] = {}
     hidden = scene.hidden()
     for index, group in enumerate(scene.groups):
-        if group.n_faces and index not in hidden:
+        if group.face_count and index not in hidden:
             start, _ = scene.group_range(index)
             parts.setdefault(group.texture, []).append(group.triangles.astype(np.int64) + start)
     return {
@@ -282,18 +282,20 @@ class BoneTags:
     """A `(joints, 1)` R8 texture, 255 where a joint is tagged; sampled nearest."""
 
     def __init__(self, ctx: moderngl.Context, bone_count: int) -> None:
-        self.n = max(int(bone_count), 1)
+        self.bone_count = max(int(bone_count), 1)
         self.joints: tuple[int, ...] = ()
-        self.tex = ctx.texture((self.n, 1), 1, bytes(self.n))
+        self.tex = ctx.texture((self.bone_count, 1), 1, bytes(self.bone_count))
         self.tex.filter = (ctx.NEAREST, ctx.NEAREST)
         self.tex.repeat_x = self.tex.repeat_y = False
 
     def set(self, joints: Iterable[int]) -> None:
-        valid_joints = tuple(sorted({int(joint) for joint in joints if 0 <= int(joint) < self.n}))
+        valid_joints = tuple(
+            sorted({int(joint) for joint in joints if 0 <= int(joint) < self.bone_count})
+        )
         if valid_joints == self.joints:
             return
         self.joints = valid_joints
-        tags = np.zeros(self.n, np.uint8)
+        tags = np.zeros(self.bone_count, np.uint8)
         tags[list(valid_joints)] = 255
         self.tex.write(tags.tobytes())
 

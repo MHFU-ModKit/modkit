@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import moderngl
-from mhfu import stage as S
+from mhfu import stage
 
 from mhfu_studio.harness.render import Image8, Shots, offscreen
 from mhfu_studio.shell.context import describe
@@ -18,7 +18,7 @@ from mhfu_studio.shell.context import describe
 from ..core.scene import MapScene
 from .viewport import MapViewport
 
-Arrivals = Sequence[tuple[int, S.Exit]]
+Arrivals = Sequence[tuple[int, stage.Exit]]
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ def views(
     label: Callable[[str], str] = lambda view: view,
 ) -> Shots:
     """One frame per view (a lens preset, or `hunter`), each framed on the section first."""
-    with offscreen(lambda c: MapViewport(c, size, samples), ctx) as viewport:
+    with offscreen(lambda context: MapViewport(context, size, samples), ctx) as viewport:
         viewport.set_scene(scene, arrivals)
         (layers or Layers()).apply(viewport)
         out: dict[str, Image8] = {}
@@ -82,7 +82,7 @@ def tiles(
     """One tile per scene from the same view, named stNNN, over the plain background."""
     lay = layers or Layers()
     flat = replace(lay, fog=False)
-    with offscreen(lambda c: MapViewport(c, size, samples), ctx) as viewport:
+    with offscreen(lambda context: MapViewport(context, size, samples), ctx) as viewport:
         out: dict[str, Image8] = {}
         for scene, arrivals in scenes:
             viewport.set_scene(scene, arrivals)

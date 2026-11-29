@@ -15,7 +15,7 @@ from mhfu_port.behaviour import KINDS
 from mhfu_port.manifest import DERIVED_TURNS, MOVE_ATTACKS, TURNS, Move
 from PySide6.QtWidgets import QAbstractSpinBox, QSpinBox, QVBoxLayout, QWidget
 
-from mhfu_studio.monster import validate as V
+from mhfu_studio.monster import validate
 from mhfu_studio.monster.panels.common import kind
 from mhfu_studio.monster.panels.sequence import ClipPicker, StepChips
 from mhfu_studio.monster.panels.widgets import NoScene
@@ -60,7 +60,7 @@ def special(box: QSpinBox, text: str) -> QSpinBox:
 class MovesPanel(kit.Panel):
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         act = studio.act
         self._loaded: object = None
 
@@ -72,7 +72,9 @@ class MovesPanel(kit.Panel):
             " Click one to watch it.",
         )
         self.table.picked.connect(
-            lambda n: act("pick move", lambda: workspace.select_move(str(n)))() if n else None
+            lambda name: (
+                act("pick move", lambda: workspace.select_move(str(name)))() if name else None
+            )
         )
         self.new = kit.button(
             "New from the clip on screen",
@@ -107,7 +109,7 @@ class MovesPanel(kit.Panel):
             ),
             icon="ph.game-controller",
         )
-        self.force = kit.check("Force", tip=KINDS["force"].tip, on=lambda _on: None)
+        self.force = kit.check("Force", tip=KINDS["force"].tip, on=lambda _: None)
         self.game_hint = kit.label(role="muted")
         self.pair_note = kit.label(role="muted")
         form = kit.Form()
@@ -123,7 +125,7 @@ class MovesPanel(kit.Panel):
                 " clip ends",
                 low=0,
                 high=0xFFFF,
-                on=lambda v: act("length", lambda: workspace.set_move(length=v or None))(),
+                on=lambda value: act("length", lambda: workspace.set_move(length=value or None))(),
             ),
             "until the clip ends",
         )
@@ -133,32 +135,36 @@ class MovesPanel(kit.Panel):
             "The base monster's hub",
             tip="Rides the action the base monster's brain picks its next move from, which"
             " hands back to the brain once the clip ends; untick to give another",
-            on=lambda on: act("carrier", lambda: self._carrier(None if on else self._a_hub()))(),
+            on=lambda checked: act(
+                "carrier", lambda: self._carrier(None if checked else self._a_hub())
+            )(),
         )
         self.main = kit.integer(
             tip="The carrier's main state: the base monster's action the move rides",
             low=0,
             high=7,
-            on=lambda _v: act("carrier", lambda: self._carrier(self._typed()))(),
+            on=lambda _: act("carrier", lambda: self._carrier(self._typed()))(),
         )
         self.sub = kit.integer(
             tip="The carrier's sub state",
             low=0,
             high=255,
-            on=lambda _v: act("carrier", lambda: self._carrier(self._typed()))(),
+            on=lambda _: act("carrier", lambda: self._carrier(self._typed()))(),
         )
         form.row("Carrier", kit.row(self.hub, self.main, self.sub, stretch=True))
         self.host_attacks = kit.check(
             "Keep the base monster's",
             tip="Keeps the attacks and effects the base monster's own clip in this anim spawns;"
             " by default only your attack windows hit",
-            on=lambda on: act("host attacks", lambda: workspace.set_move(host_attacks=on))(),
+            on=lambda checked: act(
+                "host attacks", lambda: workspace.set_move(host_attacks=checked)
+            )(),
         )
         form.row("Base attacks", self.host_attacks)
         self.after = kit.choice(
             [],
             tip="The move played when this one ends; none: the base monster's brain picks",
-            on=lambda n: act("after", lambda: workspace.set_move(after=n or None))(),
+            on=lambda name: act("after", lambda: workspace.set_move(after=name or None))(),
         )
         form.row("Then", self.after)
 
@@ -176,7 +182,7 @@ class MovesPanel(kit.Panel):
                 " monster's charge's",
                 low=0,
                 high=0xFFFF,
-                on=lambda v: act("rate", lambda: workspace.set_steer(rate=v or None))(),
+                on=lambda value: act("rate", lambda: workspace.set_steer(rate=value or None))(),
             ),
             "the charge's",
         )
@@ -187,20 +193,20 @@ class MovesPanel(kit.Panel):
             low=-359,
             high=359,
             suffix="°",
-            on=lambda v: act("angle", lambda: workspace.set_steer(angle=v))(),
+            on=lambda value: act("angle", lambda: workspace.set_steer(angle=value))(),
         )
         self.angle_label = steer.row("Angle", self.angle)
         self.frames = kit.integer(
             tip="AI frames the fixed turn is spread over",
             low=1,
             high=0x7FFF,
-            on=lambda v: act("frames", lambda: workspace.set_steer(frames=v))(),
+            on=lambda value: act("frames", lambda: workspace.set_steer(frames=value))(),
         )
         self.frames_label = steer.row("Over", self.frames)
         self.walls = kit.check(
             "A wall ahead ends it",
             tip="Ends the move when the monster runs into a wall in the way it travels",
-            on=lambda on: act("walls", lambda: workspace.set_steer(walls=on))(),
+            on=lambda checked: act("walls", lambda: workspace.set_steer(walls=checked))(),
         )
         steer.row("Walls", self.walls)
         self.dir = kit.number(
@@ -208,7 +214,7 @@ class MovesPanel(kit.Panel):
             low=-180,
             high=180,
             suffix="°",
-            on=lambda v: act("travel", lambda: workspace.set_steer(dir=v))(),
+            on=lambda value: act("travel", lambda: workspace.set_steer(dir=value))(),
         )
         steer.row("Travels", self.dir)
 
@@ -290,14 +296,16 @@ class MovesPanel(kit.Panel):
 
     def _sequence_section(self) -> kit.Section:
         """The picked move's sequence: a chip per step, the edits, the clip picker."""
-        workspace, act = self.ws, self.studio.act
+        workspace, act = self.workspace, self.studio.act
         sec = kit.Section(
             "Sequence", tip="The moves that follow one another, each handing to the next by Then"
         )
         #: how the picker was opened, and for which move
         self._picking: tuple[str, str] | None = None
         self.chips = StepChips()
-        self.chips.picked.connect(lambda n: act("pick step", lambda: workspace.select_move(n))())
+        self.chips.picked.connect(
+            lambda name: act("pick step", lambda: workspace.select_move(name))()
+        )
         self.add_step = kit.button(
             "Add step after",
             tip="Lists the clips best fit first after this move's clip, and puts the one you click"
@@ -360,8 +368,8 @@ class MovesPanel(kit.Panel):
     # acting
 
     def _open(self, mode: str) -> None:
-        if self.ws.move is not None:
-            self._picking = mode, self.ws.move
+        if self.workspace.move is not None:
+            self._picking = mode, self.workspace.move
             self._show_picker()
 
     def _close_picker(self) -> None:
@@ -372,13 +380,13 @@ class MovesPanel(kit.Panel):
         mode = self._picking[0] if self._picking else ""
         self._close_picker()
         if mode == "add":
-            self.studio.act("add step", lambda: self.ws.add_step(clip))()
+            self.studio.act("add step", lambda: self.workspace.add_step(clip))()
         elif mode == "change":
-            self.studio.act("change clip", lambda: self.ws.set_step_clip(clip))()
+            self.studio.act("change clip", lambda: self.workspace.set_step_clip(clip))()
 
     def _show_picker(self) -> None:
         """The picker for the move it was opened for, ranked after the clip it follows."""
-        workspace, manifest = self.ws, self.ws.manifest
+        workspace, manifest = self.workspace, self.workspace.manifest
         if self._picking is None or manifest is None or workspace.move != self._picking[1]:
             self._close_picker()
             return
@@ -395,25 +403,25 @@ class MovesPanel(kit.Panel):
 
     def _rename(self) -> None:
         new = self.name.text().strip()
-        if new and new != self.ws.move:
-            self.studio.act("rename move", lambda: self.ws.rename_move(new))()
+        if new and new != self.workspace.move:
+            self.studio.act("rename move", lambda: self.workspace.rename_move(new))()
 
     def _carrier(self, pair: tuple[int, int] | None) -> None:
-        self.ws.set_move(carrier=pair)
+        self.workspace.set_move(carrier=pair)
 
     def _typed(self) -> tuple[int, int]:
         return self.main.value(), self.sub.value()
 
     def _a_hub(self) -> tuple[int, int]:
         """The base monster's first hub, to start an own carrier from."""
-        host_intel = self.ws.host_intel()
+        host_intel = self.workspace.host_intel()
         hubs = [] if host_intel is None else list(host_intel.hubs)
         return hubs[0] if hubs else (0, 0)
 
     # showing
 
     def sync(self) -> None:
-        workspace, manifest = self.ws, self.ws.manifest
+        workspace, manifest = self.workspace, self.workspace.manifest
         self.pages.show_page(manifest is not None)
         if manifest is None:
             return
@@ -439,7 +447,7 @@ class MovesPanel(kit.Panel):
         self.table.set_rows(rows, data, tips=tips)
         self.table.fit(ROWS)
         self.table.select_data(workspace.move)
-        viewport = workspace.vp
+        viewport = workspace.viewport
         self.new.setEnabled(viewport is not None and viewport.clip is not None)
         picked = None if workspace.move is None else manifest.moves.get(workspace.move)
         self.delete.setEnabled(picked is not None)
@@ -448,7 +456,9 @@ class MovesPanel(kit.Panel):
             self._close_picker()
         if picked is not None and workspace.move is not None:
             self._sync_move(workspace.move, picked)
-        findings.take(workspace, {V.MOVE_WINDOWS: self.attacks, V.MOVE_CLIP: self.play_clip})
+        findings.take(
+            workspace, {validate.MOVE_WINDOWS: self.attacks, validate.MOVE_CLIP: self.play_clip}
+        )
 
     @staticmethod
     def _attacks(move_def: Move) -> str:
@@ -457,7 +467,7 @@ class MovesPanel(kit.Panel):
         return ", ".join(str(attack.id) for attack in move_def.attacks) or "·"
 
     def _sync_move(self, name: str, move_def: Move) -> None:
-        workspace, manifest = self.ws, self.ws.manifest
+        workspace, manifest = self.workspace, self.workspace.manifest
         assert manifest is not None
         self.title.setText(f"{name} · {kind(move_def)}")
         own = move_def.pair is None
@@ -486,7 +496,7 @@ class MovesPanel(kit.Panel):
         self._findings(name)
 
     def _sync_sequence(self, name: str, own: bool) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         steps = workspace.sequence_of(name)
         index = steps.index(name)
         self.chips.show_steps([workspace.step_of(step_name) for step_name in steps], name)
@@ -499,7 +509,7 @@ class MovesPanel(kit.Panel):
             self._show_picker()
 
     def _sync_own(self, name: str, move_def: Move) -> None:
-        workspace, manifest = self.ws, self.ws.manifest
+        workspace, manifest = self.workspace, self.workspace.manifest
         assert manifest is not None
         kit.put(self.length, move_def.length or 0)
         kit.put(self.hub, move_def.carrier is None)
@@ -555,12 +565,15 @@ class MovesPanel(kit.Panel):
 
     def _checks(self) -> list[Finding]:
         """What the game will refuse or never reach in the own moves, once per manifest."""
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc is None:
             return []
         manifest = doc.manifest
         if self._checked[0] is not manifest:
-            self._checked = (manifest, V.own_moves(manifest, doc.pac, doc.intel, doc.sources))
+            self._checked = (
+                manifest,
+                validate.own_moves(manifest, doc.pac, doc.intel, doc.sources),
+            )
         return self._checked[1]
 
     def _findings(self, name: str) -> None:

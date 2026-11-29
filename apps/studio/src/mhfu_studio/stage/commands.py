@@ -89,7 +89,9 @@ def register(groups: Groups) -> None:
     )
     parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
     parser.add_argument("--undo", type=Path, metavar="FILE", help="replay a collision undo file")
-    parser.add_argument("--scratch", type=lambda s: int(s, 0), help="free RAM for added collision")
+    parser.add_argument(
+        "--scratch", type=lambda text: int(text, 0), help="free RAM for added collision"
+    )
     parser.add_argument(
         "--scratch-size", type=int, help="bytes free at --scratch (default: STAGE_SCRATCH's)"
     )
@@ -149,15 +151,15 @@ def surfaces(args: argparse.Namespace) -> int:
     if args.stage is None:
         print("mask    triangles  stages  classes")
         for mask, count in sorted(
-            checks.census(game).items(), key=lambda kv: (kv[0] is None, kv[0] or 0)
+            checks.census(game).items(), key=lambda entry: (entry[0] is None, entry[0] or 0)
         ):
             name = "-" if mask is None else f"0x{mask:04X}"
             print(f"{name:<7} {count.triangles:10d} {len(count.stages):7d}  {bits(mask)}")
         return 0
-    from mhfu import stage as S
+    from mhfu import stage as mhfu_stage
 
     stage = StageFile.read(game, args.stage).stage
-    table = S.StageOverlay.read(game, args.stage).surface_table() or []
+    table = mhfu_stage.StageOverlay.read(game, args.stage).surface_table() or []
     ids = checks.surface_ids(stage)
     print(f"st{args.stage:03d}: triangles per surface id (`mhfu stage surfaces` has the table)")
     for sid in sorted({surface_id for _, surface_id in ids}):
@@ -211,17 +213,17 @@ def budget(args: argparse.Namespace) -> int:
 def textures(args: argparse.Namespace) -> int:
     from mhp_formats.tmh import Tmh
 
-    from . import textures as T
+    from . import textures
     from .file import TEXTURES, StageFile
 
     stage_file = StageFile.read(_game(args), args.stage)
     images = Tmh.from_bytes(stage_file.entry(TEXTURES)).images
-    use = T.usage(stage_file)
+    use = textures.usage(stage_file)
     off, size = stage_file.table[TEXTURES]
     print(f"{stage_file.label} bank: {size} bytes at PAC+0x{off:X}, {len(images)} images")
     print("  slot  size      mode  colours  triangles  groups")
     for slot, img in enumerate(images):
-        usage = use.get(slot, T.Usage(0, []))
+        usage = use.get(slot, textures.Usage(0, []))
         colours = str(img.clut.entries) if img.clut else "direct"
         worn = ", ".join(f"sub{sub}.g{group}" for sub, group in usage.groups) or "-"
         print(
@@ -231,7 +233,7 @@ def textures(args: argparse.Namespace) -> int:
     free = [slot for slot in range(len(images)) if slot not in use]
     print(f"  worn by no group: {free or 'none'}")
     if args.export:
-        for path in T.export(stage_file, args.export):
+        for path in textures.export(stage_file, args.export):
             print(f"  wrote {path}")
     return 0
 
@@ -270,24 +272,24 @@ def read_list(args: argparse.Namespace) -> tuple[list[dict[str, Any]], Path]:
     import json
     import sys
 
-    from . import ops as O
+    from . import ops as stage_ops
 
     if args.ops == Path("-"):
         try:
-            ops = O.parse(json.loads(sys.stdin.read()))
+            ops = stage_ops.parse(json.loads(sys.stdin.read()))
         except json.JSONDecodeError as error:
             raise ValueError(f"stdin: {error}") from None
         return ops, args.base or Path(".")
-    return O.load(args.ops), args.base or args.ops.parent
+    return stage_ops.load(args.ops), args.base or args.ops.parent
 
 
 def _load(args: argparse.Namespace) -> tuple[StageFile, list[dict[str, Any]], Path]:
-    from . import ops as O
+    from . import ops as stage_ops
     from .file import StageFile
 
     stage_file = StageFile.read(_game(args), args.stage)
     ops, base = read_list(args)
-    findings = O.check(ops, base_dir=base, where=stage_file.label)
+    findings = stage_ops.check(ops, base_dir=base, where=stage_file.label)
     for finding in findings:
         print(finding)
     if any(finding.level == "error" for finding in findings):
@@ -299,9 +301,8 @@ def _load(args: argparse.Namespace) -> tuple[StageFile, list[dict[str, Any]], Pa
 def edit(args: argparse.Namespace) -> int:
     import json
 
-    from . import collision, mesh
-    from . import ops as O
-    from . import textures as T
+    from . import collision, mesh, textures
+    from . import ops as stage_ops
 
     stage_file, ops, base = _load(args)
     out: dict[str, bytes] = {}
@@ -319,7 +320,7 @@ def edit(args: argparse.Namespace) -> int:
         for finding in stage_edit.findings:
             print(finding)
     plan = None
-    if any(O.touches_collision(operation) for operation in ops):
+    if any(stage_ops.touches_collision(operation) for operation in ops):
         plan = collision.plan(stage_file, ops, base)
         print("\n".join(plan.log))
         cells = sum(len(cell_refs) for cell_refs in plan.cells.values())
@@ -329,8 +330,8 @@ def edit(args: argparse.Namespace) -> int:
         )
         for finding in plan.findings:
             print(finding)
-    if any(O.touches_textures(operation) for operation in ops):
-        bank = T.build(stage_file, ops, base)
+    if any(stage_ops.touches_textures(operation) for operation in ops):
+        bank = textures.build(stage_file, ops, base)
         print("\n".join(bank.log))
         out[f"{stage_file.label}_sub1.bin"] = bank.data
         for finding in bank.findings:
@@ -348,7 +349,7 @@ def edit(args: argparse.Namespace) -> int:
 
 
 def push(args: argparse.Namespace) -> int:
-    from mhfu import addresses as a
+    from mhfu import addresses
     from mhfu.memory import Live
 
     from . import live
@@ -371,8 +372,8 @@ def push(args: argparse.Namespace) -> int:
     halves = {half: getattr(args, half) for half in ("mesh", "collision", "textures")}
     if not any(halves.values()):
         halves = dict.fromkeys(halves, True)
-    scratch = args.scratch or a.STAGE_SCRATCH
-    size = args.scratch_size or a.STAGE_SCRATCH.count or 0
+    scratch = args.scratch or addresses.STAGE_SCRATCH
+    size = args.scratch_size or addresses.STAGE_SCRATCH.count or 0
     prepared = live.prepare(stage_file, ops, base, scratch=scratch, scratch_size=size, **halves)
     for line in [*prepared.log, *map(str, prepared.findings), *live.describe(prepared)]:
         print(line)

@@ -10,12 +10,12 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live.brain import RAGE_OFF, RAGE_ON, UNLIMITED, Brain, Slot
 from mhfu_port import behaviour as model
 from mhfu_port.behaviour import Block, Trigger
 from mhfu_port.manifest import Manifest, ManifestError
-from mhfu_studio.monster import rule_game as rg
+from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.document import PortDocument
 
 BODY = """
@@ -69,7 +69,7 @@ def brain(port_manifest: Manifest, fired: list[int], ticks: int = 100) -> Brain:
         tuple(
             Slot(
                 index,
-                rg.kind(rule.on),
+                rule_game.kind(rule.event),
                 -1 if rule.signal is None else rule.signal,
                 bool(rule.play),
                 rule.min_frames,
@@ -104,13 +104,13 @@ def signal_manifest(port_manifest: Manifest) -> Manifest:
 
 def test_the_slots_of_these_rules_give_each_rules_count_by_rank(port_manifest: Manifest) -> None:
     assert len(model.compile(port_manifest)) == 3
-    assert rg.match(brain(port_manifest, [4, 0, 9]), port_manifest) == {1: 4, 2: 0, 3: 9}
+    assert rule_game.match(brain(port_manifest, [4, 0, 9]), port_manifest) == {1: 4, 2: 0, 3: 9}
 
 
 def test_a_slot_that_differs_in_any_field_is_another_build(port_manifest: Manifest) -> None:
     good = brain(port_manifest, [1, 2, 3])
     for field, value in (
-        ("on", rg.kind("noticed")),
+        ("event", rule_game.kind("noticed")),
         ("signal", 0),
         ("plays", False),
         ("min_frames", 21),
@@ -118,7 +118,10 @@ def test_a_slot_that_differs_in_any_field_is_another_build(port_manifest: Manife
     ):
         slots = list(good.slots)
         slots[1] = replace(slots[1], **{field: value})
-        assert rg.match(replace(good, slots=tuple(slots)), port_manifest) == rg.OTHER_BUILD, field
+        assert (
+            rule_game.match(replace(good, slots=tuple(slots)), port_manifest)
+            == rule_game.OTHER_BUILD
+        ), field
 
 
 def test_a_rule_with_no_play_in_the_game_is_not_the_rule_that_plays(
@@ -126,16 +129,22 @@ def test_a_rule_with_no_play_in_the_game_is_not_the_rule_that_plays(
 ) -> None:
     good = brain(port_manifest, [0, 0, 0])
     slots = (replace(good.slots[0], plays=False), *good.slots[1:])
-    assert rg.match(replace(good, slots=slots), port_manifest) == rg.OTHER_BUILD
+    assert rule_game.match(replace(good, slots=slots), port_manifest) == rule_game.OTHER_BUILD
 
 
 def test_fewer_slots_than_rules_is_another_build_and_more_are_not_looked_at(
     port_manifest: Manifest,
 ) -> None:
     good = brain(port_manifest, [1, 2, 3])
-    assert rg.match(replace(good, slots=good.slots[:2]), port_manifest) == rg.OTHER_BUILD
-    extra = Slot(5, rg.kind("tail_cut"), -1, True, 0, 0, 99, UNLIMITED, 0)
-    assert rg.match(replace(good, slots=(*good.slots, extra)), port_manifest) == {1: 1, 2: 2, 3: 3}
+    assert (
+        rule_game.match(replace(good, slots=good.slots[:2]), port_manifest) == rule_game.OTHER_BUILD
+    )
+    extra = Slot(5, rule_game.kind("tail_cut"), -1, True, 0, 0, 99, UNLIMITED, 0)
+    assert rule_game.match(replace(good, slots=(*good.slots, extra)), port_manifest) == {
+        1: 1,
+        2: 2,
+        3: 3,
+    }
 
 
 def test_a_signal_rule_and_a_rule_that_plays_nothing_match_what_the_slots_say(
@@ -149,7 +158,9 @@ def test_a_signal_rule_and_a_rule_that_plays_nothing_match_what_the_slots_say(
         good.slots[signal_index].signal == model.signals(signal_manifest)["roar"]
         and not good.slots[idle].plays
     )
-    assert rg.match(good, signal_manifest) == {index + 1: 10 + index for index in range(len(rules))}
+    assert rule_game.match(good, signal_manifest) == {
+        index + 1: 10 + index for index in range(len(rules))
+    }
     for index, field, value in (
         (signal_index, "signal", model.signals(signal_manifest)["roar"] + 1),
         (signal_index, "signal", -1),
@@ -158,7 +169,10 @@ def test_a_signal_rule_and_a_rule_that_plays_nothing_match_what_the_slots_say(
     ):
         slots = list(good.slots)
         slots[index] = replace(slots[index], **{field: value})
-        assert rg.match(replace(good, slots=tuple(slots)), signal_manifest) == rg.OTHER_BUILD, (
+        assert (
+            rule_game.match(replace(good, slots=tuple(slots)), signal_manifest)
+            == rule_game.OTHER_BUILD
+        ), (
             index,
             field,
         )
@@ -167,7 +181,7 @@ def test_a_signal_rule_and_a_rule_that_plays_nothing_match_what_the_slots_say(
 def test_a_changed_manifest_no_longer_matches(port_manifest: Manifest) -> None:
     good = brain(port_manifest, [1, 2, 3])
     port_manifest.behaviour.blocks["b4"].params["frames"] = 31
-    assert rg.match(good, port_manifest) == rg.OTHER_BUILD
+    assert rule_game.match(good, port_manifest) == rule_game.OTHER_BUILD
 
 
 def test_rules_that_do_not_compile_say_so(
@@ -178,13 +192,19 @@ def test_rules_that_do_not_compile_say_so(
 
     read = brain(port_manifest, [1, 2, 3])
     monkeypatch.setattr(model, "compile", boom)
-    got = rg.match(read, port_manifest)
+    got = rule_game.match(read, port_manifest)
     assert isinstance(got, str) and got.startswith("these rules do not compile")
 
 
 def test_an_event_is_its_place_in_the_kinds_the_game_counts_from_one() -> None:
-    assert rg.kind(None) == 0 and rg.kind("noticed") == 1 and rg.kind("flinch") == 4
-    assert [rg.kind(event) for event in model.EVENTS] == list(range(1, len(model.EVENTS) + 1))
+    assert (
+        rule_game.kind(None) == 0
+        and rule_game.kind("noticed") == 1
+        and rule_game.kind("flinch") == 4
+    )
+    assert [rule_game.kind(event) for event in model.EVENTS] == list(
+        range(1, len(model.EVENTS) + 1)
+    )
 
 
 # ---- the state of the toggle ----------------------------------------------------------------- #
@@ -194,14 +214,16 @@ class Game:
     """What `Watch.poll` asks: a clock, and a reader that answers each ask at once."""
 
     def __init__(self, port_manifest: Manifest) -> None:
-        self.t = 0.0
+        self.time = 0.0
         self.asked: list[tuple[float, int | None]] = []
-        self.answer: Callable[[], rg.Read] = lambda: rg.Read(CFG, brain(port_manifest, [0, 0, 0]))
-        self.watch = rg.Watch(clock=lambda: self.t)
+        self.answer: Callable[[], rule_game.Read] = lambda: rule_game.Read(
+            CFG, brain(port_manifest, [0, 0, 0])
+        )
+        self.watch = rule_game.Watch(clock=lambda: self.time)
 
-    def ask(self, config: int | None) -> Future[rg.Read]:
-        self.asked.append((self.t, config))
-        future: Future[rg.Read] = Future()
+    def ask(self, config: int | None) -> Future[rule_game.Read]:
+        self.asked.append((self.time, config))
+        future: Future[rule_game.Read] = Future()
         try:
             future.set_result(self.answer())
         except Exception as error:
@@ -209,11 +231,11 @@ class Game:
         return future
 
     def poll(self, port_manifest: Manifest, running: bool = True, delta_time: float = 0.0) -> bool:
-        self.t += delta_time
+        self.time += delta_time
         return self.watch.poll(port_manifest, running, self.ask)
 
     def show(self, port_manifest: Manifest, fired: list[int], ticks: int = 100) -> None:
-        read = rg.Read(CFG, brain(port_manifest, fired, ticks))
+        read = rule_game.Read(CFG, brain(port_manifest, fired, ticks))
         self.answer = lambda: read
 
     def feed(self, port_manifest: Manifest, fired: list[int], ticks: int = 100) -> None:
@@ -243,13 +265,13 @@ def test_nothing_is_asked_while_off(port_manifest: Manifest) -> None:
 def test_turning_it_on_says_it_is_reading_and_the_first_poll_asks(
     game: Game, port_manifest: Manifest
 ) -> None:
-    assert game.watch.status == rg.READING
+    assert game.watch.status == rule_game.READING
     game.poll(port_manifest)
     assert [config for _, config in game.asked] == [None]
 
 
 def test_no_game_running_is_said_and_nothing_is_asked(game: Game, port_manifest: Manifest) -> None:
-    assert game.poll(port_manifest, running=False) and game.watch.status == rg.NO_GAME
+    assert game.poll(port_manifest, running=False) and game.watch.status == rule_game.NO_GAME
     assert game.watch.fires is None and game.asked == []
     assert not game.poll(port_manifest, running=False, delta_time=5)
 
@@ -272,7 +294,7 @@ def test_it_asks_at_most_once_a_second_and_remembers_where_the_brain_is(
     times = [moment for moment, _ in game.asked]
     assert 9 <= len(times) <= 11
     assert all(
-        behaviour_graph - earlier >= rg.PERIOD - 1e-9
+        behaviour_graph - earlier >= rule_game.PERIOD - 1e-9
         for earlier, behaviour_graph in zip(times, times[1:], strict=False)
     )
     assert [config for _, config in game.asked] == [None, *[CFG] * (len(times) - 1)]
@@ -281,37 +303,37 @@ def test_it_asks_at_most_once_a_second_and_remembers_where_the_brain_is(
 def test_a_read_that_is_not_done_is_waited_for_not_asked_again(
     game: Game, port_manifest: Manifest
 ) -> None:
-    pending: Future[rg.Read] = Future()
+    pending: Future[rule_game.Read] = Future()
     asked: list[float] = []
 
-    def ask(config: int | None) -> Future[rg.Read]:
-        asked.append(game.t)
+    def ask(config: int | None) -> Future[rule_game.Read]:
+        asked.append(game.time)
         return pending
 
     for index in range(30):
-        game.t = index * 0.5
+        game.time = index * 0.5
         game.watch.poll(port_manifest, True, ask)
     assert asked == [0.0]
-    pending.set_result(rg.Read(CFG, brain(port_manifest, [1, 1, 1])))
-    game.t = 20.0
+    pending.set_result(rule_game.Read(CFG, brain(port_manifest, [1, 1, 1])))
+    game.time = 20.0
     assert game.watch.poll(port_manifest, True, ask) and game.watch.fires == {1: 1, 2: 1, 3: 1}
 
 
 def test_a_brain_not_found_is_said_and_looked_for_again_only_after_a_while(
     game: Game, port_manifest: Manifest
 ) -> None:
-    game.answer = lambda: rg.Read(None, None)
+    game.answer = lambda: rule_game.Read(None, None)
     for _ in range(40):
         game.poll(port_manifest, delta_time=0.5)
-    assert game.watch.status == rg.NOT_FOUND and game.watch.fires is None
+    assert game.watch.status == rule_game.NOT_FOUND and game.watch.fires is None
     times = [moment for moment, _ in game.asked]
-    assert len(times) == 2 and times[1] - times[0] >= rg.RETRY
+    assert len(times) == 2 and times[1] - times[0] >= rule_game.RETRY
 
 
 def test_a_game_that_does_not_answer_is_said_and_found_again(
     game: Game, port_manifest: Manifest
 ) -> None:
-    def broken() -> rg.Read:
+    def broken() -> rule_game.Read:
         raise OSError("connection refused")
 
     game.feed(port_manifest, [1, 2, 3])
@@ -331,7 +353,7 @@ def test_another_build_clears_the_counts_and_says_why(game: Game, port_manifest:
     assert game.watch.fires == {1: 1, 2: 2, 3: 3}
     port_manifest.behaviour.blocks["b4"].params["frames"] = 31
     game.poll(port_manifest, delta_time=1.0)
-    assert game.watch.fires is None and game.watch.status == rg.OTHER_BUILD
+    assert game.watch.fires is None and game.watch.status == rule_game.OTHER_BUILD
 
 
 def test_a_count_that_rose_lights_its_rank_for_a_moment(
@@ -341,9 +363,9 @@ def test_a_count_that_rose_lights_its_rank_for_a_moment(
     assert game.watch.lit() == frozenset(), "the first read is no rise"
     game.feed(port_manifest, [1, 5, 3])
     assert game.watch.fires == {1: 1, 2: 5, 3: 3} and game.watch.lit() == frozenset({2})
-    game.t += rg.FLASH - 0.1
+    game.time += rule_game.FLASH - 0.1
     assert game.watch.lit() == frozenset({2})
-    game.t += 0.2
+    game.time += 0.2
     assert game.watch.lit() == frozenset()
 
 
@@ -377,21 +399,21 @@ def test_poll_says_whether_the_marks_changed(game: Game, port_manifest: Manifest
 def test_the_game_may_be_written_to_only_when_its_brain_is_found_and_runs_these_rules(
     game: Game, port_manifest: Manifest
 ) -> None:
-    off = rg.Watch()
+    off = rule_game.Watch()
     assert off.blocker() is not None and "Watch the game" in off.blocker()  # type: ignore[operator]
     assert game.watch.blocker() == "Watch the game has not read the game yet"
     game.poll(port_manifest, running=False)
-    assert game.watch.blocker() == rg.NO_GAME
-    game.answer = lambda: rg.Read(None, None)
+    assert game.watch.blocker() == rule_game.NO_GAME
+    game.answer = lambda: rule_game.Read(None, None)
     game.poll(port_manifest, running=True, delta_time=1.0)
     game.poll(port_manifest, delta_time=1.0)
-    assert game.watch.blocker() == rg.NOT_FOUND
+    assert game.watch.blocker() == rule_game.NOT_FOUND
     game.watch.reset()
     game.feed(port_manifest, [1, 2, 3])
     assert game.watch.blocker() is None and game.watch.config == CFG
     port_manifest.behaviour.blocks["b4"].params["frames"] = 31
     game.poll(port_manifest, delta_time=1.0)
-    assert game.watch.blocker() == rg.OTHER_BUILD
+    assert game.watch.blocker() == rule_game.OTHER_BUILD
 
 
 class Board:
@@ -412,10 +434,12 @@ def test_enraged_and_calmed_write_the_boards_rage_byte(
     port_manifest: Manifest, kind: str, byte: int
 ) -> None:
     board = Board()
-    said = rg.FIRE[kind](board, CFG, port_manifest, Trigger(kind, "event", kind))  # type: ignore[arg-type]
-    assert board.writes == [(CFG + int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.RAGE), byte)]
+    said = rule_game.FIRE[kind](board, CFG, port_manifest, Trigger(kind, "event", kind))  # type: ignore[arg-type]
+    assert board.writes == [
+        (CFG + int(addresses.EM_BLOCK.BOARD) + int(addresses.EM_BOARD.RAGE), byte)
+    ]
     assert said.startswith("asked the game to ")
 
 
 def test_fire_has_an_entry_for_a_signal_enraged_and_calmed_only() -> None:
-    assert set(rg.FIRE) == {"on_signal", "on_enraged", "on_calmed"}
+    assert set(rule_game.FIRE) == {"on_signal", "on_enraged", "on_calmed"}

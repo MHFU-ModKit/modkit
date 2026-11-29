@@ -76,16 +76,16 @@ class CollisionOverlay:
         """Every chunk from the scene again: at load, and after the collision was re-derived."""
         self._release()
         for chunk in self.scene.collision:
-            if not chunk.n_triangles:
+            if not chunk.triangle_count:
                 continue
-            col = np.zeros((chunk.n_triangles, 4), np.float32)
+            col = np.zeros((chunk.triangle_count, 4), np.float32)
             for kind in CLASSES:
                 col[chunk.klass == kind, :3] = CLASS_COLORS[kind]
             col[:, 3] = 1.0
             self._colours[chunk.index] = col
-            vbo = self.ctx.buffer(reserve=chunk.n_triangles * 3 * 7 * 4, dynamic=True)
+            vbo = self.ctx.buffer(reserve=chunk.triangle_count * 3 * 7 * 4, dynamic=True)
             vao = self.ctx.vertex_array(self.prog, [(vbo, "3f 4f", "in_pos", "in_color")])
-            self._fill[chunk.index] = (vbo, vao, chunk.n_triangles * 3)
+            self._fill[chunk.index] = (vbo, vao, chunk.triangle_count * 3)
             self._edges[chunk.index] = Lines(self.ctx)
             self._refresh(chunk.index)
 
@@ -93,7 +93,7 @@ class CollisionOverlay:
         """Colour and alpha per triangle (class toggles, deleted ones, selection, hover) and
         the positions (a preview moves them)."""
         collision_chunk = self.scene.chunk(chunk)
-        if len(self._colours.get(chunk, ())) != collision_chunk.n_triangles:
+        if len(self._colours.get(chunk, ())) != collision_chunk.triangle_count:
             self.rebuild()
             return
         col = self._colours[chunk].copy()
@@ -102,11 +102,11 @@ class CollisionOverlay:
         )
         col[~(visible & collision_chunk.alive), 3] = 0.0
         for chunk_index, tri_index in self.selected:
-            if chunk_index == chunk and 0 <= tri_index < collision_chunk.n_triangles:
+            if chunk_index == chunk and 0 <= tri_index < collision_chunk.triangle_count:
                 col[tri_index] = (*SELECTED, 1.0)
         if self.hovered is not None and self.hovered[0] == chunk:
             tri_index = self.hovered[1]
-            if 0 <= tri_index < collision_chunk.n_triangles:
+            if 0 <= tri_index < collision_chunk.triangle_count:
                 col[tri_index, :3] = np.minimum(col[tri_index, :3] + 0.45, 1.0)
         pos = collision_chunk.verts.reshape(-1, 3).astype("f4")
         self._fill[chunk][0].write(

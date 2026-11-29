@@ -10,7 +10,7 @@ from mhfu_port import layout
 from mhfu_port.data import Data
 from mhfu_port.manifest import Clip as Named
 from mhfu_port.manifest import ManifestError
-from mhfu_studio.monster import clip_browser as B
+from mhfu_studio.monster import clip_browser
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhp_formats import Channel, Clip, Keyframe, Track, fu
 
@@ -149,7 +149,7 @@ def test_unplaced(games, ports, tmp_path, monkeypatch, zinogre_toml):
     workspace.play_source(cid)
     clip = workspace.source_clip(cid)
     assert (
-        clip.slot == B.preview_slot(cid)
+        clip.slot == clip_browser.preview_slot(cid)
         and workspace.edit_slot is None
         and workspace.edit_clip == cid
     )
@@ -174,7 +174,7 @@ def test_preview_matches_the_build(zinogre):
     workspace = zinogre
     for cid in (2, 24, 209, 248):
         built = workspace.source_clip(cid)
-        preview = B.preview(workspace.doc.manifest, workspace.games(), cid)
+        preview = clip_browser.preview(workspace.doc.manifest, workspace.games(), cid)
         assert (preview.frames, preview.loop) == (built.frames, built.loop)
         for frame in (0.0, built.frames / 2, float(built.frames)):
             assert np.array_equal(
@@ -188,7 +188,7 @@ def test_browser_place_alone(doc):
     document = doc("[clips.run]\nslot = 1\n")
     filled = [None, _clip(5), _clip(5), _clip(5), *[None] * 6]
     host = fu.Anim([list(filled), [], list(filled), [], list(filled)])
-    browser = B.ClipBrowser(document, {1: _clip(10), 2: _clip(20), 205: _clip(30)}, host)
+    browser = clip_browser.ClipBrowser(document, {1: _clip(10), 2: _clip(20), 205: _clip(30)}, host)
     assert browser.layout().entries == {1: 1, 2: 2, 3: 205}
     assert browser.place(205, 1, "dash") == "clip 1 anim 1 -> anim 3; clip 205 anim 3 -> anim 1"
     assert (
@@ -213,7 +213,7 @@ def test_place_every_clip(games, ports, tmp_path, zinogre_toml):
     path = zinogre_toml
     doc = PortDocument.open(path)
     donor, host = build.donor(doc.manifest, games), build.host(doc.manifest, games)
-    browser = B.ClipBrowser(doc, donor.clips, host.anim)
+    browser = clip_browser.ClipBrowser(doc, donor.clips, host.anim)
     base = browser.layout().entries
     spots = sorted(base)
     random.Random(97).shuffle(spots)
@@ -239,21 +239,23 @@ def test_view_follows_a_placement(gl_context, games, ports, tmp_path, zinogre_to
     try:
         workspace.open(path)
         workspace.play_source(248)
-        workspace.vp.strip_root = True
-        assert workspace.vp.clip.slot == 50 and workspace.playing_clip() == 248
+        workspace.viewport.strip_root = True
+        assert workspace.viewport.clip.slot == 50 and workspace.playing_clip() == 248
         workspace.place_clip(7)
-        assert workspace.vp.scene is workspace.scene and workspace.vp.clip is workspace.scene.clip(
-            7
+        assert (
+            workspace.viewport.scene is workspace.scene
+            and workspace.viewport.clip is workspace.scene.clip(7)
         )
         assert (
             workspace.playing_clip() == 248
-            and workspace.vp.playback.playing
-            and workspace.vp.strip_root
+            and workspace.viewport.playback.playing
+            and workspace.viewport.strip_root
         )
         workspace.doc.undo()
         workspace.refresh()
-        assert workspace.vp.scene is workspace.scene and workspace.vp.clip is workspace.scene.clip(
-            50
+        assert (
+            workspace.viewport.scene is workspace.scene
+            and workspace.viewport.clip is workspace.scene.clip(50)
         )
         assert workspace.playing_clip() == 248 and workspace.browser().layout().entries[7] == 7
     finally:

@@ -37,13 +37,13 @@ IMPACT_TOLERANCE = 2.0
 class PortRig:
     """The skeleton the port ships: `driven` joints some clip animates, `vertices` per joint."""
 
-    n_bones: int
+    bone_count: int
     driven: set[int] | None = None
     vertices: dict[int, int] = field(default_factory=dict)
 
     def describe(self, bone: int) -> str:
-        if not 0 <= bone < self.n_bones:
-            return f"joint {bone} does not exist on this rig ({self.n_bones} joints)"
+        if not 0 <= bone < self.bone_count:
+            return f"joint {bone} does not exist on this rig ({self.bone_count} joints)"
         vertex_count = self.vertices.get(bone, 0)
         bits = [f"joint {bone}", f"{vertex_count} vertices" if vertex_count else "no geometry"]
         if self.driven is not None:
@@ -358,7 +358,7 @@ def _plural(many: Sized) -> str:
 
 def _ids(ids: Sequence[int | None]) -> list[str]:
     """Attack ids, each once, lowest first; `?` where the code computes one."""
-    ordered = sorted(set(ids), key=lambda i: (i is None, i or 0))
+    ordered = sorted(set(ids), key=lambda attack_id: (attack_id is None, attack_id or 0))
     return ["?" if value is None else str(value) for value in ordered]
 
 
@@ -433,12 +433,12 @@ def _effects(alignment: Alignment, pair_intel: PairIntel, rig: PortRig | None) -
     if rig is not None:
         for bone in bones:
             ids = ", ".join(str(effect.id) for effect in pair_intel.effects if effect.bone == bone)
-            if not 0 <= bone < rig.n_bones:
+            if not 0 <= bone < rig.bone_count:
                 alignment._add(
                     "error",
                     "EFFECT_BONE_RANGE",
                     f"the host anchors effect(s) {ids} to its bone {bone}, and this port's rig "
-                    f"has only {rig.n_bones} joints.",
+                    f"has only {rig.bone_count} joints.",
                 )
             elif rig.driven is not None and bone not in rig.driven:
                 alignment._add(
@@ -478,11 +478,11 @@ def _our_effects(
                 f"effect[{index}] fires at frame {effect.frame}, past the clip's last frame "
                 f"({alignment.frames}).",
             )
-        if rig is not None and not 0 <= effect.bone < rig.n_bones:
+        if rig is not None and not 0 <= effect.bone < rig.bone_count:
             alignment._add(
                 "error",
                 "OUR_EFFECT_BONE_RANGE",
-                f"effect[{index}] names bone {effect.bone}; this rig has {rig.n_bones} joints.",
+                f"effect[{index}] names bone {effect.bone}; this rig has {rig.bone_count} joints.",
             )
 
 
@@ -498,7 +498,7 @@ def _gate_list(gates: Sequence[float], cap: int = 6) -> str:
 
 def nearest(gates: Sequence[float], impact: float) -> tuple[float, float]:
     """The checked frame closest to `impact`, and how far after it the impact lands."""
-    near = min(gates, key=lambda f: abs(f - impact))
+    near = min(gates, key=lambda frame: abs(frame - impact))
     return near, impact - near
 
 

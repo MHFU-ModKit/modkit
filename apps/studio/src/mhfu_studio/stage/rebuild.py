@@ -60,7 +60,7 @@ def grow(
     if group is None:
         centre = np.mean(np.asarray(mesh.positions), axis=0)
         drawn = [group_index for group_index, grp in enumerate(groups) if len(grp.block.vertices)]
-        group = min(drawn, key=lambda g: _nearest(pmo.positions(g), centre)[1])
+        group = min(drawn, key=lambda group: _nearest(pmo.positions(group), centre)[1])
     block = groups[group].block
     if sum(grp.block is block for grp in groups) > 1:
         raise ValueError(f"group {group} shares its block with another group")
@@ -91,13 +91,13 @@ def grow(
         vertices.vtype = replace(vertices.vtype, index=BITS16)
     if len(vertices) > 0x10000:
         raise ValueError(f"group {group} would hold {len(vertices)} vertices, past 16-bit indices")
-    prims = [index for index, command in enumerate(block.commands) if command.op == Opcode.PRIM]
+    prims = [index for index, command in enumerate(block.commands) if command.opcode == Opcode.PRIM]
     command_index = prims[-1] + 1 if prims else len(block.commands) - 1
     face = next(
         (
             command.arg & 1
             for command in reversed(block.commands[:command_index])
-            if command.op == Opcode.FFACE
+            if command.opcode == Opcode.FFACE
         ),
         0,
     )

@@ -86,7 +86,7 @@ class Gesture:
             raise ManifestError(self._refused)
         if self._changes:
             changes = self._changes
-            self._doc.edit(lambda m: [change(m) for change in changes])
+            self._doc.edit(lambda draft: [change(draft) for change in changes])
         return "; ".join(self._said)
 
 
@@ -207,12 +207,12 @@ def spots(manifest: Manifest) -> dict[str, Point]:
     """Where each move sits: its node's place, else a column right of everything placed, in
     sequence order so a chain sits together."""
     graph = manifest.behaviour
-    clear = [blk.at[0] + behaviour.COLUMN for blk in graph.blocks.values()]
-    clear += [node.at[0] + behaviour.LEFT for node in graph.moves.values()]
+    clear = [blk.position[0] + behaviour.COLUMN for blk in graph.blocks.values()]
+    clear += [node.position[0] + behaviour.LEFT for node in graph.moves.values()]
     x = max(clear, default=float(behaviour.LEFT))
     order = [move_name for steps in sequence.groups(manifest).values() for move_name in steps]
     return {
-        move_name: graph.moves[move_name].at
+        move_name: graph.moves[move_name].position
         if move_name in graph.moves
         else (x, float(index * behaviour.ROW))
         for index, move_name in enumerate(order)
@@ -330,7 +330,7 @@ def start(param: Param, taken: Collection[str] = ()) -> object:
         return fresh(kind, taken)
     if param.choices:
         return param.choices[0]
-    low = 0 if param.lo is None else param.lo
+    low = 0 if param.low is None else param.low
     return float(low) if kind == "float" else int(low)
 
 
@@ -573,7 +573,7 @@ def move_nodes(doc: Edits, points: Mapping[str, Point]) -> str:
     went: dict[str, Point] = {}
     for node, point in points.items():
         name = _checked(manifest, node)
-        now = _block(manifest, node).at if name is None else here[name]
+        now = _block(manifest, node).position if name is None else here[name]
         if rounded_point(point) != now:
             went[node] = rounded_point(point)
     if not went:
@@ -583,9 +583,9 @@ def move_nodes(doc: Edits, points: Mapping[str, Point]) -> str:
         for node, point in went.items():
             name = move_name(node)
             if name is None:
-                manifest.behaviour.blocks[node].at = point
+                manifest.behaviour.blocks[node].position = point
             elif name in manifest.behaviour.moves:
-                manifest.behaviour.moves[name].at = point
+                manifest.behaviour.moves[name].position = point
             else:
                 manifest.behaviour.moves[name] = MoveNode(point)
 
@@ -600,9 +600,11 @@ def spread(doc: Edits, x_factor: float = 1.5, y_factor: float = 1.7) -> str:
 
     def scale(manifest: Manifest) -> None:
         for blk in manifest.behaviour.blocks.values():
-            blk.at = rounded_point((blk.at[0] * x_factor, blk.at[1] * y_factor))
+            blk.position = rounded_point((blk.position[0] * x_factor, blk.position[1] * y_factor))
         for node in manifest.behaviour.moves.values():
-            node.at = rounded_point((node.at[0] * x_factor, node.at[1] * y_factor))
+            node.position = rounded_point(
+                (node.position[0] * x_factor, node.position[1] * y_factor)
+            )
 
     doc.edit(scale)
     return f"{len(graph.blocks) + len(graph.moves)} nodes spread out"
@@ -632,7 +634,11 @@ def open_rules(manifest: Manifest) -> list[Path]:
     for block_id, during in behaviour.sources(manifest):
         walk((block_id,), during)
     return sorted(
-        out, key=lambda p: (graph.blocks[p.blocks[0]].at[1], graph.blocks[p.blocks[0]].at[0])
+        out,
+        key=lambda path: (
+            graph.blocks[path.blocks[0]].position[1],
+            graph.blocks[path.blocks[0]].position[0],
+        ),
     )
 
 
@@ -643,8 +649,8 @@ def _values(kind: str, by_value: str = "") -> dict[str, object]:
         for param in KINDS[kind].params
         if (default_value := start(param)) is not None
     }
-    if by_value and KINDS[kind].by:
-        params[KINDS[kind].by] = by_value
+    if by_value and KINDS[kind].trigger_param:
+        params[KINDS[kind].trigger_param] = by_value
     return params
 
 
@@ -664,7 +670,7 @@ def add_rule(doc: Edits, trigger: Trigger) -> str:
         raise ManifestError(f"{kind!r} is not a kind of block")
     params = _values(kind, trigger.name if trigger.section == "event" else "")
     block_id = behaviour.new_id(graph)
-    y = max((blk.at[1] for blk in graph.blocks.values()), default=-FRESH) + FRESH
+    y = max((blk.position[1] for blk in graph.blocks.values()), default=-FRESH) + FRESH
     point = rounded_point((float(behaviour.LEFT), y))
 
     def add(manifest: Manifest) -> None:
@@ -690,11 +696,11 @@ def insert_block(doc: Edits, after: str, kind: str, target_id: str | None, play:
         raise ManifestError(f"{_say(manifest, after)} does not play {play}")
     block_id = behaviour.new_id(manifest.behaviour)
     x = (
-        (here.at[0] + _block(manifest, target_id).at[0]) / 2
+        (here.position[0] + _block(manifest, target_id).position[0]) / 2
         if target_id is not None
-        else here.at[0] + behaviour.COLUMN
+        else here.position[0] + behaviour.COLUMN
     )
-    point, params = rounded_point((x, here.at[1])), _values(kind)
+    point, params = rounded_point((x, here.position[1])), _values(kind)
 
     def add(manifest: Manifest) -> None:
         blocks = manifest.behaviour.blocks
@@ -812,7 +818,7 @@ def move_rule(doc: Edits, rules: Sequence[Path], moved: int, new_position: int) 
         return "unchanged"
     order = list(range(len(rules)))
     order.insert(new_position, order.pop(moved))
-    heights = sorted(manifest.behaviour.blocks[block_id].at[1] for block_id in roots)
+    heights = sorted(manifest.behaviour.blocks[block_id].position[1] for block_id in roots)
     new_y = {roots[old]: heights[rank] for rank, old in enumerate(order)}
     held = Counter(
         block_id
@@ -825,11 +831,11 @@ def move_rule(doc: Edits, rules: Sequence[Path], moved: int, new_position: int) 
     def shift(manifest: Manifest) -> None:
         blocks = manifest.behaviour.blocks
         for old, root in enumerate(roots):
-            delta_y = new_y[root] - blocks[root].at[1]
+            delta_y = new_y[root] - blocks[root].position[1]
             for block_id in rules[old].blocks:
                 if delta_y and (block_id == root or held[block_id] == 1):
-                    x, y = blocks[block_id].at
-                    blocks[block_id].at = rounded_point((x, y + delta_y))
+                    x, y = blocks[block_id].position
+                    blocks[block_id].position = rounded_point((x, y + delta_y))
         got = next(trigger for trigger in behaviour.triggers(manifest) if trigger.key == key)
         if [rule_path.blocks[0] for _, rule_path in got.rules] != want:
             raise ManifestError(

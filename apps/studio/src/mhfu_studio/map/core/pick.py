@@ -20,7 +20,7 @@ from .scene import Array, Key, MapScene
 class Hit:
     key: Key
     face: int
-    t: float
+    distance: float
     point: Array
 
 
@@ -71,7 +71,11 @@ def pick(
     want = None if keys is None else set(keys)
     best: Hit | None = None
     for group in scene.groups:
-        if not group.n_faces or group.key in skip or (want is not None and group.key not in want):
+        if (
+            not group.face_count
+            or group.key in skip
+            or (want is not None and group.key not in want)
+        ):
             continue
         if group.backdrop and not backdrop:
             continue
@@ -79,7 +83,7 @@ def pick(
         if not hit.any():
             continue
         index = int(np.argmin(distances))
-        if best is None or distances[index] < best.t:
+        if best is None or distances[index] < best.distance:
             point = (
                 np.asarray(origin, np.float64)
                 + np.asarray(direction, np.float64) * distances[index]
@@ -97,9 +101,9 @@ def pick_collision(
     """(chunk, triangle, t) of the nearest live collision triangle under the ray."""
     best = None
     for chunk in scene.collision:
-        if (chunks is not None and chunk.index not in chunks) or not chunk.n_triangles:
+        if (chunks is not None and chunk.index not in chunks) or not chunk.triangle_count:
             continue
-        tris = np.arange(chunk.n_triangles * 3).reshape(-1, 3)
+        tris = np.arange(chunk.triangle_count * 3).reshape(-1, 3)
         distances, hit = ray_faces(origin, direction, chunk.verts.reshape(-1, 3), tris)
         distances = np.where(hit & chunk.alive, distances, np.inf)
         if np.isfinite(distances).any():

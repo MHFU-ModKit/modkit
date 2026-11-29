@@ -43,7 +43,9 @@ def register(groups: Groups) -> None:
     parser.add_argument(
         "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
     )
-    parser.add_argument("--scratch", type=lambda s: int(s, 0), help="free RAM for added collision")
+    parser.add_argument(
+        "--scratch", type=lambda text: int(text, 0), help="free RAM for added collision"
+    )
     parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
     parser.set_defaults(run=inject)
 
@@ -88,11 +90,10 @@ def _game(args: argparse.Namespace) -> Extracted:
 
 
 def inject(args: argparse.Namespace) -> int:
-    from mhfu import addresses as a
+    from mhfu import addresses
     from mhfu.memory import Live
 
-    from mhfu_studio.stage import live
-    from mhfu_studio.stage import ops as O
+    from mhfu_studio.stage import live, ops
     from mhfu_studio.stage.file import StageFile
 
     from .document import MapDocument
@@ -112,14 +113,18 @@ def inject(args: argparse.Namespace) -> int:
     pushes = []
     for stage_entry in entries:
         print(f"{stage_entry.label}: {len(stage_entry.ops)} op(s) in {stage_entry.ops_file}")
-        found = O.check(stage_entry.ops, base_dir=base, where=stage_entry.label)
+        found = ops.check(stage_entry.ops, base_dir=base, where=stage_entry.label)
         for finding in found:
             print(finding)
         if any(finding.level == "error" for finding in found):
             raise ValueError(f"{stage_entry.ops_file} has errors; nothing pushed")
         stage_file = StageFile.read(game, stage_entry.number)
         prepared = live.prepare(
-            stage_file, stage_entry.ops, base, scratch=args.scratch or a.STAGE_SCRATCH, **halves
+            stage_file,
+            stage_entry.ops,
+            base,
+            scratch=args.scratch or addresses.STAGE_SCRATCH,
+            **halves,
         )
         for line in [*prepared.log, *map(str, prepared.findings), *live.describe(prepared)]:
             print(line)
@@ -163,7 +168,7 @@ def render(args: argparse.Namespace) -> int:
             layers=layers,
             size=args.size,
             samples=args.samples,
-            label=lambda v: f"st{scene.stage:03d}_{v}",
+            label=lambda suffix: f"st{scene.stage:03d}_{suffix}",
         )
     else:
         if len(views) > 1:

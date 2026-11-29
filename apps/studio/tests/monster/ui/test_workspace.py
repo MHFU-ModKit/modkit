@@ -60,9 +60,9 @@ def test_status_names_the_scene(workspace: MonsterWorkspace) -> None:
 
 def test_keys_drive_the_transport(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     monster_workspace.play_slot(1)
-    playback = monster_workspace.vp.playback
+    playback = monster_workspace.viewport.playback
     assert playback.playing and playback.phase == 0.0, "a picked clip plays from its first frame"
     assert (
         "clip 1 walk \u00b7 Space pause \u00b7 \u2190 / \u2192 step a frame"
@@ -72,39 +72,39 @@ def test_keys_drive_the_transport(workspace: MonsterWorkspace) -> None:
     assert (
         monster_workspace.key(Key("Right"))
         and playback.phase == playback.speed
-        and monster_workspace.vp.frame == playback.phase
+        and monster_workspace.viewport.frame == playback.phase
     )
     assert monster_workspace.key(Key("Left")) and playback.phase == 0.0
     monster_workspace.seek(6.0)
     assert (
         monster_workspace.key(Key("Home"))
         and playback.phase == 0.0
-        and monster_workspace.vp.frame == 0.0
+        and monster_workspace.viewport.frame == 0.0
     )
     assert not monster_workspace.key(Key("Space", Mod.CTRL)) and not monster_workspace.key(Key("Q"))
 
 
 def test_playback_animates(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     monster_workspace.play_slot(1)
     assert monster_workspace.animating()
     for _ in range(4):
         monster_workspace.frame(1 / 30)
-    assert monster_workspace.vp.frame > 0
+    assert monster_workspace.viewport.frame > 0
 
 
 def test_the_host_restarts_with_the_port(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     monster_workspace.select_pair(1, 4)
     monster_workspace.set_show_host(True)
-    ref = monster_workspace.vp.reference
+    ref = monster_workspace.viewport.reference
     assert ref is not None
     monster_workspace.play_slot(2)  # a one-shot of 6 frames
     for _ in range(5):
         monster_workspace.frame(1 / 30)
-    playback = monster_workspace.vp.playback
+    playback = monster_workspace.viewport.playback
     assert playback.at_end and not playback.playing and ref.playback.phase > 0
     monster_workspace.play_pause()
     assert (
@@ -120,7 +120,7 @@ def test_the_host_restarts_with_the_port(workspace: MonsterWorkspace) -> None:
 
 def test_reveal_follows_the_findings(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.doc is not None and monster_workspace.vp is not None
+    assert monster_workspace.doc is not None and monster_workspace.viewport is not None
     targets = {
         finding.target for finding in monster_workspace.doc.findings() if finding.target is not None
     }
@@ -139,11 +139,11 @@ def test_reveal_follows_the_findings(workspace: MonsterWorkspace) -> None:
     monster_workspace.reveal(("moves", "charge"))
     assert (
         monster_workspace.pair == (1, 4)
-        and monster_workspace.vp.clip is not None
+        and monster_workspace.viewport.clip is not None
         and monster_workspace.take_focus() == "Actions"
     )
     monster_workspace.reveal(("effect", 0))
-    assert monster_workspace.vp.selected_joint == 2
+    assert monster_workspace.viewport.selected_joint == 2
     monster_workspace.reveal(("clips", "walk"))
     assert monster_workspace.edit_slot == 1 and monster_workspace.take_focus() == "Clips"
     monster_workspace.reveal("nonsense")
@@ -151,19 +151,19 @@ def test_reveal_follows_the_findings(workspace: MonsterWorkspace) -> None:
 
 def test_select_action_plays_from_the_start(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     monster_workspace.play_slot(2)
     monster_workspace.seek(4.0)
     monster_workspace.select_action(1, 4)
-    playback = monster_workspace.vp.playback
+    playback = monster_workspace.viewport.playback
     assert (monster_workspace.pair, monster_workspace.move, monster_workspace.graph.picked) == (
         (1, 4),
         "charge",
         (1, 4),
     )
     assert (
-        monster_workspace.vp.clip is not None
-        and monster_workspace.vp.clip.slot == 1
+        monster_workspace.viewport.clip is not None
+        and monster_workspace.viewport.clip.slot == 1
         and playback.phase == 0.0
         and playback.playing
     )
@@ -171,7 +171,7 @@ def test_select_action_plays_from_the_start(workspace: MonsterWorkspace) -> None
     monster_workspace.select_action(0, 3)
     assert (
         monster_workspace.move is None
-        and monster_workspace.vp.clip.slot == 1
+        and monster_workspace.viewport.clip.slot == 1
         and playback.phase == 0.0
     )
     assert (
@@ -219,16 +219,17 @@ def test_edit_set_opens_hitboxes(workspace: MonsterWorkspace) -> None:
 
 def test_the_host_beside(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     monster_workspace.select_pair(1, 4)
     monster_workspace.set_show_host(True)
-    assert monster_workspace.vp.reference is not None and monster_workspace.host_clip == 1
+    assert monster_workspace.viewport.reference is not None and monster_workspace.host_clip == 1
     monster_workspace.browse_species(7)
     assert (
-        monster_workspace.vp.reference is None and "no model for em07" in monster_workspace.message
+        monster_workspace.viewport.reference is None
+        and "no model for em07" in monster_workspace.message
     )
     monster_workspace.set_show_host(False)
-    assert monster_workspace.vp.reference is None
+    assert monster_workspace.viewport.reference is None
 
 
 def test_can_open(tmp_path: Path, synthetic_pac: bytes) -> None:
@@ -308,12 +309,12 @@ def test_window_shows_the_host(
     workspace.host_scenes[75] = Scene.from_bytes(synthetic_pac, "em75")
     monster_workspace = make_window(workspace)
     monster_workspace.view.grabFramebuffer()
-    assert workspace.vp is not None
+    assert workspace.viewport is not None
     monster_workspace.studio.act("pick", lambda: workspace.select_pair(1, 4))()
     with elsewhere():
         monster_workspace.studio.act("show host", lambda: workspace.set_show_host(True))()
     monster_workspace.view.grabFramebuffer()
-    assert workspace.vp.reference is not None and monster_workspace.studio.errors == []
+    assert workspace.viewport.reference is not None and monster_workspace.studio.errors == []
 
 
 def test_deploy_needs_a_stick(workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:

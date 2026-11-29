@@ -77,15 +77,25 @@ def test_inject_live(game: Extracted, doc: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(Client, "connect", staticmethod(connect))
     monkeypatch.setattr(memory, "Live", lambda client: "mem")
-    monkeypatch.setattr(live, "pac_address", lambda mem, n: 0x1000 if n == 139 else None)  # noaddr
+    monkeypatch.setattr(
+        live, "pac_address", lambda mem, stage: 0x1000 if stage == 139 else None
+    )  # noaddr
 
-    def push(client: str, mem: str, push_plan: live.Push, **kw: Any) -> None:
+    def push(client: str, mem: str, push_plan: live.Push, **kwargs: Any) -> None:
         calls.append(
-            ("run", push_plan.stage.number, kw["catch_for"], kw["hold_for"], kw["undo_file"])
+            (
+                "run",
+                push_plan.stage.number,
+                kwargs["catch_for"],
+                kwargs["hold_for"],
+                kwargs["undo_file"],
+            )
         )
 
     monkeypatch.setattr(live, "run", push)
-    monkeypatch.setattr(live, "restore", lambda mem, sf: calls.append(("restore", sf.number)))
+    monkeypatch.setattr(
+        live, "restore", lambda mem, stage_file: calls.append(("restore", stage_file.number))
+    )
     data = str(game.root)
     assert run("map", "inject", str(doc), "--data", data, "--catch", "5", "--port", "9") == 0
     assert calls == [("connect", 9), ("run", 139, 5.0, 0.0, live.undo_path(139))]

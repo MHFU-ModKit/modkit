@@ -113,8 +113,8 @@ def gl_bytes(matrix: Mat) -> bytes:
 class Bounds:
     """An axis-aligned box; cameras frame its bounding sphere."""
 
-    lo: Vec
-    hi: Vec
+    low: Vec
+    high: Vec
 
     @classmethod
     def from_points(cls, points: npt.ArrayLike) -> Bounds:
@@ -129,16 +129,17 @@ class Bounds:
         if not real:
             return cls(np.zeros(3), np.zeros(3))
         return cls(
-            np.min([part.lo for part in real], axis=0), np.max([part.hi for part in real], axis=0)
+            np.min([part.low for part in real], axis=0),
+            np.max([part.high for part in real], axis=0),
         )
 
     @property
     def center(self) -> Vec:
-        return (self.lo + self.hi) * 0.5
+        return (self.low + self.high) * 0.5
 
     @property
     def size(self) -> Vec:
-        return self.hi - self.lo
+        return self.high - self.low
 
     @property
     def radius(self) -> float:
@@ -146,7 +147,7 @@ class Bounds:
         return float(np.linalg.norm(self.size) * 0.5)
 
     def __repr__(self) -> str:
-        return f"<Bounds {np.round(self.lo, 1)}..{np.round(self.hi, 1)} r={self.radius:.1f}>"
+        return f"<Bounds {np.round(self.low, 1)}..{np.round(self.high, 1)} r={self.radius:.1f}>"
 
 
 class OrbitCamera:

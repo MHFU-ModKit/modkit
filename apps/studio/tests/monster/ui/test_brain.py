@@ -21,10 +21,8 @@ from mhfu.files import Extracted
 from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
 from mhfu_port.data import Data
-from mhfu_studio.monster import brain, species
-from mhfu_studio.monster import brain_edit as be
-from mhfu_studio.monster import brain_game as bg
-from mhfu_studio.monster import workspace as mw
+from mhfu_studio.monster import brain, brain_edit, brain_game, species
+from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.panels import brain_names
 from mhfu_studio.monster.panels.brain import PUSH_TIP, ROW, SEND_TIP, BrainPanel, details
@@ -246,7 +244,7 @@ def test_species_rows(qtbot: Any, browsing_workspace: MonsterWorkspace) -> None:
 
 
 def test_browse(qtbot: Any, panel: BrainPanel) -> None:
-    workspace, first = panel.ws, view(panel)
+    workspace, first = panel.workspace, view(panel)
     qtbot.waitUntil(lambda: panel.species.count() == 3)
     panel.species.setCurrentIndex(1)
     panel.species.activated.emit(1)
@@ -649,7 +647,7 @@ def test_game_set_up_later(
 
 def test_hidden_does_not_poll(qtbot: Any, browsing_workspace: MonsterWorkspace) -> None:
     release = threading.Event()
-    browsing_workspace.decode_brain = lambda g, row: (release.wait(10), program())[1]
+    browsing_workspace.decode_brain = lambda game, row: (release.wait(10), program())[1]
     brain_panel = make(qtbot, browsing_workspace, ready=False)
     assert brain_panel.poll.isActive()
     brain_panel.hide()
@@ -662,11 +660,13 @@ def test_hidden_does_not_poll(qtbot: Any, browsing_workspace: MonsterWorkspace) 
 def test_sync_is_cheap(panel: BrainPanel, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     for name in ("brain", "brain_rows", "brain_headers", "brain_error"):
-        monkeypatch.setattr(panel.ws, name, lambda *a, n=name, **k: calls.append(n))
+        monkeypatch.setattr(
+            panel.workspace, name, lambda *args, method=name, **kwargs: calls.append(method)
+        )
     for _ in range(50):
         panel.sync()
     assert calls == []
-    panel.ws.browse_brain(76)
+    panel.workspace.browse_brain(76)
     panel.sync()
     assert "brain" in calls  # another species is noticed
 
@@ -694,32 +694,32 @@ class Inline:
             done.set_exception(error)
         return done
 
-    def shutdown(self, *_: Any, **__: Any) -> None:
+    def shutdown(self, *_: Any, **_kwargs: Any) -> None:
         pass
 
 
 class Running:
-    """A game for Follow to read: `monsters` is what each read finds, `t` the clock in seconds."""
+    """A game for Follow to read: `monsters` is what each read finds, `time` the clock (seconds)."""
 
     def __init__(self, workspace: MonsterWorkspace) -> None:
-        self.ws = workspace
-        self.t = [0.0]
+        self.workspace = workspace
+        self.time = [0.0]
         self.monsters: dict[int, Any] = {2: state(0x1008)}
         self.running = True
         self.asked: list[int] = []
         workspace._pool = Inline()  # type: ignore[assignment]
         workspace.read_follow = self.read
         workspace.game_running = lambda: self.running
-        workspace.follow.clock = lambda: self.t[0]
+        workspace.follow.clock = lambda: self.time[0]
 
-    def read(self, attach: Any, row: int, known: Any = None, seen: Any = None) -> bg.Read:
+    def read(self, attach: Any, row: int, known: Any = None, seen: Any = None) -> brain_game.Read:
         self.asked.append(row)
-        return bg.Read(row, dict(self.monsters), None)
+        return brain_game.Read(row, dict(self.monsters), None)
 
     def tick(self, brain_panel: BrainPanel, reads: int = 1) -> None:
         """A period on, each: a tick asks and the next takes the answer."""
         for _ in range(reads + 1):
-            self.t[0] += bg.PERIOD
+            self.time[0] += brain_game.PERIOD
             brain_panel._tick()
 
 
@@ -746,7 +746,7 @@ def test_follow_marks_the_lines(panel: BrainPanel, run: Running) -> None:
     assert not panel.following.isChecked() and not panel.live.isVisible()
     assert panel.tree.isColumnHidden(PC) and not panel.ticker.isActive()
     panel.following.setChecked(True)
-    assert panel.ws.follow.on and panel.live.isVisible() and panel.ticker.isActive()
+    assert panel.workspace.follow.enabled and panel.live.isVisible() and panel.ticker.isActive()
     assert panel.ticker.interval() == 1000 and not panel.tree.isColumnHidden(PC)
     run.tick(panel)
     assert run.asked[0] == 75
@@ -822,7 +822,7 @@ def test_a_label_follows_the_line(panel: BrainPanel, run: Running) -> None:
 def test_the_status_says_what_the_game_lacks(panel: BrainPanel, run: Running) -> None:
     run.running = False
     panel.following.setChecked(True)
-    assert panel.live.text() == bg.NO_GAME and panel.model.marks == {}
+    assert panel.live.text() == brain_game.NO_GAME and panel.model.marks == {}
     run.running = True
     run.monsters = {}
     run.tick(panel, 2)
@@ -833,7 +833,11 @@ def test_follow_off_clears_the_marks(panel: BrainPanel, run: Running) -> None:
     follow(panel, run)
     assert panel.model.marks
     panel.following.setChecked(False)
-    assert panel.model.marks == {} and not panel.live.isVisible() and not panel.ws.follow.on
+    assert (
+        panel.model.marks == {}
+        and not panel.live.isVisible()
+        and not panel.workspace.follow.enabled
+    )
     assert panel.tree.isColumnHidden(PC) and not panel.ticker.isActive()
     asked = len(run.asked)
     run.tick(panel)
@@ -857,7 +861,7 @@ def test_follow_polls_only_while_shown(qtbot: Any, panel: BrainPanel, run: Runni
     follow(panel, run)
     assert panel.ticker.isActive()
     panel.hide()
-    assert not panel.ticker.isActive() and panel.ws.follow.on
+    assert not panel.ticker.isActive() and panel.workspace.follow.enabled
     panel.show()
     assert panel.ticker.isActive()
 
@@ -867,7 +871,7 @@ def test_follow_switches_to_the_header_the_monster_runs(
 ) -> None:
     def two() -> ir.Program:
         brain_program = program()
-        brain_program.headers()[1].va = H1
+        brain_program.headers()[1].address = H1
         return brain_program
 
     decoding(browsing_workspace, two)
@@ -896,12 +900,12 @@ def test_follow_switches_to_the_header_the_monster_runs(
 
 def test_follow_waits_for_the_script(qtbot: Any, browsing_workspace: MonsterWorkspace) -> None:
     release = threading.Event()
-    browsing_workspace.decode_brain = lambda g, row: (release.wait(10), program())[1]
+    browsing_workspace.decode_brain = lambda game, row: (release.wait(10), program())[1]
     running = Running(browsing_workspace)
     brain_panel = make(qtbot, browsing_workspace, ready=False)
     brain_panel.following.setChecked(True)
     running.tick(brain_panel)
-    assert running.asked == [] and brain_panel.live.text() == bg.READING
+    assert running.asked == [] and brain_panel.live.text() == brain_game.READING
     release.set()
     qtbot.waitUntil(lambda: brain_panel.model.view is not None)
     running.tick(brain_panel)
@@ -910,11 +914,11 @@ def test_follow_waits_for_the_script(qtbot: Any, browsing_workspace: MonsterWork
 
 def test_another_species_drops_the_marks(qtbot: Any, panel: BrainPanel, run: Running) -> None:
     follow(panel, run)
-    panel.ws.browse_brain(76)  # a new document, say: not the user's move in this tab
+    panel.workspace.browse_brain(76)  # a new document, say: not the user's move in this tab
     panel.sync()
     assert panel.following.isChecked() and panel.model.marks == {}
     qtbot.waitUntil(lambda: panel.model.view is not None and panel.model.view.row == 76)
-    assert panel.live.text() == bg.READING
+    assert panel.live.text() == brain_game.READING
 
 
 @pytest.mark.parametrize(
@@ -952,7 +956,7 @@ def test_going_anywhere_ends_follow(
         case "variant":
             panel.variant.setCurrentIndex(1)
             panel.variant.activated.emit(1)
-    assert not panel.following.isChecked() and not panel.ws.follow.on
+    assert not panel.following.isChecked() and not panel.workspace.follow.enabled
     assert panel.model.marks == {} and not panel.ticker.isActive() and not panel.live.isVisible()
 
 
@@ -1018,10 +1022,10 @@ class Clock:
     """The debounce's clock: a test moves it."""
 
     def __init__(self) -> None:
-        self.t = 0.0
+        self.time = 0.0
 
     def __call__(self) -> float:
-        return self.t
+        return self.time
 
 
 def new_pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
@@ -1039,8 +1043,8 @@ def new_editor_ws(pak: Extracted, intel75: SpeciesIntel, clock: Clock) -> Monste
     """The Tigrex open on an empty brain file, over a fake decode of `world`."""
     workspace = MonsterWorkspace(Data(pak, pak))
     workspace.intel_cache[75] = intel75
-    workspace.decode_brain = lambda g, row: world(row)
-    workspace.scan_brain = lambda g: {75: 75, 76: 75}
+    workspace.decode_brain = lambda game, row: world(row)
+    workspace.scan_brain = lambda game: {75: 75, 76: 75}
     workspace.clock = clock
     workspace.open(pak.path(files.monster_pac(75)))
     return workspace
@@ -1068,11 +1072,11 @@ def settle(brain_panel: BrainPanel, clock: Clock) -> None:
     and shown with its budget."""
     stop = time.monotonic() + 20
     while True:
-        clock.t += mw.DEBOUNCE
+        clock.time += monster_workspace.DEBOUNCE
         brain_panel._pull()
         if (
-            not brain_panel.ws.brain_pending(75)
-            and brain_panel.ws.brain_built(75) is brain_panel._built
+            not brain_panel.workspace.brain_pending(75)
+            and brain_panel.workspace.brain_built(75) is brain_panel._built
             and brain_panel.status.text()
         ):
             return
@@ -1104,10 +1108,11 @@ def test_a_species_file_makes_the_tab_the_editor(editor: BrainPanel) -> None:
     assert brain_view.header == "h1" and shown(brain_panel) == [
         brain_view.lines[row].text for row in brain_view.top
     ]
-    budget = brain_panel.ws.brain_budget(75)
+    budget = brain_panel.workspace.brain_budget(75)
     assert (
         budget is not None
-        and brain_panel.status.text() == f"longest run {mw.budget_text(budget)} instructions"
+        and brain_panel.status.text()
+        == f"longest run {monster_workspace.budget_text(budget)} instructions"
     )
     assert kit.missing_tips(brain_panel) == [] and brain_panel.studio.errors == []
 
@@ -1115,10 +1120,10 @@ def test_a_species_file_makes_the_tab_the_editor(editor: BrainPanel) -> None:
 def test_another_overlays_species_opens_that_monster(
     editor: BrainPanel, pak: Extracted, synthetic_pac: bytes
 ) -> None:
-    brain_panel, workspace = editor, editor.ws
+    brain_panel, workspace = editor, editor.workspace
     rathian = pak.path(files.monster_pac(1))
     rathian.write_bytes(synthetic_pac)
-    workspace.scan_brain = lambda g: {75: 75, 76: 75, 1: 1}
+    workspace.scan_brain = lambda game: {75: 75, 76: 75, 1: 1}
     brain_panel._pull()
     asked: list[Path] = []
     brain_panel.studio.open_later = lambda path: bool(asked.append(Path(path)))  # type: ignore[method-assign]
@@ -1139,10 +1144,10 @@ def test_another_overlays_species_opens_that_monster(
 def test_the_monster_opens_after_its_unsaved_edits_are_answered(
     editor: BrainPanel, pak: Extracted, synthetic_pac: bytes, clock: Clock
 ) -> None:
-    brain_panel, workspace = editor, editor.ws
+    brain_panel, workspace = editor, editor.workspace
     pak.path(files.monster_pac(1)).write_bytes(synthetic_pac)
-    workspace.scan_brain = lambda g: {75: 75, 76: 75, 1: 1}
-    assert workspace.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    workspace.scan_brain = lambda game: {75: 75, 76: 75, 1: 1}
+    assert workspace.edit_brain(brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
     answers = iter(["cancel", "discard"])
     brain_panel.studio.ask_discard = lambda names: next(answers)
     brain_panel._pick_species("1")
@@ -1180,8 +1185,8 @@ def test_a_port_view_stays_read_only(panel: BrainPanel) -> None:
     )
     assert (
         brain_panel.tree.menu() is None
-        and brain_panel.ws.brain_focus is None
-        and brain_panel.ws.brain_focused == 0
+        and brain_panel.workspace.brain_focus is None
+        and brain_panel.workspace.brain_focused == 0
     )
     assert (
         brain_panel.model.edit_kind(0) == ""
@@ -1192,7 +1197,7 @@ def test_a_port_view_stays_read_only(panel: BrainPanel) -> None:
 
 def test_a_row_the_file_does_not_serve_reads_only(qtbot: Any, editor: BrainPanel) -> None:
     brain_panel = editor
-    brain_panel.ws.browse_brain(88)
+    brain_panel.workspace.browse_brain(88)
     brain_panel.sync()
     qtbot.waitUntil(lambda: brain_panel.model.view is not None and brain_panel.model.view.row == 88)
     assert (
@@ -1200,7 +1205,7 @@ def test_a_row_the_file_does_not_serve_reads_only(qtbot: Any, editor: BrainPanel
         and brain_panel.left.currentWidget() is brain_panel.lists
         and not brain_panel.tools.isVisible()
     )
-    brain_panel.ws.browse_brain(76)  # served by the same overlay: editable again
+    brain_panel.workspace.browse_brain(76)  # served by the same overlay: editable again
     brain_panel.sync()
     qtbot.waitUntil(lambda: brain_panel._editing and view(brain_panel).row == 76)
     assert brain_panel.left.currentWidget() is brain_panel.outline and brain_panel.tools.isVisible()
@@ -1229,9 +1234,11 @@ def test_the_outline_groups_the_routines(editor: BrainPanel) -> None:
 
 def test_an_edit_shows_on_its_row(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(be.set_pair(node_of(brain_panel, "enter 5 0 0"), 5, 3))
-    assert brain_panel.ws.edit_brain(
-        be.insert_entry(be.Place.end("call_1"), be.PALETTE["Moves"][0])
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 5 0 0"), 5, 3)
+    )
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.insert_entry(brain_edit.Place.end("call_1"), brain_edit.PALETTE["Moves"][0])
     )
     settle(brain_panel, clock)
     rows = {row: brain_panel.outline.items[row].data(0, ROW) for row in brain_panel.outline.items}
@@ -1249,7 +1256,7 @@ def test_the_outline_keeps_its_place(editor: BrainPanel) -> None:
     calls.setExpanded(False)
     outline.select("base_1")
     outline.verticalScrollBar().setValue(0)
-    outline.show_outline(editor.ws.brain_outline(75, "h1"), editor.ws.brain_names(75))
+    outline.show_outline(editor.workspace.brain_outline(75, "h1"), editor.workspace.brain_names(75))
     assert not outline.topLevelItem(1).isExpanded() and outline.topLevelItem(0).isExpanded()
     assert outline.routine() == "base_1" and set(outline.items) == {
         "base_0",
@@ -1265,7 +1272,10 @@ def test_a_click_on_a_routine_shows_it(editor: BrainPanel) -> None:
     brain_panel, outline = editor, editor.outline
     item = outline.items["call_1"]
     outline.itemClicked.emit(item, 0)
-    assert brain_panel.ws.brain_routine == "call_1" and brain_panel.ws.brain_focus is None
+    assert (
+        brain_panel.workspace.brain_routine == "call_1"
+        and brain_panel.workspace.brain_focus is None
+    )
     assert cursor(brain_panel) == row_of(brain_panel, "routine call_1") and opened(
         brain_panel, cursor(brain_panel)
     )
@@ -1281,8 +1291,8 @@ def test_reached_from_lists_the_callers(editor: BrainPanel) -> None:
     assert [action.text() for action in menu.actions()] == ["base_1 (1 call)"]
     menu.actions()[0].trigger()  # the first call: base_1's goto
     assert (
-        brain_panel.ws.brain_focus == node_of(brain_panel, "goto 0")
-        and brain_panel.ws.brain_routine == "base_1"
+        brain_panel.workspace.brain_focus == node_of(brain_panel, "goto 0")
+        and brain_panel.workspace.brain_routine == "base_1"
     )
     assert cursor(brain_panel) == row_of(brain_panel, "goto 0")
     outline.itemClicked.emit(outline.items["base_1"], 1)  # a row with no caller: the click shows it
@@ -1294,41 +1304,44 @@ def test_the_cursor_tells_the_workspace(editor: BrainPanel) -> None:
     line = row_of(brain_panel, "enter 6 1 0")
     brain_panel.tree.setCurrentIndex(brain_panel.model.index_of(line, TEXT))
     assert (
-        brain_panel.ws.brain_focus == node_of(brain_panel, "enter 6 1 0")
-        and brain_panel.ws.brain_routine == "call_1"
+        brain_panel.workspace.brain_focus == node_of(brain_panel, "enter 6 1 0")
+        and brain_panel.workspace.brain_routine == "call_1"
     )
-    assert brain_panel.ws.brain_header == "h1" and brain_panel.outline.routine() == "call_1"
+    assert brain_panel.workspace.brain_header == "h1" and brain_panel.outline.routine() == "call_1"
     brain_panel.tree.setCurrentIndex(
         brain_panel.model.index_of(row_of(brain_panel, "routine call_0"), TEXT)
     )
-    assert brain_panel.ws.brain_focus is None and brain_panel.ws.brain_routine == "call_0"
-    focused = brain_panel.ws.brain_focused
+    assert (
+        brain_panel.workspace.brain_focus is None
+        and brain_panel.workspace.brain_routine == "call_0"
+    )
+    focused = brain_panel.workspace.brain_focused
     brain_panel.tree.setCurrentIndex(
         brain_panel.model.index_of(row_of(brain_panel, "table call_l: call_0 call_1 -"), TEXT)
     )
-    assert brain_panel.ws.brain_focused == focused  # a list is no place of the script
+    assert brain_panel.workspace.brain_focused == focused  # a list is no place of the script
     assert brain_panel.studio.errors == []
 
 
 def test_a_place_asked_for_selects_its_line(editor: BrainPanel) -> None:
     brain_panel = editor
-    brain_panel.ws.follow.on = True
+    brain_panel.workspace.follow.enabled = True
     brain_panel.following.setChecked(True)
-    assert brain_panel.ws.show_brain_node(node_of(brain_panel, "enter 4 1 0"))
+    assert brain_panel.workspace.show_brain_node(node_of(brain_panel, "enter 4 1 0"))
     brain_panel.sync()
     assert cursor(brain_panel) == row_of(brain_panel, "enter 4 1 0") and opened(
         brain_panel, row_of(brain_panel, "routine call_0")
     )
-    assert not brain_panel.ws.follow.on and brain_panel.history.rows[-1] == cursor(
+    assert not brain_panel.workspace.follow.enabled and brain_panel.history.rows[-1] == cursor(
         brain_panel
     )  # a jump ends Follow
-    brain_panel.ws.show_brain_node(None, "base_1")
+    brain_panel.workspace.show_brain_node(None, "base_1")
     brain_panel.sync()
     assert (
         cursor(brain_panel) == row_of(brain_panel, "routine base_1")
         and brain_panel.outline.routine() == "base_1"
     )
-    brain_panel.ws.reveal(
+    brain_panel.workspace.reveal(
         ("node", node_of(brain_panel, "wait 3"))
     )  # the shell's way, from a finding
     brain_panel.sync()
@@ -1339,7 +1352,7 @@ def test_a_place_asked_for_selects_its_line(editor: BrainPanel) -> None:
 def test_the_graph_hooks(editor: BrainPanel) -> None:
     brain_panel = editor
     brain_panel.on_node(node_of(brain_panel, "enter 1 1 0"))
-    assert brain_panel.ws.brain_focus == node_of(brain_panel, "enter 1 1 0") and cursor(
+    assert brain_panel.workspace.brain_focus == node_of(brain_panel, "enter 1 1 0") and cursor(
         brain_panel
     ) == row_of(brain_panel, "enter 1 1 0")
     brain_panel.on_node("call_1")  # a routine's name is a place too
@@ -1349,13 +1362,15 @@ def test_the_graph_hooks(editor: BrainPanel) -> None:
     assert cursor(brain_panel) == row_of(brain_panel, "routine call_1")
     arm = node_of(brain_panel, "branch 16")
     brain_panel.on_scope("base_0", arm)
-    assert brain_panel.ws.brain_routine == "base_0" and brain_panel.ws.brain_scope == arm
+    assert (
+        brain_panel.workspace.brain_routine == "base_0" and brain_panel.workspace.brain_scope == arm
+    )
     assert (
         cursor(brain_panel) == row_of(brain_panel, "branch 16")
         and brain_panel.outline.routine() == "base_0"
     )
     brain_panel.on_scope("base_1", "")
-    assert brain_panel.ws.brain_scope == "" and cursor(brain_panel) == row_of(
+    assert brain_panel.workspace.brain_scope == "" and cursor(brain_panel) == row_of(
         brain_panel, "routine base_1"
     )
     assert brain_panel.studio.errors == []
@@ -1367,7 +1382,9 @@ def test_a_rebuild_keeps_the_place(editor: BrainPanel, clock: Clock) -> None:
     brain_panel.goto(row_of(brain_panel, "goto 0"))
     brain_panel.tree.expand(brain_panel.model.index_of(row_of(brain_panel, "routine call_0")))
     first = view(brain_panel)
-    assert brain_panel.ws.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
+    )
     settle(brain_panel, clock)
     brain_view = view(brain_panel)
     assert brain_view is not first and brain_view.row == 75 and brain_view.header == first.header
@@ -1382,7 +1399,7 @@ def test_a_rebuild_keeps_the_place(editor: BrainPanel, clock: Clock) -> None:
         "goto 0",
     ]
     assert (
-        brain_panel.history.at == 1
+        brain_panel.history.position == 1
         and brain_panel.history.can_back
         and not brain_panel.history.can_forward
     )
@@ -1392,7 +1409,7 @@ def test_a_rebuild_keeps_the_place(editor: BrainPanel, clock: Clock) -> None:
 def test_a_node_that_is_gone_leaves_its_routine(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
     brain_panel.goto(row_of(brain_panel, "enter 5 1 0"))
-    assert brain_panel.ws.edit_brain(be.delete(node_of(brain_panel, "enter 5 1 0")))
+    assert brain_panel.workspace.edit_brain(brain_edit.delete(node_of(brain_panel, "enter 5 1 0")))
     settle(brain_panel, clock)
     assert cursor(brain_panel) == row_of(brain_panel, "routine base_1")
     assert "enter 5 1 0" not in shown_all(brain_panel)
@@ -1400,19 +1417,23 @@ def test_a_node_that_is_gone_leaves_its_routine(editor: BrainPanel, clock: Clock
 
 def test_a_new_build_stales_the_findings(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    brain_panel.studio.findings.get(brain_panel.ws.document)
+    brain_panel.studio.findings.get(brain_panel.workspace.document)
     assert not brain_panel.studio.findings._stale
-    assert brain_panel.ws.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
+    )
     settle(brain_panel, clock)
     assert brain_panel.studio.findings._stale
-    brain_panel.studio.findings.get(brain_panel.ws.document)
+    brain_panel.studio.findings.get(brain_panel.workspace.document)
     brain_panel._pull()
     assert not brain_panel.studio.findings._stale  # the same build is no news
 
 
 def test_building_is_said_while_it_builds(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
+    )
     brain_panel.sync()
     assert brain_panel.status.text() == "building\u2026" and brain_panel.poll.isActive()
     assert not brain_panel.send.isEnabled() and "still building" in brain_panel.send.toolTip()
@@ -1422,14 +1443,17 @@ def test_building_is_said_while_it_builds(editor: BrainPanel, clock: Clock) -> N
 
 def test_a_build_with_errors_is_said(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(
-        be.set_pair(node_of(brain_panel, "enter 6 1 0"), 9, 0)
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 9, 0)
     )  # main past 0..7
     settle(brain_panel, clock)
     row = brain_panel.outline.items["call_1"].data(0, ROW)
     assert row.findings == 2 and details(row)[-1] == ("2 findings", "error")
     assert row.level == "error" and not brain_panel.outline.items["base_0"].data(0, ROW).findings
-    assert brain_panel.ws.brain_built(75) is not None and not brain_panel.ws.brain_built(75).ok
+    assert (
+        brain_panel.workspace.brain_built(75) is not None
+        and not brain_panel.workspace.brain_built(75).ok
+    )
     assert (
         "main 9" in brain_panel.send.toolTip()
         and not brain_panel.send.isEnabled()
@@ -1468,60 +1492,69 @@ def test_send_waits_for_a_stick(
 
 def test_send_puts_the_build_on_the_stick(editor: BrainPanel, stick: Path, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
+    )
     settle(brain_panel, clock)
     brain_panel.sync()
     assert brain_panel.send.isEnabled()
     brain_panel.send.click()
-    built = brain_panel.ws.brain_built(75)
+    built = brain_panel.workspace.brain_built(75)
     box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
-    assert brain_panel.ws.message == mw.SENT and box.read_bytes() == built.container
-    assert brain_panel.studio.message == mw.SENT and brain_panel.studio.errors == []
+    assert (
+        brain_panel.workspace.message == monster_workspace.SENT
+        and box.read_bytes() == built.container
+    )
+    assert brain_panel.studio.message == monster_workspace.SENT and brain_panel.studio.errors == []
 
 
 def test_push_writes_the_build_into_the_game(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5)
+    )
     settle(brain_panel, clock)
     calls: list[Any] = []
-    brain_panel.ws.game_session = lambda: nullcontext("session")
+    brain_panel.workspace.game_session = lambda: nullcontext("session")
 
     def push(session: Any, prog: ir.Program, img: Any) -> Pushed:
         calls.append((session, prog, img))
         return Pushed(Plan((), ()), 0.01, where="the game")
 
-    brain_panel.ws.push_script = push
+    brain_panel.workspace.push_script = push
     brain_panel.sync()
     assert brain_panel.push.isEnabled()
     brain_panel.push.click()
-    built = brain_panel.ws.brain_built(75)
+    built = brain_panel.workspace.brain_built(75)
     assert (
-        calls == [("session", built.program, built.image)] and brain_panel.ws.message == mw.PUSHED
+        calls == [("session", built.program, built.image)]
+        and brain_panel.workspace.message == monster_workspace.PUSHED
     )
 
 
 def test_count_waits_for_a_followed_monster(editor: BrainPanel) -> None:
     brain_panel = editor
     assert (
-        not brain_panel.counting.isEnabled() and bg.NOT_FOLLOWING in brain_panel.counting.toolTip()
+        not brain_panel.counting.isEnabled()
+        and brain_game.NOT_FOLLOWING in brain_panel.counting.toolTip()
     )
-    brain_panel.ws.follow.on = True
+    brain_panel.workspace.follow.enabled = True
     brain_panel.sync()
     assert not brain_panel.counting.isEnabled()  # on, and nothing read yet
-    brain_panel.ws.follow.target = bg.Target(0x1234, bg.NATIVE, None, None)
+    brain_panel.workspace.follow.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
     brain_panel.sync()
     assert brain_panel.counting.isEnabled() and brain_panel.counting.text() == "Count 30 s"
 
 
 def test_count_shows_on_the_lines(qtbot: Any, editor: BrainPanel) -> None:
-    brain_panel, workspace = editor, editor.ws
+    brain_panel, workspace = editor, editor.workspace
     hub = node_of(brain_panel, "if_latch")
     pc = next(node.pc for node in workspace.brain_lift(75).nodes() if node.id == hub)
-    workspace.follow.on = True
-    workspace.follow.target = bg.Target(0x1234, bg.NATIVE, None, None)
+    workspace.follow.enabled = True
+    workspace.follow.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
     workspace.game_session = lambda: nullcontext("session")
-    workspace.trace_script = lambda s, e, sec: Trace(
-        e, sec, tuple(Step(10 * index, pc, 0x30) for index in range(3)), 0
+    workspace.trace_script = lambda session, entity, sec: Trace(
+        entity, sec, tuple(Step(10 * index, pc, 0x30) for index in range(3)), 0
     )
     brain_panel.sync()
     brain_panel.counting.click()
@@ -1551,7 +1584,7 @@ def test_count_shows_on_the_lines(qtbot: Any, editor: BrainPanel) -> None:
 
 
 def test_follow_off_drops_a_count_in_flight(qtbot: Any, editor: BrainPanel) -> None:
-    brain_panel, workspace = editor, editor.ws
+    brain_panel, workspace = editor, editor.workspace
     proceed = threading.Event()
 
     def trace(session: object, entity: int, sec: float) -> Trace:
@@ -1561,7 +1594,7 @@ def test_follow_off_drops_a_count_in_flight(qtbot: Any, editor: BrainPanel) -> N
     workspace.game_session = lambda: nullcontext("session")
     workspace.trace_script = trace
     brain_panel.following.setChecked(True)
-    workspace.follow.target = bg.Target(0x1234, bg.NATIVE, None, None)
+    workspace.follow.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
     brain_panel.sync()
     brain_panel.counting.click()
     assert workspace.count.busy
@@ -1572,14 +1605,14 @@ def test_follow_off_drops_a_count_in_flight(qtbot: Any, editor: BrainPanel) -> N
 
 
 def test_count_says_why_it_did_not_start(editor: BrainPanel, clock: Clock) -> None:
-    brain_panel, workspace = editor, editor.ws
-    assert workspace.edit_brain(be.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
+    brain_panel, workspace = editor, editor.workspace
+    assert workspace.edit_brain(brain_edit.set_pair(node_of(brain_panel, "enter 6 1 0"), 6, 5))
     settle(brain_panel, clock)
     built = workspace.brain_built(75)
     assert built is not None
-    workspace.follow.on = True
-    workspace.follow.target = bg.Target(
-        0x1234, bg.BUILD, (built.id or 0) + 1, 0x4000
+    workspace.follow.enabled = True
+    workspace.follow.target = brain_game.Target(
+        0x1234, brain_game.BUILD, (built.id or 0) + 1, 0x4000
     )  # another build
     brain_panel.sync()
     brain_panel.counting.click()
@@ -1589,27 +1622,32 @@ def test_count_says_why_it_did_not_start(editor: BrainPanel, clock: Clock) -> No
 
 def test_next_tags_its_routine_in_the_outline(editor: BrainPanel) -> None:
     brain_panel = editor
-    running = Running(brain_panel.ws)
-    header_address = {header.header: header.va for header in brain_panel.ws.brain_headers(75)}["h1"]
+    running = Running(brain_panel.workspace)
+    header_address = {
+        header.header: header.address for header in brain_panel.workspace.brain_headers(75)
+    }["h1"]
     line = view(brain_panel).lines[row_of(brain_panel, "goto 0")]
     running.monsters = {2: state(line.pc, header=header_address)}
     brain_panel.following.setChecked(True)
     running.tick(brain_panel)
     assert (
-        brain_panel.ws.follow.next_row == row_of(brain_panel, "goto 0")
+        brain_panel.workspace.follow.next_row == row_of(brain_panel, "goto 0")
         and brain_panel.outline.rows.next == "base_1"
     )
     assert (
-        cursor(brain_panel) == row_of(brain_panel, "goto 0") and brain_panel.ws.brain_focus is None
+        cursor(brain_panel) == row_of(brain_panel, "goto 0")
+        and brain_panel.workspace.brain_focus is None
     )  # Follow moves no one else
     brain_panel.following.setChecked(False)
     assert brain_panel.outline.rows.next is None
 
 
 def test_a_new_document_reloads_the_tab(qtbot: Any, editor: BrainPanel, pak: Extracted) -> None:
-    brain_panel, first = editor, editor.ws.species_doc
-    brain_panel.ws.open(pak.path(files.monster_pac(76)))
-    assert brain_panel.ws.species_doc is not first and brain_panel.ws.brain_species == 76
+    brain_panel, first = editor, editor.workspace.species_doc
+    brain_panel.workspace.open(pak.path(files.monster_pac(76)))
+    assert (
+        brain_panel.workspace.species_doc is not first and brain_panel.workspace.brain_species == 76
+    )
     brain_panel.sync()
     qtbot.waitUntil(
         lambda: (
@@ -1618,16 +1656,16 @@ def test_a_new_document_reloads_the_tab(qtbot: Any, editor: BrainPanel, pak: Ext
             and brain_panel._editing
         )
     )
-    assert brain_panel._doc is brain_panel.ws.species_doc and brain_panel.outline.items
+    assert brain_panel._doc is brain_panel.workspace.species_doc and brain_panel.outline.items
 
 
 def test_follow_says_it_runs_your_edits(editor: BrainPanel, clock: Clock) -> None:
-    brain_panel, finding = editor, editor.ws.follow
-    finding.on, finding.status = True, "following \u00b7 slot 2"
-    finding.target = bg.Target(0x1234, bg.BUILD, 7, 0x4000)
+    brain_panel, finding = editor, editor.workspace.follow
+    finding.enabled, finding.status = True, "following \u00b7 slot 2"
+    finding.target = brain_game.Target(0x1234, brain_game.BUILD, 7, 0x4000)
     brain_panel._marks()
     assert brain_panel.live.text() == "following \u00b7 slot 2 \u00b7 runs your edits"
-    finding.target = bg.Target(0x1234, bg.NATIVE, None, None)
+    finding.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
     brain_panel._marks()
     assert brain_panel.live.text() == "following \u00b7 slot 2"
 
@@ -1652,7 +1690,7 @@ def test_plugged_widgets_are_synced(editor: BrainPanel) -> None:
     assert brain_panel.views.indexOf(first[0]) == -1
     brain_panel.sync()
     assert (graph.synced, bar.synced) == (1, 1) and graph.isVisible() and bar.isVisible()
-    brain_panel.ws.browse_brain(88)
+    brain_panel.workspace.browse_brain(88)
     brain_panel.sync()
     assert not graph.isVisible() and not bar.isVisible()
 
@@ -1711,7 +1749,7 @@ def test_theme_marks(family: str, dark: bool) -> None:
 
 
 def test_every_mark_has_a_colour() -> None:
-    assert bg.KINDS == theme.MARK_KINDS
+    assert brain_game.KINDS == theme.MARK_KINDS
 
 
 def test_current_marks(qapp: Any) -> None:
@@ -1735,7 +1773,7 @@ def real(game: Extracted) -> Iterator[MonsterWorkspace]:
     """The game's own scripts; no intel (labelling takes a minute) and no scan of every overlay."""
     workspace = MonsterWorkspace(Data(game, game))
     workspace.intel_cache.update({75: None, 1: None})
-    workspace.scan_brain = lambda g: {75: 75, 1: 1}
+    workspace.scan_brain = lambda game: {75: 75, 1: 1}
     yield workspace
     workspace.close()
 
@@ -1814,17 +1852,17 @@ def test_f2_names_a_routine(
     asked = answer(monkeypatch, "Opening")
     outline.setCurrentItem(outline.items["base_0"])
     QTest.keyClick(outline, Qt.Key.Key_F2)
-    assert asked == [("routine base_0", "")] and brain_panel.ws.brain_names(75) == {
+    assert asked == [("routine base_0", "")] and brain_panel.workspace.brain_names(75) == {
         "base_0": "Opening"
     }
-    assert brain_panel.ws.brain_built(
+    assert brain_panel.workspace.brain_built(
         75
-    ) is brain_panel._built and not brain_panel.ws.brain_pending(75)  # no bytes change
+    ) is brain_panel._built and not brain_panel.workspace.brain_pending(75)  # no bytes change
     brain_panel._pull()
     assert brain_panel.outline.items["base_0"].text(0) == "Opening (base_0)"
     answer(monkeypatch, None)  # Cancel
     outline.renamed.emit("base_0")
-    assert brain_panel.ws.brain_names(75) == {"base_0": "Opening"}
+    assert brain_panel.workspace.brain_names(75) == {"base_0": "Opening"}
 
 
 def test_the_names_list(editor: BrainPanel, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1844,7 +1882,7 @@ def test_the_names_list(editor: BrainPanel, monkeypatch: pytest.MonkeyPatch) -> 
     asked = answer(monkeypatch, "melee")
     names.itemActivated.emit(ranges.child(0), 0)
     assert asked == [("distance range 1", "")]
-    doc = brain_panel.ws.species_doc
+    doc = brain_panel.workspace.species_doc
     assert doc is not None and doc.brainfile.ranges == {1: "melee"}
     brain_panel._pull()
     assert names.topLevelItem(1).child(0).text(1) == "melee"

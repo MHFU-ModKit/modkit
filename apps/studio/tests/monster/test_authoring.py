@@ -102,14 +102,18 @@ def test_rename_delete_and_users(workspace: MonsterWorkspace) -> None:
     monster_workspace.set_move(after="stomp")
     assert "own move" in monster_workspace.message
     assert monster_workspace.doc is not None
-    monster_workspace.doc.edit(lambda m: setattr(m.moves["charge"], "after", "stomp"))
+    monster_workspace.doc.edit(
+        lambda port_manifest: setattr(port_manifest.moves["charge"], "after", "stomp")
+    )
     monster_workspace.select_move("stomp")
     monster_workspace.delete_move()
     assert (
         "still used by moves.charge" in monster_workspace.message
         and monster_workspace.move == "stomp"
     )
-    monster_workspace.doc.edit(lambda m: setattr(m.moves["charge"], "after", None))
+    monster_workspace.doc.edit(
+        lambda port_manifest: setattr(port_manifest.moves["charge"], "after", None)
+    )
     monster_workspace.delete_move()
     assert monster_workspace.move is None and "stomp" not in monster_workspace.manifest.moves  # type: ignore[union-attr]
 
@@ -199,18 +203,19 @@ def test_live_attack_lights_its_group(workspace: MonsterWorkspace) -> None:
     drag(monster_workspace, 0, 2.0, 6.0)
     monster_workspace.show_attacks = True
     monster_workspace.sync()
-    assert monster_workspace.vp is not None and monster_workspace.vp.attacks is not None
+    assert monster_workspace.viewport is not None and monster_workspace.viewport.attacks is not None
     assert monster_workspace.pair_sets() == [2] and monster_workspace.visible_sets() == [2]
     monster_workspace.seek(4.0)
     monster_workspace.light_live()
     assert (
-        monster_workspace.live_windows() == [0] and monster_workspace.vp.attacks.selected_group == 2
+        monster_workspace.live_windows() == [0]
+        and monster_workspace.viewport.attacks.selected_group == 2
     )
     monster_workspace.seek(8.0)
     monster_workspace.light_live()
     assert (
         monster_workspace.live_windows() == []
-        and monster_workspace.vp.attacks.selected_group is None
+        and monster_workspace.viewport.attacks.selected_group is None
     )
 
 
@@ -219,10 +224,10 @@ def test_fixed_steer_turns_the_preview(workspace: MonsterWorkspace) -> None:
     own(monster_workspace)
     monster_workspace.set_steer(turn="fixed")
     monster_workspace.set_steer(angle=90.0)
-    assert monster_workspace.vp is not None and monster_workspace.vp.actor is not None
-    assert monster_workspace.vp.actor.steer == Steer("fixed", angle=90.0, frames=5)
+    assert monster_workspace.viewport is not None and monster_workspace.viewport.actor is not None
+    assert monster_workspace.viewport.actor.steer == Steer("fixed", angle=90.0, frames=5)
     monster_workspace.select_move("charge")
-    assert monster_workspace.vp.actor.steer is None, "a pair's move turns as its clip does"
+    assert monster_workspace.viewport.actor.steer is None, "a pair's move turns as its clip does"
 
 
 def test_copy_lua_leaves_own_moves_out(workspace: MonsterWorkspace) -> None:
@@ -241,4 +246,4 @@ def test_reveal_selects_an_own_move(workspace: MonsterWorkspace) -> None:
     monster_workspace.select_move("charge")
     monster_workspace.reveal(("moves", "stamp"))
     assert monster_workspace.move == "stamp" and monster_workspace.take_focus() == "Moves"
-    assert math.isclose(monster_workspace.vp.playback.phase, 0.0)  # type: ignore[union-attr]
+    assert math.isclose(monster_workspace.viewport.playback.phase, 0.0)  # type: ignore[union-attr]

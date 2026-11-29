@@ -60,7 +60,7 @@ class _Drag:
     which: str
     index: int
     end: End
-    op: Operation
+    operation: Operation
     #: the volume, its bone's world matrix and the gizmo's pose at the press
     start: Volume
     frame: Mat
@@ -73,7 +73,7 @@ class VolumeTools:
     """Picking, the gizmo, the keys and the status hint for volumes in the monster's view."""
 
     def __init__(self, workspace: MonsterWorkspace) -> None:
-        self.ws = workspace
+        self.workspace = workspace
         self.near, self.far = Manipulator(), Manipulator()
         self.reset()
 
@@ -89,25 +89,33 @@ class VolumeTools:
     # what is picked
 
     def overlay(self, which: str) -> HitboxOverlay | None:
-        viewport = self.ws.vp
-        if viewport is None or not (self.ws.show_attacks if which == HIT else self.ws.show_parts):
+        viewport = self.workspace.viewport
+        if viewport is None or not (
+            self.workspace.show_attacks if which == HIT else self.workspace.show_parts
+        ):
             return None
         return viewport.attacks if which == HIT else viewport.hitboxes
 
     def selected(self, which: str) -> int | None:
-        return self.ws.selected_attack_volume if which == HIT else self.ws.selected_volume
+        return (
+            self.workspace.selected_attack_volume
+            if which == HIT
+            else self.workspace.selected_volume
+        )
 
     def select(self, which: str, index: int | None) -> None:
         if which == HIT:
-            self.ws.select_attack_volume(index)
+            self.workspace.select_attack_volume(index)
         else:
-            self.ws.select_volume(index)
+            self.workspace.select_volume(index)
 
     def editable(self, which: str) -> bool:
         """Yours, not the base monster's."""
         from mhfu_studio.monster.workspace import PORT
 
-        return (self.ws.attacks_source if which == HIT else self.ws.parts_source) == PORT
+        return (
+            self.workspace.attacks_source if which == HIT else self.workspace.parts_source
+        ) == PORT
 
     def picked(self) -> tuple[str, int, Volume, HitboxOverlay] | None:
         """The picked volume the view shows, the last picked first."""
@@ -158,7 +166,9 @@ class VolumeTools:
         tools = {MOVE_KEY.keys[0]: MOVE, SIZE_KEY.keys[0]: SIZE}
         if event.name in tools:
             if not self.editable(which):
-                self.ws.message = f"the base monster's {NOUN[which]} is {self.read_only(which)}"
+                self.workspace.message = (
+                    f"the base monster's {NOUN[which]} is {self.read_only(which)}"
+                )
             elif self.tool != tools[event.name]:
                 self.cancel()
                 self.tool = tools[event.name]
@@ -179,7 +189,7 @@ class VolumeTools:
             return f"the base monster's {NOUN[which]}: {self.read_only(which)} \u00b7 F frame"
         if self.tool == SIZE:
             does = "drag a box to resize it"
-        elif volume.b is not None:
+        elif volume.far is not None:
             does = "drag the arrows at either end to move it; Shift moves both ends"
         else:
             does = "drag the arrows to move it"
@@ -191,7 +201,7 @@ class VolumeTools:
         return f"read only. Edit yours in {PANEL[which]} to change it"
 
     def paint(self, canvas: Overlay) -> None:
-        target, viewport = self.target(), self.ws.vp
+        target, viewport = self.target(), self.workspace.viewport
         if target is None or viewport is None:
             return
         _, _, volume, overlay = target
@@ -205,7 +215,7 @@ class VolumeTools:
     def click(self, x: float, y: float, size: tuple[int, int]) -> None:
         """Selects the volume under `(x, y)` (a hitbox over a hurtbox), else the joint; a second
         click lets go."""
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         if viewport is None or viewport.skeleton is None:
             return
         for which in (HIT, HURT):
@@ -221,7 +231,7 @@ class VolumeTools:
 
     def frame(self, which: str, index: int | None) -> None:
         """Points the camera at volume `index` of `which`, as the pose places it."""
-        viewport, overlay = self.ws.vp, self.overlay(which)
+        viewport, overlay = self.workspace.viewport, self.overlay(which)
         if (
             viewport is None
             or overlay is None
@@ -258,7 +268,7 @@ class VolumeTools:
     def _gizmo(
         self, event: Pointer, which: str, index: int, volume: Volume, overlay: HitboxOverlay
     ) -> Manipulation:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         assert viewport is not None
         poses = self._poses(overlay, volume)
         drag = self._drag
@@ -298,7 +308,7 @@ class VolumeTools:
     def _moved(self, drag: _Drag, matrix: Mat) -> Volume:
         """The volume after the gizmo went to `matrix`, in its bone's numbers."""
         volume = drag.start
-        if drag.op == "scale":
+        if drag.operation == "scale":
             # an even drag scales by f, an axis drag by f along it: f is the odd eigenvalue
             lin = np.asarray(matrix, np.float64)[:3, :3] @ np.linalg.inv(drag.pose[:3, :3])
             eigenvalues = np.linalg.eigvalsh(0.5 * (lin + lin.T))
@@ -308,22 +318,22 @@ class VolumeTools:
             )
         point = _point((np.linalg.inv(drag.frame) @ np.append(np.asarray(matrix)[:3, 3], 1.0))[:3])
         if drag.end == "far":
-            return dataclasses.replace(volume, b=point)
-        far_point = volume.b
+            return dataclasses.replace(volume, far=point)
+        far_point = volume.far
         if drag.both and far_point is not None:
-            far_point = _point(np.add(far_point, np.subtract(point, volume.a)))
-        return dataclasses.replace(volume, a=point, b=far_point)
+            far_point = _point(np.add(far_point, np.subtract(point, volume.offset)))
+        return dataclasses.replace(volume, offset=point, far=far_point)
 
     def _commit(self, drag: _Drag, volume: Volume, overlay: HitboxOverlay) -> None:
         self._drag = None
         fields: dict[str, Any] = {}
         if volume.radius != drag.start.radius:
             fields["radius"] = volume.radius
-        if volume.a != drag.start.a:
-            fields["offset"] = list(volume.a)
-        if volume.b != drag.start.b and volume.b is not None:
-            fields["to"] = list(volume.b)
-        if not fields or not self.ws.edit_volume(drag.which, drag.index, **fields):
+        if volume.offset != drag.start.offset:
+            fields["offset"] = list(volume.offset)
+        if volume.far != drag.start.far and volume.far is not None:
+            fields["far"] = list(volume.far)
+        if not fields or not self.workspace.edit_volume(drag.which, drag.index, **fields):
             overlay.preview(drag.index, None)
 
     def cancel(self) -> None:

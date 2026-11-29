@@ -18,11 +18,11 @@ def test_each_clip_once_in_turn(gl_context: Any, rig: Scene) -> None:
     preview = MovePreview(gl_context, (80, 60))
     try:
         preview.show(rig, [rig.clip(1), rig.clip(2)])
-        seen = [preview.at]
+        seen = [preview.clip_index]
         for _ in range(120):
             preview.advance(STEP)
-            if preview.at != seen[-1]:
-                seen.append(preview.at)
+            if preview.clip_index != seen[-1]:
+                seen.append(preview.clip_index)
         assert seen[:4] == [0, 1, 0, 1], "the looping walk plays once too"
     finally:
         preview.release()
@@ -31,9 +31,9 @@ def test_each_clip_once_in_turn(gl_context: Any, rig: Scene) -> None:
 def test_the_body_fills_the_picture_and_stays_in_it(gl_context: Any, rig: Scene) -> None:
     preview = MovePreview(gl_context, (160, 110))
     try:
-        preview.vp.show_ground = False
+        preview.viewport.show_ground = False
         preview.show(rig, [rig.clip(1), rig.clip(2)])
-        background = np.round(np.asarray(preview.vp.background[:3]) * 255)
+        background = np.round(np.asarray(preview.viewport.background[:3]) * 255)
         for _ in range(60):
             preview.advance(STEP)
             body_pixels = (
@@ -60,12 +60,12 @@ def test_the_camera_follows_the_walk(gl_context: Any, rig: Scene, lit: Lit) -> N
     preview = MovePreview(gl_context, (160, 110))
     try:
         preview.show(rig, [rig.clip(1)])
-        start, first = preview.vp.camera.target.copy(), preview.picture()
+        start, first = preview.viewport.camera.target.copy(), preview.picture()
         for _ in range(8):
             preview.advance(STEP)
-        moved = preview.vp.camera.target - start
+        moved = preview.viewport.camera.target - start
         assert moved[2] > 50 and abs(moved[1]) < 1e-9, "along +Z, at one height"
-        assert lit(first, preview.vp.background) > 0 and not np.array_equal(
+        assert lit(first, preview.viewport.background) > 0 and not np.array_equal(
             first, preview.picture()
         )
     finally:

@@ -59,9 +59,9 @@ def test_open_saves_first(studio: Studio, tmp_path: Path) -> None:
     answer(studio, "save")
     assert not studio.open(doc_file(tmp_path, "a.toml"))  # untitled, and nobody to ask
     assert "not saved" in studio.message and workspace.doc is old
-    studio.ask_path = lambda w: None
+    studio.ask_path = lambda workspace: None
     assert not studio.open(doc_file(tmp_path, "a.toml")) and studio.message == ""
-    studio.ask_path = lambda w: tmp_path / f"{w.name}.toml"
+    studio.ask_path = lambda workspace: tmp_path / f"{workspace.name}.toml"
     assert studio.open(doc_file(tmp_path, "a.toml"))
     assert old is not None and old.saved_to == [tmp_path / "map.toml"]
 
@@ -114,7 +114,7 @@ def test_revert_needs_edits_and_a_file(studio: Studio) -> None:
 
 def test_save_asks_for_a_path(studio: Studio, tmp_path: Path) -> None:
     workspace = dirty(studio)
-    studio.ask_path = lambda w: tmp_path / "x.toml"
+    studio.ask_path = lambda workspace: tmp_path / "x.toml"
     assert studio.save() and workspace.doc is not None and workspace.doc.path == tmp_path / "x.toml"
 
 
@@ -236,7 +236,9 @@ def test_remember_looks_again(
     monkeypatch.delenv("MHFU_DATA", raising=False)
     looked: list[str] = []
     for workspace in studio.workspaces:
-        monkeypatch.setattr(workspace, "locate", lambda w=workspace: looked.append(w.name))
+        monkeypatch.setattr(
+            workspace, "locate", lambda target=workspace: looked.append(target.name)
+        )
     (tmp_path / "g" / "data_files").mkdir(parents=True)
     assert studio.remember(places.MHFU, tmp_path / "g") and looked == ["map", "monster"]
     assert studio.message.startswith("MHFU extraction:") and "(chosen)" in studio.message
@@ -249,8 +251,8 @@ def test_jobs_get_the_places(
 ) -> None:
     got: dict[str, str] = {}
 
-    def run(argv: list[str], **kw: Any) -> Any:
-        got.update(kw["env"])
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        got.update(kwargs["env"])
         return SimpleNamespace(stdout=b"", stderr=b"", returncode=0)
 
     monkeypatch.setattr(subprocess, "run", run)

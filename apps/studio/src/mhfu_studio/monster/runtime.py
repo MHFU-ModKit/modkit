@@ -28,8 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mhfu import addresses as a
-from mhfu import hitzone
+from mhfu import addresses, hitzone
 from mhfu.em.intel import SpeciesIntel
 from mhfu.writes import Plan, Write
 from mhfu_port import manifest
@@ -46,11 +45,11 @@ LIB_SUBDIR = "lib"
 """Where `require` finds it, under the mods directory."""
 SHAPE_ID = {"sphere": 0, "capsule": 1}
 LEVERS = {
-    "power": a.ATTACK_RECORD.POWER,
-    "element": a.ATTACK_RECORD.ELEMENT,
-    "volume": a.ATTACK_RECORD.VOLUME_SET,
-    "kind": a.ATTACK_RECORD.KIND,
-    "active": a.ATTACK_RECORD.UNKNOWN_01,
+    "power": addresses.ATTACK_RECORD.POWER,
+    "element": addresses.ATTACK_RECORD.ELEMENT,
+    "volume": addresses.ATTACK_RECORD.VOLUME_SET,
+    "kind": addresses.ATTACK_RECORD.KIND,
+    "active": addresses.ATTACK_RECORD.UNKNOWN_01,
 }
 """The attack record bytes a manifest may set; `active` is the byte the struct leaves unnamed at
 +0x01, which counts the frames the node is active (measured)."""
@@ -69,7 +68,7 @@ def library() -> Path:
 def _pack(volume: Hurtbox | Hitbox, row: int, part: int) -> bytes:
     """A sphere ships zeros for its far end."""
     off = volume.offset or [0.0, 0.0, 0.0]
-    far = (volume.to or [0.0, 0.0, 0.0]) if volume.is_capsule else [0.0, 0.0, 0.0]
+    far = (volume.far or [0.0, 0.0, 0.0]) if volume.is_capsule else [0.0, 0.0, 0.0]
     shape = SHAPE_ID[volume.shape]
     return hitzone.pack(
         volume.bone, shape, row, part, volume.flags, volume.radius, _vector3(off), _vector3(far)
@@ -101,14 +100,14 @@ class AttackTables:
     handle_va: int
     """The overlay's word that holds `records_va`."""
     records_va: int
-    n_records: int
+    record_count: int
     volumes_va: int
     """The set-pointer table, one u32 per set."""
     sets: Mapping[int, tuple[int, int]] = field(default_factory=dict)
     """Set -> (its address, its record count: what fits in place)."""
 
     @property
-    def n_sets(self) -> int:
+    def set_count(self) -> int:
         return len(self.sets)
 
 
@@ -126,7 +125,7 @@ class Host:
 
     @property
     def row(self) -> int:
-        return int(a.SPECIES_TABLE + self.species * a.SPECIES.stride)
+        return int(addresses.SPECIES_TABLE + self.species * addresses.SPECIES.stride)
 
     @property
     def label(self) -> str:
@@ -140,7 +139,9 @@ def host(intel: SpeciesIntel | None) -> Host | None:
     parts_intel, tables = intel.parts, None
     table = intel.attacks.primary if intel.attacks.present else None
     if table is not None and table.volume_table_va is not None:
-        sets = {attack_set.index: (attack_set.va, attack_set.capacity) for attack_set in table.sets}
+        sets = {
+            attack_set.index: (attack_set.address, attack_set.capacity) for attack_set in table.sets
+        }
         tables = AttackTables(
             table.handle_va, table.records_va, len(table.attacks), table.volume_table_va, sets
         )
@@ -149,7 +150,7 @@ def host(intel: SpeciesIntel | None) -> Host | None:
         parts_intel.active_set_va if parts_intel.present else None,
         parts_intel.capacity if parts_intel.present else None,
         parts_intel.state_table if parts_intel.has_grid else None,
-        tuple(state.va for state in parts_intel.states),
+        tuple(state.address for state in parts_intel.states),
         tables,
     )
 
@@ -260,18 +261,18 @@ def check(port_manifest: Manifest, host: Host | None, source: str = "") -> None:
     for hitbox in port_manifest.hitboxes:
         if hitbox.set not in attacks.sets:
             raise ManifestError(
-                f"{source}: hitbox set {hitbox.set}, {name} has {attacks.n_sets} volume set(s) "
-                f"(0..{attacks.n_sets - 1})"
+                f"{source}: hitbox set {hitbox.set}, {name} has {attacks.set_count} volume set(s) "
+                f"(0..{attacks.set_count - 1})"
             )
     for attack in port_manifest.attacks:
-        if not 0 <= attack.id < attacks.n_records:
+        if not 0 <= attack.id < attacks.record_count:
             raise ManifestError(
-                f"{source}: attack id {attack.id}, {name} has {attacks.n_records} record(s)"
+                f"{source}: attack id {attack.id}, {name} has {attacks.record_count} record(s)"
             )
         if attack.volume is not None and attack.volume not in attacks.sets:
             raise ManifestError(
                 f"{source}: attack id {attack.id} volume {attack.volume}, {name} has "
-                f"{attacks.n_sets} set(s)"
+                f"{attacks.set_count} set(s)"
             )
 
 
@@ -308,7 +309,7 @@ def plan(port_manifest: Manifest, host: Host | None, source: str = "") -> Plan:
             (volume(hurtbox), hurtbox.label or ("marker" if hurtbox.is_marker else ""))
             for hurtbox in port_manifest.hurtboxes
         ]
-        pointer = host.row + a.SPECIES.HURTBOX_SET
+        pointer = host.row + addresses.SPECIES.HURTBOX_SET
         writes.append(_set("hurtboxes", host.hurtboxes, rows, host.capacity, pointer, notes))
     if port_manifest.hitzones:
         assert host.grid_table is not None
@@ -318,7 +319,7 @@ def plan(port_manifest: Manifest, host: Host | None, source: str = "") -> Plan:
                 f"grid: {len(port_manifest.hitzones)} state(s), {host.label} has "
                 f"{len(host.grids)}: {count} written"
             )
-        table = ((host.row + a.SPECIES.HITZONE_STATES, _u32(host.grid_table)),)
+        table = ((host.row + addresses.SPECIES.HITZONE_STATES, _u32(host.grid_table)),)
         for state_index, zone in enumerate(port_manifest.hitzones[:count]):
             pieces = tuple(
                 (bytes(row), zone.name if row_index == 0 else "")
@@ -345,7 +346,7 @@ def plan(port_manifest: Manifest, host: Host | None, source: str = "") -> Plan:
             )
         handle = ((attacks.handle_va, _u32(attacks.records_va)),)
         for attack in port_manifest.attacks:
-            record = attacks.records_va + attack.id * a.ATTACK_RECORD.step
+            record = attacks.records_va + attack.id * addresses.ATTACK_RECORD.step
             for lever, off in LEVERS.items():
                 value = getattr(attack, lever)
                 if value is not None:
@@ -406,7 +407,8 @@ def lua_hit_module(port_manifest: Manifest, host: Host | None, source: str = "")
             f'{{ 0x{address:08X}, "{_hex(data)}" }}' for address, data in write.guards
         )
         out.append(
-            f"      {{ what = {_lua_str(write.what)}, at = 0x{write.at:08X}, guard = {{ {guard} }},"
+            f"      {{ what = {_lua_str(write.what)}, at = 0x{write.address:08X}, "
+            f"guard = {{ {guard} }},"
         )
         out.append("        data = {")
         out += [f'          "{_hex(data)}",{_note(label)}' for data, label in write.pieces]

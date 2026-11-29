@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from mhfu import points as P
+from mhfu import points
 from mhfu.files import Extracted
 from mhfu.points import Point
 from mhfu.stage import STAGE_NAMES, row_name, stage_id, stage_name, stage_title
@@ -43,7 +43,7 @@ from mhfu_studio.shell.workspace import (
     Workspace,
     register,
 )
-from mhfu_studio.stage import ops as O
+from mhfu_studio.stage import ops
 from mhfu_studio.stage.live import CLIMB, QUEST_CATCH
 
 from .adding import AddForm
@@ -126,7 +126,7 @@ class MapWorkspace(Workspace):
         self.atlas = atlas if atlas is not None or game is None else Atlas(game)
         self.doc = MapDocument.untitled()
         self.doc.game = game
-        self.vp: MapViewport | None = None
+        self._viewport: MapViewport | None = None
         self.scene: MapScene | None = None
         self.session: EditSession | None = None
         self.row: int | None = None
@@ -189,7 +189,7 @@ class MapWorkspace(Workspace):
 
     @property
     def viewport(self) -> MapViewport | None:
-        return self.vp
+        return self._viewport
 
     def can_open(self, path: Path) -> bool:
         return path.name == MANIFEST or (path.is_dir() and (path / MANIFEST).is_file())
@@ -210,13 +210,13 @@ class MapWorkspace(Workspace):
     def setup(self, ctx: moderngl.Context) -> MapViewport:
         from .render.viewport import MapViewport
 
-        self.vp = MapViewport(ctx)
+        self._viewport = MapViewport(ctx)
         if self.scene is not None:
             self._show()
         elif self.atlas is not None:
             want = self._want if self._want is not None else VILLAGE
             self.load_stage(want, row=self.row if self._want is not None else 0)
-        return self.vp
+        return self._viewport
 
     def shown(self) -> Hashable | None:
         scene = self.scene
@@ -250,7 +250,13 @@ class MapWorkspace(Workspace):
                 for section in row.sections
                 if section.stage in STAGE_NAMES and section.present
             ]
-            named.sort(key=lambda s: (s.stage != VILLAGE, not s.is_entry, stage_name(s.stage)))
+            named.sort(
+                key=lambda scene: (
+                    scene.stage != VILLAGE,
+                    not scene.is_entry,
+                    stage_name(scene.stage),
+                )
+            )
             for sec in (section for section in named if section.stage not in seen):
                 seen.add(sec.stage)
                 out.append(
@@ -368,11 +374,11 @@ class MapWorkspace(Workspace):
         return f"{stage_title(scene.stage)}{where}, loaded in {self.load_time:.2f} s"
 
     def close(self) -> None:
-        if self.vp is not None:
-            self.vp.release()
-            self.vp = None
+        if self._viewport is not None:
+            self._viewport.release()
+            self._viewport = None
 
-    def frame(self, dt: float) -> None:
+    def frame(self, delta_time: float) -> None:
         self.sync_renderer()
 
     def hud(self) -> str:
@@ -417,31 +423,31 @@ class MapWorkspace(Workspace):
     def tool_on(self, group: str, tool: str) -> bool:
         return self.tools.is_on(group, tool)
 
-    def set_tool(self, group: str, tool: str, on: bool = True) -> None:
-        self.tools.choose(group, tool, on)
+    def set_tool(self, group: str, tool: str, enabled: bool = True) -> None:
+        self.tools.choose(group, tool, enabled)
 
-    def pointer(self, ev: Pointer) -> Gesture:
-        return self.tools.pointer(ev)
+    def pointer(self, event: Pointer) -> Gesture:
+        return self.tools.pointer(event)
 
-    def key(self, ev: KeyEvent) -> bool:
-        return any(ev.name in shortcut.keys for shortcut in KEYS) and self.tools.key(ev)
+    def key(self, event: KeyEvent) -> bool:
+        return any(event.name in shortcut.keys for shortcut in KEYS) and self.tools.key(event)
 
     def shortcuts(self) -> Sequence[Shortcut]:
         return KEYS
 
-    def paint(self, o: Overlay) -> None:
-        self._labels(o)
-        self._points(o)
-        self.tools.paint(o)
+    def paint(self, overlay: Overlay) -> None:
+        self._labels(overlay)
+        self._points(overlay)
+        self.tools.paint(overlay)
 
     def _points(self, overlay: Overlay) -> None:
         """The area's named points: a ring on the ground and the name above it."""
-        viewport, here = self.vp, self.points_here()
+        viewport, here = self._viewport, self.points_here()
         if viewport is None or not here:
             return
         overlay_width, overlay_height = overlay.size
         pts = viewport.camera.project(
-            np.array([point.at for point in here], np.float64), overlay.size
+            np.array([point.position for point in here], np.float64), overlay.size
         )
         for point, (x, y, z) in zip(here, pts, strict=True):
             if 0.0 <= z <= 1.0 and 0.0 <= x <= overlay_width and 0.0 <= y <= overlay_height:
@@ -452,7 +458,7 @@ class MapWorkspace(Workspace):
 
     def _labels(self, overlay: Overlay) -> None:
         """The exits', arrivals' and spheres' names at their places, in their colours."""
-        viewport = self.vp
+        viewport = self._viewport
         labels = viewport.labels() if viewport is not None else []
         if viewport is None or not labels:
             return
@@ -484,14 +490,14 @@ class MapWorkspace(Workspace):
         ):
             return
         operation = sess.ops[op_index]
-        self.message = f"{O.place(stage_title(stage), op_index)}: {describe_op(operation)}"
+        self.message = f"{ops.place(stage_title(stage), op_index)}: {describe_op(operation)}"
         self.shown_op, self.landing = op_index, focus
         if focus:
             self._focus = "Selection"
         group = operation.get("group")
         if isinstance(group, int) and operation.get("vertices"):
             try:
-                vertex_count = scene.group(int(operation.get("sub", 0)), group).n_vertices
+                vertex_count = scene.group(int(operation.get("sub", 0)), group).vertex_count
             except KeyError:
                 return
             ids = np.array(
@@ -545,7 +551,7 @@ class MapWorkspace(Workspace):
             return f"no edits to {stage_name(scene.stage)} yet"
         bad = [
             finding
-            for finding in O.check(sess.ops, base_dir=sess.base_dir)
+            for finding in ops.check(sess.ops, base_dir=sess.base_dir)
             if finding.level == "error"
         ]
         if bad:
@@ -624,11 +630,11 @@ class MapWorkspace(Workspace):
 
     def _show(self) -> None:
         """The loaded section into the viewport, when there is one."""
-        scene, viewport, atlas = self.scene, self.vp, self.atlas
+        scene, viewport, atlas = self.scene, self._viewport, self.atlas
         if scene is not None and viewport is not None and atlas is not None:
             viewport.set_scene(scene, atlas.arrivals(scene.stage))
             self._clear_flags()
-        self.add.at = (
+        self.add.position = (
             [float(value) for value in viewport.framed.center]
             if viewport is not None
             else [0.0] * 3
@@ -644,7 +650,7 @@ class MapWorkspace(Workspace):
     def sync_renderer(self) -> None:
         """What the session changed -> the GPU; the selections re-derived over rebuilt groups;
         a list that got its first op joins the document."""
-        viewport, sess, scene = self.vp, self.session, self.scene
+        viewport, sess, scene = self._viewport, self.session, self.scene
         if sess is None or scene is None:
             return
         if sess.revision != self._seen:
@@ -669,7 +675,7 @@ class MapWorkspace(Workspace):
             keep = [
                 (chunk_index, tri_index)
                 for chunk_index, tri_index in self.col_sel.tris
-                if tri_index < scene.chunk(chunk_index).n_triangles
+                if tri_index < scene.chunk(chunk_index).triangle_count
                 and scene.chunk(chunk_index).alive[tri_index]
             ]
             self.set_collision_selection(CollisionSelection(keep))
@@ -693,7 +699,7 @@ class MapWorkspace(Workspace):
 
         same = sel.same(self.selection)
         self.selection = sel
-        mesh = self.vp.mesh if self.vp is not None else None
+        mesh = self._viewport.mesh if self._viewport is not None else None
         if mesh is not None:
             mesh.clear_highlight(HL_SELECTED)
             for key, ids in sel.vertices.items():
@@ -712,8 +718,8 @@ class MapWorkspace(Workspace):
     def set_collision_selection(self, sel: CollisionSelection) -> None:
         same = sel.tris == self.col_sel.tris
         self.col_sel = sel
-        if self.vp is not None and self.vp.collision is not None:
-            self.vp.collision.select(sel.tris)
+        if self._viewport is not None and self._viewport.collision is not None:
+            self._viewport.collision.select(sel.tris)
         self._seat(same)
 
     def _seat(self, same: bool) -> None:
@@ -735,10 +741,10 @@ class MapWorkspace(Workspace):
             self.message += "   [!] " + warnings[0]
         self._check_range()
 
-    def perform(self, what: str, callback: Callable[..., Any], *a: Any, **kw: Any) -> Any:
+    def perform(self, what: str, callback: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Runs a session edit and reports it in the HUD, or its refusal."""
         try:
-            ops = callback(*a, **kw)
+            ops = callback(*args, **kwargs)
         except EditError as error:
             self.message = f"{what} refused: {plain(str(error))}"
             return None
@@ -777,7 +783,7 @@ class MapWorkspace(Workspace):
 
     def frame_selection(self) -> None:
         """The camera on the selection of the current pick kind, else on the whole section."""
-        viewport, scene = self.vp, self.scene
+        viewport, scene = self._viewport, self.scene
         if viewport is None or scene is None:
             return
         sel = self.col_sel if self.tools.kind == COLLISION else self.selection
@@ -817,7 +823,7 @@ class MapWorkspace(Workspace):
     def points_here(self) -> list[Point]:
         """The document's points on the loaded area, or on its twin of the other time of day."""
         scene = self.scene
-        return [] if scene is None else P.on_stage(self.doc.points, scene.stage, self.game)
+        return [] if scene is None else points.on_stage(self.doc.points, scene.stage, self.game)
 
     def place_point(self, position: tuple[float, float, float] | None) -> Point | None:
         """A new point on the loaded area at `position`, picked for the Points panel."""
@@ -848,7 +854,7 @@ class MapWorkspace(Workspace):
             new = dataclasses.replace(new, heading=0.0)
         try:
             self.doc.put_point(new, replacing=which)
-        except P.PointError as error:
+        except points.PointError as error:
             return str(error)
         self.point = new.name
         return None

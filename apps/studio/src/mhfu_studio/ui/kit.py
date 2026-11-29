@@ -152,7 +152,7 @@ class Segmented(QWidget):
             lay.addWidget(segment)
             self.buttons[cid] = segment
         self.set(current if current is not None else self.ids[0])
-        self.group.idClicked.connect(lambda i: on(self.ids[i]))
+        self.group.idClicked.connect(lambda index: on(self.ids[index]))
 
     def set(self, cid: str) -> None:
         if cid in self.buttons:
@@ -267,7 +267,7 @@ class Vec3(QWidget):
             spin = _double(value=component, step=step, decimals=decimals)
             spin.setPrefix(f"{axis}  ")
             if on is not None:
-                spin.valueChanged.connect(lambda _v: on(self.value()))
+                spin.valueChanged.connect(lambda _: on(self.value()))
             lay.addWidget(spin, 1)
             self.boxes.append(spin)
 
@@ -298,7 +298,7 @@ class Slider(QWidget):
         on: Callable[[float], object] | None = None,
     ) -> None:
         super().__init__()
-        self.lo, self.hi, self.decimals = low, high, decimals
+        self.low, self.high, self.decimals = low, high, decimals
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -310,22 +310,22 @@ class Slider(QWidget):
         lay.addWidget(self.slider, 1)
         lay.addWidget(self.label)
         self.slider.valueChanged.connect(self._moved)
-        self._on = on
+        self._on_change = on
         self.set(value)
 
     def _moved(self, position: int) -> None:
         value = self.value()
         self.label.setText(f"{value:.{self.decimals}f}")
-        if self._on is not None:
-            self._on(value)
+        if self._on_change is not None:
+            self._on_change(value)
 
     def value(self) -> float:
-        return self.lo + (self.hi - self.lo) * self.slider.value() / 1000
+        return self.low + (self.high - self.low) * self.slider.value() / 1000
 
     def set(self, value: float) -> None:
         self.slider.blockSignals(True)
-        span = (self.hi - self.lo) or 1.0
-        self.slider.setValue(round((min(max(value, self.lo), self.hi) - self.lo) / span * 1000))
+        span = (self.high - self.low) or 1.0
+        self.slider.setValue(round((min(max(value, self.low), self.high) - self.low) / span * 1000))
         self.slider.blockSignals(False)
         self.label.setText(f"{self.value():.{self.decimals}f}")
 
@@ -345,7 +345,7 @@ def choice(
         box.addItem(text, cid)
     if current is not None:
         box.setCurrentIndex(max(box.findData(current), 0))
-    box.activated.connect(lambda i: on(box.itemData(i)))
+    box.activated.connect(lambda index: on(box.itemData(index)))
     return box
 
 
@@ -729,7 +729,7 @@ class Table(QTableWidget):
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setShowGrid(False)
         self._shown: list[_Row] | None = None
-        self.cellClicked.connect(lambda r, _c: self._pick(r))
+        self.cellClicked.connect(lambda row, _: self._pick(row))
 
     def set_rows(
         self,
@@ -804,7 +804,7 @@ class Table(QTableWidget):
 
 class Grid(QTableWidget):
     """Numbers to type into: `edited(row, column, value)` after an edit parses (`0x` hex too)
-    and falls in `lo..hi`. Cells are rebuilt only when what they show changes."""
+    and falls in `low..high`. Cells are rebuilt only when what they show changes."""
 
     edited = Signal(int, int, int)
 
@@ -819,7 +819,7 @@ class Grid(QTableWidget):
     ) -> None:
         super().__init__(len(rows), len(columns))
         _tip(self, tip)
-        self.lo, self.hi = low, high
+        self.low, self.high = low, high
         self.setHorizontalHeaderLabels(list(columns))
         if rows:
             self.setVerticalHeaderLabels(list(rows))
@@ -873,7 +873,7 @@ class Grid(QTableWidget):
             value = int(item.text().strip(), 0)
         except ValueError:
             value = None
-        if value is None or not self.lo <= value <= self.hi:
+        if value is None or not self.low <= value <= self.high:
             self._shown = None  # the next sync puts the old value back
             return
         self.edited.emit(item.row(), item.column(), value)

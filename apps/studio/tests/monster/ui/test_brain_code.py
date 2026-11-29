@@ -16,7 +16,7 @@ from mhfu.em.intel import SpeciesIntel
 from mhfu.em.script import brainfile
 from mhfu.files import Extracted
 from mhfu_port.data import Data
-from mhfu_studio.monster import brain_edit as be
+from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.panels.brain import ROW, BrainPanel
 from mhfu_studio.monster.panels.brain_code import DEAD, EDIT, NOTE, TEXT, Spot
 from mhfu_studio.monster.species_doc import SpeciesDocument
@@ -124,8 +124,8 @@ def pick(brain_panel: BrainPanel, text: str, *path: str, nth: int = 0) -> None:
 
 
 def doc_of(brain_panel: BrainPanel) -> SpeciesDocument:
-    assert brain_panel.ws.species_doc is not None
-    return brain_panel.ws.species_doc
+    assert brain_panel.workspace.species_doc is not None
+    return brain_panel.workspace.species_doc
 
 
 def dumped(brain_panel: BrainPanel) -> str:
@@ -166,11 +166,13 @@ def paint(brain_panel: BrainPanel, row: int, x: int = 1) -> str:
 def test_an_edited_line_is_tinted(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
     brain_panel.goto(find(brain_panel, "routine base_1"))
-    assert brain_panel.ws.edit_brain(be.set_pair(node(brain_panel, "enter 5 1 0"), 5, 3))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node(brain_panel, "enter 5 1 0"), 5, 3)
+    )
     settle(brain_panel, clock)
     brain_panel.goto(find(brain_panel, "routine base_1"))
     edited, routine = find(brain_panel, "enter 5 3 0"), find(brain_panel, "routine base_1")
-    kind = lambda r: brain_panel.model.data(brain_panel.model.index_of(r, TEXT), EDIT)  # noqa: E731
+    kind = lambda item: brain_panel.model.data(brain_panel.model.index_of(item, TEXT), EDIT)  # noqa: E731
     assert kind(edited) == "edited" and kind(routine) == "edited"
     assert (
         kind(find(brain_panel, "enter 5 0 0")) == ""
@@ -182,8 +184,8 @@ def test_an_edited_line_is_tinted(editor: BrainPanel, clock: Clock) -> None:
 
 def test_new_code_is_new(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(
-        be.insert_entry(be.Place.after(node(brain_panel, "enter 5 0 0")), move())
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.insert_entry(brain_edit.Place.after(node(brain_panel, "enter 5 0 0")), move())
     )
     settle(brain_panel, clock)
     brain_panel.goto(find(brain_panel, "routine base_1"))
@@ -204,14 +206,16 @@ def test_new_code_is_new(editor: BrainPanel, clock: Clock) -> None:
     )
 
 
-def move() -> be.PaletteEntry:
-    return be.PALETTE["Moves"][0]
+def move() -> brain_edit.PaletteEntry:
+    return brain_edit.PALETTE["Moves"][0]
 
 
 def test_code_after_an_end_is_dead(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
     end = node(brain_panel, "end return")  # the first: call_0's
-    assert brain_panel.ws.edit_brain(be.insert_entry(be.Place.after(end), move()))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.insert_entry(brain_edit.Place.after(end), move())
+    )
     settle(brain_panel, clock)
     brain_panel.goto(find(brain_panel, "routine call_0"))
     brain_view = view(brain_panel)
@@ -227,8 +231,10 @@ def test_code_after_an_end_is_dead(editor: BrainPanel, clock: Clock) -> None:
 
 def test_notes_follow_their_lines(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
-    assert brain_panel.ws.edit_brain(be.set_note(node(brain_panel, "goto 0"), "loops back"))
-    assert brain_panel.ws.edit_brain(be.set_note("call_1", "the last"))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_note(node(brain_panel, "goto 0"), "loops back")
+    )
+    assert brain_panel.workspace.edit_brain(brain_edit.set_note("call_1", "the last"))
     settle(brain_panel, clock)
 
     def note(text: str) -> object:
@@ -260,7 +266,9 @@ def test_a_node_offers_its_gestures(editor: BrainPanel) -> None:
     groups = texts(where(menu, "Insert before"))
     assert groups == ["Moves", "Conditions", "Switch", "Pick one", "Flow", "Other"]
     assert texts(where(menu, "Insert before", "Moves")) == ["Move"]
-    assert len(texts(where(menu, "Insert before", "Conditions"))) < len(be.PALETTE["Conditions"])
+    assert len(texts(where(menu, "Insert before", "Conditions"))) < len(
+        brain_edit.PALETTE["Conditions"]
+    )
     assert "Hunter" in texts(where(menu, "Insert before", "Conditions"))  # a long group by theme
     assert where(menu, "Insert before", "Moves", "Move").toolTip()
     replace = texts(where(menu, "Replace with"))
@@ -335,15 +343,18 @@ def test_the_spot_of_a_line(editor: BrainPanel) -> None:
     assert tree.spot(find(brain_panel, "routine base_1")) == Spot("routine", "base_1", "base_1")
     spot = tree.spot(find(brain_panel, "enter 4 0 0"))
     assert (
-        spot is not None and spot.what == "node" and spot.routine == "call_0" and spot.op == "enter"
+        spot is not None
+        and spot.what == "node"
+        and spot.routine == "call_0"
+        and spot.opcode == "enter"
     )
     assert (
-        spot.scope == node(brain_panel, "branch 20") and spot.at == 0 and spot.size == 1
+        spot.scope == node(brain_panel, "branch 20") and spot.position == 0 and spot.size == 1
     )  # an arm's list
     inner = tree.spot(find(brain_panel, "enter 3 0 0"))
     assert inner is not None and inner.scope == node(brain_panel, "repeat 3")  # a body: its block
     top = tree.spot(find(brain_panel, "goto 0"))
-    assert top is not None and top.scope == "base_1" and top.at == 3 and top.size == 4
+    assert top is not None and top.scope == "base_1" and top.position == 3 and top.size == 4
     arm = tree.spot(find(brain_panel, "case 1"))
     assert arm is not None and arm.what == "arm" and arm.shape is not None
 
@@ -420,18 +431,20 @@ def test_a_refusal_changes_nothing(editor: BrainPanel) -> None:
     before, version = dumped(brain_panel), doc.version
     brain_panel.tree.run(
         "Insert code",
-        lambda: be.insert_code(be.Place.after(node(brain_panel, "goto 0")), "nonsense"),
+        lambda: brain_edit.insert_code(
+            brain_edit.Place.after(node(brain_panel, "goto 0")), "nonsense"
+        ),
     )
     assert (
         brain_panel.studio.message.startswith("Insert code:")
         and "nonsense" in brain_panel.studio.message
     )
-    brain_panel.tree.run("Delete", lambda: be.delete("no such node"))
+    brain_panel.tree.run("Delete", lambda: brain_edit.delete("no such node"))
     assert (
         brain_panel.studio.message.startswith("Delete:")
         and "no such node" in brain_panel.studio.message
     )
-    brain_panel.tree.run("Move up", lambda: be.earlier(node(brain_panel, "enter 5 0 0")))
+    brain_panel.tree.run("Move up", lambda: brain_edit.earlier(node(brain_panel, "enter 5 0 0")))
     assert (
         brain_panel.studio.message.startswith("Earlier:")
         and "first already" in brain_panel.studio.message
@@ -528,8 +541,12 @@ def test_a_selection_that_is_no_run_is_refused(editor: BrainPanel) -> None:
 def test_back_to_the_games(editor: BrainPanel, clock: Clock) -> None:
     brain_panel = editor
     assert "Back to the game's node" not in texts(menu_of(brain_panel, "enter 5 0 0"))
-    assert brain_panel.ws.edit_brain(be.set_pair(node(brain_panel, "enter 5 1 0"), 5, 3))
-    assert brain_panel.ws.edit_brain(be.set_pair(node(brain_panel, "enter 5 2 0"), 5, 4))
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node(brain_panel, "enter 5 1 0"), 5, 3)
+    )
+    assert brain_panel.workspace.edit_brain(
+        brain_edit.set_pair(node(brain_panel, "enter 5 2 0"), 5, 4)
+    )
     settle(brain_panel, clock)
     menu = menu_of(brain_panel, "enter 5 3 0")
     assert "Back to the game's node" in texts(menu) and "Back to the game's routine" in texts(menu)
@@ -563,21 +580,21 @@ def test_a_note_asks_for_its_text(editor: BrainPanel, clock: Clock) -> None:
 
     brain_panel.tree.ask_note = ask
     pick(brain_panel, "goto 0", "Note…")
-    assert asked == [(node(brain_panel, "goto 0"), "")] and brain_panel.ws.brain_notes(75) == {
-        node(brain_panel, "goto 0"): "a thought"
-    }
+    assert asked == [(node(brain_panel, "goto 0"), "")] and brain_panel.workspace.brain_notes(
+        75
+    ) == {node(brain_panel, "goto 0"): "a thought"}
     settle(brain_panel, clock)
     answer[0] = None  # Cancel
     pick(brain_panel, "goto 0", "Note…")
-    assert asked[-1][1] == "a thought" and brain_panel.ws.brain_notes(75) == {
+    assert asked[-1][1] == "a thought" and brain_panel.workspace.brain_notes(75) == {
         node(brain_panel, "goto 0"): "a thought"
     }
     answer[0] = ""  # blank takes it away
     pick(brain_panel, "goto 0", "Note…")
-    assert brain_panel.ws.brain_notes(75) == {} and brain_panel.studio.errors == []
+    assert brain_panel.workspace.brain_notes(75) == {} and brain_panel.studio.errors == []
     answer[0] = "on the routine"
     pick(brain_panel, "routine call_1", "Note…")
-    assert brain_panel.ws.brain_notes(75) == {"call_1": "on the routine"}
+    assert brain_panel.workspace.brain_notes(75) == {"call_1": "on the routine"}
 
 
 def test_the_menu_event_picks_the_line_under_the_pointer(editor: BrainPanel) -> None:
@@ -629,7 +646,7 @@ def real(
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     workspace = MonsterWorkspace(Data(tigrex, tigrex))
     workspace.intel_cache[75] = None
-    workspace.scan_brain = lambda g: {75: 75}
+    workspace.scan_brain = lambda game: {75: 75}
     workspace.open(tigrex.path(files.monster_pac(75)))
     yield workspace
     workspace.close()

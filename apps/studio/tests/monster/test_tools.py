@@ -26,7 +26,7 @@ def pointer_event(kind: str, position: ScreenPoint, mods: Mod = Mod.NONE) -> Poi
 
 def picked(workspace: MonsterWorkspace, which: str = HIT, index: int = 0) -> HitboxOverlay:
     """`index` of `which`, yours, shown and picked; the clip paused where it is."""
-    assert workspace.vp is not None
+    assert workspace.viewport is not None
     if which == HIT:
         workspace.show_attacks, workspace.attacks_source = True, PORT
         workspace.sync()
@@ -35,15 +35,15 @@ def picked(workspace: MonsterWorkspace, which: str = HIT, index: int = 0) -> Hit
         workspace.show_parts, workspace.parts_source = True, PORT
         workspace.sync()
         workspace.select_volume(index)
-    workspace.vp.playback.pause()
+    workspace.viewport.playback.pause()
     overlay = workspace.tools.overlay(which)
     assert overlay is not None
     return overlay
 
 
 def screen(workspace: MonsterWorkspace, point: np.ndarray) -> ScreenPoint:
-    assert workspace.vp is not None
-    x, y, _ = workspace.vp.camera.project(np.asarray(point, np.float64), VIEW)[0]
+    assert workspace.viewport is not None
+    x, y, _ = workspace.viewport.camera.project(np.asarray(point, np.float64), VIEW)[0]
     return float(x), float(y)
 
 
@@ -52,9 +52,9 @@ def grip(
 ) -> tuple[ScreenPoint, np.ndarray]:
     """A point on handle `handle` of the gizmo at `end`, and the handle's world direction."""
     target = workspace.tools.target()
-    assert target is not None and workspace.vp is not None
+    assert target is not None and workspace.viewport is not None
     pose = workspace.tools._poses(target[3], target[2])[end]
-    cam = workspace.vp.camera
+    cam = workspace.viewport.camera
     pivot = pose[:3, 3]
     direction = pose[:3, handle.axis or 0] / np.linalg.norm(pose[:3, handle.axis or 0])
     arm = ARM_PX * world_per_px(cam, pivot, VIEW[1])
@@ -109,13 +109,15 @@ def test_move_drags_the_offset_in_bone_space(workspace: MonsterWorkspace, which:
     monster_workspace.pointer(pointer_event("press", position))
     monster_workspace.pointer(pointer_event("move", end_point))
     moved = overlay.volumes[0]
-    assert moved.a != first_volume.a, "the overlay previews the drag"
+    assert moved.offset != first_volume.offset, "the overlay previews the drag"
     vols = (
         monster_workspace.manifest.hurtboxes
         if which == HURT
         else monster_workspace.manifest.hitboxes
     )  # type: ignore[union-attr]
-    assert list(vols[0].offset or (0, 0, 0)) == list(first_volume.a), "nothing is written mid-drag"
+    assert list(vols[0].offset or (0, 0, 0)) == list(first_volume.offset), (
+        "nothing is written mid-drag"
+    )
     assert monster_workspace.pointer(pointer_event("release", end_point)) == Gesture.ALL
     vols = (
         monster_workspace.manifest.hurtboxes
@@ -123,7 +125,7 @@ def test_move_drags_the_offset_in_bone_space(workspace: MonsterWorkspace, which:
         else monster_workspace.manifest.hitboxes
     )  # type: ignore[union-attr]
     new = np.array(vols[0].offset)
-    step = new - np.array(first_volume.a)
+    step = new - np.array(first_volume.offset)
     assert step[0] > 1.0 and np.allclose(step[1:], 0.0), "the X arrow is the bone's x"
     world = frame[:3, :3] @ step
     assert np.allclose(world / np.linalg.norm(world), direction, atol=1e-3)
@@ -135,7 +137,7 @@ def test_move_drags_the_offset_in_bone_space(workspace: MonsterWorkspace, which:
         if which == HURT
         else monster_workspace.manifest.hitboxes
     )  # type: ignore[union-attr]
-    assert list(vols[0].offset or (0, 0, 0)) == list(first_volume.a)
+    assert list(vols[0].offset or (0, 0, 0)) == list(first_volume.offset)
 
 
 def test_size_drags_the_radius(workspace: MonsterWorkspace) -> None:
@@ -158,12 +160,12 @@ def test_size_drags_the_radius(workspace: MonsterWorkspace) -> None:
 
 def test_capsule_far_end_has_its_own(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.edit_volume(HIT, 0, shape="capsule", to=[0.0, 0.0, 40.0])
+    assert monster_workspace.edit_volume(HIT, 0, shape="capsule", far=[0.0, 0.0, 40.0])
     overlay = picked(monster_workspace)
     rec = Recorder(VIEW)
     monster_workspace.paint(rec)
     assert len(monster_workspace.tools._poses(overlay, overlay.volumes[0])) == 2
-    start_before, end_before = overlay.volumes[0].a, overlay.volumes[0].b
+    start_before, end_before = overlay.volumes[0].offset, overlay.volumes[0].far
     position, direction = grip(monster_workspace, Handle("axis", 1), "far")
     drag(
         monster_workspace,
@@ -173,8 +175,10 @@ def test_capsule_far_end_has_its_own(workspace: MonsterWorkspace) -> None:
     hitbox_before = monster_workspace.manifest.hitboxes[0]  # type: ignore[union-attr]
     assert list(hitbox_before.offset or (0, 0, 0)) == list(
         start_before
-    ) and hitbox_before.to != list(end_before or ())
-    assert hitbox_before.to is not None and hitbox_before.to[1] > 1.0 and hitbox_before.to[0] == 0.0
+    ) and hitbox_before.far != list(end_before or ())
+    assert (
+        hitbox_before.far is not None and hitbox_before.far[1] > 1.0 and hitbox_before.far[0] == 0.0
+    )
     overlay = monster_workspace.tools.overlay(HIT)
     assert overlay is not None
     volume = overlay.volumes[0]
@@ -188,13 +192,13 @@ def test_capsule_far_end_has_its_own(workspace: MonsterWorkspace) -> None:
     hitbox_after = monster_workspace.manifest.hitboxes[0]  # type: ignore[union-attr]
     delta = np.subtract(hitbox_after.offset or (0, 0, 0), hitbox_before.offset or (0, 0, 0))
     assert delta[2] > 1.0 and np.allclose(
-        np.subtract(hitbox_after.to or (), hitbox_before.to), delta
+        np.subtract(hitbox_after.far or (), hitbox_before.far), delta
     ), "Shift moves both"
 
 
 def test_the_base_monsters_are_pickable_not_draggable(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     monster_workspace.show_attacks, monster_workspace.attacks_source = True, HOST
     monster_workspace.select_set(2)
     monster_workspace.sync()

@@ -54,9 +54,9 @@ def summary(manifest: dict[str, object]) -> str:
 
 
 class DocumentPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self.name = kit.text_field(
             tip="The map mod's name, saved in map.toml. A new document takes its folder's"
             " name until you change it here.",
@@ -117,7 +117,7 @@ class DocumentPanel(kit.Panel):
 
     def new(self, directory: Path) -> None:
         """A document in `directory` holding the loaded section's list; not saved yet."""
-        workspace = self.ws
+        workspace = self.workspace
         doc = MapDocument(directory.name, workspace.row, directory)
         doc.game = workspace.game
         if workspace.scene is not None and workspace.session is not None:
@@ -129,28 +129,28 @@ class DocumentPanel(kit.Panel):
         self.studio.message = f"new document {doc.name}: not saved yet"
 
     def _new(self) -> None:
-        if not self.studio.discard_ok(self.ws):
+        if not self.studio.discard_ok(self.workspace):
             return
         got = QFileDialog.getExistingDirectory(self, "A folder for the new map document")
         if got:
             self.studio.act("new document", lambda: self.new(Path(got)))()
 
     def _rename(self, name: str) -> None:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         name = name.strip()
         if name and name != doc.name:
             self.studio.act("rename", lambda: self._set_name(name))()
 
     def _set_name(self, name: str) -> None:
-        self.ws.doc.name = name
-        self.ws.doc.touch()
+        self.workspace.doc.name = name
+        self.workspace.doc.touch()
 
     def _load(self, stage: object) -> None:
         if isinstance(stage, int):
-            self.studio.act(f"load st{stage:03d}", lambda: self.ws.load_stage(stage))()
+            self.studio.act(f"load st{stage:03d}", lambda: self.workspace.load_stage(stage))()
 
     def export(self, out: Path) -> str:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc.directory is None:
             return "Save the document first: the export reads its assets from its folder."
         try:
@@ -167,7 +167,7 @@ class DocumentPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         self.nodata.setVisible(workspace.atlas is None)
         doc, scene = workspace.doc, workspace.scene
         self.intro.setVisible(doc.directory is None and not doc.stages)

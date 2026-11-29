@@ -20,8 +20,7 @@ from mhfu.em.script.graph import ENTRY, ROOT
 from mhfu.em.script.opcodes import BY_NAME
 from mhfu.files import Extracted
 from mhfu_port.data import Data
-from mhfu_studio.monster import brain_edit as be
-from mhfu_studio.monster import brain_game as bg
+from mhfu_studio.monster import brain_edit, brain_game
 from mhfu_studio.monster.brain_graph import Box, Scene
 from mhfu_studio.monster.node_size import NODE_W
 from mhfu_studio.monster.panels import brain_graph as pane_mod
@@ -57,7 +56,7 @@ def rich(row: int = ROW) -> ir.Program:
     """base_0: a hub move, a pick of three branches (the third holds an if), a call, an if over
     the collapse size and an end; base_1: a switch of three cases and a default, over the
     collapse size too; call_0: a wait; long: thirty moves. One header."""
-    pick = be.default_node("random")
+    pick = brain_edit.default_node("random")
     assert isinstance(pick, ir.Block)
     latch = BY_NAME["if_latch"]
     pick.arms = [
@@ -66,7 +65,7 @@ def rich(row: int = ROW) -> ir.Program:
         ir.Arm(1, {"weight": 8}, [ir.Block(latch, {}, [enter(7, 7)], [])]),
     ]
     big = ir.Block(latch, {}, [enter(2, index) for index in range(14)], [])
-    switch = be.default_node("switch_section")
+    switch = brain_edit.default_node("switch_section")
     assert isinstance(switch, ir.Block)
     switch.arms = [
         ir.Arm(1, {"section": index}, [enter(0, 3 + index) for index in range(5)])
@@ -96,19 +95,27 @@ def node_of(program: ir.Program, routine_name: str, pick: Callable[[ir.Located],
 
 
 def hub_id(program: ir.Program) -> str:
-    return node_of(program, "base_0", lambda n: isinstance(n, ir.Insn) and n.op.name == "enter")
+    return node_of(
+        program, "base_0", lambda node: isinstance(node, ir.Insn) and node.opcode.name == "enter"
+    )
 
 
 def pick_id(program: ir.Program) -> str:
-    return node_of(program, "base_0", lambda n: isinstance(n, ir.Block) and n.op.name == "random")
+    return node_of(
+        program, "base_0", lambda node: isinstance(node, ir.Block) and node.opcode.name == "random"
+    )
 
 
 def call_id(program: ir.Program) -> str:
-    return node_of(program, "base_0", lambda n: isinstance(n, ir.Insn) and n.op.name == "call")
+    return node_of(
+        program, "base_0", lambda node: isinstance(node, ir.Insn) and node.opcode.name == "call"
+    )
 
 
 def big_id(program: ir.Program) -> str:
-    return node_of(program, "base_0", lambda n: isinstance(n, ir.Block) and len(n.head) == 14)
+    return node_of(
+        program, "base_0", lambda node: isinstance(node, ir.Block) and len(node.head) == 14
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -139,7 +146,7 @@ class Rig:
     """A workspace over `rich()`, a studio and a pane that syncs as the window would."""
 
     def __init__(self, qtbot: Any, workspace: MonsterWorkspace, clock: Clock) -> None:
-        self.ws, self.clock, self.qtbot = workspace, clock, qtbot
+        self.workspace, self.clock, self.qtbot = workspace, clock, qtbot
         self.studio = Studio([workspace])
         self.pane = GraphPane(workspace, self.studio)
         self.studio.listen(self.pane.sync)
@@ -151,7 +158,9 @@ class Rig:
         self.opened: list[tuple[str, str]] = []
         self.picked: list[str] = []
         self.followed: list[str] = []
-        self.pane.scope_opened.connect(lambda r, s: self.opened.append((r, s)))
+        self.pane.scope_opened.connect(
+            lambda routine_name, scope: self.opened.append((routine_name, scope))
+        )
         self.pane.node_picked.connect(self.picked.append)
         self.pane.link_followed.connect(self.followed.append)
         settle(workspace, clock)
@@ -164,9 +173,9 @@ class Rig:
         self.pane.show_scope(ROW, routine_name, scope)
         self.qtbot.wait(20)
 
-    def edit(self, gesture: be.Gesture) -> bool:
-        ok = self.ws.edit_brain(gesture, ROW)
-        settle(self.ws, self.clock)
+    def edit(self, gesture: brain_edit.Gesture) -> bool:
+        ok = self.workspace.edit_brain(gesture, ROW)
+        settle(self.workspace, self.clock)
         self.pane.sync()
         return ok
 
@@ -205,8 +214,8 @@ def built(tmp_path: Path, pac: bytes, intel: SpeciesIntel) -> tuple[MonsterWorks
     game = Extracted(tmp_path)
     workspace = MonsterWorkspace(Data(game, game))
     workspace.intel_cache[75] = intel
-    workspace.decode_brain = lambda g, row: rich(row)
-    workspace.scan_brain = lambda g: {75: 75, 76: 75}
+    workspace.decode_brain = lambda game, row: rich(row)
+    workspace.scan_brain = lambda game: {75: 75, 76: 75}
     clock = Clock()
     workspace.clock = clock
     workspace.open(game.path(files.monster_pac(75)))
@@ -261,7 +270,7 @@ def test_the_canvas_is_drawn_at_the_sizes_it_measured(rig: Rig) -> None:
     for node in scene.nodes:
         assert drawn[node.id] == pytest.approx(node.size, abs=0.5)
         x, y = rig.view._shown[node.id].view.xy_pos
-        assert (x, y) == pytest.approx(node.at, abs=0.5)
+        assert (x, y) == pytest.approx(node.position, abs=0.5)
     assert any(
         node.size != pane_mod.model.estimate(node.summary) for node in scene.nodes
     )  # it did differ
@@ -310,7 +319,7 @@ def test_double_clicking_a_compact_block_opens_its_branch(rig: Rig) -> None:
 def test_a_block_with_several_branches_offers_them(rig: Rig) -> None:
     program = rig.program
     rig.show("base_1")
-    switch = node_of(program, "base_1", lambda n: isinstance(n, ir.Block))
+    switch = node_of(program, "base_1", lambda node: isinstance(node, ir.Block))
     box = rig.box(switch)
     assert box.compact and len(box.opens) == 4
     menu = QMenu()
@@ -369,7 +378,7 @@ def test_double_clicking_a_call_follows_its_link(rig: Rig) -> None:
 
 def test_a_link_to_nothing_follows_nowhere(rig: Rig) -> None:
     program = rig.program
-    assert rig.edit(be.set_operands(call_id(program), {"routine": 1}))
+    assert rig.edit(brain_edit.set_operands(call_id(program), {"routine": 1}))
     rig.show()
     rig.double_click(call_id(program))
     assert rig.followed == [] and "nothing" in rig.pane.status.text()
@@ -398,8 +407,8 @@ def test_a_pick_does_not_outlive_its_scope(rig: Rig) -> None:
     assert rig.pane._picked == hub_id(program)
     rig.show("call_0")
     assert rig.pane._picked is None
-    rig.pane._shift(be.earlier)  # nothing picked: nothing moves
-    assert rig.ws.species_doc is not None and not rig.ws.species_doc.dirty
+    rig.pane._shift(brain_edit.earlier)  # nothing picked: nothing moves
+    assert rig.workspace.species_doc is not None and not rig.workspace.species_doc.dirty
 
 
 def test_the_entry_and_a_join_are_not_picks(rig: Rig) -> None:
@@ -420,11 +429,11 @@ def test_an_arm_is_a_pick(rig: Rig) -> None:
 
 def undone(rig: Rig) -> None:
     """One undo takes back the one gesture: the file is as it was opened."""
-    doc = rig.ws.species_doc
+    doc = rig.workspace.species_doc
     assert doc is not None and doc.dirty
     rig.studio.undo()
     assert not doc.dirty and not doc.can_undo()
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
 
 
@@ -436,7 +445,7 @@ def test_a_menu_gesture_is_one_undo_step(rig: Rig) -> None:
     rig.pane._menu(hub_id(program), menu)
     action(menu, "Insert after", "Moves", "Move").trigger()
     assert rig.studio.message == "Insert Move"
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert len(rig.ids()) == len(was) + 1 and (new := rig.ids() - was)
     assert rig.spec(next(iter(new))).flag == "new"
@@ -453,7 +462,7 @@ def test_each_gesture_of_the_menu_does_its_one_thing(rig: Rig) -> None:
         menu = QMenu()
         rig.pane._menu(node, menu)
         action(menu, *path).trigger()
-        settle(rig.ws, rig.clock)
+        settle(rig.workspace, rig.clock)
         rig.pane.sync()
 
     run(pick, "Add arm")
@@ -466,7 +475,7 @@ def test_each_gesture_of_the_menu_does_its_one_thing(rig: Rig) -> None:
     assert call_id(program) not in rig.ids()
     undone(rig)
     run(hub_id(program), "Move down (Alt+Down)")
-    assert rig.scene.plan.rg.scopes[ROOT].body[:2] == (pick, hub_id(program))
+    assert rig.scene.plan.routine_graph.scopes[ROOT].body[:2] == (pick, hub_id(program))
     undone(rig)
     run(hub_id(program), "Wrap in", "a pick")
     assert len([node for node in rig.scene.nodes if node.kind == "pick"]) == 2
@@ -483,13 +492,13 @@ def test_each_gesture_of_the_menu_does_its_one_thing(rig: Rig) -> None:
 
 def test_back_to_the_games_undoes_one_nodes_edits(rig: Rig) -> None:
     program = rig.program
-    assert rig.edit(be.set_pair(hub_id(program), 7, 7))
+    assert rig.edit(brain_edit.set_pair(hub_id(program), 7, 7))
     rig.show()
     assert rig.spec(hub_id(program)).flag == "edited"
     menu = QMenu()
     rig.pane._menu(hub_id(program), menu)
     action(menu, "Back to the game's").trigger()
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert rig.spec(hub_id(program)).flag == ""
     menu = QMenu()
@@ -507,7 +516,7 @@ def test_a_note_is_a_gesture_and_shows_in_the_tip(
     menu = QMenu()
     rig.pane._menu(hub_id(program), menu)
     action(menu, "Note…").trigger()
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert asked == [""] and "Note: hub move" in rig.spec(hub_id(program)).tip
     undone(rig)
@@ -526,7 +535,9 @@ def test_the_menu_names_the_routine_and_where_a_call_leads(
     menu = QMenu()
     rig.pane._menu(call_id(program), menu)
     action(menu, "Rename call_0…").trigger()
-    assert asked == [("routine call_0", "")] and rig.ws.brain_names(ROW) == {"call_0": "Roar"}
+    assert asked == [("routine call_0", "")] and rig.workspace.brain_names(ROW) == {
+        "call_0": "Roar"
+    }
     rig.pane.sync()
     assert rig.box(call_id(program)).badge == "\u2192 Roar"
     menu = QMenu()
@@ -539,7 +550,7 @@ def test_the_end_of_the_scope_takes_a_new_node(rig: Rig) -> None:
     rig.show()
     was = rig.ids()
     rig.pane._create("enter", 0.0, 0.0)  # the empty canvas's menu
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     (new,) = rig.ids() - was
     order = [node.id for node in rig.scene.nodes]
@@ -557,21 +568,21 @@ def test_the_empty_canvas_offers_the_palette(rig: Rig) -> None:
 def test_a_gesture_that_changes_nothing_is_refused_and_says_why(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    doc = rig.ws.species_doc
+    doc = rig.workspace.species_doc
     assert doc is not None
     menu = QMenu()
     rig.pane._menu(hub_id(program), menu)
     action(menu, "Move up (Alt+Up)").trigger()  # the hub's list starts with it already
     assert not doc.dirty and not doc.can_undo()
-    assert rig.ws.message and rig.pane.status.text() == rig.ws.message
-    assert rig.studio.message == rig.ws.message
+    assert rig.workspace.message and rig.pane.status.text() == rig.workspace.message
+    assert rig.studio.message == rig.workspace.message
     menu = QMenu()
     rig.pane._menu(hub_id(program), menu)
     action(menu, "Wrap in", "a pick").trigger()  # fine: one node
     assert doc.dirty
-    rig.ws.message = ""
-    rig.pane._run(be.earlier("not-a-node"))
-    assert rig.pane.status.text() == rig.ws.message != ""
+    rig.workspace.message = ""
+    rig.pane._run(brain_edit.earlier("not-a-node"))
+    assert rig.pane.status.text() == rig.workspace.message != ""
 
 
 def test_a_menu_without_a_file_that_takes_edits_only_goes_places(
@@ -579,7 +590,7 @@ def test_a_menu_without_a_file_that_takes_edits_only_goes_places(
 ) -> None:
     program = rig.program
     rig.show()
-    monkeypatch.setattr(rig.ws, "brain_editable", lambda row: False)
+    monkeypatch.setattr(rig.workspace, "brain_editable", lambda row: False)
     menu = QMenu()
     rig.pane._menu(call_id(program), menu)
     assert [action.text() for action in menu.actions()] == ["Follow: call to call_0"]
@@ -587,8 +598,8 @@ def test_a_menu_without_a_file_that_takes_edits_only_goes_places(
     assert rig.followed == ["call_0"]
     rig.pane._create("enter", 0.0, 0.0)
     rig.pane._delete([call_id(program)])
-    rig.pane._shift(be.earlier)
-    assert rig.ws.species_doc is not None and not rig.ws.species_doc.dirty
+    rig.pane._shift(brain_edit.earlier)
+    assert rig.workspace.species_doc is not None and not rig.workspace.species_doc.dirty
 
 
 def test_keys_delete_and_move(rig: Rig, press: Any) -> None:
@@ -598,14 +609,14 @@ def test_keys_delete_and_move(rig: Rig, press: Any) -> None:
     rig.click(pick)
     press(rig.view.viewer, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
     rig.qtbot.wait(30)
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
-    assert rig.scene.plan.rg.scopes[ROOT].body[:2] == (pick, hub)
+    assert rig.scene.plan.routine_graph.scopes[ROOT].body[:2] == (pick, hub)
     undone(rig)
     rig.click(call_id(program))
     QTest.keyClick(rig.view.viewer, Qt.Key.Key_Delete)
     rig.qtbot.wait(30)
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert call_id(program) not in rig.ids()
     undone(rig)
@@ -624,13 +635,13 @@ def test_the_delete_key_takes_an_arm_and_refuses_a_crowd(rig: Rig) -> None:
             *[node for finding in rig.scene.frames if finding.id == arm for node in finding.nodes],
         ]
     )
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert len(rig.box(pick.id).ports) == 2
     undone(rig)
     rig.pane._delete([call_id(program), hub_id(program)])
     assert rig.pane.status.text() == "Select one node to delete"
-    assert rig.ws.species_doc is not None and not rig.ws.species_doc.dirty
+    assert rig.workspace.species_doc is not None and not rig.workspace.species_doc.dirty
 
 
 # ---- the tree canvas ----------------------------------------------------------------------- #
@@ -652,7 +663,7 @@ def test_ports_are_locked_and_a_wire_cannot_be_drawn(rig: Rig) -> None:
         )
     wires = set(rig.view._pipes())
     asked: list[Any] = []
-    rig.view.link_requested.connect(lambda *a: asked.append(a))
+    rig.view.link_requested.connect(lambda *args: asked.append(args))
     drag(
         rig.view,
         port_at(rig.view, hub_id(program), "out"),
@@ -731,11 +742,13 @@ def inner_id(program: ir.Program) -> str:
     return node_of(
         program,
         "base_0",
-        lambda n: isinstance(n, ir.Insn) and (n.args.get("main"), n.args.get("sub")) == (2, 5),
+        lambda node: (
+            isinstance(node, ir.Insn) and (node.args.get("main"), node.args.get("sub")) == (2, 5)
+        ),
     )
 
 
-def counted(rig: Rig, **over: Any) -> bg.Counted:
+def counted(rig: Rig, **over: Any) -> brain_game.Counted:
     program = rig.program
     box = rig.box(pick_id(program))
     assert box is not None
@@ -749,25 +762,25 @@ def counted(rig: Rig, **over: Any) -> bg.Counted:
         "dropped": 0,
         "nodes": {hub_id(program): 9, pick_id(program): 9, call_id(program): 3},
         "taken": {arms[0]: 4, arms[1]: 3},
-        "routines": {"base_0": bg.Total(9, 40)},
+        "routines": {"base_0": brain_game.Total(9, 40)},
         "never": frozenset({big_id(program)}),
     }
-    return bg.Counted(**(base | over))
+    return brain_game.Counted(**(base | over))
 
 
 def test_follow_marks_chip_the_nodes_that_run(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    view = rig.ws.brain_view(ROW, rig.ws.brain_header)
+    view = rig.workspace.brain_view(ROW, rig.workspace.brain_header)
     assert view is not None
-    follow = rig.ws.follow
+    follow = rig.workspace.follow
     assert rig.spec(call_id(program)).marks == ()
-    follow.on, follow.next_node = True, call_id(program)
+    follow.enabled, follow.next_node = True, call_id(program)
     follow.marks = {
-        view.row_of[call_id(program)]: (bg.Mark(bg.NEXT, ""),),
+        view.row_of[call_id(program)]: (brain_game.Mark(brain_game.NEXT, ""),),
         view.row_of[hub_id(program)]: (
-            bg.Mark(bg.PARKED, ""),
-            bg.Mark(bg.PLAYING, "plays 3 1 instead"),
+            brain_game.Mark(brain_game.PARKED, ""),
+            brain_game.Mark(brain_game.PLAYING, "plays 3 1 instead"),
         ),
     }
     rig.pane.sync()
@@ -775,10 +788,10 @@ def test_follow_marks_chip_the_nodes_that_run(rig: Rig) -> None:
     assert rig.spec(hub_id(program)).marks == ("playing", "parked")  # the order a line shows them
     assert "plays 3 1 instead" in rig.spec(hub_id(program)).tip
     follow.next_node = None
-    follow.marks = {view.row_of[inner_id(program)]: (bg.Mark(bg.NEXT, ""),)}
+    follow.marks = {view.row_of[inner_id(program)]: (brain_game.Mark(brain_game.NEXT, ""),)}
     rig.pane.sync()
     assert rig.spec(big_id(program)).marks == ("next",) and rig.spec(call_id(program)).marks == ()
-    follow.on = False
+    follow.enabled = False
     rig.pane.sync()
     assert all(node.marks == () for node in rig.view._nodes)
 
@@ -786,8 +799,8 @@ def test_follow_marks_chip_the_nodes_that_run(rig: Rig) -> None:
 def test_the_marks_are_chips_in_the_themes_colours(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    follow = rig.ws.follow
-    follow.on, follow.next_node, follow.marks = True, hub_id(program), {}
+    follow = rig.workspace.follow
+    follow.enabled, follow.next_node, follow.marks = True, hub_id(program), {}
     rig.pane.sync()
     item = rig.view._shown[hub_id(program)].view
     assert [tag for tag, _ in item.chips] == ["NEXT"]
@@ -798,8 +811,8 @@ def test_the_marks_are_chips_in_the_themes_colours(rig: Rig) -> None:
 def test_with_follow_on_the_scope_goes_to_where_the_monster_is(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    follow = rig.ws.follow
-    follow.on, follow.next_node = True, inner_id(program)
+    follow = rig.workspace.follow
+    follow.enabled, follow.next_node = True, inner_id(program)
     rig.pane.sync()
     scope = f"{big_id(program)}#head"
     assert rig.pane._at == (ROW, "base_0", scope) and rig.opened == [("base_0", scope)]
@@ -810,12 +823,12 @@ def test_with_follow_on_the_scope_goes_to_where_the_monster_is(rig: Rig) -> None
     follow.next_node = hub_id(program)
     rig.pane.sync()
     assert rig.pane._at == (ROW, "base_0", ROOT) and rig.opened[-1] == ("base_0", ROOT)
-    follow.next_node = node_of(program, "call_0", lambda n: isinstance(n, ir.Insn))
+    follow.next_node = node_of(program, "call_0", lambda node: isinstance(node, ir.Insn))
     rig.pane.sync()  # another routine is the panel's to go to
     assert rig.pane._at == (ROW, "base_0", ROOT) and len(rig.opened) == 2
-    follow.on = False
+    follow.enabled = False
     rig.pane.sync()
-    follow.on, follow.next_node = True, inner_id(program)
+    follow.enabled, follow.next_node = True, inner_id(program)
     rig.pane.sync()
     assert rig.pane._at == (ROW, "base_0", scope)  # off and on again follows once more
 
@@ -823,7 +836,7 @@ def test_with_follow_on_the_scope_goes_to_where_the_monster_is(rig: Rig) -> None
 def test_counts_badge_the_nodes_and_the_branches_taken(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    rig.ws.count.result = counted(rig)
+    rig.workspace.count.result = counted(rig)
     rig.pane.sync()
     assert rig.spec(hub_id(program)).badge == "×9" and rig.spec(ENTRY).badge == "×9"
     assert rig.spec(pick_id(program)).captions == ("8/32 ×4", "16/32 ×3", "8/32")
@@ -832,7 +845,7 @@ def test_counts_badge_the_nodes_and_the_branches_taken(rig: Rig) -> None:
     marks = {finding.id: finding.mark for finding in rig.view._frames}
     arm = rig.box(pick_id(program)).ports[0].scope
     assert marks[arm].endswith("×4") and marks[rig.box(pick_id(program)).ports[2].scope] == ""
-    rig.ws.count.result = None
+    rig.workspace.count.result = None
     rig.pane.sync()
     assert rig.spec(hub_id(program)).badge == "" and not rig.spec(big_id(program)).dim
 
@@ -840,9 +853,9 @@ def test_counts_badge_the_nodes_and_the_branches_taken(rig: Rig) -> None:
 def test_counts_of_another_build_are_not_drawn(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    rig.ws.count.result = counted(rig, id=0xABCD)
-    rig.ws.count._now = 0x1234  # the build the view shows is another
-    assert rig.ws.count.stale
+    rig.workspace.count.result = counted(rig, id=0xABCD)
+    rig.workspace.count._now = 0x1234  # the build the view shows is another
+    assert rig.workspace.count.stale
     rig.pane.sync()
     assert (
         rig.spec(hub_id(program)).badge == "" and rig.spec(pick_id(program)).captions[0] == "8/32"
@@ -851,8 +864,12 @@ def test_counts_of_another_build_are_not_drawn(rig: Rig) -> None:
 
 def test_edits_findings_and_new_code_show_on_the_nodes(rig: Rig) -> None:
     program = rig.program
-    assert rig.edit(be.set_pair(hub_id(program), 7, 7))
-    assert rig.edit(be.insert_entry(be.Place.after(call_id(program)), be.PALETTE["Moves"][0]))
+    assert rig.edit(brain_edit.set_pair(hub_id(program), 7, 7))
+    assert rig.edit(
+        brain_edit.insert_entry(
+            brain_edit.Place.after(call_id(program)), brain_edit.PALETTE["Moves"][0]
+        )
+    )
     rig.show()
     hub = rig.spec(hub_id(program))
     assert hub.flag == "edited" and f"{WARN}1" in hub.badge and "PAIR" not in hub.tip
@@ -863,7 +880,7 @@ def test_edits_findings_and_new_code_show_on_the_nodes(rig: Rig) -> None:
     menu = QMenu()
     rig.pane._menu(ENTRY, menu)
     action(menu, "Back to the game's").trigger()  # the whole routine as the game has it
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert rig.spec(ENTRY).flag == "" and not [node for node in rig.view._nodes if node.flag]
     rig.show("call_0")
@@ -872,7 +889,7 @@ def test_edits_findings_and_new_code_show_on_the_nodes(rig: Rig) -> None:
 
 def test_a_block_with_an_edit_inside_is_marked_inner(rig: Rig) -> None:
     program = rig.program
-    assert rig.edit(be.set_pair(inner_id(program), 7, 7))
+    assert rig.edit(brain_edit.set_pair(inner_id(program), 7, 7))
     rig.show()
     assert (
         rig.spec(big_id(program)).flag == "inner" and f"{WARN}1" in rig.spec(big_id(program)).badge
@@ -884,8 +901,8 @@ def test_a_scope_that_goes_falls_back_to_its_routine(rig: Rig) -> None:
     scope = f"{big_id(program)}#head"
     rig.show("base_0", scope)
     assert len(rig.ids()) == 14
-    assert rig.ws.edit_brain(be.delete(big_id(program)), ROW)
-    settle(rig.ws, rig.clock)
+    assert rig.workspace.edit_brain(brain_edit.delete(big_id(program)), ROW)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert rig.pane._at == (ROW, "base_0", ROOT) and rig.opened[-1] == ("base_0", ROOT)
     assert big_id(program) not in rig.ids()
@@ -894,11 +911,11 @@ def test_a_scope_that_goes_falls_back_to_its_routine(rig: Rig) -> None:
 def test_the_pane_shows_the_last_build_while_the_next_is_made(rig: Rig) -> None:
     program = rig.program
     rig.show()
-    assert rig.ws.edit_brain(be.set_pair(hub_id(program), 7, 7), ROW)
+    assert rig.workspace.edit_brain(brain_edit.set_pair(hub_id(program), 7, 7), ROW)
     rig.pane.sync()
-    assert rig.ws.brain_pending(ROW) and rig.pane.status.text() == "updating…"
+    assert rig.workspace.brain_pending(ROW) and rig.pane.status.text() == "updating…"
     assert rig.spec(hub_id(program)).flag == ""  # not yet built
-    settle(rig.ws, rig.clock)
+    settle(rig.workspace, rig.clock)
     rig.pane.sync()
     assert rig.pane.status.text() == "" and rig.spec(hub_id(program)).flag == "edited"
 
@@ -1084,8 +1101,8 @@ def real(qtbot: Any, em75: tuple[Any, Clock]) -> Rig:
 
 
 def test_the_tigrex_lunge_reels_both_its_anims(real: Rig) -> None:
-    reel = real.ws.move_reel(75, 3, 6)
-    assert [clip.slot for clip in reel.clips] == [47, 48] and reel.scene is real.ws.scene
+    reel = real.workspace.move_reel(75, 3, 6)
+    assert [clip.slot for clip in reel.clips] == [47, 48] and reel.scene is real.workspace.scene
 
 
 def overlaps(rig: Rig) -> list[tuple[str, str]]:
@@ -1101,7 +1118,7 @@ def overlaps(rig: Rig) -> list[tuple[str, str]]:
 
 
 def test_em75_draws_every_routine_without_overlap(real: Rig) -> None:
-    workspace = real.ws
+    workspace = real.workspace
     proj = workspace.brain_projection(ROW)
     assert proj is not None and len(proj.routines) > 90
     worst = 0.0
@@ -1120,7 +1137,7 @@ def test_em75_draws_every_routine_without_overlap(real: Rig) -> None:
 
 
 def test_em75_biggest_scopes_and_their_arms(real: Rig) -> None:
-    routine_graph = real.ws.brain_routine_graph(ROW, "int_0x20_0")
+    routine_graph = real.workspace.brain_routine_graph(ROW, "int_0x20_0")
     assert routine_graph is not None
     real.show("int_0x20_0")
     assert len(real.ids()) == 40 and len(real.scene.frames) == 11
@@ -1144,11 +1161,11 @@ def test_em75_a_compact_block_opens_and_an_edit_comes_back(real: Rig) -> None:
     assert real.opened == [("call_3", scope)] and real.pane._at == (ROW, "call_3", scope)
     assert screen_width(real.view, real.scene.nodes[0].id) >= PROXY_PX
     hub = next(node.id for node in real.scene.nodes if node.kind == "move")
-    assert real.ws.edit_brain(be.set_pair(hub, 7, 7), ROW)
-    settle(real.ws, real.clock)
+    assert real.workspace.edit_brain(brain_edit.set_pair(hub, 7, 7), ROW)
+    settle(real.workspace, real.clock)
     real.pane.sync()
     assert real.spec(hub).flag == "edited"
     real.studio.undo()
-    settle(real.ws, real.clock)
+    settle(real.workspace, real.clock)
     real.pane.sync()
     assert real.spec(hub).flag == ""

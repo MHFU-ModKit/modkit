@@ -334,7 +334,7 @@ class MonsterWorkspace(Workspace):
         #: a port open there is none
         self.species_doc: BrainDocument | None = None
         self.scene: Scene | None = None
-        self.vp: MonsterViewport | None = None
+        self._viewport: MonsterViewport | None = None
         #: a move in miniature, on the 3D view's context (`preview`)
         self._preview: MovePreview | None = None
         #: the model a miniature last read from the game, by its file
@@ -515,7 +515,7 @@ class MonsterWorkspace(Workspace):
 
     @property
     def viewport(self) -> MonsterViewport | None:
-        return self.vp
+        return self._viewport
 
     def can_open(self, path: Path) -> bool:
         """A port manifest (a TOML with a `[port]` table), a brain file (`emNN.toml`) or a monster
@@ -601,18 +601,18 @@ class MonsterWorkspace(Workspace):
         if doc is not None:
             doc.pac, doc.sources = scene.pac, self.sources()
             doc.intel = self.host_intel()
-        if self.vp is not None:
-            self.vp.set_scene(scene)
+        if self._viewport is not None:
+            self._viewport.set_scene(scene)
         self.sync()
 
     def setup(self, ctx: moderngl.Context) -> MonsterViewport:
         from mhfu_studio.monster.render.viewport import MonsterViewport
 
-        self.vp = MonsterViewport(ctx)
+        self._viewport = MonsterViewport(ctx)
         if self.scene is not None:
-            self.vp.set_scene(self.scene)
+            self._viewport.set_scene(self.scene)
             self.sync()
-        return self.vp
+        return self._viewport
 
     def shown(self) -> Hashable | None:
         scene = self.scene
@@ -637,7 +637,7 @@ class MonsterWorkspace(Workspace):
         game = Extracted(found)
         choices = sorted(
             (species_choice(species_id, game) for species_id in files.EM_SPECIES),
-            key=lambda c: c.label,
+            key=lambda choice: choice.label,
         )
         note = "A monster's brain is its AI script: edit it as a graph, send it to the game."
         return Shelf("Monsters", tuple(choices), note, needs=(places.MHFU,))
@@ -665,7 +665,7 @@ class MonsterWorkspace(Workspace):
             doc = PortDocument.open(path)
             scene = Scene.from_manifest(doc.manifest, None, "port", games)
             species_id = doc.manifest.port.host_species
-            root = None if intel_root is not None else games.fu.root
+            root = None if intel_root is not None else games.mhfu.root
             species_intel = (
                 None
                 if species_id is None or species_id in known
@@ -799,16 +799,16 @@ class MonsterWorkspace(Workspace):
             return f"{species.label(self.species_doc.overlay)} brain"
         return scene.name if species_id is None else f"{scene.name} on {species.label(species_id)}"
 
-    def frame(self, dt: float) -> None:
+    def frame(self, delta_time: float) -> None:
         if self.doc is not None and self.doc.manifest is not self._seen:
             self.sync()
-        if self.vp is not None:
-            self.vp.tick(dt)
+        if self._viewport is not None:
+            self._viewport.tick(delta_time)
             self._advance_sequence()
             self.light_live()
 
     def animating(self) -> bool:
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is None or viewport.actor is None:
             return False
         ref = viewport.reference
@@ -828,23 +828,23 @@ class MonsterWorkspace(Workspace):
         """Brings the dock labelled `dock` to the front after this change."""
         self._focus = dock
 
-    def pointer(self, ev: Pointer) -> Gesture:
+    def pointer(self, event: Pointer) -> Gesture:
         """The turn gizmo's handle, then picking and the volume gizmo (`tools`); a drag off a
         handle stays the camera's."""
-        got = self.turn.pointer(ev)
-        return self.tools.pointer(ev) if got is None else got
+        got = self.turn.pointer(event)
+        return self.tools.pointer(event) if got is None else got
 
-    def key(self, ev: Key) -> bool:
+    def key(self, event: Key) -> bool:
         """The turn gizmo's, the picked volume's keys, then the transport's while a clip is on
         screen."""
-        if ev.mods == Mod.NONE and ev.name == "Escape" and self.turn.dragged is not None:
+        if event.mods == Mod.NONE and event.name == "Escape" and self.turn.dragged is not None:
             self.turn.cancel()
             return True
-        if ev.mods == Mod.NONE and ev.name == TURN_KEY.keys[0]:
+        if event.mods == Mod.NONE and event.name == TURN_KEY.keys[0]:
             self.turn.shown = not self.turn.shown
             self.turn.cancel()
             return True
-        if self.tools.key(ev):
+        if self.tools.key(event):
             return True
         acts: dict[str, Callable[[], None]] = {
             PLAY.keys[0]: self.play_pause,
@@ -852,8 +852,13 @@ class MonsterWorkspace(Workspace):
             STEP.keys[1]: lambda: self.step(1),
             REWIND.keys[0]: self.rewind,
         }
-        action = acts.get(ev.name)
-        if action is None or ev.mods != Mod.NONE or self.vp is None or self.vp.clip is None:
+        action = acts.get(event.name)
+        if (
+            action is None
+            or event.mods != Mod.NONE
+            or self._viewport is None
+            or self._viewport.clip is None
+        ):
             return False
         action()
         return True
@@ -862,7 +867,7 @@ class MonsterWorkspace(Workspace):
         return (PLAY, STEP, REWIND, TURN_KEY, *VOLUME_KEYS)
 
     def hint(self) -> str:
-        scene, viewport = self.scene, self.vp
+        scene, viewport = self.scene, self._viewport
         if scene is None:
             return "Pick a port on the start page, or open one with File > Open"
         if self.doc is None and self.species_doc is not None:
@@ -890,12 +895,12 @@ class MonsterWorkspace(Workspace):
             bits.append(f"drag the ring's handle to set the turn \u00b7 {keys(TURN_KEY.keys)} hide")
         return " \u00b7 ".join(bits)
 
-    def paint(self, o: Overlay) -> None:
+    def paint(self, overlay: Overlay) -> None:
         from mhfu_studio.monster.panels import viewport
 
-        viewport.joint_labels(self, o)
-        self.turn.paint(o)
-        self.tools.paint(o)
+        viewport.joint_labels(self, overlay)
+        self.turn.paint(overlay)
+        self.tools.paint(overlay)
 
     def reveal(self, target: Hashable, focus: str = "") -> None:
         """A finding's `(section, key)`: select it, bring its panel forward and land on `focus`.
@@ -964,8 +969,8 @@ class MonsterWorkspace(Workspace):
             self.focus("Hitboxes")
         elif section == "effect" and isinstance(key, int) and key < len(manifest.effects):
             effect = manifest.effects[key]
-            if self.vp is not None:
-                self.vp.select_joint(effect.bone)
+            if self._viewport is not None:
+                self._viewport.select_joint(effect.bone)
             if (
                 effect.move in manifest.moves
                 and (pair := manifest.moves[effect.move].pair) is not None
@@ -977,9 +982,9 @@ class MonsterWorkspace(Workspace):
         if self._preview is not None:
             self._preview.release()
             self._preview = None
-        if self.vp is not None:
-            self.vp.release()
-            self.vp = None
+        if self._viewport is not None:
+            self._viewport.release()
+            self._viewport = None
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
@@ -1191,7 +1196,7 @@ class MonsterWorkspace(Workspace):
         return self._data
 
     def extracted(self) -> Extracted:
-        return self._data.fu if self._data is not None else places.extracted()
+        return self._data.mhfu if self._data is not None else places.extracted()
 
     def locate(self) -> None:
         """Other games from `places`: what was read from the old ones goes."""
@@ -1740,8 +1745,8 @@ class MonsterWorkspace(Workspace):
     def preview(self) -> MovePreview | None:
         """The miniature, on the 3D view's context, made the first time; None while the view
         has none. Call it inside `Studio.gl_current`."""
-        if self._preview is None and self.vp is not None:
-            self._preview = MovePreview(self.vp.ctx)
+        if self._preview is None and self._viewport is not None:
+            self._preview = MovePreview(self._viewport.ctx)
         return self._preview
 
     def brain_budget(self, row: int) -> Budget | None:
@@ -2029,7 +2034,7 @@ class MonsterWorkspace(Workspace):
     @property
     def part_session(self) -> PartSession | None:
         if self._parts is None and self.doc is not None and self.scene is not None:
-            self._parts = PartSession(self.doc, self.scene.rig.n)
+            self._parts = PartSession(self.doc, self.scene.rig.joint_count)
             host = self.host_parts()
             self._parts.capacity = None if host is None else host.capacity
         return self._parts
@@ -2037,7 +2042,7 @@ class MonsterWorkspace(Workspace):
     @property
     def attack_session(self) -> AttackSession | None:
         if self._attacks is None and self.doc is not None and self.scene is not None:
-            self._attacks = AttackSession(self.doc, self.scene.rig.n)
+            self._attacks = AttackSession(self.doc, self.scene.rig.joint_count)
             host = self.host_attacks()
             if host is not None:
                 self._attacks.capacities = {
@@ -2125,14 +2130,14 @@ class MonsterWorkspace(Workspace):
 
     def play_slot(self, slot: int) -> None:
         """Plays `slot` from frame 0, the host beside restarted with it."""
-        if self.scene is None or self.vp is None:
+        if self.scene is None or self._viewport is None:
             return
         try:
-            self.vp.play_clip(self.scene.clip(slot))
+            self._viewport.play_clip(self.scene.clip(slot))
         except KeyError:
             self.message = f"anim {slot} is not in this PAC"
             return
-        self.vp.playback.play()
+        self._viewport.playback.play()
         self.pick_clip(slot)
         self.sync_steer()
         self.recompute_alignment()
@@ -2155,7 +2160,7 @@ class MonsterWorkspace(Workspace):
 
     def set_impact_here(self) -> None:
         """The current frame becomes this clip's `impact_frame`."""
-        port_session, viewport = self.label_session, self.vp
+        port_session, viewport = self.label_session, self._viewport
         if port_session is None:
             self.message = "impact frames live in the manifest: open a port manifest"
             return
@@ -2191,7 +2196,7 @@ class MonsterWorkspace(Workspace):
         if scene is None:
             return None
         driven = {joint for clip in scene.clips for joint in clip.driven}
-        return align.PortRig(scene.rig.n, driven, self.joint_counts())
+        return align.PortRig(scene.rig.joint_count, driven, self.joint_counts())
 
     def select_pair(self, main: int, sub: int, move: str | None = None) -> None:
         """The action against the clip on screen, which keeps playing."""
@@ -2238,7 +2243,7 @@ class MonsterWorkspace(Workspace):
         now = self.plays(main, sub, move) if self.browsing_the_host else None
         if now is not None and now.playable and now.slot is not None:
             self.play_slot(now.slot)
-        elif self.vp is not None and self.vp.clip is not None:
+        elif self._viewport is not None and self._viewport.clip is not None:
             self.rewind()
             if now is not None:
                 self.message = (
@@ -2260,7 +2265,7 @@ class MonsterWorkspace(Workspace):
         if manifest is None or self.pair is None:
             self.alignment, self.markers = None, []
             return
-        clip = None if self.vp is None else self.vp.clip
+        clip = None if self._viewport is None else self._viewport.clip
         found = None if clip is None else self.manifest_clip(clip.slot)
         move_def = manifest.moves.get(self.move or "")
         self.alignment = align.align_pair(
@@ -2325,14 +2330,14 @@ class MonsterWorkspace(Workspace):
 
     def own_move_on_screen(self) -> Move | None:
         """The selected own move while its clip is the one on screen."""
-        move_def, viewport = self.own_move(), self.vp
+        move_def, viewport = self.own_move(), self._viewport
         if move_def is None or viewport is None or viewport.clip is None:
             return None
         return move_def if self.move_slot(move_def) == viewport.clip.slot else None
 
     def clip_name_on_screen(self) -> str | None:
         """The manifest's name for the clip on screen."""
-        viewport, manifest = self.vp, self.manifest
+        viewport, manifest = self._viewport, self.manifest
         if viewport is None or viewport.clip is None or manifest is None:
             return None
         if viewport.clip.slot < 0:
@@ -2367,7 +2372,7 @@ class MonsterWorkspace(Workspace):
 
     def new_move(self, name: str = "") -> None:
         """An own move playing the clip on screen, named after it unless `name`; selected."""
-        doc, viewport, manifest = self.doc, self.vp, self.manifest
+        doc, viewport, manifest = self.doc, self._viewport, self.manifest
         if doc is None or manifest is None or viewport is None or viewport.clip is None:
             self.message = "play a clip first: a new move plays the clip on screen"
             return
@@ -2407,7 +2412,7 @@ class MonsterWorkspace(Workspace):
     def set_steer(self, **fields: Any) -> bool:
         """The selected own move's steer, one undo step; `fixed` starts over the clip's AI
         frames."""
-        doc, name, viewport = self.doc, self.move, self.vp
+        doc, name, viewport = self.doc, self.move, self._viewport
         if doc is None or name is None:
             return False
         hint = 1
@@ -2417,15 +2422,15 @@ class MonsterWorkspace(Workspace):
 
     def sync_steer(self) -> None:
         """The view turns the port as the own move on screen steers, else as its clip does."""
-        if self.vp is not None:
+        if self._viewport is not None:
             move_def = self.own_move_on_screen()
-            self.vp.set_steer(None if move_def is None else move_def.steer)
+            self._viewport.set_steer(None if move_def is None else move_def.steer)
 
     def clip_turn(self) -> tuple[float, bool] | None:
         """Degrees the clip on screen turns YAW by its end, and whether the manifest sets it."""
         from mhfu_studio.monster.render.playback import end_turn
 
-        viewport, manifest, held = self.vp, self.manifest, self.clip_name_on_screen()
+        viewport, manifest, held = self._viewport, self.manifest, self.clip_name_on_screen()
         if viewport is None or viewport.clip is None or viewport.scene is None:
             return None
         given = manifest is not None and held is not None and manifest.clips[held].turn is not None
@@ -2441,7 +2446,7 @@ class MonsterWorkspace(Workspace):
 
     def set_clip_turn(self, deg: float | None) -> bool:
         """`[clips.x] turn` of the clip on screen, naming it when it has no name."""
-        doc, viewport, held = self.doc, self.vp, self.clip_name_on_screen()
+        doc, viewport, held = self.doc, self._viewport, self.clip_name_on_screen()
         if doc is None or viewport is None or viewport.clip is None:
             self.message = "no clip of a port on screen"
             return False
@@ -2575,7 +2580,7 @@ class MonsterWorkspace(Workspace):
 
     def _play_step(self, name: str) -> None:
         """Plays move `name` once through, turning as it steers."""
-        manifest, viewport = self.manifest, self.vp
+        manifest, viewport = self.manifest, self._viewport
         assert manifest is not None
         move_def = manifest.moves[name]
         self.select_move(name)
@@ -2589,7 +2594,7 @@ class MonsterWorkspace(Workspace):
     def _advance_sequence(self) -> None:
         """The played sequence on to the step its step hands to once that has ended: the clip
         played out, or the move's Length reached. Something else picked or played stops it."""
-        manifest, viewport, name = self.manifest, self.vp, self.playing_step
+        manifest, viewport, name = self.manifest, self._viewport, self.playing_step
         move_def = None if manifest is None or name is None else manifest.moves.get(name)
         if move_def is None or viewport is None or viewport.clip is None:
             self.playing_step = None
@@ -2612,7 +2617,7 @@ class MonsterWorkspace(Workspace):
         """Plays step `name` where the step on screen stands: facing as it faces, from its root."""
         from mhfu_studio.monster.render.playback import carry_after
 
-        viewport = self.vp
+        viewport = self._viewport
         assert viewport is not None and viewport.actor is not None and viewport.clip is not None
         actor, clip, phase = viewport.actor, viewport.clip, viewport.playback.phase
         was = actor.steer, actor.carry
@@ -2639,7 +2644,7 @@ class MonsterWorkspace(Workspace):
 
     def window_frames(self) -> int:
         """Clip frames the lanes span: the own move's clip, on screen."""
-        viewport = self.vp
+        viewport = self._viewport
         on_screen = (
             self.own_move_on_screen() is not None
             and viewport is not None
@@ -2711,7 +2716,7 @@ class MonsterWorkspace(Workspace):
 
     def live_windows(self) -> list[int]:
         """The own move's windows whose attack is out at the playhead."""
-        move_def, viewport = self.own_move_on_screen(), self.vp
+        move_def, viewport = self.own_move_on_screen(), self._viewport
         if move_def is None or viewport is None or viewport.actor is None:
             return []
         return authoring.live(move_def.attacks, viewport.playback.phase)
@@ -2738,7 +2743,7 @@ class MonsterWorkspace(Workspace):
 
     def light_live(self) -> None:
         """While an own move plays with the hit groups shown, its live attack's group is lit."""
-        viewport, move_def = self.vp, self.own_move_on_screen()
+        viewport, move_def = self._viewport, self.own_move_on_screen()
         overlay = None if viewport is None or not self.show_attacks else viewport.attacks
         if overlay is None or move_def is None or self.selected_set is not None:
             return
@@ -2773,23 +2778,23 @@ class MonsterWorkspace(Workspace):
     # the transport (the Timeline and the keys)
 
     def play_pause(self) -> None:
-        if self.vp is not None and self.vp.clip is not None:
-            self.vp.play_pause()
+        if self._viewport is not None and self._viewport.clip is not None:
+            self._viewport.play_pause()
 
     def step(self, frames: int) -> None:
         """Whole game frames at the clip's speed; pauses."""
-        if self.vp is not None and self.vp.clip is not None:
-            self.vp.playback.step(frames)
-            self.vp.set_pose(self.vp.clip, self.vp.playback.phase)
+        if self._viewport is not None and self._viewport.clip is not None:
+            self._viewport.playback.step(frames)
+            self._viewport.set_pose(self._viewport.clip, self._viewport.playback.phase)
 
     def rewind(self) -> None:
-        if self.vp is not None and self.vp.clip is not None:
-            self.vp.restart()
+        if self._viewport is not None and self._viewport.clip is not None:
+            self._viewport.restart()
 
     def seek(self, frame: float) -> None:
-        if self.vp is not None and self.vp.clip is not None:
-            self.vp.playback.seek(frame)
-            self.vp.set_pose(self.vp.clip, self.vp.playback.phase)
+        if self._viewport is not None and self._viewport.clip is not None:
+            self._viewport.playback.seek(frame)
+            self._viewport.set_pose(self._viewport.clip, self._viewport.playback.phase)
 
     # the host reference
 
@@ -2819,7 +2824,7 @@ class MonsterWorkspace(Workspace):
 
     def sync_reference(self) -> None:
         """The viewport's reference follows the toggle and the browsed species."""
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is None:
             return
         want = self.host_scene() if self.show_host else None
@@ -2840,7 +2845,7 @@ class MonsterWorkspace(Workspace):
 
     def follow_action(self) -> None:
         """The reference plays the first a1 of the pair that its pack populates."""
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is None or viewport.reference is None:
             return
         table = self.host_clip_table()
@@ -2849,7 +2854,7 @@ class MonsterWorkspace(Workspace):
             self.play_host_clip(a1)
 
     def play_host_clip(self, a1: int) -> None:
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is None or viewport.reference is None:
             return
         self.host_clip = a1
@@ -2861,7 +2866,7 @@ class MonsterWorkspace(Workspace):
         """The chosen source's hurtboxes into the viewport; the host actor draws the host's."""
         from mhfu_studio.monster.render.hitboxes import volumes
 
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is None or viewport.scene is None:
             return
         if not self.show_parts:
@@ -2894,9 +2899,9 @@ class MonsterWorkspace(Workspace):
         sess = self.part_session
         self.part_name_buf = "" if sess is None or part is None else sess.name_of(part)
         overlay = self._overlay("hitboxes")
-        if overlay is not None and self.vp is not None:
+        if overlay is not None and self._viewport is not None:
             overlay.set_selected_group(part)
-            self.vp.sync_focus("hitboxes")
+            self._viewport.sync_focus("hitboxes")
 
     def visible_sets(self) -> list[int] | None:
         """The selected set; else the selected move's; else all authored on the port, none on
@@ -2911,7 +2916,7 @@ class MonsterWorkspace(Workspace):
     def sync_attacks(self) -> None:
         from mhfu_studio.monster.render.hitboxes import attack_volumes, volumes
 
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is None or viewport.scene is None:
             return
         if not self.show_attacks:
@@ -2937,11 +2942,11 @@ class MonsterWorkspace(Workspace):
         self.selected_set = index
         self.selected_attack_volume = None
         overlay = self._overlay("attacks")
-        if overlay is not None and self.vp is not None:
+        if overlay is not None and self._viewport is not None:
             overlay.set_visible(self.visible_sets())
             overlay.set_selected_group(index)
             overlay.set_selected_volume(None)
-            self.vp.sync_focus("attacks")
+            self._viewport.sync_focus("attacks")
 
     def edit_set(self, index: int) -> None:
         """Attack set `index` in Hitboxes: the port's copy when it has one, else the host's."""
@@ -2961,7 +2966,7 @@ class MonsterWorkspace(Workspace):
             overlay.set_selected_volume(index)
 
     def _overlay(self, which: str) -> HitboxOverlay | None:
-        viewport = self.vp
+        viewport = self._viewport
         return (
             None
             if viewport is None
@@ -3047,15 +3052,15 @@ class MonsterWorkspace(Workspace):
             held or "",
             manifest_clip.label if manifest_clip else "",
         )
-        if self.vp is not None:
-            self.vp.play_clip(clip)
-            self.vp.playback.play()
+        if self._viewport is not None:
+            self._viewport.play_clip(clip)
+            self._viewport.playback.play()
         self.sync_steer()
         self.recompute_alignment()
 
     def playing_clip(self) -> int | None:
         """The donor clip on screen, by id."""
-        clip = None if self.vp is None else self.vp.clip
+        clip = None if self._viewport is None else self._viewport.clip
         if clip is None:
             return None
         if clip.slot < 0:
@@ -3120,7 +3125,7 @@ class MonsterWorkspace(Workspace):
         self.undriven = undriven_geometry(scene)
         self._coverage = self._vocab = self._labels = self._rows = self._counts = None
         self._travel, self._previews = {}, {}
-        viewport = self.vp
+        viewport = self._viewport
         if viewport is not None:
             strip, speed = (
                 viewport.strip_root,

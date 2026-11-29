@@ -101,7 +101,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     monkeypatch.setattr(dialogs, "confirm_unsaved", confirm)
     monkeypatch.setattr(dialogs, "confirm_revert", lambda parent, name: got.append(name) or True)
-    monkeypatch.setattr(dialogs, "warn", lambda *a: got.append(a[1:]))
+    monkeypatch.setattr(dialogs, "warn", lambda *args: got.append(args[1:]))
     return got
 
 

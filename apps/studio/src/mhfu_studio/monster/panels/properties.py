@@ -92,8 +92,8 @@ class ParamControl(QObject):
         return combo
 
     def _number(self, param: Param) -> QWidget:
-        low = -_FAR if param.lo is None else param.lo
-        high = _FAR if param.hi is None else param.hi
+        low = -_FAR if param.low is None else param.low
+        high = _FAR if param.high is None else param.high
         box: QSpinBox | QDoubleSpinBox
         if param.type == "int":
             box = QSpinBox()
@@ -361,7 +361,9 @@ class PropertyBar(QWidget):
             self._add(kit.label(param.title, role="muted", wrap=False))
             control = ParamControl(param, self._options(detail, param))
             control.edited.connect(
-                lambda c=control, n=param.name: self.param_changed.emit(self._id, n, c.get_value())
+                lambda control=control, name=param.name: self.param_changed.emit(
+                    self._id, name, control.get_value()
+                )
             )
             self.controls[param.name] = control
             self._add(control.ctl)

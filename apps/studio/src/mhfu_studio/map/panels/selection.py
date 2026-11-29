@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from mhfu_studio.shell.text import plain
-from mhfu_studio.stage import ops as O
+from mhfu_studio.stage import ops
 from mhfu_studio.ui import findings, kit
 
 from ..core.edit import COLLISION, count, describe_op
@@ -40,9 +40,9 @@ BUDGET_TIP = (
 
 
 class SelectionPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -52,13 +52,13 @@ class SelectionPanel(kit.Panel):
         self.frame = kit.button(
             "Frame",
             tip="Points the camera at the selection (F in the view)",
-            on=studio.act("frame", ws.frame_selection),
+            on=studio.act("frame", workspace.frame_selection),
             icon="ph.frame-corners",
         )
         self.clear = kit.button(
             "Clear",
             tip="Selects nothing (Esc in the view)",
-            on=studio.act("clear selection", ws.tools.clear),
+            on=studio.act("clear selection", workspace.tools.clear),
             icon="ph.selection-slash",
         )
         for widget in (self.what, self.hint):
@@ -70,7 +70,7 @@ class SelectionPanel(kit.Panel):
             tip="Typed amounts about the selection's centre, applied as one edit",
         )
         form = kit.Form()
-        self.by = kit.Vec3(tip="How far to move the selection, in map units", step=10.0)
+        self.shift = kit.Vec3(tip="How far to move the selection, in map units", step=10.0)
         self.turn = kit.Vec3(tip="Degrees to turn the selection about its centre", step=5.0)
         self.factor = kit.Vec3(
             (1.0, 1.0, 1.0),
@@ -78,7 +78,7 @@ class SelectionPanel(kit.Panel):
             step=0.05,
             decimals=3,
         )
-        form.row("Move by", self.by)
+        form.row("Move by", self.shift)
         form.row("Rotate", self.turn)
         form.row("Scale", self.factor)
         apply = kit.button(
@@ -95,7 +95,7 @@ class SelectionPanel(kit.Panel):
         self.remove = kit.button(
             "Remove",
             tip=f"{REMOVE_TIP} (Delete in the view)",
-            on=studio.act("remove", lambda: ws.remove_selected(solid=False)),
+            on=studio.act("remove", lambda: workspace.remove_selected(solid=False)),
             role="danger",
             icon="ph.trash",
         )
@@ -103,7 +103,7 @@ class SelectionPanel(kit.Panel):
             "Remove + collision",
             tip="Removes the objects and the invisible collision inside their box, so the"
             " hunter can walk where they stood.",
-            on=studio.act("remove with collision", lambda: ws.remove_selected(solid=True)),
+            on=studio.act("remove with collision", lambda: workspace.remove_selected(solid=True)),
             role="danger",
         )
         lay.addWidget(kit.row(self.remove, self.remove_solid, stretch=True))
@@ -139,14 +139,14 @@ class SelectionPanel(kit.Panel):
         self._read: tuple[object, int] | None = None
 
     def _apply(self) -> None:
-        self.ws.apply_numeric(self.by.value(), self.turn.value(), self.factor.value())
+        self.workspace.apply_numeric(self.shift.value(), self.turn.value(), self.factor.value())
 
     def _reset(self) -> None:
-        for field in (self.by, self.turn, self.factor):
+        for field in (self.shift, self.turn, self.factor):
             field.reset()
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace):
             return
         scene, sess = workspace.scene, workspace.session
@@ -166,13 +166,14 @@ class SelectionPanel(kit.Panel):
                 selection = workspace.selection
                 spans = selection.straddling(scene)
                 lines.append(
-                    f"{selection.n_vertices} vertices, {count(selection.n_faces(scene), 'face')}"
+                    f"{selection.vertex_count} vertices, "
+                    f"{count(selection.face_count(scene), 'face')}"
                     + (f", {spans} spanning two groups" if spans else "")
                 )
                 for key in list(selection.vertices)[:SHOWN_GROUPS]:
                     group = scene.group(*key)
                     tex = "no texture" if group.untextured else f"texture slot {group.texture}"
-                    groups.append(f"{group.label}: {tex}, {count(group.n_components, 'object')}")
+                    groups.append(f"{group.label}: {tex}, {count(group.component_count, 'object')}")
                 if len(selection.vertices) > SHOWN_GROUPS:
                     groups.append(f"and {len(selection.vertices) - SHOWN_GROUPS} more groups")
             lines.append(
@@ -192,16 +193,16 @@ class SelectionPanel(kit.Panel):
         if read != self._read:
             self._read = read
             self._read_session()
-        if workspace.landing == O.EDIT:  # a finding on an edit: that line, picked
+        if workspace.landing == ops.EDIT:  # a finding on an edit: that line, picked
             for row in range(self.ops.count()):
                 item = self.ops.item(row)
                 if item.data(Qt.ItemDataRole.UserRole) == workspace.shown_op:
                     self.ops.setCurrentItem(item)
-        findings.take(workspace, {O.EDIT: self.ops})
+        findings.take(workspace, {ops.EDIT: self.ops})
 
     def _read_session(self) -> None:
         """The budget, the range check and the edit list: they change only with an edit."""
-        sess = self.ws.session
+        sess = self.workspace.session
         assert sess is not None
         budget = sess.budget()
         self.budget.setText(
@@ -217,7 +218,7 @@ class SelectionPanel(kit.Panel):
         newest = reversed(list(enumerate(sess.ops)))
         self.ops.set_items(
             [
-                kit.Item(f"{O.edit_number(index)}. {describe_op(operation)}", index)
+                kit.Item(f"{ops.edit_number(index)}. {describe_op(operation)}", index)
                 for index, operation in newest
             ]
         )

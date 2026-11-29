@@ -35,18 +35,18 @@ class MovePreview:
     """`show` the clips, then `advance` and `picture` once a frame."""
 
     def __init__(self, ctx: moderngl.Context, size: tuple[int, int] = SIZE) -> None:
-        self.vp = MonsterViewport(ctx, size)
-        self.vp.show_skeleton = False
+        self.viewport = MonsterViewport(ctx, size)
+        self.viewport.show_skeleton = False
         self.clips: tuple[Clip, ...] = ()
         #: the clip playing, an index of `clips`
-        self.at = 0
+        self.clip_index = 0
         #: the camera's aim, from the body's place on the ground
         self._aim = np.zeros(3)
 
     def show(self, scene: Scene, clips: Sequence[Clip]) -> None:
         """Plays `clips` in turn from the first; the scene's model is made once per scene."""
-        if self.vp.scene is not scene:
-            self.vp.set_scene(scene, frame_camera=False)
+        if self.viewport.scene is not scene:
+            self.viewport.set_scene(scene, frame_camera=False)
         self.clips = tuple(clip for clip in clips if clip.frames > 0)  # an empty one never ends
         if self.clips:
             self._start(0)
@@ -55,36 +55,36 @@ class MovePreview:
         """`delta_time` real seconds; at a clip's end the next starts."""
         if not self.clips:
             return
-        self.vp.tick(delta_time)
-        if not self.vp.playback.playing:
-            self._start((self.at + 1) % len(self.clips))
+        self.viewport.tick(delta_time)
+        if not self.viewport.playback.playing:
+            self._start((self.clip_index + 1) % len(self.clips))
         self._follow()
 
     def picture(self, background: RGBA | None = None) -> Image8:
         """The frame now, `(h, w, 4)`, row 0 at the top."""
         if background is not None:
-            self.vp.background = background
-        self.vp.draw()
-        return self.vp.target.read()
+            self.viewport.background = background
+        self.viewport.draw()
+        return self.viewport.target.read()
 
     def resize(self, size: tuple[int, int]) -> None:
-        if self.vp.resize(size) and self.clips:
-            self._start(self.at)
+        if self.viewport.resize(size) and self.clips:
+            self._start(self.clip_index)
 
     def release(self) -> None:
-        self.vp.release()
+        self.viewport.release()
 
     def _start(self, index: int) -> None:
-        self.at = index
+        self.clip_index = index
         clip = self.clips[index]
-        self._aim = fit(self.vp, clip)
-        self.vp.play_clip(clip)
-        self.vp.playback.loop = False  # once, then the next
-        self.vp.playback.play()
+        self._aim = fit(self.viewport, clip)
+        self.viewport.play_clip(clip)
+        self.viewport.playback.loop = False  # once, then the next
+        self.viewport.playback.play()
         self._follow()
 
     def _follow(self) -> None:
-        self.vp.camera.target = self._aim + ground(self.vp)
+        self.viewport.camera.target = self._aim + ground(self.viewport)
 
 
 def ground(viewport: MonsterViewport) -> npt.NDArray[np.float64]:
@@ -104,11 +104,11 @@ def fit(viewport: MonsterViewport, clip: Clip, fill: float = FILL) -> npt.NDArra
     for sample in range(SAMPLES):
         viewport.set_pose(clip, clip.frames * sample / (SAMPLES - 1))
         bounds, ground_point = viewport.bounds(), ground(viewport)
-        boxes.append(Bounds(bounds.lo - ground_point, bounds.hi - ground_point))
+        boxes.append(Bounds(bounds.low - ground_point, bounds.high - ground_point))
     cam = viewport.camera
     cam.frame(Bounds.union(*boxes)).look(VIEW)
     corners = np.array(
-        [corner for box in boxes for corner in product(*zip(box.lo, box.hi, strict=True))]
+        [corner for box in boxes for corner in product(*zip(box.low, box.high, strict=True))]
     )
     size = np.asarray(viewport.target.size, dtype=np.float64)
     for _ in range(3):  # the picture shrinks about as the distance grows

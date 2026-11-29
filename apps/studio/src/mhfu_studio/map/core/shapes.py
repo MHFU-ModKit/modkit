@@ -206,26 +206,29 @@ def sphere(
     return _finish(verts, tris, uvs, position)
 
 
-def make(kind: str, **kw: Any) -> Mesh:
+def make(kind: str, **kwargs: Any) -> Mesh:
     builders = {"box": box, "plane": plane, "ramp": ramp, "cylinder": cylinder, "sphere": sphere}
-    out: Mesh = builders[kind](**kw)  # type: ignore[operator]
+    out: Mesh = builders[kind](**kwargs)  # type: ignore[operator]
     return out
 
 
-def triangle_count(kind: str, **kw: Any) -> int:
+def triangle_count(kind: str, **kwargs: Any) -> int:
     """Without building it: what the budget readout shows while the user types."""
     if kind == "box":
         return 12
     if kind == "plane":
-        count = max(1, int(kw.get("divisions", 1)))
+        count = max(1, int(kwargs.get("divisions", 1)))
         return 2 * count * count
     if kind == "ramp":
         return 8
     if kind == "cylinder":
-        count = max(3, int(kw.get("segments", 8)))
-        return 2 * count + (2 * count if kw.get("closed", True) else 0)
+        count = max(3, int(kwargs.get("segments", 8)))
+        return 2 * count + (2 * count if kwargs.get("closed", True) else 0)
     if kind == "sphere":
-        ring_count, count = max(2, int(kw.get("rings", 6))), max(3, int(kw.get("segments", 8)))
+        ring_count, count = (
+            max(2, int(kwargs.get("rings", 6))),
+            max(3, int(kwargs.get("segments", 8))),
+        )
         return 2 * ring_count * count - 2 * count
     raise KeyError(kind)
 
@@ -243,7 +246,9 @@ def from_group(
     group = scene.group(*key)
     ids = np.asarray(vertex_ids, np.int64)
     found = (
-        np.nonzero(np.isin(group.triangles, ids).all(1))[0] if group.n_faces else np.zeros(0, int)
+        np.nonzero(np.isin(group.triangles, ids).all(1))[0]
+        if group.face_count
+        else np.zeros(0, int)
     )
     used = np.unique(group.triangles[found]) if len(found) else ids
     remap = {int(old_index): new_index for new_index, old_index in enumerate(used)}

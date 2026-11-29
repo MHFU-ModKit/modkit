@@ -86,7 +86,7 @@ def test_saves_deploys_and_asks(
 def test_not_taken(zinogre: MonsterWorkspace) -> None:
     name, _ = own_and_pair(zinogre)
     zinogre.select_move(name)
-    zinogre.play_own = lambda s, n, f, b: False
+    zinogre.play_own = lambda session, move, force, build: False
     zinogre.play_move_in_game()
     assert zinogre.message.startswith(f"the game did not take {name}: no port rides")
 
@@ -144,8 +144,8 @@ def test_moved_clip_refused(zinogre: MonsterWorkspace, asked: list[tuple[str, bo
 def test_the_seam(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[object, ...]] = []
 
-    def play_own(live: object, name: str, **kw: object) -> bool:
-        seen.append((live, name, kw))
+    def play_own(live: object, name: str, **kwargs: object) -> bool:
+        seen.append((live, name, kwargs))
         return True
 
     monkeypatch.setattr(live_moves, "play_own", play_own)

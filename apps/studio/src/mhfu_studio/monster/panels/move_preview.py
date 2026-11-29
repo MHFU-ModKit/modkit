@@ -4,7 +4,7 @@
 move; open, the move under the mouse) and a Move node on the graph.
 
 One window per Brain tab. It never takes focus, so an open list stays open, and it draws on the
-3D view's context once a frame (`ws.preview`); without that context it shows the words only.
+3D view's context once a frame (`workspace.preview`); without that context it shows the words only.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ class MovePopup(QFrame):
         self.setObjectName("MovePreview")  # the theme's frame
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         self.title = kit.label("", role="heading", wrap=False)
         self.picture = QLabel()
         self.picture.setFixedSize(*SIZE)
@@ -91,7 +91,7 @@ class MovePopup(QFrame):
         if self._asked is None:
             return
         row, (main, sub), _, _ = self._asked
-        self.reel = reel = self.ws.move_reel(row, main, sub)
+        self.reel = reel = self.workspace.move_reel(row, main, sub)
         self.title.setText(reel.title)
         self.caption.setText(reel.caption())
         self._live = False
@@ -108,7 +108,7 @@ class MovePopup(QFrame):
             self.frames.stop()
 
     def _start(self) -> None:
-        preview, reel = self.ws.preview(), self.reel
+        preview, reel = self.workspace.preview(), self.reel
         if preview is None or reel is None or reel.scene is None or not reel.clips:
             return
         ratio = self.devicePixelRatioF()
@@ -118,16 +118,16 @@ class MovePopup(QFrame):
         self._live = True
 
     def _frame(self) -> None:
-        preview, reel = self.ws.preview(), self.reel
+        preview, reel = self.workspace.preview(), self.reel
         if preview is None or reel is None or not self._live:
             self.frames.stop()
             return
         now = time.monotonic()
-        position = preview.at
+        position = preview.clip_index
         preview.advance(now - self._clock)
         self._clock = now
-        if preview.at != position:
-            self.caption.setText(reel.caption(preview.at))
+        if preview.clip_index != position:
+            self.caption.setText(reel.caption(preview.clip_index))
         self._draw(preview)
 
     def _draw(self, preview: MovePreview) -> None:

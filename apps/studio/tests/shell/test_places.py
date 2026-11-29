@@ -76,7 +76,7 @@ def test_memstick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_memstick_lane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lane = tmp_path / "2/.config/ppsspp/PSP"
     (lane / inject.MODS_SUBDIR).mkdir(parents=True)
-    monkeypatch.setattr(ppsspp_debug, "Lane", lambda n: Lane(n, root=tmp_path))
+    monkeypatch.setattr(ppsspp_debug, "Lane", lambda number: Lane(number, root=tmp_path))
     places.remember(MEMSTICK, tmp_path)
     monkeypatch.setenv(inject.MEMSTICK_ENV, str(tmp_path))
     monkeypatch.setenv(inject.LANE_ENV, "2")

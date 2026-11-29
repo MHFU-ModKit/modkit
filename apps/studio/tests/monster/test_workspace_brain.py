@@ -23,10 +23,8 @@ from mhfu.files import Extracted
 from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
 from mhfu_port.data import Data
-from mhfu_studio.monster import brain_edit as be
-from mhfu_studio.monster import brain_game as bg
-from mhfu_studio.monster import brain_graph
-from mhfu_studio.monster import workspace as mw
+from mhfu_studio.monster import brain_edit, brain_game, brain_graph
+from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -62,10 +60,10 @@ class Clock:
     """The debounce's clock: a test moves it."""
 
     def __init__(self) -> None:
-        self.t = 0.0
+        self.time = 0.0
 
     def __call__(self) -> float:
-        return self.t
+        return self.time
 
 
 class Inline:
@@ -79,7 +77,7 @@ class Inline:
             done.set_exception(error)
         return done
 
-    def shutdown(self, *_: Any, **__: Any) -> None:
+    def shutdown(self, *_: Any, **_kwargs: Any) -> None:
         pass
 
 
@@ -113,8 +111,8 @@ def brain_workspace(
     """The Tigrex PAC open on an empty brain file, over a fake decode of rows 75 and 76."""
     workspace = MonsterWorkspace(Data(game, game))
     workspace.intel_cache[75] = intel75
-    workspace.decode_brain = lambda g, row: lift(row)
-    workspace.scan_brain = lambda g: {75: 75, 76: 75}
+    workspace.decode_brain = lambda game, row: lift(row)
+    workspace.scan_brain = lambda game: {75: 75, 76: 75}
     workspace.clock = clock
     workspace.open(game.path(files.monster_pac(75)))
     yield workspace
@@ -130,12 +128,12 @@ def settle(workspace: MonsterWorkspace, clock: Clock, row: int = 75) -> Any:
         if built is not None and not workspace.brain_pending(row):
             return built
         assert time.monotonic() < stop, "the worker did not finish"
-        clock.t += mw.DEBOUNCE
+        clock.time += monster_workspace.DEBOUNCE
         time.sleep(0.002)
 
 
 def pair(workspace: MonsterWorkspace, main: int, sub: int) -> bool:
-    return workspace.edit_brain(be.set_pair(HUB, main, sub))
+    return workspace.edit_brain(brain_edit.set_pair(HUB, main, sub))
 
 
 # ---- opening
@@ -159,12 +157,15 @@ def test_a_monster_pac_takes_its_overlays_file(
         and brain_workspace.manifest is None
     )
     assert (
-        isinstance(brain_workspace.document, mw.SpeciesDocument)
+        isinstance(brain_workspace.document, monster_workspace.SpeciesDocument)
         and brain_workspace.brain_species == 75
     )
     doc: Document = brain_workspace.document  # the shell's protocol: undo, save, dirty
     assert doc.findings() == []
-    assert brain_workspace.send_label == mw.SEND_BRAIN and brain_workspace.take_focus() == "Brain"
+    assert (
+        brain_workspace.send_label == monster_workspace.SEND_BRAIN
+        and brain_workspace.take_focus() == "Brain"
+    )
     assert brain_workspace.shown() == (
         species_doc.path,
         brain_workspace.scene.name if brain_workspace.scene else "",
@@ -178,7 +179,7 @@ def test_the_overlays_file_is_read_when_there_is_one(
     brain_file.pairs[3, 0] = "roar"
     brainfile.save(brain_file, places.brain_file(75))
     workspace = MonsterWorkspace(Data(game, game))
-    workspace.scan_brain = lambda g: {75: 75, 76: 75}
+    workspace.scan_brain = lambda game: {75: 75, 76: 75}
     try:
         workspace.open(game.path(files.monster_pac(76)))  # a sibling row is served by em75
         assert workspace.species_doc is not None and workspace.species_doc.brainfile.pairs == {
@@ -196,13 +197,13 @@ def test_the_overlays_file_is_read_when_there_is_one(
 
 def test_a_monster_nothing_serves_has_no_file(game: Extracted) -> None:
     workspace = MonsterWorkspace(Data(game, game))
-    workspace.scan_brain = lambda g: {75: 75}
+    workspace.scan_brain = lambda game: {75: 75}
     try:
         workspace.open(game.path(files.monster_pac(5)))
         assert (
             workspace.species_doc is None
             and workspace.document is None
-            and workspace.send_label == mw.SEND_HITBOXES
+            and workspace.send_label == monster_workspace.SEND_HITBOXES
         )
         assert not workspace.brain_editable(5) and workspace.brain_built(5) is None
     finally:
@@ -214,7 +215,7 @@ def test_a_file_that_does_not_read_leaves_the_monster(game: Extracted) -> None:
     path.parent.mkdir(parents=True)
     path.write_text('schema = 1\noverlay = "x"\n')
     workspace = MonsterWorkspace(Data(game, game))
-    workspace.scan_brain = lambda g: {75: 75}
+    workspace.scan_brain = lambda game: {75: 75}
     try:
         workspace.open(game.path(files.monster_pac(75)))
         assert workspace.species_doc is None and workspace.scene is not None
@@ -253,7 +254,10 @@ def test_what_a_brain_file_is(tmp_path: Path, ports: Path) -> None:
     bad = tmp_path / "em01.toml"
     bad.write_text('schema = 1\noverlay = "one"\n')
     assert workspace.can_open(bad) and workspace.can_open(ports / "zinogre.toml")
-    assert mw.toml_kind(bad) == "brain" and mw.toml_kind(ports / "zinogre.toml") == "port"
+    assert (
+        monster_workspace.toml_kind(bad) == "brain"
+        and monster_workspace.toml_kind(ports / "zinogre.toml") == "port"
+    )
 
 
 def test_the_warmup_reads_the_file_off_the_gui_thread(
@@ -289,11 +293,11 @@ def test_a_port_keeps_its_own_document(
     assert (
         brain_workspace.species_doc is None
         and brain_workspace.document is port_doc
-        and brain_workspace.send_label == mw.SEND_HITBOXES
+        and brain_workspace.send_label == monster_workspace.SEND_HITBOXES
     )
     assert not brain_workspace.brain_editable(75) and brain_workspace.brain_built(75) is None
     assert (
-        not brain_workspace.edit_brain(be.set_pair(HUB, 1, 4))
+        not brain_workspace.edit_brain(brain_edit.set_pair(HUB, 1, 4))
         and "no brain file" in brain_workspace.message
     )
 
@@ -347,17 +351,17 @@ def test_a_gesture_builds_once_after_the_debounce(
     runs: list[tuple[Any, Any]] = []
     real = build.compile
 
-    def counting(*a: Any, **kw: Any) -> Any:
-        runs.append((kw["lift"], kw["intel"]))
-        return real(*a, **kw)
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        runs.append((kwargs["lift"], kwargs["intel"]))
+        return real(*args, **kwargs)
 
     monkeypatch.setattr(build, "compile", counting)
     for sub in (1, 2, 4):  # a change under the debounce is no reason to build
         assert pair(brain_workspace, 1, sub), brain_workspace.message
-        clock.t += mw.DEBOUNCE / 3
+        clock.time += monster_workspace.DEBOUNCE / 3
         assert brain_workspace.brain_built(75) is first and brain_workspace.brain_pending(75)
     assert runs == []
-    clock.t += mw.DEBOUNCE
+    clock.time += monster_workspace.DEBOUNCE
     brain_workspace.brain_built(75)  # due: the build is asked
     got = settle(brain_workspace, clock)
     assert got is not first and got.id != first.id
@@ -375,14 +379,14 @@ def test_the_latest_build_shows_while_the_next_computes(
     gate, started = threading.Event(), threading.Event()
     real = build.compile
 
-    def slow(*a: Any, **kw: Any) -> Any:
+    def slow(*args: Any, **kwargs: Any) -> Any:
         started.set()
         assert gate.wait(10)
-        return real(*a, **kw)
+        return real(*args, **kwargs)
 
     monkeypatch.setattr(build, "compile", slow)
     assert pair(brain_workspace, 1, 4)
-    clock.t += 2 * mw.DEBOUNCE
+    clock.time += 2 * monster_workspace.DEBOUNCE
     assert brain_workspace.brain_built(75) is first
     assert started.wait(10)
     for _ in range(3):  # computing: the build before stays
@@ -401,8 +405,10 @@ def test_a_change_of_another_row_or_the_pairs_builds_nothing(
 ) -> None:
     built = settle(brain_workspace, clock)
     assert brain_workspace.species_doc is not None
-    brain_workspace.species_doc.edit(lambda bf: bf.pairs.__setitem__((3, 0), "roar"))
-    clock.t += 1
+    brain_workspace.species_doc.edit(
+        lambda brain_file: brain_file.pairs.__setitem__((3, 0), "roar")
+    )
+    clock.time += 1
     assert brain_workspace.brain_built(75) is built and not brain_workspace.brain_pending(75)
     assert (
         brain_workspace.brain_pairs()[3, 0] == "roar"
@@ -415,20 +421,20 @@ def test_a_change_of_another_row_or_the_pairs_builds_nothing(
 
 def test_names_rename_without_a_build(brain_workspace: MonsterWorkspace, clock: Clock) -> None:
     built = settle(brain_workspace, clock)
-    assert brain_workspace.edit_brain(be.name_var(4, "in_hunt_area"), 75)
-    assert brain_workspace.edit_brain(be.name_range(cat.BEYOND, "out of reach"), 75)
-    clock.t += 1
+    assert brain_workspace.edit_brain(brain_edit.name_var(4, "in_hunt_area"), 75)
+    assert brain_workspace.edit_brain(brain_edit.name_range(cat.BEYOND, "out of reach"), 75)
+    clock.time += 1
     assert brain_workspace.brain_built(75) is built and not brain_workspace.brain_pending(75)
     words = brain_workspace.brain_words(75)
     assert (words.vars, words.ranges) == ({4: "in_hunt_area"}, {cat.BEYOND: "out of reach"})
     proj = brain_workspace.brain_projection(75)
     assert proj is not None and proj.words == words
     assert (
-        not brain_workspace.edit_brain(be.name_var(10, "x"), 75)
+        not brain_workspace.edit_brain(brain_edit.name_var(10, "x"), 75)
         and "vars: 10" in brain_workspace.message
     )
     assert (
-        not brain_workspace.edit_brain(be.name_var(4, "x" * 41), 75)
+        not brain_workspace.edit_brain(brain_edit.name_var(4, "x" * 41), 75)
         and "one line" in brain_workspace.message
     )
 
@@ -454,14 +460,14 @@ def test_a_failed_build_says_why_and_is_not_retried(
 ) -> None:
     first = settle(brain_workspace, clock)
 
-    def broken(*a: Any, **kw: Any) -> Any:
+    def broken(*args: Any, **kwargs: Any) -> Any:
         raise ValueError("the intel is another species'")
 
     monkeypatch.setattr(build, "compile", broken)
     assert pair(brain_workspace, 1, 4)
     settle_end = time.monotonic() + 10
     while brain_workspace.brain_pending(75):
-        clock.t += 1
+        clock.time += 1
         brain_workspace.brain_built(75)
         assert time.monotonic() < settle_end
         time.sleep(0.002)
@@ -481,7 +487,7 @@ def test_the_budget_is_worked_out_when_asked(
         while (ready_budget := brain_workspace.brain_budget(75)) is None:
             assert time.monotonic() < stop
             time.sleep(0.002)
-        return mw.budget_text(ready_budget)
+        return monster_workspace.budget_text(ready_budget)
 
     built = settle(brain_workspace, clock)
     assert built.runs is None  # nothing edited, nothing computed yet
@@ -501,7 +507,7 @@ def test_a_gesture_is_one_undo_step(brain_workspace: MonsterWorkspace, clock: Cl
     assert doc is not None and not doc.can_undo()
     assert (
         pair(brain_workspace, 1, 4)
-        and brain_workspace.message == be.set_pair(HUB, 1, 4).label
+        and brain_workspace.message == brain_edit.set_pair(HUB, 1, 4).label
         and doc.dirty
     )
     edits = doc.brainfile.edits(75)
@@ -522,12 +528,12 @@ def test_a_refused_gesture_commits_nothing(brain_workspace: MonsterWorkspace, cl
     assert doc is not None
     before = brainfile.dumps(doc.brainfile)
     version = doc.version
-    assert not brain_workspace.edit_brain(be.delete("75:DEADBEEF"))
+    assert not brain_workspace.edit_brain(brain_edit.delete("75:DEADBEEF"))
     assert "no node 75:DEADBEEF" in brain_workspace.message and brain_workspace.message.startswith(
         "Delete"
     )
     with pytest.raises(EditError):
-        be.delete("75:DEADBEEF").edit(doc.brainfile.copy(), 75, lift())
+        brain_edit.delete("75:DEADBEEF").edit(doc.brainfile.copy(), 75, lift())
     assert brainfile.dumps(doc.brainfile) == before
     assert not doc.dirty and not doc.can_undo() and doc.version == version
 
@@ -539,7 +545,7 @@ def test_a_gesture_that_changes_nothing_commits_nothing(
     doc = brain_workspace.species_doc
     assert doc is not None
     assert not pair(brain_workspace, 3, 0)  # the game's own pair
-    assert brain_workspace.message == f"{be.set_pair(HUB, 3, 0).label}: nothing changes"
+    assert brain_workspace.message == f"{brain_edit.set_pair(HUB, 3, 0).label}: nothing changes"
     assert not doc.dirty and not doc.can_undo() and doc.brainfile.edits(75) is None
     assert pair(brain_workspace, 1, 4) and not pair(brain_workspace, 1, 4)
     doc.undo()
@@ -550,7 +556,9 @@ def test_a_gesture_over_new_code_waits_for_the_view(
     brain_workspace: MonsterWorkspace, clock: Clock
 ) -> None:
     settle(brain_workspace, clock)
-    assert brain_workspace.edit_brain(be.insert_entry(be.Place.after(HUB), be.PALETTE["Moves"][0]))
+    assert brain_workspace.edit_brain(
+        brain_edit.insert_entry(brain_edit.Place.after(HUB), brain_edit.PALETTE["Moves"][0])
+    )
     assert brain_workspace.brain_pending(75)
     doc = brain_workspace.species_doc
     assert doc is not None
@@ -562,7 +570,7 @@ def test_a_gesture_over_new_code_waits_for_the_view(
     settle(brain_workspace, clock)
     assert pair(brain_workspace, 1, 4)
     assert (
-        not brain_workspace.edit_brain(be.delete(HUB), row=1)
+        not brain_workspace.edit_brain(brain_edit.delete(HUB), row=1)
         and "no brain file" in brain_workspace.message
     )
 
@@ -571,8 +579,8 @@ def test_names_come_from_the_file_not_the_build(
     brain_workspace: MonsterWorkspace, clock: Clock
 ) -> None:
     settle(brain_workspace, clock)
-    assert brain_workspace.edit_brain(be.rename_routine("r_a", "Opening"))
-    assert brain_workspace.edit_brain(be.set_note(HUB, "a roar"))
+    assert brain_workspace.edit_brain(brain_edit.rename_routine("r_a", "Opening"))
+    assert brain_workspace.edit_brain(brain_edit.set_note(HUB, "a roar"))
     assert brain_workspace.brain_names(75) == {"r_a": "Opening"} and brain_workspace.brain_notes(
         75
     ) == {HUB: "a roar"}
@@ -609,7 +617,7 @@ def test_findings_come_from_the_build_and_reveal_lands_on_the_node(
     found = brain_workspace.document.findings()
     (finding,) = [finding for finding in found if finding.code == "PAIR_UNKNOWN"]
     assert finding.level == "warning" and finding.target == ("node", HUB) and finding.where == "r_a"
-    assert finding.fix == mw.FIXES["PAIR_UNKNOWN"] and "(7, 7)" in finding.message
+    assert finding.fix == monster_workspace.FIXES["PAIR_UNKNOWN"] and "(7, 7)" in finding.message
     assert worst(found) == "warning"
     brain_workspace.reveal(finding.target, finding.focus)
     assert (
@@ -644,7 +652,7 @@ def test_findings_read_the_cache_only(
     assert pair(brain_workspace, 7, 7)
     settle(brain_workspace, clock)
     monkeypatch.setattr(build, "compile", None)  # a build here would raise
-    monkeypatch.setattr(mw.script_graph.Projection, "overview", None)
+    monkeypatch.setattr(monster_workspace.script_graph.Projection, "overview", None)
     assert [finding.code for finding in brain_workspace.document.findings()] == ["PAIR_UNKNOWN"]
 
 
@@ -672,7 +680,7 @@ def test_send_writes_both_files(
     brain_workspace.send()
     box = stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
     mod = stick / inject.MODS_SUBDIR / inject.brain_module(75)
-    assert brain_workspace.message == mw.SENT and box.read_bytes() == built.container
+    assert brain_workspace.message == monster_workspace.SENT and box.read_bytes() == built.container
     assert f"{built.id:08X}" in mod.read_text()
     assert [step.done for step in brain_workspace.next_steps()] == [False, True, True]
     assert pair(brain_workspace, 1, 5)
@@ -694,7 +702,7 @@ def test_nothing_goes_while_the_build_has_errors(
     assert brain_workspace.message.startswith("not sent: the script has errors")
     assert not (stick / inject.BRAIN_SUBDIR).exists()
     pushes: list[Any] = []
-    brain_workspace.push_script = lambda *a: pushes.append(a)
+    brain_workspace.push_script = lambda *args: pushes.append(args)
     brain_workspace.push_brain()
     assert brain_workspace.message.startswith("not pushed: the script has errors") and pushes == []
     assert [finding.level for finding in brain_workspace.document.findings()][0] == "error"
@@ -727,13 +735,13 @@ def test_push_runs_the_build_in_the_game(brain_workspace: MonsterWorkspace, cloc
     brain_workspace.push_script = push
     assert brain_workspace.brain_push_blocker() is None
     brain_workspace.push_brain()
-    assert brain_workspace.message == mw.PUSHED and sessions == [1]
+    assert brain_workspace.message == monster_workspace.PUSHED and sessions == [1]
     assert calls == [("session", built.program, built.image)]
-    brain_workspace.push_script = lambda *a: Pushed(Plan((), ()), 0.01, ["the container"])
+    brain_workspace.push_script = lambda *args: Pushed(Plan((), ()), 0.01, ["the container"])
     brain_workspace.push_brain()
     assert "read back DIFFERS at the container" in brain_workspace.message
 
-    def fail(*a: Any) -> Pushed:
+    def fail(*args: Any) -> Pushed:
         raise DebuggerError("script", "not attached")
 
     brain_workspace.push_script = fail
@@ -757,9 +765,9 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     settle(brain_workspace, clock)
     asked: list[Any] = []
 
-    def read(attach: Any, row: int, known: Any, seen: Any) -> bg.Read:
+    def read(attach: Any, row: int, known: Any, seen: Any) -> brain_game.Read:
         asked.append((row, known, seen))
-        return bg.Read(row, {}, None)
+        return brain_game.Read(row, {}, None)
 
     brain_workspace._pool = Inline()
     brain_workspace.read_follow = read
@@ -771,12 +779,12 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     monkeypatch.setattr(
         brain_workspace.follow,
         "poll",
-        lambda *a, **kw: seen_by.append(("poll", a[-1])) or real_poll(*a, **kw),
+        lambda *args, **kwargs: seen_by.append(("poll", args[-1])) or real_poll(*args, **kwargs),
     )
     monkeypatch.setattr(
         brain_workspace.follow,
         "place",
-        lambda *a, **kw: seen_by.append(("place", a[-1])) or real_place(*a, **kw),
+        lambda *args, **kwargs: seen_by.append(("place", args[-1])) or real_place(*args, **kwargs),
     )
     view = brain_workspace.brain_view(75)
     brain_workspace.poll_follow(view)
@@ -791,7 +799,7 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
     edited = settle(brain_workspace, clock)
     edited_view = brain_workspace.brain_view(75)
     assert edited_view is not view
-    clock.t += 5
+    clock.time += 5
     brain_workspace.poll_follow(edited_view)
     assert seen_by[-1][0] == "poll" and seen_by[-1][1] is edited
     brain_workspace.place_follow(edited_view)
@@ -816,14 +824,14 @@ def test_count_runs_on_the_followers_worker(
 ) -> None:
     settle(brain_workspace, clock)
     assert (
-        isinstance(brain_workspace.count, bg.Count)
+        isinstance(brain_workspace.count, brain_game.Count)
         and brain_workspace.count.follow is brain_workspace.follow
     )
     assert (
         not brain_workspace.count_brain(5)
         and "follow a running monster first" in brain_workspace.message
     )
-    brain_workspace.follow.target = bg.Target(0x1234, bg.NATIVE, None, None)
+    brain_workspace.follow.target = brain_game.Target(0x1234, brain_game.NATIVE, None, None)
     traced: list[Any] = []
     threads: list[threading.Thread] = []
     brain_workspace.game_session = lambda: nullcontext("session")
@@ -854,23 +862,27 @@ def test_a_count_of_an_edited_build_needs_that_build_running(
     settle(brain_workspace, clock)
     assert pair(brain_workspace, 1, 4)
     built = settle(brain_workspace, clock)
-    brain_workspace.follow.target = bg.Target(0x1234, bg.BUILD, built.id, 0x4000)
+    brain_workspace.follow.target = brain_game.Target(0x1234, brain_game.BUILD, built.id, 0x4000)
     brain_workspace.game_session = lambda: nullcontext("session")
-    brain_workspace.trace_script = lambda s, e, sec: Trace(e, sec, (), 0)
+    brain_workspace.trace_script = lambda session, entity, sec: Trace(entity, sec, (), 0)
     assert brain_workspace.count_brain(5)
     stop = time.monotonic() + 10
     while brain_workspace.count.busy and not brain_workspace.poll_count():
         assert time.monotonic() < stop
         time.sleep(0.002)
     assert "no instruction ran" in brain_workspace.count.status
-    brain_workspace.follow.target = bg.Target(0x1234, bg.BUILD, (built.id or 0) + 1, 0x4000)
+    brain_workspace.follow.target = brain_game.Target(
+        0x1234, brain_game.BUILD, (built.id or 0) + 1, 0x4000
+    )
     assert not brain_workspace.count_brain(5) and "older build" in brain_workspace.message
 
 
 def test_a_new_document_forgets_the_count(
     brain_workspace: MonsterWorkspace, game: Extracted
 ) -> None:
-    brain_workspace.count.result = bg.Counted(1, 1.0, None, 0, 0, 0, {}, {}, {}, frozenset())
+    brain_workspace.count.result = brain_game.Counted(
+        1, 1.0, None, 0, 0, 0, {}, {}, {}, frozenset()
+    )
     brain_workspace.open(game.path(files.monster_pac(76)))
     assert brain_workspace.count.result is None and brain_workspace.brain_focus is None
 
@@ -903,7 +915,7 @@ def test_the_shell_drives_the_document(brain_workspace: MonsterWorkspace, clock:
     settle(brain_workspace, clock)
     studio.act("pair", lambda: pair(brain_workspace, 7, 7))()
     doc = brain_workspace.species_doc
-    assert doc is not None and doc.dirty and studio.message == be.set_pair(HUB, 7, 7).label
+    assert doc is not None and doc.dirty and studio.message == brain_edit.set_pair(HUB, 7, 7).label
     settle(brain_workspace, clock)
     assert [finding.code for finding in studio.findings.get(brain_workspace.document)] == [
         "PAIR_UNKNOWN"
@@ -964,10 +976,10 @@ def test_em75_opens_edits_finds_and_sends(
         hub = next(
             node
             for node in ir.walk(base.body)
-            if isinstance(node, ir.Insn) and node.op.name == "enter"
+            if isinstance(node, ir.Insn) and node.opcode.name == "enter"
         )
-        assert workspace.edit_brain(be.set_pair(hub.id, 7, 7))
-        assert not workspace.edit_brain(be.set_pair(hub.id, 7, 7))  # already so
+        assert workspace.edit_brain(brain_edit.set_pair(hub.id, 7, 7))
+        assert not workspace.edit_brain(brain_edit.set_pair(hub.id, 7, 7))  # already so
         built = settle(workspace, clock)
         edited = workspace.brain_view(75)
         assert edited is not None and edited is not view and edited.row_of[hub.id] in edited.edited
@@ -995,7 +1007,7 @@ def test_em75_opens_edits_finds_and_sends(
         assert proj is not None and proj is workspace.brain_projection(75)
         assert workspace.send_blocker() is None
         workspace.send()
-        assert workspace.message == mw.SENT
+        assert workspace.message == monster_workspace.SENT
         assert (
             stick / inject.BRAIN_SUBDIR / inject.brain_filename(75)
         ).read_bytes() == built.container
@@ -1007,7 +1019,10 @@ def test_em75_opens_edits_finds_and_sends(
         while (ready_budget := workspace.brain_budget(75)) is None:
             assert time.monotonic() < stop
             time.sleep(0.01)
-        assert mw.budget_text(ready_budget).endswith(" of 999") and ready_budget.worst is not None
+        assert (
+            monster_workspace.budget_text(ready_budget).endswith(" of 999")
+            and ready_budget.worst is not None
+        )
     finally:
         workspace.close()
 

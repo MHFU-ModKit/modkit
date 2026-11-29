@@ -56,9 +56,9 @@ def section_tip(section: Section, row: str) -> str:
 
 
 class BrowserPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self.error = kit.Alert(level="error")
         self.tree = QTreeWidget()
         self.tree.setToolTip(TREE_TIP)
@@ -98,7 +98,7 @@ class BrowserPanel(kit.Panel):
         self._theme: Theme | None = None
 
     def _build(self) -> None:
-        atlas = self.ws.atlas
+        atlas = self.workspace.atlas
         if atlas is None or self._items:
             return
         for row in atlas.live_rows():
@@ -124,14 +124,16 @@ class BrowserPanel(kit.Panel):
             item.setExpanded(not item.isExpanded())
             return
         row, stage = got
-        self.studio.act(f"load {stage_id(stage)}", lambda: self.ws.load_stage(stage, row=row))()
+        self.studio.act(
+            f"load {stage_id(stage)}", lambda: self.workspace.load_stage(stage, row=row)
+        )()
 
     def _exit(self, stage: object) -> None:
         if isinstance(stage, int):
-            self.studio.act(f"load {stage_id(stage)}", lambda: self.ws.load_stage(stage))()
+            self.studio.act(f"load {stage_id(stage)}", lambda: self.workspace.load_stage(stage))()
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace, section=False):
             return
         self._build()
@@ -190,16 +192,16 @@ class BrowserPanel(kit.Panel):
 
     def _arrivals(self, stage: int) -> str:
         """Where the player arrives from, read once per stage."""
-        if stage not in self._arrived and self.ws.atlas is not None:
+        if stage not in self._arrived and self.workspace.atlas is not None:
             names = [
                 stage_title(stage)
-                for stage in sorted({stage for stage, _ in self.ws.atlas.arrivals(stage)})
+                for stage in sorted({stage for stage, _ in self.workspace.atlas.arrivals(stage)})
             ]
             self._arrived[stage] = (
                 f"The player arrives here from {', '.join(names)}."
                 if names
                 else "No other area of its map leads here."
             )
-        if self.ws.scene is not None and not self.ws.scene.exits:
+        if self.workspace.scene is not None and not self.workspace.scene.exits:
             return "It has no exits. " + self._arrived.get(stage, "")
         return self._arrived.get(stage, "")

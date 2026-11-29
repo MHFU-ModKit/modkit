@@ -219,7 +219,7 @@ KEYS: dict[str, dict[str, Check]] = {
         "mat": _count,
         "rgba": _bytes(4),
         "ambient": _bytes(4),
-        "texture": lambda v: None if _int(v, 0, 255) else "is a bank slot 0..255",
+        "texture": lambda value: None if _int(value, 0, 255) else "is a bank slot 0..255",
     },
     "collision": {
         "chunk": _chunk,

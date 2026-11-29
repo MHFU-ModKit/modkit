@@ -90,7 +90,7 @@ def said(error: Exception) -> str:
 class Opening:
     """A document waiting for its workspace's warm-up (`Studio.open_later`)."""
 
-    ws: Workspace
+    workspace: Workspace
     path: Path
     warmup: Warmup
     future: Future[object]
@@ -295,7 +295,7 @@ class Studio:
         try:
             got = job.future.result()
         except Exception as error:
-            self._messages[job.ws.name] = f"could not open {job.path.name}: {said(error)}"
+            self._messages[job.workspace.name] = f"could not open {job.path.name}: {said(error)}"
             self.changed()
             return
         done = job.warmup.done
@@ -314,7 +314,7 @@ class Studio:
         """The window shows the start page in the view's place: nothing worth showing, a
         document opening, or `show_start` and the view unchanged since."""
         workspace = self.active
-        if self.opening is not None and self.opening.ws is workspace:
+        if self.opening is not None and self.opening.workspace is workspace:
             return True
         shown = workspace.shown()
         if shown is None:

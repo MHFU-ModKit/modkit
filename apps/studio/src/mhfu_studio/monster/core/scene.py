@@ -24,8 +24,8 @@ from mhfu_studio.shell import places
 class Scene(Model):
     """Open one with `open_scene`, `from_bytes`, `from_path` or `from_manifest`."""
 
-    def __init__(self, *args: Any, **kw: Any) -> None:
-        super().__init__(*args, **kw)
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
         self.manifest: Manifest | None = None
         self.placed: dict[int, int] = {}
         """MHP3rd clip id -> the anim the build plays it in; empty: the manifest's pins."""
@@ -180,10 +180,10 @@ class Scene(Model):
         widest = max((group.skin.joints.shape[1] for group in self.groups), default=0)
         lines = [
             f"{self.name}  [{self.game}]" + (f"  {self.path}" if self.path else ""),
-            f"  skeleton  {self.rig.n} bones, {int((self.rig.parents < 0).sum())} roots, "
+            f"  skeleton  {self.rig.joint_count} bones, {int((self.rig.parents < 0).sum())} roots, "
             f"depth {len(self.rig.levels) - 1}",
-            f"  geometry  {len(self.groups)} groups, {self.n_vertices} vertices, "
-            f"{sum(group.n_faces for group in self.groups)} triangles, max {widest} "
+            f"  geometry  {len(self.groups)} groups, {self.vertex_count} vertices, "
+            f"{sum(group.face_count for group in self.groups)} triangles, max {widest} "
             "influences/vertex",
             f"  textures  {len(self.textures)}  ({tex})",
             f"  clips     {len(self.clips)}  ({sum(clip.loop for clip in self.clips)} looping"
@@ -198,14 +198,14 @@ class Scene(Model):
         return "\n".join(lines)
 
 
-def open_scene(target: str | Path | Manifest, **kw: Any) -> Scene:
+def open_scene(target: str | Path | Manifest, **kwargs: Any) -> Scene:
     """A PAC path, a manifest path or a loaded manifest; keywords go to `from_manifest` (`pac`,
     `side`, `data`) or `from_path` (`em_id`)."""
     if isinstance(target, Manifest):
-        return Scene.from_manifest(target, **kw)
+        return Scene.from_manifest(target, **kwargs)
     path = Path(target)
     if path.suffix == ".toml":
         from mhfu_port import manifest
 
-        return Scene.from_manifest(manifest.load(path), **kw)
-    return Scene.from_path(path, **kw)
+        return Scene.from_manifest(manifest.load(path), **kwargs)
+    return Scene.from_path(path, **kwargs)

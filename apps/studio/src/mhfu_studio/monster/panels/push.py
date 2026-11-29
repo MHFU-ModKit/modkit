@@ -20,7 +20,7 @@ class PushRow(QWidget):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = workspace
+        self.workspace = workspace
         self.push = kit.button(
             "Push to game",
             tip="Writes your hitboxes, hurtboxes and damage grid straight into the game running"
@@ -36,7 +36,7 @@ class PushRow(QWidget):
         lay.addWidget(self.hint)
 
     def sync(self) -> None:
-        why = self.ws.push_blocker()
+        why = self.workspace.push_blocker()
         self.push.setEnabled(why is None)
         self.hint.setText(why or "")
         self.hint.setVisible(why is not None)

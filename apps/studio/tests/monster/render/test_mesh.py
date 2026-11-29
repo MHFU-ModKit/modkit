@@ -30,12 +30,12 @@ def test_default_pose_is_posed(rig: Scene) -> None:
 
 def test_undriven_geometry(rig: Scene) -> None:
     assert undriven_geometry(rig) == {7: 8}
-    assert sum(vertex_counts(rig).values()) == rig.n_vertices
+    assert sum(vertex_counts(rig).values()) == rig.vertex_count
 
 
 def test_static_attributes(rig: Scene) -> None:
     attributes = static_attributes(rig)
-    assert attributes.shape == (rig.n_vertices, 4)
+    assert attributes.shape == (rig.vertex_count, 4)
     low, high = rig.group_range(2)
     assert set(attributes[low:high, 2]) == {2.0} and set(attributes[low:high, 3]) == {7.0}
 

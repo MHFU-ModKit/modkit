@@ -45,7 +45,7 @@ def test_scene_counts(workspace: MonsterWorkspace, qtbot: Any) -> None:
 def test_revert_is_undone(workspace: MonsterWorkspace) -> None:
     studio, doc = Studio([workspace]), workspace.doc
     assert doc is not None
-    doc.edit(lambda m: setattr(m.hurtboxes[0], "radius", 1.0))
+    doc.edit(lambda port_manifest: setattr(port_manifest.hurtboxes[0], "radius", 1.0))
     studio.revert()
     assert not doc.dirty and doc.manifest.hurtboxes[0].radius != 1.0
     studio.undo()
@@ -53,7 +53,7 @@ def test_revert_is_undone(workspace: MonsterWorkspace) -> None:
 
 
 def test_view_toggles(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel, viewport = build(ViewPanel, workspace, qtbot), workspace.vp
+    panel, viewport = build(ViewPanel, workspace, qtbot), workspace.viewport
     assert viewport is not None and viewport.mesh is not None
     panel.wire.click()
     qtbot.mouseClick(panel.shading.buttons["flat"], Qt.MouseButton.LeftButton)
@@ -72,7 +72,7 @@ def test_view_toggles(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_joints_pick_and_tag(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel, viewport = build(JointsPanel, workspace, qtbot), workspace.vp
+    panel, viewport = build(JointsPanel, workspace, qtbot), workspace.viewport
     assert viewport is not None and viewport.mesh is not None
     panel.table.cellClicked.emit(2, 1)
     assert viewport.selected_joint == 2 and panel.table.currentRow() == 2

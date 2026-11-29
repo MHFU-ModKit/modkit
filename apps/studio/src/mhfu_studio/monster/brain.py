@@ -118,7 +118,7 @@ def words(
 def pair_of(node: object) -> tuple[int, int] | None:
     """The move pair a Move node plays; None for any other node, or one whose pair is not two
     numbers."""
-    if not isinstance(node, ir.Insn) or node.op.name != "enter":
+    if not isinstance(node, ir.Insn) or node.opcode.name != "enter":
         return None
     main, sub = node.args.get("main"), node.args.get("sub")
     return (main, sub) if isinstance(main, int) and isinstance(sub, int) else None
@@ -151,7 +151,7 @@ def uses(program: ir.Program, overlay: Overlay | None = None) -> Uses:
     """`program`'s variables (`vars.survey`, which scans `overlay` for the species' own stores) and
     distance-range switches."""
     ranges = sum(
-        isinstance(node, ir.Insn | ir.Block) and node.op.name == "switch_range"
+        isinstance(node, ir.Insn | ir.Block) and node.opcode.name == "switch_range"
         for node in program.nodes()
     )
     return Uses(script_vars.survey(program, overlay), ranges)
@@ -162,7 +162,7 @@ class Variant:
     """A header and the map types that run it."""
 
     header: str
-    va: int | None
+    address: int | None
     variants: tuple[int, ...]
     words: str
 
@@ -179,14 +179,14 @@ def map_words(types: tuple[int, ...]) -> str:
 def variants(program: ir.Program) -> list[Variant]:
     """One per header, in the program's order."""
     return [
-        Variant(header.name, header.va, header.variants, map_words(header.variants))
+        Variant(header.name, header.address, header.variants, map_words(header.variants))
         for header in program.headers()
     ]
 
 
 def default_header(program: ir.Program) -> str:
     """The header most map types use, the first of equals."""
-    return max(program.headers(), key=lambda h: len(h.variants)).name
+    return max(program.headers(), key=lambda header: len(header.variants)).name
 
 
 def pick_header(program: ir.Program, name: str | None) -> str:
@@ -237,7 +237,7 @@ class BrainView:
     """The `(main, sub)` of each `enter` line, by row."""
     labels: dict[int, str] = field(default_factory=dict)
     """What an `enter` line plays, by row; empty until the workspace labels the view."""
-    at: dict[int, int] = field(default_factory=dict)
+    rows_by_address: dict[int, int] = field(default_factory=dict)
     """The row of the line at each native address: an instruction, an opener or a marker."""
     closes: dict[int, int] = field(default_factory=dict)
     """The opener's row of the block whose closing marker lies at each native address."""
@@ -533,7 +533,7 @@ def view(
     flagged |= {
         routine_row[routine.name]
         for routine in program.routines()
-        if routine.va is None and routine.name in routine_row
+        if routine.address is None and routine.name in routine_row
     }
     return BrainView(
         program.row,
@@ -545,7 +545,7 @@ def view(
         row_of,
         tuple(_outline(found_header, program.tables(), routine_row)),
         pairs,
-        at={
+        rows_by_address={
             line.pc: row
             for row, line in enumerate(lines)
             if line.node is not None and line.pc is not None
@@ -571,42 +571,42 @@ class History:
     def __init__(self, limit: int = LIMIT) -> None:
         self.limit = limit
         self.rows: list[int] = []
-        self.at = -1
+        self.position = -1
 
     @property
     def current(self) -> int | None:
-        return self.rows[self.at] if self.rows else None
+        return self.rows[self.position] if self.rows else None
 
     @property
     def can_back(self) -> bool:
-        return self.at > 0
+        return self.position > 0
 
     @property
     def can_forward(self) -> bool:
-        return self.at < len(self.rows) - 1
+        return self.position < len(self.rows) - 1
 
     def visit(self, row: int) -> None:
         """Arrive at `row`: what was ahead is dropped; the row already current is no new stop."""
         if row == self.current:
             return
-        del self.rows[self.at + 1 :]
+        del self.rows[self.position + 1 :]
         self.rows.append(row)
         del self.rows[: -self.limit]
-        self.at = len(self.rows) - 1
+        self.position = len(self.rows) - 1
 
     def back(self) -> int | None:
         """The row before; None at the start."""
         if not self.can_back:
             return None
-        self.at -= 1
-        return self.rows[self.at]
+        self.position -= 1
+        return self.rows[self.position]
 
     def forward(self) -> int | None:
         if not self.can_forward:
             return None
-        self.at += 1
-        return self.rows[self.at]
+        self.position += 1
+        return self.rows[self.position]
 
     def clear(self) -> None:
         self.rows.clear()
-        self.at = -1
+        self.position = -1

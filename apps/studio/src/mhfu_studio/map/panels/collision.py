@@ -64,9 +64,9 @@ def _flag_form(boxes: list[QSpinBox]) -> kit.Form:
 
 
 class CollisionPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -87,7 +87,7 @@ class CollisionPanel(kit.Panel):
         self.xray = kit.check(
             "X-ray",
             tip="Shows the collision through the scenery, so walls behind a hill show too",
-            on=self._view(lambda vp, on: setattr(vp, "collision_xray", on)),
+            on=self._view(lambda viewport, checked: setattr(viewport, "collision_xray", checked)),
         )
         for box in (*self.classes.values(), self.xray):
             shown.body.addWidget(box)
@@ -178,24 +178,24 @@ class CollisionPanel(kit.Panel):
             1.0,
             0.28,
             tip="How solid the collision's faces look",
-            on=self._view(lambda vp, v: setattr(vp.collision, "fill_alpha", v)),
+            on=self._view(lambda viewport, value: setattr(viewport.collision, "fill_alpha", value)),
         )
         self.edge = kit.Slider(
             0.0,
             1.0,
             0.55,
             tip="How solid the collision's edges look",
-            on=self._view(lambda vp, v: setattr(vp.collision, "edge_alpha", v)),
+            on=self._view(lambda viewport, value: setattr(viewport.collision, "edge_alpha", value)),
         )
         self.fill_on = kit.check(
             "Faces",
             tip="Draws the collision triangles filled",
-            on=self._view(lambda vp, on: setattr(vp, "collision_fill", on)),
+            on=self._view(lambda viewport, checked: setattr(viewport, "collision_fill", checked)),
         )
         self.edge_on = kit.check(
             "Edges",
             tip="Draws the collision triangles' edges",
-            on=self._view(lambda vp, on: setattr(vp, "collision_edges", on)),
+            on=self._view(lambda viewport, checked: setattr(viewport, "collision_edges", checked)),
         )
         looks = kit.Form()
         looks.layout_.addRow(self.fill_on, self.fill)
@@ -246,7 +246,7 @@ class CollisionPanel(kit.Panel):
             CHUNKS,
             tip="Where new triangles go: the floor chunk (what the hunter stands on), the wall"
             " chunk (what he walks into), or sorted by their slope",
-            on=lambda _k: None,
+            on=lambda _: None,
         )
         self.add_flags = _flag_boxes()
         chunk = kit.Form()
@@ -268,7 +268,7 @@ class CollisionPanel(kit.Panel):
         """A control's slot that changes how the view draws the collision."""
 
         def run(value: object) -> None:
-            viewport = self.ws.vp
+            viewport = self.workspace.viewport
 
             def apply() -> None:
                 if viewport is not None and viewport.collision is not None:
@@ -287,10 +287,12 @@ class CollisionPanel(kit.Panel):
         return set_class
 
     def _chunk(self, index: int) -> Callable[[bool], None]:
-        return self._view(lambda vp, on: vp.collision.show_chunk.__setitem__(index, on))
+        return self._view(
+            lambda viewport, checked: viewport.collision.show_chunk.__setitem__(index, checked)
+        )
 
     def _frame_climb(self) -> None:
-        scene, viewport = self.ws.scene, self.ws.vp
+        scene, viewport = self.workspace.scene, self.workspace.viewport
         if scene is not None and viewport is not None and scene.climbable():
             pts = np.concatenate(
                 [
@@ -301,15 +303,15 @@ class CollisionPanel(kit.Panel):
             viewport.camera.frame(Bounds.from_points(pts))
 
     def _select_climb(self) -> None:
-        scene = self.ws.scene
+        scene = self.workspace.scene
         if scene is not None:
-            self.ws.tools.set_kind(COLLISION)
-            self.ws.tools.select_collision(CollisionSelection(list(scene.climbable())))
+            self.workspace.tools.set_kind(COLLISION)
+            self.workspace.tools.select_collision(CollisionSelection(list(scene.climbable())))
 
     # edits
 
     def climb(self, enabled: bool, material: int = 10) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.session is None or workspace.col_sel.empty:
             return
         warnings = workspace.session.climb_warnings(workspace.col_sel.tris) if enabled else []
@@ -324,7 +326,7 @@ class CollisionPanel(kit.Panel):
             workspace.message += "   [!] " + warnings[0]
 
     def _apply_verts(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.session is not None and len(workspace.col_sel) == 1:
             chunk_index, tri_index = workspace.col_sel.tris[0]
             verts = [corner.value() for corner in self.verts]
@@ -333,7 +335,7 @@ class CollisionPanel(kit.Panel):
             )
 
     def _flip(self) -> None:
-        workspace, scene = self.ws, self.ws.scene
+        workspace, scene = self.workspace, self.workspace.scene
         if workspace.session is not None and scene is not None and len(workspace.col_sel) == 1:
             chunk_index, tri_index = workspace.col_sel.tris[0]
             corners = scene.chunk(chunk_index).verts[tri_index]
@@ -347,7 +349,7 @@ class CollisionPanel(kit.Panel):
             )
 
     def _apply_flags(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.session is None:
             return
         flag_values = flags_of([spin.value() for spin in self.flags])
@@ -361,7 +363,7 @@ class CollisionPanel(kit.Panel):
             )
 
     def _delete(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.session is not None and not workspace.col_sel.empty:
             workspace.perform(
                 "delete", workspace.session.collision_delete, list(workspace.col_sel.tris)
@@ -373,7 +375,7 @@ class CollisionPanel(kit.Panel):
         return flags_of([spin.value() for spin in self.add_flags]), chunk
 
     def _from_faces(self) -> None:
-        workspace, scene = self.ws, self.ws.scene
+        workspace, scene = self.workspace, self.workspace.scene
         if workspace.session is None or scene is None or workspace.selection.empty:
             return
         tris = [
@@ -387,7 +389,7 @@ class CollisionPanel(kit.Panel):
         )
 
     def _box(self) -> None:
-        workspace, scene = self.ws, self.ws.scene
+        workspace, scene = self.workspace, self.workspace.scene
         if workspace.session is None or scene is None or workspace.selection.empty:
             return
         low, high = workspace.selection.bounds(scene)
@@ -405,10 +407,10 @@ class CollisionPanel(kit.Panel):
     # sync
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace):
             return
-        scene, viewport = workspace.scene, workspace.vp
+        scene, viewport = workspace.scene, workspace.viewport
         if scene is None or viewport is None or viewport.collision is None:
             self.gate.need("No view yet", "The collision shows here once the 3D view is up.")
             return
@@ -422,7 +424,7 @@ class CollisionPanel(kit.Panel):
             box = self.chunk_checks[chunk.index]
             box.setText(
                 f"Chunk {chunk.index}: {'floor' if chunk.index == 1 else 'walls and ceilings'},"
-                f" {chunk.n_triangles} triangles"
+                f" {chunk.triangle_count} triangles"
             )
             kit.put(box, col.show_chunk.get(chunk.index, True))
         for kind, box in self.classes.items():
@@ -452,7 +454,7 @@ class CollisionPanel(kit.Panel):
         self.surface.setVisible(bool(table))
         self._sync_picked(scene)
         mesh = workspace.selection
-        class_count = mesh.n_faces(scene) if not mesh.empty else 0
+        class_count = mesh.face_count(scene) if not mesh.empty else 0
         self.from_faces.setText(
             f"Turn {count(class_count, 'selected face')} into collision"
             if class_count
@@ -478,7 +480,7 @@ class CollisionPanel(kit.Panel):
             self.chunk_lay.addWidget(box)
 
     def _sync_picked(self, scene: MapScene) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         sel = workspace.col_sel
         assert workspace.session is not None
         self.hint.setVisible(workspace.tools.kind != COLLISION)
@@ -493,7 +495,7 @@ class CollisionPanel(kit.Panel):
         chunk = scene.chunk(chunk_index)
         if len(sel) == 1:
             normal = chunk.normals[tri_index]
-            added = "" if tri_index < chunk.n_shipped else " (added)"
+            added = "" if tri_index < chunk.shipped_count else " (added)"
             upright = (
                 "near-vertical"
                 if chunk.vertical(tri_index)
@@ -504,7 +506,7 @@ class CollisionPanel(kit.Panel):
                 f"{triangle_name(chunk_index, tri_index)}{added}: "
                 f"{CLASS_NAMES[str(chunk.klass[tri_index])]}\n"
                 f"normal ({normal[0]:.2f} {normal[1]:.2f} {normal[2]:.2f}), plane "
-                f"{chunk.plane_d[tri_index]:.0f}\n"
+                f"{chunk.plane_offsets[tri_index]:.0f}\n"
                 f"{upright}, {height:.0f} tall, cells {chunk.cells_of(tri_index)[:8]}"
             )
         else:

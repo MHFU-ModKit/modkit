@@ -52,7 +52,7 @@ def retune(brain_program: ir.Program, sub: int) -> Callable[[BrainFile], None]:
     nid = next(
         node.id
         for node in brain_program.nodes()
-        if isinstance(node, ir.Insn) and node.op.name == "enter"
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     )
 
     def change(brain_file: BrainFile) -> None:
@@ -80,7 +80,7 @@ def test_a_document(doc: SpeciesDocument) -> None:
 def test_save_and_open(doc: SpeciesDocument, brains: Path) -> None:
     brain_program = lift()
     doc.edit(retune(brain_program, 2))
-    doc.edit(lambda bf: bf.pairs.__setitem__((3, 0), "roar"))
+    doc.edit(lambda brain_file: brain_file.pairs.__setitem__((3, 0), "roar"))
     path = doc.save()
     assert path == brains / "em75.toml" and not doc.dirty
     again = SpeciesDocument.open(path)
@@ -232,12 +232,14 @@ class Spy:
         self.inside = threading.Event()
         real = build.compile
 
-        def compile_(brain_file: BrainFile, game: Extracted | None, row: int, **kw: Any) -> Built:
+        def compile_(
+            brain_file: BrainFile, game: Extracted | None, row: int, **kwargs: Any
+        ) -> Built:
             self.calls += 1
             if self.gate is not None:
                 self.inside.set()
                 assert self.gate.wait(10)
-            return real(brain_file, game, row, **kw)
+            return real(brain_file, game, row, **kwargs)
 
         monkeypatch.setattr(build, "compile", compile_)
 
@@ -276,17 +278,21 @@ def test_an_edit_of_another_row_is_a_hit(doc: SpeciesDocument, spy: Spy) -> None
     assert builds.get(88, p88) is b88 and spy.calls == 2
     assert builds.current(75) is None
     assert builds.get(75, p75) is not b75 and spy.calls == 3
-    doc.edit(lambda bf: bf.pairs.__setitem__((3, 0), "roar"))  # no row's edits
+    doc.edit(lambda brain_file: brain_file.pairs.__setitem__((3, 0), "roar"))  # no row's edits
     assert builds.get(88, p88) is b88 and builds.get(75, p75).row == 75 and spy.calls == 3
 
 
 def test_a_name_or_a_note_is_the_same_build(doc: SpeciesDocument, spy: Spy) -> None:
     brain_program, builds = lift(), Builds(doc)
     first = builds.get(75, brain_program)
-    doc.edit(lambda bf: bf.put(EditSet(75, brain_program.sha1, names={"r_a": "start"})))
+    doc.edit(
+        lambda brain_file: brain_file.put(EditSet(75, brain_program.sha1, names={"r_a": "start"}))
+    )
     assert builds.get(75, brain_program) is first and builds.current(75) is first and spy.calls == 1
     doc.edit(
-        lambda bf: bf.put(EditSet(75, brain_program.sha1, names={"r_a": "go"}, notes={"r_a": "x"}))
+        lambda brain_file: brain_file.put(
+            EditSet(75, brain_program.sha1, names={"r_a": "go"}, notes={"r_a": "x"})
+        )
     )
     assert builds.get(75, brain_program) is first and spy.calls == 1
 
@@ -362,7 +368,7 @@ def test_a_real_em75_edit_builds(mhfu_data: Path, doc: SpeciesDocument) -> None:
     nid = next(
         node.id
         for node in brain_program.nodes()
-        if isinstance(node, ir.Insn) and node.op.name == "enter" and node.args.get("sub") != 1
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter" and node.args.get("sub") != 1
     )
 
     def change(brain_file: BrainFile) -> None:

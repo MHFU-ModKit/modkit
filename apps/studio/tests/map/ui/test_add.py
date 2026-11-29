@@ -80,13 +80,13 @@ def test_placement(panel: AddPanel, workspace: MapWorkspace) -> None:
     panel.sync()
     x, y, z = workspace.add.placement()
     assert panel.at_shown.text() == f"({x:.0f}, {y:.0f}, {z:.0f})"
-    assert not panel.where.layout_.isRowVisible(panel.at)
+    assert not panel.where.layout_.isRowVisible(panel.position)
     place_index = PLACES.index("typed")
     panel.place.setCurrentIndex(place_index)
     panel.place.activated.emit(place_index)
     panel.sync()
-    assert panel.where.layout_.isRowVisible(panel.at)
-    panel.at.boxes[1].setValue(77.0)
+    assert panel.where.layout_.isRowVisible(panel.position)
+    panel.position.boxes[1].setValue(77.0)
     assert workspace.add.placement()[1] == 77.0
 
 
@@ -106,7 +106,7 @@ def test_add_and_remove(panel: AddPanel, workspace: MapWorkspace, doc_dir: Path)
         workspace.session.ops[-1]["op"] == "pack" and (doc_dir / "assets" / "box_1.obj").is_file()
     )
     assert "added box_1.obj" in panel.message.text()
-    assert workspace.selection.n_vertices == 24 and workspace.tools.kind == OBJECT
+    assert workspace.selection.vertex_count == 24 and workspace.tools.kind == OBJECT
     press(panel, "Remove the selection")
     assert workspace.session.ops[-1]["op"] == "clear"
 

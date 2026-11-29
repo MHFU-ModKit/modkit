@@ -48,26 +48,26 @@ def modes() -> list[tuple[str, str]]:
 
 
 class ViewPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self._toggles: list[tuple[QCheckBox, Owner, str]] = []
 
         def mesh() -> object | None:
-            return ws.vp.mesh if ws.vp is not None else None
+            return workspace.viewport.mesh if workspace.viewport is not None else None
 
         def current_viewport() -> object | None:
-            return ws.vp
+            return workspace.viewport
 
         def lens() -> object | None:
-            return ws.vp.camera if ws.vp is not None else None
+            return workspace.viewport.camera if workspace.viewport is not None else None
 
         draw = kit.Section("Draw", tip="How the area's surfaces are drawn")
         self.mode = kit.choice(
             modes(),
             tip="What colours the surfaces: as the game draws them, the lighting or the textures"
             " alone, a colour per group, or one flat colour",
-            on=lambda m: self._set(mesh, "mode", int(m)),
+            on=lambda mode: self._set(mesh, "mode", int(mode)),
         )
         form = kit.Form()
         form.row("Colours", self.mode)
@@ -127,13 +127,13 @@ class ViewPanel(kit.Panel):
                 kit.button(
                     "Frame area",
                     tip="Fits the whole area into the view (F in the view)",
-                    on=self._camera("frame area", lambda v: v.frame_all()),
+                    on=self._camera("frame area", lambda viewport: viewport.frame_all()),
                 ),
                 kit.button(
                     "Hunter's eye",
                     tip="Stands the camera where the player arrives, at eye height (which way"
                     " it faces is a guess)",
-                    on=self._camera("hunter's eye", lambda v: v.stand_at_entry()),
+                    on=self._camera("hunter's eye", lambda viewport: viewport.stand_at_entry()),
                 ),
                 stretch=True,
             )
@@ -144,7 +144,7 @@ class ViewPanel(kit.Panel):
             LENS.fov,
             tip="Field of view in degrees: wider shows more, narrower looks like a telephoto",
             decimals=0,
-            on=lambda v: self._set(lens, "fov", v),
+            on=lambda value: self._set(lens, "fov", value),
         )
         fov = kit.Form()
         fov.row("Field of view", self.fov)
@@ -157,7 +157,7 @@ class ViewPanel(kit.Panel):
             1.0,
             tip="Texture times vertex colour times this; 1.0 is a plain multiply. Not yet"
             " checked against the game.",
-            on=lambda v: self._set(mesh, "gain", v),
+            on=lambda value: self._set(mesh, "gain", value),
         )
         gain = kit.Form()
         gain.row("Brightness", self.gain)
@@ -203,7 +203,7 @@ class ViewPanel(kit.Panel):
 
     def _toggle(self, text: str, tip: str, owner: Owner, attr: str) -> QCheckBox:
         """A checkbox showing `owner().attr`."""
-        checkbox = kit.check(text, tip=tip, on=lambda v: self._set(owner, attr, v))
+        checkbox = kit.check(text, tip=tip, on=lambda value: self._set(owner, attr, value))
         self._toggles.append((checkbox, owner, attr))
         return checkbox
 
@@ -216,17 +216,17 @@ class ViewPanel(kit.Panel):
         self.studio.act(f"view {attr}", run)()
 
     def _look(self, view: str) -> Callable[[], None]:
-        return self._camera(f"{view} view", lambda v: v.look(view))
+        return self._camera(f"{view} view", lambda viewport: viewport.look(view))
 
     def _camera(self, label: str, callback: Callable[[MapViewport], object]) -> Callable[[], None]:
         def run() -> None:
-            if self.ws.vp is not None:
-                callback(self.ws.vp)
+            if self.workspace.viewport is not None:
+                callback(self.workspace.viewport)
 
         return self.studio.act(label, run)
 
     def sync(self) -> None:
-        workspace, viewport = self.ws, self.ws.vp
+        workspace, viewport = self.workspace, self.workspace.viewport
         if not self.gate.check(workspace, section=False):
             return
         if viewport is None:

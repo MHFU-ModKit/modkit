@@ -71,7 +71,7 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(["port", "hit", str(offline)]) == 1
     assert "build its intel" in capsys.readouterr().err
-    data = ["--data", str(games.fu.root)]
+    data = ["--data", str(games.mhfu.root)]
     assert main(["port", "hit", str(offline), "--print", *data]) == 0
     assert 'P.hit("t", {' in capsys.readouterr().out
     assert main(["port", "hit", str(offline), "--capacity", "0", *data]) == 0
@@ -88,7 +88,7 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
 
 
 def test_hit_of_a_port_with_a_brain(games, ports, capsys):
-    data = ["--data", str(games.fu.root), "--p3rd-data", str(games.p3rd.root)]
+    data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
     path = str(ports / "brute_tigrex.toml")
     assert main(["port", "hit", path, "--print", *data]) == 0
     got = capsys.readouterr()
@@ -101,7 +101,7 @@ def test_hit_of_a_port_with_a_brain(games, ports, capsys):
 
 
 def test_clips(games, ports, tmp_path, capsys):
-    data = ["--data", str(games.fu.root), "--p3rd-data", str(games.p3rd.root)]
+    data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
     assert main(["port", "clips", str(ports / "zinogre.toml"), *data]) == 0
     out = capsys.readouterr().out
     assert "103 populated slot(s): 103 carried, 0 filler" in out and "DROPPED" not in out
@@ -123,7 +123,7 @@ def test_clips(games, ports, tmp_path, capsys):
 
 def test_ports_check(games, ports, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    data = ["--data", str(games.fu.root), "--p3rd-data", str(games.p3rd.root)]
+    data = ["--data", str(games.mhfu.root), "--p3rd-data", str(games.p3rd.root)]
     paths = [str(ports / "zinogre.toml"), str(ports / "brute_tigrex.toml")]
     assert main(["port", "check", *paths, *data]) == 0
     assert (tmp_path / "mhfu-studio" / "species" / "em75.json").is_file()

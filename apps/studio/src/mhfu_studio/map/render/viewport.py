@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import moderngl
 import numpy as np
-from mhfu import stage as S
+from mhfu import stage
 from mhfu.stage import stage_title
 
 from mhfu_studio.shell.camera import Bounds, Lens, Limit, Mat, OrbitCamera
@@ -91,7 +91,7 @@ class MapViewport(Viewport):
         self.scene: MapScene | None = None
         self.mesh: StageMesh | None = None
         self.collision: CollisionOverlay | None = None
-        self.arrivals: list[tuple[int, S.Exit]] = []
+        self.arrivals: list[tuple[int, stage.Exit]] = []
         self.background = CLEAR
         self.use_fog_background = True
         self.show_mesh = True
@@ -119,7 +119,7 @@ class MapViewport(Viewport):
     def set_scene(
         self,
         scene: MapScene,
-        arrivals: Sequence[tuple[int, S.Exit]] = (),
+        arrivals: Sequence[tuple[int, stage.Exit]] = (),
         frame_camera: bool = True,
     ) -> None:
         self._release_scene()
@@ -129,8 +129,8 @@ class MapViewport(Viewport):
         self.collision = CollisionOverlay(self.ctx, scene)
         self.framed = self._framing()
         floor = scene.floor
-        if floor is not None and floor.n_triangles:
-            self._lattice.set(*lattice_geometry(floor, y=float(self.framed.lo[1]) - 1.0))
+        if floor is not None and floor.triangle_count:
+            self._lattice.set(*lattice_geometry(floor, y=float(self.framed.low[1]) - 1.0))
         else:
             self._lattice.clear()
         self._exits.set(*concat(*[exit_geometry(stage_exit) for stage_exit in scene.exits]))

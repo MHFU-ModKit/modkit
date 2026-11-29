@@ -40,9 +40,9 @@ ScreenPoint = tuple[float, float]
 def workspace(gl_context: Any, game: Extracted, atlas: Atlas) -> Iterator[MapWorkspace]:
     map_workspace = MapWorkspace(game, atlas)
     map_workspace.setup(gl_context)
-    assert map_workspace.vp is not None
-    map_workspace.vp.resize(SIZE)
-    map_workspace.vp.camera.look("top")
+    assert map_workspace.viewport is not None
+    map_workspace.viewport.resize(SIZE)
+    map_workspace.viewport.camera.look("top")
     yield map_workspace
     map_workspace.close()
 
@@ -89,8 +89,8 @@ def drag(
 
 
 def screen(map_workspace: MapWorkspace, new_point: Any) -> ScreenPoint:
-    assert map_workspace.vp is not None
-    x, y, _ = map_workspace.vp.camera.project(np.asarray(new_point, np.float64), SIZE)[0]
+    assert map_workspace.viewport is not None
+    x, y, _ = map_workspace.viewport.camera.project(np.asarray(new_point, np.float64), SIZE)[0]
     return float(x), float(y)
 
 
@@ -105,9 +105,9 @@ def arm(
     map_workspace: MapWorkspace, direction: Any, arm_fraction: float = 0.7
 ) -> tuple[Any, ScreenPoint]:
     """The pivot, and a point `arm_fraction` of an arm's length from it along `direction`."""
-    assert map_workspace.vp is not None
+    assert map_workspace.viewport is not None
     pivot = map_workspace.tools.pose()[:3, 3]
-    reach = ARM_PX * world_per_px(map_workspace.vp.camera, pivot, SIZE[1])
+    reach = ARM_PX * world_per_px(map_workspace.viewport.camera, pivot, SIZE[1])
     return pivot, screen(
         map_workspace, pivot + arm_fraction * reach * np.asarray(direction, np.float64)
     )
@@ -169,7 +169,7 @@ def test_tool_groups(workspace: MapWorkspace) -> None:
     workspace.set_tool(OPTIONS, SNAP, False)
     assert not workspace.tool_on(OPTIONS, SNAP)
     workspace.set_tool(PICK, COLLISION)
-    assert workspace.vp is not None and workspace.vp.show_collision
+    assert workspace.viewport is not None and workspace.viewport.show_collision
 
 
 def test_gestures(workspace: MapWorkspace) -> None:
@@ -191,8 +191,8 @@ def test_click_and_shift(workspace: MapWorkspace) -> None:
     workspace.set_tool(PICK, GROUP)
     click(workspace, crate_point)
     assert workspace.selected_group == (0, 1)
-    assert workspace.vp is not None and workspace.vp.mesh is not None
-    workspace.vp.mesh.show_backdrop = False  # from above the far quad is under every corner
+    assert workspace.viewport is not None and workspace.viewport.mesh is not None
+    workspace.viewport.mesh.show_backdrop = False  # from above the far quad is under every corner
     click(workspace, (1.0, 1.0))
     assert workspace.selection.empty
 
@@ -220,7 +220,7 @@ def test_box(workspace: MapWorkspace) -> None:
 
 
 def test_collision_layer(workspace: MapWorkspace) -> None:
-    viewport = workspace.vp
+    viewport = workspace.viewport
     assert (
         viewport is not None
         and not viewport.show_collision
@@ -266,13 +266,15 @@ def test_alt_drag_orbits(workspace: MapWorkspace) -> None:
 
 def test_move(workspace: MapWorkspace) -> None:
     assert (
-        workspace.scene is not None and workspace.session is not None and workspace.vp is not None
+        workspace.scene is not None
+        and workspace.session is not None
+        and workspace.viewport is not None
     )
     pick_crate(workspace, MOVE)
     start = workspace.selection.centroid(workspace.scene)
     _, start_point = arm(workspace, (1, 0, 0))
     assert hit(
-        workspace.vp.camera, SIZE, workspace.tools.pose(), "translate", *start_point
+        workspace.viewport.camera, SIZE, workspace.tools.pose(), "translate", *start_point
     ) == Handle("axis", 0)
     _, end_point = arm(workspace, (1, 0, 0), 1.7)
     assert workspace.pointer(pointer_event("press", start_point)) == Gesture.ALL
@@ -343,10 +345,10 @@ def test_turn_is_kept(workspace: MapWorkspace) -> None:
     workspace.set_tool(TOOL, SCALE)
     _, start_point = arm(workspace, turn[:, 0], 1.0)
     _, end_point = arm(workspace, turn[:, 0], 2.0)
-    assert workspace.vp is not None
-    assert hit(workspace.vp.camera, SIZE, workspace.tools.pose(), "scale", *start_point) == Handle(
-        "axis", 0
-    )
+    assert workspace.viewport is not None
+    assert hit(
+        workspace.viewport.camera, SIZE, workspace.tools.pose(), "scale", *start_point
+    ) == Handle("axis", 0)
     drag(workspace, start_point, end_point)
     assert workspace.session.ops[-1]["scale"] == pytest.approx([1.0, 1.0, 2.0], abs=0.05)
     assert np.allclose(workspace.tools.pose()[:3, :3], turn)
@@ -408,12 +410,14 @@ def test_escape(workspace: MapWorkspace) -> None:
 
 def test_keys(workspace: MapWorkspace) -> None:
     assert (
-        workspace.scene is not None and workspace.session is not None and workspace.vp is not None
+        workspace.scene is not None
+        and workspace.session is not None
+        and workspace.viewport is not None
     )
     pick_crate(workspace, "select")
-    target = workspace.vp.camera.target.copy()
+    target = workspace.viewport.camera.target.copy()
     assert workspace.key(Key("F"))
-    assert not np.allclose(workspace.vp.camera.target, target)
+    assert not np.allclose(workspace.viewport.camera.target, target)
     assert not workspace.key(Key("F", Mod.CTRL)) and not workspace.key(Key("Q"))
     assert workspace.key(Key("Delete"))
     assert workspace.session.ops[-1]["op"] == "clear" and workspace.selection.empty
@@ -425,9 +429,9 @@ def test_keys(workspace: MapWorkspace) -> None:
 
 
 def test_labels(workspace: MapWorkspace, game: Extracted, synth: Any) -> None:
-    assert workspace.vp is not None
-    workspace.vp.set_scene(synth.build(game))  # the one with exits and spheres
-    workspace.vp.camera.look("top")
+    assert workspace.viewport is not None
+    workspace.viewport.set_scene(synth.build(game))  # the one with exits and spheres
+    workspace.viewport.camera.look("top")
     rec = Recorder(SIZE)
     workspace.paint(rec)
     texts = [call for call in rec.calls if call[0] == "text"]
@@ -435,7 +439,7 @@ def test_labels(workspace: MapWorkspace, game: Extracted, synth: Any) -> None:
     assert any("sphere 24" in call[2] for call in texts)
     exit_label = next(call for call in texts if "(st098)" in call[2])
     assert exit_label[3][:3] == pytest.approx((1.0, 0.55, 0.15))
-    workspace.vp.show_labels = False
+    workspace.viewport.show_labels = False
     rec = Recorder(SIZE)
     workspace.paint(rec)
     assert rec.texts() == []
@@ -487,7 +491,7 @@ def test_open_and_reveal(workspace: MapWorkspace, doc_dir: Path) -> None:
     )
     assert workspace.can_open(doc_dir / "map.toml") and not workspace.can_open(doc_dir / "a.pac")
     workspace.reveal((98, 0))
-    assert workspace.scene.stage == 98 and workspace.selection.n_vertices == 3
+    assert workspace.scene.stage == 98 and workspace.selection.vertex_count == 3
     assert workspace.message.startswith("Snowy base camp (st098), edit 1: ")
     assert workspace.take_focus() == "Selection" and workspace.take_focus() is None
     workspace.reveal((98, 1))
@@ -503,7 +507,7 @@ def test_point_tool(workspace: MapWorkspace) -> None:
     assert "Click the ground" in workspace.hint() and not workspace.tools.gizmo_visible
     assert click(workspace, screen(workspace, (1200.0, 0.0, 1500.0))) == Gesture.NONE
     (new_point,) = workspace.doc.points
-    assert new_point.stage == workspace.scene.stage and new_point.at == pytest.approx(
+    assert new_point.stage == workspace.scene.stage and new_point.position == pytest.approx(
         (1200.0, 0.0, 1500.0), abs=5.0
     )
     assert (

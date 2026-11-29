@@ -701,7 +701,7 @@ def _chain(manifest: Manifest, name: str, nxt: tuple[Handoff, ...] | None) -> li
             )
     if nxt and move_def.after is not None and move_def.after in manifest.moves:
         previous = manifest.moves[move_def.after]
-        engine = sorted({pair for handoff in nxt for pair in handoff.to})
+        engine = sorted({pair for handoff in nxt for pair in handoff.targets})
         if (previous.main, previous.sub) not in engine:
             took = " / ".join(f"({main},{sub})" for main, sub in engine)
             out.append(
@@ -747,7 +747,7 @@ def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         elif manifest.parts and hurtbox.part not in named:
             msg = f"breakable part {hurtbox.part} has no name in [parts]."
             out.append(_finding("warning", "HURTBOX_PART_UNNAMED", location, msg))
-        if hurtbox.is_capsule and hurtbox.to is None:
+        if hurtbox.is_capsule and hurtbox.far is None:
             msg = 'shape = "capsule" but no `to`: say which you mean.'
             out.append(_finding("error", "HURTBOX_CAPSULE_NO_END", location, msg))
     for index, zone in enumerate(manifest.hitzones):
@@ -763,11 +763,11 @@ def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
         manifest.hitzones
         and parts_intel is not None
         and parts_intel.has_grid
-        and len(manifest.hitzones) != parts_intel.n_states
+        and len(manifest.hitzones) != parts_intel.state_count
     ):
         msg = (
             f"{len(manifest.hitzones)} state(s) here but the base monster has "
-            f"{parts_intel.n_states}: an extra "
+            f"{parts_intel.state_count}: an extra "
             "one is never used."
         )
         out.append(_finding("warning", "HITZONE_STATE_COUNT", "hitzone", msg))
@@ -793,7 +793,7 @@ def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
     host = manifest.port.host_species
     out = []
     for index, hitbox in enumerate(manifest.hitboxes):
-        if hitbox.is_capsule and hitbox.to is None:
+        if hitbox.is_capsule and hitbox.far is None:
             msg = 'shape = "capsule" but no `to`: say which you mean.'
             out.append(_finding("error", "HITBOX_CAPSULE_NO_END", f"hitbox[{index}]", msg))
     for index, attack in enumerate(manifest.attacks):

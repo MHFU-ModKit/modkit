@@ -146,7 +146,7 @@ def test_tigrex_travel(mhfu_data: Path) -> None:
     assert any(travel > 100 for travel in travels.values()) and any(
         travel < 1 for travel in travels.values()
     )
-    best = max(scene.clips, key=lambda c: travels[c.slot])
+    best = max(scene.clips, key=lambda clip: travels[clip.slot])
     frames = np.linspace(0.0, best.frames, 20)
 
     def drift(strip: bool) -> float:

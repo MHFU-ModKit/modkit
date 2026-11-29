@@ -14,10 +14,10 @@ class Clock:
     """`time.monotonic`, moved by the checks themselves."""
 
     def __init__(self) -> None:
-        self.t = 0.0
+        self.time = 0.0
 
     def __call__(self) -> float:
-        return self.t
+        return self.time
 
 
 class Doc:
@@ -28,7 +28,7 @@ class Doc:
 
     def findings(self) -> list[Finding]:
         self.calls += 1
-        self.clock.t += self.cost
+        self.clock.time += self.cost
         return []
 
 
@@ -102,7 +102,7 @@ def test_a_check_that_fails_says_so_and_a_slow_failure_backs_off_too(clock: Cloc
     class Bad(Doc):
         def findings(self) -> list[Finding]:
             self.calls += 1
-            self.clock.t += self.cost
+            self.clock.time += self.cost
             raise ValueError("no")
 
     findings_store, bad = Findings(), Bad(clock, 0.4)

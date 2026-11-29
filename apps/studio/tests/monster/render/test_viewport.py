@@ -46,7 +46,7 @@ def test_reference_beside_the_port(viewport: Any, rig: Scene, lit: Lit) -> None:
     ref = monster_viewport.set_reference(rig)
     assert ref.offset[0] > alone.radius and ref.offset[1] == ref.offset[2] == 0
     both = monster_viewport.bounds()
-    assert both.radius > alone.radius and both.hi[0] > alone.hi[0]
+    assert both.radius > alone.radius and both.high[0] > alone.high[0]
     monster_viewport.draw()
     assert lit(monster_viewport.target.read(), monster_viewport.background) > lit_alone
     monster_viewport.play_reference_clip(rig.clip(2), 0.0)
@@ -62,7 +62,7 @@ def test_reference_beside_the_port(viewport: Any, rig: Scene, lit: Lit) -> None:
     assert ref.strip_root and monster_viewport.strip_root
     monster_viewport.clear_reference(frame_camera=True)
     assert monster_viewport.reference is None and np.allclose(
-        monster_viewport.bounds().hi, monster_viewport.mesh.bounds.hi
+        monster_viewport.bounds().high, monster_viewport.mesh.bounds.high
     )
 
 

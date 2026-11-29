@@ -34,7 +34,7 @@ def button(document_panel: DocumentPanel, text: str) -> QPushButton:
 
 
 def folder(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(path))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(path))
 
 
 def test_no_data(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -78,12 +78,12 @@ def test_save_as_and_open(
     assert workspace.session is not None
     workspace.session.push([dict(TEXTURE)])
     workspace.sync_renderer()
-    studio.ask_path = lambda w: tmp_path / "a" / "map.toml"  # the window's part
+    studio.ask_path = lambda workspace: tmp_path / "a" / "map.toml"  # the window's part
     studio.save()
     document_panel.sync()
     assert (tmp_path / "a" / "st139.json").is_file() and document_panel.name.text() == "a"
     assert document_panel.where.text() == plain(str(tmp_path / "a"))
-    monkeypatch.setattr(dialogs, "ask_open", lambda *a: tmp_path / "a")
+    monkeypatch.setattr(dialogs, "ask_open", lambda *args: tmp_path / "a")
     workspace.load_stage(98)
     dialogs.open_document(document_panel, studio)
     assert "opened" in studio.message and workspace.doc.directory == tmp_path / "a"

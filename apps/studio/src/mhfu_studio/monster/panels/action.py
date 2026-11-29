@@ -123,9 +123,9 @@ def matches(row: ActionRow, needle: str) -> bool:
 
 
 class ActionsPanel(kit.Panel):
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         act = studio.act
         self._picker_for: object = None
         self._name_for: object = None
@@ -136,7 +136,9 @@ class ActionsPanel(kit.Panel):
             "Base monster beside",
             tip="Stands the base monster's own model beside yours, playing its own anim for the"
             " picked action from the same frame: what the action really looks like",
-            on=lambda on: act("base monster beside", lambda: ws.set_show_host(on))(),
+            on=lambda checked: act(
+                "base monster beside", lambda: workspace.set_show_host(checked)
+            )(),
         )
         self.no_intel = kit.Alert()
 
@@ -146,7 +148,7 @@ class ActionsPanel(kit.Panel):
             " an action like (1,4), or a kind like 'idle'",
             placeholder="Filter: name, anim, (1,4) or kind",
         )
-        self.filter.textChanged.connect(lambda _t: self.sync())
+        self.filter.textChanged.connect(lambda _: self.sync())
         self.count = kit.label(role="muted", wrap=False)
         self.table = kit.Table(
             ["Action", "Plays now", "Hits", "Timing"], tip=ROWS_TIP, swatch_column=1
@@ -169,7 +171,7 @@ class ActionsPanel(kit.Panel):
             "Remove the move",
             tip="Deletes this move from the manifest: the action plays the base monster's anim"
             " in your port again",
-            on=act("remove move", ws.unbind),
+            on=act("remove move", workspace.unbind),
             icon="ph.link-break",
         )
         self.name = kit.text_field(
@@ -185,7 +187,7 @@ class ActionsPanel(kit.Panel):
             tip="Shows only the clips whose anim #, name, kind or label has this text",
             placeholder="Filter clips",
         )
-        self.clip_filter.textChanged.connect(lambda _t: self.sync())
+        self.clip_filter.textChanged.connect(lambda _: self.sync())
         self.clips = kit.Table(
             ["Anim", "Clip", "Kind", "Frames"],
             tip="Your clips; click one to watch it on this action from its first frame",
@@ -259,7 +261,7 @@ class ActionsPanel(kit.Panel):
             tip="Every action of the base monster as a graph and a table, the code behind the"
             " picked one, and another monster's actions to compare"
         )
-        self.more.toggle.toggled.connect(lambda _on: self.sync())
+        self.more.toggle.toggled.connect(lambda _: self.sync())
         self._build_more()
 
         page = QWidget()
@@ -290,12 +292,14 @@ class ActionsPanel(kit.Panel):
         self.poll.timeout.connect(self.sync)
 
     def _build_more(self) -> None:
-        workspace, act = self.ws, self.studio.act
+        workspace, act = self.workspace, self.studio.act
         self.species = kit.choice(
             [],
             tip="Whose actions the graph and the table read. Your base monster's are the ones"
             " the game runs for your port; another one is for comparing, not for moves.",
-            on=lambda sp: act("browse", lambda: workspace.browse_species(int(sp)))(),
+            on=lambda species_id: act(
+                "browse", lambda: workspace.browse_species(int(species_id))
+            )(),
         )
         self._species_key: object = None
         self._choices = species_choices(workspace)
@@ -304,7 +308,7 @@ class ActionsPanel(kit.Panel):
             "Compare the monsters",
             tip="Every MHFU monster's actions side by side: which base monster gives your port"
             " the most to work with",
-            on=lambda on: self.sync(),
+            on=lambda _: self.sync(),
         )
         self.hosts_wait = kit.label(
             "Reading every monster's actions (once, then kept)…", role="muted"
@@ -314,14 +318,16 @@ class ActionsPanel(kit.Panel):
             tip="Click a monster to read its actions. Timed actions wait for clip frames; timer"
             " ones end on a countdown. Hidden: groups whose actions the studio cannot list.",
         )
-        self.hosts.picked.connect(lambda sp: act("browse", lambda: workspace.browse_species(sp))())
+        self.hosts.picked.connect(
+            lambda species_id: act("browse", lambda: workspace.browse_species(species_id))()
+        )
         self.graph = HandOffs(workspace, self.studio)
         self.pairs_filter = kit.text_field(
             tip="Shows only the actions whose row has this text: an action like 1,4, a frame,"
             " where it goes, or 'timer'",
             placeholder="filter actions",
         )
-        self.pairs_filter.textChanged.connect(lambda _t: self.sync())
+        self.pairs_filter.textChanged.connect(lambda _: self.sync())
         self.pairs_count = kit.label(role="muted", wrap=False)
         self.pairs = kit.Table(
             ["Action", "Ends", "Checks", "Effects", "Then"],
@@ -330,7 +336,7 @@ class ActionsPanel(kit.Panel):
         )
         self._pairs_key: object = None
         self.pairs.picked.connect(
-            lambda pr: act("pick action", lambda: workspace.select_action(*pr))()
+            lambda pair: act("pick action", lambda: workspace.select_action(*pair))()
         )
         self.handler = kit.label(role="mono", selectable=True)
         self.handler.setToolTip("Where the action's code is in the game, and the anims it names")
@@ -339,7 +345,7 @@ class ActionsPanel(kit.Panel):
         self.show_findings = kit.check(
             "Every finding",
             tip="Every check on the picked action against its clip, with what it means",
-            on=lambda on: self.sync(),
+            on=lambda _: self.sync(),
         )
         self.findings = QWidget()
         self.findings_lay = QVBoxLayout(self.findings)
@@ -349,7 +355,7 @@ class ActionsPanel(kit.Panel):
             "Effects of no action",
             tip="The base monster's timed effects that no action is known to fire; joints are"
             " the base monster's",
-            on=lambda on: self.sync(),
+            on=lambda _: self.sync(),
         )
         self.effects = kit.Table(
             ["Effect", "Joint", "Frame"], tip="Hover a row: what that joint is on your skeleton"
@@ -384,7 +390,7 @@ class ActionsPanel(kit.Panel):
         if not isinstance(key, tuple):
             return
         main, sub, move = key
-        workspace = self.ws
+        workspace = self.workspace
 
         def run() -> None:
             if not workspace.browsing_the_host and workspace.host_species is not None:
@@ -395,13 +401,13 @@ class ActionsPanel(kit.Panel):
 
     def _preview(self, slot: object) -> None:
         if isinstance(slot, int):
-            self.studio.act(f"try anim {slot}", lambda: self.ws.play_slot(slot))()
+            self.studio.act(f"try anim {slot}", lambda: self.workspace.play_slot(slot))()
 
     def _use(self) -> None:
         """Binds the clip on screen; the list closes once it is in the manifest."""
-        before = self.ws.manifest
-        self.studio.act("use clip", lambda: self.ws.bind_move())()
-        if self.ws.manifest is not before:
+        before = self.workspace.manifest
+        self.studio.act("use clip", lambda: self.workspace.bind_move())()
+        if self.workspace.manifest is not before:
             self._open_picker(False)
 
     def _open_picker(self, show: bool) -> None:
@@ -411,14 +417,14 @@ class ActionsPanel(kit.Panel):
 
     def _rename(self) -> None:
         new = self.name.text().strip()
-        if new and new != self.ws.move:
-            self.studio.act("rename move", lambda: self.ws.rename_move(new))()
+        if new and new != self.workspace.move:
+            self.studio.act("rename move", lambda: self.workspace.rename_move(new))()
 
     def _copy(self) -> None:
-        manifest = self.ws.manifest
+        manifest = self.workspace.manifest
         text = "" if manifest is None else actions.lua_moves(manifest)
         if not text:
-            self.ws.message = "no moves to copy yet: use a clip for an action first"
+            self.workspace.message = "no moves to copy yet: use a clip for an action first"
             return
         QGuiApplication.clipboard().setText(text + "\n")
         count = (
@@ -426,12 +432,14 @@ class ActionsPanel(kit.Panel):
             if manifest is None
             else sum(move_def.pair is not None for move_def in manifest.moves.values())
         )
-        self.ws.message = f"copied {count} moves as Lua: paste them into your mod's P.define{{…}}"
+        self.workspace.message = (
+            f"copied {count} moves as Lua: paste them into your mod's P.define{{…}}"
+        )
 
     # ---- sync -------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         manifest = workspace.manifest
         self.pages.show_page(manifest is not None)
         if manifest is None:
@@ -453,7 +461,7 @@ class ActionsPanel(kit.Panel):
             self.poll.stop()
 
     def _sync_rows(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         rows = workspace.action_rows()
         needle = self.filter.text().strip().lower()
         shown = [row for row in rows if not needle or matches(row, needle)]
@@ -470,7 +478,7 @@ class ActionsPanel(kit.Panel):
 
     def _selected_key(self, rows: list[ActionRow]) -> object:
         """The row of the picked action: its own, or the one it is listed alike under."""
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.pair is None:
             return None
         for row in rows:
@@ -481,7 +489,7 @@ class ActionsPanel(kit.Panel):
         return None
 
     def _sync_picked(self) -> None:
-        workspace, manifest, pair = self.ws, self.ws.manifest, self.ws.pair
+        workspace, manifest, pair = self.workspace, self.workspace.manifest, self.workspace.pair
         self.picked.setVisible(pair is not None)
         if pair is None or manifest is None:
             self.picker.setVisible(False)
@@ -502,7 +510,7 @@ class ActionsPanel(kit.Panel):
         alignment = workspace.alignment
         self.headline.setText("" if alignment is None else plain(alignment.headline))
         self.headline.setVisible(alignment is not None)
-        viewport = workspace.vp
+        viewport = workspace.viewport
         on_screen = None if viewport is None or viewport.clip is None else viewport.clip.slot
         trying = host and on_screen is not None and on_screen != now.slot
         self.preview.setVisible(trying)
@@ -533,7 +541,7 @@ class ActionsPanel(kit.Panel):
     def _refusal(self, alignment: Alignment | None) -> str:
         """Why no clip can be used here: another monster's action, or one the game never
         enters (`allow_unentered` belongs in the file, beside the reason)."""
-        workspace = self.ws
+        workspace = self.workspace
         if not workspace.browsing_the_host:
             return (
                 f"These are {species.label(workspace.browsing_species)}'s actions, for comparing: "
@@ -547,7 +555,7 @@ class ActionsPanel(kit.Panel):
         return ""
 
     def _sync_picker(self, on_screen: int | None, plays: int | None, bound: bool) -> None:
-        workspace, scene = self.ws, self.ws.scene
+        workspace, scene = self.workspace, self.workspace.scene
         if scene is None:
             return
         cov = workspace.vocabulary().coverage
@@ -578,7 +586,7 @@ class ActionsPanel(kit.Panel):
 
     def _hits(self, alignment: Alignment | None) -> None:
         """What the action hits with: the attack records its code spawns, and their groups."""
-        workspace = self.ws
+        workspace = self.workspace
         pair_intel = None if alignment is None else alignment.pair
         host = workspace.host_attacks()
         recs = (
@@ -643,7 +651,7 @@ class ActionsPanel(kit.Panel):
             for finding in found
             if finding.level != "info" and finding.code not in EVERYWHERE
         ]
-        first = max(bad, key=lambda f: f.level == "error", default=None)
+        first = max(bad, key=lambda finding: finding.level == "error", default=None)
         self.dots.setVisible(first is not None)
         if first is not None and alignment is not None:
             self.dots.setText(plain(first.message))
@@ -651,7 +659,7 @@ class ActionsPanel(kit.Panel):
             self.dots.set_level(worst(bad))
 
     def _sync_more(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         self._sync_species()
         intel = workspace.intel
         self.graph.sync()
@@ -694,7 +702,7 @@ class ActionsPanel(kit.Panel):
             self.effects.fit(6)
 
     def _sync_species(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         ids, cur, host_species = self._choices, workspace.browsing_species, workspace.host_species
         if (tuple(ids), host_species) != self._species_key:
             self._species_key = (tuple(ids), host_species)
@@ -757,28 +765,29 @@ class ActionsPanel(kit.Panel):
                 levels=["warning" if pair_intel.budget.gated else None for pair_intel in shown],
             )
             self.pairs_count.setText(
-                f"{len(shown)} of {len(intel)} actions of {species.label(self.ws.browsing_species)}"
+                f"{len(shown)} of {len(intel)} actions of "
+                f"{species.label(self.workspace.browsing_species)}"
             )
         self.pairs.fit(ROWS)
-        self.pairs.select_data(self.ws.pair)
+        self.pairs.select_data(self.workspace.pair)
 
     def _then(self, alignment: Alignment | None) -> None:
         """Where the GAME goes after this action, beside what the move DECLARES."""
-        workspace, act = self.ws, self.studio.act
+        workspace, act = self.workspace, self.studio.act
         pair_intel = None if alignment is None else alignment.pair
         nxt = () if pair_intel is None or not pair_intel.next else tuple(pair_intel.next)
 
         def build() -> list[QWidget]:
             out: list[QWidget] = [kit.label("When it ends, the game goes to", role="muted")]
             for entry in nxt:
-                tgt = "/".join(f"({main},{sub})" for main, sub in entry.to) or "?"
+                tgt = "/".join(f"({main},{sub})" for main, sub in entry.targets) or "?"
                 button = kit.button(
                     tgt,
                     tip=plain(f"Picks {tgt}, the action this one goes to: {entry}"),
                     on=act(
                         "then",
-                        partial(workspace.select_action, *entry.to[0])
-                        if entry.to
+                        partial(workspace.select_action, *entry.targets[0])
+                        if entry.targets
                         else lambda: None,
                     ),
                 )

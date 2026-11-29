@@ -259,9 +259,9 @@ def chain_pairs(pair: Callable[..., dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def sphere(
-    bone: int, part: int = 0, row: int = 0, radius: float = 20.0, **kw: Any
+    bone: int, part: int = 0, row: int = 0, radius: float = 20.0, **kwargs: Any
 ) -> dict[str, Any]:
-    return {"bone": bone, "part": part, "hitzone_row": row, "radius": radius, **kw}
+    return {"bone": bone, "part": part, "hitzone_row": row, "radius": radius, **kwargs}
 
 
 PARTS = {
@@ -481,14 +481,14 @@ def end(kind: int = 1) -> ir.Insn:
 
 
 def routine(name: str, *body: ir.Node, address: int) -> ir.Routine:
-    return ir.Routine(name, list(body), va=address)
+    return ir.Routine(name, list(body), address=address)
 
 
 def header(name: str, variants: tuple[int, ...], **lists: str | None) -> ir.Header:
     """A header whose fields are the lists named by `slot=table` (base, call, int_0x10, ...)."""
     names = ("base", "call", "walk", "int_0x10", "int_0x20", "stages")
     fields: list[ir.Entry] = [lists.get(list_name) for list_name in names]
-    return ir.Header(name, fields, variants, va=0x3000)
+    return ir.Header(name, fields, variants, address=0x3000)
 
 
 def program() -> ir.Program:
@@ -555,6 +555,6 @@ def brain_ws(
         return decoded_program
 
     monster_workspace.decode_brain = decode
-    monster_workspace.scan_brain = lambda g: {75: 75, 76: 75, 88: 75}
+    monster_workspace.scan_brain = lambda game: {75: 75, 76: 75, 88: 75}
     yield monster_workspace
     monster_workspace.close()

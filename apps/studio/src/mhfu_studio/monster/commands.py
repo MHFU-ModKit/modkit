@@ -192,9 +192,9 @@ def _intel_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _intel(args: argparse.Namespace, species: int) -> SpeciesIntel | None:
-    from mhfu_studio.monster import species as sp
+    from mhfu_studio.monster import species as monster_species
 
-    return sp.find(species, args.intel, args.data)
+    return monster_species.find(species, args.intel, args.data)
 
 
 def _games(args: argparse.Namespace) -> Data:
@@ -241,7 +241,7 @@ def run_scene(args: argparse.Namespace) -> int:
         for group in scene.groups:
             tex = "-" if group.texture is None else group.texture
             print(
-                f"  {group.index:4d} {group.n_vertices:6d} {group.n_faces:5d} {tex!s:>4} "
+                f"  {group.index:4d} {group.vertex_count:6d} {group.face_count:5d} {tex!s:>4} "
                 f"{group.skin.joints.shape[1]:5d}"
             )
     if args.clips:
@@ -460,7 +460,7 @@ def run_push(args: argparse.Namespace) -> int:
     if args.dry:
         for write in runtime.plan(manifest, host, source).writes:
             print(
-                f"0x{write.at:08X} {len(write.data):5d} B  {write.what}  ({len(write.guards)} "
+                f"0x{write.address:08X} {len(write.data):5d} B  {write.what}  ({len(write.guards)} "
                 "guard(s))"
             )
         return 0

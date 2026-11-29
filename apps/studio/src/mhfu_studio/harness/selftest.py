@@ -87,7 +87,7 @@ def box(low: tuple[float, float, float], high: tuple[float, float, float]) -> Ge
 def geometry() -> dict[str, Geometry]:
     """The scene's batches: `solid` and `glass` are triangles, `wire` lines, `dots` points."""
     solid = concat(box((-0.5, 0.0, -0.5), (0.5, 1.0, 0.5)), box((0.7, 0.0, -1.1), (1.1, 1.4, -0.7)))
-    extent = float(BOUNDS.hi[0])
+    extent = float(BOUNDS.high[0])
     quad = [
         (-extent, 0, -extent),
         (extent, 0, -extent),
@@ -151,5 +151,5 @@ def render(
     ctx: moderngl.Context | None = None, size: tuple[int, int] = (480, 320), samples: int = 4
 ) -> Shots:
     """Every view in `VIEWS`."""
-    with offscreen(lambda c: Selftest(c, size, samples), ctx) as viewport:
+    with offscreen(lambda context: Selftest(context, size, samples), ctx) as viewport:
         return views(viewport, VIEWS)

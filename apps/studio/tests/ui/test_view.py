@@ -54,8 +54,8 @@ def test_keys(qapp: object) -> None:
 
 def test_press_holds_orbit(qtbot: Any) -> None:
     workspace = FakeWorkspace()
-    workspace.vp = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
-    cam = workspace.vp.camera
+    workspace._viewport = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
+    cam = workspace.viewport.camera
     gl_view = view.GLView(Studio([workspace]))
     qtbot.addWidget(gl_view)
     gl_view.resize(300, 200)
@@ -80,12 +80,12 @@ def test_press_holds_orbit(qtbot: Any) -> None:
 
 def test_wheel_dollies(qtbot: Any) -> None:
     workspace = FakeWorkspace()
-    workspace.vp = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
+    workspace._viewport = SimpleNamespace(camera=OrbitCamera())  # type: ignore[assignment]
     gl_view = view.GLView(Studio([workspace]))
     qtbot.addWidget(gl_view)
-    before = workspace.vp.camera.distance
+    before = workspace.viewport.camera.distance
     gl_view.wheelEvent(wheel(120))
-    assert workspace.vp.camera.distance != before
+    assert workspace.viewport.camera.distance != before
 
 
 def test_keys_reach_workspace(qtbot: Any) -> None:

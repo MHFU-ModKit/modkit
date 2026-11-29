@@ -24,14 +24,14 @@ LEVERS = ("power", "element", "volume")
 
 
 def hitbox_of(sphere: HitSphere, set_index: int, label: str = "") -> Hitbox:
-    capsule = sphere.is_capsule and sphere.b is not None
+    capsule = sphere.is_capsule and sphere.far is not None
     return Hitbox(
         bone=sphere.bone,
         radius=sphere.radius,
         set=set_index,
         shape="capsule" if capsule else "sphere",
-        offset=list(sphere.a),
-        to=list(sphere.b) if capsule and sphere.b is not None else None,
+        offset=list(sphere.offset),
+        far=list(sphere.far) if capsule and sphere.far is not None else None,
         flags=sphere.flags,
         label=label,
     )
@@ -41,40 +41,40 @@ class AttackSession:
     """Hitbox and attack-record edits on a document, each one undo step. `capacities` maps a set
     to the records that fit in place; a set missing from it is not checked."""
 
-    _FIELDS = ("bone", "radius", "set", "shape", "offset", "to", "flags", "label")
+    _FIELDS = ("bone", "radius", "set", "shape", "offset", "far", "flags", "label")
 
     def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
-        self.n_bones = bone_count
+        self.bone_count = bone_count
         self.capacities: dict[int, int] = {}
 
     @property
-    def m(self) -> Manifest:
+    def manifest(self) -> Manifest:
         return self.doc.manifest
 
     def volumes(self) -> list[Hitbox]:
-        return list(self.m.hitboxes)
+        return list(self.manifest.hitboxes)
 
     def sets(self) -> list[int]:
-        return sorted({hitbox.set for hitbox in self.m.hitboxes})
+        return sorted({hitbox.set for hitbox in self.manifest.hitboxes})
 
     def volumes_of(self, set_index: int) -> list[tuple[int, Hitbox]]:
         """`(index into volumes(), volume)` for one set."""
         return [
             (hitbox_index, hitbox)
-            for hitbox_index, hitbox in enumerate(self.m.hitboxes)
+            for hitbox_index, hitbox in enumerate(self.manifest.hitboxes)
             if hitbox.set == set_index
         ]
 
     def volume_changed(self, index: int) -> bool:
         saved = self.doc.saved_manifest.hitboxes
-        return index >= len(saved) or saved[index] != self.m.hitboxes[index]
+        return index >= len(saved) or saved[index] != self.manifest.hitboxes[index]
 
     def attack(self, id: int) -> Attack | None:
-        return next((attack for attack in self.m.attacks if attack.id == id), None)
+        return next((attack for attack in self.manifest.attacks if attack.id == id), None)
 
     def attacks(self) -> list[Attack]:
-        return sorted(self.m.attacks, key=lambda a: a.id)
+        return sorted(self.manifest.attacks, key=lambda attack: attack.id)
 
     def over_capacity(self, set_index: int) -> int:
         cap = self.capacities.get(set_index)
@@ -90,7 +90,7 @@ class AttackSession:
     def edit_volume(self, index: int, **fields: Any) -> Hitbox:
         cur = self._volume(index)
         new = dataclasses.replace(cur, **volume_fields(cur, fields, self._FIELDS))
-        self.doc.edit(lambda m: m.hitboxes.__setitem__(index, new))
+        self.doc.edit(lambda draft: draft.hitboxes.__setitem__(index, new))
         return new
 
     def scale_volume(self, index: int, factor: float) -> Hitbox:
@@ -98,33 +98,33 @@ class AttackSession:
 
     def remove_volume(self, index: int) -> None:
         self._volume(index)
-        self.doc.edit(lambda m: m.hitboxes.__delitem__(index))
+        self.doc.edit(lambda draft: draft.hitboxes.__delitem__(index))
 
     def keep_only(self, index: int) -> int:
         """Drop every other volume of the same set (the other sets are other attacks)."""
         volume_set = self._volume(index).set
         keep = [
             hitbox
-            for hitbox_index, hitbox in enumerate(self.m.hitboxes)
+            for hitbox_index, hitbox in enumerate(self.manifest.hitboxes)
             if hitbox.set != volume_set or hitbox_index == index
         ]
-        gone = len(self.m.hitboxes) - len(keep)
-        self.doc.edit(lambda m: setattr(m, "hitboxes", keep))
+        gone = len(self.manifest.hitboxes) - len(keep)
+        self.doc.edit(lambda draft: setattr(draft, "hitboxes", keep))
         return gone
 
     def add_volume(self, hitbox: Hitbox) -> int:
         hitbox = dataclasses.replace(
             hitbox, **volume_fields(hitbox, dataclasses.asdict(hitbox), self._FIELDS)
         )
-        self.doc.edit(lambda m: m.hitboxes.append(hitbox))
-        return len(self.m.hitboxes) - 1
+        self.doc.edit(lambda draft: draft.hitboxes.append(hitbox))
+        return len(self.manifest.hitboxes) - 1
 
     def drop_set(self, set_index: int) -> int:
         """Remove the port's volumes of one set: the host's stands at runtime."""
-        keep = [hitbox for hitbox in self.m.hitboxes if hitbox.set != set_index]
-        gone = len(self.m.hitboxes) - len(keep)
+        keep = [hitbox for hitbox in self.manifest.hitboxes if hitbox.set != set_index]
+        gone = len(self.manifest.hitboxes) - len(keep)
         if gone:
-            self.doc.edit(lambda m: setattr(m, "hitboxes", keep))
+            self.doc.edit(lambda draft: setattr(draft, "hitboxes", keep))
         return gone
 
     def adopt_set(
@@ -136,14 +136,14 @@ class AttackSession:
     ) -> VolumeAdoption:
         """Replace the port's volumes of one set with the host's, markers kept in order."""
         new = [hitbox_of(sphere, set_index, label) for sphere in spheres]
-        keep = [hitbox for hitbox in self.m.hitboxes if hitbox.set != set_index] + new
-        self.doc.edit(lambda m: setattr(m, "hitboxes", keep))
+        keep = [hitbox for hitbox in self.manifest.hitboxes if hitbox.set != set_index] + new
+        self.doc.edit(lambda draft: setattr(draft, "hitboxes", keep))
         off = [
             hitbox.bone
             for hitbox in new
             if not hitbox.is_marker
-            and self.n_bones is not None
-            and not 0 <= hitbox.bone < self.n_bones
+            and self.bone_count is not None
+            and not 0 <= hitbox.bone < self.bone_count
         ]
         return VolumeAdoption(len(new), off, source)
 
@@ -172,13 +172,15 @@ class AttackSession:
         """Drop the port's record `id`: the host's stands."""
         if self.attack(id) is not None:
             self.doc.edit(
-                lambda m: setattr(m, "attacks", [attack for attack in m.attacks if attack.id != id])
+                lambda draft: setattr(
+                    draft, "attacks", [attack for attack in draft.attacks if attack.id != id]
+                )
             )
 
     def _volume(self, index: int) -> Hitbox:
-        if not 0 <= index < len(self.m.hitboxes):
-            raise ManifestError(f"no volume {index}: the list has {len(self.m.hitboxes)}")
-        return self.m.hitboxes[index]
+        if not 0 <= index < len(self.manifest.hitboxes):
+            raise ManifestError(f"no volume {index}: the list has {len(self.manifest.hitboxes)}")
+        return self.manifest.hitboxes[index]
 
 
 def summarise(manifest: Manifest, host_records: int | None = None) -> list[str]:

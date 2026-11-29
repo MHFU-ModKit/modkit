@@ -27,8 +27,7 @@ from mhfu.em.script.graph import (
 )
 from mhfu.em.script.opcodes import FIRST_DEEP, LISTS
 from mhfu.files import Extracted
-from mhfu_studio.monster import brain
-from mhfu_studio.monster import brain_graph as bg
+from mhfu_studio.monster import brain, brain_graph
 from mhfu_studio.monster.brain_graph import IN, OUT, Scene
 
 from .conftest import program
@@ -111,7 +110,7 @@ def within(inner: Rect, outer: Rect, eps: float = 0.01) -> bool:
     )
 
 
-def runs_through(start_point: bg.Point, end_point: bg.Point, rect: Rect) -> bool:
+def runs_through(start_point: brain_graph.Point, end_point: brain_graph.Point, rect: Rect) -> bool:
     segment = (
         min(start_point[0], end_point[0]),
         min(start_point[1], end_point[1]),
@@ -154,9 +153,12 @@ def problems(scene: Scene) -> list[str]:
             out.append(f"frames {frame.id} {other_frame.id} overlap")
     for wire in scene.wires:
         first_box, second_box = box_by_id[wire.src], box_by_id[wire.dst]
-        if abs(wire.points[0][1] - (first_box.at[1] + first_box.size[1])) > 0.01:
+        if abs(wire.points[0][1] - (first_box.position[1] + first_box.size[1])) > 0.01:
             out.append(f"wire {wire.src} {wire.dst} starts off its node")
-        if wire.kind is not EdgeKind.LOOP and abs(wire.points[-1][1] - second_box.at[1]) > 0.01:
+        if (
+            wire.kind is not EdgeKind.LOOP
+            and abs(wire.points[-1][1] - second_box.position[1]) > 0.01
+        ):
             out.append(f"wire {wire.src} {wire.dst} ends off its node")
         for start_point, end_point in itertools.pairwise(wire.points):
             if start_point[0] != end_point[0] and start_point[1] != end_point[1]:
@@ -173,20 +175,29 @@ def problems(scene: Scene) -> list[str]:
 
 def test_a_scope_is_a_column_with_arms_to_its_right() -> None:
     brain_program = toy({"base_0": nested()})
-    scene = bg.scene(graph(brain_program))
+    scene = brain_graph.scene(graph(brain_program))
     assert problems(scene) == []
     outer, pick, close = (node.id for node in first(brain_program).body)
     box_by_id = {box.id: box for box in scene.nodes}
     spine = [ENTRY, outer, join_id(outer), pick, join_id(pick), close]
     assert [node_id for node_id in box_by_id if node_id in spine] == spine
-    assert len({box_by_id[node_id].at[0] for node_id in spine}) == 1  # one column, top to bottom
-    y_values = [box_by_id[node_id].at[1] for node_id in spine]
+    assert (
+        len({box_by_id[node_id].position[0] for node_id in spine}) == 1
+    )  # one column, top to bottom
+    y_values = [box_by_id[node_id].position[1] for node_id in spine]
     assert y_values == sorted(y_values) and len(set(y_values)) == len(y_values)
     frames = {frame.id: frame for frame in scene.frames}
     then = frames[head_key(outer)]
-    assert then.title == "then" and then.at[0] > box_by_id[outer].at[0] + box_by_id[outer].size[0]
-    assert then.at[1] > box_by_id[outer].at[1] + box_by_id[outer].size[1]  # under the block
-    assert box_by_id[join_id(outer)].at[1] >= then.at[1] + then.size[1]  # its join under them
+    assert (
+        then.title == "then"
+        and then.position[0] > box_by_id[outer].position[0] + box_by_id[outer].size[0]
+    )
+    assert (
+        then.position[1] > box_by_id[outer].position[1] + box_by_id[outer].size[1]
+    )  # under the block
+    assert (
+        box_by_id[join_id(outer)].position[1] >= then.position[1] + then.size[1]
+    )  # its join under them
     assert [frame.title for frame in scene.frames if frame.depth == 1] == [
         "then",
         "else",
@@ -196,20 +207,20 @@ def test_a_scope_is_a_column_with_arms_to_its_right() -> None:
     inner = frames[head_key(block(block(first(brain_program).body[0]).head[0]).id)]
     assert inner.depth == 2 and within(inner.rect, then.rect) and set(inner.nodes) < set(then.nodes)
     assert (
-        scene.size[1] >= box_by_id[close].at[1] + box_by_id[close].size[1]
-        and scene.size[0] >= then.at[0] + then.size[0]
+        scene.size[1] >= box_by_id[close].position[1] + box_by_id[close].size[1]
+        and scene.size[0] >= then.position[0] + then.size[0]
     )
 
 
 def test_the_layout_is_the_same_every_time() -> None:
-    first_scene = bg.scene(graph(toy({"base_0": nested()})))
-    second_scene = bg.scene(graph(toy({"base_0": nested()})))
+    first_scene = brain_graph.scene(graph(toy({"base_0": nested()})))
+    second_scene = brain_graph.scene(graph(toy({"base_0": nested()})))
     assert first_scene == second_scene
 
 
 def test_ports_and_wires() -> None:
     brain_program = toy({"base_0": nested()})
-    scene = bg.scene(graph(brain_program))
+    scene = brain_graph.scene(graph(brain_program))
     outer, pick, close = (node.id for node in first(brain_program).body)
     box_by_id = {box.id: box for box in scene.nodes}
     assert box_by_id[ENTRY].inputs == () and box_by_id[ENTRY].outputs == (OUT,)
@@ -238,7 +249,7 @@ def test_a_summary_does_not_repeat_the_title() -> None:
     )
     got = {
         box.id: (box.title, box.summary)
-        for box in bg.scene(graph(brain_program)).nodes
+        for box in brain_graph.scene(graph(brain_program)).nodes
         if box.id != ENTRY
     }
     assert list(got.values()) == [
@@ -260,7 +271,7 @@ def test_a_block_over_the_threshold_is_one_node(count: int, collapse: int, compa
     brain_program = toy({"base_0": [target_block, end()]})
     routine_graph = graph(brain_program)
     assert routine_graph.nodes[target_block.id].size == count + 1  # type: ignore[union-attr]
-    scene = bg.scene(routine_graph, ROOT, collapse)
+    scene = brain_graph.scene(routine_graph, ROOT, collapse)
     assert problems(scene) == []
     assert scene.box(target_block.id).compact is compact
     assert (join_id(target_block.id) in {x.id for x in scene.nodes}) is not compact
@@ -289,12 +300,12 @@ def test_a_compact_block_opens_as_the_scopes_of_its_ports() -> None:
     routine_graph = graph(brain_program)
     assert [
         (opening.scope, opening.name, opening.size)
-        for opening in bg.scene(routine_graph).box(target_block.id).opens
+        for opening in brain_graph.scene(routine_graph).box(target_block.id).opens
     ] == [
         (head_key(target_block.id), "then", 20),
         (target_block.arms[0].id, "else", 1),
     ]
-    inside = bg.scene(routine_graph, head_key(target_block.id))
+    inside = brain_graph.scene(routine_graph, head_key(target_block.id))
     assert [crumb.label for crumb in inside.crumbs] == ["base_0", "Latch set", "then"]
     assert (
         len(inside.nodes) == 20
@@ -318,11 +329,11 @@ def test_a_compact_block_carries_what_is_inside() -> None:
         ),
     ]
     routine_graph = graph(brain_program)
-    scene = bg.scene(routine_graph, ROOT, findings=found)
+    scene = brain_graph.scene(routine_graph, ROOT, findings=found)
     box = scene.box(target_block.id)
     assert box.compact and box.inner and box.findings == 1 and box.level == "warning"
     assert not box.edited and box.confidence == cat.Confidence.LOW
-    open_ = bg.scene(routine_graph, ROOT, collapse=99, findings=found)
+    open_ = brain_graph.scene(routine_graph, ROOT, collapse=99, findings=found)
     assert not open_.box(target_block.id).compact and open_.box(target_block.id).findings == 0
     assert open_.box(low.id).findings == 1 and open_.box(low.id).confidence == cat.Confidence.LOW
 
@@ -341,7 +352,9 @@ def test_findings_count_on_their_nodes() -> None:
         Finding("error", "D", "d", close.id, "base_9"),  # another routine's
         Finding("error", "F", "f", "nope", "base_0"),
     ]
-    box_by_id = {box.id: box for box in bg.scene(graph(brain_program), findings=found).nodes}
+    box_by_id = {
+        box.id: box for box in brain_graph.scene(graph(brain_program), findings=found).nodes
+    }
     assert (box_by_id[outer.id].findings, box_by_id[outer.id].level) == (2, "error")
     assert (box_by_id[ENTRY].findings, box_by_id[ENTRY].level) == (1, "info")
     assert (box_by_id[close.id].findings, box_by_id[close.id].level) == (0, None)
@@ -352,16 +365,16 @@ def test_edited_and_dead_nodes_are_flagged() -> None:
     head, tail, after = enter(0, 1), end(), enter(9, 9)
     brain_program = toy({"base_0": [head, tail, after]})
     edit.modify(brain_program, head.id, sub=4)
-    scene = bg.scene(graph(brain_program))
+    scene = brain_graph.scene(graph(brain_program))
     box_by_id = {box.id: box for box in scene.nodes}
     assert box_by_id[head.id].edited and not box_by_id[head.id].new and box_by_id[ENTRY].edited
     assert box_by_id[after.id].dead and not box_by_id[tail.id].dead and box_by_id[tail.id].terminal
     assert not any(wire.dst == after.id for wire in scene.wires)  # nothing leads to dead code
-    plain = bg.scene(graph(toy({"base_0": [enter(), end()]})))
+    plain = brain_graph.scene(graph(toy({"base_0": [enter(), end()]})))
     assert not any(box.edited or box.new or box.dead for box in plain.nodes)
     fresh = enter(5, 5)
     edit.insert(brain_program, tail.id, [fresh])
-    assert bg.scene(graph(brain_program)).box(fresh.id).new
+    assert brain_graph.scene(graph(brain_program)).box(fresh.id).new
 
 
 def test_links_are_badges_with_names() -> None:
@@ -375,7 +388,7 @@ def test_links_are_badges_with_names() -> None:
         {"base": ["base_0", "base_1"], "call": ["call_0", None]},
     )
     routine_graph = graph(brain_program)
-    scene = bg.scene(routine_graph, labels={"call_0": "Roar", "base_1": "Chase"})
+    scene = brain_graph.scene(routine_graph, labels={"call_0": "Roar", "base_1": "Chase"})
     box_by_id = {box.id: box for box in scene.nodes}
     (link,) = box_by_id[call.id].links
     assert (link.kind, link.list, link.index, link.target) == ("call", "call", 0, "call_0")
@@ -385,9 +398,10 @@ def test_links_are_badges_with_names() -> None:
     assert empty.links[0].text == "call to call[1]: nothing" and empty.badge == "→ ?"
     assert not any(wire.kind is EdgeKind.LINK for wire in scene.wires)
     assert (
-        box_by_id[ENTRY].title == "base_0" and bg.scene(routine_graph).crumbs[0].label == "base_0"
+        box_by_id[ENTRY].title == "base_0"
+        and brain_graph.scene(routine_graph).crumbs[0].label == "base_0"
     )
-    top = bg.scene(routine_graph, labels={"base_0": "Top loop"})
+    top = brain_graph.scene(routine_graph, labels={"base_0": "Top loop"})
     assert top.box(ENTRY).title == top.crumbs[0].label == "Top loop (base_0)"
 
 
@@ -395,7 +409,7 @@ def test_links_are_badges_with_names() -> None:
 
 
 def test_measured_sizes_place_the_nodes_again() -> None:
-    first_pass = bg.scene(graph(toy({"base_0": nested()})))
+    first_pass = brain_graph.scene(graph(toy({"base_0": nested()})))
     sizes = {
         box.id: (box.size[0] + 40 * (index % 3), box.size[1] + 30 * (index % 2))
         for index, box in enumerate(first_pass.nodes)
@@ -404,7 +418,7 @@ def test_measured_sizes_place_the_nodes_again() -> None:
     assert problems(second) == [] and second.nodes != first_pass.nodes
     assert {box.id: box.size for box in second.nodes} == sizes
     assert second.size[0] > first_pass.size[0] and second.size[1] > first_pass.size[1]
-    assert bg.plan(first_pass.plan.rg).place(sizes) == second
+    assert brain_graph.plan(first_pass.plan.routine_graph).place(sizes) == second
     some = first_pass.placed({ENTRY: (400.0, 90.0)})  # a node not drawn yet keeps the estimate
     assert (
         some.box(ENTRY).size == (400.0, 90.0) and some.box("n1").size == first_pass.box("n1").size
@@ -415,7 +429,7 @@ def test_measured_sizes_place_the_nodes_again() -> None:
 def test_a_repeat_loops_back() -> None:
     body, empty = edit.repeat(3, [enter(1, 1), enter(1, 2)]), edit.repeat(2, [])
     brain_program = toy({"base_0": [body, empty, enter(), end()]})
-    scene = bg.scene(graph(brain_program))
+    scene = brain_graph.scene(graph(brain_program))
     assert problems(scene) == []
     box_by_id = {box.id: box for box in scene.nodes}
     assert box_by_id[body.id].outputs == ("p0", OUT) and join_id(body.id) not in box_by_id
@@ -439,26 +453,26 @@ def test_the_scope_that_holds_a_node() -> None:
     leaf = inner.head[0]
     routine_graph = graph(brain_program)
     assert (
-        bg.scope_of(routine_graph, ENTRY)
-        == bg.scope_of(routine_graph, close.id)
-        == bg.scope_of(routine_graph, outer.id)
+        brain_graph.scope_of(routine_graph, ENTRY)
+        == brain_graph.scope_of(routine_graph, close.id)
+        == brain_graph.scope_of(routine_graph, outer.id)
         == ROOT
     )
-    assert bg.scope_of(routine_graph, join_id(outer.id)) == ROOT
-    assert bg.scope_of(routine_graph, inner.id) == head_key(outer.id)
-    assert bg.scope_of(routine_graph, join_id(inner.id)) == head_key(outer.id)
-    assert bg.scope_of(routine_graph, leaf.id) == head_key(inner.id)
+    assert brain_graph.scope_of(routine_graph, join_id(outer.id)) == ROOT
+    assert brain_graph.scope_of(routine_graph, inner.id) == head_key(outer.id)
+    assert brain_graph.scope_of(routine_graph, join_id(inner.id)) == head_key(outer.id)
+    assert brain_graph.scope_of(routine_graph, leaf.id) == head_key(inner.id)
     arm = block(outer).arms[0].id
-    assert bg.scope_of(routine_graph, arm) == arm and bg.scope_of(
+    assert brain_graph.scope_of(routine_graph, arm) == arm and brain_graph.scope_of(
         routine_graph, head_key(inner.id)
     ) == head_key(inner.id)
-    assert bg.scope_of(routine_graph, "nope") is None
+    assert brain_graph.scope_of(routine_graph, "nope") is None
     # a scene that draws the node already is where to look; a compact block hides what it holds
-    assert bg.scope_for(routine_graph, leaf.id, ROOT) == ROOT
-    assert bg.scope_for(routine_graph, leaf.id, ROOT, collapse=2) == head_key(inner.id)
-    assert bg.scope_for(routine_graph, leaf.id, head_key(outer.id)) == head_key(outer.id)
-    assert bg.scope_for(routine_graph, close.id, head_key(outer.id)) == ROOT
-    assert bg.scope_for(routine_graph, "nope") is None
+    assert brain_graph.scope_for(routine_graph, leaf.id, ROOT) == ROOT
+    assert brain_graph.scope_for(routine_graph, leaf.id, ROOT, collapse=2) == head_key(inner.id)
+    assert brain_graph.scope_for(routine_graph, leaf.id, head_key(outer.id)) == head_key(outer.id)
+    assert brain_graph.scope_for(routine_graph, close.id, head_key(outer.id)) == ROOT
+    assert brain_graph.scope_for(routine_graph, "nope") is None
 
 
 def test_siblings() -> None:
@@ -466,25 +480,25 @@ def test_siblings() -> None:
     outer, pick, close = first(brain_program).body
     routine_graph = graph(brain_program)
     assert (
-        bg.sibling(routine_graph, ENTRY) == outer.id
-        and bg.sibling(routine_graph, ENTRY, -1) is None
+        brain_graph.sibling(routine_graph, ENTRY) == outer.id
+        and brain_graph.sibling(routine_graph, ENTRY, -1) is None
     )
-    assert [bg.sibling(routine_graph, outer.id, step) for step in (1, 2, 3, -1)] == [
+    assert [brain_graph.sibling(routine_graph, outer.id, step) for step in (1, 2, 3, -1)] == [
         pick.id,
         close.id,
         None,
         None,
     ]
     assert (
-        bg.sibling(routine_graph, close.id) is None
-        and bg.sibling(routine_graph, close.id, -2) == outer.id
+        brain_graph.sibling(routine_graph, close.id) is None
+        and brain_graph.sibling(routine_graph, close.id, -2) == outer.id
     )
     moves = block(outer).head
     assert (
-        bg.sibling(routine_graph, moves[0].id) == moves[1].id
-        and bg.sibling(routine_graph, moves[1].id) is None
+        brain_graph.sibling(routine_graph, moves[0].id) == moves[1].id
+        and brain_graph.sibling(routine_graph, moves[1].id) is None
     )
-    assert bg.sibling(routine_graph, moves[1].id, -1) == moves[0].id
+    assert brain_graph.sibling(routine_graph, moves[1].id, -1) == moves[0].id
 
 
 def test_breadcrumbs() -> None:
@@ -492,10 +506,10 @@ def test_breadcrumbs() -> None:
     outer, pick, _ = first(brain_program).body
     inner = block(outer).head[0]
     routine_graph = graph(brain_program)
-    assert [(crumb.label, crumb.scope, crumb.node) for crumb in bg.scene(routine_graph).crumbs] == [
-        ("base_0", ROOT, None)
-    ]
-    deep = bg.scene(routine_graph, head_key(inner.id), labels={"base_0": "Top"}).crumbs
+    assert [
+        (crumb.label, crumb.scope, crumb.node) for crumb in brain_graph.scene(routine_graph).crumbs
+    ] == [("base_0", ROOT, None)]
+    deep = brain_graph.scene(routine_graph, head_key(inner.id), labels={"base_0": "Top"}).crumbs
     assert [(crumb.label, crumb.scope, crumb.node) for crumb in deep] == [
         ("Top (base_0)", ROOT, None),
         ("Latch set", ROOT, outer.id),
@@ -504,13 +518,15 @@ def test_breadcrumbs() -> None:
         ("then", head_key(inner.id), None),
     ]
     arm = block(pick).arms[1].id
-    assert [(crumb.label, crumb.scope) for crumb in bg.scene(routine_graph, arm).crumbs] == [
+    assert [
+        (crumb.label, crumb.scope) for crumb in brain_graph.scene(routine_graph, arm).crumbs
+    ] == [
         ("base_0", ROOT),
         ("Pick one", ROOT),
         ("8/32", arm),
     ]
     with pytest.raises(KeyError):
-        bg.scene(routine_graph, "nope")
+        brain_graph.scene(routine_graph, "nope")
 
 
 # ---- the outline
@@ -518,7 +534,7 @@ def test_breadcrumbs() -> None:
 
 def test_the_outline_groups_a_header() -> None:
     overview = Projection(program()).overview()
-    out = bg.outline(overview, "h0")
+    out = brain_graph.outline(overview, "h0")
     assert (out.header, out.variants) == ("h0", (0, 1, 2, 3))
     assert [group.name for group in out.groups] == ["Decisions", "Events", "Calls", "Data"]
     box_by_id = {group.name: group for group in out.groups}
@@ -538,7 +554,7 @@ def test_the_outline_groups_a_header() -> None:
         (1, None, "empty"),
     ]
     with pytest.raises(KeyError):
-        bg.outline(overview, "h9")
+        brain_graph.outline(overview, "h9")
 
 
 def test_outline_rows_say_what_a_routine_is() -> None:
@@ -549,7 +565,7 @@ def test_outline_rows_say_what_a_routine_is() -> None:
         Finding("info", "I", "i", None, "r_b"),
     ]
     overview = Projection(brain_program, edited={"n1"}).overview()
-    out = bg.outline(overview, "h0", {"r_a": "Hub", "r_c": "Wait"}, found)
+    out = brain_graph.outline(overview, "h0", {"r_a": "Hub", "r_c": "Wait"}, found)
     first_row, second_row = out.groups[0].rows
     assert (first_row.routine, first_row.label, first_row.text, first_row.nodes) == (
         "r_a",
@@ -587,7 +603,7 @@ def test_outline_rows_say_what_a_routine_is() -> None:
     ] and first_row.reached_from == 0
     assert out.rows("r_a") == [first_row] and out.rows("nope") == []
     # the same routines as another header runs them: its goto leads elsewhere
-    other = bg.outline(overview, "h1")
+    other = brain_graph.outline(overview, "h1")
     assert [row.routine for row in other.groups[0].rows] == ["r_a", "r_d"]
     assert [(crumb.routine, crumb.sites) for crumb in other.rows("r_d")[0].callers] == [("r_a", 1)]
 
@@ -609,7 +625,7 @@ def test_lists_that_name_one_table_are_one() -> None:
     fields[FIRST_DEEP + 1] = fields[FIRST_DEEP + 2] = fields[FIRST_DEEP]  # three fields, one table
     deep = next(
         group
-        for group in bg.outline(Projection(brain_program).overview(), "h0").groups
+        for group in brain_graph.outline(Projection(brain_program).overview(), "h0").groups
         if group.name == "Deep calls"
     )
     assert [(x.table, x.fields, x.label, x.title) for x in deep.lists] == [
@@ -623,9 +639,9 @@ def test_lists_that_name_one_table_are_one() -> None:
 
 def test_routines_only_links_reach_have_a_group_of_their_own() -> None:
     brain_program = toy({"base_0": [edit.insn("call", ir.Sym("spin")), end()], "spin": [end(1)]})
-    out = bg.outline(Projection(brain_program).overview(), "h0")
+    out = brain_graph.outline(Projection(brain_program).overview(), "h0")
     assert [(group.name, [row.routine for row in group.rows]) for group in out.groups[-1:]] == [
-        (bg.UNLISTED, ["spin"])
+        (brain_graph.UNLISTED, ["spin"])
     ]
     assert out.groups[-1].lists == ()
 
@@ -648,7 +664,7 @@ def lift01(game: Extracted) -> ir.Program:
     return brain.decode(game, 1)
 
 
-def every_scope(brain_program: ir.Program, collapse: int = bg.COLLAPSE) -> list[str]:
+def every_scope(brain_program: ir.Program, collapse: int = brain_graph.COLLAPSE) -> list[str]:
     """The problems of every scope of every routine."""
     proj = Projection(brain_program)
     out = []
@@ -657,7 +673,7 @@ def every_scope(brain_program: ir.Program, collapse: int = bg.COLLAPSE) -> list[
         for key in routine_graph.scopes:
             out += [
                 f"{routine.name} {key}: {x}"
-                for x in problems(bg.scene(routine_graph, key, collapse))
+                for x in problems(brain_graph.scene(routine_graph, key, collapse))
             ]
     return out
 
@@ -675,20 +691,20 @@ def test_every_scope_of_em01_lays_out_clean(lift01: ir.Program) -> None:
 def test_em75_scopes_fit_a_view(lift75: ir.Program) -> None:
     proj = Projection(lift75)
     shown = sorted(
-        len(bg.scene(routine_graph, scope).nodes)
+        len(brain_graph.scene(routine_graph, scope).nodes)
         for routine in lift75.routines()
         for routine_graph in [proj.routine(routine.name)]
         for scope in routine_graph.scopes
     )
     assert shown[-1] < 50 and shown[len(shown) // 2] <= 6
-    root = bg.scene(proj.routine("call_3"))
+    root = brain_graph.scene(proj.routine("call_3"))
     assert [box.compact for box in root.nodes].count(True) >= 1 and len(root.nodes) < 15
-    whole = bg.scene(proj.routine("call_3"), collapse=10_000)
+    whole = brain_graph.scene(proj.routine("call_3"), collapse=10_000)
     assert len(whole.nodes) > len(root.nodes) and not any(box.compact for box in whole.nodes)
 
 
 def test_the_em75_outline(lift75: ir.Program) -> None:
-    out = bg.outline(Projection(lift75).overview(), "h0", {"base_0": "Top loop"})
+    out = brain_graph.outline(Projection(lift75).overview(), "h0", {"base_0": "Top loop"})
     names = ["Decisions", "Events", "Calls", "Deep calls", "Routes", "Loops", "Data"]
     assert [group.name for group in out.groups] == names
     box_by_id = {group.name: group for group in out.groups}
@@ -708,14 +724,16 @@ def test_the_em75_outline(lift75: ir.Program) -> None:
     notice = next(row for row in box_by_id["Events"].rows if row.routine == "int_0x20_0")
     assert notice.confidence == cat.Confidence.HIGH and not notice.shared
     assert [len(group.rows) for group in out.groups] == [11, 6, 24, 48, 5, 1, 0]
-    assert bg.UNLISTED not in box_by_id
+    assert brain_graph.UNLISTED not in box_by_id
 
 
 def test_an_edit_shows_in_the_graph_and_the_outline(lift75: ir.Program) -> None:
     base = lift75.item("base_0")
     assert isinstance(base, ir.Routine)
     hub = next(
-        node for node in ir.walk(base.body) if isinstance(node, ir.Insn) and node.op.name == "enter"
+        node
+        for node in ir.walk(base.body)
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     )
     edit_set = EditSet.from_lift(lift75)
     set_args(edit_set, lift75, hub.id, main=3, sub=0)
@@ -727,10 +745,10 @@ def test_an_edit_shows_in_the_graph_and_the_outline(lift75: ir.Program) -> None:
     new = {node.id for node in built.program.nodes() if node.id.startswith("u1.")}
     proj = Projection(built.applied, edited=edited_ids(built.applied))
     routine_graph = proj.routine("base_0")
-    root = bg.scene(routine_graph, ROOT, findings=built.findings)
+    root = brain_graph.scene(routine_graph, ROOT, findings=built.findings)
     assert root.box(ENTRY).edited and any(box.inner for box in root.nodes)
-    scene = bg.scene(
-        routine_graph, bg.scope_of(routine_graph, hub.id) or "", findings=built.findings
+    scene = brain_graph.scene(
+        routine_graph, brain_graph.scope_of(routine_graph, hub.id) or "", findings=built.findings
     )
     assert scene.box(hub.id).edited and not scene.box(hub.id).new
     assert {box.id for box in scene.nodes if box.new} == new and {
@@ -739,7 +757,7 @@ def test_an_edit_shows_in_the_graph_and_the_outline(lift75: ir.Program) -> None:
         hub.id,
         *new,
     }
-    out = bg.outline(proj.overview(), "h0", findings=built.findings)
+    out = brain_graph.outline(proj.overview(), "h0", findings=built.findings)
     assert {row.routine for group in out.groups for row in group.rows if row.edited} == {"base_0"}
     assert every_scope(built.program) == []
 
@@ -759,12 +777,14 @@ def test_timings(fixture: str, request: pytest.FixtureRequest) -> None:
     lift: ir.Program = request.getfixturevalue(fixture)
     header = brain.default_header(lift)
     proj = Projection(lift)
-    big = max(lift.routines(), key=lambda r: sum(1 for _ in ir.walk(r.body))).name
+    big = max(lift.routines(), key=lambda routine: sum(1 for _ in ir.walk(routine.body))).name
     routine_graph = proj.routine(big)
-    one = best(lambda: bg.scene(routine_graph, ROOT))
-    every = best(lambda: [bg.scene(routine_graph, scope) for scope in routine_graph.scopes], 3)
+    one = best(lambda: brain_graph.scene(routine_graph, ROOT))
+    every = best(
+        lambda: [brain_graph.scene(routine_graph, scope) for scope in routine_graph.scopes], 3
+    )
     overview_graph = proj.overview()
-    rows = best(lambda: bg.outline(overview_graph, header))
+    rows = best(lambda: brain_graph.outline(overview_graph, header))
     overview = best(lambda: Projection(lift).overview(), 3)
     print(
         f"\n{fixture}: scene of {big} {one:.1f} ms, its {len(routine_graph.scopes)} scopes "

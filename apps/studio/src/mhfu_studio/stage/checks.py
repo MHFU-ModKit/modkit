@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import numpy as np
 from mhfu import files
-from mhfu import stage as S
+from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhp_formats.fu.stage import Hits, Stage
 from mhp_formats.pmo import Pmo
@@ -45,15 +45,19 @@ class _Floor:
 
     def __init__(self, hits: Hits) -> None:
         tris = [tri for tri in hits.tris if abs(tri.normal[1]) >= 1e-6]
-        self.v = np.asarray([(tri.v0, tri.v1, tri.v2) for tri in tris], np.float64).reshape(
-            -1, 3, 3
-        )
-        self.n = np.asarray([tri.normal for tri in tris], np.float64).reshape(-1, 3)
-        self.d = np.asarray([tri.plane_d for tri in tris], np.float64)
+        self.corners = np.asarray(
+            [(tri.first_vertex, tri.second_vertex, tri.third_vertex) for tri in tris], np.float64
+        ).reshape(-1, 3, 3)
+        self.normals = np.asarray([tri.normal for tri in tris], np.float64).reshape(-1, 3)
+        self.plane_offsets = np.asarray([tri.plane_offset for tri in tris], np.float64)
 
     def heights(self, x: float, z: float) -> np.ndarray:
         """Every floor height under (x, z): the triangles whose xz projection holds it."""
-        vertex_first, vertex_second, vertex_third = self.v[:, 0], self.v[:, 1], self.v[:, 2]
+        vertex_first, vertex_second, vertex_third = (
+            self.corners[:, 0],
+            self.corners[:, 1],
+            self.corners[:, 2],
+        )
 
         def side(start: np.ndarray, end: np.ndarray) -> np.ndarray:
             out: np.ndarray = (x - end[:, 0]) * (start[:, 2] - end[:, 2]) - (
@@ -69,7 +73,7 @@ class _Floor:
             ]
         )
         inside = ~((sides < 0).any(axis=0) & (sides > 0).any(axis=0))
-        normals, offsets = self.n[inside], self.d[inside]
+        normals, offsets = self.normals[inside], self.plane_offsets[inside]
         heights: np.ndarray = -(normals[:, 0] * x + normals[:, 2] * z + offsets) / normals[:, 1]
         return heights
 
@@ -82,13 +86,13 @@ def floor_at(hits: Hits, x: float, z: float, near: float) -> float | None:
 
 def landings(game: Extracted, stages: Iterable[int] = files.STAGES) -> list[Landing]:
     """Every exit of `stages`, its destination checked against the target's floor chunk."""
-    table = S.read_map_table(game)
+    table = mhfu_stage.read_map_table(game)
     floors: dict[int, _Floor | None] = {}
     out = []
     for stage_number in stages:
-        for stage_exit in S.StageOverlay.read(game, stage_number).exits():
+        for stage_exit in mhfu_stage.StageOverlay.read(game, stage_number).exits():
             dest = stage_exit.dest
-            fault = S.exit_fault(stage_number, stage_exit.target, table)
+            fault = mhfu_stage.exit_fault(stage_number, stage_exit.target, table)
             y = None
             if not fault:
                 if stage_exit.target not in floors:
@@ -126,7 +130,7 @@ def census(game: Extracted, stages: Iterable[int] = files.STAGES[1:]) -> dict[in
     """Triangles and stages per surface mask (None: an id past the overlay's table)."""
     out: dict[int | None, Census] = {}
     for stage_number in stages:
-        table = S.StageOverlay.read(game, stage_number).surface_table()
+        table = mhfu_stage.StageOverlay.read(game, stage_number).surface_table()
         stage = StageFile.read(game, stage_number).stage
         if table is None or stage.collision is None:
             continue

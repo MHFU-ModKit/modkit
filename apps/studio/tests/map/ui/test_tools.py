@@ -88,26 +88,26 @@ def test_collision_key(
     workspace = MapWorkspace(game, atlas)
     workspace.load_stage(139)  # with nothing loaded the start page shows, and no view
     main_window = make_window(workspace)
-    qtbot.waitUntil(lambda: workspace.vp is not None, timeout=5000)
+    qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
     main_window.activateWindow()
     qtbot.waitUntil(lambda: QApplication.activeWindow() is main_window)
     main_window.view.setFocus()
     assert (
-        workspace.vp is not None
+        workspace.viewport is not None
         and action(main_window, "Show collision").shortcut().toString() == "C"
     )
     qtbot.keyClick(main_window.view, Qt.Key.Key_C)
-    assert workspace.vp.show_collision and "Show collision" in checked(main_window)
+    assert workspace.viewport.show_collision and "Show collision" in checked(main_window)
     qtbot.keyClick(main_window.view, Qt.Key.Key_C)
-    assert not workspace.vp.show_collision
+    assert not workspace.viewport.show_collision
     qtbot.keyClick(main_window.view, Qt.Key.Key_4)
-    assert workspace.vp.show_collision and checked(main_window) == [
+    assert workspace.viewport.show_collision and checked(main_window) == [
         "Select",
         "Collision",
         "Show collision",
     ]
     qtbot.keyClick(main_window.view, Qt.Key.Key_2)
-    assert not workspace.vp.show_collision and checked(main_window) == ["Select", "Objects"]
+    assert not workspace.viewport.show_collision and checked(main_window) == ["Select", "Objects"]
 
 
 def test_follows_the_workspace(window: Window) -> None:

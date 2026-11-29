@@ -20,7 +20,7 @@ from mhp_formats.fu.stage import Collision, Hits, Tri, TriFlags, cells_for_tri
 
 from mhfu_studio.shell.findings import Finding, Level
 
-from . import ops as O
+from . import ops as stage_ops
 from .file import StageFile
 from .mesh import select, transform_matrix
 from .obj import read_obj
@@ -115,7 +115,7 @@ def box_tris(
     return out
 
 
-def flags_of(operation: O.EditOperation, base: TriFlags | None = None) -> TriFlags:
+def flags_of(operation: stage_ops.EditOperation, base: TriFlags | None = None) -> TriFlags:
     """An op's `flags` over `base`: the fields it names change, the others stay."""
     flag_values = operation.get("flags", {})
     if isinstance(flag_values, int):
@@ -129,7 +129,7 @@ def flags_of(operation: O.EditOperation, base: TriFlags | None = None) -> TriFla
 
 
 def plan(
-    stage: StageFile, ops: Sequence[O.EditOperation], base_dir: Path, pad: float = 0.0
+    stage: StageFile, ops: Sequence[stage_ops.EditOperation], base_dir: Path, pad: float = 0.0
 ) -> Plan:
     """What the list does to the stage's collision, op by op; later ops see earlier ones."""
     return _Planner(stage, base_dir, pad).run(ops)
@@ -150,7 +150,7 @@ def _corners_inside(verts: np.ndarray, kind: str, vol: Sequence[float]) -> np.nd
     return counts
 
 
-def _volume(operation: O.EditOperation) -> tuple[str, Sequence[float]] | None:
+def _volume(operation: stage_ops.EditOperation) -> tuple[str, Sequence[float]] | None:
     """The collision selection: the op's `collision` sphere or box, else its own."""
     for source in (operation.get("collision") or {}, operation):
         for kind in ("sphere", "box"):
@@ -160,7 +160,9 @@ def _volume(operation: O.EditOperation) -> tuple[str, Sequence[float]] | None:
 
 
 def _coords(tris: Sequence[Tri]) -> np.ndarray:
-    return np.asarray([(tri.v0, tri.v1, tri.v2) for tri in tris], np.float64).reshape(-1, 3, 3)
+    return np.asarray(
+        [(tri.first_vertex, tri.second_vertex, tri.third_vertex) for tri in tris], np.float64
+    ).reshape(-1, 3, 3)
 
 
 def _bbox(points: Any) -> tuple[list[float], list[float]] | None:
@@ -192,18 +194,18 @@ class _Planner:
         self.coords = [_coords(chunk.tris) for chunk in self.chunks]
         """Per chunk, the corners of every triangle as it is now, row = triangle number."""
         self.dead = [np.zeros(len(chunk.tris), bool) for chunk in self.chunks]
-        self.i = 0
+        self.operation_index = 0
 
-    def run(self, ops: Sequence[O.EditOperation]) -> Plan:
+    def run(self, ops: Sequence[stage_ops.EditOperation]) -> Plan:
         for index, operation in enumerate(ops):
-            self.i = index
-            if not O.touches_collision(operation):
+            self.operation_index = index
+            if not stage_ops.touches_collision(operation):
                 continue
             if not self.chunks:
                 self.say("error", "no-collision", f"{self.stage.label} has no collision")
                 break
             kind = operation["op"]
-            if why := O.malformed(operation):
+            if why := stage_ops.malformed(operation):
                 self.say("error", "refused", f"{kind}: {why}")
                 continue
             try:
@@ -234,11 +236,14 @@ class _Planner:
         return self.out
 
     def say(self, level: Level, code: str, message: str) -> None:
-        where, target = O.place(self.stage.label, self.i), (self.stage.number, self.i)
+        where, target = (
+            stage_ops.place(self.stage.label, self.operation_index),
+            (self.stage.number, self.operation_index),
+        )
         self.out.findings.append(Finding(level, code, message, where, target))
 
     def log(self, line: str) -> None:
-        self.out.log.append(f"{O.place(self.stage.label, self.i)}: {line}")
+        self.out.log.append(f"{stage_ops.place(self.stage.label, self.operation_index)}: {line}")
 
     # cell bookkeeping
 
@@ -279,7 +284,7 @@ class _Planner:
         for cell in sorted(now - was):
             self.cell(chunk_index, cell).append(ref)
 
-    def sort(self, operation: O.EditOperation, tri: Tri) -> int:
+    def sort(self, operation: stage_ops.EditOperation, tri: Tri) -> int:
         chunk_index = operation.get("chunk")
         if chunk_index is None:
             chunk_index = FLOOR if abs(tri.normal[1]) > 0.5 else 0
@@ -301,7 +306,11 @@ class _Planner:
 
     def set(self, chunk_index: int, tri_index: int, tri: Tri) -> None:
         self.live[(chunk_index, tri_index)] = tri
-        self.coords[chunk_index][tri_index] = (tri.v0, tri.v1, tri.v2)
+        self.coords[chunk_index][tri_index] = (
+            tri.first_vertex,
+            tri.second_vertex,
+            tri.third_vertex,
+        )
         if tri_index >= self.shipped[chunk_index]:
             self.out.added[self.added_at[(chunk_index, tri_index)]] = (chunk_index, tri)
         else:
@@ -319,7 +328,7 @@ class _Planner:
         self.dead[chunk_index][tri_index] = True
 
     def within(
-        self, operation: O.EditOperation, kind: str, vol: Sequence[float]
+        self, operation: stage_ops.EditOperation, kind: str, vol: Sequence[float]
     ) -> tuple[list[tuple[int, int, Tri]], int]:
         """The live triangles of the chunks the op names (all when it names none) wholly inside
         the volume, in the order the list knows them, and how many it cuts."""
@@ -352,7 +361,7 @@ class _Planner:
         )
 
     def add_box(
-        self, operation: O.EditOperation, low: Sequence[float], high: Sequence[float]
+        self, operation: stage_ops.EditOperation, low: Sequence[float], high: Sequence[float]
     ) -> None:
         for tri in box_tris(low, high, flags_of(operation), operation.get("inflate", 0.0)):
             self.add(self.sort(operation, tri), tri)
@@ -361,7 +370,7 @@ class _Planner:
 
     # the ops
 
-    def collision(self, operation: O.EditOperation) -> None:
+    def collision(self, operation: stage_ops.EditOperation) -> None:
         set_count = deleted_count = added_count = 0
         if "solid_box" in operation:
             box = operation["solid_box"]
@@ -385,7 +394,8 @@ class _Planner:
                 continue
             old = self.live[(chunk_index, triangle)]
             tri = self._tri(
-                operation.get("verts") or (old.v0, old.v1, old.v2), flags_of(operation, old.flags)
+                operation.get("verts") or (old.first_vertex, old.second_vertex, old.third_vertex),
+                flags_of(operation, old.flags),
             )
             if tri is not None:
                 self.set(chunk_index, triangle, tri)
@@ -403,7 +413,7 @@ class _Planner:
             self.say("warning", "degenerate", str(error))
             return None
 
-    def move(self, operation: O.EditOperation) -> None:
+    def move(self, operation: stage_ops.EditOperation) -> None:
         vol = _volume(operation)
         if vol is None:
             return
@@ -411,7 +421,9 @@ class _Planner:
         moved_count = 0
         whole, cut = self.within(operation, *vol)
         for chunk_index, tri_index, tri in whole:
-            if new := self._tri(np.add([tri.v0, tri.v1, tri.v2], shift), tri.flags):
+            if new := self._tri(
+                np.add([tri.first_vertex, tri.second_vertex, tri.third_vertex], shift), tri.flags
+            ):
                 self.set(chunk_index, tri_index, new)
                 moved_count += 1
         if operation.get("solid"):
@@ -427,7 +439,7 @@ class _Planner:
             "alone)"
         )
 
-    def transform(self, operation: O.EditOperation) -> None:
+    def transform(self, operation: stage_ops.EditOperation) -> None:
         matrix = transform_matrix(operation)
         pts = self.visual(operation)
         box = _bbox(pts)
@@ -439,7 +451,10 @@ class _Planner:
         whole, cut = self.within(operation, "box", vol)
         for chunk_index, tri_index, tri in whole:
             new = self._tri(
-                np.asarray([tri.v0, tri.v1, tri.v2]) @ matrix[:3, :3].T + matrix[:3, 3], tri.flags
+                np.asarray([tri.first_vertex, tri.second_vertex, tri.third_vertex])
+                @ matrix[:3, :3].T
+                + matrix[:3, 3],
+                tri.flags,
             )
             if new:
                 self.set(chunk_index, tri_index, new)
@@ -450,7 +465,7 @@ class _Planner:
             )
         self.log(f"collision transform {moved_count} triangles, {cut} straddling (left alone)")
 
-    def visual(self, operation: O.EditOperation) -> list[Vec3]:
+    def visual(self, operation: stage_ops.EditOperation) -> list[Vec3]:
         """The shipped positions of the visible vertices the op selects."""
         group = operation.get("group")
         if group is None:
@@ -458,7 +473,7 @@ class _Planner:
         positions = self.stage.positions(operation.get("sub", 0), group)
         return [positions[index] for index in select(operation, positions)]
 
-    def from_obj(self, operation: O.EditOperation) -> None:
+    def from_obj(self, operation: stage_ops.EditOperation) -> None:
         name = operation.get("collision_obj") or operation["obj"]
         mesh = read_obj(self.base_dir / name)
         corners = mesh.corners()
@@ -476,7 +491,7 @@ class _Planner:
                 count += 1
         self.log(f"collision +{count} triangles from {name}")
 
-    def clear(self, operation: O.EditOperation) -> None:
+    def clear(self, operation: stage_ops.EditOperation) -> None:
         if not operation.get("solid"):
             return
         vol = _volume(operation)
@@ -492,11 +507,11 @@ def serialise(plan: Plan) -> dict[str, Any]:
     def tri(triangle: Tri) -> dict[str, Any]:
         return {
             "flags": triangle.flags.word,
-            "v0": list(triangle.v0),
-            "v1": list(triangle.v1),
-            "v2": list(triangle.v2),
+            "v0": list(triangle.first_vertex),
+            "v1": list(triangle.second_vertex),
+            "v2": list(triangle.third_vertex),
             "normal": list(triangle.normal),
-            "plane_d": triangle.plane_d,
+            "plane_d": triangle.plane_offset,
         }
 
     return {

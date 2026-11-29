@@ -54,7 +54,7 @@ def test_transform(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     panel.sync()
     assert panel.what.text() == "1 object in group 1" and "centre " in panel.stats.text()
     assert "group 1: texture slot" in panel.groups.text() and panel.remove.isEnabled()
-    panel.by.boxes[0].setValue(100.0)
+    panel.shift.boxes[0].setValue(100.0)
     panel.factor.boxes[1].setValue(2.0)
     press(panel, "Apply")
     operation = workspace.session.ops[0]
@@ -64,7 +64,7 @@ def test_transform(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     assert panel.count.text() == "1 edit"
     assert panel.ops.item(0).text() == "1. group 1: moved by 100, 0, 0; scaled \u00d71, 2, 1"
     press(panel, "Reset fields")
-    assert panel.by.value() == [0.0, 0.0, 0.0] and panel.factor.value() == [1.0, 1.0, 1.0]
+    assert panel.shift.value() == [0.0, 0.0, 0.0] and panel.factor.value() == [1.0, 1.0, 1.0]
 
 
 def test_edits_follow_undo(panel: SelectionPanel, workspace: MapWorkspace, studio: Studio) -> None:
@@ -83,13 +83,15 @@ def test_edits_follow_undo(panel: SelectionPanel, workspace: MapWorkspace, studi
 
 def test_frame_clear_remove(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     assert (
-        workspace.scene is not None and workspace.session is not None and workspace.vp is not None
+        workspace.scene is not None
+        and workspace.session is not None
+        and workspace.viewport is not None
     )
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 1))
     panel.sync()
-    target = workspace.vp.camera.target.copy()
+    target = workspace.viewport.camera.target.copy()
     press(panel, "Frame")
-    assert (workspace.vp.camera.target != target).any()
+    assert (workspace.viewport.camera.target != target).any()
     press(panel, "Remove")
     assert workspace.session.ops[-1]["op"] == "clear" and workspace.selection.empty
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 0))
@@ -107,7 +109,7 @@ def test_collision_kind(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     panel.sync()
     assert panel.what.text() == "1 collision triangle" and "Collision panel" in panel.stats.text()
     assert not panel.remove.isEnabled() and panel.transform.isEnabled()
-    panel.by.boxes[2].setValue(30.0)
+    panel.shift.boxes[2].setValue(30.0)
     press(panel, "Apply")
     assert workspace.session.ops[-1]["op"] == "collision" and "verts" in workspace.session.ops[-1]
 

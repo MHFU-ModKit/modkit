@@ -210,6 +210,11 @@ def test_solid_box_on_the_camp(camp: StageFile, shapes: Path):
     tri = Tri.from_verts(
         (14600.0, 1500.0, 14600.0), (14600.0, 1500.0, 15400.0), (15400.0, 1500.0, 14600.0)
     )
-    operation = {"op": "collision", "group": None, "add": [[tri.v0, tri.v1, tri.v2]], "chunk": 1}
+    operation = {
+        "op": "collision",
+        "group": None,
+        "add": [[tri.first_vertex, tri.second_vertex, tri.third_vertex]],
+        "chunk": 1,
+    }
     plan = collision.plan(camp, [operation], shapes)
     assert plan.collision().chunks[1].tris[-1] == tri

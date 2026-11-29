@@ -90,7 +90,7 @@ def volume_fields(cur: Any, fields: dict[str, Any], allowed: Iterable[str]) -> d
             raise ManifestError("a negative radius is not a volume")
     if "bone" in out and int(out["bone"]) not in U16:
         raise ManifestError(f"bone {out['bone']} does not fit the record's u16")
-    for key in ("offset", "to"):
+    for key in ("offset", "far"):
         if out.get(key) is not None:
             out[key] = [float(value) for value in out[key]]
     if out.get("shape", cur.shape) not in SHAPES:
@@ -99,38 +99,39 @@ def volume_fields(cur: Any, fields: dict[str, Any], allowed: Iterable[str]) -> d
 
 
 def hurtbox_of(sphere: HitSphere, label: str = "") -> Hurtbox:
-    capsule = sphere.is_capsule and sphere.b is not None
+    capsule = sphere.is_capsule and sphere.far is not None
     return Hurtbox(
         bone=sphere.bone,
         radius=sphere.radius,
         part=sphere.part & hitzone.PART_MASK,
         hitzone_row=sphere.hitzone_row,
         shape="capsule" if capsule else "sphere",
-        offset=list(sphere.a),
-        to=list(sphere.b) if capsule and sphere.b is not None else None,
+        offset=list(sphere.offset),
+        far=list(sphere.far) if capsule and sphere.far is not None else None,
         flags=sphere.flags,
         label=label,
     )
 
 
 class PartSession:
-    """Part, grid and hurtbox edits on a document, each one undo step. `n_bones` (the rig the
+    """Part, grid and hurtbox edits on a document, each one undo step. `bone_count` (the rig the
     port ships) and `capacity` (the host set's record count) enable their checks."""
 
-    _FIELDS = ("bone", "radius", "part", "hitzone_row", "shape", "offset", "to", "flags", "label")
+    _FIELDS = ("bone", "radius", "part", "hitzone_row", "shape", "offset", "far", "flags", "label")
 
     def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
-        self.n_bones = bone_count
+        self.bone_count = bone_count
         self.capacity: int | None = None
 
     @property
-    def m(self) -> Manifest:
+    def manifest(self) -> Manifest:
         return self.doc.manifest
 
     def part(self, index: int) -> tuple[str, Part] | None:
         return next(
-            ((name, part) for name, part in self.m.parts.items() if part.index == index), None
+            ((name, part) for name, part in self.manifest.parts.items() if part.index == index),
+            None,
         )
 
     def name_of(self, index: int) -> str:
@@ -138,23 +139,23 @@ class PartSession:
         return found[0] if found else ""
 
     def states(self) -> list[HitzoneState]:
-        return list(self.m.hitzones)
+        return list(self.manifest.hitzones)
 
     def state(self, index: int) -> HitzoneState | None:
-        return self.m.hitzones[index] if 0 <= index < len(self.m.hitzones) else None
+        return self.manifest.hitzones[index] if 0 <= index < len(self.manifest.hitzones) else None
 
     def volumes(self) -> list[Hurtbox]:
-        return list(self.m.hurtboxes)
+        return list(self.manifest.hurtboxes)
 
     def volume_changed(self, index: int) -> bool:
         """Volume `index` differs from the one at that position on disk."""
         saved = self.doc.saved_manifest.hurtboxes
-        return index >= len(saved) or saved[index] != self.m.hurtboxes[index]
+        return index >= len(saved) or saved[index] != self.manifest.hurtboxes[index]
 
     @property
     def over_capacity(self) -> int:
         """Volumes that would not fit in place at runtime."""
-        return 0 if self.capacity is None else max(0, len(self.m.hurtboxes) - self.capacity)
+        return 0 if self.capacity is None else max(0, len(self.manifest.hurtboxes) - self.capacity)
 
     def severable(self, index: int) -> bool:
         found = self.part(index)
@@ -172,7 +173,7 @@ class PartSession:
             raise ManifestError(f"part {index} has no name yet: name it first")
         name, want = found[0], pct or None
         if want != found[1].sever_below:
-            self.doc.edit(lambda m: setattr(m.parts[name], "sever_below", want))
+            self.doc.edit(lambda draft: setattr(draft.parts[name], "sever_below", want))
 
     def name_part(
         self,
@@ -185,7 +186,7 @@ class PartSession:
         """Name accumulator `index`, replacing its old name; `severable` (and its HP percent)
         stays as it was unless given."""
         name = check_name(name)
-        clash = self.m.parts.get(name)
+        clash = self.manifest.parts.get(name)
         if clash is not None and clash.index != index:
             raise ManifestError(f"part {name!r} already names slot {clash.index}")
         old = self.part(index)
@@ -231,7 +232,7 @@ class PartSession:
         """Change fields of volume `index`; refused here when the loader would refuse it."""
         cur = self._volume(index)
         new = dataclasses.replace(cur, **volume_fields(cur, fields, self._FIELDS))
-        self.doc.edit(lambda m: m.hurtboxes.__setitem__(index, new))
+        self.doc.edit(lambda draft: draft.hurtboxes.__setitem__(index, new))
         return new
 
     def scale_volume(self, index: int, factor: float) -> Hurtbox:
@@ -239,30 +240,30 @@ class PartSession:
 
     def remove_volume(self, index: int) -> None:
         self._volume(index)
-        self.doc.edit(lambda m: m.hurtboxes.__delitem__(index))
+        self.doc.edit(lambda draft: draft.hurtboxes.__delitem__(index))
 
     def keep_only(self, index: int) -> int:
         """Drop every volume but `index`; returns how many went."""
         keep = self._volume(index)
-        gone = len(self.m.hurtboxes) - 1
-        self.doc.edit(lambda m: setattr(m, "hurtboxes", [keep]))
+        gone = len(self.manifest.hurtboxes) - 1
+        self.doc.edit(lambda draft: setattr(draft, "hurtboxes", [keep]))
         return gone
 
     def add_volume(self, hurtbox: Hurtbox) -> int:
         hurtbox = dataclasses.replace(
             hurtbox, **volume_fields(hurtbox, dataclasses.asdict(hurtbox), self._FIELDS)
         )
-        self.doc.edit(lambda m: m.hurtboxes.append(hurtbox))
-        return len(self.m.hurtboxes) - 1
+        self.doc.edit(lambda draft: draft.hurtboxes.append(hurtbox))
+        return len(self.manifest.hurtboxes) - 1
 
     def add_state(
         self, name: str, rows: Sequence[Sequence[int]] | None = None, label: str = ""
     ) -> int:
-        if any(zone.name == name for zone in self.m.hitzones):
+        if any(zone.name == name for zone in self.manifest.hitzones):
             raise ManifestError(f"a state called {name!r} is already there")
         grid = blank_grid() if rows is None else [[int(value) for value in row] for row in rows]
-        self.doc.edit(lambda m: m.hitzones.append(HitzoneState(name, grid, label)))
-        return len(self.m.hitzones) - 1
+        self.doc.edit(lambda draft: draft.hitzones.append(HitzoneState(name, grid, label)))
+        return len(self.manifest.hitzones) - 1
 
     def adopt_grid(self, states: Sequence[Rows], names: Sequence[str] = ()) -> int:
         """Replace the grid with the host's: the numbers the port inherits anyway."""
@@ -280,7 +281,7 @@ class PartSession:
             out.append(
                 HitzoneState(name, [[int(value) for value in row] for row in state.rows], ADOPTED)
             )
-        self.doc.edit(lambda m: setattr(m, "hitzones", out))
+        self.doc.edit(lambda draft: setattr(draft, "hitzones", out))
         return len(out)
 
     def adopt_volumes(
@@ -296,7 +297,7 @@ class PartSession:
             for sphere in spheres
             if keep is None or sphere.part & hitzone.PART_MASK in keep
         ]
-        self.doc.edit(lambda m: m.hurtboxes.extend(new))
+        self.doc.edit(lambda draft: draft.hurtboxes.extend(new))
         off = [
             hurtbox.bone
             for hurtbox in new
@@ -305,17 +306,17 @@ class PartSession:
         return VolumeAdoption(len(new), off, source)
 
     def _on_rig(self, bone: int) -> bool:
-        return self.n_bones is None or 0 <= bone < self.n_bones
+        return self.bone_count is None or 0 <= bone < self.bone_count
 
     def _volume(self, index: int) -> Hurtbox:
-        if not 0 <= index < len(self.m.hurtboxes):
-            raise ManifestError(f"no volume {index}: the list has {len(self.m.hurtboxes)}")
-        return self.m.hurtboxes[index]
+        if not 0 <= index < len(self.manifest.hurtboxes):
+            raise ManifestError(f"no volume {index}: the list has {len(self.manifest.hurtboxes)}")
+        return self.manifest.hurtboxes[index]
 
 
 def summarise(manifest: Manifest, host_states: int | None = None) -> list[str]:
     """A few lines about the port's parts, volumes and grid."""
-    named = sorted(manifest.parts.items(), key=lambda kv: kv[1].index)
+    named = sorted(manifest.parts.items(), key=lambda entry: entry[1].index)
     out = [
         "parts: " + ", ".join(f"{part.index}={name}" for name, part in named)
         if named

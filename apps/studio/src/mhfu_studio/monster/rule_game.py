@@ -75,7 +75,7 @@ def match(brain: Brain, manifest: Manifest) -> dict[int, int] | str:
     for index, rule in enumerate(rules):
         slot = slots.get(index)
         same = slot is not None and (
-            slot.on == kind(rule.on)
+            slot.event == kind(rule.event)
             and slot.signal == (NO_SIGNAL if rule.signal is None else rule.signal)
             and slot.plays == bool(rule.play)
             and slot.min_frames == rule.min_frames
@@ -118,7 +118,7 @@ class Watch:
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
-        self.on = False
+        self.enabled = False
         self.fires: dict[int, int] | None = None
         self.status = ""
         self._flash: dict[int, float] = {}
@@ -135,7 +135,7 @@ class Watch:
     def blocker(self) -> str | None:
         """Why the game cannot be written to now: it is not watched, not running, its brain not
         found or not these rules. None when the brain is found and runs this port's rules."""
-        if not self.on:
+        if not self.enabled:
             return "turn on Watch the game first: it finds the framework in the game"
         if self.fires is None or self._config is None:
             return (
@@ -146,13 +146,13 @@ class Watch:
         return None
 
     def set(self, enabled: bool) -> None:
-        self.on = enabled
+        self.enabled = enabled
         self.reset()
 
     def reset(self) -> None:
         """Forgets what was read: a new document, or the toggle changed."""
         self.fires, self._config, self._job, self._since = None, None, None, None
-        self.status = READING if self.on else ""
+        self.status = READING if self.enabled else ""
         self._flash = {}
         self._asked = self._lost = float("-inf")
 
@@ -171,7 +171,7 @@ class Watch:
         """Takes a finished read, and asks for the next when `PERIOD` has passed (`ask` runs it
         on a worker, told where the brain was last found). True when what the marks show
         changed."""
-        if not self.on or manifest is None:
+        if not self.enabled or manifest is None:
             return False
         before = (self.fires, self.status, self.lit())
         if self._job is not None and self._job.done():

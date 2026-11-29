@@ -26,7 +26,7 @@ def test_open_args() -> None:
 def test_bare_studio_opens(monkeypatch: pytest.MonkeyPatch) -> None:
     got: list[dict[str, Any]] = []
     app = types.ModuleType("mhfu_studio.ui.app")
-    app.main = lambda **kw: got.append(kw) or 0  # type: ignore[attr-defined]
+    app.main = lambda **kwargs: got.append(kwargs) or 0  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "mhfu_studio.ui.app", app)
     assert cli.main([]) == 0
     assert got == [{"path": None, "workspace": None, "size": None}]

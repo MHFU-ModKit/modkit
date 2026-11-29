@@ -21,7 +21,7 @@ from mhfu.em.script.edit import EditError
 from mhfu.em.script.editset import Anchor, EditSet, ListEdit
 from mhfu.em.script.opcodes import Shape, operands
 from mhfu.files import Extracted
-from mhfu_studio.monster import brain_edit as be
+from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain_edit import Gesture, Place
 
 BASE = 0x0010_0000
@@ -44,7 +44,7 @@ def native(brain_program: ir.Program) -> ir.Program:
     img = asm.assemble(brain_program)
     for item in brain_program.items:
         if not isinstance(item, ir.Blob):
-            item.va = BASE + img.items[item.name][0]
+            item.address = BASE + img.items[item.name][0]
     for node in brain_program.nodes():
         node.pc = BASE + img.nodes[node.id][0]
         if isinstance(node, ir.Block):
@@ -118,7 +118,7 @@ def snap(brain_program: ir.Program) -> dict[str, list[str]]:
 def copy_of(brain_program: ir.Program) -> ir.Program:
     """A program to apply `edit` functions to, as the oracle for a gesture."""
     items: list[ir.Item] = [
-        ir.Routine(item.name, edit.copy(item.body), item.tail, item.va)
+        ir.Routine(item.name, edit.copy(item.body), item.tail, item.address)
         if isinstance(item, ir.Routine)
         else item
         for item in brain_program.items
@@ -133,17 +133,17 @@ class Rig:
 
     def __init__(self, lift: ir.Program) -> None:
         self.lift = lift
-        self.bf = brainfile.new(75)
+        self.brain_file = brainfile.new(75)
         self.row = lift.row
         self.lift_ids: set[str] = set()
 
     @property
-    def es(self) -> EditSet | None:
-        return self.bf.edits(self.row)
+    def edit_set(self) -> EditSet | None:
+        return self.brain_file.edits(self.row)
 
     @property
     def program(self) -> ir.Program:
-        edit_set = self.es
+        edit_set = self.edit_set
         return editset.apply(self.lift, edit_set).program if edit_set else self.lift
 
     def snap(self) -> dict[str, list[str]]:
@@ -155,20 +155,20 @@ class Rig:
     def run(self, gesture: Gesture, want: ir.Program | None = None, *, builds: bool = True) -> None:
         """Run a gesture; the program is `want`'s, the file in normal form and it lays out. With
         `builds` the whole build is clean too."""
-        gesture.edit(self.bf, self.row, self.lift)
+        gesture.edit(self.brain_file, self.row, self.lift)
         if want is not None:
             assert self.snap() == snap(want), gesture.label
         self.check(builds)
 
     def check(self, builds: bool = False) -> None:
-        edit_set = self.es
+        edit_set = self.edit_set
         if edit_set is None:
             return
         got = editset.apply(self.lift, edit_set)
         assert [finding for finding in got.findings if finding.level == "error"] == []
         assert edit_set == edit_set.copy().prune()
         assert all(insert.nodes or insert.arm for insert in edit_set.inserts.values())
-        again = brainfile.loads(brainfile.dumps(self.bf)).edits(self.row)
+        again = brainfile.loads(brainfile.dumps(self.brain_file)).edits(self.row)
         assert again is not None and editset.equal(again, edit_set)
         asm.assemble(got.program)
         new = [
@@ -184,10 +184,10 @@ class Rig:
 
     def refuse(self, gesture: Gesture, text: str = "") -> None:
         """The gesture is refused, and the file is as it was."""
-        before = brainfile.dumps(self.bf)
+        before = brainfile.dumps(self.brain_file)
         with pytest.raises(EditError, match=text):
-            gesture.edit(self.bf, self.row, self.lift)
-        assert brainfile.dumps(self.bf) == before
+            gesture.edit(self.brain_file, self.row, self.lift)
+        assert brainfile.dumps(self.brain_file) == before
 
 
 @pytest.fixture
@@ -203,7 +203,7 @@ def scopes(brain_program: ir.Program) -> Iterator[tuple[str, list[ir.Node]]]:
     for routine in brain_program.routines():
         yield routine.name, routine.body
         for x in ir.walk(routine.body):
-            if isinstance(x, ir.Block) and x.op.shape in (Shape.IF, Shape.REPEAT):
+            if isinstance(x, ir.Block) and x.opcode.shape in (Shape.IF_ELSE, Shape.REPEAT):
                 yield x.id, x.head
             if isinstance(x, ir.Arm):
                 yield x.id, x.body
@@ -217,7 +217,7 @@ def run_of(
         for start in range(len(body) - count + 1):
             part = body[start : start + count]
             if all(
-                isinstance(x, ir.Insn) and x.op.name == "enter" and (not pred or pred(x))
+                isinstance(x, ir.Insn) and x.opcode.name == "enter" and (not pred or pred(x))
                 for x in part
             ):
                 return scope, [x.id for x in part]
@@ -274,8 +274,8 @@ def blocks(
         x
         for x in brain_program.nodes()
         if isinstance(x, ir.Block)
-        and (opcode is None or x.op.name == opcode)
-        and (shape is None or x.op.shape is shape)
+        and (opcode is None or x.opcode.name == opcode)
+        and (shape is None or x.opcode.shape is shape)
     ]
 
 
@@ -321,7 +321,7 @@ class Site:
     game: dict[str, Any] | None = None
 
     @property
-    def p(self) -> ir.Program:
+    def program(self) -> ir.Program:
         return self.rig.program
 
     def _find(self, role: str) -> Any:
@@ -329,11 +329,14 @@ class Site:
             return self.game[role]
         own = self.own
         assert own is not None
-        brain_program = self.p
+        brain_program = self.program
         enters = {
             x.args["sub"]: x.id
             for x in brain_program.nodes()
-            if isinstance(x, ir.Insn) and own(x.id) and x.op.name == "enter" and x.args["main"] == 7
+            if isinstance(x, ir.Insn)
+            and own(x.id)
+            and x.opcode.name == "enter"
+            and x.args["main"] == 7
         }
         ids = [enters[index] for index in range(3)]
         if role == "ids":
@@ -354,7 +357,7 @@ class Site:
             holds = {
                 (x.args["main"], x.args["sub"])
                 for x in ir.walk([block])
-                if isinstance(x, ir.Insn) and x.op.name == "enter"
+                if isinstance(x, ir.Insn) and x.opcode.name == "enter"
             }
             if own(block.id) and (3, mark) in holds:
                 return block.id
@@ -395,17 +398,17 @@ class Site:
         assert own is not None
         return next(
             x.id
-            for x in self.p.nodes()
+            for x in self.program.nodes()
             if isinstance(x, ir.Insn)
             and own(x.id)
-            and x.op.name == "enter"
+            and x.opcode.name == "enter"
             and (x.args["main"], x.args["sub"]) == (7, index)
         )
 
     def order(self) -> list[str]:
         """The three enters in the order they stand in now."""
         ids = [self.enter(index) for index in range(3)]
-        body = [node.id for node in get_scope(self.p, self.scope)]
+        body = [node.id for node in get_scope(self.program, self.scope)]
         return sorted(ids, key=body.index)
 
 
@@ -415,7 +418,7 @@ def site(request: pytest.FixtureRequest, lift: ir.Program) -> Site:
     first = lift.routines()[0].name
     if kind == "native":
         scope, ids = run_of(lift, 3)
-        ifs = blocks(lift, shape=Shape.IF)
+        ifs = blocks(lift, shape=Shape.IF_ELSE)
         cond = min((block for block in ifs if block.arms and block.arms[0].body), key=size)
         bare = min((block for block in ifs if not block.arms), key=size)
         pick = min(
@@ -434,17 +437,17 @@ def site(request: pytest.FixtureRequest, lift: ir.Program) -> Site:
         }
         return Site(rig, kind, None, game)
     if kind == "inserted":
-        rig.run(be.insert_code(Place.start(first), CODE))
-        return Site(rig, kind, lambda i: i.startswith("u"))
+        rig.run(brain_edit.insert_code(Place.start(first), CODE))
+        return Site(rig, kind, lambda node_id: node_id.startswith("u"))
     if kind == "nested":
-        rig.run(be.insert_code(Place.start(first), nest(CODE)))
-        return Site(rig, kind, lambda i: i.startswith("u") and i != "u1.0")
+        rig.run(brain_edit.insert_code(Place.start(first), nest(CODE)))
+        return Site(rig, kind, lambda node_id: node_id.startswith("u") and node_id != "u1.0")
     edit_set = EditSet.from_lift(lift)
     edit_set.routines["spin"] = parse.nodes(CODE + "end return\n")
     edit_set.lists["h0.call"] = ListEdit(append=["spin"])
-    rig.bf.put(edit_set)
+    rig.brain_file.put(edit_set)
     rig.check()
-    return Site(rig, kind, lambda i: i.startswith("spin."))
+    return Site(rig, kind, lambda node_id: node_id.startswith("spin."))
 
 
 # ---- insert
@@ -459,19 +462,19 @@ def test_insert_beside_a_node(site: Site) -> None:
         where = pick()
         want = site.rig.model()
         model_insert(want, where, [enter(7, 18)])
-        site.rig.run(be.insert(where, [enter(7, 18)]), want)
+        site.rig.run(brain_edit.insert(where, [enter(7, 18)]), want)
 
 
 def test_insert_at_the_ends_of_a_scope(site: Site) -> None:
     for where in (Place.start(site.scope), Place.end(site.scope)):
         want = site.rig.model()
         model_insert(want, where, [enter(7, 18)])
-        site.rig.run(be.insert(where, [enter(7, 18)]), want)
+        site.rig.run(brain_edit.insert(where, [enter(7, 18)]), want)
 
 
 def arm0(site: Site) -> str:
     """The id of the first arm of the site's `cond`, as the program has it now."""
-    return get_block(site.p, site.cond).arms[0].id
+    return get_block(site.program, site.cond).arms[0].id
 
 
 def test_insert_into_a_block_and_an_arm(site: Site) -> None:
@@ -483,14 +486,14 @@ def test_insert_into_a_block_and_an_arm(site: Site) -> None:
         where = pick()
         want = site.rig.model()
         model_insert(want, where, [enter(7, 18)])
-        site.rig.run(be.insert(where, [enter(7, 18)]), want)
+        site.rig.run(brain_edit.insert(where, [enter(7, 18)]), want)
 
 
 def test_a_run_of_inserts_is_one_insert(rig: Rig) -> None:
     _, ids = run_of(rig.lift, 2)
-    rig.run(be.insert(Place.after(ids[0]), [enter(7, 11)]))
-    rig.run(be.insert(Place.after(ids[0]), [enter(7, 12)]))
-    edit_set = rig.es
+    rig.run(brain_edit.insert(Place.after(ids[0]), [enter(7, 11)]))
+    rig.run(brain_edit.insert(Place.after(ids[0]), [enter(7, 12)]))
+    edit_set = rig.edit_set
     assert edit_set is not None and len(edit_set.inserts) == 1
     (only,) = edit_set.inserts.values()
     assert [(node.args["main"], node.args["sub"]) for node in only.nodes] == [(7, 12), (7, 11)]
@@ -498,31 +501,31 @@ def test_a_run_of_inserts_is_one_insert(rig: Rig) -> None:
 
 def test_insert_a_palette_entry_and_a_snippet(rig: Rig) -> None:
     scope, ids = run_of(rig.lift, 2)
-    entry = be.PALETTE["Conditions"][0]
-    rig.run(be.insert_entry(Place.before(ids[0]), entry))
-    rig.run(be.insert_code(Place.after(ids[1]), "enter 6 6 0\n"))
-    edit_set = rig.es
+    entry = brain_edit.PALETTE["Conditions"][0]
+    rig.run(brain_edit.insert_entry(Place.before(ids[0]), entry))
+    rig.run(brain_edit.insert_code(Place.after(ids[1]), "enter 6 6 0\n"))
+    edit_set = rig.edit_set
     assert edit_set is not None and sorted(edit_set.inserts) == ["u1", "u2"]
-    assert be.insert_entry(Place.before(ids[0]), entry).label == f"Insert {entry.title}"
+    assert brain_edit.insert_entry(Place.before(ids[0]), entry).label == f"Insert {entry.title}"
 
 
 def test_insert_is_refused_where_it_cannot_go(site: Site) -> None:
     rig = site.rig
-    rig.refuse(be.insert(Place.before(arm0(site)), [enter(7, 18)]), "is an arm")
-    rig.refuse(be.insert(Place.after("nowhere"), [enter(7, 18)]), "no node")
-    rig.refuse(be.insert(Place.start("nowhere"), [enter(7, 18)]), "no routine or node")
-    rig.refuse(be.insert(Place.start(site.ids[0]), [enter(7, 18)]), "instruction")
-    rig.refuse(be.insert(Place.start(site.pick), [enter(7, 18)]), "no then-branch")
-    rig.refuse(be.insert(Place.start(site.scope), []), "nothing to insert")
+    rig.refuse(brain_edit.insert(Place.before(arm0(site)), [enter(7, 18)]), "is an arm")
+    rig.refuse(brain_edit.insert(Place.after("nowhere"), [enter(7, 18)]), "no node")
+    rig.refuse(brain_edit.insert(Place.start("nowhere"), [enter(7, 18)]), "no routine or node")
+    rig.refuse(brain_edit.insert(Place.start(site.ids[0]), [enter(7, 18)]), "instruction")
+    rig.refuse(brain_edit.insert(Place.start(site.pick), [enter(7, 18)]), "no then-branch")
+    rig.refuse(brain_edit.insert(Place.start(site.scope), []), "nothing to insert")
 
 
 def test_a_gesture_needs_a_known_opcode_and_parsable_code() -> None:
     with pytest.raises(EditError, match="is no opcode"):
-        be.replace("x", "nope")
+        brain_edit.replace("x", "nope")
     with pytest.raises(EditError, match="is no opcode"):
-        be.wrap_if(["x"], "nope")
+        brain_edit.wrap_if(["x"], "nope")
     with pytest.raises(EditError, match="line"):
-        be.insert_code(Place.start("base_0"), "enter 1\n  enter 2\n")
+        brain_edit.insert_code(Place.start("base_0"), "enter 1\n  enter 2\n")
     with pytest.raises(EditError, match="before, after, start or end"):
         Place("beside", "x")
 
@@ -534,73 +537,73 @@ def test_delete_a_node(site: Site) -> None:
     for nid in reversed(site.ids):
         want = site.rig.model()
         edit.remove(want, nid)
-        site.rig.run(be.delete(nid), want)
+        site.rig.run(brain_edit.delete(nid), want)
 
 
 def test_delete_a_block_takes_what_is_in_it(site: Site) -> None:
     for nid in (site.switch, site.pick, site.cond):
         want = site.rig.model()
         edit.remove(want, nid)
-        site.rig.run(be.delete(nid), want)
+        site.rig.run(brain_edit.delete(nid), want)
 
 
 def test_delete_leaves_what_is_beside_it(site: Site) -> None:
     rig = site.rig
-    rig.run(be.insert(Place.after(site.enter(0)), [enter(7, 11)]))
-    rig.run(be.insert(Place.before(site.enter(0)), [enter(7, 12)]))
-    rig.run(be.insert(Place.before(site.enter(1)), [enter(7, 13)]))
+    rig.run(brain_edit.insert(Place.after(site.enter(0)), [enter(7, 11)]))
+    rig.run(brain_edit.insert(Place.before(site.enter(0)), [enter(7, 12)]))
+    rig.run(brain_edit.insert(Place.before(site.enter(1)), [enter(7, 13)]))
     for index in (0, 1):
         want = rig.model()
         edit.remove(want, site.enter(index))
-        rig.run(be.delete(site.enter(index)), want)
+        rig.run(brain_edit.delete(site.enter(index)), want)
 
 
 def test_delete_a_block_drops_what_hangs_in_it(site: Site) -> None:
     rig = site.rig
-    inner = get_block(site.p, site.cond).head[0].id
-    rig.run(be.insert(Place.after(inner), [enter(7, 11)]))
-    rig.run(be.set_note(inner, "keep"))
+    inner = get_block(site.program, site.cond).head[0].id
+    rig.run(brain_edit.insert(Place.after(inner), [enter(7, 11)]))
+    rig.run(brain_edit.set_note(inner, "keep"))
     want = rig.model()
     edit.remove(want, site.cond)
-    rig.run(be.delete(site.cond), want)
-    edit_set = rig.es
+    rig.run(brain_edit.delete(site.cond), want)
+    edit_set = rig.edit_set
     assert edit_set is None or not edit_set.notes
     if site.kind == "native":
         assert edit_set is not None and not edit_set.inserts and list(edit_set.nodes) == [site.cond]
 
 
 def test_delete_is_refused_for_an_arm(site: Site) -> None:
-    site.rig.refuse(be.delete(arm0(site)), "is an arm")
-    site.rig.refuse(be.delete("nowhere"), "no node")
+    site.rig.refuse(brain_edit.delete(arm0(site)), "is an arm")
+    site.rig.refuse(brain_edit.delete("nowhere"), "no node")
 
 
 def test_replace_a_move(site: Site) -> None:
     first_id = site.ids[0]
     want = site.rig.model()
     edit.replace(want, first_id, edit.insn("wait", 0))
-    site.rig.run(be.replace(first_id, "wait"), want)
-    site.rig.refuse(be.replace(site.enter(1), "enter"), "already")
-    site.rig.refuse(be.replace(site.enter(1), "if_enraged"), "cannot become the block")
+    site.rig.run(brain_edit.replace(first_id, "wait"), want)
+    site.rig.refuse(brain_edit.replace(site.enter(1), "enter"), "already")
+    site.rig.refuse(brain_edit.replace(site.enter(1), "if_enraged"), "cannot become the block")
 
 
 def test_replace_a_block_keeps_its_arms(site: Site) -> None:
-    block = get_block(site.p, site.cond)
+    block = get_block(site.program, site.cond)
     want = site.rig.model()
     edit.replace(
         want,
         block.id,
         edit.if_("if_provoked", then=edit.clone(block.head), else_=edit.clone(block.arms[0].body)),
     )
-    site.rig.run(be.replace(block.id, "if_provoked"), want)
-    site.rig.refuse(be.replace(site.pick, "if_provoked"), "not alike")
+    site.rig.run(brain_edit.replace(block.id, "if_provoked"), want)
+    site.rig.refuse(brain_edit.replace(site.pick, "if_provoked"), "not alike")
 
 
 def test_replace_a_pick_by_a_shifted_one_keeps_its_weights(site: Site) -> None:
-    block = get_block(site.p, site.pick)
+    block = get_block(site.program, site.pick)
     arms = [(arm.args["weight"], edit.clone(arm.body)) for arm in block.arms]
     want = site.rig.model()
     edit.replace(want, block.id, edit.random(arms, shift=0))
-    site.rig.run(be.replace(block.id, "random_shifted"), want, builds=False)  # nested picks
+    site.rig.run(brain_edit.replace(block.id, "random_shifted"), want, builds=False)  # nested picks
 
 
 def test_earlier_and_later(site: Site) -> None:
@@ -608,49 +611,49 @@ def test_earlier_and_later(site: Site) -> None:
     first, second, third = site.order()
     want = rig.model()
     edit.move(want, second, first, "before")
-    rig.run(be.earlier(second), want)
+    rig.run(brain_edit.earlier(second), want)
     first, second, third = site.order()  # b, a, c
     want = rig.model()
     edit.move(want, first, second, "after")
-    rig.run(be.later(first), want)
+    rig.run(brain_edit.later(first), want)
     first, second, third = site.order()
     want = rig.model()
     edit.move(want, second, third, "after")
-    rig.run(be.later(second), want)
+    rig.run(brain_edit.later(second), want)
     first, second, third = site.order()
     want = rig.model()
     edit.move(want, third, second, "before")
-    rig.run(be.earlier(third), want)
+    rig.run(brain_edit.earlier(third), want)
 
 
 def test_earlier_then_later_is_nothing(site: Site) -> None:
     if site.kind != "native":
         pytest.skip("a game node has no edit to take back")
-    site.rig.run(be.earlier(site.ids[1]))
-    assert site.rig.es is not None and site.rig.es.nodes
-    site.rig.run(be.later(site.ids[1]))
-    assert site.rig.es is None
+    site.rig.run(brain_edit.earlier(site.ids[1]))
+    assert site.rig.edit_set is not None and site.rig.edit_set.nodes
+    site.rig.run(brain_edit.later(site.ids[1]))
+    assert site.rig.edit_set is None
 
 
 def test_earlier_and_later_stop_at_the_ends(site: Site) -> None:
-    body = get_scope(site.p, site.scope)
-    site.rig.refuse(be.earlier(body[0].id), "first")
-    site.rig.refuse(be.later(body[-1].id), "last")
+    body = get_scope(site.program, site.scope)
+    site.rig.refuse(brain_edit.earlier(body[0].id), "first")
+    site.rig.refuse(brain_edit.later(body[-1].id), "last")
 
 
 PLACES: dict[str, Callable[[Site], Place]] = {
-    "into a then": lambda s: Place.start(s.cond),
-    "into an arm": lambda s: Place.end(arm_of(s, s.cond)),
-    "end of another if": lambda s: Place.end(s.bare),
-    "after a pick": lambda s: Place.after(s.pick),
-    "before a switch": lambda s: Place.before(s.switch),
-    "start of the scope": lambda s: Place.start(s.scope),
-    "beside its neighbour": lambda s: Place.after(s.ids[2]),
+    "into a then": lambda site: Place.start(site.cond),
+    "into an arm": lambda site: Place.end(arm_of(site, site.cond)),
+    "end of another if": lambda site: Place.end(site.bare),
+    "after a pick": lambda site: Place.after(site.pick),
+    "before a switch": lambda site: Place.before(site.switch),
+    "start of the scope": lambda site: Place.start(site.scope),
+    "beside its neighbour": lambda site: Place.after(site.ids[2]),
 }
 
 
 def arm_of(site: Site, block: str) -> str:
-    return get_block(site.p, block).arms[0].id
+    return get_block(site.program, block).arms[0].id
 
 
 @pytest.mark.parametrize("name", PLACES)
@@ -659,19 +662,19 @@ def test_move_to_another_place(site: Site, name: str) -> None:
     where = PLACES[name](site)
     want = site.rig.model()
     model_move(want, first_id, where)
-    site.rig.run(be.move_to(first_id, where), want)
+    site.rig.run(brain_edit.move_to(first_id, where), want)
 
 
 def test_move_a_block(site: Site) -> None:
     want = site.rig.model()
     edit.move(want, site.pick, site.ids[0], "before")
-    site.rig.run(be.move_to(site.pick, Place.before(site.ids[0])), want)
+    site.rig.run(brain_edit.move_to(site.pick, Place.before(site.ids[0])), want)
 
 
 def test_move_is_refused_into_itself(site: Site) -> None:
-    site.rig.refuse(be.move_to(site.cond, Place.start(site.cond)), "inside")
-    site.rig.refuse(be.move_to(site.ids[0], Place.before(site.ids[0])), "inside")
-    site.rig.refuse(be.move_to(site.ids[0], Place.start(site.ids[1])), "instruction")
+    site.rig.refuse(brain_edit.move_to(site.cond, Place.start(site.cond)), "inside")
+    site.rig.refuse(brain_edit.move_to(site.ids[0], Place.before(site.ids[0])), "inside")
+    site.rig.refuse(brain_edit.move_to(site.ids[0], Place.start(site.ids[1])), "instruction")
 
 
 # ---- arms
@@ -685,13 +688,13 @@ def test_add_and_take_away_an_else(site: Site) -> None:
     rig = site.rig
     want = rig.model()
     edit.add_arm(want, site.bare, ir.Arm(1, {}, []))
-    rig.run(be.add_else(site.bare), want)
-    rig.refuse(be.add_else(site.bare), "has an else already")
-    arm = arms_of(site.p, site.bare)[0].id
+    rig.run(brain_edit.add_else(site.bare), want)
+    rig.refuse(brain_edit.add_else(site.bare), "has an else already")
+    arm = arms_of(site.program, site.bare)[0].id
     want = rig.model()
     edit.delete_arm(want, arm)
-    rig.run(be.remove_else(arm), want)
-    assert site.kind != "native" or rig.es is None
+    rig.run(brain_edit.remove_else(arm), want)
+    assert site.kind != "native" or rig.edit_set is None
 
 
 def test_take_away_the_else_of_the_game_and_get_it_back(site: Site) -> None:
@@ -699,35 +702,35 @@ def test_take_away_the_else_of_the_game_and_get_it_back(site: Site) -> None:
     arm = arm0(site)
     want = rig.model()
     edit.delete_arm(want, arm)
-    rig.run(be.remove_arm(arm), want)
+    rig.run(brain_edit.remove_arm(arm), want)
     if site.kind == "native":
-        rig.run(be.back_to_game(arm))
-        assert rig.es is None
+        rig.run(brain_edit.back_to_game(arm))
+        assert rig.edit_set is None
 
 
 def test_a_pick_gains_a_branch_and_stays_a_draw(site: Site) -> None:
     rig = site.rig
-    weights = [arm.args["weight"] for arm in arms_of(site.p, site.pick)]
+    weights = [arm.args["weight"] for arm in arms_of(site.program, site.pick)]
     top = weights.index(max(weights))
     give = weights[top] // 2
     want = rig.model()
     arms = arms_of(want, site.pick)
     edit.modify(want, arms[top].id, weight=weights[top] - give)
     edit.add_arm(want, site.pick, ir.Arm(1, {"weight": give}, []))
-    rig.run(be.add_arm(site.pick), want)
-    got = [arm.args["weight"] for arm in arms_of(site.p, site.pick)]
+    rig.run(brain_edit.add_arm(site.pick), want)
+    got = [arm.args["weight"] for arm in arms_of(site.program, site.pick)]
     assert sum(got) == 32 and len(got) == len(weights) + 1
     want = rig.model()
     edit.add_arm(want, site.pick, ir.Arm(1, {"weight": 0}, []), position=1)
-    rig.run(be.add_arm(site.pick, 1))
-    assert sum(arm.args["weight"] for arm in arms_of(site.p, site.pick)) == 32
-    assert len(arms_of(site.p, site.pick)) == len(weights) + 2
+    rig.run(brain_edit.add_arm(site.pick, 1))
+    assert sum(arm.args["weight"] for arm in arms_of(site.program, site.pick)) == 32
+    assert len(arms_of(site.program, site.pick)) == len(weights) + 2
 
 
 def test_a_pick_loses_a_branch_to_its_neighbour(site: Site) -> None:
     rig = site.rig
     for first in (True, False):
-        arms = arms_of(site.p, site.pick)
+        arms = arms_of(site.program, site.pick)
         if len(arms) < 2:
             break
         index = len(arms) - 1 if first else 0
@@ -735,71 +738,71 @@ def test_a_pick_loses_a_branch_to_its_neighbour(site: Site) -> None:
         want = rig.model()
         edit.modify(want, near.id, weight=near.args["weight"] + arms[index].args["weight"])
         edit.delete_arm(want, arms[index].id)
-        rig.run(be.remove_arm(arms[index].id), want)
-        assert sum(arm.args["weight"] for arm in arms_of(site.p, site.pick)) == 32
+        rig.run(brain_edit.remove_arm(arms[index].id), want)
+        assert sum(arm.args["weight"] for arm in arms_of(site.program, site.pick)) == 32
 
 
 def test_a_pick_keeps_its_last_branch(site: Site) -> None:
     rig = site.rig
-    while len(arms_of(site.p, site.pick)) > 1:
-        rig.run(be.remove_arm(arms_of(site.p, site.pick)[-1].id))
-    rig.refuse(be.remove_arm(arms_of(site.p, site.pick)[0].id), "needs arms")
+    while len(arms_of(site.program, site.pick)) > 1:
+        rig.run(brain_edit.remove_arm(arms_of(site.program, site.pick)[-1].id))
+    rig.refuse(brain_edit.remove_arm(arms_of(site.program, site.pick)[0].id), "needs arms")
 
 
 def test_a_pick_of_a_bad_sum_is_evened(site: Site) -> None:
     rig = site.rig
-    first = arms_of(site.p, site.pick)[0]
-    rig.run(be.set_operands(first.id, {"weight": 1}), builds=False)
-    weights = [arm.args["weight"] for arm in arms_of(site.p, site.pick)]
+    first = arms_of(site.program, site.pick)[0]
+    rig.run(brain_edit.set_operands(first.id, {"weight": 1}), builds=False)
+    weights = [arm.args["weight"] for arm in arms_of(site.program, site.pick)]
     assert sum(weights) != 32
-    rig.run(be.add_arm(site.pick))
-    got = [arm.args["weight"] for arm in arms_of(site.p, site.pick)]
+    rig.run(brain_edit.add_arm(site.pick))
+    got = [arm.args["weight"] for arm in arms_of(site.program, site.pick)]
     assert sum(got) == 32 and max(got) - min(got) <= 1
 
 
 def test_a_switch_gains_a_case_and_loses_one(site: Site) -> None:
     rig = site.rig
-    arms = arms_of(site.p, site.switch)
+    arms = arms_of(site.program, site.switch)
     cases = [arm for arm in arms if arm.sub == 1]
     dflt = next((index for index, arm in enumerate(arms) if arm.sub == 2), len(arms))
     name = next(iter(cases[-1].args))
     want = rig.model()
     edit.add_arm(want, site.switch, ir.Arm(1, {name: cases[-1].args[name] + 1}, []), position=dflt)
-    rig.run(be.add_arm(site.switch), want)
+    rig.run(brain_edit.add_arm(site.switch), want)
     want = rig.model()
     edit.delete_arm(
-        want, cases[0].id if site.kind == "native" else arms_of(site.p, site.switch)[0].id
+        want, cases[0].id if site.kind == "native" else arms_of(site.program, site.switch)[0].id
     )
-    rig.run(be.remove_arm(arms_of(site.p, site.switch)[0].id), want)
+    rig.run(brain_edit.remove_arm(arms_of(site.program, site.switch)[0].id), want)
 
 
 def test_a_switch_has_one_default(site: Site) -> None:
     rig = site.rig
-    arms = arms_of(site.p, site.switch)
+    arms = arms_of(site.program, site.switch)
     dflt = next((arm for arm in arms if arm.sub == 2), None)
     if dflt is not None:
-        rig.refuse(be.add_arm(site.switch, default=True), "has a default already")
+        rig.refuse(brain_edit.add_arm(site.switch, default=True), "has a default already")
         want = rig.model()
         edit.delete_arm(want, dflt.id)
-        rig.run(be.remove_arm(dflt.id), want)
+        rig.run(brain_edit.remove_arm(dflt.id), want)
         if site.kind == "native":
             want = rig.model()
             edit.add_arm(want, site.switch, ir.Arm(2, {}, []))
-            rig.run(be.add_arm(site.switch, default=True), want)
-            edit_set = rig.es
+            rig.run(brain_edit.add_arm(site.switch, default=True), want)
+            edit_set = rig.edit_set
             assert edit_set is not None and dflt.id not in edit_set.nodes
             return
     want = rig.model()
     edit.add_arm(want, site.switch, ir.Arm(2, {}, []))
-    rig.run(be.add_arm(site.switch, default=True), want)
+    rig.run(brain_edit.add_arm(site.switch, default=True), want)
 
 
 def test_arms_a_block_cannot_have_are_refused(site: Site) -> None:
     rig = site.rig
-    rig.refuse(be.add_arm(site.switch, 0, default=True), "default")
-    rig.refuse(be.remove_arm(site.ids[0]), "is no arm")
-    rig.refuse(be.add_arm(site.ids[0]), "is no block")
-    rig.refuse(be.add_arm(site.pick, 99), "out of range")
+    rig.refuse(brain_edit.add_arm(site.switch, 0, default=True), "default")
+    rig.refuse(brain_edit.remove_arm(site.ids[0]), "is no arm")
+    rig.refuse(brain_edit.add_arm(site.ids[0]), "is no block")
+    rig.refuse(brain_edit.add_arm(site.pick, 99), "out of range")
 
 
 def test_a_bucket_gains_a_range_and_loses_one(lift: ir.Program) -> None:
@@ -807,22 +810,22 @@ def test_a_bucket_gains_a_range_and_loses_one(lift: ir.Program) -> None:
     buckets = blocks(lift, shape=Shape.BUCKET)
     room = [bucket for bucket in buckets if len(bucket.arms) < 5]
     if not room:
-        rig.refuse(be.add_arm(buckets[0].id), "no marker")
+        rig.refuse(brain_edit.add_arm(buckets[0].id), "no marker")
         return
     want = rig.model()
     edit.add_arm(want, room[0].id, ir.Arm(1, {}, []))
-    rig.run(be.add_arm(room[0].id), want)
+    rig.run(brain_edit.add_arm(room[0].id), want)
     arm = arms_of(rig.program, room[0].id)[0].id
     want = rig.model()
     edit.delete_arm(want, arm)
-    rig.run(be.remove_arm(arm), want)
+    rig.run(brain_edit.remove_arm(arm), want)
 
 
 def test_a_new_arm_holds_what_is_put_in_it(rig: Rig) -> None:
-    bare = next(block for block in blocks(rig.lift, shape=Shape.IF) if not block.arms)
-    rig.run(be.add_else(bare.id))
+    bare = next(block for block in blocks(rig.lift, shape=Shape.IF_ELSE) if not block.arms)
+    rig.run(brain_edit.add_else(bare.id))
     arm = arms_of(rig.program, bare.id)[0].id
-    rig.run(be.insert(Place.start(arm), [enter(7, 18)]))
+    rig.run(brain_edit.insert(Place.start(arm), [enter(7, 18)]))
     marked = [
         x.id
         for x in rig.program.nodes()
@@ -830,9 +833,9 @@ def test_a_new_arm_holds_what_is_put_in_it(rig: Rig) -> None:
     ]
     want = rig.model()
     edit.remove(want, marked[0])
-    rig.run(be.delete(marked[0]), want)
-    rig.run(be.remove_else(arms_of(rig.program, bare.id)[0].id))
-    assert rig.es is None
+    rig.run(brain_edit.delete(marked[0]), want)
+    rig.run(brain_edit.remove_else(arms_of(rig.program, bare.id)[0].id))
+    assert rig.edit_set is None
 
 
 # ---- wrap
@@ -843,8 +846,8 @@ def wrapped(rig: Rig, refs: list[str], block: ir.Block) -> ir.Program:
     want = rig.model()
     index = ir.Index(want)
     body = edit.clone([index.node(ref) for ref in refs])  # type: ignore[arg-type]
-    block.head = body if block.op.shape is Shape.IF else block.head
-    if block.arms and block.op.shape is Shape.RANDOM:
+    block.head = body if block.opcode.shape is Shape.IF_ELSE else block.head
+    if block.arms and block.opcode.shape is Shape.RANDOM:
         block.arms[0].body = body
     edit.insert(want, refs[0], [block])
     for ref in refs:
@@ -856,33 +859,33 @@ def test_wrap_in_an_if(site: Site) -> None:
     first, second = site.order()[:2]
     block = edit.if_("if_enraged", then=[])
     site.rig.run(
-        be.wrap_if([first, second], "if_enraged"), wrapped(site.rig, [first, second], block)
+        brain_edit.wrap_if([first, second], "if_enraged"), wrapped(site.rig, [first, second], block)
     )
-    edit_set = site.rig.es
+    edit_set = site.rig.edit_set
     assert site.kind != "native" or (edit_set is not None and len(edit_set.inserts) == 1)
 
 
 def test_wrap_in_a_pick(site: Site) -> None:
     ids = site.order()
     block = edit.random([(20, []), (12, [])])
-    site.rig.run(be.wrap_pick(ids, (20, 12)), wrapped(site.rig, ids, block))
+    site.rig.run(brain_edit.wrap_pick(ids, (20, 12)), wrapped(site.rig, ids, block))
 
 
 def test_wrap_a_block(site: Site) -> None:
     block = edit.if_("if_aware", then=[])
-    site.rig.run(be.wrap_if([site.pick], "if_aware"), wrapped(site.rig, [site.pick], block))
+    site.rig.run(brain_edit.wrap_if([site.pick], "if_aware"), wrapped(site.rig, [site.pick], block))
 
 
 def test_wrap_is_refused_for_what_it_cannot_wrap(site: Site) -> None:
     rig = site.rig
     first, _, third = site.order()
-    rig.refuse(be.wrap_if([first, third], "if_enraged"), "follow each other")
-    inner = get_block(site.p, site.cond).head[0].id
-    rig.refuse(be.wrap_if([first, inner], "if_enraged"), "not in one list")
-    rig.refuse(be.wrap_if([], "if_enraged"), "select")
-    rig.refuse(be.wrap_if([first], "enter"), "no condition")
-    rig.refuse(be.wrap_pick([first], (10, 10)), "add up")
-    rig.refuse(be.wrap_if([first, first], "if_enraged"), "follow each other")
+    rig.refuse(brain_edit.wrap_if([first, third], "if_enraged"), "follow each other")
+    inner = get_block(site.program, site.cond).head[0].id
+    rig.refuse(brain_edit.wrap_if([first, inner], "if_enraged"), "not in one list")
+    rig.refuse(brain_edit.wrap_if([], "if_enraged"), "select")
+    rig.refuse(brain_edit.wrap_if([first], "enter"), "no condition")
+    rig.refuse(brain_edit.wrap_pick([first], (10, 10)), "add up")
+    rig.refuse(brain_edit.wrap_if([first, first], "if_enraged"), "follow each other")
 
 
 # ---- operands
@@ -893,10 +896,10 @@ def test_set_a_pair(site: Site) -> None:
     first_id = site.ids[0]
     want = rig.model()
     edit.modify(want, first_id, main=3, sub=4)
-    rig.run(be.set_pair(first_id, 3, 4), want)
+    rig.run(brain_edit.set_pair(first_id, 3, 4), want)
     want = rig.model()
     edit.modify(want, first_id, sub=5)
-    rig.run(be.set_operands(first_id, {"sub": 5}, "Set Sub"), want)
+    rig.run(brain_edit.set_operands(first_id, {"sub": 5}, "Set Sub"), want)
 
 
 def test_setting_what_the_game_has_is_no_edit(site: Site) -> None:
@@ -907,76 +910,76 @@ def test_setting_what_the_game_has_is_no_edit(site: Site) -> None:
     node = ir.Index(site.rig.program).node(first_id)
     assert isinstance(node, ir.Insn)
     was = (node.args["main"], node.args["sub"])
-    rig.run(be.set_pair(first_id, 3, 4))
-    assert rig.es is not None and list(rig.es.nodes) == [first_id]
-    rig.run(be.set_pair(first_id, *was))
-    assert rig.es is None
+    rig.run(brain_edit.set_pair(first_id, 3, 4))
+    assert rig.edit_set is not None and list(rig.edit_set.nodes) == [first_id]
+    rig.run(brain_edit.set_pair(first_id, *was))
+    assert rig.edit_set is None
 
 
 def test_operands_are_checked_as_modify_checks_them(site: Site) -> None:
     rig = site.rig
     first_id = site.ids[0]
-    rig.refuse(be.set_operands(first_id, {"sub": 300}), "does not fit")
-    rig.refuse(be.set_operands(first_id, {"nope": 1}), "takes")
-    rig.refuse(be.set_operands(first_id, {}), "nothing")
-    rig.refuse(be.set_operands(first_id, {"sub": ir.Sym("x")}), "named x|no list")
-    rig.refuse(be.set_operands("nowhere", {"sub": 1}), "no node")
+    rig.refuse(brain_edit.set_operands(first_id, {"sub": 300}), "does not fit")
+    rig.refuse(brain_edit.set_operands(first_id, {"nope": 1}), "takes")
+    rig.refuse(brain_edit.set_operands(first_id, {}), "nothing")
+    rig.refuse(brain_edit.set_operands(first_id, {"sub": ir.Sym("x")}), "named x|no list")
+    rig.refuse(brain_edit.set_operands("nowhere", {"sub": 1}), "no node")
 
 
 def test_set_a_weight_and_a_case(site: Site) -> None:
     rig = site.rig
-    arm = arms_of(site.p, site.pick)[0]
+    arm = arms_of(site.program, site.pick)[0]
     want = rig.model()
     edit.modify(want, arm.id, weight=3)
-    rig.run(be.set_operands(arm.id, {"weight": 3}), want, builds=False)
-    case = next(candidate for candidate in arms_of(site.p, site.switch) if candidate.sub == 1)
+    rig.run(brain_edit.set_operands(arm.id, {"weight": 3}), want, builds=False)
+    case = next(candidate for candidate in arms_of(site.program, site.switch) if candidate.sub == 1)
     name = next(iter(case.args))
     want = rig.model()
     edit.modify(want, case.id, **{name: 9})
-    rig.run(be.set_operands(case.id, {name: 9}), want, builds=False)
-    rig.refuse(be.set_operands(case.id, {"weight": 1}), "takes")
+    rig.run(brain_edit.set_operands(case.id, {name: 9}), want, builds=False)
+    rig.refuse(brain_edit.set_operands(case.id, {"weight": 1}), "takes")
 
 
 def test_set_all_weights_and_even(site: Site) -> None:
     rig = site.rig
-    arms = arms_of(site.p, site.pick)
+    arms = arms_of(site.program, site.pick)
     arm_count = len(arms)
     uneven = [32 - (arm_count - 1)] + [1] * (arm_count - 1)
     want = rig.model()
     for arm, weight in zip(arms_of(want, site.pick), uneven, strict=True):
         edit.modify(want, arm.id, weight=weight)
-    rig.run(be.set_weights(site.pick, uneven), want)
+    rig.run(brain_edit.set_weights(site.pick, uneven), want)
     even = [32 // arm_count + (index < 32 % arm_count) for index in range(arm_count)]
     want = rig.model()
     for arm, weight in zip(arms_of(want, site.pick), even, strict=True):
         edit.modify(want, arm.id, weight=weight)
-    rig.run(be.even_weights(site.pick), want)
-    rig.refuse(be.set_weights(site.pick, [1] * arm_count), "add up")
-    rig.refuse(be.set_weights(site.pick, [32]), "arms")
-    rig.refuse(be.set_weights(site.switch, [32]), "no weights")
+    rig.run(brain_edit.even_weights(site.pick), want)
+    rig.refuse(brain_edit.set_weights(site.pick, [1] * arm_count), "add up")
+    rig.refuse(brain_edit.set_weights(site.pick, [32]), "arms")
+    rig.refuse(brain_edit.set_weights(site.switch, [32]), "no weights")
 
 
 def test_a_call_names_a_list_entry_or_a_new_routine(rig: Rig) -> None:
-    call = next(x for x in rig.lift.nodes() if isinstance(x, ir.Insn) and x.op.name == "call")
+    call = next(x for x in rig.lift.nodes() if isinstance(x, ir.Insn) and x.opcode.name == "call")
     other = (call.args["routine"] + 1) % 2
     want = rig.model()
     edit.modify(want, call.id, routine=other)
-    rig.run(be.set_operands(call.id, {"routine": other}), want)
-    edit_set = EditSet.from_lift(rig.lift) if rig.es is None else rig.es
+    rig.run(brain_edit.set_operands(call.id, {"routine": other}), want)
+    edit_set = EditSet.from_lift(rig.lift) if rig.edit_set is None else rig.edit_set
     edit_set.routines["spin"] = parse.nodes("enter 7 0 0\nend return\n")
     edit_set.lists["h0.call"] = ListEdit(append=["spin"])
-    rig.bf.put(edit_set)
-    rig.run(be.set_operands(call.id, {"routine": ir.Sym("spin")}))
+    rig.brain_file.put(edit_set)
+    rig.run(brain_edit.set_operands(call.id, {"routine": ir.Sym("spin")}))
     node = ir.Index(rig.program).node(call.id)
     assert isinstance(node, ir.Insn) and node.args["routine"] not in (call.args["routine"], other)
 
 
 def test_a_layout_that_follows_the_first_operand() -> None:
     node = edit.insn("set_target", 1, 2, 3)
-    assert be.check_operands(node, {"kind": 3}) == {"kind": 3, "a": 2, "section": 0}
-    assert be.check_operands(node, {"b": 9}) == {"kind": 1, "a": 2, "b": 9}
+    assert brain_edit.check_operands(node, {"kind": 3}) == {"kind": 3, "a": 2, "section": 0}
+    assert brain_edit.check_operands(node, {"b": 9}) == {"kind": 1, "a": 2, "b": 9}
     with pytest.raises(EditError, match="takes"):
-        be.check_operands(node, {"section": 1})
+        brain_edit.check_operands(node, {"section": 1})
 
 
 # ---- notes and names
@@ -985,23 +988,23 @@ def test_a_layout_that_follows_the_first_operand() -> None:
 def test_a_note_on_a_node_a_routine_and_an_insert(site: Site) -> None:
     rig = site.rig
     first_id = site.ids[0]
-    rig.run(be.set_note(first_id, "  why  "))
-    edit_set = rig.es
+    rig.run(brain_edit.set_note(first_id, "  why  "))
+    edit_set = rig.edit_set
     assert edit_set is not None and edit_set.notes == {first_id: "why"}
-    rig.run(be.set_note(site.scope, "the routine"))
-    rig.run(be.set_note(first_id, ""))
-    edit_set = rig.es
+    rig.run(brain_edit.set_note(site.scope, "the routine"))
+    rig.run(brain_edit.set_note(first_id, ""))
+    edit_set = rig.edit_set
     assert edit_set is not None and list(edit_set.notes) == [site.scope]
-    rig.run(be.set_note(site.scope, "   "))
-    assert rig.es is None or not rig.es.notes
-    rig.refuse(be.set_note("nowhere", "x"), "no node")
+    rig.run(brain_edit.set_note(site.scope, "   "))
+    assert rig.edit_set is None or not rig.edit_set.notes
+    rig.refuse(brain_edit.set_note("nowhere", "x"), "no node")
 
 
 def test_a_note_on_an_insert_by_its_key(rig: Rig) -> None:
     _, ids = run_of(rig.lift, 2)
-    rig.run(be.insert(Place.after(ids[0]), [enter(7, 11)]))
-    rig.run(be.set_note("u1", "mine"))
-    assert rig.es is not None and rig.es.notes == {"u1": "mine"}
+    rig.run(brain_edit.insert(Place.after(ids[0]), [enter(7, 11)]))
+    rig.run(brain_edit.set_note("u1", "mine"))
+    assert rig.edit_set is not None and rig.edit_set.notes == {"u1": "mine"}
 
 
 def test_a_note_follows_its_node_as_ids_shift(site: Site) -> None:
@@ -1009,10 +1012,10 @@ def test_a_note_follows_its_node_as_ids_shift(site: Site) -> None:
         pytest.skip("a game node keeps its id")
     rig = site.rig
     third_id = site.ids[2]
-    rig.run(be.set_note(third_id, "third"))
-    rig.run(be.insert(Place.before(site.ids[0]), [enter(7, 18)]))
-    rig.run(be.delete(site.ids[0]))
-    edit_set = rig.es
+    rig.run(brain_edit.set_note(third_id, "third"))
+    rig.run(brain_edit.insert(Place.before(site.ids[0]), [enter(7, 18)]))
+    rig.run(brain_edit.delete(site.ids[0]))
+    edit_set = rig.edit_set
     assert edit_set is not None
     (ref,) = edit_set.notes
     node = ir.Index(rig.program).node(ref)
@@ -1022,16 +1025,16 @@ def test_a_note_follows_its_node_as_ids_shift(site: Site) -> None:
 def test_a_routine_is_given_a_display_name(rig: Rig) -> None:
     name = rig.lift.routines()[0].name
     other = rig.lift.routines()[1].name
-    rig.run(be.rename_routine(name, " Opening "))
-    edit_set = rig.es
+    rig.run(brain_edit.rename_routine(name, " Opening "))
+    edit_set = rig.edit_set
     assert edit_set is not None and edit_set.names == {name: "Opening"}
-    rig.refuse(be.rename_routine(other, "Opening"), "called Opening already")
-    rig.refuse(be.rename_routine(other, name), "called")
-    rig.refuse(be.rename_routine(other, "two\nlines"), "one line")
-    rig.refuse(be.rename_routine(other, "x" * 41), "one line")
-    rig.refuse(be.rename_routine("nowhere", "x"), "no routine")
-    rig.run(be.rename_routine(name, ""))
-    assert rig.es is None
+    rig.refuse(brain_edit.rename_routine(other, "Opening"), "called Opening already")
+    rig.refuse(brain_edit.rename_routine(other, name), "called")
+    rig.refuse(brain_edit.rename_routine(other, "two\nlines"), "one line")
+    rig.refuse(brain_edit.rename_routine(other, "x" * 41), "one line")
+    rig.refuse(brain_edit.rename_routine("nowhere", "x"), "no routine")
+    rig.run(brain_edit.rename_routine(name, ""))
+    assert rig.edit_set is None
 
 
 def test_a_new_routine_is_renamed_where_code_names_it(lift: ir.Program) -> None:
@@ -1041,18 +1044,18 @@ def test_a_new_routine_is_renamed_where_code_names_it(lift: ir.Program) -> None:
     edit_set.lists["h0.call"] = ListEdit(append=["spin"])
     edit_set.notes["spin.0"] = "first"
     edit_set.notes["spin"] = "the routine"
-    rig.bf.put(edit_set)
-    rig.run(be.insert(Place.start(lift.routines()[0].name), parse.nodes("call @spin\n")))
-    rig.run(be.rename_routine("spin", "twirl"))
-    edit_set = rig.es
+    rig.brain_file.put(edit_set)
+    rig.run(brain_edit.insert(Place.start(lift.routines()[0].name), parse.nodes("call @spin\n")))
+    rig.run(brain_edit.rename_routine("spin", "twirl"))
+    edit_set = rig.edit_set
     assert edit_set is not None
     assert list(edit_set.routines) == ["twirl"] and edit_set.lists["h0.call"].append == ["twirl"]
     assert edit_set.notes == {"twirl.0": "first", "twirl": "the routine"}
     (ins,) = edit_set.inserts.values()
     assert ins.nodes[0].args["routine"] == ir.Sym("twirl")
-    rig.refuse(be.rename_routine("twirl", lift.routines()[0].name), "no free name")
-    rig.refuse(be.rename_routine("twirl", ""), "no free name")
-    rig.refuse(be.rename_routine("twirl", "bad name"), "no name")
+    rig.refuse(brain_edit.rename_routine("twirl", lift.routines()[0].name), "no free name")
+    rig.refuse(brain_edit.rename_routine("twirl", ""), "no free name")
+    rig.refuse(brain_edit.rename_routine("twirl", "bad name"), "no name")
 
 
 # ---- back to the game's
@@ -1060,46 +1063,46 @@ def test_a_new_routine_is_renamed_where_code_names_it(lift: ir.Program) -> None:
 
 def test_back_to_the_game_for_a_node(rig: Rig) -> None:
     _, ids = run_of(rig.lift, 2)
-    rig.run(be.set_pair(ids[0], 3, 4))
-    rig.run(be.insert(Place.after(ids[0]), [enter(7, 11)]))
-    rig.run(be.set_note(ids[0], "x"))
-    rig.run(be.earlier(ids[1]))
-    rig.run(be.back_to_game(ids[0]))
-    edit_set = rig.es
+    rig.run(brain_edit.set_pair(ids[0], 3, 4))
+    rig.run(brain_edit.insert(Place.after(ids[0]), [enter(7, 11)]))
+    rig.run(brain_edit.set_note(ids[0], "x"))
+    rig.run(brain_edit.earlier(ids[1]))
+    rig.run(brain_edit.back_to_game(ids[0]))
+    edit_set = rig.edit_set
     assert edit_set is not None and ids[0] not in edit_set.nodes and not edit_set.notes
     assert [insert.anchor.ref for insert in edit_set.inserts.values()] == [
         ids[1]
     ]  # it followed the move
-    rig.run(be.back_to_game(ids[1]))
-    assert rig.es is None
+    rig.run(brain_edit.back_to_game(ids[1]))
+    assert rig.edit_set is None
 
 
 def test_back_to_the_game_for_an_arm_and_a_block(site: Site) -> None:
     if site.kind != "native":
         pytest.skip("new code has no game version")
     rig = site.rig
-    arm = arms_of(site.p, site.pick)[0].id
-    rig.run(be.set_operands(arm, {"weight": 3}), builds=False)
-    rig.run(be.add_arm(site.pick), builds=False)
-    rig.run(be.back_to_game(site.pick))
-    assert rig.es is None or site.pick not in rig.es.nodes
-    rig.run(be.back_to_game(arm))
-    rig.run(be.delete(site.cond), builds=False)
-    rig.run(be.back_to_game(site.cond))
-    assert rig.es is None
+    arm = arms_of(site.program, site.pick)[0].id
+    rig.run(brain_edit.set_operands(arm, {"weight": 3}), builds=False)
+    rig.run(brain_edit.add_arm(site.pick), builds=False)
+    rig.run(brain_edit.back_to_game(site.pick))
+    assert rig.edit_set is None or site.pick not in rig.edit_set.nodes
+    rig.run(brain_edit.back_to_game(arm))
+    rig.run(brain_edit.delete(site.cond), builds=False)
+    rig.run(brain_edit.back_to_game(site.cond))
+    assert rig.edit_set is None
 
 
 def test_back_to_the_game_for_a_routine(rig: Rig) -> None:
     routine = rig.lift.routines()[0]
     move = next(
-        x.id for x in ir.walk(routine.body) if isinstance(x, ir.Insn) and x.op.name == "enter"
+        x.id for x in ir.walk(routine.body) if isinstance(x, ir.Insn) and x.opcode.name == "enter"
     )
-    rig.run(be.set_pair(move, 3, 4))
-    rig.run(be.insert(Place.start(routine.name), [enter(7, 11)]))
-    rig.run(be.rename_routine(routine.name, "Mine"))
-    rig.run(be.set_note(routine.name, "n"))
-    rig.run(be.back_to_game(routine.name))
-    assert rig.es is None
+    rig.run(brain_edit.set_pair(move, 3, 4))
+    rig.run(brain_edit.insert(Place.start(routine.name), [enter(7, 11)]))
+    rig.run(brain_edit.rename_routine(routine.name, "Mine"))
+    rig.run(brain_edit.set_note(routine.name, "n"))
+    rig.run(brain_edit.back_to_game(routine.name))
+    assert rig.edit_set is None
 
 
 def test_back_to_the_game_takes_a_new_routine_away(lift: ir.Program) -> None:
@@ -1107,28 +1110,28 @@ def test_back_to_the_game_takes_a_new_routine_away(lift: ir.Program) -> None:
     edit_set = EditSet.from_lift(lift)
     edit_set.routines["spin"] = parse.nodes("enter 7 0 0\nend return\n")
     edit_set.lists["h0.call"] = ListEdit(append=["spin"])
-    rig.bf.put(edit_set)
-    rig.run(be.back_to_game("spin"))
-    assert rig.es is None
+    rig.brain_file.put(edit_set)
+    rig.run(brain_edit.back_to_game("spin"))
+    assert rig.edit_set is None
 
 
 def test_back_to_the_game_is_refused_for_new_code(site: Site) -> None:
     if site.kind == "native":
         pytest.skip("it is the game's")
-    site.rig.refuse(be.back_to_game(site.ids[0]), "new code")
+    site.rig.refuse(brain_edit.back_to_game(site.ids[0]), "new code")
 
 
 def test_an_insert_is_taken_out_with_what_hangs_on_it(rig: Rig) -> None:
     _, ids = run_of(rig.lift, 2)
-    rig.run(be.insert(Place.after(ids[0]), [enter(7, 11), enter(7, 12)]))
-    rig.run(be.set_note("u1", "n"))
-    rig.run(be.insert(Place.after(ids[1]), [enter(7, 13)]))
-    rig.run(be.revert_insert("u1"))
-    edit_set = rig.es
+    rig.run(brain_edit.insert(Place.after(ids[0]), [enter(7, 11), enter(7, 12)]))
+    rig.run(brain_edit.set_note("u1", "n"))
+    rig.run(brain_edit.insert(Place.after(ids[1]), [enter(7, 13)]))
+    rig.run(brain_edit.revert_insert("u1"))
+    edit_set = rig.edit_set
     assert edit_set is not None and sorted(edit_set.inserts) == ["u2"] and not edit_set.notes
-    rig.refuse(be.revert_insert("u1"), "no insert")
-    rig.run(be.revert_insert("u2"))
-    assert rig.es is None
+    rig.refuse(brain_edit.revert_insert("u1"), "no insert")
+    rig.run(brain_edit.revert_insert("u2"))
+    assert rig.edit_set is None
 
 
 # ---- the file
@@ -1136,28 +1139,28 @@ def test_an_insert_is_taken_out_with_what_hangs_on_it(rig: Rig) -> None:
 
 def test_a_stale_build_is_refused(rig: Rig) -> None:
     _, ids = run_of(rig.lift, 2)
-    rig.run(be.set_pair(ids[0], 3, 4))
-    edit_set = rig.es
+    rig.run(brain_edit.set_pair(ids[0], 3, 4))
+    edit_set = rig.edit_set
     assert edit_set is not None
     edit_set.build = "00" * 20
-    rig.refuse(be.set_pair(ids[1], 3, 4), "another build")
-    rig.refuse(be.back_to_game(ids[0]), "another build")
+    rig.refuse(brain_edit.set_pair(ids[1], 3, 4), "another build")
+    rig.refuse(brain_edit.back_to_game(ids[0]), "another build")
 
 
 def test_the_lift_must_be_the_rows(rig: Rig) -> None:
-    gesture = be.delete(run_of(rig.lift, 2)[1][0])
+    gesture = brain_edit.delete(run_of(rig.lift, 2)[1][0])
     with pytest.raises(EditError, match="row"):
-        gesture.edit(rig.bf, rig.row + 1, rig.lift)
+        gesture.edit(rig.brain_file, rig.row + 1, rig.lift)
 
 
 def test_a_gesture_can_be_run_twice(rig: Rig) -> None:
     _, ids = run_of(rig.lift, 2)
-    gesture = be.insert(Place.after(ids[0]), [enter(7, 11)])
+    gesture = brain_edit.insert(Place.after(ids[0]), [enter(7, 11)])
     other = Rig(rig.lift)
-    gesture.edit(rig.bf, rig.row, rig.lift)
-    gesture.edit(other.bf, rig.row, rig.lift)
-    gesture.edit(other.bf, rig.row, rig.lift)
-    edit_set, twice = rig.es, other.es
+    gesture.edit(rig.brain_file, rig.row, rig.lift)
+    gesture.edit(other.brain_file, rig.row, rig.lift)
+    gesture.edit(other.brain_file, rig.row, rig.lift)
+    edit_set, twice = rig.edit_set, other.edit_set
     assert edit_set is not None and twice is not None
     assert len(edit_set.inserts) == 1 and len(twice.inserts) == 1
     assert [len(insert.nodes) for insert in twice.inserts.values()] == [2]
@@ -1168,7 +1171,7 @@ def test_a_gesture_can_be_run_twice(rig: Rig) -> None:
 
 def test_a_node_moves_between_the_game_and_new_code(rig: Rig) -> None:
     first = rig.lift.routines()[0].name
-    rig.run(be.insert_code(Place.start(first), "if_enraged\n  enter 3 0 0\nenter 7 10 0\n"))
+    rig.run(brain_edit.insert_code(Place.start(first), "if_enraged\n  enter 3 0 0\nenter 7 10 0\n"))
     block = next(
         candidate for candidate in blocks(rig.program, "if_enraged") if candidate.id.startswith("u")
     )
@@ -1176,12 +1179,12 @@ def test_a_node_moves_between_the_game_and_new_code(rig: Rig) -> None:
         (routine.name, x.id)
         for routine in rig.lift.routines()[1:]
         for x in ir.walk(routine.body)
-        if isinstance(x, ir.Insn) and x.op.name == "enter"
+        if isinstance(x, ir.Insn) and x.opcode.name == "enter"
     )
     want = rig.model()
     edit.move(want, game, block.id, "start")
-    rig.run(be.move_to(game, Place.start(block.id)), want)
-    edit_set = rig.es
+    rig.run(brain_edit.move_to(game, Place.start(block.id)), want)
+    edit_set = rig.edit_set
     assert edit_set is not None and not edit_set.nodes[game].delete
     assert edit_set.nodes[game].move == Anchor("into", block.id, 0)
     new = next(
@@ -1191,13 +1194,13 @@ def test_a_node_moves_between_the_game_and_new_code(rig: Rig) -> None:
     )
     want = rig.model()
     model_move(want, new, Place.end(second))
-    rig.run(be.move_to(new, Place.end(second)), want)
-    rig.run(be.back_to_game(game))
+    rig.run(brain_edit.move_to(new, Place.end(second)), want)
+    rig.run(brain_edit.back_to_game(game))
 
 
 def test_a_game_node_moves_beside_new_code(rig: Rig) -> None:
     first_routine, second_routine = rig.lift.routines()[:2]
-    rig.run(be.insert(Place.start(second_routine.name), [enter(7, 11), enter(7, 12)]))
+    rig.run(brain_edit.insert(Place.start(second_routine.name), [enter(7, 11), enter(7, 12)]))
     game = next(x.id for x in first_routine.body if isinstance(x, ir.Insn))
     new = [
         x.id
@@ -1207,19 +1210,19 @@ def test_a_game_node_moves_beside_new_code(rig: Rig) -> None:
     for where in (Place.after(new[0]), Place.before(new[0]), Place.after(new[1])):
         want = rig.model()
         edit.move(want, game, where.ref, where.where)
-        rig.run(be.move_to(game, where), want, builds=False)
+        rig.run(brain_edit.move_to(game, where), want, builds=False)
         new = [
             x.id
             for x in rig.program.nodes()
             if isinstance(x, ir.Insn) and x.args.get("main") == 7 and x.args.get("sub", 0) >= 10
         ]
-    edit_set = rig.es
+    edit_set = rig.edit_set
     assert edit_set is not None and not edit_set.nodes[game].delete
 
 
 def test_new_code_moves_between_two_game_scopes(rig: Rig) -> None:
     first_routine, second_routine = rig.lift.routines()[:2]
-    rig.run(be.insert(Place.start(first_routine.name), [enter(7, 11), enter(7, 12)]))
+    rig.run(brain_edit.insert(Place.start(first_routine.name), [enter(7, 11), enter(7, 12)]))
     first = next(
         x.id
         for x in rig.program.nodes()
@@ -1227,8 +1230,8 @@ def test_new_code_moves_between_two_game_scopes(rig: Rig) -> None:
     )
     want = rig.model()
     model_move(want, first, Place.end(second_routine.name))
-    rig.run(be.move_to(first, Place.end(second_routine.name)), want)
-    edit_set = rig.es
+    rig.run(brain_edit.move_to(first, Place.end(second_routine.name)), want)
+    edit_set = rig.edit_set
     assert edit_set is not None and len(edit_set.inserts) == 2
 
 
@@ -1236,7 +1239,7 @@ def test_twin_rows_share_their_edits() -> None:
     one, two = world(1), world(2)
     brain_file = brainfile.new(75)
     first_id = next(x.id for x in one.nodes() if isinstance(x, ir.Insn))
-    be.insert(Place.after(first_id), [enter(7, 11)]).edit(brain_file, 1, one)
+    brain_edit.insert(Place.after(first_id), [enter(7, 11)]).edit(brain_file, 1, one)
     edit_set = brain_file.edits(1)
     assert edit_set is not None
     edit_set.also = [2]
@@ -1245,7 +1248,7 @@ def test_twin_rows_share_their_edits() -> None:
         for x in two.nodes()
         if isinstance(x, ir.Insn) and x.id.split(":")[1] != first_id.split(":")[1]
     )
-    be.set_pair(twin, 3, 4).edit(brain_file, 2, two)
+    brain_edit.set_pair(twin, 3, 4).edit(brain_file, 2, two)
     edit_set = brain_file.edits(1)
     assert edit_set is not None and edit_set.also == [2] and 2 not in brain_file.rows
     assert (
@@ -1255,8 +1258,8 @@ def test_twin_rows_share_their_edits() -> None:
     for lifted in (one, two):
         got = editset.apply(lifted, brain_file.edits(lifted.row) or EditSet.from_lift(lifted))
         assert got.ok and snap(got.program) == snap(editset.apply(one, edit_set).program)
-    be.back_to_game(twin).edit(brain_file, 2, two)
-    be.revert_insert("u1").edit(brain_file, 2, two)
+    brain_edit.back_to_game(twin).edit(brain_file, 2, two)
+    brain_edit.revert_insert("u1").edit(brain_file, 2, two)
     assert brain_file.edits(1) is None and brain_file.edits(2) is None
 
 
@@ -1264,25 +1267,42 @@ def test_twin_rows_share_their_edits() -> None:
 
 
 def test_the_palette_holds_each_opcode_once() -> None:
-    assert list(be.PALETTE) == ["Moves", "Conditions", "Switch", "Pick one", "Flow", "Other"]
-    ops = [entry.op for group in be.PALETTE.values() for entry in group]
+    assert list(brain_edit.PALETTE) == [
+        "Moves",
+        "Conditions",
+        "Switch",
+        "Pick one",
+        "Flow",
+        "Other",
+    ]
+    ops = [entry.opcode for group in brain_edit.PALETTE.values() for entry in group]
     assert len(ops) == len(set(ops))
     assert set(ops) == set(cat.ENTRIES) - {"switch_enemy_var"}
-    assert [entry.op for entry in be.PALETTE["Moves"]] == ["enter"]
-    assert all(cat.kind_of(entry.entry.op) is cat.Kind.IF for entry in be.PALETTE["Conditions"])
-    assert {entry.op for entry in be.PALETTE["Pick one"]} == {"random", "random_shifted"}
-    assert {"call", "goto", "end", "repeat"} <= {entry.op for entry in be.PALETTE["Flow"]}
+    assert [entry.opcode for entry in brain_edit.PALETTE["Moves"]] == ["enter"]
+    assert all(
+        cat.kind_of(entry.entry.opcode) is cat.Kind.CONDITION
+        for entry in brain_edit.PALETTE["Conditions"]
+    )
+    assert {entry.opcode for entry in brain_edit.PALETTE["Pick one"]} == {
+        "random",
+        "random_shifted",
+    }
+    assert {"call", "goto", "end", "repeat"} <= {
+        entry.opcode for entry in brain_edit.PALETTE["Flow"]
+    }
 
 
 def test_a_default_node_is_valid(lift: ir.Program) -> None:
     """Every entry builds, inserted into a routine, with nothing wrong with the node itself."""
     intrinsic = {"ASSEMBLE", "UNRESOLVED", "RANDOM_WEIGHTS", "WEIGHT_ZERO", "REPEAT_COUNT"}
     intrinsic |= {"ORDERED", "GATE_NONZERO", "PAIR_RANGE", "RANDOM_NESTED", "REPEAT_NESTED"}
-    entries = [entry for group in be.PALETTE.values() for entry in group]
+    entries = [entry for group in brain_edit.PALETTE.values() for entry in group]
     rig = Rig(lift)
     first = lift.routines()[0].name
-    rig.run(be.insert(Place.start(first), [entry.node() for entry in entries]), builds=False)
-    edit_set = rig.es
+    rig.run(
+        brain_edit.insert(Place.start(first), [entry.node() for entry in entries]), builds=False
+    )
+    edit_set = rig.edit_set
     assert edit_set is not None
     found = build.Built.from_lift(lift, edit_set).findings
     assert not [
@@ -1292,28 +1312,28 @@ def test_a_default_node_is_valid(lift: ir.Program) -> None:
 
 def test_the_default_nodes_are_what_a_user_expects() -> None:
     pairs = {(3, 27): "stomp", (0, 4): "roar"}
-    enter_ = be.default_node("enter", pairs)
+    enter_ = brain_edit.default_node("enter", pairs)
     assert isinstance(enter_, ir.Insn) and (enter_.args["main"], enter_.args["sub"]) == (0, 4)
-    other = be.default_node("enter")
+    other = brain_edit.default_node("enter")
     assert isinstance(other, ir.Insn) and (other.args["main"], other.args["sub"]) == (0, 1)
-    cond = be.default_node("if_aware")
+    cond = brain_edit.default_node("if_aware")
     assert isinstance(cond, ir.Block) and cond.head == [] and cond.arms == []
-    pick = be.default_node("random")
+    pick = brain_edit.default_node("random")
     assert isinstance(pick, ir.Block) and [arm.args["weight"] for arm in pick.arms] == [16, 16]
-    switch = be.default_node("switch_hp")
+    switch = brain_edit.default_node("switch_hp")
     assert isinstance(switch, ir.Block) and [arm.sub for arm in switch.arms] == [1, 2]
-    rep = be.default_node("repeat")
+    rep = brain_edit.default_node("repeat")
     assert isinstance(rep, ir.Block) and rep.args == {"count": 2}
-    sec = be.default_node("if_in_section")
+    sec = brain_edit.default_node("if_in_section")
     assert isinstance(sec, ir.Block) and sec.args == {"section": 0xFFFF}
-    for entry in be.PALETTE["Other"]:
-        assert entry.node().op.name == entry.op
+    for entry in brain_edit.PALETTE["Other"]:
+        assert entry.node().opcode.name == entry.opcode
     with pytest.raises(EditError, match="no opcode"):
-        be.default_node("nope")
+        brain_edit.default_node("nope")
 
 
 def test_a_default_node_is_new_each_time() -> None:
-    entry = be.PALETTE["Pick one"][0]
+    entry = brain_edit.PALETTE["Pick one"][0]
     first, second = entry.node(), entry.node()
     assert first == second and first is not second
 
@@ -1325,21 +1345,21 @@ def named(brain_program: ir.Program, opcode: str) -> Any:
     return next(
         x
         for x in brain_program.nodes()
-        if isinstance(x, ir.Insn | ir.Block) and x.op.name == opcode
+        if isinstance(x, ir.Insn | ir.Block) and x.opcode.name == opcode
     )
 
 
 def test_the_bar_of_a_move_offers_its_pairs(lift: ir.Program) -> None:
     node = named(lift, "enter")
     pairs = {(3, 27): "stomp", (0, 4): "roar", (node.args["main"], node.args["sub"]): "own"}
-    got = be.bar(node, lift, words=cat.Words(pairs))
+    got = brain_edit.bar(node, lift, words=cat.Words(pairs))
     assert got.ref == node.id and got.title == "Move"
     assert [control.name for control in got.controls] == ["main", "sub", "gate"]
     assert got.pairs[0].value == (node.args["main"], node.args["sub"])
     assert [choice.text for choice in got.pairs][:1] == [cat.pair_text(*got.pairs[0].value, pairs)]
     assert {choice.value for choice in got.pairs} == set(pairs)
     sub = got.control("sub")
-    assert (sub.lo, sub.hi, sub.value) == (0, 255, node.args["sub"])
+    assert (sub.low, sub.high, sub.value) == (0, 255, node.args["sub"])
     gate = got.control("gate")
     assert gate.choices == ()
     with pytest.raises(EditError, match="no operand"):
@@ -1348,34 +1368,36 @@ def test_the_bar_of_a_move_offers_its_pairs(lift: ir.Program) -> None:
 
 def test_the_bar_sets_and_swaps(rig: Rig) -> None:
     node = named(rig.lift, "enter")
-    got = be.bar(node, rig.lift)
+    got = brain_edit.bar(node, rig.lift)
     rig.run(got.pair(3, 4))
     rig.run(got.set("gate", 0))
     assert got.set("sub", 1).label == "Set Sub"
-    cond = next(block for block in blocks(rig.lift, shape=Shape.IF) if block.op.name == "if_aware")
-    swap = be.bar(cond, rig.lift)
+    cond = next(
+        block for block in blocks(rig.lift, shape=Shape.IF_ELSE) if block.opcode.name == "if_aware"
+    )
+    swap = brain_edit.bar(cond, rig.lift)
     assert "if_provoked" in {entry.name for entry in swap.swaps} and "if_aware" not in {
         entry.name for entry in swap.swaps
     }
-    assert all(cat.kind_of(entry.op) is cat.Kind.IF for entry in swap.swaps)
+    assert all(cat.kind_of(entry.opcode) is cat.Kind.CONDITION for entry in swap.swaps)
     rig.run(swap.swap("if_provoked"))
     with pytest.raises(EditError, match="cannot become"):
         swap.swap("enter")
 
 
 def test_swaps_keep_every_operand(lift: ir.Program) -> None:
-    node = be.default_node("if_in_pair")
-    swaps = {swap.name for swap in be.bar(node, lift).swaps}
+    node = brain_edit.default_node("if_in_pair")
+    swaps = {swap.name for swap in brain_edit.bar(node, lift).swaps}
     assert swaps == {"if_hunter_in_pair"}
-    assert be.bar(named(lift, "enter"), lift).swaps == ()
+    assert brain_edit.bar(named(lift, "enter"), lift).swaps == ()
     pick = named(lift, "random")
-    assert {swap.name for swap in be.bar(pick, lift).swaps} == set()
+    assert {swap.name for swap in brain_edit.bar(pick, lift).swaps} == set()
 
 
 def test_the_bar_of_a_call_lists_the_entries(lift: ir.Program) -> None:
     node = named(lift, "call")
     names = {lift.routines()[0].name: "Opening"}
-    got = be.bar(node, lift, words=cat.Words(routines=names), fresh=["spin"])
+    got = brain_edit.bar(node, lift, words=cat.Words(routines=names), fresh=["spin"])
     target = got.control("routine")
     values = [choice.value for choice in target.choices]
     table = next(
@@ -1389,64 +1411,72 @@ def test_the_bar_of_a_call_lists_the_entries(lift: ir.Program) -> None:
     assert values[-1] == ir.Sym("spin") and "new routine" in target.choices[-1].text
     assert any("empty" in choice.text for choice in target.choices) == (None in table.slots)
     goto = named(lift, "goto")
-    base = be.bar(goto, lift, words=cat.Words(routines=names)).control("routine")
+    base = brain_edit.bar(goto, lift, words=cat.Words(routines=names)).control("routine")
     assert base.choices[0].text.endswith("Opening") or "base_0" in base.choices[0].text
 
 
 def test_the_bar_of_an_arm(site: Site) -> None:
-    arm = arms_of(site.p, site.pick)[0]
-    block = get_block(site.p, site.pick)
-    got = be.bar(arm, site.p, block=block)
+    arm = arms_of(site.program, site.pick)[0]
+    block = get_block(site.program, site.pick)
+    got = brain_edit.bar(arm, site.program, block=block)
     weight = got.control("weight")
-    assert weight.value == arm.args["weight"] and (weight.lo, weight.hi) == (0, 255)
+    assert weight.value == arm.args["weight"] and (weight.low, weight.high) == (0, 255)
     assert got.swaps == () and got.pairs == ()
-    case = next(candidate for candidate in arms_of(site.p, site.switch) if candidate.sub == 1)
-    switch = get_block(site.p, site.switch)
-    bar_ = be.bar(case, site.p, block=switch)
+    case = next(candidate for candidate in arms_of(site.program, site.switch) if candidate.sub == 1)
+    switch = get_block(site.program, site.switch)
+    bar_ = brain_edit.bar(case, site.program, block=switch)
     assert [control.name for control in bar_.controls] == list(case.args)
     site.rig.run(bar_.set(next(iter(case.args)), 9))
     with pytest.raises(EditError, match="needs its block"):
-        be.bar(arm, site.p)
-    other = arms_of(site.p, site.cond)[0]
-    assert be.bar(other, site.p, block=get_block(site.p, site.cond)).controls == ()
+        brain_edit.bar(arm, site.program)
+    other = arms_of(site.program, site.cond)[0]
+    assert (
+        brain_edit.bar(other, site.program, block=get_block(site.program, site.cond)).controls == ()
+    )
 
 
 def test_the_bar_words_its_choices(lift: ir.Program) -> None:
-    end = be.bar(named(lift, "end"), lift).control("kind")
+    end = brain_edit.bar(named(lift, "end"), lift).control("kind")
     assert {choice.value for choice in end.choices} == set(cat.END_KIND_INFO)
-    node = be.default_node("if_in_section")
-    sec = be.bar(node, lift).control("section")
-    assert sec.choices[0] == be.Choice(0xFFFF, "any area") and sec.hi == 0xFFFF
+    node = brain_edit.default_node("if_in_section")
+    sec = brain_edit.bar(node, lift).control("section")
+    assert sec.choices[0] == brain_edit.Choice(0xFFFF, "any area") and sec.high == 0xFFFF
     near = cat.Words(maps={141: (3,), 142: (3,), 99: (11,)})
     node.args["section"] = 142
-    got = be.bar(node, lift, words=near).control("section")
+    got = brain_edit.bar(node, lift, words=near).control("section")
     assert [choice.text for choice in got.choices] == ["any area", "141  st141", "142  st142"]
-    var = be.bar(be.default_node("set_var"), lift, words=cat.Words(vars={4: "hunt"}))
-    assert var.control("var").choices[4] == be.Choice(4, "4  hunt")
-    apply_ = be.bar(be.default_node("self_heal"), lift).control("apply")
+    var = brain_edit.bar(
+        brain_edit.default_node("set_var"), lift, words=cat.Words(vars={4: "hunt"})
+    )
+    assert var.control("var").choices[4] == brain_edit.Choice(4, "4  hunt")
+    apply_ = brain_edit.bar(brain_edit.default_node("self_heal"), lift).control("apply")
     assert [choice.text for choice in apply_.choices] == ["apply", "no-op"]
-    deg = be.bar(be.default_node("if_off_facing"), lift).control("deg")
-    assert (deg.lo, deg.hi) == (0, 255)
-    signed = be.bar(be.default_node("if_pursuit_off_facing"), lift).control("deg")
-    assert (signed.lo, signed.hi) == (-128, 127)
+    deg = brain_edit.bar(brain_edit.default_node("if_off_facing"), lift).control("deg")
+    assert (deg.low, deg.high) == (0, 255)
+    signed = brain_edit.bar(brain_edit.default_node("if_pursuit_off_facing"), lift).control("deg")
+    assert (signed.low, signed.high) == (-128, 127)
 
 
 def test_check_operands_is_edit_modify(lift: ir.Program) -> None:
     node = named(lift, "enter")
-    assert be.check_operands(node, {"sub": 3}) == {"main": node.args["main"], "sub": 3, "gate": 0}
+    assert brain_edit.check_operands(node, {"sub": 3}) == {
+        "main": node.args["main"],
+        "sub": 3,
+        "gate": 0,
+    }
     for args, text in (({"sub": 256}, "does not fit"), ({"x": 1}, "takes"), ({}, "nothing")):
         with pytest.raises(EditError, match=text):
-            be.check_operands(node, args)
+            brain_edit.check_operands(node, args)
         probe = copy_of(lift)
         with pytest.raises(EditError):
             edit.modify(probe, node.id, **args)
     arm = arms_of(lift, blocks(lift, shape=Shape.RANDOM)[0].id)[0]
     block = blocks(lift, shape=Shape.RANDOM)[0]
-    assert be.check_operands(arm, {"weight": 3}, block) == {"weight": 3}
+    assert brain_edit.check_operands(arm, {"weight": 3}, block) == {"weight": 3}
     with pytest.raises(EditError, match="does not fit"):
-        be.check_operands(arm, {"weight": 256}, block)
+        brain_edit.check_operands(arm, {"weight": 256}, block)
     with pytest.raises(EditError, match="takes"):
-        be.check_operands(block, {"zzz": 1})
+        brain_edit.check_operands(block, {"zzz": 1})
 
 
 # ---- the file names game nodes by id
@@ -1457,8 +1487,8 @@ def test_wrapping_game_nodes_moves_them_and_copies_nothing(site: Site) -> None:
         pytest.skip("only game nodes")
     rig = site.rig
     first, second = site.order()[:2]
-    rig.run(be.wrap_if([first, second], "if_enraged"))
-    edit_set = rig.es
+    rig.run(brain_edit.wrap_if([first, second], "if_enraged"))
+    edit_set = rig.edit_set
     assert edit_set is not None and len(edit_set.inserts) == 1
     assert not any(node_edit.delete for node_edit in edit_set.nodes.values())
     assert [edit_set.nodes[x].move for x in (first, second)] == [
@@ -1473,8 +1503,8 @@ def test_wrapping_in_a_pick_moves_them_into_its_first_branch(site: Site) -> None
     if site.kind != "native":
         pytest.skip("only game nodes")
     first, second = site.order()[:2]
-    site.rig.run(be.wrap_pick([first, second], (20, 12)))
-    edit_set = site.rig.es
+    site.rig.run(brain_edit.wrap_pick([first, second], (20, 12)))
+    edit_set = site.rig.edit_set
     assert edit_set is not None and edit_set.nodes[first].move == Anchor("into", "u1.1", 0)
     assert edit_set.nodes[second].move == Anchor("after", first)
 
@@ -1483,26 +1513,29 @@ def test_replacing_a_game_node_is_an_opcode_not_new_code(site: Site) -> None:
     if site.kind != "native":
         pytest.skip("only game nodes")
     rig = site.rig
-    rig.run(be.replace(site.ids[0], "wait"))
-    rig.run(be.replace(site.cond, "if_provoked"))
-    edit_set = rig.es
+    rig.run(brain_edit.replace(site.ids[0], "wait"))
+    rig.run(brain_edit.replace(site.cond, "if_provoked"))
+    edit_set = rig.edit_set
     assert edit_set is not None and not edit_set.inserts
-    assert (edit_set.nodes[site.ids[0]].op, edit_set.nodes[site.cond].op) == ("wait", "if_provoked")
+    assert (edit_set.nodes[site.ids[0]].opcode, edit_set.nodes[site.cond].opcode) == (
+        "wait",
+        "if_provoked",
+    )
     assert edit_set.nodes[site.ids[0]].args == {"frames": 0}
-    rig.run(be.replace(site.cond, get_block(site.rig.lift, site.cond).op.name))
-    assert site.cond not in rig.es.nodes
+    rig.run(brain_edit.replace(site.cond, get_block(site.rig.lift, site.cond).opcode.name))
+    assert site.cond not in rig.edit_set.nodes
 
 
 def test_a_block_that_becomes_another_keeps_its_arms_by_edit(site: Site) -> None:
     if site.kind != "native":
         pytest.skip("only game nodes")
     rig = site.rig
-    pick = get_block(site.p, site.pick)
-    rig.run(be.replace(site.pick, "random_shifted"), builds=False)  # a pick inside a pick
-    edit_set = rig.es
-    assert edit_set is not None and edit_set.nodes[site.pick].op == "random_shifted"
+    pick = get_block(site.program, site.pick)
+    rig.run(brain_edit.replace(site.pick, "random_shifted"), builds=False)  # a pick inside a pick
+    edit_set = rig.edit_set
+    assert edit_set is not None and edit_set.nodes[site.pick].opcode == "random_shifted"
     assert edit_set.nodes[site.pick].args == {"shift": 0} and not edit_set.inserts
-    arms = get_block(site.p, site.pick).arms
+    arms = get_block(site.program, site.pick).arms
     assert [arm.args for arm in arms] == [arm.args for arm in pick.arms]
 
 
@@ -1510,19 +1543,19 @@ def test_a_game_node_moves_into_a_new_block_by_its_id(site: Site) -> None:
     if site.kind != "native":
         pytest.skip("only game nodes")
     rig = site.rig
-    rig.run(be.insert_code(Place.before(site.ids[0]), "if_enraged\n  enter 7 10 0\n"))
-    rig.run(be.move_to(site.ids[0], Place.end("u1.0")))
-    edit_set = rig.es
+    rig.run(brain_edit.insert_code(Place.before(site.ids[0]), "if_enraged\n  enter 7 10 0\n"))
+    rig.run(brain_edit.move_to(site.ids[0], Place.end("u1.0")))
+    edit_set = rig.edit_set
     assert edit_set is not None and edit_set.nodes[site.ids[0]].move == Anchor("after", "u1.1")
     assert not any(node_edit.delete for node_edit in edit_set.nodes.values())
 
 
 def test_the_end_of_a_scope_is_before_its_end_or_goto(site: Site) -> None:
     rig = site.rig
-    body = get_scope(site.p, site.scope)
+    body = get_scope(site.program, site.scope)
     end_index = live_end(body)
-    rig.run(be.insert(Place.end(site.scope), [enter(7, 18)]))
-    got = get_scope(site.p, site.scope)
+    rig.run(brain_edit.insert(Place.end(site.scope), [enter(7, 18)]))
+    got = get_scope(site.program, site.scope)
     new = got[end_index]
     assert isinstance(new, ir.Insn) and new.args["sub"] == 18
     assert [node.id for node in got[end_index + 1 :]] == [
@@ -1537,14 +1570,14 @@ def test_the_end_of_a_scope_without_a_terminal_is_its_last_node(rig: Rig) -> Non
         for scope_name, scope_body in scopes(rig.lift)
         if scope_body and not live_end_found(scope_body)
     )
-    rig.run(be.insert(Place.end(scope), [enter(7, 18)]))
+    rig.run(brain_edit.insert(Place.end(scope), [enter(7, 18)]))
     got = get_scope(rig.program, scope)
     assert [node.id for node in got[:-1]] == [node.id for node in body] and got[-1].id.startswith(
         "u"
     )
     ending = next(routine for routine in rig.lift.routines() if live_end_found(routine.body))
     end_index = live_end(ending.body)
-    rig.run(be.insert(Place.end(ending.name), [enter(7, 19)]))
+    rig.run(brain_edit.insert(Place.end(ending.name), [enter(7, 19)]))
     got = get_scope(rig.program, ending.name)
     assert got[end_index].id.startswith("u") and [node.id for node in got[end_index + 1 :]] == [
         node.id for node in ending.body[end_index:]
@@ -1562,28 +1595,28 @@ def test_a_gesture_applies_the_edit_set_once(rig: Rig, monkeypatch: pytest.Monke
     monkeypatch.setattr(editset, "apply", counting)
     scope, ids = run_of(rig.lift, 2, lambda x: x.args["main"] < 8)
     for gesture in (
-        be.insert(Place.after(ids[0]), [enter(7, 11)]),
-        be.set_pair(ids[1], 3, 4),
-        be.set_note(ids[0], "n"),
-        be.insert(Place.before(ids[0]), [enter(7, 12)]),
-        be.delete(ids[0]),
-        be.wrap_if([ids[1]], "if_enraged"),
+        brain_edit.insert(Place.after(ids[0]), [enter(7, 11)]),
+        brain_edit.set_pair(ids[1], 3, 4),
+        brain_edit.set_note(ids[0], "n"),
+        brain_edit.insert(Place.before(ids[0]), [enter(7, 12)]),
+        brain_edit.delete(ids[0]),
+        brain_edit.wrap_if([ids[1]], "if_enraged"),
     ):
         calls.clear()
-        gesture.edit(rig.bf, rig.row, rig.lift)
+        gesture.edit(rig.brain_file, rig.row, rig.lift)
         assert len(calls) == 1, gesture.label
 
 
 def test_a_gesture_starts_from_the_edit_set_the_file_has(rig: Rig) -> None:
     """The check of one gesture is the next one's view, unless the file changed in between."""
     _, ids = run_of(rig.lift, 3)
-    rig.run(be.insert(Place.after(ids[0]), [enter(7, 11)]))
-    edit_set = rig.es
+    rig.run(brain_edit.insert(Place.after(ids[0]), [enter(7, 11)]))
+    edit_set = rig.edit_set
     assert edit_set is not None
     edit_set.node(ids[1]).delete = True  # something else wrote to the file
-    rig.refuse(be.set_pair(ids[1], 3, 4), "no node")
-    rig.run(be.set_pair(ids[2], 3, 4))
-    assert ids[1] in rig.es.nodes and rig.es.nodes[ids[1]].delete  # type: ignore[union-attr]
+    rig.refuse(brain_edit.set_pair(ids[1], 3, 4), "no node")
+    rig.run(brain_edit.set_pair(ids[2], 3, 4))
+    assert ids[1] in rig.edit_set.nodes and rig.edit_set.nodes[ids[1]].delete  # type: ignore[union-attr]
 
 
 # ---- builds
@@ -1595,29 +1628,29 @@ def test_the_usual_edits_build_clean(lift: ir.Program) -> None:
     routine = lift.routines()[1]
     scope, ids = run_of(lift, 2, lambda x: x.args["main"] < 8)
     cond = min(
-        (block for block in blocks(lift, shape=Shape.IF) if block.arms and block.arms[0].body),
+        (block for block in blocks(lift, shape=Shape.IF_ELSE) if block.arms and block.arms[0].body),
         key=size,
     )
-    bare = min((block for block in blocks(lift, shape=Shape.IF) if not block.arms), key=size)
+    bare = min((block for block in blocks(lift, shape=Shape.IF_ELSE) if not block.arms), key=size)
     pick = min(
         (block for block in blocks(lift, shape=Shape.RANDOM) if len(block.arms) > 2), key=size
     )
     steps = [
-        be.set_pair(ids[0], 3, 5),
-        be.insert_entry(Place.before(ids[1]), be.PALETTE["Moves"][0]),
-        be.insert_code(Place.after(ids[1]), "if_enraged\n  enter 3 0 0\n"),
-        be.wrap_if([ids[0]], "if_aware"),
-        be.add_else(bare.id),
-        be.add_arm(pick.id),
-        be.even_weights(pick.id),
-        be.earlier(ids[1]),
-        be.set_note(routine.name, "a note"),
-        be.rename_routine(routine.name, "Mine"),
-        be.replace(cond.id, "if_provoked"),
+        brain_edit.set_pair(ids[0], 3, 5),
+        brain_edit.insert_entry(Place.before(ids[1]), brain_edit.PALETTE["Moves"][0]),
+        brain_edit.insert_code(Place.after(ids[1]), "if_enraged\n  enter 3 0 0\n"),
+        brain_edit.wrap_if([ids[0]], "if_aware"),
+        brain_edit.add_else(bare.id),
+        brain_edit.add_arm(pick.id),
+        brain_edit.even_weights(pick.id),
+        brain_edit.earlier(ids[1]),
+        brain_edit.set_note(routine.name, "a note"),
+        brain_edit.rename_routine(routine.name, "Mine"),
+        brain_edit.replace(cond.id, "if_provoked"),
     ]
     for gesture in steps:
         rig.run(gesture, builds=True)
-    assert rig.es is not None and not rig.es.is_empty()
+    assert rig.edit_set is not None and not rig.edit_set.is_empty()
 
 
 # ---- chains of gestures against a model
@@ -1650,7 +1683,7 @@ class Fuzz:
             return Place(self.rng.choice(["before", "after"]), self.rng.choice(self.nodes()).id)
         return Place(self.rng.choice(["start", "end"]), self.scope())
 
-    def entry(self) -> be.PaletteEntry:
+    def entry(self) -> brain_edit.PaletteEntry:
         names = [
             "enter",
             "if_aware",
@@ -1662,7 +1695,12 @@ class Fuzz:
             "set_var",
         ]
         want = self.rng.choice(names)
-        return next(entry for group in be.PALETTE.values() for entry in group if entry.op == want)
+        return next(
+            entry
+            for group in brain_edit.PALETTE.values()
+            for entry in group
+            if entry.opcode == want
+        )
 
     def make(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         kind = self.rng.choice(
@@ -1678,11 +1716,11 @@ class Fuzz:
         def model(brain_program: ir.Program) -> None:
             model_insert(brain_program, place, [edit.copy([node])[0]])
 
-        return be.insert(place, [node]), model
+        return brain_edit.insert(place, [node]), model
 
     def make_delete(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         node = self.rng.choice(self.nodes())
-        return be.delete(node.id), lambda p: edit.remove(p, node.id)
+        return brain_edit.delete(node.id), lambda program: edit.remove(program, node.id)
 
     def make_shift(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         node = self.rng.choice(self.nodes())
@@ -1695,15 +1733,17 @@ class Fuzz:
                 raise EditError("end")
             edit.move(brain_program, node.id, home[position].id, "before" if shift < 0 else "after")
 
-        return (be.earlier if shift < 0 else be.later)(node.id), model
+        return (brain_edit.earlier if shift < 0 else brain_edit.later)(node.id), model
 
     def make_move(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         node, place = self.rng.choice(self.nodes()), self.place()
-        return be.move_to(node.id, place), lambda p: model_move(p, node.id, place)
+        return brain_edit.move_to(node.id, place), lambda program: model_move(
+            program, node.id, place
+        )
 
     def make_replace(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         node = self.rng.choice(self.nodes())
-        swaps = be.bar(node, self.rig.program).swaps
+        swaps = brain_edit.bar(node, self.rig.program).swaps
         if not swaps:
             return self.make_delete()
         opcode = self.rng.choice(swaps).name
@@ -1724,7 +1764,7 @@ class Fuzz:
                 )
             edit.replace(brain_program, node.id, new)
 
-        return be.replace(node.id, opcode), model
+        return brain_edit.replace(node.id, opcode), model
 
     def make_wrap(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         _, body = self.rng.choice(list(scopes(self.rig.program)))
@@ -1745,7 +1785,9 @@ class Fuzz:
             for ref in refs:
                 edit.remove(brain_program, ref)
 
-        return (be.wrap_pick(refs) if pick else be.wrap_if(refs, "if_enraged")), model
+        return (
+            brain_edit.wrap_pick(refs) if pick else brain_edit.wrap_if(refs, "if_enraged")
+        ), model
 
     def make_arm(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         block = self.rng.choice(
@@ -1754,12 +1796,12 @@ class Fuzz:
         if block is None:
             return self.make_delete()
         if self.rng.random() < 0.5 or not block.arms:
-            shape = block.op.shape
+            shape = block.opcode.shape
 
             def add(brain_program: ir.Program) -> None:
                 found_block = ir.Index(brain_program).node(block.id)
                 assert isinstance(found_block, ir.Block)
-                if shape is Shape.IF:
+                if shape is Shape.IF_ELSE:
                     edit.add_arm(brain_program, block.id, ir.Arm(1, {}, []))
                 elif shape is Shape.RANDOM:
                     weights = [candidate.args["weight"] for candidate in found_block.arms]
@@ -1784,7 +1826,7 @@ class Fuzz:
                         ),
                         len(found_block.arms),
                     )
-                    (name,) = [operand.name for operand in operands(found_block.op.label)]
+                    (name,) = [operand.name for operand in operands(found_block.opcode.label)]
                     value = cases[-1].args[name] + 1 if cases else 0
                     edit.add_arm(
                         brain_program, block.id, ir.Arm(1, {name: value}, []), position=dflt
@@ -1792,23 +1834,23 @@ class Fuzz:
                 else:
                     edit.add_arm(brain_program, block.id, ir.Arm(1, {}, []))
 
-            return be.add_arm(block.id), add
+            return brain_edit.add_arm(block.id), add
         arm = self.rng.choice(block.arms)
 
         def take(brain_program: ir.Program) -> None:
             found_block = ir.Index(brain_program).node(block.id)
             assert isinstance(found_block, ir.Block)
-            if block.op.shape is Shape.RANDOM and len(found_block.arms) > 1:
+            if block.opcode.shape is Shape.RANDOM and len(found_block.arms) > 1:
                 index = [candidate.id for candidate in found_block.arms].index(arm.id)
                 near = found_block.arms[index - 1 if index else 1]
                 edit.modify(brain_program, near.id, weight=near.args["weight"] + arm.args["weight"])
             edit.delete_arm(brain_program, arm.id)
 
-        return be.remove_arm(arm.id), take
+        return brain_edit.remove_arm(arm.id), take
 
     def make_operand(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         node = self.rng.choice([x for x in self.nodes() if x.args] or self.nodes())
-        controls = be.bar(node, self.rig.program).controls
+        controls = brain_edit.bar(node, self.rig.program).controls
         if not controls:
             return self.make_delete()
         control = self.rng.choice(controls)
@@ -1816,20 +1858,20 @@ class Fuzz:
             return self.make_delete()
         if (
             isinstance(node, ir.Insn)
-            and node.op.by
-            and control.name == operands(node.op.args)[0].name
+            and node.opcode.sub_layouts
+            and control.name == operands(node.opcode.args)[0].name
         ):
             return self.make_delete()  # a new layout needs operands the model asks for
-        value = self.rng.randint(max(control.lo, 0), min(control.hi, 40))
-        return be.set_operands(node.id, {control.name: value}), lambda p: edit.modify(
-            p, node.id, **{control.name: value}
+        value = self.rng.randint(max(control.low, 0), min(control.high, 40))
+        return brain_edit.set_operands(node.id, {control.name: value}), lambda program: edit.modify(
+            program, node.id, **{control.name: value}
         )
 
     def make_weights(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         picks = [
             node
             for node in self.nodes()
-            if isinstance(node, ir.Block) and node.op.shape is Shape.RANDOM
+            if isinstance(node, ir.Block) and node.opcode.shape is Shape.RANDOM
         ]
         if not picks:
             return self.make_delete()
@@ -1844,23 +1886,25 @@ class Fuzz:
             ):
                 edit.modify(brain_program, arm.id, weight=weight)
 
-        return be.even_weights(block.id), model
+        return brain_edit.even_weights(block.id), model
 
     def make_word(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         """A note or a name: the program reads the same."""
         if self.rng.random() < 0.5:
-            return be.set_note(self.rng.choice(self.nodes()).id, "note"), lambda p: None
+            return brain_edit.set_note(
+                self.rng.choice(self.nodes()).id, "note"
+            ), lambda program: None
         names = [routine.name for routine in self.rig.lift.routines()]
-        return be.rename_routine(self.rng.choice(names), "Name " + str(self.rng.randint(0, 9))), (
-            lambda p: None
-        )
+        return brain_edit.rename_routine(
+            self.rng.choice(names), "Name " + str(self.rng.randint(0, 9))
+        ), (lambda program: None)
 
     def make_back(self) -> tuple[Gesture, Callable[[ir.Program], None]]:
         """Back to the game's: what the program becomes is the editor's to say, not modelled."""
         game = [node for node in self.nodes() if node.id in self.rig.lift_ids]
         if not game:
             return self.make_delete()
-        return be.back_to_game(self.rng.choice(game).id), lambda p: None
+        return brain_edit.back_to_game(self.rng.choice(game).id), lambda program: None
 
     def step(self) -> None:
         rig = self.rig
@@ -1870,11 +1914,11 @@ class Fuzz:
             model(want)
         except EditError:
             want = None  # type: ignore[assignment]
-        before = brainfile.dumps(rig.bf)
+        before = brainfile.dumps(rig.brain_file)
         try:
-            gesture.edit(rig.bf, rig.row, rig.lift)
+            gesture.edit(rig.brain_file, rig.row, rig.lift)
         except EditError as error:
-            assert brainfile.dumps(rig.bf) == before
+            assert brainfile.dumps(rig.brain_file) == before
             self.refused[f"{gesture.label}: {str(error)[:50]}"] += 1
             if want is not None and not any(limit in str(error) for limit in LIMITS):
                 raise AssertionError(

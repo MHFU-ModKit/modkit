@@ -99,7 +99,9 @@ def test_an_aim_move_shows_and_round_trips(panel: MovesPanel, workspace: Monster
     assert "target" in panel.turn.buttons["hunter"].toolTip() and "target" in aim.toolTip()
     name, turn = workspace.move, [0, 2048, 4096]  # a derivation gives the move its code turn
     assert name is not None and workspace.doc is not None
-    workspace.doc.edit(lambda m: setattr(m.moves[name], "code_turn", list(turn)))
+    workspace.doc.edit(
+        lambda port_manifest: setattr(port_manifest.moves[name], "code_turn", list(turn))
+    )
     workspace.set_steer(turn="aim")
     panel.sync()
     assert panel.turn.value == "aim" and aim.isChecked() and aim.isEnabled()

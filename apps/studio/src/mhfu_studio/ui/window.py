@@ -178,7 +178,7 @@ class Window(QMainWindow):
         self.findings_dock = self._dock(FINDINGS, FINDINGS, self.findings, FINDINGS_TIP)
         self._docks: dict[str, list[QDockWidget]] = {}
         self._specs: dict[QDockWidget, Dock] = {
-            self.findings_dock: Dock(FINDINGS, "bottom", lambda s: None, FINDINGS_TIP, shown=False)
+            self.findings_dock: Dock(FINDINGS, "bottom", lambda _: None, FINDINGS_TIP, shown=False)
         }
         self._panels: dict[QDockWidget, Any] = {self.findings_dock: self.findings}
         self._shown: str | None = None
@@ -240,7 +240,7 @@ class Window(QMainWindow):
         self.view.show_camera = bool(camera_shown)
         studio.ask_discard = lambda names: dialogs.confirm_unsaved(self, names)
         studio.ask_revert = lambda name: dialogs.confirm_revert(self, name)
-        studio.ask_path = lambda ws: dialogs.ask_save_as(self, ws)
+        studio.ask_path = lambda workspace: dialogs.ask_save_as(self, workspace)
         geo = self.settings.value("geometry")
         if not (isinstance(geo, QByteArray) and self.restoreGeometry(geo)):
             self.resize(1500, 940)
@@ -264,7 +264,7 @@ class Window(QMainWindow):
         dock.setTitleBarWidget(title)
         opener = dock.toggleViewAction()
         opener.setToolTip(tip)
-        opener.triggered.connect(lambda on: self._opened(dock, on))
+        opener.triggered.connect(lambda checked: self._opened(dock, checked))
         dock.visibilityChanged.connect(partial(self._dock_shown, dock))
         dock.topLevelChanged.connect(self._retitle_soon)
         dock.dockLocationChanged.connect(self._retitle_soon)
@@ -332,7 +332,7 @@ class Window(QMainWindow):
         opener = QAction(spec.label, self)
         opener.setCheckable(True)
         opener.setToolTip(spec.tip)
-        opener.triggered.connect(lambda on: self.show_tab(spec.label if on else HOME))
+        opener.triggered.connect(lambda checked: self.show_tab(spec.label if checked else HOME))
         return _Centre(spec, widget, opener)
 
     def _panel(self, spec: Dock) -> Any:
@@ -384,7 +384,7 @@ class Window(QMainWindow):
             and not dock.isFloating()
             and self.dockWidgetArea(dock) == AREAS[area]
         ]
-        return sorted(out, key=lambda d: d.visibleRegion().isEmpty())
+        return sorted(out, key=lambda dock: dock.visibleRegion().isEmpty())
 
     def _fit(self, area: str) -> None:
         """`area`'s open docks to their `size`, else to the area's share of the window."""

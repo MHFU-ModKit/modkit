@@ -29,11 +29,11 @@ class AddForm:
     """The Add panel's values; the workspace keeps them, so a panel can come and go."""
 
     def __init__(self, workspace: MapWorkspace) -> None:
-        self.ws = workspace
+        self.workspace = workspace
         #: indices into KINDS, PLACES, UV_MODES and SOLIDS
         self.shape = 0
         self.at_mode = 0
-        self.uv = 0
+        self.uv_mode = 0
         self.solid = 1
         self.size = [400.0, 300.0, 400.0]
         self.radius = 200.0
@@ -42,7 +42,7 @@ class AddForm:
         self.rings = 6
         self.divisions = 1
         self.rotate = 0.0
-        self.at = [0.0, 0.0, 0.0]
+        self.position = [0.0, 0.0, 0.0]
         #: the target group, an index into the scene's groups
         self.group = 0
         self.replace = True
@@ -57,13 +57,13 @@ class AddForm:
 
     def placement(self) -> Array:
         """The selection's bottom centre, the last click, or the typed point."""
-        workspace = self.ws
+        workspace = self.workspace
         if self.at_mode == 0 and not workspace.selection.empty and workspace.scene is not None:
             low, high = workspace.selection.bounds(workspace.scene)
             return np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2], np.float64)
         if self.at_mode == 1 and workspace.tools.last_pick is not None:
             return np.asarray(workspace.tools.last_pick.point, np.float64)
-        return np.asarray(self.at, np.float64)
+        return np.asarray(self.position, np.float64)
 
     def shape_args(self, kind: str) -> dict[str, Any]:
         if kind == "box" or kind == "ramp":
@@ -78,28 +78,28 @@ class AddForm:
 
     def target(self) -> MeshGroup | None:
         """The group it goes into."""
-        scene = self.ws.scene
+        scene = self.workspace.scene
         if scene is None or not scene.groups:
             return None
         return scene.groups[max(0, min(self.group, len(scene.groups) - 1))]
 
     def sacrifice(self) -> Selection | None:
         """The selected objects whose primitives the shape may take."""
-        group, sel = self.target(), self.ws.selection
+        group, sel = self.target(), self.workspace.selection
         if group is None or not self.replace or self.kind == COPY or group.key not in sel.vertices:
             return None
         return sel
 
     def needs(self) -> int:
         """Triangles the shape or the copy has."""
-        scene = self.ws.scene
+        scene = self.workspace.scene
         if self.kind == COPY:
-            return self.ws.selection.n_faces(scene) if scene is not None else 0
+            return self.workspace.selection.face_count(scene) if scene is not None else 0
         return shapes.triangle_count(self.kind, **self.shape_args(self.kind))
 
     def capacity(self) -> tuple[int, int]:
         """Triangles that fit: with the sacrifice, and in free primitives alone."""
-        group, sess = self.target(), self.ws.session
+        group, sess = self.target(), self.workspace.session
         if group is None or sess is None:
             return 0, 0
         return sess.capacity(group.key, self.sacrifice()), sess.capacity(group.key, None)
@@ -107,7 +107,7 @@ class AddForm:
     def add(self) -> Selection | None:
         """Writes the shape into the document's assets/ and packs it; the new object, or None
         with `message` saying why not."""
-        workspace = self.ws
+        workspace = self.workspace
         scene, sess, group = workspace.scene, workspace.session, self.target()
         if scene is None or sess is None or group is None:
             return None
@@ -147,7 +147,7 @@ class AddForm:
                 name,
                 len(triangles),
                 sacrifice=self.sacrifice(),
-                uv=UV_MODES[self.uv],
+                uv=UV_MODES[self.uv_mode],
                 colour=self._colour(),
                 solid=SOLIDS[self.solid],
             )
@@ -166,7 +166,7 @@ class AddForm:
 
     def _colour(self) -> list[int] | None:
         """The selection's mean vertex colour, when asked for and there is one."""
-        workspace = self.ws
+        workspace = self.workspace
         if not self.colour or workspace.selection.empty or workspace.scene is None:
             return None
         scene = workspace.scene

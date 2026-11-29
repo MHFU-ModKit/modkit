@@ -264,7 +264,7 @@ def _build(
         if pair_intel is None or key in terminal:
             continue
         for entry in pair_intel.next or ():
-            for target in entry.to:
+            for target in entry.targets:
                 if target not in lay.nodes:
                     continue
                 arrow = seen.get((key, target))
@@ -298,7 +298,7 @@ def _place(lay: Layout) -> None:
                 sum(source_positions) / len(source_positions) if source_positions else 1e9
             ), node.pair
 
-        col.sort(key=(lambda n: (0.0, n.pair)) if layer == 0 else bary)
+        col.sort(key=(lambda node: (0.0, node.pair)) if layer == 0 else bary)
         for index, node in enumerate(col):
             node.row = index
             pos_of[node.pair] = float(index)
@@ -324,7 +324,7 @@ def walk_line(intel: SpeciesIntel, pair: Pair) -> str:
             " moves it"
         )
     bits = [
-        "/".join(f"({main},{sub})" for main, sub in entry.to)
+        "/".join(f"({main},{sub})" for main, sub in entry.targets)
         + (f" when {entry.reason}" if entry.reason else "")
         for entry in pair_intel.next
     ]
@@ -371,7 +371,7 @@ def info_lines(
     if pair_intel.next:
         lines.append("goes to:")
         for entry in pair_intel.next[:10]:
-            tgt = "/".join(f"({main},{sub})" for main, sub in entry.to) or "(computed)"
+            tgt = "/".join(f"({main},{sub})" for main, sub in entry.targets) or "(computed)"
             lines.append(f"  -> {tgt:<12} {entry.describe() or 'always'}")
         if len(pair_intel.next) > 10:
             lines.append(f"  ... {len(pair_intel.next) - 10} more")

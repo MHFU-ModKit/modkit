@@ -115,20 +115,20 @@ def see_through(workspace: MonsterWorkspace, studio: Studio) -> QCheckBox:
     """The one switch drawing hitboxes and hurtboxes over the body; `sync_see_through` it."""
 
     def run(enabled: bool) -> None:
-        if workspace.vp is not None:
-            workspace.vp.hitboxes_xray = enabled
+        if workspace.viewport is not None:
+            workspace.viewport.hitboxes_xray = enabled
 
     return kit.check(
         "See through the body",
         tip="Draws hitboxes and hurtboxes over the model, even where the body hides them."
         " One switch for both panels.",
-        on=lambda on: studio.act("see through", lambda: run(on))(),
+        on=lambda checked: studio.act("see through", lambda: run(checked))(),
     )
 
 
 def sync_see_through(box: QCheckBox, workspace: MonsterWorkspace) -> None:
-    kit.put(box, workspace.vp is not None and workspace.vp.hitboxes_xray)
-    box.setEnabled(workspace.vp is not None)
+    kit.put(box, workspace.viewport is not None and workspace.viewport.hitboxes_xray)
+    box.setEnabled(workspace.viewport is not None)
 
 
 class SendRow(QWidget):
@@ -136,7 +136,7 @@ class SendRow(QWidget):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         self.send = kit.button(
             workspace.send_label,
             tip="Puts your hitboxes, hurtboxes and damage grid on the memory stick, saved or"
@@ -152,7 +152,11 @@ class SendRow(QWidget):
 
     def sync(self) -> None:
         studio = self.studio
-        why = studio.send_blocker() if studio.active is self.ws else self.ws.send_blocker()
+        why = (
+            studio.send_blocker()
+            if studio.active is self.workspace
+            else self.workspace.send_blocker()
+        )
         self.send.setEnabled(why is None)
         self.hint.setText(why or "")
         self.hint.setVisible(why is not None)
@@ -185,7 +189,7 @@ class VolumeForm(QWidget):
     ) -> None:
         super().__init__()
         self._stage, self._picked = stage, picked
-        self._v: Hurtbox | Hitbox | None = None
+        self._volume: Hurtbox | Hitbox | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -235,13 +239,13 @@ class VolumeForm(QWidget):
             on=lambda volume: stage(offset=volume),
         )
         form.row("Offset", self.offset)
-        self.to = kit.Vec3(
+        self.far = kit.Vec3(
             tip="The capsule's far end, from the joint",
             step=5.0,
-            on=lambda volume: stage(to=volume),
+            on=lambda volume: stage(far=volume),
         )
-        self.to_label = form.row("Far end", self.to)
-        for box in (*self.offset.boxes, *self.to.boxes):
+        self.far_label = form.row("Far end", self.far)
+        for box in (*self.offset.boxes, *self.far.boxes):
             narrow(box, 1e5)
         narrow(self.radius)
         lay.addWidget(form)
@@ -250,15 +254,15 @@ class VolumeForm(QWidget):
         lay.addWidget(self.flags)
 
     def show_volume(self, title: str, volume: Hurtbox | Hitbox, bone_count: int) -> None:
-        self._v = volume
+        self._volume = volume
         self.title.setText(title + (f": {volume.label}" if volume.label else ""))
         kit.put(self.bone, volume.bone)
         kit.put(self.shape, volume.shape)
         kit.put(self.radius, volume.radius)
         kit.put(self.offset, list(volume.offset or (0.0, 0.0, 0.0)))
-        kit.put(self.to, list(volume.to or (0.0, 0.0, 0.0)))
-        self.to.setVisible(volume.is_capsule)
-        self.to_label.setVisible(volume.is_capsule)
+        kit.put(self.far, list(volume.far or (0.0, 0.0, 0.0)))
+        self.far.setVisible(volume.is_capsule)
+        self.far_label.setVisible(volume.is_capsule)
         self.flags.setText(f"flags 0x{volume.flags:X} (shipped as they are)")
         self.flags.setVisible(bool(volume.flags))
         self.joint.setEnabled(self._picked() is not None)
@@ -269,16 +273,16 @@ class VolumeForm(QWidget):
             self._stage(bone=joint)
 
     def _scale(self, factor: float) -> None:
-        if self._v is not None:
-            self._stage(radius=round(self._v.radius * factor, 3))
+        if self._volume is not None:
+            self._stage(radius=round(self._volume.radius * factor, 3))
 
     def _shape(self, shape: str) -> None:
-        volume = self._v
+        volume = self._volume
         if volume is None or shape == volume.shape:
             return
         capsule_end = (
-            (list(volume.to) if volume.to else list(CAPSULE_TO))
+            (list(volume.far) if volume.far else list(CAPSULE_TO))
             if shape == "capsule"
-            else volume.to
+            else volume.far
         )
-        self._stage(shape=shape, to=capsule_end)
+        self._stage(shape=shape, far=capsule_end)

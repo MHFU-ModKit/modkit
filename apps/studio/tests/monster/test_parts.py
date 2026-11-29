@@ -4,7 +4,7 @@ import pytest
 from mhfu.em.intel import GridState, HitSphere
 from mhfu_port import manifest
 from mhfu_port.manifest import Hurtbox, ManifestError
-from mhfu_studio.monster import parts as P
+from mhfu_studio.monster import parts
 
 GRID = '\n[[hitzone]]\nstate = "normal"\nrows = ' + str([[10] * 10] * 7) + "\n"
 VOLUMES = """
@@ -22,7 +22,7 @@ part = 2
 
 def test_name_part(doc):
     document = doc()
-    session = P.PartSession(document)
+    session = parts.PartSession(document)
     session.name_part(1, "head", severable=True)
     assert session.name_of(1) == "head" and document.manifest.parts["head"].severable
     session.name_part(1, "skull")
@@ -37,7 +37,7 @@ def test_name_part(doc):
 
 def test_a_rename_keeps_the_part_severable(doc):
     document = doc()
-    session = P.PartSession(document)
+    session = parts.PartSession(document)
     session.name_part(3, "tail", severable=True)
     session.name_part(3, "stump")
     assert document.manifest.parts["stump"].severable and list(document.manifest.parts) == ["stump"]
@@ -47,7 +47,7 @@ def test_a_rename_keeps_the_part_severable(doc):
 
 def test_sever_below(doc):
     document = doc("\n[parts.tail]\nindex = 3\nseverable = true\n[parts.head]\nindex = 1\n")
-    session = P.PartSession(document)
+    session = parts.PartSession(document)
     assert session.severable(3) and not session.severable(1) and session.sever_below(3) is None
     before = document.manifest
     session.set_sever_below(3, 50)
@@ -67,7 +67,7 @@ def test_sever_below(doc):
 
 def test_sever_below_refusals(doc):
     document = doc("\n[parts.tail]\nindex = 3\nseverable = true\n[parts.head]\nindex = 1\n")
-    session = P.PartSession(document)
+    session = parts.PartSession(document)
     with pytest.raises(ManifestError, match="sever_below goes with severable"):
         session.set_sever_below(1, 50)
     with pytest.raises(ManifestError, match="part 5 has no name yet"):
@@ -83,7 +83,7 @@ def test_sever_below_refusals(doc):
 
 def test_grid(doc):
     document = doc(GRID)
-    session = P.PartSession(document)
+    session = parts.PartSession(document)
     session.set_hitzone(0, 2, "cut", 75)
     session.set_hitzone(0, 2, 3, 40)
     rows = document.manifest.hitzones[0].rows
@@ -98,7 +98,8 @@ def test_grid(doc):
     with pytest.raises(ManifestError, match="adopt or add"):
         session.set_hitzone(1, 0, "cut", 1)
     assert (
-        session.add_state("enraged") == 1 and document.manifest.hitzones[1].rows == P.blank_grid()
+        session.add_state("enraged") == 1
+        and document.manifest.hitzones[1].rows == parts.blank_grid()
     )
     with pytest.raises(ManifestError, match="already there"):
         session.add_state("enraged")
@@ -112,7 +113,7 @@ def test_adopt_grid(doc):
         GridState(0, tuple((index,) * 10 for index in range(7))),
         GridState(1, ((0,) * 10,) * 7),
     ]
-    assert P.PartSession(document).adopt_grid(host) == 2
+    assert parts.PartSession(document).adopt_grid(host) == 2
     assert [hitzone.name for hitzone in document.manifest.hitzones] == ["normal", "enraged"]
     assert (
         document.manifest.hitzones[0].rows[3] == [3] * 10
@@ -122,7 +123,7 @@ def test_adopt_grid(doc):
 
 def test_adopt_volumes(doc):
     document = doc()
-    session = P.PartSession(document, bone_count=10)
+    session = parts.PartSession(document, bone_count=10)
     session.name_part(4, "left_wing")
     spheres = [
         HitSphere(2, 1, 1, 97.0),
@@ -132,15 +133,15 @@ def test_adopt_volumes(doc):
     got = session.adopt_volumes(spheres, source="em75")
     assert got.adopted == 3 and got.off_rig == [44] and "(44)" in got.describe()
     cap = document.manifest.hurtboxes[1]
-    assert cap.is_capsule and cap.to == [330.0, 0.0, 0.0] and cap.flags == 0x101
+    assert cap.is_capsule and cap.far == [330.0, 0.0, 0.0] and cap.flags == 0x101
     assert cap.label == "left_wing" and cap.hitzone_row == 5
-    only = P.PartSession(doc(), bone_count=100).adopt_volumes(spheres, parts=[1])
+    only = parts.PartSession(doc(), bone_count=100).adopt_volumes(spheres, parts=[1])
     assert only.adopted == 1 and only.clean and "not the same as" in only.describe()
 
 
 def test_volumes(doc):
     document = doc(VOLUMES)
-    session = P.PartSession(document, bone_count=10)
+    session = parts.PartSession(document, bone_count=10)
     session.capacity = 1
     assert session.over_capacity == 1 and not session.volume_changed(0)
     session.scale_volume(0, 2.0)
@@ -168,18 +169,18 @@ def test_volumes(doc):
 
 def test_save_round_trip(doc):
     document = doc(VOLUMES)
-    P.PartSession(document).edit_volume(0, flags=0x101, label="head")
+    parts.PartSession(document).edit_volume(0, flags=0x101, label="head")
     back = manifest.load(document.save())
     assert back.hurtboxes[0].flags == 0x101 and back.hurtboxes[0].label == "head"
 
 
 def test_summarise(make):
     port_manifest = make(VOLUMES)
-    assert "INHERITS the host's 2 state(s)" in P.summarise(port_manifest, host_states=2)[2]
-    assert P.summarise(make(GRID))[0].startswith("parts: none named")
+    assert "INHERITS the host's 2 state(s)" in parts.summarise(port_manifest, host_states=2)[2]
+    assert parts.summarise(make(GRID))[0].startswith("parts: none named")
 
 
 def test_tigrex_volumes(doc, em75):
-    session = P.PartSession(doc(), bone_count=48)
+    session = parts.PartSession(doc(), bone_count=48)
     got = session.adopt_volumes(em75.parts.spheres(), source="em75")
     assert got.adopted == 42 and got.clean

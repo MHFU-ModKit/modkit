@@ -132,7 +132,11 @@ def test_remove_refusals(seq: PortDocument) -> None:
         sequences.remove_step(seq, "charge")
     with pytest.raises(ManifestError, match="rides"):
         sequences.remove_step(seq, "stamp")  # the move before it is a pair move
-    seq.edit(lambda m: m.moves.__setitem__("solo", Move(clip="roar", after="topple_3")))
+    seq.edit(
+        lambda port_manifest: port_manifest.moves.__setitem__(
+            "solo", Move(clip="roar", after="topple_3")
+        )
+    )
     with pytest.raises(ManifestError, match="still used by .*solo"):
         sequences.remove_step(seq, "topple_3")  # two moves hand to it
 

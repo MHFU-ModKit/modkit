@@ -61,7 +61,9 @@ class Rec:
             "create_requested",
             "picked",
         ):
-            getattr(view, name).connect(lambda *a, n=name: self.calls.append((n, a)))
+            getattr(view, name).connect(
+                lambda *args, signal=name: self.calls.append((signal, args))
+            )
 
     def got(self) -> list[tuple[str, tuple[Any, ...]]]:
         """What has come by now: the view says things an event-loop turn late."""
@@ -141,7 +143,7 @@ def test_show_again_updates_in_place(qtbot: Any) -> None:
     view.select(["c"])
     zoom, rect = view.viewer.get_zoom(), view.viewer.scene_rect()
     node_specs = nodes()
-    node_specs[0] = replace(node_specs[0], title="On damage", badge="9", dim=True, at=(0, 90))
+    node_specs[0] = replace(node_specs[0], title="On damage", badge="9", dim=True, position=(0, 90))
     node_specs[1] = replace(node_specs[1], summary="below 0.1")
     view.show(node_specs, [LINKS[0]])
     assert {block_id: shown_node.view for block_id, shown_node in view._shown.items()} == items
@@ -245,7 +247,7 @@ def test_drag_a_link_from_the_input_side(qtbot: Any) -> None:
 
 def test_an_accepted_link_is_drawn(qtbot: Any) -> None:
     view = make(qtbot, link_specs=[LINKS[0]])
-    view.link_requested.connect(lambda *a: view.show(nodes(), [*view._links, LinkSpec(*a)]))
+    view.link_requested.connect(lambda *args: view.show(nodes(), [*view._links, LinkSpec(*args)]))
     drag(view, port_at(view, "c", "out"), port_at(view, "m", "in"))
     qtbot.wait(20)
     assert pipes(view) == set(LINKS)
@@ -305,7 +307,7 @@ def test_a_refused_reroute_restores_the_old_wire(qtbot: Any) -> None:
 def test_an_accepted_reroute_is_drawn_once(qtbot: Any) -> None:
     view = make(qtbot, spare())
     moved = [LINKS[0], LinkSpec("c", "out", "x", "in")]
-    view.link_requested.connect(lambda *a: view.show(spare(), moved))
+    view.link_requested.connect(lambda *args: view.show(spare(), moved))
     reroute(view)
     qtbot.wait(20)
     assert pipes(view) == set(moved) and len(view.viewer.all_pipes()) == 2
@@ -313,7 +315,7 @@ def test_an_accepted_reroute_is_drawn_once(qtbot: Any) -> None:
 
 def test_an_accepted_unlink_stays_gone(qtbot: Any) -> None:
     view = make(qtbot)
-    view.unlink_requested.connect(lambda *a: view.show(nodes(), [LINKS[0]]))
+    view.unlink_requested.connect(lambda *args: view.show(nodes(), [LINKS[0]]))
     pipe = view._pipes()[LINKS[1]]
     mid = view_point(view, pipe.path().pointAtPercent(0.7))
     drag(view, mid, mid + QPoint(0, 150))
@@ -353,7 +355,8 @@ def test_an_accepted_move_stays(qtbot: Any) -> None:
     def take(index: str, x: float, y: float) -> None:
         placed.append((x, y))
         view.show(
-            [replace(node, at=(x, y)) if node.id == index else node for node in nodes()], LINKS
+            [replace(node, position=(x, y)) if node.id == index else node for node in nodes()],
+            LINKS,
         )
 
     view.moved.connect(take)
@@ -678,7 +681,7 @@ def test_settled_follows_the_intents_of_a_gesture(qtbot: Any) -> None:
     view = make(qtbot, spare())
     calls: list[str] = []
     for name in ("unlink_requested", "link_requested", "settled"):
-        getattr(view, name).connect(lambda *_, n=name: calls.append(n))
+        getattr(view, name).connect(lambda *_, signal=name: calls.append(signal))
     reroute(view)
     qtbot.wait(20)
     assert calls == ["unlink_requested", "link_requested", "settled"]

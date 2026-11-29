@@ -81,7 +81,7 @@ def test_rows(panel: ActionsPanel) -> None:
 
 
 def test_a_row_plays_from_the_start(panel: ActionsPanel, workspace: MonsterWorkspace) -> None:
-    viewport = workspace.vp
+    viewport = workspace.viewport
     assert viewport is not None
     workspace.play_slot(2)
     workspace.seek(4.0)
@@ -97,12 +97,16 @@ def test_a_row_plays_from_the_start(panel: ActionsPanel, workspace: MonsterWorks
 
 def test_the_base_monster_beside(panel: ActionsPanel, workspace: MonsterWorkspace) -> None:
     panel.beside.click()
-    assert workspace.show_host and workspace.vp is not None and workspace.vp.reference is not None
+    assert (
+        workspace.show_host
+        and workspace.viewport is not None
+        and workspace.viewport.reference is not None
+    )
     click_row(panel.table, (1, 4, "charge"))
-    ref = workspace.vp.reference
+    ref = workspace.viewport.reference
     assert workspace.host_clip == 1 and ref.playback.phase == 0.0
     panel.beside.click()
-    assert workspace.vp.reference is None
+    assert workspace.viewport.reference is None
 
 
 def test_change_clip_in_place(panel: ActionsPanel, workspace: MonsterWorkspace) -> None:
@@ -114,8 +118,8 @@ def test_change_clip_in_place(panel: ActionsPanel, workspace: MonsterWorkspace) 
     assert panel.picker.isVisible() and panel.clips.rowCount() == 2
     assert not panel.use.isEnabled(), "the clip it plays already"
     click_row(panel.clips, 2)
-    assert workspace.vp is not None and workspace.vp.clip is not None
-    assert workspace.vp.clip.slot == 2 and workspace.vp.playback.phase == 0.0
+    assert workspace.viewport is not None and workspace.viewport.clip is not None
+    assert workspace.viewport.clip.slot == 2 and workspace.viewport.playback.phase == 0.0
     assert workspace.pair == (1, 4) and panel.preview.isVisible() and panel.use.isEnabled()
     panel.use.click()
     manifest = workspace.manifest

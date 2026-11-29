@@ -184,7 +184,7 @@ class StartPage(QScrollArea):
             place_button = kit.button(
                 "Choose…",
                 tip=f"Pick it in a folder dialog; the studio remembers it. {place.what}.",
-                on=lambda p=place: self._pick(p),
+                on=lambda place=place: self._pick(place),
             )
             self.choose[place.key] = place_button
             grid.addWidget(mark, 2 * index, 0, Qt.AlignmentFlag.AlignTop)

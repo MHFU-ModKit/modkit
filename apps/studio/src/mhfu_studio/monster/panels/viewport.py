@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 def joint_labels(workspace: MonsterWorkspace, canvas: Overlay) -> None:
     """Every joint's index with `show_joint_ids`, else only the selected one's, in its colour."""
-    viewport = workspace.vp
+    viewport = workspace.viewport
     skeleton = None if viewport is None else viewport.skeleton
     if (
         viewport is None

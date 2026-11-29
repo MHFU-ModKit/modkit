@@ -8,7 +8,7 @@ import pytest
 from mhfu import inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu_port.data import Data
-from mhfu_studio.monster import workspace as mw
+from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -40,7 +40,9 @@ def test_ports(ports: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     }
     assert names["zinogre.toml"] == ("Zinogre", "on Tigrex (em75)")
     assert names["brute_tigrex.toml"][0] == "Brute Tigrex" and shelf.note == ""
-    monkeypatch.setattr(mw, "__file__", str(tmp_path / "a" / "b" / "c" / "d" / "e" / "f.py"))
+    monkeypatch.setattr(
+        monster_workspace, "__file__", str(tmp_path / "a" / "b" / "c" / "d" / "e" / "f.py")
+    )
     shelf = MonsterWorkspace().start()[0]
     assert shelf.choices == () and "No ports" in shelf.note and shelf.browse is not None
 

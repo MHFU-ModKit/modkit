@@ -46,20 +46,23 @@ def test_host_sets(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 def test_edit_hitbox_and_undo(workspace: MonsterWorkspace, qtbot: Any) -> None:
     panel = on_port(workspace, qtbot)
-    assert workspace.doc is not None and workspace.vp is not None
-    assert workspace.vp.attacks is not None and workspace.selected_set == 2
+    assert workspace.doc is not None and workspace.viewport is not None
+    assert workspace.viewport.attacks is not None and workspace.selected_set == 2
     assert panel.vols.rowCount() == 1
     panel.vols.cellClicked.emit(0, 0)
     assert workspace.selected_attack_volume == 0 and panel.edit_box.isVisibleTo(panel)
     assert panel.shared.isVisibleTo(panel) and "native Tigrex" in panel.shared.text()
     panel.form.radius.setValue(60.0)
     assert workspace.doc.dirty and workspace.doc.manifest.hitboxes[0].radius == 60.0
-    assert workspace.vp.attacks.volumes[0].radius == 60.0 and panel.vols.item(0, 0).text() == "0 *"
+    assert (
+        workspace.viewport.attacks.volumes[0].radius == 60.0
+        and panel.vols.item(0, 0).text() == "0 *"
+    )
     panel.studio.undo()  # the window's Edit > Undo
     assert workspace.doc.manifest.hitboxes[0].radius == 30.0 and panel.form.radius.value() == 30.0
     next(button for button in panel.form.findChildren(QPushButton) if button.text() == "×2").click()
     assert workspace.doc.manifest.hitboxes[0].radius == 60.0
-    workspace.vp.select_joint(1)
+    workspace.viewport.select_joint(1)
     panel.sync()
     panel.form.joint.click()
     assert workspace.doc.manifest.hitboxes[0].bone == 1
@@ -77,8 +80,8 @@ def test_offset_and_capsule(workspace: MonsterWorkspace, qtbot: Any) -> None:
     hitbox = workspace.doc.manifest.hitboxes[0]
     assert (
         hitbox.shape == "capsule"
-        and hitbox.to == [0.0, 0.0, 200.0]
-        and panel.form.to.isVisibleTo(panel)
+        and hitbox.far == [0.0, 0.0, 200.0]
+        and panel.form.far.isVisibleTo(panel)
     )
 
 
@@ -168,7 +171,7 @@ def test_no_intel_says_why(workspace: MonsterWorkspace, qtbot: Any) -> None:
 def test_start_from_the_base(workspace: MonsterWorkspace, qtbot: Any) -> None:
     assert workspace.doc is not None
     workspace.select_pair(1, 4)
-    workspace.doc.edit(lambda m: setattr(m, "hitboxes", []))
+    workspace.doc.edit(lambda port_manifest: setattr(port_manifest, "hitboxes", []))
     panel = build(workspace, qtbot)
     assert panel.start_box.isVisibleTo(panel) and panel.adopt_pair.isVisibleTo(panel)
     panel.adopt_pair.click()

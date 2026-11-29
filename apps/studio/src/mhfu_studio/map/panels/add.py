@@ -44,10 +44,10 @@ ROOM_TIP = (
 
 
 class AddPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
-        add_form = ws.add
+        self.workspace, self.studio = workspace, studio
+        add_form = workspace.add
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -58,7 +58,7 @@ class AddPanel(kit.Panel):
         self.shape = kit.choice(
             list(SHAPES.items()),
             tip="A simple shape to build, or a copy of what is selected in the view",
-            on=self._set("shape", lambda k: KINDS.index(k)),
+            on=self._set("shape", lambda kind: KINDS.index(kind)),
         )
         self.dims = kit.Vec3(
             add_form.size,
@@ -127,33 +127,36 @@ class AddPanel(kit.Panel):
         self.place = kit.choice(
             list(WHERE.items()),
             tip="Where the shape's bottom centre goes",
-            on=self._set("at_mode", lambda k: PLACES.index(k)),
+            on=self._set("at_mode", lambda place: PLACES.index(place)),
         )
-        self.at = kit.Vec3(
-            add_form.at, tip="The position to add at, in map units", decimals=0, on=self._set("at")
+        self.position = kit.Vec3(
+            add_form.position,
+            tip="The position to add at, in map units",
+            decimals=0,
+            on=self._set("position"),
         )
         self.at_shown = kit.label(role="muted")
         self.where.row("Place at", self.place)
-        self.where.row("Position", self.at)
+        self.where.row("Position", self.position)
         self.where.row("", self.at_shown)
         where.body.addWidget(self.where)
         lay.addWidget(where)
 
         how = kit.Section("Finish", tip="How the shape is textured, coloured and made solid")
         form = kit.Form()
-        self.uv = kit.choice(
+        self.uv_mode = kit.choice(
             [(str(index), label) for index, label in enumerate(UVS)],
             tip="How the texture lies on the shape: projected flat from above, the old"
             " triangles' coordinates, or the shape's own",
-            on=self._set("uv", lambda k: int(str(k))),
+            on=self._set("uv_mode", lambda mode: int(str(mode))),
         )
         self.solid = kit.choice(
             [(str(index), label) for index, label in enumerate(SOLIDS)],
             tip="Invisible collision for the new shape, so the hunter bumps into it or stands"
             " on it: none, one box around it, or every triangle of it",
-            on=self._set("solid", lambda k: int(str(k))),
+            on=self._set("solid", lambda solid: int(str(solid))),
         )
-        form.row("Texture", self.uv)
+        form.row("Texture", self.uv_mode)
         form.row("Collision", self.solid)
         self.colour = kit.check(
             "Colour it like the selection",
@@ -172,7 +175,7 @@ class AddPanel(kit.Panel):
         self.remove = kit.button(
             "Remove the selection",
             tip="Clears the selected objects so their drawing slots are free for what you add",
-            on=studio.act("remove", lambda: ws.remove_selected(solid=False)),
+            on=studio.act("remove", lambda: workspace.remove_selected(solid=False)),
             role="danger",
         )
         self.fits = kit.Alert(level="info")
@@ -190,7 +193,7 @@ class AddPanel(kit.Panel):
             [],
             tip="The group that draws the shape: it takes that group's texture and colour, and"
             " its drawing slots. Picking something in the view picks its group.",
-            on=self._set("group", lambda k: int(str(k))),
+            on=self._set("group", lambda group: int(str(group))),
         )
         self.replace = kit.check(
             "Replace the selected objects",
@@ -214,15 +217,15 @@ class AddPanel(kit.Panel):
 
         def run(value: object) -> None:
             new_value = value if convert is None else convert(value)
-            self.studio.act(f"add {name}", lambda: setattr(self.ws.add, name, new_value))()
+            self.studio.act(f"add {name}", lambda: setattr(self.workspace.add, name, new_value))()
 
         return run
 
     def _add(self) -> None:
-        self.ws.add.add()
+        self.workspace.add.add()
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace):
             return
         scene = workspace.scene
@@ -238,7 +241,9 @@ class AddPanel(kit.Panel):
         target = add_form.target()
         kit.refill(self.group, names, str(scene.groups.index(target)) if target else None)
         kit.refill(
-            self.uv, [(str(index), label) for index, label in enumerate(UVS)], str(add_form.uv)
+            self.uv_mode,
+            [(str(index), label) for index, label in enumerate(UVS)],
+            str(add_form.uv_mode),
         )
         kit.refill(
             self.solid,
@@ -246,7 +251,7 @@ class AddPanel(kit.Panel):
             str(add_form.solid),
         )
         self.dims.set(add_form.size)
-        self.at.set(add_form.at)
+        self.position.set(add_form.position)
         self.rotate.set(add_form.rotate)
         for box, value in (
             (self.divisions, add_form.divisions),
@@ -273,7 +278,7 @@ class AddPanel(kit.Panel):
             self.what.layout_.setRowVisible(row, enabled)
         self.size_label.setText(SIZE_LABELS.get(kind, "Size"))
         typed = PLACES[add_form.at_mode] == "typed"
-        self.where.layout_.setRowVisible(self.at, typed)
+        self.where.layout_.setRowVisible(self.position, typed)
         self.where.layout_.setRowVisible(self.at_shown, not typed)
         x, y, z = add_form.placement()
         self.at_shown.setText(f"({x:.0f}, {y:.0f}, {z:.0f})")
