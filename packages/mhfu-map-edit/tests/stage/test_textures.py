@@ -50,11 +50,11 @@ def test_keep_palette(stage_file: StageFile, assets: Path):
     assert "palette kept" in texture_edit.log[0]
 
 
-def test_from_another_stage(stage_file: StageFile, game: Extracted, assets: Path):
+def test_from_another_stage(stage_file: StageFile, small_game: Extracted, assets: Path):
     texture_edit = textures.build(
         stage_file, [{"op": "texture", "slot": 0, "from": {"stage": 2, "slot": 0}}], assets
     )
-    donor = _images(StageFile.read(game, 2).entry(TEXTURES))[0]
+    donor = _images(StageFile.read(small_game, 2).entry(TEXTURES))[0]
     assert _images(texture_edit.data)[0].decode() == donor.decode()
     lone = StageFile(1, stage_file.data)
     refused = textures.build(
@@ -93,8 +93,8 @@ def test_export(stage_file: StageFile, tmp_path: Path):
     assert len(textures.export(stage_file, tmp_path / "one", slot=1)) == 1
 
 
-def test_verify(game: Extracted):
-    verdict = textures.verify(game, [1, 2])
+def test_verify(small_game: Extracted):
+    verdict = textures.verify(small_game, [1, 2])
     assert (verdict.stages, verdict.images, verdict.exact, verdict.pixels, verdict.failed) == (
         2,
         4,

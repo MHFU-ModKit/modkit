@@ -21,13 +21,8 @@ CRATE = [14450, 1100, 16250, 400]
 
 
 @pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
-@pytest.fixture(scope="module")
-def camp(game: Extracted) -> StageFile:
-    return StageFile.read(game, CAMP)
+def camp(shipped: Extracted) -> StageFile:
+    return StageFile.read(shipped, CAMP)
 
 
 @pytest.fixture
@@ -43,8 +38,8 @@ def shapes(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_exits_land(game: Extracted):
-    found = checks.landings(game)
+def test_exits_land(shipped: Extracted):
+    found = checks.landings(shipped)
     assert (len(found), len({landing.stage for landing in found})) == (555, 226)
     assert sum(landing.lands for landing in found) == 532
     # the floor nearest the destination counts: these four stand on an upper level
@@ -52,23 +47,23 @@ def test_exits_land(game: Extracted):
     assert upper <= {(landing.stage, landing.target) for landing in found if landing.lands}
 
 
-def test_census(game: Extracted):
-    census = checks.census(game)
+def test_census(shipped: Extracted):
+    census = checks.census(shipped)
     assert (census[0].triangles, len(census[0].stages)) == (217655, 246)
     assert sum(entry.triangles for entry in census.values()) == 283454
 
 
-def test_self_checks(game: Extracted):
-    planes = checks.planes(game)
+def test_self_checks(shipped: Extracted):
+    planes = checks.planes(shipped)
     assert planes.stages == 246 and [stage_number for stage_number, _ in planes.failing] == [46]
-    assert checks.inplace(game, [CAMP, 139]) == (4, [])
-    verdict = textures.verify(game, [CAMP])
+    assert checks.inplace(shipped, [CAMP, 139]) == (4, [])
+    verdict = textures.verify(shipped, [CAMP])
     assert verdict.exact == verdict.images == 16 and not verdict.failed
 
 
-def test_materials_resolve(game: Extracted):
+def test_materials_resolve(shipped: Extracted):
     for stage_number in files.STAGES[1:]:
-        stage_file = StageFile.read(game, stage_number)
+        stage_file = StageFile.read(shipped, stage_number)
         for sub in (0, 2):
             pmo = stage_file.pmo(sub)
             assert pmo is None or all(pmo.material(group) for group in range(len(pmo.groups())))
@@ -182,11 +177,11 @@ def test_grow_lands_where_asked(camp: StageFile, shapes: Path):
     assert stage.textures == camp.entry(TEXTURES)
 
 
-def test_texture_import(game: Extracted, camp: StageFile, tmp_path: Path):
+def test_texture_import(shipped: Extracted, camp: StageFile, tmp_path: Path):
     donor = next(
         index
         for index, image in enumerate(
-            Tmh.from_bytes(StageFile.read(game, 139).entry(TEXTURES)).images
+            Tmh.from_bytes(StageFile.read(shipped, 139).entry(TEXTURES)).images
         )
         if (image.width, image.height) == (128, 128)
     )

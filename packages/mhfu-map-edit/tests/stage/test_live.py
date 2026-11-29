@@ -5,17 +5,15 @@
 import json
 import threading
 import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from mhfu import addresses
-from mhfu.memory import Image, Live, Space
+from mhfu.memory import Image, Space
 from mhfu_map_edit import live
 from mhfu_map_edit.file import TEXTURES, StageFile
-from mhfu_map_edit.testing import OPS, PAC, Game, load, offline, running_game, walk
+from mhfu_map_edit.testing import OPS, PAC, load, offline, walk
 from mhp_formats.fu.stage import TRIS_POINTER
-from ppsspp_debug import Client
 
 
 @pytest.fixture
@@ -170,12 +168,6 @@ def test_hold_reapplies_after_a_reload(mem: Space, stage_file: StageFile, push: 
 
 
 # --- the catch, against a fake PPSSPP ---
-
-
-@pytest.fixture
-def ppsspp(stage_file: StageFile) -> Iterator[tuple[Game, Client, Live]]:
-    with running_game(stage_file) as running:
-        yield running
 
 
 def _tail(push: live.Push) -> int:
