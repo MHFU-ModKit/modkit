@@ -10,9 +10,8 @@ from mhfu import addresses
 from mhfu.files import Extracted
 from mhfu.memory import Image
 
-RAM_BASE = (
-    addresses.RAM.start + 0x80_0000
-)  # user memory; the kernel partition below it is never read
+RAM_BASE = addresses.RAM.start + 0x80_0000
+"""Start of user memory; the kernel partition below it is never read."""
 RAM_SIZE = 0x180_0000
 
 
