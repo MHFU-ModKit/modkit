@@ -15,6 +15,7 @@ import pytest
 from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
+from mhfu.testing import write_game
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import ir
 from mhfu_ai_script.graph import ENTRY, ROOT
@@ -208,9 +209,7 @@ class Rig:
 def built(tmp_path: Path, pac: bytes, intel: SpeciesIntel) -> tuple[MonsterWorkspace, Clock]:
     """A workspace on Tigrex's model PAC with `rich()` as the script of rows 75 and 76, and its
     debounce clock; the caller closes it."""
-    (tmp_path / "data_files").mkdir()
-    for species_id in (75, 76):
-        (tmp_path / "data_files" / f"file_{files.monster_pac(species_id):05d}.bin").write_bytes(pac)
+    write_game(tmp_path, {files.monster_pac(species_id): pac for species_id in (75, 76)})
     game = Extracted(tmp_path)
     workspace = MonsterWorkspace(Data(game, game))
     workspace.intel_cache[75] = intel

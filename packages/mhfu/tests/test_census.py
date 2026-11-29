@@ -1,19 +1,11 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 from mhfu.em import census as em_census
+from mhfu.testing import CENSUS_LOG
 
-LOG = """\
-[lua] loaded mod brute_dmg.lua
-[state] main=0 sub=1 (a1=5) t=10 d=1
-[brute] t=10 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=500
-[brute] t=11 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=510
-[brute] t=12 sec=101/100 out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=9000
-[state] main=2 sub=2 (a1=7) t=30 d=2
-[brute] t=31 sec=100/100 SAME out=2 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=700
-[state] main=0 sub=1 (a1=6) t=31 d=3
-[state] main=4 sub=15 (a1=9) t=200 d=4 FORCED
-[state] main=0 sub=1 (a1=5) t=201 d=5
-"""
+LOG = CENSUS_LOG.replace(
+    "d=510\n", "d=510\n[brute] t=12 sec=101/100 out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=9000\n"
+).replace("t=200 d=4", "t=200 d=4 FORCED")
 
 
 def test_parse():

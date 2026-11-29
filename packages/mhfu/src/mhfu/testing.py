@@ -24,6 +24,18 @@ LOAD = 0x0010_0000
 """Where the synthetic overlays load unless told otherwise (every em overlay shares one)."""
 RETURN_AND_NOP = struct.pack("<2I", 0x03E0_0008, 0)
 """`jr ra; nop`: the text of an overlay with nothing in it."""
+CENSUS_LOG = """\
+[lua] loaded mod brute_dmg.lua
+[state] main=0 sub=1 (a1=5) t=10 d=1
+[brute] t=10 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=500
+[brute] t=11 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=510
+[state] main=2 sub=2 (a1=7) t=30 d=2
+[brute] t=31 sec=100/100 SAME out=2 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=700
+[state] main=0 sub=1 (a1=6) t=31 d=3
+[state] main=4 sub=15 (a1=9) t=200 d=4
+[state] main=0 sub=1 (a1=5) t=201 d=5
+"""
+"""A framework log of state transitions and brute samples, for the census parser."""
 
 
 def overlay_image(

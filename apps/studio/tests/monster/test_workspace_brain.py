@@ -18,6 +18,7 @@ from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
 from mhfu.findings import worst
+from mhfu.testing import write_game
 from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import brainfile, build, ir
 from mhfu_ai_script import catalogue as cat
@@ -85,11 +86,9 @@ class Inline:
 @pytest.fixture
 def game(tmp_path: Path, synthetic_pac: bytes) -> Extracted:
     """An extraction with Tigrex's, its sibling 76's and a small monster's model PAC."""
-    (tmp_path / "data_files").mkdir()
-    for species_id in (75, 76, 5):
-        (tmp_path / "data_files" / f"file_{files.monster_pac(species_id):05d}.bin").write_bytes(
-            synthetic_pac
-        )
+    write_game(
+        tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76, 5)}
+    )
     return Extracted(tmp_path)
 
 
