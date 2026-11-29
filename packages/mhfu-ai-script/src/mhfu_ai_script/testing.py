@@ -7,6 +7,7 @@ from __future__ import annotations
 import struct
 
 from mhfu import addresses
+from mhfu.testing import words_text
 
 from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script.container import IMAGE_OFF
@@ -39,9 +40,9 @@ NATIVE_REGION = (
     + bytes(6)
     + bytes.fromhex("3900050003003901050004003902ff00")  # base_1: if / else
     + bytes(range(1, 9))  # route
-    + pack_words(NATIVE_BASE, NATIVE_BASE + 0x10)  # base_l
-    + pack_words(NATIVE_BASE + 0x20, 0)  # walk_l
-    + pack_words(NATIVE_BASE + 0x28, 0, NATIVE_BASE + 0x30)  # h0: base, -, walk
+    + words_text([NATIVE_BASE, NATIVE_BASE + 0x10])  # base_l
+    + words_text([NATIVE_BASE + 0x20, 0])  # walk_l
+    + words_text([NATIVE_BASE + 0x28, 0, NATIVE_BASE + 0x30])  # h0: base, -, walk
     + bytes.fromhex("0000803f00000040")  # its floats
 )
 """The game's bytes the program is lifted from."""
