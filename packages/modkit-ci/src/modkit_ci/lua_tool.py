@@ -9,7 +9,7 @@ import importlib.util
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Final
+from typing import Any, Final
 
 from modkit_ci import registry
 from modkit_ci.registry import Registry
@@ -23,7 +23,7 @@ DECLARATION_GLOB: Final = "*.d.lua"
 
 @cache
 def load() -> ModuleType:
-    """The `lua_api` module: `parse`, `examples`, `block_fences`."""
+    """The `lua_api` module: `parse`, `merge`, `examples`, `block_fences`."""
     spec = importlib.util.spec_from_file_location("lua_api", SCRIPT)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {SCRIPT}")
@@ -52,3 +52,11 @@ def library_path(reg: Registry | None = None) -> str:
         if any(not path.match(DECLARATION_GLOB) for path in lua_dir.glob("*.lua"))
     ]
     return ";".join(str(lua_dir / "?.lua") for lua_dir in libraries)
+
+
+def family_api(reg: Registry | None = None) -> Any:
+    """The merged `lua_api.Api` of `declarations()`."""
+    lua_api = load()
+    return lua_api.merge(
+        [lua_api.parse(path.read_text(encoding="utf-8")) for path in declarations(reg)]
+    )

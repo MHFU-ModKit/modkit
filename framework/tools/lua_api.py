@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Render the C side of the Lua API from its declaration, lua/meta/mhfu.d.lua.
+"""Render the C side of the Lua API from the framework's declaration files (`*.d.lua`).
 
-The declaration is the LuaLS definition file mod authors read, so completion and the registered
-table cannot disagree. A function is `function mhfu.name(...) end` and a constant is
+The declarations are the LuaLS definition files mod authors read, so completion and the
+registered table cannot disagree. A function is `function mhfu.name(...) end` and a constant is
 `mhfu.NAME = <int>`, optionally followed by `-- C_NAME`: the value is then taken from C and
-checked against the declared one at compile time. Each needs a doc line above it.
+checked against the declared one at compile time. Each needs a doc line above it. The framework
+and each module it carries declare into the one `mhfu` table; exactly one file declares
+`mhfu.api_version`.
 
-    python tools/lua_api.py lua/meta/mhfu.d.lua -o build/gen
+    python tools/lua_api.py lua/meta/mhfu.d.lua [more.d.lua ...] -o build/gen
 
 writes lua_api.gen.h (the lb_<name> prototypes and MHFU_LUA_API_VERSION) and lua_api.gen.inc
-(the function and constant tables, for the one file that registers them).
+(the function and constant tables, sorted by name, for the one file that registers them).
 """
 
 import argparse
@@ -37,13 +39,14 @@ class Const:
 
 @dataclass(frozen=True)
 class Api:
-    version: int
+    version: int | None
+    """`mhfu.api_version`, or None in a file that does not declare it."""
     funcs: tuple[str, ...]
     consts: tuple[Const, ...]
 
 
 def parse(text: str) -> Api:
-    """The functions and constants declared on `mhfu`, in file order."""
+    """The functions and constants one declaration file declares on `mhfu`, in file order."""
     funcs: list[str] = []
     consts: list[Const] = []
     seen: set[str] = set()
@@ -66,10 +69,25 @@ def parse(text: str) -> Api:
             documented = False
         elif not line.startswith("---@"):
             documented = True
-    version = [const.value for const in consts if const.name == VERSION]
-    if not version:
+    version = next((const.value for const in consts if const.name == VERSION), None)
+    return Api(version, tuple(funcs), tuple(consts))
+
+
+def merge(apis: Sequence[Api]) -> Api:
+    """The declaration files as one API, functions and constants sorted by name; a name declared
+    twice, or an `api_version` declared other than once, raises ValueError."""
+    seen: set[str] = set()
+    for api in apis:
+        for name in (*api.funcs, *(const.name for const in api.consts)):
+            if name in seen:
+                raise ValueError(f"mhfu.{name} is declared in two files")
+            seen.add(name)
+    versions = [api.version for api in apis if api.version is not None]
+    if len(versions) != 1:
         raise ValueError(f"mhfu.{VERSION} is not declared")
-    return Api(version[0], tuple(funcs), tuple(consts))
+    funcs = sorted(name for api in apis for name in api.funcs)
+    consts = sorted((const for api in apis for const in api.consts), key=lambda const: const.name)
+    return Api(versions[0], tuple(funcs), tuple(consts))
 
 
 def block_fences(block: Sequence[str]) -> list[str]:
@@ -121,7 +139,8 @@ def examples(text: str) -> dict[str, list[str]]:
 
 def render_header(api: Api) -> str:
     lines = [
-        "/* The Lua API's C side, generated from lua/meta/mhfu.d.lua by tools/lua_api.py. */",
+        "/* The Lua API's C side, generated from the framework's declaration files by",
+        " * tools/lua_api.py. */",
         "#ifndef MHFU_LUA_API_GEN_H",
         "#define MHFU_LUA_API_GEN_H",
         "",
@@ -136,8 +155,8 @@ def render_header(api: Api) -> str:
 
 def render_tables(api: Api) -> str:
     lines = [
-        "/* mhfu's functions and constants, generated from lua/meta/mhfu.d.lua by",
-        " * tools/lua_api.py. Included by the one file that registers them. */",
+        "/* mhfu's functions and constants, generated from the framework's declaration files",
+        " * by tools/lua_api.py. Included by the one file that registers them. */",
         "static const luaL_Reg k_mhfu_funcs[] = {",
         *(f'    {{ "{name}", lb_{name} }},' for name in api.funcs),
         "    { 0, 0 },",
@@ -153,17 +172,23 @@ def render_tables(api: Api) -> str:
         if constant.symbol:
             lines.append(
                 f"static_assert((int32_t)({constant.symbol}) == (int32_t)({constant.literal}), "
-                f'"mhfu.d.lua declares {constant.name} = {constant.literal}");'
+                f'"declared as mhfu.{constant.name} = {constant.literal}");'
             )
     return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("decl", type=Path)
+    parser.add_argument("decls", type=Path, nargs="+", metavar="decl")
     parser.add_argument("-o", "--out", type=Path, required=True, help="output directory")
     args = parser.parse_args(argv)
-    api = parse(args.decl.read_text(encoding="utf-8"))
+    apis = []
+    for decl in args.decls:
+        try:
+            apis.append(parse(decl.read_text(encoding="utf-8")))
+        except ValueError as error:
+            raise ValueError(f"{decl}: {error}") from None
+    api = merge(apis)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "lua_api.gen.h").write_text(render_header(api), encoding="utf-8")
     (args.out / "lua_api.gen.inc").write_text(render_tables(api), encoding="utf-8")

@@ -1,20 +1,21 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The examples in mhfu.d.lua run against the fake `mhfu` and call the function they document."""
+"""The examples in the declaration files run against the fake `mhfu` and call the function they
+document."""
 
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
 from modkit_ci import lua_tool
 
-FRAMEWORK = Path(__file__).parents[1]
 tool = lua_tool.load()
 
-DECL = (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
+DECLS = [path.read_text(encoding="utf-8") for path in lua_tool.declarations()]
 SECTION = re.compile(r"^-- .+ \(.+\) -+$")
-EXAMPLES = [(name, code) for name, codes in tool.examples(DECL).items() for code in codes]
+EXAMPLES = [
+    (name, code) for decl in DECLS for name, codes in tool.examples(decl).items() for code in codes
+]
 
 # The fake's stubs return 0; these return what the example indexes.
 RETURNS = {
@@ -29,13 +30,14 @@ HANDLERS = {"on_quest_targets_building": (0,)}
 def sections() -> dict[str, set[str]]:
     """Section comment -> the functions declared under it."""
     found: dict[str, set[str]] = {}
-    here = ""
-    for line in DECL.splitlines():
-        if SECTION.match(line):
-            here = line
-            found[here] = set()
-        elif match := tool.FUNC.match(line):
-            found[here].add(match[1])
+    for decl in DECLS:
+        here = ""
+        for line in decl.splitlines():
+            if SECTION.match(line):
+                here = line
+                found[here] = set()
+            elif match := tool.FUNC.match(line):
+                found[here].add(match[1])
     return found
 
 

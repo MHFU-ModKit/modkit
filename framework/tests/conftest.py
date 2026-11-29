@@ -199,18 +199,15 @@ def mips() -> type[Mips]:
 
 @pytest.fixture
 def lua() -> Any:
-    """A Lua 5.4 runtime set up like lua_host: `require` finds lua/lib, and the global `mhfu`
-    holds every function lua/meta/mhfu.d.lua declares as a stub returning 0, every constant,
-    `addr`, and the lists `calls` ({name, args...}) and `logs`. Tests replace fields."""
+    """A Lua 5.4 runtime set up like lua_host: `require` finds the family's libraries, and the
+    global `mhfu` holds every function the declaration files declare as a stub returning 0, every
+    constant, `addr`, and the lists `calls` ({name, args...}) and `logs`. Tests replace fields."""
     from lupa.lua54 import LuaRuntime
     from mhfu import addresses
 
-    api = lua_tool.load().parse(
-        (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
-    )
-
+    api = lua_tool.family_api()
     lua_runtime = LuaRuntime()
-    lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
+    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
     build = lua_runtime.eval(
         """function(funcs, consts, addr)
           local m = { calls = {}, logs = {}, addr = addr }

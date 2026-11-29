@@ -63,3 +63,15 @@ def test_library_path_skips_declaration_dirs(family: Registry) -> None:
 def test_defaults_to_the_checkout() -> None:
     assert lua_tool.ROOT / "framework/lua/meta/mhfu.d.lua" in lua_tool.declarations()
     assert str(lua_tool.ROOT / "framework/lua/lib/?.lua") in lua_tool.library_path().split(";")
+
+
+def test_family_api_merges_every_declaration(family: Registry) -> None:
+    (family.root / "framework/lua/meta/mhfu.d.lua").write_text(
+        "---The version.\nmhfu.api_version = 4\n---Logs.\nfunction mhfu.log(text) end\n"
+    )
+    (family.root / "framework/modules/monster-ai/meta/monster-ai.d.lua").write_text(
+        "---Plays.\nfunction mhfu.em_play(entity) end\n---Cap.\nmhfu.EM_MAX = 8\n"
+    )
+    api = lua_tool.family_api(family)
+    assert (api.version, api.funcs) == (4, ("em_play", "log"))
+    assert [const.name for const in api.consts] == ["EM_MAX", "api_version"]

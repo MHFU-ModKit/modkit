@@ -10,8 +10,8 @@ from mhfu_port import manifest
 from mhfu_port.manifest import Claim, Manifest, Move
 from mhfu_studio.monster import actions, clips
 from mhfu_studio.monster.document import PortDocument
+from modkit_ci import lua_tool
 
-FRAMEWORK = Path(__file__).parents[4] / "framework"
 #: slot 1 the original's own clip, 2 an idle copy
 COV = clips.Coverage(
     {
@@ -157,7 +157,7 @@ def define(snippet: str) -> Any:
     """`snippet` through the framework's own `port.define`, `mhfu` stubbed."""
     lua54 = pytest.importorskip("lupa.lua54")
     lua_runtime = lua54.LuaRuntime()
-    lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
+    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
     lua_runtime.eval(
         """function(addr)
           mhfu = setmetatable({ api_version = 1, addr = addr },
