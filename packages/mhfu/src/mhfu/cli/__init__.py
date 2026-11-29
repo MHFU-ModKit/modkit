@@ -5,13 +5,15 @@
 from __future__ import annotations
 
 import argparse
-import pkgutil
 import sys
 from importlib import import_module
+from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
     Subparsers: TypeAlias = argparse._SubParsersAction[argparse.ArgumentParser]
+
+COMMAND_GROUP = "mhfu.commands"
 
 
 def parser() -> argparse.ArgumentParser:
@@ -19,8 +21,12 @@ def parser() -> argparse.ArgumentParser:
         prog="mhfu", description="Monster Hunter Freedom Unite (EU)."
     )
     sub = arg_parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    for module in sorted(module_info.name for module_info in pkgutil.iter_modules(__path__)):
-        import_module(f"{__name__}.{module}").register(sub)
+    seen: set[str] = set()
+    for entry in sorted(entry_points(group=COMMAND_GROUP), key=lambda point: point.name):
+        if entry.name in seen:
+            raise ValueError(f"command {entry.name!r} is declared twice")
+        seen.add(entry.name)
+        import_module(entry.value).register(sub)
     return arg_parser
 
 
