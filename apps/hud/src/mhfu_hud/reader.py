@@ -54,7 +54,7 @@ QUEST_MAP = "snowy_mountains"
 """The only map with anchors; the tracker assumes it, as the map panel does."""
 SNAP_DIST = 1500.0
 """Entry points land within ~30 units of their anchor, so this is generous."""
-SETTLE_S = 0.6
+SETTLE_SECONDS = 0.6
 """After a gate load, wait this long before trusting the player to stand on an entry point."""
 STATUS_EVERY = 20
 """Polls between game.status checks; it is slow and rarely changes."""
@@ -152,7 +152,9 @@ AI_CELLS: tuple[Value[Any], ...] = (
 """The entity cells AI_MOD lists, in its order."""
 SMALL_ONLY = "small monsters:"
 """How addresses.toml marks an ENTITY field only small monsters fill."""
-BIG_CELLS = tuple(v for v in AI_CELLS if not v.where.doc.startswith(SMALL_ONLY))
+BIG_CELLS = tuple(
+    value_spec for value_spec in AI_CELLS if not value_spec.where.doc.startswith(SMALL_ONLY)
+)
 SPECIES_CELLS: tuple[Value[Any], ...] = (
     S.cooldowns,
     S.weights,
@@ -173,44 +175,60 @@ def get(view: View, value: Value[T]) -> T:
 
 def cells(view: View, values: Iterable[Value[Any]]) -> tuple[Cell, ...]:
     out = []
-    for v in values:
-        assert isinstance(v.where, Field)
-        out.append(Cell(v.where, get(view, v)))
+    for value_spec in values:
+        assert isinstance(value_spec.where, Field)
+        out.append(Cell(value_spec.where, get(view, value_spec)))
     return tuple(out)
 
 
 def _fields(view: type[View]) -> list[Value[Any]]:
-    return [v for c in view.__mro__ for v in vars(c).values() if isinstance(v, Value)]
+    return [
+        value_spec
+        for view_class in view.__mro__
+        for value_spec in vars(view_class).values()
+        if isinstance(value_spec, Value)
+    ]
 
 
 def region(fields: Iterable[tuple[int, Value[Any]]]) -> tuple[int, int]:
     """(start, size) of the bytes holding every (base, field)."""
-    spans = [(base + v.where, base + v.where + v.format.size) for base, v in fields]
-    lo = min(s for s, _ in spans)
-    return lo, max(e for _, e in spans) - lo
+    spans = [
+        (base + value_spec.where, base + value_spec.where + value_spec.format.size)
+        for base, value_spec in fields
+    ]
+    first = min(start for start, _ in spans)
+    return first, max(end for _, end in spans) - first
 
 
-GLOBALS = region((0, v) for v in (G.scene, G.screen_state, G.stamina, G.map_subsection))
+GLOBALS = region(
+    (0, value_spec) for value_spec in (G.scene, G.screen_state, G.stamina, G.map_subsection)
+)
 AREA = region([(0, G.area_index)])
 PLAYER = region(
-    [(a.PLAYER_ENTITY, v) for v in (Player.vtable, Player.rotation, Player.position, Player.hp)]
-    + [(a.PLAYER_ENTITY, v) for v in (Player.hp_cap, Player.max_hp)]
-    + [(0, v) for v in (G.bag, G.sharpness, G.sharpness_max, G.sharpness_tier, G.weapon_drawn)]
+    [
+        (a.PLAYER_ENTITY, value_spec)
+        for value_spec in (Player.vtable, Player.rotation, Player.position, Player.hp)
+    ]
+    + [(a.PLAYER_ENTITY, value_spec) for value_spec in (Player.hp_cap, Player.max_hp)]
+    + [
+        (0, value_spec)
+        for value_spec in (G.bag, G.sharpness, G.sharpness_max, G.sharpness_tier, G.weapon_drawn)
+    ]
 )
 """PLAYER_ENTITY through SHARPNESS: the entity, the bag and the weapon stats in one read."""
 QUEST = region(
     [(a.QUEST_SINGLETON, Quest.timer)]
     + [
-        (a.QUEST_SINGLETON + a.QUEST.TARGETS + k * a.QUEST_TARGET.step, v)
-        for k in range(TARGET_GROUPS)
-        for v in (QuestTarget.em_id, QuestTarget.count)
+        (a.QUEST_SINGLETON + a.QUEST.TARGETS + group * a.QUEST_TARGET.step, value_spec)
+        for group in range(TARGET_GROUPS)
+        for value_spec in (QuestTarget.em_id, QuestTarget.count)
     ]
 )
 CARVE = region([(0, G.carve_count)])
 REGISTRY = region([(0, G.registry)])
-ENTITY = region((0, v) for v in _fields(HudEntity))
+ENTITY = region((0, value_spec) for value_spec in _fields(HudEntity))
 """Every HudEntity field, through the herd table at the far end."""
-SPECIES_ROW = region((0, v) for v in _fields(HudSpecies))
+SPECIES_ROW = region((0, value_spec) for value_spec in _fields(HudSpecies))
 
 
 def classify(screen: int, scene: int, player_vtable: int) -> Context:
@@ -228,13 +246,16 @@ def classify(screen: int, scene: int, player_vtable: int) -> Context:
     return Context.MENU
 
 
-def _vec(v: Sequence[float]) -> Vec3:
-    x, y, z = v
+def _vec(values: Sequence[float]) -> Vec3:
+    x, y, z = values
     return Vec3(x, y, z)
 
 
-def _finite(v: Vec3) -> bool:
-    return all(math.isfinite(c) and abs(c) < WORLD_SANE for c in (v.x, v.y, v.z))
+def _finite(vec: Vec3) -> bool:
+    return all(
+        math.isfinite(component) and abs(component) < WORLD_SANE
+        for component in (vec.x, vec.y, vec.z)
+    )
 
 
 class SectionTracker:
@@ -275,9 +296,9 @@ class SectionTracker:
             if found:
                 self.section, self.source = section, "area_index"
         if in_area and last not in (-1, Screen.IN_AREA):
-            self._settle_at = now + SETTLE_S
+            self._settle_at = now + SETTLE_SECONDS
         elif in_area and loaded and self._initial:
-            self._settle_at, self._initial = now + SETTLE_S, False
+            self._settle_at, self._initial = now + SETTLE_SECONDS, False
         if not self._settle_at or now < self._settle_at:
             return
         self._settle_at = 0.0
@@ -353,16 +374,16 @@ class MemoryReader:
 
     def subscribe(self) -> queue.SimpleQueue[GameSnapshot]:
         """A queue that gets every snapshot published from now on."""
-        q: queue.SimpleQueue[GameSnapshot] = queue.SimpleQueue()
+        subscriber_queue: queue.SimpleQueue[GameSnapshot] = queue.SimpleQueue()
         with self._lock:
-            self._subscribers.append(q)
-        return q
+            self._subscribers.append(subscriber_queue)
+        return subscriber_queue
 
     def _publish(self, snap: GameSnapshot) -> None:
         with self._lock:
             self._snapshot = snap
-            for q in self._subscribers:
-                q.put(snap)
+            for subscriber_queue in self._subscribers:
+                subscriber_queue.put(snap)
 
     def set_section_override(self, section: int | None) -> None:
         """Pin the tracked section until reset; safe from any thread."""
@@ -383,11 +404,11 @@ class MemoryReader:
             start = time.monotonic()
             try:
                 self._publish(self.poll())
-            except DEBUGGER_ERRORS as e:
+            except DEBUGGER_ERRORS as error:
                 self._drop()
-                self._publish(GameSnapshot(status_text=f"connection lost: {e}"))
-            except Exception as e:  # keep polling: a dead thread would freeze the HUD unseen
-                self._publish(replace(self.snapshot, status_text=f"poll failed: {e!r}"))
+                self._publish(GameSnapshot(status_text=f"connection lost: {error}"))
+            except Exception as error:  # keep polling: a dead thread would freeze the HUD unseen
+                self._publish(replace(self.snapshot, status_text=f"poll failed: {error!r}"))
             self._stop.wait(max(0.0, self.poll_interval - (time.monotonic() - start)))
 
     def _connect(self) -> None:
@@ -412,48 +433,48 @@ class MemoryReader:
     # --- one poll ---
 
     def _read(self, start: int, size: int) -> Image:
-        c = self._client
-        if c is None:
+        client = self._client
+        if client is None:
             raise ConnectionError("closed")
-        return Image(c.read(start, size), start)
+        return Image(client.read(start, size), start)
 
     def poll(self) -> GameSnapshot:
         """One poll cycle on the connected client."""
-        c = self._client
-        if c is None:
+        client = self._client
+        if client is None:
             raise ConnectionError("closed")
-        t0 = time.monotonic()
+        start_time = time.monotonic()
         self._poll_count += 1
         if self._poll_count == 1 or self._poll_count % STATUS_EVERY == 0:
             try:
-                game = c.game()
+                game = client.game()
             except DEBUGGER_ERRORS:
                 game = None
             self._game_title, self._game_loaded = (game.title, True) if game else ("", False)
         if not self._game_loaded:
             idle = GameSnapshot(connected=True, context=Context.BOOT, status_text="no game running")
-            return self._meta(idle, t0)
+            return self._meta(idle, start_time)
 
         images = [self._read(*GLOBALS), self._read(*AREA), self._read(*PLAYER)]
-        g = HudGame(Space(images))
-        screen, scene, area_index = g.screen_state, g.scene, g.area_index
-        p = g.player
-        loaded = p.loaded
-        context = classify(screen, scene, p.vtable)
+        hud_game = HudGame(Space(images))
+        screen, scene, area_index = hud_game.screen_state, hud_game.scene, hud_game.area_index
+        hud_player = hud_game.player
+        loaded = hud_player.loaded
+        context = classify(screen, scene, hud_player.vtable)
 
         quest_timer = carve = 0
         targets: frozenset[int] = frozenset()
         monsters: tuple[MonsterHUD, ...] = ()
         if context == Context.QUEST:
             images += [self._read(*QUEST), self._read(*CARVE), self._read(*REGISTRY)]
-            g = HudGame(Space(images))
-            quest_timer, carve = g.quest.timer, g.carve_count
-            targets = g.quest.target_species
-            monsters = self._monsters(g, targets)
+            hud_game = HudGame(Space(images))
+            quest_timer, carve = hud_game.quest.timer, hud_game.carve_count
+            targets = hud_game.quest.target_species
+            monsters = self._monsters(hud_game, targets)
         else:
             self._species.clear()
 
-        player = self._player(g, loaded, context)
+        player = self._player(hud_game, loaded, context)
         self._update_sections(context, screen, area_index, player)
         return self._meta(
             GameSnapshot(
@@ -462,7 +483,7 @@ class MemoryReader:
                 game_title=self._game_title,
                 status_text="ok",
                 screen_state=screen,
-                map_subsection=g.map_subsection,
+                map_subsection=hud_game.map_subsection,
                 area_index=area_index,
                 scene=scene,
                 tracked_section=self._tracker.section,
@@ -474,21 +495,26 @@ class MemoryReader:
                 monsters=monsters,
                 species_rows=dict(self._species),
             ),
-            t0,
+            start_time,
         )
 
-    def _meta(self, snap: GameSnapshot, t0: float) -> GameSnapshot:
+    def _meta(self, snap: GameSnapshot, start_time: float) -> GameSnapshot:
         return replace(
             snap,
             game_title=snap.game_title or self._game_title,
-            poll_latency_ms=(time.monotonic() - t0) * 1000.0,
+            poll_latency_ms=(time.monotonic() - start_time) * 1000.0,
             poll_count=self._poll_count,
             timestamp=time.time(),
         )
 
-    def _player(self, g: HudGame, loaded: bool, context: Context) -> PlayerHUD:
-        p = g.player
-        hp, hp_cap, max_hp, stamina = p.hp, p.hp_cap, p.max_hp, g.stamina
+    def _player(self, hud_game: HudGame, loaded: bool, context: Context) -> PlayerHUD:
+        hud_player = hud_game.player
+        health, hp_cap, max_hp, stamina = (
+            hud_player.hp,
+            hud_player.hp_cap,
+            hud_player.max_hp,
+            hud_game.stamina,
+        )
         # latch the running maxima only on a settled screen: a zone load leaves garbage here
         if context in (Context.QUEST, Context.VILLAGE) and loaded:
             if 0 < max_hp <= HP_MAX_SANE:
@@ -501,70 +527,71 @@ class MemoryReader:
                 stamina=stamina if stamina <= STAMINA_MAX_SANE else None,
                 stamina_max=self._stamina_max or STAMINA_MAX_FALLBACK,
             )
-        sharp, sharp_max, tier = g.sharpness, g.sharpness_max, g.sharpness_tier
+        sharp, sharp_max, tier = hud_game.sharpness, hud_game.sharpness_max, hud_game.sharpness_tier
         bag = tuple(
-            BagSlot(k, raw & 0xFFFF, (raw >> 16) & 0xFF, raw >> 24) for k, raw in enumerate(g.bag)
+            BagSlot(slot, raw & 0xFFFF, (raw >> 16) & 0xFF, raw >> 24)
+            for slot, raw in enumerate(hud_game.bag)
         )
         return PlayerHUD(
             loaded=True,
-            pos=_vec(p.position),
-            facing_rad=p.facing,
-            hp=hp if hp <= HP_MAX_SANE else None,
+            pos=_vec(hud_player.position),
+            facing_rad=hud_player.facing,
+            hp=health if health <= HP_MAX_SANE else None,
             hp_recov=hp_cap if hp_cap <= HP_MAX_SANE else None,
             hp_max=(max_hp if 0 < max_hp <= HP_MAX_SANE else self._hp_max) or HP_MAX_FALLBACK,
             stamina=stamina if stamina <= STAMINA_MAX_SANE else None,
             stamina_max=self._stamina_max or STAMINA_MAX_FALLBACK,
-            weapon_drawn=bool(g.weapon_drawn),
+            weapon_drawn=bool(hud_game.weapon_drawn),
             sharpness=sharp if 0 < sharp <= SHARPNESS_SANE else None,
             sharpness_max=sharp_max if 0 < sharp_max <= SHARPNESS_SANE else None,
             sharpness_tier=tier if tier < SHARPNESS_TIERS else None,
             bag=bag,
         )
 
-    def _monsters(self, g: HudGame, targets: frozenset[int]) -> tuple[MonsterHUD, ...]:
+    def _monsters(self, hud_game: HudGame, targets: frozenset[int]) -> tuple[MonsterHUD, ...]:
         out = []
-        for slot, entity in g.monsters().items():
+        for slot, entity in hud_game.monsters().items():
             try:
                 img = self._read(entity.base + ENTITY[0], ENTITY[1])
             except DEBUGGER_ERRORS:
                 continue
-            m = self._monster(slot, HudEntity(img, entity.base), targets)
-            if m is not None:
-                out.append(m)
+            monster = self._monster(slot, HudEntity(img, entity.base), targets)
+            if monster is not None:
+                out.append(monster)
         return tuple(out)
 
-    def _monster(self, slot: int, e: HudEntity, targets: frozenset[int]) -> MonsterHUD | None:
-        vtable = e.vtable
+    def _monster(self, slot: int, entity: HudEntity, targets: frozenset[int]) -> MonsterHUD | None:
+        vtable = entity.vtable
         if not a.VTABLE_BAND <= vtable < a.VTABLE_BAND_END:
             return None
-        pos = _vec(e.position)
+        pos = _vec(entity.position)
         if not _finite(pos):
             return None
-        species, hp = e.species, e.hp
+        species, health = entity.species, entity.hp
         big = species in targets
         name, slug = identify(vtable, species)
-        scale = e.render_scale[0]
-        lo, hi = SCALE_SANE
+        scale = entity.render_scale[0]
+        low, high = SCALE_SANE
         self._species_row(species)
         return MonsterHUD(
             slot=slot,
-            ptr=e.base,
+            ptr=entity.base,
             vtable=vtable,
             species=species,
-            entity_id=e.id,
+            entity_id=entity.id,
             name=name,
             icon_slug=slug,
             big=big,
             pos=pos,
-            hp=hp,
-            hp_max=max(e.max_hp, hp),
-            render_scale=scale if lo < scale < hi else None,
-            drawn=e.draw_node != 0,
-            anim_input=e.anim_input,
-            actions=e.slot_actions,
-            state=(e.main_state, e.sub_state),
-            cells=cells(e, BIG_CELLS if big else AI_CELLS),
-            herd=() if big else tuple(m for m in e.herd_members if m),
+            hp=health,
+            hp_max=max(entity.max_hp, health),
+            render_scale=scale if low < scale < high else None,
+            drawn=entity.draw_node != 0,
+            anim_input=entity.anim_input,
+            actions=entity.slot_actions,
+            state=(entity.main_state, entity.sub_state),
+            cells=cells(entity, BIG_CELLS if big else AI_CELLS),
+            herd=() if big else tuple(member for member in entity.herd_members if member),
         )
 
     def _species_row(self, species: int) -> None:

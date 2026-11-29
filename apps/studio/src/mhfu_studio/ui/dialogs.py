@@ -25,12 +25,12 @@ ALL = "All files (*)"
 def filters(workspaces: Iterable[Workspace]) -> str:
     """Their filter pairs ("Map document", "map.toml", ...) as one Qt filter."""
     out: list[str] = []
-    for w in workspaces:
-        pairs: Sequence[str] = w.filters
+    for workspace in workspaces:
+        pairs: Sequence[str] = workspace.filters
         for name, pattern in zip(pairs[::2], pairs[1::2], strict=True):
-            f = f"{name} ({pattern})"
-            if f not in out and f != ALL:
-                out.append(f)
+            filter_text = f"{name} ({pattern})"
+            if filter_text not in out and filter_text != ALL:
+                out.append(filter_text)
     return ";;".join([*out, ALL])
 
 
@@ -69,39 +69,41 @@ def ask_folder(parent: QWidget, place: places.Place) -> Path | None:
     return Path(got) if got else None
 
 
-def ask_save_as(parent: QWidget, ws: Workspace) -> Path | None:
-    doc = ws.document
+def ask_save_as(parent: QWidget, workspace: Workspace) -> Path | None:
+    doc = workspace.document
     start = str(doc.path if doc is not None and doc.path is not None else Path.cwd())
-    got, _ = QFileDialog.getSaveFileName(parent, f"Save {doc_name(ws)} as", start, filters([ws]))
+    got, _ = QFileDialog.getSaveFileName(
+        parent, f"Save {doc_name(workspace)} as", start, filters([workspace])
+    )
     return Path(got) if got else None
 
 
 def confirm_unsaved(parent: QWidget, names: Sequence[str]) -> Answer:
     """Save, discard or cancel for every document in `names` at once."""
-    b = QMessageBox.StandardButton
+    buttons = QMessageBox.StandardButton
     got = QMessageBox.question(
         parent,
         "Unsaved edits",
         f"Save the edits to {', '.join(names)} first? Edits you don't save are lost.",
-        b.Save | b.Discard | b.Cancel,
-        b.Save,
+        buttons.Save | buttons.Discard | buttons.Cancel,
+        buttons.Save,
     )
-    return "save" if got == b.Save else "discard" if got == b.Discard else "cancel"
+    return "save" if got == buttons.Save else "discard" if got == buttons.Discard else "cancel"
 
 
 def revert_box(parent: QWidget, name: str) -> QMessageBox:
     """Revert or Cancel for `name`; Cancel is the default, so Enter never discards."""
-    b = QMessageBox.StandardButton
+    buttons = QMessageBox.StandardButton
     box = QMessageBox(
         QMessageBox.Icon.Question,
         "Revert",
         f"Discard the unsaved edits to {name} and go back to the saved file?",
-        b.Cancel,
+        buttons.Cancel,
         parent,
     )
     box.addButton("Revert", QMessageBox.ButtonRole.DestructiveRole)
-    box.setDefaultButton(b.Cancel)
-    box.setEscapeButton(b.Cancel)
+    box.setDefaultButton(buttons.Cancel)
+    box.setEscapeButton(buttons.Cancel)
     return box
 
 

@@ -123,9 +123,9 @@ Pair = tuple[int, int]
 #: a table's source: the base monster's, or the port's own (the panels' switch)
 PORT, HOST = "port", "host"
 #: the Timeline's height: its title, the transport and the frame strip; the rest scrolls
-TIMELINE_H = 120
+TIMELINE_HEIGHT = 120
 #: the left docks' width: the Actions table's four columns
-ACTIONS_W = 460
+ACTIONS_WIDTH = 460
 PLAY = Shortcut(("Space",), "Plays the clip, or pauses it")
 STEP = Shortcut(("Left", "Right"), "One game frame back, or on")
 REWIND = Shortcut(("Home",), "Back to the clip's first frame")
@@ -170,8 +170,8 @@ def port_files() -> list[Path]:
     roots += [here[5] / "ports"] if len(here) > 5 else []  # modkit/apps/studio/src/...
     found: dict[Path, None] = {}
     for root in roots:
-        for f in sorted(root.glob("*.toml")) if root.is_dir() else []:
-            found.setdefault(f.resolve())
+        for toml_path in sorted(root.glob("*.toml")) if root.is_dir() else []:
+            found.setdefault(toml_path.resolve())
     return list(found)
 
 
@@ -181,7 +181,7 @@ def port_choice(path: Path) -> Choice:
         port = tomllib.loads(path.read_text(encoding="utf-8")).get("port", {})
     except (OSError, tomllib.TOMLDecodeError):
         port = {}
-    name = " ".join(w.capitalize() for w in str(port.get("name", path.stem)).split("_"))
+    name = " ".join(word.capitalize() for word in str(port.get("name", path.stem)).split("_"))
     host = port.get("host_species")
     base = species.label(host if isinstance(host, int) else None)
     return Choice(
@@ -201,19 +201,19 @@ def toml_kind(path: Path) -> Literal["port", "brain"] | None:
     return "brain" if "schema" in data and "overlay" in data else None
 
 
-def budget_text(b: Budget) -> str:
+def budget_text(budget: Budget) -> str:
     """The longest run between two yields as the Brain tab says it: `44 of 999`."""
-    return f"{0 if b.worst is None else b.worst.count} of {LIMIT}"
+    return f"{0 if budget.worst is None else budget.worst.count} of {LIMIT}"
 
 
-def species_choice(sp: int, game: Extracted) -> Choice:
+def species_choice(species_id: int, game: Extracted) -> Choice:
     """A big monster as the start page lists it: its model, with its brain file attached."""
-    name = species.NAMES.get(sp, f"em{sp:02d}")
+    name = species.NAMES.get(species_id, f"em{species_id:02d}")
     return Choice(
         name,
         f"Opens {name}'s model and its brain: the AI script as a graph you can edit",
-        path=game.path(files.monster_pac(sp)),
-        detail=f"em{sp:02d}",
+        path=game.path(files.monster_pac(species_id)),
+        detail=f"em{species_id:02d}",
     )
 
 
@@ -221,12 +221,18 @@ class _Unchanged(Exception):
     """A gesture that changes nothing: `edit_brain` commits no undo step for it."""
 
 
-def _finding(f: ScriptFinding, names: Mapping[str, str]) -> Finding:
+def _finding(finding: ScriptFinding, names: Mapping[str, str]) -> Finding:
     """A build's finding for the shell: it jumps to the node, else to the routine."""
-    level: Level = next((lv for lv in LEVELS if lv == f.level), "warning")
-    target = ("node", f.node) if f.node else (("routine", f.item) if f.item else None)
-    where = "" if f.item is None else brain_graph.named(f.item, names)
-    return Finding(level, f.code, f.text, where, target, "", FIXES.get(f.code, ""))
+    level: Level = next((level for level in LEVELS if level == finding.level), "warning")
+    target = (
+        ("node", finding.node)
+        if finding.node
+        else (("routine", finding.item) if finding.item else None)
+    )
+    where = "" if finding.item is None else brain_graph.named(finding.item, names)
+    return Finding(
+        level, finding.code, finding.text, where, target, "", FIXES.get(finding.code, "")
+    )
 
 
 class BrainDocument(SpeciesDocument):
@@ -236,7 +242,7 @@ class BrainDocument(SpeciesDocument):
     extra: Callable[[], list[Finding]] | None = None
 
     @classmethod
-    def of(cls, doc: SpeciesDocument) -> BrainDocument:
+    def from_document(cls, doc: SpeciesDocument) -> BrainDocument:
         """`doc`, opened and not yet edited, as one that carries the build's findings too."""
         return cls(doc.brainfile, doc.path)
 
@@ -290,7 +296,7 @@ class _Shown:
     budget: Future[Budget] | None = None
 
     def has(self, view: BrainView | None) -> bool:
-        return view is not None and any(v is view for v in self.views.values())
+        return view is not None and any(candidate is view for candidate in self.views.values())
 
 
 @dataclass(frozen=True)
@@ -519,7 +525,7 @@ class MonsterWorkspace(Workspace):
                 return toml_kind(path) is not None
             if path.suffix not in (".bin", ".pac"):
                 return False
-            return any(Skeleton.sniff(e) for e in Pac.from_bytes(path.read_bytes()).entries)
+            return any(Skeleton.sniff(entry) for entry in Pac.from_bytes(path.read_bytes()).entries)
         except (OSError, ValueError):
             return False
 
@@ -536,8 +542,8 @@ class MonsterWorkspace(Workspace):
             else:
                 self.load(warm.scene, warm.doc)
         elif path.suffix == ".toml" and toml_kind(path) == "brain":
-            doc = BrainDocument.of(SpeciesDocument.open(path))
-            scene = Scene.from_path(self.fu().path(files.monster_pac(doc.overlay)))
+            doc = BrainDocument.from_document(SpeciesDocument.open(path))
+            scene = Scene.from_path(self.extracted().path(files.monster_pac(doc.overlay)))
             self.load(scene, brain=doc)
         elif path.suffix == ".toml":
             port = PortDocument.open(path)
@@ -559,19 +565,19 @@ class MonsterWorkspace(Workspace):
         if row is None:
             return _WarmBrain(path, scene, None, None, "")
         try:
-            game = self.fu()
+            game = self.extracted()
             serves = self.scan_brain(game)
-            doc = BrainDocument.of(SpeciesDocument.for_species(row, serves))
+            doc = BrainDocument.from_document(SpeciesDocument.for_species(row, serves))
         except (brain.NoScript, places.Missing):
             return _WarmBrain(path, scene, None, None, "")
-        except (OSError, ValueError, LookupError) as e:  # BrainFileError is a ValueError
-            return _WarmBrain(path, scene, None, None, f"its brain file was not read: {e}")
+        except (OSError, ValueError, LookupError) as error:  # BrainFileError is a ValueError
+            return _WarmBrain(path, scene, None, None, f"its brain file was not read: {error}")
         return _WarmBrain(path, scene, doc, serves, "")
 
     def _take(self, got: _WarmBrain) -> str:
         """What a `_WarmBrain` read becomes known to the workspace; why it has no brain file."""
         if got.doc is not None and got.serves is not None:
-            self._brain_rows.setdefault(self.fu().root, got.serves)
+            self._brain_rows.setdefault(self.extracted().root, got.serves)
         return got.note
 
     def load(
@@ -609,12 +615,12 @@ class MonsterWorkspace(Workspace):
         return self.vp
 
     def shown(self) -> Hashable | None:
-        sc = self.scene
+        scene = self.scene
         doc = self.document
-        return None if sc is None else (None if doc is None else doc.path, sc.name)
+        return None if scene is None else (None if doc is None else doc.path, scene.name)
 
     def start(self) -> Sequence[Shelf]:
-        ports = tuple(port_choice(p) for p in port_files())
+        ports = tuple(port_choice(port_path) for port_path in port_files())
         note = "" if ports else "No ports next to the studio (modkit's ports folder)."
         needs = (places.MHFU, places.MHP3RD)
         return (
@@ -630,7 +636,8 @@ class MonsterWorkspace(Workspace):
             return Shelf("Monsters", note=note, needs=(places.MHFU,))
         game = Extracted(found)
         choices = sorted(
-            (species_choice(sp, game) for sp in files.EM_SPECIES), key=lambda c: c.label
+            (species_choice(species_id, game) for species_id in files.EM_SPECIES),
+            key=lambda c: c.label,
         )
         note = "A monster's brain is its AI script: edit it as a graph, send it to the game."
         return Shelf("Monsters", tuple(choices), note, needs=(places.MHFU,))
@@ -657,10 +664,14 @@ class MonsterWorkspace(Workspace):
         def run() -> _Warm:
             doc = PortDocument.open(path)
             scene = Scene.from_manifest(doc.manifest, None, "port", games)
-            sp = doc.manifest.port.host_species
+            species_id = doc.manifest.port.host_species
             root = None if intel_root is not None else games.fu.root
-            si = None if sp is None or sp in known else species.find(sp, intel_root, root)
-            return _Warm(path, doc, scene, sp, si)
+            species_intel = (
+                None
+                if species_id is None or species_id in known
+                else species.find(species_id, intel_root, root)
+            )
+            return _Warm(path, doc, scene, species_id, species_intel)
 
         def done(got: object) -> None:
             if isinstance(got, _Warm):
@@ -682,26 +693,32 @@ class MonsterWorkspace(Workspace):
     def next_steps(self) -> Sequence[Step]:
         if self.doc is None and self.species_doc is not None:
             return self._brain_steps(self.species_doc)
-        m = self.manifest
-        if self.scene is None or m is None:
+        manifest = self.manifest
+        if self.scene is None or manifest is None:
             return ()
         return (
             Step("Pick an action", self.pair is not None),
-            Step("Copy the base monster's hitboxes", bool(m.hitboxes)),
-            Step("Change one", self._hitboxes_changed(m)),
-            Step(self.send_label, self._sent is m, SEND_KEY),
+            Step("Copy the base monster's hitboxes", bool(manifest.hitboxes)),
+            Step("Change one", self._hitboxes_changed(manifest)),
+            Step(self.send_label, self._sent is manifest, SEND_KEY),
         )
 
-    def _hitboxes_changed(self, m: Manifest) -> bool:
+    def _hitboxes_changed(self, manifest: Manifest) -> bool:
         """One of the port's hitboxes is not a copy of the base monster's."""
         host = self.host_attacks()
         if host is None:
             return False
         own = {
-            st.index: [dataclasses.replace(hitbox_of(sp, st.index), label="") for sp in st.spheres]
-            for st in host.sets
+            host_set.index: [
+                dataclasses.replace(hitbox_of(sphere, host_set.index), label="")
+                for sphere in host_set.spheres
+            ]
+            for host_set in host.sets
         }
-        return any(dataclasses.replace(h, label="") not in own.get(h.set, []) for h in m.hitboxes)
+        return any(
+            dataclasses.replace(hitbox, label="") not in own.get(hitbox.set, [])
+            for hitbox in manifest.hitboxes
+        )
 
     def docks(self) -> Sequence[Dock]:
         def build(module: str, panel: str) -> Callable[[Studio], Any]:
@@ -715,7 +732,7 @@ class MonsterWorkspace(Workspace):
                 "Actions", "left", build("action", "ActionsPanel"),
                 "Which clip plays for each of the base monster's actions: pick one to watch it,"
                 " give it another clip, check its timing.",
-                size=ACTIONS_W,
+                size=ACTIONS_WIDTH,
             ),
             Dock(
                 "Clips", "left", build("clips", "ClipsPanel"),
@@ -769,18 +786,18 @@ class MonsterWorkspace(Workspace):
                 "Play the clip at the game's own speed, and see where the base monster's action"
                 " checks it.",
                 alone=True,
-                size=TIMELINE_H,
+                size=TIMELINE_HEIGHT,
             ),
         )  # fmt: skip
 
     def status(self) -> str:
         """What is open; the last action's outcome is the studio's `message`."""
-        sc, sp = self.scene, self.host_species
-        if sc is None:
+        scene, species_id = self.scene, self.host_species
+        if scene is None:
             return ""
         if self.doc is None and self.species_doc is not None:
             return f"{species.label(self.species_doc.overlay)} brain"
-        return sc.name if sp is None else f"{sc.name} on {species.label(sp)}"
+        return scene.name if species_id is None else f"{scene.name} on {species.label(species_id)}"
 
     def frame(self, dt: float) -> None:
         if self.doc is not None and self.doc.manifest is not self._seen:
@@ -791,11 +808,11 @@ class MonsterWorkspace(Workspace):
             self.light_live()
 
     def animating(self) -> bool:
-        vp = self.vp
-        if vp is None or vp.actor is None:
+        viewport = self.vp
+        if viewport is None or viewport.actor is None:
             return False
-        ref = vp.reference
-        return vp.actor.playback.playing or (ref is not None and ref.playback.playing)
+        ref = viewport.reference
+        return viewport.actor.playback.playing or (ref is not None and ref.playback.playing)
 
     def refresh(self) -> None:
         self.tools.cancel()  # an undo under a drag: the drag's start is gone
@@ -835,41 +852,41 @@ class MonsterWorkspace(Workspace):
             STEP.keys[1]: lambda: self.step(1),
             REWIND.keys[0]: self.rewind,
         }
-        fn = acts.get(ev.name)
-        if fn is None or ev.mods != Mod.NONE or self.vp is None or self.vp.clip is None:
+        action = acts.get(ev.name)
+        if action is None or ev.mods != Mod.NONE or self.vp is None or self.vp.clip is None:
             return False
-        fn()
+        action()
         return True
 
     def shortcuts(self) -> Sequence[Shortcut]:
         return (PLAY, STEP, REWIND, TURN_KEY, *VOLUME_KEYS)
 
     def hint(self) -> str:
-        sc, vp = self.scene, self.vp
-        if sc is None:
+        scene, viewport = self.scene, self.vp
+        if scene is None:
             return "Pick a port on the start page, or open one with File > Open"
         if self.doc is None and self.species_doc is not None:
             return BRAIN_HINT
         bits = []
-        clip = None if vp is None else vp.clip
-        if vp is None or clip is None:
+        clip = None if viewport is None else viewport.clip
+        if viewport is None or clip is None:
             bits.append("Pick an action in Actions, or a clip in Clips, to play it")
         else:
             found = self.manifest_clip(clip.slot)
             name = f" {found[0]}" if found else ""
             bits += [
                 f"clip {clip.slot}{name}",
-                f"{keys(PLAY.keys)} {'pause' if vp.playback.playing else 'play'}",
+                f"{keys(PLAY.keys)} {'pause' if viewport.playback.playing else 'play'}",
                 f"{keys(STEP.keys)} step a frame",
                 f"{keys(REWIND.keys)} rewind",
             ]
         picked = self.tools.hint()
-        t = self.turn.target()
+        target = self.turn.target()
         if picked:
             bits.append(picked)
         elif self.selected_set is not None:
             bits.append(f"hit group {self.selected_set}: pick one of its hitboxes in Hitboxes")
-        elif t is not None and t.writes is not None:
+        elif target is not None and target.writes is not None:
             bits.append(f"drag the ring's handle to set the turn \u00b7 {keys(TURN_KEY.keys)} hide")
         return " \u00b7 ".join(bits)
 
@@ -887,31 +904,31 @@ class MonsterWorkspace(Workspace):
             return
         self.landing = focus
         section, key = target
-        m = self.manifest
-        if m is None:
+        manifest = self.manifest
+        if manifest is None:
             if self.species_doc is not None:
                 self._reveal_brain(section, key)
             return
-        if section == "clips" and isinstance(key, str) and key in m.clips:
-            at = clips.at(m.clips[key], self.sources())
-            if at is None:
-                self.play_source(m.clips[key].id)
+        if section == "clips" and isinstance(key, str) and key in manifest.clips:
+            slot = clips.anim_of(manifest.clips[key], self.sources())
+            if slot is None:
+                self.play_source(manifest.clips[key].id)
             else:
-                self.play_slot(at)
+                self.play_slot(slot)
             self.focus("Clips")
-        elif section == "moves" and isinstance(key, str) and key in m.moves:
+        elif section == "moves" and isinstance(key, str) and key in manifest.moves:
             self.select_move(key)
-            self.focus("Moves" if m.moves[key].own else "Actions")
-        elif section == "block" and isinstance(key, str) and key in m.behaviour.blocks:
+            self.focus("Moves" if manifest.moves[key].own else "Actions")
+        elif section == "block" and isinstance(key, str) and key in manifest.behaviour.blocks:
             self._block = key
             self.focus("Behaviour")
         elif section == "behaviour":
             self.focus("Behaviour")
-        elif section == "hurtbox" and isinstance(key, int) and key < len(m.hurtboxes):
+        elif section == "hurtbox" and isinstance(key, int) and key < len(manifest.hurtboxes):
             self.show_parts, self.parts_source = True, PORT
             self.sync_hitboxes()
             self.select_volume(key)
-            part = m.hurtboxes[key].part
+            part = manifest.hurtboxes[key].part
             if part is not None:
                 self.select_part(part & hitzone.PART_MASK)
             self.focus("Parts")
@@ -923,30 +940,37 @@ class MonsterWorkspace(Workspace):
         elif section == "hitzone" and isinstance(key, int):
             self.parts_source, self.show_state = PORT, key
             self.focus("Parts")
-        elif section == "hitbox" and isinstance(key, int) and key < len(m.hitboxes):
+        elif section == "hitbox" and isinstance(key, int) and key < len(manifest.hitboxes):
             self.show_attacks, self.attacks_source = True, PORT
-            self.select_set(m.hitboxes[key].set)
+            self.select_set(manifest.hitboxes[key].set)
             self.sync_attacks()
             self.select_attack_volume(key)
             self.focus("Hitboxes")
         elif section == "set" and isinstance(key, int):
             self.edit_set(key)
-        elif section == "attack" and isinstance(key, int) and key < len(m.attacks):
-            a, host = m.attacks[key], self.host_attacks()
-            rec = None if host is None else host.attack(a.id)
-            known = host is not None and a.volume is not None and host.set(a.volume) is not None
-            vol = a.volume if known else None if rec is None else rec.volume
+        elif section == "attack" and isinstance(key, int) and key < len(manifest.attacks):
+            attack, host = manifest.attacks[key], self.host_attacks()
+            rec = None if host is None else host.attack(attack.id)
+            known = (
+                host is not None
+                and attack.volume is not None
+                and host.set(attack.volume) is not None
+            )
+            vol = attack.volume if known else None if rec is None else rec.volume
             self.show_attacks, self.attacks_source = True, PORT
             if vol is not None:
                 self.select_set(vol)
             self.sync_attacks()
             self.focus("Hitboxes")
-        elif section == "effect" and isinstance(key, int) and key < len(m.effects):
-            e = m.effects[key]
+        elif section == "effect" and isinstance(key, int) and key < len(manifest.effects):
+            effect = manifest.effects[key]
             if self.vp is not None:
-                self.vp.select_joint(e.bone)
-            if e.move in m.moves and (pr := m.moves[e.move].pair) is not None:
-                self.select_action(*pr, e.move)
+                self.vp.select_joint(effect.bone)
+            if (
+                effect.move in manifest.moves
+                and (pair := manifest.moves[effect.move].pair) is not None
+            ):
+                self.select_action(*pair, effect.move)
             self.focus("Actions")
 
     def close(self) -> None:
@@ -972,28 +996,28 @@ class MonsterWorkspace(Workspace):
     def sync(self) -> None:
         """Re-reads everything the manifest decides."""
         self._relayout()
-        m = self.manifest
-        self._seen = m
-        if self.scene is not None and m is not None:
-            self.scene.attach_manifest(m)
+        manifest = self.manifest
+        self._seen = manifest
+        if self.scene is not None and manifest is not None:
+            self.scene.attach_manifest(manifest)
         self._vocab = None
-        if self.pair is None and m is not None and self.move not in m.moves:
+        if self.pair is None and manifest is not None and self.move not in manifest.moves:
             self.move = None  # an undo took the own move away
-        mv = self.own_move()
-        if mv is None or not 0 <= (self.picked_window or 0) < len(mv.attacks):
+        move_def = self.own_move()
+        if move_def is None or not 0 <= (self.picked_window or 0) < len(move_def.attacks):
             self.picked_window = None
         self.sync_steer()
         self.sync_hitboxes()
         self.sync_attacks()
         self.recompute_alignment()
 
-    def edit(self, what: str, fn: Callable[[], object]) -> bool:
+    def edit(self, what: str, action: Callable[[], object]) -> bool:
         """Runs a session call, a refusal reported instead of raised; `what` (or the call's own
         message) goes to the status bar."""
         try:
-            got = fn()
-        except ManifestError as e:
-            self.message = str(e)
+            got = action()
+        except ManifestError as error:
+            self.message = str(error)
             return False
         self.sync()
         self.message = got if isinstance(got, str) and not what else what
@@ -1016,8 +1040,8 @@ class MonsterWorkspace(Workspace):
             return
         try:
             self.message = f"saved {doc.save()}"
-        except (OSError, ManifestError, BrainFileError) as e:
-            self.message = f"{type(e).__name__}: {e}"
+        except (OSError, ManifestError, BrainFileError) as error:
+            self.message = f"{type(error).__name__}: {error}"
 
     def revert(self) -> None:
         if self.doc is not None:
@@ -1036,10 +1060,10 @@ class MonsterWorkspace(Workspace):
         return self.manifest is not None and self._tables(self.manifest)
 
     @staticmethod
-    def _tables(m: Manifest) -> bool:
+    def _tables(manifest: Manifest) -> bool:
         from mhfu_studio.monster import runtime
 
-        return runtime.has_tables(m) or runtime.derives(m)
+        return runtime.has_tables(manifest) or runtime.derives(manifest)
 
     def _module(self) -> tuple[Manifest, Host | None, str]:
         """What `runtime.export` takes for the document as it is now: with a `[brain]`, the
@@ -1048,33 +1072,33 @@ class MonsterWorkspace(Workspace):
 
         if self.doc is None:
             raise ValueError("no port manifest open")
-        m, intel = self.doc.manifest, self.host_intel()
-        source = f"{runtime.source_of(m)}, unsaved edits" if self.doc.dirty else ""
-        m, source = runtime.expanded(m, self.games, source)
-        return m, runtime.host(intel), source
+        manifest, intel = self.doc.manifest, self.host_intel()
+        source = f"{runtime.source_of(manifest)}, unsaved edits" if self.doc.dirty else ""
+        manifest, source = runtime.expanded(manifest, self.games, source)
+        return manifest, runtime.host(intel), source
 
     def export_hit(self) -> None:
         """`<name>_hit.lua` in the working directory."""
         from mhfu_studio.monster import runtime
 
-        m, host, source = self._module()
-        path = runtime.export(m, None, host, source).resolve()
-        self.message = f"wrote {path} (id {runtime.content_id(m)})"
+        manifest, host, source = self._module()
+        path = runtime.export(manifest, None, host, source).resolve()
+        self.message = f"wrote {path} (id {runtime.content_id(manifest)})"
 
     def deploy_hit(self) -> None:
         """Exported fresh into the studio's cache, then copied with a stale `mhfu_port.lua`
         to the memory stick's mods folder."""
         from mhfu_studio.monster import runtime
 
-        m, host, source = self._module()
-        out = runtime.cache_dir() / runtime.module_name(m)
-        dep = runtime.ship(m, out, host, mods_dir=self.mods_dir(), source=source)
-        self._sent = self.manifest  # not `m`: with a `[brain]` that is a derived copy
+        manifest, host, source = self._module()
+        out = runtime.cache_dir() / runtime.module_name(manifest)
+        dep = runtime.ship(manifest, out, host, mods_dir=self.mods_dir(), source=source)
+        self._sent = self.manifest  # not `manifest`: with a `[brain]` that is a derived copy
         lib = "" if dep.library is None else f" and {runtime.LIB_SUBDIR}/{runtime.LIBRARY}"
         self.message = (
             f"sent {dep.module.name}{lib} to {_home(dep.module.parent)}; it applies when a mod"
-            f" defines the port '{m.port.name}' and the monster is in the area (id"
-            f" {runtime.content_id(m)})"
+            f" defines the port '{manifest.port.name}' and the monster is in the area (id"
+            f" {runtime.content_id(manifest)})"
         )
 
     @staticmethod
@@ -1085,29 +1109,29 @@ class MonsterWorkspace(Workspace):
     def send_blocker(self) -> str | None:
         from mhfu_studio.monster import runtime
 
-        m = self.manifest
-        if m is None and self.species_doc is not None:
+        manifest = self.manifest
+        if manifest is None and self.species_doc is not None:
             return self.brain_send_blocker()
-        if m is None:
+        if manifest is None:
             if self.scene is None:
                 return "no port open: open a port manifest (ports/<name>.toml)"
             return "a bare PAC has no hit tables: open its port manifest (.toml) instead"
-        if not self._tables(m):
+        if not self._tables(manifest):
             return (
                 "nothing to send yet: your port has no hitboxes, hurtboxes or damage grid. Copy"
                 " the base monster's in Hitboxes or Parts first."
             )
         try:
-            if runtime.has_tables(m):  # a derived table is checked when it is made
-                runtime.check(m, runtime.host(self.host_intel()))
-        except ManifestError as e:
-            return self._cannot("send", m, e)
+            if runtime.has_tables(manifest):  # a derived table is checked when it is made
+                runtime.check(manifest, runtime.host(self.host_intel()))
+        except ManifestError as error:
+            return self._cannot("send", manifest, error)
         try:
             self.mods_dir()
-        except places.Missing as e:
-            return f"no memory stick to send to: {e.words}"
-        except FileNotFoundError as e:
-            return f"the framework is not on the memory stick ({e}): install it there first"
+        except places.Missing as error:
+            return f"no memory stick to send to: {error.words}"
+        except FileNotFoundError as error:
+            return f"the framework is not on the memory stick ({error}): install it there first"
         return None
 
     def send(self) -> None:
@@ -1118,28 +1142,28 @@ class MonsterWorkspace(Workspace):
             return
         try:
             self.deploy_hit()
-        except (OSError, ValueError) as e:  # ManifestError is a ValueError
-            self.message = f"send failed: {e}"
+        except (OSError, ValueError) as error:  # ManifestError is a ValueError
+            self.message = f"send failed: {error}"
 
-    def _cannot(self, verb: str, m: Manifest, e: ManifestError) -> str:
-        """Why the tables cannot go: the missing intel when that is it, else `e`."""
-        attacks = bool(m.hitboxes or m.attacks)
+    def _cannot(self, verb: str, manifest: Manifest, error: ManifestError) -> str:
+        """Why the tables cannot go: the missing intel when that is it, else `error`."""
+        attacks = bool(manifest.hitboxes or manifest.attacks)
         gap = self.intel_gap("attack" if attacks else "part")
         what = "hitboxes or attacks" if attacks else "hurtboxes or the damage grid"
-        return f"cannot {verb} {what}. {gap}" if gap else f"cannot {verb}: {e}"
+        return f"cannot {verb} {what}. {gap}" if gap else f"cannot {verb}: {error}"
 
     def push_blocker(self) -> str | None:
         """Why "Push to game" cannot run now; a game not attached is found by the push."""
         from mhfu_studio.monster import runtime
 
-        m = self.manifest
-        if m is None or not self._tables(m):
+        manifest = self.manifest
+        if manifest is None or not self._tables(manifest):
             return self.send_blocker()
         try:
-            if runtime.has_tables(m):
-                runtime.check(m, runtime.host(self.host_intel()))
-        except ManifestError as e:
-            return self._cannot("push", m, e)
+            if runtime.has_tables(manifest):
+                runtime.check(manifest, runtime.host(self.host_intel()))
+        except ManifestError as error:
+            return self._cannot("push", manifest, error)
         return None
 
     def push(self) -> None:
@@ -1147,13 +1171,13 @@ class MonsterWorkspace(Workspace):
         from mhfu_studio.monster import push
 
         try:
-            m, host, source = self._module()
-            done = push.to_game(m, host, source)
-        except (OSError, ValueError) as e:  # Refused and ManifestError are ValueErrors
-            self.message = f"push failed: {e}"
+            manifest, host, source = self._module()
+            done = push.to_game(manifest, host, source)
+        except (OSError, ValueError) as error:  # Refused and ManifestError are ValueErrors
+            self.message = f"push failed: {error}"
             return
         try:
-            stale = push.stick_differs(m, self.mods_dir())
+            stale = push.stick_differs(manifest, self.mods_dir())
         except OSError:  # no stick: nothing there to fight the push
             stale = ""
         self.message = done.describe() + stale
@@ -1166,7 +1190,7 @@ class MonsterWorkspace(Workspace):
             self._data = places.games()
         return self._data
 
-    def fu(self) -> Extracted:
+    def extracted(self) -> Extracted:
         return self._data.fu if self._data is not None else places.extracted()
 
     def locate(self) -> None:
@@ -1185,60 +1209,70 @@ class MonsterWorkspace(Workspace):
         if self.doc is not None:
             self.doc.intel = self.host_intel()
 
-    def intel_of(self, sp: int | None) -> SpeciesIntel | None:
-        if sp is None:
+    def intel_of(self, species_id: int | None) -> SpeciesIntel | None:
+        if species_id is None:
             return None
-        if sp not in self.intel_cache:
+        if species_id not in self.intel_cache:
             try:
-                root = None if self.intel_root is not None else self.fu().root
-                self.intel_cache[sp] = species.load(sp, self.intel_root, root)
-            except places.Missing as e:
-                self.intel_errors[sp] = e.words
-                self.intel_cache[sp] = None
-            except LookupError as e:
-                self.intel_errors[sp] = str(e)
-                self.intel_cache[sp] = None
-            except (OSError, ValueError) as e:
-                self.intel_errors[sp] = f"reading or building it failed ({e})"
-                self.message = f"no data for {species.label(sp)}: {self.intel_errors[sp]}"
-                self.intel_cache[sp] = None
-        return self.intel_cache[sp]
+                root = None if self.intel_root is not None else self.extracted().root
+                self.intel_cache[species_id] = species.load(species_id, self.intel_root, root)
+            except places.Missing as error:
+                self.intel_errors[species_id] = error.words
+                self.intel_cache[species_id] = None
+            except LookupError as error:
+                self.intel_errors[species_id] = str(error)
+                self.intel_cache[species_id] = None
+            except (OSError, ValueError) as error:
+                self.intel_errors[species_id] = f"reading or building it failed ({error})"
+                self.message = (
+                    f"no data for {species.label(species_id)}: {self.intel_errors[species_id]}"
+                )
+                self.intel_cache[species_id] = None
+        return self.intel_cache[species_id]
 
-    def intel_gap(self, what: str, sp: int | None = None) -> str:
-        """Why `sp`'s (the base monster's by default) `what` intel ("part", "attack",
+    def intel_gap(self, what: str, species_id: int | None = None) -> str:
+        """Why `species_id`'s (the base monster's by default) `what` intel ("part", "attack",
         "action") is missing, and what to do; empty when it is there."""
-        sp = self.host_species if sp is None else sp
-        if sp is None:
+        species_id = self.host_species if species_id is None else species_id
+        if species_id is None:
             return "No base monster: a bare PAC names none. Open its port manifest (.toml) instead."
-        si = self.intel_of(sp)
-        if si is None:
-            why = self.intel_errors.get(sp, "it was not loaded")
-            return f"No {WORDS[what]} data for {species.label(sp)}: {why}."
-        if what == "part" and not si.parts.present:
-            why = si.parts.grid_reason
-        elif what == "attack" and not si.attacks.present:
-            why = si.attacks.reason
+        species_intel = self.intel_of(species_id)
+        if species_intel is None:
+            why = self.intel_errors.get(species_id, "it was not loaded")
+            return f"No {WORDS[what]} data for {species.label(species_id)}: {why}."
+        if what == "part" and not species_intel.parts.present:
+            why = species_intel.parts.grid_reason
+        elif what == "attack" and not species_intel.attacks.present:
+            why = species_intel.attacks.reason
         else:
             return ""
-        name = species.label(sp)
+        name = species.label(species_id)
         return f"No {WORDS[what]} data for {name}: its code has none the studio reads ({why})."
 
     @property
     def host_species(self) -> int | None:
-        m = self.manifest
-        return None if m is None else m.port.host_species
+        manifest = self.manifest
+        return None if manifest is None else manifest.port.host_species
 
     def host_intel(self) -> SpeciesIntel | None:
         return self.intel_of(self.host_species)
 
     def host_parts(self) -> PartIntel | None:
         """The host's part intel: the volumes the port rides, whatever overlay is browsed."""
-        si = self.host_intel()
-        return si.parts if si is not None and si.parts.present else None
+        species_intel = self.host_intel()
+        return (
+            species_intel.parts
+            if species_intel is not None and species_intel.parts.present
+            else None
+        )
 
     def host_attacks(self) -> AttackIntel | None:
-        si = self.host_intel()
-        return si.attacks if si is not None and si.attacks.present else None
+        species_intel = self.host_intel()
+        return (
+            species_intel.attacks
+            if species_intel is not None and species_intel.attacks.present
+            else None
+        )
 
     @property
     def browsing_species(self) -> int | None:
@@ -1253,10 +1287,10 @@ class MonsterWorkspace(Workspace):
         """The overlay the Actions panel shows: the host's unless browsing another."""
         return self.intel_of(self.browsing_species)
 
-    def browse_species(self, sp: int) -> None:
+    def browse_species(self, species_id: int) -> None:
         """Another overlay's action table: comparing, not re-hosting (host_species also picks
         the host PAC the porter files clips into, so changing it is a rebuild)."""
-        self.browse = int(sp)
+        self.browse = int(species_id)
         self.clear_pair()
         self.sync_reference()
 
@@ -1267,9 +1301,9 @@ class MonsterWorkspace(Workspace):
             return self.hosts
         if self._survey is None:
             try:
-                root = None if self.intel_root is not None else self.fu().root
-            except places.Missing as e:
-                self.message = f"could not compare the monsters: {e.words}"
+                root = None if self.intel_root is not None else self.extracted().root
+            except places.Missing as error:
+                self.message = f"could not compare the monsters: {error.words}"
                 self.hosts = []
                 return self.hosts
             self._pool = self._pool or ThreadPoolExecutor(1)
@@ -1278,8 +1312,8 @@ class MonsterWorkspace(Workspace):
             return None
         try:
             self.hosts = self._survey.result()
-        except (OSError, ValueError) as e:
-            self.message = f"could not compare the monsters: {e}"
+        except (OSError, ValueError) as error:
+            self.message = f"could not compare the monsters: {error}"
             self.hosts = []
         return self.hosts
 
@@ -1314,9 +1348,9 @@ class MonsterWorkspace(Workspace):
     def _brain_game(self) -> Extracted | None:
         """The game the scripts are read from; None, `brain_note` saying why, without one."""
         try:
-            game = self.fu()
-        except places.Missing as e:
-            self.brain_note = e.words
+            game = self.extracted()
+        except places.Missing as error:
+            self.brain_note = error.words
             return None
         self.brain_note = ""
         return game
@@ -1343,16 +1377,16 @@ class MonsterWorkspace(Workspace):
             del self._brain_scans[root]
             try:
                 self._brain_rows[root] = scan.result()
-            except (OSError, ValueError, LookupError) as e:
-                self.message = f"could not list the AI scripts: {e}"
+            except (OSError, ValueError, LookupError) as error:
+                self.message = f"could not list the AI scripts: {error}"
                 self._brain_rows[root] = {}
         return self._brain_rows[root]
 
     def brain_headers(self, row: int) -> list[brain.Variant]:
         """The row's headers and the map types each runs; empty until its program is decoded."""
         game = self._brain_game()
-        p = None if game is None else self._programs.get((game.root, row))
-        return [] if p is None else brain.variants(p)
+        program = None if game is None else self._programs.get((game.root, row))
+        return [] if program is None else brain.variants(program)
 
     def brain_error(self, row: int) -> str:
         """Why `row` has no script view: a sentence; empty while it is on its way or there."""
@@ -1393,8 +1427,8 @@ class MonsterWorkspace(Workspace):
         except brain.NoScript:
             self._brain_errors[root, row] = f"{label} has no AI script the studio reads"
             return None
-        except (OSError, ValueError, LookupError) as e:
-            self._brain_errors[root, row] = f"reading the AI script of {label} failed ({e})"
+        except (OSError, ValueError, LookupError) as error:
+            self._brain_errors[root, row] = f"reading the AI script of {label} failed ({error})"
             return None
         if built.species is not None and built.intel is not None:
             self.intel_cache.setdefault(built.species, built.intel)
@@ -1407,26 +1441,26 @@ class MonsterWorkspace(Workspace):
     ) -> _Brain:
         """On the brain worker: the program (decoded once per row) as `header` runs it, and the
         intel that labels it unless `known` has it."""
-        p = self._programs.get((game.root, row))
-        if p is None:
-            p = self._programs[game.root, row] = self.decode_brain(game, row)
-        view = brain.view(p, brain.pick_header(p, header))
-        sp = row if row in files.EM_SPECIES else self.scan_brain(game).get(row)
-        si = None
-        if sp is not None and sp not in known:
+        program = self._programs.get((game.root, row))
+        if program is None:
+            program = self._programs[game.root, row] = self.decode_brain(game, row)
+        view = brain.view(program, brain.pick_header(program, header))
+        species_id = row if row in files.EM_SPECIES else self.scan_brain(game).get(row)
+        species_intel = None
+        if species_id is not None and species_id not in known:
             root = None if self.intel_root is not None else game.root
             try:
-                si = species.find(sp, self.intel_root, root)
+                species_intel = species.find(species_id, self.intel_root, root)
             except (OSError, ValueError):
                 pass  # intel_of says why, on the GUI thread
-        return _Brain(view, sp, si)
+        return _Brain(view, species_id, species_intel)
 
-    def _label_brain(self, view: BrainView, sp: int | None) -> None:
+    def _label_brain(self, view: BrainView, species_id: int | None) -> None:
         """What each `enter` line plays, from the intel of the overlay that serves the row."""
-        if sp is None or self.intel_of(sp) is None:
+        if species_id is None or self.intel_of(species_id) is None:
             return
-        for at, (main, sub) in view.enters.items():
-            view.labels[at] = self.plays(main, sub, species=sp).text()
+        for line, (main, sub) in view.enters.items():
+            view.labels[line] = self.plays(main, sub, species=species_id).text()
 
     def poll_follow(self, view: BrainView | None) -> bool:
         """One step of Follow the game, at most one read a second; True when its marks changed.
@@ -1481,8 +1515,8 @@ class MonsterWorkspace(Workspace):
         return self._pool.submit(self._trace, entity, seconds)
 
     def _trace(self, entity: int, seconds: float) -> Trace:
-        with self.game_session() as s:
-            return self.trace_script(s, entity, seconds)
+        with self.game_session() as session:
+            return self.trace_script(session, entity, seconds)
 
     # the brain editor: a brain file's builds, and what the Brain tab draws from them
 
@@ -1505,13 +1539,13 @@ class MonsterWorkspace(Workspace):
 
     def brain_names(self, row: int) -> dict[str, str]:
         """The display names the file gives routines of `row`, by routine name."""
-        es = None if self.species_doc is None else self.species_doc.brainfile.edits(row)
-        return {} if es is None else dict(es.names)
+        edit_set = None if self.species_doc is None else self.species_doc.brainfile.edits(row)
+        return {} if edit_set is None else dict(edit_set.names)
 
     def brain_notes(self, row: int) -> dict[str, str]:
         """The notes the file gives nodes, inserts and routines of `row`, by id."""
-        es = None if self.species_doc is None else self.species_doc.brainfile.edits(row)
-        return {} if es is None else dict(es.notes)
+        edit_set = None if self.species_doc is None else self.species_doc.brainfile.edits(row)
+        return {} if edit_set is None else dict(edit_set.notes)
 
     def brain_pairs(self) -> dict[Pair, str]:
         """What names a move pair of the open file's overlay: the file's own names, else what
@@ -1519,15 +1553,15 @@ class MonsterWorkspace(Workspace):
         doc = self.species_doc
         if doc is None:
             return {}
-        si = self.intel_cache.get(doc.overlay)
-        key = (id(si), *sorted(doc.brainfile.pairs.items()))
+        species_intel = self.intel_cache.get(doc.overlay)
+        key = (id(species_intel), *sorted(doc.brainfile.pairs.items()))
         if self._pairs is None or self._pairs[0] != key:
             labels: dict[Pair, str] = {}
-            if si is not None:
-                for p in si:
-                    what = self.plays(p.main, p.sub, species=doc.overlay)
+            if species_intel is not None:
+                for pair_intel in species_intel:
+                    what = self.plays(pair_intel.main, pair_intel.sub, species=doc.overlay)
                     if what.slot is not None:
-                        labels[p.main, p.sub] = what.text()
+                        labels[pair_intel.main, pair_intel.sub] = what.text()
             self._pairs = (key, labels | doc.brainfile.pairs)
         return self._pairs[1]
 
@@ -1535,12 +1569,12 @@ class MonsterWorkspace(Workspace):
         """What the numbers of `row`'s script are called (`brain.words`): one object while what
         it is made of stays."""
         doc, game = self.species_doc, self._brain_game()
-        si = None if doc is None else self.intel_cache.get(doc.overlay)
-        key = (row, game, id(doc), None if doc is None else doc.version, id(si))
+        species_intel = None if doc is None else self.intel_cache.get(doc.overlay)
+        key = (row, game, id(doc), None if doc is None else doc.version, id(species_intel))
         if self._words is None or self._words[0] != key:
-            bf = None if doc is None else doc.brainfile
+            brain_file = None if doc is None else doc.brainfile
             names = self.brain_names(row)
-            self._words = (key, brain.words(game, row, self.brain_pairs(), names, bf))
+            self._words = (key, brain.words(game, row, self.brain_pairs(), names, brain_file))
         return self._words[1]
 
     def brain_built(self, row: int) -> Built | None:
@@ -1583,13 +1617,13 @@ class MonsterWorkspace(Workspace):
         held = self._advance(row)
         if held is None:
             return None
-        h = brain.pick_header(held.built.program, header)
-        if h not in held.views:
-            renderer = self._renderers.setdefault((row, h), brain.Renderer())
-            view = brain.view(held.built.program, h, held.edited, renderer)
+        picked_header = brain.pick_header(held.built.program, header)
+        if picked_header not in held.views:
+            renderer = self._renderers.setdefault((row, picked_header), brain.Renderer())
+            view = brain.view(held.built.program, picked_header, held.edited, renderer)
             self._label_brain(view, None if self.species_doc is None else self.species_doc.overlay)
-            held.views[h] = view
-        return held.views[h]
+            held.views[picked_header] = view
+        return held.views[picked_header]
 
     def brain_outline(self, row: int, header: str | None = None) -> brain_graph.Outline | None:
         """The outline of the build shown, with the file's names and the build's findings."""
@@ -1597,11 +1631,13 @@ class MonsterWorkspace(Workspace):
         held = self._shown.get(row)
         if proj is None or held is None:
             return None
-        h = brain.pick_header(held.built.program, header)
+        picked_header = brain.pick_header(held.built.program, header)
         names = self.brain_names(row)
-        key = (h, tuple(sorted(names.items())))
+        key = (picked_header, tuple(sorted(names.items())))
         if key not in held.outlines:
-            held.outlines[key] = brain_graph.outline(proj.overview(), h, names, held.built.findings)
+            held.outlines[key] = brain_graph.outline(
+                proj.overview(), picked_header, names, held.built.findings
+            )
         return held.outlines[key]
 
     def brain_routine_graph(
@@ -1618,11 +1654,11 @@ class MonsterWorkspace(Workspace):
     ) -> brain_graph.Plan | None:
         """The nodes of one scope of a routine, before they are placed: the file's names and the
         build's findings counted on them."""
-        rg, held = self.brain_routine_graph(row, routine, header), self._shown.get(row)
-        if rg is None or held is None or scope not in rg.scopes:
+        routine_graph, held = self.brain_routine_graph(row, routine, header), self._shown.get(row)
+        if routine_graph is None or held is None or scope not in routine_graph.scopes:
             return None
         return brain_graph.plan(
-            rg, scope, findings=held.built.findings, labels=self.brain_names(row)
+            routine_graph, scope, findings=held.built.findings, labels=self.brain_names(row)
         )
 
     def brain_bar(self, row: int, ref: str, header: str | None = None) -> brain_edit.Bar | None:
@@ -1645,8 +1681,8 @@ class MonsterWorkspace(Workspace):
                 words=self.brain_words(row),
                 fresh=sorted(held.built.edits.routines),
             )
-        except EditError as e:
-            self.message = str(e)
+        except EditError as error:
+            self.message = str(error)
             return None
 
     def _index(self, held: _Shown) -> ir.Index:
@@ -1655,11 +1691,11 @@ class MonsterWorkspace(Workspace):
             program = held.built.program
             held.index = ir.Index(program)
             held.blocks = {
-                a.id: n
-                for r in program.routines()
-                for n in ir.walk(r.body)
-                if isinstance(n, ir.Block)
-                for a in n.arms
+                arm.id: node
+                for routine in program.routines()
+                for node in ir.walk(routine.body)
+                if isinstance(node, ir.Block)
+                for arm in node.arms
             }
         return held.index
 
@@ -1682,17 +1718,21 @@ class MonsterWorkspace(Workspace):
             return previews.Reel(title, why="No brain file is open")
         try:
             scene = self._model_of(row)
-        except (OSError, ValueError, LookupError) as e:
-            return previews.Reel(title, why=f"No model for {species.label(row)}: {e}")
+        except (OSError, ValueError, LookupError) as error:
+            return previews.Reel(title, why=f"No model for {species.label(row)}: {error}")
         return previews.reel(title, scene, self.plays(main, sub, species=doc.overlay))
 
     def _model_of(self, row: int) -> Scene:
         """Species row `row`'s model: the one open when it is, else read from the game and kept
         for the next ask."""
-        sc = self.scene
-        if sc is not None and sc.path is not None and species.of_model_file(sc.path) == row:
-            return sc
-        path = self.fu().path(files.monster_pac(row))
+        scene = self.scene
+        if (
+            scene is not None
+            and scene.path is not None
+            and species.of_model_file(scene.path) == row
+        ):
+            return scene
+        path = self.extracted().path(files.monster_pac(row))
         if self._model is None or self._model[0] != path:
             self._model = (path, Scene.from_path(path))
         return self._model[1]
@@ -1757,8 +1797,8 @@ class MonsterWorkspace(Workspace):
     def _took(self, row: int, version: int, job: Future[_Shown]) -> None:
         try:
             got = job.result()
-        except (LookupError, ValueError, OSError) as e:
-            self._build_errors[row] = f"building the script failed ({e})"
+        except (LookupError, ValueError, OSError) as error:
+            self._build_errors[row] = f"building the script failed ({error})"
             self._failed[row] = version
             return
         self._build_errors.pop(row, None)
@@ -1785,7 +1825,7 @@ class MonsterWorkspace(Workspace):
 
     # gestures
 
-    def edit_brain(self, g: brain_edit.Gesture, row: int | None = None) -> bool:
+    def edit_brain(self, gesture: brain_edit.Gesture, row: int | None = None) -> bool:
         """One gesture on the open brain file, one undo step. False, the reason in `message`, and
         nothing committed when it is refused or changes nothing, or when the view lags the file
         over new code (its ids follow its place, which a change renumbers; the game's ids hold,
@@ -1795,28 +1835,28 @@ class MonsterWorkspace(Workspace):
         row = self.brain_species if row is None else row
         lift = None if row is None else self.brain_lift(row)
         if doc is None or row is None or not self.brain_editable(row):
-            self.message = f"{g.label}: no brain file takes edits for this monster"
+            self.message = f"{gesture.label}: no brain file takes edits for this monster"
             return False
         if lift is None or self._lagging(row):
-            self.message = f"{g.label}: the script is still building; try again in a moment"
+            self.message = f"{gesture.label}: the script is still building; try again in a moment"
             return False
 
-        def change(bf: brainfile.BrainFile) -> None:
-            before = brainfile.dumps(bf)
-            g.edit(bf, row, lift)
-            if brainfile.dumps(bf) == before:
+        def change(brain_file: brainfile.BrainFile) -> None:
+            before = brainfile.dumps(brain_file)
+            gesture.edit(brain_file, row, lift)
+            if brainfile.dumps(brain_file) == before:
                 raise _Unchanged
 
         try:
             doc.edit(change)
         except _Unchanged:
-            self.message = f"{g.label}: nothing changes"
+            self.message = f"{gesture.label}: nothing changes"
             return False
-        except (EditError, BrainFileError) as e:
-            self.message = f"{g.label}: {e}"
+        except (EditError, BrainFileError) as error:
+            self.message = f"{gesture.label}: {error}"
             return False
         self._version, self._due = doc.version, self.clock() + DEBOUNCE
-        self.message = g.label
+        self.message = gesture.label
         return True
 
     def _lagging(self, row: int) -> bool:
@@ -1827,7 +1867,10 @@ class MonsterWorkspace(Workspace):
         if held is None or self.species_doc is None:
             return True
         now = self.species_doc.brainfile.edits(row)
-        return any(es is not None and (es.inserts or es.routines) for es in (now, held.built.edits))
+        return any(
+            edit_set is not None and (edit_set.inserts or edit_set.routines)
+            for edit_set in (now, held.built.edits)
+        )
 
     # findings and where they are
 
@@ -1838,7 +1881,9 @@ class MonsterWorkspace(Workspace):
         if row is None:
             return []
         held, names = self._shown.get(row), self.brain_names(row)
-        found = [] if held is None else [_finding(f, names) for f in held.built.findings]
+        found = (
+            [] if held is None else [_finding(finding, names) for finding in held.built.findings]
+        )
         if row in self._build_errors:
             found.append(Finding("error", "BUILD", self._build_errors[row]))
         return found
@@ -1861,7 +1906,10 @@ class MonsterWorkspace(Workspace):
             return False
         if held.routines is None:
             held.routines = {
-                x.id: r.name for r in held.built.program.routines() for x in ir.walk(r.body) if x.id
+                x.id: routine.name
+                for routine in held.built.program.routines()
+                for x in ir.walk(routine.body)
+                if x.id
             }
         name = routine if node is None else held.routines.get(node)
         proj = self.brain_projection(row)
@@ -1871,9 +1919,11 @@ class MonsterWorkspace(Workspace):
         runs = proj.reach.get(name, ())
         header = self.brain_header if self.brain_header in runs else next(iter(runs), None)
         header = brain.pick_header(held.built.program, header)
-        rg = proj.routine(name, header)
+        routine_graph = proj.routine(name, header)
         here = self.brain_scope if self.brain_routine == name else script_graph.ROOT
-        scope = script_graph.ROOT if node is None else brain_graph.scope_for(rg, node, here)
+        scope = (
+            script_graph.ROOT if node is None else brain_graph.scope_for(routine_graph, node, here)
+        )
         if scope is None:
             self.message = f"{node} is not in this script"
             return False
@@ -1894,7 +1944,7 @@ class MonsterWorkspace(Workspace):
         if held is None or self.brain_pending(row):
             return "the script is still building; try again in a moment"
         if not held.built.ok:
-            first = next(f for f in held.built.findings if f.level == "error")
+            first = next(finding for finding in held.built.findings if finding.level == "error")
             return f"the script has errors, which Findings lists: {first.text}"
         return None
 
@@ -1905,10 +1955,10 @@ class MonsterWorkspace(Workspace):
             return why
         try:
             self.mods_dir()
-        except places.Missing as e:
-            return f"no memory stick to send to: {e.words}"
-        except FileNotFoundError as e:
-            return f"the framework is not on the memory stick ({e}): install it there first"
+        except places.Missing as error:
+            return f"no memory stick to send to: {error.words}"
+        except FileNotFoundError as error:
+            return f"the framework is not on the memory stick ({error}): install it there first"
         return None
 
     def send_brain(self) -> None:
@@ -1922,8 +1972,8 @@ class MonsterWorkspace(Workspace):
             return
         try:
             stick.ship(held.built, places.path(places.MEMSTICK))
-        except (OSError, ValueError) as e:
-            self.message = f"send failed: {e}"
+        except (OSError, ValueError) as error:
+            self.message = f"send failed: {error}"
             return
         self._sent_brain = held.built.id
         self.message = SENT
@@ -1943,10 +1993,15 @@ class MonsterWorkspace(Workspace):
             self.message = f"not pushed: {why}"
             return
         try:
-            with self.game_session() as s:
-                done = self.push_script(s, held.built.program, held.built.image)
-        except (LookupError, OSError, ValueError, DebuggerError) as e:  # Refused is a ValueError
-            self.message = f"push failed: {e}"
+            with self.game_session() as session:
+                done = self.push_script(session, held.built.program, held.built.image)
+        except (
+            LookupError,
+            OSError,
+            ValueError,
+            DebuggerError,
+        ) as error:  # Refused is a ValueError
+            self.message = f"push failed: {error}"
             return
         self.message = done.describe() if done.mismatched else PUSHED
 
@@ -1985,19 +2040,21 @@ class MonsterWorkspace(Workspace):
             self._attacks = AttackSession(self.doc, self.scene.rig.n)
             host = self.host_attacks()
             if host is not None:
-                self._attacks.capacities = {st.index: st.capacity for st in host.sets}
+                self._attacks.capacities = {
+                    host_set.index: host_set.capacity for host_set in host.sets
+                }
         return self._attacks
 
     # clips
 
     def clip_table(self) -> Mapping[int, clips.Fingerprint]:
         """The open build's fingerprints."""
-        sc = self.scene
-        if sc is None:
+        scene = self.scene
+        if scene is None:
             return {}
-        if sc.game == MHFU and sc.pac is not None:
-            return clips.pac_clip_table(sc.pac)
-        return sc.clip_table()
+        if scene.game == MHFU and scene.pac is not None:
+            return clips.pac_clip_table(scene.pac)
+        return scene.clip_table()
 
     def coverage(self) -> tuple[clips.Coverage, list[str]]:
         """What is in each slot: needs the donor moveset and the host pack, and says so."""
@@ -2006,15 +2063,17 @@ class MonsterWorkspace(Workspace):
         return self._coverage
 
     def _measure_coverage(self) -> tuple[clips.Coverage, list[str]]:
-        sc, m, notes = self.scene, self.manifest, []
-        if sc is None or sc.pac is None or sc.game != MHFU:
+        scene, manifest, notes = self.scene, self.manifest, []
+        if scene is None or scene.pac is None or scene.game != MHFU:
             cov = clips.Coverage()
-            for c in [] if sc is None else sc.clips:
-                cov.slots[c.slot] = clips.SlotCoverage(c.slot, clips.UNKNOWN, c.frames, c.loop)
+            for clip in [] if scene is None else scene.clips:
+                cov.slots[clip.slot] = clips.SlotCoverage(
+                    clip.slot, clips.UNKNOWN, clip.frames, clip.loop
+                )
             notes.append("this is the original's pack: the kinds describe a built port")
             return cov, notes
-        port = slots.anim_of(sc.pac)
-        if m is None:
+        port = slots.anim_of(scene.pac)
+        if manifest is None:
             notes.append(
                 "no manifest: anims cannot be sorted into kinds, and a name typed here has "
                 "nowhere to go"
@@ -2022,23 +2081,23 @@ class MonsterWorkspace(Workspace):
             return clips.coverage(port), notes
         try:
             games = self.games()
-        except FileNotFoundError as e:
-            notes.append(f"no base monster's pack and no original moveset: {e}")
+        except FileNotFoundError as error:
+            notes.append(f"no base monster's pack and no original moveset: {error}")
             return clips.coverage(port), notes
         host = donor = placed = None
         try:
-            host = inputs.host_anim(m, games)
-        except (OSError, ValueError) as e:
-            notes.append(f"base monster's pack unreadable ({e})")
+            host = inputs.host_anim(manifest, games)
+        except (OSError, ValueError) as error:
+            notes.append(f"base monster's pack unreadable ({error})")
         try:
-            donor = inputs.donor_clips(m, games)
-        except (OSError, ValueError) as e:
-            notes.append(f"original moveset unreadable ({e})")
+            donor = inputs.donor_clips(manifest, games)
+        except (OSError, ValueError) as error:
+            notes.append(f"original moveset unreadable ({error})")
         if host is not None and donor is not None:
             try:
-                placed = layout.of(m, donor, host)
-            except ValueError as e:
-                notes.append(f"no clip layout ({e}): each anim read as its own clip id")
+                placed = layout.for_manifest(manifest, donor, host)
+            except ValueError as error:
+                notes.append(f"no clip layout ({error}): each anim read as its own clip id")
         return clips.coverage(port, host, donor, placed), notes
 
     def vocabulary(self) -> clips.Vocabulary:
@@ -2050,12 +2109,12 @@ class MonsterWorkspace(Workspace):
 
     def sources(self) -> dict[int, int]:
         """The open build's layout, entry -> MHP3rd id; empty without one (the pins say)."""
-        sc = self.scene
-        return {} if sc is None else {e: cid for cid, e in sc.placed.items()}
+        scene = self.scene
+        return {} if scene is None else {entry: cid for cid, entry in scene.placed.items()}
 
     def manifest_clip(self, slot: int) -> tuple[str, ManifestClip] | None:
-        m = self.manifest
-        return None if m is None else clips.entry(m, slot, self.sources())
+        manifest = self.manifest
+        return None if manifest is None else clips.entry(manifest, slot, self.sources())
 
     def pick_clip(self, slot: int) -> None:
         """Selects `slot` for naming and loads its name and label into the boxes."""
@@ -2080,31 +2139,34 @@ class MonsterWorkspace(Workspace):
 
     def label(self) -> None:
         """Names the picked clip: the one in the picked anim, else a clip in none (by id)."""
-        s, br, cid = self.label_session, self.browser(), self.edit_clip
-        if self.edit_slot is None and br is not None and cid is not None:
+        port_session, browser, cid = self.label_session, self.browser(), self.edit_clip
+        if self.edit_slot is None and browser is not None and cid is not None:
             build = None if self.scene is None else self.scene.build_id
-            self.edit("", lambda: br.name(cid, self.name_buf, self.label_buf, build))
+            self.edit("", lambda: browser.name(cid, self.name_buf, self.label_buf, build))
             return
-        if s is None or self.edit_slot is None:
+        if port_session is None or self.edit_slot is None:
             self.message = "no manifest to write to"
             return
         slot = self.edit_slot
-        self.edit(f"clips.{self.name_buf}", lambda: s.label(slot, self.name_buf, self.label_buf))
+        self.edit(
+            f"clips.{self.name_buf}",
+            lambda: port_session.label(slot, self.name_buf, self.label_buf),
+        )
 
     def set_impact_here(self) -> None:
         """The current frame becomes this clip's `impact_frame`."""
-        s, vp = self.label_session, self.vp
-        if s is None:
+        port_session, viewport = self.label_session, self.vp
+        if port_session is None:
             self.message = "impact frames live in the manifest: open a port manifest"
             return
-        if vp is None or vp.clip is None:
+        if viewport is None or viewport.clip is None:
             self.message = "no clip is playing"
             return
-        slot, frame = vp.clip.slot, int(round(vp.playback.phase))
+        slot, frame = viewport.clip.slot, int(round(viewport.playback.phase))
         found = self.manifest_clip(slot)
         name = found[0] if found else self.name_buf or clip_key(slot)
         label = found[1].label if found else self.label_buf
-        if self.edit("", lambda: s.label(slot, name, label, impact_frame=frame)):
+        if self.edit("", lambda: port_session.label(slot, name, label, impact_frame=frame)):
             self.message = f"impact = frame {frame}.  {self.message}"
 
     def travel(self, slot: int) -> tuple[float, float]:
@@ -2125,11 +2187,11 @@ class MonsterWorkspace(Workspace):
     # the action
 
     def port_rig(self) -> align.PortRig | None:
-        sc = self.scene
-        if sc is None:
+        scene = self.scene
+        if scene is None:
             return None
-        driven = {j for c in sc.clips for j in c.driven}
-        return align.PortRig(sc.rig.n, driven, self.joint_counts())
+        driven = {joint for clip in scene.clips for joint in clip.driven}
+        return align.PortRig(scene.rig.n, driven, self.joint_counts())
 
     def select_pair(self, main: int, sub: int, move: str | None = None) -> None:
         """The action against the clip on screen, which keeps playing."""
@@ -2139,13 +2201,18 @@ class MonsterWorkspace(Workspace):
 
     def action_rows(self) -> list[actions.ActionRow]:
         """The Actions rows, made again when the manifest, the intel or the coverage changes."""
-        m, si = self.manifest, self.host_intel()
-        if m is None:
+        manifest, species_intel = self.manifest, self.host_intel()
+        if manifest is None:
             return []
         cov = self.coverage()[0]
-        made = (m, si, cov)
-        if self._rows is None or any(a is not b for a, b in zip(self._rows[0], made, strict=True)):
-            self._rows = made, actions.rows(m, si, cov, self.host_attacks(), self.host_species)
+        made = (manifest, species_intel, cov)
+        if self._rows is None or any(
+            attack is not new_row for attack, new_row in zip(self._rows[0], made, strict=True)
+        ):
+            self._rows = (
+                made,
+                actions.rows(manifest, species_intel, cov, self.host_attacks(), self.host_species),
+            )
         return self._rows[1]
 
     def plays(
@@ -2155,11 +2222,11 @@ class MonsterWorkspace(Workspace):
         another `species`, what its own intel says: no port, so no clip names."""
         if species is not None and species != self.host_species:
             other = self.intel_of(species)
-            p = None if other is None else other.pair(main, sub)
-            return actions.plays_now(None, p, main, sub, None, clips.Coverage())
-        si = self.host_intel()
-        p = None if si is None else si.pair(main, sub)
-        return actions.plays_now(self.manifest, p, main, sub, move, self.coverage()[0])
+            pair_intel = None if other is None else other.pair(main, sub)
+            return actions.plays_now(None, pair_intel, main, sub, None, clips.Coverage())
+        species_intel = self.host_intel()
+        pair_intel = None if species_intel is None else species_intel.pair(main, sub)
+        return actions.plays_now(self.manifest, pair_intel, main, sub, move, self.coverage()[0])
 
     def select_action(self, main: int, sub: int, move: str | None = None) -> None:
         """The one way to pick an action (a row, the graph, the table of every action): `move`,
@@ -2189,15 +2256,15 @@ class MonsterWorkspace(Workspace):
     def recompute_alignment(self) -> None:
         """The host pair against the clip on screen; its length from the SCENE, since a
         rebuild moves clips and a stale length gives the wrong answer."""
-        m = self.manifest
-        if m is None or self.pair is None:
+        manifest = self.manifest
+        if manifest is None or self.pair is None:
             self.alignment, self.markers = None, []
             return
         clip = None if self.vp is None else self.vp.clip
         found = None if clip is None else self.manifest_clip(clip.slot)
-        mv = m.moves.get(self.move or "")
+        move_def = manifest.moves.get(self.move or "")
         self.alignment = align.align_pair(
-            m,
+            manifest,
             self.pair[0],
             self.pair[1],
             self.intel,
@@ -2206,7 +2273,7 @@ class MonsterWorkspace(Workspace):
             slot=None if clip is None else clip.slot,
             clip_frames=None if clip is None else clip.frames,
             impact=found[1].impact_frame if found else None,
-            allow_unentered=mv.allow_unentered if mv is not None else False,
+            allow_unentered=move_def.allow_unentered if move_def is not None else False,
             rig=self.port_rig(),
         )
         self.markers = self.alignment.markers
@@ -2215,12 +2282,14 @@ class MonsterWorkspace(Workspace):
         """The clip on screen for the selected action, as `[moves.<name>]`: by default the
         selected move, updated in place (its after, hold_max and claim kept), else a new
         `move_<main>_<sub>`; an unnamed clip gets a name."""
-        al, s = self.alignment, self.label_session
-        if al is None or s is None:
+        alignment, port_session = self.alignment, self.label_session
+        if alignment is None or port_session is None:
             return
-        name = name.strip() or self.move or f"move_{al.main}_{al.sub}"
-        if self.edit("", lambda: s.bind_move(name, al.main, al.sub, al.slot)):
-            self.select_pair(al.main, al.sub, name)
+        name = name.strip() or self.move or f"move_{alignment.main}_{alignment.sub}"
+        if self.edit(
+            "", lambda: port_session.bind_move(name, alignment.main, alignment.sub, alignment.slot)
+        ):
+            self.select_pair(alignment.main, alignment.sub, name)
 
     def unbind(self) -> None:
         """Removes the selected move: the action plays the base monster's anim again."""
@@ -2240,56 +2309,57 @@ class MonsterWorkspace(Workspace):
 
     def own_move(self) -> Move | None:
         """The selected move when it is an own move."""
-        m, name = self.manifest, self.move
-        mv = None if m is None or name is None else m.moves.get(name)
-        return mv if mv is not None and mv.own else None
+        manifest, name = self.manifest, self.move
+        move_def = None if manifest is None or name is None else manifest.moves.get(name)
+        return move_def if move_def is not None and move_def.own else None
 
-    def move_slot(self, mv: Move) -> int | None:
-        """The anim `mv`'s clip plays in, or the preview of a clip in none (`preview_slot`)."""
-        m = self.manifest
-        if mv.clip is None or m is None or mv.clip not in m.clips:
-            return mv.anim
-        c = m.clips[mv.clip]
-        at = clips.at(c, self.sources())
-        return at if at is not None else clip_browser.preview_slot(c.id)
+    def move_slot(self, move_def: Move) -> int | None:
+        """The anim `move_def`'s clip plays in, or the preview of a clip in none
+        (`preview_slot`)."""
+        manifest = self.manifest
+        if move_def.clip is None or manifest is None or move_def.clip not in manifest.clips:
+            return move_def.anim
+        clip = manifest.clips[move_def.clip]
+        slot = clips.anim_of(clip, self.sources())
+        return slot if slot is not None else clip_browser.preview_slot(clip.id)
 
     def own_move_on_screen(self) -> Move | None:
         """The selected own move while its clip is the one on screen."""
-        mv, vp = self.own_move(), self.vp
-        if mv is None or vp is None or vp.clip is None:
+        move_def, viewport = self.own_move(), self.vp
+        if move_def is None or viewport is None or viewport.clip is None:
             return None
-        return mv if self.move_slot(mv) == vp.clip.slot else None
+        return move_def if self.move_slot(move_def) == viewport.clip.slot else None
 
     def clip_name_on_screen(self) -> str | None:
         """The manifest's name for the clip on screen."""
-        vp, m = self.vp, self.manifest
-        if vp is None or vp.clip is None or m is None:
+        viewport, manifest = self.vp, self.manifest
+        if viewport is None or viewport.clip is None or manifest is None:
             return None
-        if vp.clip.slot < 0:
-            return layout.holder(m, -1 - vp.clip.slot)
-        found = self.manifest_clip(vp.clip.slot)
+        if viewport.clip.slot < 0:
+            return layout.holder(manifest, -1 - viewport.clip.slot)
+        found = self.manifest_clip(viewport.clip.slot)
         return None if found is None else found[0]
 
     def select_move(self, name: str) -> None:
         """A move: a pair's as Actions picks it; an own one plays its clip, turning as it
         steers."""
-        m = self.manifest
-        mv = None if m is None else m.moves.get(name)
-        if mv is None:
+        manifest = self.manifest
+        move_def = None if manifest is None else manifest.moves.get(name)
+        if move_def is None:
             self.message = f"no move {name!r}"
             return
-        if mv.pair is not None:
-            self.select_action(*mv.pair, name)
+        if move_def.pair is not None:
+            self.select_action(*move_def.pair, name)
             return
         self.clear_pair()
         self.move, self.picked_window, self.next_window_id = name, None, None
         self.graph.picked = None
-        self.play_move_clip(mv)
+        self.play_move_clip(move_def)
         self.sync_steer()
 
-    def play_move_clip(self, mv: Move) -> None:
-        """Plays `mv`'s clip from frame 0."""
-        slot = self.move_slot(mv)
+    def play_move_clip(self, move_def: Move) -> None:
+        """Plays `move_def`'s clip from frame 0."""
+        slot = self.move_slot(move_def)
         if slot is not None and slot < 0:
             self.play_source(-1 - slot)
         elif slot is not None:
@@ -2297,16 +2367,16 @@ class MonsterWorkspace(Workspace):
 
     def new_move(self, name: str = "") -> None:
         """An own move playing the clip on screen, named after it unless `name`; selected."""
-        doc, vp, m = self.doc, self.vp, self.manifest
-        if doc is None or m is None or vp is None or vp.clip is None:
+        doc, viewport, manifest = self.doc, self.vp, self.manifest
+        if doc is None or manifest is None or viewport is None or viewport.clip is None:
             self.message = "play a clip first: a new move plays the clip on screen"
             return
-        slot, held = vp.clip.slot, self.clip_name_on_screen()
+        slot, held = viewport.clip.slot, self.clip_name_on_screen()
         base = held or (clip_key(slot) if slot >= 0 else "")
-        name = name.strip() or authoring.free_name(m, base or "move")
-        s = self.label_session
-        if slot >= 0 and s is not None:
-            done = self.edit("", lambda: s.own_move(name, slot))
+        name = name.strip() or authoring.free_name(manifest, base or "move")
+        port_session = self.label_session
+        if slot >= 0 and port_session is not None:
+            done = self.edit("", lambda: port_session.own_move(name, slot))
         elif held is not None:
             done = self.edit("", lambda: authoring.new_move(doc, name, held))
         else:
@@ -2337,94 +2407,98 @@ class MonsterWorkspace(Workspace):
     def set_steer(self, **fields: Any) -> bool:
         """The selected own move's steer, one undo step; `fixed` starts over the clip's AI
         frames."""
-        doc, name, vp = self.doc, self.move, self.vp
+        doc, name, viewport = self.doc, self.move, self.vp
         if doc is None or name is None:
             return False
         hint = 1
-        if vp is not None and vp.clip is not None and vp.actor is not None:
-            hint = max(1, round(vp.clip.frames / max(vp.playback.speed, 1e-6)))
+        if viewport is not None and viewport.clip is not None and viewport.actor is not None:
+            hint = max(1, round(viewport.clip.frames / max(viewport.playback.speed, 1e-6)))
         return self.edit("", lambda: authoring.set_steer(doc, name, hint, **fields))
 
     def sync_steer(self) -> None:
         """The view turns the port as the own move on screen steers, else as its clip does."""
         if self.vp is not None:
-            mv = self.own_move_on_screen()
-            self.vp.set_steer(None if mv is None else mv.steer)
+            move_def = self.own_move_on_screen()
+            self.vp.set_steer(None if move_def is None else move_def.steer)
 
     def clip_turn(self) -> tuple[float, bool] | None:
         """Degrees the clip on screen turns YAW by its end, and whether the manifest sets it."""
         from mhfu_studio.monster.render.playback import end_turn
 
-        vp, m, held = self.vp, self.manifest, self.clip_name_on_screen()
-        if vp is None or vp.clip is None or vp.scene is None:
+        viewport, manifest, held = self.vp, self.manifest, self.clip_name_on_screen()
+        if viewport is None or viewport.clip is None or viewport.scene is None:
             return None
-        given = m is not None and held is not None and m.clips[held].turn is not None
-        return end_turn(vp.scene, vp.clip), given
+        given = manifest is not None and held is not None and manifest.clips[held].turn is not None
+        return end_turn(viewport.scene, viewport.clip), given
 
     def set_turn(self, deg: float | None) -> bool:
         """The turn the gizmo shows: a fixed steer's angle, else the clip on screen's `turn`
         (None: its own body's)."""
-        t = self.turn.target()
-        if t is not None and t.writes == "steer" and deg is not None:
+        target = self.turn.target()
+        if target is not None and target.writes == "steer" and deg is not None:
             return self.set_steer(angle=deg)
         return self.set_clip_turn(deg)
 
     def set_clip_turn(self, deg: float | None) -> bool:
         """`[clips.x] turn` of the clip on screen, naming it when it has no name."""
-        doc, vp, held = self.doc, self.vp, self.clip_name_on_screen()
-        if doc is None or vp is None or vp.clip is None:
+        doc, viewport, held = self.doc, self.vp, self.clip_name_on_screen()
+        if doc is None or viewport is None or viewport.clip is None:
             self.message = "no clip of a port on screen"
             return False
         if held is not None:
 
-            def change(m: Manifest) -> None:
-                m.clips[held].turn = deg
+            def change(manifest: Manifest) -> None:
+                manifest.clips[held].turn = deg
 
             word = "its own body's" if deg is None else f"{deg:+g} degrees"
             ok = self.edit(f"clips.{held}: turns {word}", lambda: doc.edit(change))
         else:
-            s, slot = self.label_session, vp.clip.slot
-            if s is None or slot < 0 or deg is None:
+            port_session, slot = self.label_session, viewport.clip.slot
+            if port_session is None or slot < 0 or deg is None:
                 self.message = "this clip is in no anim: place it in Clips first"
                 return False
-            ok = self.edit("", lambda: s.label(slot, s.default_name(slot), turn=deg))
+            ok = self.edit(
+                "", lambda: port_session.label(slot, port_session.default_name(slot), turn=deg)
+            )
         if ok:
-            vp.repose()
+            viewport.repose()
         return ok
 
     # sequences (the Moves panel, the Timeline's bar, the Clips table)
 
     def sequence_of(self, name: str | None = None) -> list[str]:
         """The moves of the sequence `name` (else the selected move) is in, in order."""
-        m, name = self.manifest, name or self.move
-        if m is None or name is None or name not in m.moves:
+        manifest, name = self.manifest, name or self.move
+        if manifest is None or name is None or name not in manifest.moves:
             return []
-        return sequence.chain(m, sequence.head_of(m, name))
+        return sequence.chain(manifest, sequence.head_of(manifest, name))
 
     def step_of(self, name: str) -> sequences.Step:
         """Move `name` as the strip and the bar show it: its clip's frames, else the scene's."""
-        m = self.manifest
-        assert m is not None
-        mv = m.moves[name]
-        c = m.clips.get(mv.clip or "")
-        frames = None if c is None else c.frames
-        slot = self.move_slot(mv)
+        manifest = self.manifest
+        assert manifest is not None
+        move_def = manifest.moves[name]
+        clip = manifest.clips.get(move_def.clip or "")
+        frames = None if clip is None else clip.frames
+        slot = self.move_slot(move_def)
         if frames is None and self.scene is not None and slot is not None and slot >= 0:
-            frames = next((k.frames for k in self.scene.clips if k.slot == slot), None)
-        return sequences.Step(name, mv.clip, frames, c.label if c else mv.label, mv.own)
+            frames = next((clip.frames for clip in self.scene.clips if clip.slot == slot), None)
+        return sequences.Step(
+            name, move_def.clip, frames, clip.label if clip else move_def.label, move_def.own
+        )
 
     def ends(self) -> continuity.Ends | None:
         """The donor's clips' end poses, read once per donor; None with `ends_note` saying why."""
-        m = self.manifest
-        if m is None:
+        manifest = self.manifest
+        if manifest is None:
             return None
-        key = (m.source, m.build)
+        key = (manifest.source, manifest.build)
         if self._ends is None or self._ends[0] != key:
             found, note = None, ""
             try:
-                found = continuity.donor_ends(m, self.games())
-            except (OSError, ValueError) as e:
-                note = f"no original moveset to rate the clips ({e})"
+                found = continuity.donor_ends(manifest, self.games())
+            except (OSError, ValueError) as error:
+                note = f"no original moveset to rate the clips ({error})"
             self._ends, self.ends_note = (key, found), note
         return self._ends[1]
 
@@ -2432,22 +2506,26 @@ class MonsterWorkspace(Workspace):
         """Degrees from the end of donor clip `cid` (else the one on screen) to the start of
         each donor clip, best first; empty without the donor or the clip."""
         cid = self.playing_clip() if cid is None else cid
-        e = self.ends()
-        if e is None or cid is None or cid not in e.ids:
+        ends = self.ends()
+        if ends is None or cid is None or cid not in ends.ids:
             return {}
-        return dict(continuity.fits_after(e, cid, itself=True))
+        return dict(continuity.fits_after(ends, cid, itself=True))
 
     def pick_rows(self, after: str | None) -> list[sequences.PickRow]:
         """The clips of the manifest as a step after clip `after`, in the picker's order."""
-        m = self.manifest
-        return [] if m is None else sequences.pick_rows(m, self.ends(), after, self.pick_by)
+        manifest = self.manifest
+        return (
+            []
+            if manifest is None
+            else sequences.pick_rows(manifest, self.ends(), after, self.pick_by)
+        )
 
     def add_step(self, clip: str) -> None:
         """A step playing `clip` after the selected move; selected."""
-        doc, m, after = self.doc, self.manifest, self.move
-        if doc is None or m is None or after is None:
+        doc, manifest, after = self.doc, self.manifest, self.move
+        if doc is None or manifest is None or after is None:
             return
-        new = sequence.step_name(m, sequence.head_of(m, after))
+        new = sequence.step_name(manifest, sequence.head_of(manifest, after))
         if self.edit("", lambda: sequences.append_step(doc, after, clip)):
             self.select_move(new)
 
@@ -2456,8 +2534,8 @@ class MonsterWorkspace(Workspace):
         doc, name, steps = self.doc, self.move, self.sequence_of()
         if doc is None or name not in steps:
             return
-        i = steps.index(name)
-        near = steps[i - 1] if i else steps[1] if len(steps) > 1 else None
+        index = steps.index(name)
+        near = steps[index - 1] if index else steps[1] if len(steps) > 1 else None
         if self.edit("", lambda: sequences.remove_step(doc, name)):
             if near is not None:
                 self.select_move(near)
@@ -2497,57 +2575,60 @@ class MonsterWorkspace(Workspace):
 
     def _play_step(self, name: str) -> None:
         """Plays move `name` once through, turning as it steers."""
-        m, vp = self.manifest, self.vp
-        assert m is not None
-        mv = m.moves[name]
+        manifest, viewport = self.manifest, self.vp
+        assert manifest is not None
+        move_def = manifest.moves[name]
         self.select_move(name)
-        if mv.pair is not None:
-            self.play_move_clip(mv)
-        if vp is not None and vp.clip is not None:
-            vp.playback.loop = False
-            vp.playback.play()
+        if move_def.pair is not None:
+            self.play_move_clip(move_def)
+        if viewport is not None and viewport.clip is not None:
+            viewport.playback.loop = False
+            viewport.playback.play()
             self.playing_step = name
 
     def _advance_sequence(self) -> None:
         """The played sequence on to the step its step hands to once that has ended: the clip
         played out, or the move's Length reached. Something else picked or played stops it."""
-        m, vp, name = self.manifest, self.vp, self.playing_step
-        mv = None if m is None or name is None else m.moves.get(name)
-        if mv is None or vp is None or vp.clip is None:
+        manifest, viewport, name = self.manifest, self.vp, self.playing_step
+        move_def = None if manifest is None or name is None else manifest.moves.get(name)
+        if move_def is None or viewport is None or viewport.clip is None:
             self.playing_step = None
             return
-        if self.move != name or self.move_slot(mv) != vp.clip.slot:
+        if self.move != name or self.move_slot(move_def) != viewport.clip.slot:
             self.playing_step = None
             return
-        pb = vp.playback
-        if not (pb.at_end or (mv.length and pb.phase >= mv.length * pb.speed)):
+        playback = viewport.playback
+        if not (
+            playback.at_end
+            or (move_def.length and playback.phase >= move_def.length * playback.speed)
+        ):
             return
         self.playing_step = None
         self._stepped = True
-        if mv.after is not None:
-            self._play_after(mv.after)
+        if move_def.after is not None:
+            self._play_after(move_def.after)
 
     def _play_after(self, name: str) -> None:
         """Plays step `name` where the step on screen stands: facing as it faces, from its root."""
         from mhfu_studio.monster.render.playback import carry_after
 
-        vp = self.vp
-        assert vp is not None and vp.actor is not None and vp.clip is not None
-        a, clip, phase = vp.actor, vp.clip, vp.playback.phase
-        was = a.steer, a.carry
+        viewport = self.vp
+        assert viewport is not None and viewport.actor is not None and viewport.clip is not None
+        actor, clip, phase = viewport.actor, viewport.clip, viewport.playback.phase
+        was = actor.steer, actor.carry
         self._play_step(name)
-        if self.playing_step == name and vp.clip is not None:
+        if self.playing_step == name and viewport.clip is not None:
             carry = carry_after(
-                a.scene,
+                actor.scene,
                 clip,
                 phase,
-                vp.clip,
-                strip_root=a.strip_root,
+                viewport.clip,
+                strip_root=actor.strip_root,
                 steer=was[0],
-                speed=vp.playback.speed,
+                speed=viewport.playback.speed,
                 carry=was[1],
             )
-            vp.set_carry(carry)
+            viewport.set_carry(carry)
 
     def take_stepped(self) -> bool:
         """Whether the played sequence went on (or ended) since the last ask."""
@@ -2558,50 +2639,58 @@ class MonsterWorkspace(Workspace):
 
     def window_frames(self) -> int:
         """Clip frames the lanes span: the own move's clip, on screen."""
-        vp = self.vp
-        on = self.own_move_on_screen() is not None and vp is not None and vp.clip is not None
-        return vp.clip.frames if on and vp is not None and vp.clip is not None else 0
+        viewport = self.vp
+        on_screen = (
+            self.own_move_on_screen() is not None
+            and viewport is not None
+            and viewport.clip is not None
+        )
+        return (
+            viewport.clip.frames
+            if on_screen and viewport is not None and viewport.clip is not None
+            else 0
+        )
 
     def window_id(self) -> int:
         """The attack a new window gets: the one set for it, else the picked window's, else
         the base monster's first record with a hit group."""
-        mv = self.own_move()
+        move_def = self.own_move()
         if self.next_window_id is not None:
             return self.next_window_id
-        if mv is not None and mv.attacks:
-            i = self.picked_window
-            return mv.attacks[i if i is not None else -1].id
+        if move_def is not None and move_def.attacks:
+            index = self.picked_window
+            return move_def.attacks[index if index is not None else -1].id
         host = self.host_attacks()
         off = None if host is None else host.id_offset(self.host_species or 0)
         recs = [] if host is None or host.primary is None or off is None else host.primary.attacks
-        return next((r.id - (off or 0) for r in recs if not r.is_blank), 0)
+        return next((record.id - (off or 0) for record in recs if not record.is_blank), 0)
 
     def press_window(self, lane: int, frame: float, slop: float = 0.5) -> bool:
         """A press on the Timeline's attack lanes, in clip frames (`authoring.WindowDrag`)."""
-        mv = self.own_move_on_screen()
-        if mv is None:
+        move_def = self.own_move_on_screen()
+        if move_def is None:
             return False
         self.windows.frames, self.windows.id = self.window_frames(), self.window_id()
-        if lane < len(mv.attacks):
+        if lane < len(move_def.attacks):
             self.picked_window = lane
-        if len(mv.attacks) >= MOVE_ATTACKS and lane >= len(mv.attacks):
+        if len(move_def.attacks) >= MOVE_ATTACKS and lane >= len(move_def.attacks):
             self.message = f"the move player holds {MOVE_ATTACKS} attacks a move"
             return False
-        return self.windows.press(mv.attacks, lane, frame, slop)
+        return self.windows.press(move_def.attacks, lane, frame, slop)
 
-    def _window_dragged(self, index: int | None, w: AttackWindow) -> None:
+    def _window_dragged(self, index: int | None, window: AttackWindow) -> None:
         doc, name = self.doc, self.move
         if doc is None or name is None:
             return
         if index is None:
-            if self.edit("", lambda: authoring.add_window(doc, name, w)):
-                mv = self.own_move()
-                self.picked_window = None if mv is None else len(mv.attacks) - 1
-                self.message = f"attack {w.id} from frame {w.frame}" + (
-                    "" if w.end is None else f" to {w.end}"
+            if self.edit("", lambda: authoring.add_window(doc, name, window)):
+                move_def = self.own_move()
+                self.picked_window = None if move_def is None else len(move_def.attacks) - 1
+                self.message = f"attack {window.id} from frame {window.frame}" + (
+                    "" if window.end is None else f" to {window.end}"
                 )
             return
-        self.set_window(index, frame=w.frame, end=w.end)
+        self.set_window(index, frame=window.frame, end=window.end)
 
     def set_window(self, index: int, **fields: Any) -> bool:
         doc, name = self.doc, self.move
@@ -2612,20 +2701,20 @@ class MonsterWorkspace(Workspace):
     def remove_window(self, index: int | None = None) -> bool:
         """The picked window, by default."""
         doc, name = self.doc, self.move
-        i = self.picked_window if index is None else index
-        if doc is None or name is None or i is None:
+        window_index = self.picked_window if index is None else index
+        if doc is None or name is None or window_index is None:
             return False
-        if self.edit("", lambda: authoring.remove_window(doc, name, i)):
+        if self.edit("", lambda: authoring.remove_window(doc, name, window_index)):
             self.picked_window = None
             return True
         return False
 
     def live_windows(self) -> list[int]:
         """The own move's windows whose attack is out at the playhead."""
-        mv, vp = self.own_move_on_screen(), self.vp
-        if mv is None or vp is None or vp.actor is None:
+        move_def, viewport = self.own_move_on_screen(), self.vp
+        if move_def is None or viewport is None or viewport.actor is None:
             return []
-        return authoring.live(mv.attacks, vp.playback.phase)
+        return authoring.live(move_def.attacks, viewport.playback.phase)
 
     def attack_record(self, attack: int) -> AttackRecord | None:
         """The base monster's record `attack` a move spawns; None for none or a blank one."""
@@ -2636,8 +2725,12 @@ class MonsterWorkspace(Workspace):
     def attack_set(self, attack: int) -> int | None:
         """The hit group attack record `attack` spawns: the port's [[attack]] volume, else the
         base monster's record's."""
-        m = self.manifest
-        mine = None if m is None else next((a for a in m.attacks if a.id == attack), None)
+        manifest = self.manifest
+        mine = (
+            None
+            if manifest is None
+            else next((candidate for candidate in manifest.attacks if candidate.id == attack), None)
+        )
         if mine is not None and mine.volume is not None:
             return mine.volume
         rec = self.attack_record(attack)
@@ -2645,29 +2738,37 @@ class MonsterWorkspace(Workspace):
 
     def light_live(self) -> None:
         """While an own move plays with the hit groups shown, its live attack's group is lit."""
-        vp, mv = self.vp, self.own_move_on_screen()
-        ov = None if vp is None or not self.show_attacks else vp.attacks
-        if ov is None or mv is None or self.selected_set is not None:
+        viewport, move_def = self.vp, self.own_move_on_screen()
+        overlay = None if viewport is None or not self.show_attacks else viewport.attacks
+        if overlay is None or move_def is None or self.selected_set is not None:
             return
-        sets = [self.attack_set(mv.attacks[i].id) for i in self.live_windows()]
-        ov.set_selected_group(next((s for s in sets if s is not None), None))
+        sets = [self.attack_set(move_def.attacks[index].id) for index in self.live_windows()]
+        overlay.set_selected_group(
+            next((set_index for set_index in sets if set_index is not None), None)
+        )
 
     def host_pair(self) -> PairIntel | None:
         """The selected pair's intel when it is the host's; None while browsing."""
         if self.pair is None or not self.browsing_the_host:
             return None
-        si = self.host_intel()
-        return None if si is None else si.pair(*self.pair)
+        species_intel = self.host_intel()
+        return None if species_intel is None else species_intel.pair(*self.pair)
 
     def pair_sets(self) -> list[int]:
         """The volume sets the selected pair's handler hits with, or the own move's attacks."""
-        mv = self.own_move()
-        if mv is not None:
-            return sorted({s for a in mv.attacks if (s := self.attack_set(a.id)) is not None})
-        host, p = self.host_attacks(), self.host_pair()
-        if host is None or p is None or not p.attack_ids:
+        move_def = self.own_move()
+        if move_def is not None:
+            return sorted(
+                {
+                    set_index
+                    for attack in move_def.attacks
+                    if (set_index := self.attack_set(attack.id)) is not None
+                }
+            )
+        host, pair_intel = self.host_attacks(), self.host_pair()
+        if host is None or pair_intel is None or not pair_intel.attack_ids:
             return []
-        return host.sets_for(p.attack_ids, self.host_species)
+        return host.sets_for(pair_intel.attack_ids, self.host_species)
 
     # the transport (the Timeline and the keys)
 
@@ -2694,65 +2795,65 @@ class MonsterWorkspace(Workspace):
 
     def host_scene(self) -> Scene | None:
         """The browsed species' own model PAC, read once; None with the reason in `message`."""
-        sp = self.browsing_species
-        if sp is None:
+        species_id = self.browsing_species
+        if species_id is None:
             return None
-        if sp not in self.host_scenes:
+        if species_id not in self.host_scenes:
             scene = None
             try:
-                data = self.fu().read(files.monster_pac(sp))
-                scene = Scene.from_bytes(data, f"em{sp:02d}")
-            except (OSError, ValueError) as e:
-                self.message = f"no model for {species.label(sp)}: {e}"
-            self.host_scenes[sp] = scene
-        return self.host_scenes[sp]
+                data = self.extracted().read(files.monster_pac(species_id))
+                scene = Scene.from_bytes(data, f"em{species_id:02d}")
+            except (OSError, ValueError) as error:
+                self.message = f"no model for {species.label(species_id)}: {error}"
+            self.host_scenes[species_id] = scene
+        return self.host_scenes[species_id]
 
     def host_clip_table(self) -> dict[int, tuple[int, bool]]:
-        sc = self.host_scene()
-        return {} if sc is None else sc.clip_table()
+        scene = self.host_scene()
+        return {} if scene is None else scene.clip_table()
 
-    def set_show_host(self, on: bool) -> None:
+    def set_show_host(self, enabled: bool) -> None:
         """The browsed species' own model beside the port, playing the selected action."""
-        self.show_host = on
+        self.show_host = enabled
         self.sync_reference()
 
     def sync_reference(self) -> None:
         """The viewport's reference follows the toggle and the browsed species."""
-        vp = self.vp
-        if vp is None:
+        viewport = self.vp
+        if viewport is None:
             return
         want = self.host_scene() if self.show_host else None
-        have = None if vp.reference is None else vp.reference.scene
+        have = None if viewport.reference is None else viewport.reference.scene
         if want is have:
             return
         self.host_clip = None
         if want is None:
-            vp.clear_reference(frame_camera=True)
+            viewport.clear_reference(frame_camera=True)
             return
-        vp.set_reference(want)
+        viewport.set_reference(want)
         self.follow_action()
-        vp.sync_focus("hitboxes")
+        viewport.sync_focus("hitboxes")
 
     def host_a1(self) -> list[int]:
-        al = self.alignment
-        return [] if al is None or al.pair is None else list(al.pair.a1)
+        alignment = self.alignment
+        return [] if alignment is None or alignment.pair is None else list(alignment.pair.a1)
 
     def follow_action(self) -> None:
         """The reference plays the first a1 of the pair that its pack populates."""
-        vp = self.vp
-        if vp is None or vp.reference is None:
+        viewport = self.vp
+        if viewport is None or viewport.reference is None:
             return
         table = self.host_clip_table()
-        a1 = next((a for a in self.host_a1() if a in table), None)
+        a1 = next((candidate for candidate in self.host_a1() if candidate in table), None)
         if a1 is not None:
             self.play_host_clip(a1)
 
     def play_host_clip(self, a1: int) -> None:
-        vp = self.vp
-        if vp is None or vp.reference is None:
+        viewport = self.vp
+        if viewport is None or viewport.reference is None:
             return
         self.host_clip = a1
-        vp.play_reference_clip(vp.reference.scene.clip(a1), 0.0)
+        viewport.play_reference_clip(viewport.reference.scene.clip(a1), 0.0)
 
     # volumes
 
@@ -2760,11 +2861,11 @@ class MonsterWorkspace(Workspace):
         """The chosen source's hurtboxes into the viewport; the host actor draws the host's."""
         from mhfu_studio.monster.render.hitboxes import volumes
 
-        vp = self.vp
-        if vp is None or vp.scene is None:
+        viewport = self.vp
+        if viewport is None or viewport.scene is None:
             return
         if not self.show_parts:
-            vp.clear_hitboxes()
+            viewport.clear_hitboxes()
             self.part_orphans = ()
             return
         host = self.host_parts()
@@ -2773,28 +2874,28 @@ class MonsterWorkspace(Workspace):
             vols = volumes(sess.volumes() if sess is not None else [])
         else:
             vols = volumes(host.spheres() if host is not None else [])
-        ov = vp.set_hitboxes(vols)
-        self.part_orphans = () if ov is None else ov.orphans
-        if ov is not None:
-            ov.set_selected_group(self.selected_part)
-            ov.set_selected_volume(self.selected_volume)
-        vp.set_reference_hitboxes(volumes(host.spheres()) if host is not None else [])
+        overlay = viewport.set_hitboxes(vols)
+        self.part_orphans = () if overlay is None else overlay.orphans
+        if overlay is not None:
+            overlay.set_selected_group(self.selected_part)
+            overlay.set_selected_volume(self.selected_volume)
+        viewport.set_reference_hitboxes(volumes(host.spheres()) if host is not None else [])
 
     def select_volume(self, index: int | None) -> None:
         """Hurtbox `index` of the source shown; the base monster's too, to look at."""
         self.selected_volume = index
         self.tools.last = HURT
-        ov = self._overlay(HURT)
-        if ov is not None:
-            ov.set_selected_volume(index)
+        overlay = self._overlay(HURT)
+        if overlay is not None:
+            overlay.set_selected_volume(index)
 
     def select_part(self, part: int | None) -> None:
         self.selected_part = part
         sess = self.part_session
         self.part_name_buf = "" if sess is None or part is None else sess.name_of(part)
-        ov = self._overlay("hitboxes")
-        if ov is not None and self.vp is not None:
-            ov.set_selected_group(part)
+        overlay = self._overlay("hitboxes")
+        if overlay is not None and self.vp is not None:
+            overlay.set_selected_group(part)
             self.vp.sync_focus("hitboxes")
 
     def visible_sets(self) -> list[int] | None:
@@ -2802,19 +2903,19 @@ class MonsterWorkspace(Workspace):
         the host (a whole overlay's sets at once is two hundred volumes of fog)."""
         if self.selected_set is not None:
             return [self.selected_set]
-        ps = self.pair_sets()
-        if ps and self.sets_of_move_only:
-            return ps
+        pair_sets = self.pair_sets()
+        if pair_sets and self.sets_of_move_only:
+            return pair_sets
         return None if self.attacks_source == PORT else []
 
     def sync_attacks(self) -> None:
         from mhfu_studio.monster.render.hitboxes import attack_volumes, volumes
 
-        vp = self.vp
-        if vp is None or vp.scene is None:
+        viewport = self.vp
+        if viewport is None or viewport.scene is None:
             return
         if not self.show_attacks:
-            vp.clear_attacks()
+            viewport.clear_attacks()
             self.attack_orphans = ()
             return
         host = self.host_attacks()
@@ -2823,23 +2924,23 @@ class MonsterWorkspace(Workspace):
             vols = volumes(sess.volumes() if sess is not None else [])
         else:
             vols = attack_volumes(host.sets) if host is not None else []
-        ov = vp.set_attacks(vols)
-        self.attack_orphans = () if ov is None else ov.orphans
-        if ov is not None:
-            ov.set_visible(self.visible_sets())
-            ov.set_selected_group(self.selected_set)
-            ov.set_selected_volume(self.selected_attack_volume)
-        vp.set_reference_attacks(attack_volumes(host.sets) if host is not None else [])
-        vp.sync_focus("attacks")
+        overlay = viewport.set_attacks(vols)
+        self.attack_orphans = () if overlay is None else overlay.orphans
+        if overlay is not None:
+            overlay.set_visible(self.visible_sets())
+            overlay.set_selected_group(self.selected_set)
+            overlay.set_selected_volume(self.selected_attack_volume)
+        viewport.set_reference_attacks(attack_volumes(host.sets) if host is not None else [])
+        viewport.sync_focus("attacks")
 
     def select_set(self, index: int | None) -> None:
         self.selected_set = index
         self.selected_attack_volume = None
-        ov = self._overlay("attacks")
-        if ov is not None and self.vp is not None:
-            ov.set_visible(self.visible_sets())
-            ov.set_selected_group(index)
-            ov.set_selected_volume(None)
+        overlay = self._overlay("attacks")
+        if overlay is not None and self.vp is not None:
+            overlay.set_visible(self.visible_sets())
+            overlay.set_selected_group(index)
+            overlay.set_selected_volume(None)
             self.vp.sync_focus("attacks")
 
     def edit_set(self, index: int) -> None:
@@ -2855,25 +2956,33 @@ class MonsterWorkspace(Workspace):
         """Hitbox `index` of the source shown; the base monster's too, to look at."""
         self.selected_attack_volume = index
         self.tools.last = HIT
-        ov = self._overlay(HIT)
-        if ov is not None:
-            ov.set_selected_volume(index)
+        overlay = self._overlay(HIT)
+        if overlay is not None:
+            overlay.set_selected_volume(index)
 
     def _overlay(self, which: str) -> HitboxOverlay | None:
-        vp = self.vp
-        return None if vp is None else vp.hitboxes if which == "hitboxes" else vp.attacks
+        viewport = self.vp
+        return (
+            None
+            if viewport is None
+            else viewport.hitboxes
+            if which == "hitboxes"
+            else viewport.attacks
+        )
 
     # every donor clip by MHP3rd id (the Clips panel)
 
     def browser(self) -> ClipBrowser | None:
         """None without a manifest or the games; `browser_note` says why."""
         if self._browser is None and not self.browser_note and self.doc is not None:
-            m = self.doc.manifest
+            manifest = self.doc.manifest
             try:
                 games = self.games()
-                donor, host = inputs.donor_clips(m, games), inputs.host_anim(m, games)
-            except (OSError, ValueError) as e:
-                self.browser_note = f"no original moveset to list ({e}): the anims of this build"
+                donor, host = inputs.donor_clips(manifest, games), inputs.host_anim(manifest, games)
+            except (OSError, ValueError) as error:
+                self.browser_note = (
+                    f"no original moveset to list ({error}): the anims of this build"
+                )
                 return None
             self._browser = ClipBrowser(self.doc, donor, host)
         return self._browser
@@ -2881,36 +2990,36 @@ class MonsterWorkspace(Workspace):
     def source_rows(self) -> list[SourceClip]:
         """Every donor clip by id, then the build's anims that hold none; every anim of the
         build without the donor or a layout."""
-        sc, br = self.scene, self.browser()
-        if sc is None:
+        scene, browser = self.scene, self.browser()
+        if scene is None:
             return []
-        own = [self._anim_row(c.slot) for c in sc.clips]
-        if br is None:
+        own = [self._anim_row(clip.slot) for clip in scene.clips]
+        if browser is None:
             return own
         try:
-            placed = br.layout().entries
-        except ManifestError as e:
-            self.browser_note = f"no layout ({e}): the anims of this build"
+            placed = browser.layout().entries
+        except ManifestError as error:
+            self.browser_note = f"no layout ({error}): the anims of this build"
             return own
-        return br.rows(r for r in own if r.entry not in placed)
+        return browser.rows(row for row in own if row.entry not in placed)
 
     def _anim_row(self, slot: int) -> SourceClip:
         assert self.scene is not None
-        c, found = self.scene.clip(slot), self.manifest_clip(slot)
+        clip, found = self.scene.clip(slot), self.manifest_clip(slot)
         name, label = (found[0], found[1].label) if found else ("", "")
         used = tuple(sequences.used_in(self.manifest, name)) if name and self.manifest else ()
-        return SourceClip(None, slot, c.frames, c.loop, name, label, used)
+        return SourceClip(None, slot, clip.frames, clip.loop, name, label, used)
 
     def source_clip(self, cid: int) -> SceneClip:
         """What plays donor clip `cid`: the open build's anim holding it, else its preview."""
-        br, sc = self.browser(), self.scene
-        if br is None or sc is None or self.doc is None or cid not in br.donor:
+        browser, scene = self.browser(), self.scene
+        if browser is None or scene is None or self.doc is None or cid not in browser.donor:
             raise KeyError(f"no clip {cid} of the original here")
-        e = br.layout().ids.get(cid)
-        if e is not None:
-            c = next((c for c in sc.clips if c.slot == e), None)
-            if c is not None and (c.frames, c.loop) == br.prints[cid]:
-                return c
+        layout_entry = browser.layout().ids.get(cid)
+        if layout_entry is not None:
+            clip = next((clip for clip in scene.clips if clip.slot == layout_entry), None)
+            if clip is not None and (clip.frames, clip.loop) == browser.prints[cid]:
+                return clip
         if cid not in self._previews:
             self._previews[cid] = clip_browser.preview(self.doc.manifest, self.games(), cid)
         return self._previews[cid]
@@ -2921,8 +3030,8 @@ class MonsterWorkspace(Workspace):
 
         try:
             clip = self.source_clip(cid)
-        except (OSError, ValueError, KeyError) as e:
-            self.message = f"clip {cid} does not play: {e}"
+        except (OSError, ValueError, KeyError) as error:
+            self.message = f"clip {cid} does not play: {error}"
             return
         self.edit_clip = cid
         if clip.slot >= 0:
@@ -2932,8 +3041,12 @@ class MonsterWorkspace(Workspace):
         assert self.scene is not None
         self._travel.setdefault(clip.slot, root_travel(self.scene, clip))
         held = None if self.manifest is None else layout.holder(self.manifest, cid)
-        c = None if held is None or self.manifest is None else self.manifest.clips[held]
-        self.edit_slot, self.name_buf, self.label_buf = None, held or "", c.label if c else ""
+        manifest_clip = None if held is None or self.manifest is None else self.manifest.clips[held]
+        self.edit_slot, self.name_buf, self.label_buf = (
+            None,
+            held or "",
+            manifest_clip.label if manifest_clip else "",
+        )
         if self.vp is not None:
             self.vp.play_clip(clip)
             self.vp.playback.play()
@@ -2952,24 +3065,28 @@ class MonsterWorkspace(Workspace):
     def picked_clip(self) -> int | None:
         """The donor clip picked for naming, by id: the one in the picked anim, else a clip in
         none (`edit_clip`)."""
-        br = self.browser()
-        if br is None:
+        browser = self.browser()
+        if browser is None:
             return None
         if self.edit_slot is not None:
-            return br.layout().entries.get(self.edit_slot)
+            return browser.layout().entries.get(self.edit_slot)
         return self.edit_clip
 
     def place_clip(self, entry: int) -> None:
         """The picked clip into anim `entry`, under the typed name if it has none; the port is
         built again."""
-        br, cid = self.browser(), self.picked_clip()
-        if br is None or cid is None:
+        browser, cid = self.browser(), self.picked_clip()
+        if browser is None or cid is None:
             self.message = "pick one of the original's clips first"
             return
-        at = br.layout().ids.get(cid)
+        layout_entry = browser.layout().ids.get(cid)
         typed = self.name_buf.strip()
-        name = clip_key(entry) if typed in ("", clip_key(at if at is not None else -1)) else typed
-        if self.edit("", lambda: br.place(cid, entry, name)):
+        name = (
+            clip_key(entry)
+            if typed in ("", clip_key(layout_entry if layout_entry is not None else -1))
+            else typed
+        )
+        if self.edit("", lambda: browser.place(cid, entry, name)):
             said, self.message = self.message, ""
             self.play_source(cid)
             self.message = said
@@ -2978,23 +3095,23 @@ class MonsterWorkspace(Workspace):
         """The port built again when an edit or its undo moved a clip; the view follows."""
         from mhfu_studio.monster.render.skeleton import undriven_geometry
 
-        m, sc, br = self.manifest, self.scene, self.browser()
-        if m is None or sc is None or br is None:
+        manifest, current_scene, browser = self.manifest, self.scene, self.browser()
+        if manifest is None or current_scene is None or browser is None:
             return
         try:
-            now = br.layout().entries
+            now = browser.layout().entries
         except ManifestError:
             return
-        if self._built_for is not sc:
-            self._built_for, self._built = sc, now
+        if self._built_for is not current_scene:
+            self._built_for, self._built = current_scene, now
             return
         if now == self._built:
             return
         self._built = now
         try:
-            scene = Scene.from_manifest(m, None, "port", self.games())
-        except (OSError, ValueError) as e:
-            self.message = f"not built again ({e}): the view shows the last build"
+            scene = Scene.from_manifest(manifest, None, "port", self.games())
+        except (OSError, ValueError) as error:
+            self.message = f"not built again ({error}): the view shows the last build"
             return
         cid = self.playing_clip()
         self.scene = self._built_for = scene
@@ -3003,20 +3120,23 @@ class MonsterWorkspace(Workspace):
         self.undriven = undriven_geometry(scene)
         self._coverage = self._vocab = self._labels = self._rows = self._counts = None
         self._travel, self._previews = {}, {}
-        vp = self.vp
-        if vp is not None:
-            strip, speed = vp.strip_root, None if vp.actor is None else vp.playback.speed
-            vp.set_scene(scene, frame_camera=False)
-            vp.strip_root = strip
+        viewport = self.vp
+        if viewport is not None:
+            strip, speed = (
+                viewport.strip_root,
+                None if viewport.actor is None else viewport.playback.speed,
+            )
+            viewport.set_scene(scene, frame_camera=False)
+            viewport.strip_root = strip
             if speed is not None:
-                vp.playback.speed = speed
+                viewport.playback.speed = speed
         if cid is not None:
             self.play_source(cid)
 
     def game_entry(self) -> int:
         """The anim Play in game forces: the picked clip's (`entry_in_game`)."""
-        br, cid, doc = self.browser(), self.picked_clip(), self.doc
-        if br is None or cid is None or doc is None:
+        browser, cid, doc = self.browser(), self.picked_clip(), self.doc
+        if browser is None or cid is None or doc is None:
             if self.edit_slot is None:
                 raise LookupError("pick a clip first")
             return self.edit_slot
@@ -3025,11 +3145,11 @@ class MonsterWorkspace(Workspace):
     def entry_in_game(self, cid: int) -> int:
         """Donor clip `cid`'s anim, refused while it differs from the saved manifest's: the game
         holds the build injected from the file."""
-        br, doc = self.browser(), self.doc
-        if br is None or doc is None:
+        browser, doc = self.browser(), self.doc
+        if browser is None or doc is None:
             raise LookupError(self.browser_note or "no layout: open a port manifest")
-        now = br.layout().ids.get(cid)
-        saved = layout.of(doc.saved_manifest, br.donor, br.host).ids.get(cid)
+        now = browser.layout().ids.get(cid)
+        saved = layout.for_manifest(doc.saved_manifest, browser.donor, browser.host).ids.get(cid)
         if now is None:
             raise LookupError(f"clip {cid} has no anim in this layout: place it first")
         if now != saved:
@@ -3043,20 +3163,20 @@ class MonsterWorkspace(Workspace):
         """Holds the picked clip's anim on the running game's big monster (`clip_game`)."""
         try:
             entry = self.game_entry()
-            with self.game_session() as s:
-                held = clip_game.force(s, entry, self.host_species)
-        except (LookupError, OSError, ValueError, DebuggerError) as e:
-            self.message = f"not played in the game: {e}"
+            with self.game_session() as session:
+                held = clip_game.force(session, entry, self.host_species)
+        except (LookupError, OSError, ValueError, DebuggerError) as error:
+            self.message = f"not played in the game: {error}"
             return
         self.message = held.says()
 
     def release_in_game(self) -> None:
         """Lets the big monster's own brain pick again."""
         try:
-            with self.game_session() as s:
-                slot, acked = clip_game.release(s, self.host_species)
-        except (LookupError, OSError, ValueError, DebuggerError) as e:
-            self.message = f"not released: {e}"
+            with self.game_session() as session:
+                slot, acked = clip_game.release(session, self.host_species)
+        except (LookupError, OSError, ValueError, DebuggerError) as error:
+            self.message = f"not released: {error}"
             return
         self.message = f"monster {slot} released" + ("" if acked else "; no ack")
 
@@ -3078,52 +3198,53 @@ class MonsterWorkspace(Workspace):
         """One step of Watch the game, at most one read a second; True when the marks changed."""
         return self.watch.poll(self.manifest, self.game_running(), self._ask_brain)
 
-    def fire_blocker(self, t: Trigger) -> str | None:
-        """Why Fire cannot raise `t` in the game now; None when it can."""
+    def fire_blocker(self, trigger: Trigger) -> str | None:
+        """Why Fire cannot raise `trigger` in the game now; None when it can."""
         if self.manifest is None:
             return "no port manifest open"
-        if t.kind not in rule_game.FIRE:
+        if trigger.kind not in rule_game.FIRE:
             return "nothing in the studio raises this trigger"
         return self.watch.blocker()
 
-    def fire(self, t: Trigger) -> None:
-        """Raises `t` in the running game (`rule_game.FIRE`) at the brain Watch the game found. The
-        game is not the document: no undo step, and the status says what was done."""
-        m, cfg, why = self.manifest, self.watch.cfg, self.fire_blocker(t)
-        if why is not None or m is None or cfg is None:
+    def fire(self, trigger: Trigger) -> None:
+        """Raises `trigger` in the running game (`rule_game.FIRE`) at the brain Watch the game
+        found. The game is not the document: no undo step, and the status says what was done."""
+        manifest, config, why = self.manifest, self.watch.config, self.fire_blocker(trigger)
+        if why is not None or manifest is None or config is None:
             self.message = f"not fired: {why}"
             return
         try:
-            with self.game_session() as s:
-                self.message = rule_game.FIRE[t.kind](s, cfg, m, t)
-        except (LookupError, OSError, ValueError, DebuggerError) as e:
-            self.message = f"not fired: {e}"
+            with self.game_session() as session:
+                self.message = rule_game.FIRE[trigger.kind](session, config, manifest, trigger)
+        except (LookupError, OSError, ValueError, DebuggerError) as error:
+            self.message = f"not fired: {error}"
 
-    def _ask_brain(self, cfg: int | None) -> Future[rule_game.Read]:
+    def _ask_brain(self, config: int | None) -> Future[rule_game.Read]:
         self._pool = self._pool or ThreadPoolExecutor(1)
-        return self._pool.submit(self.read_brain, self.game_session, cfg)
+        return self._pool.submit(self.read_brain, self.game_session, config)
 
     # Play in game for an own move (the Moves panel)
 
     def play_move_blocker(self, name: str | None = None) -> str | None:
         """Why Play in game cannot play `name` (the selected move) now; a game that does not
         answer is found by the play."""
-        m, name = self.manifest, name or self.move
-        mv = None if m is None or name is None else m.moves.get(name)
-        if mv is None:
+        manifest, name = self.manifest, name or self.move
+        move_def = None if manifest is None or name is None else manifest.moves.get(name)
+        if move_def is None:
             return "pick a move first"
-        if not mv.own:
+        if not move_def.own:
             return (
-                f"{name} rides the base monster's ({mv.main},{mv.sub}): the game plays it when"
+                f"{name} rides the base monster's ({move_def.main},{move_def.sub}): the game plays "
+                "it when"
                 " its brain enters that action. Play in game in Clips holds its clip."
             )
         try:
             self.games()
             self.mods_dir()
-        except places.Missing as e:
-            return f"nothing to build or send the moves module with: {e.words}"
-        except FileNotFoundError as e:
-            return f"the framework is not on the memory stick ({e}): install it there first"
+        except places.Missing as error:
+            return f"nothing to build or send the moves module with: {error.words}"
+        except FileNotFoundError as error:
+            return f"the framework is not on the memory stick ({error}): install it there first"
         if not self.game_running():
             return "no game running: start PPSSPP with the port in a quest"
         return None
@@ -3143,10 +3264,10 @@ class MonsterWorkspace(Workspace):
                 self.entry_in_game(doc.manifest.clips[clip].id)
             doc.save()
             sent, build = move_game.deploy(doc.manifest, self.games(), self.mods_dir())
-            with self.game_session() as s:
-                took = self.play_own(s, name, force, build)
-        except (LookupError, OSError, ValueError, DebuggerError) as e:
-            self.message = f"not played in the game: {e}"
+            with self.game_session() as session:
+                took = self.play_own(session, name, force, build)
+        except (LookupError, OSError, ValueError, DebuggerError) as error:
+            self.message = f"not played in the game: {error}"
             return
         if not took:
             self.message = (
@@ -3155,7 +3276,7 @@ class MonsterWorkspace(Workspace):
             )
             return
         news = (
-            f"{', '.join(p.name for p in sent)} sent to {_home(sent[0].parent)}"
+            f"{', '.join(path.name for path in sent)} sent to {_home(sent[0].parent)}"
             if sent
             else "the memory stick's modules were current"
         )
@@ -3164,7 +3285,7 @@ class MonsterWorkspace(Workspace):
 
 def _roots() -> tuple[Path | None, ...]:
     """Where the two games are now."""
-    return tuple(places.find(p).path for p in (places.MHFU, places.MHP3RD))
+    return tuple(places.find(place).path for place in (places.MHFU, places.MHP3RD))
 
 
 def _home(path: Path) -> str:

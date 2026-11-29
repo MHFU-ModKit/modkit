@@ -23,26 +23,26 @@ host joint has no counterpart and stays at rest."""
 def match(donor: Skeleton, host: Skeleton) -> dict[int, int | None]:
     """`{host joint: donor bone}`, None where no donor bone corresponds (the joint stays at
     rest). Greedy on bind distance plus `DEPTH_PENALTY`, each donor bone used once."""
-    dp = [b.parent for b in donor.bones]
-    hp = [b.parent for b in host.bones]
-    donor_bind = bind_world(dp, [b.position for b in donor.bones])
-    host_bind = bind_world(hp, [b.position for b in host.bones])
-    sw = np.array(donor_bind, dtype=np.float64)
-    dw = np.array(host_bind, dtype=np.float64)
-    out: dict[int, int | None] = dict.fromkeys(range(len(dw)))
-    if not len(sw) or not len(dw):
+    donor_parents = [bone.parent for bone in donor.bones]
+    host_parents = [bone.parent for bone in host.bones]
+    donor_bind = bind_world(donor_parents, [bone.position for bone in donor.bones])
+    host_bind = bind_world(host_parents, [bone.position for bone in host.bones])
+    donor_points = np.array(donor_bind, dtype=np.float64)
+    host_points = np.array(host_bind, dtype=np.float64)
+    out: dict[int, int | None] = dict.fromkeys(range(len(host_points)))
+    if not len(donor_points) or not len(host_points):
         return out
-    reach = REACH * float(np.sqrt(np.sum(np.ptp(sw, axis=0) ** 2)))
-    dist = np.sqrt(np.sum((dw[:, None, :] - sw[None, :, :]) ** 2, axis=2))
-    gap = np.abs(np.subtract.outer(depth_of(hp), depth_of(dp)))
+    reach = REACH * float(np.sqrt(np.sum(np.ptp(donor_points, axis=0) ** 2)))
+    dist = np.sqrt(np.sum((host_points[:, None, :] - donor_points[None, :, :]) ** 2, axis=2))
+    gap = np.abs(np.subtract.outer(depth_of(host_parents), depth_of(donor_parents)))
     cost = dist + DEPTH_PENALTY * gap
-    hi, di = np.nonzero(dist <= reach)
+    host_indices, donor_indices = np.nonzero(dist <= reach)
     used: set[int] = set()
-    for k in np.lexsort((di, hi, cost[hi, di])):
-        h, d = int(hi[k]), int(di[k])
-        if out[h] is None and d not in used:
-            out[h] = d
-            used.add(d)
+    for rank in np.lexsort((donor_indices, host_indices, cost[host_indices, donor_indices])):
+        host_index, donor_index = int(host_indices[rank]), int(donor_indices[rank])
+        if out[host_index] is None and donor_index not in used:
+            out[host_index] = donor_index
+            used.add(donor_index)
     _align_origin_chains(out, lead_origin(donor_bind), lead_origin(host_bind))
     return out
 
@@ -51,15 +51,15 @@ def depth_of(parents: Sequence[int]) -> list[int]:
     """Tree depth per joint, a root 0; a joint in a parent cycle counts as a root."""
     out = [-1] * len(parents)
 
-    def depth(i: int, chain: set[int]) -> int:
-        if out[i] < 0:
-            chain.add(i)
-            p = parents[i]
-            ok = 0 <= p < len(parents) and p not in chain
-            out[i] = depth(p, chain) + 1 if ok else 0
-        return out[i]
+    def depth(bone: int, chain: set[int]) -> int:
+        if out[bone] < 0:
+            chain.add(bone)
+            parent = parents[bone]
+            ok = 0 <= parent < len(parents) and parent not in chain
+            out[bone] = depth(parent, chain) + 1 if ok else 0
+        return out[bone]
 
-    return [depth(i, set()) for i in range(len(parents))]
+    return [depth(bone, set()) for bone in range(len(parents))]
 
 
 def _align_origin_chains(out: dict[int, int | None], donor_lead: int, host_lead: int) -> None:
@@ -71,11 +71,11 @@ def _align_origin_chains(out: dict[int, int | None], donor_lead: int, host_lead:
     """
     if donor_lead <= 0 or host_lead <= 0:
         return
-    for h in range(host_lead):
-        out[h] = None
-    for j in range(min(host_lead, donor_lead)):
-        d = donor_lead - 1 - j
-        for h, bone in out.items():
-            if bone == d:
-                out[h] = None
-        out[host_lead - 1 - j] = d
+    for host_index in range(host_lead):
+        out[host_index] = None
+    for lead_index in range(min(host_lead, donor_lead)):
+        donor_index = donor_lead - 1 - lead_index
+        for host_index, bone in out.items():
+            if bone == donor_index:
+                out[host_index] = None
+        out[host_lead - 1 - lead_index] = donor_index

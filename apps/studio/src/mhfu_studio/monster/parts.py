@@ -92,23 +92,23 @@ def volume_fields(cur: Any, fields: dict[str, Any], allowed: Iterable[str]) -> d
         raise ManifestError(f"bone {out['bone']} does not fit the record's u16")
     for key in ("offset", "to"):
         if out.get(key) is not None:
-            out[key] = [float(v) for v in out[key]]
+            out[key] = [float(value) for value in out[key]]
     if out.get("shape", cur.shape) not in SHAPES:
         raise ManifestError(f"shape {out['shape']!r} is not one of {', '.join(SHAPES)}")
     return out
 
 
-def hurtbox_of(s: HitSphere, label: str = "") -> Hurtbox:
-    capsule = s.is_capsule and s.b is not None
+def hurtbox_of(sphere: HitSphere, label: str = "") -> Hurtbox:
+    capsule = sphere.is_capsule and sphere.b is not None
     return Hurtbox(
-        bone=s.bone,
-        radius=s.radius,
-        part=s.part & hitzone.PART_MASK,
-        hitzone_row=s.hitzone_row,
+        bone=sphere.bone,
+        radius=sphere.radius,
+        part=sphere.part & hitzone.PART_MASK,
+        hitzone_row=sphere.hitzone_row,
         shape="capsule" if capsule else "sphere",
-        offset=list(s.a),
-        to=list(s.b) if capsule and s.b is not None else None,
-        flags=s.flags,
+        offset=list(sphere.a),
+        to=list(sphere.b) if capsule and sphere.b is not None else None,
+        flags=sphere.flags,
         label=label,
     )
 
@@ -119,9 +119,9 @@ class PartSession:
 
     _FIELDS = ("bone", "radius", "part", "hitzone_row", "shape", "offset", "to", "flags", "label")
 
-    def __init__(self, doc: PortDocument, n_bones: int | None = None) -> None:
+    def __init__(self, doc: PortDocument, bone_count: int | None = None) -> None:
         self.doc = doc
-        self.n_bones = n_bones
+        self.n_bones = bone_count
         self.capacity: int | None = None
 
     @property
@@ -129,7 +129,9 @@ class PartSession:
         return self.doc.manifest
 
     def part(self, index: int) -> tuple[str, Part] | None:
-        return next(((n, p) for n, p in self.m.parts.items() if p.index == index), None)
+        return next(
+            ((name, part) for name, part in self.m.parts.items() if part.index == index), None
+        )
 
     def name_of(self, index: int) -> str:
         found = self.part(index)
@@ -190,9 +192,11 @@ class PartSession:
         flag = bool(old and old[1].severable) if severable is None else severable
         pct = old[1].sever_below if old and flag else None
 
-        def apply(m: Manifest) -> None:
-            m.parts = {n: p for n, p in m.parts.items() if p.index != index}
-            m.parts[name] = Part(index, hitzone_row, flag, label, pct)
+        def apply(manifest: Manifest) -> None:
+            manifest.parts = {
+                name: part for name, part in manifest.parts.items() if part.index != index
+            }
+            manifest.parts[name] = Part(index, hitzone_row, flag, label, pct)
 
         self.doc.edit(apply)
 
@@ -204,8 +208,8 @@ class PartSession:
         if row not in ROWS or col not in range(len(hitzone.COLUMNS)):
             raise ManifestError(f"row {row}, column {column!r} is not in the grid")
 
-        def apply(m: Manifest) -> None:
-            m.hitzones[state].rows[row][col] = int(value)
+        def apply(manifest: Manifest) -> None:
+            manifest.hitzones[state].rows[row][col] = int(value)
 
         self.doc.edit(apply)
 
@@ -213,13 +217,13 @@ class PartSession:
         self, state: int, row: int, value: int, columns: Sequence[str] = ("cut", "impact", "shot")
     ) -> None:
         """Several columns of one row, as one edit."""
-        cols = [hitzone.COLUMNS.index(c) for c in columns]
+        cols = [hitzone.COLUMNS.index(column) for column in columns]
         if self.state(state) is None or row not in ROWS:
             raise ManifestError(f"no grid row {state}/{row}")
 
-        def apply(m: Manifest) -> None:
-            for c in cols:
-                m.hitzones[state].rows[row][c] = int(value)
+        def apply(manifest: Manifest) -> None:
+            for column_index in cols:
+                manifest.hitzones[state].rows[row][column_index] = int(value)
 
         self.doc.edit(apply)
 
@@ -244,28 +248,38 @@ class PartSession:
         self.doc.edit(lambda m: setattr(m, "hurtboxes", [keep]))
         return gone
 
-    def add_volume(self, h: Hurtbox) -> int:
-        h = dataclasses.replace(h, **volume_fields(h, dataclasses.asdict(h), self._FIELDS))
-        self.doc.edit(lambda m: m.hurtboxes.append(h))
+    def add_volume(self, hurtbox: Hurtbox) -> int:
+        hurtbox = dataclasses.replace(
+            hurtbox, **volume_fields(hurtbox, dataclasses.asdict(hurtbox), self._FIELDS)
+        )
+        self.doc.edit(lambda m: m.hurtboxes.append(hurtbox))
         return len(self.m.hurtboxes) - 1
 
     def add_state(
         self, name: str, rows: Sequence[Sequence[int]] | None = None, label: str = ""
     ) -> int:
-        if any(s.name == name for s in self.m.hitzones):
+        if any(zone.name == name for zone in self.m.hitzones):
             raise ManifestError(f"a state called {name!r} is already there")
-        grid = blank_grid() if rows is None else [[int(v) for v in r] for r in rows]
+        grid = blank_grid() if rows is None else [[int(value) for value in row] for row in rows]
         self.doc.edit(lambda m: m.hitzones.append(HitzoneState(name, grid, label)))
         return len(self.m.hitzones) - 1
 
     def adopt_grid(self, states: Sequence[Rows], names: Sequence[str] = ()) -> int:
         """Replace the grid with the host's: the numbers the port inherits anyway."""
         out = []
-        for i, st in enumerate(states):
-            if len(st.rows) != len(ROWS):
+        for index, state in enumerate(states):
+            if len(state.rows) != len(ROWS):
                 continue
-            name = names[i] if i < len(names) else STATE_NAMES[i] if i < 3 else f"state{i}"
-            out.append(HitzoneState(name, [[int(v) for v in r] for r in st.rows], ADOPTED))
+            name = (
+                names[index]
+                if index < len(names)
+                else STATE_NAMES[index]
+                if index < 3
+                else f"state{index}"
+            )
+            out.append(
+                HitzoneState(name, [[int(value) for value in row] for row in state.rows], ADOPTED)
+            )
         self.doc.edit(lambda m: setattr(m, "hitzones", out))
         return len(out)
 
@@ -276,14 +290,18 @@ class PartSession:
         parts: Iterable[int] | None = None,
     ) -> VolumeAdoption:
         """Append the host's volumes (optionally only `parts`), labelled by part name."""
-        keep = None if parts is None else {p & hitzone.PART_MASK for p in parts}
+        keep = None if parts is None else {part & hitzone.PART_MASK for part in parts}
         new = [
-            hurtbox_of(s, self.name_of(s.part & hitzone.PART_MASK))
-            for s in spheres
-            if keep is None or s.part & hitzone.PART_MASK in keep
+            hurtbox_of(sphere, self.name_of(sphere.part & hitzone.PART_MASK))
+            for sphere in spheres
+            if keep is None or sphere.part & hitzone.PART_MASK in keep
         ]
         self.doc.edit(lambda m: m.hurtboxes.extend(new))
-        off = [h.bone for h in new if not h.is_marker and not self._on_rig(h.bone)]
+        off = [
+            hurtbox.bone
+            for hurtbox in new
+            if not hurtbox.is_marker and not self._on_rig(hurtbox.bone)
+        ]
         return VolumeAdoption(len(new), off, source)
 
     def _on_rig(self, bone: int) -> bool:
@@ -295,17 +313,20 @@ class PartSession:
         return self.m.hurtboxes[index]
 
 
-def summarise(m: Manifest, host_states: int | None = None) -> list[str]:
+def summarise(manifest: Manifest, host_states: int | None = None) -> list[str]:
     """A few lines about the port's parts, volumes and grid."""
-    named = sorted(m.parts.items(), key=lambda kv: kv[1].index)
+    named = sorted(manifest.parts.items(), key=lambda kv: kv[1].index)
     out = [
-        "parts: " + ", ".join(f"{p.index}={n}" for n, p in named)
+        "parts: " + ", ".join(f"{part.index}={name}" for name, part in named)
         if named
         else "parts: none named; the engine has eight slots and no names",
-        f"volumes: {len(m.hurtboxes)} authored",
+        f"volumes: {len(manifest.hurtboxes)} authored",
     ]
-    if m.hitzones:
-        out.append(f"grid: {len(m.hitzones)} state(s): " + ", ".join(s.name for s in m.hitzones))
+    if manifest.hitzones:
+        out.append(
+            f"grid: {len(manifest.hitzones)} state(s): "
+            + ", ".join(zone.name for zone in manifest.hitzones)
+        )
     elif host_states:
         out.append(f"grid: none authored; the port INHERITS the host's {host_states} state(s)")
     else:

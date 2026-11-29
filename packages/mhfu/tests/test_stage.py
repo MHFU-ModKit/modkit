@@ -22,25 +22,30 @@ def overlay(text: bytes, data: bytes, bss: int = 0, tail: bytes = b"") -> Overla
     return Overlay((header + b"stage001.ovl").ljust(TEXT, b"\0") + text + data + tail)
 
 
-def stage_overlay(p_off: int = 0x40) -> tuple[Overlay, int]:
+def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:
     """Text: one constant getter returning the parameter object at data + p_off."""
     text_size = 0x20
     data_start = LOAD + TEXT + text_size
-    p = data_start + p_off
-    text = words(asm.lui("v0", asm.hi(p)), asm.RET, asm.addiu("v0", "v0", asm.lo(p)), *[0] * 5)
+    data_address = data_start + data_offset
+    text = words(
+        asm.lui("v0", asm.hi(data_address)),
+        asm.RET,
+        asm.addiu("v0", "v0", asm.lo(data_address)),
+        *[0] * 5,
+    )
     data = bytearray(0x200)
     exits, spheres, table = 0x100, 0x180, 0x1E0
     fields = a.STAGE_PARAMS
-    struct.pack_into("<I", data, p_off + fields.SURFACES, data_start + table)
-    struct.pack_into("<I", data, p_off + fields.SPHERES, data_start + spheres)
-    struct.pack_into("<10H", data, p_off + fields.SLOTS, 1, 2, 3, *[S.NO_SLOT] * 7)
-    struct.pack_into("<I", data, p_off + fields.EXITS, data_start + exits)
-    struct.pack_into("<BBB", data, p_off + fields.ENV, 0, 2, 1)
+    struct.pack_into("<I", data, data_offset + fields.SURFACES, data_start + table)
+    struct.pack_into("<I", data, data_offset + fields.SPHERES, data_start + spheres)
+    struct.pack_into("<10H", data, data_offset + fields.SLOTS, 1, 2, 3, *[S.NO_SLOT] * 7)
+    struct.pack_into("<I", data, data_offset + fields.EXITS, data_start + exits)
+    struct.pack_into("<BBB", data, data_offset + fields.ENV, 0, 2, 1)
     exit_rec = struct.pack("<HH3f2f12x3fH2x", 99, 0, 1, 2, 3, 500, 1000, 4, 5, 6, 0x4000)
     data[exits : exits + 2 * len(exit_rec)] = exit_rec * 2
     data[spheres : spheres + 0x18] = struct.pack("<HH3ffI", 0, 7, 1, 2, 3, 50, 9)
     data[table : table + 8] = words(0x1, 0x80)
-    return overlay(text, bytes(data), bss=0x40, tail=b"\xff" * 0x40), p
+    return overlay(text, bytes(data), bss=0x40, tail=b"\xff" * 0x40), data_address
 
 
 def test_stage_files():
@@ -51,7 +56,11 @@ def test_stage_files():
         files.stage_pac(0)
     with pytest.raises(ValueError):
         files.stage_variant_pac(16)
-    assert [S.variant_name(v) for v in (0, 5, 15)] == ["st046_1a", "st046_2b", "st046_4d"]
+    assert [S.variant_name(variant) for variant in (0, 5, 15)] == [
+        "st046_1a",
+        "st046_2b",
+        "st046_4d",
+    ]
 
 
 def test_loaded_zeroes_bss_not_slack():
@@ -73,16 +82,23 @@ def test_returned_constants_sign_extend():
     )
     ovl = overlay(text, b"")
     code = mips.Code(ovl, ovl.text)
-    returned = [code.constant(i.vram, mips.Gpr.v0) for i in code if i.isReturn()]
+    returned = [code.constant(insn.vram, mips.Gpr.v0) for insn in code if insn.isReturn()]
     assert returned == [0x10_8010, 0x11_0000]
 
 
 def test_stage_overlay():
-    ovl, p = stage_overlay()
-    so = S.StageOverlay.parse(ovl)
-    assert so.params is not None and so.params.base == p
-    (e, e2) = so.exits()
-    assert (e.target, e.trigger, e.radius, e.height, e.dest, e.yaw) == (
+    ovl, data_address = stage_overlay()
+    parsed_stage = S.StageOverlay.parse(ovl)
+    assert parsed_stage.params is not None and parsed_stage.params.base == data_address
+    (first_exit, second_exit) = parsed_stage.exits()
+    assert (
+        first_exit.target,
+        first_exit.trigger,
+        first_exit.radius,
+        first_exit.height,
+        first_exit.dest,
+        first_exit.yaw,
+    ) == (
         99,
         (1.0, 2.0, 3.0),
         500.0,
@@ -90,16 +106,25 @@ def test_stage_overlay():
         (4.0, 5.0, 6.0),
         0x4000,
     )
-    (s,) = so.spheres()
-    assert (s.id, s.position, s.radius, s.tail) == (7, (1.0, 2.0, 3.0), 50.0, 9)
+    (found_spot,) = parsed_stage.spheres()
+    assert (found_spot.id, found_spot.position, found_spot.radius, found_spot.tail) == (
+        7,
+        (1.0, 2.0, 3.0),
+        50.0,
+        9,
+    )
     # the table runs into bss up to the overlay's end, not into the file's slack
-    assert so.surface_table() == [0x1, 0x80, 0, 0, 0, 0, 0, 0]
-    assert so.surface_table(2) == [0x1, 0x80]
+    assert parsed_stage.surface_table() == [0x1, 0x80, 0, 0, 0, 0, 0, 0]
+    assert parsed_stage.surface_table(2) == [0x1, 0x80]
 
 
 def test_no_parameter_object():
-    so = S.StageOverlay.parse(overlay(words(asm.RET, asm.NOP), bytes(16)))
-    assert so.params is None and so.exits() == [] and so.surface_table() is None
+    parsed_stage = S.StageOverlay.parse(overlay(words(asm.RET, asm.NOP), bytes(16)))
+    assert (
+        parsed_stage.params is None
+        and parsed_stage.exits() == []
+        and parsed_stage.surface_table() is None
+    )
 
 
 def test_map_table():
@@ -139,19 +164,19 @@ def test_resident_files_and_map_manager():
     assert S.map_manager(mgr_mem).stage == 107
 
 
-def spot(x: float, r: float, id: int) -> bytes:
-    return struct.pack("<4f4H", x, 100.0, 2000.0, r, id, 6, 3, 2)
+def spot(x: float, radius: float, id: int) -> bytes:
+    return struct.pack("<4f4H", x, 100.0, 2000.0, radius, id, 6, 3, 2)
 
 
 def spot_table(groups: int) -> bytes:
     out = b""
-    for g in range(groups):
-        for k in range(4):
-            unused = g == 1 and k == 3
+    for group in range(groups):
+        for index in range(4):
+            unused = group == 1 and index == 3
             out += (
-                struct.pack("<4f4H", 0, 0, 0, 0, 4 * g + k, 0, 0, 0)
+                struct.pack("<4f4H", 0, 0, 0, 0, 4 * group + index, 0, 0, 0)
                 if unused
-                else spot(1000.0 + k, 200.0, 4 * g + k)
+                else spot(1000.0 + index, 200.0, 4 * group + index)
             )
         out += spot(S.SPOT_END_X, 0.0, 0)
     return out
@@ -162,15 +187,15 @@ def test_find_spots():
     mem.write(a.USER_RAM + 0x100, spot(S.SPOT_END_X, 0.0, 0))  # a stray terminator
     mem.write(a.USER_RAM + 0x400, spot_table(3))
     found = S.find_spots(S.snapshot(mem, range(mem.base, mem.end)))
-    assert [s.id for s in found] == list(range(12))
+    assert [found_spot.id for found_spot in found] == list(range(12))
     assert found[0].base == a.USER_RAM + 0x400
-    assert [s.kind for s in found].count("unused") == 1
+    assert [found_spot.kind for found_spot in found].count("unused") == 1
     assert (found[5].tool, found[5].uses, found[5].uses_m) == (3, 6, 2)
     assert S.find_spots(S.snapshot(ram(), range(a.USER_RAM, a.USER_RAM + 0x2000))) == []
 
 
-def spawn(hp: int, entity: int, x: float = 5000.0) -> bytes:
-    body = struct.pack("<I3f6H", 0xABCD, x, 50.0, 7000.0, 3, 2, 100, hp, entity, 0)
+def spawn(health: int, entity: int, x: float = 5000.0) -> bytes:
+    body = struct.pack("<I3f6H", 0xABCD, x, 50.0, 7000.0, 3, 2, 100, health, entity, 0)
     return body.ljust(a.SMALL_SPAWN.size or 0, b"\0")
 
 
@@ -181,20 +206,20 @@ def test_find_spawns():
     mem.write(a.USER_RAM + 0x300, spawn(54, 2, x=float("nan")))
     mem.write(a.USER_RAM + 0x402, spawn(54, 2))  # misaligned
     found = S.find_spawns(S.snapshot(mem, range(mem.base, mem.end)))
-    assert [s.base - a.USER_RAM for s in found] == [0x100, 0x200]
-    assert [s.here for s in found] == [True, False]
+    assert [found_spot.base - a.USER_RAM for found_spot in found] == [0x100, 0x200]
+    assert [found_spot.here for found_spot in found] == [True, False]
     assert found[0].hp == 54 and found[0].entity == 2
 
 
 def test_every_stage_overlay(game):
     exits = 0
-    for n in files.STAGES:
-        so = S.StageOverlay.read(game, n)
-        assert so.name == f"stage{n:03d}.ovl" and so.params is not None
-        table = so.surface_table()
+    for stage in files.STAGES:
+        parsed_stage = S.StageOverlay.read(game, stage)
+        assert parsed_stage.name == f"stage{stage:03d}.ovl" and parsed_stage.params is not None
+        table = parsed_stage.surface_table()
         assert table is not None and 0 < len(table) <= S.SURFACE_IDS
-        exits += len(so.exits())
-        assert all(e.target in files.STAGES for e in so.exits())
+        exits += len(parsed_stage.exits())
+        assert all(stage_exit.target in files.STAGES for stage_exit in parsed_stage.exits())
     assert exits == 555
 
 
@@ -202,7 +227,7 @@ def test_map_table_game(game):
     table = S.read_map_table(game)
     assert len(table) == S.MAP_ROWS
     assert 139 in table[0] and table[11][0] == 98
-    assert [r for r, stages in enumerate(table) if not stages] == [24, 25]
+    assert [row for row, stages in enumerate(table) if not stages] == [24, 25]
 
 
 def test_lobby_loads_the_variants(game):
@@ -212,7 +237,7 @@ def test_lobby_loads_the_variants(game):
     eboot = game.eboot()
     picker = mips.instructions(eboot, a.STAGE_VARIANT_FILE, a.STAGE_VARIANT_FILE + 0x100)
     first = files.engine_id(files.stage_variant_pac(0))
-    assert any(i.isIType() and i.getProcessedImmediate() == first for i in picker)
+    assert any(insn.isIType() and insn.getProcessedImmediate() == first for insn in picker)
 
 
 PAC_AT = a.USER_RAM + 0xE0_0000  # a heap address for the stage PAC
@@ -220,13 +245,20 @@ PAC_AT = a.USER_RAM + 0xE0_0000  # a heap address for the stage PAC
 
 def tri(*verts: tuple[float, float, float]) -> bytes:
     """A floor triangle with its unit normal and plane, normal y up."""
-    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = verts
-    u, v = (bx - ax, by - ay, bz - az), (cx - ax, cy - ay, cz - az)
-    n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-    length = sum(c * c for c in n) ** 0.5
-    n = tuple(c / length * (-1 if n[1] < 0 else 1) for c in n)
-    d = -(n[0] * ax + n[1] * ay + n[2] * az)
-    return struct.pack("<I13f", 0, *verts[0], *verts[1], *verts[2], *n, d)
+    (first_x, first_y, first_z), (second_x, second_y, second_z), (third_x, third_y, third_z) = verts
+    edge_ab, edge_ac = (
+        (second_x - first_x, second_y - first_y, second_z - first_z),
+        (third_x - first_x, third_y - first_y, third_z - first_z),
+    )
+    normal = (
+        edge_ab[1] * edge_ac[2] - edge_ab[2] * edge_ac[1],
+        edge_ab[2] * edge_ac[0] - edge_ab[0] * edge_ac[2],
+        edge_ab[0] * edge_ac[1] - edge_ab[1] * edge_ac[0],
+    )
+    length = sum(component * component for component in normal) ** 0.5
+    normal = tuple(component / length * (-1 if normal[1] < 0 else 1) for component in normal)
+    plane_offset = -(normal[0] * first_x + normal[1] * first_y + normal[2] * first_z)
+    return struct.pack("<I13f", 0, *verts[0], *verts[1], *verts[2], *normal, plane_offset)
 
 
 def resident_stage(stage: int, fixed: bool = True) -> Space:
@@ -249,7 +281,7 @@ def resident_stage(stage: int, fixed: bool = True) -> Space:
     grid_word = PAC_AT + grid if fixed else S.HITS_GRID_AT - 8
     head = (S.HITS_TAG, size, 500, 500, 2, 2, 0, 0, grid_word, PAC_AT + tri_at)
     pac[chunk:grid] = struct.pack("<4sIIIIIiiII", *head)
-    first = [PAC_AT + tri_at + 56 * k for k in range(len(tris))] + [S.LIST_END]
+    first = [PAC_AT + tri_at + 56 * index for index in range(len(tris))] + [S.LIST_END]
     rest = lists + 4 * len(first)
     struct.pack_into("<4I", pac, grid, PAC_AT + lists, PAC_AT + rest, PAC_AT + rest, PAC_AT + rest)
     struct.pack_into(f"<{len(first)}I", pac, lists, *first)
@@ -294,8 +326,8 @@ def test_floor_triangles():
 def test_triangle_flags():
     mem = resident_stage(98)
     floor = S.Floor.read(mem, 98)
-    at = next(floor.triangles()).address
-    mem.write_u32(at, 0x0101_0A02)
+    address = next(floor.triangles()).address
+    mem.write_u32(address, 0x0101_0A02)
     tri = next(S.Floor.read(mem, 98).triangles())
     assert (tri.surface, tri.material, tri.exclude) == (2, 10, 0x101)
 
@@ -305,7 +337,7 @@ def test_wall_class():
     mem = Image(struct.pack("<3I", 0, 1, 0x0102), base)
     params = S.StageParams(mem, base)
     assert params.wall_classes == (0, 1, 0x0102)
-    assert [params.wall_class(k) for k in range(3)] == [0, 1, 2]
+    assert [params.wall_class(index) for index in range(3)] == [0, 1, 2]
 
 
 def on_disk(mem: Space) -> bytes:
@@ -317,14 +349,14 @@ def on_disk(mem: Space) -> bytes:
     tris = head[9]
     head[8], head[9] = head[8] - base, head[9] - base
     struct.pack_into("<4sIIIIIiiII", pac, chunk, *head)
-    for k in range(4):
-        at = chunk + S.HITS_GRID_AT + 4 * k
-        (lst,) = struct.unpack_from("<I", pac, at)
-        struct.pack_into("<I", pac, at, lst - base)
-    i = chunk + S.HITS_GRID_AT + 16
-    while (w := struct.unpack_from("<I", pac, i)[0]) != S.LIST_END:
-        struct.pack_into("<I", pac, i, w - tris)
-        i += 4
+    for index in range(4):
+        offset = chunk + S.HITS_GRID_AT + 4 * index
+        (list_address,) = struct.unpack_from("<I", pac, offset)
+        struct.pack_into("<I", pac, offset, list_address - base)
+    address = chunk + S.HITS_GRID_AT + 16
+    while (word := struct.unpack_from("<I", pac, address)[0]) != S.LIST_END:
+        struct.pack_into("<I", pac, address, word - tris)
+        address += 4
     return bytes(pac)
 
 
@@ -337,7 +369,9 @@ def test_floor_from_file(tmp_path):
     live, offline = S.Floor.read(mem, 98), S.Floor.from_file(game, 98)
     assert offline.chunk.data == S.fix_up(on_disk(mem)[0x60:], 0x60)
     assert offline.heights(100, 100) == pytest.approx(live.heights(100, 100))
-    assert [t.v1 for t in offline.triangles()] == [t.v1 for t in live.triangles()]
+    assert [triangle.v1 for triangle in offline.triangles()] == [
+        triangle.v1 for triangle in live.triangles()
+    ]
     with pytest.raises(S.NotLoaded, match="chunk 3"):
         S.Floor.from_file(game, 98, chunk=3)
 

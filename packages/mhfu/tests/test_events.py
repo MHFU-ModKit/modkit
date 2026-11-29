@@ -17,17 +17,19 @@ HUNDRED, TWENTY = 0x42C8, 0x41A0  # the high halves of 100.0 and 20.0
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 
 
-def va(i):
-    return BASE + 4 * i
+def word_address(index):
+    return BASE + 4 * index
 
 
 def code(*words):
-    return Code(Image(struct.pack(f"<{len(words)}I", *words), BASE), range(BASE, va(len(words))))
+    return Code(
+        Image(struct.pack(f"<{len(words)}I", *words), BASE), range(BASE, word_address(len(words)))
+    )
 
 
-def link(entry, target, at):
+def link(entry, target, address):
     """The compiler's per-entry test: a0 = the entry's input, taken when v1 holds it."""
-    return [asm.li("a0", INPUT + entry), asm.beq("v1", "a0", target, at + 4), asm.NOP]
+    return [asm.li("a0", INPUT + entry), asm.beq("v1", "a0", target, address + 4), asm.NOP]
 
 
 def branch(frame_hi, attack_id):
@@ -49,8 +51,8 @@ def branch(frame_hi, attack_id):
 # the ids a moveset's has (three literals, the lowest at most 2)
 TABLE = [
     PROLOGUE,
-    *link(3, va(9), va(1)),
-    *link(4, va(18), va(4)),
+    *link(3, word_address(9), word_address(1)),
+    *link(4, word_address(18), word_address(4)),
     asm.RET,
     asm.NOP,
     *branch(HUNDRED, 5),  # 9
@@ -64,8 +66,11 @@ def table_code():
 
 
 def test_links():
-    c = table_code()
-    assert events.links(c, c.function(BASE)) == {3: va(1), 4: va(4)}
+    code_image = table_code()
+    assert events.links(code_image, code_image.function(BASE)) == {
+        3: word_address(1),
+        4: word_address(4),
+    }
 
 
 def test_table():
@@ -85,20 +90,25 @@ def test_a_species_switch_names_the_table():
         PROLOGUE,
         asm.lbu("v0", a.ENTITY.SPECIES, "a0"),
         asm.li("v1", 76),
-        asm.bne("v0", "v1", va(9), va(3)),
+        asm.bne("v0", "v1", word_address(9), word_address(3)),
         asm.NOP,
-        asm.jal(va(second)),  # 5
+        asm.jal(word_address(second)),  # 5
         asm.NOP,
         asm.RET,
         asm.NOP,
-        asm.jal(va(first)),  # 9
+        asm.jal(word_address(first)),  # 9
         asm.NOP,
         asm.RET,
         asm.NOP,
     ]
 
     def table(entry, start, frame_hi, attack_id):
-        links = [PROLOGUE, *link(entry, va(start + 6), va(start + 1)), asm.RET, asm.NOP]
+        links = [
+            PROLOGUE,
+            *link(entry, word_address(start + 6), word_address(start + 1)),
+            asm.RET,
+            asm.NOP,
+        ]
         return [*links, *branch(frame_hi, attack_id)]
 
     one = table(3, first, HUNDRED, 5)
@@ -109,14 +119,14 @@ def test_a_species_switch_names_the_table():
         *[asm.NOP] * (second - first - len(one)),
         *table(4, second, TWENTY, 1),
     ]
-    c = code(*words)
-    assert events.branches(c, BASE, 75).keys() == {3}
-    assert events.branches(c, BASE, 76).keys() == {4}
+    code_image = code(*words)
+    assert events.branches(code_image, BASE, 75).keys() == {3}
+    assert events.branches(code_image, BASE, 76).keys() == {4}
 
 
 def test_no_links_is_an_empty_table():
-    c = code(PROLOGUE, asm.RET, asm.NOP)
-    assert events.table(c, BASE, 75) == {}
+    code_image = code(PROLOGUE, asm.RET, asm.NOP)
+    assert events.table(code_image, BASE, 75) == {}
 
 
 def test_document_reads_back():
@@ -133,9 +143,9 @@ def test_document_reads_back():
 
 def test_em75(game):
     engine = abi.Engine.load(game)
-    fn = engine.owners[75].vtable.slots[events.SLOT]
-    got = events.table(engine.codes[75], fn, 75)
-    assert len(got) == 71 and sum(bool(e.attacks) for e in got.values()) == 19
+    handler = engine.owners[75].vtable.slots[events.SLOT]
+    got = events.table(engine.codes[75], handler, 75)
+    assert len(got) == 71 and sum(bool(entry.attacks) for entry in got.values()) == 19
     assert got[46].attacks == (Spawn(18, 120.0), Spawn(8, 120.0), Spawn(7, 120.0))
     assert got[2].attacks == (Spawn(11, 16.0),)
     assert Gate("reached", 108.0) in got[51].gates
@@ -146,8 +156,16 @@ def test_every_species(game):
     engine = abi.Engine.load(game)
     found = {}
     for species, owner in engine.owners.items():
-        fn = owner.vtable.slots[events.SLOT]
-        found[species] = events.table(engine.codes[species], fn, species)
+        handler = owner.vtable.slots[events.SLOT]
+        found[species] = events.table(engine.codes[species], handler, species)
     # the other species lay their entry tests out some other way, and say nothing
-    assert {s for s, t in found.items() if not t} == {2, 20, 21, 33, 54, 58, 82}
+    assert {species_id for species_id, table in found.items() if not table} == {
+        2,
+        20,
+        21,
+        33,
+        54,
+        58,
+        82,
+    }
     assert set(found) <= set(files.EM_SPECIES)

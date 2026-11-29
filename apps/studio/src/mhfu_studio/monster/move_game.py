@@ -21,27 +21,29 @@ if TYPE_CHECKING:
     from mhfu.live.session import Session
 
 
-def deploy(m: Manifest, games: Data, mods: Path) -> tuple[list[Path], int]:
-    """`m` built as it is, its modules written into `mods/lib` where they changed, and
+def deploy(manifest: Manifest, games: Data, mods: Path) -> tuple[list[Path], int]:
+    """`manifest` built as it is, its modules written into `mods/lib` where they changed, and
     `mhfu_port.lua` kept in step: what was written, and the build of the moves module now on the
     stick, the one the port must run. The game re-runs a changed module."""
     from mhfu_port.brain import own
     from mhfu_port.cli.build import modules  # the writer `mhfu-port inject` uses
 
-    m = own.expanded(m, games)  # the lifted copies of its jumps are clips of the build
-    out = modules(m, build.build(m, games), mods / layout.LIB, games)
+    manifest = own.expanded(
+        manifest, games
+    )  # the lifted copies of its jumps are clips of the build
+    out = modules(manifest, build.build(manifest, games), mods / layout.LIB, games)
     lib = runtime.sync_library(mods, runtime.library())
-    text = (mods / layout.LIB / moves.module_name(m)).read_text(encoding="utf-8")
+    text = (mods / layout.LIB / moves.module_name(manifest)).read_text(encoding="utf-8")
     return (out if lib is None else [*out, lib]), moves.build_of(text)
 
 
-def play_own(s: Session, name: str, force: bool = False, build: int = 0) -> bool:
+def play_own(session: Session, name: str, force: bool = False, build: int = 0) -> bool:
     """`mhfu.live.moves.play_own`: False when no port rides the big monster or it has no own
     move `name`; `force` plays it at once even before combat; `build` waits for that moves
     module. The seam the tests fake."""
     from mhfu.live import moves as live
 
-    return live.play_own(s, name, force=force, build=build)
+    return live.play_own(session, name, force=force, build=build)
 
 
 class Running:
@@ -53,9 +55,9 @@ class Running:
         self._seen: tuple[float | None, bool] = (None, False)
 
     def __call__(self) -> bool:
-        at, seen = self._seen
+        last_time, seen = self._seen
         now = self.clock()
-        if at is None or now - at >= self.ttl:
+        if last_time is None or now - last_time >= self.ttl:
             from ppsspp_debug import emulators
 
             lane = inject.lane()

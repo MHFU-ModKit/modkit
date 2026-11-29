@@ -88,12 +88,12 @@ class AttackTable:
         """The set that attack's node points at."""
         if not 0 <= attack_id < len(self.attacks):
             return None
-        i = self.attacks[attack_id].volume_set
-        return self.volumes[i] if i < len(self.volumes) else None
+        set_index = self.attacks[attack_id].volume_set
+        return self.volumes[set_index] if set_index < len(self.volumes) else None
 
     @property
     def rigged(self) -> bool:
-        return any(v.rigged for v in self.volumes)
+        return any(volume.rigged for volume in self.volumes)
 
 
 def primary_table(tables: list[AttackTable]) -> AttackTable | None:
@@ -105,51 +105,58 @@ def primary_table(tables: list[AttackTable]) -> AttackTable | None:
 # --- the tables ---
 
 
-def _mapped(v: HitVolume) -> bool:
+def _mapped(volume: HitVolume) -> bool:
     try:
-        return len(v.raw) == STRIDE
+        return len(volume.raw) == STRIDE
     except Unmapped:
         return False
 
 
-def _attack_volume(v: HitVolume) -> bool:
+def _attack_volume(volume: HitVolume) -> bool:
     """A record an attack volume could be made of. Marker records carry shape 1 and row 1, so
     row and part are not required to be 0."""
-    if not any(v.raw):
+    if not any(volume.raw):
         return False
-    if v.bone > MAX_BONE or v.shape > MAX_SHAPE or v.row > MAX_ROW or v.part > MAX_PART:
+    if (
+        volume.bone > MAX_BONE
+        or volume.shape > MAX_SHAPE
+        or volume.row > MAX_ROW
+        or volume.part > MAX_PART
+    ):
         return False
-    return 0.0 <= v.radius < MAX_RADIUS and all(abs(c) <= MAX_OFFSET for c in (*v.offset, *v.far))
+    return 0.0 <= volume.radius < MAX_RADIUS and all(
+        abs(coordinate) <= MAX_OFFSET for coordinate in (*volume.offset, *volume.far)
+    )
 
 
-def walk_set(ovl: Overlay, va: int) -> VolumeSet | None:
-    """The set at `va`, read as the engine walks it; None where that is not a set, which makes
+def walk_set(ovl: Overlay, address: int) -> VolumeSet | None:
+    """The set at `address`, read as the engine walks it; None where that is not a set, which makes
     this a test of a candidate pointer."""
-    if va not in ovl.initialised:
+    if address not in ovl.initialised:
         return None
     volumes: list[HitVolume] = []
-    for k in range(MAX_SET + 1):
-        v = HitVolume(ovl, va + k * STRIDE)
-        if not _mapped(v):
+    for volume_index in range(MAX_SET + 1):
+        volume = HitVolume(ovl, address + volume_index * STRIDE)
+        if not _mapped(volume):
             return None
-        if v.bone == SENTINEL_BONE:
-            return VolumeSet(va, volumes) if volumes else None
-        if not _attack_volume(v):
+        if volume.bone == SENTINEL_BONE:
+            return VolumeSet(address, volumes) if volumes else None
+        if not _attack_volume(volume):
             return None
-        volumes.append(v)
+        volumes.append(volume)
     return None
 
 
-def volume_table(ovl: Overlay, va: int) -> list[VolumeSet]:
-    """The set pointers from `va` on, up to the first that is not one."""
+def volume_table(ovl: Overlay, address: int) -> list[VolumeSet]:
+    """The set pointers from `address` on, up to the first that is not one."""
     out = []
     data = ovl.initialised
-    while va in data and va + 3 in data:
-        s = walk_set(ovl, ovl.u32(va))
-        if s is None:
+    while address in data and address + 3 in data:
+        volume_set = walk_set(ovl, ovl.u32(address))
+        if volume_set is None:
             break
-        out.append(s)
-        va += 4
+        out.append(volume_set)
+        address += 4
     return out
 
 
@@ -158,25 +165,25 @@ def find_volume_table(ovl: Overlay) -> int | None:
     does not give the table."""
     data = ovl.initialised
     best: tuple[int, int] | None = None
-    start, n = None, 0
-    for va in range(data.start, data.stop - 4, 4):
-        if va + 3 in data and walk_set(ovl, ovl.u32(va)) is not None:
+    start, run_length = None, 0
+    for address in range(data.start, data.stop - 4, 4):
+        if address + 3 in data and walk_set(ovl, ovl.u32(address)) is not None:
             if start is None:
-                start, n = va, 0
-            n += 1
+                start, run_length = address, 0
+            run_length += 1
             continue
-        if start is not None and (best is None or n > best[1]):
-            best = (start, n)
-        start, n = None, 0
-    if start is not None and (best is None or n > best[1]):
-        best = (start, n)
+        if start is not None and (best is None or run_length > best[1]):
+            best = (start, run_length)
+        start, run_length = None, 0
+    if start is not None and (best is None or run_length > best[1]):
+        best = (start, run_length)
     return best[0] if best and best[1] >= MIN_TABLE else None
 
 
 def setter_calls(ovl: Overlay, code: Code | None = None) -> list[int]:
     """The overlay's calls to ATTACK_TABLE_SETTER."""
     code = code or Code(ovl, ovl.text)
-    return [c.site for c in code.calls if c.target == a.ATTACK_TABLE_SETTER and c.link]
+    return [call.site for call in code.calls if call.target == a.ATTACK_TABLE_SETTER and call.link]
 
 
 def _volume_table_va(ovl: Overlay, code: Code, call: int) -> int | None:
@@ -192,28 +199,28 @@ def _volume_table_va(ovl: Overlay, code: Code, call: int) -> int | None:
     return None
 
 
-def _plausible_attack(ovl: Overlay, va: int, n_volumes: int) -> bool:
+def _plausible_attack(ovl: Overlay, address: int, volume_count: int) -> bool:
     try:
-        rec = Attack(ovl, va, 0)
+        rec = Attack(ovl, address, 0)
         raw = rec.raw
     except Unmapped:
         return False
-    return not any(raw) or (rec.volume_set < max(n_volumes, 1) and rec.lead == 0)
+    return not any(raw) or (rec.volume_set < max(volume_count, 1) and rec.lead == 0)
 
 
 def read_attacks(
-    ovl: Overlay, records: int, n_volumes: int, stop: int | None = None
+    ovl: Overlay, records: int, volume_count: int, stop: int | None = None
 ) -> list[Attack]:
     """The records from `records`, up to the first that is not one, or `stop`."""
     out = []
     data = ovl.initialised
-    for i in range(len(data)):
-        va = records + i * RECORD
-        if (stop is not None and va >= stop) or va not in data:
+    for record_index in range(len(data)):
+        address = records + record_index * RECORD
+        if (stop is not None and address >= stop) or address not in data:
             break
-        if not _plausible_attack(ovl, va, n_volumes):
+        if not _plausible_attack(ovl, address, volume_count):
             break
-        out.append(Attack(ovl, va, i))
+        out.append(Attack(ovl, address, record_index))
     return out
 
 
@@ -224,22 +231,22 @@ def tables(ovl: Overlay) -> list[AttackTable]:
     code = Code(ovl, ovl.text)
     handles: dict[int, int | None] = {}
     for call in setter_calls(ovl, code):
-        h = code.constant(call, Gpr.a3)
-        if h is not None and h in data and h not in handles:
-            handles[h] = _volume_table_va(ovl, code, call)
-    starts = sorted({ovl.u32(h) for h in handles if ovl.u32(h) in data})
+        handle = code.constant(call, Gpr.a3)
+        if handle is not None and handle in data and handle not in handles:
+            handles[handle] = _volume_table_va(ovl, code, call)
+    starts = sorted({ovl.u32(handle) for handle in handles if ovl.u32(handle) in data})
     fallback: list[int | None] = []
     out = []
-    for h, vt in handles.items():
-        records = ovl.u32(h)
+    for handle, table_address in handles.items():
+        records = ovl.u32(handle)
         if records not in data:
             continue
-        if vt is None:
+        if table_address is None:
             if not fallback:
                 fallback.append(find_volume_table(ovl))
-            vt = fallback[0]
-        volumes = volume_table(ovl, vt) if vt else []
-        stop = next((r for r in starts if r > records), None)
+            table_address = fallback[0]
+        volumes = volume_table(ovl, table_address) if table_address else []
+        stop = next((start for start in starts if start > records), None)
         attacks = read_attacks(ovl, records, len(volumes), stop)
-        out.append(AttackTable(h, records, vt, attacks, volumes))
+        out.append(AttackTable(handle, records, table_address, attacks, volumes))
     return out

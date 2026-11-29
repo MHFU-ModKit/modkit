@@ -55,8 +55,8 @@ class Parser(argparse.ArgumentParser):
         raise CommandError(f"{message}; usage: {usage(self)}")
 
 
-def usage(p: argparse.ArgumentParser) -> str:
-    return " ".join(p.format_usage().removeprefix("usage: ").split())
+def usage(parser: argparse.ArgumentParser) -> str:
+    return " ".join(parser.format_usage().removeprefix("usage: ").split())
 
 
 Run = Callable[["Shell", argparse.Namespace], "str | None"]
@@ -69,7 +69,9 @@ class Command:
     run: Run
 
 
-SCENES = {int(v): n for n, v in a.table().addresses.items() if n.startswith("SCENE_")}
+SCENES = {
+    int(address): name for name, address in a.table().addresses.items() if name.startswith("SCENE_")
+}
 
 
 class Monster(Entity):
@@ -100,8 +102,8 @@ class Poller:
         while not self._stop.is_set():
             try:
                 self.tick()
-            except Exception as e:
-                self.error = e
+            except Exception as error:
+                self.error = error
                 return
             self._stop.wait(self.period)
 
@@ -111,10 +113,13 @@ class Poller:
 
 
 def table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
-    cells = [list(headers), *([str(c) for c in r] for r in rows)]
-    widths = [max(len(r[i]) for r in cells) for i in range(len(headers))]
-    lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in cells]
-    lines.insert(1, "  ".join("-" * w for w in widths))
+    cells = [list(headers), *([str(cell) for cell in row] for row in rows)]
+    widths = [max(len(row[column]) for row in cells) for column in range(len(headers))]
+    lines = [
+        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+        for row in cells
+    ]
+    lines.insert(1, "  ".join("-" * width for width in widths))
     return "\n".join(lines)
 
 
@@ -123,8 +128,8 @@ def integer(text: str) -> int:
     return int(text, 0)
 
 
-def vec(v: Sequence[float]) -> str:
-    return "(" + ", ".join(f"{c:.1f}" for c in v) + ")"
+def vec(vector: Sequence[float]) -> str:
+    return "(" + ", ".join(f"{component:.1f}" for component in vector) + ")"
 
 
 class Shell(cmd.Cmd):
@@ -159,8 +164,8 @@ class Shell(cmd.Cmd):
     def extracted(self) -> Extracted:
         try:
             return Extracted.find(self.data)
-        except FileNotFoundError as e:
-            raise CommandError(f"{e}; or start the shell with --data") from e
+        except FileNotFoundError as error:
+            raise CommandError(f"{error}; or start the shell with --data") from error
 
     def say(self, text: str) -> None:
         """Print now, for commands that report as they go."""
@@ -169,18 +174,26 @@ class Shell(cmd.Cmd):
 
     def command(self, words: str, help: str, run: Run) -> Parser:
         """Add a command; the caller adds its arguments to the parser returned."""
-        p = Parser(prog=words, description=help, add_help=False)
+        parser = Parser(prog=words, description=help, add_help=False)
         key = tuple(words.split())
-        self.commands[key] = Command(key, p, run)
-        return p
+        self.commands[key] = Command(key, parser, run)
+        return parser
 
     def find(self, tokens: Sequence[str]) -> Command:
         """The command with the longest word path that starts `tokens`."""
         given = tuple(tokens)
-        found = [c for w, c in self.commands.items() if given[: len(w)] == w]
+        found = [
+            command
+            for command_words, command in self.commands.items()
+            if given[: len(command_words)] == command_words
+        ]
         if found:
             return max(found, key=lambda c: len(c.words))
-        near = sorted(" ".join(w) for w in self.commands if w[: len(given)] == given)
+        near = sorted(
+            " ".join(command_words)
+            for command_words in self.commands
+            if command_words[: len(given)] == given
+        )
         hint = f"; one of: {', '.join(near)}" if near else "; try `help`"
         raise CommandError(f"unknown command {' '.join(given)!r}{hint}")
 
@@ -188,10 +201,10 @@ class Shell(cmd.Cmd):
         """Run one command line and return its output; raises CommandError."""
         try:
             tokens = shlex.split(line)
-        except ValueError as e:
-            raise CommandError(str(e)) from e
-        c = self.find(tokens)
-        return c.run(self, c.parser.parse_args(tokens[len(c.words) :]))
+        except ValueError as error:
+            raise CommandError(str(error)) from error
+        command = self.find(tokens)
+        return command.run(self, command.parser.parse_args(tokens[len(command.words) :]))
 
     def onecmd(self, line: str) -> bool:
         line = line.strip()
@@ -204,25 +217,35 @@ class Shell(cmd.Cmd):
             out = self.execute(line)
         except _Quit:
             return True
-        except CommandError as e:
-            out = f"! {e}"
+        except CommandError as error:
+            out = f"! {error}"
         except KeyboardInterrupt:
             out = "! interrupted"
-        except Exception as e:  # a failing command must not end the shell
-            out = f"! {type(e).__name__}: {e}"
+        except Exception as error:  # a failing command must not end the shell
+            out = f"! {type(error).__name__}: {error}"
         if out:
             self.say(out)
         return False
 
     def completenames(self, text: str, *ignored: Any) -> list[str]:
-        return sorted({w[0] for w in self.commands if w[0].startswith(text)})
+        return sorted(
+            {
+                command_words[0]
+                for command_words in self.commands
+                if command_words[0].startswith(text)
+            }
+        )
 
     def completedefault(self, *args: Any) -> list[str]:
         text, line, begidx = args[0], args[1], args[2]
         done = tuple(line[:begidx].split())
-        n = len(done)
-        words = {w[n] for w in self.commands if len(w) > n and w[:n] == done}
-        return sorted(w for w in words if w.startswith(text))
+        done_count = len(done)
+        words = {
+            command_words[done_count]
+            for command_words in self.commands
+            if len(command_words) > done_count and command_words[:done_count] == done
+        }
+        return sorted(command_words for command_words in words if command_words.startswith(text))
 
     def monster(self, slot: int) -> Monster:
         """The entity in registry slot `slot`."""
@@ -232,7 +255,9 @@ class Shell(cmd.Cmd):
         return Monster(entity.mem, entity.base)
 
     def monsters(self) -> dict[int, Monster]:
-        return {k: Monster(e.mem, e.base) for k, e in self.game.monsters().items()}
+        return {
+            slot: Monster(entity.mem, entity.base) for slot, entity in self.game.monsters().items()
+        }
 
     def start(self, name: str, task: Task) -> None:
         self.stop(name)
@@ -271,16 +296,22 @@ class Shell(cmd.Cmd):
 
 
 def _builtins(shell: Shell) -> None:
-    p = shell.command("help", "list the commands, or show one", _help)
-    p.add_argument("command", nargs="*")
-    shell.command("py", "Python with s, game, player, monsters and run(line) preloaded", _py)
-    p = shell.command("watch", "re-run a command every few seconds", _watch)
-    p.add_argument("-n", type=int, default=15, help="times to run it")
-    p.add_argument("-i", type=float, default=1.0, metavar="SEC", help="seconds between runs")
-    p.add_argument("line", nargs=argparse.REMAINDER, metavar="command")
-    p = shell.command("connect", "attach to the game again, as after an emulator restart", _connect)
-    p.add_argument("--port", type=int, help="debugger port (default: the PPSSPP on this machine)")
-    p.add_argument("--host", help="debugger host (default: the last one)")
+    parser = shell.command("help", "list the commands, or show one", _help)
+    parser.add_argument("command", nargs="*")
+    shell.command(
+        "py", "Python with s, game, player, monsters and run(line) preloaded", _run_python
+    )
+    parser = shell.command("watch", "re-run a command every few seconds", _watch)
+    parser.add_argument("-n", type=int, default=15, help="times to run it")
+    parser.add_argument("-i", type=float, default=1.0, metavar="SEC", help="seconds between runs")
+    parser.add_argument("line", nargs=argparse.REMAINDER, metavar="command")
+    parser = shell.command(
+        "connect", "attach to the game again, as after an emulator restart", _connect
+    )
+    parser.add_argument(
+        "--port", type=int, help="debugger port (default: the PPSSPP on this machine)"
+    )
+    parser.add_argument("--host", help="debugger host (default: the last one)")
     shell.command("quit", "leave", _quit)
     shell.command("exit", "leave", _quit)
 
@@ -289,13 +320,14 @@ def _help(shell: Shell, args: argparse.Namespace) -> str:
     if args.command:
         return shell.find(args.command).parser.format_help().rstrip()
     rows = [
-        (usage(c.parser), c.parser.description or "") for _, c in sorted(shell.commands.items())
+        (usage(command.parser), command.parser.description or "")
+        for _, command in sorted(shell.commands.items())
     ]
-    width = max(len(u) for u, _ in rows)
-    return "\n".join(f"  {u.ljust(width)}  {h}" for u, h in rows)
+    width = max(len(usage_text) for usage_text, _ in rows)
+    return "\n".join(f"  {usage_text.ljust(width)}  {help_text}" for usage_text, help_text in rows)
 
 
-def _py(shell: Shell, args: argparse.Namespace) -> None:
+def _run_python(shell: Shell, args: argparse.Namespace) -> None:
     namespace = {
         "s": shell.session,
         "game": shell.game,
@@ -316,14 +348,14 @@ def _watch(shell: Shell, args: argparse.Namespace) -> None:
     if not args.line:
         raise CommandError(f"which command? usage: {usage(shell.commands['watch',].parser)}")
     line = shlex.join(args.line)
-    for i in range(args.n):
+    for iteration in range(args.n):
         try:
             out = shell.execute(line)
-        except CommandError as e:
-            out = f"! {e}"
+        except CommandError as error:
+            out = f"! {error}"
         clear = CLEAR_SCREEN if shell.stdout.isatty() else ""
-        shell.say(f"{clear}watch [{i + 1}/{args.n}] {line}\n{out or ''}")
-        if i + 1 < args.n:
+        shell.say(f"{clear}watch [{iteration + 1}/{args.n}] {line}\n{out or ''}")
+        if iteration + 1 < args.n:
             shell.session.sleep(args.i)
 
 

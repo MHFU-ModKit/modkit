@@ -42,16 +42,24 @@ def clip_id(stream: int, slot: int) -> int:
 def moveset(anim: bytes) -> dict[int, Clip]:
     """A donor's clips by MHP3rd motion id (`clip_id`), every stream of its animation file."""
     out = {}
-    for s, stream in enumerate(p3rd.Anim.from_bytes(anim).streams):
+    for stream_index, stream in enumerate(p3rd.Anim.from_bytes(anim).streams):
         for slot, clip in enumerate(stream):
             if clip is not None:
-                out[clip_id(s, slot)] = clip
+                out[clip_id(stream_index, slot)] = clip
     return out
 
 
 def frames(clip: Clip) -> int:
     """The last keyframe: a clip's length."""
-    return max((k.frame for t in clip.tracks for c in t.channels for k in c.keyframes), default=0)
+    return max(
+        (
+            keyframe.frame
+            for track in clip.tracks
+            for channel in track.channels
+            for keyframe in channel.keyframes
+        ),
+        default=0,
+    )
 
 
 def cut(clip: Clip, start: int, length: int) -> Clip:
@@ -64,7 +72,9 @@ def cut(clip: Clip, start: int, length: int) -> Clip:
     have = frames(clip)
     if start < 0 or length < 1 or end > have:
         raise ValueError(f"frames {start}..{end} are not within the clip's {have}")
-    tracks = [Track([_cut(c, start, end) for c in t.channels]) for t in clip.tracks]
+    tracks = [
+        Track([_cut(channel, start, end) for channel in track.channels]) for track in clip.tracks
+    ]
     if clip.loop and end == have:
         return Clip(tracks, clip.loop, max(0.0, clip.loop_start - start))
     return Clip(tracks)
@@ -75,68 +85,92 @@ def _cut(channel: Channel, start: int, end: int) -> Channel:
     if not keys:
         return Channel(channel.bit, [])
 
-    def edge(f: int) -> Keyframe:
-        ease = (slope_at(keys, f, left=True), slope_at(keys, f, left=False))
-        return Keyframe(*(s16(x) for x in (value_at(keys, f), f - start, *ease)))
+    def edge(frame: int) -> Keyframe:
+        ease = (slope_at(keys, frame, left=True), slope_at(keys, frame, left=False))
+        return Keyframe(*(s16(x) for x in (value_at(keys, frame), frame - start, *ease)))
 
-    inner = [k._replace(frame=k.frame - start) for k in keys if start < k.frame < end]
+    inner = [
+        keyframe._replace(frame=keyframe.frame - start)
+        for keyframe in keys
+        if start < keyframe.frame < end
+    ]
     return Channel(channel.bit, [edge(start), *sorted(inner, key=_frame), edge(end)])
 
 
-def _frame(k: Keyframe) -> int:
-    return k.frame
+def _frame(keyframe: Keyframe) -> int:
+    return keyframe.frame
 
 
 def s16(x: float) -> int:
     """`x` rounded to a keyframe word."""
-    v = round(x)
-    if not -0x8000 <= v <= 0x7FFF:
+    rounded = round(x)
+    if not -0x8000 <= rounded <= 0x7FFF:
         raise ValueError(f"{x:.0f} does not fit a keyframe")
-    return v
+    return rounded
 
 
-def _segment(keys: Sequence[Keyframe], f: float, left: bool) -> tuple[Keyframe, Keyframe] | None:
-    """The keys around `f`, the one ending at `f` when `left`; None outside them, where the
+def _segment(
+    keys: Sequence[Keyframe], frame: float, left: bool
+) -> tuple[Keyframe, Keyframe] | None:
+    """The keys around `frame`, the one ending at `frame` when `left`; None outside them, where the
     channel holds."""
-    ks = sorted(keys, key=_frame)
-    for k0, k1 in zip(ks, ks[1:], strict=False):
-        inside = k0.frame < f <= k1.frame if left else k0.frame <= f < k1.frame
-        if inside and k1.frame > k0.frame:
-            return k0, k1
+    ordered = sorted(keys, key=_frame)
+    for key_before, key_after in zip(ordered, ordered[1:], strict=False):
+        inside = (
+            key_before.frame < frame <= key_after.frame
+            if left
+            else key_before.frame <= frame < key_after.frame
+        )
+        if inside and key_after.frame > key_before.frame:
+            return key_before, key_after
     return None
 
 
-def value_at(keys: Sequence[Keyframe], f: float) -> float:
-    """A channel's raw value at frame `f` (`fk.spline`), held before its first key and after its
+def value_at(keys: Sequence[Keyframe], frame: float) -> float:
+    """A channel's raw value at frame `frame` (`fk.spline`), held before its first key and after its
     last."""
-    ks = sorted(keys, key=_frame)
-    if f <= ks[0].frame:
-        return float(ks[0].value)
-    if f >= ks[-1].frame:
-        return float(ks[-1].value)
-    seg = _segment(ks, f, left=False)
+    ordered = sorted(keys, key=_frame)
+    if frame <= ordered[0].frame:
+        return float(ordered[0].value)
+    if frame >= ordered[-1].frame:
+        return float(ordered[-1].value)
+    seg = _segment(ordered, frame, left=False)
     assert seg is not None
-    k0, k1 = seg
-    return float(spline(f, k0.frame, k0.value, k0.ease_out, k1.frame, k1.value, k1.ease_in))
+    key_before, key_after = seg
+    return float(
+        spline(
+            frame,
+            key_before.frame,
+            key_before.value,
+            key_before.ease_out,
+            key_after.frame,
+            key_after.value,
+            key_after.ease_in,
+        )
+    )
 
 
-def slope_at(keys: Sequence[Keyframe], f: float, *, left: bool) -> float:
-    """A channel's slope at `f` from the left or the right, raw units per frame: a key's own
+def slope_at(keys: Sequence[Keyframe], frame: float, *, left: bool) -> float:
+    """A channel's slope at `frame` from the left or the right, raw units per frame: a key's own
     ease there, 0 where the channel holds."""
-    seg = _segment(keys, f, left)
+    seg = _segment(keys, frame, left)
     if seg is None:
         return 0.0
-    k0, k1 = seg
-    if f == k0.frame:
-        return float(k0.ease_out)
-    if f == k1.frame:
-        return float(k1.ease_in)
-    span = k1.frame - k0.frame
-    s = (f - k0.frame) / span
+    key_before, key_after = seg
+    if frame == key_before.frame:
+        return float(key_before.ease_out)
+    if frame == key_after.frame:
+        return float(key_after.ease_in)
+    span = key_after.frame - key_before.frame
+    fraction = (frame - key_before.frame) / span
     return (
-        (k0.value * (6 * s * s - 6 * s) + k1.value * (6 * s - 6 * s * s)) / span
-        + k0.ease_out * (3 * s * s - 4 * s + 1)
-        + k1.ease_in * (3 * s * s - 2 * s)
+        (
+            key_before.value * (6 * fraction * fraction - 6 * fraction)
+            + key_after.value * (6 * fraction - 6 * fraction * fraction)
+        )
+        / span
+        + key_before.ease_out * (3 * fraction * fraction - 4 * fraction + 1)
+        + key_after.ease_in * (3 * fraction * fraction - 2 * fraction)
     )
 
 
@@ -144,10 +178,10 @@ def filled(anim: AnimPack) -> list[int]:
     """Every executor entry some stream fills."""
     return sorted(
         {
-            entry_of(si, i)
-            for si, s in enumerate(anim.streams)
-            for i, c in enumerate(s)
-            if c is not None
+            entry_of(stream_index, slot)
+            for stream_index, stream in enumerate(anim.streams)
+            for slot, clip in enumerate(stream)
+            if clip is not None
         }
     )
 
@@ -158,7 +192,7 @@ def split(clip: Clip, streams: Sequence[int]) -> dict[int, Clip]:
     if len(clip.tracks) != len(streams):
         raise ValueError(f"{len(clip.tracks)} tracks for {len(streams)} joints")
     return {
-        part: Clip([clip.tracks[j] for j in joints], clip.loop, clip.loop_start)
+        part: Clip([clip.tracks[joint] for joint in joints], clip.loop, clip.loop_start)
         for part, joints in part_joints(streams).items()
     }
 
@@ -173,35 +207,40 @@ def put(anim: fu.Anim, slot: int, clip: Clip, skeleton: Skeleton) -> fu.Anim:
     its joints. A track `clip` leaves empty where the part's own is keyed plays `rest` instead:
     an empty track collapses its joint's geometry. Raises ValueError where `clip` keys a joint
     whose part does not play `slot`."""
-    streams = [b.stream for b in skeleton.bones]
+    streams = [bone.stream for bone in skeleton.bones]
     whole = rig_clip(anim, slot, skeleton)
     span = frames(clip) or _MIN_SPAN
     retimed = whole is not None and (clip.loop, clip.loop_start) != (whole.loop, whole.loop_start)
-    out = [list(s) for s in anim.streams]
+    out = [list(stream) for stream in anim.streams]
     joints = part_joints(streams)
     for part, new in split(clip, streams).items():
         native = part_clip(anim, part, slot)
         if native is None:
-            keyed = [j for j, t in zip(joints[part], new.tracks, strict=True) if t.channels]
+            keyed = [
+                joint
+                for joint, track in zip(joints[part], new.tracks, strict=True)
+                if track.channels
+            ]
             if keyed:
                 raise ValueError(
                     f"slot {slot}: joints {keyed} are keyed, but their part does not play it"
                 )
             continue
         tracks = list(native.tracks)
-        for i, track in enumerate(new.tracks):
-            if i < len(tracks):
-                emptied = not track.channels and tracks[i].channels
-                tracks[i] = rest(span) if emptied else track
+        for track_index, track in enumerate(new.tracks):
+            if track_index < len(tracks):
+                emptied = not track.channels and tracks[track_index].channels
+                tracks[track_index] = rest(span) if emptied else track
             elif track.channels:
                 raise ValueError(
-                    f"slot {slot}: joint {joints[part][i]} is keyed, but its part's clip has "
+                    f"slot {slot}: joint {joints[part][track_index]} is keyed, but its part's clip "
+                    "has "
                     f"{len(tracks)} tracks"
                 )
         loop = (clip.loop, clip.loop_start) if retimed else (native.loop, native.loop_start)
         if tracks != native.tracks or loop != (native.loop, native.loop_start):
-            si, i = entry_slot(part, slot)
-            out[si][i] = Clip(tracks, *loop)
+            stream_index, slot_index = entry_slot(part, slot)
+            out[stream_index][slot_index] = Clip(tracks, *loop)
     return fu.Anim(out, anim.tail)
 
 
@@ -231,16 +270,17 @@ def build(
     keeps the host's clips with `keep_host` (they fit the host's rig only), else stays empty."""
     if any(width < 0 for width in streams):
         raise ValueError(f"negative stream width in {list(streams)}")
-    for k, width in enumerate(streams):
-        si = PART_STREAMS * k
-        if width and not any(c is not None for c in _stream(host, si)):
-            raise ValueError(f"part {k} plays stream {si}, where the host has no clip")
+    for part, width in enumerate(streams):
+        stream_index = PART_STREAMS * part
+        if width and not any(clip is not None for clip in _stream(host, stream_index)):
+            raise ValueError(f"part {part} plays stream {stream_index}, where the host has no clip")
     if not layout:
         raise ValueError("the layout places no clip")
-    part_of = [k for k, width in enumerate(streams) for _ in range(width)]
+    part_of = [part for part, width in enumerate(streams) for _ in range(width)]
     parts: dict[int, dict[int, Clip]] = {}
     out: list[list[Clip | None]] = [
-        list(s) if keep_host else [None for _ in s] for s in host.streams
+        list(host_stream) if keep_host else [None for _ in host_stream]
+        for host_stream in host.streams
     ]
     for entry, cid in sorted(layout.items()):
         clip = clips.get(cid)
@@ -249,13 +289,16 @@ def build(
         if id(clip) not in parts:
             tracks = _joint_tracks(clip, len(part_of), track_of)
             parts[id(clip)] = split(Clip(tracks, clip.loop, clip.loop_start), part_of)
-        for k, width in enumerate(streams):
-            si, slot = entry_slot(k, entry)
+        for part, width in enumerate(streams):
+            stream_index, slot = entry_slot(part, entry)
             if not width:
                 continue
-            if slot >= len(_stream(host, si)):
-                raise ValueError(f"entry {entry}: stream {si} has {len(_stream(host, si))} slots")
-            out[si][slot] = parts[id(clip)][k]
+            if slot >= len(_stream(host, stream_index)):
+                raise ValueError(
+                    f"entry {entry}: stream {stream_index} has {len(_stream(host, stream_index))} "
+                    "slots"
+                )
+            out[stream_index][slot] = parts[id(clip)][part]
     return fu.Anim(out)
 
 
@@ -274,15 +317,17 @@ def pelvis(
     for clip in clips:
         if clip is None:
             continue
-        for i, track in enumerate(clip.tracks):
+        for track_index, track in enumerate(clip.tracks):
             for channel in track.channels:
                 if channel.bit == _LOC_Y and channel.keyframes:
-                    mean = sum(abs(k.value) for k in channel.keyframes) / len(channel.keyframes)
-                    score[i] = score.get(i, 0.0) + mean
+                    mean = sum(abs(keyframe.value) for keyframe in channel.keyframes) / len(
+                        channel.keyframes
+                    )
+                    score[track_index] = score.get(track_index, 0.0) + mean
     if not score:
         return None
     if bone_of_track and parents:
-        placed = [t for t in score if t in bone_of_track]
+        placed = [track_index for track_index in score if track_index in bone_of_track]
         if placed:
             return min(placed, key=lambda t: (_depth(bone_of_track[t], parents), t))
     return max(score, key=score.__getitem__)
@@ -302,7 +347,7 @@ def lift(clips: Mapping[int, Clip], units: float, track: int) -> dict[int, Clip]
             continue
         if id(clip) not in done:
             tracks = list(clip.tracks)
-            tracks[track] = Track([_lifted(c, raw) for c in tracks[track].channels])
+            tracks[track] = Track([_lifted(channel, raw) for channel in tracks[track].channels])
             done[id(clip)] = Clip(tracks, clip.loop, clip.loop_start)
         out[key] = done[id(clip)]
     return out
@@ -311,7 +356,10 @@ def lift(clips: Mapping[int, Clip], units: float, track: int) -> dict[int, Clip]
 def _lifted(channel: Channel, raw: int) -> Channel:
     if channel.bit != _LOC_Y:
         return channel
-    keys = [k._replace(value=max(-0x8000, min(0x7FFF, k.value + raw))) for k in channel.keyframes]
+    keys = [
+        keyframe._replace(value=max(-0x8000, min(0x7FFF, keyframe.value + raw)))
+        for keyframe in channel.keyframes
+    ]
     return Channel(channel.bit, keys)
 
 
@@ -323,13 +371,22 @@ def _joint_tracks(
     span = frames(clip)
     span = span if span > 0 else _MIN_SPAN
     out = []
-    for j in range(joints):
-        t = j if track_of is None else track_of.get(j)
-        if t is None or not 0 <= t < len(clip.tracks):
+    for joint in range(joints):
+        track_index = joint if track_of is None else track_of.get(joint)
+        if track_index is None or not 0 <= track_index < len(clip.tracks):
             out.append(rest(span))
             continue
-        channels = [c for c in clip.tracks[t].channels if not c.bit & ~_PLAYABLE]
-        out.append(Track([Channel(c.bit, list(c.keyframes)) for c in sorted(channels, key=_bit)]))
+        channels = [
+            channel for channel in clip.tracks[track_index].channels if not channel.bit & ~_PLAYABLE
+        ]
+        out.append(
+            Track(
+                [
+                    Channel(channel.bit, list(channel.keyframes))
+                    for channel in sorted(channels, key=_bit)
+                ]
+            )
+        )
     return out
 
 

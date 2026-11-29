@@ -21,19 +21,19 @@ class Binary(Image):
         self.sections = {".data": data} if data else {}
 
 
-def em(starts):
+def species_binary(starts):
     """16 words of overlay text with a function at each of `starts` (word indices)."""
     words = [asm.NOP] * 16
-    for i in starts:
-        words[i] = PROLOGUE
-        if i:
-            words[i - 2] = asm.RET
+    for word_index in starts:
+        words[word_index] = PROLOGUE
+        if word_index:
+            words[word_index - 2] = asm.RET
     return Binary(words, EM)
 
 
 def engine():
     task = Binary([asm.NOP] * 16, TASK)
-    base = [TASK + 4 * (k % 16) for k in range(abi.ENTITY_SLOTS)]
+    base = [TASK + 4 * (index % 16) for index in range(abi.ENTITY_SLOTS)]
     one = list(base)
     one[3], one[5] = EM, EM + 16  # overrides slots 3 and 5 into em(0, 4)
     two = list(base)
@@ -41,22 +41,29 @@ def engine():
     words = [asm.NOP] * 8 + [0, 0, *one, 0, 0, *two, 0]
     end = EBOOT + 4 * len(words)
     eboot = Binary(words, EBOOT, range(EBOOT, EBOOT + 32), range(EBOOT + 32, end))
-    ems = {1: em([0, 4]), 2: em([8, 11])}
+    ems = {1: species_binary([0, 4]), 2: species_binary([8, 11])}
     return abi.Engine(eboot, task, Binary([asm.NOP], SUB), ems)
 
 
 def test_vtables():
-    e = engine()
-    first, second = e.vtables
+    task_engine = engine()
+    first, second = task_engine.vtables
     assert first.va == EBOOT + 32 and len(first.slots) == abi.ENTITY_SLOTS
     assert second.va == first.va + abi.offset(abi.ENTITY_SLOTS)
-    assert {s: o.vtable for s, o in e.owners.items()} == {1: first, 2: second}
-    assert e.owners[1].score == 1.0 > e.owners[1].second
-    kinds = {x.index: x.kind for x in e.interface()}
+    assert {species: owner.vtable for species, owner in task_engine.owners.items()} == {
+        1: first,
+        2: second,
+    }
+    assert task_engine.owners[1].score == 1.0 > task_engine.owners[1].second
+    kinds = {x.index: x.kind for x in task_engine.interface()}
     assert (kinds[3], kinds[5], kinds[7], kinds[0]) == ("mandatory", "optional", "optional", "base")
-    slot5 = e.interface()[5]
+    slot5 = task_engine.interface()[5]
     assert slot5.overrides == (1,) and slot5.inherited == (TASK + 20,)
-    assert e.zone(EM + 4) == "em" and e.zone(TASK) == "game_task" and e.zone(1) is None
+    assert (
+        task_engine.zone(EM + 4) == "em"
+        and task_engine.zone(TASK) == "game_task"
+        and task_engine.zone(1) is None
+    )
 
 
 def test_vptr_stores_and_slots():
@@ -78,21 +85,23 @@ def test_vptr_stores_and_slots():
         ],
         TASK,
     )
-    c = Code(code, code.text)
-    assert abi._vptr_stores(c, c.text) == [(EBOOT + 0x20, TASK + 12)]
-    (call,) = [x for x in c.calls if x.site == TASK + 36]
+    code_image = Code(code, code.text)
+    assert abi._vptr_stores(code_image, code_image.text) == [(EBOOT + 0x20, TASK + 12)]
+    (call,) = [x for x in code_image.calls if x.site == TASK + 36]
     assert call.slot == 0x88
 
 
 def test_game(game):
-    e = abi.Engine.load(game)
-    assert list(e.owners) == list(files.EM_SPECIES)
-    assert all(o.score > o.second for o in e.owners.values())
-    slots = e.interface()
+    game_engine = abi.Engine.load(game)
+    assert list(game_engine.owners) == list(files.EM_SPECIES)
+    assert all(owner.score > owner.second for owner in game_engine.owners.values())
+    slots = game_engine.interface()
     assert abi.offset(32) == 0x88 and slots[32].kind == "mandatory"  # enter_action
-    factory = e.factory()
-    assert all(factory[s] == s for s in files.EM_SPECIES)
+    factory = game_engine.factory()
+    assert all(factory[species] == species for species in files.EM_SPECIES)
     assert set(factory.values()) == set(files.EM_SPECIES)
-    installed = e.classes(75)
-    assert installed and all(va in e.eboot.sections[".data"] for va in installed)
-    assert e.dispatches(32)
+    installed = game_engine.classes(75)
+    assert installed and all(
+        address in game_engine.eboot.sections[".data"] for address in installed
+    )
+    assert game_engine.dispatches(32)

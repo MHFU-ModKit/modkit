@@ -9,16 +9,18 @@ from mhp_formats import pmo as fu
 from mhp_formats.p3rd.pmo import Mesh, Pmo
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Block, BoneSlot, Group, Material
-from mhp_formats.psp.ge import Command, Op, Prim
+from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import BITS8, BITS16, VertexType, Vertices, quantize_vertices
 
-VT = VertexType(texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=3)
+VERTEX_TYPE = VertexType(
+    texture=BITS16, normal=BITS8, position=BITS16, weight=BITS8, weight_count=3
+)
 QUAD = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0)]
 
 
 def _quad(scale: float) -> Block:
     vertices = quantize_vertices(
-        VT,
+        VERTEX_TYPE,
         [(x * scale, y, z * scale) for x, y, z in QUAD],
         (4.0, 4.0, 4.0),
         normals=[(0.0, 1.0, 0.0)] * 4,
@@ -30,13 +32,21 @@ def _quad(scale: float) -> Block:
 
 def _strips() -> Block:
     """MHP3rd's unindexed shape: one strip per VADDR, each from its own run of the buffer."""
-    vt = VertexType(position=BITS16)
-    commands = [Command(Op.ORIGIN), Command(Op.BASE), Command(Op.VADDR)]
-    commands += [Command(Op.VTYPE, vt.to_word()), Command(Op.FFACE)]
-    commands += [Command.prim(Prim.TRIANGLE_STRIP, 4), Command(Op.VADDR, 4), Command(Op.FFACE, 1)]
-    commands += [Command.prim(Prim.TRIANGLE_STRIP, 3), Command(Op.OFFSETADDR), Command(Op.RET)]
-    positions = [(i, 0, i % 2) for i in range(7)]
-    return Block(commands, Vertices(vt, position=positions))  # type: ignore[arg-type]
+    vtype = VertexType(position=BITS16)
+    commands = [Command(Opcode.ORIGIN), Command(Opcode.BASE), Command(Opcode.VADDR)]
+    commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
+    commands += [
+        Command.prim(Prim.TRIANGLE_STRIP, 4),
+        Command(Opcode.VADDR, 4),
+        Command(Opcode.FFACE, 1),
+    ]
+    commands += [
+        Command.prim(Prim.TRIANGLE_STRIP, 3),
+        Command(Opcode.OFFSETADDR),
+        Command(Opcode.RET),
+    ]
+    positions = [(index, 0, index % 2) for index in range(7)]
+    return Block(commands, Vertices(vtype, position=positions))  # type: ignore[arg-type]
 
 
 def _model(**kwargs: object) -> Pmo:
@@ -45,7 +55,7 @@ def _model(**kwargs: object) -> Pmo:
     first = Mesh([Group(_quad(1.0), 0, [BoneSlot(0, 1), BoneSlot(1, 2), BoneSlot(2, 3)])], [0])
     first.scale = (4.0, 4.0, 4.0)
     kwargs.setdefault("remap_table", False)
-    materials = [Material(texture=i) for i in range(3)]
+    materials = [Material(texture=texture_index) for texture_index in range(3)]
     return Pmo([first, second], materials, (4.0, 4.0, 4.0), 3.5, **kwargs)  # type: ignore[arg-type]
 
 
@@ -75,7 +85,7 @@ def test_views():
     assert pmo.positions(2)[3] == (0.25, 0.0, 0.25)
     assert pmo.triangles(1) == [(0, 1, 2), (2, 1, 3), (5, 4, 6)]
     assert pmo.influences(2)[0] == [(1, 0.5), (2, 0.25), (3, 0.25)]
-    assert Pmo.from_bytes(pmo.to_bytes()).groups()[1].block.commands[6] == Command(Op.VADDR, 4)
+    assert Pmo.from_bytes(pmo.to_bytes()).groups()[1].block.commands[6] == Command(Opcode.VADDR, 4)
     plain = Pmo([fu.Mesh([Group(_quad(1.0))], [0])], [Material()], scale=(8.0, 8.0, 8.0))
     assert plain.scale_of(0) == (8.0, 8.0, 8.0)
 
@@ -134,8 +144,8 @@ def _walk(path: Path, name: str, data: bytes):
         companion = path.with_name(f"file_{number + 1:05d}.bin")
         yield name, data, companion.read_bytes() if Pmo.needs_geometry(data) else None
     elif Pac.sniff(data):
-        for i, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(path, f"{name}[{i}]", entry)
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from _walk(path, f"{name}[{index}]", entry)
 
 
 def test_round_trip_mhp3rd(mhp3rd_data):
@@ -155,5 +165,11 @@ def test_brute(mhp3rd_data):
     pmo = Pmo.from_bytes(data, (mhp3rd_data / "file_05249.bin").read_bytes())
     assert pmo.external and not pmo.remap_table
     assert (len(pmo.meshes), len(pmo.groups()), len(pmo.materials)) == (16, 88, 24)
-    bones = {b for g in range(88) for row in pmo.influences(g) for b, w in row if w}
+    bones = {
+        bone
+        for group_index in range(88)
+        for row in pmo.influences(group_index)
+        for bone, weight in row
+        if weight
+    }
     assert (min(bones), max(bones)) == (1, 45)

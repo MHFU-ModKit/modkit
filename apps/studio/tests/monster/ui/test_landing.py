@@ -14,89 +14,93 @@ from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.studio import Studio
 
 
-def shown(cls: Any, ws: MonsterWorkspace, qtbot: Any) -> Any:
-    p = cls(ws, Studio([ws]))
-    qtbot.addWidget(p)
-    p.resize(320, 260)
-    p.show()
-    qtbot.waitExposed(p)
-    p.sync()
-    return p
+def shown(cls: Any, workspace: MonsterWorkspace, qtbot: Any) -> Any:
+    panel = cls(workspace, Studio([workspace]))
+    qtbot.addWidget(panel)
+    panel.resize(320, 260)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel.sync()
+    return panel
 
 
-def finding(ws: MonsterWorkspace, code: str) -> Finding:
-    assert ws.doc is not None
-    return next(f for f in ws.doc.findings() if f.code == code)
+def finding(workspace: MonsterWorkspace, code: str) -> Finding:
+    assert workspace.doc is not None
+    return next(finding for finding in workspace.doc.findings() if finding.code == code)
 
 
 def test_an_unnamed_part_lands_on_its_name(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    ws = workspace
-    f = finding(ws, "HURTBOX_PART_UNNAMED")
-    assert f.target == ("hurtbox", 1) and f.focus == V.PART_NAME
-    p = shown(PartsPanel, ws, qtbot)
-    ws.reveal(f.target, f.focus)
-    assert ws.take_focus() == "Parts" and ws.selected_part == 2
-    p.sync()
-    assert ws.landing == "" and p.name_row.isVisibleTo(p)
-    qtbot.waitUntil(lambda: p.focusWidget() is p.part_name)
+    monster_workspace = workspace
+    found_finding = finding(monster_workspace, "HURTBOX_PART_UNNAMED")
+    assert found_finding.target == ("hurtbox", 1) and found_finding.focus == V.PART_NAME
+    panel = shown(PartsPanel, monster_workspace, qtbot)
+    monster_workspace.reveal(found_finding.target, found_finding.focus)
+    assert monster_workspace.take_focus() == "Parts" and monster_workspace.selected_part == 2
+    panel.sync()
+    assert monster_workspace.landing == "" and panel.name_row.isVisibleTo(panel)
+    qtbot.waitUntil(lambda: panel.focusWidget() is panel.part_name)
 
 
 def test_a_part_0_hurtbox_lands_on_part_0(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    ws = workspace
-    assert ws.part_session is not None and ws.doc is not None
-    i = ws.part_session.add_volume(Hurtbox(bone=1, radius=5.0, part=0))
-    f = next(f for f in ws.doc.findings() if f.target == ("hurtbox", i))
-    assert f.code == "HURTBOX_PART_UNNAMED"
-    shown(PartsPanel, ws, qtbot)
-    ws.reveal(f.target, f.focus)
-    assert ws.take_focus() == "Parts" and ws.selected_part == 0
+    monster_workspace = workspace
+    assert monster_workspace.part_session is not None and monster_workspace.doc is not None
+    index = monster_workspace.part_session.add_volume(Hurtbox(bone=1, radius=5.0, part=0))
+    finding = next(
+        finding
+        for finding in monster_workspace.doc.findings()
+        if finding.target == ("hurtbox", index)
+    )
+    assert finding.code == "HURTBOX_PART_UNNAMED"
+    shown(PartsPanel, monster_workspace, qtbot)
+    monster_workspace.reveal(finding.target, finding.focus)
+    assert monster_workspace.take_focus() == "Parts" and monster_workspace.selected_part == 0
 
 
 def test_a_group_over_capacity_lands_on_its_row(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    ws = workspace
-    sess = ws.attack_session
+    monster_workspace = workspace
+    sess = monster_workspace.attack_session
     assert sess is not None
     for _ in range(2):
         sess.add_volume(Hitbox(bone=1, radius=5.0, set=2))
-    f = finding(ws, "HITBOX_OVER_CAPACITY")
-    assert f.target == ("set", 2) and f.focus == V.HIT_GROUP
-    p = shown(HitboxesPanel, ws, qtbot)
-    ws.reveal(f.target, f.focus)
-    assert ws.selected_set == 2 and ws.attacks_source == "port"
-    p.sync()
-    row = p.sets.currentRow()
-    assert row >= 0 and p.sets.item(row, 0).text() == "2"
-    qtbot.waitUntil(lambda: p.focusWidget() is p.sets)
+    found_finding = finding(monster_workspace, "HITBOX_OVER_CAPACITY")
+    assert found_finding.target == ("set", 2) and found_finding.focus == V.HIT_GROUP
+    panel = shown(HitboxesPanel, monster_workspace, qtbot)
+    monster_workspace.reveal(found_finding.target, found_finding.focus)
+    assert monster_workspace.selected_set == 2 and monster_workspace.attacks_source == "port"
+    panel.sync()
+    row = panel.sets.currentRow()
+    assert row >= 0 and panel.sets.item(row, 0).text() == "2"
+    qtbot.waitUntil(lambda: panel.focusWidget() is panel.sets)
 
 
 def test_an_empty_attack_opens_more(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    ws = workspace
-    assert ws.attack_session is not None
-    ws.attack_session.set_attack(7, power=None)
-    f = finding(ws, "ATTACK_EMPTY")
-    p = shown(HitboxesPanel, ws, qtbot)
-    ws.reveal(f.target, f.focus)
-    assert ws.selected_set == 3, "the base monster's group for attack 7"
-    p.sync()
-    assert p.more.toggle.isChecked() and p.records.rowCount() == 1
-    qtbot.waitUntil(lambda: p.focusWidget() is p.records)
+    monster_workspace = workspace
+    assert monster_workspace.attack_session is not None
+    monster_workspace.attack_session.set_attack(7, power=None)
+    found_finding = finding(monster_workspace, "ATTACK_EMPTY")
+    panel = shown(HitboxesPanel, monster_workspace, qtbot)
+    monster_workspace.reveal(found_finding.target, found_finding.focus)
+    assert monster_workspace.selected_set == 3, "the base monster's group for attack 7"
+    panel.sync()
+    assert panel.more.toggle.isChecked() and panel.records.rowCount() == 1
+    qtbot.waitUntil(lambda: panel.focusWidget() is panel.records)
 
 
 def test_a_joint_off_the_rig_lands_on_the_joint(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    ws = workspace
-    f = finding(ws, "HURTBOX_BONE_RANGE")
-    p = shown(PartsPanel, ws, qtbot)
-    ws.reveal(f.target, f.focus)
-    p.sync()
-    assert p.form_box.isVisibleTo(p)
-    qtbot.waitUntil(lambda: p.focusWidget() is p.form.bone)
+    monster_workspace = workspace
+    found_finding = finding(monster_workspace, "HURTBOX_BONE_RANGE")
+    panel = shown(PartsPanel, monster_workspace, qtbot)
+    monster_workspace.reveal(found_finding.target, found_finding.focus)
+    panel.sync()
+    assert panel.form_box.isVisibleTo(panel)
+    qtbot.waitUntil(lambda: panel.focusWidget() is panel.form.bone)
 
 
 def test_a_clip_finding_lands_on_its_name(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    ws = workspace
-    p = shown(ClipsPanel, ws, qtbot)
-    ws.reveal(("clips", "walk"), V.CLIP_NAME)
-    assert ws.take_focus() == "Clips" and ws.edit_slot == 1
-    p.sync()
-    assert ws.landing == "" and p.name.text() == "walk"
-    qtbot.waitUntil(lambda: p.focusWidget() is p.name)
+    monster_workspace = workspace
+    panel = shown(ClipsPanel, monster_workspace, qtbot)
+    monster_workspace.reveal(("clips", "walk"), V.CLIP_NAME)
+    assert monster_workspace.take_focus() == "Clips" and monster_workspace.edit_slot == 1
+    panel.sync()
+    assert monster_workspace.landing == "" and panel.name.text() == "walk"
+    qtbot.waitUntil(lambda: panel.focusWidget() is panel.name)

@@ -48,20 +48,20 @@ def nop():
     return edit.insn("nop")
 
 
-def native(p):
+def native(program):
     """Give a program the ids, addresses and closes a lift has."""
-    for k, n in enumerate(p.nodes()):
-        n.id = n.id or f"n{k}"
-    img = asm.assemble(p)
-    for it in p.items:
-        if not isinstance(it, ir.Blob):
-            it.va = BASE + img.items[it.name][0]
-    for n in p.nodes():
-        n.pc = BASE + img.nodes[n.id][0]
-        if isinstance(n, ir.Block):
-            n.close = BASE + img.closes[n.id]
-    p.end = BASE + len(img.data)
-    return p
+    for position, node in enumerate(program.nodes()):
+        node.id = node.id or f"n{position}"
+    img = asm.assemble(program)
+    for item in program.items:
+        if not isinstance(item, ir.Blob):
+            item.va = BASE + img.items[item.name][0]
+    for node in program.nodes():
+        node.pc = BASE + img.nodes[node.id][0]
+        if isinstance(node, ir.Block):
+            node.close = BASE + img.closes[node.id]
+    program.end = BASE + len(img.data)
+    return program
 
 
 def build(routines, headers=None, data=()):
@@ -70,14 +70,18 @@ def build(routines, headers=None, data=()):
     headers = headers or {"h0": {"base": [next(iter(routines))]}}
     items = [ir.Routine(name, body) for name, body in routines.items()]
     items += [ir.Data(name, b"\x00\x00", {name: 0}) for name in data]
-    for k, (name, lists) in enumerate(headers.items()):
+    for position, (name, lists) in enumerate(headers.items()):
         fields = [None] * FIRST_DEEP
-        for lst, entries in lists.items():
-            at = LISTS[lst] if lst in LISTS else FIRST_DEEP + int(lst.removeprefix("deep"))
-            fields += [None] * (at + 1 - len(fields))
-            fields[at] = f"{name}_{lst}_l"
-            items.append(ir.Table(f"{name}_{lst}_l", list(entries)))
-        types = range(0, 9) if k == 0 else range(9, 17)
+        for listing, entries in lists.items():
+            address = (
+                LISTS[listing]
+                if listing in LISTS
+                else FIRST_DEEP + int(listing.removeprefix("deep"))
+            )
+            fields += [None] * (address + 1 - len(fields))
+            fields[address] = f"{name}_{listing}_l"
+            items.append(ir.Table(f"{name}_{listing}_l", list(entries)))
+        types = range(0, 9) if position == 0 else range(9, 17)
         items.append(ir.Header(name, fields, tuple(types)))
     return native(ir.Program(1, BASE, items))
 
@@ -86,29 +90,37 @@ def graph_of(routines, name=None, **kw):
     return Projection(build(routines, **kw)).routine(name or next(iter(routines)))
 
 
-def edges(g, kind=None):
-    return {(e.kind, e.src, e.dst, e.port) for e in g.edges if kind is None or e.kind is kind}
+def edges(graph, kind=None):
+    return {
+        (edge.kind, edge.src, edge.dst, edge.port)
+        for edge in graph.edges
+        if kind is None or edge.kind is kind
+    }
 
 
-def rebuild(g, key=ROOT):
+def rebuild(graph, key=ROOT):
     """The tree a graph stands for, from its nodes, ports and scopes alone."""
     out = []
-    for nid in g.scopes[key].body:
-        n = g.nodes[nid]
-        assert isinstance(n, Stmt)
-        if not n.block:
-            out.append(ir.Insn(n.op, dict(n.args), n.id, n.pc, n.origin))
+    for nid in graph.scopes[key].body:
+        node = graph.nodes[nid]
+        assert isinstance(node, Stmt)
+        if not node.block:
+            out.append(ir.Insn(node.op, dict(node.args), node.id, node.pc, node.origin))
             continue
         head, arms = [], []
-        for port in n.ports:
+        for port in node.ports:
             if port.scope is None:
                 continue
-            body = rebuild(g, port.scope)
+            body = rebuild(graph, port.scope)
             if port.head:
                 head = body
             else:
                 arms.append(ir.Arm(port.sub, dict(port.args), body, port.arm, port.pc, port.origin))
-        out.append(ir.Block(n.op, dict(n.args), head, arms, n.id, n.pc, n.close, n.origin))
+        out.append(
+            ir.Block(
+                node.op, dict(node.args), head, arms, node.id, node.pc, node.close, node.origin
+            )
+        )
     return out
 
 
@@ -116,236 +128,261 @@ def rebuild(g, key=ROOT):
 
 
 def test_if():
-    a, b, tail = enter(0, 1), enter(0, 2), end()
-    top = edit.if_("if_latch", then=[a], else_=[b])
-    g = graph_of({"base_0": [top, tail]})
-    s = g.nodes[top.id]
-    assert [p.name for p in s.ports] == ["then", "else"]
-    assert [p.head for p in s.ports] == [True, False]
-    assert s.join == join_id(top.id) and isinstance(g.nodes[s.join], Join)
-    assert edges(g) == {
+    first_node, second_node, tail = enter(0, 1), enter(0, 2), end()
+    top = edit.if_("if_latch", then=[first_node], else_=[second_node])
+    graph = graph_of({"base_0": [top, tail]})
+    stmt = graph.nodes[top.id]
+    assert [port.name for port in stmt.ports] == ["then", "else"]
+    assert [port.head for port in stmt.ports] == [True, False]
+    assert stmt.join == join_id(top.id) and isinstance(graph.nodes[stmt.join], Join)
+    assert edges(graph) == {
         (NEXT, ENTRY, top.id, None),
-        (PORT, top.id, a.id, 0),
-        (PORT, top.id, b.id, 1),
-        (JOIN, a.id, s.join, None),
-        (JOIN, b.id, s.join, None),
-        (NEXT, s.join, tail.id, None),
+        (PORT, top.id, first_node.id, 0),
+        (PORT, top.id, second_node.id, 1),
+        (JOIN, first_node.id, stmt.join, None),
+        (JOIN, second_node.id, stmt.join, None),
+        (NEXT, stmt.join, tail.id, None),
     }
-    assert g.scopes[head_key(top.id)].body == (a.id,)
-    assert g.scopes[top.arms[0].id].body == (b.id,)
-    assert g.scopes[ROOT].nodes == (ENTRY, top.id, s.join, tail.id)
-    assert list(g.nodes) == [ENTRY, top.id, a.id, b.id, s.join, tail.id]
-    assert (s.size, g.size, g.scopes[head_key(top.id)].size) == (3, 4, 1)
+    assert graph.scopes[head_key(top.id)].body == (first_node.id,)
+    assert graph.scopes[top.arms[0].id].body == (second_node.id,)
+    assert graph.scopes[ROOT].nodes == (ENTRY, top.id, stmt.join, tail.id)
+    assert list(graph.nodes) == [ENTRY, top.id, first_node.id, second_node.id, stmt.join, tail.id]
+    assert (stmt.size, graph.size, graph.scopes[head_key(top.id)].size) == (3, 4, 1)
 
 
 def test_if_no_else():
-    a = enter()
-    top = edit.if_("if_latch", then=[a])
-    g = graph_of({"base_0": [top, end()]})
-    s = g.nodes[top.id]
-    assert [(p.name, p.scope, p.falls) for p in s.ports] == [
+    first_node = enter()
+    top = edit.if_("if_latch", then=[first_node])
+    graph = graph_of({"base_0": [top, end()]})
+    stmt = graph.nodes[top.id]
+    assert [(port.name, port.scope, port.falls) for port in stmt.ports] == [
         ("then", head_key(top.id), True),
         ("else", None, True),
     ]
-    assert s.ports[1].arm == "" and s.ports[1].sub is None
-    assert (PORT, top.id, s.join, 1) in edges(g)
+    assert stmt.ports[1].arm == "" and stmt.ports[1].sub is None
+    assert (PORT, top.id, stmt.join, 1) in edges(graph)
 
 
 def test_if_empty_then():
     top = edit.if_("if_latch", then=[], else_=[enter()])
-    g = graph_of({"base_0": [top, end()]})
-    s = g.nodes[top.id]
-    assert (PORT, top.id, s.join, 0) in edges(g)
-    assert g.scopes[head_key(top.id)].body == ()
+    graph = graph_of({"base_0": [top, end()]})
+    stmt = graph.nodes[top.id]
+    assert (PORT, top.id, stmt.join, 0) in edges(graph)
+    assert graph.scopes[head_key(top.id)].body == ()
 
 
 def test_terminal_arm():
-    a, b = end(1), enter()
-    top = edit.if_("if_latch", then=[a], else_=[b])
-    g = graph_of({"base_0": [top, nop()]})
-    s = g.nodes[top.id]
-    assert [p.falls for p in s.ports] == [False, True]
-    assert not s.terminal and s.join is not None
-    assert g.out(a.id) == ()
-    assert [e.kind for e in g.out(b.id)] == [JOIN]
-    assert g.nodes[a.id].terminal and g.nodes[a.id].end.name == "return"
+    first_node, second_node = end(1), enter()
+    top = edit.if_("if_latch", then=[first_node], else_=[second_node])
+    graph = graph_of({"base_0": [top, nop()]})
+    stmt = graph.nodes[top.id]
+    assert [port.falls for port in stmt.ports] == [False, True]
+    assert not stmt.terminal and stmt.join is not None
+    assert graph.out(first_node.id) == ()
+    assert [edge.kind for edge in graph.out(second_node.id)] == [JOIN]
+    assert graph.nodes[first_node.id].terminal and graph.nodes[first_node.id].end.name == "return"
 
 
 def test_block_that_ends():
-    a, b, after = end(0), end(1), nop()
-    top = edit.if_("if_latch", then=[a], else_=[b])
-    g = graph_of({"base_0": [top, after]})
-    s = g.nodes[top.id]
-    assert s.terminal and s.join is None and join_id(top.id) not in g.nodes
-    assert g.out(top.id) == tuple(e for e in g.edges if e.src == top.id)
-    assert {e.kind for e in g.out(top.id)} == {PORT}
-    nxt = g.nodes[after.id]
+    first_node, second_node, after = end(0), end(1), nop()
+    top = edit.if_("if_latch", then=[first_node], else_=[second_node])
+    graph = graph_of({"base_0": [top, after]})
+    stmt = graph.nodes[top.id]
+    assert stmt.terminal and stmt.join is None and join_id(top.id) not in graph.nodes
+    assert graph.out(top.id) == tuple(edge for edge in graph.edges if edge.src == top.id)
+    assert {edge.kind for edge in graph.out(top.id)} == {PORT}
+    nxt = graph.nodes[after.id]
     assert nxt.dead and not nxt.falls_off
-    assert not [e for e in g.edges if e.dst == after.id]
+    assert not [edge for edge in graph.edges if edge.dst == after.id]
 
 
 def test_dead_after_end():
     top, dead = end(), nop()
-    g = graph_of({"base_0": [top, dead]})
-    assert g.nodes[dead.id].dead and not g.nodes[top.id].dead
-    assert g.out(top.id) == () and not g.nodes[dead.id].falls_off
-    assert [n.id for n in g.nodes.values() if n.dead] == [dead.id]
+    graph = graph_of({"base_0": [top, dead]})
+    assert graph.nodes[dead.id].dead and not graph.nodes[top.id].dead
+    assert graph.out(top.id) == () and not graph.nodes[dead.id].falls_off
+    assert [node.id for node in graph.nodes.values() if node.dead] == [dead.id]
 
 
 def test_dead_inside():
-    a = end()
+    first_node = end()
     inner = edit.if_("if_latch", then=[nop()], else_=[nop()])
-    g = graph_of({"base_0": [a, inner]})
-    assert all(n.dead for n in g.nodes.values() if n.id not in (ENTRY, a.id))
-    assert not [e for e in g.edges if e.dst == inner.id]
-    assert [e.kind for e in g.edges if e.src == inner.id] == [PORT, PORT]
+    graph = graph_of({"base_0": [first_node, inner]})
+    assert all(node.dead for node in graph.nodes.values() if node.id not in (ENTRY, first_node.id))
+    assert not [edge for edge in graph.edges if edge.dst == inner.id]
+    assert [edge.kind for edge in graph.edges if edge.src == inner.id] == [PORT, PORT]
 
 
 def test_switch():
     x, y, z = enter(2, 0), enter(2, 1), enter(2, 2)
-    sw = edit.switch("switch_hp", cases=[(30, [x]), (60, [y])], default=[z])
-    g = graph_of({"base_0": [sw, end()]})
-    s = g.nodes[sw.id]
-    assert [p.name for p in s.ports] == ["HP below 30 %", "HP below 60 %", "otherwise"]
-    assert [p.name for p in s.ports] == list(cat.ports(sw).arms)
-    assert [(p.arm, p.sub) for p in s.ports] == [(a.id, a.sub) for a in sw.arms]
-    assert all(p.args == a.args for p, a in zip(s.ports, sw.arms, strict=True))
-    assert not any(p.scope is None for p in s.ports)
-    got = {(e.kind, e.port) for e in g.out(sw.id)}
+    switch_node = edit.switch("switch_hp", cases=[(30, [x]), (60, [y])], default=[z])
+    graph = graph_of({"base_0": [switch_node, end()]})
+    stmt = graph.nodes[switch_node.id]
+    assert [port.name for port in stmt.ports] == ["HP below 30 %", "HP below 60 %", "otherwise"]
+    assert [port.name for port in stmt.ports] == list(cat.ports(switch_node).arms)
+    assert [(port.arm, port.sub) for port in stmt.ports] == [
+        (arm.id, arm.sub) for arm in switch_node.arms
+    ]
+    assert all(
+        program.args == arm.args for program, arm in zip(stmt.ports, switch_node.arms, strict=True)
+    )
+    assert not any(port.scope is None for port in stmt.ports)
+    got = {(edge.kind, edge.port) for edge in graph.out(switch_node.id)}
     assert got == {(PORT, 0), (PORT, 1), (PORT, 2)}
-    assert {e.src for e in g.edges if e.kind is JOIN} == {x.id, y.id, z.id}
+    assert {edge.src for edge in graph.edges if edge.kind is JOIN} == {x.id, y.id, z.id}
 
 
 def test_switch_no_default():
     x = enter(2, 0)
-    sw = edit.switch("switch_hp", cases=[(30, [x])])
-    g = graph_of({"base_0": [sw, end()]})
-    s = g.nodes[sw.id]
-    assert [p.name for p in s.ports] == ["HP below 30 %", "otherwise"]
-    assert s.ports[1].scope is None and s.ports[1].falls
-    assert (PORT, sw.id, s.join, 1) in edges(g)
+    switch_node = edit.switch("switch_hp", cases=[(30, [x])])
+    graph = graph_of({"base_0": [switch_node, end()]})
+    stmt = graph.nodes[switch_node.id]
+    assert [port.name for port in stmt.ports] == ["HP below 30 %", "otherwise"]
+    assert stmt.ports[1].scope is None and stmt.ports[1].falls
+    assert (PORT, switch_node.id, stmt.join, 1) in edges(graph)
 
 
 def test_switch_all_end():
-    sw = edit.switch("switch_hp", cases=[(30, [end()])], default=[end(1)])
-    g = graph_of({"base_0": [sw]})
-    assert g.nodes[sw.id].terminal and g.nodes[sw.id].join is None
-    assert not any(isinstance(n, Join) for n in g.nodes.values())
+    switch_node = edit.switch("switch_hp", cases=[(30, [end()])], default=[end(1)])
+    graph = graph_of({"base_0": [switch_node]})
+    assert graph.nodes[switch_node.id].terminal and graph.nodes[switch_node.id].join is None
+    assert not any(isinstance(node, Join) for node in graph.nodes.values())
     sw2 = edit.switch("switch_hp", cases=[(30, [end()])])  # no default: a case may not match
-    g2 = graph_of({"base_0": [sw2]})
-    assert not g2.nodes[sw2.id].terminal
-    assert g2.nodes[g2.nodes[sw2.id].join].falls_off
+    second_graph = graph_of({"base_0": [sw2]})
+    assert not second_graph.nodes[sw2.id].terminal
+    assert second_graph.nodes[second_graph.nodes[sw2.id].join].falls_off
 
 
 def test_pick():
-    a, b, c = enter(1, 0), enter(1, 1), enter(1, 2)
-    pick = edit.random([(16, [a]), (8, [b]), (8, [c])])
-    g = graph_of({"base_0": [pick, end()]})
-    s = g.nodes[pick.id]
-    assert [p.name for p in s.ports] == ["16/32", "8/32", "8/32"]
-    assert [(p.weight, p.share) for p in s.ports] == [(16, 16), (8, 8), (8, 8)]
-    assert s.chance is None and s.title == "Pick one"
-    assert [p.scope for p in s.ports] == [arm.id for arm in pick.arms]
+    first_node, second_node, third_node = enter(1, 0), enter(1, 1), enter(1, 2)
+    pick = edit.random([(16, [first_node]), (8, [second_node]), (8, [third_node])])
+    graph = graph_of({"base_0": [pick, end()]})
+    stmt = graph.nodes[pick.id]
+    assert [port.name for port in stmt.ports] == ["16/32", "8/32", "8/32"]
+    assert [(port.weight, port.share) for port in stmt.ports] == [(16, 16), (8, 8), (8, 8)]
+    assert stmt.chance is None and stmt.title == "Pick one"
+    assert [port.scope for port in stmt.ports] == [arm.id for arm in pick.arms]
 
 
 def test_chance():
-    a = enter(1, 0)
-    pick = edit.random([(8, [a])])
-    g = graph_of({"base_0": [pick, end()]})
-    s = g.nodes[pick.id]
-    assert s.title == "Chance 8/32" and s.chance == cat.Chance(0, 8)
-    assert [p.name for p in s.ports] == ["8/32", "otherwise"]
-    assert [p.share for p in s.ports] == [8, 24]
-    assert (PORT, pick.id, s.join, 1) in edges(g)
+    first_node = enter(1, 0)
+    pick = edit.random([(8, [first_node])])
+    graph = graph_of({"base_0": [pick, end()]})
+    stmt = graph.nodes[pick.id]
+    assert stmt.title == "Chance 8/32" and stmt.chance == cat.Chance(0, 8)
+    assert [port.name for port in stmt.ports] == ["8/32", "otherwise"]
+    assert [port.share for port in stmt.ports] == [8, 24]
+    assert (PORT, pick.id, stmt.join, 1) in edges(graph)
 
 
 def test_repeat():
-    a, b = enter(0, 1), nop()
-    rep = edit.repeat(3, [a, b])
+    first_node, second_node = enter(0, 1), nop()
+    rep = edit.repeat(3, [first_node, second_node])
     nxt = end()
-    g = graph_of({"base_0": [rep, nxt]})
-    s = g.nodes[rep.id]
-    assert s.ports[0].name == "body" and s.join is None
-    assert edges(g) == {
+    graph = graph_of({"base_0": [rep, nxt]})
+    stmt = graph.nodes[rep.id]
+    assert stmt.ports[0].name == "body" and stmt.join is None
+    assert edges(graph) == {
         (NEXT, ENTRY, rep.id, None),
-        (PORT, rep.id, a.id, 0),
-        (NEXT, a.id, b.id, None),
-        (LOOP, b.id, rep.id, None),
+        (PORT, rep.id, first_node.id, 0),
+        (NEXT, first_node.id, second_node.id, None),
+        (LOOP, second_node.id, rep.id, None),
         (NEXT, rep.id, nxt.id, None),
     }
-    assert g.port(next(e for e in g.edges if e.kind is PORT)) is s.ports[0]
+    assert graph.port(next(edge for edge in graph.edges if edge.kind is PORT)) is stmt.ports[0]
 
 
 def test_repeat_empty_and_ending():
     empty = edit.repeat(2, [])
-    g = graph_of({"base_0": [empty, end()]})
-    assert (LOOP, empty.id, empty.id, 0) in edges(g)
+    graph = graph_of({"base_0": [empty, end()]})
+    assert (LOOP, empty.id, empty.id, 0) in edges(graph)
     stop = edit.repeat(2, [end()])
-    g2 = graph_of({"base_0": [stop, nop()]})
-    assert g2.nodes[stop.id].terminal
-    assert not [e for e in g2.edges if e.kind in (LOOP, NEXT) and e.src == stop.id]
-    assert g2.nodes[g2.scopes[ROOT].body[1]].dead
+    second_graph = graph_of({"base_0": [stop, nop()]})
+    assert second_graph.nodes[stop.id].terminal
+    assert not [
+        edge for edge in second_graph.edges if edge.kind in (LOOP, NEXT) and edge.src == stop.id
+    ]
+    assert second_graph.nodes[second_graph.scopes[ROOT].body[1]].dead
 
 
 def test_move_resumes():
-    a, b = enter(0, 1), nop()
-    g = graph_of({"base_0": [a, b, end()]})
-    assert g.nodes[a.id].yields and g.nodes[a.id].kind is cat.Kind.MOVE
-    assert (NEXT, a.id, b.id, None) in edges(g)
-    assert not g.nodes[b.id].yields
-    w = edit.insn("walk", 0, 1, 0, 0, 0)
-    assert graph_of({"base_0": [w, end()]}).nodes[w.id].yields
+    first_node, second_node = enter(0, 1), nop()
+    graph = graph_of({"base_0": [first_node, second_node, end()]})
+    assert graph.nodes[first_node.id].yields and graph.nodes[first_node.id].kind is cat.Kind.MOVE
+    assert (NEXT, first_node.id, second_node.id, None) in edges(graph)
+    assert not graph.nodes[second_node.id].yields
+    walk_node = edit.insn("walk", 0, 1, 0, 0, 0)
+    assert graph_of({"base_0": [walk_node, end()]}).nodes[walk_node.id].yields
 
 
 def test_end_kinds():
     stop, back = end(0), end(1)
-    g = graph_of({"base_0": [edit.if_("if_latch", then=[stop], else_=[back])]})
-    assert g.nodes[stop.id].end == cat.end_kind(0) and g.nodes[back.id].end.name == "return"
-    assert g.nodes[stop.id].end.title == "Restart" and g.nodes[stop.id].terminal
+    graph = graph_of({"base_0": [edit.if_("if_latch", then=[stop], else_=[back])]})
+    assert graph.nodes[stop.id].end == cat.end_kind(0) and graph.nodes[back.id].end.name == "return"
+    assert graph.nodes[stop.id].end.title == "Restart" and graph.nodes[stop.id].terminal
     assert graph_of({"base_0": [nop(), end()]}).nodes["n1"].end.code == 0
 
 
 def test_falls_off():
     last = nop()
-    g = graph_of({"base_0": [enter(), last]})
-    assert g.nodes[last.id].falls_off and not g.nodes["n0"].falls_off
-    g2 = graph_of({"base_0": []})
-    assert g2.nodes[ENTRY].falls_off and edges(g2) == set()
+    graph = graph_of({"base_0": [enter(), last]})
+    assert graph.nodes[last.id].falls_off and not graph.nodes["n0"].falls_off
+    second_graph = graph_of({"base_0": []})
+    assert second_graph.nodes[ENTRY].falls_off and edges(second_graph) == set()
     inner = edit.if_("if_latch", then=[enter()], else_=[enter()])
-    g3 = graph_of({"base_0": [nop(), inner]})
-    j = g3.nodes[inner.id].join
-    assert g3.nodes[j].falls_off and not g3.nodes[inner.id].falls_off
+    third_graph = graph_of({"base_0": [nop(), inner]})
+    goto_node = third_graph.nodes[inner.id].join
+    assert third_graph.nodes[goto_node].falls_off and not third_graph.nodes[inner.id].falls_off
 
 
 def test_nested():
     deep = enter(0, 3)
-    sw = edit.switch("switch_hp", cases=[(30, [deep]), (60, [nop()])], default=[nop()])
-    top = edit.if_("if_latch", then=[nop()], else_=[sw, nop()])
-    g = graph_of({"base_0": [top, end()]})
-    case0 = sw.arms[0].id
-    assert [c.label for c in g.crumbs(case0)] == [
+    switch_node = edit.switch("switch_hp", cases=[(30, [deep]), (60, [nop()])], default=[nop()])
+    top = edit.if_("if_latch", then=[nop()], else_=[switch_node, nop()])
+    graph = graph_of({"base_0": [top, end()]})
+    case0 = switch_node.arms[0].id
+    assert [crumb.label for crumb in graph.crumbs(case0)] == [
         "base_0",
-        g.nodes[top.id].title,
+        graph.nodes[top.id].title,
         "else",
-        g.nodes[sw.id].title,
+        graph.nodes[switch_node.id].title,
         "HP below 30 %",
     ]
-    assert [c.scope for c in g.crumbs(case0)] == [ROOT, ROOT, top.arms[0].id, top.arms[0].id, case0]
-    assert [c.node for c in g.crumbs(case0)] == [None, top.id, None, sw.id, None]
-    assert g.crumbs(ROOT) == (g.crumbs(ROOT)[0],) and g.crumbs(ROOT)[0].label == "base_0"
-    s = g.scopes[case0]
-    assert (s.parent, s.owner, s.port, s.depth) == (top.arms[0].id, sw.id, 0, 2)
-    assert g.nodes[deep.id].depth == 2 and g.nodes[deep.id].scope == case0
-    assert g.nodes[top.id].size == 7 and g.scopes[top.arms[0].id].size == 5
-    after = g.scopes[top.arms[0].id].body[1]  # the nop that follows the switch
-    assert (NEXT, g.nodes[sw.id].join, after, None) in edges(g)
-    assert (JOIN, after, g.nodes[top.id].join, None) in edges(g)
+    assert [crumb.scope for crumb in graph.crumbs(case0)] == [
+        ROOT,
+        ROOT,
+        top.arms[0].id,
+        top.arms[0].id,
+        case0,
+    ]
+    assert [third_node.node for third_node in graph.crumbs(case0)] == [
+        None,
+        top.id,
+        None,
+        switch_node.id,
+        None,
+    ]
+    assert (
+        graph.crumbs(ROOT) == (graph.crumbs(ROOT)[0],) and graph.crumbs(ROOT)[0].label == "base_0"
+    )
+    stmt = graph.scopes[case0]
+    assert (stmt.parent, stmt.owner, stmt.port, stmt.depth) == (
+        top.arms[0].id,
+        switch_node.id,
+        0,
+        2,
+    )
+    assert graph.nodes[deep.id].depth == 2 and graph.nodes[deep.id].scope == case0
+    assert graph.nodes[top.id].size == 7 and graph.scopes[top.arms[0].id].size == 5
+    after = graph.scopes[top.arms[0].id].body[1]  # the nop that follows the switch
+    assert (NEXT, graph.nodes[switch_node.id].join, after, None) in edges(graph)
+    assert (JOIN, after, graph.nodes[top.id].join, None) in edges(graph)
 
 
 def test_no_id():
-    p = ir.Program(1, BASE, [ir.Routine("base_0", [nop()])])
+    program = ir.Program(1, BASE, [ir.Routine("base_0", [nop()])])
     with pytest.raises(ValueError, match="no id"):
-        Projection(p).routine("base_0")
+        Projection(program).routine("base_0")
     with pytest.raises(KeyError):
         Projection(build({"base_0": [end()]})).routine("nothing")
 
@@ -353,18 +390,33 @@ def test_no_id():
 # ---- links
 
 
-def link_edges(g):
-    return [(e.src, e.link) for e in g.edges if e.kind is LINK]
+def link_edges(graph):
+    return [(edge.src, edge.link) for edge in graph.edges if edge.kind is LINK]
 
 
 def test_links():
-    c1, c2, c3 = edit.insn("call", 0), edit.insn("call_ret", 0), edit.insn("call_deep", 0, 1)
-    j = edit.insn("goto", 1)
-    gb = edit.insn("goto_base")
-    w = edit.insn("walk", 0, 2, 0, 1, 2)
+    call_node, call_ret_node, call_deep_node = (
+        edit.insn("call", 0),
+        edit.insn("call_ret", 0),
+        edit.insn("call_deep", 0, 1),
+    )
+    goto_node = edit.insn("goto", 1)
+    goto_base_node = edit.insn("goto_base")
+    walk_node = edit.insn("walk", 0, 2, 0, 1, 2)
     arm = edit.insn("route_arm", 1, 3, 0, 0)
     run, spot = edit.insn("route_run"), edit.insn("call_spot", 5, 10)
-    body = [c1, c2, c3, w, arm, run, spot, j, gb, end()]
+    body = [
+        call_node,
+        call_ret_node,
+        call_deep_node,
+        walk_node,
+        arm,
+        run,
+        spot,
+        goto_node,
+        goto_base_node,
+        end(),
+    ]
     lists = {
         "base": ["base_0", "base_1"],
         "call": ["call_0"],
@@ -376,49 +428,56 @@ def test_links():
         "node": ["node_0"],
     }
     names = ["call_0", "ret_0", "deep_1", "step_0", "arrive_0", "loop_0", "loop_1", "node_0"]
-    routines = {"base_0": body, "base_1": [end()], **{n: [end(1)] for n in names}}
+    routines = {"base_0": body, "base_1": [end()], **{name: [end(1)] for name in names}}
     prog = build(routines, {"h0": lists}, data=["stages_a"])
-    g = Projection(prog).routine("base_0")
+    graph = Projection(prog).routine("base_0")
     got = {
-        (e.src, e.link.kind, e.link.role, e.link.list, e.link.index, e.link.target)
-        for e in g.edges
-        if e.kind is LINK
+        (
+            edge.src,
+            edge.link.kind,
+            edge.link.role,
+            edge.link.list,
+            edge.link.index,
+            edge.link.target,
+        )
+        for edge in graph.edges
+        if edge.kind is LINK
     }
     assert got == {
-        (c1.id, "call", "", "call", 0, "call_0"),
-        (c2.id, "call_ret", "", "ret", 0, "ret_0"),
-        (c3.id, "call_deep", "", "deep0", 1, "deep_1"),
-        (w.id, "walk", "step", "walk", 1, "step_0"),
-        (w.id, "walk", "arrive", "walk", 2, "arrive_0"),
+        (call_node.id, "call", "", "call", 0, "call_0"),
+        (call_ret_node.id, "call_ret", "", "ret", 0, "ret_0"),
+        (call_deep_node.id, "call_deep", "", "deep0", 1, "deep_1"),
+        (walk_node.id, "walk", "step", "walk", 1, "step_0"),
+        (walk_node.id, "walk", "arrive", "walk", 2, "arrive_0"),
         (arm.id, "route", "body", "loop", 0, "loop_0"),
         (run.id, "route", "", "loop", None, "loop_0"),
         (run.id, "route", "", "loop", None, "loop_1"),
         (spot.id, "call_spot", "", "node", None, "node_0"),
-        (j.id, "goto", "", "base", 1, "base_1"),
-        (gb.id, "goto", "", "base", 0, "base_0"),
+        (goto_node.id, "goto", "", "base", 1, "base_1"),
+        (goto_base_node.id, "goto", "", "base", 0, "base_0"),
     }
-    assert {k for _, k, *_ in got} <= set(LINKS)
-    assert all(e.dst is None and e.port is None for e in g.edges if e.kind is LINK)
-    assert all(e.link.headers == ("h0",) for e in g.edges if e.kind is LINK)
+    assert {key for _, key, *_ in got} <= set(LINKS)
+    assert all(edge.dst is None and edge.port is None for edge in graph.edges if edge.kind is LINK)
+    assert all(edge.link.headers == ("h0",) for edge in graph.edges if edge.kind is LINK)
 
 
 def test_links_unresolved():
-    c = edit.insn("call", 3)
+    call_node = edit.insn("call", 3)
     far = edit.insn("call", 9)
     lists = {"base": ["base_0"], "call": ["call_a", None, None, None]}
-    g = graph_of({"base_0": [c, far, end()], "call_a": [end(1)]}, headers={"h0": lists})
-    assert [(s, k.index, k.target) for s, k in link_edges(g)] == [
-        (c.id, 3, None),
+    graph = graph_of({"base_0": [call_node, far, end()], "call_a": [end(1)]}, headers={"h0": lists})
+    assert [(source, link.index, link.target) for source, link in link_edges(graph)] == [
+        (call_node.id, 3, None),
         (far.id, 9, None),
     ]
     spot = edit.insn("call_spot", 5, 10)
-    g2 = graph_of({"base_0": [spot, end()]})
-    assert [k.target for _, k in link_edges(g2)] == [None]
+    second_graph = graph_of({"base_0": [spot, end()]})
+    assert [link.target for _, link in link_edges(second_graph)] == [None]
 
 
 def test_links_by_header():
-    c = edit.insn("call", 0)
-    routines = {"base_0": [c, end()], "a": [end(1)], "b": [end(1)], "base_1": [end()]}
+    call_node = edit.insn("call", 0)
+    routines = {"base_0": [call_node, end()], "a": [end(1)], "b": [end(1)], "base_1": [end()]}
     headers = {
         "h0": {"base": ["base_0"], "call": ["a"]},
         "h1": {"base": ["base_0"], "call": ["b"]},
@@ -426,77 +485,92 @@ def test_links_by_header():
     }
     prog = build(routines, headers)
     proj = Projection(prog)
-    g = proj.routine("base_0")
-    assert g.headers == ("h0", "h1")
-    assert sorted((k.target, k.headers) for _, k in link_edges(g)) == [
+    graph = proj.routine("base_0")
+    assert graph.headers == ("h0", "h1")
+    assert sorted((link.target, link.headers) for _, link in link_edges(graph)) == [
         ("a", ("h0",)),
         ("b", ("h1",)),
     ]
     only = proj.routine("base_0", header="h1")
-    assert only.headers == ("h1",) and [(k.target, k.headers) for _, k in link_edges(only)] == [
-        ("b", ("h1",))
-    ]
-    assert proj.routine("base_0", "h1") is only and proj.routine("base_0") is g
+    assert only.headers == ("h1",) and [
+        (link.target, link.headers) for _, link in link_edges(only)
+    ] == [("b", ("h1",))]
+    assert proj.routine("base_0", "h1") is only and proj.routine("base_0") is graph
     with pytest.raises(KeyError):
         proj.routine("base_0", header="h9")
     # a routine no header runs links through all of them
     prog2 = build({**routines, "lost": [edit.insn("call", 0), end()]}, headers)
     lost = Projection(prog2).routine("lost")
     assert lost.headers == ("h0", "h1", "h2")
-    assert sorted(k.target for _, k in link_edges(lost)) == ["a", "b"]
-    assert next(k.headers for _, k in link_edges(lost) if k.target == "a") == ("h0", "h2")
+    assert sorted(link.target for _, link in link_edges(lost)) == ["a", "b"]
+    assert next(link.headers for _, link in link_edges(lost) if link.target == "a") == ("h0", "h2")
 
 
 # ---- marks
 
 
 def test_marks():
-    a, b = enter(0, 1), enter(0, 2)
-    top = edit.if_("if_latch", then=[a], else_=[b])
+    first_node, second_node = enter(0, 1), enter(0, 2)
+    top = edit.if_("if_latch", then=[first_node], else_=[second_node])
     prog = build({"base_0": [top, end()]})
-    g = Projection(prog).routine("base_0")
-    assert not any(n.edited or n.new for n in g.nodes.values() if isinstance(n, Stmt))
-    assert not g.edited and not any(s.edited for s in g.scopes.values())
-    g = Projection(prog, edited={a.id, top.arms[0].id}).routine("base_0")
-    assert {n.id for n in g.nodes.values() if isinstance(n, Stmt) and n.edited} == {a.id}
-    assert g.nodes[top.id].inner_edits and not g.nodes[top.id].edited
-    assert not g.nodes[a.id].new
-    assert [p.edited for p in g.nodes[top.id].ports] == [False, True]
-    assert g.edited and g.scopes[head_key(top.id)].edited and g.scopes[top.arms[0].id].edited
-    assert g.scopes[ROOT].edited
+    graph = Projection(prog).routine("base_0")
+    assert not any(
+        node.edited or node.new for node in graph.nodes.values() if isinstance(node, Stmt)
+    )
+    assert not graph.edited and not any(scope.edited for scope in graph.scopes.values())
+    graph = Projection(prog, edited={first_node.id, top.arms[0].id}).routine("base_0")
+    assert {node.id for node in graph.nodes.values() if isinstance(node, Stmt) and node.edited} == {
+        first_node.id
+    }
+    assert graph.nodes[top.id].inner_edits and not graph.nodes[top.id].edited
+    assert not graph.nodes[first_node.id].new
+    assert [port.edited for port in graph.nodes[top.id].ports] == [False, True]
+    assert (
+        graph.edited
+        and graph.scopes[head_key(top.id)].edited
+        and graph.scopes[top.arms[0].id].edited
+    )
+    assert graph.scopes[ROOT].edited
     # no native address: new code, or a native node an edit changed
-    b.pc, b.origin = None, b.id
-    n = nop()
-    n.id = "u1.0"
-    prog.item("base_0").body.append(n)
-    g = Projection(prog).routine("base_0")
-    assert {x.id for x in g.nodes.values() if isinstance(x, Stmt) and x.edited} == {b.id, n.id}
-    assert {x.id for x in g.nodes.values() if isinstance(x, Stmt) and x.new} == {n.id}
+    second_node.pc, second_node.origin = None, second_node.id
+    insn_node = nop()
+    insn_node.id = "u1.0"
+    prog.item("base_0").body.append(insn_node)
+    graph = Projection(prog).routine("base_0")
+    assert {x.id for x in graph.nodes.values() if isinstance(x, Stmt) and x.edited} == {
+        second_node.id,
+        insn_node.id,
+    }
+    assert {x.id for x in graph.nodes.values() if isinstance(x, Stmt) and x.new} == {insn_node.id}
 
 
 def test_pairs():
-    a = enter(0, 1)
-    prog = build({"base_0": [a, end()]})
+    first_node = enter(0, 1)
+    prog = build({"base_0": [first_node, end()]})
     named = Projection(prog, words=cat.Words({(0, 1): "Idle"})).routine("base_0")
-    assert named.nodes[a.id].summary == "Move (0, 1) Idle"
-    assert Projection(prog).routine("base_0").nodes[a.id].summary == "Move (0, 1)"
+    assert named.nodes[first_node.id].summary == "Move (0, 1) Idle"
+    assert Projection(prog).routine("base_0").nodes[first_node.id].summary == "Move (0, 1)"
 
 
 def test_a_call_says_where_it_leads():
-    c = edit.insn("call", 0)
+    call_node = edit.insn("call", 0)
     prog = build(
-        {"base_0": [c, end()], "call_0": [end(1)]}, {"h0": {"base": ["base_0"], "call": ["call_0"]}}
+        {"base_0": [call_node, end()], "call_0": [end(1)]},
+        {"h0": {"base": ["base_0"], "call": ["call_0"]}},
     )
-    assert Projection(prog).routine("base_0").nodes[c.id].summary == "Call call_0"
-    w = cat.Words(routines={"call_0": "Pick an attack"})
-    assert Projection(prog, words=w).routine("base_0").nodes[c.id].summary == "Call Pick an attack"
+    assert Projection(prog).routine("base_0").nodes[call_node.id].summary == "Call call_0"
+    words = cat.Words(routines={"call_0": "Pick an attack"})
+    assert (
+        Projection(prog, words=words).routine("base_0").nodes[call_node.id].summary
+        == "Call Pick an attack"
+    )
 
 
 def test_hints():
     prog = build({"base_0": [enter(3, 0), enter(1, 2), end()], "call_0": [end(1)]})
-    ov = Projection(prog).overview()
-    assert ov.routines["base_0"].hint == "plays (3, 0), (1, 2)"
-    assert ov.routines["call_0"].hint == "does nothing"
+    overview = Projection(prog).overview()
+    assert overview.routines["base_0"].hint == "plays (3, 0), (1, 2)"
+    assert overview.routines["call_0"].hint == "does nothing"
 
 
 # ---- overview
@@ -519,47 +593,64 @@ def small():
 
 
 def test_overview():
-    ov = Projection(small()).overview()
-    assert [h.name for h in ov.headers] == ["h0", "h1"]
-    h0, h1 = ov.header("h0"), ov.header("h1")
-    assert h0.variants == tuple(range(9)) and h1.variants == tuple(range(9, 17))
-    top = {e.point.title: e.routine for e in h0.entry_points}
+    overview = Projection(small()).overview()
+    assert [header.name for header in overview.headers] == ["h0", "h1"]
+    first_header, second_header = overview.header("h0"), overview.header("h1")
+    assert first_header.variants == tuple(range(9)) and second_header.variants == tuple(
+        range(9, 17)
+    )
+    top = {
+        entry_point.point.title: entry_point.routine for entry_point in first_header.entry_points
+    }
     assert top["Top"] == "base_0" and top["On notice"] == "ev" and top["On enrage"] is None
-    assert {e.point.title: e.routine for e in h1.entry_points}["On notice"] is None
-    assert [e.point.title for e in h0.entry_points] == [p.title for p in cat.ENTRY_POINTS]
-    assert [g.name for g in h0.groups] == ["Decisions", "Events", "Calls"]
-    assert [g.routines for g in h0.groups] == [
+    assert {
+        entry_point.point.title: entry_point.routine for entry_point in second_header.entry_points
+    }["On notice"] is None
+    assert [entry_point.point.title for entry_point in first_header.entry_points] == [
+        entry_point.title for entry_point in cat.ENTRY_POINTS
+    ]
+    assert [graph.name for graph in first_header.groups] == ["Decisions", "Events", "Calls"]
+    assert [graph.routines for graph in first_header.groups] == [
         ("base_0", "base_1"),
         ("ev",),
         ("call_0", "call_1"),
     ]
-    assert [g.name for g in h1.groups] == ["Decisions", "Calls"]
-    assert h0.groups[0].lists[0].info == cat.list_info("base")
-    assert [(s.index, s.name, s.kind) for s in h0.groups[1].lists[0].slots] == [
-        (0, "ev", "routine")
-    ]
-    assert h0.routines == ("base_0", "base_1", "call_0", "call_1", "ev") and h1.routines == (
+    assert [graph.name for graph in second_header.groups] == ["Decisions", "Calls"]
+    assert first_header.groups[0].lists[0].info == cat.list_info("base")
+    assert [
+        (stmt.index, stmt.name, stmt.kind) for stmt in first_header.groups[1].lists[0].slots
+    ] == [(0, "ev", "routine")]
+    assert first_header.routines == (
+        "base_0",
+        "base_1",
+        "call_0",
+        "call_1",
+        "ev",
+    ) and second_header.routines == (
         "base_0",
         "base_1",
         "call_0",
         "call_1",
     )
-    assert h0.unlisted == () and ov.routines["lone"].headers == ()
-    calls = {(c.src, c.dst, c.kind): c.count for c in h0.calls}
+    assert first_header.unlisted == () and overview.routines["lone"].headers == ()
+    calls = {
+        (call_edge.src, call_edge.dst, call_edge.kind): call_edge.count
+        for call_edge in first_header.calls
+    }
     assert calls == {
         ("base_0", "call_0", "call"): 2,
         ("base_0", "base_1", "goto"): 1,
         ("base_1", "call_1", "call"): 1,
         ("ev", "call_1", "call"): 1,
     }
-    assert {(c.src, c.dst) for c in h1.calls} == {
+    assert {(call_edge.src, call_edge.dst) for call_edge in second_header.calls} == {
         ("base_0", "call_0"),
         ("base_0", "base_1"),
         ("base_1", "call_1"),
     }
-    info = ov.routines
-    assert [(c.routine, c.sites) for c in info["call_0"].callers] == [("base_0", 2)]
-    assert sorted((c.routine, c.sites) for c in info["call_1"].callers) == [
+    info = overview.routines
+    assert [(caller.routine, caller.sites) for caller in info["call_0"].callers] == [("base_0", 2)]
+    assert sorted((caller.routine, caller.sites) for caller in info["call_1"].callers) == [
         ("base_1", 1),
         ("ev", 1),
     ]
@@ -570,37 +661,47 @@ def test_overview():
     assert info["ev"].headers == ("h0",) and not info["ev"].shared
     assert info["base_0"].variants == tuple(range(17)) and info["ev"].variants == tuple(range(9))
     assert info["call_0"].nodes == 1 and info["base_0"].nodes == 4
-    assert not any(i.edited or i.new for i in info.values())
+    assert not any(routine_info.edited or routine_info.new for routine_info in info.values())
 
 
 def test_overview_marks():
     prog = small()
-    ed = prog.item("call_0").body[0]
-    ed.pc = None
-    ov = Projection(prog).overview()
-    assert [n for n, i in ov.routines.items() if i.edited] == ["call_0"]
+    edited_node = prog.item("call_0").body[0]
+    edited_node.pc = None
+    overview = Projection(prog).overview()
+    assert [
+        routine_name
+        for routine_name, routine_info in overview.routines.items()
+        if routine_info.edited
+    ] == ["call_0"]
     prog.routines()[1].va = None
-    ov = Projection(prog).overview()
-    assert [n for n, i in ov.routines.items() if i.new] == ["base_1"]
-    ov = Projection(prog, edited={prog.item("base_0").body[0].id}).overview()
-    assert sorted(n for n, i in ov.routines.items() if i.edited) == ["base_0", "call_0"]
+    overview = Projection(prog).overview()
+    assert [
+        routine_name for routine_name, routine_info in overview.routines.items() if routine_info.new
+    ] == ["base_1"]
+    overview = Projection(prog, edited={prog.item("base_0").body[0].id}).overview()
+    assert sorted(
+        routine_name
+        for routine_name, routine_info in overview.routines.items()
+        if routine_info.edited
+    ) == ["base_0", "call_0"]
 
 
 # ---- every opcode
 
 
-def sample(op):
+def sample(opcode):
     """Nodes of the opcode with every operand 0: one per layout of a plain opcode."""
-    if op.shape is Shape.PLAIN:
+    if opcode.shape is Shape.PLAIN:
         out = []
-        for key in (None, *op.by):
-            args = dict.fromkeys((o.name for o in operands(op.layout(key))), 0)
+        for key in (None, *opcode.by):
+            args = dict.fromkeys((operand.name for operand in operands(opcode.layout(key))), 0)
             if key is not None:
                 args[next(iter(args))] = key
-            out.append(ir.Insn(op, args))
+            out.append(ir.Insn(opcode, args))
         return out
-    case = dict.fromkeys((o.name for o in operands(op.label)), 16)
-    match op.shape:
+    case = dict.fromkeys((operand.name for operand in operands(opcode.label)), 16)
+    match opcode.shape:
         case Shape.SWITCH:
             arms = [ir.Arm(1, dict.fromkeys(case, 0), [nop()]), ir.Arm(2, {}, [])]
         case Shape.RANDOM:
@@ -611,25 +712,27 @@ def sample(op):
             arms = [ir.Arm(1, {}, [nop()])]
         case _:
             arms = []
-    head = [nop()] if op.shape in (Shape.IF, Shape.REPEAT) else []
-    return [ir.Block(op, dict.fromkeys((o.name for o in op.opener), 0), head, arms)]
+    head = [nop()] if opcode.shape in (Shape.IF, Shape.REPEAT) else []
+    return [
+        ir.Block(opcode, dict.fromkeys((operand.name for operand in opcode.opener), 0), head, arms)
+    ]
 
 
 def test_every_opcode():
-    nodes = [n for op in OPCODES.values() for n in sample(op)]
-    for k, n in enumerate(x for x in ir.walk(nodes)):
-        n.id = f"s{k}"
+    nodes = [node for opcode in OPCODES.values() for node in sample(opcode)]
+    for position, node in enumerate(x for x in ir.walk(nodes)):
+        node.id = f"s{position}"
     prog = ir.Program(1, BASE, [ir.Routine("all", nodes)])
-    g = Projection(prog).routine("all")
-    assert {n.op.name for n in g.nodes.values() if isinstance(n, Stmt)} == {
-        o.name for o in OPCODES.values()
+    graph = Projection(prog).routine("all")
+    assert {node.op.name for node in graph.nodes.values() if isinstance(node, Stmt)} == {
+        operand.name for operand in OPCODES.values()
     }
-    assert rebuild(g) == nodes
-    for n in g.nodes.values():
-        if isinstance(n, Stmt):
-            assert n.title and n.summary and "{" not in n.summary
-            assert n.kind is cat.kind_of(n.op) and n.confidence in cat.Confidence
-            assert (n.end is not None) == (n.op.flow is Flow.END)
+    assert rebuild(graph) == nodes
+    for node in graph.nodes.values():
+        if isinstance(node, Stmt):
+            assert node.title and node.summary and "{" not in node.summary
+            assert node.kind is cat.kind_of(node.op) and node.confidence in cat.Confidence
+            assert (node.end is not None) == (node.op.flow is Flow.END)
 
 
 # ---- the game
@@ -639,139 +742,166 @@ def test_every_opcode():
 def progs(game):
     """Every species row of every overlay, lifted."""
     out: dict[int, ir.Program] = {}
-    for em in EM_SPECIES:
-        out.update(lift.lift_all(script.Scripts(game, em)))
+    for species in EM_SPECIES:
+        out.update(lift.lift_all(script.Scripts(game, species)))
     return out
 
 
 def expected(nodes, live, stmts, joins):
     """The statements control reaches, and the joins it ends in, from the tree alone."""
     ended = not live
-    for n in nodes:
+    for node in nodes:
         if not ended:
-            stmts.add(n.id)
-        if isinstance(n, ir.Block):
-            expected(n.head, not ended, stmts, joins)
-            for a in n.arms:
-                expected(a.body, not ended, stmts, joins)
-            ports = n.head or n.arms or n.op.shape is Shape.IF
-            if not ended and not is_terminal(n) and n.op.shape is not Shape.REPEAT and ports:
-                joins.add(join_id(n.id))
-        ended = ended or is_terminal(n)
+            stmts.add(node.id)
+        if isinstance(node, ir.Block):
+            expected(node.head, not ended, stmts, joins)
+            for arm in node.arms:
+                expected(arm.body, not ended, stmts, joins)
+            ports = node.head or node.arms or node.op.shape is Shape.IF
+            if not ended and not is_terminal(node) and node.op.shape is not Shape.REPEAT and ports:
+                joins.add(join_id(node.id))
+        ended = ended or is_terminal(node)
 
 
-def reached(g: RoutineGraph) -> set[str]:
+def reached(graph: RoutineGraph) -> set[str]:
     seen, todo = set(), [ENTRY]
     while todo:
-        at = todo.pop()
-        if at not in seen:
-            seen.add(at)
-            todo += [e.dst for e in g.out(at) if e.dst is not None]
+        node_id = todo.pop()
+        if node_id not in seen:
+            seen.add(node_id)
+            todo += [edge.dst for edge in graph.out(node_id) if edge.dst is not None]
     return seen
 
 
-def check_graph(g: RoutineGraph, r: ir.Routine):
-    assert rebuild(g) == r.body, (r.name, "tree")
-    assert list(g.nodes)[0] == ENTRY and isinstance(g.nodes[ENTRY], Entry)
+def check_graph(graph: RoutineGraph, routine: ir.Routine):
+    assert rebuild(graph) == routine.body, (routine.name, "tree")
+    assert list(graph.nodes)[0] == ENTRY and isinstance(graph.nodes[ENTRY], Entry)
     stmts, joins = set(), set()
-    expected(r.body, True, stmts, joins)
-    assert reached(g) == {ENTRY, *stmts, *joins}, (r.name, "reach")
-    live = {n.id for n in g.nodes.values() if not n.dead}
-    assert live == {ENTRY, *stmts, *joins}, (r.name, "dead")
-    assert {n.id for n in g.nodes.values() if isinstance(n, Join)} >= joins
-    for e in g.edges:
-        assert (e.dst is None) == (e.kind is LINK) and e.src in g.nodes
-        assert e.dst is None or e.dst in g.nodes
-    for n in g.nodes.values():
-        if isinstance(n, Stmt) and n.block:
-            for i in range(len(n.ports)):
-                ours = [e for e in g.out(n.id) if e.port == i and e.kind in (PORT, LOOP)]
-                assert len(ours) == 1, (r.name, n.id, i)
-            assert n.size == 1 + sum(p.size for p in n.ports)
-        onward = [e for e in g.out(n.id) if e.kind in (NEXT, JOIN, LOOP) and e.port is None]
-        if n.dead or (isinstance(n, Stmt) and n.block and n.join):
+    expected(routine.body, True, stmts, joins)
+    assert reached(graph) == {ENTRY, *stmts, *joins}, (routine.name, "reach")
+    live = {node.id for node in graph.nodes.values() if not node.dead}
+    assert live == {ENTRY, *stmts, *joins}, (routine.name, "dead")
+    assert {node.id for node in graph.nodes.values() if isinstance(node, Join)} >= joins
+    for edge in graph.edges:
+        assert (edge.dst is None) == (edge.kind is LINK) and edge.src in graph.nodes
+        assert edge.dst is None or edge.dst in graph.nodes
+    for node in graph.nodes.values():
+        if isinstance(node, Stmt) and node.block:
+            for index in range(len(node.ports)):
+                ours = [
+                    edge
+                    for edge in graph.out(node.id)
+                    if edge.port == index and edge.kind in (PORT, LOOP)
+                ]
+                assert len(ours) == 1, (routine.name, node.id, index)
+            assert node.size == 1 + sum(port.size for port in node.ports)
+        onward = [
+            edge
+            for edge in graph.out(node.id)
+            if edge.kind in (NEXT, JOIN, LOOP) and edge.port is None
+        ]
+        if node.dead or (isinstance(node, Stmt) and node.block and node.join):
             continue
-        if isinstance(n, Stmt) and n.terminal:
-            assert not onward, (r.name, n.id)
+        if isinstance(node, Stmt) and node.terminal:
+            assert not onward, (routine.name, node.id)
         else:
-            assert len(onward) == 1 - n.falls_off, (r.name, n.id)
-    assert g.size == sum(isinstance(n, Stmt) for n in g.nodes.values()) == g.scopes[ROOT].size
-    flow = [x for s in g.scopes.values() for x in s.nodes]
-    assert sorted(flow) == sorted(g.nodes)
+            assert len(onward) == 1 - node.falls_off, (routine.name, node.id)
+    assert (
+        graph.size
+        == sum(isinstance(node, Stmt) for node in graph.nodes.values())
+        == graph.scopes[ROOT].size
+    )
+    flow = [x for scope in graph.scopes.values() for x in scope.nodes]
+    assert sorted(flow) == sorted(graph.nodes)
 
 
 def test_game_lossless(progs):
     assert len(progs) == 42
     count = 0
-    for p in progs.values():
-        proj = Projection(p)
-        assert {h.name for h in p.headers()} == {h.name for h in proj.overview().headers}
-        for r in p.routines():
-            check_graph(proj.routine(r.name), r)
+    for program in progs.values():
+        proj = Projection(program)
+        assert {header.name for header in program.headers()} == {
+            header.name for header in proj.overview().headers
+        }
+        for routine in program.routines():
+            check_graph(proj.routine(routine.name), routine)
             count += 1
     assert count > 4000
 
 
 def test_game_ports(progs):
-    for p in progs.values():
-        proj = Projection(p)
-        for r in p.routines():
-            g = proj.routine(r.name)
-            for b in ir.walk(r.body):
-                if not isinstance(b, ir.Block):
+    for program in progs.values():
+        proj = Projection(program)
+        for routine in program.routines():
+            graph = proj.routine(routine.name)
+            for second_node in ir.walk(routine.body):
+                if not isinstance(second_node, ir.Block):
                     continue
-                s = g.nodes[b.id]
-                assert isinstance(s, Stmt)
-                spec = cat.ports(b)
-                have = [pt for pt in s.ports if pt.scope is not None]
+                stmt = graph.nodes[second_node.id]
+                assert isinstance(stmt, Stmt)
+                spec = cat.ports(second_node)
+                have = [port for port in stmt.ports if port.scope is not None]
                 want = ([spec.head] if spec.head else []) + list(spec.arms)
-                assert [pt.name for pt in have] == want
-                assert [pt.arm for pt in have if not pt.head] == [a.id for a in b.arms]
-                assert s.title == cat.title(b) and s.chance == cat.chance(b)
-                extra = [pt for pt in s.ports if pt.scope is None]
-                if b.op.shape is Shape.IF and not b.arms:
-                    assert [pt.name for pt in extra] == ["else"]
-                elif b.op.shape is Shape.SWITCH and not any(a.sub == 2 for a in b.arms):
-                    assert [pt.name for pt in extra] == ["otherwise"]
+                assert [port.name for port in have] == want
+                assert [port.arm for port in have if not port.head] == [
+                    arm.id for arm in second_node.arms
+                ]
+                assert stmt.title == cat.title(second_node) and stmt.chance == cat.chance(
+                    second_node
+                )
+                extra = [port for port in stmt.ports if port.scope is None]
+                if second_node.op.shape is Shape.IF and not second_node.arms:
+                    assert [port.name for port in extra] == ["else"]
+                elif second_node.op.shape is Shape.SWITCH and not any(
+                    arm.sub == 2 for arm in second_node.arms
+                ):
+                    assert [port.name for port in extra] == ["otherwise"]
                 else:
                     assert not extra
-                if b.op.shape is Shape.RANDOM:
-                    assert sum(pt.share for pt in s.ports) == cat.DRAW
-                    assert [pt.weight for pt in s.ports] == [a.args["weight"] for a in b.arms]
+                if second_node.op.shape is Shape.RANDOM:
+                    assert sum(port.share for port in stmt.ports) == cat.DRAW
+                    assert [port.weight for port in stmt.ports] == [
+                        arm.args["weight"] for arm in second_node.arms
+                    ]
 
 
 def test_game_ops(progs):
     used, seen = set(), set()
     kinds: Counter[str] = Counter()
-    for p in progs.values():
-        proj = Projection(p)
-        used |= {n.op.name for n in p.nodes() if isinstance(n, ir.Insn | ir.Block)}
-        for r in p.routines():
-            g = proj.routine(r.name)
-            for n in g.nodes.values():
-                if isinstance(n, Stmt):
-                    seen.add(n.op.name)
-                    assert n.title and n.summary and "{" not in n.summary
-            kinds.update(e.link.kind for e in g.edges if e.link)
+    for program in progs.values():
+        proj = Projection(program)
+        used |= {node.op.name for node in program.nodes() if isinstance(node, ir.Insn | ir.Block)}
+        for routine in program.routines():
+            graph = proj.routine(routine.name)
+            for node in graph.nodes.values():
+                if isinstance(node, Stmt):
+                    seen.add(node.op.name)
+                    assert node.title and node.summary and "{" not in node.summary
+            kinds.update(edge.link.kind for edge in graph.edges if edge.link)
     assert used == seen and len(used) > 100
     assert set(kinds) <= set(LINKS) and set(LINKS) - set(kinds) <= {"call_spot"}
     assert kinds["call_deep"] > kinds["call"] > 0
 
 
-def hub_ids(p):
+def hub_ids(program):
     return {
-        n.id
-        for n in ir.walk(p.item("base_0").body)
-        if isinstance(n, ir.Insn) and n.op.name == "enter"
+        node.id
+        for node in ir.walk(program.item("base_0").body)
+        if isinstance(node, ir.Insn) and node.op.name == "enter"
     }
 
 
 def test_game_em75(progs):
-    p = progs[75]
-    ov = Projection(p).overview()
-    assert [h.name for h in ov.headers] == ["h0"] and ov.headers[0].variants == tuple(range(17))
-    h = ov.headers[0]
-    points = [(e.point.title, e.routine, e.point.confidence.label) for e in h.entry_points]
+    program = progs[75]
+    overview = Projection(program).overview()
+    assert [header.name for header in overview.headers] == ["h0"] and overview.headers[
+        0
+    ].variants == tuple(range(17))
+    header = overview.headers[0]
+    points = [
+        (entry_point.point.title, entry_point.routine, entry_point.point.confidence.label)
+        for entry_point in header.entry_points
+    ]
     assert points == [
         ("Top", "base_0", "high"),
         ("On reset", "int_0x80_0", "medium"),
@@ -782,7 +912,7 @@ def test_game_em75(progs):
         ("On other notice", None, "medium"),
         ("On repositioning", "int_0x02_0", "low"),
     ]
-    assert [(g.name, len(g.routines)) for g in h.groups] == [
+    assert [(graph.name, len(graph.routines)) for graph in header.groups] == [
         ("Decisions", 11),
         ("Events", 6),
         ("Calls", 24),
@@ -791,152 +921,198 @@ def test_game_em75(progs):
         ("Loops", 1),
         ("Data", 0),
     ]
-    assert [g.name for g in h.groups] == [g for g in cat.GROUPS if g in {x.name for x in h.groups}]
-    assert len(h.routines) == len(p.routines()) == 95 and h.unlisted == ()
-    info = ov.routines
-    assert [(c.routine, c.sites) for c in info["call_3"].callers] == [("base_3", 1)]
-    assert [(c.routine, c.sites) for c in info["deep0_2"].callers] == [("call_0", 2)]
+    assert [graph.name for graph in header.groups] == [
+        graph for graph in cat.GROUPS if graph in {x.name for x in header.groups}
+    ]
+    assert len(header.routines) == len(program.routines()) == 95 and header.unlisted == ()
+    info = overview.routines
+    assert [(caller.routine, caller.sites) for caller in info["call_3"].callers] == [("base_3", 1)]
+    assert [(caller.routine, caller.sites) for caller in info["deep0_2"].callers] == [("call_0", 2)]
     assert info["base_3"].reached_from == 1 and info["base_0"].entries == ("Top",)
     assert info["int_0x20_0"].entries == ("On notice",) and info["int_0x20_0"].reached_from == 0
-    calls = {(c.src, c.dst, c.kind): c.count for c in h.calls}
+    calls = {
+        (call_edge.src, call_edge.dst, call_edge.kind): call_edge.count
+        for call_edge in header.calls
+    }
     assert calls[("base_0", "call_7", "call")] == 1 and calls[("base_0", "base_1", "goto")] == 1
     assert calls[("base_2", "base_3", "goto")] >= 1
-    assert all(not i.shared and i.headers == ("h0",) for i in info.values())
-    assert info["call_3"].nodes == 174 == Projection(p).routine("call_3").size
+    assert all(
+        not routine_info.shared and routine_info.headers == ("h0",)
+        for routine_info in info.values()
+    )
+    assert info["call_3"].nodes == 174 == Projection(program).routine("call_3").size
 
 
 def test_game_calls(progs):
     """The overview's call counts, from the instructions' own list refs."""
     for row in (75, 82, 1):
-        p = progs[row]
-        proj = Projection(p)
-        ov = proj.overview()
-        tables = p.tables()
-        names = {r.name for r in p.routines()}
-        reach = p.reach()
-        for h in p.headers():
+        program = progs[row]
+        proj = Projection(program)
+        overview = proj.overview()
+        tables = program.tables()
+        names = {routine.name for routine in program.routines()}
+        reach = program.reach()
+        for header in program.headers():
             want: Counter[tuple[str, str, str]] = Counter()
-            for r in p.routines():
-                if h.name not in reach[r.name]:
+            for routine in program.routines():
+                if header.name not in reach[routine.name]:
                     continue
-                for n in ir.walk(r.body):
-                    if not isinstance(n, ir.Insn) or n.op.name in ("route_run", "call_spot"):
+                for node in ir.walk(routine.body):
+                    if not isinstance(node, ir.Insn) or node.op.name in ("route_run", "call_spot"):
                         continue
-                    if n.op.flow not in (Flow.GOTO, Flow.CALL):
+                    if node.op.flow not in (Flow.GOTO, Flow.CALL):
                         continue
-                    for ref in ir.refs(n):
-                        dst = p.entry(h, ref, tables)
+                    for ref in ir.refs(node):
+                        dst = program.entry(header, ref, tables)
                         if dst in names and ref.kind in ("goto", "call", "walk"):
-                            kind = "goto" if n.op.flow is Flow.GOTO else n.op.name
-                            want[(r.name, dst, kind)] += 1
+                            kind = "goto" if node.op.flow is Flow.GOTO else node.op.name
+                            want[(routine.name, dst, kind)] += 1
             have = {
-                (c.src, c.dst, c.kind): c.count
-                for c in ov.header(h.name).calls
-                if c.kind not in ("route",)
+                (third_node.src, third_node.dst, third_node.kind): third_node.count
+                for third_node in overview.header(header.name).calls
+                if third_node.kind not in ("route",)
             }
-            assert have == dict(want), (row, h.name)
+            assert have == dict(want), (row, header.name)
 
 
 def test_game_shared(progs):
-    p = progs[1]
-    ov = Projection(p).overview()
-    assert len(ov.headers) == 7
-    shared = {n for n, i in ov.routines.items() if i.shared}
-    assert shared and len(shared) < len(ov.routines)
-    reach = p.reach()
-    assert shared == {n for n, hs in reach.items() if len(hs) > 1}
-    some = next(i for i in ov.routines.values() if i.shared)
-    types = {v for n in some.headers for h in p.headers() if h.name == n for v in h.variants}
+    program = progs[1]
+    overview = Projection(program).overview()
+    assert len(overview.headers) == 7
+    shared = {
+        routine_name
+        for routine_name, routine_info in overview.routines.items()
+        if routine_info.shared
+    }
+    assert shared and len(shared) < len(overview.routines)
+    reach = program.reach()
+    assert shared == {
+        routine_name for routine_name, headers_reached in reach.items() if len(headers_reached) > 1
+    }
+    some = next(routine_info for routine_info in overview.routines.values() if routine_info.shared)
+    types = {
+        variant
+        for name in some.headers
+        for header in program.headers()
+        if header.name == name
+        for variant in header.variants
+    }
     assert some.variants == tuple(sorted(types))
     # a link resolves by the headers that run the routine
-    proj = Projection(p)
-    g = proj.routine(some.name)
-    assert g.headers == some.headers
-    for e in g.edges:
-        if e.link and e.link.target:
-            assert set(e.link.headers) <= set(some.headers)
+    proj = Projection(program)
+    graph = proj.routine(some.name)
+    assert graph.headers == some.headers
+    for edge in graph.edges:
+        if edge.link and edge.link.target:
+            assert set(edge.link.headers) <= set(some.headers)
 
 
 def test_game_marks(progs):
-    p = progs[75]
+    program = progs[75]
     hub = next(
-        n
-        for n in ir.walk(p.item("base_0").body)
-        if isinstance(n, ir.Insn)
-        and n.op.name == "enter"
-        and n.args == {"main": 0, "sub": 1, "gate": 0}
+        node
+        for node in ir.walk(program.item("base_0").body)
+        if isinstance(node, ir.Insn)
+        and node.op.name == "enter"
+        and node.args == {"main": 0, "sub": 1, "gate": 0}
     )
-    es = EditSet.of(p)
-    set_args(es, p, hub.id, main=3, sub=0)
-    es.inserts["u1"] = Insert(Anchor("after", hub.id), [edit.if_("if_enraged", then=[enter(3, 0)])])
-    got = apply(p, es)
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, hub.id, main=3, sub=0)
+    edit_set.inserts["u1"] = Insert(
+        Anchor("after", hub.id), [edit.if_("if_enraged", then=[enter(3, 0)])]
+    )
+    got = apply(program, edit_set)
     assert got.ok and got.touched == ("base_0",)
-    want = {hub.id} | {n.id for n in got.program.nodes() if n.id.startswith("u1.")}
+    want = {hub.id} | {node.id for node in got.program.nodes() if node.id.startswith("u1.")}
     assert len(want) == 3
     assert edited_ids(got) == want
     proj = Projection(got)
     flagged, new = set(), set()
-    for r in got.program.routines():
-        g = proj.routine(r.name)
-        flagged |= {n.id for n in g.nodes.values() if isinstance(n, Stmt) and n.edited}
-        new |= {n.id for n in g.nodes.values() if isinstance(n, Stmt) and n.new}
-        assert g.edited == (r.name == "base_0")
+    for routine in got.program.routines():
+        graph = proj.routine(routine.name)
+        flagged |= {
+            node.id for node in graph.nodes.values() if isinstance(node, Stmt) and node.edited
+        }
+        new |= {node.id for node in graph.nodes.values() if isinstance(node, Stmt) and node.new}
+        assert graph.edited == (routine.name == "base_0")
     assert flagged == want and new == want - {hub.id}
     top = proj.routine("base_0")
-    block = next(n for n in top.nodes.values() if isinstance(n, Stmt) and n.block and n.new)
+    block = next(
+        node for node in top.nodes.values() if isinstance(node, Stmt) and node.block and node.new
+    )
     assert block.id.startswith("u1.") and block.inner_edits
     assert block.scope == top.nodes[hub.id].scope and top.nodes[hub.id].edited
     assert top.nodes[hub.id].edited and not top.nodes[hub.id].new
-    ov = proj.overview()
-    assert [n for n, i in ov.routines.items() if i.edited] == ["base_0"]
-    assert not any(i.new for i in ov.routines.values())
+    overview = proj.overview()
+    assert [
+        routine_name
+        for routine_name, routine_info in overview.routines.items()
+        if routine_info.edited
+    ] == ["base_0"]
+    assert not any(routine_info.new for routine_info in overview.routines.values())
     assert rebuild(top) == got.program.item("base_0").body
     # a delete leaves no node to mark: the routine is still edited
-    dele = EditSet.of(p)
+    dele = EditSet.from_lift(program)
     gone = next(
-        (r.name, n)
-        for r in p.routines()
-        if r.name != "base_0"
-        for n in ir.walk(r.body)
-        if isinstance(n, ir.Insn) and n.op.flow is Flow.NEXT
+        (routine.name, node)
+        for routine in program.routines()
+        if routine.name != "base_0"
+        for node in ir.walk(routine.body)
+        if isinstance(node, ir.Insn) and node.op.flow is Flow.NEXT
     )
     dele.node(gone[1].id).delete = True
-    cut = apply(p, dele)
+    cut = apply(program, dele)
     name = gone[0]
     assert cut.touched == (name,) and edited_ids(cut) == frozenset()
     proj = Projection(cut)
     assert proj.routine(name).edited and not proj.routine("base_0").edited
-    assert not any(n.edited for n in proj.routine(name).nodes.values() if isinstance(n, Stmt))
-    assert [n for n, i in proj.overview().routines.items() if i.edited] == [name]
+    assert not any(
+        node.edited for node in proj.routine(name).nodes.values() if isinstance(node, Stmt)
+    )
+    assert [
+        routine_name
+        for routine_name, routine_info in proj.overview().routines.items()
+        if routine_info.edited
+    ] == [name]
     # the lift with the edit set's ids: the node the set changes
-    assert edited_ids(es) == {hub.id}
-    plain = Projection(p, edited=edited_ids(es))
-    on = {n.id for n in plain.routine("base_0").nodes.values() if isinstance(n, Stmt) and n.edited}
-    assert on == {hub.id}
-    assert not any(i.edited for i in plain.overview().routines.values() if i.name != "base_0")
+    assert edited_ids(edit_set) == {hub.id}
+    plain = Projection(program, edited=edited_ids(edit_set))
+    edited_node_ids = {
+        node.id
+        for node in plain.routine("base_0").nodes.values()
+        if isinstance(node, Stmt) and node.edited
+    }
+    assert edited_node_ids == {hub.id}
+    assert not any(
+        routine_info.edited
+        for routine_info in plain.overview().routines.values()
+        if routine_info.name != "base_0"
+    )
     assert plain.overview().routines["base_0"].edited
-    assert not any(n.new for n in plain.routine("base_0").nodes.values() if isinstance(n, Stmt))
+    assert not any(
+        node.new for node in plain.routine("base_0").nodes.values() if isinstance(node, Stmt)
+    )
     # the same program with nothing edited has no marks at all
-    clean = Projection(apply(p, EditSet.of(p)))
-    assert not any(i.edited for i in clean.overview().routines.values())
+    clean = Projection(apply(program, EditSet.from_lift(program)))
+    assert not any(routine_info.edited for routine_info in clean.overview().routines.values())
 
 
 def test_game_timing(progs):
-    p = progs[75]
+    program = progs[75]
     start = time.perf_counter()
-    proj = Projection(p)
+    proj = Projection(program)
     proj.routine("call_3")
     one = time.perf_counter() - start
     big = progs[1]
     start = time.perf_counter()
     whole = Projection(big)
-    for r in big.routines():
-        whole.routine(r.name)
+    for routine in big.routines():
+        whole.routine(routine.name)
     graphs = time.perf_counter() - start
     start = time.perf_counter()
     whole.overview()
     over = time.perf_counter() - start
-    nodes = sum(1 for n in big.nodes() if isinstance(n, ir.Insn | ir.Block))
+    nodes = sum(1 for node in big.nodes() if isinstance(node, ir.Insn | ir.Block))
     print(
         f"graph: em75 call_3 alone {one * 1000:.0f} ms (with reach); em01 {len(big.routines())} "
         f"routines, {nodes} nodes: graphs {graphs * 1000:.0f} ms, overview {over * 1000:.0f} ms"

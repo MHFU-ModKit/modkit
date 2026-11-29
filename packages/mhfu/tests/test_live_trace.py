@@ -19,9 +19,9 @@ START = 1_000_000
 PCS = [BASE + 0x100, BASE + 0x108, BASE + 0x110]
 
 
-def line(t: int, pc: int, opcode: int) -> str:
-    """What the dispatch breakpoint logs `t` microseconds after the trace began."""
-    return f"BKP PC={a.AI_SCRIPT_DISPATCH:08x}: {START + t:08x} {pc:08x} {opcode:08x}"
+def line(timestamp: int, pc: int, opcode: int) -> str:
+    """What the dispatch breakpoint logs `timestamp` microseconds after the trace began."""
+    return f"BKP PC={a.AI_SCRIPT_DISPATCH:08x}: {START + timestamp:08x} {pc:08x} {opcode:08x}"
 
 
 class Emu:
@@ -37,12 +37,12 @@ class Emu:
         self.calls = 0
         self.fake._table["cpu.evaluate"] = self._evaluate
 
-    async def _evaluate(self, ws, msg):
+    async def _evaluate(self, websocket, msg):
         self.calls += 1
         if self.calls == self.fail_at:
-            return await self.fake._fail(ws, msg, "Invalid expression")
+            return await self.fake._fail(websocket, msg, "Invalid expression")
         now, self.clock = self.clock, self.clock + self.tick
-        await self.fake._reply(ws, msg, uintValue=now, floatValue="0")
+        await self.fake._reply(websocket, msg, uintValue=now, floatValue="0")
 
     def run(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
@@ -50,7 +50,7 @@ class Emu:
     def feed(self, *lines: str) -> threading.Thread:
         """Log `lines` once the code has armed the dispatch breakpoint."""
 
-        def go() -> None:
+        def log_when_armed() -> None:
             until = time.monotonic() + 5
             while time.monotonic() < until:
                 if a.AI_SCRIPT_DISPATCH in self.fake.breakpoints:
@@ -59,7 +59,7 @@ class Emu:
                     return
                 time.sleep(0.005)
 
-        thread = threading.Thread(target=go, daemon=True)
+        thread = threading.Thread(target=log_when_armed, daemon=True)
         thread.start()
         return thread
 
@@ -73,18 +73,18 @@ class Emu:
 @pytest.fixture
 def emu(monkeypatch):
     monkeypatch.setattr(script, "DRAIN", 0.02)
-    e = Emu()
-    yield e
-    e.close()
+    emulator = Emu()
+    yield emulator
+    emulator.close()
 
 
 @pytest.fixture
-def s(emu):
+def trace_session(emu):
     with Session.attach(emu.fake.port, timeout=5) as live:
         yield live
 
 
-def test_counts_by_pc(emu, s):
+def test_counts_by_pc(emu, trace_session):
     feeding = emu.feed(
         line(100_000, PCS[0], 5),
         line(200_000, PCS[1], 0x39),
@@ -94,30 +94,30 @@ def test_counts_by_pc(emu, s):
         line(1_000_001, PCS[1], 5),  # past it
         line(1_200_000, PCS[1], 5),
     )
-    got = script.trace(s, ENT, 1.0)
+    got = script.trace(trace_session, ENT, 1.0)
     feeding.join()
     assert got.counts == {PCS[0]: 3, PCS[1]: 1, PCS[2]: 1}
     assert got.steps[:2] == (Step(100_000, PCS[0], 5), Step(200_000, PCS[1], 0x39))
-    assert [p.t for p in got.steps] == [100_000, 200_000, 300_000, 900_000, 1_000_000]
-    assert [p.opcode for p in got.steps] == [5, 0x39, 5, 0xFF, 5]
+    assert [step.t for step in got.steps] == [100_000, 200_000, 300_000, 900_000, 1_000_000]
+    assert [step.opcode for step in got.steps] == [5, 0x39, 5, 0xFF, 5]
     assert (got.entity, got.seconds, got.dropped) == (ENT, 1.0, 0)
 
 
-def test_arms_the_dispatch_for_the_entity_and_removes_it(emu, s):
+def test_arms_the_dispatch_for_the_entity_and_removes_it(emu, trace_session):
     seen = {}
 
     def spy():
         until = time.monotonic() + 5
         while time.monotonic() < until:
-            if (bp := emu.fake.breakpoints.get(a.AI_SCRIPT_DISPATCH)) is not None:
-                seen.update(bp)
+            if (armed := emu.fake.breakpoints.get(a.AI_SCRIPT_DISPATCH)) is not None:
+                seen.update(armed)
                 emu.run(emu.fake.log(line(2_000_000, PCS[0], 5), "JIT"))
                 return
             time.sleep(0.005)
 
     thread = threading.Thread(target=spy, daemon=True)
     thread.start()
-    script.trace(s, ENT, 1.0)
+    script.trace(trace_session, ENT, 1.0)
     thread.join()
     assert seen["condition"] == f"s3 == {ENT:#x}"
     assert seen["logFormat"] == "{usec} {s1} {v0}" == script.DISPATCH_FORMAT
@@ -125,25 +125,25 @@ def test_arms_the_dispatch_for_the_entity_and_removes_it(emu, s):
     assert not emu.fake.breakpoints and not emu.fake.stepping
 
 
-def test_a_quiet_monster_ends_by_the_clock(emu, s):
+def test_a_quiet_monster_ends_by_the_clock(emu, trace_session):
     emu.tick = 400_000
-    got = script.trace(s, ENT, 1.0)
+    got = script.trace(trace_session, ENT, 1.0)
     assert got.steps == () and got.counts == {} and got.dropped == 0
     assert not emu.fake.breakpoints
 
 
-def test_the_clock_wraps(emu, s):
+def test_the_clock_wraps(emu, trace_session):
     emu.clock = (1 << 32) - 100_000
     feeding = emu.feed(
         f"BKP PC={a.AI_SCRIPT_DISPATCH:08x}: {50_000:08x} {PCS[0]:08x} {5:08x}",
         f"BKP PC={a.AI_SCRIPT_DISPATCH:08x}: {2_000_000:08x} {PCS[0]:08x} {5:08x}",
     )
-    got = script.trace(s, ENT, 1.0)
+    got = script.trace(trace_session, ENT, 1.0)
     feeding.join()
     assert got.steps == (Step(150_000, PCS[0], 5),)
 
 
-def test_dropped_counts_unreadable_lines_and_the_streams_overflow(emu, s, monkeypatch):
+def test_dropped_counts_unreadable_lines_and_the_streams_overflow(emu, trace_session, monkeypatch):
     monkeypatch.setattr(SyncStream, "dropped", property(lambda self: 7))
     feeding = emu.feed(
         line(100_000, PCS[0], 5),
@@ -151,23 +151,23 @@ def test_dropped_counts_unreadable_lines_and_the_streams_overflow(emu, s, monkey
         f"BKP PC={a.AI_SCRIPT_DISPATCH:08x}: 1 2",
         line(2_000_000, PCS[0], 5),
     )
-    got = script.trace(s, ENT, 1.0)
+    got = script.trace(trace_session, ENT, 1.0)
     feeding.join()
     assert got.counts == {PCS[0]: 1} and got.dropped == 7 + 2
 
 
-def test_removed_after_an_error_in_the_game(emu, s):
+def test_removed_after_an_error_in_the_game(emu, trace_session):
     emu.fail_at = 2  # the clock read of the first quiet wait
     with pytest.raises(DebuggerError):
-        script.trace(s, ENT, 1.0)
+        script.trace(trace_session, ENT, 1.0)
     assert not emu.fake.breakpoints and not emu.fake.stepping
 
 
-def test_a_game_that_does_not_run_times_out(emu, s, monkeypatch):
+def test_a_game_that_does_not_run_times_out(emu, trace_session, monkeypatch):
     now = iter(range(0, 1000, 100))
     monkeypatch.setattr(Session, "now", staticmethod(lambda: next(now)))
     with pytest.raises(TimeoutError, match="1 emulated s in 14 s"):
-        script.trace(s, ENT, 1.0)
+        script.trace(trace_session, ENT, 1.0)
     assert not emu.fake.breakpoints
 
 

@@ -52,13 +52,13 @@ class Port:
         self.model = pmo.Pmo.from_bytes(entries[MODEL])
         self.anim = fu.Anim.from_bytes(entries[ANIMATION])
         self.rig = fk.Rig.from_skeleton(self.skeleton)
-        self.parents = [b.parent for b in self.skeleton.bones]
+        self.parents = [bone.parent for bone in self.skeleton.bones]
 
     @property
     def animated(self) -> int:
         """`constraints.animated`, all joints where that does not fit the skeleton."""
-        n = constraints.animated(self.skeleton)
-        return n if 0 < n <= len(self.parents) else len(self.parents)
+        count = constraints.animated(self.skeleton)
+        return count if 0 < count <= len(self.parents) else len(self.parents)
 
     def clip(self, slot: int) -> Clip | None:
         return fk.rig_clip(self.anim, slot, self.skeleton)
@@ -70,9 +70,9 @@ class Port:
     def distinct(self) -> Iterator[tuple[int, Clip]]:
         """`(entry, clip)` once per distinct clip, at its lowest entry."""
         seen = set()
-        parts = sorted({b.stream for b in self.skeleton.bones})
+        parts = sorted({bone.stream for bone in self.skeleton.bones})
         for slot in self.slots():
-            key = tuple(id(fk.part_clip(self.anim, k, slot)) for k in parts)
+            key = tuple(id(fk.part_clip(self.anim, part, slot)) for part in parts)
             clip = self.clip(slot)
             if key not in seen and clip is not None:
                 seen.add(key)
@@ -80,7 +80,7 @@ class Port:
 
     @cached_property
     def surface(self) -> Surface:
-        return Surface.of(self.model, self.rig.n)
+        return Surface.from_model(self.model, self.rig.n)
 
 
 @dataclass(frozen=True)
@@ -100,17 +100,20 @@ class Surface:
     """Per vertex, its heaviest joint; -1 where none carries it."""
 
     @classmethod
-    def of(cls, model: pmo.Pmo, joints: int) -> Surface:
+    def from_model(cls, model: pmo.Pmo, joints: int) -> Surface:
+        """The surface of `model` over `joints` joints."""
         positions: list[tuple[float, float, float]] = []
         influences = []
         triangles, group = [], []
-        for g in range(len(model.groups())):
+        for group_index in range(len(model.groups())):
             base = len(positions)
-            positions += model.positions(g)
-            influences += model.influences(g)
-            tris = model.triangles(g)
-            triangles += [(base + a, base + b, base + c) for a, b, c in tris]
-            group += [g] * len(tris)
+            positions += model.positions(group_index)
+            influences += model.influences(group_index)
+            tris = model.triangles(group_index)
+            triangles += [
+                (base + first, base + second, base + third) for first, second, third in tris
+            ]
+            group += [group_index] * len(tris)
         tri = np.array(triangles, dtype=np.intp).reshape(-1, 3)
         sides = np.sort(np.stack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]], axis=1), axis=2)
         edges, inverse = np.unique(sides.reshape(-1, 2), axis=0, return_inverse=True)
@@ -140,10 +143,10 @@ class Surface:
         """`(..., edges)`: how much each edge grew, in units, under `(..., joints, 4, 4)`."""
         rest = self.skin.positions
         posed = self.skin.apply(deform)
-        a, b = self.edges.T
-        before = np.linalg.norm(rest[a] - rest[b], axis=-1)
+        first, second = self.edges.T
+        before = np.linalg.norm(rest[first] - rest[second], axis=-1)
         grown: NDArray[np.float64] = (
-            np.linalg.norm(posed[..., a, :] - posed[..., b, :], axis=-1) - before
+            np.linalg.norm(posed[..., first, :] - posed[..., second, :], axis=-1) - before
         )
         return grown
 
@@ -160,32 +163,32 @@ class Stretch:
     """The dominant joints of its two ends, lower first."""
 
     def __str__(self) -> str:
-        a, b = self.joints
+        first, second = self.joints
         return (
             f"{self.growth:.0f} units (slot {self.slot} frame {self.frame}, group {self.group}, "
-            f"joints {a}-{b})"
+            f"joints {first}-{second})"
         )
 
 
 def samples(clip: Clip) -> list[int]:
     """The frames a clip is sampled at; none for a clip shorter than `MIN_FRAMES`."""
     last = frames(clip)
-    return [int(last * f) for f in FRACTIONS] if last >= MIN_FRAMES else []
+    return [int(last * fraction) for fraction in FRACTIONS] if last >= MIN_FRAMES else []
 
 
 def worst(port: Port) -> list[Stretch]:
     """The most grown edge at each sample of each distinct clip, worst first."""
     out = []
-    s = port.surface
+    surface = port.surface
     for slot, clip in port.distinct():
-        at = samples(clip)
-        if not at:
+        sample_frames = samples(clip)
+        if not sample_frames:
             continue
-        grown = s.growth(fk.deform_matrices(port.rig, clip, at))
-        for i, frame in enumerate(at):
-            e = int(grown[i].argmax())
-            out.append(_stretch(s, grown[i, e], slot, frame, e))
-    return sorted(out, key=lambda x: -x.growth)
+        grown = surface.growth(fk.deform_matrices(port.rig, clip, sample_frames))
+        for sample_index, frame in enumerate(sample_frames):
+            edge = int(grown[sample_index].argmax())
+            out.append(_stretch(surface, grown[sample_index, edge], slot, frame, edge))
+    return sorted(out, key=lambda stretch: -stretch.growth)
 
 
 def faces(port: Port, slot: int, frame: int) -> list[tuple[Stretch, float]]:
@@ -194,63 +197,69 @@ def faces(port: Port, slot: int, frame: int) -> list[tuple[Stretch, float]]:
     clip = port.clip(slot)
     if clip is None:
         raise ValueError(f"slot {slot} is empty in this port")
-    s = port.surface
-    grown = s.growth(fk.deform_matrices(port.rig, clip, frame))
-    rest = s.skin.positions
+    surface = port.surface
+    grown = surface.growth(fk.deform_matrices(port.rig, clip, frame))
+    rest = surface.skin.positions
     out = []
-    for sides in s.edge_of:
-        e = int(sides[grown[sides].argmax()])
-        if grown[e] <= GROWTH_EPS:
+    for sides in surface.edge_of:
+        edge = int(sides[grown[sides].argmax()])
+        if grown[edge] <= GROWTH_EPS:
             continue
-        a, b = s.edges[e]
-        before = float(np.linalg.norm(rest[a] - rest[b]))
-        ratio = (before + grown[e]) / before if before > GROWTH_EPS else float("inf")
-        out.append((_stretch(s, grown[e], slot, frame, e), ratio))
-    return sorted(out, key=lambda x: -x[0].growth)
+        first, second = surface.edges[edge]
+        before = float(np.linalg.norm(rest[first] - rest[second]))
+        ratio = (before + grown[edge]) / before if before > GROWTH_EPS else float("inf")
+        out.append((_stretch(surface, grown[edge], slot, frame, edge), ratio))
+    return sorted(out, key=lambda row: -row[0].growth)
 
 
 def branches(parents: Sequence[int], fork: int) -> dict[int, int]:
     """Joint -> the child of `fork` whose subtree holds it; joints at or above the fork are
     missing."""
     kids: dict[int, list[int]] = {}
-    for i, p in enumerate(parents):
-        if p >= 0:
-            kids.setdefault(p, []).append(i)
+    for index, parent in enumerate(parents):
+        if parent >= 0:
+            kids.setdefault(parent, []).append(index)
     out = {}
     for child in kids.get(fork, []):
         stack = [child]
         while stack:
-            j = stack.pop()
-            out[j] = child
-            stack += kids.get(j, [])
+            joint = stack.pop()
+            out[joint] = child
+            stack += kids.get(joint, [])
     return out
 
 
 def tear(port: Port) -> Stretch | None:
     """The most grown edge whose ends ride different branches of the body fork; None when no
     edge crosses it."""
-    s = port.surface
+    surface = port.surface
     label = branches(port.parents, records.body_fork(port.parents))
-    side = np.array([label.get(int(j), -1) for j in s.dominant], dtype=np.intp)
-    a, b = s.edges.T
-    cross = np.flatnonzero((side[a] >= 0) & (side[b] >= 0) & (side[a] != side[b]))
+    side = np.array([label.get(int(joint), -1) for joint in surface.dominant], dtype=np.intp)
+    first, second = surface.edges.T
+    cross = np.flatnonzero((side[first] >= 0) & (side[second] >= 0) & (side[first] != side[second]))
     if not len(cross):
         return None
     best: Stretch | None = None
     for slot, clip in port.distinct():
-        at = samples(clip)
-        if not at:
+        sample_frames = samples(clip)
+        if not sample_frames:
             continue
-        grown = s.growth(fk.deform_matrices(port.rig, clip, at))[:, cross]
-        i, k = np.unravel_index(int(grown.argmax()), grown.shape)
-        if best is None or grown[i, k] > best.growth:
-            best = _stretch(s, grown[i, k], slot, at[i], int(cross[k]))
+        grown = surface.growth(fk.deform_matrices(port.rig, clip, sample_frames))[:, cross]
+        frame_index, edge_index = np.unravel_index(int(grown.argmax()), grown.shape)
+        if best is None or grown[frame_index, edge_index] > best.growth:
+            best = _stretch(
+                surface,
+                grown[frame_index, edge_index],
+                slot,
+                sample_frames[frame_index],
+                int(cross[edge_index]),
+            )
     return best
 
 
-def _stretch(s: Surface, growth: float, slot: int, frame: int, edge: int) -> Stretch:
-    a, b = sorted(int(s.dominant[v]) for v in s.edges[edge])
-    return Stretch(float(growth), slot, frame, int(s.edge_group[edge]), (a, b))
+def _stretch(surface: Surface, growth: float, slot: int, frame: int, edge: int) -> Stretch:
+    first, second = sorted(int(surface.dominant[vertex]) for vertex in surface.edges[edge])
+    return Stretch(float(growth), slot, frame, int(surface.edge_group[edge]), (first, second))
 
 
 # the joint correspondence
@@ -270,7 +279,9 @@ class Correspondence:
     @property
     def tree(self) -> dict[int, int]:
         """`joint_of` less the bones placed by position."""
-        return {b: j for b, j in self.joint_of.items() if b not in self.by_position}
+        return {
+            bone: joint for bone, joint in self.joint_of.items() if bone not in self.by_position
+        }
 
 
 def correspondence(donor: Skeleton, port: Skeleton) -> Correspondence:
@@ -280,26 +291,31 @@ def correspondence(donor: Skeleton, port: Skeleton) -> Correspondence:
 
     The builder may put origin joints above the donor's root, so each joint down the port's
     lead chain is tried as the root's image and the best kept."""
-    dk, pk = _children(donor), _children(port)
-    d_off = np.array([b.position for b in donor.bones], dtype=np.float64).reshape(-1, 3)
-    p_off = np.array([b.position for b in port.bones], dtype=np.float64).reshape(-1, 3)
+    donor_children, port_children = _children(donor), _children(port)
+    donor_offsets = np.array([bone.position for bone in donor.bones], dtype=np.float64).reshape(
+        -1, 3
+    )
+    port_offsets = np.array([bone.position for bone in port.bones], dtype=np.float64).reshape(-1, 3)
 
     def walk(start: int, root: int = 0) -> dict[int, int]:
         out: dict[int, int] = {}
         todo = [(root, start)]
         while todo:
-            d, p = todo.pop()
-            out[d] = p
+            donor_bone, port_joint = todo.pop()
+            out[donor_bone] = port_joint
             used: set[int] = set()
-            for c in dk.get(d, []):
-                free = [j for j in pk.get(p, []) if j not in used]
+            for child in donor_children.get(donor_bone, []):
+                free = [joint for joint in port_children.get(port_joint, []) if joint not in used]
                 if not free:
                     continue
-                gap = [float(np.abs(d_off[c] - p_off[j]).max()) for j in free]
-                j = free[int(np.argmin(gap))]
+                gap = [
+                    float(np.abs(donor_offsets[child] - port_offsets[joint]).max())
+                    for joint in free
+                ]
+                joint = free[int(np.argmin(gap))]
                 if min(gap) < OFFSET_TOL:
-                    used.add(j)
-                    todo.append((c, j))
+                    used.add(joint)
+                    todo.append((child, joint))
         return out
 
     best: dict[int, int] = {}
@@ -309,37 +325,39 @@ def correspondence(donor: Skeleton, port: Skeleton) -> Correspondence:
         found = walk(node)
         if len(found) > len(best):
             best, pad = found, depth
-        kids = pk.get(node, [])
+        kids = port_children.get(node, [])
         if len(kids) != 1:
             break
         node = kids[0]
-    d_world = fk.Rig.from_skeleton(donor).bind_joints
-    p_world = fk.Rig.from_skeleton(port).bind_joints
+    donor_world = fk.Rig.from_skeleton(donor).bind_joints
+    port_world = fk.Rig.from_skeleton(port).bind_joints
     taken = set(best.values())
     tree = set(best)
-    for r in dk.get(-1, []):
-        free = [j for j in pk.get(-1, []) if j and j not in taken]  # joint 0 holds the pad
-        gap = [float(np.linalg.norm(p_world[j] - d_world[r])) for j in free]
-        if r not in best and gap and min(gap) < OFFSET_TOL:
-            found = walk(free[int(np.argmin(gap))], r)
+    for donor_root in donor_children.get(-1, []):
+        free = [
+            joint for joint in port_children.get(-1, []) if joint and joint not in taken
+        ]  # joint 0 holds the pad
+        gap = [float(np.linalg.norm(port_world[joint] - donor_world[donor_root])) for joint in free]
+        if donor_root not in best and gap and min(gap) < OFFSET_TOL:
+            found = walk(free[int(np.argmin(gap))], donor_root)
             best |= found
             taken |= set(found.values())
-    for d in range(len(donor.bones)):
-        if d in best:
+    for donor_bone in range(len(donor.bones)):
+        if donor_bone in best:
             continue
-        gap = np.linalg.norm(p_world - d_world[d], axis=1)
+        gap = np.linalg.norm(port_world - donor_world[donor_bone], axis=1)
         gap[list(taken)] = np.inf
-        j = int(gap.argmin()) if len(gap) else -1
-        if j >= 0 and gap[j] < OFFSET_TOL:
-            best[d] = j
-            taken.add(j)
+        joint = int(gap.argmin()) if len(gap) else -1
+        if joint >= 0 and gap[joint] < OFFSET_TOL:
+            best[donor_bone] = joint
+            taken.add(joint)
     return Correspondence(dict(sorted(best.items())), pad, frozenset(set(best) - tree))
 
 
 def _children(skeleton: Skeleton) -> dict[int, list[int]]:
     out: dict[int, list[int]] = {}
-    for i, b in enumerate(skeleton.bones):
-        out.setdefault(b.parent, []).append(i)
+    for index, bone in enumerate(skeleton.bones):
+        out.setdefault(bone.parent, []).append(index)
     return out
 
 
@@ -367,17 +385,21 @@ def audit(
     out = []
     for code, (level, holds, _) in constraints.RULES.items():
         if code != "TEMPLATE":
-            hits = [r.message for r in results if r.code == code]
+            hits = [result.message for result in results if result.code == code]
             out.append(Check(holds, level == "warn" or not hits, "; ".join(hits)))
 
-    parents, n = port.parents, len(port.parents)
-    covered = sum(c for _, c in constraints.runs(port.skeleton))
+    parents, bone_count = port.parents, len(port.parents)
+    covered = sum(count for _, count in constraints.runs(port.skeleton))
     out.append(
         Check(
             "animation partition vs FK walk (report)",
             True,
-            f"partition {covered}, walk {n}"
-            + (f": joints {covered}..{n - 1} get no bone section" if covered < n else ""),
+            f"partition {covered}, walk {bone_count}"
+            + (
+                f": joints {covered}..{bone_count - 1} get no bone section"
+                if covered < bone_count
+                else ""
+            ),
         )
     )
     loc = _loc_joints(port)
@@ -390,9 +412,11 @@ def audit(
             + (f"; below it: {_few(below)}" if below else ""),
         )
     )
-    s = port.surface
-    riding = s.riding(port.animated)
-    still = sorted({int(j) for j in s.skin.joints[riding].ravel() if j >= port.animated})
+    surface = port.surface
+    riding = surface.riding(port.animated)
+    still = sorted(
+        {int(joint) for joint in surface.skin.joints[riding].ravel() if joint >= port.animated}
+    )
     out.append(
         Check(
             "little geometry on a joint the animation does not reach",
@@ -430,14 +454,22 @@ def tip_check(port: Port, host: Port) -> Check:
     first = len(port.model.meshes[0].groups)
     joints = set(tip.joints)
     stray = [
-        g
-        for g in range(first, first + len(port.model.meshes[1].groups))
-        if {j for vi in port.model.influences(g) for j, w in vi if w > 0} - joints
+        group_index
+        for group_index in range(first, first + len(port.model.meshes[1].groups))
+        if {
+            joint
+            for vertex_influences in port.model.influences(group_index)
+            for joint, weight in vertex_influences
+            if weight > 0
+        }
+        - joints
     ]
     if stray:
         return Check(name, False, f"mesh 1 groups {_few(stray)} ride joints off the tip")
     return Check(
-        name, True, f"chain {_few(tip.joints)}, carriers {_few([c for _, c in tip.pairs])}"
+        name,
+        True,
+        f"chain {_few(tip.joints)}, carriers {_few([carrier for _, carrier in tip.pairs])}",
     )
 
 
@@ -445,49 +477,72 @@ def _tip(port: Port) -> tuple[Tip | None, str]:
     """`rig.tip_of` of the port's skeleton, and why there is none."""
     try:
         tip = tip_of(port.skeleton)
-    except ValueError as e:
-        return None, str(e)
+    except ValueError as error:
+        return None, str(error)
     return tip, "no tip chain at params[1]" if tip is None else ""
 
 
 def _against(port: Port, donor: Skeleton, parts: Sequence[Part]) -> list[Check]:
-    c = correspondence(donor, port.skeleton)
-    missing = [b for b in range(len(donor.bones)) if b not in c.joint_of]
-    images = set(c.joint_of.values())
+    matching = correspondence(donor, port.skeleton)
+    missing = [bone for bone in range(len(donor.bones)) if bone not in matching.joint_of]
+    images = set(matching.joint_of.values())
     moved = [
-        b
-        for b, j in c.joint_of.items()
-        if c.joint_of.get(donor.bones[b].parent, -1) != port.parents[j]
-        and (donor.bones[b].parent >= 0 or port.parents[j] in images)
+        bone
+        for bone, joint in matching.joint_of.items()
+        if matching.joint_of.get(donor.bones[bone].parent, -1) != port.parents[joint]
+        and (donor.bones[bone].parent >= 0 or port.parents[joint] in images)
     ]
     out = [
         Check(
             "every donor bone survives in the port's rig",
             not missing,
-            f"missing {_few(missing)}" if missing else f"pad {c.pad}, re-parented {_few(moved)}",
+            f"missing {_few(missing)}"
+            if missing
+            else f"pad {matching.pad}, re-parented {_few(moved)}",
         )
     ]
     if not parts:
         return out
-    per = [expected(p.influences, c.joint_of) for p in parts]
-    want = [w for i in _built_order(port, per) for w in per[i]]
-    got = [vi for g in range(len(port.model.groups())) for vi in port.model.influences(g)]
-    f: Fidelity = compare(want, got)
+    per = [expected(part.influences, matching.joint_of) for part in parts]
+    want = [
+        vertex_weights
+        for part_index in _built_order(port, per)
+        for vertex_weights in per[part_index]
+    ]
+    got = [
+        vertex_influences
+        for group_index in range(len(port.model.groups()))
+        for vertex_influences in port.model.influences(group_index)
+    ]
+    scores: Fidelity = compare(want, got)
     out.append(
-        Check("vertex count kept", f.vertices == f.expected, f"{f.vertices}, donor {f.expected}")
-    )
-    if f.vertices == f.expected:
-        out.append(
-            Check("every vertex keeps the donor's joints", not f.wrong_set, f"{f.wrong_set} differ")
+        Check(
+            "vertex count kept",
+            scores.vertices == scores.expected,
+            f"{scores.vertices}, donor {scores.expected}",
         )
-        out.append(Check("weights within one u8 step", f.within_step, f"worst {f.max_error:.6f}"))
+    )
+    if scores.vertices == scores.expected:
+        out.append(
+            Check(
+                "every vertex keeps the donor's joints",
+                not scores.wrong_set,
+                f"{scores.wrong_set} differ",
+            )
+        )
+        out.append(
+            Check("weights within one u8 step", scores.within_step, f"worst {scores.max_error:.6f}")
+        )
     return out
 
 
 def _built_order(port: Port, per: Sequence[list[Weights]]) -> list[int]:
     """The parts in the port's group order (`mesh.split`); part order where that fails."""
     try:
-        kept, ends = mesh.split([[list(w.items()) for w in ws] for ws in per], _tip(port)[0])
+        kept, ends = mesh.split(
+            [[list(weights.items()) for weights in group_weights] for group_weights in per],
+            _tip(port)[0],
+        )
     except ValueError:
         return list(range(len(per)))
     return kept + ends
@@ -496,11 +551,11 @@ def _built_order(port: Port, per: Sequence[list[Weights]]) -> list[int]:
 def _loc_joints(port: Port) -> set[int]:
     out: set[int] = set()
     for _, clip in port.distinct():
-        for j, track in enumerate(clip.tracks):
-            for c in track.channels:
-                kind = channel_kind(c.bit)
-                if kind is not None and kind[0] == "loc" and c.keyframes:
-                    out.add(j)
+        for joint, track in enumerate(clip.tracks):
+            for channel in track.channels:
+                kind = channel_kind(channel.bit)
+                if kind is not None and kind[0] == "loc" and channel.keyframes:
+                    out.add(joint)
     return out
 
 

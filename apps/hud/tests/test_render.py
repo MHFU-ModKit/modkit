@@ -8,16 +8,16 @@ from mhfu_hud.app import TAB_AI_MOD, TAB_LIVE, TABS
 from mhfu_hud.edits import Edit, Kind
 from mhfu_hud.panels import section_text
 from mhfu_hud.state import Context
-from mhfu_hud.theme import CANVAS_W, STATUS_H, C
+from mhfu_hud.theme import CANVAS_WIDTH, STATUS_HEIGHT, Palette
 
 CONTEXTS = ["disconnected", "boot", "menu", "loading", "village", "camp", "quest"]
 
 
 def warn_in_status_row(app) -> bool:
     return any(
-        app.canvas.get_at((x, y))[:3] == C.WARN
-        for x in range(CANVAS_W // 2, CANVAS_W)
-        for y in range(STATUS_H)
+        app.canvas.get_at((x, y))[:3] == Palette.WARN
+        for x in range(CANVAS_WIDTH // 2, CANVAS_WIDTH)
+        for y in range(STATUS_HEIGHT)
     )
 
 
@@ -25,9 +25,9 @@ def warn_in_status_row(app) -> bool:
 def test_tabs(app, reader, snaps, name, tmp_path):
     reader.snapshot = snaps[name]
     paths = app.shoot(tmp_path / name)
-    assert [p.stem for p in paths] == list(TABS)
-    for p in paths:
-        assert pygame.image.load(str(p)).get_size() == app.canvas.get_size()
+    assert [path.stem for path in paths] == list(TABS)
+    for path in paths:
+        assert pygame.image.load(str(path)).get_size() == app.canvas.get_size()
 
 
 @pytest.mark.parametrize("name", CONTEXTS)
@@ -39,16 +39,16 @@ def test_forced(app, snaps, name):
 
 def test_overlays(app, snaps):
     quest = snaps["quest"]
-    q = app.layouts[Context.QUEST]
+    quest_layout = app.layouts[Context.QUEST]
     app.tab = TAB_LIVE
-    for sub in q.DETAIL_SUBTABS:
-        q.detail_open, q.detail_subtab = True, sub
+    for sub in quest_layout.DETAIL_SUBTABS:
+        quest_layout.detail_open, quest_layout.detail_subtab = True, sub
         app._render(quest)
-    q.detail_open = False
+    quest_layout.detail_open = False
     for bag in (True, False):
-        q.bag_visible = bag
+        quest_layout.bag_visible = bag
         app._render(quest)
-    q.calib_mode = True
+    quest_layout.calib_mode = True
     app._render(quest)
     app.show_help = True
     app._render(quest)
@@ -65,17 +65,17 @@ def test_ai_mod(app, snaps):
 
 def test_calibration_keys(app, reader, snaps):
     quest = snaps["quest"]
-    q = app.layouts[Context.QUEST]
-    q.calib_mode = True
+    quest_layout = app.layouts[Context.QUEST]
+    quest_layout.calib_mode = True
     for key in (pygame.K_3, pygame.K_0, pygame.K_EQUALS, pygame.K_COMMA, pygame.K_t, pygame.K_f):
-        assert q.handle_key(key, quest)
+        assert quest_layout.handle_key(key, quest)
     assert reader.sections == [3, None]
 
 
 def test_badge(app, writer, snaps):
     app._render(snaps["quest"])
     assert not warn_in_status_row(app)
-    writer.stage(Edit.of(Kind.SIZE, 0x4B))
+    writer.stage(Edit.for_species(Kind.SIZE, 0x4B))
     app._render(snaps["quest"])
     assert warn_in_status_row(app)
     writer.toggle()
@@ -84,4 +84,8 @@ def test_badge(app, writer, snaps):
 
 
 def test_section_text(snaps):
-    assert [section_text(snaps[n]) for n in ("quest", "camp", "disconnected")] == ["1", "camp", "?"]
+    assert [section_text(snaps[name]) for name in ("quest", "camp", "disconnected")] == [
+        "1",
+        "camp",
+        "?",
+    ]

@@ -23,7 +23,7 @@ def test_input_action():
 
 def test_loads_without_native_wheels():
     """What the Blender add-on imports from mhfu."""
-    block = "".join(f"sys.modules[{m!r}] = None; " for m in NATIVE)
+    block = "".join(f"sys.modules[{module!r}] = None; " for module in NATIVE)
     mods = "mhfu.entries, mhfu.inject"
     code = f"import sys; {block}import {mods}; mhfu.inject.lane({{}})"
     subprocess.run([sys.executable, "-c", code], check=True)

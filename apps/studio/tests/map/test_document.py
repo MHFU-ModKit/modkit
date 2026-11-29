@@ -15,7 +15,7 @@ from mhfu_studio.map.document import DocumentError, MapDocument
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.stage import mesh
 
-OP = {
+TRANSFORM_OP = {
     "op": "transform",
     "sub": 0,
     "group": 1,
@@ -29,12 +29,12 @@ OP = {
 
 def test_round_trip(tmp_path: Path):
     doc = MapDocument("camp", 11, tmp_path / "camp", "the crate at the spawn", {"author": "x"})
-    doc.ensure_stage(98).ops.append(OP)
+    doc.ensure_stage(98).ops.append(TRANSFORM_OP)
     doc.ensure_stage(107, "st098.json")
     assert doc.stage(107).ops is doc.stage(98).ops and doc.dirty
-    p = doc.save()
+    path = doc.save()
     assert not doc.dirty and not (tmp_path / "camp" / "st107.json").exists()
-    assert tomllib.loads(p.read_text()) == {
+    assert tomllib.loads(path.read_text()) == {
         "map": {"name": "camp", "row": 11, "description": "the crate at the spawn", "author": "x"},
         "stage": [{"number": 98, "ops": "st098.json"}, {"number": 107, "ops": "st098.json"}],
     }
@@ -45,10 +45,12 @@ def test_round_trip(tmp_path: Path):
         doc.description,
         {"author": "x"},
     )
-    assert [s.number for s in back.stages] == [98, 107] and back.stage(98).ops == [OP]
+    assert [stage.number for stage in back.stages] == [98, 107] and back.stage(98).ops == [
+        TRANSFORM_OP
+    ]
     assert back.stage(107).ops is back.stage(98).ops
     assert back.shared_lists() == {"st098.json": [98, 107]} and not back.dirty
-    back.stage(107).ops.append(dict(OP))
+    back.stage(107).ops.append(dict(TRANSFORM_OP))
     back.touch()
     assert back.dirty and len(back.stage(98).ops) == 2
 
@@ -58,14 +60,14 @@ def test_save_as(tmp_path: Path):
     assert doc.path is None and not doc.dirty
     with pytest.raises(ValueError, match="no folder"):
         doc.save()
-    p = doc.save(tmp_path / "village" / "map.toml")
-    assert p == tmp_path / "village" / "map.toml" and doc.name == "village"
-    assert MapDocument.load(p).row == 0
+    path = doc.save(tmp_path / "village" / "map.toml")
+    assert path == tmp_path / "village" / "map.toml" and doc.name == "village"
+    assert MapDocument.load(path).row == 0
 
 
 def test_load_refuses(tmp_path: Path):
-    d = tmp_path / "x"
-    d.mkdir()
+    folder = tmp_path / "x"
+    folder.mkdir()
     for text in (
         "[map]\nrow = 1\n",
         '[map]\nname = "x"\nrow = "one"\n',
@@ -74,14 +76,14 @@ def test_load_refuses(tmp_path: Path):
         '[map]\nname = "x"\n[[stage]]\nops = "a.json"\n',
         "[map\n",
     ):
-        (d / "map.toml").write_text(text)
-        (d / "st098.json").write_text("[]")
+        (folder / "map.toml").write_text(text)
+        (folder / "st098.json").write_text("[]")
         with pytest.raises(DocumentError):
-            MapDocument.load(d)
-    (d / "map.toml").write_text('[map]\nname = "x"\n[[stage]]\nnumber = 98\n')
-    (d / "st098.json").write_text('{"a": 1')
+            MapDocument.load(folder)
+    (folder / "map.toml").write_text('[map]\nname = "x"\n[[stage]]\nnumber = 98\n')
+    (folder / "st098.json").write_text('{"a": 1')
     with pytest.raises(DocumentError):
-        MapDocument.load(d)
+        MapDocument.load(folder)
     with pytest.raises(DocumentError):
         MapDocument.load(tmp_path / "missing")
 
@@ -90,7 +92,7 @@ def test_findings_without_evidence(tmp_path: Path):
     doc = MapDocument("v", 11, tmp_path / "v")
     doc.ensure_stage(98).ops.extend(
         [
-            OP,
+            TRANSFORM_OP,
             {"op": "bogus"},
             {"op": "pack", "group": 9},
             {"op": "transform", "group": 1, "by": [1, 0, 0]},
@@ -99,7 +101,7 @@ def test_findings_without_evidence(tmp_path: Path):
         ]
     )
     found = doc.findings()
-    codes = {f.code for f in found}
+    codes = {finding.code for finding in found}
     assert {
         "unknown-op",
         "no-obj",
@@ -108,10 +110,10 @@ def test_findings_without_evidence(tmp_path: Path):
         "missing-asset",
         "no-evidence",
     } <= codes
-    bogus = next(f for f in found if f.code == "unknown-op")
+    bogus = next(finding for finding in found if finding.code == "unknown-op")
     assert bogus.where == "Snowy base camp (st098), edit 2" and bogus.target == (None, 1)
     empty = MapDocument("e", None, tmp_path / "e")
-    assert [f.code for f in empty.findings()] == ["no-stages"]
+    assert [finding.code for finding in empty.findings()] == ["no-stages"]
     assert MapDocument.untitled().findings() == []
 
 
@@ -121,7 +123,7 @@ def test_findings_with_evidence(game: Extracted, doc_dir: Path):
     (doc_dir / "ball.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 0 1\n" + "f 1 2 3\n" * 200)
     doc.ensure_stage(139).ops.extend(
         [
-            OP,
+            TRANSFORM_OP,
             {"op": "transform", "sub": 0, "group": 1, "vertices": [99999], "by": [1, 0, 0]},
             {"op": "transform", "sub": 0, "group": 77, "vertices": [0], "by": [1, 0, 0]},
             {"op": "pack", "group": 1, "obj": "ball.obj"},
@@ -131,11 +133,13 @@ def test_findings_with_evidence(game: Extracted, doc_dir: Path):
     doc.ensure_stage(140)
     found = doc.findings()
     by_op = {
-        f.target[1]: f.code for f in found if f.level == "error" and f.target and f.target[0] == 139
+        finding.target[1]: finding.code
+        for finding in found
+        if finding.level == "error" and finding.target and finding.target[0] == 139
     }
     assert by_op == {1: "vertex-range", 2: "refused", 3: "did-not-fit", 4: "refused"}
-    assert any(f.code == "no-stage" and f.target == (140, None) for f in found)
-    assert "no-evidence" not in {f.code for f in found}
+    assert any(finding.code == "no-stage" and finding.target == (140, None) for finding in found)
+    assert "no-evidence" not in {finding.code for finding in found}
 
 
 def test_dirty_follows_the_session(scene: MapScene, doc_dir: Path):
@@ -157,13 +161,19 @@ def test_dirty_follows_the_session(scene: MapScene, doc_dir: Path):
 
 
 def test_untitled_takes_the_row(game: Extracted, atlas: Atlas) -> None:
-    ws = MapWorkspace(game, atlas)
-    ws.load_stage(139, row=0)
-    assert ws.doc.row is None and ws.session is not None
-    assert ws.scene is not None
-    ws.session.apply_now(Selection.object(ws.scene, (0, 1), 0), compose(by=(10, 0, 0)))
-    ws.sync_renderer()
-    assert ws.doc.row == 0 and ws.doc.dirty and ws.doc.manifest()["map"]["row"] == 0
+    workspace = MapWorkspace(game, atlas)
+    workspace.load_stage(139, row=0)
+    assert workspace.doc.row is None and workspace.session is not None
+    assert workspace.scene is not None
+    workspace.session.apply_now(
+        Selection.object(workspace.scene, (0, 1), 0), compose(by=(10, 0, 0))
+    )
+    workspace.sync_renderer()
+    assert (
+        workspace.doc.row == 0
+        and workspace.doc.dirty
+        and workspace.doc.manifest()["map"]["row"] == 0
+    )
 
 
 def test_undone_is_clean(scene: MapScene, tmp_path: Path) -> None:
@@ -183,11 +193,11 @@ def test_undone_is_clean(scene: MapScene, tmp_path: Path) -> None:
 def test_export(game: Extracted, scene: MapScene, doc_dir: Path, tmp_path: Path):
     sess = EditSession(scene)
     sel = Selection.object(scene, (0, 1), 1)
-    (op,) = sess.apply_now(sel, compose(pivot=sel.centroid(scene), by=(55, 19, -125)))
-    op["solid"] = "box"
+    (operation,) = sess.apply_now(sel, compose(pivot=sel.centroid(scene), by=(55, 19, -125)))
+    operation["solid"] = "box"
     doc = MapDocument("e", 0, doc_dir)
     doc.game = game
-    doc.ensure_stage(139).ops.extend([op, {"op": "texture", "slot": 1, "rgb": [9, 9, 9]}])
+    doc.ensure_stage(139).ops.extend([operation, {"op": "texture", "slot": 1, "rgb": [9, 9, 9]}])
     doc.save()
     out = tmp_path / "out"
     man = doc.export(out)
@@ -198,7 +208,7 @@ def test_export(game: Extracted, scene: MapScene, doc_dir: Path, tmp_path: Path)
     want = mesh.edit(scene.file, 0, doc.stage(139).ops, doc_dir).data
     assert (out / "st139_sub0.bin").read_bytes() == want
     col = json.loads((out / "st139_collision.json").read_text())
-    assert len(col["added"]) == 4 and all(a["chunk"] in (0, 1) for a in col["added"])
+    assert len(col["added"]) == 4 and all(entry["chunk"] in (0, 1) for entry in col["added"])
     assert json.loads((out / "export.json").read_text())["name"] == "e"
 
 
@@ -208,18 +218,18 @@ def test_points_round_trip(tmp_path: Path):
     doc.put_point(wall)
     doc.put_point(Point("ledge", 99, (1.0, 2.0, 3.0), "climb", 157.0))
     assert doc.dirty and doc.new_point_name() == "point_1"
-    p = doc.save()
-    assert tomllib.loads(p.read_text())["point"][0] == {
+    path = doc.save()
+    assert tomllib.loads(path.read_text())["point"][0] == {
         "name": "wall",
         "stage": 97,
         "at": [10900.0, 325.0, 9200.0],
         "note": "the Tigrex sticks here",
     }
-    back = MapDocument.load(p)
+    back = MapDocument.load(path)
     assert back.points == doc.points and not back.dirty
-    assert points.load(p) == doc.points  # what `mhfu rig goto` reads
+    assert points.load(path) == doc.points  # what `mhfu rig goto` reads
     back.put_point(Point("tigrex_wall", 97, wall.at), replacing="wall")
-    assert [q.name for q in back.points] == ["tigrex_wall", "ledge"] and back.dirty
+    assert [point.name for point in back.points] == ["tigrex_wall", "ledge"] and back.dirty
     back.remove_point("ledge")
     assert back.point("ledge") is None and back.findings() == []
 

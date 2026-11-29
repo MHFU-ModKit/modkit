@@ -15,8 +15,8 @@ _ALIGNS = (16, 8, 4)
 _MAX_ENTRIES = 256
 
 
-def _up(n: int, align: int) -> int:
-    return -(-n // align) * align
+def _align_up(value: int, align: int) -> int:
+    return -(-value // align) * align
 
 
 @dataclass
@@ -49,7 +49,7 @@ class Pac:
 
     def to_bytes(self) -> bytes:
         table = self.table()
-        out = bytearray(_up(4 + 8 * len(table), self.align))
+        out = bytearray(_align_up(4 + 8 * len(table), self.align))
         for (off, _), entry in zip(table, self.entries, strict=True):
             if entry:
                 out += bytes(off - len(out)) + entry
@@ -58,15 +58,15 @@ class Pac:
 
     def table(self) -> list[tuple[int, int]]:
         """The `(offset, size)` of each entry where `to_bytes` puts it."""
-        at = _up(4 + 8 * len(self.entries), self.align)
+        cursor = _align_up(4 + 8 * len(self.entries), self.align)
         out = []
         for entry in self.entries:
             if not entry:
                 out.append((0, 0))
                 continue
-            at = _up(at, self.align)
-            out.append((at, len(entry)))
-            at += len(entry)
+            cursor = _align_up(cursor, self.align)
+            out.append((cursor, len(entry)))
+            cursor += len(entry)
         return out
 
 

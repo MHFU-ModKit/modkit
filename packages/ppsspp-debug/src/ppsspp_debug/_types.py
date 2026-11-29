@@ -239,19 +239,25 @@ _CHK = re.compile(
 def parse_hit(message: str) -> Hit | None:
     """Parse PPSSPP's `BKP PC=...` and `CHK Write16(CPU) at ...` log lines."""
     message = message.rstrip("\n")
-    if m := _BKP.match(message):
-        pc = int(m["pc"], 16)
-        return Hit("exec", pc, pc, False, message=m["msg"] if m["msg"] is not None else m["sym"])
-    if m := _CHK.match(message):
+    if match := _BKP.match(message):
+        pc = int(match["pc"], 16)
+        return Hit(
+            "exec",
+            pc,
+            pc,
+            False,
+            message=match["msg"] if match["msg"] is not None else match["sym"],
+        )
+    if match := _CHK.match(message):
         return Hit(
             "memory",
-            int(m["addr"], 16),
-            int(m["pc"], 16) if m["pc"] else None,
+            int(match["addr"], 16),
+            int(match["pc"], 16) if match["pc"] else None,
             False,
-            access="read" if m["access"] == "Read" else "write",
-            size=int(m["bits"]) // 8,
-            source=m["source"],
-            message=m["msg"] if m["msg"] is not None else m["sym"],
+            access="read" if match["access"] == "Read" else "write",
+            size=int(match["bits"]) // 8,
+            source=match["source"],
+            message=match["msg"] if match["msg"] is not None else match["sym"],
         )
     return None
 
@@ -270,16 +276,16 @@ def stepping(msg: dict[str, Any]) -> Stepping:
     )
 
 
-def hit(h: dict[str, Any]) -> Hit:
+def hit(data: dict[str, Any]) -> Hit:
     return Hit(
-        h["kind"],
-        h["address"],
-        h["pc"],
-        h["paused"],
-        access=h.get("access"),
-        size=h.get("size"),
-        source=h.get("source"),
-        start=h["breakpoint"]["start"] if "breakpoint" in h else None,
+        data["kind"],
+        data["address"],
+        data["pc"],
+        data["paused"],
+        access=data.get("access"),
+        size=data.get("size"),
+        source=data.get("source"),
+        start=data["breakpoint"]["start"] if "breakpoint" in data else None,
     )
 
 
@@ -291,29 +297,29 @@ def game_info(game: dict[str, Any] | None) -> GameInfo | None:
     return GameInfo(game["id"], game["version"], game["title"]) if game else None
 
 
-def breakpoint(b: dict[str, Any]) -> Breakpoint:
+def breakpoint(data: dict[str, Any]) -> Breakpoint:
     return Breakpoint(
-        b["address"],
-        b["enabled"],
-        b["log"],
-        b.get("condition"),
-        b.get("logFormat"),
-        b.get("symbol"),
+        data["address"],
+        data["enabled"],
+        data["log"],
+        data.get("condition"),
+        data.get("logFormat"),
+        data.get("symbol"),
     )
 
 
-def watchpoint(w: dict[str, Any]) -> Watchpoint:
+def watchpoint(data: dict[str, Any]) -> Watchpoint:
     return Watchpoint(
-        w["address"],
-        w["size"],
-        w.get("read", False),
-        w.get("write", False),
-        w.get("change", False),
-        w["enabled"],
-        w.get("log", False),
-        w.get("condition"),
-        w.get("logFormat"),
-        w.get("symbol"),
+        data["address"],
+        data["size"],
+        data.get("read", False),
+        data.get("write", False),
+        data.get("change", False),
+        data["enabled"],
+        data.get("log", False),
+        data.get("condition"),
+        data.get("logFormat"),
+        data.get("symbol"),
     )
 
 

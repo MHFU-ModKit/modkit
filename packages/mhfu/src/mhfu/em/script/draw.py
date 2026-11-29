@@ -20,31 +20,35 @@ DRAW = 32
 """Values of a pick's draw; a branch's weight is a share of it."""
 
 
-def weights(b: Block) -> list[int] | None:
+def weights(block: Block) -> list[int] | None:
     """The weight of each arm, None unless every arm has a number."""
-    ws = [a.args.get("weight") for a in b.arms]
-    return [w for w in ws if isinstance(w, int)] if all(isinstance(w, int) for w in ws) else None
+    arm_weights = [arm.args.get("weight") for arm in block.arms]
+    return (
+        [weight for weight in arm_weights if isinstance(weight, int)]
+        if all(isinstance(weight, int) for weight in arm_weights)
+        else None
+    )
 
 
-def take(ws: Sequence[int], d: int) -> int:
-    """The branch a draw of `d` takes: a 0 is skipped, a 255 takes the rest, the others take their
-    weight in turn and the last branch gets what is left."""
+def take(weights: Sequence[int], roll: int) -> int:
+    """The branch a draw of `roll` takes: a 0 is skipped, a 255 takes the rest, the others take
+    their weight in turn and the last branch gets what is left."""
     total = 0
-    for k, w in enumerate(ws):
-        if w == 0:
+    for index, weight in enumerate(weights):
+        if weight == 0:
             continue
-        total += w
-        if w == 0xFF or d < total:
-            return k
-    return len(ws) - 1
+        total += weight
+        if weight == 0xFF or roll < total:
+            return index
+    return len(weights) - 1
 
 
-def spans(ws: Sequence[int], lo: int = 0, hi: int = DRAW) -> list[range]:
-    """The draws in `lo..hi` that each branch takes; empty for a branch none of them reaches."""
-    out = [range(0)] * len(ws)
-    for d in range(lo, hi):
-        k = take(ws, d)
-        out[k] = range(out[k].start if out[k] else d, d + 1)
+def spans(weights: Sequence[int], low: int = 0, high: int = DRAW) -> list[range]:
+    """The draws in `low..hi` that each branch takes; empty for a branch none of them reaches."""
+    out = [range(0)] * len(weights)
+    for roll in range(low, high):
+        index = take(weights, roll)
+        out[index] = range(out[index].start if out[index] else roll, roll + 1)
     return out
 
 
@@ -53,16 +57,20 @@ def nested(nodes: Sequence[Node], sees: range | None = None) -> dict[int, range]
     that can reach it: its branch's, within its parent's. `sees` is the first node's, when
     `nodes` is such a branch. A branch that no draw reaches has none of them in it."""
     out: dict[int, range] = {}
-    for k, n in enumerate(nodes):
-        if not isinstance(n, Block):
+    for index, node in enumerate(nodes):
+        if not isinstance(node, Block):
             continue
-        mine = sees if k == 0 and n.op.name == "random" else None
+        mine = sees if index == 0 and node.op.name == "random" else None
         if mine is not None:
-            out[id(n)] = mine
-        ws = weights(n) if n.op.name == "random" else None
+            out[id(node)] = mine
+        arm_weights = weights(node) if node.op.name == "random" else None
         within = mine or range(DRAW)
-        got = spans(ws, within.start, within.stop) if ws else [range(0)] * len(n.arms)
-        out |= nested(n.head)
-        for a, span in zip(n.arms, got, strict=True):
-            out |= nested(a.body, span or None)
+        got = (
+            spans(arm_weights, within.start, within.stop)
+            if arm_weights
+            else [range(0)] * len(node.arms)
+        )
+        out |= nested(node.head)
+        for arm, span in zip(node.arms, got, strict=True):
+            out |= nested(arm.body, span or None)
     return out

@@ -17,36 +17,36 @@ LOG = """\
 
 
 def test_parse():
-    c = cs.parse(LOG.splitlines())
-    assert (c.transitions, c.forced) == (4, 1)
-    assert c.dwell == {(0, 1): [20], (2, 2): [1]}  # 31 -> 200 is a gap; 200 was forced
-    assert c.anims[0, 1] == {5}
-    assert c.moved == {(0, 1): [10]}  # t=12 is cross-section
+    census = cs.parse(LOG.splitlines())
+    assert (census.transitions, census.forced) == (4, 1)
+    assert census.dwell == {(0, 1): [20], (2, 2): [1]}  # 31 -> 200 is a gap; 200 was forced
+    assert census.anims[0, 1] == {5}
+    assert census.moved == {(0, 1): [10]}  # t=12 is cross-section
 
 
 def test_measured():
-    c = cs.parse(LOG.splitlines())
-    held = cs.measured(c, (0, 1))
+    census = cs.parse(LOG.splitlines())
+    held = cs.measured(census, (0, 1))
     assert (held["entered"], held["dwell_ticks"], held["move_per_tick"]) == (1, 20.0, 10.0)
-    assert "note" not in held and cs.verdict(c, (0, 1)) == "holds, still"
-    short = cs.measured(c, (2, 2))
+    assert "note" not in held and cs.verdict(census, (0, 1)) == "holds, still"
+    short = cs.measured(census, (2, 2))
     assert short["move_per_tick"] is None and "unmeasured" in short["note"]
-    assert cs.verdict(c, (2, 2)).startswith("short")
-    never = cs.measured(c, (9, 9))
+    assert cs.verdict(census, (2, 2)).startswith("short")
+    never = cs.measured(census, (9, 9))
     assert never["entered"] == 0 and never["a1"] == [] and "0 of 4" in never["note"]
-    assert cs.verdict(c, (9, 9)) == "never entered"
+    assert cs.verdict(census, (9, 9)) == "never entered"
 
 
 def test_load(tmp_path):
-    c, why = cs.load(tmp_path / "missing.log")
-    assert c is None and "no log" in why
+    census, why = cs.load(tmp_path / "missing.log")
+    assert census is None and "no log" in why
     empty = tmp_path / "framework.log"
     empty.write_text("[lua] nothing here\n")
-    c, why = cs.load(empty)
-    assert c is None and "0 [state] line(s)" in why
+    census, why = cs.load(empty)
+    assert census is None and "0 [state] line(s)" in why
     empty.write_text(LOG)
-    c, why = cs.load(empty, since=LOG.index("[state] main=2"))
-    assert c is not None and why == "" and c.dwell == {(2, 2): [1]}
+    census, why = cs.load(empty, since=LOG.index("[state] main=2"))
+    assert census is not None and why == "" and census.dwell == {(2, 2): [1]}
 
 
 def test_forced_visits_are_skipped():
@@ -58,6 +58,6 @@ def test_forced_visits_are_skipped():
         "[state] main=1 sub=1 (a1=3) t=14 d=3",
         "[state] main=2 sub=2 (a1=4) t=20 d=4",
     ]
-    c = cs.parse(log)
-    assert c.dwell == {(1, 1): [6]}  # the visit the force cut short is not the monster's
-    assert c.moved == {} and (c.transitions, c.forced) == (3, 1)
+    census = cs.parse(log)
+    assert census.dwell == {(1, 1): [6]}  # the visit the force cut short is not the monster's
+    assert census.moved == {} and (census.transitions, census.forced) == (3, 1)

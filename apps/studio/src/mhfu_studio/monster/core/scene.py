@@ -50,15 +50,17 @@ class Scene(Model):
         manifest: Manifest | None = None,
     ) -> Self:
         """`Model.from_bytes`, the clips named by `manifest`."""
-        sc = super().from_bytes(data, name, geometry, moveset, em_id, bone_offset, skip_bones, path)
+        scene = super().from_bytes(
+            data, name, geometry, moveset, em_id, bone_offset, skip_bones, path
+        )
         if manifest is not None:
-            sc.attach_manifest(manifest)
-        return sc
+            scene.attach_manifest(manifest)
+        return scene
 
     @classmethod
     def from_manifest(
         cls,
-        m: Manifest,
+        manifest: Manifest,
         pac: Path | None = None,
         side: str = "port",
         data: Data | None = None,
@@ -67,37 +69,37 @@ class Scene(Model):
         its donor (`side="source"`) through the porter's own reading."""
         if side == "source":
             games = data or places.games()
-            em = build.em_of(m)
+            species = build.em_of(manifest)
             return cls.from_bytes(
-                games.p3rd.read(m.source.model),
-                f"{m.port.name} (source)",
-                games.p3rd.read(m.source.geo),
-                games.p3rd.read(m.source.anim),
-                -1 if em is None else em,
-                m.build.bone_offset,
-                m.build.skip_bones,
-                manifest=m,
+                games.p3rd.read(manifest.source.model),
+                f"{manifest.port.name} (source)",
+                games.p3rd.read(manifest.source.geo),
+                games.p3rd.read(manifest.source.anim),
+                -1 if species is None else species,
+                manifest.build.bone_offset,
+                manifest.build.skip_bones,
+                manifest=manifest,
             )
         if side != "port":
             raise ValueError(f"side is 'port' or 'source', not {side!r}")
-        b = built(m, pac, data)
-        sc = cls.from_bytes(b.pac, m.port.name, path=pac)
-        sc.build_id = b.id
-        sc.placed = (b.layout or placed(m, data)).ids
-        sc.attach_manifest(m)
-        return sc
+        built_port = built(manifest, pac, data)
+        scene = cls.from_bytes(built_port.pac, manifest.port.name, path=pac)
+        scene.build_id = built_port.id
+        scene.placed = (built_port.layout or placed(manifest, data)).ids
+        scene.attach_manifest(manifest)
+        return scene
 
     # names
 
-    def attach_manifest(self, m: Manifest) -> None:
+    def attach_manifest(self, manifest: Manifest) -> None:
         """Bind the clip names to a manifest, after an edit renamed them: by executor entry on a
         port, by MHP3rd clip id on its donor."""
-        self.manifest = m
+        self.manifest = manifest
         by_slot: dict[int, list[str]] = {}
-        for name, c in m.clips.items():
-            at = c.id if self.game == MHP3RD else layout.where(c, self.placed)
-            if at is not None:
-                by_slot.setdefault(at, []).append(name)
+        for name, clip in manifest.clips.items():
+            slot = clip.id if self.game == MHP3RD else layout.where(clip, self.placed)
+            if slot is not None:
+                by_slot.setdefault(slot, []).append(name)
         self.rename(by_slot)
 
     # the tail tip
@@ -107,8 +109,8 @@ class Scene(Model):
         """`rig.tip_of` the skeleton; None, with a note, where no offset pairs the chain."""
         try:
             return rig.tip_of(self.skeleton)
-        except ValueError as e:
-            self.notes.append(f"the tail tip stays where it is stored: {e}")
+        except ValueError as error:
+            self.notes.append(f"the tail tip stays where it is stored: {error}")
             return None
 
     def tip_groups(self) -> list[int]:
@@ -117,10 +119,12 @@ class Scene(Model):
             return []
         rows = [
             [
-                list(zip(js, ws, strict=True))
-                for js, ws in zip(g.skin.joints.tolist(), g.skin.weights.tolist(), strict=True)
+                list(zip(joints, weights, strict=True))
+                for joints, weights in zip(
+                    group.skin.joints.tolist(), group.skin.weights.tolist(), strict=True
+                )
             ]
-            for g in self.groups
+            for group in self.groups
         ]
         return mesh.tip_parts(rows, self.tip.joints)
 
@@ -135,13 +139,13 @@ class Scene(Model):
         return world if self.severed or self.tip is None else fk.attach(world, self.tip.pairs)
 
     def clip_table(self) -> dict[int, tuple[int, bool]]:
-        return {c.slot: (c.frames, c.loop) for c in self.clips}
+        return {clip.slot: (clip.frames, clip.loop) for clip in self.clips}
 
     def pose(self, key: int | str | Clip, frame: float = 0.0) -> Pose:
         """Frames outside the clip hold per channel."""
-        c = self.clip(key)
-        rot, loc = self.curves(c).at(float(frame))
-        return Pose(self.rig, float(frame), self.world(rot, loc), c.slot)
+        clip = self.clip(key)
+        rot, loc = self.curves(clip).pose(float(frame))
+        return Pose(self.rig, float(frame), self.world(rot, loc), clip.slot)
 
     def bind_pose(self) -> Pose:
         return Pose(self.rig, 0.0, self.world())
@@ -151,40 +155,46 @@ class Scene(Model):
     def clip_mismatches(self) -> list[str]:
         """Where the manifest's clip fingerprints disagree with this PAC."""
         out: list[str] = []
-        for name, mc in sorted((self.manifest.clips if self.manifest else {}).items()):
-            at = layout.where(mc, self.placed)
-            got = None if at is None else self._by_slot.get(at)
+        for name, clip in sorted((self.manifest.clips if self.manifest else {}).items()):
+            slot = layout.where(clip, self.placed)
+            got = None if slot is None else self._by_slot.get(slot)
             if got is None:
-                out.append(f"clips.{name}: clip {mc.id} is in no anim of this PAC")
+                out.append(f"clips.{name}: clip {clip.id} is in no anim of this PAC")
                 continue
-            if mc.frames is not None and mc.frames != got.frames:
+            if clip.frames is not None and clip.frames != got.frames:
                 out.append(
-                    f"clips.{name}: manifest says {mc.frames} frames, the PAC has {got.frames}"
+                    f"clips.{name}: manifest says {clip.frames} frames, the PAC has {got.frames}"
                 )
-            if mc.loop is not None and mc.loop != got.loop:
-                out.append(f"clips.{name}: manifest says loop={mc.loop}, the PAC has {got.loop}")
+            if clip.loop is not None and clip.loop != got.loop:
+                out.append(f"clips.{name}: manifest says loop={clip.loop}, the PAC has {got.loop}")
         return out
 
     def summary(self) -> str:
-        partial = [c.slot for c in self.clips if not c.whole_rig]
-        tex = ", ".join(f"#{t.index} {t.width}x{t.height}" for t in self.textures) or "none"
-        widest = max((g.skin.joints.shape[1] for g in self.groups), default=0)
+        partial = [clip.slot for clip in self.clips if not clip.whole_rig]
+        tex = (
+            ", ".join(
+                f"#{texture.index} {texture.width}x{texture.height}" for texture in self.textures
+            )
+            or "none"
+        )
+        widest = max((group.skin.joints.shape[1] for group in self.groups), default=0)
         lines = [
             f"{self.name}  [{self.game}]" + (f"  {self.path}" if self.path else ""),
             f"  skeleton  {self.rig.n} bones, {int((self.rig.parents < 0).sum())} roots, "
             f"depth {len(self.rig.levels) - 1}",
             f"  geometry  {len(self.groups)} groups, {self.n_vertices} vertices, "
-            f"{sum(g.n_faces for g in self.groups)} triangles, max {widest} influences/vertex",
+            f"{sum(group.n_faces for group in self.groups)} triangles, max {widest} "
+            "influences/vertex",
             f"  textures  {len(self.textures)}  ({tex})",
-            f"  clips     {len(self.clips)}  ({sum(c.loop for c in self.clips)} looping"
+            f"  clips     {len(self.clips)}  ({sum(clip.loop for clip in self.clips)} looping"
             + (f", {len(partial)} partial: {partial}" if partial else "")
-            + f"), frames {min((c.frames for c in self.clips), default=0)}.."
-            f"{max((c.frames for c in self.clips), default=0)}",
+            + f"), frames {min((clip.frames for clip in self.clips), default=0)}.."
+            f"{max((clip.frames for clip in self.clips), default=0)}",
         ]
         if self.record_to_bone:
-            js = sorted(self.record_to_bone.values())
-            lines.append(f"  anim map  {len(js)} records -> joints {js[0]}..{js[-1]}")
-        lines += [f"  note: {n}" for n in [*self.notes, *self.clip_mismatches()]]
+            joints = sorted(self.record_to_bone.values())
+            lines.append(f"  anim map  {len(joints)} records -> joints {joints[0]}..{joints[-1]}")
+        lines += [f"  note: {note}" for note in [*self.notes, *self.clip_mismatches()]]
         return "\n".join(lines)
 
 

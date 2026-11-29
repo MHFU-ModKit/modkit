@@ -57,16 +57,16 @@ class Spawn:
 
 
 def _short(code: Code, start: int) -> bool:
-    for n, ins in enumerate(code.span(range(start, start + 4 * WRAPPER_SIZE))):
+    for index, ins in enumerate(code.span(range(start, start + 4 * WRAPPER_SIZE))):
         if ins.isReturn():
-            return n + 2 <= WRAPPER_SIZE
+            return index + 2 <= WRAPPER_SIZE
     return False
 
 
 def wrappers(code: Code) -> list[int]:
     """The overlay's own forwarders to EFFECT_SPAWN."""
-    fns = {code.function(c.site).start for c in code.calls if c.target == a.EFFECT_SPAWN}
-    return sorted(fn for fn in fns if _short(code, fn))
+    fns = {code.function(call.site).start for call in code.calls if call.target == a.EFFECT_SPAWN}
+    return sorted(function_start for function_start in fns if _short(code, function_start))
 
 
 def literal(code: Code, site: int, reg: Register | None) -> int | None:
@@ -81,20 +81,20 @@ def spawns(code: Code) -> list[Spawn]:
     """Every call to a spawn entry or a wrapper, with its literal arguments."""
     entries = dict(ENTRIES) | dict.fromkeys(wrappers(code), LOCAL)
     out = []
-    for c in code.calls:
-        target = c.target
+    for call in code.calls:
+        target = call.target
         if target is None or target not in entries:
             continue
-        e = entries[target]
+        entry = entries[target]
         out.append(
             Spawn(
-                c.site,
+                call.site,
                 target,
-                e.via,
-                literal(code, c.site, e.id),
-                literal(code, c.site, e.bone),
-                literal(code, c.site, e.frame),
-                code.function(c.site).start,
+                entry.via,
+                literal(code, call.site, entry.id),
+                literal(code, call.site, entry.bone),
+                literal(code, call.site, entry.frame),
+                code.function(call.site).start,
             )
         )
     return out
@@ -104,9 +104,9 @@ def census(by_species: dict[int, list[Spawn]]) -> dict[int, Counter[int]]:
     """Effect id -> {species: literal sites}: the ids several species share."""
     out: dict[int, Counter[int]] = defaultdict(Counter)
     for species, sites in by_species.items():
-        for s in sites:
-            if s.id is not None:
-                out[s.id][species] += 1
+        for site in sites:
+            if site.id is not None:
+                out[site.id][species] += 1
     return dict(sorted(out.items()))
 
 
@@ -119,12 +119,12 @@ def bias(game_task: Code) -> dict[int, int]:
     for ins in game_task.span(game_task.function(a.EFFECT_SPAWN)):
         if not ins.isBranch() or ins.isUnconditionalBranch() or ins.rt == Gpr.zero:
             continue
-        values = [game_task.constant(ins.vram, r) for r in (ins.rs, ins.rt)]
+        values = [game_task.constant(ins.vram, register) for register in (ins.rs, ins.rt)]
         if values.count(None) != 1:
             continue
         taken = ins.vram + 4 if ins.isBranchLikely() else ins.getBranchVramGeneric()
-        add = game_task.at(taken)
+        add = game_task.instruction_at(taken)
         if add.uniqueId == InstrId.cpu_addiu and add.rs == add.rt != Gpr.zero:
-            species = next(v for v in values if v is not None)
+            species = next(value for value in values if value is not None)
             out[species] = add.getProcessedImmediate()
     return out

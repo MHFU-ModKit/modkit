@@ -21,26 +21,36 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("names", help="names for EU's code from the MHP2G decomp")
-    cmd = p.add_subparsers(dest="names_command", required=True, metavar="COMMAND")
+    parser = sub.add_parser("names", help="names for EU's code from the MHP2G decomp")
+    cmd = parser.add_subparsers(dest="names_command", required=True, metavar="COMMAND")
 
-    b = cmd.add_parser("build", help="match JP's code to EU's and write the names table")
-    b.add_argument("--data", type=Path, help="extracted MHFU EU (default: $MHFU_DATA)")
-    b.add_argument("--jp", type=Path, help="extracted MHP2G (default: $MHP2G_DATA)")
-    b.add_argument("--decomp", type=Path, help="mhp2g-decomp checkout (default: $MHP2G_DECOMP)")
-    b.add_argument(
+    build_parser = cmd.add_parser("build", help="match JP's code to EU's and write the names table")
+    build_parser.add_argument("--data", type=Path, help="extracted MHFU EU (default: $MHFU_DATA)")
+    build_parser.add_argument("--jp", type=Path, help="extracted MHP2G (default: $MHP2G_DATA)")
+    build_parser.add_argument(
+        "--decomp", type=Path, help="mhp2g-decomp checkout (default: $MHP2G_DECOMP)"
+    )
+    build_parser.add_argument(
         "-o", "--output", type=Path, help="default: $MHFU_NAMES, else in ~/.cache/modkit"
     )
-    b.set_defaults(run=build)
+    build_parser.set_defaults(run=build)
 
-    s = cmd.add_parser("show", help="what an address is called, or the names holding TEXT")
-    s.add_argument("what", metavar="ADDR|TEXT")
-    s.set_defaults(run=show)
+    show_parser = cmd.add_parser(
+        "show", help="what an address is called, or the names holding TEXT"
+    )
+    show_parser.add_argument("what", metavar="ADDR|TEXT")
+    show_parser.set_defaults(run=show)
 
-    c = cmd.add_parser("coverage", help="what the table names, by module and of em calls")
-    c.add_argument("--data", type=Path, help="extracted MHFU EU (default: $MHFU_DATA)")
-    c.add_argument("--em", type=int, default=75, help="the species whose outbound calls count")
-    c.set_defaults(run=coverage)
+    coverage_parser = cmd.add_parser(
+        "coverage", help="what the table names, by module and of em calls"
+    )
+    coverage_parser.add_argument(
+        "--data", type=Path, help="extracted MHFU EU (default: $MHFU_DATA)"
+    )
+    coverage_parser.add_argument(
+        "--em", type=int, default=75, help="the species whose outbound calls count"
+    )
+    coverage_parser.set_defaults(run=coverage)
 
 
 def build(args: argparse.Namespace) -> int:
@@ -58,23 +68,26 @@ def build(args: argparse.Namespace) -> int:
 def show(args: argparse.Namespace) -> int:
     table = _table()
     try:
-        va = _address(args.what)
+        address = _address(args.what)
     except argparse.ArgumentTypeError:
         found = [
-            (key, e)
+            (key, entry)
             for kind in ("names", "data")
-            for key, e in table.get(kind, {}).items()
-            if args.what in e["name"] or args.what in e["symbol"]
+            for key, entry in table.get(kind, {}).items()
+            if args.what in entry["name"] or args.what in entry["symbol"]
         ]
-        for key, e in sorted(found):
-            print(f"{key}  {e['name']}  (JP {e['jp']} {e['module']}, {e.get('how', 'data')})")
+        for key, entry in sorted(found):
+            print(
+                f"{key}  {entry['name']}  (JP {entry['jp']} {entry['module']}, "
+                f"{entry.get('how', 'data')})"
+            )
         return 0 if found else 1
-    key = f"0x{va:08X}"
-    if own := symbols.own(va):
+    key = f"0x{address:08X}"
+    if own := symbols.own(address):
         print(f"{key}  {own}  (addresses.toml)")
     for kind in ("names", "data", "functions"):
-        if e := table.get(kind, {}).get(key):
-            print(f"{key}  {kind}: " + json.dumps(e))
+        if entry := table.get(kind, {}).get(key):
+            print(f"{key}  {kind}: " + json.dumps(entry))
             return 0
     return 0 if own else 1
 
@@ -83,29 +96,33 @@ def coverage(args: argparse.Namespace) -> int:
     table, game = _table(), Extracted.find(args.data)
     head = f"{'module':<10} {'JP fns':>7} {'EU fns':>7} {'matched':>8} {'named':>6} {'mapped':>7}"
     print(head)
-    for module, c in table["coverage"].items():
+    for module, counts in table["coverage"].items():
         if module in names.MODULES:
-            matched = sum(c["matched"].values())
+            matched = sum(counts["matched"].values())
             print(
-                f"{module:<10} {c['jp_functions']:>7} {c['eu_functions']:>7} {matched:>8} "
-                f"{c['named']:>6} {c['named_mapped']:>7}"
+                f"{module:<10} {counts['jp_functions']:>7} {counts['eu_functions']:>7} "
+                f"{matched:>8} "
+                f"{counts['named']:>6} {counts['named_mapped']:>7}"
             )
     calls = table["coverage"]["calls"]
-    print("call sites of same-code pairs: " + ", ".join(f"{v} {k}" for k, v in calls.items()))
-    targets = names.outbound(game.em(args.em))
+    print(
+        "call sites of same-code pairs: "
+        + ", ".join(f"{count} {key}" for key, count in calls.items())
+    )
+    targets = names.outbound(game.species_overlay(args.em))
     sites = sum(targets.values())
     print(f"em{args.em:02d} outbound: {len(targets)} targets, {sites} call sites")
-    known = {int(k, 16) for k in table["names"]}
-    matched = {int(k, 16) for k in table["functions"]}
+    known = {int(key, 16) for key in table["names"]}
+    matched = {int(key, 16) for key in table["functions"]}
     rows: list[tuple[str, Callable[[int], object]]] = [
         ("addresses.toml", symbols.own),
         ("names table", known.__contains__),
-        ("either", lambda va: symbols.own(va) or va in known),
+        ("either", lambda address: symbols.own(address) or address in known),
         ("matched to JP", matched.__contains__),
     ]
     for label, has in rows:
-        hit = [t for t in targets if has(t)]
-        share = sum(targets[t] for t in hit) / sites if sites else 0.0
+        hit = [target for target in targets if has(target)]
+        share = sum(targets[target] for target in hit) / sites if sites else 0.0
         print(f"  {label:<15} {len(hit):>4} targets {share:>6.1%} of sites")
     return 0
 

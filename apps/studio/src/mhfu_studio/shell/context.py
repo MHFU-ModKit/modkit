@@ -37,8 +37,8 @@ def headless(version: int = GL_VERSION) -> moderngl.Context:
         settings: dict[str, Any] = {} if backend is None else {"backend": backend}
         try:
             return _remember(moderngl.create_standalone_context(require=version, **settings))
-        except Exception as e:
-            errors.append(f"{backend or 'default'}: {e}")
+        except Exception as error:
+            errors.append(f"{backend or 'default'}: {error}")
     raise ContextError(_diagnose("; ".join(errors), version))
 
 
@@ -63,8 +63,8 @@ def attached(version: int = GL_VERSION) -> moderngl.Context:
     for settings in _attach_settings():
         try:
             return moderngl.create_context(require=version, **settings)
-        except Exception as e:
-            errors.append(f"{settings.get('backend', 'default')}: {e}")
+        except Exception as error:
+            errors.append(f"{settings.get('backend', 'default')}: {error}")
     raise ContextError(
         f"could not attach to the window's GL context (wanted {_pretty(version)} core); "
         f"attach from inside the frame callback, where it is current: {'; '.join(errors)}"
@@ -96,7 +96,7 @@ def borrowed() -> Iterator[None]:
 def describe(ctx: moderngl.Context) -> str:
     """The renderer in one line; also the key that decides whether two renders must match."""
     info = ctx.info
-    return " | ".join(str(info.get(k, "?")) for k in ("GL_VERSION", "GL_RENDERER", "GL_VENDOR"))
+    return " | ".join(str(info.get(key, "?")) for key in ("GL_VERSION", "GL_RENDERER", "GL_VENDOR"))
 
 
 def max_samples(ctx: moderngl.Context, wanted: int) -> int:
@@ -111,7 +111,7 @@ def max_samples(ctx: moderngl.Context, wanted: int) -> int:
 
 
 def _remember(ctx: moderngl.Context) -> moderngl.Context:
-    _made[:] = [r for r in _made if r() is not None]
+    _made[:] = [reference for reference in _made if reference() is not None]
     _made.append(weakref.ref(ctx))
     return ctx
 

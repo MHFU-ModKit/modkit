@@ -11,12 +11,12 @@ BASE = 0x0900_0000  # noaddr: an arbitrary entity base
 
 def test_fields_read_and_write():
     mem = Image(bytes(0x800), BASE)
-    e = Entity(mem, BASE)
-    e.hp = 1234
-    e.position = (1.0, 2.0, 3.0)
+    entity = Entity(mem, BASE)
+    entity.hp = 1234
+    entity.position = (1.0, 2.0, 3.0)
     assert mem.u16(BASE + a.ENTITY.HP) == 1234
-    assert e.position == (1.0, 2.0, 3.0)
-    assert Entity.hp.address(e) == BASE + a.ENTITY.HP
+    assert entity.position == (1.0, 2.0, 3.0)
+    assert Entity.hp.address(entity) == BASE + a.ENTITY.HP
 
 
 def test_absolute_view():

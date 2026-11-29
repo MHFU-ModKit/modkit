@@ -49,8 +49,8 @@ class StageFile:
         """(offset, size) of each entry in the PAC."""
         return Pac.from_bytes(self.data).table()
 
-    def entry(self, k: int) -> bytes:
-        off, size = self.table[k]
+    def entry(self, index: int) -> bytes:
+        off, size = self.table[index]
         return self.data[off : off + size]
 
     def pmo(self, sub: int) -> Pmo | None:
@@ -63,8 +63,8 @@ class StageFile:
         if sub not in self._shipped:
             pmo = self.pmo(sub)
             self._shipped[sub] = [
-                tuple((x, y, z) for x, y, z in pmo.positions(g))
-                for g in range(len(pmo.groups()) if pmo else 0)
+                tuple((x, y, z) for x, y, z in pmo.positions(group))
+                for group in range(len(pmo.groups()) if pmo else 0)
                 if pmo
             ]
         rows = self._shipped[sub]

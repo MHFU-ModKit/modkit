@@ -49,6 +49,13 @@ repos:
         entry: uv run --frozen mypy
         types_or: [python, pyi]
         pass_filenames: false
+      # names say what they hold; [tool.pylint] enables only the naming check
+      - id: pylint-names
+        name: descriptive names (pylint)
+        language: system
+        entry: uv run --frozen pylint --score=n
+        types: [python]
+        require_serial: true
       - id: conventional-commit
         name: commit message is type(scope), summary, with a registry scope
         language: system

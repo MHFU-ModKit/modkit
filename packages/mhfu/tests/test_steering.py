@@ -35,12 +35,12 @@ def test_the_most_and_the_reach_are_refused() -> None:
 
 
 def test_the_curve_is_straight_lines_held_outside() -> None:
-    p = ((0.0, 0.0), (10.0, 20.0), (10.0, 60.0))
-    assert steering.at(p, 0) == (0, 0) and steering.at(p, -5) == (0, 0)
-    assert steering.at(p, 1) == (5, 10) and steering.at(p, 2) == (10, 20)
-    assert steering.at(p, 3) == (10, 40) and steering.at(p, 99) == (10, 60)
-    assert steering.at(p, 25, start=24) == (5, 10)
-    assert steering.at((), 5) == (0, 0)
+    points = ((0.0, 0.0), (10.0, 20.0), (10.0, 60.0))
+    assert steering.point_at(points, 0) == (0, 0) and steering.point_at(points, -5) == (0, 0)
+    assert steering.point_at(points, 1) == (5, 10) and steering.point_at(points, 2) == (10, 20)
+    assert steering.point_at(points, 3) == (10, 40) and steering.point_at(points, 99) == (10, 60)
+    assert steering.point_at(points, 25, start=24) == (5, 10)
+    assert steering.point_at((), 5) == (0, 0)
 
 
 def test_turns_round_trip() -> None:
@@ -60,6 +60,6 @@ def test_the_most_and_the_reach_of_a_code_turn_are_refused() -> None:
     assert steering.turns_hex([0] * steering.MOST_TURNS)
     with pytest.raises(ValueError, match=f"a move holds {steering.MOST_TURNS}"):
         steering.turn_values([0] * (steering.MOST_TURNS + 1))
-    for v in (32768, -32769):
+    for value in (32768, -32769):
         with pytest.raises(ValueError, match="a code-turn value holds"):
-            steering.turn_values([v])
+            steering.turn_values([value])

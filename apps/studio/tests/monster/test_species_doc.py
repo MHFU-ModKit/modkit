@@ -36,25 +36,29 @@ def brains(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def lift(row: int = 75) -> ir.Program:
     """One routine, `enter 3 0`, as a game's row."""
     items: list[ir.Item] = [
-        routine("r_a", enter(3, 0), end(), va=0x2000),
+        routine("r_a", enter(3, 0), end(), address=0x2000),
         ir.Table("base_l", ["r_a"], 0x2100),
         header("h0", tuple(range(17)), base="base_l"),
     ]
-    p = ir.Program(row, 0x2000, items)
-    p.sha1 = "ab" * 20
-    for k, n in enumerate(p.nodes()):
-        n.id, n.pc = f"{row}:{0x1000 + 4 * k:08X}", 0x1000 + 4 * k
-    return p
+    brain_program = ir.Program(row, 0x2000, items)
+    brain_program.sha1 = "ab" * 20
+    for index, node in enumerate(brain_program.nodes()):
+        node.id, node.pc = f"{row}:{0x1000 + 4 * index:08X}", 0x1000 + 4 * index
+    return brain_program
 
 
-def retune(p: ir.Program, sub: int) -> Callable[[BrainFile], None]:
-    """An edit of row `p.row`: its `enter` plays `sub`."""
-    nid = next(n.id for n in p.nodes() if isinstance(n, ir.Insn) and n.op.name == "enter")
+def retune(brain_program: ir.Program, sub: int) -> Callable[[BrainFile], None]:
+    """An edit of row `brain_program.row`: its `enter` plays `sub`."""
+    nid = next(
+        node.id
+        for node in brain_program.nodes()
+        if isinstance(node, ir.Insn) and node.op.name == "enter"
+    )
 
-    def change(bf: BrainFile) -> None:
-        es = bf.edits(p.row) or EditSet.of(p)
-        set_args(es, p, nid, sub=sub)
-        bf.put(es)
+    def change(brain_file: BrainFile) -> None:
+        edit_set = brain_file.edits(brain_program.row) or EditSet.from_lift(brain_program)
+        set_args(edit_set, brain_program, nid, sub=sub)
+        brain_file.put(edit_set)
 
     return change
 
@@ -66,16 +70,16 @@ def doc() -> SpeciesDocument:
 
 def test_a_document(doc: SpeciesDocument) -> None:
     assert isinstance(doc, SpeciesDocument)
-    d: Document = doc  # the shell's protocol
-    assert d.path is not None and not d.dirty and d.findings() == []
+    document: Document = doc  # the shell's protocol
+    assert document.path is not None and not document.dirty and document.findings() == []
 
 
 # ---- open, save, undo
 
 
 def test_save_and_open(doc: SpeciesDocument, brains: Path) -> None:
-    p = lift()
-    doc.edit(retune(p, 2))
+    brain_program = lift()
+    doc.edit(retune(brain_program, 2))
     doc.edit(lambda bf: bf.pairs.__setitem__((3, 0), "roar"))
     path = doc.save()
     assert path == brains / "em75.toml" and not doc.dirty
@@ -87,20 +91,20 @@ def test_save_and_open(doc: SpeciesDocument, brains: Path) -> None:
 
 
 def test_undo_redo_revert(doc: SpeciesDocument) -> None:
-    p = lift()
+    brain_program = lift()
     assert not doc.can_undo() and not doc.can_redo()
-    doc.edit(retune(p, 2))
+    doc.edit(retune(brain_program, 2))
     assert doc.dirty and doc.can_undo()
     doc.undo()
     assert not doc.dirty and doc.brainfile.edits(75) is None and doc.can_redo()
     doc.redo()
     assert doc.dirty and doc.brainfile.edits(75) is not None
     doc.save()
-    doc.edit(retune(p, 5))
+    doc.edit(retune(brain_program, 5))
     doc.revert()
     assert not doc.dirty
-    es = doc.brainfile.edits(75)
-    assert es is not None and es.nodes[next(iter(es.nodes))].args == {"sub": 2}
+    edit_set = doc.brainfile.edits(75)
+    assert edit_set is not None and edit_set.nodes[next(iter(edit_set.nodes))].args == {"sub": 2}
     doc.undo()  # revert is one more step
     assert doc.dirty and doc.brainfile.edits(75) is not None
     doc.revert()
@@ -109,9 +113,9 @@ def test_undo_redo_revert(doc: SpeciesDocument) -> None:
 
 
 def test_a_refused_edit(doc: SpeciesDocument) -> None:
-    def twice(bf: BrainFile) -> None:
-        bf.put(EditSet(75, "", also=[76]))
-        bf.put(EditSet(76, ""))
+    def twice(brain_file: BrainFile) -> None:
+        brain_file.put(EditSet(75, "", also=[76]))
+        brain_file.put(EditSet(76, ""))
 
     with pytest.raises(BrainFileError, match="row 76 is in the sections"):
         doc.edit(twice)
@@ -119,8 +123,8 @@ def test_a_refused_edit(doc: SpeciesDocument) -> None:
 
 
 def test_a_failing_change_keeps_the_state(doc: SpeciesDocument) -> None:
-    def boom(bf: BrainFile) -> None:
-        bf.pairs[1, 1] = "half"
+    def boom(brain_file: BrainFile) -> None:
+        brain_file.pairs[1, 1] = "half"
         raise RuntimeError("no")
 
     with pytest.raises(RuntimeError):
@@ -129,9 +133,9 @@ def test_a_failing_change_keeps_the_state(doc: SpeciesDocument) -> None:
 
 
 def test_version_counts_up(doc: SpeciesDocument) -> None:
-    p = lift()
+    brain_program = lift()
     seen = [doc.version]
-    doc.edit(retune(p, 2))
+    doc.edit(retune(brain_program, 2))
     seen.append(doc.version)
     doc.undo()
     seen.append(doc.version)
@@ -145,17 +149,17 @@ def test_version_counts_up(doc: SpeciesDocument) -> None:
 
 
 def test_a_snapshot_is_one_state(doc: SpeciesDocument) -> None:
-    v0, bf0 = doc.snapshot()
+    first_version, bf0 = doc.snapshot()
     doc.edit(retune(lift(), 2))
-    v1, bf1 = doc.snapshot()
-    assert v1 > v0 and bf1 is doc.brainfile and bf0 is not bf1
+    second_version, bf1 = doc.snapshot()
+    assert second_version > first_version and bf1 is doc.brainfile and bf0 is not bf1
     assert bf0.edits(75) is None  # the old state is not touched by the edit
 
 
 def test_no_path() -> None:
-    d = SpeciesDocument(brainfile.new(75))
+    document = SpeciesDocument(brainfile.new(75))
     with pytest.raises(BrainFileError, match="no path"):
-        d.save()
+        document.save()
 
 
 def test_save_as(doc: SpeciesDocument, tmp_path: Path) -> None:
@@ -175,26 +179,30 @@ def test_a_file_that_will_not_read_back(doc: SpeciesDocument) -> None:
 
 
 def test_a_species_starts_empty(brains: Path) -> None:
-    d = SpeciesDocument.for_species(76, SERVES)
-    assert d.path == brains / "em75.toml" and not brains.exists()
-    assert (d.overlay, d.brainfile.label, d.brainfile.rows) == (75, "Tigrex", {})
-    assert not d.dirty and d.findings() == []
-    d.edit(retune(lift(76), 2))
-    assert d.save() == brains / "em75.toml"  # the first save makes folder and file
+    document = SpeciesDocument.for_species(76, SERVES)
+    assert document.path == brains / "em75.toml" and not brains.exists()
+    assert (document.overlay, document.brainfile.label, document.brainfile.rows) == (
+        75,
+        "Tigrex",
+        {},
+    )
+    assert not document.dirty and document.findings() == []
+    document.edit(retune(lift(76), 2))
+    assert document.save() == brains / "em75.toml"  # the first save makes folder and file
     assert SpeciesDocument.for_species(88, SERVES).brainfile.edits(76) is not None
 
 
 def test_an_overlay_has_its_file(brains: Path) -> None:
     brainfile.save(brainfile.new(75, "kept"), brains / "em75.toml")
-    d = SpeciesDocument.for_overlay(75)
-    assert d.brainfile.label == "kept"
+    document = SpeciesDocument.for_overlay(75)
+    assert document.brainfile.label == "kept"
     other = SpeciesDocument.for_overlay(1)  # another overlay, another file
     assert other.path == brains / "em01.toml" and other.overlay == 1
 
 
 def test_a_given_folder(tmp_path: Path) -> None:
-    d = SpeciesDocument.for_overlay(75, tmp_path / "mine")
-    assert d.path == tmp_path / "mine" / "em75.toml"
+    document = SpeciesDocument.for_overlay(75, tmp_path / "mine")
+    assert document.path == tmp_path / "mine" / "em75.toml"
 
 
 def test_a_row_no_overlay_serves() -> None:
@@ -224,12 +232,12 @@ class Spy:
         self.inside = threading.Event()
         real = build.compile
 
-        def compile_(bf: BrainFile, game: Extracted | None, row: int, **kw: Any) -> Built:
+        def compile_(brain_file: BrainFile, game: Extracted | None, row: int, **kw: Any) -> Built:
             self.calls += 1
             if self.gate is not None:
                 self.inside.set()
                 assert self.gate.wait(10)
-            return real(bf, game, row, **kw)
+            return real(brain_file, game, row, **kw)
 
         monkeypatch.setattr(build, "compile", compile_)
 
@@ -240,20 +248,20 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> Spy:
 
 
 def test_builds_hit_and_miss(doc: SpeciesDocument, spy: Spy) -> None:
-    p, builds = lift(), Builds(doc)
+    brain_program, builds = lift(), Builds(doc)
     assert builds.latest(75) is None and builds.current(75) is None
-    first = builds.get(75, p)
+    first = builds.get(75, brain_program)
     assert first.ok and first.id is not None and first.row == 75 and spy.calls == 1
-    assert builds.get(75, p) is first and spy.calls == 1  # the same version
+    assert builds.get(75, brain_program) is first and spy.calls == 1  # the same version
     assert builds.current(75) is first
-    doc.edit(retune(p, 2))
+    doc.edit(retune(brain_program, 2))
     assert builds.current(75) is None and builds.latest(75) is first  # stale, still shown
-    second = builds.get(75, p)
+    second = builds.get(75, brain_program)
     assert spy.calls == 2 and second.id != first.id
     assert builds.latest(75) is second and builds.current(75) is second
-    assert builds.get(75, p) is second and spy.calls == 2
+    assert builds.get(75, brain_program) is second and spy.calls == 2
     doc.undo()  # back to the empty file: a new version, so a build
-    third = builds.get(75, p)
+    third = builds.get(75, brain_program)
     assert spy.calls == 3 and third.id == first.id and builds.current(75) is third
 
 
@@ -273,19 +281,21 @@ def test_an_edit_of_another_row_is_a_hit(doc: SpeciesDocument, spy: Spy) -> None
 
 
 def test_a_name_or_a_note_is_the_same_build(doc: SpeciesDocument, spy: Spy) -> None:
-    p, builds = lift(), Builds(doc)
-    first = builds.get(75, p)
-    doc.edit(lambda bf: bf.put(EditSet(75, p.sha1, names={"r_a": "start"})))
-    assert builds.get(75, p) is first and builds.current(75) is first and spy.calls == 1
-    doc.edit(lambda bf: bf.put(EditSet(75, p.sha1, names={"r_a": "go"}, notes={"r_a": "x"})))
-    assert builds.get(75, p) is first and spy.calls == 1
+    brain_program, builds = lift(), Builds(doc)
+    first = builds.get(75, brain_program)
+    doc.edit(lambda bf: bf.put(EditSet(75, brain_program.sha1, names={"r_a": "start"})))
+    assert builds.get(75, brain_program) is first and builds.current(75) is first and spy.calls == 1
+    doc.edit(
+        lambda bf: bf.put(EditSet(75, brain_program.sha1, names={"r_a": "go"}, notes={"r_a": "x"}))
+    )
+    assert builds.get(75, brain_program) is first and spy.calls == 1
 
 
 def test_another_lift_or_intel_builds_again(
     doc: SpeciesDocument, spy: Spy, intel75: SpeciesIntel
 ) -> None:
-    p, builds = lift(), Builds(doc)
-    first = builds.get(75, p)
+    brain_program, builds = lift(), Builds(doc)
+    first = builds.get(75, brain_program)
     again = builds.get(75, lift())  # the same program, another decode
     assert again is not first and again.lift is not first.lift and spy.calls == 2
     withintel = builds.get(75, again.lift, intel75)
@@ -304,37 +314,37 @@ def test_the_checks_of_compile_hold(doc: SpeciesDocument, intel75: SpeciesIntel)
 
 
 def test_the_gui_reads_while_a_worker_builds(doc: SpeciesDocument, spy: Spy) -> None:
-    p, builds = lift(), Builds(doc)
-    first = builds.get(75, p)
-    doc.edit(retune(p, 2))
+    brain_program, builds = lift(), Builds(doc)
+    first = builds.get(75, brain_program)
+    doc.edit(retune(brain_program, 2))
     spy.gate = threading.Event()
     got: list[Built] = []
-    worker = threading.Thread(target=lambda: got.append(builds.get(75, p)))
+    worker = threading.Thread(target=lambda: got.append(builds.get(75, brain_program)))
     worker.start()
     assert spy.inside.wait(10)
     assert builds.latest(75) is first and builds.current(75) is None  # not blocked
-    doc.edit(retune(p, 3))  # the GUI goes on editing meanwhile
+    doc.edit(retune(brain_program, 3))  # the GUI goes on editing meanwhile
     spy.gate.set()
     worker.join(10)
     (done,) = got
     assert done.id != first.id
     assert builds.latest(75) is done  # kept, but the document has moved on
     assert builds.current(75) is None
-    newest = builds.get(75, p)
+    newest = builds.get(75, brain_program)
     assert newest.id not in (first.id, done.id) and builds.current(75) is newest
 
 
 def test_an_older_build_never_replaces_a_newer(doc: SpeciesDocument, spy: Spy) -> None:
-    p, builds = lift(), Builds(doc)
-    doc.edit(retune(p, 2))
+    brain_program, builds = lift(), Builds(doc)
+    doc.edit(retune(brain_program, 2))
     spy.gate = threading.Event()
     got: list[Built] = []
-    worker = threading.Thread(target=lambda: got.append(builds.get(75, p)))
+    worker = threading.Thread(target=lambda: got.append(builds.get(75, brain_program)))
     worker.start()
     assert spy.inside.wait(10)
-    doc.edit(retune(p, 3))
+    doc.edit(retune(brain_program, 3))
     held, spy.gate = spy.gate, None
-    newest = builds.get(75, p)  # a second caller finishes first
+    newest = builds.get(75, brain_program)  # a second caller finishes first
     held.set()
     worker.join(10)
     assert builds.latest(75) is newest and got[0] is not newest
@@ -345,26 +355,26 @@ def test_an_older_build_never_replaces_a_newer(doc: SpeciesDocument, spy: Spy) -
 
 def test_a_real_em75_edit_builds(mhfu_data: Path, doc: SpeciesDocument) -> None:
     game = Extracted.find(mhfu_data)
-    p = build.lift_row(game, 75, 75)
+    brain_program = build.lift_row(game, 75, 75)
     builds = Builds(doc)
-    empty = builds.get(75, p)
-    assert empty.ok and empty.container is not None and empty.program is p
+    empty = builds.get(75, brain_program)
+    assert empty.ok and empty.container is not None and empty.program is brain_program
     nid = next(
-        n.id
-        for n in p.nodes()
-        if isinstance(n, ir.Insn) and n.op.name == "enter" and n.args.get("sub") != 1
+        node.id
+        for node in brain_program.nodes()
+        if isinstance(node, ir.Insn) and node.op.name == "enter" and node.args.get("sub") != 1
     )
 
-    def change(bf: BrainFile) -> None:
-        es = bf.edits(75) or EditSet.of(p)
-        set_args(es, p, nid, sub=1)
-        bf.put(es)
+    def change(brain_file: BrainFile) -> None:
+        edit_set = brain_file.edits(75) or EditSet.from_lift(brain_program)
+        set_args(edit_set, brain_program, nid, sub=1)
+        brain_file.put(edit_set)
 
     doc.edit(change)
-    edited = builds.get(75, p)
-    assert edited.ok and edited.id != empty.id and edited.program is not p
-    assert not [f for f in edited.findings if f.level == "error"]
+    edited = builds.get(75, brain_program)
+    assert edited.ok and edited.id != empty.id and edited.program is not brain_program
+    assert not [finding for finding in edited.findings if finding.level == "error"]
     path = doc.save()
     assert SpeciesDocument.open(path).brainfile == doc.brainfile
     doc.undo()
-    assert builds.get(75, p).id == empty.id
+    assert builds.get(75, brain_program).id == empty.id

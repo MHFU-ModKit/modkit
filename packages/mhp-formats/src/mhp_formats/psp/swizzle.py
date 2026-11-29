@@ -30,9 +30,9 @@ def _move(data: bytes, pitch: int, to_blocks: bool) -> bytes:
     for y in range(len(src) // words):
         band, line = divmod(y, BLOCK_ROWS)
         block = band * BLOCK_ROWS * words + line * 2
-        for k in (0, 1):
-            row = slice(y * words + k, (y + 1) * words, 2)
-            blocks = slice(block + k, (band + 1) * BLOCK_ROWS * words, 16)
+        for lane in (0, 1):
+            row = slice(y * words + lane, (y + 1) * words, 2)
+            blocks = slice(block + lane, (band + 1) * BLOCK_ROWS * words, 16)
             if to_blocks:
                 out[blocks] = src[row]
             else:

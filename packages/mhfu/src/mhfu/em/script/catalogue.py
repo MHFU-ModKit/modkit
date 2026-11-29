@@ -29,7 +29,7 @@ from ... import addresses
 from ...stage import STAGE_NAMES, row_name, stage_id
 from . import draw
 from .ir import Arm, Block, Insn, Node, Routine, Sym, Value, walk
-from .opcodes import BY_NAME, END_KINDS, OPCODES, SLOTS, Flow, Op, Operand, Shape, slot
+from .opcodes import BY_NAME, END_KINDS, OPCODES, SLOTS, Flow, Opcode, Operand, Shape, slot
 from .opcodes import operands as layout_operands
 
 __all__ = [
@@ -181,14 +181,14 @@ class Entry:
     """The one-line form with `{operand}` and `{pair}` slots; the title and operands if empty."""
 
     @property
-    def op(self) -> Op:
+    def op(self) -> Opcode:
         return BY_NAME[self.name]
 
     def info(self, name: str) -> OperandInfo:
-        return next(i for i in self.operands if i.name == name)
+        return next(operand for operand in self.operands if operand.name == name)
 
     def has(self, name: str) -> bool:
-        return any(i.name == name for i in self.operands)
+        return any(operand.name == name for operand in self.operands)
 
 
 @dataclass(frozen=True)
@@ -224,11 +224,11 @@ class Words:
     def routine(self, name: str) -> str:
         return self.routines.get(name) or name
 
-    def var(self, v: int) -> str:
+    def var(self, index: int) -> str:
         """`var 4`, its name, `every variable` for 0; `reset_var` 10 clears the destination."""
-        if v in self.vars:
-            return self.vars[v]
-        return {0: "every variable", 10: "the destination"}.get(v, f"var {v}")
+        if index in self.vars:
+            return self.vars[index]
+        return {0: "every variable", 10: "the destination"}.get(index, f"var {index}")
 
     def area(self, stage: int) -> str:
         """`Snowy area 1`, or `st141` for an area the game gives no name."""
@@ -237,24 +237,30 @@ class Words:
     def where(self, stages: Sequence[int]) -> str:
         """The map all `stages` are in, `Map 3`; empty when they share none or none is known."""
         shared: set[int] | None = None
-        for s in stages:
-            if s != ANY:
-                rows = set(self.maps.get(s, ()))
+        for section in stages:
+            if section != ANY:
+                rows = set(self.maps.get(section, ()))
                 shared = rows if shared is None else shared & rows
         return row_name(min(shared)) if shared else ""
 
-    def limit(self, i: int) -> float | None:
-        """Distance limit `i` of set 0; None when unknown. One below 0 is skipped."""
-        return self.limits[0][i] if self.limits and 0 <= i < len(self.limits[0]) else None
+    def limit(self, index: int) -> float | None:
+        """Distance limit `index` of set 0; None when unknown. One below 0 is skipped."""
+        return self.limits[0][index] if self.limits and 0 <= index < len(self.limits[0]) else None
 
-    def bucket(self, i: int, last: bool) -> str:
-        """Arm `i` of a distance range: `≤ 450`, `beyond 5000`, with the user's name before."""
-        v = self.limit(i - 1 if last else i)
+    def bucket(self, index: int, last: bool) -> str:
+        """Arm `index` of a distance range: `≤ 450`, `beyond 5000`, with the user's name before."""
+        limit_value = self.limit(index - 1 if last else index)
         if last:
-            text = "beyond" if v is None or v < 0 else f"beyond {v:g}"
+            text = "beyond" if limit_value is None or limit_value < 0 else f"beyond {limit_value:g}"
         else:
-            text = f"range {i + 1}" if v is None else "skipped" if v < 0 else f"\u2264 {v:g}"
-        name = self.ranges.get(BEYOND if last else i + 1)
+            text = (
+                f"range {index + 1}"
+                if limit_value is None
+                else "skipped"
+                if limit_value < 0
+                else f"\u2264 {limit_value:g}"
+            )
+        name = self.ranges.get(BEYOND if last else index + 1)
         return f"{name} {text}" if name else text
 
 
@@ -297,14 +303,14 @@ _CASE = OperandInfo("case", "Value", "Value this case matches")
 _WAYPOINT = OperandInfo("waypoint", "Waypoint", "Index in the species' waypoint list")
 
 
-def _o(
+def _operand(
     name: str, label: str, meaning: str, fmt: Fmt = Fmt.NUM, words: Mapping[int, str] | None = None
 ) -> OperandInfo:
     return OperandInfo(name, label, meaning, fmt, words)
 
 
 def _deg(name: str, what: str) -> OperandInfo:
-    return _o(name, "Angle", f"{what} off its facing by at least this", Fmt.DEG)
+    return _operand(name, "Angle", f"{what} off its facing by at least this", Fmt.DEG)
 
 
 _TARGET_KINDS = {
@@ -319,8 +325,8 @@ _TARGET_KINDS = {
 # ---- opcodes
 
 
-def _kind(op: Op) -> Kind:
-    match op.flow:
+def _kind(opcode: Opcode) -> Kind:
+    match opcode.flow:
         case Flow.CALL:
             return Kind.CALL
         case Flow.GOTO:
@@ -329,7 +335,7 @@ def _kind(op: Op) -> Kind:
             return Kind.END
         case Flow.NEXT:
             pass
-    match op.shape:
+    match opcode.shape:
         case Shape.IF:
             return Kind.IF
         case Shape.SWITCH | Shape.BUCKET | Shape.ZONE:
@@ -340,16 +346,16 @@ def _kind(op: Op) -> Kind:
             return Kind.PICK
         case Shape.PLAIN:
             pass
-    if op.name == "enter":
+    if opcode.name == "enter":
         return Kind.MOVE
-    if op.name in ("set_var", "reset_var", "clear_counters"):
+    if opcode.name in ("set_var", "reset_var", "clear_counters"):
         return Kind.VAR
-    if op.name == "set_target" or op.name.startswith(("target_", "pick_target")):
+    if opcode.name == "set_target" or opcode.name.startswith(("target_", "pick_target")):
         return Kind.TARGET
     return Kind.OP
 
 
-def _e(
+def _entry(
     name: str,
     title: str,
     conf: Confidence,
@@ -361,20 +367,22 @@ def _e(
     return Entry(name, _kind(BY_NAME[name]), title, "", meaning, conf, ops, case, text)
 
 
-def _in(group: str, *entries: Entry) -> list[Entry]:
-    return [replace(e, group=group) for e in entries]
+def _in_group(group: str, *entries: Entry) -> list[Entry]:
+    return [replace(entry, group=group) for entry in entries]
 
 
 _ENTRIES = (
-    *_in(
+    *_in_group(
         "Hunter",
-        _e("if_provoked", "Provoked", _M, "a hunter hit or provoked it"),
-        _e("if_aware", "Aware of a hunter", _H, "knows of at least one hunter"),
-        _e("if_hunter_here", "Hunter in area", _H, "a drawn hunter is in its area"),
-        _e("if_hunter_special", "Hunter special", _L, "any hunter has its special field set"),
-        _e("hunter_special", "Hunter special (act)", _L, "the action twin of if_hunter_special"),
-        _e("if_sole_hunter", "Only one hunter", _L, "exactly one eligible hunter is there"),
-        _e(
+        _entry("if_provoked", "Provoked", _M, "a hunter hit or provoked it"),
+        _entry("if_aware", "Aware of a hunter", _H, "knows of at least one hunter"),
+        _entry("if_hunter_here", "Hunter in area", _H, "a drawn hunter is in its area"),
+        _entry("if_hunter_special", "Hunter special", _L, "any hunter has its special field set"),
+        _entry(
+            "hunter_special", "Hunter special (act)", _L, "the action twin of if_hunter_special"
+        ),
+        _entry("if_sole_hunter", "Only one hunter", _L, "exactly one eligible hunter is there"),
+        _entry(
             "if_hunter_in_pair",
             "Hunter's move is",
             _M,
@@ -383,14 +391,16 @@ _ENTRIES = (
             _SUB,
             text="Hunter's move is {pair}",
         ),
-        _e(
+        _entry(
             "forget_hunter_timer",
             "Clear hunter timer",
             _M,
             "zero the remembered hunter's threat count",
         ),
-        _e("clear_notice", "Clear notice", _H, "zero the notice build-up of the remembered hunter"),
-        _e(
+        _entry(
+            "clear_notice", "Clear notice", _H, "zero the notice build-up of the remembered hunter"
+        ),
+        _entry(
             "forget_unsensed",
             "Forget unsensed",
             _M,
@@ -398,9 +408,9 @@ _ENTRIES = (
             _APPLY,
             text="Forget unsensed ({apply})",
         ),
-        _e("forget_all", "Forget all hunters", _H, "zero every hunter's awareness"),
-        _e("if_hunter_mark", "Hunter marked", _L, "a hunter has its mark byte set"),
-        _e(
+        _entry("forget_all", "Forget all hunters", _H, "zero every hunter's awareness"),
+        _entry("if_hunter_mark", "Hunter marked", _L, "a hunter has its mark byte set"),
+        _entry(
             "if_role_hunter",
             "Hunter with role",
             _M,
@@ -409,10 +419,10 @@ _ENTRIES = (
             text="A hunter with role {mask}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Area",
-        _e("if_goal_elsewhere", "Goal elsewhere", _M, "its goal area is another, reachable"),
-        _e(
+        _entry("if_goal_elsewhere", "Goal elsewhere", _M, "its goal area is another, reachable"),
+        _entry(
             "if_in_section",
             "In area",
             _M,
@@ -420,16 +430,16 @@ _ENTRIES = (
             _SECTION,
             text="In {section}",
         ),
-        _e(
+        _entry(
             "switch_section",
             "Own area",
             _H,
             "branch on the area it stands in, by stage number; a night area counts as its day"
             " twin, a case of any matches every area",
-            _o("section", "Area", "Area this case matches; any is every area", Fmt.SECTION),
+            _operand("section", "Area", "Area this case matches; any is every area", Fmt.SECTION),
             case="{}",
         ),
-        _e(
+        _entry(
             "if_dest_section",
             "Destination is",
             _L,
@@ -437,128 +447,136 @@ _ENTRIES = (
             _SECTION,
             text="Destination is {section}",
         ),
-        _e(
+        _entry(
             "switch_dest_section",
             "Destination area",
             _M,
             "branch on the area it is headed for",
-            _o("section", "Area", "Area this case matches; any is every area", Fmt.SECTION),
+            _operand("section", "Area", "Area this case matches; any is every area", Fmt.SECTION),
             case="to {}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Flow",
-        _e("goto_base", "Back to the top", _H, "continue at base[0] and do not return"),
-        _e(
+        _entry("goto_base", "Back to the top", _H, "continue at base[0] and do not return"),
+        _entry(
             "goto",
             "Jump to base",
             _H,
             "continue in another base routine and do not return",
-            _o("routine", "Routine", "Entry in the base list"),
+            _operand("routine", "Routine", "Entry in the base list"),
             text="Jump to {routine}",
         ),
-        _e(
+        _entry(
             "walk",
             "Walk route",
             _M,
             "walk stop by stop through stages, then come back",
-            _o("mode", "Mode", "0 picks stops at random, 1 walks the stage array in order"),
-            _o("limit", "Stops", "Stops to visit, capped by the area's table"),
-            _o("stages", "Stage array", "Stage numbers to walk, in the walk list"),
-            _o("step", "Step routine", "Routine run at each stop, in the walk list"),
-            _o("arrive", "Arrival routine", "Routine run when done, in the walk list"),
+            _operand("mode", "Mode", "0 picks stops at random, 1 walks the stage array in order"),
+            _operand("limit", "Stops", "Stops to visit, capped by the area's table"),
+            _operand("stages", "Stage array", "Stage numbers to walk, in the walk list"),
+            _operand("step", "Step routine", "Routine run at each stop, in the walk list"),
+            _operand("arrive", "Arrival routine", "Routine run when done, in the walk list"),
             text="Walk route {stages}, step {step}, arrive {arrive}",
         ),
-        _e(
+        _entry(
             "call_ret",
             "Call (with return)",
             _H,
             "run a routine of the return list and come back",
-            _o("routine", "Routine", "Entry in the return list"),
+            _operand("routine", "Routine", "Entry in the return list"),
             text="Call {routine}",
         ),
-        _e(
+        _entry(
             "route_arm",
             "Arm route",
             _H,
             "set up a stage route for route_run",
-            _o("list", "Stage list", "Which stage array to walk, in the stages list"),
-            _o("count", "Stops", "How many stops; 0 means none"),
-            _o("body", "Loop routine", "Routine run at each stop, in the loop list"),
-            _o("loop", "Loop flag", "0 wraps around, any other value stops at the end"),
+            _operand("list", "Stage list", "Which stage array to walk, in the stages list"),
+            _operand("count", "Stops", "How many stops; 0 means none"),
+            _operand("body", "Loop routine", "Routine run at each stop, in the loop list"),
+            _operand("loop", "Loop flag", "0 wraps around, any other value stops at the end"),
             text="Arm route {list}, {count} stops, body {body}",
         ),
-        _e("route_run", "Run route", _M, "visit the armed route, its loop routine at each stop"),
-        _e(
+        _entry(
+            "route_run", "Run route", _M, "visit the armed route, its loop routine at each stop"
+        ),
+        _entry(
             "repeat",
             "Repeat",
             _M,
             "run the body count times; repeats do not nest",
-            _o("count", "Count", "Times to run the body; 1 or more"),
+            _operand("count", "Count", "Times to run the body; 1 or more"),
             text="Repeat {count} times",
         ),
-        _e("reset_repeat", "Reset repeat", _H, "reset the repeat counter"),
-        _e(
+        _entry("reset_repeat", "Reset repeat", _H, "reset the repeat counter"),
+        _entry(
             "call_spot",
             "Call spot",
             _M,
             "pick a spot in the area, aim at it and run its routine",
             _SECTION,
-            _o("radius", "Radius", "How far from the area's centre a spot may be", Fmt.DIST10),
+            _operand(
+                "radius", "Radius", "How far from the area's centre a spot may be", Fmt.DIST10
+            ),
             text="Call a spot in {section} within {radius}",
         ),
-        _e(
+        _entry(
             "wait",
             "Wait",
             _H,
             "set the wait before the next run; it holds once the run ends",
-            _o("frames", "Frames", "How long to wait"),
+            _operand("frames", "Frames", "How long to wait"),
             text="Wait {frames}",
         ),
-        _e("script_reset", "Reset script", _M, "reset the script so the next run starts at base 0"),
-        _e("if_never", "Never", _M, "constant false: always takes the else"),
-        _e(
+        _entry(
+            "script_reset", "Reset script", _M, "reset the script so the next run starts at base 0"
+        ),
+        _entry("if_never", "Never", _M, "constant false: always takes the else"),
+        _entry(
             "call",
             "Call",
             _M,
             "run a routine of the call list and come back",
-            _o("routine", "Routine", "Entry in the call list"),
+            _operand("routine", "Routine", "Entry in the call list"),
             text="Call {routine}",
         ),
-        _e(
+        _entry(
             "call_deep",
             "Call deep",
             _M,
             "run a routine of a deep table and come back",
-            _o("table", "Table", "Which deep table"),
-            _o("routine", "Routine", "Entry in that table"),
+            _operand("table", "Table", "Which deep table"),
+            _operand("routine", "Routine", "Entry in that table"),
             text="Call {routine}",
         ),
-        _e("nop", "No-op", _M, "does nothing"),
-        _e("nop2", "No-op (2)", _M, "does nothing"),
-        _e(
+        _entry("nop", "No-op", _M, "does nothing"),
+        _entry("nop2", "No-op (2)", _M, "does nothing"),
+        _entry(
             "end",
             "End",
             _M,
             "end the routine: return, restart or close an event; the kind says which",
-            _o("kind", "Kind", "Where the end goes", Fmt.END),
+            _operand("kind", "Kind", "Where the end goes", Fmt.END),
             text="End: {kind}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Move",
-        _e(
+        _entry(
             "enter",
             "Move",
             _H,
             "play a move pair; the run ends and resumes after it",
             _MAIN,
             _SUB,
-            _o("gate", "Gate", "Freeze gate byte kept with the move; natively 0"),
+            _operand("gate", "Gate", "Freeze gate byte kept with the move; natively 0"),
             text="Move {pair}",
         ),
-        _e("warp", "Warp", _H, "jump to a waypoint", _WAYPOINT, text="Warp to waypoint {waypoint}"),
-        _e(
+        _entry(
+            "warp", "Warp", _H, "jump to a waypoint", _WAYPOINT, text="Warp to waypoint {waypoint}"
+        ),
+        _entry(
             "face_waypoint",
             "Face waypoint",
             _H,
@@ -566,38 +584,38 @@ _ENTRIES = (
             _WAYPOINT,
             text="Face waypoint {waypoint}",
         ),
-        _e(
+        _entry(
             "face",
             "Face",
             _H,
             "set its facing",
-            _o("yaw", "Facing", "Facing in 256ths of a turn", Fmt.TURNS),
+            _operand("yaw", "Facing", "Facing in 256ths of a turn", Fmt.TURNS),
             text="Face {yaw}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Target",
-        _e(
+        _entry(
             "set_target",
             "Set target",
             _H,
             "choose what later moves and turns aim at",
-            _o("kind", "Kind", "What kind of target", Fmt.WORD, _TARGET_KINDS),
-            _o("a", "A", "0 for a hunter, 1 for a walk stop, the region of a spot"),
-            _o("b", "B", "Hunter index (255 none), walk stop index or spot index"),
+            _operand("kind", "Kind", "What kind of target", Fmt.WORD, _TARGET_KINDS),
+            _operand("a", "A", "0 for a hunter, 1 for a walk stop, the region of a spot"),
+            _operand("b", "B", "Hunter index (255 none), walk stop index or spot index"),
             _SECTION,
         ),
-        _e("walk_next", "Next walk stop", _M, "pick the next stop of the walk and aim at it"),
-        _e("target_provoker", "Target the provoker", _M, "aim at the hunter that provoked it"),
-        _e(
+        _entry("walk_next", "Next walk stop", _M, "pick the next stop of the walk and aim at it"),
+        _entry("target_provoker", "Target the provoker", _M, "aim at the hunter that provoked it"),
+        _entry(
             "target_last_aware",
             "Target last aware hunter",
             _M,
             "aim at the last aware hunter and remember it; also leaves a walk or sensed event",
         ),
-        _e("target_remembered", "Target remembered hunter", _H, "aim at the remembered hunter"),
-        _e("target_saved_section", "Target saved area", _H, "aim at the saved area"),
-        _e(
+        _entry("target_remembered", "Target remembered hunter", _H, "aim at the remembered hunter"),
+        _entry("target_saved_section", "Target saved area", _H, "aim at the saved area"),
+        _entry(
             "target_hop",
             "Target next hop",
             _M,
@@ -605,36 +623,40 @@ _ENTRIES = (
             _SECTION,
             text="Target next hop to {section}",
         ),
-        _e("target_saved_spot", "Target saved spot", _M, "aim at the saved spot"),
-        _e("target_kind8", "Target kind 8", _M, "set the target kind to 8 and touch nothing else"),
-        _e(
+        _entry("target_saved_spot", "Target saved spot", _M, "aim at the saved spot"),
+        _entry(
+            "target_kind8", "Target kind 8", _M, "set the target kind to 8 and touch nothing else"
+        ),
+        _entry(
             "target_remembered_param",
             "Target remembered, with param",
             _M,
             "aim at the remembered hunter with a parameter",
-            _o("param", "Param", "Parameter kept with the target"),
+            _operand("param", "Param", "Parameter kept with the target"),
             text="Target remembered, param {param}",
         ),
-        _e("if_sensed", "Target sensed", _M, "the remembered hunter is sensed this frame"),
-        _e(
+        _entry("if_sensed", "Target sensed", _M, "the remembered hunter is sensed this frame"),
+        _entry(
             "refresh_pursuit",
             "Refresh pursuit",
             _L,
             "recompute the pursuit position from the target",
         ),
-        _e("pick_target", "Pick target", _M, "choose the aware hunter that noticed most"),
-        _e("pick_target_drawn", "Pick drawn target", _M, "like pick_target, among drawn hunters"),
-        _e("if_target_drawn", "Target drawn", _M, "the chosen target is in its area and drawn"),
-        _e(
+        _entry("pick_target", "Pick target", _M, "choose the aware hunter that noticed most"),
+        _entry(
+            "pick_target_drawn", "Pick drawn target", _M, "like pick_target, among drawn hunters"
+        ),
+        _entry("if_target_drawn", "Target drawn", _M, "the chosen target is in its area and drawn"),
+        _entry(
             "if_target_noticed",
             "Target noticed",
             _H,
             "the chosen target's awareness is 30000 or more",
         ),
-        _e(
+        _entry(
             "target_attacker", "Target last attacker", _M, "aim at the hunter that last attacked it"
         ),
-        _e(
+        _entry(
             "if_hunter_zone",
             "Target in zone",
             _M,
@@ -642,19 +664,19 @@ _ENTRIES = (
             _ZONE,
             text="Target in zone {zone}",
         ),
-        _e(
+        _entry(
             "if_pursuit_valid",
             "Pursuit target valid",
             _M,
             "the pursuit target resolves to a position",
         ),
-        _e("pick_target_zone", "Pick target by zone", _L, "like pick_target, by zone relation"),
-        _e(
+        _entry("pick_target_zone", "Pick target by zone", _L, "like pick_target, by zone relation"),
+        _entry(
             "if_target_notice",
             "Target notice level",
             _H,
             "the chosen target's awareness reaches the level",
-            _o(
+            _operand(
                 "level",
                 "Level",
                 "Awareness level to reach",
@@ -663,7 +685,7 @@ _ENTRIES = (
             ),
             text="Target noticed at level {level}",
         ),
-        _e(
+        _entry(
             "pick_target_role",
             "Pick target by role",
             _M,
@@ -672,29 +694,29 @@ _ENTRIES = (
             text="Pick target by role {mask}",
         ),
     ),
-    *_in(
+    *_in_group(
         "State",
-        _e("if_mode0", "Mode 0", _M, "the mode byte is 0"),
-        _e("if_mode2", "Mode 2", _M, "the mode byte is 2"),
-        _e(
+        _entry("if_mode0", "Mode 0", _M, "the mode byte is 0"),
+        _entry("if_mode2", "Mode 2", _M, "the mode byte is 2"),
+        _entry(
             "if_combat_mode",
             "Combat mode",
             _H,
             "its combat mode is the given one",
-            _o("mode", "Mode", "Combat mode", Fmt.WORD, {0: "out of combat", 1: "in combat"}),
+            _operand("mode", "Mode", "Combat mode", Fmt.WORD, {0: "out of combat", 1: "in combat"}),
             text="Combat mode is {mode}",
         ),
-        _e(
+        _entry(
             "switch_hp",
             "HP percent",
             _H,
             "branch on its HP in percent; the first case with a threshold above it wins",
-            _o("case", "HP", "Threshold; the case matches below it", Fmt.PERCENT),
+            _operand("case", "HP", "Threshold; the case matches below it", Fmt.PERCENT),
             case="HP below {}",
         ),
-        _e("if_mode1", "Mode 1", _M, "the mode byte is 1"),
-        _e("if_gauge_a_low", "Gauge A low", _M, "gauge A is at or below 30 % of its maximum"),
-        _e(
+        _entry("if_mode1", "Mode 1", _M, "the mode byte is 1"),
+        _entry("if_gauge_a_low", "Gauge A low", _M, "gauge A is at or below 30 % of its maximum"),
+        _entry(
             "switch_flags16",
             "Flags value",
             _M,
@@ -702,23 +724,23 @@ _ENTRIES = (
             _CASE,
             case="flags {}",
         ),
-        _e(
+        _entry(
             "switch_species_group",
             "Species group",
             _M,
             "branch on the group its species belongs to",
-            _o("case", "Species", "A species whose group this case matches"),
+            _operand("case", "Species", "A species whose group this case matches"),
             case="group of species {}",
         ),
-        _e(
+        _entry(
             "select_row",
             "Select species row",
             _M,
             "choose the species' parameter row later ops read",
-            _o("row", "Row", "Parameter row number"),
+            _operand("row", "Row", "Parameter row number"),
             text="Select row {row}",
         ),
-        _e(
+        _entry(
             "if_in_pair",
             "Own move is",
             _H,
@@ -727,14 +749,14 @@ _ENTRIES = (
             _SUB,
             text="Own move is {pair}",
         ),
-        _e("if_enraged", "Enraged", _H, "it is enraged"),
-        _e("if_latch", "Latch set", _M, "the latch word is not 0"),
-        _e(
+        _entry("if_enraged", "Enraged", _H, "it is enraged"),
+        _entry("if_latch", "Latch set", _M, "the latch word is not 0"),
+        _entry(
             "set_combat",
             "Set combat",
             _H,
             "enter or leave combat; leaving forgets awareness",
-            _o(
+            _operand(
                 "on",
                 "Combat",
                 "0 leaves, any other value enters",
@@ -743,7 +765,7 @@ _ENTRIES = (
             ),
             text="Combat: {on}",
         ),
-        _e(
+        _entry(
             "self_heal",
             "Self heal",
             _M,
@@ -751,8 +773,8 @@ _ENTRIES = (
             _APPLY,
             text="Self heal ({apply})",
         ),
-        _e("if_flag40", "Flag 40", _M, "entity flag 0x40 is set; testing it clears it"),
-        _e(
+        _entry("if_flag40", "Flag 40", _M, "entity flag 0x40 is set; testing it clears it"),
+        _entry(
             "refill_gauge_a",
             "Refill gauge A",
             _M,
@@ -760,7 +782,7 @@ _ENTRIES = (
             _APPLY,
             text="Refill gauge A ({apply})",
         ),
-        _e(
+        _entry(
             "refill_gauge_b",
             "Refill gauge B",
             _M,
@@ -768,7 +790,7 @@ _ENTRIES = (
             _APPLY,
             text="Refill gauge B ({apply})",
         ),
-        _e(
+        _entry(
             "refill_gauge_c",
             "Refill gauge C",
             _H,
@@ -776,8 +798,8 @@ _ENTRIES = (
             _APPLY,
             text="Refill gauge C ({apply})",
         ),
-        _e("if_mode4", "Mode 4", _M, "the mode byte is 4"),
-        _e(
+        _entry("if_mode4", "Mode 4", _M, "the mode byte is 4"),
+        _entry(
             "switch_var5f3",
             "Byte 5F3",
             _M,
@@ -785,41 +807,41 @@ _ENTRIES = (
             _CASE,
             case="value {}",
         ),
-        _e(
+        _entry(
             "switch_class",
             "Class",
             _M,
             "branch on its class: 0 for 0 to 15, 1 for 16 to 23, 2 else; cases ascend",
-            _o("case", "Class", "Class this case matches"),
+            _operand("case", "Class", "Class this case matches"),
             case="class {}",
         ),
-        _e("if_var529", "Byte 529 set", _M, "the signed byte at +0x529 is not 0"),
-        _e(
+        _entry("if_var529", "Byte 529 set", _M, "the signed byte at +0x529 is not 0"),
+        _entry(
             "if_flags16_mask",
             "Flags have bits",
             _M,
             "some of the bits are set in the 16-bit flags word",
-            _o("mask", "Mask", "Bits to test", Fmt.HEX),
+            _operand("mask", "Mask", "Bits to test", Fmt.HEX),
             text="Flags have any of {mask}",
         ),
-        _e("if_active", "Active", _M, "the active byte at +0x6DB is set"),
-        _e(
+        _entry("if_active", "Active", _M, "the active byte at +0x6DB is set"),
+        _entry(
             "switch_species",
             "Species",
             _M,
             "branch on its species; cases ascend",
-            _o("case", "Species", "Species id this case matches"),
+            _operand("case", "Species", "Species id this case matches"),
             case="species {}",
         ),
-        _e(
+        _entry(
             "if_class_at_least",
             "Class at least",
             _M,
             "its class byte is at least the value",
-            _o("min", "Minimum", "Smallest class value that matches"),
+            _operand("min", "Minimum", "Smallest class value that matches"),
             text="Class at least {min}",
         ),
-        _e(
+        _entry(
             "switch_var492",
             "Byte 492",
             _M,
@@ -827,7 +849,7 @@ _ENTRIES = (
             _CASE,
             case="value {}",
         ),
-        _e(
+        _entry(
             "switch_zero",
             "Constant zero",
             _M,
@@ -835,37 +857,37 @@ _ENTRIES = (
             _CASE,
             case="value {}",
         ),
-        _e(
+        _entry(
             "switch_query",
             "Species query",
             _M,
             "branch on the answer of the species' own query; cases ascend",
-            _o("arg", "Argument", "Argument the query gets"),
-            _o("case", "Answer", "Answer this case matches"),
+            _operand("arg", "Argument", "Argument the query gets"),
+            _operand("case", "Answer", "Answer this case matches"),
             case="answer {}",
             text="Species query {arg}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Variable",
-        _e(
+        _entry(
             "set_aux",
             "Set aux",
             _H,
             "set the aux byte that if_aux and switch_aux read",
-            _o("value", "Value", "Value to store"),
+            _operand("value", "Value", "Value to store"),
             text="Aux = {value}",
         ),
-        _e(
+        _entry(
             "set_var",
             "Set variable",
             _H,
             "set a script variable",
             _VAR,
-            _o("value", "Value", "Value to store"),
+            _operand("value", "Value", "Value to store"),
             text="{var} = {value}",
         ),
-        _e(
+        _entry(
             "reset_var",
             "Reset variable",
             _H,
@@ -873,7 +895,7 @@ _ENTRIES = (
             _VAR,
             text="Reset {var}",
         ),
-        _e(
+        _entry(
             "if_counter",
             "Counter is",
             _M,
@@ -881,7 +903,7 @@ _ENTRIES = (
             _VALUE,
             text="Counter is {value}",
         ),
-        _e(
+        _entry(
             "switch_counter",
             "Counter",
             _H,
@@ -889,16 +911,16 @@ _ENTRIES = (
             _CASE,
             case="counter {}",
         ),
-        _e("clear_counters", "Clear counters", _H, "zero the script's counters and flags"),
-        _e(
+        _entry("clear_counters", "Clear counters", _H, "zero the script's counters and flags"),
+        _entry(
             "set_lock",
             "Set lock",
             _H,
             "set the lock byte that notice and reset interrupts check",
-            _o("value", "Value", "Value to store"),
+            _operand("value", "Value", "Value to store"),
             text="Lock = {value}",
         ),
-        _e(
+        _entry(
             "if_var",
             "Variable is",
             _M,
@@ -907,13 +929,15 @@ _ENTRIES = (
             _VALUE,
             text="{var} is {value}",
         ),
-        _e("if_aux", "Aux is", _H, "the aux byte equals the value", _VALUE, text="Aux is {value}"),
-        _e("switch_aux", "Aux", _H, "branch on the aux byte", _CASE, case="aux {}"),
-        _e("if_var3_zero", "Variable 3 is 0", _M, "script variable 3 is 0"),
+        _entry(
+            "if_aux", "Aux is", _H, "the aux byte equals the value", _VALUE, text="Aux is {value}"
+        ),
+        _entry("switch_aux", "Aux", _H, "branch on the aux byte", _CASE, case="aux {}"),
+        _entry("if_var3_zero", "Variable 3 is 0", _M, "script variable 3 is 0"),
     ),
-    *_in(
+    *_in_group(
         "Angle",
-        _e(
+        _entry(
             "if_off_facing",
             "Target off-facing",
             _M,
@@ -921,15 +945,15 @@ _ENTRIES = (
             _deg("deg", "The target hunter is"),
             text="Target at least {deg} off facing",
         ),
-        _e(
+        _entry(
             "switch_yaw",
             "Angle to target",
             _M,
             "branch on the angle from its facing round to the target hunter; cases ascend",
-            _o("case", "Angle", "Largest angle this case matches", Fmt.TURNS),
+            _operand("case", "Angle", "Largest angle this case matches", Fmt.TURNS),
             case="up to {}",
         ),
-        _e(
+        _entry(
             "if_pursuit_off_facing",
             "Pursuit off-facing",
             _M,
@@ -937,7 +961,7 @@ _ENTRIES = (
             _deg("deg", "The pursuit target is"),
             text="Pursuit at least {deg} off facing",
         ),
-        _e(
+        _entry(
             "if_request_off_facing",
             "Request off-facing",
             _M,
@@ -945,61 +969,63 @@ _ENTRIES = (
             _deg("deg", "The request target is"),
             text="Request at least {deg} off facing",
         ),
-        _e(
+        _entry(
             "if_target_in_arc",
             "Target in arc",
             _M,
             "the request's hunter lies in an arc of its facing",
-            _o("lo", "From", "Start of the arc", Fmt.TURNS),
-            _o("hi", "To", "End of the arc", Fmt.TURNS),
+            _operand("lo", "From", "Start of the arc", Fmt.TURNS),
+            _operand("hi", "To", "End of the arc", Fmt.TURNS),
             text="Target in arc {lo} to {hi}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Distance",
-        _e(
+        _entry(
             "if_dist_flat",
             "Distance (flat)",
             _H,
             "the pursuit target is within the distance on the ground plane",
-            _o("dist", "Distance", "Largest distance that matches", Fmt.DIST),
+            _operand("dist", "Distance", "Largest distance that matches", Fmt.DIST),
             text="Within {dist} (flat)",
         ),
-        _e(
+        _entry(
             "if_dist_3d",
             "Distance (3D)",
             _H,
             "the pursuit target is within the distance in space",
-            _o("dist", "Distance", "Largest distance that matches", Fmt.DIST),
+            _operand("dist", "Distance", "Largest distance that matches", Fmt.DIST),
             text="Within {dist} (3D)",
         ),
-        _e(
+        _entry(
             "switch_dist",
             "Distance to target",
             _M,
             "branch on the distance to the target hunter; cases ascend",
-            _o("case", "Distance", "Largest distance this case matches", Fmt.DIST),
+            _operand("case", "Distance", "Largest distance this case matches", Fmt.DIST),
             case="within {}",
         ),
-        _e(
+        _entry(
             "switch_range",
             "Distance range",
             _M,
             "branch on the target's distance range; the limits are species data",
         ),
     ),
-    *_in(
+    *_in_group(
         "Timer",
-        _e("if_timer_a_done", "Timer A done", _M, "timer A has run out"),
-        _e("if_timer_b_done", "Timer B done", _M, "timer B has run out"),
-        _e("set_timer_b", "Set timer B", _L, "load timer B from the species' record for the area"),
+        _entry("if_timer_a_done", "Timer A done", _M, "timer A has run out"),
+        _entry("if_timer_b_done", "Timer B done", _M, "timer B has run out"),
+        _entry(
+            "set_timer_b", "Set timer B", _L, "load timer B from the species' record for the area"
+        ),
     ),
-    *_in(
+    *_in_group(
         "World",
-        _e("if_cell_flag", "Cell flag", _L, "a flag of the map cell it stands in is set"),
-        _e("if_quest_flag", "Quest flag", _M, "a bit of the quest's flag word is set"),
-        _e("if_valid_ground", "On valid ground", _L, "its position is on valid ground"),
-        _e(
+        _entry("if_cell_flag", "Cell flag", _L, "a flag of the map cell it stands in is set"),
+        _entry("if_quest_flag", "Quest flag", _M, "a bit of the quest's flag word is set"),
+        _entry("if_valid_ground", "On valid ground", _L, "its position is on valid ground"),
+        _entry(
             "if_zone",
             "In zone",
             _M,
@@ -1007,24 +1033,26 @@ _ENTRIES = (
             _ZONE,
             text="In zone {zone}",
         ),
-        _e("if_stage_flag", "Stage flag", _L, "a flag of the stage manager is set"),
-        _e(
+        _entry("if_stage_flag", "Stage flag", _L, "a flag of the stage manager is set"),
+        _entry(
             "switch_zone_relation",
             "Zone relation",
             _M,
             "branch on how its zone relates to the target's; no target is relation 3",
         ),
-        _e("if_area_unmapped", "Map unmapped", _L, "the map has no entry in the map table"),
-        _e(
+        _entry("if_area_unmapped", "Map unmapped", _L, "the map has no entry in the map table"),
+        _entry(
             "switch_area",
             "Map",
             _M,
             "branch on the map it is on; a night map counts as its day twin; cases ascend",
-            _o("case", "Map", "Map this case matches", Fmt.MAP),
+            _operand("case", "Map", "Map this case matches", Fmt.MAP),
             case="{}",
         ),
-        _e("if_area_listed", "Map 9, 10 or 22", _L, "the map is 9, 10 or 22, after the map table"),
-        _e(
+        _entry(
+            "if_area_listed", "Map 9, 10 or 22", _L, "the map is 9, 10 or 22, after the map table"
+        ),
+        _entry(
             "switch_enemy_var",
             "Enemy manager value",
             _M,
@@ -1033,62 +1061,66 @@ _ENTRIES = (
             case="value {}",
         ),
     ),
-    *_in(
+    *_in_group(
         "Partner",
-        _e("if_partner", "Has a partner", _M, "it has a partner monster"),
-        _e("if_partner_fighting", "Partner fighting here", _M, "its partner fights in its area"),
-        _e("if_partner_here", "Partner here", _M, "its partner is in its area"),
+        _entry("if_partner", "Has a partner", _M, "it has a partner monster"),
+        _entry(
+            "if_partner_fighting", "Partner fighting here", _M, "its partner fights in its area"
+        ),
+        _entry("if_partner_here", "Partner here", _M, "its partner is in its area"),
     ),
-    *_in(
+    *_in_group(
         "Random",
-        _e(
+        _entry(
             "rng_step",
             "Step the draw",
             _H,
             "step the pick's draw, so the next pick sees another number",
         ),
-        _e(
+        _entry(
             "random",
             "Pick one",
             _H,
             "take one arm by weight, a draw of 32",
-            _o("weight", "Weight", "Share of the draw; 0 never, 255 always", Fmt.WEIGHT),
+            _operand("weight", "Weight", "Share of the draw; 0 never, 255 always", Fmt.WEIGHT),
         ),
-        _e(
+        _entry(
             "rng_step2",
             "Step the draw",
             _H,
             "step the pick's draw, so the next pick sees another number",
         ),
-        _e(
+        _entry(
             "random_shifted",
             "Pick one (shifted)",
             _M,
             "take one arm by weight, the draw shifted right first",
-            _o("shift", "Shift", "Bits the draw is shifted right; 12 or more is 11"),
-            _o("weight", "Weight", "Share of the draw; 0 never, 255 always", Fmt.WEIGHT),
+            _operand("shift", "Shift", "Bits the draw is shifted right; 12 or more is 11"),
+            _operand("weight", "Weight", "Share of the draw; 0 never, 255 always", Fmt.WEIGHT),
             text="Pick one, draw shifted by {shift}",
         ),
     ),
 )
 
-ENTRIES: Mapping[str, Entry] = {e.name: e for e in _ENTRIES}
+ENTRIES: Mapping[str, Entry] = {entry.name: entry for entry in _ENTRIES}
 """Every opcode's entry, by mnemonic."""
 if len(ENTRIES) != len(_ENTRIES):
     raise ValueError("an opcode has two catalogue entries")
 
 
-def entry(op: Op | str) -> Entry:
-    return ENTRIES[op if isinstance(op, str) else op.name]
+def entry(opcode: Opcode | str) -> Entry:
+    return ENTRIES[opcode if isinstance(opcode, str) else opcode.name]
 
 
 def entries(kind: Kind | None = None) -> tuple[Entry, ...]:
     """The entries of a kind, or all, in opcode order: what a picker lists."""
-    return tuple(entry(o) for o in OPCODES.values() if kind is None or entry(o).kind is kind)
+    return tuple(
+        entry(opcode) for opcode in OPCODES.values() if kind is None or entry(opcode).kind is kind
+    )
 
 
-def kind_of(node: Node | Op) -> Kind:
-    return entry(node if isinstance(node, Op) else node.op).kind
+def kind_of(node: Node | Opcode) -> Kind:
+    return entry(node if isinstance(node, Opcode) else node.op).kind
 
 
 def confidence(node: Node) -> Confidence:
@@ -1103,66 +1135,72 @@ def confidence(node: Node) -> Confidence:
 
 
 def _num(
-    fmt: Fmt, v: int, words: Mapping[int, str] | None, w: Words = NO_WORDS
+    fmt: Fmt, value: int, words: Mapping[int, str] | None, lookup: Words = NO_WORDS
 ) -> tuple[str, bool]:
     """A value's text, and whether it says more than the number."""
     match fmt:
         case Fmt.HEX:
-            return f"0x{v:X}", False
+            return f"0x{value:X}", False
         case Fmt.SECTION:
-            return w.area(v), True
+            return lookup.area(value), True
         case Fmt.MAP:
-            return row_name(v), True
+            return row_name(value), True
         case Fmt.VAR:
-            return w.var(v), v in w.vars or v in (0, 10)
+            return lookup.var(value), value in lookup.vars or value in (0, 10)
         case Fmt.DIST:
-            return f"{v * 100} units", True
+            return f"{value * 100} units", True
         case Fmt.DIST10:
-            return f"{v * 10} units", True
+            return f"{value * 10} units", True
         case Fmt.PERCENT:
-            return f"{v} %", True
+            return f"{value} %", True
         case Fmt.TURNS:
-            return f"{v * 360 / 256:g} deg ({v}/256)", True
+            return f"{value * 360 / 256:g} deg ({value}/256)", True
         case Fmt.DEG:
-            return f"{v} deg", True
+            return f"{value} deg", True
         case Fmt.WEIGHT:
-            return ("never" if v == 0 else "always" if v == 0xFF else f"{v}/{DRAW}"), True
+            return (
+                "never" if value == 0 else "always" if value == 0xFF else f"{value}/{DRAW}"
+            ), True
         case Fmt.APPLY:
-            return ("apply" if v == 0 else "no-op"), True
+            return ("apply" if value == 0 else "no-op"), True
         case Fmt.WORD:
-            return (f"{v} ({words[v]})", True) if words and v in words else (str(v), False)
+            return (
+                (f"{value} ({words[value]})", True)
+                if words and value in words
+                else (str(value), False)
+            )
         case Fmt.END:
-            k = end_kind(v)
-            return k.title, k.title.lower() != k.name.lower()
+            kind = end_kind(value)
+            return kind.title, kind.title.lower() != kind.name.lower()
         case Fmt.NUM:
-            return str(v), False
+            return str(value), False
 
 
-def _ref(ref: str, v: int, args: Mapping[str, Value]) -> str:
+def _ref(ref: str, value: int, args: Mapping[str, Value]) -> str:
     """A list entry as `list[index]`, a deep list by its table."""
     table = args.get("table", 0)
-    return f"deep{table}[{v}]" if ref == "deep" else f"{ref}[{v}]"
+    return f"deep{table}[{value}]" if ref == "deep" else f"{ref}[{value}]"
 
 
 def _fields(
-    op: Op,
+    opcode: Opcode,
     names: Sequence[Operand],
     args: Mapping[str, Value],
-    w: Words,
+    words: Words,
     refs: Mapping[str, str] | None = None,
 ) -> tuple[Field, ...]:
-    e, out = entry(op), []
-    for o in names:
-        info, v = e.info(o.name), args[o.name]
-        if isinstance(v, Sym):
-            text, says = f"@{v.label}", False
-        elif o.ref:
-            routine = (refs or {}).get(o.name)
-            text = _ref(o.ref, v, args) if routine is None else w.routine(routine)
+    catalogue_entry, out = entry(opcode), []
+    for operand in names:
+        info, value = catalogue_entry.info(operand.name), args[operand.name]
+        if isinstance(value, Sym):
+            text, says = f"@{value.label}", False
+        elif operand.ref:
+            routine = (refs or {}).get(operand.name)
+            text = _ref(operand.ref, value, args) if routine is None else words.routine(routine)
             says = routine is not None
         else:
-            text, says = _num(info.fmt, v, info.words, w)
-        out.append(Field(o.name, info.label, info.meaning, v, text, says))
+            text, says = _num(info.fmt, value, info.words, words)
+        out.append(Field(operand.name, info.label, info.meaning, value, text, says))
     return tuple(out)
 
 
@@ -1192,31 +1230,35 @@ def pair_text(main: int | str, sub: int | str, pairs: Pairs | None = None) -> st
     return text + (f" {name}" if name else "")
 
 
-def _where(node: Node, w: Words) -> str:
+def _where(node: Node, words: Words) -> str:
     """The map an area switch's cases are all in, `Map 3`; empty for any other node."""
     if not isinstance(node, Block) or not entry(node.op).has("section"):
         return ""
-    return w.where([v for a in node.arms if isinstance(v := a.args.get("section"), int)])
+    return words.where(
+        [section for arm in node.arms if isinstance(section := arm.args.get("section"), int)]
+    )
 
 
 def summary(node: Node, words: Words = NO_WORDS, refs: Mapping[str, str] | None = None) -> str:
     """One line for the node with its values: `Within 500 units (flat)`, `Move (3, 27)`."""
-    e, fs = entry(node.op), operands(node, words, refs)
-    if not e.text:
+    catalogue_entry, rendered = entry(node.op), operands(node, words, refs)
+    if not catalogue_entry.text:
         if where := _where(node, words):
             return f"{title(node)}: {where}"
-        if not fs:
+        if not rendered:
             return title(node)
-        return f"{title(node)}: " + ", ".join(f"{f.label} {f.text}" for f in fs)
-    texts = {f.name: f.text for f in fs}
-    by = {f.name: f.value for f in fs}
-    if "main" in by and "sub" in by:
-        texts["pair"] = pair_text(_pair(by["main"]), _pair(by["sub"]), words.pairs)
-    return e.text.format_map(texts)
+        return f"{title(node)}: " + ", ".join(
+            f"{rendered_operand.label} {rendered_operand.text}" for rendered_operand in rendered
+        )
+    texts = {rendered_operand.name: rendered_operand.text for rendered_operand in rendered}
+    by_name = {rendered_operand.name: rendered_operand.value for rendered_operand in rendered}
+    if "main" in by_name and "sub" in by_name:
+        texts["pair"] = pair_text(_pair(by_name["main"]), _pair(by_name["sub"]), words.pairs)
+    return catalogue_entry.text.format_map(texts)
 
 
-def _pair(v: Value) -> int | str:
-    return f"@{v.label}" if isinstance(v, Sym) else v
+def _pair(value: Value) -> int | str:
+    return f"@{value.label}" if isinstance(value, Sym) else value
 
 
 def gloss(node: Node | Arm, words: Words = NO_WORDS, block: Block | None = None) -> str:
@@ -1226,25 +1268,29 @@ def gloss(node: Node | Arm, words: Words = NO_WORDS, block: Block | None = None)
     if isinstance(node, Arm):
         if block is None:
             return ""
-        i = next((k for k, a in enumerate(block.arms) if a is node), None)
-        if i is None:
+        arm_index = next((index for index, arm in enumerate(block.arms) if arm is node), None)
+        if arm_index is None:
             return ""
-        name = ports(block, words).arms[i]
+        name = ports(block, words).arms[arm_index]
         if block.op.shape is Shape.BUCKET:
             return name
         if block.op.shape is Shape.RANDOM:  # only a share the weight does not say
-            w = node.args.get("weight")
-            return "" if name in ("otherwise", f"{w}/{DRAW}") else name
-        fs = arm_operands(block, node, words)
-        return name if any(f.says for f in fs) else ""
+            weight = node.args.get("weight")
+            return "" if name in ("otherwise", f"{weight}/{DRAW}") else name
+        rendered = arm_operands(block, node, words)
+        return name if any(rendered_operand.says for rendered_operand in rendered) else ""
     if node.op.name == "enter":
         return ""
     if where := _where(node, words):
         return where
-    fs = operands(node, words)
+    rendered = operands(node, words)
     if node.op.flow is Flow.END:
-        return " ".join(f.text for f in fs if f.says)
-    return summary(node, words) if any(f.says for f in fs) else ""
+        return " ".join(
+            rendered_operand.text for rendered_operand in rendered if rendered_operand.says
+        )
+    return (
+        summary(node, words) if any(rendered_operand.says for rendered_operand in rendered) else ""
+    )
 
 
 # ---- picks
@@ -1252,18 +1298,18 @@ def gloss(node: Node | Arm, words: Words = NO_WORDS, block: Block | None = None)
 
 def shares(weights: Sequence[int]) -> tuple[int, ...]:
     """The steps of the draw each branch gets (`draw.take`)."""
-    return tuple(len(r) for r in draw.spans(weights))
+    return tuple(len(span) for span in draw.spans(weights))
 
 
-def chance(b: Block) -> Chance | None:
+def chance(block: Block) -> Chance | None:
     """A pick of two arms, one of them empty: the arm with a body and its share."""
-    if b.op.shape is not Shape.RANDOM or len(b.arms) != 2:
+    if block.op.shape is not Shape.RANDOM or len(block.arms) != 2:
         return None
-    ws = draw.weights(b)
-    full = [i for i, a in enumerate(b.arms) if a.body]
-    if ws is None or len(full) != 1:
+    weights = draw.weights(block)
+    full = [index for index, arm in enumerate(block.arms) if arm.body]
+    if weights is None or len(full) != 1:
         return None
-    return Chance(full[0], shares(ws)[full[0]])
+    return Chance(full[0], shares(weights)[full[0]])
 
 
 def steps_draw(node: Node) -> bool:
@@ -1272,60 +1318,60 @@ def steps_draw(node: Node) -> bool:
 
 
 def title(node: Node) -> str:
-    if isinstance(node, Block) and (c := chance(node)):
-        return f"Chance {c.share}/{DRAW}"
+    if isinstance(node, Block) and (odds := chance(node)):
+        return f"Chance {odds.share}/{DRAW}"
     return entry(node.op).title
 
 
 # ---- routines
 
 
-def hint(r: Routine, words: Words = NO_WORDS) -> str:
+def hint(routine: Routine, words: Words = NO_WORDS) -> str:
     """What a routine does at a glance, for the outline: `by own area in Map 3 · plays (0, 1)`,
     `plays (1, 2), (3, 0)`, `walks a route`, `does nothing`."""
-    body = [n for n in r.body if not _idle(n)]
+    body = [node for node in routine.body if not _idle(node)]
     if not body:
         return "does nothing"
     parts = []
-    if (first := next((n for n in body if isinstance(n, Block)), None)) is not None:
+    if (first := next((node for node in body if isinstance(node, Block)), None)) is not None:
         parts.append(_decides(first, words))
     moves = list(
         dict.fromkeys(
-            (m, s)
-            for n in walk(r.body)
-            if isinstance(n, Insn)
-            and n.op.name == "enter"
-            and isinstance(m := n.args.get("main"), int)
-            and isinstance(s := n.args.get("sub"), int)
+            (main_action, sub_action)
+            for node in walk(routine.body)
+            if isinstance(node, Insn)
+            and node.op.name == "enter"
+            and isinstance(main_action := node.args.get("main"), int)
+            and isinstance(sub_action := node.args.get("sub"), int)
         )
     )
     if len(moves) == 1:
         parts.append(f"plays {pair_text(*moves[0], words.pairs)}")
     elif len(moves) == 2:
-        parts.append("plays " + ", ".join(pair_text(*m) for m in moves))
+        parts.append("plays " + ", ".join(pair_text(*move) for move in moves))
     elif moves:
         parts.append(f"plays {len(moves)} moves")
-    elif any(isinstance(n, Insn) and n.op.name == "walk" for n in walk(r.body)):
+    elif any(isinstance(node, Insn) and node.op.name == "walk" for node in walk(routine.body)):
         parts.append("walks a route")
     return " \u00b7 ".join(parts) or summary(body[0], words)
 
 
-def _idle(n: Node) -> bool:
-    return isinstance(n, Insn) and (n.op.flow is Flow.END or n.op.name in ("nop", "nop2"))
+def _idle(node: Node) -> bool:
+    return isinstance(node, Insn) and (node.op.flow is Flow.END or node.op.name in ("nop", "nop2"))
 
 
-def _decides(b: Block, words: Words) -> str:
+def _decides(block: Block, words: Words) -> str:
     """What a block decides by, as a hint says it: `if Mode 2`, `picks 1 of 3`, `by map`."""
-    match b.op.shape:
+    match block.op.shape:
         case Shape.IF:
-            return f"if {summary(b, words)}"
+            return f"if {summary(block, words)}"
         case Shape.RANDOM:
-            return _lower(title(b)) if chance(b) else f"picks 1 of {len(b.arms)}"
+            return _lower(title(block)) if chance(block) else f"picks 1 of {len(block.arms)}"
         case Shape.REPEAT:
-            return _lower(summary(b, words))
+            return _lower(summary(block, words))
         case _:
-            where = _where(b, words)
-            return f"by {_lower(title(b))}" + (f" in {where}" if where else "")
+            where = _where(block, words)
+            return f"by {_lower(title(block))}" + (f" in {where}" if where else "")
 
 
 def _lower(text: str) -> str:
@@ -1338,33 +1384,35 @@ def _lower(text: str) -> str:
 _MARKS = {Shape.IF: "then", Shape.REPEAT: "body"}
 
 
-def ports(b: Block, words: Words = NO_WORDS) -> Ports:
+def ports(block: Block, words: Words = NO_WORDS) -> Ports:
     """The names of a block's ports: its head, where it has one, and each arm."""
-    op, e = b.op, entry(b.op)
-    ws = draw.weights(b)
-    got = shares(ws) if ws else None
-    c = chance(b)
+    opcode, catalogue_entry = block.op, entry(block.op)
+    weights = draw.weights(block)
+    got = shares(weights) if weights else None
+    odds = chance(block)
     arms = []
-    for i, a in enumerate(b.arms):
-        match op.shape:
+    for index, arm in enumerate(block.arms):
+        match opcode.shape:
             case Shape.SWITCH:
-                texts = (f.text for f in arm_operands(b, a, words))
-                name = "otherwise" if a.sub == 2 else e.case.format(*texts)
+                texts = (
+                    rendered_operand.text for rendered_operand in arm_operands(block, arm, words)
+                )
+                name = "otherwise" if arm.sub == 2 else catalogue_entry.case.format(*texts)
             case Shape.RANDOM:
-                if c and i != c.arm:
+                if odds and index != odds.arm:
                     name = "otherwise"
                 else:
-                    name = "branch" if got is None else _num(Fmt.WEIGHT, got[i], None)[0]
+                    name = "branch" if got is None else _num(Fmt.WEIGHT, got[index], None)[0]
             case Shape.BUCKET:
-                name = words.bucket(i, i == len(b.arms) - 1)
+                name = words.bucket(index, index == len(block.arms) - 1)
             case Shape.ZONE:
-                name = f"relation {i + 1}"
+                name = f"relation {index + 1}"
             case Shape.IF:
                 name = "else"
             case Shape.PLAIN | Shape.REPEAT:
                 name = "arm"
         arms.append(name)
-    return Ports(_MARKS.get(op.shape), tuple(arms))
+    return Ports(_MARKS.get(opcode.shape), tuple(arms))
 
 
 # ---- end kinds
@@ -1411,7 +1459,7 @@ _END_KINDS = (
     _end(0xFE, "Walk step done", _L, "close in on the walk's stop, then run its step routine"),
     _end(0xFF, "Walk loop", _L, "run the next step of the walk, or return to the caller"),
 )
-END_KIND_INFO: Mapping[int, EndKind] = {k.code: k for k in _END_KINDS}
+END_KIND_INFO: Mapping[int, EndKind] = {end_kind.code: end_kind for end_kind in _END_KINDS}
 
 
 def end_kind(code: int) -> EndKind:
@@ -1424,7 +1472,7 @@ def end_kind(code: int) -> EndKind:
 
 def end_of(bit: int) -> EndKind | None:
     """The end kind that closes an interrupt's handler."""
-    return next((k for k in _END_KINDS if k.closes == bit), None)
+    return next((end_kind for end_kind in _END_KINDS if end_kind.closes == bit), None)
 
 
 # ---- header
@@ -1445,13 +1493,13 @@ class Interrupt:
 
 
 def _irq(bit: int, title: str, entry: str, conf: Confidence, meaning: str) -> Interrupt:
-    handler = next(s.name for s in SLOTS if s.interrupt == bit)
+    handler = next(slot_info.name for slot_info in SLOTS if slot_info.interrupt == bit)
     return Interrupt(bit, handler, title, entry, meaning, conf)
 
 
 INTERRUPTS: Mapping[int, Interrupt] = {
-    i.bit: i
-    for i in (
+    interrupt.bit: interrupt
+    for interrupt in (
         _irq(0x80, "Reset", "On reset", _M, "reset or leaving; the top priority"),
         _irq(0x40, "Roaming", "On roaming", _L, "roaming out of combat"),
         _irq(0x20, "Notice", "On notice", _H, "first notices a hunter out of combat, the roar"),
@@ -1497,8 +1545,8 @@ def list_info(field: int | str) -> ListInfo:
     """The words for a header list, by field number or name."""
     name = slot(field).name if isinstance(field, int) else field
     if name.startswith("int_0x"):
-        i = INTERRUPTS[int(name[4:], 16)]
-        return ListInfo(name, "Events", i.entry, i.meaning, i.confidence)
+        interrupt = INTERRUPTS[int(name[4:], 16)]
+        return ListInfo(name, "Events", interrupt.entry, interrupt.meaning, interrupt.confidence)
     if name.startswith("deep"):
         return ListInfo(name, "Deep calls", f"Deep calls {name[4:]}", "routines call_deep runs", _M)
     group, ttl, conf, meaning = _LIST_WORDS[name]
@@ -1517,10 +1565,20 @@ class EntryPoint:
 
 ENTRY_POINTS = (
     EntryPoint("Top", "base", 0, _H),
-    *(EntryPoint(i.entry, i.list_name, 0, i.confidence) for i in INTERRUPTS.values()),
+    *(
+        EntryPoint(interrupt.entry, interrupt.list_name, 0, interrupt.confidence)
+        for interrupt in INTERRUPTS.values()
+    ),
 )
 """The top loop, then each interrupt's handler by priority."""
 
 
 def entry_point(list_name: str, index: int) -> EntryPoint | None:
-    return next((p for p in ENTRY_POINTS if p.list_name == list_name and p.index == index), None)
+    return next(
+        (
+            entry_point
+            for entry_point in ENTRY_POINTS
+            if entry_point.list_name == list_name and entry_point.index == index
+        ),
+        None,
+    )

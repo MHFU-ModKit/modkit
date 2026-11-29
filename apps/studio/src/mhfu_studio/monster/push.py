@@ -35,7 +35,7 @@ STALE = (
 
 def present(game: Game, host: Host) -> bool:
     """A monster of the host species is in the registry, so its overlay is loaded."""
-    return any(e.species == host.species for e in game.monsters().values())
+    return any(monster.species == host.species for monster in game.monsters().values())
 
 
 @contextmanager
@@ -50,16 +50,16 @@ def attach() -> Iterator[tuple[Game, str]]:
         hint = "" if launcher.lane is not None else " (set MHFU_LANE for a lane's)"
         raise Refused(f"no game attached: no PPSSPP with its debugger runs on {where}{hint}")
     try:
-        s = Session.launch(launcher, stop_on_exit=False, timeout=ATTACH_TIMEOUT)
-    except (ConnectionError, TimeoutError, OSError) as e:
-        raise Refused(f"no game attached on {where}: {e}") from None
-    with s:
-        yield s.game, f"{where}'s game"
+        session = Session.launch(launcher, stop_on_exit=False, timeout=ATTACH_TIMEOUT)
+    except (ConnectionError, TimeoutError, OSError) as error:
+        raise Refused(f"no game attached on {where}: {error}") from None
+    with session:
+        yield session.game, f"{where}'s game"
 
 
-def to_game(m: Manifest, host: Host | None, source: str = "") -> Pushed:
-    """`m`'s plan into the running game; `Refused` (or `ManifestError`) says why not."""
-    p = runtime.plan(m, host, source)
+def to_game(manifest: Manifest, host: Host | None, source: str = "") -> Pushed:
+    """`manifest`'s plan into the running game; `Refused` (or `ManifestError`) says why not."""
+    module_plan = runtime.plan(manifest, host, source)
     assert host is not None
     with attach() as (game, where):
         if not present(game, host):
@@ -67,21 +67,21 @@ def to_game(m: Manifest, host: Host | None, source: str = "") -> Pushed:
                 f"no {species.label(host.species)} in {where}: its tables are loaded only"
                 " while one is in the quest"
             )
-        return apply(game.mem, p, where, STALE)
+        return apply(game.mem, module_plan, where, STALE)
 
 
 ID = re.compile(r'^\s*id = "([0-9a-f]{8})",', re.M)
 
 
-def stick_differs(m: Manifest, mods: Path) -> str:
+def stick_differs(manifest: Manifest, mods: Path) -> str:
     """A note when the stick carries this port's module with other tables: in a framework boot
     it puts its own back while the port is in the area."""
-    path = mods / runtime.module_name(m)
+    path = mods / runtime.module_name(manifest)
     try:
         found = ID.search(path.read_text(encoding="utf-8"))
     except OSError:
         return ""
-    if found is None or found[1] == runtime.content_id(m):
+    if found is None or found[1] == runtime.content_id(manifest):
         return ""
     return (
         f"; the memory stick's {path.name} (id {found[1]}) puts its own tables back while the"

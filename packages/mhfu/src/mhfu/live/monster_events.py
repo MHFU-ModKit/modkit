@@ -81,63 +81,68 @@ class State:
 
 def state(mem: Memory, entity: int) -> State:
     """`entity`'s state; its combat from the events step's watch (MONSTER_WATCH.COMBAT)."""
-    e = mem.read(entity, a.ENTITY.size or 0x800)
+    entity_bytes = mem.read(entity, a.ENTITY.size or 0x800)
     bit = 1 << (mem.u16(a.PLAYER_ENTITY + a.ENTITY.HUNTER_INDEX) & 7)
-    main, sub = e[a.ENTITY.MAIN_STATE], e[a.ENTITY.SUB_STATE]
-    aware, dead = bool(e[a.ENTITY.AWARE] & bit), main == DEAD
+    main, sub = entity_bytes[a.ENTITY.MAIN_STATE], entity_bytes[a.ENTITY.SUB_STATE]
+    aware, dead = bool(entity_bytes[a.ENTITY.AWARE] & bit), main == DEAD
     combat = None
     try:
-        at = block(mem)
+        address = block(mem)
     except ConnectionError:
-        at = 0
-    w, n = a.MONSTER_WATCH, a.MONSTER_EVENTS.WATCH.count or 0
-    for k in range(n if at else 0):
-        row = at + a.MONSTER_EVENTS.WATCH + k * (w.size or 0)
-        if mem.u32(row + w.ENTITY) == entity:
-            combat = bool(mem.u8(row + w.COMBAT))
+        address = 0
+    watch, watch_count = a.MONSTER_WATCH, a.MONSTER_EVENTS.WATCH.count or 0
+    for index in range(watch_count if address else 0):
+        row = address + a.MONSTER_EVENTS.WATCH + index * (watch.size or 0)
+        if mem.u32(row + watch.ENTITY) == entity:
+            combat = bool(mem.u8(row + watch.COMBAT))
     return State(
         aware,
         combat,
-        aware and not e[a.ENTITY.COMBAT_MODE] and not dead,
+        aware and not entity_bytes[a.ENTITY.COMBAT_MODE] and not dead,
         dead,
-        bool(e[a.ENTITY.SEVERED] & 1),
+        bool(entity_bytes[a.ENTITY.SEVERED] & 1),
         (main, sub),
-        e[a.ENTITY.FLINCH_MASK],
-        struct.unpack_from("<H", e, a.ENTITY.BROKEN)[0],
+        entity_bytes[a.ENTITY.FLINCH_MASK],
+        struct.unpack_from("<H", entity_bytes, a.ENTITY.BROKEN)[0],
     )
 
 
 def block(mem: Memory) -> int:
     """The MONSTER_EVENTS block, through the move player's block cli_bridge.lua published."""
     moves = mem.u32(a.CLI_BRIDGE_BLOCK + a.CLI_BRIDGE.MOVE_STATE)
-    at = mem.u32(moves + a.MOVE_STATE.EVENTS) if moves else 0
-    if not at:
+    address = mem.u32(moves + a.MOVE_STATE.EVENTS) if moves else 0
+    if not address:
         raise ConnectionError("no monster-event block: cold boot the framework and the bridge")
-    return at
+    return address
 
 
-def read(mem: Memory, since: int | None = None, at: int | None = None) -> tuple[int, list[Event]]:
+def read(
+    mem: Memory, since: int | None = None, address: int | None = None
+) -> tuple[int, list[Event]]:
     """HEAD and the records from `since` (default: as far back as the ring holds) to it."""
-    at = block(mem) if at is None else at
-    head = mem.u32(at + a.MONSTER_EVENTS.HEAD)
+    address = block(mem) if address is None else address
+    head = mem.u32(address + a.MONSTER_EVENTS.HEAD)
     ring = a.MONSTER_EVENTS.RING
-    n, size = ring.count or 0, a.MONSTER_EVENT.size or 0
-    first = max(head - n, 0 if since is None else since)
-    out = [unpack(mem.read(at + ring + (k % n) * size, size)) for k in range(first, head)]
+    capacity, size = ring.count or 0, a.MONSTER_EVENT.size or 0
+    first = max(head - capacity, 0 if since is None else since)
+    out = [
+        unpack(mem.read(address + ring + (index % capacity) * size, size))
+        for index in range(first, head)
+    ]
     return head, out
 
 
 def follow(
-    s: Session, seconds: float, poll: float = 0.25, log: Callable[[Event], None] | None = None
+    session: Session, seconds: float, poll: float = 0.25, log: Callable[[Event], None] | None = None
 ) -> Iterator[Event]:
     """The records written in the next `seconds`, as they come."""
-    at = block(s.mem)
-    head, _ = read(s.mem, at=at)
+    address = block(session.mem)
+    head, _ = read(session.mem, address=address)
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         time.sleep(poll)
-        head, found = read(s.mem, head, at)
-        for ev in found:
+        head, found = read(session.mem, head, address)
+        for event in found:
             if log:
-                log(ev)
-            yield ev
+                log(event)
+            yield event

@@ -36,12 +36,14 @@ GAP = 8
 class MovePopup(QFrame):
     """`ask` for a row's move beside a place on screen, `drop` to close."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, workspace: MonsterWorkspace, studio: Studio, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("MovePreview")  # the theme's frame
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         self.title = kit.label("", role="heading", wrap=False)
         self.picture = QLabel()
         self.picture.setFixedSize(*SIZE)
@@ -50,8 +52,8 @@ class MovePopup(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
-        for w in (self.title, self.picture, self.caption):
-            lay.addWidget(w)
+        for widget in (self.title, self.picture, self.caption):
+            lay.addWidget(widget)
         self.reel: Reel | None = None
         #: the row and move asked for, the place on screen it goes next to, and whether beside it
         self._asked: tuple[int, Pair, QRect, bool] | None = None
@@ -106,60 +108,62 @@ class MovePopup(QFrame):
             self.frames.stop()
 
     def _start(self) -> None:
-        pv, reel = self.ws.preview(), self.reel
-        if pv is None or reel is None or reel.scene is None or not reel.clips:
+        preview, reel = self.ws.preview(), self.reel
+        if preview is None or reel is None or reel.scene is None or not reel.clips:
             return
         ratio = self.devicePixelRatioF()
-        pv.resize((round(SIZE[0] * ratio), round(SIZE[1] * ratio)))
-        pv.show(reel.scene, reel.clips)
-        self._draw(pv)
+        preview.resize((round(SIZE[0] * ratio), round(SIZE[1] * ratio)))
+        preview.show(reel.scene, reel.clips)
+        self._draw(preview)
         self._live = True
 
     def _frame(self) -> None:
-        pv, reel = self.ws.preview(), self.reel
-        if pv is None or reel is None or not self._live:
+        preview, reel = self.ws.preview(), self.reel
+        if preview is None or reel is None or not self._live:
             self.frames.stop()
             return
         now = time.monotonic()
-        at = pv.at
-        pv.advance(now - self._clock)
+        position = preview.at
+        preview.advance(now - self._clock)
         self._clock = now
-        if pv.at != at:
-            self.caption.setText(reel.caption(pv.at))
-        self._draw(pv)
+        if preview.at != position:
+            self.caption.setText(reel.caption(preview.at))
+        self._draw(preview)
 
-    def _draw(self, pv: MovePreview) -> None:
-        img = pv.picture(theme.current().view)
-        h, w = img.shape[:2]
-        pm = QPixmap.fromImage(QImage(img.data, w, h, 4 * w, QImage.Format.Format_RGBA8888))
-        pm.setDevicePixelRatio(self.devicePixelRatioF())
-        self.picture.setPixmap(pm)
+    def _draw(self, preview: MovePreview) -> None:
+        img = preview.picture(theme.current().view)
+        height, width = img.shape[:2]
+        pixmap = QPixmap.fromImage(
+            QImage(img.data, width, height, 4 * width, QImage.Format.Format_RGBA8888)
+        )
+        pixmap.setDevicePixelRatio(self.devicePixelRatioF())
+        self.picture.setPixmap(pixmap)
 
     def _place(self) -> None:
         if self._asked is None:
             return
         _, _, near, beside = self._asked
         self.adjustSize()
-        w, h = self.width(), self.height()
+        width, height = self.width(), self.height()
         screen = QGuiApplication.screenAt(near.center()) or self.screen()
         room = screen.availableGeometry()
         if beside:
             right = near.right() + GAP
-            x = right if right + w <= room.right() else near.left() - GAP - w
+            x = right if right + width <= room.right() else near.left() - GAP - width
             y = near.top()
         else:
-            above = near.top() - GAP - h
+            above = near.top() - GAP - height
             x = near.left()
             y = above if above >= room.top() else near.bottom() + GAP
-        x = max(room.left(), min(x, room.right() - w))
-        y = max(room.top(), min(y, room.bottom() - h))
+        x = max(room.left(), min(x, room.right() - width))
+        y = max(room.top(), min(y, room.bottom() - height))
         self.move(x, y)
 
 
 def on_screen(widget: QWidget, rect: QRect | None = None) -> QRect:
     """`rect` (the whole widget by default) of `widget` in global coordinates."""
-    r = widget.rect() if rect is None else rect
-    return QRect(widget.mapToGlobal(r.topLeft()), r.size())
+    area = widget.rect() if rect is None else rect
+    return QRect(widget.mapToGlobal(area.topLeft()), area.size())
 
 
 class ChoiceHover(QObject):
@@ -190,14 +194,14 @@ class ChoiceHover(QObject):
             self.popup.drop()
         return False
 
-    def _highlighted(self, k: int) -> None:
+    def _highlighted(self, index: int) -> None:
         view = self.box.view()
-        row = view.visualRect(self.box.model().index(k, 0))
-        at = view.viewport().mapToGlobal(row.topLeft())
+        row = view.visualRect(self.box.model().index(index, 0))
+        anchor = view.viewport().mapToGlobal(row.topLeft())
         listed = on_screen(self.listed)
-        self._ask(k, QRect(QPoint(listed.left(), at.y()), listed.size()), beside=True)
+        self._ask(index, QRect(QPoint(listed.left(), anchor.y()), listed.size()), beside=True)
 
-    def _ask(self, k: int, near: QRect, *, beside: bool = False) -> None:
-        pair = self.pairs[k] if 0 <= k < len(self.pairs) else None
+    def _ask(self, index: int, near: QRect, *, beside: bool = False) -> None:
+        pair = self.pairs[index] if 0 <= index < len(self.pairs) else None
         if pair is not None:
             self.popup.ask(self.row, pair, near, beside=beside)

@@ -38,12 +38,12 @@ class _Bad(ValueError):
 
 def demangle(symbol: str) -> str:
     """The C++ the symbol names; a symbol that is not mangled comes back as it is."""
-    at = symbol.find("__", 1)
-    while at > 0:
+    separator = symbol.find("__", 1)
+    while separator > 0:
         try:
-            return _Reader(symbol[at + 2 :]).entity(symbol[:at])
+            return _Reader(symbol[separator + 2 :]).entity(symbol[:separator])
         except _Bad:
-            at = symbol.find("__", at + 1)
+            separator = symbol.find("__", separator + 1)
     return symbol
 
 
@@ -81,7 +81,7 @@ class _Reader:
         out = []
         while not self.end() and self.peek() != stop:
             out.append(self.type())
-        return ", ".join(t for t in out if t != "void" or len(out) > 1)
+        return ", ".join(type_name for type_name in out if type_name != "void" or len(out) > 1)
 
     def number(self) -> int:
         start = self.i
@@ -92,11 +92,11 @@ class _Reader:
         return int(self.s[start : self.i])
 
     def name(self) -> str:
-        n = self.number()
-        text = self.s[self.i : self.i + n]
-        if len(text) != n:
+        length = self.number()
+        text = self.s[self.i : self.i + length]
+        if len(text) != length:
             raise _Bad(self.s)
-        self.i += n
+        self.i += length
         return _template(text)
 
     def scope(self) -> list[str]:
@@ -110,34 +110,34 @@ class _Reader:
         return [self.name() for _ in range(int(count))]
 
     def type(self) -> str:
-        c = self.peek()
-        if not c:
+        char = self.peek()
+        if not char:
             raise _Bad(self.s)
-        if c.isdigit() or c == "Q":
+        if char.isdigit() or char == "Q":
             return "::".join(self.scope())
         self.i += 1
-        if c in _BUILTIN:
-            return _BUILTIN[c]
-        if c in "US":
+        if char in _BUILTIN:
+            return _BUILTIN[char]
+        if char in "US":
             base = self.type()
-            return ("unsigned " if c == "U" else "signed ") + base
-        if c in "CV":
-            word = "const" if c == "C" else "volatile"
+            return ("unsigned " if char == "U" else "signed ") + base
+        if char in "CV":
+            word = "const" if char == "C" else "volatile"
             inner = self.type()
             return f"{inner} {word}" if inner.endswith(("*", "&")) else f"{word} {inner}"
-        if c in "PR":
-            return self.type() + ("*" if c == "P" else "&")
-        if c == "A":
-            n = self.number()
+        if char in "PR":
+            return self.type() + ("*" if char == "P" else "&")
+        if char == "A":
+            length = self.number()
             if not self.take("_"):
                 raise _Bad(self.s)
-            return f"{self.type()}[{n}]"
-        if c == "F":
+            return f"{self.type()}[{length}]"
+        if char == "F":
             params = self.params(stop="_")
             if not self.take("_"):
                 raise _Bad(self.s)
             return f"{self.type()} ({params})"
-        if c == "M":
+        if char == "M":
             cls = "::".join(self.scope())
             return f"{self.type()} {cls}::*"
         raise _Bad(self.s)
@@ -152,22 +152,22 @@ def _special(name: str, scope: list[str]) -> str:
 
 def _template(text: str) -> str:
     """`Singleton<4Book>` is `Singleton<Book>`; an argument that is not a type stays as it is."""
-    head, lt, rest = text.partition("<")
-    if not lt or not rest.endswith(">"):
+    head, bracket, rest = text.partition("<")
+    if not bracket or not rest.endswith(">"):
         return text
     args, depth, start = [], 0, 0
     body = rest[:-1]
-    for k, ch in enumerate(body + ","):
-        depth += (ch == "<") - (ch == ">")
-        if ch == "," and depth == 0:
-            args.append(body[start:k])
-            start = k + 1
+    for position, char in enumerate(body + ","):
+        depth += (char == "<") - (char == ">")
+        if char == "," and depth == 0:
+            args.append(body[start:position])
+            start = position + 1
     out = []
     for arg in args:
         try:
             reader = _Reader(arg)
-            t = reader.type()
-            out.append(t if reader.end() else arg)
+            type_name = reader.type()
+            out.append(type_name if reader.end() else arg)
         except _Bad:
             out.append(arg)
     return f"{head}<{', '.join(out)}>"

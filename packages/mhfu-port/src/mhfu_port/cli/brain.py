@@ -19,22 +19,22 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser(
+    parser = sub.add_parser(
         "brain", help="an MHP3rd monster's AI script as text; --check tests them all"
     )
-    p.add_argument(
+    parser.add_argument(
         "id", type=int, nargs="?", help="MHP3rd monster id (23 Brute Tigrex, 40 Zinogre)"
     )
-    p.add_argument("--slot", type=int, default=0, help="overlay slot: 0 for m0, 1 for m1, ...")
-    p.add_argument("--routine", help="only this routine, by name (base_0, call_12, death_0)")
-    p.add_argument("--raw", action="store_true", help="address and bytes before each line")
-    p.add_argument(
+    parser.add_argument("--slot", type=int, default=0, help="overlay slot: 0 for m0, 1 for m1, ...")
+    parser.add_argument("--routine", help="only this routine, by name (base_0, call_12, death_0)")
+    parser.add_argument("--raw", action="store_true", help="address and bytes before each line")
+    parser.add_argument(
         "--check",
         action="store_true",
         help="lift every id and slot (or ID's) and compare each routine with its bytes",
     )
-    p.add_argument("--p3rd-data", type=Path, help="extracted MHP3rd (default: $MHP3RD_DATA)")
-    p.set_defaults(run=run)
+    parser.add_argument("--p3rd-data", type=Path, help="extracted MHP3rd (default: $MHP3RD_DATA)")
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -68,8 +68,8 @@ def _check(report: p3.Report) -> int:
     return 0 if report.ok else 1
 
 
-def _row(name: str, t: p3.Totals) -> None:
+def _row(name: str, totals: p3.Totals) -> None:
     print(
-        f"{name:4} {t.routines:5} routines {t.instructions:7} instructions"
-        f" {t.unknown} unknown {t.uncovered} uncovered {t.mismatched} mismatched"
+        f"{name:4} {totals.routines:5} routines {totals.instructions:7} instructions"
+        f" {totals.unknown} unknown {totals.uncovered} uncovered {totals.mismatched} mismatched"
     )

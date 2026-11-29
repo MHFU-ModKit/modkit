@@ -26,86 +26,86 @@ class DestinationUnavailable(RuntimeError):
     """The row is greyed: the player is there already, or next door."""
 
 
-def menu_is_open(s: Session) -> bool:
+def menu_is_open(session: Session) -> bool:
     """Fast check; the scene is a pool value, so a False may be wrong (see cursor_responds)."""
-    return bool(s.game.scene == a.SCENE_TRAVEL_MENU)
+    return bool(session.game.scene == a.SCENE_TRAVEL_MENU)
 
 
-def cursor_responds(s: Session) -> bool:
+def cursor_responds(session: Session) -> bool:
     """Press down and see whether the destination cursor moves; costs a cursor step.
 
     The authoritative test: an exit zone's prompt is an unknown scene too, so "no control"
     cannot tell the menu from the doorway.
     """
-    row = s.game.travel_cursor
+    row = session.game.travel_cursor
     if row >= len(DESTINATIONS):
         return False
-    s.press("down", 3)
+    session.press("down", 3)
     try:
-        s.wait(lambda: s.game.travel_cursor != row, CURSOR_WINDOW, "the travel cursor")
+        session.wait(lambda: session.game.travel_cursor != row, CURSOR_WINDOW, "the travel cursor")
     except TimeoutError:
         return False
-    return s.game.travel_cursor < len(DESTINATIONS)
+    return session.game.travel_cursor < len(DESTINATIONS)
 
 
-def is_open(s: Session) -> bool:
-    return menu_is_open(s) or cursor_responds(s)
+def is_open(session: Session) -> bool:
+    return menu_is_open(session) or cursor_responds(session)
 
 
-def open_menu(s: Session, tries: int = 4) -> bool:
+def open_menu(session: Session, tries: int = 4) -> bool:
     """Press triangle until the list is up; the player must stand in an exit zone."""
     for _ in range(tries):
-        if is_open(s):
+        if is_open(session):
             return True
-        s.press("triangle", 6)
+        session.press("triangle", 6)
         try:
-            s.wait(lambda: menu_is_open(s), MENU_WINDOW, "the travel menu")
+            session.wait(lambda: menu_is_open(session), MENU_WINDOW, "the travel menu")
         except TimeoutError:
             pass
-    return is_open(s)
+    return is_open(session)
 
 
-def close_menu(s: Session, tries: int = 3) -> bool:
+def close_menu(session: Session, tries: int = 3) -> bool:
     for _ in range(tries):
-        if not is_open(s):
+        if not is_open(session):
             return True
-        s.press("circle", 5)
+        session.press("circle", 5)
         try:
-            s.wait(lambda: not menu_is_open(s), MENU_WINDOW, "the travel menu to close")
+            session.wait(lambda: not menu_is_open(session), MENU_WINDOW, "the travel menu to close")
         except TimeoutError:
             pass
-    return not menu_is_open(s)
+    return not menu_is_open(session)
 
 
-def travel_to(s: Session, dest: str | int, timeout: float = 60.0, confirms: int = 3) -> bool:
+def travel_to(session: Session, dest: str | int, timeout: float = 60.0, confirms: int = 3) -> bool:
     """Open the list at the exit zone the player stands in and go to `dest`, a row name or index.
 
     True once the player has landed in another room; False if no jump came within `timeout`.
     """
-    if not open_menu(s):
+    if not open_menu(session):
         raise RuntimeError("triangle opened no travel menu; is the player in an exit zone?")
-    before = nav.where(s)
+    before = nav.where(session)
     for _ in range(confirms):
-        TRAVEL_MENU.goto(s, dest)  # again after cursor_responds stepped it
-        s.press("cross", 5)
+        TRAVEL_MENU.goto(session, dest)  # again after cursor_responds stepped it
+        session.press("cross", 5)
         try:
-            s.wait(lambda: not menu_is_open(s), MENU_WINDOW, "the travel menu to close")
+            session.wait(lambda: not menu_is_open(session), MENU_WINDOW, "the travel menu to close")
         except TimeoutError:
             continue
-        if not cursor_responds(s):
+        if not cursor_responds(session):
             break
     else:
-        close_menu(s)
+        close_menu(session)
         raise DestinationUnavailable(f"{dest!r} is greyed out from here")
     # the player lands on the destination's exit zone, where "has control" reads False
-    player = s.game.player
+    player = session.game.player
     try:
-        s.wait(
-            lambda: player.loaded and nav.distance(before, nav.where(s)) > JUMP,
+        session.wait(
+            lambda: player.loaded and nav.distance(before, nav.where(session)) > JUMP,
             timeout,
             "arrival",
             poll=0.6,
         )
     except TimeoutError:
         return False
-    return s.holds(lambda: player.loaded, 1.2, poll=0.3)
+    return session.holds(lambda: player.loaded, 1.2, poll=0.3)

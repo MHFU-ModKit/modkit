@@ -52,8 +52,8 @@ DIGITS = 4
 Doc = dict[str, Any]
 
 
-def hex32(va: int | None) -> str | None:
-    return None if va is None else f"0x{va:08X}"
+def hex32(address: int | None) -> str | None:
+    return None if address is None else f"0x{address:08X}"
 
 
 # --- crediting spawn sites to handlers ---
@@ -62,24 +62,32 @@ def hex32(va: int | None) -> str | None:
 def call_graph(code: Code) -> dict[int, set[int]]:
     """Function -> the overlay functions it calls or tail-calls."""
     out: dict[int, set[int]] = defaultdict(set)
-    for c in code.calls:
-        if c.target is not None and c.target in code.text:
-            out[code.function(c.site).start].add(c.target)
+    for call in code.calls:
+        if call.target is not None and call.target in code.text:
+            out[code.function(call.site).start].add(call.target)
     return out
 
 
-def reachable(graph: dict[int, set[int]], fn: int, depth: int) -> set[int]:
-    seen, frontier = {fn}, [fn]
+def reachable(graph: dict[int, set[int]], function_start: int, depth: int) -> set[int]:
+    seen, frontier = {function_start}, [function_start]
     for _ in range(depth):
-        frontier = [c for f in frontier for c in graph.get(f, ()) if c not in seen]
+        frontier = [
+            callee for caller in frontier for callee in graph.get(caller, ()) if callee not in seen
+        ]
         seen.update(frontier)
     return seen
 
 
-def effect(s: fx.Spawn, fn: bool = True) -> Doc:
-    out: Doc = {"id": s.id, "bone": s.bone, "frame": s.frame, "site": hex32(s.site), "via": s.via}
-    if fn:
-        out["fn"] = hex32(s.fn)
+def effect(spawn: fx.Spawn, include_function: bool = True) -> Doc:
+    out: Doc = {
+        "id": spawn.id,
+        "bone": spawn.bone,
+        "frame": spawn.frame,
+        "site": hex32(spawn.site),
+        "via": spawn.via,
+    }
+    if include_function:
+        out["fn"] = hex32(spawn.fn)
     return out
 
 
@@ -95,9 +103,10 @@ class Credit:
     attacks_credited: set[int] = field(default_factory=set)
 
     @classmethod
-    def of(cls, code: Code) -> Credit:
-        sp = atk.spawner(code)
-        return cls(code, fx.spawns(code), [] if sp is None else sp.sites)
+    def from_code(cls, code: Code) -> Credit:
+        """The spawn sites of `code`."""
+        spawn_info = atk.spawner(code)
+        return cls(code, fx.spawns(code), [] if spawn_info is None else spawn_info.sites)
 
     @cached_property
     def graph(self) -> dict[int, set[int]]:
@@ -110,62 +119,65 @@ class Credit:
         """The literal effects the handler can spawn, by id, bone and frame."""
         fns = self._reach(handler)
         out = []
-        for s in self.effects:
-            if s.fn in fns and s.id is not None:
-                self.credited.add(s.site)
-                out.append(effect(s))
+        for site in self.effects:
+            if site.fn in fns and site.id is not None:
+                self.credited.add(site.site)
+                out.append(effect(site))
         return sorted(out, key=lambda e: (e["id"], _key(e["bone"]), _key(e["frame"])))
 
     def attacks_of(self, handler: int) -> tuple[list[int], int, int]:
         """(literal attack ids, sites, sites with a computed id) the handler can reach."""
         fns = self._reach(handler)
         ids, sites, computed = set(), 0, 0
-        for s in self.attacks:
-            if s.fn in fns:
+        for site in self.attacks:
+            if site.fn in fns:
                 sites += 1
-                self.attacks_credited.add(s.site)
-                if s.id is None:
+                self.attacks_credited.add(site.site)
+                if site.id is None:
                     computed += 1
                 else:
-                    ids.add(s.id)
+                    ids.add(site.id)
         return sorted(ids), sites, computed
 
     def unattributed(self) -> list[Doc]:
         """Literal effect sites no handler asked for so far, by function."""
         by_fn: dict[int, list[fx.Spawn]] = defaultdict(list)
-        for s in self.effects:
-            if s.id is not None and s.site not in self.credited:
-                by_fn[s.fn].append(s)
+        for site in self.effects:
+            if site.id is not None and site.site not in self.credited:
+                by_fn[site.fn].append(site)
         return [
-            {"fn": hex32(fn), "sites": [effect(s, fn=False) for s in sites]}
-            for fn, sites in sorted(by_fn.items())
+            {
+                "fn": hex32(function_start),
+                "sites": [effect(site, include_function=False) for site in sites],
+            }
+            for function_start, sites in sorted(by_fn.items())
         ]
 
 
-def _key(v: int | None) -> int:
-    return -1 if v is None else v
+def _key(value: int | None) -> int:
+    return -1 if value is None else value
 
 
 # --- where he can be hit ---
 
 
-def _round(v: tuple[float, ...]) -> list[float]:
-    return [round(c, DIGITS) for c in v]
+def _round(values: tuple[float, ...]) -> list[float]:
+    return [round(value, DIGITS) for value in values]
 
 
-def _volume(v: hz.HitVolume, hurtbox: bool) -> Doc:
+def _volume(volume: hz.HitVolume, hurtbox: bool) -> Doc:
     """A hurtbox record, or an attack volume's (whose row and part only matter to a round
     trip, and whose bone may be a marker)."""
-    out: Doc = {"bone": v.bone, "shape": "capsule" if v.capsule else "sphere"}
+    out: Doc = {"bone": volume.bone, "shape": "capsule" if volume.capsule else "sphere"}
     if hurtbox:
-        out |= {"hitzone_row": v.row, "part": v.part & hz.PART_MASK}
-    out |= {"radius": round(v.radius, DIGITS), "a": _round(v.offset)}
-    if v.capsule:
-        out["b"] = _round(v.far)
-    if v.flags:
-        out["flags"] = f"0x{v.flags:X}"
-    if not hurtbox and (v.row or v.part):
-        out["row_part"] = [v.row, v.part]
+        out |= {"hitzone_row": volume.row, "part": volume.part & hz.PART_MASK}
+    out |= {"radius": round(volume.radius, DIGITS), "a": _round(volume.offset)}
+    if volume.capsule:
+        out["b"] = _round(volume.far)
+    if volume.flags:
+        out["flags"] = f"0x{volume.flags:X}"
+    if not hurtbox and (volume.row or volume.part):
+        out["row_part"] = [volume.row, volume.part]
     return out
 
 
@@ -175,7 +187,7 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
     mem = Space([game_task, ovl])
     sets = hz.find_sets(ovl)
     own = hz.own_set(mem, ovl, species)
-    if own is not None and own.va not in {s.va for s in sets}:
+    if own is not None and own.va not in {volume_set.va for volume_set in sets}:
         sets.append(own)  # the row names it; the shape search can miss it
     owners = hz.species_sets(mem, ovl)
     out: Doc = {
@@ -185,19 +197,23 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
         "hit-volume edit is unverified in game.",
         "sets": [
             {
-                "va": hex32(s.va),
-                "kind": s.kind,
-                "count": len(s.volumes),
-                "bones": s.bones,
-                "parts": s.parts,
-                "rows": s.rows,
-                "species": [n for va, n in sorted(owners.items()) if va == s.va],
-                "spheres": [_volume(v, hurtbox=True) for v in s.volumes],
+                "va": hex32(volume_set.va),
+                "kind": volume_set.kind,
+                "count": len(volume_set.volumes),
+                "bones": volume_set.bones,
+                "parts": volume_set.parts,
+                "rows": volume_set.rows,
+                "species": [
+                    species
+                    for address, species in sorted(owners.items())
+                    if address == volume_set.va
+                ],
+                "spheres": [_volume(volume, hurtbox=True) for volume in volume_set.volumes],
             }
-            for s in sorted(sets, key=lambda s: s.va)
-            if s.kind != hz.UNKNOWN
+            for volume_set in sorted(sets, key=lambda volume_set: volume_set.va)
+            if volume_set.kind != hz.UNKNOWN
         ],
-        "unclassified_runs": sum(s.kind == hz.UNKNOWN for s in sets),
+        "unclassified_runs": sum(volume_set.kind == hz.UNKNOWN for volume_set in sets),
         "active_set": None if own is None else hex32(own.va),
         "active_capacity": None if own is None else len(own.volumes),
         "sphere_table_field": hex32(
@@ -219,8 +235,11 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
         "state_table": hex32(grid.states_va),
         "columns": list(hz.COLUMNS),
         "column_provenance": dict(hz.COLUMN_PROVENANCE),
-        "element_bits": {k: f"0x{v:X}" for k, v in hz.ELEMENT_BITS.items()},
-        "states": [{"va": hex32(g.base), "rows": [list(r) for r in g.rows]} for g in grid.states],
+        "element_bits": {name: f"0x{bits:X}" for name, bits in hz.ELEMENT_BITS.items()},
+        "states": [
+            {"va": hex32(state.base), "rows": [list(row) for row in state.rows]}
+            for state in grid.states
+        ],
         "note": "the grid is SHARED: it lives in species data, so a port riding this host "
         "inherits it and editing it changes the native monster too.",
     }
@@ -244,44 +263,44 @@ RECORD_FIELDS = {
 """The attack record's JSON keys and the fields they hold; a field's doc says how it is known."""
 
 
-def _record(r: hb.Attack) -> Doc:
+def _record(record: hb.Attack) -> Doc:
     return {
-        "id": r.index,
-        "va": hex32(r.base),
-        "power": r.power,
-        "element": f"0x{r.element:02X}",
-        "volume": r.volume_set,
-        "kind": r.kind,
-        "flags": f"0x{r.family:02X}",
-        "angle": r.angle,
-        "tag": f"0x{r.tag:02X}",
-        "u16_0c": r.half_0c,
-        "value_14": r.value_14,
-        "raw": r.raw.hex(),
+        "id": record.index,
+        "va": hex32(record.base),
+        "power": record.power,
+        "element": f"0x{record.element:02X}",
+        "volume": record.volume_set,
+        "kind": record.kind,
+        "flags": f"0x{record.family:02X}",
+        "angle": record.angle,
+        "tag": f"0x{record.tag:02X}",
+        "u16_0c": record.half_0c,
+        "value_14": record.value_14,
+        "raw": record.raw.hex(),
     }
 
 
-def _table(t: hb.AttackTable, primary: bool) -> Doc:
+def _table(table: hb.AttackTable, primary: bool) -> Doc:
     return {
-        "handle": hex32(t.handle),
-        "records": hex32(t.records),
-        "n_records": len(t.attacks),
-        "volume_table": hex32(t.volume_table),
-        "n_sets": len(t.volumes),
+        "handle": hex32(table.handle),
+        "records": hex32(table.records),
+        "n_records": len(table.attacks),
+        "volume_table": hex32(table.volume_table),
+        "n_sets": len(table.volumes),
         "primary": primary,
-        "rigged": t.rigged,
+        "rigged": table.rigged,
         "sets": [
             {
-                "index": i,
-                "va": hex32(v.va),
-                "count": len(v.volumes),
-                "bones": [b for b in v.bones if b not in hz.MARKER_BONES],
-                "rigged": v.rigged,
-                "spheres": [_volume(x, hurtbox=False) for x in v.volumes],
+                "index": index,
+                "va": hex32(volume.va),
+                "count": len(volume.volumes),
+                "bones": [bone for bone in volume.bones if bone not in hz.MARKER_BONES],
+                "rigged": volume.rigged,
+                "spheres": [_volume(x, hurtbox=False) for x in volume.volumes],
             }
-            for i, v in enumerate(t.volumes)
+            for index, volume in enumerate(table.volumes)
         ],
-        "attacks": [_record(r) for r in t.attacks],
+        "attacks": [_record(record) for record in table.attacks],
     }
 
 
@@ -290,14 +309,14 @@ def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
     live; the others are the spawner's ids fitting the biggest table (`attacks.fit`)."""
     tables = hb.tables(ovl)
     primary = hb.primary_table(tables)
-    sp = atk.spawner(code)
-    join = atk.fit(sp, primary)
+    spawn_info = atk.spawner(code)
+    join = atk.fit(spawn_info, primary)
     if not tables:
         return {
             "present": False,
             "reason": f"this overlay never calls the table setter "
             f"0x{a.ATTACK_TABLE_SETTER:08X} — no attack table (em1/em33)",
-            "spawner": None if sp is None else hex32(sp.fn),
+            "spawner": None if spawn_info is None else hex32(spawn_info.fn),
         }
     return {
         "present": True,
@@ -305,9 +324,9 @@ def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
         "note": "static: bytes in the ISO. Overwriting a set in place works on a native "
         "Tigrex; writing it from the generated Lua module is unverified in game.",
         "setter": hex32(a.ATTACK_TABLE_SETTER),
-        "spawner": None if sp is None else hex32(sp.fn),
-        "spawner_sites": 0 if sp is None else len(sp.sites),
-        "spawner_literal_sites": 0 if sp is None else sp.literal,
+        "spawner": None if spawn_info is None else hex32(spawn_info.fn),
+        "spawner_sites": 0 if spawn_info is None else len(spawn_info.sites),
+        "spawner_literal_sites": 0 if spawn_info is None else spawn_info.literal,
         "join": join,
         "join_provenance": (
             "measured: traced in the running game from the handler to the HP write"
@@ -316,17 +335,21 @@ def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
             "against the biggest table; see mhfu.em.attacks.fit"
         ),
         "extra_spawners": [
-            {"fn": hex32(x.fn), "sites": len(x.sites), "ids": x.ids} for x in atk.extras(code, sp)
+            {"fn": hex32(x.fn), "sites": len(x.sites), "ids": x.ids}
+            for x in atk.extras(code, spawn_info)
         ],
         "id_offsets": {
-            str(k): v for k, v in sorted(hb.ID_OFFSETS.get(species, {species: 0}).items())
+            str(species_id): offset
+            for species_id, offset in sorted(hb.ID_OFFSETS.get(species, {species: 0}).items())
         },
-        "field_provenance": {k: f.doc for k, f in RECORD_FIELDS.items()},
+        "field_provenance": {
+            name: record_field.doc for name, record_field in RECORD_FIELDS.items()
+        },
         "attack_sites": len(credit.attacks),
         "attack_sites_uncredited": sum(
-            s.site not in credit.attacks_credited for s in credit.attacks
+            site.site not in credit.attacks_credited for site in credit.attacks
         ),
-        "tables": [_table(t, t is primary) for t in tables],
+        "tables": [_table(table, table is primary) for table in tables],
     }
 
 
@@ -357,15 +380,15 @@ def census(measured: Measured | None, reason: str) -> Doc:
             "consequence": "every pair's `measured` block is null and `entered` is UNKNOWN — "
             "not zero. A consumer must not treat an absent measurement as a never-entered pair.",
         }
-    c, stat = measured.census, measured.log.stat()
+    tally, stat = measured.census, measured.log.stat()
     return out | {
         "log": str(measured.log),
         "since": measured.since,
         "log_bytes": stat.st_size,
         "log_mtime": int(stat.st_mtime),
-        "transitions": c.transitions,
-        "forced_skipped": c.forced,
-        "observed_pairs": len(c.dwell),
+        "transitions": tally.transitions,
+        "forced_skipped": tally.forced,
+        "observed_pairs": len(tally.dwell),
         "attributed_by": "--census-species (the log does not record which species it watched)",
     }
 
@@ -373,9 +396,9 @@ def census(measured: Measured | None, reason: str) -> Doc:
 # --- the behaviour pairs ---
 
 
-def _main(m: mv.Main) -> Doc:
-    out: Doc = {"main": m.main, "dispatcher": hex32(m.dispatcher)}
-    if m.switch is None:
+def _main(main_state: mv.Main) -> Doc:
+    out: Doc = {"main": main_state.main, "dispatcher": hex32(main_state.dispatcher)}
+    if main_state.switch is None:
         return out | {
             "sub_states": None,
             "enumerated": False,
@@ -383,56 +406,56 @@ def _main(m: mv.Main) -> Doc:
             "offline",
         }
     return out | {
-        "sub_states": len(m.switch.targets),
+        "sub_states": len(main_state.switch.targets),
         "enumerated": True,
-        "first_sub": m.switch.first,
+        "first_sub": main_state.switch.first,
         "note": "",
     }
 
 
-def handled(ms: mv.Moveset, pair: mv.Pair, h: int, credit: Credit) -> Doc:
-    """What the code says about a pair whose case calls handler `h`."""
-    anim = ms.animations(pair)
-    g = phases.gates(ms.code, h)
-    ends = g.ends_on
-    seeds = list(phases.budget_seeds(ms.code, h)) if ends == "budget" else []
-    ids, sites, computed = credit.attacks_of(h)
+def handled(moveset: mv.Moveset, pair: mv.Pair, handler: int, credit: Credit) -> Doc:
+    """What the code says about a pair whose case calls handler `handler`."""
+    anim = moveset.animations(pair)
+    gates = phases.gates(moveset.code, handler)
+    ends = gates.ends_on
+    seeds = list(phases.budget_seeds(moveset.code, handler)) if ends == "budget" else []
+    ids, sites, computed = credit.attacks_of(handler)
     return {
         "main": pair.main,
         "sub": pair.sub,
-        "handler": hex32(h),
+        "handler": hex32(handler),
         "a1": list(anim.ids),
         "a1_computed": anim.computed,
         "ends_on": ends,
-        "event_frames": list(g.reached),
-        "windows": len(g.crosses),
-        "window_frames": list(g.crosses),
-        "clip_done_reads": g.clip_done,
-        "budget_reads": g.budget,
+        "event_frames": list(gates.reached),
+        "windows": len(gates.crosses),
+        "window_frames": list(gates.crosses),
+        "clip_done_reads": gates.clip_done,
+        "budget_reads": gates.budget,
         "budget": {
             "gated": ends == "budget",
             "phase0_seeds": seeds,
             "post_hook_owns": (not seeds) if ends == "budget" else None,
         },
-        "effects": credit.effects_of(h),
+        "effects": credit.effects_of(handler),
         "attack_ids": ids,
         "attack_sites": sites,
         "attack_sites_computed": computed,
     }
 
 
-def edge(e: ch.Edge) -> Doc:
+def edge(chain_edge: ch.Edge) -> Doc:
     return {
-        "site": hex32(e.site),
-        "kind": e.kind,
-        "main": e.main,
-        "id": e.id,
-        "mode": e.mode,
-        "via": [hex32(v) for v in e.via],
-        "guards": list(e.guards),
-        "to": [list(p) for p in e.to],
-        "computed": e.computed,
-        "alts": [list(x) for x in e.alts],
+        "site": hex32(chain_edge.site),
+        "kind": chain_edge.kind,
+        "main": chain_edge.main,
+        "id": chain_edge.id,
+        "mode": chain_edge.mode,
+        "via": [hex32(via_address) for via_address in chain_edge.via],
+        "guards": list(chain_edge.guards),
+        "to": [list(pair) for pair in chain_edge.to],
+        "computed": chain_edge.computed,
+        "alts": [list(x) for x in chain_edge.alts],
     }
 
 
@@ -441,12 +464,16 @@ def hubs(chain: ch.Chain, least: int = 8) -> list[list[int]]:
     again. Counted per handler, since one handler can serve many subs."""
     targets: dict[int, set[ch.Pair]] = defaultdict(set)
     for link in chain.pairs.values():
-        for e in link.next:
-            targets[link.handler].update(e.to)
+        for chain_edge in link.next:
+            targets[link.handler].update(chain_edge.to)
     count: Counter[ch.Pair] = Counter()
     for found in targets.values():
         count.update(found)
-    return [list(k) for k, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0])) if n >= least]
+    return [
+        list(pair)
+        for pair, edge_count in sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))
+        if edge_count >= least
+    ]
 
 
 def _chain(chain: ch.Chain) -> Doc:
@@ -460,10 +487,16 @@ def _chain(chain: ch.Chain) -> Doc:
         "that call, read statically, with the guards on the path; `prev` is its inverse. "
         "Pairs with no `next` never end themselves.",
         "hubs": hubs(chain),
-        "brain": {hex32(fn): [edge(e) for e in es] for fn, es in chain.brain.items()},
+        "brain": {
+            hex32(function_start): [edge(chain_edge) for chain_edge in chain_edges]
+            for function_start, chain_edges in chain.brain.items()
+        },
         "translators": {
-            str(m): {str(i): None if to is None else [list(p) for p in to] for i, to in ids.items()}
-            for m, ids in chain.enter.table().items()
+            str(main_action): {
+                str(attack_id): None if landing is None else [list(pair) for pair in landing]
+                for attack_id, landing in ids.items()
+            }
+            for main_action, ids in chain.enter.table().items()
         },
     }
 
@@ -492,21 +525,21 @@ class Game:
 
 def build(game: Game, species: int, measured: Measured | None = None, reason: str = "") -> Doc:
     """The species' document; `measured` must come from a log of this species."""
-    ovl = game.game.em(species)
-    ms = mv.Moveset(ovl)
-    code = ms.code
+    ovl = game.game.species_overlay(species)
+    moveset = mv.Moveset(ovl)
+    code = moveset.code
     owner = game.engine.owners.get(species)
     events_fn = None if owner is None else owner.vtable.slots[ev.SLOT]
-    credit = Credit.of(code)
-    chain = ch.Chain(ms)
+    credit = Credit.from_code(code)
+    chain = ch.Chain(moveset)
     prev = chain.predecessors()
 
     static = {
-        k: handled(ms, p, p.handler, credit)
-        for k, p in sorted(ms.pairs.items())
-        if p.handler is not None
+        pair_key: handled(moveset, pair, pair.handler, credit)
+        for pair_key, pair in sorted(moveset.pairs.items())
+        if pair.handler is not None
     }
-    keys = set(ms.pairs) | (set(measured.census.dwell) if measured else set())
+    keys = set(moveset.pairs) | (set(measured.census.dwell) if measured else set())
     pairs = []
     for key in sorted(keys):
         main, sub = key
@@ -518,10 +551,10 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
                 ("handler", "a1", "ends_on", "event_frames", "window_frames", "effects", "budget"),
                 STATIC,
             )
-            rec["next"] = [edge(e) for e in chain.pairs[key].next]
-            rec["prev"] = [list(p) for p in prev.get(key, [])]
+            rec["next"] = [edge(chain_edge) for chain_edge in chain.pairs[key].next]
+            rec["prev"] = [list(pair) for pair in prev.get(key, [])]
             prov |= {"next": STATIC, "prev": STATIC}
-        elif key in ms.pairs:
+        elif key in moveset.pairs:
             rec = {"main": main, "sub": sub, "handler": None}
             rec["note"] = (
                 "the dispatcher's case for this pair runs inline and calls no handler — "
@@ -560,8 +593,8 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
             "region": f"MHFU {a.REGION.upper()} ({a.GAME_ID})",
             "effect_id_bias": game.bias.get(species, 0),
         },
-        "action_tick": hex32(ms.tick_entry),
-        "main_states": [_main(m) for _, m in sorted(ms.mains.items())],
+        "action_tick": hex32(moveset.tick_entry),
+        "main_states": [_main(main_state) for _, main_state in sorted(moveset.mains.items())],
         "static": {
             "present": True,
             "source": "overlay disassembly",
@@ -570,7 +603,7 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
             "measurement.",
             "effect_call_depth": EFFECT_CALL_DEPTH,
             "effect_sites": len(credit.effects),
-            "effect_sites_computed": sum(s.id is None for s in credit.effects),
+            "effect_sites_computed": sum(site.id is None for site in credit.effects),
         },
         "census": census(measured, reason),
         "pairs": pairs,
@@ -584,57 +617,66 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
 
 def summarise(doc: Doc) -> str:
     pairs = doc["pairs"]
-    handled = [p for p in pairs if p.get("handler")]
-    budget = [p for p in handled if p["budget"]["gated"]]
-    owned = [p for p in budget if p["budget"]["post_hook_owns"]]
-    ends = Counter(p["ends_on"] for p in handled)
-    chained = [p for p in handled if p["next"]]
-    resolved = [p for p in chained if any(e["to"] for e in p["next"])]
+    handled = [pair for pair in pairs if pair.get("handler")]
+    budget = [pair for pair in handled if pair["budget"]["gated"]]
+    owned = [pair for pair in budget if pair["budget"]["post_hook_owns"]]
+    ends = Counter(pair["ends_on"] for pair in handled)
+    chained = [pair for pair in handled if pair["next"]]
+    resolved = [pair for pair in chained if any(link["to"] for link in pair["next"])]
     unattributed = doc["unattributed_effects"]
-    hub_list = " ".join(f"({m},{s})" for m, s in doc["chain"]["hubs"]) or "-"
+    hub_list = (
+        " ".join(
+            f"({main_action},{sub_action})" for main_action, sub_action in doc["chain"]["hubs"]
+        )
+        or "-"
+    )
     out = [
         f"{doc['overlay']['name']}  species {doc['host_species']}  {len(pairs)} pair(s), "
         f"{len(handled)} with a handler",
-        "  ends on: " + ", ".join(f"{k}={n}" for k, n in sorted(ends.items())),
+        "  ends on: " + ", ".join(f"{ending}={count}" for ending, count in sorted(ends.items())),
         f"  hands off: {len(chained)} pair(s), {len(resolved)} to a resolved pair; hubs {hub_list}",
-        f"  {sum(bool(p['effects']) for p in handled)} pair(s) carry effects "
-        f"({sum(len(u['sites']) for u in unattributed)} site(s) unattributed in "
+        f"  {sum(bool(pair['effects']) for pair in handled)} pair(s) carry effects "
+        f"({sum(len(group['sites']) for group in unattributed)} site(s) unattributed in "
         f"{len(unattributed)} function(s))",
         f"  {len(budget)} budget-gated, {len(owned)} of them ownable by a slot-32 post-hook",
     ]
-    pt = doc["parts"]
-    hurt = [s for s in pt["sets"] if s["kind"] == hz.HURTBOX]
-    grid = pt["grid"]
+    parts = doc["parts"]
+    hurt = [hit_set for hit_set in parts["sets"] if hit_set["kind"] == hz.HURTBOX]
+    grid = parts["grid"]
     states = f"{len(grid['states'])} state(s)" if grid["present"] else f"ABSENT ({grid['reason']})"
     out.append(
-        f"  parts: {len(hurt)} hurtbox set(s), {sum(s['count'] for s in hurt)} sphere(s); "
+        f"  parts: {len(hurt)} hurtbox set(s), {sum(hit_set['count'] for hit_set in hurt)} "
+        "sphere(s); "
         f"grid {states}"
     )
-    at = doc["attacks"]
-    if at["present"]:
-        prim = next((t for t in at["tables"] if t["primary"]), None)
+    attack_info = doc["attacks"]
+    if attack_info["present"]:
+        prim = next((table for table in attack_info["tables"] if table["primary"]), None)
         out.append(
-            f"  attacks: {len(at['tables'])} table(s); moveset "
+            f"  attacks: {len(attack_info['tables'])} table(s); moveset "
             f"{'-' if prim is None else prim['n_records']} records / "
-            f"{'-' if prim is None else prim['n_sets']} set(s); spawner {at['spawner'] or '-'} "
-            f"({at['join']}), {sum(bool(p.get('attack_ids')) for p in pairs)} pair(s) name "
+            f"{'-' if prim is None else prim['n_sets']} set(s); spawner "
+            f"{attack_info['spawner'] or '-'} "
+            f"({attack_info['join']}), {sum(bool(pair.get('attack_ids')) for pair in pairs)} "
+            "pair(s) name "
             "an attack"
         )
     else:
-        out.append(f"  attacks: ABSENT ({at['reason']})")
+        out.append(f"  attacks: ABSENT ({attack_info['reason']})")
     entries = ev.read(doc.get("events"))
     if entries:
-        spawning = [e for e in entries.values() if e.attacks]
+        spawning = [entry for entry in entries.values() if entry.attacks]
         out.append(
             f"  animation events: {len(entries)} entry(ies), {len(spawning)} spawning "
-            f"{sum(len(e.attacks) for e in spawning)} attack(s), keyed by the playing entry"
+            f"{sum(len(entry.attacks) for entry in spawning)} attack(s), keyed by the playing entry"
         )
-    c = doc["census"]
+    tally = doc["census"]
     out.append(
-        f"  census: {c['transitions']} transitions ({c['forced_skipped']} forced, skipped), "
-        f"{c['observed_pairs']} pair(s) observed"
-        if c["present"]
-        else f"  census: ABSENT ({c['reason']})"
+        f"  census: {tally['transitions']} transitions ({tally['forced_skipped']} forced, "
+        "skipped), "
+        f"{tally['observed_pairs']} pair(s) observed"
+        if tally["present"]
+        else f"  census: ABSENT ({tally['reason']})"
     )
     return "\n".join(out)
 
@@ -654,19 +696,19 @@ BIND_UNKNOWN_PAIR = "UNKNOWN_PAIR"
 Pair = ch.Pair
 
 
-def _va(v: Any) -> int | None:
+def _address(value: Any) -> int | None:
     """An address or hex field as written ("0x1C", or an int); None for null or ""."""
-    if v is None or v == "":
+    if value is None or value == "":
         return None
-    return int(v, 0) if isinstance(v, str) else int(v)
+    return int(value, 0) if isinstance(value, str) else int(value)
 
 
-def _opt_int(v: Any) -> int | None:
-    return None if v is None else int(v)
+def _opt_int(value: Any) -> int | None:
+    return None if value is None else int(value)
 
 
-def _frames(v: Iterable[Any]) -> tuple[float | None, ...]:
-    return tuple(None if f is None else float(f) for f in v)
+def _frames(values: Iterable[Any]) -> tuple[float | None, ...]:
+    return tuple(None if frame is None else float(frame) for frame in values)
 
 
 @dataclass(frozen=True)
@@ -681,18 +723,18 @@ class EffectRecipe:
     fn: int | None = None
 
     def __str__(self) -> str:
-        s = f"{self.id}@b{'?' if self.bone is None else self.bone}"
-        return s if self.frame is None else f"{s}@f{self.frame}"
+        text = f"{self.id}@b{'?' if self.bone is None else self.bone}"
+        return text if self.frame is None else f"{text}@f{self.frame}"
 
     @classmethod
-    def read(cls, d: Doc) -> EffectRecipe:
+    def read(cls, doc: Doc) -> EffectRecipe:
         return cls(
-            int(d["id"]),
-            _opt_int(d.get("bone")),
-            _opt_int(d.get("frame")),
-            _va(d.get("site")),
-            str(d.get("via", "")),
-            _va(d.get("fn")),
+            int(doc["id"]),
+            _opt_int(doc.get("bone")),
+            _opt_int(doc.get("frame")),
+            _address(doc.get("site")),
+            str(doc.get("via", "")),
+            _address(doc.get("fn")),
         )
 
 
@@ -707,12 +749,12 @@ class Budget:
     """True when a slot-32 post-hook can own it (phase 0 only consumes it)."""
 
     @classmethod
-    def read(cls, d: Doc | None) -> Budget:
-        d = d or {}
+    def read(cls, doc: Doc | None) -> Budget:
+        doc = doc or {}
         return cls(
-            bool(d.get("gated")),
-            tuple(int(x) for x in d.get("phase0_seeds", [])),
-            d.get("post_hook_owns"),
+            bool(doc.get("gated")),
+            tuple(int(x) for x in doc.get("phase0_seeds", [])),
+            doc.get("post_hook_owns"),
         )
 
 
@@ -736,28 +778,32 @@ _FLAG_OFF = {
 _GUARD = re.compile(r"^(!?)\+0x([0-9A-Fa-f]+)(==|!=|<=|>=|<|>)(-?\d+)$")
 
 
-def describe_guard(g: str) -> str:
+def describe_guard(guard: str) -> str:
     """A guard as a person reads it: `+0x280!=0` is `reaction pending`; unpinned cells come
     back unchanged. `budget spent` is the run budget, not the frame budget."""
-    if g in ("budget spent", "!budget spent"):
-        return "run budget spent" if g[0] != "!" else "run budget left"
-    m = _GUARD.match(g)
-    if not m:
-        return g
-    off, op, val = int(m[2], 16), m[3], int(m[4])
-    if off == a.ENTITY.ANIM_INPUT and op in ("==", "!=") and 0 <= val - ACTION_INPUT_BASE < 200:
-        return f"{'not ' if op == '!=' else ''}playing a1 {val - ACTION_INPUT_BASE}"
-    if off == a.ENTITY.ACTION_BUDGET and val == 0 and op in ("<=", ">"):
-        return "frame budget spent" if op == "<=" else "frame budget left"
+    if guard in ("budget spent", "!budget spent"):
+        return "run budget spent" if guard[0] != "!" else "run budget left"
+    match = _GUARD.match(guard)
+    if not match:
+        return guard
+    off, operator, value = int(match[2], 16), match[3], int(match[4])
+    if (
+        off == a.ENTITY.ANIM_INPUT
+        and operator in ("==", "!=")
+        and 0 <= value - ACTION_INPUT_BASE < 200
+    ):
+        return f"{'not ' if operator == '!=' else ''}playing a1 {value - ACTION_INPUT_BASE}"
+    if off == a.ENTITY.ACTION_BUDGET and value == 0 and operator in ("<=", ">"):
+        return "frame budget spent" if operator == "<=" else "frame budget left"
     name = _CELLS.get(off)
     if name is None:
-        return g
+        return guard
     if name in _FLAG_OFF:
-        if (op, val) in (("==", 0), ("!=", 1)):
+        if (operator, value) in (("==", 0), ("!=", 1)):
             return _FLAG_OFF[name]
-        if (op, val) in (("!=", 0), ("==", 1)):
+        if (operator, value) in (("!=", 0), ("==", 1)):
             return name
-    return f"{name}{op}{val}"
+    return f"{name}{operator}{value}"
 
 
 @dataclass(frozen=True)
@@ -777,38 +823,49 @@ class Handoff:
     @property
     def reason(self) -> str:
         """The guards other than the phase, pinned cells named."""
-        return " & ".join(describe_guard(g) for g in self.guards if not g.startswith("phase"))
+        return " & ".join(
+            describe_guard(guard) for guard in self.guards if not guard.startswith("phase")
+        )
 
     @property
     def raw_reason(self) -> str:
-        return " & ".join(g for g in self.guards if not g.startswith("phase"))
+        return " & ".join(guard for guard in self.guards if not guard.startswith("phase"))
 
     def describe(self) -> str:
-        return " & ".join(describe_guard(g) for g in self.guards)
+        return " & ".join(describe_guard(guard) for guard in self.guards)
 
     @property
     def phase(self) -> int | None:
-        for g in self.guards:
-            if g.startswith("phase=="):
+        for guard in self.guards:
+            if guard.startswith("phase=="):
                 try:
-                    return int(g[7:])
+                    return int(guard[7:])
                 except ValueError:
                     return None
         return None
 
     def __str__(self) -> str:
-        target = "/".join(f"({m},{s})" for m, s in self.to) or "(computed)"
+        target = (
+            "/".join(f"({main_action},{sub_action})" for main_action, sub_action in self.to)
+            or "(computed)"
+        )
         return target + (f"  [{self.describe()}]" if self.guards else "")
 
     @classmethod
-    def read(cls, d: Doc) -> Handoff:
+    def read(cls, doc: Doc) -> Handoff:
         return cls(
-            tuple((int(m), int(s)) for m, s in d.get("to", [])),
-            tuple(str(g) for g in d.get("guards", [])),
-            _opt_int(d.get("mode")),
-            _va(d.get("site")),
-            tuple(v for v in (_va(x) for x in d.get("via", [])) if v is not None),
-            tuple(tuple(str(g) for g in alt) for alt in d.get("alts", [])),
+            tuple(
+                (int(main_action), int(sub_action)) for main_action, sub_action in doc.get("to", [])
+            ),
+            tuple(str(guard) for guard in doc.get("guards", [])),
+            _opt_int(doc.get("mode")),
+            _address(doc.get("site")),
+            tuple(
+                address
+                for address in (_address(x) for x in doc.get("via", []))
+                if address is not None
+            ),
+            tuple(tuple(str(guard) for guard in alt) for alt in doc.get("alts", [])),
         )
 
 
@@ -853,8 +910,8 @@ class PairIntel:
     def successors(self) -> list[Pair]:
         """Every pair this one hands to, first seen first."""
         out: list[Pair] = []
-        for e in self.next or ():
-            out += [t for t in e.to if t not in out]
+        for handoff in self.next or ():
+            out += [target for target in handoff.to if target not in out]
         return out
 
     @property
@@ -882,11 +939,11 @@ class PairIntel:
 
     @property
     def fixed_event_frames(self) -> list[float]:
-        return [f for f in self.event_frames if f is not None]
+        return [frame for frame in self.event_frames if frame is not None]
 
     @property
     def fixed_window_frames(self) -> list[float]:
-        return sorted({f for f in self.window_frames if f is not None})
+        return sorted({frame for frame in self.window_frames if frame is not None})
 
     @property
     def tested_frames(self) -> list[float]:
@@ -900,44 +957,47 @@ class PairIntel:
         if self.ends_on:
             bits.append("ends:" + self.ends_on)
         if self.tested_frames:
-            bits.append("f@" + ",".join(f"{f:g}" for f in self.tested_frames))
+            bits.append("f@" + ",".join(f"{frame:g}" for frame in self.tested_frames))
         if self.effects:
             bits.append("fx " + " ".join(map(str, self.effects)))
         bits.append(f"entered={'?' if self.entered is None else self.entered}")
         return "  ".join(bits)
 
     @classmethod
-    def read(cls, d: Doc) -> PairIntel:
-        meas = d.get("measured") or {}
-        a1_static = tuple(int(x) for x in d.get("a1", []))
+    def read(cls, doc: Doc) -> PairIntel:
+        meas = doc.get("measured") or {}
+        a1_static = tuple(int(x) for x in doc.get("a1", []))
         a1_meas = tuple(int(x) for x in meas.get("a1", []))
-        nxt = d.get("next")
+        nxt = doc.get("next")
         return cls(
-            main=int(d["main"]),
-            sub=int(d["sub"]),
+            main=int(doc["main"]),
+            sub=int(doc["sub"]),
             entered=int(meas.get("entered", 0)) if meas else None,
             dwell_ticks=float(meas.get("dwell_ticks", 0.0)),
             a1=a1_meas or a1_static,
-            note=str(meas.get("note", "") or d.get("note", "")),
-            handler=_va(d.get("handler")),
+            note=str(meas.get("note", "") or doc.get("note", "")),
+            handler=_address(doc.get("handler")),
             a1_static=a1_static,
-            a1_computed=bool(d.get("a1_computed")),
-            ends_on=str(d.get("ends_on", "")),
-            event_frames=_frames(d.get("event_frames", [])),
-            window_frames=_frames(d.get("window_frames", [])),
-            windows=int(d.get("windows", 0)),
-            budget=Budget.read(d.get("budget")),
-            effects=tuple(EffectRecipe.read(e) for e in d.get("effects", [])),
-            attack_ids=tuple(int(x) for x in d.get("attack_ids", [])),
-            attack_sites=int(d.get("attack_sites", 0)),
-            attack_sites_computed=int(d.get("attack_sites_computed", 0)),
-            next=None if nxt is None else tuple(Handoff.read(e) for e in nxt),
-            prev=tuple((int(m), int(s)) for m, s in d.get("prev", [])),
-            static_note=str(d.get("note", "")),
+            a1_computed=bool(doc.get("a1_computed")),
+            ends_on=str(doc.get("ends_on", "")),
+            event_frames=_frames(doc.get("event_frames", [])),
+            window_frames=_frames(doc.get("window_frames", [])),
+            windows=int(doc.get("windows", 0)),
+            budget=Budget.read(doc.get("budget")),
+            effects=tuple(EffectRecipe.read(effect) for effect in doc.get("effects", [])),
+            attack_ids=tuple(int(x) for x in doc.get("attack_ids", [])),
+            attack_sites=int(doc.get("attack_sites", 0)),
+            attack_sites_computed=int(doc.get("attack_sites_computed", 0)),
+            next=None if nxt is None else tuple(Handoff.read(handoff) for handoff in nxt),
+            prev=tuple(
+                (int(main_action), int(sub_action))
+                for main_action, sub_action in doc.get("prev", [])
+            ),
+            static_note=str(doc.get("note", "")),
             a1_measured=a1_meas,
             move_per_tick=meas.get("move_per_tick"),
             move_samples=int(meas.get("move_samples", 0)),
-            provenance=dict(d.get("provenance", {})),
+            provenance=dict(doc.get("provenance", {})),
         )
 
 
@@ -958,8 +1018,8 @@ class Bind:
 Vec = tuple[float, float, float]
 
 
-def _vec(v: Iterable[Any]) -> Vec:
-    x, y, z = (float(c) for c in v)
+def _vec(values: Iterable[Any]) -> Vec:
+    x, y, z = (float(component) for component in values)
     return (x, y, z)
 
 
@@ -986,17 +1046,17 @@ class HitSphere:
         return self.bone in hz.MARKER_BONES
 
     @classmethod
-    def read(cls, d: Doc) -> HitSphere:
-        b = d.get("b")
+    def read(cls, doc: Doc) -> HitSphere:
+        bone = doc.get("b")
         return cls(
-            int(d["bone"]),
-            int(d.get("part", 0)),
-            int(d.get("hitzone_row", 0)),
-            float(d.get("radius", 0.0)),
-            str(d.get("shape", "sphere")),
-            _vec(d.get("a", (0, 0, 0))),
-            None if b is None else _vec(b),
-            _va(d.get("flags")) or 0,
+            int(doc["bone"]),
+            int(doc.get("part", 0)),
+            int(doc.get("hitzone_row", 0)),
+            float(doc.get("radius", 0.0)),
+            str(doc.get("shape", "sphere")),
+            _vec(doc.get("a", (0, 0, 0))),
+            None if bone is None else _vec(bone),
+            _address(doc.get("flags")) or 0,
         )
 
 
@@ -1012,19 +1072,19 @@ class HitboxSet:
 
     @property
     def parts(self) -> list[int]:
-        return sorted({s.part for s in self.spheres})
+        return sorted({sphere.part for sphere in self.spheres})
 
     @property
     def bones(self) -> list[int]:
-        return sorted({s.bone for s in self.spheres})
+        return sorted({sphere.bone for sphere in self.spheres})
 
     @classmethod
-    def read(cls, d: Doc) -> HitboxSet:
+    def read(cls, doc: Doc) -> HitboxSet:
         return cls(
-            _va(d.get("va")) or 0,
-            str(d.get("kind", "")),
-            tuple(HitSphere.read(x) for x in d.get("spheres", [])),
-            tuple(int(x) for x in d.get("species", [])),
+            _address(doc.get("va")) or 0,
+            str(doc.get("kind", "")),
+            tuple(HitSphere.read(x) for x in doc.get("spheres", [])),
+            tuple(int(x) for x in doc.get("species", [])),
         )
 
 
@@ -1069,62 +1129,71 @@ class PartIntel:
 
     @property
     def hurtboxes(self) -> list[HitboxSet]:
-        return [s for s in self.sets if s.kind == hz.HURTBOX]
+        return [hitbox_set for hitbox_set in self.sets if hitbox_set.kind == hz.HURTBOX]
 
     @property
     def active(self) -> HitboxSet | None:
         """The one set a weapon resolves against for this species."""
-        return next((s for s in self.sets if s.va == self.active_set_va), None)
+        return next(
+            (hitbox_set for hitbox_set in self.sets if hitbox_set.va == self.active_set_va), None
+        )
 
     @property
     def capacity(self) -> int | None:
         """Records that fit in place: the active set's count."""
-        st = self.active
-        return None if st is None else len(st.spheres)
+        active_set = self.active
+        return None if active_set is None else len(active_set.spheres)
 
     def spheres(self) -> list[HitSphere]:
         """The active set's volumes; every hurtbox set's when the document names none."""
-        st = self.active
-        return list(st.spheres) if st is not None else self.all_spheres()
+        active_set = self.active
+        return list(active_set.spheres) if active_set is not None else self.all_spheres()
 
     def all_spheres(self) -> list[HitSphere]:
-        return [s for st in self.hurtboxes for s in st.spheres]
+        return [sphere for hitbox_set in self.hurtboxes for sphere in hitbox_set.spheres]
 
     def parts(self) -> list[int]:
-        return sorted({s.part for s in self.spheres()})
+        return sorted({sphere.part for sphere in self.spheres()})
 
     def bones_of_part(self, part: int) -> list[int]:
-        return sorted({s.bone for s in self.spheres() if s.part == part})
+        return sorted({sphere.bone for sphere in self.spheres() if sphere.part == part})
 
     def rows_of_part(self, part: int) -> list[int]:
         """A part's volumes may use several rows; all of them, never an average."""
-        return sorted({s.hitzone_row for s in self.spheres() if s.part == part})
+        return sorted({sphere.hitzone_row for sphere in self.spheres() if sphere.part == part})
 
     def inferred_columns(self) -> list[str]:
         """Columns whose name is an inference, not read out of the game."""
-        return [c for c in self.columns if self.column_provenance.get(c, "").startswith("inferred")]
+        return [
+            column
+            for column in self.columns
+            if self.column_provenance.get(column, "").startswith("inferred")
+        ]
 
     @classmethod
-    def read(cls, d: Doc | None) -> PartIntel:
-        if not d or not d.get("present"):
-            return cls(grid_reason=(d or {}).get("reason", "no parts block"))
-        g = d.get("grid") or {}
+    def read(cls, doc: Doc | None) -> PartIntel:
+        if not doc or not doc.get("present"):
+            return cls(grid_reason=(doc or {}).get("reason", "no parts block"))
+        grid = doc.get("grid") or {}
         return cls(
             present=True,
-            sets=tuple(HitboxSet.read(x) for x in d.get("sets", [])),
+            sets=tuple(HitboxSet.read(x) for x in doc.get("sets", [])),
             states=tuple(
-                GridState(_va(s.get("va")) or 0, tuple(tuple(r) for r in s.get("rows", [])))
-                for s in g.get("states", [])
+                GridState(
+                    _address(state.get("va")) or 0,
+                    tuple(tuple(row) for row in state.get("rows", [])),
+                )
+                for state in grid.get("states", [])
             ),
-            columns=tuple(g.get("columns") or hz.COLUMNS),
-            column_provenance=dict(g.get("column_provenance") or {}),
-            species_row=_va(g.get("species_row")),
-            state_table=_va(g.get("state_table")),
-            grid_reason="" if g.get("present") else str(g.get("reason", "")),
-            grid_note=str(g.get("note", "")),
-            unclassified_runs=int(d.get("unclassified_runs", 0)),
-            active_set_va=_va(d.get("active_set")),
-            sphere_table_field=_va(d.get("sphere_table_field")),
+            columns=tuple(grid.get("columns") or hz.COLUMNS),
+            column_provenance=dict(grid.get("column_provenance") or {}),
+            species_row=_address(grid.get("species_row")),
+            state_table=_address(grid.get("state_table")),
+            grid_reason="" if grid.get("present") else str(grid.get("reason", "")),
+            grid_note=str(grid.get("note", "")),
+            unclassified_runs=int(doc.get("unclassified_runs", 0)),
+            active_set_va=_address(doc.get("active_set")),
+            sphere_table_field=_address(doc.get("sphere_table_field")),
         )
 
 
@@ -1145,20 +1214,22 @@ class AttackSet:
 
     @property
     def bones(self) -> list[int]:
-        return sorted({s.bone for s in self.spheres if s.bone not in hz.MARKER_BONES})
+        return sorted(
+            {sphere.bone for sphere in self.spheres if sphere.bone not in hz.MARKER_BONES}
+        )
 
     def describe(self) -> str:
         return ", ".join(
-            f"bone{s.bone}{'/cap' if s.is_capsule else ''} r={s.radius:g}"
-            + (f" @{tuple(round(v) for v in s.a)}" if any(s.a) else "")
-            for s in self.spheres
+            f"bone{sphere.bone}{'/cap' if sphere.is_capsule else ''} r={sphere.radius:g}"
+            + (f" @{tuple(round(coordinate) for coordinate in sphere.a)}" if any(sphere.a) else "")
+            for sphere in self.spheres
         )
 
     @classmethod
-    def read(cls, d: Doc) -> AttackSet:
-        sp = tuple(HitSphere.read(x) for x in d.get("spheres", []))
-        rigged = d.get("rigged", any(s.bone not in hz.MARKER_BONES for s in sp))
-        return cls(int(d.get("index", 0)), _va(d.get("va")) or 0, sp, bool(rigged))
+    def read(cls, doc: Doc) -> AttackSet:
+        spheres = tuple(HitSphere.read(x) for x in doc.get("spheres", []))
+        rigged = doc.get("rigged", any(sphere.bone not in hz.MARKER_BONES for sphere in spheres))
+        return cls(int(doc.get("index", 0)), _address(doc.get("va")) or 0, spheres, bool(rigged))
 
 
 @dataclass(frozen=True)
@@ -1187,20 +1258,20 @@ class AttackRecord:
         return f"power {self.power}, element 0x{self.element:02X}, set {self.volume}"
 
     @classmethod
-    def read(cls, d: Doc) -> AttackRecord:
+    def read(cls, doc: Doc) -> AttackRecord:
         return cls(
-            int(d["id"]),
-            _va(d.get("va")) or 0,
-            int(d.get("power", 0)),
-            _va(d.get("element")) or 0,
-            int(d.get("volume", 0)),
-            int(d.get("kind", 0)),
-            _va(d.get("flags")) or 0,
-            int(d.get("angle", 0)),
-            _va(d.get("tag")) or 0,
-            int(d.get("u16_0c", 0)),
-            int(d.get("value_14", 0)),
-            bytes.fromhex(d["raw"]) if d.get("raw") else b"",
+            int(doc["id"]),
+            _address(doc.get("va")) or 0,
+            int(doc.get("power", 0)),
+            _address(doc.get("element")) or 0,
+            int(doc.get("volume", 0)),
+            int(doc.get("kind", 0)),
+            _address(doc.get("flags")) or 0,
+            int(doc.get("angle", 0)),
+            _address(doc.get("tag")) or 0,
+            int(doc.get("u16_0c", 0)),
+            int(doc.get("value_14", 0)),
+            bytes.fromhex(doc["raw"]) if doc.get("raw") else b"",
         )
 
 
@@ -1218,29 +1289,31 @@ class AttackTable:
     attacks: tuple[AttackRecord, ...] = ()
 
     def set(self, index: int) -> AttackSet | None:
-        return next((s for s in self.sets if s.index == index), None)
+        return next((attack_set for attack_set in self.sets if attack_set.index == index), None)
 
     def attack(self, id: int) -> AttackRecord | None:
         """By record id, not list position."""
-        return next((r for r in self.attacks if r.id == id), None)
+        return next((record for record in self.attacks if record.id == id), None)
 
     def volume_for(self, id: int) -> AttackSet | None:
-        r = self.attack(id)
-        return None if r is None else self.set(r.volume)
+        record = self.attack(id)
+        return None if record is None else self.set(record.volume)
 
     def attacks_using(self, set_index: int) -> list[AttackRecord]:
-        return [r for r in self.attacks if not r.is_blank and r.volume == set_index]
+        return [
+            record for record in self.attacks if not record.is_blank and record.volume == set_index
+        ]
 
     @classmethod
-    def read(cls, d: Doc) -> AttackTable:
+    def read(cls, doc: Doc) -> AttackTable:
         return cls(
-            _va(d.get("handle")) or 0,
-            _va(d.get("records")) or 0,
-            _va(d.get("volume_table")),
-            bool(d.get("primary")),
-            bool(d.get("rigged", True)),
-            tuple(AttackSet.read(x) for x in d.get("sets", [])),
-            tuple(AttackRecord.read(x) for x in d.get("attacks", [])),
+            _address(doc.get("handle")) or 0,
+            _address(doc.get("records")) or 0,
+            _address(doc.get("volume_table")),
+            bool(doc.get("primary")),
+            bool(doc.get("rigged", True)),
+            tuple(AttackSet.read(x) for x in doc.get("sets", [])),
+            tuple(AttackRecord.read(x) for x in doc.get("attacks", [])),
         )
 
 
@@ -1264,29 +1337,32 @@ class AttackIntel:
 
     @property
     def primary(self) -> AttackTable | None:
-        return next((t for t in self.tables if t.primary), self.tables[0] if self.tables else None)
+        return next(
+            (table for table in self.tables if table.primary),
+            self.tables[0] if self.tables else None,
+        )
 
     @property
     def sets(self) -> list[AttackSet]:
-        t = self.primary
-        return [] if t is None else list(t.sets)
+        table = self.primary
+        return [] if table is None else list(table.sets)
 
     @property
     def attacks(self) -> list[AttackRecord]:
-        t = self.primary
-        return [] if t is None else [r for r in t.attacks if not r.is_blank]
+        table = self.primary
+        return [] if table is None else [record for record in table.attacks if not record.is_blank]
 
     def set(self, index: int) -> AttackSet | None:
-        t = self.primary
-        return None if t is None else t.set(index)
+        table = self.primary
+        return None if table is None else table.set(index)
 
     def attack(self, id: int) -> AttackRecord | None:
-        t = self.primary
-        return None if t is None else t.attack(id)
+        table = self.primary
+        return None if table is None else table.attack(id)
 
     def capacity(self, set_index: int) -> int | None:
-        st = self.set(set_index)
-        return None if st is None else st.capacity
+        attack_set = self.set(set_index)
+        return None if attack_set is None else attack_set.capacity
 
     def id_offset(self, entity_species: int) -> int | None:
         """None for a species the overlay was not read for: never assume 0."""
@@ -1300,34 +1376,38 @@ class AttackIntel:
         off = 0 if entity_species is None else self.id_offset(entity_species)
         if off is None:
             return []
-        found = (self.attack(i + off) for i in literal_ids)
-        return [r for r in found if r is not None and not r.is_blank]
+        found = (self.attack(literal_id + off) for literal_id in literal_ids)
+        return [record for record in found if record is not None and not record.is_blank]
 
     def sets_for(self, literal_ids: Iterable[int], entity_species: int | None = None) -> list[int]:
-        return sorted({r.volume for r in self.records_for(literal_ids, entity_species)})
+        return sorted({record.volume for record in self.records_for(literal_ids, entity_species)})
 
     def attacks_using(self, set_index: int) -> list[AttackRecord]:
-        t = self.primary
-        return [] if t is None else t.attacks_using(set_index)
+        table = self.primary
+        return [] if table is None else table.attacks_using(set_index)
 
     @classmethod
-    def read(cls, d: Doc | None) -> AttackIntel:
-        if not d or not d.get("present"):
-            d = d or {}
+    def read(cls, doc: Doc | None) -> AttackIntel:
+        if not doc or not doc.get("present"):
+            doc = doc or {}
             return cls(
-                reason=str(d.get("reason", "no attacks block")), spawner=_va(d.get("spawner"))
+                reason=str(doc.get("reason", "no attacks block")),
+                spawner=_address(doc.get("spawner")),
             )
         return cls(
             present=True,
-            spawner=_va(d.get("spawner")),
-            join=str(d.get("join", "")),
-            join_provenance=str(d.get("join_provenance", "")),
-            id_offsets={int(k): int(v) for k, v in (d.get("id_offsets") or {}).items()},
-            field_provenance=dict(d.get("field_provenance") or {}),
-            tables=tuple(AttackTable.read(t) for t in d.get("tables", [])),
-            attack_sites=int(d.get("attack_sites", 0)),
-            attack_sites_uncredited=int(d.get("attack_sites_uncredited", 0)),
-            note=str(d.get("note", "")),
+            spawner=_address(doc.get("spawner")),
+            join=str(doc.get("join", "")),
+            join_provenance=str(doc.get("join_provenance", "")),
+            id_offsets={
+                int(attack_id): int(offset)
+                for attack_id, offset in (doc.get("id_offsets") or {}).items()
+            },
+            field_provenance=dict(doc.get("field_provenance") or {}),
+            tables=tuple(AttackTable.read(table) for table in doc.get("tables", [])),
+            attack_sites=int(doc.get("attack_sites", 0)),
+            attack_sites_uncredited=int(doc.get("attack_sites_uncredited", 0)),
+            note=str(doc.get("note", "")),
         )
 
 
@@ -1339,14 +1419,20 @@ class SpeciesIntel:
         self.doc = doc
         self.source = source
         self.host_species = int(doc.get("host_species", -1))
-        self._pairs = {(p.main, p.sub): p for p in map(PairIntel.read, doc.get("pairs", []))}
+        self._pairs = {
+            (pair.main, pair.sub): pair for pair in map(PairIntel.read, doc.get("pairs", []))
+        }
         census = doc.get("census") or {}
         self.has_census = bool(census.get("present"))
         self.census_reason = str(census.get("reason", ""))
         self.census_transitions = int(census.get("transitions", 0))
         self.has_static = bool((doc.get("static") or {}).get("present"))
         self.main_states: list[Doc] = list(doc.get("main_states") or [])
-        self.enumerated_mains = {int(m["main"]) for m in self.main_states if m.get("enumerated")}
+        self.enumerated_mains = {
+            int(main_state["main"])
+            for main_state in self.main_states
+            if main_state.get("enumerated")
+        }
         self.unattributed_effects: list[Doc] = list(doc.get("unattributed_effects") or [])
         self.overlay: Doc = dict(doc.get("overlay") or {})
         self.chain: Doc = dict(doc.get("chain") or {})
@@ -1359,8 +1445,8 @@ class SpeciesIntel:
 
     @classmethod
     def load(cls, path: str | Path) -> SpeciesIntel:
-        p = Path(path)
-        return cls(json.loads(p.read_text(encoding="utf-8")), str(p))
+        file_path = Path(path)
+        return cls(json.loads(file_path.read_text(encoding="utf-8")), str(file_path))
 
     def pair(self, main: int, sub: int) -> PairIntel | None:
         return self._pairs.get((main, sub))
@@ -1369,36 +1455,44 @@ class SpeciesIntel:
         return len(self._pairs)
 
     def __iter__(self) -> Iterator[PairIntel]:
-        return iter(p for _, p in sorted(self._pairs.items()))
+        return iter(pair for _, pair in sorted(self._pairs.items()))
 
     def pairs_with_effects(self) -> list[PairIntel]:
-        return [p for p in self if p.effects]
+        return [pair for pair in self if pair.effects]
 
     def budget_gated(self) -> list[PairIntel]:
-        return [p for p in self if p.budget.gated]
+        return [pair for pair in self if pair.budget.gated]
 
     def framed_effects(self) -> list[EffectRecipe]:
         """Every framed spawn, by frame: all unattributed, so the species' vocabulary rather
         than any one pair's."""
         out = [
-            EffectRecipe.read(s)
-            for u in self.unattributed_effects
-            for s in u.get("sites", [])
-            if s.get("frame") is not None
+            EffectRecipe.read(site)
+            for unattributed in self.unattributed_effects
+            for site in unattributed.get("sites", [])
+            if site.get("frame") is not None
         ]
         return sorted(out, key=lambda e: (e.frame or 0, e.id))
 
     def bindable(self, main: int, sub: int, override: bool = False) -> Bind:
         """Refuses only a pair the census measured as never entered (forced, it survives one
         tick) and, from static intel, a sub the main's dispatcher does not have."""
-        p = self.pair(main, sub)
-        if p is None:
+        pair = self.pair(main, sub)
+        if pair is None:
             if self.has_static and main in self.enumerated_mains:
-                n = next((m.get("sub_states") for m in self.main_states if m["main"] == main), None)
+                sub_states = next(
+                    (
+                        main_state.get("sub_states")
+                        for main_state in self.main_states
+                        if main_state["main"] == main
+                    ),
+                    None,
+                )
                 return Bind(
                     False,
                     BIND_NO_HANDLER,
-                    f"main {main} dispatches {n} sub_state(s) and {sub} is not one of them — "
+                    f"main {main} dispatches {sub_states} sub_state(s) and {sub} is not one of "
+                    "them — "
                     "act_set would land on nothing.",
                 )
             return Bind(
@@ -1408,7 +1502,7 @@ class SpeciesIntel:
                 "tables nor in the census.",
                 unverified=True,
             )
-        if p.handler is None:
+        if pair.handler is None:
             return Bind(
                 True,
                 BIND_NO_HANDLER,
@@ -1416,13 +1510,13 @@ class SpeciesIntel:
                 "nothing offline can say what it does.",
                 unverified=True,
             )
-        if p.never_entered:
+        if pair.never_entered:
             why = (
                 f"the census says the engine enters ({main},{sub}) ZERO times. Forced, it "
                 "survives exactly one tick — 411 of 411 did."
             )
             return Bind(override, BIND_NEVER_ENTERED, why, overridden=override)
-        if not p.measured:
+        if not pair.measured:
             extra = f" {self.census_reason}" if self.census_reason else ""
             return Bind(
                 True,
@@ -1431,41 +1525,48 @@ class SpeciesIntel:
                 f"UNKNOWN — not zero.{extra}",
                 unverified=True,
             )
-        if p.dwell_ticks and p.dwell_ticks < MIN_DWELL_TICKS:
+        if pair.dwell_ticks and pair.dwell_ticks < MIN_DWELL_TICKS:
             return Bind(
                 True,
                 BIND_SHORT_DWELL,
-                f"({main},{sub}) holds for only {p.dwell_ticks:.1f} ticks "
-                f"({p.dwell_ticks / 2:.1f} s at 2 Hz) even when the ENGINE picks it.",
+                f"({main},{sub}) holds for only {pair.dwell_ticks:.1f} ticks "
+                f"({pair.dwell_ticks / 2:.1f} s at 2 Hz) even when the ENGINE picks it.",
                 unverified=True,
             )
         return Bind(
             True,
             BIND_OK,
-            f"the engine entered ({main},{sub}) {p.entered} time(s) and held it "
-            f"{p.dwell_ticks:.1f} tick(s).",
+            f"the engine entered ({main},{sub}) {pair.entered} time(s) and held it "
+            f"{pair.dwell_ticks:.1f} tick(s).",
         )
 
     # the chain
 
     @property
     def has_chain(self) -> bool:
-        return bool(self.chain) and any(p.next is not None for p in self)
+        return bool(self.chain) and any(pair.next is not None for pair in self)
 
     @property
     def hubs(self) -> list[Pair]:
         """Where most hand-offs land: the brain picks again there."""
-        return [(int(m), int(s)) for m, s in self.chain.get("hubs", [])]
+        return [
+            (int(main_action), int(sub_action))
+            for main_action, sub_action in self.chain.get("hubs", [])
+        ]
 
     def successors(self, main: int, sub: int) -> list[Handoff]:
-        p = self.pair(main, sub)
-        return list(p.next or ()) if p is not None else []
+        pair = self.pair(main, sub)
+        return list(pair.next or ()) if pair is not None else []
 
     def predecessors(self, main: int, sub: int) -> list[PairIntel]:
-        p = self.pair(main, sub)
-        if p is None:
+        pair = self.pair(main, sub)
+        if pair is None:
             return []
-        return [q for q in (self.pair(*k) for k in p.prev) if q is not None]
+        return [
+            predecessor
+            for predecessor in (self.pair(*pair_key) for pair_key in pair.prev)
+            if predecessor is not None
+        ]
 
     def chain_from(self, main: int, sub: int, depth: int = 6) -> list[PairIntel]:
         """The pairs reachable by hand-offs, breadth first; hubs are terminals."""
@@ -1477,16 +1578,16 @@ class SpeciesIntel:
         order, frontier = [start], [start]
         for _ in range(depth):
             nxt = []
-            for p in frontier:
-                if (p.main, p.sub) in hubs and p is not start:
+            for pair in frontier:
+                if (pair.main, pair.sub) in hubs and pair is not start:
                     continue
-                for t in p.successors:
-                    q = self.pair(*t)
-                    if t in seen or q is None:
+                for target in pair.successors:
+                    successor = self.pair(*target)
+                    if target in seen or successor is None:
                         continue
-                    seen.add(t)
-                    order.append(q)
-                    nxt.append(q)
+                    seen.add(target)
+                    order.append(successor)
+                    nxt.append(successor)
             frontier = nxt
             if not frontier:
                 break
@@ -1494,19 +1595,24 @@ class SpeciesIntel:
 
     def entries(self) -> list[PairIntel]:
         """Handled pairs nothing hands to: the brain's entry points."""
-        return [p for p in self if p.handler is not None and not p.prev and p.next is not None]
+        return [
+            pair
+            for pair in self
+            if pair.handler is not None and not pair.prev and pair.next is not None
+        ]
 
     def pairs_hitting_with(
         self, set_index: int, entity_species: int | None = None
     ) -> list[PairIntel]:
         """Every pair whose handler spawns an attack that hits with volume set `set_index`."""
-        at = self.attacks
-        if not at.present:
+        attack_intel = self.attacks
+        if not attack_intel.present:
             return []
         return [
-            p
-            for p in self
-            if p.attack_ids and set_index in at.sets_for(p.attack_ids, entity_species)
+            pair
+            for pair in self
+            if pair.attack_ids
+            and set_index in attack_intel.sets_for(pair.attack_ids, entity_species)
         ]
 
 
@@ -1529,13 +1635,14 @@ class HostSummary:
         return self.pairs - self.timed
 
     @classmethod
-    def of(cls, si: SpeciesIntel) -> HostSummary:
+    def from_species_intel(cls, species_intel: SpeciesIntel) -> HostSummary:
+        """The summary of one host species' intel."""
         return cls(
-            si.host_species,
-            len(si),
-            sum(p.handler is not None for p in si),
-            sum(bool(p.tested_frames) for p in si),
-            len(si.budget_gated()),
-            len(si.pairs_with_effects()),
-            sum(not m.get("enumerated") for m in si.main_states),
+            species_intel.host_species,
+            len(species_intel),
+            sum(pair.handler is not None for pair in species_intel),
+            sum(bool(pair.tested_frames) for pair in species_intel),
+            len(species_intel.budget_gated()),
+            len(species_intel.pairs_with_effects()),
+            sum(not main_state.get("enumerated") for main_state in species_intel.main_states),
         )

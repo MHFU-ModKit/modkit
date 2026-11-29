@@ -36,13 +36,13 @@ class Gate(kit.Pages):
         super().__init__(page, kit.Empty(NO_AREA, ""))
         self.what = what
 
-    def check(self, ws: MapWorkspace, *, section: bool = True) -> bool:
+    def check(self, workspace: MapWorkspace, *, section: bool = True) -> bool:
         """The page when the game files are there and, with `section`, an area is loaded;
         else the empty state naming what is missing. True when the page shows."""
-        if ws.atlas is None:
-            why = plain(ws.data_error) or DATA_HINT
+        if workspace.atlas is None:
+            why = plain(workspace.data_error) or DATA_HINT
             return self.need(NO_DATA, why[:1].upper() + why[1:])
-        if section and (ws.scene is None or ws.session is None):
+        if section and (workspace.scene is None or workspace.session is None):
             return self.need(NO_AREA, f"Pick an area in the Areas panel to {self.what}.")
         return self.ready()
 
@@ -63,16 +63,16 @@ def fit(view: QListWidget, most: int = 5) -> None:
     view.setFixedHeight(rows + 2 * view.frameWidth() + 4)
 
 
-def image(t: TextureImage) -> QImage:
+def image(texture: TextureImage) -> QImage:
     """The slot's pixels as an image that owns its memory."""
-    h, w = t.rgba.shape[:2]
-    data = np.ascontiguousarray(t.rgba, np.uint8).tobytes()
-    return QImage(data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+    height, width = texture.rgba.shape[:2]
+    data = np.ascontiguousarray(texture.rgba, np.uint8).tobytes()
+    return QImage(data, width, height, 4 * width, QImage.Format.Format_RGBA8888).copy()
 
 
-def thumbnail(t: TextureImage, side: int) -> QPixmap:
+def thumbnail(texture: TextureImage, side: int) -> QPixmap:
     """The slot fitted into `side` x `side`, pixels kept sharp."""
-    return QPixmap.fromImage(image(t)).scaled(
+    return QPixmap.fromImage(image(texture)).scaled(
         side,
         side,
         Qt.AspectRatioMode.KeepAspectRatio,

@@ -27,28 +27,28 @@ from .conftest import CFG, FakeGame
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 
 
-def graph(m: Any) -> None:
+def graph(manifest: Any) -> None:
     """Six rules: two while charge plays (ranks 1, 2), two flinches (3, 4), a notice (5) and a
     part break (6)."""
     for name in ("stamp", "stamp_2", "flinch_head", "howl"):
-        m.moves[name] = Move(clip="walk")
-    b = m.behaviour
-    b.blocks["b1"] = Block("played_for", (260.0, 0.0), {"frames": 20}, next=["b2"])
-    b.blocks["b2"] = Block("cooldown", (460.0, 0.0), {"frames": 30}, play=["stamp"])
-    b.blocks["b3"] = Block("played_for", (260.0, 100.0), {"frames": 90}, play=["stamp_2"])
-    b.blocks["b4"] = Block("on_flinch", (260.0, 200.0), play=["stamp"], label="any flinch")
-    b.blocks["b5"] = Block("on_flinch", (260.0, 300.0), {"part": 1}, play=["flinch_head"])
-    b.blocks["b6"] = Block("on_noticed", (260.0, 400.0), next=["b7"])
-    b.blocks["b7"] = Block("force", (460.0, 400.0), play=["howl"], label="at once")
-    b.blocks["b8"] = Block("on_part_broken", (260.0, 500.0), {"part": 1}, play=["stamp"])
-    b.moves["charge"] = MoveNode((0.0, 0.0), ["b1", "b3"])
-    m.moves["charge"] = Move(clip="walk")
-    for k, name in enumerate(("stamp", "stamp_2", "flinch_head", "howl")):
-        b.moves[name] = MoveNode((900.0, 160.0 * k))
+        manifest.moves[name] = Move(clip="walk")
+    behaviour = manifest.behaviour
+    behaviour.blocks["b1"] = Block("played_for", (260.0, 0.0), {"frames": 20}, next=["b2"])
+    behaviour.blocks["b2"] = Block("cooldown", (460.0, 0.0), {"frames": 30}, play=["stamp"])
+    behaviour.blocks["b3"] = Block("played_for", (260.0, 100.0), {"frames": 90}, play=["stamp_2"])
+    behaviour.blocks["b4"] = Block("on_flinch", (260.0, 200.0), play=["stamp"], label="any flinch")
+    behaviour.blocks["b5"] = Block("on_flinch", (260.0, 300.0), {"part": 1}, play=["flinch_head"])
+    behaviour.blocks["b6"] = Block("on_noticed", (260.0, 400.0), next=["b7"])
+    behaviour.blocks["b7"] = Block("force", (460.0, 400.0), play=["howl"], label="at once")
+    behaviour.blocks["b8"] = Block("on_part_broken", (260.0, 500.0), {"part": 1}, play=["stamp"])
+    behaviour.moves["charge"] = MoveNode((0.0, 0.0), ["b1", "b3"])
+    manifest.moves["charge"] = Move(clip="walk")
+    for index, name in enumerate(("stamp", "stamp_2", "flinch_head", "howl")):
+        behaviour.moves[name] = MoveNode((900.0, 160.0 * index))
 
 
 @pytest.fixture
-def ws(workspace: MonsterWorkspace) -> MonsterWorkspace:
+def running_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     assert workspace.doc is not None
     workspace.doc.edit(graph)
     workspace.sync()
@@ -57,60 +57,62 @@ def ws(workspace: MonsterWorkspace) -> MonsterWorkspace:
 
 
 @pytest.fixture
-def game(ws: MonsterWorkspace) -> FakeGame:
-    g = FakeGame(ws.manifest)  # type: ignore[arg-type]
-    ws.read_brain = g
-    return g
+def game(running_workspace: MonsterWorkspace) -> FakeGame:
+    game = FakeGame(running_workspace.manifest)  # type: ignore[arg-type]
+    running_workspace.read_brain = game
+    return game
 
 
 @pytest.fixture
-def clock(ws: MonsterWorkspace) -> list[float]:
+def clock(running_workspace: MonsterWorkspace) -> list[float]:
     now = [100.0]
-    ws.watch.clock = lambda: now[0]
+    running_workspace.watch.clock = lambda: now[0]
     return now
 
 
 @pytest.fixture
-def panel(qtbot: Any, ws: MonsterWorkspace, game: FakeGame, clock: list[float]) -> BehaviourPanel:
-    studio = Studio([ws])
-    p = BehaviourPanel(ws, studio)
-    studio.listen(p.sync)
-    qtbot.addWidget(p)
-    p.resize(1100, 640)
-    p.show()
-    qtbot.waitExposed(p)
-    p.sync()
+def panel(
+    qtbot: Any, running_workspace: MonsterWorkspace, game: FakeGame, clock: list[float]
+) -> BehaviourPanel:
+    studio = Studio([running_workspace])
+    panel = BehaviourPanel(running_workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    panel.resize(1100, 640)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel.sync()
     qtbot.wait(20)
-    return p
+    return panel
 
 
-def rank(n: int) -> str:
-    return f"#{n}"
+def rank(place: int) -> str:
+    return f"#{place}"
 
 
-def titles(p: BehaviourPanel) -> list[str]:
-    nodes = [n for n in p.view.viewer.all_nodes() if not hasattr(n, "text_item")]
-    return [n.name for n in sorted(nodes, key=lambda n: n.xy_pos[1])]
+def titles(panel: BehaviourPanel) -> list[str]:
+    nodes = [node for node in panel.view.viewer.all_nodes() if not hasattr(node, "text_item")]
+    return [node.name for node in sorted(nodes, key=lambda node: node.xy_pos[1])]
 
 
-def poll(qtbot: Any, p: BehaviourPanel, clock: list[float], until: Callable[[], bool]) -> None:
+def poll(qtbot: Any, panel: BehaviourPanel, clock: list[float], until: Callable[[], bool]) -> None:
     """Ticks the panel a second apart until `until`; the read comes back from a worker."""
 
     def step() -> bool:
         clock[0] += 1.0
-        p._tick()
+        panel._tick()
         return until()
 
     qtbot.waitUntil(step, timeout=3000)
 
 
-def watch(qtbot: Any, p: BehaviourPanel, clock: list[float]) -> None:
-    QTest.mouseClick(p.watch, LEFT, NONE)
-    poll(qtbot, p, clock, lambda: p.ws.fires is not None)
+def watch(qtbot: Any, panel: BehaviourPanel, clock: list[float]) -> None:
+    QTest.mouseClick(panel.watch, LEFT, NONE)
+    poll(qtbot, panel, clock, lambda: panel.ws.fires is not None)
 
 
-def scope(qtbot: Any, p: BehaviourPanel, key: str) -> None:
-    out = p.outline
+def scope(qtbot: Any, panel: BehaviourPanel, key: str) -> None:
+    out = panel.outline
     QTest.mouseClick(out.viewport(), LEFT, NONE, out.visualItemRect(out.item_of(key)).center())
     qtbot.wait(40)
 
@@ -118,7 +120,7 @@ def scope(qtbot: Any, p: BehaviourPanel, key: str) -> None:
 def test_nothing_is_marked_until_the_toggle_is_on(panel: BehaviourPanel, game: FakeGame) -> None:
     assert not panel.watch.isChecked() and panel.live.text() == ""
     assert not panel.ticker.isActive()
-    assert all("×" not in t for t in titles(panel))
+    assert all("×" not in title for title in titles(panel))
     assert panel.outline.width() == triggers.WIDTH and game.calls == []
     assert panel.fit.width() <= panel.fit.sizeHint().width() + 4, "the buttons keep their size"
     assert panel.watch.toolTip() and kit.missing_tips(panel) == []
@@ -144,11 +146,11 @@ def test_a_tab_hidden_polls_nothing(
     watch(qtbot, panel, clock)
     panel.hide()
     qtbot.wait(100)  # a read in flight comes back
-    n = len(game.calls)
+    call_count = len(game.calls)
     for _ in range(5):
         clock[0] += 2.0
         qtbot.wait(30)
-    assert not panel.ticker.isActive() and len(game.calls) == n
+    assert not panel.ticker.isActive() and len(game.calls) == call_count
 
 
 def test_it_reads_at_most_once_a_second_whatever_the_ticks(
@@ -170,7 +172,7 @@ def test_a_trigger_view_marks_every_frame_and_quiets_what_never_fired(
     game.fired = [0, 0, 7, 0, 0, 0]
     watch(qtbot, panel, clock)
     scope(qtbot, panel, "on_flinch")
-    assert [t.rsplit(" \u00b7 ", 1)[1] for t in titles(panel)] == ["7\u00d7", "0\u00d7"]
+    assert [title.rsplit(" \u00b7 ", 1)[1] for title in titles(panel)] == ["7\u00d7", "0\u00d7"]
     assert titles(panel)[0] == f"{rank(3)} \u00b7 any flinch \u00b7 7\u00d7"
     frames = panel.view._backdrops
     assert frames["frame:3"].view.text_color != frames["frame:4"].view.text_color
@@ -182,7 +184,7 @@ def test_in_order_marks_every_rule_and_the_status_says_the_tick(
 ) -> None:
     game.fired, game.ticks = [1, 2, 3, 4, 5, 6], 4321
     watch(qtbot, panel, clock)
-    assert [t.rsplit(" · ", 1)[1] for t in titles(panel)] == [
+    assert [title.rsplit(" · ", 1)[1] for title in titles(panel)] == [
         "1×",
         "2×",
         "3×",
@@ -196,8 +198,8 @@ def test_in_order_marks_every_rule_and_the_status_says_the_tick(
 def test_a_long_title_is_cut_before_its_mark_never_through_it(
     qtbot: Any, panel: BehaviourPanel, game: FakeGame, clock: list[float]
 ) -> None:
-    def note(m: Manifest) -> None:
-        m.behaviour.blocks["b4"].label = "a note that goes on and on and on " * 6
+    def note(manifest: Manifest) -> None:
+        manifest.behaviour.blocks["b4"].label = "a note that goes on and on and on " * 6
 
     panel.ws.doc.edit(note)  # type: ignore[union-attr]
     panel.ws.refresh()
@@ -260,8 +262,8 @@ def test_a_game_running_other_rules_shows_no_marks_and_says_so(
     game.fired = [1, 2, 3, 4, 5, 6]
     watch(qtbot, panel, clock)
 
-    def edit(m: Manifest) -> None:
-        m.behaviour.blocks["b2"].params["frames"] = 31
+    def edit(manifest: Manifest) -> None:
+        manifest.behaviour.blocks["b2"].params["frames"] = 31
 
     panel.ws.doc.edit(edit)  # type: ignore[union-attr]
     panel.ws.refresh()
@@ -269,7 +271,7 @@ def test_a_game_running_other_rules_shows_no_marks_and_says_so(
     poll(qtbot, panel, clock, lambda: panel.ws.watch.status == rg.OTHER_BUILD)
     assert panel.ws.fires is None and panel.live.text() == rg.OTHER_BUILD
     assert panel.live.level == "warning"
-    assert all("×" not in t for t in titles(panel))
+    assert all("×" not in title for title in titles(panel))
     assert panel.outline.item_of("on_flinch").data(triggers.FIRED) == ""
 
 

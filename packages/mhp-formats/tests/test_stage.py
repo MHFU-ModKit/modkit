@@ -31,10 +31,13 @@ from mhp_formats.pac import Pac
 def _floor() -> list[Tri]:
     """Two quads of floor over x 100..1400, z 100..900, plus one wall."""
     out = []
-    for x0 in (100.0, 750.0):
-        a, b = (x0, 10.0, 100.0), (x0 + 650.0, 10.0, 100.0)
-        c, d = (x0 + 650.0, 10.0, 900.0), (x0, 10.0, 900.0)
-        out += [Tri.from_verts(a, d, c, TriFlags(1, 3, 1)), Tri.from_verts(a, c, b)]
+    for x_start in (100.0, 750.0):
+        first_corner, second_corner = (x_start, 10.0, 100.0), (x_start + 650.0, 10.0, 100.0)
+        third_corner, fourth_corner = (x_start + 650.0, 10.0, 900.0), (x_start, 10.0, 900.0)
+        out += [
+            Tri.from_verts(first_corner, fourth_corner, third_corner, TriFlags(1, 3, 1)),
+            Tri.from_verts(first_corner, third_corner, second_corner),
+        ]
     wall = Tri.from_verts((1200.0, 0.0, 300.0), (1200.0, 800.0, 300.0), (1200.0, 0.0, 700.0))
     return [*out, replace(wall, flags=TriFlags(0, 10, 0x0103))]
 
@@ -66,11 +69,11 @@ def test_offsets():
     stage = _stage()
     data = stage.to_bytes()
     table = stage.table()
-    assert table == [struct.unpack_from("<2I", data, 4 + 8 * k) for k in range(7)]
+    assert table == [struct.unpack_from("<2I", data, 4 + 8 * index) for index in range(7)]
     assert table[2] == (0, 0)
     coll, _ = table[5]
-    for (at, size), hits in zip(stage.collision.table(), stage.collision.chunks, strict=True):
-        chunk = data[coll + at : coll + at + size]
+    for (offset, size), hits in zip(stage.collision.table(), stage.collision.chunks, strict=True):
+        chunk = data[coll + offset : coll + offset + size]
         assert chunk == hits.to_bytes()
         assert struct.unpack_from("<I", chunk, GRID_POINTER)[0] == GRID_AT - BASE
         assert struct.unpack_from("<I", chunk, TRIS_POINTER)[0] == hits.tri_offset - BASE
@@ -120,15 +123,25 @@ def test_environment():
 def test_hits_layout():
     hits = build_hits(_floor())
     data = hits.to_bytes()
-    size, cx, cz, nx, nz, ox, oz, grid, tris = struct.unpack_from("<I4I2i2I", data, 4)
+    size, cell_x, cell_z, grid_x, grid_z, origin_x, origin_z, grid, tris = struct.unpack_from(
+        "<I4I2i2I", data, 4
+    )
     assert data[:4] == b"HITS" and size == len(data)
-    assert (cx, cz, nx, nz, ox, oz, grid) == (501, 501, 3, 2, 0, 0, 0x20)
+    assert (cell_x, cell_z, grid_x, grid_z, origin_x, origin_z, grid) == (
+        501,
+        501,
+        3,
+        2,
+        0,
+        0,
+        0x20,
+    )
     assert tris == len(data) - 8 - 56 * 5
     heads = struct.unpack_from("<6I", data, 0x28)
     assert heads[0] == 0x20 + 4 * 6 and list(heads) == hits.heads()
     assert hits.tri_offset == 8 + tris
     first = struct.unpack_from(f"<{len(hits.cells[0]) + 1}I", data, 8 + heads[0])
-    assert list(first) == [t * 56 for t in hits.cells[0]] + [TERM]
+    assert list(first) == [tri_index * 56 for tri_index in hits.cells[0]] + [TERM]
     assert Hits.from_bytes(data) == hits
 
 
@@ -178,10 +191,10 @@ def test_hits_unbuildable():
 
 
 def test_tri():
-    t = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
-    assert t.normal == (0.0, 1.0, 0.0) and t.plane_d == 0.0 and not t.vertical()
-    s = Tri.from_verts((0.1, 0.2, 0.3), (1.1, 0.2, 0.3), (0.1, 1.2, 0.3))
-    assert s.v0 == struct.unpack("<3f", struct.pack("<3f", 0.1, 0.2, 0.3))
+    tri = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
+    assert tri.normal == (0.0, 1.0, 0.0) and tri.plane_d == 0.0 and not tri.vertical()
+    slanted = Tri.from_verts((0.1, 0.2, 0.3), (1.1, 0.2, 0.3), (0.1, 1.2, 0.3))
+    assert slanted.v0 == struct.unpack("<3f", struct.pack("<3f", 0.1, 0.2, 0.3))
     assert _floor()[-1].vertical()
     with pytest.raises(ValueError):
         Tri.from_verts((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (2.0, 2.0, 2.0))
@@ -205,7 +218,7 @@ def test_grid_check():
     hits = build_hits(_floor())
     assert hits.grid_check() == (sum(map(len, hits.cells)), 0, 0, 0, 0)
     wall = 4
-    hits.cells = [[t for t in run if t != wall] for run in hits.cells]
+    hits.cells = [[tri_index for tri_index in run if tri_index != wall] for run in hits.cells]
     hits.cells[0].append(3)
     check = hits.grid_check()
     assert (check.missing, check.missing_vertical, check.extra, check.unlisted) == (2, 2, 1, 1)

@@ -54,35 +54,38 @@ class Side:
         self.code = Code(mem, text)
         starts = _starts(self.code)
         self.functions = tuple(
-            Function(a, b, _words(self.code, range(a, b)))
-            for a, b in zip(starts, (*starts[1:], text.stop), strict=True)
+            Function(start, stop, _words(self.code, range(start, stop)))
+            for start, stop in zip(starts, (*starts[1:], text.stop), strict=True)
         )
-        self.starts = {f.start: f for f in self.functions}
-        self._order = [f.start for f in self.functions]
+        self.starts = {function.start: function for function in self.functions}
+        self._order = [function.start for function in self.functions]
 
     @property
     def text(self) -> range:
         return self.code.text
 
-    def at(self, va: int) -> Function | None:
-        """The function holding `va`."""
-        if va not in self.text:
+    def function_at(self, address: int) -> Function | None:
+        """The function holding `address`."""
+        if address not in self.text:
             return None
-        return self.functions[bisect.bisect_right(self._order, va) - 1]
+        return self.functions[bisect.bisect_right(self._order, address) - 1]
 
-    def calls(self, fn: Function) -> Iterator[tuple[int, int]]:
+    def calls(self, function: Function) -> Iterator[tuple[int, int]]:
         """(offset, target) of each jal, and of each j that leaves the function."""
-        for ins in self.code.span(range(fn.start, fn.stop)):
+        for ins in self.code.span(range(function.start, function.stop)):
             if ins.uniqueId == InstrId.cpu_jal or ins.uniqueId == InstrId.cpu_j:
                 target = ins.getInstrIndexAsVram()
-                if ins.uniqueId == InstrId.cpu_jal or not fn.start <= target < fn.stop:
-                    yield ins.vram - fn.start, target
+                if ins.uniqueId == InstrId.cpu_jal or not function.start <= target < function.stop:
+                    yield ins.vram - function.start, target
 
-    def pairs(self, fn: Function) -> dict[tuple[int, int], int]:
+    def pairs(self, function: Function) -> dict[tuple[int, int], int]:
         """(lui offset, lo offset) -> the address each lui/lo pair in the function forms."""
-        lo = bisect.bisect_left(self._pairs_lo, fn.start)
-        hi = bisect.bisect_left(self._pairs_lo, fn.stop)
-        return {(p.hi - fn.start, p.lo - fn.start): p.value for p in self._pairs[lo:hi]}
+        low = bisect.bisect_left(self._pairs_lo, function.start)
+        high = bisect.bisect_left(self._pairs_lo, function.stop)
+        return {
+            (pair.hi - function.start, pair.lo - function.start): pair.value
+            for pair in self._pairs[low:high]
+        }
 
     @cached_property
     def _pairs(self) -> tuple[Pair, ...]:
@@ -90,29 +93,40 @@ class Side:
 
     @cached_property
     def _pairs_lo(self) -> list[int]:
-        return [p.lo for p in self._pairs]
+        return [pair.lo for pair in self._pairs]
 
 
-def align(jp: Side, eu: Side) -> dict[int, Match]:
+def align(jp_side: Side, eu_side: Side) -> dict[int, Match]:
     """JP function start -> its match: identical code in the same order, then the same place
     in a stretch that changed between two such runs."""
-    a, b = jp.functions, eu.functions
+    jp_functions, eu_functions = jp_side.functions, eu_side.functions
     out: dict[int, Match] = {}
-    ops = SequenceMatcher(None, [f.key for f in a], [f.key for f in b], autojunk=False)
-    for tag, i0, i1, j0, j1 in ops.get_opcodes():
+    ops = SequenceMatcher(
+        None,
+        [function.key for function in jp_functions],
+        [function.key for function in eu_functions],
+        autojunk=False,
+    )
+    for tag, jp_start, jp_stop, eu_start, eu_stop in ops.get_opcodes():
         if tag == "equal":
-            for f, g in zip(a[i0:i1], b[j0:j1], strict=True):
-                out[f.start] = Match(f.start, g.start, "exact")
-        elif tag == "replace" and i1 - i0 == j1 - j0:
-            for f, g in zip(a[i0:i1], b[j0:j1], strict=True):
-                r = similarity(f, g)
-                if r > MIN_RATIO:
-                    out[f.start] = Match(f.start, g.start, "order", round(r, 3))
+            for jp_function, eu_function in zip(
+                jp_functions[jp_start:jp_stop], eu_functions[eu_start:eu_stop], strict=True
+            ):
+                out[jp_function.start] = Match(jp_function.start, eu_function.start, "exact")
+        elif tag == "replace" and jp_stop - jp_start == eu_stop - eu_start:
+            for jp_function, eu_function in zip(
+                jp_functions[jp_start:jp_stop], eu_functions[eu_start:eu_stop], strict=True
+            ):
+                ratio = similarity(jp_function, eu_function)
+                if ratio > MIN_RATIO:
+                    out[jp_function.start] = Match(
+                        jp_function.start, eu_function.start, "order", round(ratio, 3)
+                    )
     return out
 
 
-def similarity(f: Function, g: Function) -> float:
-    return SequenceMatcher(None, f.words, g.words, autojunk=False).ratio()
+def similarity(jp_function: Function, eu_function: Function) -> float:
+    return SequenceMatcher(None, jp_function.words, eu_function.words, autojunk=False).ratio()
 
 
 def _ends_flow(ins: Instruction) -> bool:
@@ -125,43 +139,47 @@ def _starts(code: Code) -> list[int]:
     starts = set(code.entries)
     labels = code.labels
     ins = list(code)
-    for k, i in enumerate(ins):
-        if not _ends_flow(i):
+    for index, instruction in enumerate(ins):
+        if not _ends_flow(instruction):
             continue
-        n = k + 2
-        while n < len(ins) and ins[n].isNop():
-            n += 1
-        if n < len(ins) and ins[n].vram not in labels:
-            starts.add(ins[n].vram)
+        cursor = index + 2
+        while cursor < len(ins) and ins[cursor].isNop():
+            cursor += 1
+        if cursor < len(ins) and ins[cursor].vram not in labels:
+            starts.add(ins[cursor].vram)
     return sorted(starts)
 
 
-def _words(code: Code, fn: range) -> tuple[int, ...]:
+def _words(code: Code, function_range: range) -> tuple[int, ...]:
     """The function's words with the fields relocation changes masked: every `lui` immediate,
     the immediate of an instruction based on a `lui` register (or on a sum with one), jal
     targets, and j targets outside the function (inside, the offset from the start)."""
-    hi: set[object] = set()
+    lui_registers: set[object] = set()
     out = []
-    for ins in code.span(fn):
-        w, u = ins.getRaw(), ins.uniqueId
-        if u == InstrId.cpu_jal:
-            w &= ~_TARGET
-        elif u == InstrId.cpu_j:
-            t = ins.getInstrIndexAsVram()
-            w = w & ~_TARGET | ((t - fn.start) >> 2 if t in fn else _TARGET)
-        elif u == InstrId.cpu_lui or (
+    for ins in code.span(function_range):
+        word, unique_id = ins.getRaw(), ins.uniqueId
+        if unique_id == InstrId.cpu_jal:
+            word &= ~_TARGET
+        elif unique_id == InstrId.cpu_j:
+            target = ins.getInstrIndexAsVram()
+            word = word & ~_TARGET | (
+                (target - function_range.start) >> 2 if target in function_range else _TARGET
+            )
+        elif unique_id == InstrId.cpu_lui or (
             ins.hasOperandAlias(OperandType.cpu_immediate)
             and ins.hasOperandAlias(OperandType.cpu_rs)
-            and ins.rs in hi
+            and ins.rs in lui_registers
         ):
-            w &= ~_IMM
+            word &= ~_IMM
         dest = ins.getDestinationGpr()
-        if u == InstrId.cpu_lui:
-            hi.add(ins.rt)
+        if unique_id == InstrId.cpu_lui:
+            lui_registers.add(ins.rt)
         elif dest is not None:
-            if u == InstrId.cpu_addu and (ins.rs in hi or ins.rt in hi):
-                hi.add(dest)
+            if unique_id == InstrId.cpu_addu and (
+                ins.rs in lui_registers or ins.rt in lui_registers
+            ):
+                lui_registers.add(dest)
             else:
-                hi.discard(dest)
-        out.append(w & 0xFFFFFFFF)
+                lui_registers.discard(dest)
+        out.append(word & 0xFFFFFFFF)
     return tuple(out)

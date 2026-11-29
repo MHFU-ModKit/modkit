@@ -36,7 +36,7 @@ class Memory:
 store: Store = Memory()
 
 
-def use(s: Store) -> None:
-    """Settings come from `s` from now on."""
+def use(new_store: Store) -> None:
+    """Settings come from `new_store` from now on."""
     global store
-    store = s
+    store = new_store

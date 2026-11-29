@@ -39,9 +39,9 @@ HANDLER = code(
 
 
 def test_gates():
-    g = phases.gates(HANDLER, BASE)
-    assert (g.reached, g.crosses, g.clip_done, g.budget) == ((60.0,), (), 1, 1)
-    assert g.phase_stores == (BASE + 8,) and g.ends_on == "clip+cursor"
+    gates = phases.gates(HANDLER, BASE)
+    assert (gates.reached, gates.crosses, gates.clip_done, gates.budget) == ((60.0,), (), 1, 1)
+    assert gates.phase_stores == (BASE + 8,) and gates.ends_on == "clip+cursor"
     assert phases.Gates((), (), 0, 2, ()).ends_on == "budget"
     assert phases.Gates((), (None,), 0, 0, ()).ends_on == "cursor"
 
@@ -53,12 +53,12 @@ def test_budget_seeds():
 def test_game(game):
     ends = {}
     for species in files.EM_SPECIES:
-        ms = Moveset(game.em(species))
-        for pair in ms.pairs.values():
+        moveset = Moveset(game.species_overlay(species))
+        for pair in moveset.pairs.values():
             if pair.handler is not None:
-                g = phases.gates(ms.code, pair.handler)
-                ends[g.ends_on] = ends.get(g.ends_on, 0) + 1
+                gates = phases.gates(moveset.code, pair.handler)
+                ends[gates.ends_on] = ends.get(gates.ends_on, 0) + 1
     assert ends["clip+cursor"] > ends["budget"] > 0
-    ms = Moveset(game.em(75))
-    assert phases.budget_seeds(ms.code, ms.pairs[2, 16].handler) == (150,)
-    assert phases.budget_seeds(ms.code, ms.pairs[2, 24].handler) == ()
+    moveset = Moveset(game.species_overlay(75))
+    assert phases.budget_seeds(moveset.code, moveset.pairs[2, 16].handler) == (150,)
+    assert phases.budget_seeds(moveset.code, moveset.pairs[2, 24].handler) == ()

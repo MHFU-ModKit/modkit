@@ -23,7 +23,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
-from .opcodes import Op, Ref, derived_count, operands, slot
+from .opcodes import Opcode, Ref, derived_count, operands, slot
 
 _NEW = re.compile(r"n(\d+)")
 MAX_LIST = 256
@@ -52,7 +52,7 @@ Entry = str | External | None
 
 @dataclass
 class Insn:
-    op: Op
+    op: Opcode
     args: dict[str, Value]
     id: str = ""
     pc: int | None = None
@@ -83,7 +83,7 @@ class Arm:
 
 @dataclass
 class Block:
-    op: Op
+    op: Opcode
     args: dict[str, Value]
     """The opener's operands without the derived `n`."""
     head: list[Node]
@@ -98,7 +98,7 @@ class Block:
 
     @property
     def count(self) -> int | None:
-        return derived_count(self.op.shape, [a.sub for a in self.arms])
+        return derived_count(self.op.shape, [arm.sub for arm in self.arms])
 
 
 Node = Insn | Block
@@ -149,32 +149,34 @@ class Header:
 Item = Routine | Table | Data | Blob | Header
 
 
-def refs(n: Node) -> tuple[Ref, ...]:
+def refs(node: Node) -> tuple[Ref, ...]:
     """The list entries a node names; an operand that is a Sym is left out."""
-    return n.op.refs(n.args) if isinstance(n, Insn) else n.op.refs(n.args, 0)
+    return node.op.refs(node.args) if isinstance(node, Insn) else node.op.refs(node.args, 0)
 
 
-def labels(n: Node) -> list[tuple[str, Sym, Ref]]:
+def labels(node: Node) -> list[tuple[str, Sym, Ref]]:
     """The labels on an instruction's `@list` operands: the operand, the label and the Ref its
     list entry will have, at index 0."""
-    if not isinstance(n, Insn) or not any(isinstance(v, Sym) for v in n.args.values()):
+    if not isinstance(node, Insn) or not any(
+        isinstance(value, Sym) for value in node.args.values()
+    ):
         return []
-    args = {k: 0 if isinstance(v, Sym) else v for k, v in n.args.items()}
-    tagged = [o.name for o in operands(n.op.plain_layout(args)) if o.ref]
+    args = {name: 0 if isinstance(value, Sym) else value for name, value in node.args.items()}
+    tagged = [operand.name for operand in operands(node.op.plain_layout(args)) if operand.ref]
     out = []
-    for name, ref in zip(tagged, n.op.refs(args)[len(n.op.fixed) :], strict=True):
-        if isinstance(sym := n.args[name], Sym):
+    for name, ref in zip(tagged, node.op.refs(args)[len(node.op.fixed) :], strict=True):
+        if isinstance(sym := node.args[name], Sym):
             out.append((name, sym, ref))
     return out
 
 
 def walk(nodes: Iterable[Node]) -> Iterator[Located]:
     """Every node and arm under `nodes`, in source order."""
-    for n in nodes:
-        yield n
-        if isinstance(n, Block):
-            yield from walk(n.head)
-            for arm in n.arms:
+    for node in nodes:
+        yield node
+        if isinstance(node, Block):
+            yield from walk(node.head)
+            for arm in node.arms:
                 yield arm
                 yield from walk(arm.body)
 
@@ -183,41 +185,41 @@ class Index:
     """A program's nodes by address and by id, built once: an edit changes the tree, so build
     another after it."""
 
-    def __init__(self, p: Program) -> None:
+    def __init__(self, program: Program) -> None:
         self._at: dict[int, list[Located]] = {}
         self._ending: dict[int, Node] = {}
         self._node: dict[str, Located] = {}
         self._routine: dict[str, Routine] = {}
         self._home: dict[str, list[Node]] = {}
-        for r in p.routines():
-            self._add(r, r.body)
+        for routine in program.routines():
+            self._add(routine, routine.body)
 
-    def _add(self, r: Routine, nodes: list[Node]) -> None:
-        for n in nodes:
-            self._see(r, n, nodes)
-            if isinstance(n, Block):
-                self._add(r, n.head)
-                for arm in n.arms:
-                    self._see(r, arm, None)
-                    self._add(r, arm.body)
+    def _add(self, routine: Routine, nodes: list[Node]) -> None:
+        for node in nodes:
+            self._see(routine, node, nodes)
+            if isinstance(node, Block):
+                self._add(routine, node.head)
+                for arm in node.arms:
+                    self._see(routine, arm, None)
+                    self._add(routine, arm.body)
 
-    def _see(self, r: Routine, n: Located, home: list[Node] | None) -> None:
-        if n.pc is not None:
-            self._at.setdefault(n.pc, []).append(n)
-        if isinstance(n, Block) and n.close is not None:
-            self._at.setdefault(n.close, []).append(n)
-        if isinstance(n, Insn) and n.op.resume and n.pc is not None:
-            self._ending.setdefault(n.pc + n.length, n)
-        if n.id:
-            self._node[n.id] = n
-            self._routine[n.id] = r
+    def _see(self, routine: Routine, node: Located, home: list[Node] | None) -> None:
+        if node.pc is not None:
+            self._at.setdefault(node.pc, []).append(node)
+        if isinstance(node, Block) and node.close is not None:
+            self._at.setdefault(node.close, []).append(node)
+        if isinstance(node, Insn) and node.op.resume and node.pc is not None:
+            self._ending.setdefault(node.pc + node.length, node)
+        if node.id:
+            self._node[node.id] = node
+            self._routine[node.id] = routine
             if home is not None:
-                self._home[n.id] = home
+                self._home[node.id] = home
 
     def __contains__(self, nid: str) -> bool:
         return nid in self._node
 
-    def at(self, pc: int) -> tuple[Located, ...]:
+    def starting_at(self, pc: int) -> tuple[Located, ...]:
         """What starts at the native address `pc`: an instruction, a block's opener or a
         marker; a block's closing marker answers with its block."""
         return tuple(self._at.get(pc, ()))
@@ -254,31 +256,31 @@ class Program:
     """The native region's SHA-1, hex."""
 
     def routines(self) -> list[Routine]:
-        return [i for i in self.items if isinstance(i, Routine)]
+        return [item for item in self.items if isinstance(item, Routine)]
 
     def headers(self) -> list[Header]:
-        return [i for i in self.items if isinstance(i, Header)]
+        return [item for item in self.items if isinstance(item, Header)]
 
     def item(self, name: str) -> Routine | Table | Data | Header:
-        for i in self.items:
-            if not isinstance(i, Blob) and (i.name == name):
-                return i
+        for item in self.items:
+            if not isinstance(item, Blob) and (item.name == name):
+                return item
         raise KeyError(name)
 
     def nodes(self) -> Iterator[Located]:
-        for r in self.routines():
-            yield from walk(r.body)
+        for routine in self.routines():
+            yield from walk(routine.body)
 
-    def at(self, pc: int) -> tuple[Located, ...]:
-        """`Index.at` on a fresh index; build an `Index` to look up many."""
-        return Index(self).at(pc)
+    def starting_at(self, pc: int) -> tuple[Located, ...]:
+        """`Index.starting_at` on a fresh index; build an `Index` to look up many."""
+        return Index(self).starting_at(pc)
 
     def ending_at(self, pc: int) -> Node | None:
         """`Index.ending_at` on a fresh index."""
         return Index(self).ending_at(pc)
 
     def tables(self) -> dict[str, Table]:
-        return {t.name: t for t in self.items if isinstance(t, Table)}
+        return {table.name: table for table in self.items if isinstance(table, Table)}
 
     def entry(
         self, header: Header, ref: Ref, tables: Mapping[str, Table] | None = None
@@ -301,28 +303,33 @@ class Program:
         """The names of the headers that run each routine: the routines in their lists, and
         what those goto, call and walk to; a label names its routine directly."""
         named = {
-            r.name: [x for n in walk(r.body) if isinstance(n, Insn | Block) for x in refs(n)]
-            for r in self.routines()
+            routine.name: [
+                x
+                for node in walk(routine.body)
+                if isinstance(node, Insn | Block)
+                for x in refs(node)
+            ]
+            for routine in self.routines()
         }
         linked = {
-            r.name: [
+            routine.name: [
                 sym.label
-                for n in walk(r.body)
-                if isinstance(n, Insn)
-                for _, sym, ref in labels(n)
+                for node in walk(routine.body)
+                if isinstance(node, Insn)
+                for _, sym, ref in labels(node)
                 if ref.kind != "route" and sym.label in named
             ]
-            for r in self.routines()
+            for routine in self.routines()
         }
         tables = self.tables()
         out: dict[str, list[str]] = {name: [] for name in named}
-        for h in self.headers():
+        for header in self.headers():
             todo = [
-                s
-                for f, t in enumerate(h.fields)
-                if isinstance(t, str) and slot(f).kind != "data"
-                for s in tables[t].slots
-                if isinstance(s, str) and s in named
+                slot_name
+                for field_index, table_name in enumerate(header.fields)
+                if isinstance(table_name, str) and slot(field_index).kind != "data"
+                for slot_name in tables[table_name].slots
+                if isinstance(slot_name, str) and slot_name in named
             ]
             seen: set[str] = set()
             while todo:
@@ -330,15 +337,17 @@ class Program:
                 if name in seen:
                     continue
                 seen.add(name)
-                out[name].append(h.name)
+                out[name].append(header.name)
                 todo += linked[name]
                 for ref in named[name]:
-                    nxt = self.entry(h, ref, tables)
+                    nxt = self.entry(header, ref, tables)
                     if ref.kind != "route" and nxt is not None and nxt in named:
                         todo.append(nxt)
-        return {k: tuple(v) for k, v in out.items()}
+        return {name: tuple(reached) for name, reached in out.items()}
 
     def fresh(self, extra: Iterable[Located] = ()) -> str:
         """An id no node has: `n<k>`, one past the highest in use, in the program or `extra`."""
-        used = (int(m[1]) for n in (*self.nodes(), *extra) if (m := _NEW.fullmatch(n.id)))
+        used = (
+            int(match[1]) for node in (*self.nodes(), *extra) if (match := _NEW.fullmatch(node.id))
+        )
         return f"n{max(used, default=-1) + 1}"

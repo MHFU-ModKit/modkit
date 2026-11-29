@@ -55,22 +55,25 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
 
 
 def test_bearing(lib: ctypes.CDLL) -> None:
-    for k in range(360):
-        dx, dz = math.sin(math.radians(k + 0.3)) * 500, math.cos(math.radians(k + 0.3)) * 500
-        want = round(math.atan2(dx, dz) / math.tau * TURN) % TURN
-        got = lib.mhfu_steer_bearing(dx, dz)
-        assert abs((got - want + TURN // 2) % TURN - TURN // 2) <= 1, k
+    for degrees in range(360):
+        delta_x, delta_z = (
+            math.sin(math.radians(degrees + 0.3)) * 500,
+            math.cos(math.radians(degrees + 0.3)) * 500,
+        )
+        want = round(math.atan2(delta_x, delta_z) / math.tau * TURN) % TURN
+        got = lib.mhfu_steer_bearing(delta_x, delta_z)
+        assert abs((got - want + TURN // 2) % TURN - TURN // 2) <= 1, degrees
     assert lib.mhfu_steer_bearing(0, 0) == 0
 
 
 def test_sincos(lib: ctypes.CDLL) -> None:
-    sn, cs = ctypes.c_float(), ctypes.c_float()
+    sine, cosine = ctypes.c_float(), ctypes.c_float()
     lib.mhfu_steer_sincos.argtypes = [ctypes.c_uint16, ctypes.c_void_p, ctypes.c_void_p]
     worst = 0.0
     for yaw in range(TURN):
-        lib.mhfu_steer_sincos(yaw, ctypes.byref(sn), ctypes.byref(cs))
-        th = yaw / TURN * math.tau
-        worst = max(worst, abs(sn.value - math.sin(th)), abs(cs.value - math.cos(th)))
+        lib.mhfu_steer_sincos(yaw, ctypes.byref(sine), ctypes.byref(cosine))
+        angle = yaw / TURN * math.tau
+        worst = max(worst, abs(sine.value - math.sin(angle)), abs(cosine.value - math.cos(angle)))
     assert worst < 1e-6
 
 
@@ -84,7 +87,7 @@ def test_toward(lib: ctypes.CDLL) -> None:
 
 def test_share_sums_to_total(lib: ctypes.CDLL) -> None:
     for total, frames in ((0x4000, 41), (-0x2AAA, 7), (5, 30)):
-        shares = [lib.mhfu_steer_share(total, frames, f) for f in range(frames)]
+        shares = [lib.mhfu_steer_share(total, frames, frame) for frame in range(frames)]
         assert sum(shares) == total
         assert max(shares) - min(shares) <= 1
     assert lib.mhfu_steer_share(0x4000, 41, 41) == 0
@@ -106,66 +109,66 @@ def test_wall(lib: ctypes.CDLL) -> None:
 
 
 def entity(yaw: int, pos: tuple[float, float, float], sectors: int = 0, stuck: int = 0):
-    e = ctypes.create_string_buffer(0x800)
-    struct.pack_into("<H", e, a.ENTITY.YAW, yaw)
-    struct.pack_into("<3f", e, a.ENTITY.POSITION, *pos)
-    struct.pack_into("<I", e, a.ENTITY.WALL_SECTORS, sectors)
-    e[a.ENTITY.STUCK_WALL] = stuck
-    return e
+    entity_buffer = ctypes.create_string_buffer(0x800)
+    struct.pack_into("<H", entity_buffer, a.ENTITY.YAW, yaw)
+    struct.pack_into("<3f", entity_buffer, a.ENTITY.POSITION, *pos)
+    struct.pack_into("<I", entity_buffer, a.ENTITY.WALL_SECTORS, sectors)
+    entity_buffer[a.ENTITY.STUCK_WALL] = stuck
+    return entity_buffer
 
 
-def yaw_of(e) -> int:
-    return int(struct.unpack_from("<H", e, a.ENTITY.YAW)[0])
+def yaw_of(entity_buffer) -> int:
+    return int(struct.unpack_from("<H", entity_buffer, a.ENTITY.YAW)[0])
 
 
 def test_step_turns_toward_the_hunter(lib: ctypes.CDLL) -> None:
-    e = entity(0x0000, (0.0, 0.0, 0.0))
+    entity_buffer = entity(0x0000, (0.0, 0.0, 0.0))
     hunter = Vec3(1000.0, 0.0, 0.0)  # bearing 0x4000
-    p = Steer(turn=HUNTER, walls=1, rate=64)
-    for f in range(10):
-        assert lib.mhfu_steer_step(e, hunter, p, f) == GO
-    assert yaw_of(e) == 640
-    p.turn = AWAY
-    assert lib.mhfu_steer_step(e, hunter, p, 0) == GO
-    assert yaw_of(e) == 640 - 64
+    params = Steer(turn=HUNTER, walls=1, rate=64)
+    for frame in range(10):
+        assert lib.mhfu_steer_step(entity_buffer, hunter, params, frame) == GO
+    assert yaw_of(entity_buffer) == 640
+    params.turn = AWAY
+    assert lib.mhfu_steer_step(entity_buffer, hunter, params, 0) == GO
+    assert yaw_of(entity_buffer) == 640 - 64
 
 
 def test_step_fixed_turn(lib: ctypes.CDLL) -> None:
-    e = entity(0xF000, (0.0, 0.0, 0.0))
-    p = Steer(turn=FIXED, total=0x2000, frames=30)
-    for f in range(30):
-        assert lib.mhfu_steer_step(e, Vec3(), p, f) == GO
-    assert yaw_of(e) == 0x1000
+    entity_buffer = entity(0xF000, (0.0, 0.0, 0.0))
+    params = Steer(turn=FIXED, total=0x2000, frames=30)
+    for frame in range(30):
+        assert lib.mhfu_steer_step(entity_buffer, Vec3(), params, frame) == GO
+    assert yaw_of(entity_buffer) == 0x1000
 
 
 def test_step_stops_at_a_wall_before_turning(lib: ctypes.CDLL) -> None:
-    e = entity(0x8000, (0.0, 0.0, 0.0), sectors=0x80000000, stuck=1)
-    p = Steer(turn=FIXED, walls=1, total=0x1000, frames=4)
-    assert lib.mhfu_steer_step(e, Vec3(), p, 0) == STUCK
-    assert yaw_of(e) == 0x8000
-    p.walls = 0
-    assert lib.mhfu_steer_step(e, Vec3(), p, 0) == GO
-    assert yaw_of(e) == 0x8400
+    entity_buffer = entity(0x8000, (0.0, 0.0, 0.0), sectors=0x80000000, stuck=1)
+    params = Steer(turn=FIXED, walls=1, total=0x1000, frames=4)
+    assert lib.mhfu_steer_step(entity_buffer, Vec3(), params, 0) == STUCK
+    assert yaw_of(entity_buffer) == 0x8000
+    params.walls = 0
+    assert lib.mhfu_steer_step(entity_buffer, Vec3(), params, 0) == GO
+    assert yaw_of(entity_buffer) == 0x8400
 
 
 def test_layout() -> None:
-    p = a.STEER_PARAMS
-    assert ctypes.sizeof(Steer) == p.size
+    layout = a.STEER_PARAMS
+    assert ctypes.sizeof(Steer) == layout.size
     assert (Steer.dir.offset, Steer.win_from.offset, Steer.win_to.offset) == (
-        p.DIR,
-        p.WIN_FROM,
-        p.WIN_TO,
+        layout.DIR,
+        layout.WIN_FROM,
+        layout.WIN_TO,
     )
 
 
-def turned(lib: ctypes.CDLL, p: Steer, frames: int = 30) -> list[int]:
+def turned(lib: ctypes.CDLL, params: Steer, frames: int = 30) -> list[int]:
     """The YAW change of each clip frame 0..frames-1, the hunter 90 degrees to the left."""
-    e = entity(0x0000, (0.0, 0.0, 0.0))
+    entity_buffer = entity(0x0000, (0.0, 0.0, 0.0))
     out = []
-    for f in range(frames):
-        before = yaw_of(e)
-        assert lib.mhfu_steer_step(e, Vec3(1000.0, 0.0, 0.0), p, f) == GO
-        out.append((yaw_of(e) - before + TURN // 2) % TURN - TURN // 2)
+    for frame in range(frames):
+        before = yaw_of(entity_buffer)
+        assert lib.mhfu_steer_step(entity_buffer, Vec3(1000.0, 0.0, 0.0), params, frame) == GO
+        out.append((yaw_of(entity_buffer) - before + TURN // 2) % TURN - TURN // 2)
     return out
 
 
@@ -192,11 +195,11 @@ def test_window_from_zero(lib: ctypes.CDLL) -> None:
 
 
 def test_window_leaves_fixed_and_walls_alone(lib: ctypes.CDLL) -> None:
-    e = entity(0xF000, (0.0, 0.0, 0.0))
-    p = Steer(turn=FIXED, total=0x2000, frames=30, win_from=40, win_to=50)
-    for f in range(30):
-        assert lib.mhfu_steer_step(e, Vec3(), p, f) == GO
-    assert yaw_of(e) == 0x1000
+    entity_buffer = entity(0xF000, (0.0, 0.0, 0.0))
+    params = Steer(turn=FIXED, total=0x2000, frames=30, win_from=40, win_to=50)
+    for frame in range(30):
+        assert lib.mhfu_steer_step(entity_buffer, Vec3(), params, frame) == GO
+    assert yaw_of(entity_buffer) == 0x1000
     wall = entity(0x8000, (0.0, 0.0, 0.0), sectors=0x80000000, stuck=1)
-    p = Steer(turn=HUNTER, walls=1, rate=64, win_from=40, win_to=50)
-    assert lib.mhfu_steer_step(wall, Vec3(1000.0, 0.0, 0.0), p, 0) == STUCK
+    params = Steer(turn=HUNTER, walls=1, rate=64, win_from=40, win_to=50)
+    assert lib.mhfu_steer_step(wall, Vec3(1000.0, 0.0, 0.0), params, 0) == STUCK

@@ -29,8 +29,8 @@ def clip(tracks: int) -> Clip:
 
 
 def donor(bones: int, *tracks: int, em: int | None = None) -> build.Donor:
-    skeleton = Skeleton([Bone(parent=i - 1) for i in range(bones)])
-    clips = {i + 1: clip(n) for i, n in enumerate(tracks)}
+    skeleton = Skeleton([Bone(parent=index - 1) for index in range(bones)])
+    clips = {index + 1: clip(track_count) for index, track_count in enumerate(tracks)}
     return build.Donor(p3rd.Pmo(), skeleton, None, clips, em)
 
 
@@ -45,9 +45,9 @@ def test_em_unknown_model():
 
 
 def test_record_map():
-    d = donor(6, 3, 3)
-    assert build.record_map(d, Build()) == {2: 0, 3: 1, 4: 2}
-    assert build.record_map(d, Build(bone_offset=0, skip_bones=[1])) == {0: 0, 2: 1, 3: 2}
+    donor_info = donor(6, 3, 3)
+    assert build.record_map(donor_info, Build()) == {2: 0, 3: 1, 4: 2}
+    assert build.record_map(donor_info, Build(bone_offset=0, skip_bones=[1])) == {0: 0, 2: 1, 3: 2}
 
 
 def test_record_map_disagrees():
@@ -65,14 +65,14 @@ def test_animated(given, records, want):
 
 def anim(*widths: int) -> fu.Anim:
     streams: list[list[Clip | None]] = []
-    for w in widths:
-        streams += [[clip(w), None, clip(w)] if w else [None], [None]]
+    for width in widths:
+        streams += [[clip(width), None, clip(width)] if width else [None], [None]]
     return fu.Anim(streams)
 
 
 def rig(streams: list[int], declared: int) -> Rig:
-    parts = [k for k, width in enumerate(streams) for _ in range(width)]
-    bones = [Bone(parent=i - 1, stream=k) for i, k in enumerate(parts)]
+    parts = [stream for stream, width in enumerate(streams) for _ in range(width)]
+    bones = [Bone(parent=index - 1, stream=stream) for index, stream in enumerate(parts)]
     skeleton = Skeleton(bones, params=[0, declared])
     return Rig(skeleton, [], [], streams, {}, 0, [])
 
@@ -83,12 +83,12 @@ def host() -> build.Host:
 
 
 def test_pac():
-    h, new = host(), anim(2, 1)
-    out = Pac.from_bytes(build.pac(h, rig([2, 1], 3), pmo.Pmo(), b"textures", new))
+    host_info, new = host(), anim(2, 1)
+    out = Pac.from_bytes(build.pac(host_info, rig([2, 1], 3), pmo.Pmo(), b"textures", new))
     assert out.entries[TEXTURES:] == [b"textures", new.to_bytes(), b"rest"]
     assert out.tail == b"tail"
     assert Skeleton.from_bytes(out.entries[SKELETON]).params == [0, 3]
-    keep = Pac.from_bytes(build.pac(h, rig([2, 1], 3), pmo.Pmo(), None, new))
+    keep = Pac.from_bytes(build.pac(host_info, rig([2, 1], 3), pmo.Pmo(), None, new))
     assert keep.entries[TEXTURES] == b"tmh"
 
 
@@ -120,10 +120,14 @@ def binding(mode: build.Mode, bone_of: dict[int, int | None] | None = None) -> b
 def test_skin(monkeypatch, asked, mode, weighted, host_model, want):
     called: list[str] = []
     for name in ("source", "auto", "transfer"):
-        monkeypatch.setattr(build.skins, name, lambda *a, n=name, **k: called.append(n) or [])
-    monkeypatch.setattr(build.skins, "weld", lambda *a, **k: called.append("weld"))
-    h = build.Host(Pac(), Skeleton(), pmo.Pmo() if host_model else None, fu.Anim())
-    _, used = build.skin([part(weighted)], Build(skin=asked), binding(mode), h)
+        monkeypatch.setattr(
+            build.skins,
+            name,
+            lambda *a, track_count=name, **stream: called.append(track_count) or [],
+        )
+    monkeypatch.setattr(build.skins, "weld", lambda *a, **stream: called.append("weld"))
+    host_info = build.Host(Pac(), Skeleton(), pmo.Pmo() if host_model else None, fu.Anim())
+    _, used = build.skin([part(weighted)], Build(skin=asked), binding(mode), host_info)
     assert used == want
     assert called == (["auto", "weld"] if want == "auto" else [want])
 
@@ -132,20 +136,25 @@ def test_binding_retarget(monkeypatch):
     monkeypatch.setattr(build.rigs, "from_host", lambda host: rig([2, 1], 3))
     match = {0: 5, 1: None, 2: 5, 3: None}
     monkeypatch.setattr(build.retarget, "match", lambda donor, host: match)
-    b = build.binding(Build(), donor(6, 3), host(), 3)
-    assert (b.mode, b.bone_of, b.joint_of, b.dead) == ("retarget", match, {5: 0}, {1})
+    binding = build.binding(Build(), donor(6, 3), host(), 3)
+    assert (binding.mode, binding.bone_of, binding.joint_of, binding.dead) == (
+        "retarget",
+        match,
+        {5: 0},
+        {1},
+    )
 
 
 def test_animation(monkeypatch):
     loc_y = next(bit for bit, kind in CHANNEL_BITS.items() if kind == ("loc", 1))
     lifted = Clip([Track([Channel(loc_y, [Keyframe(0, 0), Keyframe(0, 4)])]), Track()])
-    d = donor(3, 2)
-    d.clips[1] = lifted
+    donor_info = donor(3, 2)
+    donor_info.clips[1] = lifted
     seen = {}
     monkeypatch.setattr(build.motion, "build", lambda *a: seen.update(args=a) or fu.Anim())
     bind = binding("retarget", {0: 1, 1: None, 2: 2})
     placed = layout.Layout({4: 1, 5: 1}, cuts={5: (1, 2)})
-    build.animation(d, host(), bind, {1: 0, 2: 1}, placed, 2.0)
+    build.animation(donor_info, host(), bind, {1: 0, 2: 1}, placed, 2.0)
     clips, entries, _, streams, track_of, keep = seen["args"]
     assert (entries, streams, track_of, keep) == ({4: 4, 5: 5}, [2, 1], {0: 0, 2: 1}, True)
     keys = clips[5].tracks[0].channels[0].keyframes
@@ -171,13 +180,21 @@ def test_cli(data, tmp_path):
     assert main(["build", str(toml), "-o", str(out), *games]) == 0
     lib = tmp_path / "lib"
     assert main(["inject", str(toml), "--dir", str(tmp_path), "--lib", str(lib), *games]) == 0
-    m = manifest.load(toml)
-    port = m.port
+    port_manifest = manifest.load(toml)
+    port = port_manifest.port
     assert (tmp_path / port.pac).read_bytes() == out.read_bytes()
     assert (tmp_path / port.orig).read_bytes() == data.fu.read(port.host_frame)
-    for module in (layout.module_name(m), layout.turns_module_name(m), moves.module_name(m)):
+    for module in (
+        layout.module_name(port_manifest),
+        layout.turns_module_name(port_manifest),
+        moves.module_name(port_manifest),
+    ):
         assert (lib / module).read_text() == (out.parent / module).read_text()
-    assert "  charge = 101,  -- MHP3rd 61\n" in (lib / layout.module_name(m)).read_text()
-    stamp = (lib / moves.module_name(m)).stat().st_mtime_ns
+    assert (
+        "  charge = 101,  -- MHP3rd 61\n" in (lib / layout.module_name(port_manifest)).read_text()
+    )
+    stamp = (lib / moves.module_name(port_manifest)).stat().st_mtime_ns
     assert main(["inject", str(toml), "--dir", str(tmp_path), "--lib", str(lib), *games]) == 0
-    assert (lib / moves.module_name(m)).stat().st_mtime_ns == stamp, "unchanged, not rewritten"
+    assert (lib / moves.module_name(port_manifest)).stat().st_mtime_ns == stamp, (
+        "unchanged, not rewritten"
+    )

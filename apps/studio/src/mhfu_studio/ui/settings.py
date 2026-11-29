@@ -10,12 +10,12 @@ from mhfu_studio.shell import settings
 
 
 class QtStore:
-    def __init__(self, qs: QSettings) -> None:
-        self.qs = qs
+    def __init__(self, qt_settings: QSettings) -> None:
+        self.qs = qt_settings
 
     def get(self, key: str) -> str | None:
-        v = self.qs.value(key)
-        return v if isinstance(v, str) and v else None
+        value = self.qs.value(key)
+        return value if isinstance(value, str) and value else None
 
     def put(self, key: str, value: str | None) -> None:
         if value is None:
@@ -24,6 +24,6 @@ class QtStore:
             self.qs.setValue(key, value)
 
 
-def install(qs: QSettings) -> None:
-    """The studio's settings are `qs` from now on."""
-    settings.use(QtStore(qs))
+def install(qt_settings: QSettings) -> None:
+    """The studio's settings are `qt_settings` from now on."""
+    settings.use(QtStore(qt_settings))

@@ -39,73 +39,115 @@ LOG = "PLUGINS/mhfu_framework/framework.log"
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("move", help="play an executor entry as a big monster's own move")
-    cmds = p.add_subparsers(dest="move_command", required=True, metavar="COMMAND")
+    parser = sub.add_parser("move", help="play an executor entry as a big monster's own move")
+    cmds = parser.add_subparsers(dest="move_command", required=True, metavar="COMMAND")
 
-    c = cmds.add_parser("ride", help="deploy the PRX, the bridge and a port; cold boot to quest")
-    launcher_args(c)
-    c.add_argument("name", help="the port, as `mhfu-port inject` placed it")
-    c.add_argument("--prx", type=Path, default=clips.PRX, help="the framework (default: built)")
-    c.add_argument("--quest", default="Giadrome", help="substring of the quest's name")
-    c.add_argument("--rank", type=int, default=1, help="0 = 1 star ...")
-    c.add_argument(
+    command_parser = cmds.add_parser(
+        "ride", help="deploy the PRX, the bridge and a port; cold boot to quest"
+    )
+    launcher_args(command_parser)
+    command_parser.add_argument("name", help="the port, as `mhfu-port inject` placed it")
+    command_parser.add_argument(
+        "--prx", type=Path, default=clips.PRX, help="the framework (default: built)"
+    )
+    command_parser.add_argument("--quest", default="Giadrome", help="substring of the quest's name")
+    command_parser.add_argument("--rank", type=int, default=1, help="0 = 1 star ...")
+    command_parser.add_argument(
         "--brain", action="store_true", help="keep the port's manifest moves, claims and rules"
     )
-    c.set_defaults(run=ride)
+    command_parser.set_defaults(run=ride)
 
-    c = cmds.add_parser("play", help="play a move and report every part, attack and HP write")
-    launcher_args(c)
-    c.add_argument("entry", type=int, nargs="?", help="executor entry: the clip")
-    c.add_argument("--own", metavar="NAME", help="the riding port's own move instead of an entry")
-    c.add_argument(
+    command_parser = cmds.add_parser(
+        "play", help="play a move and report every part, attack and HP write"
+    )
+    launcher_args(command_parser)
+    command_parser.add_argument("entry", type=int, nargs="?", help="executor entry: the clip")
+    command_parser.add_argument(
+        "--own", metavar="NAME", help="the riding port's own move instead of an entry"
+    )
+    command_parser.add_argument(
         "--force", action="store_true", help="play while the monster's notice runs, not after"
     )
-    c.add_argument("--attack", action="append", default=[], metavar="ID@FRAME[-END]", type=_attack)
-    c.add_argument("--carrier", type=_ints, default=(0, 2), metavar="MAIN,SUB")
-    c.add_argument("--back", type=_ints, metavar="MAIN,SUB[,MODE]", help="entered at the end")
-    c.add_argument("--length", type=int, default=0, help="AI frames; default the clip's")
-    c.add_argument("--start", type=int, default=0, help="clip frame the clip starts at")
-    c.add_argument("--stop", type=int, default=0, help="clip frame the move ends at")
-    c.add_argument("--skip", action="store_true", help="no host AI step while the clip plays")
-    c.add_argument("--part", type=int, default=0, help="body part whose cursor times attacks")
-    c.add_argument(
+    command_parser.add_argument(
+        "--attack", action="append", default=[], metavar="ID@FRAME[-END]", type=_attack
+    )
+    command_parser.add_argument("--carrier", type=_ints, default=(0, 2), metavar="MAIN,SUB")
+    command_parser.add_argument(
+        "--back", type=_ints, metavar="MAIN,SUB[,MODE]", help="entered at the end"
+    )
+    command_parser.add_argument(
+        "--length", type=int, default=0, help="AI frames; default the clip's"
+    )
+    command_parser.add_argument(
+        "--start", type=int, default=0, help="clip frame the clip starts at"
+    )
+    command_parser.add_argument("--stop", type=int, default=0, help="clip frame the move ends at")
+    command_parser.add_argument(
+        "--skip", action="store_true", help="no host AI step while the clip plays"
+    )
+    command_parser.add_argument(
+        "--part", type=int, default=0, help="body part whose cursor times attacks"
+    )
+    command_parser.add_argument(
         "--host-attacks", action="store_true", help="keep the host entry's own attacks and effects"
     )
-    c.add_argument("--slot", type=int, help="the monster's registry slot (default the first)")
-    c.add_argument("--after", type=float, default=8.0, help="seconds watched after the end")
-    c.add_argument("--hp", type=int, help="set the hunter's HP and its caps to this first")
-    c.add_argument("--repeat", type=int, default=1, help="moves in a row")
-    c.add_argument(
+    command_parser.add_argument(
+        "--slot", type=int, help="the monster's registry slot (default the first)"
+    )
+    command_parser.add_argument(
+        "--after", type=float, default=8.0, help="seconds watched after the end"
+    )
+    command_parser.add_argument(
+        "--hp", type=int, help="set the hunter's HP and its caps to this first"
+    )
+    command_parser.add_argument("--repeat", type=int, default=1, help="moves in a row")
+    command_parser.add_argument(
         "--curve", metavar="PORT", help="YAW follows the entry's turn from PORT's clips module"
     )
-    c.add_argument("--turn", choices=moves.TURNS, default="still", help="a turn on top of it")
-    c.add_argument("--rate", type=int, default=64, help="hunter, away: YAW units an AI frame")
-    c.add_argument("--total", type=float, default=0.0, help="fixed: degrees, the way YAW grows")
-    c.add_argument("--frames", type=int, default=1, help="fixed: AI frames to spread it over")
-    c.add_argument("--walls", action="store_true", help="a wall ahead ends the move")
-    c.add_argument("--dir", type=float, default=0.0, help="degrees of the travel against YAW")
-    c.add_argument("--stuck", type=_ints, default=(0, 6, 1), metavar="MAIN,SUB,MODE")
-    c.add_argument(
+    command_parser.add_argument(
+        "--turn", choices=moves.TURNS, default="still", help="a turn on top of it"
+    )
+    command_parser.add_argument(
+        "--rate", type=int, default=64, help="hunter, away: YAW units an AI frame"
+    )
+    command_parser.add_argument(
+        "--total", type=float, default=0.0, help="fixed: degrees, the way YAW grows"
+    )
+    command_parser.add_argument(
+        "--frames", type=int, default=1, help="fixed: AI frames to spread it over"
+    )
+    command_parser.add_argument("--walls", action="store_true", help="a wall ahead ends the move")
+    command_parser.add_argument(
+        "--dir", type=float, default=0.0, help="degrees of the travel against YAW"
+    )
+    command_parser.add_argument("--stuck", type=_ints, default=(0, 6, 1), metavar="MAIN,SUB,MODE")
+    command_parser.add_argument(
         "--window",
         type=_ints,
         default=(0, 0),
         metavar="FROM,TO",
         help="clip frames hunter, away turn",
     )
-    c.set_defaults(run=play)
+    command_parser.set_defaults(run=play)
 
-    c = cmds.add_parser("watch", help="report the next moves something else plays")
-    launcher_args(c)
-    c.add_argument("--slot", type=int, help="the monster's registry slot (default the first)")
-    c.add_argument("--after", type=float, default=3.0, help="seconds watched after each end")
-    c.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for each start")
-    c.add_argument("--repeat", type=int, default=1, help="moves to watch")
-    c.set_defaults(run=watch)
+    command_parser = cmds.add_parser("watch", help="report the next moves something else plays")
+    launcher_args(command_parser)
+    command_parser.add_argument(
+        "--slot", type=int, help="the monster's registry slot (default the first)"
+    )
+    command_parser.add_argument(
+        "--after", type=float, default=3.0, help="seconds watched after each end"
+    )
+    command_parser.add_argument(
+        "--timeout", type=float, default=60.0, help="seconds to wait for each start"
+    )
+    command_parser.add_argument("--repeat", type=int, default=1, help="moves to watch")
+    command_parser.set_defaults(run=watch)
 
-    c = cmds.add_parser("stop", help="end the running move")
-    launcher_args(c)
-    c.add_argument("--slot", type=int)
-    c.set_defaults(run=stop)
+    command_parser = cmds.add_parser("stop", help="end the running move")
+    launcher_args(command_parser)
+    command_parser.add_argument("--slot", type=int)
+    command_parser.set_defaults(run=stop)
 
 
 def _attack(word: str) -> moves.Attack:
@@ -116,11 +158,11 @@ def _attack(word: str) -> moves.Attack:
 
 
 def _ints(word: str) -> tuple[int, ...]:
-    return tuple(int(w) for w in word.split(","))
+    return tuple(int(piece) for piece in word.split(","))
 
 
-def _fail(args: argparse.Namespace, e: Exception) -> int:
-    print(f"mhfu move {args.move_command}: {e}", file=sys.stderr)
+def _fail(args: argparse.Namespace, error: Exception) -> int:
+    print(f"mhfu move {args.move_command}: {error}", file=sys.stderr)
     return 1
 
 
@@ -141,10 +183,10 @@ def ride(args: argparse.Namespace) -> int:
             brain=args.brain,
         )
         with rig:
-            slot, m = clips.monster(rig.s)
-            log(f"{m.name} in registry slot {slot} at 0x{m.base:08X}; bridge up")
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as e:
-        return _fail(args, e)
+            slot, monster = clips.monster(rig.s)
+            log(f"{monster.name} in registry slot {slot} at 0x{monster.base:08X}; bridge up")
+    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
+        return _fail(args, error)
     return 0
 
 
@@ -154,71 +196,79 @@ def _log_size(args: argparse.Namespace) -> int | None:
     return path.stat().st_size if path and path.is_file() else None
 
 
-def report(r: moves.Played) -> list[str]:
+def report(played: moves.Played) -> list[str]:
     """What a played move says, one line per finding."""
-    mv = r.move
-    turned = ((r.yaw - r.yaw0 + 0x8000) & 0xFFFF) - 0x8000
+    move = played.move
+    turned = ((played.yaw - played.yaw0 + 0x8000) & 0xFFFF) - 0x8000
     out = [
-        f"entry {mv.entry}: {r.reason} after {r.frames} AI frames, then ({r.end_pair[0]},"
-        f"{r.end_pair[1]}); {r.skipped} host steps skipped; end at {r.t_end:.2f} s",
-        f"  YAW 0x{r.yaw0:04X} -> 0x{r.yaw:04X}, turned {turned * 360 / moves.FULL_TURN:.1f}"
-        f" degrees (curve {len(r.steer.curve)} keys, {r.steer.turn})",
+        f"entry {move.entry}: {played.reason} after {played.frames} AI frames, then "
+        f"({played.end_pair[0]},"
+        f"{played.end_pair[1]}); {played.skipped} host steps skipped; end at {played.t_end:.2f} s",
+        f"  YAW 0x{played.yaw0:04X} -> 0x{played.yaw:04X}, turned "
+        f"{turned * 360 / moves.FULL_TURN:.1f}"
+        f" degrees (curve {len(played.steer.curve)} keys, {played.steer.turn})",
     ]
-    for p in r.parts:
-        held = " / ".join(f"{s}:{i}" for s, i in p.held) or "a clip outside the pack"
-        ok = "played to its end" if p.played else "NOT played through"
-        out.append(
-            f"  part {p.part}: {held} (asked {p.asked[0]}:{p.asked[1]}), "
-            f"peak {p.peak:g} of {p.end:g}: {ok}"
+    for part in played.parts:
+        held = (
+            " / ".join(f"{stream}:{slot}" for stream, slot in part.held)
+            or "a clip outside the pack"
         )
-    for sp in r.spawns:
-        name = f"{sp.id}@{sp.frame}" + (f"-{sp.end}" if sp.end else "")
-        if sp.at is None:
+        ok = "played to its end" if part.played else "NOT played through"
+        out.append(
+            f"  part {part.part}: {held} (asked {part.asked[0]}:{part.asked[1]}), "
+            f"peak {part.peak:g} of {part.end:g}: {ok}"
+        )
+    for spawn in played.spawns:
+        name = f"{spawn.id}@{spawn.frame}" + (f"-{spawn.end}" if spawn.end else "")
+        if spawn.at is None:
             out.append(f"  attack {name}: never spawned")
             continue
         ended = ""
-        if sp.ended is not None:
-            how = {0: "it had ended itself", 0xFF: "no longer ours"}.get(sp.ended_state, "ended")
-            ended = f"; at AI frame {sp.ended}: {how}"
+        if spawn.ended is not None:
+            how = {0: "it had ended itself", 0xFF: "no longer ours"}.get(spawn.ended_state, "ended")
+            ended = f"; at AI frame {spawn.ended}: {how}"
         out.append(
-            f"  attack {name}: AI frame {sp.at}, cursor {sp.cursor:g}, node 0x{sp.node:08X}{ended}"
+            f"  attack {name}: AI frame {spawn.at}, cursor {spawn.cursor:g}, node "
+            f"0x{spawn.node:08X}{ended}"
         )
-    for w, drop in r.damage():
+    for hit, drop in played.damage():
         late = [
-            f"AI frame {w.frame}, {w.frame - sp.at:+d} from the spawn"
-            for sp in r.spawns
-            if sp.at is not None
+            f"AI frame {hit.frame}, {hit.frame - spawn.at:+d} from the spawn"
+            for spawn in played.spawns
+            if spawn.at is not None
         ]
         out.append(
-            f"  hunter -{drop} HP at {w.t:.2f} s, phase {w.phase:g}, pair {w.pair}, "
-            f"pc 0x{w.pc:08X} ra 0x{w.ra:08X}" + (f"; {late[0]}" if late else "")
+            f"  hunter -{drop} HP at {hit.t:.2f} s, phase {hit.phase:g}, pair {hit.pair}, "
+            f"pc 0x{hit.pc:08X} ra 0x{hit.ra:08X}" + (f"; {late[0]}" if late else "")
         )
-    after = [f"{t:.2f}s {m},{s}" for t, (m, s) in r.pairs]
+    after = [f"{seconds:.2f}s {main_id},{sub_id}" for seconds, (main_id, sub_id) in played.pairs]
     out.append("  pairs: " + "  ".join(after))
-    later = [(w.t - r.t_end, d) for w, d in r.damage() if w.t > r.t_end]
+    later = [
+        (hit.t - played.t_end, damage) for hit, damage in played.damage() if hit.t > played.t_end
+    ]
     if later:
         out.append(f"  first hit after the end: {later[0][0]:.2f} s, -{later[0][1]} HP")
     return out
 
 
 def _start(
-    args: argparse.Namespace, s: Session, mv: moves.Move, steer: moves.Steer
+    args: argparse.Namespace, session: Session, move: moves.Move, steer: moves.Steer
 ) -> moves.Played:
     if not args.own:
-        return moves.play(s, mv, slot=args.slot, after=args.after, steer=steer)
+        return moves.play(session, move, slot=args.slot, after=args.after, steer=steer)
 
     def ask() -> None:
-        if not moves.play_own(s, args.own, args.slot, args.force):
+        if not moves.play_own(session, args.own, args.slot, args.force):
             raise LookupError(f"no port rides the monster, or it has no own move {args.own!r}")
 
-    return moves.watch(s, ask, slot=args.slot, after=args.after)
+    return moves.watch(session, ask, slot=args.slot, after=args.after)
 
 
 def play(args: argparse.Namespace) -> int:
     if (args.entry is None) == (args.own is None):
         return _fail(args, ValueError("give an entry or --own NAME"))
     back = tuple(args.back) + (0,) * (3 - len(args.back)) if args.back else None
-    mv = moves.Move(
+    move = moves.Move(
         args.entry or 0,
         tuple(args.attack),
         (args.carrier[0], args.carrier[1]),
@@ -253,21 +303,21 @@ def play(args: argparse.Namespace) -> int:
     size = _log_size(args)
     try:
         with Rig.attach(launcher(args)) as rig:
-            s = rig.s
-            for n in range(1, args.repeat + 1):
+            session = rig.s
+            for attempt in range(1, args.repeat + 1):
                 if args.hp:
-                    p = s.game.player
-                    p.hp_cap, p.max_hp, p.hp = args.hp, args.hp, args.hp
-                r = _start(args, s, mv, steer)
-                ends[r.reason] = ends.get(r.reason, 0) + 1
+                    player = session.game.player
+                    player.hp_cap, player.max_hp, player.hp = args.hp, args.hp, args.hp
+                played = _start(args, session, move, steer)
+                ends[played.reason] = ends.get(played.reason, 0) + 1
                 if args.repeat > 1:
-                    print(f"--- move {n}/{args.repeat}")
-                print("\n".join(report(r)), flush=True)
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as e:
-        return _fail(args, e)
+                    print(f"--- move {attempt}/{args.repeat}")
+                print("\n".join(report(played)), flush=True)
+    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
+        return _fail(args, error)
     grew = _log_size(args)
     if args.repeat > 1:
-        print("ends: " + ", ".join(f"{k} x{v}" for k, v in sorted(ends.items())))
+        print("ends: " + ", ".join(f"{kind} x{count}" for kind, count in sorted(ends.items())))
     if size is not None and grew is not None:
         print(f"framework.log {size} -> {grew} bytes")
     return 0
@@ -276,15 +326,15 @@ def play(args: argparse.Namespace) -> int:
 def watch(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
-            for n in range(1, args.repeat + 1):
-                r = moves.watch(
+            for attempt in range(1, args.repeat + 1):
+                watched = moves.watch(
                     rig.s, lambda: None, slot=args.slot, after=args.after, timeout=args.timeout
                 )
                 if args.repeat > 1:
-                    print(f"--- move {n}/{args.repeat}")
-                print("\n".join(report(r)), flush=True)
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as e:
-        return _fail(args, e)
+                    print(f"--- move {attempt}/{args.repeat}")
+                print("\n".join(report(watched)), flush=True)
+    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
+        return _fail(args, error)
     return 0
 
 
@@ -292,7 +342,7 @@ def stop(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
             acked = moves.stop(rig.s, args.slot)
-    except (ConnectionError, DebuggerError, LookupError) as e:
-        return _fail(args, e)
+    except (ConnectionError, DebuggerError, LookupError) as error:
+        return _fail(args, error)
     print("stopped" if acked else "no ack: the game is paused or cli_bridge.lua is not loaded")
     return 0 if acked else 1

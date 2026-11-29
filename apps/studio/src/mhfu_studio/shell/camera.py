@@ -20,7 +20,7 @@ import numpy.typing as npt
 Mat = npt.NDArray[np.float64]
 Vec = npt.NDArray[np.float64]
 
-UP: Vec = np.array([0.0, 1.0, 0.0])
+WORLD_UP: Vec = np.array([0.0, 1.0, 0.0])
 
 #: name -> (yaw, pitch) in degrees; yaw turns around Y from +Z, pitch lifts the eye.
 VIEWS: Mapping[str, tuple[float, float]] = {
@@ -41,7 +41,7 @@ class Limit:
     distance: float = 0.0
     floor: float = 0.0
 
-    def of(self, scale: float, distance: float) -> float:
+    def resolve(self, scale: float, distance: float) -> float:
         return max(self.scale * scale, self.distance * distance, self.floor)
 
 
@@ -64,26 +64,28 @@ class Lens:
     closest: Limit = Limit(scale=1e-3)
 
 
-def look_at(eye: Sequence[float] | Vec, target: Sequence[float] | Vec, up: Vec = UP) -> Mat:
+def look_at(
+    eye: Sequence[float] | Vec, target: Sequence[float] | Vec, up_axis: Vec = WORLD_UP
+) -> Mat:
     """Right-handed view matrix: `M @ v` takes a world point to eye space."""
     eye_ = np.asarray(eye, dtype=np.float64)
     fwd = np.asarray(target, dtype=np.float64) - eye_
-    n = np.linalg.norm(fwd)
-    if n < 1e-12:
+    forward_length = np.linalg.norm(fwd)
+    if forward_length < 1e-12:
         raise ValueError("look_at: the eye is at the target")
-    fwd /= n
-    right = np.cross(fwd, np.asarray(up, dtype=np.float64))
-    rn = np.linalg.norm(right)
-    if rn < 1e-9:  # looking along `up`: any perpendicular will do
+    fwd /= forward_length
+    right = np.cross(fwd, np.asarray(up_axis, dtype=np.float64))
+    right_length = np.linalg.norm(right)
+    if right_length < 1e-9:  # looking along `up_axis`: any perpendicular will do
         right = np.cross(fwd, np.array([0.0, 0.0, 1.0]))
-        rn = np.linalg.norm(right)
-        if rn < 1e-9:
-            right, rn = np.array([1.0, 0.0, 0.0]), np.float64(1.0)
-    right /= rn
-    m = np.eye(4)
-    m[0, :3], m[1, :3], m[2, :3] = right, np.cross(right, fwd), -fwd
-    m[:3, 3] = -(m[:3, :3] @ eye_)
-    return m
+        right_length = np.linalg.norm(right)
+        if right_length < 1e-9:
+            right, right_length = np.array([1.0, 0.0, 0.0]), np.float64(1.0)
+    right /= right_length
+    matrix = np.eye(4)
+    matrix[0, :3], matrix[1, :3], matrix[2, :3] = right, np.cross(right, fwd), -fwd
+    matrix[:3, 3] = -(matrix[:3, :3] @ eye_)
+    return matrix
 
 
 def perspective(fov_y_deg: float, aspect: float, near: float, far: float) -> Mat:
@@ -92,19 +94,19 @@ def perspective(fov_y_deg: float, aspect: float, near: float, far: float) -> Mat
         raise ValueError(f"perspective: aspect must be > 0, got {aspect!r}")
     if not 0 < near < far:
         raise ValueError(f"perspective: need 0 < near < far, got {near!r}/{far!r}")
-    f = 1.0 / math.tan(math.radians(fov_y_deg) * 0.5)
-    m = np.zeros((4, 4))
-    m[0, 0] = f / aspect
-    m[1, 1] = f
-    m[2, 2] = (far + near) / (near - far)
-    m[2, 3] = (2.0 * far * near) / (near - far)
-    m[3, 2] = -1.0
-    return m
+    focal = 1.0 / math.tan(math.radians(fov_y_deg) * 0.5)
+    matrix = np.zeros((4, 4))
+    matrix[0, 0] = focal / aspect
+    matrix[1, 1] = focal
+    matrix[2, 2] = (far + near) / (near - far)
+    matrix[2, 3] = (2.0 * far * near) / (near - far)
+    matrix[3, 2] = -1.0
+    return matrix
 
 
-def gl_bytes(m: Mat) -> bytes:
+def gl_bytes(matrix: Mat) -> bytes:
     """A row-major `(4, 4)` as the column-major float32 a GL uniform wants."""
-    return np.ascontiguousarray(m.T, dtype="f4").tobytes()
+    return np.ascontiguousarray(matrix.T, dtype="f4").tobytes()
 
 
 @dataclass(frozen=True)
@@ -115,18 +117,20 @@ class Bounds:
     hi: Vec
 
     @classmethod
-    def of(cls, points: npt.ArrayLike) -> Bounds:
-        p = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-        if not len(p):
+    def from_points(cls, points: npt.ArrayLike) -> Bounds:
+        flat_points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        if not len(flat_points):
             return cls(np.zeros(3), np.zeros(3))
-        return cls(p.min(axis=0), p.max(axis=0))
+        return cls(flat_points.min(axis=0), flat_points.max(axis=0))
 
     @classmethod
     def union(cls, *parts: Bounds | None) -> Bounds:
-        real = [b for b in parts if b is not None]
+        real = [part for part in parts if part is not None]
         if not real:
             return cls(np.zeros(3), np.zeros(3))
-        return cls(np.min([b.lo for b in real], axis=0), np.max([b.hi for b in real], axis=0))
+        return cls(
+            np.min([part.lo for part in real], axis=0), np.max([part.hi for part in real], axis=0)
+        )
 
     @property
     def center(self) -> Vec:
@@ -172,16 +176,16 @@ class OrbitCamera:
         return self._pitch
 
     @pitch.setter
-    def pitch(self, v: float) -> None:
-        m = self.lens.max_pitch
-        self._pitch = max(-m, min(m, float(v)))
+    def pitch(self, degrees: float) -> None:
+        limit = self.lens.max_pitch
+        self._pitch = max(-limit, min(limit, float(degrees)))
 
     @property
     def direction(self) -> Vec:
         """Unit vector from the target to the eye."""
-        y, p = math.radians(self.yaw), math.radians(self._pitch)
-        cp = math.cos(p)
-        return np.array([cp * math.sin(y), math.sin(p), cp * math.cos(y)])
+        y, pitch_radians = math.radians(self.yaw), math.radians(self._pitch)
+        cos_pitch = math.cos(pitch_radians)
+        return np.array([cos_pitch * math.sin(y), math.sin(pitch_radians), cos_pitch * math.cos(y)])
 
     @property
     def eye(self) -> Vec:
@@ -193,18 +197,18 @@ class OrbitCamera:
 
     @property
     def near(self) -> float:
-        return self.lens.near.of(self.scale, self.distance)
+        return self.lens.near.resolve(self.scale, self.distance)
 
     @property
     def far(self) -> float:
-        return self.lens.far.of(self.scale, self.distance)
+        return self.lens.far.resolve(self.scale, self.distance)
 
     def frame(self, bounds: Bounds, margin: float | None = None) -> OrbitCamera:
         """Aims at `bounds` and backs off until its sphere fits the vertical field of view."""
         self.target = bounds.center.copy()
-        r = bounds.radius or 1.0
-        m = self.lens.margin if margin is None else margin
-        self.distance = r * m / math.sin(math.radians(self.fov) * 0.5)
+        radius = bounds.radius or 1.0
+        used_margin = self.lens.margin if margin is None else margin
+        self.distance = radius * used_margin / math.sin(math.radians(self.fov) * 0.5)
         self.scale = self.distance
         return self
 
@@ -219,62 +223,67 @@ class OrbitCamera:
         """Re-aims at `point`, keeping the angle; optionally dollies to `distance`."""
         self.target = np.asarray(point, dtype=np.float64).copy()
         if distance is not None:
-            self.distance = max(float(distance), self.lens.closest.of(self.scale, 0.0))
+            self.distance = max(float(distance), self.lens.closest.resolve(self.scale, 0.0))
         return self
 
-    def orbit(self, dx: float, dy: float, speed: float = 0.4) -> None:
+    def orbit(self, delta_x: float, delta_y: float, speed: float = 0.4) -> None:
         """Drag pixels to degrees; yaw wraps, pitch clamps."""
-        self.yaw = (self.yaw - dx * speed) % 360.0
-        self.pitch = self._pitch + dy * speed
+        self.yaw = (self.yaw - delta_x * speed) % 360.0
+        self.pitch = self._pitch + delta_y * speed
 
-    def pan(self, dx: float, dy: float, viewport_h: int) -> None:
+    def pan(self, delta_x: float, delta_y: float, viewport_height: int) -> None:
         """Slides the target in the view plane, a pixel of drag per pixel at the target."""
-        if viewport_h <= 0:
+        if viewport_height <= 0:
             return
-        world_per_px = 2.0 * self.distance * math.tan(math.radians(self.fov) * 0.5) / viewport_h
-        v = self.view
-        self.target += (-dx * v[0, :3] + dy * v[1, :3]) * world_per_px
+        world_per_px = (
+            2.0 * self.distance * math.tan(math.radians(self.fov) * 0.5) / viewport_height
+        )
+        view_matrix = self.view
+        self.target += (-delta_x * view_matrix[0, :3] + delta_y * view_matrix[1, :3]) * world_per_px
 
     def dolly(self, ticks: float) -> None:
         """Wheel ticks to a multiplicative zoom, never closer than the lens allows."""
-        closest = self.lens.closest.of(self.scale, 0.0)
+        closest = self.lens.closest.resolve(self.scale, 0.0)
         self.distance = max(closest, self.distance * (self.lens.dolly_rate**-ticks))
 
     @property
     def view(self) -> Mat:
-        return look_at(self.eye, self.target, UP)
+        return look_at(self.eye, self.target, WORLD_UP)
 
     def projection(self, aspect: float) -> Mat:
         return perspective(self.fov, aspect, self.near, self.far)
 
     def mvp(self, aspect: float, model: Mat | None = None) -> Mat:
-        m = self.projection(aspect) @ self.view
-        return m if model is None else m @ model
+        matrix = self.projection(aspect) @ self.view
+        return matrix if model is None else matrix @ model
 
-    def ray(self, px: float, py: float, size: tuple[int, int]) -> tuple[Vec, Vec]:
+    def ray(self, pixel_x: float, pixel_y: float, size: tuple[int, int]) -> tuple[Vec, Vec]:
         """`(origin, unit direction)` of the world ray through a pixel (row 0 at the top)."""
-        w, h = max(int(size[0]), 1), max(int(size[1]), 1)
-        nx, ny = 2.0 * px / w - 1.0, 1.0 - 2.0 * py / h
-        inv = np.linalg.inv(self.mvp(w / float(h)))
-        a = inv @ np.array([nx, ny, -1.0, 1.0])
-        b = inv @ np.array([nx, ny, 1.0, 1.0])
-        a3, b3 = a[:3] / a[3], b[:3] / b[3]
-        d = b3 - a3
-        return a3, d / np.linalg.norm(d)
+        width, height = max(int(size[0]), 1), max(int(size[1]), 1)
+        ndc_x, ndc_y = 2.0 * pixel_x / width - 1.0, 1.0 - 2.0 * pixel_y / height
+        inv = np.linalg.inv(self.mvp(width / float(height)))
+        near_clip = inv @ np.array([ndc_x, ndc_y, -1.0, 1.0])
+        far_clip = inv @ np.array([ndc_x, ndc_y, 1.0, 1.0])
+        near_point, far_point = near_clip[:3] / near_clip[3], far_clip[:3] / far_clip[3]
+        ray_direction = far_point - near_point
+        return near_point, ray_direction / np.linalg.norm(ray_direction)
 
     def project(self, points: npt.ArrayLike, size: tuple[int, int]) -> Mat:
         """World points to `(n, 3)`: pixel x, pixel y (row 0 top), clip depth (> 1 behind)."""
-        p = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-        w, h = max(int(size[0]), 1), max(int(size[1]), 1)
-        hom = np.concatenate([p, np.ones((len(p), 1))], 1) @ self.mvp(w / float(h)).T
-        wv = hom[:, 3:4]
-        ok = np.abs(wv[:, 0]) > 1e-9
-        ndc = np.zeros((len(p), 3))
-        ndc[ok] = hom[ok, :3] / wv[ok]
-        out = np.empty((len(p), 3))
-        out[:, 0] = (ndc[:, 0] + 1.0) * 0.5 * w
-        out[:, 1] = (1.0 - ndc[:, 1]) * 0.5 * h
-        out[:, 2] = np.where(wv[:, 0] > 0, ndc[:, 2], 2.0)
+        flat_points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        width, height = max(int(size[0]), 1), max(int(size[1]), 1)
+        hom = (
+            np.concatenate([flat_points, np.ones((len(flat_points), 1))], 1)
+            @ self.mvp(width / float(height)).T
+        )
+        divisor = hom[:, 3:4]
+        ok = np.abs(divisor[:, 0]) > 1e-9
+        ndc = np.zeros((len(flat_points), 3))
+        ndc[ok] = hom[ok, :3] / divisor[ok]
+        out = np.empty((len(flat_points), 3))
+        out[:, 0] = (ndc[:, 0] + 1.0) * 0.5 * width
+        out[:, 1] = (1.0 - ndc[:, 1]) * 0.5 * height
+        out[:, 2] = np.where(divisor[:, 0] > 0, ndc[:, 2], 2.0)
         return out
 
     def __repr__(self) -> str:

@@ -14,7 +14,7 @@ from .. import widgets as W
 from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..state import GameSnapshot, PlayerHUD
-from ..theme import CANVAS_H, CANVAS_W, C
+from ..theme import CANVAS_HEIGHT, CANVAS_WIDTH, Palette
 from .base import Layout
 
 
@@ -26,7 +26,7 @@ class VillageLayout(Layout):
         self.calib_mode = False
 
     def handle_key(self, key: int, snapshot: GameSnapshot) -> bool:
-        v = self.calib.village
+        village = self.calib.village
         if key == pygame.K_c:
             self.calib_mode = not self.calib_mode
             return True
@@ -34,17 +34,17 @@ class VillageLayout(Layout):
             return False
         step = 0.01
         if key == pygame.K_LEFT:
-            v["nx"] = max(0.0, v["nx"] - step)
+            village["nx"] = max(0.0, village["nx"] - step)
         elif key == pygame.K_RIGHT:
-            v["nx"] = min(1.0, v["nx"] + step)
+            village["nx"] = min(1.0, village["nx"] + step)
         elif key == pygame.K_UP:
-            v["ny"] = max(0.0, v["ny"] - step)
+            village["ny"] = max(0.0, village["ny"] - step)
         elif key == pygame.K_DOWN:
-            v["ny"] = min(1.0, v["ny"] + step)
+            village["ny"] = min(1.0, village["ny"] + step)
         elif key == pygame.K_LEFTBRACKET:
-            v["facing_offset_deg"] -= 5
+            village["facing_offset_deg"] -= 5
         elif key == pygame.K_RIGHTBRACKET:
-            v["facing_offset_deg"] += 5
+            village["facing_offset_deg"] += 5
         elif key == pygame.K_s:
             self.calib.save()
         else:
@@ -52,10 +52,10 @@ class VillageLayout(Layout):
         return True
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        full = pygame.Rect(0, 0, CANVAS_W, CANVAS_H)
+        full = pygame.Rect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
         self.blit_cover(surface, self.assets.background("village"), full)
         self.dim(surface, full, 96)
-        W.text(surface, "POKKE VILLAGE", (16, 8), size=14, color=C.ACCENT, bold=True)
+        W.text(surface, "POKKE VILLAGE", (16, 8), size=14, color=Palette.ACCENT, bold=True)
         self._marker(surface, snapshot.player)
         panels.draw_vitals(surface, (12, 28, 300, 86), snapshot.player)
         self._time_panel(surface, (748, 28, 200, 86))
@@ -65,46 +65,58 @@ class VillageLayout(Layout):
             self._calib_hint(surface)
 
     def _marker(self, surface: pygame.Surface, player: PlayerHUD) -> None:
-        v = self.calib.village
-        cx, cy = v["nx"] * CANVAS_W, v["ny"] * CANVAS_H
+        village = self.calib.village
+        center_x, center_y = village["nx"] * CANVAS_WIDTH, village["ny"] * CANVAS_HEIGHT
         heading = None
         if player.facing_rad is not None:
-            heading = player.facing_rad + math.radians(v["facing_offset_deg"])
+            heading = player.facing_rad + math.radians(village["facing_offset_deg"])
         glow = pygame.Surface((60, 60), pygame.SRCALPHA)
         pygame.draw.circle(glow, (96, 184, 236, 70), (30, 30), 26)
-        surface.blit(glow, (cx - 30, cy - 30))
-        W.marker(surface, (cx, cy), heading, C.PLAYER, radius=12)
-        W.text(surface, "YOU", (cx, cy + 18), size=11, color=C.PLAYER, bold=True, align="center")
+        surface.blit(glow, (center_x - 30, center_y - 30))
+        W.marker(surface, (center_x, center_y), heading, Palette.PLAYER, radius=12)
+        W.text(
+            surface,
+            "YOU",
+            (center_x, center_y + 18),
+            size=11,
+            color=Palette.PLAYER,
+            bold=True,
+            align="center",
+        )
 
     def _time_panel(self, surface: pygame.Surface, rect: tuple[int, int, int, int]) -> None:
         W.panel(surface, rect, title="TIME")
-        x, y, w, _ = rect
-        W.placeholder_box(surface, (x + 12, y + 30, w - 24, 44), "no quest clock here")
+        x, y, width, _ = rect
+        W.placeholder_box(surface, (x + 12, y + 30, width - 24, 44), "no quest clock here")
 
     def _info_panel(
         self, surface: pygame.Surface, rect: tuple[int, int, int, int], snapshot: GameSnapshot
     ) -> None:
         W.panel(surface, rect, title="HUNTER")
-        p = snapshot.player
-        facing = "-" if p.facing_rad is None else f"{math.degrees(p.facing_rad):.0f}°"
-        weapon = "-" if p.weapon_drawn is None else ("drawn" if p.weapon_drawn else "sheathed")
+        player = snapshot.player
+        facing = "-" if player.facing_rad is None else f"{math.degrees(player.facing_rad):.0f}°"
+        weapon = (
+            "-" if player.weapon_drawn is None else ("drawn" if player.weapon_drawn else "sheathed")
+        )
         rows = [
-            ("World X/Z", f"{p.pos.x:.0f}, {p.pos.z:.0f}"),
-            ("World Y", f"{p.pos.y:.0f}"),
+            ("World X/Z", f"{player.pos.x:.0f}, {player.pos.z:.0f}"),
+            ("World Y", f"{player.pos.y:.0f}"),
             ("Facing", facing),
             ("Weapon", weapon),
             ("Sub-area", snapshot.map_subsection),
             ("Screen", snapshot.screen_state),
         ]
-        W.kv_rows(surface, (rect[0] + 12, rect[1] + 28), rows, size=13, line_h=18, key_w=110)
+        W.kv_rows(
+            surface, (rect[0] + 12, rect[1] + 28), rows, size=13, line_height=18, key_width=110
+        )
 
     def _calib_hint(self, surface: pygame.Surface) -> None:
-        box = pygame.Rect(CANVAS_W // 2 - 230, CANVAS_H - 70, 460, 40)
-        W.panel(surface, box, fill=C.PANEL_HI, border=C.ACCENT)
+        box = pygame.Rect(CANVAS_WIDTH // 2 - 230, CANVAS_HEIGHT - 70, 460, 40)
+        W.panel(surface, box, fill=Palette.PANEL_HI, border=Palette.ACCENT)
         W.text(
             surface,
             "CALIBRATION — arrows: move marker   [ ]: heading   S: save   C: exit",
             box.inflate(-20, -16).topleft,
             size=12,
-            color=C.ACCENT,
+            color=Palette.ACCENT,
         )

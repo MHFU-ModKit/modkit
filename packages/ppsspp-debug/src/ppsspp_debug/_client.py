@@ -52,7 +52,9 @@ class _Subscription:
     def __init__(self, names: Collection[str] | None) -> None:
         self.names = frozenset(names) if names is not None else None
         self.switches = (
-            {s for n in self.names if (s := _switch(n))} if self.names is not None else {*_SWITCHES}
+            {switch for name in self.names if (switch := _switch(name))}
+            if self.names is not None
+            else {*_SWITCHES}
         )
         self.logs = self.wants("log")
         self.dropped = 0
@@ -112,7 +114,9 @@ class Stream(Generic[T]):
 
     def _untaken(self) -> bool:
         """Whether an item arrived that nobody took; clears the queue."""
-        return any(self._convert(t.parse_event(m)) is not None for m in self._sub.drain())
+        return any(
+            self._convert(t.parse_event(message)) is not None for message in self._sub.drain()
+        )
 
     def __aiter__(self) -> Stream[T]:
         return self
@@ -132,18 +136,20 @@ class _LogFeed:
     send the log to every connection, where one of its own does no harm.
     """
 
-    def __init__(self, ws: ClientConnection, dispatch: Callable[[dict[str, Any]], None]) -> None:
-        self._ws = ws
+    def __init__(
+        self, websocket: ClientConnection, dispatch: Callable[[dict[str, Any]], None]
+    ) -> None:
+        self._ws = websocket
         self._reader = asyncio.create_task(self._read(dispatch), name="ppsspp-debug log")
 
     @classmethod
     async def open(
         cls, uri: str, timeout: float, dispatch: Callable[[dict[str, Any]], None]
     ) -> _LogFeed:
-        ws = await _ws_open(uri, timeout)
+        websocket = await _ws_open(uri, timeout)
         off = {"logger": False, "game": True, "input": True, "stepping": True}  # 1.20.4's kinds
-        await ws.send(json.dumps({"event": "broadcast.config.set", "disallowed": off}))
-        return cls(ws, dispatch)
+        await websocket.send(json.dumps({"event": "broadcast.config.set", "disallowed": off}))
+        return cls(websocket, dispatch)
 
     async def _read(self, dispatch: Callable[[dict[str, Any]], None]) -> None:
         with suppress(ConnectionClosed):
@@ -185,7 +191,7 @@ class _Connecting:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         if self._client is not None:
             await self._client.close()
@@ -198,14 +204,14 @@ class AsyncClient:
     awaited at any time, including while the CPU is stopped at a breakpoint.
     """
 
-    def __init__(self, ws: ClientConnection, host: str, port: int, timeout: float) -> None:
+    def __init__(self, websocket: ClientConnection, host: str, port: int, timeout: float) -> None:
         self.host = host
         self.port = port
         self.timeout = timeout
         """Seconds to wait for each reply."""
         self.server = ""
         """The server's name and version, such as "PPSSPP v1.20.4"."""
-        self._ws = ws
+        self._ws = websocket
         self._tickets = itertools.count(1)
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._subs: set[_Subscription] = set()
@@ -246,10 +252,12 @@ class AsyncClient:
                 raise ConnectionError(f"several PPSSPP debuggers listen on {found}; pass port=")
             if found:
                 try:
-                    ws = await _ws_open(_uri(host, found[0]), max(deadline - loop.time(), 0.1))
+                    websocket = await _ws_open(
+                        _uri(host, found[0]), max(deadline - loop.time(), 0.1)
+                    )
                     break
-                except (OSError, TimeoutError, InvalidMessage) as e:
-                    error = e
+                except (OSError, TimeoutError, InvalidMessage) as caught_error:
+                    error = caught_error
             else:
                 error = ConnectionError("no PPSSPP process with an open debugger port")
             if loop.time() + 0.25 >= deadline:
@@ -259,7 +267,7 @@ class AsyncClient:
                 ) from error
             await asyncio.sleep(0.25)
 
-        client = cls(ws, host, found[0], request_timeout)
+        client = cls(websocket, host, found[0], request_timeout)
         try:
             reply = await client.request("version", name="ppsspp-debug", version=_VERSION)
             client.server = f"{reply['name']} {reply['version']}"
@@ -290,7 +298,7 @@ class AsyncClient:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         await self.close()
 
@@ -343,8 +351,8 @@ class AsyncClient:
     async def _send(self, msg: dict[str, Any]) -> None:
         try:
             await self._ws.send(json.dumps(msg))
-        except ConnectionClosed as e:
-            raise Disconnected("the debugger connection closed") from e
+        except ConnectionClosed as error:
+            raise Disconnected("the debugger connection closed") from error
 
     @staticmethod
     def _check(event: str, msg: dict[str, Any]) -> dict[str, Any]:
@@ -458,8 +466,8 @@ class AsyncClient:
         Returns whether a kind was switched on.
         """
         switches = _SWITCHES if self._hit_events else _SWITCHES[:-1]
-        wanted = set().union(*(s.switches for s in self._subs))
-        disallowed = {"logger": True} | {s: s not in wanted for s in switches}
+        wanted = set().union(*(switch.switches for switch in self._subs))
+        disallowed = {"logger": True} | {switch: switch not in wanted for switch in switches}
         before = self._disallowed
         if not self._configurable or disallowed == before:
             return False
@@ -469,7 +477,9 @@ class AsyncClient:
         except Unsupported:
             self._configurable = False
             return False
-        return before is not None and any(before[s] and not disallowed[s] for s in switches)
+        return before is not None and any(
+            before[switch] and not disallowed[switch] for switch in switches
+        )
 
     async def request(self, event: str, /, **params: Any) -> dict[str, Any]:
         """Send any debugger event and return its reply, for events without a method here."""
@@ -563,8 +573,8 @@ class AsyncClient:
         try:
             # a breakpoint that trips again at once gets PPSSPP to report the new stop instead
             await self._command("cpu.resume", ("cpu.resume", "cpu.stepping"))
-        except DebuggerError as e:
-            if e.message != "CPU not stepping":
+        except DebuggerError as error:
+            if error.message != "CPU not stepping":
                 raise
 
     async def step_into(self) -> t.Stepping:
@@ -625,7 +635,8 @@ class AsyncClient:
 
     async def breakpoints(self) -> list[t.Breakpoint]:
         return [
-            t.breakpoint(b) for b in (await self._call("cpu.breakpoint.list", {}))["breakpoints"]
+            t.breakpoint(entry)
+            for entry in (await self._call("cpu.breakpoint.list", {}))["breakpoints"]
         ]
 
     async def add_watchpoint(
@@ -665,7 +676,7 @@ class AsyncClient:
 
     async def watchpoints(self) -> list[t.Watchpoint]:
         reply = await self._call("memory.breakpoint.list", {})
-        return [t.watchpoint(w) for w in reply["breakpoints"]]
+        return [t.watchpoint(entry) for entry in reply["breakpoints"]]
 
     @asynccontextmanager
     async def breakpoint(
@@ -838,15 +849,15 @@ class AsyncClient:
                         for start, size in spanned:
                             await self.remove_watchpoint(start, size)
 
-    async def _retranslate(self, at: int) -> None:
+    async def _retranslate(self, address: int) -> None:
         """Have the JIT drop all its code at the next frame.
 
         PPSSPP retranslates only the last address a breakpoint change touched in a frame, so of
         several breakpoints armed in one stop the others never fire in code already translated.
         A watchpoint change drops everything; this one is gone before the CPU runs again.
         """
-        await self.add_watchpoint(at, 1, stop=False)
-        await self.remove_watchpoint(at, 1)
+        await self.add_watchpoint(address, 1, stop=False)
+        await self.remove_watchpoint(address, 1)
 
     def _hit_source(self, stop: bool, log_format: str | None) -> set[str]:
         """The broadcasts a breakpoint's hits arrive as."""
@@ -945,4 +956,4 @@ def _uri(host: str, port: int) -> str:
 
 
 def _given(**params: Any) -> dict[str, Any]:
-    return {k: v for k, v in params.items() if v is not None}
+    return {key: value for key, value in params.items() if value is not None}

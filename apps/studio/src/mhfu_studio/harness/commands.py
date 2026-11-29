@@ -12,11 +12,11 @@ from mhfu_studio.harness import flags
 
 def register(groups: Groups) -> None:
     """Adds this area's commands; nothing heavy may be imported at module level."""
-    p = groups.render.add_parser(
+    render_parser = groups.render.add_parser(
         "selftest", help="draw the harness's synthetic scene: proves GL, MSAA and the goldens"
     )
-    flags.add_flags(p, default_size=(480, 320))
-    p.set_defaults(run=_selftest)
+    flags.add_flags(render_parser, default_size=(480, 320))
+    render_parser.set_defaults(run=_selftest)
 
 
 def _selftest(args: argparse.Namespace) -> int:

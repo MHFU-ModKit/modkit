@@ -18,8 +18,8 @@ def build(*words, base=BASE):
     return Code(Image(blob, base), range(base, base + 4 * len(words)))
 
 
-def va(i, base=BASE):
-    return base + 4 * i
+def word_address(index, base=BASE):
+    return base + 4 * index
 
 
 def test_spawns():
@@ -27,7 +27,7 @@ def test_spawns():
         PROLOGUE,  # 0 a handler
         asm.li("a1", 12),
         asm.addu("a2", "a1", "zero"),
-        asm.jal(va(20)),  # 3 through the wrapper: id 12 at bone 12
+        asm.jal(word_address(20)),  # 3 through the wrapper: id 12 at bone 12
         asm.NOP,
         asm.li("a1", 90),  # frame
         asm.li("a3", 60),
@@ -45,13 +45,18 @@ def test_spawns():
         asm.RET,
         asm.NOP,
     )
-    assert effects.wrappers(code) == [va(20)]
-    local, framed, at, inner = effects.spawns(code)
-    assert (local.via, local.id, local.bone, local.fn) == ("local", 12, 12, va(0))
+    assert effects.wrappers(code) == [word_address(20)]
+    local, framed, positional, inner = effects.spawns(code)
+    assert (local.via, local.id, local.bone, local.fn) == ("local", 12, 12, word_address(0))
     assert (framed.via, framed.id, framed.bone, framed.frame) == ("framed", 60, 0, 90)
-    assert (at.via, at.id, at.bone, at.frame) == ("positional", None, 3, None)
-    assert (inner.via, inner.fn) == ("biased", va(20))
-    census = effects.census({7: [local, framed, at], 75: [local]})
+    assert (positional.via, positional.id, positional.bone, positional.frame) == (
+        "positional",
+        None,
+        3,
+        None,
+    )
+    assert (inner.via, inner.fn) == ("biased", word_address(20))
+    census = effects.census({7: [local, framed, positional], 75: [local]})
     assert census == {12: {7: 1, 75: 1}, 60: {7: 1}}
 
 
@@ -63,17 +68,17 @@ def test_long_caller_is_no_wrapper():
 
 
 def test_bias():
-    def at(i):
-        return va(i, a.EFFECT_SPAWN)
+    def spawn_address(index):
+        return word_address(index, a.EFFECT_SPAWN)
 
     code = build(
         PROLOGUE,
         asm.addu("s0", "a1", "zero"),
         asm.li("v0", 80),
-        asm.beq("v1", "v0", at(8), at(3), likely=True),  # 3
+        asm.beq("v1", "v0", spawn_address(8), spawn_address(3), likely=True),  # 3
         asm.addiu("s0", "s0", 30),
         asm.li("v0", 13),
-        asm.beq("v1", "v0", at(9), at(6)),  # 6
+        asm.beq("v1", "v0", spawn_address(9), spawn_address(6)),  # 6
         asm.NOP,
         asm.NOP,
         asm.addiu("s0", "s0", 100),  # 9
@@ -88,9 +93,9 @@ def test_game(game):
     task = game.overlay(files.GAME_TASK)
     bias = effects.bias(Code(task, task.text))
     assert bias and set(bias.values()) <= {30, 100} and not set(bias) & set(files.EM_SPECIES)
-    tigrex = game.em(75)
+    tigrex = game.species_overlay(75)
     code = Code(tigrex, tigrex.text)
     sites = effects.spawns(code)
     assert len(effects.wrappers(code)) == 1
-    assert sum(s.id is not None for s in sites) > 0.9 * len(sites)
-    assert {s.via for s in sites} >= {"local", "framed"}
+    assert sum(site.id is not None for site in sites) > 0.9 * len(sites)
+    assert {site.via for site in sites} >= {"local", "framed"}

@@ -46,8 +46,8 @@ PICKER_SPECIES: list[tuple[str, int | None]] = [
 
 
 def slugify(name: str) -> str:
-    kept = (ch for ch in name.lower() if ch.isalnum() or ch in " -_'")
-    out = "".join(ch if ch.isalnum() else "_" for ch in kept)
+    kept = (char for char in name.lower() if char.isalnum() or char in " -_'")
+    out = "".join(char if char.isalnum() else "_" for char in kept)
     return "_".join(filter(None, out.split("_")))
 
 

@@ -26,14 +26,14 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser(
+    parser = sub.add_parser(
         "splice", help="translate a manifest's [brain] into its host's AI script, and vet it"
     )
-    p.add_argument("manifest", type=Path)
-    p.add_argument(
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument(
         "--source", action="store_true", help="print the new and edited routines as MHFU source"
     )
-    p.add_argument(
+    parser.add_argument(
         "-o",
         "--out",
         type=Path,
@@ -41,44 +41,57 @@ def register(sub: Subparsers) -> None:
         "with each own move's pair named; it holds code translated from the game: keep it in the "
         "workspace, never in a repo",
     )
-    data.add_arguments(p)
-    p.set_defaults(run=run)
+    data.add_arguments(parser)
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:
-    m = manifest.load(args.manifest)
-    b = m.brain
-    if b is None:
+    port_manifest = manifest.load(args.manifest)
+    brain_spec = port_manifest.brain
+    if brain_spec is None:
         raise ValueError(f"{args.manifest} has no [brain] table")
     games = data.from_arguments(args)
-    m, derived = own.expand(m, games)
-    row = m.port.host_species
+    port_manifest, derived = own.expand(port_manifest, games)
+    row = port_manifest.port.host_species
     host = lift_row(games.fu, row, row)
-    overlay = games.fu.em(row)
+    overlay = games.fu.species_overlay(row)
     survey = script_vars.survey(host, overlay)
-    donor = p3.lift(games.p3rd, b.donor, b.slot)
-    stamina, helper = fatigue.table(m, games)
-    charging, powered = charge.table(m, games)
+    donor = p3.lift(games.p3rd, brain_spec.donor, brain_spec.slot)
+    stamina, helper = fatigue.table(port_manifest, games)
+    charging, powered = charge.table(port_manifest, games)
     named = charging.named if charging is not None else ()
     spliced = splice.splice(
-        donor, host, b, survey, moves.slots(m), overlay, named, moves.picks(m), moves.combo_ids(m)
+        donor,
+        host,
+        brain_spec,
+        survey,
+        moves.slots(port_manifest),
+        overlay,
+        named,
+        moves.picks(port_manifest),
+        moves.combo_ids(port_manifest),
     )
-    built = Built.of(host, spliced.edits)
+    built = Built.from_lift(host, spliced.edits)
     findings = [*derived, *helper, *powered, *spliced.findings, *built.findings]
-    print(f"splice {m.port.name}: MHP3rd {b.donor} {b.entry} into em{row} {b.splice}")
+    print(
+        f"splice {port_manifest.port.name}: MHP3rd {brain_spec.donor} {brain_spec.entry} into "
+        f"em{row} {brain_spec.splice}"
+    )
     print(summary(spliced, built, findings, stamina, charging))
-    for f in findings:
-        print(finding_line(f))
-    ok = not any(f.level == "error" for f in findings)
+    for finding in findings:
+        print(finding_line(finding))
+    ok = not any(finding.level == "error" for finding in findings)
     if args.source:
         print("\n".join(routines(built)))
     if args.out:
         if not ok:
             raise ValueError(f"the splice has errors, {args.out} is not written")
-        bf = brainfile.new(row, m.port.name)
-        bf.pairs |= {(addresses.OWN_MOVE_MAIN, k): name for name, k in spliced.slots.items()}
-        bf.put(spliced.edits)
-        print(f"wrote {brainfile.save(bf, args.out)}")
+        brain_file = brainfile.new(row, port_manifest.port.name)
+        brain_file.pairs |= {
+            (addresses.OWN_MOVE_MAIN, sub): name for name, sub in spliced.slots.items()
+        }
+        brain_file.put(spliced.edits)
+        print(f"wrote {brainfile.save(brain_file, args.out)}")
     return 0 if ok else 1
 
 
@@ -99,12 +112,12 @@ def summary(
     for (donor, target), uses in sorted(
         spliced.uses.items(), key=lambda use: (use[0][0], str(use[0][1]))
     ):
-        to = (
+        target_text = (
             f"own {target} (slot {spliced.slots[target]})"
             if isinstance(target, str)
             else f"{target[0]},{target[1]}"
         )
-        lines.append(f"  pair {donor[0]},{donor[1]} -> {to}  x{uses}")
+        lines.append(f"  pair {donor[0]},{donor[1]} -> {target_text}  x{uses}")
     if stamina is not None:
         lines.append(
             f"  fatigue: {len(stamina.pairs)} pair costs, {len(stamina.own)} own moves; "
@@ -112,16 +125,20 @@ def summary(
             f"tired {stamina.tired} frames"
         )
     if charging is not None:
-        ups = ", ".join(f"{n} {g[0]}/{g[1]}/{g[2]}/{g[3]}" for n, g in sorted(charging.ups.items()))
+        ups = ", ".join(
+            f"{name} {levels[0]}/{levels[1]}/{levels[2]}/{levels[3]}"
+            for name, levels in sorted(charging.ups.items())
+        )
         lines.append(
             f"  charge: {ups or 'no charge-up'}; transform {charging.transform}; "
             f"chips {charging.chip_gauge} gauge, {charging.chip_durability} durability; "
             f"cooldowns {charging.cooldown_up} and {charging.cooldown_out}; "
             f"{len(charging.discharge)} discharge pairs"
         )
-    codes = Counter(f.code for f in findings)
+    codes = Counter(finding.code for finding in findings)
     lines.append(
-        "  findings: " + (", ".join(f"{c} {n}" for c, n in sorted(codes.items())) or "none")
+        "  findings: "
+        + (", ".join(f"{code} {count}" for code, count in sorted(codes.items())) or "none")
     )
     return "\n".join(lines)
 

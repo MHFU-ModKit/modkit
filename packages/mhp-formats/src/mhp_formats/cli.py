@@ -26,8 +26,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         args.run(args)
-    except (FormatError, ImportError, OSError) as e:
-        parser.exit(1, f"mhp-formats: {e}\n")
+    except (FormatError, ImportError, OSError) as error:
+        parser.exit(1, f"mhp-formats: {error}\n")
     return 0
 
 

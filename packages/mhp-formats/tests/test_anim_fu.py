@@ -32,7 +32,16 @@ def test_clip_layout():
 
 
 def test_every_bit():
-    clip = Clip([Track([Channel(1 << i, [Keyframe(i, i)]) for i in range(12)])])
+    clip = Clip(
+        [
+            Track(
+                [
+                    Channel(1 << bit_index, [Keyframe(bit_index, bit_index)])
+                    for bit_index in range(12)
+                ]
+            )
+        ]
+    )
     data = Anim([[clip]]).to_bytes()
     assert Anim.from_bytes(data).streams[0][0] == clip
     assert struct.unpack_from("<I", data, 0x28)[0] == TRACK_TAG | 0xFFF
@@ -41,7 +50,12 @@ def test_every_bit():
 @pytest.mark.parametrize("counts", [[100, 100], [100, 100, 100, 100], [100, 105] * 3, [5] * 10])
 def test_streams(counts):
     clip = _clip()
-    pack = Anim([[clip if i % 3 == s else None for i in range(n)] for s, n in enumerate(counts)])
+    pack = Anim(
+        [
+            [clip if slot % 3 == stream_index else None for slot in range(stream_size)]
+            for stream_index, stream_size in enumerate(counts)
+        ]
+    )
     data = pack.to_bytes()
     hsize = 8 * (len(counts) + 1)
     assert struct.unpack_from("<2I", data, 0) == (counts[0], hsize)
@@ -50,7 +64,7 @@ def test_streams(counts):
     assert struct.unpack_from("<I", data, hsize + 4)[0] == EMPTY
     back = Anim.from_bytes(data)
     assert back == pack
-    assert len({id(c) for s in back.streams for c in s if c}) == 1
+    assert len({id(clip) for stream in back.streams for clip in stream if clip}) == 1
     assert Anim.sniff(data)
     assert not P3rdAnim.sniff(data)
 
@@ -99,8 +113,8 @@ def test_unwritable(clip):
 def _walk(name, data):
     yield name, data
     if Pac.sniff(data):
-        for i, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(f"{name}[{i}]", entry)
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from _walk(f"{name}[{index}]", entry)
 
 
 def _blobs(data_dir: Path):
@@ -121,10 +135,14 @@ def test_round_trip_mhfu(mhfu_data):
 def test_tigrex(mhfu_data):
     pac = Pac.from_bytes(min(mhfu_data.glob("file_06185.*")).read_bytes())
     streams = Anim.from_bytes(pac.entries[3]).streams
-    assert [sum(c is not None for c in s) for s in streams] == [62, 0, 64, 0, 62, 0]
-    assert [{len(c.tracks) for c in s if c} for s in streams[::2]] == [{31}, {9}, {5}]
+    assert [sum(clip is not None for clip in stream) for stream in streams] == [62, 0, 64, 0, 62, 0]
+    assert [{len(clip.tracks) for clip in stream if clip} for stream in streams[::2]] == [
+        {31},
+        {9},
+        {5},
+    ]
     # body, head and tail play a slot together: body and tail hold the same slots
-    empty = [{i for i, c in enumerate(s) if c is None} for s in streams[::2]]
+    empty = [{slot for slot, clip in enumerate(stream) if clip is None} for stream in streams[::2]]
     assert empty[0] == empty[2]
     assert len(empty[0]) == 38
     assert empty[0] ^ empty[1] == {24, 25}

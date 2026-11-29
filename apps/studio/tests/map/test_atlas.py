@@ -28,7 +28,7 @@ def test_rows(shipped: Extracted):
     assert atlas.rows_of(139) == [(0, 1)]
     orphans = atlas.unreferenced()
     assert len(orphans) == 23 and set(ORPHAN_STAGES) <= set(orphans) and 98 not in orphans
-    (frm, e), *_ = atlas.arrivals(98)
-    assert frm == 99 and e.target == 98
+    (frm, arrival), *_ = atlas.arrivals(98)
+    assert frm == 99 and arrival.target == 98
     twins = atlas.twins()
     assert 107 in twins[98] and 98 in twins[107] and 66 in twins[139] and 99 not in twins[98]

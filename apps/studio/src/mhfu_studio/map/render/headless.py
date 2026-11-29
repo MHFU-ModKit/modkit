@@ -35,15 +35,15 @@ class Layers:
     markers: bool = True
     """Exits, arrivals and overlay spheres."""
 
-    def apply(self, vp: MapViewport) -> None:
-        vp.show_mesh = self.mesh
-        vp.show_exits = vp.show_arrivals = vp.show_spheres = self.markers
-        vp.show_collision = self.collision
-        vp.show_lattice = self.lattice
-        vp.use_fog_background = self.fog
-        if vp.mesh is not None:
-            vp.mesh.show_backdrop = self.backdrop
-            vp.mesh.mode = self.mode
+    def apply(self, viewport: MapViewport) -> None:
+        viewport.show_mesh = self.mesh
+        viewport.show_exits = viewport.show_arrivals = viewport.show_spheres = self.markers
+        viewport.show_collision = self.collision
+        viewport.show_lattice = self.lattice
+        viewport.use_fog_background = self.fog
+        if viewport.mesh is not None:
+            viewport.mesh.show_backdrop = self.backdrop
+            viewport.mesh.mode = self.mode
 
 
 def views(
@@ -58,16 +58,16 @@ def views(
     label: Callable[[str], str] = lambda view: view,
 ) -> Shots:
     """One frame per view (a lens preset, or `hunter`), each framed on the section first."""
-    with offscreen(lambda c: MapViewport(c, size, samples), ctx) as vp:
-        vp.set_scene(scene, arrivals)
-        (layers or Layers()).apply(vp)
+    with offscreen(lambda c: MapViewport(c, size, samples), ctx) as viewport:
+        viewport.set_scene(scene, arrivals)
+        (layers or Layers()).apply(viewport)
         out: dict[str, Image8] = {}
         for name in names:
-            vp.frame_all()
-            vp.look(name)
-            vp.draw()
-            out[label(name)] = vp.target.read()
-        return Shots(out, describe(vp.ctx), vp.clear_color())
+            viewport.frame_all()
+            viewport.look(name)
+            viewport.draw()
+            out[label(name)] = viewport.target.read()
+        return Shots(out, describe(viewport.ctx), viewport.clear_color())
 
 
 def tiles(
@@ -82,12 +82,12 @@ def tiles(
     """One tile per scene from the same view, named stNNN, over the plain background."""
     lay = layers or Layers()
     flat = replace(lay, fog=False)
-    with offscreen(lambda c: MapViewport(c, size, samples), ctx) as vp:
+    with offscreen(lambda c: MapViewport(c, size, samples), ctx) as viewport:
         out: dict[str, Image8] = {}
         for scene, arrivals in scenes:
-            vp.set_scene(scene, arrivals)
-            flat.apply(vp)
-            vp.look(view)
-            vp.draw()
-            out[f"st{scene.stage:03d}"] = vp.target.read()
-        return Shots(out, describe(vp.ctx), vp.clear_color())
+            viewport.set_scene(scene, arrivals)
+            flat.apply(viewport)
+            viewport.look(view)
+            viewport.draw()
+            out[f"st{scene.stage:03d}"] = viewport.target.read()
+        return Shots(out, describe(viewport.ctx), viewport.clear_color())

@@ -31,33 +31,35 @@ OBJECTS = 60
 THUMB = 96
 
 
-def object_label(g: MeshGroup, c: int) -> str:
-    ids = g.component_vertices(c)
-    size = g.positions[ids].max(0) - g.positions[ids].min(0)
+def object_label(group: MeshGroup, component: int) -> str:
+    ids = group.component_vertices(component)
+    size = group.positions[ids].max(0) - group.positions[ids].min(0)
     return (
-        f"object {c}: {count(len(g.component_faces(c)), 'triangle')},"
+        f"object {component}: {count(len(group.component_faces(component)), 'triangle')},"
         f" {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f}"
     )
 
 
-def objects(g: MeshGroup) -> list[tuple[str, str]]:
+def objects(group: MeshGroup) -> list[tuple[str, str]]:
     """(component, label) of the group's largest objects, largest first."""
-    sizes = np.bincount(g.components, minlength=g.n_components)
-    order = [int(c) for c in np.argsort(sizes)[::-1] if sizes[c] >= 3][:OBJECTS]
-    return [(str(c), object_label(g, c)) for c in order]
+    sizes = np.bincount(group.components, minlength=group.n_components)
+    order = [int(component) for component in np.argsort(sizes)[::-1] if sizes[component] >= 3][
+        :OBJECTS
+    ]
+    return [(str(component), object_label(group, component)) for component in order]
 
 
-def group_id(k: Key) -> str:
-    return f"{k[0]}.{k[1]}"
+def group_id(key: Key) -> str:
+    return f"{key[0]}.{key[1]}"
 
 
 def key_of(gid: str) -> Key:
-    sub, vg = gid.split(".")
-    return int(sub), int(vg)
+    sub, group_index = gid.split(".")
+    return int(sub), int(group_index)
 
 
-def _same(a: object, b: object) -> bool:
-    return a is b or (isinstance(a, int | str | tuple) and a == b)
+def _same(left: object, right: object) -> bool:
+    return left is right or (isinstance(left, int | str | tuple) and left == right)
 
 
 class AssetsPanel(kit.Panel):
@@ -114,8 +116,8 @@ class AssetsPanel(kit.Panel):
             role="primary",
         )
         parts: tuple[QWidget, ...] = (form, self.need, self.mismatch, self.where, self.unsaved)
-        for w in (*parts, self.copy_button):
-            obj.body.addWidget(w)
+        for widget in (*parts, self.copy_button):
+            obj.body.addWidget(widget)
 
         tex = kit.Section(
             "Copy a texture", tip="A picture from that area's textures, into a slot of this one"
@@ -136,8 +138,8 @@ class AssetsPanel(kit.Panel):
         )
         slots = kit.Form()
         slots.row("Slot", self.slot_box)
-        for w in (slots, self.thumb, self.goes, self.copy_tex):
-            tex.body.addWidget(w)
+        for widget in (slots, self.thumb, self.goes, self.copy_tex):
+            tex.body.addWidget(widget)
 
         more = kit.More(tip="The group here that draws a copied object, and what the area holds")
         self.target = kit.choice(
@@ -167,24 +169,26 @@ class AssetsPanel(kit.Panel):
     def _pick(self, what: str, value: object) -> None:
         self.studio.act("pick", lambda: setattr(self, what, value))()
 
-    def _memo(self, name: str, key: tuple[object, ...], fn: Callable[[], T]) -> T:
-        """`fn()` again only when `key` changed (objects by identity)."""
+    def _memo(self, name: str, key: tuple[object, ...], compute: Callable[[], T]) -> T:
+        """`compute()` again only when `key` changed (objects by identity)."""
         old = self._memos.get(name)
         if old is not None and len(old[0]) == len(key):
-            if all(_same(a, b) for a, b in zip(old[0], key, strict=True)):
+            if all(
+                _same(old_part, new_part) for old_part, new_part in zip(old[0], key, strict=True)
+            ):
                 got: T = old[1]
                 return got
-        v = fn()
-        self._memos[name] = (key, v)
-        return v
+        value = compute()
+        self._memos[name] = (key, value)
+        return value
 
     # ---- what is picked --------------------------------------------------------------- #
 
     def other(self) -> MapScene | None:
-        ws = self.ws
-        if ws.scene is not None and self.src == ws.scene.stage:
-            return ws.scene
-        return ws.asset_scene(self.src) if self.src is not None else None
+        workspace = self.ws
+        if workspace.scene is not None and self.src == workspace.scene.stage:
+            return workspace.scene
+        return workspace.asset_scene(self.src) if self.src is not None else None
 
     def source(self) -> tuple[MeshGroup, int] | None:
         """The picked group and object of the other section."""
@@ -197,73 +201,95 @@ class AssetsPanel(kit.Panel):
             return None
 
     def into_group(self) -> MeshGroup | None:
-        sc = self.ws.scene
-        if sc is None or self.into is None:
+        scene = self.ws.scene
+        if scene is None or self.into is None:
             return None
         try:
-            return sc.group(*key_of(self.into))
+            return scene.group(*key_of(self.into))
         except KeyError:
             return None
 
-    def sacrifice(self, tg: MeshGroup) -> Selection | None:
+    def sacrifice(self, target_group: MeshGroup) -> Selection | None:
         sel = self.ws.selection
-        return sel if tg.key in sel.vertices else None
+        return sel if target_group.key in sel.vertices else None
 
     # ---- actions ---------------------------------------------------------------------- #
 
     def copy(self) -> None:
         """The picked object packed into the target group here."""
-        ws, sess, src, tg = self.ws, self.ws.session, self.source(), self.into_group()
-        if sess is None or src is None or tg is None or self.src is None:
+        workspace, sess, src, target_group = (
+            self.ws,
+            self.ws.session,
+            self.source(),
+            self.into_group(),
+        )
+        if sess is None or src is None or target_group is None or self.src is None:
             return
         if sess.base_dir is None:
-            ws.message = "save the document first (File > Save): the copy goes into its assets/"
+            workspace.message = (
+                "save the document first (File > Save): the copy goes into its assets/"
+            )
             return
-        g, cid = src
+        group, cid = src
         other = self.other()
         assert other is not None
-        ids: Array = g.component_vertices(cid)
-        at = tuple(ws.add.placement())
-        v, t, uv = shapes.from_group(other, g.key, ids, at=at, rotate_y=ws.add.rotate)
-        name = shapes.next_asset_name(sess.base_dir, f"st{self.src:03d}_g{g.vg_rec}")
-        shapes.write_obj(sess.base_dir / name, v, t, uv, name.split("/")[-1].rsplit(".", 1)[0])
+        ids: Array = group.component_vertices(cid)
+        position = tuple(workspace.add.placement())
+        vertices, triangles, uvs = shapes.from_group(
+            other, group.key, ids, position=position, rotate_y=workspace.add.rotate
+        )
+        name = shapes.next_asset_name(sess.base_dir, f"st{self.src:03d}_g{group.vg_rec}")
+        shapes.write_obj(
+            sess.base_dir / name, vertices, triangles, uvs, name.split("/")[-1].rsplit(".", 1)[0]
+        )
         colour = None
-        if g.colours is not None:
-            colour = [int(x) for x in g.colours[ids].mean(0).round()]
-        uv_mode = "obj" if (g.texture == tg.texture and not g.untextured) else "planar"
+        if group.colours is not None:
+            colour = [int(x) for x in group.colours[ids].mean(0).round()]
+        uv_mode = (
+            "obj" if (group.texture == target_group.texture and not group.untextured) else "planar"
+        )
         try:
             new = sess.add_mesh(
-                tg.key, name, len(t), sacrifice=self.sacrifice(tg), uv=uv_mode, colour=colour
+                target_group.key,
+                name,
+                len(triangles),
+                sacrifice=self.sacrifice(target_group),
+                uv=uv_mode,
+                colour=colour,
             )
-        except EditError as e:
-            ws.message = f"refused: {plain(str(e))}"
+        except EditError as error:
+            workspace.message = f"refused: {plain(str(error))}"
             (sess.base_dir / name).unlink(missing_ok=True)
             return
-        ws.after_commit(sess.ops[-1:])
-        ws.tools.kind = OBJECT
-        ws.tools.select(new)
+        workspace.after_commit(sess.ops[-1:])
+        workspace.tools.kind = OBJECT
+        workspace.tools.select(new)
 
     def copy_texture(self) -> None:
-        ws, sess = self.ws, self.ws.session
+        workspace, sess = self.ws, self.ws.session
         if sess is None or self.src is None or self.slot is None:
             return
-        ws.do(
+        workspace.perform(
             "texture",
             sess.import_texture,
-            ws.tex_target,
+            workspace.tex_target,
             from_=(self.src, int(self.slot)),
-            keep_palette=ws.tex_keep,
+            keep_palette=workspace.tex_keep,
         )
 
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws):
+        workspace = self.ws
+        if not self.gate.check(workspace):
             return
-        sc, atlas = ws.scene, ws.atlas
-        assert sc is not None and atlas is not None
-        secs = [x for x in atlas.row(ws.row).sections if x.present] if ws.row is not None else []
+        scene, atlas = workspace.scene, workspace.atlas
+        assert scene is not None and atlas is not None
+        secs = (
+            [x for x in atlas.row(workspace.row).sections if x.present]
+            if workspace.row is not None
+            else []
+        )
         if not secs:
             self.gate.need("Nothing to copy from", "The loaded area's map has no other area.")
             return
@@ -274,7 +300,7 @@ class AssetsPanel(kit.Panel):
             [
                 (
                     str(x.stage),
-                    f"{stage_title(x.stage)}{'  (this one)' if x.stage == sc.stage else ''}",
+                    f"{stage_title(x.stage)}{'  (this one)' if x.stage == scene.stage else ''}",
                 )
                 for x in secs
             ],
@@ -288,28 +314,28 @@ class AssetsPanel(kit.Panel):
             return
         self.counts.setText(
             f"{stage_name(self.src)} holds {count(len(other.groups), 'group')},"
-            f" {count(sum(g.n_components for g in other.groups), 'object')} and"
+            f" {count(sum(group.n_components for group in other.groups), 'object')} and"
             f" {count(len(other.textures), 'texture')}."
         )
-        self._sync_object(sc, other)
+        self._sync_object(scene, other)
         self._sync_texture(other)
 
-    def _sync_object(self, sc: MapScene, other: MapScene) -> None:
-        ws, sess = self.ws, self.ws.session
+    def _sync_object(self, scene: MapScene, other: MapScene) -> None:
+        workspace, sess = self.ws, self.ws.session
         assert sess is not None
-        groups = [g for g in other.groups if g.n_faces]
-        ids = [group_id(g.key) for g in groups]
+        groups = [group for group in other.groups if group.n_faces]
+        ids = [group_id(group.key) for group in groups]
         if self.gid not in ids:
             self.gid = ids[0] if ids else None
         kit.refill(
             self.group,
             [
                 (
-                    group_id(g.key),
-                    f"{g.label}: {count(g.n_components, 'object')}, "
-                    + ("no texture" if g.untextured else f"texture slot {g.texture}"),
+                    group_id(group.key),
+                    f"{group.label}: {count(group.n_components, 'object')}, "
+                    + ("no texture" if group.untextured else f"texture slot {group.texture}"),
                 )
-                for g in groups
+                for group in groups
             ],
             self.gid,
         )
@@ -317,64 +343,82 @@ class AssetsPanel(kit.Panel):
         objs = self._memo(
             "objects", (picked,), lambda: objects(picked) if picked is not None else []
         )
-        if self.obj not in [c for c, _ in objs]:
+        if self.obj not in [component for component, _ in objs]:
             self.obj = objs[0][0] if objs else None
         kit.refill(self.object, objs, self.obj)
-        targets = [(group_id(g.key), g.label) for g in sc.groups]
-        if self.into not in [k for k, _ in targets] and targets:
-            add = ws.add.group  # the Add panel's group, which a selection sets
+        targets = [(group_id(group.key), group.label) for group in scene.groups]
+        if self.into not in [key for key, _ in targets] and targets:
+            add = workspace.add.group  # the Add panel's group, which a selection sets
             self.into = targets[add if 0 <= add < len(targets) else 0][0]
         kit.refill(self.target, targets, self.into)
-        src, tg = self.source(), self.into_group()
-        ready = src is not None and tg is not None
-        for w in (self.need, self.where, self.copy_button):
-            w.setEnabled(ready)
-        if src is None or tg is None:
+        src, target_group = self.source(), self.into_group()
+        ready = src is not None and target_group is not None
+        for widget in (self.need, self.where, self.copy_button):
+            widget.setEnabled(ready)
+        if src is None or target_group is None:
             self.need.setText("This group has no object with faces.")
             self.mismatch.hide()
             return
-        g, cid = src
-        sac = self.sacrifice(tg)
-        cap = self._memo("capacity", (tg, sess.revision, sac), lambda: sess.capacity(tg.key, sac))
-        tris = self._memo("faces", (g, cid), lambda: len(g.component_faces(cid)))
+        group, cid = src
+        sac = self.sacrifice(target_group)
+        cap = self._memo(
+            "capacity",
+            (target_group, sess.revision, sac),
+            lambda: sess.capacity(target_group.key, sac),
+        )
+        tris = self._memo("faces", (group, cid), lambda: len(group.component_faces(cid)))
         note = " (replacing the selection)" if sac else ""
-        self.need.setText(f"Needs {tris} triangles; room for {cap} in {tg.label}{note}.")
+        self.need.setText(f"Needs {tris} triangles; room for {cap} in {target_group.label}{note}.")
         self.need.set_level("error" if tris > cap else "info")
         self.mismatch.setText(
-            f"It wears texture slot {g.texture}, which holds another picture here: copy that"
-            f" texture too (below), or it wears {tg.label}'s."
+            f"It wears texture slot {group.texture}, which holds another picture here: copy that"
+            f" texture too (below), or it wears {target_group.label}'s."
         )
-        differs = self._memo("mismatch", (g, sc.textures), lambda: _differs(g, sc, other))
+        differs = self._memo(
+            "mismatch", (group, scene.textures), lambda: _differs(group, scene, other)
+        )
         self.mismatch.setVisible(differs)
-        at = ws.add.placement()
-        self.where.setText(f"Lands at {at[0]:.0f}, {at[1]:.0f}, {at[2]:.0f}.")
+        position = workspace.add.placement()
+        self.where.setText(f"Lands at {position[0]:.0f}, {position[1]:.0f}, {position[2]:.0f}.")
         self.unsaved.setVisible(sess.base_dir is None)
         self.copy_button.setEnabled(sess.base_dir is not None and tris <= cap)
 
     def _sync_texture(self, other: MapScene) -> None:
-        ws = self.ws
-        slots = [(str(t.index), f"slot {t.index} ({t.width} x {t.height})") for t in other.textures]
-        if self.slot not in [s for s, _ in slots]:
+        workspace = self.ws
+        slots = [
+            (str(texture.index), f"slot {texture.index} ({texture.width} x {texture.height})")
+            for texture in other.textures
+        ]
+        if self.slot not in [slot for slot, _ in slots]:
             self.slot = slots[0][0] if slots else None
         kit.refill(self.slot_box, slots, self.slot)
-        t: TextureImage | None = other.texture(int(self.slot)) if self.slot is not None else None
-        pix = self._memo("thumb", (t,), lambda: thumbnail(t, THUMB) if t is not None else None)
+        texture: TextureImage | None = (
+            other.texture(int(self.slot)) if self.slot is not None else None
+        )
+        pix = self._memo(
+            "thumb", (texture,), lambda: thumbnail(texture, THUMB) if texture is not None else None
+        )
         if pix is not None:
             self.thumb.setPixmap(pix)
         else:
             self.thumb.clear()
-        here = ws.scene.texture(ws.tex_target) if ws.scene else None
+        here = workspace.scene.texture(workspace.tex_target) if workspace.scene else None
         size = f" ({here.width}x{here.height})" if here else ""
         self.goes.setText(
-            f"Goes into slot {ws.tex_target}{size} here. Pick another slot in the Textures panel."
+            f"Goes into slot {workspace.tex_target}{size} here. Pick another slot in the Textures "
+            "panel."
         )
-        self.copy_tex.setText(f"Copy into slot {ws.tex_target}")
-        self.copy_tex.setEnabled(t is not None)
+        self.copy_tex.setText(f"Copy into slot {workspace.tex_target}")
+        self.copy_tex.setEnabled(texture is not None)
 
 
-def _differs(g: MeshGroup, here: MapScene, there: MapScene) -> bool:
+def _differs(group: MeshGroup, here: MapScene, there: MapScene) -> bool:
     """The group's texture slot holds other pixels here than in its own section."""
-    if g.texture is None or g.untextured:
+    if group.texture is None or group.untextured:
         return False
-    a, b = here.texture(g.texture), there.texture(g.texture)
-    return a is None or b is None or not np.array_equal(a.rgba, b.rgba)
+    here_texture, there_texture = here.texture(group.texture), there.texture(group.texture)
+    return (
+        here_texture is None
+        or there_texture is None
+        or not np.array_equal(here_texture.rgba, there_texture.rgba)
+    )

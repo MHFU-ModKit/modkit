@@ -34,8 +34,8 @@ OPEN_HINT = (
 )
 
 
-def line(f: Finding) -> str:
-    return plain(f"{f.where}: {f.message}" if f.where else f.message)
+def line(finding: Finding) -> str:
+    return plain(f"{finding.where}: {finding.message}" if finding.where else finding.message)
 
 
 #: points kept clear above and below a control scrolled to
@@ -47,49 +47,49 @@ class Landing(Protocol):
     landing: str
 
 
-def tip(f: Finding) -> str:
-    head = f"{f.level}: {f.code}"
-    if f.focus:
+def tip(finding: Finding) -> str:
+    head = f"{finding.level}: {finding.code}"
+    if finding.focus:
         return f"{head}\nClick to go to what fixes it"
-    show = "\nClick to show it" if f.target is not None else ""
-    return f"{head}\n{f.fix}{show}" if f.fix else head + show
+    show = "\nClick to show it" if finding.target is not None else ""
+    return f"{head}\n{finding.fix}{show}" if finding.fix else head + show
 
 
-def take(ws: Landing, controls: Mapping[str, QWidget]) -> None:
-    """Lands on the control `ws.landing` names when it is one of `controls`, once."""
-    w = controls.get(ws.landing)
-    if w is not None:
-        ws.landing = ""
-        land(w)
+def take(landing: Landing, controls: Mapping[str, QWidget]) -> None:
+    """Lands on the control `landing.landing` names when it is one of `controls`, once."""
+    widget = controls.get(landing.landing)
+    if widget is not None:
+        landing.landing = ""
+        land(widget)
 
 
-def land(w: QWidget) -> None:
-    """Opens a `kit.More` around `w`, then scrolls its panel to it and gives it the keyboard,
+def land(widget: QWidget) -> None:
+    """Opens a `kit.More` around `widget`, then scrolls its panel to it and gives it the keyboard,
     once the layout the panel's sync changed has settled."""
-    p = w.parentWidget()
-    while p is not None:
-        if isinstance(p, kit.More):
-            p.set_open(True)
-        p = p.parentWidget()
-    QTimer.singleShot(0, w, lambda: _land(w))
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, kit.More):
+            parent.set_open(True)
+        parent = parent.parentWidget()
+    QTimer.singleShot(0, widget, lambda: _land(widget))
 
 
-def _land(w: QWidget) -> None:
+def _land(widget: QWidget) -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
-    section, p = None, w.parentWidget()
-    while p is not None and not isinstance(p, QScrollArea):
-        if section is None and isinstance(p, kit.Section | kit.More):
-            section = p
-        p = p.parentWidget()
-    inner = None if p is None else p.widget()
-    if p is not None and inner is not None:
-        if section is not None:  # its title at the top, then as little more as `w` needs
-            p.verticalScrollBar().setValue(section.mapTo(inner, QPoint(0, 0)).y())
-        p.ensureWidgetVisible(w, 0, MARGIN)
-    if isinstance(w, QAbstractItemView) and w.currentIndex().isValid():
-        w.scrollTo(w.currentIndex())
-    keys = [w, *(k for k in w.findChildren(QWidget) if k.isVisibleTo(w))]
-    got = next((k for k in keys if k.focusPolicy() & Qt.FocusPolicy.TabFocus), None)
+    section, parent = None, widget.parentWidget()
+    while parent is not None and not isinstance(parent, QScrollArea):
+        if section is None and isinstance(parent, kit.Section | kit.More):
+            section = parent
+        parent = parent.parentWidget()
+    inner = None if parent is None else parent.widget()
+    if parent is not None and inner is not None:
+        if section is not None:  # its title at the top, then as little more as `widget` needs
+            parent.verticalScrollBar().setValue(section.mapTo(inner, QPoint(0, 0)).y())
+        parent.ensureWidgetVisible(widget, 0, MARGIN)
+    if isinstance(widget, QAbstractItemView) and widget.currentIndex().isValid():
+        widget.scrollTo(widget.currentIndex())
+    keys = [widget, *(child for child in widget.findChildren(QWidget) if child.isVisibleTo(widget))]
+    got = next((child for child in keys if child.focusPolicy() & Qt.FocusPolicy.TabFocus), None)
     if got is not None:
         got.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -111,7 +111,7 @@ class FindingsPanel(kit.Panel):
             on=self._auto,
             checked=studio.findings.auto,
         )
-        self.pills = {lv: kit.pill(lv) for lv in LEVELS}
+        self.pills = {level: kit.pill(level) for level in LEVELS}
         self.list = kit.Items(
             tip="What the checks found. Click one that names a place to jump to it.",
             empty="Nothing to report.",
@@ -133,13 +133,15 @@ class FindingsPanel(kit.Panel):
         self.page = page
         self.body.addWidget(self.stack)
 
-    def _auto(self, on: bool) -> None:
+    def _auto(self, enabled: bool) -> None:
         self.studio.act(
-            "re-check while editing", lambda: setattr(self.studio.findings, "auto", on)
+            "re-check while editing", lambda: setattr(self.studio.findings, "auto", enabled)
         )()
 
-    def _reveal(self, f: Finding) -> None:
-        self.studio.act("show finding", lambda: self.studio.active.reveal(f.target, f.focus))()
+    def _reveal(self, finding: Finding) -> None:
+        self.studio.act(
+            "show finding", lambda: self.studio.active.reveal(finding.target, finding.focus)
+        )()
 
     def sync(self) -> None:
         doc = self.studio.active.document
@@ -148,14 +150,22 @@ class FindingsPanel(kit.Panel):
             return
         self.stack.setCurrentWidget(self.page)
         found = self.studio.findings.get(doc)
-        for lv, pill in self.pills.items():
-            n = sum(f.level == lv for f in found)
-            pill.setText(f"{n} {lv if n == 1 else PLURAL[lv]}")
-            pill.setVisible(n > 0)
+        for level, pill in self.pills.items():
+            count = sum(finding.level == level for finding in found)
+            pill.setText(f"{count} {level if count == 1 else PLURAL[level]}")
+            pill.setVisible(count > 0)
         if self.auto.isChecked() != self.studio.findings.auto:
             self.auto.blockSignals(True)
             self.auto.setChecked(self.studio.findings.auto)
             self.auto.blockSignals(False)
         self.list.set_items(
-            [kit.Item(line(f), f if f.target is not None else None, tip(f), f.level) for f in found]
+            [
+                kit.Item(
+                    line(finding),
+                    finding if finding.target is not None else None,
+                    tip(finding),
+                    finding.level,
+                )
+                for finding in found
+            ]
         )

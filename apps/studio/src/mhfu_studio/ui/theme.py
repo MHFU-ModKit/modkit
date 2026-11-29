@@ -45,9 +45,14 @@ Mode = Literal["system", "dark", "light"]
 MODES: tuple[Mode, ...] = ("system", "dark", "light")
 
 
-def _rgba(hex_: str, a: float = 1.0) -> RGBA:
-    h = hex_.lstrip("#")
-    return (int(h[0:2], 16) / 255, int(h[2:4], 16) / 255, int(h[4:6], 16) / 255, a)
+def _rgba(hex_: str, alpha: float = 1.0) -> RGBA:
+    digits = hex_.lstrip("#")
+    return (
+        int(digits[0:2], 16) / 255,
+        int(digits[2:4], 16) / 255,
+        int(digits[4:6], 16) / 255,
+        alpha,
+    )
 
 
 def _code(dark: bool) -> dict[str, str]:
@@ -221,28 +226,28 @@ def current() -> Theme:
     return _current
 
 
-def apply(t: Theme) -> None:
-    """Makes `t` current: the stylesheet, the palette, the native appearance, bound icons."""
+def apply(theme: Theme) -> None:
+    """Makes `theme` current: the stylesheet, the palette, the native appearance, bound icons."""
     global _current
-    _current = t
+    _current = theme
     app = QApplication.instance()
     if isinstance(app, QApplication):
         if not isinstance(app.style(), Style):
             app.setStyle(Style())
-        app.setPalette(palette(t))
-        app.setStyleSheet(qss(t))
+        app.setPalette(palette(theme))
+        app.setStyleSheet(qss(theme))
         QGuiApplication.styleHints().setColorScheme(
-            Qt.ColorScheme.Dark if t.dark else Qt.ColorScheme.Light  # native dialogs, title bar
+            Qt.ColorScheme.Dark if theme.dark else Qt.ColorScheme.Light  # native dialogs, title bar
         )
     for target, (name, outlined) in list(_bound.items()):
         if isValid(target):  # a deleted widget's wrapper lingers until Python collects it
             target.setIcon(icon(name, outlined=outlined))
-    for fn in list(_listeners):
-        fn(t)
+    for callback in list(_listeners):
+        callback(theme)
 
 
-def on_change(fn: Callable[[Theme], None]) -> None:
-    _listeners.append(fn)
+def on_change(callback: Callable[[Theme], None]) -> None:
+    _listeners.append(callback)
 
 
 def icon(name: str, *, accent: bool = False, outlined: bool = False) -> QIcon:
@@ -250,16 +255,16 @@ def icon(name: str, *, accent: bool = False, outlined: bool = False) -> QIcon:
     filled button, or the accent of an `outlined` one."""
     import qtawesome as qta
 
-    t = _current
-    base = t.accent if accent else t.muted
-    on = t.accent if outlined else t.on_accent
+    theme = _current
+    base = theme.accent if accent else theme.muted
+    foreground = theme.accent if outlined else theme.on_accent
     got: QIcon = qta.icon(
         name,
         color=base,
-        color_active=t.text,
-        color_disabled=t.line,
-        color_on=on,
-        color_on_active=on,
+        color_active=theme.text,
+        color_disabled=theme.line,
+        color_on=foreground,
+        color_on_active=foreground,
     )
     return got
 
@@ -268,10 +273,10 @@ def status_icon(ok: bool) -> QIcon:
     """A found place's tick in the accent, a missing one's mark in the warning colour."""
     import qtawesome as qta
 
-    t = _current
+    theme = _current
     got: QIcon = qta.icon(
         "ph.check-circle-fill" if ok else "ph.warning-circle-fill",
-        color=t.accent if ok else t.warning,
+        color=theme.accent if ok else theme.warning,
     )
     return got
 
@@ -282,9 +287,9 @@ def bind(target: QAbstractButton | QAction, name: str, *, outlined: bool = False
     target.setIcon(icon(name, outlined=outlined))
 
 
-def color(c: Color) -> QColor:
-    r, g, b, a = _current.ink[c] if isinstance(c, Ink) else c
-    return QColor.fromRgbF(r, g, b, a)
+def color(value: Color) -> QColor:
+    red, green, blue, alpha = _current.ink[value] if isinstance(value, Ink) else value
+    return QColor.fromRgbF(red, green, blue, alpha)
 
 
 def text(muted: bool = False) -> QColor:
@@ -311,10 +316,10 @@ def edit(kind: str) -> QColor:
 
 def mono() -> QFont:
     """The font of code."""
-    f = QFont()
-    f.setFamilies(list(MONO))
-    f.setStyleHint(QFont.StyleHint.Monospace)
-    return f
+    font = QFont()
+    font.setFamilies(list(MONO))
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    return font
 
 
 def accent() -> QColor:
@@ -322,156 +327,159 @@ def accent() -> QColor:
     return QColor(_current.accent)
 
 
-def level(lv: Level) -> QColor:
-    return QColor(_level(_current, lv))
+def level(level_name: Level) -> QColor:
+    return QColor(_level(_current, level_name))
 
 
-def _level(t: Theme, lv: Level) -> str:
-    return {"error": t.danger, "warning": t.warning}.get(lv, t.muted)
+def _level(theme: Theme, level_name: Level) -> str:
+    return {"error": theme.danger, "warning": theme.warning}.get(level_name, theme.muted)
 
 
-def palette(t: Theme) -> QPalette:
-    p = QPalette()
+def palette(theme: Theme) -> QPalette:
+    qpalette = QPalette()
     role = QPalette.ColorRole
-    solid = QColor(t.menu)
-    for r, c in (
+    solid = QColor(theme.menu)
+    for color_role, colour in (
         (role.Window, solid),
-        (role.WindowText, QColor(t.text)),
+        (role.WindowText, QColor(theme.text)),
         (role.Base, solid),
-        (role.AlternateBase, solid.darker(110) if t.dark else solid.darker(103)),
-        (role.Text, QColor(t.text)),
+        (role.AlternateBase, solid.darker(110) if theme.dark else solid.darker(103)),
+        (role.Text, QColor(theme.text)),
         (role.Button, solid),
-        (role.ButtonText, QColor(t.text)),
-        (role.Highlight, QColor(t.accent)),
-        (role.HighlightedText, QColor(t.on_accent)),
+        (role.ButtonText, QColor(theme.text)),
+        (role.Highlight, QColor(theme.accent)),
+        (role.HighlightedText, QColor(theme.on_accent)),
         (role.ToolTipBase, solid),
-        (role.ToolTipText, QColor(t.text)),
-        (role.PlaceholderText, QColor(t.muted)),
-        (role.Link, QColor(t.accent)),
+        (role.ToolTipText, QColor(theme.text)),
+        (role.PlaceholderText, QColor(theme.muted)),
+        (role.Link, QColor(theme.accent)),
     ):
-        p.setColor(r, c)
-    p.setColor(QPalette.ColorGroup.Disabled, role.Text, QColor(t.muted))
-    p.setColor(QPalette.ColorGroup.Disabled, role.ButtonText, QColor(t.muted))
-    p.setColor(QPalette.ColorGroup.Disabled, role.WindowText, QColor(t.muted))
-    return p
+        qpalette.setColor(color_role, colour)
+    qpalette.setColor(QPalette.ColorGroup.Disabled, role.Text, QColor(theme.muted))
+    qpalette.setColor(QPalette.ColorGroup.Disabled, role.ButtonText, QColor(theme.muted))
+    qpalette.setColor(QPalette.ColorGroup.Disabled, role.WindowText, QColor(theme.muted))
+    return qpalette
 
 
-def qss(t: Theme) -> str:
-    s0, s1, s2 = t.stops
-    mono = ", ".join([*(f'"{f}"' for f in MONO), "monospace"])
+def qss(theme: Theme) -> str:
+    first_stop, second_stop, third_stop = theme.stops
+    mono = ", ".join([*(f'"{family}"' for family in MONO), "monospace"])
     levels = "\n".join(
-        f'QLabel[level="{lv}"], #Problems[level="{lv}"] {{ color: {_level(t, lv)}; }}'
-        for lv in LEVELS
+        f'QLabel[level="{level_name}"], #Problems[level="{level_name}"] {{ color: '
+        f"{_level(theme, level_name)}; }}"
+        for level_name in LEVELS
     )
     return f"""
-* {{ color: {t.text}; }}
+* {{ color: {theme.text}; }}
 QMainWindow {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-    stop:0 {s0}, stop:0.55 {s1}, stop:1 {s2}); }}
+    stop:0 {first_stop}, stop:0.55 {second_stop}, stop:1 {third_stop}); }}
 QMainWindow::separator {{ background: transparent; width: 8px; height: 8px; }}
-QLabel[role="muted"], QLabel[role="hint"] {{ color: {t.muted}; }}
+QLabel[role="muted"], QLabel[role="hint"] {{ color: {theme.muted}; }}
 QLabel[role="title"] {{ font-weight: 600; }}
 QLabel[role="heading"] {{ font-size: 20px; font-weight: 600; }}
-QLabel[role="next"] {{ color: {t.accent}; font-weight: 600; }}
+QLabel[role="next"] {{ color: {theme.accent}; font-weight: 600; }}
 QLabel[role="dock"] {{ font-size: 13px; font-weight: 600; }}
-QLabel[role="caps"] {{ color: {t.muted}; font-size: 11px; font-weight: 600; }}
-QLabel[role="chip"] {{ color: {t.second}; }}
+QLabel[role="caps"] {{ color: {theme.muted}; font-size: 11px; font-weight: 600; }}
+QLabel[role="chip"] {{ color: {theme.second}; }}
 QLabel[role="mono"] {{ font-family: {mono}; }}
 {levels}
-#Card {{ background: {t.card}; border: none; border-radius: 8px; }}
+#Card {{ background: {theme.card}; border: none; border-radius: 8px; }}
 #Start {{ background: transparent; }}
 QPushButton#Tile {{ padding: 0; }}
-QPushButton#Tile:disabled QLabel {{ color: {t.muted}; }}
-QProgressBar {{ background: {t.entry}; border: none; border-radius: 3px; }}
-QProgressBar::chunk {{ background: {t.accent}; border-radius: 3px; }}
+QPushButton#Tile:disabled QLabel {{ color: {theme.muted}; }}
+QProgressBar {{ background: {theme.entry}; border: none; border-radius: 3px; }}
+QProgressBar::chunk {{ background: {theme.accent}; border-radius: 3px; }}
 #Body, QScrollArea {{ background: transparent; border: none; }}
-#Seg {{ background: {t.entry}; border: 1px solid {t.line}; border-radius: 7px; }}
-#Seg QToolButton {{ border: none; border-radius: 5px; padding: 3px 10px; color: {t.muted}; }}
-#Seg QToolButton:checked {{ background: {t.accent}; color: {t.on_accent}; font-weight: 600; }}
-#Seg QToolButton:hover:!checked {{ color: {t.text}; background: {t.soft}; }}
+#Seg {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 7px; }}
+#Seg QToolButton {{ border: none; border-radius: 5px; padding: 3px 10px; color: {theme.muted}; }}
+#Seg QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600;
+}} #Seg QToolButton:hover:!checked {{ color: {theme.text}; background: {theme.soft}; }}
 QToolBar {{ background: transparent; border: none; spacing: 3px; padding: 0 8px 4px 8px; }}
-QToolBar::separator {{ width: 1px; background: {t.line}; margin: 7px 8px; }}
+QToolBar::separator {{ width: 1px; background: {theme.line}; margin: 7px 8px; }}
 QToolButton {{ background: transparent; border: none; border-radius: 6px; padding: 4px 8px;
-    color: {t.muted}; }}
-QToolButton:hover {{ background: {t.soft}; color: {t.text}; }}
-QToolButton:checked {{ background: {t.accent}; color: {t.on_accent}; font-weight: 600; }}
+    color: {theme.muted}; }}
+QToolButton:hover {{ background: {theme.soft}; color: {theme.text}; }}
+QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600; }}
 QToolButton#More {{ padding: 2px 0; }}
-QToolButton#More:checked {{ background: transparent; color: {t.text}; font-weight: normal; }}
-QToolButton#More:hover, QToolButton#More:focus {{ background: transparent; color: {t.accent}; }}
-QToolButton[toggle="true"] {{ border: 1px solid {t.line}; padding: 3px 9px; }}
-QToolButton[toggle="true"]:checked {{ background: {t.soft}; color: {t.accent};
-    border-color: {t.accent}; font-weight: normal; }}
-#Send {{ background: {t.accent}; color: {t.on_accent}; font-weight: 600; padding: 4px 12px; }}
-#Send:hover {{ background: {t.accent_hover}; }}
-#Send:disabled {{ background: {t.soft}; color: {t.muted}; }}
-#Send[busy="true"] {{ background: {t.soft}; color: {t.text}; }}
-QPushButton {{ background: {t.entry}; border: 1px solid {t.line}; border-radius: 6px;
+QToolButton#More:checked {{ background: transparent; color: {theme.text}; font-weight: normal; }}
+QToolButton#More:hover, QToolButton#More:focus {{ background: transparent; color: {theme.accent}; }}
+QToolButton[toggle="true"] {{ border: 1px solid {theme.line}; padding: 3px 9px; }}
+QToolButton[toggle="true"]:checked {{ background: {theme.soft}; color: {theme.accent};
+    border-color: {theme.accent}; font-weight: normal; }}
+#Send {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600; padding: 4px 12px;
+}} #Send:hover {{ background: {theme.accent_hover}; }}
+#Send:disabled {{ background: {theme.soft}; color: {theme.muted}; }}
+#Send[busy="true"] {{ background: {theme.soft}; color: {theme.text}; }}
+QPushButton {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 6px;
     padding: 4px 10px; }}
-QPushButton:hover {{ border-color: {t.accent}; }}
-QPushButton:pressed {{ background: {t.soft}; }}
-QPushButton:disabled {{ color: {t.muted}; background: transparent; }}
-QPushButton[role="primary"] {{ background: {t.accent}; color: {t.on_accent}; border: none;
+QPushButton:hover {{ border-color: {theme.accent}; }}
+QPushButton:pressed {{ background: {theme.soft}; }}
+QPushButton:disabled {{ color: {theme.muted}; background: transparent; }}
+QPushButton[role="primary"] {{ background: {theme.accent}; color: {theme.on_accent}; border: none;
     font-weight: 600; }}
-QPushButton[role="primary"]:hover {{ background: {t.accent_hover}; }}
-QPushButton[role="primary"]:disabled {{ background: {t.soft}; color: {t.muted}; }}
-QPushButton[role="danger"] {{ color: {t.danger}; }}
-QPushButton[role="danger"]:hover {{ border-color: {t.danger}; }}
-QAbstractSpinBox, QLineEdit, QComboBox, QPlainTextEdit {{ background: {t.entry};
-    border: 1px solid {t.line}; border-radius: 6px; padding: 2px 6px;
-    selection-background-color: {t.accent}; selection-color: {t.on_accent}; }}
+QPushButton[role="primary"]:hover {{ background: {theme.accent_hover}; }}
+QPushButton[role="primary"]:disabled {{ background: {theme.soft}; color: {theme.muted}; }}
+QPushButton[role="danger"] {{ color: {theme.danger}; }}
+QPushButton[role="danger"]:hover {{ border-color: {theme.danger}; }}
+QAbstractSpinBox, QLineEdit, QComboBox, QPlainTextEdit {{ background: {theme.entry};
+    border: 1px solid {theme.line}; border-radius: 6px; padding: 2px 6px;
+    selection-background-color: {theme.accent}; selection-color: {theme.on_accent}; }}
 QAbstractSpinBox:focus, QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{
-    border-color: {t.accent}; }}
-QAbstractSpinBox:disabled, QLineEdit:disabled, QComboBox:disabled {{ color: {t.muted}; }}
+    border-color: {theme.accent}; }}
+QAbstractSpinBox:disabled, QLineEdit:disabled, QComboBox:disabled {{ color: {theme.muted}; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0; border: none; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
-QComboBox QAbstractItemView {{ background: {t.menu}; border: 1px solid {t.line};
-    selection-background-color: {t.soft}; selection-color: {t.text}; outline: none; }}
-QSlider::groove:horizontal {{ height: 4px; background: {t.line}; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {t.accent}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: {t.accent}; width: 14px; height: 14px;
+QComboBox QAbstractItemView {{ background: {theme.menu}; border: 1px solid {theme.line};
+    selection-background-color: {theme.soft}; selection-color: {theme.text}; outline: none; }}
+QSlider::groove:horizontal {{ height: 4px; background: {theme.line}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {theme.accent}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {theme.accent}; width: 14px; height: 14px;
     margin: -5px 0; border-radius: 7px; }}
 QCheckBox, QRadioButton {{ spacing: 7px; }}
 QCheckBox::indicator, QAbstractItemView::indicator {{ width: 14px; height: 14px;
-    border-radius: 4px; border: 1px solid {t.line}; background: {t.entry}; }}
-QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {{ background: {t.accent};
-    border-color: {t.accent}; }}
+    border-radius: 4px; border: 1px solid {theme.line}; background: {theme.entry}; }}
+QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {{ background: {theme.accent};
+    border-color: {theme.accent}; }}
 QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 7px;
-    border: 1px solid {t.line}; background: {t.entry}; }}
-QRadioButton::indicator:checked {{ background: {t.accent}; border-color: {t.accent}; }}
+    border: 1px solid {theme.line}; background: {theme.entry}; }}
+QRadioButton::indicator:checked {{ background: {theme.accent}; border-color: {theme.accent}; }}
 QAbstractItemView {{ background: transparent; border: none; outline: none;
-    alternate-background-color: {t.card}; selection-background-color: {t.soft};
-    selection-color: {t.text}; }}
+    alternate-background-color: {theme.card}; selection-background-color: {theme.soft};
+    selection-color: {theme.text}; }}
 QAbstractItemView::item {{ padding: 3px 6px; border-radius: 4px; }}
-QAbstractItemView::item:hover, QAbstractItemView::item:selected {{ background: {t.soft};
-    color: {t.text}; }}
-QHeaderView::section {{ background: transparent; color: {t.muted}; border: none;
-    border-bottom: 1px solid {t.line}; padding: 4px 6px; font-weight: 600; }}
+QAbstractItemView::item:hover, QAbstractItemView::item:selected {{ background: {theme.soft};
+    color: {theme.text}; }}
+QHeaderView::section {{ background: transparent; color: {theme.muted}; border: none;
+    border-bottom: 1px solid {theme.line}; padding: 4px 6px; font-weight: 600; }}
 QTableView {{ gridline-color: transparent; }}
 QTableView::item {{ border-radius: 0; }}
 QTabWidget::pane {{ border: none; }}
-QTabBar::tab {{ background: transparent; color: {t.muted}; padding: 4px 7px; border: none;
+QTabBar::tab {{ background: transparent; color: {theme.muted}; padding: 4px 7px; border: none;
     border-bottom: 2px solid transparent; }}
-QTabBar::tab:selected {{ color: {t.text}; border-bottom: 2px solid {t.accent}; }}
+QTabBar::tab:selected {{ color: {theme.text}; border-bottom: 2px solid {theme.accent}; }}
 QScrollBar:vertical {{ background: transparent; width: 9px; margin: 2px; }}
 QScrollBar:horizontal {{ background: transparent; height: 9px; margin: 2px; }}
-QScrollBar::handle {{ background: {t.line}; border-radius: 3px; min-height: 28px;
+QScrollBar::handle {{ background: {theme.line}; border-radius: 3px; min-height: 28px;
     min-width: 28px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-QStatusBar {{ background: transparent; color: {t.muted}; }}
-QStatusBar QLabel {{ color: {t.muted}; padding: 0 6px; }}
+QStatusBar {{ background: transparent; color: {theme.muted}; }}
+QStatusBar QLabel {{ color: {theme.muted}; padding: 0 6px; }}
 QStatusBar::item {{ border: none; }}
-QStatusBar QLabel#Hint {{ color: {t.text}; }}
+QStatusBar QLabel#Hint {{ color: {theme.text}; }}
 QPushButton#Problems {{ background: transparent; border: none; padding: 1px 8px;
     font-weight: 600; }}
-QPushButton#Problems:hover {{ background: {t.soft}; }}
+QPushButton#Problems:hover {{ background: {theme.soft}; }}
 QMenuBar {{ background: transparent; }}
 QMenuBar::item {{ background: transparent; padding: 4px 9px; border-radius: 6px; }}
-QMenuBar::item:selected {{ background: {t.soft}; }}
-QMenu {{ background: {t.menu}; border: 1px solid {t.line}; padding: 6px; }}
+QMenuBar::item:selected {{ background: {theme.soft}; }}
+QMenu {{ background: {theme.menu}; border: 1px solid {theme.line}; padding: 6px; }}
 QMenu::item {{ padding: 5px 22px 5px 12px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {t.soft}; }}
-QMenu::item:disabled {{ color: {t.muted}; }}
-QMenu::separator {{ height: 1px; background: {t.line}; margin: 5px 8px; }}
-QToolTip {{ background: {t.menu}; color: {t.text}; border: 1px solid {t.line}; padding: 6px 8px; }}
-QFrame#MovePreview {{ background: {t.menu}; border: 1px solid {t.line}; border-radius: 8px; }}
+QMenu::item:selected {{ background: {theme.soft}; }}
+QMenu::item:disabled {{ color: {theme.muted}; }}
+QMenu::separator {{ height: 1px; background: {theme.line}; margin: 5px 8px; }}
+QToolTip {{ background: {theme.menu}; color: {theme.text}; border: 1px solid {theme.line}; padding:
+#MovePreview {{ background: {theme.menu}; border: 1px solid {theme.line}; border-radius: 8px;
+6px 8px; }} QFrame
+}}
 """

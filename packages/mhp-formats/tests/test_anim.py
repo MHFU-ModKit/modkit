@@ -74,7 +74,9 @@ def test_quantize_edges(kind, value, raw):
 
 
 def test_channel_kind():
-    assert [channel_kind(1 << i) for i in range(3, 12)] == list(CHANNEL_BITS.values())
+    assert [channel_kind(1 << bit_index) for bit_index in range(3, 12)] == list(
+        CHANNEL_BITS.values()
+    )
     assert channel_kind(0x10) == ("rot", 1)
     assert channel_kind(0x100) == ("loc", 2)
     assert channel_kind(0x1) is None

@@ -229,13 +229,15 @@ class Window(QMainWindow):
         family = str(self.settings.value("theme/family", "Ember"))
         mode = str(self.settings.value("theme/mode", "system"))
         self.family = family if family in theme.FAMILIES else "Ember"
-        self.mode: theme.Mode = next((m for m in theme.MODES if m == mode), "system")
+        self.mode: theme.Mode = next(
+            (known_mode for known_mode in theme.MODES if known_mode == mode), "system"
+        )
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._scheme_changed)
         self._apply_theme()
 
-        on = self.settings.value("view/camera", False, type=bool)
-        self.camera_action.setChecked(bool(on))
-        self.view.show_camera = bool(on)
+        camera_shown = self.settings.value("view/camera", False, type=bool)
+        self.camera_action.setChecked(bool(camera_shown))
+        self.view.show_camera = bool(camera_shown)
         studio.ask_discard = lambda names: dialogs.confirm_unsaved(self, names)
         studio.ask_revert = lambda name: dialogs.confirm_revert(self, name)
         studio.ask_path = lambda ws: dialogs.ask_save_as(self, ws)
@@ -253,25 +255,25 @@ class Window(QMainWindow):
     # ---- docks ----------------------------------------------------------------------- #
 
     def _dock(self, name: str, label: str, widget: QWidget, tip: str) -> QDockWidget:
-        d = QDockWidget(label, self)
-        d.setObjectName(name)  # saveState keys on it
-        d.setAllowedAreas(AREAS["left"] | AREAS["right"] | AREAS["bottom"])
-        d.setWidget(widget)
-        title = DockTitle(d, tip)
-        self._titles[d] = (title, QWidget())
-        d.setTitleBarWidget(title)
-        opener = d.toggleViewAction()
+        dock = QDockWidget(label, self)
+        dock.setObjectName(name)  # saveState keys on it
+        dock.setAllowedAreas(AREAS["left"] | AREAS["right"] | AREAS["bottom"])
+        dock.setWidget(widget)
+        title = DockTitle(dock, tip)
+        self._titles[dock] = (title, QWidget())
+        dock.setTitleBarWidget(title)
+        opener = dock.toggleViewAction()
         opener.setToolTip(tip)
-        opener.triggered.connect(lambda on: self._opened(d, on))
-        d.visibilityChanged.connect(partial(self._dock_shown, d))
-        d.topLevelChanged.connect(self._retitle_soon)
-        d.dockLocationChanged.connect(self._retitle_soon)
-        return d
+        opener.triggered.connect(lambda on: self._opened(dock, on))
+        dock.visibilityChanged.connect(partial(self._dock_shown, dock))
+        dock.topLevelChanged.connect(self._retitle_soon)
+        dock.dockLocationChanged.connect(self._retitle_soon)
+        return dock
 
-    def _dock_shown(self, d: QDockWidget, visible: bool) -> None:
+    def _dock_shown(self, dock: QDockWidget, visible: bool) -> None:
         self._retitle_soon()
         if visible:
-            self._sync_panel(d)
+            self._sync_panel(dock)
 
     def _retitle_soon(self, *_: object) -> None:
         """After the layout settles: a tab moved, a dock closed, floated or docked."""
@@ -280,11 +282,11 @@ class Window(QMainWindow):
 
     def _retitle(self) -> None:
         """A dock alone in its area or floating wears its title bar; tabbed, only its tab."""
-        for d, (title, blank) in self._titles.items():
-            tabbed = not d.isFloating() and bool(self.tabifiedDockWidgets(d))
+        for dock, (title, blank) in self._titles.items():
+            tabbed = not dock.isFloating() and bool(self.tabifiedDockWidgets(dock))
             want = blank if tabbed else title
-            if d.titleBarWidget() is not want:
-                d.setTitleBarWidget(want)
+            if dock.titleBarWidget() is not want:
+                dock.setTitleBarWidget(want)
         # the dock tab bars: Qt makes a new one for every tab group
         for bar in self.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):
             if bar.contextMenuPolicy() != Qt.ContextMenuPolicy.CustomContextMenu:
@@ -293,31 +295,35 @@ class Window(QMainWindow):
 
     def _tab_menu(self, bar: QTabBar, pos: QPoint) -> None:
         """A dock tab's right-click menu: its View menu entry, which hides it, and Float."""
-        docks = {getCppPointer(d)[0]: d for d in self._titles}
-        d = docks.get(bar.tabData(bar.tabAt(pos)))  # Qt keys a tab by its dock's address
-        if d is None:
+        docks = {getCppPointer(dock)[0]: dock for dock in self._titles}
+        dock = docks.get(bar.tabData(bar.tabAt(pos)))  # Qt keys a tab by its dock's address
+        if dock is None:
             return
-        name = d.windowTitle()
-        m = QMenu(self)
-        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        m.setToolTipsVisible(True)
-        m.addAction(d.toggleViewAction())
-        a = m.addAction(f"Float {name}")
-        a.setToolTip(f"Takes {name} out into its own window; double-click its title to dock it")
-        a.triggered.connect(lambda: d.setFloating(True))
-        m.popup(bar.mapToGlobal(pos))
+        name = dock.windowTitle()
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.setToolTipsVisible(True)
+        menu.addAction(dock.toggleViewAction())
+        action = menu.addAction(f"Float {name}")
+        action.setToolTip(
+            f"Takes {name} out into its own window; double-click its title to dock it"
+        )
+        action.triggered.connect(lambda: dock.setFloating(True))
+        menu.popup(bar.mapToGlobal(pos))
 
-    def _build(self, ws: Workspace) -> list[QDockWidget]:
+    def _build(self, workspace: Workspace) -> list[QDockWidget]:
         out = []
-        for spec in ws.docks():
+        for spec in workspace.docks():
             widget = self._panel(spec)
             if spec.area == "centre":
-                self._centres.setdefault(ws.name, {})[spec.label] = self._centre(spec, widget)
+                self._centres.setdefault(workspace.name, {})[spec.label] = self._centre(
+                    spec, widget
+                )
                 continue
-            d = self._dock(f"{ws.name}/{spec.label}", spec.label, widget, spec.tip)
-            self._specs[d] = spec
-            self._panels[d] = widget
-            out.append(d)
+            dock = self._dock(f"{workspace.name}/{spec.label}", spec.label, widget, spec.tip)
+            self._specs[dock] = spec
+            self._panels[dock] = widget
+            out.append(dock)
         return out
 
     def _centre(self, spec: Dock, widget: QWidget) -> _Centre:
@@ -335,35 +341,35 @@ class Window(QMainWindow):
         self.studio.guard(f"{spec.label} panel", lambda: built.append(spec.build(self.studio)))()
         if built:
             return built[0]
-        p = kit.Panel()
-        p.body.addWidget(kit.label(f"{spec.label} could not be built: {self.studio.message}"))
-        return p
+        panel = kit.Panel()
+        panel.body.addWidget(kit.label(f"{spec.label} could not be built: {self.studio.message}"))
+        return panel
 
-    def _spec(self, d: QDockWidget) -> Dock:
-        return self._specs[d]
+    def _spec(self, dock: QDockWidget) -> Dock:
+        return self._specs[dock]
 
     def _arrange(self, name: str) -> None:
         """The default layout: each side's docks tabbed together beside its `alone` ones, the
         first shown in front; a dock not `shown` stays closed, keeping its place."""
         sides: dict[str, list[QDockWidget]] = {}
-        for d in [*self._docks[name], self.findings_dock]:
-            sides.setdefault(self._spec(d).area, []).append(d)
+        for dock in [*self._docks[name], self.findings_dock]:
+            sides.setdefault(self._spec(dock).area, []).append(dock)
         for area, docks in sides.items():
-            alone = [d for d in docks if self._spec(d).alone]
-            tabbed = [d for d in docks if d not in alone]
-            for d in docks:
-                d.setFloating(False)
-                self.removeDockWidget(d)
-            for d in [*tabbed[:1], *alone]:
-                self.addDockWidget(AREAS[area], d)
-                if tabbed and d is not tabbed[0]:  # split before tabbing: a tab takes no split
-                    self.splitDockWidget(tabbed[0], d, Qt.Orientation.Vertical)
-            for d in tabbed[1:]:
-                self.tabifyDockWidget(tabbed[0], d)
-            for d in docks:  # every dock open at once can need more height than the window
-                d.setVisible(self._spec(d).shown)
+            alone = [dock for dock in docks if self._spec(dock).alone]
+            tabbed = [dock for dock in docks if dock not in alone]
+            for dock in docks:
+                dock.setFloating(False)
+                self.removeDockWidget(dock)
+            for dock in [*tabbed[:1], *alone]:
+                self.addDockWidget(AREAS[area], dock)
+                if tabbed and dock is not tabbed[0]:  # split before tabbing: a tab takes no split
+                    self.splitDockWidget(tabbed[0], dock, Qt.Orientation.Vertical)
+            for dock in tabbed[1:]:
+                self.tabifyDockWidget(tabbed[0], dock)
+            for dock in docks:  # every dock open at once can need more height than the window
+                dock.setVisible(self._spec(dock).shown)
             if tabbed:
-                ([d for d in tabbed if self._spec(d).shown] or tabbed)[0].raise_()
+                ([dock for dock in tabbed if self._spec(dock).shown] or tabbed)[0].raise_()
         for area in sides:
             self._fit(area)
         self._retitle()
@@ -371,55 +377,55 @@ class Window(QMainWindow):
     def _docked(self, area: str) -> list[QDockWidget]:
         """The open docks at `area`, a tab group's front first."""
         out = [
-            d
-            for d in self._specs
-            if self._spec(d).area == area
-            and not d.isHidden()
-            and not d.isFloating()
-            and self.dockWidgetArea(d) == AREAS[area]
+            dock
+            for dock in self._specs
+            if self._spec(dock).area == area
+            and not dock.isHidden()
+            and not dock.isFloating()
+            and self.dockWidgetArea(dock) == AREAS[area]
         ]
         return sorted(out, key=lambda d: d.visibleRegion().isEmpty())
 
     def _fit(self, area: str) -> None:
         """`area`'s open docks to their `size`, else to the area's share of the window."""
         docked = self._docked(area)
-        alone = [d for d in docked if self._spec(d).alone]
-        docks = [*[d for d in docked if d not in alone][:1], *alone]
+        alone = [dock for dock in docked if self._spec(dock).alone]
+        docks = [*[dock for dock in docked if dock not in alone][:1], *alone]
         if not docks:
             return
         across = area != "bottom"
         full = self.width() if across else self.height()
-        sizes = [self._spec(d).size or round(full * SHARES[area]) for d in docks]
+        sizes = [self._spec(dock).size or round(full * SHARES[area]) for dock in docks]
         if across:  # side by side in the window: one width for the area
             self.resizeDocks(docks[:1], sizes[:1], Qt.Orientation.Horizontal)
         else:
             self.resizeDocks(docks, sizes, Qt.Orientation.Vertical)
 
-    def _opened(self, d: QDockWidget, on: bool) -> None:
+    def _opened(self, dock: QDockWidget, opened: bool) -> None:
         """A dock just opened: in front of its tabs; an area it opens sized."""
-        if not on:
+        if not opened:
             return
-        d.raise_()
-        area = self._spec(d).area
-        if not [x for x in self._docked(area) if x is not d and not self._spec(x).alone]:
+        dock.raise_()
+        area = self._spec(dock).area
+        if not [x for x in self._docked(area) if x is not dock and not self._spec(x).alone]:
             self._fit(area)
 
-    def _enter(self, ws: Workspace) -> None:
-        """Shows `ws`'s docks and tools in its saved layout, after saving the last one's; its
+    def _enter(self, workspace: Workspace) -> None:
+        """Shows `workspace`'s docks and tools in its saved layout, after saving the last one's; its
         last document comes back the first time (`Studio.resume`)."""
         self.studio.guard("reopen", self.studio.resume)()
         if self._shown is not None:
             self._save_layouts(self._shown)
-        self._shown = ws.name
+        self._shown = workspace.name
         self._hide_others()
-        if ws.name not in self._docks:
-            self._docks[ws.name] = self._build(ws)
+        if workspace.name not in self._docks:
+            self._docks[workspace.name] = self._build(workspace)
         self._tab = HOME
         self.centre.setCurrentIndex(0)
-        self._fill_tabs(ws.name)
-        self._lay_out(ws.name)
-        self._fill_view_menu(ws)
-        self._show_tools(ws)
+        self._fill_tabs(workspace.name)
+        self._lay_out(workspace.name)
+        self._fill_view_menu(workspace)
+        self._show_tools(workspace)
 
     def _lay_out(self, name: str) -> None:
         """The shown tab's docks: its saved layout, else the default (the 3D view's) or none
@@ -431,25 +437,28 @@ class Window(QMainWindow):
         elif self._tab == HOME:
             self._arrange(name)
         else:
-            for d in [*self._docks[name], self.findings_dock]:
-                d.hide()
+            for dock in [*self._docks[name], self.findings_dock]:
+                dock.hide()
         self._retitle()
 
     def _restore(self, name: str, state: QByteArray) -> bool:
         """`state` as the layout, if it fits; a dock it does not know joins its side."""
         if not self.restoreState(state, STATE_VERSION):
             return False
-        for d in [*self._docks[name], self.findings_dock]:
-            if not d.isFloating() and self.dockWidgetArea(d) == Qt.DockWidgetArea.NoDockWidgetArea:
-                self.addDockWidget(AREAS[self._spec(d).area], d)
-                d.setVisible(self._spec(d).shown)
+        for dock in [*self._docks[name], self.findings_dock]:
+            if (
+                not dock.isFloating()
+                and self.dockWidgetArea(dock) == Qt.DockWidgetArea.NoDockWidgetArea
+            ):
+                self.addDockWidget(AREAS[self._spec(dock).area], dock)
+                dock.setVisible(self._spec(dock).shown)
         return True
 
     def _hide_others(self) -> None:
         for name, docks in self._docks.items():
             if name != self._shown:
-                for d in docks:
-                    d.hide()
+                for dock in docks:
+                    dock.hide()
 
     @staticmethod
     def _key(name: str, tab: str) -> str:
@@ -465,9 +474,9 @@ class Window(QMainWindow):
     def _save_layouts(self, name: str) -> None:
         """Keeps the shown tab's layout, and writes every tab's of `name`."""
         self._layouts[name, self._tab] = self.saveState(STATE_VERSION)
-        for (ws, tab), state in self._layouts.items():
-            if ws == name:
-                self.settings.setValue(self._key(ws, tab), state)
+        for (workspace, tab), state in self._layouts.items():
+            if workspace == name:
+                self.settings.setValue(self._key(workspace, tab), state)
 
     def reset_layout(self) -> None:
         """Every tab of the workspace back to its default layout."""
@@ -479,16 +488,16 @@ class Window(QMainWindow):
             self.settings.remove(self._key(name, tab))
         self._lay_out(name)
 
-    def _take_focus(self, ws: Workspace) -> None:
-        """The dock or centre tab `ws` asks for, opened if it was closed."""
-        label = ws.take_focus()
-        if label in self._centres.get(ws.name, {}):
+    def _take_focus(self, workspace: Workspace) -> None:
+        """The dock or centre tab `workspace` asks for, opened if it was closed."""
+        label = workspace.take_focus()
+        if label in self._centres.get(workspace.name, {}):
             self.show_tab(label)
             return
-        d = self.findChild(QDockWidget, f"{ws.name}/{label}") if label else None
-        if d is not None:
-            d.show()
-            self._opened(d, True)
+        dock = self.findChild(QDockWidget, f"{workspace.name}/{label}") if label else None
+        if dock is not None:
+            dock.show()
+            self._opened(dock, True)
 
     # ---- centre tabs ----------------------------------------------------------------- #
 
@@ -496,17 +505,20 @@ class Window(QMainWindow):
         """The tab bar of workspace `name`: the 3D view, then its `centre` docks."""
         tabs = [
             (HOME, HOME_TIP),
-            *((c.spec.label, c.spec.tip) for c in self._centres.get(name, {}).values()),
+            *(
+                (centre.spec.label, centre.spec.tip)
+                for centre in self._centres.get(name, {}).values()
+            ),
         ]
         with QSignalBlocker(self.tabs):
             while self.tabs.count():
                 self.tabs.removeTab(0)
             for label, tip in tabs:
-                i = self.tabs.addTab(label)
-                self.tabs.setTabData(i, label)
-                self.tabs.setTabToolTip(i, tip)
-        for c in self._centres.get(name, {}).values():
-            c.opener.setChecked(False)
+                index = self.tabs.addTab(label)
+                self.tabs.setTabData(index, label)
+                self.tabs.setTabToolTip(index, tip)
+        for centre in self._centres.get(name, {}).values():
+            centre.opener.setChecked(False)
 
     def _tab_picked(self, index: int) -> None:
         self.show_tab(str(self.tabs.tabData(index)))
@@ -523,8 +535,8 @@ class Window(QMainWindow):
         self.centre.setCurrentWidget(self._home if label == HOME else centres[label].panel)
         with QSignalBlocker(self.tabs):
             self.tabs.setCurrentIndex(([HOME, *centres]).index(label))
-        for tab, c in centres.items():
-            c.opener.setChecked(tab == label)
+        for tab, centre in centres.items():
+            centre.opener.setChecked(tab == label)
         self._lay_out(name)
         if findings != self.findings_dock.isVisible():  # about the document, not a tab
             self.findings_dock.setVisible(findings)
@@ -542,31 +554,31 @@ class Window(QMainWindow):
 
     def _sync_tab(self) -> None:
         """The shown centre panel re-reads what it shows."""
-        c = self._centres.get(self._shown or "", {}).get(self._tab)
-        sync = getattr(c.panel, "sync", None) if c is not None else None
+        centre = self._centres.get(self._shown or "", {}).get(self._tab)
+        sync = getattr(centre.panel, "sync", None) if centre is not None else None
         if callable(sync):
             self.studio.guard(f"{self._tab} panel", sync)()
 
     # ---- toolbar --------------------------------------------------------------------- #
 
-    def _show_tools(self, ws: Workspace) -> None:
-        """`ws`'s tools on the toolbar; made once and kept, as its docks are."""
-        if ws.name not in self._tool_sets:
-            self._tool_sets[ws.name] = self._make_tools(ws)
-            self._tool_rows.addWidget(self._tool_sets[ws.name][0])
-        row, self._tool_actions = self._tool_sets[ws.name]
+    def _show_tools(self, workspace: Workspace) -> None:
+        """`workspace`'s tools on the toolbar; made once and kept, as its docks are."""
+        if workspace.name not in self._tool_sets:
+            self._tool_sets[workspace.name] = self._make_tools(workspace)
+            self._tool_rows.addWidget(self._tool_sets[workspace.name][0])
+        row, self._tool_actions = self._tool_sets[workspace.name]
         self._tool_rows.setCurrentWidget(row)
 
-    def _make_tools(self, ws: Workspace) -> tuple[QWidget, list[tuple[str, str, QAction]]]:
-        """A row of `ws`'s tool groups: one-of tools as a segmented group under their name,
+    def _make_tools(self, workspace: Workspace) -> tuple[QWidget, list[tuple[str, str, QAction]]]:
+        """A row of `workspace`'s tool groups: one-of tools as a segmented group under their name,
         on/off toggles as outlined buttons."""
         row = QWidget()
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         tools: list[tuple[str, str, QAction]] = []
-        for i, group in enumerate(ws.tool_groups()):
-            if i:
+        for index, group in enumerate(workspace.tool_groups()):
+            if index:
                 lay.addSpacing(14)
             box = QWidget()
             inner = QHBoxLayout(box)
@@ -578,36 +590,36 @@ class Window(QMainWindow):
             inner.setContentsMargins(*((0, 0, 0, 0) if group.toggles else (2, 2, 2, 2)))
             inner.setSpacing(6 if group.toggles else 2)
             for tool in group.tools:
-                a = QAction(tool.label, self)
-                a.setCheckable(True)
-                theme.bind(a, tool.icon, outlined=group.toggles)
+                action = QAction(tool.label, self)
+                action.setCheckable(True)
+                theme.bind(action, tool.icon, outlined=group.toggles)
                 if tool.key:
-                    a.setShortcut(QKeySequence(tool.key))
-                a.setToolTip(f"{tool.tip} ({tool.key})" if tool.key else tool.tip)
-                slot = partial(self._set_tool, ws, group, tool, a)
-                a.triggered.connect(self.studio.act(f"tool {tool.label}", slot))
+                    action.setShortcut(QKeySequence(tool.key))
+                action.setToolTip(f"{tool.tip} ({tool.key})" if tool.key else tool.tip)
+                slot = partial(self._set_tool, workspace, group, tool, action)
+                action.triggered.connect(self.studio.act(f"tool {tool.label}", slot))
                 if exclusive is not None:
-                    exclusive.addAction(a)
-                inner.addWidget(self._tool_button(a, group.toggles))
-                tools.append((group.id, tool.id, a))
+                    exclusive.addAction(action)
+                inner.addWidget(self._tool_button(action, group.toggles))
+                tools.append((group.id, tool.id, action))
             lay.addWidget(box)
         lay.addStretch(1)
         return row, tools
 
     @staticmethod
-    def _tool_button(a: QAction, toggle: bool) -> QToolButton:
-        b = QToolButton() if toggle else kit.Segment()
-        b.setDefaultAction(a)  # the action's keys work while the button shows
-        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        b.setIconSize(QSize(16, 16))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
+    def _tool_button(action: QAction, toggle: bool) -> QToolButton:
+        tool_button = QToolButton() if toggle else kit.Segment()
+        tool_button.setDefaultAction(action)  # the action's keys work while the button shows
+        tool_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        tool_button.setIconSize(QSize(16, 16))
+        tool_button.setCursor(Qt.CursorShape.PointingHandCursor)
         if toggle:
-            b.setProperty("toggle", True)
-        return b
+            tool_button.setProperty("toggle", True)
+        return tool_button
 
     @staticmethod
-    def _set_tool(ws: Workspace, group: ToolGroup, tool: Tool, a: QAction) -> None:
-        ws.set_tool(group.id, tool.id, a.isChecked() if group.toggles else True)
+    def _set_tool(workspace: Workspace, group: ToolGroup, tool: Tool, action: QAction) -> None:
+        workspace.set_tool(group.id, tool.id, action.isChecked() if group.toggles else True)
 
     # ---- menus ----------------------------------------------------------------------- #
 
@@ -618,66 +630,76 @@ class Window(QMainWindow):
         slot: Callable[[], object],
         key: QKeySequence.StandardKey | QKeySequence | None = None,
     ) -> QAction:
-        a = QAction(text, self)
-        a.setToolTip(tip)  # menus show it; no status tip, which would say it twice
+        action = QAction(text, self)
+        action.setToolTip(tip)  # menus show it; no status tip, which would say it twice
         if key is not None:
-            a.setShortcut(QKeySequence(key))
-        a.triggered.connect(self.studio.act(text.rstrip("…").lower(), slot))
-        return a
+            action.setShortcut(QKeySequence(key))
+        action.triggered.connect(self.studio.act(text.rstrip("…").lower(), slot))
+        return action
 
     def _menu(self, title: str) -> QMenu:
-        m = self.bar.menus.addMenu(title)
-        m.setToolTipsVisible(True)
-        return m
+        menu = self.bar.menus.addMenu(title)
+        menu.setToolTipsVisible(True)
+        return menu
 
     def _menus(self) -> None:
-        k, s = QKeySequence.StandardKey, self.studio
-        f = self._menu("&File")
+        standard_keys, studio = QKeySequence.StandardKey, self.studio
+        file_menu = self._menu("&File")
         self.open_action = self._action(
-            "Open…", "Opens a document; the workspace that reads it comes up", self.ask_open, k.Open
+            "Open…",
+            "Opens a document; the workspace that reads it comes up",
+            self.ask_open,
+            standard_keys.Open,
         )
         self.save_action = self._action(
             "Save",
             "Writes the document back to its file; asks for one the first time",
-            s.save,
-            k.Save,
+            studio.save,
+            standard_keys.Save,
         )
         self.save_as_action = self._action(
             "Save As…",
             "Writes the document to a new file and goes on with that one",
             self.save_as,
-            k.SaveAs,
+            standard_keys.SaveAs,
         )
         self.revert_action = self._action(
             "Revert",
             "Drops the unsaved edits and goes back to the saved file; asks first",
-            s.revert,
+            studio.revert,
         )
         quit_ = self._action(
-            "Quit", "Closes the studio; it asks first about unsaved edits", self.close, k.Quit
+            "Quit",
+            "Closes the studio; it asks first about unsaved edits",
+            self.close,
+            standard_keys.Quit,
         )
         # tips and states follow the studio (`_sync_send`); Ctrl is Cmd on macOS
         self.send_action = self._action(
-            "Send to game", chrome.SEND_TIP, s.send, QKeySequence(SEND_KEY)
+            "Send to game", chrome.SEND_TIP, studio.send, QKeySequence(SEND_KEY)
         )
-        self.stop_action = self._action("Stop", STOP_TIP, s.stop, QKeySequence("Ctrl+."))
+        self.stop_action = self._action("Stop", STOP_TIP, studio.stop, QKeySequence("Ctrl+."))
         self.start_action = self._action(
             "Start page",
             "Shows the start page: setup, what to open, and the recent documents",
-            lambda: s.show_start(True),
+            lambda: studio.show_start(True),
         )
-        f.addActions([self.start_action, self.open_action])
-        f.addSeparator()
-        f.addActions([self.save_action, self.save_as_action, self.revert_action])
-        f.addSeparator()
-        f.addActions([self.send_action, self.stop_action])
-        f.addSeparator()
-        f.addAction(quit_)
+        file_menu.addActions([self.start_action, self.open_action])
+        file_menu.addSeparator()
+        file_menu.addActions([self.save_action, self.save_as_action, self.revert_action])
+        file_menu.addSeparator()
+        file_menu.addActions([self.send_action, self.stop_action])
+        file_menu.addSeparator()
+        file_menu.addAction(quit_)
 
-        e = self._menu("&Edit")
-        self.undo_action = self._action("Undo", "Takes back the last edit", s.undo, k.Undo)
-        self.redo_action = self._action("Redo", "Puts back what Undo took back", s.redo, k.Redo)
-        e.addActions([self.undo_action, self.redo_action])
+        edit_menu = self._menu("&Edit")
+        self.undo_action = self._action(
+            "Undo", "Takes back the last edit", studio.undo, standard_keys.Undo
+        )
+        self.redo_action = self._action(
+            "Redo", "Puts back what Undo took back", studio.redo, standard_keys.Redo
+        )
+        edit_menu.addActions([self.undo_action, self.redo_action])
 
         self.view_menu = self._menu("&View")
         self.panels_menu = QMenu("Panels", self)
@@ -691,7 +713,7 @@ class Window(QMainWindow):
         self.steps_action = self._action(
             "Next steps",
             "Shows the steps of the task at hand over the view, each ticked once done",
-            lambda: steps.hide(s.active, not self.steps_action.isChecked()),
+            lambda: steps.hide(studio.active, not self.steps_action.isChecked()),
         )
         self.steps_action.setCheckable(True)
         self.reset_action = self._action(
@@ -713,22 +735,22 @@ class Window(QMainWindow):
             lambda mode: self.set_theme(mode=mode),
         )
 
-        w = self._menu("&Workspace")
+        workspace_menu = self._menu("&Workspace")
         self.workspace_actions = self._radio(
-            w,
-            [(n, n.capitalize(), chrome.switch_tip(n)) for n in s.names],
-            s.switch,
+            workspace_menu,
+            [(name, name.capitalize(), chrome.switch_tip(name)) for name in studio.names],
+            studio.switch,
         )
 
-        h = self._menu("&Help")
-        h.addAction(
+        help_menu = self._menu("&Help")
+        help_menu.addAction(
             self._action(
                 "Keyboard shortcuts",
                 "Every key and mouse gesture the studio knows, in one table",
                 self.show_shortcuts,
             )
         )
-        h.addAction(
+        help_menu.addAction(
             self._action(
                 "About MHFU Studio",
                 "What the studio is, its versions, what is open and what draws the 3D view",
@@ -743,38 +765,42 @@ class Window(QMainWindow):
         group = QActionGroup(self)
         out = []
         for cid, text, tip in items:
-            a = QAction(text, self)
-            a.setCheckable(True)
-            a.setData(cid)
-            a.setToolTip(tip)
-            a.triggered.connect(self.studio.act(f"pick {text}", partial(pick, cid)))
-            group.addAction(a)
-            menu.addAction(a)
-            out.append(a)
+            action = QAction(text, self)
+            action.setCheckable(True)
+            action.setData(cid)
+            action.setToolTip(tip)
+            action.triggered.connect(self.studio.act(f"pick {text}", partial(pick, cid)))
+            group.addAction(action)
+            menu.addAction(action)
+            out.append(action)
         return out
 
-    def _fill_view_menu(self, ws: Workspace) -> None:
-        """View > Panels: `ws`'s docks by side, then Findings; a tick is an open one."""
-        p = self.panels_menu
-        p.clear()
+    def _fill_view_menu(self, workspace: Workspace) -> None:
+        """View > Panels: `workspace`'s docks by side, then Findings; a tick is an open one."""
+        panels = self.panels_menu
+        panels.clear()
         for area in AREAS:
-            docks = [d for d in self._docks.get(ws.name, []) if self._spec(d).area == area]
-            p.addActions([d.toggleViewAction() for d in docks])
+            docks = [
+                dock
+                for dock in self._docks.get(workspace.name, [])
+                if self._spec(dock).area == area
+            ]
+            panels.addActions([dock.toggleViewAction() for dock in docks])
             if docks:
-                p.addSeparator()
-        tabs = self._centres.get(ws.name, {}).values()
-        p.addActions([c.opener for c in tabs])
+                panels.addSeparator()
+        tabs = self._centres.get(workspace.name, {}).values()
+        panels.addActions([centre.opener for centre in tabs])
         if tabs:
-            p.addSeparator()
-        p.addAction(self.findings_dock.toggleViewAction())
-        m = self.view_menu
-        m.clear()
-        m.addMenu(p)
-        m.addAction(self.steps_action)
-        m.addAction(self.camera_action)
-        m.addSeparator()
-        m.addAction(self.reset_action)
-        m.addMenu(self.theme_menu)
+            panels.addSeparator()
+        panels.addAction(self.findings_dock.toggleViewAction())
+        menu = self.view_menu
+        menu.clear()
+        menu.addMenu(panels)
+        menu.addAction(self.steps_action)
+        menu.addAction(self.camera_action)
+        menu.addSeparator()
+        menu.addAction(self.reset_action)
+        menu.addMenu(self.theme_menu)
 
     # ---- the game -------------------------------------------------------------------- #
 
@@ -782,25 +808,27 @@ class Window(QMainWindow):
         """Send only sends, Stop only stops; the title bar's button is Stop while a job runs."""
         job, why = self.studio.job, self.studio.send_blocker()
         self.send_action.setText(self.studio.active.send_label)
-        for a, tip, on in (
+        for action, tip, enabled in (
             (self.send_action, why or chrome.SEND_TIP, why is None),
             (self.stop_action, STOP_TIP if job is None else f"Stops {job.title}", job is not None),
         ):
-            key = a.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
-            a.setToolTip(f"{tip} ({key})")
-            a.setEnabled(on)
-        b = self.bar.send
+            key = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+            action.setToolTip(f"{tip} ({key})")
+            action.setEnabled(enabled)
+        send_button = self.bar.send
         want = self.stop_action if job is not None else self.send_action
-        if b.defaultAction() is not want:
-            b.setDefaultAction(want)
-            b.setProperty("busy", job is not None)
-            b.style().unpolish(b)  # the stylesheet's busy rule applies on a re-polish
-            b.style().polish(b)
+        if send_button.defaultAction() is not want:
+            send_button.setDefaultAction(want)
+            send_button.setProperty("busy", job is not None)
+            send_button.style().unpolish(
+                send_button
+            )  # the stylesheet's busy rule applies on a re-polish
+            send_button.style().polish(send_button)
 
     def _show_camera(self) -> None:
-        on = self.camera_action.isChecked()
-        self.view.show_camera = on
-        self.settings.setValue("view/camera", on)
+        checked = self.camera_action.isChecked()
+        self.view.show_camera = checked
+        self.settings.setValue("view/camera", checked)
 
     def show_findings(self) -> None:
         self.findings_dock.show()
@@ -819,11 +847,11 @@ class Window(QMainWindow):
         return self._raise(self._about.dialog)
 
     @staticmethod
-    def _raise(d: QDialog) -> QDialog:
-        d.show()
-        d.raise_()
-        d.activateWindow()
-        return d
+    def _raise(dialog: QDialog) -> QDialog:
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
 
     def show_log(self) -> JobLog:
         """The job log window, made on first use and raised."""
@@ -840,7 +868,9 @@ class Window(QMainWindow):
     def set_theme(self, family: str | None = None, mode: str | None = None) -> None:
         """Applies and remembers the theme; the menu's only way in."""
         self.family = family if family in theme.FAMILIES else self.family
-        self.mode = next((m for m in theme.MODES if m == mode), self.mode)
+        self.mode = next(
+            (known_mode for known_mode in theme.MODES if known_mode == mode), self.mode
+        )
         self.settings.setValue("theme/family", self.family)
         self.settings.setValue("theme/mode", self.mode)
         self._apply_theme()
@@ -853,10 +883,10 @@ class Window(QMainWindow):
                 QGuiApplication.styleHints().unsetColorScheme()
         finally:
             self._theming = False
-        for a in self.family_actions:
-            a.setChecked(a.data() == self.family)
-        for a in self.mode_actions:
-            a.setChecked(a.data() == self.mode)
+        for action in self.family_actions:
+            action.setChecked(action.data() == self.family)
+        for action in self.mode_actions:
+            action.setChecked(action.data() == self.mode)
         self._schedule()
 
     def _scheme_changed(self, *_: object) -> None:
@@ -889,17 +919,17 @@ class Window(QMainWindow):
             self._sync()
 
     def _sync(self) -> None:
-        ws = self.studio.active
-        if ws.name != self._shown:
-            self._enter(ws)
-        self.studio.guard("take focus", lambda: self._take_focus(ws))()
-        for d in [*self._docks.get(ws.name, []), self.findings_dock]:
-            if d.isVisible():
-                self._sync_panel(d)
+        workspace = self.studio.active
+        if workspace.name != self._shown:
+            self._enter(workspace)
+        self.studio.guard("take focus", lambda: self._take_focus(workspace))()
+        for dock in [*self._docks.get(workspace.name, []), self.findings_dock]:
+            if dock.isVisible():
+                self._sync_panel(dock)
         self._sync_tab()
         self.studio.guard("send to game", self._sync_send)()
         self.studio.guard("start page", self._sync_start)()
-        self.studio.guard("sync", lambda: self._sync_window(ws))()
+        self.studio.guard("sync", lambda: self._sync_window(workspace))()
         if self._log is not None and self._log.isVisible():
             self._log.sync()
         self._retitle()
@@ -907,46 +937,46 @@ class Window(QMainWindow):
 
     def _sync_start(self) -> None:
         """The start page or the view; the next steps over the view."""
-        on = self.studio.on_start()
-        want = self.start_page if on else self.view
+        visible = self.studio.on_start()
+        want = self.start_page if visible else self.view
         self._show_toolbar()  # nothing to work on yet, on the start page
-        self.tabs.setVisible(bool(self._centres.get(self.studio.active.name)) and not on)
-        if on:
+        self.tabs.setVisible(bool(self._centres.get(self.studio.active.name)) and not visible)
+        if visible:
             self.show_tab(HOME)
         if self.stage.currentWidget() is not want:
             self.stage.setCurrentWidget(want)
-            if not on:
+            if not visible:
                 self.view.setFocus()
-        if on:
+        if visible:
             self.start_page.sync()
-        self.steps.sync(on)
+        self.steps.sync(visible)
         self.steps_action.setChecked(not steps.hidden(self.studio.active))
 
-    def _sync_panel(self, d: QDockWidget) -> None:
-        sync = getattr(self._panels.get(d), "sync", None)
+    def _sync_panel(self, dock: QDockWidget) -> None:
+        sync = getattr(self._panels.get(dock), "sync", None)
         if callable(sync):
-            self.studio.guard(f"{d.objectName()} panel", sync)()
+            self.studio.guard(f"{dock.objectName()} panel", sync)()
 
-    def _sync_window(self, ws: Workspace) -> None:
-        doc = ws.document
+    def _sync_window(self, workspace: Workspace) -> None:
+        doc = workspace.document
         self.undo_action.setEnabled(doc is not None and doc.can_undo())
         self.redo_action.setEnabled(doc is not None and doc.can_redo())
         self.save_action.setEnabled(doc is not None)
         self.save_as_action.setEnabled(doc is not None)
         self.revert_action.setEnabled(self.studio.can_revert())
-        for group, tool, a in self._tool_actions:
-            a.setChecked(ws.tool_on(group, tool))
-        for a in self.workspace_actions:
-            a.setChecked(a.data() == ws.name)
+        for group, tool, action in self._tool_actions:
+            action.setChecked(workspace.tool_on(group, tool))
+        for action in self.workspace_actions:
+            action.setChecked(action.data() == workspace.name)
         self.bar.sync()
-        title = chrome.title(doc_name(ws), self.studio.title, self.native)
+        title = chrome.title(doc_name(workspace), self.studio.title, self.native)
         self.setWindowTitle(title)
         if title or QGuiApplication.platformName() == "cocoa":  # cocoa: a dot in the close button
             self.setWindowModified(doc is not None and doc.dirty)
         message = plain(self.studio.message)
         self.message.setText(message)
         self.message.setToolTip(message)  # the bar clips it
-        hint = ws.hint()
+        hint = workspace.hint()
         if hint and self.send_action.isEnabled():  # `_sync_send` asked the workspace
             label = self.studio.active.send_label.lower()
             hint += f" \u00b7 {about.native(self.send_action.shortcut())} {label}"
@@ -958,10 +988,10 @@ class Window(QMainWindow):
         """The status bar's count of errors and warnings, in the worst one's colour."""
         doc = self.studio.active.document
         found = [] if doc is None else self.studio.findings.get(doc)
-        bad = [f for f in found if f.level != "info"]
-        n = len(bad)
-        self.problems.setText(f"{n} problem{'' if n == 1 else 's'}")
-        self.problems.setVisible(n > 0)
+        bad = [finding for finding in found if finding.level != "info"]
+        count = len(bad)
+        self.problems.setText(f"{count} problem{'' if count == 1 else 's'}")
+        self.problems.setVisible(count > 0)
         level = worst(bad)
         if self.problems.property("level") != level:
             self.problems.setProperty("level", level)
@@ -978,9 +1008,9 @@ class Window(QMainWindow):
 
     # ---- closing --------------------------------------------------------------------- #
 
-    def closeEvent(self, e: QCloseEvent) -> None:  # noqa: N802
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         if not self.studio.discard_ok(*self.studio.workspaces):
-            e.ignore()
+            event.ignore()
             return
         self._closed = True
         self._pending.stop()
@@ -992,4 +1022,4 @@ class Window(QMainWindow):
         self.settings.sync()
         self.runner.close()
         self.view.release()
-        e.accept()
+        event.accept()

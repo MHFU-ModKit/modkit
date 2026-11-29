@@ -16,31 +16,45 @@ COLOUR = re.compile(r"#[0-9a-fA-F]{6}\b|QColor\(|fromRgbF?\(|rgba?\(")
 @pytest.mark.parametrize("family", theme.FAMILIES)
 @pytest.mark.parametrize("dark", [True, False])
 def test_every_theme_is_whole(family: str, dark: bool) -> None:
-    t = theme.theme(family, dark)
-    assert set(t.ink) == set(Ink)
-    assert t.accent in theme.qss(t)
+    current_theme = theme.theme(family, dark)
+    assert set(current_theme.ink) == set(Ink)
+    assert current_theme.accent in theme.qss(current_theme)
 
 
 def test_apply_reaches_bound_icons(qapp: object) -> None:
-    a = QAction()
+    action = QAction()
     theme.apply(theme.theme("Ember", True))
-    theme.bind(a, "ph.cursor")
-    before = a.icon().pixmap(16, 16).toImage()
+    theme.bind(action, "ph.cursor")
+    before = action.icon().pixmap(16, 16).toImage()
     theme.apply(theme.theme("Moss", False))
-    assert a.icon().pixmap(16, 16).toImage() != before
+    assert action.icon().pixmap(16, 16).toImage() != before
 
 
 def test_colours_live_in_the_theme() -> None:
-    qt = [p for p in SRC.rglob("*.py") if "PySide6" in p.read_text() and p.name != "theme.py"]
-    bad = [f"{p.relative_to(SRC)}:{m.group()}" for p in qt for m in COLOUR.finditer(p.read_text())]
+    qt = [
+        path
+        for path in SRC.rglob("*.py")
+        if "PySide6" in path.read_text() and path.name != "theme.py"
+    ]
+    bad = [
+        f"{path.relative_to(SRC)}:{match.group()}"
+        for path in qt
+        for match in COLOUR.finditer(path.read_text())
+    ]
     assert not bad
 
 
 def test_item_views_match_the_controls() -> None:
-    t = theme.theme("Moss", False)
-    q = theme.qss(t)
-    assert "QAbstractItemView::indicator" in q and "QCheckBox::indicator, QAbstractItemView" in q
-    assert f"selection-background-color: {t.soft};\n    selection-color: {t.text};" in q
+    current_theme = theme.theme("Moss", False)
+    stylesheet = theme.qss(current_theme)
+    assert (
+        "QAbstractItemView::indicator" in stylesheet
+        and "QCheckBox::indicator, QAbstractItemView" in stylesheet
+    )
+    assert (
+        f"selection-background-color: {current_theme.soft};\n    selection-color: "
+        f"{current_theme.text};" in stylesheet
+    )
 
 
 def test_no_mnemonic_underlines(qapp: QApplication) -> None:

@@ -20,7 +20,7 @@ from .layouts import AIModLayout, QuestLayout, QuestPrepLayout, VillageLayout
 from .layouts.base import Layout, Reader, Writer
 from .reader import QUEST_MAP
 from .state import Context, GameSnapshot
-from .theme import CANVAS_H, CANVAS_W, STATUS_H, C, font
+from .theme import CANVAS_HEIGHT, CANVAS_WIDTH, STATUS_HEIGHT, Palette, font
 
 WINDOW_TITLE = "MHFU Live HUD"
 GAMEPLAY = {Context.VILLAGE, Context.QUEST}
@@ -80,11 +80,11 @@ class HUDApp:
         pygame.display.init()
         pygame.font.init()
         pygame.display.set_caption(WINDOW_TITLE)
-        self._windowed_size = (CANVAS_W, STATUS_H + CANVAS_H)
+        self._windowed_size = (CANVAS_WIDTH, STATUS_HEIGHT + CANVAS_HEIGHT)
         self.fullscreen = fullscreen
         self.screen = self._make_window(self._windowed_size, fullscreen)
-        self.canvas = pygame.Surface((CANVAS_W, STATUS_H + CANVAS_H)).convert()
-        self.body = self.canvas.subsurface((0, STATUS_H, CANVAS_W, CANVAS_H))
+        self.canvas = pygame.Surface((CANVAS_WIDTH, STATUS_HEIGHT + CANVAS_HEIGHT)).convert()
+        self.body = self.canvas.subsurface((0, STATUS_HEIGHT, CANVAS_WIDTH, CANVAS_HEIGHT))
         """What the layouts draw on."""
         self.clock = pygame.time.Clock()
         self.assets = AssetLibrary(assets)
@@ -109,8 +109,8 @@ class HUDApp:
     def _make_window(self, size: tuple[int, int], fullscreen: bool) -> pygame.Surface:
         if fullscreen:
             return pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-        w, h = max(CANVAS_W, size[0]), max(STATUS_H + CANVAS_H, size[1])
-        return pygame.display.set_mode((w, h), pygame.RESIZABLE)
+        width, height = max(CANVAS_WIDTH, size[0]), max(STATUS_HEIGHT + CANVAS_HEIGHT, size[1])
+        return pygame.display.set_mode((width, height), pygame.RESIZABLE)
 
     def _toggle_fullscreen(self) -> None:
         self.fullscreen = not self.fullscreen
@@ -153,20 +153,20 @@ class HUDApp:
     def _handle_events(self, snap: GameSnapshot) -> None:
         self._maybe_auto_switch_tab(snap)
         layout = self._active_layout(snap)
-        for ev in pygame.event.get():
-            if ev.type == pygame.QUIT:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
                 self.running = False
-            elif ev.type == pygame.VIDEORESIZE and not self.fullscreen:
-                self._windowed_size = (ev.w, ev.h)
+            elif event.type == pygame.VIDEORESIZE and not self.fullscreen:
+                self._windowed_size = (event.w, event.h)
                 self.screen = self._make_window(self._windowed_size, False)
-            elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if layout is not None:
-                    layout.handle_click(self._to_canvas(ev.pos), snap)
-            elif ev.type == pygame.MOUSEMOTION:
+                    layout.handle_click(self._to_canvas(event.pos), snap)
+            elif event.type == pygame.MOUSEMOTION:
                 if layout is not None:
-                    layout.handle_motion(self._to_canvas(ev.pos), snap)
-            elif ev.type == pygame.KEYDOWN:
-                self._handle_key(ev.key, snap, layout)
+                    layout.handle_motion(self._to_canvas(event.pos), snap)
+            elif event.type == pygame.KEYDOWN:
+                self._handle_key(event.key, snap, layout)
 
     def _quest_prep_eligible(self, snap: GameSnapshot) -> bool:
         """Outside a quest with an area index set: the engine prefetches the next quest's."""
@@ -210,8 +210,8 @@ class HUDApp:
         elif layout is not None and layout.handle_key(key, snap):
             return
         elif key == pygame.K_TAB:
-            i = TABS.index(self.tab) if self.tab in TABS else 0
-            self.tab = TABS[(i + 1) % len(TABS)]
+            tab_index = TABS.index(self.tab) if self.tab in TABS else 0
+            self.tab = TABS[(tab_index + 1) % len(TABS)]
             self._tab_user_pinned = True
         elif key == pygame.K_ESCAPE:
             self.running = False
@@ -239,68 +239,82 @@ class HUDApp:
 
     def _status_row(self, snap: GameSnapshot, ctx: Context) -> None:
         """Connection, context, tab and rates; a badge while edits would be written."""
-        self.canvas.fill(C.BG, (0, 0, CANVAS_W, STATUS_H))
-        mid = STATUS_H // 2
-        pygame.draw.circle(self.canvas, C.OK if snap.connected else C.ERR, (14, mid), 5)
+        self.canvas.fill(Palette.BG, (0, 0, CANVAS_WIDTH, STATUS_HEIGHT))
+        mid = STATUS_HEIGHT // 2
+        pygame.draw.circle(self.canvas, Palette.OK if snap.connected else Palette.ERR, (14, mid), 5)
         tab = {TAB_AI_MOD: "[AI-MOD]", TAB_QUEST_PREP: "[PREP]"}.get(self.tab, "[LIVE]")
         parts = [ctx.value.upper(), tab]
         if self.forced is not None:
             parts.append("[FORCED]")
         parts += [f"{self.clock.get_fps():.0f}fps", f"poll {snap.poll_latency_ms:.0f}ms"]
-        W.text(self.canvas, "  ·  ".join(parts), (26, mid - 8), size=12, color=C.TEXT_DIM)
-        help_at = (CANVAS_W - 10, mid - 8)
-        right = W.text(self.canvas, "F1 help", help_at, 12, C.TEXT_DIM, align="right")
+        W.text(self.canvas, "  ·  ".join(parts), (26, mid - 8), size=12, color=Palette.TEXT_DIM)
+        help_at = (CANVAS_WIDTH - 10, mid - 8)
+        right = W.text(self.canvas, "F1 help", help_at, 12, Palette.TEXT_DIM, align="right")
         status = self.writer.status if self.writer else None
         if status is not None and status.active:
-            n = sum(1 for st in status.staged if st.edit.enabled)
-            label = f"WRITES ON · {n} edit{'s' * (n != 1)}"
-            w, h = font(12, True).size(label)
-            badge = pygame.Rect(0, 1, w + 12, STATUS_H - 2)
+            enabled_count = sum(1 for staged_edit in status.staged if staged_edit.edit.enabled)
+            label = f"WRITES ON · {enabled_count} edit{'s' * (enabled_count != 1)}"
+            width, height = font(12, True).size(label)
+            badge = pygame.Rect(0, 1, width + 12, STATUS_HEIGHT - 2)
             badge.right = right.x - 14
-            pygame.draw.rect(self.canvas, C.WARN, badge, border_radius=4)
-            at = (badge.centerx, badge.y + (badge.h - h) // 2)
-            W.text(self.canvas, label, at, 12, C.BG, bold=True, align="center", shadow=False)
+            pygame.draw.rect(self.canvas, Palette.WARN, badge, border_radius=4)
+            position = (badge.centerx, badge.y + (badge.h - height) // 2)
+            W.text(
+                self.canvas,
+                label,
+                position,
+                12,
+                Palette.BG,
+                bold=True,
+                align="center",
+                shadow=False,
+            )
 
     def _draw_help(self) -> None:
-        veil = pygame.Surface((CANVAS_W, CANVAS_H), pygame.SRCALPHA)
+        veil = pygame.Surface((CANVAS_WIDTH, CANVAS_HEIGHT), pygame.SRCALPHA)
         veil.fill((0, 0, 0, 200))
         self.body.blit(veil, (0, 0))
-        box = pygame.Rect(CANVAS_W // 2 - 300, 40, 600, 464)
-        W.panel(self.body, box, fill=C.PANEL_HI, border=C.ACCENT)
+        box = pygame.Rect(CANVAS_WIDTH // 2 - 300, 40, 600, 464)
+        W.panel(self.body, box, fill=Palette.PANEL_HI, border=Palette.ACCENT)
         W.text(
             self.body,
             "MHFU LIVE HUD — CONTROLS",
             (box.x + 20, box.y + 16),
             size=18,
-            color=C.ACCENT,
+            color=Palette.ACCENT,
             bold=True,
         )
         y = box.y + 48
         for keys, desc in _HELP:
             if keys:
-                W.text(self.body, keys, (box.x + 24, y), size=13, color=C.SELECT, bold=True)
-                W.text(self.body, desc, (box.x + 180, y), size=13, color=C.TEXT)
+                W.text(self.body, keys, (box.x + 24, y), size=13, color=Palette.SELECT, bold=True)
+                W.text(self.body, desc, (box.x + 180, y), size=13, color=Palette.TEXT)
             y += 14 if keys else 6
         W.text(
             self.body,
             "only QUEST-PREP's staged edits write game memory (none with --read-only)",
             (box.x + 20, box.bottom - 24),
             size=11,
-            color=C.TEXT_FAINT,
+            color=Palette.TEXT_FAINT,
         )
 
     def _present(self) -> None:
-        ww, wh = self.screen.get_size()
-        cw, ch = self.canvas.get_size()
-        self._blit_scale = min(ww / cw, wh / ch)
-        sw, sh = int(cw * self._blit_scale), int(ch * self._blit_scale)
-        self._blit_off = ((ww - sw) // 2, (wh - sh) // 2)
+        window_width, window_height = self.screen.get_size()
+        canvas_width, canvas_height = self.canvas.get_size()
+        self._blit_scale = min(window_width / canvas_width, window_height / canvas_height)
+        scaled_width, scaled_height = (
+            int(canvas_width * self._blit_scale),
+            int(canvas_height * self._blit_scale),
+        )
+        self._blit_off = ((window_width - scaled_width) // 2, (window_height - scaled_height) // 2)
         self.screen.fill((0, 0, 0))
-        self.screen.blit(pygame.transform.smoothscale(self.canvas, (sw, sh)), self._blit_off)
+        self.screen.blit(
+            pygame.transform.smoothscale(self.canvas, (scaled_width, scaled_height)), self._blit_off
+        )
         pygame.display.flip()
 
     def _to_canvas(self, pos: tuple[int, int]) -> tuple[float, float]:
         """A window position in the layouts' coordinates."""
-        ox, oy = self._blit_off
-        s = self._blit_scale or 1.0
-        return (pos[0] - ox) / s, (pos[1] - oy) / s - STATUS_H
+        offset_x, offset_y = self._blit_off
+        scale = self._blit_scale or 1.0
+        return (pos[0] - offset_x) / scale, (pos[1] - offset_y) / scale - STATUS_HEIGHT

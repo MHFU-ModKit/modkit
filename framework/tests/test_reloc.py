@@ -34,14 +34,14 @@ class Stats(ctypes.Structure):
 @pytest.fixture(scope="module")
 def relocate(host_lib):
     """relocate(image, delta) -> (moved bytes or None, Stats), from the C."""
-    fn = host_lib("src/core/ovl_reloc.cpp").mhfu_ovl_relocate
-    fn.restype = Stats
-    fn.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_int32]
+    relocate_func = host_lib("src/core/ovl_reloc.cpp").mhfu_ovl_relocate
+    relocate_func.restype = Stats
+    relocate_func.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_int32]
 
     def run(image: bytes, delta: int) -> tuple[bytes | None, Stats]:
-        buf = ctypes.create_string_buffer(image, len(image))
-        st = fn(buf, len(image), delta)
-        return (buf.raw[: len(image)] if st.ok else None), st
+        buffer = ctypes.create_string_buffer(image, len(image))
+        status = relocate_func(buffer, len(image), delta)
+        return (buffer.raw[: len(image)] if status.ok else None), status
 
     return run
 
@@ -51,9 +51,9 @@ def game(mhfu_data: Path) -> Extracted:
     return Extracted.find(mhfu_data)
 
 
-def python(ov: Overlay, delta: int) -> bytes | None:
+def python(overlay: Overlay, delta: int) -> bytes | None:
     try:
-        return reloc.relocate(ov, delta)
+        return reloc.relocate(overlay, delta)
     except ValueError:
         return None
 
@@ -93,17 +93,17 @@ def rules() -> tuple[bytes, int]:
 
 def test_rules(relocate):
     image, stop = rules()
-    ov, d = Overlay(image), 0x20000
-    moved, st = relocate(image, d)
-    assert moved == python(ov, d)
-    before, after = (struct.unpack_from("<16I", b, TEXT + 0x40) for b in (image, moved))
-    assert [i for i in range(16) if before[i] != after[i]] == [2, 7, 8]
-    assert after[2] == before[2] + (d >> 16) and after[7] == before[7] + (d >> 16)
-    assert after[8] == asm.jal(CODE + 4 * 14 + d)
-    assert (st.n_jump, st.n_hi, st.n_data, st.new_base) == (1, 2, 2, LOAD + d)
+    overlay, delta = Overlay(image), 0x20000
+    moved, status = relocate(image, delta)
+    assert moved == python(overlay, delta)
+    before, after = (struct.unpack_from("<16I", blob, TEXT + 0x40) for blob in (image, moved))
+    assert [index for index in range(16) if before[index] != after[index]] == [2, 7, 8]
+    assert after[2] == before[2] + (delta >> 16) and after[7] == before[7] + (delta >> 16)
+    assert after[8] == asm.jal(CODE + 4 * 14 + delta)
+    assert (status.n_jump, status.n_hi, status.n_data, status.new_base) == (1, 2, 2, LOAD + delta)
     there = Overlay(moved)
-    assert there.ctors == range(ov.ctors.start + d, ov.ctors.stop + d)
-    assert there.bss.stop == stop + d
+    assert there.ctors == range(overlay.ctors.start + delta, overlay.ctors.stop + delta)
+    assert there.bss.stop == stop + delta
 
 
 def test_rejects(relocate):
@@ -118,11 +118,11 @@ def test_rejects(relocate):
 REGS = ["zero", "at", "v0", "v1", "a0", "a1", "t0", "s0", "gp", "sp", "ra", "t9"]
 
 
-def program(rng: random.Random, n: int = 300) -> bytes:
+def program(rng: random.Random, count: int = 300) -> bytes:
     """Random code over what the walk tracks: luis and lo pairs, moves, likely and plain
     branches, calls, returns, prologues; addresses around the footprint's edges."""
-    stop = CODE + 4 * n + 128 + 0x100
-    marks = [BELOW, LOAD - 4, LOAD, CODE + 8, CODE + 4 * n + 12, stop - 4, stop, stop + 0x680]
+    stop = CODE + 4 * count + 128 + 0x100
+    marks = [BELOW, LOAD - 4, LOAD, CODE + 8, CODE + 4 * count + 12, stop - 4, stop, stop + 0x680]
 
     def reg() -> str:
         return rng.choice(REGS)
@@ -131,45 +131,49 @@ def program(rng: random.Random, n: int = 300) -> bytes:
         return rng.choice(marks) + rng.choice([0, 0, 4, -8, 0x7FF0])
 
     def code() -> int:
-        return CODE + 4 * rng.randrange(-2, n + 2)
+        return CODE + 4 * rng.randrange(-2, count + 2)
 
     words = []
-    for i in range(n):
-        at, r = CODE + 4 * i, rng.random()
-        if r < 0.18:
-            w = asm.lui(reg(), asm.hi(addr()))
-        elif r < 0.30:
-            w = asm.addiu(reg(), reg(), asm.lo(addr()))
-        elif r < 0.38:
-            w = rng.choice([asm.lw, asm.lbu, asm.lhu, asm.sw, asm.sb])(reg(), asm.lo(addr()), reg())
-        elif r < 0.42:
-            w = asm.ori(reg(), reg(), addr() & 0xFFFF)
-        elif r < 0.50:
-            w = rng.choice([asm.addu, asm.or_])(reg(), reg(), rng.choice([reg(), "zero"]))
-        elif r < 0.62:
-            b = rng.choice([asm.beq, asm.bne])
-            w = b(reg(), rng.choice([reg(), "zero"]), code(), at, likely=rng.random() < 0.4)
-        elif r < 0.66:
-            w = asm.beq("zero", "zero", code(), at)
-        elif r < 0.70:
-            w = asm.RET
-        elif r < 0.74:
-            w = asm.jal(rng.choice([code(), LOAD - 0x100, addr() & ~3]))
-        elif r < 0.77:
-            w = asm.j(rng.choice([code(), LOAD - 0x100]))
-        elif r < 0.80:
-            w = rng.choice([asm.jalr, asm.jr])(reg())
-        elif r < 0.84:
-            w = asm.addiu("sp", "sp", -0x20)
-        elif r < 0.88:
-            w = asm.sll(reg(), reg(), 2)
-        elif r < 0.91:
-            w = asm.mtc1(reg(), 12)
+    for index in range(count):
+        address, roll = CODE + 4 * index, rng.random()
+        if roll < 0.18:
+            word = asm.lui(reg(), asm.hi(addr()))
+        elif roll < 0.30:
+            word = asm.addiu(reg(), reg(), asm.lo(addr()))
+        elif roll < 0.38:
+            word = rng.choice([asm.lw, asm.lbu, asm.lhu, asm.sw, asm.sb])(
+                reg(), asm.lo(addr()), reg()
+            )
+        elif roll < 0.42:
+            word = asm.ori(reg(), reg(), addr() & 0xFFFF)
+        elif roll < 0.50:
+            word = rng.choice([asm.addu, asm.or_])(reg(), reg(), rng.choice([reg(), "zero"]))
+        elif roll < 0.62:
+            branch = rng.choice([asm.beq, asm.bne])
+            word = branch(
+                reg(), rng.choice([reg(), "zero"]), code(), address, likely=rng.random() < 0.4
+            )
+        elif roll < 0.66:
+            word = asm.beq("zero", "zero", code(), address)
+        elif roll < 0.70:
+            word = asm.RET
+        elif roll < 0.74:
+            word = asm.jal(rng.choice([code(), LOAD - 0x100, addr() & ~3]))
+        elif roll < 0.77:
+            word = asm.j(rng.choice([code(), LOAD - 0x100]))
+        elif roll < 0.80:
+            word = rng.choice([asm.jalr, asm.jr])(reg())
+        elif roll < 0.84:
+            word = asm.addiu("sp", "sp", -0x20)
+        elif roll < 0.88:
+            word = asm.sll(reg(), reg(), 2)
+        elif roll < 0.91:
+            word = asm.mtc1(reg(), 12)
         else:
-            w = asm.NOP
-        words.append(w)
+            word = asm.NOP
+        words.append(word)
     data = [rng.choice([addr(), rng.getrandbits(32)]) & 0xFFFF_FFFF for _ in range(32)]
-    end = CODE + 4 * n + 128
+    end = CODE + 4 * count + 128
     ctors = rng.choice([(end - 8, end), (end, end), (0, 0)])
     return build(words, data, 0x100, ctors, padding=rng.choice([0, 0x680]))
 
@@ -185,18 +189,18 @@ def test_random_programs(relocate):
     assert moved > 250  # most programs relocate; the rest are torn in both
 
 
-def check(relocate, ov: Overlay) -> None:
-    where = reloc.sites(ov)
+def check(relocate, overlay: Overlay) -> None:
+    where = reloc.sites(overlay)
     for delta in DELTAS:
-        moved, st = relocate(ov.file, delta)
-        assert moved == reloc.relocate(ov, delta, where), f"{ov.name} by {delta:#x}"
+        moved, status = relocate(overlay.file, delta)
+        assert moved == reloc.relocate(overlay, delta, where), f"{overlay.name} by {delta:#x}"
         counts = tuple(map(len, (where.jumps, where.his, where.words)))
-        assert (st.n_jump, st.n_hi, st.n_data) == counts
+        assert (status.n_jump, status.n_hi, status.n_data) == counts
 
 
 @pytest.mark.parametrize("species", files.EM_SPECIES)
 def test_em_overlays(relocate, game, species):
-    check(relocate, game.em(species))
+    check(relocate, game.species_overlay(species))
 
 
 def test_stage_overlays(relocate, game):

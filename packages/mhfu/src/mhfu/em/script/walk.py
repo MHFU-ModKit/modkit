@@ -30,8 +30,8 @@ def step(read: Reader, pc: int) -> int:
     differences above; the first case marker of a switch is stepped on its own."""
     if read(pc) not in OPCODES:
         return 0
-    n = length(read, pc)
-    return n + _SHORT_BY if read(pc) == SHORT and read(pc + 1) == 0 else n
+    size = length(read, pc)
+    return size + _SHORT_BY if read(pc) == SHORT and read(pc + 1) == 0 else size
 
 
 def scan(read: Reader, pc: int) -> Scan:

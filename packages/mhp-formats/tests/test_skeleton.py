@@ -120,8 +120,8 @@ def test_unwritable(bone):
 def _walk(name, data):
     yield name, data
     if Pac.sniff(data):
-        for i, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(f"{name}[{i}]", entry)
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from _walk(f"{name}[{index}]", entry)
 
 
 def _round_trip(data_dir: Path) -> int:
@@ -147,13 +147,13 @@ def test_tigrex(mhfu_data):
     skel = Skeleton.from_bytes(pac.entries[0])
     assert (skel.magic, len(skel.bones), skel.params) == (FU_MAGIC, 48, [0, 45])
     # each animation stream drives one run of bones
-    assert [b.stream for b in skel.bones] == [0] * 31 + [1] * 9 + [2] * 5 + [3] * 3
+    assert [bone.stream for bone in skel.bones] == [0] * 31 + [1] * 9 + [2] * 5 + [3] * 3
     assert skel.roots() == [0, 45]
-    assert {b.name for b in skel.bones} == {None}
+    assert {bone.name for bone in skel.bones} == {None}
 
 
 def test_p3rd_names(mhp3rd_data):
     pac = Pac.from_bytes(min(mhp3rd_data.glob("file_05248.*")).read_bytes())
     skel = Skeleton.from_bytes(pac.entries[0])
     assert (skel.magic, len(skel.bones), skel.params) == (P3RD_MAGIC, 46, [0, 43])
-    assert all(b.name is not None and len(b.name) == 8 for b in skel.bones)
+    assert all(bone.name is not None and len(bone.name) == 8 for bone in skel.bones)

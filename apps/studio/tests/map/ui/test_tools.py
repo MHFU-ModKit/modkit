@@ -25,79 +25,107 @@ def window(make_window: Callable[..., Window], game: Extracted, atlas: Atlas) ->
     return make_window(MapWorkspace(game, atlas), show=False)
 
 
-def action(w: Window, text: str) -> QAction:
-    return next(a for _, _, a in w._tool_actions if a.text() == text)
+def action(main_window: Window, text: str) -> QAction:
+    return next(
+        tool_action for _, _, tool_action in main_window._tool_actions if tool_action.text() == text
+    )
 
 
-def checked(w: Window) -> list[str]:
-    w.sync()
-    return [a.text() for _, _, a in w._tool_actions if a.isChecked()]
+def checked(main_window: Window) -> list[str]:
+    main_window.sync()
+    return [
+        tool_action.text()
+        for _, _, tool_action in main_window._tool_actions
+        if tool_action.isChecked()
+    ]
 
 
 def test_toolbar(window: Window) -> None:
-    buttons = [b for b in window.tools.findChildren(QToolButton) if b.defaultAction()]
+    buttons = [
+        push_button
+        for push_button in window.tools.findChildren(QToolButton)
+        if push_button.defaultAction()
+    ]
     toggles = ["Snap", "Local", "Show collision"]
-    assert [b.text() for b in buttons] == [*LABELS, *toggles]
-    assert [b.text() for b in buttons if b.property("toggle")] == toggles
-    assert len([w for w in window.tools.findChildren(QWidget) if w.objectName() == "Seg"]) == 2
-    keys = [action(window, t).shortcut().toString() for t in LABELS]
+    assert [push_button.text() for push_button in buttons] == [*LABELS, *toggles]
+    assert [
+        push_button.text() for push_button in buttons if push_button.property("toggle")
+    ] == toggles
+    assert (
+        len(
+            [
+                widget
+                for widget in window.tools.findChildren(QWidget)
+                if widget.objectName() == "Seg"
+            ]
+        )
+        == 2
+    )
+    keys = [action(window, label_text).shortcut().toString() for label_text in LABELS]
     assert keys == ["Q", "W", "E", "R", "P", "1", "2", "3", "4"]
     assert "(W)" in action(window, "Move").toolTip()
-    assert all(not a.icon().isNull() for _, _, a in window._tool_actions)
+    assert all(not tool_action.icon().isNull() for _, _, tool_action in window._tool_actions)
     assert checked(window) == ["Select", "Objects"]
 
 
 def test_trigger(window: Window) -> None:
-    ws = window.studio.active
-    assert isinstance(ws, MapWorkspace)
+    workspace = window.studio.active
+    assert isinstance(workspace, MapWorkspace)
     action(window, "Scale").trigger()
     action(window, "Faces").trigger()
-    assert (ws.tools.tool, ws.tools.kind) == (SCALE, FACE)
+    assert (workspace.tools.tool, workspace.tools.kind) == (SCALE, FACE)
     assert checked(window) == ["Scale", "Faces"]
     action(window, "Snap").trigger()
-    assert ws.tools.snap and checked(window) == ["Scale", "Faces", "Snap"]
+    assert workspace.tools.snap and checked(window) == ["Scale", "Faces", "Snap"]
     action(window, "Snap").trigger()
-    assert not ws.tools.snap
+    assert not workspace.tools.snap
 
 
 def test_collision_key(
     make_window: Callable[..., Window], game: Extracted, atlas: Atlas, qtbot: Any
 ) -> None:
     gl_or_skip()
-    ws = MapWorkspace(game, atlas)
-    ws.load_stage(139)  # with nothing loaded the start page shows, and no view
-    w = make_window(ws)
-    qtbot.waitUntil(lambda: ws.vp is not None, timeout=5000)
-    w.activateWindow()
-    qtbot.waitUntil(lambda: QApplication.activeWindow() is w)
-    w.view.setFocus()
-    assert ws.vp is not None and action(w, "Show collision").shortcut().toString() == "C"
-    qtbot.keyClick(w.view, Qt.Key.Key_C)
-    assert ws.vp.show_collision and "Show collision" in checked(w)
-    qtbot.keyClick(w.view, Qt.Key.Key_C)
-    assert not ws.vp.show_collision
-    qtbot.keyClick(w.view, Qt.Key.Key_4)
-    assert ws.vp.show_collision and checked(w) == ["Select", "Collision", "Show collision"]
-    qtbot.keyClick(w.view, Qt.Key.Key_2)
-    assert not ws.vp.show_collision and checked(w) == ["Select", "Objects"]
+    workspace = MapWorkspace(game, atlas)
+    workspace.load_stage(139)  # with nothing loaded the start page shows, and no view
+    main_window = make_window(workspace)
+    qtbot.waitUntil(lambda: workspace.vp is not None, timeout=5000)
+    main_window.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.activeWindow() is main_window)
+    main_window.view.setFocus()
+    assert (
+        workspace.vp is not None
+        and action(main_window, "Show collision").shortcut().toString() == "C"
+    )
+    qtbot.keyClick(main_window.view, Qt.Key.Key_C)
+    assert workspace.vp.show_collision and "Show collision" in checked(main_window)
+    qtbot.keyClick(main_window.view, Qt.Key.Key_C)
+    assert not workspace.vp.show_collision
+    qtbot.keyClick(main_window.view, Qt.Key.Key_4)
+    assert workspace.vp.show_collision and checked(main_window) == [
+        "Select",
+        "Collision",
+        "Show collision",
+    ]
+    qtbot.keyClick(main_window.view, Qt.Key.Key_2)
+    assert not workspace.vp.show_collision and checked(main_window) == ["Select", "Objects"]
 
 
 def test_follows_the_workspace(window: Window) -> None:
-    ws = window.studio.active
-    ws.set_tool(TOOL, MOVE)
-    ws.set_tool(PICK, COLLISION)
+    workspace = window.studio.active
+    workspace.set_tool(TOOL, MOVE)
+    workspace.set_tool(PICK, COLLISION)
     assert checked(window) == ["Move", "Collision"]
 
 
 def test_shortcuts(
     make_window: Callable[..., Window], game: Extracted, atlas: Atlas, qtbot: Any
 ) -> None:
-    ws = MapWorkspace(game, atlas)
-    ws.load_stage(139)  # with nothing loaded the start page shows, and no tools
-    w = make_window(ws)
-    w.activateWindow()
-    qtbot.waitUntil(lambda: QApplication.activeWindow() is w)
-    w.view.setFocus()
-    qtbot.keyClick(w.view, Qt.Key.Key_E)
-    qtbot.keyClick(w.view, Qt.Key.Key_3)
-    assert (ws.tools.tool, ws.tools.kind) == ("rotate", FACE)
+    workspace = MapWorkspace(game, atlas)
+    workspace.load_stage(139)  # with nothing loaded the start page shows, and no tools
+    main_window = make_window(workspace)
+    main_window.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.activeWindow() is main_window)
+    main_window.view.setFocus()
+    qtbot.keyClick(main_window.view, Qt.Key.Key_E)
+    qtbot.keyClick(main_window.view, Qt.Key.Key_3)
+    assert (workspace.tools.tool, workspace.tools.kind) == ("rotate", FACE)

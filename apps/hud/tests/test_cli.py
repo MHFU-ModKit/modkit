@@ -34,17 +34,21 @@ def test_shot(fake, tmp_path, built, read_only):
     out = tmp_path / "shots"
     argv = ["--port", str(fake.port), "--poll-hz", "20", "--shot", str(out)]
     assert main(argv + ["--read-only"] * read_only) == 0
-    assert sorted(p.name for p in out.iterdir()) == ["ai_mod.png", "live.png", "quest_prep.png"]
+    assert sorted(path.name for path in out.iterdir()) == [
+        "ai_mod.png",
+        "live.png",
+        "quest_prep.png",
+    ]
     assert len(built) == (0 if read_only else 1)
     assert not fake.writes
 
 
 def test_live_keys(app, reader, recorder, snaps):
     """The old size and species keys: not taken, nothing staged or written."""
-    q = app.layouts[Context.QUEST]
+    quest_layout = app.layouts[Context.QUEST]
     keys = [pygame.K_EQUALS, pygame.K_MINUS, pygame.K_COMMA, pygame.K_PERIOD, pygame.K_LESS]
     for key in keys + [pygame.K_PAGEUP, pygame.K_PAGEDOWN, pygame.K_KP_PLUS]:
-        assert not q.handle_key(key, snaps["quest"])
+        assert not quest_layout.handle_key(key, snaps["quest"])
     assert reader.sections == [] and recorder.writes == []
     assert app.writer.status.staged == ()
 

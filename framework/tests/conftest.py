@@ -29,8 +29,8 @@ FRAMEWORK = Path(__file__).parents[1]
 def host_lib(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., ctypes.CDLL]:
     """build(*sources) compiles framework sources (paths relative to framework/) into one
     shared library; the address header is rendered fresh, and MHFU_HOST is defined."""
-    cc = shutil.which("c++")
-    if cc is None:
+    compiler = shutil.which("c++")
+    if compiler is None:
         pytest.skip("no host C++ compiler")
     gen = tmp_path_factory.mktemp("gen")
     subprocess.run(
@@ -42,9 +42,9 @@ def host_lib(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., ctypes.C
         out = tmp_path_factory.mktemp("host") / "lib.so"
         includes = [FRAMEWORK / "include", FRAMEWORK / "src" / "core", gen]
         subprocess.run(
-            [cc, "-std=gnu++17", "-shared", "-fPIC", "-O1", "-Wall", "-DMHFU_HOST"]
-            + [f"-I{d}" for d in includes]
-            + [str(FRAMEWORK / s) for s in sources]
+            [compiler, "-std=gnu++17", "-shared", "-fPIC", "-O1", "-Wall", "-DMHFU_HOST"]
+            + [f"-I{include_dir}" for include_dir in includes]
+            + [str(FRAMEWORK / source) for source in sources]
             + ["-o", str(out)],
             check=True,
         )
@@ -58,7 +58,7 @@ _GPRS += " k0 k1 gp sp fp ra"
 Reg = int | str
 
 
-def _r(reg: Reg) -> int:
+def _register_number(reg: Reg) -> int:
     return reg if isinstance(reg, int) else Mips.GPR[reg]
 
 
@@ -66,7 +66,7 @@ class Mips:
     """A little-endian MIPS32 machine with an FPU over [0, size), for running generated words.
     Registers are names ("a0") or numbers; the encoders are static methods."""
 
-    GPR = {name: i for i, name in enumerate(_GPRS.split())}
+    GPR = {name: number for number, name in enumerate(_GPRS.split())}
 
     def __init__(self, size: int = 0x400000) -> None:
         self.uc = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
@@ -74,30 +74,30 @@ class Mips:
         self.steps = 0
         self.uc.hook_add(UC_HOOK_CODE, self._step)
 
-    def _step(self, _uc: Uc, _addr: int, _size: int, _data: object) -> None:
+    def _step(self, _emulator: Uc, _addr: int, _size: int, _data: object) -> None:
         self.steps += 1
 
     def write(self, addr: int, words: Sequence[int]) -> None:
         self.uc.mem_write(addr, struct.pack(f"<{len(words)}I", *words))
 
-    def read(self, addr: int, n: int = 1) -> list[int]:
-        return list(struct.unpack(f"<{n}I", self.uc.mem_read(addr, 4 * n)))
+    def read(self, addr: int, count: int = 1) -> list[int]:
+        return list(struct.unpack(f"<{count}I", self.uc.mem_read(addr, 4 * count)))
 
     def reg(self, reg: Reg) -> int:
         uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
         if uid is None:
-            uid = getattr(mips_const, f"UC_MIPS_REG_{_r(reg)}")
+            uid = getattr(mips_const, f"UC_MIPS_REG_{_register_number(reg)}")
         return int(self.uc.reg_read(uid))
 
     def set_reg(self, reg: Reg, value: int) -> None:
         uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
         if uid is None:
-            uid = getattr(mips_const, f"UC_MIPS_REG_{_r(reg)}")
+            uid = getattr(mips_const, f"UC_MIPS_REG_{_register_number(reg)}")
         self.uc.reg_write(uid, value & 0xFFFFFFFF)
 
-    def at(self, addr: int, fn: Callable[["Mips"], None]) -> None:
-        """Calls fn(self) each time execution reaches addr, before that instruction runs."""
-        self.uc.hook_add(UC_HOOK_CODE, lambda _uc, _a, _s, _d: fn(self), begin=addr, end=addr)
+    def on_address(self, addr: int, callback: Callable[["Mips"], None]) -> None:
+        """Calls callback(self) each time execution reaches addr, before that instruction runs."""
+        self.uc.hook_add(UC_HOOK_CODE, lambda _uc, _a, _s, _d: callback(self), begin=addr, end=addr)
 
     def run(self, start: int, until: int, count: int = 100_000) -> None:
         """Runs from start until execution reaches until (which does not run); raises when
@@ -108,36 +108,36 @@ class Mips:
             raise AssertionError(f"{until:#x} not reached in {count} instructions")
 
     @staticmethod
-    def _i(op: int, rs: int, rt: int, imm: int) -> int:
-        return (op << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _encode_immediate(opcode: int, rs: int, rt: int, imm: int) -> int:
+        return (opcode << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
 
     @staticmethod
     def lui(rt: Reg, imm: int) -> int:
-        return Mips._i(0x0F, 0, _r(rt), imm)
+        return Mips._encode_immediate(0x0F, 0, _register_number(rt), imm)
 
     @staticmethod
     def ori(rt: Reg, rs: Reg, imm: int) -> int:
-        return Mips._i(0x0D, _r(rs), _r(rt), imm)
+        return Mips._encode_immediate(0x0D, _register_number(rs), _register_number(rt), imm)
 
     @staticmethod
     def addiu(rt: Reg, rs: Reg, imm: int) -> int:
-        return Mips._i(0x09, _r(rs), _r(rt), imm)
+        return Mips._encode_immediate(0x09, _register_number(rs), _register_number(rt), imm)
 
     @staticmethod
     def lw(rt: Reg, off: int, base: Reg) -> int:
-        return Mips._i(0x23, _r(base), _r(rt), off)
+        return Mips._encode_immediate(0x23, _register_number(base), _register_number(rt), off)
 
     @staticmethod
     def sw(rt: Reg, off: int, base: Reg) -> int:
-        return Mips._i(0x2B, _r(base), _r(rt), off)
+        return Mips._encode_immediate(0x2B, _register_number(base), _register_number(rt), off)
 
     @staticmethod
-    def lwc1(ft: int, off: int, base: Reg) -> int:
-        return Mips._i(0x31, _r(base), ft, off)
+    def lwc1(float_target: int, off: int, base: Reg) -> int:
+        return Mips._encode_immediate(0x31, _register_number(base), float_target, off)
 
     @staticmethod
-    def swc1(ft: int, off: int, base: Reg) -> int:
-        return Mips._i(0x39, _r(base), ft, off)
+    def swc1(float_target: int, off: int, base: Reg) -> int:
+        return Mips._encode_immediate(0x39, _register_number(base), float_target, off)
 
     @staticmethod
     def li(rt: Reg, value: int) -> list[int]:
@@ -153,37 +153,37 @@ class Mips:
 
     @staticmethod
     def jr(rs: Reg) -> int:
-        return (_r(rs) << 21) | 0x08
+        return (_register_number(rs) << 21) | 0x08
 
     NOP = 0
 
     @staticmethod
     def mfhi(rd: Reg) -> int:
-        return (_r(rd) << 11) | 0x10
+        return (_register_number(rd) << 11) | 0x10
 
     @staticmethod
     def mflo(rd: Reg) -> int:
-        return (_r(rd) << 11) | 0x12
+        return (_register_number(rd) << 11) | 0x12
 
     @staticmethod
     def mthi(rs: Reg) -> int:
-        return (_r(rs) << 21) | 0x11
+        return (_register_number(rs) << 21) | 0x11
 
     @staticmethod
     def mtlo(rs: Reg) -> int:
-        return (_r(rs) << 21) | 0x13
+        return (_register_number(rs) << 21) | 0x13
 
     @staticmethod
-    def mtc1(rt: Reg, fs: int) -> int:
-        return (0x11 << 26) | (0x04 << 21) | (_r(rt) << 16) | (fs << 11)
+    def mtc1(rt: Reg, float_source: int) -> int:
+        return (0x11 << 26) | (0x04 << 21) | (_register_number(rt) << 16) | (float_source << 11)
 
     @staticmethod
-    def cfc1(rt: Reg, fs: int) -> int:
-        return (0x11 << 26) | (0x02 << 21) | (_r(rt) << 16) | (fs << 11)
+    def cfc1(rt: Reg, float_source: int) -> int:
+        return (0x11 << 26) | (0x02 << 21) | (_register_number(rt) << 16) | (float_source << 11)
 
     @staticmethod
-    def ctc1(rt: Reg, fs: int) -> int:
-        return (0x11 << 26) | (0x06 << 21) | (_r(rt) << 16) | (fs << 11)
+    def ctc1(rt: Reg, float_source: int) -> int:
+        return (0x11 << 26) | (0x06 << 21) | (_register_number(rt) << 16) | (float_source << 11)
 
 
 @pytest.fixture
@@ -204,9 +204,9 @@ def lua() -> Any:
         (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
     )
 
-    rt = LuaRuntime()
-    rt.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
-    build = rt.eval(
+    lua_runtime = LuaRuntime()
+    lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
+    build = lua_runtime.eval(
         """function(funcs, consts, addr)
           local m = { calls = {}, logs = {}, addr = addr }
           for _, name in ipairs(funcs) do
@@ -218,8 +218,8 @@ def lua() -> Any:
         end"""
     )
     build(
-        rt.table_from(list(api.funcs)),
-        rt.table_from({k.name: k.value for k in api.consts}),
-        rt.execute(addresses.render_lua(addresses.table())),
+        lua_runtime.table_from(list(api.funcs)),
+        lua_runtime.table_from({constant.name: constant.value for constant in api.consts}),
+        lua_runtime.execute(addresses.render_lua(addresses.table())),
     )
-    return rt
+    return lua_runtime

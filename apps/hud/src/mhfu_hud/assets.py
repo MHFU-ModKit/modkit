@@ -35,7 +35,11 @@ def _manifest(path: Path) -> dict[str, str]:
         data = json.loads(path.read_text("utf-8"))
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
+    return (
+        {key: value for key, value in data.items() if isinstance(value, str)}
+        if isinstance(data, dict)
+        else {}
+    )
 
 
 class AssetLibrary:
@@ -77,10 +81,10 @@ class AssetLibrary:
         return self._image("maps", slug)
 
     def background(self, name: str = "village") -> pygame.Surface | None:
-        for ext in (".png", ".jpg", ".jpeg"):
-            p = self.root / "backgrounds" / f"{name}{ext}"
-            if p.is_file():
-                return self._load(f"bg:{name}", p)
+        for suffix in (".png", ".jpg", ".jpeg"):
+            path = self.root / "backgrounds" / f"{name}{suffix}"
+            if path.is_file():
+                return self._load(f"bg:{name}", path)
         return None
 
     def scaled(
@@ -89,21 +93,21 @@ class AssetLibrary:
         """`surf` scaled to `size`, cached by identity and size."""
         if surf is None:
             return None
-        w, h = int(size[0]), int(size[1])
-        if w <= 0 or h <= 0:
+        width, height = int(size[0]), int(size[1])
+        if width <= 0 or height <= 0:
             return None
-        key = (id(surf), w, h)
+        key = (id(surf), width, height)
         if key not in self._scaled:
-            self._scaled[key] = pygame.transform.smoothscale(surf, (w, h))
+            self._scaled[key] = pygame.transform.smoothscale(surf, (width, height))
         return self._scaled[key]
 
     def has_assets(self) -> bool:
         return self.root.is_dir() and any(self.root.rglob("*.png"))
 
     def _slugs(self, kind: str) -> list[str]:
-        slugs = [k for k in self._manifests[kind] if not k.startswith("_")]
+        slugs = [slug for slug in self._manifests[kind] if not slug.startswith("_")]
         if not slugs and (self.root / kind).is_dir():
-            slugs = sorted(p.stem for p in (self.root / kind).glob("*.png"))
+            slugs = sorted(path.stem for path in (self.root / kind).glob("*.png"))
         return slugs
 
     def map_slugs(self) -> list[str]:

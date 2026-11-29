@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from .. import addresses as a
 from . import navigation as nav
-from .navigation import XZ
+from .navigation import GroundPoint
 from .session import Session
 
 SETTLE = 0.7  # seconds for the player to stop after the shove
@@ -28,7 +28,7 @@ TAKE_WINDOW = 1.6  # nothing in memory shows the take, so give it this long
 class SupplyBox:
     """Where to stand, and the world heading (degrees) to shove from there. Per map."""
 
-    stand: XZ
+    stand: GroundPoint
     heading: float
     seconds: float = 1.8
 
@@ -37,51 +37,51 @@ SNOWY_MOUNTAINS = SupplyBox(stand=(14520.0, 15880.0), heading=0.0)
 """Past the red delivery box, toward the camp exit; the player wedges at the box's west end."""
 
 
-def is_open(s: Session) -> bool:
-    return bool(s.game.scene == a.SCENE_SUPPLY_BOX)
+def is_open(session: Session) -> bool:
+    return bool(session.game.scene == a.SCENE_SUPPLY_BOX)
 
 
 def open_box(
-    s: Session, box: SupplyBox = SNOWY_MOUNTAINS, attempts: int = 6, sweep: float = 40.0
+    session: Session, box: SupplyBox = SNOWY_MOUNTAINS, attempts: int = 6, sweep: float = 40.0
 ) -> bool:
     """Wedge against the box and press circle until the grid is up, shifting along its face."""
-    if is_open(s):
+    if is_open(session):
         return True
     for attempt in range(attempts):
         offset = (attempt + 1) // 2 * sweep * (1 if attempt % 2 else -1)
-        nav.walk_to(s, box.stand[0] + offset, box.stand[1], tolerance=60, timeout=35.0)
-        nav.push(s, box.heading, box.seconds)
-        s.sleep(SETTLE)
-        s.press("circle", 6)
+        nav.walk_to(session, box.stand[0] + offset, box.stand[1], tolerance=60, timeout=35.0)
+        nav.push(session, box.heading, box.seconds)
+        session.sleep(SETTLE)
+        session.press("circle", 6)
         try:
-            s.wait(lambda: is_open(s), GRID_WINDOW, "the supply box")
+            session.wait(lambda: is_open(session), GRID_WINDOW, "the supply box")
             return True
         except TimeoutError:
             pass
     return False
 
 
-def take_selected(s: Session) -> None:
+def take_selected(session: Session) -> None:
     """Cross on the highlighted slot; slot 0 of a fresh quest's box is the map."""
-    s.press("cross", 6)
-    s.sleep(TAKE_WINDOW)
+    session.press("cross", 6)
+    session.sleep(TAKE_WINDOW)
 
 
-def close_box(s: Session, tries: int = 4) -> bool:
+def close_box(session: Session, tries: int = 4) -> bool:
     for _ in range(tries):
-        if not is_open(s):
+        if not is_open(session):
             return True
-        s.press("circle", 6)
+        session.press("circle", 6)
         try:
-            s.wait(lambda: not is_open(s), 1.4, "the supply box to close")
+            session.wait(lambda: not is_open(session), 1.4, "the supply box to close")
         except TimeoutError:
             pass
-    return not is_open(s)
+    return not is_open(session)
 
 
-def take_map(s: Session, box: SupplyBox = SNOWY_MOUNTAINS) -> bool:
+def take_map(session: Session, box: SupplyBox = SNOWY_MOUNTAINS) -> bool:
     """Open the box, take slot 0 (the map) and close it; False if the grid never opened."""
-    if not open_box(s, box):
+    if not open_box(session, box):
         return False
-    take_selected(s)
-    return close_box(s)
+    take_selected(session)
+    return close_box(session)

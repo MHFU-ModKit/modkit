@@ -63,7 +63,11 @@ class Slot:
     @property
     def inherited(self) -> tuple[int, ...]:
         """The base-class functions the other species keep."""
-        return tuple(sorted({v for s, v in self.impl.items() if s not in self.overrides}))
+        return tuple(
+            sorted(
+                {address for species, address in self.impl.items() if species not in self.overrides}
+            )
+        )
 
     @property
     def kind(self) -> str:
@@ -81,9 +85,12 @@ class Engine:
     ) -> None:
         self.eboot, self.game_task, self.game_sub = eboot, game_task, game_sub
         self.ems = dict(ems)
-        em = range(min(o.text.start for o in ems.values()), max(o.text.stop for o in ems.values()))
+        em_range = range(
+            min(overlay.text.start for overlay in ems.values()),
+            max(overlay.text.stop for overlay in ems.values()),
+        )
         self.zones = {
-            "em": em,
+            "em": em_range,
             "game_sub": game_sub.text,
             "game_task": game_task.text,
             "eboot": eboot.text,
@@ -91,19 +98,21 @@ class Engine:
 
     @classmethod
     def load(cls, game: Extracted) -> Engine:
-        ems = {s: game.em(s) for s in EM_SPECIES}
+        ems = {species: game.species_overlay(species) for species in EM_SPECIES}
         return cls(game.eboot(), game.overlay(GAME_TASK), game.overlay(GAME_SUB), ems)
 
-    def zone(self, va: int) -> str | None:
+    def zone(self, address: int) -> str | None:
         """Where a code pointer lands; `em` is any species overlay's text."""
-        return next((name for name, r in self.zones.items() if va in r), None)
+        return next(
+            (name for name, zone_range in self.zones.items() if address in zone_range), None
+        )
 
-    def in_em(self, va: int) -> bool:
-        return va in self.zones["em"]
+    def in_em(self, address: int) -> bool:
+        return address in self.zones["em"]
 
     @cached_property
     def codes(self) -> dict[int, Code]:
-        return {s: Code(o, o.text) for s, o in self.ems.items()}
+        return {species: Code(overlay, overlay.text) for species, overlay in self.ems.items()}
 
     @cached_property
     def task_code(self) -> Code:
@@ -111,72 +120,79 @@ class Engine:
 
     @cached_property
     def _starts(self) -> dict[int, frozenset[int]]:
-        return {s: frozenset(c.entries) for s, c in self.codes.items()}
+        return {species: frozenset(code.entries) for species, code in self.codes.items()}
 
-    def is_start(self, species: int, va: int) -> bool:
-        """Whether `va` looks like a function start in that species' overlay."""
+    def is_start(self, species: int, address: int) -> bool:
+        """Whether `address` looks like a function start in that species' overlay."""
         code = self.codes[species]
-        if va not in code.text:
+        if address not in code.text:
             return False
-        if va in self._starts[species] or is_prologue(code.at(va)):
+        if address in self._starts[species] or is_prologue(code.instruction_at(address)):
             return True
-        return va - 8 in code.text and code.at(va - 8).isReturn()
+        return address - 8 in code.text and code.instruction_at(address - 8).isReturn()
 
     # --- vtables ---
 
-    def vtable(self, va: int) -> Vtable:
-        """The run of code pointers after the pair at `va`."""
+    def vtable(self, address: int) -> Vtable:
+        """The run of code pointers after the pair at `address`."""
         slots: list[int] = []
         while True:
             try:
-                word = self.eboot.u32(va + offset(len(slots)))
+                word = self.eboot.u32(address + offset(len(slots)))
             except Unmapped:
                 break
             if self.zone(word) is None:
                 break
             slots.append(word)
-        return Vtable(va, tuple(slots))
+        return Vtable(address, tuple(slots))
 
     @cached_property
     def vtables(self) -> tuple[Vtable, ...]:
         """Every zero pair in BOOT.BIN's data followed by at least MIN_SLOTS code pointers."""
         data = self.eboot.sections[".data"]
-        out, va = [], data.start
-        while va + _PAIR < data.stop:
-            if self.eboot.u32(va) == 0 and self.eboot.u32(va + 4) == 0:
-                vt = self.vtable(va)
-                if len(vt.slots) >= MIN_SLOTS:
-                    out.append(vt)
-                    va += offset(len(vt.slots))
+        out, address = [], data.start
+        while address + _PAIR < data.stop:
+            if self.eboot.u32(address) == 0 and self.eboot.u32(address + 4) == 0:
+                vtable = self.vtable(address)
+                if len(vtable.slots) >= MIN_SLOTS:
+                    out.append(vtable)
+                    address += offset(len(vtable.slots))
                     continue
-            va += 4
+            address += 4
         return tuple(out)
 
     @cached_property
     def owners(self) -> dict[int, Owner]:
         """Species -> its entity vtable, by where the vtable's overlay pointers land."""
         out = {}
-        for vt in self.vtables:
-            em = [p for p in vt.slots if self.in_em(p)]
-            if len(vt.slots) != ENTITY_SLOTS or not em:
+        for vtable in self.vtables:
+            overlay_slots = [slot for slot in vtable.slots if self.in_em(slot)]
+            if len(vtable.slots) != ENTITY_SLOTS or not overlay_slots:
                 continue
             scores = sorted(
-                ((sum(self.is_start(s, p) for p in em) / len(em), s) for s in self.ems),
+                (
+                    (
+                        sum(self.is_start(species, slot) for slot in overlay_slots)
+                        / len(overlay_slots),
+                        species,
+                    )
+                    for species in self.ems
+                ),
                 reverse=True,
             )
             (best, species), (second, _) = scores[0], scores[1]
             if species in out:
                 raise ValueError(f"em{species:02d} owns two entity vtables")
-            out[species] = Owner(vt, species, best, second, len(em))
+            out[species] = Owner(vtable, species, best, second, len(overlay_slots))
         return dict(sorted(out.items()))
 
     def interface(self) -> list[Slot]:
         """Each entity-vtable slot across the species."""
         out = []
-        for k in range(ENTITY_SLOTS):
-            impl = {s: o.vtable.slots[k] for s, o in self.owners.items()}
-            overrides = tuple(s for s, v in impl.items() if self.in_em(v))
-            out.append(Slot(k, impl, overrides))
+        for slot in range(ENTITY_SLOTS):
+            impl = {species: overlay.vtable.slots[slot] for species, overlay in self.owners.items()}
+            overrides = tuple(species for species, address in impl.items() if self.in_em(address))
+            out.append(Slot(slot, impl, overrides))
         return out
 
     # --- who installs which vtable ---
@@ -186,16 +202,20 @@ class Engine:
 
         A case runs until the next case starts."""
         code = self.task_code
-        fn = code.function(a.EM_FACTORY)
-        switch = next(s for jr, s in code.switches.items() if jr in fn)
-        vt_species = {o.vtable.va: s for s, o in self.owners.items()}
+        function_range = code.function(a.EM_FACTORY)
+        switch = next(
+            jump_table
+            for jump_address, jump_table in code.switches.items()
+            if jump_address in function_range
+        )
+        vt_species = {overlay.vtable.va: species for species, overlay in self.owners.items()}
         starts = sorted(set(switch.targets))
         out = {}
-        for n, case in enumerate(switch.targets):
-            stop = next((b for b in starts if b > case), fn.stop)
-            for va, _ in _vptr_stores(code, range(case, stop)):
-                if va in vt_species:
-                    out[n + switch.first] = vt_species[va]
+        for case_number, case in enumerate(switch.targets):
+            stop = next((start for start in starts if start > case), function_range.stop)
+            for address, _ in _vptr_stores(code, range(case, stop)):
+                if address in vt_species:
+                    out[case_number + switch.first] = vt_species[address]
                     break
         return out
 
@@ -203,15 +223,15 @@ class Engine:
         """BOOT.BIN vtables the species' overlay installs itself -> the constructor sites."""
         code = self.codes[species]
         out: dict[int, list[int]] = {}
-        for va, site in _vptr_stores(code, code.text):
-            if va in self.eboot:
-                out.setdefault(va, []).append(site)
+        for address, site in _vptr_stores(code, code.text):
+            if address in self.eboot:
+                out.setdefault(address, []).append(site)
         return dict(sorted(out.items()))
 
     def dispatches(self, slot: int) -> list[int]:
         """game_task's virtual calls through `slot`. Other classes share the offset, so a site
         need not call a monster."""
-        return [c.site for c in self.task_code.calls if c.slot == offset(slot)]
+        return [call.site for call in self.task_code.calls if call.slot == offset(slot)]
 
 
 def _vptr_stores(code: Code, where: range) -> list[tuple[int, int]]:

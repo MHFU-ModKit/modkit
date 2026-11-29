@@ -33,17 +33,17 @@ Fingerprint = tuple[int, int]
 
 def anim_of(pac: bytes) -> fu.Anim:
     """The animation pack of a monster PAC."""
-    found = [e for e in Pac.from_bytes(pac).entries if e and fu.Anim.sniff(e)]
+    found = [entry for entry in Pac.from_bytes(pac).entries if entry and fu.Anim.sniff(entry)]
     if len(found) != 1:
         raise ValueError(f"a monster PAC holds one animation pack, this one {len(found)}")
     return fu.Anim.from_bytes(found[0])
 
 
-def driven(ms: Moveset) -> dict[int, tuple[Pair, ...]]:
+def driven(moveset: Moveset) -> dict[int, tuple[Pair, ...]]:
     """Animation id -> the pairs whose handler passes it as a literal."""
     out: dict[int, list[Pair]] = {}
-    for key, pair in sorted(ms.pairs.items()):
-        for a1 in ms.animations(pair).ids:
+    for key, pair in sorted(moveset.pairs.items()):
+        for a1 in moveset.animations(pair).ids:
             out.setdefault(a1, []).append(key)
     return {a1: tuple(pairs) for a1, pairs in sorted(out.items())}
 
@@ -57,11 +57,11 @@ def slot_prints(anim: AnimPack) -> dict[int, Fingerprint]:
     """Entry -> fingerprint of the clip it plays; MHFU splits one clip across streams, so of its
     longest part."""
     out: dict[int, Fingerprint] = {}
-    for si, stream in enumerate(anim.streams):
+    for stream_index, stream in enumerate(anim.streams):
         for slot, clip in enumerate(stream):
             if clip is not None:
-                e = entry_of(si, slot)
-                out[e] = max(out.get(e, (0, 0)), fingerprint(clip))
+                entry = entry_of(stream_index, slot)
+                out[entry] = max(out.get(entry, (0, 0)), fingerprint(clip))
     return out
 
 
@@ -69,9 +69,9 @@ def streams_of(anim: AnimPack, entry: int) -> tuple[int, ...]:
     """The streams with a clip for `entry`."""
     bank, slot = divmod(entry, ENTRY_BANK)
     return tuple(
-        i
-        for i, s in enumerate(anim.streams)
-        if i % PART_STREAMS == bank and slot < len(s) and s[slot] is not None
+        stream_index
+        for stream_index, stream in enumerate(anim.streams)
+        if stream_index % PART_STREAMS == bank and slot < len(stream) and stream[slot] is not None
     )
 
 
@@ -79,12 +79,12 @@ def shared(anim: AnimPack) -> dict[int, int]:
     """Entry -> how many entries of its stream play the same stored clip, the most over
     streams."""
     out: dict[int, int] = {}
-    for si, stream in enumerate(anim.streams):
-        count = Counter(id(c) for c in stream if c is not None)
+    for stream_index, stream in enumerate(anim.streams):
+        count = Counter(id(clip) for clip in stream if clip is not None)
         for slot, clip in enumerate(stream):
             if clip is not None:
-                e = entry_of(si, slot)
-                out[e] = max(out.get(e, 0), count[id(clip)])
+                entry = entry_of(stream_index, slot)
+                out[entry] = max(out.get(entry, 0), count[id(clip)])
     return out
 
 
@@ -108,18 +108,18 @@ def correspondence(port: AnimPack, donor: Mapping[int, Clip], layout: Layout) ->
         raise ValueError("the donor has no clips")
     first = min(donor)
     out = {}
-    for e, fp in slot_prints(port).items():
-        cid = layout.entries.get(e)
+    for entry, slot_print in slot_prints(port).items():
+        cid = layout.entries.get(entry)
         try:
-            want = played(layout, donor, e)
+            want = played(layout, donor, entry)
         except LayoutError:
             want = None
-        if cid is not None and want is not None and fingerprint(want) == fp:
-            out[e] = Source("same", cid)
-        elif cid != first and fingerprint(donor[first]) == fp:
-            out[e] = Source("fill", first)
+        if cid is not None and want is not None and fingerprint(want) == slot_print:
+            out[entry] = Source("same", cid)
+        elif cid != first and fingerprint(donor[first]) == slot_print:
+            out[entry] = Source("fill", first)
         else:
-            out[e] = Source("unknown", None)
+            out[entry] = Source("unknown", None)
     return out
 
 
@@ -182,7 +182,14 @@ def catalog(
 
 def slot_count(anim: AnimPack) -> int:
     """One past the last entry the pack's slot tables hold; an id past it names no slot."""
-    return max((entry_of(si, len(s) - 1) + 1 for si, s in enumerate(anim.streams) if s), default=0)
+    return max(
+        (
+            entry_of(stream_index, len(stream) - 1) + 1
+            for stream_index, stream in enumerate(anim.streams)
+            if stream
+        ),
+        default=0,
+    )
 
 
 CATALOG = (
@@ -200,21 +207,21 @@ CATALOG = (
 
 
 def write_catalog(rows: Iterable[Row], out: TextIO) -> None:
-    w = csv.writer(out, lineterminator="\n")
-    w.writerow(CATALOG)
-    for r in rows:
-        w.writerow(
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(CATALOG)
+    for row in rows:
+        writer.writerow(
             (
-                r.slot,
-                _pairs(r.pairs),
-                len(r.pairs),
-                _join(r.host_streams),
-                _join(r.port_streams),
-                _opt(r.host_frames),
-                _opt(r.port_frames),
-                r.shared or "",
-                _opt(r.source),
-                r.clip,
+                row.slot,
+                _pairs(row.pairs),
+                len(row.pairs),
+                _join(row.host_streams),
+                _join(row.port_streams),
+                _opt(row.host_frames),
+                _opt(row.port_frames),
+                row.shared or "",
+                _opt(row.source),
+                row.clip,
             )
         )
 
@@ -224,7 +231,9 @@ _LABEL = re.compile(r"\s*(\d+)\s*->\s*(.*)")
 
 def read_labels(text: str) -> dict[int, str]:
     """`N -> what the eye saw` lines, N the a1 forced; other lines are ignored."""
-    return {int(m[1]): m[2].strip() for m in map(_LABEL.match, text.splitlines()) if m}
+    return {
+        int(match[1]): match[2].strip() for match in map(_LABEL.match, text.splitlines()) if match
+    }
 
 
 @dataclass(frozen=True)
@@ -240,7 +249,11 @@ class Verdict:
     @property
     def transfers(self) -> tuple[str, ...]:
         """The builds where the label describes the donor clip the layout puts there."""
-        return tuple(b for b, s in self.builds.items() if s is not None and s.match == "same")
+        return tuple(
+            build
+            for build, source in self.builds.items()
+            if source is not None and source.match == "same"
+        )
 
 
 def verdicts(
@@ -258,31 +271,33 @@ def verdicts(
             slot,
             text,
             tuple(sorted(set((drivers or {}).get(slot, ())))),
-            {name: h.get(slot) for name, h in held.items()},
+            {name: held_by_slot.get(slot) for name, held_by_slot in held.items()},
         )
         for slot, text in sorted(labels.items())
     ]
 
 
 def write_verdicts(rows: Iterable[Verdict], builds: Sequence[str], out: TextIO) -> None:
-    w = csv.writer(out, lineterminator="\n")
-    w.writerow(("slot", "label", "driven_by", *builds, "transfers"))
-    for v in rows:
-        cells = [str(v.builds[b] or "empty") for b in builds]
-        w.writerow((v.slot, v.label, _pairs(v.pairs), *cells, _join(v.transfers)))
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(("slot", "label", "driven_by", *builds, "transfers"))
+    for verdict in rows:
+        cells = [str(verdict.builds[build] or "empty") for build in builds]
+        writer.writerow(
+            (verdict.slot, verdict.label, _pairs(verdict.pairs), *cells, _join(verdict.transfers))
+        )
 
 
 def _pairs(pairs: Iterable[Pair]) -> str:
-    return " ".join(f"({m},{s})" for m, s in pairs)
+    return " ".join(f"({main},{sub})" for main, sub in pairs)
 
 
 def _join(items: Iterable[object]) -> str:
     return " ".join(map(str, items))
 
 
-def _opt(v: object | None) -> str:
-    return "" if v is None else str(v)
+def _opt(value: object | None) -> str:
+    return "" if value is None else str(value)
 
 
-def _frames(fp: Fingerprint | None) -> int | None:
-    return None if fp is None else fp[0]
+def _frames(fingerprint: Fingerprint | None) -> int | None:
+    return None if fingerprint is None else fingerprint[0]

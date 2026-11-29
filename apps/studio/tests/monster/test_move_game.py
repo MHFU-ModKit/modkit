@@ -35,52 +35,52 @@ def zinogre(
     games: Data, zinogre_toml: Path, mods: Path, asked: list[tuple[str, bool]]
 ) -> MonsterWorkspace:
     """The Zinogre with a game that takes every own move asked of it."""
-    ws = MonsterWorkspace(games)
-    ws.intel_cache[75] = None
-    ws.open(zinogre_toml)
-    ws.game_session = lambda: nullcontext("session")  # type: ignore[assignment,arg-type,return-value]
-    ws.game_running = lambda: True
+    workspace = MonsterWorkspace(games)
+    workspace.intel_cache[75] = None
+    workspace.open(zinogre_toml)
+    workspace.game_session = lambda: nullcontext("session")  # type: ignore[assignment,arg-type,return-value]
+    workspace.game_running = lambda: True
 
-    def play_own(s: Any, name: str, force: bool, build: int) -> bool:
-        assert s == "session" and build > 0
+    def play_own(live: Any, name: str, force: bool, build: int) -> bool:
+        assert live == "session" and build > 0
         asked.append((name, force))
         return True
 
-    ws.play_own = play_own
-    return ws
+    workspace.play_own = play_own
+    return workspace
 
 
-def own_and_pair(ws: MonsterWorkspace) -> tuple[str, str]:
-    m = ws.manifest
-    assert m is not None
-    own = next(n for n, mv in m.moves.items() if mv.own)
-    pair = next(n for n, mv in m.moves.items() if not mv.own)
+def own_and_pair(workspace: MonsterWorkspace) -> tuple[str, str]:
+    port_manifest = workspace.manifest
+    assert port_manifest is not None
+    own = next(name for name, move in port_manifest.moves.items() if move.own)
+    pair = next(name for name, move in port_manifest.moves.items() if not move.own)
     return own, pair
 
 
 def test_saves_deploys_and_asks(
     zinogre: MonsterWorkspace, mods: Path, asked: list[tuple[str, bool]]
 ) -> None:
-    ws, doc = zinogre, zinogre.doc
+    workspace, doc = zinogre, zinogre.doc
     assert doc is not None
-    name, _ = own_and_pair(ws)
-    ws.select_move(name)
-    assert ws.set_move(label="edited, unsaved") and doc.dirty
-    assert ws.play_move_blocker() is None
-    ws.play_move_in_game()
-    assert asked == [(name, False)] and not doc.dirty, ws.message
-    m = manifest.load(doc.path)  # type: ignore[arg-type]
-    assert m.moves[name].label == "edited, unsaved"
+    name, _ = own_and_pair(workspace)
+    workspace.select_move(name)
+    assert workspace.set_move(label="edited, unsaved") and doc.dirty
+    assert workspace.play_move_blocker() is None
+    workspace.play_move_in_game()
+    assert asked == [(name, False)] and not doc.dirty, workspace.message
+    port_manifest = manifest.load(doc.path)  # type: ignore[arg-type]
+    assert port_manifest.moves[name].label == "edited, unsaved"
     lib = mods / layout.LIB
-    text = (lib / moves.module_name(m)).read_text()
+    text = (lib / moves.module_name(port_manifest)).read_text()
     assert f"{name} = {{ entry = " in text
-    assert (lib / layout.module_name(m)).is_file()
+    assert (lib / layout.module_name(port_manifest)).is_file()
     assert (lib / runtime.LIBRARY).read_bytes() == runtime.library().read_bytes()
-    assert ws.message.startswith(f"{name} plays in the game; saved, ")
-    assert moves.module_name(m) in ws.message
-    ws.play_move_in_game(force=True)
+    assert workspace.message.startswith(f"{name} plays in the game; saved, ")
+    assert moves.module_name(port_manifest) in workspace.message
+    workspace.play_move_in_game(force=True)
     assert asked[-1] == (name, True)
-    assert ws.message.endswith("saved, the memory stick's modules were current")
+    assert workspace.message.endswith("saved, the memory stick's modules were current")
 
 
 def test_not_taken(zinogre: MonsterWorkspace) -> None:
@@ -92,7 +92,7 @@ def test_not_taken(zinogre: MonsterWorkspace) -> None:
 
 
 def test_bridge_missing(zinogre: MonsterWorkspace) -> None:
-    def play_own(s: Any, name: str, force: bool, build: int) -> bool:
+    def play_own(live: Any, name: str, force: bool, build: int) -> bool:
         raise TimeoutError("no ack from cli_bridge.lua")
 
     zinogre.select_move(own_and_pair(zinogre)[0])
@@ -102,43 +102,50 @@ def test_bridge_missing(zinogre: MonsterWorkspace) -> None:
 
 
 def test_blocked(zinogre: MonsterWorkspace, mods: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ws = zinogre
-    own, pair = own_and_pair(ws)
-    ws.select_move(pair)
-    assert "rides the base monster's" in (ws.play_move_blocker() or "")
-    ws.play_move_in_game()
-    assert ws.message.startswith("not played in the game: ") and "rides the base" in ws.message
-    ws.select_move(own)
-    ws.game_running = lambda: False
-    assert ws.play_move_blocker() == "no game running: start PPSSPP with the port in a quest"
-    ws.game_running = lambda: True
+    workspace = zinogre
+    own, pair = own_and_pair(workspace)
+    workspace.select_move(pair)
+    assert "rides the base monster's" in (workspace.play_move_blocker() or "")
+    workspace.play_move_in_game()
+    assert (
+        workspace.message.startswith("not played in the game: ")
+        and "rides the base" in workspace.message
+    )
+    workspace.select_move(own)
+    workspace.game_running = lambda: False
+    assert workspace.play_move_blocker() == "no game running: start PPSSPP with the port in a quest"
+    workspace.game_running = lambda: True
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(mods.parent / "nowhere"),))
-    assert "memory stick" in (ws.play_move_blocker() or "")
+    assert "memory stick" in (workspace.play_move_blocker() or "")
 
 
 def test_moved_clip_refused(zinogre: MonsterWorkspace, asked: list[tuple[str, bool]]) -> None:
     """A move whose clip the unsaved layout put elsewhere: the game holds the injected build."""
-    ws, doc = zinogre, zinogre.doc
+    workspace, doc = zinogre, zinogre.doc
     assert doc is not None
-    name, _ = own_and_pair(ws)
-    br = ws.browser()
-    assert br is not None
+    name, _ = own_and_pair(workspace)
+    browser = workspace.browser()
+    assert browser is not None
     cid = doc.manifest.clips[doc.manifest.moves[name].clip or ""].id
-    at = br.layout().ids[cid]
-    other = next(e for e in sorted(br.layout().entries) if e != at and e not in br.layout().partial)
-    ws.edit_clip, ws.name_buf = cid, ""
-    ws.place_clip(other)
-    ws.select_move(name)
-    ws.play_move_in_game()
-    assert "in the saved manifest: save, then build and inject" in ws.message
+    current_anim = browser.layout().ids[cid]
+    other = next(
+        entry
+        for entry in sorted(browser.layout().entries)
+        if entry != current_anim and entry not in browser.layout().partial
+    )
+    workspace.edit_clip, workspace.name_buf = cid, ""
+    workspace.place_clip(other)
+    workspace.select_move(name)
+    workspace.play_move_in_game()
+    assert "in the saved manifest: save, then build and inject" in workspace.message
     assert asked == [] and doc.dirty
 
 
 def test_the_seam(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[object, ...]] = []
 
-    def play_own(s: object, name: str, **kw: object) -> bool:
-        seen.append((s, name, kw))
+    def play_own(live: object, name: str, **kw: object) -> bool:
+        seen.append((live, name, kw))
         return True
 
     monkeypatch.setattr(live_moves, "play_own", play_own)
@@ -151,7 +158,7 @@ def test_the_seam(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_stale_module(zinogre: MonsterWorkspace) -> None:
-    def play_own(s: Any, name: str, force: bool, build: int) -> bool:
+    def play_own(live: Any, name: str, force: bool, build: int) -> bool:
         raise live_moves.Stale(f"the port does not run moves module build {build:08X}")
 
     zinogre.select_move(own_and_pair(zinogre)[0])

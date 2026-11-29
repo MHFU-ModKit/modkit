@@ -43,33 +43,33 @@ class Menu:
         self.fake.poke("B", a.TRAVEL_CURSOR, self.row)
 
 
-def test_travel_to(s, fake):
+def test_travel_to(live_session, fake):
     menu = Menu(fake)
-    assert travel.travel_to(s, "hall_offline")
+    assert travel.travel_to(live_session, "hall_offline")
     assert menu.went == "hall_offline"
     assert fake.presses == ["down", "triangle", "down", "down", "down", "cross", "down"]
 
 
-def test_greyed_row(s, fake):
+def test_greyed_row(live_session, fake):
     Menu(fake, greyed={0})
     with pytest.raises(travel.DestinationUnavailable, match="house"):
-        travel.travel_to(s, "house")
+        travel.travel_to(live_session, "house")
     assert fake.presses == ["down", "triangle"] + ["cross"] * 3 + ["circle", "down"]
 
 
-def test_a_lost_cross_goes_to_the_right_row(s, fake):
+def test_a_lost_cross_goes_to_the_right_row(live_session, fake):
     menu = Menu(fake, scene=a.SCENE_PROMPT + 0x100, swallow=1)  # a pool value this visit
-    assert travel.travel_to(s, "farm")
+    assert travel.travel_to(live_session, "farm")
     assert menu.went == "farm"
 
 
-def test_no_menu_out_of_a_zone(s, fake):
+def test_no_menu_out_of_a_zone(live_session, fake):
     fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)
     with pytest.raises(RuntimeError, match="exit zone"):
-        travel.travel_to(s, "farm")
+        travel.travel_to(live_session, "farm")
 
 
-def test_no_arrival(s, fake):
+def test_no_arrival(live_session, fake):
     menu = Menu(fake)
     fake.on_press.append(lambda b: menu.went and fake.poke("3f", PLAYER_AT, 2360.0, 0.0, 1200.0))
-    assert not travel.travel_to(s, "farm", timeout=5)
+    assert not travel.travel_to(live_session, "farm", timeout=5)

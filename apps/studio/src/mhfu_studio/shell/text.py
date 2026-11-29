@@ -44,7 +44,7 @@ _KEYS = {
 
 def keys(names: tuple[str, ...]) -> str:
     """`names` (Qt's: "Escape", "Left") as one label: "Esc", "\u2190 / \u2192"."""
-    return " / ".join(_KEYS.get(n, n) for n in names)
+    return " / ".join(_KEYS.get(name, name) for name in names)
 
 
 def camera_line(cam: OrbitCamera) -> str:

@@ -5,7 +5,7 @@
 import pytest
 from mhfu import addresses as a
 from mhfu.live import moves
-from mhfu.live.shell_anim import MAGIC, Op
+from mhfu.live.shell_anim import MAGIC, Opcode
 
 MON = a.RAM.start + 0x90_0000  # inside the fake's memory
 BR, CB = a.CLI_BRIDGE_BLOCK, a.CLI_BRIDGE
@@ -24,44 +24,44 @@ class Bridge:
         fake.on_read.append(self.tick)
 
     def tick(self, address: int) -> None:
-        f = self.fake
+        fake = self.fake
         if address != BR + CB.ACK or not self.acks:
             return
-        magic, seq, cmd, slot, arg, build = f.peek("6I", BR)
-        if magic == MAGIC and f.peek("I", BR + CB.ACK) != (seq,):
-            name = bytes(f.peek(f"{CB.NAME.count}s", BR + CB.NAME)[0]).split(b"\0")[0].decode()
-            if cmd == Op.MOVE and arg & moves.OWN:
+        magic, seq, cmd, slot, arg, build = fake.peek("6I", BR)
+        if magic == MAGIC and fake.peek("I", BR + CB.ACK) != (seq,):
+            name = bytes(fake.peek(f"{CB.NAME.count}s", BR + CB.NAME)[0]).split(b"\0")[0].decode()
+            if cmd == Opcode.MOVE and arg & moves.OWN:
                 self.asked.append((slot, name, bool(arg & moves.FORCE)))
                 stale = build != 0 and self.stale > 0
                 self.stale -= stale
-                f.poke("I", BR + CB.RESULT, moves.STALE if stale else int(name in self.own))
-            f.poke("I", BR + CB.ACK, seq)
+                fake.poke("I", BR + CB.RESULT, moves.STALE if stale else int(name in self.own))
+            fake.poke("I", BR + CB.ACK, seq)
 
 
-def test_play_own(s, fake):
+def test_play_own(live_session, fake):
     game = Bridge(fake, {"stamp"})
-    assert moves.play_own(s, "stamp")
-    assert not moves.play_own(s, "howl", force=True)
+    assert moves.play_own(live_session, "stamp")
+    assert not moves.play_own(live_session, "howl", force=True)
     assert game.asked == [(1, "stamp", False), (1, "howl", True)]
 
 
-def test_no_monster_or_bad_name(s, fake):
+def test_no_monster_or_bad_name(live_session, fake):
     game = Bridge(fake, {"stamp"})
-    assert not moves.play_own(s, "stamp", slot=2)
-    assert not moves.play_own(s, "x" * (CB.NAME.count or 0))
+    assert not moves.play_own(live_session, "stamp", slot=2)
+    assert not moves.play_own(live_session, "x" * (CB.NAME.count or 0))
     assert game.asked == []
 
 
-def test_no_ack(s, fake):
+def test_no_ack(live_session, fake):
     Bridge(fake, {"stamp"}, acks=False)
     with pytest.raises(TimeoutError):
-        moves.play_own(s, "stamp")
+        moves.play_own(live_session, "stamp")
 
 
-def test_a_build_waits_for_the_module(s, fake):
+def test_a_build_waits_for_the_module(live_session, fake):
     game = Bridge(fake, {"stamp"}, stale=2)
-    assert moves.play_own(s, "stamp", build=7)
+    assert moves.play_own(live_session, "stamp", build=7)
     assert len(game.asked) == 3
     game.stale = 99
     with pytest.raises(moves.Stale):
-        moves.play_own(s, "stamp", build=7, wait=0.3)
+        moves.play_own(live_session, "stamp", build=7, wait=0.3)

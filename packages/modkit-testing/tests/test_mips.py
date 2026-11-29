@@ -5,19 +5,19 @@ from modkit_testing import mips as asm
 
 rabbitizer = pytest.importorskip("rabbitizer")
 Id, Gpr = rabbitizer.InstrId, rabbitizer.RegGprO32
-VA = 0x0010_0000
+BASE_ADDRESS = 0x0010_0000
 
 
-def decode(word, op, va=VA, **regs):
-    """The instruction, checked for `op`, no stray bits, and `regs` (rs, rt, rd)."""
-    ins = rabbitizer.Instruction(word, va, category=rabbitizer.InstrCategory.R4000ALLEGREX)
-    assert ins.isValid() and ins.uniqueId == op
-    assert {r: getattr(ins, r) for r in regs} == regs
+def decode(word, opcode, address=BASE_ADDRESS, **regs):
+    """The instruction, checked for `opcode`, no stray bits, and `regs` (rs, rt, rd)."""
+    ins = rabbitizer.Instruction(word, address, category=rabbitizer.InstrCategory.R4000ALLEGREX)
+    assert ins.isValid() and ins.uniqueId == opcode
+    assert {reg: getattr(ins, reg) for reg in regs} == regs
     return ins
 
 
 @pytest.mark.parametrize(
-    ("word", "op", "regs", "imm"),
+    ("word", "opcode", "regs", "imm"),
     [
         (asm.lui("a0", 0x1234), Id.cpu_lui, {"rt": Gpr.a0}, 0x1234),
         (asm.addiu("a1", "sp", -2), Id.cpu_addiu, {"rs": Gpr.sp, "rt": Gpr.a1}, -2),
@@ -32,12 +32,12 @@ def decode(word, op, va=VA, **regs):
         (asm.sh("v1", 0xFF4, "a0"), Id.cpu_sh, {"rs": Gpr.a0, "rt": Gpr.v1}, 0xFF4),
     ],
 )
-def test_immediate(word, op, regs, imm):
-    assert decode(word, op, **regs).getProcessedImmediate() == imm
+def test_immediate(word, opcode, regs, imm):
+    assert decode(word, opcode, **regs).getProcessedImmediate() == imm
 
 
 @pytest.mark.parametrize(
-    ("encode", "op"),
+    ("encode", "opcode"),
     [
         (asm.beq, Id.cpu_beq),
         (asm.bne, Id.cpu_bne),
@@ -45,20 +45,20 @@ def test_immediate(word, op, regs, imm):
         (lambda *a: asm.bne(*a, likely=True), Id.cpu_bnel),
     ],
 )
-@pytest.mark.parametrize("target", [VA + 0x40, VA - 0x40])
-def test_branch(encode, op, target):
-    at = VA + 8
-    ins = decode(encode("a0", "v1", target, at), op, at, rs=Gpr.a0, rt=Gpr.v1)
+@pytest.mark.parametrize("target", [BASE_ADDRESS + 0x40, BASE_ADDRESS - 0x40])
+def test_branch(encode, opcode, target):
+    address = BASE_ADDRESS + 8
+    ins = decode(encode("a0", "v1", target, address), opcode, address, rs=Gpr.a0, rt=Gpr.v1)
     assert ins.getBranchVramGeneric() == target
 
 
-@pytest.mark.parametrize(("encode", "op"), [(asm.j, Id.cpu_j), (asm.jal, Id.cpu_jal)])
-def test_jump(encode, op):
-    assert decode(encode(VA + 0x40), op).getInstrIndexAsVram() == VA + 0x40
+@pytest.mark.parametrize(("encode", "opcode"), [(asm.j, Id.cpu_j), (asm.jal, Id.cpu_jal)])
+def test_jump(encode, opcode):
+    assert decode(encode(BASE_ADDRESS + 0x40), opcode).getInstrIndexAsVram() == BASE_ADDRESS + 0x40
 
 
 @pytest.mark.parametrize(
-    ("word", "op", "regs"),
+    ("word", "opcode", "regs"),
     [
         (asm.addu("v1", "v0", "a1"), Id.cpu_addu, {"rd": Gpr.v1, "rs": Gpr.v0, "rt": Gpr.a1}),
         (asm.or_("a0", "s0", "v0"), Id.cpu_or, {"rd": Gpr.a0, "rs": Gpr.s0, "rt": Gpr.v0}),
@@ -67,17 +67,30 @@ def test_jump(encode, op):
         (asm.jalr("t9"), Id.cpu_jalr, {"rd": Gpr.ra, "rs": Gpr.t9}),
     ],
 )
-def test_register(word, op, regs):
-    decode(word, op, **regs)
+def test_register(word, opcode, regs):
+    decode(word, opcode, **regs)
 
 
 def test_float_compare_and_branch():
-    lt, le = decode(asm.c_lt_s(0, 20), Id.cpu_c_lt_s), decode(asm.c_le_s(0, 20), Id.cpu_c_le_s)
-    assert (lt.fs.value, lt.ft.value) == (le.fs.value, le.ft.value) == (0, 20)
-    at = VA + 8
-    for encode, op in ((asm.bc1t, Id.cpu_bc1t), (asm.bc1f, Id.cpu_bc1f)):
-        assert decode(encode(VA + 0x40, at), op, at).getBranchVramGeneric() == VA + 0x40
-        assert decode(encode(VA - 0x40, at), op, at).getBranchVramGeneric() == VA - 0x40
+    less_than, less_equal = (
+        decode(asm.c_lt_s(0, 20), Id.cpu_c_lt_s),
+        decode(asm.c_le_s(0, 20), Id.cpu_c_le_s),
+    )
+    assert (
+        (less_than.fs.value, less_than.ft.value)
+        == (less_equal.fs.value, less_equal.ft.value)
+        == (0, 20)
+    )
+    address = BASE_ADDRESS + 8
+    for encode, opcode in ((asm.bc1t, Id.cpu_bc1t), (asm.bc1f, Id.cpu_bc1f)):
+        assert (
+            decode(encode(BASE_ADDRESS + 0x40, address), opcode, address).getBranchVramGeneric()
+            == BASE_ADDRESS + 0x40
+        )
+        assert (
+            decode(encode(BASE_ADDRESS - 0x40, address), opcode, address).getBranchVramGeneric()
+            == BASE_ADDRESS - 0x40
+        )
 
 
 def test_shift_cop1_nop():
@@ -95,7 +108,7 @@ def test_hi_lo(value):
 
 def test_register_numbers():
     assert asm.addiu(3, 2, 1) == asm.addiu("v1", "v0", 1)
-    assert [asm.gpr(r) for r in ("zero", "t9", "sp", "ra")] == [0, 25, 29, 31]
+    assert [asm.gpr(reg) for reg in ("zero", "t9", "sp", "ra")] == [0, 25, 29, 31]
     for bad in ("x0", 32):
         with pytest.raises(ValueError):
             asm.gpr(bad)

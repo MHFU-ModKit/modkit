@@ -55,7 +55,7 @@ class Point:
             raise PointError(f"point name {self.name!r} is empty or padded")
         if self.stage not in files.STAGES:
             raise PointError(f"{self.name}: no stage {self.stage}")
-        if len(self.at) != 3 or not all(math.isfinite(v) for v in self.at):
+        if len(self.at) != 3 or not all(math.isfinite(value) for value in self.at):
             raise PointError(f"{self.name}: `at` needs three finite numbers")
         if self.kind not in KINDS:
             raise PointError(f"{self.name}: kind {self.kind!r} is not one of {', '.join(KINDS)}")
@@ -65,8 +65,8 @@ class Point:
             raise PointError(f"{self.name}: heading is not a number")
 
 
-def _number(v: Any) -> bool:
-    return isinstance(v, int | float) and not isinstance(v, bool)
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def parse(tables: object) -> list[Point]:
@@ -74,33 +74,33 @@ def parse(tables: object) -> list[Point]:
     if not isinstance(tables, list):
         raise PointError("`point` must be an array of tables")
     out: list[Point] = []
-    for i, t in enumerate(tables):
-        if not isinstance(t, Mapping):
-            raise PointError(f"[[point]] {i} is not a table")
-        unknown = set(t) - {"name", "stage", "at", "kind", "heading", "note"}
-        stage, at, heading = t.get("stage"), t.get("at"), t.get("heading")
+    for index, table in enumerate(tables):
+        if not isinstance(table, Mapping):
+            raise PointError(f"[[point]] {index} is not a table")
+        unknown = set(table) - {"name", "stage", "at", "kind", "heading", "note"}
+        stage, position, heading = table.get("stage"), table.get("at"), table.get("heading")
         if unknown:
-            raise PointError(f"[[point]] {i}: unknown keys {sorted(unknown)}")
-        if not isinstance(t.get("name"), str):
-            raise PointError(f"[[point]] {i} needs a string `name`")
+            raise PointError(f"[[point]] {index}: unknown keys {sorted(unknown)}")
+        if not isinstance(table.get("name"), str):
+            raise PointError(f"[[point]] {index} needs a string `name`")
         if not isinstance(stage, int) or isinstance(stage, bool):
-            raise PointError(f"[[point]] {i} needs an integer `stage`")
-        if not isinstance(at, list) or len(at) != 3 or not all(map(_number, at)):
-            raise PointError(f"[[point]] {i} needs `at = [x, y, z]`")
+            raise PointError(f"[[point]] {index} needs an integer `stage`")
+        if not isinstance(position, list) or len(position) != 3 or not all(map(_number, position)):
+            raise PointError(f"[[point]] {index} needs `at = [x, y, z]`")
         if heading is not None and not _number(heading):
-            raise PointError(f"[[point]] {i}: heading must be a number")
-        p = Point(
-            t["name"],
+            raise PointError(f"[[point]] {index}: heading must be a number")
+        point = Point(
+            table["name"],
             stage,
-            (float(at[0]), float(at[1]), float(at[2])),
-            str(t.get("kind", "point")),
+            (float(position[0]), float(position[1]), float(position[2])),
+            str(table.get("kind", "point")),
             None if heading is None else float(heading),
-            str(t.get("note", "")),
+            str(table.get("note", "")),
         )
-        p.check()
-        out.append(p)
-    names = [p.name for p in out]
-    if dup := sorted({n for n in names if names.count(n) > 1}):
+        point.check()
+        out.append(point)
+    names = [point.name for point in out]
+    if dup := sorted({name for name in names if names.count(name) > 1}):
         raise PointError(f"point names used twice: {', '.join(dup)}")
     return out
 
@@ -108,31 +108,31 @@ def parse(tables: object) -> list[Point]:
 def dump(points: Iterable[Point]) -> list[dict[str, Any]]:
     """The `point` array for TOML, the inverse of `parse`."""
     out = []
-    for p in points:
-        t: dict[str, Any] = {"name": p.name, "stage": p.stage, "at": list(p.at)}
-        if p.kind != "point":
-            t["kind"] = p.kind
-        if p.heading is not None:
-            t["heading"] = p.heading
-        if p.note:
-            t["note"] = p.note
-        out.append(t)
+    for point in points:
+        table: dict[str, Any] = {"name": point.name, "stage": point.stage, "at": list(point.at)}
+        if point.kind != "point":
+            table["kind"] = point.kind
+        if point.heading is not None:
+            table["heading"] = point.heading
+        if point.note:
+            table["note"] = point.note
+        out.append(table)
     return out
 
 
 def load(path: str | Path) -> list[Point]:
     """The points of a `map.toml`, or of the map document folder holding one."""
-    p = Path(path).expanduser()
-    if p.is_dir():
-        p = p / MANIFEST
+    manifest_path = Path(path).expanduser()
+    if manifest_path.is_dir():
+        manifest_path = manifest_path / MANIFEST
     try:
-        data = tomllib.loads(p.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as e:
-        raise PointError(f"{p}: {e}") from None
+        data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        raise PointError(f"{manifest_path}: {error}") from None
     try:
         return parse(data.get("point", []))
-    except PointError as e:
-        raise PointError(f"{p}: {e}") from None
+    except PointError as error:
+        raise PointError(f"{manifest_path}: {error}") from None
 
 
 @functools.cache
@@ -140,7 +140,9 @@ def frame(game: Extracted, stage: int) -> tuple[tuple[float, ...], ...]:
     """What two stages of one world frame share: their exit triggers. A day stage and its
     night twin match, so a point set on either is on both."""
     exits = StageOverlay.read(game, stage).exits()
-    return tuple(sorted((*e.trigger, e.radius, e.height) for e in exits))
+    return tuple(
+        sorted((*exit_point.trigger, exit_point.radius, exit_point.height) for exit_point in exits)
+    )
 
 
 def on_stage(points: Iterable[Point], stage: int, game: Extracted | None) -> list[Point]:
@@ -157,13 +159,13 @@ def on_stage(points: Iterable[Point], stage: int, game: Extracted | None) -> lis
         except (OSError, ValueError):
             return False
 
-    return [p for p in points if same(p.stage)]
+    return [point for point in points if same(point.stage)]
 
 
 def find(points: Iterable[Point], name: str) -> Point:
     points = list(points)
-    for p in points:
-        if p.name == name:
-            return p
-    known = ", ".join(p.name for p in points) or "none"
+    for point in points:
+        if point.name == name:
+            return point
+    known = ", ".join(point.name for point in points) or "none"
     raise KeyError(f"no point {name!r} (known: {known})")

@@ -44,16 +44,18 @@ def entity(**fields: Any) -> bytes:
     return bytes(raw)
 
 
-def at(k: int) -> int:
-    return a.USER_RAM + 0x10000 * (k + 1)
+def entity_address(index: int) -> int:
+    return a.USER_RAM + 0x10000 * (index + 1)
 
 
 def memory(*entities: bytes) -> Counting:
     """The entity registry (slot 1 on) and an image per entity at `at(k)`."""
-    slots = [at(k) for k in range(len(entities))]
+    slots = [entity_address(index) for index in range(len(entities))]
     registry = struct.pack("<21I", 0, *slots, *[0] * (20 - len(slots)))
     images = [Image(registry, int(a.ENTITY_REGISTRY))]
-    return Counting(images + [Image(raw, at(k)) for k, raw in enumerate(entities)])
+    return Counting(
+        images + [Image(raw, entity_address(index)) for index, raw in enumerate(entities)]
+    )
 
 
 FIELDS: dict[str, Any] = dict(
@@ -81,10 +83,10 @@ FIELDS: dict[str, Any] = dict(
 
 def test_one_request_reads_every_field() -> None:
     mem = memory(entity(**FIELDS))
-    state = script.read(mem, at(0))
-    assert mem.reads == [(at(0) + E.SPECIES, E.SCRIPT_WAIT + 2 - E.SPECIES)]
+    state = script.read(mem, entity_address(0))
+    assert mem.reads == [(entity_address(0) + E.SPECIES, E.SCRIPT_WAIT + 2 - E.SPECIES)]
     assert state == script.ScriptState(
-        at(0),
+        entity_address(0),
         75,
         HEADER,
         FIELDS["SCRIPT_PCS"],
@@ -107,12 +109,12 @@ def test_one_request_reads_every_field() -> None:
 
 
 @pytest.mark.parametrize(
-    ("context", "k"),
+    ("context", "index"),
     [(0x00, 0), (0x20, 1), (0x10, 2), (0x01, 3), (0x08, 0), (0x80, 0), (0x30, 1), (0x19, 2)],
 )
-def test_pc_is_the_running_contexts(context: int, k: int) -> None:
-    state = script.read(memory(entity(**{**FIELDS, "SCRIPT_CONTEXT": context})), at(0))
-    assert state.pc == FIELDS["SCRIPT_PCS"][k]
+def test_pc_is_the_running_contexts(context: int, index: int) -> None:
+    state = script.read(memory(entity(**{**FIELDS, "SCRIPT_CONTEXT": context})), entity_address(0))
+    assert state.pc == FIELDS["SCRIPT_PCS"][index]
 
 
 def test_contexts_follow_the_pc_words() -> None:
@@ -125,8 +127,11 @@ def test_monsters_with_a_script() -> None:
     stray = entity(SPECIES=6, SCRIPT_HEADER=0x1234)
     mem = memory(entity(**FIELDS), bare, stray, entity(**{**FIELDS, "SPECIES": 76}))
     found = script.monsters(mem)
-    assert {slot: s.species for slot, s in found.items()} == {1: 75, 4: 76}
-    assert found[1].entity == at(0) and found[4].entity == at(3)
+    assert {slot: monster_script.species for slot, monster_script in found.items()} == {
+        1: 75,
+        4: 76,
+    }
+    assert found[1].entity == entity_address(0) and found[4].entity == entity_address(3)
     assert len(mem.reads) == 1 + 4  # the registry, then an entity at a time
 
 

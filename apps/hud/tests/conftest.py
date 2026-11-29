@@ -56,9 +56,11 @@ def _no_threads_left():
     before = set(threading.enumerate())
     yield
     deadline = time.monotonic() + 2.0
-    while (left := [t for t in threading.enumerate() if t not in before and t.is_alive()]) and (
-        time.monotonic() < deadline
-    ):
+    while (
+        left := [
+            thread for thread in threading.enumerate() if thread not in before and thread.is_alive()
+        ]
+    ) and (time.monotonic() < deadline):
         time.sleep(0.01)
     assert not left
 
@@ -80,14 +82,14 @@ class Quest(FakePPSSPP):
         poke("B", a.SCREEN_STATE, Screen.IN_AREA)
         poke("H", a.AREA_INDEX, 99)
         poke("H", a.PLAYER_STAMINA, 150)
-        p = a.PLAYER_ENTITY
-        poke("I", p + E.VTABLE, a.PLAYER_QUEST_VTABLE)
-        poke("3f", p + E.POSITION, 18490.0, 0.0, 12600.0)
+        player = a.PLAYER_ENTITY
+        poke("I", player + E.VTABLE, a.PLAYER_QUEST_VTABLE)
+        poke("3f", player + E.POSITION, 18490.0, 0.0, 12600.0)
         rot = [0.0] * 12
         rot[8] = rot[10] = 1.0
-        poke("12f", p + E.ROTATION, *rot)
-        poke("HH", p + E.HP_CAP, 120, 150)
-        poke("H", p + E.HP, 100)
+        poke("12f", player + E.ROTATION, *rot)
+        poke("HH", player + E.HP_CAP, 120, 150)
+        poke("H", player + E.HP, 100)
         poke("I", a.PLAYER_BAG, 0x00010040)
         poke("H", a.SHARPNESS, 80)
         poke("H", a.SHARPNESS_MAX, 150)
@@ -100,12 +102,12 @@ class Quest(FakePPSSPP):
             (self.tigrex, a.TIGREX_VTABLE, TIGREX, 2400, (0x413, 0x4DB, 0x5A3)),
             (self.popo, a.POPO_VTABLE, POPO, 102, (1011, 1111, 0)),
         ]
-        for slot, (base, vt, species, hp, inputs) in enumerate(rows, start=1):
+        for slot, (base, vtable, species, health, inputs) in enumerate(rows, start=1):
             poke("I", a.ENTITY_REGISTRY + 4 * slot, base)
-            poke("I", base + E.VTABLE, vt)
+            poke("I", base + E.VTABLE, vtable)
             poke("B", base + E.SPECIES, species)
-            poke("H", base + E.HP, hp)
-            poke("H", base + E.MAX_HP, hp)
+            poke("H", base + E.HP, health)
+            poke("H", base + E.MAX_HP, health)
             poke("3f", base + E.POSITION, 18000.0 + slot * 300, 0.0, 12000.0)
             poke("3f", base + E.RENDER_SCALE, 1.1, 1.1, 1.1)
             poke("3H", base + E.ANIM_INPUT, *inputs)
@@ -122,7 +124,7 @@ class Quest(FakePPSSPP):
 
     @property
     def writes(self) -> list[dict]:
-        return [m for m in self.received if m["event"].startswith("memory.write")]
+        return [message for message in self.received if message["event"].startswith("memory.write")]
 
 
 @pytest.fixture
@@ -186,7 +188,7 @@ def snaps() -> dict[str, GameSnapshot]:
         sharpness=80,
         sharpness_max=150,
         sharpness_tier=1,
-        bag=tuple(BagSlot(k, 0x40 + 0x111 * k, k + 1, 0) for k in range(12)),
+        bag=tuple(BagSlot(slot, 0x40 + 0x111 * slot, slot + 1, 0) for slot in range(12)),
     )
     row = SpeciesRow(
         TIGREX,

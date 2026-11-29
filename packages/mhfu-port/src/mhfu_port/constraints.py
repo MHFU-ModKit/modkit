@@ -95,7 +95,7 @@ class Result:
 
 class ConstraintError(ValueError):
     def __init__(self, errors: Sequence[Result]) -> None:
-        super().__init__("; ".join(f"{r.code}: {r.message}" for r in errors))
+        super().__init__("; ".join(f"{result.code}: {result.message}" for result in errors))
         self.errors = list(errors)
 
 
@@ -129,7 +129,7 @@ def check(
 ) -> list[Result]:
     """`validate`, raising ConstraintError on any error; returns the warnings."""
     results = validate(model, skeleton, anim, template)
-    errors = [r for r in results if r.level == "error"]
+    errors = [result for result in results if result.level == "error"]
     if errors:
         raise ConstraintError(errors)
     return results
@@ -153,27 +153,32 @@ def runs(skeleton: Skeleton) -> list[tuple[int, int]]:
 
 def _skeleton(skeleton: Skeleton) -> list[Result]:
     out = []
-    parents = [b.parent for b in skeleton.bones]
-    late = [i for i, p in enumerate(parents) if p >= i]
+    parents = [bone.parent for bone in skeleton.bones]
+    late = [index for index, parent in enumerate(parents) if parent >= index]
     if late:
         out.append(Result("PARENT_ORDER", f"bones {_few(late)}"))
-    n = animated(skeleton)
-    if not 0 < n <= len(parents):
-        out.append(Result("ANIMATED_COUNT", f"{n} animated of {len(parents)} bones"))
+    animated_count = animated(skeleton)
+    if not 0 < animated_count <= len(parents):
+        out.append(Result("ANIMATED_COUNT", f"{animated_count} animated of {len(parents)} bones"))
         return out
     streams = runs(skeleton)
-    if len({s for s, _ in streams}) != len(streams):
-        out.append(Result("STREAM_RUNS", " ".join(f"{s}:{c}" for s, c in streams)))
+    if len({stream_id for stream_id, _ in streams}) != len(streams):
+        out.append(
+            Result(
+                "STREAM_RUNS",
+                " ".join(f"{stream_id}:{bone_count}" for stream_id, bone_count in streams),
+            )
+        )
     kids: dict[int, list[int]] = {}
-    for i, p in enumerate(parents):
-        kids.setdefault(p, []).append(i)
+    for index, parent in enumerate(parents):
+        kids.setdefault(parent, []).append(index)
     start = 0
-    for k, (sid, count) in enumerate(streams):
+    for part_index, (sid, count) in enumerate(streams):
         span = range(start, start + count)
-        roots = [i for i in span if parents[i] >= 0 and parents[i] not in span]
-        if k and len(roots) > 1:
+        roots = [index for index in span if parents[index] >= 0 and parents[index] not in span]
+        if part_index and len(roots) > 1:
             out.append(Result("STREAM_SUBTREE", f"stream {sid} hangs off {_few(roots)}"))
-        behind = [c for i in span for c in kids.get(i, []) if c < start]
+        behind = [child for index in span for child in kids.get(index, []) if child < start]
         if behind:
             out.append(Result("STREAM_SUBTREE", f"stream {sid} holds children {_few(behind)}"))
         start += count
@@ -181,70 +186,102 @@ def _skeleton(skeleton: Skeleton) -> list[Result]:
 
 
 def _template(skeleton: Skeleton, template: Skeleton) -> list[Result]:
-    have = [b.parent for b in skeleton.bones]
-    want = [b.parent for b in template.bones]
+    have = [bone.parent for bone in skeleton.bones]
+    want = [bone.parent for bone in template.bones]
     if len(have) != len(want):
         return [Result("TEMPLATE", f"{len(have)} bones, the species {len(want)}")]
-    moved = [i for i, (p, q) in enumerate(zip(have, want, strict=True)) if p != q]
+    moved = [
+        index
+        for index, (have_parent, want_parent) in enumerate(zip(have, want, strict=True))
+        if have_parent != want_parent
+    ]
     return [Result("TEMPLATE", f"parents differ at bones {_few(moved)}")] if moved else []
 
 
 def _partition(anim: fu.Anim, skeleton: Skeleton) -> list[Result]:
     """Stream s plays part s // PART_STREAMS; a part's clips carry one track per joint of it,
     and every part has clips, so the parts together cover exactly the animated joints."""
-    part = Counter(b.stream for b in skeleton.bones[: animated(skeleton)])
+    part = Counter(bone.stream for bone in skeleton.bones[: animated(skeleton)])
     out = []
-    for si, stream in enumerate(anim.streams):
-        widths = sorted({len(c.tracks) for c in stream if c is not None and c.tracks})
-        want = part.get(si // PART_STREAMS, 0)
+    for stream_index, stream in enumerate(anim.streams):
+        widths = sorted({len(clip.tracks) for clip in stream if clip is not None and clip.tracks})
+        want = part.get(stream_index // PART_STREAMS, 0)
         if widths and widths != [want]:
-            out.append(Result("PARTITION", f"stream {si} carries {widths} tracks, its part {want}"))
-    for k, joints in sorted(part.items()):
-        si = PART_STREAMS * k
-        if si >= len(anim.streams) or all(c is None for c in anim.streams[si]):
-            out.append(Result("PARTITION", f"part {k} has {joints} joints and no clips"))
+            out.append(
+                Result(
+                    "PARTITION", f"stream {stream_index} carries {widths} tracks, its part {want}"
+                )
+            )
+    for part_index, joints in sorted(part.items()):
+        stream_index = PART_STREAMS * part_index
+        if stream_index >= len(anim.streams) or all(
+            clip is None for clip in anim.streams[stream_index]
+        ):
+            out.append(Result("PARTITION", f"part {part_index} has {joints} joints and no clips"))
     return out
 
 
 def _anim(anim: fu.Anim) -> list[Result]:
     out = []
     seen: set[int] = set()
-    for si, stream in enumerate(anim.streams):
+    for stream_index, stream in enumerate(anim.streams):
         for slot, clip in enumerate(stream):
             if clip is None or id(clip) in seen:
                 continue
             seen.add(id(clip))
-            where = f"stream {si} slot {slot}"
+            where = f"stream {stream_index} slot {slot}"
             if not clip.tracks:
                 out.append(Result("NO_TRACKS", where))
-            for j, track in enumerate(clip.tracks):
-                bits = [c.bit for c in track.channels]
+            for track_index, track in enumerate(clip.tracks):
+                bits = [channel.bit for channel in track.channels]
                 if _SCALE & set(bits):
-                    out.append(Result("SCALE_CHANNEL", f"{where} track {j}"))
+                    out.append(Result("SCALE_CHANNEL", f"{where} track {track_index}"))
                 if len(set(bits)) != len(bits):
-                    out.append(Result("DUPLICATE_CHANNEL", f"{where} track {j}"))
-                for c in track.channels:
-                    frames = [k.frame for k in c.keyframes]
+                    out.append(Result("DUPLICATE_CHANNEL", f"{where} track {track_index}"))
+                for channel in track.channels:
+                    frames = [keyframe.frame for keyframe in channel.keyframes]
                     if not frames:
-                        out.append(Result("EMPTY_CHANNEL", f"{where} track {j} bit {c.bit:#x}"))
+                        out.append(
+                            Result(
+                                "EMPTY_CHANNEL", f"{where} track {track_index} bit {channel.bit:#x}"
+                            )
+                        )
                     elif min(frames) < 0:
-                        out.append(Result("NEGATIVE_FRAME", f"{where} track {j} bit {c.bit:#x}"))
+                        out.append(
+                            Result(
+                                "NEGATIVE_FRAME",
+                                f"{where} track {track_index} bit {channel.bit:#x}",
+                            )
+                        )
                     elif frames != sorted(frames):
-                        out.append(Result("FRAME_ORDER", f"{where} track {j} bit {c.bit:#x}"))
+                        out.append(
+                            Result(
+                                "FRAME_ORDER", f"{where} track {track_index} bit {channel.bit:#x}"
+                            )
+                        )
     return out
 
 
 def _model(model: pmo.Pmo, skeleton: Skeleton | None) -> list[Result]:
     out = []
     groups = model.groups()
-    empty = [g for g, group in enumerate(groups) if not group.block.vertices.position]
+    empty = [
+        group_index for group_index, group in enumerate(groups) if not group.block.vertices.position
+    ]
     if empty:
         out.append(Result("EMPTY_GROUP", f"groups {_few(empty)}"))
     if skeleton is not None:
-        n = len(skeleton.bones)
-        past = sorted({b for g in range(len(groups)) for b in model.palette(g) if b >= n})
+        bone_count = len(skeleton.bones)
+        past = sorted(
+            {
+                bone_index
+                for group_index in range(len(groups))
+                for bone_index in model.palette(group_index)
+                if bone_index >= bone_count
+            }
+        )
         if past:
-            out.append(Result("PALETTE_JOINT", f"joints {_few(past)} of {n}"))
+            out.append(Result("PALETTE_JOINT", f"joints {_few(past)} of {bone_count}"))
     return out
 
 

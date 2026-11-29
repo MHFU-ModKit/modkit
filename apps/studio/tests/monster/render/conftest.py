@@ -41,39 +41,50 @@ REAR = [(2, 100.0), (5, -100.0), (6, -300.0)]
 
 
 def channel(bit: int, kind: str, keys: list[tuple[int, float]]) -> Channel:
-    return Channel(bit, [Keyframe(quantize(kind, v), f) for f, v in keys])  # type: ignore[arg-type]
+    return Channel(bit, [Keyframe(quantize(kind, value), frame) for frame, value in keys])  # type: ignore[arg-type]
 
 
-def tube(chain: list[tuple[int, float]], z0: float, z1: float, texture: int) -> Skinned:
+def tube(chain: list[tuple[int, float]], z_start: float, z_end: float, texture: int) -> Skinned:
     """Rings from z0 to z1 around y = 300, each vertex blended between its two joints."""
     segs, radius = 12, 60.0
-    zs = np.linspace(z0, z1, 9)
+    z_values = np.linspace(z_start, z_end, 9)
     pos, nrm, uvs, infl = [], [], [], []
     order = sorted(chain, key=lambda jz: jz[1])
-    for r, z in enumerate(zs):
-        lo = next(i for i in range(len(order) - 1) if z <= order[i + 1][1] or i == len(order) - 2)
-        (ja, za), (jb, zb) = order[lo], order[lo + 1]
-        t = min(max((z - za) / (zb - za), 0.0), 1.0)
-        for s in range(segs):
-            a = 2 * math.pi * s / segs
-            c, sn = math.cos(a), math.sin(a)
-            pos.append((radius * c, 300.0 + radius * sn, float(z)))
-            nrm.append((c, sn, 0.0))
-            uvs.append((s / segs, r / (len(zs) - 1)))
-            infl.append([(ja, 1.0 - t), (jb, t)] if 0 < t < 1 else [(ja if t == 0 else jb, 1.0)])
+    for ring, z in enumerate(z_values):
+        lower_index = next(
+            index
+            for index in range(len(order) - 1)
+            if z <= order[index + 1][1] or index == len(order) - 2
+        )
+        (lower_joint, lower_z), (upper_joint, upper_z) = order[lower_index], order[lower_index + 1]
+        blend = min(max((z - lower_z) / (upper_z - lower_z), 0.0), 1.0)
+        for segment in range(segs):
+            angle = 2 * math.pi * segment / segs
+            cosine, sine = math.cos(angle), math.sin(angle)
+            pos.append((radius * cosine, 300.0 + radius * sine, float(z)))
+            nrm.append((cosine, sine, 0.0))
+            uvs.append((segment / segs, ring / (len(z_values) - 1)))
+            infl.append(
+                [(lower_joint, 1.0 - blend), (upper_joint, blend)]
+                if 0 < blend < 1
+                else [(lower_joint if blend == 0 else upper_joint, 1.0)]
+            )
     tris = []
-    for r in range(len(zs) - 1):
-        for s in range(segs):
-            a, b = r * segs + s, r * segs + (s + 1) % segs
-            tris += [(a, b, a + segs), (b, b + segs, a + segs)]
+    for ring in range(len(z_values) - 1):
+        for segment in range(segs):
+            angle, next_corner = ring * segs + segment, ring * segs + (segment + 1) % segs
+            tris += [
+                (angle, next_corner, angle + segs),
+                (next_corner, next_corner + segs, angle + segs),
+            ]
     part = Part(pos, nrm, uvs, [], tris, infl, texture)
     return Skinned(part, infl)
 
 
 def box(centre: tuple[float, float, float], half: float, joint: int, texture: int) -> Skinned:
-    cx, cy, cz = centre
+    centre_x, centre_y, centre_z = centre
     signs = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-    corners = [(cx + x * half, cy + y * half, cz + z * half) for x, y, z in signs]
+    corners = [(centre_x + x * half, centre_y + y * half, centre_z + z * half) for x, y, z in signs]
     faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1)]
     faces += [(2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
     nrm = [(x * 0.577, y * 0.577, z * 0.577) for x, y, z in signs]
@@ -84,12 +95,12 @@ def box(centre: tuple[float, float, float], half: float, joint: int, texture: in
 
 def texture(kind: int) -> TmhImage:
     """16x16 RGBA8888: a checker (0) or stripes (1)."""
-    px = bytearray()
+    pixels = bytearray()
     for y in range(16):
         for x in range(16):
-            on = (x // 4 + y // 4) % 2 if kind == 0 else (y // 2) % 2
-            px += bytes((220, 160, 60, 255) if on else (60, 90, 170, 255))
-    return TmhImage(3, 16, 16, bytes(16 * 16 * 4)).encode(bytes(px))
+            checker_on = (x // 4 + y // 4) % 2 if kind == 0 else (y // 2) % 2
+            pixels += bytes((220, 160, 60, 255) if checker_on else (60, 90, 170, 255))
+    return TmhImage(3, 16, 16, bytes(16 * 16 * 4)).encode(bytes(pixels))
 
 
 def walk() -> tuple[Clip, Clip]:
@@ -124,7 +135,9 @@ def strike() -> Clip:
 def rig_pac(**override: Any) -> bytes:
     """The PAC; `override` replaces `joints` (a JOINTS-like list) or `textures`."""
     joints = override.get("joints", JOINTS)
-    bones = [Bone(parent=p, position=o, stream=s) for p, o, s in joints]
+    bones = [
+        Bone(parent=parent, position=offset, stream=segment) for parent, offset, segment in joints
+    ]
     skel = Skeleton(bones, [0, 7])
     parts = [
         tube(FRONT, 100.0, 550.0, 0),
@@ -159,15 +172,15 @@ def lit() -> Callable[[Any, Any], int]:
     """Pixels further than 12 levels from the clear colour."""
 
     def count(img: Any, clear: Any) -> int:
-        bg = np.round(np.asarray(clear[:3]) * 255)
-        return int((np.abs(img[..., :3].astype(int) - bg).max(axis=2) > 12).sum())
+        background = np.round(np.asarray(clear[:3]) * 255)
+        return int((np.abs(img[..., :3].astype(int) - background).max(axis=2) > 12).sum())
 
     return count
 
 
 @pytest.fixture
-def viewport(gl: Any) -> Iterator[Any]:
+def viewport(gl_context: Any) -> Iterator[Any]:
     from mhfu_studio.monster.render.viewport import MonsterViewport
 
-    with MonsterViewport(gl, (320, 240), 0) as vp:
-        yield vp
+    with MonsterViewport(gl_context, (320, 240), 0) as monster_viewport:
+        yield monster_viewport

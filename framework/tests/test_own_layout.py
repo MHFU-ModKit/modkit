@@ -34,15 +34,15 @@ SOURCES = ("em_vhook.cpp", "move.cpp", "steer.cpp")
 def test_a_raised_capacity_agrees_with_the_c_structs(
     const: str, value: int, tmp_path: Path
 ) -> None:
-    cc = shutil.which("c++")
-    if cc is None:
+    compiler = shutil.which("c++")
+    if compiler is None:
         pytest.skip("no host C++ compiler")
     data = tomllib.loads(files("mhfu").joinpath("addresses.toml").read_text(encoding="utf-8"))
     data["const"][const]["value"] = value
     (tmp_path / "addresses.gen.h").write_text(addresses.render_c(addresses.parse(data)))
     for src in SOURCES:
         subprocess.run(
-            [cc, "-std=gnu++17", "-fsyntax-only", "-Wall", "-Werror", "-DMHFU_HOST"]
+            [compiler, "-std=gnu++17", "-fsyntax-only", "-Wall", "-Werror", "-DMHFU_HOST"]
             + [f"-I{FRAMEWORK / 'include'}", f"-I{FRAMEWORK / 'src' / 'core'}", f"-I{tmp_path}"]
             + [str(FRAMEWORK / "src" / "core" / src)],
             check=True,

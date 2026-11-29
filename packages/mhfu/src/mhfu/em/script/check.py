@@ -58,8 +58,8 @@ def _reader(img: asm.Image) -> Reader:
     """The image's bytes at their addresses; past them, the byte a scan stops on."""
 
     def read(pc: int) -> int:
-        i = pc - img.base
-        return img.data[i] if 0 <= i < len(img.data) else SENTINEL
+        offset = pc - img.base
+        return img.data[offset] if 0 <= offset < len(img.data) else SENTINEL
 
     return read
 
@@ -67,193 +67,239 @@ def _reader(img: asm.Image) -> Reader:
 def _touched(nodes: Sequence[ir.Node], out: set[int]) -> bool:
     """Whether anything in `nodes` is new; `out` collects the `id()` of the touched blocks."""
     found = False
-    for n in nodes:
-        if isinstance(n, ir.Insn):
-            found |= n.pc is None
+    for node in nodes:
+        if isinstance(node, ir.Insn):
+            found |= node.pc is None
             continue
-        inner = n.pc is None
-        inner |= _touched(n.head, out)
-        for a in n.arms:
-            inner |= a.pc is None
-            inner |= _touched(a.body, out)
+        inner = node.pc is None
+        inner |= _touched(node.head, out)
+        for arm in node.arms:
+            inner |= arm.pc is None
+            inner |= _touched(arm.body, out)
         if inner:
-            out.add(id(n))
+            out.add(id(node))
         found |= inner
     return found
 
 
 class _Checks:
-    def __init__(self, p: ir.Program) -> None:
-        self.p = p
+    def __init__(self, program: ir.Program) -> None:
+        self.p = program
         self.out: list[Finding] = []
         self.touched: set[int] = set()
         self.bands: dict[int, range] = {}
         """The draws that reach each random that reads its parent's draw (`draw.nested`)."""
-        self.reach = p.reach()
-        self.tables = p.tables()
-        self.headers = {h.name: h for h in p.headers()}
+        self.reach = program.reach()
+        self.tables = program.tables()
+        self.headers = {header.name: header for header in program.headers()}
 
     def add(self, level: str, code: str, text: str, node: str | None, item: str | None) -> None:
         self.out.append(Finding(level, code, text, node or None, item))
 
     def run(self) -> list[Finding]:
-        for r in self.p.routines():
-            _touched(r.body, self.touched)
-            self.bands |= draw.nested(r.body)
-        for r in self.p.routines():
-            self.nodes(r, r.body, [])
-        for t in self.p.items:
-            if isinstance(t, ir.Table) and len(t.slots) > ir.MAX_LIST:
-                text = f"{t.name} holds {len(t.slots)} entries, and an index is a byte"
-                self.add("error", "LIST_TOO_LONG", text, None, t.name)
+        for script_routine in self.p.routines():
+            _touched(script_routine.body, self.touched)
+            self.bands |= draw.nested(script_routine.body)
+        for script_routine in self.p.routines():
+            self.nodes(script_routine, script_routine.body, [])
+        for item in self.p.items:
+            if isinstance(item, ir.Table) and len(item.slots) > ir.MAX_LIST:
+                text = f"{item.name} holds {len(item.slots)} entries, and an index is a byte"
+                self.add("error", "LIST_TOO_LONG", text, None, item.name)
         return self.out
 
-    def nodes(self, r: ir.Routine, nodes: Sequence[ir.Node], stack: list[ir.Block]) -> None:
-        for n in nodes:
-            self.labels(r, n)
-            if isinstance(n, ir.Insn):
-                if n.pc is None:
-                    self.refs(r, n)
-                    self.insn(r, n)
+    def nodes(
+        self, script_routine: ir.Routine, nodes: Sequence[ir.Node], stack: list[ir.Block]
+    ) -> None:
+        for node in nodes:
+            self.labels(script_routine, node)
+            if isinstance(node, ir.Insn):
+                if node.pc is None:
+                    self.refs(script_routine, node)
+                    self.insn(script_routine, node)
                 continue
-            for a in n.arms:
-                self.labels(r, a)
-            self.nest(r, n, stack)
-            if id(n) in self.touched:
-                self.block(r, n)
-            self.nodes(r, n.head, [*stack, n])
-            for a in n.arms:
-                self.nodes(r, a.body, [*stack, n])
+            for arm in node.arms:
+                self.labels(script_routine, arm)
+            self.nest(script_routine, node, stack)
+            if id(node) in self.touched:
+                self.block(script_routine, node)
+            self.nodes(script_routine, node.head, [*stack, node])
+            for arm in node.arms:
+                self.nodes(script_routine, arm.body, [*stack, node])
 
-    def labels(self, r: ir.Routine, n: ir.Located) -> None:
-        what = n.op.name if not isinstance(n, ir.Arm) else "arm"
-        for name, v in n.args.items():
-            if isinstance(v, ir.Sym):
-                text = f"{what}: {name} is the label {v.label!r}; resolve it first"
-                self.add("error", "UNRESOLVED", text, n.id, r.name)
+    def labels(self, script_routine: ir.Routine, node: ir.Located) -> None:
+        what = node.op.name if not isinstance(node, ir.Arm) else "arm"
+        for name, value in node.args.items():
+            if isinstance(value, ir.Sym):
+                text = f"{what}: {name} is the label {value.label!r}; resolve it first"
+                self.add("error", "UNRESOLVED", text, node.id, script_routine.name)
 
-    def nest(self, r: ir.Routine, b: ir.Block, stack: list[ir.Block]) -> None:
+    def nest(self, script_routine: ir.Routine, block: ir.Block, stack: list[ir.Block]) -> None:
         """Nesting that new code creates: a random_shifted shares its markers with a random,
         and a repeat keeps one loop return."""
-        if b.op.code != b.op.marker and b.op.marker == _RANDOM:
-            outer = [a for a in stack if a.op.marker == _RANDOM]
+        if block.op.code != block.op.marker and block.op.marker == _RANDOM:
+            outer = [enclosing for enclosing in stack if enclosing.op.marker == _RANDOM]
             code, why = "RANDOM_NESTED", "its markers are the outer block's"
-        elif b.op.shape is Shape.REPEAT:
-            outer = [a for a in stack if a.op.shape is Shape.REPEAT]
+        elif block.op.shape is Shape.REPEAT:
+            outer = [enclosing for enclosing in stack if enclosing.op.shape is Shape.REPEAT]
             code, why = "REPEAT_NESTED", "a repeat keeps one loop return"
         else:
             return
-        if outer and (b.pc is None or any(a.pc is None for a in outer)):
-            self.add("error", code, f"{b.op.name} inside {outer[-1].op.name}: {why}", b.id, r.name)
+        if outer and (block.pc is None or any(enclosing.pc is None for enclosing in outer)):
+            self.add(
+                "error",
+                code,
+                f"{block.op.name} inside {outer[-1].op.name}: {why}",
+                block.id,
+                script_routine.name,
+            )
 
-    def block(self, r: ir.Routine, b: ir.Block) -> None:
-        op = b.op
-        if op.shape is Shape.RANDOM:
-            weights = draw.weights(b)
+    def block(self, script_routine: ir.Routine, block: ir.Block) -> None:
+        opcode = block.op
+        if opcode.shape is Shape.RANDOM:
+            weights = draw.weights(block)
             if weights is not None and sum(weights) != _TOTAL:
-                text = f"{op.name} weights add up to {sum(weights)}, not {_TOTAL}"
-                self.add("error", "RANDOM_WEIGHTS", text, b.id, r.name)
-            for a in b.arms:
-                if a.pc is None and a.args.get("weight") == 0:
+                text = f"{opcode.name} weights add up to {sum(weights)}, not {_TOTAL}"
+                self.add("error", "RANDOM_WEIGHTS", text, block.id, script_routine.name)
+            for arm in block.arms:
+                if arm.pc is None and arm.args.get("weight") == 0:
                     self.add(
-                        "warning", "WEIGHT_ZERO", f"{op.name}: this branch never runs", a.id, r.name
+                        "warning",
+                        "WEIGHT_ZERO",
+                        f"{opcode.name}: this branch never runs",
+                        arm.id,
+                        script_routine.name,
                     )
-            if weights is not None and id(b) in self.bands:
-                self.unreachable(r, b, weights, self.bands[id(b)])
-        if op.code == walk.SHORT and b.pc is None:
-            text = f"{op.name}: the game steps its opener onto the first case value"
-            self.add("error", "SKIP_SHORT", text, b.id, r.name)
-        count = b.args.get("count")
-        if op.shape is Shape.REPEAT and isinstance(count, int) and count < 1:
-            self.add("error", "REPEAT_COUNT", f"repeat runs {count} times", b.id, r.name)
-        if op.ordered:
-            self.ordered(r, b)
+            if weights is not None and id(block) in self.bands:
+                self.unreachable(script_routine, block, weights, self.bands[id(block)])
+        if opcode.code == walk.SHORT and block.pc is None:
+            text = f"{opcode.name}: the game steps its opener onto the first case value"
+            self.add("error", "SKIP_SHORT", text, block.id, script_routine.name)
+        count = block.args.get("count")
+        if opcode.shape is Shape.REPEAT and isinstance(count, int) and count < 1:
+            self.add(
+                "error", "REPEAT_COUNT", f"repeat runs {count} times", block.id, script_routine.name
+            )
+        if opcode.ordered:
+            self.ordered(script_routine, block)
 
-    def unreachable(self, r: ir.Routine, b: ir.Block, weights: list[int], band: range) -> None:
+    def unreachable(
+        self, script_routine: ir.Routine, block: ir.Block, weights: list[int], band: range
+    ) -> None:
         """ARM_UNREACHABLE: a branch of a random that reads its parent's draw, which only the
         draws of `band` reach, and none of them takes."""
-        text = f"{b.op.name}: only draws {band.start} to {band.stop - 1} reach it, none this branch"
+        text = (
+            f"{block.op.name}: only draws {band.start} to {band.stop - 1} reach it, none this "
+            "branch"
+        )
         got = draw.spans(weights, band.start, band.stop)
-        for a, w, span in zip(b.arms, weights, got, strict=True):
-            if w and not span:
-                self.add("warning", "ARM_UNREACHABLE", text, a.id, r.name)
+        for arm, weight, span in zip(block.arms, weights, got, strict=True):
+            if weight and not span:
+                self.add("warning", "ARM_UNREACHABLE", text, arm.id, script_routine.name)
 
-    def ordered(self, r: ir.Routine, b: ir.Block) -> None:
+    def ordered(self, script_routine: ir.Routine, block: ir.Block) -> None:
         """Adjacent cases, one of them new, must ascend: the game's scan stops at the first
         case above the value. A pair of native cases is as the game has it."""
-        cases = [a for a in b.arms if a.sub == 1 and a.args]
-        for prev, a in zip(cases, cases[1:], strict=False):
-            lo, hi = next(iter(prev.args.values())), next(iter(a.args.values()))
-            if (prev.pc is None or a.pc is None) and isinstance(lo, int) and isinstance(hi, int):
-                if hi <= lo:
-                    text = f"{b.op.name}: case {hi} follows case {lo}; cases must ascend"
-                    self.add("error", "ORDERED", text, a.id, r.name)
+        cases = [arm for arm in block.arms if arm.sub == 1 and arm.args]
+        for prev, arm in zip(cases, cases[1:], strict=False):
+            previous_value, next_value = (
+                next(iter(prev.args.values())),
+                next(iter(arm.args.values())),
+            )
+            if (
+                (prev.pc is None or arm.pc is None)
+                and isinstance(previous_value, int)
+                and isinstance(next_value, int)
+            ):
+                if next_value <= previous_value:
+                    text = (
+                        f"{block.op.name}: case {next_value} follows case {previous_value}; "
+                        "cases must ascend"
+                    )
+                    self.add("error", "ORDERED", text, arm.id, script_routine.name)
 
     @cached_property
     def contexts(self) -> dict[str, frozenset[str]]:
         return budget.contexts(self.p)
 
-    def insn(self, r: ir.Routine, n: ir.Insn) -> None:
+    def insn(self, script_routine: ir.Routine, insn: ir.Insn) -> None:
         """What a new or edited instruction must not say: an `enter` gate (the game stores it in
         FREEZE_GATE's low byte), a pair with no action table, an `end` that does not belong."""
-        if n.op.name == "enter":
-            gate, main = n.args.get("gate"), n.args.get("main")
+        if insn.op.name == "enter":
+            gate, main = insn.args.get("gate"), insn.args.get("main")
             if isinstance(gate, int) and gate != 0:
                 text = f"enter: gate {gate} lands in the freeze gate; natively it is 0"
-                self.add("error", "GATE_NONZERO", text, n.id, r.name)
+                self.add("error", "GATE_NONZERO", text, insn.id, script_routine.name)
             if isinstance(main, int) and main not in _MAINS and main != addresses.OWN_MOVE_MAIN:
                 text = f"enter: main {main} is outside 0..{_MAINS[-1]}"
-                self.add("error", "PAIR_RANGE", text, n.id, r.name)
-        elif n.op.name == "end" and isinstance(kind := n.args.get("kind"), int):
+                self.add("error", "PAIR_RANGE", text, insn.id, script_routine.name)
+        elif insn.op.name == "end" and isinstance(kind := insn.args.get("kind"), int):
             need = budget.needs(kind)
-            have = self.contexts[r.name]
+            have = self.contexts[script_routine.name]
             if need is None:
                 text = f"end {kind}: the game acts on no such kind"
-                self.add("error", "END_KIND_CONTEXT", text, n.id, r.name)
+                self.add("error", "END_KIND_CONTEXT", text, insn.id, script_routine.name)
             elif have and need not in have:
-                at = ", ".join(sorted(have))
-                text = f"end {END_KINDS[kind]} belongs to {need}; {r.name} runs as {at}"
-                self.add("error", "END_KIND_CONTEXT", text, n.id, r.name)
+                contexts = ", ".join(sorted(have))
+                text = (
+                    f"end {END_KINDS[kind]} belongs to {need}; {script_routine.name} runs as "
+                    f"{contexts}"
+                )
+                self.add("error", "END_KIND_CONTEXT", text, insn.id, script_routine.name)
 
-    def refs(self, r: ir.Routine, n: ir.Insn) -> None:
+    def refs(self, script_routine: ir.Routine, node: ir.Insn) -> None:
         """The list entries a new instruction names, as each header that runs it has them."""
-        for hn in self.reach[r.name]:
-            fields = self.headers[hn].fields
-            for ref in ir.refs(n):
+        for header_name in self.reach[script_routine.name]:
+            fields = self.headers[header_name].fields
+            for ref in ir.refs(node):
                 name = slot(ref.field).name
                 table = fields[ref.field] if ref.field < len(fields) else None
                 if isinstance(table, ir.External):
                     continue
-                at = f"{n.op.name} {name}[{ref.index}] under {hn}"
+                site = f"{node.op.name} {name}[{ref.index}] under {header_name}"
                 if table is None or table not in self.tables:
-                    self.add("error", "INDEX_PAST_LIST", f"{at}: no {name} list", n.id, r.name)
+                    self.add(
+                        "error",
+                        "INDEX_PAST_LIST",
+                        f"{site}: no {name} list",
+                        node.id,
+                        script_routine.name,
+                    )
                     continue
                 slots = self.tables[table].slots
                 if ref.index >= len(slots):
-                    text = f"{at}: the list has {len(slots)} entries"
-                    self.add("error", "INDEX_PAST_LIST", text, n.id, r.name)
+                    text = f"{site}: the list has {len(slots)} entries"
+                    self.add("error", "INDEX_PAST_LIST", text, node.id, script_routine.name)
                 elif slots[ref.index] is None:
-                    self.add("warning", "EMPTY_SLOT", f"{at}: the slot is empty", n.id, r.name)
+                    self.add(
+                        "warning",
+                        "EMPTY_SLOT",
+                        f"{site}: the slot is empty",
+                        node.id,
+                        script_routine.name,
+                    )
 
 
-def is_terminal(n: ir.Node, fresh: bool = True) -> bool:
+def is_terminal(node: ir.Node, fresh: bool = True) -> bool:
     """Whether control never goes on past the node: an end or goto, or a block every way
     through which ends. `fresh` False does not count the ends and gotos that are new."""
-    if isinstance(n, ir.Insn):
-        return n.op.flow in (Flow.END, Flow.GOTO) and (fresh or n.pc is not None)
-    bodies = [a.body for a in n.arms]
-    match n.op.shape:
+    if isinstance(node, ir.Insn):
+        return node.op.flow in (Flow.END, Flow.GOTO) and (fresh or node.pc is not None)
+    bodies = [arm.body for arm in node.arms]
+    match node.op.shape:
         case Shape.IF:
-            return bool(n.arms) and _ends(n.head, fresh) and _ends(bodies[0], fresh)
+            return bool(node.arms) and _ends(node.head, fresh) and _ends(bodies[0], fresh)
         case Shape.SWITCH:
-            return any(a.sub == 2 for a in n.arms) and all(_ends(b, fresh) for b in bodies)
+            return any(arm.sub == 2 for arm in node.arms) and all(
+                _ends(body, fresh) for body in bodies
+            )
         case Shape.REPEAT:
-            return _ends(n.head, fresh)
-    return bool(bodies) and all(_ends(b, fresh) for b in bodies)
+            return _ends(node.head, fresh)
+    return bool(bodies) and all(_ends(body, fresh) for body in bodies)
 
 
 def _ends(nodes: Sequence[ir.Node], fresh: bool = True) -> bool:
-    return any(is_terminal(n, fresh) for n in nodes)
+    return any(is_terminal(node, fresh) for node in nodes)
 
 
 def _leaks(nodes: Sequence[ir.Node], owner: ir.Located | None) -> list[ir.Located | None]:
@@ -275,36 +321,36 @@ def _leaks(nodes: Sequence[ir.Node], owner: ir.Located | None) -> list[ir.Locate
     elif shape is Shape.REPEAT:
         out.append(last)
     else:
-        for a in arms:
-            out += _leaks(a.body, a)
-        if not arms or (shape is Shape.SWITCH and not any(a.sub == 2 for a in arms)):
+        for arm in arms:
+            out += _leaks(arm.body, arm)
+        if not arms or (shape is Shape.SWITCH and not any(arm.sub == 2 for arm in arms)):
             out.append(last)
     return out
 
 
 def _tokens(nodes: Sequence[ir.Node], out: list[Token], ids: list[str]) -> None:
     """The tree flattened, with every block's end marked, ignoring ids and addresses."""
-    for n in nodes:
-        if isinstance(n, ir.Insn):
-            out.append(("insn", n.op.code, tuple(sorted(n.args.items()))))
-            ids.append(n.id)
+    for node in nodes:
+        if isinstance(node, ir.Insn):
+            out.append(("insn", node.op.code, tuple(sorted(node.args.items()))))
+            ids.append(node.id)
             continue
-        out.append(("block", n.op.code, tuple(sorted(n.args.items()))))
-        ids.append(n.id)
-        _tokens(n.head, out, ids)
-        for a in n.arms:
-            out.append(("arm", a.sub, tuple(sorted(a.args.items()))))
-            ids.append(a.id)
-            _tokens(a.body, out, ids)
+        out.append(("block", node.op.code, tuple(sorted(node.args.items()))))
+        ids.append(node.id)
+        _tokens(node.head, out, ids)
+        for arm in node.arms:
+            out.append(("arm", arm.sub, tuple(sorted(arm.args.items()))))
+            ids.append(arm.id)
+            _tokens(arm.body, out, ids)
         out.append(("end",))
-        ids.append(n.id)
+        ids.append(node.id)
 
 
-def _text(tokens: Sequence[Token], k: int) -> str:
-    """Token `k` in words."""
-    match tokens[k] if k < len(tokens) else None:
+def _text(tokens: Sequence[Token], index: int) -> str:
+    """Token `index` in words."""
+    match tokens[index] if index < len(tokens) else None:
         case ("insn" | "block", int(code), tuple(args)):
-            return " ".join([OPCODES[code].name, *(str(v) for _, v in args)])
+            return " ".join([OPCODES[code].name, *(str(value) for _, value in args)])
         case ("arm", int(sub), _):
             return f"arm {sub}"
         case ("end",):
@@ -316,84 +362,106 @@ def decoded(img: asm.Image, name: str) -> list[ir.Node]:
     """The tree the bytes of routine `name` decode to in an image, as `lift` reads it."""
     try:
         return routine(_reader(img), img.base + img.items[name][0])[0]
-    except LiftError as e:
-        raise LiftError(f"{name}: {e}") from e
+    except LiftError as error:
+        raise LiftError(f"{name}: {error}") from error
 
 
-def _image(c: _Checks, img: asm.Image) -> None:
+def _image(checks: _Checks, img: asm.Image) -> None:
     read = _reader(img)
-    for r in c.p.routines():
-        for b in (n for n in ir.walk(r.body) if isinstance(n, ir.Block) and id(n) in c.touched):
-            if b.id not in img.nodes:
+    for script_routine in checks.p.routines():
+        for block in (
+            node
+            for node in ir.walk(script_routine.body)
+            if isinstance(node, ir.Block) and id(node) in checks.touched
+        ):
+            if block.id not in img.nodes:
                 continue
-            found = walk.scan(read, img.base + img.nodes[b.id][0])
+            found = walk.scan(read, img.base + img.nodes[block.id][0])
             if found.stop:
-                text = f"{b.op.name}: the game's scan stops at a {found.stop}"
-                c.add("error", f"SKIP_{found.stop.upper()}", text, b.id, r.name)
+                text = f"{block.op.name}: the game's scan stops at a {found.stop}"
+                checks.add(
+                    "error", f"SKIP_{found.stop.upper()}", text, block.id, script_routine.name
+                )
                 continue
-            want = [img.base + img.nodes[a.id][0] for a in b.arms] + [img.base + img.closes[b.id]]
+            want = [img.base + img.nodes[arm.id][0] for arm in block.arms] + [
+                img.base + img.closes[block.id]
+            ]
             if found.markers != want:
-                text = f"{b.op.name}: the game's scan finds markers elsewhere than the tree has"
-                c.add("error", "SKIP_DISAGREES", text, b.id, r.name)
-        _decode(c, img, r)
+                text = f"{block.op.name}: the game's scan finds markers elsewhere than the tree has"
+                checks.add("error", "SKIP_DISAGREES", text, block.id, script_routine.name)
+        _decode(checks, img, script_routine)
 
 
-def _decode(c: _Checks, img: asm.Image, r: ir.Routine) -> None:
+def _decode(checks: _Checks, img: asm.Image, script_routine: ir.Routine) -> None:
     try:
-        got = decoded(img, r.name)
-    except LiftError as e:
-        c.add("error", "DECODE", str(e), None, r.name)
+        got = decoded(img, script_routine.name)
+    except LiftError as error:
+        checks.add("error", "DECODE", str(error), None, script_routine.name)
         return
     want: list[Token] = []
     ids: list[str] = []
-    _tokens(r.body, want, ids)
+    _tokens(script_routine.body, want, ids)
     have: list[Token] = []
     _tokens(got, have, [])
     if want != have:
         pairs = enumerate(zip(want, have, strict=False))
-        k = next((i for i, (a, b) in pairs if a != b), min(len(want), len(have)))
-        text = f"{r.name} decodes to {_text(have, k)}, not {_text(want, k)}"
-        c.add("error", "DECODE", text, ids[min(k, len(ids) - 1)] if ids else None, r.name)
+        first_difference = next(
+            (index for index, (want_token, have_token) in pairs if want_token != have_token),
+            min(len(want), len(have)),
+        )
+        text = (
+            f"{script_routine.name} decodes to {_text(have, first_difference)}, not "
+            f"{_text(want, first_difference)}"
+        )
+        checks.add(
+            "error",
+            "DECODE",
+            text,
+            ids[min(first_difference, len(ids) - 1)] if ids else None,
+            script_routine.name,
+        )
 
 
-def _dead(c: _Checks, r: ir.Routine, nodes: Sequence[ir.Node]) -> None:
+def _dead(checks: _Checks, script_routine: ir.Routine, nodes: Sequence[ir.Node]) -> None:
     """DEAD_CODE: what follows an end or goto, or a block that every way through ends, when new
     code makes it end or is what follows. Native routines have their own (a defensive `end base`
     after gotos), which stay."""
-    for n in nodes:
-        if isinstance(n, ir.Block):
-            _dead(c, r, n.head)
-            for a in n.arms:
-                _dead(c, r, a.body)
-    for k, n in enumerate(nodes[:-1]):
-        if is_terminal(n) and (not is_terminal(n, False) or _touched(nodes[k + 1 :], set())):
-            text = f"{nodes[k + 1].op.name} follows an end or goto and never runs"
-            c.add("warning", "DEAD_CODE", text, nodes[k + 1].id, r.name)
+    for node in nodes:
+        if isinstance(node, ir.Block):
+            _dead(checks, script_routine, node.head)
+            for arm in node.arms:
+                _dead(checks, script_routine, arm.body)
+    for index, node in enumerate(nodes[:-1]):
+        if is_terminal(node) and (
+            not is_terminal(node, False) or _touched(nodes[index + 1 :], set())
+        ):
+            text = f"{nodes[index + 1].op.name} follows an end or goto and never runs"
+            checks.add("warning", "DEAD_CODE", text, nodes[index + 1].id, script_routine.name)
             return
 
 
-def _structure(c: _Checks) -> None:
-    for r in c.p.routines():
-        _dead(c, r, r.body)
-        if r.va is not None and not _touched(r.body, set()):
+def _structure(checks: _Checks) -> None:
+    for script_routine in checks.p.routines():
+        _dead(checks, script_routine, script_routine.body)
+        if script_routine.va is not None and not _touched(script_routine.body, set()):
             continue
-        for at in _leaks(r.body, None):
-            text = f"{r.name} can run off its end: finish it with end or goto"
-            c.add("error", "FALLS_OFF", text, at.id if at else None, r.name)
+        for leak in _leaks(script_routine.body, None):
+            text = f"{script_routine.name} can run off its end: finish it with end or goto"
+            checks.add("error", "FALLS_OFF", text, leak.id if leak else None, script_routine.name)
 
 
-def _runs(c: _Checks, b: budget.Budget | None) -> None:
+def _runs(checks: _Checks, budget_result: budget.Budget | None) -> None:
     """OPS_PER_RUN, RESTART_LOOP and CORRELATED_DRAW, from `budget`. Nothing new, nothing to say."""
-    if all(n.pc is not None for n in c.p.nodes()):
+    if all(node.pc is not None for node in checks.p.nodes()):
         return
-    b = budget.Budget(c.p) if b is None else b
-    fresh = {n.id for n in c.p.nodes() if n.pc is None}
-    index = ir.Index(c.p)
+    budget_result = budget.Budget(checks.p) if budget_result is None else budget_result
+    fresh = {node.id for node in checks.p.nodes() if node.pc is None}
+    index = ir.Index(checks.p)
     seen: set[str | None] = set()
-    for run in sorted(b.new.values(), key=lambda r: -r.count):
+    for run in sorted(budget_result.new.values(), key=lambda r: -r.count):
         if run.count <= budget.WARN:
             break
-        first = next((i for i in run.path if i in fresh), None)
+        first = next((node_id for node_id in run.path if node_id in fresh), None)
         if first in seen:
             continue
         seen.add(first)
@@ -401,32 +469,36 @@ def _runs(c: _Checks, b: budget.Budget | None) -> None:
         what = "go round without yielding" if run.unbounded else f"dispatch {run.count}"
         text = f"a run from {run.entry} can {what}; the game stops a run at {budget.LIMIT}"
         item = index.routine(first).name if first else None
-        c.add(level, "OPS_PER_RUN", text, first, item)
-    for rs in b.restarts:
+        checks.add(level, "OPS_PER_RUN", text, first, item)
+    for restart in budget_result.restarts:
         text = "base[0] restarts with no yield" + (
             ": nothing on the path decides, so it spins to the run limit every time"
-            if rs.forced
+            if restart.forced
             else " when the conditions on the path hold"
         )
-        c.add("error" if rs.forced else "warning", "RESTART_LOOP", text, rs.node, None)
-    for d in b.draws:
+        checks.add(
+            "error" if restart.forced else "warning", "RESTART_LOOP", text, restart.node, None
+        )
+    for draw_site in budget_result.draws:
         text = (
             "this random follows another draw in the run; the draw is a counter that a step adds 1"
             " to, so its branch follows the earlier draw's, steps or not"
         )
-        c.add("warning", "CORRELATED_DRAW", text, d.node, index.routine(d.node).name)
+        checks.add(
+            "warning", "CORRELATED_DRAW", text, draw_site.node, index.routine(draw_site.node).name
+        )
 
 
 def check(
-    p: ir.Program, img: asm.Image | None = None, runs: budget.Budget | None = None
+    program: ir.Program, img: asm.Image | None = None, runs: budget.Budget | None = None
 ) -> list[Finding]:
     """What is wrong with the new code of a resolved program. `img` is the program assembled,
-    by default at its own base; asm refuses what it cannot encode. `runs` is `p`'s budget, when
-    the caller keeps one."""
-    c = _Checks(p)
-    out = c.run()
-    _structure(c)
-    if not any(f.code == "UNRESOLVED" for f in out):
-        _image(c, asm.assemble(p) if img is None else img)
-        _runs(c, runs)
+    by default at its own base; asm refuses what it cannot encode. `runs` is `program`'s budget,
+    when the caller keeps one."""
+    checks = _Checks(program)
+    out = checks.run()
+    _structure(checks)
+    if not any(finding.code == "UNRESOLVED" for finding in out):
+        _image(checks, asm.assemble(program) if img is None else img)
+        _runs(checks, runs)
     return out

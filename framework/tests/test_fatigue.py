@@ -42,7 +42,7 @@ class Block:
     """A FATIGUE block in memory, its fields by name."""
 
     def __init__(self, **cfg: int) -> None:
-        self.buf = ctypes.create_string_buffer(int(F.size or 0))
+        self.memory = ctypes.create_string_buffer(int(F.size or 0))
         base = int(F.CFG)
         self.put(base + int(C.MAX), "i", cfg.get("max", 1000))
         self.put(base + int(C.STARTS), "ii", cfg.get("a", 400), cfg.get("b", 600))
@@ -50,16 +50,16 @@ class Block:
         self.put(base + int(C.TIRED_FRAMES), "I", cfg.get("tired", 3))
         self.put(base + int(C.LOW_HP_PCT), "B", cfg.get("low_hp", 0))
 
-    def put(self, at: int, fmt: str, *v: int) -> None:
-        struct.pack_into("<" + fmt, self.buf, at, *v)
+    def put(self, offset: int, fmt: str, *v: int) -> None:
+        struct.pack_into("<" + fmt, self.memory, offset, *v)
 
     def get(self, field: str, fmt: str = "i") -> int:
-        return int(struct.unpack_from("<" + fmt, self.buf, int(getattr(F, field)))[0])
+        return int(struct.unpack_from("<" + fmt, self.memory, int(getattr(F, field)))[0])
 
     def pairs(self, *rows: tuple[int, int, int]) -> None:
         base = int(F.CFG) + int(C.PAIRS)
-        for k, row in enumerate(rows):
-            self.put(base + 4 * k, "BBh", *row)
+        for index, row in enumerate(rows):
+            self.put(base + 4 * index, "BBh", *row)
         self.put(int(F.CFG) + int(C.PAIR_COUNT), "H", len(rows))
 
     def own(self, slot: int, cost: int) -> None:
@@ -92,116 +92,132 @@ def test_low_threshold_is_the_engines(lib: ctypes.CDLL) -> None:
 
 def test_gauge_values(lib: ctypes.CDLL) -> None:
     """Full stamina fills the gauge, 0 stays one above the threshold; tired is half of it."""
-    g = lib.fat_host_gauge
-    t = engine_low(GAUGE_MAX)
-    assert g(1000, 1000, 0, GAUGE_MAX) == GAUGE_MAX
-    assert g(1000, 0, 0, GAUGE_MAX) == t + 1
-    assert g(1000, 500, 0, GAUGE_MAX) == t + 1 + (GAUGE_MAX - t - 1) // 2
-    assert g(1000, 400, 1, GAUGE_MAX) == g(1000, 0, 1, GAUGE_MAX) == t // 2
+    gauge = lib.fat_host_gauge
+    threshold = engine_low(GAUGE_MAX)
+    assert gauge(1000, 1000, 0, GAUGE_MAX) == GAUGE_MAX
+    assert gauge(1000, 0, 0, GAUGE_MAX) == threshold + 1
+    assert gauge(1000, 500, 0, GAUGE_MAX) == threshold + 1 + (GAUGE_MAX - threshold - 1) // 2
+    assert gauge(1000, 400, 1, GAUGE_MAX) == gauge(1000, 0, 1, GAUGE_MAX) == threshold // 2
 
 
 def test_gauge_is_low_exactly_when_tired(lib: ctypes.CDLL) -> None:
     """if_gauge_a_low is gauge <= threshold: never for a stamina, always while tired, and the
     gauge is never 0, which a spawn would refill."""
     for gauge_max in (GAUGE_MAX, 150_000, 1000, 11, 4, 1):
-        t = engine_low(gauge_max)
+        threshold = engine_low(gauge_max)
         for stamina in range(0, 1001, 13):
             now = lib.fat_host_gauge(1000, stamina, 0, gauge_max)
-            assert now > t and now >= 1, (gauge_max, stamina)
+            assert now > threshold and now >= 1, (gauge_max, stamina)
             assert now >= lib.fat_host_gauge(1000, max(stamina - 13, 0), 0, gauge_max)
         tired = lib.fat_host_gauge(1000, 0, 1, gauge_max)
         assert tired >= 1
         if gauge_max >= 4:  # a gauge of 1 to 3 has a threshold of 0, which no value is at or below
-            assert tired <= t, gauge_max
+            assert tired <= threshold, gauge_max
 
 
 def test_gauge_clamps_its_stamina(lib: ctypes.CDLL) -> None:
-    g = lib.fat_host_gauge
-    assert g(1000, 5000, 0, GAUGE_MAX) == GAUGE_MAX
-    assert g(1000, -5, 0, GAUGE_MAX) == g(1000, 0, 0, GAUGE_MAX)
-    assert g(0, 5, 0, GAUGE_MAX) >= 1  # a maximum being rewritten reads as 1
+    gauge = lib.fat_host_gauge
+    assert gauge(1000, 5000, 0, GAUGE_MAX) == GAUGE_MAX
+    assert gauge(1000, -5, 0, GAUGE_MAX) == gauge(1000, 0, 0, GAUGE_MAX)
+    assert gauge(0, 5, 0, GAUGE_MAX) >= 1  # a maximum being rewritten reads as 1
 
 
 def test_gauge_arithmetic_is_exact_in_32_bits(lib: ctypes.CDLL) -> None:
     """The gauge is t + 1 + floor((max_gauge - t - 1) * s / max), for any gauge the game holds."""
     for gauge_max in (1, 4, 99, 100, 101, GAUGE_MAX, 123_457, 2**31 - 1):
-        t = gauge_max * 30 // 100
+        threshold = gauge_max * 30 // 100
         for top in (1, 7, 1000, 29_999, 30_000):
             for stamina in sorted({0, 1, top // 3, top // 2, top - 1, top}):
-                want = t + 1 + (gauge_max - t - 1) * stamina // top
+                want = threshold + 1 + (gauge_max - threshold - 1) * stamina // top
                 assert lib.fat_host_gauge(top, stamina, 0, gauge_max) == want
 
 
 def test_charge_halves_clamps_and_counts(lib: ctypes.CDLL) -> None:
-    b = Block()
-    lib.fat_host_start(b.buf, 0, 0x0102)
-    assert (b.get("STAMINA"), b.get("SEEN", "I"), b.get("PAIR", "I")) == (400, 1, 0x0102)
-    lib.fat_host_charge(b.buf, 15, 0)
-    lib.fat_host_charge(b.buf, 15, 1)  # low HP: 7
-    assert (b.get("STAMINA"), b.get("CHARGES", "I")) == (400 - 15 - 7, 2)
-    lib.fat_host_charge(b.buf, 0, 0)  # free
-    assert b.get("CHARGES", "I") == 2
-    lib.fat_host_charge(b.buf, -2000, 1)  # a refill is not halved, and stops at the maximum
-    assert b.get("STAMINA") == 1000
-    lib.fat_host_charge(b.buf, 5000, 0)
-    assert b.get("STAMINA") == 0
+    block = Block()
+    lib.fat_host_start(block.memory, 0, 0x0102)
+    assert (block.get("STAMINA"), block.get("SEEN", "I"), block.get("PAIR", "I")) == (
+        400,
+        1,
+        0x0102,
+    )
+    lib.fat_host_charge(block.memory, 15, 0)
+    lib.fat_host_charge(block.memory, 15, 1)  # low HP: 7
+    assert (block.get("STAMINA"), block.get("CHARGES", "I")) == (400 - 15 - 7, 2)
+    lib.fat_host_charge(block.memory, 0, 0)  # free
+    assert block.get("CHARGES", "I") == 2
+    lib.fat_host_charge(block.memory, -2000, 1)  # a refill is not halved, and stops at the maximum
+    assert block.get("STAMINA") == 1000
+    lib.fat_host_charge(block.memory, 5000, 0)
+    assert block.get("STAMINA") == 0
 
 
 def test_start_picks_by_the_roll(lib: ctypes.CDLL) -> None:
     for roll, want in ((0, 400), (1, 600), (0x100, 400), (0x101, 600)):
-        b = Block()
-        lib.fat_host_start(b.buf, roll, 0)
-        assert b.get("STAMINA") == want
+        block = Block()
+        lib.fat_host_start(block.memory, roll, 0)
+        assert block.get("STAMINA") == want
 
 
 def test_tired_spell(lib: ctypes.CDLL) -> None:
     """At 0 outside rage the spell begins; it lasts `tired` frames and ends refilled; a tired
     monster is not charged."""
-    b = Block(tired=3, refill=500)
-    lib.fat_host_start(b.buf, 0, 0)
-    lib.fat_host_charge(b.buf, 400, 0)
-    assert b.get("STAMINA") == 0
-    assert lib.fat_host_settle(b.buf, 1) == 0 and b.get("TIRED", "I") == 0  # enraged: waits
-    assert lib.fat_host_settle(b.buf, 0) == 1
-    assert (b.get("TIRED", "I"), b.get("LEFT", "I"), b.get("SPELLS", "I")) == (1, 3, 1)
-    assert lib.fat_host_settle(b.buf, 0) == 0 and b.get("SPELLS", "I") == 1
-    lib.fat_host_charge(b.buf, -300, 0)  # nothing while tired
-    assert b.get("STAMINA") == 0
-    assert [lib.fat_host_tick(b.buf) for _ in range(3)] == [0, 0, 1]
-    assert (b.get("TIRED", "I"), b.get("STAMINA")) == (0, 500)
-    assert lib.fat_host_tick(b.buf) == 0
+    block = Block(tired=3, refill=500)
+    lib.fat_host_start(block.memory, 0, 0)
+    lib.fat_host_charge(block.memory, 400, 0)
+    assert block.get("STAMINA") == 0
+    assert (
+        lib.fat_host_settle(block.memory, 1) == 0 and block.get("TIRED", "I") == 0
+    )  # enraged: waits
+    assert lib.fat_host_settle(block.memory, 0) == 1
+    assert (block.get("TIRED", "I"), block.get("LEFT", "I"), block.get("SPELLS", "I")) == (1, 3, 1)
+    assert lib.fat_host_settle(block.memory, 0) == 0 and block.get("SPELLS", "I") == 1
+    lib.fat_host_charge(block.memory, -300, 0)  # nothing while tired
+    assert block.get("STAMINA") == 0
+    assert [lib.fat_host_tick(block.memory) for _ in range(3)] == [0, 0, 1]
+    assert (block.get("TIRED", "I"), block.get("STAMINA")) == (0, 500)
+    assert lib.fat_host_tick(block.memory) == 0
 
 
 def test_a_start_of_zero_is_tired_at_once(lib: ctypes.CDLL) -> None:
-    b = Block(a=0, b=0)
-    lib.fat_host_start(b.buf, 0, 0)
-    assert lib.fat_host_settle(b.buf, 0) == 1
+    block = Block(a=0, b=0)
+    lib.fat_host_start(block.memory, 0, 0)
+    assert lib.fat_host_settle(block.memory, 0) == 1
 
 
 def test_reset_keeps_the_settings(lib: ctypes.CDLL) -> None:
-    b = Block(max=800)
-    b.pairs((2, 10, 15))
-    lib.fat_host_start(b.buf, 1, 5)
-    lib.fat_host_charge(b.buf, 100, 0)
-    lib.fat_host_reset(b.buf)
-    assert [b.get(k, "I") for k in ("SEEN", "TIRED", "CHARGES", "PAIR", "HELD")] == [0] * 5
-    assert b.get("STAMINA") == 0 and b.get("GAUGE") == 0
-    assert lib.fat_host_pair_cost(b.buf, 2, 10) == 15
-    assert struct.unpack_from("<i", b.buf, int(F.CFG) + int(C.MAX)) == (800,)
+    block = Block(max=800)
+    block.pairs((2, 10, 15))
+    lib.fat_host_start(block.memory, 1, 5)
+    lib.fat_host_charge(block.memory, 100, 0)
+    lib.fat_host_reset(block.memory)
+    assert [block.get(index, "I") for index in ("SEEN", "TIRED", "CHARGES", "PAIR", "HELD")] == [
+        0
+    ] * 5
+    assert block.get("STAMINA") == 0 and block.get("GAUGE") == 0
+    assert lib.fat_host_pair_cost(block.memory, 2, 10) == 15
+    assert struct.unpack_from("<i", block.memory, int(F.CFG) + int(C.MAX)) == (800,)
 
 
 def test_cost_tables(lib: ctypes.CDLL) -> None:
-    b = Block()
-    b.pairs((2, 10, 15), (7, 1, 5), (4, 0, -50))
-    assert [lib.fat_host_pair_cost(b.buf, m, s) for m, s in ((2, 10), (7, 1), (4, 0))] == [
+    block = Block()
+    block.pairs((2, 10, 15), (7, 1, 5), (4, 0, -50))
+    assert [
+        lib.fat_host_pair_cost(block.memory, main, sub) for main, sub in ((2, 10), (7, 1), (4, 0))
+    ] == [
         15,
         5,
         -50,
     ]
-    assert lib.fat_host_pair_cost(b.buf, 2, 11) == 0 and lib.fat_host_pair_cost(b.buf, 0, 2) == 0
-    b.own(3, 40)
-    n = int(a.EM_MOVES.MOVES.count or 0)
-    assert [lib.fat_host_own_cost(b.buf, k) for k in (0, 3, n - 1, n, 1000)] == [0, 40, 0, 0, 0]
+    assert (
+        lib.fat_host_pair_cost(block.memory, 2, 11) == 0
+        and lib.fat_host_pair_cost(block.memory, 0, 2) == 0
+    )
+    block.own(3, 40)
+    move_count = int(a.EM_MOVES.MOVES.count or 0)
+    assert [
+        lib.fat_host_own_cost(block.memory, index)
+        for index in (0, 3, move_count - 1, move_count, 1000)
+    ] == [0, 40, 0, 0, 0]
 
 
 def test_low_hp(lib: ctypes.CDLL) -> None:
@@ -222,23 +238,23 @@ def test_low_hp(lib: ctypes.CDLL) -> None:
     ],
 )
 def test_check_refuses(lib: ctypes.CDLL, field: str, value: int, error: bytes) -> None:
-    b = Block()
-    assert lib.fat_host_check(ctypes.byref(b.buf, int(F.CFG))) is None
-    struct.pack_into("<I", b.buf, int(F.CFG) + int(getattr(C, field)), value & 0xFFFFFFFF)
-    msg = lib.fat_host_check(ctypes.byref(b.buf, int(F.CFG)))
+    block = Block()
+    assert lib.fat_host_check(ctypes.byref(block.memory, int(F.CFG))) is None
+    struct.pack_into("<I", block.memory, int(F.CFG) + int(getattr(C, field)), value & 0xFFFFFFFF)
+    msg = lib.fat_host_check(ctypes.byref(block.memory, int(F.CFG)))
     assert msg is not None and error in msg
 
 
 def test_check_refuses_starts_percent_and_pairs(lib: ctypes.CDLL) -> None:
-    def check(b: Block) -> bytes | None:
-        return lib.fat_host_check(ctypes.byref(b.buf, int(F.CFG)))  # type: ignore[no-any-return]
+    def check(block: Block) -> bytes | None:
+        return lib.fat_host_check(ctypes.byref(block.memory, int(F.CFG)))  # type: ignore[no-any-return]
 
-    b = Block(a=1001)
-    assert (check(b) or b"").startswith(b"a start")
-    b = Block(b=-1)
-    assert (check(b) or b"").startswith(b"a start")
-    b = Block(low_hp=101)
-    assert check(b) == b"low_hp is a percent"
-    b = Block()
-    b.put(int(F.CFG) + int(C.PAIR_COUNT), "H", int(C.PAIRS.count or 0) + 1)
-    assert check(b) == b"too many pairs"
+    block = Block(a=1001)
+    assert (check(block) or b"").startswith(b"a start")
+    block = Block(b=-1)
+    assert (check(block) or b"").startswith(b"a start")
+    block = Block(low_hp=101)
+    assert check(block) == b"low_hp is a percent"
+    block = Block()
+    block.put(int(F.CFG) + int(C.PAIR_COUNT), "H", int(C.PAIRS.count or 0) + 1)
+    assert check(block) == b"too many pairs"

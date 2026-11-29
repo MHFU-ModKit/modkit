@@ -15,11 +15,11 @@ def test_read_obj(tmp_path: Path):
         "# a quad with a seam\nv 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 1 1\n"
         "vn 0 1 0\nf 1/1 2/2 3/3 4\nf -4/1 -2/3 -1/2\n"
     )
-    m = read_obj(path)
-    assert m.positions == [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1), (0, 0, 1)]
-    assert m.uvs == [(0, 0), (1, 0), (1, 1), (0, 0), (1, 0)]
-    assert m.triangles == [(0, 1, 2), (0, 2, 3), (0, 2, 4)]
-    assert m.corners()[0] == ((0, 0, 0), (1, 0, 0), (1, 0, 1))
+    obj = read_obj(path)
+    assert obj.positions == [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1), (0, 0, 1)]
+    assert obj.uvs == [(0, 0), (1, 0), (1, 1), (0, 0), (1, 0)]
+    assert obj.triangles == [(0, 1, 2), (0, 2, 3), (0, 2, 4)]
+    assert obj.corners()[0] == ((0, 0, 0), (1, 0, 0), (1, 0, 1))
     path.write_text("v 0 0 0\nf 1 2 3\n")
     with pytest.raises(ValueError):
         read_obj(path)
@@ -37,12 +37,12 @@ def test_floor_at():
     assert floor_at(hits, 900, 900, 0) is None
 
 
-def test_surface_ids(st: StageFile):
-    assert surface_ids(st.stage) == {(0, 0): 2, (1, 1): 4}
+def test_surface_ids(stage_file: StageFile):
+    assert surface_ids(stage_file.stage) == {(0, 0): 2, (1, 1): 4}
 
 
-def test_shipped_positions(st: StageFile, bare: StageFile):
-    pmo = st.pmo(0)
-    assert pmo is not None and list(st.positions(0, 1)) == pmo.positions(1)
-    assert st.positions(0, 1) is st.positions(0, 1)
-    assert st.positions(0, 9) == () and bare.positions(2, 0) == ()
+def test_shipped_positions(stage_file: StageFile, bare: StageFile):
+    pmo = stage_file.pmo(0)
+    assert pmo is not None and list(stage_file.positions(0, 1)) == pmo.positions(1)
+    assert stage_file.positions(0, 1) is stage_file.positions(0, 1)
+    assert stage_file.positions(0, 9) == () and bare.positions(2, 0) == ()

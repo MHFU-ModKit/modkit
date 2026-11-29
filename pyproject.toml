@@ -16,6 +16,7 @@ dev = [
     "lupa>=2",
     "mhp-formats[iso]",
     "unicorn>=2.1.4",
+    "pylint>=4.1",
 ]
 # the studio's Qt tests; CI leaves it out (no display, no Qt system libraries there)
 qt = ["pytest-qt>=4.5"]
@@ -40,6 +41,35 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B"]
+
+[tool.pylint.main]
+py-version = "3.11"
+ignore-paths = ["^framework/third_party/"]
+
+[tool.pylint."messages control"]
+# only the naming check; ruff does the rest
+disable = ["all"]
+enable = ["invalid-name", "disallowed-name"]
+
+[tool.pylint.basic]
+# Names say what they hold. Variables, arguments and constants: three characters or more and no
+# one-letter word but x, y, z, u, v or a. Functions, methods and classes: three characters or
+# more, or a mnemonic or reader of the MIPS helpers. Short ones kept everywhere: `_`,
+# coordinates, `ok`, `id`, `qt`, numpy's `np`, the MIPS register names. Attributes are not checked.
+good-names = ["_"]
+good-names-rgxs = ['(?i)^_*(?:x|y|z|ok|id|qt|np|at|v0|v1|a0|a1|a2|a3|t0|t1|t2|t3|t4|t5|t6|t7|t8|t9|s0|s1|s2|s3|s4|s5|s6|s7|k0|k1|gp|sp|fp|ra|pc|hi|lo|rs|rt|rd)$']
+bad-names = ["ext", "sig", "ret", "cfg", "idx", "cnt", "num", "val", "elt", "lst", "dct", "res", "buf"]
+argument-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
+variable-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
+inlinevar-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
+const-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
+function-rgx = '^(?:__\w+__|_*(?:[^\W_]\w\w+|j|jr|la|li|lw|sw|sb|sh|u8|s8))$'
+method-rgx = '^(?:__\w+__|_*(?:[^\W_]\w\w+|j|jr|la|li|lw|sw|sb|sh|u8|s8))$'
+class-rgx = '^(?:__\w+__|_*(?:[^\W_]\w\w+|j|jr|la|li|lw|sw|sb|sh|u8|s8))$'
+attr-naming-style = "any"
+class-attribute-naming-style = "any"
+class-const-naming-style = "any"
+module-naming-style = "any"
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "apps", "framework"]

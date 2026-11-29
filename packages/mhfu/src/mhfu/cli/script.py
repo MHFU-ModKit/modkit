@@ -45,30 +45,38 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("script", help="a big monster's AI script, disassembled")
-    p.add_argument("species", nargs="?", type=species, help="em overlay (em75, 75)")
-    p.add_argument("--variant", type=int, default=0, help="map type, 0 to 16 (default 0)")
-    p.add_argument("--row", type=int, help="species row of a sibling the overlay serves (em75: 76)")
-    p.add_argument("--routine", type=_address, metavar="ADDR", help="only this routine")
-    p.add_argument("--stats", action="store_true", help="counts instead of the listing")
-    p.add_argument(
+    parser = sub.add_parser("script", help="a big monster's AI script, disassembled")
+    parser.add_argument("species", nargs="?", type=species, help="em overlay (em75, 75)")
+    parser.add_argument("--variant", type=int, default=0, help="map type, 0 to 16 (default 0)")
+    parser.add_argument(
+        "--row", type=int, help="species row of a sibling the overlay serves (em75: 76)"
+    )
+    parser.add_argument("--routine", type=_address, metavar="ADDR", help="only this routine")
+    parser.add_argument("--stats", action="store_true", help="counts instead of the listing")
+    parser.add_argument(
         "--vars", action="store_true", help="the script variables: free, or who keeps each"
     )
-    p.add_argument("--json", action="store_true", help="data instead of text")
-    p.add_argument(
+    parser.add_argument("--json", action="store_true", help="data instead of text")
+    parser.add_argument(
         "--source",
         action="store_true",
         help="the row as source text (a game listing: keep it out of repos)",
     )
-    p.add_argument("--check", type=Path, metavar="FILE", help="vet the edited source FILE")
-    p.add_argument("--build", type=Path, metavar="FILE", help="assemble the edited source to -o")
-    p.add_argument("--doc", type=Path, metavar="FILE", help="vet the edits of the brain file FILE")
-    p.add_argument("--base", type=_address, metavar="ADDR", help="--build: place it at ADDR")
-    p.add_argument("--map", type=Path, metavar="MAP", help="--build: write where things landed")
-    p.add_argument("-o", "--out", type=Path, metavar="FILE", help="write the output to FILE")
-    p.add_argument("--all", action="store_true", help="one coverage line per overlay")
-    p.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    p.set_defaults(run=run)
+    parser.add_argument("--check", type=Path, metavar="FILE", help="vet the edited source FILE")
+    parser.add_argument(
+        "--build", type=Path, metavar="FILE", help="assemble the edited source to -o"
+    )
+    parser.add_argument(
+        "--doc", type=Path, metavar="FILE", help="vet the edits of the brain file FILE"
+    )
+    parser.add_argument("--base", type=_address, metavar="ADDR", help="--build: place it at ADDR")
+    parser.add_argument(
+        "--map", type=Path, metavar="MAP", help="--build: write where things landed"
+    )
+    parser.add_argument("-o", "--out", type=Path, metavar="FILE", help="write the output to FILE")
+    parser.add_argument("--all", action="store_true", help="one coverage line per overlay")
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -79,43 +87,47 @@ def run(args: argparse.Namespace) -> int:
         return from_doc(game, args)
     if args.species is None:
         raise ValueError("name an em overlay (75, em75), or pass --all")
-    sc = script.Scripts(game, args.species)
+    scripts = script.Scripts(game, args.species)
     if args.check or args.build:
-        return edited(sc, args)
+        return edited(scripts, args)
     if args.vars:
         emit(
-            vars_text(script.vars.survey(script.lift.lift(sc, args.row), sc.ovl), args.json),
+            vars_text(
+                script.vars.survey(script.lift.lift(scripts, args.row), scripts.ovl), args.json
+            ),
             args.out,
         )
         return 0
     if args.source:
-        lines = script.source.render(script.lift.lift(sc, args.row))
+        lines = script.source.render(script.lift.lift(scripts, args.row))
         emit("\n".join(line.text for line in lines), args.out)
         return 0
-    lst = sc.disassemble(args.variant, args.row)
+    listing = scripts.disassemble(args.variant, args.row)
     only: list[int] | None = None
     if args.routine is not None:
         only = [args.routine]
-        if args.routine not in lst.routines:
-            lst = replace(lst, routines={args.routine: script.decode(sc.read, args.routine)})
+        if args.routine not in listing.routines:
+            listing = replace(
+                listing, routines={args.routine: script.decode(scripts.read, args.routine)}
+            )
     if args.stats:
-        stats = lst.stats(only)
+        stats = listing.stats(only)
         emit(json.dumps(stats.as_dict(), indent=1) if args.json else stats_text(stats), args.out)
     elif args.json:
-        emit(json.dumps(lst.to_dict(only), indent=1), args.out)
+        emit(json.dumps(listing.to_dict(only), indent=1), args.out)
     else:
-        emit(lst.text(only), args.out)
+        emit(listing.text(only), args.out)
     return 0
 
 
-def edited(sc: script.Scripts, args: argparse.Namespace) -> int:
+def edited(scripts: script.Scripts, args: argparse.Namespace) -> int:
     """Parse the edited source against the row it came from, resolve and check it; `--build`
     then writes the image, unless a finding is an error."""
     if args.check and args.build:
         raise ValueError("--check and --build are exclusive: --build checks first")
     if args.build and args.out is None:
         raise ValueError("--build needs -o OUT")
-    prog = vet(args.check or args.build, script.lift.lift(sc, args.row))
+    prog = vet(args.check or args.build, script.lift.lift(scripts, args.row))
     if prog is None:
         return 1
     if args.build:
@@ -130,9 +142,11 @@ def edited(sc: script.Scripts, args: argparse.Namespace) -> int:
 def report(findings: Iterable[Finding]) -> bool:
     """A line printed per finding; whether none is an error."""
     ok = True
-    for f in findings:
-        print(f"{f.level} {f.code} {f.node or f.item or '-'}: {f.text}")
-        ok &= f.level != "error"
+    for finding in findings:
+        print(
+            f"{finding.level} {finding.code} {finding.node or finding.item or '-'}: {finding.text}"
+        )
+        ok &= finding.level != "error"
     return ok
 
 
@@ -141,24 +155,30 @@ def vet(path: Path, like: script.ir.Program) -> script.ir.Program | None:
     finding; None when a finding is an error."""
     try:
         prog = script.edit.resolve(script.parse.parse(path.read_text(), like=like))
-    except ParseError as e:
-        raise ValueError(f"{path}: {e}") from e
+    except ParseError as error:
+        raise ValueError(f"{path}: {error}") from error
     return prog if report(script.check.check(prog)) else None
 
 
 def from_doc(game: Extracted, args: argparse.Namespace) -> int:
     """Build the row a brain file edits: the findings, then the container id and the worst run,
     or with `--source` the program as text."""
-    bf = brainfile.load(args.doc)
-    if args.species not in (None, bf.overlay):
-        raise ValueError(f"{args.doc} is em{bf.overlay}'s, not em{args.species}'s")
-    built = build.compile(bf, game, bf.overlay if args.row is None else args.row)
+    brain_file = brainfile.load(args.doc)
+    if args.species not in (None, brain_file.overlay):
+        raise ValueError(f"{args.doc} is em{brain_file.overlay}'s, not em{args.species}'s")
+    built = build.compile(brain_file, game, brain_file.overlay if args.row is None else args.row)
     if not report(built.findings):
         return 1
     if args.vars:
-        emit(vars_text(script.vars.survey(built.program, game.em(bf.overlay)), args.json), args.out)
+        emit(
+            vars_text(
+                script.vars.survey(built.program, game.species_overlay(brain_file.overlay)),
+                args.json,
+            ),
+            args.out,
+        )
     elif args.source:
-        emit("\n".join(ln.text for ln in script.source.render(built.program)), args.out)
+        emit("\n".join(line.text for line in script.source.render(built.program)), args.out)
     else:
         worst = built.budget.worst
         run_text = "" if worst is None else f", worst run {worst.count} of {script.budget.LIMIT}"
@@ -166,14 +186,23 @@ def from_doc(game: Extracted, args: argparse.Namespace) -> int:
     return 0
 
 
-def vars_text(s: Mapping[int, Var], as_json: bool) -> str:
+def vars_text(variables: Mapping[int, Var], as_json: bool) -> str:
     """A line per script variable: number, kind, uses, why."""
     if as_json:
-        rows = [{"var": v.number, "kind": v.kind, "uses": v.uses, "why": v.why} for v in s.values()]
+        rows = [
+            {
+                "var": variable.number,
+                "kind": variable.kind,
+                "uses": variable.uses,
+                "why": variable.why,
+            }
+            for variable in variables.values()
+        ]
         return json.dumps(rows, indent=1)
     return "\n".join(
-        f"var {v.number}  {v.kind:<7}  uses {v.uses:<3}  {'; '.join(v.why)}".rstrip()
-        for v in s.values()
+        f"var {variable.number}  {variable.kind:<7}  uses {variable.uses:<3}  "
+        f"{'; '.join(variable.why)}".rstrip()
+        for variable in variables.values()
     )
 
 
@@ -183,8 +212,8 @@ def image_map(img: script.asm.Image) -> dict[str, object]:
         "base": img.base,
         "size": len(img.data),
         "relocs": img.relocs,
-        "headers": {f"0x{va:08X}": at for va, at in img.headers.items()},
-        "origin": {f"0x{pc:08X}": at for pc, at in img.origin.items()},
+        "headers": {f"0x{address:08X}": offset for address, offset in img.headers.items()},
+        "origin": {f"0x{pc:08X}": offset for pc, offset in img.origin.items()},
         "items": {name: list(span) for name, span in img.items.items()},
         "closes": img.closes,
     }
@@ -197,18 +226,23 @@ def emit(text: str, out: Path | None) -> None:
         out.write_text(text + "\n")
 
 
-def stats_text(s: script.Stats) -> str:
+def stats_text(stats: script.Stats) -> str:
     def counts(rows: dict[str, int]) -> str:
-        return ", ".join(f"{k} {n}" for k, n in sorted(rows.items(), key=lambda kv: -kv[1]))
+        return ", ".join(
+            f"{kind} {count}" for kind, count in sorted(rows.items(), key=lambda kv: -kv[1])
+        )
 
-    ops = {script.OPCODES[c].name: n for c, n in s.by_op.items()}
-    tests = {script.OPCODES[c].name: n for c, n in s.conditions.items()}
-    pairs = " ".join(f"{m},{b}:{n}" for (m, b), n in s.enters.items())
+    ops = {script.OPCODES[opcode].name: count for opcode, count in stats.by_op.items()}
+    tests = {script.OPCODES[opcode].name: count for opcode, count in stats.conditions.items()}
+    pairs = " ".join(
+        f"{main_id},{sub_id}:{count}" for (main_id, sub_id), count in stats.enters.items()
+    )
     return "\n".join(
         [
-            f"{s.routines} routines, {s.instructions} instructions, {s.unknown} unknown opcodes, "
-            f"{s.unterminated} unterminated",
-            f"kinds: {counts(dict(s.by_kind))}",
+            f"{stats.routines} routines, {stats.instructions} instructions, {stats.unknown} "
+            "unknown opcodes, "
+            f"{stats.unterminated} unterminated",
+            f"kinds: {counts(dict(stats.by_kind))}",
             f"opcodes: {counts(ops)}",
             f"conditions: {counts(tests)}",
             f"enter pairs (main,sub:uses): {pairs}",
@@ -218,28 +252,28 @@ def stats_text(s: script.Stats) -> str:
 
 def coverage(game: Extracted, as_json: bool) -> int:
     rows = []
-    for em in EM_SPECIES:
-        sc = script.Scripts(game, em)
-        listings = sc.listings()
-        s = script.merge(listings.values())
+    for em_id in EM_SPECIES:
+        scripts = script.Scripts(game, em_id)
+        listings = scripts.listings()
+        merged = script.merge(listings.values())
         rows.append(
             {
-                "species": em,
+                "species": em_id,
                 "headers": len(listings),
-                "routines": s.routines,
-                "instructions": s.instructions,
-                "unknown": s.unknown,
-                "unterminated": s.unterminated,
+                "routines": merged.routines,
+                "instructions": merged.instructions,
+                "unknown": merged.unknown,
+                "unterminated": merged.unterminated,
                 "unresolved": sum(len(x.unresolved) for x in listings.values()),
             }
         )
     if as_json:
         print(json.dumps(rows, indent=1))
     else:
-        for r in rows:
+        for row in rows:
             print(
-                f"em{r['species']:02d}  headers {r['headers']}  routines {r['routines']:3d}  "
-                f"instructions {r['instructions']:6d}  unknown {r['unknown']}  "
-                f"unterminated {r['unterminated']}  unresolved calls {r['unresolved']}"
+                f"em{row['species']:02d}  headers {row['headers']}  routines {row['routines']:3d}  "
+                f"instructions {row['instructions']:6d}  unknown {row['unknown']}  "
+                f"unterminated {row['unterminated']}  unresolved calls {row['unresolved']}"
             )
-    return int(any(r["unknown"] or r["unterminated"] for r in rows))
+    return int(any(row["unknown"] or row["unterminated"] for row in rows))

@@ -38,13 +38,13 @@ class Edit:
     enabled: bool = True
 
     @classmethod
-    def of(cls, kind: Kind, species: int) -> Edit:
+    def for_species(cls, kind: Kind, species: int) -> Edit:
         """An edit of `kind` with a value that changes nothing yet where one exists."""
         value = {Kind.SIZE: 1.0, Kind.SPECIES: float(species), Kind.HP: float(HP_DEFAULT)}
         return cls(kind, species, value[kind])
 
-    def matches(self, m: MonsterHUD) -> bool:
-        return m.species == self.species
+    def matches(self, monster: MonsterHUD) -> bool:
+        return monster.species == self.species
 
     def stepped(self, sign: int) -> Edit:
         """One step up (`sign` 1) or down (-1)."""
@@ -59,7 +59,7 @@ class Edit:
     def next_kind(self) -> Edit:
         kinds = list(Kind)
         kind = kinds[(kinds.index(self.kind) + 1) % len(kinds)]
-        return replace(Edit.of(kind, self.species), enabled=self.enabled)
+        return replace(Edit.for_species(kind, self.species), enabled=self.enabled)
 
     @property
     def label(self) -> str:
@@ -68,8 +68,8 @@ class Edit:
             return f"size {who} -> {self.value:.2f}"
         if self.kind is Kind.HP:
             return f"hp {who} -> {int(self.value)}"
-        to = int(self.value) & 0xFF
-        return f"species {who} -> {species_name(to)} (0x{to:02X})"
+        byte = int(self.value) & 0xFF
+        return f"species {who} -> {species_name(byte)} (0x{byte:02X})"
 
 
 @dataclass(frozen=True)
@@ -91,4 +91,4 @@ class WriterStatus:
     @property
     def active(self) -> bool:
         """Something would be written: the master switch and an edit are on."""
-        return self.enabled and any(s.edit.enabled for s in self.staged)
+        return self.enabled and any(staged_edit.edit.enabled for staged_edit in self.staged)

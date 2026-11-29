@@ -27,7 +27,7 @@ def run(monkeypatch, fake):
     )
     monkeypatch.setattr(quests, "list_quests", lambda s: [card])
 
-    def take(s, rank, name, **kw):
+    def take(live_session, rank, name, **kw):
         kw.pop("log")
         calls.append(("take", rank, name, kw))
         return quests.Taken(card, 98 if kw["leave"] else None)
@@ -43,11 +43,11 @@ def run(monkeypatch, fake):
     ):
         monkeypatch.delenv(name, raising=False)
 
-    def go(*argv):
+    def run_command(*argv):
         calls.clear()
         return main(["go-on-quest", *argv]), calls, launched
 
-    return go
+    return run_command
 
 
 def test_to_the_quest(run, capsys):
@@ -57,9 +57,9 @@ def test_to_the_quest(run, capsys):
         ("village", "english"),
         ("take", 1, "Velocidrome", {"board": "elder", "counter": "counter_low", "leave": True}),
     ]
-    [(launcher, kw)] = launched
+    [(launcher, launch_kwargs)] = launched
     assert launcher == Launcher(docker=True)
-    assert kw == {"cold": True, "stop_on_exit": False}
+    assert launch_kwargs == {"cold": True, "stop_on_exit": False}
     assert "area index 98" in capsys.readouterr().out
 
 
@@ -92,7 +92,7 @@ def test_refuses_before_booting(run, argv, capsys):
 
 
 def test_a_failure_is_one_line(run, monkeypatch, capsys):
-    def take(s, rank, name, **kw):
+    def take(live_session, rank, name, **kw):
         raise quests.NoContractError("no contract for 'velo' in 3 attempts")
 
     monkeypatch.setattr(quests, "take", take)

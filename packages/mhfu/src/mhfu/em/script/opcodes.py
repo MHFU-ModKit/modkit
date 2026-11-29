@@ -43,7 +43,8 @@ _LABELLED = ("case", "branch")
 """Markers that carry the operands of `Op.label`."""
 
 CLOSE = {
-    shape: next(s for s, name in marks.items() if name == "end") for shape, marks in BLOCKS.items()
+    shape: next(sub for sub, name in marks.items() if name == "end")
+    for shape, marks in BLOCKS.items()
 }
 """The sub-code that ends each shape's block."""
 
@@ -59,7 +60,7 @@ def derived_count(shape: Shape, subs: Sequence[int]) -> int | None:
     less than a bucket's markers; None for a shape with no count."""
     match shape:
         case Shape.SWITCH:
-            return sum(s == 1 for s in subs)
+            return sum(sub == 1 for sub in subs)
         case Shape.RANDOM:
             return len(subs)
         case Shape.BUCKET:
@@ -92,7 +93,7 @@ def operands(layout: str) -> tuple[Operand, ...]:
 
 
 def _size(layout: str) -> int:
-    return sum(o.size for o in operands(layout))
+    return sum(operand.size for operand in operands(layout))
 
 
 class Flow(Enum):
@@ -135,7 +136,7 @@ SLOTS = (
 )
 """Header fields 0 to 14, then one routine list per `call_deep` table."""
 FIRST_DEEP = len(SLOTS)
-LISTS = {s.name: i for i, s in enumerate(SLOTS)}
+LISTS = {slot.name: index for index, slot in enumerate(SLOTS)}
 """The header field of each named list."""
 
 
@@ -166,7 +167,7 @@ _REF_KINDS = {
 
 
 @dataclass(frozen=True)
-class Op:
+class Opcode:
     """One opcode: its name, kind, operand layout and length rule."""
 
     code: int
@@ -198,7 +199,9 @@ class Op:
     def opener(self) -> tuple[Operand, ...]:
         """A block opener's operands as the tree keeps them: all but a counted shape's `n`."""
         return tuple(
-            o for o in operands(self.args) if not (o.name == COUNT and self.shape in COUNTED)
+            operand
+            for operand in operands(self.args)
+            if not (operand.name == COUNT and self.shape in COUNTED)
         )
 
     @property
@@ -206,6 +209,7 @@ class Op:
         return self.shape is not Shape.PLAIN
 
     def valid(self, sub: int) -> bool:
+        """Whether `sub` is a sub-opcode this opcode takes."""
         return not self.coded or sub in self.lengths
 
     def role(self, sub: int | None) -> str | None:
@@ -250,18 +254,24 @@ class Op:
             return ()
         layout = self.args if self.coded else self.plain_layout(args)
         out = list(self.fixed)
-        for o in operands(layout):
-            if o.ref is None:
+        for operand in operands(layout):
+            if operand.ref is None:
                 continue
-            index, table = args.get(o.name), args.get("table", 0)
+            index, table = args.get(operand.name), args.get("table", 0)
             if not isinstance(index, int) or not isinstance(table, int):
                 continue
-            at = FIRST_DEEP + table if o.ref == "deep" else LISTS[o.ref]
-            out.append(Ref("stages" if o.name == "stages" else _REF_KINDS[o.ref], at, index))
+            list_number = FIRST_DEEP + table if operand.ref == "deep" else LISTS[operand.ref]
+            out.append(
+                Ref(
+                    "stages" if operand.name == "stages" else _REF_KINDS[operand.ref],
+                    list_number,
+                    index,
+                )
+            )
         return tuple(out)
 
 
-def _op(
+def _opcode(
     code: int,
     name: str,
     kind: str,
@@ -275,19 +285,19 @@ def _op(
     ordered: bool = False,
     resume: bool = False,
     fixed: tuple[Ref, ...] = (),
-) -> Op:
+) -> Opcode:
     """An Op whose lengths follow from its layouts; `by` gives the layout of a plain opcode by
     the byte after it."""
     layouts = dict(by or {})
     if shape is Shape.PLAIN:
-        lengths = {k: 1 + _size(v) for k, v in layouts.items()}
+        lengths = {code: 1 + _size(layout) for code, layout in layouts.items()}
         size = 1 + _size(args)
     else:
         lengths = {0: 2 + _size(args)}
         for sub, mark in BLOCKS[shape].items():
             lengths[sub] = 2 + (_size(label) if mark in _LABELLED else 0)
         size = 1
-    return Op(
+    return Opcode(
         code,
         name,
         kind,
@@ -308,24 +318,24 @@ def _op(
 C, F, S, A = "condition", "flow", "state", "action"
 _IF, _SW = Shape.IF, Shape.SWITCH
 
-OPCODES: Mapping[int, Op] = {
-    o.code: o
-    for o in (
-        _op(0x01, "if_provoked", C, shape=_IF),
-        _op(0x02, "if_aware", C, shape=_IF),
-        _op(0x03, "if_goal_elsewhere", C, shape=_IF),
-        _op(0x04, "goto_base", F, flow=Flow.GOTO, fixed=(Ref("goto", 0, 0),)),
-        _op(0x05, "enter", A, "main sub gate", resume=True),
-        _op(0x06, "set_target", S, "kind a b", by={3: "kind a section:u16"}),
-        _op(0x07, "goto", F, "routine@base", flow=Flow.GOTO),
-        _op(0x08, "if_mode0", C, shape=_IF),
-        _op(0x09, "if_mode2", C, shape=_IF),
-        _op(0x0A, "set_aux", S, "value"),
-        _op(0x0B, "if_combat_mode", C, "mode", shape=_IF),
-        _op(0x0C, "set_var", S, "var value"),
-        _op(0x0D, "reset_var", S, "var"),
-        _op(0x0E, "if_in_section", C, "section:u16", shape=_IF),
-        _op(
+OPCODES: Mapping[int, Opcode] = {
+    opcode.code: opcode
+    for opcode in (
+        _opcode(0x01, "if_provoked", C, shape=_IF),
+        _opcode(0x02, "if_aware", C, shape=_IF),
+        _opcode(0x03, "if_goal_elsewhere", C, shape=_IF),
+        _opcode(0x04, "goto_base", F, flow=Flow.GOTO, fixed=(Ref("goto", 0, 0),)),
+        _opcode(0x05, "enter", A, "main sub gate", resume=True),
+        _opcode(0x06, "set_target", S, "kind a b", by={3: "kind a section:u16"}),
+        _opcode(0x07, "goto", F, "routine@base", flow=Flow.GOTO),
+        _opcode(0x08, "if_mode0", C, shape=_IF),
+        _opcode(0x09, "if_mode2", C, shape=_IF),
+        _opcode(0x0A, "set_aux", S, "value"),
+        _opcode(0x0B, "if_combat_mode", C, "mode", shape=_IF),
+        _opcode(0x0C, "set_var", S, "var value"),
+        _opcode(0x0D, "reset_var", S, "var"),
+        _opcode(0x0E, "if_in_section", C, "section:u16", shape=_IF),
+        _opcode(
             0x0F,
             "walk",
             F,
@@ -333,112 +343,112 @@ OPCODES: Mapping[int, Op] = {
             flow=Flow.CALL,
             resume=True,
         ),
-        _op(0x10, "walk_next", S),
-        _op(0x11, "target_provoker", S),
-        _op(0x12, "target_last_aware", S),
-        _op(0x13, "target_remembered", S),
-        _op(0x14, "if_off_facing", C, "deg", shape=_IF),
-        _op(0x15, "switch_section", C, "n", shape=_SW, label="section:u16"),
-        _op(0x16, "call_ret", F, "routine@ret", flow=Flow.CALL),
-        _op(0x17, "route_arm", S, "list@stages count body@loop loop"),
-        _op(0x18, "route_run", F, flow=Flow.CALL),
-        _op(0x19, "target_saved_section", S),
-        _op(0x1A, "target_hop", S, "section:u16"),
-        _op(0x1B, "if_counter", C, "value", shape=_IF),
-        _op(0x1C, "switch_hp", C, "n", shape=_SW, label="case"),
-        _op(0x1D, "switch_counter", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x1E, "clear_counters", S),
-        _op(0x1F, "if_mode1", C, shape=_IF),
-        _op(0x20, "switch_yaw", C, "n", shape=_SW, label="case"),
-        _op(0x21, "if_gauge_a_low", C, shape=_IF),
-        _op(0x22, "if_dist_flat", C, "dist", shape=_IF),
-        _op(0x24, "repeat", F, "count", shape=Shape.REPEAT),
-        _op(0x25, "reset_repeat", S),
-        _op(0x26, "set_lock", S, "value"),
-        _op(0x27, "switch_flags16", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x28, "if_hunter_here", C, shape=_IF),
-        _op(0x29, "if_timer_a_done", C, shape=_IF),
-        _op(0x2A, "if_timer_b_done", C, shape=_IF),
-        _op(0x2B, "if_var", C, "var value", shape=_IF),
-        _op(0x2C, "switch_species_group", C, "n", shape=_SW, label="case"),
-        _op(0x2D, "target_saved_spot", S),
-        _op(0x2E, "select_row", S, "row"),
-        _op(0x2F, "if_hunter_special", C, shape=_IF),
-        _op(0x30, "hunter_special", S),
-        _op(0x31, "target_kind8", S),
-        _op(0x32, "if_aux", C, "value", shape=_IF),
-        _op(0x33, "switch_aux", C, "n", shape=_SW, label="case"),
-        _op(0x34, "if_in_pair", C, "main sub", shape=_IF),
-        _op(0x35, "if_enraged", C, shape=_IF),
-        _op(0x36, "if_dist_3d", C, "dist", shape=_IF),
-        _op(0x38, "if_cell_flag", C, shape=_IF),
-        _op(0x39, "if_latch", C, shape=_IF),
-        _op(0x3A, "if_var3_zero", C, shape=_IF),
-        _op(0x3B, "if_partner", C, shape=_IF),
-        _op(0x3C, "if_partner_fighting", C, shape=_IF),
-        _op(0x3D, "if_dest_section", C, "section:u16", shape=_IF),
-        _op(0x3E, "switch_dest_section", C, "n", shape=_SW, label="section:u16"),
-        _op(0x3F, "call_spot", F, "section:u16 radius", flow=Flow.CALL),
-        _op(0x40, "set_combat", S, "on"),
-        _op(0x41, "self_heal", A, "apply"),
-        _op(0x42, "if_pursuit_off_facing", C, "deg:s8", shape=_IF),
-        _op(0x43, "if_quest_flag", C, shape=_IF),
-        _op(0x44, "if_partner_here", C, shape=_IF),
-        _op(0x45, "if_sole_hunter", C, shape=_IF),
-        _op(0x46, "if_hunter_in_pair", C, "main sub", shape=_IF),
-        _op(0x47, "if_flag40", C, shape=_IF),
-        _op(0x48, "wait", "wait", "frames"),
-        _op(0x49, "target_remembered_param", S, "param"),
-        _op(0x4A, "if_sensed", C, shape=_IF),
-        _op(0x4B, "forget_hunter_timer", S),
-        _op(0x4C, "clear_notice", S),
-        _op(0x4D, "refresh_pursuit", S),
-        _op(0x4E, "refill_gauge_a", S, "apply"),
-        _op(0x4F, "refill_gauge_b", S, "apply"),
-        _op(0x50, "refill_gauge_c", S, "apply"),
-        _op(0x51, "if_mode4", C, shape=_IF),
-        _op(0x52, "pick_target", S),
-        _op(0x53, "pick_target_drawn", S),
-        _op(0x54, "if_target_drawn", C, shape=_IF),
-        _op(0x55, "if_target_noticed", C, shape=_IF),
-        _op(0x56, "switch_var5f3", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x57, "switch_class", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x58, "target_attacker", S),
-        _op(0x59, "if_var529", C, shape=_IF),
-        _op(0x5A, "if_hunter_zone", C, "zone", shape=_IF),
-        _op(0x5B, "forget_unsensed", S, "apply"),
-        _op(0x5C, "if_valid_ground", C, shape=_IF),
-        _op(0x5D, "if_pursuit_valid", C, shape=_IF),
-        _op(0x5E, "if_zone", C, "zone", shape=_IF),
-        _op(0x5F, "pick_target_zone", S),
-        _op(0x60, "if_stage_flag", C, shape=_IF),
-        _op(0x61, "set_timer_b", S),
-        _op(0x62, "switch_zone_relation", C, shape=Shape.ZONE),
-        _op(0x63, "if_flags16_mask", C, "mask", shape=_IF),
-        _op(0x64, "if_target_notice", C, "level", shape=_IF),
-        _op(0x65, "forget_all", S),
-        _op(0x66, "if_hunter_mark", C, shape=_IF),
-        _op(0x67, "if_active", C, shape=_IF),
-        _op(0x68, "script_reset", S),
-        _op(0x69, "if_request_off_facing", C, "deg:s8", shape=_IF),
-        _op(0x70, "switch_species", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x71, "if_class_at_least", C, "min", shape=_IF),
-        _op(0x75, "switch_var492", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x76, "switch_zero", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x77, "if_area_unmapped", C, shape=_IF),
-        _op(0x78, "if_target_in_arc", C, "lo hi", shape=_IF),
-        _op(0x79, "switch_query", C, "n arg", shape=_SW, label="case", ordered=True),
-        _op(0x7A, "switch_area", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x7B, "rng_step", S),
-        _op(0x7C, "if_area_listed", C, shape=_IF),
-        _op(0x7D, "if_never", C, shape=_IF),
-        _op(0x7E, "switch_dist", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x80, "random", "random", "n", shape=Shape.RANDOM, label="weight"),
-        _op(0x81, "call", F, "routine@call", flow=Flow.CALL),
-        _op(0x82, "call_deep", F, "table routine@deep", flow=Flow.CALL),
-        _op(0x83, "switch_range", C, "n", shape=Shape.BUCKET),
-        _op(0x84, "rng_step2", S),
-        _op(
+        _opcode(0x10, "walk_next", S),
+        _opcode(0x11, "target_provoker", S),
+        _opcode(0x12, "target_last_aware", S),
+        _opcode(0x13, "target_remembered", S),
+        _opcode(0x14, "if_off_facing", C, "deg", shape=_IF),
+        _opcode(0x15, "switch_section", C, "n", shape=_SW, label="section:u16"),
+        _opcode(0x16, "call_ret", F, "routine@ret", flow=Flow.CALL),
+        _opcode(0x17, "route_arm", S, "list@stages count body@loop loop"),
+        _opcode(0x18, "route_run", F, flow=Flow.CALL),
+        _opcode(0x19, "target_saved_section", S),
+        _opcode(0x1A, "target_hop", S, "section:u16"),
+        _opcode(0x1B, "if_counter", C, "value", shape=_IF),
+        _opcode(0x1C, "switch_hp", C, "n", shape=_SW, label="case"),
+        _opcode(0x1D, "switch_counter", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x1E, "clear_counters", S),
+        _opcode(0x1F, "if_mode1", C, shape=_IF),
+        _opcode(0x20, "switch_yaw", C, "n", shape=_SW, label="case"),
+        _opcode(0x21, "if_gauge_a_low", C, shape=_IF),
+        _opcode(0x22, "if_dist_flat", C, "dist", shape=_IF),
+        _opcode(0x24, "repeat", F, "count", shape=Shape.REPEAT),
+        _opcode(0x25, "reset_repeat", S),
+        _opcode(0x26, "set_lock", S, "value"),
+        _opcode(0x27, "switch_flags16", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x28, "if_hunter_here", C, shape=_IF),
+        _opcode(0x29, "if_timer_a_done", C, shape=_IF),
+        _opcode(0x2A, "if_timer_b_done", C, shape=_IF),
+        _opcode(0x2B, "if_var", C, "var value", shape=_IF),
+        _opcode(0x2C, "switch_species_group", C, "n", shape=_SW, label="case"),
+        _opcode(0x2D, "target_saved_spot", S),
+        _opcode(0x2E, "select_row", S, "row"),
+        _opcode(0x2F, "if_hunter_special", C, shape=_IF),
+        _opcode(0x30, "hunter_special", S),
+        _opcode(0x31, "target_kind8", S),
+        _opcode(0x32, "if_aux", C, "value", shape=_IF),
+        _opcode(0x33, "switch_aux", C, "n", shape=_SW, label="case"),
+        _opcode(0x34, "if_in_pair", C, "main sub", shape=_IF),
+        _opcode(0x35, "if_enraged", C, shape=_IF),
+        _opcode(0x36, "if_dist_3d", C, "dist", shape=_IF),
+        _opcode(0x38, "if_cell_flag", C, shape=_IF),
+        _opcode(0x39, "if_latch", C, shape=_IF),
+        _opcode(0x3A, "if_var3_zero", C, shape=_IF),
+        _opcode(0x3B, "if_partner", C, shape=_IF),
+        _opcode(0x3C, "if_partner_fighting", C, shape=_IF),
+        _opcode(0x3D, "if_dest_section", C, "section:u16", shape=_IF),
+        _opcode(0x3E, "switch_dest_section", C, "n", shape=_SW, label="section:u16"),
+        _opcode(0x3F, "call_spot", F, "section:u16 radius", flow=Flow.CALL),
+        _opcode(0x40, "set_combat", S, "on"),
+        _opcode(0x41, "self_heal", A, "apply"),
+        _opcode(0x42, "if_pursuit_off_facing", C, "deg:s8", shape=_IF),
+        _opcode(0x43, "if_quest_flag", C, shape=_IF),
+        _opcode(0x44, "if_partner_here", C, shape=_IF),
+        _opcode(0x45, "if_sole_hunter", C, shape=_IF),
+        _opcode(0x46, "if_hunter_in_pair", C, "main sub", shape=_IF),
+        _opcode(0x47, "if_flag40", C, shape=_IF),
+        _opcode(0x48, "wait", "wait", "frames"),
+        _opcode(0x49, "target_remembered_param", S, "param"),
+        _opcode(0x4A, "if_sensed", C, shape=_IF),
+        _opcode(0x4B, "forget_hunter_timer", S),
+        _opcode(0x4C, "clear_notice", S),
+        _opcode(0x4D, "refresh_pursuit", S),
+        _opcode(0x4E, "refill_gauge_a", S, "apply"),
+        _opcode(0x4F, "refill_gauge_b", S, "apply"),
+        _opcode(0x50, "refill_gauge_c", S, "apply"),
+        _opcode(0x51, "if_mode4", C, shape=_IF),
+        _opcode(0x52, "pick_target", S),
+        _opcode(0x53, "pick_target_drawn", S),
+        _opcode(0x54, "if_target_drawn", C, shape=_IF),
+        _opcode(0x55, "if_target_noticed", C, shape=_IF),
+        _opcode(0x56, "switch_var5f3", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x57, "switch_class", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x58, "target_attacker", S),
+        _opcode(0x59, "if_var529", C, shape=_IF),
+        _opcode(0x5A, "if_hunter_zone", C, "zone", shape=_IF),
+        _opcode(0x5B, "forget_unsensed", S, "apply"),
+        _opcode(0x5C, "if_valid_ground", C, shape=_IF),
+        _opcode(0x5D, "if_pursuit_valid", C, shape=_IF),
+        _opcode(0x5E, "if_zone", C, "zone", shape=_IF),
+        _opcode(0x5F, "pick_target_zone", S),
+        _opcode(0x60, "if_stage_flag", C, shape=_IF),
+        _opcode(0x61, "set_timer_b", S),
+        _opcode(0x62, "switch_zone_relation", C, shape=Shape.ZONE),
+        _opcode(0x63, "if_flags16_mask", C, "mask", shape=_IF),
+        _opcode(0x64, "if_target_notice", C, "level", shape=_IF),
+        _opcode(0x65, "forget_all", S),
+        _opcode(0x66, "if_hunter_mark", C, shape=_IF),
+        _opcode(0x67, "if_active", C, shape=_IF),
+        _opcode(0x68, "script_reset", S),
+        _opcode(0x69, "if_request_off_facing", C, "deg:s8", shape=_IF),
+        _opcode(0x70, "switch_species", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x71, "if_class_at_least", C, "min", shape=_IF),
+        _opcode(0x75, "switch_var492", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x76, "switch_zero", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x77, "if_area_unmapped", C, shape=_IF),
+        _opcode(0x78, "if_target_in_arc", C, "lo hi", shape=_IF),
+        _opcode(0x79, "switch_query", C, "n arg", shape=_SW, label="case", ordered=True),
+        _opcode(0x7A, "switch_area", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x7B, "rng_step", S),
+        _opcode(0x7C, "if_area_listed", C, shape=_IF),
+        _opcode(0x7D, "if_never", C, shape=_IF),
+        _opcode(0x7E, "switch_dist", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x80, "random", "random", "n", shape=Shape.RANDOM, label="weight"),
+        _opcode(0x81, "call", F, "routine@call", flow=Flow.CALL),
+        _opcode(0x82, "call_deep", F, "table routine@deep", flow=Flow.CALL),
+        _opcode(0x83, "switch_range", C, "n", shape=Shape.BUCKET),
+        _opcode(0x84, "rng_step2", S),
+        _opcode(
             0x85,
             "random_shifted",
             "random",
@@ -447,16 +457,16 @@ OPCODES: Mapping[int, Op] = {
             label="weight",
             marker=0x80,
         ),
-        _op(0x86, "pick_target_role", S, "mask:u16"),
-        _op(0x87, "if_role_hunter", C, "mask:u16", shape=_IF),
-        _op(0x90, "warp", A, "waypoint"),
-        _op(0x91, "face_waypoint", A, "waypoint"),
-        _op(0x92, "nop", "other"),
-        _op(0x93, "nop2", "other"),
+        _opcode(0x86, "pick_target_role", S, "mask:u16"),
+        _opcode(0x87, "if_role_hunter", C, "mask:u16", shape=_IF),
+        _opcode(0x90, "warp", A, "waypoint"),
+        _opcode(0x91, "face_waypoint", A, "waypoint"),
+        _opcode(0x92, "nop", "other"),
+        _opcode(0x93, "nop2", "other"),
         # SCRIPT_SKIP steps this header one byte short, onto the first case value
-        _op(0x94, "switch_enemy_var", C, "n", shape=_SW, label="case", ordered=True),
-        _op(0x99, "face", A, "yaw"),
-        _op(0xFF, "end", F, "kind", flow=Flow.END),
+        _opcode(0x94, "switch_enemy_var", C, "n", shape=_SW, label="case", ordered=True),
+        _opcode(0x99, "face", A, "yaw"),
+        _opcode(0xFF, "end", F, "kind", flow=Flow.END),
     )
 }
 """Every opcode the game's dispatch has a case for."""
@@ -482,4 +492,4 @@ END_KINDS: Mapping[int, str] = {
 }
 """The kinds of `end` the game acts on, named by where they go; any other it ignores."""
 
-BY_NAME: Mapping[str, Op] = {o.name: o for o in OPCODES.values()}
+BY_NAME: Mapping[str, Opcode] = {opcode.name: opcode for opcode in OPCODES.values()}

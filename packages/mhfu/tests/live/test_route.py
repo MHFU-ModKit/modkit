@@ -31,32 +31,32 @@ def gate(stage=1, target=2, trigger=(3500.0, -100.0, 2000.0), radius=300.0, end=
     return route.Gate(stage, target, trigger, radius, 1000.0, (10.0, 0.0, 20.0), 0, RECORD, end)
 
 
-def wall(x, z0, z1, top=500.0):
+def wall(x, z_start, z_end, top=500.0):
     """A wall in the plane x = `x` from z0 to z1."""
-    v = ((x, 0.0, z0), (x, 0.0, z1), (x, top, z0))
-    return Triangle(0, 0, 0, *v, (1.0, 0.0, 0.0), -x, 0)
+    vertices = ((x, 0.0, z_start), (x, 0.0, z_end), (x, top, z_start))
+    return Triangle(0, 0, 0, *vertices, (1.0, 0.0, 0.0), -x, 0)
 
 
 def walked(steps):
-    return [st for st in steps if not isinstance(st, route.Climb | route.Drop)]
+    return [step for step in steps if not isinstance(step, route.Climb | route.Drop)]
 
 
 def test_gate_holds_a_cylinder_and_a_capsule():
-    g = gate()
-    assert g.holds(3500, 0, 2250) and not g.holds(3500, 0, 2350)
-    assert not g.holds(3500, 950, 2000)  # above the cylinder
-    c = gate(end=(3500.0, 0.0, 3000.0))
-    assert c.holds(3700, 0, 2800) and not c.holds(3900, 0, 2800)
-    assert c.centre == (3500.0, 2500.0)
+    default_gate = gate()
+    assert default_gate.holds(3500, 0, 2250) and not default_gate.holds(3500, 0, 2350)
+    assert not default_gate.holds(3500, 950, 2000)  # above the cylinder
+    end_gate = gate(end=(3500.0, 0.0, 3000.0))
+    assert end_gate.holds(3700, 0, 2800) and not end_gate.holds(3900, 0, 2800)
+    assert end_gate.centre == (3500.0, 2500.0)
 
 
 def test_gate_spot_finds_floor_inside():
-    g = gate()
-    assert g.spot(Ground()) == (3500.0, 0.0, 2000.0)
+    default_gate = gate()
+    assert default_gate.spot(Ground()) == (3500.0, 0.0, 2000.0)
     hole = Ground(lambda x, z: [] if math.dist((x, z), (3500, 2000)) < 150 else [0.0])
-    x, _, z = g.spot(hole)
+    x, _, z = default_gate.spot(hole)
     assert 150 <= math.dist((x, z), (3500, 2000)) <= 300
-    assert g.spot(Ground(lambda x, z: [2000.0])) is None  # floor above the trigger
+    assert default_gate.spot(Ground(lambda x, z: [2000.0])) is None  # floor above the trigger
 
 
 def test_map_path_and_bans():
@@ -85,7 +85,9 @@ def test_plan_goes_round_a_wall():
     assert steps[-1] == (3000.0, 0.0, 1000.0)
     assert max(z for _, _, z in walked(steps)) > 3000
     path = [(1000.0, 0.0, 1000.0), *walked(steps)]
-    assert all(grid.clear(p, q) for p, q in zip(path, path[1:], strict=False))
+    assert all(
+        grid.clear(cell_from, cell_to) for cell_from, cell_to in zip(path, path[1:], strict=False)
+    )
 
 
 def test_plan_into_an_exit_avoids_the_others():
@@ -94,7 +96,7 @@ def test_plan_into_an_exit_avoids_the_others():
     steps = route.plan_walk(grid, (500.0, 0.0, 2000.0), gate())
     x, y, z = steps[-1]
     assert gate().holds(x, y, z)
-    assert all(not other.holds(*st) for st in walked(steps))
+    assert all(not other.holds(*step) for step in walked(steps))
 
 
 def test_a_ledge_needs_a_climb():
@@ -106,8 +108,8 @@ def test_a_ledge_needs_a_climb():
     climb = grid.add_climb((1950.0, 0.0, 1000.0), 90.0)
     assert climb is not None and climb.top[1] == 300.0
     steps = route.plan_walk(grid, (1000.0, 0.0, 1000.0), goal)
-    k = steps.index(climb)
-    assert steps[k - 1] == (1950.0, 0.0, 1000.0) and steps[-1] == goal.at
+    index = steps.index(climb)
+    assert steps[index - 1] == (1950.0, 0.0, 1000.0) and steps[-1] == goal.at
 
 
 def test_a_drop_is_walked():
@@ -116,10 +118,10 @@ def test_a_drop_is_walked():
         route.NavGrid(ledge), (3000.0, 300.0, 1000.0), Point("low", 1, (1000.0, 0.0, 1000.0))
     )
     assert steps[-1] == (1000.0, 0.0, 1000.0)
-    (drop,) = [st for st in steps if isinstance(st, route.Drop)]
+    (drop,) = [step for step in steps if isinstance(step, route.Drop)]
     assert drop.edge[1] - drop.foot[1] == 300
     assert route._runs(steps) == [
-        [(st.foot[0], st.foot[2]) if st is drop else (st[0], st[2]) for st in steps]
+        [(step.foot[0], step.foot[2]) if step is drop else (step[0], step[2]) for step in steps]
     ]
 
 
@@ -142,14 +144,14 @@ def area_change(fake, monkeypatch):
     fake.poke("H", RECORD + a.STAGE_EXIT.TARGET, 2)
     add, resume = fake._table["cpu.breakpoint.add"], fake._table["cpu.resume"]
 
-    async def add_breakpoint(ws, msg):
-        await add(ws, msg)
+    async def add_breakpoint(websocket, msg):
+        await add(websocket, msg)
         if msg["address"] == a.AREA_CHANGE_POLL:
             stop = fake.execute(msg["address"])
             asyncio.get_running_loop().call_later(0.05, asyncio.ensure_future, stop)
 
-    async def resume_(ws, msg):
-        await resume(ws, msg)
+    async def resume_(websocket, msg):
+        await resume(websocket, msg)
         manager = a.MONSTER_MANAGER_SINGLETON
         (requests,) = fake.peek("I", manager + a.MONSTER_MANAGER.REQUESTS)
         (exit_,) = fake.peek("I", manager + a.MONSTER_MANAGER.EXIT)
@@ -166,8 +168,8 @@ def area_change(fake, monkeypatch):
 
 
 @pytest.mark.parametrize("fake", [True], indirect=True)
-def test_change_area(s, area_change):
-    assert route.change_area(s, gate(), target=3, dest=(1.0, 2.0, 3.0), yaw=0x4000) == 3
+def test_change_area(live_session, area_change):
+    assert route.change_area(live_session, gate(), target=3, dest=(1.0, 2.0, 3.0), yaw=0x4000) == 3
     assert area_change.peek("H", RECORD + a.STAGE_EXIT.TARGET) == (3,)
     assert area_change.peek("3f", RECORD + a.STAGE_EXIT.DEST) == (1.0, 2.0, 3.0)
     assert area_change.peek("H", RECORD + a.STAGE_EXIT.YAW) == (0x4000,)
@@ -175,36 +177,45 @@ def test_change_area(s, area_change):
 
 
 @pytest.mark.parametrize("fake", [True], indirect=True)
-def test_goto_another_stage(s, area_change, monkeypatch):
+def test_goto_another_stage(live_session, area_change, monkeypatch):
     landed = []
 
-    def teleport(s, x, z, near=None):
+    def teleport(live_session, x, z, near=None):
         landed.append((x, z))
         return x, near, z
 
     monkeypatch.setattr(rig, "teleport", teleport)
     plan = route.Map((1, 2), {1: [gate()], 2: []})
-    assert route.goto(s, Point("p", 2, (100.0, 5.0, 200.0)), plan) == (100.0, 5.0, 200.0)
+    assert route.goto(live_session, Point("p", 2, (100.0, 5.0, 200.0)), plan) == (100.0, 5.0, 200.0)
     assert area_change.peek("H", RECORD + a.STAGE_EXIT.TARGET) == (2,)
     assert landed == [(100.0, 200.0)]
 
 
-def test_goto_this_stage_teleports(s, fake, monkeypatch):
+def test_goto_this_stage_teleports(live_session, fake, monkeypatch):
     fake.poke("I", a.MAP_MANAGER_PTR, MAP_MANAGER)
     fake.poke("H", MAP_MANAGER + a.MAP_MANAGER.STAGE, 1)
     monkeypatch.setattr(rig, "teleport", lambda s, x, z, near=None: (x, near, z))
     monkeypatch.setattr(route, "change_area", lambda *a, **kw: pytest.fail("changed area"))
     plan = route.Map((1,), {1: [gate()]})
-    assert route.goto(s, Point("p", 1, (1.0, 2.0, 3.0)), plan) == (1.0, 2.0, 3.0)
+    assert route.goto(live_session, Point("p", 1, (1.0, 2.0, 3.0)), plan) == (1.0, 2.0, 3.0)
 
 
-def quad(x, z0, z1, y0, y1, normal_x=-1.0, material=0):
+def quad(x, z_start, z_end, y_start, y_end, normal_x=-1.0, material=0):
     """Two triangles of a wall in the plane x = `x`, its normal along x."""
-    a, b, c, d = (x, y0, z0), (x, y0, z1), (x, y1, z1), (x, y1, z0)
-    n = (normal_x, 0.0, 0.0)
+    first_corner, second_corner, third_corner, fourth_corner = (
+        (x, y_start, z_start),
+        (x, y_start, z_end),
+        (x, y_end, z_end),
+        (x, y_end, z_start),
+    )
+    normal = (normal_x, 0.0, 0.0)
     return [
-        Triangle(0, material, 0, a, b, c, n, -normal_x * x, 0),
-        Triangle(0, material, 0, a, c, d, n, -normal_x * x, 0),
+        Triangle(
+            0, material, 0, first_corner, second_corner, third_corner, normal, -normal_x * x, 0
+        ),
+        Triangle(
+            0, material, 0, first_corner, third_corner, fourth_corner, normal, -normal_x * x, 0
+        ),
     ]
 
 
@@ -217,17 +228,19 @@ def test_climbable_wall_is_a_climb():
     walls = quad(2000.0, 900.0, 1100.0, -50.0, 900.0, material=10)
     (face,) = route.faces(walls)
     assert face.normal == pytest.approx((-1.0, 0.0)) and face.middle == pytest.approx((2000, 1000))
-    (c,) = route.wall_climbs(cliff(900.0), walls)
-    assert c.foot == pytest.approx((1900.0, 0.0, 1000.0)) and c.heading == pytest.approx(90)
-    assert c.top == pytest.approx((2150.0, 900.0, 1000.0)) and c.height == 900
-    assert c.kind == "wall"
+    (climb,) = route.wall_climbs(cliff(900.0), walls)
+    assert climb.foot == pytest.approx((1900.0, 0.0, 1000.0)) and climb.heading == pytest.approx(90)
+    assert climb.top == pytest.approx((2150.0, 900.0, 1000.0)) and climb.height == 900
+    assert climb.kind == "wall"
     assert route.wall_climbs(cliff(900.0), quad(2000.0, 900.0, 1100.0, -50.0, 900.0)) == []
 
 
 def test_ledge_is_a_climb_and_a_tall_wall_is_not():
     found = route.ledges(cliff(250.0), quad(2000.0, 0.0, 600.0, 0.0, 250.0))
-    assert found and all(c.heading == pytest.approx(90) and c.kind == "ledge" for c in found)
-    assert {round(c.top[1]) for c in found} == {250}
+    assert found and all(
+        climb.heading == pytest.approx(90) and climb.kind == "ledge" for climb in found
+    )
+    assert {round(climb.top[1]) for climb in found} == {250}
     assert route.ledges(cliff(900.0), quad(2000.0, 0.0, 600.0, 0.0, 900.0)) == []
     assert route.ledges(cliff(60.0), quad(2000.0, 0.0, 600.0, 0.0, 60.0)) == []  # walked
 
@@ -237,8 +250,8 @@ def test_terrain_climbs_the_cliff():
     walls += quad(2000.0, 900.0, 1100.0, -50.0, 900.0, material=10)
     grid = route.terrain(cliff(900.0), walls)
     steps = route.plan_walk(grid, (1000.0, 0.0, 1000.0), Point("top", 1, (3000.0, 900.0, 1000.0)))
-    (c,) = [st for st in steps if isinstance(st, route.Climb)]
-    assert c.heading == pytest.approx(90) and steps[-1] == (3000.0, 900.0, 1000.0)
+    (climb,) = [step for step in steps if isinstance(step, route.Climb)]
+    assert climb.heading == pytest.approx(90) and steps[-1] == (3000.0, 900.0, 1000.0)
 
 
 def test_flood_reaches_exits_and_the_goal():
@@ -251,15 +264,17 @@ def test_flood_reaches_exits_and_the_goal():
 
 def test_route_takes_the_climb_not_the_fewest_exits():
     """1 -> 2 is up an unclimbable cliff; 1 -> 3 -> 2 walks round. The route goes round."""
-    up = gate(1, 2, trigger=(3500.0, 800.0, 2000.0))
+    gate_up = gate(1, 2, trigger=(3500.0, 800.0, 2000.0))
     via = gate(1, 3, trigger=(500.0, -100.0, 500.0))
-    on = gate(3, 2, trigger=(500.0, -100.0, 500.0))
-    on = route.Gate(3, 2, on.trigger, on.radius, on.height, (3000.0, 900.0, 3000.0), 0, RECORD)
-    plan = route.Map((1, 2, 3), {1: [up, via], 2: [], 3: [on]}, game=None)
+    gate_on = gate(3, 2, trigger=(500.0, -100.0, 500.0))
+    gate_on = route.Gate(
+        3, 2, gate_on.trigger, gate_on.radius, gate_on.height, (3000.0, 900.0, 3000.0), 0, RECORD
+    )
+    plan = route.Map((1, 2, 3), {1: [gate_up, via], 2: [], 3: [gate_on]}, game=None)
     plan._grids = {(1, ()): route.NavGrid(cliff(900.0)), (2, ()): route.NavGrid(cliff(900.0))}
     plan._grids[(3, ())] = route.NavGrid(Ground())
     goal = Point("g", 2, (3500.0, 900.0, 3500.0))
-    assert plan.route(1, (1000.0, 0.0, 1000.0), goal) == [via, on]
+    assert plan.route(1, (1000.0, 0.0, 1000.0), goal) == [via, gate_on]
     with pytest.raises(route.NoPath):
         plan.route(1, (1000.0, 0.0, 1000.0), goal, banned=[via])
 
@@ -274,16 +289,22 @@ def test_a_climb_starts_on_its_side_of_a_fence():
     ledge = route.Climb((1900.0, 0.0, 1000.0), 90.0, (2150.0, 250.0, 1000.0))
     assert grid.add_edge(ledge)
     (start,) = grid.climbs
-    assert 1500 < grid.xz(start[0], start[1])[0] < 2000
+    assert 1500 < grid.cell_centre(start[0], start[1])[0] < 2000
 
 
 def test_a_climb_point_replaces_the_found_climb_beside_it():
     walls = quad(2000.0, 0.0, 600.0, 0.0, 250.0)
     found = route.terrain(cliff(250.0), walls)
-    assert any(c.heading == pytest.approx(90) for e in found.climbs.values() for _, c in e)
+    assert any(
+        climb.heading == pytest.approx(90)
+        for cell_entry in found.climbs.values()
+        for _, climb in cell_entry
+    )
     point = Point("ledge", 1, (1900.0, 0.0, 300.0), "climb", 75.0)
     grid = route.terrain(cliff(250.0), walls, [point])
-    headings = {round(c.heading) for e in grid.climbs.values() for _, c in e}
+    headings = {
+        round(climb.heading) for cell_entry in grid.climbs.values() for _, climb in cell_entry
+    }
     assert headings == {75}
 
 
@@ -293,5 +314,5 @@ def test_a_drop_lands_at_the_foot_of_its_cliff():
     grid = route.NavGrid(cliff(900.0), face)
     top, foot = grid.node(2150.0, 900.0, 1000.0), (19, 10)
     assert top is not None and grid.walled(foot, 0.0)
-    assert any(m[:2] == foot for m, _ in grid.neighbours((20, 10, 0)))  # off the edge
-    assert not any(m[:2] == foot for m, _ in grid.neighbours((18, 10, 0)))  # along the foot
+    assert any(cell[:2] == foot for cell, _ in grid.neighbours((20, 10, 0)))  # off the edge
+    assert not any(cell[:2] == foot for cell, _ in grid.neighbours((18, 10, 0)))  # along the foot

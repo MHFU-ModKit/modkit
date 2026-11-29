@@ -6,7 +6,7 @@ from mhfu.cli import clips as cli
 from mhfu.cli import main
 from mhfu.entries import ACTION_INPUT_BASE, ACTION_INPUT_STEP, entry_clip
 from mhfu.live import Launcher, Session, clips, rig
-from mhfu.live.shell_anim import MAGIC, Op
+from mhfu.live.shell_anim import MAGIC, Opcode
 from ppsspp_debug import Lane
 
 MON, PACK = a.RAM.start + 0x90_0000, a.RAM.start + 0x91_0000  # inside the fake's memory
@@ -37,13 +37,13 @@ class Engine:
         fake.poke("I", MON + E.ACTION_TABLE, PACK)
         fake.poke("3B", MON + E.PHASE, 4, 0, 0)
         table = 8 * (STREAMS + 1)
-        for s in range(STREAMS):
-            fake.poke("2I", PACK + 8 * s, SLOTS, table + 4 * SLOTS * s)
-            fake.poke(f"{SLOTS}I", PACK + table + 4 * SLOTS * s, *[clips.EMPTY] * SLOTS)
-        for e in FILLED:
-            for k in range(3):
-                stream, slot = entry_clip(e, k)
-                fake.poke("I", PACK + table + 4 * (SLOTS * stream + slot), clip_at(e, k))
+        for stream_index in range(STREAMS):
+            fake.poke("2I", PACK + 8 * stream_index, SLOTS, table + 4 * SLOTS * stream_index)
+            fake.poke(f"{SLOTS}I", PACK + table + 4 * SLOTS * stream_index, *[clips.EMPTY] * SLOTS)
+        for entry in FILLED:
+            for part in range(3):
+                stream, slot = entry_clip(entry, part)
+                fake.poke("I", PACK + table + 4 * (SLOTS * stream + slot), clip_at(entry, part))
         self.force: int | None = None
         self.pending = False
         self.forced: list[int] = []
@@ -53,39 +53,41 @@ class Engine:
         return MON + E.CLIP_BLOCKS + part * (B.size or 0)
 
     def tick(self, address: int) -> None:
-        f = self.fake
+        fake = self.fake
         if address == BR + CB.ACK:
-            magic, seq, cmd, _slot, arg = f.peek("5I", BR)
-            if magic == MAGIC and f.peek("I", BR + CB.ACK) != (seq,):
-                f.poke("I", BR + CB.ACK, seq)
-                self.force = arg if cmd == Op.FORCE_ACTION else None
+            magic, seq, cmd, _slot, arg = fake.peek("5I", BR)
+            if magic == MAGIC and fake.peek("I", BR + CB.ACK) != (seq,):
+                fake.poke("I", BR + CB.ACK, seq)
+                self.force = arg if cmd == Opcode.FORCE_ACTION else None
                 self.pending = True
-                self.forced.append(arg if cmd == Op.FORCE_ACTION else -1)
+                self.forced.append(arg if cmd == Opcode.FORCE_ACTION else -1)
         if address == MON + E.ANIM_INPUT and self.force is not None:
-            if (self.pending and not self.parked) or f.peek("B", MON + E.PHASE) == (0,):
+            if (self.pending and not self.parked) or fake.peek("B", MON + E.PHASE) == (0,):
                 self.dispatch(self.force)
                 self.pending = False
-                f.poke("B", MON + E.PHASE, 1)
-        for k in range(3):
-            if address == self.block(k) + B.PHASE:
-                (phase,) = f.peek("f", address)
-                f.poke("f", address, phase + 1)
+                fake.poke("B", MON + E.PHASE, 1)
+        for part in range(3):
+            if address == self.block(part) + B.PHASE:
+                (phase,) = fake.peek("f", address)
+                fake.poke("f", address, phase + 1)
 
     def dispatch(self, entry: int) -> None:
         """Entries 24 and 25 drive the head alone, as em75's do."""
-        f = self.fake
+        fake = self.fake
         parts = (1,) if entry in (24, 25) else range(3)
-        for k in parts:
-            f.poke(
-                "H", MON + E.ANIM_INPUT + 2 * k, entry + ACTION_INPUT_BASE + k * ACTION_INPUT_STEP
+        for part in parts:
+            fake.poke(
+                "H",
+                MON + E.ANIM_INPUT + 2 * part,
+                entry + ACTION_INPUT_BASE + part * ACTION_INPUT_STEP,
             )
         if entry not in self.frames:
             return  # an empty entry keeps the clips
-        for k in parts:
-            at = self.block(k)
-            f.poke("2f", at + B.PHASE, 0.0, 2.0)
-            f.poke("f", at + B.END, float(self.frames[entry]))
-            f.poke("I", at + B.NODE, PACK + clip_at(entry, k))
+        for part in parts:
+            address = self.block(part)
+            fake.poke("2f", address + B.PHASE, 0.0, 2.0)
+            fake.poke("f", address + B.END, float(self.frames[entry]))
+            fake.poke("I", address + B.NODE, PACK + clip_at(entry, part))
 
 
 @pytest.fixture
@@ -93,79 +95,86 @@ def engine(fake):
     return Engine(fake)
 
 
-def test_pack_reads_the_slot_tables(s, engine):
-    pack = clips.Pack.read(s.mem, PACK)
+def test_pack_reads_the_slot_tables(live_session, engine):
+    pack = clips.Pack.read(live_session.mem, PACK)
     assert pack.holding(PACK + clip_at(100, 2)) == ((5, 0),)
     assert pack.entries() == sorted(FILLED)
     with pytest.raises(ValueError):
-        clips.Pack.read(s.mem, MON)
+        clips.Pack.read(live_session.mem, MON)
 
 
-def test_play(s, engine):
-    p = clips.play(s, 100)
-    assert (p.dispatched, p.kicked) == (True, False)
-    assert [q.held for q in p.parts] == [((1, 0),), ((3, 0),), ((5, 0),)]
-    assert all(q.resolved and q.moved and q.end == 202 for q in p.parts)
-    assert clips.verdict(p, clips.Expect((1, 3, 5), 202)) == []
-    assert clips.verdict(p, clips.Expect((1, 3, 5), 200)) == [
-        f"part {k} is 202 frames, the build 200" for k in range(3)
+def test_play(live_session, engine):
+    played = clips.play(live_session, 100)
+    assert (played.dispatched, played.kicked) == (True, False)
+    assert [part.held for part in played.parts] == [((1, 0),), ((3, 0),), ((5, 0),)]
+    assert all(part.resolved and part.moved and part.end == 202 for part in played.parts)
+    assert clips.verdict(played, clips.Expect((1, 3, 5), 202)) == []
+    assert clips.verdict(played, clips.Expect((1, 3, 5), 200)) == [
+        f"part {part} is 202 frames, the build 200" for part in range(3)
     ]
     assert engine.forced == [100]
 
 
-def test_play_restarts_a_parked_action(s, engine):
+def test_play_restarts_a_parked_action(live_session, engine):
     engine.parked = True
-    p = clips.play(s, 3)
-    assert (p.dispatched, p.kicked) == (True, True)
-    assert p.parts[0].end == 164
+    played = clips.play(live_session, 3)
+    assert (played.dispatched, played.kicked) == (True, True)
+    assert played.parts[0].end == 164
 
 
-def test_play_again_restarts_at_once(s, engine):
-    clips.play(s, 3)
+def test_play_again_restarts_at_once(live_session, engine):
+    clips.play(live_session, 3)
     engine.parked = True
-    start = s.now()
-    p = clips.play(s, 3)
-    assert (p.dispatched, p.kicked) == (True, True) and p.parts[0].resolved
-    assert s.now() - start < 1.0
+    start = live_session.now()
+    played = clips.play(live_session, 3)
+    assert (played.dispatched, played.kicked) == (True, True) and played.parts[0].resolved
+    assert live_session.now() - start < 1.0
 
 
-def test_an_empty_entry_keeps_the_clip(s, engine):
-    clips.play(s, 3)
-    p = clips.play(s, 104)
-    assert p.dispatched and [q.held for q in p.parts] == [((0, 3),), ((2, 3),), ((4, 3),)]
-    assert clips.verdict(p, None) == [
-        f"part {k} keeps stream {2 * k} slot 3: stream {2 * k + 1} slot 4 is empty"
-        for k in range(3)
+def test_an_empty_entry_keeps_the_clip(live_session, engine):
+    clips.play(live_session, 3)
+    played = clips.play(live_session, 104)
+    assert played.dispatched and [part.held for part in played.parts] == [
+        ((0, 3),),
+        ((2, 3),),
+        ((4, 3),),
+    ]
+    assert clips.verdict(played, None) == [
+        f"part {part} keeps stream {2 * part} slot 3: stream {2 * part + 1} slot 4 is empty"
+        for part in range(3)
     ]
 
 
-def test_a_head_only_entry(s, engine):
-    clips.play(s, 3)
-    p = clips.play(s, 25)
-    assert p.dispatched and [q.taken for q in p.parts] == [False, True, False]
-    assert clips.verdict(p, None) == [
+def test_a_head_only_entry(live_session, engine):
+    clips.play(live_session, 3)
+    played = clips.play(live_session, 25)
+    assert played.dispatched and [part.taken for part in played.parts] == [False, True, False]
+    assert clips.verdict(played, None) == [
         "part 0 was not dispatched",
         "part 1 keeps stream 2 slot 3: stream 2 slot 25 is empty",
         "part 2 was not dispatched",
     ]
 
 
-def test_no_dispatch(s, engine):
+def test_no_dispatch(live_session, engine):
     engine.parked = True
     engine.fake.on_read.insert(0, lambda at: engine.fake.poke("B", MON + E.PHASE, 4))
-    p = clips.play(s, 3, timeout=1.0)
-    assert not p.dispatched and "no dispatch" in clips.verdict(p, None)
+    played = clips.play(live_session, 3, timeout=1.0)
+    assert not played.dispatched and "no dispatch" in clips.verdict(played, None)
 
 
-def test_sweep_releases(s, engine):
-    assert [p.entry for p in clips.sweep(s, [0, 101])] == [0, 101]
+def test_sweep_releases(live_session, engine):
+    assert [played.entry for played in clips.sweep(live_session, [0, 101])] == [0, 101]
     assert engine.forced == [0, 101, -1]
 
 
-def test_sweep_plays_a_head_only_dispatch_again(s, engine):
-    played = list(clips.sweep(s, [3, 25]))
+def test_sweep_plays_a_head_only_dispatch_again(live_session, engine):
+    played = list(clips.sweep(live_session, [3, 25]))
     assert engine.forced == [3, 25, -1, 25, -1, 25, -1]
-    assert [(p.tries, all(q.taken for q in p.parts)) for p in played] == [(1, True), (3, False)]
+    assert [
+        (sweep_result.tries, all(part.taken for part in sweep_result.parts))
+        for sweep_result in played
+    ] == [(1, True), (3, False)]
 
 
 def test_read_expect(tmp_path):
@@ -192,7 +201,7 @@ def test_deploy(tmp_path):
     lib.mkdir(parents=True)
     (lib / "zin_clips.lua").write_text("return {}\n")
     wrote = clips.deploy("zin", stick=stick)
-    assert sorted(p.name for p in wrote) == ["cli_bridge.lua", "mhfu_port.lua", "zin_rig.lua"]
+    assert sorted(path.name for path in wrote) == ["cli_bridge.lua", "mhfu_port.lua", "zin_rig.lua"]
     mods = stick / "PLUGINS/mhfu_framework/mods"
     rider = (mods / "zin_rig.lua").read_text()
     assert "species = 75, replace = { 77 }" in rider
@@ -205,14 +214,17 @@ def test_deploy(tmp_path):
     (mods / "zin_rig.lua").rename(mods / "old_rig.lua")
     (mods / "own_rig.lua").write_text("-- not ours\n")
     clips.deploy("zin", stick=stick)
-    assert sorted(p.name for p in mods.glob("*_rig.lua")) == ["own_rig.lua", "zin_rig.lua"]
+    assert sorted(path.name for path in mods.glob("*_rig.lua")) == ["own_rig.lua", "zin_rig.lua"]
 
 
 def test_cli(fake, engine, clock, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(rig, "running", lambda launcher: True)
     monkeypatch.setattr(Session, "launch", lambda *a, **kw: Session.attach(fake.port, timeout=5))
     expect, out = tmp_path / "slots.csv", tmp_path / "sweep.csv"
-    rows = [f"{e},{' '.join(map(str, range(e // 100, 6, 2)))},{n}" for e, n in FILLED.items()]
+    rows = [
+        f"{entry},{' '.join(map(str, range(entry // 100, 6, 2)))},{frames}"
+        for entry, frames in FILLED.items()
+    ]
     expect.write_text("\n".join(["slot,port_streams,port_frames", *rows]) + "\n")
     engine.frames[101] = 200
     argv = ["--lane", "3", "--expect", str(expect), "--out", str(out)]

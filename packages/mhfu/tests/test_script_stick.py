@@ -34,8 +34,8 @@ NATIVE = (
 def program():
     """Two headers over one list, for map types 0-4 and 5-16."""
 
-    def read(pc):
-        return NATIVE[pc - N] if 0 <= pc - N < len(NATIVE) else script.SENTINEL
+    def read(address):
+        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
 
     body, end = lift.routine(read, N, ROW)
     items = [
@@ -44,8 +44,8 @@ def program():
         ir.Header("h0", ["base_l"], tuple(range(5)), N + 0x18),
         ir.Header("h1", ["base_l"], tuple(range(5, script.VARIANTS)), N + 0x1C),
     ]
-    p = ir.Program(ROW, N, items, N + len(NATIVE))
-    return p, asm.assemble(p)
+    ir_program = ir.Program(ROW, N, items, N + len(NATIVE))
+    return ir_program, asm.assemble(ir_program)
 
 
 @pytest.fixture(autouse=True)
@@ -63,9 +63,9 @@ def psp(tmp_path):
 
 
 def test_the_stick_container_is_load_0_without_maps():
-    p, img = program()
-    data = stick.build(p, img)
-    assert data == container(p, img, 0, origin=False)
+    ir_program, img = program()
+    data = stick.build(ir_program, img)
+    assert data == container(ir_program, img, 0, origin=False)
     box = Container.read(data)
     assert (box.row, box.load, box.origin, box.items) == (ROW, 0, (), ())
     assert len(box.patches) == 2
@@ -142,42 +142,42 @@ def test_a_path_is_quoted():
 
 
 def test_deploy_writes_the_container_and_the_mod(psp):
-    p, img = program()
-    written = stick.deploy(p, img, psp)
+    ir_program, img = program()
+    written = stick.deploy(ir_program, img, psp)
     brain = psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(ROW)
     mod = psp / sticks.MODS_SUBDIR / sticks.brain_module(ROW)
     assert written == [brain, mod]
-    assert brain.read_bytes() == container(p, img, 0, origin=False)
+    assert brain.read_bytes() == container(ir_program, img, 0, origin=False)
     assert mod.read_text() == stick.lua_module(
         ROW, sticks.brain_path(ROW), Head.parse(brain.read_bytes()).id
     )
-    assert sorted(f.name for d in (brain.parent, mod.parent) for f in d.iterdir()) == sorted(
-        [brain.name, mod.name]
-    )
+    assert sorted(
+        file.name for folder in (brain.parent, mod.parent) for file in folder.iterdir()
+    ) == sorted([brain.name, mod.name])
 
 
 def test_deploying_again_replaces_both(psp):
-    p, img = program()
-    stick.deploy(p, img, psp)
+    ir_program, img = program()
+    stick.deploy(ir_program, img, psp)
     stale = psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(ROW)
     stale.write_bytes(b"stale")
-    stick.deploy(p, img, psp)
-    assert stale.read_bytes() == container(p, img, 0, origin=False)
+    stick.deploy(ir_program, img, psp)
+    assert stale.read_bytes() == container(ir_program, img, 0, origin=False)
 
 
 def test_deploy_finds_the_stick(monkeypatch, psp):
     monkeypatch.setenv(sticks.MEMSTICK_ENV, str(psp))
-    p, img = program()
-    [brain, _] = stick.deploy(p, img)
+    ir_program, img = program()
+    [brain, _] = stick.deploy(ir_program, img)
     assert Path(brain).parent == psp / sticks.BRAIN_SUBDIR
 
 
 def test_deploy_without_the_framework_writes_nothing(tmp_path):
     root = tmp_path / "PSP"
     root.mkdir()
-    p, img = program()
+    ir_program, img = program()
     with pytest.raises(FileNotFoundError, match="mods directory"):
-        stick.deploy(p, img, root)
+        stick.deploy(ir_program, img, root)
     assert list(root.iterdir()) == []
 
 
@@ -186,22 +186,24 @@ def test_deploy_without_the_framework_writes_nothing(tmp_path):
 
 def built(*nodes):
     """The program with `nodes` put after its first instruction, built as a brain file would."""
-    p, _ = program()
-    es = EditSet.of(p)
+    ir_program, _ = program()
+    edit_set = EditSet.from_lift(ir_program)
     if nodes:
-        es.inserts["u1"] = Insert(Anchor("after", p.routines()[0].body[0].id), list(nodes))
-    return build.Built.of(p, es)
+        edit_set.inserts["u1"] = Insert(
+            Anchor("after", ir_program.routines()[0].body[0].id), list(nodes)
+        )
+    return build.Built.from_lift(ir_program, edit_set)
 
 
 def test_ship_writes_the_container_then_the_mod(psp):
-    b = built(edit.insn("enter", 3, 0, 0))
-    written = stick.ship(b, psp)
+    built_stick = built(edit.insn("enter", 3, 0, 0))
+    written = stick.ship(built_stick, psp)
     brain = psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(ROW)
     mod = psp / sticks.MODS_SUBDIR / sticks.brain_module(ROW)
     assert written == [brain, mod]
-    assert brain.read_bytes() == b.container
-    assert mod.read_text() == stick.lua_module(ROW, sticks.brain_path(ROW), b.id)
-    assert f"{b.id:08X}" in mod.read_text()
+    assert brain.read_bytes() == built_stick.container
+    assert mod.read_text() == stick.lua_module(ROW, sticks.brain_path(ROW), built_stick.id)
+    assert f"{built_stick.id:08X}" in mod.read_text()
 
 
 def test_a_changed_build_changes_the_mod(psp):
@@ -219,9 +221,9 @@ def test_a_changed_build_changes_the_mod(psp):
 def test_ship_and_deploy_write_the_same_files(psp, tmp_path):
     other = tmp_path / "other"
     (other / sticks.MODS_SUBDIR).mkdir(parents=True)
-    p, img = program()
+    ir_program, img = program()
     stick.ship(built(), psp)
-    stick.deploy(p, img, other)
+    stick.deploy(ir_program, img, other)
     for sub, name in (
         (sticks.BRAIN_SUBDIR, sticks.brain_filename(ROW)),
         (sticks.MODS_SUBDIR, sticks.brain_module(ROW)),
@@ -230,10 +232,10 @@ def test_ship_and_deploy_write_the_same_files(psp, tmp_path):
 
 
 def test_ship_refuses_a_build_with_an_error(psp):
-    b = built(edit.insn("enter", 3, 0, 1))
-    assert b.container is None
+    built_stick = built(edit.insn("enter", 3, 0, 1))
+    assert built_stick.container is None
     with pytest.raises(ValueError, match="row 42 has errors"):
-        stick.ship(b, psp)
+        stick.ship(built_stick, psp)
     assert not (psp / sticks.BRAIN_SUBDIR).exists()
     assert list((psp / sticks.MODS_SUBDIR).iterdir()) == []
 

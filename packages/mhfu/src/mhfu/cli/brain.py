@@ -49,69 +49,81 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("brain", help="push an AI script into the running game, and back")
-    modes = p.add_subparsers(dest="mode", required=True, metavar="MODE")
+    parser = sub.add_parser("brain", help="push an AI script into the running game, and back")
+    modes = parser.add_subparsers(dest="mode", required=True, metavar="MODE")
 
-    c = modes.add_parser("status", help="what is pushed, and who runs it")
-    launcher_args(c, paths=False)
-    c.set_defaults(run=status)
+    command_parser = modes.add_parser("status", help="what is pushed, and who runs it")
+    launcher_args(command_parser, paths=False)
+    command_parser.set_defaults(run=status)
 
-    c = modes.add_parser("push", help="a species' script, as lifted or edited, into the game")
-    source(c)
-    live_args(c)
-    c.set_defaults(run=push)
+    command_parser = modes.add_parser(
+        "push", help="a species' script, as lifted or edited, into the game"
+    )
+    source(command_parser)
+    live_args(command_parser)
+    command_parser.set_defaults(run=push)
 
-    c = modes.add_parser("restore", help="the game's own script back")
-    target(c)
-    live_args(c)
-    c.set_defaults(run=restore)
+    command_parser = modes.add_parser("restore", help="the game's own script back")
+    target(command_parser)
+    live_args(command_parser)
+    command_parser.set_defaults(run=restore)
 
-    c = modes.add_parser("build", help="a species' script as a stick container file")
-    source(c)
-    c.add_argument("-o", "--out", type=Path, required=True, help="the container to write")
-    c.set_defaults(run=build_cmd)
+    command_parser = modes.add_parser("build", help="a species' script as a stick container file")
+    source(command_parser)
+    command_parser.add_argument(
+        "-o", "--out", type=Path, required=True, help="the container to write"
+    )
+    command_parser.set_defaults(run=build_cmd)
 
-    c = modes.add_parser("deploy", help="a species' script and its mod onto the memory stick")
-    source(c)
-    where = c.add_mutually_exclusive_group()
+    command_parser = modes.add_parser(
+        "deploy", help="a species' script and its mod onto the memory stick"
+    )
+    source(command_parser)
+    where = command_parser.add_mutually_exclusive_group()
     where.add_argument("--stick", type=Path, help="the memory stick's PSP folder (default: found)")
     where.add_argument("--lane", type=int, help="the memory stick of a hidden PPSSPP, numbered")
-    c.set_defaults(run=deploy)
+    command_parser.set_defaults(run=deploy)
 
 
-def target(c: argparse.ArgumentParser) -> None:
+def target(command_parser: argparse.ArgumentParser) -> None:
     """The overlay and its row."""
-    c.add_argument("species", type=species, help="em overlay (em75, 75)")
-    c.add_argument("--row", type=int, help="species row the overlay serves (default its own)")
+    command_parser.add_argument("species", type=species, help="em overlay (em75, 75)")
+    command_parser.add_argument(
+        "--row", type=int, help="species row the overlay serves (default its own)"
+    )
 
 
-def source(c: argparse.ArgumentParser) -> None:
+def source(command_parser: argparse.ArgumentParser) -> None:
     """The overlay and row, and the script to take: the row as lifted, an edited source text, or
     a brain file's edits."""
-    c.add_argument("species", nargs="?", type=species, help="em overlay (em75, 75); --doc's own")
-    c.add_argument("--row", type=int, help="species row the overlay serves (default its own)")
-    what = c.add_mutually_exclusive_group()
+    command_parser.add_argument(
+        "species", nargs="?", type=species, help="em overlay (em75, 75); --doc's own"
+    )
+    command_parser.add_argument(
+        "--row", type=int, help="species row the overlay serves (default its own)"
+    )
+    what = command_parser.add_mutually_exclusive_group()
     what.add_argument(
         "file", nargs="?", type=Path, help="edited source text (default: the row as lifted)"
     )
     what.add_argument(
         "--doc", type=Path, help="a brain file (brains/em75.toml): its edits to the row"
     )
-    c.add_argument(
+    command_parser.add_argument(
         "--intel", type=Path, help="--doc: the species' intel (`mhfu intel`), for PAIR_UNKNOWN"
     )
-    c.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    command_parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
 
 
-def live_args(c: argparse.ArgumentParser) -> None:
+def live_args(command_parser: argparse.ArgumentParser) -> None:
     """How long to wait for a tick, and where the emulator runs."""
-    c.add_argument(
+    command_parser.add_argument(
         "--timeout",
         type=float,
         default=inject.TIMEOUT,
         help="seconds to wait for a monster's tick before pausing the game instead",
     )
-    launcher_args(c, paths=False)
+    launcher_args(command_parser, paths=False)
 
 
 def row_of(args: argparse.Namespace) -> int:
@@ -130,12 +142,12 @@ class Pick(NamedTuple):
 
 def compiled(args: argparse.Namespace) -> build.Built:
     """The row the brain file `--doc` edits, built; its findings printed."""
-    bf = brainfile.load(args.doc)
-    if args.species is not None and args.species != bf.overlay:
-        raise ValueError(f"{args.doc} is em{bf.overlay}'s, not em{args.species}'s")
+    brain_file = brainfile.load(args.doc)
+    if args.species is not None and args.species != brain_file.overlay:
+        raise ValueError(f"{args.doc} is em{brain_file.overlay}'s, not em{args.species}'s")
     intel = None if args.intel is None else SpeciesIntel.load(args.intel)
-    row = bf.overlay if args.row is None else args.row
-    built = build.compile(bf, Extracted.find(args.data), row, intel=intel)
+    row = brain_file.overlay if args.row is None else args.row
+    built = build.compile(brain_file, Extracted.find(args.data), row, intel=intel)
     report(built.findings)
     return built
 
@@ -150,8 +162,8 @@ def pick(args: argparse.Namespace) -> Pick | None:
         return Pick(built.program, built.image, built.container, built)
     if args.species is None:
         raise ValueError("name an em overlay (75, em75), or a brain file with --doc")
-    sc = script.Scripts(Extracted.find(args.data), args.species)
-    like = script.lift.lift(sc, row_of(args))
+    scripts = script.Scripts(Extracted.find(args.data), args.species)
+    like = script.lift.lift(scripts, row_of(args))
     prog = like if args.file is None else vet(args.file, like)
     if prog is None:
         return None
@@ -162,10 +174,10 @@ def pick(args: argparse.Namespace) -> Pick | None:
 def live(args: argparse.Namespace, act: Callable[[Session], int]) -> int:
     """`act` on the game the options name, a failure of the game as an exit status."""
     try:
-        with Session.launch(launcher(args), stop_on_exit=False) as s:
-            return act(s)
-    except (ConnectionError, RuntimeError, TimeoutError) as e:
-        print(f"mhfu brain: {e}", file=sys.stderr)
+        with Session.launch(launcher(args), stop_on_exit=False) as session:
+            return act(session)
+    except (ConnectionError, RuntimeError, TimeoutError) as error:
+        print(f"mhfu brain: {error}", file=sys.stderr)
         return 1
 
 
@@ -174,8 +186,8 @@ def push(args: argparse.Namespace) -> int:
     if got is None:
         return 1
 
-    def act(s: Session) -> int:
-        pushed = inject.push(s, got.program, got.image, timeout=args.timeout)
+    def act(session: Session) -> int:
+        pushed = inject.push(session, got.program, got.image, timeout=args.timeout)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 
@@ -183,8 +195,8 @@ def push(args: argparse.Namespace) -> int:
 
 
 def restore(args: argparse.Namespace) -> int:
-    def act(s: Session) -> int:
-        pushed = inject.restore(s, row_of(args), timeout=args.timeout)
+    def act(session: Session) -> int:
+        pushed = inject.restore(session, row_of(args), timeout=args.timeout)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 
@@ -211,24 +223,24 @@ def deploy(args: argparse.Namespace) -> int:
             written = stick.ship(got.built, root)
         else:
             written = stick.deploy(got.program, got.image, root)
-    except FileNotFoundError as e:
-        print(f"mhfu brain: {e}", file=sys.stderr)
+    except FileNotFoundError as error:
+        print(f"mhfu brain: {error}", file=sys.stderr)
         return 1
     print("\n".join(f"wrote {path}" for path in written))
     return 0
 
 
 def status(args: argparse.Namespace) -> int:
-    def act(s: Session) -> int:
+    def act(session: Session) -> int:
         staged: dict[int, inject.Container | None] = {}
 
         def find(header: int) -> inject.Container | None:
             """The stick container a header is in, looked for once per header."""
             if header not in staged:
-                staged[header] = inject.around(s.mem, header)
+                staged[header] = inject.around(session.mem, header)
             return staged[header]
 
-        print("\n".join(lines(inject.status(s.mem, find))))
+        print("\n".join(lines(inject.status(session.mem, find))))
         return 0
 
     return live(args, act)
@@ -238,7 +250,7 @@ def spans(numbers: Sequence[int]) -> str:
     """`0-2, 5`: the numbers as runs."""
     out = []
     for _, group in groupby(enumerate(numbers), lambda t: t[1] - t[0]):
-        run = [n for _, n in group]
+        run = [name for _, name in group]
         out.append(str(run[0]) if len(run) == 1 else f"{run[0]}-{run[-1]}")
     return ", ".join(out)
 
@@ -248,20 +260,24 @@ def lines(now: inject.Status) -> list[str]:
     if not now.mapped:
         out = [f"SCRIPT_PUSH: {inject.NEEDS_64}"]
     elif now.container is not None:
-        c = now.container
-        out = [f"SCRIPT_PUSH: row {c.row} id {c.id:08X}, {c.extent} bytes, image at 0x{c.load:08X}"]
+        container = now.container
+        out = [
+            f"SCRIPT_PUSH: row {container.row} id {container.id:08X}, {container.extent} bytes, "
+            f"image at 0x{container.load:08X}"
+        ]
     elif now.foreign:
         out = ["SCRIPT_PUSH: holds something that is no script container"]
     else:
         out = ["SCRIPT_PUSH: nothing pushed"]
     out += [f"row {row} runs it on map types {spans(kinds)}" for row, kinds in now.rows.items()]
-    for m in now.monsters:
-        pc = "-" if m.pc is None else f"0x{m.pc:08X}"
-        which = "pushed" if m.pushed else "native" if m.container is None else "stick"
-        if m.container is not None and not m.pushed:
-            which += f" {m.container.id:08X}"
+    for monster in now.monsters:
+        pc = "-" if monster.pc is None else f"0x{monster.pc:08X}"
+        which = "pushed" if monster.pushed else "native" if monster.container is None else "stick"
+        if monster.container is not None and not monster.pushed:
+            which += f" {monster.container.id:08X}"
         out.append(
-            f"slot {m.slot:2d}  species {m.species:3d}  0x{m.entity:08X}  {which}  "
-            f"context 0x{m.context:02X} pc {pc}"
+            f"slot {monster.slot:2d}  species {monster.species:3d}  0x{monster.entity:08X}  "
+            f"{which}  "
+            f"context 0x{monster.context:02X} pc {pc}"
         )
     return out

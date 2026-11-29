@@ -24,18 +24,19 @@ clip = "charge"
 
 def pack(**slots):
     """`slotN=clip` keyword arguments -> one stream."""
-    n = max(int(k[4:]) for k in slots) + 1
-    stream = [slots.get(f"slot{i}") for i in range(n)]
+    count = max(int(key[4:]) for key in slots) + 1
+    stream = [slots.get(f"slot{index}") for index in range(count)]
     return fu.Anim([stream])
 
 
 @pytest.fixture
 def packs(make_clip):
-    idle, own, host4, d5, p5, extra = (
-        make_clip(f, lp) for f, lp in ((100, 1), (50, 0), (70, 0), (30, 0), (31, 0), (90, 0))
+    idle, own, host4, donor_five, port_five, extra = (
+        make_clip(frames, looping)
+        for frames, looping in ((100, 1), (50, 0), (70, 0), (30, 0), (31, 0), (90, 0))
     )
-    donor = {1: idle, 2: own, 5: d5, 6: make_clip(100, 1), 7: extra}
-    port = pack(slot1=idle, slot2=own, slot3=idle, slot4=host4, slot5=p5, slot6=idle)
+    donor = {1: idle, 2: own, 5: donor_five, 6: make_clip(100, 1), 7: extra}
+    port = pack(slot1=idle, slot2=own, slot3=idle, slot4=host4, slot5=port_five, slot6=idle)
     host = pack(
         slot1=make_clip(20),
         slot2=make_clip(20),
@@ -50,7 +51,7 @@ def packs(make_clip):
 def test_coverage(packs):
     port, host, donor = packs
     cov = C.coverage(port, host, donor, layout.Layout({1: 1, 2: 2, 5: 5, 6: 6}))
-    kinds = {s: c.kind for s, c in cov.slots.items()}
+    kinds = {slot: entry.kind for slot, entry in cov.slots.items()}
     assert kinds == {1: C.CARRIED, 2: C.CARRIED, 3: C.FILLER, 4: C.HOST, 5: C.ALTERED, 6: C.CARRIED}
     assert cov.dropped == {7: (90, False)} and cov.slots[2].scriptable
     assert cov.counts()[C.DROPPED] == 1 and "1 donor clip(s) DROPPED" in cov.summary()
@@ -63,7 +64,9 @@ def test_coverage(packs):
 def test_coverage_without_evidence(packs):
     port, _, donor = packs
     cov = C.coverage(port)
-    assert {c.kind for c in cov.slots.values()} == {C.UNKNOWN} and "all UNKNOWN" in cov.summary()
+    assert {entry.kind for entry in cov.slots.values()} == {
+        C.UNKNOWN
+    } and "all UNKNOWN" in cov.summary()
     no_host = C.coverage(port, donor=donor)
     assert no_host.kind(4) == C.ALTERED and not no_host.dropped
     assert "no host pack" in no_host.summary()
@@ -76,44 +79,55 @@ def test_tables(packs):
 
 
 def test_tracks(make):
-    m = make(LABELS + "\n[clips.walk]\nslot = 5\nframes = 40\n\n[clips.raw]\nslot = 9\n")
+    port_manifest = make(
+        LABELS + "\n[clips.walk]\nslot = 5\nframes = 40\n\n[clips.raw]\nslot = 9\n"
+    )
     table = {61: (382, False), 5: (12, False), 6: (40, True), 9: (1, False)}
-    t = {x.name: x for x in C.track_labels(m, table, "b.bin@1")}
-    assert t["charge"].status == C.CURRENT and t["charge"].trusted
-    assert t["walk"].status == C.MOVED and t["walk"].now_at == 6
-    assert t["raw"].status == C.UNCHECKABLE
-    assert C.track_labels(m, table, "other")[0].status == C.STILL_VALID
+    track = {x.name: x for x in C.track_labels(port_manifest, table, "b.bin@1")}
+    assert track["charge"].status == C.CURRENT and track["charge"].trusted
+    assert track["walk"].status == C.MOVED and track["walk"].now_at == 6
+    assert track["raw"].status == C.UNCHECKABLE
+    assert C.track_labels(port_manifest, table, "other")[0].status == C.STILL_VALID
     table[7] = (40, False)
-    walk = next(x for x in C.track_labels(m, table) if x.name == "walk")
+    walk = next(x for x in C.track_labels(port_manifest, table) if x.name == "walk")
     assert walk.status == C.AMBIGUOUS and walk.candidates == (6, 7)
-    lost = next(x for x in C.track_labels(m, {61: (1, False)}) if x.name == "charge")
+    lost = next(x for x in C.track_labels(port_manifest, {61: (1, False)}) if x.name == "charge")
     assert lost.status == C.LOST and not lost.trusted
-    assert C.unlabelled_slots(m, table) == [6, 7]
+    assert C.unlabelled_slots(port_manifest, table) == [6, 7]
 
 
 def test_label(doc):
-    d = doc(LABELS)
-    s = C.LabelSession(d, {61: (382, False), 5: (120, True)}, "new.bin@2", {61: 61, 5: 205})
-    assert s.default_name(5) == "clip_05" and s.default_name(61) == "charge"
-    s.label(5, "walk", "slow walk", impact_frame=40)
-    c = d.manifest.clips["walk"]
-    assert (c.frames, c.loop, c.labelled_build, c.impact_frame) == (120, True, "new.bin@2", 40)
-    assert (c.slot, c.source, d.manifest.clips["charge"].slot) == (None, 205, 61), (
+    document = doc(LABELS)
+    session = C.LabelSession(
+        document, {61: (382, False), 5: (120, True)}, "new.bin@2", {61: 61, 5: 205}
+    )
+    assert session.default_name(5) == "clip_05" and session.default_name(61) == "charge"
+    session.label(5, "walk", "slow walk", impact_frame=40)
+    clip = document.manifest.clips["walk"]
+    assert (clip.frames, clip.loop, clip.labelled_build, clip.impact_frame) == (
+        120,
+        True,
+        "new.bin@2",
+        40,
+    )
+    assert (clip.slot, clip.source, document.manifest.clips["charge"].slot) == (None, 205, 61), (
         "names pin nothing"
     )
-    s.label(61, "rush")
-    assert "charge" not in d.manifest.clips and d.manifest.moves["charge"].clip == "rush"
-    assert d.manifest.clips["rush"].label == ""
-    d.undo()
-    assert d.manifest.moves["charge"].clip == "charge"
+    session.label(61, "rush")
+    assert (
+        "charge" not in document.manifest.clips and document.manifest.moves["charge"].clip == "rush"
+    )
+    assert document.manifest.clips["rush"].label == ""
+    document.undo()
+    assert document.manifest.moves["charge"].clip == "charge"
     for bad, why in (("a b", "not a name"), ("walk", "already exists"), ("", "not a name")):
         with pytest.raises(ManifestError, match=why):
-            s.label(61, bad)
+            session.label(61, bad)
     with pytest.raises(ManifestError, match="not populated"):
-        s.label(7, "nothing")
-    s.table[8] = (10, False)
+        session.label(7, "nothing")
+    session.table[8] = (10, False)
     with pytest.raises(ManifestError, match="anim 8 holds none of the original's clips"):
-        s.label(8, "host")
+        session.label(8, "host")
 
 
 REBIND = (
@@ -133,24 +147,24 @@ clip = "charge"
 
 
 def test_bind_move(doc):
-    d = doc(LABELS)
-    s = C.LabelSession(d, {61: (382, False)})
-    assert s.bind_move("rush", 1, 4, 61) == "moves.rush = (1,4) on charge"
-    assert d.manifest.moves["rush"].main == 1
+    document = doc(LABELS)
+    session = C.LabelSession(document, {61: (382, False)})
+    assert session.bind_move("rush", 1, 4, 61) == "moves.rush = (1,4) on charge"
+    assert document.manifest.moves["rush"].main == 1
     with pytest.raises(ManifestError, match="not populated"):
-        s.bind_move("x", 1, 4, 7)
+        session.bind_move("x", 1, 4, 7)
 
 
 def test_rebind_keeps_the_move(doc):
-    d = doc(REBIND)
-    s = C.LabelSession(d, {61: (382, False), 5: (30, False)})
-    assert s.bind_move("charge", 1, 4, 5) == "moves.charge = (1,4) on clip_05"
-    mv = d.manifest.moves["charge"]
-    assert (mv.main, mv.sub, mv.clip, mv.anim) == (1, 4, "clip_05", None)
-    assert (mv.hold_max, mv.latch, mv.label, mv.after) == (40, 3, "the rush", "stop")
-    assert d.manifest.clips["clip_05"].frames == 30, "the unnamed slot is named"
-    d.undo()
-    assert "clip_05" not in d.manifest.clips and d.manifest.moves["charge"].main == 2
+    document = doc(REBIND)
+    session = C.LabelSession(document, {61: (382, False), 5: (30, False)})
+    assert session.bind_move("charge", 1, 4, 5) == "moves.charge = (1,4) on clip_05"
+    move = document.manifest.moves["charge"]
+    assert (move.main, move.sub, move.clip, move.anim) == (1, 4, "clip_05", None)
+    assert (move.hold_max, move.latch, move.label, move.after) == (40, 3, "the rush", "stop")
+    assert document.manifest.clips["clip_05"].frames == 30, "the unnamed slot is named"
+    document.undo()
+    assert "clip_05" not in document.manifest.clips and document.manifest.moves["charge"].main == 2
 
 
 GRAPH = """
@@ -168,70 +182,77 @@ at = [9.0, 9.0]
 
 
 def test_unbind_and_rename(doc):
-    d = doc(REBIND + GRAPH)
-    s = C.LabelSession(d, {61: (382, False)})
+    document = doc(REBIND + GRAPH)
+    session = C.LabelSession(document, {61: (382, False)})
     with pytest.raises(
         ManifestError, match="stop is still used by moves.charge .after., block b1 plays it"
     ):
-        s.unbind_move("stop")
-    assert s.rename_move("stop", "skid") == "moves.stop is now moves.skid"
-    m = d.manifest
-    assert m.moves["charge"].after == "skid" and "stop" not in m.moves
-    assert m.behaviour.blocks["b1"].play == ["skid"]
-    assert list(m.behaviour.moves) == ["charge", "skid"], "its node follows"
-    assert s.rename_move("charge", "rush") and m is not d.manifest
-    assert d.manifest.behaviour.moves["rush"].during == ["b1"]
+        session.unbind_move("stop")
+    assert session.rename_move("stop", "skid") == "moves.stop is now moves.skid"
+    port_manifest = document.manifest
+    assert port_manifest.moves["charge"].after == "skid" and "stop" not in port_manifest.moves
+    assert port_manifest.behaviour.blocks["b1"].play == ["skid"]
+    assert list(port_manifest.behaviour.moves) == ["charge", "skid"], "its node follows"
+    assert session.rename_move("charge", "rush") and port_manifest is not document.manifest
+    assert document.manifest.behaviour.moves["rush"].during == ["b1"]
     with pytest.raises(ManifestError, match="already exists"):
-        s.rename_move("rush", "skid")
-    d.undo()
-    d.undo()
+        session.rename_move("rush", "skid")
+    document.undo()
+    document.undo()
     with pytest.raises(ManifestError, match="still used by .*while charge plays"):
-        s.unbind_move("charge")
-    d.edit(lambda m: m.behaviour.blocks["b1"].play.clear())
-    d.edit(lambda m: setattr(m.moves["charge"], "after", None))
-    assert s.unbind_move("stop") == "moves.stop removed" and list(d.manifest.moves) == ["charge"]
-    assert list(d.manifest.behaviour.moves) == ["charge"], "its node goes"
+        session.unbind_move("charge")
+    document.edit(lambda m: m.behaviour.blocks["b1"].play.clear())
+    document.edit(lambda m: setattr(m.moves["charge"], "after", None))
+    assert session.unbind_move("stop") == "moves.stop removed" and list(
+        document.manifest.moves
+    ) == ["charge"]
+    assert list(document.manifest.behaviour.moves) == ["charge"], "its node goes"
     with pytest.raises(ManifestError, match="no move"):
-        s.unbind_move("stop")
+        session.unbind_move("stop")
 
 
 def test_import(doc, packs):
     port, host, donor = packs
-    d = doc(LABELS)
+    document = doc(LABELS)
     table = {**C.clip_table(port), 61: (382, False)}
     labels = {2: "bite", 3: "idle again", 61: "rush", 99: "nowhere"}
     done = C.import_labels(
-        d, labels, table, C.UNRECORDED.format("f.txt"), C.coverage(port, host, donor)
+        document, labels, table, C.UNRECORDED.format("f.txt"), C.coverage(port, host, donor)
     )
     assert done == [2]
-    clip = d.manifest.clips["clip_02"]
+    clip = document.manifest.clips["clip_02"]
     assert clip.label == "bite" and clip.labelled_build.startswith("unrecorded: f.txt")
-    assert C.import_labels(d, labels, table, "b", overwrite=True) == [2, 3, 61]
-    assert d.manifest.clips["charge"].label == "rush"
+    assert C.import_labels(document, labels, table, "b", overwrite=True) == [2, 3, 61]
+    assert document.manifest.clips["charge"].label == "rush"
 
 
 def test_report(make, packs):
     port, host, donor = packs
-    m = make("\n[clips.bite]\nslot = 2\nframes = 50\nloop = false\n")
-    v = C.survey(m, C.clip_table(port), C.coverage(port, host, donor), "p.bin@1")
-    text = C.report("t", v)
+    port_manifest = make("\n[clips.bite]\nslot = 2\nframes = 50\nloop = false\n")
+    surveyed = C.survey(port_manifest, C.clip_table(port), C.coverage(port, host, donor), "p.bin@1")
+    text = C.report("t", surveyed)
     assert "p.bin@1" in text and "1 trustworthy" in text and "CARRIED: 1, 6" in text
-    assert v.track(2).name == "bite" and v.kind(3) == C.FILLER and not v.suspect
+    assert (
+        surveyed.track(2).name == "bite" and surveyed.kind(3) == C.FILLER and not surveyed.suspect
+    )
 
 
 def test_zinogre(games, built, ports):
-    m = manifest.load(ports / "zinogre.toml")
+    port_manifest = manifest.load(ports / "zinogre.toml")
     port = slots.anim_of(built("zinogre"))
-    host, donor = host_anim(m, games), donor_clips(m, games)
-    cov = C.coverage(port, host, donor, layout.of(m, donor, host))
-    n = cov.counts()
-    assert len(cov.slots) == n[C.CARRIED] == 103 and n[C.FILLER] == n[C.DROPPED] == 0
-    assert all(t.trusted for t in C.track_labels(m, C.clip_table(port), sources=cov.sources()))
-    pinned = {name for name, c in m.clips.items() if c.slot is not None}
-    got = {t.name: t.status for t in C.track_labels(m, C.clip_table(port))}
-    assert {k: v for k, v in got.items() if v != C.UNCHECKABLE} == dict.fromkeys(
-        pinned, C.STILL_VALID
-    ), "without a layout only a pin is checkable"
+    host, donor = host_anim(port_manifest, games), donor_clips(port_manifest, games)
+    cov = C.coverage(port, host, donor, layout.for_manifest(port_manifest, donor, host))
+    count = cov.counts()
+    assert len(cov.slots) == count[C.CARRIED] == 103 and count[C.FILLER] == count[C.DROPPED] == 0
+    assert all(
+        track.trusted
+        for track in C.track_labels(port_manifest, C.clip_table(port), sources=cov.sources())
+    )
+    pinned = {name for name, clip in port_manifest.clips.items() if clip.slot is not None}
+    got = {track.name: track.status for track in C.track_labels(port_manifest, C.clip_table(port))}
+    assert {
+        clip_name: status for clip_name, status in got.items() if status != C.UNCHECKABLE
+    } == dict.fromkeys(pinned, C.STILL_VALID), "without a layout only a pin is checkable"
 
 
 def test_brute(built):

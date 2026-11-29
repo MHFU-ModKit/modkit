@@ -46,22 +46,22 @@ def _package_default() -> dict[str, Any]:
 
 def _merge(base: dict[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
     out = dict(base)
-    for k, v in over.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _merge(out[k], v)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
         else:
-            out[k] = v
+            out[key] = value
     return out
 
 
 # --- thin-plate spline ---
 
 
-def _tps_u(r2: float) -> float:
+def _tps_u(radius_squared: float) -> float:
     """The thin-plate basis U(r) = r^2 log r, from r^2."""
-    if r2 <= 1e-12:
+    if radius_squared <= 1e-12:
         return 0.0
-    return r2 * 0.5 * math.log(r2)
+    return radius_squared * 0.5 * math.log(radius_squared)
 
 
 class _TPS:
@@ -69,44 +69,57 @@ class _TPS:
 
     def __init__(self, anchors: Sequence[Anchor]) -> None:
         self.anchors = list(anchors)
-        n = len(anchors)
-        size = n + 3
-        k = [[0.0] * size for _ in range(size)]  # [K P; P^T 0]
-        for i, (xi, zi, _, _) in enumerate(anchors):
-            for j, (xj, zj, _, _) in enumerate(anchors):
-                k[i][j] = _tps_u((xi - xj) ** 2 + (zi - zj) ** 2)
-            k[i][n : n + 3] = [1.0, xi, zi]
-            k[n][i], k[n + 1][i], k[n + 2][i] = 1.0, xi, zi
-        self.wpx = _solve(k, [a[2] for a in anchors] + [0.0] * 3)
-        self.wpy = _solve(k, [a[3] for a in anchors] + [0.0] * 3)
+        anchor_count = len(anchors)
+        size = anchor_count + 3
+        kernel = [[0.0] * size for _ in range(size)]  # [K P; P^T 0]
+        for index, (anchor_x, anchor_z, _, _) in enumerate(anchors):
+            for other_index, (other_x, other_z, _, _) in enumerate(anchors):
+                kernel[index][other_index] = _tps_u(
+                    (anchor_x - other_x) ** 2 + (anchor_z - other_z) ** 2
+                )
+            kernel[index][anchor_count : anchor_count + 3] = [1.0, anchor_x, anchor_z]
+            (
+                kernel[anchor_count][index],
+                kernel[anchor_count + 1][index],
+                kernel[anchor_count + 2][index],
+            ) = 1.0, anchor_x, anchor_z
+        self.wpx = _solve(kernel, [anchor[2] for anchor in anchors] + [0.0] * 3)
+        self.wpy = _solve(kernel, [anchor[3] for anchor in anchors] + [0.0] * 3)
 
     def evaluate(self, x: float, z: float) -> tuple[float, float]:
-        n = len(self.anchors)
-        sx = self.wpx[n] + self.wpx[n + 1] * x + self.wpx[n + 2] * z
-        sy = self.wpy[n] + self.wpy[n + 1] * x + self.wpy[n + 2] * z
-        for i, (xi, zi, _, _) in enumerate(self.anchors):
-            u = _tps_u((x - xi) ** 2 + (z - zi) ** 2)
-            sx += self.wpx[i] * u
-            sy += self.wpy[i] * u
-        return sx, sy
+        anchor_count = len(self.anchors)
+        pixel_x = (
+            self.wpx[anchor_count] + self.wpx[anchor_count + 1] * x + self.wpx[anchor_count + 2] * z
+        )
+        pixel_y = (
+            self.wpy[anchor_count] + self.wpy[anchor_count + 1] * x + self.wpy[anchor_count + 2] * z
+        )
+        for index, (anchor_x, anchor_z, _, _) in enumerate(self.anchors):
+            basis = _tps_u((x - anchor_x) ** 2 + (z - anchor_z) ** 2)
+            pixel_x += self.wpx[index] * basis
+            pixel_y += self.wpy[index] * basis
+        return pixel_x, pixel_y
 
 
-def _solve(a: list[list[float]], b: list[float]) -> list[float]:
+def _solve(matrix: list[list[float]], vector: list[float]) -> list[float]:
     """Gauss-Jordan with partial pivoting on a copy; zeros for a singular system."""
-    n = len(b)
-    m = [row[:] + [b[i]] for i, row in enumerate(a)]
-    for col in range(n):
-        pivot = max(range(col, n), key=lambda r: abs(m[r][col]))
-        if abs(m[pivot][col]) < 1e-12:
-            return [0.0] * n
-        m[col], m[pivot] = m[pivot], m[col]
-        inv = 1.0 / m[col][col]
-        m[col] = [v * inv for v in m[col]]
-        for r in range(n):
-            f = m[r][col]
-            if r != col and f != 0.0:
-                m[r] = [vr - f * vc for vr, vc in zip(m[r], m[col], strict=True)]
-    return [m[i][n] for i in range(n)]
+    size = len(vector)
+    augmented = [row[:] + [vector[row_index]] for row_index, row in enumerate(matrix)]
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda r: abs(augmented[r][col]))
+        if abs(augmented[pivot][col]) < 1e-12:
+            return [0.0] * size
+        augmented[col], augmented[pivot] = augmented[pivot], augmented[col]
+        inv = 1.0 / augmented[col][col]
+        augmented[col] = [value * inv for value in augmented[col]]
+        for row in range(size):
+            factor = augmented[row][col]
+            if row != col and factor != 0.0:
+                augmented[row] = [
+                    row_value - factor * pivot_value
+                    for row_value, pivot_value in zip(augmented[row], augmented[col], strict=True)
+                ]
+    return [augmented[row_index][size] for row_index in range(size)]
 
 
 # --- the reader's copy ---
@@ -134,10 +147,10 @@ class SectionMap:
         after a gate transition.
         """
         best: tuple[float, int | None] = (math.inf, None)
-        for ax, az, section in self.anchors:
-            d = math.hypot(x - ax, z - az)
-            if d < best[0]:
-                best = (d, section)
+        for anchor_x, anchor_z, section in self.anchors:
+            distance = math.hypot(x - anchor_x, z - anchor_z)
+            if distance < best[0]:
+                best = (distance, section)
         dist, section = best
         return (section if dist <= max_dist else None), dist
 
@@ -160,14 +173,16 @@ class Calibration:
             user = json.loads(self.path.read_text("utf-8"))
         except (OSError, ValueError):
             user = {}
-        self.data = _merge(_package_default(), {k: v for k, v in user.items() if k[:1] != "_"})
+        self.data = _merge(
+            _package_default(), {key: value for key, value in user.items() if key[:1] != "_"}
+        )
         self._cache.clear()
         self._tps.clear()
 
     def save(self) -> bool:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            user = {k: self.data[k] for k in USER_KEYS if k in self.data}
+            user = {key: self.data[key] for key in USER_KEYS if key in self.data}
             self.path.write_text(json.dumps(user, indent=2) + "\n", "utf-8")
         except OSError:
             return False
@@ -175,21 +190,23 @@ class Calibration:
 
     @property
     def quest(self) -> dict[str, Any]:
-        q: dict[str, Any] = self.data["quest_map"]
-        return q
+        quest_map: dict[str, Any] = self.data["quest_map"]
+        return quest_map
 
     @property
     def village(self) -> dict[str, Any]:
-        v: dict[str, Any] = self.data["village_marker"]
-        return v
+        village_map: dict[str, Any] = self.data["village_marker"]
+        return village_map
 
     def _anchors(self, slug: str) -> list[Anchor]:
         rows = self.data.get("map_anchors", {}).get(slug) or []
-        return [(float(x), float(z), float(px), float(py)) for x, z, px, py in rows]
+        return [
+            (float(x), float(z), float(pixel_x), float(pixel_y)) for x, z, pixel_x, pixel_y in rows
+        ]
 
     def _sections(self, slug: str) -> dict[tuple[int, int], int | None]:
         rows = self.data.get("anchor_sections", {}).get(slug) or []
-        return {(round(x), round(z)): s for x, z, s in rows}
+        return {(round(x), round(z)): section for x, z, section in rows}
 
     def section_map(self, slug: str) -> SectionMap:
         sections = self._sections(slug)
@@ -197,12 +214,18 @@ class Calibration:
             (x, z, sections.get((round(x), round(z)))) for x, z, _, _ in self._anchors(slug)
         )
         known = self.data.get("area_index_map", {}).get(slug) or {}
-        return SectionMap(anchors, {int(k): v for k, v in known.items()})
+        return SectionMap(
+            anchors, {int(area_index): section for area_index, section in known.items()}
+        )
 
     def learn(self, slug: str, pairs: Mapping[int, int | None]) -> bool:
         """Add the area_index pairs not known yet; True when any was new."""
         table = self.data.setdefault("area_index_map", {}).setdefault(slug, {})
-        new = {str(k): v for k, v in pairs.items() if str(k) not in table}
+        new = {
+            str(area_index): section
+            for area_index, section in pairs.items()
+            if str(area_index) not in table
+        }
         table.update(new)
         return bool(new)
 
@@ -226,7 +249,9 @@ class Calibration:
     def section_anchors(self, slug: str, section: int | None) -> list[Anchor]:
         sections = self._sections(slug)
         return [
-            a for a in self._anchors(slug) if sections.get((round(a[0]), round(a[1]))) == section
+            anchor
+            for anchor in self._anchors(slug)
+            if sections.get((round(anchor[0]), round(anchor[1]))) == section
         ]
 
     def _affine(self, slug: str, section: int) -> Affine | None:
@@ -236,10 +261,16 @@ class Calibration:
             anchors = self.section_anchors(slug, section)
             fit: Affine | None = None
             if len(anchors) >= 3:
-                rows = [(x, z, 1.0, px, py) for x, z, px, py in anchors]
-                ata = [[sum(r[i] * r[j] for r in rows) for j in range(3)] for i in range(3)]
-                atx = [sum(r[i] * r[3] for r in rows) for i in range(3)]
-                aty = [sum(r[i] * r[4] for r in rows) for i in range(3)]
+                rows = [(x, z, 1.0, pixel_x, pixel_y) for x, z, pixel_x, pixel_y in anchors]
+                ata = [
+                    [
+                        sum(row[row_index] * row[column_index] for row in rows)
+                        for column_index in range(3)
+                    ]
+                    for row_index in range(3)
+                ]
+                atx = [sum(row[row_index] * row[3] for row in rows) for row_index in range(3)]
+                aty = [sum(row[row_index] * row[4] for row in rows) for row_index in range(3)]
                 fit = (_solve(ata, atx), _solve(ata, aty))
             self._cache[key] = fit
         return self._cache[key]
@@ -255,43 +286,49 @@ class Calibration:
         if len(anchors) >= 3:
             fit = self._affine(slug, section)
             assert fit is not None
-            mx, my = fit
-            return mx[0] * x + mx[1] * z + mx[2], my[0] * x + my[1] * z + my[2]
+            x_coeffs, y_coeffs = fit
+            return x_coeffs[0] * x + x_coeffs[1] * z + x_coeffs[2], y_coeffs[0] * x + y_coeffs[
+                1
+            ] * z + y_coeffs[2]
         if len(anchors) == 2:
-            (ax, az, apx, apy), (bx, bz, bpx, bpy) = anchors
-            dw2 = (bx - ax) ** 2 + (bz - az) ** 2
+            (first_x, first_z, apx, apy), (second_x, second_z, bpx, bpy) = anchors
+            dw2 = (second_x - first_x) ** 2 + (second_z - first_z) ** 2
             if dw2 == 0:
                 return apx, apy
             scale = math.sqrt(((bpx - apx) ** 2 + (bpy - apy) ** 2) / dw2)
-            return apx + (x - ax) * scale, apy + (z - az) * scale
+            return apx + (x - first_x) * scale, apy + (z - first_z) * scale
         if len(anchors) == 1:
-            ax, az, apx, apy = anchors[0]
-            s = FALLBACK_SECTION_SCALE
-            return apx + (x - ax) * s, apy + (z - az) * s
+            first_x, first_z, apx, apy = anchors[0]
+            fallback_scale = FALLBACK_SECTION_SCALE
+            return apx + (x - first_x) * fallback_scale, apy + (z - first_z) * fallback_scale
         return None
 
     def section_centroid_pixel(self, slug: str, section: int | None) -> tuple[float, float] | None:
         anchors = self.section_anchors(slug, section) if section is not None else []
         if not anchors:
             return None
-        n = len(anchors)
-        return sum(a[2] for a in anchors) / n, sum(a[3] for a in anchors) / n
+        anchor_count = len(anchors)
+        return sum(anchor[2] for anchor in anchors) / anchor_count, sum(
+            anchor[3] for anchor in anchors
+        ) / anchor_count
 
     def world_to_map(
         self, rect: pygame.Rect, x: float, z: float, player_x: float, player_z: float
     ) -> tuple[float, float]:
         """World x/z -> a pixel in `rect`, for a map without anchors: centred on the player
         (`player_centered`) or on a fixed origin, scaled and rotated by the tunables."""
-        q = self.quest
-        ox, oz = (
+        quest_map = self.quest
+        origin_x, origin_z = (
             (player_x, player_z)
-            if q["mode"] == "player_centered"
+            if quest_map["mode"] == "player_centered"
             else (
-                q["origin_x"],
-                q["origin_z"],
+                quest_map["origin_x"],
+                quest_map["origin_z"],
             )
         )
-        dx, dz = x - ox, z - oz
-        r = math.radians(q["rot_deg"])
-        c, s, k = math.cos(r), math.sin(r), q["scale"]
-        return rect.centerx + (dx * c - dz * s) * k, rect.centery + (dx * s + dz * c) * k
+        delta_x, delta_z = x - origin_x, z - origin_z
+        angle = math.radians(quest_map["rot_deg"])
+        cos_angle, sin_angle, scale = math.cos(angle), math.sin(angle), quest_map["scale"]
+        return rect.centerx + (delta_x * cos_angle - delta_z * sin_angle) * scale, rect.centery + (
+            delta_x * sin_angle + delta_z * cos_angle
+        ) * scale

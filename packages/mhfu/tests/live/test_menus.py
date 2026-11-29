@@ -23,44 +23,44 @@ def cursor(fake, fmt, address, rows, row=0, *, to_y=lambda r: r, every=1):
     return state
 
 
-def test_goto_survives_debounce(s, fake):
+def test_goto_survives_debounce(live_session, fake):
     state = cursor(fake, "H", a.QUEST_RANK_CURSOR, 7, every=2)
-    QUEST_RANK_MENU.goto(s, "6_star")
-    assert state["row"] == 5 and QUEST_RANK_MENU.row(s) == 5
+    QUEST_RANK_MENU.goto(live_session, "6_star")
+    assert state["row"] == 5 and QUEST_RANK_MENU.row(live_session) == 5
     assert fake.presses == ["up"] * 4  # 0 -> 6 -> 5, each move costing two presses
 
 
-def test_goto_takes_the_short_way_round(s, fake):
+def test_goto_takes_the_short_way_round(live_session, fake):
     cursor(fake, "H", a.QUEST_RANK_CURSOR, 7, row=1)
-    QUEST_RANK_MENU.goto(s, "urgent")
+    QUEST_RANK_MENU.goto(live_session, "urgent")
     assert fake.presses == ["up", "up"]
 
 
-def test_unknown_row(s):
+def test_unknown_row(live_session):
     with pytest.raises(KeyError, match="no row 'fortsetzen'"):
-        QUEST_RANK_MENU.goto(s, "fortsetzen")
+        QUEST_RANK_MENU.goto(live_session, "fortsetzen")
 
 
-def test_highlight_off_the_menu(s, fake):
+def test_highlight_off_the_menu(live_session, fake):
     fake.poke("H", a.BOX_MENU_HIGHLIGHT, 33)
     with pytest.raises(ValueError, match="is that menu open"):
-        ITEM_BOX_MENU.row(s)
+        ITEM_BOX_MENU.row(live_session)
 
 
-def test_stuck_cursor(s, fake):
+def test_stuck_cursor(live_session, fake):
     with pytest.raises(TimeoutError, match="stuck on row 0"):
-        QUEST_RANK_MENU.goto(s, 3)
+        QUEST_RANK_MENU.goto(live_session, 3)
     assert len(fake.presses) == menus.STUCK_PRESSES
 
 
-def test_npc_menu_rows_are_live(s, fake):
+def test_npc_menu_rows_are_live(live_session, fake):
     base = a.NPC_MENU_STATE
     fake.poke("B", base + a.NPC_MENU.ROW_COUNT, 3)
     cursor(fake, "B", base + a.NPC_MENU.CURSOR, 3)
-    NPC_MENU.goto(s, 2)
+    NPC_MENU.goto(live_session, 2)
     assert fake.presses == ["up"]
     with pytest.raises(ValueError, match="outside 0..2"):
-        NPC_MENU.goto(s, 3)
+        NPC_MENU.goto(live_session, 3)
     fake.poke("B", base + a.NPC_MENU.ROW_COUNT, 0)
     with pytest.raises(ValueError, match="is it open"):
-        NPC_MENU.goto(s, 0)
+        NPC_MENU.goto(live_session, 0)

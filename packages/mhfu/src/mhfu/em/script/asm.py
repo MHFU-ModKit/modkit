@@ -3,7 +3,7 @@
 """Encode a Program back into bytes.
 
     image = assemble(prog)              # at the native base: the bytes the game has
-    moved = image.at(0x00100000)        # the same bytes placed elsewhere, pointers rebased
+    moved = image.placed_at(0x00100000)        # the same bytes placed elsewhere, pointers rebased
 
 A native item that fits its place stays there (a routine that does not first gives up zero
 bytes of its tail); the ones that do not, and the new items, follow the native region, 8-aligned
@@ -46,7 +46,7 @@ class Image:
     closes: dict[str, int] = field(default_factory=dict)
     """The offset of each block's closing marker, by block id."""
 
-    def at(self, base: int) -> bytes:
+    def placed_at(self, base: int) -> bytes:
         """The bytes placed at `base`: header and list words rebased, External words kept."""
         out = bytearray(self.data)
         delta = base - self.base
@@ -82,20 +82,22 @@ def _bytes(
     implies, which `args` must leave out."""
     derived = derived or {}
     ops = operands(layout)
-    names = [o.name for o in ops if o.name not in derived]
+    names = [operand.name for operand in ops if operand.name not in derived]
     if set(args) != set(names):
         raise AssembleError(f"{what} takes {names}, not {sorted(args)}")
     out = bytearray()
-    for o in ops:
-        v = derived[o.name] if o.name in derived else args[o.name]
-        if isinstance(v, ir.Sym):
+    for operand in ops:
+        value = derived[operand.name] if operand.name in derived else args[operand.name]
+        if isinstance(value, ir.Sym):
             raise AssembleError(
-                f"{what}: {o.name} is the label {v.label!r}; call edit.resolve first"
+                f"{what}: {operand.name} is the label {value.label!r}; call edit.resolve first"
             )
         try:
-            out += v.to_bytes(o.size, "big", signed=o.signed)
+            out += value.to_bytes(operand.size, "big", signed=operand.signed)
         except OverflowError:
-            raise AssembleError(f"{what}: {o.name} {v} does not fit {o.size} byte(s)") from None
+            raise AssembleError(
+                f"{what}: {operand.name} {value} does not fit {operand.size} byte(s)"
+            ) from None
     return bytes(out)
 
 
@@ -106,61 +108,67 @@ class _Routine:
         self.piece = _Piece()
 
     def emit(self, raw: bytes, pc: int | None, nid: str = "") -> None:
-        at = len(self.piece.data)
+        offset = len(self.piece.data)
         self.piece.data += raw
         if pc is not None:
-            self.piece.starts.append((pc, at))
-            self.piece.ends.append((pc + len(raw), at + len(raw)))
+            self.piece.starts.append((pc, offset))
+            self.piece.ends.append((pc + len(raw), offset + len(raw)))
         if nid:
-            self.piece.nodes[nid] = (at, len(raw))
+            self.piece.nodes[nid] = (offset, len(raw))
 
     def nodes(self, body: list[ir.Node]) -> None:
-        for n in body:
-            if isinstance(n, ir.Insn):
-                self.insn(n)
+        for node in body:
+            if isinstance(node, ir.Insn):
+                self.insn(node)
             else:
-                self.block(n)
+                self.block(node)
 
-    def insn(self, n: ir.Insn) -> None:
-        op = n.op
-        if op.coded:
-            raise AssembleError(f"{op.name} opens a block, which a Block holds")
-        raw = bytes([op.code]) + _bytes(op.name, op.plain_layout(n.args), n.args)
-        self.emit(raw, n.pc, n.id)
+    def insn(self, insn: ir.Insn) -> None:
+        opcode = insn.op
+        if opcode.coded:
+            raise AssembleError(f"{opcode.name} opens a block, which a Block holds")
+        raw = bytes([opcode.code]) + _bytes(opcode.name, opcode.plain_layout(insn.args), insn.args)
+        self.emit(raw, insn.pc, insn.id)
 
-    def block(self, b: ir.Block) -> None:
-        op, shape = b.op, b.op.shape
-        if not op.coded:
-            raise AssembleError(f"{op.name} is a plain instruction, not a block")
-        count = derived_count(shape, [a.sub for a in b.arms])
+    def block(self, block: ir.Block) -> None:
+        opcode, shape = block.op, block.op.shape
+        if not opcode.coded:
+            raise AssembleError(f"{opcode.name} is a plain instruction, not a block")
+        count = derived_count(shape, [arm.sub for arm in block.arms])
         derived = {COUNT: count} if shape in COUNTED and count is not None else {}
-        self.emit(bytes([op.code, 0]) + _bytes(op.name, op.args, b.args, derived), b.pc, b.id)
-        self.nodes(b.head)
-        for k, arm in enumerate(b.arms):
-            sub = marker_sub(shape, arm.sub, k)
-            if op.role(sub) != "mid":
-                raise AssembleError(f"{op.name} has no marker {sub} to start an arm with")
-            what = f"{op.name}.{op.mnemonic(sub).rpartition('.')[2]}"
+        self.emit(
+            bytes([opcode.code, 0]) + _bytes(opcode.name, opcode.args, block.args, derived),
+            block.pc,
+            block.id,
+        )
+        self.nodes(block.head)
+        for arm_index, arm in enumerate(block.arms):
+            sub = marker_sub(shape, arm.sub, arm_index)
+            if opcode.role(sub) != "mid":
+                raise AssembleError(f"{opcode.name} has no marker {sub} to start an arm with")
+            what = f"{opcode.name}.{opcode.mnemonic(sub).rpartition('.')[2]}"
             self.emit(
-                bytes([op.marker, sub]) + _bytes(what, op.layout(sub), arm.args), arm.pc, arm.id
+                bytes([opcode.marker, sub]) + _bytes(what, opcode.layout(sub), arm.args),
+                arm.pc,
+                arm.id,
             )
             self.nodes(arm.body)
-        if b.id:
-            self.piece.closes[b.id] = len(self.piece.data)
-        self.emit(bytes([op.marker, CLOSE[shape]]), b.close)
+        if block.id:
+            self.piece.closes[block.id] = len(self.piece.data)
+        self.emit(bytes([opcode.marker, CLOSE[shape]]), block.close)
 
 
 def _words(entries: list[ir.Entry]) -> _Piece:
     """The words of a list or a header's fields."""
     piece = _Piece()
-    for i, e in enumerate(entries):
-        match e:
+    for index, entry in enumerate(entries):
+        match entry:
             case None:
                 word = 0
             case ir.External(addr):
                 word = addr
             case str(name):
-                piece.fixups.append((4 * i, name))
+                piece.fixups.append((4 * index, name))
                 word = 0
         piece.data += word.to_bytes(4, "little")
     return piece
@@ -199,70 +207,82 @@ def _fits(item: ir.Item, piece: _Piece, room: int | None) -> bool:
     return False
 
 
-def _layout(p: ir.Program, pieces: list[_Piece]) -> tuple[list[int], int]:
+def _layout(program: ir.Program, pieces: list[_Piece]) -> tuple[list[int], int]:
     """The offset of each item and the size of the whole: a native item stays where it was if
     it fits up to the next native item; the others follow the native region."""
-    native = sorted((it.va - p.base, k) for k, it in enumerate(p.items) if it.va is not None)
-    limit = p.end - p.base if p.end else None
+    native = sorted(
+        (item.va - program.base, item_index)
+        for item_index, item in enumerate(program.items)
+        if item.va is not None
+    )
+    limit = program.end - program.base if program.end else None
     where: dict[int, int] = {}
     moved: list[int] = []
-    for n, (off, k) in enumerate(native):
+    for rank, (off, item_index) in enumerate(native):
         if off < 0:
-            raise AssembleError(f"{_name(p.items[k])} lies before the program's base")
-        nxt = native[n + 1][0] if n + 1 < len(native) else limit
-        if _fits(p.items[k], pieces[k], None if nxt is None else nxt - off):
-            where[k] = off
+            raise AssembleError(
+                f"{_name(program.items[item_index])} lies before the program's base"
+            )
+        nxt = native[rank + 1][0] if rank + 1 < len(native) else limit
+        if _fits(program.items[item_index], pieces[item_index], None if nxt is None else nxt - off):
+            where[item_index] = off
         else:
-            moved.append(k)
-    end = limit or max((where[k] + len(pieces[k].data) for k in where), default=0)
-    grown = [k for k in moved if isinstance(p.items[k], ir.Header)]
-    new = [k for k, it in enumerate(p.items) if it.va is None]
-    for k in sorted({*moved, *new} - set(grown)) + grown:
+            moved.append(item_index)
+    end = limit or max(
+        (where[item_index] + len(pieces[item_index].data) for item_index in where), default=0
+    )
+    grown = [item_index for item_index in moved if isinstance(program.items[item_index], ir.Header)]
+    new = [item_index for item_index, item in enumerate(program.items) if item.va is None]
+    for item_index in sorted({*moved, *new} - set(grown)) + grown:
         end = -(-end // _ALIGN) * _ALIGN
-        where[k] = end
-        end += len(pieces[k].data)
-    return [where[k] for k in range(len(p.items))], end
+        where[item_index] = end
+        end += len(pieces[item_index].data)
+    return [where[item_index] for item_index in range(len(program.items))], end
 
 
-def assemble(p: ir.Program, base: int | None = None) -> Image:
+def assemble(program: ir.Program, base: int | None = None) -> Image:
     """The bytes of the program, written for `base` (by default its native one)."""
-    base = p.base if base is None else base
-    pieces = [_piece(i) for i in p.items]
-    offsets, size = _layout(p, pieces)
+    base = program.base if base is None else base
+    pieces = [_piece(item) for item in program.items]
+    offsets, size = _layout(program, pieces)
     data = bytearray(size)
     img = Image(b"", base, [], {}, {}, {})
     names: dict[str, int] = {}
 
-    def claim(name: str, at: int) -> None:
+    def claim(name: str, offset: int) -> None:
         if name in names:
             raise AssembleError(f"{name} names two things")
-        names[name] = at
+        names[name] = offset
 
-    for item, piece, off in zip(p.items, pieces, offsets, strict=True):
+    for item, piece, off in zip(program.items, pieces, offsets, strict=True):
         data[off : off + len(piece.data)] = piece.data
         name = _name(item)
         if name is not None:
             img.items[name] = (off, len(piece.data))
             claim(name, off)
-        for label, at in piece.labels.items():
-            if (label, at) != (name, 0):  # a data run's first label may be its own name
-                claim(label, off + at)
-        img.nodes |= {nid: (off + at, n) for nid, (at, n) in piece.nodes.items()}
-        img.closes |= {nid: off + at for nid, at in piece.closes.items()}
+        for label, piece_offset in piece.labels.items():
+            if (label, piece_offset) != (name, 0):  # a data run's first label may be its own name
+                claim(label, off + piece_offset)
+        img.nodes |= {
+            nid: (off + node_offset, node) for nid, (node_offset, node) in piece.nodes.items()
+        }
+        img.closes |= {nid: off + close_offset for nid, close_offset in piece.closes.items()}
     starts: dict[int, int] = {}
     ends: dict[int, int] = {}
-    for item, piece, off in zip(p.items, pieces, offsets, strict=True):
-        for at, name in piece.fixups:
+    for item, piece, off in zip(program.items, pieces, offsets, strict=True):
+        for piece_offset, name in piece.fixups:
             if name not in names:
                 raise AssembleError(f"nothing is named {name}")
-            data[off + at : off + at + 4] = (base + names[name]).to_bytes(4, "little")
-            img.relocs.append(off + at)
+            data[off + piece_offset : off + piece_offset + 4] = (base + names[name]).to_bytes(
+                4, "little"
+            )
+            img.relocs.append(off + piece_offset)
         if isinstance(item, ir.Header) and item.va is not None:
             img.headers[item.va] = off
-        for pc, at in piece.starts:
-            starts[pc] = off + at
-        for pc, at in piece.ends:
-            ends[pc] = off + at
+        for pc, piece_offset in piece.starts:
+            starts[pc] = off + piece_offset
+        for pc, piece_offset in piece.ends:
+            ends[pc] = off + piece_offset
     img.origin = ends | starts
     img.relocs.sort()
     img.data = bytes(data)

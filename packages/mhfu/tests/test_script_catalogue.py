@@ -18,28 +18,28 @@ from mhfu.em.script.opcodes import (
     FIRST_DEEP,
     OPCODES,
     SLOTS,
-    Op,
+    Opcode,
     Shape,
     operands,
     slot,
 )
 from mhfu.files import EM_SPECIES
 
-NAMES = [o.name for o in OPCODES.values()]
+NAMES = [operand.name for operand in OPCODES.values()]
 
 
-def sample(op: Op) -> list[ir.Node]:
+def sample(opcode: Opcode) -> list[ir.Node]:
     """Nodes of the opcode with every operand 0: one per layout of a plain opcode."""
-    if op.shape is Shape.PLAIN:
+    if opcode.shape is Shape.PLAIN:
         out = []
-        for key in (None, *op.by):
-            args = dict.fromkeys((o.name for o in operands(op.layout(key))), 0)
+        for key in (None, *opcode.by):
+            args = dict.fromkeys((operand.name for operand in operands(opcode.layout(key))), 0)
             if key is not None:
                 args[next(iter(args))] = key
-            out.append(ir.Insn(op, args))
+            out.append(ir.Insn(opcode, args))
         return out
-    case = dict.fromkeys((o.name for o in operands(op.label)), 16)
-    match op.shape:
+    case = dict.fromkeys((operand.name for operand in operands(opcode.label)), 16)
+    match opcode.shape:
         case Shape.SWITCH:
             arms = [ir.Arm(1, dict.fromkeys(case, 0), []), ir.Arm(2, {}, [])]
         case Shape.RANDOM:
@@ -50,13 +50,17 @@ def sample(op: Op) -> list[ir.Node]:
             arms = [ir.Arm(1, {}, [])]
         case _:
             arms = []
-    return [ir.Block(op, dict.fromkeys((o.name for o in op.opener), 0), [], arms)]
+    return [
+        ir.Block(opcode, dict.fromkeys((operand.name for operand in opcode.opener), 0), [], arms)
+    ]
 
 
-def layout_names(op: Op) -> set[str]:
-    if op.shape is Shape.PLAIN:
-        return {o.name for lay in (op.args, *op.by.values()) for o in operands(lay)}
-    return {o.name for o in (*op.opener, *operands(op.label))}
+def layout_names(opcode: Opcode) -> set[str]:
+    if opcode.shape is Shape.PLAIN:
+        return {
+            operand.name for lay in (opcode.args, *opcode.by.values()) for operand in operands(lay)
+        }
+    return {operand.name for operand in (*opcode.opener, *operands(opcode.label))}
 
 
 def insn(name: str, *args: ir.Value) -> ir.Insn:
@@ -68,24 +72,24 @@ def insn(name: str, *args: ir.Value) -> ir.Insn:
 
 def test_every_opcode():
     assert sorted(cat.ENTRIES) == sorted(NAMES)
-    assert [e.op for e in cat.entries()] == list(OPCODES.values())
+    assert [entry.op for entry in cat.entries()] == list(OPCODES.values())
     assert cat.entry(BY_NAME["enter"]) is cat.entry("enter")
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_operand_names(name):
-    e = cat.entry(name)
-    assert {i.name for i in e.operands} == layout_names(e.op)
-    assert len(e.operands) == len({i.name for i in e.operands})
+    entry = cat.entry(name)
+    assert {operand.name for operand in entry.operands} == layout_names(entry.op)
+    assert len(entry.operands) == len({operand.name for operand in entry.operands})
 
 
 def test_no_layout():
     for cls in (cat.Entry, cat.OperandInfo, cat.EndKind, cat.Field):
-        names = {f.name for f in dataclasses.fields(cls)}
+        names = {operand.name for operand in dataclasses.fields(cls)}
         assert not names & {"args", "layout", "length", "lengths", "size"}, cls
     assert not re.search(r"\.lengths\b|length_of|\.size\b", inspect.getsource(cat))
     nodes = sample(BY_NAME["set_target"])
-    assert [[f.name for f in cat.operands(n)] for n in nodes] == [
+    assert [[operand.name for operand in cat.operands(node)] for node in nodes] == [
         ["kind", "a", "b"],
         ["kind", "a", "section"],
     ]
@@ -93,62 +97,88 @@ def test_no_layout():
 
 @pytest.mark.parametrize("name", NAMES)
 def test_wording(name):
-    e = cat.entry(name)
-    assert e.title and e.group and e.meaning and isinstance(e.confidence, Confidence)
-    for i in e.operands:
-        assert i.label and i.meaning
-        assert (i.fmt is cat.Fmt.WORD) == (i.words is not None)
-    slots = {f for _, f, *_ in string.Formatter().parse(e.text) if f}
-    pair = {"pair"} if {"main", "sub"} <= layout_names(e.op) else set()
-    assert slots <= layout_names(e.op) | pair, name
-    assert bool(e.case) == (e.op.shape is Shape.SWITCH and e.op.name != "switch_zone_relation")
-    for n in sample(e.op):
-        assert cat.kind_of(n) is e.kind and cat.confidence(n) in Confidence
-        assert cat.summary(n) and "{" not in cat.summary(n)
-        assert cat.title(n)
-        for f in cat.operands(n):
-            assert f.text and f.label and f.meaning
-        if isinstance(n, ir.Block):
-            p = cat.ports(n)
-            assert len(p.arms) == len(n.arms) and all(p.arms)
-            for a in n.arms:
-                assert [f.name for f in cat.arm_operands(n, a)] == [
-                    o.name for o in operands(n.op.layout(a.sub))
+    entry = cat.entry(name)
+    assert (
+        entry.title and entry.group and entry.meaning and isinstance(entry.confidence, Confidence)
+    )
+    for operand in entry.operands:
+        assert operand.label and operand.meaning
+        assert (operand.fmt is cat.Fmt.WORD) == (operand.words is not None)
+    slots = {field_name for _, field_name, *_ in string.Formatter().parse(entry.text) if field_name}
+    pair = {"pair"} if {"main", "sub"} <= layout_names(entry.op) else set()
+    assert slots <= layout_names(entry.op) | pair, name
+    assert bool(entry.case) == (
+        entry.op.shape is Shape.SWITCH and entry.op.name != "switch_zone_relation"
+    )
+    for node in sample(entry.op):
+        assert cat.kind_of(node) is entry.kind and cat.confidence(node) in Confidence
+        assert cat.summary(node) and "{" not in cat.summary(node)
+        assert cat.title(node)
+        for operand_field in cat.operands(node):
+            assert operand_field.text and operand_field.label and operand_field.meaning
+        if isinstance(node, ir.Block):
+            node_ports = cat.ports(node)
+            assert len(node_ports.arms) == len(node.arms) and all(node_ports.arms)
+            for arm in node.arms:
+                assert [operand.name for operand in cat.arm_operands(node, arm)] == [
+                    operand.name for operand in operands(node.op.layout(arm.sub))
                 ]
 
 
 def test_kinds():
-    by: dict[Kind, set[str]] = {k: set() for k in Kind}
-    for e in cat.entries():
-        by[e.kind].add(e.name)
-    assert by[Kind.MOVE] == {"enter"}
-    assert by[Kind.PICK] == {"random", "random_shifted"}
-    assert by[Kind.CALL] == {"call_deep", "call_ret", "call", "walk", "call_spot", "route_run"}
-    assert by[Kind.JUMP] == {"goto", "goto_base"}
-    assert by[Kind.END] == {"end"}
-    assert by[Kind.REPEAT] == {"repeat"}
-    assert by[Kind.VAR] == {"set_var", "reset_var", "clear_counters"}
-    assert by[Kind.TARGET] >= {"set_target", "target_remembered", "pick_target", "pick_target_role"}
+    names_by_kind: dict[Kind, set[str]] = {kind_member: set() for kind_member in Kind}
+    for entry in cat.entries():
+        names_by_kind[entry.kind].add(entry.name)
+    assert names_by_kind[Kind.MOVE] == {"enter"}
+    assert names_by_kind[Kind.PICK] == {"random", "random_shifted"}
+    assert names_by_kind[Kind.CALL] == {
+        "call_deep",
+        "call_ret",
+        "call",
+        "walk",
+        "call_spot",
+        "route_run",
+    }
+    assert names_by_kind[Kind.JUMP] == {"goto", "goto_base"}
+    assert names_by_kind[Kind.END] == {"end"}
+    assert names_by_kind[Kind.REPEAT] == {"repeat"}
+    assert names_by_kind[Kind.VAR] == {"set_var", "reset_var", "clear_counters"}
+    assert names_by_kind[Kind.TARGET] >= {
+        "set_target",
+        "target_remembered",
+        "pick_target",
+        "pick_target_role",
+    }
     assert all(
-        n == "set_target" or n.startswith(("target_", "pick_target")) for n in by[Kind.TARGET]
+        name == "set_target" or name.startswith(("target_", "pick_target"))
+        for name in names_by_kind[Kind.TARGET]
     )
     shapes = {Kind.IF: {Shape.IF}, Kind.SWITCH: {Shape.SWITCH, Shape.BUCKET, Shape.ZONE}}
     for kind, want in shapes.items():
-        assert {BY_NAME[n].shape for n in by[kind]} == want
-    assert {n for n in NAMES if BY_NAME[n].shape in {Shape.IF, Shape.SWITCH}} <= (
-        by[Kind.IF] | by[Kind.SWITCH]
+        assert {BY_NAME[name].shape for name in names_by_kind[kind]} == want
+    assert {name for name in NAMES if BY_NAME[name].shape in {Shape.IF, Shape.SWITCH}} <= (
+        names_by_kind[Kind.IF] | names_by_kind[Kind.SWITCH]
     )
     assert cat.kind_of(BY_NAME["enter"]) is Kind.MOVE
-    assert cat.kind_of(insn("rng_step")) is Kind.OP and by[Kind.OP] >= {"rng_step", "wait", "face"}
-    assert [e.name for e in cat.entries(Kind.JUMP)] == ["goto_base", "goto"]
+    assert cat.kind_of(insn("rng_step")) is Kind.OP and names_by_kind[Kind.OP] >= {
+        "rng_step",
+        "wait",
+        "face",
+    }
+    assert [entry.name for entry in cat.entries(Kind.JUMP)] == ["goto_base", "goto"]
 
 
 def test_pickers():
     for kind in (Kind.IF, Kind.SWITCH):
-        titles = [e.title for e in cat.entries(kind)]
+        titles = [entry.title for entry in cat.entries(kind)]
         assert len(titles) == len(set(titles)), kind
-    assert len(cat.entries(Kind.IF)) == sum(o.shape is Shape.IF for o in OPCODES.values())
-    assert {e.group for e in cat.entries(Kind.IF)} >= {"Hunter", "Distance", "Angle", "State"}
+    assert len(cat.entries(Kind.IF)) == sum(opcode.shape is Shape.IF for opcode in OPCODES.values())
+    assert {entry.group for entry in cat.entries(Kind.IF)} >= {
+        "Hunter",
+        "Distance",
+        "Angle",
+        "State",
+    }
 
 
 def test_confidence():
@@ -167,7 +197,7 @@ def test_confidence():
 
 def test_values():
     def text(node, name):
-        return next(f.text for f in cat.operands(node) if f.name == name)
+        return next(operand.text for operand in cat.operands(node) if operand.name == name)
 
     assert text(edit.if_("if_dist_flat", 5, then=[]), "dist") == "500 units"
     assert text(insn("face", 64), "yaw") == "90 deg (64/256)"
@@ -223,22 +253,24 @@ def test_if_ports():
 
 
 def test_switch_ports():
-    hp = edit.switch("switch_hp", cases=[(50, []), (75, [])], default=[])
-    assert cat.ports(hp) == cat.Ports(None, ("HP below 50 %", "HP below 75 %", "otherwise"))
+    health_switch = edit.switch("switch_hp", cases=[(50, []), (75, [])], default=[])
+    assert cat.ports(health_switch) == cat.Ports(
+        None, ("HP below 50 %", "HP below 75 %", "otherwise")
+    )
     sec = edit.switch("switch_section", cases=[(98, []), (0xFFFF, [])])
     assert cat.ports(sec).arms == ("Snowy base camp", "any area")
     dist = edit.switch("switch_dist", cases=[(10, [])])
     assert cat.ports(dist).arms == ("within 1000 units",)
     yaw = edit.switch("switch_yaw", cases=[(64, [])])
     assert cat.ports(yaw).arms == ("up to 90 deg (64/256)",)
-    assert cat.title(hp) == "HP percent" and cat.kind_of(hp) is Kind.SWITCH
+    assert cat.title(health_switch) == "HP percent" and cat.kind_of(health_switch) is Kind.SWITCH
 
 
 def test_bucket_and_zone_ports():
     bucket = edit.switch("switch_range", cases=[([],), ([],), ([],)])
     assert cat.ports(bucket).arms == ("range 1", "range 2", "beyond")
-    w = cat.Words(ranges={1: "melee", 5: "out"}, limits=((450.0, -1.0, 2700.0, 5000.0),) * 2)
-    assert cat.ports(bucket, w).arms == ("melee \u2264 450", "skipped", "out beyond -1")[:2] + (
+    words = cat.Words(ranges={1: "melee", 5: "out"}, limits=((450.0, -1.0, 2700.0, 5000.0),) * 2)
+    assert cat.ports(bucket, words).arms == ("melee \u2264 450", "skipped", "out beyond -1")[:2] + (
         "out beyond",
     )
     zone = edit.switch("switch_zone_relation", cases=[([],), ([],), ([],)])
@@ -268,10 +300,10 @@ def test_pick_ports():
     pick = edit.random([(8, body), (8, body), (16, body)])
     assert cat.chance(pick) is None and cat.title(pick) == "Pick one"
     assert cat.ports(pick).arms == ("8/32", "8/32", "16/32")
-    c = edit.random([(8, body)])
-    assert cat.chance(c) == cat.Chance(0, 8)
-    assert cat.title(c) == "Chance 8/32"
-    assert cat.ports(c) == cat.Ports(None, ("8/32", "otherwise"))
+    random_node = edit.random([(8, body)])
+    assert cat.chance(random_node) == cat.Chance(0, 8)
+    assert cat.title(random_node) == "Chance 8/32"
+    assert cat.ports(random_node) == cat.Ports(None, ("8/32", "otherwise"))
     lead = ir.Block(
         BY_NAME["random"], {}, [], [ir.Arm(1, {"weight": 24}, []), ir.Arm(1, {"weight": 8}, body)]
     )
@@ -285,7 +317,10 @@ def test_pick_ports():
     assert cat.chance(empty) is None
     never = edit.random([(0, body), (32, [])])
     assert cat.ports(never).arms == ("never", "otherwise")
-    assert cat.confidence(c) is Confidence.HIGH and cat.confidence(shifted) is Confidence.MEDIUM
+    assert (
+        cat.confidence(random_node) is Confidence.HIGH
+        and cat.confidence(shifted) is Confidence.MEDIUM
+    )
 
 
 def test_steps_draw():
@@ -299,24 +334,40 @@ def test_steps_draw():
 
 def test_end_kinds():
     assert set(cat.END_KIND_INFO) == set(END_KINDS)
-    for code, k in cat.END_KIND_INFO.items():
-        assert k.code == code and k.name == END_KINDS[code] and k.title and k.meaning
-        if k.name.startswith("int_0x"):
-            assert k.closes == int(k.name[4:], 16)
+    for code, kind_info in cat.END_KIND_INFO.items():
+        assert (
+            kind_info.code == code
+            and kind_info.name == END_KINDS[code]
+            and kind_info.title
+            and kind_info.meaning
+        )
+        if kind_info.name.startswith("int_0x"):
+            assert kind_info.closes == int(kind_info.name[4:], 16)
     assert cat.end_kind(0xFC).closes == 0x20 and cat.end_kind(0xF7).closes == 0
     assert cat.end_kind(0x77).title == "Ignored (119)" and cat.end_kind(0x77).name == "119"
-    assert {k.closes for k in cat.END_KIND_INFO.values()} - {0} == set(cat.INTERRUPTS)
+    assert {kind_info.closes for kind_info in cat.END_KIND_INFO.values()} - {0} == set(
+        cat.INTERRUPTS
+    )
 
 
 def test_interrupts():
     assert list(cat.INTERRUPTS) == [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02]
-    assert {i.list_name for i in cat.INTERRUPTS.values()} == {s.name for s in SLOTS if s.interrupt}
-    for bit, i in cat.INTERRUPTS.items():
+    assert {interrupt.list_name for interrupt in cat.INTERRUPTS.values()} == {
+        slot_entry.name for slot_entry in SLOTS if slot_entry.interrupt
+    }
+    for bit, interrupt in cat.INTERRUPTS.items():
         assert (
-            i.bit == bit
-            and slot(next(f for f, s in enumerate(SLOTS) if s.name == i.list_name)).interrupt == bit
+            interrupt.bit == bit
+            and slot(
+                next(
+                    field
+                    for field, slot_entry in enumerate(SLOTS)
+                    if slot_entry.name == interrupt.list_name
+                )
+            ).interrupt
+            == bit
         )
-        assert i.title and i.entry and i.meaning
+        assert interrupt.title and interrupt.entry and interrupt.meaning
         end = cat.end_of(bit)
         assert end is not None and end.closes == bit
     assert (
@@ -336,13 +387,13 @@ def test_interrupts():
 
 
 def test_lists():
-    for f, s in enumerate(SLOTS):
-        info = cat.list_info(f)
-        assert info.name == s.name and cat.list_info(s.name) == info
+    for field, slot_entry in enumerate(SLOTS):
+        info = cat.list_info(field)
+        assert info.name == slot_entry.name and cat.list_info(slot_entry.name) == info
         assert info.group and info.title and info.meaning
         assert info.group in cat.GROUPS
-        assert (info.group == "Events") == bool(s.interrupt)
-        assert (info.group == "Data") == (s.kind == "data")
+        assert (info.group == "Events") == bool(slot_entry.interrupt)
+        assert (info.group == "Data") == (slot_entry.kind == "data")
     assert cat.list_info("base").title == "Base routines"
     assert cat.list_info("base").group == "Decisions"
     assert cat.list_info("ret").title == "Calls with return"
@@ -356,7 +407,10 @@ def test_lists():
 
 
 def test_entry_points():
-    pts = {p.title: (p.list_name, p.index) for p in cat.ENTRY_POINTS}
+    pts = {
+        entry_point.title: (entry_point.list_name, entry_point.index)
+        for entry_point in cat.ENTRY_POINTS
+    }
     assert pts["Top"] == ("base", 0)
     assert pts["On notice"] == ("int_0x20", 0) and pts["On enrage"] == ("int_0x08", 0)
     assert len(cat.ENTRY_POINTS) == 1 + len(cat.INTERRUPTS)
@@ -374,99 +428,114 @@ def test_entry_points():
 def progs(game):
     """Every species row of every overlay, lifted."""
     out: dict[int, ir.Program] = {}
-    for em in EM_SPECIES:
-        out.update(lift.lift_all(script.Scripts(game, em)))
+    for species in EM_SPECIES:
+        out.update(lift.lift_all(script.Scripts(game, species)))
     return out
 
 
 def test_game_nodes(progs):
     assert len(progs) == 42
     used: Counter[Kind] = Counter()
-    for p in progs.values():
-        for r in p.routines():
-            todo = list(r.body)
+    for program in progs.values():
+        for routine in program.routines():
+            todo = list(routine.body)
             while todo:
-                n = todo.pop()
-                used[cat.kind_of(n)] += 1
-                assert cat.title(n) and cat.confidence(n) in Confidence
-                assert cat.summary(n) and "{" not in cat.summary(n)
-                for f in cat.operands(n):
-                    assert f.text
-                if isinstance(n, ir.Block):
-                    ps = cat.ports(n)
-                    assert len(ps.arms) == len(n.arms) and all(ps.arms)
-                    assert (ps.head is not None) == (n.op.shape in {Shape.IF, Shape.REPEAT})
-                    for a in n.arms:
-                        assert all(f.text for f in cat.arm_operands(n, a))
-                        todo += a.body
-                    todo += n.head
+                node = todo.pop()
+                used[cat.kind_of(node)] += 1
+                assert cat.title(node) and cat.confidence(node) in Confidence
+                assert cat.summary(node) and "{" not in cat.summary(node)
+                for operand in cat.operands(node):
+                    assert operand.text
+                if isinstance(node, ir.Block):
+                    node_ports = cat.ports(node)
+                    assert len(node_ports.arms) == len(node.arms) and all(node_ports.arms)
+                    assert (node_ports.head is not None) == (
+                        node.op.shape in {Shape.IF, Shape.REPEAT}
+                    )
+                    for arm in node.arms:
+                        assert all(operand.text for operand in cat.arm_operands(node, arm))
+                        todo += arm.body
+                    todo += node.head
     assert used.keys() == set(Kind)
     assert used[Kind.MOVE] > 0 and used[Kind.PICK] > 0 and used[Kind.END] > 0
 
 
 def test_game_ops(progs):
     ops = {
-        n.op.name for p in progs.values() for n in p.nodes() if isinstance(n, ir.Insn | ir.Block)
+        node.op.name
+        for program in progs.values()
+        for node in program.nodes()
+        if isinstance(node, ir.Insn | ir.Block)
     }
     assert ops <= set(cat.ENTRIES) and len(ops) > 100
-    for p in progs.values():
-        for n in p.nodes():
-            if isinstance(n, ir.Block) and n.op.shape is Shape.RANDOM:
-                ws = [a.args["weight"] for a in n.arms]
-                assert cat.shares(ws) == tuple(ws) and cat.chance(n) is None
-    for p in progs.values():
-        for h in p.headers():
-            for f in range(len(h.fields)):
-                assert cat.list_info(f).group
+    for program in progs.values():
+        for node in program.nodes():
+            if isinstance(node, ir.Block) and node.op.shape is Shape.RANDOM:
+                weights = [arm.args["weight"] for arm in node.arms]
+                assert cat.shares(weights) == tuple(weights) and cat.chance(node) is None
+    for program in progs.values():
+        for header in program.headers():
+            for field in range(len(header.fields)):
+                assert cat.list_info(field).group
 
 
 # ---- words
 
 
 def test_words():
-    w = cat.Words(vars={4: "in_hunt_area"}, maps={141: (3,), 149: (3,), 99: (11, 12)})
-    assert [w.var(v) for v in (4, 3, 0, 10)] == [
+    words = cat.Words(vars={4: "in_hunt_area"}, maps={141: (3,), 149: (3,), 99: (11, 12)})
+    assert [words.var(variable) for variable in (4, 3, 0, 10)] == [
         "in_hunt_area",
         "var 3",
         "every variable",
         "the destination",
     ]
-    assert w.area(141) == "st141" and w.area(99) == "Snowy area 1" and w.area(0xFFFF) == "any area"
-    assert w.where([141, 149]) == "Map 3" and w.where([141, 99]) == "" and w.where([7]) == ""
-    assert cat.summary(insn("set_var", 4, 1), w) == "in_hunt_area = 1"
-    assert cat.summary(edit.if_("if_var", 4, 1, then=[]), w) == "in_hunt_area is 1"
+    assert (
+        words.area(141) == "st141"
+        and words.area(99) == "Snowy area 1"
+        and words.area(0xFFFF) == "any area"
+    )
+    assert (
+        words.where([141, 149]) == "Map 3"
+        and words.where([141, 99]) == ""
+        and words.where([7]) == ""
+    )
+    assert cat.summary(insn("set_var", 4, 1), words) == "in_hunt_area = 1"
+    assert cat.summary(edit.if_("if_var", 4, 1, then=[]), words) == "in_hunt_area is 1"
     sec = edit.switch("switch_section", cases=[(141, []), (149, [])])
-    assert cat.summary(sec, w) == "Own area: Map 3"
+    assert cat.summary(sec, words) == "Own area: Map 3"
     maps = edit.switch("switch_area", cases=[(11, []), (3, [])])
     assert cat.ports(maps).arms == ("Snowy Mountains (day)", "Map 3")
 
 
 def test_gloss():
-    w = cat.Words(vars={4: "in_hunt_area"}, maps={141: (3,)}, limits=((450.0,) * 4,) * 2)
-    assert cat.gloss(insn("set_var", 4, 1), w) == "in_hunt_area = 1"
-    assert cat.gloss(insn("set_var", 3, 1), w) == ""  # the line says it all
-    assert cat.gloss(insn("wait", 30), w) == ""
-    assert cat.gloss(insn("enter", 3, 0, 0), w) == ""  # what it plays is the caller's
-    assert cat.gloss(insn("end", 2), w) == "Return from deep call"
-    assert cat.gloss(insn("end", 1), w) == ""  # `end return` says it
+    words = cat.Words(vars={4: "in_hunt_area"}, maps={141: (3,)}, limits=((450.0,) * 4,) * 2)
+    assert cat.gloss(insn("set_var", 4, 1), words) == "in_hunt_area = 1"
+    assert cat.gloss(insn("set_var", 3, 1), words) == ""  # the line says it all
+    assert cat.gloss(insn("wait", 30), words) == ""
+    assert cat.gloss(insn("enter", 3, 0, 0), words) == ""  # what it plays is the caller's
+    assert cat.gloss(insn("end", 2), words) == "Return from deep call"
+    assert cat.gloss(insn("end", 1), words) == ""  # `end return` says it
     sec = edit.switch("switch_section", cases=[(141, [])], default=[])
-    assert cat.gloss(sec, w) == "Map 3"
-    assert [cat.gloss(a, w, sec) for a in sec.arms] == ["st141", ""]
+    assert cat.gloss(sec, words) == "Map 3"
+    assert [cat.gloss(arm, words, sec) for arm in sec.arms] == ["st141", ""]
     bucket = edit.switch("switch_range", cases=[([],), ([],)])
-    assert [cat.gloss(a, w, bucket) for a in bucket.arms] == ["≤ 450", "beyond 450"]
-    pick = ir.Block(BY_NAME["random"], {}, [], [ir.Arm(1, {"weight": w}, []) for w in (8, 255)])
-    assert [cat.gloss(a, w, pick) for a in pick.arms] == ["", "24/32"]  # 255 takes the rest
+    assert [cat.gloss(arm, words, bucket) for arm in bucket.arms] == ["≤ 450", "beyond 450"]
+    pick = ir.Block(
+        BY_NAME["random"], {}, [], [ir.Arm(1, {"weight": weight}, []) for weight in (8, 255)]
+    )
+    assert [cat.gloss(arm, words, pick) for arm in pick.arms] == ["", "24/32"]  # 255 takes the rest
 
 
 def test_hint():
     def routine(*body):
         return ir.Routine("r", list(body))
 
-    w = cat.Words(maps={141: (3,)})
+    words = cat.Words(maps={141: (3,)})
     assert cat.hint(routine(insn("end", 1))) == "does nothing"
     assert cat.hint(routine(insn("enter", 3, 0, 0), insn("end", 1))) == "plays (3, 0)"
     sec = edit.switch("switch_section", cases=[(141, [insn("enter", 0, 1, 0)])])
-    assert cat.hint(routine(sec, insn("end", 1)), w) == "by own area in Map 3 · plays (0, 1)"
+    assert cat.hint(routine(sec, insn("end", 1)), words) == "by own area in Map 3 · plays (0, 1)"
     pick = edit.random([(16, [insn("enter", 0, 1, 0)]), (16, [insn("enter", 0, 2, 0)])])
     assert cat.hint(routine(pick)) == "picks 1 of 2 · plays (0, 1), (0, 2)"
     walk = insn("walk", 1, 3, 5, 0, 1)

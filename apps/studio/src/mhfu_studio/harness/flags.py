@@ -27,24 +27,24 @@ SAMPLES = 4
 def size(text: str) -> tuple[int, int]:
     """`WxH`, as argparse's `type`."""
     try:
-        w, h = (int(v) for v in text.lower().split("x"))
+        width, height = (int(part) for part in text.lower().split("x"))
     except ValueError:
         raise argparse.ArgumentTypeError(f"want WxH, got {text!r}") from None
-    if w < 1 or h < 1:
+    if width < 1 or height < 1:
         raise argparse.ArgumentTypeError(f"want a positive size, got {text!r}")
-    return w, h
+    return width, height
 
 
-def add_flags(p: argparse.ArgumentParser, default_size: tuple[int, int] = (1280, 800)) -> None:
+def add_flags(parser: argparse.ArgumentParser, default_size: tuple[int, int] = (1280, 800)) -> None:
     """-o, --size, --samples, --golden, --update and --sheet."""
-    p.add_argument("-o", "--out", type=Path, help="directory for the PNGs")
-    p.add_argument(
+    parser.add_argument("-o", "--out", type=Path, help="directory for the PNGs")
+    parser.add_argument(
         "--size", type=size, default=default_size, metavar="WxH", help="default %(default)s"
     )
-    p.add_argument("--samples", type=int, default=SAMPLES, help="MSAA samples, 0 for none")
-    p.add_argument("--golden", type=Path, help="statistics JSON to compare against")
-    p.add_argument("--update", action="store_true", help="rewrite --golden from this render")
-    p.add_argument("--sheet", action="store_true", help="also write OUT/sheet.png, all tiles")
+    parser.add_argument("--samples", type=int, default=SAMPLES, help="MSAA samples, 0 for none")
+    parser.add_argument("--golden", type=Path, help="statistics JSON to compare against")
+    parser.add_argument("--update", action="store_true", help="rewrite --golden from this render")
+    parser.add_argument("--sheet", action="store_true", help="also write OUT/sheet.png, all tiles")
 
 
 def check_out(path: Path) -> Path:
@@ -93,8 +93,8 @@ def finish(args: argparse.Namespace, shots: Shots, tolerance: Tolerance | None =
         print(f"wrote {save_golden(check_out(args.golden), stats)}")
         return 0
     findings = compare_all(stats, load_golden(args.golden), tolerance)
-    for f in findings:
-        print(f, file=sys.stderr if f.level == "error" else sys.stdout)
+    for finding in findings:
+        print(finding, file=sys.stderr if finding.level == "error" else sys.stdout)
     if worst(findings) == "error":
         return 1
     print(f"{len(images)} image(s) match {args.golden}")

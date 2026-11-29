@@ -20,34 +20,36 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("hitzones", help="a big monster's hit volumes and hitzone grids")
-    p.add_argument("species", type=int, nargs="?", help="species id (default: a summary)")
-    p.add_argument("--verify", action="store_true", help="check the shape on every overlay")
-    p.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    p.set_defaults(run=hitzones)
+    parser = sub.add_parser("hitzones", help="a big monster's hit volumes and hitzone grids")
+    parser.add_argument("species", type=int, nargs="?", help="species id (default: a summary)")
+    parser.add_argument("--verify", action="store_true", help="check the shape on every overlay")
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.set_defaults(run=hitzones)
 
-    p = sub.add_parser("hitboxes", help="a big monster's attack records and attack volumes")
-    p.add_argument("species", type=int, nargs="?", help="overlay species (default: a summary)")
-    p.add_argument("--verify", action="store_true", help="check the tables on every overlay")
-    p.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    p.set_defaults(run=hitboxes)
+    parser = sub.add_parser("hitboxes", help="a big monster's attack records and attack volumes")
+    parser.add_argument("species", type=int, nargs="?", help="overlay species (default: a summary)")
+    parser.add_argument("--verify", action="store_true", help="check the tables on every overlay")
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.set_defaults(run=hitboxes)
 
-    p = sub.add_parser("inject", help="place a finished file for the framework's live injection")
-    p.add_argument("file_id", type=int, help="extracted file id it replaces")
-    p.add_argument("pac", type=Path, help="the finished file")
-    p.add_argument("--relocate", action="store_true", help="it is larger than the original")
-    p.add_argument("--dir", type=Path, help="inject directory (default: the memory stick's)")
-    p.add_argument("--orig", type=Path, help="the pristine file (default: from the game)")
-    p.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    p.set_defaults(run=place)
+    parser = sub.add_parser(
+        "inject", help="place a finished file for the framework's live injection"
+    )
+    parser.add_argument("file_id", type=int, help="extracted file id it replaces")
+    parser.add_argument("pac", type=Path, help="the finished file")
+    parser.add_argument("--relocate", action="store_true", help="it is larger than the original")
+    parser.add_argument("--dir", type=Path, help="inject directory (default: the memory stick's)")
+    parser.add_argument("--orig", type=Path, help="the pristine file (default: from the game)")
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.set_defaults(run=place)
 
 
-def _roundtrip(v: hz.HitVolume) -> bool:
+def _roundtrip(volume: hz.HitVolume) -> bool:
     """Every byte of the record is a known field: rewriting them all rebuilds it."""
     copy = hz.HitVolume(Image(bytes(hz.STRIDE), 0), 0)
     for name in ("bone", "shape", "row", "part", "flags", "radius", "offset", "far"):
-        setattr(copy, name, getattr(v, name))
-    return copy.raw == v.raw
+        setattr(copy, name, getattr(volume, name))
+    return copy.raw == volume.raw
 
 
 def hitzones(args: argparse.Namespace) -> int:
@@ -57,65 +59,69 @@ def hitzones(args: argparse.Namespace) -> int:
     if args.species is None:
         task = game.overlay(files.GAME_TASK)
         print("em   hurtbox sets  own set          recs  grids")
-        for em in files.EM_SPECIES:
-            ovl = game.em(em)
-            own = hz.own_set(Space([task, ovl]), ovl, em)
-            hzs = hz.species_hitzones(task, em)
+        for species in files.EM_SPECIES:
+            ovl = game.species_overlay(species)
+            own = hz.own_set(Space([task, ovl]), ovl, species)
+            hzs = hz.species_hitzones(task, species)
             where = f"0x{own.va:08X}  {len(own.volumes):4d}" if own else "-" + " " * 15
-            hurt = sum(s.kind == hz.HURTBOX for s in hz.find_sets(ovl))
-            print(f"em{em:<3d} {hurt:4d}  {where}  {len(hzs.states) if hzs else 0}")
+            hurt = sum(volume_set.kind == hz.HURTBOX for volume_set in hz.find_sets(ovl))
+            print(f"em{species:<3d} {hurt:4d}  {where}  {len(hzs.states) if hzs else 0}")
         return 0
-    em = args.species if args.species in files.EM_SPECIES else hz.owner(game, args.species)
-    ovl = game.em(em)
-    mem = hz.space(game, em)
+    species = args.species if args.species in files.EM_SPECIES else hz.owner(game, args.species)
+    ovl = game.species_overlay(species)
+    mem = hz.space(game, species)
     owners = hz.species_sets(mem, ovl)
     own = hz.own_set(mem, ovl, args.species)
     print(f"species {args.species} in {ovl.name}; walks {f'0x{own.va:08X}' if own else '-'}")
-    for s in hz.find_sets(ovl):
-        if s.kind == hz.UNKNOWN:
+    for volume_set in hz.find_sets(ovl):
+        if volume_set.kind == hz.UNKNOWN:
             continue
-        caps = sum(v.capsule for v in s.volumes)
-        who = f"  <- species {owners[s.va]}" if s.va in owners else ""
+        caps = sum(volume.capsule for volume in volume_set.volumes)
+        who = f"  <- species {owners[volume_set.va]}" if volume_set.va in owners else ""
         print(
-            f"  0x{s.va:08X}  {s.kind:<8} {len(s.volumes):3d} recs ({caps} capsule)"
-            f"  bones {len(s.bones):2d}  parts {s.parts}  rows {s.rows}{who}"
+            f"  0x{volume_set.va:08X}  {volume_set.kind:<8} {len(volume_set.volumes):3d} recs "
+            f"({caps} capsule)"
+            f"  bones {len(volume_set.bones):2d}  parts {volume_set.parts}  rows "
+            f"{volume_set.rows}{who}"
         )
     hzs = hz.species_hitzones(mem, args.species)
     if not hzs:
         print("no hitzone grids")
         return 0
     print(f"\n{len(hzs.states)} grid(s) at 0x{hzs.states_va:08X}")
-    print("  row  " + " ".join(f"{c:>7}" for c in hz.COLUMNS))
-    for i, grid in enumerate(hzs.states):
-        print(f"  -- state {i}  (0x{grid.base:08X})")
-        for r, values in enumerate(grid.rows):
-            print(f"  {r:3d}  " + " ".join(f"{v:7d}" for v in values))
+    print("  row  " + " ".join(f"{column:>7}" for column in hz.COLUMNS))
+    for state_index, grid in enumerate(hzs.states):
+        print(f"  -- state {state_index}  (0x{grid.base:08X})")
+        for row_index, values in enumerate(grid.rows):
+            print(f"  {row_index:3d}  " + " ".join(f"{value:7d}" for value in values))
     return 0
 
 
 def _verify_hitzones(game: files.Extracted) -> int:
     bad = 0
     task = game.overlay(files.GAME_TASK)
-    for em in files.EM_SPECIES:
-        ovl = game.em(em)
+    for species in files.EM_SPECIES:
+        ovl = game.species_overlay(species)
         sets = hz.find_sets(ovl)
-        hurt = [s for s in sets if s.kind == hz.HURTBOX]
+        hurt = [volume_set for volume_set in sets if volume_set.kind == hz.HURTBOX]
         shape = all(
-            v.row <= hz.MAX_ROW and v.part & hz.PART_MASK == v.part for s in hurt for v in s.volumes
+            volume.row <= hz.MAX_ROW and volume.part & hz.PART_MASK == volume.part
+            for volume_set in hurt
+            for volume in volume_set.volumes
         )
-        rebuilt = all(_roundtrip(v) for s in sets for v in s.volumes)
-        own = hz.own_set(Space([task, ovl]), ovl, em)
+        rebuilt = all(_roundtrip(volume) for volume_set in sets for volume in volume_set.volumes)
+        own = hz.own_set(Space([task, ovl]), ovl, species)
         ok = bool(hurt) and shape and rebuilt and own is not None
         bad += not ok
-        found = own is not None and own.va in {s.va for s in sets}
+        found = own is not None and own.va in {volume_set.va for volume_set in sets}
         print(
-            f"  em{em:<3d} {len(hurt)} hurtbox set(s)  own "
+            f"  em{species:<3d} {len(hurt)} hurtbox set(s)  own "
             f"{f'0x{own.va:08X} {len(own.volumes):3d} recs' if own else 'NONE'}"
             f"{'' if found else ' (not found by shape)'}  {'ok' if ok else 'FAILED'}"
         )
     grids = hz.all_hitzones(task)
-    blocks = [g for h in grids.values() for g in h.states]
-    pads = all(not any(g.pad) for g in blocks)
+    blocks = [grid for grid_set in grids.values() for grid in grid_set.states]
+    pads = all(not any(grid.pad) for grid in blocks)
     bad += not pads
     print(f"  {len(grids)} species, {len(blocks)} grids, pads {'zero' if pads else 'NOT ZERO'}")
     print("all checks passed" if not bad else f"{bad} problem(s)")
@@ -128,35 +134,38 @@ def hitboxes(args: argparse.Namespace) -> int:
         return _verify_hitboxes(game)
     if args.species is None:
         print("em   tables  attacks  sets  volumes")
-        for em in files.EM_SPECIES:
-            ts = hb.tables(game.em(em))
-            sets = [v for t in ts for v in t.volumes]
+        for species in files.EM_SPECIES:
+            tables = hb.tables(game.species_overlay(species))
+            sets = [volume for table in tables for volume in table.volumes]
             print(
-                f"em{em:<3d} {len(ts):5d}  {sum(len(t.attacks) for t in ts):7d}  {len(sets):4d}"
-                f"  {sum(len(v.volumes) for v in sets):7d}"
+                f"em{species:<3d} {len(tables):5d}  "
+                f"{sum(len(table.attacks) for table in tables):7d}  {len(sets):4d}"
+                f"  {sum(len(volume_set.volumes) for volume_set in sets):7d}"
             )
         return 0
-    ovl = game.em(args.species)
-    ts = hb.tables(ovl)
-    if not ts:
+    ovl = game.species_overlay(args.species)
+    tables = hb.tables(ovl)
+    if not tables:
         print(f"{ovl.name}: no attack table, the overlay never calls the setter")
         return 0
-    primary = hb.primary_table(ts)
-    for t in ts:
-        vt = f"0x{t.volume_table:08X}" if t.volume_table else "-"
+    primary = hb.primary_table(tables)
+    for table in tables:
+        volume_table = f"0x{table.volume_table:08X}" if table.volume_table else "-"
         print(
-            f"handle 0x{t.handle:08X}  records 0x{t.records:08X} x{len(t.attacks)}"
-            f"  volumes {vt} x{len(t.volumes)}{'  (primary)' if t is primary else ''}"
+            f"handle 0x{table.handle:08X}  records 0x{table.records:08X} x{len(table.attacks)}"
+            f"  volumes {volume_table} "
+            f"x{len(table.volumes)}{'  (primary)' if table is primary else ''}"
         )
-        for atk in t.attacks:
+        for atk in table.attacks:
             if not any(atk.raw):
                 continue
-            v = t.volume_for(atk.index)
+            volume_set = table.volume_for(atk.index)
             shapes = (
                 ", ".join(
-                    f"bone{x.bone}{'/cap' if x.capsule else ''} r={x.radius:g}" for x in v.volumes
+                    f"bone{x.bone}{'/cap' if x.capsule else ''} r={x.radius:g}"
+                    for x in volume_set.volumes
                 )
-                if v
+                if volume_set
                 else "(no set)"
             )
             print(
@@ -169,19 +178,20 @@ def hitboxes(args: argparse.Namespace) -> int:
 
 def _verify_hitboxes(game: files.Extracted) -> int:
     bad = 0
-    for em in files.EM_SPECIES:
-        ovl = game.em(em)
+    for species in files.EM_SPECIES:
+        ovl = game.species_overlay(species)
         calls = hb.setter_calls(ovl)
-        ts = hb.tables(ovl)
-        sets = [v for t in ts for v in t.volumes]
-        rebuilt = all(_roundtrip(x) for v in sets for x in v.volumes)
-        ok = rebuilt and (not calls or (bool(ts) and all(t.volumes for t in ts)))
+        tables = hb.tables(ovl)
+        sets = [volume for table in tables for volume in table.volumes]
+        rebuilt = all(_roundtrip(x) for volume_set in sets for x in volume_set.volumes)
+        ok = rebuilt and (not calls or (bool(tables) and all(table.volumes for table in tables)))
         bad += not ok
         state = "ok" if ok else "FAILED"
         if not calls:
             state = "no setter call"
         print(
-            f"  em{em:<3d} {len(ts)} table(s) {sum(len(t.attacks) for t in ts):4d} attacks"
+            f"  em{species:<3d} {len(tables)} table(s) "
+            f"{sum(len(table.attacks) for table in tables):4d} attacks"
             f" {len(sets):3d} sets  {state}"
         )
     print("all checks passed" if not bad else f"{bad} problem(s)")

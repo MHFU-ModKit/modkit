@@ -98,7 +98,7 @@ class GroupsPanel(kit.Panel):
             on=lambda _k: None,
         )
         self.rgba = [
-            kit.integer(tip=f"The colour's {name}, 0 to 255", lo=0, hi=255)
+            kit.integer(tip=f"The colour's {name}, 0 to 255", low=0, high=255)
             for name in ("red", "green", "blue", "alpha")
         ]
         form.row("Texture", self.slot)
@@ -120,8 +120,8 @@ class GroupsPanel(kit.Panel):
 
         more = kit.More(tip="The area's totals, the backdrop's groups and the picked one's place")
         self.details = kit.label(role="muted", selectable=True)
-        for w in (self.summary, self.backdrop, self.details):
-            more.body.addWidget(w)
+        for widget in (self.summary, self.backdrop, self.details):
+            more.body.addWidget(widget)
         lay.addWidget(more)
         lay.addStretch(1)
         self.gate = Gate(page, "see its groups")
@@ -131,11 +131,11 @@ class GroupsPanel(kit.Panel):
 
     def picked(self) -> Key | None:
         """The group the details and the material editor show."""
-        ws = self.ws
-        if ws.selected_group is not None:
-            return ws.selected_group
-        if len(ws.selection.vertices) == 1:
-            return next(iter(ws.selection.vertices))
+        workspace = self.ws
+        if workspace.selected_group is not None:
+            return workspace.selected_group
+        if len(workspace.selection.vertices) == 1:
+            return next(iter(workspace.selection.vertices))
         return None
 
     def _toggle_backdrop(self) -> None:
@@ -144,13 +144,13 @@ class GroupsPanel(kit.Panel):
     def _pick(self, key: object) -> None:
         if not isinstance(key, tuple):
             return
-        ws = self.ws
+        workspace = self.ws
 
         def run() -> None:
-            sc = ws.scene
-            if sc is not None:
-                again = ws.selected_group == key
-                ws.tools.select(Selection(GROUP) if again else Selection.group(sc, key))
+            scene = workspace.scene
+            if scene is not None:
+                again = workspace.selected_group == key
+                workspace.tools.select(Selection(GROUP) if again else Selection.group(scene, key))
 
         self.studio.act("select group", run)()
 
@@ -161,9 +161,9 @@ class GroupsPanel(kit.Panel):
             self.studio.act("frame group", lambda: self._frame(key))()
 
     def _frame(self, key: Key | None = None) -> None:
-        ws, key = self.ws, key or self.picked()
-        if ws.vp is not None and ws.scene is not None and key is not None:
-            ws.vp.camera.frame(Bounds.of(ws.scene.group(*key).positions))
+        workspace, key = self.ws, key or self.picked()
+        if workspace.vp is not None and workspace.scene is not None and key is not None:
+            workspace.vp.camera.frame(Bounds.from_points(workspace.scene.group(*key).positions))
 
     def _hide(self) -> None:
         mesh, key = self.ws.vp.mesh if self.ws.vp else None, self.picked()
@@ -171,100 +171,105 @@ class GroupsPanel(kit.Panel):
             mesh.hide_group(key, not mesh.is_hidden(key))
 
     def _show_all(self) -> None:
-        mesh, sc = self.ws.vp.mesh if self.ws.vp else None, self.ws.scene
-        if mesh is not None and sc is not None:
-            for g in sc.groups:
-                mesh.hide_group(g.key, False)
+        mesh, scene = self.ws.vp.mesh if self.ws.vp else None, self.ws.scene
+        if mesh is not None and scene is not None:
+            for group in scene.groups:
+                mesh.hide_group(group.key, False)
 
     def _apply(self) -> None:
-        ws, key = self.ws, self.picked()
-        sc, sess = ws.scene, ws.session
-        if key is None or sc is None or sess is None:
+        workspace, key = self.ws, self.picked()
+        scene, sess = workspace.scene, workspace.session
+        if key is None or scene is None or sess is None:
             return
-        g = sc.group(*key)
-        if g.material is None:
+        group = scene.group(*key)
+        if group.material is None:
             return
-        mat = sc.materials[g.sub][g.material]
-        rgba = [b.value() for b in self.rgba]
+        mat = scene.materials[group.sub][group.material]
+        rgba = [spin.value() for spin in self.rgba]
         slot = self.slot.currentData()
         texture = int(slot) if slot is not None else None
-        ws.do(
+        workspace.perform(
             "material",
             sess.set_material,
             key,
-            texture=texture if texture != g.texture else None,
+            texture=texture if texture != group.texture else None,
             rgba=rgba if rgba != rgba_of(mat.color) else None,
         )
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws):
+        workspace = self.ws
+        if not self.gate.check(workspace):
             return
-        sc, vp = ws.scene, ws.vp
-        if vp is None or vp.mesh is None or sc is None:
+        scene, viewport = workspace.scene, workspace.vp
+        if viewport is None or viewport.mesh is None or scene is None:
             self.gate.need("No view yet", "The area shows here once the 3D view is up.")
             return
-        mesh = vp.mesh
-        t, p = sc.terrain, sc.props
-        budget = sum(g.budget.triangles for g in sc.groups)
+        mesh = viewport.mesh
+        terrain, props = scene.terrain, scene.props
+        budget = sum(group.budget.triangles for group in scene.groups)
         self.summary.setText(
-            f"Model: {count(len(t), 'group')}, {count(sum(g.n_faces for g in t), 'triangle')}."
-            f" Second model: {count(len(p), 'group')},"
-            f" {count(sum(g.n_faces for g in p), 'triangle')}.\nCan draw {budget} triangles."
+            f"Model: {count(len(terrain), 'group')}, "
+            f"{count(sum(group.n_faces for group in terrain), 'triangle')}."
+            f" Second model: {count(len(props), 'group')},"
+            f" {count(sum(group.n_faces for group in props), 'triangle')}.\nCan draw {budget} "
+            "triangles."
         )
         kit.put(self.backdrop, self.show_backdrop)
-        shown = [g for g in sc.groups if self.show_backdrop or not g.backdrop]
-        rows = [_row(g, mesh.is_hidden(g.key)) for g in shown]
-        self.table.set_rows(rows, [g.key for g in shown], tips=[r[0] for r in rows])
+        shown = [group for group in scene.groups if self.show_backdrop or not group.backdrop]
+        rows = [_row(group, mesh.is_hidden(group.key)) for group in shown]
+        self.table.set_rows(rows, [group.key for group in shown], tips=[row[0] for row in rows])
         key = self.picked()
         self.table.select_data(key)
         self.frame.setEnabled(key is not None)
         self.hide_button.setEnabled(key is not None)
         hidden = key is not None and mesh.is_hidden(key)
         self.hide_button.setText("Show" if hidden else "Hide")
-        self.show_all.setEnabled(any(mesh.is_hidden(g.key) for g in sc.groups))
+        self.show_all.setEnabled(any(mesh.is_hidden(group.key) for group in scene.groups))
         self.material.setVisible(key is not None)
         self.hint.setVisible(key is None)
         self.details.setVisible(key is not None)
         if key is None:
             self.hint.setText("Click a group in the list, or pick Groups (1) and click the view.")
             return
-        g = sc.group(*key)
-        lo, hi = g.bounds()
-        tex = "none" if g.untextured else g.texture
+        group = scene.group(*key)
+        low, high = group.bounds()
+        tex = "none" if group.untextured else group.texture
         self.details.setText(
-            f"{g.label}: material {g.material}, texture slot {tex},"
-            f" {count(g.n_components, 'object')}.\nx {lo[0]:.0f}..{hi[0]:.0f}"
-            f"  y {lo[1]:.0f}..{hi[1]:.0f}  z {lo[2]:.0f}..{hi[2]:.0f}"
+            f"{group.label}: material {group.material}, texture slot {tex},"
+            f" {count(group.n_components, 'object')}.\nx {low[0]:.0f}..{high[0]:.0f}"
+            f"  y {low[1]:.0f}..{high[1]:.0f}  z {low[2]:.0f}..{high[2]:.0f}"
         )
-        self._sync_material(g)
+        self._sync_material(group)
 
-    def _sync_material(self, g: MeshGroup) -> None:
-        ws, sc = self.ws, self.ws.scene
-        assert sc is not None and ws.session is not None
-        editable = g.material is not None
-        for w in (self.slot, *self.rgba, self.apply):
-            w.setEnabled(editable)
+    def _sync_material(self, group: MeshGroup) -> None:
+        workspace, scene = self.ws, self.ws.scene
+        assert scene is not None and workspace.session is not None
+        editable = group.material is not None
+        for widget in (self.slot, *self.rgba, self.apply):
+            widget.setEnabled(editable)
         self.unresolved.setVisible(not editable)
-        slots = [(str(t.index), f"slot {t.index} ({t.width} x {t.height})") for t in sc.textures]
+        slots = [
+            (str(texture.index), f"slot {texture.index} ({texture.width} x {texture.height})")
+            for texture in scene.textures
+        ]
         kit.refill(self.slot, slots)
-        if g.material is None:
+        if group.material is None:
             self.shared.setVisible(False)
             return
-        color = sc.materials[g.sub][g.material].color
-        seed = (g.key, g.texture, color)
+        color = scene.materials[group.sub][group.material].color
+        seed = (group.key, group.texture, color)
         if seed != self._seed:
             self._seed = seed
-            kit.refill(self.slot, slots, str(g.texture if g.texture is not None else 0))
-            for box, v in zip(self.rgba, rgba_of(color), strict=True):
-                kit.put(box, v)
-        sharers = ws.session.material_sharers(g.key)
-        names = ", ".join(group_name(k) for k in sharers)
+            kit.refill(self.slot, slots, str(group.texture if group.texture is not None else 0))
+            for box, value in zip(self.rgba, rgba_of(color), strict=True):
+                kit.put(box, value)
+        sharers = workspace.session.material_sharers(group.key)
+        names = ", ".join(group_name(key) for key in sharers)
         self.shared.setText(f"Shared with {names}: they change too." if sharers else "")
         self.shared.setVisible(bool(sharers))
 
 
-def _row(g: MeshGroup, hidden: bool) -> list[str]:
-    name = g.label + (" (far)" if g.backdrop else "") + (" (hidden)" if hidden else "")
-    tex = "none" if g.untextured else ("?" if g.texture is None else str(g.texture))
-    return [name, tex, str(g.n_faces), str(g.n_components)]
+def _row(group: MeshGroup, hidden: bool) -> list[str]:
+    name = group.label + (" (far)" if group.backdrop else "") + (" (hidden)" if hidden else "")
+    tex = "none" if group.untextured else ("?" if group.texture is None else str(group.texture))
+    return [name, tex, str(group.n_faces), str(group.n_components)]

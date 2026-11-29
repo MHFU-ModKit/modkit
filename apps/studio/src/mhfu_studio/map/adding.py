@@ -28,8 +28,8 @@ SOLIDS: tuple[bool | str | None, ...] = (None, "box", True)
 class AddForm:
     """The Add panel's values; the workspace keeps them, so a panel can come and go."""
 
-    def __init__(self, ws: MapWorkspace) -> None:
-        self.ws = ws
+    def __init__(self, workspace: MapWorkspace) -> None:
+        self.ws = workspace
         #: indices into KINDS, PLACES, UV_MODES and SOLIDS
         self.shape = 0
         self.at_mode = 0
@@ -57,12 +57,12 @@ class AddForm:
 
     def placement(self) -> Array:
         """The selection's bottom centre, the last click, or the typed point."""
-        ws = self.ws
-        if self.at_mode == 0 and not ws.selection.empty and ws.scene is not None:
-            lo, hi = ws.selection.bounds(ws.scene)
-            return np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2], np.float64)
-        if self.at_mode == 1 and ws.tools.last_pick is not None:
-            return np.asarray(ws.tools.last_pick.point, np.float64)
+        workspace = self.ws
+        if self.at_mode == 0 and not workspace.selection.empty and workspace.scene is not None:
+            low, high = workspace.selection.bounds(workspace.scene)
+            return np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2], np.float64)
+        if self.at_mode == 1 and workspace.tools.last_pick is not None:
+            return np.asarray(workspace.tools.last_pick.point, np.float64)
         return np.asarray(self.at, np.float64)
 
     def shape_args(self, kind: str) -> dict[str, Any]:
@@ -78,97 +78,101 @@ class AddForm:
 
     def target(self) -> MeshGroup | None:
         """The group it goes into."""
-        sc = self.ws.scene
-        if sc is None or not sc.groups:
+        scene = self.ws.scene
+        if scene is None or not scene.groups:
             return None
-        return sc.groups[max(0, min(self.group, len(sc.groups) - 1))]
+        return scene.groups[max(0, min(self.group, len(scene.groups) - 1))]
 
     def sacrifice(self) -> Selection | None:
         """The selected objects whose primitives the shape may take."""
-        g, sel = self.target(), self.ws.selection
-        if g is None or not self.replace or self.kind == COPY or g.key not in sel.vertices:
+        group, sel = self.target(), self.ws.selection
+        if group is None or not self.replace or self.kind == COPY or group.key not in sel.vertices:
             return None
         return sel
 
     def needs(self) -> int:
         """Triangles the shape or the copy has."""
-        sc = self.ws.scene
+        scene = self.ws.scene
         if self.kind == COPY:
-            return self.ws.selection.n_faces(sc) if sc is not None else 0
+            return self.ws.selection.n_faces(scene) if scene is not None else 0
         return shapes.triangle_count(self.kind, **self.shape_args(self.kind))
 
     def capacity(self) -> tuple[int, int]:
         """Triangles that fit: with the sacrifice, and in free primitives alone."""
-        g, sess = self.target(), self.ws.session
-        if g is None or sess is None:
+        group, sess = self.target(), self.ws.session
+        if group is None or sess is None:
             return 0, 0
-        return sess.capacity(g.key, self.sacrifice()), sess.capacity(g.key, None)
+        return sess.capacity(group.key, self.sacrifice()), sess.capacity(group.key, None)
 
     def add(self) -> Selection | None:
         """Writes the shape into the document's assets/ and packs it; the new object, or None
         with `message` saying why not."""
-        ws = self.ws
-        sc, sess, g = ws.scene, ws.session, self.target()
-        if sc is None or sess is None or g is None:
+        workspace = self.ws
+        scene, sess, group = workspace.scene, workspace.session, self.target()
+        if scene is None or sess is None or group is None:
             return None
         if sess.base_dir is None:
             self.message = "save the document first (File > Save): the shape goes into its assets/"
             return None
-        kind, at = self.kind, tuple(self.placement())
+        kind, position = self.kind, tuple(self.placement())
         try:
             if kind in ("cylinder", "sphere"):
-                v, t, uv = shapes.make(kind, at=at, **self.shape_args(kind))
+                vertices, triangles, uvs = shapes.make(
+                    kind, position=position, **self.shape_args(kind)
+                )
                 stem = kind
             elif kind != COPY:
-                v, t, uv = shapes.make(kind, at=at, rotate_y=self.rotate, **self.shape_args(kind))
+                vertices, triangles, uvs = shapes.make(
+                    kind, position=position, rotate_y=self.rotate, **self.shape_args(kind)
+                )
                 stem = kind
             else:
-                if ws.selection.empty:
+                if workspace.selection.empty:
                     self.message = "nothing selected to copy"
                     return None
-                k = next(iter(ws.selection.vertices))
-                ids = ws.selection.vertices[k]
-                v, t, uv = shapes.from_group(
-                    sc, k, ids, at=at, scale=self.copy_scale, rotate_y=self.rotate
+                key = next(iter(workspace.selection.vertices))
+                ids = workspace.selection.vertices[key]
+                vertices, triangles, uvs = shapes.from_group(
+                    scene, key, ids, position=position, scale=self.copy_scale, rotate_y=self.rotate
                 )
-                stem = f"copy_g{k[1]}"
-        except (KeyError, ValueError) as e:
-            self.message = f"shape: {e}"
+                stem = f"copy_g{key[1]}"
+        except (KeyError, ValueError) as error:
+            self.message = f"shape: {error}"
             return None
         name = shapes.next_asset_name(sess.base_dir, stem)
-        shapes.write_obj(sess.base_dir / name, v, t, uv, stem)
+        shapes.write_obj(sess.base_dir / name, vertices, triangles, uvs, stem)
         try:
             new = sess.add_mesh(
-                g.key,
+                group.key,
                 name,
-                len(t),
+                len(triangles),
                 sacrifice=self.sacrifice(),
                 uv=UV_MODES[self.uv],
                 colour=self._colour(),
                 solid=SOLIDS[self.solid],
             )
-        except EditError as e:
-            self.message = f"refused: {e}"
+        except EditError as error:
+            self.message = f"refused: {error}"
             (sess.base_dir / name).unlink(missing_ok=True)
             return None
-        self.message = f"added {Path(name).name} ({len(t)} triangles) into {g.label}"
+        self.message = f"added {Path(name).name} ({len(triangles)} triangles) into {group.label}"
         warnings = sess.warnings()
         if warnings:
             self.message += "   [!] " + warnings[0]
-        ws.after_commit(sess.ops[-1:])
-        ws.tools.kind = OBJECT
-        ws.tools.select(new)
+        workspace.after_commit(sess.ops[-1:])
+        workspace.tools.kind = OBJECT
+        workspace.tools.select(new)
         return new
 
     def _colour(self) -> list[int] | None:
         """The selection's mean vertex colour, when asked for and there is one."""
-        ws = self.ws
-        if not self.colour or ws.selection.empty or ws.scene is None:
+        workspace = self.ws
+        if not self.colour or workspace.selection.empty or workspace.scene is None:
             return None
-        sc = ws.scene
+        scene = workspace.scene
         cols = [
-            cs[ids]
-            for k, ids in ws.selection.vertices.items()
-            if (cs := sc.group(*k).colours) is not None
+            colours[ids]
+            for key, ids in workspace.selection.vertices.items()
+            if (colours := scene.group(*key).colours) is not None
         ]
         return [int(x) for x in np.concatenate(cols).mean(0).round()] if cols else None

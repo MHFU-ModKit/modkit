@@ -15,17 +15,19 @@ if TYPE_CHECKING:
 
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="mhfu", description="Monster Hunter Freedom Unite (EU).")
-    sub = ap.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    for module in sorted(m.name for m in pkgutil.iter_modules(__path__)):
+    arg_parser = argparse.ArgumentParser(
+        prog="mhfu", description="Monster Hunter Freedom Unite (EU)."
+    )
+    sub = arg_parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    for module in sorted(module_info.name for module_info in pkgutil.iter_modules(__path__)):
         import_module(f"{__name__}.{module}").register(sub)
-    return ap
+    return arg_parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return int(args.run(args) or 0)
-    except (FileNotFoundError, ValueError) as e:
-        print(f"mhfu {args.command}: {e}", file=sys.stderr)
+    except (FileNotFoundError, ValueError) as error:
+        print(f"mhfu {args.command}: {error}", file=sys.stderr)
         return 1

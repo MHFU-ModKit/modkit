@@ -45,34 +45,39 @@ def what_of(table: str, key: str | int) -> str:
 
 
 def rename(
-    parent: QWidget, ws: MonsterWorkspace, studio: Studio, row: int, table: str, key: str | int
+    parent: QWidget,
+    workspace: MonsterWorkspace,
+    studio: Studio,
+    row: int,
+    table: str,
+    key: str | int,
 ) -> None:
     """Asks for the name of a routine, a variable or a distance range of `row`'s script and puts
     it in the brain file, one undo step; Cancel, or the same name, changes nothing."""
-    w = ws.brain_words(row)
+    words = workspace.brain_words(row)
     if table == ROUTINE:
-        current = w.routines.get(str(key), "")
+        current = words.routines.get(str(key), "")
     else:
-        current = (w.vars if table == VARS else w.ranges).get(int(key), "")
+        current = (words.vars if table == VARS else words.ranges).get(int(key), "")
     got = ask_name(parent, what_of(table, key), current)
     if got is None or got.strip() == current:
         return
     if table == ROUTINE:
-        g = be.rename_routine(str(key), got)
+        gesture = be.rename_routine(str(key), got)
     elif table == VARS:
-        g = be.name_var(int(key), got)
+        gesture = be.name_var(int(key), got)
     else:
-        g = be.name_range(int(key), got)
-    studio.act(g.label, lambda: ws.edit_brain(g, row))()
+        gesture = be.name_range(int(key), got)
+    studio.act(gesture.label, lambda: workspace.edit_brain(gesture, row))()
 
 
-def var_tip(v: Var) -> str:
-    where = "a byte of the monster" if v.number in BYTE else "species code, no byte"
+def var_tip(variable: Var) -> str:
+    where = "a byte of the monster" if variable.number in BYTE else "species code, no byte"
     return "\n".join(
         [
-            f"Variable {v.number}, {where}",
-            MEANING[v.kind].capitalize(),
-            *v.reasons,
+            f"Variable {variable.number}, {where}",
+            MEANING[variable.kind].capitalize(),
+            *variable.reasons,
             "Double-click to name it",
         ]
     )
@@ -91,13 +96,16 @@ def kind_ink(kind: Kind) -> QColor | None:
             return None
 
 
-def range_tip(k: int, words: cat.Words) -> str:
-    sets = [", ".join("skipped" if v < 0 else f"{v:g}" for v in s) for s in words.limits]
+def range_tip(range_index: int, words: cat.Words) -> str:
+    sets = [
+        ", ".join("skipped" if limit < 0 else f"{limit:g}" for limit in range_limits)
+        for range_limits in words.limits
+    ]
     limits = f"Limits, set 0: {sets[0]}; set 1: {sets[1]}" if len(sets) == 2 else "Limits unknown"
     what = (
         "Farther than the last limit, or no target"
-        if k == cat.BEYOND
-        else f"Within limit {k} of the set in use"
+        if range_index == cat.BEYOND
+        else f"Within limit {range_index} of the set in use"
     )
     return (
         f"{what}. {limits} (the species' own; set 0 at spawn, its code may switch to set 1)."
@@ -127,7 +135,7 @@ class Names(QTreeWidget):
         self.setRootIsDecorated(False)
         head = self.header()
         head.setStretchLastSection(False)
-        for c, mode in enumerate(
+        for column, mode in enumerate(
             (
                 QHeaderView.ResizeMode.Fixed,
                 QHeaderView.ResizeMode.Stretch,
@@ -135,7 +143,7 @@ class Names(QTreeWidget):
                 QHeaderView.ResizeMode.Fixed,
             )
         ):
-            head.setSectionResizeMode(c, mode)
+            head.setSectionResizeMode(column, mode)
         self.itemActivated.connect(self._ask)
         self._shown: tuple[cat.Words, brain.Uses] | None = None
 
@@ -161,29 +169,34 @@ class Names(QTreeWidget):
             top.setFont(0, font)
             self.addTopLevelItem(top)
             top.setFirstColumnSpanned(True)  # only once it is in the tree
-            for k in keys:
+            for key in keys:
                 if table == VARS:
-                    v = uses.vars[k]
+                    variable = uses.vars[key]
                     cells = [
-                        f"var {k}",
-                        words.vars.get(k, ""),
-                        f"×{v.uses}" if v.uses else "",
-                        v.kind.value,
+                        f"var {key}",
+                        words.vars.get(key, ""),
+                        f"×{variable.uses}" if variable.uses else "",
+                        variable.kind.value,
                     ]
-                    tip, ink = var_tip(v), kind_ink(v.kind)
+                    tip, ink = var_tip(variable), kind_ink(variable.kind)
                 else:
-                    cells = [plain.bucket(k - 1, k == cat.BEYOND), words.ranges.get(k, ""), "", ""]
-                    tip = range_tip(k, words)
+                    cells = [
+                        plain.bucket(key - 1, key == cat.BEYOND),
+                        words.ranges.get(key, ""),
+                        "",
+                        "",
+                    ]
+                    tip = range_tip(key, words)
                     ink = None if uses.ranges else theme.text(muted=True)
                 row = QTreeWidgetItem(cells)
-                row.setData(0, self.KEY, (table, k))
-                for c in range(4):
-                    row.setToolTip(c, tip)
+                row.setData(0, self.KEY, (table, key))
+                for column in range(4):
+                    row.setToolTip(column, tip)
                     if ink is not None:
-                        row.setForeground(c, ink)
+                        row.setForeground(column, ink)
                 top.addChild(row)
                 rows.append(row)
-                if (table, k) == here:
+                if (table, key) == here:
                     self.setCurrentItem(row)
         self.expandAll()
         self._fit(rows)
@@ -192,10 +205,10 @@ class Names(QTreeWidget):
     def _fit(self, rows: list[QTreeWidgetItem]) -> None:
         """The number, count and kind columns as wide as their rows; a group's title spans them
         all, so it is not measured."""
-        fm = self.fontMetrics()
-        for c, pad in ((0, self.indentation() + 12), (2, 8), (3, 8)):
-            room = max((fm.horizontalAdvance(r.text(c)) for r in rows), default=0)
-            self.header().resizeSection(c, room + pad)
+        metrics = self.fontMetrics()
+        for column, pad in ((0, self.indentation() + 12), (2, 8), (3, 8)):
+            room = max((metrics.horizontalAdvance(item.text(column)) for item in rows), default=0)
+            self.header().resizeSection(column, room + pad)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_F2:

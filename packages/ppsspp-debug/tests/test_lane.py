@@ -69,7 +69,7 @@ def test_processes_are_found_by_their_game_image(tmp_path):
         deadline = time.monotonic() + 5
         while not lane.processes() and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert [p.pid for p in lane.processes()] == [proc.pid]
+        assert [process.pid for process in lane.processes()] == [proc.pid]
         assert lane.stop() == 1
     finally:
         proc.kill()
@@ -83,7 +83,7 @@ def test_lane_processes_are_not_free_emulators(monkeypatch, tmp_path):
     monkeypatch.setattr(launch, "LANES", tmp_path / "lanes")
     assert launch._in_lane(["PPSSPPSDL", str(tmp_path / "lanes/1/game.iso")])
     assert not launch._in_lane(["PPSSPPSDL", str(tmp_path / "game.iso")])
-    assert all(p.pid for p in emulators())
+    assert all(process.pid for process in emulators())
 
 
 def test_hide_without_osascript(monkeypatch):

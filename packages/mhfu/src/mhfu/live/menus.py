@@ -44,14 +44,14 @@ class Menu:
     up: Button = "up"
     down: Button = "down"
 
-    def row(self, s: Session) -> int:
-        return self.read(s.game)
+    def row(self, session: Session) -> int:
+        return self.read(session.game)
 
-    def row_count(self, s: Session) -> int:
-        n = self.count(s.game) if self.count else len(self.rows)
-        if n <= 0:
-            raise ValueError(f"{self.name} reports {n} rows; is it open?")
-        return n
+    def row_count(self, session: Session) -> int:
+        count = self.count(session.game) if self.count else len(self.rows)
+        if count <= 0:
+            raise ValueError(f"{self.name} reports {count} rows; is it open?")
+        return count
 
     def index(self, target: int | str) -> int:
         if isinstance(target, int):
@@ -62,20 +62,22 @@ class Menu:
             raise KeyError(f"{self.name} has no row {target!r}; rows: {self.rows}") from None
 
     def goto(
-        self, s: Session, target: int | str, timeout: float = 15.0, window: float = 0.5
+        self, session: Session, target: int | str, timeout: float = 15.0, window: float = 0.5
     ) -> None:
         """Move the cursor to `target`, a row index or name; each press gets `window` s to land."""
-        want, rows = self.index(target), self.row_count(s)
+        want, rows = self.index(target), self.row_count(session)
         if not 0 <= want < rows:
             raise ValueError(f"{self.name}: row {want} is outside 0..{rows - 1}")
-        deadline = s.now() + timeout
+        deadline = session.now() + timeout
         ignored = 0
-        while (row := self.row(s)) != want:
-            if s.now() >= deadline:
+        while (row := self.row(session)) != want:
+            if session.now() >= deadline:
                 raise TimeoutError(f"{self.name}: cursor on row {row}, not {want}, at {timeout:g}s")
-            s.press(self._button(row, want, rows), PRESS_FRAMES)
+            session.press(self._button(row, want, rows), PRESS_FRAMES)
             try:
-                s.wait(lambda: self.row(s) != row, window, f"{self.name} cursor to move")
+                session.wait(
+                    lambda: self.row(session) != row, window, f"{self.name} cursor to move"
+                )
                 ignored = 0
             except TimeoutError:
                 ignored += 1

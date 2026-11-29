@@ -30,7 +30,16 @@ from mhfu.em.script.catalogue import Pairs
 from mhfu.em.script.check import Finding, is_terminal
 from mhfu.em.script.edit import EditError
 from mhfu.em.script.editset import Anchor, Applied, EditSet, Insert, NodeEdit
-from mhfu.em.script.opcodes import BY_NAME, FIRST_DEEP, LISTS, Op, Operand, Shape, operands, slot
+from mhfu.em.script.opcodes import (
+    BY_NAME,
+    FIRST_DEEP,
+    LISTS,
+    Opcode,
+    Operand,
+    Shape,
+    operands,
+    slot,
+)
 from mhfu.stage import row_name
 
 from mhfu_studio.monster import brain
@@ -122,64 +131,69 @@ class Gesture:
     label: str
     """The undo step's name."""
 
-    def edit(self, bf: BrainFile, row: int, lift: ir.Program) -> None:
-        """Change `bf`: the row's edit set is made when there is none, dropped when the change
-        nets to nothing, and kept pruned. EditError refuses; `bf` is as it was then."""
+    def edit(self, brain_file: BrainFile, row: int, lift: ir.Program) -> None:
+        """Change `brain_file`: the row's edit set is made when there is none, dropped when the
+        change nets to nothing, and kept pruned. EditError refuses; `brain_file` is as it was
+        then."""
         if lift.row != row:
             raise EditError(f"the lift is row {lift.row}'s, not row {row}'s")
-        old = bf.edits(row)
+        old = brain_file.edits(row)
         if old is not None and old.build.lower() != lift.sha1:
             raise EditError("the edits in the file are for another build of the game")
-        es = _open(old, lift)
-        cx = _Cx(lift, es)
-        names = cx.tagged()
-        self.change(cx)
-        _renumber(cx, names)
-        _anchor_later(cx)
-        _tidy(es)
-        _verify(lift, cx.findings, es)
-        _store(bf, old, es)
+        edit_set = _open(old, lift)
+        context = _Context(lift, edit_set)
+        names = context.tagged()
+        self.change(context)
+        _renumber(context, names)
+        _anchor_later(context)
+        _tidy(edit_set)
+        _verify(lift, context.findings, edit_set)
+        _store(brain_file, old, edit_set)
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, context: _Context) -> None:
         raise NotImplementedError
 
 
 def _open(old: EditSet | None, lift: ir.Program) -> EditSet:
     """A copy of the row's edits, in the ids of `lift`'s row."""
     if old is None:
-        return EditSet.of(lift)
+        return EditSet.from_lift(lift)
     return old.retarget(lift.row) if old.row != lift.row else old.copy()
 
 
-def _store(bf: BrainFile, old: EditSet | None, es: EditSet) -> None:
-    if old is not None and old.row != es.row:
-        es = es.retarget(old.row)
+def _store(brain_file: BrainFile, old: EditSet | None, edit_set: EditSet) -> None:
+    if old is not None and old.row != edit_set.row:
+        edit_set = edit_set.retarget(old.row)
     if old is not None:
-        es.also = list(old.also)
-    if es.is_empty() and not (es.names or es.notes):
+        edit_set.also = list(old.also)
+    if edit_set.is_empty() and not (edit_set.names or edit_set.notes):
         if old is not None:
-            bf.rows.pop(old.row, None)
+            brain_file.rows.pop(old.row, None)
         return
-    bf.put(es)
+    brain_file.put(edit_set)
 
 
-def _tidy(es: EditSet) -> None:
-    es.prune()
-    es.inserts = {k: v for k, v in es.inserts.items() if v.nodes or v.arm is not None}
+def _tidy(edit_set: EditSet) -> None:
+    edit_set.prune()
+    edit_set.inserts = {
+        key: value
+        for key, value in edit_set.inserts.items()
+        if value.nodes or value.arm is not None
+    }
 
 
-def _key(f: Finding) -> tuple[str, str]:
-    return f.code, f.text
+def _key(finding: Finding) -> tuple[str, str]:
+    return finding.code, finding.text
 
 
-def _verify(lift: ir.Program, was: Sequence[Finding], es: EditSet) -> None:
+def _verify(lift: ir.Program, was: Sequence[Finding], edit_set: EditSet) -> None:
     """Refuse a change `apply` finds fault with: a bad operand, a lost anchor, arms that break
     their block's rules. Faults the edits had already (`was`) are not the gesture's."""
-    known = {_key(f) for f in was if f.level == "error"}
-    got = _applied(lift, es)
-    for f in got.findings:
-        if f.level == "error" and _key(f) not in known:
-            text = f.text.removeprefix(f"{f.node}: ") if f.node else f.text
+    known = {_key(finding) for finding in was if finding.level == "error"}
+    got = _applied(lift, edit_set)
+    for finding in got.findings:
+        if finding.level == "error" and _key(finding) not in known:
+            text = finding.text.removeprefix(f"{finding.node}: ") if finding.node else finding.text
             raise EditError(text)
 
 
@@ -188,13 +202,13 @@ _VIEW: list[tuple[ir.Program, EditSet, Applied]] = []
 program the next gesture starts from."""
 
 
-def _applied(lift: ir.Program, es: EditSet) -> Applied:
-    if es.is_empty():
+def _applied(lift: ir.Program, edit_set: EditSet) -> Applied:
+    if edit_set.is_empty():
         return Applied(lift)
-    if _VIEW and _VIEW[0][0] is lift and _VIEW[0][1] == es:
+    if _VIEW and _VIEW[0][0] is lift and _VIEW[0][1] == edit_set:
         return _VIEW[0][2]
-    got = editset.apply(lift, es)
-    _VIEW[:] = [(lift, es.copy(), got)]
+    got = editset.apply(lift, edit_set)
+    _VIEW[:] = [(lift, edit_set.copy(), got)]
     return got
 
 
@@ -202,27 +216,27 @@ def _applied(lift: ir.Program, es: EditSet) -> Applied:
 
 
 @dataclass(frozen=True)
-class _It:
+class _Item:
     """A node in a scope's list: a game node (`obj` None) or a node of new code."""
 
     id: str
     obj: ir.Node | None = None
 
 
-def _list_of(p: ir.Program, index: ir.Index, ref: str) -> list[ir.Node]:
-    for it in p.items:
-        if isinstance(it, ir.Routine) and it.name == ref:
-            return it.body
+def _list_of(program: ir.Program, index: ir.Index, ref: str) -> list[ir.Node]:
+    for item in program.items:
+        if isinstance(item, ir.Routine) and item.name == ref:
+            return item.body
     try:
-        n = index.node(ref)
+        node = index.node(ref)
     except KeyError:
         raise EditError(f"no routine or node {ref}") from None
-    if isinstance(n, ir.Arm):
-        return n.body
-    if isinstance(n, ir.Block):
-        if n.op.shape in _BLOCK_HEADS:
-            return n.head
-        raise EditError(f"{cat.title(n)} has no then-branch; name one of its arms")
+    if isinstance(node, ir.Arm):
+        return node.body
+    if isinstance(node, ir.Block):
+        if node.op.shape in _BLOCK_HEADS:
+            return node.head
+        raise EditError(f"{cat.title(node)} has no then-branch; name one of its arms")
     raise EditError(f"{ref} is an instruction, with no place inside")
 
 
@@ -248,15 +262,15 @@ def _native(lift: ir.Program) -> ir.Index:
     return _LAST[0][1]
 
 
-class _Cx:
+class _Context:
     """What a gesture works on: the edit set it changes, and the program those edits made when
     the gesture began. Never write to that program: it shares its nodes with the lift."""
 
-    def __init__(self, lift: ir.Program, es: EditSet) -> None:
-        self.lift, self.es = lift, es
+    def __init__(self, lift: ir.Program, edit_set: EditSet) -> None:
+        self.lift, self.es = lift, edit_set
         self.native = _native(lift)
-        self.routines = {r.name for r in lift.routines()}
-        got = _applied(lift, es)
+        self.routines = {routine.name for routine in lift.routines()}
+        got = _applied(lift, edit_set)
         self.findings = got.findings
         self.later: list[tuple[str, str | ir.Located | None, _Scope]] = []
         """Game nodes to move after what stands before them in a scope of new code, once the ids
@@ -266,32 +280,32 @@ class _Cx:
         self.scopes: dict[int, str] = {}
         self.blocks: dict[str, ir.Block] = {}
         """The block of each arm, by the arm's id."""
-        for r in self.program.routines():
-            self.scopes[id(r.body)] = r.name
-            self._scan(r.body)
+        for routine in self.program.routines():
+            self.scopes[id(routine.body)] = routine.name
+            self._scan(routine.body)
 
     def _scan(self, nodes: Sequence[ir.Node]) -> None:
-        for n in nodes:
-            if isinstance(n, ir.Block):
-                if n.op.shape in _BLOCK_HEADS:
-                    self.scopes[id(n.head)] = n.id
-                self._scan(n.head)
-                for a in n.arms:
-                    self.scopes[id(a.body)] = a.id
-                    self.blocks[a.id] = n
-                    self._scan(a.body)
+        for node in nodes:
+            if isinstance(node, ir.Block):
+                if node.op.shape in _BLOCK_HEADS:
+                    self.scopes[id(node.head)] = node.id
+                self._scan(node.head)
+                for arm in node.arms:
+                    self.scopes[id(arm.body)] = arm.id
+                    self.blocks[arm.id] = node
+                    self._scan(arm.body)
 
-    def at(self, ref: str) -> ir.Located:
+    def locate(self, ref: str) -> ir.Located:
         try:
             return self.index.node(ref)
         except KeyError:
             raise EditError(f"no node {ref}") from None
 
     def node(self, ref: str) -> ir.Node:
-        n = self.at(ref)
-        if isinstance(n, ir.Arm):
+        node = self.locate(ref)
+        if isinstance(node, ir.Arm):
             raise EditError(f"{ref} is an arm, not a node")
-        return n
+        return node
 
     def scope_of(self, ref: str) -> str:
         """The scope whose list holds the node `ref`."""
@@ -307,28 +321,28 @@ class _Cx:
         out: dict[str, ir.Located] = {}
         for key, ins in self.es.inserts.items():
             top: list[ir.Located] = [ins.arm] if ins.arm is not None else list(ins.nodes)
-            for i, x in enumerate(edit.everything(top)):
-                out[f"{key}.{i}"] = x
+            for position, x in enumerate(edit.everything(top)):
+                out[f"{key}.{position}"] = x
         for name, body in self.es.routines.items():
-            for i, x in enumerate(edit.everything(body)):
-                out[f"{name}.{i}"] = x
+            for position, x in enumerate(edit.everything(body)):
+                out[f"{name}.{position}"] = x
         return out
 
     def tagged(self) -> dict[int, tuple[ir.Located, str]]:
         """`table` by the `id()` of the node, which keeps it in the dict."""
         return {id(x): (x, ident) for ident, x in self.table().items()}
 
-    def items(self, ref: str) -> list[_It]:
+    def items(self, ref: str) -> list[_Item]:
         objs = self.table()
         out = []
-        for n in _list_of(self.program, self.index, ref):
-            o = objs.get(n.id)
-            out.append(_It(n.id, o if isinstance(o, ir.Insn | ir.Block) else None))
+        for node in _list_of(self.program, self.index, ref):
+            obj = objs.get(node.id)
+            out.append(_Item(node.id, obj if isinstance(obj, ir.Insn | ir.Block) else None))
         return out
 
     def inside(self, ref: str) -> set[str]:
         """The ids of a node or arm and all it holds, as the program has them."""
-        return {x.id for x in edit.everything([self.at(ref)]) if x.id}
+        return {x.id for x in edit.everything([self.locate(ref)]) if x.id}
 
     def below(self, ref: str) -> set[str]:
         """The same in the game's own program."""
@@ -357,22 +371,24 @@ class _Cx:
         then-branch or body, or a new arm's body."""
         if ref in self.es.routines:
             return self.es.routines[ref]
-        n = self.code(ref)
-        if isinstance(n, ir.Arm):
-            return n.body
-        if isinstance(n, ir.Block) and n.op.shape in _BLOCK_HEADS:
-            return n.head
+        node = self.code(ref)
+        if isinstance(node, ir.Arm):
+            return node.body
+        if isinstance(node, ir.Block) and node.op.shape in _BLOCK_HEADS:
+            return node.head
         raise EditError(f"{ref} has no place inside")
 
     def plain(self, ref: str, movers: Collection[str]) -> list[str]:
         """The game's nodes a scope holds when `movers` are not moved: the order a move is
         measured against. Moves of what holds the scope stay, or it might not be there."""
-        es = self.es.copy()
+        edit_set = self.es.copy()
         for nid in movers:
-            if nid in es.nodes:
-                es.nodes[nid].move = None
-        p = editset.apply(self.lift, es).program
-        return [n.id for n in _list_of(p, ir.Index(p), ref) if n.id in self.native]
+            if nid in edit_set.nodes:
+                edit_set.nodes[nid].move = None
+        program = editset.apply(self.lift, edit_set).program
+        return [
+            node.id for node in _list_of(program, ir.Index(program), ref) if node.id in self.native
+        ]
 
 
 # ---- arranging a scope's list
@@ -380,17 +396,17 @@ class _Cx:
 
 def _keep(seq: Sequence[tuple[int, int]]) -> set[int]:
     """The indexes of a rising run of the ranks in `seq` that weighs most, `(rank, weight)`."""
-    best = [w for _, w in seq]
+    best = [weight for _, weight in seq]
     prev = [-1] * len(seq)
-    for i, (rank, w) in enumerate(seq):
-        for j in range(i):
-            if seq[j][0] < rank and best[j] + w > best[i]:
-                best[i], prev[i] = best[j] + w, j
+    for index, (rank, weight) in enumerate(seq):
+        for earlier in range(index):
+            if seq[earlier][0] < rank and best[earlier] + weight > best[index]:
+                best[index], prev[index] = best[earlier] + weight, earlier
     out: set[int] = set()
-    i = max(range(len(seq)), key=best.__getitem__, default=-1)
-    while i >= 0:
-        out.add(i)
-        i = prev[i]
+    best_index = max(range(len(seq)), key=best.__getitem__, default=-1)
+    while best_index >= 0:
+        out.add(best_index)
+        best_index = prev[best_index]
     return out
 
 
@@ -399,165 +415,190 @@ def _after(prev: str | None, scope: str) -> Anchor:
 
 
 def _arrange(
-    cx: _Cx, scope: _Scope, old: Sequence[_It], new: Sequence[_It], prefer: Collection[str] = ()
+    context: _Context,
+    scope: _Scope,
+    old: Sequence[_Item],
+    new: Sequence[_Item],
+    prefer: Collection[str] = (),
 ) -> None:
     """Make the scope hold `new` where it held `old`. Nothing else changes in the program: ids
     of new code follow its nodes."""
     if scope.own is None:
-        _arrange_native(cx, scope.ref, old, new, prefer)
+        _arrange_native(context, scope.ref, old, new, prefer)
         return
-    if [id(x) for x in scope.own] != [id(it.obj) for it in old if it.obj is not None]:
+    if [id(x) for x in scope.own] != [id(item.obj) for item in old if item.obj is not None]:
         raise EditError(f"{scope.ref}: other inserts are anchored inside this new code, by hand")
-    scope.own[:] = [it.obj for it in new if it.obj is not None]
+    scope.own[:] = [item.obj for item in new if item.obj is not None]
     prev: str | ir.Located | None = None
-    for it in new:
-        if it.obj is None:
-            cx.later.append((it.id, prev, scope))
-        prev = it.id if it.obj is None else it.obj
+    for item in new:
+        if item.obj is None:
+            context.later.append((item.id, prev, scope))
+        prev = item.id if item.obj is None else item.obj
 
 
-def _anchor_later(cx: _Cx) -> None:
+def _anchor_later(context: _Context) -> None:
     """Move each game node that is in new code after what stands before it, or into the start of
     its scope: anchors the ids of new code, which are settled now."""
-    if not cx.later:
+    if not context.later:
         return
-    ids = {id(x): ident for ident, x in cx.table().items()}
-    for nid, prev, scope in cx.later:
+    ids = {id(x): ident for ident, x in context.table().items()}
+    for nid, prev, scope in context.later:
         if prev is None:
             ref = scope.ref if scope.owner is None else ids[id(scope.owner)]
-            cx.es.node(nid).move = Anchor("into", ref, 0)
+            context.es.node(nid).move = Anchor("into", ref, 0)
         else:
-            cx.es.node(nid).move = Anchor("after", prev if isinstance(prev, str) else ids[id(prev)])
+            context.es.node(nid).move = Anchor(
+                "after", prev if isinstance(prev, str) else ids[id(prev)]
+            )
 
 
 def _arrange_native(
-    cx: _Cx, ref: str, old: Sequence[_It], new: Sequence[_It], prefer: Collection[str]
+    context: _Context, ref: str, old: Sequence[_Item], new: Sequence[_Item], prefer: Collection[str]
 ) -> None:
     """A game scope: its game nodes keep their place in the game's order or get one move each,
     and each run of new code between them is one insert after the game node before it."""
-    es = cx.es
-    roots = {id(n): k for k, ins in es.inserts.items() if ins.arm is None for n in ins.nodes}
+    edit_set = context.es
+    roots = {
+        id(node): insert_key
+        for insert_key, ins in edit_set.inserts.items()
+        if ins.arm is None
+        for node in ins.nodes
+    }
     owners: list[str] = []
-    for it in old:
-        if it.obj is not None:
-            key = roots.get(id(it.obj))
+    for item in old:
+        if item.obj is not None:
+            key = roots.get(id(item.obj))
             if key is None:
-                raise EditError(f"{it.id} is not part of an insert")
+                raise EditError(f"{item.id} is not part of an insert")
             if key not in owners:
                 owners.append(key)
-    movers = [it.id for it in (*old, *new) if it.obj is None]
-    if any((ne := es.nodes.get(m)) and ne.move for m in movers):
-        natural = cx.plain(ref, movers)
+    movers = [item.id for item in (*old, *new) if item.obj is None]
+    if any((node_edit := edit_set.nodes.get(mover)) and node_edit.move for mover in movers):
+        natural = context.plain(ref, movers)
     else:  # nothing to take back, so the order it has is the game's
-        natural = [it.id for it in old if it.obj is None]
-    plain = {nid: i for i, nid in enumerate(natural)}
-    games = [it.id for it in new if it.obj is None]
-    ranked = [(k, nid) for k, nid in enumerate(games) if nid in plain]
+        natural = [item.id for item in old if item.obj is None]
+    plain = {nid: position for position, nid in enumerate(natural)}
+    games = [item.id for item in new if item.obj is None]
+    ranked = [(game_index, nid) for game_index, nid in enumerate(games) if nid in plain]
     keep = {
-        ranked[i][1] for i in _keep([(plain[nid], 1 if nid in prefer else 2) for _, nid in ranked])
+        ranked[position][1]
+        for position in _keep([(plain[nid], 1 if nid in prefer else 2) for _, nid in ranked])
     }
     for key in owners:
-        del es.inserts[key]
+        del edit_set.inserts[key]
     prev: str | None = None
     run: list[ir.Node] = []
     runs: list[tuple[Anchor, list[ir.Node]]] = []
-    for it in new:
-        if it.obj is not None:
-            run.append(it.obj)
+    for item in new:
+        if item.obj is not None:
+            run.append(item.obj)
             continue
         if run:
             runs.append((_after(prev, ref), run))
             run = []
-        if it.id in keep:
-            if (ne := es.nodes.get(it.id)) and ne.move:
-                ne.move = None
+        if item.id in keep:
+            if (node_edit := edit_set.nodes.get(item.id)) and node_edit.move:
+                node_edit.move = None
         else:
-            es.node(it.id).move = _after(prev, ref)
-        prev = it.id
+            edit_set.node(item.id).move = _after(prev, ref)
+        prev = item.id
     if run:
         runs.append((_after(prev, ref), run))
     for anchor, objs in runs:
-        key = next((k for o in objs if (k := roots.get(id(o))) and k not in es.inserts), None)
-        es.inserts[key or es.new_key()] = Insert(anchor, objs)
+        key = next(
+            (
+                root_key
+                for obj in objs
+                if (root_key := roots.get(id(obj))) and root_key not in edit_set.inserts
+            ),
+            None,
+        )
+        edit_set.inserts[key or edit_set.new_key()] = Insert(anchor, objs)
     for key in owners:
-        if key not in es.inserts:
-            es.notes.pop(key, None)
+        if key not in edit_set.inserts:
+            edit_set.notes.pop(key, None)
 
 
-def _renumber(cx: _Cx, before: Mapping[int, tuple[ir.Located, str]]) -> None:
+def _renumber(context: _Context, before: Mapping[int, tuple[ir.Located, str]]) -> None:
     """New code is named by its place, so a change shifts ids: point every reference at the
     new id of the node it named."""
-    after = cx.tagged()
+    after = context.tagged()
     moved = {
-        old: after[i][1] for i, (_, old) in before.items() if i in after and after[i][1] != old
+        old: after[node_id][1]
+        for node_id, (_, old) in before.items()
+        if node_id in after and after[node_id][1] != old
     }
     if not moved:
         return
-    es = cx.es
+    edit_set = context.es
 
-    def to(ref: str) -> str:
+    def translate_ref(ref: str) -> str:
         return moved.get(ref, ref)
 
-    for ins in es.inserts.values():
-        ins.anchor = Anchor(ins.anchor.kind, to(ins.anchor.ref), ins.anchor.at)
-    for ne in es.nodes.values():
-        if ne.move:
-            ne.move = Anchor(ne.move.kind, to(ne.move.ref), ne.move.at)
-        if ne.bypass is not None:
-            ne.bypass = to(ne.bypass)
-    es.notes = {to(k): v for k, v in es.notes.items()}
+    for ins in edit_set.inserts.values():
+        ins.anchor = Anchor(ins.anchor.kind, translate_ref(ins.anchor.ref), ins.anchor.at)
+    for node_edit in edit_set.nodes.values():
+        if node_edit.move:
+            node_edit.move = Anchor(
+                node_edit.move.kind, translate_ref(node_edit.move.ref), node_edit.move.at
+            )
+        if node_edit.bypass is not None:
+            node_edit.bypass = translate_ref(node_edit.bypass)
+    edit_set.notes = {translate_ref(ref): note for ref, note in edit_set.notes.items()}
 
 
 # ---- taking nodes out, copying game code
 
 
-def _inner(roots: Collection[str], inside: Collection[str], a: Anchor) -> bool:
+def _inner(roots: Collection[str], inside: Collection[str], anchor: Anchor) -> bool:
     """Whether an anchor is in the removed code; before or after a root itself is beside it."""
-    return a.ref in inside and not (a.ref in roots and a.kind != "into")
+    return anchor.ref in inside and not (anchor.ref in roots and anchor.kind != "into")
 
 
-def _kids(n: ir.Located) -> list[ir.Located]:
+def _kids(node: ir.Located) -> list[ir.Located]:
     """What a game node holds, one level down: a block's then-branch and arms, an arm's body."""
-    match n:
+    match node:
         case ir.Block():
-            return [*n.head, *n.arms]
+            return [*node.head, *node.arms]
         case ir.Arm():
-            return list(n.body)
+            return list(node.body)
         case _:
             return []
 
 
-def _clear(cx: _Cx, roots: Sequence[str]) -> None:
+def _clear(context: _Context, roots: Sequence[str]) -> None:
     """Take nodes or arms out of the program with all in them: game nodes are deleted, the edits
     and new code inside go, game nodes moved in are deleted. What is beside a root stays for its
     list to re-anchor, and so does a game node moved out of one, with its edits."""
-    es = cx.es
+    edit_set = context.es
     inside: set[str] = set()
-    for r in roots:
-        inside |= cx.inside(r)
-    game = {x for r in roots if r in cx.native for x in cx.below(r)}
-    tops = [r for r in roots if r in cx.native]
-    for r in roots:
-        for x in edit.everything([cx.at(r)]):
-            if x.id in cx.native and x.id not in game:  # a game node moved in from elsewhere
+    for root in roots:
+        inside |= context.inside(root)
+    game = {x for root in roots if root in context.native for x in context.below(root)}
+    tops = [root for root in roots if root in context.native]
+    for root in roots:
+        for x in edit.everything([context.locate(root)]):
+            if x.id in context.native and x.id not in game:  # a game node moved in from elsewhere
                 tops.append(x.id)
-                game |= cx.below(x.id)
-    for key in [k for k, ins in es.inserts.items() if _inner(roots, inside, ins.anchor)]:
-        del es.inserts[key]
+                game |= context.below(x.id)
+    for key in [ref for ref, ins in edit_set.inserts.items() if _inner(roots, inside, ins.anchor)]:
+        del edit_set.inserts[key]
 
-    def sweep(n: ir.Located, escaped: bool) -> None:
-        ne = es.nodes.get(n.id)
-        escaped = escaped or bool(ne and ne.move and not _inner(roots, inside, ne.move))
+    def sweep(node: ir.Located, escaped: bool) -> None:
+        node_edit = edit_set.nodes.get(node.id)
+        escaped = escaped or bool(
+            node_edit and node_edit.move and not _inner(roots, inside, node_edit.move)
+        )
         if not escaped:
-            es.nodes.pop(n.id, None)
-        for k in _kids(n):
-            sweep(k, escaped)
+            edit_set.nodes.pop(node.id, None)
+        for kid in _kids(node):
+            sweep(kid, escaped)
 
-    for t in tops:  # a top goes, so where it was moved to is no matter, but its children may be
-        es.nodes[t] = NodeEdit(delete=True)
-        for k in _kids(cx.native.node(t)):
-            sweep(k, False)
-    es.notes = {k: v for k, v in es.notes.items() if k not in inside}
+    for top in tops:  # a top goes, so where it was moved to is no matter, but its children may be
+        edit_set.nodes[top] = NodeEdit(delete=True)
+        for kid in _kids(context.native.node(top)):
+            sweep(kid, False)
+    edit_set.notes = {ref: note for ref, note in edit_set.notes.items() if ref not in inside}
 
 
 def _fresh(nodes: Sequence[ir.Node]) -> list[ir.Node]:
@@ -572,18 +613,20 @@ def _fresh(nodes: Sequence[ir.Node]) -> list[ir.Node]:
 # ---- insert, delete, replace, move
 
 
-def _slot(cx: _Cx, place: Place) -> tuple[_Scope, int]:
+def _slot(context: _Context, place: Place) -> tuple[_Scope, int]:
     """The scope and the position in its list that a place is. The end of a scope is before its
     first end or goto (or block that always ends): what follows one never runs."""
     if place.where in ("before", "after"):
-        cx.node(place.ref)
-        scope = cx.scope(cx.scope_of(place.ref))
-        ids = [it.id for it in cx.items(scope.ref)]
+        context.node(place.ref)
+        scope = context.scope(context.scope_of(place.ref))
+        ids = [item.id for item in context.items(scope.ref)]
         return scope, ids.index(place.ref) + (place.where == "after")
-    body = _list_of(cx.program, cx.index, place.ref)
+    body = _list_of(context.program, context.index, place.ref)
     if place.where == "start":
-        return cx.scope(place.ref), 0
-    return cx.scope(place.ref), next((i for i, n in enumerate(body) if is_terminal(n)), len(body))
+        return context.scope(place.ref), 0
+    return context.scope(place.ref), next(
+        (position for position, node in enumerate(body) if is_terminal(node)), len(body)
+    )
 
 
 @dataclass(frozen=True)
@@ -591,79 +634,92 @@ class _Insert(Gesture):
     place: Place
     nodes: tuple[ir.Node, ...]
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         if not self.nodes:
             raise EditError("there is nothing to insert")
-        scope, k = _slot(cx, self.place)
+        scope, position = _slot(cx, self.place)
         old = cx.items(scope.ref)
-        fresh = [_It("", n) for n in _fresh(self.nodes)]
-        _arrange(cx, scope, old, [*old[:k], *fresh, *old[k:]])
+        fresh = [_Item("", node) for node in _fresh(self.nodes)]
+        _arrange(cx, scope, old, [*old[:position], *fresh, *old[position:]])
 
 
 @dataclass(frozen=True)
 class _Delete(Gesture):
     ref: str
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         scope = cx.home(self.ref)
         old = cx.items(scope.ref)
         _clear(cx, [self.ref])
-        _arrange(cx, scope, old, [it for it in old if it.id != self.ref])
+        _arrange(cx, scope, old, [item for item in old if item.id != self.ref])
 
 
-def _defaults(op: Op, carry: Mapping[str, ir.Value], pairs: Pairs | None) -> dict[str, ir.Value]:
-    """Operands for `op`: the values of `carry` by name where it has them, else a default."""
-    info = cat.entry(op)
+def _defaults(
+    op_def: Opcode, carry: Mapping[str, ir.Value], pairs: Pairs | None
+) -> dict[str, ir.Value]:
+    """Operands for `op_def`: the values of `carry` by name where it has them, else a default."""
+    info = cat.entry(op_def)
     args: dict[str, ir.Value] = {}
     pair = min(pairs, default=_PAIR_DEFAULT) if pairs else _PAIR_DEFAULT
 
-    def value(o: Operand) -> ir.Value:
-        if o.name in carry:
-            return carry[o.name]
-        if o.name in ("main", "sub") and op.name == "enter":
-            return pair[o.name == "sub"]
-        fmt = next((i.fmt for i in info.operands if i.name == o.name), cat.Fmt.NUM)
+    def value(operand: Operand) -> ir.Value:
+        if operand.name in carry:
+            return carry[operand.name]
+        if operand.name in ("main", "sub") and op_def.name == "enter":
+            return pair[operand.name == "sub"]
+        fmt = next(
+            (
+                operand_info.fmt
+                for operand_info in info.operands
+                if operand_info.name == operand.name
+            ),
+            cat.Fmt.NUM,
+        )
         if fmt is cat.Fmt.SECTION:
             return 0xFFFF
-        return 2 if (op.name, o.name) == ("repeat", "count") else 0
+        return 2 if (op_def.name, operand.name) == ("repeat", "count") else 0
 
-    if op.shape is not Shape.PLAIN:
-        return {o.name: value(o) for o in op.opener}
-    first = operands(op.args)[0] if op.args else None
+    if op_def.shape is not Shape.PLAIN:
+        return {operand.name: value(operand) for operand in op_def.opener}
+    first = operands(op_def.args)[0] if op_def.args else None
     if first is not None:
         args[first.name] = value(first)
-    for o in operands(op.plain_layout(args)):
-        args[o.name] = value(o)
+    for operand in operands(op_def.plain_layout(args)):
+        args[operand.name] = value(operand)
     return args
 
 
-def default_node(op: str | cat.Entry, pairs: Pairs | None = None) -> ir.Node:
-    """A node of `op` that is valid as it stands: an if with an empty then-branch, a pick of two
+def default_node(opcode: str | cat.Entry, pairs: Pairs | None = None) -> ir.Node:
+    """A node of `opcode` that is valid as it stands: an if with an empty then-branch, a pick of two
     arms of 16, a switch of one case and a default, an enter of a pair the labels know."""
-    o = op.op if isinstance(op, cat.Entry) else _op(op)
-    args = _defaults(o, {}, pairs)
+    op_def = opcode.op if isinstance(opcode, cat.Entry) else _lookup_op(opcode)
+    args = _defaults(op_def, {}, pairs)
     arms: list[ir.Arm] = []
-    match o.shape:
+    match op_def.shape:
         case Shape.SWITCH:
-            arms = [_arm(o, 1), ir.Arm(2, {}, [])]
+            arms = [_arm(op_def, 1), ir.Arm(2, {}, [])]
         case Shape.RANDOM:
             arms = [ir.Arm(1, {"weight": cat.DRAW // 2}, []) for _ in range(2)]
         case Shape.BUCKET | Shape.ZONE:
-            arms = [_arm(o, 1), _arm(o, 1)]
-    return edit.build(o.name, args, arms=arms)
+            arms = [_arm(op_def, 1), _arm(op_def, 1)]
+    return edit.build(op_def.name, args, arms=arms)
 
 
-def _op(name: str) -> Op:
+def _lookup_op(name: str) -> Opcode:
     try:
         return BY_NAME[name]
     except KeyError:
         raise EditError(f"{name} is no opcode") from None
 
 
-def _arm(op: Op, sub: int, carry: Mapping[str, ir.Value] | None = None) -> ir.Arm:
+def _arm(op_def: Opcode, sub: int, carry: Mapping[str, ir.Value] | None = None) -> ir.Arm:
     """A new arm of kind `sub`: the operands of its marker, from `carry` or 0."""
     got = carry or {}
-    return ir.Arm(sub, {o.name: got.get(o.name, 0) for o in operands(op.layout(sub))}, [])
+    return ir.Arm(
+        sub,
+        {operand.name: got.get(operand.name, 0) for operand in operands(op_def.layout(sub))},
+        [],
+    )
 
 
 @dataclass(frozen=True)
@@ -671,65 +727,69 @@ class _Replace(Gesture):
     ref: str
     op: str
 
-    def change(self, cx: _Cx) -> None:
-        n, op = cx.node(self.ref), _op(self.op)
-        if op is n.op:
-            raise EditError(f"it is {cat.entry(op).title} already")
-        if isinstance(n, ir.Insn) and op.coded:
-            raise EditError(f"{n.op.name} cannot become the block {op.name}")
-        if isinstance(n, ir.Block) and op.shape is not n.op.shape:
-            raise EditError(f"{n.op.name} cannot become {op.name}: they are not alike")
-        args = _defaults(op, n.args, None)
+    def change(self, cx: _Context) -> None:
+        node, op_def = cx.node(self.ref), _lookup_op(self.op)
+        if op_def is node.op:
+            raise EditError(f"it is {cat.entry(op_def).title} already")
+        if isinstance(node, ir.Insn) and op_def.coded:
+            raise EditError(f"{node.op.name} cannot become the block {op_def.name}")
+        if isinstance(node, ir.Block) and op_def.shape is not node.op.shape:
+            raise EditError(f"{node.op.name} cannot become {op_def.name}: they are not alike")
+        args = _defaults(op_def, node.args, None)
         arms = (
-            [(a, _arm(op, a.sub, a.args).args) for a in n.arms] if isinstance(n, ir.Block) else []
+            [(arm, _arm(op_def, arm.sub, arm.args).args) for arm in node.arms]
+            if isinstance(node, ir.Block)
+            else []
         )
         edit.build(
-            op.name,
+            op_def.name,
             args,
-            head=n.head if isinstance(n, ir.Block) else (),
-            arms=[ir.Arm(a.sub, c, []) for a, c in arms],
+            head=node.head if isinstance(node, ir.Block) else (),
+            arms=[ir.Arm(arm.sub, arm_args, []) for arm, arm_args in arms],
         )
         if self.ref in cx.native:
-            self._swap(cx, op, args, arms)
+            self._swap(cx, op_def, args, arms)
         else:
-            self._remake(cx, op, args, arms)
+            self._remake(cx, op_def, args, arms)
 
     def _swap(
         self,
-        cx: _Cx,
-        op: Op,
+        context: _Context,
+        op_def: Opcode,
         args: dict[str, ir.Value],
         arms: list[tuple[ir.Arm, dict[str, ir.Value]]],
     ) -> None:
-        """A game node becomes another opcode in place: the edit is its `op` and the operands
+        """A game node becomes another opcode in place: the edit is its `op_def` and the operands
         the game's node does not have by name."""
-        game = cx.native.node(self.ref)
+        game = context.native.node(self.ref)
         assert not isinstance(game, ir.Arm)
-        ne = cx.es.node(self.ref)
-        ne.op = None if op is game.op else op.name
-        ne.args = {k: v for k, v in args.items() if game.args.get(k) != v}
-        for a, c in arms:
-            if a.id in cx.native:
-                kept = cx.native.node(a.id)
-                cx.es.node(a.id).args = {k: v for k, v in c.items() if kept.args.get(k) != v}
+        node_edit = context.es.node(self.ref)
+        node_edit.op = None if op_def is game.op else op_def.name
+        node_edit.args = {key: value for key, value in args.items() if game.args.get(key) != value}
+        for arm, arm_args in arms:
+            if arm.id in context.native:
+                kept = context.native.node(arm.id)
+                context.es.node(arm.id).args = {
+                    key: value for key, value in arm_args.items() if kept.args.get(key) != value
+                }
             else:
-                cx.code(a.id).args = dict(c)
+                context.code(arm.id).args = dict(arm_args)
 
     def _remake(
         self,
-        cx: _Cx,
-        op: Op,
+        context: _Context,
+        op_def: Opcode,
         args: dict[str, ir.Value],
         arms: list[tuple[ir.Arm, dict[str, ir.Value]]],
     ) -> None:
         """New code becomes another opcode where it is, so what hangs on it still does."""
-        obj = cx.code(self.ref)
+        obj = context.code(self.ref)
         if isinstance(obj, ir.Arm) or (isinstance(obj, ir.Block) and len(obj.arms) != len(arms)):
             raise EditError(f"{self.ref}: other inserts add arms to this new block, by hand")
-        obj.op, obj.args = op, args
+        obj.op, obj.args = op_def, args
         if isinstance(obj, ir.Block):
-            for mine, (_, c) in zip(obj.arms, arms, strict=True):
-                mine.args = dict(c)
+            for mine, (_, arm_args) in zip(obj.arms, arms, strict=True):
+                mine.args = dict(arm_args)
 
 
 @dataclass(frozen=True)
@@ -737,15 +797,15 @@ class _Shift(Gesture):
     ref: str
     by: int
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         scope = cx.home(self.ref)
         old = cx.items(scope.ref)
-        i = [it.id for it in old].index(self.ref)
-        j = i + self.by
-        if not 0 <= j < len(old):
+        position = [item.id for item in old].index(self.ref)
+        target = position + self.by
+        if not 0 <= target < len(old):
             raise EditError("it is " + ("last" if self.by > 0 else "first") + " already")
         new = list(old)
-        new[i], new[j] = new[j], new[i]
+        new[position], new[target] = new[target], new[position]
         _arrange(cx, scope, old, new, {self.ref})
 
 
@@ -754,23 +814,23 @@ class _MoveTo(Gesture):
     ref: str
     place: Place
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         cx.node(self.ref)
         src = cx.home(self.ref)
-        dst, k = _slot(cx, self.place)
+        dst, position = _slot(cx, self.place)
         if self.place.ref in cx.inside(self.ref):
             raise EditError(f"{self.place.ref} is {self.ref} or inside it")
         old = cx.items(src.ref)
-        i = [it.id for it in old].index(self.ref)
-        item = old[i]
+        source = [item.id for item in old].index(self.ref)
+        item = old[source]
         if src.ref == dst.ref:
-            rest = [*old[:i], *old[i + 1 :]]
-            k -= k > i
-            _arrange(cx, src, old, [*rest[:k], item, *rest[k:]], {self.ref})
+            rest = [*old[:source], *old[source + 1 :]]
+            position -= position > source
+            _arrange(cx, src, old, [*rest[:position], item, *rest[position:]], {self.ref})
             return
         there = cx.items(dst.ref)
-        _arrange(cx, src, old, [*old[:i], *old[i + 1 :]])
-        _arrange(cx, dst, there, [*there[:k], item, *there[k:]], {self.ref})
+        _arrange(cx, src, old, [*old[:source], *old[source + 1 :]])
+        _arrange(cx, dst, there, [*there[:position], item, *there[position:]], {self.ref})
 
 
 @dataclass(frozen=True)
@@ -779,27 +839,31 @@ class _Wrap(Gesture):
     op: str
     weights: tuple[int, ...] = ()
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         if not self.refs:
             raise EditError("select the nodes to wrap")
         scope = cx.home(self.refs[0])
-        if any(cx.scope_of(r) != scope.ref for r in self.refs):
+        if any(cx.scope_of(ref) != scope.ref for ref in self.refs):
             raise EditError("the nodes to wrap are not in one list")
         old = cx.items(scope.ref)
-        ids = [it.id for it in old]
-        at = sorted(ids.index(r) for r in self.refs)
-        if at != list(range(at[0], at[0] + len(at))) or len(set(self.refs)) != len(at):
+        ids = [item.id for item in old]
+        positions = sorted(ids.index(ref) for ref in self.refs)
+        if positions != list(range(positions[0], positions[0] + len(positions))) or len(
+            set(self.refs)
+        ) != len(positions):
             raise EditError("the nodes to wrap must follow each other")
         shell, inner = self._shell()
-        _arrange(cx, inner, [], old[at[0] : at[-1] + 1])
-        _arrange(cx, scope, old, [*old[: at[0]], _It("", shell), *old[at[-1] + 1 :]])
+        _arrange(cx, inner, [], old[positions[0] : positions[-1] + 1])
+        _arrange(
+            cx, scope, old, [*old[: positions[0]], _Item("", shell), *old[positions[-1] + 1 :]]
+        )
 
     def _shell(self) -> tuple[ir.Block, _Scope]:
         """The new block, empty, and the scope the wrapped nodes go in."""
         if self.weights:
             if sum(self.weights) != cat.DRAW:
                 raise EditError(f"weights add up to {sum(self.weights)}, not {cat.DRAW}")
-            pick = edit.random([(w, []) for w in self.weights])
+            pick = edit.random([(weight, []) for weight in self.weights])
             return pick, _Scope("", pick.arms[0].body, pick.arms[0])
         node = default_node(self.op)
         if not isinstance(node, ir.Block) or node.op.shape is not Shape.IF:
@@ -810,27 +874,27 @@ class _Wrap(Gesture):
 # ---- arms
 
 
-def _even(n: int) -> list[int]:
-    """`n` weights adding up to a draw, as even as whole numbers go."""
-    return [cat.DRAW // n + (i < cat.DRAW % n) for i in range(n)]
+def _even(count: int) -> list[int]:
+    """`count` weights adding up to a draw, as even as whole numbers go."""
+    return [cat.DRAW // count + (index < cat.DRAW % count) for index in range(count)]
 
 
-def _block(cx: _Cx, ref: str) -> ir.Block:
-    n = cx.at(ref)
-    if not isinstance(n, ir.Block):
+def _block(context: _Context, ref: str) -> ir.Block:
+    node = context.locate(ref)
+    if not isinstance(node, ir.Block):
         raise EditError(f"{ref} is no block")
-    return n
+    return node
 
 
-def _weights(cx: _Cx, block: ir.Block, ws: Sequence[int]) -> None:
-    for a, w in zip(block.arms, ws, strict=True):
-        if a.args.get("weight") != w:
-            _put(cx, a.id, {"weight": w})
+def _weights(context: _Context, block: ir.Block, weights: Sequence[int]) -> None:
+    for arm, weight in zip(block.arms, weights, strict=True):
+        if arm.args.get("weight") != weight:
+            _put(context, arm.id, {"weight": weight})
 
 
-def _own_arms(cx: _Cx, ref: str, shown: ir.Block) -> ir.Block:
+def _own_arms(context: _Context, ref: str, shown: ir.Block) -> ir.Block:
     """The block of new code `ref` is, whose arms are all it shows."""
-    own = cx.code(ref)
+    own = context.code(ref)
     if not isinstance(own, ir.Block) or len(own.arms) != len(shown.arms):
         raise EditError(f"{ref}: other inserts add arms to this new block, by hand")
     return own
@@ -841,19 +905,19 @@ def _fit(block: ir.Block, arms: Sequence[ir.Arm]) -> None:
     edit.build(block.op.name, block.args, head=block.head, arms=arms)
 
 
-def _share(cx: _Cx, b: ir.Block, at: int) -> int:
-    """The weight of a new branch at `at` of a pick, and the others made to give it room: half
+def _share(context: _Context, block: ir.Block, position: int) -> int:
+    """The weight of a new branch at `position` of a pick, and the others made to give it room: half
     of the largest, or an even split where they do not add up to a draw."""
-    ws = [a.args.get("weight") for a in b.arms]
-    ints = [w for w in ws if isinstance(w, int)]
-    if len(ints) == len(ws) and sum(ints) == cat.DRAW and max(ints) > 1:
+    weights = [arm.args.get("weight") for arm in block.arms]
+    ints = [weight for weight in weights if isinstance(weight, int)]
+    if len(ints) == len(weights) and sum(ints) == cat.DRAW and max(ints) > 1:
         top = ints.index(max(ints))
         give = ints[top] // 2
-        _put(cx, b.arms[top].id, {"weight": ints[top] - give})
+        _put(context, block.arms[top].id, {"weight": ints[top] - give})
         return give
-    even = _even(len(ws) + 1)
-    _weights(cx, b, [*even[:at], *even[at + 1 :]])
-    return even[at]
+    even = _even(len(weights) + 1)
+    _weights(context, block, [*even[:position], *even[position + 1 :]])
+    return even[position]
 
 
 @dataclass(frozen=True)
@@ -862,66 +926,79 @@ class _AddArm(Gesture):
     at: int | None = None
     default: bool = False
 
-    def change(self, cx: _Cx) -> None:
-        b = _block(cx, self.block)
-        arm, at = self._new(b)
-        if not 0 <= at <= len(b.arms):
-            raise EditError(f"{self.block} has {len(b.arms)} arms; {at} is out of range")
-        if self.block in cx.native and self._revive(cx, b, arm):
+    def change(self, cx: _Context) -> None:
+        block = _block(cx, self.block)
+        arm, position = self._new(block)
+        if not 0 <= position <= len(block.arms):
+            raise EditError(f"{self.block} has {len(block.arms)} arms; {position} is out of range")
+        if self.block in cx.native and self._revive(cx, block, arm):
             return
-        if b.op.shape is Shape.RANDOM:
-            arm.args["weight"] = _share(cx, b, at)
+        if block.op.shape is Shape.RANDOM:
+            arm.args["weight"] = _share(cx, block, position)
         if self.block in cx.native:
-            anchor = Anchor("after", b.arms[at - 1].id) if at else Anchor("into", b.id, 0)
+            anchor = (
+                Anchor("after", block.arms[position - 1].id)
+                if position
+                else Anchor("into", block.id, 0)
+            )
             cx.es.inserts[cx.es.new_key()] = Insert(anchor, [], arm)
             return
-        own = _own_arms(cx, self.block, b)
-        arms = [*own.arms[:at], arm, *own.arms[at:]]
+        own = _own_arms(cx, self.block, block)
+        arms = [*own.arms[:position], arm, *own.arms[position:]]
         _fit(own, arms)
         own.arms[:] = arms
 
-    def _revive(self, cx: _Cx, b: ir.Block, arm: ir.Arm) -> bool:
+    def _revive(self, context: _Context, block: ir.Block, arm: ir.Arm) -> bool:
         """An else or default the game has and the edits delete comes back empty. A new arm
         would be put in before the delete runs, beside the one that is going."""
-        native = cx.native.node(self.block)
+        native = context.native.node(self.block)
         assert isinstance(native, ir.Block)
-        for a in native.arms:
-            gone = cx.es.nodes.get(a.id)
-            if gone and gone.delete and a.sub == arm.sub and (b.op.shape is Shape.IF or a.sub == 2):
-                del cx.es.nodes[a.id]
-                for kid in a.body:
-                    moved = cx.es.nodes.get(kid.id)
+        for native_arm in native.arms:
+            gone = context.es.nodes.get(native_arm.id)
+            if (
+                gone
+                and gone.delete
+                and native_arm.sub == arm.sub
+                and (block.op.shape is Shape.IF or native_arm.sub == 2)
+            ):
+                del context.es.nodes[native_arm.id]
+                for kid in native_arm.body:
+                    moved = context.es.nodes.get(kid.id)
                     if not (moved and moved.move):  # one that was moved out stays where it is
-                        cx.es.nodes[kid.id] = NodeEdit(delete=True)
+                        context.es.nodes[kid.id] = NodeEdit(delete=True)
                 return True
         return False
 
-    def _new(self, b: ir.Block) -> tuple[ir.Arm, int]:
-        op = b.op
-        arms = b.arms
+    def _new(self, block: ir.Block) -> tuple[ir.Arm, int]:
+        op_def = block.op
+        arms = block.arms
         end = len(arms)
-        match op.shape:
+        match op_def.shape:
             case Shape.IF:
                 if arms:
-                    raise EditError(f"{cat.title(b)} has an else already")
+                    raise EditError(f"{cat.title(block)} has an else already")
                 return ir.Arm(1, {}, []), 0
             case Shape.SWITCH:
-                dflt = next((i for i, a in enumerate(arms) if a.sub == 2), None)
+                dflt = next((position for position, arm in enumerate(arms) if arm.sub == 2), None)
                 if self.default:
                     if dflt is not None:
-                        raise EditError(f"{cat.title(b)} has a default already")
+                        raise EditError(f"{cat.title(block)} has a default already")
                     return ir.Arm(2, {}, []), end
-                last = [a for a in arms if a.sub == 1 and a.args]
+                last = [arm for arm in arms if arm.sub == 1 and arm.args]
                 nxt = 0
-                if last and isinstance(v := next(iter(last[-1].args.values())), int):
-                    nxt = v + 1
-                arm = _arm(op, 1, dict.fromkeys((o.name for o in operands(op.label)), nxt))
-                at = self.at if self.at is not None else end if dflt is None else dflt
-                return arm, at
+                if last and isinstance(weight := next(iter(last[-1].args.values())), int):
+                    nxt = weight + 1
+                arm = _arm(
+                    op_def,
+                    1,
+                    dict.fromkeys((operand.name for operand in operands(op_def.label)), nxt),
+                )
+                arm_index = self.at if self.at is not None else end if dflt is None else dflt
+                return arm, arm_index
             case Shape.REPEAT | Shape.PLAIN:
-                raise EditError(f"{cat.title(b)} has no arms")
+                raise EditError(f"{cat.title(block)} has no arms")
             case _:
-                arm = _arm(op, 1)
+                arm = _arm(op_def, 1)
                 return arm, self.at if self.at is not None else end
 
 
@@ -929,18 +1006,18 @@ class _AddArm(Gesture):
 class _RemoveArm(Gesture):
     arm: str
 
-    def change(self, cx: _Cx) -> None:
-        a = cx.at(self.arm)
-        if not isinstance(a, ir.Arm):
+    def change(self, cx: _Context) -> None:
+        arm = cx.locate(self.arm)
+        if not isinstance(arm, ir.Arm):
             raise EditError(f"{self.arm} is no arm")
-        b = cx.blocks[self.arm]
-        ids = [x.id for x in b.arms]
-        if b.op.shape is Shape.RANDOM and len(ids) > 1:
-            k = ids.index(self.arm)
-            near = b.arms[k - 1 if k else 1]
-            w, v = a.args.get("weight"), near.args.get("weight")
-            if isinstance(w, int) and isinstance(v, int):
-                _put(cx, near.id, {"weight": v + w})
+        block = cx.blocks[self.arm]
+        ids = [x.id for x in block.arms]
+        if block.op.shape is Shape.RANDOM and len(ids) > 1:
+            position = ids.index(self.arm)
+            near = block.arms[position - 1 if position else 1]
+            weight, near_weight = arm.args.get("weight"), near.args.get("weight")
+            if isinstance(weight, int) and isinstance(near_weight, int):
+                _put(cx, near.id, {"weight": near_weight + weight})
         _clear(cx, [self.arm])
         key = self.arm.partition(".")[0]
         if self.arm in cx.native:
@@ -948,16 +1025,18 @@ class _RemoveArm(Gesture):
         elif self.arm == f"{key}.0" and cx.es.inserts.get(key) and cx.es.inserts[key].arm:
             del cx.es.inserts[key]  # the arm an insert adds
         else:
-            own = _own_arms(cx, b.id, b)
+            own = _own_arms(cx, block.id, block)
             gone = cx.code(self.arm)
             arms = [x for x in own.arms if x is not gone]
             _fit(own, arms)
             own.arms[:] = arms
-        rest = [i for i in ids if i != self.arm]
-        for k, i in enumerate(rest):
-            ins = cx.es.inserts.get(i.partition(".")[0]) if i.endswith(".0") else None
+        rest = [arm_id for arm_id in ids if arm_id != self.arm]
+        for position, arm_id in enumerate(rest):
+            ins = cx.es.inserts.get(arm_id.partition(".")[0]) if arm_id.endswith(".0") else None
             if ins and ins.arm is not None and ins.anchor.ref == self.arm:
-                ins.anchor = Anchor("after", rest[k - 1]) if k else Anchor("into", b.id, 0)
+                ins.anchor = (
+                    Anchor("after", rest[position - 1]) if position else Anchor("into", block.id, 0)
+                )
 
 
 # ---- operands
@@ -985,10 +1064,10 @@ def check_operands(
         raise EditError("nothing to change")
     if isinstance(node, ir.Insn):
         merged = {**node.args, **args}
-        names = [o.name for o in operands(node.op.plain_layout(merged))]
-        final = {k: merged.get(k, 0) for k in names}
+        names = [operand.name for operand in operands(node.op.plain_layout(merged))]
+        final = {name: merged.get(name, 0) for name in names}
     else:
-        names = [o.name for o in _operand_list(node, block)]
+        names = [operand.name for operand in _operand_list(node, block)]
         final = {**node.args, **args}
     if extra := sorted(set(args) - set(names)):
         what = (
@@ -1008,14 +1087,16 @@ def check_operands(
     return final
 
 
-def _put(cx: _Cx, ref: str, args: Mapping[str, ir.Value]) -> None:
+def _put(context: _Context, ref: str, args: Mapping[str, ir.Value]) -> None:
     """Set operands of a node or arm, the game's or new."""
-    n = cx.at(ref)
-    final = check_operands(n, args, cx.blocks.get(ref) if isinstance(n, ir.Arm) else None)
-    if ref in cx.native:
-        editset.set_args(cx.es, cx.lift, ref, **final)
+    node = context.locate(ref)
+    final = check_operands(
+        node, args, context.blocks.get(ref) if isinstance(node, ir.Arm) else None
+    )
+    if ref in context.native:
+        editset.set_args(context.es, context.lift, ref, **final)
     else:
-        cx.code(ref).args = dict(final)
+        context.code(ref).args = dict(final)
 
 
 @dataclass(frozen=True)
@@ -1023,7 +1104,7 @@ class _SetOperands(Gesture):
     ref: str
     args: tuple[tuple[str, ir.Value], ...]
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         _put(cx, self.ref, dict(self.args))
 
 
@@ -1032,16 +1113,16 @@ class _SetWeights(Gesture):
     block: str
     weights: tuple[int, ...]
 
-    def change(self, cx: _Cx) -> None:
-        b = _block(cx, self.block)
-        if b.op.shape is not Shape.RANDOM:
-            raise EditError(f"{cat.title(b)} has no weights")
-        ws = self.weights or tuple(_even(len(b.arms)))
-        if len(ws) != len(b.arms):
-            raise EditError(f"{len(b.arms)} arms, but {len(ws)} weights")
-        if sum(ws) != cat.DRAW:
-            raise EditError(f"weights add up to {sum(ws)}, and {cat.DRAW} is all there is")
-        _weights(cx, b, ws)
+    def change(self, cx: _Context) -> None:
+        block = _block(cx, self.block)
+        if block.op.shape is not Shape.RANDOM:
+            raise EditError(f"{cat.title(block)} has no weights")
+        weights = self.weights or tuple(_even(len(block.arms)))
+        if len(weights) != len(block.arms):
+            raise EditError(f"{len(block.arms)} arms, but {len(weights)} weights")
+        if sum(weights) != cat.DRAW:
+            raise EditError(f"weights add up to {sum(weights)}, and {cat.DRAW} is all there is")
+        _weights(cx, block, weights)
 
 
 # ---- words
@@ -1052,7 +1133,7 @@ class _Note(Gesture):
     ref: str
     text: str
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         known = (
             self.ref in cx.routines
             or self.ref in cx.es.routines
@@ -1070,22 +1151,26 @@ class _Rename(Gesture):
     routine: str
     name: str
 
-    def change(self, cx: _Cx) -> None:
-        es, old, new = cx.es, self.routine, self.name.strip()
-        if old in es.routines:
+    def change(self, cx: _Context) -> None:
+        edit_set, old, new = cx.es, self.routine, self.name.strip()
+        if old in edit_set.routines:
             _rename_new(cx, old, new)
             return
         if old not in cx.routines:
             raise EditError(f"no routine {old}")
         if not new or new == old:
-            es.names.pop(old, None)
+            edit_set.names.pop(old, None)
             return
         if "\n" in new or len(new) > _NAME_LIMIT:
             raise EditError(f"a name is one line of at most {_NAME_LIMIT} letters")
-        taken = {*cx.routines, *es.routines, *(v for k, v in es.names.items() if k != old)}
+        taken = {
+            *cx.routines,
+            *edit_set.routines,
+            *(new_name for source, new_name in edit_set.names.items() if source != old),
+        }
         if new in taken:
             raise EditError(f"a routine is called {new} already")
-        es.names[old] = new
+        edit_set.names[old] = new
 
 
 @dataclass(frozen=True)
@@ -1107,75 +1192,84 @@ class _Name(Gesture):
             names.pop(self.key, None)
 
 
-def _rename_new(cx: _Cx, old: str, new: str) -> None:
+def _rename_new(context: _Context, old: str, new: str) -> None:
     """Rename a new routine, which is its name in code: labels, lists and ids follow."""
-    es = cx.es
-    if not new or new in {*cx.routines, *es.routines}:
+    edit_set = context.es
+    if not new or new in {*context.routines, *edit_set.routines}:
         raise EditError(f"{new!r} is no free name for a routine")
 
-    def to(ref: str) -> str:
+    def translate_ref(ref: str) -> str:
         return new if ref == old else new + ref[len(old) :] if ref.startswith(old + ".") else ref
 
     def relabel(args: dict[str, ir.Value]) -> None:
-        for k, v in args.items():
-            if isinstance(v, ir.Sym) and v.label == old:
-                args[k] = ir.Sym(new)
+        for key, value in args.items():
+            if isinstance(value, ir.Sym) and value.label == old:
+                args[key] = ir.Sym(new)
 
-    every = [x for body in es.routines.values() for x in edit.everything(body)]
-    for ins in es.inserts.values():
+    every = [x for body in edit_set.routines.values() for x in edit.everything(body)]
+    for ins in edit_set.inserts.values():
         every += edit.everything([ins.arm] if ins.arm is not None else ins.nodes)
-        ins.anchor = Anchor(ins.anchor.kind, to(ins.anchor.ref), ins.anchor.at)
+        ins.anchor = Anchor(ins.anchor.kind, translate_ref(ins.anchor.ref), ins.anchor.at)
     for x in every:
         relabel(x.args)
-    for ne in es.nodes.values():
-        relabel(ne.args)
-        if ne.move:
-            ne.move = Anchor(ne.move.kind, to(ne.move.ref), ne.move.at)
-        if ne.bypass is not None:
-            ne.bypass = to(ne.bypass)
-    for le in es.lists.values():
-        le.slots = {i: new if e == old else e for i, e in le.slots.items()}
-        le.append = [new if e == old else e for e in le.append]
-    es.routines = {(new if k == old else k): v for k, v in es.routines.items()}
-    es.notes = {to(k): v for k, v in es.notes.items()}
+    for node_edit in edit_set.nodes.values():
+        relabel(node_edit.args)
+        if node_edit.move:
+            node_edit.move = Anchor(
+                node_edit.move.kind, translate_ref(node_edit.move.ref), node_edit.move.at
+            )
+        if node_edit.bypass is not None:
+            node_edit.bypass = translate_ref(node_edit.bypass)
+    for list_edit in edit_set.lists.values():
+        list_edit.slots = {
+            slot_index: new if routine == old else routine
+            for slot_index, routine in list_edit.slots.items()
+        }
+        list_edit.append = [new if routine == old else routine for routine in list_edit.append]
+    edit_set.routines = {
+        (new if name == old else name): value for name, value in edit_set.routines.items()
+    }
+    edit_set.notes = {translate_ref(ref): note for ref, note in edit_set.notes.items()}
 
 
 @dataclass(frozen=True)
 class _Back(Gesture):
     ref: str
 
-    def change(self, cx: _Cx) -> None:
-        es = cx.es
+    def change(self, cx: _Context) -> None:
+        edit_set = cx.es
         if self.ref in cx.native:
-            editset.revert_node(es, cx.lift, self.ref)
-        elif self.ref in cx.routines or self.ref in es.routines:
-            editset.revert_routine(es, cx.lift, self.ref)
+            editset.revert_node(edit_set, cx.lift, self.ref)
+        elif self.ref in cx.routines or self.ref in edit_set.routines:
+            editset.revert_routine(edit_set, cx.lift, self.ref)
         else:
             raise EditError(f"{self.ref} is new code: delete it, or take its insert out")
         _unhang(cx)
 
 
-def _unhang(cx: _Cx) -> None:
+def _unhang(context: _Context) -> None:
     """Drop what hangs on a node a revert took away or put somewhere else: a game node moved in
     goes back to where it was, which may be a deleted place or inside what it was moved into, and
     new code or moves anchored at it have nothing to stand on."""
-    es = cx.es
-    known = {_key(f) for f in cx.findings}
+    edit_set = context.es
+    known = {_key(finding) for finding in context.findings}
     while True:
         lost = {
-            f.node
-            for f in _applied(cx.lift, es).findings
-            if f.node
-            and _key(f) not in known
-            and (f.code == "DOC_ANCHOR" or "inside" in f.text or "circle" in f.text)
+            finding.node
+            for finding in _applied(context.lift, edit_set).findings
+            if finding.node
+            and _key(finding) not in known
+            and (
+                finding.code == "DOC_ANCHOR" or "inside" in finding.text or "circle" in finding.text
+            )
         }
         gone = False
         for key in lost:
-            if key in es.inserts:
-                editset.revert_insert(es, key)
+            if key in edit_set.inserts:
+                editset.revert_insert(edit_set, key)
                 gone = True
-            elif key in es.nodes and es.nodes[key].move:
-                es.nodes[key].move = None
+            elif key in edit_set.nodes and edit_set.nodes[key].move:
+                edit_set.nodes[key].move = None
                 gone = True
         if not gone:
             return
@@ -1185,7 +1279,7 @@ def _unhang(cx: _Cx) -> None:
 class _RevertInsert(Gesture):
     key: str
 
-    def change(self, cx: _Cx) -> None:
+    def change(self, cx: _Context) -> None:
         if self.key not in cx.es.inserts:
             raise EditError(f"no insert {self.key}")
         editset.revert_insert(cx.es, self.key)
@@ -1208,8 +1302,8 @@ def insert_code(place: Place, text: str) -> Gesture:
     """The code `text` says (`parse.nodes`) at a place."""
     try:
         nodes = parse.nodes(text)
-    except parse.ParseError as e:
-        raise EditError(str(e)) from None
+    except parse.ParseError as error:
+        raise EditError(str(error)) from None
     return _Insert("Insert code", place, tuple(nodes))
 
 
@@ -1218,10 +1312,10 @@ def delete(ref: str) -> Gesture:
     return _Delete("Delete", ref)
 
 
-def replace(ref: str, op: str) -> Gesture:
+def replace(ref: str, opcode: str) -> Gesture:
     """A node by one of another opcode, operands kept where the names match. A block keeps its
     arms and what they hold, and must become a block of its shape."""
-    return _Replace(f"Replace with {cat.entry(_op(op)).title}", ref, op)
+    return _Replace(f"Replace with {cat.entry(_lookup_op(opcode)).title}", ref, opcode)
 
 
 def earlier(ref: str) -> Gesture:
@@ -1236,11 +1330,11 @@ def move_to(ref: str, place: Place) -> Gesture:
     return _MoveTo("Move", ref, place)
 
 
-def add_arm(block: str, at: int | None = None, *, default: bool = False) -> Gesture:
+def add_arm(block: str, position: int | None = None, *, default: bool = False) -> Gesture:
     """An arm for a block: a pick's branch (weights stay adding up to a draw), a switch's case
-    before its default (`default` adds the default), a range of a bucket or zone. `at` is its
+    before its default (`default` adds the default), a range of a bucket or zone. `position` is its
     position among the arms."""
-    return _AddArm("Add default" if default else "Add arm", block, at, default)
+    return _AddArm("Add default" if default else "Add arm", block, position, default)
 
 
 def add_else(block: str) -> Gesture:
@@ -1256,9 +1350,9 @@ def remove_else(arm: str) -> Gesture:
     return _RemoveArm("Remove else", arm)
 
 
-def wrap_if(refs: Sequence[str], op: str) -> Gesture:
-    """Nodes that follow each other in one list, inside an if of condition `op`."""
-    return _Wrap(f"Wrap in {cat.entry(_op(op)).title}", tuple(refs), op)
+def wrap_if(refs: Sequence[str], opcode: str) -> Gesture:
+    """Nodes that follow each other in one list, inside an if of condition `opcode`."""
+    return _Wrap(f"Wrap in {cat.entry(_lookup_op(opcode)).title}", tuple(refs), opcode)
 
 
 def wrap_pick(refs: Sequence[str], weights: Sequence[int] = (16, 16)) -> Gesture:
@@ -1359,7 +1453,10 @@ _GROUPS: Mapping[str, tuple[cat.Kind, ...]] = {
 }
 PALETTE: Mapping[str, tuple[PaletteEntry, ...]] = {
     group: tuple(
-        PaletteEntry(e, group) for k in kinds for e in cat.entries(k) if e.op.code != walk.SHORT
+        PaletteEntry(entry, group)
+        for kind in kinds
+        for entry in cat.entries(kind)
+        if entry.op.code != walk.SHORT
     )
     for group, kinds in _GROUPS.items()
 }
@@ -1406,30 +1503,30 @@ class Bar:
 
     def control(self, name: str) -> Control:
         try:
-            return next(c for c in self.controls if c.name == name)
+            return next(control for control in self.controls if control.name == name)
         except StopIteration:
             raise EditError(f"{self.title} has no operand {name}") from None
 
     def set(self, name: str, value: ir.Value) -> Gesture:
-        c = self.control(name)
-        return set_operands(self.ref, {name: value}, f"Set {c.label}")
+        control = self.control(name)
+        return set_operands(self.ref, {name: value}, f"Set {control.label}")
 
     def pair(self, main: int, sub: int) -> Gesture:
         return set_pair(self.ref, main, sub)
 
-    def swap(self, op: str) -> Gesture:
-        if all(e.name != op for e in self.swaps):
-            raise EditError(f"{self.title} cannot become {op} with its operands kept")
-        return replace(self.ref, op)
+    def swap(self, opcode: str) -> Gesture:
+        if all(entry.name != opcode for entry in self.swaps):
+            raise EditError(f"{self.title} cannot become {opcode} with its operands kept")
+        return replace(self.ref, opcode)
 
 
-def _range(o: Operand) -> tuple[int, int]:
-    bits = 8 * o.size
-    return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if o.signed else (0, (1 << bits) - 1)
+def _range(operand: Operand) -> tuple[int, int]:
+    bits = 8 * operand.size
+    return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if operand.signed else (0, (1 << bits) - 1)
 
 
 def _targets(
-    o: Operand,
+    operand: Operand,
     args: Mapping[str, ir.Value],
     program: ir.Program,
     header: str,
@@ -1437,32 +1534,34 @@ def _targets(
     fresh: Collection[str],
 ) -> tuple[Choice, ...]:
     """The entries of the list an operand indexes, under the header; the new routines too."""
-    h = next(h for h in program.headers() if h.name == header)
+    found_header = next(
+        found_header for found_header in program.headers() if found_header.name == header
+    )
     table = args.get("table", 0)
-    if o.ref == "deep":
+    if operand.ref == "deep":
         field = FIRST_DEEP + table if isinstance(table, int) else -1
     else:
-        field = LISTS[o.ref] if o.ref else -1
-    entry = h.fields[field] if 0 <= field < len(h.fields) else None
+        field = LISTS[operand.ref] if operand.ref else -1
+    entry = found_header.fields[field] if 0 <= field < len(found_header.fields) else None
     found = program.tables().get(entry) if isinstance(entry, str) else None
     out = []
-    for i, e in enumerate(found.slots if found else []):
-        if e is None:
+    for position, slot_ref in enumerate(found.slots if found else []):
+        if slot_ref is None:
             what = "empty"
-        elif isinstance(e, ir.External):
+        elif isinstance(slot_ref, ir.External):
             what = "outside the program"
         else:
-            what = names.get(e, e)
-        out.append(Choice(i, f"{i}  {what}"))
-    if field >= 0 and slot(field).kind != "data" and o.name != "stages":
-        out += [Choice(ir.Sym(n), f"@{n}  new routine") for n in sorted(fresh)]
+            what = names.get(slot_ref, slot_ref)
+        out.append(Choice(position, f"{position}  {what}"))
+    if field >= 0 and slot(field).kind != "data" and operand.name != "stages":
+        out += [Choice(ir.Sym(name), f"@{name}  new routine") for name in sorted(fresh)]
     return tuple(out)
 
 
 def _control(
     node: ir.Located,
-    f: cat.Field,
-    o: Operand,
+    field: cat.Field,
+    operand: Operand,
     info: cat.OperandInfo,
     program: ir.Program,
     header: str,
@@ -1470,29 +1569,34 @@ def _control(
     fresh: Collection[str],
 ) -> Control:
     choices: tuple[Choice, ...] = ()
-    if o.ref is not None:
-        choices = _targets(o, node.args, program, header, words.routines, fresh)
+    if operand.ref is not None:
+        choices = _targets(operand, node.args, program, header, words.routines, fresh)
     elif info.words:
-        choices = tuple(Choice(v, f"{v}  {w}") for v, w in info.words.items())
+        choices = tuple(Choice(value, f"{value}  {word}") for value, word in info.words.items())
     elif info.fmt is cat.Fmt.VAR:
-        choices = tuple(Choice(v, f"{v}  {words.var(v)}") for v in range(cat.VARS + 1))
+        choices = tuple(
+            Choice(variable, f"{variable}  {words.var(variable)}")
+            for variable in range(cat.VARS + 1)
+        )
     elif info.fmt is cat.Fmt.SECTION:
-        near = set(words.maps.get(f.value, ())) if isinstance(f.value, int) else set()
-        areas = sorted(s for s, rows in words.maps.items() if near & set(rows))
-        listed = [*areas, *([f.value] if isinstance(f.value, int) and not areas else [])]
+        near = set(words.maps.get(field.value, ())) if isinstance(field.value, int) else set()
+        areas = sorted(area for area, rows in words.maps.items() if near & set(rows))
+        listed = [*areas, *([field.value] if isinstance(field.value, int) and not areas else [])]
         choices = (
             Choice(cat.ANY, words.area(cat.ANY)),
-            *(Choice(s, f"{s}  {words.area(s)}") for s in listed if s != cat.ANY),
+            *(Choice(area, f"{area}  {words.area(area)}") for area in listed if area != cat.ANY),
         )
     elif info.fmt is cat.Fmt.MAP:
-        rows = sorted({r for rs in words.maps.values() for r in rs})
-        choices = tuple(Choice(r, f"{r}  {row_name(r)}") for r in rows)
+        rows = sorted({row for map_rows in words.maps.values() for row in map_rows})
+        choices = tuple(Choice(row, f"{row}  {row_name(row)}") for row in rows)
     elif info.fmt is cat.Fmt.APPLY:
         choices = (Choice(0, "apply"), Choice(1, "no-op"))
     elif info.fmt is cat.Fmt.END:
-        choices = tuple(Choice(k, e.title) for k, e in cat.END_KIND_INFO.items())
-    lo, hi = _range(o)
-    return Control(f.name, f.label, f.meaning, f.value, f.text, lo, hi, choices)
+        choices = tuple(Choice(kind, info.title) for kind, info in cat.END_KIND_INFO.items())
+    low, high = _range(operand)
+    return Control(
+        field.name, field.label, field.meaning, field.value, field.text, low, high, choices
+    )
 
 
 def bar(
@@ -1518,22 +1622,23 @@ def bar(
         fields, layout = cat.operands(node, words), _operand_list(node, None)
         entry, title = cat.entry(node.op), cat.title(node)
     controls = tuple(
-        _control(node, f, o, entry.info(f.name), program, shown, words, fresh)
-        for f, o in zip(fields, layout, strict=True)
+        _control(node, field, operand, entry.info(field.name), program, shown, words, fresh)
+        for field, operand in zip(fields, layout, strict=True)
     )
     named: tuple[Choice, ...] = ()
     main, sub = node.args.get("main"), node.args.get("sub")
     pairs = words.pairs
     if isinstance(main, int) and isinstance(sub, int):
-        listed = [p for p in sorted(pairs) if p != (main, sub)]
-        named = tuple(Choice(p, cat.pair_text(*p, pairs)) for p in [(main, sub), *listed])
+        listed = [pair for pair in sorted(pairs) if pair != (main, sub)]
+        named = tuple(Choice(pair, cat.pair_text(*pair, pairs)) for pair in [(main, sub), *listed])
     swaps: tuple[cat.Entry, ...] = ()
     if not isinstance(node, ir.Arm):
-        o = node.op
+        operand = node.op
         swaps = tuple(
-            e
-            for e in cat.entries(cat.kind_of(node))
-            if e.op is not o
-            and (e.op.shape, e.op.args, e.op.label, e.op.flow) == (o.shape, o.args, o.label, o.flow)
+            entry
+            for entry in cat.entries(cat.kind_of(node))
+            if entry.op is not operand
+            and (entry.op.shape, entry.op.args, entry.op.label, entry.op.flow)
+            == (operand.shape, operand.args, operand.label, operand.flow)
         )
     return Bar(node.id, title, controls, named, swaps)

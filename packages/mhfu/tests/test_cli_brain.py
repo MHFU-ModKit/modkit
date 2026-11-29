@@ -88,39 +88,43 @@ def no_launcher_env(monkeypatch):
 
 @pytest.fixture
 def emu(monkeypatch):
-    e = Emu()
+    emulator = Emu()
     launched = []
 
     def launch(launcher, **kw):
         launched.append((launcher, kw))
-        return Session.attach(e.fake.port, timeout=5)
+        return Session.attach(emulator.fake.port, timeout=5)
 
     monkeypatch.setattr(Session, "launch", launch)
-    e.launched = launched
-    yield e
-    e.close()
+    emulator.launched = launched
+    yield emulator
+    emulator.close()
 
 
 @pytest.fixture(scope="module")
 def em75(game):
-    sc = script.Scripts(game, ROW)
-    prog = script.lift.lift(sc, ROW)
+    scripts = script.Scripts(game, ROW)
+    prog = script.lift.lift(scripts, ROW)
     [header] = prog.headers()
-    pcs = sorted(i.pc for r in sc.listing(header.va).routines.values() for i in r.insns)
-    return sc, prog, header.va, pcs
+    pcs = sorted(
+        insn.pc
+        for routine in scripts.listing(header.va).routines.values()
+        for insn in routine.insns
+    )
+    return scripts, prog, header.va, pcs
 
 
 def play(emu, em75, *, words=True, monster=True):
     """The game in a quest: em75's native region, the row's header words, a Tigrex running it."""
-    sc, prog, va, pcs = em75
-    emu.put(prog.base, sc.ovl.read(prog.base, prog.end - prog.base))
+    scripts, prog, address, pcs = em75
+    emu.put(prog.base, scripts.ovl.read(prog.base, prog.end - prog.base))
     if words:
-        emu.put(ROW_AT, u32s(*[va] * 17))
+        emu.put(ROW_AT, u32s(*[address] * 17))
     if monster:
         raw = bytearray(0x800)
         for field, values in (
             (a.ENTITY.SPECIES, (ROW,)),
-            (a.ENTITY.SCRIPT_HEADER, (va,)),
+            (a.ENTITY.SCRIPT_HEADER, (address,)),
             (a.ENTITY.SCRIPT_PCS, tuple(pcs[:4])),
             (a.ENTITY.SCRIPT_CONTEXT, (0x00,)),
         ):
@@ -162,14 +166,14 @@ def test_push_status_restore(emu, em75, game, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "SCRIPT_PUSH: nothing pushed" and "  native  " in out[1]
     assert {launcher for launcher, _ in emu.launched} == {Launcher(lane=1)}
-    assert all(kw == {"stop_on_exit": False} for _, kw in emu.launched)
+    assert all(launch_kwargs == {"stop_on_exit": False} for _, launch_kwargs in emu.launched)
 
 
 def edited_text(prog, old, new):
     """em75's source with the first line reading `old` (stripped) changed to `new`."""
-    lines = [ln.text for ln in script.source.render(prog)]
-    at = next(i for i, text in enumerate(lines) if text.strip() == old)
-    lines[at] = lines[at].replace(old, new)
+    lines = [line.text for line in script.source.render(prog)]
+    line_index = next(line_index for line_index, text in enumerate(lines) if text.strip() == old)
+    lines[line_index] = lines[line_index].replace(old, new)
     return "\n".join(lines) + "\n"
 
 
@@ -328,22 +332,24 @@ def edit_75(em75, tmp_path, *, weights=None):
     changed to `weights` (default: left alone); its path."""
     _, prog, _, _ = em75
     body = prog.routines()[0].body
-    es = EditSet.of(prog)
+    edit_set = EditSet.from_lift(prog)
     first = next(
-        n for n in script.ir.walk(body) if isinstance(n, script.ir.Insn) and n.op.name == "enter"
+        node
+        for node in script.ir.walk(body)
+        if isinstance(node, script.ir.Insn) and node.op.name == "enter"
     )
-    set_args(es, prog, first.id, sub=2)
+    set_args(edit_set, prog, first.id, sub=2)
     if weights:
         pick = next(
-            n
-            for n in script.ir.walk(body)
-            if isinstance(n, script.ir.Block) and n.op.name == "random"
+            node
+            for node in script.ir.walk(body)
+            if isinstance(node, script.ir.Block) and node.op.name == "random"
         )
-        for arm, w in zip(pick.arms, weights, strict=False):
-            set_args(es, prog, arm.id, weight=w)
-    bf = brainfile.new(75, "Tigrex")
-    bf.put(es)
-    return brainfile.save(bf, tmp_path / "em75.toml")
+        for arm, weight in zip(pick.arms, weights, strict=False):
+            set_args(edit_set, prog, arm.id, weight=weight)
+    brain_file = brainfile.new(75, "Tigrex")
+    brain_file.put(edit_set)
+    return brainfile.save(brain_file, tmp_path / "em75.toml")
 
 
 def doc_id(em75, path, game):
@@ -414,9 +420,9 @@ def test_a_doc_that_is_no_brain_file(game, tmp_path, capsys):
 
 def test_a_doc_and_a_source_text_are_exclusive(tmp_path, capsys):
     argv = ["brain", "build", "75", "F.txt", "--doc", "em75.toml", "-o", str(tmp_path / "x")]
-    with pytest.raises(SystemExit) as e:
+    with pytest.raises(SystemExit) as exit_error:
         main(argv)
-    assert e.value.code == 2 and "not allowed with" in capsys.readouterr().err
+    assert exit_error.value.code == 2 and "not allowed with" in capsys.readouterr().err
 
 
 def test_an_overlay_or_a_doc_is_needed(game, tmp_path, capsys):
@@ -476,12 +482,12 @@ def test_a_doc_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
 
 def test_status_shows_the_stick_container(emu, em75, capsys):
     play(emu, em75)
-    _, _, va, _ = em75
+    _, _, address, _ = em75
     box = inject.Container.read(stick_of(em75))
-    at = BASE + 0x50000
-    placed = box.place(at + inject.HEAD)
-    emu.put(at, placed)
-    moved = inject.Container.read(placed).headers[va]
+    base_address = BASE + 0x50000
+    placed = box.place(base_address + inject.HEAD)
+    emu.put(base_address, placed)
+    moved = inject.Container.read(placed).headers[address]
     emu.put(ENT + int(a.ENTITY.SCRIPT_HEADER), u32s(moved))
     assert main(["brain", "status", "--lane", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
@@ -501,11 +507,11 @@ def test_script_shows_the_program_a_doc_builds(em75, game, tmp_path, capsys):
     doc, text = edit_75(em75, tmp_path), tmp_path / "em75.txt"
     argv = ["script", "--doc", str(doc), "--source", "-o", str(text), "--data", str(game.root)]
     assert main(argv) == 0
-    native = [ln.text for ln in script.source.render(em75[1])]
+    native = [line.text for line in script.source.render(em75[1])]
     edited = text.read_text().splitlines()
     assert edited != native and sorted(edited) != sorted(native)
-    assert sum(ln.strip() == "enter 0 2 0" for ln in edited) == 1 + sum(
-        ln.strip() == "enter 0 2 0" for ln in native
+    assert sum(line.strip() == "enter 0 2 0" for line in edited) == 1 + sum(
+        line.strip() == "enter 0 2 0" for line in native
     )
 
 

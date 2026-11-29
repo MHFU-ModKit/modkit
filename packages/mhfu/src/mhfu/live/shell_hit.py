@@ -28,97 +28,119 @@ if TYPE_CHECKING:
     from .shell import Shell
 
 SHAPES = {hitzone.SPHERE: "sphere", hitzone.CAPSULE: "capsule"}
-ATTACK_FIELDS = sorted(n for n, v in vars(Attack).items() if isinstance(v, Value) and n != "lead")
+ATTACK_FIELDS = sorted(
+    name for name, field in vars(Attack).items() if isinstance(field, Value) and name != "lead"
+)
 """The fields `hitbox set` writes; LEAD ends a table, so it is left out."""
 
 
-def snapshot(mem: Memory, va: int, size: int) -> Image:
-    """`size` bytes from `va` in one read, up to the end of its RAM partition."""
-    end = a.USER_RAM_END if va < a.USER_RAM_END else a.RAM.stop
-    return Image(mem.read(va, max(0, min(size, end - va))), va)
+def snapshot(mem: Memory, address: int, size: int) -> Image:
+    """`size` bytes from `address` in one read, up to the end of its RAM partition."""
+    end = a.USER_RAM_END if address < a.USER_RAM_END else a.RAM.stop
+    return Image(mem.read(address, max(0, min(size, end - address))), address)
 
 
-def _set(mem: Memory, va: int, what: str) -> VolumeSet:
-    if va not in a.RAM:
-        raise CommandError(f"{what} is 0x{va:08X}, not a pointer")
-    found = hitzone.walk_set(snapshot(mem, va, hitzone.MAX_WALK * hitzone.STRIDE), va)
+def _set(mem: Memory, address: int, what: str) -> VolumeSet:
+    if address not in a.RAM:
+        raise CommandError(f"{what} is 0x{address:08X}, not a pointer")
+    found = hitzone.walk_set(snapshot(mem, address, hitzone.MAX_WALK * hitzone.STRIDE), address)
     if found is None:
-        raise CommandError(f"no volume set ends within {hitzone.MAX_WALK} records of 0x{va:08X}")
+        raise CommandError(
+            f"no volume set ends within {hitzone.MAX_WALK} records of 0x{address:08X}"
+        )
     return found
 
 
-def _volumes(s: VolumeSet) -> str:
+def _volumes(volume_set: VolumeSet) -> str:
     rows = [
-        [i, v.bone, SHAPES.get(v.shape, v.shape), v.row, v.part, f"{v.radius:.1f}", vec(v.offset)]
-        + ([vec(v.far)] if v.capsule else [""])
-        for i, v in enumerate(s.volumes)
+        [
+            index,
+            volume.bone,
+            SHAPES.get(volume.shape, volume.shape),
+            volume.row,
+            volume.part,
+            f"{volume.radius:.1f}",
+            vec(volume.offset),
+        ]
+        + ([vec(volume.far)] if volume.capsule else [""])
+        for index, volume in enumerate(volume_set.volumes)
     ]
     return table(["i", "bone", "shape", "row", "part", "radius", "offset", "far"], rows)
 
 
-def _setvol(mem: Memory, s: VolumeSet, i: int, bone: int, radius: float) -> str:
-    if not 0 <= i < len(s.volumes):
-        raise CommandError(f"volume {i} is not 0..{len(s.volumes) - 1}")
-    v = HitVolume(mem, s.volumes[i].base)
-    v.bone, v.radius = bone, radius
-    return f"volume {i} at 0x{v.base:08X}: bone {bone}, radius {radius:g}"
+def _setvol(mem: Memory, volume_set: VolumeSet, volume_index: int, bone: int, radius: float) -> str:
+    if not 0 <= volume_index < len(volume_set.volumes):
+        raise CommandError(f"volume {volume_index} is not 0..{len(volume_set.volumes) - 1}")
+    volume = HitVolume(mem, volume_set.volumes[volume_index].base)
+    volume.bone, volume.radius = bone, radius
+    return f"volume {volume_index} at 0x{volume.base:08X}: bone {bone}, radius {radius:g}"
 
 
 def register(shell: Shell) -> None:
-    p = shell.command("hitzone show", "a monster's hurtboxes and hitzone grids", hitzone_show)
-    p.add_argument("slot", type=integer)
-    p = shell.command("hitzone setvol", "set a hurtbox's bone and radius", hitzone_setvol)
+    parser = shell.command("hitzone show", "a monster's hurtboxes and hitzone grids", hitzone_show)
+    parser.add_argument("slot", type=integer)
+    parser = shell.command("hitzone setvol", "set a hurtbox's bone and radius", hitzone_setvol)
     for name in ("slot", "i", "bone"):
-        p.add_argument(name, type=integer)
-    p.add_argument("radius", type=float)
-    p = shell.command("hitzone setwk", "set one hitzone grid percentage", hitzone_setwk)
+        parser.add_argument(name, type=integer)
+    parser.add_argument("radius", type=float)
+    parser = shell.command("hitzone setwk", "set one hitzone grid percentage", hitzone_setwk)
     for name in ("slot", "state", "row"):
-        p.add_argument(name, type=integer)
-    p.add_argument("column", help=f"0..9 or one of {', '.join(COLUMNS)}")
-    p.add_argument("percent", type=integer)
-    p = shell.command("hitbox show", "a monster's attack table, or one attack", hitbox_show)
-    p.add_argument("slot", type=integer)
-    p.add_argument("attack", type=integer, nargs="?")
-    p = shell.command("hitbox set", "set a field of one attack record", hitbox_set)
-    p.add_argument("slot", type=integer)
-    p.add_argument("attack", type=integer)
-    p.add_argument("field", choices=ATTACK_FIELDS, metavar="field", help=", ".join(ATTACK_FIELDS))
-    p.add_argument("value", type=integer)
-    p = shell.command("hitbox setvol", "set an attack volume's bone and radius", hitbox_setvol)
+        parser.add_argument(name, type=integer)
+    parser.add_argument("column", help=f"0..9 or one of {', '.join(COLUMNS)}")
+    parser.add_argument("percent", type=integer)
+    parser = shell.command("hitbox show", "a monster's attack table, or one attack", hitbox_show)
+    parser.add_argument("slot", type=integer)
+    parser.add_argument("attack", type=integer, nargs="?")
+    parser = shell.command("hitbox set", "set a field of one attack record", hitbox_set)
+    parser.add_argument("slot", type=integer)
+    parser.add_argument("attack", type=integer)
+    parser.add_argument(
+        "field", choices=ATTACK_FIELDS, metavar="field", help=", ".join(ATTACK_FIELDS)
+    )
+    parser.add_argument("value", type=integer)
+    parser = shell.command("hitbox setvol", "set an attack volume's bone and radius", hitbox_setvol)
     for name in ("slot", "attack", "i", "bone"):
-        p.add_argument(name, type=integer)
-    p.add_argument("radius", type=float)
+        parser.add_argument(name, type=integer)
+    parser.add_argument("radius", type=float)
 
 
 # --- hitzone: the hurtboxes and their grids ---
 
 
-def _hurtboxes(shell: Shell, m: Monster) -> VolumeSet:
-    return _set(shell.mem, shell.game.species(m.species).hurtbox_set, "SPECIES.HURTBOX_SET")
+def _hurtboxes(shell: Shell, monster: Monster) -> VolumeSet:
+    return _set(shell.mem, shell.game.species(monster.species).hurtbox_set, "SPECIES.HURTBOX_SET")
 
 
-def _grids(shell: Shell, m: Monster) -> Hitzones:
-    found = hitzone.species_hitzones(shell.session.mem, m.species)
+def _grids(shell: Shell, monster: Monster) -> Hitzones:
+    found = hitzone.species_hitzones(shell.session.mem, monster.species)
     if found is None:
-        raise CommandError(f"species {m.species} has no hitzone grids")
+        raise CommandError(f"species {monster.species} has no hitzone grids")
     return found
 
 
 def hitzone_show(shell: Shell, args: argparse.Namespace) -> str:
-    m = shell.monster(args.slot)
-    s = _hurtboxes(shell, m)
-    out = [f"mon {args.slot} {m.name}: {len(s.volumes)} hurtboxes at 0x{s.va:08X}", _volumes(s)]
-    current = m.hitzone_state
-    for k, grid in enumerate(_grids(shell, m).states):
-        mark = ", current" if k == current else ""
-        out.append(f"hitzone state {k} at 0x{grid.base:08X}{mark}:")
-        out.append(table(["row", *COLUMNS], [[r, *vals] for r, vals in enumerate(grid.rows)]))
+    monster = shell.monster(args.slot)
+    volume_set = _hurtboxes(shell, monster)
+    out = [
+        f"mon {args.slot} {monster.name}: {len(volume_set.volumes)} hurtboxes at "
+        f"0x{volume_set.va:08X}",
+        _volumes(volume_set),
+    ]
+    current = monster.hitzone_state
+    for grid_index, grid in enumerate(_grids(shell, monster).states):
+        mark = ", current" if grid_index == current else ""
+        out.append(f"hitzone state {grid_index} at 0x{grid.base:08X}{mark}:")
+        out.append(
+            table(
+                ["row", *COLUMNS], [[row_index, *vals] for row_index, vals in enumerate(grid.rows)]
+            )
+        )
     return "\n".join(out)
 
 
 def hitzone_setvol(shell: Shell, args: argparse.Namespace) -> str:
-    s = _hurtboxes(shell, shell.monster(args.slot))
-    return _setvol(shell.mem, s, args.i, args.bone, args.radius)
+    volume_set = _hurtboxes(shell, shell.monster(args.slot))
+    return _setvol(shell.mem, volume_set, args.i, args.bone, args.radius)
 
 
 def hitzone_setwk(shell: Shell, args: argparse.Namespace) -> str:
@@ -139,63 +161,80 @@ def hitzone_setwk(shell: Shell, args: argparse.Namespace) -> str:
 @functools.cache
 def _primary(game: Extracted, species: int) -> tuple[int, AttackTable]:
     try:
-        em = species if species in files.EM_SPECIES else hitzone.owner(game, species)
-    except ValueError as e:
-        raise CommandError(str(e)) from e
-    found = hitbox.primary_table(hitbox.tables(game.em(em)))
+        overlay_species = species if species in files.EM_SPECIES else hitzone.owner(game, species)
+    except ValueError as error:
+        raise CommandError(str(error)) from error
+    found = hitbox.primary_table(hitbox.tables(game.species_overlay(overlay_species)))
     if found is None:
-        raise CommandError(f"em{em}.ovl passes no attack table")
-    return em, found
+        raise CommandError(f"em{overlay_species}.ovl passes no attack table")
+    return overlay_species, found
 
 
-def _attacks(shell: Shell, m: Monster) -> tuple[int, AttackTable]:
+def _attacks(shell: Shell, monster: Monster) -> tuple[int, AttackTable]:
     game = shell.extracted()
-    em, t = _primary(game, m.species)
-    if t.volume_table is not None:  # set pointers: a relocated overlay changes every one
-        size = 4 * len(t.volumes)
-        if shell.mem.read(t.volume_table, size) != game.em(em).read(t.volume_table, size):
-            raise CommandError(f"the live em{em}.ovl is not where the file maps it (relocated?)")
-    return em, t
+    overlay_species, attack_table = _primary(game, monster.species)
+    if attack_table.volume_table is not None:  # set pointers: a relocated overlay changes every one
+        size = 4 * len(attack_table.volumes)
+        if shell.mem.read(attack_table.volume_table, size) != game.species_overlay(
+            overlay_species
+        ).read(attack_table.volume_table, size):
+            raise CommandError(
+                f"the live em{overlay_species}.ovl is not where the file maps it (relocated?)"
+            )
+    return overlay_species, attack_table
 
 
-def _attack(shell: Shell, t: AttackTable, i: int) -> Attack:
-    if not 0 <= i < len(t.attacks):
-        raise CommandError(f"attack {i} is not 0..{len(t.attacks) - 1}")
-    return Attack(shell.mem, t.attacks[i].base, i)
+def _attack(shell: Shell, attack_table: AttackTable, attack_index: int) -> Attack:
+    if not 0 <= attack_index < len(attack_table.attacks):
+        raise CommandError(f"attack {attack_index} is not 0..{len(attack_table.attacks) - 1}")
+    return Attack(shell.mem, attack_table.attacks[attack_index].base, attack_index)
 
 
-def _attack_set(shell: Shell, t: AttackTable, attack: Attack) -> VolumeSet:
-    if t.volume_table is None:
+def _attack_set(shell: Shell, attack_table: AttackTable, attack: Attack) -> VolumeSet:
+    if attack_table.volume_table is None:
         raise CommandError("this table's volume sets were not found")
-    va = shell.mem.u32(t.volume_table + 4 * attack.volume_set)
-    return _set(shell.mem, va, f"volume set {attack.volume_set}")
+    address = shell.mem.u32(attack_table.volume_table + 4 * attack.volume_set)
+    return _set(shell.mem, address, f"volume set {attack.volume_set}")
 
 
 def hitbox_show(shell: Shell, args: argparse.Namespace) -> str:
-    m = shell.monster(args.slot)
-    em, t = _attacks(shell, m)
+    monster = shell.monster(args.slot)
+    overlay_species, attack_table = _attacks(shell, monster)
     if args.attack is not None:
-        attack = _attack(shell, t, args.attack)
-        fields = ", ".join(f"{n} {getattr(attack, n)}" for n in ATTACK_FIELDS)
-        s = _attack_set(shell, t, attack)
-        return f"attack {args.attack} at 0x{attack.base:08X}: {fields}\n{_volumes(s)}"
-    image = snapshot(shell.mem, t.records, len(t.attacks) * hitbox.RECORD)
+        attack = _attack(shell, attack_table, args.attack)
+        fields = ", ".join(f"{name} {getattr(attack, name)}" for name in ATTACK_FIELDS)
+        volume_set = _attack_set(shell, attack_table, attack)
+        return f"attack {args.attack} at 0x{attack.base:08X}: {fields}\n{_volumes(volume_set)}"
+    image = snapshot(shell.mem, attack_table.records, len(attack_table.attacks) * hitbox.RECORD)
     rows = []
-    for i, rec in enumerate(t.attacks):
-        r = Attack(image, rec.base, i)
-        rows.append([i, r.power, f"0x{r.element:02X}", r.kind, r.volume_set, r.tag, r.value_14])
-    head = f"mon {args.slot} {m.name}: {len(rows)} attacks at 0x{t.records:08X} (em{em}.ovl)"
+    for index, rec in enumerate(attack_table.attacks):
+        attack_record = Attack(image, rec.base, index)
+        rows.append(
+            [
+                index,
+                attack_record.power,
+                f"0x{attack_record.element:02X}",
+                attack_record.kind,
+                attack_record.volume_set,
+                attack_record.tag,
+                attack_record.value_14,
+            ]
+        )
+    head = (
+        f"mon {args.slot} {monster.name}: {len(rows)} attacks at 0x{attack_table.records:08X} "
+        f"(em{overlay_species}.ovl)"
+    )
     return head + "\n" + table(["i", "power", "element", "kind", "set", "tag", "value_14"], rows)
 
 
 def hitbox_set(shell: Shell, args: argparse.Namespace) -> str:
-    _, t = _attacks(shell, shell.monster(args.slot))
-    attack = _attack(shell, t, args.attack)
+    _, attack_table = _attacks(shell, shell.monster(args.slot))
+    attack = _attack(shell, attack_table, args.attack)
     setattr(attack, args.field, args.value)
     return f"attack {args.attack} {args.field} -> {getattr(attack, args.field)}"
 
 
 def hitbox_setvol(shell: Shell, args: argparse.Namespace) -> str:
-    _, t = _attacks(shell, shell.monster(args.slot))
-    s = _attack_set(shell, t, _attack(shell, t, args.attack))
-    return _setvol(shell.mem, s, args.i, args.bone, args.radius)
+    _, attack_table = _attacks(shell, shell.monster(args.slot))
+    volume_set = _attack_set(shell, attack_table, _attack(shell, attack_table, args.attack))
+    return _setvol(shell.mem, volume_set, args.i, args.bone, args.radius)

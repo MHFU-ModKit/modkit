@@ -21,13 +21,13 @@ def test_prepared(qapp: object) -> None:
 
 
 def test_build(qtbot: Any, settings: QSettings, tmp_path: Path, asked: list[Any]) -> None:
-    w = build(workspace="monster", settings=settings)
-    qtbot.addWidget(w)
-    assert w.studio.active.name == "monster" and not w.isVisible()
+    window = build(workspace="monster", settings=settings)
+    qtbot.addWidget(window)
+    assert window.studio.active.name == "monster" and not window.isVisible()
     MapDocument("d", 11, tmp_path / "doc").save()
-    w = build(tmp_path / "doc" / "map.toml", workspace="monster", settings=settings)
-    qtbot.addWidget(w)
-    assert w.studio.active.name == "map" and w.studio.active.document is not None
+    window = build(tmp_path / "doc" / "map.toml", workspace="monster", settings=settings)
+    qtbot.addWidget(window)
+    assert window.studio.active.name == "map" and window.studio.active.document is not None
 
 
 def test_build_refuses(qapp: object, settings: QSettings, tmp_path: Path) -> None:
@@ -38,13 +38,13 @@ def test_build_refuses(qapp: object, settings: QSettings, tmp_path: Path) -> Non
 
 
 def test_size_beats_the_saved_geometry(qtbot: Any, settings: QSettings, asked: list[Any]) -> None:
-    w = build(settings=settings)
-    qtbot.addWidget(w)
-    w.resize(1000, 700)
-    w.close()  # saves the geometry
-    w = build(size=(1200, 800), settings=settings)
-    qtbot.addWidget(w)
-    assert (w.width(), w.height()) == (1200, 800)
-    w = build(settings=settings)
-    qtbot.addWidget(w)
-    assert w.height() == 700  # restored; the offscreen screen is too narrow for the width
+    window = build(settings=settings)
+    qtbot.addWidget(window)
+    window.resize(1000, 700)
+    window.close()  # saves the geometry
+    window = build(size=(1200, 800), settings=settings)
+    qtbot.addWidget(window)
+    assert (window.width(), window.height()) == (1200, 800)
+    window = build(settings=settings)
+    qtbot.addWidget(window)
+    assert window.height() == 700  # restored; the offscreen screen is too narrow for the width

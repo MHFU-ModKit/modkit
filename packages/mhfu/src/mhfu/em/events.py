@@ -70,7 +70,7 @@ class Entry:
     @property
     def spawn_frames(self) -> list[float]:
         """The distinct frames attacks spawn at."""
-        return sorted({s.frame for s in self.attacks if s.frame is not None})
+        return sorted({spawn.frame for spawn in self.attacks if spawn.frame is not None})
 
 
 def _frame(bits: int) -> float:
@@ -78,43 +78,50 @@ def _frame(bits: int) -> float:
     return round(float(value), FRAME_DIGITS)
 
 
-def links(code: Code, fn: range) -> dict[int, int]:
-    """Entry -> the pc of its `addiu a0, zero, INPUT` in `fn`, where `beq v1, a0` follows."""
+def links(code: Code, function_range: range) -> dict[int, int]:
+    """Entry -> the pc of its `addiu a0, zero, INPUT` in `function_range`, where `beq v1, a0`
+    follows."""
     out: dict[int, int] = {}
-    pcs = range(fn.start, fn.stop, 4)
+    pcs = range(function_range.start, function_range.stop, 4)
     for pc, after in zip(pcs, pcs[1:], strict=False):
-        li, test = code.at(pc), code.at(after)
+        input_load, test = code.instruction_at(pc), code.instruction_at(after)
         if (
-            li.uniqueId == InstrId.cpu_addiu
-            and li.rt == Gpr.a0
-            and li.rs == Gpr.zero
+            input_load.uniqueId == InstrId.cpu_addiu
+            and input_load.rt == Gpr.a0
+            and input_load.rs == Gpr.zero
             and test.uniqueId in (InstrId.cpu_beq, InstrId.cpu_beql)
             and {test.rs, test.rt} == {Gpr.v1, Gpr.a0}
-            and (value := li.getProcessedImmediate()) >= ACTION_INPUT_BASE
+            and (value := input_load.getProcessedImmediate()) >= ACTION_INPUT_BASE
         ):
             out[value - ACTION_INPUT_BASE] = pc
     return out
 
 
-def branches(code: Code, fn: int, species: int) -> dict[int, int]:
-    """Entry -> branch start, in the function holding the table: `fn`'s own, else the callee of
-    a species switch there that a walk reaches for `species`."""
-    body = code.function(fn)
+def branches(code: Code, function_start: int, species: int) -> dict[int, int]:
+    """Entry -> branch start, in the function holding the table: `function_start`'s own, else the
+    callee of a species switch there that a walk reaches for `species`."""
+    body = code.function(function_start)
     found = links(code, body)
     if found:
         return found
-    callees = {c.target for c in code.calls if c.site in body and c.link and c.target in code.text}
-    walker = Walker(code, {t: f"{t:x}" for t in callees if t}, depth=0, guards=False)
-    sites = walker.run(fn, facts=known({int(a.ENTITY.SPECIES): species}))
+    callees = {
+        call.target
+        for call in code.calls
+        if call.site in body and call.link and call.target in code.text
+    }
+    walker = Walker(
+        code, {target: f"{target:x}" for target in callees if target}, depth=0, guards=False
+    )
+    sites = walker.run(function_start, facts=known({int(a.ENTITY.SPECIES): species}))
     out: dict[int, int] = {}
     for site in sites:
         out |= links(code, code.function(int(site.kind, 16)))
     return dict(sorted(out.items()))
 
 
-def table(code: Code, fn: int | None, species: int) -> dict[int, Entry]:
-    """Every entry with a branch in the species' event function `fn`; empty for none."""
-    if fn is None:
+def table(code: Code, function_start: int | None, species: int) -> dict[int, Entry]:
+    """Every entry with a branch in the species' event function `function_start`; empty for none."""
+    if function_start is None:
         return {}
     spawner = atk.spawner(code)
     watch = {a.CLIP_CURSOR_CROSSES: CROSSES, a.CLIP_CURSOR_REACHED: REACHED}
@@ -123,7 +130,7 @@ def table(code: Code, fn: int | None, species: int) -> dict[int, Entry]:
     walker = Walker(code, watch, depth=0, guards=False, args=(Fpr.fa0, Gpr.a2))
     facts = known({int(a.ENTITY.SPECIES): species})
     out = {}
-    for entry, start in branches(code, fn, species).items():
+    for entry, start in branches(code, function_start, species).items():
         sites = walker.run(start, seed={Gpr.v1: entry + ACTION_INPUT_BASE}, facts=facts)
         out[entry] = _entry(entry, sites)
     return out
@@ -132,37 +139,39 @@ def table(code: Code, fn: int | None, species: int) -> dict[int, Entry]:
 def _entry(entry: int, sites: list[Site]) -> Entry:
     """The gates and spawns of the sites one entry's walk reached, in address order."""
     by_site: dict[int, tuple[str, set[int | None]]] = {}
-    for s in sites:
-        value = s.args[1] if s.kind == "attack" else s.args[0]
-        by_site.setdefault(s.site, (s.kind, set()))[1].add(value)
+    for call_site in sites:
+        value = call_site.args[1] if call_site.kind == "attack" else call_site.args[0]
+        by_site.setdefault(call_site.site, (call_site.kind, set()))[1].add(value)
     gates: list[Gate] = []
     spawns: list[Spawn] = []
     last: float | None = None
     for site in sorted(by_site):
         kind, values = by_site[site]
         if kind == "attack":
-            named = sorted(v for v in values if v is not None)
+            named = sorted(value for value in values if value is not None)
             ids: list[int | None] = [*named] if named else [None]
-            spawns += [Spawn(i, last) for i in ids if Spawn(i, last) not in spawns]
+            spawns += [
+                Spawn(attack_id, last) for attack_id in ids if Spawn(attack_id, last) not in spawns
+            ]
             continue
-        frames = sorted({_frame(v) for v in values if v is not None})
+        frames = sorted({_frame(value) for value in values if value is not None})
         last = frames[0] if len(frames) == 1 else None
         gates.append(Gate(kind, last))
     return Entry(entry, tuple(gates), tuple(spawns))
 
 
-def document(entries: Mapping[int, Entry], fn: int | None) -> Doc:
+def document(entries: Mapping[int, Entry], function_start: int | None) -> Doc:
     """The table as the species intel document keeps it."""
     return {
         "present": bool(entries),
-        "function": None if fn is None else f"0x{fn:08X}",
+        "function": None if function_start is None else f"0x{function_start:08X}",
         "entries": [
             {
-                "entry": e.entry,
-                "gates": [[g.kind, g.frame] for g in e.gates],
-                "attacks": [[s.id, s.frame] for s in e.attacks],
+                "entry": entry.entry,
+                "gates": [[gate.kind, gate.frame] for gate in entry.gates],
+                "attacks": [[spawn.id, spawn.frame] for spawn in entry.attacks],
             }
-            for e in entries.values()
+            for entry in entries.values()
         ],
     }
 
@@ -170,11 +179,17 @@ def document(entries: Mapping[int, Entry], fn: int | None) -> Doc:
 def read(doc: Doc | None) -> dict[int, Entry]:
     """`document`'s table; empty for a document without one."""
     out = {}
-    for d in (doc or {}).get("entries", []):
-        gates = tuple(Gate(str(k), None if f is None else float(f)) for k, f in d["gates"])
-        spawns = tuple(
-            Spawn(None if i is None else int(i), None if f is None else float(f))
-            for i, f in d["attacks"]
+    for entry_doc in (doc or {}).get("entries", []):
+        gates = tuple(
+            Gate(str(kind), None if frame is None else float(frame))
+            for kind, frame in entry_doc["gates"]
         )
-        out[int(d["entry"])] = Entry(int(d["entry"]), gates, spawns)
+        spawns = tuple(
+            Spawn(
+                None if attack_id is None else int(attack_id),
+                None if frame is None else float(frame),
+            )
+            for attack_id, frame in entry_doc["attacks"]
+        )
+        out[int(entry_doc["entry"])] = Entry(int(entry_doc["entry"]), gates, spawns)
     return out

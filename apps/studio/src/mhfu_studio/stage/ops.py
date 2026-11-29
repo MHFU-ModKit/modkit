@@ -23,7 +23,7 @@ from mhfu_studio.shell.findings import Finding, Level
 if TYPE_CHECKING:
     from .file import StageFile
 
-Op = Mapping[str, Any]
+EditOperation = Mapping[str, Any]
 
 MESH = ("transform", "move", "pack", "sculpt", "replace", "clear", "material")
 COLLISION = ("collision",)
@@ -47,112 +47,127 @@ Check = Callable[[Any], str | None]
 _Said = tuple[Level, str, str]
 
 
-def _num(v: Any) -> bool:
-    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+def _num(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _int(v: Any, lo: int = 0, hi: int | None = None) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and lo <= v and (hi is None or v <= hi)
+def _int(value: Any, low: int = 0, high: int | None = None) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and low <= value
+        and (high is None or value <= high)
+    )
 
 
-def _vec(n: int, what: str) -> Check:
-    def check(v: Any) -> str | None:
-        ok = isinstance(v, list | tuple) and len(v) == n and all(map(_num, v))
-        return None if ok else f"is {what}: {n} numbers"
+def _vec(length: int, what: str) -> Check:
+    def check(value: Any) -> str | None:
+        ok = isinstance(value, list | tuple) and len(value) == length and all(map(_num, value))
+        return None if ok else f"is {what}: {length} numbers"
 
     return check
 
 
 def _bytes(*counts: int) -> Check:
-    def check(v: Any) -> str | None:
-        ok = isinstance(v, list | tuple) and len(v) in counts and all(_int(c, 0, 255) for c in v)
+    def check(value: Any) -> str | None:
+        ok = (
+            isinstance(value, list | tuple)
+            and len(value) in counts
+            and all(_int(byte, 0, 255) for byte in value)
+        )
         return None if ok else f"is {' or '.join(map(str, counts))} values 0..255"
 
     return check
 
 
-def _ints(v: Any) -> str | None:
-    ok = isinstance(v, list | tuple) and all(_int(i) for i in v)
+def _ints(value: Any) -> str | None:
+    ok = isinstance(value, list | tuple) and all(_int(item) for item in value)
     return None if ok else "is a list of indices"
 
 
-def _bool(v: Any) -> str | None:
-    return None if isinstance(v, bool) else "is true or false"
+def _bool(value: Any) -> str | None:
+    return None if isinstance(value, bool) else "is true or false"
 
 
-def _text(v: Any) -> str | None:
-    return None if isinstance(v, str) and v else "is a file name"
+def _text(value: Any) -> str | None:
+    return None if isinstance(value, str) and value else "is a file name"
 
 
-def _count(v: Any) -> str | None:
-    return None if _int(v) else "is an index"
+def _count(value: Any) -> str | None:
+    return None if _int(value) else "is an index"
 
 
-def _chunk(v: Any) -> str | None:
-    return None if v is None or _int(v) else "is a chunk number, or null to sort by normal"
+def _chunk(value: Any) -> str | None:
+    return None if value is None or _int(value) else "is a chunk number, or null to sort by normal"
 
 
-def _sphere(v: Any) -> str | None:
-    if _vec(4, "")(v) is None and v[3] >= 0:
+def _sphere(value: Any) -> str | None:
+    if _vec(4, "")(value) is None and value[3] >= 0:
         return None
     return "is [x, y, z, radius]"
 
 
-def _matrix(v: Any) -> str | None:
-    rows = v if isinstance(v, list | tuple) else []
-    flat = [x for r in rows for x in r] if rows and isinstance(rows[0], list | tuple) else rows
+def _matrix(value: Any) -> str | None:
+    rows = value if isinstance(value, list | tuple) else []
+    flat = [x for row in rows for x in row] if rows and isinstance(rows[0], list | tuple) else rows
     return None if len(flat) == 16 and all(map(_num, flat)) else "is 16 numbers"
 
 
-def _flags(v: Any) -> str | None:
-    if _int(v, 0, 0xFFFFFFFF):
+def _flags(value: Any) -> str | None:
+    if _int(value, 0, 0xFFFFFFFF):
         return None
-    if not isinstance(v, Mapping) or set(v) - set(FLAG_LIMITS):
+    if not isinstance(value, Mapping) or set(value) - set(FLAG_LIMITS):
         return "is {surface, material, exclude} or the whole word"
-    bad = [k for k, hi in FLAG_LIMITS.items() if k in v and not _int(v[k], 0, hi)]
+    bad = [
+        name
+        for name, high in FLAG_LIMITS.items()
+        if name in value and not _int(value[name], 0, high)
+    ]
     return f"has {', '.join(bad)} out of range" if bad else None
 
 
-def _solid(v: Any) -> str | None:
-    return None if isinstance(v, bool) or v == "box" else 'is true, false or "box"'
+def _solid(value: Any) -> str | None:
+    return None if isinstance(value, bool) or value == "box" else 'is true, false or "box"'
 
 
-def _uv(v: Any) -> str | None:
-    return None if v in UV_MODES else f"is one of {', '.join(UV_MODES)}"
+def _tex_coords(value: Any) -> str | None:
+    return None if value in UV_MODES else f"is one of {', '.join(UV_MODES)}"
 
 
-def _triangles(v: Any) -> str | None:
-    ok = isinstance(v, list | tuple) and all(
-        isinstance(t, list | tuple) and len(t) == 3 and all(_vec(3, "")(p) is None for p in t)
-        for t in v
+def _triangles(value: Any) -> str | None:
+    ok = isinstance(value, list | tuple) and all(
+        isinstance(triangle, list | tuple)
+        and len(triangle) == 3
+        and all(_vec(3, "")(point) is None for point in triangle)
+        for triangle in value
     )
     return None if ok else "is triangles of three [x, y, z]"
 
 
-def _source(v: Any) -> str | None:
-    ok = isinstance(v, Mapping) and _int(v.get("stage")) and _int(v.get("slot"))
+def _source(value: Any) -> str | None:
+    ok = isinstance(value, Mapping) and _int(value.get("stage")) and _int(value.get("slot"))
     return None if ok else "is {stage, slot}"
 
 
-def _volume(v: Any) -> str | None:
-    if not isinstance(v, Mapping) or set(v) - {"sphere", "box", "chunks"}:
+def _volume(value: Any) -> str | None:
+    if not isinstance(value, Mapping) or set(value) - {"sphere", "box", "chunks"}:
         return "is {sphere, box, chunks}"
     for key, check in (("sphere", _sphere), ("box", _vec(6, "[x0, y0, z0, x1, y1, z1]"))):
-        if key in v and (problem := check(v[key])):
+        if key in value and (problem := check(value[key])):
             return f"{key} {problem}"
-    return _ints(v["chunks"]) if "chunks" in v else None
+    return _ints(value["chunks"]) if "chunks" in value else None
 
 
-def _any(v: Any) -> str | None:
+def _any(value: Any) -> str | None:
     return None
 
 
-def _nonneg(v: Any) -> str | None:
-    return None if _num(v) and v >= 0 else "is a number >= 0"
+def _nonneg(value: Any) -> str | None:
+    return None if _num(value) and value >= 0 else "is a number >= 0"
 
 
-def _one_triangle(v: Any) -> str | None:
-    return None if _triangles([v]) is None else "is three [x, y, z]"
+def _one_triangle(value: Any) -> str | None:
+    return None if _triangles([value]) is None else "is three [x, y, z]"
 
 
 _BOX = _vec(6, "[x0, y0, z0, x1, y1, z1]")
@@ -185,13 +200,13 @@ KEYS: dict[str, dict[str, Check]] = {
         "prims": _ints,
         "first": _count,
         "count": _count,
-        "uv": _uv,
+        "uv": _tex_coords,
         "colour": _bytes(3, 4),
         "collapse": _bool,
         "reindex": _bool,
     },
     "sculpt": {**_SOLID_KEYS, "obj": _text, "first": _count, "collapse": _bool},
-    "replace": {**_SOLID_KEYS, "obj": _text, "uv": _uv},
+    "replace": {**_SOLID_KEYS, "obj": _text, "uv": _tex_coords},
     "clear": {
         "prims": _ints,
         "solid": _solid,
@@ -234,7 +249,7 @@ def parse(raw: object) -> list[dict[str, Any]]:
     """An edit list from decoded JSON: a list of op objects, or `{"ops": [...]}`."""
     if isinstance(raw, Mapping):
         raw = raw.get("ops", [raw])
-    if not isinstance(raw, list) or not all(isinstance(o, dict) for o in raw):
+    if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
         raise ValueError("an edit list is a JSON array of objects")
     return raw
 
@@ -242,42 +257,44 @@ def parse(raw: object) -> list[dict[str, Any]]:
 def load(path: Path) -> list[dict[str, Any]]:
     try:
         return parse(json.loads(path.read_text(encoding="utf-8")))
-    except json.JSONDecodeError as e:
-        raise ValueError(f"{path}: {e}") from None
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}: {error}") from None
 
 
-def sub_of(op: Op) -> int | None:
+def sub_of(operation: EditOperation) -> int | None:
     """The PMO a mesh op edits; None for the other halves' ops and for collision-only ones."""
-    if op.get("op") not in MESH or op.get("group") is None:
+    if operation.get("op") not in MESH or operation.get("group") is None:
         return None
-    sub = op.get("sub", 0)
+    sub = operation.get("sub", 0)
     return sub if sub in SUBS else None
 
 
-def touches_collision(op: Op) -> bool:
+def touches_collision(operation: EditOperation) -> bool:
     """`collision` ops; `move` and `transform`, whose volume carries the collision inside it
     along; and the mesh ops that give an object a collider (`solid`)."""
-    kind = op.get("op")
-    return kind in (*COLLISION, "move", "transform") or (kind in MESH and bool(op.get("solid")))
+    kind = operation.get("op")
+    return kind in (*COLLISION, "move", "transform") or (
+        kind in MESH and bool(operation.get("solid"))
+    )
 
 
-def touches_textures(op: Op) -> bool:
-    return op.get("op") in TEXTURE
+def touches_textures(operation: EditOperation) -> bool:
+    return operation.get("op") in TEXTURE
 
 
 def edit_number(index: int) -> int:
-    """Op `index` as an edit list numbers it: from 1."""
+    """EditOperation `index` as an edit list numbers it: from 1."""
     return index + 1
 
 
 def place(area: str, index: int) -> str:
     """Where op `index` is: `Pokke village (st139), edit 2`, or `Edit 2` with no `area`."""
-    n = edit_number(index)
-    return f"{area}, edit {n}" if area else f"Edit {n}"
+    number = edit_number(index)
+    return f"{area}, edit {number}" if area else f"Edit {number}"
 
 
 def check(
-    ops: Sequence[Op],
+    ops: Sequence[EditOperation],
     *,
     base_dir: Path | None = None,
     stage: StageFile | None = None,
@@ -288,23 +305,30 @@ def check(
     the area in every finding's place, the writers' too."""
     area = where or (stage.label if stage else "")
     out: list[Finding] = []
-    for i, op in enumerate(ops):
-        at, target = place(area, i), (stage.number if stage else None, i)
-        out += [Finding(lv, code, m, at, target, EDIT) for lv, code, m in _check_op(op, base_dir)]
-    if stage is not None and not any(f.level == "error" for f in out):
-        out += [_placed(f, area) for f in evidence(stage, ops, base_dir or Path("."))]
+    for index, operation in enumerate(ops):
+        position_text, target = place(area, index), (stage.number if stage else None, index)
+        out += [
+            Finding(level, code, message, position_text, target, EDIT)
+            for level, code, message in _check_op(operation, base_dir)
+        ]
+    if stage is not None and not any(finding.level == "error" for finding in out):
+        out += [_placed(finding, area) for finding in evidence(stage, ops, base_dir or Path("."))]
     return out
 
 
-def _placed(f: Finding, area: str) -> Finding:
+def _placed(finding: Finding, area: str) -> Finding:
     """A writer's finding on an op, its place named for `area`, landing on the edit."""
-    t = f.target
-    if isinstance(t, tuple) and len(t) == 2 and isinstance(t[1], int):
-        return replace(f, where=place(area, t[1]), focus=EDIT)
-    return f
+    found_target = finding.target
+    if (
+        isinstance(found_target, tuple)
+        and len(found_target) == 2
+        and isinstance(found_target[1], int)
+    ):
+        return replace(finding, where=place(area, found_target[1]), focus=EDIT)
+    return finding
 
 
-def evidence(stage: StageFile, ops: Sequence[Op], base_dir: Path) -> list[Finding]:
+def evidence(stage: StageFile, ops: Sequence[EditOperation], base_dir: Path) -> list[Finding]:
     """What the writers say about the list on this stage."""
     from .collision import plan
     from .mesh import edits
@@ -313,27 +337,29 @@ def evidence(stage: StageFile, ops: Sequence[Op], base_dir: Path) -> list[Findin
     out: list[Finding] = []
     for edit in edits(stage, ops, base_dir).values():
         out += edit.findings
-    if any(touches_collision(o) for o in ops):
+    if any(touches_collision(operation) for operation in ops):
         out += plan(stage, ops, base_dir).findings
-    if any(touches_textures(o) for o in ops):
+    if any(touches_textures(operation) for operation in ops):
         out += build(stage, ops, base_dir).findings
     return out
 
 
-def malformed(op: Op) -> str:
-    """Why a writer skips `op`: the checks' errors on it, "" when it is well formed."""
-    return "; ".join(m for level, _, m in _check_op(op, None) if level == "error")
+def malformed(operation: EditOperation) -> str:
+    """Why a writer skips `operation`: the checks' errors on it, "" when it is well formed."""
+    return "; ".join(
+        message for level, _, message in _check_op(operation, None) if level == "error"
+    )
 
 
-def _check_op(op: Op, base_dir: Path | None) -> list[_Said]:
-    kind = op.get("op")
+def _check_op(operation: EditOperation, base_dir: Path | None) -> list[_Said]:
+    kind = operation.get("op")
     if kind in RETIRED:
         return [("error", "retired-op", f"no writer acts on `{kind}`: {RETIRED[kind]}")]
     if kind not in KEYS:
         return [("error", "unknown-op", f"`{kind}` is not an op ({', '.join(KINDS)})")]
     out: list[_Said] = []
     keys = KEYS[kind]
-    for key, value in op.items():
+    for key, value in operation.items():
         if key == "op":
             continue
         if key in keys:
@@ -343,72 +369,74 @@ def _check_op(op: Op, base_dir: Path | None) -> list[_Said]:
         elif kind == "texture" or key not in ("sub", "group"):
             out.append(("warning", "unknown-key", f"`{key}` means nothing to `{kind}`"))
     if kind in MESH:
-        out += _mesh(kind, op)
+        out += _mesh(kind, operation)
     elif kind == "collision":
-        out += _collision(op)
+        out += _collision(operation)
     else:
-        out += _texture(op)
+        out += _texture(operation)
     for key in ASSETS:
-        name = op.get(key)
+        name = operation.get(key)
         if base_dir is not None and isinstance(name, str) and name:
             if not (base_dir / name).is_file():
                 out.append(("error", "missing-asset", f"{key} names {name}, which is not there"))
     return out
 
 
-def _mesh(kind: str, op: Op) -> list[_Said]:
+def _mesh(kind: str, operation: EditOperation) -> list[_Said]:
     out: list[_Said] = []
-    if op.get("sub", 0) not in SUBS:
-        out.append(("error", "bad-sub", f"sub is 0 (terrain) or 2 (props), not {op['sub']!r}"))
-    if "group" not in op:
+    if operation.get("sub", 0) not in SUBS:
+        out.append(
+            ("error", "bad-sub", f"sub is 0 (terrain) or 2 (props), not {operation['sub']!r}")
+        )
+    if "group" not in operation:
         out.append(("error", "no-group", f"{kind} needs a group (null for collision only)"))
-    elif op["group"] is None:
+    elif operation["group"] is None:
         if kind not in COLLISION_ONLY:
             out.append(
                 ("error", "no-group", f"{kind} edits a group; only move and clear take null")
             )
-    elif not _int(op["group"]):
+    elif not _int(operation["group"]):
         out.append(("error", "bad-value", "group is a vertex group index"))
     if kind in ("transform", "move"):
-        volume = op.get("collision") or {}
-        if not any(k in op or k in volume for k in SELECTORS):
+        volume = operation.get("collision") or {}
+        if not any(key in operation or key in volume for key in SELECTORS):
             out.append(("error", "no-selector", f"{kind} needs vertices, sphere or box"))
-    if kind == "move" and "by" not in op:
+    if kind == "move" and "by" not in operation:
         out.append(("error", "no-offset", "move needs `by`"))
-    if kind in ("pack", "sculpt", "replace") and "obj" not in op:
+    if kind in ("pack", "sculpt", "replace") and "obj" not in operation:
         out.append(("error", "no-obj", f"{kind} needs an `obj`"))
-    if kind == "pack" and "prims" in op and ("first" in op or "count" in op):
+    if kind == "pack" and "prims" in operation and ("first" in operation or "count" in operation):
         out.append(("warning", "prims-and-range", "`prims` overrides `first` and `count`"))
-    if kind == "material" and not any(k in op for k in ("rgba", "ambient", "texture")):
+    if kind == "material" and not any(key in operation for key in ("rgba", "ambient", "texture")):
         out.append(
             ("warning", "no-change", "material changes nothing without rgba, ambient or texture")
         )
     return out
 
 
-def _collision(op: Op) -> list[_Said]:
+def _collision(operation: EditOperation) -> list[_Said]:
     out: list[_Said] = []
-    if op.get("group") is not None:
+    if operation.get("group") is not None:
         out.append(("error", "not-collision-only", "a collision op carries `group: null` or none"))
-    if "sub" in op:
+    if "sub" in operation:
         out.append(("warning", "unknown-key", "`sub` means nothing to `collision`"))
-    names = ("tri" in op) + bool(op.get("tris"))
-    if not names and not op.get("add") and "solid_box" not in op:
+    names = ("tri" in operation) + bool(operation.get("tris"))
+    if not names and not operation.get("add") and "solid_box" not in operation:
         out.append(("error", "no-selector", "collision needs tri, tris, add or solid_box"))
-    if "verts" in op and (names != 1 or op.get("tris")):
+    if "verts" in operation and (names != 1 or operation.get("tris")):
         out.append(("error", "bad-value", "verts moves one triangle: give `tri`, not `tris`"))
-    if op.get("delete") and not names:
+    if operation.get("delete") and not names:
         out.append(("error", "no-selector", "delete needs tri or tris"))
-    if names and op.get("chunk", 1) is None:
+    if names and operation.get("chunk", 1) is None:
         out.append(("error", "bad-value", "a triangle is named within a chunk, not null"))
     return out
 
 
-def _texture(op: Op) -> list[_Said]:
+def _texture(operation: EditOperation) -> list[_Said]:
     out: list[_Said] = []
-    if "slot" not in op:
+    if "slot" not in operation:
         out.append(("error", "no-slot", "texture needs a `slot`"))
-    sources = [k for k in ("png", "from", "rgb") if k in op]
+    sources = [key for key in ("png", "from", "rgb") if key in operation]
     if len(sources) != 1:
         out.append(("error", "no-source", "texture takes exactly one of png, from, rgb"))
     return out

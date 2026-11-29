@@ -27,30 +27,30 @@ def routine(name: str) -> p3.Routine:
     return p3.decode(bytes.fromhex(ROUTINES[name]), 0x100, name)
 
 
-def first(r: p3.Routine, kind: type) -> p3.Located:
-    return next(n for n in p3.walk(r.body) if isinstance(n, kind))
+def first(parsed: p3.Routine, kind: type) -> p3.Located:
+    return next(node for node in p3.walk(parsed.body) if isinstance(node, kind))
 
 
 def test_table_covers_the_dispatch():
     assert sorted(OPS) == [*range(p3ops.NUM_OPS), 0xFF]
-    assert len({o.name for o in OPS.values()}) == len(OPS)
-    assert all(OPS[c].flow is p3ops.Flow.END for c in p3ops.ENDS)
+    assert len({opcode.name for opcode in OPS.values()}) == len(OPS)
+    assert all(OPS[code].flow is p3ops.Flow.END for code in p3ops.ENDS)
 
 
 def test_lengths():
     assert p3ops.length(0x00) == 3
-    assert [p3ops.length(0x07, s) for s in (0, 1, 2, 3, 0xFF)] == [2, 3, 2, 2, 2]
-    assert [p3ops.length(0x31, s) for s in (0, 1, 3, 0xFF)] == [4, 3, 2, 2]
+    assert [p3ops.length(0x07, sub) for sub in (0, 1, 2, 3, 0xFF)] == [2, 3, 2, 2, 2]
+    assert [p3ops.length(0x31, sub) for sub in (0, 1, 3, 0xFF)] == [4, 3, 2, 2]
     assert p3ops.length(0xFF) == p3ops.length(0x10) == 1
     with pytest.raises(ValueError, match="0x70"):
         p3ops.length(0x70)
 
 
 def test_length_and_entry_follow_the_layout():
-    for op in OPS.values():
-        assert op.length(0) == (2 if op.block else 1) + len(op.operands)
-        if op.calls is not None:
-            assert p3ops.LISTS[op.calls]
+    for opcode in OPS.values():
+        assert opcode.length(0) == (2 if opcode.block else 1) + len(opcode.operands)
+        if opcode.calls is not None:
+            assert p3ops.LISTS[opcode.calls]
     assert BY_NAME["call"].entry({"routine": 7}) == (p3ops.CALL, 7)
     assert BY_NAME["goto_base"].entry({}) == (p3ops.BASE, 0)
     assert BY_NAME["enter"].entry({"main": 1, "sub": 2}) is None
@@ -58,34 +58,34 @@ def test_length_and_entry_follow_the_layout():
 
 @pytest.mark.parametrize("name", ROUTINES)
 def test_round_trip(name):
-    r = routine(name)
-    assert not r.problems
-    assert r.ends
-    assert p3.encode(r) == bytes.fromhex(ROUTINES[name])
+    parsed = routine(name)
+    assert not parsed.problems
+    assert parsed.ends
+    assert p3.encode(parsed) == bytes.fromhex(ROUTINES[name])
 
 
 def test_flat_instructions():
-    r = routine("flat")
-    assert [type(n) for n in r.body] == [p3.Insn] * 3
-    assert r.body[0].args == {"main": 3, "sub": 2}
-    assert [n.pc for n in r.body] == [0x100, 0x103, 0x105]
-    assert r.instructions == 3
+    parsed = routine("flat")
+    assert [type(node) for node in parsed.body] == [p3.Insn] * 3
+    assert parsed.body[0].args == {"main": 3, "sub": 2}
+    assert [node.pc for node in parsed.body] == [0x100, 0x103, 0x105]
+    assert parsed.instructions == 3
 
 
 def test_if_has_head_and_else():
     block = routine("if").body[0]
     assert isinstance(block, p3.Block) and block.op is BY_NAME["if_timer_c6e"]
-    assert [n.args for n in block.head] == [{"main": 1, "sub": 2}]
+    assert [node.args for node in block.head] == [{"main": 1, "sub": 2}]
     [arm] = block.arms
     assert (arm.sub, arm.value) == (2, None)
-    assert [n.args for n in arm.body] == [{"main": 1, "sub": 3}]
+    assert [node.args for node in arm.body] == [{"main": 1, "sub": 3}]
     assert block.close == 0x100 + 10
 
 
 def test_switch_arms():
     block = routine("switch").body[0]
     assert block.head == []
-    assert [(a.sub, a.value, len(a.body)) for a in block.arms] == [(1, 3, 1), (2, None, 1)]
+    assert [(arm.sub, arm.value, len(arm.body)) for arm in block.arms] == [(1, 3, 1), (2, None, 1)]
     assert block.op.kind is Kind.SWITCH
 
 
@@ -94,49 +94,49 @@ def test_nested_same_op_marker_goes_to_the_inner_block():
     [case] = outer.arms
     inner = case.body[0]
     assert isinstance(inner, p3.Block)
-    assert [a.value for a in inner.arms] == [2]
-    assert [a.value for a in outer.arms] == [1]
+    assert [arm.value for arm in inner.arms] == [2]
+    assert [arm.value for arm in outer.arms] == [1]
 
 
 def test_random_weights():
     block = routine("random").body[0]
-    assert [a.value for a in block.arms] == [50, 50]
+    assert [arm.value for arm in block.arms] == [50, 50]
     assert block.arms[1].body[-1].op is BY_NAME["nop"]
 
 
 def test_break_inside_an_if_is_a_leave():
-    r = routine("break")
-    loop = r.body[0]
+    parsed = routine("break")
+    loop = parsed.body[0]
     assert loop.arms == []
-    leave = first(r, p3.Leave)
+    leave = first(parsed, p3.Leave)
     assert (leave.op, leave.sub, leave.value) == (loop.op, 3, None)
     assert loop.head[0].head == [leave]
 
 
 def test_end_inside_a_block_does_not_end_the_routine():
-    r = routine("end-in-block")
-    assert len(r.body) == 2
-    assert r.body[0].head[1].op.code == 0xFF
+    parsed = routine("end-in-block")
+    assert len(parsed.body) == 2
+    assert parsed.body[0].head[1].op.code == 0xFF
 
 
 def test_alias_end_is_kept():
-    r = routine("alias")
-    assert r.body[-1].op is OPS[0x10]
-    assert r.ends
+    parsed = routine("alias")
+    assert parsed.body[-1].op is OPS[0x10]
+    assert parsed.ends
 
 
 def test_cut_routine_keeps_what_fits():
-    r = p3.decode(bytes.fromhex("00 22 ff 00"), 0x40)
-    assert not r.ends
-    assert [p.kind for p in r.problems] == [p3.CUT]
-    assert p3.encode(r) == bytes.fromhex("00 22 ff")
-    assert "0x00000043" in str(r.problems[0])
+    decoded = p3.decode(bytes.fromhex("00 22 ff 00"), 0x40)
+    assert not decoded.ends
+    assert [problem.kind for problem in decoded.problems] == [p3.CUT]
+    assert p3.encode(decoded) == bytes.fromhex("00 22 ff")
+    assert "0x00000043" in str(decoded.problems[0])
 
 
 def test_unknown_opcode():
-    r = p3.decode(bytes.fromhex("00 01 01 70 ff"))
-    assert [p.kind for p in r.problems] == [p3.UNKNOWN]
-    assert len(r.body) == 1
+    decoded = p3.decode(bytes.fromhex("00 01 01 70 ff"))
+    assert [problem.kind for problem in decoded.problems] == [p3.UNKNOWN]
+    assert len(decoded.body) == 1
 
 
 @pytest.mark.parametrize(
@@ -148,8 +148,8 @@ def test_unknown_opcode():
     ],
 )
 def test_nesting_problems(text):
-    r = p3.decode(bytes.fromhex(text))
-    assert [p.kind for p in r.problems] == [p3.NESTING]
+    decoded = p3.decode(bytes.fromhex(text))
+    assert [problem.kind for problem in decoded.problems] == [p3.NESTING]
 
 
 def test_encode_checks_operands():
@@ -172,7 +172,7 @@ def test_new_nodes_encode():
 
 
 def brain_of(*names: str) -> p3.Brain:
-    routines = {n: routine(n) for n in names}
+    routines = {name: routine(name) for name in names}
     lists = [p3.List(0, 0x300, [*routines]), p3.List(1, 0x400, ["call_0"]), *[None] * 11]
     return p3.Brain(1, 0, "em000m0", 0x200, lists, routines)
 
@@ -247,22 +247,27 @@ def test_lengths_equal_the_games_table(extracted):
     table = extracted.overlay(p3.GAME_TASK).read(p3ops.LENGTH_TABLE, p3ops.NUM_OPS)
     for code, entry in enumerate(table):
         if entry < 0x80:
-            assert [p3ops.length(code, s) for s in (0, 1, 2, 0xFF)] == [1 + entry] * 4
+            assert [p3ops.length(code, sub) for sub in (0, 1, 2, 0xFF)] == [1 + entry] * 4
         else:
             opener = 1 + ((entry + 1) & 0xF)
-            assert [p3ops.length(code, s) for s in (0, 1, 2, 3, 0xFF)] == [opener, 3, 2, 2, 2]
+            assert [p3ops.length(code, sub) for sub in (0, 1, 2, 3, 0xFF)] == [opener, 3, 2, 2, 2]
 
 
 def test_species_table(species):
     assert len(species.slots) == len(p3.IDS)
-    assert [s.file for s in species.slots[23]][0] == [s.file for s in species.slots[58]][0]
+    assert [slot.file for slot in species.slots[23]][0] == [
+        slot.file for slot in species.slots[58]
+    ][0]
     assert len(species.slots[1]) == 2
     assert len(species.slots[10]) == 4
     assert species.slots[65][0].file == p3.GAME_TASK
 
 
 def sizes(brain: p3.Brain) -> list[int]:
-    return [0 if f is None else sum(e is not None for e in f.entries) for f in brain.lists]
+    return [
+        0 if entry_list is None else sum(entry is not None for entry in entry_list.entries)
+        for entry_list in brain.lists
+    ]
 
 
 def test_brute_tigrex(extracted, species):
@@ -282,27 +287,29 @@ def test_zinogre(extracted, species):
 
 
 def test_tigrex_shares_brute_tigrex_lists(extracted, species):
-    brute, tigrex = (p3.lift(extracted, i, 0, species) for i in (23, 58))
+    brute, tigrex = (p3.lift(extracted, ident, 0, species) for ident in (23, 58))
     assert brute.overlay == tigrex.overlay
     assert brute.descriptor != tigrex.descriptor
-    assert [f and f.va for f in brute.lists] == [f and f.va for f in tigrex.lists]
+    assert [entry_list and entry_list.va for entry_list in brute.lists] == [
+        entry_list and entry_list.va for entry_list in tigrex.lists
+    ]
 
 
 def test_slot_one_is_the_same_code_elsewhere(extracted, species):
-    m0, m1 = (p3.lift(extracted, 23, s, species) for s in (0, 1))
-    assert m1.overlay == "em058m1"
-    assert list(m0.routines) == list(m1.routines)
-    assert [p3.encode(r) for r in m0.routines.values()] == [
-        p3.encode(r) for r in m1.routines.values()
+    slot_zero, slot_one = (p3.lift(extracted, 23, slot, species) for slot in (0, 1))
+    assert slot_one.overlay == "em058m1"
+    assert list(slot_zero.routines) == list(slot_one.routines)
+    assert [p3.encode(routine) for routine in slot_zero.routines.values()] == [
+        p3.encode(routine) for routine in slot_one.routines.values()
     ]
 
 
 def test_every_routine_encodes_to_its_bytes(extracted, species):
     brain = p3.lift(extracted, 23, 0, species)
     overlay = extracted.overlay(species.slots[23][0].file)
-    for r in brain.routines.values():
-        data = p3.encode(r)
-        assert overlay.read(r.va, len(data)) == data
+    for routine in brain.routines.values():
+        data = p3.encode(routine)
+        assert overlay.read(routine.va, len(data)) == data
 
 
 def test_lift_errors(extracted, species):
@@ -313,9 +320,9 @@ def test_lift_errors(extracted, species):
 
 def test_em003_runs_into_the_next_item(extracted, species):
     for ident in p3.KNOWN:
-        r = p3.lift(extracted, ident, 0, species).routines[p3.KNOWN[ident]]
-        assert not r.ends
-        assert [p.kind for p in r.problems] == [p3.CUT]
+        lifted = p3.lift(extracted, ident, 0, species).routines[p3.KNOWN[ident]]
+        assert not lifted.ends
+        assert [problem.kind for problem in lifted.problems] == [p3.CUT]
 
 
 def test_check_passes(report):
@@ -326,18 +333,18 @@ def test_check_passes(report):
 
 
 def test_check_numbers(report):
-    t = report.total
-    assert (t.unknown, t.uncovered, t.mismatched) == (0, 0, 0)
+    total = report.total
+    assert (total.unknown, total.uncovered, total.mismatched) == (0, 0, 0)
     assert report.slots[0] == p3.Totals(2852, 90450)
     assert report.slots[1] == p3.Totals(2852, 90450)
     assert report.slots[2] == report.slots[3] == p3.Totals(547, 11405)
-    assert (t.routines, t.instructions) == (6798, 203710)
+    assert (total.routines, total.instructions) == (6798, 203710)
 
 
 def test_check_one_id(extracted):
-    r = p3.check(extracted, [3])
-    assert r.ok and len(r.quirks) == 2
-    assert sorted(r.slots) == [0, 1]
+    report = p3.check(extracted, [3])
+    assert report.ok and len(report.quirks) == 2
+    assert sorted(report.slots) == [0, 1]
 
 
 def test_render(extracted, species):

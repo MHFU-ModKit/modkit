@@ -54,7 +54,7 @@ class Board:
         self.fake.poke("H", a.QUEST_INDEX, index)
         self.index = index
 
-    def talk(self, s, npc):
+    def talk(self, live_session, npc):
         ends = self.first is not None and not self.talks
         lines = list(self.first if ends else ["What level of Quest?"] * self.pages)
         self.talks.append(lines[0])
@@ -101,61 +101,61 @@ class Board:
             self.fake.poke("B", a.SCREEN_STATE, Screen.CONTRACT)
 
 
-def test_open_board(s, fake, monkeypatch):
+def test_open_board(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
-    quests.open_board(s, "2_star")
-    assert quests.in_quest_list(s)
+    quests.open_board(live_session, "2_star")
+    assert quests.in_quest_list(live_session)
     assert (board.rank, board.talks) == (1, ["What level of Quest?"])
 
 
-def test_open_board_cancels_a_contract(s, fake, monkeypatch):
+def test_open_board_cancels_a_contract(live_session, fake, monkeypatch):
     cancel = ["Would you like to cancel the contract?", "Too bad. I'll cancel it."]
     board = Board(fake, monkeypatch, first=cancel)
-    quests.open_board(s, 0)
-    assert quests.in_quest_list(s)
+    quests.open_board(live_session, 0)
+    assert quests.in_quest_list(live_session)
     assert len(board.talks) == 2
 
 
-def test_locked_rank(s, fake, monkeypatch):
+def test_locked_rank(live_session, fake, monkeypatch):
     Board(fake, monkeypatch, locked={5})
     with pytest.raises(quests.LockedRankError, match="6_star"):
-        quests.open_board(s, 5)
+        quests.open_board(live_session, 5)
 
 
-def test_locked_counter(s, fake, monkeypatch):
+def test_locked_counter(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
     turned_away = ["Only the best hunters here.", "Come back when you have improved."]
 
-    def talk_to_counter(s, role):
+    def talk_to_counter(live_session, role):
         board.first, board.talks = turned_away, []
-        board.talk(s, None)
+        board.talk(live_session, None)
         return True
 
     monkeypatch.setattr(hall, "talk_to_counter", talk_to_counter)
     with pytest.raises(quests.LockedRankError, match="counter_high.*improved"):
-        quests.open_board(s, 0, board="hall", counter="counter_high")
+        quests.open_board(live_session, 0, board="hall", counter="counter_high")
 
 
-def test_no_board(s, fake, monkeypatch):
+def test_no_board(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
     monkeypatch.setattr(village, "talk_to", lambda s, npc: None)
     with pytest.raises(TimeoutError, match="elder in 3 tries"):
-        quests.open_board(s)
+        quests.open_board(live_session)
 
 
-def test_list_quests(s, fake, monkeypatch):
+def test_list_quests(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
-    quests.open_board(s)
-    cards = quests.list_quests(s)
-    assert [c.name for c in cards] == [name for name, _, _ in CARDS]
+    quests.open_board(live_session)
+    cards = quests.list_quests(live_session)
+    assert [card.name for card in cards] == [name for name, _, _ in CARDS]
     assert cards[0].monsters == ("Velocidrome", "Velociprey")
-    assert s.game.quest_index == 0
+    assert live_session.game.quest_index == 0
 
 
-def test_a_list_of_one(s, fake, monkeypatch):
+def test_a_list_of_one(live_session, fake, monkeypatch):
     Board(fake, monkeypatch, cards=CARDS[:1])
-    quests.open_board(s)
-    assert [c.name for c in quests.list_quests(s)] == [CARDS[0][0]]
+    quests.open_board(live_session)
+    assert [card.name for card in quests.list_quests(live_session)] == [CARDS[0][0]]
 
 
 @pytest.mark.parametrize(
@@ -167,43 +167,43 @@ def test_a_list_of_one(s, fake, monkeypatch):
         ("Tigrex", None),
     ],
 )
-def test_select(s, fake, monkeypatch, want, found):
+def test_select(live_session, fake, monkeypatch, want, found):
     Board(fake, monkeypatch)
-    quests.open_board(s)
-    card = quests.select(s, want)
+    quests.open_board(live_session)
+    card = quests.select(live_session, want)
     assert (card and card.name) == found
     if card:
-        assert s.game.quest_index == card.index
+        assert live_session.game.quest_index == card.index
 
 
-def test_select_ignores_where_the_cursor_starts(s, fake, monkeypatch):
+def test_select_ignores_where_the_cursor_starts(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
-    quests.open_board(s)
-    quests.page(s)
-    quests.page(s)
-    assert quests.select(s, "velocidrome").name == "Hunt the Velocidrome"
+    quests.open_board(live_session)
+    quests.page(live_session)
+    quests.page(live_session)
+    assert quests.select(live_session, "velocidrome").name == "Hunt the Velocidrome"
 
 
-def test_select_names_only(s, fake, monkeypatch):
+def test_select_names_only(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
-    quests.open_board(s)
-    assert quests.select(s, "kut-ku", names_only=True) is None
+    quests.open_board(live_session)
+    assert quests.select(live_session, "kut-ku", names_only=True) is None
 
 
-def test_accept(s, fake, monkeypatch):
+def test_accept(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
-    quests.open_board(s)
-    quests.select(s, "danger")
-    assert quests.accept(s) == "Jungle Danger"
+    quests.open_board(live_session)
+    quests.select(live_session, "danger")
+    assert quests.accept(live_session) == "Jungle Danger"
     assert board.contract == "Jungle Danger"
     assert fake.presses[-3:] == ["cross"] * 3
 
 
-def test_take_retries_until_a_contract_departs(s, fake, monkeypatch):
+def test_take_retries_until_a_contract_departs(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
     departs = []
 
-    def depart(s, attempts):
+    def depart(live_session, attempts):
         departs.append(attempts)
         if len(departs) == 1:
             raise TimeoutError("no departure prompt")
@@ -211,7 +211,7 @@ def test_take_retries_until_a_contract_departs(s, fake, monkeypatch):
 
     monkeypatch.setattr(village, "depart", depart)
     said = []
-    taken = quests.take(s, 0, "velocidrome", log=said.append)
+    taken = quests.take(live_session, 0, "velocidrome", log=said.append)
     assert (taken.card.name, taken.area) == ("Hunt the Velocidrome", 98)
     assert departs == [2, 2]
     assert said[2:4] == [
@@ -220,45 +220,45 @@ def test_take_retries_until_a_contract_departs(s, fake, monkeypatch):
     ]
 
 
-def test_take_retries_a_declined_contract_at_once(s, fake, monkeypatch):
+def test_take_retries_a_declined_contract_at_once(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch, declines=1)
     departs = []
     monkeypatch.setattr(village, "depart", lambda s, attempts: departs.append(attempts) or 98)
     said = []
-    assert quests.take(s, 0, "velocidrome", log=said.append).area == 98
+    assert quests.take(live_session, 0, "velocidrome", log=said.append).area == 98
     assert (departs, board.contract) == ([2], "Hunt the Velocidrome")
     assert said[2].startswith("no contract took (attempt 1/3)")
 
 
-def test_take_gives_up(s, fake, monkeypatch):
+def test_take_gives_up(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
     departs = []
 
-    def depart(s, attempts):
+    def depart(live_session, attempts):
         departs.append(attempts)
         raise TimeoutError("no departure prompt")
 
     monkeypatch.setattr(village, "depart", depart)
     with pytest.raises(quests.NoContractError):
-        quests.take(s, 0, "velocidrome")
+        quests.take(live_session, 0, "velocidrome")
     assert departs == [2, 2, 6]
 
 
-def test_take_from_the_hall(s, fake, monkeypatch):
+def test_take_from_the_hall(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
     monkeypatch.setattr(hall, "talk_to_counter", lambda s, role: board.talk(s, role) and True)
     monkeypatch.setattr(hall, "depart", lambda s, attempts: 107)
-    assert quests.take(s, 0, "mushroom", board="hall").area == 107
+    assert quests.take(live_session, 0, "mushroom", board="hall").area == 107
 
 
-def test_take_without_leaving(s, fake, monkeypatch):
+def test_take_without_leaving(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
     monkeypatch.setattr(village, "depart", lambda s, attempts: pytest.fail("departed"))
-    taken = quests.take(s, 0, "cull", leave=False)
+    taken = quests.take(live_session, 0, "cull", leave=False)
     assert (taken.area, board.contract) == (None, "Velociprey Cull")
 
 
-def test_take_nothing_matches(s, fake, monkeypatch):
+def test_take_nothing_matches(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
     with pytest.raises(LookupError, match="Tigrex"):
-        quests.take(s, 0, "Tigrex")
+        quests.take(live_session, 0, "Tigrex")

@@ -56,24 +56,24 @@ def game(fake, monkeypatch):
     return fake
 
 
-def test_teleport(s, game):
-    assert rig.teleport(s, 300, -40) == (300, 5.0, -40)
+def test_teleport(live_session, game):
+    assert rig.teleport(live_session, 300, -40) == (300, 5.0, -40)
     assert game.peek("3f", a.PLAYER_ENTITY + a.ENTITY.POSITION) == (300, 5.0, -40)
 
 
-def test_teleport_off_the_floor(s, game, monkeypatch):
+def test_teleport_off_the_floor(live_session, game, monkeypatch):
     monkeypatch.setattr(rig, "floor", lambda s: Ground(edge=0))
     with pytest.raises(rig.OffFloor):
-        rig.teleport(s, 300, 0)
+        rig.teleport(live_session, 300, 0)
 
 
-def test_teleport_needs_a_player(s, fake):
+def test_teleport_needs_a_player(live_session, fake):
     with pytest.raises(RuntimeError, match="no player"):
-        rig.teleport(s, 0, 0)
+        rig.teleport(live_session, 0, 0)
 
 
-def test_summon(s, game):
-    got = rig.summon(s, distance=600)
+def test_summon(live_session, game):
+    got = rig.summon(live_session, distance=600)
     assert got.monster.base == TIGREX and got.drawn
     assert got.at == pytest.approx((600, 5.0, 0)) and got.distance == pytest.approx(600)
     assert game.peek("H", TIGREX + a.ENTITY.SECTION) == (AREA,)
@@ -81,31 +81,33 @@ def test_summon(s, game):
     assert game.peek("H", TIGREX + a.ENTITY.YAW) == (0xC000,)  # facing -x, back at the player
 
 
-def test_summon_turns_where_the_floor_ends(s, game, monkeypatch):
+def test_summon_turns_where_the_floor_ends(live_session, game, monkeypatch):
     monkeypatch.setattr(rig, "floor", lambda s: Ground(edge=1))
-    got = rig.summon(s, distance=600)  # facing +x; every bearing with x > 1 is off the floor
+    got = rig.summon(
+        live_session, distance=600
+    )  # facing +x; every bearing with x > 1 is off the floor
     assert got.at == pytest.approx((0, 5.0, -600), abs=1e-6)  # 90 degrees round
 
 
-def test_summon_not_drawn(s, game):
+def test_summon_not_drawn(live_session, game):
     game.on_read.clear()  # no visibility gate running
-    assert not rig.summon(s, timeout=1.0).drawn
+    assert not rig.summon(live_session, timeout=1.0).drawn
 
 
-def test_summon_without_a_monster(s, game):
+def test_summon_without_a_monster(live_session, game):
     game.poke("21I", a.ENTITY_REGISTRY, *[0] * 21)
     with pytest.raises(LookupError):
-        rig.summon(s)
+        rig.summon(live_session)
 
 
-def test_pin_hp(s, game):
-    guard = rig.pin_hp(s, tick=0.01)
+def test_pin_hp(live_session, game):
+    guard = rig.pin_hp(live_session, tick=0.01)
     assert guard.hp == 150 and not guard.calm_monsters and not guard.cull_small
-    assert rig.pin_hp(s, cull=True).cull_small
+    assert rig.pin_hp(live_session, cull=True).cull_small
 
 
-def test_hold(s, game):
-    assert rig.hold(s).base == TIGREX
+def test_hold(live_session, game):
+    assert rig.hold(live_session).base == TIGREX
     assert game.peek("h", TIGREX + a.ENTITY.SCRIPT_WAIT) == (rig.HOLD,)
 
 
@@ -118,12 +120,14 @@ def tail(game):
     return game
 
 
-def test_aim(s, tail):
-    assert rig.aim(s, TAIL) == pytest.approx((430, 5.0, -300))  # 170 short of it along +x
+def test_aim(live_session, tail):
+    assert rig.aim(live_session, TAIL) == pytest.approx(
+        (430, 5.0, -300)
+    )  # 170 short of it along +x
     assert tail.peek("H", TIGREX + a.ENTITY.YAW) == (0x4000,), "turned a quarter, tail to us"
 
 
-def test_aim_takes_the_floor_at_the_monster(s, tail, monkeypatch):
+def test_aim_takes_the_floor_at_the_monster(live_session, tail, monkeypatch):
     class Ledge:
         """The ground at 5 and a ledge at 600 everywhere: the highest without `near`."""
 
@@ -131,11 +135,11 @@ def test_aim_takes_the_floor_at_the_monster(s, tail, monkeypatch):
             return 600.0 if near is None or abs(near - 600.0) < abs(near - 5.0) else 5.0
 
     monkeypatch.setattr(rig, "floor", lambda s: Ledge())
-    assert rig.aim(s, TAIL)[1] == 5.0
+    assert rig.aim(live_session, TAIL)[1] == 5.0
 
 
-def test_aim_without_turn(s, tail):
-    assert rig.aim(s, TAIL, distance=100, turn=False) == pytest.approx((500, 5.0, -300))
+def test_aim_without_turn(live_session, tail):
+    assert rig.aim(live_session, TAIL, distance=100, turn=False) == pytest.approx((500, 5.0, -300))
     assert tail.peek("H", TIGREX + a.ENTITY.YAW) == (0,)
 
 
@@ -155,9 +159,9 @@ def test_open_from_a_state(fake, game, clock, monkeypatch):
     path = str(rig.state_file(6, 1))
     fake.states[path] = bytes(fake.memory)
     fake.poke("H", a.PLAYER_ENTITY + a.ENTITY.MAX_HP, 99)
-    with rig.Rig.open(Launcher(lane=1), state=6) as r:
-        assert r.s.game.player.max_hp == 150
-        assert r.speed(fast=True) and fake.fast_forward
+    with rig.Rig.open(Launcher(lane=1), state=6) as opened_rig:
+        assert opened_rig.s.game.player.max_hp == 150
+        assert opened_rig.speed(fast=True) and fake.fast_forward
     assert not fake.fast_forward
 
 
@@ -168,16 +172,19 @@ def test_open_launches_a_state_and_reads_it_stopped(fake, game, clock, monkeypat
 
     def launch(*args, state=None, **kw):
         launched.append(state)
-        s = Session.attach(fake.port, timeout=5)
-        pause, refusals = s.client.pause, [DebuggerError("cpu.stepping", "CPU not started")]
+        attached_session = Session.attach(fake.port, timeout=5)
+        pause, refusals = (
+            attached_session.client.pause,
+            [DebuggerError("cpu.stepping", "CPU not started")],
+        )
 
         def refused_once():
             if refusals:
                 raise refusals.pop()
             return pause()
 
-        monkeypatch.setattr(s.client, "pause", refused_once)
-        return s
+        monkeypatch.setattr(attached_session.client, "pause", refused_once)
+        return attached_session
 
     monkeypatch.setattr(Session, "launch", launch)
     stopped = []
@@ -229,14 +236,14 @@ patched = pytest.mark.parametrize("fake", [True], indirect=True)
 
 
 @patched
-def test_shot(s, tmp_path):
-    assert rig.shot(s, tmp_path / "a" / "b.png").read_bytes().startswith(b"\x89PNG")
+def test_shot(live_session, tmp_path):
+    assert rig.shot(live_session, tmp_path / "a" / "b.png").read_bytes().startswith(b"\x89PNG")
 
 
 @patched
-def test_film(s, tmp_path):
-    got = rig.film(s, tmp_path, 1, 5, columns=2)
-    assert [f.name for f in got.frames] == [f"{k:04d}.png" for k in range(5)]
+def test_film(live_session, tmp_path):
+    got = rig.film(live_session, tmp_path, 1, 5, columns=2)
+    assert [frame.name for frame in got.frames] == [f"{index:04d}.png" for index in range(5)]
     assert got.times == pytest.approx([0, 0.2, 0.4, 0.6, 0.8]) and got.fps == pytest.approx(5)
     assert got.speed == pytest.approx(1)
     with Image.open(got.sheet) as sheet:
@@ -244,15 +251,15 @@ def test_film(s, tmp_path):
 
 
 @patched
-def test_film_skips_slots_a_late_shot_passed(s, clock, tmp_path, monkeypatch):
-    save = s.client.save_screenshot
+def test_film_skips_slots_a_late_shot_passed(live_session, clock, tmp_path, monkeypatch):
+    save = live_session.client.save_screenshot
 
     def slow(path, scale=1):
         save(path, scale)
         clock.sleep(0.25)
 
-    monkeypatch.setattr(s.client, "save_screenshot", slow)
-    got = rig.film(s, tmp_path, 1, 10)
+    monkeypatch.setattr(live_session.client, "save_screenshot", slow)
+    got = rig.film(live_session, tmp_path, 1, 10)
     assert got.times == pytest.approx([0, 0.25, 0.5, 0.8])
 
 

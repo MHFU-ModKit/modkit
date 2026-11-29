@@ -64,25 +64,25 @@ class ClipBrowser:
         self.doc = doc
         self.donor = dict(donor)
         self.host = host
-        self.prints = {cid: clips.fingerprint(c) for cid, c in self.donor.items()}
+        self.prints = {cid: clips.fingerprint(clip) for cid, clip in self.donor.items()}
         self._layout: tuple[Manifest, Layout] | None = None
 
     def layout(self) -> Layout:
         """The document's, once per manifest; `LayoutError` for one the host cannot take."""
-        m = self.doc.manifest
-        if self._layout is None or self._layout[0] is not m:
-            self._layout = (m, layout.of(m, self.donor, self.host))
+        manifest = self.doc.manifest
+        if self._layout is None or self._layout[0] is not manifest:
+            self._layout = (manifest, layout.for_manifest(manifest, self.donor, self.host))
         return self._layout[1]
 
     def rows(self, others: Iterable[SourceClip] = ()) -> list[SourceClip]:
         """Every donor clip by id, then `others`."""
-        ids, m = self.layout().ids, self.doc.manifest
-        named = {c.id: (n, c.label) for n, c in m.clips.items()}
+        ids, manifest = self.layout().ids, self.doc.manifest
+        named = {clip.id: (name, clip.label) for name, clip in manifest.clips.items()}
         out = []
         for cid in sorted(self.donor):
             frames, loop = self.prints[cid]
             name, label = named.get(cid, ("", ""))
-            used = tuple(sequences.used_in(m, name)) if name else ()
+            used = tuple(sequences.used_in(manifest, name)) if name else ()
             out.append(SourceClip(cid, ids.get(cid), frames, loop, name, label, used))
         return [*out, *others]
 
@@ -92,11 +92,11 @@ class ClipBrowser:
             raise ManifestError(f"the original has no clip {cid}")
         name = clips.check_name(name)
 
-        def change(m: Manifest) -> None:
-            layout.name_clip(m, name, cid)
-            c = m.clips[name]
-            c.frames, c.loop = self.prints[cid]
-            c.label, c.labelled_build = label, build
+        def change(manifest: Manifest) -> None:
+            layout.name_clip(manifest, name, cid)
+            clip = manifest.clips[name]
+            clip.frames, clip.loop = self.prints[cid]
+            clip.label, clip.labelled_build = label, build
 
         self.doc.edit(change)
         return f"clips.{name}"
@@ -108,41 +108,59 @@ class ClipBrowser:
         if cid not in self.donor:
             raise ManifestError(f"the original has no clip {cid}")
         before = self.layout()
-        held = next((n for n, c in self.doc.manifest.clips.items() if c.id == cid), None)
-        to = held if held is not None else clips.check_name(name)
-        fp = self.prints[cid]
+        held = next(
+            (name for name, clip in self.doc.manifest.clips.items() if clip.id == cid), None
+        )
+        target_name = held if held is not None else clips.check_name(name)
+        fingerprint = self.prints[cid]
 
-        def change(m: Manifest) -> None:
-            layout.place(m, before, cid, entry, to)
-            c = m.clips[to]
-            if c.frames is None:
-                c.frames, c.loop = fp
-            layout.of(m, self.donor, self.host)
+        def change(manifest: Manifest) -> None:
+            layout.place(manifest, before, cid, entry, target_name)
+            clip = manifest.clips[target_name]
+            if clip.frames is None:
+                clip.frames, clip.loop = fingerprint
+            layout.for_manifest(manifest, self.donor, self.host)
 
         self.doc.edit(change)
         return moves_text(layout.moved(before, self.layout()))
 
 
 def moves_text(moved: Mapping[int, tuple[int | None, int | None]]) -> str:
-    def at(e: int | None) -> str:
-        return "no anim" if e is None else f"anim {e}"
+    def anim_text(frame: int | None) -> str:
+        return "no anim" if frame is None else f"anim {frame}"
 
     if not moved:
         return "nothing moved"
-    return "; ".join(f"clip {cid} {at(a)} -> {at(b)}" for cid, (a, b) in moved.items())
+    return "; ".join(
+        f"clip {cid} {anim_text(before)} -> {anim_text(after)}"
+        for cid, (before, after) in moved.items()
+    )
 
 
-def preview(m: Manifest, data: Data, cid: int) -> SceneClip:
+def preview(manifest: Manifest, data: Data, cid: int) -> SceneClip:
     """Donor clip `cid` as a build puts it in an entry, on the port's rig, under
     `preview_slot(cid)`."""
-    d, h = build.donor(m, data), build.host(m, data)
-    if cid not in d.clips:
+    donor, host = build.donor(manifest, data), build.host(manifest, data)
+    if cid not in donor.clips:
         raise KeyError(f"the original has no clip {cid}")
-    record_of = build.record_map(d, m.build)
-    bind = build.binding(m.build, d, h, build.animated(m.build, record_of, len(d.skeleton.bones)))
-    pack = build.animation(d, h, bind, record_of, Layout({0: cid}), m.build.ground_lift)
-    c = fk.rig_clip(pack, 0, bind.rig.skeleton)
-    if c is None:
+    record_of = build.record_map(donor, manifest.build)
+    bind = build.binding(
+        manifest.build,
+        donor,
+        host,
+        build.animated(manifest.build, record_of, len(donor.skeleton.bones)),
+    )
+    pack = build.animation(
+        donor, host, bind, record_of, Layout({0: cid}), manifest.build.ground_lift
+    )
+    clip = fk.rig_clip(pack, 0, bind.rig.skeleton)
+    if clip is None:
         raise ValueError(f"clip {cid} builds to no motion")
-    keyed = tuple(j for j, t in enumerate(c.tracks) if any(ch.keyframes for ch in t.channels))
-    return SceneClip(preview_slot(cid), motion.frames(c), bool(c.loop), len(c.tracks), keyed, c)
+    keyed = tuple(
+        track_index
+        for track_index, track in enumerate(clip.tracks)
+        if any(channel.keyframes for channel in track.channels)
+    )
+    return SceneClip(
+        preview_slot(cid), motion.frames(clip), bool(clip.loop), len(clip.tracks), keyed, clip
+    )

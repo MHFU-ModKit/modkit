@@ -12,49 +12,58 @@ from mhfu_studio.ui import kit
 from PySide6.QtWidgets import QPushButton
 
 
-def panel(qtbot: Any, ws: MapWorkspace, studio: Studio | None = None) -> ViewPanel:
-    p = ViewPanel(ws, studio or Studio([ws]))
-    qtbot.addWidget(p)
-    p.sync()
-    return p
+def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio | None = None) -> ViewPanel:
+    view_panel = ViewPanel(workspace, studio or Studio([workspace]))
+    qtbot.addWidget(view_panel)
+    view_panel.sync()
+    return view_panel
 
 
-def button(p: ViewPanel, text: str) -> QPushButton:
-    return next(b for b in p.findChildren(QPushButton) if b.text() == text)
+def button(view_panel: ViewPanel, text: str) -> QPushButton:
+    return next(
+        push_button
+        for push_button in view_panel.findChildren(QPushButton)
+        if push_button.text() == text
+    )
 
 
 def test_before_the_view(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
-    p = panel(qtbot, MapWorkspace(game, atlas))
-    assert p.gate.empty.title.text() == "The view is starting" and kit.missing_tips(p) == []
+    view_panel = panel(qtbot, MapWorkspace(game, atlas))
+    assert (
+        view_panel.gate.empty.title.text() == "The view is starting"
+        and kit.missing_tips(view_panel) == []
+    )
 
 
-def test_toggles_and_modes(qtbot: Any, ws: MapWorkspace, studio: Studio) -> None:
-    p = panel(qtbot, ws, studio)
-    vp = ws.vp
-    assert vp is not None and vp.mesh is not None and kit.missing_tips(p) == []
-    assert "show_collision" not in [attr for _, _, attr in p._toggles]  # the toolbar's
-    more = p.findChild(kit.More)
-    lattice = next(b for b, _, attr in p._toggles if attr == "show_lattice")
-    assert more is not None and more.isAncestorOf(lattice) and more.isAncestorOf(p.gain)
+def test_toggles_and_modes(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> None:
+    view_panel = panel(qtbot, workspace, studio)
+    viewport = workspace.vp
+    assert viewport is not None and viewport.mesh is not None and kit.missing_tips(view_panel) == []
+    assert "show_collision" not in [attr for _, _, attr in view_panel._toggles]  # the toolbar's
+    more = view_panel.findChild(kit.More)
+    lattice = next(
+        push_button for push_button, _, attr in view_panel._toggles if attr == "show_lattice"
+    )
+    assert more is not None and more.isAncestorOf(lattice) and more.isAncestorOf(view_panel.gain)
     lattice.click()
-    assert vp.show_lattice
-    p.mode.setCurrentIndex(3)
-    p.mode.activated.emit(3)
-    p.gain.slider.setValue(500)
-    assert vp.mesh.mode == 3 and vp.mesh.gain == pytest.approx(1.5)
-    button(p, "Top").click()
-    assert vp.camera.pitch == pytest.approx(89.0)
-    button(p, "Hunter's eye").click()
-    assert vp.camera.pitch == 0.0
+    assert viewport.show_lattice
+    view_panel.mode.setCurrentIndex(3)
+    view_panel.mode.activated.emit(3)
+    view_panel.gain.slider.setValue(500)
+    assert viewport.mesh.mode == 3 and viewport.mesh.gain == pytest.approx(1.5)
+    button(view_panel, "Top").click()
+    assert viewport.camera.pitch == pytest.approx(89.0)
+    button(view_panel, "Hunter's eye").click()
+    assert viewport.camera.pitch == 0.0
 
 
-def test_follows_the_view(qtbot: Any, ws: MapWorkspace, studio: Studio) -> None:
-    p = panel(qtbot, ws, studio)
-    assert ws.vp is not None and ws.vp.mesh is not None
-    ws.vp.wireframe = True
-    ws.vp.mesh.mode = 4
-    ws.vp.camera.fov = 70.0
-    p.sync()
-    wire = next(b for b, _, attr in p._toggles if attr == "wireframe")
-    assert wire.isChecked() and p.mode.currentData() == "4"
-    assert p.fov.value() == pytest.approx(70.0, abs=0.1)
+def test_follows_the_view(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> None:
+    view_panel = panel(qtbot, workspace, studio)
+    assert workspace.vp is not None and workspace.vp.mesh is not None
+    workspace.vp.wireframe = True
+    workspace.vp.mesh.mode = 4
+    workspace.vp.camera.fov = 70.0
+    view_panel.sync()
+    wire = next(push_button for push_button, _, attr in view_panel._toggles if attr == "wireframe")
+    assert wire.isChecked() and view_panel.mode.currentData() == "4"
+    assert view_panel.fov.value() == pytest.approx(70.0, abs=0.1)

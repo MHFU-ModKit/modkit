@@ -29,7 +29,7 @@ class Held:
 
     def says(self) -> str:
         """How many body parts play the entry, for the status line."""
-        took = sum(p.taken and p.resolved for p in self.played.parts)
+        took = sum(part.taken and part.resolved for part in self.played.parts)
         how = f"{took} of {len(self.played.parts)} body parts play it"
         if not self.played.dispatched:
             how = "the monster has not taken it yet"
@@ -40,11 +40,13 @@ class Held:
 def attached(timeout: float = 3.0) -> Iterator[Session]:
     """The running game: `$MHFU_LANE`'s PPSSPP, else the one on this machine."""
     lane = inject.lane()
-    s = Session.attach(None if lane is None else lane.port, timeout=timeout, wait_for_game=False)
+    session = Session.attach(
+        None if lane is None else lane.port, timeout=timeout, wait_for_game=False
+    )
     try:
-        yield s
+        yield session
     finally:
-        s.close()
+        session.close()
 
 
 def target(mem: Memory, species: int | None) -> int:
@@ -52,19 +54,19 @@ def target(mem: Memory, species: int | None) -> int:
     a known big-monster class."""
     found = sorted(Game(mem).monsters().items())
     for want in (lambda e: e.species == species, lambda e: e.vtable in BIG_MONSTER_VTABLES):
-        slot = next((k for k, e in found if want(e)), None)
+        slot = next((slot_index for slot_index, entry in found if want(entry)), None)
         if slot is not None:
             return slot
     raise LookupError("no big monster in the entity registry: is a quest with it running?")
 
 
-def force(s: Session, entry: int, species: int | None) -> Held:
+def force(session: Session, entry: int, species: int | None) -> Held:
     """Holds executor entry `entry` until `release`, and what each body part then plays."""
-    slot = target(s.mem, species)
-    return Held(slot, clips.play(s, entry, slot=slot, link=clips.bridge(s)))
+    slot = target(session.mem, species)
+    return Held(slot, clips.play(session, entry, slot=slot, link=clips.bridge(session)))
 
 
-def release(s: Session, species: int | None) -> tuple[int, bool]:
+def release(session: Session, species: int | None) -> tuple[int, bool]:
     """Ends the hold: the slot, and whether the script acked."""
-    slot = target(s.mem, species)
-    return slot, clips.release(s, slot, clips.bridge(s))
+    slot = target(session.mem, species)
+    return slot, clips.release(session, slot, clips.bridge(session))

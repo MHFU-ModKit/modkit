@@ -17,16 +17,16 @@ def test_edge():
 
 def test_game(game):
     for species in files.EM_SPECIES:
-        ch = Chain(Moveset(game.em(species)))
-        assert ch.enter.function is not None and ch.pairs
-        assert not ch.walker.truncated
-    ch = Chain(Moveset(game.em(75)))
-    succ = {t for e in ch.pairs[1, 4].next for t in e.to}
+        chain = Chain(Moveset(game.species_overlay(species)))
+        assert chain.enter.function is not None and chain.pairs
+        assert not chain.walker.truncated
+    chain = Chain(Moveset(game.species_overlay(75)))
+    succ = {target for edge in chain.pairs[1, 4].next for target in edge.to}
     assert succ == {(0, 3), (0, 6), (2, 2)}
-    collided = next(e for e in ch.pairs[1, 4].next if e.to == ((0, 6),))
+    collided = next(edge for edge in chain.pairs[1, 4].next if edge.to == ((0, 6),))
     assert collided.guards == ("phase==3", "collided")
-    assert ch.enter.resolve(1, 0) == ((1, 0), (1, 1))
-    assert (1, 4) in ch.predecessors()[0, 6]
+    assert chain.enter.resolve(1, 0) == ((1, 0), (1, 1))
+    assert (1, 4) in chain.predecessors()[0, 6]
 
 
 def test_cli(game, capsys):

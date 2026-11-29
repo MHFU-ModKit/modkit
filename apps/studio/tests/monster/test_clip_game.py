@@ -30,10 +30,10 @@ class Fake(Space):
 
 @pytest.fixture
 def game() -> Fake:
-    g = Fake()
-    g.monster(1, 77)
-    g.monster(3, 75, a.TIGREX_VTABLE)
-    return g
+    fake = Fake()
+    fake.monster(1, 77)
+    fake.monster(3, 75, a.TIGREX_VTABLE)
+    return fake
 
 
 class Live:
@@ -45,8 +45,10 @@ class Live:
 
 def played(entry: int, dispatched: bool = True) -> clips.Played:
     parts = tuple(
-        clips.Part(k, True, (2 * k, entry), ((2 * k, entry),), False, 9.0, 2.0, 1.0, True)
-        for k in range(3)
+        clips.Part(
+            index, True, (2 * index, entry), ((2 * index, entry),), False, 9.0, 2.0, 1.0, True
+        )
+        for index in range(3)
     )
     return clips.Played(entry, parts, dispatched, False, 0.1, (1, 0))
 
@@ -56,11 +58,11 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     """What `mhfu.live.clips` was asked to play and release, by entry and slot."""
     seen: list[tuple[str, int]] = []
 
-    def play(s: Live, entry: int, *, slot: int, link: object) -> clips.Played:
+    def play(live: Live, entry: int, *, slot: int, link: object) -> clips.Played:
         seen.append(("play", entry, slot))  # type: ignore[arg-type]
         return played(entry)
 
-    def release(s: Live, slot: int, link: object) -> bool:
+    def release(live: Live, slot: int, link: object) -> bool:
         seen.append(("release", slot))
         return True
 
@@ -83,11 +85,11 @@ def test_release(game, calls):
 
 
 def test_target():
-    g = Fake()
-    g.monster(2, 40, a.TIGREX_VTABLE)
-    g.monster(4, 75)
-    assert clip_game.target(g, 75) == 4, "the host species first"
-    assert clip_game.target(g, 99) == 2, "else a known big-monster class"
+    fake = Fake()
+    fake.monster(2, 40, a.TIGREX_VTABLE)
+    fake.monster(4, 75)
+    assert clip_game.target(fake, 75) == 4, "the host species first"
+    assert clip_game.target(fake, 99) == 2, "else a known big-monster class"
     with pytest.raises(LookupError, match="no big monster"):
         clip_game.target(Fake(), 75)
 
@@ -95,27 +97,27 @@ def test_target():
 def test_play_button(games, ports, tmp_path, game, calls, zinogre_toml):
     """The picked clip's anim reaches the game; a clip moved since the save does not."""
     path = zinogre_toml
-    ws = MonsterWorkspace(games)
-    ws.intel_cache[75] = None
-    ws.open(path)
-    ws.game_session = lambda: nullcontext(Live(game))  # type: ignore[assignment,arg-type,return-value]
-    ws.play_source(248)
-    ws.play_in_game()
+    workspace = MonsterWorkspace(games)
+    workspace.intel_cache[75] = None
+    workspace.open(path)
+    workspace.game_session = lambda: nullcontext(Live(game))  # type: ignore[assignment,arg-type,return-value]
+    workspace.play_source(248)
+    workspace.play_in_game()
     assert calls[-1] == ("play", 50, 3)
-    assert ws.message == "anim 50 held on monster 3 until Release: 3 of 3 body parts play it"
-    ws.play_source(2)
-    ws.play_in_game()
+    assert workspace.message == "anim 50 held on monster 3 until Release: 3 of 3 body parts play it"
+    workspace.play_source(2)
+    workspace.play_in_game()
     assert calls[-1] == ("play", 2, 3)
-    ws.play_source(248)
-    ws.place_clip(7)
-    ws.play_in_game()
-    assert "save, then build and inject" in ws.message and calls[-1] == ("play", 2, 3)
-    ws.release_in_game()
-    assert calls[-1] == ("release", 3) and ws.message == "monster 3 released"
-    ws.game_session = lambda: nullcontext(Live(Fake(bridge=False)))  # type: ignore[assignment,arg-type,return-value]
-    ws.save()
-    ws.play_in_game()
-    assert ws.message.startswith("not played in the game: ")
+    workspace.play_source(248)
+    workspace.place_clip(7)
+    workspace.play_in_game()
+    assert "save, then build and inject" in workspace.message and calls[-1] == ("play", 2, 3)
+    workspace.release_in_game()
+    assert calls[-1] == ("release", 3) and workspace.message == "monster 3 released"
+    workspace.game_session = lambda: nullcontext(Live(Fake(bridge=False)))  # type: ignore[assignment,arg-type,return-value]
+    workspace.save()
+    workspace.play_in_game()
+    assert workspace.message.startswith("not played in the game: ")
 
 
 def test_attached_reads_the_lane(monkeypatch):
@@ -134,6 +136,6 @@ def test_attached_reads_the_lane(monkeypatch):
 
     monkeypatch.setattr(clip_game, "Session", Session)
     monkeypatch.setenv("MHFU_LANE", "3")
-    with clip_game.attached() as s:
-        assert s.mem == "memory"
+    with clip_game.attached() as live:
+        assert live.mem == "memory"
     assert seen == {"port": 45103, "closed": True}

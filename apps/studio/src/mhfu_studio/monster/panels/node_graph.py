@@ -185,37 +185,47 @@ class _Navigation(QObject):
         return False
 
     @staticmethod
-    def _pad(ev: QWheelEvent) -> bool:
+    def _pad(event: QWheelEvent) -> bool:
         """A scroll from a touchpad (or any device sending pixels or phases), not zooming."""
-        if ev.modifiers() & (
+        if event.modifiers() & (
             Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
         ):
             return False
         return (
-            not ev.pixelDelta().isNull()
-            or ev.phase() != Qt.ScrollPhase.NoScrollPhase
-            or ev.pointingDevice().type() == QInputDevice.DeviceType.TouchPad
+            not event.pixelDelta().isNull()
+            or event.phase() != Qt.ScrollPhase.NoScrollPhase
+            or event.pointingDevice().type() == QInputDevice.DeviceType.TouchPad
         )
 
     def _pan(self, pixels: QPoint, angle: QPoint) -> None:
         """The content follows the fingers: the scene rect moves against them."""
-        dx, dy = (
+        delta_x, delta_y = (
             (pixels.x(), pixels.y())
             if not pixels.isNull()
             else (angle.x() * _ANGLE_PX, angle.y() * _ANGLE_PX)
         )
-        v = self._viewer
-        a, b = v.mapToScene(QPoint(0, 0)), v.mapToScene(QPoint(round(dx), round(dy)))
-        x, y, w, h = v.scene_rect()
-        v.set_scene_rect([x + a.x() - b.x(), y + a.y() - b.y(), w, h])
+        viewer = self._viewer
+        scene_origin, scene_moved = (
+            viewer.mapToScene(QPoint(0, 0)),
+            viewer.mapToScene(QPoint(round(delta_x), round(delta_y))),
+        )
+        x, y, width, height = viewer.scene_rect()
+        viewer.set_scene_rect(
+            [
+                x + scene_origin.x() - scene_moved.x(),
+                y + scene_origin.y() - scene_moved.y(),
+                width,
+                height,
+            ]
+        )
 
-    def _zoom(self, factor: float, at: QPoint) -> None:
-        """Scales about `at` (view pixels); a canvas past a limit may still come back."""
-        v = self._viewer
-        now = v.transform().m11()
-        lo, hi = min(_SCALE[0], now), max(_SCALE[1], now)
-        f = min(max(factor, lo / now), hi / now)
-        v.scale(f, f, v.mapToScene(at))
+    def _zoom(self, factor: float, anchor: QPoint) -> None:
+        """Scales about `anchor` (view pixels); a canvas past a limit may still come back."""
+        viewer = self._viewer
+        now = viewer.transform().m11()
+        low, high = min(_SCALE[0], now), max(_SCALE[1], now)
+        scale = min(max(factor, low / now), high / now)
+        viewer.scale(scale, scale, viewer.mapToScene(anchor))
 
 
 class _Hover(QObject):
@@ -226,10 +236,10 @@ class _Hover(QObject):
         self,
         viewer: Any,
         node_at: Callable[[QPoint], str | None],
-        on: Callable[[str | None], object],
+        callback: Callable[[str | None], object],
     ) -> None:
         super().__init__(viewer)
-        self._node_at, self._on = node_at, on
+        self._node_at, self._on = node_at, callback
         self._now: str | None = None
         viewer.viewport().setMouseTracking(True)
         viewer.viewport().installEventFilter(self)
@@ -261,7 +271,7 @@ def wrap(text: str, metrics: QFontMetricsF, width: float, lines: int = SUMMARY_L
     out: list[str] = []
     line = ""
     words = text.split()
-    for k, word in enumerate(words):
+    for index, word in enumerate(words):
         tried = f"{line} {word}".strip()
         if metrics.horizontalAdvance(tried) <= width or not line:
             line = tried
@@ -269,7 +279,7 @@ def wrap(text: str, metrics: QFontMetricsF, width: float, lines: int = SUMMARY_L
         out.append(line)
         line = word
         if len(out) == lines - 1:
-            line = " ".join(words[k:])
+            line = " ".join(words[index:])
             break
     if line:
         out.append(metrics.elidedText(line, Qt.TextElideMode.ElideRight, width))
@@ -320,7 +330,7 @@ class _Item(NodeItem):  # type: ignore[misc]
 
     def _chip_widths(self) -> list[float]:
         metrics = QFontMetricsF(self._small(bold=True))
-        return [metrics.horizontalAdvance(t) + 2 * CHIP_PAD for t, _ in self.chips]
+        return [metrics.horizontalAdvance(text) + 2 * CHIP_PAD for text, _ in self.chips]
 
     def _right(self) -> float:
         """The room the chips and the badge take at the right of the title bar."""
@@ -331,7 +341,7 @@ class _Item(NodeItem):  # type: ignore[misc]
 
     def _tree_size(self) -> tuple[float, float]:
         metrics = QFontMetricsF(self._small())
-        caps = max((metrics.horizontalAdvance(c) for c in self.captions), default=0.0)
+        caps = max((metrics.horizontalAdvance(caption) for caption in self.captions), default=0.0)
         step = max(caps + CAPTION_GAP, PORT_STEP)
         width = max(
             NODE_W,
@@ -342,16 +352,18 @@ class _Item(NodeItem):  # type: ignore[misc]
         height += LINE_H * bool(self.link) + CAPTION_H * any(self.captions)
         return width, height + PORT_ROOM
 
-    def calc_size(self, add_w: float = 0.0, add_h: float = 0.0) -> tuple[float, float]:
+    def calc_size(self, extra_width: float = 0.0, extra_height: float = 0.0) -> tuple[float, float]:
         if self.tree:
             return self._tree_size()
-        width, height = super().calc_size(add_w, add_h)
+        width, height = super().calc_size(extra_width, extra_height)
         width = max(float(width), NODE_W)
         if not self.summary:
             return width, float(height)
         body = len(self._lines(width)) * QFontMetricsF(self._font()).height()
         return width, max(float(height), self._top() + body + 8.0)
 
+    # NodeGraphQt calls this by keyword (h_offset=), so the name stays.
+    # pylint: disable-next=invalid-name
     def align_label(self, h_offset: float = 0.0, v_offset: float = 0.0) -> None:
         if not self.tree:
             super().align_label(h_offset, v_offset)
@@ -364,9 +376,9 @@ class _Item(NodeItem):  # type: ignore[misc]
             super().align_ports(v_offset)
             return
         for ports, y in ((self.inputs, 0.0), (self.outputs, float(self.height))):
-            for k, port in enumerate(ports):
+            for index, port in enumerate(ports):
                 box = port.boundingRect()
-                x = self.width * (k + 1) / (len(ports) + 1)
+                x = self.width * (index + 1) / (len(ports) + 1)
                 port.setPos(x - box.width() / 2, y - box.height() / 2)
 
     def paint(
@@ -395,8 +407,8 @@ class _Item(NodeItem):  # type: ignore[misc]
         painter.setFont(self._font())
         painter.setPen(theme.color(Ink.TEXT))
         metrics = painter.fontMetrics()
-        for k, text in enumerate(self._lines(self.width)):
-            y = self._top() + (k + 1) * metrics.height() - metrics.descent()
+        for index, text in enumerate(self._lines(self.width)):
+            y = self._top() + (index + 1) * metrics.height() - metrics.descent()
             painter.drawText(QPointF(SUMMARY_X, y), text)
 
     def _paint_title_bar(self, painter: QPainter) -> None:
@@ -470,7 +482,7 @@ class _Shown:
     """One node on the canvas, and what it was built from."""
 
     node: Any
-    sig: tuple[object, ...]
+    signature: tuple[object, ...]
     ins: dict[str, Any]
     outs: dict[str, Any]
     #: NodeGraphQt's own body and border colours, for a role with none
@@ -602,9 +614,15 @@ class GraphView(QWidget):
 
     def set_canvas(self, background: Color) -> None:
         """The canvas's fill, and its grid a shade off it."""
-        bg = theme.color(background)
-        grid = bg.lighter(150) if bg.lightness() < 128 else bg.darker(112)
-        self._graph.set_background_color(bg.red(), bg.green(), bg.blue())
+        background_color = theme.color(background)
+        grid = (
+            background_color.lighter(150)
+            if background_color.lightness() < 128
+            else background_color.darker(112)
+        )
+        self._graph.set_background_color(
+            background_color.red(), background_color.green(), background_color.blue()
+        )
         self._graph.set_grid_color(grid.red(), grid.green(), grid.blue())
 
     def set_palette(self, groups: Sequence[PaletteGroup]) -> None:
@@ -628,11 +646,11 @@ class GraphView(QWidget):
         self._busy += 1
         try:
             self.viewer.scene().clearSelection()
-            for i in ids:
-                if i in self._shown:
-                    self._shown[i].view.setSelected(True)
-                elif i in self._backdrops:
-                    self._backdrops[i].view.setSelected(True)
+            for node_id in ids:
+                if node_id in self._shown:
+                    self._shown[node_id].view.setSelected(True)
+                elif node_id in self._backdrops:
+                    self._backdrops[node_id].view.setSelected(True)
         finally:
             self._busy -= 1
         self._pick = self._picked()
@@ -640,8 +658,8 @@ class GraphView(QWidget):
 
     def selected(self) -> list[str]:
         """The selected nodes' ids, in the order of the last `show`."""
-        picked = {n.id for n in self.viewer.selected_nodes()}
-        return [n.id for n in self._nodes if n.id in picked]
+        picked = {node.id for node in self.viewer.selected_nodes()}
+        return [node.id for node in self._nodes if node.id in picked]
 
     def node_rect(self, node: str) -> QRectF | None:
         """Where a node is now, in scene units; None for an id not drawn."""
@@ -653,45 +671,54 @@ class GraphView(QWidget):
         rect = self.node_rect(node)
         if rect is None:
             return None
-        v = self.viewer
-        drawn = v.mapFromScene(rect).boundingRect()
-        return QRect(v.viewport().mapToGlobal(drawn.topLeft()), drawn.size())
+        viewer = self.viewer
+        drawn = viewer.mapFromScene(rect).boundingRect()
+        return QRect(viewer.viewport().mapToGlobal(drawn.topLeft()), drawn.size())
 
     def frame_rects(self) -> dict[str, QRectF]:
         """Where each frame is now, in scene units."""
-        return {i: bd.view.sceneBoundingRect() for i, bd in self._backdrops.items()}
+        return {
+            node_id: backdrop.view.sceneBoundingRect()
+            for node_id, backdrop in self._backdrops.items()
+        }
 
     def selected_frames(self) -> list[str]:
         """The selected frames' ids, in the order of the last `show`. Clicking a frame selects
         the nodes it holds as well."""
-        return [i for i, bd in self._backdrops.items() if bd.view.isSelected()]
+        return [
+            node_id for node_id, backdrop in self._backdrops.items() if backdrop.view.isSelected()
+        ]
 
     def frame(self, ids: Sequence[str]) -> None:
         """Centres the canvas on these nodes."""
-        nodes = [self._shown[i].node for i in ids if i in self._shown]
+        nodes = [self._shown[node_id].node for node_id in ids if node_id in self._shown]
         if nodes:
             self._graph.center_on(nodes)
 
     def fit(self, least: float | None = None) -> None:
         """Frames every node and frame. A tree keeps its nodes legible (the scale stays at
         `least`, by default `FIT_LEAST`) and shows the top left of a scope too big for that."""
-        views = [s.view for s in self._shown.values()] + [b.view for b in self._backdrops.values()]
+        views = [shown.view for shown in self._shown.values()] + [
+            backdrop.view for backdrop in self._backdrops.values()
+        ]
         if not views:
             return
         self.viewer.zoom_to_nodes(views)
         floor = self._least if least is None else least
         if self.viewer.transform().m11() < floor:
             x, y, _, _ = self.viewer.scene_rect()
-            vp = self.viewer.viewport().size()
+            viewport = self.viewer.viewport().size()
             keep = floor * FIT_SLACK  # `fitInView` leaves a margin, which would take it under
-            self.viewer.set_scene_rect([x - 8.0, y - 8.0, vp.width() / keep, vp.height() / keep])
+            self.viewer.set_scene_rect(
+                [x - 8.0, y - 8.0, viewport.width() / keep, viewport.height() / keep]
+            )
 
     def sizes(self) -> dict[str, tuple[float, float]]:
         """Each shown node's drawn width and height, in scene units."""
         out = {}
-        for i, s in self._shown.items():
-            r = s.view.sceneBoundingRect()
-            out[i] = (r.width(), r.height())
+        for node_id, shown in self._shown.items():
+            rect = shown.view.sceneBoundingRect()
+            out[node_id] = (rect.width(), rect.height())
         return out
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
@@ -720,56 +747,58 @@ class GraphView(QWidget):
         self._lock(False)
         try:
             keep = set(self.selected())
-            want = {n.id for n in nodes}
-            for gone in [i for i in self._shown if i not in want]:
+            want = {node.id for node in nodes}
+            for gone in [node_id for node_id in self._shown if node_id not in want]:
                 self._drop(gone)
             for spec in nodes:
                 have = self._shown.get(spec.id)
-                if have is not None and have.sig != _signature(spec):
+                if have is not None and have.signature != _signature(spec):
                     self._drop(spec.id)
                     have = None
                 self._sync(have or self._make(spec), spec)
             self._relink(links)
-            for ln, pipe in self._pipes().items():
-                pipe.setOpacity(FADED if ln in faded else 1.0)
+            for link, pipe in self._pipes().items():
+                pipe.setOpacity(FADED if link in faded else 1.0)
             self._frame(frames)
-            for i in keep & want:
-                if not self._shown[i].view.isSelected():
-                    self._shown[i].view.setSelected(True)
+            for node_id in keep & want:
+                if not self._shown[node_id].view.isSelected():
+                    self._shown[node_id].view.setSelected(True)
         finally:
             self._lock(True)
             self._busy -= 1
         self._pick = self._picked()
         self._chosen = self.selected()
 
-    def _lock(self, on: bool) -> None:
+    def _lock(self, locked: bool) -> None:
         """A tree's ports are locked, which stops the user's wires; `_apply` unlocks them while
         it cuts and makes its own."""
         if not self._tree:
             return
-        for s in self._shown.values():
-            for port in (*s.node.input_ports(), *s.node.output_ports()):
-                port.set_locked(on, connected_ports=False, push_undo=False)
+        for shown in self._shown.values():
+            for port in (*shown.node.input_ports(), *shown.node.output_ports()):
+                port.set_locked(locked, connected_ports=False, push_undo=False)
 
     @staticmethod
     def _check(
         nodes: Sequence[NodeSpec], links: Sequence[LinkSpec], frames: Sequence[FrameSpec] = ()
     ) -> None:
         """Everything that could fail half way, before anything is drawn."""
-        ports = {n.id: (set(n.inputs), set(n.outputs)) for n in nodes}
+        ports = {node.id: (set(node.inputs), set(node.outputs)) for node in nodes}
         if len(ports) != len(nodes):
             raise ValueError("two nodes share an id")
-        for n in nodes:
-            if len(ports[n.id][0]) != len(n.inputs) or len(ports[n.id][1]) != len(n.outputs):
-                raise ValueError(f"node {n.id}: a port name twice")
-        for fr in frames:
-            if not all(i in ports for i in fr.nodes):
-                raise ValueError(f"frame {fr.id}: a node it holds is not listed")
-        for ln in links:
-            if ln.src not in ports or ln.src_port not in ports[ln.src][1]:
-                raise ValueError(f"link from {ln.src}.{ln.src_port}: no such output")
-            if ln.dst not in ports or ln.dst_port not in ports[ln.dst][0]:
-                raise ValueError(f"link to {ln.dst}.{ln.dst_port}: no such input")
+        for node in nodes:
+            if len(ports[node.id][0]) != len(node.inputs) or len(ports[node.id][1]) != len(
+                node.outputs
+            ):
+                raise ValueError(f"node {node.id}: a port name twice")
+        for frame in frames:
+            if not all(node_id in ports for node_id in frame.nodes):
+                raise ValueError(f"frame {frame.id}: a node it holds is not listed")
+        for link in links:
+            if link.src not in ports or link.src_port not in ports[link.src][1]:
+                raise ValueError(f"link from {link.src}.{link.src_port}: no such output")
+            if link.dst not in ports or link.dst_port not in ports[link.dst][0]:
+                raise ValueError(f"link to {link.dst}.{link.dst_port}: no such input")
 
     def _make(self, spec: NodeSpec) -> _Shown:
         node = _Node()
@@ -782,11 +811,12 @@ class GraphView(QWidget):
         named_in = len(spec.inputs) > 1 and not self._tree
         named_out = len(spec.outputs) > 1 and not self._tree
         ins = {
-            p: node.add_input(p, multi_input=True, display_name=named_in).view for p in spec.inputs
+            port_name: node.add_input(port_name, multi_input=True, display_name=named_in).view
+            for port_name in spec.inputs
         }
         outs = {
-            p: node.add_output(p, multi_output=True, display_name=named_out).view
-            for p in spec.outputs
+            port_name: node.add_output(port_name, multi_output=True, display_name=named_out).view
+            for port_name in spec.outputs
         }
         self._graph.add_node(node, pos=spec.at, selected=False, push_undo=False)
         base = (node.view.color, node.view.border_color)
@@ -803,18 +833,18 @@ class GraphView(QWidget):
                 pipe.delete()
         self._graph.remove_node(shown.node, push_undo=False)
 
-    def _sync(self, s: _Shown, spec: NodeSpec) -> None:
+    def _sync(self, shown: _Shown, spec: NodeSpec) -> None:
         """Brings one node to `spec`, redrawing it when what sizes it changed."""
-        view = s.view
+        view = shown.view
         look = (spec.captions, spec.link, spec.marks, spec.badge if self._tree else "")
-        resized = s.title != spec.title or view.summary != spec.summary or s.look != look
-        s.look = look
-        if s.title != spec.title:
-            s.title = view.name = spec.title
+        resized = shown.title != spec.title or view.summary != spec.summary or shown.look != look
+        shown.look = look
+        if shown.title != spec.title:
+            shown.title = view.name = spec.title
         ink = self._tint(spec.role)
-        tint = s.base if ink is None else _tuples(*ink)
-        if tint != s.tint:
-            s.tint = tint
+        tint = shown.base if ink is None else _tuples(*ink)
+        if tint != shown.tint:
+            shown.tint = tint
             view.color, view.border_color = tint
             view.body, view.edge = (None, None) if ink is None else ink
         if view.badge != spec.badge:
@@ -823,7 +853,9 @@ class GraphView(QWidget):
         view.ref = spec.ref
         view.captions, view.link = spec.captions, spec.link
         view.flag = self._tag(spec.flag)
-        view.chips = tuple((m.upper(), c) for m in spec.marks if (c := self._tag(m)) is not None)
+        view.chips = tuple(
+            (mark.upper(), color) for mark in spec.marks if (color := self._tag(mark)) is not None
+        )
         view.setOpacity(DIM if spec.dim else STAND_IN if spec.ref else 1.0)
         x, y = view.xy_pos
         if abs(x - spec.at[0]) > 1e-3 or abs(y - spec.at[1]) > 1e-3:
@@ -849,20 +881,20 @@ class GraphView(QWidget):
 
     def _pipes(self) -> dict[LinkSpec, Any]:
         out: dict[LinkSpec, Any] = {}
-        for node_id, s in self._shown.items():
-            for name, port in s.outs.items():
+        for node_id, shown in self._shown.items():
+            for name, port in shown.outs.items():
                 for pipe in list(port.connected_pipes):
-                    to = pipe.input_port
-                    key = LinkSpec(node_id, name, to.node.id, to.name)
+                    target_port = pipe.input_port
+                    key = LinkSpec(node_id, name, target_port.node.id, target_port.name)
                     if key in out:  # twice drawn
                         pipe.delete()
                     out[key] = pipe
         return out
 
-    def _ports(self, ln: LinkSpec) -> tuple[Port, Port]:
+    def _ports(self, link: LinkSpec) -> tuple[Port, Port]:
         return (
-            self._shown[ln.src].node.get_output(ln.src_port),
-            self._shown[ln.dst].node.get_input(ln.dst_port),
+            self._shown[link.src].node.get_output(link.src_port),
+            self._shown[link.dst].node.get_input(link.dst_port),
         )
 
     def _relink(self, links: Sequence[LinkSpec]) -> None:
@@ -870,11 +902,11 @@ class GraphView(QWidget):
         `emit_signal=False` keeps them from reaching `_wired`."""
         have = self._pipes()
         want = set(links)
-        for ln in have.keys() - want:
-            src, dst = self._ports(ln)
+        for link in have.keys() - want:
+            src, dst = self._ports(link)
             src.disconnect_from(dst, push_undo=False, emit_signal=False)
-        for ln in want - have.keys():
-            src, dst = self._ports(ln)
+        for link in want - have.keys():
+            src, dst = self._ports(link)
             if dst in src.connected_ports():  # the model holds a wire the canvas lost
                 src.disconnect_from(dst, push_undo=False, emit_signal=False)
             src.connect_to(dst, push_undo=False, emit_signal=False)
@@ -890,32 +922,32 @@ class GraphView(QWidget):
             self.viewer.scene().removeItem(glow)
         self._backdrops, self._glows = {}, []
         metrics = QFontMetricsF(QApplication.font())
-        for fr in frames:
+        for frame in frames:
             node = BackdropNode()
-            node.NODE_NAME = fr.id
-            node.model.id = node.view.id = fr.id
+            node.NODE_NAME = frame.id
+            node.model.id = node.view.id = frame.id
             self._graph.add_node(node, pos=(0.0, 0.0), selected=False, push_undo=False)
-            ink = self._roles.get(fr.role)
+            ink = self._roles.get(frame.role)
             if ink is not None:
                 edge = theme.color(ink).darker(220)
                 node.set_color(edge.red(), edge.green(), edge.blue())
             held = QRectF()
-            for i in fr.nodes:
-                held = held.united(self._shown[i].view.sceneBoundingRect())
+            for node_id in frame.nodes:
+                held = held.united(self._shown[node_id].view.sceneBoundingRect())
             node.set_pos(held.left() - FRAME_PAD, held.top() - FRAME_TOP)
             node.set_size(held.width() + 2 * FRAME_PAD, held.height() + FRAME_TOP + FRAME_BOTTOM)
-            room = node.view.width - 20.0 - metrics.horizontalAdvance(fr.mark)
+            room = node.view.width - 20.0 - metrics.horizontalAdvance(frame.mark)
             node.view.name = (
-                metrics.elidedText(fr.title, Qt.TextElideMode.ElideRight, room) + fr.mark
+                metrics.elidedText(frame.title, Qt.TextElideMode.ElideRight, room) + frame.mark
             )
-            if fr.muted:
+            if frame.muted:
                 quiet = theme.text(muted=True)
                 node.view.text_color = (quiet.red(), quiet.green(), quiet.blue(), GLOW_MUTED)
-            if fr.lit or fr.flag:
-                self._glows.append(self._glow(node.view.sceneBoundingRect(), self._tag(fr.flag)))
-            if fr.id in chosen:
+            if frame.lit or frame.flag:
+                self._glows.append(self._glow(node.view.sceneBoundingRect(), self._tag(frame.flag)))
+            if frame.id in chosen:
                 node.view.setSelected(True)
-            self._backdrops[fr.id] = node
+            self._backdrops[frame.id] = node
 
     def _glow(self, rect: QRectF, color: QColor | None = None) -> QGraphicsRectItem:
         """An outline in `color` (the theme's accent) round a frame, drawn above it and under
@@ -929,18 +961,18 @@ class GraphView(QWidget):
 
     # -- what the canvas tells -- #
 
-    def _raise(self, fn: Callable[[], None], *, revert: bool = True) -> None:
-        """Runs `fn` after the event that raised it; if it changed the canvas and `show` did
+    def _raise(self, callback: Callable[[], None], *, revert: bool = True) -> None:
+        """Runs `callback` after the event that raised it; if it changed the canvas and `show` did
         not follow, the canvas goes back."""
-        self._pending.append((fn, revert))
+        self._pending.append((callback, revert))
         if len(self._pending) == 1:
             QTimer.singleShot(0, self, self._flush)
 
     def _flush(self) -> None:
         pending, self._pending = self._pending, []
         seen = self._renders
-        for fn, _ in pending:
-            fn()
+        for callback, _ in pending:
+            callback()
         self.settled.emit()
         if self._renders == seen and any(revert for _, revert in pending):
             self._apply(self._nodes, self._links, self._frames, self._faded)
@@ -956,21 +988,21 @@ class GraphView(QWidget):
 
     def _tell_wires(self) -> None:
         wires, self._wires = self._wires, []
-        for kind, ln in wires:
+        for kind, link in wires:
             signal = self.link_requested if kind == "link" else self.unlink_requested
-            signal.emit(ln.src, ln.src_port, ln.dst, ln.dst_port)
+            signal.emit(link.src, link.src_port, link.dst, link.dst_port)
 
     def _dragged(self, moved: Mapping[Any, Any]) -> None:
         """`moved` is NodeGraphQt's {node item: where it was}, once per drag end."""
-        at = [(i.id, *i.xy_pos) for i in moved if i.id in self._shown]
+        positions = [(node.id, *node.xy_pos) for node in moved if node.id in self._shown]
         framed = set(self._backdrops)
-        held = [(i.id, *i.xy_pos) for i in moved if i.id in framed]
+        held = [(node.id, *node.xy_pos) for node in moved if node.id in framed]
 
         def emit() -> None:
-            for i, x, y in at:
-                self.moved.emit(i, x, y)
-            for i, x, y in held:
-                self.frame_moved.emit(i, x, y)
+            for node_id, x, y in positions:
+                self.moved.emit(node_id, x, y)
+            for node_id, x, y in held:
+                self.frame_moved.emit(node_id, x, y)
 
         self._raise(emit)
 
@@ -991,10 +1023,10 @@ class GraphView(QWidget):
         if node.id in self._shown:
             self._raise(lambda: self.activated.emit(node.id), revert=False)
 
-    def _node_at(self, at: QPoint) -> str | None:
-        """The node drawn at viewport pixel `at`, whichever part of it is there."""
-        views = {id(s.view): k for k, s in self._shown.items()}
-        item = self.viewer.itemAt(at)
+    def _node_at(self, point: QPoint) -> str | None:
+        """The node drawn at viewport pixel `point`, whichever part of it is there."""
+        views = {id(shown.view): node_id for node_id, shown in self._shown.items()}
+        item = self.viewer.itemAt(point)
         while item is not None and id(item) not in views:
             item = item.parentItem()
         return None if item is None else views[id(item)]
@@ -1035,14 +1067,17 @@ class GraphView(QWidget):
         ids = [*self.selected(), *self.selected_frames()]
         cuts = [
             LinkSpec(
-                p.output_port.node.id, p.output_port.name, p.input_port.node.id, p.input_port.name
+                pipe.output_port.node.id,
+                pipe.output_port.name,
+                pipe.input_port.node.id,
+                pipe.input_port.name,
             )
-            for p in self.viewer.selected_pipes()
+            for pipe in self.viewer.selected_pipes()
         ]
 
         def emit() -> None:
-            for ln in cuts:
-                self.unlink_requested.emit(ln.src, ln.src_port, ln.dst, ln.dst_port)
+            for link in cuts:
+                self.unlink_requested.emit(link.src, link.src_port, link.dst, link.dst_port)
             if ids:
                 self.delete_requested.emit(ids)
 

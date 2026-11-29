@@ -15,179 +15,247 @@ from mhfu_studio.shell.overlay import Recorder
 from mhfu_studio.shell.workspace import Gesture
 
 VIEW = (320, 240)
-Pt = tuple[float, float]
+ScreenPoint = tuple[float, float]
 
 
-def ev(kind: str, at: Pt, mods: Mod = Mod.NONE) -> Pointer:
+def pointer_event(kind: str, position: ScreenPoint, mods: Mod = Mod.NONE) -> Pointer:
     held = Button.LEFT if kind in ("press", "move") else Button.NONE
     changed = Button.NONE if kind == "move" else Button.LEFT
-    return Pointer(kind, at[0], at[1], VIEW, button=changed, buttons=held, mods=mods)  # type: ignore[arg-type]
+    return Pointer(kind, position[0], position[1], VIEW, button=changed, buttons=held, mods=mods)  # type: ignore[arg-type]
 
 
-def picked(ws: MonsterWorkspace, which: str = HIT, index: int = 0) -> HitboxOverlay:
+def picked(workspace: MonsterWorkspace, which: str = HIT, index: int = 0) -> HitboxOverlay:
     """`index` of `which`, yours, shown and picked; the clip paused where it is."""
-    assert ws.vp is not None
+    assert workspace.vp is not None
     if which == HIT:
-        ws.show_attacks, ws.attacks_source = True, PORT
-        ws.sync()
-        ws.select_attack_volume(index)
+        workspace.show_attacks, workspace.attacks_source = True, PORT
+        workspace.sync()
+        workspace.select_attack_volume(index)
     else:
-        ws.show_parts, ws.parts_source = True, PORT
-        ws.sync()
-        ws.select_volume(index)
-    ws.vp.playback.pause()
-    ov = ws.tools.overlay(which)
-    assert ov is not None
-    return ov
+        workspace.show_parts, workspace.parts_source = True, PORT
+        workspace.sync()
+        workspace.select_volume(index)
+    workspace.vp.playback.pause()
+    overlay = workspace.tools.overlay(which)
+    assert overlay is not None
+    return overlay
 
 
-def screen(ws: MonsterWorkspace, p: np.ndarray) -> Pt:
-    assert ws.vp is not None
-    x, y, _ = ws.vp.camera.project(np.asarray(p, np.float64), VIEW)[0]
+def screen(workspace: MonsterWorkspace, point: np.ndarray) -> ScreenPoint:
+    assert workspace.vp is not None
+    x, y, _ = workspace.vp.camera.project(np.asarray(point, np.float64), VIEW)[0]
     return float(x), float(y)
 
 
-def grip(ws: MonsterWorkspace, h: Handle, end: End = "near") -> tuple[Pt, np.ndarray]:
-    """A point on handle `h` of the gizmo at `end`, and the handle's world direction."""
-    t = ws.tools.target()
-    assert t is not None and ws.vp is not None
-    pose = ws.tools._poses(t[3], t[2])[end]
-    cam = ws.vp.camera
+def grip(
+    workspace: MonsterWorkspace, handle: Handle, end: End = "near"
+) -> tuple[ScreenPoint, np.ndarray]:
+    """A point on handle `handle` of the gizmo at `end`, and the handle's world direction."""
+    target = workspace.tools.target()
+    assert target is not None and workspace.vp is not None
+    pose = workspace.tools._poses(target[3], target[2])[end]
+    cam = workspace.vp.camera
     pivot = pose[:3, 3]
-    d = pose[:3, h.axis or 0] / np.linalg.norm(pose[:3, h.axis or 0])
+    direction = pose[:3, handle.axis or 0] / np.linalg.norm(pose[:3, handle.axis or 0])
     arm = ARM_PX * world_per_px(cam, pivot, VIEW[1])
-    op = "scale" if ws.tools.tool == SIZE else "translate"
-    for f in np.linspace(0.95, 0.4, 12):
-        at = screen(ws, pivot + d * arm * f)
-        if hit(cam, VIEW, pose, op, *at, local=True) == h:
-            return at, d
-    raise AssertionError(f"no {h} on screen")
+    operation = "scale" if workspace.tools.tool == SIZE else "translate"
+    for fraction in np.linspace(0.95, 0.4, 12):
+        position = screen(workspace, pivot + direction * arm * fraction)
+        if hit(cam, VIEW, pose, operation, *position, local=True) == handle:
+            return position, direction
+    raise AssertionError(f"no {handle} on screen")
 
 
-def drag(ws: MonsterWorkspace, a: Pt, b: Pt, mods: Mod = Mod.NONE) -> list[Gesture]:
-    got = [ws.pointer(ev("press", a, mods))]
-    got.append(ws.pointer(ev("move", ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), mods)))
-    got.append(ws.pointer(ev("move", b, mods)))
-    got.append(ws.pointer(ev("release", b, mods)))
+def drag(
+    workspace: MonsterWorkspace, start: ScreenPoint, end: ScreenPoint, mods: Mod = Mod.NONE
+) -> list[Gesture]:
+    got = [workspace.pointer(pointer_event("press", start, mods))]
+    got.append(
+        workspace.pointer(
+            pointer_event("move", ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2), mods)
+        )
+    )
+    got.append(workspace.pointer(pointer_event("move", end, mods)))
+    got.append(workspace.pointer(pointer_event("release", end, mods)))
     return got
 
 
-def along(at: Pt, ws: MonsterWorkspace, d: np.ndarray, px: float, origin: np.ndarray) -> Pt:
-    """`at` moved `px` points along the screen image of world direction `d` at `origin`."""
-    a, b = np.array(screen(ws, origin)), np.array(screen(ws, origin + d))
-    u = (b - a) / np.linalg.norm(b - a)
-    return at[0] + u[0] * px, at[1] + u[1] * px
+def along(
+    position: ScreenPoint,
+    workspace: MonsterWorkspace,
+    direction: np.ndarray,
+    pixels: float,
+    origin: np.ndarray,
+) -> ScreenPoint:
+    """`position` moved `pixels` points along the screen image of world direction `direction` at
+    `origin`."""
+    start, end = (
+        np.array(screen(workspace, origin)),
+        np.array(screen(workspace, origin + direction)),
+    )
+    unit_direction = (end - start) / np.linalg.norm(end - start)
+    return position[0] + unit_direction[0] * pixels, position[1] + unit_direction[1] * pixels
 
 
 @pytest.mark.parametrize("which", [HIT, HURT])
 def test_move_drags_the_offset_in_bone_space(workspace: MonsterWorkspace, which: str) -> None:
-    ws = workspace
-    ov = picked(ws, which)
-    assert ws.doc is not None and not ws.doc.can_undo()
-    v0 = ov.volumes[0]
-    frame = ov.frame(v0)
-    at, d = grip(ws, Handle("axis", 0))
-    to = along(at, ws, d, 40.0, ov.place(v0)[0])
-    ws.pointer(ev("press", at))
-    ws.pointer(ev("move", to))
-    moved = ov.volumes[0]
-    assert moved.a != v0.a, "the overlay previews the drag"
-    vols = ws.manifest.hurtboxes if which == HURT else ws.manifest.hitboxes  # type: ignore[union-attr]
-    assert list(vols[0].offset or (0, 0, 0)) == list(v0.a), "nothing is written mid-drag"
-    assert ws.pointer(ev("release", to)) == Gesture.ALL
-    vols = ws.manifest.hurtboxes if which == HURT else ws.manifest.hitboxes  # type: ignore[union-attr]
+    monster_workspace = workspace
+    overlay = picked(monster_workspace, which)
+    assert monster_workspace.doc is not None and not monster_workspace.doc.can_undo()
+    first_volume = overlay.volumes[0]
+    frame = overlay.frame(first_volume)
+    position, direction = grip(monster_workspace, Handle("axis", 0))
+    end_point = along(position, monster_workspace, direction, 40.0, overlay.place(first_volume)[0])
+    monster_workspace.pointer(pointer_event("press", position))
+    monster_workspace.pointer(pointer_event("move", end_point))
+    moved = overlay.volumes[0]
+    assert moved.a != first_volume.a, "the overlay previews the drag"
+    vols = (
+        monster_workspace.manifest.hurtboxes
+        if which == HURT
+        else monster_workspace.manifest.hitboxes
+    )  # type: ignore[union-attr]
+    assert list(vols[0].offset or (0, 0, 0)) == list(first_volume.a), "nothing is written mid-drag"
+    assert monster_workspace.pointer(pointer_event("release", end_point)) == Gesture.ALL
+    vols = (
+        monster_workspace.manifest.hurtboxes
+        if which == HURT
+        else monster_workspace.manifest.hitboxes
+    )  # type: ignore[union-attr]
     new = np.array(vols[0].offset)
-    step = new - np.array(v0.a)
+    step = new - np.array(first_volume.a)
     assert step[0] > 1.0 and np.allclose(step[1:], 0.0), "the X arrow is the bone's x"
     world = frame[:3, :3] @ step
-    assert np.allclose(world / np.linalg.norm(world), d, atol=1e-3)
-    ws.doc.undo()
-    assert not ws.doc.can_undo(), "one drag, one undo step"
-    ws.frame(0.0)
-    vols = ws.manifest.hurtboxes if which == HURT else ws.manifest.hitboxes  # type: ignore[union-attr]
-    assert list(vols[0].offset or (0, 0, 0)) == list(v0.a)
+    assert np.allclose(world / np.linalg.norm(world), direction, atol=1e-3)
+    monster_workspace.doc.undo()
+    assert not monster_workspace.doc.can_undo(), "one drag, one undo step"
+    monster_workspace.frame(0.0)
+    vols = (
+        monster_workspace.manifest.hurtboxes
+        if which == HURT
+        else monster_workspace.manifest.hitboxes
+    )  # type: ignore[union-attr]
+    assert list(vols[0].offset or (0, 0, 0)) == list(first_volume.a)
 
 
 def test_size_drags_the_radius(workspace: MonsterWorkspace) -> None:
-    ws = workspace
-    ov = picked(ws)
-    assert ws.key(Key("R")) and ws.tools.tool == SIZE
-    assert "drag a box to resize it" in ws.hint()
-    c = screen(ws, ov.place(ov.volumes[0])[0])
-    drag(ws, c, (c[0] + ARM_PX, c[1]))
-    assert ws.manifest is not None and ws.manifest.hitboxes[0].radius == pytest.approx(60.0)
-    at, _ = grip(ws, Handle("axis", 1))
-    a = np.array(at) - np.array(c)
-    drag(ws, at, (c[0] + a[0] * 0.5, c[1] + a[1] * 0.5))
-    assert ws.manifest.hitboxes[0].radius == pytest.approx(30.0, rel=0.1), "an arm halves it"
+    monster_workspace = workspace
+    overlay = picked(monster_workspace)
+    assert monster_workspace.key(Key("R")) and monster_workspace.tools.tool == SIZE
+    assert "drag a box to resize it" in monster_workspace.hint()
+    centre = screen(monster_workspace, overlay.place(overlay.volumes[0])[0])
+    drag(monster_workspace, centre, (centre[0] + ARM_PX, centre[1]))
+    assert monster_workspace.manifest is not None and monster_workspace.manifest.hitboxes[
+        0
+    ].radius == pytest.approx(60.0)
+    position, _ = grip(monster_workspace, Handle("axis", 1))
+    offset = np.array(position) - np.array(centre)
+    drag(monster_workspace, position, (centre[0] + offset[0] * 0.5, centre[1] + offset[1] * 0.5))
+    assert monster_workspace.manifest.hitboxes[0].radius == pytest.approx(30.0, rel=0.1), (
+        "an arm halves it"
+    )
 
 
 def test_capsule_far_end_has_its_own(workspace: MonsterWorkspace) -> None:
-    ws = workspace
-    assert ws.edit_volume(HIT, 0, shape="capsule", to=[0.0, 0.0, 40.0])
-    ov = picked(ws)
+    monster_workspace = workspace
+    assert monster_workspace.edit_volume(HIT, 0, shape="capsule", to=[0.0, 0.0, 40.0])
+    overlay = picked(monster_workspace)
     rec = Recorder(VIEW)
-    ws.paint(rec)
-    assert len(ws.tools._poses(ov, ov.volumes[0])) == 2
-    a0, b0 = ov.volumes[0].a, ov.volumes[0].b
-    at, d = grip(ws, Handle("axis", 1), "far")
-    drag(ws, at, along(at, ws, d, 30.0, ov.place(ov.volumes[0])[1]))  # type: ignore[arg-type]
-    h = ws.manifest.hitboxes[0]  # type: ignore[union-attr]
-    assert list(h.offset or (0, 0, 0)) == list(a0) and h.to != list(b0 or ())
-    assert h.to is not None and h.to[1] > 1.0 and h.to[0] == 0.0
-    ov = ws.tools.overlay(HIT)
-    assert ov is not None
-    v = ov.volumes[0]
-    at, d = grip(ws, Handle("axis", 2))
-    drag(ws, at, along(at, ws, d, 30.0, ov.place(v)[0]), Mod.SHIFT)
-    h2 = ws.manifest.hitboxes[0]  # type: ignore[union-attr]
-    da = np.subtract(h2.offset or (0, 0, 0), h.offset or (0, 0, 0))
-    assert da[2] > 1.0 and np.allclose(np.subtract(h2.to or (), h.to), da), "Shift moves both"
+    monster_workspace.paint(rec)
+    assert len(monster_workspace.tools._poses(overlay, overlay.volumes[0])) == 2
+    start_before, end_before = overlay.volumes[0].a, overlay.volumes[0].b
+    position, direction = grip(monster_workspace, Handle("axis", 1), "far")
+    drag(
+        monster_workspace,
+        position,
+        along(position, monster_workspace, direction, 30.0, overlay.place(overlay.volumes[0])[1]),
+    )  # type: ignore[arg-type]
+    hitbox_before = monster_workspace.manifest.hitboxes[0]  # type: ignore[union-attr]
+    assert list(hitbox_before.offset or (0, 0, 0)) == list(
+        start_before
+    ) and hitbox_before.to != list(end_before or ())
+    assert hitbox_before.to is not None and hitbox_before.to[1] > 1.0 and hitbox_before.to[0] == 0.0
+    overlay = monster_workspace.tools.overlay(HIT)
+    assert overlay is not None
+    volume = overlay.volumes[0]
+    position, direction = grip(monster_workspace, Handle("axis", 2))
+    drag(
+        monster_workspace,
+        position,
+        along(position, monster_workspace, direction, 30.0, overlay.place(volume)[0]),
+        Mod.SHIFT,
+    )
+    hitbox_after = monster_workspace.manifest.hitboxes[0]  # type: ignore[union-attr]
+    delta = np.subtract(hitbox_after.offset or (0, 0, 0), hitbox_before.offset or (0, 0, 0))
+    assert delta[2] > 1.0 and np.allclose(
+        np.subtract(hitbox_after.to or (), hitbox_before.to), delta
+    ), "Shift moves both"
 
 
 def test_the_base_monsters_are_pickable_not_draggable(workspace: MonsterWorkspace) -> None:
-    ws = workspace
-    assert ws.vp is not None
-    ws.show_attacks, ws.attacks_source = True, HOST
-    ws.select_set(2)
-    ws.sync()
-    ov = ws.tools.overlay(HIT)
-    assert ov is not None
-    i = next(i for i in range(len(ov.volumes)) if ov.shows(i))
-    c = screen(ws, ov.place(ov.volumes[i])[0])
-    ws.pointer(ev("press", c))
-    ws.pointer(ev("release", c))
-    assert ws.selected_attack_volume == i and ov.selected_volume == i, "picked and lit"
-    assert ws.tools.target() is None and "Edit yours in Hitboxes" in ws.hint()
+    monster_workspace = workspace
+    assert monster_workspace.vp is not None
+    monster_workspace.show_attacks, monster_workspace.attacks_source = True, HOST
+    monster_workspace.select_set(2)
+    monster_workspace.sync()
+    overlay = monster_workspace.tools.overlay(HIT)
+    assert overlay is not None
+    index = next(index for index in range(len(overlay.volumes)) if overlay.shows(index))
+    centre = screen(monster_workspace, overlay.place(overlay.volumes[index])[0])
+    monster_workspace.pointer(pointer_event("press", centre))
+    monster_workspace.pointer(pointer_event("release", centre))
+    assert monster_workspace.selected_attack_volume == index and overlay.selected_volume == index, (
+        "picked and lit"
+    )
+    assert (
+        monster_workspace.tools.target() is None
+        and "Edit yours in Hitboxes" in monster_workspace.hint()
+    )
     rec = Recorder(VIEW)
-    ws.turn.shown = False
-    ws.paint(rec)
+    monster_workspace.turn.shown = False
+    monster_workspace.paint(rec)
     assert not rec.calls, "no gizmo"
-    assert ws.key(Key("W")) and "read only" in ws.message
-    before = ws.doc.manifest if ws.doc else None
-    assert drag(ws, c, (c[0] + 40, c[1])) == [Gesture.NONE] * 4, "the camera keeps it"
-    assert ws.doc is not None and ws.doc.manifest is before
+    assert monster_workspace.key(Key("W")) and "read only" in monster_workspace.message
+    before = monster_workspace.doc.manifest if monster_workspace.doc else None
+    assert drag(monster_workspace, centre, (centre[0] + 40, centre[1])) == [Gesture.NONE] * 4, (
+        "the camera keeps it"
+    )
+    assert monster_workspace.doc is not None and monster_workspace.doc.manifest is before
 
 
 def test_escape_drops_the_drag_then_the_pick(workspace: MonsterWorkspace) -> None:
-    ws = workspace
-    ov = picked(ws)
-    v0 = ov.volumes[0]
-    at, d = grip(ws, Handle("axis", 0))
-    ws.pointer(ev("press", at))
-    ws.pointer(ev("move", along(at, ws, d, 40.0, ov.place(v0)[0])))
-    assert ws.tools.dragging and ov.volumes[0] != v0
-    assert ws.key(Key("Escape")) and not ws.tools.dragging and ov.volumes[0] == v0
-    ws.pointer(ev("release", at))
-    assert ws.doc is not None and not ws.doc.can_undo()
-    assert ws.key(Key("Escape")) and ws.selected_attack_volume is None
-    assert not ws.key(Key("Escape"))
+    monster_workspace = workspace
+    overlay = picked(monster_workspace)
+    first_volume = overlay.volumes[0]
+    position, direction = grip(monster_workspace, Handle("axis", 0))
+    monster_workspace.pointer(pointer_event("press", position))
+    monster_workspace.pointer(
+        pointer_event(
+            "move",
+            along(position, monster_workspace, direction, 40.0, overlay.place(first_volume)[0]),
+        )
+    )
+    assert monster_workspace.tools.dragging and overlay.volumes[0] != first_volume
+    assert (
+        monster_workspace.key(Key("Escape"))
+        and not monster_workspace.tools.dragging
+        and overlay.volumes[0] == first_volume
+    )
+    monster_workspace.pointer(pointer_event("release", position))
+    assert monster_workspace.doc is not None and not monster_workspace.doc.can_undo()
+    assert monster_workspace.key(Key("Escape")) and monster_workspace.selected_attack_volume is None
+    assert not monster_workspace.key(Key("Escape"))
 
 
 def test_hint_names_the_keys(workspace: MonsterWorkspace) -> None:
-    ws = workspace
-    picked(ws)
-    assert "hitbox 0 of hit group 2: drag the arrows to move it" in ws.hint()
-    assert "R size" in ws.hint() and "Esc deselect" in ws.hint()
-    assert {k.keys[0] for k in ws.shortcuts()} >= {"W", "R", "F", "Escape"}
-    assert ws.key(Key("F"))
+    monster_workspace = workspace
+    picked(monster_workspace)
+    assert "hitbox 0 of hit group 2: drag the arrows to move it" in monster_workspace.hint()
+    assert "R size" in monster_workspace.hint() and "Esc deselect" in monster_workspace.hint()
+    assert {shortcut.keys[0] for shortcut in monster_workspace.shortcuts()} >= {
+        "W",
+        "R",
+        "F",
+        "Escape",
+    }
+    assert monster_workspace.key(Key("F"))

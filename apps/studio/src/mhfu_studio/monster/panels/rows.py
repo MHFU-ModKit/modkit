@@ -68,12 +68,12 @@ def is_start(shown: str) -> bool:
     return shown.startswith(START)
 
 
-def players(ps: Sequence[Path]) -> dict[str, tuple[int, ...]]:
-    """For each move some rule plays, the places in `ps` of the rules that play it."""
+def players(rule_paths: Sequence[Path]) -> dict[str, tuple[int, ...]]:
+    """For each move some rule plays, the places in `rule_paths` of the rules that play it."""
     out: dict[str, list[int]] = {}
-    for rank, p in enumerate(ps, 1):
-        if p.play:
-            out.setdefault(p.play, []).append(rank)
+    for rank, rule_path in enumerate(rule_paths, 1):
+        if rule_path.play:
+            out.setdefault(rule_path.play, []).append(rank)
     return {name: tuple(ranks) for name, ranks in out.items()}
 
 
@@ -104,18 +104,28 @@ class Plan:
 
     @property
     def nodes(self) -> list[NodeSpec]:
-        return [*([self.start] if self.start else []), *(n for r in self.rows for n in r.nodes)]
+        return [
+            *([self.start] if self.start else []),
+            *(node for row in self.rows for node in row.nodes),
+        ]
 
     def row_of(self, shown: str) -> Row | None:
         """The row a displayed node or frame belongs to."""
         return next(
-            (r for r in self.rows if r.id == shown or any(n.id == shown for n in r.nodes)), None
+            (
+                row
+                for row in self.rows
+                if row.id == shown or any(node.id == shown for node in row.nodes)
+            ),
+            None,
         )
 
 
-def note_of(blocks: Mapping[str, str], p: Path) -> str:
-    """The notes of `p`'s blocks, joined; `NO_NOTE` when they have none."""
-    return "; ".join(blocks[i] for i in p.blocks if blocks[i]) or NO_NOTE
+def note_of(blocks: Mapping[str, str], rule_path: Path) -> str:
+    """The notes of `rule_path`'s blocks, joined; `NO_NOTE` when they have none."""
+    return (
+        "; ".join(blocks[block_id] for block_id in rule_path.blocks if blocks[block_id]) or NO_NOTE
+    )
 
 
 Entry = tuple[int | None, Path, str]
@@ -123,7 +133,7 @@ Entry = tuple[int | None, Path, str]
 
 
 def plan(
-    t: Trigger,
+    trigger: Trigger,
     blocks: Mapping[str, NodeSpec],
     notes: Mapping[str, str],
     moves: Mapping[str, NodeSpec],
@@ -131,20 +141,22 @@ def plan(
     opens: Sequence[Path] = (),
     tips: Mapping[str, str] | None = None,
 ) -> Plan:
-    """`t`'s rules as rows, a frame tinted as the trigger is, then the `opens`: rules of `t` with
-    no move yet. `blocks` and `moves` are the specs of the document's nodes, `notes` each
-    block's note, `played` the places of the rules that play each move (`players`), `tips` the
+    """`trigger`'s rules as rows, a frame tinted as the trigger is, then the `opens`: rules of
+    `trigger` with no move yet. `blocks` and `moves` are the specs of the document's nodes, `notes`
+    each block's note, `played` the places of the rules that play each move (`players`), `tips` the
     tip of each move's reference."""
-    start = moves.get(t.name) if t.section == "move" else None
+    start = moves.get(trigger.name) if trigger.section == "move" else None
     entries: list[Entry] = [
-        *((r, p, t.key) for r, p in t.rules),
-        *((None, o, t.key) for o in opens),
+        *((rank, rule_path, trigger.key) for rank, rule_path in trigger.rules),
+        *((None, open_path, trigger.key) for open_path in opens),
     ]
-    return _plan(entries, blocks, notes, played, start, None, {t.key: t.section}, tips or {})
+    return _plan(
+        entries, blocks, notes, played, start, None, {trigger.key: trigger.section}, tips or {}
+    )
 
 
 def plan_all(
-    ts: Sequence[Trigger],
+    triggers: Sequence[Trigger],
     opens: Sequence[tuple[str, Path]],
     blocks: Mapping[str, NodeSpec],
     notes: Mapping[str, str],
@@ -152,11 +164,13 @@ def plan_all(
     labels: Mapping[str, str],
     tips: Mapping[str, str] | None = None,
 ) -> Plan:
-    """Every rule of `ts` in the order the brain checks them, then the `opens` (trigger key, rule)
-    with no move yet. `labels` words each trigger by its key, for the frames."""
-    ranked = sorted((r, p, t.key) for t in ts for r, p in t.rules)
-    entries: list[Entry] = [*ranked, *((None, o, key) for key, o in opens)]
-    sections = {t.key: t.section for t in ts}
+    """Every rule of `triggers` in the order the brain checks them, then the `opens` (trigger key,
+    rule) with no move yet. `labels` words each trigger by its key, for the frames."""
+    ranked = sorted(
+        (rank, rule_path, trigger.key) for trigger in triggers for rank, rule_path in trigger.rules
+    )
+    entries: list[Entry] = [*ranked, *((None, open_path, key) for key, open_path in opens)]
+    sections = {trigger.key: trigger.section for trigger in triggers}
     return _plan(entries, blocks, notes, played, None, labels, sections, tips or {})
 
 
@@ -172,55 +186,62 @@ def _plan(
 ) -> Plan:
     seen: Counter[str] = Counter()
     news: Counter[str] = Counter()
-    starts = Counter(p.during for _, p, _ in entries if p.during)
+    starts = Counter(rule_path.during for _, rule_path, _ in entries if rule_path.during)
     rows: list[Row] = []
     links: list[LinkSpec] = []
-    for rank, p, key in entries:
+    for rank, rule_path, key in entries:
         ids: list[str] = []
         nodes: list[NodeSpec] = []
-        if labels is not None and p.during:  # every row names where it starts from
+        if labels is not None and rule_path.during:  # every row names where it starts from
             nodes.append(
                 NodeSpec(
-                    f"{START}{p.blocks[0]}:{p.during}",
-                    f"while {p.during} plays",
+                    f"{START}{rule_path.blocks[0]}:{rule_path.during}",
+                    f"while {rule_path.during} plays",
                     "move",
                     (0.0, 0.0),
                     (),
                     (graph.WHILE,),
-                    badge=f"{TIMES}{starts[p.during]}" if starts[p.during] > 1 else "",
+                    badge=f"{TIMES}{starts[rule_path.during]}"
+                    if starts[rule_path.during] > 1
+                    else "",
                     tip="\n".join(
                         [
-                            f"This rule starts from {p.during}'s while-playing port",
-                            tips.get(p.during, ""),
+                            f"This rule starts from {rule_path.during}'s while-playing port",
+                            tips.get(rule_path.during, ""),
                         ]
                     ).strip(),
                     ref=True,
                 )
             )
-        for b in p.blocks:  # a block on two rules is drawn twice, the copy faded
-            seen[b] += 1
-            shown = b if seen[b] == 1 else f"{b}{COPY}{seen[b]}"
-            marks = [m for m in blocks[b].badge.split() if not m.startswith("#")]
+        for block_id in rule_path.blocks:  # a block on two rules is drawn twice, the copy faded
+            seen[block_id] += 1
+            shown = block_id if seen[block_id] == 1 else f"{block_id}{COPY}{seen[block_id]}"
+            marks = [mark for mark in blocks[block_id].badge.split() if not mark.startswith("#")]
             nodes.append(
-                dataclasses.replace(blocks[b], id=shown, dim=seen[b] > 1, badge=" ".join(marks))
+                dataclasses.replace(
+                    blocks[block_id], id=shown, dim=seen[block_id] > 1, badge=" ".join(marks)
+                )
             )
             ids.append(shown)
-        links += [LinkSpec(a, graph.OUT, b, graph.IN) for a, b in zip(ids, ids[1:], strict=False)]
+        links += [
+            LinkSpec(source, graph.OUT, target, graph.IN)
+            for source, target in zip(ids, ids[1:], strict=False)
+        ]
         if start is not None:
             links.append(LinkSpec(start.id, graph.WHILE, ids[0], graph.IN))
         elif nodes[0].id.startswith(START):
             links.append(LinkSpec(nodes[0].id, graph.WHILE, ids[0], graph.IN))
         end: NodeSpec | None = None
-        if p.play:
-            by = played.get(p.play, ())
+        if rule_path.play:
+            played_by = played.get(rule_path.play, ())
             end = NodeSpec(
-                f"{REF}{ids[-1]}:{p.play}",
-                f"{ARROW} {p.play}",
+                f"{REF}{ids[-1]}:{rule_path.play}",
+                f"{ARROW} {rule_path.play}",
                 "move",
                 (0.0, 0.0),
                 (graph.PLAY,),
-                badge=f"{TIMES}{len(by)}" if len(by) > 1 else "",
-                tip=tips.get(p.play, p.play),
+                badge=f"{TIMES}{len(played_by)}" if len(played_by) > 1 else "",
+                tip=tips.get(rule_path.play, rule_path.play),
                 ref=True,
             )
         elif rank is None:  # a rule that plays nothing by design ends at its last block
@@ -238,8 +259,11 @@ def _plan(
             nodes.append(end)
             links.append(LinkSpec(ids[-1], graph.OUT, end.id, graph.PLAY))
         if rank is None:
-            news[p.blocks[0]] += 1
-            frame, head = f"{FRAME}{NEW}:{p.blocks[0]}:{news[p.blocks[0]]}", UNFINISHED
+            news[rule_path.blocks[0]] += 1
+            frame, head = (
+                f"{FRAME}{NEW}:{rule_path.blocks[0]}:{news[rule_path.blocks[0]]}",
+                UNFINISHED,
+            )
         else:
             frame, head = f"{FRAME}{rank}", f"#{rank}"
         named = f"{head} · {labels[key]} · " if labels is not None else f"{head} · "
@@ -247,10 +271,10 @@ def _plan(
             Row(
                 frame,
                 rank,
-                named + note_of(notes, p),
+                named + note_of(notes, rule_path),
                 tuple(nodes),
                 sections.get(key, "move"),
-                p,
+                rule_path,
                 tuple(ids),
                 key,
             )
@@ -261,18 +285,18 @@ def _plan(
 def place(plan_: Plan, sizes: Mapping[str, Size]) -> tuple[list[NodeSpec], list[FrameSpec]]:
     """Positions from the drawn `sizes`: a row per rule from the top, its nodes left to right, a
     frame round each; a move trigger on the left, level with the middle of the rows."""
-    x0 = 0.0 if plan_.start is None else sizes[plan_.start.id][0] + TRIGGER_GAP + FRAME_PAD
+    x_start = 0.0 if plan_.start is None else sizes[plan_.start.id][0] + TRIGGER_GAP + FRAME_PAD
     out: list[NodeSpec] = []
     frames: list[FrameSpec] = []
     y = 0.0
     for row in plan_.rows:
-        x, tall = x0, 0.0
+        x, tall = x_start, 0.0
         for spec in row.nodes:
-            w, h = sizes[spec.id]
+            width, height = sizes[spec.id]
             out.append(dataclasses.replace(spec, at=(x, y)))
-            x += w + GAP_X
-            tall = max(tall, h)
-        ids = tuple(n.id for n in row.nodes)
+            x += width + GAP_X
+            tall = max(tall, height)
+        ids = tuple(node.id for node in row.nodes)
         frames.append(FrameSpec(row.id, row.title, ids, row.role))
         y += tall + FRAME_TOP + FRAME_BOTTOM + GAP_Y
     if plan_.start is not None:

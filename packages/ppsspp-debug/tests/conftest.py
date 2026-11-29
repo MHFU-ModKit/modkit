@@ -17,8 +17,8 @@ async def fake(request: pytest.FixtureRequest) -> AsyncIterator[FakePPSSPP]:
 
 @pytest.fixture
 async def client(fake: FakePPSSPP) -> AsyncIterator[AsyncClient]:
-    async with AsyncClient.connect(port=fake.port, request_timeout=1) as c:
-        yield c
+    async with AsyncClient.connect(port=fake.port, request_timeout=1) as async_client:
+        yield async_client
 
 
 @pytest.fixture(scope="session")

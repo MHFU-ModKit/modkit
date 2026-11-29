@@ -60,7 +60,7 @@ class SpeciesRow:
 class BagSlot:
     """A PLAYER_BAG slot: {u16 item, u8 count, u8 flags}."""
 
-    idx: int
+    slot_index: int
     item_id: int
     count: int
     flags: int

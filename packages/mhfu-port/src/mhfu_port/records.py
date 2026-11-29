@@ -49,16 +49,16 @@ def em_for_model(file_id: int) -> int | None:
 
 
 def record_to_bone(
-    n_records: int, n_bones: int, offset: int, skip: Iterable[int]
+    record_count: int, bone_count: int, offset: int, skip: Iterable[int]
 ) -> dict[int, int]:
     """`{record: bone}`, walking the bones from `offset` and stepping over `skip`."""
     skipped = set(skip)
     out: dict[int, int] = {}
     bone = offset
-    for record in range(n_records):
+    for record in range(record_count):
         while bone in skipped:
             bone += 1
-        if bone >= n_bones:
+        if bone >= bone_count:
             break
         out[record] = bone
         bone += 1
@@ -66,48 +66,51 @@ def record_to_bone(
 
 
 def bone_to_record(
-    n_records: int, n_bones: int, offset: int, skip: Iterable[int]
+    record_count: int, bone_count: int, offset: int, skip: Iterable[int]
 ) -> dict[int, int]:
     """`{bone: record}`; a bone missing from it is undriven and stays at rest."""
-    return {b: r for r, b in record_to_bone(n_records, n_bones, offset, skip).items()}
+    return {
+        bone: record
+        for record, bone in record_to_bone(record_count, bone_count, offset, skip).items()
+    }
 
 
 def for_monster(
-    em: int | None,
-    n_records: int,
-    n_bones: int,
+    species: int | None,
+    record_count: int,
+    bone_count: int,
     offset: int | None = None,
     skip: Sequence[int] | None = None,
 ) -> dict[int, int]:
     """`{bone: record}` for an em id; `offset` and `skip` override its table rows."""
     if offset is None:
-        offset = OFFSET.get(em, DEFAULT_OFFSET) if em is not None else DEFAULT_OFFSET
+        offset = OFFSET.get(species, DEFAULT_OFFSET) if species is not None else DEFAULT_OFFSET
     if skip is None:
-        skip = SKIPPED.get(em, ()) if em is not None else ()
-    return bone_to_record(n_records, n_bones, offset, skip)
+        skip = SKIPPED.get(species, ()) if species is not None else ()
+    return bone_to_record(record_count, bone_count, offset, skip)
 
 
 def for_moveset(
     clips: Iterable[Clip | None],
-    em: int | None,
-    n_bones: int,
+    species: int | None,
+    bone_count: int,
     offset: int | None = None,
     skip: Sequence[int] | None = None,
 ) -> dict[int, int]:
     """`for_monster` on a moveset's record count, which every clip must share."""
-    counts = {len(c.tracks) for c in clips if c is not None}
+    counts = {len(clip.tracks) for clip in clips if clip is not None}
     if len(counts) != 1:
         raise ValueError(f"the moveset's clips disagree on their record count: {sorted(counts)}")
-    return for_monster(em, counts.pop(), n_bones, offset, skip)
+    return for_monster(species, counts.pop(), bone_count, offset, skip)
 
 
 def body_fork(parents: Sequence[int]) -> int:
     """The lowest joint with more than one child, where the rig splits front from rear."""
     kids: dict[int, int] = {}
-    for p in parents:
-        if p >= 0:
-            kids[p] = kids.get(p, 0) + 1
-    return min((j for j, n in kids.items() if n > 1), default=0)
+    for parent in parents:
+        if parent >= 0:
+            kids[parent] = kids.get(parent, 0) + 1
+    return min((bone for bone, child_count in kids.items() if child_count > 1), default=0)
 
 
 def loc_below_fork(parents: Sequence[int], loc_bones: Iterable[int]) -> list[int]:
@@ -115,13 +118,13 @@ def loc_below_fork(parents: Sequence[int], loc_bones: Iterable[int]) -> list[int
     animal; empty when the mapping passes the fork rule."""
     fork = body_fork(parents)
     above = _ancestors(parents, fork)
-    return sorted(b for b in loc_bones if b >= 0 and b not in above)
+    return sorted(bone for bone in loc_bones if bone >= 0 and bone not in above)
 
 
-def _ancestors(parents: Sequence[int], j: int) -> set[int]:
-    """`j` and every joint above it."""
+def _ancestors(parents: Sequence[int], bone: int) -> set[int]:
+    """`bone` and every joint above it."""
     out: set[int] = set()
-    while j >= 0 and j not in out:
-        out.add(j)
-        j = parents[j] if j < len(parents) else -1
+    while bone >= 0 and bone not in out:
+        out.add(bone)
+        bone = parents[bone] if bone < len(parents) else -1
     return out

@@ -62,7 +62,7 @@ DEEP = "deep"
 # the estimate of a node's size stands in until the pane has drawn it
 TITLE_H, LINE_H = 38.0, 14.0
 SUMMARY_COLS = 24
-JOIN_H = 30.0
+JOIN_HEIGHT = 30.0
 NODE_GAP, COLUMN_GAP, ARM_DROP = 26.0, 46.0, 24.0
 """The room between a column's nodes, between two columns, and from a block down to its arms'
 frames (the arms' wires run in the middle of it)."""
@@ -166,7 +166,7 @@ class Box:
 
     @property
     def outputs(self) -> tuple[str, ...]:
-        return (*(p.key for p in self.ports), *((OUT,) if self.exit else ()))
+        return (*(port.key for port in self.ports), *((OUT,) if self.exit else ()))
 
     @property
     def rect(self) -> tuple[float, float, float, float]:
@@ -224,7 +224,7 @@ class Scene:
 
     @cached_property
     def _by_id(self) -> dict[str, Box]:
-        return {b.id: b for b in self.nodes}
+        return {box.id: box for box in self.nodes}
 
     def placed(self, sizes: Mapping[str, Size]) -> Scene:
         """The same scene laid out again at the sizes the pane drew its nodes at."""
@@ -234,72 +234,82 @@ class Scene:
 # ---- what a scope shows
 
 
-def _stmt(rg: RoutineGraph, nid: str) -> Stmt:
-    n = rg.nodes[nid]
-    if not isinstance(n, Stmt):
+def _stmt(routine_graph: RoutineGraph, nid: str) -> Stmt:
+    node = routine_graph.nodes[nid]
+    if not isinstance(node, Stmt):
         raise KeyError(nid)
-    return n
+    return node
 
 
-def _shown(rg: RoutineGraph, key: str, collapse: int) -> tuple[tuple[str, ...], frozenset[str]]:
+def _shown(
+    routine_graph: RoutineGraph, key: str, collapse: int
+) -> tuple[tuple[str, ...], frozenset[str]]:
     """The nodes a scope draws, in flow order, and the blocks it draws compact (which have no
     join of their own: the node is the whole block)."""
     ids: list[str] = [ENTRY] if key == ROOT else []
     compact: set[str] = set()
 
-    def go(k: str) -> None:
-        for sid in rg.scopes[k].body:
-            s = _stmt(rg, sid)
+    def visit(key: str) -> None:
+        for sid in routine_graph.scopes[key].body:
+            stmt = _stmt(routine_graph, sid)
             ids.append(sid)
-            if not s.block:
+            if not stmt.block:
                 continue
-            if s.size > collapse:
+            if stmt.size > collapse:
                 compact.add(sid)
                 continue
-            for port in s.ports:
+            for port in stmt.ports:
                 if port.scope is not None:
-                    go(port.scope)
-            if s.join is not None:
-                ids.append(s.join)
+                    visit(port.scope)
+            if stmt.join is not None:
+                ids.append(stmt.join)
 
-    go(key)
+    visit(key)
     return tuple(ids), frozenset(compact)
 
 
-def _under(rg: RoutineGraph, s: Stmt) -> Iterator[Stmt]:
+def _under(routine_graph: RoutineGraph, stmt: Stmt) -> Iterator[Stmt]:
     """The statements inside a block, at any depth."""
-    for port in s.ports:
+    for port in stmt.ports:
         if port.scope is None:
             continue
-        for sid in rg.scopes[port.scope].body:
-            inner = _stmt(rg, sid)
+        for sid in routine_graph.scopes[port.scope].body:
+            inner = _stmt(routine_graph, sid)
             yield inner
-            yield from _under(rg, inner)
+            yield from _under(routine_graph, inner)
 
 
-def _owners(rg: RoutineGraph) -> dict[str, str]:
+def _owners(routine_graph: RoutineGraph) -> dict[str, str]:
     """The block each arm id belongs to."""
-    return {p.arm: n.id for n in rg.nodes.values() if isinstance(n, Stmt) for p in n.ports if p.arm}
+    return {
+        port.arm: node.id
+        for node in routine_graph.nodes.values()
+        if isinstance(node, Stmt)
+        for port in node.ports
+        if port.arm
+    }
 
 
-def _tally(rg: RoutineGraph, findings: Sequence[Finding]) -> dict[str, list[Finding]]:
+def _tally(routine_graph: RoutineGraph, findings: Sequence[Finding]) -> dict[str, list[Finding]]:
     """The findings of this routine by the node they are about: an arm's by its block's, a
     routine's own by the entry."""
-    owner = _owners(rg)
+    owner = _owners(routine_graph)
     out: dict[str, list[Finding]] = defaultdict(list)
-    for f in findings:
-        if f.node is None:
-            if f.item == rg.name:
-                out[ENTRY].append(f)
+    for finding in findings:
+        if finding.node is None:
+            if finding.item == routine_graph.name:
+                out[ENTRY].append(finding)
             continue
-        nid = owner.get(f.node, f.node)
-        if nid in rg.nodes and (f.item is None or f.item == rg.name):
-            out[nid].append(f)
+        nid = owner.get(finding.node, finding.node)
+        if nid in routine_graph.nodes and (
+            finding.item is None or finding.item == routine_graph.name
+        ):
+            out[nid].append(finding)
     return out
 
 
 def _worst(found: Sequence[Finding]) -> str | None:
-    return min((f.level for f in found), key=_rank, default=None)
+    return min((finding.level for finding in found), key=_rank, default=None)
 
 
 def _rank(level: str) -> int:
@@ -321,37 +331,49 @@ def _brief(title: str, summary: str) -> str:
 
 def _badge(links: Sequence[LinkBadge], labels: Mapping[str, str]) -> str:
     """A node's links on its title bar: `→ call_3, Charge combo +2`."""
-    to = [(labels.get(k.target) or k.target) if k.target else "?" for k in links]
-    return "→ " + ", ".join(to[:2]) + (f" +{len(to) - 2}" if len(to) > 2 else "") if to else ""
+    targets = [(labels.get(link.target) or link.target) if link.target else "?" for link in links]
+    return (
+        "→ " + ", ".join(targets[:2]) + (f" +{len(targets) - 2}" if len(targets) > 2 else "")
+        if targets
+        else ""
+    )
 
 
-def _links(rg: RoutineGraph, nid: str, labels: Mapping[str, str]) -> tuple[LinkBadge, ...]:
+def _links(
+    routine_graph: RoutineGraph, nid: str, labels: Mapping[str, str]
+) -> tuple[LinkBadge, ...]:
     out = []
-    for e in rg.out(nid):
-        if e.kind is not EdgeKind.LINK or e.link is None:
+    for edge in routine_graph.out(nid):
+        if edge.kind is not EdgeKind.LINK or edge.link is None:
             continue
-        k = e.link
-        way = f"{k.kind} {k.role}".strip()
-        at = f"{k.list}[{k.index}]" if k.index is not None else k.list
-        text = f"{way} to {named(k.target, labels)}" if k.target else f"{way} to {at}: nothing"
-        out.append(LinkBadge(k.kind, k.role, k.list, k.index, k.target, text, k.headers))
+        link = edge.link
+        way = f"{link.kind} {link.role}".strip()
+        location = f"{link.list}[{link.index}]" if link.index is not None else link.list
+        text = (
+            f"{way} to {named(link.target, labels)}"
+            if link.target
+            else f"{way} to {location}: nothing"
+        )
+        out.append(
+            LinkBadge(link.kind, link.role, link.list, link.index, link.target, text, link.headers)
+        )
     return tuple(out)
 
 
-def _ports(s: Stmt) -> tuple[PortSpec, ...]:
+def _ports(stmt: Stmt) -> tuple[PortSpec, ...]:
     return tuple(
         PortSpec(
-            f"p{i}",
-            p.name,
-            p.share,
-            p.weight,
-            p.scope,
-            p.arm,
-            p.size,
-            p.falls,
-            p.edited,
+            f"p{index}",
+            port.name,
+            port.share,
+            port.weight,
+            port.scope,
+            port.arm,
+            port.size,
+            port.falls,
+            port.edited,
         )
-        for i, p in enumerate(s.ports)
+        for index, port in enumerate(stmt.ports)
     )
 
 
@@ -359,7 +381,7 @@ def _tip(meaning: str, conf: cat.Confidence, found: Sequence[Finding]) -> str:
     lines = [meaning]
     if conf is not cat.Confidence.HIGH:
         lines.append(f"{conf.label} confidence in what this means")
-    lines += [f"{f.level}: {f.text}" for f in found]
+    lines += [f"{finding.level}: {finding.text}" for finding in found]
     return "\n".join(lines)
 
 
@@ -368,30 +390,30 @@ class _Boxes:
 
     def __init__(
         self,
-        rg: RoutineGraph,
+        routine_graph: RoutineGraph,
         key: str,
         collapse: int,
         findings: Sequence[Finding],
         labels: Mapping[str, str],
     ) -> None:
-        self.rg, self.key, self.collapse, self.labels = rg, key, collapse, labels
-        self.found = _tally(rg, findings)
-        self.ids, self.compact = _shown(rg, key, collapse)
+        self.rg, self.key, self.collapse, self.labels = routine_graph, key, collapse, labels
+        self.found = _tally(routine_graph, findings)
+        self.ids, self.compact = _shown(routine_graph, key, collapse)
 
     def boxes(self) -> list[Box]:
         return [self.box(nid) for nid in self.ids]
 
     def box(self, nid: str) -> Box:
-        n = self.rg.nodes[nid]
-        if isinstance(n, Entry):
-            return self.entry(n)
-        if isinstance(n, Join):
-            return self.join(n)
+        node = self.rg.nodes[nid]
+        if isinstance(node, Entry):
+            return self.entry(node)
+        if isinstance(node, Join):
+            return self.join(node)
         return self.stmt(_stmt(self.rg, nid))
 
-    def entry(self, e: Entry) -> Box:
+    def entry(self, entry_node: Entry) -> Box:
         found = self.found.get(ENTRY, [])
-        summary = "empty" if e.falls_off else f"{self.rg.size} nodes"
+        summary = "empty" if entry_node.falls_off else f"{self.rg.size} nodes"
         return Box(
             ENTRY,
             "entry",
@@ -399,49 +421,49 @@ class _Boxes:
             summary,
             (0.0, 0.0),
             estimate(summary),
-            exit=not e.falls_off,
+            exit=not entry_node.falls_off,
             inputs=(),
             nodes=0,
             edited=self.rg.edited,
-            dead=e.dead,
-            falls_off=e.falls_off,
+            dead=entry_node.dead,
+            falls_off=entry_node.falls_off,
             findings=len(found),
             level=_worst(found),
             tip=_tip("where the routine starts", cat.Confidence.HIGH, found),
         )
 
-    def join(self, j: Join) -> Box:
-        owner = _stmt(self.rg, j.owner)
+    def join(self, join_node: Join) -> Box:
+        owner = _stmt(self.rg, join_node.owner)
         summary = f"after {owner.title}"
         return Box(
-            j.id,
+            join_node.id,
             "join",
             "Join",
             summary,
             (0.0, 0.0),
-            (NODE_W, JOIN_H),
+            (NODE_W, JOIN_HEIGHT),
             exit=True,
             nodes=0,
-            dead=j.dead,
-            falls_off=j.falls_off,
+            dead=join_node.dead,
+            falls_off=join_node.falls_off,
             tip="where the cases of the block meet",
         )
 
-    def stmt(self, s: Stmt) -> Box:
-        compact = s.id in self.compact
-        inside = list(_under(self.rg, s)) if compact else []
-        found = [*self.found.get(s.id, [])]
+    def stmt(self, stmt: Stmt) -> Box:
+        compact = stmt.id in self.compact
+        inside = list(_under(self.rg, stmt)) if compact else []
+        found = [*self.found.get(stmt.id, [])]
         for x in inside:
             found += self.found.get(x.id, [])
-        conf = min([s.confidence, *(x.confidence for x in inside)])
-        links = _links(self.rg, s.id, self.labels)
-        summary = self.summary(s) if compact else _brief(s.title, s.summary)
-        ports = () if compact else _ports(s)
-        exits = not s.terminal and (compact or s.join is None)
+        conf = min([stmt.confidence, *(x.confidence for x in inside)])
+        links = _links(self.rg, stmt.id, self.labels)
+        summary = self.summary(stmt) if compact else _brief(stmt.title, stmt.summary)
+        ports = () if compact else _ports(stmt)
+        exits = not stmt.terminal and (compact or stmt.join is None)
         return Box(
-            s.id,
-            s.kind.name.lower(),
-            s.title,
+            stmt.id,
+            stmt.kind.name.lower(),
+            stmt.title,
             summary,
             (0.0, 0.0),
             estimate(summary),
@@ -450,27 +472,31 @@ class _Boxes:
             badge=_badge(links, self.labels),
             links=links,
             compact=compact,
-            opens=tuple(Open(p.scope, p.name, p.size) for p in s.ports if p.scope and compact),
-            nodes=s.size,
-            edited=s.edited,
-            new=s.new,
-            inner=s.inner_edits or any(x.edited for x in inside),
-            dead=s.dead,
-            falls_off=s.falls_off,
-            terminal=s.terminal,
+            opens=tuple(
+                Open(port.scope, port.name, port.size)
+                for port in stmt.ports
+                if port.scope and compact
+            ),
+            nodes=stmt.size,
+            edited=stmt.edited,
+            new=stmt.new,
+            inner=stmt.inner_edits or any(x.edited for x in inside),
+            dead=stmt.dead,
+            falls_off=stmt.falls_off,
+            terminal=stmt.terminal,
             confidence=conf,
             findings=len(found),
             level=_worst(found),
-            tip=_tip(cat.entry(s.op).meaning, conf, found),
+            tip=_tip(cat.entry(stmt.op).meaning, conf, found),
         )
 
     @staticmethod
-    def summary(s: Stmt) -> str:
+    def summary(stmt: Stmt) -> str:
         """`random · 4 branches · 37 nodes`: what is inside, as one line."""
-        parts = [x for x in [_brief(s.title, s.summary)] if x]
-        if len(s.ports) > 1:
-            parts.append(f"{len(s.ports)} branches")
-        return " · ".join([*parts, f"{s.size} nodes"])
+        parts = [x for x in [_brief(stmt.title, stmt.summary)] if x]
+        if len(stmt.ports) > 1:
+            parts.append(f"{len(stmt.ports)} branches")
+        return " · ".join([*parts, f"{stmt.size} nodes"])
 
 
 @dataclass(frozen=True)
@@ -491,7 +517,7 @@ class Plan:
 
 
 def plan(
-    rg: RoutineGraph,
+    routine_graph: RoutineGraph,
     scope: str = ROOT,
     collapse: int = COLLAPSE,
     findings: Sequence[Finding] = (),
@@ -501,31 +527,31 @@ def plan(
     compact. `findings` count on the node they name, `labels` are the user's names for routines.
     KeyError for a scope the routine has not."""
     names = labels or {}
-    p = _Boxes(rg, scope, collapse, findings, names)
-    crumbs = rg.crumbs(scope)
-    crumbs = (replace(crumbs[0], label=named(rg.name, names)), *crumbs[1:])
-    return Plan(rg, scope, collapse, crumbs, tuple(p.boxes()), p.compact)
+    builder = _Boxes(routine_graph, scope, collapse, findings, names)
+    crumbs = routine_graph.crumbs(scope)
+    crumbs = (replace(crumbs[0], label=named(routine_graph.name, names)), *crumbs[1:])
+    return Plan(routine_graph, scope, collapse, crumbs, tuple(builder.boxes()), builder.compact)
 
 
 def scene(
-    rg: RoutineGraph,
+    routine_graph: RoutineGraph,
     scope: str = ROOT,
     collapse: int = COLLAPSE,
     findings: Sequence[Finding] = (),
     labels: Mapping[str, str] | None = None,
 ) -> Scene:
     """`plan` placed at the estimated sizes."""
-    return plan(rg, scope, collapse, findings, labels).place()
+    return plan(routine_graph, scope, collapse, findings, labels).place()
 
 
 # ---- layout
 
 
 class _Layout:
-    def __init__(self, p: Plan, sizes: Mapping[str, Size]) -> None:
-        self.p, self.rg = p, p.rg
-        self.boxes = {b.id: b for b in p.boxes}
-        self.sizes = {b.id: sizes.get(b.id, b.size) for b in p.boxes}
+    def __init__(self, plan: Plan, sizes: Mapping[str, Size]) -> None:
+        self.p, self.rg = plan, plan.rg
+        self.boxes = {box.id: box for box in plan.boxes}
+        self.sizes = {box.id: sizes.get(box.id, box.size) for box in plan.boxes}
         self.at: dict[str, Point] = {}
         self.frames: list[Frame] = []
 
@@ -534,38 +560,38 @@ class _Layout:
         body = self.rg.scopes[key].body
         placed: list[str] = []
         stack = [*([ENTRY] if key == ROOT else []), *body]
-        joins = [j for sid in body if (j := self.join_of(sid)) is not None]
-        spine = max((self.sizes[i][0] for i in (*stack, *joins)), default=0.0)
-        right, at = x + spine, y
+        joins = [join_node for sid in body if (join_node := self.join_of(sid)) is not None]
+        spine = max((self.sizes[stmt_id][0] for stmt_id in (*stack, *joins)), default=0.0)
+        right, cursor = x + spine, y
         for sid in stack:
-            w, h = self.sizes[sid]
-            self.at[sid] = (x, at)
+            width, height = self.sizes[sid]
+            self.at[sid] = (x, cursor)
             placed.append(sid)
-            end = at + h
-            if sid != ENTRY and (b := _stmt(self.rg, sid)).block and sid not in self.p.compact:
-                end, right = self.arms(b, x, spine, end, right, placed)
-            at = end + NODE_GAP
-        return (right - x, max(at - NODE_GAP - y, 0.0)), placed
+            end = cursor + height
+            if sid != ENTRY and (stmt := _stmt(self.rg, sid)).block and sid not in self.p.compact:
+                end, right = self.arms(stmt, x, spine, end, right, placed)
+            cursor = end + NODE_GAP
+        return (right - x, max(cursor - NODE_GAP - y, 0.0)), placed
 
     def join_of(self, sid: str) -> str | None:
-        n = self.rg.nodes[sid]
-        return n.join if isinstance(n, Stmt) and sid not in self.p.compact else None
+        node = self.rg.nodes[sid]
+        return node.join if isinstance(node, Stmt) and sid not in self.p.compact else None
 
     def arms(
-        self, b: Stmt, x: float, spine: float, end: float, right: float, placed: list[str]
+        self, stmt: Stmt, x: float, spine: float, end: float, right: float, placed: list[str]
     ) -> tuple[float, float]:
         """The arms of an in-line block in frames to the right of the column, then its join below
         them: the bottom of the block and the right edge of the column."""
         left, bottom = x + spine + COLUMN_GAP, end
-        for port in b.ports:
+        for port in stmt.ports:
             key = port.scope
             if key is None or not self.rg.scopes[key].body:
                 continue
             top = end + ARM_DROP
-            (w, h), inner = self.column(key, left + FRAME_PAD, top + FRAME_TOP)
-            size = (w + 2 * FRAME_PAD, FRAME_TOP + h + FRAME_BOTTOM)
+            (width, height), inner = self.column(key, left + FRAME_PAD, top + FRAME_TOP)
+            size = (width + 2 * FRAME_PAD, FRAME_TOP + height + FRAME_BOTTOM)
             depth = self.rg.scopes[key].depth
-            role = self.boxes[b.id].kind
+            role = self.boxes[stmt.id].kind
             self.frames.append(
                 Frame(key, port.name, tuple(inner), role, (left, top), size, depth, port.edited)
             )
@@ -573,148 +599,169 @@ class _Layout:
             bottom = max(bottom, top + size[1])
             right = max(right, left + size[0])
             left += size[0] + COLUMN_GAP
-        if b.join is not None:
-            self.at[b.join] = (x, bottom + NODE_GAP)
-            placed.append(b.join)
-            bottom += NODE_GAP + self.sizes[b.join][1]
+        if stmt.join is not None:
+            self.at[stmt.join] = (x, bottom + NODE_GAP)
+            placed.append(stmt.join)
+            bottom += NODE_GAP + self.sizes[stmt.join][1]
         return bottom, right
 
 
-def _place(p: Plan, sizes: Mapping[str, Size]) -> Scene:
-    lay = _Layout(p, sizes)
-    (w, h), _ = lay.column(p.scope, 0.0, 0.0)
-    boxes = tuple(replace(b, at=lay.at[b.id], size=lay.sizes[b.id]) for b in p.boxes)
+def _place(plan: Plan, sizes: Mapping[str, Size]) -> Scene:
+    lay = _Layout(plan, sizes)
+    (width, height), _ = lay.column(plan.scope, 0.0, 0.0)
+    boxes = tuple(replace(box, at=lay.at[box.id], size=lay.sizes[box.id]) for box in plan.boxes)
     frames = tuple(sorted(lay.frames, key=lambda f: f.depth))
-    placed = {b.id: b for b in boxes}
-    wires = tuple(_wires(p, placed, {f.id: f for f in frames}))
-    return Scene(p.rg.name, p.scope, p.crumbs, boxes, frames, wires, (w, h), p)
+    placed = {box.id: box for box in boxes}
+    wires = tuple(_wires(plan, placed, {frame.id: frame for frame in frames}))
+    return Scene(plan.rg.name, plan.scope, plan.crumbs, boxes, frames, wires, (width, height), plan)
 
 
 # ---- wires
 
 
-def _bottom(b: Box, key: str) -> Point:
+def _bottom(box: Box, key: str) -> Point:
     """Where an output leaves a node: along its bottom edge, in the order of its outputs."""
-    outs = b.outputs
-    x, y = b.at
-    w, h = b.size
-    return x + w * (outs.index(key) + 1) / (len(outs) + 1), y + h
+    outs = box.outputs
+    x, y = box.at
+    width, height = box.size
+    return x + width * (outs.index(key) + 1) / (len(outs) + 1), y + height
 
 
-def _top(b: Box) -> Point:
-    return b.at[0] + b.size[0] / 2, b.at[1]
+def _top(box: Box) -> Point:
+    return box.at[0] + box.size[0] / 2, box.at[1]
 
 
-def _down(a: Point, b: Point, mid: float) -> tuple[Point, ...]:
-    """Down from `a`, across at height `mid`, down to `b`; straight where they line up."""
-    if abs(a[0] - b[0]) < 0.5:
-        return (a, b)
-    return (a, (a[0], mid), (b[0], mid), b)
+def _down(start: Point, end: Point, mid: float) -> tuple[Point, ...]:
+    """Down from `start`, across at height `mid`, down to `end`; straight where they line up."""
+    if abs(start[0] - end[0]) < 0.5:
+        return (start, end)
+    return (start, (start[0], mid), (end[0], mid), end)
 
 
-def _wires(p: Plan, boxes: Mapping[str, Box], frames: Mapping[str, Frame]) -> Iterator[Wire]:
-    rg = p.rg
-    for e in rg.edges:
-        if e.kind is EdgeKind.LINK:
+def _wires(plan: Plan, boxes: Mapping[str, Box], frames: Mapping[str, Frame]) -> Iterator[Wire]:
+    routine_graph = plan.rg
+    for edge in routine_graph.edges:
+        if edge.kind is EdgeKind.LINK:
             continue
-        src, dst = _src(rg, e, p.compact), e.dst
+        src, dst = _src(routine_graph, edge, plan.compact), edge.dst
         if src is None or dst is None or src not in boxes or dst not in boxes:
             continue
-        a, b = boxes[src], boxes[dst]
-        key = f"p{e.port}" if e.port is not None else OUT
-        if key not in a.outputs:
+        source_box, target_box = boxes[src], boxes[dst]
+        key = f"p{edge.port}" if edge.port is not None else OUT
+        if key not in source_box.outputs:
             continue
-        yield Wire(e.kind, src, key, dst, IN, _route(rg, e, a, key, b, frames))
+        yield Wire(
+            edge.kind,
+            src,
+            key,
+            dst,
+            IN,
+            _route(routine_graph, edge, source_box, key, target_box, frames),
+        )
 
 
-def _src(rg: RoutineGraph, e: Edge, compact: frozenset[str]) -> str | None:
+def _src(routine_graph: RoutineGraph, edge: Edge, compact: frozenset[str]) -> str | None:
     """The node a wire starts at: a compact block stands for its join, and keeps none of what
     runs inside it."""
-    n = rg.nodes[e.src]
-    if isinstance(n, Join) and n.owner in compact:
-        return n.owner
-    if e.kind is EdgeKind.PORT and e.src in compact:
+    node = routine_graph.nodes[edge.src]
+    if isinstance(node, Join) and node.owner in compact:
+        return node.owner
+    if edge.kind is EdgeKind.PORT and edge.src in compact:
         return None
-    return e.src
+    return edge.src
 
 
 def _route(
-    rg: RoutineGraph, e: Edge, a: Box, key: str, b: Box, frames: Mapping[str, Frame]
+    routine_graph: RoutineGraph,
+    edge: Edge,
+    source_box: Box,
+    key: str,
+    target_box: Box,
+    frames: Mapping[str, Frame],
 ) -> tuple[Point, ...]:
-    p0, p1 = _bottom(a, key), _top(b)
-    match e.kind:
-        case EdgeKind.PORT if b.kind == "join":
-            return _down(p0, p1, p1[1] - NODE_GAP / 2)
+    start_point, end_point = _bottom(source_box, key), _top(target_box)
+    match edge.kind:
+        case EdgeKind.PORT if target_box.kind == "join":
+            return _down(start_point, end_point, end_point[1] - NODE_GAP / 2)
         case EdgeKind.PORT:
-            return _down(p0, p1, p0[1] + ARM_DROP / 2)
+            return _down(start_point, end_point, start_point[1] + ARM_DROP / 2)
         case EdgeKind.JOIN:
-            return _down(p0, p1, p1[1] - NODE_GAP / 2)
+            return _down(start_point, end_point, end_point[1] - NODE_GAP / 2)
         case EdgeKind.LOOP:
-            return _loop(rg, e, a, b, p0, p1, frames)
+            return _loop(
+                routine_graph, edge, source_box, target_box, start_point, end_point, frames
+            )
         case _:
-            return _down(p0, p1, (p0[1] + p1[1]) / 2)
+            return _down(start_point, end_point, (start_point[1] + end_point[1]) / 2)
 
 
 def _loop(
-    rg: RoutineGraph,
-    e: Edge,
-    a: Box,
-    b: Box,
-    p0: Point,
-    p1: Point,
+    routine_graph: RoutineGraph,
+    edge: Edge,
+    source_box: Box,
+    target_box: Box,
+    start_point: Point,
+    end_point: Point,
     frames: Mapping[str, Frame],
 ) -> tuple[Point, ...]:
     """Back up to a repeat: out of the end of its body, round the right of the body's frame, in
     over the repeat; a body with nothing in it loops on the node."""
-    above = p1[1] - EDGE
-    f = frames.get(head_key(b.id))
-    if f is None:
-        right = b.at[0] + b.size[0] + EDGE
+    above = end_point[1] - EDGE
+    frame = frames.get(head_key(target_box.id))
+    if frame is None:
+        right = target_box.at[0] + target_box.size[0] + EDGE
         return (
-            p0,
-            (p0[0], p0[1] + EDGE),
-            (right, p0[1] + EDGE),
+            start_point,
+            (start_point[0], start_point[1] + EDGE),
+            (right, start_point[1] + EDGE),
             (right, above),
-            (p1[0], above),
-            p1,
+            (end_point[0], above),
+            end_point,
         )
-    side = f.at[0] + f.size[0] + COLUMN_GAP / 2
-    low = p0[1] + EDGE
-    return (p0, (p0[0], low), (side, low), (side, above), (p1[0], above), p1)
+    side = frame.at[0] + frame.size[0] + COLUMN_GAP / 2
+    low = start_point[1] + EDGE
+    return (
+        start_point,
+        (start_point[0], low),
+        (side, low),
+        (side, above),
+        (end_point[0], above),
+        end_point,
+    )
 
 
 # ---- selection
 
 
-def scope_of(rg: RoutineGraph, nid: str) -> str | None:
+def scope_of(routine_graph: RoutineGraph, nid: str) -> str | None:
     """The scope that holds a node, for show node: a statement's, a join's, the entry's; an arm
     or a head is a scope of its own. None for an id the routine has not."""
-    if nid in rg.scopes:
+    if nid in routine_graph.scopes:
         return nid
-    n = rg.nodes.get(nid)
-    return None if n is None else ROOT if isinstance(n, Entry) else n.scope
+    node = routine_graph.nodes.get(nid)
+    return None if node is None else ROOT if isinstance(node, Entry) else node.scope
 
 
 def scope_for(
-    rg: RoutineGraph, nid: str, current: str = ROOT, collapse: int = COLLAPSE
+    routine_graph: RoutineGraph, nid: str, current: str = ROOT, collapse: int = COLLAPSE
 ) -> str | None:
     """The scope to show to show a node: `current` where it draws the node already (in line in a
     block that fits), else the node's own scope."""
-    if current in rg.scopes and nid in _shown(rg, current, collapse)[0]:
+    if current in routine_graph.scopes and nid in _shown(routine_graph, current, collapse)[0]:
         return current
-    return scope_of(rg, nid)
+    return scope_of(routine_graph, nid)
 
 
-def sibling(rg: RoutineGraph, nid: str, step: int = 1) -> str | None:
+def sibling(routine_graph: RoutineGraph, nid: str, step: int = 1) -> str | None:
     """The statement `step` places down the column of a statement, a negative step up it; None
     past either end. The entry's next is the routine's first statement."""
     if nid == ENTRY:
-        body = rg.scopes[ROOT].body
+        body = routine_graph.scopes[ROOT].body
         return body[0] if step > 0 and body else None
-    s = _stmt(rg, nid)
-    body = rg.scopes[s.scope].body
-    at = body.index(nid) + step
-    return body[at] if 0 <= at < len(body) else None
+    stmt = _stmt(routine_graph, nid)
+    body = routine_graph.scopes[stmt.scope].body
+    position = body.index(nid) + step
+    return body[position] if 0 <= position < len(body) else None
 
 
 # ---- the outline
@@ -788,48 +835,53 @@ class Outline:
 
     def rows(self, routine: str) -> list[OutlineRow]:
         """Where the outline lists a routine: once per group that holds it."""
-        return [r for g in self.groups for r in g.rows if r.routine == routine]
+        return [row for group in self.groups for row in group.rows if row.routine == routine]
 
 
 def _merged(views: Sequence[ListView]) -> list[OutlineList]:
     """The lists of a group, the ones that name one table as one."""
-    by: dict[str, list[ListView]] = {}
-    for v in views:
-        by.setdefault(v.table, []).append(v)
+    by_table: dict[str, list[ListView]] = {}
+    for list_view in views:
+        by_table.setdefault(list_view.table, []).append(list_view)
     out = []
-    for table, vs in by.items():
-        infos = [v.info for v in vs]
-        names = tuple(i.name for i in infos)
-        deep = all(n.startswith(DEEP) and n[len(DEEP) :].isdigit() for n in names)
-        if len(vs) == 1:
+    for table, table_views in by_table.items():
+        infos = [list_view.info for list_view in table_views]
+        names = tuple(info.name for info in infos)
+        deep = all(name.startswith(DEEP) and name[len(DEEP) :].isdigit() for name in names)
+        if len(table_views) == 1:
             label, title = names[0], infos[0].title
         elif deep:
-            span = source.ranges(int(n[len(DEEP) :]) for n in names)
+            span = source.ranges(int(name[len(DEEP) :]) for name in names)
             label, title = f"{DEEP}{span}", f"Deep calls {span}"
         else:
-            label, title = "/".join(names), " / ".join(i.title for i in infos)
-        weakest = min(i.confidence for i in infos)
+            label, title = "/".join(names), " / ".join(info.title for info in infos)
+        weakest = min(info.confidence for info in infos)
         out.append(
             OutlineList(
                 table,
-                tuple(v.field for v in vs),
+                tuple(list_view.field for list_view in table_views),
                 names,
                 label,
                 title,
                 weakest,
                 infos[0].meaning,
-                vs[0].slots,
+                table_views[0].slots,
             )
         )
     return out
 
 
 def _where(lists: Sequence[OutlineList], routine: str) -> tuple[str, ...]:
-    return tuple(f"{lst.label} {s.index}" for lst in lists for s in lst.slots if s.name == routine)
+    return tuple(
+        f"{listing.label} {slot.index}"
+        for listing in lists
+        for slot in listing.slots
+        if slot.name == routine
+    )
 
 
 def outline(
-    ov: Overview,
+    overview: Overview,
     header: str,
     names: Mapping[str, str] | None = None,
     findings: Sequence[Finding] = (),
@@ -838,26 +890,26 @@ def outline(
     only links reach last. `names` are the user's labels for routines; `findings` count on the
     routine they are in. KeyError for a header the overview has not."""
     labels = names or {}
-    if not any(h.name == header for h in ov.headers):
+    if not any(head.name == header for head in overview.headers):
         raise KeyError(header)
-    hv = ov.header(header)
+    header_view = overview.header(header)
     found: dict[str, list[Finding]] = defaultdict(list)
-    for f in findings:
-        if f.item is not None:
-            found[f.item].append(f)
+    for finding in findings:
+        if finding.item is not None:
+            found[finding.item].append(finding)
     sites: dict[str, Counter[str]] = defaultdict(Counter)
-    for c in hv.calls:
-        if c.src != c.dst:
-            sites[c.dst][c.src] += c.count
+    for call in header_view.calls:
+        if call.src != call.dst:
+            sites[call.dst][call.src] += call.count
     points: dict[str, list[cat.EntryPoint]] = defaultdict(list)
-    for e in hv.entry_points:
-        if e.routine is not None:
-            points[e.routine].append(e.point)
+    for entry_point in header_view.entry_points:
+        if entry_point.routine is not None:
+            points[entry_point.routine].append(entry_point.point)
 
     def row(name: str, lists: Sequence[OutlineList]) -> OutlineRow:
-        info = ov.routines[name]
+        info = overview.routines[name]
         got = found.get(name, [])
-        at = points.get(name, [])
+        name_points = points.get(name, [])
         return OutlineRow(
             name,
             labels.get(name, ""),
@@ -866,19 +918,29 @@ def outline(
             info.new,
             len(got),
             _worst(got),
-            ", ".join(pt.title for pt in at),
-            min((pt.confidence for pt in at), default=None),
+            ", ".join(info.title for info in name_points),
+            min((info.confidence for info in name_points), default=None),
             info.shared,
             info.variants,
             _where(lists, name),
-            tuple(Caller(src, n) for src, n in sites[name].items()),
+            tuple(Caller(src, count) for src, count in sites[name].items()),
             info.hint,
         )
 
     groups = []
-    for g in hv.groups:
-        lists = _merged(g.lists)
-        groups.append(OutlineGroup(g.name, tuple(lists), tuple(row(n, lists) for n in g.routines)))
-    if hv.unlisted:
-        groups.append(OutlineGroup(UNLISTED, (), tuple(row(n, ()) for n in hv.unlisted)))
-    return Outline(header, hv.variants, tuple(groups))
+    for group in header_view.groups:
+        lists = _merged(group.lists)
+        groups.append(
+            OutlineGroup(
+                group.name,
+                tuple(lists),
+                tuple(row(routine_name, lists) for routine_name in group.routines),
+            )
+        )
+    if header_view.unlisted:
+        groups.append(
+            OutlineGroup(
+                UNLISTED, (), tuple(row(routine_name, ()) for routine_name in header_view.unlisted)
+            )
+        )
+    return Outline(header, header_view.variants, tuple(groups))

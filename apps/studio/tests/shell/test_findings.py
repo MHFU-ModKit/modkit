@@ -34,20 +34,20 @@ class Doc:
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    c = Clock()
-    monkeypatch.setattr(studio.time, "monotonic", c)
-    return c
+    fake_clock = Clock()
+    monkeypatch.setattr(studio.time, "monotonic", fake_clock)
+    return fake_clock
 
 
-def run(fs: Findings, doc: Doc, secs: float, step: float = 0.25) -> list[float]:
+def run(findings_store: Findings, doc: Doc, secs: float, step: float = 0.25) -> list[float]:
     """The times in the next `secs` seconds (the window ticks every `step`) a check ran."""
-    ran, t = [], 0.0
-    while t <= secs:
+    ran, now = [], 0.0
+    while now <= secs:
         before = doc.calls
-        fs.get(doc, now=t)
+        findings_store.get(doc, now=now)
         if doc.calls > before:
-            ran.append(t)
-        t += step
+            ran.append(now)
+        now += step
     return ran
 
 
@@ -69,32 +69,32 @@ def test_a_slow_check_is_not_repeated_for_a_minute(clock: Clock) -> None:
 
 
 def test_a_change_still_re_checks_at_once_however_slow_the_last_was(clock: Clock) -> None:
-    fs, doc = Findings(), Doc(clock, 0.4)
-    fs.get(doc, now=0.0)
-    fs.get(doc, now=10.0)
+    findings_store, doc = Findings(), Doc(clock, 0.4)
+    findings_store.get(doc, now=0.0)
+    findings_store.get(doc, now=10.0)
     assert doc.calls == 1
-    fs.stale()
-    fs.get(doc, now=10.25)
+    findings_store.stale()
+    findings_store.get(doc, now=10.25)
     assert doc.calls == 2
 
 
 def test_a_cheap_check_after_a_slow_one_brings_the_interval_back(clock: Clock) -> None:
-    fs, doc = Findings(), Doc(clock, 0.4)
-    fs.get(doc, now=0.0)
+    findings_store, doc = Findings(), Doc(clock, 0.4)
+    findings_store.get(doc, now=0.0)
     doc.cost = 0.005  # the cache is warm
-    fs.stale()
-    fs.get(doc, now=1.0)
+    findings_store.stale()
+    findings_store.get(doc, now=1.0)
     assert doc.calls == 2
-    fs.get(doc, now=1.5)
-    fs.get(doc, now=2.0)
+    findings_store.get(doc, now=1.5)
+    findings_store.get(doc, now=2.0)
     assert doc.calls == 3
 
 
 def test_another_document_is_checked_at_once(clock: Clock) -> None:
-    fs = Findings()
-    fs.get(Doc(clock, 0.4), now=0.0)
+    findings_store = Findings()
+    findings_store.get(Doc(clock, 0.4), now=0.0)
     other = Doc(clock, 0.4)
-    fs.get(other, now=1.0)
+    findings_store.get(other, now=1.0)
     assert other.calls == 1
 
 
@@ -105,9 +105,9 @@ def test_a_check_that_fails_says_so_and_a_slow_failure_backs_off_too(clock: Cloc
             self.clock.t += self.cost
             raise ValueError("no")
 
-    fs, bad = Findings(), Bad(clock, 0.4)
-    assert [f.code for f in fs.get(bad, now=0.0)] == ["check-failed"]
-    fs.get(bad, now=5.0)
+    findings_store, bad = Findings(), Bad(clock, 0.4)
+    assert [finding.code for finding in findings_store.get(bad, now=0.0)] == ["check-failed"]
+    findings_store.get(bad, now=5.0)
     assert bad.calls == 1
-    fs.get(bad, now=SLOW_EVERY)
+    findings_store.get(bad, now=SLOW_EVERY)
     assert bad.calls == 2

@@ -48,10 +48,10 @@ class Value(Generic[T]):
     def __init__(self, where: Field | Address, type: str, array: bool) -> None:
         declared = where.type
         if array:
-            m = _ARRAY.match(declared)
-            if not m or m[1] != type:
+            match = _ARRAY.match(declared)
+            if not match or match[1] != type:
                 raise TypeError(f"{where.name} is {declared} in addresses.toml, not {type}[N]")
-            count = int(m[2])
+            count = int(match[2])
         elif declared != type:
             raise TypeError(f"{where.name} is {declared} in addresses.toml, not {type}")
         else:
@@ -61,13 +61,15 @@ class Value(Generic[T]):
         self.format = _struct.Struct("<" + _FORMATS[type] * count)
 
     def __set_name__(self, owner: type[View], name: str) -> None:
-        s = owner.struct
-        if s is None:
+        struct = owner.struct
+        if struct is None:
             ok = isinstance(self.where, Address)
         else:
-            ok = s.fields.get(self.where.name) is self.where
+            ok = struct.fields.get(self.where.name) is self.where
         if not ok:
-            raise TypeError(f"{owner.__name__}.{name}: {self.where!r} is not in {s or 'addresses'}")
+            raise TypeError(
+                f"{owner.__name__}.{name}: {self.where!r} is not in {struct or 'addresses'}"
+            )
 
     @overload
     def __get__(self, view: None, owner: type[View]) -> Self: ...
@@ -153,7 +155,7 @@ def ptrs(where: Field | Address) -> Value[tuple[int, ...]]:
 
 def layout(type: str) -> _struct.Struct | None:
     """The packing of an addresses.toml type such as `u16[3]`; None for `bytes` or a struct."""
-    m = _ARRAY.match(type)
-    base, count = (m[1], int(m[2])) if m else (type, 1)
+    match = _ARRAY.match(type)
+    base, count = (match[1], int(match[2])) if match else (type, 1)
     fmt = _FORMATS.get(base)
     return None if fmt is None else _struct.Struct("<" + fmt * count)

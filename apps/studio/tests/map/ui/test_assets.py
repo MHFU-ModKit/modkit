@@ -12,72 +12,86 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 
 
-def panel(qtbot: Any, ws: MapWorkspace) -> AssetsPanel:
-    studio = Studio([ws])
-    p = AssetsPanel(ws, studio)
-    qtbot.addWidget(p)
-    studio.listen(p.sync)
-    p.sync()
-    return p
+def panel(qtbot: Any, workspace: MapWorkspace) -> AssetsPanel:
+    studio = Studio([workspace])
+    assets_panel = AssetsPanel(workspace, studio)
+    qtbot.addWidget(assets_panel)
+    studio.listen(assets_panel.sync)
+    assets_panel.sync()
+    return assets_panel
 
 
 def pick(box: Any, data: str) -> None:
-    i = box.findData(data)
-    assert i >= 0, data
-    box.setCurrentIndex(i)
-    box.activated.emit(i)
+    index = box.findData(data)
+    assert index >= 0, data
+    box.setCurrentIndex(index)
+    box.activated.emit(index)
 
 
 def loaded(game: Extracted, atlas: Atlas) -> MapWorkspace:
-    ws = MapWorkspace(game, atlas)
-    ws.load_stage(139, row=0)
-    return ws
+    workspace = MapWorkspace(game, atlas)
+    workspace.load_stage(139, row=0)
+    return workspace
 
 
 def test_nothing_loaded(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
-    p = panel(qtbot, MapWorkspace(game, atlas))
-    assert p.gate.currentWidget() is p.gate.empty and kit.missing_tips(p) == []
+    assets_panel = panel(qtbot, MapWorkspace(game, atlas))
+    assert (
+        assets_panel.gate.currentWidget() is assets_panel.gate.empty
+        and kit.missing_tips(assets_panel) == []
+    )
 
 
 def test_lists(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
-    ws = loaded(game, atlas)
-    p = panel(qtbot, ws)
-    assert kit.missing_tips(p) == [] and p.section.count() == 2
-    assert p.section.itemText(0) == "Pokke village (st139)  (this one)"
-    pick(p.section, "98")
-    assert p.src == 98 and p.group.count() == 5 and p.slot_box.count() == 2
-    pick(p.group, "0.1")
-    assert p.object.count() == 2 and "72 triangles" in p.object.itemText(0)
-    more = p.findChild(kit.More)
-    assert more is not None and more.isAncestorOf(p.target) and more.inner.isHidden()
-    assert not p.unsaved.isHidden() and not p.copy_button.isEnabled()
+    workspace = loaded(game, atlas)
+    assets_panel = panel(qtbot, workspace)
+    assert kit.missing_tips(assets_panel) == [] and assets_panel.section.count() == 2
+    assert assets_panel.section.itemText(0) == "Pokke village (st139)  (this one)"
+    pick(assets_panel.section, "98")
+    assert (
+        assets_panel.src == 98
+        and assets_panel.group.count() == 5
+        and assets_panel.slot_box.count() == 2
+    )
+    pick(assets_panel.group, "0.1")
+    assert assets_panel.object.count() == 2 and "72 triangles" in assets_panel.object.itemText(0)
+    more = assets_panel.findChild(kit.More)
+    assert more is not None and more.isAncestorOf(assets_panel.target) and more.inner.isHidden()
+    assert not assets_panel.unsaved.isHidden() and not assets_panel.copy_button.isEnabled()
 
 
 def test_copy_object(qtbot: Any, game: Extracted, atlas: Atlas, doc_dir: Path) -> None:
-    ws = loaded(game, atlas)
-    ws.doc.save(doc_dir)
-    sc, sess = ws.scene, ws.session
-    assert sc is not None and sess is not None
-    ws.tools.select(Selection.object(sc, (0, 1), 1))
-    p = panel(qtbot, ws)
-    pick(p.section, "98")
-    pick(p.group, "0.3")
-    assert p.into == "0.1" and "replacing the selection" in p.need.text()
-    assert p.copy_button.isEnabled()
-    p.copy_button.click()
-    op = sess.ops[-1]
-    assert op["op"] == "pack" and (op["sub"], op["group"]) == (0, 1)
-    assert (doc_dir / op["obj"]).is_file() and op["obj"].startswith("assets/st098_g3")
+    workspace = loaded(game, atlas)
+    workspace.doc.save(doc_dir)
+    scene, sess = workspace.scene, workspace.session
+    assert scene is not None and sess is not None
+    workspace.tools.select(Selection.object(scene, (0, 1), 1))
+    assets_panel = panel(qtbot, workspace)
+    pick(assets_panel.section, "98")
+    pick(assets_panel.group, "0.3")
+    assert assets_panel.into == "0.1" and "replacing the selection" in assets_panel.need.text()
+    assert assets_panel.copy_button.isEnabled()
+    assets_panel.copy_button.click()
+    operation = sess.ops[-1]
+    assert operation["op"] == "pack" and (operation["sub"], operation["group"]) == (0, 1)
+    assert (doc_dir / operation["obj"]).is_file() and operation["obj"].startswith("assets/st098_g3")
 
 
 def test_copy_texture(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
-    ws = loaded(game, atlas)
-    p = panel(qtbot, ws)
-    pick(p.section, "98")
-    pick(p.slot_box, "1")
-    ws.tex_target = 0
-    p.sync()
-    assert p.copy_tex.text() == "Copy into slot 0" and p.thumb.pixmap().width() == 96
-    p.copy_tex.click()
-    assert ws.session is not None
-    assert ws.session.ops[-1] == {"op": "texture", "slot": 0, "from": {"stage": 98, "slot": 1}}
+    workspace = loaded(game, atlas)
+    assets_panel = panel(qtbot, workspace)
+    pick(assets_panel.section, "98")
+    pick(assets_panel.slot_box, "1")
+    workspace.tex_target = 0
+    assets_panel.sync()
+    assert (
+        assets_panel.copy_tex.text() == "Copy into slot 0"
+        and assets_panel.thumb.pixmap().width() == 96
+    )
+    assets_panel.copy_tex.click()
+    assert workspace.session is not None
+    assert workspace.session.ops[-1] == {
+        "op": "texture",
+        "slot": 0,
+        "from": {"stage": 98, "slot": 1},
+    }

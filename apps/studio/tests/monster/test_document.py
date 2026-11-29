@@ -7,43 +7,43 @@ from mhfu_studio.monster.document import PortDocument
 
 
 def test_edit_undo_redo(doc):
-    d = doc()
-    assert not d.dirty and not d.can_undo()
-    d.edit(lambda m: m.clips.__setitem__("idle", Clip(1)))
-    assert d.dirty and "idle" in d.manifest.clips
-    d.undo()
-    assert not d.dirty and "idle" not in d.manifest.clips
-    d.redo()
-    assert d.dirty and d.manifest.clips["idle"].slot == 1
+    document = doc()
+    assert not document.dirty and not document.can_undo()
+    document.edit(lambda m: m.clips.__setitem__("idle", Clip(1)))
+    assert document.dirty and "idle" in document.manifest.clips
+    document.undo()
+    assert not document.dirty and "idle" not in document.manifest.clips
+    document.redo()
+    assert document.dirty and document.manifest.clips["idle"].slot == 1
 
 
 def test_refused_edit(doc):
-    d = doc()
+    document = doc()
     with pytest.raises(ManifestError, match="part 9"):
-        d.edit(lambda m: m.hurtboxes.append(Hurtbox(1, 10.0, part=9)))
-    assert not d.dirty and not d.manifest.hurtboxes
+        document.edit(lambda m: m.hurtboxes.append(Hurtbox(1, 10.0, part=9)))
+    assert not document.dirty and not document.manifest.hurtboxes
 
 
 def test_save_and_revert(doc):
-    d = doc()
-    d.edit(lambda m: m.clips.__setitem__("idle", Clip(1, 120, True)))
-    path = d.save()
-    assert not d.dirty and manifest.load(path).clips["idle"].frames == 120
-    assert d.saved_manifest.clips["idle"].frames == 120
-    d.edit(lambda m: m.clips.pop("idle"))
-    d.revert()
-    assert not d.dirty and "idle" in d.manifest.clips
-    d.undo()
-    assert d.dirty and "idle" not in d.manifest.clips
+    document = doc()
+    document.edit(lambda m: m.clips.__setitem__("idle", Clip(1, 120, True)))
+    path = document.save()
+    assert not document.dirty and manifest.load(path).clips["idle"].frames == 120
+    assert document.saved_manifest.clips["idle"].frames == 120
+    document.edit(lambda m: m.clips.pop("idle"))
+    document.revert()
+    assert not document.dirty and "idle" in document.manifest.clips
+    document.undo()
+    assert document.dirty and "idle" not in document.manifest.clips
 
 
 def test_no_path(make):
-    d = PortDocument(make())
+    document = PortDocument(make())
     with pytest.raises(ManifestError, match="no path"):
-        d.save()
+        document.save()
 
 
 def test_findings(doc):
-    d = doc('\n[clips.idle]\nslot = 1\n\n[moves.m]\nmain = 0\nsub = 1\nclip = "idle"\n')
-    codes = {f.code for f in d.findings()}
+    document = doc('\n[clips.idle]\nslot = 1\n\n[moves.m]\nmain = 0\nsub = 1\nclip = "idle"\n')
+    codes = {finding.code for finding in document.findings()}
     assert {"PAC_ABSENT", "INTEL_ABSENT"} <= codes

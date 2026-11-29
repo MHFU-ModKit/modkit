@@ -210,7 +210,7 @@ class Moveset:
     @cached_property
     def _calls(self) -> dict[int, int]:
         """The callee of each call site whose callee is known."""
-        return {c.site: c.target for c in self.code.calls if c.target is not None}
+        return {call.site: call.target for call in self.code.calls if call.target is not None}
 
     def callee(self, site: int) -> int | None:
         """The function the call at `site` goes to, None where it is not a literal."""
@@ -218,30 +218,33 @@ class Moveset:
 
     def _dispatcher(self, label: int) -> int | None:
         """The overlay function the case at `label` calls."""
-        for i in range(CASE_SETUP):
-            if (target := self._calls.get(label + 4 * i)) is not None:
+        for case in range(CASE_SETUP):
+            if (target := self._calls.get(label + 4 * case)) is not None:
                 return target if target in self.code.text else None
         return None
 
-    def _switch_on_sub(self, fn: int) -> Switch | None:
-        where = self.code.function(fn)
-        found = sorted((s for s in self.code.switches.values() if s.jr in where), key=_jr)
-        return next((s for s in found if loads(s.operand, SUB)), None)
+    def _switch_on_sub(self, function: int) -> Switch | None:
+        where = self.code.function(function)
+        found = sorted(
+            (switch for switch in self.code.switches.values() if switch.jr in where), key=_jr
+        )
+        return next((switch for switch in found if loads(switch.operand, SUB)), None)
 
     @cached_property
     def tick(self) -> Switch | None:
         """The switch on MAIN whose cases reach the most switches on SUB."""
         best, most = None, -1
-        for s in sorted(self.code.switches.values(), key=_jr):
-            if not loads(s.operand, MAIN):
+        for switch in sorted(self.code.switches.values(), key=_jr):
+            if not loads(switch.operand, MAIN):
                 continue
             fan = sum(
                 1
-                for label in s.targets
-                if (d := self._dispatcher(label)) is not None and self._switch_on_sub(d)
+                for label in switch.targets
+                if (dispatcher := self._dispatcher(label)) is not None
+                and self._switch_on_sub(dispatcher)
             )
             if fan > most:
-                best, most = s, fan
+                best, most = switch, fan
         return best
 
     @cached_property
@@ -252,15 +255,18 @@ class Moveset:
         entry, so that address is tried after the function's start."""
         if self.tick is None or self.tick.operand is None:
             return None, None
-        op, d = self.tick.operand.vram, self.ovl.initialised
-        words = struct.unpack(f"<{len(d) // 4}I", self.ovl.read(d.start, len(d) // 4 * 4))
-        for entry in (self.code.function(op).start, op):
-            for i, w in enumerate(words):
-                va = d.start + 4 * i
-                if w == entry and va - VT_TICK >= d.start:
-                    if self.ovl.u32(va - VT_TICK) in self.ovl.text:
-                        return va - VT_TICK, entry
-        return None, op
+        operand_address, initialised = self.tick.operand.vram, self.ovl.initialised
+        words = struct.unpack(
+            f"<{len(initialised) // 4}I",
+            self.ovl.read(initialised.start, len(initialised) // 4 * 4),
+        )
+        for entry in (self.code.function(operand_address).start, operand_address):
+            for index, word in enumerate(words):
+                address = initialised.start + 4 * index
+                if word == entry and address - VT_TICK >= initialised.start:
+                    if self.ovl.u32(address - VT_TICK) in self.ovl.text:
+                        return address - VT_TICK, entry
+        return None, operand_address
 
     @property
     def vtable(self) -> int | None:
@@ -287,15 +293,15 @@ class Moveset:
         entity cell, a call's result) forks. A pair it leaves alone is not listed; a conditional
         rewrite lists only where it can go. A rewrite every pair of a main gets (a state override)
         is listed like the rest."""
-        vt = self.vtable
-        if vt is None or (fn := self.ovl.u32(vt + VT_TRANSLATE)) not in self.ovl.text:
+        vtable = self.vtable
+        if vtable is None or (function := self.ovl.u32(vtable + VT_TRANSLATE)) not in self.ovl.text:
             return {}
-        run = _Translator(self.code, fn)
+        run = _Translator(self.code, function)
         out = {}
         for main in range(self.main_count):
             for sub in range(SUBS):
-                if to := run(main, sub) - {(main, sub)}:
-                    out[main, sub] = to
+                if target := run(main, sub) - {(main, sub)}:
+                    out[main, sub] = target
         return out
 
     # --- the pairs ---
@@ -303,9 +309,13 @@ class Moveset:
     @cached_property
     def _structure(self) -> Walker:
         """Records every call a path makes, to see the dispatch shape."""
-        entries = dict.fromkeys((f.start for f in self.code.functions), "fn")
+        entries = dict.fromkeys((function.start for function in self.code.functions), "fn")
         outside = dict.fromkeys(
-            (c.target for c in self.code.calls if c.target and c.target not in self.code.text),
+            (
+                call.target
+                for call in self.code.calls
+                if call.target and call.target not in self.code.text
+            ),
             "ext",
         )
         methods = {slot: f"vt+{slot:#x}" for slot in VT_SLOTS}
@@ -326,16 +336,16 @@ class Moveset:
         cur = tick
         while True:
             sites = self._structure.run(cur, facts=facts)
-            shape.append(frozenset((s.kind, self._calls.get(s.site)) for s in sites))
+            shape.append(frozenset((site.kind, self._calls.get(site.site)) for site in sites))
             onward: dict[int, tuple[int | None, ...]] = {}
-            for s in sites:
-                ins = self.code.at(s.site)
+            for site in sites:
+                ins = self.code.instruction_at(site.site)
                 if not ins.isJumpWithAddress():
                     continue
-                to = ins.getInstrIndexAsVram()
-                if to in self.code.text and to not in self.code.function(tick):
+                target = ins.getInstrIndexAsVram()
+                if target in self.code.text and target not in self.code.function(tick):
                     if cur == tick or ins.uniqueId == InstrId.cpu_j:
-                        onward.setdefault(to, s.args)
+                        onward.setdefault(target, site.args)
             if len(onward) != 1 or (cur := next(iter(onward))) in chain:
                 return _Route(tuple(chain), entry, tuple(shape), not sites)
             chain.append(cur)
@@ -353,27 +363,31 @@ class Moveset:
         out = {}
         for main in range(self.main_count):
             routes = [self._route(tick, main, sub) for sub in range(SUBS)]
-            default = Counter((r.chain, r.shape) for r in routes).most_common(1)[0][0]
-            own = [sub for sub, r in enumerate(routes) if (r.chain, r.shape) != default]
+            default = Counter((route.chain, route.shape) for route in routes).most_common(1)[0][0]
+            own = [sub for sub, route in enumerate(routes) if (route.chain, route.shape) != default]
             firsts = {routes[sub].chain[0] for sub in own if routes[sub].chain}
             for sub in own:
-                r = routes[sub]
-                if not r.chain and r.quiet:
+                route = routes[sub]
+                if not route.chain and route.quiet:
                     continue
                 handler: int | None = None
-                if len(r.chain) >= 2 or (len(r.chain) == 1 and len(firsts) > 1):
-                    handler = r.chain[-1]
-                elif r.chain:
-                    handler = self._case(r.chain[0], sub)
+                if len(route.chain) >= 2 or (len(route.chain) == 1 and len(firsts) > 1):
+                    handler = route.chain[-1]
+                elif route.chain:
+                    handler = self._case(route.chain[0], sub)
                 sites = self._clips.run(tick, facts=known({MAIN: main, SUB: sub}))
-                out[main, sub] = _pair(main, sub, handler, self._read(sites, r.entry), r.entry)
+                out[main, sub] = _pair(
+                    main, sub, handler, self._read(sites, route.entry), route.entry
+                )
         return out
 
     def _case(self, dispatcher: int, sub: int) -> int | None:
         """The label of `sub` in a dispatcher's switch on SUB."""
-        sw = self._switch_on_sub(dispatcher)
-        i = sub - sw.first if sw is not None else -1
-        return sw.targets[i] if sw is not None and 0 <= i < len(sw.targets) else None
+        switch = self._switch_on_sub(dispatcher)
+        case = sub - switch.first if switch is not None else -1
+        return (
+            switch.targets[case] if switch is not None and 0 <= case < len(switch.targets) else None
+        )
 
     @cached_property
     def pairs(self) -> dict[Pairs, Pair]:
@@ -383,7 +397,7 @@ class Moveset:
         rows = dict(self._rows)
         reach = Counter((src[0], dests) for src, dests in self.translator.items())
         for src, dests in self.translator.items():
-            into = [rows[d] for d in sorted(dests) if d in rows]
+            into = [rows[destination] for destination in sorted(dests) if destination in rows]
             if src not in rows and into and reach[src[0], dests] * 2 <= SUBS:
                 rows[src] = _alias(src, into)
         return dict(sorted(rows.items()))
@@ -392,52 +406,52 @@ class Moveset:
     def sites(self) -> frozenset[int]:
         """Every call in the overlay that plays a clip."""
         plays = {*PLAYERS, *RECORDS, *REACTIONS}
-        return frozenset(c.site for c in self.code.calls if c.target in plays)
+        return frozenset(call.site for call in self.code.calls if call.target in plays)
 
     @property
     def orphans(self) -> frozenset[int]:
         """The play calls no pair's handler reaches."""
-        return self.sites - frozenset().union(*(p.sites for p in self._rows.values()))
+        return self.sites - frozenset().union(*(pair.sites for pair in self._rows.values()))
 
     # --- what a walk found ---
 
     def _read(self, sites: Iterable[Site], entry: tuple[int | None, ...]) -> _Found:
         """Sort a pair walk's calls into clips, reactions, attacks and the pairs entered."""
-        f = _Found()
-        for s in sites:
-            a = s.args
-            if s.kind == PLAY:
-                f.sites.add(s.site)
-                if a[0] is not None:
-                    f.clips.add(a[0])
-                elif (ids := self.table_ids(s.site, entry)) is not None:
-                    f.clips.update(ids)
+        found = _Found()
+        for site in sites:
+            args = site.args
+            if site.kind == PLAY:
+                found.sites.add(site.site)
+                if args[0] is not None:
+                    found.clips.add(args[0])
+                elif (ids := self.table_ids(site.site, entry)) is not None:
+                    found.clips.update(ids)
                 else:
-                    f.computed = True
-            elif s.kind == RECORD:
-                helper = RECORDS[self._calls[s.site]]
-                ids = self.descriptors(a[helper.arg], helper.offsets)
-                f.sites.add(s.site)
+                    found.computed = True
+            elif site.kind == RECORD:
+                helper = RECORDS[self._calls[site.site]]
+                ids = self.descriptors(args[helper.arg], helper.offsets)
+                found.sites.add(site.site)
                 if ids is None:
-                    f.computed = True
+                    found.computed = True
                 else:
-                    f.clips.update(ids)
-            elif s.kind == REACT:
-                f.sites.add(s.site)
-                if a[0] is None or a[0] not in self.ovl.initialised:
-                    f.computed = True
+                    found.clips.update(ids)
+            elif site.kind == REACT:
+                found.sites.add(site.site)
+                if args[0] is None or args[0] not in self.ovl.initialised:
+                    found.computed = True
                 else:
-                    f.reactions.update(self.steps(a[0]))
-            elif s.kind == ATTACKS:
-                f.attacks[Attack(*a[:3])] = None
-            elif s.kind == ATTACKS0:
-                f.attacks[Attack(a[0], a[1], 0)] = None
-            elif s.kind == ENTERS:
-                if a[0] is not None and a[1] is not None:
-                    f.next.add((a[0], a[1]))
-            elif s.kind == ENDS:
-                f.next.update(END[self._calls[s.site]])
-        return f
+                    found.reactions.update(self.steps(args[0]))
+            elif site.kind == ATTACKS:
+                found.attacks[Attack(*args[:3])] = None
+            elif site.kind == ATTACKS0:
+                found.attacks[Attack(args[0], args[1], 0)] = None
+            elif site.kind == ENTERS:
+                if args[0] is not None and args[1] is not None:
+                    found.next.add((args[0], args[1]))
+            elif site.kind == ENDS:
+                found.next.update(END[self._calls[site.site]])
+        return found
 
     def descriptors(self, rec: int | None, offsets: tuple[int, ...]) -> list[int] | None:
         """The clip ids of the descriptors at `offsets` of the record at `rec`; None if the
@@ -445,18 +459,18 @@ class Moveset:
         if rec is None or rec not in self.ovl.initialised:
             return None
         found = (DESCRIPTOR.unpack(self.ovl.read(rec + off, DESCRIPTOR.size)) for off in offsets)
-        return [d[0] for d in found if any(d)]
+        return [entry[0] for entry in found if any(entry)]
 
     def steps(self, table: int) -> list[int]:
         """The clip ids a reaction step list plays, up to its end step."""
         ids = []
-        for i in range(STEPS):
-            va = table + STEP * i
-            op = self.ovl.u8(va)
-            arg = self.ovl.u32(va + 4)
-            if op in STEP_END:
+        for step in range(STEPS):
+            address = table + STEP * step
+            opcode = self.ovl.u8(address)
+            arg = self.ovl.u32(address + 4)
+            if opcode in STEP_END:
                 break
-            if op in STEP_PLAY and arg in self.ovl.initialised:
+            if opcode in STEP_PLAY and arg in self.ovl.initialised:
                 ids.append(self.ovl.u16(arg))
         return ids
 
@@ -466,15 +480,17 @@ class Moveset:
         where the call into the handler passes none."""
         if not _loaded(self.code, site, Gpr.a1):
             return None
-        fn = self.code.function(site)
-        for ins in self.code.span(range(fn.start, fn.start + 4 * 24)):
+        function = self.code.function(site)
+        for ins in self.code.span(range(function.start, function.start + 4 * 24)):
             if ins.uniqueId != InstrId.cpu_lw or ins.rs == Gpr.sp:
                 continue
             base = self.code.constant(ins.vram, ins.rs)
             spills = [
-                i
-                for i in self.code.span(range(ins.vram, ins.vram + 4 * 12))
-                if i.doesStore() and i.rs == Gpr.sp and i.getProcessedImmediate() == 0
+                instruction
+                for instruction in self.code.span(range(ins.vram, ins.vram + 4 * 12))
+                if instruction.doesStore()
+                and instruction.rs == Gpr.sp
+                and instruction.getProcessedImmediate() == 0
             ]
             if base is None or not spills:
                 continue
@@ -486,8 +502,8 @@ class Moveset:
         return None
 
 
-def _jr(s: Switch) -> int:
-    return s.jr
+def _jr(switch: Switch) -> int:
+    return switch.jr
 
 
 def _loaded(code: Code, site: int, reg: Register) -> bool:
@@ -510,18 +526,18 @@ def _loaded(code: Code, site: int, reg: Register) -> bool:
 
 
 def _pair(
-    main: int, sub: int, handler: int | None, f: _Found, entry: tuple[int | None, ...]
+    main: int, sub: int, handler: int | None, found: _Found, entry: tuple[int | None, ...]
 ) -> Pair:
     return Pair(
         main,
         sub,
         handler,
-        tuple(sorted((f.clips | f.reactions) - {0})),
-        f.computed,
-        "reaction" if f.reactions else "move",
-        tuple(f.attacks),
-        tuple(sorted(f.next)),
-        frozenset(f.sites),
+        tuple(sorted((found.clips | found.reactions) - {0})),
+        found.computed,
+        "reaction" if found.reactions else "move",
+        tuple(found.attacks),
+        tuple(sorted(found.next)),
+        frozenset(found.sites),
         entry,
     )
 
@@ -531,14 +547,14 @@ def _alias(src: Pairs, into: list[Pair]) -> Pair:
     first = into[0]
     return Pair(
         *src,
-        first.handler if len({p.handler for p in into}) == 1 else None,
-        tuple(sorted({c for p in into for c in p.clips})),
-        any(p.computed for p in into),
-        "reaction" if any(p.kind == "reaction" for p in into) else "move",
-        tuple(dict.fromkeys(a for p in into for a in p.attacks)),
-        tuple(sorted({n for p in into for n in p.next})),
-        frozenset().union(*(p.sites for p in into)),
-        first.entry if len({p.entry for p in into}) == 1 else (),
+        first.handler if len({pair.handler for pair in into}) == 1 else None,
+        tuple(sorted({clip for pair in into for clip in pair.clips})),
+        any(pair.computed for pair in into),
+        "reaction" if any(pair.kind == "reaction" for pair in into) else "move",
+        tuple(dict.fromkeys(attack for pair in into for attack in pair.attacks)),
+        tuple(sorted({next_pair for pair in into for next_pair in pair.next})),
+        frozenset().union(*(pair.sites for pair in into)),
+        first.entry if len({pair.entry for pair in into}) == 1 else (),
     )
 
 
@@ -550,8 +566,8 @@ class _Sym:
 
 
 _Value = int | _Sym
-_Op = Callable[[int, int], int]
-_IMM: dict[rabbitizer.Enum, _Op] = {
+_Operation = Callable[[int, int], int]
+_IMM: dict[rabbitizer.Enum, _Operation] = {
     InstrId.cpu_addiu: lambda x, i: x + i,
     InstrId.cpu_addi: lambda x, i: x + i,
     InstrId.cpu_andi: lambda x, i: x & i,
@@ -560,7 +576,7 @@ _IMM: dict[rabbitizer.Enum, _Op] = {
     InstrId.cpu_slti: lambda x, i: int(_signed(x) < _signed(i)),
     InstrId.cpu_sltiu: lambda x, i: int(x < i & _MASK),
 }
-_REG: dict[rabbitizer.Enum, _Op] = {
+_REG: dict[rabbitizer.Enum, _Operation] = {
     InstrId.cpu_addu: lambda x, y: x + y,
     InstrId.cpu_add: lambda x, y: x + y,
     InstrId.cpu_subu: lambda x, y: x - y,
@@ -571,7 +587,7 @@ _REG: dict[rabbitizer.Enum, _Op] = {
     InstrId.cpu_slt: lambda x, y: int(_signed(x) < _signed(y)),
     InstrId.cpu_sltu: lambda x, y: int(x < y),
 }
-_SHIFT: dict[rabbitizer.Enum, _Op] = {
+_SHIFT: dict[rabbitizer.Enum, _Operation] = {
     InstrId.cpu_sll: lambda x, s: x << s,
     InstrId.cpu_srl: lambda x, s: x >> s,
     InstrId.cpu_sra: lambda x, s: _signed(x) >> s,
@@ -623,10 +639,10 @@ class _State:
 
     def learn(self, sym: _Sym, value: int) -> None:
         """A branch showed the unknown `sym` equals `value`."""
-        for reg in [r for r, v in self.regs.items() if v is sym]:
+        for reg in [register for register, value in self.regs.items() if value is sym]:
             self.regs[reg] = value
-        for at in [a for a, v in self.cells.items() if v is sym]:
-            self.cells[at] = value
+        for cell_address in [cell for cell, value in self.cells.items() if value is sym]:
+            self.cells[cell_address] = value
 
 
 class _Translator:
@@ -635,8 +651,8 @@ class _Translator:
     It knows the two bytes and what it computes from literals; entity cells and call results are
     unknown, a branch on one forks, and the equal side learns its value. A pc runs once per path."""
 
-    def __init__(self, code: Code, fn: int) -> None:
-        self.code, self.fn = code, fn
+    def __init__(self, code: Code, function: int) -> None:
+        self.code, self.fn = code, function
 
     def __call__(self, main: int, sub: int) -> frozenset[Pairs]:
         """The (main, sub) pairs the translator can end with for this input."""
@@ -645,134 +661,138 @@ class _Translator:
         work, paths = [start], 0
         while work and paths < MAX_PATHS:
             paths += 1
-            p = work.pop()
-            self._walk(p, work)
-            if isinstance(m := p.cells[_AT_MAIN], int) and isinstance(s := p.cells[_AT_SUB], int):
-                out.add((m, s))
+            state = work.pop()
+            self._walk(state, work)
+            if isinstance(main_value := state.cells[_AT_MAIN], int) and isinstance(
+                sub_value := state.cells[_AT_SUB], int
+            ):
+                out.add((main_value, sub_value))
         return frozenset(out)
 
-    def _walk(self, p: _State, work: list[_State]) -> None:
+    def _walk(self, state: _State, work: list[_State]) -> None:
         text = self.code.text
-        while p.pc in text and p.pc not in p.seen and len(p.seen) < MAX_STEPS:
-            p.seen.add(p.pc)
-            ins = self.code.at(p.pc)
+        while state.pc in text and state.pc not in state.seen and len(state.seen) < MAX_STEPS:
+            state.seen.add(state.pc)
+            ins = self.code.instruction_at(state.pc)
             if not ins.hasDelaySlot():
-                self._exec(ins, p)
-                p.pc += 4
+                self._exec(ins, state)
+                state.pc += 4
                 continue
-            slot = self.code.at(p.pc + 4)
+            slot = self.code.instruction_at(state.pc + 4)
             if ins.isBranch():
-                self._branch(ins, slot, p, work)
+                self._branch(ins, slot, state, work)
             elif ins.isReturn():
-                self._exec(slot, p)
+                self._exec(slot, state)
                 return
             elif ins.isJumpWithAddress():
-                to = ins.getInstrIndexAsVram()
-                self._exec(slot, p)
+                target = ins.getInstrIndexAsVram()
+                self._exec(slot, state)
                 if ins.doesLink():
-                    self._call(p)
-                    p.pc += 8
-                elif to in self.code.function(self.fn):
-                    p.pc = to
+                    self._call(state)
+                    state.pc += 8
+                elif target in self.code.function(self.fn):
+                    state.pc = target
                 else:
                     return
             else:
-                where = p.get(ins.rs)
-                self._exec(slot, p)
+                where = state.get(ins.rs)
+                self._exec(slot, state)
                 if ins.doesLink():
-                    self._call(p)
-                    p.pc += 8
+                    self._call(state)
+                    state.pc += 8
                 elif isinstance(where, int):
-                    p.pc = where
+                    state.pc = where
                 else:
                     return
 
-    def _call(self, p: _State) -> None:
+    def _call(self, state: _State) -> None:
         for reg in CALL_CLOBBERS:
-            p.regs.pop(reg, None)
+            state.regs.pop(reg, None)
 
-    def _branch(self, ins: Instruction, slot: Instruction, p: _State, work: list[_State]) -> None:
+    def _branch(
+        self, ins: Instruction, slot: Instruction, state: _State, work: list[_State]
+    ) -> None:
         target = ins.getBranchVramGeneric()
         if ins.isUnconditionalBranch():
-            self._exec(slot, p)
-            p.pc = target
+            self._exec(slot, state)
+            state.pc = target
             return
-        taken, learn_taken, learn_fell = self._cond(ins, p)
+        taken, learn_taken, learn_fell = self._cond(ins, state)
         likely = ins.isBranchLikely()
         if taken is not None:
             if taken or not likely:
-                self._exec(slot, p)
-            p.pc = target if taken else p.pc + 8
+                self._exec(slot, state)
+            state.pc = target if taken else state.pc + 8
             return
-        side = p.fork(target)
+        side = state.fork(target)
         if learn_taken:
             side.learn(*learn_taken)
         if learn_fell:
-            p.learn(*learn_fell)
+            state.learn(*learn_fell)
         self._exec(slot, side)
         work.append(side)
         if not likely:
-            self._exec(slot, p)
-        p.pc += 8
+            self._exec(slot, state)
+        state.pc += 8
 
     def _cond(
-        self, ins: Instruction, p: _State
+        self, ins: Instruction, state: _State
     ) -> tuple[bool | None, tuple[_Sym, int] | None, tuple[_Sym, int] | None]:
         """(whether it is taken, if known; what the taken side learns; what the other learns)."""
-        u = ins.uniqueId
-        if u in _EQUAL:
-            x = p.get(ins.rs)
-            y = 0 if u in _ZERO else p.get(ins.rt)
+        unique_id = ins.uniqueId
+        if unique_id in _EQUAL:
+            x = state.get(ins.rs)
+            y = 0 if unique_id in _ZERO else state.get(ins.rt)
             if isinstance(x, int) and isinstance(y, int):
-                return (x == y) == _EQUAL[u], None, None
+                return (x == y) == _EQUAL[unique_id], None, None
             sym, lit = (x, y) if isinstance(x, _Sym) else (y, x)
             fact = (sym, lit) if isinstance(sym, _Sym) and isinstance(lit, int) else None
-            return (None, fact, None) if _EQUAL[u] else (None, None, fact)
-        x = p.get(ins.rs)
-        if u in _SIGN and isinstance(x, int):
-            return _SIGN[u](_signed(x)), None, None
+            return (None, fact, None) if _EQUAL[unique_id] else (None, None, fact)
+        x = state.get(ins.rs)
+        if unique_id in _SIGN and isinstance(x, int):
+            return _SIGN[unique_id](_signed(x)), None, None
         return None, None, None
 
-    def _exec(self, ins: Instruction, p: _State) -> None:
+    def _exec(self, ins: Instruction, state: _State) -> None:
         """One non-control instruction; what it writes that is not known becomes unknown."""
         if ins.isNop():
             return
         if ins.doesStore():
-            base = p.get(ins.rs)
+            base = state.get(ins.rs)
             if ins.uniqueId == InstrId.cpu_sb and isinstance(base, int):
-                at = (base + ins.getProcessedImmediate()) & _MASK
-                if at in p.cells:
-                    v = p.get(ins.rt)
-                    p.cells[at] = v & 0xFF if isinstance(v, int) else v
+                address = (base + ins.getProcessedImmediate()) & _MASK
+                if address in state.cells:
+                    value = state.get(ins.rt)
+                    state.cells[address] = value & 0xFF if isinstance(value, int) else value
             return
         dest = ins.getDestinationGpr()
         if dest is not None and dest != Gpr.zero:
-            p.regs[dest] = self._value(ins, p)
+            state.regs[dest] = self._value(ins, state)
 
-    def _value(self, ins: Instruction, p: _State) -> _Value:
-        u = ins.uniqueId
+    def _value(self, ins: Instruction, state: _State) -> _Value:
+        unique_id = ins.uniqueId
         if ins.doesLoad():
-            base = p.get(ins.rs)
+            base = state.get(ins.rs)
             if isinstance(base, int):
-                at = (base + ins.getProcessedImmediate()) & _MASK
-                if u in (InstrId.cpu_lbu, InstrId.cpu_lb) and at in p.cells:
-                    return p.cells[at]
-                if u == InstrId.cpu_lw:
+                address = (base + ins.getProcessedImmediate()) & _MASK
+                if unique_id in (InstrId.cpu_lbu, InstrId.cpu_lb) and address in state.cells:
+                    return state.cells[address]
+                if unique_id == InstrId.cpu_lw:
                     try:
-                        return self.code.mem.u32(at)
+                        return self.code.mem.u32(address)
                     except Unmapped:
                         pass
             return _Sym()
         if (moved := move_source(ins)) is not None:
-            return p.get(moved)
-        if u == InstrId.cpu_lui:
+            return state.get(moved)
+        if unique_id == InstrId.cpu_lui:
             return (ins.getProcessedImmediate() << 16) & _MASK
-        if u in _IMM and isinstance(x := p.get(ins.rs), int):
-            return _IMM[u](x, ins.getProcessedImmediate()) & _MASK
-        if u in _REG:
-            x, y = p.get(ins.rs), p.get(ins.rt)
+        if unique_id in _IMM and isinstance(x := state.get(ins.rs), int):
+            return _IMM[unique_id](x, ins.getProcessedImmediate()) & _MASK
+        if unique_id in _REG:
+            x, y = state.get(ins.rs), state.get(ins.rt)
             if isinstance(x, int) and isinstance(y, int):
-                return _REG[u](x, y) & _MASK
-        if u in _SHIFT and isinstance(x := p.get(ins.rt), int):
-            return _SHIFT[u](x, ins.sa) & _MASK
+                return _REG[unique_id](x, y) & _MASK
+        if unique_id in _SHIFT and isinstance(x := state.get(ins.rt), int):
+            return _SHIFT[unique_id](x, ins.sa) & _MASK
         return _Sym()

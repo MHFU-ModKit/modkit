@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 MANIFEST = "map.toml"
 SCHEMA = 1
 """The version of `export.json`."""
-Op = dict[str, Any]
+EditOperation = dict[str, Any]
 
 
 class DocumentError(ValueError):
@@ -58,7 +58,7 @@ class DocumentError(ValueError):
 class StageEntry:
     number: int
     ops_file: str
-    ops: list[Op] = field(default_factory=list)
+    ops: list[EditOperation] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -121,40 +121,40 @@ class MapDocument:
     # the stages
 
     def stage(self, number: int) -> StageEntry | None:
-        return next((s for s in self.stages if s.number == number), None)
+        return next((entry for entry in self.stages if entry.number == number), None)
 
     def ensure_stage(
         self,
         number: int,
         ops_file: str | None = None,
-        ops: list[Op] | None = None,
+        ops: list[EditOperation] | None = None,
         row: int | None = None,
     ) -> StageEntry:
         """The stage's entry, added when missing: over `ops` (a session's own list), else the
         list another stage keeps in that file, else a new one. A document without a row takes
         `row`, the map the stage was loaded from."""
-        s = self.stage(number)
-        if s is None:
+        entry = self.stage(number)
+        if entry is None:
             file = ops_file or default_file(number)
-            shared = next((t.ops for t in self.stages if t.ops_file == file), None)
+            shared = next((entry.ops for entry in self.stages if entry.ops_file == file), None)
             if ops is None:
                 ops = shared if shared is not None else []
-            s = StageEntry(number, file, ops)
-            self.stages.append(s)
+            entry = StageEntry(number, file, ops)
+            self.stages.append(entry)
             if self.row is None:
                 self.row = row
             self.touch()
-        return s
+        return entry
 
     def kept(self) -> list[StageEntry]:
         """The stages a save writes: those with edits."""
-        return [s for s in self.stages if s.ops]
+        return [entry for entry in self.stages if entry.ops]
 
     def shared_lists(self) -> dict[str, list[int]]:
         """Per ops file, the stages using it."""
         out: dict[str, list[int]] = {}
-        for s in self.stages:
-            out.setdefault(s.ops_file, []).append(s.number)
+        for entry in self.stages:
+            out.setdefault(entry.ops_file, []).append(entry.number)
         return out
 
     def touch(self) -> None:
@@ -164,71 +164,96 @@ class MapDocument:
     # the points
 
     def point(self, name: str) -> Point | None:
-        return next((p for p in self.points if p.name == name), None)
+        return next((point for point in self.points if point.name == name), None)
 
     def put_point(self, point: Point, replacing: str | None = None) -> None:
         """Add `point`, or put it in the place of the point named `replacing`; raises
         PointError for a bad point or a name another point has."""
         point.check()
-        others = [p for p in self.points if p.name != replacing]
-        if any(p.name == point.name for p in others):
+        others = [
+            existing_point for existing_point in self.points if existing_point.name != replacing
+        ]
+        if any(existing_point.name == point.name for existing_point in others):
             raise P.PointError(f"a point is already named {point.name}")
-        at = next((i for i, p in enumerate(self.points) if p.name == replacing), None)
-        if at is None:
+        found_index = next(
+            (
+                index
+                for index, existing_point in enumerate(self.points)
+                if existing_point.name == replacing
+            ),
+            None,
+        )
+        if found_index is None:
             self.points.append(point)
         else:
-            self.points[at] = point
+            self.points[found_index] = point
         self.touch()
 
     def remove_point(self, name: str) -> None:
-        self.points = [p for p in self.points if p.name != name]
+        self.points = [point for point in self.points if point.name != name]
         self.touch()
 
     def new_point_name(self, base: str = "point") -> str:
-        names = {p.name for p in self.points}
-        return next(f"{base}_{k}" for k in range(1, len(names) + 2) if f"{base}_{k}" not in names)
+        names = {point.name for point in self.points}
+        return next(
+            f"{base}_{suffix}"
+            for suffix in range(1, len(names) + 2)
+            if f"{base}_{suffix}" not in names
+        )
 
     # loading and saving
 
     @classmethod
     def load(cls, path: Path) -> MapDocument:
         """`map.toml`, or the folder holding it, and every list it names."""
-        p = path / MANIFEST if path.is_dir() else path
-        if not p.is_file():
-            raise DocumentError(f"no {MANIFEST} at {p}")
+        manifest_path = path / MANIFEST if path.is_dir() else path
+        if not manifest_path.is_file():
+            raise DocumentError(f"no {MANIFEST} at {manifest_path}")
         try:
-            data = tomllib.loads(p.read_text(encoding="utf-8"))
-        except tomllib.TOMLDecodeError as e:
-            raise DocumentError(f"{p}: {e}") from None
-        m = data.get("map")
-        if not isinstance(m, dict) or "name" not in m:
-            raise DocumentError(f"{p}: a [map] table with a name is required")
-        row = m.get("row")
+            data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as error:
+            raise DocumentError(f"{manifest_path}: {error}") from None
+        section = data.get("map")
+        if not isinstance(section, dict) or "name" not in section:
+            raise DocumentError(f"{manifest_path}: a [map] table with a name is required")
+        row = section.get("row")
         if row is not None and (not isinstance(row, int) or isinstance(row, bool)):
-            raise DocumentError(f"{p}: map.row must be an integer")
-        extra = {k: v for k, v in m.items() if k not in ("name", "row", "description")}
-        doc = cls(str(m["name"]), row, p.parent, str(m.get("description", "")), extra)
-        lists: dict[str, list[Op]] = {}
-        for i, s in enumerate(data.get("stage", [])):
-            n = s.get("number") if isinstance(s, dict) else None
-            if not isinstance(n, int) or isinstance(n, bool):
-                raise DocumentError(f"{p}: [[stage]] {i} needs an integer `number`")
-            if doc.stage(n) is not None:
-                raise DocumentError(f"{p}: st{n:03d} is listed twice")
-            file = str(s.get("ops", default_file(n)))
+            raise DocumentError(f"{manifest_path}: map.row must be an integer")
+        extra = {
+            key: value
+            for key, value in section.items()
+            if key not in ("name", "row", "description")
+        }
+        doc = cls(
+            str(section["name"]),
+            row,
+            manifest_path.parent,
+            str(section.get("description", "")),
+            extra,
+        )
+        lists: dict[str, list[EditOperation]] = {}
+        for index, stage_data in enumerate(data.get("stage", [])):
+            number = stage_data.get("number") if isinstance(stage_data, dict) else None
+            if not isinstance(number, int) or isinstance(number, bool):
+                raise DocumentError(f"{manifest_path}: [[stage]] {index} needs an integer `number`")
+            if doc.stage(number) is not None:
+                raise DocumentError(f"{manifest_path}: st{number:03d} is listed twice")
+            file = str(stage_data.get("ops", default_file(number)))
             if file not in lists:
-                f = p.parent / file
-                if not f.is_file():
-                    raise DocumentError(f"{p}: st{n:03d} names {f}, which does not exist")
+                ops_path = manifest_path.parent / file
+                if not ops_path.is_file():
+                    raise DocumentError(
+                        f"{manifest_path}: st{number:03d} names {ops_path}, which does not exist"
+                    )
                 try:
-                    lists[file] = O.load(f)
-                except ValueError as e:
-                    raise DocumentError(str(e)) from None
-            doc.stages.append(StageEntry(n, file, lists[file]))
+                    lists[file] = O.load(ops_path)
+                except ValueError as error:
+                    raise DocumentError(str(error)) from None
+            doc.stages.append(StageEntry(number, file, lists[file]))
         try:
             doc.points = P.parse(data.get("point", []))
-        except P.PointError as e:
-            raise DocumentError(f"{p}: {e}") from None
+        except P.PointError as error:
+            raise DocumentError(f"{manifest_path}: {error}") from None
         doc._saved = doc._state()
         return doc
 
@@ -242,18 +267,18 @@ class MapDocument:
             self.directory = directory
         if self.directory is None:
             raise ValueError("the document has no folder yet: pick one (Save As, or Document)")
-        d = self.directory
-        d.mkdir(parents=True, exist_ok=True)
+        folder = self.directory
+        folder.mkdir(parents=True, exist_ok=True)
         for file, ops in self._lists().items():
-            (d / file).parent.mkdir(parents=True, exist_ok=True)
-            (d / file).write_text(json.dumps(ops, indent=1) + "\n", encoding="utf-8")
-        p = d / MANIFEST
-        p.write_bytes(tomli_w.dumps(self.manifest()).encode())
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / file).write_text(json.dumps(ops, indent=1) + "\n", encoding="utf-8")
+        manifest_path = folder / MANIFEST
+        manifest_path.write_bytes(tomli_w.dumps(self.manifest()).encode())
         if self.session is not None:
-            self.session.base_dir = d
+            self.session.base_dir = folder
         self._saved = self._state()
         self._dirty_at = (-1, 0, 0)
-        return p
+        return manifest_path
 
     def manifest(self) -> dict[str, Any]:
         """`map.toml` as a dict."""
@@ -264,28 +289,28 @@ class MapDocument:
             table["description"] = self.description
         table.update(self.extra)
         out: dict[str, Any] = {"map": table}
-        if stages := [{"number": s.number, "ops": s.ops_file} for s in self.kept()]:
+        if stages := [{"number": entry.number, "ops": entry.ops_file} for entry in self.kept()]:
             out["stage"] = stages
         if self.points:
             out["point"] = P.dump(self.points)
         return out
 
-    def _lists(self) -> dict[str, list[Op]]:
-        return {s.ops_file: s.ops for s in self.kept()}
+    def _lists(self) -> dict[str, list[EditOperation]]:
+        return {entry.ops_file: entry.ops for entry in self.kept()}
 
     def _state(self) -> str:
         """What a save writes; the row only with a stage it places (the first edit sets it)."""
-        m = self.manifest()
-        if "stage" not in m:
-            m["map"].pop("row", None)
-        return json.dumps([m, self._lists()], sort_keys=True)
+        manifest = self.manifest()
+        if "stage" not in manifest:
+            manifest["map"].pop("row", None)
+        return json.dumps([manifest, self._lists()], sort_keys=True)
 
     @property
     def dirty(self) -> bool:
-        s = self.session
-        at = (self._changes, id(s), s.revision if s else 0)
-        if at != self._dirty_at:
-            self._dirty_at = at
+        session = self.session
+        state_key = (self._changes, id(session), session.revision if session else 0)
+        if state_key != self._dirty_at:
+            self._dirty_at = state_key
             self._dirty = self._state() != self._saved
         return self._dirty
 
@@ -324,7 +349,7 @@ class MapDocument:
             out.append(Finding("warning", "no-stages", "the document names no stage", fix=fix))
         for file, users in self.shared_lists().items():
             if len(users) > 1:
-                names = ", ".join(f"st{n:03d}" for n in users)
+                names = ", ".join(f"st{number:03d}" for number in users)
                 msg, fix = f"{file} is used by {names}", "Nothing to change if you meant it."
                 out.append(Finding("info", "shared-list", msg, file, fix=fix))
         if self.stages and self.game is None:
@@ -336,17 +361,19 @@ class MapDocument:
                     fix="Set MHFU_DATA to the extracted game and start the studio again.",
                 )
             )
-        for s in self.stages:
-            sf, area = None, stage_title(s.number)
+        for entry in self.stages:
+            stage_file, area = None, stage_title(entry.number)
             if self.game is not None:
                 try:
-                    sf = self.file(s.number)
-                except (OSError, ValueError) as e:
+                    stage_file = self.file(entry.number)
+                except (OSError, ValueError) as error:
                     fix = "Check the area's number in map.toml, or extract the game again."
                     out.append(
-                        Finding("error", "no-stage", str(e), area, (s.number, None), fix=fix)
+                        Finding(
+                            "error", "no-stage", str(error), area, (entry.number, None), fix=fix
+                        )
                     )
-            out += O.check(s.ops, base_dir=self.directory, stage=sf, where=area)
+            out += O.check(entry.ops, base_dir=self.directory, stage=stage_file, where=area)
         return out
 
     def export(self, out_dir: Path) -> dict[str, Any]:
@@ -357,37 +384,37 @@ class MapDocument:
         base = self.directory or Path(".")
         manifest: dict[str, Any] = {"schema": SCHEMA, "name": self.name, "row": self.row}
         stages = []
-        for s in self.kept():
-            sf = self.file(s.number)
-            rec: dict[str, Any] = {"stage": s.number, "ops": len(s.ops), "mesh": {}}
+        for entry in self.kept():
+            stage_file = self.file(entry.number)
+            rec: dict[str, Any] = {"stage": entry.number, "ops": len(entry.ops), "mesh": {}}
             rec["collision"] = rec["texture"] = None
-            for sub, e in mesh.edits(sf, s.ops, base).items():
-                name = f"{s.label}_sub{sub}.bin"
-                if e.safe:
-                    (out_dir / name).write_bytes(e.data)
-                runs = e.runs() if len(e.data) == len(e.original) else []
+            for sub, stage_edit in mesh.edits(stage_file, entry.ops, base).items():
+                name = f"{entry.label}_sub{sub}.bin"
+                if stage_edit.safe:
+                    (out_dir / name).write_bytes(stage_edit.data)
+                runs = stage_edit.runs() if len(stage_edit.data) == len(stage_edit.original) else []
                 rec["mesh"][str(sub)] = {
-                    "file": name if e.safe else None,
-                    "safe": e.safe,
-                    "bytes": sum(n for _, n in runs),
+                    "file": name if stage_edit.safe else None,
+                    "safe": stage_edit.safe,
+                    "bytes": sum(length for _, length in runs),
                     "runs": len(runs),
-                    "applied": e.applied,
-                    "size": len(e.data),
+                    "applied": stage_edit.applied,
+                    "size": len(stage_edit.data),
                 }
-            if any(O.touches_collision(o) for o in s.ops):
-                plan = collision.serialise(collision.plan(sf, s.ops, base))
-                name = f"{s.label}_collision.json"
+            if any(O.touches_collision(operation) for operation in entry.ops):
+                plan = collision.serialise(collision.plan(stage_file, entry.ops, base))
+                name = f"{entry.label}_collision.json"
                 (out_dir / name).write_text(json.dumps(plan, indent=1), encoding="utf-8")
-                cells = sum(len(v) for v in plan["cells"].values())
+                cells = sum(len(cell_list) for cell_list in plan["cells"].values())
                 rec["collision"] = {
                     "file": name,
                     "moved": len(plan["moved"]),
                     "added": len(plan["added"]),
                     "cells": cells,
                 }
-            if any(O.touches_textures(o) for o in s.ops):
-                bank = textures.build(sf, s.ops, base)
-                name = f"{s.label}_sub1.bin"
+            if any(O.touches_textures(operation) for operation in entry.ops):
+                bank = textures.build(stage_file, entry.ops, base)
+                name = f"{entry.label}_sub1.bin"
                 (out_dir / name).write_bytes(bank.data)
                 rec["texture"] = {"file": name, "size": len(bank.data)}
             stages.append(rec)

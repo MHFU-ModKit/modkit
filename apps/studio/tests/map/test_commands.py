@@ -20,10 +20,10 @@ BOX = {"op": "collision", "group": None, "solid_box": [100, 0, 100, 300, 200, 30
 
 @pytest.fixture
 def doc(game: Extracted, doc_dir: Path) -> Path:
-    d = MapDocument("t", 0, doc_dir)
-    d.ensure_stage(139).ops.extend([MOVE, BOX])
-    d.ensure_stage(98).ops.append({"op": "texture", "slot": 1, "rgb": [1, 2, 3]})
-    d.save()
+    document = MapDocument("t", 0, doc_dir)
+    document.ensure_stage(139).ops.extend([MOVE, BOX])
+    document.ensure_stage(98).ops.append({"op": "texture", "slot": 1, "rgb": [1, 2, 3]})
+    document.save()
     return doc_dir
 
 
@@ -57,9 +57,9 @@ def test_inject_dry(game: Extracted, doc: Path, capsys: pytest.CaptureFixture[st
 
 
 def test_inject_refuses_a_bad_list(game: Extracted, doc_dir: Path):
-    d = MapDocument("t", 0, doc_dir)
-    d.ensure_stage(139).ops.append({"op": "bogus"})
-    d.save()
+    document = MapDocument("t", 0, doc_dir)
+    document.ensure_stage(139).ops.append({"op": "bogus"})
+    document.save()
     assert main(["map", "inject", str(doc_dir), "--data", str(game.root), "--dry"]) == 1
 
 
@@ -79,8 +79,10 @@ def test_inject_live(game: Extracted, doc: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(memory, "Live", lambda client: "mem")
     monkeypatch.setattr(live, "pac_address", lambda mem, n: 0x1000 if n == 139 else None)  # noaddr
 
-    def push(client: str, mem: str, p: live.Push, **kw: Any) -> None:
-        calls.append(("run", p.stage.number, kw["catch_for"], kw["hold_for"], kw["undo_file"]))
+    def push(client: str, mem: str, push_plan: live.Push, **kw: Any) -> None:
+        calls.append(
+            ("run", push_plan.stage.number, kw["catch_for"], kw["hold_for"], kw["undo_file"])
+        )
 
     monkeypatch.setattr(live, "run", push)
     monkeypatch.setattr(live, "restore", lambda mem, sf: calls.append(("restore", sf.number)))
@@ -106,7 +108,7 @@ def test_render_map_needs_somewhere(
 
 
 def test_render_map(
-    gl: Any,
+    gl_context: Any,
     shipped: Extracted,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -118,7 +120,7 @@ def test_render_map(
     args = ["render", "map", "--stage", "98", "--data", data, "--size", "320x200"]
     args += ["--view", "iso", "--view", "top", "--view", "hunter"]
     assert run(*args, "--golden", str(golden), "-o", str(tmp_path / "a"), "--sheet") == 0
-    names = sorted(p.name for p in (tmp_path / "a").glob("*.png"))
+    names = sorted(path.name for path in (tmp_path / "a").glob("*.png"))
     assert names == ["sheet.png", "st098_hunter.png", "st098_iso.png", "st098_top.png"]
     assert "match" in capsys.readouterr().out
     sheet = tmp_path / "row.png"
@@ -144,17 +146,17 @@ def test_render_map(
 
 
 def test_render_map_with_a_document(
-    gl: Any, shipped: Extracted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    gl_context: Any, shipped: Extracted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.delenv(flags.MOUNT_ENV, raising=False)
-    d = MapDocument("d", 11, tmp_path / "doc")
-    d.ensure_stage(98).ops.append({"op": "texture", "slot": 7, "rgb": [255, 0, 0]})
-    d.save()
+    document = MapDocument("d", 11, tmp_path / "doc")
+    document.ensure_stage(98).ops.append({"op": "texture", "slot": 7, "rgb": [255, 0, 0]})
+    document.save()
     data = str(shipped.root)
     base = ["render", "map", "--stage", "98", "--data", data, "--size", "160x100"]
     assert run(*base, "-o", str(tmp_path / "plain")) == 0
     assert run(*base, "--doc", str(tmp_path / "doc"), "-o", str(tmp_path / "red")) == 0
-    a = Image.open(tmp_path / "plain" / "st098_iso.png").tobytes()
-    b = Image.open(tmp_path / "red" / "st098_iso.png").tobytes()
-    assert a != b
+    plain_pixels = Image.open(tmp_path / "plain" / "st098_iso.png").tobytes()
+    red_pixels = Image.open(tmp_path / "red" / "st098_iso.png").tobytes()
+    assert plain_pixels != red_pixels
     assert json.loads((tmp_path / "doc" / "st098.json").read_text())[0]["slot"] == 7

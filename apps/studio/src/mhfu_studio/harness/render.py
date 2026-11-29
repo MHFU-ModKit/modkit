@@ -39,19 +39,19 @@ def offscreen(
     with ExitStack() as stack:
         if ctx is None:
             ctx = stack.enter_context(standalone())
-        vp = make(ctx)
-        stack.callback(vp.release)
-        yield vp
+        viewport = make(ctx)
+        stack.callback(viewport.release)
+        yield viewport
 
 
-def views(vp: Viewport, names: Sequence[str]) -> Shots:
+def views(viewport: Viewport, names: Sequence[str]) -> Shots:
     """One frame per named camera view."""
     out: dict[str, Image8] = {}
     for name in names:
-        vp.camera.look(name)
-        vp.draw()
-        out[name] = vp.target.read()
-    return Shots(out, describe(vp.ctx), vp.clear_color())
+        viewport.camera.look(name)
+        viewport.draw()
+        out[name] = viewport.target.read()
+    return Shots(out, describe(viewport.ctx), viewport.clear_color())
 
 
 def contact_sheet(
@@ -64,17 +64,19 @@ def contact_sheet(
     """Tiles in a grid, row-major, each with its label at the top left."""
     if not tiles:
         raise ValueError("a contact sheet needs at least one tile")
-    th = max(t.shape[0] for t in tiles)
-    tw = max(t.shape[1] for t in tiles)
+    tile_height = max(tile.shape[0] for tile in tiles)
+    tile_width = max(tile.shape[1] for tile in tiles)
     columns = max(1, min(columns, len(tiles)))
     rows = -(-len(tiles) // columns)
-    sheet = Image.new("RGBA", (pad + columns * (tw + pad), pad + rows * (th + pad)), background)
+    sheet = Image.new(
+        "RGBA", (pad + columns * (tile_width + pad), pad + rows * (tile_height + pad)), background
+    )
     draw = ImageDraw.Draw(sheet)
-    for i, tile in enumerate(tiles):
-        x = pad + (i % columns) * (tw + pad)
-        y = pad + (i // columns) * (th + pad)
+    for index, tile in enumerate(tiles):
+        x = pad + (index % columns) * (tile_width + pad)
+        y = pad + (index // columns) * (tile_height + pad)
         sheet.paste(Image.fromarray(np.ascontiguousarray(tile, dtype=np.uint8)), (x, y))
-        if i < len(labels):
-            draw.text((x + 5, y + 5), labels[i], fill=(0, 0, 0, 255))
-            draw.text((x + 4, y + 4), labels[i], fill=(235, 238, 245, 255))
+        if index < len(labels):
+            draw.text((x + 5, y + 5), labels[index], fill=(0, 0, 0, 255))
+            draw.text((x + 4, y + 4), labels[index], fill=(235, 238, 245, 255))
     return np.asarray(sheet, dtype=np.uint8).copy()

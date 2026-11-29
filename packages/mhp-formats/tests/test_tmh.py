@@ -27,8 +27,11 @@ def _raw(mode: int, values: list[int]) -> bytes:
     """Pack pixel values at a mode's bit depth, low nibble first."""
     if BPP[mode] == 4:
         values = values + [0] * (len(values) % 2)
-        return bytes(a | b << 4 for a, b in zip(values[0::2], values[1::2], strict=True))
-    return b"".join(v.to_bytes(BPP[mode] // 8, "little") for v in values)
+        return bytes(
+            low_value | high_value << 4
+            for low_value, high_value in zip(values[0::2], values[1::2], strict=True)
+        )
+    return b"".join(value.to_bytes(BPP[mode] // 8, "little") for value in values)
 
 
 def _stored(mode: int, width: int, height: int, values: list[int]) -> bytes:
@@ -40,18 +43,21 @@ def _stored(mode: int, width: int, height: int, values: list[int]) -> bytes:
     return swizzle(linear, pitch)
 
 
-def _palette(clut_mode: int, n: int) -> tuple[Clut, list[Rgba]]:
+def _palette(clut_mode: int, colour_count: int) -> tuple[Clut, list[Rgba]]:
     """n distinct colours in a CLUT format, and what each decodes to."""
     if clut_mode == 3:
-        rgba = [(k & 255, k * 7 & 255, k * 13 & 255, 255 - k) for k in range(n)]
-        return Clut(3, b"".join(bytes(c) for c in rgba)), rgba
-    raw = [k * 0x9E37 & 0xFFFF for k in range(n)]
+        rgba = [
+            (index & 255, index * 7 & 255, index * 13 & 255, 255 - index)
+            for index in range(colour_count)
+        ]
+        return Clut(3, b"".join(bytes(colour) for colour in rgba)), rgba
+    raw = [index * 0x9E37 & 0xFFFF for index in range(colour_count)]
     clut = Clut(clut_mode, _raw(clut_mode, raw))
     return clut, clut.colours()
 
 
-def _pattern(width: int, height: int, n: int) -> list[int]:
-    return [(p * 5 + p // width) % n for p in range(width * height)]
+def _pattern(width: int, height: int, colour_count: int) -> list[int]:
+    return [(pixel * 5 + pixel // width) % colour_count for pixel in range(width * height)]
 
 
 def test_layout():
@@ -86,7 +92,7 @@ def _valid() -> bytearray:
 
 
 @pytest.mark.parametrize(
-    ("at", "value"),
+    ("offset", "value"),
     [
         (0, 0x30484D54),  # magic
         (8, 2),  # count past the end
@@ -100,9 +106,9 @@ def _valid() -> bytearray:
         (188, 17),  # CLUT entries
     ],
 )
-def test_rejects(at, value):
+def test_rejects(offset, value):
     data = _valid()
-    struct.pack_into("<I", data, at, value)
+    struct.pack_into("<I", data, offset, value)
     with pytest.raises(FormatError):
         Tmh.from_bytes(bytes(data))
 
@@ -124,10 +130,10 @@ def test_decode_direct(mode, width, height, swizzled):
     anchors = ANCHORS[mode]
     picks = _pattern(width, height, len(anchors))
     img = TmhImage(
-        mode, width, height, _stored(mode, width, height, [anchors[k][0] for k in picks])
+        mode, width, height, _stored(mode, width, height, [anchors[pick][0] for pick in picks])
     )
     assert img.swizzled == swizzled
-    assert img.decode() == b"".join(bytes(anchors[k][1]) for k in picks)
+    assert img.decode() == b"".join(bytes(anchors[pick][1]) for pick in picks)
     assert img.encode(img.decode()) == img
 
 
@@ -136,12 +142,12 @@ def test_decode_direct(mode, width, height, swizzled):
 @pytest.mark.parametrize(("width", "height", "swizzled"), [(None, 16, True), (5, 3, False)])
 def test_decode_indexed(mode, clut_mode, width, height, swizzled):
     width = width or 256 // BPP[mode]
-    n = 16 if mode == 4 else 64
-    clut, colours = _palette(clut_mode, n)
-    indices = _pattern(width, height, n)
+    colour_count = 16 if mode == 4 else 64
+    clut, colours = _palette(clut_mode, colour_count)
+    indices = _pattern(width, height, colour_count)
     img = TmhImage(mode, width, height, _stored(mode, width, height, indices), clut)
     assert img.swizzled == swizzled
-    assert img.decode() == b"".join(bytes(colours[i]) for i in indices)
+    assert img.decode() == b"".join(bytes(colours[index]) for index in indices)
     assert img.palette_colours() == colours
     assert img.encode(img.decode(), colours=colours) == img
 
@@ -150,7 +156,7 @@ def test_palettes():
     clut, colours = _palette(3, 48)
     img = TmhImage(4, 32, 8, _stored(4, 32, 8, _pattern(32, 8, 16)), clut)
     assert img.palette_colours(2) == colours[32:]
-    assert img.decode(1) == b"".join(bytes(colours[16 + i]) for i in _pattern(32, 8, 16))
+    assert img.decode(1) == b"".join(bytes(colours[16 + index]) for index in _pattern(32, 8, 16))
     with pytest.raises(ValueError):
         img.decode(3)
     with pytest.raises(ValueError):
@@ -162,7 +168,7 @@ def test_short_band():
     width, height = 64, 12
     clut, colours = _palette(1, 16)
     whole = _pattern(width, 16, 15)
-    pixels = swizzle(_raw(4, [i + 1 for i in whole]), 32)[: 32 * height]
+    pixels = swizzle(_raw(4, [index + 1 for index in whole]), 32)[: 32 * height]
     img = TmhImage(4, width, height, pixels, clut)
     got = img.decode()
     for y in range(height):
@@ -179,23 +185,26 @@ def test_linear_padding():
     assert out.pixels.endswith(b"\xaa" * 8)
 
 
-def _dxt1_block(lines: bytes, c1: int, c2: int) -> bytes:
-    return lines + struct.pack("<2H", c1, c2)
+def _dxt1_block(lines: bytes, first_colour: int, second_colour: int) -> bytes:
+    return lines + struct.pack("<2H", first_colour, second_colour)
 
 
 def test_decode_dxt1():
     lines = bytes((0b11100100, 0x00, 0xFF, 0b00011011))
     four = _dxt1_block(lines, 0xF800, 0x001F)  # c1 > c2: two thirds between the ends
     three = _dxt1_block(lines, 0x07E0, 0xFFFF)  # c1 <= c2: a midpoint and transparent black
-    a = [(248, 0, 0, 255), (0, 0, 248, 255), (165, 0, 82, 255), (82, 0, 165, 255)]
-    b = [(0, 252, 0, 255), (248, 252, 248, 255), (124, 252, 124, 255), (0, 0, 0, 0)]
+    first_palette = [(248, 0, 0, 255), (0, 0, 248, 255), (165, 0, 82, 255), (82, 0, 165, 255)]
+    second_palette = [(0, 252, 0, 255), (248, 252, 248, 255), (124, 252, 124, 255), (0, 0, 0, 0)]
     rows = [[0, 1, 2, 3], [0, 0, 0, 0], [3, 3, 3, 3], [3, 2, 1, 0]]
-    want = [[a[k] for k in r] + [b[k] for k in r] for r in rows]
+    want = [
+        [first_palette[pick] for pick in pick_row] + [second_palette[pick] for pick in pick_row]
+        for pick_row in rows
+    ]
     img = TmhImage(8, 8, 4, four + three)
     assert not img.swizzled
-    assert img.decode() == b"".join(bytes(c) for row in want for c in row)
+    assert img.decode() == b"".join(bytes(colour) for row in want for colour in row)
     cropped = TmhImage(8, 6, 3, four + three)
-    assert cropped.decode() == b"".join(bytes(c) for row in want[:3] for c in row[:6])
+    assert cropped.decode() == b"".join(bytes(colour) for row in want[:3] for colour in row[:6])
 
 
 @pytest.mark.parametrize("mode", [9, 10])
@@ -224,7 +233,7 @@ def test_encode_quantises():
     assert len(out.pixels) == len(img.pixels) and len(out.clut.data) == len(clut.data)
     assert out.palette_colours(0) == colours[:16]
     got = out.decode(1)
-    assert len({got[i : i + 4] for i in range(0, len(got), 4)}) <= 16
+    assert len({got[offset : offset + 4] for offset in range(0, len(got), 4)}) <= 16
     assert len(Tmh([out]).to_bytes()) == len(Tmh([img]).to_bytes())
 
 
@@ -242,9 +251,11 @@ def test_encode_rejects():
 
 def test_quantize():
     rgba = b"".join(bytes((x * 8, y * 8, x ^ y, 255)) for y in range(32) for x in range(32))
-    for n in (16, 256):
-        indices, palette = quantize(rgba, n)
-        assert len(palette) == n and len(indices) == 32 * 32 and max(indices) < n
+    for colour_count in (16, 256):
+        indices, palette = quantize(rgba, colour_count)
+        assert (
+            len(palette) == colour_count and len(indices) == 32 * 32 and max(indices) < colour_count
+        )
     # few enough colours are kept exactly, in order
     indices, palette = quantize(bytes((9, 9, 9, 9, 1, 2, 3, 4)) * 3, 4)
     assert palette == [(1, 2, 3, 4), (9, 9, 9, 9), (0, 0, 0, 0), (0, 0, 0, 0)]
@@ -267,10 +278,10 @@ def _find(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
     if Tmh.sniff(data):
         yield name, data
     elif Pac.sniff(data):
-        for i, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _find(f"{name}/{i}", entry)
-    elif (at := data.find(MAGIC)) > 0:  # a bank closing some other structure
-        yield f"{name}@{at}", data[at:]
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from _find(f"{name}/{index}", entry)
+    elif (offset := data.find(MAGIC)) > 0:  # a bank closing some other structure
+        yield f"{name}@{offset}", data[offset:]
 
 
 def _check(data_dir: Path) -> tuple[int, int]:
@@ -278,15 +289,15 @@ def _check(data_dir: Path) -> tuple[int, int]:
     for name, data in _banks(data_dir):
         bank = Tmh.from_bytes(data)
         assert bank.to_bytes() == data, name
-        for i, img in enumerate(bank.images):
+        for index, img in enumerate(bank.images):
             rgba = img.decode()
-            assert len(rgba) == 4 * img.width * img.height, (name, i)
+            assert len(rgba) == 4 * img.width * img.height, (name, index)
             # re-encoding onto its own palette gives the shipped bytes back, unless the palette
             # holds a colour twice and the choice between the two is the image's own
             if img.mode in (4, 5):
                 colours = img.palette_colours()
                 if len(set(colours)) == len(colours):
-                    assert img.encode(rgba, colours=colours) == img, (name, i)
+                    assert img.encode(rgba, colours=colours) == img, (name, index)
         banks += 1
         images += len(bank.images)
     return banks, images

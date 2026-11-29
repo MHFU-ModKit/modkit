@@ -44,21 +44,23 @@ SHARED = "A native {name} in the same area takes these changes too: the game sha
 
 def tiles(*widgets: QWidget, columns: int = 2) -> QWidget:
     """Buttons in rows of `columns`, sharing the width: a dock is narrow."""
-    w = QWidget()
-    lay = QGridLayout(w)
+    widget = QWidget()
+    lay = QGridLayout(widget)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(4)
-    for i, x in enumerate(widgets):
-        lay.addWidget(x, i // columns, i % columns)
-    return w
+    for index, x in enumerate(widgets):
+        lay.addWidget(x, index // columns, index % columns)
+    return widget
 
 
-def base_name(ws: MonsterWorkspace) -> str:
+def base_name(workspace: MonsterWorkspace) -> str:
     """The base monster, `Tigrex (em75)`."""
-    return species.label(ws.host_species)
+    return species.label(workspace.host_species)
 
 
-def source_switch(ws: MonsterWorkspace, what: str, on: Callable[[str], object]) -> kit.Segmented:
+def source_switch(
+    workspace: MonsterWorkspace, what: str, callback: Callable[[str], object]
+) -> kit.Segmented:
     """Base monster (read only) | Yours, for `what` ("hitboxes")."""
     return kit.Segmented(
         SOURCES,
@@ -67,30 +69,30 @@ def source_switch(ws: MonsterWorkspace, what: str, on: Callable[[str], object]) 
             HOST: f"The base monster's own {what}, as the game has them: read only",
             PORT: f"The {what} your port writes over the base monster's: yours to change",
         },
-        on=on,
+        on=callback,
     )
 
 
-def sync_source(box: kit.Segmented, ws: MonsterWorkspace, current: str) -> None:
+def sync_source(box: kit.Segmented, workspace: MonsterWorkspace, current: str) -> None:
     """The base monster's name in its button's tip; a bare PAC has none."""
-    b = box.buttons[HOST]
-    text = "No base monster" if ws.host_species is None else SOURCES[0][1]
-    if b.text() != text:
-        b.setText(text)
-    b.setToolTip(f"{base_name(ws)}: read only")
+    button = box.buttons[HOST]
+    text = "No base monster" if workspace.host_species is None else SOURCES[0][1]
+    if button.text() != text:
+        button.setText(text)
+    button.setToolTip(f"{base_name(workspace)}: read only")
     kit.put(box, current)
 
 
-def shared_note(ws: MonsterWorkspace) -> str:
+def shared_note(workspace: MonsterWorkspace) -> str:
     """`SHARED` for the base monster."""
-    return SHARED.format(name=species.NAMES.get(ws.host_species or 0, base_name(ws)))
+    return SHARED.format(name=species.NAMES.get(workspace.host_species or 0, base_name(workspace)))
 
 
-def place(w: QWidget, lay: QVBoxLayout) -> None:
-    """`w` into `lay` unless it is there already: a button that moves between a panel's top
+def place(widget: QWidget, lay: QVBoxLayout) -> None:
+    """`widget` into `lay` unless it is there already: a button that moves between a panel's top
     and its More as the document changes."""
-    if lay.indexOf(w) < 0:
-        lay.addWidget(w)
+    if lay.indexOf(widget) < 0:
+        lay.addWidget(widget)
 
 
 def narrow(box: QAbstractSpinBox, span: float | None = None) -> None:
@@ -109,12 +111,12 @@ class NoScene(kit.Empty):
         self.studio = studio
 
 
-def see_through(ws: MonsterWorkspace, studio: Studio) -> QCheckBox:
+def see_through(workspace: MonsterWorkspace, studio: Studio) -> QCheckBox:
     """The one switch drawing hitboxes and hurtboxes over the body; `sync_see_through` it."""
 
-    def run(on: bool) -> None:
-        if ws.vp is not None:
-            ws.vp.hitboxes_xray = on
+    def run(enabled: bool) -> None:
+        if workspace.vp is not None:
+            workspace.vp.hitboxes_xray = enabled
 
     return kit.check(
         "See through the body",
@@ -124,19 +126,19 @@ def see_through(ws: MonsterWorkspace, studio: Studio) -> QCheckBox:
     )
 
 
-def sync_see_through(box: QCheckBox, ws: MonsterWorkspace) -> None:
-    kit.put(box, ws.vp is not None and ws.vp.hitboxes_xray)
-    box.setEnabled(ws.vp is not None)
+def sync_see_through(box: QCheckBox, workspace: MonsterWorkspace) -> None:
+    kit.put(box, workspace.vp is not None and workspace.vp.hitboxes_xray)
+    box.setEnabled(workspace.vp is not None)
 
 
 class SendRow(QWidget):
     """The title bar's Send hitboxes to game where a panel's task ends, and why it cannot run."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         self.send = kit.button(
-            ws.send_label,
+            workspace.send_label,
             tip="Puts your hitboxes, hurtboxes and damage grid on the memory stick, saved or"
             " not; a running game reloads them. The title bar's button (⌘↩) does the same.",
             on=studio.act("send", studio.send),
@@ -149,20 +151,20 @@ class SendRow(QWidget):
         lay.addWidget(self.hint)
 
     def sync(self) -> None:
-        st = self.studio
-        why = st.send_blocker() if st.active is self.ws else self.ws.send_blocker()
+        studio = self.studio
+        why = studio.send_blocker() if studio.active is self.ws else self.ws.send_blocker()
         self.send.setEnabled(why is None)
         self.hint.setText(why or "")
         self.hint.setVisible(why is not None)
 
 
-def export_button(ws: MonsterWorkspace, studio: Studio) -> QPushButton:
+def export_button(workspace: MonsterWorkspace, studio: Studio) -> QPushButton:
     """Writes the module to a file without sending it; for a panel's More."""
     return kit.button(
         "Export to a file",
         tip="Writes <name>_hit.lua into the folder the studio was started from, without"
         " sending it: to copy by hand or to read.",
-        on=studio.act("export", ws.export_hit),
+        on=studio.act("export", workspace.export_hit),
         icon="ph.export",
     )
 
@@ -191,7 +193,9 @@ class VolumeForm(QWidget):
         lay.addWidget(self.title)
         lay.addWidget(kit.label("Or drag it in the view: W moves it, R resizes it.", role="muted"))
         form = kit.Form()
-        self.bone = kit.integer(tip=bone_tip, lo=0, hi=0xFFFF, on=lambda v: stage(bone=v))
+        self.bone = kit.integer(
+            tip=bone_tip, low=0, high=0xFFFF, on=lambda volume: stage(bone=volume)
+        )
         self.joint = kit.button(
             "Picked joint",
             tip="Moves it onto the joint picked in the view or the Joints panel",
@@ -199,40 +203,42 @@ class VolumeForm(QWidget):
             icon="ph.crosshair",
         )
         form.row("Joint", kit.row(self.bone, self.joint, stretch=True))
-        for text, w in extra:
-            form.row(text, w)
+        for text, widget in extra:
+            form.row(text, widget)
         self.shape = kit.Segmented(
-            [(k, label) for k, label, _ in SHAPES],
+            [(key, label) for key, label, _ in SHAPES],
             tip="A sphere, or a capsule from the offset to its far end",
-            tips={k: tip for k, _, tip in SHAPES},
+            tips={key: tip for key, _, tip in SHAPES},
             on=self._shape,
         )
         form.row("Shape", self.shape)
         self.radius = kit.number(
             tip="How big it is: the sphere's radius, or the capsule's thickness, in model units",
-            lo=0.0,
-            hi=5000.0,
+            low=0.0,
+            high=5000.0,
             step=5.0,
             decimals=1,
-            on=lambda v: stage(radius=v),
+            on=lambda volume: stage(radius=volume),
         )
         scale = [
             kit.button(
                 text,
-                tip=f"Multiplies the radius by {f:g}: a change big enough to see in a test",
-                on=lambda f=f: self._scale(f),
+                tip=f"Multiplies the radius by {factor:g}: a change big enough to see in a test",
+                on=lambda factor=factor: self._scale(factor),
             )
-            for text, f in (("×½", 0.5), ("×2", 2.0), ("×3", 3.0))
+            for text, factor in (("×½", 0.5), ("×2", 2.0), ("×3", 3.0))
         ]
         form.row("Radius", kit.row(self.radius, *scale, spacing=4))
         self.offset = kit.Vec3(
             tip="Where its centre sits, from the joint, in the joint's own axes",
             step=5.0,
-            on=lambda v: stage(offset=v),
+            on=lambda volume: stage(offset=volume),
         )
         form.row("Offset", self.offset)
         self.to = kit.Vec3(
-            tip="The capsule's far end, from the joint", step=5.0, on=lambda v: stage(to=v)
+            tip="The capsule's far end, from the joint",
+            step=5.0,
+            on=lambda volume: stage(to=volume),
         )
         self.to_label = form.row("Far end", self.to)
         for box in (*self.offset.boxes, *self.to.boxes):
@@ -243,32 +249,36 @@ class VolumeForm(QWidget):
         self.flags.setToolTip("Bits the studio does not decode; they ship as they are")
         lay.addWidget(self.flags)
 
-    def show_volume(self, title: str, v: Hurtbox | Hitbox, n_bones: int) -> None:
-        self._v = v
-        self.title.setText(title + (f": {v.label}" if v.label else ""))
-        kit.put(self.bone, v.bone)
-        kit.put(self.shape, v.shape)
-        kit.put(self.radius, v.radius)
-        kit.put(self.offset, list(v.offset or (0.0, 0.0, 0.0)))
-        kit.put(self.to, list(v.to or (0.0, 0.0, 0.0)))
-        self.to.setVisible(v.is_capsule)
-        self.to_label.setVisible(v.is_capsule)
-        self.flags.setText(f"flags 0x{v.flags:X} (shipped as they are)")
-        self.flags.setVisible(bool(v.flags))
+    def show_volume(self, title: str, volume: Hurtbox | Hitbox, bone_count: int) -> None:
+        self._v = volume
+        self.title.setText(title + (f": {volume.label}" if volume.label else ""))
+        kit.put(self.bone, volume.bone)
+        kit.put(self.shape, volume.shape)
+        kit.put(self.radius, volume.radius)
+        kit.put(self.offset, list(volume.offset or (0.0, 0.0, 0.0)))
+        kit.put(self.to, list(volume.to or (0.0, 0.0, 0.0)))
+        self.to.setVisible(volume.is_capsule)
+        self.to_label.setVisible(volume.is_capsule)
+        self.flags.setText(f"flags 0x{volume.flags:X} (shipped as they are)")
+        self.flags.setVisible(bool(volume.flags))
         self.joint.setEnabled(self._picked() is not None)
 
     def _to_joint(self) -> None:
-        j = self._picked()
-        if j is not None:
-            self._stage(bone=j)
+        joint = self._picked()
+        if joint is not None:
+            self._stage(bone=joint)
 
-    def _scale(self, f: float) -> None:
+    def _scale(self, factor: float) -> None:
         if self._v is not None:
-            self._stage(radius=round(self._v.radius * f, 3))
+            self._stage(radius=round(self._v.radius * factor, 3))
 
     def _shape(self, shape: str) -> None:
-        v = self._v
-        if v is None or shape == v.shape:
+        volume = self._v
+        if volume is None or shape == volume.shape:
             return
-        to = (list(v.to) if v.to else list(CAPSULE_TO)) if shape == "capsule" else v.to
-        self._stage(shape=shape, to=to)
+        capsule_end = (
+            (list(volume.to) if volume.to else list(CAPSULE_TO))
+            if shape == "capsule"
+            else volume.to
+        )
+        self._stage(shape=shape, to=capsule_end)

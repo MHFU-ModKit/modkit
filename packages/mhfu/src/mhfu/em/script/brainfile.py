@@ -86,11 +86,11 @@ class BrainFile:
         None when the file has no edits for it."""
         if row in self.rows:
             return self.rows[row]
-        return next((es for es in self.rows.values() if row in es.also), None)
+        return next((edit_set for edit_set in self.rows.values() if row in edit_set.also), None)
 
-    def put(self, es: EditSet) -> None:
-        """Keep `es` as its row's edits, replacing any."""
-        self.rows[es.row] = es
+    def put(self, edit_set: EditSet) -> None:
+        """Keep `edit_set` as its row's edits, replacing any."""
+        self.rows[edit_set.row] = edit_set
 
     def copy(self) -> BrainFile:
         return BrainFile(
@@ -99,7 +99,7 @@ class BrainFile:
             dict(self.pairs),
             dict(self.vars),
             dict(self.ranges),
-            {r: es.copy() for r, es in self.rows.items()},
+            {row: edit_set.copy() for row, edit_set in self.rows.items()},
         )
 
     def to_data(self) -> Plain:
@@ -108,19 +108,23 @@ class BrainFile:
         out: Plain = {"schema": SCHEMA, "overlay": self.overlay}
         if self.label:
             out["label"] = self.label
-        if names := {f"{m},{s}": n for (m, s), n in sorted(self.pairs.items()) if n}:
+        if names := {
+            f"{main_action},{sub_action}": name
+            for (main_action, sub_action), name in sorted(self.pairs.items())
+            if name
+        }:
             out["pairs"] = names
         for key, table in (("vars", self.vars), ("ranges", self.ranges)):
-            if names := {str(k): n for k, n in sorted(table.items()) if n}:
+            if names := {str(key): name for key, name in sorted(table.items()) if name}:
                 out[key] = names
         rows: Plain = {}
-        for n, es in sorted(self.rows.items()):
-            kept = es.copy().prune()
+        for row, edit_set in sorted(self.rows.items()):
+            kept = edit_set.copy().prune()
             kept.also = sorted(set(kept.also))
             kept.build = kept.build.lower()
             data = kept.to_data(code)
             if data.keys() - {"build", "also"}:
-                rows[str(n)] = data
+                rows[str(row)] = data
         if rows:
             out["row"] = rows
         return out
@@ -132,20 +136,24 @@ class BrainFile:
             raise BrainFileError(f"{self.overlay} is not one of the em overlays {EM_SPECIES}")
         for key, table in (("vars", self.vars), ("ranges", self.ranges)):
             ok = _NUMBERED[key]
-            if bad := sorted(k for k in table if k not in ok):
+            if bad := sorted(key for key in table if key not in ok):
                 raise BrainFileError(f"{key}: {bad[0]} is not {ok.start} to {ok.stop - 1}")
         seen: dict[int, int] = {}
-        for n, es in sorted(self.rows.items()):
-            if es.row != n:
-                raise BrainFileError(f"the edits under row {n} are row {es.row}'s")
-            if n in es.also:
-                raise BrainFileError(f"row {n} lists itself in also")
-            for r in (n, *sorted(set(es.also))):
-                if not 0 < r < SPECIES_ROWS:
-                    raise BrainFileError(f"row {r} is not a species row (1..{SPECIES_ROWS - 1})")
-                if r in seen:
-                    raise BrainFileError(f"row {r} is in the sections of row {seen[r]} and {n}")
-                seen[r] = n
+        for row, edit_set in sorted(self.rows.items()):
+            if edit_set.row != row:
+                raise BrainFileError(f"the edits under row {row} are row {edit_set.row}'s")
+            if row in edit_set.also:
+                raise BrainFileError(f"row {row} lists itself in also")
+            for member in (row, *sorted(set(edit_set.also))):
+                if not 0 < member < SPECIES_ROWS:
+                    raise BrainFileError(
+                        f"row {member} is not a species row (1..{SPECIES_ROWS - 1})"
+                    )
+                if member in seen:
+                    raise BrainFileError(
+                        f"row {member} is in the sections of row {seen[member]} and {row}"
+                    )
+                seen[member] = row
 
 
 def filename(overlay: int) -> str:
@@ -155,19 +163,20 @@ def filename(overlay: int) -> str:
 
 def new(overlay: int, label: str = "") -> BrainFile:
     """A file with no edits for an em overlay."""
-    bf = BrainFile(overlay, label)
-    bf.check()
-    return bf
+    brain_file = BrainFile(overlay, label)
+    brain_file.check()
+    return brain_file
 
 
-def dumps(bf: BrainFile) -> str:
-    return tomli_w.dumps(bf.to_data(), multiline_strings=True)
+def dumps(brain_file: BrainFile) -> str:
+    return tomli_w.dumps(brain_file.to_data(), multiline_strings=True)
 
 
-def save(bf: BrainFile, path: str | Path) -> Path:
-    """`bf` in normal form at `path`, through a temp file: a reader never sees half of it."""
+def save(brain_file: BrainFile, path: str | Path) -> Path:
+    """`brain_file` in normal form at `path`, through a temp file: a reader never sees half of
+    it."""
     dst = Path(path)
-    data = dumps(bf).encode()
+    data = dumps(brain_file).encode()
     dst.parent.mkdir(parents=True, exist_ok=True)
     return sticks.write_file(dst.parent, dst.name, data)
 
@@ -175,32 +184,32 @@ def save(bf: BrainFile, path: str | Path) -> Path:
 # ---- reading
 
 
-def _table(what: str, v: Any) -> Plain:
-    if not isinstance(v, dict):
+def _table(what: str, value: Any) -> Plain:
+    if not isinstance(value, dict):
         raise BrainFileError(f"{what} is no table")
-    return v
+    return value
 
 
-def _pairs(v: Any) -> dict[Pair, str]:
+def _pairs(value: Any) -> dict[Pair, str]:
     out: dict[Pair, str] = {}
-    for key, name in _table("pairs", v).items():
-        m = _PAIR.fullmatch(key)
-        if m is None:
+    for key, name in _table("pairs", value).items():
+        match = _PAIR.fullmatch(key)
+        if match is None:
             raise BrainFileError(f'pairs: {key!r} is no pair: "main,sub"')
         if not isinstance(name, str):
             raise BrainFileError(f"pairs: the name of {key} is no text")
-        out[int(m[1]), int(m[2])] = name
+        out[int(match[1]), int(match[2])] = name
     return out
 
 
-def _numbered(key: str, v: Any) -> dict[int, str]:
+def _numbered(key: str, value: Any) -> dict[int, str]:
     out: dict[int, str] = {}
-    for k, name in _table(key, v).items():
-        if not k.isdecimal():
-            raise BrainFileError(f"{key}: {k!r} is no number")
+    for number, name in _table(key, value).items():
+        if not number.isdecimal():
+            raise BrainFileError(f"{key}: {number!r} is no number")
         if not isinstance(name, str):
-            raise BrainFileError(f"{key}: the name of {k} is no text")
-        out[int(k)] = name
+            raise BrainFileError(f"{key}: the name of {number} is no text")
+        out[int(number)] = name
     return out
 
 
@@ -208,12 +217,12 @@ def _codes(data: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
     """The code texts of a row's data, each with where it is: `insert u2`, `routine spin`."""
     inserts, routines = data.get("insert"), data.get("routine")
     if isinstance(inserts, Mapping):
-        for key, v in inserts.items():
-            if isinstance(v, Mapping):
-                yield f"insert {key}", v.get("code")
+        for key, value in inserts.items():
+            if isinstance(value, Mapping):
+                yield f"insert {key}", value.get("code")
     if isinstance(routines, Mapping):
-        for key, v in routines.items():
-            yield f"routine {key}", v
+        for key, value in routines.items():
+            yield f"routine {key}", value
 
 
 def _culprit(data: Any) -> str:
@@ -222,8 +231,8 @@ def _culprit(data: Any) -> str:
         if isinstance(text, str):
             try:
                 parse.nodes(text)
-            except parse.ParseError as e:
-                return f"{where}: {e}"
+            except parse.ParseError as error:
+                return f"{where}: {error}"
     return ""
 
 
@@ -232,49 +241,49 @@ def _row(key: str, data: Any) -> EditSet:
         raise BrainFileError(f"row {key!r} is no species row number")
     try:
         return EditSet.from_data(int(key), data, parse=parse.nodes)
-    except parse.ParseError as e:
+    except parse.ParseError as error:
         where = _culprit(data)
-        raise BrainFileError(f"row {key} {where}" if where else f"row {key}: {e}") from None
-    except DocError as e:
-        raise BrainFileError(f"row {key}: {e}") from None
+        raise BrainFileError(f"row {key} {where}" if where else f"row {key}: {error}") from None
+    except DocError as error:
+        raise BrainFileError(f"row {key}: {error}") from None
 
 
 def loads(text: str) -> BrainFile:
     """The file `text` is; a BrainFileError says what is wrong."""
     try:
-        d = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
-        raise BrainFileError(f"not TOML: {e}") from None
-    if extra := sorted(set(d) - set(_TOP)):
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise BrainFileError(f"not TOML: {error}") from None
+    if extra := sorted(set(doc) - set(_TOP)):
         raise BrainFileError(f"a brain file has no {extra[0]}")
-    if d.get("schema") != SCHEMA:
-        raise BrainFileError(f"schema is {d.get('schema')!r}, this reads {SCHEMA}")
-    overlay, label = d.get("overlay"), d.get("label", "")
+    if doc.get("schema") != SCHEMA:
+        raise BrainFileError(f"schema is {doc.get('schema')!r}, this reads {SCHEMA}")
+    overlay, label = doc.get("overlay"), doc.get("label", "")
     if isinstance(overlay, bool) or not isinstance(overlay, int):
         raise BrainFileError("overlay is no number")
     if not isinstance(label, str):
         raise BrainFileError("label is no text")
-    bf = BrainFile(
+    brain_file = BrainFile(
         overlay,
         label,
-        _pairs(d.get("pairs", {})),
-        _numbered("vars", d.get("vars", {})),
-        _numbered("ranges", d.get("ranges", {})),
+        _pairs(doc.get("pairs", {})),
+        _numbered("vars", doc.get("vars", {})),
+        _numbered("ranges", doc.get("ranges", {})),
     )
-    for key, data in _table("row", d.get("row", {})).items():
-        es = _row(key, data)
-        bf.rows[es.row] = es
-    bf.check()
-    return bf
+    for key, data in _table("row", doc.get("row", {})).items():
+        edit_set = _row(key, data)
+        brain_file.rows[edit_set.row] = edit_set
+    brain_file.check()
+    return brain_file
 
 
 def load(path: str | Path) -> BrainFile:
     """The brain file at `path`."""
-    p = Path(path)
+    file_path = Path(path)
     try:
-        return loads(p.read_text(encoding="utf-8"))
-    except BrainFileError as e:
-        raise BrainFileError(f"{p}: {e}") from None
+        return loads(file_path.read_text(encoding="utf-8"))
+    except BrainFileError as error:
+        raise BrainFileError(f"{file_path}: {error}") from None
 
 
 # ---- twins
@@ -285,7 +294,7 @@ def twins(lifts: Mapping[int, ir.Program]) -> list[list[int]]:
     can name each other in `also`. The same bytes are not enough: em01's rows 1, 37 and 42 and
     its rows 11, 41 and 49 read as one region and lift as two."""
     groups: dict[tuple[str, int, tuple[tuple[str, int | None], ...]], list[int]] = {}
-    for row, p in sorted(lifts.items()):
-        text = tuple((ln.text, ln.pc) for ln in source.render(p)[1:])
-        groups.setdefault((p.sha1, p.base, text), []).append(row)
+    for row, program in sorted(lifts.items()):
+        text = tuple((line.text, line.pc) for line in source.render(program)[1:])
+        groups.setdefault((program.sha1, program.base, text), []).append(row)
     return [rows for rows in groups.values() if len(rows) > 1]

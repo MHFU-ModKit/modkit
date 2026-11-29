@@ -39,25 +39,27 @@ NO_FILE = "Open a brain file to edit this script"
 NO_NODE = "Select a node to edit its operands"
 
 
-def rebalance(weights: Sequence[int], at: int, value: int, total: int = cat.DRAW) -> list[int]:
-    """`weights` with weight `at` made `value` (within the draw) and the others sharing what is
-    left, each keeping its share of it; they add up to `total`."""
+def rebalance(
+    weights: Sequence[int], position: int, value: int, total: int = cat.DRAW
+) -> list[int]:
+    """`weights` with weight `position` made `value` (within the draw) and the others sharing what
+    is left, each keeping its share of it; they add up to `total`."""
     value = max(0, min(value, total))
-    rest = [i for i in range(len(weights)) if i != at]
+    rest = [index for index in range(len(weights)) if index != position]
     left = total - value
     out = list(weights)
-    out[at] = value
+    out[position] = value
     if not rest:
-        out[at] = total
+        out[position] = total
         return out
-    base = sum(weights[i] for i in rest)
-    exact = [weights[i] * left / base if base else left / len(rest) for i in rest]
+    base = sum(weights[index] for index in rest)
+    exact = [weights[index] * left / base if base else left / len(rest) for index in rest]
     whole = [int(x) for x in exact]
     by_fraction = sorted(range(len(rest)), key=lambda k: exact[k] - whole[k], reverse=True)
-    for k in by_fraction[: left - sum(whole)]:
-        whole[k] += 1
-    for i, w in zip(rest, whole, strict=True):
-        out[i] = w
+    for arm_slot in by_fraction[: left - sum(whole)]:
+        whole[arm_slot] += 1
+    for index, weight in zip(rest, whole, strict=True):
+        out[index] = weight
     return out
 
 
@@ -82,11 +84,11 @@ class _Programs:
             program = built.program
             self._built, self._index = built, ir.Index(program)
             self._blocks = {
-                a.id: n
-                for r in program.routines()
-                for n in ir.walk(r.body)
-                if isinstance(n, ir.Block)
-                for a in n.arms
+                arm.id: node
+                for routine in program.routines()
+                for node in ir.walk(routine.body)
+                if isinstance(node, ir.Block)
+                for arm in node.arms
             }
         try:
             node = self._index.node(ref)
@@ -96,11 +98,11 @@ class _Programs:
         if not isinstance(block, ir.Block) or block.op.shape is not Shape.RANDOM:
             return None
         arms: list[tuple[str, int]] = []
-        for a in block.arms:
-            w = a.args.get("weight")
-            if not isinstance(w, int):
+        for arm in block.arms:
+            weight = arm.args.get("weight")
+            if not isinstance(weight, int):
                 return None
-            arms.append((a.id, w))
+            arms.append((arm.id, weight))
         return Pick(block.id, tuple(arms))
 
 
@@ -109,12 +111,12 @@ class OperandBar(QWidget):
     to what the workspace has now."""
 
     def __init__(
-        self, ws: MonsterWorkspace, studio: Studio, preview: MovePopup | None = None
+        self, workspace: MonsterWorkspace, studio: Studio, preview: MovePopup | None = None
     ) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         #: the move under the mouse in miniature, shared with the graph's
-        self.preview = preview or MovePopup(ws, studio, self)
+        self.preview = preview or MovePopup(workspace, studio, self)
         self._at: tuple[int, str | None] | None = None
         self._bar: Bar | None = None
         self._pick: Pick | None = None
@@ -169,7 +171,7 @@ class OperandBar(QWidget):
 
     def _show(self, bar: Bar | None, pick: Pick | None) -> None:
         """Makes every control again; the one that had the focus gets it back."""
-        focused = next((k for k, w in self.fields.items() if w.hasFocus()), None)
+        focused = next((name for name, widget in self.fields.items() if widget.hasFocus()), None)
         self._bar, self._pick = bar, pick
         self._clear()
         if bar is None:
@@ -186,10 +188,12 @@ class OperandBar(QWidget):
             self._pairs(bar)
             for name in PAIR_NAMES:
                 self._pair_spin(bar, name)
-        for c in bar.controls:
-            owned = (pairs and c.name in PAIR_NAMES) or (pick is not None and c.name == WEIGHT)
+        for control in bar.controls:
+            owned = (pairs and control.name in PAIR_NAMES) or (
+                pick is not None and control.name == WEIGHT
+            )
             if not owned:
-                self._control(bar, c)
+                self._control(bar, control)
         if pick is not None:
             self._pick_row(pick)
         if bar.swaps:
@@ -202,8 +206,8 @@ class OperandBar(QWidget):
         if "pair" in self.fields:
             self.preview.drop()  # its choice goes, and with it the Leave that would close it
         while (item := self.body.takeAt(0)) is not None:
-            if (w := item.widget()) is not None:
-                w.deleteLater()
+            if (widget := item.widget()) is not None:
+                widget.deleteLater()
         self.fields.clear()
         self.weights, self.total = [], None
 
@@ -223,7 +227,7 @@ class OperandBar(QWidget):
 
     def _pairs(self, bar: Bar) -> None:
         """The move's pair among the pairs the labels name, the current one first."""
-        items = [(str(k), p.text) for k, p in enumerate(bar.pairs)]
+        items = [(str(index), pair.text) for index, pair in enumerate(bar.pairs)]
         box = kit.choice(
             items,
             tip="The move this plays: the pairs the intel or the file names, then any pair by"
@@ -232,94 +236,103 @@ class OperandBar(QWidget):
             current="0",
         )
         if self._at is not None:
-            pairs = [p.value if isinstance(p.value, tuple) else None for p in bar.pairs]
+            pairs = [pair.value if isinstance(pair.value, tuple) else None for pair in bar.pairs]
             ChoiceHover(self.preview, box, self._at[0], pairs)
         self._field("pair", "Plays", box)
 
     def _pair_spin(self, bar: Bar, name: str) -> None:
-        c = bar.control(name)
-        spin = self._spin(c, lambda _: self._set_pair_numbers(bar))
-        self._field(name, c.label, spin)
+        control = bar.control(name)
+        spin = self._spin(control, lambda _: self._set_pair_numbers(bar))
+        self._field(name, control.label, spin)
 
-    def _control(self, bar: Bar, c: Control) -> None:
-        if c.choices or not isinstance(c.value, int):
-            self._field(c.name, c.label, self._choice(bar, c))
+    def _control(self, bar: Bar, control: Control) -> None:
+        if control.choices or not isinstance(control.value, int):
+            self._field(control.name, control.label, self._choice(bar, control))
         else:
-            self._field(c.name, c.label, self._spin(c, lambda v: self._apply(bar.set(c.name, v))))
+            self._field(
+                control.name,
+                control.label,
+                self._spin(control, lambda v: self._apply(bar.set(control.name, v))),
+            )
 
-    def _spin(self, c: Control, on: Callable[[int], object]) -> QSpinBox:
-        value = c.value if isinstance(c.value, int) else 0
+    def _spin(self, control: Control, callback: Callable[[int], object]) -> QSpinBox:
+        value = control.value if isinstance(control.value, int) else 0
         return kit.integer(
-            tip=f"{c.meaning}\nNow: {c.text}",
-            value=max(c.lo, min(c.hi, value)),
-            lo=c.lo,
-            hi=c.hi,
-            on=on,
+            tip=f"{control.meaning}\nNow: {control.text}",
+            value=max(control.lo, min(control.hi, value)),
+            low=control.lo,
+            high=control.hi,
+            on=callback,
         )
 
-    def _choice(self, bar: Bar, c: Control) -> QComboBox:
+    def _choice(self, bar: Bar, control: Control) -> QComboBox:
         """What the operand can be: names to pick, or a number to type. The current value is
         listed first when the choices do not have it."""
-        listed = list(c.choices)
-        if all(ch.value != c.value for ch in listed):
-            listed.insert(0, Choice(c.value, c.text))
+        listed = list(control.choices)
+        if all(choice.value != control.value for choice in listed):
+            listed.insert(0, Choice(control.value, control.text))
         box = kit.choice(
-            [(str(k), ch.text) for k, ch in enumerate(listed)],
-            tip=f"{c.meaning}\nPick a name, or type a number\nNow: {c.text}",
-            on=lambda cid: self._apply(bar.set(c.name, _value(listed[int(cid)]))),
-            current=str(next(k for k, ch in enumerate(listed) if ch.value == c.value)),
+            [(str(index), choice.text) for index, choice in enumerate(listed)],
+            tip=f"{control.meaning}\nPick a name, or type a number\nNow: {control.text}",
+            on=lambda cid: self._apply(bar.set(control.name, _value(listed[int(cid)]))),
+            current=str(
+                next(index for index, choice in enumerate(listed) if choice.value == control.value)
+            ),
         )
         box.setEditable(True)
         box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         edit = box.lineEdit()
         if edit is not None:
-            edit.editingFinished.connect(partial(self._typed, bar, c, box, listed))
+            edit.editingFinished.connect(partial(self._typed, bar, control, box, listed))
         return box
 
-    def _typed(self, bar: Bar, c: Control, box: QComboBox, listed: Sequence[Choice]) -> None:
+    def _typed(self, bar: Bar, control: Control, box: QComboBox, listed: Sequence[Choice]) -> None:
         """The user typed into a choice: a name of it, or a number in the operand's range."""
         text = box.currentText().strip()
         if not text or text == listed[box.currentIndex()].text:
             return  # unchanged, or a pick `kit.choice` already took
-        hit = next((ch for ch in listed if ch.text.lower() == text.lower()), None)
-        value = hit.value if hit is not None else _number(text, c.lo, c.hi)
+        hit = next((choice for choice in listed if choice.text.lower() == text.lower()), None)
+        value = hit.value if hit is not None else _number(text, control.lo, control.hi)
         if value is None or isinstance(value, tuple):
-            self._refusal = f"{c.label}: {text!r} is not a name or a number from {c.lo} to {c.hi}"
+            self._refusal = (
+                f"{control.label}: {text!r} is not a name or a number from "
+                f"{control.lo} to {control.hi}"
+            )
             self._show(self._bar, self._pick)
         else:
-            self._apply(bar.set(c.name, value))
+            self._apply(bar.set(control.name, value))
 
     def _swaps(self, bar: Bar) -> None:
         box = kit.choice(
-            [("", f"Becomes… ({bar.title})"), *((e.name, e.title) for e in bar.swaps)],
+            [("", f"Becomes… ({bar.title})"), *((swap.name, swap.title) for swap in bar.swaps)],
             tip="Makes this node another opcode, keeping every operand",
             on=lambda op: self._apply(bar.swap(op)) if op else None,
             current="",
         )
-        for k, e in enumerate(bar.swaps, 1):
-            box.setItemData(k, e.meaning, Qt.ItemDataRole.ToolTipRole)
+        for index, swap in enumerate(bar.swaps, 1):
+            box.setItemData(index, swap.meaning, Qt.ItemDataRole.ToolTipRole)
         self.fields["swap"] = box
         self.body.addWidget(box)
 
     def _pick_row(self, pick: Pick) -> None:
         """Each branch's weight and what is left of the draw; one edit moves the others."""
         self.weights = []
-        for k, (_, w) in enumerate(pick.arms):
+        for index, (_, weight) in enumerate(pick.arms):
             spin = kit.integer(
-                tip=f"Branch {k + 1}'s share of the draw; the other branches give or take the"
+                tip=f"Branch {index + 1}'s share of the draw; the other branches give or take the"
                 " difference",
-                value=w,
-                lo=0,
-                hi=cat.DRAW,
-                on=partial(self._set_weight, pick, k),
+                value=weight,
+                low=0,
+                high=cat.DRAW,
+                on=partial(self._set_weight, pick, index),
             )
             self.weights.append(spin)
-            self.fields[f"weight {k + 1}"] = spin
-            self.body.addWidget(kit.label(str(k + 1), role="muted", wrap=False))
+            self.fields[f"weight {index + 1}"] = spin
+            self.body.addWidget(kit.label(str(index + 1), role="muted", wrap=False))
             self.body.addWidget(spin)
         self.total = kit.Alert("", None, role="muted", wrap=False)
         self.total.setToolTip("The draw is split into this many steps; the weights must fill it")
-        self._total([w for _, w in pick.arms])
+        self._total([weight for _, weight in pick.arms])
         even = kit.button(
             "Even", tip="Gives every branch of this pick the same weight", on=self._even
         )
@@ -335,18 +348,18 @@ class OperandBar(QWidget):
 
     # -- the user's edits -- #
 
-    def _set_pair(self, p: Choice) -> None:
-        if (bar := self._bar) is not None and isinstance(p.value, tuple):
-            self._apply(bar.pair(*p.value))
+    def _set_pair(self, choice: Choice) -> None:
+        if (bar := self._bar) is not None and isinstance(choice.value, tuple):
+            self._apply(bar.pair(*choice.value))
 
     def _set_pair_numbers(self, bar: Bar) -> None:
-        main, sub = (self.fields[n] for n in PAIR_NAMES)
+        main, sub = (self.fields[name] for name in PAIR_NAMES)
         if isinstance(main, QSpinBox) and isinstance(sub, QSpinBox):
             self._apply(bar.pair(main.value(), sub.value()))
 
-    def _set_weight(self, pick: Pick, at: int, value: int) -> None:
-        now = [w for _, w in pick.arms]
-        shares = rebalance(now, at, value)
+    def _set_weight(self, pick: Pick, position: int, value: int) -> None:
+        now = [weight for _, weight in pick.arms]
+        shares = rebalance(now, position, value)
         if shares != now and self._apply(brain_edit.set_weights(pick.block, shares)):
             self._weights_now(shares)
 
@@ -357,11 +370,11 @@ class OperandBar(QWidget):
     def _weights_now(self, shares: Sequence[int]) -> None:
         """What the spin boxes show after an edit that is still being built: the shares the
         edit made."""
-        for spin, w in zip(self.weights, shares, strict=True):
-            kit.put(spin, w)
+        for spin, share in zip(self.weights, shares, strict=True):
+            kit.put(spin, share)
         self._total(shares)
 
-    def _apply(self, g: Gesture) -> bool:
+    def _apply(self, gesture: Gesture) -> bool:
         """One gesture, one undo step; whether it took. A refusal says why beside the bar and
         puts every control back; an edit that took leaves what the user set until the build
         shows it."""
@@ -369,7 +382,7 @@ class OperandBar(QWidget):
             return False
         row = self._at[0]
         done: list[bool] = []
-        self.studio.act(g.label, lambda: done.append(self.ws.edit_brain(g, row)))()
+        self.studio.act(gesture.label, lambda: done.append(self.ws.edit_brain(gesture, row)))()
         ok = bool(done and done[0])
         self._refusal = "" if ok else self.ws.message
         if ok:
@@ -379,17 +392,17 @@ class OperandBar(QWidget):
         return ok
 
 
-def _number(text: str, lo: int, hi: int) -> int | None:
+def _number(text: str, low: int, high: int) -> int | None:
     """The number a typed text starts with (`0x` for hex), when it is in range."""
     try:
-        n = int(text.split()[0], 0)
+        number = int(text.split()[0], 0)
     except (ValueError, IndexError):
         return None
-    return n if lo <= n <= hi else None
+    return number if low <= number <= high else None
 
 
-def _value(c: Choice) -> ir.Value:
+def _value(choice: Choice) -> ir.Value:
     """A choice's value as an operand: a number or a new routine's name."""
-    if isinstance(c.value, tuple):
-        raise ValueError(f"{c.text}: a pair is not an operand")
-    return c.value
+    if isinstance(choice.value, tuple):
+        raise ValueError(f"{choice.text}: a pair is not an operand")
+    return choice.value

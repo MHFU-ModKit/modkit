@@ -14,25 +14,30 @@ from PySide6.QtCore import Qt
 
 
 def test_an_edit_error_selects_the_edit(
-    qtbot: Any, ws: MapWorkspace, studio: Studio, doc_dir: Path
+    qtbot: Any, workspace: MapWorkspace, studio: Studio, doc_dir: Path
 ) -> None:
-    d = MapDocument("d", 0, doc_dir)
-    d.ensure_stage(98).ops.extend(
+    document = MapDocument("d", 0, doc_dir)
+    document.ensure_stage(98).ops.extend(
         [
             {"op": "transform", "sub": 0, "group": 1, "vertices": [0, 1, 2], "by": [0, 9, 0]},
             {"op": "move", "sub": 0, "group": 1, "vertices": [0], "by": [0, 1, 0], "odd": 1},
         ]
     )
-    d.save()
-    ws.open(doc_dir)
-    f = next(f for f in ws.document.findings() if f.code == "unknown-key")
-    assert f.target == (98, 1) and f.focus == O.EDIT
-    p = SelectionPanel(ws, studio)
-    qtbot.addWidget(p)
-    p.show()
-    qtbot.waitExposed(p)
-    ws.reveal(f.target, f.focus)
-    assert ws.take_focus() == "Selection"
-    p.sync()
-    assert ws.landing == "" and p.ops.currentItem().data(Qt.ItemDataRole.UserRole) == 1
-    qtbot.waitUntil(lambda: p.focusWidget() is p.ops)
+    document.save()
+    workspace.open(doc_dir)
+    finding = next(
+        finding for finding in workspace.document.findings() if finding.code == "unknown-key"
+    )
+    assert finding.target == (98, 1) and finding.focus == O.EDIT
+    selection_panel = SelectionPanel(workspace, studio)
+    qtbot.addWidget(selection_panel)
+    selection_panel.show()
+    qtbot.waitExposed(selection_panel)
+    workspace.reveal(finding.target, finding.focus)
+    assert workspace.take_focus() == "Selection"
+    selection_panel.sync()
+    assert (
+        workspace.landing == ""
+        and selection_panel.ops.currentItem().data(Qt.ItemDataRole.UserRole) == 1
+    )
+    qtbot.waitUntil(lambda: selection_panel.focusWidget() is selection_panel.ops)

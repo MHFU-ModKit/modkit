@@ -22,7 +22,7 @@ from ppsspp_debug import Client
 from .edits import Edit, Kind, Staged, WriterStatus
 from .state import Context, GameSnapshot
 
-WAIT_S = 0.25
+WAIT_SECONDS = 0.25
 """How long the thread waits for a snapshot before checking for stop."""
 
 
@@ -35,13 +35,13 @@ class Source(Protocol):
     def client(self) -> Client | None: ...
 
 
-def write(edit: Edit, e: Entity) -> None:
+def write(edit: Edit, entity: Entity) -> None:
     if edit.kind is Kind.SIZE:
-        e.resize(edit.value)
+        entity.resize(edit.value)
     elif edit.kind is Kind.SPECIES:
-        e.species = int(edit.value) & 0xFF
+        entity.species = int(edit.value) & 0xFF
     else:
-        e.hp = int(edit.value) & 0xFFFF
+        entity.hp = int(edit.value) & 0xFFFF
 
 
 def in_area(snap: GameSnapshot) -> bool:
@@ -106,7 +106,7 @@ class GameWriter:
             self._publish()
 
     def _publish(self) -> None:
-        staged = tuple(Staged(e.edit, len(e.applied)) for e in self._entries)
+        staged = tuple(Staged(entry.edit, len(entry.applied)) for entry in self._entries)
         self._status = WriterStatus(staged, self._enabled, self._writes, self._error)
 
     # --- the thread ---
@@ -123,22 +123,26 @@ class GameWriter:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                batch = [self._snapshots.get(timeout=WAIT_S)]
+                batch = [self._snapshots.get(timeout=WAIT_SECONDS)]
             except queue.Empty:
                 continue
             while not self._snapshots.empty():
                 batch.append(self._snapshots.get_nowait())
             try:
                 self.apply(*batch)
-            except Exception as e:  # keep the thread: a dead writer would go unseen
+            except Exception as error:  # keep the thread: a dead writer would go unseen
                 with self._lock:
-                    self._error = repr(e)
+                    self._error = repr(error)
                     self._publish()
 
     def apply(self, *snapshots: GameSnapshot) -> int:
         """Track quest-area entry over `snapshots` in order and write what is due to the last
         one's monsters; the number of writes."""
-        live = [s for s in snapshots if s.context not in (Context.DISCONNECTED, Context.BOOT)]
+        live = [
+            snapshot
+            for snapshot in snapshots
+            if snapshot.context not in (Context.DISCONNECTED, Context.BOOT)
+        ]
         if not live:
             return 0
         with self._lock:
@@ -149,13 +153,13 @@ class GameWriter:
                         entry.applied.clear()
                 self._armed = now
             due = [
-                (entry, entry.edit, m.ptr)
-                for m in live[-1].monsters
+                (entry, entry.edit, monster.ptr)
+                for monster in live[-1].monsters
                 for entry in self._entries
                 if self._enabled
                 and entry.edit.enabled
-                and m.ptr not in entry.applied
-                and entry.edit.matches(m)
+                and monster.ptr not in entry.applied
+                and entry.edit.matches(monster)
             ]
             self._publish()
         client = self._source.client
@@ -167,8 +171,8 @@ class GameWriter:
         for entry, edit, ptr in due:
             try:
                 write(edit, Entity(mem, ptr))
-            except Exception as e:  # the next snapshot retries it
-                error = repr(e)
+            except Exception as failure:  # the next snapshot retries it
+                error = repr(failure)
                 continue
             done.append((entry, ptr))
         with self._lock:

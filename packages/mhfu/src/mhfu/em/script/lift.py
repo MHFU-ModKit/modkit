@@ -49,18 +49,20 @@ def _tree(row: int, insns: Sequence[disasm.Insn]) -> list[ir.Node]:
     stack: list[_Frame] = []
     cur = out
     for ins in insns:
-        op, role = ins.op, ins.role
+        opcode, role = ins.op, ins.role
         nid = f"{row}:{ins.pc:08X}"
         if role is None:
-            cur.append(ir.Insn(op, dict(ins.args), nid, ins.pc))
+            cur.append(ir.Insn(opcode, dict(ins.args), nid, ins.pc))
         elif role == "open":
-            args: dict[str, ir.Value] = {o.name: ins.args[o.name] for o in op.opener}
-            block = ir.Block(op, args, [], [], nid, ins.pc)
+            args: dict[str, ir.Value] = {
+                operand.name: ins.args[operand.name] for operand in opcode.opener
+            }
+            block = ir.Block(opcode, args, [], [], nid, ins.pc)
             cur.append(block)
             stack.append(_Frame(block, cur, block.head, ins.args.get(COUNT)))
             cur = block.head
         else:
-            if not stack or stack[-1].block.op.marker != op.code:
+            if not stack or stack[-1].block.op.marker != opcode.code:
                 raise LiftError(f"{ins.mnemonic} at 0x{ins.pc:08X} belongs to no open block")
             frame = stack[-1]
             block = frame.block
@@ -75,10 +77,10 @@ def _tree(row: int, insns: Sequence[disasm.Insn]) -> list[ir.Node]:
                 block.arms.append(arm)
                 frame.body = cur = arm.body
             else:
-                n = derived_count(shape, [a.sub for a in block.arms])
-                if n != frame.count:
+                count = derived_count(shape, [arm.sub for arm in block.arms])
+                if count != frame.count:
                     raise LiftError(
-                        f"{block.op.name} at 0x{block.pc:08X} counts {frame.count}, not {n}"
+                        f"{block.op.name} at 0x{block.pc:08X} counts {frame.count}, not {count}"
                     )
                 block.close = ins.pc
                 stack.pop()
@@ -97,7 +99,7 @@ def routine(
     if not dec.clean or not dec.insns:
         why = dec.problems[0].text if dec.problems else "no instructions"
         raise LiftError(f"the routine at 0x{entry:08X} does not decode: {why}")
-    stop = max(i.pc + i.length for i in dec.insns)
+    stop = max(insn.pc + insn.length for insn in dec.insns)
     insns: list[disasm.Insn] = []
     pc = entry
     try:
@@ -107,27 +109,32 @@ def routine(
         if pc != stop:
             raise LiftError(f"the routine at 0x{entry:08X} does not end where its flow does")
         return _tree(row, insns), stop
-    except BadScript as e:
-        raise LiftError(f"the routine at 0x{entry:08X}: {e}") from e
+    except BadScript as error:
+        raise LiftError(f"the routine at 0x{entry:08X}: {error}") from error
 
 
 class _Lifter:
-    def __init__(self, sc: Scripts) -> None:
-        self.sc = sc
-        self.ovl = sc.ovl
-        self.read = sc.read
+    def __init__(self, scripts: Scripts) -> None:
+        self.sc = scripts
+        self.ovl = scripts.ovl
+        self.read = scripts.read
         self.data = range(self.ovl.text.stop, self.ovl.initialised.stop)
-        self.fence = sorted(set().union(*(self._starts(r) for r in sc.rows)))
+        self.fence = sorted(set().union(*(self._starts(row) for row in scripts.rows)))
 
     def _starts(self, row: int) -> set[int]:
         """Where the items a row's headers point at begin: the headers, their lists and every
         list word that points into the overlay's data."""
         out: set[int] = set()
-        for va in self.sc.variants(row):
-            h = self.sc.header_in(va)
-            out.add(va)
-            out.update(p for p in h.fields if p in self.data)
-            out.update(w for ws in h.pointers.values() for w in ws if w in self.data)
+        for address in self.sc.variants(row):
+            header = self.sc.header_in(address)
+            out.add(address)
+            out.update(pointer for pointer in header.fields if pointer in self.data)
+            out.update(
+                pointer
+                for pointer_list in header.pointers.values()
+                for pointer in pointer_list
+                if pointer in self.data
+            )
         return out
 
     def _kinds(self, headers: dict[int, disasm.Header]) -> dict[int, str]:
@@ -137,21 +144,21 @@ class _Lifter:
         routines: set[int] = set()
         data: set[int] = set()
         idle: set[int] = set()
-        for va, h in headers.items():
-            lst = self.sc.listing(va)
-            named = set(lst.routines)
-            data.update(w for w in lst.stages if w in self.data)
-            for f, ws in h.pointers.items():
-                kind = slot(f).kind
-                for w in (w for w in ws if w in self.data):
+        for address, header in headers.items():
+            listing = self.sc.listing(address)
+            named = set(listing.routines)
+            data.update(pointer for pointer in listing.stages if pointer in self.data)
+            for field_index, pointer_list in header.pointers.items():
+                kind = slot(field_index).kind
+                for pointer in (pointer for pointer in pointer_list if pointer in self.data):
                     if kind == "routines":
-                        routines.add(w)
+                        routines.add(pointer)
                     elif kind == "data":
-                        data.add(w)
-                    elif w in named:
-                        routines.add(w)
-                    elif w not in lst.stages:
-                        idle.add(w)
+                        data.add(pointer)
+                    elif pointer in named:
+                        routines.add(pointer)
+                    elif pointer not in listing.stages:
+                        idle.add(pointer)
         return {
             **dict.fromkeys(data, "data"),
             **dict.fromkeys(idle - routines - data, "idle"),
@@ -159,125 +166,142 @@ class _Lifter:
         }
 
     def program(self, row: int) -> ir.Program:
-        sc, ovl = self.sc, self.ovl
-        variants = sc.variants(row)
-        headers = {va: sc.header_in(va) for va in sorted(variants)}
+        scripts, ovl = self.sc, self.ovl
+        variants = scripts.variants(row)
+        headers = {address: scripts.header_in(address) for address in sorted(variants)}
         kinds = self._kinds(headers)
-        starts: dict[int, str] = {va: "header" for va in headers}
-        for h in headers.values():
-            starts.update((p, "table") for p in h.fields if p in self.data)
-        for w, k in kinds.items():
-            starts.setdefault(w, k)
-        lo = min(starts)
-        hi = max(h.va + 4 * len(h.fields) for h in headers.values())
-        if max(starts) >= hi:
+        starts: dict[int, str] = {address: "header" for address in headers}
+        for header in headers.values():
+            starts.update((pointer, "table") for pointer in header.fields if pointer in self.data)
+        for word, region_kind in kinds.items():
+            starts.setdefault(word, region_kind)
+        low = min(starts)
+        high = max(header.va + 4 * len(header.fields) for header in headers.values())
+        if max(starts) >= high:
             raise LiftError(f"row {row} has items after its last header")
         fence = sorted({*self.fence, *starts})
 
-        def reach(s: int) -> int:
-            i = bisect_right(fence, s)
-            return min(fence[i], hi) if i < len(fence) else hi
+        def reach(address: int) -> int:
+            index = bisect_right(fence, address)
+            return min(fence[index], high) if index < len(fence) else high
 
         end = {
-            s: (s + 4 * len(headers[s].fields) if k == "header" else reach(s))
-            for s, k in starts.items()
+            start: (
+                start + 4 * len(headers[start].fields) if region_kind == "header" else reach(start)
+            )
+            for start, region_kind in starts.items()
         }
         words = {
-            s: [ovl.u32(s + 4 * i) for i in range((end[s] - s) // 4)]
-            for s, k in starts.items()
-            if k == "table"
+            start: [ovl.u32(start + 4 * index) for index in range((end[start] - start) // 4)]
+            for start, region_kind in starts.items()
+            if region_kind == "table"
         }
-        names = self._names(headers, starts, words, lo)
+        names = self._names(headers, starts, words, low)
 
-        def entry(w: int) -> ir.Entry:
-            if w == 0:
+        def entry(word: int) -> ir.Entry:
+            if word == 0:
                 return None
-            return names[w] if w in names else ir.External(w)
+            return names[word] if word in names else ir.External(word)
 
         items: list[ir.Item] = []
-        pos = lo
-        for s in sorted(starts):
-            if s < pos:
-                raise LiftError(f"row {row}: the item at 0x{s:08X} starts inside the one before")
-            if s > pos:
-                items.append(ir.Blob(ovl.read(pos, s - pos), pos))
-            e, kind = end[s], starts[s]
+        pos = low
+        for start in sorted(starts):
+            if start < pos:
+                raise LiftError(
+                    f"row {row}: the item at 0x{start:08X} starts inside the one before"
+                )
+            if start > pos:
+                items.append(ir.Blob(ovl.read(pos, start - pos), pos))
+            stop, kind = end[start], starts[start]
             if kind == "header":
-                h = headers[s]
-                items.append(ir.Header(names[s], [entry(p) for p in h.fields], variants[s], s))
+                header = headers[start]
+                items.append(
+                    ir.Header(
+                        names[start],
+                        [entry(pointer) for pointer in header.fields],
+                        variants[start],
+                        start,
+                    )
+                )
             elif kind == "table":
-                if (e - s) % 4:
-                    raise LiftError(f"row {row}: the list at 0x{s:08X} is not whole words")
-                items.append(ir.Table(names[s], [entry(w) for w in words[s]], s))
-            elif (routine := self._routine_item(row, names[s], s, e, kind)) is not None:
+                if (stop - start) % 4:
+                    raise LiftError(f"row {row}: the list at 0x{start:08X} is not whole words")
+                items.append(ir.Table(names[start], [entry(word) for word in words[start]], start))
+            elif (routine := self._routine_item(row, names[start], start, stop, kind)) is not None:
                 items.append(routine)
             else:
-                self._data(items, names[s], s, ovl.read(s, e - s))
-            pos = e
-        region = ovl.read(lo, hi - lo)
-        return ir.Program(row, lo, items, hi, hashlib.sha1(region).hexdigest())
+                self._data(items, names[start], start, ovl.read(start, stop - start))
+            pos = stop
+        region = ovl.read(low, high - low)
+        return ir.Program(row, low, items, high, hashlib.sha1(region).hexdigest())
 
     @staticmethod
-    def _data(items: list[ir.Item], name: str, va: int, chunk: bytes) -> None:
-        """Data at `va`, joining the data run before it when that ends here."""
+    def _data(items: list[ir.Item], name: str, address: int, chunk: bytes) -> None:
+        """Data at `address`, joining the data run before it when that ends here."""
         last = items[-1] if items else None
-        if isinstance(last, ir.Data) and last.va is not None and last.va + len(last.data) == va:
+        if (
+            isinstance(last, ir.Data)
+            and last.va is not None
+            and last.va + len(last.data) == address
+        ):
             last.labels[name] = len(last.data)
             last.data += chunk
         else:
-            items.append(ir.Data(name, chunk, {name: 0}, va))
+            items.append(ir.Data(name, chunk, {name: 0}, address))
 
-    def _routine_item(self, row: int, name: str, s: int, e: int, kind: str) -> ir.Routine | None:
-        """The routine at `s`, owning bytes up to `e`. None for data, and for an unnamed walk
-        slot whose bytes are no routine or run past their item; any other that does not lift
+    def _routine_item(
+        self, row: int, name: str, start: int, limit: int, kind: str
+    ) -> ir.Routine | None:
+        """The routine at `start`, owning bytes up to `limit`. None for data, and for an unnamed
+        walk slot whose bytes are no routine or run past their item; any other that does not lift
         is an error."""
         if kind == "data":
             return None
         try:
-            body, stop = routine(self.read, s, row, self.sc.decode(s))
-            if stop > e:
-                raise LiftError(f"the routine at 0x{s:08X} runs into the next item")
+            body, stop = routine(self.read, start, row, self.sc.decode(start))
+            if stop > limit:
+                raise LiftError(f"the routine at 0x{start:08X} runs into the next item")
         except LiftError as err:
             if kind == "routine":
                 raise LiftError(f"row {row}: {err}") from err
             return None
-        return ir.Routine(name, body, self.ovl.read(stop, e - stop), s)
+        return ir.Routine(name, body, self.ovl.read(stop, limit - stop), start)
 
     def _names(
         self,
         headers: dict[int, disasm.Header],
         starts: dict[int, str],
         words: dict[int, list[int]],
-        lo: int,
+        low: int,
     ) -> dict[int, str]:
         """A name for every item and data label, from the first list slot that names it: the
         first header's plainly, a later header's with its position in front."""
         names: dict[int, str] = {}
-        for k, (va, h) in enumerate(headers.items()):
-            pre = "" if k == 0 else f"h{k}_"
-            names[va] = f"h{k}"
-            for f, p in enumerate(h.fields):
-                if p not in words:
+        for header_index, (address, header) in enumerate(headers.items()):
+            pre = "" if header_index == 0 else f"h{header_index}_"
+            names[address] = f"h{header_index}"
+            for field_index, pointer in enumerate(header.fields):
+                if pointer not in words:
                     continue
-                sl = slot(f)
-                names.setdefault(p, f"{pre}{sl.name}_l")
-                for i, w in enumerate(words[p]):
-                    if w in starts and w not in names:
-                        names[w] = f"{pre}{sl.name}_{i}"
-        for s in starts:
-            names.setdefault(s, f"x{s - lo:X}")
+                slot_info = slot(field_index)
+                names.setdefault(pointer, f"{pre}{slot_info.name}_l")
+                for slot_index, word in enumerate(words[pointer]):
+                    if word in starts and word not in names:
+                        names[word] = f"{pre}{slot_info.name}_{slot_index}"
+        for start in starts:
+            names.setdefault(start, f"x{start - low:X}")
         return names
 
 
-def lift(sc: Scripts, row: int | None = None) -> ir.Program:
+def lift(scripts: Scripts, row: int | None = None) -> ir.Program:
     """The program of one species row, by default the overlay's own."""
-    row = sc.species if row is None else row
-    if row not in sc.rows:
-        raise ValueError(f"em{sc.species:02d} does not serve species row {row}")
-    return _Lifter(sc).program(row)
+    row = scripts.species if row is None else row
+    if row not in scripts.rows:
+        raise ValueError(f"em{scripts.species:02d} does not serve species row {row}")
+    return _Lifter(scripts).program(row)
 
 
-def lift_all(sc: Scripts) -> dict[int, ir.Program]:
+def lift_all(scripts: Scripts) -> dict[int, ir.Program]:
     """A program for every species row the overlay serves."""
-    lifter = _Lifter(sc)
-    return {row: lifter.program(row) for row in sc.rows}
+    lifter = _Lifter(scripts)
+    return {row: lifter.program(row) for row in scripts.rows}

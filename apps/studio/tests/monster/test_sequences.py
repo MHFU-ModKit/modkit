@@ -49,8 +49,8 @@ clip = "roar"
 Open = Callable[[str], PortDocument]
 
 
-def chain(d: PortDocument, head: str = "topple") -> list[str]:
-    return sequence.chain(d.manifest, head)
+def chain(document: PortDocument, head: str = "topple") -> list[str]:
+    return sequence.chain(document.manifest, head)
 
 
 @pytest.fixture
@@ -58,9 +58,9 @@ def seq(doc: Open) -> PortDocument:
     return doc(BODY)
 
 
-def undone(d: PortDocument, before: Manifest) -> bool:
-    d.undo()
-    return d.manifest == before
+def undone(document: PortDocument, before: Manifest) -> bool:
+    document.undo()
+    return document.manifest == before
 
 
 def test_append_in_the_middle(seq: PortDocument) -> None:
@@ -87,10 +87,12 @@ def test_append_at_the_end_and_to_a_lone_move(seq: PortDocument) -> None:
 
 
 def test_append_keeps_a_loop(doc: Open) -> None:
-    d = doc(BODY.replace(LOOP, LOOP + '\nafter = "topple_2"'))
-    sequences.append_step(d, "topple_3", "walk")
-    assert chain(d) == ["topple", "topple_2", "topple_3", "topple_4"]
-    assert d.manifest.moves["topple_4"].after == "topple_2" and sequence.loops(d.manifest, "topple")
+    document = doc(BODY.replace(LOOP, LOOP + '\nafter = "topple_2"'))
+    sequences.append_step(document, "topple_3", "walk")
+    assert chain(document) == ["topple", "topple_2", "topple_3", "topple_4"]
+    assert document.manifest.moves["topple_4"].after == "topple_2" and sequence.loops(
+        document.manifest, "topple"
+    )
 
 
 def test_append_refusals(seq: PortDocument) -> None:
@@ -114,9 +116,9 @@ def test_remove_relinks(seq: PortDocument) -> None:
 
 
 def test_remove_a_head_and_a_ring(doc: Open) -> None:
-    d = doc(BODY)
-    sequences.remove_step(d, "topple")
-    assert sequence.heads(d.manifest) == ["charge", "topple_2", "solo"]
+    document = doc(BODY)
+    sequences.remove_step(document, "topple")
+    assert sequence.heads(document.manifest) == ["charge", "topple_2", "solo"]
     ring = doc(
         '[clips.walk]\nslot = 1\n[clips.roar]\nslot = 2\n[moves.a]\nclip = "walk"\nafter = "b"\n'
         '[moves.b]\nclip = "roar"\nafter = "a"\n'
@@ -136,20 +138,20 @@ def test_remove_refusals(seq: PortDocument) -> None:
 
 
 def test_remove_takes_its_node_along(doc: Open) -> None:
-    d = doc(BODY + "[behaviour.moves.topple_2]\nat = [10.0, 20.0]\n")
-    sequences.remove_step(d, "topple_2")
-    assert "topple_2" not in d.manifest.behaviour.moves
-    d.undo()
-    assert "topple_2" in d.manifest.behaviour.moves
+    document = doc(BODY + "[behaviour.moves.topple_2]\nat = [10.0, 20.0]\n")
+    sequences.remove_step(document, "topple_2")
+    assert "topple_2" not in document.manifest.behaviour.moves
+    document.undo()
+    assert "topple_2" in document.manifest.behaviour.moves
 
 
 def test_remove_refused_while_a_block_or_effect_names_it(doc: Open) -> None:
-    d = doc(BODY + '[[rule]]\nplay = "topple_2"\non = "noticed"\n')
+    document = doc(BODY + '[[rule]]\nplay = "topple_2"\non = "noticed"\n')
     with pytest.raises(ManifestError, match="still used by .*block b1 plays it"):
-        sequences.remove_step(d, "topple_2")
-    d = doc(BODY + '[[effect]]\nmove = "solo"\nframe = 1\nid = 5\nbone = 1\n')
+        sequences.remove_step(document, "topple_2")
+    document = doc(BODY + '[[effect]]\nmove = "solo"\nframe = 1\nid = 5\nbone = 1\n')
     with pytest.raises(ManifestError, match="still used by effect 5"):
-        sequences.remove_step(d, "solo")
+        sequences.remove_step(document, "solo")
 
 
 def test_move_swaps_neighbours(seq: PortDocument) -> None:
@@ -164,10 +166,10 @@ def test_move_swaps_neighbours(seq: PortDocument) -> None:
 
 
 def test_move_keeps_a_loop(doc: Open) -> None:
-    d = doc(BODY.replace(LOOP, LOOP + '\nafter = "topple_2"'))
-    sequences.move_step(d, "topple_2", 1)
-    assert chain(d) == ["topple", "topple_3", "topple_2"]
-    assert d.manifest.moves["topple_2"].after == "topple_3", "the loop still goes to step 2"
+    document = doc(BODY.replace(LOOP, LOOP + '\nafter = "topple_2"'))
+    sequences.move_step(document, "topple_2", 1)
+    assert chain(document) == ["topple", "topple_3", "topple_2"]
+    assert document.manifest.moves["topple_2"].after == "topple_3", "the loop still goes to step 2"
 
 
 def test_move_refusals(seq: PortDocument) -> None:
@@ -206,10 +208,10 @@ def test_set_clip(seq: PortDocument) -> None:
 
 
 def test_used_in(seq: PortDocument) -> None:
-    m = seq.manifest
-    assert sequences.used_in(m, "walk") == ["charge", "topple"]
-    assert sequences.used_in(m, "roar") == ["stamp", "topple_2", "solo"]
-    assert sequences.used_in(m, "kick") == ["stamp_2", "topple_3"]
+    port_manifest = seq.manifest
+    assert sequences.used_in(port_manifest, "walk") == ["charge", "topple"]
+    assert sequences.used_in(port_manifest, "roar") == ["stamp", "topple_2", "solo"]
+    assert sequences.used_in(port_manifest, "kick") == ["stamp_2", "topple_3"]
 
 
 def ends() -> continuity.Ends:
@@ -224,23 +226,31 @@ def ends() -> continuity.Ends:
 
 def test_pick_rows_rank_by_fit(seq: PortDocument) -> None:
     rows = sequences.pick_rows(seq.manifest, ends(), "walk")
-    assert [r.name for r in rows] == ["walk", "roar", "kick"], "clips 1, 2, 3"
-    assert [None if r.fit is None else round(r.fit) for r in rows] == [0, 0, 90]
+    assert [row.name for row in rows] == ["walk", "roar", "kick"], "clips 1, 2, 3"
+    assert [None if row.fit is None else round(row.fit) for row in rows] == [0, 0, 90]
     assert rows[0].used == ("charge", "topple") and rows[0].label == "walks"
     assert rows[1].frames == 6 and rows[1].used == ("stamp", "topple_2", "solo")
     worse = sequences.pick_rows(seq.manifest, ends(), "kick")
-    assert [r.name for r in worse] == ["roar", "walk", "kick"], "kick ends where 1 and 2 begin"
+    assert [row.name for row in worse] == ["roar", "walk", "kick"], "kick ends where 1 and 2 begin"
 
 
 def test_pick_rows_by_neighbours_and_unrated(seq: PortDocument) -> None:
-    m = seq.manifest
-    near = sequences.pick_rows(m, ends(), "kick", "near")
-    assert [r.name for r in near] == ["roar", "walk", "kick"] and near[0].fit == pytest.approx(0)
-    bare = sequences.pick_rows(m, None, "roar")
-    assert [r.name for r in bare] == ["walk", "roar", "kick"] and {r.fit for r in bare} == {None}
-    assert [r.name for r in sequences.pick_rows(m, None, "roar", "near")] == [
+    port_manifest = seq.manifest
+    near = sequences.pick_rows(port_manifest, ends(), "kick", "near")
+    assert [row.name for row in near] == ["roar", "walk", "kick"] and near[0].fit == pytest.approx(
+        0
+    )
+    bare = sequences.pick_rows(port_manifest, None, "roar")
+    assert [row.name for row in bare] == ["walk", "roar", "kick"] and {row.fit for row in bare} == {
+        None
+    }
+    assert [row.name for row in sequences.pick_rows(port_manifest, None, "roar", "near")] == [
         "walk",
         "kick",
         "roar",
     ]
-    assert [r.name for r in sequences.pick_rows(m, ends(), None)] == ["walk", "roar", "kick"]
+    assert [row.name for row in sequences.pick_rows(port_manifest, ends(), None)] == [
+        "walk",
+        "roar",
+        "kick",
+    ]

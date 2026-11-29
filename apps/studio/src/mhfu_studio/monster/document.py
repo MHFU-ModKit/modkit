@@ -24,10 +24,10 @@ class PortDocument:
     checks and refuses the change otherwise. `pac` and `intel` are the evidence `findings`
     checks against; the workspace sets them when it has them."""
 
-    def __init__(self, m: Manifest, path: Path | None = None) -> None:
-        self._history = History(m)
-        self._path = path if path is not None else m.path
-        self._saved = copy.deepcopy(m)
+    def __init__(self, port_manifest: Manifest, path: Path | None = None) -> None:
+        self._history = History(port_manifest)
+        self._path = path if path is not None else port_manifest.path
+        self._saved = copy.deepcopy(port_manifest)
         self.pac: bytes | None = None
         """The built model PAC the clips and bones are checked against."""
         self.sources: dict[int, int] = {}
@@ -60,10 +60,10 @@ class PortDocument:
     def edit(self, change: Callable[[Manifest], object]) -> None:
         """Runs `change` on a copy and commits it; raises `ManifestError` and keeps the current
         state when the result would not load."""
-        m = copy.deepcopy(self.manifest)
-        change(m)
-        manifest.check(m)
-        self._history.commit(m)
+        draft = copy.deepcopy(self.manifest)
+        change(draft)
+        manifest.check(draft)
+        self._history.commit(draft)
 
     def save(self, path: Path | None = None) -> Path:
         target = manifest.save(self.manifest, path if path is not None else self._path)
@@ -96,6 +96,6 @@ class PortDocument:
         self._history.redo()
 
 
-def _is_document(d: PortDocument) -> Document:
+def _is_document(document: PortDocument) -> Document:
     """mypy checks here that `PortDocument` is a shell `Document`."""
-    return d
+    return document

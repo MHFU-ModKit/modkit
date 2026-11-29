@@ -13,16 +13,20 @@ DIRECT = re.compile(r"\)\s*(?:MHFU_\w+|mhfu_mem_read_u32\s*\([^;]*?\))\s*\)\s*\(
 
 def sources() -> dict[str, str]:
     files = [
-        p
-        for d in ("src", "mods", "boot", "include")
-        for p in sorted((FRAMEWORK / d).rglob("*"))
-        if p.suffix in (".cpp", ".h")
+        path
+        for folder in ("src", "mods", "boot", "include")
+        for path in sorted((FRAMEWORK / folder).rglob("*"))
+        if path.suffix in (".cpp", ".h")
     ]
-    return {str(p.relative_to(FRAMEWORK)): p.read_text(encoding="utf-8") for p in files}
+    return {str(path.relative_to(FRAMEWORK)): path.read_text(encoding="utf-8") for path in files}
 
 
 def test_no_direct_call() -> None:
-    found = [f"{n}: {m.group(0)}" for n, t in sources().items() for m in DIRECT.finditer(t)]
+    found = [
+        f"{name}: {match.group(0)}"
+        for name, text in sources().items()
+        for match in DIRECT.finditer(text)
+    ]
     assert found == []
 
 
@@ -31,6 +35,6 @@ def test_the_pattern() -> None:
         "((enter_fn)MHFU_ENTER_ACTION)(ent, m, s, mode);",
         "((node_fn)mhfu_mem_read_u32(vtable + MHFU_ATTACK_NODE_VTABLE_END))(node);",
     ]
-    assert all(DIRECT.search(c) for c in called)
+    assert all(DIRECT.search(call) for call in called)
     assert not DIRECT.search("mhfu_call(MHFU_ENTER_ACTION, ent, m, s, mode);")
     assert not DIRECT.search("if (mhfu_mem_read_u32(ent + MHFU_ENTITY_X) == 0) (void)0;")

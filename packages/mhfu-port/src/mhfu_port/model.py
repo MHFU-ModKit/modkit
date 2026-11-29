@@ -143,12 +143,12 @@ class Model:
         self.moveset = moveset
         self.em_id = em_id
         """A donor's companions and em id as `from_bytes` was given them, to read it again."""
-        self._by_slot = {c.slot: c for c in self.clips}
+        self._by_slot = {clip.slot: clip for clip in self.clips}
         self._by_name: dict[str, Clip] = {}
         self._curves: dict[int, fk.Curves] = {}
         self._merged: fk.Skin | None = None
         self._ranges: list[tuple[int, int]] = []
-        self.rename({c.slot: c.names for c in self.clips})
+        self.rename({clip.slot: clip.names for clip in self.clips})
 
     @classmethod
     def from_bytes(
@@ -166,26 +166,28 @@ class Model:
         unmapped) and overrides of its record map (`records.for_monster`)."""
         try:
             entries = Pac.from_bytes(data).entries
-        except ValueError as e:
-            raise ModelError(f"{name}: not a model PAC: {e}") from None
-        at = next((i for i, e in enumerate(entries) if Skeleton.sniff(e)), None)
-        skeleton = None if at is None else Skeleton.from_bytes(entries[at])
+        except ValueError as error:
+            raise ModelError(f"{name}: not a model PAC: {error}") from None
+        skeleton_index = next(
+            (index for index, entry in enumerate(entries) if Skeleton.sniff(entry)), None
+        )
+        skeleton = None if skeleton_index is None else Skeleton.from_bytes(entries[skeleton_index])
         if skeleton is None or not skeleton.bones:
             raise ModelError(f"{name}: no skeleton, so not a big-monster PAC")
-        tmh = next((e for e in entries if Tmh.sniff(e)), None)
+        tmh = next((entry for entry in entries if Tmh.sniff(entry)), None)
         notes: list[str] = []
         textures = _textures(tmh, notes)
-        by_image = {t.index: i for i, t in enumerate(textures)}
-        n = len(skeleton.bones)
+        by_image = {texture.index: index for index, texture in enumerate(textures)}
+        bone_count = len(skeleton.bones)
         if skeleton.magic == P3RD_MAGIC:
             try:
                 donor = mesh.donor(data, geometry)
-                groups = _donor_groups(donor, n, by_image)
+                groups = _donor_groups(donor, bone_count, by_image)
                 moves = motion.moveset(moveset) if moveset is not None else {}
-                em = em_id if em_id is not None and em_id >= 0 else None
-                clips, r2b = _donor_clips(moves, skeleton, em, bone_offset, skip_bones, notes)
-            except ValueError as e:
-                raise ModelError(f"{name}: {e}") from None
+                species = em_id if em_id is not None and em_id >= 0 else None
+                clips, r2b = _donor_clips(moves, skeleton, species, bone_offset, skip_bones, notes)
+            except ValueError as error:
+                raise ModelError(f"{name}: {error}") from None
             return cls(
                 name,
                 MHP3RD,
@@ -202,13 +204,13 @@ class Model:
                 em_id=em_id,
             )
         try:
-            if at != SKELETON:
-                raise ValueError(f"the skeleton is entry {at}, not {SKELETON}")
+            if skeleton_index != SKELETON:
+                raise ValueError(f"the skeleton is entry {skeleton_index}, not {SKELETON}")
             model = pmo.Pmo.from_bytes(entries[MODEL])
             pack = fu.Anim.from_bytes(entries[ANIMATION])
-        except (ValueError, IndexError) as e:
-            raise ModelError(f"{name}: not an MHFU monster PAC: {e}") from None
-        groups = _fu_groups(model, n, by_image)
+        except (ValueError, IndexError) as error:
+            raise ModelError(f"{name}: not an MHFU monster PAC: {error}") from None
+        groups = _fu_groups(model, bone_count, by_image)
         clips = _fu_clips(pack, skeleton, notes)
         if not clips:
             notes.append("no clips: bind pose only")
@@ -243,16 +245,16 @@ class Model:
             file_id = int(stem[5:]) if stem.startswith("file_") and stem[5:].isdigit() else None
             if file_id is None and None in given:
                 notes.append(f"{path.name} is not a file_NNNNN name: no companions probed")
-            for k, step in enumerate((records.GEO, records.ANIM)):
-                if given[k] is None and file_id is not None:
+            for step_index, step in enumerate((records.GEO, records.ANIM)):
+                if given[step_index] is None and file_id is not None:
                     other = path.with_name(f"file_{file_id + step:05d}{path.suffix}")
                     if other.is_file():
-                        given[k] = other
+                        given[step_index] = other
                     else:
                         notes.append(f"{other.name} is missing")
             if em_id is None and file_id is not None:
                 em_id = records.em_for_model(file_id)
-        geo, moves = (None if p is None else p.read_bytes() for p in given)
+        geo, moves = (None if path is None else path.read_bytes() for path in given)
         out = cls.from_bytes(data, path.stem, geo, moves, em_id, path=path)
         out.notes[:0] = notes
         return out
@@ -261,9 +263,9 @@ class Model:
 
     def rename(self, names: Mapping[int, Sequence[str]]) -> None:
         """Name the clips by slot; a slot missing from `names` goes unnamed."""
-        for c in self.clips:
-            c.names = tuple(sorted(names.get(c.slot, ())))
-        self._by_name = {n: c for c in self.clips for n in c.names}
+        for clip in self.clips:
+            clip.names = tuple(sorted(names.get(clip.slot, ())))
+        self._by_name = {name: clip for clip in self.clips for name in clip.names}
 
     def clip(self, key: int | str | Clip) -> Clip:
         """By slot, by name, or passed through."""
@@ -275,16 +277,16 @@ class Model:
         return found
 
     def curves(self, key: int | str | Clip) -> fk.Curves:
-        c = self.clip(key)
-        if c.slot not in self._curves:
-            self._curves[c.slot] = fk.Curves(c.source, self.rig, c.joint_tracks)
-        return self._curves[c.slot]
+        clip = self.clip(key)
+        if clip.slot not in self._curves:
+            self._curves[clip.slot] = fk.Curves(clip.source, self.rig, clip.joint_tracks)
+        return self._curves[clip.slot]
 
     # geometry
 
     @property
     def n_vertices(self) -> int:
-        return sum(g.n_vertices for g in self.groups)
+        return sum(group.n_vertices for group in self.groups)
 
     @property
     def merged(self) -> fk.Skin:
@@ -292,12 +294,16 @@ class Model:
         if self._merged is None:
             positions: list[list[float]] = []
             influences: list[list[tuple[int, float]]] = []
-            for g in self.groups:
+            for group in self.groups:
                 start = len(positions)
-                positions += g.skin.positions.tolist()
+                positions += group.skin.positions.tolist()
                 influences += [
-                    [(int(j), float(w)) for j, w in zip(js, ws, strict=True) if w > 0]
-                    for js, ws in zip(g.skin.joints, g.skin.weights, strict=True)
+                    [
+                        (int(joint), float(weight))
+                        for joint, weight in zip(joints, weights, strict=True)
+                        if weight > 0
+                    ]
+                    for joints, weights in zip(group.skin.joints, group.skin.weights, strict=True)
                 ]
                 self._ranges.append((start, len(positions)))
             self._merged = fk.Skin(positions, influences, self.rig.n)
@@ -330,7 +336,9 @@ def _group(
     normals: Sequence[Sequence[float]],
 ) -> MeshGroup:
     skin = fk.Skin(positions, influences, joints)
-    tris = np.array([t for t in triangles if len(set(t)) == 3], dtype=np.int32).reshape(-1, 3)
+    tris = np.array(
+        [triangle for triangle in triangles if len(set(triangle)) == 3], dtype=np.int32
+    ).reshape(-1, 3)
     return MeshGroup(
         index,
         material,
@@ -345,21 +353,21 @@ def _group(
 
 def _fu_groups(model: pmo.Pmo, joints: int, textures: dict[int, int]) -> list[MeshGroup]:
     out = []
-    for g, group in enumerate(model.groups()):
-        v = group.block.vertices
-        su, sv = model.mesh_of(g).uv_scale
-        material = model.material(g)
+    for group_index, group in enumerate(model.groups()):
+        vertices = group.block.vertices
+        scale_u, scale_v = model.mesh_of(group_index).uv_scale
+        material = model.material(group_index)
         out.append(
             _group(
-                g,
-                model.positions(g),
-                model.triangles(g),
-                model.influences(g),
+                group_index,
+                model.positions(group_index),
+                model.triangles(group_index),
+                model.influences(group_index),
                 joints,
                 None if material is None else material.texture,
                 textures,
-                [(u * su, w * sv) for u, w in v.uvs()],
-                v.normals(),
+                [(tex_u * scale_u, tex_v * scale_v) for tex_u, tex_v in vertices.uvs()],
+                vertices.normals(),
             )
         )
     return out
@@ -369,9 +377,17 @@ def _donor_groups(model: p3rd.Pmo, joints: int, textures: dict[int, int]) -> lis
     """The porter's own view of the donor's groups (`mesh.parts`)."""
     return [
         _group(
-            g, p.positions, p.triangles, p.influences, joints, p.texture, textures, p.uvs, p.normals
+            group_index,
+            part.positions,
+            part.triangles,
+            part.influences,
+            joints,
+            part.texture,
+            textures,
+            part.uvs,
+            part.normals,
         )
-        for g, p in enumerate(mesh.parts(model))
+        for group_index, part in enumerate(mesh.parts(model))
     ]
 
 
@@ -380,48 +396,64 @@ def _textures(tmh: bytes | None, notes: list[str]) -> list[TextureImage]:
         notes.append("no TMH: the model has no textures")
         return []
     out = []
-    for i, image in enumerate(Tmh.from_bytes(tmh).images):
+    for index, image in enumerate(Tmh.from_bytes(tmh).images):
         try:
             rgba = image.decode()
-        except ValueError as e:
-            notes.append(f"texture {i} does not decode: {e}")
+        except ValueError as error:
+            notes.append(f"texture {index} does not decode: {error}")
             continue
         pixels = np.frombuffer(rgba, dtype=np.uint8).reshape(image.height, image.width, 4)
-        out.append(TextureImage(i, image.width, image.height, pixels))
+        out.append(TextureImage(index, image.width, image.height, pixels))
     return out
 
 
-def _driven(clip: anim.Clip, joint_tracks: dict[int, int] | None, n: int) -> tuple[int, ...]:
-    keyed = {t for t, tr in enumerate(clip.tracks) if any(c.keyframes for c in tr.channels)}
+def _driven(
+    clip: anim.Clip, joint_tracks: dict[int, int] | None, bone_count: int
+) -> tuple[int, ...]:
+    keyed = {
+        track_index
+        for track_index, track in enumerate(clip.tracks)
+        if any(channel.keyframes for channel in track.channels)
+    }
     if joint_tracks is None:
-        return tuple(sorted(j for j in keyed if j < n))
-    return tuple(sorted(j for j, t in joint_tracks.items() if t in keyed and j < n))
+        return tuple(sorted(joint for joint in keyed if joint < bone_count))
+    return tuple(
+        sorted(
+            joint
+            for joint, track_index in joint_tracks.items()
+            if track_index in keyed and joint < bone_count
+        )
+    )
 
 
 def _fu_clips(pack: fu.Anim, skeleton: Skeleton, notes: list[str]) -> list[Clip]:
-    parts = sorted({b.stream for b in skeleton.bones})
+    parts = sorted({bone.stream for bone in skeleton.bones})
     live = [
-        k for k in parts if any(fk.part_clip(pack, k, s) is not None for s in motion.filled(pack))
+        part
+        for part in parts
+        if any(fk.part_clip(pack, part, slot) is not None for slot in motion.filled(pack))
     ]
-    n = len(skeleton.bones)
+    bone_count = len(skeleton.bones)
     out = []
     for slot in motion.filled(pack):
         clip = fk.rig_clip(pack, slot, skeleton)
         if clip is None:
             continue
-        held = [c for k in live if (c := fk.part_clip(pack, k, slot)) is not None]
+        held = [
+            held_clip for part in live if (held_clip := fk.part_clip(pack, part, slot)) is not None
+        ]
         out.append(
             Clip(
                 slot,
                 motion.frames(clip),
                 bool(clip.loop),
-                sum(len(c.tracks) for c in held),
-                _driven(clip, None, n),
+                sum(len(clip.tracks) for clip in held),
+                _driven(clip, None, bone_count),
                 clip,
                 whole_rig=len(held) == len(live),
             )
         )
-    partial = [c.slot for c in out if not c.whole_rig]
+    partial = [clip.slot for clip in out if not clip.whole_rig]
     if partial:
         notes.append(
             f"anims {', '.join(map(str, partial))} are partial: they move the joints of only "
@@ -433,7 +465,7 @@ def _fu_clips(pack: fu.Anim, skeleton: Skeleton, notes: list[str]) -> list[Clip]
 def _donor_clips(
     moves: Mapping[int, anim.Clip],
     skeleton: Skeleton,
-    em: int | None,
+    species: int | None,
     bone_offset: int | None,
     skip_bones: Sequence[int] | None,
     notes: list[str],
@@ -442,23 +474,25 @@ def _donor_clips(
     if not moves:
         notes.append("no MHP3rd moveset was loaded: bind pose only")
         return [], None
-    if em is None:
+    if species is None:
         notes.append(
             f"no em id for the original, so the record map falls back to offset "
             f"{records.DEFAULT_OFFSET} with no skips: very probably WRONG. Pin it with the fork "
             "rule (mhfu_port.records)."
         )
-    n = len(skeleton.bones)
-    bone_record = records.for_moveset(moves.values(), em, n, bone_offset, skip_bones)
-    parents = [b.parent for b in skeleton.bones]
+    bone_count = len(skeleton.bones)
+    bone_record = records.for_moveset(moves.values(), species, bone_count, bone_offset, skip_bones)
+    parents = [bone.parent for bone in skeleton.bones]
     loc = {
         bone
-        for c in moves.values()
-        for bone, r in bone_record.items()
-        if r < len(c.tracks)
+        for clip in moves.values()
+        for bone, record in bone_record.items()
+        if record < len(clip.tracks)
         and any(
-            ch.keyframes and (k := channel_kind(ch.bit)) is not None and k[0] == "loc"
-            for ch in c.tracks[r].channels
+            channel.keyframes
+            and (kind := channel_kind(channel.bit)) is not None
+            and kind[0] == "loc"
+            for channel in clip.tracks[record].channels
         )
     }
     below = records.loc_below_fork(parents, loc)
@@ -470,16 +504,16 @@ def _donor_clips(
     out = [
         Clip(
             slot,
-            motion.frames(c),
-            bool(c.loop),
-            len(c.tracks),
-            _driven(c, bone_record, n),
-            c,
+            motion.frames(clip),
+            bool(clip.loop),
+            len(clip.tracks),
+            _driven(clip, bone_record, bone_count),
+            clip,
             bone_record,
         )
-        for slot, c in sorted(moves.items())
+        for slot, clip in sorted(moves.items())
     ]
-    return out, {r: b for b, r in bone_record.items()}
+    return out, {record: bone for bone, record in bone_record.items()}
 
 
 def _is_donor(data: bytes) -> bool:
@@ -487,4 +521,7 @@ def _is_donor(data: bytes) -> bool:
         entries = Pac.from_bytes(data).entries
     except ValueError:
         return False
-    return any(Skeleton.sniff(e) and Skeleton.from_bytes(e).magic == P3RD_MAGIC for e in entries)
+    return any(
+        Skeleton.sniff(entry) and Skeleton.from_bytes(entry).magic == P3RD_MAGIC
+        for entry in entries
+    )

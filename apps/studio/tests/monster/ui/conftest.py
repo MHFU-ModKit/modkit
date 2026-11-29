@@ -22,8 +22,8 @@ class FakeGame:
     """The game: it runs the rules of `m` as sent, fired `fired` times each; `calls` is where
     each read was told the brain was."""
 
-    def __init__(self, m: Manifest) -> None:
-        self.rules = model.compile(m)
+    def __init__(self, manifest: Manifest) -> None:
+        self.rules = model.compile(manifest)
         self.fired = [0] * len(self.rules)
         self.ticks = 100
         self.calls: list[int | None] = []
@@ -32,28 +32,28 @@ class FakeGame:
         self.other_build = False
 
     def __call__(
-        self, attach: Callable[[], AbstractContextManager[Any]], cfg: int | None
+        self, attach: Callable[[], AbstractContextManager[Any]], config: int | None
     ) -> rg.Read:
-        self.calls.append(cfg)
+        self.calls.append(config)
         if self.answer is not None:
             return self.answer()
         slots = tuple(
             Slot(
-                k,
-                rg.kind(r.on),
-                -1 if r.signal is None else r.signal,
-                bool(r.play),
-                r.min_frames,
-                r.cooldown + (7 if self.other_build else 0),
-                n,
+                index,
+                rg.kind(rule.on),
+                -1 if rule.signal is None else rule.signal,
+                bool(rule.play),
+                rule.min_frames,
+                rule.cooldown + (7 if self.other_build else 0),
+                fired_count,
                 UNLIMITED,
                 0,
             )
-            for k, (r, n) in enumerate(zip(self.rules, self.fired, strict=True))
+            for index, (rule, fired_count) in enumerate(zip(self.rules, self.fired, strict=True))
         )
         return rg.Read(CFG, Brain(CFG, self.ticks, slots))
 
 
 @pytest.fixture(autouse=True)
-def _ui(asked: list[Any], gl_back: None) -> None:
+def _ui_setup(asked: list[Any], gl_back: None) -> None:
     """No question blocks; the GL context comes back after the test's windows close."""

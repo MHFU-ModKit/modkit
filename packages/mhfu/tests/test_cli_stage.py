@@ -32,8 +32,8 @@ class Game:
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
 
     def put(self, address: int, data: bytes) -> None:
-        at = address - a.USER_RAM
-        self.fake.memory[at : at + len(data)] = data
+        offset = address - a.USER_RAM
+        self.fake.memory[offset : offset + len(data)] = data
 
     def close(self) -> None:
         self.run(self.fake.__aexit__(None, None, None))
@@ -42,33 +42,36 @@ class Game:
         self.loop.close()
 
 
-def u32(v: int) -> bytes:
-    return struct.pack("<I", v)
+def u32(value: int) -> bytes:
+    return struct.pack("<I", value)
 
 
 @pytest.fixture
 def live(monkeypatch) -> Iterator[Game]:
     monkeypatch.delenv("MHFU_DATA", raising=False)
-    g = Game()
-    g.put(a.MAP_MANAGER_PTR, u32(HEAP))
-    g.put(HEAP + a.MAP_MANAGER.ROW, u32(11))
-    g.put(HEAP + a.MAP_MANAGER.STAGE, struct.pack("<H", 98))
-    g.put(a.PLAYER_ENTITY + a.ENTITY.POSITION, struct.pack("<3f", 1000, 0, 2000))
-    g.put(a.RESOURCE_TABLE, u32(HEAP + 0x1000))
+    game = Game()
+    game.put(a.MAP_MANAGER_PTR, u32(HEAP))
+    game.put(HEAP + a.MAP_MANAGER.ROW, u32(11))
+    game.put(HEAP + a.MAP_MANAGER.STAGE, struct.pack("<H", 98))
+    game.put(a.PLAYER_ENTITY + a.ENTITY.POSITION, struct.pack("<3f", 1000, 0, 2000))
+    game.put(a.RESOURCE_TABLE, u32(HEAP + 0x1000))
     slot = struct.pack("<HHII", 2, files.engine_id(files.stage_pac(98)), HEAP + 0x8000, 0)
-    g.put(HEAP + 0x1000, slot)
-    for k in range(10):
-        x, r = (S.SPOT_END_X, 0.0) if k % 5 == 4 else (1000.0 + k, 200.0)
-        g.put(SPOTS + 0x18 * k, struct.pack("<4f4H", x, 0, 2000, r, k - k // 5, 6, 3, 2))
-    g.put(a.GATHER_SPOT_CURRENT, u32(SPOTS + 0x18))
-    for k, (hp, ent) in enumerate(((54, 2), (S.NO_HP, S.NO_ENTITY))):
-        rec = struct.pack("<I3f6H", 7, 5000, 50, 7000, k, 2, 100, hp, ent, 0)
-        g.put(SPAWNS + 0x40 * k, rec)
-    g.put(a.ENTITY_REGISTRY + 4 * 3, u32(POPO))
-    g.put(POPO, u32(a.POPO_VTABLE))
-    g.put(POPO + a.ENTITY.HP, struct.pack("<H", 54))
-    yield g
-    g.close()
+    game.put(HEAP + 0x1000, slot)
+    for index in range(10):
+        x, radius = (S.SPOT_END_X, 0.0) if index % 5 == 4 else (1000.0 + index, 200.0)
+        game.put(
+            SPOTS + 0x18 * index,
+            struct.pack("<4f4H", x, 0, 2000, radius, index - index // 5, 6, 3, 2),
+        )
+    game.put(a.GATHER_SPOT_CURRENT, u32(SPOTS + 0x18))
+    for index, (health, ent) in enumerate(((54, 2), (S.NO_HP, S.NO_ENTITY))):
+        rec = struct.pack("<I3f6H", 7, 5000, 50, 7000, index, 2, 100, health, ent, 0)
+        game.put(SPAWNS + 0x40 * index, rec)
+    game.put(a.ENTITY_REGISTRY + 4 * 3, u32(POPO))
+    game.put(POPO, u32(a.POPO_VTABLE))
+    game.put(POPO + a.ENTITY.HP, struct.pack("<H", 54))
+    yield game
+    game.close()
 
 
 def test_spots(live, capsys):

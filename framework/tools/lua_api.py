@@ -144,24 +144,24 @@ def render_tables(api: Api) -> str:
         "",
         "static const struct { const char *name; lua_Integer value; } k_mhfu_consts[] = {",
     ]
-    for k in api.consts:
-        value = f"(lua_Integer)({k.c_name})" if k.c_name else k.literal
-        lines.append(f'    {{ "{k.name}", {value} }},')
+    for constant in api.consts:
+        value = f"(lua_Integer)({constant.c_name})" if constant.c_name else constant.literal
+        lines.append(f'    {{ "{constant.name}", {value} }},')
     lines += ["    { 0, 0 },", "};", ""]
-    for k in api.consts:
-        if k.c_name:
+    for constant in api.consts:
+        if constant.c_name:
             lines.append(
-                f"static_assert((int32_t)({k.c_name}) == (int32_t)({k.literal}), "
-                f'"mhfu.d.lua declares {k.name} = {k.literal}");'
+                f"static_assert((int32_t)({constant.c_name}) == (int32_t)({constant.literal}), "
+                f'"mhfu.d.lua declares {constant.name} = {constant.literal}");'
             )
     return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("decl", type=Path)
-    ap.add_argument("-o", "--out", type=Path, required=True, help="output directory")
-    args = ap.parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("decl", type=Path)
+    parser.add_argument("-o", "--out", type=Path, required=True, help="output directory")
+    args = parser.parse_args(argv)
     api = parse(args.decl.read_text(encoding="utf-8"))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "lua_api.gen.h").write_text(render_header(api), encoding="utf-8")

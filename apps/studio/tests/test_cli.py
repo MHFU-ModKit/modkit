@@ -11,9 +11,9 @@ from mhfu_studio import cli
 
 @pytest.mark.parametrize("group", ["render", "port", "map"])
 def test_groups_exist(group: str, capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as e:
+    with pytest.raises(SystemExit) as error:
         cli.main([group, "--help"])
-    assert e.value.code == 0
+    assert error.value.code == 0
     assert "ACTION" in capsys.readouterr().out
 
 

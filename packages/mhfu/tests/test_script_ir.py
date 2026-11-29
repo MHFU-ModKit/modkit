@@ -26,10 +26,12 @@ FLOAT = bytes.fromhex("0000803f")
 
 def test_ref_tags():
     tagged = {
-        o.name: [(t.name, t.ref) for t in opcodes.operands(o.args) if t.ref]
-        for o in OPCODES.values()
+        opcode.name: [
+            (operand.name, operand.ref) for operand in opcodes.operands(opcode.args) if operand.ref
+        ]
+        for opcode in OPCODES.values()
     }
-    assert {k: v for k, v in tagged.items() if v} == {
+    assert {key: value for key, value in tagged.items() if value} == {
         "goto": [("routine", "base")],
         "walk": [("stages", "walk"), ("step", "walk"), ("arrive", "walk")],
         "call_ret": [("routine", "ret")],
@@ -37,10 +39,10 @@ def test_ref_tags():
         "call": [("routine", "call")],
         "call_deep": [("routine", "deep")],
     }
-    for o in OPCODES.values():
-        for t in opcodes.operands(o.args):
-            assert t.ref in (None, "deep", *LISTS)
-            assert t.ref != "deep" or "table" in o.args
+    for opcode in OPCODES.values():
+        for operand in opcodes.operands(opcode.args):
+            assert operand.ref in (None, "deep", *LISTS)
+            assert operand.ref != "deep" or "table" in opcode.args
 
 
 def test_refs():
@@ -49,30 +51,30 @@ def test_refs():
     arm = BY_NAME["route_arm"].refs({"list": 3, "count": 1, "body": 4, "loop": 0})
     assert arm == (Ref("route", 5, 3), Ref("route", 6, 4))
     walk = BY_NAME["walk"].refs({"mode": 0, "limit": 1, "stages": 2, "step": 3, "arrive": 4})
-    assert [r.kind for r in walk] == ["stages", "walk", "walk"]
+    assert [label.kind for label in walk] == ["stages", "walk", "walk"]
     assert BY_NAME["if_latch"].refs({}, 1) == ()
     assert BY_NAME["call"].refs({"routine": ir.Sym("x")}) == ()
 
 
 def test_set_target_layouts():
-    op = BY_NAME["set_target"]
-    assert op.layout(3) == "kind a section:u16" and op.layout(1) == "kind a b"
-    assert op.length_of({"kind": 3}) == 5 and op.length_of({"kind": 2}) == 4
-    assert op.lengths == {3: 5}
+    opcode = BY_NAME["set_target"]
+    assert opcode.layout(3) == "kind a section:u16" and opcode.layout(1) == "kind a b"
+    assert opcode.length_of({"kind": 3}) == 5 and opcode.length_of({"kind": 2}) == 4
+    assert opcode.lengths == {3: 5}
 
 
 def test_flags():
-    assert {o.code for o in OPCODES.values() if o.resume} == {0x05, 0x0F}
-    ordered = [o for o in OPCODES.values() if o.ordered]
-    assert len(ordered) == 11 and all(o.shape is Shape.SWITCH for o in ordered)
+    assert {opcode.code for opcode in OPCODES.values() if opcode.resume} == {0x05, 0x0F}
+    ordered = [opcode for opcode in OPCODES.values() if opcode.ordered]
+    assert len(ordered) == 11 and all(opcode.shape is Shape.SWITCH for opcode in ordered)
     assert not BY_NAME["switch_hp"].ordered and not BY_NAME["switch_section"].ordered
-    for o in OPCODES.values():
-        if o.resume:
-            assert o.length_of({}) == o.size
+    for opcode in OPCODES.values():
+        if opcode.resume:
+            assert opcode.length_of({}) == opcode.size
 
 
 @pytest.mark.parametrize(
-    ("shape", "subs", "n"),
+    ("shape", "subs", "count"),
     [
         (Shape.SWITCH, [1, 1, 2], 2),
         (Shape.SWITCH, [], 0),
@@ -82,12 +84,12 @@ def test_flags():
         (Shape.ZONE, [1, 1], None),
     ],
 )
-def test_derived_count(shape, subs, n):
-    assert opcodes.derived_count(shape, subs) == n
+def test_derived_count(shape, subs, count):
+    assert opcodes.derived_count(shape, subs) == count
 
 
 def test_marker_sub():
-    assert [opcodes.marker_sub(Shape.RANDOM, 1, k) for k in range(3)] == [1, 2, 3]
+    assert [opcodes.marker_sub(Shape.RANDOM, 1, index) for index in range(3)] == [1, 2, 3]
     assert opcodes.marker_sub(Shape.SWITCH, 2, 5) == 2
 
 
@@ -119,18 +121,18 @@ def hexed(*parts):
 
 
 def reader(raw):
-    def read(pc):
-        if not 0 <= pc - BASE < len(raw):
-            raise Unmapped(f"0x{pc:08X}")
-        return raw[pc - BASE]
+    def read(address):
+        if not 0 <= address - BASE < len(raw):
+            raise Unmapped(f"0x{address:08X}")
+        return raw[address - BASE]
 
     return read
 
 
 def count(nodes):
     """Instructions the bytes of these nodes hold: a block is its opener, markers and close."""
-    found = [n for n in ir.walk(nodes) if not isinstance(n, ir.Arm)]
-    return sum(1 if isinstance(n, ir.Insn) else 2 + len(n.arms) for n in found)
+    found = [node for node in ir.walk(nodes) if not isinstance(node, ir.Arm)]
+    return sum(1 if isinstance(node, ir.Insn) else 2 + len(node.arms) for node in found)
 
 
 SHAPES = {
@@ -196,10 +198,10 @@ def test_shape(shape):
 
 
 def test_count_follows_arms():
-    sw = blk("switch_hp", arms=[arm(1, case=5)])
-    assert encode(sw)[2] == 1 and sw.count == 1
-    sw.arms += [arm(1, case=9), arm(2)]
-    assert encode(sw)[2] == 2 and sw.count == 2  # a default is no case
+    switch_node = blk("switch_hp", arms=[arm(1, case=5)])
+    assert encode(switch_node)[2] == 1 and switch_node.count == 1
+    switch_node.arms += [arm(1, case=9), arm(2)]
+    assert encode(switch_node)[2] == 2 and switch_node.count == 2  # a default is no case
     rnd = blk("random", arms=[arm(1, weight=8)] * 3)
     assert encode(rnd)[:3] == b"\x80\x00\x03"
     buckets = blk("switch_range", arms=[arm(1)] * 4)
@@ -236,12 +238,12 @@ def test_signed_and_wide_operands():
 
 def test_duplicate_names():
     end = [ins("end", kind=0)]
-    p = ir.Program(1, BASE, [ir.Routine("a", end), ir.Table("a", [])])
+    program = ir.Program(1, BASE, [ir.Routine("a", end), ir.Table("a", [])])
     with pytest.raises(AssembleError, match="names two things"):
-        asm.assemble(p)
-    d = ir.Program(1, BASE, [ir.Data("a", b"12", {"a": 0, "b": 1}), ir.Table("b", [])])
+        asm.assemble(program)
+    data_program = ir.Program(1, BASE, [ir.Data("a", b"12", {"a": 0, "b": 1}), ir.Table("b", [])])
     with pytest.raises(AssembleError, match="names two things"):
-        asm.assemble(d)
+        asm.assemble(data_program)
 
 
 def test_render_shapes():
@@ -299,16 +301,16 @@ def test_render_bytes_and_empty():
 
 
 def test_edit_that_outgrows():
-    p = ir.Program(
+    program = ir.Program(
         1, BASE, [ir.Routine("a", [ins("end", kind=0)], va=BASE), ir.Table("t", [], BASE + 2)]
     )
-    assert asm.assemble(p).data == b"\xff\x00"
-    p.items[0].body.append(ins("wait", frames=1))
-    img = asm.assemble(p)  # it no longer fits its place, so it moves after the list
+    assert asm.assemble(program).data == b"\xff\x00"
+    program.items[0].body.append(ins("wait", frames=1))
+    img = asm.assemble(program)  # it no longer fits its place, so it moves after the list
     assert img.items["a"] == (8, 4) and img.data == bytes(8) + b"\xff\x00\x48\x01"
-    p.items[0].body.pop()
-    p.items.append(ir.Routine("fresh", [ins("end", kind=1)]))
-    img = asm.assemble(p)
+    program.items[0].body.pop()
+    program.items.append(ir.Routine("fresh", [ins("end", kind=1)]))
+    img = asm.assemble(program)
     off = img.items["fresh"][0]
     assert off % 8 == 0 and off > 0 and img.data[off : off + 2] == b"\xff\x01"
 
@@ -334,30 +336,32 @@ class Synth:
         return self
 
     def build(self):
-        at, pos = {}, 0
+        addresses, pos = {}, 0
         for name, payload in self.chunks:
             pos = -(-pos // 8) * 8
-            at[name] = DATA + pos
+            addresses[name] = DATA + pos
             pos += len(payload) if isinstance(payload, bytes) else 4 * len(payload)
         size = -(-pos // 8) * 8
         data = bytearray(size)
 
-        def word(w):
-            if isinstance(w, int):
-                return w
-            name, _, off = w.partition("+")
-            return (DATA + size if name == "bss" else at[name]) + int(off or "0", 0)
+        def word(payload_item):
+            if isinstance(payload_item, int):
+                return payload_item
+            name, _, off = payload_item.partition("+")
+            return (DATA + size if name == "bss" else addresses[name]) + int(off or "0", 0)
 
         for name, payload in self.chunks:
             if not isinstance(payload, bytes):
-                payload = b"".join(struct.pack("<I", word(w)) for w in payload)
-            data[at[name] - DATA : at[name] - DATA + len(payload)] = payload
-        return overlay(bytes(data)), at
+                payload = b"".join(
+                    struct.pack("<I", word(payload_item)) for payload_item in payload
+                )
+            data[addresses[name] - DATA : addresses[name] - DATA + len(payload)] = payload
+        return overlay(bytes(data)), addresses
 
 
 def header(**fields):
     """The 15 pointer fields of a header, by slot name."""
-    return [fields.get(s.name, 0) for s in opcodes.SLOTS]
+    return [fields.get(synth.name, 0) for synth in opcodes.SLOTS]
 
 
 class Fake(script.Scripts):
@@ -367,7 +371,8 @@ class Fake(script.Scripts):
         self.species = next(iter(rows))
         self._open(ovl, ovl)
         self.table = {
-            r: v if isinstance(v, dict) else dict.fromkeys(range(17), v) for r, v in rows.items()
+            row: value if isinstance(value, dict) else dict.fromkeys(range(17), value)
+            for row, value in rows.items()
         }
         self.__dict__["rows"] = tuple(rows)
 
@@ -387,19 +392,19 @@ ROUTINES = {
 
 
 def world():
-    s = Synth()
+    synth = Synth()
     for name, code in ROUTINES.items():
-        s.add(name, code)
-    s.add("arr", bytes([1, 2, 3, 0, 0, 0, 0, 0]))
-    s.add("arr5a", struct.pack(">4H", 1, 2, 0, 0))
-    s.add("arr5b", struct.pack(">4H", 3, 0, 0, 0))
-    s.add("rec", bytes(range(16)))
-    s.add("base_l", ["main", "other"])
-    s.add("call_l", ["callee", 0])
-    s.add("walk_l", ["arr", "step", "arrive", "bss+8"])
-    s.add("int10_l", ["intr", 0])
-    s.add("stages_l", ["arr5a", "arr5b"])
-    s.add("pick_l", ["rec", 0])
+        synth.add(name, code)
+    synth.add("arr", bytes([1, 2, 3, 0, 0, 0, 0, 0]))
+    synth.add("arr5a", struct.pack(">4H", 1, 2, 0, 0))
+    synth.add("arr5b", struct.pack(">4H", 3, 0, 0, 0))
+    synth.add("rec", bytes(range(16)))
+    synth.add("base_l", ["main", "other"])
+    synth.add("call_l", ["callee", 0])
+    synth.add("walk_l", ["arr", "step", "arrive", "bss+8"])
+    synth.add("int10_l", ["intr", 0])
+    synth.add("stages_l", ["arr5a", "arr5b"])
+    synth.add("pick_l", ["rec", 0])
     fields = header(
         base="base_l",
         call="call_l",
@@ -408,147 +413,165 @@ def world():
         stages="stages_l",
         pick="pick_l",
     )
-    s.add("header", fields).add("floats", FLOAT * 4)
-    ovl, at = s.build()
-    return Fake(ovl, {1: at["header"]}), at
+    synth.add("header", fields).add("floats", FLOAT * 4)
+    ovl, addresses = synth.build()
+    return Fake(ovl, {1: addresses["header"]}), addresses
 
 
 def test_lift_items():
-    sc, at = world()
-    p = lift.lift(sc)
-    kinds = [type(i).__name__ for i in p.items]
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    kinds = [type(item).__name__ for item in program.items]
     assert kinds == ["Routine"] * 6 + ["Data"] + ["Table"] * 6 + ["Header"]
-    assert (p.base, p.end) == (at["main"], at["header"] + 60)
-    assert p.sha1 == hashlib.sha1(sc.ovl.read(p.base, p.end - p.base)).hexdigest()
-    names = [i.name for i in p.items if not isinstance(i, ir.Blob)]
+    assert (program.base, program.end) == (addresses["main"], addresses["header"] + 60)
+    assert (
+        program.sha1
+        == hashlib.sha1(scripts.ovl.read(program.base, program.end - program.base)).hexdigest()
+    )
+    names = [item.name for item in program.items if not isinstance(item, ir.Blob)]
     assert names[:6] == ["base_0", "base_1", "call_0", "walk_1", "walk_2", "int_0x10_0"]
-    data = p.item("walk_0")
-    assert isinstance(data, ir.Data) and data.va == at["arr"] and len(data.data) == 40
+    data = program.item("walk_0")
+    assert isinstance(data, ir.Data) and data.va == addresses["arr"] and len(data.data) == 40
     assert data.labels == {"walk_0": 0, "stages_0": 8, "stages_1": 16, "pick_0": 24}
-    walk = p.item("walk_l")
+    walk = program.item("walk_l")
     assert isinstance(walk, ir.Table)
-    assert walk.slots == ["walk_0", "walk_1", "walk_2", ir.External(sc.ovl.bss.start + 8)]
-    assert p.item("call_l").slots == ["call_0", None]
-    h = p.headers()[0]
-    assert h.variants == tuple(range(17)) and h.va == at["header"]
-    assert h.fields[:3] == ["base_l", "call_l", "walk_l"] and h.fields[5] == "stages_l"
-    assert h.fields[4] is None and len(h.fields) == 15
+    assert walk.slots == ["walk_0", "walk_1", "walk_2", ir.External(scripts.ovl.bss.start + 8)]
+    assert program.item("call_l").slots == ["call_0", None]
+    row_header = program.headers()[0]
+    assert row_header.variants == tuple(range(17)) and row_header.va == addresses["header"]
+    assert (
+        row_header.fields[:3] == ["base_l", "call_l", "walk_l"]
+        and row_header.fields[5] == "stages_l"
+    )
+    assert row_header.fields[4] is None and len(row_header.fields) == 15
 
 
 def test_lift_tail_and_ids():
-    sc, at = world()
-    p = lift.lift(sc)
-    main, other = p.routines()[:2]
-    assert main.tail == bytes(4) and main.va == at["main"]
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    main, other = program.routines()[:2]
+    assert main.tail == bytes(4) and main.va == addresses["main"]
     assert other.tail == b"\x12\x34"
     first = main.body[0]
-    assert isinstance(first, ir.Block) and first.id == f"1:{at['main']:08X}"
-    assert first.close == at["main"] + 2 + 4 + 2 + 2 and first.pc == at["main"]
-    assert [a.id for a in first.arms] == [f"1:{at['main'] + 6:08X}"]
-    ids = [n.id for n in p.nodes()]
+    assert isinstance(first, ir.Block) and first.id == f"1:{addresses['main']:08X}"
+    assert first.close == addresses["main"] + 2 + 4 + 2 + 2 and first.pc == addresses["main"]
+    assert [arm.id for arm in first.arms] == [f"1:{addresses['main'] + 6:08X}"]
+    ids = [node.id for node in program.nodes()]
     assert len(ids) == len(set(ids))
-    assert [n.id for n in lift.lift(sc).nodes()] == ids
+    assert [node.id for node in lift.lift(scripts).nodes()] == ids
 
 
 def test_assemble_identity():
-    sc, at = world()
-    p = lift.lift(sc)
-    img = asm.assemble(p)
-    assert img.data == sc.ovl.read(p.base, p.end - p.base)
-    assert img.headers == {at["header"]: at["header"] - p.base}
-    assert img.items["h0"] == (at["header"] - p.base, 60)
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    img = asm.assemble(program)
+    assert img.data == scripts.ovl.read(program.base, program.end - program.base)
+    assert img.headers == {addresses["header"]: addresses["header"] - program.base}
+    assert img.items["h0"] == (addresses["header"] - program.base, 60)
     walk = img.items["walk_l"][0]
     assert walk in img.relocs and walk + 12 not in img.relocs  # the bss word is no relocation
     assert len(img.relocs) == 10 + 6  # the lists' names, the header's fields
-    moved = img.at(MOVED)
-    delta = MOVED - p.base
+    moved = img.placed_at(MOVED)
+    delta = MOVED - program.base
     for off in img.relocs:
         assert (
             struct.unpack_from("<I", moved, off)[0]
             == struct.unpack_from("<I", img.data, off)[0] + delta
         )
     assert moved[walk + 12 : walk + 16] == img.data[walk + 12 : walk + 16]
-    again = asm.assemble(p, MOVED)
-    assert again.data == moved and again.base == MOVED and again.at(p.base) == img.data
+    again = asm.assemble(program, MOVED)
+    assert again.data == moved and again.base == MOVED and again.placed_at(program.base) == img.data
 
 
 def test_image_decodes_where_it_moves():
-    sc, at = world()
-    img = asm.assemble(lift.lift(sc))
-    mem = Image(img.at(MOVED), MOVED)
-    window = range(sc.ovl.text.stop, MOVED + len(img.data))
-    h = script.Header.read(
-        mem, MOVED + img.headers[at["header"]], window, range(MOVED, MOVED + len(img.data))
+    scripts, addresses = world()
+    img = asm.assemble(lift.lift(scripts))
+    mem = Image(img.placed_at(MOVED), MOVED)
+    window = range(scripts.ovl.text.stop, MOVED + len(img.data))
+    row_header = script.Header.read(
+        mem, MOVED + img.headers[addresses["header"]], window, range(MOVED, MOVED + len(img.data))
     )
-    lst = script.disassemble(Space([mem, sc.ovl]).u8, h)
-    want = sc.listing(at["header"])
-    assert len(lst.routines) == len(want.routines) == 6
-    assert all(r.clean for r in lst.routines.values())
-    assert lst.stats().instructions == want.stats().instructions
-    assert h.fields[0] == MOVED + img.items["base_l"][0]
+    listing = script.disassemble(Space([mem, scripts.ovl]).u8, row_header)
+    want = scripts.listing(addresses["header"])
+    assert len(listing.routines) == len(want.routines) == 6
+    assert all(routine.clean for routine in listing.routines.values())
+    assert listing.stats().instructions == want.stats().instructions
+    assert row_header.fields[0] == MOVED + img.items["base_l"][0]
     again = script.Header.read(
-        Space([mem, sc.ovl]).u8, h.va, window, range(MOVED, MOVED + len(img.data))
+        Space([mem, scripts.ovl]).u8, row_header.va, window, range(MOVED, MOVED + len(img.data))
     )
-    assert again == h
+    assert again == row_header
     with pytest.raises(ValueError, match="window"):
         script.Header.read(mem, MOVED)
 
 
 def test_origin_and_nodes():
-    sc, at = world()
-    p = lift.lift(sc)
-    img = asm.assemble(p)
-    assert all(off == pc - p.base for pc, off in img.origin.items())
-    for n in p.nodes():
-        off, length = img.nodes[n.id]
-        assert off == n.pc - p.base
-        if isinstance(n, ir.Insn):
-            assert length == n.length
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    img = asm.assemble(program)
+    assert all(off == pc - program.base for pc, off in img.origin.items())
+    for node in program.nodes():
+        off, length = img.nodes[node.id]
+        assert off == node.pc - program.base
+        if isinstance(node, ir.Insn):
+            assert length == node.length
     closes = {
-        n.close - p.base for r in p.routines() for n in ir.walk(r.body) if isinstance(n, ir.Block)
+        node.close - program.base
+        for routine in program.routines()
+        for node in ir.walk(routine.body)
+        if isinstance(node, ir.Block)
     }
     assert closes <= set(img.origin.values())
 
 
 def test_lookups():
-    sc, at = world()
-    p = lift.lift(sc)
-    main = at["main"]
-    (found,) = p.at(main + 2)
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    main = addresses["main"]
+    (found,) = program.starting_at(main + 2)
     assert isinstance(found, ir.Insn) and found.op.name == "enter"
-    assert p.ending_at(main + 2 + 4) is found
-    (marker,) = p.at(main + 6)
+    assert program.ending_at(main + 2 + 4) is found
+    (marker,) = program.starting_at(main + 6)
     assert isinstance(marker, ir.Arm) and marker.sub == 1
-    close = p.routines()[0].body[0].close
-    (block,) = p.at(close)
+    close = program.routines()[0].body[0].close
+    (block,) = program.starting_at(close)
     assert isinstance(block, ir.Block) and block.close == close
     walk_pc = main + 6 + 2 + 2 + 2
-    (walk,) = p.at(walk_pc)
-    assert walk.op.name == "walk" and p.ending_at(walk_pc + 6) is walk
-    assert p.ending_at(walk_pc + 5) is None and p.at(main + 1) == ()
-    assert p.fresh() == "n0"
-    p.routines()[0].body.append(ir.Insn(BY_NAME["wait"], {"frames": 1}, "n7"))
-    assert p.fresh() == "n8"
+    (walk,) = program.starting_at(walk_pc)
+    assert walk.op.name == "walk" and program.ending_at(walk_pc + 6) is walk
+    assert program.ending_at(walk_pc + 5) is None and program.starting_at(main + 1) == ()
+    assert program.fresh() == "n0"
+    program.routines()[0].body.append(ir.Insn(BY_NAME["wait"], {"frames": 1}, "n7"))
+    assert program.fresh() == "n8"
 
 
 def test_reach_and_entry():
-    sc, at = world()
-    p = lift.lift(sc)
-    h = p.headers()[0]
-    assert p.entry(h, Ref("call", 1, 0)) == "call_0"
-    assert p.entry(h, Ref("call", 1, 1)) is None and p.entry(h, Ref("call", 1, 9)) is None
-    assert p.entry(h, Ref("call", 40, 0)) is None and p.entry(h, Ref("walk", 2, 3)) is None
-    reach = p.reach()
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    row_header = program.headers()[0]
+    assert program.entry(row_header, Ref("call", 1, 0)) == "call_0"
+    assert (
+        program.entry(row_header, Ref("call", 1, 1)) is None
+        and program.entry(row_header, Ref("call", 1, 9)) is None
+    )
+    assert (
+        program.entry(row_header, Ref("call", 40, 0)) is None
+        and program.entry(row_header, Ref("walk", 2, 3)) is None
+    )
+    reach = program.reach()
     assert reach["base_0"] == ("h0",) and reach["walk_2"] == ("h0",)
-    assert set(reach) == {r.name for r in p.routines()}
+    assert set(reach) == {routine.name for routine in program.routines()}
 
 
 def test_render():
-    sc, at = world()
-    p = lift.lift(sc)
-    lines = source.render(p)
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    lines = source.render(program)
     text = "\n".join(line.text for line in lines)
-    assert lines[0].text == f"row 1 at 0x{p.base:08X} end 0x{p.end:08X} sha1 {p.sha1}"
+    assert (
+        lines[0].text
+        == f"row 1 at 0x{program.base:08X} end 0x{program.end:08X} sha1 {program.sha1}"
+    )
     assert [line.text for line in lines[1:9]] == [
         "routine base_0",
         "  if_latch",
@@ -559,7 +582,7 @@ def test_render():
         "  goto 1",
         "  tail 00 00 00 00",
     ]
-    assert text == "\n".join(line.text for line in source.render(p))
+    assert text == "\n".join(line.text for line in source.render(program))
     assert "table walk_l: walk_0 walk_1 walk_2 extern 0x" in text
     assert "table call_l: call_0 -" in text
     assert "  tail 12 34" in text
@@ -570,24 +593,24 @@ def test_render():
 
 
 def test_render_lines():
-    sc, at = world()
-    p = lift.lift(sc)
-    lines = source.render(p)
+    scripts, addresses = world()
+    program = lift.lift(scripts)
+    lines = source.render(program)
     by_text = {line.text.strip(): line for line in lines if line.node}
     assert by_text["if_latch"].kind == "condition" and by_text["if_latch"].depth == 1
-    assert by_text["else"].kind == "condition" and by_text["else"].pc == at["main"] + 6
+    assert by_text["else"].kind == "condition" and by_text["else"].pc == addresses["main"] + 6
     assert by_text["enter 0 1 0"].kind == "action"
     assert by_text["call 0"].kind == "flow"
-    assert by_text["call 0"].target == p.item("call_0").body[0].id
-    assert by_text["walk 0 1 0 1 2"].target == p.item("walk_1").body[0].id
-    assert by_text["goto 1"].target == p.item("base_1").body[0].id
+    assert by_text["call 0"].target == program.item("call_0").body[0].id
+    assert by_text["walk 0 1 0 1 2"].target == program.item("walk_1").body[0].id
+    assert by_text["goto 1"].target == program.item("base_1").body[0].id
     assert by_text["walk_next"].kind == "state" and by_text["walk_next"].target is None
     assert by_text["end walk_step"].kind == "flow"
     assert {line.kind for line in lines if line.node is None} == {"structure", "data"}
-    assert lines[1].pc == at["main"] and lines[1].depth == 0
-    assert [line.target for line in source.render(p, "h0")] == [line.target for line in lines]
+    assert lines[1].pc == addresses["main"] and lines[1].depth == 0
+    assert [line.target for line in source.render(program, "h0")] == [line.target for line in lines]
     with pytest.raises(KeyError):
-        source.render(p, "h9")
+        source.render(program, "h9")
 
 
 def test_nested_random():
@@ -595,17 +618,17 @@ def test_nested_random():
         "800002", "800110", "85000205", "800110", "05000100", "800210", "05000200", "80ff",
         "800210", "05000300", "80ff", "ff00",
     )  # fmt: skip
-    s = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
-    ovl, at = s.build()
-    p = lift.lift(Fake(ovl, {1: at["header"]}))
-    outer, end = p.routines()[0].body
+    synth = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
+    ovl, addresses = synth.build()
+    program = lift.lift(Fake(ovl, {1: addresses["header"]}))
+    outer, end = program.routines()[0].body
     assert isinstance(outer, ir.Block) and outer.op.name == "random" and len(outer.arms) == 2
     inner = outer.arms[0].body[0]
     assert isinstance(inner, ir.Block) and inner.op.name == "random_shifted"
     assert inner.args == {"shift": 5} and len(inner.arms) == 2
     assert inner.arms[1].args == {"weight": 16} and outer.arms[1].body[0].args["sub"] == 3
     assert end.op.name == "end"
-    assert asm.assemble(p).data == ovl.read(p.base, p.end - p.base)
+    assert asm.assemble(program).data == ovl.read(program.base, program.end - program.base)
 
 
 @pytest.mark.parametrize(
@@ -617,74 +640,92 @@ def test_nested_random():
     ],
 )
 def test_lift_refuses_unbalanced(code):
-    s = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
-    ovl, at = s.build()
+    synth = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
+    ovl, addresses = synth.build()
     with pytest.raises(ValueError):
-        lift.lift(Fake(ovl, {1: at["header"]}))
+        lift.lift(Fake(ovl, {1: addresses["header"]}))
 
 
 def test_lift_count_mismatch():
     code = hexed("800005", "800110", "05000100", "80ff", "ff00")  # n says 5, one branch
-    s = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
-    ovl, at = s.build()
+    synth = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
+    ovl, addresses = synth.build()
     with pytest.raises(lift.LiftError, match="counts 5, not 1"):
-        lift.lift(Fake(ovl, {1: at["header"]}))
+        lift.lift(Fake(ovl, {1: addresses["header"]}))
 
 
 def test_siblings_fence_each_other():
-    s = Synth().add("r1", hexed("ff00"))
-    s.add("r2", hexed("ff00")).add("l2", ["r2"]).add("h2", header(base="l2")).add("f2", FLOAT)
-    s.add("l1", ["r1"]).add("h1", header(base="l1")).add("f1", FLOAT)
-    ovl, at = s.build()
-    sc = Fake(ovl, {1: at["h1"], 2: at["h2"]})
-    one, two = lift.lift(sc, 1), lift.lift(sc, 2)
-    assert [type(i).__name__ for i in one.items] == ["Routine", "Blob", "Table", "Header"]
-    assert [type(i).__name__ for i in two.items] == ["Routine", "Table", "Header"]
+    synth = Synth().add("r1", hexed("ff00"))
+    synth.add("r2", hexed("ff00")).add("l2", ["r2"]).add("h2", header(base="l2")).add("f2", FLOAT)
+    synth.add("l1", ["r1"]).add("h1", header(base="l1")).add("f1", FLOAT)
+    ovl, addresses = synth.build()
+    scripts = Fake(ovl, {1: addresses["h1"], 2: addresses["h2"]})
+    one, two = lift.lift(scripts, 1), lift.lift(scripts, 2)
+    assert [type(item).__name__ for item in one.items] == ["Routine", "Blob", "Table", "Header"]
+    assert [type(item).__name__ for item in two.items] == ["Routine", "Table", "Header"]
     blob = one.items[1]
-    assert isinstance(blob, ir.Blob) and blob.va == at["r2"]
-    assert len(blob.data) == at["l1"] - at["r2"]  # the sibling's items, kept as they are
+    assert isinstance(blob, ir.Blob) and blob.va == addresses["r2"]
+    assert (
+        len(blob.data) == addresses["l1"] - addresses["r2"]
+    )  # the sibling's items, kept as they are
     assert one.routines()[0].tail == bytes(6)  # and bounding the routine before them
     for prog in (one, two):
         assert asm.assemble(prog).data == ovl.read(prog.base, prog.end - prog.base)
-    assert set(lift.lift_all(sc)) == {1, 2}
+    assert set(lift.lift_all(scripts)) == {1, 2}
     with pytest.raises(ValueError, match="does not serve"):
-        lift.lift(sc, 3)
+        lift.lift(scripts, 3)
 
 
 def test_floats_after_inner_header():
-    s = Synth()
-    s.add("ra", hexed("ff00")).add("la", ["ra"]).add("ha", header(base="la")).add(
+    synth = Synth()
+    synth.add("ra", hexed("ff00")).add("la", ["ra"]).add("ha", header(base="la")).add(
         "floats", FLOAT * 3
     )
-    s.add("rb", hexed("ff01")).add("lb", ["rb"]).add("hb", header(base="lb")).add("last", FLOAT * 4)
-    ovl, at = s.build()
-    rows = {1: {**dict.fromkeys(range(5), at["ha"]), **dict.fromkeys(range(5, 17), at["hb"])}}
-    p = lift.lift(Fake(ovl, rows))
-    blobs = [i for i in p.items if isinstance(i, ir.Blob)]
-    assert [b.data for b in blobs] == [bytes(4) + FLOAT * 3 + bytes(4)]
-    assert p.end == at["hb"] + 60  # the floats after the last header are not carried
-    assert [h.variants for h in p.headers()] == [tuple(range(5)), tuple(range(5, 17))]
-    assert [h.name for h in p.headers()] == ["h0", "h1"]
-    assert p.item("h1_base_0").va == at["rb"] and p.item("h1_base_l").va == at["lb"]
-    assert asm.assemble(p).data == ovl.read(p.base, p.end - p.base)
-    heads = [line.text for line in source.render(p) if line.node is None]
+    synth.add("rb", hexed("ff01")).add("lb", ["rb"]).add("hb", header(base="lb")).add(
+        "last", FLOAT * 4
+    )
+    ovl, addresses = synth.build()
+    rows = {
+        1: {
+            **dict.fromkeys(range(5), addresses["ha"]),
+            **dict.fromkeys(range(5, 17), addresses["hb"]),
+        }
+    }
+    program = lift.lift(Fake(ovl, rows))
+    blobs = [item for item in program.items if isinstance(item, ir.Blob)]
+    assert [blob.data for blob in blobs] == [bytes(4) + FLOAT * 3 + bytes(4)]
+    assert program.end == addresses["hb"] + 60  # the floats after the last header are not carried
+    assert [row_header.variants for row_header in program.headers()] == [
+        tuple(range(5)),
+        tuple(range(5, 17)),
+    ]
+    assert [row_header.name for row_header in program.headers()] == ["h0", "h1"]
+    assert (
+        program.item("h1_base_0").va == addresses["rb"]
+        and program.item("h1_base_l").va == addresses["lb"]
+    )
+    assert asm.assemble(program).data == ovl.read(program.base, program.end - program.base)
+    heads = [line.text for line in source.render(program) if line.node is None]
     assert "header h0 variants 0-4" in heads and "header h1 variants 5-16" in heads
 
 
 def test_shared_lists_and_externals():
-    s = Synth().add("main", hexed("ff00")).add("base_l", ["main", "bss+0x10"])
-    s.add("header", header(base="base_l", int_0x10="base_l", node="bss+0x20")).add("f", FLOAT)
-    ovl, at = s.build()
-    p = lift.lift(Fake(ovl, {1: at["header"]}))
-    (table,) = [i for i in p.items if isinstance(i, ir.Table)]
+    synth = Synth().add("main", hexed("ff00")).add("base_l", ["main", "bss+0x10"])
+    synth.add("header", header(base="base_l", int_0x10="base_l", node="bss+0x20")).add("f", FLOAT)
+    ovl, addresses = synth.build()
+    program = lift.lift(Fake(ovl, {1: addresses["header"]}))
+    (table,) = [item for item in program.items if isinstance(item, ir.Table)]
     assert table.slots == ["base_0", ir.External(ovl.bss.start + 0x10)]
-    h = p.headers()[0]
-    assert h.fields[0] == h.fields[3] == "base_l"
-    assert h.fields[12] == ir.External(ovl.bss.start + 0x20)
-    img = asm.assemble(p)
+    row_header = program.headers()[0]
+    assert row_header.fields[0] == row_header.fields[3] == "base_l"
+    assert row_header.fields[12] == ir.External(ovl.bss.start + 0x20)
+    img = asm.assemble(program)
     assert len(img.relocs) == 1 + 2  # the list's one name, the header's two list fields
-    ext = img.items["h0"][0] + 4 * 12
-    assert img.at(MOVED)[ext : ext + 4] == img.data[ext : ext + 4]
+    external_address = img.items["h0"][0] + 4 * 12
+    assert (
+        img.placed_at(MOVED)[external_address : external_address + 4]
+        == img.data[external_address : external_address + 4]
+    )
 
 
 # ---- the game
@@ -694,77 +735,99 @@ def test_shared_lists_and_externals():
 def rows(game):
     """Every species row of every overlay, lifted: {em: (Scripts, {row: Program})}."""
     out = {}
-    for em in EM_SPECIES:
-        sc = script.Scripts(game, em)
-        out[em] = (sc, lift.lift_all(sc))
+    for species in EM_SPECIES:
+        scripts = script.Scripts(game, species)
+        out[species] = (scripts, lift.lift_all(scripts))
     return out
 
 
-def region(sc, p):
-    return sc.ovl.read(p.base, p.end - p.base)
+def region(scripts, program):
+    return scripts.ovl.read(program.base, program.end - program.base)
 
 
 def test_game_rows(rows):
-    progs = [(sc, p) for sc, ps in rows.values() for p in ps.values()]
-    assert len(progs) == 42 and Counter(p.row for _, p in progs)[75] == 1
-    assert sum(len(rows[em][1][em].headers()) for em in EM_SPECIES) == 39
-    for sc, p in progs:
-        img = asm.assemble(p)
-        assert img.data == region(sc, p), (sc.species, p.row)
-        assert hashlib.sha256(img.data).digest() == hashlib.sha256(region(sc, p)).digest()
-        assert p.sha1 == hashlib.sha1(img.data).hexdigest()
+    progs = [
+        (scripts, program) for scripts, programs in rows.values() for program in programs.values()
+    ]
+    assert len(progs) == 42 and Counter(program.row for _, program in progs)[75] == 1
+    assert sum(len(rows[species][1][species].headers()) for species in EM_SPECIES) == 39
+    for scripts, program in progs:
+        img = asm.assemble(program)
+        assert img.data == region(scripts, program), (scripts.species, program.row)
+        assert (
+            hashlib.sha256(img.data).digest() == hashlib.sha256(region(scripts, program)).digest()
+        )
+        assert program.sha1 == hashlib.sha1(img.data).hexdigest()
 
 
 def test_game_externals(rows):
     fields = words = 0
-    for _, ps in rows.values():
-        for p in ps.values():
-            fields += sum(isinstance(e, ir.External) for h in p.headers() for e in h.fields)
-            tables = [t for t in p.items if isinstance(t, ir.Table)]
-            words += sum(isinstance(e, ir.External) for t in tables for e in t.slots)
+    for _, programs in rows.values():
+        for program in programs.values():
+            fields += sum(
+                isinstance(external_word, ir.External)
+                for row_header in program.headers()
+                for external_word in row_header.fields
+            )
+            tables = [table for table in program.items if isinstance(table, ir.Table)]
+            words += sum(
+                isinstance(external_word, ir.External)
+                for table in tables
+                for external_word in table.slots
+            )
     assert (fields, words) == (263, 11)
 
 
 def test_game_relocs(rows):
-    for sc, ps in rows.values():
-        for p in ps.values():
-            img = asm.assemble(p)
-            inside = range(p.base, p.end)
+    for scripts, programs in rows.values():
+        for program in programs.values():
+            img = asm.assemble(program)
+            inside = range(program.base, program.end)
             want = set()
-            for h in p.headers():
-                dh = sc.header_in(h.va)
-                want |= {h.va - p.base + 4 * f for f, w in enumerate(dh.fields) if w in inside}
-                for f, words in dh.pointers.items():
-                    start = dh.fields[f] - p.base
-                    want |= {start + 4 * i for i, w in enumerate(words) if w in inside}
-            assert set(img.relocs) == want, (sc.species, p.row)
+            for row_header in program.headers():
+                decoded_header = scripts.header_in(row_header.va)
+                want |= {
+                    row_header.va - program.base + 4 * field
+                    for field, field_word in enumerate(decoded_header.fields)
+                    if field_word in inside
+                }
+                for field, words in decoded_header.pointers.items():
+                    start = decoded_header.fields[field] - program.base
+                    want |= {
+                        start + 4 * index
+                        for index, field_word in enumerate(words)
+                        if field_word in inside
+                    }
+            assert set(img.relocs) == want, (scripts.species, program.row)
             expect = bytearray(img.data)
             for off in img.relocs:
-                word = struct.unpack_from("<I", img.data, off)[0] - p.base + FAR
+                word = struct.unpack_from("<I", img.data, off)[0] - program.base + FAR
                 struct.pack_into("<I", expect, off, word)
-            assert img.at(FAR) == bytes(expect)  # every other word, an External too, is as it was
-            assert img.at(p.base) == img.data
-            assert asm.assemble(p, FAR).data == img.at(FAR)
+            assert img.placed_at(FAR) == bytes(
+                expect
+            )  # every other word, an External too, is as it was
+            assert img.placed_at(program.base) == img.data
+            assert asm.assemble(program, FAR).data == img.placed_at(FAR)
 
 
 def test_game_moved_image_decodes(rows):
     headers = routines = 0
-    for em in EM_SPECIES:
-        sc, ps = rows[em]
-        p = ps[em]
-        img = asm.assemble(p)
-        space = Space([Image(img.at(FAR), FAR), sc.ovl])
-        window = range(FAR, sc.ovl.bss.stop)
-        for h in p.headers():
+    for species in EM_SPECIES:
+        scripts, programs = rows[species]
+        program = programs[species]
+        img = asm.assemble(program)
+        space = Space([Image(img.placed_at(FAR), FAR), scripts.ovl])
+        window = range(FAR, scripts.ovl.bss.stop)
+        for row_header in program.headers():
             moved = script.Header.read(
-                space, FAR + img.headers[h.va], window, range(FAR, FAR + len(img.data))
+                space, FAR + img.headers[row_header.va], window, range(FAR, FAR + len(img.data))
             )
-            got, want = script.disassemble(space.u8, moved), sc.listing(h.va)
+            got, want = script.disassemble(space.u8, moved), scripts.listing(row_header.va)
             assert len(got.routines) == len(want.routines)
-            assert all(r.clean for r in got.routines.values())
+            assert all(routine.clean for routine in got.routines.values())
             assert got.stats().instructions == want.stats().instructions
-            sizes = [len(r.insns) for r in got.routines.values()]
-            assert sorted(sizes) == sorted(len(r.insns) for r in want.routines.values())
+            sizes = [len(routine.insns) for routine in got.routines.values()]
+            assert sorted(sizes) == sorted(len(routine.insns) for routine in want.routines.values())
             assert len(got.unresolved) == len(want.unresolved)
             headers += 1
             routines += len(got.routines)
@@ -772,99 +835,107 @@ def test_game_moved_image_decodes(rows):
 
 
 def test_game_origin(rows):
-    for em in EM_SPECIES:
-        sc, ps = rows[em]
-        p = ps[em]
-        img = asm.assemble(p)
+    for species in EM_SPECIES:
+        scripts, programs = rows[species]
+        program = programs[species]
+        img = asm.assemble(program)
         bounds = set()
-        for r in p.routines():
-            off, size = img.items[r.name]
-            pc = p.base + off
-            while pc < p.base + off + size - len(r.tail):
-                length = script.length(sc.mem.u8, pc)
+        for routine in program.routines():
+            off, size = img.items[routine.name]
+            pc = program.base + off
+            while pc < program.base + off + size - len(routine.tail):
+                length = script.length(scripts.mem.u8, pc)
                 bounds |= {pc, pc + length}
                 pc += length
         assert set(img.origin) == bounds
-        assert all(pc - p.base == off for pc, off in img.origin.items())
-        for n in p.nodes():
-            off, length = img.nodes[n.id]
-            assert off == n.pc - p.base
-            if isinstance(n, ir.Insn):
-                assert length == script.length(sc.mem.u8, n.pc)
+        assert all(pc - program.base == off for pc, off in img.origin.items())
+        for node in program.nodes():
+            off, length = img.nodes[node.id]
+            assert off == node.pc - program.base
+            if isinstance(node, ir.Insn):
+                assert length == script.length(scripts.mem.u8, node.pc)
 
 
 def test_game_tree(rows):
     nested = ordered = 0
-    for em in EM_SPECIES:
-        sc, ps = rows[em]
-        p = ps[em]
-        assert sum(count(r.body) for r in p.routines()) >= sc.stats().instructions
-        for r in p.routines():
-            for n in ir.walk(r.body):
-                if isinstance(n, ir.Block) and n.op.shape in opcodes.NUMBERED:
-                    assert all(a.sub == 1 for a in n.arms)
-                if isinstance(n, ir.Block) and n.op.ordered:
-                    cases = [next(iter(a.args.values())) for a in n.arms if a.sub == 1]
+    for species in EM_SPECIES:
+        scripts, programs = rows[species]
+        program = programs[species]
+        assert (
+            sum(count(routine.body) for routine in program.routines())
+            >= scripts.stats().instructions
+        )
+        for routine in program.routines():
+            for node in ir.walk(routine.body):
+                if isinstance(node, ir.Block) and node.op.shape in opcodes.NUMBERED:
+                    assert all(arm.sub == 1 for arm in node.arms)
+                if isinstance(node, ir.Block) and node.op.ordered:
+                    cases = [next(iter(arm.args.values())) for arm in node.arms if arm.sub == 1]
                     assert cases == sorted(cases)
                     ordered += 1
-            nested += len(inner_random(r.body, False))
+            nested += len(inner_random(routine.body, False))
     assert nested == 1 and ordered > 100  # em83 puts a random_shifted in a random
 
 
 def inner_random(nodes, inside):
     """The random_shifted blocks nested in a random's branch, whose markers they share."""
     out = []
-    for n in nodes:
-        if isinstance(n, ir.Block):
-            random = n.op.marker == 0x80
-            if n.op.name == "random_shifted" and inside:
-                out.append(n)
-            for part in [n.head, *(a.body for a in n.arms)]:
+    for node in nodes:
+        if isinstance(node, ir.Block):
+            random = node.op.marker == 0x80
+            if node.op.name == "random_shifted" and inside:
+                out.append(node)
+            for part in [node.head, *(arm.body for arm in node.arms)]:
                 out += inner_random(part, inside or random)
     return out
 
 
 def test_game_render(rows):
-    sc, ps = rows[75]
-    p = ps[75]
-    lines = source.render(p)
+    scripts, programs = rows[75]
+    program = programs[75]
+    lines = source.render(program)
     text = "\n".join(line.text for line in lines)
-    assert lines[0].text == f"row 75 at 0x{p.base:08X} end 0x{p.end:08X} sha1 {p.sha1}"
-    assert text.count("\nroutine ") == len(p.routines())
+    assert (
+        lines[0].text
+        == f"row 75 at 0x{program.base:08X} end 0x{program.end:08X} sha1 {program.sha1}"
+    )
+    assert text.count("\nroutine ") == len(program.routines())
     ids = [line.node for line in lines if line.node]
-    assert len(ids) == len(set(ids)) == sum(1 for _ in p.nodes())
+    assert len(ids) == len(set(ids)) == sum(1 for _ in program.nodes())
     assert any(line.target for line in lines) and text.count("\n") + 1 == len(lines)
-    assert source.render(p) == lines
+    assert source.render(program) == lines
     with pytest.raises(ValueError, match="does not serve"):
-        lift.lift(sc, 1)
+        lift.lift(scripts, 1)
 
 
 def test_game_row_split(rows):
-    sc, ps = rows[1]
-    assert sorted(ps) == [1, 11, 37, 41, 42, 49]
-    assert len(ps[1].headers()) == 7 and len(ps[11].headers()) == 8
-    assert (ps[1].base, ps[1].end) == (ps[11].base, ps[11].end)
-    assert ps[1].items != ps[11].items and ps[1].sha1 == ps[11].sha1
-    blobs = [i for i in ps[1].items if isinstance(i, ir.Blob)]
-    assert any(len(b.data) > 3000 for b in blobs)  # row 11's private items, inside row 1's span
+    scripts, programs = rows[1]
+    assert sorted(programs) == [1, 11, 37, 41, 42, 49]
+    assert len(programs[1].headers()) == 7 and len(programs[11].headers()) == 8
+    assert (programs[1].base, programs[1].end) == (programs[11].base, programs[11].end)
+    assert programs[1].items != programs[11].items and programs[1].sha1 == programs[11].sha1
+    blobs = [item for item in programs[1].items if isinstance(item, ir.Blob)]
+    assert any(
+        len(blob.data) > 3000 for blob in blobs
+    )  # row 11's private items, inside row 1's span
 
 
 def test_game_lookups(rows):
-    p = rows[75][1][75]
-    nodes = list(p.nodes())
-    resumes = [n for n in nodes if isinstance(n, ir.Insn) and n.op.resume]
+    program = rows[75][1][75]
+    nodes = list(program.nodes())
+    resumes = [node for node in nodes if isinstance(node, ir.Insn) and node.op.resume]
     assert len(resumes) > 100
-    for n in resumes:
-        assert p.ending_at(n.pc + n.length) is n
-    for n in nodes[::7]:
-        assert n in p.at(n.pc)
+    for node in resumes:
+        assert program.ending_at(node.pc + node.length) is node
+    for node in nodes[::7]:
+        assert node in program.starting_at(node.pc)
 
 
 def test_game_reach(rows):
-    sc, ps = rows[1]
-    p = ps[1]
-    reach = p.reach()
-    assert set(reach) == {r.name for r in p.routines()} and all(reach.values())
+    scripts, programs = rows[1]
+    program = programs[1]
+    reach = program.reach()
+    assert set(reach) == {routine.name for routine in program.routines()} and all(reach.values())
 
 
 def test_cli_source(game, capsys, tmp_path):

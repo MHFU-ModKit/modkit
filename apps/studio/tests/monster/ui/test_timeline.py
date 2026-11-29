@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from mhfu_port.manifest import AttackWindow
-from mhfu_studio.monster.panels.timeline import LANE_H, STRIP_TIP, TimelinePanel
+from mhfu_studio.monster.panels.timeline import LANE_HEIGHT, STRIP_TIP, TimelinePanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit, theme
@@ -14,17 +14,17 @@ from PySide6.QtTest import QTest
 LEFT = Qt.MouseButton.LeftButton
 
 
-def make(qtbot: Any, ws: MonsterWorkspace) -> TimelinePanel:
+def make(qtbot: Any, workspace: MonsterWorkspace) -> TimelinePanel:
     """Shown, and synced on every change as the window would."""
-    studio = Studio([ws])
-    p = TimelinePanel(ws, studio)
-    studio.listen(p.sync)
-    qtbot.addWidget(p)
-    p.resize(900, 320)
-    p.show()
-    qtbot.waitExposed(p)
-    p.sync()
-    return p
+    studio = Studio([workspace])
+    panel = TimelinePanel(workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    panel.resize(900, 320)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel.sync()
+    return panel
 
 
 @pytest.fixture
@@ -35,12 +35,14 @@ def panel(qtbot: Any, workspace: MonsterWorkspace) -> TimelinePanel:
 
 
 def test_empty(qtbot: Any, workspace: MonsterWorkspace) -> None:
-    p = make(qtbot, MonsterWorkspace())
-    assert p.empty.currentWidget() is p.no_scene and kit.missing_tips(p) == []
+    panel = make(qtbot, MonsterWorkspace())
+    assert panel.empty.currentWidget() is panel.no_scene and kit.missing_tips(panel) == []
     assert workspace.vp is not None
     workspace.vp.play_clip(None)
-    p = make(qtbot, workspace)
-    assert p.empty.currentWidget() is p.no_clip and p.pages.currentWidget() is p.empty
+    panel = make(qtbot, workspace)
+    assert (
+        panel.empty.currentWidget() is panel.no_clip and panel.pages.currentWidget() is panel.empty
+    )
 
 
 def test_loaded(panel: TimelinePanel) -> None:
@@ -55,61 +57,66 @@ def test_loaded(panel: TimelinePanel) -> None:
 
 def test_transport(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
     assert workspace.vp is not None
-    pb = workspace.vp.playback
+    playback = workspace.vp.playback
     panel.play.click()
-    assert pb.playing and panel.timer.isActive()
+    assert playback.playing and panel.timer.isActive()
     panel.play.click()
-    assert not pb.playing and not panel.timer.isActive()
+    assert not playback.playing and not panel.timer.isActive()
     panel.fwd.click()
-    assert pb.phase == pb.speed and panel.frame.text() == f"frame {pb.speed:.1f} / 10"
+    assert (
+        playback.phase == playback.speed
+        and panel.frame.text() == f"frame {playback.speed:.1f} / 10"
+    )
     panel.back.click()
     panel.rewind.click()
-    assert pb.phase == 0.0
+    assert playback.phase == 0.0
     panel.speed.setValue(1.5)
-    assert pb.speed == 1.5
+    assert playback.speed == 1.5
     panel.loop.click()
-    assert not pb.loop
+    assert not playback.loop
     panel.in_place.click()
     assert workspace.vp.strip_root
 
 
 def test_playback_ends_by_itself(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
     assert workspace.vp is not None
-    pb = workspace.vp.playback
-    pb.loop = False
+    playback = workspace.vp.playback
+    playback.loop = False
     panel.play.click()
     workspace.frame(1.0)
     panel._tick()
-    assert not pb.playing and not panel.timer.isActive()
+    assert not playback.playing and not panel.timer.isActive()
     assert panel.frame.text() == "frame 10.0 / 10"
 
 
 def test_scrub(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
     assert workspace.vp is not None
-    s = panel.strip
-    x = round(s.x_of(6.0))
-    QTest.mousePress(s, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(x, 10))
+    strip = panel.strip
+    x = round(strip.x_of(6.0))
+    QTest.mousePress(strip, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(x, 10))
     assert workspace.vp.playback.phase == pytest.approx(6.0, abs=0.2)
-    QTest.mouseMove(s, QPoint(round(s.x_of(3.0)), 10))
-    QTest.mouseRelease(s, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(round(s.x_of(3.0)), 10))
+    QTest.mouseMove(strip, QPoint(round(strip.x_of(3.0)), 10))
+    QTest.mouseRelease(
+        strip, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(round(strip.x_of(3.0)), 10)
+    )
     assert workspace.vp.frame == pytest.approx(3.0, abs=0.2)
-    QTest.mousePress(s, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(s.width() - 1, 10))
+    QTest.mousePress(strip, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(strip.width() - 1, 10))
     assert workspace.vp.playback.phase == 10.0, "a scrub stops at the clip's end"
 
 
 def test_markers_and_the_past_end(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
     workspace.select_pair(1, 4, "charge")
     panel.sync()
-    s = panel.strip
-    assert s.markers == workspace.markers and not panel.hint.isVisible()
-    never = [m for m in s.markers if m.unreachable]
-    assert [m.frame for m in never] == [40]
-    assert s.span > s.end == 10.0, "the strip runs on past the clip"
-    assert s.x_of(10.0) < s.x_of(40.0) <= s.width()
-    assert s.marker_at(s.x_of(40.0), 10) is never[0]
-    assert s.marker_at(s.x_of(40.0), 40) is None, "the legend row is not a marker"
+    strip = panel.strip
+    assert strip.markers == workspace.markers and not panel.hint.isVisible()
+    never = [marker for marker in strip.markers if marker.unreachable]
+    assert [marker.frame for marker in never] == [40]
+    assert strip.span > strip.end == 10.0, "the strip runs on past the clip"
+    assert strip.x_of(10.0) < strip.x_of(40.0) <= strip.width()
+    assert strip.marker_at(strip.x_of(40.0), 10) is never[0]
+    assert strip.marker_at(strip.x_of(40.0), 40) is None, "the legend row is not a marker"
     assert "hit check" in STRIP_TIP
-    s.grab()  # paints
+    strip.grab()  # paints
 
 
 def test_set_impact(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
@@ -135,25 +142,30 @@ def test_labels_read_in_a_light_theme(qtbot: Any, workspace: MonsterWorkspace) -
         workspace.play_slot(1)
         workspace.play_pause()
         workspace.select_pair(1, 4)
-        p = make(qtbot, workspace)
-        s = p.strip
-        mk = next(m for m in s.markers if not m.unreachable)
-        img = s.grab().toImage()
-        under = img.pixelColor(round(s.x_of(mk.frame) + 2), 4)  # the label's chip
+        panel = make(qtbot, workspace)
+        lane_strip = panel.strip
+        first_marker = next(marker for marker in lane_strip.markers if not marker.unreachable)
+        img = lane_strip.grab().toImage()
+        under = img.pixelColor(
+            round(lane_strip.x_of(first_marker.frame) + 2), 4
+        )  # the label's chip
         strip = theme.color(theme.current().view)
         assert under.lightnessF() < strip.lightnessF() - 0.2
     finally:
         theme.apply(theme.theme("Ember", True))
 
 
-def lane_drag(p: TimelinePanel, lane: int, a: float, b: float) -> None:
-    lanes = p.lanes
-    y = round((lane + 0.5) * LANE_H)
-    pa, pb = QPoint(round(lanes.x_of(a)), y), QPoint(round(lanes.x_of(b)), y)
-    QTest.mousePress(lanes, LEFT, Qt.KeyboardModifier.NoModifier, pa)
-    QTest.mouseMove(lanes, (pa + pb) / 2)
-    QTest.mouseMove(lanes, pb)
-    QTest.mouseRelease(lanes, LEFT, Qt.KeyboardModifier.NoModifier, pb)
+def lane_drag(panel: TimelinePanel, lane: int, start: float, end: float) -> None:
+    lanes = panel.lanes
+    y = round((lane + 0.5) * LANE_HEIGHT)
+    press_point, release_point = (
+        QPoint(round(lanes.x_of(start)), y),
+        QPoint(round(lanes.x_of(end)), y),
+    )
+    QTest.mousePress(lanes, LEFT, Qt.KeyboardModifier.NoModifier, press_point)
+    QTest.mouseMove(lanes, (press_point + release_point) / 2)
+    QTest.mouseMove(lanes, release_point)
+    QTest.mouseRelease(lanes, LEFT, Qt.KeyboardModifier.NoModifier, release_point)
 
 
 @pytest.fixture
@@ -171,7 +183,7 @@ def test_no_lanes_without_an_own_move(panel: TimelinePanel) -> None:
 
 def test_lanes_for_an_own_move(own: TimelinePanel) -> None:
     assert own.lanes.isVisible() and own.attack_row.isVisible() and kit.missing_tips(own) == []
-    assert own.lanes.height() == int(LANE_H) + 2, "the lane to add on"
+    assert own.lanes.height() == int(LANE_HEIGHT) + 2, "the lane to add on"
 
 
 def test_two_windows_by_drag(own: TimelinePanel, workspace: MonsterWorkspace) -> None:
@@ -184,9 +196,9 @@ def test_two_windows_by_drag(own: TimelinePanel, workspace: MonsterWorkspace) ->
     own.sync()
     own.attack_id.setValue(6)
     lane_drag(own, 1, 9.0, 6.0)
-    mv = workspace.own_move()
-    assert mv is not None and mv.attacks == [AttackWindow(7, 2, 5), AttackWindow(6, 6, 9)]
-    assert own.lanes.height() == int(LANE_H * 3) + 2
+    move = workspace.own_move()
+    assert move is not None and move.attacks == [AttackWindow(7, 2, 5), AttackWindow(6, 6, 9)]
+    assert own.lanes.height() == int(LANE_HEIGHT * 3) + 2
     lane_drag(own, 1, 9.0, 10.0)
     assert workspace.own_move().attacks[1] == AttackWindow(6, 6, 10)  # type: ignore[union-attr]
     workspace.set_move(length=3)

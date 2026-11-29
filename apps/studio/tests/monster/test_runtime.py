@@ -18,47 +18,62 @@ from modkit_ci import lua_tool
 
 FRAMEWORK = Path(__file__).parents[4] / "framework"
 ROW = [100, 75, 65, 40, 0, 15, 5, 30, 20, 110]
-SETS = {i: (0x7000 + 0x100 * i, 10 if i == 2 else 5) for i in range(56)}
+SETS = {index: (0x7000 + 0x100 * index, 10 if index == 2 else 5) for index in range(56)}
 TABLES = RT.AttackTables(0x5000, 0x6000, 107, 0x7800, SETS)
 HOST = RT.Host(75, 0x1000, 3, 0x3100, (0x3000, 0x3048), TABLES)
 HV = a.HIT_VOLUME
 REC = HV.step
 
 
-def hurt(m):
-    m.hurtboxes = [
+def hurt(port_manifest):
+    port_manifest.hurtboxes = [
         Hurtbox(2, 600.0, 1, 0, offset=[0.0, 55.0, 0.0], label="one big sphere"),
         Hurtbox(6, 65.0, 4, 5, "capsule", [35.0, 0.0, 0.0], [330.0, 0.0, 0.0], 0x101),
     ]
-    m.hitzones = [HitzoneState("normal", [list(ROW)] + [[0] * 10 for _ in range(6)])]
-    return m
+    port_manifest.hitzones = [HitzoneState("normal", [list(ROW)] + [[0] * 10 for _ in range(6)])]
+    return port_manifest
 
 
-def hits(m):
-    m.hitboxes = [
+def hits(port_manifest):
+    port_manifest.hitboxes = [
         Hitbox(12, 170.0, 2, offset=[0.0, 20.0, 0.0], label="head"),
         Hitbox(125, 0.0, 2, "capsule", to=[0.0, 0.0, 0.0]),
         Hitbox(44, 100.0, 2, "capsule", to=[0.0, 0.0, -175.0], label="tail tip"),
     ]
-    m.attacks = [Attack(6, power=40, label="softer"), Attack(31, volume=5)]
-    return m
+    port_manifest.attacks = [Attack(6, power=40, label="softer"), Attack(31, volume=5)]
+    return port_manifest
 
 
 def test_records():
-    v = HitVolume(Image(RT.volume(Hurtbox(2, 600.0, 1, 3, offset=[0.0, 55.0, 0.0])), 0))
-    assert (v.bone, v.shape, v.row, v.part, v.radius, v.offset) == (2, 0, 3, 1, 600.0, (0, 55, 0))
+    volume = HitVolume(Image(RT.volume(Hurtbox(2, 600.0, 1, 3, offset=[0.0, 55.0, 0.0])), 0))
+    assert (volume.bone, volume.shape, volume.row, volume.part, volume.radius, volume.offset) == (
+        2,
+        0,
+        3,
+        1,
+        600.0,
+        (0, 55, 0),
+    )
     cap = Hurtbox(6, 65.0, 4, 5, "capsule", [35.0, 0.0, 0.0], [330.0, 0.0, 0.0], 0x101)
-    v = HitVolume(Image(RT.volume(cap), 0))
-    assert (v.shape, v.flags, v.far) == (1, 0x101, (330.0, 0.0, 0.0))
+    volume = HitVolume(Image(RT.volume(cap), 0))
+    assert (volume.shape, volume.flags, volume.far) == (1, 0x101, (330.0, 0.0, 0.0))
     assert HitVolume(Image(RT.volume(Hurtbox(1, 1.0, to=[9.0] * 3)), 0)).far == (0, 0, 0)
-    v = HitVolume(Image(RT.attack_volume(Hitbox(44, 1.0, 2, "capsule", [1.0] * 3, [0, 0, -5])), 0))
-    assert (v.bone, v.shape, v.row, v.part, v.far) == (44, 1, 0, 0, (0.0, 0.0, -5.0))
+    volume = HitVolume(
+        Image(RT.attack_volume(Hitbox(44, 1.0, 2, "capsule", [1.0] * 3, [0, 0, -5])), 0)
+    )
+    assert (volume.bone, volume.shape, volume.row, volume.part, volume.far) == (
+        44,
+        1,
+        0,
+        0,
+        (0.0, 0.0, -5.0),
+    )
 
 
 def test_plan(make):
-    m = hits(hurt(make()))
-    p = RT.plan(m, HOST)
-    whats = [w.what for w in p.writes]
+    port_manifest = hits(hurt(make()))
+    plan = RT.plan(port_manifest, HOST)
+    whats = [write.what for write in plan.writes]
     assert whats == [
         "hurtboxes",
         "grid state 0",
@@ -66,30 +81,37 @@ def test_plan(make):
         "attack 6 power",
         "attack 31 volume",
     ]
-    hb, grid, s2, power, vol = p.writes
-    assert hb.at == 0x1000 and len(hb.data) == 3 * REC and hb.data[-REC:] == hitzone.SENTINEL
+    hurtboxes_write, grid, second_write, power, vol = plan.writes
+    assert (
+        hurtboxes_write.at == 0x1000
+        and len(hurtboxes_write.data) == 3 * REC
+        and hurtboxes_write.data[-REC:] == hitzone.SENTINEL
+    )
     field = a.SPECIES_TABLE + 75 * a.SPECIES.stride
-    assert hb.guards == (
+    assert hurtboxes_write.guards == (
         (field + a.SPECIES.HURTBOX_SET, (0x1000).to_bytes(4, "little")),
         (0x1000 + 3 * REC, b"\xff\xff"),
     )
     assert grid.at == 0x3000 and grid.data == bytes(ROW) + bytes(60)
     assert grid.guards[1] == (0x3100, (0x3000).to_bytes(4, "little"))
-    assert s2.at == 0x7200 and len(s2.data) == 4 * REC
-    assert s2.guards == ((0x7808, (0x7200).to_bytes(4, "little")), (0x7200 + 10 * REC, b"\xff\xff"))
+    assert second_write.at == 0x7200 and len(second_write.data) == 4 * REC
+    assert second_write.guards == (
+        (0x7808, (0x7200).to_bytes(4, "little")),
+        (0x7200 + 10 * REC, b"\xff\xff"),
+    )
     rec = a.ATTACK_RECORD
     assert (power.at, power.data) == (0x6000 + 6 * rec.step + rec.POWER, bytes([40]))
     assert (vol.at, vol.data) == (0x6000 + 31 * rec.step + rec.VOLUME_SET, bytes([5]))
     assert power.guards == ((0x5000, (0x6000).to_bytes(4, "little")),)
-    assert p.notes == ("grid: 1 state(s), host em75 has 2: 1 written",)
+    assert plan.notes == ("grid: 1 state(s), host em75 has 2: 1 written",)
 
 
 def test_plan_carries_a_spare_record(make):
-    m = make()
-    m.hitboxes = [Hitbox(9, 130.0, 19, offset=[0.0, 1.0, 2.0], label="donor 26")]
-    m.attacks = [Attack(34, power=18, volume=19, kind=2, active=59, label="donor 26")]
-    p = RT.plan(m, HOST)
-    assert [w.what for w in p.writes] == [
+    port_manifest = make()
+    port_manifest.hitboxes = [Hitbox(9, 130.0, 19, offset=[0.0, 1.0, 2.0], label="donor 26")]
+    port_manifest.attacks = [Attack(34, power=18, volume=19, kind=2, active=59, label="donor 26")]
+    plan = RT.plan(port_manifest, HOST)
+    assert [write.what for write in plan.writes] == [
         "attack set 19",
         "attack 34 power",
         "attack 34 volume",
@@ -98,7 +120,7 @@ def test_plan_carries_a_spare_record(make):
     ]
     rec = a.ATTACK_RECORD
     base = 0x6000 + 34 * rec.step
-    got = {w.what: (w.at - base, w.data) for w in p.writes[1:]}
+    got = {write.what: (write.at - base, write.data) for write in plan.writes[1:]}
     assert got == {
         "attack 34 power": (rec.POWER, bytes([18])),
         "attack 34 volume": (rec.VOLUME_SET, bytes([19])),
@@ -108,16 +130,16 @@ def test_plan_carries_a_spare_record(make):
 
 
 def test_plan_leaves_out(make):
-    m = hurt(make())
-    m.hurtboxes *= 2
-    p = RT.plan(m, HOST)
-    assert len(p.writes[0].data) == 4 * REC, "three fit, then the sentinel"
-    assert "hurtboxes: 4 volume(s), the host's set holds 3" in p.notes[0]
+    port_manifest = hurt(make())
+    port_manifest.hurtboxes *= 2
+    plan = RT.plan(port_manifest, HOST)
+    assert len(plan.writes[0].data) == 4 * REC, "three fit, then the sentinel"
+    assert "hurtboxes: 4 volume(s), the host's set holds 3" in plan.notes[0]
 
 
 def test_module(make):
-    m = hits(hurt(make()))
-    text = RT.lua_hit_module(m, HOST, source="ports/t.toml")
+    port_manifest = hits(hurt(make()))
+    text = RT.lua_hit_module(port_manifest, HOST, source="ports/t.toml")
     assert 'local port = require("mhfu_port")' in text and 'port.mod("t_hit"' in text
     assert 'P.hit("t", {' in text and "species = 75," in text and "ports/t.toml" in text
     assert 'what = "hurtboxes", at = 0x00001000, guard = {' in text
@@ -131,16 +153,16 @@ def test_module(make):
 def test_refused(make):
     with pytest.raises(ManifestError, match="no hurtbox"):
         RT.plan(make(), HOST)
-    m = hits(make())
+    port_manifest = hits(make())
     with pytest.raises(ManifestError, match="attack table addresses are unknown"):
-        RT.plan(m, RT.Host(75))
-    m.hitboxes.append(Hitbox(1, 1.0, 56))
+        RT.plan(port_manifest, RT.Host(75))
+    port_manifest.hitboxes.append(Hitbox(1, 1.0, 56))
     with pytest.raises(ManifestError, match="0..55"):
-        RT.plan(m, HOST)
-    m.hitboxes.pop()
-    m.attacks.append(Attack(107, power=1))
+        RT.plan(port_manifest, HOST)
+    port_manifest.hitboxes.pop()
+    port_manifest.attacks.append(Attack(107, power=1))
     with pytest.raises(ManifestError, match="107 record"):
-        RT.plan(m, HOST)
+        RT.plan(port_manifest, HOST)
     with pytest.raises(ManifestError, match="hurtboxes but the set host em75 walks"):
         RT.plan(hurt(make()), RT.Host(75))
     with pytest.raises(ManifestError, match="intel"):
@@ -148,27 +170,27 @@ def test_refused(make):
 
 
 def test_content_id(make):
-    m = hits(hurt(make()))
-    ids = [RT.content_id(m)]
-    m.hurtboxes[0].radius = 2.0
-    ids.append(RT.content_id(m))
-    m.attacks[0] = Attack(6, power=41)
-    ids.append(RT.content_id(m))
-    m.hitboxes[0] = Hitbox(13, 170.0, 2)
-    ids.append(RT.content_id(m))
-    m.hitboxes[0].label = "renamed"
-    ids.append(RT.content_id(m))
-    assert len(set(ids)) == 4 and all(len(i) == 8 for i in ids)
-    m.attacks[0] = Attack(6, power=41, kind=2)
-    m2 = RT.content_id(m)
-    m.attacks[0] = Attack(6, power=41, active=9)
-    assert len({ids[2], m2, RT.content_id(m)}) == 3
+    port_manifest = hits(hurt(make()))
+    ids = [RT.content_id(port_manifest)]
+    port_manifest.hurtboxes[0].radius = 2.0
+    ids.append(RT.content_id(port_manifest))
+    port_manifest.attacks[0] = Attack(6, power=41)
+    ids.append(RT.content_id(port_manifest))
+    port_manifest.hitboxes[0] = Hitbox(13, 170.0, 2)
+    ids.append(RT.content_id(port_manifest))
+    port_manifest.hitboxes[0].label = "renamed"
+    ids.append(RT.content_id(port_manifest))
+    assert len(set(ids)) == 4 and all(len(content_id) == 8 for content_id in ids)
+    port_manifest.attacks[0] = Attack(6, power=41, kind=2)
+    second_manifest = RT.content_id(port_manifest)
+    port_manifest.attacks[0] = Attack(6, power=41, active=9)
+    assert len({ids[2], second_manifest, RT.content_id(port_manifest)}) == 3
 
 
 def test_export_and_deploy(make, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    m = hurt(make())
-    path = RT.export(m, None, HOST)
+    port_manifest = hurt(make())
+    path = RT.export(port_manifest, None, HOST)
     assert path == Path("t_hit.lua") and path.read_text().startswith("-- t_hit.lua, GENERATED")
     lib = tmp_path / "mhfu_port.lua"
     lib.write_text("-- the library\n")
@@ -190,8 +212,11 @@ def boom() -> None:
 
 
 def test_only_a_port_with_own_moves_to_derive_is_expanded(make):
-    m = hits(make())
-    assert not RT.derives(m) and RT.expanded(m, boom, "ports/t.toml") == (m, "ports/t.toml")  # type: ignore[arg-type]
+    port_manifest = hits(make())
+    assert not RT.derives(port_manifest) and RT.expanded(port_manifest, boom, "ports/t.toml") == (
+        port_manifest,
+        "ports/t.toml",
+    )  # type: ignore[arg-type]
     brain = '[brain]\ndonor = 23\nsplice = "base_3"\nentry = "base_12"\n'
     plain = make(brain)
     assert not RT.derives(plain) and RT.expanded(plain, boom)[0] is plain  # type: ignore[arg-type]
@@ -206,12 +231,17 @@ def test_library():
 
 
 def test_host(intel75):
-    h = RT.host(intel75)
-    assert h is not None and (h.species, h.hurtboxes, h.capacity) == (75, 0x1000, 3)
-    assert h.grids == (0x3000,) and h.attacks is not None
-    t = h.attacks
-    assert (t.handle_va, t.records_va, t.volumes_va, t.n_records) == (0x5000, 0x6000, 0x7800, 8)
-    assert t.sets[2] == (0x7000, 2) and t.n_sets == 4
+    host = RT.host(intel75)
+    assert host is not None and (host.species, host.hurtboxes, host.capacity) == (75, 0x1000, 3)
+    assert host.grids == (0x3000,) and host.attacks is not None
+    table = host.attacks
+    assert (table.handle_va, table.records_va, table.volumes_va, table.n_records) == (
+        0x5000,
+        0x6000,
+        0x7800,
+        8,
+    )
+    assert table.sets[2] == (0x7000, 2) and table.n_sets == 4
     assert RT.host(None) is None
 
 
@@ -226,9 +256,9 @@ def lua() -> Any:
     api = lua_tool.load().parse(
         (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
     )
-    rt = lua54.LuaRuntime()
-    rt.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
-    rt.eval(
+    lua_runtime = lua54.LuaRuntime()
+    lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
+    lua_runtime.eval(
         """function(funcs, consts, addr, lo, hi)
           local m = { logs = {}, addr = addr }
           for _, name in ipairs(funcs) do m[name] = function() return 0 end end
@@ -257,34 +287,34 @@ def lua() -> Any:
           mhfu = m
         end"""
     )(
-        rt.table_from(list(api.funcs)),
-        rt.table_from({k.name: k.value for k in api.consts}),
-        rt.execute(a.render_lua(a.table())),
+        lua_runtime.table_from(list(api.funcs)),
+        lua_runtime.table_from({const.name: const.value for const in api.consts}),
+        lua_runtime.execute(a.render_lua(a.table())),
         a.RAM.start,
         a.RAM.stop,
     )
-    return rt
+    return lua_runtime
 
 
 class Mem:
     def __init__(self, lua: Any) -> None:
         self.mem = lua.globals().mem
 
-    def load(self, at: int, blob: bytes) -> None:
-        for i, b in enumerate(blob):
-            self.mem[at + i] = b
+    def load(self, address: int, blob: bytes) -> None:
+        for index, byte in enumerate(blob):
+            self.mem[address + index] = byte
 
-    def read(self, at: int, n: int) -> bytes:
-        return bytes(self.mem[at + i] or 0 for i in range(n))
+    def read(self, address: int, size: int) -> bytes:
+        return bytes(self.mem[address + index] or 0 for index in range(size))
 
-    def u8(self, at: int) -> int:
-        return self.read(at, 1)[0]
+    def u8(self, address: int) -> int:
+        return self.read(address, 1)[0]
 
-    def u16(self, at: int) -> int:
-        return int.from_bytes(self.read(at, 2), "little")
+    def u16(self, address: int) -> int:
+        return int.from_bytes(self.read(address, 2), "little")
 
-    def f32(self, at: int) -> float:
-        return float(struct.unpack("<f", self.read(at, 4))[0])
+    def f32(self, address: int) -> float:
+        return float(struct.unpack("<f", self.read(address, 4))[0])
 
 
 AY, BZ = HV.OFFSET_A + 4, HV.OFFSET_B + 8
@@ -306,39 +336,46 @@ def applied(logs: list[str]) -> list[str]:
 
 def game(games: Any) -> Any:
     """game_task.ovl and em75.ovl at the addresses the game maps them, writable."""
-    ovls = (games.fu.overlay(files.GAME_TASK), games.fu.em(75))
-    return Space([Image(bytes(o.data), o.base) for o in ovls])
+    ovls = (games.fu.overlay(files.GAME_TASK), games.fu.species_overlay(75))
+    return Space([Image(bytes(overlay.data), overlay.base) for overlay in ovls])
 
 
 def seed(mem: Mem, space: Any, writes: tuple[Write, ...]) -> None:
     """The game's bytes under every write and guard into the Lua byte map."""
-    for w in writes:
-        mem.load(w.at, space.read(w.at, len(w.data)))
-        for at, b in w.guards:
-            mem.load(at, space.read(at, len(b)))
+    for write in writes:
+        mem.load(write.at, space.read(write.at, len(write.data)))
+        for address, byte in write.guards:
+            mem.load(address, space.read(address, len(byte)))
 
 
 def full(make):
-    m = hits(hurt(make()))
+    port_manifest = hits(hurt(make()))
     grid = [list(ROW)] + [[0] * 10 for _ in range(6)]
     grid[0][1:4] = [255] * 3
-    m.hitzones = [HitzoneState("normal", grid), HitzoneState("enraged", [[255] * 10] * 7)]
-    return m
+    port_manifest.hitzones = [
+        HitzoneState("normal", grid),
+        HitzoneState("enraged", [[255] * 10] * 7),
+    ]
+    return port_manifest
 
 
 def test_both_routes_write_the_same_bytes(lua, make, games, em75):
     """The stick's module under mhfu_port.lua and the debugger push leave the game alike."""
-    m, host = full(make), RT.host(em75)
-    p = RT.plan(m, host)
+    port_manifest, host = full(make), RT.host(em75)
+    plan = RT.plan(port_manifest, host)
     space = game(games)
     mem = Mem(lua)
-    seed(mem, space, p.writes)
-    done = apply(space, p)
-    assert not done.mismatched and not p.notes
-    (line,) = applied(run(lua, RT.lua_hit_module(m, host)))
-    assert f"{len(p.writes)} write(s), {p.size} byte(s)" in line
-    for w in p.writes:
-        assert mem.read(w.at, len(w.data)) == space.read(w.at, len(w.data)) == w.data, w.what
+    seed(mem, space, plan.writes)
+    done = apply(space, plan)
+    assert not done.mismatched and not plan.notes
+    (line,) = applied(run(lua, RT.lua_hit_module(port_manifest, host)))
+    assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
+    for write in plan.writes:
+        assert (
+            mem.read(write.at, len(write.data))
+            == space.read(write.at, len(write.data))
+            == write.data
+        ), write.what
     assert space.read(host.hurtboxes + 2 * REC, REC) == hitzone.SENTINEL
     assert space.u16(host.hurtboxes + host.capacity * REC) == hitzone.SENTINEL_BONE
     lua.eval("mhfu.write_f32")(host.hurtboxes + HV.RADIUS, 97.0)
@@ -349,23 +386,25 @@ def test_both_routes_write_the_same_bytes(lua, make, games, em75):
 
 
 def test_a_failing_guard_writes_nothing(lua, make, games, em75):
-    m, host = full(make), RT.host(em75)
+    port_manifest, host = full(make), RT.host(em75)
     assert host is not None and host.attacks is not None
-    p = RT.plan(m, host)
+    plan = RT.plan(port_manifest, host)
     space = game(games)
     mem = Mem(lua)
-    seed(mem, space, p.writes)
+    seed(mem, space, plan.writes)
     moved = host.attacks.volumes_va + 4 * 2  # set 2's pointer, as a relocated overlay has it
     elsewhere = (a.RAM.start + 0x2000000).to_bytes(4, "little")
     mem.load(moved, elsewhere)
     space.write(moved, elsewhere)
-    before = [space.read(w.at, len(w.data)) for w in p.writes]
+    before = [space.read(write.at, len(write.data)) for write in plan.writes]
     with pytest.raises(Refused, match="attack set 2: .* reads 0000000A"):
-        apply(space, p)
-    logs = run(lua, RT.lua_hit_module(m, host))
+        apply(space, plan)
+    logs = run(lua, RT.lua_hit_module(port_manifest, host))
     assert not applied(logs) and any("NOT written: attack set 2" in x for x in logs), logs
-    for w, b in zip(p.writes, before, strict=True):
-        assert mem.read(w.at, len(w.data)) == space.read(w.at, len(w.data)) == b, w.what
+    for write, byte in zip(plan.writes, before, strict=True):
+        assert (
+            mem.read(write.at, len(write.data)) == space.read(write.at, len(write.data)) == byte
+        ), write.what
 
 
 def test_old_export_is_ignored(lua):
@@ -374,9 +413,9 @@ def test_old_export_is_ignored(lua):
 
 
 def test_notes_reach_the_log(lua, make):
-    m = hurt(make())
-    m.hurtboxes *= 2
-    logs = run(lua, RT.lua_hit_module(m, HOST))
+    port_manifest = hurt(make())
+    port_manifest.hurtboxes *= 2
+    logs = run(lua, RT.lua_hit_module(port_manifest, HOST))
     assert any("hit tables: hurtboxes: 4 volume(s), the host's set holds 3" in x for x in logs)
     assert any("NOT written: hurtboxes: 0x" in x for x in logs), "the empty game fails a guard"
 
@@ -386,59 +425,66 @@ def test_notes_reach_the_log(lua, make):
 
 @pytest.fixture(scope="module")
 def brute(games: Any, ports: Path) -> tuple[Any, str]:
-    m = manifest.load(ports / "brute_tigrex.toml")
-    assert not RT.has_tables(m), "every table of the plan comes from the derivation"
-    return RT.expanded(m, lambda: games)
+    port_manifest = manifest.load(ports / "brute_tigrex.toml")
+    assert not RT.has_tables(port_manifest), "every table of the plan comes from the derivation"
+    return RT.expanded(port_manifest, lambda: games)
 
 
-def feet(m: Any) -> Attack:
-    (spare,) = m.attacks
+def feet(port_manifest: Any) -> Attack:
+    (spare,) = port_manifest.attacks
     return spare
 
 
 def test_the_hit_plan_of_a_brain_port_carries_the_spare_record(brute, em75):
-    m, source = brute
+    port_manifest, source = brute
     assert source == "ports/brute_tigrex.toml + the donor's spare attack records"
     host = RT.host(em75)
-    spare = feet(m)
-    p = RT.plan(m, host, source)
-    assert [w.what for w in p.writes] == [
+    spare = feet(port_manifest)
+    plan = RT.plan(port_manifest, host, source)
+    assert [write.what for write in plan.writes] == [
         f"attack set {spare.volume}",
         *(f"attack {spare.id} {lever}" for lever in ("power", "volume", "kind", "active")),
     ]
-    assert not p.notes and "donor 26" in RT.lua_hit_module(m, host, source)
+    assert not plan.notes and "donor 26" in RT.lua_hit_module(port_manifest, host, source)
 
 
 def test_the_spare_record_lands_in_the_game(brute, games, em75):
-    m, _ = brute
+    port_manifest, _ = brute
     host = RT.host(em75)
     assert host is not None and host.attacks is not None
-    spare = feet(m)
+    spare = feet(port_manifest)
     space = game(games)
-    done = apply(space, RT.plan(m, host))
+    done = apply(space, RT.plan(port_manifest, host))
     assert not done.mismatched
     rec = a.ATTACK_RECORD
-    at = host.attacks.records_va + spare.id * rec.step
-    assert space.read(at + rec.POWER, 1) == bytes([spare.power])
-    assert space.read(at + rec.KIND, 1) == bytes([spare.kind])
-    assert space.read(at + rec.UNKNOWN_01, 1) == bytes([spare.active])
-    assert space.read(at + rec.VOLUME_SET, 1) == bytes([spare.volume])
-    va, cap = host.attacks.sets[spare.volume]
-    volumes = [HitVolume(space, va + i * REC) for i in range(3)]
-    assert [(v.bone, v.shape, v.radius) for v in volumes[:2]] == [(24, 0, 130.0), (29, 0, 130.0)]
+    record_address = host.attacks.records_va + spare.id * rec.step
+    assert space.read(record_address + rec.POWER, 1) == bytes([spare.power])
+    assert space.read(record_address + rec.KIND, 1) == bytes([spare.kind])
+    assert space.read(record_address + rec.UNKNOWN_01, 1) == bytes([spare.active])
+    assert space.read(record_address + rec.VOLUME_SET, 1) == bytes([spare.volume])
+    address, cap = host.attacks.sets[spare.volume]
+    volumes = [HitVolume(space, address + index * REC) for index in range(3)]
+    assert [(volume.bone, volume.shape, volume.radius) for volume in volumes[:2]] == [
+        (24, 0, 130.0),
+        (29, 0, 130.0),
+    ]
     assert cap >= 2 and volumes[2].bone == hitzone.SENTINEL_BONE
 
 
 def test_the_stick_writes_the_spare_record_as_the_push_does(lua, brute, games, em75):
-    m, source = copy.deepcopy(brute[0]), brute[1]
-    m.port.name = "t"  # the port `run` defines
+    port_manifest, source = copy.deepcopy(brute[0]), brute[1]
+    port_manifest.port.name = "t"  # the port `run` defines
     host = RT.host(em75)
-    p = RT.plan(m, host, source)
+    plan = RT.plan(port_manifest, host, source)
     space = game(games)
     mem = Mem(lua)
-    seed(mem, space, p.writes)
-    assert not apply(space, p).mismatched
-    (line,) = applied(run(lua, RT.lua_hit_module(m, host, source)))
-    assert f"{len(p.writes)} write(s), {p.size} byte(s)" in line
-    for w in p.writes:
-        assert mem.read(w.at, len(w.data)) == space.read(w.at, len(w.data)) == w.data, w.what
+    seed(mem, space, plan.writes)
+    assert not apply(space, plan).mismatched
+    (line,) = applied(run(lua, RT.lua_hit_module(port_manifest, host, source)))
+    assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
+    for write in plan.writes:
+        assert (
+            mem.read(write.at, len(write.data))
+            == space.read(write.at, len(write.data))
+            == write.data
+        ), write.what

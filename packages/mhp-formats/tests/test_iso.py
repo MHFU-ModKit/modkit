@@ -16,7 +16,9 @@ def _iso(path, files):
     iso = pycdlib.PyCdlib()
     iso.new()
     parts = [name.split("/") for name in files]
-    for directory in sorted({"/".join(p[:i]) for p in parts for i in range(2, len(p))}):
+    for directory in sorted(
+        {"/".join(segments[:depth]) for segments in parts for depth in range(2, len(segments))}
+    ):
         iso.add_directory(directory)
     for name, data in files.items():
         iso.add_fp(io.BytesIO(data), len(data), f"{name};1")
@@ -47,7 +49,9 @@ def test_extract(tmp_path, game):
     assert (out / "PSP_GAME/SYSDIR/BOOT.BIN").read_bytes() == b"\x7fELF"
     assert not (out / DATA_BIN).exists()
     names = ["00000.tmh", "00001.pmf", "00002.bin", "00003.wav", "00004.vag", "00005.bin"]
-    assert sorted(p.name for p in (out / "data_files").iterdir()) == [f"file_{n}" for n in names]
+    assert sorted(path.name for path in (out / "data_files").iterdir()) == [
+        f"file_{name}" for name in names
+    ]
     assert (out / "data_files/file_00000.tmh").read_bytes() == _FILES[1] + bytes(BLOCK - 11)
     assert (out / "data_files/file_00002.bin").read_bytes() == b""
     assert "PSP_GAME/SYSDIR/BOOT.BIN" in steps

@@ -49,49 +49,51 @@ def usage(stage: StageFile) -> dict[int, Usage]:
     out: dict[int, Usage] = {}
     for sub in MESHES:
         pmo = stage.pmo(sub)
-        for g, group in enumerate(pmo.groups() if pmo else []):
-            mat = pmo.material(g) if pmo else None
+        for group_index, group in enumerate(pmo.groups() if pmo else []):
+            mat = pmo.material(group_index) if pmo else None
             if mat is None or mat.texture == UNTEXTURED:
                 continue
-            n = sum(len(set(t)) == 3 for t in group.block.triangles())
+            drawn_count = sum(len(set(triangle)) == 3 for triangle in group.block.triangles())
             have = out.get(mat.texture, Usage(0, []))
-            out[mat.texture] = Usage(have.triangles + n, [*have.groups, (sub, g)])
+            out[mat.texture] = Usage(
+                have.triangles + drawn_count, [*have.groups, (sub, group_index)]
+            )
     return out
 
 
-def build(stage: StageFile, ops: Sequence[O.Op], base_dir: Path) -> TextureEdit:
+def build(stage: StageFile, ops: Sequence[O.EditOperation], base_dir: Path) -> TextureEdit:
     """The bank with every texture op applied in order; a refused op is skipped."""
     original = stage.entry(TEXTURES)
     out = TextureEdit(stage.number, original, original)
-    if not any(O.touches_textures(op) for op in ops):
+    if not any(O.touches_textures(operation) for operation in ops):
         return out
     bank = Tmh.from_bytes(original)
     shipped: dict[int, bytes | None] = {}
-    for i, op in enumerate(ops):
-        if not O.touches_textures(op):
+    for index, operation in enumerate(ops):
+        if not O.touches_textures(operation):
             continue
-        where, target = O.place(stage.label, i), (stage.number, i)
-        if why := O.malformed(op):
+        where, target = O.place(stage.label, index), (stage.number, index)
+        if why := O.malformed(operation):
             out.findings.append(Finding("error", "refused", f"texture: {why}", where, target))
             continue
-        slot = op["slot"]
+        slot = operation["slot"]
         try:
             if not 0 <= slot < len(bank.images):
                 raise ValueError(f"the bank holds {len(bank.images)} images, not slot {slot}")
             img = bank.images[slot]
             if slot not in shipped:
                 shipped[slot] = _decoded(Tmh.from_bytes(original).images[slot])
-            rgba, size = _source(stage, op, img, base_dir, shipped[slot])
-            colours = img.palette_colours() if op.get("keep_palette") and img.clut else None
+            rgba, size = _source(stage, operation, img, base_dir, shipped[slot])
+            colours = img.palette_colours() if operation.get("keep_palette") and img.clut else None
             bank.images[slot] = img.encode(rgba, colours)
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError) as error:
             out.findings.append(
-                Finding("error", "refused", f"texture slot {slot}: {e}", where, target)
+                Finding("error", "refused", f"texture slot {slot}: {error}", where, target)
             )
             continue
         out.applied += 1
         kept = ", palette kept" if colours else ""
-        source = op.get("png") or op.get("from") or op.get("rgb")
+        source = operation.get("png") or operation.get("from") or operation.get("rgb")
         if size and size != (img.width, img.height):
             out.findings.append(
                 Finding(
@@ -120,46 +122,54 @@ def _decoded(img: TmhImage) -> bytes | None:
 
 
 def _source(
-    stage: StageFile, op: O.Op, img: TmhImage, base_dir: Path, current: bytes | None
+    stage: StageFile,
+    operation: O.EditOperation,
+    img: TmhImage,
+    base_dir: Path,
+    current: bytes | None,
 ) -> tuple[bytes, tuple[int, int] | None]:
     """The op's pixels at the slot's size, and the size of the image they came from."""
-    if "png" in op:
-        with Image.open(base_dir / op["png"]) as im:
-            return _fit(im.convert("RGBA"), img), im.size
-    if "from" in op:
-        donor = stage.sibling(op["from"]["stage"]).entry(TEXTURES)
+    if "png" in operation:
+        with Image.open(base_dir / operation["png"]) as source_image:
+            return _fit(source_image.convert("RGBA"), img), source_image.size
+    if "from" in operation:
+        donor = stage.sibling(operation["from"]["stage"]).entry(TEXTURES)
         images = Tmh.from_bytes(donor).images
-        k = op["from"]["slot"]
-        if not 0 <= k < len(images):
-            raise ValueError(f"st{op['from']['stage']:03d} has no texture {k}")
-        src = images[k]
+        slot = operation["from"]["slot"]
+        if not 0 <= slot < len(images):
+            raise ValueError(f"st{operation['from']['stage']:03d} has no texture {slot}")
+        src = images[slot]
         donated = Image.frombytes("RGBA", (src.width, src.height), src.decode())
         return _fit(donated, img), donated.size
-    r, g, b = op["rgb"]
-    n = img.width * img.height
+    red, green, blue = operation["rgb"]
+    pixel_count = img.width * img.height
     if current is None:
-        return bytes((r, g, b, 255)) * n, None
+        return bytes((red, green, blue, 255)) * pixel_count, None
     # a flat recolour keeps the alpha, so an alpha-masked card keeps its shape
     out = bytearray(current)
-    out[0::4], out[1::4], out[2::4] = bytes([r]) * n, bytes([g]) * n, bytes([b]) * n
+    out[0::4], out[1::4], out[2::4] = (
+        bytes([red]) * pixel_count,
+        bytes([green]) * pixel_count,
+        bytes([blue]) * pixel_count,
+    )
     return bytes(out), None
 
 
-def _fit(im: Image.Image, img: TmhImage) -> bytes:
-    if im.size != (img.width, img.height):
-        im = im.resize((img.width, img.height), Image.Resampling.LANCZOS)
-    return im.tobytes()
+def _fit(source_image: Image.Image, img: TmhImage) -> bytes:
+    if source_image.size != (img.width, img.height):
+        source_image = source_image.resize((img.width, img.height), Image.Resampling.LANCZOS)
+    return source_image.tobytes()
 
 
 def export(stage: StageFile, out: Path, slot: int | None = None) -> list[Path]:
     """Every decodable image of the bank (or one) as `stNNN_texKK.png`."""
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    for k, img in enumerate(Tmh.from_bytes(stage.entry(TEXTURES)).images):
-        rgba = _decoded(img) if slot in (None, k) else None
+    for image_index, img in enumerate(Tmh.from_bytes(stage.entry(TEXTURES)).images):
+        rgba = _decoded(img) if slot in (None, image_index) else None
         if rgba is None:
             continue
-        path = out / f"{stage.label}_tex{k:02d}.png"
+        path = out / f"{stage.label}_tex{image_index:02d}.png"
         Image.frombytes("RGBA", (img.width, img.height), rgba).save(path)
         written.append(path)
     return written
@@ -177,20 +187,20 @@ class Verified(NamedTuple):
 
 def verify(game: Extracted, stages: Sequence[int]) -> Verified:
     """Decode and re-encode every image of the banks, each through its own palette."""
-    n = images = exact = pixels = 0
+    bank_count = images = exact = pixels = 0
     failed: list[tuple[int, int, str]] = []
     for number in stages:
         data = StageFile.read(game, number).entry(TEXTURES)
         if not Tmh.sniff(data):
             continue
-        n += 1
-        for k, img in enumerate(Tmh.from_bytes(data).images):
+        bank_count += 1
+        for slot, img in enumerate(Tmh.from_bytes(data).images):
             images += 1
             try:
                 rgba = img.decode()
                 again = img.encode(rgba, img.palette_colours() if img.clut else None)
-            except (NotImplementedError, ValueError) as e:
-                failed.append((number, k, str(e)))
+            except (NotImplementedError, ValueError) as error:
+                failed.append((number, slot, str(error)))
                 continue
             if again == img:
                 exact += 1
@@ -198,5 +208,5 @@ def verify(game: Extracted, stages: Sequence[int]) -> Verified:
             elif again.decode() == rgba:
                 pixels += 1
             else:
-                failed.append((number, k, "pixels differ"))
-    return Verified(n, images, exact, pixels, failed)
+                failed.append((number, slot, "pixels differ"))
+    return Verified(bank_count, images, exact, pixels, failed)

@@ -5,33 +5,33 @@ from mhfu import addresses as a
 from mhfu.live import Launcher, Session, session
 
 
-def test_reads_through_views(s, fake):
+def test_reads_through_views(live_session, fake):
     fake.poke("B", a.SCREEN_STATE, 17)
-    assert s.game.screen_state == 17
-    s.game.player.hp = 55
+    assert live_session.game.screen_state == 17
+    live_session.game.player.hp = 55
     assert fake.peek("H", a.PLAYER_ENTITY + a.ENTITY.HP) == (55,)
 
 
-def test_wait(s, clock):
+def test_wait(live_session, clock):
     calls = iter([0, 0, 7])
-    assert s.wait(lambda: next(calls), 5, "seven") == 7
+    assert live_session.wait(lambda: next(calls), 5, "seven") == 7
     with pytest.raises(TimeoutError, match="no nothing within 2s"):
-        s.wait(lambda: False, 2, "nothing")
+        live_session.wait(lambda: False, 2, "nothing")
     assert clock.now > 2
 
 
-def test_holds(s):
+def test_holds(live_session):
     reads = iter([True, True, False])
-    assert not s.holds(lambda: next(reads), 1.0)
-    assert s.holds(lambda: True, 1.0)
+    assert not live_session.holds(lambda: next(reads), 1.0)
+    assert live_session.holds(lambda: True, 1.0)
 
 
-def test_press_until(s, fake):
+def test_press_until(live_session, fake):
     fake.on_press.append(lambda b: len(fake.presses) == 3 and fake.poke("B", a.SCREEN_STATE, 1))
-    assert s.press_until(lambda: s.game.screen_state, "menu", "start") == 1
+    assert live_session.press_until(lambda: live_session.game.screen_state, "menu", "start") == 1
     assert fake.presses == ["start"] * 3
     with pytest.raises(TimeoutError, match="after 2 cross presses"):
-        s.press_until(lambda: False, "nothing", attempts=2)
+        live_session.press_until(lambda: False, "nothing", attempts=2)
 
 
 def test_launcher_env(tmp_path):
@@ -88,15 +88,15 @@ def local(monkeypatch, fake):
 
 def test_launch_attaches_to_a_running_emulator(local):
     stub, stopped = local
-    with Session.launch(Launcher(), timeout=5) as s:
-        assert s.emulator is None
+    with Session.launch(Launcher(), timeout=5) as live_session:
+        assert live_session.emulator is None
     assert (stub.calls, stopped) == ([], [])
 
 
 def test_cold_launch_restarts(local):
     stub, stopped = local
-    with Session.launch(Launcher(), cold=True, timeout=5) as s:
-        assert s.emulator is stub
+    with Session.launch(Launcher(), cold=True, timeout=5) as live_session:
+        assert live_session.emulator is stub
     assert (stub.calls, stopped) == (["start", "stop"], [True])
 
 
@@ -111,6 +111,6 @@ def test_state_launch_restarts_docker(monkeypatch, fake):
 def test_docker_attach_leaves_the_emulator_running(monkeypatch, fake):
     stub = Stub(fake.port, running=True)
     monkeypatch.setattr(Launcher, "docker_emulator", lambda self, state=None: stub)
-    with Session.launch(Launcher(docker=True), timeout=5) as s:
-        assert s.emulator is None
+    with Session.launch(Launcher(docker=True), timeout=5) as live_session:
+        assert live_session.emulator is None
     assert stub.calls == ["start"]

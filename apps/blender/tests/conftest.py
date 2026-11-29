@@ -65,7 +65,7 @@ def posed(
     def run(owner: Any, frame: float) -> np.ndarray:
         bpy.context.scene.frame_set(int(frame), subframe=frame - int(frame))
         bones = sorted(owner.pose.bones, key=lambda b: b.bone[joint])
-        return np.array([np.array(b.matrix) for b in bones])
+        return np.array([np.array(bone.matrix) for bone in bones])
 
     return run
 
@@ -81,7 +81,7 @@ def module(request: pytest.FixtureRequest) -> Callable[[str], ModuleType]:
 
 def keys(*rows: tuple[int, ...]) -> list[Keyframe]:
     """`(frame, value[, ease_in, ease_out])` rows."""
-    return [Keyframe(v, f, *eases) for f, v, *eases in rows]
+    return [Keyframe(value, frame, *eases) for frame, value, *eases in rows]
 
 
 def synthetic_pac() -> bytes:

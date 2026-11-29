@@ -22,17 +22,23 @@ SIZE = (320, 200)
 
 
 def coverage(img: np.ndarray, rgba: tuple[float, ...]) -> float:
-    bg = np.round(np.asarray(rgba[:3]) * 255)
-    return float((np.abs(img[:, :, :3].astype(int) - bg).max(axis=2) > 12).mean())
+    background = np.round(np.asarray(rgba[:3]) * 255)
+    return float((np.abs(img[:, :, :3].astype(int) - background).max(axis=2) > 12).mean())
 
 
-def changed(a: np.ndarray, b: np.ndarray) -> float:
-    return float((np.abs(a.astype(int) - b.astype(int)).max(axis=2) > 8).mean())
+def changed(before: np.ndarray, after: np.ndarray) -> float:
+    return float((np.abs(before.astype(int) - after.astype(int)).max(axis=2) > 8).mean())
 
 
 def matches(shots: Any, golden: Path) -> list[str]:
-    stats = {k: measure(v, shots.clear, shots.renderer) for k, v in shots.images.items()}
-    return [str(f) for f in compare_all(stats, load_golden(golden)) if f.level != "info"]
+    stats = {
+        name: measure(image, shots.clear, shots.renderer) for name, image in shots.images.items()
+    }
+    return [
+        str(finding)
+        for finding in compare_all(stats, load_golden(golden))
+        if finding.level != "info"
+    ]
 
 
 def test_hunter():
@@ -44,70 +50,70 @@ def test_hunter():
     assert np.allclose(cam.forward, (1.0, 0.0, 0.0), atol=1e-9)
 
 
-def test_layers_change_pixels(gl: Any, scene: MapScene, synth: Any):
+def test_layers_change_pixels(gl_context: Any, scene: MapScene, synth: Any):
     arrivals = [(98, synth.EXITS[0])]
-    with MapViewport(gl, SIZE, samples=0) as vp:
-        vp.set_scene(scene, arrivals)
-        assert vp.clear_color()[:3] == tuple(c / 255 for c in synth.FOG[:3])
-        vp.camera.look("iso")
-        vp.draw()
-        base = vp.target.read()
-        assert coverage(base, vp.clear_color()) > 0.2
+    with MapViewport(gl_context, SIZE, samples=0) as viewport:
+        viewport.set_scene(scene, arrivals)
+        assert viewport.clear_color()[:3] == tuple(channel / 255 for channel in synth.FOG[:3])
+        viewport.camera.look("iso")
+        viewport.draw()
+        base = viewport.target.read()
+        assert coverage(base, viewport.clear_color()) > 0.2
         for flip in ("show_mesh", "show_collision", "show_lattice", "show_bounds", "show_axes"):
-            setattr(vp, flip, not getattr(vp, flip))
-            vp.draw()
-            assert changed(base, vp.target.read()) > 0, flip
-            setattr(vp, flip, not getattr(vp, flip))
-        assert vp.mesh is not None
-        vp.mesh.hide_group((0, 0), True)
-        vp.draw()
-        assert changed(base, vp.target.read()) > 0.01
-        vp.mesh.hide_group((0, 0), False)
-        for g in scene.terrain:
-            vp.mesh.highlight(g.key, range(g.n_vertices), HL_SELECTED, replace=False)
-        vp.draw()
-        assert changed(base, vp.target.read()) > 0.01
-        vp.mesh.clear_highlight()
-        vp.mesh.select_group((0, 1))
-        vp.draw()
-        assert changed(base, vp.target.read()) > 0.001
-        vp.mesh.select_group(None)
-        vp.draw()
-        assert changed(base, vp.target.read()) == 0
-        assert [lb.kind for lb in vp.labels()] == ["exit", "arrival", "sphere"]
-        vp.show_labels = False
-        assert vp.labels() == []
-        assert vp.stand_at_entry() and vp.camera.pitch == 0.0
-        assert np.allclose(vp.camera.eye, (10.0, EYE_HEIGHT, 10.0))
+            setattr(viewport, flip, not getattr(viewport, flip))
+            viewport.draw()
+            assert changed(base, viewport.target.read()) > 0, flip
+            setattr(viewport, flip, not getattr(viewport, flip))
+        assert viewport.mesh is not None
+        viewport.mesh.hide_group((0, 0), True)
+        viewport.draw()
+        assert changed(base, viewport.target.read()) > 0.01
+        viewport.mesh.hide_group((0, 0), False)
+        for group in scene.terrain:
+            viewport.mesh.highlight(group.key, range(group.n_vertices), HL_SELECTED, replace=False)
+        viewport.draw()
+        assert changed(base, viewport.target.read()) > 0.01
+        viewport.mesh.clear_highlight()
+        viewport.mesh.select_group((0, 1))
+        viewport.draw()
+        assert changed(base, viewport.target.read()) > 0.001
+        viewport.mesh.select_group(None)
+        viewport.draw()
+        assert changed(base, viewport.target.read()) == 0
+        assert [label.kind for label in viewport.labels()] == ["exit", "arrival", "sphere"]
+        viewport.show_labels = False
+        assert viewport.labels() == []
+        assert viewport.stand_at_entry() and viewport.camera.pitch == 0.0
+        assert np.allclose(viewport.camera.eye, (10.0, EYE_HEIGHT, 10.0))
 
 
-def test_edits_reach_the_gpu(gl: Any, scene: MapScene, tmp_path: Path):
+def test_edits_reach_the_gpu(gl_context: Any, scene: MapScene, tmp_path: Path):
     from mhfu_studio.map.core.edit import EditSession, Selection, compose
 
-    with MapViewport(gl, SIZE, samples=0) as vp:
-        vp.set_scene(scene)
-        vp.camera.look("top")
-        vp.draw()
-        base = vp.target.read()
+    with MapViewport(gl_context, SIZE, samples=0) as viewport:
+        viewport.set_scene(scene)
+        viewport.camera.look("top")
+        viewport.draw()
+        base = viewport.target.read()
         sess = EditSession(scene, base_dir=tmp_path)
         sess.apply_now(Selection.object(scene, (0, 1), 1), compose(by=(0, 0, -900)))
-        assert vp.mesh is not None and vp.collision is not None
-        vp.mesh.rebuild(sess.rebuilt)
-        vp.draw()
-        assert changed(base, vp.target.read()) > 0.001
+        assert viewport.mesh is not None and viewport.collision is not None
+        viewport.mesh.rebuild(sess.rebuilt)
+        viewport.draw()
+        assert changed(base, viewport.target.read()) > 0.001
         sess.import_texture(0, rgb=(255, 0, 0))
-        vp.mesh.reload_textures()
-        vp.draw()
-        red = vp.target.read()
+        viewport.mesh.reload_textures()
+        viewport.draw()
+        red = viewport.target.read()
         assert changed(base, red) > 0.1
         sess.collision_delete([(1, 0)])
-        vp.show_collision = True
-        vp.collision.rebuild()
-        vp.collision.select([(1, 1)])
-        vp.collision.hover((1, 2))
-        vp.collision.set_class("floor", False)
-        vp.draw()
-        assert vp.mesh.gl_texture(0) is not None and "StageMesh" in repr(vp.mesh)
+        viewport.show_collision = True
+        viewport.collision.rebuild()
+        viewport.collision.select([(1, 1)])
+        viewport.collision.hover((1, 2))
+        viewport.collision.set_class("floor", False)
+        viewport.draw()
+        assert viewport.mesh.gl_texture(0) is not None and "StageMesh" in repr(viewport.mesh)
 
 
 LAYERS = {
@@ -141,48 +147,49 @@ def golden_shots(scene: MapScene, arrivals: Any, ctx: Any = None) -> Shots:
 def errors(shots: Shots, renderer: str | None = None) -> list[str]:
     """The golden's errors; with `renderer`, as statistics measured on another renderer."""
     stats = {
-        k: measure(v, shots.clear, renderer or shots.renderer) for k, v in shots.images.items()
+        name: measure(image, shots.clear, renderer or shots.renderer)
+        for name, image in shots.images.items()
     }
     golden = load_golden(GOLDEN / "synthetic.json")
     return [
-        f"{f.where} {f.code}"
-        for f in compare_all(stats, golden)
-        if f.level == "error"
-        and not (f.where.endswith(COVERAGE_ONLY) and f.code in ("mean", "histogram"))
+        f"{finding.where} {finding.code}"
+        for finding in compare_all(stats, golden)
+        if finding.level == "error"
+        and not (finding.where.endswith(COVERAGE_ONLY) and finding.code in ("mean", "histogram"))
     ]
 
 
-def test_synthetic_golden(gl: Any, scene: MapScene, synth: Any):
-    assert errors(golden_shots(scene, [(98, synth.EXITS[0])], gl)) == []
+def test_synthetic_golden(gl_context: Any, scene: MapScene, synth: Any):
+    assert errors(golden_shots(scene, [(98, synth.EXITS[0])], gl_context)) == []
 
 
-def test_golden_sees_a_shift(gl: Any, game: Extracted, synth: Any):
+def test_golden_sees_a_shift(gl_context: Any, game: Extracted, synth: Any):
     """Statistics alone, as on a renderer the golden was not written on, still fail a moved
     mesh, a missing overlay or a deleted collision triangle."""
     other = "another renderer"
     arrivals = [(98, synth.EXITS[0])]
-    assert errors(golden_shots(synth.build(game), arrivals, gl), other) == []
+    assert errors(golden_shots(synth.build(game), arrivals, gl_context), other) == []
     moved = synth.build(game)
     EditSession(moved).apply_now(Selection.group(moved, (0, 0)), compose(by=(500, 0, 0)))
-    assert "iso cells" in errors(golden_shots(moved, arrivals, gl), other)
+    assert "iso cells" in errors(golden_shots(moved, arrivals, gl_context), other)
     bare = synth.build(game)
     bare.exits = []
-    found = errors(golden_shots(bare, arrivals, gl), other)
+    found = errors(golden_shots(bare, arrivals, gl_context), other)
     assert {"iso_markers cells", "top_markers cells"} <= set(found)
     holed = synth.build(game)
     EditSession(holed).collision_delete([(1, 0), (1, 1)])
-    found = errors(golden_shots(holed, arrivals, gl), other)
+    found = errors(golden_shots(holed, arrivals, gl_context), other)
     assert {"iso_collision cells", "top_collision cells"} <= set(found)
 
 
-def test_tiles(gl: Any, game: Extracted, synth: Any):
-    scenes = [(synth.build(game, n), []) for n in (synth.STAGE, synth.OTHER)]
-    shots = tiles(scenes, "iso", layers=Layers(collision=True), size=(160, 100), ctx=gl)
+def test_tiles(gl_context: Any, game: Extracted, synth: Any):
+    scenes = [(synth.build(game, stage), []) for stage in (synth.STAGE, synth.OTHER)]
+    shots = tiles(scenes, "iso", layers=Layers(collision=True), size=(160, 100), ctx=gl_context)
     assert list(shots.images) == ["st139", "st098"] and shots.clear[:3] == (0.10, 0.11, 0.13)
 
 
 @pytest.mark.parametrize("stage", [98, 139])
-def test_shipped_golden(gl: Any, shipped: Extracted, stage: int):
+def test_shipped_golden(gl_context: Any, shipped: Extracted, stage: int):
     from mhfu_studio.map.core.scene import open_stage
 
     shots = views(
@@ -190,7 +197,7 @@ def test_shipped_golden(gl: Any, shipped: Extracted, stage: int):
         VIEWS,
         arrivals=Atlas(shipped).arrivals(stage),
         size=SIZE,
-        ctx=gl,
+        ctx=gl_context,
         label=lambda v: f"st{stage:03d}_{v}",
     )
     assert coverage(next(iter(shots.images.values())), shots.clear) > 0.5

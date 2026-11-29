@@ -27,9 +27,9 @@ if TYPE_CHECKING:
     from .build import Built
 
 
-def build(p: ir.Program, img: asm.Image) -> bytes:
+def build(program: ir.Program, img: asm.Image) -> bytes:
     """The stick container of an assembled program: load 0, no maps for a live push."""
-    return container(p, img, 0, origin=False)
+    return container(program, img, 0, origin=False)
 
 
 def lua_module(row: int, path: str, id: int) -> str:
@@ -65,9 +65,11 @@ def _write(row: int, data: bytes, root: str | os.PathLike[str] | None) -> list[P
     ]
 
 
-def deploy(p: ir.Program, img: asm.Image, root: str | os.PathLike[str] | None = None) -> list[Path]:
-    """Write `p`'s container and its mod to the memory stick (`inject.memstick(root)`)."""
-    return _write(p.row, build(p, img), root)
+def deploy(
+    program: ir.Program, img: asm.Image, root: str | os.PathLike[str] | None = None
+) -> list[Path]:
+    """Write `program`'s container and its mod to the memory stick (`inject.memstick(root)`)."""
+    return _write(program.row, build(program, img), root)
 
 
 def ship(built: Built, root: str | os.PathLike[str] | None = None) -> list[Path]:

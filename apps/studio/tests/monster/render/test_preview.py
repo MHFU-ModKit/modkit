@@ -14,45 +14,59 @@ Lit = Callable[[Any, Any], int]
 STEP = 1 / 30
 
 
-def test_each_clip_once_in_turn(gl: Any, rig: Scene) -> None:
-    pv = MovePreview(gl, (80, 60))
+def test_each_clip_once_in_turn(gl_context: Any, rig: Scene) -> None:
+    preview = MovePreview(gl_context, (80, 60))
     try:
-        pv.show(rig, [rig.clip(1), rig.clip(2)])
-        seen = [pv.at]
+        preview.show(rig, [rig.clip(1), rig.clip(2)])
+        seen = [preview.at]
         for _ in range(120):
-            pv.advance(STEP)
-            if pv.at != seen[-1]:
-                seen.append(pv.at)
+            preview.advance(STEP)
+            if preview.at != seen[-1]:
+                seen.append(preview.at)
         assert seen[:4] == [0, 1, 0, 1], "the looping walk plays once too"
     finally:
-        pv.release()
+        preview.release()
 
 
-def test_the_body_fills_the_picture_and_stays_in_it(gl: Any, rig: Scene) -> None:
-    pv = MovePreview(gl, (160, 110))
+def test_the_body_fills_the_picture_and_stays_in_it(gl_context: Any, rig: Scene) -> None:
+    preview = MovePreview(gl_context, (160, 110))
     try:
-        pv.vp.show_ground = False
-        pv.show(rig, [rig.clip(1), rig.clip(2)])
-        bg = np.round(np.asarray(pv.vp.background[:3]) * 255)
+        preview.vp.show_ground = False
+        preview.show(rig, [rig.clip(1), rig.clip(2)])
+        background = np.round(np.asarray(preview.vp.background[:3]) * 255)
         for _ in range(60):
-            pv.advance(STEP)
-            on = (np.abs(pv.picture()[..., :3].astype(int) - bg).max(axis=2) > 12).nonzero()
-            ys, xs = on
-            assert ys.min() > 0 and xs.min() > 0 and ys.max() < 109 and xs.max() < 159
-            assert max((xs.max() - xs.min()) / 160, (ys.max() - ys.min()) / 110) > 0.5
+            preview.advance(STEP)
+            body_pixels = (
+                np.abs(preview.picture()[..., :3].astype(int) - background).max(axis=2) > 12
+            ).nonzero()
+            y_values, x_values = body_pixels
+            assert (
+                y_values.min() > 0
+                and x_values.min() > 0
+                and y_values.max() < 109
+                and x_values.max() < 159
+            )
+            assert (
+                max(
+                    (x_values.max() - x_values.min()) / 160, (y_values.max() - y_values.min()) / 110
+                )
+                > 0.5
+            )
     finally:
-        pv.release()
+        preview.release()
 
 
-def test_the_camera_follows_the_walk(gl: Any, rig: Scene, lit: Lit) -> None:
-    pv = MovePreview(gl, (160, 110))
+def test_the_camera_follows_the_walk(gl_context: Any, rig: Scene, lit: Lit) -> None:
+    preview = MovePreview(gl_context, (160, 110))
     try:
-        pv.show(rig, [rig.clip(1)])
-        start, first = pv.vp.camera.target.copy(), pv.picture()
+        preview.show(rig, [rig.clip(1)])
+        start, first = preview.vp.camera.target.copy(), preview.picture()
         for _ in range(8):
-            pv.advance(STEP)
-        moved = pv.vp.camera.target - start
+            preview.advance(STEP)
+        moved = preview.vp.camera.target - start
         assert moved[2] > 50 and abs(moved[1]) < 1e-9, "along +Z, at one height"
-        assert lit(first, pv.vp.background) > 0 and not np.array_equal(first, pv.picture())
+        assert lit(first, preview.vp.background) > 0 and not np.array_equal(
+            first, preview.picture()
+        )
     finally:
-        pv.release()
+        preview.release()

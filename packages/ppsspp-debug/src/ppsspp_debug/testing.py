@@ -94,7 +94,7 @@ class FakePPSSPP:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         if self._server is not None:
             self._server.close()
@@ -108,27 +108,27 @@ class FakePPSSPP:
         """The broadcast switches of the first open connection."""
         return self._config[self.connections[0]]
 
-    async def _serve(self, ws: ServerConnection) -> None:
-        self.connections.append(ws)
+    async def _serve(self, websocket: ServerConnection) -> None:
+        self.connections.append(websocket)
         kinds = ["logger", "game", "input", "stepping"] + ["breakpoint"] * self.hit_events
-        self._config[ws] = dict.fromkeys(kinds, False)
-        self._held[ws] = []
+        self._config[websocket] = dict.fromkeys(kinds, False)
+        self._held[websocket] = []
         if not self._fixed:
-            self._log_owner = ws
+            self._log_owner = websocket
         try:
-            async for raw in ws:
+            async for raw in websocket:
                 msg = json.loads(raw)
                 self.received.append(msg)
                 handler = self._table.get(msg["event"])
                 if handler is None:
-                    await self._fail(ws, msg, "Bad message: unknown event")
+                    await self._fail(websocket, msg, "Bad message: unknown event")
                 else:
-                    await handler(ws, msg)
+                    await handler(websocket, msg)
         except ConnectionClosed:
             pass
         finally:
-            self.connections.remove(ws)
-            del self._config[ws], self._held[ws]
+            self.connections.remove(websocket)
+            del self._config[websocket], self._held[websocket]
             self._log_owner = None
 
     # what tests drive
@@ -144,15 +144,15 @@ class FakePPSSPP:
         }.get(name, name.partition(".")[0])
         if switch == "logger":
             owners = self.connections if self._fixed else [self._log_owner]
-            for ws in [w for w in owners if w is not None]:
-                if self._config[ws]["logger"]:
-                    self._held[ws] = [*self._held[ws], msg][-1024:]
+            for websocket in [owner for owner in owners if owner is not None]:
+                if self._config[websocket]["logger"]:
+                    self._held[websocket] = [*self._held[websocket], msg][-1024:]
                 else:
-                    await ws.send(json.dumps(msg))
+                    await websocket.send(json.dumps(msg))
             return
-        for ws in list(self.connections):
-            if not self._config[ws].get(switch, False):
-                await ws.send(json.dumps(msg))
+        for websocket in list(self.connections):
+            if not self._config[websocket].get(switch, False):
+                await websocket.send(json.dumps(msg))
 
     async def log(self, message: str, channel: str = "MEMMAP") -> None:
         await self.broadcast(
@@ -192,37 +192,44 @@ class FakePPSSPP:
     async def execute(self, pc: int) -> None:
         """Run the instruction at `pc`, tripping a breakpoint there."""
         self.pc, self.ticks = pc, self.ticks + 1
-        bp = self.breakpoints.get(pc)
-        if bp is None or self.stepping:
+        breakpoint_entry = self.breakpoints.get(pc)
+        if breakpoint_entry is None or self.stepping:
             return
         hit = {
             "kind": "exec",
             "pc": pc,
             "address": pc,
-            "logged": bp["log"],
-            "paused": bp["enabled"],
+            "logged": breakpoint_entry["log"],
+            "paused": breakpoint_entry["enabled"],
             "breakpoint": {"start": pc, "end": pc},
         }
         if self.hit_events:
             await self._hit(hit)
-        if bp["log"]:
-            text = f": {bp['logFormat']}" if bp.get("logFormat") else " (z_un_test)"
+        if breakpoint_entry["log"]:
+            text = (
+                f": {breakpoint_entry['logFormat']}"
+                if breakpoint_entry.get("logFormat")
+                else " (z_un_test)"
+            )
             await self.log(f"BKP PC={pc:08x}{text}", "JIT")
-        if bp["enabled"]:
+        if breakpoint_entry["enabled"]:
             await self._stop_at("cpu.breakpoint", pc, hit)
 
     async def access(self, address: int, size: int = 4, *, write: bool = True, pc: int = 0) -> None:
         """A memory access by the game at `pc`, tripping a watchpoint that covers it."""
         self.pc, self.ticks = pc or self.pc, self.ticks + 1
-        for (start, length), wp in self.watchpoints.items():
-            if not (start <= address < start + length) or not wp["write" if write else "read"]:
+        for (start, length), watchpoint_entry in self.watchpoints.items():
+            if (
+                not (start <= address < start + length)
+                or not watchpoint_entry["write" if write else "read"]
+            ):
                 continue
             hit = {
                 "kind": "memory",
                 "pc": self.pc,
                 "address": address,
-                "logged": wp["log"],
-                "paused": wp["enabled"],
+                "logged": watchpoint_entry["log"],
+                "paused": watchpoint_entry["enabled"],
                 "size": size,
                 "access": "write" if write else "read",
                 "source": "CPU",
@@ -230,30 +237,30 @@ class FakePPSSPP:
             }
             if self.hit_events and not self.stepping:
                 await self._hit(hit)
-            if wp["log"]:
+            if watchpoint_entry["log"]:
                 kind = f"{'Write' if write else 'Read'}{size * 8}(CPU) at {address:08x}"
                 text = (
-                    f": {wp['logFormat']}"
-                    if wp.get("logFormat")
+                    f": {watchpoint_entry['logFormat']}"
+                    if watchpoint_entry.get("logFormat")
                     else f" (data), PC={self.pc:08x} (z_un_test)"
                 )
                 await self.log(f"CHK {kind}{text}")
-            if wp["enabled"] and not self.stepping:
+            if watchpoint_entry["enabled"] and not self.stepping:
                 await self._stop_at("memory.breakpoint", start, hit)
 
     # protocol
 
-    async def _reply(self, ws: ServerConnection, msg: dict[str, Any], **data: Any) -> None:
+    async def _reply(self, websocket: ServerConnection, msg: dict[str, Any], **data: Any) -> None:
         out = {"event": msg["event"], **data}
         if "ticket" in msg:
             out["ticket"] = msg["ticket"]
-        await ws.send(json.dumps(out))
+        await websocket.send(json.dumps(out))
 
-    async def _fail(self, ws: ServerConnection, msg: dict[str, Any], message: str) -> None:
+    async def _fail(self, websocket: ServerConnection, msg: dict[str, Any], message: str) -> None:
         out: dict[str, Any] = {"event": "error", "message": message, "level": 2}
         if "ticket" in msg:
             out["ticket"] = msg["ticket"]
-        await ws.send(json.dumps(out))
+        await websocket.send(json.dumps(out))
 
     def _span(self, address: int, size: int) -> slice | None:
         start = address - self.base
@@ -304,119 +311,123 @@ class FakePPSSPP:
             handlers["screenshot.save"] = self._save_screenshot
         return handlers
 
-    async def _ok(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
-        await self._reply(ws, msg)
+    async def _ok(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg)
 
-    async def _version(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _version(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         version = "newer-fake" if self.hit_events else "v1.20.4-fake"
-        await self._reply(ws, msg, name="PPSSPP", version=version)
+        await self._reply(websocket, msg, name="PPSSPP", version=version)
 
-    async def _broadcast_config(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _broadcast_config(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         disallowed = msg.get("disallowed", {})
         for key in disallowed:
-            if key not in self._config[ws]:
-                return await self._fail(ws, msg, f"Unsupported 'disallowed' object key '{key}'")
-        self._config[ws] |= disallowed
-        await self._reply(ws, msg, disallowed=self._config[ws])
-        if not self._config[ws]["logger"]:
-            held, self._held[ws] = self._held[ws], []
+            if key not in self._config[websocket]:
+                return await self._fail(
+                    websocket, msg, f"Unsupported 'disallowed' object key '{key}'"
+                )
+        self._config[websocket] |= disallowed
+        await self._reply(websocket, msg, disallowed=self._config[websocket])
+        if not self._config[websocket]["logger"]:
+            held, self._held[websocket] = self._held[websocket], []
             for line in held:
-                await ws.send(json.dumps(line))
+                await websocket.send(json.dumps(line))
 
-    async def _read(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _read(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         span = self._span(msg["address"], msg["size"])
         if span is None:
-            return await self._fail(ws, msg, "Invalid address or size")
-        await self._reply(ws, msg, base64=base64.b64encode(self.memory[span]).decode())
+            return await self._fail(websocket, msg, "Invalid address or size")
+        await self._reply(websocket, msg, base64=base64.b64encode(self.memory[span]).decode())
 
-    async def _write(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _write(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         data = base64.b64decode(msg["base64"])
         span = self._span(msg["address"], len(data))
         if span is None:
-            return await self._fail(ws, msg, "Invalid address or size")
+            return await self._fail(websocket, msg, "Invalid address or size")
         self.memory[span] = data
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _read_int(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _read_int(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         width = int(msg["event"].rpartition("u")[2]) // 8
         span = self._span(msg["address"], width)
         if span is None:
-            return await self._fail(ws, msg, "Invalid address")
-        await self._reply(ws, msg, value=int.from_bytes(self.memory[span], "little"))
+            return await self._fail(websocket, msg, "Invalid address")
+        await self._reply(websocket, msg, value=int.from_bytes(self.memory[span], "little"))
 
-    async def _write_int(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _write_int(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         width = int(msg["event"].rpartition("u")[2]) // 8
         span = self._span(msg["address"], width)
         if span is None:
-            return await self._fail(ws, msg, "Invalid address")
+            return await self._fail(websocket, msg, "Invalid address")
         self.memory[span] = int(msg["value"]).to_bytes(width, "little")
-        await self._reply(ws, msg, value=msg["value"])
+        await self._reply(websocket, msg, value=msg["value"])
 
-    async def _read_string(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _read_string(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         span = self._span(msg["address"], 1)
         if span is None:
-            return await self._fail(ws, msg, "Invalid address")
+            return await self._fail(websocket, msg, "Invalid address")
         raw = self.memory[span.start :].split(b"\0", 1)[0]
-        await self._reply(ws, msg, value=raw.decode())
+        await self._reply(websocket, msg, value=raw.decode())
 
-    async def _disasm(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _disasm(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         start = msg["address"]
         lines = [
             {
                 "type": "opcode",
-                "address": start + 4 * i,
+                "address": start + 4 * index,
                 "addressSize": 4,
                 "encoding": 0,
                 "name": "nop",
                 "params": "",
             }
-            for i in range(msg.get("count", 1))
+            for index in range(msg.get("count", 1))
         ]
-        await self._reply(ws, msg, range={"start": start}, branchGuides=[], lines=lines)
+        await self._reply(websocket, msg, range={"start": start}, branchGuides=[], lines=lines)
 
-    async def _status(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _status(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         await self._reply(
-            ws, msg, stepping=self.stepping, paused=False, pc=self.pc, ticks=self.ticks
+            websocket, msg, stepping=self.stepping, paused=False, pc=self.pc, ticks=self.ticks
         )
 
-    async def _pause(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _pause(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if not self.stepping:
             await self.stop()
 
-    async def _resume(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _resume(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if not self.stepping:
-            return await self._fail(ws, msg, "CPU not stepping")
+            return await self._fail(websocket, msg, "CPU not stepping")
         self.stepping = False
         await self.broadcast({"event": "cpu.resume"})
 
-    async def _step(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _step(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if not self.stepping:
-            return await self._fail(ws, msg, "CPU currently running (cpu.stepping first)")
+            return await self._fail(websocket, msg, "CPU currently running (cpu.stepping first)")
         self.pc = msg.get("address", self.pc + 4)
         await self.stop()
 
-    async def _all_regs(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _all_regs(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         names = [*self.regs, "pc"]
         values = [*self.regs.values(), self.pc]
         category = {"id": 0, "name": "GPR", "registerNames": names, "uintValues": values}
-        await self._reply(ws, msg, categories=[category | {"floatValues": ["0"] * len(names)}])
+        await self._reply(
+            websocket, msg, categories=[category | {"floatValues": ["0"] * len(names)}]
+        )
 
-    async def _get_reg(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _get_reg(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if msg["name"] not in self.regs:
-            return await self._fail(ws, msg, "Invalid 'name' parameter")
-        await self._reply(ws, msg, category=0, register=0, uintValue=self.regs[msg["name"]])
+            return await self._fail(websocket, msg, "Invalid 'name' parameter")
+        await self._reply(websocket, msg, category=0, register=0, uintValue=self.regs[msg["name"]])
 
-    async def _set_reg(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _set_reg(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if not self.stepping:
-            return await self._fail(ws, msg, "CPU currently running (cpu.stepping first)")
+            return await self._fail(websocket, msg, "CPU currently running (cpu.stepping first)")
         value = msg["value"]
         self.regs[msg["name"]] = value if isinstance(value, int) else int(float(value))
-        await self._reply(ws, msg, category=0, register=0, uintValue=self.regs[msg["name"]])
+        await self._reply(websocket, msg, category=0, register=0, uintValue=self.regs[msg["name"]])
 
-    async def _evaluate(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
-        await self._reply(ws, msg, uintValue=int(msg["expression"], 0), floatValue="0")
+    async def _evaluate(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg, uintValue=int(msg["expression"], 0), floatValue="0")
 
-    async def _add_breakpoint(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _add_breakpoint(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         self.breakpoints[msg["address"]] = {
             "address": msg["address"],
             "enabled": msg.get("enabled", True),
@@ -426,16 +437,16 @@ class FakePPSSPP:
             "symbol": None,
             "code": "nop",
         }
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _remove_breakpoint(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _remove_breakpoint(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         self.breakpoints.pop(msg["address"], None)
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _list_breakpoints(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
-        await self._reply(ws, msg, breakpoints=list(self.breakpoints.values()))
+    async def _list_breakpoints(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg, breakpoints=list(self.breakpoints.values()))
 
-    async def _add_watchpoint(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _add_watchpoint(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         key = (msg["address"], msg["size"])
         self.watchpoints[key] = {
             "address": msg["address"],
@@ -449,56 +460,56 @@ class FakePPSSPP:
             "logFormat": msg.get("logFormat"),
             "symbol": None,
         }
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _remove_watchpoint(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _remove_watchpoint(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         self.watchpoints.pop((msg["address"], msg["size"]), None)
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _list_watchpoints(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
-        await self._reply(ws, msg, breakpoints=list(self.watchpoints.values()))
+    async def _list_watchpoints(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg, breakpoints=list(self.watchpoints.values()))
 
-    async def _press(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _press(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         async def release() -> None:
             await asyncio.sleep(msg.get("duration", 1) / 60)
-            await self._reply(ws, msg)
+            await self._reply(websocket, msg)
 
         asyncio.get_running_loop().create_task(release())
 
-    async def _game_status(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
-        await self._reply(ws, msg, game=self.game, paused=False)
+    async def _game_status(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg, game=self.game, paused=False)
 
-    async def _stats(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _stats(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if not self.stepping:
             rate = {"actual": 59.94 * self.speed / 60, "target": 59.94}
-            await self._reply(ws, msg, fps=rate, vblanksPerSecond=rate, info="", timing={})
+            await self._reply(websocket, msg, fps=rate, vblanksPerSecond=rate, info="", timing={})
 
-    async def _screenshot(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _screenshot(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         uri = "data:image/png;base64," + base64.b64encode(_PNG).decode()
-        await self._reply(ws, msg, width=1, height=1, uri=uri)
+        await self._reply(websocket, msg, width=1, height=1, uri=uri)
 
-    async def _save_screenshot(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _save_screenshot(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         try:
             Path(msg["path"]).write_bytes(_PNG)
         except OSError:
-            return await self._fail(ws, msg, "Could not write the file")
-        await self._reply(ws, msg)
+            return await self._fail(websocket, msg, "Could not write the file")
+        await self._reply(websocket, msg)
 
-    async def _save_state(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _save_state(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         self.states[msg["path"]] = bytes(self.memory)
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _load_state(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _load_state(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if msg["path"] not in self.states:
-            return await self._fail(ws, msg, "Failed to load state")
+            return await self._fail(websocket, msg, "Failed to load state")
         self.memory[:] = self.states[msg["path"]]
-        await self._reply(ws, msg)
+        await self._reply(websocket, msg)
 
-    async def _speed(self, ws: ServerConnection, msg: dict[str, Any]) -> None:
+    async def _speed(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         if msg["event"] == "game.speed.set":
             self.fast_forward = msg.get("fastForward", self.fast_forward)
             self.percent = msg.get("percent", self.percent)
             self.speed = 60 * (self.percent or 100) // 100
         limit = 0 if self.fast_forward else self.speed
         state = {"fastForward": self.fast_forward, "percent": self.percent, "limitFps": limit}
-        await self._reply(ws, msg, **state)
+        await self._reply(websocket, msg, **state)

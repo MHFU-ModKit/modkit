@@ -26,7 +26,7 @@ ORDER = [0, 1, 2, 5, 6, 9, 3, 4, 7, 8]
 
 
 def skeleton(parents, local, animated=None):
-    bones = [Bone(parent=p, position=x) for p, x in zip(parents, local, strict=True)]
+    bones = [Bone(parent=parent, position=x) for parent, x in zip(parents, local, strict=True)]
     return Skeleton(bones, [0, len(bones) if animated is None else animated])
 
 
@@ -45,8 +45,8 @@ def host():
 def test_partition():
     assert rig.partition(PARENTS, fk.bind_world(PARENTS, LOCAL), 10) == ([6, 2, 2], ORDER)
     moved = rig.reorder(PARENTS, ORDER)
-    assert all(p < j for j, p in enumerate(moved))
-    again = rig.partition(moved, fk.bind_world(moved, [LOCAL[i] for i in ORDER]), 10)
+    assert all(parent < index for index, parent in enumerate(moved))
+    again = rig.partition(moved, fk.bind_world(moved, [LOCAL[index] for index in ORDER]), 10)
     assert again == ([6, 2, 2], list(range(10)))
 
 
@@ -59,28 +59,28 @@ def test_reorder():
 
 
 def test_from_donor():
-    r = rig.from_donor(donor(), host(), 10)
+    built_rig = rig.from_donor(donor(), host(), 10)
     pad = 2  # the host's origin chain is 3 joints, the donor's 1
-    assert (r.lead_pad, r.streams, r.animated) == (pad, [8, 2, 2], 12)
-    assert r.joint_of == {old: pad + new for new, old in enumerate([*ORDER, 10, 11, 12])}
-    assert r.parents[:3] == [-1, 0, 1] and r.parents[12:] == [-1, 12, 13]
-    assert all(p < j for j, p in enumerate(r.parents))
-    assert r.bind[13] == (0.0, 0.0, 30.0)
-    assert r.tip == rig.Tip(((12, 10), (13, 10), (14, 11)), (0.0, 10.0, -40.0))
-    sk = r.skeleton
-    assert sk.params == [0, 12]
-    assert [b.stream for b in sk.bones] == [0] * 8 + [1] * 2 + [2] * 2 + [3] * 3
-    assert Skeleton.from_bytes(sk.to_bytes()) == sk
+    assert (built_rig.lead_pad, built_rig.streams, built_rig.animated) == (pad, [8, 2, 2], 12)
+    assert built_rig.joint_of == {old: pad + new for new, old in enumerate([*ORDER, 10, 11, 12])}
+    assert built_rig.parents[:3] == [-1, 0, 1] and built_rig.parents[12:] == [-1, 12, 13]
+    assert all(parent < index for index, parent in enumerate(built_rig.parents))
+    assert built_rig.bind[13] == (0.0, 0.0, 30.0)
+    assert built_rig.tip == rig.Tip(((12, 10), (13, 10), (14, 11)), (0.0, 10.0, -40.0))
+    built_skeleton = built_rig.skeleton
+    assert built_skeleton.params == [0, 12]
+    assert [bone.stream for bone in built_skeleton.bones] == [0] * 8 + [1] * 2 + [2] * 2 + [3] * 3
+    assert Skeleton.from_bytes(built_skeleton.to_bytes()) == built_skeleton
 
 
 def test_links():
     bones = rig.from_donor(donor(), host(), 10).skeleton.bones
-    for j, b in enumerate(bones):
-        kids = [i for i, c in enumerate(bones) if c.parent == j]
-        assert b.child == (kids[0] if kids else -1)
-        for a, c in zip(kids, kids[1:], strict=False):
-            assert bones[a].sibling == c
-    assert {b.sibling for b in bones if b.parent == -1} == {-1}
+    for joint, bone in enumerate(bones):
+        kids = [index for index, child in enumerate(bones) if child.parent == joint]
+        assert bone.child == (kids[0] if kids else -1)
+        for earlier, later in zip(kids, kids[1:], strict=False):
+            assert bones[earlier].sibling == later
+    assert {bone.sibling for bone in bones if bone.parent == -1} == {-1}
 
 
 def test_from_donor_clamps():
@@ -97,12 +97,20 @@ def test_from_donor_root_elsewhere(animated):
 
 
 def test_tip_of():
-    r = rig.from_donor(donor(), host(), 10)
-    assert rig.tip_of(r.skeleton) == r.tip and r.tip is not None and r.tip.joints == [12, 13, 14]
-    sk = r.skeleton
-    sk.bones[14].position = (0.0, 0.0, -11.0)  # 1 unit off the tail: no one offset pairs
+    built_rig = rig.from_donor(donor(), host(), 10)
+    assert (
+        rig.tip_of(built_rig.skeleton) == built_rig.tip
+        and built_rig.tip is not None
+        and built_rig.tip.joints == [12, 13, 14]
+    )
+    built_skeleton = built_rig.skeleton
+    built_skeleton.bones[14].position = (
+        0.0,
+        0.0,
+        -11.0,
+    )  # 1 unit off the tail: no one offset pairs
     with pytest.raises(ValueError, match="no one offset"):
-        rig.tip_of(sk)
+        rig.tip_of(built_skeleton)
     assert rig.tip_of(skeleton(PARENTS, LOCAL)) is None
     bare = skeleton([*PARENTS, -1], [*LOCAL, (0.0, 0.0, 0.0)], animated=10)
     assert rig.tip_of(bare) is None
@@ -114,18 +122,23 @@ def test_from_donor_order():
 
 
 def test_from_host():
-    h = host()
-    for b, s in zip(h.bones, [0, 0, 1, 2], strict=True):
-        b.stream = s
-    r = rig.from_host(h)
-    assert (r.streams, r.joint_of, r.lead_pad, r.parents) == ([2, 1, 1], {}, 0, [-1, 0, 1, 2])
-    assert r.skeleton == h and r.skeleton is not h
-    h.bones[3].stream = 5
+    host_info = host()
+    for bone, stream in zip(host_info.bones, [0, 0, 1, 2], strict=True):
+        bone.stream = stream
+    built_rig = rig.from_host(host_info)
+    assert (built_rig.streams, built_rig.joint_of, built_rig.lead_pad, built_rig.parents) == (
+        [2, 1, 1],
+        {},
+        0,
+        [-1, 0, 1, 2],
+    )
+    assert built_rig.skeleton == host_info and built_rig.skeleton is not host_info
+    host_info.bones[3].stream = 5
     with pytest.raises(ValueError, match="stream"):
-        rig.from_host(h)
-    h.params = [0]
+        rig.from_host(host_info)
+    host_info.params = [0]
     with pytest.raises(ValueError, match="count"):
-        rig.from_host(h)
+        rig.from_host(host_info)
 
 
 # our own output, pinned: the skeletons the port ships
@@ -142,18 +155,26 @@ def test_donor(data, model, streams, pad, tip, joints, digest):
     host = Skeleton.from_bytes(Pac.from_bytes(data.fu.read(files.monster_pac(75))).entries[0])
     donor = Skeleton.from_bytes(Pac.from_bytes(data.p3rd.read(model)).entries[0])
     animated = donor.params[1]  # the driven range, as test_records shows
-    r = rig.from_donor(donor, host, animated)
-    assert (r.streams, r.lead_pad, len(r.parents)) == (streams, pad, joints)
-    assert r.tip is not None and r.tip.pairs == tip and r.parents[tip[0][0]] == -1
-    assert r.animated == animated + pad == r.skeleton.params[1]
-    assert sorted(r.joint_of) == list(range(len(donor.bones)))
-    assert all(p < j for j, p in enumerate(r.parents))
-    assert hashlib.sha256(r.skeleton.to_bytes()).hexdigest()[:16] == digest
+    built_rig = rig.from_donor(donor, host, animated)
+    assert (built_rig.streams, built_rig.lead_pad, len(built_rig.parents)) == (streams, pad, joints)
+    assert (
+        built_rig.tip is not None
+        and built_rig.tip.pairs == tip
+        and built_rig.parents[tip[0][0]] == -1
+    )
+    assert built_rig.animated == animated + pad == built_rig.skeleton.params[1]
+    assert sorted(built_rig.joint_of) == list(range(len(donor.bones)))
+    assert all(parent < index for index, parent in enumerate(built_rig.parents))
+    assert hashlib.sha256(built_rig.skeleton.to_bytes()).hexdigest()[:16] == digest
 
 
 def test_host(data):
     host = Skeleton.from_bytes(Pac.from_bytes(data.fu.read(files.monster_pac(75))).entries[0])
-    r = rig.from_host(host)
-    assert (r.streams, len(r.parents)) == ([31, 9, 5], 48)
-    assert r.tip is not None and r.tip.pairs == ((45, 43), (46, 43), (47, 44))  # em75's ATTACH
-    assert r.skeleton.to_bytes() == host.to_bytes()
+    built_rig = rig.from_host(host)
+    assert (built_rig.streams, len(built_rig.parents)) == ([31, 9, 5], 48)
+    assert built_rig.tip is not None and built_rig.tip.pairs == (
+        (45, 43),
+        (46, 43),
+        (47, 44),
+    )  # em75's ATTACH
+    assert built_rig.skeleton.to_bytes() == host.to_bytes()

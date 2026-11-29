@@ -64,12 +64,12 @@ class Findings:
         wait = SLOW_EVERY if self._cost > SLOW_COST else max(1.0, 10 * self._cost)
         due = self.auto and now - self._at >= wait
         if self._stale or doc is not self._doc or due:
-            t0 = time.monotonic()
+            start_time = time.monotonic()
             try:
                 self.found = list(doc.findings())
-            except Exception as e:
-                self.found = [Finding("error", "check-failed", f"{type(e).__name__}: {e}")]
-            self._cost = time.monotonic() - t0
+            except Exception as error:
+                self.found = [Finding("error", "check-failed", f"{type(error).__name__}: {error}")]
+            self._cost = time.monotonic() - start_time
             self._at, self._doc, self._stale = now, doc, False
         return self.found
 
@@ -81,9 +81,9 @@ LOG_LINES = 2000
 RECENT = 8
 
 
-def said(e: Exception) -> str:
-    """`e` for the window: a missing place in words."""
-    return e.words if isinstance(e, places.Missing) else str(e)
+def said(error: Exception) -> str:
+    """`error` for the window: a missing place in words."""
+    return error.words if isinstance(error, places.Missing) else str(error)
 
 
 @dataclass(frozen=True)
@@ -109,12 +109,12 @@ class Runner(Protocol):
     def stop(self) -> None: ...
 
 
-def doc_name(ws: Workspace) -> str:
-    """`ws`'s document as the window names it: its file, or "untitled <workspace>"."""
-    doc = ws.document
+def doc_name(workspace: Workspace) -> str:
+    """`workspace`'s document as the window names it: its file, or "untitled <workspace>"."""
+    doc = workspace.document
     if doc is None:
         return "no document"
-    return doc.path.name if doc.path is not None else f"untitled {ws.name}"
+    return doc.path.name if doc.path is not None else f"untitled {workspace.name}"
 
 
 class Studio:
@@ -123,7 +123,7 @@ class Studio:
     def __init__(self, workspaces: Sequence[Workspace], *, title: str = "MHFU Studio") -> None:
         if not workspaces:
             raise ValueError("no workspaces are installed")
-        names = [w.name for w in workspaces]
+        names = [workspace.name for workspace in workspaces]
         if len(set(names)) != len(names):
             raise ValueError(f"workspace names repeat: {names}")
         self.workspaces = list(workspaces)
@@ -134,7 +134,7 @@ class Studio:
         #: why there is no GL, shown in the viewport instead of a picture
         self.error: str | None = None
         #: each workspace's last outcome; `message` is the active one's
-        self._messages = {w.name: "" for w in self.workspaces}
+        self._messages = {workspace.name: "" for workspace in self.workspaces}
         #: the first exception each action raised this run (label, traceback); the window goes on
         self.errors: list[tuple[str, str]] = []
         self.findings = Findings()
@@ -159,7 +159,7 @@ class Studio:
         self._closed = False
         self._listeners: list[Callable[[], None]] = []
         #: each workspace's `said` when we last looked
-        self._heard = {w.name: w.said for w in self.workspaces}
+        self._heard = {workspace.name: workspace.said for workspace in self.workspaces}
         #: per workspace, what it showed when the start page was asked for over it
         self._start: dict[str, Hashable | None] = {}
         #: workspaces whose last document was reopened, or tried, this run
@@ -178,22 +178,23 @@ class Studio:
         self._messages[self.active.name] = text
 
     # ---- change ------------------------------------------------------------------- #
-    def listen(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+    def listen(self, callback: Callable[[], None]) -> None:
+        self._listeners.append(callback)
 
     def changed(self) -> None:
         """Tells the listeners; a message the active workspace set since becomes ours."""
-        ws = self.active
-        if ws.said != self._heard.get(ws.name):
-            self._heard[ws.name] = ws.said
-            if ws.message:
-                self.message = ws.message
-        for fn in list(self._listeners):
-            fn()
+        workspace = self.active
+        if workspace.said != self._heard.get(workspace.name):
+            self._heard[workspace.name] = workspace.said
+            if workspace.message:
+                self.message = workspace.message
+        for callback in list(self._listeners):
+            callback()
 
-    def act(self, label: str, fn: Callable[[], object]) -> Callable[..., None]:
-        """A control's slot: `fn` guarded, then `changed()`; ignores the signal's arguments."""
-        guarded = self.guard(label, fn)
+    def act(self, label: str, callback: Callable[[], object]) -> Callable[..., None]:
+        """A control's slot: `callback` guarded, then `changed()`; ignores the signal's
+        arguments."""
+        guarded = self.guard(label, callback)
 
         def run(*_: object) -> None:
             guarded()
@@ -201,32 +202,34 @@ class Studio:
 
         return run
 
-    def guard(self, label: str, fn: Callable[[], object]) -> Callable[[], None]:
-        """`fn` with its exceptions recorded and reported instead of ending the window."""
+    def guard(self, label: str, callback: Callable[[], object]) -> Callable[[], None]:
+        """`callback` with its exceptions recorded and reported instead of ending the window."""
 
         def guarded() -> None:
             try:
                 with self.gl_current():
-                    fn()
-            except Exception as e:
-                self.message = f"{label}: {type(e).__name__}: {e}"
-                if not any(lb == label for lb, _ in self.errors):  # once, not every frame
-                    tb = traceback.format_exc()
-                    print(f"studio: {label}: {tb}", file=sys.stderr)
-                    self.errors.append((label, tb))
+                    callback()
+            except Exception as error:
+                self.message = f"{label}: {type(error).__name__}: {error}"
+                if not any(
+                    known_label == label for known_label, _ in self.errors
+                ):  # once, not every frame
+                    trace = traceback.format_exc()
+                    print(f"studio: {label}: {trace}", file=sys.stderr)
+                    self.errors.append((label, trace))
 
         return guarded
 
     # ---- actions ------------------------------------------------------------------ #
     def workspace(self, name: str) -> Workspace:
-        for w in self.workspaces:
-            if w.name == name:
-                return w
+        for workspace in self.workspaces:
+            if workspace.name == name:
+                return workspace
         raise KeyError(f"no workspace {name!r} (have: {', '.join(self.names)})")
 
     @property
     def names(self) -> list[str]:
-        return [w.name for w in self.workspaces]
+        return [workspace.name for workspace in self.workspaces]
 
     def switch(self, name: str) -> None:
         self.active = self.workspace(name)
@@ -237,31 +240,31 @@ class Studio:
         """Opens `path` in the first workspace that can, and switches to it; False when it
         did not open, or its unsaved edits were kept (`discard_ok`)."""
         path = Path(path)
-        ws = pick(self.workspaces, path)
-        if ws is None:
+        workspace = pick(self.workspaces, path)
+        if workspace is None:
             self.message = f"nothing here opens {path.name}"
             self.changed()
             return False
-        if not self.discard_ok(ws):
+        if not self.discard_ok(workspace):
             self.changed()
             return False
-        before = ws.said
+        before = workspace.said
         try:
             with self.gl_current():
-                ws.open(path)
-        except Exception as e:
-            if isinstance(e, places.Missing):  # the start page's checklist says what to do
-                self.active = ws
-                self._start[ws.name] = ws.shown()
+                workspace.open(path)
+        except Exception as error:
+            if isinstance(error, places.Missing):  # the start page's checklist says what to do
+                self.active = workspace
+                self._start[workspace.name] = workspace.shown()
                 self.findings.stale()
-            self.message = f"could not open {path.name}: {said(e)}"
+            self.message = f"could not open {path.name}: {said(error)}"
             self.changed()
             return False
-        self._messages[ws.name] = f"opened {path}"
-        self._heard[ws.name] = before  # what it said while opening shows instead
-        self._record(ws, f"open:{path.resolve()}", path)
-        self._start.pop(ws.name, None)
-        self.switch(ws.name)
+        self._messages[workspace.name] = f"opened {path}"
+        self._heard[workspace.name] = before  # what it said while opening shows instead
+        self._record(workspace, f"open:{path.resolve()}", path)
+        self._start.pop(workspace.name, None)
+        self.switch(workspace.name)
         return True
 
     def open_later(self, path: Path | str) -> bool:
@@ -272,33 +275,33 @@ class Studio:
             self.message = f"busy: opening {self.opening.path.name}"
             self.changed()
             return False
-        ws = pick(self.workspaces, path)
-        warm = None if ws is None else ws.warmup(path)
-        if ws is None or warm is None:
+        workspace = pick(self.workspaces, path)
+        warm = None if workspace is None else workspace.warmup(path)
+        if workspace is None or warm is None:
             return self.open(path)
         self._pool = self._pool or ThreadPoolExecutor(1, thread_name_prefix="warmup")
-        self.opening = Opening(ws, path, warm, self._pool.submit(warm.run))
-        self._messages[ws.name] = f"{warm.what}\u2026"
-        self._heard[ws.name] = ws.said
-        self.switch(ws.name)
+        self.opening = Opening(workspace, path, warm, self._pool.submit(warm.run))
+        self._messages[workspace.name] = f"{warm.what}\u2026"
+        self._heard[workspace.name] = workspace.said
+        self.switch(workspace.name)
         return False
 
     def poll(self) -> None:
         """Opens the document `open_later` waits for, once its warm-up is done."""
-        o = self.opening
-        if o is None or not o.future.done():
+        job = self.opening
+        if job is None or not job.future.done():
             return
         self.opening = None
         try:
-            got = o.future.result()
-        except Exception as e:
-            self._messages[o.ws.name] = f"could not open {o.path.name}: {said(e)}"
+            got = job.future.result()
+        except Exception as error:
+            self._messages[job.ws.name] = f"could not open {job.path.name}: {said(error)}"
             self.changed()
             return
-        done = o.warmup.done
+        done = job.warmup.done
         if done is not None:
             self.guard("warm-up", lambda: done(got))()
-        self.open(o.path)
+        self.open(job.path)
 
     def wait(self, timeout: float = 120.0) -> None:
         """Blocks until the warm-up `opening` waits for is done, then `poll`s."""
@@ -310,19 +313,19 @@ class Studio:
     def on_start(self) -> bool:
         """The window shows the start page in the view's place: nothing worth showing, a
         document opening, or `show_start` and the view unchanged since."""
-        ws = self.active
-        if self.opening is not None and self.opening.ws is ws:
+        workspace = self.active
+        if self.opening is not None and self.opening.ws is workspace:
             return True
-        shown = ws.shown()
+        shown = workspace.shown()
         if shown is None:
             return True
-        if ws.name in self._start and self._start[ws.name] != shown:
-            del self._start[ws.name]  # something else came up: the page has done its job
-        return ws.name in self._start
+        if workspace.name in self._start and self._start[workspace.name] != shown:
+            del self._start[workspace.name]  # something else came up: the page has done its job
+        return workspace.name in self._start
 
-    def show_start(self, on: bool = True) -> None:
+    def show_start(self, shown: bool = True) -> None:
         """The start page over the active workspace's view, or back to the view."""
-        if on:
+        if shown:
             self._start[self.active.name] = self.active.shown()
         else:
             self._start.pop(self.active.name, None)
@@ -333,44 +336,47 @@ class Studio:
         workspace (`Workspace.choose`)."""
         if choice.path is not None:
             return self.open_later(choice.path)
-        ws = self.active
+        workspace = self.active
         try:
             with self.gl_current():
-                ws.choose(choice.key)
-        except Exception as e:
-            self.message = f"could not open {choice.label}: {said(e)}"
+                workspace.choose(choice.key)
+        except Exception as error:
+            self.message = f"could not open {choice.label}: {said(error)}"
             self.changed()
             return False
-        self._record(ws, f"choose:{choice.key}")
-        self._start.pop(ws.name, None)
+        self._record(workspace, f"choose:{choice.key}")
+        self._start.pop(workspace.name, None)
         self.findings.stale()
         self.changed()
         return True
 
-    def recent(self, ws: Workspace | None = None) -> list[Path]:
-        """`ws`'s (the active one's) documents, newest first, those still there."""
-        ws = self.active if ws is None else ws
-        got = settings.store.get(f"recent/{ws.name}") or ""
-        return [p for p in map(Path, got.splitlines()) if p.exists()]
+    def recent(self, workspace: Workspace | None = None) -> list[Path]:
+        """`workspace`'s (the active one's) documents, newest first, those still there."""
+        workspace = self.active if workspace is None else workspace
+        got = settings.store.get(f"recent/{workspace.name}") or ""
+        return [path for path in map(Path, got.splitlines()) if path.exists()]
 
-    def _record(self, ws: Workspace, last: str, path: Path | None = None) -> None:
+    def _record(self, workspace: Workspace, last: str, path: Path | None = None) -> None:
         """What `resume` reopens next run; `path` heads the recent documents."""
         if path is not None:
             path = path.resolve()
-            keep = [path, *(p for p in self.recent(ws) if p != path)][:RECENT]
-            settings.store.put(f"recent/{ws.name}", "\n".join(map(str, keep)))
-        settings.store.put(f"last/{ws.name}", last)
+            keep = [
+                path,
+                *(recent_path for recent_path in self.recent(workspace) if recent_path != path),
+            ][:RECENT]
+            settings.store.put(f"recent/{workspace.name}", "\n".join(map(str, keep)))
+        settings.store.put(f"last/{workspace.name}", last)
 
     def resume(self) -> None:
         """The active workspace's last document or choice, once a run, while it shows
         nothing: a first run (nothing recorded) stays on the start page."""
-        ws = self.active
-        if ws.name in self._resumed:
+        workspace = self.active
+        if workspace.name in self._resumed:
             return
-        self._resumed.add(ws.name)
-        if ws.shown() is not None:
+        self._resumed.add(workspace.name)
+        if workspace.shown() is not None:
             return
-        kind, _, what = (settings.store.get(f"last/{ws.name}") or "").partition(":")
+        kind, _, what = (settings.store.get(f"last/{workspace.name}") or "").partition(":")
         if kind == "open" and Path(what).exists():
             self.open_later(what)
         elif kind == "choose" and what:
@@ -381,8 +387,8 @@ class Studio:
         False, the reason in `message`, when `path` is not one."""
         try:
             found = places.remember(place, path)
-        except (OSError, ValueError) as e:
-            self.message = f"not used: {e}"
+        except (OSError, ValueError) as error:
+            self.message = f"not used: {error}"
             self.changed()
             return False
         self.message = f"{place.name}: {found.says()}"
@@ -391,32 +397,36 @@ class Studio:
 
     def located(self) -> None:
         """Every workspace finds its files again (`Workspace.locate`)."""
-        for w in self.workspaces:
-            self.guard(f"find {w.name} files", w.locate)()
+        for workspace in self.workspaces:
+            self.guard(f"find {workspace.name} files", workspace.locate)()
         self.findings.stale()
         self.changed()
 
     def discard_ok(self, *workspaces: Workspace) -> bool:
         """Whether their documents may be dropped: no unsaved edits, or `ask_discard` said to
         discard them, or to save them and they saved. A cancel clears the message."""
-        dirty = [w for w in workspaces if w.document is not None and w.document.dirty]
+        dirty = [
+            workspace
+            for workspace in workspaces
+            if workspace.document is not None and workspace.document.dirty
+        ]
         if not dirty or self.ask_discard is None:
             return True
-        got = self.ask_discard([doc_name(w) for w in dirty])
+        got = self.ask_discard([doc_name(workspace) for workspace in dirty])
         if got == "save":
-            return all(self.save(ws=w) for w in dirty)
+            return all(self.save(workspace=workspace) for workspace in dirty)
         if got != "discard":
             self.message = ""
         return got == "discard"
 
-    def save(self, path: Path | str | None = None, ws: Workspace | None = None) -> bool:
-        """`ws`'s document (the active one's) to `path`, or to its file; one without a file
+    def save(self, path: Path | str | None = None, workspace: Workspace | None = None) -> bool:
+        """`workspace`'s document (the active one's) to `path`, or to its file; one without a file
         asks `ask_path`."""
-        ws = self.active if ws is None else ws
-        doc = ws.document
+        workspace = self.active if workspace is None else workspace
+        doc = workspace.document
         ok = False
         if doc is not None and path is None and doc.path is None and self.ask_path is not None:
-            path = self.ask_path(ws)
+            path = self.ask_path(workspace)
             if path is None:
                 self.message = ""
                 self.changed()
@@ -426,13 +436,13 @@ class Studio:
         else:
             try:
                 where = doc.save(None if path is None else Path(path))
-            except Exception as e:
-                self.message = f"not saved: {e}"
+            except Exception as error:
+                self.message = f"not saved: {error}"
             else:
                 if path is not None:
                     with self.gl_current():
-                        ws.refresh()
-                    self._record(ws, f"open:{Path(where).resolve()}", Path(where))
+                        workspace.refresh()
+                    self._record(workspace, f"open:{Path(where).resolve()}", Path(where))
                 self.findings.stale()
                 self.message = f"saved {where}"
                 ok = True
@@ -446,8 +456,8 @@ class Studio:
 
     def revert(self) -> None:
         """The active document back to its file, once `ask_revert` lets its edits go."""
-        ws = self.active
-        name = doc_name(ws)
+        workspace = self.active
+        name = doc_name(workspace)
         if not self.can_revert():
             self.message = "nothing to revert"
         elif self.ask_revert is not None and not self.ask_revert(name):
@@ -455,11 +465,13 @@ class Studio:
         else:
             try:
                 with self.gl_current():
-                    ws.revert()
-            except Exception as e:
-                self.message = f"not reverted: {e}"
+                    workspace.revert()
+            except Exception as error:
+                self.message = f"not reverted: {error}"
             else:
-                self._heard[ws.name] = ws.said  # ours, not what it said while reloading
+                self._heard[workspace.name] = (
+                    workspace.said
+                )  # ours, not what it said while reloading
                 self.findings.stale()
                 self.message = f"back to the saved {name}"
         self.changed()
@@ -523,8 +535,8 @@ class Studio:
         job, self.job = self.job, None
         self.heard(f"[exit {code}]")
         if job is not None:
-            ws, ok = self.workspace(self._sender), code == 0 and not self._stopped
-            self.guard("job ended", lambda: ws.ended(job, ok))()
+            workspace, ok = self.workspace(self._sender), code == 0 and not self._stopped
+            self.guard("job ended", lambda: workspace.ended(job, ok))()
         title = job.title if job is not None else "job"
         how = (
             "stopped" if self._stopped else "done" if code == 0 else f"failed ({code}), see the log"
@@ -556,18 +568,18 @@ class Studio:
             self.message = which
         self.changed()
 
-    def ensure_gl(self, ws: Workspace) -> Viewport | None:
-        """Attaches to the window's GL context and sets `ws` up; call inside a frame."""
-        vp = ws.viewport
-        if vp is not None or self.error:
-            return vp
+    def ensure_gl(self, workspace: Workspace) -> Viewport | None:
+        """Attaches to the window's GL context and sets `workspace` up; call inside a frame."""
+        viewport = workspace.viewport
+        if viewport is not None or self.error:
+            return viewport
         try:
             if self.ctx is None:
                 self.ctx = attached()
             self.renderer = describe(self.ctx)
-            return ws.setup(self.ctx)
-        except ContextError as e:
-            self.error = str(e)
+            return workspace.setup(self.ctx)
+        except ContextError as error:
+            self.error = str(error)
             return None
 
     def close(self) -> None:
@@ -577,6 +589,6 @@ class Studio:
         self._closed = True
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
-        for w in self.workspaces:
-            w.close()
+        for workspace in self.workspaces:
+            workspace.close()
         self.ctx = None

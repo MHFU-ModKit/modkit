@@ -138,7 +138,7 @@ def _block(
     return P3Op(code, name, kind, args, case, flow, None, doc)
 
 
-def _if(code: int, name: str, args: str = "", *, doc: str) -> P3Op:
+def _conditional(code: int, name: str, args: str = "", *, doc: str) -> P3Op:
     return _block(code, name, Kind.IF, args, doc=doc)
 
 
@@ -147,8 +147,8 @@ def _switch(code: int, name: str, args: str = "", *, case: str = "case", doc: st
 
 
 OPS: Mapping[int, P3Op] = {
-    o.code: o
-    for o in (
+    operation.code: operation
+    for operation in (
         _plain(
             0x00,
             "enter",
@@ -212,7 +212,7 @@ OPS: Mapping[int, P3Op] = {
             calls=BASE,
             doc="restart at base routine 0, clearing the call stacks and the wait",
         ),
-        _if(
+        _conditional(
             0x0E,
             "if_group",
             doc="true when the entity has a group record (read by ops 0x12 to 0x19)",
@@ -224,7 +224,9 @@ OPS: Mapping[int, P3Op] = {
             doc="aim at the nearest route spot of the area; mode = walk mode, dist = stop distance",
         ),
         _plain(0x10, "end_alias", flow=Flow.END, doc="end, the same op as 0xFF"),
-        _if(0x11, "if_target_set", doc="true when the last set_target found a target (b != 0xFF)"),
+        _conditional(
+            0x11, "if_target_set", doc="true when the last set_target found a target (b != 0xFF)"
+        ),
         _switch(
             0x12,
             "switch_group_18",
@@ -274,12 +276,12 @@ OPS: Mapping[int, P3Op] = {
             "kind a b dist flag",
             doc="set_target that stops dist * 100 short of the target (flag 1 sets walk mode 5)",
         ),
-        _if(
+        _conditional(
             0x1C,
             "if_enraged",
             doc="true while the rage window +0xBCA is open and the entity is not in a locked pair",
         ),
-        _if(
+        _conditional(
             0x1D,
             "if_facing",
             "ang",
@@ -291,7 +293,9 @@ OPS: Mapping[int, P3Op] = {
             "value",
             doc="limit the next set_target pick: candidates farther than value * 100 are skipped",
         ),
-        _if(0x1F, "if_timer_a_done", doc="true when the countdown timer +0x59C is 0 or below"),
+        _conditional(
+            0x1F, "if_timer_a_done", doc="true when the countdown timer +0x59C is 0 or below"
+        ),
         _plain(
             0x20,
             "call_base",
@@ -300,19 +304,19 @@ OPS: Mapping[int, P3Op] = {
             calls=BASE,
             doc="call base routine n and come back; only from the base list",
         ),
-        _if(0x21, "if_timer_running", doc="true while +0xC48 is above 0"),
+        _conditional(0x21, "if_timer_running", doc="true while +0xC48 is above 0"),
         _switch(
             0x22,
             "switch_prev_area",
             doc="branch on the area the entity came from; with none, a random case",
         ),
         _switch(0x23, "switch_spawn_state", doc="branch on the byte +0x2E4 from the spawn record"),
-        _if(
+        _conditional(
             0x24,
             "if_tired",
             doc="true when fatigue +0xBBF is 2 or 3 (tired, recovering), not in a locked pair",
         ),
-        _if(
+        _conditional(
             0x25,
             "if_row_area",
             doc="true when the enemy-manager row exists and holds the entity's area",
@@ -322,12 +326,12 @@ OPS: Mapping[int, P3Op] = {
             "switch_row_0c",
             doc="branch on the s16 at +0xC of the enemy-manager row; no row skips it",
         ),
-        _if(
+        _conditional(
             0x27,
             "if_row_set",
             doc="true when the enemy-manager row exists and its byte +0x2D is not 0xFF",
         ),
-        _if(0x28, "if_flag380_8", doc="true when bit 3 of the flag word +0x380 is set"),
+        _conditional(0x28, "if_flag380_8", doc="true when bit 3 of the flag word +0x380 is set"),
         _switch(0x29, "switch_variant", doc="branch on the variant byte +0x2E3"),
         _switch(
             0x2A, "switch_map", doc="branch on the quest map id; a night map matches its day twin"
@@ -337,7 +341,7 @@ OPS: Mapping[int, P3Op] = {
             0x2C, "face_angles", "pitch yaw roll", doc="set the rotation to (pitch, yaw, roll) << 8"
         ),
         _plain(0x2D, "face_point", "point", doc="face map point `point`"),
-        _if(
+        _conditional(
             0x2E,
             "if_target_side",
             doc="true when the pursuit target is on the positive-angle half of the facing",
@@ -353,35 +357,41 @@ OPS: Mapping[int, P3Op] = {
             "mode count",
             doc="loop: mode 0 jumps back at the end marker, 1 `count` times; marker 3 breaks",
         ),
-        _if(
+        _conditional(
             0x32,
             "if_in_row_zone",
             doc="true when the entity is inside its enemy-manager row's zone",
         ),
         _switch(0x33, "switch_pitch", doc="branch on the elevation angle to the pursuit target"),
-        _if(
+        _conditional(
             0x34, "if_timer_time", "min sec", doc="true when the elapsed timer is at least min:sec"
         ),
-        _if(0x35, "if_hp_low", doc="true when HP percent is at most the species' threshold"),
+        _conditional(
+            0x35, "if_hp_low", doc="true when HP percent is at most the species' threshold"
+        ),
         _plain(0x36, "walk", "route flags", doc="walk route `route` of the species' route table"),
         _plain(0x37, "reset_timer", doc="elapsed timer +0x5A2 := 0"),
-        _if(0x38, "if_timer_done", doc="true when the elapsed timer has reached its limit"),
+        _conditional(
+            0x38, "if_timer_done", doc="true when the elapsed timer has reached its limit"
+        ),
         _plain(0x39, "nop", doc="no operation; pads an empty last random branch"),
-        _if(0x3A, "if_object_near", doc="true when a stage object is in reach; then targets it"),
-        _if(0x3B, "if_never", doc="always false"),
+        _conditional(
+            0x3A, "if_object_near", doc="true when a stage object is in reach; then targets it"
+        ),
+        _conditional(0x3B, "if_never", doc="always false"),
         _plain(0x3C, "set_var2", "value", doc="var 2 (+0xECC) := value"),
         _switch(0x3D, "switch_aux", doc="branch on var 2 (+0xECC)"),
         _switch(0x3E, "switch_row_15", doc="branch on the byte +0x15 of the enemy-manager row"),
-        _if(0x3F, "if_intent", doc="true when an area-change intent is pending (+0x3A3)"),
+        _conditional(0x3F, "if_intent", doc="true when an area-change intent is pending (+0x3A3)"),
         _switch(0x40, "switch_intent", doc="branch on the pending intent's type +0x3A4"),
-        _if(
+        _conditional(
             0x41,
             "if_stamina_low",
             "pct10",
             doc="true when stamina +0xBC2 is at most pct10 * 10, or the monster is tired",
         ),
-        _if(0x42, "if_flag_bcc", doc="true when +0xBCC is non-zero"),
-        _if(
+        _conditional(0x42, "if_flag_bcc", doc="true when +0xBCC is non-zero"),
+        _conditional(
             0x43,
             "if_hunter_aware",
             doc="true when a hunter is flagged in the entity's hunter bit sets",
@@ -406,13 +416,13 @@ OPS: Mapping[int, P3Op] = {
             case="weight",
             doc="the first branch whose running weight total exceeds the percent roll +0x39A",
         ),
-        _if(
+        _conditional(
             0x4B,
             "if_target_state",
             "sel param",
             doc="true when the current target passes test `sel` (`param` for some)",
         ),
-        _if(
+        _conditional(
             0x4C,
             "if_line_clear",
             "src spot",
@@ -425,19 +435,19 @@ OPS: Mapping[int, P3Op] = {
             flow=Flow.CALL,
             doc="route walker: runs the armed route's node routines; `arrive` != 0 skips the hook",
         ),
-        _if(0x4E, "if_route_armed", doc="true when a route is armed (+0xC84)"),
+        _conditional(0x4E, "if_route_armed", doc="true when a route is armed (+0xC84)"),
         _plain(
             0x4F,
             "walk_next",
             doc="species hook; by default advances the armed route to its next node",
         ),
-        _if(0x50, "if_timer_c6e", doc="true while the timer +0xC6E is above 0"),
+        _conditional(0x50, "if_timer_c6e", doc="true while the timer +0xC6E is above 0"),
         _switch(0x51, "switch_role", doc="branch on the own role byte (+0x132 & 0x7F)"),
         _switch(
             0x52, "switch_event_param", doc="branch on the first byte of the pending event record"
         ),
-        _if(0x53, "if_flag_bcd", doc="true when +0xBCD is set"),
-        _if(0x54, "if_flag_3a8", doc="true when +0x3A8 is non-zero"),
+        _conditional(0x53, "if_flag_bcd", doc="true when +0xBCD is set"),
+        _conditional(0x54, "if_flag_3a8", doc="true when +0x3A8 is non-zero"),
         _plain(
             0x55,
             "set_target_index",
@@ -454,7 +464,7 @@ OPS: Mapping[int, P3Op] = {
             doc="as switch_range, the flat distance to the pursuit target",
         ),
         _switch(0x58, "switch_dist_flat", case="hundreds", doc="as switch_dist, the flat distance"),
-        _if(0x59, "if_hunter_here", doc="true when a hunter stands in the entity's area"),
+        _conditional(0x59, "if_hunter_here", doc="true when a hunter stands in the entity's area"),
         _plain(0x5A, "set_var", "var value", doc="script variable `var` := value"),
         _switch(0x5B, "switch_var", "var", doc="branch on script variable `var`"),
         _switch(
@@ -464,7 +474,7 @@ OPS: Mapping[int, P3Op] = {
             doc="as switch_dist_flat, to the saved position",
         ),
         _plain(0x5D, "set_flag_eb8", doc="set the byte +0xEB8"),
-        _if(0x5E, "if_in_dest_area", doc="true when the own area is the destination area"),
+        _conditional(0x5E, "if_in_dest_area", doc="true when the own area is the destination area"),
         _switch(
             0x5F,
             "switch_hp",
@@ -472,8 +482,10 @@ OPS: Mapping[int, P3Op] = {
             doc="branch on HP percent: the first case at or above it",
         ),
         _plain(0x60, "set_aux", "value", doc="byte +0x390 := value"),
-        _if(0x61, "if_travelling", doc="true when a trip to another area is under way (+0x3A0)"),
-        _if(0x62, "if_flag_table", "flag", doc="true when progress flag `flag` is set"),
+        _conditional(
+            0x61, "if_travelling", doc="true when a trip to another area is under way (+0x3A0)"
+        ),
+        _conditional(0x62, "if_flag_table", "flag", doc="true when progress flag `flag` is set"),
         _switch(0x63, "switch_class", doc="branch on the spawn record's class byte +0x2ED"),
         _plain(
             0x64,
@@ -482,18 +494,18 @@ OPS: Mapping[int, P3Op] = {
             doc="interpreter register := value; only switch_latch reads it",
         ),
         _switch(0x65, "switch_latch", doc="branch on the latch: a compile-time on/off switch"),
-        _if(0x66, "if_flag_3ac", doc="true when +0x3AC is non-zero"),
-        _if(
+        _conditional(0x66, "if_flag_3ac", doc="true when +0x3AC is non-zero"),
+        _conditional(
             0x67,
             "if_same_species_present",
             "param",
             doc="true when a live slot record has the entity's species (and `param`, if non-zero)",
         ),
-        _if(0x68, "if_flag_bd5_0", doc="true when bit 0 of +0xBD5 is set: fatigue began"),
-        _if(0x69, "if_flag_bd5_1", doc="true when bit 1 of +0xBD5 is set"),
+        _conditional(0x68, "if_flag_bd5_0", doc="true when bit 0 of +0xBD5 is set: fatigue began"),
+        _conditional(0x69, "if_flag_bd5_1", doc="true when bit 1 of +0xBD5 is set"),
         _switch(0x6A, "switch_global_540", doc="branch on halfword +0x540 of the global object"),
         _plain(0x6B, "clear_counters", doc="zero +0x4E8 to +0x4EB and reset +0x585"),
-        _if(
+        _conditional(
             0x6C,
             "if_target_in_arc",
             "lo hi",
@@ -516,13 +528,13 @@ OPS: Mapping[int, P3Op] = {
 }
 """Every opcode the game's dispatch gives a length: 0x00 to 0x6F and 0xFF."""
 
-BY_NAME: Mapping[str, P3Op] = {o.name: o for o in OPS.values()}
+BY_NAME: Mapping[str, P3Op] = {operation.name: operation for operation in OPS.values()}
 """Opcodes by name; the names are unique."""
 
 
 def length(code: int, sub: int = 0) -> int:
     """Bytes of the instruction at opcode `code` followed by `sub`; ValueError if invalid."""
-    op = OPS.get(code)
-    if op is None:
+    operation = OPS.get(code)
+    if operation is None:
         raise ValueError(f"opcode 0x{code:02X}")
-    return op.length(sub)
+    return operation.length(sub)

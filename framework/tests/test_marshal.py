@@ -22,12 +22,12 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     return lib
 
 
-def finishes(fn: Callable[[], object], timeout: float = 5.0) -> object:
+def finishes(func: Callable[[], object], timeout: float = 5.0) -> object:
     """fn's result, or a failure when it has not returned within timeout (a deadlock)."""
     box: list[object] = []
-    t = threading.Thread(target=lambda: box.append(fn()), daemon=True)
-    t.start()
-    t.join(timeout)
+    thread = threading.Thread(target=lambda: box.append(func()), daemon=True)
+    thread.start()
+    thread.join(timeout)
     assert box, "deadlocked"
     return box[0]
 
@@ -40,19 +40,20 @@ def test_producers_get_their_own_answers(lib: ctypes.CDLL) -> None:
     wrong: list[tuple[int, int]] = []
 
     def producer(base: int) -> None:
-        for v in range(base, base + 40):
-            got = lib.host_marshal(DOUBLE, v)
-            if got != 2 * v:
-                wrong.append((v, got))
+        for value in range(base, base + 40):
+            got = lib.host_marshal(DOUBLE, value)
+            if got != 2 * value:
+                wrong.append((value, got))
 
     threads = [
-        threading.Thread(target=producer, args=(1000 * k,), daemon=True) for k in range(1, 7)
+        threading.Thread(target=producer, args=(1000 * index,), daemon=True)
+        for index in range(1, 7)
     ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(10)
-    assert not any(t.is_alive() for t in threads), "deadlocked"
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in threads), "deadlocked"
     assert wrong == []
 
 

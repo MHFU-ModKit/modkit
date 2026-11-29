@@ -50,7 +50,9 @@ def _listening(proc: psutil.Process) -> set[int]:
         conns = proc.net_connections("tcp")
     except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
         return set()
-    return {c.laddr.port for c in conns if c.status == psutil.CONN_LISTEN}
+    return {
+        connection.laddr.port for connection in conns if connection.status == psutil.CONN_LISTEN
+    }
 
 
 class LocalEmulator:
@@ -139,17 +141,17 @@ class LocalEmulator:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         self.stop()
 
 
-def _signal(proc: subprocess.Popen[bytes], sig: int) -> None:
+def _signal(proc: subprocess.Popen[bytes], signal_number: int) -> None:
     if sys.platform == "win32":
         proc.terminate()
         return
     try:
-        os.killpg(proc.pid, sig)
+        os.killpg(proc.pid, signal_number)
     except ProcessLookupError:
         pass
 
@@ -205,14 +207,14 @@ class DockerEmulator:
         # ready, so check that it survived and relaunch if not
         last = ""
         for attempt in range(self._tries):
-            r = self._ctl(verb, *self._launch)
-            if r.returncode == 0:
+            result = self._ctl(verb, *self._launch)
+            if result.returncode == 0:
                 time.sleep(self._settle)
                 if self.running():
                     return
                 last = self.log()[-2000:]
             else:
-                last = r.stdout + r.stderr
+                last = result.stdout + result.stderr
             self._ctl("stop")
             verb = "start"
             if attempt + 1 < self._tries:
@@ -248,6 +250,6 @@ class DockerEmulator:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         self.stop()

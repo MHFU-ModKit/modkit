@@ -34,16 +34,16 @@ def bone_span(bones: Sequence[int]) -> str:
     if not bones:
         return "·"
     out, start, prev = [], bones[0], bones[0]
-    for b in [*bones[1:], None]:
-        if b is not None and b == prev + 1:
-            prev = b
+    for bone in [*bones[1:], None]:
+        if bone is not None and bone == prev + 1:
+            prev = bone
             continue
         out.append(str(start) if start == prev else f"{start}-{prev}")
-        if b is not None:
-            start = prev = b
+        if bone is not None:
+            start = prev = bone
     return ", ".join(out)
 
 
-def kind(mv: Move) -> str:
+def kind(move_def: Move) -> str:
     """`own move`, or the base monster's pair it rides."""
-    return "own move" if mv.pair is None else f"({mv.main},{mv.sub})"
+    return "own move" if move_def.pair is None else f"({move_def.main},{move_def.sub})"

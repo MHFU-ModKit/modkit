@@ -66,37 +66,61 @@ def group_color(group: int, palette: Palette) -> RGB:
 
 def sphere_geometry(centre: npt.ArrayLike, radius: float, segments: int = RINGS_SEGMENTS) -> Floats:
     """Three great circles as line endpoints."""
-    c = np.asarray(centre, np.float64).reshape(3)
-    t = np.linspace(0.0, 2.0 * np.pi, segments + 1)
-    cos, sin, z = np.cos(t) * radius, np.sin(t) * radius, np.zeros(segments + 1)
-    rings = (np.stack(r, axis=1) + c for r in ((cos, sin, z), (cos, z, sin), (z, cos, sin)))
-    return np.concatenate([np.stack([p[:-1], p[1:]], axis=1).reshape(-1, 3) for p in rings])
+    centre_point = np.asarray(centre, np.float64).reshape(3)
+    angles = np.linspace(0.0, 2.0 * np.pi, segments + 1)
+    cos, sin, z = np.cos(angles) * radius, np.sin(angles) * radius, np.zeros(segments + 1)
+    rings = (
+        np.stack(axes, axis=1) + centre_point
+        for axes in ((cos, sin, z), (cos, z, sin), (z, cos, sin))
+    )
+    return np.concatenate(
+        [
+            np.stack([ring_points[:-1], ring_points[1:]], axis=1).reshape(-1, 3)
+            for ring_points in rings
+        ]
+    )
 
 
 def _basis(axis: Floats) -> tuple[Floats, Floats]:
     seed = np.array([1.0, 0.0, 0.0]) if abs(float(axis[1])) > 0.9 else np.array([0.0, 1.0, 0.0])
-    u = np.cross(axis, seed)
-    u /= np.linalg.norm(u)
-    return u, np.cross(axis, u)
+    basis_u = np.cross(axis, seed)
+    basis_u /= np.linalg.norm(basis_u)
+    return basis_u, np.cross(axis, basis_u)
 
 
 def capsule_geometry(
-    a: npt.ArrayLike, b: npt.ArrayLike, radius: float, segments: int = RINGS_SEGMENTS
+    start: npt.ArrayLike, end: npt.ArrayLike, radius: float, segments: int = RINGS_SEGMENTS
 ) -> Floats:
     """Both end spheres and four rails along the axis."""
-    a_, b_ = np.asarray(a, np.float64).reshape(3), np.asarray(b, np.float64).reshape(3)
-    parts = [sphere_geometry(a_, radius, segments), sphere_geometry(b_, radius, segments)]
-    n = float(np.linalg.norm(b_ - a_))
-    if n > 1e-9:
-        u, v = _basis((b_ - a_) / n)
-        parts += [np.stack([a_ + d * radius, b_ + d * radius]) for d in (u, -u, v, -v)]
+    start_point, end_point = (
+        np.asarray(start, np.float64).reshape(3),
+        np.asarray(end, np.float64).reshape(3),
+    )
+    parts = [
+        sphere_geometry(start_point, radius, segments),
+        sphere_geometry(end_point, radius, segments),
+    ]
+    length = float(np.linalg.norm(end_point - start_point))
+    if length > 1e-9:
+        basis_u, basis_v = _basis((end_point - start_point) / length)
+        parts += [
+            np.stack([start_point + direction * radius, end_point + direction * radius])
+            for direction in (basis_u, -basis_u, basis_v, -basis_v)
+        ]
     return np.concatenate(parts)
 
 
 def _grid_tris(pts: Floats) -> Floats:
     """An `(R, C, 3)` lattice as a triangle soup."""
-    a, b, c, d = pts[:-1, :-1], pts[1:, :-1], pts[1:, 1:], pts[:-1, 1:]
-    return np.stack([a, b, c, a, c, d], axis=2).reshape(-1, 3)
+    top_left, bottom_left, bottom_right, top_right = (
+        pts[:-1, :-1],
+        pts[1:, :-1],
+        pts[1:, 1:],
+        pts[:-1, 1:],
+    )
+    return np.stack(
+        [top_left, bottom_left, bottom_right, top_left, bottom_right, top_right], axis=2
+    ).reshape(-1, 3)
 
 
 def sphere_surface(
@@ -104,28 +128,35 @@ def sphere_surface(
 ) -> Floats:
     theta = np.linspace(0.0, np.pi, 2 * lat + 1)[:, None]
     phi = np.linspace(0.0, 2.0 * np.pi, lon + 1)[None, :]
-    st, ct = np.sin(theta), np.cos(theta)
-    unit = np.stack([st * np.cos(phi), np.tile(ct, (1, lon + 1)), st * np.sin(phi)], axis=2)
+    sine, cosine = np.sin(theta), np.cos(theta)
+    unit = np.stack([sine * np.cos(phi), np.tile(cosine, (1, lon + 1)), sine * np.sin(phi)], axis=2)
     return _grid_tris(unit * radius + np.asarray(centre, np.float64).reshape(1, 1, 3))
 
 
 def capsule_surface(
-    a: npt.ArrayLike, b: npt.ArrayLike, radius: float, lat: int = FILL_LAT, lon: int = FILL_LON
+    start: npt.ArrayLike,
+    end: npt.ArrayLike,
+    radius: float,
+    lat: int = FILL_LAT,
+    lon: int = FILL_LON,
 ) -> Floats:
-    """One sphere lattice whose centre is `b` above the equator and `a` below, the equator
+    """One sphere lattice whose centre is `end` above the equator and `start` below, the equator
     ring twice: the quads between the two copies are the tube."""
-    a_, b_ = np.asarray(a, np.float64).reshape(3), np.asarray(b, np.float64).reshape(3)
-    n = float(np.linalg.norm(b_ - a_))
-    if n <= 1e-9:
-        return sphere_surface(a_, radius, lat, lon)
-    axis = (b_ - a_) / n
-    u, v = _basis(axis)
+    start_point, end_point = (
+        np.asarray(start, np.float64).reshape(3),
+        np.asarray(end, np.float64).reshape(3),
+    )
+    length = float(np.linalg.norm(end_point - start_point))
+    if length <= 1e-9:
+        return sphere_surface(start_point, radius, lat, lon)
+    axis = (end_point - start_point) / length
+    basis_u, volume = _basis(axis)
     half = np.linspace(0.0, np.pi / 2.0, lat + 1)
     theta = np.concatenate([half, np.pi - half[::-1]])[:, None]
     phi = np.linspace(0.0, 2.0 * np.pi, lon + 1)[None, :]
-    radial = u * np.cos(phi)[..., None] + v * np.sin(phi)[..., None]
+    radial = basis_u * np.cos(phi)[..., None] + volume * np.sin(phi)[..., None]
     dirs = axis * np.cos(theta)[..., None] + radial * np.sin(theta)[..., None]
-    centre = np.where((np.cos(theta) >= 0.0)[..., None], b_, a_)
+    centre = np.where((np.cos(theta) >= 0.0)[..., None], end_point, start_point)
     return _grid_tris(centre + dirs * radius)
 
 
@@ -156,35 +187,46 @@ class Volume:
         return self.bone in hitzone.MARKER_BONES
 
 
-def _vec(v: Sequence[float] | None) -> tuple[float, float, float] | None:
-    return None if v is None else (float(v[0]), float(v[1]), float(v[2]))
+def _vec(values: Sequence[float] | None) -> tuple[float, float, float] | None:
+    return None if values is None else (float(values[0]), float(values[1]), float(values[2]))
 
 
-def volume(s: HitSphere | Hurtbox | Hitbox | Volume, group: int | None = None) -> Volume:
+def volume(shape: HitSphere | Hurtbox | Hitbox | Volume, group: int | None = None) -> Volume:
     """A host sphere (stamped with `group`, its set, when it is an attack's), a manifest
     hurtbox, or a manifest hitbox (grouped by its set)."""
-    if isinstance(s, Volume):
-        return s
-    if isinstance(s, HitSphere):
-        part = s.part & hitzone.PART_MASK
-        b = _vec(s.b) if s.is_capsule else None
-        g = part if group is None else group
-        return Volume(s.bone, s.radius, part, s.hitzone_row, _vec(s.a) or (0, 0, 0), b, "", g)
-    a = _vec(s.offset) or (0.0, 0.0, 0.0)
-    b = _vec(s.to) if s.is_capsule else None
-    if isinstance(s, Hitbox):
-        return Volume(s.bone, s.radius, 0, 0, a, b, s.label, int(s.set))
-    part = (s.part or 0) & hitzone.PART_MASK
-    return Volume(s.bone, s.radius, part, s.hitzone_row or 0, a, b, s.label, part)
+    if isinstance(shape, Volume):
+        return shape
+    if isinstance(shape, HitSphere):
+        part = shape.part & hitzone.PART_MASK
+        end = _vec(shape.b) if shape.is_capsule else None
+        volume_group = part if group is None else group
+        return Volume(
+            shape.bone,
+            shape.radius,
+            part,
+            shape.hitzone_row,
+            _vec(shape.a) or (0, 0, 0),
+            end,
+            "",
+            volume_group,
+        )
+    start = _vec(shape.offset) or (0.0, 0.0, 0.0)
+    end = _vec(shape.to) if shape.is_capsule else None
+    if isinstance(shape, Hitbox):
+        return Volume(shape.bone, shape.radius, 0, 0, start, end, shape.label, int(shape.set))
+    part = (shape.part or 0) & hitzone.PART_MASK
+    return Volume(
+        shape.bone, shape.radius, part, shape.hitzone_row or 0, start, end, shape.label, part
+    )
 
 
 def volumes(source: Iterable[HitSphere | Hurtbox | Hitbox | Volume]) -> list[Volume]:
-    return [volume(s) for s in source]
+    return [volume(sphere) for sphere in source]
 
 
 def attack_volumes(sets: Iterable[AttackSet]) -> list[Volume]:
     """The host's attack sets as one list, each sphere grouped by its set."""
-    return [volume(s, st.index) for st in sets for s in st.spheres]
+    return [volume(sphere, host_set.index) for host_set in sets for sphere in host_set.spheres]
 
 
 def _upload(batch: Lines, pos: list[Floats], col: list[npt.NDArray[np.float32]]) -> None:
@@ -202,20 +244,22 @@ class HitboxOverlay:
         self,
         ctx: moderngl.Context,
         vols: Sequence[Volume],
-        n_bones: int,
+        bone_count: int,
         palette: Palette = "part",
     ) -> None:
         self.ctx = ctx
         self.volumes = list(vols)
         #: as given: `preview` puts one back from here
         self._given = list(vols)
-        self.n_bones = int(n_bones)
+        self.n_bones = int(bone_count)
         self.palette: Palette = palette
         self.visible: frozenset[int] | None = None
         self.selected_group: int | None = None
         self.selected_volume: int | None = None
         self.orphans = tuple(
-            v for v in self.volumes if not 0 <= v.bone < self.n_bones and not v.is_marker
+            volume
+            for volume in self.volumes
+            if not 0 <= volume.bone < self.n_bones and not volume.is_marker
         )
         self._lines = Lines(ctx)
         self._fill = Lines(ctx, ctx.TRIANGLES)
@@ -227,70 +271,72 @@ class HitboxOverlay:
         self._world = np.asarray(world, np.float64)
         self._dirty = True
 
-    def _key(self, g: int) -> int:
-        return int(g) & hitzone.PART_MASK if self.palette == "part" else int(g)
+    def _key(self, group: int) -> int:
+        return int(group) & hitzone.PART_MASK if self.palette == "part" else int(group)
 
     def set_visible(self, groups: Iterable[int] | None) -> None:
-        v = None if groups is None else frozenset(self._key(g) for g in groups)
-        if v != self.visible:
-            self.visible, self._dirty = v, True
+        keys = None if groups is None else frozenset(self._key(group) for group in groups)
+        if keys != self.visible:
+            self.visible, self._dirty = keys, True
 
     def set_selected_group(self, group: int | None) -> None:
-        g = None if group is None else self._key(group)
-        if g != self.selected_group:
-            self.selected_group, self._dirty = g, True
+        key = None if group is None else self._key(group)
+        if key != self.selected_group:
+            self.selected_group, self._dirty = key, True
 
     def set_selected_volume(self, index: int | None) -> None:
         """Out of range clears: the list may have just shrunk."""
-        i = index if index is not None and 0 <= index < len(self.volumes) else None
-        if i != self.selected_volume:
-            self.selected_volume, self._dirty = i, True
+        valid_index = index if index is not None and 0 <= index < len(self.volumes) else None
+        if valid_index != self.selected_volume:
+            self.selected_volume, self._dirty = valid_index, True
 
-    def index_of(self, v: Volume) -> int | None:
-        return next((i for i, x in enumerate(self.volumes) if x is v), None)
+    def index_of(self, volume: Volume) -> int | None:
+        return next((index for index, x in enumerate(self.volumes) if x is volume), None)
 
-    def preview(self, index: int, v: Volume | None) -> None:
-        """Draws `v` in place of volume `index`, a drag under way; None puts it back."""
-        self.volumes[index] = self._given[index] if v is None else v
+    def preview(self, index: int, volume: Volume | None) -> None:
+        """Draws `volume` in place of volume `index`, a drag under way; None puts it back."""
+        self.volumes[index] = self._given[index] if volume is None else volume
         self._dirty = True
 
-    def drawable(self, v: Volume) -> bool:
-        return 0 <= v.bone < self.n_bones or v.is_node_space
+    def drawable(self, volume: Volume) -> bool:
+        return 0 <= volume.bone < self.n_bones or volume.is_node_space
 
     def shows(self, index: int) -> bool:
         """Volume `index` is drawn: on the rig and in a visible group."""
         if not 0 <= index < len(self.volumes):
             return False
-        v = self.volumes[index]
-        return self.drawable(v) and (self.visible is None or v.group in self.visible)
+        volume = self.volumes[index]
+        return self.drawable(volume) and (self.visible is None or volume.group in self.visible)
 
     def shown(self) -> list[Volume]:
-        return [v for i, v in enumerate(self.volumes) if self.shows(i)]
+        return [volume for index, volume in enumerate(self.volumes) if self.shows(index)]
 
     def groups(self) -> list[int]:
-        return sorted({v.group for v in self.volumes})
+        return sorted({volume.group for volume in self.volumes})
 
-    def frame(self, v: Volume) -> Mat:
+    def frame(self, volume: Volume) -> Mat:
         """Its bone's world matrix under the current pose; the identity for the attack's own
         place, which draws at the actor's origin."""
-        if v.is_node_space or self._world is None or not 0 <= v.bone < len(self._world):
+        if volume.is_node_space or self._world is None or not 0 <= volume.bone < len(self._world):
             return np.eye(4)
-        out: Mat = self._world[v.bone]
+        out: Mat = self._world[volume.bone]
         return out
 
-    def place(self, v: Volume) -> tuple[Floats, Floats | None]:
+    def place(self, volume: Volume) -> tuple[Floats, Floats | None]:
         """Its end points in world space under the current pose."""
-        m = self.frame(v)
-        rot, t = m[:3, :3], m[:3, 3]
-        a = rot @ np.asarray(v.a, np.float64) + t
-        return a, None if v.b is None else rot @ np.asarray(v.b, np.float64) + t
+        matrix = self.frame(volume)
+        rot, translation = matrix[:3, :3], matrix[:3, 3]
+        start = rot @ np.asarray(volume.a, np.float64) + translation
+        return start, None if volume.b is None else rot @ np.asarray(
+            volume.b, np.float64
+        ) + translation
 
     def world_centres(self) -> Floats:
         """One point per shown volume."""
         out = []
-        for v in self.shown():
-            a, b = self.place(v)
-            out.append(a if b is None else (a + b) * 0.5)
+        for volume in self.shown():
+            start, end = self.place(volume)
+            out.append(start if end is None else (start + end) * 0.5)
         return np.array(out, np.float64).reshape(-1, 3)
 
     def _rebuild(self) -> None:
@@ -300,18 +346,26 @@ class HitboxOverlay:
         fcol: list[npt.NDArray[np.float32]] = []
         one = None if self.selected_volume is None else self.volumes[self.selected_volume]
         focusing = one is not None or self.selected_group is not None
-        for v in self.shown():
-            a, b = self.place(v)
-            g = sphere_geometry(a, v.radius) if b is None else capsule_geometry(a, b, v.radius)
-            rgb = group_color(v.group, self.palette)
-            focus = v is one if one is not None else v.group == self.selected_group
+        for volume in self.shown():
+            start, end = self.place(volume)
+            geometry = (
+                sphere_geometry(start, volume.radius)
+                if end is None
+                else capsule_geometry(start, end, volume.radius)
+            )
+            rgb = group_color(volume.group, self.palette)
+            focus = volume is one if one is not None else volume.group == self.selected_group
             alpha = DIM_ALPHA if focusing and not focus else LIVE_ALPHA
-            pos.append(g)
-            col.append(np.tile(np.array((*rgb, alpha), "f4"), (len(g), 1)))
+            pos.append(geometry)
+            col.append(np.tile(np.array((*rgb, alpha), "f4"), (len(geometry), 1)))
             if focus:
-                f = sphere_surface(a, v.radius) if b is None else capsule_surface(a, b, v.radius)
-                fpos.append(f)
-                fcol.append(np.tile(np.array((*rgb, FILL_ALPHA), "f4"), (len(f), 1)))
+                surface = (
+                    sphere_surface(start, volume.radius)
+                    if end is None
+                    else capsule_surface(start, end, volume.radius)
+                )
+                fpos.append(surface)
+                fcol.append(np.tile(np.array((*rgb, FILL_ALPHA), "f4"), (len(surface), 1)))
         _upload(self._lines, pos, col)
         _upload(self._fill, fpos, fcol)
         self._dirty = False
@@ -335,8 +389,8 @@ class HitboxOverlay:
         self, camera: OrbitCamera, size: tuple[int, int], x: float, y: float, radius: float = 18.0
     ) -> Volume | None:
         """The shown volume whose centre is nearest pixel `(x, y)`, row 0 at the top."""
-        i = nearest(camera, self.world_centres(), size, x, y, radius)
-        return None if i is None else self.shown()[i]
+        nearest_index = nearest(camera, self.world_centres(), size, x, y, radius)
+        return None if nearest_index is None else self.shown()[nearest_index]
 
     def release(self) -> None:
         self._lines.release()

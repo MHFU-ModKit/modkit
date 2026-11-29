@@ -30,28 +30,30 @@ def lo(value: int) -> int:
     return (value & 0xFFFF) - (value & 0x8000) * 2
 
 
-def _i(op: int, rs: Reg, rt: Reg, imm: int) -> int:
-    return op << 26 | gpr(rs) << 21 | gpr(rt) << 16 | imm & 0xFFFF
+def _encode_immediate(opcode: int, rs: Reg, rt: Reg, imm: int) -> int:
+    return opcode << 26 | gpr(rs) << 21 | gpr(rt) << 16 | imm & 0xFFFF
 
 
-def _r(funct: int, rd: Reg = 0, rs: Reg = 0, rt: Reg = 0, sa: int = 0) -> int:
-    return gpr(rs) << 21 | gpr(rt) << 16 | gpr(rd) << 11 | (sa & 0x1F) << 6 | funct
+def _encode_register(
+    funct: int, rd: Reg = 0, rs: Reg = 0, rt: Reg = 0, shift_amount: int = 0
+) -> int:
+    return gpr(rs) << 21 | gpr(rt) << 16 | gpr(rd) << 11 | (shift_amount & 0x1F) << 6 | funct
 
 
-def _jump(op: int, target: int) -> int:
-    return op << 26 | target >> 2 & 0x03FF_FFFF
+def _jump(opcode: int, target: int) -> int:
+    return opcode << 26 | target >> 2 & 0x03FF_FFFF
 
 
-def _branch(op: int, rs: Reg, rt: Reg, target: int, at: int) -> int:
-    return _i(op, rs, rt, (target - at - 4) >> 2)
+def _branch(opcode: int, rs: Reg, rt: Reg, target: int, address: int) -> int:
+    return _encode_immediate(opcode, rs, rt, (target - address - 4) >> 2)
 
 
 def lui(rt: Reg, imm: int) -> int:
-    return _i(0x0F, 0, rt, imm)
+    return _encode_immediate(0x0F, 0, rt, imm)
 
 
 def addiu(rt: Reg, rs: Reg, imm: int) -> int:
-    return _i(0x09, rs, rt, imm)
+    return _encode_immediate(0x09, rs, rt, imm)
 
 
 def li(rt: Reg, imm: int) -> int:
@@ -60,43 +62,43 @@ def li(rt: Reg, imm: int) -> int:
 
 
 def ori(rt: Reg, rs: Reg, imm: int) -> int:
-    return _i(0x0D, rs, rt, imm)
+    return _encode_immediate(0x0D, rs, rt, imm)
 
 
 def sltiu(rt: Reg, rs: Reg, imm: int) -> int:
-    return _i(0x0B, rs, rt, imm)
+    return _encode_immediate(0x0B, rs, rt, imm)
 
 
 def lw(rt: Reg, offset: int, base: Reg) -> int:
-    return _i(0x23, base, rt, offset)
+    return _encode_immediate(0x23, base, rt, offset)
 
 
 def lbu(rt: Reg, offset: int, base: Reg) -> int:
-    return _i(0x24, base, rt, offset)
+    return _encode_immediate(0x24, base, rt, offset)
 
 
 def lhu(rt: Reg, offset: int, base: Reg) -> int:
-    return _i(0x25, base, rt, offset)
+    return _encode_immediate(0x25, base, rt, offset)
 
 
 def sw(rt: Reg, offset: int, base: Reg) -> int:
-    return _i(0x2B, base, rt, offset)
+    return _encode_immediate(0x2B, base, rt, offset)
 
 
 def sb(rt: Reg, offset: int, base: Reg) -> int:
-    return _i(0x28, base, rt, offset)
+    return _encode_immediate(0x28, base, rt, offset)
 
 
 def sh(rt: Reg, offset: int, base: Reg) -> int:
-    return _i(0x29, base, rt, offset)
+    return _encode_immediate(0x29, base, rt, offset)
 
 
-def beq(rs: Reg, rt: Reg, target: int, at: int, likely: bool = False) -> int:
-    return _branch(0x14 if likely else 0x04, rs, rt, target, at)
+def beq(rs: Reg, rt: Reg, target: int, address: int, likely: bool = False) -> int:
+    return _branch(0x14 if likely else 0x04, rs, rt, target, address)
 
 
-def bne(rs: Reg, rt: Reg, target: int, at: int, likely: bool = False) -> int:
-    return _branch(0x15 if likely else 0x05, rs, rt, target, at)
+def bne(rs: Reg, rt: Reg, target: int, address: int, likely: bool = False) -> int:
+    return _branch(0x15 if likely else 0x05, rs, rt, target, address)
 
 
 def j(target: int) -> int:
@@ -108,99 +110,104 @@ def jal(target: int) -> int:
 
 
 def jr(rs: Reg) -> int:
-    return _r(0x08, rs=rs)
+    return _encode_register(0x08, rs=rs)
 
 
 def jalr(rs: Reg) -> int:
     """`jalr rs`, linking in ra."""
-    return _r(0x09, "ra", rs)
+    return _encode_register(0x09, "ra", rs)
 
 
 def addu(rd: Reg, rs: Reg, rt: Reg) -> int:
-    return _r(0x21, rd, rs, rt)
+    return _encode_register(0x21, rd, rs, rt)
 
 
 def or_(rd: Reg, rs: Reg, rt: Reg) -> int:
-    return _r(0x25, rd, rs, rt)
+    return _encode_register(0x25, rd, rs, rt)
 
 
-def sll(rd: Reg, rt: Reg, sa: int) -> int:
-    return _r(0x00, rd, rt=rt, sa=sa)
+def sll(rd: Reg, rt: Reg, shift_amount: int) -> int:
+    return _encode_register(0x00, rd, rt=rt, shift_amount=shift_amount)
 
 
-def mtc1(rt: Reg, fs: int) -> int:
+def mtc1(rt: Reg, float_source: int) -> int:
     """`mtc1 rt, $f<fs>`."""
-    return 0x11 << 26 | 0x04 << 21 | gpr(rt) << 16 | (fs & 0x1F) << 11
+    return 0x11 << 26 | 0x04 << 21 | gpr(rt) << 16 | (float_source & 0x1F) << 11
 
 
-def mfc1(rt: Reg, fs: int) -> int:
+def mfc1(rt: Reg, float_source: int) -> int:
     """`mfc1 rt, $f<fs>`."""
-    return 0x11 << 26 | gpr(rt) << 16 | (fs & 0x1F) << 11
+    return 0x11 << 26 | gpr(rt) << 16 | (float_source & 0x1F) << 11
 
 
-def lwc1(ft: int, offset: int, base: Reg) -> int:
+def lwc1(float_target: int, offset: int, base: Reg) -> int:
     """`lwc1 $f<ft>, offset(base)`."""
-    return _i(0x31, base, ft, offset)
+    return _encode_immediate(0x31, base, float_target, offset)
 
 
-def swc1(ft: int, offset: int, base: Reg) -> int:
+def swc1(float_target: int, offset: int, base: Reg) -> int:
     """`swc1 $f<ft>, offset(base)`."""
-    return _i(0x39, base, ft, offset)
+    return _encode_immediate(0x39, base, float_target, offset)
 
 
-def _single(funct: int, fd: int, fs: int, ft: int = 0) -> int:
+def _single(funct: int, float_dest: int, float_source: int, float_target: int = 0) -> int:
     return (
-        0x11 << 26 | 0x10 << 21 | (ft & 0x1F) << 16 | (fs & 0x1F) << 11 | (fd & 0x1F) << 6 | funct
+        0x11 << 26
+        | 0x10 << 21
+        | (float_target & 0x1F) << 16
+        | (float_source & 0x1F) << 11
+        | (float_dest & 0x1F) << 6
+        | funct
     )
 
 
-def add_s(fd: int, fs: int, ft: int) -> int:
-    return _single(0x00, fd, fs, ft)
+def add_s(float_dest: int, float_source: int, float_target: int) -> int:
+    return _single(0x00, float_dest, float_source, float_target)
 
 
-def sub_s(fd: int, fs: int, ft: int) -> int:
-    return _single(0x01, fd, fs, ft)
+def sub_s(float_dest: int, float_source: int, float_target: int) -> int:
+    return _single(0x01, float_dest, float_source, float_target)
 
 
-def mov_s(fd: int, fs: int) -> int:
-    return _single(0x06, fd, fs)
+def mov_s(float_dest: int, float_source: int) -> int:
+    return _single(0x06, float_dest, float_source)
 
 
-def mul_s(fd: int, fs: int, ft: int) -> int:
-    return _single(0x02, fd, fs, ft)
+def mul_s(float_dest: int, float_source: int, float_target: int) -> int:
+    return _single(0x02, float_dest, float_source, float_target)
 
 
-def div_s(fd: int, fs: int, ft: int) -> int:
-    return _single(0x03, fd, fs, ft)
+def div_s(float_dest: int, float_source: int, float_target: int) -> int:
+    return _single(0x03, float_dest, float_source, float_target)
 
 
-def trunc_w_s(fd: int, fs: int) -> int:
-    return _single(0x0D, fd, fs)
+def trunc_w_s(float_dest: int, float_source: int) -> int:
+    return _single(0x0D, float_dest, float_source)
 
 
-def c_lt_s(fs: int, ft: int) -> int:
+def c_lt_s(float_source: int, float_target: int) -> int:
     """`c.lt.s $f<fs>, $f<ft>`."""
-    return _single(0x3C, 0, fs, ft)
+    return _single(0x3C, 0, float_source, float_target)
 
 
-def c_le_s(fs: int, ft: int) -> int:
+def c_le_s(float_source: int, float_target: int) -> int:
     """`c.le.s $f<fs>, $f<ft>`."""
-    return _single(0x3E, 0, fs, ft)
+    return _single(0x3E, 0, float_source, float_target)
 
 
-def c_eq_s(fs: int, ft: int) -> int:
+def c_eq_s(float_source: int, float_target: int) -> int:
     """`c.eq.s $f<fs>, $f<ft>`."""
-    return _single(0x32, 0, fs, ft)
+    return _single(0x32, 0, float_source, float_target)
 
 
-def bc1t(target: int, at: int) -> int:
+def bc1t(target: int, address: int) -> int:
     """Branch if the float compare held."""
-    return 0x11 << 26 | 0x08 << 21 | 1 << 16 | (target - at - 4) >> 2 & 0xFFFF
+    return 0x11 << 26 | 0x08 << 21 | 1 << 16 | (target - address - 4) >> 2 & 0xFFFF
 
 
-def bc1f(target: int, at: int) -> int:
+def bc1f(target: int, address: int) -> int:
     """Branch if the float compare did not hold."""
-    return 0x11 << 26 | 0x08 << 21 | (target - at - 4) >> 2 & 0xFFFF
+    return 0x11 << 26 | 0x08 << 21 | (target - address - 4) >> 2 & 0xFFFF
 
 
 NOP = 0

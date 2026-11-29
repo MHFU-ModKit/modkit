@@ -58,25 +58,25 @@ class Slot:
 
 @dataclass(frozen=True)
 class Brain:
-    cfg: int
+    config_address: int
     ticks: int
     """AI ticks since the quest began."""
     slots: tuple[Slot, ...]
 
 
-def _scan(mem: Memory, lo: int, hi: int) -> Iterator[int]:
+def _scan(mem: Memory, low: int, high: int) -> Iterator[int]:
     """Blocks with the canary in [lo, hi); the word is aligned, so no chunk splits it."""
     word = struct.pack("<I", CANARY)
-    for at in range(lo, hi, CHUNK):
+    for address in range(low, high, CHUNK):
         try:
-            raw = mem.read(at, min(CHUNK, hi - at))
+            raw = mem.read(address, min(CHUNK, high - address))
         except Unmapped:
             continue
-        k = raw.find(word)
-        while k >= 0:
-            if (at + k) % 4 == 0:
-                yield at + k - a.EM_CFG.CANARY
-            k = raw.find(word, k + 1)
+        position = raw.find(word)
+        while position >= 0:
+            if (address + position) % 4 == 0:
+                yield address + position - a.EM_CFG.CANARY
+            position = raw.find(word, position + 1)
 
 
 def _live(mem: Memory, entity: int) -> bool:
@@ -94,73 +94,83 @@ def _board() -> int | None:
     return int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.ENTITY)
 
 
-def _owned(mem: Memory, cfg: int) -> bool:
+def _owned(mem: Memory, config_address: int) -> bool:
     """The board's monster is live; true for a build with no board."""
-    at = _board()
-    return at is None or _live(mem, mem.u32(cfg + at))
+    address = _board()
+    return address is None or _live(mem, mem.u32(config_address + address))
 
 
-def locate(s: Reader) -> int | None:
+def locate(reader: Reader) -> int | None:
     """The config block's address, or None until a wrapped monster has taken its first AI step.
     Scans the window above the PRX, then user RAM (~1 s): cache the answer."""
-    mem = s.mem
+    mem = reader.mem
     first = int(a.FRAMEWORK_PRX)
     seen = False
-    for lo, hi in ((first, first + WINDOW), (int(a.USER_RAM), int(a.USER_RAM_END))):
-        for cfg in _scan(mem, lo, hi):
+    for low, high in ((first, first + WINDOW), (int(a.USER_RAM), int(a.USER_RAM_END))):
+        for config_address in _scan(mem, low, high):
             seen = True
-            if _owned(mem, cfg):
-                return cfg
+            if _owned(mem, config_address):
+                return config_address
         if seen:  # the block is there: a scan of the rest would find no other
             return None
     return None
 
 
-def read(s: Reader, cfg: int) -> Brain:
+def read(reader: Reader, config_address: int) -> Brain:
     """The block's tick count and rules, in one request."""
     rules = a.EM_CFG.RULES
-    n, size = rules.count or 0, a.EM_RULE.step
-    raw = s.mem.read(cfg, int(rules) + n * size)
+    rule_count, size = rules.count or 0, a.EM_RULE.step
+    raw = reader.mem.read(config_address, int(rules) + rule_count * size)
     (ticks,) = struct.unpack_from("<I", raw, a.EM_CFG.AI_TICKS)
     slots = []
-    for i in range(n):
-        slot = _decode(i, raw[int(rules) + i * size : int(rules) + (i + 1) * size])
+    for index in range(rule_count):
+        slot = _decode(index, raw[int(rules) + index * size : int(rules) + (index + 1) * size])
         if slot is not None:
             slots.append(slot)
-    return Brain(cfg, ticks, tuple(slots))
+    return Brain(config_address, ticks, tuple(slots))
 
 
-def _decode(index: int, r: bytes) -> Slot | None:
+def _decode(index: int, record: bytes) -> Slot | None:
     """None for a slot nothing is installed in."""
     rule = a.EM_RULE
-    left, fired, last = struct.unpack_from("<3I", r, rule.LEFT)
-    on = r[rule.ON]
+    left, fired, last = struct.unpack_from("<3I", record, rule.LEFT)
+    enabled = record[rule.ON]
     signal_at = getattr(rule, "SIGNAL", None)
-    signal = r[signal_at] - 1 if signal_at is not None and r[signal_at] else -1
-    triggered = bool(r[rule.FROM_MASK] or r[rule.FROM_MOVE] or on or signal >= 0)
+    signal = record[signal_at] - 1 if signal_at is not None and record[signal_at] else -1
+    triggered = bool(record[rule.FROM_MASK] or record[rule.FROM_MOVE] or enabled or signal >= 0)
     if not (triggered or fired):
         return None
-    (min_frames,) = struct.unpack_from("<I", r, rule.MIN_FRAMES)
-    (cooldown,) = struct.unpack_from("<I", r, rule.COOLDOWN)
+    (min_frames,) = struct.unpack_from("<I", record, rule.MIN_FRAMES)
+    (cooldown,) = struct.unpack_from("<I", record, rule.COOLDOWN)
     return Slot(
-        index, on, signal, not r[rule.FLAGS] & NO_PLAY, min_frames, cooldown, fired, left, last
+        index,
+        enabled,
+        signal,
+        not record[rule.FLAGS] & NO_PLAY,
+        min_frames,
+        cooldown,
+        fired,
+        left,
+        last,
     )
 
 
-def _board_at(cfg: int, field: int) -> int:
-    return cfg + int(a.EM_BLOCK.BOARD) + field
+def _board_at(config_address: int, field: int) -> int:
+    return config_address + int(a.EM_BLOCK.BOARD) + field
 
 
-def fire_signal(s: Reader, cfg: int, index: int) -> None:
+def fire_signal(reader: Reader, config_address: int, index: int) -> None:
     """Raises board signal `index` (its place in `behaviour.signals`), as Lua's `em_signal` does;
     the brain clears it as it fires the rules."""
-    n = a.EM_BOARD.SIGNALS.count or 0
-    if not 0 <= index < n:
-        raise ValueError(f"signal {index}: the board holds {n}")
-    s.mem.write_u8(_board_at(cfg, int(a.EM_BOARD.SIGNALS)) + index, 1)
+    signal_count = a.EM_BOARD.SIGNALS.count or 0
+    if not 0 <= index < signal_count:
+        raise ValueError(f"signal {index}: the board holds {signal_count}")
+    reader.mem.write_u8(_board_at(config_address, int(a.EM_BOARD.SIGNALS)) + index, 1)
 
 
-def set_rage(s: Reader, cfg: int, enraged: bool) -> None:
+def set_rage(reader: Reader, config_address: int, enraged: bool) -> None:
     """Requests rage (calm if not `enraged`) for the brain's next AI frame, as Lua's `em_rage` does.
     A no-op while no monster is wrapped; it enrages with a roar and calms only while enraged."""
-    s.mem.write_u8(_board_at(cfg, int(a.EM_BOARD.RAGE)), RAGE_ON if enraged else RAGE_OFF)
+    reader.mem.write_u8(
+        _board_at(config_address, int(a.EM_BOARD.RAGE)), RAGE_ON if enraged else RAGE_OFF
+    )

@@ -87,20 +87,20 @@ COMBO_HUB: Pair = HUBS[75]
 def _place(pool: list[T], run: Sequence[T]) -> int:
     """Where `pool` holds `run` whole (the first such place), else where `run` was appended; an
     empty run is at 0."""
-    n = len(run)
-    if not n:
+    run_length = len(run)
+    if not run_length:
         return 0
-    i = -1
+    position = -1
     while True:
         try:
-            i = pool.index(run[0], i + 1)
+            position = pool.index(run[0], position + 1)
         except ValueError:
             break
-        if pool[i : i + n] == list(run):
-            return i
-    at = len(pool)
+        if pool[position : position + run_length] == list(run):
+            return position
+    run_start = len(pool)
     pool.extend(run)
-    return at
+    return run_start
 
 
 @dataclass
@@ -124,54 +124,58 @@ class Pools:
     ) -> tuple[int, int, int | None, int]:
         """Register one move's runs; where each starts: keys, samples, the lunge's index (None for
         no lunge), code turn."""
-        at = (_place(self.keys, keys), _place(self.samples, samples))
+        offsets = (_place(self.keys, keys), _place(self.samples, samples))
         lunge_at = None if lunge is None else _place(self.lunges, [lunge])
-        return *at, lunge_at, _place(self.turns, turns)
+        return *offsets, lunge_at, _place(self.turns, turns)
 
 
-def slots(m: Manifest) -> dict[str, int]:
+def slots(port_manifest: Manifest) -> dict[str, int]:
     """Each own move's registry slot: sorted by name, numbered from 0, at most `SLOTS` (`problems`
     names the rest)."""
-    own = sorted(name for name, mv in m.moves.items() if mv.played)
-    return {name: k for k, name in enumerate(own[:SLOTS])}
+    own = sorted(name for name, move in port_manifest.moves.items() if move.played)
+    return {name: slot for slot, name in enumerate(own[:SLOTS])}
 
 
-def picks(m: Manifest) -> dict[str, list[tuple[int, int, str]]]:
+def picks(port_manifest: Manifest) -> dict[str, list[tuple[int, int, str]]]:
     """Each picker's arcs, `(lo, hi, variant)` in order: what the splice compiles a pick to."""
-    return {n: sorted(mv.pick) for n, mv in m.moves.items() if mv.pick is not None}
+    return {
+        name: sorted(move.pick)
+        for name, move in port_manifest.moves.items()
+        if move.pick is not None
+    }
 
 
-def combos(m: Manifest) -> list[tuple[str, str]]:
+def combos(port_manifest: Manifest) -> list[tuple[str, str]]:
     """The (first, then) own-move pairs a manifest's combos are: every `[brain.pairs]` list value
     `[x, y]` whose y is an own move with a slot and whose x is one too, or a picker, whose variants
     are each the first of one (the list names a turn that picks by bearing, then the move). Each
     pair once, in sorted order. The framework holds `COMBOS` (`problems` names the rest); a pair's
     place here is its enter id."""
-    if m.brain is None:
+    if port_manifest.brain is None:
         return []
-    own, found = slots(m), set[tuple[str, str]]()
-    for key in m.brain.pairs:
-        names = m.brain.targets(pair_of(key))
+    own, found = slots(port_manifest), set[tuple[str, str]]()
+    for key in port_manifest.brain.pairs:
+        names = port_manifest.brain.targets(pair_of(key))
         if len(names) != 2 or not isinstance(names[0], str) or not isinstance(names[1], str):
             continue
         first, then = names
-        pick = m.moves[first].pick if first in m.moves else None
-        for one in {v for _, _, v in pick} if pick is not None else [first]:
+        pick = port_manifest.moves[first].pick if first in port_manifest.moves else None
+        for one in {target_name for _, _, target_name in pick} if pick is not None else [first]:
             if one in own and then in own:
                 found.add((one, then))
     return sorted(found)
 
 
-def combo_ids(m: Manifest) -> dict[tuple[str, str], int]:
+def combo_ids(port_manifest: Manifest) -> dict[tuple[str, str], int]:
     """Every combo with its enter id: `SLOTS` plus its place in `combos`, what the splice enters
     (`enter OWN_MOVE_MAIN id 0`); the framework's table holds no more than `COMBOS`."""
-    return {pair: SLOTS + k for k, pair in enumerate(combos(m)[:COMBOS])}
+    return {pair: SLOTS + index for index, pair in enumerate(combos(port_manifest)[:COMBOS])}
 
 
-def combo_id(m: Manifest, first: str, then: str) -> int | None:
+def combo_id(port_manifest: Manifest, first: str, then: str) -> int | None:
     """The enter id of the combo (first, then); None for a pair that is none or past the
     framework's table."""
-    return combo_ids(m).get((first, then))
+    return combo_ids(port_manifest).get((first, then))
 
 
 def hub(species: int) -> Pair | None:
@@ -179,9 +183,9 @@ def hub(species: int) -> Pair | None:
     return HUBS.get(species)
 
 
-def module_name(m: Manifest) -> str:
+def module_name(port_manifest: Manifest) -> str:
     """The Lua module `P.define` requires for the port's moves and rules."""
-    return inject.port_module(m.port.name, "moves")
+    return inject.port_module(port_manifest.port.name, "moves")
 
 
 BUILD = re.compile(r"^  build = 0x([0-9A-F]{8}),$", re.M)
@@ -194,46 +198,51 @@ def build_of(text: str) -> int:
     return int(found.group(1), 16) if found else 0
 
 
-def sever_below(m: Manifest) -> int | None:
+def sever_below(port_manifest: Manifest) -> int | None:
     """The HP percent the tail-cut gate holds, from the one part that sets it."""
-    return next((p.sever_below for p in m.parts.values() if p.sever_below is not None), None)
+    return next(
+        (part.sever_below for part in port_manifest.parts.values() if part.sever_below is not None),
+        None,
+    )
 
 
-def carrier(m: Manifest, name: str) -> Pair:
-    mv = m.moves[name]
-    pair = mv.carrier if mv.carrier is not None else hub(m.port.host_species)
+def carrier(port_manifest: Manifest, name: str) -> Pair:
+    move = port_manifest.moves[name]
+    pair = move.carrier if move.carrier is not None else hub(port_manifest.port.host_species)
     if pair is None:
         raise ManifestError(
             f"moves.{name}: no carrier, and none is known for host species "
-            f"{m.port.host_species}: give one"
+            f"{port_manifest.port.host_species}: give one"
         )
     return pair
 
 
-def entry(m: Manifest, name: str, layout: Layout) -> int:
+def entry(port_manifest: Manifest, name: str, layout: Layout) -> int:
     """An own move's executor entry: its clip's in `layout`, else its `anim`."""
-    mv = m.moves[name]
-    if mv.clip is None:
-        assert mv.anim is not None
-        return mv.anim
-    e = layout.entry(m.clips[mv.clip])
-    if e is None:
-        raise ManifestError(f"moves.{name}: clip {mv.clip!r} has no executor entry in this build")
-    return e
+    move = port_manifest.moves[name]
+    if move.clip is None:
+        assert move.anim is not None
+        return move.anim
+    clip_entry = layout.entry(port_manifest.clips[move.clip])
+    if clip_entry is None:
+        raise ManifestError(f"moves.{name}: clip {move.clip!r} has no executor entry in this build")
+    return clip_entry
 
 
-def curve(m: Manifest, name: str, layout: Layout) -> str | None:
+def curve(port_manifest: Manifest, name: str, layout: Layout) -> str | None:
     """The turn keys YAW follows, for a clip that turns: the clip's facing, which `carry` took
     out of its pose, whatever the move's own turn is."""
-    t = layout.turns.get(entry(m, name, layout))
-    return None if t is None else t.lua()
+    turn = layout.turns.get(entry(port_manifest, name, layout))
+    return None if turn is None else turn.lua()
 
 
 def records(game: Extracted, species: int) -> frozenset[int]:
     """The attack ids `species` has a record for: its overlay's moveset table, blanks left out."""
-    t = hitbox.primary_table(hitbox.tables(game.overlay(em_overlay(species))))
+    table = hitbox.primary_table(hitbox.tables(game.overlay(em_overlay(species))))
     off = hitbox.id_offset(species, species) or 0
-    return frozenset(r.index - off for r in ([] if t is None else t.attacks) if any(r.raw))
+    return frozenset(
+        record.index - off for record in ([] if table is None else table.attacks) if any(record.raw)
+    )
 
 
 def lunge_record(lunge: Lunge) -> bytes:
@@ -244,80 +253,86 @@ def lunge_record(lunge: Lunge) -> bytes:
 def keys_of(text: str | None) -> list[int]:
     """The turn keys of a clips module's hex `text` (`curve`)."""
     text = text or ""
-    return [int(text[i : i + 4], 16) for i in range(0, len(text), 4)]
+    return [int(text[start : start + 4], 16) for start in range(0, len(text), 4)]
 
 
-def pools(m: Manifest, layout: Layout) -> Pools:
+def pools(port_manifest: Manifest, layout: Layout) -> Pools:
     """The registry's pools once the own moves are registered in slot order, as `mhfu_port.lua`
     does; a move `problems` refuses adds nothing."""
     out = Pools()
-    for name, mv in ((n, m.moves[n]) for n in slots(m)):
+    for name, move in ((name, port_manifest.moves[name]) for name in slots(port_manifest)):
         try:
-            entry(m, name, layout)
-            keys = keys_of(curve(m, name, layout))
-            samples = steering.samples(mv.travel or ())
-            turns = steering.turn_values(mv.code_turn or ())
-            record = None if mv.lunge is None else lunge_record(mv.lunge)
+            entry(port_manifest, name, layout)
+            keys = keys_of(curve(port_manifest, name, layout))
+            samples = steering.samples(move.travel or ())
+            turns = steering.turn_values(move.code_turn or ())
+            record = None if move.lunge is None else lunge_record(move.lunge)
         except (ManifestError, ValueError, OverflowError, struct.error):
             continue
         out.add(keys, samples, record, turns)
     return out
 
 
-def motion_problems(mv: Move, frames: int | None) -> list[tuple[str, str]]:
+def motion_problems(move: Move, frames: int | None) -> list[tuple[str, str]]:
     """What the move player cannot carry of an own move's travel, code turn, lunge, aim and fixed
     turn window, as (where under the move, text): travel samples or code-turn values past its
     capacity, its reach or the clip's `frames`; an aim with no code turn or an `aim_out` that is
     not a byte; a lunge or window outside `[start, stop]` (the clip's end for no stop) or with a
     distance that is not a length."""
     out: list[tuple[str, str]] = []
-    end = mv.stop or frames
+    end = move.stop or frames
     try:
-        steering.samples(mv.travel or ())
+        steering.samples(move.travel or ())
     except ValueError as err:
         out.append((".travel", str(err)))
-    last = mv.start + steering.STEP * (len(mv.travel or ()) - 1)
-    if frames is not None and mv.travel and last > frames:
+    last = move.start + steering.STEP * (len(move.travel or ()) - 1)
+    if frames is not None and move.travel and last > frames:
         out.append(
             (
                 ".travel",
-                f"its {len(mv.travel)} samples reach frame {last}, past the clip's {frames}",
+                f"its {len(move.travel)} samples reach frame {last}, past the clip's {frames}",
             )
         )
     try:
-        steering.turn_values(mv.code_turn or ())
+        steering.turn_values(move.code_turn or ())
     except ValueError as err:
         out.append((".code_turn", str(err)))
-    last = mv.start + steering.STEP * (len(mv.code_turn or ()) - 1)
-    if frames is not None and mv.code_turn and last > frames:
+    last = move.start + steering.STEP * (len(move.code_turn or ()) - 1)
+    if frames is not None and move.code_turn and last > frames:
         out.append(
             (
                 ".code_turn",
-                f"its {len(mv.code_turn)} values reach frame {last}, past the clip's {frames}",
+                f"its {len(move.code_turn)} values reach frame {last}, past the clip's {frames}",
             )
         )
-    if mv.steer.turn == "aim" and not mv.code_turn:
+    if move.steer.turn == "aim" and not move.code_turn:
         out.append((".steer", "turn = aim needs a code_turn"))
-    if not 0 <= mv.aim_out <= 0xFF:
-        out.append((".aim_out", f"{mv.aim_out} is not 0 to 255 AI frames"))
-    if (lunge := mv.lunge) is not None:
-        lo, hi = lunge.window
-        if not 0 <= lo < hi <= 0xFFFF:
+    if not 0 <= move.aim_out <= 0xFF:
+        out.append((".aim_out", f"{move.aim_out} is not 0 to 255 AI frames"))
+    if (lunge := move.lunge) is not None:
+        low, high = lunge.window
+        if not 0 <= low < high <= 0xFFFF:
             out.append((".lunge", f"window {lunge.window} is not 0 <= lo < hi"))
-        elif lo < mv.start or (end is not None and hi > end):
-            out.append((".lunge", f"window {lunge.window} is outside [{mv.start}, {end}]"))
+        elif low < move.start or (end is not None and high > end):
+            out.append((".lunge", f"window {lunge.window} is outside [{move.start}, {end}]"))
         values = (lunge.near, lunge.span, lunge.base, lunge.range)
-        if not all(abs(v) <= FLOAT_MAX for v in values) or lunge.near < 0 or lunge.span <= 0:
+        if (
+            not all(abs(value) <= FLOAT_MAX for value in values)
+            or lunge.near < 0
+            or lunge.span <= 0
+        ):
             out.append((".lunge", "near is 0 or more, span above 0, all of them finite"))
-    s = mv.steer
-    if s.turn == "fixed" and s.window is not None:
-        lo, hi = s.window
-        if lo < mv.start or (end is not None and hi > end):
-            out.append((".steer", f"fixed window {s.window} is outside [{mv.start}, {end}]"))
+    steer = move.steer
+    if steer.turn == "fixed" and steer.window is not None:
+        low, high = steer.window
+        if low < move.start or (end is not None and high > end):
+            out.append((".steer", f"fixed window {steer.window} is outside [{move.start}, {end}]"))
     return out
 
 
-def problems(m: Manifest, layout: Layout, known: Collection[int] | None = None) -> list[str]:
+def problems(
+    port_manifest: Manifest, layout: Layout, known: Collection[int] | None = None
+) -> list[str]:
     """Every own move or rule the module cannot carry: more own moves than slots, a clip with no
     entry, a start or stop past its clip or an attack outside them (`manifest.span_problems`), an
     attack past its clip or with no record in `known` (the host's, when given), more turn keys,
@@ -327,33 +342,37 @@ def problems(m: Manifest, layout: Layout, known: Collection[int] | None = None) 
     holds, a combo whose first move does not ride the hub; rules on the flinch whose moves ride
     different carriers."""
     out: list[str] = []
-    if (n := sum(mv.played for mv in m.moves.values())) > SLOTS:
-        out.append(f"moves: {n} own moves, the framework holds {SLOTS}")
-    for name, mv in m.moves.items():
-        if not mv.played:
+    if (slot_count := sum(move.played for move in port_manifest.moves.values())) > SLOTS:
+        out.append(f"moves: {slot_count} own moves, the framework holds {SLOTS}")
+    for name, move in port_manifest.moves.items():
+        if not move.played:
             continue
-        w = f"moves.{name}"
+        where = f"moves.{name}"
         try:
-            e = entry(m, name, layout)
-            carrier(m, name)
+            clip_entry = entry(port_manifest, name, layout)
+            carrier(port_manifest, name)
         except ManifestError as err:
             out.append(str(err))
             continue
-        frames = layout.frames.get(e)
-        out += [f"{w}{sub}: {text}" for sub, text in span_problems(mv, frames)]
-        out += [f"{w}{sub}: {text}" for sub, text in motion_problems(mv, frames)]
-        for i, a in enumerate(mv.attacks):
-            if known is not None and a.id not in known:
+        frames = layout.frames.get(clip_entry)
+        out += [f"{where}{sub}: {text}" for sub, text in span_problems(move, frames)]
+        out += [f"{where}{sub}: {text}" for sub, text in motion_problems(move, frames)]
+        for attack_index, attack in enumerate(move.attacks):
+            if known is not None and attack.id not in known:
                 out.append(
-                    f"{w}.attack[{i}]: host species {m.port.host_species} has no "
-                    f"attack record {a.id}"
+                    f"{where}.attack[{attack_index}]: host species "
+                    f"{port_manifest.port.host_species} has no "
+                    f"attack record {attack.id}"
                 )
-            if frames is not None and a.frame >= frames:
-                out.append(f"{w}.attack[{i}]: frame {a.frame} is past the clip's {frames}")
-        keys = len(keys_of(curve(m, name, layout)))
+            if frames is not None and attack.frame >= frames:
+                out.append(
+                    f"{where}.attack[{attack_index}]: frame {attack.frame} is past the clip's "
+                    f"{frames}"
+                )
+        keys = len(keys_of(curve(port_manifest, name, layout)))
         if keys > KEYS:
-            out.append(f"{w}: the clip's turn has {keys} keys, a move holds {KEYS}")
-    held = pools(m, layout)
+            out.append(f"{where}: the clip's turn has {keys} keys, a move holds {KEYS}")
+    held = pools(port_manifest, layout)
     if len(held.keys) > POOL:
         out.append(
             f"moves: the own moves' turns need {len(held.keys)} keys, the framework holds {POOL}"
@@ -370,12 +389,12 @@ def problems(m: Manifest, layout: Layout, known: Collection[int] | None = None) 
         )
     if len(held.lunges) > LUNGES:
         out.append(f"moves: {len(held.lunges)} lunges, the framework holds {LUNGES}")
-    pairs = combos(m)
+    pairs = combos(port_manifest)
     if len(pairs) > COMBOS:
         out.append(f"moves: {len(pairs)} combos, the framework holds {COMBOS}")
     for first, then in pairs:
         try:
-            ride = carrier(m, first)
+            ride = carrier(port_manifest, first)
         except ManifestError:
             continue  # its move's own problem, above
         if ride != COMBO_HUB:
@@ -385,14 +404,14 @@ def problems(m: Manifest, layout: Layout, known: Collection[int] | None = None) 
             )
     flinch = set()
     try:
-        rules = behaviour.compile(m)
+        rules = behaviour.compile(port_manifest)
     except ManifestError as err:
         rules = []
         out.append(str(err))
-    for r in rules:
-        if r.on == "flinch" and r.play in m.moves:
+    for rule in rules:
+        if rule.on == "flinch" and rule.play in port_manifest.moves:
             try:
-                flinch.add(carrier(m, r.play))
+                flinch.add(carrier(port_manifest, rule.play))
             except ManifestError:
                 pass  # its move's own problem, above
     if len(flinch) > 1:
@@ -403,60 +422,62 @@ def problems(m: Manifest, layout: Layout, known: Collection[int] | None = None) 
     return out
 
 
-def check(m: Manifest, layout: Layout, known: Collection[int] | None = None) -> None:
+def check(port_manifest: Manifest, layout: Layout, known: Collection[int] | None = None) -> None:
     """Raise `ManifestError` with the first of `problems`."""
-    found = problems(m, layout, known)
+    found = problems(port_manifest, layout, known)
     if found:
         raise ManifestError(found[0])
 
 
-def pair_move(mv: Move) -> dict[str, Any]:
+def pair_move(move: Move) -> dict[str, Any]:
     """A pair move as `mhfu_port.lua` reads it, defaults left out."""
-    out: dict[str, Any] = {"main": mv.main, "sub": mv.sub}
-    if mv.clip is not None:
-        out["clip"] = mv.clip
-    if mv.anim is not None:
-        out["anim"] = mv.anim
-    if mv.latch != 1:
-        out["latch"] = mv.latch
-    if mv.min_gap != 2:
-        out["min_gap"] = mv.min_gap
-    if mv.after is not None:
-        out["after"] = mv.after
-    if mv.hold_max is not None:
-        out["hold_max"] = mv.hold_max
-    if mv.claim is not None:
-        claim: dict[str, Any] = {"main": mv.claim.mains}
-        if mv.claim.sub is not None:
-            claim["sub"] = mv.claim.sub
+    out: dict[str, Any] = {"main": move.main, "sub": move.sub}
+    if move.clip is not None:
+        out["clip"] = move.clip
+    if move.anim is not None:
+        out["anim"] = move.anim
+    if move.latch != 1:
+        out["latch"] = move.latch
+    if move.min_gap != 2:
+        out["min_gap"] = move.min_gap
+    if move.after is not None:
+        out["after"] = move.after
+    if move.hold_max is not None:
+        out["hold_max"] = move.hold_max
+    if move.claim is not None:
+        claim: dict[str, Any] = {"main": move.claim.mains}
+        if move.claim.sub is not None:
+            claim["sub"] = move.claim.sub
         out["claim"] = claim
     return out
 
 
-def _steer(m: Manifest, name: str, layout: Layout) -> dict[str, Any]:
-    s = m.moves[name].steer
-    out: dict[str, Any] = {"walls": s.walls}
-    if s.dir:
-        out["dir"] = s.dir
-    if s.turn in ("hunter", "away"):
-        out["turn"] = s.turn
-        if s.rate is not None:
-            out["rate"] = s.rate
-        if s.window is not None:
-            out["window"] = list(s.window)
-    elif s.turn == "fixed":
-        out |= {"turn": "fixed", "total": s.angle}
-        out |= {"window": list(s.window)} if s.window is not None else {"frames": s.frames}
-    elif s.turn == "aim":
+def _steer(port_manifest: Manifest, name: str, layout: Layout) -> dict[str, Any]:
+    steer = port_manifest.moves[name].steer
+    out: dict[str, Any] = {"walls": steer.walls}
+    if steer.dir:
+        out["dir"] = steer.dir
+    if steer.turn in ("hunter", "away"):
+        out["turn"] = steer.turn
+        if steer.rate is not None:
+            out["rate"] = steer.rate
+        if steer.window is not None:
+            out["window"] = list(steer.window)
+    elif steer.turn == "fixed":
+        out |= {"turn": "fixed", "total": steer.angle}
+        out |= (
+            {"window": list(steer.window)} if steer.window is not None else {"frames": steer.frames}
+        )
+    elif steer.turn == "aim":
         out["turn"] = "aim"
-    if (keys := curve(m, name, layout)) is not None:
+    if (keys := curve(port_manifest, name, layout)) is not None:
         out["curve"] = keys
-    mv = m.moves[name]
-    if mv.travel:
-        out["travel"] = steering.hex_of(mv.travel)
-    if mv.code_turn:
-        out["code_turn"] = steering.turns_hex(mv.code_turn)
-    if (lunge := mv.lunge) is not None:
+    move = port_manifest.moves[name]
+    if move.travel:
+        out["travel"] = steering.hex_of(move.travel)
+    if move.code_turn:
+        out["code_turn"] = steering.turns_hex(move.code_turn)
+    if (lunge := move.lunge) is not None:
         out["lunge"] = {
             "window": list(lunge.window),
             "near": lunge.near,
@@ -467,63 +488,64 @@ def _steer(m: Manifest, name: str, layout: Layout) -> dict[str, Any]:
     return out
 
 
-def _own_move(m: Manifest, name: str, layout: Layout, slot: int) -> dict[str, Any]:
-    mv = m.moves[name]
-    out: dict[str, Any] = {"entry": entry(m, name, layout), "slot": slot}
-    if mv.clip is not None:
-        out["clip"] = mv.clip
-    if mv.attacks:
+def _own_move(port_manifest: Manifest, name: str, layout: Layout, slot: int) -> dict[str, Any]:
+    move = port_manifest.moves[name]
+    out: dict[str, Any] = {"entry": entry(port_manifest, name, layout), "slot": slot}
+    if move.clip is not None:
+        out["clip"] = move.clip
+    if move.attacks:
         out["attacks"] = [
-            [a.frame, a.id, *([a.end] if a.end is not None else [])] for a in mv.attacks
+            [attack.frame, attack.id, *([attack.end] if attack.end is not None else [])]
+            for attack in move.attacks
         ]
-    out["carrier"] = list(carrier(m, name))
-    if mv.length is not None:
-        out["length"] = mv.length
-    if mv.start:
-        out["start"] = mv.start
-    if mv.stop:
-        out["stop"] = mv.stop
-    if mv.aim_out:
-        out["aim_out"] = mv.aim_out
-    if mv.host_attacks:
+    out["carrier"] = list(carrier(port_manifest, name))
+    if move.length is not None:
+        out["length"] = move.length
+    if move.start:
+        out["start"] = move.start
+    if move.stop:
+        out["stop"] = move.stop
+    if move.aim_out:
+        out["aim_out"] = move.aim_out
+    if move.host_attacks:
         out["host_attacks"] = True
-    out["steer"] = _steer(m, name, layout)
-    if mv.after is not None:
-        out["after"] = mv.after
+    out["steer"] = _steer(port_manifest, name, layout)
+    if move.after is not None:
+        out["after"] = move.after
     return out
 
 
-def _rule(r: Rule) -> dict[str, Any]:
-    out: dict[str, Any] = {"no_play": True} if r.play is None else {"play": r.play}
-    if r.on is not None:
-        out["on"] = r.on
-    if r.part is not None:
-        out["part"] = r.part
-    if r.signal is not None:
-        out["signal"] = r.signal
-    if r.from_move is not None:
-        out["from"] = r.from_move
-    if r.from_main:
-        out["from_main"] = r.from_main
-    if r.min_frames:
-        out["min_frames"] = r.min_frames
-    if r.dist != Rule("").dist:
-        out["dist"] = list(r.dist)
+def _rule(rule: Rule) -> dict[str, Any]:
+    out: dict[str, Any] = {"no_play": True} if rule.play is None else {"play": rule.play}
+    if rule.on is not None:
+        out["on"] = rule.on
+    if rule.part is not None:
+        out["part"] = rule.part
+    if rule.signal is not None:
+        out["signal"] = rule.signal
+    if rule.from_move is not None:
+        out["from"] = rule.from_move
+    if rule.from_main:
+        out["from_main"] = rule.from_main
+    if rule.min_frames:
+        out["min_frames"] = rule.min_frames
+    if rule.dist != Rule("").dist:
+        out["dist"] = list(rule.dist)
     for flag in ("receding", "closing"):
-        if getattr(r, flag):
+        if getattr(rule, flag):
             out[flag] = True
-    for k in ("mode", "cooldown"):
-        if getattr(r, k):
-            out[k] = getattr(r, k)
-    if r.count is not None:
-        out["count"] = r.count
-    if r.force:
+    for key in ("mode", "cooldown"):
+        if getattr(rule, key):
+            out[key] = getattr(rule, key)
+    if rule.count is not None:
+        out["count"] = rule.count
+    if rule.force:
         out["force"] = True
-    for k in ("conds", "effects"):
-        if ops := getattr(r, k):
-            out[k] = [list(op) for op in ops]
-    if r.label:
-        out["label"] = r.label
+    for key in ("conds", "effects"):
+        if ops := getattr(rule, key):
+            out[key] = [list(operation) for operation in ops]
+    if rule.label:
+        out["label"] = rule.label
     return out
 
 
@@ -534,32 +556,36 @@ _KEYWORDS = frozenset(
 )
 
 
-def lua_key(k: str) -> str:
-    """`k` as a Lua table key."""
-    return k if _IDENT.fullmatch(k) and k not in _KEYWORDS else f"[{_str(k)}]"
+def lua_key(key: str) -> str:
+    """`key` as a Lua table key."""
+    return key if _IDENT.fullmatch(key) and key not in _KEYWORDS else f"[{_str(key)}]"
 
 
-def _str(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+def _str(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
-def lua_value(v: object) -> str:
-    """`v` as a Lua expression, on one line."""
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int | float):
-        return repr(v)
-    if isinstance(v, str):
-        return _str(v)
-    if isinstance(v, Mapping):
-        return "{ " + ", ".join(f"{lua_key(k)} = {lua_value(x)}" for k, x in v.items()) + " }"
-    if isinstance(v, list | tuple):
-        return "{ " + ", ".join(map(lua_value, v)) + " }"
-    raise TypeError(f"no Lua for {v!r}")
+def lua_value(value: object) -> str:
+    """`value` as a Lua expression, on one line."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, str):
+        return _str(value)
+    if isinstance(value, Mapping):
+        return (
+            "{ "
+            + ", ".join(f"{lua_key(key)} = {lua_value(item)}" for key, item in value.items())
+            + " }"
+        )
+    if isinstance(value, list | tuple):
+        return "{ " + ", ".join(map(lua_value, value)) + " }"
+    raise TypeError(f"no Lua for {value!r}")
 
 
 def lua(
-    m: Manifest,
+    port_manifest: Manifest,
     layout: Layout,
     known: Collection[int] | None = None,
     tip: Tip | None = None,
@@ -567,34 +593,44 @@ def lua(
     charge: Mapping[str, Any] | None = None,
 ) -> str:
     """The module; `check`s first."""
-    check(m, layout, known)
-    src = f"ports/{m.path.name}" if m.path is not None else f"the {m.port.name} manifest"
+    check(port_manifest, layout, known)
+    src = (
+        f"ports/{port_manifest.path.name}"
+        if port_manifest.path is not None
+        else f"the {port_manifest.port.name} manifest"
+    )
     out = [
-        f"-- {module_name(m)}, GENERATED by mhfu-port from {src}: its moves and rules as",
+        f"-- {module_name(port_manifest)}, GENERATED by mhfu-port from {src}: its moves and rules "
+        "as",
         "-- mhfu_port's P.define reads them; an own move (entry, no main) as mhfu.move_play takes",
         "-- it, from the same build as the clips module. Do not edit: rebuild.",
         "return {",
         "  moves = {",
     ]
-    at = slots(m)
-    for name, mv in m.moves.items():
-        if mv.picker:
+    slot_of = slots(port_manifest)
+    for name, move in port_manifest.moves.items():
+        if move.picker:
             continue
-        body = _own_move(m, name, layout, at[name]) if mv.own else pair_move(mv)
+        body = (
+            _own_move(port_manifest, name, layout, slot_of[name]) if move.own else pair_move(move)
+        )
         out.append(f"    {lua_key(name)} = {lua_value(body)},")
     out += ["  },"]
-    if pairs := combos(m)[:COMBOS]:
-        listed = [[SLOTS + k, first, then] for k, (first, then) in enumerate(pairs)]
+    if pairs := combos(port_manifest)[:COMBOS]:
+        listed = [[SLOTS + slot, first, then] for slot, (first, then) in enumerate(pairs)]
         out.append(f"  combos = {lua_value(listed)},")
     out += ["  rules = {"]
-    out += [f"    {lua_value(_rule(r))}," for r in behaviour.compile(m)]
+    out += [f"    {lua_value(_rule(rule))}," for rule in behaviour.compile(port_manifest)]
     out += ["  },"]
-    for k, names in (("vars", behaviour.vars(m)), ("signals", behaviour.signals(m))):
+    for section, names in (
+        ("vars", behaviour.vars(port_manifest)),
+        ("signals", behaviour.signals(port_manifest)),
+    ):
         if names:
-            out.append(f"  {k} = {lua_value(names)},")
-    if (pct := sever_below(m)) is not None:
+            out.append(f"  {section} = {lua_value(names)},")
+    if (pct := sever_below(port_manifest)) is not None:
         out.append(f"  sever_below = {pct},")
-    if not m.behaviour.natural_rage:
+    if not port_manifest.behaviour.natural_rage:
         out.append("  natural_rage = false,")
     if tip is not None:
         out.append(f"  tip = {lua_value(tip.pairs)},")

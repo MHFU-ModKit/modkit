@@ -70,16 +70,16 @@ GOOD = [
 
 
 def _codes(ops: list[dict], **kw) -> list[str]:
-    return [f.code for f in O.check(ops, **kw)]
+    return [finding.code for finding in O.check(ops, **kw)]
 
 
 def test_every_kind_passes():
-    assert {o["op"] for o in GOOD} == set(O.KINDS)
+    assert {operation["op"] for operation in GOOD} == set(O.KINDS)
     assert O.check(GOOD) == []
 
 
 @pytest.mark.parametrize(
-    ("op", "code"),
+    ("operation", "code"),
     [
         ({"op": "add", "group": 0, "obj": "x.obj"}, "retired-op"),
         ({"op": "climb", "group": None, "chunk": 0, "tri": 1}, "retired-op"),
@@ -110,14 +110,14 @@ def test_every_kind_passes():
         ({"op": "texture", "slot": 0, "rgb": [0, 0, 0], "group": 1}, "unknown-key"),
     ],
 )
-def test_faults(op: dict, code: str):
-    assert code in _codes([op])
+def test_faults(operation: dict, code: str):
+    assert code in _codes([operation])
 
 
 def test_levels_and_where():
-    (f,) = O.check([{"op": "material", "group": 0}], where="st098")
-    assert (f.level, f.code, f.target) == ("warning", "no-change", (None, 0))
-    assert f.where == "st098, edit 1"
+    (finding,) = O.check([{"op": "material", "group": 0}], where="st098")
+    assert (finding.level, finding.code, finding.target) == ("warning", "no-change", (None, 0))
+    assert finding.where == "st098, edit 1"
     assert O.check([{"op": "move", "group": 0, "box": [0] * 6, "by": [0] * 3, "huh": 1}])[
         0
     ].level == ("warning")
@@ -133,9 +133,16 @@ def test_missing_assets(tmp_path: Path):
 
 
 def test_halves():
-    assert [O.sub_of(o) for o in GOOD[:6]] == [0, 0, None, 0, 0, 2]
+    assert [O.sub_of(operation) for operation in GOOD[:6]] == [0, 0, None, 0, 0, 2]
     assert O.sub_of(GOOD[8]) is None and O.sub_of({"op": "clear", "group": 0, "sub": 1}) is None
-    assert [O.touches_collision(o) for o in GOOD[:6]] == [True, True, True, True, False, False]
+    assert [O.touches_collision(operation) for operation in GOOD[:6]] == [
+        True,
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
     assert O.touches_collision(GOOD[8]) and not O.touches_collision(GOOD[12])
     assert O.touches_textures(GOOD[12]) and not O.touches_textures(GOOD[0])
 
@@ -153,57 +160,57 @@ def test_parse_and_load(tmp_path: Path):
         O.load(path)
 
 
-def test_vertex_range(st: StageFile, assets: Path):
+def test_vertex_range(stage_file: StageFile, assets: Path):
     ops = [
         {"op": "transform", "group": 1, "vertices": [0, 15, 16, 40], "by": [1, 0, 0]},
         {"op": "move", "group": 1, "vertices": [3], "by": [1, 0, 0]},
         {"op": "move", "group": 1, "sphere": [0, 0, 0, 1], "by": [1, 0, 0]},
     ]
-    (f,) = O.check(ops, base_dir=assets, stage=st)
-    assert (f.level, f.code, f.target) == ("error", "vertex-range", (1, 0))
-    assert f.message == "2 vertex ids past g1's 16 vertices"
+    (finding,) = O.check(ops, base_dir=assets, stage=stage_file)
+    assert (finding.level, finding.code, finding.target) == ("error", "vertex-range", (1, 0))
+    assert finding.message == "2 vertex ids past g1's 16 vertices"
 
 
-def test_resized(st: StageFile, assets: Path):
+def test_resized(stage_file: StageFile, assets: Path):
     Image.new("RGBA", (16, 8)).save(assets / "fits.png")
     Image.new("RGBA", (4, 4)).save(assets / "small.png")
     ops = [
         {"op": "texture", "slot": 0, "png": "fits.png"},
         {"op": "texture", "slot": 0, "png": "small.png"},
     ]
-    (f,) = O.check(ops, base_dir=assets, stage=st)
-    assert (f.level, f.code, f.target) == ("info", "resized", (1, 1))
-    assert f.message == "small.png is 4x4; slot 0 is 16x8, so it is resized"
+    (finding,) = O.check(ops, base_dir=assets, stage=stage_file)
+    assert (finding.level, finding.code, finding.target) == ("info", "resized", (1, 1))
+    assert finding.message == "small.png is 4x4; slot 0 is 16x8, so it is resized"
 
 
-def test_evidence(st: StageFile, assets: Path):
+def test_evidence(stage_file: StageFile, assets: Path):
     ops = [
         {"op": "transform", "group": 7, "vertices": [0]},
         {"op": "collision", "chunk": 1, "tri": 99, "flags": {"material": 10}},
         {"op": "texture", "slot": 9, "rgb": [1, 2, 3]},
         {"op": "pack", "group": 1, "obj": "tetra.obj", "prims": [3]},
     ]
-    found = O.check(ops, base_dir=assets, stage=st)
-    assert [(f.code, f.target) for f in found] == [
+    found = O.check(ops, base_dir=assets, stage=stage_file)
+    assert [(finding.code, finding.target) for finding in found] == [
         ("refused", (1, 0)),
         ("did-not-fit", (1, 3)),
         ("no-triangle", (1, 1)),
         ("refused", (1, 2)),
     ]
-    assert _codes([{"op": "warp"}, *ops], stage=st) == ["unknown-op"]
+    assert _codes([{"op": "warp"}, *ops], stage=stage_file) == ["unknown-op"]
     assert found[0].where == "st001, edit 1"
-    assert O.check(ops, base_dir=assets, stage=st, where="Camp")[1].where == "Camp, edit 4"
+    assert O.check(ops, base_dir=assets, stage=stage_file, where="Camp")[1].where == "Camp, edit 4"
     assert O.place("", 0) == "Edit 1"
 
 
-def test_writers_refuse_a_malformed_op(st: StageFile, assets: Path):
+def test_writers_refuse_a_malformed_op(stage_file: StageFile, assets: Path):
     ops = [
         {"op": "move", "group": 0, "vertices": [0]},
         {"op": "move", "group": None, "box": [0, 0, 0, 1, 1, 1]},
         {"op": "texture", "rgb": [1, 2, 3]},
     ]
-    found = O.evidence(st, ops, assets)
-    assert sorted((f.code, f.target, f.message) for f in found) == [
+    found = O.evidence(stage_file, ops, assets)
+    assert sorted((finding.code, finding.target, finding.message) for finding in found) == [
         ("refused", (1, 0), "move: move needs `by`"),  # the mesh's and the collision's
         ("refused", (1, 0), "move: move needs `by`"),
         ("refused", (1, 1), "move: move needs `by`"),

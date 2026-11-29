@@ -56,7 +56,9 @@ class ItemsPanel(kit.Panel):
     def sync(self) -> None:
         self.syncs += 1
         doc = self.ws.doc
-        self.list.set_items([kit.Item(s) for s in ([] if doc is None else doc.history.value)])
+        self.list.set_items(
+            [kit.Item(entry) for entry in ([] if doc is None else doc.history.value)]
+        )
 
 
 class NotesPanel(kit.Panel):
@@ -108,12 +110,12 @@ class FakeWorkspace(testing.FakeWorkspace):
         )
 
     def _make_items(self, studio: Studio) -> QWidget:
-        self.built["Items"] = p = ItemsPanel(self, studio)
-        return p
+        self.built["Items"] = panel = ItemsPanel(self, studio)
+        return panel
 
     def _make_notes(self, studio: Studio) -> QWidget:
-        self.built["Notes"] = p = NotesPanel()
-        return p
+        self.built["Notes"] = panel = NotesPanel()
+        return panel
 
     def tool_groups(self) -> Sequence[ToolGroup]:
         return (TOOLS, VIEW)
@@ -218,15 +220,15 @@ def shot(widget: QWidget, path: Path | str) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     img = widget.grab()
-    p = QPainter(img)
-    for gl in widget.findChildren(QOpenGLWidget):
-        if gl.isVisible():
-            at = gl.mapTo(widget, QPoint(0, 0))
-            if not gl.mask().isEmpty():
-                p.setClipRegion(gl.mask().translated(at))
-            p.drawImage(QRect(at, gl.size()), gl.grabFramebuffer())
-            p.setClipping(False)
-    p.end()
+    painter = QPainter(img)
+    for gl_widget in widget.findChildren(QOpenGLWidget):
+        if gl_widget.isVisible():
+            offset = gl_widget.mapTo(widget, QPoint(0, 0))
+            if not gl_widget.mask().isEmpty():
+                painter.setClipRegion(gl_widget.mask().translated(offset))
+            painter.drawImage(QRect(offset, gl_widget.size()), gl_widget.grabFramebuffer())
+            painter.setClipping(False)
+    painter.end()
     if not img.save(str(path)):
         raise OSError(f"could not write {path}")
     return path

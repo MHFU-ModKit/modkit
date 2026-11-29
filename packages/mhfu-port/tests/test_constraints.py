@@ -20,7 +20,9 @@ BIG_MONSTERS = range(6111, 6160)
 
 
 def skeleton(parents=PARENTS, streams=STREAMS, animated=ANIMATED):
-    bones = [Bone(parent=p, stream=s) for p, s in zip(parents, streams, strict=True)]
+    bones = [
+        Bone(parent=parent, stream=stream) for parent, stream in zip(parents, streams, strict=True)
+    ]
     return Skeleton(bones, [0, animated])
 
 
@@ -35,13 +37,13 @@ def anim(body=3, head=2):
 
 def model(joints=(0, 1, 3), vertices=3):
     part = Part([(0.0, 0.0, 0.0)] * vertices, [], [(0.0, 0.0)] * vertices, [], [], [], 0)
-    rows = [[(joints[i % len(joints)], 1.0)] for i in range(vertices)]
+    rows = [[(joints[vertex % len(joints)], 1.0)] for vertex in range(vertices)]
     return mesh.build([Skinned(part, rows)], (1.0, 1.0, 1.0), tip=None)
 
 
 def codes(**parts):
     given = {"model": model(), "skeleton": skeleton(), "anim": anim(), **parts}
-    return sorted({r.code for r in constraints.validate(**given)})
+    return sorted({issue.code for issue in constraints.validate(**given)})
 
 
 def test_clean():
@@ -71,9 +73,9 @@ def test_errors(parts, code):
 
 
 def _keyed(*channels):
-    c = clip(3)
-    c.tracks[1] = Track(list(channels))
-    return fu.Anim([[c], [], [clip(2)]])
+    single_clip = clip(3)
+    single_clip.tracks[1] = Track(list(channels))
+    return fu.Anim([[single_clip], [], [clip(2)]])
 
 
 @pytest.mark.parametrize(
@@ -93,24 +95,24 @@ def test_channels(channels, code):
 def test_empty_group_and_template():
     assert codes(model=model(vertices=0)) == ["EMPTY_GROUP"]
     other = skeleton(parents=[-1, 0, 1, 1, 3, 1])
-    assert [r.code for r in constraints.validate(skeleton=skeleton(), template=other)] == [
+    assert [issue.code for issue in constraints.validate(skeleton=skeleton(), template=other)] == [
         "TEMPLATE"
     ]
 
 
 def test_check():
     warned = constraints.check(model(), skeleton(), _keyed(Channel(ROT_X, [])))
-    assert [r.level for r in warned] == ["warn"]
-    with pytest.raises(ConstraintError, match="PARTITION: stream 2 carries") as e:
+    assert [issue.level for issue in warned] == ["warn"]
+    with pytest.raises(ConstraintError, match="PARTITION: stream 2 carries") as error:
         constraints.check(anim=anim(head=4), skeleton=skeleton())
-    assert [r.code for r in e.value.errors] == ["PARTITION"]
+    assert [issue.code for issue in error.value.errors] == ["PARTITION"]
 
 
 def test_big_monsters(data):
     """Every big monster of the game, the Tigrex included, keeps every rule."""
-    for n in [*BIG_MONSTERS, monster_pac(75)]:
-        e = Pac.from_bytes(data.fu.read(n)).entries
-        model = pmo.Pmo.from_bytes(e[MODEL])
-        skeleton = Skeleton.from_bytes(e[SKELETON])
-        anim = fu.Anim.from_bytes(e[ANIMATION])
-        assert constraints.validate(model, skeleton, anim) == [], n
+    for file_id in [*BIG_MONSTERS, monster_pac(75)]:
+        entries = Pac.from_bytes(data.fu.read(file_id)).entries
+        model = pmo.Pmo.from_bytes(entries[MODEL])
+        skeleton = Skeleton.from_bytes(entries[SKELETON])
+        anim = fu.Anim.from_bytes(entries[ANIMATION])
+        assert constraints.validate(model, skeleton, anim) == [], file_id

@@ -23,8 +23,8 @@ def build(*words, data=b""):
     return Code(Image(blob, BASE), range(BASE, BASE + 4 * len(words)))
 
 
-def va(i):
-    return BASE + 4 * i
+def word_address(index):
+    return BASE + 4 * index
 
 
 def test_decode_fields():
@@ -41,7 +41,7 @@ def test_decode_fields():
 def test_functions():
     code = build(
         PROLOGUE,  # 0 caller
-        asm.jal(va(6)),
+        asm.jal(word_address(6)),
         asm.NOP,
         asm.RET,
         asm.addiu("sp", "sp", 0x10),
@@ -53,11 +53,11 @@ def test_functions():
         asm.RET,
         asm.NOP,
     )
-    assert code.entries == (va(0), va(6), va(8))
-    assert code.function(va(2)) == range(va(0), va(6))
-    assert code.function(va(9)) == range(va(8), va(12))
+    assert code.entries == (word_address(0), word_address(6), word_address(8))
+    assert code.function(word_address(2)) == range(word_address(0), word_address(6))
+    assert code.function(word_address(9)) == range(word_address(8), word_address(12))
     with pytest.raises(Unmapped):
-        code.at(va(12))
+        code.instruction_at(word_address(12))
 
 
 def test_tail_called_function():
@@ -65,27 +65,27 @@ def test_tail_called_function():
         PROLOGUE,
         asm.li("v0", 1),
         asm.li("v1", 2),  # 2
-        asm.j(va(2)),  # into the middle of a run: not a call
+        asm.j(word_address(2)),  # into the middle of a run: not a call
         asm.NOP,
-        asm.j(va(8)),  # a tail call to the next function
+        asm.j(word_address(8)),  # a tail call to the next function
         asm.addiu("sp", "sp", 0x10),
         asm.NOP,  # padding
         asm.RET,  # 8 reached only by the j
         asm.NOP,
     )
-    assert code.entries == (va(0), va(8))
+    assert code.entries == (word_address(0), word_address(8))
 
 
 def test_second_frame_is_not_a_function():
     code = build(
         PROLOGUE,
-        asm.beq("a0", "zero", va(3), va(1)),
+        asm.beq("a0", "zero", word_address(3), word_address(1)),
         asm.NOP,
         PROLOGUE,  # 3 a branch target: inside the function
         asm.RET,
         asm.NOP,
     )
-    assert code.entries == (va(0),)
+    assert code.entries == (word_address(0),)
 
 
 def test_pairs():
@@ -101,23 +101,23 @@ def test_pairs():
         asm.RET,
         asm.NOP,
     )
-    found = {(p.hi, p.lo, p.value) for p in code.pairs}
+    found = {(pair.hi, pair.lo, pair.value) for pair in code.pairs}
     assert found == {
-        (va(0), va(1), 0x0011_FFF0),
-        (va(3), va(4), 0x0013_0020),
-        (va(3), va(5), 0x0013_0024),
-        (va(6), va(7), 0x4270_1234),
+        (word_address(0), word_address(1), 0x0011_FFF0),
+        (word_address(3), word_address(4), 0x0013_0020),
+        (word_address(3), word_address(5), 0x0013_0024),
+        (word_address(6), word_address(7), 0x4270_1234),
     }
 
 
 def switch_code(bias):
-    table = va(16)
+    table = word_address(16)
     words = [
         PROLOGUE,
         asm.lbu("v0", 0x298, "a0"),
         asm.addiu("v0", "v0", -bias),
         asm.sltiu("at", "v0", 3),
-        asm.beq("at", "zero", va(13), va(4)),
+        asm.beq("at", "zero", word_address(13), word_address(4)),
         asm.NOP,
         asm.lui("a1", asm.hi(table)),
         asm.addiu("a1", "a1", asm.lo(table)),
@@ -130,19 +130,26 @@ def switch_code(bias):
         asm.addiu("sp", "sp", 0x10),
         asm.NOP,
     ]
-    return build(*words, data=struct.pack("<4I", va(13), va(13), va(13), 0xFFFF))
+    return build(
+        *words,
+        data=struct.pack("<4I", word_address(13), word_address(13), word_address(13), 0xFFFF),
+    )
 
 
 @pytest.mark.parametrize("bias", [0, 2])
 def test_switch(bias):
     code = switch_code(bias)
-    s = code.switch(va(11))
-    assert s is not None
-    assert s.table == va(16) and s.targets == (va(13),) * 3 and s.first == bias
-    assert s.operand is not None and s.operand.getProcessedImmediate() == 0x298
-    assert va(13) in code.labels
-    assert all(c.site != va(11) for c in code.calls)
-    assert code.table(va(10)) == va(16)  # lw v1, 0(table + index)
+    switch = code.switch(word_address(11))
+    assert switch is not None
+    assert (
+        switch.table == word_address(16)
+        and switch.targets == (word_address(13),) * 3
+        and switch.first == bias
+    )
+    assert switch.operand is not None and switch.operand.getProcessedImmediate() == 0x298
+    assert word_address(13) in code.labels
+    assert all(call.site != word_address(11) for call in code.calls)
+    assert code.table(word_address(10)) == word_address(16)  # lw v1, 0(table + index)
 
 
 def test_constant_arguments():
@@ -152,49 +159,51 @@ def test_constant_arguments():
         asm.lui("a2", 0x0012),
         asm.addiu("a2", "a2", 0x40),
         asm.addu("s0", "a1", "zero"),  # 4 a move
-        asm.jal(va(20)),
+        asm.jal(word_address(20)),
         asm.li("a3", 7),  # 6 the delay slot runs before the call
         asm.addu("a1", "s0", "zero"),
-        asm.jal(va(20)),
+        asm.jal(word_address(20)),
         asm.NOP,
         asm.lui("at", 0x4270),
         asm.mtc1("at", 12),
-        asm.jal(va(20)),
+        asm.jal(word_address(20)),
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
-    assert code.constant(va(5), Gpr.a1) == 5
-    assert code.constant(va(5), Gpr.a2) == 0x0012_0040
-    assert code.constant(va(5), Gpr.a3) == 7
-    assert code.source(va(5), Gpr.a3) == code.at(va(6))
-    assert code.constant(va(8), Gpr.a1) == 5  # s0 survives the call
-    assert code.constant(va(8), Gpr.a2) is None  # a2 does not
-    assert code.source(va(8), Gpr.a2) == code.at(va(5))
-    assert code.constant(va(12), Fpr.fa0) == 0x4270_0000
-    assert code.constant(va(5), Gpr.a0) is None  # from the caller
+    assert code.constant(word_address(5), Gpr.a1) == 5
+    assert code.constant(word_address(5), Gpr.a2) == 0x0012_0040
+    assert code.constant(word_address(5), Gpr.a3) == 7
+    assert code.source(word_address(5), Gpr.a3) == code.instruction_at(word_address(6))
+    assert code.constant(word_address(8), Gpr.a1) == 5  # s0 survives the call
+    assert code.constant(word_address(8), Gpr.a2) is None  # a2 does not
+    assert code.source(word_address(8), Gpr.a2) == code.instruction_at(word_address(5))
+    assert code.constant(word_address(12), Fpr.fa0) == 0x4270_0000
+    assert code.constant(word_address(5), Gpr.a0) is None  # from the caller
 
 
 def test_constant_stops_at_a_label():
     code = build(
         PROLOGUE,
         asm.li("a1", 1),
-        asm.beq("a0", "zero", va(5), va(2)),
+        asm.beq("a0", "zero", word_address(5), word_address(2)),
         asm.NOP,
         asm.li("a1", 2),
-        asm.jal(va(8)),  # 5 reached with a1 = 1 or 2
+        asm.jal(word_address(8)),  # 5 reached with a1 = 1 or 2
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
-    assert code.constant(va(5), Gpr.a1) is None
-    assert code.constant(va(4), Gpr.a1) == 1  # past the branch, on its fall-through
+    assert code.constant(word_address(5), Gpr.a1) is None
+    assert code.constant(word_address(4), Gpr.a1) == 1  # past the branch, on its fall-through
 
 
 def test_virtual_call_after_a_label():
     code = build(
         PROLOGUE,
-        asm.beq("a1", "zero", va(4), va(1), likely=True),  # the vptr loads on both paths
+        asm.beq(
+            "a1", "zero", word_address(4), word_address(1), likely=True
+        ),  # the vptr loads on both paths
         asm.lw("t9", 0, "a0"),
         asm.lw("t9", 0, "a0"),
         asm.lw("t9", 0x28, "t9"),  # 4
@@ -204,7 +213,7 @@ def test_virtual_call_after_a_label():
         asm.NOP,
     )
     (call,) = code.calls
-    assert (call.site, call.slot) == (va(5), 0x28)
+    assert (call.site, call.slot) == (word_address(5), 0x28)
 
 
 def test_calls():
@@ -214,30 +223,32 @@ def test_calls():
         asm.lw("t9", 0x88, "t9"),
         asm.jalr("t9"),
         asm.NOP,
-        asm.jal(va(9)),
+        asm.jal(word_address(9)),
         asm.NOP,
-        asm.j(va(9)),  # a tail call
+        asm.j(word_address(9)),  # a tail call
         asm.NOP,
         asm.RET,  # 9
         asm.NOP,
     )
     virtual, direct, tail = code.calls
-    assert (virtual.site, virtual.slot, virtual.target) == (va(3), 0x88, None)
-    assert (direct.target, direct.link) == (va(9), True)
-    assert (tail.target, tail.link) == (va(9), False)
-    assert code.callers(va(9)) == [va(5), va(7)]
+    assert (virtual.site, virtual.slot, virtual.target) == (word_address(3), 0x88, None)
+    assert (direct.target, direct.link) == (word_address(9), True)
+    assert (tail.target, tail.link) == (word_address(9), False)
+    assert code.callers(word_address(9)) == [word_address(5), word_address(7)]
 
 
 def test_game_code(game):
     for species in files.EM_SPECIES:
-        ovl = game.em(species)
+        ovl = game.species_overlay(species)
         code = Code(ovl, ovl.text)
         assert all(ins.isValid() for ins in code)
         assert set(code.entries) >= {
-            c.target for c in code.calls if c.link and c.target in ovl.text
+            call.target for call in code.calls if call.link and call.target in ovl.text
         }
-        for s in code.switches.values():
-            assert s.targets and all(t in code.function(s.jr) for t in s.targets)
+        for switch in code.switches.values():
+            assert switch.targets and all(
+                target in code.function(switch.jr) for target in switch.targets
+            )
 
 
 PACKAGES = Path(__file__).resolve().parents[2]
@@ -261,14 +272,16 @@ def test_an_operand_finds_its_register_key():
 
 def test_every_module_that_imports_rabbitizer_loads_the_hash():
     names = []
-    for f in sorted(PACKAGES.glob("*/src/**/*.py")):
-        if re.search(r"^(import|from) rabbitizer", f.read_text(encoding="utf-8"), re.M):
-            src = next(p for p in f.parents if p.name == "src")
+    for path in sorted(PACKAGES.glob("*/src/**/*.py")):
+        if re.search(r"^(import|from) rabbitizer", path.read_text(encoding="utf-8"), re.M):
+            src = next(parent for parent in path.parents if parent.name == "src")
             names.append(
-                ".".join(x for x in f.relative_to(src).with_suffix("").parts if x != "__init__")
+                ".".join(x for x in path.relative_to(src).with_suffix("").parts if x != "__init__")
             )
     assert names
-    for n in names:  # each alone: once any has loaded mhfu.mips the rest would pass for free
-        check = f"import importlib, sys; importlib.import_module({n!r}); "
+    for (
+        module_name
+    ) in names:  # each alone: once any has loaded mhfu.mips the rest would pass for free
+        check = f"import importlib, sys; importlib.import_module({module_name!r}); "
         check += "assert 'mhfu.mips' in sys.modules"
         subprocess.run([sys.executable, "-c", check], check=True)

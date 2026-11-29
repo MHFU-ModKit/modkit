@@ -17,23 +17,27 @@ BASE = 0x0010_0000
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 
 
-def va(i):
-    return BASE + 4 * i
+def word_address(index):
+    return BASE + 4 * index
 
 
-def fn(*body):
+def function_words(*body):
     return [PROLOGUE, *body, asm.RET, asm.NOP]
 
 
 SPAWN = a.ATTACK_SPAWNERS
 CODE = [
-    *fn(asm.jal(va(5)), asm.NOP),  # 0 A calls B
-    *fn(asm.j(va(10)), asm.NOP),  # 5 B tail-calls C
-    *fn(asm.jal(a.EFFECT_SPAWN), asm.li("a1", 40), asm.jal(va(17)), asm.NOP),  # 10 C calls D
-    *fn(asm.jal(a.EFFECT_SPAWN), asm.li("a1", 41)),  # 17 D, three calls from A
+    *function_words(asm.jal(word_address(5)), asm.NOP),  # 0 A calls B
+    *function_words(asm.j(word_address(10)), asm.NOP),  # 5 B tail-calls C
+    *function_words(
+        asm.jal(a.EFFECT_SPAWN), asm.li("a1", 40), asm.jal(word_address(17)), asm.NOP
+    ),  # 10 C calls D
+    *function_words(asm.jal(a.EFFECT_SPAWN), asm.li("a1", 41)),  # 17 D, three calls from A
     # 22 E, which no one calls; its jal makes C a function start, as a j alone does not
-    *fn(
-        asm.jal(va(10)), asm.NOP, *(w for i in (1, 2, 3) for w in (asm.jal(SPAWN), asm.li("a2", i)))
+    *function_words(
+        asm.jal(word_address(10)),
+        asm.NOP,
+        *(word for index in (1, 2, 3) for word in (asm.jal(SPAWN), asm.li("a2", index))),
     ),
 ]
 
@@ -45,14 +49,22 @@ def code():
 
 def test_reach():
     graph = intel.call_graph(code())
-    assert graph[va(0)] == {va(5)} and graph[va(5)] == {va(10)} and graph[va(10)] == {va(17)}
-    assert intel.reachable(graph, va(0), 2) == {va(0), va(5), va(10)}
+    assert (
+        graph[word_address(0)] == {word_address(5)}
+        and graph[word_address(5)] == {word_address(10)}
+        and graph[word_address(10)] == {word_address(17)}
+    )
+    assert intel.reachable(graph, word_address(0), 2) == {
+        word_address(0),
+        word_address(5),
+        word_address(10),
+    }
 
 
 def test_credit():
-    c = intel.Credit.of(code())
-    assert [e["id"] for e in c.effects_of(va(0))] == [40]
-    assert c.effects_of(va(0))[0] == {
+    credit = intel.Credit.from_code(code())
+    assert [effect["id"] for effect in credit.effects_of(word_address(0))] == [40]
+    assert credit.effects_of(word_address(0))[0] == {
         "id": 40,
         "bone": None,
         "frame": None,
@@ -60,10 +72,12 @@ def test_credit():
         "via": "biased",
         "fn": "0x00100028",  # noaddr: a synthetic function
     }
-    (orphan,) = c.unattributed()
-    assert orphan["fn"] == intel.hex32(va(17)) and [s["id"] for s in orphan["sites"]] == [41]
-    assert c.attacks_of(va(0)) == ([], 0, 0)
-    assert c.attacks_of(va(22)) == ([1, 2, 3], 3, 0) and c.attacks_credited
+    (orphan,) = credit.unattributed()
+    assert orphan["fn"] == intel.hex32(word_address(17)) and [
+        site["id"] for site in orphan["sites"]
+    ] == [41]
+    assert credit.attacks_of(word_address(0)) == ([], 0, 0)
+    assert credit.attacks_of(word_address(22)) == ([1, 2, 3], 3, 0) and credit.attacks_credited
 
 
 def test_census_block(tmp_path):
@@ -71,24 +85,26 @@ def test_census_block(tmp_path):
     assert not absent["present"] and absent["reason"] == "no census log given"
     log = tmp_path / "framework.log"
     log.write_text("[state] main=0 sub=1 (a1=5) t=1 d=1\n[state] main=0 sub=2 (a1=6) t=4 d=2\n")
-    c, _ = cs.load(log)
-    assert c is not None
-    doc = intel.census(intel.Measured(c, log), "")
+    census, _ = cs.load(log)
+    assert census is not None
+    doc = intel.census(intel.Measured(census, log), "")
     assert doc["present"] and doc["transitions"] == 2 and doc["observed_pairs"] == 1
 
 
 def test_game(game):
     task = game.overlay(files.GAME_TASK)
-    tigrex = game.em(75)
+    tigrex = game.species_overlay(75)
     tigrex_code = Code(tigrex, tigrex.text)
     parts = intel.parts(task, tigrex, 75, "game_task")
-    assert parts["active_set"] in {s["va"] for s in parts["sets"]}
+    assert parts["active_set"] in {set_entry["va"] for set_entry in parts["sets"]}
     assert parts["grid"]["present"] and len(parts["grid"]["columns"]) == 10
-    hits = intel.attacks(tigrex, tigrex_code, 75, intel.Credit.of(tigrex_code))
+    hits = intel.attacks(tigrex, tigrex_code, 75, intel.Credit.from_code(tigrex_code))
     assert hits["present"] and hits["join"] == "measured"
-    assert sum(t["primary"] for t in hits["tables"]) == 1
-    em01 = game.em(1)
-    none = intel.attacks(em01, Code(em01, em01.text), 1, intel.Credit.of(Code(em01, em01.text)))
+    assert sum(table["primary"] for table in hits["tables"]) == 1
+    em01 = game.species_overlay(1)
+    none = intel.attacks(
+        em01, Code(em01, em01.text), 1, intel.Credit.from_code(Code(em01, em01.text))
+    )
     assert not none["present"] and none["spawner"] is None
 
 
@@ -96,20 +112,31 @@ def test_build(game, tmp_path):
     doc = intel.build(intel.Game(game), 33)
     assert doc["schema"] == intel.SCHEMA and doc["host_species"] == 33
     assert not doc["census"]["present"] and doc["census"]["reason"]
-    handled = [p for p in doc["pairs"] if p["handler"]]
-    assert handled and all(p["measured"] is None for p in doc["pairs"])
-    assert all(p["provenance"]["entered"] == intel.ABSENT for p in doc["pairs"])
-    assert {p["ends_on"] for p in handled} <= {"clip", "clip+cursor", "budget", "cursor", "unknown"}
+    handled = [pair_doc for pair_doc in doc["pairs"] if pair_doc["handler"]]
+    assert handled and all(pair_doc["measured"] is None for pair_doc in doc["pairs"])
+    assert all(pair_doc["provenance"]["entered"] == intel.ABSENT for pair_doc in doc["pairs"])
+    assert {pair_doc["ends_on"] for pair_doc in handled} <= {
+        "clip",
+        "clip+cursor",
+        "budget",
+        "cursor",
+        "unknown",
+    }
     assert intel.summarise(doc).startswith("em33.ovl")
     assert not doc["events"]["present"] and "animation events" not in intel.summarise(doc)
 
     log = tmp_path / "framework.log"
     states = [(0, 0, 1), (99, 0, 3), (0, 0, 9)]
-    log.write_text("".join(f"[state] main={m} sub={s} (a1=1) t={t} d=0\n" for m, s, t in states))
-    c, _ = cs.load(log)
-    assert c is not None
-    doc = intel.build(intel.Game(game), 33, intel.Measured(c, log))
-    pairs = {(p["main"], p["sub"]): p for p in doc["pairs"]}
+    log.write_text(
+        "".join(
+            f"[state] main={main_state} sub={sub} (a1=1) t={seconds} d=0\n"
+            for main_state, sub, seconds in states
+        )
+    )
+    census, _ = cs.load(log)
+    assert census is not None
+    doc = intel.build(intel.Game(game), 33, intel.Measured(census, log))
+    pairs = {(pair_doc["main"], pair_doc["sub"]): pair_doc for pair_doc in doc["pairs"]}
     assert (
         pairs[0, 0]["measured"]["entered"] == 1
         and pairs[0, 0]["provenance"]["entered"] == "measured"
@@ -120,11 +147,11 @@ def test_build(game, tmp_path):
 
 def test_events(game):
     doc = intel.build(intel.Game(game), 75)
-    si = intel.SpeciesIntel(doc)
-    assert si.has_events and len(si.events) == 71
-    assert si.events[46].spawn_frames == [120.0]
+    species_intel = intel.SpeciesIntel(doc)
+    assert species_intel.has_events and len(species_intel.events) == 71
+    assert species_intel.events[46].spawn_frames == [120.0]
     assert "animation events: 71 entry(ies), 19 spawning" in intel.summarise(doc)
-    old = intel.SpeciesIntel({k: v for k, v in doc.items() if k != "events"})
+    old = intel.SpeciesIntel({key: value for key, value in doc.items() if key != "events"})
     assert not old.has_events and old.events == {}
 
 
@@ -142,7 +169,7 @@ def test_cli(game, tmp_path, capsys):
 
 
 def pair(main, sub, **over):
-    d = {
+    pair_doc = {
         "main": main,
         "sub": sub,
         "handler": "0x00100000",  # noaddr: synthetic
@@ -153,7 +180,7 @@ def pair(main, sub, **over):
         "effects": [],
         "measured": None,
     }
-    return d | over
+    return pair_doc | over
 
 
 def doc(pairs, census=None, **over):
@@ -179,24 +206,35 @@ CENSUS = {"present": True, "transitions": 1613}
 
 
 def test_unmeasured_is_not_zero():
-    si = intel.SpeciesIntel(doc([pair(4, 15)]))
-    p = si.pair(4, 15)
-    assert p.entered is None and not p.measured and not p.never_entered
-    assert not si.has_census and si.has_static and si.pair(0, 3) is None
+    species_intel = intel.SpeciesIntel(doc([pair(4, 15)]))
+    pair_intel = species_intel.pair(4, 15)
+    assert pair_intel.entered is None and not pair_intel.measured and not pair_intel.never_entered
+    assert (
+        not species_intel.has_census
+        and species_intel.has_static
+        and species_intel.pair(0, 3) is None
+    )
 
 
 def test_measured_zero():
-    p = intel.SpeciesIntel(doc([pair(4, 15, measured=measured(0, note="0 of 1613"))], CENSUS))
-    q = p.pair(4, 15)
-    assert q.entered == 0 and q.never_entered and "1613" in q.note and p.has_census
+    pair_intel = intel.SpeciesIntel(
+        doc([pair(4, 15, measured=measured(0, note="0 of 1613"))], CENSUS)
+    )
+    successor = pair_intel.pair(4, 15)
+    assert (
+        successor.entered == 0
+        and successor.never_entered
+        and "1613" in successor.note
+        and pair_intel.has_census
+    )
 
 
 def test_notes_apart():
-    si = intel.SpeciesIntel(
+    species_intel = intel.SpeciesIntel(
         doc([pair(1, 12, handler=None, note="inline", measured=measured(0, note="census"))])
     )
-    p = si.pair(1, 12)
-    assert (p.note, p.static_note) == ("census", "inline")
+    pair_intel = species_intel.pair(1, 12)
+    assert (pair_intel.note, pair_intel.static_note) == ("census", "inline")
 
 
 def test_static_fields():
@@ -204,7 +242,7 @@ def test_static_fields():
         {"id": 24, "bone": 37, "frame": 56, "site": "0x10", "via": "framed", "fn": "0x20"},
         {"id": 79, "bone": 37, "frame": None},
     ]
-    p = intel.PairIntel.read(
+    pair_intel = intel.PairIntel.read(
         pair(
             0,
             19,
@@ -216,20 +254,28 @@ def test_static_fields():
             effects=effects,
         )
     )
-    assert p.handler == 0x100000 and p.a1 == p.a1_static == (97,)
-    assert p.fixed_event_frames == [60.0] and p.tested_frames == [-5.0, 40.0, 60.0]
-    assert not p.ends_on_clip and p.budget.phase0_seeds == (150,)
-    assert [str(e) for e in p.effects] == ["24@b37@f56", "79@b37"]
-    assert p.a1_provenance == intel.STATIC
+    assert pair_intel.handler == 0x100000 and pair_intel.a1 == pair_intel.a1_static == (97,)
+    assert pair_intel.fixed_event_frames == [60.0] and pair_intel.tested_frames == [
+        -5.0,
+        40.0,
+        60.0,
+    ]
+    assert not pair_intel.ends_on_clip and pair_intel.budget.phase0_seeds == (150,)
+    assert [str(effect) for effect in pair_intel.effects] == ["24@b37@f56", "79@b37"]
+    assert pair_intel.a1_provenance == intel.STATIC
 
 
 def test_measured_a1_wins():
-    p = intel.PairIntel.read(pair(2, 8, a1=[14, 15], measured=measured(46, 23.7, [15])))
-    assert p.a1 == (15,) and p.a1_static == (14, 15) and p.a1_provenance == intel.MEASURED
+    pair_intel = intel.PairIntel.read(pair(2, 8, a1=[14, 15], measured=measured(46, 23.7, [15])))
+    assert (
+        pair_intel.a1 == (15,)
+        and pair_intel.a1_static == (14, 15)
+        and pair_intel.a1_provenance == intel.MEASURED
+    )
 
 
 def test_bind():
-    si = intel.SpeciesIntel(
+    species_intel = intel.SpeciesIntel(
         doc(
             [
                 pair(2, 8, measured=measured(46, 23.7)),
@@ -240,25 +286,41 @@ def test_bind():
             CENSUS,
         )
     )
-    b = si.bindable(4, 15)
-    assert not b and b.code == intel.BIND_NEVER_ENTERED and not b.overridden
-    b = si.bindable(4, 15, override=True)
-    assert b and b.overridden
-    assert si.bindable(2, 8).code == intel.BIND_OK and not si.bindable(2, 8).unverified
-    assert si.bindable(3, 6).code == intel.BIND_SHORT_DWELL and si.bindable(3, 6).unverified
-    assert si.bindable(1, 12).code == intel.BIND_NO_HANDLER and si.bindable(1, 12)
-    b = si.bindable(0, 99)
-    assert not b and b.code == intel.BIND_NO_HANDLER and "34" in b.reason
-    assert si.bindable(5, 2).code == intel.BIND_UNKNOWN_PAIR and si.bindable(5, 2).unverified
+    bindable = species_intel.bindable(4, 15)
+    assert not bindable and bindable.code == intel.BIND_NEVER_ENTERED and not bindable.overridden
+    bindable = species_intel.bindable(4, 15, override=True)
+    assert bindable and bindable.overridden
+    assert (
+        species_intel.bindable(2, 8).code == intel.BIND_OK
+        and not species_intel.bindable(2, 8).unverified
+    )
+    assert (
+        species_intel.bindable(3, 6).code == intel.BIND_SHORT_DWELL
+        and species_intel.bindable(3, 6).unverified
+    )
+    assert species_intel.bindable(1, 12).code == intel.BIND_NO_HANDLER and species_intel.bindable(
+        1, 12
+    )
+    bindable = species_intel.bindable(0, 99)
+    assert not bindable and bindable.code == intel.BIND_NO_HANDLER and "34" in bindable.reason
+    assert (
+        species_intel.bindable(5, 2).code == intel.BIND_UNKNOWN_PAIR
+        and species_intel.bindable(5, 2).unverified
+    )
 
 
 def test_bind_unmeasured():
-    b = intel.SpeciesIntel(doc([pair(4, 15)])).bindable(4, 15)
-    assert b and b.unverified and b.code == intel.BIND_UNMEASURED and "UNKNOWN" in b.reason
+    bindable = intel.SpeciesIntel(doc([pair(4, 15)])).bindable(4, 15)
+    assert (
+        bindable
+        and bindable.unverified
+        and bindable.code == intel.BIND_UNMEASURED
+        and "UNKNOWN" in bindable.reason
+    )
 
 
 def test_parts():
-    pt = intel.PartIntel.read(
+    part_intel = intel.PartIntel.read(
         {
             "present": True,
             "active_set": "0x1000",
@@ -293,13 +355,15 @@ def test_parts():
             },
         }
     )
-    assert len(pt.hurtboxes) == 2 and pt.capacity == 3 and pt.parts() == [1, 4]
-    assert pt.rows_of_part(1) == [1, 2] and pt.bones_of_part(1) == [2, 3]
-    cap = pt.spheres()[2]
+    assert (
+        len(part_intel.hurtboxes) == 2 and part_intel.capacity == 3 and part_intel.parts() == [1, 4]
+    )
+    assert part_intel.rows_of_part(1) == [1, 2] and part_intel.bones_of_part(1) == [2, 3]
+    cap = part_intel.spheres()[2]
     assert cap.is_capsule and cap.b == (330.0, 0.0, 0.0) and cap.flags == 0x101
-    assert len(pt.all_spheres()) == 4
-    assert pt.states[0].value(0, "cut") == 75 and pt.states[0].value(0, "ko") == 110
-    assert pt.inferred_columns() == ["thunder"] and pt.grid_note
+    assert len(part_intel.all_spheres()) == 4
+    assert part_intel.states[0].value(0, "cut") == 75 and part_intel.states[0].value(0, "ko") == 110
+    assert part_intel.inferred_columns() == ["thunder"] and part_intel.grid_note
     empty = intel.SpeciesIntel({"host_species": 75}).parts
     assert not empty.present and empty.spheres() == [] and not empty.has_grid
 
@@ -346,38 +410,58 @@ ATTACKS = {
 
 
 def test_attacks():
-    at = intel.AttackIntel.read(ATTACKS)
-    assert at.primary is at.tables[0] and [r.id for r in at.attacks] == [1, 6, 31]
-    assert at.attack(0).is_blank and at.attack(99) is None and at.attack(6).element == 0x21
-    s2 = at.set(2)
-    assert s2.capacity == 3 and s2.bones == [10, 43] and s2.rigged and not at.set(1).rigged
-    assert at.capacity(7) is None
-    assert at.sets_for([6, 31]) == [2] and [r.id for r in at.attacks_using(2)] == [6, 31]
-    assert at.sets_for([0]) == []
-    assert at.id_offset(81) is None and at.records_for([6], entity_species=81) == []
-    assert at.records_for([1], entity_species=76) == []
+    attack_intel = intel.AttackIntel.read(ATTACKS)
+    assert attack_intel.primary is attack_intel.tables[0] and [
+        attack.id for attack in attack_intel.attacks
+    ] == [1, 6, 31]
+    assert (
+        attack_intel.attack(0).is_blank
+        and attack_intel.attack(99) is None
+        and attack_intel.attack(6).element == 0x21
+    )
+    attack_set = attack_intel.set(2)
+    assert (
+        attack_set.capacity == 3
+        and attack_set.bones == [10, 43]
+        and attack_set.rigged
+        and not attack_intel.set(1).rigged
+    )
+    assert attack_intel.capacity(7) is None
+    assert attack_intel.sets_for([6, 31]) == [2] and [
+        attack.id for attack in attack_intel.attacks_using(2)
+    ] == [6, 31]
+    assert attack_intel.sets_for([0]) == []
+    assert (
+        attack_intel.id_offset(81) is None
+        and attack_intel.records_for([6], entity_species=81) == []
+    )
+    assert attack_intel.records_for([1], entity_species=76) == []
     absent = intel.AttackIntel.read({"present": False, "reason": "no setter"})
     assert absent.reason == "no setter" and absent.primary is None and absent.sets == []
 
 
 def test_hitting_with():
-    si = intel.SpeciesIntel(
+    species_intel = intel.SpeciesIntel(
         doc(
             [pair(1, 4, attack_ids=[6, 31]), pair(3, 9, attack_ids=[1]), pair(0, 0)],
             attacks=ATTACKS,
         )
     )
-    assert [(p.main, p.sub) for p in si.pairs_hitting_with(2)] == [(1, 4)]
-    assert [(p.main, p.sub) for p in si.pairs_hitting_with(0)] == [(3, 9)]
+    assert [
+        (pair_intel.main, pair_intel.sub) for pair_intel in species_intel.pairs_hitting_with(2)
+    ] == [(1, 4)]
+    assert [
+        (pair_intel.main, pair_intel.sub) for pair_intel in species_intel.pairs_hitting_with(0)
+    ] == [(3, 9)]
 
 
-def nxt(to, guards, mode=0):
+def nxt(target, guards, mode=0):
     return {
         "site": "0x10",
         "kind": "enter",
         "mode": mode,
         "via": ["0x30"],
-        "to": to,
+        "to": target,
         "guards": guards,
     }
 
@@ -403,39 +487,67 @@ CHAIN = doc(
 
 
 def test_chain():
-    si = intel.SpeciesIntel(CHAIN)
-    assert si.has_chain and si.hubs == [(0, 1), (0, 2)]
-    p = si.pair(1, 4)
-    assert p.successors == [(0, 3), (0, 6)] and p.ends_itself
-    e = p.next[0]
-    assert e.phase == 3 and e.via == (0x30,) and e.raw_reason == "!collided & budget spent"
-    assert e.reason == "!collided & run budget spent"
-    assert str(e) == "(0,3)  [phase==3 & !collided & run budget spent]"
-    assert si.pair(0, 6).ends_itself is False and si.pair(9, 9).ends_itself is None
-    assert [(q.main, q.sub) for q in si.predecessors(0, 3)] == [(1, 4)]
-    walk = [(q.main, q.sub) for q in si.chain_from(1, 4)]
+    species_intel = intel.SpeciesIntel(CHAIN)
+    assert species_intel.has_chain and species_intel.hubs == [(0, 1), (0, 2)]
+    pair_intel = species_intel.pair(1, 4)
+    assert pair_intel.successors == [(0, 3), (0, 6)] and pair_intel.ends_itself
+    next_entry = pair_intel.next[0]
+    assert (
+        next_entry.phase == 3
+        and next_entry.via == (0x30,)
+        and next_entry.raw_reason == "!collided & budget spent"
+    )
+    assert next_entry.reason == "!collided & run budget spent"
+    assert str(next_entry) == "(0,3)  [phase==3 & !collided & run budget spent]"
+    assert (
+        species_intel.pair(0, 6).ends_itself is False
+        and species_intel.pair(9, 9).ends_itself is None
+    )
+    assert [(successor.main, successor.sub) for successor in species_intel.predecessors(0, 3)] == [
+        (1, 4)
+    ]
+    walk = [(successor.main, successor.sub) for successor in species_intel.chain_from(1, 4)]
     assert walk == [(1, 4), (0, 3), (0, 6), (0, 1), (0, 2)]
-    assert [(q.main, q.sub) for q in si.chain_from(0, 1)] == [(0, 1)]
-    assert [(q.main, q.sub) for q in si.entries()] == [(1, 4)] and si.chain_from(7, 7) == []
+    assert [(successor.main, successor.sub) for successor in species_intel.chain_from(0, 1)] == [
+        (0, 1)
+    ]
+    assert [(successor.main, successor.sub) for successor in species_intel.entries()] == [
+        (1, 4)
+    ] and species_intel.chain_from(7, 7) == []
 
 
 def test_guards():
-    d = intel.describe_guard
-    assert d("+0x280!=0") == "reaction pending" and d("+0x280==0") == "no reaction pending"
-    assert d("+0x324==1002") == "playing a1 2" and d("+0x324!=1017") == "not playing a1 17"
-    assert d("+0x414<=0") == "frame budget spent" and d("!budget spent") == "run budget left"
-    assert d("+0xBE==0") == "clip done" and d("+0x637==1") == "run budget armed"
-    assert d("+0x29A==99") == "section==99" and d("+0x6DB!=0") == "+0x6DB!=0"
-    assert d("phase==3") == "phase==3"
+    describe = intel.describe_guard
+    assert (
+        describe("+0x280!=0") == "reaction pending"
+        and describe("+0x280==0") == "no reaction pending"
+    )
+    assert (
+        describe("+0x324==1002") == "playing a1 2"
+        and describe("+0x324!=1017") == "not playing a1 17"
+    )
+    assert (
+        describe("+0x414<=0") == "frame budget spent"
+        and describe("!budget spent") == "run budget left"
+    )
+    assert describe("+0xBE==0") == "clip done" and describe("+0x637==1") == "run budget armed"
+    assert describe("+0x29A==99") == "section==99" and describe("+0x6DB!=0") == "+0x6DB!=0"
+    assert describe("phase==3") == "phase==3"
 
 
 def test_summary(tmp_path):
     path = tmp_path / "em75.json"
     path.write_text(json.dumps(doc([pair(0, 1, event_frames=[40.0]), pair(1, 2, handler=None)])))
-    si = intel.SpeciesIntel.load(path)
-    assert si.source == str(path) and len(si) == 2
-    h = intel.HostSummary.of(si)
-    assert (h.pairs, h.handled, h.timed, h.free_timing, h.opaque_mains) == (2, 1, 1, 1, 1)
+    species_intel = intel.SpeciesIntel.load(path)
+    assert species_intel.source == str(path) and len(species_intel) == 2
+    summary = intel.HostSummary.from_species_intel(species_intel)
+    assert (
+        summary.pairs,
+        summary.handled,
+        summary.timed,
+        summary.free_timing,
+        summary.opaque_mains,
+    ) == (2, 1, 1, 1, 1)
 
 
 @pytest.fixture(scope="module")
@@ -444,19 +556,27 @@ def em75(game):
 
 
 def test_em75_parts(em75):
-    pt = em75.parts
-    assert pt.active is not None and pt.capacity == 42
-    assert pt.rows_of_part(6) == [5] and pt.rows_of_part(1) == [1, 2]
-    assert pt.parts() == list(range(8)) and all(pt.bones_of_part(p) for p in pt.parts())
-    assert {"thunder", "ko"} <= set(pt.inferred_columns()) and "cut" not in pt.inferred_columns()
-    assert pt.n_states == 2 and pt.states[0].value(0, "cut") == 75 and pt.grid_note
+    part_intel = em75.parts
+    assert part_intel.active is not None and part_intel.capacity == 42
+    assert part_intel.rows_of_part(6) == [5] and part_intel.rows_of_part(1) == [1, 2]
+    assert part_intel.parts() == list(range(8)) and all(
+        part_intel.bones_of_part(pair_intel) for pair_intel in part_intel.parts()
+    )
+    assert {"thunder", "ko"} <= set(
+        part_intel.inferred_columns()
+    ) and "cut" not in part_intel.inferred_columns()
+    assert (
+        part_intel.n_states == 2
+        and part_intel.states[0].value(0, "cut") == 75
+        and part_intel.grid_note
+    )
 
 
 def test_em75_charge(em75):
-    at = em75.attacks
-    assert at.join == "measured" and 6 in em75.pair(1, 4).attack_ids
-    assert at.sets_for(em75.pair(1, 4).attack_ids) == [2]
-    assert at.attack(6).power == 64 and at.set(2).capacity == 10
-    assert at.set(2).bones == [2, 4, 10, 18, 34, 41, 42, 43]
-    assert at.id_offsets == {75: 0, 76: 33, 88: 70}
-    assert sum(not t.primary for t in at.tables) == 4
+    attack_intel = em75.attacks
+    assert attack_intel.join == "measured" and 6 in em75.pair(1, 4).attack_ids
+    assert attack_intel.sets_for(em75.pair(1, 4).attack_ids) == [2]
+    assert attack_intel.attack(6).power == 64 and attack_intel.set(2).capacity == 10
+    assert attack_intel.set(2).bones == [2, 4, 10, 18, 34, 41, 42, 43]
+    assert attack_intel.id_offsets == {75: 0, 76: 33, 88: 70}
+    assert sum(not table.primary for table in attack_intel.tables) == 4

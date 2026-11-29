@@ -18,11 +18,11 @@ def studio() -> Studio:
 
 
 def dirty(studio: Studio, name: str = "map", path: Path | None = None) -> FakeWorkspace:
-    ws = studio.workspace(name)
-    assert isinstance(ws, FakeWorkspace)
-    ws.doc = FakeDocument(path)
-    ws.doc.edit("x")
-    return ws
+    workspace = studio.workspace(name)
+    assert isinstance(workspace, FakeWorkspace)
+    workspace.doc = FakeDocument(path)
+    workspace.doc.edit("x")
+    return workspace
 
 
 def answer(studio: Studio, got: str) -> list[list[str]]:
@@ -32,18 +32,18 @@ def answer(studio: Studio, got: str) -> list[list[str]]:
 
 
 def doc_file(tmp_path: Path, name: str) -> Path:
-    p = tmp_path / name
-    p.write_text("a b")
-    return p
+    path = tmp_path / name
+    path.write_text("a b")
+    return path
 
 
 def test_open_asks_for_the_target(studio: Studio, tmp_path: Path) -> None:
     dirty(studio, "monster")
     asked = answer(studio, "cancel")
     assert studio.open(doc_file(tmp_path, "a.toml")) and asked == []
-    ws = dirty(studio)
+    workspace = dirty(studio)
     assert not studio.open(doc_file(tmp_path, "b.toml")) and studio.message == ""
-    assert asked == [["untitled map"]] and ws.doc is not None and ws.doc.path is None
+    assert asked == [["untitled map"]] and workspace.doc is not None and workspace.doc.path is None
 
 
 def test_open_discards(studio: Studio, tmp_path: Path) -> None:
@@ -54,11 +54,11 @@ def test_open_discards(studio: Studio, tmp_path: Path) -> None:
 
 
 def test_open_saves_first(studio: Studio, tmp_path: Path) -> None:
-    ws = dirty(studio)
-    old = ws.doc
+    workspace = dirty(studio)
+    old = workspace.doc
     answer(studio, "save")
     assert not studio.open(doc_file(tmp_path, "a.toml"))  # untitled, and nobody to ask
-    assert "not saved" in studio.message and ws.doc is old
+    assert "not saved" in studio.message and workspace.doc is old
     studio.ask_path = lambda w: None
     assert not studio.open(doc_file(tmp_path, "a.toml")) and studio.message == ""
     studio.ask_path = lambda w: tmp_path / f"{w.name}.toml"
@@ -74,27 +74,34 @@ def test_discard_ok_names_every_dirty_one(studio: Studio, tmp_path: Path) -> Non
     asked = answer(studio, "save")
     assert studio.discard_ok(*studio.workspaces)
     assert asked == [["m.toml", "k.pac"]]
-    assert not any(w.document is not None and w.document.dirty for w in studio.workspaces)
+    assert not any(
+        workspace.document is not None and workspace.document.dirty
+        for workspace in studio.workspaces
+    )
 
 
 def test_revert(studio: Studio, tmp_path: Path) -> None:
-    ws = dirty(studio, "map", doc_file(tmp_path, "a.toml"))
+    workspace = dirty(studio, "map", doc_file(tmp_path, "a.toml"))
     asked: list[str] = []
     studio.ask_revert = lambda name: asked.append(name) or False
     studio.revert()
-    assert asked == ["a.toml"] and ws.doc is not None and ws.doc.dirty
-    assert ws.doc.saved_to == [] and studio.message == ""
+    assert asked == ["a.toml"] and workspace.doc is not None and workspace.doc.dirty
+    assert workspace.doc.saved_to == [] and studio.message == ""
     studio.ask_revert = lambda name: True
     studio.revert()
-    assert ws.doc is not None and ws.doc.history.value == ["a", "b"] and not ws.doc.dirty
+    assert (
+        workspace.doc is not None
+        and workspace.doc.history.value == ["a", "b"]
+        and not workspace.doc.dirty
+    )
     assert studio.message == "back to the saved a.toml" and not studio.can_revert()
 
 
 def test_revert_unasked(studio: Studio, tmp_path: Path) -> None:
-    ws = dirty(studio, "map", doc_file(tmp_path, "a.toml"))
+    workspace = dirty(studio, "map", doc_file(tmp_path, "a.toml"))
     discard = answer(studio, "save")
     studio.revert()
-    assert ws.doc is not None and not ws.doc.dirty and discard == []
+    assert workspace.doc is not None and not workspace.doc.dirty and discard == []
 
 
 def test_revert_needs_edits_and_a_file(studio: Studio) -> None:
@@ -106,19 +113,19 @@ def test_revert_needs_edits_and_a_file(studio: Studio) -> None:
 
 
 def test_save_asks_for_a_path(studio: Studio, tmp_path: Path) -> None:
-    ws = dirty(studio)
+    workspace = dirty(studio)
     studio.ask_path = lambda w: tmp_path / "x.toml"
-    assert studio.save() and ws.doc is not None and ws.doc.path == tmp_path / "x.toml"
+    assert studio.save() and workspace.doc is not None and workspace.doc.path == tmp_path / "x.toml"
 
 
 def test_workspace_message(studio: Studio) -> None:
-    ws = studio.active
-    studio.act("edit", lambda: setattr(ws, "message", "move refused: too far"))()
+    workspace = studio.active
+    studio.act("edit", lambda: setattr(workspace, "message", "move refused: too far"))()
     assert studio.message == "move refused: too far"
     studio.message = "saved"
     studio.changed()
     assert studio.message == "saved"
-    studio.act("clear", lambda: setattr(ws, "message", ""))()
+    studio.act("clear", lambda: setattr(workspace, "message", ""))()
     assert studio.message == "saved"
     other = studio.workspace("monster")
     other.message = "elsewhere"
@@ -148,13 +155,13 @@ def test_open_message(tmp_path: Path) -> None:
 
 
 def test_repeated_refusal_shows(studio: Studio) -> None:
-    ws = studio.active
-    refuse = studio.act("move", lambda: setattr(ws, "message", "move refused: too far"))
+    workspace = studio.active
+    refuse = studio.act("move", lambda: setattr(workspace, "message", "move refused: too far"))
     refuse()
     studio.save()
     assert studio.message == "nothing to save"
     refuse()
-    assert studio.message == "move refused: too far" and ws.said == 2
+    assert studio.message == "move refused: too far" and workspace.said == 2
 
 
 class Sender(FakeWorkspace):
@@ -183,44 +190,44 @@ class Runner:
 
 
 def test_send_blocked() -> None:
-    s = Studio([Sender(None, why="no section")])
-    s.send()
-    assert s.message == "no section"
+    studio = Studio([Sender(None, why="no section")])
+    studio.send()
+    assert studio.message == "no section"
 
 
 def test_send_in_process() -> None:
-    s = Studio([Sender(None)])
-    s.send()
-    assert s.message == "sent"
+    studio = Studio([Sender(None)])
+    studio.send()
+    assert studio.message == "sent"
 
 
 def test_send_job_runs_through_the_runner() -> None:
-    s = Studio([Sender(Job("push st139", ("map", "push"), b"[]"))])
-    s.runner = r = Runner()
-    s.send()
-    assert r.started[0][0][-2:] == ["map", "push"] and r.started[0][1] == b"[]"
-    assert s.send_blocker() == "busy: push st139"
-    s.heard("ok")
-    s.ended(0)
-    assert s.job is None and s.message == "push st139: done" and "ok" in s.log
+    studio = Studio([Sender(Job("push st139", ("map", "push"), b"[]"))])
+    studio.runner = runner = Runner()
+    studio.send()
+    assert runner.started[0][0][-2:] == ["map", "push"] and runner.started[0][1] == b"[]"
+    assert studio.send_blocker() == "busy: push st139"
+    studio.heard("ok")
+    studio.ended(0)
+    assert studio.job is None and studio.message == "push st139: done" and "ok" in studio.log
 
 
 def test_send_job_inline() -> None:
-    s = Studio([Sender(Job("help", ("--help",)))])
-    s.send()
-    assert s.job is None and s.message == "help: done" and s.log[-1] == "[exit 0]"
+    studio = Studio([Sender(Job("help", ("--help",)))])
+    studio.send()
+    assert studio.job is None and studio.message == "help: done" and studio.log[-1] == "[exit 0]"
 
 
 def test_job_outcome_goes_to_its_workspace() -> None:
-    s = Studio([Sender(Job("push st139", ("map", "push"))), FakeWorkspace("monster")])
-    s.runner = Runner()
-    s.send()
-    s.switch("monster")
-    s.stop()
-    s.ended(-1)
-    assert s.message == ""
-    s.switch("map")
-    assert s.message == "push st139: stopped"
+    studio = Studio([Sender(Job("push st139", ("map", "push"))), FakeWorkspace("monster")])
+    studio.runner = Runner()
+    studio.send()
+    studio.switch("monster")
+    studio.stop()
+    studio.ended(-1)
+    assert studio.message == ""
+    studio.switch("map")
+    assert studio.message == "push st139: stopped"
 
 
 def test_remember_looks_again(
@@ -228,8 +235,8 @@ def test_remember_looks_again(
 ) -> None:
     monkeypatch.delenv("MHFU_DATA", raising=False)
     looked: list[str] = []
-    for w in studio.workspaces:
-        monkeypatch.setattr(w, "locate", lambda w=w: looked.append(w.name))
+    for workspace in studio.workspaces:
+        monkeypatch.setattr(workspace, "locate", lambda w=workspace: looked.append(w.name))
     (tmp_path / "g" / "data_files").mkdir(parents=True)
     assert studio.remember(places.MHFU, tmp_path / "g") and looked == ["map", "monster"]
     assert studio.message.startswith("MHFU extraction:") and "(chosen)" in studio.message
@@ -262,17 +269,17 @@ def test_undo_and_revert_run_in_the_view_context(studio: Studio, tmp_path: Path)
     current = [False]
 
     @contextmanager
-    def gl() -> Any:
+    def gl_scope() -> Any:
         current[0] = True
         try:
             yield
         finally:
             current[0] = False
 
-    studio.gl_current = gl
-    ws = dirty(studio, "map", doc_file(tmp_path, "a.toml"))
-    ws.refresh = lambda: inside.append(current[0])  # type: ignore[method-assign]
-    ws.revert = lambda: inside.append(current[0])  # type: ignore[method-assign]
+    studio.gl_current = gl_scope
+    workspace = dirty(studio, "map", doc_file(tmp_path, "a.toml"))
+    workspace.refresh = lambda: inside.append(current[0])  # type: ignore[method-assign]
+    workspace.revert = lambda: inside.append(current[0])  # type: ignore[method-assign]
     studio.undo()
     studio.redo()
     studio.ask_revert = lambda name: True

@@ -14,13 +14,13 @@ async def test_trace_arms_and_removes(client, fake):
     points = [BASE, BASE + 0x10, BASE + 0x20]
     async with client.trace(points, condition="ra != 0", log_format="{ra}") as hits:
         assert sorted(fake.breakpoints) == points
-        assert {b["condition"] for b in fake.breakpoints.values()} == {"ra != 0"}
-        assert not any(b["enabled"] for b in fake.breakpoints.values())
+        assert {entry["condition"] for entry in fake.breakpoints.values()} == {"ra != 0"}
+        assert not any(entry["enabled"] for entry in fake.breakpoints.values())
         await fake.execute(BASE + 0x10)
         await fake.execute(BASE + 4)  # not traced
         await fake.execute(BASE)
         got = [await hits.next(1), await hits.next(1)]
-    assert [(h.pc, h.message) for h in got] == [(BASE + 0x10, "{ra}"), (BASE, "{ra}")]
+    assert [(hit.pc, hit.message) for hit in got] == [(BASE + 0x10, "{ra}"), (BASE, "{ra}")]
     assert not fake.breakpoints
     assert not fake.stepping
 
@@ -28,12 +28,12 @@ async def test_trace_arms_and_removes(client, fake):
 async def test_trace_logs_writes(client, fake):
     async with client.trace([BASE], writes=[(BASE + 0x200, 12)], log_format="{pc}") as hits:
         assert list(fake.watchpoints) == [(BASE + 0x200, 12)]
-        assert not any(w["enabled"] or w["read"] for w in fake.watchpoints.values())
+        assert not any(entry["enabled"] or entry["read"] for entry in fake.watchpoints.values())
         await fake.access(BASE + 0x208, pc=BASE + 0x40)
         await fake.access(BASE + 0x20C, pc=BASE + 0x44)  # outside the span: no watchpoint
         await fake.execute(BASE)
         got = [await hits.next(1), await hits.next(1)]
-    assert [(h.kind, h.address) for h in got] == [("memory", BASE + 0x208), ("exec", BASE)]
+    assert [(hit.kind, hit.address) for hit in got] == [("memory", BASE + 0x208), ("exec", BASE)]
     assert not fake.watchpoints and not fake.breakpoints
 
 
@@ -42,9 +42,9 @@ async def test_trace_retranslates_after_arming(client, fake):
     added = []
     original = fake._table["memory.breakpoint.add"]
 
-    async def add(ws, msg):
+    async def add(websocket, msg):
         added.append((msg["address"], msg["size"], bool(fake.breakpoints)))
-        await original(ws, msg)
+        await original(websocket, msg)
 
     fake._table["memory.breakpoint.add"] = add
     points = [BASE, BASE + 0x40]
@@ -79,8 +79,8 @@ def test_blocking_trace():
     fake = FakePPSSPP()
     run(fake.__aenter__())
     try:
-        with Client.connect(port=fake.port) as c:
-            with c.trace([BASE], log_format="a") as hits:
+        with Client.connect(port=fake.port) as client:
+            with client.trace([BASE], log_format="a") as hits:
                 run(fake.execute(BASE))
                 assert hits.next(1).message == "a"
             assert not fake.breakpoints

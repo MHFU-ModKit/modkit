@@ -63,7 +63,7 @@ class CollisionOverlay:
         self.prog = flat_program(ctx)
         self.fill_alpha = 0.28
         self.edge_alpha = 0.55
-        self.show_chunk = {c.index: True for c in scene.collision}
+        self.show_chunk = {chunk.index: True for chunk in scene.collision}
         self.show_class = dict.fromkeys(CLASSES, True)
         self.selected: set[Pair] = set()
         self.hovered: Pair | None = None
@@ -75,81 +75,83 @@ class CollisionOverlay:
     def rebuild(self) -> None:
         """Every chunk from the scene again: at load, and after the collision was re-derived."""
         self._release()
-        for c in self.scene.collision:
-            if not c.n_triangles:
+        for chunk in self.scene.collision:
+            if not chunk.n_triangles:
                 continue
-            col = np.zeros((c.n_triangles, 4), np.float32)
-            for k in CLASSES:
-                col[c.klass == k, :3] = CLASS_COLORS[k]
+            col = np.zeros((chunk.n_triangles, 4), np.float32)
+            for kind in CLASSES:
+                col[chunk.klass == kind, :3] = CLASS_COLORS[kind]
             col[:, 3] = 1.0
-            self._colours[c.index] = col
-            vbo = self.ctx.buffer(reserve=c.n_triangles * 3 * 7 * 4, dynamic=True)
+            self._colours[chunk.index] = col
+            vbo = self.ctx.buffer(reserve=chunk.n_triangles * 3 * 7 * 4, dynamic=True)
             vao = self.ctx.vertex_array(self.prog, [(vbo, "3f 4f", "in_pos", "in_color")])
-            self._fill[c.index] = (vbo, vao, c.n_triangles * 3)
-            self._edges[c.index] = Lines(self.ctx)
-            self._refresh(c.index)
+            self._fill[chunk.index] = (vbo, vao, chunk.n_triangles * 3)
+            self._edges[chunk.index] = Lines(self.ctx)
+            self._refresh(chunk.index)
 
     def _refresh(self, chunk: int) -> None:
         """Colour and alpha per triangle (class toggles, deleted ones, selection, hover) and
         the positions (a preview moves them)."""
-        c = self.scene.chunk(chunk)
-        if len(self._colours.get(chunk, ())) != c.n_triangles:
+        collision_chunk = self.scene.chunk(chunk)
+        if len(self._colours.get(chunk, ())) != collision_chunk.n_triangles:
             self.rebuild()
             return
         col = self._colours[chunk].copy()
-        visible = np.isin(c.klass, [k for k in CLASSES if self.show_class.get(k, True)])
-        col[~(visible & c.alive), 3] = 0.0
-        for ch, t in self.selected:
-            if ch == chunk and 0 <= t < c.n_triangles:
-                col[t] = (*SELECTED, 1.0)
+        visible = np.isin(
+            collision_chunk.klass, [kind for kind in CLASSES if self.show_class.get(kind, True)]
+        )
+        col[~(visible & collision_chunk.alive), 3] = 0.0
+        for chunk_index, tri_index in self.selected:
+            if chunk_index == chunk and 0 <= tri_index < collision_chunk.n_triangles:
+                col[tri_index] = (*SELECTED, 1.0)
         if self.hovered is not None and self.hovered[0] == chunk:
-            t = self.hovered[1]
-            if 0 <= t < c.n_triangles:
-                col[t, :3] = np.minimum(col[t, :3] + 0.45, 1.0)
-        pos = c.verts.reshape(-1, 3).astype("f4")
+            tri_index = self.hovered[1]
+            if 0 <= tri_index < collision_chunk.n_triangles:
+                col[tri_index, :3] = np.minimum(col[tri_index, :3] + 0.45, 1.0)
+        pos = collision_chunk.verts.reshape(-1, 3).astype("f4")
         self._fill[chunk][0].write(
             np.concatenate([pos, np.repeat(col, 3, axis=0)], 1).astype("f4").tobytes()
         )
-        self._edges[chunk].set(tri_edges(c.verts), np.repeat(col, 6, axis=0))
+        self._edges[chunk].set(tri_edges(collision_chunk.verts), np.repeat(col, 6, axis=0))
 
     def refresh_all(self) -> None:
         for chunk in list(self._fill):
             self._refresh(chunk)
 
-    def set_class(self, klass: str, on: bool) -> None:
-        if self.show_class.get(klass) != on:
-            self.show_class[klass] = on
+    def set_class(self, klass: str, enabled: bool) -> None:
+        if self.show_class.get(klass) != enabled:
+            self.show_class[klass] = enabled
             self.refresh_all()
 
     def select(self, tris: Iterable[Pair] | None) -> None:
-        new = {(int(c), int(t)) for c, t in tris or ()}
+        new = {(int(chunk_index), int(tri_index)) for chunk_index, tri_index in tris or ()}
         if new != self.selected:
-            touched = {c for c, _ in self.selected | new}
+            touched = {chunk_index for chunk_index, _ in self.selected | new}
             self.selected = new
-            for c in touched & set(self._fill):
-                self._refresh(c)
+            for chunk_index in touched & set(self._fill):
+                self._refresh(chunk_index)
 
     def hover(self, pair: Pair | None) -> None:
         if pair != self.hovered:
             old, self.hovered = self.hovered, pair
-            for c in {x[0] for x in (old, pair) if x is not None} & set(self._fill):
-                self._refresh(c)
+            for chunk_index in {x[0] for x in (old, pair) if x is not None} & set(self._fill):
+                self._refresh(chunk_index)
 
     def render(self, mvp: Mat, *, fill: bool = True, edges: bool = True) -> None:
         ctx = self.ctx
         uniform(self.prog, "u_mvp").write(gl_bytes(mvp))
         ctx.polygon_offset = DEPTH_BIAS
         try:
-            for chunk, (_, vao, n) in self._fill.items():
+            for chunk, (_, vao, vertex_count) in self._fill.items():
                 if not self.show_chunk.get(chunk, True):
                     continue
                 if fill:
                     uniform(self.prog, "u_alpha").value = float(self.fill_alpha)
-                    vao.render(mode=ctx.TRIANGLES, vertices=n)
+                    vao.render(mode=ctx.TRIANGLES, vertices=vertex_count)
                 if edges:
-                    e = self._edges[chunk]
-                    e.alpha = self.edge_alpha
-                    e.render(mvp)
+                    chunk_edges = self._edges[chunk]
+                    chunk_edges.alpha = self.edge_alpha
+                    chunk_edges.render(mvp)
         finally:
             ctx.polygon_offset = (0.0, 0.0)
 
@@ -157,8 +159,8 @@ class CollisionOverlay:
         for vbo, vao, _ in self._fill.values():
             vao.release()
             vbo.release()
-        for e in self._edges.values():
-            e.release()
+        for edges in self._edges.values():
+            edges.release()
         self._fill, self._edges, self._colours = {}, {}, {}
 
     def release(self) -> None:
@@ -166,43 +168,71 @@ class CollisionOverlay:
 
 
 def tri_edges(verts: Array) -> Array:
-    v = np.asarray(verts, "f4").reshape(-1, 3, 3)
-    out: Array = np.stack([v[:, 0], v[:, 1], v[:, 1], v[:, 2], v[:, 2], v[:, 0]], 1).reshape(-1, 3)
+    triangles = np.asarray(verts, "f4").reshape(-1, 3, 3)
+    out: Array = np.stack(
+        [
+            triangles[:, 0],
+            triangles[:, 1],
+            triangles[:, 1],
+            triangles[:, 2],
+            triangles[:, 2],
+            triangles[:, 0],
+        ],
+        1,
+    ).reshape(-1, 3)
     return out
 
 
 def lattice_geometry(chunk: CollisionChunk, y: float = 0.0, major: int = 5) -> Geometry:
     """The broadphase grid on the plane `y`, every `major`th line brighter."""
-    (nx, nz), (cx, cz), (ox, oz) = chunk.grid, chunk.cell, chunk.origin
+    (cells_x, cells_z), (cell_x, cell_z), (origin_x, origin_z) = (
+        chunk.grid,
+        chunk.cell,
+        chunk.origin,
+    )
     pos: list[tuple[float, float, float]] = []
     col: list[RGBA] = []
-    for i in range(nx + 1):
-        x = ox + i * cx
-        pos += [(x, y, oz), (x, y, oz + nz * cz)]
-        col += [LATTICE_MAJOR if i % major == 0 else LATTICE_COLOR] * 2
-    for j in range(nz + 1):
-        z = oz + j * cz
-        pos += [(ox, y, z), (ox + nx * cx, y, z)]
-        col += [LATTICE_MAJOR if j % major == 0 else LATTICE_COLOR] * 2
+    for column in range(cells_x + 1):
+        x = origin_x + column * cell_x
+        pos += [(x, y, origin_z), (x, y, origin_z + cells_z * cell_z)]
+        col += [LATTICE_MAJOR if column % major == 0 else LATTICE_COLOR] * 2
+    for row in range(cells_z + 1):
+        z = origin_z + row * cell_z
+        pos += [(origin_x, y, z), (origin_x + cells_x * cell_x, y, z)]
+        col += [LATTICE_MAJOR if row % major == 0 else LATTICE_COLOR] * 2
     return np.array(pos, "f4").reshape(-1, 3), np.array(col, "f4").reshape(-1, 4)
 
 
-def exit_geometry(e: ExitRecord, color: RGBA = EXIT_COLOR) -> Geometry:
+def exit_geometry(stage_exit: ExitRecord, color: RGBA = EXIT_COLOR) -> Geometry:
     """The trigger cylinder: two rings, four uprights, a cross on the floor."""
-    cx, cy, cz = e.trigger
-    r, h = e.radius, e.height
-    parts = [circle_geometry((cx, cy, cz), r), circle_geometry((cx, cy + h, cz), r)]
-    for a in (0, 90, 180, 270):
-        x, z = cx + r * math.cos(math.radians(a)), cz + r * math.sin(math.radians(a))
-        parts.append(np.array([(x, cy, z), (x, cy + h, z)], "f4"))
-    cross = [(cx - r, cy, cz), (cx + r, cy, cz), (cx, cy, cz - r), (cx, cy, cz + r)]
+    center_x, center_y, center_z = stage_exit.trigger
+    radius, height = stage_exit.radius, stage_exit.height
+    parts = [
+        circle_geometry((center_x, center_y, center_z), radius),
+        circle_geometry((center_x, center_y + height, center_z), radius),
+    ]
+    for angle in (0, 90, 180, 270):
+        x, z = (
+            center_x + radius * math.cos(math.radians(angle)),
+            center_z + radius * math.sin(math.radians(angle)),
+        )
+        parts.append(np.array([(x, center_y, z), (x, center_y + height, z)], "f4"))
+    cross = [
+        (center_x - radius, center_y, center_z),
+        (center_x + radius, center_y, center_z),
+        (center_x, center_y, center_z - radius),
+        (center_x, center_y, center_z + radius),
+    ]
     parts.append(np.array(cross, "f4"))
     return tinted(np.concatenate(parts), color)
 
 
-def sphere_geometry(s: Sphere, color: RGBA = SPHERE_COLOR) -> Geometry:
+def sphere_geometry(sphere: Sphere, color: RGBA = SPHERE_COLOR) -> Geometry:
     """Three great circles."""
-    return tinted(np.concatenate([circle_geometry(s.pos, s.radius, axis=a) for a in "xyz"]), color)
+    return tinted(
+        np.concatenate([circle_geometry(sphere.pos, sphere.radius, axis=axis) for axis in "xyz"]),
+        color,
+    )
 
 
 def arrival_geometry(
@@ -210,19 +240,19 @@ def arrival_geometry(
 ) -> Geometry:
     """Where the hunter lands and which way he faces: a ring, a pole, an arrow."""
     x, y, z = dest
-    r = math.radians(yaw_deg)
-    dx, dz = math.sin(r), math.cos(r)
-    lx, lz = math.cos(r), -math.sin(r)
-    tip = (x + dx * size * 1.6, y + 20, z + dz * size * 1.6)
-    back = (x + dx * size * 1.1, y + 20, z + dz * size * 1.1)
+    yaw_radians = math.radians(yaw_deg)
+    forward_x, forward_z = math.sin(yaw_radians), math.cos(yaw_radians)
+    right_x, right_z = math.cos(yaw_radians), -math.sin(yaw_radians)
+    tip = (x + forward_x * size * 1.6, y + 20, z + forward_z * size * 1.6)
+    back = (x + forward_x * size * 1.1, y + 20, z + forward_z * size * 1.1)
     wing = size * 0.3
     arrow = [
         (x, y + 20, z),
         tip,
         tip,
-        (back[0] + lx * wing, back[1], back[2] + lz * wing),
+        (back[0] + right_x * wing, back[1], back[2] + right_z * wing),
         tip,
-        (back[0] - lx * wing, back[1], back[2] - lz * wing),
+        (back[0] - right_x * wing, back[1], back[2] - right_z * wing),
     ]
     parts = [
         circle_geometry((x, y + 20, z), size * 0.6),

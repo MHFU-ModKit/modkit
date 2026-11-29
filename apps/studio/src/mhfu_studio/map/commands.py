@@ -22,53 +22,63 @@ HALVES = ("mesh", "collision", "textures")
 
 def register(groups: Groups) -> None:
     """Adds this area's commands; nothing heavy may be imported at module level."""
-    c = groups.map.add_parser(
+    parser = groups.map.add_parser(
         "inject", help="push a map document's edits into the running game (PPSSPP's debugger)"
     )
-    c.add_argument("document", type=Path, help="the document's folder, or its map.toml")
-    c.add_argument("--stage", type=int, help="one stage of the document (default: every one)")
-    c.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    c.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
+    parser.add_argument("document", type=Path, help="the document's folder, or its map.toml")
+    parser.add_argument("--stage", type=int, help="one stage of the document (default: every one)")
+    parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    parser.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
     for half in HALVES:
-        c.add_argument(f"--{half}", action="store_true", help=f"push the {half} (default: all)")
-    c.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
-    c.add_argument(
+        parser.add_argument(
+            f"--{half}", action="store_true", help=f"push the {half} (default: all)"
+        )
+    parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
+    parser.add_argument(
         "--catch",
         type=float,
         help="seconds to watch for the area reload and re-apply the mesh on it (default: none"
         " in the village, 120 in a quest area); the game runs slower meanwhile",
     )
-    c.add_argument(
+    parser.add_argument(
         "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
     )
-    c.add_argument("--scratch", type=lambda s: int(s, 0), help="free RAM for added collision")
-    c.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
-    c.set_defaults(run=inject)
+    parser.add_argument("--scratch", type=lambda s: int(s, 0), help="free RAM for added collision")
+    parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
+    parser.set_defaults(run=inject)
 
-    r = groups.render.add_parser(
+    render_parser = groups.render.add_parser(
         "map", help="draw a stage, or a map row one tile per section, from fixed cameras"
     )
-    where = r.add_mutually_exclusive_group(required=True)
+    where = render_parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--stage", type=int, help="the stage (section) to draw")
     where.add_argument("--row", type=int, help="every section of a map row, one tile each")
-    r.add_argument(
+    render_parser.add_argument(
         "--view", action="append", choices=VIEWS, help="repeatable (default: iso); --row takes one"
     )
-    r.add_argument("--doc", type=Path, help="a map document whose edits the stage shows")
-    r.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    r.add_argument("--contact", type=Path, metavar="PNG", help="the tiles as one contact sheet")
-    r.add_argument("--collision", action="store_true", help="draw the collision by class")
-    r.add_argument("--lattice", action="store_true", help="draw the broadphase lattice")
-    r.add_argument("--no-backdrop", action="store_true", help="hide the sky and far terrain")
-    r.add_argument(
+    render_parser.add_argument(
+        "--doc", type=Path, help="a map document whose edits the stage shows"
+    )
+    render_parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
+    render_parser.add_argument(
+        "--contact", type=Path, metavar="PNG", help="the tiles as one contact sheet"
+    )
+    render_parser.add_argument(
+        "--collision", action="store_true", help="draw the collision by class"
+    )
+    render_parser.add_argument("--lattice", action="store_true", help="draw the broadphase lattice")
+    render_parser.add_argument(
+        "--no-backdrop", action="store_true", help="hide the sky and far terrain"
+    )
+    render_parser.add_argument(
         "--mode",
         type=int,
         default=0,
         choices=range(5),
         help="0 textured, 1 vertex colour, 2 texture only, 3 by group, 4 flat",
     )
-    flags.add_flags(r)
-    r.set_defaults(run=render)
+    flags.add_flags(render_parser)
+    render_parser.set_defaults(run=render)
 
 
 def _game(args: argparse.Namespace) -> Extracted:
@@ -95,39 +105,41 @@ def inject(args: argparse.Namespace) -> int:
         if entry is None:
             raise ValueError(f"the document has no stage st{args.stage:03d}")
         entries = [entry]
-    halves = {h: getattr(args, h) for h in HALVES}
+    halves = {half: getattr(args, half) for half in HALVES}
     if not any(halves.values()):
         halves = dict.fromkeys(halves, True)
     game = _game(args)
     pushes = []
-    for s in entries:
-        print(f"{s.label}: {len(s.ops)} op(s) in {s.ops_file}")
-        found = O.check(s.ops, base_dir=base, where=s.label)
-        for f in found:
-            print(f)
-        if any(f.level == "error" for f in found):
-            raise ValueError(f"{s.ops_file} has errors; nothing pushed")
-        sf = StageFile.read(game, s.number)
-        p = live.prepare(sf, s.ops, base, scratch=args.scratch or a.STAGE_SCRATCH, **halves)
-        for line in [*p.log, *map(str, p.findings), *live.describe(p)]:
+    for stage_entry in entries:
+        print(f"{stage_entry.label}: {len(stage_entry.ops)} op(s) in {stage_entry.ops_file}")
+        found = O.check(stage_entry.ops, base_dir=base, where=stage_entry.label)
+        for finding in found:
+            print(finding)
+        if any(finding.level == "error" for finding in found):
+            raise ValueError(f"{stage_entry.ops_file} has errors; nothing pushed")
+        stage_file = StageFile.read(game, stage_entry.number)
+        prepared = live.prepare(
+            stage_file, stage_entry.ops, base, scratch=args.scratch or a.STAGE_SCRATCH, **halves
+        )
+        for line in [*prepared.log, *map(str, prepared.findings), *live.describe(prepared)]:
             print(line)
         catch = args.catch
         if catch is None and not args.restore:
-            catch = live.default_catch(p, print)
-        pushes.append((p, catch or 0.0))
+            catch = live.default_catch(prepared, print)
+        pushes.append((prepared, catch or 0.0))
     if args.dry:
         return 0
     with live.connect(args.port) as client:
         mem = Live(client)
-        for p, catch in pushes:
-            label = p.stage.label
-            if len(pushes) > 1 and live.pac_address(mem, p.stage.number) is None:
+        for prepared, catch in pushes:
+            label = prepared.stage.label
+            if len(pushes) > 1 and live.pac_address(mem, prepared.stage.number) is None:
                 print(f"{label}: not resident, skipped (stand in the area and push it alone)")
             elif args.restore:
-                live.restore(mem, p.stage)
+                live.restore(mem, prepared.stage)
             else:
-                undo = live.undo_path(p.stage.number)
-                live.run(client, mem, p, catch_for=catch, hold_for=args.hold, undo_file=undo)
+                undo = live.undo_path(prepared.stage.number)
+                live.run(client, mem, prepared, catch_for=catch, hold_for=args.hold, undo_file=undo)
     return 0
 
 
@@ -158,9 +170,9 @@ def render(args: argparse.Namespace) -> int:
             raise ValueError("a row draws one view: give --view once")
         row = atlas.row(args.row)
         scenes = [
-            (_edited(open_stage(game, s.stage), args.doc), atlas.arrivals(s.stage))
-            for s in row.sections
-            if s.present
+            (_edited(open_stage(game, section.stage), args.doc), atlas.arrivals(section.stage))
+            for section in row.sections
+            if section.present
         ]
         if not scenes:
             raise ValueError(f"row {args.row} has no section")
@@ -190,6 +202,6 @@ def _edited(scene: MapScene, doc_dir: Path | None) -> MapScene:
     entry = doc.stage(scene.stage)
     if entry is not None and entry.ops:
         session = EditSession(scene, entry.ops, doc.directory)
-        for f in session.findings:
-            print(f)
+        for finding in session.findings:
+            print(finding)
     return scene

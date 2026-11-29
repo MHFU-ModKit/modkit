@@ -81,7 +81,7 @@ def test_on_stage(monkeypatch):
 def test_frame_of_the_snowy_twins():
     game = pytest.importorskip("mhfu.files").Extracted
     try:
-        g = game.find()
+        found_game = game.find()
     except FileNotFoundError:
         pytest.skip("MHFU_DATA is not set")
-    assert P.frame(g, 97) == P.frame(g, 106) != P.frame(g, 98)
+    assert P.frame(found_game, 97) == P.frame(found_game, 106) != P.frame(found_game, 98)

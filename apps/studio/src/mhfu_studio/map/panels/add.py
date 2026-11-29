@@ -47,7 +47,7 @@ class AddPanel(kit.Panel):
     def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
         super().__init__()
         self.ws, self.studio = ws, studio
-        f = ws.add
+        add_form = ws.add
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -61,36 +61,40 @@ class AddPanel(kit.Panel):
             on=self._set("shape", lambda k: KINDS.index(k)),
         )
         self.dims = kit.Vec3(
-            f.size, tip="The shape's size in map units", step=50.0, decimals=0, on=self._set("size")
+            add_form.size,
+            tip="The shape's size in map units",
+            step=50.0,
+            decimals=0,
+            on=self._set("size"),
         )
         self.divisions = kit.integer(
             tip="How many rows and columns of squares the plane is cut into; more bend better"
             " but cost more triangles",
-            lo=1,
-            hi=8,
+            low=1,
+            high=8,
             on=self._set("divisions"),
         )
         self.radius = kit.number(
-            tip="The shape's radius in map units", lo=1.0, step=25.0, on=self._set("radius")
+            tip="The shape's radius in map units", low=1.0, step=25.0, on=self._set("radius")
         )
         self.tall = kit.number(
-            tip="The cylinder's height in map units", lo=1.0, step=25.0, on=self._set("height")
+            tip="The cylinder's height in map units", low=1.0, step=25.0, on=self._set("height")
         )
         self.rings = kit.integer(
             tip="Bands from pole to pole; more look rounder but cost more triangles",
-            lo=2,
-            hi=16,
+            low=2,
+            high=16,
             on=self._set("rings"),
         )
         self.segments = kit.integer(
             tip="Sides around the shape; more look rounder but cost more triangles",
-            lo=3,
-            hi=24,
+            low=3,
+            high=24,
             on=self._set("segments"),
         )
         self.copy_scale = kit.number(
             tip="Size of the copy against the original; 1 keeps it",
-            lo=0.01,
+            low=0.01,
             step=0.1,
             decimals=2,
             on=self._set("copy_scale"),
@@ -98,14 +102,14 @@ class AddPanel(kit.Panel):
         self.rotate = kit.Slider(
             -180.0,
             180.0,
-            f.rotate,
+            add_form.rotate,
             tip="Turns the shape about the vertical axis, in degrees",
             decimals=0,
             on=self._set("rotate"),
         )
         self.what.row("Shape", self.shape)
         self.size_label = self.what.row("Size", self.dims)
-        for text, w in (
+        for text, widget in (
             ("Divisions", self.divisions),
             ("Radius", self.radius),
             ("Height", self.tall),
@@ -114,7 +118,7 @@ class AddPanel(kit.Panel):
             ("Copy scale", self.copy_scale),
             ("Rotate", self.rotate),
         ):
-            self.what.row(text, w)
+            self.what.row(text, widget)
         what.body.addWidget(self.what)
         lay.addWidget(what)
 
@@ -126,7 +130,7 @@ class AddPanel(kit.Panel):
             on=self._set("at_mode", lambda k: PLACES.index(k)),
         )
         self.at = kit.Vec3(
-            f.at, tip="The position to add at, in map units", decimals=0, on=self._set("at")
+            add_form.at, tip="The position to add at, in map units", decimals=0, on=self._set("at")
         )
         self.at_shown = kit.label(role="muted")
         self.where.row("Place at", self.place)
@@ -138,13 +142,13 @@ class AddPanel(kit.Panel):
         how = kit.Section("Finish", tip="How the shape is textured, coloured and made solid")
         form = kit.Form()
         self.uv = kit.choice(
-            [(str(i), t) for i, t in enumerate(UVS)],
+            [(str(index), label) for index, label in enumerate(UVS)],
             tip="How the texture lies on the shape: projected flat from above, the old"
             " triangles' coordinates, or the shape's own",
             on=self._set("uv", lambda k: int(str(k))),
         )
         self.solid = kit.choice(
-            [(str(i), t) for i, t in enumerate(SOLIDS)],
+            [(str(index), label) for index, label in enumerate(SOLIDS)],
             tip="Invisible collision for the new shape, so the hunter bumps into it or stands"
             " on it: none, one box around it, or every triangle of it",
             on=self._set("solid", lambda k: int(str(k))),
@@ -209,8 +213,8 @@ class AddPanel(kit.Panel):
         """A control's slot that writes `name` of the form."""
 
         def run(value: object) -> None:
-            v = value if convert is None else convert(value)
-            self.studio.act(f"add {name}", lambda: setattr(self.ws.add, name, v))()
+            new_value = value if convert is None else convert(value)
+            self.studio.act(f"add {name}", lambda: setattr(self.ws.add, name, new_value))()
 
         return run
 
@@ -218,36 +222,43 @@ class AddPanel(kit.Panel):
         self.ws.add.add()
 
     def sync(self) -> None:
-        ws = self.ws
-        if not self.gate.check(ws):
+        workspace = self.ws
+        if not self.gate.check(workspace):
             return
-        sc = ws.scene
-        assert sc is not None
-        f = ws.add
-        kind = f.kind
+        scene = workspace.scene
+        assert scene is not None
+        add_form = workspace.add
+        kind = add_form.kind
         kit.refill(self.shape, list(SHAPES.items()), kind)
-        kit.refill(self.place, list(WHERE.items()), PLACES[f.at_mode])
+        kit.refill(self.place, list(WHERE.items()), PLACES[add_form.at_mode])
         names = [
-            (str(i), g.label + ("  (far)" if g.backdrop else "")) for i, g in enumerate(sc.groups)
+            (str(index), group.label + ("  (far)" if group.backdrop else ""))
+            for index, group in enumerate(scene.groups)
         ]
-        target = f.target()
-        kit.refill(self.group, names, str(sc.groups.index(target)) if target else None)
-        kit.refill(self.uv, [(str(i), t) for i, t in enumerate(UVS)], str(f.uv))
-        kit.refill(self.solid, [(str(i), t) for i, t in enumerate(SOLIDS)], str(f.solid))
-        self.dims.set(f.size)
-        self.at.set(f.at)
-        self.rotate.set(f.rotate)
-        for box, v in (
-            (self.divisions, f.divisions),
-            (self.radius, f.radius),
-            (self.tall, f.height),
-            (self.rings, f.rings),
-            (self.segments, f.segments),
-            (self.copy_scale, f.copy_scale),
+        target = add_form.target()
+        kit.refill(self.group, names, str(scene.groups.index(target)) if target else None)
+        kit.refill(
+            self.uv, [(str(index), label) for index, label in enumerate(UVS)], str(add_form.uv)
+        )
+        kit.refill(
+            self.solid,
+            [(str(index), label) for index, label in enumerate(SOLIDS)],
+            str(add_form.solid),
+        )
+        self.dims.set(add_form.size)
+        self.at.set(add_form.at)
+        self.rotate.set(add_form.rotate)
+        for box, value in (
+            (self.divisions, add_form.divisions),
+            (self.radius, add_form.radius),
+            (self.tall, add_form.height),
+            (self.rings, add_form.rings),
+            (self.segments, add_form.segments),
+            (self.copy_scale, add_form.copy_scale),
         ):
-            kit.put(box, v)
-        for check, on in ((self.replace, f.replace), (self.colour, f.colour)):
-            kit.put(check, on)
+            kit.put(box, value)
+        for check, enabled in ((self.replace, add_form.replace), (self.colour, add_form.colour)):
+            kit.put(check, enabled)
         shown: dict[QWidget, bool] = {
             self.dims: kind in SIZE_LABELS,
             self.divisions: kind == "plane",
@@ -258,21 +269,21 @@ class AddPanel(kit.Panel):
             self.copy_scale: kind == COPY,
             self.rotate: kind not in ("cylinder", "sphere"),
         }
-        for row, on in shown.items():
-            self.what.layout_.setRowVisible(row, on)
+        for row, enabled in shown.items():
+            self.what.layout_.setRowVisible(row, enabled)
         self.size_label.setText(SIZE_LABELS.get(kind, "Size"))
-        typed = PLACES[f.at_mode] == "typed"
+        typed = PLACES[add_form.at_mode] == "typed"
         self.where.layout_.setRowVisible(self.at, typed)
         self.where.layout_.setRowVisible(self.at_shown, not typed)
-        x, y, z = f.placement()
+        x, y, z = add_form.placement()
         self.at_shown.setText(f"({x:.0f}, {y:.0f}, {z:.0f})")
         self.replace.setEnabled(kind != COPY)
-        need, (cap, free) = f.needs(), f.capacity()
+        need, (cap, free) = add_form.needs(), add_form.capacity()
         extra = f" ({cap - free} from the selection)" if cap > free else ""
         into = target.label if target is not None else "no group"
         self.fits.setText(f"Needs {need} triangles; room for {cap} in {into}{extra}")
         self.fits.set_level("info" if need <= cap else "error")
-        self.add.setEnabled(need > 0 and (kind != COPY or not ws.selection.empty))
-        self.remove.setEnabled(not ws.selection.empty)
-        self.message.setText(plain(f.message))
-        self.message.setVisible(bool(f.message))
+        self.add.setEnabled(need > 0 and (kind != COPY or not workspace.selection.empty))
+        self.remove.setEnabled(not workspace.selection.empty)
+        self.message.setText(plain(add_form.message))
+        self.message.setVisible(bool(add_form.message))

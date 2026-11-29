@@ -28,30 +28,30 @@ def picture(fill: int = 200, rows: slice = slice(0, 4)) -> np.ndarray:
 
 
 def test_measure() -> None:
-    s = measure(picture(), CLEAR, "r")
-    assert s.size == (8, 8) and s.coverage == 0.5
-    assert s.cells[:8] == (1.0,) * 8 and s.cells[8:] == (0.0,) * 8
-    assert s.mean == (100.0, 0.0, 0.0, 255.0)
-    assert s.histogram[0][0] == 0.5 and s.histogram[0][200 >> 4] == 0.5
-    assert s.sha256 != measure(picture(201), CLEAR, "r").sha256
+    image_stats = measure(picture(), CLEAR, "r")
+    assert image_stats.size == (8, 8) and image_stats.coverage == 0.5
+    assert image_stats.cells[:8] == (1.0,) * 8 and image_stats.cells[8:] == (0.0,) * 8
+    assert image_stats.mean == (100.0, 0.0, 0.0, 255.0)
+    assert image_stats.histogram[0][0] == 0.5 and image_stats.histogram[0][200 >> 4] == 0.5
+    assert image_stats.sha256 != measure(picture(201), CLEAR, "r").sha256
 
 
 def test_compare() -> None:
     want = measure(picture(), CLEAR, "llvmpipe")
     assert compare(want, want) == []
     nudged = measure(picture(201), CLEAR, "llvmpipe")
-    assert [f.code for f in compare(nudged, want)] == ["hash"]
+    assert [finding.code for finding in compare(nudged, want)] == ["hash"]
     elsewhere = replace(nudged, renderer="Metal")
-    assert [f.level for f in compare(elsewhere, want)] == ["info"]
+    assert [finding.level for finding in compare(elsewhere, want)] == ["info"]
     moved = measure(picture(rows=slice(4, 8)), CLEAR, "Metal")
-    codes = {f.code for f in compare(moved, want) if f.level == "error"}
+    codes = {finding.code for finding in compare(moved, want) if finding.level == "error"}
     assert codes == {"cells"}
     loose = Tolerance(cells=1.0)
-    assert not [f for f in compare(moved, want, loose) if f.level == "error"]
+    assert not [finding for finding in compare(moved, want, loose) if finding.level == "error"]
     darker = measure(picture(150, slice(0, 8)), CLEAR, "Metal")
-    assert {"coverage", "mean", "histogram"} <= {f.code for f in compare(darker, want)}
+    assert {"coverage", "mean", "histogram"} <= {finding.code for finding in compare(darker, want)}
     small = measure(picture()[:4], CLEAR, "llvmpipe")
-    assert [f.code for f in compare(small, want)] == ["size"]
+    assert [finding.code for finding in compare(small, want)] == ["size"]
 
 
 def test_golden_round_trip(tmp_path: Path) -> None:
@@ -59,7 +59,7 @@ def test_golden_round_trip(tmp_path: Path) -> None:
     path = save_golden(tmp_path / "g" / "x.json", stats)
     assert load_golden(path) == stats
     found = compare_all({"a": stats["a"], "c": stats["b"]}, stats)
-    assert {(f.where, f.code) for f in found} == {("b", "missing"), ("c", "new")}
+    assert {(finding.where, finding.code) for finding in found} == {("b", "missing"), ("c", "new")}
     path.write_text('{"version": 0, "images": {}}')
     with pytest.raises(ValueError, match="version"):
         load_golden(path)
@@ -73,9 +73,13 @@ def test_contact_sheet() -> None:
 
 
 def args(**kw: object) -> argparse.Namespace:
-    p = argparse.ArgumentParser()
-    flags.add_flags(p)
-    return p.parse_args([]) if not kw else argparse.Namespace(**{**vars(p.parse_args([])), **kw})
+    parser = argparse.ArgumentParser()
+    flags.add_flags(parser)
+    return (
+        parser.parse_args([])
+        if not kw
+        else argparse.Namespace(**{**vars(parser.parse_args([])), **kw})
+    )
 
 
 def test_size_flag() -> None:
@@ -107,7 +111,11 @@ def test_finish(
     assert (
         flags.finish(args(out=tmp_path / "png", sheet=True, golden=golden, update=True), shots) == 0
     )
-    assert sorted(p.name for p in (tmp_path / "png").iterdir()) == ["a.png", "b.png", "sheet.png"]
+    assert sorted(path.name for path in (tmp_path / "png").iterdir()) == [
+        "a.png",
+        "b.png",
+        "sheet.png",
+    ]
     assert flags.finish(args(golden=golden), shots) == 0
     changed = Shots({"a": picture(), "b": picture(10)}, "r", CLEAR)
     assert flags.finish(args(golden=golden), changed) == 1

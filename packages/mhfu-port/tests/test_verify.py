@@ -35,14 +35,16 @@ AT_6 = 3 * 0.75**2 - 2 * 0.75**3
 def skeleton(parents=PARENTS, local=LOCAL, streams=None):
     streams = streams or [0] * len(parents)
     bones = [
-        Bone(parent=p, position=o, stream=s)
-        for p, o, s in zip(parents, local, streams, strict=True)
+        Bone(parent=parent, position=offset, stream=stream)
+        for parent, offset, stream in zip(parents, local, streams, strict=True)
     ]
     return Skeleton(bones, [0, len(bones)])
 
 
 def model(joints=JOINT):
-    part = Part(VERTICES, [], [(0.0, 0.0)] * 4, [], TRIANGLES, [[(j, 1.0)] for j in joints], 0)
+    part = Part(
+        VERTICES, [], [(0.0, 0.0)] * 4, [], TRIANGLES, [[(joint, 1.0)] for joint in joints], 0
+    )
     return mesh.build([Skinned(part, part.influences)], (256.0, 256.0, 256.0), tip=None)
 
 
@@ -69,8 +71,8 @@ def rest():
     return lifted(0, 0.0)
 
 
-def checks(p, *donor):
-    return {c.name: c for c in verify.audit(p, *donor)}
+def checks(ported, *donor):
+    return {check.name: check for check in verify.audit(ported, *donor)}
 
 
 def test_branches():
@@ -78,27 +80,27 @@ def test_branches():
 
 
 def test_tear():
-    p = port(rest(), lifted(3, 400.0))
-    t = verify.tear(p)
-    assert t is not None and (t.slot, t.frame, t.joints) == (1, 6, (2, 3))
-    assert t.growth == pytest.approx(math.hypot(100, 400 * AT_6) - 100, abs=0.5)
+    ported = port(rest(), lifted(3, 400.0))
+    tear = verify.tear(ported)
+    assert tear is not None and (tear.slot, tear.frame, tear.joints) == (1, 6, (2, 3))
+    assert tear.growth == pytest.approx(math.hypot(100, 400 * AT_6) - 100, abs=0.5)
     assert verify.tear(port(rest())).growth == pytest.approx(0.0, abs=1e-6)
 
 
 def test_worst_and_faces():
-    p = port(rest(), lifted(4, -50.0))
-    (top, *_) = verify.worst(p)
+    ported = port(rest(), lifted(4, -50.0))
+    (top, *_) = verify.worst(ported)
     assert (top.slot, top.frame, top.joints) == (1, 6, (2, 4))
     assert top.growth == pytest.approx(50 * AT_6, abs=0.1)
-    (face, ratio), *more = verify.faces(p, 1, FRAMES)
+    (face, ratio), *more = verify.faces(ported, 1, FRAMES)
     assert not more and face.joints == (2, 4) and ratio == pytest.approx(1.5, rel=1e-3)
     with pytest.raises(ValueError, match="slot 5 is empty"):
-        verify.faces(p, 5, 0)
+        verify.faces(ported, 5, 0)
 
 
 def test_audit():
     ok = checks(port(rest()))
-    assert all(c.ok for c in ok.values()), [c for c in ok.values() if not c.ok]
+    assert all(check.ok for check in ok.values()), [check for check in ok.values() if not check.ok]
     assert ok["location channels vs the body fork (report)"].detail.startswith("fork 1")
     torn = checks(port(rest(), lifted(3, 400.0)))
     assert not torn["clips do not tear the mesh across the body fork"].ok
@@ -120,9 +122,13 @@ def test_correspondence():
     parents = [-1, 0, 1, 2, 2, 2]
     local = [(0.0, 0.0, 0.0)] * 2 + [(0.0, 5.0, 0.0), (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0)]
     local.append((9.0, 0.0, 0.0))
-    c = verify.correspondence(donor, skeleton(parents, local))
-    assert (c.joint_of, c.pad, c.by_position) == ({0: 1, 1: 2, 2: 4, 3: 3, 4: 5}, 1, {4})
-    assert c.tree == {0: 1, 1: 2, 2: 4, 3: 3}
+    matching = verify.correspondence(donor, skeleton(parents, local))
+    assert (matching.joint_of, matching.pad, matching.by_position) == (
+        {0: 1, 1: 2, 2: 4, 3: 3, 4: 5},
+        1,
+        {4},
+    )
+    assert matching.tree == {0: 1, 1: 2, 2: 4, 3: 3}
 
 
 def test_correspondence_second_root():
@@ -131,14 +137,20 @@ def test_correspondence_second_root():
     donor.bones.append(Bone(parent=2, position=(0.0, 0.0, 9.0)))
     parents = [-1, 0, 1, -1, 3]
     local = [(0.0, 0.0, 0.0)] * 2 + [(0.0, 5.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 9.0)]
-    c = verify.correspondence(donor, skeleton(parents, local))
-    assert (c.joint_of, c.pad, c.by_position) == ({0: 1, 1: 2, 2: 3, 3: 4}, 1, {2, 3})
+    matching = verify.correspondence(donor, skeleton(parents, local))
+    assert (matching.joint_of, matching.pad, matching.by_position) == (
+        {0: 1, 1: 2, 2: 3, 3: 4},
+        1,
+        {2, 3},
+    )
 
 
 def test_audit_donor():
-    parts = [Part(VERTICES, [], [], [], TRIANGLES, [[(j, 1.0)] for j in JOINT], 0)]
+    parts = [Part(VERTICES, [], [], [], TRIANGLES, [[(joint, 1.0)] for joint in JOINT], 0)]
     good = checks(port(rest()), skeleton(), parts)
-    assert all(c.ok for c in good.values()), [c for c in good.values() if not c.ok]
+    assert all(check.ok for check in good.values()), [
+        check for check in good.values() if not check.ok
+    ]
     moved = checks(port(rest(), pmo=model([2, 3, 1, 2])), skeleton(), parts)
     assert moved["every vertex keeps the donor's joints"].detail == "1 differ"
     short = checks(port(rest()), skeleton(), [*parts, parts[0]])
@@ -150,7 +162,9 @@ def test_commands(tmp_path, capsys):
     torn.write_bytes(pac(rest(), lifted(3, 400.0)))
     raised = lifted(0, 0.0)
     root = raised.tracks[0].channels[-1]
-    root.keyframes[:] = [k._replace(value=quantize("loc", 30.0)) for k in root.keyframes]
+    root.keyframes[:] = [
+        keyframe._replace(value=quantize("loc", 30.0)) for keyframe in root.keyframes
+    ]
     flat.write_bytes(pac(rest(), raised))
     assert main(["verify", str(torn)]) == 1
     assert main(["stretch", str(torn), "--fork"]) == 0
@@ -165,9 +179,9 @@ def test_commands(tmp_path, capsys):
 
 
 def test_host(data):
-    p = verify.Port(data.fu.read(monster_pac(TIGREX)))
-    assert all(c.ok for c in verify.audit(p, host=p))
-    assert verify.tear(p) is None
+    ported = verify.Port(data.fu.read(monster_pac(TIGREX)))
+    assert all(check.ok for check in verify.audit(ported, host=ported))
+    assert verify.tear(ported) is None
 
 
 def test_tip_check(data, tmp_path, capsys):
@@ -193,8 +207,8 @@ def test_tip_check(data, tmp_path, capsys):
 @pytest.mark.parametrize("name", ["brute_tigrex", "zinogre"])
 def test_ports(data, tmp_path, name):
     """The issue's bar: both ports, as built, pass verify against their donor."""
-    m = manifest.load(PORTS / f"{name}.toml")
+    port_manifest = manifest.load(PORTS / f"{name}.toml")
     pac = tmp_path / "port.bin"
-    pac.write_bytes(build.build(m, data).pac)
+    pac.write_bytes(build.build(port_manifest, data).pac)
     games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["verify", str(pac), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0

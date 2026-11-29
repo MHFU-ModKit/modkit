@@ -12,123 +12,130 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
 
-def build(ws: MonsterWorkspace, qtbot: Any) -> HitboxesPanel:
-    studio = Studio([ws])
-    p = HitboxesPanel(ws, studio)
-    qtbot.addWidget(p)
-    studio.listen(p.sync)
-    p.sync()
-    return p
+def build(workspace: MonsterWorkspace, qtbot: Any) -> HitboxesPanel:
+    studio = Studio([workspace])
+    panel = HitboxesPanel(workspace, studio)
+    qtbot.addWidget(panel)
+    studio.listen(panel.sync)
+    panel.sync()
+    return panel
 
 
-def on_port(ws: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> HitboxesPanel:
+def on_port(workspace: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> HitboxesPanel:
     """The port's hitboxes shown, set `set_index` picked."""
-    p = build(ws, qtbot)
-    qtbot.mouseClick(p.source.buttons["port"], Qt.MouseButton.LeftButton)
-    p.draw.click()
-    p.sets.picked.emit(set_index)
-    return p
+    panel = build(workspace, qtbot)
+    qtbot.mouseClick(panel.source.buttons["port"], Qt.MouseButton.LeftButton)
+    panel.draw.click()
+    panel.sets.picked.emit(set_index)
+    return panel
 
 
 def test_empty(qtbot: Any) -> None:
-    p = build(MonsterWorkspace(), qtbot)
-    assert p.pages.currentWidget() is p.pages.empty and kit.missing_tips(p) == []
+    panel = build(MonsterWorkspace(), qtbot)
+    assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
 
 
 def test_host_sets(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    p = build(workspace, qtbot)
-    assert kit.missing_tips(p) == [] and p.sets.rowCount() == 4
-    assert p.to_port.isVisibleTo(p) and not p.edit_box.isVisibleTo(p)
-    assert "measured" in p.join.text() and not p.join.isVisibleTo(p)
-    p.more.set_open(True)
-    assert p.join.isVisibleTo(p) and kit.missing_tips(p) == []
+    panel = build(workspace, qtbot)
+    assert kit.missing_tips(panel) == [] and panel.sets.rowCount() == 4
+    assert panel.to_port.isVisibleTo(panel) and not panel.edit_box.isVisibleTo(panel)
+    assert "measured" in panel.join.text() and not panel.join.isVisibleTo(panel)
+    panel.more.set_open(True)
+    assert panel.join.isVisibleTo(panel) and kit.missing_tips(panel) == []
 
 
 def test_edit_hitbox_and_undo(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    p = on_port(workspace, qtbot)
+    panel = on_port(workspace, qtbot)
     assert workspace.doc is not None and workspace.vp is not None
     assert workspace.vp.attacks is not None and workspace.selected_set == 2
-    assert p.vols.rowCount() == 1
-    p.vols.cellClicked.emit(0, 0)
-    assert workspace.selected_attack_volume == 0 and p.edit_box.isVisibleTo(p)
-    assert p.shared.isVisibleTo(p) and "native Tigrex" in p.shared.text()
-    p.form.radius.setValue(60.0)
+    assert panel.vols.rowCount() == 1
+    panel.vols.cellClicked.emit(0, 0)
+    assert workspace.selected_attack_volume == 0 and panel.edit_box.isVisibleTo(panel)
+    assert panel.shared.isVisibleTo(panel) and "native Tigrex" in panel.shared.text()
+    panel.form.radius.setValue(60.0)
     assert workspace.doc.dirty and workspace.doc.manifest.hitboxes[0].radius == 60.0
-    assert workspace.vp.attacks.volumes[0].radius == 60.0 and p.vols.item(0, 0).text() == "0 *"
-    p.studio.undo()  # the window's Edit > Undo
-    assert workspace.doc.manifest.hitboxes[0].radius == 30.0 and p.form.radius.value() == 30.0
-    next(b for b in p.form.findChildren(QPushButton) if b.text() == "×2").click()
+    assert workspace.vp.attacks.volumes[0].radius == 60.0 and panel.vols.item(0, 0).text() == "0 *"
+    panel.studio.undo()  # the window's Edit > Undo
+    assert workspace.doc.manifest.hitboxes[0].radius == 30.0 and panel.form.radius.value() == 30.0
+    next(button for button in panel.form.findChildren(QPushButton) if button.text() == "×2").click()
     assert workspace.doc.manifest.hitboxes[0].radius == 60.0
     workspace.vp.select_joint(1)
-    p.sync()
-    p.form.joint.click()
+    panel.sync()
+    panel.form.joint.click()
     assert workspace.doc.manifest.hitboxes[0].bone == 1
-    p.studio.save()
+    panel.studio.save()
     assert not workspace.doc.dirty
 
 
 def test_offset_and_capsule(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    p = on_port(workspace, qtbot)
+    panel = on_port(workspace, qtbot)
     assert workspace.doc is not None
-    p.vols.picked.emit(0)
-    p.form.offset.boxes[1].setValue(25.0)
+    panel.vols.picked.emit(0)
+    panel.form.offset.boxes[1].setValue(25.0)
     assert workspace.doc.manifest.hitboxes[0].offset == [0.0, 25.0, 0.0]
-    qtbot.mouseClick(p.form.shape.buttons["capsule"], Qt.MouseButton.LeftButton)
-    hb = workspace.doc.manifest.hitboxes[0]
-    assert hb.shape == "capsule" and hb.to == [0.0, 0.0, 200.0] and p.form.to.isVisibleTo(p)
+    qtbot.mouseClick(panel.form.shape.buttons["capsule"], Qt.MouseButton.LeftButton)
+    hitbox = workspace.doc.manifest.hitboxes[0]
+    assert (
+        hitbox.shape == "capsule"
+        and hitbox.to == [0.0, 0.0, 200.0]
+        and panel.form.to.isVisibleTo(panel)
+    )
 
 
 def test_adopt_an_empty_set(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    p = on_port(workspace, qtbot, 3)
+    panel = on_port(workspace, qtbot, 3)
     assert workspace.doc is not None
-    assert p.set_hint.isVisibleTo(p) and "none of yours yet" in p.set_hint.text()
-    assert p.adopt_set.isVisibleTo(p)
-    p.adopt_set.click()
-    assert [h.set for h in workspace.doc.manifest.hitboxes] == [2, 3] and p.vols.rowCount() == 1
+    assert panel.set_hint.isVisibleTo(panel) and "none of yours yet" in panel.set_hint.text()
+    assert panel.adopt_set.isVisibleTo(panel)
+    panel.adopt_set.click()
+    assert [hitbox.set for hitbox in workspace.doc.manifest.hitboxes] == [
+        2,
+        3,
+    ] and panel.vols.rowCount() == 1
 
 
 def test_levers(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    p = on_port(workspace, qtbot)
+    panel = on_port(workspace, qtbot)
     assert workspace.doc is not None
-    assert p.records.rowCount() == 1 and p.records.item(0, 1).text() == "40"  # type: ignore[union-attr]
-    p.records.item(0, 2).setText("0x20")  # type: ignore[union-attr]
+    assert panel.records.rowCount() == 1 and panel.records.item(0, 1).text() == "40"  # type: ignore[union-attr]
+    panel.records.item(0, 2).setText("0x20")  # type: ignore[union-attr]
     assert workspace.doc.manifest.attacks[0].element == 0x20
-    p.records.item(0, 1).setText("64")  # type: ignore[union-attr]
+    panel.records.item(0, 1).setText("64")  # type: ignore[union-attr]
     assert workspace.doc.manifest.attacks[0].power is None
-    p.records.setCurrentCell(0, 0)
-    p.to_host.click()
+    panel.records.setCurrentCell(0, 0)
+    panel.to_host.click()
     assert workspace.doc.manifest.attacks == []
 
 
 def test_move_sets_and_keep_only(workspace: MonsterWorkspace, qtbot: Any) -> None:
     workspace.select_pair(1, 4)
-    p = on_port(workspace, qtbot)
-    assert workspace.doc is not None and p.move_only.isVisibleTo(p)
-    assert not p.adopt_pair.isVisibleTo(p), "yours has hitboxes: copying again is in More"
-    p.more.set_open(True)
-    assert p.adopt_pair.isVisibleTo(p)
-    p.sets.picked.emit(2)  # unpick
-    p.adopt_pair.click()
-    assert [h.set for h in workspace.doc.manifest.hitboxes] == [2, 2]
+    panel = on_port(workspace, qtbot)
+    assert workspace.doc is not None and panel.move_only.isVisibleTo(panel)
+    assert not panel.adopt_pair.isVisibleTo(panel), "yours has hitboxes: copying again is in More"
+    panel.more.set_open(True)
+    assert panel.adopt_pair.isVisibleTo(panel)
+    panel.sets.picked.emit(2)  # unpick
+    panel.adopt_pair.click()
+    assert [hitbox.set for hitbox in workspace.doc.manifest.hitboxes] == [2, 2]
     workspace.select_set(2)
     workspace.select_attack_volume(1)
-    p.sync()
-    assert p.vols.currentRow() == 1 and p.form.bone.value() == 1
-    p.keep.click()
+    panel.sync()
+    assert panel.vols.currentRow() == 1 and panel.form.bone.value() == 1
+    panel.keep.click()
     assert len(workspace.doc.manifest.hitboxes) == 1 and workspace.selected_attack_volume == 0
 
 
 def test_export_and_deploy(
     workspace: MonsterWorkspace, qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    p = on_port(workspace, qtbot)
+    panel = on_port(workspace, qtbot)
     mods = tmp_path / "mods"
     mods.mkdir()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(MonsterWorkspace, "mods_dir", staticmethod(lambda: mods))
-    p.sync()
-    assert p.send.send.isEnabled() and not p.send.hint.isVisibleTo(p)
-    p.send.send.click()
+    panel.sync()
+    assert panel.send.send.isEnabled() and not panel.send.hint.isVisibleTo(panel)
+    panel.send.send.click()
     assert (mods / "t_hit.lua").is_file() and not (tmp_path / "t_hit.lua").exists()
     assert workspace.message.startswith("sent t_hit.lua")
 
@@ -138,22 +145,22 @@ def test_push(workspace: MonsterWorkspace, qtbot: Any, monkeypatch: pytest.Monke
 
     monkeypatch.setenv("MHFU_LANE", "9")
     monkeypatch.setattr(rig, "running", lambda launcher: False)
-    p = on_port(workspace, qtbot)
-    assert p.push.push.isEnabled() and not p.push.hint.isVisibleTo(p)
-    p.push.push.click()
+    panel = on_port(workspace, qtbot)
+    assert panel.push.push.isEnabled() and not panel.push.hint.isVisibleTo(panel)
+    panel.push.push.click()
     assert (
         workspace.message
         == "push failed: no game attached: no PPSSPP with its debugger runs on lane 9"
     )
     workspace.intel_cache[75] = None
-    p.sync()
-    assert not p.push.push.isEnabled() and "cannot push" in p.push.hint.text()
+    panel.sync()
+    assert not panel.push.push.isEnabled() and "cannot push" in panel.push.hint.text()
 
 
 def test_no_intel_says_why(workspace: MonsterWorkspace, qtbot: Any) -> None:
     workspace.intel_cache.pop(75)
-    p = build(workspace, qtbot)
-    text = p.no_intel.text()
+    panel = build(workspace, qtbot)
+    text = panel.no_intel.text()
     assert text.startswith("No attack data for Tigrex (em75): no MHFU extraction found")
     assert "survey" not in text
 
@@ -162,8 +169,8 @@ def test_start_from_the_base(workspace: MonsterWorkspace, qtbot: Any) -> None:
     assert workspace.doc is not None
     workspace.select_pair(1, 4)
     workspace.doc.edit(lambda m: setattr(m, "hitboxes", []))
-    p = build(workspace, qtbot)
-    assert p.start_box.isVisibleTo(p) and p.adopt_pair.isVisibleTo(p)
-    p.adopt_pair.click()
-    assert [h.set for h in workspace.doc.manifest.hitboxes] == [2, 2]
-    assert not p.start_box.isVisibleTo(p)
+    panel = build(workspace, qtbot)
+    assert panel.start_box.isVisibleTo(panel) and panel.adopt_pair.isVisibleTo(panel)
+    panel.adopt_pair.click()
+    assert [hitbox.set for hitbox in workspace.doc.manifest.hitboxes] == [2, 2]
+    assert not panel.start_box.isVisibleTo(panel)

@@ -53,10 +53,10 @@ class MapRow:
 
     @property
     def stages(self) -> list[int]:
-        return [s.stage for s in self.sections]
+        return [section.stage for section in self.sections]
 
     def slot_of(self, stage: int) -> int | None:
-        return next((s.slot for s in self.sections if s.stage == stage), None)
+        return next((section.slot for section in self.sections if section.stage == stage), None)
 
 
 class Atlas:
@@ -67,14 +67,22 @@ class Atlas:
         self.rows: list[MapRow] = []
         self._by_stage: dict[int, list[tuple[int, int]]] = {}
         self._overlays: dict[int, S.StageOverlay | None] = {}
-        for i, stages in enumerate(S.read_map_table(game) if table is None else table):
-            row = MapRow(i, row_name(i))
-            for slot, n in enumerate(stages):
-                size = self.size(n)
+        for row_index, stages in enumerate(S.read_map_table(game) if table is None else table):
+            row = MapRow(row_index, row_name(row_index))
+            for slot, stage in enumerate(stages):
+                size = self.size(stage)
                 row.sections.append(
-                    Section(n, slot, i, stage_name(n), slot == 0, size > PLACEHOLDER, size)
+                    Section(
+                        stage,
+                        slot,
+                        row_index,
+                        stage_name(stage),
+                        slot == 0,
+                        size > PLACEHOLDER,
+                        size,
+                    )
                 )
-                self._by_stage.setdefault(n, []).append((i, slot))
+                self._by_stage.setdefault(stage, []).append((row_index, slot))
             self.rows.append(row)
 
     def size(self, stage: int) -> int:
@@ -92,18 +100,18 @@ class Atlas:
 
     def live_rows(self) -> list[MapRow]:
         """Rows with at least one section."""
-        return [r for r in self.rows if r.sections]
+        return [row for row in self.rows if row.sections]
 
     def rows_of(self, stage: int) -> list[tuple[int, int]]:
         """(row, slot) of every row naming the stage."""
         return list(self._by_stage.get(stage, ()))
 
     def section(self, stage: int, row: int | None = None) -> Section | None:
-        hits = [h for h in self.rows_of(stage) if row is None or h[0] == row]
+        hits = [hit for hit in self.rows_of(stage) if row is None or hit[0] == row]
         if not hits:
             return None
-        r, slot = hits[0]
-        return self.rows[r].sections[slot]
+        row_index, slot = hits[0]
+        return self.rows[row_index].sections[slot]
 
     def overlay(self, stage: int) -> S.StageOverlay | None:
         if stage not in self._overlays:
@@ -118,41 +126,57 @@ class Atlas:
         `dest` is in the target's frame, so only these can be drawn here."""
         out = []
         seen: set[int] = set()
-        for r, _ in self.rows_of(stage):
-            for s in self.rows[r].sections:
-                if s.stage == stage or s.stage in seen or not s.present:
+        for row_index, _ in self.rows_of(stage):
+            for section in self.rows[row_index].sections:
+                if section.stage == stage or section.stage in seen or not section.present:
                     continue
-                seen.add(s.stage)
-                ov = self.overlay(s.stage)
-                out += [(s.stage, e) for e in (ov.exits() if ov else []) if e.target == stage]
+                seen.add(section.stage)
+                overlay = self.overlay(section.stage)
+                out += [
+                    (section.stage, stage_exit)
+                    for stage_exit in (overlay.exits() if overlay else [])
+                    if stage_exit.target == stage
+                ]
         return out
 
     def unreferenced(self) -> list[int]:
         """Stage files that exist and no row names."""
-        return [n for n in files.STAGES[1:] if n not in self._by_stage and self.size(n) > 0]
+        return [
+            stage
+            for stage in files.STAGES[1:]
+            if stage not in self._by_stage and self.size(stage) > 0
+        ]
 
     def twins(self) -> dict[int, list[int]]:
         """Per stage, the others sharing its collision bytes."""
         groups: dict[str, list[int]] = {}
-        for r in self.rows:
-            for s in r.sections:
-                if not s.present:
+        for row in self.rows:
+            for section in row.sections:
+                if not section.present:
                     continue
                 try:
-                    data = StageFile.read(self.game, s.stage).entry(COLLISION)
+                    data = StageFile.read(self.game, section.stage).entry(COLLISION)
                 except (OSError, ValueError):
                     continue
                 members = groups.setdefault(hashlib.sha1(data).hexdigest(), [])
-                if s.stage not in members:
-                    members.append(s.stage)
-        return {m: [n for n in ms if n != m] for ms in groups.values() for m in ms}
+                if section.stage not in members:
+                    members.append(section.stage)
+        return {
+            stage: [twin for twin in twin_group if twin != stage]
+            for twin_group in groups.values()
+            for stage in twin_group
+        }
 
     def describe(self, row: int | None = None) -> str:
         lines = []
-        for r in [self.rows[row]] if row is not None else self.live_rows():
-            lines.append(f"row {r.index:2d}  {r.name:<28} {len(r.sections)} sections")
-            for s in r.sections:
-                entry = "entry " if s.is_entry else "      "
-                stub = "" if s.present else "(placeholder)"
-                lines.append(f"   [{s.slot:2d}] {stage_title(s.stage):<33} {entry}{stub}")
+        for map_row in [self.rows[row]] if row is not None else self.live_rows():
+            lines.append(
+                f"row {map_row.index:2d}  {map_row.name:<28} {len(map_row.sections)} sections"
+            )
+            for section in map_row.sections:
+                entry = "entry " if section.is_entry else "      "
+                stub = "" if section.present else "(placeholder)"
+                lines.append(
+                    f"   [{section.slot:2d}] {stage_title(section.stage):<33} {entry}{stub}"
+                )
         return "\n".join(lines)

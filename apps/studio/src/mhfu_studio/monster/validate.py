@@ -114,28 +114,28 @@ FIX = {
 
 def bone_count(pac: bytes) -> int:
     """Joints of the skeleton the built PAC ships."""
-    found = (e for e in Pac.from_bytes(pac).entries if Skeleton.sniff(e))
+    found = (entry for entry in Pac.from_bytes(pac).entries if Skeleton.sniff(entry))
     skeleton = next(found, None)
     if skeleton is None:
         raise ValueError("no skeleton in this PAC")
     return len(Skeleton.from_bytes(skeleton).bones)
 
 
-def _f(
+def _finding(
     level: Level,
     code: str,
     where: str,
     message: str,
-    at: tuple[str, str | int] | None = None,
+    explicit_target: tuple[str, str | int] | None = None,
     focus: str | None = None,
 ) -> Finding:
     """`where` is `section` or `section.key` / `section[i]`; `target` is that as a tuple, or
-    `at`; the control `focus`, else `FOCUS`'s, else what to do from `FIX`."""
-    target: tuple[str, str | int] | None = at
-    if at is None and "[" in where:
-        section, i = where.rstrip("]").split("[")
-        target = (section, int(i))
-    elif at is None and "." in where:
+    `explicit_target`; the control `focus`, else `FOCUS`'s, else what to do from `FIX`."""
+    target: tuple[str, str | int] | None = explicit_target
+    if explicit_target is None and "[" in where:
+        section, index_text = where.rstrip("]").split("[")
+        target = (section, int(index_text))
+    elif explicit_target is None and "." in where:
         section, key = where.split(".", 1)
         target = (section, key)
     focus = FOCUS.get(code, "") if focus is None else focus
@@ -143,7 +143,7 @@ def _f(
 
 
 def validate(
-    m: Manifest,
+    manifest: Manifest,
     pac: bytes | None = None,
     intel: SpeciesIntel | None = None,
     sources: Mapping[int, int] | None = None,
@@ -151,32 +151,32 @@ def validate(
     """Every check; `pac` is the BUILT port, `sources` its layout (entry -> MHP3rd id; without
     it only pinned clips are found), `intel` the host species'."""
     return [
-        *_settings(m),
-        *_pac(m, pac, sources or {}),
-        *_moves(m, intel),
-        *_behaviour(m),
-        *own_moves(m, pac, intel, sources or {}),
-        *_parts(m, intel),
-        *_attacks(m, intel),
+        *_settings(manifest),
+        *_pac(manifest, pac, sources or {}),
+        *_moves(manifest, intel),
+        *_behaviour(manifest),
+        *own_moves(manifest, pac, intel, sources or {}),
+        *_parts(manifest, intel),
+        *_attacks(manifest, intel),
     ]
 
 
-def _settings(m: Manifest) -> list[Finding]:
+def _settings(manifest: Manifest) -> list[Finding]:
     out = []
-    s = m.source
-    if (s.geo, s.anim) != (s.model + GEO, s.model + ANIM):
+    source = manifest.source
+    if (source.geo, source.anim) != (source.model + GEO, source.model + ANIM):
         out.append(
-            _f(
+            _finding(
                 "warning",
                 "SOURCE_FILES_UNEXPECTED",
                 "source",
                 f"the original's geo/anim files are normally model+{GEO} / model+{ANIM} "
-                f"({s.model + GEO}/{s.model + ANIM}), got {s.geo}/{s.anim}",
+                f"({source.model + GEO}/{source.model + ANIM}), got {source.geo}/{source.anim}",
             )
         )
-    if m.build.skin == "source" and not m.build.source_skeleton:
+    if manifest.build.skin == "source" and not manifest.build.source_skeleton:
         out.append(
-            _f(
+            _finding(
                 "warning",
                 "SKIN_SOURCE_WITHOUT_RIG",
                 "build",
@@ -185,115 +185,119 @@ def _settings(m: Manifest) -> list[Finding]:
                 "joint.",
             )
         )
-    em = build.em_of(m)
-    measured = records.OFFSET.get(em) if em is not None else None
-    if m.build.bone_offset is not None and measured not in (None, m.build.bone_offset):
+    em_id = build.em_of(manifest)
+    measured = records.OFFSET.get(em_id) if em_id is not None else None
+    if manifest.build.bone_offset is not None and measured not in (
+        None,
+        manifest.build.bone_offset,
+    ):
         out.append(
-            _f(
+            _finding(
                 "warning",
                 "BONE_OFFSET_OVERRIDE",
                 "build",
-                f"bone_offset {m.build.bone_offset} overrides the measured {measured} for "
-                f"em{em:03d}: leave it out.",
+                f"bone_offset {manifest.build.bone_offset} overrides the measured {measured} for "
+                f"em{em_id:03d}: leave it out.",
             )
         )
     return out
 
 
-def _pac(m: Manifest, pac: bytes | None, sources: Mapping[int, int]) -> list[Finding]:
+def _pac(manifest: Manifest, pac: bytes | None, sources: Mapping[int, int]) -> list[Finding]:
     if pac is None:
-        if m.clips or m.hurtboxes or m.effects:
+        if manifest.clips or manifest.hurtboxes or manifest.effects:
             return [
-                _f(
+                _finding(
                     "warning",
                     "PAC_ABSENT",
                     "",
-                    f"no built PAC: {len(m.clips)} clip(s), {len(m.hurtboxes)} hurtbox(es) and "
-                    f"{len(m.effects)} effect(s) were not checked against it.",
+                    f"no built PAC: {len(manifest.clips)} clip(s), {len(manifest.hurtboxes)} "
+                    "hurtbox(es) and "
+                    f"{len(manifest.effects)} effect(s) were not checked against it.",
                 )
             ]
         return []
     out = []
     try:
         table: Mapping[int, clips.Fingerprint] | None = clips.pac_clip_table(pac)
-    except ValueError as e:
-        out.append(_f("error", "PAC_UNREADABLE", "", f"no clip table in the PAC: {e}"))
+    except ValueError as error:
+        out.append(_finding("error", "PAC_UNREADABLE", "", f"no clip table in the PAC: {error}"))
         table = None
     if table is not None:
-        out += _clips(m, table, sources)
-    if m.hurtboxes or m.effects or m.hitboxes:
+        out += _clips(manifest, table, sources)
+    if manifest.hurtboxes or manifest.effects or manifest.hitboxes:
         try:
-            n = bone_count(pac)
-        except ValueError as e:
-            out.append(_f("error", "PAC_UNREADABLE", "", f"no skeleton in the PAC: {e}"))
+            pac_bones = bone_count(pac)
+        except ValueError as error:
+            out.append(_finding("error", "PAC_UNREADABLE", "", f"no skeleton in the PAC: {error}"))
         else:
-            out += _bones(m, n)
+            out += _bones(manifest, pac_bones)
     return out
 
 
 def _clips(
-    m: Manifest, table: Mapping[int, clips.Fingerprint], sources: Mapping[int, int]
+    manifest: Manifest, table: Mapping[int, clips.Fingerprint], sources: Mapping[int, int]
 ) -> list[Finding]:
     out = []
     moved = {
-        t.name: f" {t.message}"
-        for t in clips.track_labels(m, table, sources=sources)
-        if t.status in (clips.MOVED, clips.AMBIGUOUS)
+        label.name: f" {label.message}"
+        for label in clips.track_labels(manifest, table, sources=sources)
+        if label.status in (clips.MOVED, clips.AMBIGUOUS)
     }
     idle = table.get(1)
-    for name, c in sorted(m.clips.items()):
-        w = f"clips.{name}"
-        slot = clips.at(c, sources)
+    for name, clip in sorted(manifest.clips.items()):
+        location = f"clips.{name}"
+        slot = clips.anim_of(clip, sources)
         if slot is None and not sources:
             continue  # a name the packer places, and no layout to find it in
         if slot is None or slot not in table:
-            where = f"clip {c.id} is in no anim" if slot is None else f"anim {slot} is not"
+            where = f"clip {clip.id} is in no anim" if slot is None else f"anim {slot} is not"
             out.append(
-                _f(
+                _finding(
                     "error",
                     "CLIP_SLOT_MISSING",
-                    w,
+                    location,
                     f"{where} in this build, so forcing it reaches nothing: "
                     "rebuild the port from this manifest." + moved.get(name, ""),
                 )
             )
             continue
         end, loop = table[slot]
-        if c.frames is not None and c.frames != end:
+        if clip.frames is not None and clip.frames != end:
             out.append(
-                _f(
+                _finding(
                     "error",
                     "CLIP_FRAMES_MISMATCH",
-                    w,
-                    f"frames = {c.frames} here, but anim {slot} of this build ends at {end}: "
+                    location,
+                    f"frames = {clip.frames} here, but anim {slot} of this build ends at {end}: "
                     "it holds a different clip." + moved.get(name, ""),
                 )
             )
-        if c.loop is not None and c.loop != loop:
+        if clip.loop is not None and clip.loop != loop:
             out.append(
-                _f(
+                _finding(
                     "error",
                     "CLIP_LOOP_MISMATCH",
-                    w,
-                    f"loop = {c.loop} here, but anim {slot} of this build has loop = {loop}",
+                    location,
+                    f"loop = {clip.loop} here, but anim {slot} of this build has loop = {loop}",
                 )
             )
         if idle is not None and slot != 1 and table[slot] == idle:
             out.append(
-                _f(
+                _finding(
                     "warning",
                     "CLIP_IS_FILLER",
-                    w,
+                    location,
                     f"anim {slot} is an idle copy ({idle[0]}f, loop={idle[1]}): forcing it "
                     "plays idle, which looks just like an override that did nothing.",
                 )
             )
-        if c.label and not c.labelled_build:
+        if clip.label and not clip.labelled_build:
             out.append(
-                _f(
+                _finding(
                     "warning",
                     "LABEL_UNKEYED",
-                    w,
+                    location,
                     "the name records no build, and anim numbers change between builds: name it "
                     "again in Clips, which records the build.",
                 )
@@ -301,132 +305,150 @@ def _clips(
     return out
 
 
-def _bones(m: Manifest, n: int) -> list[Finding]:
+def _bones(manifest: Manifest, pac_bones: int) -> list[Finding]:
     out = []
     sides: list[tuple[str, Sequence[Hurtbox | Hitbox]]] = [
-        ("hurtbox", m.hurtboxes),
-        ("hitbox", m.hitboxes),
+        ("hurtbox", manifest.hurtboxes),
+        ("hitbox", manifest.hitboxes),
     ]
     for kind, vols in sides:
-        for i, h in enumerate(vols):
-            w = f"{kind}[{i}]"
-            if h.is_marker:
+        for index, volume in enumerate(vols):
+            location = f"{kind}[{index}]"
+            if volume.is_marker:
                 continue
-            if not 0 <= h.bone < n:
+            if not 0 <= volume.bone < pac_bones:
                 out.append(
-                    _f(
+                    _finding(
                         "error",
                         f"{kind.upper()}_BONE_RANGE",
-                        w,
-                        f"joint {h.bone} is not on your skeleton ({n} joints): a port ships its "
+                        location,
+                        f"joint {volume.bone} is not on your skeleton ({pac_bones} joints): a port "
+                        "ships its "
                         "own skeleton, so a base monster's joint number does not carry over.",
                     )
                 )
-            if h.radius <= 0:
+            if volume.radius <= 0:
                 out.append(
-                    _f("error", f"{kind.upper()}_RADIUS", w, f"radius {h.radius:g}: it has no size")
+                    _finding(
+                        "error",
+                        f"{kind.upper()}_RADIUS",
+                        location,
+                        f"radius {volume.radius:g}: it has no size",
+                    )
                 )
-    for i, e in enumerate(m.effects):
-        if not 0 <= e.bone < n:
+    for index, effect in enumerate(manifest.effects):
+        if not 0 <= effect.bone < pac_bones:
             out.append(
-                _f(
+                _finding(
                     "error",
                     "EFFECT_BONE_RANGE",
-                    f"effect[{i}]",
-                    f"joint {e.bone} is not on your skeleton ({n} joints).",
+                    f"effect[{index}]",
+                    f"joint {effect.bone} is not on your skeleton ({pac_bones} joints).",
                 )
             )
     return out
 
 
-def _needs_budget(e: Handoff) -> bool:
+def _needs_budget(handoff: Handoff) -> bool:
     """An exit waiting on the run budget only the engine's translator provisions."""
-    return any("budget" in g for g in e.guards)
+    return any("budget" in guard for guard in handoff.guards)
 
 
-def _reliable(e: Handoff) -> bool:
+def _reliable(handoff: Handoff) -> bool:
     """An exit gated only on the phase and the clip cursor, which always comes."""
-    return all(g.startswith(("phase", "cursor", "clip", "!cursor", "!clip")) for g in e.guards)
+    return all(
+        guard.startswith(("phase", "cursor", "clip", "!cursor", "!clip"))
+        for guard in handoff.guards
+    )
 
 
-def _moves(m: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
+def _moves(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
     """The (main, sub) checks: static ones always, measured ones with a census. Only a pair the
     census measured as never entered is an error."""
-    if not m.moves:
+    if not manifest.moves:
         return []
-    host = m.port.host_species
+    host = manifest.port.host_species
     if intel is None:
-        msg = f"no action data for {species.label(host)}: {len(m.moves)} move(s) not checked."
-        return [_f("warning", "INTEL_ABSENT", "moves", msg)]  # no data at all, not only no census
+        msg = (
+            f"no action data for {species.label(host)}: {len(manifest.moves)} move(s) not checked."
+        )
+        return [
+            _finding("warning", "INTEL_ABSENT", "moves", msg)
+        ]  # no data at all, not only no census
     if intel.host_species != host:
         msg = (
             f"the action data is for {species.label(intel.host_species)}, but your base monster"
             f" is {species.label(host)}."
         )
-        return [_f("error", "INTEL_WRONG_SPECIES", "moves", msg)]
+        return [_finding("error", "INTEL_WRONG_SPECIES", "moves", msg)]
     out = []
     if not intel.has_census:
         why = intel.census_reason or "no census was attached"
         out.append(
-            _f(
+            _finding(
                 "info",
                 "INTEL_ABSENT",
                 "moves",
                 f"nothing was measured in the game ({why}), so whether it ever enters these "
-                f"{len(m.moves)} action(s) is unknown, not never.",
+                f"{len(manifest.moves)} action(s) is unknown, not never.",
             )
         )
-    for name, mv in sorted(m.moves.items()):
-        if mv.main is None or mv.sub is None:
+    for name, move_def in sorted(manifest.moves.items()):
+        if move_def.main is None or move_def.sub is None:
             continue
-        w = f"moves.{name}"
-        pair = f"({mv.main},{mv.sub})"
-        p = intel.pair(mv.main, mv.sub)
-        if p is None:
-            if intel.has_static and mv.main in intel.enumerated_mains:
-                b = intel.bindable(mv.main, mv.sub)
-                out.append(_f("error", "MOVE_PAIR_NO_HANDLER", w, b.reason))
+        location = f"moves.{name}"
+        pair = f"({move_def.main},{move_def.sub})"
+        pair_intel = intel.pair(move_def.main, move_def.sub)
+        if pair_intel is None:
+            if intel.has_static and move_def.main in intel.enumerated_mains:
+                bindable = intel.bindable(move_def.main, move_def.sub)
+                out.append(_finding("error", "MOVE_PAIR_NO_HANDLER", location, bindable.reason))
             else:
                 msg = f"nothing is known about action {pair}: not seen is not never entered."
-                out.append(_f("warning", "MOVE_PAIR_UNOBSERVED", w, msg))
+                out.append(_finding("warning", "MOVE_PAIR_UNOBSERVED", location, msg))
             continue
-        if intel.has_static and p.handler is None:
+        if intel.has_static and pair_intel.handler is None:
             msg = (
                 f"action {pair} has no code of its own the studio can read: "
                 "what it does is unknown."
             )
-            out.append(_f("warning", "MOVE_PAIR_NO_HANDLER", w, msg))
-        if p.entered is None:
+            out.append(_finding("warning", "MOVE_PAIR_NO_HANDLER", location, msg))
+        if pair_intel.entered is None:
             if intel.has_census:
                 msg = f"the game was measured for this monster, but action {pair} never came up."
-                out.append(_f("warning", "MOVE_PAIR_UNOBSERVED", w, msg))
-        elif p.entered <= 0:
-            allowed = mv.allow_unentered
+                out.append(_finding("warning", "MOVE_PAIR_UNOBSERVED", location, msg))
+        elif pair_intel.entered <= 0:
+            allowed = move_def.allow_unentered
             out.append(
-                _f(
+                _finding(
                     "warning" if allowed else "error",
                     "MOVE_PAIR_NEVER_ENTERED",
-                    w,
+                    location,
                     f"the game was watched and never enters action {pair}: forced, it lasts one "
                     "tick and the clip restarts from frame 0 forever."
-                    + (f" {p.note}" if p.note else "")
+                    + (f" {pair_intel.note}" if pair_intel.note else "")
                     + (" Allowed by allow_unentered." if allowed else ""),
                 )
             )
-        elif p.dwell_ticks and p.dwell_ticks < MIN_DWELL_TICKS:
+        elif pair_intel.dwell_ticks and pair_intel.dwell_ticks < MIN_DWELL_TICKS:
             out.append(
-                _f(
+                _finding(
                     "warning",
                     "MOVE_PAIR_SHORT_DWELL",
-                    w,
-                    f"action {pair} lasts only {p.dwell_ticks:.1f} ticks even when the game picks "
+                    location,
+                    f"action {pair} lasts only {pair_intel.dwell_ticks:.1f} ticks even when the "
+                    "game picks "
                     "it itself.",
                 )
             )
-        if intel.has_static and p.handler is not None:
-            out += _chain(m, name, p.next)
-            if mv.clip is not None and p.ends_on == "budget" and p.budget.gated:
-                seeds = p.budget.phase0_seeds
+        if intel.has_static and pair_intel.handler is not None:
+            out += _chain(manifest, name, pair_intel.next)
+            if (
+                move_def.clip is not None
+                and pair_intel.ends_on == "budget"
+                and pair_intel.budget.gated
+            ):
+                seeds = pair_intel.budget.phase0_seeds
                 how = (
                     f"Its phase-0 block re-seeds it with {list(seeds)}, so a slot-32 post-hook "
                     "cannot raise it; use the slot-29 seam."
@@ -434,10 +456,10 @@ def _moves(m: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
                     else "A slot-32 post-hook owns the budget, so it can be raised."
                 )
                 out.append(
-                    _f(
+                    _finding(
                         "warning",
                         "MOVE_PAIR_BUDGET_GATED",
-                        w,
+                        location,
                         f"action {pair} ends on a timer, not with the clip, so a longer clip of "
                         f"yours is cut short. {how}",
                     )
@@ -446,121 +468,164 @@ def _moves(m: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
 
 
 def own_moves(
-    m: Manifest, pac: bytes | None, intel: SpeciesIntel | None, sources: Mapping[int, int]
+    manifest: Manifest, pac: bytes | None, intel: SpeciesIntel | None, sources: Mapping[int, int]
 ) -> list[Finding]:
     """What the moves module refuses (`mhfu_port.moves.check` against the layout `sources` and
     the PAC's clips): one finding per own move, then the rest of the manifest once those pass;
     and a window that ends past its clip."""
-    mine = sorted((n, mv) for n, mv in m.moves.items() if mv.played)
+    mine = sorted(
+        (move_name, move_def) for move_name, move_def in manifest.moves.items() if move_def.played
+    )
     try:
         table = clips.pac_clip_table(pac) if pac is not None else {}
     except ValueError:
         table = {}  # `_pac` says so
     attacks = intel.attacks if intel is not None and intel.attacks.present else None
-    host = m.port.host_species
+    host = manifest.port.host_species
     out = []
-    if attacks is None and any(mv.attacks for _, mv in mine):
+    if attacks is None and any(move_def.attacks for _, move_def in mine):
         msg = f"no attack data for {species.label(host)}: own moves' attack ids are not checked."
-        out.append(_f("warning", "OWN_ATTACKS_UNCHECKED", "moves", msg))
-    lay = _layout(m, table, sources)
-    ids = {a.id for _, mv in mine for a in mv.attacks}
-    known = None if attacks is None else {i for i in ids if attacks.records_for([i], host)}
-    unknown = set() if sources else {n for n, mv in mine if _named_only(m, mv)}
-    judged = {n: mv for n, mv in m.moves.items() if n not in unknown}
+        out.append(_finding("warning", "OWN_ATTACKS_UNCHECKED", "moves", msg))
+    lay = _layout(manifest, table, sources)
+    ids = {attack.id for _, move_def in mine for attack in move_def.attacks}
+    known = (
+        None
+        if attacks is None
+        else {attack_id for attack_id in ids if attacks.records_for([attack_id], host)}
+    )
+    unknown = (
+        set()
+        if sources
+        else {move_name for move_name, move_def in mine if _named_only(manifest, move_def)}
+    )
+    judged = {
+        move_name: move_def
+        for move_name, move_def in manifest.moves.items()
+        if move_name not in unknown
+    }
     refused = []
-    for name, mv in mine:
+    for name, move_def in mine:
         if name in judged:
             refused += _refused(
-                dataclasses.replace(m, moves={name: mv}, behaviour=Behaviour()), lay, known
+                dataclasses.replace(manifest, moves={name: move_def}, behaviour=Behaviour()),
+                lay,
+                known,
             )
-    out += refused or _refused(_among(m, judged), lay, known)
-    for name, mv in mine:
-        e = lay.entry(m.clips[mv.clip]) if mv.clip is not None else mv.anim
-        frames = lay.frames.get(e) if e is not None else None
-        for i, a in enumerate(mv.attacks):
-            if frames is not None and a.frame < frames and a.end is not None and a.end > frames:
+    out += refused or _refused(_among(manifest, judged), lay, known)
+    for name, move_def in mine:
+        entry = (
+            lay.entry(manifest.clips[move_def.clip]) if move_def.clip is not None else move_def.anim
+        )
+        frames = lay.frames.get(entry) if entry is not None else None
+        for index, attack in enumerate(move_def.attacks):
+            if (
+                frames is not None
+                and attack.frame < frames
+                and attack.end is not None
+                and attack.end > frames
+            ):
                 msg = (
-                    f"attack {i} ends at frame {a.end}, past the clip's {frames}: the move ends"
+                    f"attack {index} ends at frame {attack.end}, past the clip's {frames}: the "
+                    "move ends"
                     " it first."
                 )
-                out.append(_f("warning", "OWN_WINDOW_PAST_CLIP", f"moves.{name}", msg))
+                out.append(_finding("warning", "OWN_WINDOW_PAST_CLIP", f"moves.{name}", msg))
     return out
 
 
-def _among(m: Manifest, kept: Mapping[str, Move]) -> Manifest:
-    """`m` with the moves `kept` only, and the graph playing no other."""
-    b = m.behaviour
+def _among(manifest: Manifest, kept: Mapping[str, Move]) -> Manifest:
+    """`manifest` with the moves `kept` only, and the graph playing no other."""
+    behaviour_graph = manifest.behaviour
     blocks = {
-        i: dataclasses.replace(blk, play=[n for n in blk.play if n in kept])
-        for i, blk in b.blocks.items()
+        block_id: dataclasses.replace(
+            blk, play=[move_name for move_name in blk.play if move_name in kept]
+        )
+        for block_id, blk in behaviour_graph.blocks.items()
     }
-    nodes = {n: node for n, node in b.moves.items() if n in kept}
-    return dataclasses.replace(m, moves=dict(kept), behaviour=Behaviour(blocks, nodes))
+    nodes = {
+        move_name: node for move_name, node in behaviour_graph.moves.items() if move_name in kept
+    }
+    return dataclasses.replace(manifest, moves=dict(kept), behaviour=Behaviour(blocks, nodes))
 
 
 def _layout(
-    m: Manifest, table: Mapping[int, clips.Fingerprint], sources: Mapping[int, int]
+    manifest: Manifest, table: Mapping[int, clips.Fingerprint], sources: Mapping[int, int]
 ) -> Layout:
     """What the studio knows of the build: `sources` (else the pins), less the entries the PAC
     lacks, with the PAC's clip lengths (else the manifest's)."""
-    src = dict(sources) or layout.pinned(m).entries
-    entries = {e: cid for e, cid in src.items() if not table or e in table}
-    given = {c.slot: c.frames for c in m.clips.values() if c.slot is not None and c.frames}
-    frames = {e: f for e, (f, _) in table.items()} or given
+    src = dict(sources) or layout.pinned(manifest).entries
+    entries = {slot: cid for slot, cid in src.items() if not table or slot in table}
+    given = {
+        clip.slot: clip.frames
+        for clip in manifest.clips.values()
+        if clip.slot is not None and clip.frames
+    }
+    frames = {slot: frame_count for slot, (frame_count, _) in table.items()} or given
     return Layout(entries, frames=frames)
 
 
-def _refused(m: Manifest, lay: Layout, known: set[int] | None) -> list[Finding]:
+def _refused(manifest: Manifest, lay: Layout, known: set[int] | None) -> list[Finding]:
     """`moves.check`'s refusal, at the path it names: a move's attack lands on its windows, a
     clip in no anim on the clip, the flinch carriers on the Behaviour tab. A refused path is
     `_behaviour`'s."""
     try:
-        moves.check(m, lay, known)
-    except ManifestError as e:
-        where, _, why = str(e).partition(": ")
-        name = next((n for n in m.moves if f"{where}.".startswith(f"moves.{n}.")), None)
+        moves.check(manifest, lay, known)
+    except ManifestError as error:
+        where, _, why = str(error).partition(": ")
+        name = next(
+            (
+                move_name
+                for move_name in manifest.moves
+                if f"{where}.".startswith(f"moves.{move_name}.")
+            ),
+            None,
+        )
         if where.startswith("behaviour"):
             return []
         if name is None:
-            at = ("behaviour", "") if where.startswith("rule") else None
-            return [_f("error", "OWN_MOVE_REFUSED", where, why, at, BEHAVIOUR if at else "")]
+            target = ("behaviour", "") if where.startswith("rule") else None
+            return [
+                _finding(
+                    "error", "OWN_MOVE_REFUSED", where, why, target, BEHAVIOUR if target else ""
+                )
+            ]
         rest = where[len(f"moves.{name}") :]
         focus = MOVE_WINDOWS if rest.startswith(".attack[") else ""
-        if not focus and _unplaced(m, name, lay):
+        if not focus and _unplaced(manifest, name, lay):
             focus = MOVE_CLIP
-        return [_f("error", "OWN_MOVE_REFUSED", where, why, ("moves", name), focus)]
+        return [_finding("error", "OWN_MOVE_REFUSED", where, why, ("moves", name), focus)]
     return []
 
 
-def _named_only(m: Manifest, mv: Move) -> bool:
+def _named_only(manifest: Manifest, move_def: Move) -> bool:
     """A clip the packer places: without a layout nobody knows its anim."""
-    c = m.clips.get(mv.clip or "")
-    return c is not None and c.slot is None
+    clip = manifest.clips.get(move_def.clip or "")
+    return clip is not None and clip.slot is None
 
 
-def _unplaced(m: Manifest, name: str, lay: Layout) -> bool:
+def _unplaced(manifest: Manifest, name: str, lay: Layout) -> bool:
     try:
-        moves.entry(m, name, lay)
+        moves.entry(manifest, name, lay)
     except ManifestError:
         return True
     return False
 
 
-def _rules(m: Manifest) -> list[Rule]:
+def _rules(manifest: Manifest) -> list[Rule]:
     """What the graph compiles to; none when it does not (`_behaviour` says why)."""
     try:
-        return behaviour.compile(m)
+        return behaviour.compile(manifest)
     except ManifestError:
         return []
 
 
-def _behaviour(m: Manifest) -> list[Finding]:
+def _behaviour(manifest: Manifest) -> list[Finding]:
     """What `compile` refuses: the blocks of a bad path, and more paths than the seam holds."""
     by_reason: dict[str, list[str]] = {}
-    for i, why in behaviour.refused(m).items():
-        by_reason.setdefault(why, []).append(i)
+    for index, why in behaviour.refused(manifest).items():
+        by_reason.setdefault(why, []).append(index)
     out = [
-        _f(
+        _finding(
             "error",
             "BEHAVIOUR_PATH_REFUSED",
             f"behaviour blocks {', '.join(ids)}",
@@ -570,215 +635,233 @@ def _behaviour(m: Manifest) -> list[Finding]:
         )
         for why, ids in by_reason.items()
     ]
-    if (cap := graph.capped(m)) is not None:
+    if (cap := graph.capped(manifest)) is not None:
         out.append(
-            _f("error", "BEHAVIOUR_OVER_CAP", "behaviour", cap, ("behaviour", ""), BEHAVIOUR)
+            _finding("error", "BEHAVIOUR_OVER_CAP", "behaviour", cap, ("behaviour", ""), BEHAVIOUR)
         )
     return out
 
 
-def _chain(m: Manifest, name: str, nxt: tuple[Handoff, ...] | None) -> list[Finding]:
+def _chain(manifest: Manifest, name: str, nxt: tuple[Handoff, ...] | None) -> list[Finding]:
     """A forced pair that never ends by itself, and a declared `after` the engine does not take."""
-    mv = m.moves[name]
-    w, pair = f"moves.{name}", f"({mv.main},{mv.sub})"
+    move_def = manifest.moves[name]
+    location, pair = f"moves.{name}", f"({move_def.main},{move_def.sub})"
     out = []
-    declared = mv.after is not None or mv.hold_max is not None
+    declared = move_def.after is not None or move_def.hold_max is not None
     budget_only = (
         bool(nxt) and any(map(_needs_budget, nxt or ())) and not any(map(_reliable, nxt or ()))
     )
     if nxt is not None and not declared:
         if not nxt:
             out.append(
-                _f(
+                _finding(
                     "warning",
                     "MOVE_PAIR_PARKS",
-                    w,
+                    location,
                     f"action {pair} never ends by itself: forced from a script, the monster "
                     "stays in it. Give the move `after` or `hold_max`.",
                 )
             )
         elif budget_only:
-            other = sorted({e.reason for e in nxt if not _needs_budget(e)})
+            other = sorted({handoff.reason for handoff in nxt if not _needs_budget(handoff)})
             situational = (
                 f" Its other exit(s), {', '.join(other)}, are situational." if other else ""
             )
             out.append(
-                _f(
+                _finding(
                     "warning",
                     "MOVE_PAIR_PARKS",
-                    w,
+                    location,
                     f"action {pair} ends when its run timer runs out, which the game sets on the "
                     "way in and a script does not: forced, it stays in its last step with its hit "
                     f"spent.{situational} Give the move `after` or `hold_max`.",
                 )
             )
-    if budget_only and mv.clip is not None:
+    if budget_only and move_def.clip is not None:
         timed = [
-            r
-            for r in _rules(m)
-            if r.from_move == name
-            and r.min_frames > 0
-            and not (r.receding or r.closing)
-            and r.dist == (0.0, UNLIMITED_DIST)
+            rule
+            for rule in _rules(manifest)
+            if rule.from_move == name
+            and rule.min_frames > 0
+            and not (rule.receding or rule.closing)
+            and rule.dist == (0.0, UNLIMITED_DIST)
         ]
         if not timed:
             out.append(
-                _f(
+                _finding(
                     "warning",
                     "MOVE_BUDGET_ROOT_MOTION",
-                    w,
+                    location,
                     f"action {pair} runs until the clip has travelled far enough, and clip "
-                    f"{mv.clip!r} is yours: if it does not travel, the action never ends. Wire "
+                    f"{move_def.clip!r} is yours: if it does not travel, the action never ends. "
+                    "Wire "
                     f"this move's while playing to a {KINDS['played_for'].title!r} block that "
                     "plays a move, or give the clip travel.",
                 )
             )
-    if nxt and mv.after is not None and mv.after in m.moves:
-        t = m.moves[mv.after]
-        engine = sorted({p for e in nxt for p in e.to})
-        if (t.main, t.sub) not in engine:
-            took = " / ".join(f"({a},{b})" for a, b in engine)
+    if nxt and move_def.after is not None and move_def.after in manifest.moves:
+        previous = manifest.moves[move_def.after]
+        engine = sorted({pair for handoff in nxt for pair in handoff.to})
+        if (previous.main, previous.sub) not in engine:
+            took = " / ".join(f"({main},{sub})" for main, sub in engine)
             out.append(
-                _f(
+                _finding(
                     "info",
                     "MOVE_AFTER_ENGINE",
-                    w,
-                    f"after = {mv.after} ({t.main},{t.sub}), but the game itself goes from "
+                    location,
+                    f"after = {move_def.after} ({previous.main},{previous.sub}), but the game "
+                    "itself goes from "
                     f"{pair} to {took}. Fine if meant.",
                 )
             )
     return out
 
 
-def _parts(m: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
+def _parts(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
     out = []
     by_index: dict[int, list[str]] = {}
-    for name, part in sorted(m.parts.items()):
+    for name, part in sorted(manifest.parts.items()):
         by_index.setdefault(part.index, []).append(name)
-    for idx, names in sorted(by_index.items()):
+    for part_index, names in sorted(by_index.items()):
         if len(names) > 1:
             out.append(
-                _f(
+                _finding(
                     "error",
                     "PART_INDEX_DUPLICATE",
                     "parts",
-                    f"{', '.join(map(repr, names))} all name breakable part {idx}: two parts that "
+                    f"{', '.join(map(repr, names))} all name breakable part {part_index}: two "
+                    "parts that "
                     "are secretly one.",
-                    ("part", idx),
+                    ("part", part_index),
                 )
             )
-    named = {part.index for part in m.parts.values()}
-    for i, h in enumerate(m.hurtboxes):
-        w = f"hurtbox[{i}]"
-        if h.part is None:
+    named = {part.index for part in manifest.parts.values()}
+    for index, hurtbox in enumerate(manifest.hurtboxes):
+        location = f"hurtbox[{index}]"
+        if hurtbox.part is None:
             msg = (
                 "no `part`, so it ships as part 0 and a hit here counts toward part 0. The"
                 " damage row, `hitzone_row`, is another field."
             )
-            out.append(_f("warning", "HURTBOX_NO_PART", w, msg))
-        elif m.parts and h.part not in named:
-            msg = f"breakable part {h.part} has no name in [parts]."
-            out.append(_f("warning", "HURTBOX_PART_UNNAMED", w, msg))
-        if h.is_capsule and h.to is None:
+            out.append(_finding("warning", "HURTBOX_NO_PART", location, msg))
+        elif manifest.parts and hurtbox.part not in named:
+            msg = f"breakable part {hurtbox.part} has no name in [parts]."
+            out.append(_finding("warning", "HURTBOX_PART_UNNAMED", location, msg))
+        if hurtbox.is_capsule and hurtbox.to is None:
             msg = 'shape = "capsule" but no `to`: say which you mean.'
-            out.append(_f("error", "HURTBOX_CAPSULE_NO_END", w, msg))
-    for i, hz in enumerate(m.hitzones):
-        if not any(v for row in hz.rows for v in row):
+            out.append(_finding("error", "HURTBOX_CAPSULE_NO_END", location, msg))
+    for index, zone in enumerate(manifest.hitzones):
+        if not any(value for row in zone.rows for value in row):
             msg = "every percentage is 0: a monster nothing can hurt."
-            out.append(_f("warning", "HITZONE_ALL_ZERO", f"hitzone[{i}]", msg))
-    names = [hz.name for hz in m.hitzones]
-    for n in sorted({n for n in names if names.count(n) > 1}):
-        msg = f"two states are both called {n!r}; the engine picks a state by index."
-        out.append(_f("error", "HITZONE_STATE_DUPLICATE", "hitzone", msg))
-    pt = intel.parts if intel is not None else None
-    if m.hitzones and pt is not None and pt.has_grid and len(m.hitzones) != pt.n_states:
+            out.append(_finding("warning", "HITZONE_ALL_ZERO", f"hitzone[{index}]", msg))
+    names = [zone.name for zone in manifest.hitzones]
+    for zone_name in sorted({zone_name for zone_name in names if names.count(zone_name) > 1}):
+        msg = f"two states are both called {zone_name!r}; the engine picks a state by index."
+        out.append(_finding("error", "HITZONE_STATE_DUPLICATE", "hitzone", msg))
+    parts_intel = intel.parts if intel is not None else None
+    if (
+        manifest.hitzones
+        and parts_intel is not None
+        and parts_intel.has_grid
+        and len(manifest.hitzones) != parts_intel.n_states
+    ):
         msg = (
-            f"{len(m.hitzones)} state(s) here but the base monster has {pt.n_states}: an extra "
+            f"{len(manifest.hitzones)} state(s) here but the base monster has "
+            f"{parts_intel.n_states}: an extra "
             "one is never used."
         )
-        out.append(_f("warning", "HITZONE_STATE_COUNT", "hitzone", msg))
-    cap = pt.capacity if pt is not None else None
-    if m.hurtboxes and cap is not None and len(m.hurtboxes) > cap:
+        out.append(_finding("warning", "HITZONE_STATE_COUNT", "hitzone", msg))
+    cap = parts_intel.capacity if parts_intel is not None else None
+    if manifest.hurtboxes and cap is not None and len(manifest.hurtboxes) > cap:
         msg = (
-            f"{len(m.hurtboxes)} hurtboxes but the base monster's table holds {cap}: the game "
+            f"{len(manifest.hurtboxes)} hurtboxes but the base monster's table holds {cap}: the "
+            "game "
             "drops the rest."
         )
-        out.append(_f("warning", "HURTBOX_OVER_CAPACITY", "hurtbox", msg, ("hurtbox", cap)))
-    if m.hurtboxes and not m.parts:
-        msg = f"{len(m.hurtboxes)} hurtbox(es) and no [parts] naming their parts."
-        used = sorted({h.part for h in m.hurtboxes if h.part is not None})
-        at, focus = (("part", used[0]), PART_NAME) if used else (("hurtbox", 0), HURT_PART)
-        out.append(_f("warning", "PARTS_UNNAMED", "parts", msg, at, focus))
+        out.append(_finding("warning", "HURTBOX_OVER_CAPACITY", "hurtbox", msg, ("hurtbox", cap)))
+    if manifest.hurtboxes and not manifest.parts:
+        msg = f"{len(manifest.hurtboxes)} hurtbox(es) and no [parts] naming their parts."
+        used = sorted({hurtbox.part for hurtbox in manifest.hurtboxes if hurtbox.part is not None})
+        target, focus = (("part", used[0]), PART_NAME) if used else (("hurtbox", 0), HURT_PART)
+        out.append(_finding("warning", "PARTS_UNNAMED", "parts", msg, target, focus))
     return out
 
 
-def _attacks(m: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
-    if not (m.hitboxes or m.attacks):
+def _attacks(manifest: Manifest, intel: SpeciesIntel | None) -> list[Finding]:
+    if not (manifest.hitboxes or manifest.attacks):
         return []
-    host = m.port.host_species
+    host = manifest.port.host_species
     out = []
-    for i, h in enumerate(m.hitboxes):
-        if h.is_capsule and h.to is None:
+    for index, hitbox in enumerate(manifest.hitboxes):
+        if hitbox.is_capsule and hitbox.to is None:
             msg = 'shape = "capsule" but no `to`: say which you mean.'
-            out.append(_f("error", "HITBOX_CAPSULE_NO_END", f"hitbox[{i}]", msg))
-    for i, a in enumerate(m.attacks):
-        if a.is_empty:
-            msg = f"attack {a.id} changes no stat, so it does nothing."
-            out.append(_f("warning", "ATTACK_EMPTY", f"attack[{i}]", msg))
+            out.append(_finding("error", "HITBOX_CAPSULE_NO_END", f"hitbox[{index}]", msg))
+    for index, attack in enumerate(manifest.attacks):
+        if attack.is_empty:
+            msg = f"attack {attack.id} changes no stat, so it does nothing."
+            out.append(_finding("warning", "ATTACK_EMPTY", f"attack[{index}]", msg))
     attacks = intel.attacks if intel is not None else None
     if attacks is None or not attacks.present:
         msg = (
             f"no attack data for {species.label(host)}: hit groups, attack ids and sizes are "
             "not checked, and Send hitboxes to game refuses until there is."
         )
-        out.append(_f("warning", "HITBOX_UNCHECKED", "hitbox", msg))
+        out.append(_finding("warning", "HITBOX_UNCHECKED", "hitbox", msg))
         return out
-    n_sets = len(attacks.sets)
-    n_records = len(attacks.primary.attacks) if attacks.primary else 0
-    for st in sorted({h.set for h in m.hitboxes}):
-        hs = attacks.set(st)
-        at = ("set", st)
-        if hs is None:
-            msg = f"hit group {st}: {species.label(host)} has {n_sets}."
-            out.append(_f("error", "HITBOX_SET_UNKNOWN", "hitbox", msg, at))
+    set_count = len(attacks.sets)
+    record_count = len(attacks.primary.attacks) if attacks.primary else 0
+    for set_index in sorted({hitbox.set for hitbox in manifest.hitboxes}):
+        host_set = attacks.set(set_index)
+        target = ("set", set_index)
+        if host_set is None:
+            msg = f"hit group {set_index}: {species.label(host)} has {set_count}."
+            out.append(_finding("error", "HITBOX_SET_UNKNOWN", "hitbox", msg, target))
             continue
-        mine = sum(h.set == st for h in m.hitboxes)
-        if mine > hs.capacity:
+        mine = sum(hitbox.set == set_index for hitbox in manifest.hitboxes)
+        if mine > host_set.capacity:
             msg = (
-                f"hit group {st}: {mine} hitboxes but the base monster's holds {hs.capacity}; "
+                f"hit group {set_index}: {mine} hitboxes but the base monster's holds "
+                f"{host_set.capacity}; "
                 "the game drops the rest."
             )
-            out.append(_f("warning", "HITBOX_OVER_CAPACITY", "hitbox", msg, at))
-        if not hs.rigged:
+            out.append(_finding("warning", "HITBOX_OVER_CAPACITY", "hitbox", msg, target))
+        if not host_set.rigged:
             msg = (
-                f"hit group {st} is on no joint in the base monster (the attack's own place): a "
+                f"hit group {set_index} is on no joint in the base monster (the attack's own "
+                "place): a "
                 "joint here changes nothing."
             )
-            out.append(_f("info", "HITBOX_SET_UNRIGGED", "hitbox", msg, at))
-        if not attacks.attacks_using(st) and not any(a.volume == st for a in m.attacks):
-            msg = f"no attack uses hit group {st}: an [[attack]] can point one at it."
-            out.append(_f("warning", "HITBOX_SET_UNUSED", "hitbox", msg, at))
-    for i, a in enumerate(m.attacks):
-        if attacks.attack(a.id) is None:
-            msg = f"attack {a.id}: {species.label(host)} has {n_records}."
-            out.append(_f("error", "ATTACK_RECORD_UNKNOWN", f"attack[{i}]", msg))
-        if a.volume is not None and attacks.set(a.volume) is None:
-            msg = f"hit group {a.volume}: {species.label(host)} has {n_sets}."
-            out.append(_f("error", "ATTACK_VOLUME_UNKNOWN", f"attack[{i}]", msg))
+            out.append(_finding("info", "HITBOX_SET_UNRIGGED", "hitbox", msg, target))
+        if not attacks.attacks_using(set_index) and not any(
+            attack.volume == set_index for attack in manifest.attacks
+        ):
+            msg = f"no attack uses hit group {set_index}: an [[attack]] can point one at it."
+            out.append(_finding("warning", "HITBOX_SET_UNUSED", "hitbox", msg, target))
+    for index, attack in enumerate(manifest.attacks):
+        if attacks.attack(attack.id) is None:
+            msg = f"attack {attack.id}: {species.label(host)} has {record_count}."
+            out.append(_finding("error", "ATTACK_RECORD_UNKNOWN", f"attack[{index}]", msg))
+        if attack.volume is not None and attacks.set(attack.volume) is None:
+            msg = f"hit group {attack.volume}: {species.label(host)} has {set_count}."
+            out.append(_finding("error", "ATTACK_VOLUME_UNKNOWN", f"attack[{index}]", msg))
     if attacks.join != "measured":
         msg = (
             f"for {species.label(host)} the link from code to attack table is {attacks.join}, not"
             " measured: which hit group an action uses is a guess here."
         )
-        out.append(_f("info", "ATTACK_JOIN_INFERRED", "hitbox", msg))
+        out.append(_finding("info", "ATTACK_JOIN_INFERRED", "hitbox", msg))
     return out
 
 
 def report(findings: list[Finding]) -> str:
     if not findings:
         return "OK: no findings."
-    n = {lv: sum(f.level == lv for f in findings) for lv in ("error", "warning", "info")}
+    counts = {
+        level: sum(finding.level == level for finding in findings)
+        for level in ("error", "warning", "info")
+    }
     tail = (
-        f"{len(findings)} finding(s): {n['error']} error, {n['warning']} warning, {n['info']} info"
+        f"{len(findings)} finding(s): {counts['error']} error, {counts['warning']} warning, "
+        f"{counts['info']} info"
     )
     return "\n".join([*map(str, findings), "", tail])

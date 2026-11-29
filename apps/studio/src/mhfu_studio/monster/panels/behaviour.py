@@ -160,17 +160,17 @@ class BehaviourPanel(kit.Panel):
         self.glow.timeout.connect(self._marks)
         self.view = GraphView()
         self.view.set_palette(graph.palette())
-        v = self.view
-        v.link_requested.connect(lambda *w: self._collect(self._wire(graph.link, *w)))
-        v.unlink_requested.connect(lambda *w: self._collect(self._wire(graph.unlink, *w)))
-        v.delete_requested.connect(self._delete)
-        v.moved.connect(self._moved)
-        v.create_requested.connect(self._create)
-        v.picked.connect(self._picked)
-        v.selection_changed.connect(lambda _: self._focus())
-        v.settled.connect(self._settle)
-        v.menu_requested.connect(self._menu)
-        v.frame_moved.connect(self._frame_moved)
+        view = self.view
+        view.link_requested.connect(lambda *w: self._collect(self._wire(graph.link, *w)))
+        view.unlink_requested.connect(lambda *w: self._collect(self._wire(graph.unlink, *w)))
+        view.delete_requested.connect(self._delete)
+        view.moved.connect(self._moved)
+        view.create_requested.connect(self._create)
+        view.picked.connect(self._picked)
+        view.selection_changed.connect(lambda _: self._focus())
+        view.settled.connect(self._settle)
+        view.menu_requested.connect(self._menu)
+        view.frame_moved.connect(self._frame_moved)
         self.bar = PropertyBar()
         self.bar.param_changed.connect(self._param)
         self.bar.label_changed.connect(self._label)
@@ -225,11 +225,12 @@ class BehaviourPanel(kit.Panel):
             raise ManifestError("no port manifest open")
         return graph.spread(doc)
 
-    def _natural_rage(self, on: bool) -> None:
+    def _natural_rage(self, enabled: bool) -> None:
         doc = self.ws.doc
         if doc is not None:
             self.studio.act(
-                "natural rage", lambda: self.ws.edit("", lambda: graph.set_natural_rage(doc, on))
+                "natural rage",
+                lambda: self.ws.edit("", lambda: graph.set_natural_rage(doc, enabled)),
             )()
 
     def _scoped(self, key: str) -> None:
@@ -273,24 +274,24 @@ class BehaviourPanel(kit.Panel):
         self.studio.act("play move in game", play)()
 
     def _add_rule(self) -> None:
-        t, doc = self._current(), self.ws.doc
-        if t is None or doc is None:
+        trigger, doc = self._current(), self.ws.doc
+        if trigger is None or doc is None:
             return
         self._made = model.new_id(doc.manifest.behaviour)
-        self._collect(lambda e: graph.add_rule(e, t))
+        self._collect(lambda e: graph.add_rule(e, trigger))
         self._settle()
 
     def _current(self) -> Trigger | None:
         """The trigger the canvas is scoped to; None for All."""
-        return next((t for t in self._triggers if t.key == self.ws.scope), None)
+        return next((trigger for trigger in self._triggers if trigger.key == self.ws.scope), None)
 
     # what a node's menu offers, in a trigger's rows
 
     def _menu(self, node: str, menu: QMenu) -> None:
-        plan, m = self._plan, self.ws.manifest
+        plan, manifest = self._plan, self.ws.manifest
         row = plan.row_of(node) if plan is not None else None
         menu.setToolTipsVisible(True)
-        if m is None or row is None:
+        if manifest is None or row is None:
             move = graph.move_name(node)
             if move is not None and plan is not None:
                 self._play_entry(menu, move)
@@ -310,15 +311,17 @@ class BehaviourPanel(kit.Panel):
             if move is not None:
                 self._play_entry(menu, move)
             return
-        k, block = row.blocks.index(node), row.path.blocks[row.blocks.index(node)]
-        last = k == len(row.path.blocks) - 1
-        to = None if last else row.path.blocks[k + 1]
-        self._insert_menu(menu, "Insert after", block, to, row.path.play or None if last else None)
-        name = "Delete the rule" if k == 0 else "Delete the block"
+        position, block = row.blocks.index(node), row.path.blocks[row.blocks.index(node)]
+        last = position == len(row.path.blocks) - 1
+        target_id = None if last else row.path.blocks[position + 1]
+        self._insert_menu(
+            menu, "Insert after", block, target_id, row.path.play or None if last else None
+        )
+        name = "Delete the rule" if position == 0 else "Delete the block"
         menu.addAction(name).triggered.connect(lambda: self._delete_now([node]))
 
     def _insert_menu(
-        self, menu: QMenu, title: str, after: str, to: str | None, play: str | None
+        self, menu: QMenu, title: str, after: str, target_id: str | None, play: str | None
     ) -> None:
         sub = menu.addMenu(title)
         sub.setToolTipsVisible(True)
@@ -328,7 +331,9 @@ class BehaviourPanel(kit.Panel):
             for kind_, name, tip in kinds:
                 act = inner.addAction(name)
                 act.setToolTip(tip)
-                act.triggered.connect(lambda _=False, k=kind_: self._insert(after, k, to, play))
+                act.triggered.connect(
+                    lambda _=False, k=kind_: self._insert(after, k, target_id, play)
+                )
 
     def _playable(self, move: str) -> Play:
         return Play(move, self.ws.play_move_blocker(move) or "")
@@ -344,12 +349,12 @@ class BehaviourPanel(kit.Panel):
         )
         act.triggered.connect(lambda: self._play(move))
 
-    def _insert(self, after: str, kind_: str, to: str | None, play: str | None) -> None:
+    def _insert(self, after: str, kind_: str, target_id: str | None, play: str | None) -> None:
         doc = self.ws.doc
         if doc is None:
             return
         self._made = model.new_id(doc.manifest.behaviour)
-        self._collect(lambda e: graph.insert_block(e, after, kind_, to, play))
+        self._collect(lambda e: graph.insert_block(e, after, kind_, target_id, play))
         self._settle()
 
     def _drop_play(self, block: str, move: str) -> None:
@@ -359,13 +364,13 @@ class BehaviourPanel(kit.Panel):
 
     # what the canvas tells
 
-    def _collect(self, fn: Callable[[graph.Edits], str]) -> None:
+    def _collect(self, callback: Callable[[graph.Edits], str]) -> None:
         doc = self.ws.doc
         if doc is None:
             return
         if self._gesture is None:
             self._gesture = graph.Gesture(doc)
-        self._gesture.run(fn)
+        self._gesture.run(callback)
 
     def _free(self) -> bool:
         """Whether the canvas is the stored one, where blocks and wires are free."""
@@ -381,50 +386,73 @@ class BehaviourPanel(kit.Panel):
             self._collect(lambda e: graph.delete(e, list(dict.fromkeys(ids))))
             return
         whole = {  # a rule goes with its frame or its first block
-            r.id
-            for i in ids
-            if (r := plan.row_of(i)) is not None and (i == r.id or i == r.blocks[0])
+            plan_row.id
+            for block_id in ids
+            if (plan_row := plan.row_of(block_id)) is not None
+            and (block_id == plan_row.id or block_id == plan_row.blocks[0])
         }
-        for r in plan.rows:
-            if r.id in whole:
+        for plan_row in plan.rows:
+            if plan_row.id in whole:
                 self._collect(
-                    partial(graph.drop_rule, blocks=r.path.blocks, play=r.path.play or None)
+                    partial(
+                        graph.drop_rule,
+                        blocks=plan_row.path.blocks,
+                        play=plan_row.path.play or None,
+                    )
                 )
-        for i in ids:
-            row, ref = plan.row_of(i), rows.ref_of(i)
+        for block_id in ids:
+            row, ref = plan.row_of(block_id), rows.ref_of(block_id)
             if row is None:  # a move: refused, as in All
-                self._collect(partial(graph.delete, ids=[i]))
-            elif row.id in whole or rows.is_start(i):
+                self._collect(partial(graph.delete, ids=[block_id]))
+            elif row.id in whole or rows.is_start(block_id):
                 continue
             elif ref is not None:
                 if ref[1] is not None:
                     self._collect(partial(graph.set_play, block=ref[0], old=ref[1], new=None))
             else:
-                self._collect(partial(graph.drop_block, block=rows.node_of(i)))
+                self._collect(partial(graph.drop_block, block=rows.node_of(block_id)))
 
     def _frame_moved(self, frame: str, x: float, y: float) -> None:
         """A rule's frame dropped: the rule takes the place among its trigger's rules that the
         drop is at, or the drop is refused and the frame goes back."""
         plan = self._plan
-        row = next((r for r in plan.rows if r.id == frame), None) if plan is not None else None
+        row = (
+            next((plan_row for plan_row in plan.rows if plan_row.id == frame), None)
+            if plan is not None
+            else None
+        )
         if plan is None or row is None:
             return
         if row.rank is None:
             self._collect(self._refuse(UNPLACED))
             return
-        ranked = [r for r in plan.rows if r.rank is not None and r.key == row.key]
+        ranked = [
+            plan_row
+            for plan_row in plan.rows
+            if plan_row.rank is not None and plan_row.key == row.key
+        ]
         rects = self.view.frame_rects()
         middle = rects[frame].center().y()
-        every = [r for r in plan.rows if r.rank is not None]
-        to = sum(1 for r in ranked if r is not row and rects[r.id].center().y() < middle)
-        above = sum(1 for r in every if r is not row and rects[r.id].center().y() < middle)
-        paths = [r.path for r in ranked]
-        k = ranked.index(row)
-        self._frame_after = f"{rows.FRAME}{ranked[to].rank}"  # the places are handed round
-        crossed = every.index(ranked[to]) != above  # the drop was among other triggers' rules
+        every = [plan_row for plan_row in plan.rows if plan_row.rank is not None]
+        target_rank = sum(
+            1
+            for plan_row in ranked
+            if plan_row is not row and rects[plan_row.id].center().y() < middle
+        )
+        above = sum(
+            1
+            for plan_row in every
+            if plan_row is not row and rects[plan_row.id].center().y() < middle
+        )
+        paths = [plan_row.path for plan_row in ranked]
+        old_rank = ranked.index(row)
+        self._frame_after = f"{rows.FRAME}{ranked[target_rank].rank}"  # the places are handed round
+        crossed = (
+            every.index(ranked[target_rank]) != above
+        )  # the drop was among other triggers' rules
 
-        def move(e: graph.Edits) -> str:
-            said = graph.move_rule(e, paths, k, to)
+        def move(edits: graph.Edits) -> str:
+            said = graph.move_rule(edits, paths, old_rank, target_rank)
             return said + (CROSSED if crossed else "")
 
         self._collect(move)
@@ -474,15 +502,20 @@ class BehaviourPanel(kit.Panel):
             self.sync()  # the window syncs a turn on: after the view would have put the canvas back
 
         self.studio.act("edit behaviour", edit)()
-        m = self.ws.manifest
-        if made is not None and m is not None and made in m.behaviour.blocks:
+        manifest = self.ws.manifest
+        if made is not None and manifest is not None and made in manifest.behaviour.blocks:
             self.view.select([made])
             self._show_bar()
-        elif frame is not None and m is not was and frame in self.view.frame_rects():
+        elif frame is not None and manifest is not was and frame in self.view.frame_rects():
             self.view.select([frame])
             self._show_bar()
         elif after is not None and self._plan is not None:
-            ends = [n.id for r in self._plan.rows for n in r.nodes if rows.ref_of(n.id) == after]
+            ends = [
+                node.id
+                for row in self._plan.rows
+                for node in row.nodes
+                if rows.ref_of(node.id) == after
+            ]
             if ends:
                 self.view.select(ends[:1])
                 self._show_bar()
@@ -513,10 +546,10 @@ class BehaviourPanel(kit.Panel):
 
     # Watch the game: the marks
 
-    def _watching(self, on: bool) -> None:
-        self.ws.watch.set(on)
+    def _watching(self, enabled: bool) -> None:
+        self.ws.watch.set(enabled)
         self._arm()
-        if on:
+        if enabled:
             self.ws.poll_game()
         self._marks()
 
@@ -546,30 +579,32 @@ class BehaviourPanel(kit.Panel):
     def _fire(self) -> None:
         """Raises the scoped trigger in the running game; the game is not the document, so there
         is no undo step."""
-        t = self._current()
-        if t is not None:
-            self.ws.fire(t)
+        trigger = self._current()
+        if trigger is not None:
+            self.ws.fire(trigger)
 
     def _status(self) -> None:
         """The header's words on the watch, Fire's state, and the outline's totals."""
-        t = self._current()
-        self.fire.setVisible(t is not None and t.kind in rule_game.FIRE)
-        if t is not None and t.kind in rule_game.FIRE:
-            why = self.ws.fire_blocker(t)
+        trigger = self._current()
+        self.fire.setVisible(trigger is not None and trigger.kind in rule_game.FIRE)
+        if trigger is not None and trigger.kind in rule_game.FIRE:
+            why = self.ws.fire_blocker(trigger)
             self.fire.setEnabled(why is None)
             self.fire.setToolTip(
-                FIRE_TIP.format(triggers.title(t)) if why is None else f"Fire: {why}"
+                FIRE_TIP.format(triggers.title(trigger)) if why is None else f"Fire: {why}"
             )
-        w = self.ws.watch
-        self.live.setText(w.status)
-        self.live.setToolTip(w.status)
-        self.live.set_level(None if w.fires is not None else "warning")
-        fires = w.fires
+        watch = self.ws.watch
+        self.live.setText(watch.status)
+        self.live.setToolTip(watch.status)
+        self.live.set_level(None if watch.fires is not None else "warning")
+        fires = watch.fires
         totals = (
             {}
             if fires is None
             else {
-                t.key: triggers.times(triggers.total(t, fires)) for t in self._triggers if t.rules
+                trigger.key: triggers.times(triggers.total(trigger, fires))
+                for trigger in self._triggers
+                if trigger.rules
             }
         )
         self.outline.set_fired(
@@ -582,48 +617,51 @@ class BehaviourPanel(kit.Panel):
         fires, plan = self.ws.fires, self._plan
         if fires is None or plan is None:
             return frames
-        lit, place = self.ws.watch.lit(), {r.id: r.rank for r in plan.rows}
+        lit, place = self.ws.watch.lit(), {row.id: row.rank for row in plan.rows}
         out = []
-        for fr in frames:
-            rank = place.get(fr.id)
+        for frame in frames:
+            rank = place.get(frame.id)
             if rank is None:  # a rule with no move yet is checked by nothing
-                out.append(fr)
+                out.append(frame)
                 continue
-            n = fires.get(rank, 0)
+            count = fires.get(rank, 0)
             out.append(
                 dataclasses.replace(
-                    fr, mark=f" {triggers.DOT} {triggers.times(n)}", muted=n == 0, lit=rank in lit
+                    frame,
+                    mark=f" {triggers.DOT} {triggers.times(count)}",
+                    muted=count == 0,
+                    lit=rank in lit,
                 )
             )
         return out
 
     def sync(self) -> None:
-        m = self.ws.manifest
-        self.pages.show_page(m is not None)
-        if m is None:
+        manifest = self.ws.manifest
+        self.pages.show_page(manifest is not None)
+        if manifest is None:
             return
         if theme.current() is not self._theme:
             self._theme = theme.current()
             self.view.set_roles(ROLES)
             self.view.set_canvas(theme.current().view)
             self._outlined = None
-        if self._drawn is not m:
-            self._drawn = m
-            self._read = graph.read(m)
-            self._triggers = model.triggers(m)
+        if self._drawn is not manifest:
+            self._drawn = manifest
+            self._read = graph.read(manifest)
+            self._triggers = model.triggers(manifest)
             self._opens = {}
-            for o in graph.open_rules(m):
-                self._opens.setdefault(model.trigger_key(m, o), []).append(o)
+            for open_path in graph.open_rules(manifest):
+                self._opens.setdefault(model.trigger_key(manifest, open_path), []).append(open_path)
             self._scope = None
-            kit.put(self.rage, graph.natural_rage(m))
+            kit.put(self.rage, graph.natural_rage(manifest))
         block = self.ws.take_block()
-        if block in m.behaviour.blocks:
+        if block in manifest.behaviour.blocks:
             self._reach(block)
-        if self.ws.scope not in (ALL, *(t.key for t in self._triggers)):
+        if self.ws.scope not in (ALL, *(trigger.key for trigger in self._triggers)):
             self.ws.scope = ALL  # its trigger is gone
         if self._scope != (self.ws.scope, self.ws.all_view) or self._outlined is None:
-            self._draw(m)
-        self._follow(m, block)
+            self._draw(manifest)
+        self._follow(manifest, block)
         self._show_bar()
 
     def _reach(self, block: str) -> None:
@@ -639,15 +677,17 @@ class BehaviourPanel(kit.Panel):
     def _show_bar(self) -> None:
         """The bar shows the one frame or node selected, from the document: a refused edit goes
         back."""
-        m, ids = self.ws.manifest, self.view.selected()
+        manifest, ids = self.ws.manifest, self.view.selected()
         frames = self.view.selected_frames()
         pick = frames[0] if len(frames) == 1 else ids[0] if len(ids) == 1 else None
-        self.bar.show_detail(None if m is None or pick is None else self._detail(m, pick))
+        self.bar.show_detail(
+            None if manifest is None or pick is None else self._detail(manifest, pick)
+        )
 
-    def _detail(self, m: Manifest, shown: str) -> Detail | None:
+    def _detail(self, manifest: Manifest, shown: str) -> Detail | None:
         row = self._plan.row_of(shown) if self._plan is not None else None
         if row is not None and shown == row.id:
-            root = m.behaviour.blocks.get(row.path.blocks[0])
+            root = manifest.behaviour.blocks.get(row.path.blocks[0])
             title = "Rule " + (f"#{row.rank}" if row.rank else "(no move yet)")
             return (
                 None
@@ -662,89 +702,110 @@ class BehaviourPanel(kit.Panel):
             )
         ref = rows.ref_of(shown)
         if ref is not None:
-            return self._ref_detail(m, shown, *ref)
+            return self._ref_detail(manifest, shown, *ref)
         node = rows.node_of(shown)
         name = graph.move_name(node)
         if name is not None:
-            mv = m.moves.get(name)
-            if mv is None:
+            move_def = manifest.moves.get(name)
+            if move_def is None:
                 return None
-            return Detail(node, name, self._move_tip(mv), label=mv.label, play=self._playable(name))
-        blk = m.behaviour.blocks.get(node)
+            return Detail(
+                node,
+                name,
+                self._move_tip(move_def),
+                label=move_def.label,
+                play=self._playable(name),
+            )
+        blk = manifest.behaviour.blocks.get(node)
         if blk is None or self._read is None:
             return None
-        k = KINDS[blk.kind]
+        kind_info = KINDS[blk.kind]
         values = model.params(blk)
-        tip = self._block_tip(k, self._read.refused.get(node))
+        tip = self._block_tip(kind_info, self._read.refused.get(node))
         return Detail(
             node,
-            k.title,
+            kind_info.title,
             tip,
-            k.params,
-            {p.name: values.get(p.name) for p in k.params},
-            graph.options(m, blk.kind),
+            kind_info.params,
+            {param.name: values.get(param.name) for param in kind_info.params},
+            graph.options(manifest, blk.kind),
             blk.label,
         )
 
-    def _ref_detail(self, m: Manifest, shown: str, block: str, move: str | None) -> Detail | None:
+    def _ref_detail(
+        self, manifest: Manifest, shown: str, block: str, move: str | None
+    ) -> Detail | None:
         """A reference or the placeholder: the picker for the move, and the move's own note."""
-        if block not in m.behaviour.blocks or (move is not None and move not in m.moves):
+        if block not in manifest.behaviour.blocks or (
+            move is not None and move not in manifest.moves
+        ):
             return None
         if move is None:
-            plays = Plays(block, None, tuple(m.moves), "pick a move")
+            plays = Plays(block, None, tuple(manifest.moves), "pick a move")
             return Detail(
                 shown, "Move", "No move yet: pick one and the rule runs", plays=plays, note=False
             )
-        mv = m.moves[move]
+        move_def = manifest.moves[move]
         return Detail(
             shown,
             "Move",
-            self._move_tip(mv),
-            label=mv.label,
+            self._move_tip(move_def),
+            label=move_def.label,
             note_tip="A note on this move, kept in the port manifest",
-            plays=Plays(block, move, tuple(m.moves)),
+            plays=Plays(block, move, tuple(manifest.moves)),
             play=self._playable(move),
         )
 
     @staticmethod
-    def _block_tip(k: Kind, why: str | None) -> str:
-        return "\n".join([k.tip, *([f"{WARN} {why}"] if why else [])])
+    def _block_tip(kind_info: Kind, why: str | None) -> str:
+        return "\n".join([kind_info.tip, *([f"{WARN} {why}"] if why else [])])
 
     @staticmethod
-    def _move_tip(mv: Move) -> str:
-        plays = f"plays {mv.clip}" if mv.clip else f"plays anim {mv.anim}"
-        return "\n".join([f"{kind(mv)} · {plays}", *([f"Note: {mv.label}"] if mv.label else [])])
+    def _move_tip(move_def: Move) -> str:
+        plays = f"plays {move_def.clip}" if move_def.clip else f"plays anim {move_def.anim}"
+        return "\n".join(
+            [
+                f"{kind(move_def)} · {plays}",
+                *([f"Note: {move_def.label}"] if move_def.label else []),
+            ]
+        )
 
-    def _draw(self, m: Manifest) -> None:
-        r = self._read
-        assert r is not None
+    def _draw(self, manifest: Manifest) -> None:
+        reading = self._read
+        assert reading is not None
         scope = self.ws.scope
-        total = len(r.paths)
-        key = (tuple((t.key, t.ranks) for t in self._triggers), total, scope, theme.current())
+        total = len(reading.paths)
+        key = (
+            tuple((trigger.key, trigger.ranks) for trigger in self._triggers),
+            total,
+            scope,
+            theme.current(),
+        )
         if key != self._outlined:
             self._outlined = key
             self.outline.set_triggers(self._triggers, total, scope)
-        blocks, moves = self._blocks(m, r), self._moves(m)
-        t = self._current()
-        free = t is None and self.ws.all_view == CANVAS
+        blocks, moves = self._blocks(manifest, reading), self._moves(manifest)
+        trigger = self._current()
+        free = trigger is None and self.ws.all_view == CANVAS
         self._laid = None
         if free:
             self._plan = None
-            self._canvas(m, r, blocks + moves)
-            loose = f" · {len(r.loose)} loose" if r.loose else ""
+            self._canvas(manifest, reading, blocks + moves)
+            loose = f" · {len(reading.loose)} loose" if reading.loose else ""
             self.title.setText(
-                f"{len(m.behaviour.blocks)} blocks · {total} of {model.SEAM_RULES} paths" + loose
+                f"{len(manifest.behaviour.blocks)} blocks · {total} of {model.SEAM_RULES} paths"
+                + loose
             )
         else:
-            self._draw_rows(m, r, t, blocks, moves)
+            self._draw_rows(manifest, reading, trigger, blocks, moves)
             self.title.setText(
-                triggers.says(t, total) if t is not None else triggers.says_all(total)
+                triggers.says(trigger, total) if trigger is not None else triggers.says_all(total)
             )
-        self.hint.setText(HINT if free else SCOPED_HINT if t is not None else ORDER_HINT)
-        self.mode.setVisible(t is None)
+        self.hint.setText(HINT if free else SCOPED_HINT if trigger is not None else ORDER_HINT)
+        self.mode.setVisible(trigger is None)
         self.mode.set(self.ws.all_view)
         self.spread.setVisible(free)
-        self.add_rule.setVisible(t is not None)
+        self.add_rule.setVisible(trigger is not None)
         if self._palette != (ALL if free else ""):  # rows take no free blocks
             self._palette = ALL if free else ""
             self.view.set_palette(graph.palette() if free else [])
@@ -754,89 +815,104 @@ class BehaviourPanel(kit.Panel):
             self.view.fit()
         self._scope = here
 
-    def _canvas(self, m: Manifest, r: graph.Reading, nodes: list[NodeSpec]) -> None:
+    def _canvas(self, manifest: Manifest, reading: graph.Reading, nodes: list[NodeSpec]) -> None:
         """The stored canvas; with a node selected, all but the rules through it is dimmed."""
-        wires = graph.wires(m)
-        rules = [*r.paths, *(o for os in self._opens.values() for o in os)]
-        lit = graph.focus(m, rules, self.view.selected())
+        wires = graph.wires(manifest)
+        rules = [
+            *reading.paths,
+            *(open_path for open_paths in self._opens.values() for open_path in open_paths),
+        ]
+        lit = graph.focus(manifest, rules, self.view.selected())
         if lit is not None:
-            nodes = [dataclasses.replace(n, dim=n.id not in lit.nodes) for n in nodes]
-        faded = [] if lit is None else [LinkSpec(*w) for w in wires if w not in lit.wires]
-        self.view.show(nodes, [LinkSpec(*w) for w in wires], faded=faded)
+            nodes = [dataclasses.replace(node, dim=node.id not in lit.nodes) for node in nodes]
+        faded = [] if lit is None else [LinkSpec(*wire) for wire in wires if wire not in lit.wires]
+        self.view.show(nodes, [LinkSpec(*wire) for wire in wires], faded=faded)
 
     def _focus(self) -> None:
         """The selection changed: the stored canvas follows it."""
-        m = self.ws.manifest
-        if m is not None and self._read is not None and self._free():
-            self._canvas(m, self._read, self._blocks(m, self._read) + self._moves(m))
+        manifest = self.ws.manifest
+        if manifest is not None and self._read is not None and self._free():
+            self._canvas(
+                manifest, self._read, self._blocks(manifest, self._read) + self._moves(manifest)
+            )
 
     def _draw_rows(
         self,
-        m: Manifest,
-        r: graph.Reading,
-        t: Trigger | None,
+        manifest: Manifest,
+        reading: graph.Reading,
+        trigger: Trigger | None,
         blocks: list[NodeSpec],
         moves: list[NodeSpec],
     ) -> None:
-        """`t`'s rules as rows (every rule if None): drawn once to measure the nodes, then
+        """`trigger`'s rules as rows (every rule if None): drawn once to measure the nodes, then
         placed."""
-        notes = {i: b.label for i, b in m.behaviour.blocks.items()}
-        specs, played = {n.id: n for n in blocks}, rows.players(r.paths)
-        if t is not None:
-            by_move = dict(zip(m.moves, moves, strict=True))
-            own = self._opens.get(t.key, [])
-            plan = rows.plan(t, specs, notes, by_move, played, own, self._tips(m, played))
+        notes = {block_id: block.label for block_id, block in manifest.behaviour.blocks.items()}
+        specs, played = {node.id: node for node in blocks}, rows.players(reading.paths)
+        if trigger is not None:
+            by_move = dict(zip(manifest.moves, moves, strict=True))
+            own = self._opens.get(trigger.key, [])
+            plan = rows.plan(
+                trigger, specs, notes, by_move, played, own, self._tips(manifest, played)
+            )
         else:
-            opens = [(model.trigger_key(m, o), o) for o in graph.open_rules(m)]
+            opens = [
+                (model.trigger_key(manifest, open_path), open_path)
+                for open_path in graph.open_rules(manifest)
+            ]
             labels = {x.key: triggers.label(x) for x in self._triggers}
-            tips = self._tips(m, played)
+            tips = self._tips(manifest, played)
             plan = rows.plan_all(self._triggers, opens, specs, notes, played, labels, tips)
         self._plan = plan
         links = list(plan.links)
-        self.view.show([dataclasses.replace(n, at=(0.0, 0.0)) for n in plan.nodes], links)
+        self.view.show([dataclasses.replace(node, at=(0.0, 0.0)) for node in plan.nodes], links)
         placed, frames = rows.place(plan, self.view.sizes())
         self._laid = (placed, links, frames)
         self.view.show(placed, links, self._marked(frames))
 
-    def _tips(self, m: Manifest, played: Mapping[str, tuple[int, ...]]) -> dict[str, str]:
+    def _tips(self, manifest: Manifest, played: Mapping[str, tuple[int, ...]]) -> dict[str, str]:
         """Each move's tip: the rules that play it, by rank and trigger, and its sequence."""
-        who = {k: triggers.label(t) for t in self._triggers for k, _ in t.rules}
+        who = {
+            key: triggers.label(trigger) for trigger in self._triggers for key, _ in trigger.rules
+        }
         return {
             name: triggers.plays_tip(
-                name, [(k, who[k]) for k in played.get(name, ())], graph.then(m, name)
+                name, [(key, who[key]) for key in played.get(name, ())], graph.then(manifest, name)
             )
-            for name in m.moves
+            for name in manifest.moves
         }
 
     @staticmethod
-    def _blocks(m: Manifest, r: graph.Reading) -> list[NodeSpec]:
+    def _blocks(manifest: Manifest, reading: graph.Reading) -> list[NodeSpec]:
         out = []
-        for i, blk in m.behaviour.blocks.items():
-            k = KINDS[blk.kind]
-            why = r.refused.get(i)
-            marks = [*(f"#{n}" for n in r.priority.get(i, [])), *([WARN] if why else [])]
+        for block_id, blk in manifest.behaviour.blocks.items():
+            kind_info = KINDS[blk.kind]
+            why = reading.refused.get(block_id)
+            marks = [
+                *(f"#{number}" for number in reading.priority.get(block_id, [])),
+                *([WARN] if why else []),
+            ]
             note = [f"Note: {blk.label}"] if blk.label else []
             out.append(
                 NodeSpec(
-                    i,
-                    k.title,
-                    k.role,
+                    block_id,
+                    kind_info.title,
+                    kind_info.role,
                     blk.at,
                     (graph.IN,),
                     (graph.OUT,),
-                    model.summary(m, blk),
+                    model.summary(manifest, blk),
                     " ".join(marks),
-                    i in r.loose,
-                    "\n".join([BehaviourPanel._block_tip(k, why), *note]),
+                    block_id in reading.loose,
+                    "\n".join([BehaviourPanel._block_tip(kind_info, why), *note]),
                 )
             )
         return out
 
     @staticmethod
-    def _moves(m: Manifest) -> list[NodeSpec]:
-        spots = graph.spots(m)
+    def _moves(manifest: Manifest) -> list[NodeSpec]:
+        spots = graph.spots(manifest)
         out = []
-        for name, mv in m.moves.items():
+        for name, move_def in manifest.moves.items():
             out.append(
                 NodeSpec(
                     graph.move_id(name),
@@ -845,17 +921,21 @@ class BehaviourPanel(kit.Panel):
                     spots[name],
                     (graph.PLAY,),
                     (graph.WHILE, graph.THEN),
-                    tip=BehaviourPanel._move_tip(mv),
+                    tip=BehaviourPanel._move_tip(move_def),
                 )
             )
         return out
 
-    def _follow(self, m: Manifest, block: str | None) -> None:
+    def _follow(self, manifest: Manifest, block: str | None) -> None:
         """A block a finding named is picked and framed; a move picked elsewhere is selected."""
-        ws = self.ws
-        if block in m.behaviour.blocks:
+        workspace = self.ws
+        if block in manifest.behaviour.blocks:
             self.view.select([block])
             self.view.frame([block])
-        elif ws.move != self._move and ws.move is not None and ws.move in m.moves:
-            self.view.select([graph.move_id(ws.move)])
-        self._move = ws.move
+        elif (
+            workspace.move != self._move
+            and workspace.move is not None
+            and workspace.move in manifest.moves
+        ):
+            self.view.select([graph.move_id(workspace.move)])
+        self._move = workspace.move

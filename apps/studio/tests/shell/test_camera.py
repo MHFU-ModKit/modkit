@@ -28,19 +28,19 @@ MAPLIKE = Lens(
 def test_frame_fits_the_box() -> None:
     cam = OrbitCamera().frame(BOX)
     corners = np.array([[x, y, z] for x in (0, 1000) for y in (0, 300) for z in (0, 1000)])
-    px = cam.project(corners, (800, 500))
-    assert (px[:, 0] >= 0).all() and (px[:, 0] <= 800).all()
-    assert (px[:, 1] >= 0).all() and (px[:, 1] <= 500).all()
+    projected = cam.project(corners, (800, 500))
+    assert (projected[:, 0] >= 0).all() and (projected[:, 0] <= 800).all()
+    assert (projected[:, 1] >= 0).all() and (projected[:, 1] <= 500).all()
     assert np.allclose(cam.target, BOX.center)
 
 
 def test_ray_through_a_projected_point() -> None:
     cam = OrbitCamera(MAPLIKE).frame(BOX)
-    p = np.array([400.0, 100.0, 600.0])
-    x, y, depth = cam.project(p, (800, 500))[0]
+    point = np.array([400.0, 100.0, 600.0])
+    x, y, depth = cam.project(point, (800, 500))[0]
     assert 0 <= depth <= 1
-    o, d = cam.ray(x, y, (800, 500))
-    assert np.linalg.norm(o + d * np.dot(p - o, d) - p) < 1.0
+    origin, direction = cam.ray(x, y, (800, 500))
+    assert np.linalg.norm(origin + direction * np.dot(point - origin, direction) - point) < 1.0
 
 
 def test_lens_limits() -> None:
@@ -51,7 +51,7 @@ def test_lens_limits() -> None:
     assert cam.distance == 1.0
     cam.fly_to((1.0, 2.0, 3.0), distance=0.0)
     assert cam.distance == 1.0 and np.allclose(cam.target, (1, 2, 3))
-    turntable = OrbitCamera().frame(Bounds.of([(0, 0, 0), (2, 2, 2)]))
+    turntable = OrbitCamera().frame(Bounds.from_points([(0, 0, 0), (2, 2, 2)]))
     turntable.dolly(10_000)
     assert turntable.distance == pytest.approx(turntable.scale * 1e-3)
 
@@ -70,18 +70,18 @@ def test_angles() -> None:
 
 
 def test_matrices() -> None:
-    m = look_at((0.0, 0.0, 5.0), (0.0, 0.0, 0.0))
-    assert np.allclose(m @ [0, 0, 0, 1], [0, 0, -5, 1])
+    matrix = look_at((0.0, 0.0, 5.0), (0.0, 0.0, 0.0))
+    assert np.allclose(matrix @ [0, 0, 0, 1], [0, 0, -5, 1])
     assert np.isfinite(look_at((0.0, 5.0, 0.0), (0.0, 0.0, 0.0))).all()
     with pytest.raises(ValueError):
         look_at((1.0, 1.0, 1.0), (1.0, 1.0, 1.0))
     with pytest.raises(ValueError):
         perspective(40.0, 1.0, 10.0, 1.0)
-    p = np.arange(16, dtype=np.float64).reshape(4, 4)
-    assert np.frombuffer(gl_bytes(p), "f4")[1] == 4.0
+    sample_matrix = np.arange(16, dtype=np.float64).reshape(4, 4)
+    assert np.frombuffer(gl_bytes(sample_matrix), "f4")[1] == 4.0
 
 
 def test_bounds() -> None:
-    assert Bounds.of(np.zeros((0, 3))).radius == 0.0
-    u = Bounds.union(None, Bounds.of([(0, 0, 0)]), Bounds.of([(2, 0, 0)]))
-    assert u.radius == 1.0 and np.allclose(u.center, (1, 0, 0))
+    assert Bounds.from_points(np.zeros((0, 3))).radius == 0.0
+    union = Bounds.union(None, Bounds.from_points([(0, 0, 0)]), Bounds.from_points([(2, 0, 0)]))
+    assert union.radius == 1.0 and np.allclose(union.center, (1, 0, 0))

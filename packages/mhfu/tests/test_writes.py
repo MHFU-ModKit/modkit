@@ -26,10 +26,10 @@ class Lossy(Image):
 
 def mem(drop: int = -1) -> Lossy:
     """Guard bytes AA at +0 and BB at +4; zeroes elsewhere."""
-    m = Lossy(bytes(0x20), drop)
-    m.write(BASE, b"\xaa")
-    m.write(BASE + 4, b"\xbb")
-    return m
+    memory_image = Lossy(bytes(0x20), drop)
+    memory_image.write(BASE, b"\xaa")
+    memory_image.write(BASE + 4, b"\xbb")
+    return memory_image
 
 
 GUARDS = ((BASE, b"\xaa"), (BASE + 4, b"\xbb"))
@@ -42,14 +42,14 @@ def plan(*guards: tuple[int, bytes], notes: tuple[str, ...] = ()) -> Plan:
 
 
 def test_size_and_data() -> None:
-    p = plan()
-    assert p.writes[0].data == b"\1\2\3" and p.size == 4
+    built_plan = plan()
+    assert built_plan.writes[0].data == b"\1\2\3" and built_plan.size == 4
 
 
 def test_apply() -> None:
-    m = mem()
-    done = apply(m, plan(*GUARDS), "here")
-    assert m.read(BASE + 0x10, 5) == b"\1\2\3\0\4" and not done.mismatched
+    memory_image = mem()
+    done = apply(memory_image, plan(*GUARDS), "here")
+    assert memory_image.read(BASE + 0x10, 5) == b"\1\2\3\0\4" and not done.mismatched
     assert done.describe().startswith("pushed 2 write(s), 4 bytes, into here in ")
     assert done.describe().endswith("read back matches")
 
@@ -60,44 +60,51 @@ def test_notes() -> None:
 
 
 def test_refused_writes_nothing() -> None:
-    m = mem()
-    m.write(BASE + 4, b"\0")
+    memory_image = mem()
+    memory_image.write(BASE + 4, b"\0")
     with pytest.raises(Refused):
-        apply(m, plan(*GUARDS))
-    assert m.read(BASE + 0x10, 5) == bytes(5)
+        apply(memory_image, plan(*GUARDS))
+    assert memory_image.read(BASE + 0x10, 5) == bytes(5)
 
 
 def test_first_failing_guard() -> None:
-    m = Lossy(bytes(0x20))
-    assert failing(m, plan(*GUARDS).writes) == ("one: 0x00001000 reads 00, the plan expects AA")
+    memory_image = Lossy(bytes(0x20))
+    assert failing(memory_image, plan(*GUARDS).writes) == (
+        "one: 0x00001000 reads 00, the plan expects AA"
+    )
     with pytest.raises(Refused, match=r"hold what this plan was built against \(one: 0x00001000"):
-        apply(m, plan(*GUARDS))
+        apply(memory_image, plan(*GUARDS))
 
 
 def test_refusal_text() -> None:
-    with pytest.raises(Refused) as e:
+    with pytest.raises(Refused) as refusal:
         apply(Lossy(bytes(0x20)), plan(*GUARDS), refusal="stale: {why}.")
-    assert str(e.value) == "stale: one: 0x00001000 reads 00, the plan expects AA."
+    assert str(refusal.value) == "stale: one: 0x00001000 reads 00, the plan expects AA."
     assert "{why}" in STALE
 
 
 def test_unmapped_guard() -> None:
-    p = Plan((Write("far", BASE, ((b"\1", ""),), ((BASE + 0x100, b"\xaa"),)),))
-    assert failing(mem(), p.writes) == "far: 0x00001100 reads nothing, the plan expects AA"
+    built_plan = Plan((Write("far", BASE, ((b"\1", ""),), ((BASE + 0x100, b"\xaa"),)),))
+    assert failing(mem(), built_plan.writes) == "far: 0x00001100 reads nothing, the plan expects AA"
     with pytest.raises(Refused, match="reads nothing"):
-        apply(mem(), p)
+        apply(mem(), built_plan)
 
 
 def test_guard_read_once() -> None:
-    m = mem()
-    p = Plan(tuple(Write(f"w{i}", BASE + 0x10 + i, ((b"\1", ""),), GUARDS[:1]) for i in range(3)))
-    assert failing(m, p.writes) is None
-    assert m.reads == 1
+    memory_image = mem()
+    built_plan = Plan(
+        tuple(
+            Write(f"w{index}", BASE + 0x10 + index, ((b"\1", ""),), GUARDS[:1])
+            for index in range(3)
+        )
+    )
+    assert failing(memory_image, built_plan.writes) is None
+    assert memory_image.reads == 1
 
 
 def test_mismatch() -> None:
-    p = plan(*GUARDS)
-    done = apply(mem(drop=BASE + 0x14), p, "here")
+    built_plan = plan(*GUARDS)
+    done = apply(mem(drop=BASE + 0x14), built_plan, "here")
     assert done.mismatched == ["two"]
     assert "read back DIFFERS at two" in done.describe()
 

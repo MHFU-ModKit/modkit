@@ -20,7 +20,10 @@ def test_registry() -> None:
 
 
 def test_pick_and_defaults() -> None:
-    a, b = FakeWorkspace("a", ".pac"), FakeWorkspace("b", ".toml")
-    assert pick([a, b], Path("x.toml")) is b and pick([a, b], Path("x.png")) is None
-    assert a.pointer(Pointer("press", 1, 1, (8, 8))) is Gesture.NONE and not a.key(Key("F"))
-    assert not a.animating() and a.docks() == () and a.tool_groups() == ()
+    first, second = FakeWorkspace("a", ".pac"), FakeWorkspace("b", ".toml")
+    assert (
+        pick([first, second], Path("x.toml")) is second
+        and pick([first, second], Path("x.png")) is None
+    )
+    assert first.pointer(Pointer("press", 1, 1, (8, 8))) is Gesture.NONE and not first.key(Key("F"))
+    assert not first.animating() and first.docks() == () and first.tool_groups() == ()

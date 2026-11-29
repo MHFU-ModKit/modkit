@@ -43,7 +43,7 @@ class Overlay(Protocol):
     #: the view in points, for projecting
     size: tuple[int, int]
 
-    def line(self, a: Point, b: Point, color: Color, width: float = 1.0) -> None: ...
+    def line(self, start: Point, end: Point, color: Color, width: float = 1.0) -> None: ...
 
     def polyline(
         self, pts: Sequence[Point], color: Color, width: float = 1.0, closed: bool = False
@@ -52,22 +52,27 @@ class Overlay(Protocol):
     def polygon(self, pts: Sequence[Point], fill: Color) -> None: ...
 
     def rect(
-        self, a: Point, b: Point, color: Color | None = None, fill: Color | None = None
+        self, first: Point, second: Point, color: Color | None = None, fill: Color | None = None
     ) -> None: ...
 
     def circle(
         self,
-        c: Point,
-        r: float,
+        center: Point,
+        radius: float,
         color: Color | None = None,
         fill: Color | None = None,
         width: float = 1.0,
     ) -> None: ...
 
     def text(
-        self, p: Point, s: str, color: Color = Ink.TEXT, size: float = 11.0, shadow: bool = True
+        self,
+        point: Point,
+        text: str,
+        color: Color = Ink.TEXT,
+        size: float = 11.0,
+        shadow: bool = True,
     ) -> None:
-        """`p` is the top left of the first line; `s` may hold several lines."""
+        """`point` is the top left of the first line; `text` may hold several lines."""
         ...
 
 
@@ -78,8 +83,8 @@ class Recorder:
         self.size = size
         self.calls: list[tuple[Any, ...]] = []
 
-    def line(self, a: Point, b: Point, color: Color, width: float = 1.0) -> None:
-        self.calls.append(("line", a, b, color, width))
+    def line(self, start: Point, end: Point, color: Color, width: float = 1.0) -> None:
+        self.calls.append(("line", start, end, color, width))
 
     def polyline(
         self, pts: Sequence[Point], color: Color, width: float = 1.0, closed: bool = False
@@ -90,27 +95,32 @@ class Recorder:
         self.calls.append(("polygon", list(pts), fill))
 
     def rect(
-        self, a: Point, b: Point, color: Color | None = None, fill: Color | None = None
+        self, first: Point, second: Point, color: Color | None = None, fill: Color | None = None
     ) -> None:
-        self.calls.append(("rect", a, b, color, fill))
+        self.calls.append(("rect", first, second, color, fill))
 
     def circle(
         self,
-        c: Point,
-        r: float,
+        center: Point,
+        radius: float,
         color: Color | None = None,
         fill: Color | None = None,
         width: float = 1.0,
     ) -> None:
-        self.calls.append(("circle", c, r, color, fill, width))
+        self.calls.append(("circle", center, radius, color, fill, width))
 
     def text(
-        self, p: Point, s: str, color: Color = Ink.TEXT, size: float = 11.0, shadow: bool = True
+        self,
+        point: Point,
+        text: str,
+        color: Color = Ink.TEXT,
+        size: float = 11.0,
+        shadow: bool = True,
     ) -> None:
-        self.calls.append(("text", p, s, color, size, shadow))
+        self.calls.append(("text", point, text, color, size, shadow))
 
     def texts(self) -> list[str]:
-        return [c[2] for c in self.calls if c[0] == "text"]
+        return [call[2] for call in self.calls if call[0] == "text"]
 
     def kinds(self) -> list[str]:
-        return [c[0] for c in self.calls]
+        return [call[0] for call in self.calls]

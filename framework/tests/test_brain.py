@@ -22,8 +22,8 @@ from mhfu.em.script.inject import Container, container
 
 FRAMEWORK = Path(__file__).parents[1]
 ERRORS = {
-    m[1]: int(m[2])
-    for m in re.finditer(
+    match[1]: int(match[2])
+    for match in re.finditer(
         r"MHFU_BRAIN_E_(\w+)\s*=\s*(-\d+)",
         (FRAMEWORK / "include" / "mhfu" / "brain.h").read_text(encoding="utf-8"),
     )
@@ -90,8 +90,8 @@ NATIVE = (
 def tiny() -> tuple[ir.Program, asm.Image]:
     """Two headers over one list: map types 0-4 and 5-16."""
 
-    def read(pc: int) -> int:
-        return NATIVE[pc - N] if 0 <= pc - N < len(NATIVE) else script.SENTINEL
+    def read(address: int) -> int:
+        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
 
     body, end = lift.routine(read, N, ROW)
     items: list[ir.Item] = [
@@ -100,8 +100,8 @@ def tiny() -> tuple[ir.Program, asm.Image]:
         ir.Header("h0", ["base_l"], tuple(range(5)), N + 0x18),
         ir.Header("h1", ["base_l"], tuple(range(5, WORDS)), N + 0x1C),
     ]
-    p = ir.Program(ROW, N, items, N + len(NATIVE))
-    return p, asm.assemble(p)
+    program = ir.Program(ROW, N, items, N + len(NATIVE))
+    return program, asm.assemble(program)
 
 
 @dataclass(frozen=True)
@@ -118,9 +118,9 @@ class Built:
     def native(self) -> list[int]:
         """The row as the game loads it: each map type's native header."""
         words = [0] * WORDS
-        for h in self.prog.headers():
-            for k in h.variants:
-                words[k] = h.va
+        for header in self.prog.headers():
+            for variant in header.variants:
+                words[variant] = header.va
         return words
 
     def placed(self, load: int) -> Container:
@@ -140,22 +140,22 @@ def built(request: pytest.FixtureRequest) -> Built:
 
 
 def check(lib: ctypes.CDLL, raw: bytes, rows: int = files.SPECIES_ROWS) -> tuple[int, View]:
-    v = View()
-    return lib.brain_host_check(raw, len(raw), rows, ctypes.byref(v)), v
+    view = View()
+    return lib.brain_host_check(raw, len(raw), rows, ctypes.byref(view)), view
 
 
 def head_of(lib: ctypes.CDLL, raw: bytes, rows: int = files.SPECIES_ROWS) -> tuple[int, View]:
     """C's read of the first 0x40 bytes alone, as the install peeks them."""
-    v = View()
-    return lib.brain_host_head(raw[:0x40], min(len(raw), 0x40), rows, ctypes.byref(v)), v
+    view = View()
+    return lib.brain_host_head(raw[:0x40], min(len(raw), 0x40), rows, ctypes.byref(view)), view
 
 
-def relocated(lib: ctypes.CDLL, b: Built, load: int) -> tuple[bytes, View]:
-    buf = ctypes.create_string_buffer(b.stick, len(b.stick))
-    rc, v = check(lib, b.stick)
-    assert rc == 0
-    assert lib.brain_host_relocate(buf, ctypes.byref(v), load) == 0
-    return buf.raw, v
+def relocated(lib: ctypes.CDLL, built_brain: Built, load: int) -> tuple[bytes, View]:
+    buffer = ctypes.create_string_buffer(built_brain.stick, len(built_brain.stick))
+    return_code, view = check(lib, built_brain.stick)
+    assert return_code == 0
+    assert lib.brain_host_relocate(buffer, ctypes.byref(view), load) == 0
+    return buffer.raw, view
 
 
 def row_of(words: list[int]) -> "ctypes.Array[ctypes.c_uint8]":
@@ -168,37 +168,39 @@ def words_of(row: "ctypes.Array[ctypes.c_uint8]") -> list[int]:
 
 def patch(
     lib: ctypes.CDLL,
-    b: Built,
+    built_brain: Built,
     load: int,
     row: "ctypes.Array[ctypes.c_uint8]",
     chunk: tuple[int, int] | None = None,
 ) -> tuple[int, int]:
     """C's patch of `row` for the container at `load`, over `chunk` (default: the row): how many
     words and which."""
-    raw, v = relocated(lib, b, load)
-    buf, size = chunk or (b.at, 4 * WORDS)
+    raw, view = relocated(lib, built_brain, load)
+    buffer, size = chunk or (built_brain.at, 4 * WORDS)
     mask = ctypes.c_uint32(0)
-    n = lib.brain_host_patch(raw, ctypes.byref(v), load, row, b.at, buf, size, ctypes.byref(mask))
-    assert n == mask.value.bit_count()
-    return n, mask.value
+    patched_count = lib.brain_host_patch(
+        raw, ctypes.byref(view), load, row, built_brain.at, buffer, size, ctypes.byref(mask)
+    )
+    assert patched_count == mask.value.bit_count()
+    return patched_count, mask.value
 
 
-def expected(b: Built, words: list[int], load: int) -> list[int]:
+def expected(built_brain: Built, words: list[int], load: int) -> list[int]:
     """Python's answer: each native header word becomes the container's address for it."""
-    headers = b.placed(load).headers
-    return [headers.get(w, w) for w in words]
+    headers = built_brain.placed(load).headers
+    return [headers.get(word, word) for word in words]
 
 
 # ---- accepting and relocating
 
 
 def test_accepts(lib: ctypes.CDLL, built: Built) -> None:
-    rc, v = check(lib, built.stick)
+    return_code, view = check(lib, built.stick)
     head = built.box.head
-    assert rc == 0
-    assert (v.row, v.id, v.image, v.size) == (head.row, head.id, *head.image)
-    assert (v.relocs, v.nrelocs) == head.relocs
-    assert (v.patches, v.npatches) == head.patches
+    assert return_code == 0
+    assert (view.row, view.id, view.image, view.size) == (head.row, head.id, *head.image)
+    assert (view.relocs, view.nrelocs) == head.relocs
+    assert (view.patches, view.npatches) == head.patches
 
 
 def test_the_counts_are_the_addresses(lib: ctypes.CDLL) -> None:
@@ -214,10 +216,10 @@ def test_relocation_is_pythons(lib: ctypes.CDLL, built: Built, load: int) -> Non
 
 
 def test_a_placed_file_is_not_placed_again(lib: ctypes.CDLL, built: Built) -> None:
-    raw, v = relocated(lib, built, LOAD)
-    buf = ctypes.create_string_buffer(raw, len(raw))
-    assert lib.brain_host_relocate(buf, ctypes.byref(v), OTHER) == ERRORS["LOAD"]
-    assert buf.raw == raw
+    raw, view = relocated(lib, built, LOAD)
+    buffer = ctypes.create_string_buffer(raw, len(raw))
+    assert lib.brain_host_relocate(buffer, ctypes.byref(view), OTHER) == ERRORS["LOAD"]
+    assert buffer.raw == raw
 
 
 # ---- patching the row
@@ -227,11 +229,13 @@ def test_the_row_takes_the_headers(lib: ctypes.CDLL, built: Built) -> None:
     words = built.native()
     words[3], words[WORDS - 1] = JUNK, 0  # words that are no header stay as they are
     row = row_of(words)
-    n, mask = patch(lib, built, LOAD, row)
+    patched_count, mask = patch(lib, built, LOAD, row)
     want = expected(built, words, LOAD)
     assert words_of(row) == want
-    assert n == sum(w != x for w, x in zip(words, want, strict=True)) > 0
-    assert mask == sum(1 << k for k, (w, x) in enumerate(zip(words, want, strict=True)) if w != x)
+    assert patched_count == sum(word != x for word, x in zip(words, want, strict=True)) > 0
+    assert mask == sum(
+        1 << index for index, (word, x) in enumerate(zip(words, want, strict=True)) if word != x
+    )
     assert not mask >> 3 & 1 and not mask >> (WORDS - 1) & 1
 
 
@@ -255,10 +259,10 @@ def test_a_second_pass_changes_nothing(lib: ctypes.CDLL, built: Built) -> None:
 def test_only_the_chunk_is_patched(lib: ctypes.CDLL, built: Built) -> None:
     words = built.native()
     row = row_of(words)
-    n, _ = patch(lib, built, LOAD, row, (built.at + 4 * 4, 4 * 5))  # words 4 to 8
+    patched_count, _ = patch(lib, built, LOAD, row, (built.at + 4 * 4, 4 * 5))  # words 4 to 8
     want = expected(built, words, LOAD)
     assert words_of(row) == words[:4] + want[4:9] + words[9:]
-    assert n == sum(w != x for w, x in zip(words[4:9], want[4:9], strict=True))
+    assert patched_count == sum(word != x for word, x in zip(words[4:9], want[4:9], strict=True))
     before, after = built.at - 0x800, built.at + 4 * WORDS
     for chunk in ((before, 0x800), (after, 0x800), (built.at, 3), (built.at + 2, 4)):
         assert patch(lib, built, LOAD, row_of(words), chunk)[0] == 0
@@ -281,9 +285,9 @@ def test_a_replaced_install_gives_the_row_back(lib: ctypes.CDLL, built: Built) -
     words[3] = JUNK
     row = row_of(words)
     patch(lib, built, LOAD, row)
-    raw, v = relocated(lib, built, LOAD)
-    n = lib.brain_host_unpatch(raw, ctypes.byref(v), LOAD, row)
-    assert words_of(row) == words and n > 0
+    raw, view = relocated(lib, built, LOAD)
+    patched_count = lib.brain_host_unpatch(raw, ctypes.byref(view), LOAD, row)
+    assert words_of(row) == words and patched_count > 0
     patch(lib, built, OTHER, row)
     assert words_of(row) == expected(built, words, OTHER)
 
@@ -292,17 +296,17 @@ def test_unpatching_leaves_another_images_words(lib: ctypes.CDLL, built: Built) 
     row = row_of(built.native())
     patch(lib, built, OTHER, row)
     placed = words_of(row)
-    raw, v = relocated(lib, built, LOAD)
-    assert lib.brain_host_unpatch(raw, ctypes.byref(v), LOAD, row) == 0
+    raw, view = relocated(lib, built, LOAD)
+    assert lib.brain_host_unpatch(raw, ctypes.byref(view), LOAD, row) == 0
     assert words_of(row) == placed
 
 
 # ---- refusing
 
 
-def poke(raw: bytes, at: int, value: int, size: int = 4) -> bytes:
+def poke(raw: bytes, offset: int, value: int, size: int = 4) -> bytes:
     out = bytearray(raw)
-    out[at : at + size] = value.to_bytes(size, "little")
+    out[offset : offset + size] = value.to_bytes(size, "little")
     return bytes(out)
 
 
@@ -327,8 +331,8 @@ def poke(raw: bytes, at: int, value: int, size: int = 4) -> bytes:
     ],
 )
 def test_refuses(lib: ctypes.CDLL, built: Built, name: str, mend: Callable[..., bytes]) -> None:
-    rc, _ = check(lib, mend(built.stick, built.box.head))
-    assert rc == ERRORS[name]
+    return_code, _ = check(lib, mend(built.stick, built.box.head))
+    assert return_code == ERRORS[name]
 
 
 def test_the_row_is_below_the_table(lib: ctypes.CDLL, built: Built) -> None:
@@ -337,7 +341,7 @@ def test_the_row_is_below_the_table(lib: ctypes.CDLL, built: Built) -> None:
 
 
 def test_every_error_has_words(lib: ctypes.CDLL) -> None:
-    texts = {lib.brain_host_error(rc) for rc in ERRORS.values()}
+    texts = {lib.brain_host_error(return_code) for return_code in ERRORS.values()}
     assert len(texts) == len(ERRORS) and b"unknown error" not in texts
     assert lib.brain_host_error(1) == b"unknown error"
 
@@ -395,14 +399,16 @@ def test_a_partition_stage_installs_and_is_replaced(
 
     first, second = load_of(head), load_of(head + block(len(built.stick)))
     assert first % 8 == second % 8 == 0
-    assert all((first + at) % 4 == 0 for at in built.box.relocs)  # pointer words stay aligned
+    assert all(
+        (first + offset) % 4 == 0 for offset in built.box.relocs
+    )  # pointer words stay aligned
     words = built.native()
     words[3] = JUNK
     row = row_of(words)
-    n, mask = patch(lib, built, first, row)
-    assert words_of(row) == expected(built, words, first) and n > 0
-    raw, v = relocated(lib, built, first)
-    assert lib.brain_host_unpatch(raw, ctypes.byref(v), first, row) == n
+    patched_count, mask = patch(lib, built, first, row)
+    assert words_of(row) == expected(built, words, first) and patched_count > 0
+    raw, view = relocated(lib, built, first)
+    assert lib.brain_host_unpatch(raw, ctypes.byref(view), first, row) == patched_count
     assert words_of(row) == words
     patch(lib, built, second, row)
     assert words_of(row) == expected(built, words, second)
@@ -413,8 +419,8 @@ def test_a_partition_stage_installs_and_is_replaced(
 # ---- the head alone, and a reinstall of the same script
 
 
-def fields(v: View) -> list[int]:
-    return [getattr(v, name) for name, _ in View._fields_]
+def fields(view: View) -> list[int]:
+    return [getattr(view, name) for name, _ in View._fields_]
 
 
 def test_the_head_alone_is_the_checks_view(lib: ctypes.CDLL, built: Built) -> None:
@@ -446,8 +452,8 @@ def test_the_head_leaves_the_sections_to_the_check(lib: ctypes.CDLL, built: Buil
     assert check(lib, long)[0] == ERRORS["SECTION"]
 
 
-def same(lib: ctypes.CDLL, a: bytes, b: bytes) -> int:
-    first, second = head_of(lib, a), head_of(lib, b)
+def same(lib: ctypes.CDLL, left: bytes, right: bytes) -> int:
+    first, second = head_of(lib, left), head_of(lib, right)
     assert first[0] == second[0] == 0
     return int(lib.brain_host_same(ctypes.byref(first[1]), ctypes.byref(second[1])))
 
@@ -458,12 +464,12 @@ def test_one_script_is_the_same(lib: ctypes.CDLL, built: Built) -> None:
 
 
 def test_another_script_is_not(lib: ctypes.CDLL, built: Built) -> None:
-    v = head_of(lib, built.stick)[1]
-    for at, value, size in [
-        (0x06, v.row ^ 1, 2),  # another row
-        (0x08, v.id ^ 1, 4),  # another image hash
-        (0x14, v.size + 4, 4),  # another image size
-        (0x1C, v.nrelocs + 1, 4),  # another number of relocs
-        (0x24, v.npatches + 1, 4),  # another number of patches
+    view = head_of(lib, built.stick)[1]
+    for offset, value, size in [
+        (0x06, view.row ^ 1, 2),  # another row
+        (0x08, view.id ^ 1, 4),  # another image hash
+        (0x14, view.size + 4, 4),  # another image size
+        (0x1C, view.nrelocs + 1, 4),  # another number of relocs
+        (0x24, view.npatches + 1, 4),  # another number of patches
     ]:
-        assert same(lib, built.stick, poke(built.stick, at, value, size)) == 0, hex(at)
+        assert same(lib, built.stick, poke(built.stick, offset, value, size)) == 0, hex(offset)

@@ -7,7 +7,7 @@ instruction through its fields (`uniqueId`, `rs`, `getProcessedImmediate()`), ne
 so test a kind with `isBranch()`, `isUnconditionalBranch()` or `move_source()` where one exists.
 
     code = Code(eboot, eboot.text)          # any Memory and the range holding its code
-    code.at(va)                             # the instruction at va
+    code.instruction_at(va)                             # the instruction at va
     code.function(va)                       # the range of the function holding va
     code.callers(target)                    # sites that jal or tail-jump to target
     [c for c in code.calls if c.slot == 0x88]       # virtual calls through vtable + 0x88
@@ -49,20 +49,24 @@ rabbitizer.Enum.__hash__ = _value_hash  # type: ignore[method-assign]
 _MASK = 0xFFFFFFFF
 CALL_CLOBBERS = frozenset(
     [Gpr.at, Gpr.v0, Gpr.v1, Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Gpr.t8, Gpr.t9, Gpr.ra]
-    + [getattr(Gpr, f"t{n}") for n in range(8)]
-    + [r for r in vars(Fpr).values() if isinstance(r, Register) and r.value < 20]
+    + [getattr(Gpr, f"t{number}") for number in range(8)]
+    + [
+        register
+        for register in vars(Fpr).values()
+        if isinstance(register, Register) and register.value < 20
+    ]
 )
 """What a call may change: the caller-saved GPRs and $f0-$f19."""
 
 
-def decode(word: int, va: int) -> Instruction:
-    return Instruction(word, vram=va, category=ALLEGREX)
+def decode(word: int, address: int) -> Instruction:
+    return Instruction(word, vram=address, category=ALLEGREX)
 
 
 def instructions(mem: Memory, start: int, stop: int) -> Iterator[Instruction]:
     """The instructions from `start` up to `stop`, one per word."""
-    for i, (word,) in enumerate(struct.iter_unpack("<I", mem.read(start, stop - start))):
-        yield decode(word, start + 4 * i)
+    for index, (word,) in enumerate(struct.iter_unpack("<I", mem.read(start, stop - start))):
+        yield decode(word, start + 4 * index)
 
 
 def is_prologue(ins: Instruction) -> bool:
@@ -153,10 +157,11 @@ class Code:
     def __iter__(self) -> Iterator[Instruction]:
         return iter(self._ins)
 
-    def at(self, va: int) -> Instruction:
-        if va not in self.text or va % 4:
-            raise Unmapped(f"0x{va:08X} is not an instruction in {self!r}")
-        return self._ins[(va - self.text.start) // 4]
+    def instruction_at(self, address: int) -> Instruction:
+        """The instruction at `address`."""
+        if address not in self.text or address % 4:
+            raise Unmapped(f"0x{address:08X} is not an instruction in {self!r}")
+        return self._ins[(address - self.text.start) // 4]
 
     def span(self, where: range) -> list[Instruction]:
         """The instructions in `where` (clipped to the code)."""
@@ -170,7 +175,11 @@ class Code:
 
     @cached_property
     def _branch_targets(self) -> frozenset[int]:
-        return frozenset(i.getBranchVramGeneric() for i in self._ins if i.isBranch())
+        return frozenset(
+            instruction.getBranchVramGeneric()
+            for instruction in self._ins
+            if instruction.isBranch()
+        )
 
     @cached_property
     def entries(self) -> tuple[int, ...]:
@@ -194,39 +203,47 @@ class Code:
         for ins in self._ins:
             if ins.uniqueId != InstrId.cpu_j:
                 continue
-            t = ins.getInstrIndexAsVram()
-            if t not in self.text or t in starts or self._run_start(t) != t:
+            target = ins.getInstrIndexAsVram()
+            if target not in self.text or target in starts or self._run_start(target) != target:
                 continue
-            i = bisect.bisect_right(known, ins.vram)
-            elsewhere = not known[i - 1] <= t < (known[i] if i < len(known) else self.text.stop)
-            if elsewhere or all(x.isNop() for x in self.span(range(ins.vram + 8, t))):
-                starts.add(t)
+            index = bisect.bisect_right(known, ins.vram)
+            elsewhere = (
+                not known[index - 1]
+                <= target
+                < (known[index] if index < len(known) else self.text.stop)
+            )
+            if elsewhere or all(x.isNop() for x in self.span(range(ins.vram + 8, target))):
+                starts.add(target)
         return tuple(sorted(starts))
 
-    def _run_start(self, va: int) -> int | None:
-        """Where the straight run of code holding `va` starts, or None if a branch enters it."""
-        a = va
-        while a - 4 >= self.text.start and not (
-            a - 8 >= self.text.start and _ends_flow(self.at(a - 8))
+    def _run_start(self, address: int) -> int | None:
+        """Where the straight run of code holding `address` starts, or None if a branch enters
+        it."""
+        cursor = address
+        while cursor - 4 >= self.text.start and not (
+            cursor - 8 >= self.text.start and _ends_flow(self.instruction_at(cursor - 8))
         ):
-            if a in self._branch_targets:
+            if cursor in self._branch_targets:
                 return None
-            a -= 4
-        while a < va and self.at(a).isNop():
-            a += 4
-        return None if a in self._branch_targets else a
+            cursor -= 4
+        while cursor < address and self.instruction_at(cursor).isNop():
+            cursor += 4
+        return None if cursor in self._branch_targets else cursor
 
-    def function(self, va: int) -> range:
-        """From the entry at or before `va` to the next entry."""
-        self.at(va)
-        i = bisect.bisect_right(self.entries, va)
-        stop = self.entries[i] if i < len(self.entries) else self.text.stop
-        return range(self.entries[i - 1], stop)
+    def function(self, address: int) -> range:
+        """From the entry at or before `address` to the next entry."""
+        self.instruction_at(address)
+        index = bisect.bisect_right(self.entries, address)
+        stop = self.entries[index] if index < len(self.entries) else self.text.stop
+        return range(self.entries[index - 1], stop)
 
     @cached_property
     def functions(self) -> tuple[range, ...]:
-        e = self.entries
-        return tuple(range(a, b) for a, b in zip(e, (*e[1:], self.text.stop), strict=True))
+        starts = self.entries
+        return tuple(
+            range(start, stop)
+            for start, stop in zip(starts, (*starts[1:], self.text.stop), strict=True)
+        )
 
     # --- lui/lo pairs and jump tables, as spimdisasm finds them ---
 
@@ -234,9 +251,12 @@ class Code:
     def _tracked(self) -> tuple[tuple[Pair, ...], dict[int, int]]:
         pairs: dict[tuple[int, int], int] = {}
         tables: dict[int, int] = {}
-        for fn in self.functions:
-            _Walk(self, fn, pairs, tables).run()
-        found = (Pair(hi, lo, value) for (hi, lo), value in pairs.items())
+        for function_range in self.functions:
+            _Walk(self, function_range, pairs, tables).run()
+        found = (
+            Pair(lui_address, low_address, value)
+            for (lui_address, low_address), value in pairs.items()
+        )
         return tuple(sorted(found, key=lambda p: (p.lo, p.hi))), tables
 
     @property
@@ -246,48 +266,49 @@ class Code:
 
     @cached_property
     def switches(self) -> dict[int, Switch]:
-        """Every jump-table dispatch, by its `jr`."""
+        """Every jump-table dispatch, by its `jump_address`."""
         out = {}
-        for jr, table in self._tracked[1].items():
-            out[jr] = self._switch(jr, table)
+        for jump_address, table in self._tracked[1].items():
+            out[jump_address] = self._switch(jump_address, table)
         return out
 
-    def switch(self, jr: int) -> Switch | None:
-        return self.switches.get(jr)
+    def switch(self, jump_address: int) -> Switch | None:
+        return self.switches.get(jump_address)
 
-    def _switch(self, jr: int, table: int) -> Switch:
+    def _switch(self, jump_address: int, table: int) -> Switch:
         """Without a bound check, the table runs while its entries stay in the function."""
-        count, first, operand = self._bound(jr)
-        fn, targets = self.function(jr), list[int]()
+        count, first, operand = self._bound(jump_address)
+        function_range, targets = self.function(jump_address), list[int]()
         while count is None or len(targets) < count:
             try:
                 target = self.mem.u32(table + 4 * len(targets))
             except Unmapped:
                 break
-            if count is None and target not in fn:
+            if count is None and target not in function_range:
                 break
             targets.append(target)
-        return Switch(jr, table, tuple(targets), first, operand)
+        return Switch(jump_address, table, tuple(targets), first, operand)
 
-    def _bound(self, jr: int) -> tuple[int | None, int, Instruction | None]:
+    def _bound(self, jump_address: int) -> tuple[int | None, int, Instruction | None]:
         """(case count, first case, operand) from the `sltiu` that guards the table index:
-        the one on the index that the dispatch shifts, else the nearest before the `jr`."""
-        shift = self._shift(jr)
+        the one on the index that the dispatch shifts, else the nearest before the
+        `jump_address`."""
+        shift = self._shift(jump_address)
         check = None
         if shift is not None:
             index = shift.rt
             check = self._search(shift.vram, index, lambda i: _bound_check(i, index))
         if check is None:
-            check = self._search(jr, None, lambda i: _bound_check(i, None))
+            check = self._search(jump_address, None, lambda i: _bound_check(i, None))
         if check is None:
             return None, 0, None
         first, reg = 0, check.rs
         operand = self._unique(check.vram, reg, self._into_branches)
         while operand is not None:
-            u = operand.uniqueId
-            if u in (InstrId.cpu_addiu, InstrId.cpu_andi) and operand.rs != Gpr.zero:
+            unique_id = operand.uniqueId
+            if unique_id in (InstrId.cpu_addiu, InstrId.cpu_andi) and operand.rs != Gpr.zero:
                 reg = operand.rs
-                if u == InstrId.cpu_addiu:
+                if unique_id == InstrId.cpu_addiu:
                     first -= operand.getProcessedImmediate()
             elif (moved := move_source(operand)) is not None:
                 reg = moved
@@ -296,10 +317,10 @@ class Code:
             operand = self._unique(operand.vram, reg, self._into_branches)
         return check.getProcessedImmediate(), first, operand
 
-    def _shift(self, jr: int) -> Instruction | None:
+    def _shift(self, jump_address: int) -> Instruction | None:
         """The `sll t, index, 2` of the dispatch `lw t, 0(table + t); jr t`."""
         into = self._into_branches
-        load = self._unique(jr, self.at(jr).rs, into)
+        load = self._unique(jump_address, self.instruction_at(jump_address).rs, into)
         if load is None or not load.doesLoad():
             return None
         add = self._unique(load.vram, load.rs, into)
@@ -317,7 +338,7 @@ class Code:
         """The first instruction satisfying `match` on some path back from `site`, on which
         nothing writes `reg` in between."""
         found, _ = self._back(site, reg, match, self._into_branches)
-        return next((i for i in found if match(i)), None)
+        return next((instruction for instruction in found if match(instruction)), None)
 
     # --- data flow backwards from a site ---
 
@@ -333,10 +354,10 @@ class Code:
     @cached_property
     def _into(self) -> dict[int, list[int]]:
         """Branch, jump and jump-table sites by target."""
-        out = {t: list(sites) for t, sites in self._into_branches.items()}
-        for s in self.switches.values():
-            for t in dict.fromkeys(s.targets):
-                out.setdefault(t, []).append(s.jr)
+        out = {target: list(sites) for target, sites in self._into_branches.items()}
+        for switch in self.switches.values():
+            for target in dict.fromkeys(switch.targets):
+                out.setdefault(target, []).append(switch.jr)
         return out
 
     @cached_property
@@ -359,26 +380,41 @@ class Code:
         def hit(ins: Instruction) -> bool:
             return (reg is not None and writes(ins, reg)) or (match is not None and match(ins))
 
-        fn = self.function(site)
-        if self.at(site).isJump() and site + 4 in fn and hit(self.at(site + 4)):
-            return [self.at(site + 4)], False
+        function_range = self.function(site)
+        if (
+            self.instruction_at(site).isJump()
+            and site + 4 in function_range
+            and hit(self.instruction_at(site + 4))
+        ):
+            return [self.instruction_at(site + 4)], False
         found: dict[int, Instruction] = {}
         open_ = False
         todo, seen = [site], {site}
         while todo:
-            a = todo.pop()
-            open_ |= a == fn.start
-            paths = [([b + 4, b], b) for b in into.get(a, ()) if b in fn]
-            owner = self.at(a - 8) if a - 8 >= fn.start else None
+            address = todo.pop()
+            open_ |= address == function_range.start
+            paths = [
+                ([source + 4, source], source)
+                for source in into.get(address, ())
+                if source in function_range
+            ]
+            owner = (
+                self.instruction_at(address - 8) if address - 8 >= function_range.start else None
+            )
             if owner is None or not owner.hasDelaySlot():
-                if a - 4 >= fn.start:
-                    paths.append(([a - 4], a - 4))
+                if address - 4 >= function_range.start:
+                    paths.append(([address - 4], address - 4))
             elif owner.doesLink() and reg in CALL_CLOBBERS:
                 found[owner.vram] = owner
             elif not _ends_flow(owner):
-                paths.append(([a - 8] if owner.isBranchLikely() else [a - 4, a - 8], a - 8))
+                paths.append(
+                    (
+                        [address - 8] if owner.isBranchLikely() else [address - 4, address - 8],
+                        address - 8,
+                    )
+                )
             for ran, back in paths:
-                for ins in map(self.at, ran):
+                for ins in map(self.instruction_at, ran):
                     if hit(ins):
                         found[ins.vram] = ins
                         break
@@ -402,7 +438,7 @@ class Code:
     def table(self, site: int) -> int | None:
         """The literal address the load or store at `site` reads from, or for `off(table +
         index)` the table's: what `lw v0, 0(v0)` after `addu v0, table, index` indexes."""
-        ins = self.at(site)
+        ins = self.instruction_at(site)
         offset = ins.getProcessedImmediate()
         base = self.constant(site, ins.rs)
         if base is None:
@@ -433,19 +469,19 @@ class Code:
         return values.pop() if len(values) == 1 and not open_ else None
 
     def _value(self, ins: Instruction) -> int | None:
-        u, at = ins.uniqueId, ins.vram
-        if u == InstrId.cpu_lui:
+        unique_id, address = ins.uniqueId, ins.vram
+        if unique_id == InstrId.cpu_lui:
             return (ins.getProcessedImmediate() << 16) & _MASK
-        if u in (InstrId.cpu_addiu, InstrId.cpu_ori):
-            base = self.constant(at, ins.rs)
+        if unique_id in (InstrId.cpu_addiu, InstrId.cpu_ori):
+            base = self.constant(address, ins.rs)
             if base is None:
                 return None
             imm = ins.getProcessedImmediate()
-            return (base | imm) if u == InstrId.cpu_ori else (base + imm) & _MASK
+            return (base | imm) if unique_id == InstrId.cpu_ori else (base + imm) & _MASK
         if (moved := move_source(ins)) is not None:
-            return self.constant(at, moved)
-        if u == InstrId.cpu_mtc1:
-            return self.constant(at, ins.rt)
+            return self.constant(address, moved)
+        if unique_id == InstrId.cpu_mtc1:
+            return self.constant(address, ins.rt)
         return None
 
     # --- calls ---
@@ -454,28 +490,39 @@ class Code:
     def calls(self) -> tuple[Call, ...]:
         out = []
         for ins in self._ins:
-            u, site = ins.uniqueId, ins.vram
-            if u == InstrId.cpu_jal:
+            unique_id, site = ins.uniqueId, ins.vram
+            if unique_id == InstrId.cpu_jal:
                 out.append(Call(site, ins.getInstrIndexAsVram()))
-            elif u == InstrId.cpu_j:
+            elif unique_id == InstrId.cpu_j:
                 target = ins.getInstrIndexAsVram()
                 if target not in self.function(site):
                     out.append(Call(site, target, link=False))
-            elif u == InstrId.cpu_jalr or (u == InstrId.cpu_jr and not ins.isReturn()):
+            elif unique_id == InstrId.cpu_jalr or (
+                unique_id == InstrId.cpu_jr and not ins.isReturn()
+            ):
                 if site in self.switches:
                     continue
                 reg = ins.rs
                 out.append(
-                    Call(site, self.constant(site, reg), self._slot(site, reg), u != InstrId.cpu_jr)
+                    Call(
+                        site,
+                        self.constant(site, reg),
+                        self._slot(site, reg),
+                        unique_id != InstrId.cpu_jr,
+                    )
                 )
         return tuple(out)
 
     def _slot(self, site: int, reg: Register) -> int | None:
         """`lw reg, slot(vptr)` with vptr from `lw vptr, 0(object)`, on every path."""
         loads, open_ = self._back(site, reg, None, self._into)
-        if open_ or not loads or any(i.uniqueId != InstrId.cpu_lw for i in loads):
+        if (
+            open_
+            or not loads
+            or any(instruction.uniqueId != InstrId.cpu_lw for instruction in loads)
+        ):
             return None
-        slots = {i.getProcessedImmediate() for i in loads}
+        slots = {instruction.getProcessedImmediate() for instruction in loads}
         if len(slots) != 1:
             return None
         for load in loads:
@@ -483,7 +530,10 @@ class Code:
             if (
                 open_
                 or not vptrs
-                or any(v.uniqueId != InstrId.cpu_lw or v.getProcessedImmediate() for v in vptrs)
+                or any(
+                    load.uniqueId != InstrId.cpu_lw or load.getProcessedImmediate()
+                    for load in vptrs
+                )
             ):
                 return None
         return int(slots.pop())
@@ -491,9 +541,9 @@ class Code:
     @cached_property
     def _callers(self) -> dict[int, list[int]]:
         out: dict[int, list[int]] = {}
-        for c in self.calls:
-            if c.target is not None:
-                out.setdefault(c.target, []).append(c.site)
+        for call in self.calls:
+            if call.target is not None:
+                out.setdefault(call.target, []).append(call.site)
         return out
 
     def callers(self, target: int) -> list[int]:
@@ -514,9 +564,13 @@ class _Walk:
     into every branch target, each with the registers as they were at the branch."""
 
     def __init__(
-        self, code: Code, fn: range, pairs: dict[tuple[int, int], int], tables: dict[int, int]
+        self,
+        code: Code,
+        function_range: range,
+        pairs: dict[tuple[int, int], int],
+        tables: dict[int, int],
     ) -> None:
-        self.code, self.fn, self.pairs, self.tables = code, fn, pairs, tables
+        self.code, self.fn, self.pairs, self.tables = code, function_range, pairs, tables
         self.luis: dict[int, Instruction] = {}
         self.taken: set[tuple[int, bool]] = set()
 
@@ -547,26 +601,34 @@ class _Walk:
         stack: list[_Frame] = []
         self.enter(stack, ins, prev, outer, likely)
         while stack:
-            f = stack[-1]
-            if f.resumed:
-                came, landed = self.code.at(f.at - 4), self.code.at(f.at)
+            frame = stack[-1]
+            if frame.resumed:
+                came, landed = (
+                    self.code.instruction_at(frame.at - 4),
+                    self.code.instruction_at(frame.at),
+                )
                 if came.isUnconditionalBranch() or (came.isJump() and not came.doesLink()):
                     stack.pop()
                     continue
-                f.tracker.unsetRegistersAfterFuncCall(landed, came)
-                f.at += 4
-                f.resumed = False
-            if f.at >= self.fn.stop:
+                frame.tracker.unsetRegistersAfterFuncCall(landed, came)
+                frame.at += 4
+                frame.resumed = False
+            if frame.at >= self.fn.stop:
                 stack.pop()
                 continue
-            first = f.at - 4 < self.code.text.start
-            before, target = None if first else self.code.at(f.at - 4), self.code.at(f.at)
-            self.process(f.tracker, target, before)
+            first = frame.at - 4 < self.code.text.start
+            before, target = (
+                None if first else self.code.instruction_at(frame.at - 4),
+                self.code.instruction_at(frame.at),
+            )
+            self.process(frame.tracker, target, before)
             if before is None:
-                f.at += 4
+                frame.at += 4
                 continue
-            f.resumed = True
-            self.enter(stack, target, before, f.tracker, f.likely or before.isBranchLikely())
+            frame.resumed = True
+            self.enter(
+                stack, target, before, frame.tracker, frame.likely or before.isBranchLikely()
+            )
 
     def enter(
         self,
@@ -591,42 +653,44 @@ class _Walk:
     def process(
         self, tracker: RegistersTracker, ins: Instruction, prev: Instruction | None
     ) -> None:
-        va = ins.vram
+        address = ins.vram
         if ins.isBranch() or ins.isUnconditionalBranch():
-            tracker.processBranch(ins, va)
+            tracker.processBranch(ins, address)
         elif ins.isJumpWithAddress():
             pass
         elif ins.hasOperandAlias(OperandType.cpu_immediate):
-            self.symbol(tracker, ins, prev, va)
+            self.symbol(tracker, ins, prev, address)
         elif ins.isJumptableJump():
-            jr = tracker.getJrRegData(ins)
-            if jr.hasInfo() and not jr.checkedForBranching():
-                self.tables.setdefault(va, jr.address())
-        tracker.overwriteRegisters(ins, va)
+            jump_register = tracker.getJrRegData(ins)
+            if jump_register.hasInfo() and not jump_register.checkedForBranching():
+                self.tables.setdefault(address, jump_register.address())
+        tracker.overwriteRegisters(ins, address)
 
     def symbol(
-        self, tracker: RegistersTracker, ins: Instruction, prev: Instruction | None, va: int
+        self, tracker: RegistersTracker, ins: Instruction, prev: Instruction | None, address: int
     ) -> None:
         if ins.canBeHi():
             if prev is None:
-                tracker.processLui(ins, va)
+                tracker.processLui(ins, address)
             else:
-                tracker.processLui(ins, va, prev)
-            self.luis[va] = ins
+                tracker.processLui(ins, address, prev)
+            self.luis[address] = ins
             return
         if not ins.canBeLo():
             return
         if ins.isUnsigned():
-            hi = tracker.getLuiOffsetForConstant(ins)
-            if hi is None or hi not in self.luis:
+            lui_address = tracker.getLuiOffsetForConstant(ins)
+            if lui_address is None or lui_address not in self.luis:
                 return
-            value = (self.luis[hi].getProcessedImmediate() << 16) | ins.getProcessedImmediate()
-            self.pairs[(hi, va)] = value
-            tracker.processConstant(ins, value, va)
+            value = (
+                self.luis[lui_address].getProcessedImmediate() << 16
+            ) | ins.getProcessedImmediate()
+            self.pairs[(lui_address, address)] = value
+            tracker.processConstant(ins, value, address)
             return
-        info = tracker.preprocessLoAndGetInfo(ins, va)
+        info = tracker.preprocessLoAndGetInfo(ins, address)
         if not info.shouldProcess or info.isGpRel or info.isGpGot:
             return
         value = (info.value + ins.getProcessedImmediate()) & _MASK
-        self.pairs[(info.instrOffset, va)] = value
-        tracker.processLo(ins, value, va)
+        self.pairs[(info.instrOffset, address)] = value
+        tracker.processLo(ins, value, address)

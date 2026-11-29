@@ -22,20 +22,26 @@ def test_write_inject_bytes(tmp_path):
     assert path == str(tmp_path / "file_06185.bin")
     assert (tmp_path / "file_06185.bin").read_bytes() == b"new" * 9
     assert (tmp_path / "file_06185.bin.orig").read_bytes() == b"old" * 9
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["file_06185.bin", "file_06185.bin.orig"]
+    assert sorted(child.name for child in tmp_path.iterdir()) == [
+        "file_06185.bin",
+        "file_06185.bin.orig",
+    ]
 
 
 def test_write_relocate_bytes(tmp_path):
-    d = tmp_path / "made"
-    path = inject.write_relocate_bytes(b"grown", 6185, str(d))
-    assert path == str(d / "file_06185_grown.bin")
-    assert [p.name for p in d.iterdir()] == ["file_06185_grown.bin"]
+    folder = tmp_path / "made"
+    path = inject.write_relocate_bytes(b"grown", 6185, str(folder))
+    assert path == str(folder / "file_06185_grown.bin")
+    assert [child.name for child in folder.iterdir()] == ["file_06185_grown.bin"]
 
 
 def test_named(tmp_path):
     path = inject.write_relocate_bytes(b"grown", 6185, tmp_path, orig=b"o", name="zinogre.bin")
     assert path == str(tmp_path / "zinogre.bin")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["file_06185.bin.orig", "zinogre.bin"]
+    assert sorted(child.name for child in tmp_path.iterdir()) == [
+        "file_06185.bin.orig",
+        "zinogre.bin",
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -46,8 +52,11 @@ def _no_env(monkeypatch):
 
 def test_default_inject_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "none"), str(tmp_path)))
-    d = inject.default_inject_dir()
-    assert d == str(tmp_path / inject.INJECT_SUBDIR) and (tmp_path / inject.INJECT_SUBDIR).is_dir()
+    folder = inject.default_inject_dir()
+    assert (
+        folder == str(tmp_path / inject.INJECT_SUBDIR)
+        and (tmp_path / inject.INJECT_SUBDIR).is_dir()
+    )
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "none"),))
     with pytest.raises(FileNotFoundError):
         inject.default_inject_dir()
@@ -63,9 +72,9 @@ def test_default_mods_dir(tmp_path, monkeypatch):
 
 
 def test_memstick_override(tmp_path, monkeypatch):
-    found, env, given = (tmp_path / n for n in ("found", "env", "given"))
-    for d in (found, env / "PSP", given):
-        d.mkdir(parents=True)
+    found, env, given = (tmp_path / name for name in ("found", "env", "given"))
+    for folder in (found, env / "PSP", given):
+        folder.mkdir(parents=True)
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(found),))
     assert inject.memstick() == found == inject.detect()
     monkeypatch.setenv(inject.MEMSTICK_ENV, str(env))

@@ -25,27 +25,27 @@ SP = 0x3F000
 def stub(host_lib: Callable[..., ctypes.CDLL]) -> list[int]:
     lib = host_lib("src/core/joint_fix.cpp")
     out = (ctypes.c_uint32 * 16)()
-    n = lib.mhfu_joint_fix_emit(out, 16, ctypes.c_uint32(SKEL_WORD))
-    assert n > 0
-    return list(out[:n])
+    word_count = lib.mhfu_joint_fix_emit(out, 16, ctypes.c_uint32(SKEL_WORD))
+    assert word_count > 0
+    return list(out[:word_count])
 
 
 def _run(mips: Any, words: list[int], passed_magic: int, skel: int) -> tuple[int, int]:
     """Runs the stub with a2 = PASSED to the resume point; returns (s2, s4)."""
-    m = mips()
-    m.uc.mem_map(RESUME & ~0xFFF, 0x1000)
-    m.write(STUB, words)
-    m.write(SKEL_WORD, [skel])
-    m.write(PASSED, [passed_magic])
-    m.write(RELOCATED, [MAGIC])
+    machine = mips()
+    machine.uc.mem_map(RESUME & ~0xFFF, 0x1000)
+    machine.write(STUB, words)
+    machine.write(SKEL_WORD, [skel])
+    machine.write(PASSED, [passed_magic])
+    machine.write(RELOCATED, [MAGIC])
     for reg, value in (("a2", PASSED), ("a1", PASSED + BONES), ("s4", PASSED + BONES)):
-        m.set_reg(reg, value)
-    m.set_reg("sp", SP)
+        machine.set_reg(reg, value)
+    machine.set_reg("sp", SP)
     stores: list[int] = []
-    m.uc.hook_add(UC_HOOK_MEM_WRITE, lambda _uc, _a, addr, *_: stores.append(addr))
-    m.run(STUB, RESUME, count=64)
-    assert not stores and m.reg("sp") == SP, "the stub is frame-free"
-    return m.reg("s2"), m.reg("s4")
+    machine.uc.hook_add(UC_HOOK_MEM_WRITE, lambda _uc, _a, addr, *_: stores.append(addr))
+    machine.run(STUB, RESUME, count=64)
+    assert not stores and machine.reg("sp") == SP, "the stub is frame-free"
+    return machine.reg("s2"), machine.reg("s4")
 
 
 def test_valid_skeleton_passes_through(mips: Any, stub: list[int]) -> None:
@@ -61,6 +61,6 @@ def test_no_skeleton_passes_through(mips: Any, stub: list[int]) -> None:
 
 
 def test_branchless(stub: list[int]) -> None:
-    ins = [decode(w, STUB + 4 * i) for i, w in enumerate(stub)]
-    assert not any(i.isBranch() for i in ins)
+    ins = [decode(word, STUB + 4 * index) for index, word in enumerate(stub)]
+    assert not any(instruction.isBranch() for instruction in ins)
     assert ins[-2].isJumpWithAddress() and ins[-2].getInstrIndexAsVram() == RESUME

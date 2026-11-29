@@ -20,113 +20,119 @@ from mhfu_studio.shell.overlay import Recorder
 from mhfu_studio.shell.workspace import Gesture
 
 VIEW = (320, 240)
-Pt = tuple[float, float]
+ScreenPoint = tuple[float, float]
 
 
-def ev(kind: str, at: Pt, mods: Mod = Mod.NONE) -> Pointer:
+def pointer_event(kind: str, position: ScreenPoint, mods: Mod = Mod.NONE) -> Pointer:
     held = Button.LEFT if kind in ("press", "move") else Button.NONE
     changed = Button.NONE if kind == "move" else Button.LEFT
-    return Pointer(kind, at[0], at[1], VIEW, button=changed, buttons=held, mods=mods)  # type: ignore[arg-type]
+    return Pointer(kind, position[0], position[1], VIEW, button=changed, buttons=held, mods=mods)  # type: ignore[arg-type]
 
 
-def ring(ws: MonsterWorkspace, deg: float) -> Pt:
+def ring(workspace: MonsterWorkspace, deg: float) -> ScreenPoint:
     """The point of the ring `deg` degrees round, on screen."""
-    assert ws.vp is not None
-    p = heading(deg) * ws.turn._radius()
-    x, y, _ = ws.vp.camera.project(p, VIEW)[0]
+    assert workspace.vp is not None
+    point = heading(deg) * workspace.turn._radius()
+    x, y, _ = workspace.vp.camera.project(point, VIEW)[0]
     return float(x), float(y)
 
 
-def drag_to(ws: MonsterWorkspace, deg: float, mods: Mod = Mod.NONE) -> list[Gesture]:
-    a = ws.turn.handle(VIEW)
-    assert a is not None
-    got = [ws.pointer(ev("press", a, mods))]
-    got.append(ws.pointer(ev("move", ring(ws, deg / 2), mods)))
-    got.append(ws.pointer(ev("move", ring(ws, deg), mods)))
-    got.append(ws.pointer(ev("release", ring(ws, deg), mods)))
+def drag_to(workspace: MonsterWorkspace, deg: float, mods: Mod = Mod.NONE) -> list[Gesture]:
+    handle = workspace.turn.handle(VIEW)
+    assert handle is not None
+    got = [workspace.pointer(pointer_event("press", handle, mods))]
+    got.append(workspace.pointer(pointer_event("move", ring(workspace, deg / 2), mods)))
+    got.append(workspace.pointer(pointer_event("move", ring(workspace, deg), mods)))
+    got.append(workspace.pointer(pointer_event("release", ring(workspace, deg), mods)))
     return got
 
 
-def facing(ws: MonsterWorkspace) -> float:
+def facing(workspace: MonsterWorkspace) -> float:
     """Degrees the drawn skeleton is turned about y from the clip's own pose, at the playhead."""
-    vp = ws.vp
-    assert vp is not None and vp.actor is not None and vp.clip is not None
-    sc = vp.actor.scene
-    drawn = vp.actor.skeleton.positions[:, [0, 2]]
-    own = sc.world(*sc.curves(vp.clip).at(vp.frame))[:, [0, 2], 3]
-    a, b = own - own.mean(0), drawn - drawn.mean(0)
-    cross = float(np.sum(a[:, 1] * b[:, 0] - a[:, 0] * b[:, 1]))
-    return math.degrees(math.atan2(cross, float(np.sum(a * b))))
+    viewport = workspace.vp
+    assert viewport is not None and viewport.actor is not None and viewport.clip is not None
+    scene = viewport.actor.scene
+    drawn = viewport.actor.skeleton.positions[:, [0, 2]]
+    own = scene.world(*scene.curves(viewport.clip).pose(viewport.frame))[:, [0, 2], 3]
+    own_centred, drawn_centred = own - own.mean(0), drawn - drawn.mean(0)
+    cross = float(
+        np.sum(own_centred[:, 1] * drawn_centred[:, 0] - own_centred[:, 0] * drawn_centred[:, 1])
+    )
+    return math.degrees(math.atan2(cross, float(np.sum(own_centred * drawn_centred))))
 
 
 def test_drag_to_90_sets_the_clip_turn(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(1)
-    t = ws.turn.target()
-    assert t is not None and t.end == 0.0 and t.writes == "clip"
-    assert drag_to(ws, 90.0) == [Gesture.ALL] * 4
-    assert ws.manifest is not None and ws.manifest.clips["walk"].turn == 90.0
-    assert ws.vp is not None and ws.vp.clip is not None
-    ws.seek(ws.vp.clip.frames)
-    assert facing(ws) == pytest.approx(90.0, abs=1.0)
-    ws.seek(0.0)
-    assert facing(ws) == pytest.approx(0.0, abs=1.0)
-    assert ws.doc is not None
-    ws.doc.undo()
-    ws.refresh()
-    assert ws.manifest.clips["walk"].turn is None and not ws.doc.can_undo(), "one step"
+    workspace = carried
+    workspace.play_slot(1)
+    target = workspace.turn.target()
+    assert target is not None and target.end == 0.0 and target.writes == "clip"
+    assert drag_to(workspace, 90.0) == [Gesture.ALL] * 4
+    assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn == 90.0
+    assert workspace.vp is not None and workspace.vp.clip is not None
+    workspace.seek(workspace.vp.clip.frames)
+    assert facing(workspace) == pytest.approx(90.0, abs=1.0)
+    workspace.seek(0.0)
+    assert facing(workspace) == pytest.approx(0.0, abs=1.0)
+    assert workspace.doc is not None
+    workspace.doc.undo()
+    workspace.refresh()
+    assert workspace.manifest.clips["walk"].turn is None and not workspace.doc.can_undo(), (
+        "one step"
+    )
 
 
 def test_the_handle_shows_its_number(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(1)
-    a = ws.turn.handle(VIEW)
-    assert a is not None
-    ws.pointer(ev("press", a))
-    ws.pointer(ev("move", ring(ws, -45.0)))
+    workspace = carried
+    workspace.play_slot(1)
+    handle = workspace.turn.handle(VIEW)
+    assert handle is not None
+    workspace.pointer(pointer_event("press", handle))
+    workspace.pointer(pointer_event("move", ring(workspace, -45.0)))
     rec = Recorder(VIEW)
-    ws.paint(rec)
+    workspace.paint(rec)
     assert "-45°" in rec.texts(), "the number follows the drag"
-    assert ws.manifest is not None and ws.manifest.clips["walk"].turn is None, "nothing yet"
-    assert ws.key(Key("Escape")) and ws.turn.dragged is None
-    ws.pointer(ev("release", ring(ws, -45.0)))
-    assert ws.manifest.clips["walk"].turn is None
+    assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn is None, (
+        "nothing yet"
+    )
+    assert workspace.key(Key("Escape")) and workspace.turn.dragged is None
+    workspace.pointer(pointer_event("release", ring(workspace, -45.0)))
+    assert workspace.manifest.clips["walk"].turn is None
 
 
 def test_shift_snaps_and_past_half_a_turn(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(1)
-    a = ws.turn.handle(VIEW)
-    assert a is not None
-    ws.pointer(ev("press", a, Mod.SHIFT))
+    workspace = carried
+    workspace.play_slot(1)
+    handle = workspace.turn.handle(VIEW)
+    assert handle is not None
+    workspace.pointer(pointer_event("press", handle, Mod.SHIFT))
     for deg in (60.0, 120.0, 170.0, 230.0):
-        ws.pointer(ev("move", ring(ws, deg), Mod.SHIFT))
-    ws.pointer(ev("release", ring(ws, 233.0), Mod.SHIFT))
-    assert ws.manifest is not None and ws.manifest.clips["walk"].turn == 225.0
+        workspace.pointer(pointer_event("move", ring(workspace, deg), Mod.SHIFT))
+    workspace.pointer(pointer_event("release", ring(workspace, 233.0), Mod.SHIFT))
+    assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn == 225.0
 
 
 def test_an_unnamed_clip_is_named(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(2)
-    drag_to(ws, -30.0)
-    m = ws.manifest
-    assert m is not None and m.clips["clip_02"].turn == -30.0
+    workspace = carried
+    workspace.play_slot(2)
+    drag_to(workspace, -30.0)
+    port_manifest = workspace.manifest
+    assert port_manifest is not None and port_manifest.clips["clip_02"].turn == -30.0
 
 
 def test_a_fixed_steer_is_dragged(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(1)
-    ws.new_move("stamp")
-    ws.set_steer(turn="fixed")
-    t = ws.turn.target()
-    assert t is not None and t.writes == "steer" and t.end == 0.0
-    drag_to(ws, 90.0)
-    mv = ws.own_move()
-    assert mv is not None and mv.steer == Steer("fixed", angle=90.0, frames=5)
-    assert ws.manifest is not None and ws.manifest.clips["walk"].turn is None
-    assert ws.vp is not None
-    ws.seek(10.0)
-    assert facing(ws) == pytest.approx(90.0, abs=1.0)
+    workspace = carried
+    workspace.play_slot(1)
+    workspace.new_move("stamp")
+    workspace.set_steer(turn="fixed")
+    target = workspace.turn.target()
+    assert target is not None and target.writes == "steer" and target.end == 0.0
+    drag_to(workspace, 90.0)
+    move = workspace.own_move()
+    assert move is not None and move.steer == Steer("fixed", angle=90.0, frames=5)
+    assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn is None
+    assert workspace.vp is not None
+    workspace.seek(10.0)
+    assert facing(workspace) == pytest.approx(90.0, abs=1.0)
 
 
 @pytest.mark.parametrize(
@@ -136,60 +142,62 @@ def test_a_fixed_steer_is_dragged(carried: MonsterWorkspace) -> None:
 def test_other_steers_show_and_refuse(
     carried: MonsterWorkspace, turn: str, end: float | None, text: str
 ) -> None:
-    ws = carried
-    ws.play_slot(1)
-    ws.new_move("stamp")
-    ws.set_steer(turn=turn)
-    t = ws.turn.target()
-    assert t is not None and t.end == end and t.writes is None and text in t.text
+    workspace = carried
+    workspace.play_slot(1)
+    workspace.new_move("stamp")
+    workspace.set_steer(turn=turn)
+    target = workspace.turn.target()
+    assert (
+        target is not None and target.end == end and target.writes is None and text in target.text
+    )
     rec = Recorder(VIEW)
-    ws.paint(rec)
-    assert any(text in s for s in rec.texts())
+    workspace.paint(rec)
+    assert any(text in line_text for line_text in rec.texts())
     if end is not None:
-        drag_to(ws, 40.0)
-        assert "nothing to drag" in ws.message
+        drag_to(workspace, 40.0)
+        assert "nothing to drag" in workspace.message
 
 
 def test_an_aim_steer_is_labelled_as_one(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(1)
-    ws.new_move("stamp")
-    mv = ws.own_move()
-    assert mv is not None
-    mv.steer, mv.code_turn = Steer("aim"), [0, 4096, 8192]
-    t = ws.turn.target()
-    assert t is not None and t.end is None and t.writes is None
-    assert "aim" in t.text and "target" in t.text and "away" not in t.text
+    workspace = carried
+    workspace.play_slot(1)
+    workspace.new_move("stamp")
+    move = workspace.own_move()
+    assert move is not None
+    move.steer, move.code_turn = Steer("aim"), [0, 4096, 8192]
+    target = workspace.turn.target()
+    assert target is not None and target.end is None and target.writes is None
+    assert "aim" in target.text and "target" in target.text and "away" not in target.text
 
 
 def test_t_hides_it(carried: MonsterWorkspace) -> None:
-    ws = carried
-    ws.play_slot(1)
-    assert ws.turn.target() is not None and "set the turn" in ws.hint()
-    assert ws.key(Key("T")) and ws.turn.target() is None
+    workspace = carried
+    workspace.play_slot(1)
+    assert workspace.turn.target() is not None and "set the turn" in workspace.hint()
+    assert workspace.key(Key("T")) and workspace.turn.target() is None
     rec = Recorder(VIEW)
-    ws.paint(rec)
+    workspace.paint(rec)
     assert not rec.calls
-    assert ws.key(Key("T")) and ws.turn.target() is not None
+    assert workspace.key(Key("T")) and workspace.turn.target() is not None
 
 
-def test_zinogre_turn_left_by_90(gl: object, games: Data, zinogre_toml: Path) -> None:
+def test_zinogre_turn_left_by_90(gl_context: object, games: Data, zinogre_toml: Path) -> None:
     """The owner's case: turn_left carries no turn in its data; the gizmo gives it one."""
-    ws = MonsterWorkspace(games)
-    ws.intel_cache[75] = None
-    ws.setup(gl)  # type: ignore[arg-type]
+    workspace = MonsterWorkspace(games)
+    workspace.intel_cache[75] = None
+    workspace.setup(gl_context)  # type: ignore[arg-type]
     try:
-        ws.open(zinogre_toml)
-        ws.play_source(9)
-        ws.name_buf, ws.label_buf = "turn_left", "turning left in standing position"
-        ws.label()
-        assert ws.vp is not None and ws.vp.clip is not None
-        ws.vp.camera.frame(ws.vp.bounds()).look("three")
-        drag_to(ws, 90.0)
-        assert ws.manifest is not None and ws.manifest.clips["turn_left"].turn == 90.0
-        ws.seek(ws.vp.clip.frames)
-        assert facing(ws) == pytest.approx(90.0, abs=1.0)
-        assert ws.doc is not None
-        assert manifest.load(ws.doc.save()).clips["turn_left"].turn == 90.0
+        workspace.open(zinogre_toml)
+        workspace.play_source(9)
+        workspace.name_buf, workspace.label_buf = "turn_left", "turning left in standing position"
+        workspace.label()
+        assert workspace.vp is not None and workspace.vp.clip is not None
+        workspace.vp.camera.frame(workspace.vp.bounds()).look("three")
+        drag_to(workspace, 90.0)
+        assert workspace.manifest is not None and workspace.manifest.clips["turn_left"].turn == 90.0
+        workspace.seek(workspace.vp.clip.frames)
+        assert facing(workspace) == pytest.approx(90.0, abs=1.0)
+        assert workspace.doc is not None
+        assert manifest.load(workspace.doc.save()).clips["turn_left"].turn == 90.0
     finally:
-        ws.close()
+        workspace.close()

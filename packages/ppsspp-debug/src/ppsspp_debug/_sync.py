@@ -187,7 +187,7 @@ class Client:
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
-        tb: TracebackType | None,
+        exc_traceback: TracebackType | None,
     ) -> None:
         self.close()
 
@@ -222,8 +222,8 @@ class Client:
         value = self._loop.run(acm.__aenter__())
         try:
             yield value
-        except BaseException as e:
-            if not self._loop.run(acm.__aexit__(type(e), e, e.__traceback__)):
+        except BaseException as error:
+            if not self._loop.run(acm.__aexit__(type(error), error, error.__traceback__)):
                 raise
         else:
             self._loop.run(acm.__aexit__(None, None, None))

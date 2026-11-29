@@ -45,13 +45,13 @@ class Ends:
     def __init__(self, ids: tuple[int, ...], first: fk.Floats, last: fk.Floats) -> None:
         self.ids, self.first, self.last = ids, first, last
 
-    def scores(self, a: int) -> fk.Floats:
-        """Degrees from the end of clip `a` to the start of each clip, in `ids` order."""
-        if a not in self.ids:
-            raise KeyError(f"no clip {a}")
+    def scores(self, clip_id: int) -> fk.Floats:
+        """Degrees from the end of clip `clip_id` to the start of each clip, in `ids` order."""
+        if clip_id not in self.ids:
+            raise KeyError(f"no clip {clip_id}")
         if not self.first.shape[1]:
             return np.zeros(len(self.ids))
-        trace = np.einsum("jik,njik->nj", self.last[self.ids.index(a)], self.first)
+        trace = np.einsum("jik,njik->nj", self.last[self.ids.index(clip_id)], self.first)
         angle: fk.Floats = np.degrees(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
         mean: fk.Floats = angle.mean(axis=1)
         return mean
@@ -67,12 +67,12 @@ def ends(
     rig = fk.Rig.from_skeleton(skeleton)
     ids = tuple(sorted(clips))
     rot, loc = [], []
-    for i in ids:
-        c = clips[i]
-        curves = c if isinstance(c, fk.Curves) else fk.Curves(c, rig, record_of)
-        r, t = curves.at(np.array([0.0, float(curves.last_frame)]))
-        rot.append(r)
-        loc.append(t)
+    for clip_id in ids:
+        clip = clips[clip_id]
+        curves = clip if isinstance(clip, fk.Curves) else fk.Curves(clip, rig, record_of)
+        rotation, location = curves.pose(np.array([0.0, float(curves.last_frame)]))
+        rot.append(rotation)
+        loc.append(location)
     if not ids:
         return Ends(ids, np.zeros((0, 0, 3, 3)), np.zeros((0, 0, 3, 3)))
     rotations, locations = np.stack(rot), np.stack(loc)
@@ -89,35 +89,43 @@ def _unturned(body: fk.Floats) -> fk.Floats:
         (body[..., 0, 2] - body[..., 2, 0]).sum(axis=-1),
         (body[..., 0, 0] + body[..., 2, 2]).sum(axis=-1),
     )
-    c, s = np.cos(heading), np.sin(heading)
+    cosine, sine = np.cos(heading), np.sin(heading)
     back = np.zeros((*heading.shape, 3, 3))  # a turn of -heading about y
-    back[..., 0, 0] = back[..., 2, 2] = c
-    back[..., 0, 2], back[..., 2, 0], back[..., 1, 1] = -s, s, 1.0
+    back[..., 0, 0] = back[..., 2, 2] = cosine
+    back[..., 0, 2], back[..., 2, 0], back[..., 1, 1] = -sine, sine, 1.0
     out: fk.Floats = back[..., None, :, :] @ body
     return out
 
 
-def donor_ends(m: Manifest, data: Data) -> Ends:
+def donor_ends(port_manifest: Manifest, data: Data) -> Ends:
     """The end poses of the manifest's donor moveset, on the donor's own skeleton."""
-    d = build.donor(m, data)
-    return ends(d.clips, d.skeleton, build.record_map(d, m.build))
+    donor = build.donor(port_manifest, data)
+    return ends(donor.clips, donor.skeleton, build.record_map(donor, port_manifest.build))
 
 
-def fits_after(e: Ends, a: int, *, top: int | None = None, itself: bool = False) -> Scores:
-    """Every clip but `a` (unless `itself`) as `(id, degrees)`, best first: how far its first
-    pose is from the last of `a`. Equal scores go nearest the id of `a` first. `top` keeps that
-    many."""
-    rows = [(i, float(s)) for i, s in zip(e.ids, e.scores(a), strict=True) if itself or i != a]
-    rows.sort(key=lambda r: (round(r[1], 3), abs(r[0] - a), r[0]))
+def fits_after(ends: Ends, clip_id: int, *, top: int | None = None, itself: bool = False) -> Scores:
+    """Every clip but `clip_id` (unless `itself`) as `(id, degrees)`, best first: how far its first
+    pose is from the last of `clip_id`. Equal scores go nearest the id of `clip_id` first. `top`
+    keeps that many."""
+    rows = [
+        (candidate, float(score))
+        for candidate, score in zip(ends.ids, ends.scores(clip_id), strict=True)
+        if itself or candidate != clip_id
+    ]
+    rows.sort(key=lambda r: (round(r[1], 3), abs(r[0] - clip_id), r[0]))
     return rows if top is None else rows[:top]
 
 
-def neighbours(a: int, ids: Collection[int]) -> list[int]:
-    """`ids` but `a`, nearest first: its own stream by slot number, then the other streams by
+def neighbours(clip_id: int, ids: Collection[int]) -> list[int]:
+    """`ids` but `clip_id`, nearest first: its own stream by slot number, then the other streams by
     how far off they are."""
-    stream, slot = divmod(a, SOURCE_BANK)
+    stream, slot = divmod(clip_id, SOURCE_BANK)
 
-    def apart(i: int) -> tuple[int, int, int]:
-        return abs(i // SOURCE_BANK - stream), abs(i % SOURCE_BANK - slot), i
+    def apart(candidate: int) -> tuple[int, int, int]:
+        return (
+            abs(candidate // SOURCE_BANK - stream),
+            abs(candidate % SOURCE_BANK - slot),
+            candidate,
+        )
 
-    return sorted((i for i in ids if i != a), key=apart)
+    return sorted((candidate for candidate in ids if candidate != clip_id), key=apart)

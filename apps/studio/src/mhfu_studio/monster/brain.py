@@ -53,19 +53,23 @@ _PC = re.compile(r"0x[0-9a-f]+", re.IGNORECASE)
 def rows(game: Extracted) -> dict[int, int]:
     """Every script row an em overlay serves, with the species of the overlay that serves it.
     Seconds to scan, so once per game."""
-    return {row: sp for sp in files.EM_SPECIES for row in script.Scripts(game, sp).rows}
+    return {
+        row: species_id
+        for species_id in files.EM_SPECIES
+        for row in script.Scripts(game, species_id).rows
+    }
 
 
 def decode(game: Extracted, row: int) -> ir.Program:
     """The program of species row `row`, from the overlay that serves it: its own species' when
     it has one (a second or less), else the one `rows` finds. `NoScript` for a row none serves."""
-    sc = script.Scripts(game, row) if row in files.EM_SPECIES else None
-    if sc is None or row not in sc.rows:
-        sp = rows(game).get(row)
-        if sp is None:
+    scripts = script.Scripts(game, row) if row in files.EM_SPECIES else None
+    if scripts is None or row not in scripts.rows:
+        species_id = rows(game).get(row)
+        if species_id is None:
             raise NoScript(f"no overlay serves script row {row}")
-        sc = script.Scripts(game, sp)
-    return script.lift.lift(sc, row)
+        scripts = script.Scripts(game, species_id)
+    return script.lift.lift(scripts, row)
 
 
 @cache
@@ -81,7 +85,7 @@ def _task(game: Extracted) -> Space:
 
 def limits(game: Extracted, row: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
     """The distance limits of the row's two range sets (`SPECIES.RANGE_SETS`)."""
-    return Species.at(_task(game), row).limits
+    return Species.for_species(_task(game), row).limits
 
 
 def words(
@@ -89,7 +93,7 @@ def words(
     row: int,
     pairs: cat.Pairs | None = None,
     names: Mapping[str, str] | None = None,
-    bf: BrainFile | None = None,
+    brain_file: BrainFile | None = None,
 ) -> cat.Words:
     """What the numbers of `row`'s script are called: the file's names of moves, routines,
     variables and ranges, the game's areas and maps and the row's distance limits (none from a
@@ -104,8 +108,8 @@ def words(
     return cat.Words(
         dict(pairs or {}),
         dict(names or {}),
-        {} if bf is None else dict(bf.vars),
-        {} if bf is None else dict(bf.ranges),
+        {} if brain_file is None else dict(brain_file.vars),
+        {} if brain_file is None else dict(brain_file.ranges),
         near,
         where,
     )
@@ -130,26 +134,27 @@ class Uses:
 
 
 @lru_cache(maxsize=4)
-def _em(game: Extracted, species: int) -> Overlay:
-    return game.em(species)
+def _overlay_of(game: Extracted, species: int) -> Overlay:
+    return game.species_overlay(species)
 
 
 def em_overlay(game: Callable[[], Extracted], species: int) -> Overlay | None:
     """The em overlay of `species` that the survey scans for its stores; None without the game or
     its file. Kept per game, so a rebuild reads nothing again."""
     try:
-        return _em(game(), species)
+        return _overlay_of(game(), species)
     except (OSError, ValueError, LookupError):
         return None
 
 
-def uses(p: ir.Program, overlay: Overlay | None = None) -> Uses:
-    """`p`'s variables (`vars.survey`, which scans `overlay` for the species' own stores) and
+def uses(program: ir.Program, overlay: Overlay | None = None) -> Uses:
+    """`program`'s variables (`vars.survey`, which scans `overlay` for the species' own stores) and
     distance-range switches."""
     ranges = sum(
-        isinstance(n, ir.Insn | ir.Block) and n.op.name == "switch_range" for n in p.nodes()
+        isinstance(node, ir.Insn | ir.Block) and node.op.name == "switch_range"
+        for node in program.nodes()
     )
-    return Uses(script_vars.survey(p, overlay), ranges)
+    return Uses(script_vars.survey(program, overlay), ranges)
 
 
 @dataclass(frozen=True)
@@ -171,21 +176,24 @@ def map_words(types: tuple[int, ...]) -> str:
     return f"Map type{'s' if len(types) > 1 else ''} {source.ranges(types).replace(',', ', ')}"
 
 
-def variants(p: ir.Program) -> list[Variant]:
+def variants(program: ir.Program) -> list[Variant]:
     """One per header, in the program's order."""
-    return [Variant(h.name, h.va, h.variants, map_words(h.variants)) for h in p.headers()]
+    return [
+        Variant(header.name, header.va, header.variants, map_words(header.variants))
+        for header in program.headers()
+    ]
 
 
-def default_header(p: ir.Program) -> str:
+def default_header(program: ir.Program) -> str:
     """The header most map types use, the first of equals."""
-    return max(p.headers(), key=lambda h: len(h.variants)).name
+    return max(program.headers(), key=lambda h: len(h.variants)).name
 
 
-def pick_header(p: ir.Program, name: str | None) -> str:
+def pick_header(program: ir.Program, name: str | None) -> str:
     """`name` when the program has that header, else the default."""
-    if name is not None and any(h.name == name for h in p.headers()):
+    if name is not None and any(header.name == name for header in program.headers()):
         return name
-    return default_header(p)
+    return default_header(program)
 
 
 @dataclass(frozen=True)
@@ -248,28 +256,30 @@ class BrainView:
     def find(self, text: str) -> list[int]:
         """The rows whose text holds `text`, any case; a `0x...` query also gives the rows whose
         address it is."""
-        q = text.strip()
-        if not q:
+        query = text.strip()
+        if not query:
             return []
-        pc = int(q, 16) if _PC.fullmatch(q) else None
-        low = q.lower()
+        pc = int(query, 16) if _PC.fullmatch(query) else None
+        low = query.lower()
         return [
-            i for i, ln in enumerate(self.lines) if low in ln.text.lower() or (pc and ln.pc == pc)
+            row
+            for row, line in enumerate(self.lines)
+            if low in line.text.lower() or (pc and line.pc == pc)
         ]
 
     def ancestors(self, row: int) -> list[int]:
         """The rows above `row`, outermost first."""
         out = []
-        at = self.parent[row]
-        while at >= 0:
-            out.append(at)
-            at = self.parent[at]
+        ancestor_row = self.parent[row]
+        while ancestor_row >= 0:
+            out.append(ancestor_row)
+            ancestor_row = self.parent[ancestor_row]
         return out[::-1]
 
     def top_of(self, row: int) -> int:
         """The depth 0 row `row` is under: a routine's, a list's, a header's; `row` itself there."""
-        up = self.ancestors(row)
-        return up[0] if up else row
+        ancestors = self.ancestors(row)
+        return ancestors[0] if ancestors else row
 
     def span(self, row: int) -> range:
         """`row` and every row under it."""
@@ -285,7 +295,7 @@ class BrainView:
 
     @cached_property
     def _routine_at(self) -> dict[int, str]:
-        return {r: name for name, r in self.routine_row.items()}
+        return {row: name for name, row in self.routine_row.items()}
 
     def node_at(self, row: int) -> str | None:
         """The id of the node a line is; None for a routine, a list or a header line."""
@@ -308,27 +318,33 @@ class BrainView:
         node = self.lines[row].node
         if node is None:
             return ""
-        if (to := self.target_row(row)) is not None:
-            return words.routines.get(self.routine_at(to) or "", "")
-        n = self.nodes.get(node)
-        return "" if n is None else cat.gloss(n, words, self.blocks.get(node))
+        if (target := self.target_row(row)) is not None:
+            return words.routines.get(self.routine_at(target) or "", "")
+        entry = self.nodes.get(node)
+        return "" if entry is None else cat.gloss(entry, words, self.blocks.get(node))
 
 
 def _groups(lines: list[Line]) -> list[tuple[int, int]]:
     """The span of lines of each item: a depth 0 line and the deeper lines after it."""
-    heads = [i for i, ln in enumerate(lines) if ln.depth == 0]
+    heads = [row for row, line in enumerate(lines) if line.depth == 0]
     return list(zip(heads, [*heads[1:], len(lines)], strict=True))
 
 
-def _kept(p: ir.Program, header: ir.Header) -> list[bool]:
+def _kept(program: ir.Program, header: ir.Header) -> list[bool]:
     """Per item: what `header` runs. Its routines, the lists its fields name, the data those
     lists name, and itself; no other header, blob or unnamed item."""
-    reach = p.reach()
-    tables = p.tables()
-    lists = {f for f in header.fields if isinstance(f, str)}
-    named = {s for t in lists if t in tables for s in tables[t].slots if isinstance(s, str)}
+    reach = program.reach()
+    tables = program.tables()
+    lists = {field_name for field_name in header.fields if isinstance(field_name, str)}
+    named = {
+        slot
+        for table in lists
+        if table in tables
+        for slot in tables[table].slots
+        if isinstance(slot, str)
+    }
     keep = []
-    for item in p.items:
+    for item in program.items:
         match item:
             case ir.Routine():
                 keep.append(header.name in reach[item.name])
@@ -347,34 +363,34 @@ def _tree(lines: list[Line]) -> tuple[list[int], list[list[int]]]:
     parent: list[int] = []
     children: list[list[int]] = [[] for _ in lines]
     above: list[int] = []
-    for i, ln in enumerate(lines):
-        while above and lines[above[-1]].depth >= ln.depth:
+    for row, line in enumerate(lines):
+        while above and lines[above[-1]].depth >= line.depth:
             above.pop()
         parent.append(above[-1] if above else -1)
         if above:
-            children[above[-1]].append(i)
-        above.append(i)
+            children[above[-1]].append(row)
+        above.append(row)
     return parent, children
 
 
 def _outline(
-    h: ir.Header, tables: dict[str, ir.Table], routine_row: dict[str, int]
+    header: ir.Header, tables: dict[str, ir.Table], routine_row: dict[str, int]
 ) -> list[Outline]:
     out = []
-    for f, t in enumerate(h.fields):
-        if not isinstance(t, str) or t not in tables:
+    for field_index, table_name in enumerate(header.fields):
+        if not isinstance(table_name, str) or table_name not in tables:
             continue
-        slot = script.opcodes.slot(f)
+        slot = script.opcodes.slot(field_index)
         name = f"interrupt 0x{slot.interrupt:02X}" if slot.interrupt else slot.name
         items = tuple(
             Item(
-                i,
-                s if isinstance(s, str) else None,
-                routine_row.get(s) if isinstance(s, str) else None,
+                slot_index,
+                slot if isinstance(slot, str) else None,
+                routine_row.get(slot) if isinstance(slot, str) else None,
             )
-            for i, s in enumerate(tables[t].slots)
+            for slot_index, slot in enumerate(tables[table_name].slots)
         )
-        out.append(Outline(f, name, items))
+        out.append(Outline(field_index, name, items))
     return out
 
 
@@ -391,17 +407,21 @@ class Renderer:
     def __init__(self) -> None:
         self._lines: dict[str, tuple[ir.Routine, _Reads, tuple[Line, ...]]] = {}
 
-    def render(self, p: ir.Program, h: ir.Header, keep: Sequence[bool]) -> list[tuple[Line, ...]]:
+    def render(
+        self, program: ir.Program, header: ir.Header, keep: Sequence[bool]
+    ) -> list[tuple[Line, ...]]:
         """`source.render` cut by item as `[region, *p.items]`, each item's lines or none where
         `keep` drops it."""
         links = _Reads(
-            h.name,
-            tuple(i for i in p.items if isinstance(i, ir.Table | ir.Header)),
-            tuple((r.name, r.body[0].id) for r in p.routines() if r.body),
+            header.name,
+            tuple(item for item in program.items if isinstance(item, ir.Table | ir.Header)),
+            tuple(
+                (routine.name, routine.body[0].id) for routine in program.routines() if routine.body
+            ),
         )
         items: list[ir.Item] = []
         home: list[ir.Item | None] = []
-        for item, kept in zip(p.items, keep[1:], strict=True):
+        for item, kept in zip(program.items, keep[1:], strict=True):
             if isinstance(item, ir.Routine):
                 held = self._lines.get(item.name)
                 if kept and (held is None or held[0] is not item or not held[1].same(links)):
@@ -413,15 +433,21 @@ class Renderer:
             elif kept:
                 items.append(item)
                 home.append(item)
-        mini = ir.Program(p.row, p.base, items, p.end, p.sha1)
-        lines = source.render(mini, h.name)
+        mini = ir.Program(program.row, program.base, items, program.end, program.sha1)
+        lines = source.render(mini, header.name)
         spans = _groups(lines)
         if len(spans) != len(items) + 1:
-            raise ValueError(f"row {p.row}: {len(spans)} groups of lines for {len(items)} items")
-        drawn = {id(it): lines[a:b] for it, (a, b) in zip(home, spans[1:], strict=True) if it}
+            raise ValueError(
+                f"row {program.row}: {len(spans)} groups of lines for {len(items)} items"
+            )
+        drawn = {
+            id(item): lines[start:end]
+            for item, (start, end) in zip(home, spans[1:], strict=True)
+            if item
+        }
         out: list[tuple[Line, ...]] = [tuple(lines[spans[0][0] : spans[0][1]])]
         now: dict[str, tuple[ir.Routine, _Reads, tuple[Line, ...]]] = {}
-        for item, kept in zip(p.items, keep[1:], strict=True):
+        for item, kept in zip(program.items, keep[1:], strict=True):
             if not kept:
                 out.append(())
             elif isinstance(item, ir.Routine):
@@ -447,18 +473,20 @@ class _Reads:
         return (
             self.header == other.header
             and len(self.lists) == len(other.lists)
-            and all(a is b for a, b in zip(self.lists, other.lists, strict=True))
+            and all(left is right for left, right in zip(self.lists, other.lists, strict=True))
             and self.first == other.first
         )
 
 
-def _stub(r: ir.Routine) -> ir.Routine:
+def _stub(routine: ir.Routine) -> ir.Routine:
     """A routine that is only where its first node is, which is all a link to it reads."""
-    return ir.Routine(r.name, [ir.Insn(_STUB, {}, r.body[0].id)] if r.body else [])
+    return ir.Routine(
+        routine.name, [ir.Insn(_STUB, {}, routine.body[0].id)] if routine.body else []
+    )
 
 
 def view(
-    p: ir.Program,
+    program: ir.Program,
     header: str,
     edited: Collection[str] = (),
     renderer: Renderer | None = None,
@@ -467,53 +495,61 @@ def view(
     routines, lists and data. `edited` is the ids an edit set changes (`graph.edited_ids`); a node
     with no native address is edited too. `renderer` is the one kept for this header, where a
     view follows another of an edited program. `KeyError` for a header the program has not."""
-    h = next((x for x in p.headers() if x.name == header), None)
-    if h is None:
+    found_header = next((x for x in program.headers() if x.name == header), None)
+    if found_header is None:
         raise KeyError(header)
-    keep = [True, *_kept(p, h)]
-    groups = (renderer or Renderer()).render(p, h, keep)
+    keep = [True, *_kept(program, found_header)]
+    groups = (renderer or Renderer()).render(program, found_header, keep)
     lines: list[Line] = []
     routine_row: dict[str, int] = {}
-    for item, group in zip([None, *p.items], groups, strict=True):
+    for item, group in zip([None, *program.items], groups, strict=True):
         if isinstance(item, ir.Routine) and group:
             routine_row[item.name] = len(lines)
         lines.extend(group)
     parent, children = _tree(lines)
-    row_of = {ln.node: i for i, ln in enumerate(lines) if ln.node is not None}
+    row_of = {line.node: row for row, line in enumerate(lines) if line.node is not None}
     pairs: dict[int, tuple[int, int]] = {}
     ends: dict[int, int] = {}
     closes: dict[int, int] = {}
     flagged: set[int] = set()
     nodes: dict[str, ir.Located] = {}
     blocks: dict[str, ir.Block] = {}
-    for n in p.nodes():
-        if n.id not in row_of:
+    for node in program.nodes():
+        if node.id not in row_of:
             continue
-        nodes[n.id] = n
-        if isinstance(n, ir.Block):
-            blocks |= {a.id: n for a in n.arms}
-        row = row_of[n.id]
-        if n.pc is None or n.id in edited:
+        nodes[node.id] = node
+        if isinstance(node, ir.Block):
+            blocks |= {arm.id: node for arm in node.arms}
+        row = row_of[node.id]
+        if node.pc is None or node.id in edited:
             flagged.add(row)
-        if isinstance(n, ir.Block) and n.close is not None:
-            closes[n.close] = row
-        if (pr := pair_of(n)) is not None:
-            pairs[row] = pr
-            if isinstance(n, ir.Insn) and n.pc is not None:
-                ends[n.pc + n.length] = row
+        if isinstance(node, ir.Block) and node.close is not None:
+            closes[node.close] = row
+        if (pair := pair_of(node)) is not None:
+            pairs[row] = pair
+            if isinstance(node, ir.Insn) and node.pc is not None:
+                ends[node.pc + node.length] = row
     flagged |= {_top(parent, row) for row in flagged}
-    flagged |= {routine_row[r.name] for r in p.routines() if r.va is None and r.name in routine_row}
+    flagged |= {
+        routine_row[routine.name]
+        for routine in program.routines()
+        if routine.va is None and routine.name in routine_row
+    }
     return BrainView(
-        p.row,
+        program.row,
         header,
         tuple(lines),
         tuple(parent),
-        tuple(tuple(c) for c in children),
-        tuple(i for i, up in enumerate(parent) if up < 0),
+        tuple(tuple(child_list) for child_list in children),
+        tuple(row for row, parent_row in enumerate(parent) if parent_row < 0),
         row_of,
-        tuple(_outline(h, p.tables(), routine_row)),
+        tuple(_outline(found_header, program.tables(), routine_row)),
         pairs,
-        at={ln.pc: i for i, ln in enumerate(lines) if ln.node is not None and ln.pc is not None},
+        at={
+            line.pc: row
+            for row, line in enumerate(lines)
+            if line.node is not None and line.pc is not None
+        },
         closes=closes,
         ends=ends,
         edited=frozenset(flagged),
@@ -549,7 +585,7 @@ class History:
     def can_forward(self) -> bool:
         return self.at < len(self.rows) - 1
 
-    def go(self, row: int) -> None:
+    def visit(self, row: int) -> None:
         """Arrive at `row`: what was ahead is dropped; the row already current is no new stop."""
         if row == self.current:
             return

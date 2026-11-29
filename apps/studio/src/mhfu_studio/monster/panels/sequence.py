@@ -13,7 +13,7 @@ from PySide6.QtCore import QEvent, QRectF, Qt, Signal
 from PySide6.QtGui import QHelpEvent, QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
-from mhfu_studio.monster.sequences import BY, PickRow, Step
+from mhfu_studio.monster.sequences import ORDER_BY, PickRow, Step
 from mhfu_studio.shell.overlay import Ink
 from mhfu_studio.ui import kit, theme
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from mhfu_studio.monster.workspace import MonsterWorkspace
     from mhfu_studio.shell.studio import Studio
 
-BAR_H = 20.0
+BAR_HEIGHT = 20.0
 #: the least width of a step on the bar, and the gap between two
 MIN_STEP, GAP = 14.0, 2.0
 PAIR_TIP = "rides the base monster's pair: its place in the sequence is edited in Actions"
@@ -32,9 +32,9 @@ def frames_text(frames: int | None) -> str:
     return "" if frames is None else f"{frames}f"
 
 
-def step_tip(s: Step) -> str:
-    lines = [s.name, f"plays {s.clip}" if s.clip else "plays no clip", s.label]
-    return "\n".join([x for x in lines if x] + ([] if s.own else [PAIR_TIP]))
+def step_tip(step: Step) -> str:
+    lines = [step.name, f"plays {step.clip}" if step.clip else "plays no clip", step.label]
+    return "\n".join([x for x in lines if x] + ([] if step.own else [PAIR_TIP]))
 
 
 class StepChips(QScrollArea):
@@ -58,12 +58,15 @@ class StepChips(QScrollArea):
             self._key = key
             self.chips = kit.Segmented(
                 [
-                    (s.name, " ".join(filter(None, [s.clip or s.name, frames_text(s.frames)])))
-                    for s in steps
+                    (
+                        step.name,
+                        " ".join(filter(None, [step.clip or step.name, frames_text(step.frames)])),
+                    )
+                    for step in steps
                 ],
                 tip="The steps of this sequence, in the order they play: click one to pick it",
                 on=self.picked.emit,
-                tips={s.name: step_tip(s) for s in steps},
+                tips={step.name: step_tip(step) for step in steps},
             )
             self.setWidget(self.chips)
             self.setFixedHeight(
@@ -80,20 +83,20 @@ class ClipPicker(QWidget):
     cancelled = Signal()
     COLUMNS = ("Clip", "Shows", "Frames", "Fit", "Used in")
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = ws
+        self.ws = workspace
         self.after: str | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.title = kit.label(role="caps", wrap=False)
         self.by = kit.Segmented(
-            list(BY),
+            list(ORDER_BY),
             tip="Fits after: the clips whose first pose continues where the clip before ends,"
             " best first. Neighbours: the clips numbered next to it in the original.",
-            on=lambda v: studio.act("order clips", lambda: setattr(ws, "pick_by", v))(),
-            current=ws.pick_by,
+            on=lambda v: studio.act("order clips", lambda: setattr(workspace, "pick_by", v))(),
+            current=workspace.pick_by,
         )
         self.cancel = kit.button(
             "Cancel",
@@ -108,8 +111,12 @@ class ClipPicker(QWidget):
             " clips meet: the lower, the smoother the join. Used in names the moves playing it.",
         )
         self.table.picked.connect(lambda n: self.picked.emit(str(n)))
-        for w in (kit.row(self.title, self.by, self.cancel, stretch=True), self.note, self.table):
-            lay.addWidget(w)
+        for widget in (
+            kit.row(self.title, self.by, self.cancel, stretch=True),
+            self.note,
+            self.table,
+        ):
+            lay.addWidget(widget)
 
     def show_after(self, after: str | None, title: str) -> None:
         """Ranks the clips as a step after clip `after` (None: unranked)."""
@@ -120,36 +127,36 @@ class ClipPicker(QWidget):
     def refresh(self) -> None:
         rows = self.ws.pick_rows(self.after)
         kit.put(self.by, self.ws.pick_by)
-        rated = any(r.fit is not None for r in rows)
+        rated = any(row.fit is not None for row in rows)
         self.note.setText(
             "" if rated else self.ws.ends_note or "No clip before this one to rank by"
         )
         self.note.setVisible(not rated)
         self.table.set_rows(
-            [self._cells(r) for r in rows],
-            [r.name for r in rows],
-            tips=[f"{r.name}\n{r.label}".strip() for r in rows],
+            [self._cells(row) for row in rows],
+            [row.name for row in rows],
+            tips=[f"{row.name}\n{row.label}".strip() for row in rows],
         )
         self.table.fit(PICKER_ROWS)
 
     @staticmethod
-    def _cells(r: PickRow) -> tuple[str, ...]:
-        fit = "·" if r.fit is None else f"{r.fit:.0f}° {continuity.word(r.fit)}"
-        return r.name, r.label, frames_text(r.frames), fit, ", ".join(r.used)
+    def _cells(row: PickRow) -> tuple[str, ...]:
+        fit = "·" if row.fit is None else f"{row.fit:.0f}° {continuity.word(row.fit)}"
+        return row.name, row.label, frames_text(row.frames), fit, ", ".join(row.used)
 
 
 class SequenceBar(QWidget):
     """The picked move's sequence as one bar, each step as long as its clip; the picked step lit.
     A click picks a step."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.ws, self.studio = workspace, studio
         self.steps: list[Step] = []
         self.picked: str | None = None
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(int(BAR_H))
+        self.setFixedHeight(int(BAR_HEIGHT))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setToolTip(
             "The steps of the picked move's sequence, as long as their clips: click one"
@@ -162,45 +169,51 @@ class SequenceBar(QWidget):
 
     def segments(self) -> list[tuple[Step, float, float]]:
         """Each step with its left and right edge on the bar."""
-        weights = [float(s.frames or 1) for s in self.steps]
+        weights = [float(step.frames or 1) for step in self.steps]
         room = max(self.width() - GAP * (len(weights) - 1), 1.0)
         out, x = [], 0.0
-        for s, w in zip(self.steps, weights, strict=True):
-            span = max(room * w / sum(weights), MIN_STEP)
-            out.append((s, x, x + span))
+        for step, weight in zip(self.steps, weights, strict=True):
+            span = max(room * weight / sum(weights), MIN_STEP)
+            out.append((step, x, x + span))
             x += span + GAP
         return out
 
     def step_at(self, x: float) -> Step | None:
-        return next((s for s, a, b in self.segments() if a <= x <= b), None)
+        return next((step for step, left, right in self.segments() if left <= x <= right), None)
 
-    def paintEvent(self, e: QPaintEvent) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        font = p.font()
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = painter.font()
         font.setPixelSize(10)
-        p.setFont(font)
-        for s, a, b in self.segments():
-            lit = s.name == self.picked
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.color(Ink.HOT) if lit else theme.color(theme.current().view))
-            p.drawRoundedRect(QRectF(a, 0, b - a, BAR_H), 3, 3)
-            p.setPen(theme.color(theme.current().view) if lit else theme.color(Ink.TEXT))
-            text = p.fontMetrics().elidedText(s.name, Qt.TextElideMode.ElideRight, int(b - a - 8))
-            p.drawText(QRectF(a + 4, 0, b - a - 8, BAR_H), Qt.AlignmentFlag.AlignVCenter, text)
-        p.end()
+        painter.setFont(font)
+        for step, left, right in self.segments():
+            lit = step.name == self.picked
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.color(Ink.HOT) if lit else theme.color(theme.current().view))
+            painter.drawRoundedRect(QRectF(left, 0, right - left, BAR_HEIGHT), 3, 3)
+            painter.setPen(theme.color(theme.current().view) if lit else theme.color(Ink.TEXT))
+            text = painter.fontMetrics().elidedText(
+                step.name, Qt.TextElideMode.ElideRight, int(right - left - 8)
+            )
+            painter.drawText(
+                QRectF(left + 4, 0, right - left - 8, BAR_HEIGHT),
+                Qt.AlignmentFlag.AlignVCenter,
+                text,
+            )
+        painter.end()
 
-    def event(self, e: QEvent) -> bool:
-        if e.type() == QEvent.Type.ToolTip and isinstance(e, QHelpEvent):
-            s = self.step_at(e.x())
-            if s is None:
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
+            step = self.step_at(event.x())
+            if step is None:
                 QToolTip.hideText()
             else:
-                QToolTip.showText(e.globalPos(), step_tip(s), self)
+                QToolTip.showText(event.globalPos(), step_tip(step), self)
             return True
-        return super().event(e)
+        return super().event(event)
 
-    def mousePressEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        s = self.step_at(e.position().x())
-        if e.button() == Qt.MouseButton.LeftButton and s is not None:
-            self.studio.act("pick step", lambda: self.ws.select_move(s.name))()
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        step = self.step_at(event.position().x())
+        if event.button() == Qt.MouseButton.LeftButton and step is not None:
+            self.studio.act("pick step", lambda: self.ws.select_move(step.name))()

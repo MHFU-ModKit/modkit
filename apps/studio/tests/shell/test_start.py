@@ -54,9 +54,9 @@ def studio() -> Studio:
 
 
 def doc(tmp_path: Path, name: str) -> Path:
-    p = tmp_path / name
-    p.write_text("x y")
-    return p
+    path = tmp_path / name
+    path.write_text("x y")
+    return path
 
 
 def test_shows_while_nothing_does(studio: Studio, tmp_path: Path) -> None:
@@ -77,15 +77,15 @@ def test_a_refused_choice_says_why(studio: Studio) -> None:
 
 
 def test_recent_and_resume(studio: Studio, tmp_path: Path) -> None:
-    a, b = doc(tmp_path, "a.toml"), doc(tmp_path, "b.toml")
-    assert studio.open(a) and studio.open(b) and studio.open(a)
-    assert studio.recent() == [a.resolve(), b.resolve()]
-    assert settings.store.get("last/map") == f"open:{a.resolve()}"
-    b.unlink()
-    assert studio.recent() == [a.resolve()]
+    first_doc, second_doc = doc(tmp_path, "a.toml"), doc(tmp_path, "b.toml")
+    assert studio.open(first_doc) and studio.open(second_doc) and studio.open(first_doc)
+    assert studio.recent() == [first_doc.resolve(), second_doc.resolve()]
+    assert settings.store.get("last/map") == f"open:{first_doc.resolve()}"
+    second_doc.unlink()
+    assert studio.recent() == [first_doc.resolve()]
     again = Studio([Fresh(), Fresh("monster", ".slow")])
     again.resume()
-    assert again.active.document is not None and again.active.document.path == a.resolve()
+    assert again.active.document is not None and again.active.document.path == first_doc.resolve()
     again.resume()  # once a run
     studio.choose(Choice("A", "", key="a"))
     assert settings.store.get("last/map") == "choose:a"
@@ -102,16 +102,16 @@ def test_first_run_stays(studio: Studio) -> None:
 def test_open_after_the_warmup(studio: Studio, tmp_path: Path) -> None:
     slow = doc(tmp_path, "m.slow")
     assert not studio.open_later(slow)
-    ws = studio.workspace("monster")
-    assert studio.active is ws and studio.on_start() and studio.message == "warming…"
+    workspace = studio.workspace("monster")
+    assert studio.active is workspace and studio.on_start() and studio.message == "warming…"
     assert studio.opening is not None and not studio.open_later(slow)
     assert studio.message.startswith("busy: opening m.slow")
     studio.poll()
-    assert studio.opening is not None and ws.document is None
-    ws.gate.set()  # type: ignore[attr-defined]
+    assert studio.opening is not None and workspace.document is None
+    workspace.gate.set()  # type: ignore[attr-defined]
     studio.wait()
-    assert studio.opening is None and ws.warmed == ["hot"]  # type: ignore[attr-defined]
-    assert ws.document is not None and not studio.on_start()
+    assert studio.opening is None and workspace.warmed == ["hot"]  # type: ignore[attr-defined]
+    assert workspace.document is not None and not studio.on_start()
     assert studio.open_later(doc(tmp_path, "c.toml"))  # no warm-up: at once
 
 
@@ -119,11 +119,11 @@ def test_missing_place_opens_the_start_page(
     studio: Studio, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("MHP3RD_DATA", raising=False)
-    ws = studio.workspace("map")
-    ws.need = places.MHP3RD  # type: ignore[attr-defined]
+    workspace = studio.workspace("map")
+    workspace.need = places.MHP3RD  # type: ignore[attr-defined]
     studio.switch("monster")
     assert not studio.open(doc(tmp_path, "a.toml"))
-    assert studio.active is ws and studio.on_start()
+    assert studio.active is workspace and studio.on_start()
     assert studio.message == (
         "could not open a.toml: no MHP3rd extraction found (choose it under Setup on the start"
         " page)"

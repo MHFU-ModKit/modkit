@@ -41,8 +41,8 @@ Row = tuple[float, ...]
 """One attribute of one vertex: ints for fixed-point formats, floats for float formats."""
 
 
-def _up(n: int, align: int) -> int:
-    return -(-n // align) * align
+def _align_up(value: int, align: int) -> int:
+    return -(-value // align) * align
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ class VertexType:
 
     def __post_init__(self) -> None:
         enums = (self.texture, self.normal, self.position, self.weight, self.index)
-        if not all(0 <= e <= 3 for e in enums) or not 0 <= self.color <= 7:
+        if not all(0 <= enum_value <= 3 for enum_value in enums) or not 0 <= self.color <= 7:
             raise ValueError(f"vertex type field out of range: {self}")
         if not (1 <= self.weight_count <= 8 and 1 <= self.morph_count <= 8):
             raise ValueError(f"weight and morph counts are 1..8: {self}")
@@ -136,7 +136,7 @@ class VertexType:
         def place(codes: str) -> Field:
             nonlocal size, biggest
             align = struct.calcsize("<" + codes[0])
-            size = _up(size, align)
+            size = _align_up(size, align)
             biggest = max(biggest, align)
             placed = Field(size, codes)
             size += placed.size
@@ -147,7 +147,7 @@ class VertexType:
         color = place(_COLOR[self.color]) if self.color in _COLOR else None
         normal = place(_NORMAL[self.normal]) if self.normal else None
         position = place((_THROUGH if self.through else _POSITION)[self.position])
-        return Layout(weight, texture, color, normal, position, _up(size, biggest))
+        return Layout(weight, texture, color, normal, position, _align_up(size, biggest))
 
     @property
     def stride(self) -> int:
@@ -188,11 +188,11 @@ class Vertices:
         region = memoryview(data)[offset:end]
         rows = list(codec.values.iter_unpack(region))
         out = cls(vtype)
-        for name, lo, hi in codec.columns:
+        for name, start, stop in codec.columns:
             if name == "color":
-                out.color = [row[lo] for row in rows]
+                out.color = [row[start] for row in rows]
             else:
-                setattr(out, name, [row[lo:hi] for row in rows])
+                setattr(out, name, [row[start:stop] for row in rows])
         if codec.gaps:
             padding = b"".join(chain.from_iterable(codec.pads.iter_unpack(region)))
             if padding.count(0) != len(padding):
@@ -205,7 +205,9 @@ class Vertices:
         codec = _codec(self.vtype)
         columns: list[list[Row]] = []
         for name, _, _ in codec.columns:
-            columns.append([(c,) for c in self.color] if name == "color" else getattr(self, name))
+            columns.append(
+                [(colour,) for colour in self.color] if name == "color" else getattr(self, name)
+            )
         rows = len(self.position)
         if any(len(column) != rows for column in columns):
             raise ValueError("every attribute of the vertex type needs one row per vertex")
@@ -214,17 +216,19 @@ class Vertices:
                 codec.values.pack(*chain.from_iterable(parts))
                 for parts in zip(*columns, strict=True)
             )
-        except struct.error as e:
-            raise ValueError(f"a row does not fit the vertex type: {e}") from e
+        except struct.error as error:
+            raise ValueError(f"a row does not fit the vertex type: {error}") from error
         if self.padding:
-            per = sum(n for _, n in codec.gaps)
+            per = sum(gap_size for _, gap_size in codec.gaps)
             if len(self.padding) != per * rows:
                 raise ValueError(f"padding is {per} bytes a row, not {len(self.padding)}/{rows}")
-            at = 0
+            cursor = 0
             for row in range(0, len(out), codec.values.size):
-                for start, n in codec.gaps:
-                    out[row + start : row + start + n] = self.padding[at : at + n]
-                    at += n
+                for start, gap_size in codec.gaps:
+                    out[row + start : row + start + gap_size] = self.padding[
+                        cursor : cursor + gap_size
+                    ]
+                    cursor += gap_size
         return bytes(out)
 
     def __len__(self) -> int:
@@ -232,17 +236,20 @@ class Vertices:
 
     def positions(self, scale: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> list[Row]:
         """Model-space positions times `scale`; in through mode screen x, y and depth."""
-        vt = self.vtype
-        if vt.position == NONE:
+        vtype = self.vtype
+        if vtype.position == NONE:
             raise FormatError("the vertex type has no position")
-        sx, sy, sz = scale
-        if vt.through:
-            if vt.position == BITS8:  # the GE reads 8-bit through-mode positions as zero
+        scale_x, scale_y, scale_z = scale
+        if vtype.through:
+            if vtype.position == BITS8:  # the GE reads 8-bit through-mode positions as zero
                 return [(0.0, 0.0, 0.0)] * len(self.position)
-            return [(x * sx, y * sy, min(max(z, 0.0), 65535.0) * sz) for x, y, z in self.position]
-        unit = _UNIT[vt.layout.position.codes[0]]
-        sx, sy, sz = sx / unit, sy / unit, sz / unit
-        return [(x * sx, y * sy, z * sz) for x, y, z in self.position]
+            return [
+                (x * scale_x, y * scale_y, min(max(z, 0.0), 65535.0) * scale_z)
+                for x, y, z in self.position
+            ]
+        unit = _UNIT[vtype.layout.position.codes[0]]
+        scale_x, scale_y, scale_z = scale_x / unit, scale_y / unit, scale_z / unit
+        return [(x * scale_x, y * scale_y, z * scale_z) for x, y, z in self.position]
 
     def normals(self) -> list[Row]:
         return _scaled(self.normal, self.vtype.layout.normal)
@@ -250,7 +257,7 @@ class Vertices:
     def uvs(self) -> list[Row]:
         """Texture coordinates; through mode keeps 16-bit ones in texels, as the GE does."""
         if self.vtype.through and self.vtype.texture == BITS16:
-            return [(float(u), float(v)) for u, v in self.texture]
+            return [(float(tex_u), float(tex_v)) for tex_u, tex_v in self.texture]
         return _scaled(self.texture, self.vtype.layout.texture)
 
     def weights(self) -> list[Row]:
@@ -258,7 +265,7 @@ class Vertices:
         return _scaled(self.weight, self.vtype.layout.weight)
 
     def colors(self) -> list[Rgba]:
-        return [unpack(c, Color(self.vtype.color - COLOR_5650)) for c in self.color]
+        return [unpack(colour, Color(self.vtype.color - COLOR_5650)) for colour in self.color]
 
 
 @dataclass(frozen=True)
@@ -277,21 +284,24 @@ def _codec(vtype: VertexType) -> _Codec:
     layout = vtype.layout
     values = pads = "<"
     columns, gaps = [], []
-    at = index = 0
+    field_end = index = 0
     for name in _ATTRIBUTES:
         fld: Field | None = getattr(layout, name)
         if fld is None:
             continue
-        if fld.offset > at:
-            gaps.append((at, fld.offset - at))
-            values, pads = values + f"{fld.offset - at}x", pads + f"{fld.offset - at}s"
+        if fld.offset > field_end:
+            gaps.append((field_end, fld.offset - field_end))
+            values, pads = (
+                values + f"{fld.offset - field_end}x",
+                pads + f"{fld.offset - field_end}s",
+            )
         values, pads = values + fld.codes, pads + f"{fld.size}x"
         columns.append((name, index, index + len(fld.codes)))
         index += len(fld.codes)
-        at = fld.offset + fld.size
-    if layout.size > at:
-        gaps.append((at, layout.size - at))
-        values, pads = values + f"{layout.size - at}x", pads + f"{layout.size - at}s"
+        field_end = fld.offset + fld.size
+    if layout.size > field_end:
+        gaps.append((field_end, layout.size - field_end))
+        values, pads = values + f"{layout.size - field_end}x", pads + f"{layout.size - field_end}s"
     floats = "f" in values
     return _Codec(struct.Struct(values), struct.Struct(pads), tuple(columns), tuple(gaps), floats)
 
@@ -300,7 +310,7 @@ def _scaled(rows: list[Row], fld: Field | None) -> list[Row]:
     if fld is None:
         return []
     unit = _UNIT[fld.codes[0]]
-    return [tuple(c / unit for c in row) for row in rows]
+    return [tuple(component / unit for component in row) for row in rows]
 
 
 def quantize_vertices(
@@ -328,7 +338,7 @@ def quantize_vertices(
     one = (1.0,) * 8
     out = Vertices(vtype, position=quantize(positions, scale, lay.position))
     if weights is not None and lay.weight is not None:
-        if any(len(w) != vtype.weight_count for w in weights):
+        if any(len(weight_row) != vtype.weight_count for weight_row in weights):
             raise ValueError(f"every vertex takes {vtype.weight_count} weights")
         out.weight = quantize_weights(weights, lay.weight)
     if uvs is not None and lay.texture is not None:
@@ -336,7 +346,7 @@ def quantize_vertices(
     if normals is not None and lay.normal is not None:
         out.normal = quantize(normals, one, lay.normal)
     if colors is not None:
-        out.color = [pack(c, Color(vtype.color - COLOR_5650)) for c in colors]
+        out.color = [pack(colour, Color(vtype.color - COLOR_5650)) for colour in colors]
     return out
 
 
@@ -346,11 +356,17 @@ def quantize(
     """Floats to the raw components `Vertices` keeps for `fld`."""
     code = fld.codes[0]
     if code == "f":
-        return [tuple(v / s for v, s in zip(row, scale, strict=False)) for row in rows]
-    lo, hi = _FIXED[code]
+        return [
+            tuple(value / axis_scale for value, axis_scale in zip(row, scale, strict=False))
+            for row in rows
+        ]
+    low, high = _FIXED[code]
     unit = _UNIT[code]
     return [
-        tuple(min(max(round(v / s * unit), lo), hi) for v, s in zip(row, scale, strict=False))
+        tuple(
+            min(max(round(value / axis_scale * unit), low), high)
+            for value, axis_scale in zip(row, scale, strict=False)
+        )
         for row in rows
     ]
 
@@ -361,15 +377,15 @@ def quantize_weights(rows: Sequence[Sequence[float]], fld: Field) -> list[tuple[
     exactly, as the games' own do."""
     code = fld.codes[0]
     if code == "f":
-        return [tuple(float(w) for w in row) for row in rows]
-    lo, hi = _FIXED[code]
+        return [tuple(float(weight) for weight in row) for row in rows]
+    low, high = _FIXED[code]
     unit = _UNIT[code]
     out: list[tuple[float, ...]] = []
     for row in rows:
-        scaled = [min(max(w * unit, lo), hi) for w in row]
+        scaled = [min(max(weight * unit, low), high) for weight in row]
         raw = [math.floor(x) for x in scaled]
         short = round(sum(scaled)) - sum(raw)
-        for k in sorted(range(len(raw)), key=lambda k: raw[k] - scaled[k])[:short]:
-            raw[k] += 1
+        for index in sorted(range(len(raw)), key=lambda index: raw[index] - scaled[index])[:short]:
+            raw[index] += 1
         out.append(tuple(raw))
     return out

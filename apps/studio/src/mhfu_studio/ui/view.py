@@ -78,48 +78,48 @@ Kind = Literal["press", "move", "release", "wheel", "leave"]
 # ---- Qt events as shell.input data ------------------------------------------------------- #
 
 
-def buttons(b: Qt.MouseButton) -> Button:
+def buttons(mouse_buttons: Qt.MouseButton) -> Button:
     out = Button.NONE
-    for q, ours in _BUTTONS:
-        if b & q:
+    for qt_flag, ours in _BUTTONS:
+        if mouse_buttons & qt_flag:
             out |= ours
     return out
 
 
-def mods(m: Qt.KeyboardModifier) -> Mod:
+def mods(modifiers: Qt.KeyboardModifier) -> Mod:
     out = Mod.NONE
-    for q, ours in _MODS:
-        if m & q:
+    for qt_flag, ours in _MODS:
+        if modifiers & qt_flag:
             out |= ours
     return out
 
 
 def pointer(
-    kind: Kind, e: QMouseEvent | QWheelEvent, size: tuple[int, int], double: bool = False
+    kind: Kind, event: QMouseEvent | QWheelEvent, size: tuple[int, int], double: bool = False
 ) -> Pointer:
-    p = e.position()
+    position = event.position()
     return Pointer(
         kind,
-        p.x(),
-        p.y(),
+        position.x(),
+        position.y(),
         size,
-        button=buttons(e.button()) if isinstance(e, QMouseEvent) else Button.NONE,
-        buttons=buttons(e.buttons()),
-        mods=mods(e.modifiers()),
-        wheel=e.angleDelta().y() / 120.0 if isinstance(e, QWheelEvent) else 0.0,
+        button=buttons(event.button()) if isinstance(event, QMouseEvent) else Button.NONE,
+        buttons=buttons(event.buttons()),
+        mods=mods(event.modifiers()),
+        wheel=event.angleDelta().y() / 120.0 if isinstance(event, QWheelEvent) else 0.0,
         double=double,
     )
 
 
-def key(e: QKeyEvent) -> Key | None:
+def key(event: QKeyEvent) -> Key | None:
     """None for a bare modifier and keys Qt has no name for."""
     try:
-        k = Qt.Key(e.key())
+        qt_key = Qt.Key(event.key())
     except ValueError:
         return None
-    if k in _MODIFIER_KEYS:
+    if qt_key in _MODIFIER_KEYS:
         return None
-    return Key(k.name.removeprefix("Key_"), mods(e.modifiers()))
+    return Key(qt_key.name.removeprefix("Key_"), mods(event.modifiers()))
 
 
 # ---- the overlay ------------------------------------------------------------------------- #
@@ -136,19 +136,19 @@ class QtOverlay:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     def _ink(self, color: Color | None, fill: Color | None = None, width: float = 1.0) -> None:
-        p = self.painter
-        p.setPen(Qt.PenStyle.NoPen if color is None else QPen(theme.color(color), width))
-        p.setBrush(Qt.BrushStyle.NoBrush if fill is None else theme.color(fill))
+        painter = self.painter
+        painter.setPen(Qt.PenStyle.NoPen if color is None else QPen(theme.color(color), width))
+        painter.setBrush(Qt.BrushStyle.NoBrush if fill is None else theme.color(fill))
 
-    def line(self, a: Point, b: Point, color: Color, width: float = 1.0) -> None:
+    def line(self, start: Point, end: Point, color: Color, width: float = 1.0) -> None:
         self._ink(color, None, width)
-        self.painter.drawLine(QPointF(*a), QPointF(*b))
+        self.painter.drawLine(QPointF(*start), QPointF(*end))
 
     def polyline(
         self, pts: Sequence[Point], color: Color, width: float = 1.0, closed: bool = False
     ) -> None:
         self._ink(color, None, width)
-        poly = QPolygonF([QPointF(*q) for q in pts])
+        poly = QPolygonF([QPointF(*point) for point in pts])
         if closed:
             self.painter.drawPolygon(poly)
         else:
@@ -156,41 +156,46 @@ class QtOverlay:
 
     def polygon(self, pts: Sequence[Point], fill: Color) -> None:
         self._ink(None, fill)
-        self.painter.drawPolygon(QPolygonF([QPointF(*q) for q in pts]))
+        self.painter.drawPolygon(QPolygonF([QPointF(*point) for point in pts]))
 
     def rect(
-        self, a: Point, b: Point, color: Color | None = None, fill: Color | None = None
+        self, first: Point, second: Point, color: Color | None = None, fill: Color | None = None
     ) -> None:
         self._ink(color, fill)
-        self.painter.drawRect(QRectF(QPointF(*a), QPointF(*b)).normalized())
+        self.painter.drawRect(QRectF(QPointF(*first), QPointF(*second)).normalized())
 
     def circle(
         self,
-        c: Point,
-        r: float,
+        center: Point,
+        radius: float,
         color: Color | None = None,
         fill: Color | None = None,
         width: float = 1.0,
     ) -> None:
         self._ink(color, fill, width)
-        self.painter.drawEllipse(QPointF(*c), r, r)
+        self.painter.drawEllipse(QPointF(*center), radius, radius)
 
     def text(
-        self, p: Point, s: str, color: Color = Ink.TEXT, size: float = 11.0, shadow: bool = True
+        self,
+        point: Point,
+        text: str,
+        color: Color = Ink.TEXT,
+        size: float = 11.0,
+        shadow: bool = True,
     ) -> None:
         """`size` in points of the view, like the coordinates."""
-        f = QFont(self.font)
-        f.setPixelSize(max(1, round(size)))
-        self.painter.setFont(f)
-        m = self.painter.fontMetrics()
-        x, y = p
-        for i, line in enumerate(s.splitlines()):
-            at = QPointF(x, y + m.ascent() + i * m.lineSpacing())
+        font = QFont(self.font)
+        font.setPixelSize(max(1, round(size)))
+        self.painter.setFont(font)
+        metrics = self.painter.fontMetrics()
+        x, y = point
+        for line_index, line in enumerate(text.splitlines()):
+            origin = QPointF(x, y + metrics.ascent() + line_index * metrics.lineSpacing())
             if shadow:
                 self.painter.setPen(theme.color(Ink.SHADOW))
-                self.painter.drawText(at + QPointF(1, 1), line)
+                self.painter.drawText(origin + QPointF(1, 1), line)
             self.painter.setPen(theme.color(color))
-            self.painter.drawText(at, line)
+            self.painter.drawText(origin, line)
 
 
 # ---- the widget -------------------------------------------------------------------------- #
@@ -250,35 +255,35 @@ class GLView(QOpenGLWidget):
         self.studio.guard("draw", self._draw)()
 
     def _draw(self) -> None:
-        ws = self.studio.active
-        fresh = ws.viewport is None
-        vp = self.studio.ensure_gl(ws)
-        if vp is None:
+        workspace = self.studio.active
+        fresh = workspace.viewport is None
+        viewport = self.studio.ensure_gl(workspace)
+        if viewport is None:
             self._paint_error()
             return
         if fresh:
             self.studio.changed()  # set up: the status and the renderer have something to say
         now = time.monotonic()
-        ws.frame(now - self._clock)
+        workspace.frame(now - self._clock)
         self._clock = now
-        vp.background = theme.current().view
-        screen = self._screen_fbo(vp.ctx)
+        viewport.background = theme.current().view
+        screen = self._screen_fbo(viewport.ctx)
         screen.use()  # Viewport.draw comes back to it
-        vp.resize(screen.size)
-        vp.draw()
-        vp.ctx.copy_framebuffer(screen, vp.target.resolved)
+        viewport.resize(screen.size)
+        viewport.draw()
+        viewport.ctx.copy_framebuffer(screen, viewport.target.resolved)
         screen.use()
         self._pixel_store()
-        p = QPainter(self)  # after moderngl, not around it: a native bracket loses the text
+        painter = QPainter(self)  # after moderngl, not around it: a native bracket loses the text
         try:
-            o = QtOverlay(p, self.font(), (self.width(), self.height()))
-            ws.paint(o)
-            camera = camera_line(vp.camera) if self.show_camera else ""
-            hud = "\n".join(t for t in (ws.hud(), camera) if t)
-            o.text(HUD_AT, plain(hud))
+            overlay = QtOverlay(painter, self.font(), (self.width(), self.height()))
+            workspace.paint(overlay)
+            camera = camera_line(viewport.camera) if self.show_camera else ""
+            hud = "\n".join(part for part in (workspace.hud(), camera) if part)
+            overlay.text(HUD_AT, plain(hud))
         finally:
-            p.end()
-        if ws.animating():
+            painter.end()
+        if workspace.animating():
             self.update()
 
     def _screen_fbo(self, ctx: moderngl.Context) -> moderngl.Framebuffer:
@@ -289,23 +294,23 @@ class GLView(QOpenGLWidget):
     def _pixel_store(self) -> None:
         ctx = self.context()
         if ctx is not None:
-            gl = ctx.functions()
-            gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
-            gl.glPixelStorei(GL_PACK_ALIGNMENT, 4)
+            gl_funcs = ctx.functions()
+            gl_funcs.glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
+            gl_funcs.glPixelStorei(GL_PACK_ALIGNMENT, 4)
 
     def _paint_error(self) -> None:
-        p = QPainter(self)
-        p.fillRect(self.rect(), theme.color(theme.current().view))
-        p.setPen(theme.color(Ink.TEXT))
-        p.drawText(
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), theme.color(theme.current().view))
+        painter.setPen(theme.color(Ink.TEXT))
+        painter.drawText(
             QRectF(self.rect()).adjusted(16, 16, -16, -16),
             Qt.TextFlag.TextWordWrap.value,
             f"No 3D view: {self.studio.error or 'no GL'}",
         )
-        p.end()
+        painter.end()
 
-    def resizeEvent(self, e: QResizeEvent) -> None:  # noqa: N802
-        super().resizeEvent(e)
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()), RADIUS, RADIUS)
         self.setMask(QRegion(path.toFillPolygon().toPolygon()))
@@ -320,75 +325,78 @@ class GLView(QOpenGLWidget):
     def _size(self) -> tuple[int, int]:
         return self.width(), self.height()
 
-    def _ask(self, label: str, fn: Callable[[], object]) -> object:
-        """`fn()` guarded: a workspace's error goes to the status line, not out of Qt."""
+    def _ask(self, label: str, callback: Callable[[], object]) -> object:
+        """`callback()` guarded: a workspace's error goes to the status line, not out of Qt."""
         got: list[object] = [None]
-        self.studio.guard(label, lambda: got.__setitem__(0, fn()))()
+        self.studio.guard(label, lambda: got.__setitem__(0, callback()))()
         return got[0]
 
-    def _send(self, ev: Pointer) -> Gesture:
-        got = self._ask("pointer", lambda: self.studio.active.pointer(ev))
+    def _send(self, event: Pointer) -> Gesture:
+        got = self._ask("pointer", lambda: self.studio.active.pointer(event))
         return got if isinstance(got, Gesture) else Gesture.NONE
 
     def _consumed(self) -> Gesture:
         out = Gesture.NONE
-        for g in self._held.values():
-            out |= g
+        for gesture in self._held.values():
+            out |= gesture
         return out
 
-    def mousePressEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        self._press(pointer("press", e, self._size()))
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._press(pointer("press", event, self._size()))
 
-    def mouseDoubleClickEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        self._press(pointer("press", e, self._size(), double=True))
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._press(pointer("press", event, self._size(), double=True))
 
-    def _press(self, ev: Pointer) -> None:
-        self._held[ev.button] = self._send(ev)
-        self._last = ev.pos
+    def _press(self, event: Pointer) -> None:
+        self._held[event.button] = self._send(event)
+        self._last = event.pos
         self.studio.changed()
 
-    def mouseMoveEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        ev = pointer("move", e, self._size())
-        used = self._send(ev) | self._consumed()
-        last, self._last = self._last, ev.pos
-        vp = self.studio.active.viewport
-        if vp is not None and last is not None:
-            dx, dy = ev.x - last[0], ev.y - last[1]
-            if Button.LEFT in self._held and Button.LEFT in ev.buttons:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        pointer_event = pointer("move", event, self._size())
+        used = self._send(pointer_event) | self._consumed()
+        last, self._last = self._last, pointer_event.pos
+        viewport = self.studio.active.viewport
+        if viewport is not None and last is not None:
+            delta_x, delta_y = pointer_event.x - last[0], pointer_event.y - last[1]
+            if Button.LEFT in self._held and Button.LEFT in pointer_event.buttons:
                 if Gesture.ORBIT not in used:
-                    vp.camera.orbit(dx, dy)
-            elif any(b in self._held for b in PAN_BUTTONS) and ev.buttons & PAN_BUTTONS:
+                    viewport.camera.orbit(delta_x, delta_y)
+            elif (
+                any(button in self._held for button in PAN_BUTTONS)
+                and pointer_event.buttons & PAN_BUTTONS
+            ):
                 if Gesture.PAN not in used:
-                    vp.camera.pan(dx, dy, self.height())
+                    viewport.camera.pan(delta_x, delta_y, self.height())
         self.update()
 
-    def mouseReleaseEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        ev = pointer("release", e, self._size())
-        self._send(ev)
-        self._held.pop(ev.button, None)
-        self._last = ev.pos
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        pointer_event = pointer("release", event, self._size())
+        self._send(pointer_event)
+        self._held.pop(pointer_event.button, None)
+        self._last = pointer_event.pos
         self.studio.changed()
 
-    def wheelEvent(self, e: QWheelEvent) -> None:  # noqa: N802
-        ev = pointer("wheel", e, self._size())
-        used = self._send(ev)
-        vp = self.studio.active.viewport
-        if vp is not None and Gesture.DOLLY not in (used | self._consumed()):
-            vp.camera.dolly(ev.wheel)
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        pointer_event = pointer("wheel", event, self._size())
+        used = self._send(pointer_event)
+        viewport = self.studio.active.viewport
+        if viewport is not None and Gesture.DOLLY not in (used | self._consumed()):
+            viewport.camera.dolly(pointer_event.wheel)
         if used:
             self.studio.changed()
         else:
             self.update()
 
-    def leaveEvent(self, e: QEvent) -> None:  # noqa: N802
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
         x, y = self._last or (-1.0, -1.0)
         self._send(Pointer("leave", x, y, self._size()))
         self.update()
-        super().leaveEvent(e)
+        super().leaveEvent(event)
 
-    def keyPressEvent(self, e: QKeyEvent) -> None:  # noqa: N802
-        k = key(e)
-        if k is not None and self._ask("key", lambda: self.studio.active.key(k)):
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        named_key = key(event)
+        if named_key is not None and self._ask("key", lambda: self.studio.active.key(named_key)):
             self.studio.changed()
         else:
-            super().keyPressEvent(e)
+            super().keyPressEvent(event)

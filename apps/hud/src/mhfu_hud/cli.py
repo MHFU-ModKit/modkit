@@ -26,42 +26,42 @@ SHOT_TIMEOUT = 30.0
 
 
 def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(prog="hud", description="Live MHFU game-state HUD for PPSSPP.")
-    ap.add_argument("--host", help="PPSSPP debugger host (default: this machine)")
-    ap.add_argument(
+    parser = argparse.ArgumentParser(prog="hud", description="Live MHFU game-state HUD for PPSSPP.")
+    parser.add_argument("--host", help="PPSSPP debugger host (default: this machine)")
+    parser.add_argument(
         "--port", type=int, help="PPSSPP debugger port (default: read from the PPSSPP process)"
     )
-    ap.add_argument(
+    parser.add_argument(
         "--poll-hz",
         type=float,
         default=3.0,
         help="memory polls per second (default 3; faster hitches the emulator)",
     )
-    ap.add_argument("--fullscreen", action="store_true", help="start fullscreen")
-    ap.add_argument(
+    parser.add_argument("--fullscreen", action="store_true", help="start fullscreen")
+    parser.add_argument(
         "--read-only",
         action="store_true",
         help="never write game memory: QUEST_PREP's staged edits are off",
     )
-    ap.add_argument(
+    parser.add_argument(
         "--assets",
         type=Path,
         help="artwork folder (default: $MHFU_HUD_ASSETS, else "
         "${XDG_DATA_HOME:-~/.local/share}/mhfu-hud/assets)",
     )
-    ap.add_argument(
+    parser.add_argument(
         "--shot",
         type=Path,
         metavar="DIR",
         help="attach, render every tab once to DIR/<tab>.png without a window, and exit",
     )
-    return ap.parse_args(argv)
+    return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse(argv)
-    for k, v in SDL_DEFAULTS.items():
-        os.environ.setdefault(k, v)
+    for name, value in SDL_DEFAULTS.items():
+        os.environ.setdefault(name, value)
     if args.shot:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
 

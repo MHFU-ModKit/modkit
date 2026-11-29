@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Which of a species row's script variables a modder can use, and who else keeps each one.
 
-    s = vars.survey(prog, game.em(75))     # {1: Var(1, ENGINE, ...), 2: Var(2, FREE, ...), ...}
-    vars.free(s)                           # [2]
+    s = vars.survey(prog, game.species_overlay(75))     # {1: Var(1, ENGINE, ...), 2: Var(2, FREE,
+    ...), ...} vars.free(s)                           # [2]
 
 `set_var`, `reset_var`, `if_var` and `if_var3_zero` name a variable, 1 to 9 (`catalogue.VARS`).
 Variables 1 to 4 are bytes of the monster (`BYTE`); 5 to 9 call species code and keep nothing
@@ -34,7 +34,7 @@ from ...addresses import Address
 from ...overlay import Overlay
 from . import catalogue as cat
 from . import ir
-from .opcodes import Op
+from .opcodes import Opcode
 
 __all__ = [
     "BYTE",
@@ -161,20 +161,27 @@ class Var:
     @property
     def reasons(self) -> tuple[str, ...]:
         """What to tell a modder of the kind: how much the script names it, then `why`."""
-        n = self.uses
-        if n == 0:
+        count = self.uses
+        if count == 0:
             named = "no script node names it"
         else:
-            named = "1 script node names it" if n == 1 else f"{n} script nodes name it"
+            named = "1 script node names it" if count == 1 else f"{count} script nodes name it"
         return (named, *self.why)
 
 
-def var_of(op: Op, args: Mapping[str, ir.Value]) -> int | None:
-    """The script variable 1 to 9 a node of `op` with `args` sets or tests; None for none."""
-    if op.name == "if_var3_zero":
+def var_of(opcode: Opcode, args: Mapping[str, ir.Value]) -> int | None:
+    """The script variable 1 to 9 a node of `opcode` with `args` sets or tests; None for none."""
+    if opcode.name == "if_var3_zero":
         return 3
-    v = next((args.get(i.name) for i in cat.entry(op).operands if i.fmt is cat.Fmt.VAR), None)
-    return v if isinstance(v, int) and 1 <= v <= cat.VARS else None
+    value = next(
+        (
+            args.get(operand.name)
+            for operand in cat.entry(opcode).operands
+            if operand.fmt is cat.Fmt.VAR
+        ),
+        None,
+    )
+    return value if isinstance(value, int) and 1 <= value <= cat.VARS else None
 
 
 def scan(overlay: Overlay) -> Sites:
@@ -182,69 +189,86 @@ def scan(overlay: Overlay) -> Sites:
     as the scan decodes all of its code."""
     key = (overlay.load, len(overlay.file), zlib.crc32(overlay.file))
     if key not in _SCANNED:
-        at = {offset: v for v, offset in BYTE.items()}
-        fns = {h.fn for h in HELPERS}
+        by_offset = {offset: var_number for var_number, offset in BYTE.items()}
+        fns = {helper.fn for helper in HELPERS}
         stores: Counter[int] = Counter()
         calls: Counter[int] = Counter()
         for ins in mips.instructions(overlay, overlay.text.start, overlay.text.stop):
             if ins.uniqueId in _STORES:
-                if (v := at.get(ins.getProcessedImmediate())) is not None:
-                    stores[v] += 1
+                if (var_number := by_offset.get(ins.getProcessedImmediate())) is not None:
+                    stores[var_number] += 1
             elif ins.uniqueId == InstrId.cpu_jal and ins.getInstrIndexAsVram() in fns:
                 calls[ins.getInstrIndexAsVram()] += 1
         _SCANNED[key] = Sites(dict(stores), dict(calls))
     return _SCANNED[key]
 
 
-def survey(p: ir.Program, overlay: Overlay | None = None) -> dict[int, Var]:
-    """Every variable, 1 to `catalogue.VARS`, as `p` and the engine use it and, with `overlay`
+def survey(program: ir.Program, overlay: Overlay | None = None) -> dict[int, Var]:
+    """Every variable, 1 to `catalogue.VARS`, as `program` and the engine use it and, with `overlay`
     (the species overlay that serves the row), as its code does."""
-    ops = {f.op for facts in ENGINE.values() for f in facts if f.op}
+    ops = {fact.op for facts in ENGINE.values() for fact in facts if fact.op}
     named: Counter[int] = Counter()
     counted: Counter[str] = Counter()
-    for n in p.nodes():
-        if isinstance(n, ir.Insn | ir.Block):
-            if (v := var_of(n.op, n.args)) is not None:
-                named[v] += 1
-            if n.op.name in ops:
-                counted[n.op.name] += 1
+    for node in program.nodes():
+        if isinstance(node, ir.Insn | ir.Block):
+            if (var_number := var_of(node.op, node.args)) is not None:
+                named[var_number] += 1
+            if node.op.name in ops:
+                counted[node.op.name] += 1
     sites = None if overlay is None else scan(overlay)
-    return {v: _var(v, named[v], sites, counted) for v in range(1, cat.VARS + 1)}
+    return {
+        var_number: _var(var_number, named[var_number], sites, counted)
+        for var_number in range(1, cat.VARS + 1)
+    }
 
 
-def _var(v: int, uses: int, sites: Sites | None, counted: Mapping[str, int]) -> Var:
-    if v not in BYTE:
-        set_, test = CODE[v]
+def _var(var_number: int, uses: int, sites: Sites | None, counted: Mapping[str, int]) -> Var:
+    if var_number not in BYTE:
+        set_, test = CODE[var_number]
         return Var(
-            v, Kind.CODE, uses, (f"no byte: set_var calls vtable +0x{set_:X}, if_var +0x{test:X}",)
+            var_number,
+            Kind.CODE,
+            uses,
+            (f"no byte: set_var calls vtable +0x{set_:X}, if_var +0x{test:X}",),
         )
-    facts = ENGINE.get(v, ())
-    why = [f.text + _in_script(counted[f.op]) if f.op else f.text for f in facts]
-    stores = 0 if sites is None else sites.stores.get(v, 0)
-    called = [] if sites is None else [(h, sites.calls.get(h.fn, 0)) for h in HELPERS if h.var == v]
+    facts = ENGINE.get(var_number, ())
+    why = [fact.text + _in_script(counted[fact.op]) if fact.op else fact.text for fact in facts]
+    stores = 0 if sites is None else sites.stores.get(var_number, 0)
+    called = (
+        []
+        if sites is None
+        else [
+            (helper, sites.calls.get(helper.fn, 0))
+            for helper in HELPERS
+            if helper.var == var_number
+        ]
+    )
     if stores:
         why.append(
             f"{stores} store{'' if stores == 1 else 's'} in the species overlay hit its byte"
         )
-    for h, n in called:
-        if n:
-            plural = "" if n == 1 else "s"
-            why.append(f"{n} call{plural} to {h.fn.name} in the species overlay: it {h.text}")
-    if any(f.owns for f in facts):
+    for helper, call_count in called:
+        if call_count:
+            plural = "" if call_count == 1 else "s"
+            why.append(
+                f"{call_count} call{plural} to {helper.fn.name} in the species overlay: it "
+                f"{helper.text}"
+            )
+    if any(fact.owns for fact in facts):
         kind = Kind.ENGINE
-    elif stores or any(n for _, n in called):
+    elif stores or any(call_count for _, call_count in called):
         kind = Kind.SPECIES
     else:
         kind = Kind.SCRIPT if uses else Kind.FREE
     if sites is None and kind in (Kind.FREE, Kind.SCRIPT):
         why.append("the species overlay is not scanned")
-    return Var(v, kind, uses, tuple(why))
+    return Var(var_number, kind, uses, tuple(why))
 
 
-def _in_script(n: int) -> str:
-    return f" ({n} in this script)" if n else ""
+def _in_script(count: int) -> str:
+    return f" ({count} in this script)" if count else ""
 
 
-def free(s: Mapping[int, Var]) -> list[int]:
+def free(variables: Mapping[int, Var]) -> list[int]:
     """The variables a script may keep a value in, ascending."""
-    return sorted(v.number for v in s.values() if v.kind is Kind.FREE)
+    return sorted(variable.number for variable in variables.values() if variable.kind is Kind.FREE)

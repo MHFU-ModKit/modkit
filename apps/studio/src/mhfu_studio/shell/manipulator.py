@@ -84,9 +84,9 @@ class Handle:
 # ---- math ---------------------------------------------------------------------------------- #
 
 
-def world_per_px(camera: OrbitCamera, at: Vec, height: int) -> float:
-    """World length of one point at `at`'s depth; 0 when `at` is behind the eye."""
-    depth = float(np.dot(at - camera.eye, camera.forward))
+def world_per_px(camera: OrbitCamera, position: Vec, height: int) -> float:
+    """World length of one point at `position`'s depth; 0 when `position` is behind the eye."""
+    depth = float(np.dot(position - camera.eye, camera.forward))
     if depth <= 0.0:
         return 0.0
     return 2.0 * depth * math.tan(math.radians(camera.fov) * 0.5) / max(height, 1)
@@ -94,12 +94,12 @@ def world_per_px(camera: OrbitCamera, at: Vec, height: int) -> float:
 
 def along(pivot: Vec, axis: Vec, origin: Vec, direction: Vec) -> float | None:
     """How far along the unit `axis` from `pivot` the ray passes closest; None when parallel."""
-    w0 = pivot - origin
-    b = float(axis @ direction)
-    denom = 1.0 - b * b
+    offset = pivot - origin
+    axis_dot = float(axis @ direction)
+    denom = 1.0 - axis_dot * axis_dot
     if denom < 1e-9:
         return None
-    return (b * float(direction @ w0) - float(axis @ w0)) / denom
+    return (axis_dot * float(direction @ offset) - float(axis @ offset)) / denom
 
 
 def ray_plane(origin: Vec, direction: Vec, point: Vec, normal: Vec) -> Vec | None:
@@ -107,16 +107,18 @@ def ray_plane(origin: Vec, direction: Vec, point: Vec, normal: Vec) -> Vec | Non
     den = float(direction @ normal)
     if abs(den) < 1e-9:
         return None
-    t = float((point - origin) @ normal) / den
-    if t < 0.0:
+    distance = float((point - origin) @ normal) / den
+    if distance < 0.0:
         return None
-    out: Vec = origin + direction * t
+    out: Vec = origin + direction * distance
     return out
 
 
-def angle(v0: Vec, v1: Vec, normal: Vec) -> float:
-    """Signed degrees from `v0` to `v1` about the unit `normal` (right-handed)."""
-    return math.degrees(math.atan2(float(np.cross(v0, v1) @ normal), float(v0 @ v1)))
+def angle(from_vector: Vec, to_vector: Vec, normal: Vec) -> float:
+    """Signed degrees from `from_vector` to `to_vector` about the unit `normal` (right-handed)."""
+    return math.degrees(
+        math.atan2(float(np.cross(from_vector, to_vector) @ normal), float(from_vector @ to_vector))
+    )
 
 
 def snapped(value: float, step: float | None) -> float:
@@ -127,68 +129,76 @@ def snapped(value: float, step: float | None) -> float:
 def rotation(axis: Vec, degrees: float) -> Mat:
     """The 3x3 turning `degrees` about the unit `axis`."""
     x, y, z = axis
-    k = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
-    a = math.radians(degrees)
-    out: Mat = np.eye(3) + math.sin(a) * k + (1.0 - math.cos(a)) * (k @ k)
+    cross_matrix = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    angle = math.radians(degrees)
+    out: Mat = (
+        np.eye(3)
+        + math.sin(angle) * cross_matrix
+        + (1.0 - math.cos(angle)) * (cross_matrix @ cross_matrix)
+    )
     return out
 
 
 def about(pivot: Vec, linear: Mat) -> Mat:
     """The 4x4 applying the 3x3 `linear` about `pivot`."""
-    m = np.eye(4)
-    m[:3, :3] = linear
-    m[:3, 3] = pivot - linear @ pivot
-    return m
+    matrix = np.eye(4)
+    matrix[:3, :3] = linear
+    matrix[:3, 3] = pivot - linear @ pivot
+    return matrix
 
 
 def axes(matrix: Mat, local: bool) -> Mat:
     """The gizmo's unit axes as rows: the world's, or the pose's own without its scale."""
     if not local:
         return np.eye(3)
-    q, r = np.linalg.qr(np.asarray(matrix, dtype=np.float64)[:3, :3])
-    d = np.diag(r)
-    if (np.abs(d) < 1e-12).any():
+    basis, upper = np.linalg.qr(np.asarray(matrix, dtype=np.float64)[:3, :3])
+    diagonal = np.diag(upper)
+    if (np.abs(diagonal) < 1e-12).any():
         return np.eye(3)
-    out: Mat = (q * np.sign(d)).T
+    out: Mat = (basis * np.sign(diagonal)).T
     return out
 
 
 # ---- screen shapes -------------------------------------------------------------------------- #
 
 
-def _pt(v: Vec) -> tuple[float, float]:
-    return float(v[0]), float(v[1])
+def _point(vector: Vec) -> tuple[float, float]:
+    return float(vector[0]), float(vector[1])
 
 
-def _pts(vs: Mat) -> list[tuple[float, float]]:
-    return [_pt(v) for v in vs]
+def _pts(vectors: Mat) -> list[tuple[float, float]]:
+    return [_point(vector) for vector in vectors]
 
 
-def _poly_dist(p: Vec, pts: Mat, closed: bool) -> float:
-    a = pts if closed else pts[:-1]
-    d = (np.roll(pts, -1, axis=0) if closed else pts[1:]) - a
-    n = (d * d).sum(1)
-    t = np.clip(((p - a) * d).sum(1) / np.where(n == 0.0, 1.0, n), 0.0, 1.0)
-    return float(np.sqrt(((a + d * t[:, None] - p) ** 2).sum(1)).min())
+def _poly_dist(point: Vec, pts: Mat, closed: bool) -> float:
+    starts = pts if closed else pts[:-1]
+    deltas = (np.roll(pts, -1, axis=0) if closed else pts[1:]) - starts
+    lengths_squared = (deltas * deltas).sum(1)
+    fractions = np.clip(
+        ((point - starts) * deltas).sum(1) / np.where(lengths_squared == 0.0, 1.0, lengths_squared),
+        0.0,
+        1.0,
+    )
+    return float(np.sqrt(((starts + deltas * fractions[:, None] - point) ** 2).sum(1)).min())
 
 
-def _inside(p: Vec, pts: Mat) -> bool:
-    d = np.roll(pts, -1, axis=0) - pts
-    c = d[:, 0] * (p[1] - pts[:, 1]) - d[:, 1] * (p[0] - pts[:, 0])
-    return bool((c >= 0.0).all() or (c <= 0.0).all())
+def _inside(point: Vec, pts: Mat) -> bool:
+    deltas = np.roll(pts, -1, axis=0) - pts
+    cross = deltas[:, 0] * (point[1] - pts[:, 1]) - deltas[:, 1] * (point[0] - pts[:, 0])
+    return bool((cross >= 0.0).all() or (cross <= 0.0).all())
 
 
 @dataclass(frozen=True, eq=False)
 class _Shape:
     handle: Handle
 
-    def dist(self, p: Vec) -> float:
+    def dist(self, point: Vec) -> float:
         raise NotImplementedError
 
-    def under(self, o: Overlay, ink: Ink) -> None:
+    def under(self, overlay: Overlay, ink: Ink) -> None:
         """Drawn below every shape's `draw`."""
 
-    def draw(self, o: Overlay, ink: Ink) -> None:
+    def draw(self, overlay: Overlay, ink: Ink) -> None:
         raise NotImplementedError
 
 
@@ -205,14 +215,14 @@ class _Arm(_Shape):
 
     def draw(self, o: Overlay, ink: Ink) -> None:
         if self.box:
-            o.line(_pt(self.a), _pt(self.b), ink, WIDTH)
-            o.rect(_pt(self.b - BOX_PX), _pt(self.b + BOX_PX), fill=ink)
+            o.line(_point(self.a), _point(self.b), ink, WIDTH)
+            o.rect(_point(self.b - BOX_PX), _point(self.b + BOX_PX), fill=ink)
             return
-        u = (self.b - self.a) / max(float(np.linalg.norm(self.b - self.a)), 1e-9)
-        w = np.array([-u[1], u[0]])
-        base = self.b - u * HEAD[0]
-        o.line(_pt(self.a), _pt(base), ink, WIDTH)
-        o.polygon(_pts(np.array([self.b, base + w * HEAD[1], base - w * HEAD[1]])), ink)
+        unit = (self.b - self.a) / max(float(np.linalg.norm(self.b - self.a)), 1e-9)
+        normal = np.array([-unit[1], unit[0]])
+        base = self.b - unit * HEAD[0]
+        o.line(_point(self.a), _point(base), ink, WIDTH)
+        o.polygon(_pts(np.array([self.b, base + normal * HEAD[1], base - normal * HEAD[1]])), ink)
 
 
 @dataclass(frozen=True, eq=False)
@@ -234,14 +244,14 @@ class _Center(_Shape):
     box: bool
 
     def dist(self, p: Vec) -> float:
-        d = np.abs(p - self.c)
-        return max(0.0, float(d.max() if self.box else np.linalg.norm(d)) - CENTER_PX)
+        delta = np.abs(p - self.c)
+        return max(0.0, float(delta.max() if self.box else np.linalg.norm(delta)) - CENTER_PX)
 
     def draw(self, o: Overlay, ink: Ink) -> None:
         if self.box:
-            o.rect(_pt(self.c - CENTER_PX), _pt(self.c + CENTER_PX), fill=ink)
+            o.rect(_point(self.c - CENTER_PX), _point(self.c + CENTER_PX), fill=ink)
         else:
-            o.circle(_pt(self.c), CENTER_PX, color=ink, width=WIDTH)
+            o.circle(_point(self.c), CENTER_PX, color=ink, width=WIDTH)
 
 
 @dataclass(frozen=True, eq=False)
@@ -274,7 +284,7 @@ class _Circle(_Shape):
         return abs(float(np.linalg.norm(p - self.c)) - self.r)
 
     def draw(self, o: Overlay, ink: Ink) -> None:
-        o.circle(_pt(self.c), self.r, color=ink, width=WIDTH)
+        o.circle(_point(self.c), self.r, color=ink, width=WIDTH)
 
 
 @dataclass(frozen=True, eq=False)
@@ -286,8 +296,11 @@ class _Layout:
     shapes: tuple[_Shape, ...]
 
     def hit(self, x: float, y: float) -> Handle | None:
-        p = np.array([x, y])
-        best = min(((s.dist(p), i) for i, s in enumerate(self.shapes)), default=(math.inf, -1))
+        point = np.array([x, y])
+        best = min(
+            ((shape.dist(point), index) for index, shape in enumerate(self.shapes)),
+            default=(math.inf, -1),
+        )
         return self.shapes[best[1]].handle if best[0] <= GRAB_PX else None
 
 
@@ -295,18 +308,18 @@ def _layout(
     camera: OrbitCamera,
     size: tuple[int, int],
     matrix: Mat,
-    op: Operation,
+    operation: Operation,
     local: bool,
     grow: Vec | None = None,
 ) -> _Layout | None:
     """`grow`: each axis arm's length in arms (a scale drag's factors)."""
-    m = np.asarray(matrix, dtype=np.float64)
-    pivot = m[:3, 3].copy()
+    matrix_array = np.asarray(matrix, dtype=np.float64)
+    pivot = matrix_array[:3, 3].copy()
     wpp = world_per_px(camera, pivot, size[1])
     if wpp <= 0.0:
         return None
     arm = ARM_PX * wpp
-    ax = axes(m, local or op == "scale")
+    basis = axes(matrix_array, local or operation == "scale")
     eye = camera.eye - pivot
     eye /= max(float(np.linalg.norm(eye)), 1e-12)
 
@@ -316,54 +329,64 @@ def _layout(
 
     center = screen(pivot[None])[0]
     shapes: list[_Shape] = []
-    if op == "rotate":
-        for i in range(3):
-            u, v = ax[(i + 1) % 3], ax[(i + 2) % 3]
-            phi = math.atan2(float(v @ eye), float(u @ eye))
-            facing = math.hypot(float(u @ eye), float(v @ eye))
+    if operation == "rotate":
+        for axis in range(3):
+            first_axis, second_axis = basis[(axis + 1) % 3], basis[(axis + 2) % 3]
+            phi = math.atan2(float(second_axis @ eye), float(first_axis @ eye))
+            facing = math.hypot(float(first_axis @ eye), float(second_axis @ eye))
             half = []
-            for t0 in (phi - math.pi / 2, phi + math.pi / 2):
-                t = np.linspace(t0, t0 + math.pi, SEGMENTS + 1)[:, None]
-                half.append(screen(pivot + arm * (np.cos(t) * u + np.sin(t) * v)))
+            for start_angle in (phi - math.pi / 2, phi + math.pi / 2):
+                angles = np.linspace(start_angle, start_angle + math.pi, SEGMENTS + 1)[:, None]
+                half.append(
+                    screen(
+                        pivot + arm * (np.cos(angles) * first_axis + np.sin(angles) * second_axis)
+                    )
+                )
             # the far half thins out as the ring turns from face-on
             back = BACK_WIDTH + (WIDTH - BACK_WIDTH) * max(0.0, 1.0 - facing / 0.25)
-            shapes.append(_Ring(Handle("axis", i), half[0], half[1], back))
+            shapes.append(_Ring(Handle("axis", axis), half[0], half[1], back))
         shapes.append(_Circle(Handle("view"), center, VIEW_RING * ARM_PX))
-        return _Layout(pivot, center, ax, tuple(shapes))
-    shapes.append(_Center(Handle("view"), center, box=op == "scale"))
-    if op == "translate":
-        lo, hi = PLANE[0] * arm, PLANE[1] * arm
-        for k in range(3):
-            if abs(float(ax[k] @ eye)) < PLANE_MIN:
+        return _Layout(pivot, center, basis, tuple(shapes))
+    shapes.append(_Center(Handle("view"), center, box=operation == "scale"))
+    if operation == "translate":
+        low, high = PLANE[0] * arm, PLANE[1] * arm
+        for plane_axis in range(3):
+            if abs(float(basis[plane_axis] @ eye)) < PLANE_MIN:
                 continue
-            u, v = ax[(k + 1) % 3], ax[(k + 2) % 3]
-            corners = pivot + np.array([lo * u + lo * v, hi * u + lo * v, hi * u + hi * v])
-            corners = np.vstack([corners, pivot + lo * u + hi * v])
-            shapes.append(_Quad(Handle("plane", k), screen(corners)))
-    tips = camera.project(pivot + ax * arm, size)
-    ends = tips if grow is None else camera.project(pivot + ax * (arm * grow)[:, None], size)
-    for i in range(3):
-        if float(np.linalg.norm(tips[i, :2] - center)) < MIN_ARM_PX or ends[i, 2] > 1.0:
+            first_axis, second_axis = basis[(plane_axis + 1) % 3], basis[(plane_axis + 2) % 3]
+            corners = pivot + np.array(
+                [
+                    low * first_axis + low * second_axis,
+                    high * first_axis + low * second_axis,
+                    high * first_axis + high * second_axis,
+                ]
+            )
+            corners = np.vstack([corners, pivot + low * first_axis + high * second_axis])
+            shapes.append(_Quad(Handle("plane", plane_axis), screen(corners)))
+    tips = camera.project(pivot + basis * arm, size)
+    ends = tips if grow is None else camera.project(pivot + basis * (arm * grow)[:, None], size)
+    for axis in range(3):
+        if float(np.linalg.norm(tips[axis, :2] - center)) < MIN_ARM_PX or ends[axis, 2] > 1.0:
             continue
-        end = ends[i, :2]
+        end = ends[axis, :2]
         length = max(float(np.linalg.norm(end - center)), 1e-9)
         start = center + (end - center) / length * min(CENTER_PX, 0.5 * length)
-        shapes.append(_Arm(Handle("axis", i), start, end, box=op == "scale"))
-    return _Layout(pivot, center, ax, tuple(shapes))
+        shapes.append(_Arm(Handle("axis", axis), start, end, box=operation == "scale"))
+    return _Layout(pivot, center, basis, tuple(shapes))
 
 
 def hit(
     camera: OrbitCamera,
     size: tuple[int, int],
     matrix: Mat,
-    op: Operation,
+    operation: Operation,
     x: float,
     y: float,
     *,
     local: bool = False,
 ) -> Handle | None:
     """The handle at a point of the view, if any."""
-    lay = _layout(camera, size, matrix, op, local)
+    lay = _layout(camera, size, matrix, operation, local)
     return None if lay is None else lay.hit(x, y)
 
 
@@ -391,16 +414,16 @@ class _Move(_Drag):
         super().__init__(handle, start, lay)
         self.delta = np.zeros(3)
         self.steps = np.zeros(3)
-        k = handle.axis
+        axis = handle.axis
         if handle.part == "axis":
-            assert k is not None
-            self.dirs = self.axes[[k]]
+            assert axis is not None
+            self.dirs = self.axes[[axis]]
             self.normal: Vec | None = None
             self.t0 = along(self.pivot, self.dirs[0], *ray) or 0.0
             return
         if handle.part == "plane":
-            assert k is not None
-            self.normal, self.dirs = self.axes[k], np.delete(self.axes, k, axis=0)
+            assert axis is not None
+            self.normal, self.dirs = self.axes[axis], np.delete(self.axes, axis, axis=0)
         else:
             self.normal, self.dirs = cam.forward.copy(), self.axes
         hit0 = ray_plane(*ray, self.pivot, self.normal)
@@ -408,18 +431,20 @@ class _Move(_Drag):
 
     def pose(self, ray: Ray, pos: tuple[float, float], snap: float | None) -> Mat:
         if self.normal is None:
-            t = along(self.pivot, self.dirs[0], *ray)
-            raw = None if t is None else self.dirs[0] * (t - self.t0)
+            distance = along(self.pivot, self.dirs[0], *ray)
+            raw = None if distance is None else self.dirs[0] * (distance - self.t0)
         else:
-            p = ray_plane(*ray, self.pivot, self.normal)
-            raw = None if p is None else p - self.p0
+            hit_point = ray_plane(*ray, self.pivot, self.normal)
+            raw = None if hit_point is None else hit_point - self.p0
         if raw is not None:
-            self.steps = np.array([snapped(float(d @ raw), snap) for d in self.dirs])
+            self.steps = np.array(
+                [snapped(float(direction @ raw), snap) for direction in self.dirs]
+            )
             self.delta = self.steps @ self.dirs
-        m = self.start.copy()
-        m[:3, 3] += self.delta
-        self.last = m
-        return m
+        matrix = self.start.copy()
+        matrix[:3, 3] += self.delta
+        self.last = matrix
+        return matrix
 
     def readout(self) -> str:
         if self.normal is None:
@@ -440,8 +465,8 @@ class _Turn(_Drag):
         pos: tuple[float, float],
     ):
         super().__init__(handle, start, lay)
-        k = handle.axis
-        self.normal = -cam.forward if k is None else self.axes[k]
+        axis = handle.axis
+        self.normal = -cam.forward if axis is None else self.axes[axis]
         self.center = lay.center
         # a ring seen edge-on gives wild plane hits: turn by the screen angle instead
         self.screen = abs(float(self.normal @ ray[1])) < EDGE_ON
@@ -452,23 +477,23 @@ class _Turn(_Drag):
 
     def _vec(self, ray: Ray, pos: tuple[float, float]) -> Vec | None:
         if self.screen:
-            v = np.array([pos[0] - self.center[0], self.center[1] - pos[1], 0.0])
+            vector = np.array([pos[0] - self.center[0], self.center[1] - pos[1], 0.0])
         else:
             hit = ray_plane(*ray, self.pivot, self.normal)
             if hit is None:
                 return None
-            v = hit - self.pivot
-        return v if float(np.linalg.norm(v)) > 1e-9 else None
+            vector = hit - self.pivot
+        return vector if float(np.linalg.norm(vector)) > 1e-9 else None
 
     def pose(self, ray: Ray, pos: tuple[float, float], snap: float | None) -> Mat:
-        v = self._vec(ray, pos)
-        if v is not None and self.prev is not None:
+        vector = self._vec(ray, pos)
+        if vector is not None and self.prev is not None:
             if self.screen:
-                self.total += self.sign * angle(self.prev, v, np.array([0.0, 0.0, 1.0]))
+                self.total += self.sign * angle(self.prev, vector, np.array([0.0, 0.0, 1.0]))
             else:
-                self.total += angle(self.prev, v, self.normal)
-        if v is not None:
-            self.prev = v
+                self.total += angle(self.prev, vector, self.normal)
+        if vector is not None:
+            self.prev = vector
         self.degrees = snapped(self.total, snap)
         self.last = about(self.pivot, rotation(self.normal, self.degrees)) @ self.start
         return self.last
@@ -485,23 +510,27 @@ class _Grow(_Drag):
         self, handle: Handle, start: Mat, lay: _Layout, ray: Ray, pos: tuple[float, float]
     ):
         super().__init__(handle, start, lay)
-        k = handle.axis
-        self.dir = None if k is None else self.axes[k]
+        axis = handle.axis
+        self.dir = None if axis is None else self.axes[axis]
         self.t0 = 0.0 if self.dir is None else along(self.pivot, self.dir, *ray) or 0.0
         self.x0 = pos[0]
         self.raw = 1.0
         self.factor = 1.0
 
     def pose(self, ray: Ray, pos: tuple[float, float], snap: float | None) -> Mat:
-        d = self.dir
-        if d is None:
+        direction = self.dir
+        if direction is None:
             self.raw = 1.0 + (pos[0] - self.x0) / ARM_PX
         else:
-            t = along(self.pivot, d, *ray)
-            if t is not None and abs(self.t0) > 1e-12:
-                self.raw = t / self.t0
-        f = self.factor = max(1.0 + snapped(self.raw - 1.0, snap), MIN_SCALE)
-        lin = f * np.eye(3) if d is None else np.eye(3) + (f - 1.0) * np.outer(d, d)
+            distance = along(self.pivot, direction, *ray)
+            if distance is not None and abs(self.t0) > 1e-12:
+                self.raw = distance / self.t0
+        new_factor = self.factor = max(1.0 + snapped(self.raw - 1.0, snap), MIN_SCALE)
+        lin = (
+            new_factor * np.eye(3)
+            if direction is None
+            else np.eye(3) + (new_factor - 1.0) * np.outer(direction, direction)
+        )
         self.last = about(self.pivot, lin) @ self.start
         return self.last
 
@@ -543,63 +572,76 @@ class Manipulator:
 
     def pointer(
         self,
-        ev: Pointer,
+        event: Pointer,
         camera: OrbitCamera,
         matrix: Mat,
-        op: Operation,
+        operation: Operation,
         *,
         local: bool = False,
         snap: float | None = None,
     ) -> Manipulation:
         """Hover, press, drag and release; a drag consumes every camera gesture."""
         drag = self._drag
-        m = np.array(matrix if drag is None else drag.last, dtype=np.float64)
-        if drag is not None and ev.kind in ("move", "release"):
-            m = drag.pose(camera.ray(ev.x, ev.y, ev.size), ev.pos, snap or None).copy()
-        lay = None if ev.kind == "leave" else _layout(camera, ev.size, m, op, local, self._grow())
-        self._hover = None if lay is None else lay.hit(ev.x, ev.y)
+        pose = np.array(matrix if drag is None else drag.last, dtype=np.float64)
+        if drag is not None and event.kind in ("move", "release"):
+            pose = drag.pose(
+                camera.ray(event.x, event.y, event.size), event.pos, snap or None
+            ).copy()
+        lay = (
+            None
+            if event.kind == "leave"
+            else _layout(camera, event.size, pose, operation, local, self._grow())
+        )
+        self._hover = None if lay is None else lay.hit(event.x, event.y)
         over = self._hover is not None
         if drag is not None:
-            done = ev.kind == "release" and ev.button == Button.LEFT
+            done = event.kind == "release" and event.button == Button.LEFT
             if done:
                 self._drag = None
-            return Manipulation(m, not done, over, done, Gesture.ALL)
-        if ev.kind == "press" and ev.button == Button.LEFT and lay is not None and over:
+            return Manipulation(pose, not done, over, done, Gesture.ALL)
+        if event.kind == "press" and event.button == Button.LEFT and lay is not None and over:
             assert self._hover is not None
-            self._drag = _begin(self._hover, op, m.copy(), lay, camera, ev)
-            return Manipulation(m, True, True, consumed=Gesture.ALL)
-        return Manipulation(m, False, over)
+            self._drag = _begin(self._hover, operation, pose.copy(), lay, camera, event)
+            return Manipulation(pose, True, True, consumed=Gesture.ALL)
+        return Manipulation(pose, False, over)
 
     def paint(
         self,
-        o: Overlay,
+        overlay: Overlay,
         camera: OrbitCamera,
         size: tuple[int, int],
         matrix: Mat,
-        op: Operation,
+        operation: Operation,
         *,
         local: bool = False,
     ) -> None:
         """The handles for `matrix`, the hovered or dragged one hot, and a drag's readout."""
-        lay = _layout(camera, size, matrix, op, local, self._grow())
+        lay = _layout(camera, size, matrix, operation, local, self._grow())
         if lay is None:
             return
         hot = self._drag.handle if self._drag is not None else self._hover
-        inks = [Ink.HOT if s.handle == hot else s.handle.ink for s in lay.shapes]
-        for s, ink in zip(lay.shapes, inks, strict=True):
-            s.under(o, ink)
+        inks = [Ink.HOT if shape.handle == hot else shape.handle.ink for shape in lay.shapes]
+        for shape, ink in zip(lay.shapes, inks, strict=True):
+            shape.under(overlay, ink)
         # pick order is front first, so draw it last
-        for s, ink in reversed(list(zip(lay.shapes, inks, strict=True))):
-            s.draw(o, ink)
+        for shape, ink in reversed(list(zip(lay.shapes, inks, strict=True))):
+            shape.draw(overlay, ink)
         if self._drag is not None:
             x, y = lay.center + CENTER_PX + 8.0
-            o.text((float(x), float(y)), self._drag.readout())
+            overlay.text((float(x), float(y)), self._drag.readout())
 
 
-def _begin(h: Handle, op: Operation, m: Mat, lay: _Layout, cam: OrbitCamera, ev: Pointer) -> _Drag:
-    ray = cam.ray(ev.x, ev.y, ev.size)
-    if op == "translate":
-        return _Move(h, m, lay, cam, ray)
-    if op == "rotate":
-        return _Turn(h, m, lay, cam, ray, ev.pos)
-    return _Grow(h, m, lay, ray, ev.pos)
+def _begin(
+    handle: Handle,
+    operation: Operation,
+    matrix: Mat,
+    lay: _Layout,
+    cam: OrbitCamera,
+    event: Pointer,
+) -> _Drag:
+    ray = cam.ray(event.x, event.y, event.size)
+    if operation == "translate":
+        return _Move(handle, matrix, lay, cam, ray)
+    if operation == "rotate":
+        return _Turn(handle, matrix, lay, cam, ray, event.pos)
+    return _Grow(handle, matrix, lay, ray, event.pos)

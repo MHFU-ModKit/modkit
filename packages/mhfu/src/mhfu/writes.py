@@ -34,7 +34,7 @@ class Write:
 
     @property
     def data(self) -> bytes:
-        return b"".join(p for p, _ in self.pieces)
+        return b"".join(piece for piece, _ in self.pieces)
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ class Plan:
 
     @property
     def size(self) -> int:
-        return sum(len(w.data) for w in self.writes)
+        return sum(len(write.data) for write in self.writes)
 
 
 @dataclass
@@ -58,41 +58,46 @@ class Pushed:
     where: str = ""
 
     def describe(self) -> str:
-        w = self.plan.writes
+        writes = self.plan.writes
         head = (
-            f"pushed {len(w)} write(s), {self.plan.size} bytes, into {self.where or 'the game'}"
+            f"pushed {len(writes)} write(s), {self.plan.size} bytes, into "
+            f"{self.where or 'the game'}"
             f" in {self.seconds:.2f} s"
         )
         if self.mismatched:
             return f"{head}; read back DIFFERS at {', '.join(self.mismatched)}"
-        notes = "".join(f"; {n}" for n in self.plan.notes)
+        notes = "".join(f"; {note}" for note in self.plan.notes)
         return f"{head}; read back matches{notes}"
 
 
 def failing(mem: Memory, writes: tuple[Write, ...]) -> str | None:
     """The first guard that does not hold, in words; None when all do."""
     seen: dict[tuple[int, int], bytes] = {}
-    for w in writes:
-        for at, want in w.guards:
-            key = (at, len(want))
+    for write in writes:
+        for address, want in write.guards:
+            key = (address, len(want))
             if key not in seen:
                 try:
-                    seen[key] = mem.read(at, len(want))
+                    seen[key] = mem.read(address, len(want))
                 except Unmapped:
                     seen[key] = b""
             if seen[key] != want:
                 got = seen[key].hex().upper() or "nothing"
-                return f"{w.what}: 0x{at:08X} reads {got}, the plan expects {want.hex().upper()}"
+                return (
+                    f"{write.what}: 0x{address:08X} reads {got}, the plan expects "
+                    f"{want.hex().upper()}"
+                )
     return None
 
 
-def apply(mem: Memory, p: Plan, where: str = "", refusal: str = STALE) -> Pushed:
-    """Every write of `p`, all or nothing, then read back; `refusal.format(why=...)` on a guard."""
-    t0 = time.monotonic()
-    why = failing(mem, p.writes)
+def apply(mem: Memory, plan: Plan, where: str = "", refusal: str = STALE) -> Pushed:
+    """Every write of `plan`, all or nothing, then read back; `refusal.format(why=...)` on a
+    guard."""
+    start_time = time.monotonic()
+    why = failing(mem, plan.writes)
     if why is not None:
         raise Refused(refusal.format(why=why))
-    for w in p.writes:
-        mem.write(w.at, w.data)
-    bad = [w.what for w in p.writes if mem.read(w.at, len(w.data)) != w.data]
-    return Pushed(p, time.monotonic() - t0, bad, where)
+    for write in plan.writes:
+        mem.write(write.at, write.data)
+    bad = [write.what for write in plan.writes if mem.read(write.at, len(write.data)) != write.data]
+    return Pushed(plan, time.monotonic() - start_time, bad, where)

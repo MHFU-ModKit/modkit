@@ -65,11 +65,11 @@ HUNTER = "hunter"
 def hunter(cam: OrbitCamera, floor_point: Sequence[float], yaw_deg: float) -> None:
     """Eye 140 above `floor_point`, level, facing `yaw_deg` (the exit table's, 0 = +Z)."""
     eye = np.asarray(floor_point, np.float64) + (0.0, EYE_HEIGHT, 0.0)
-    r = math.radians(yaw_deg)
-    d = np.array([math.sin(r), 0.0, math.cos(r)])
-    cam.target = eye + d * AHEAD
+    yaw_radians = math.radians(yaw_deg)
+    direction = np.array([math.sin(yaw_radians), 0.0, math.cos(yaw_radians)])
+    cam.target = eye + direction * AHEAD
     cam.distance = AHEAD
-    cam.yaw = math.degrees(math.atan2(-d[0], -d[2])) % 360.0
+    cam.yaw = math.degrees(math.atan2(-direction[0], -direction[2])) % 360.0
     cam.pitch = 0.0
 
 
@@ -114,7 +114,7 @@ class MapViewport(Viewport):
         self._box = Lines(ctx)
         self._axes = Lines(ctx)
         self._labels: list[Label] = []
-        self.framed = Bounds.of(np.zeros((1, 3)))
+        self.framed = Bounds.from_points(np.zeros((1, 3)))
 
     def set_scene(
         self,
@@ -133,11 +133,16 @@ class MapViewport(Viewport):
             self._lattice.set(*lattice_geometry(floor, y=float(self.framed.lo[1]) - 1.0))
         else:
             self._lattice.clear()
-        self._exits.set(*concat(*[exit_geometry(e) for e in scene.exits]))
+        self._exits.set(*concat(*[exit_geometry(stage_exit) for stage_exit in scene.exits]))
         self._arrivals.set(
-            *concat(*[arrival_geometry(e.dest, e.yaw * 360.0 / TURN) for _, e in self.arrivals])
+            *concat(
+                *[
+                    arrival_geometry(arrival.dest, arrival.yaw * 360.0 / TURN)
+                    for _, arrival in self.arrivals
+                ]
+            )
         )
-        self._spheres.set(*concat(*[sphere_geometry(s) for s in scene.spheres]))
+        self._spheres.set(*concat(*[sphere_geometry(sphere) for sphere in scene.spheres]))
         self._box.set(*bounds_geometry(self.framed))
         self._axes.set(*axes_geometry(max(self.framed.radius * 0.25, 500.0)))
         self._labels = self._build_labels()
@@ -146,28 +151,37 @@ class MapViewport(Viewport):
 
     def _framing(self) -> Bounds:
         if self.scene is None or self.mesh is None:
-            return Bounds.of(np.zeros((1, 3)))
-        pts = [e.trigger for e in self.scene.exits] + [s.pos for s in self.scene.spheres]
-        pts += [e.dest for _, e in self.arrivals]
-        parts = [self.mesh.focus] + ([Bounds.of(np.array(pts, np.float64))] if pts else [])
-        b = Bounds.union(*parts)
-        return b if b.radius >= 1.0 else self.mesh.bounds
+            return Bounds.from_points(np.zeros((1, 3)))
+        pts = [stage_exit.trigger for stage_exit in self.scene.exits] + [
+            sphere.pos for sphere in self.scene.spheres
+        ]
+        pts += [arrival.dest for _, arrival in self.arrivals]
+        parts = [self.mesh.focus] + ([Bounds.from_points(np.array(pts, np.float64))] if pts else [])
+        bounds = Bounds.union(*parts)
+        return bounds if bounds.radius >= 1.0 else self.mesh.bounds
 
     def _build_labels(self) -> list[Label]:
-        sc = self.scene
-        if sc is None:
+        scene = self.scene
+        if scene is None:
             return []
         out = []
-        for e in sc.exits:
-            cx, cy, cz = e.trigger
-            text = f"\u2192 {stage_title(e.target)}"
-            out.append(Label(np.array((cx, cy + e.height, cz)), text, EXIT_COLOR, "exit"))
+        for stage_exit in scene.exits:
+            center_x, center_y, center_z = stage_exit.trigger
+            text = f"\u2192 {stage_title(stage_exit.target)}"
+            out.append(
+                Label(
+                    np.array((center_x, center_y + stage_exit.height, center_z)),
+                    text,
+                    EXIT_COLOR,
+                    "exit",
+                )
+            )
         for frm, x in self.arrivals:
             pos = np.array((x.dest[0], x.dest[1] + 220.0, x.dest[2]))
             out.append(Label(pos, f"from {stage_title(frm)}", ARRIVAL_COLOR, "arrival"))
-        for s in sc.spheres:
-            pos = np.array((s.pos[0], s.pos[1] + s.radius, s.pos[2]))
-            out.append(Label(pos, f"sphere {s.id}", SPHERE_COLOR, "sphere"))
+        for sphere in scene.spheres:
+            pos = np.array((sphere.pos[0], sphere.pos[1] + sphere.radius, sphere.pos[2]))
+            out.append(Label(pos, f"sphere {sphere.id}", SPHERE_COLOR, "sphere"))
         return out
 
     def labels(self) -> list[Label]:
@@ -175,35 +189,35 @@ class MapViewport(Viewport):
         if not self.show_labels:
             return []
         keep = {"exit": self.show_exits, "arrival": self.show_arrivals, "sphere": self.show_spheres}
-        return [lb for lb in self._labels if keep.get(lb.kind, True)]
+        return [label for label in self._labels if keep.get(label.kind, True)]
 
     def bounds(self) -> Bounds:
         return self.framed
 
     def clear_color(self) -> RGBA:
         if self.use_fog_background and self.scene is not None:
-            r, g, b, _ = self.scene.fog_rgba
-            return (r / 255.0, g / 255.0, b / 255.0, 1.0)
+            red, green, blue, _ = self.scene.fog_rgba
+            return (red / 255.0, green / 255.0, blue / 255.0, 1.0)
         return self.background
 
     def stand_at_entry(self) -> bool:
         """The eye where the hunter arrives: the first landing point, else the floor's middle.
         Returns whether a landing point was used."""
-        sc = self.scene
-        if sc is None:
+        scene = self.scene
+        if scene is None:
             return False
         if self.arrivals:
-            _, e = self.arrivals[0]
-            y = sc.floor_height(e.dest[0], e.dest[2])
+            _, arrival = self.arrivals[0]
+            y = scene.floor_height(arrival.dest[0], arrival.dest[2])
             hunter(
                 self.camera,
-                (e.dest[0], e.dest[1] if y is None else y, e.dest[2]),
-                e.yaw * 360.0 / TURN,
+                (arrival.dest[0], arrival.dest[1] if y is None else y, arrival.dest[2]),
+                arrival.yaw * 360.0 / TURN,
             )
             return True
-        c = self.framed.center
-        y = sc.floor_height(float(c[0]), float(c[2]))
-        hunter(self.camera, (c[0], c[1] if y is None else y, c[2]), 0.0)
+        centre = self.framed.center
+        y = scene.floor_height(float(centre[0]), float(centre[2]))
+        hunter(self.camera, (centre[0], centre[1] if y is None else y, centre[2]), 0.0)
         return False
 
     def look(self, view: str) -> None:
@@ -233,8 +247,8 @@ class MapViewport(Viewport):
             (self.show_axes, self._axes),
         )
         with depth_write_off(ctx):
-            for on, lines in layers:
-                if on:
+            for shown, lines in layers:
+                if shown:
                     lines.render(mvp)
 
     def _release_scene(self) -> None:
@@ -246,8 +260,15 @@ class MapViewport(Viewport):
 
     def release(self) -> None:
         self._release_scene()
-        for o in (self._lattice, self._exits, self._arrivals, self._spheres, self._box, self._axes):
-            o.release()
+        for resource in (
+            self._lattice,
+            self._exits,
+            self._arrivals,
+            self._spheres,
+            self._box,
+            self._axes,
+        ):
+            resource.release()
         super().release()
 
     def __repr__(self) -> str:

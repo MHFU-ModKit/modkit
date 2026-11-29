@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import pygame
 
-CANVAS_W = 960
-CANVAS_H = 544
-STATUS_H = 18
+CANVAS_WIDTH = 960
+CANVAS_HEIGHT = 544
+STATUS_HEIGHT = 18
 """The window's status row above the canvas."""
 
 Color = tuple[int, int, int]
 
 
-class C:
+class Palette:
     """Palette: dark slate panels, warm amber accents."""
 
     BG: Color = (10, 12, 16)
@@ -65,7 +65,7 @@ def font(size: int, bold: bool = False) -> pygame.font.Font:
 def hp_color(fraction: float) -> Color:
     """Bar colour by the HP fraction left."""
     if fraction <= 0.2:
-        return C.HP_LOW
+        return Palette.HP_LOW
     if fraction <= 0.5:
-        return C.HP_MID
-    return C.HP_HIGH
+        return Palette.HP_MID
+    return Palette.HP_HIGH

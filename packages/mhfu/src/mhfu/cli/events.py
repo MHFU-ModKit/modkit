@@ -26,27 +26,31 @@ if TYPE_CHECKING:
 
 
 def register(sub: Subparsers) -> None:
-    p = sub.add_parser("events", help="a big monster's notice, combat, flinches, breaks, tail cut")
-    launcher_args(p)
-    p.add_argument("--follow", type=float, metavar="SECONDS", help="then print new ones this long")
-    p.add_argument("--state", action="store_true", help="each big monster's state instead")
-    p.set_defaults(run=run)
+    parser = sub.add_parser(
+        "events", help="a big monster's notice, combat, flinches, breaks, tail cut"
+    )
+    launcher_args(parser)
+    parser.add_argument(
+        "--follow", type=float, metavar="SECONDS", help="then print new ones this long"
+    )
+    parser.add_argument("--state", action="store_true", help="each big monster's state instead")
+    parser.set_defaults(run=run)
 
 
 def run(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
             if args.state:
-                for m in big_monsters(rig.s):
-                    print(f"0x{m.base:08X} {monster_events.state(rig.s.mem, m.base)}")
+                for monster in big_monsters(rig.s):
+                    print(f"0x{monster.base:08X} {monster_events.state(rig.s.mem, monster.base)}")
                 return 0
             _, found = monster_events.read(rig.s.mem)
-            for ev in found:
-                print(ev)
+            for event in found:
+                print(event)
             if args.follow:
-                for ev in monster_events.follow(rig.s, args.follow):
-                    print(ev, flush=True)
-    except (ConnectionError, DebuggerError) as e:
-        print(f"mhfu events: {e}", file=sys.stderr)
+                for event in monster_events.follow(rig.s, args.follow):
+                    print(event, flush=True)
+    except (ConnectionError, DebuggerError) as error:
+        print(f"mhfu events: {error}", file=sys.stderr)
         return 1
     return 0

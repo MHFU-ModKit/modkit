@@ -13,51 +13,72 @@ RAW = tomllib.loads(files("mhfu").joinpath("addresses.toml").read_text(encoding=
 BASE = addresses.RAM.start
 
 
-def constants(t: addresses.Table) -> dict[str, int]:
+def constants(table: addresses.Table) -> dict[str, int]:
     """Every generated constant by its C name without the MHFU_ prefix."""
-    out = {name: int(a) for name, a in t.addresses.items()}
-    out |= {f"{name}_COUNT": a.count for name, a in t.addresses.items() if a.count}
-    for s in t.structs.values():
-        out |= {f"{s.name}_{f}": int(v) for f, v in s.fields.items()}
-        out |= {f"{s.name}_{f}_COUNT": v.count for f, v in s.fields.items() if v.count}
-        if s.size:
-            out[f"{s.name}_SIZE"] = s.size
-        if s.stride:
-            out[f"{s.name}_STRIDE"] = s.stride
-    for e in t.enums.values():
-        out |= {f"{e.name}_{n.upper()}": k for k, n in enumerate(e.names, 1)}
-        out[f"{e.name}_COUNT"] = len(e.names)
-    for st in t.sets.values():
-        out |= {f"{st.name}_{a.name}": int(a) for a in st.of}
-    out |= {name: int(c) for name, c in t.consts.items()}
+    out = {name: int(address) for name, address in table.addresses.items()}
+    out |= {
+        f"{name}_COUNT": address.count for name, address in table.addresses.items() if address.count
+    }
+    for struct in table.structs.values():
+        out |= {f"{struct.name}_{field}": int(value) for field, value in struct.fields.items()}
+        out |= {
+            f"{struct.name}_{field}_COUNT": value.count
+            for field, value in struct.fields.items()
+            if value.count
+        }
+        if struct.size:
+            out[f"{struct.name}_SIZE"] = struct.size
+        if struct.stride:
+            out[f"{struct.name}_STRIDE"] = struct.stride
+    for enum in table.enums.values():
+        out |= {
+            f"{enum.name}_{enum_name.upper()}": position
+            for position, enum_name in enumerate(enum.names, 1)
+        }
+        out[f"{enum.name}_COUNT"] = len(enum.names)
+    for address_set in table.sets.values():
+        out |= {f"{address_set.name}_{address.name}": int(address) for address in address_set.of}
+    out |= {name: int(constant) for name, constant in table.consts.items()}
     return out
 
 
-def in_c(t: addresses.Table, tmp_path) -> dict[str, int]:
-    cc = shutil.which("cc")
-    if cc is None:
+def in_c(table: addresses.Table, tmp_path) -> dict[str, int]:
+    compiler_path = shutil.which("cc")
+    if compiler_path is None:
         pytest.skip("no C compiler")
-    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(t))
-    members = {f"{st.name}_{a.name}" for st in t.sets.values() for a in st.of}
-    names = [n for n in constants(t) if n not in members]
-    prints = "".join(f'    printf("{n} %lu\\n", (unsigned long)MHFU_{n});\n' for n in names)
+    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(table))
+    members = {
+        f"{address_set.name}_{address.name}"
+        for address_set in table.sets.values()
+        for address in address_set.of
+    }
+    names = [name for name in constants(table) if name not in members]
+    prints = "".join(
+        f'    printf("{name} %lu\\n", (unsigned long)MHFU_{name});\n' for name in names
+    )
     sets = ""
-    for st in t.sets.values():
+    for address_set in table.sets.values():
         # the initializer, in the file's order, and a COUNT that matches it
-        sets += f"static const unsigned long set_{st.name}[] = MHFU_{st.name};\n"
-        sets += f"typedef char count_{st.name}[MHFU_{st.name}_COUNT == {len(st.of)} ? 1 : -1];\n"
+        sets += f"static const unsigned long set_{address_set.name}[] = MHFU_{address_set.name};\n"
+        sets += (
+            f"typedef char count_{address_set.name}[MHFU_{address_set.name}_COUNT == "
+            f"{len(address_set.of)} ? 1 : -1];\n"
+        )
         prints += "".join(
-            f'    printf("{st.name}_{a.name} %lu\\n", set_{st.name}[{k}]);\n'
-            for k, a in enumerate(st.of)
+            f'    printf("{address_set.name}_{address.name} %lu\\n", '
+            f"set_{address_set.name}[{position}]);\n"
+            for position, address in enumerate(address_set.of)
         )
     (tmp_path / "main.c").write_text(
         f'#include <stdio.h>\n#include "addresses.gen.h"\n{sets}'
         f"int main(void) {{\n{prints}    return 0;\n}}\n"
     )
     exe = tmp_path / "main"
-    subprocess.run([cc, "-std=c99", "-Wall", "-Werror", "-o", exe, tmp_path / "main.c"], check=True)
+    subprocess.run(
+        [compiler_path, "-std=c99", "-Wall", "-Werror", "-o", exe, tmp_path / "main.c"], check=True
+    )
     lines = subprocess.run([exe], check=True, capture_output=True, text=True).stdout.split("\n")
-    return {n: int(v) for n, v in (line.split() for line in lines if line)}
+    return {name: int(value) for name, value in (line.split() for line in lines if line)}
 
 
 # walks k_mhfu_addr the way lua_host's mhfu.addr does, printing the names constants() uses
@@ -86,34 +107,44 @@ int main(void) {
 """
 
 
-def in_c_table(t: addresses.Table, tmp_path) -> dict[str, int]:
-    cc = shutil.which("cc")
-    if cc is None:
+def in_c_table(table: addresses.Table, tmp_path) -> dict[str, int]:
+    compiler_path = shutil.which("cc")
+    if compiler_path is None:
         pytest.skip("no C compiler")
-    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(t))
-    (tmp_path / "addresses_table.gen.inc").write_text(addresses.render_c_table(t))
+    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(table))
+    (tmp_path / "addresses_table.gen.inc").write_text(addresses.render_c_table(table))
     (tmp_path / "table.c").write_text(TABLE_MAIN)
     exe = tmp_path / "table"
     subprocess.run(
-        [cc, "-std=c99", "-Wall", "-Werror", "-o", exe, tmp_path / "table.c"], check=True
+        [compiler_path, "-std=c99", "-Wall", "-Werror", "-o", exe, tmp_path / "table.c"], check=True
     )
     lines = subprocess.run([exe], check=True, capture_output=True, text=True).stdout.split("\n")
-    return {n: int(v) for n, v in (line.split() for line in lines if line)}
+    return {name: int(value) for name, value in (line.split() for line in lines if line)}
 
 
-def in_lua(t: addresses.Table) -> dict[str, int]:
-    addr = LuaRuntime().execute(addresses.render_lua(t))
-    out = {name: addr[name] for name in t.addresses}
-    out |= {f"{name}_COUNT": addr[f"{name}_COUNT"] for name, a in t.addresses.items() if a.count}
-    for s in t.structs.values():
-        out |= {f"{s.name}_{f}": v for f, v in addr[s.name].items()}
-    for e in t.enums.values():
-        names = list(addr[e.name].values())
-        out |= {f"{e.name}_{n.upper()}": k for k, n in enumerate(names, 1)}
-        out[f"{e.name}_COUNT"] = len(names)
-    for st in t.sets.values():
-        out |= {f"{st.name}_{m}": v for m, v in addr[st.name].items()}
-    out |= {name: addr[name] for name in t.consts}
+def in_lua(table: addresses.Table) -> dict[str, int]:
+    addr = LuaRuntime().execute(addresses.render_lua(table))
+    out = {name: addr[name] for name in table.addresses}
+    out |= {
+        f"{name}_COUNT": addr[f"{name}_COUNT"]
+        for name, address in table.addresses.items()
+        if address.count
+    }
+    for struct in table.structs.values():
+        out |= {f"{struct.name}_{field}": value for field, value in addr[struct.name].items()}
+    for enum in table.enums.values():
+        names = list(addr[enum.name].values())
+        out |= {
+            f"{enum.name}_{enum_name.upper()}": position
+            for position, enum_name in enumerate(names, 1)
+        }
+        out[f"{enum.name}_COUNT"] = len(names)
+    for address_set in table.sets.values():
+        out |= {
+            f"{address_set.name}_{member}": value
+            for member, value in addr[address_set.name].items()
+        }
+    out |= {name: addr[name] for name in table.consts}
     return out
 
 
@@ -147,9 +178,9 @@ def test_an_added_address_reaches_all_three_languages(tmp_path):
         "size": 0x10,
         "fields": {"FIELD": {"offset": 0x4, "type": "u16", "doc": "Test field."}},
     }
-    t = addresses.parse(data)
-    assert t.addresses["ADDED"] == BASE + 0x123450
-    for found in (in_c(t, tmp_path), in_c_table(t, tmp_path), in_lua(t)):
+    table = addresses.parse(data)
+    assert table.addresses["ADDED"] == BASE + 0x123450
+    for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert found["ADDED"] == BASE + 0x123450
         assert found["ADDED_STRUCT_FIELD"] == 0x4
 
@@ -169,20 +200,20 @@ def test_an_array_carries_its_count(tmp_path):
             "HOLDER": {"doc": "d", "fields": {"ROWS": entry_field() | {"type": "ROW[2]"}}},
         },
     }
-    t = addresses.parse(data)
-    assert (t.addresses["ROWS"].count, t.addresses["WORDS"].count) == (3, 5)
-    assert t.structs["ROW"].F.count is None
-    for found in (in_c(t, tmp_path), in_c_table(t, tmp_path), in_lua(t)):
+    table = addresses.parse(data)
+    assert (table.addresses["ROWS"].count, table.addresses["WORDS"].count) == (3, 5)
+    assert table.structs["ROW"].F.count is None
+    for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert (found["ROWS_COUNT"], found["WORDS_COUNT"], found["HOLDER_ROWS_COUNT"]) == (3, 5, 2)
         assert "ROW_F_COUNT" not in found
 
 
 def test_an_enum_numbers_its_names_from_one(tmp_path):
-    t = addresses.parse({"enum": {"KIND": {"doc": "d", "names": ["a_b", "c"]}}})
-    assert t.enums["KIND"].names == ("a_b", "c") and t.enums["KIND"].number("c") == 2
-    for found in (in_c(t, tmp_path), in_c_table(t, tmp_path), in_lua(t)):
+    table = addresses.parse({"enum": {"KIND": {"doc": "d", "names": ["a_b", "c"]}}})
+    assert table.enums["KIND"].names == ("a_b", "c") and table.enums["KIND"].number("c") == 2
+    for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert (found["KIND_A_B"], found["KIND_C"], found["KIND_COUNT"]) == (1, 2, 2)
-    assert '#define MHFU_KIND_NAMES "a_b", "c"' in addresses.render_c(t)
+    assert '#define MHFU_KIND_NAMES "a_b", "c"' in addresses.render_c(table)
 
 
 def test_a_set_reaches_all_three_languages(tmp_path):
@@ -190,19 +221,19 @@ def test_a_set_reaches_all_three_languages(tmp_path):
         "address": {"A": entry(BASE + 8), "B": entry(BASE + 4), "C": entry(BASE)},
         "set": {"AB": {"of": ["A", "B"], "doc": "d"}},
     }
-    t = addresses.parse(data)
-    ab = t.sets["AB"]
-    assert ab == frozenset({BASE + 8, BASE + 4}) and ab.of == (BASE + 8, BASE + 4)
-    assert (ab.name, ab.doc) == ("AB", "d")
-    for found in (in_c(t, tmp_path), in_c_table(t, tmp_path), in_lua(t)):
+    table = addresses.parse(data)
+    set_ab = table.sets["AB"]
+    assert set_ab == frozenset({BASE + 8, BASE + 4}) and set_ab.of == (BASE + 8, BASE + 4)
+    assert (set_ab.name, set_ab.doc) == ("AB", "d")
+    for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert (found["AB_A"], found["AB_B"]) == (BASE + 8, BASE + 4)
-    assert "#define MHFU_AB { MHFU_A, MHFU_B }" in addresses.render_c(t)
+    assert "#define MHFU_AB { MHFU_A, MHFU_B }" in addresses.render_c(table)
 
 
 def test_a_const_reaches_all_three_languages(tmp_path):
-    t = addresses.parse({"const": {"K": {"value": 16, "doc": "d"}}})
-    assert t.consts["K"] == 16 and t.consts["K"].doc == "d"
-    for found in (in_c(t, tmp_path), in_c_table(t, tmp_path), in_lua(t)):
+    table = addresses.parse({"const": {"K": {"value": 16, "doc": "d"}}})
+    assert table.consts["K"] == 16 and table.consts["K"].doc == "d"
+    for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert found["K"] == 16
 
 
@@ -341,7 +372,7 @@ LAID_OUT = {
     },
 }
 
-C_LAYOUT = """
+STRUCT_LAYOUT_SOURCE = """
 #include <stddef.h>
 #include <stdint.h>
 #include "addresses.gen.h"
@@ -365,23 +396,33 @@ int main(void) { return 0; }
 
 
 def test_next_and_auto_lay_a_struct_out_as_c_does(tmp_path):
-    cc = shutil.which("cc")
-    if cc is None:
+    compiler_path = shutil.which("cc")
+    if compiler_path is None:
         pytest.skip("no C compiler")
-    t = addresses.parse(LAID_OUT)
-    h = t.structs["HOLDER"]
-    assert (h.WORD, h.HALVES, h.ROW, h.ROWS, h.AT, h.LAST, h.size) == (4, 8, 14, 18, 32, 44, 48)
-    assert h.HALVES.count == 3 and h.ROWS.type == "ROW[3]" and t.structs["ROW"].size == 4
-    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(t))
-    (tmp_path / "main.c").write_text(C_LAYOUT)
-    subprocess.run([cc, "-std=c11", "-Wall", "-Werror", "-I", tmp_path, "-o", tmp_path / "m",
-                    tmp_path / "main.c"], check=True)  # fmt: skip
+    table = addresses.parse(LAID_OUT)
+    holder = table.structs["HOLDER"]
+    assert (
+        holder.WORD,
+        holder.HALVES,
+        holder.ROW,
+        holder.ROWS,
+        holder.AT,
+        holder.LAST,
+        holder.size,
+    ) == (4, 8, 14, 18, 32, 44, 48)
+    assert (
+        holder.HALVES.count == 3 and holder.ROWS.type == "ROW[3]" and table.structs["ROW"].size == 4
+    )
+    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(table))
+    (tmp_path / "main.c").write_text(STRUCT_LAYOUT_SOURCE)
+    command = [compiler_path, "-std=c11", "-Wall", "-Werror", "-I", tmp_path, "-o", tmp_path / "m"]
+    subprocess.run([*command, tmp_path / "main.c"], check=True)
 
 
 def test_a_const_sizes_an_array_in_every_language(tmp_path):
-    t = addresses.parse(LAID_OUT)
-    assert t.structs["HOLDER"].HALVES.count == 3
-    for found in (in_c(t, tmp_path), in_c_table(t, tmp_path), in_lua(t)):
+    table = addresses.parse(LAID_OUT)
+    assert table.structs["HOLDER"].HALVES.count == 3
+    for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert found["HOLDER_HALVES_COUNT"] == 3 and found["HOLDER_ROWS_COUNT"] == 3
 
 
@@ -389,18 +430,19 @@ def test_a_const_changes_every_offset_after_it():
     data = tomllib.loads(files("mhfu").joinpath("addresses.toml").read_text(encoding="utf-8"))
     old = addresses.table()
     data["const"]["OWN_MOVES"]["value"] = 160
-    t = addresses.parse(data)
+    table = addresses.parse(data)
     more = 160 - addresses.OWN_MOVES
-    assert t.structs["EM_MOVES"].MOVES.count == t.structs["FATIGUE_CFG"].OWN.count == 160
+    assert table.structs["EM_MOVES"].MOVES.count == table.structs["FATIGUE_CFG"].OWN.count == 160
     assert (
-        t.structs["EM_MOVES"].size - old.structs["EM_MOVES"].size == more * t.structs["EM_OWN"].size
+        table.structs["EM_MOVES"].size - old.structs["EM_MOVES"].size
+        == more * table.structs["EM_OWN"].size
     )
-    assert t.structs["FATIGUE_CFG"].size == old.structs["FATIGUE_CFG"].size + 2 * more
-    assert t.structs["EM_BLOCK"].size == old.structs["EM_BLOCK"].size + 2 * more
-    assert t.structs["EM_BLOCK"].CHARGE - old.structs["EM_BLOCK"].CHARGE == 2 * more
+    assert table.structs["FATIGUE_CFG"].size == old.structs["FATIGUE_CFG"].size + 2 * more
+    assert table.structs["EM_BLOCK"].size == old.structs["EM_BLOCK"].size + 2 * more
+    assert table.structs["EM_BLOCK"].CHARGE - old.structs["EM_BLOCK"].CHARGE == 2 * more
     assert (
-        t.structs["EM_MOVES"].SCRATCH - old.structs["EM_MOVES"].SCRATCH
-        == more * t.structs["EM_OWN"].size
+        table.structs["EM_MOVES"].SCRATCH - old.structs["EM_MOVES"].SCRATCH
+        == more * table.structs["EM_OWN"].size
     )
 
 
