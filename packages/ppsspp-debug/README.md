@@ -95,6 +95,8 @@ that uses this client without an emulator.
 `FakePPSSPP(patched=True)` behaves like the modkit's build, `FakePPSSPP(hit_events=True)` like a
 PPSSPP that sends `cpu.breakpoint.hit`.
 
+`ThreadedFake(...)` runs one on its own loop thread, so the blocking `Client` can talk to it.
+
 The live tests run against a real PPSSPP when `PPSSPP_BINARY` and `PPSSPP_GAME` are set, and
 print what they measure with `-s`:
 
