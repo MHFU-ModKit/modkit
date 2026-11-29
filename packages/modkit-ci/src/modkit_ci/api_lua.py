@@ -22,6 +22,8 @@ _STRING: Final = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'")
 _NUMBER: Final = re.compile(r"\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)\b")
 _KEY: Final = re.compile(r"\b[A-Za-z_]\w*\s*=(?!=)")
 _WORD: Final = re.compile(r"\b(?!(?:true|false|nil)\b)[A-Za-z_]\w*")
+_FUN_OPEN: Final = re.compile(r"(?<![\w.])fun$")
+_FUN_PARAM: Final = re.compile(r"\s*([A-Za-z_]\w*)(?=\??\s*:)")
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,27 @@ def _literal(value: str) -> bool:
     return _WORD.search(bare) is None
 
 
+def _caller_type(type_: str) -> str:
+    """`type_` with its `fun(...)` parameter names blanked: callers pass by position."""
+    out: list[str] = []
+    in_fun: list[bool] = []  # one per open bracket: True for a `fun(` parameter list
+    position = 0
+    while position < len(type_):
+        char = type_[position]
+        if char in "({[<":
+            in_fun.append(char == "(" and _FUN_OPEN.search(type_, 0, position) is not None)
+        elif char in ")}]>" and in_fun:
+            in_fun.pop()
+        out.append(char)
+        position += 1
+        if char in "(," and in_fun and in_fun[-1]:
+            match = _FUN_PARAM.match(type_, position)
+            if match:
+                out.append(type_[position : match.start(1)] + "_")
+                position = match.end(1)
+    return "".join(out)
+
+
 def _func_breaks(old: Func, new: Func) -> list[str]:
     out: list[str] = []
     out += [
@@ -297,7 +320,7 @@ def _func_breaks(old: Func, new: Func) -> list[str]:
         if index >= len(new.params)
     ]
     for index, (old_param, new_param) in enumerate(zip(old.params, new.params, strict=False)):
-        if old_param.type != new_param.type:
+        if _caller_type(old_param.type) != _caller_type(new_param.type):
             out.append(
                 f"param {index + 1} ({old_param.name}) type {old_param.type} -> {new_param.type}"
             )
@@ -311,7 +334,7 @@ def _func_breaks(old: Func, new: Func) -> list[str]:
     if len(new.returns) < len(old.returns):
         out.append(f"return {len(new.returns) + 1} removed")
     for index, (old_return, new_return) in enumerate(zip(old.returns, new.returns, strict=False)):
-        if old_return != new_return:
+        if _caller_type(old_return) != _caller_type(new_return):
             out.append(f"return {index + 1} type {old_return} -> {new_return}")
     return out
 
@@ -321,14 +344,16 @@ def _signature(api: LuaApi) -> dict[str, object]:
     signature: dict[str, object] = {}
     for func in api.funcs:
         signature[func.name] = (
-            [(param.type, param.optional) for param in func.params],
-            func.returns,
+            [(_caller_type(param.type), param.optional) for param in func.params],
+            [_caller_type(returned) for returned in func.returns],
         )
     for const in api.consts:
         keep = _bare(const.name) != VERSION_NAME and _literal(const.value)
         signature[const.name] = const.value if keep else None
     for cls in api.classes:
-        signature[cls.name] = [(field.name, field.type, field.optional) for field in cls.fields]
+        signature[cls.name] = [
+            (field.name, _caller_type(field.type), field.optional) for field in cls.fields
+        ]
     return signature
 
 
@@ -382,7 +407,10 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
             new_field = new_fields.get(old_field.name)
             if new_field is None:
                 add("break", f"{name}.{old_field.name} removed", new_class)
-            elif (old_field.type, old_field.optional) != (new_field.type, new_field.optional):
+            elif (_caller_type(old_field.type), old_field.optional) != (
+                _caller_type(new_field.type),
+                new_field.optional,
+            ):
                 old_type = old_field.type + ("?" if old_field.optional else "")
                 new_type = new_field.type + ("?" if new_field.optional else "")
                 add("break", f"{name}.{old_field.name} type {old_type} -> {new_type}", new_class)
