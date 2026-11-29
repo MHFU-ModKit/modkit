@@ -13,6 +13,8 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from .conftest import drag_widget
+
 LEFT = Qt.MouseButton.LeftButton
 
 
@@ -42,13 +44,6 @@ def empty_spot(panel: HandOffs) -> QPoint:
     """Canvas with no node under it, below the layout."""
     spot = panel.canvas.mapFromScene(panel.canvas.nodes_rect().bottomLeft())
     return QPoint(spot.x() + 4, spot.y() + 30)
-
-
-def drag(widget: Any, start: QPoint, end: QPoint, button: Qt.MouseButton = LEFT) -> None:
-    QTest.mousePress(widget, button, Qt.KeyboardModifier.NoModifier, start)
-    for index in range(1, 6):
-        QTest.mouseMove(widget, start + (end - start) * (index / 5))
-    QTest.mouseRelease(widget, button, Qt.KeyboardModifier.NoModifier, end)
 
 
 def wheel(widget: Any, pos: QPoint, notches: int) -> None:
@@ -98,7 +93,7 @@ def test_drag_moves_a_node(panel: HandOffs, workspace: MonsterWorkspace) -> None
     ]  # type: ignore[union-attr]
     x_before, y_before = node.x, node.y
     spot = handoff_point(panel, (1, 4))
-    drag(panel.canvas.viewport(), spot, spot + QPoint(60, 30))
+    drag_widget(panel.canvas.viewport(), spot, spot + QPoint(60, 30))
     zoom = panel.canvas.zoom()
     assert node.x == pytest.approx(x_before + 60 / zoom, abs=2 / zoom)
     assert node.y == pytest.approx(y_before + 30 / zoom, abs=2 / zoom)
@@ -112,10 +107,10 @@ def test_drag_canvas_pans(panel: HandOffs) -> None:
     canvas = panel.canvas
     spot = empty_spot(panel)
     before = canvas.mapToScene(spot)
-    drag(canvas.viewport(), spot, spot + QPoint(50, 0))
+    drag_widget(canvas.viewport(), spot, spot + QPoint(50, 0))
     assert canvas.mapToScene(spot).x() == pytest.approx(before.x() - 50 / canvas.zoom(), abs=2)
     before = canvas.mapToScene(spot)
-    drag(canvas.viewport(), spot, spot + QPoint(0, 40), Qt.MouseButton.RightButton)
+    drag_widget(canvas.viewport(), spot, spot + QPoint(0, 40), Qt.MouseButton.RightButton)
     assert canvas.mapToScene(spot).y() == pytest.approx(before.y() - 40 / canvas.zoom(), abs=2)
 
 
@@ -141,7 +136,7 @@ def test_scope_switches(panel: HandOffs, workspace: MonsterWorkspace) -> None:
 
 def test_relayout_forgets_drags(panel: HandOffs, workspace: MonsterWorkspace) -> None:
     spot = handoff_point(panel, (1, 4))
-    drag(panel.canvas.viewport(), spot, spot + QPoint(80, 0))
+    drag_widget(panel.canvas.viewport(), spot, spot + QPoint(80, 0))
     moved = panel.canvas.nodes[(1, 4)].pos().x()
     panel.relayout.click()
     assert panel.canvas.nodes[(1, 4)].pos().x() < moved

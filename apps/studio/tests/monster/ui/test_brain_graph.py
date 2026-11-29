@@ -47,7 +47,7 @@ from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
 from ..conftest import end, enter, header, ins, routine, warm_up
 from ..test_workspace_brain import settle
-from .test_node_graph import drag, port_at, view_point
+from .conftest import drag, port_at, view_point
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 ROW = 75

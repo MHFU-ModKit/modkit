@@ -32,6 +32,8 @@ from PySide6.QtGui import QAction, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
+from .conftest import drag, port_at
+
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 
 
@@ -592,20 +594,6 @@ def test_a_drag_in_a_scope_writes_nothing_and_snaps_back(
     assert doc(trigger_workspace).manifest is before and node_position(panel, "b4") == here
 
 
-def port_at(panel: BehaviourPanel, node: str, port: str) -> QPoint:
-    shown_node = panel.view._shown[node]
-    item = shown_node.outs[port] if port in shown_node.outs else shown_node.ins[port]
-    return panel.view.viewer.mapFromScene(item.mapToScene(item.boundingRect().center()))
-
-
-def drag(panel: BehaviourPanel, start: QPoint, end: QPoint) -> None:
-    viewport = panel.view.viewer.viewport()
-    QTest.mousePress(viewport, LEFT, NONE, start)
-    for index in range(1, 6):
-        QTest.mouseMove(viewport, start + (end - start) * (index / 5))
-    QTest.mouseRelease(viewport, LEFT, NONE, end)
-
-
 def test_a_trigger_has_no_free_block_menu_and_all_has_it_back(
     qtbot: Any, panel: BehaviourPanel
 ) -> None:
@@ -630,7 +618,9 @@ def test_wiring_in_a_scope_is_refused_with_the_hint(
 ) -> None:
     pick(qtbot, panel, "on_flinch")
     before = doc(trigger_workspace).manifest
-    drag(panel, port_at(panel, "b4", "out"), port_at(panel, "b5", "in"))  # a block into a block
+    drag(
+        panel.view, port_at(panel.view, "b4", "out"), port_at(panel.view, "b5", "in")
+    )  # a block into a block
     qtbot.wait(40)
     assert doc(trigger_workspace).manifest is before and trigger_workspace.message == SCOPED
     assert {(wire.src, wire.dst) for wire in panel.view._links} == {
@@ -640,7 +630,7 @@ def test_wiring_in_a_scope_is_refused_with_the_hint(
     trigger_workspace.message = ""
     pipe = panel.view._pipes()[next(wire for wire in panel.view._links if wire.src == "b4")]
     point = panel.view.viewer.mapFromScene(pipe.path().pointAtPercent(0.25))
-    drag(panel, point, point + QPoint(0, 120))  # a wire pulled off
+    drag(panel.view, point, point + QPoint(0, 120))  # a wire pulled off
     qtbot.wait(40)
     assert doc(trigger_workspace).manifest is before and trigger_workspace.message == SCOPED
 
@@ -1455,12 +1445,12 @@ def test_wiring_and_dragging_are_refused_in_order_as_in_a_trigger(
     qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
 ) -> None:
     before, here = doc(trigger_workspace).manifest, node_position(panel, "b4")
-    drag(panel, port_at(panel, "b4", "out"), port_at(panel, "b5", "in"))
+    drag(panel.view, port_at(panel.view, "b4", "out"), port_at(panel.view, "b5", "in"))
     qtbot.wait(40)
     assert doc(trigger_workspace).manifest is before and trigger_workspace.message == SCOPED
     item = panel.view._shown["b4"].view
     point = panel.view.viewer.mapFromScene(item.mapToScene(QPointF(item.width / 2, 8)))
-    drag(panel, point, point + QPoint(40, 60))
+    drag(panel.view, point, point + QPoint(40, 60))
     qtbot.wait(60)
     assert doc(trigger_workspace).manifest is before and node_position(panel, "b4") == here
 

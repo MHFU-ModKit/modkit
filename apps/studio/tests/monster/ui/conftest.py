@@ -14,6 +14,10 @@ from mhfu_live.brain import Brain
 from mhfu_port import behaviour as model
 from mhfu_port.manifest import Manifest
 from mhfu_studio.monster import rule_game
+from mhfu_studio.monster.panels.node_graph import GraphView
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QWidget
 
 from ..conftest import rule_slots
 
@@ -41,6 +45,40 @@ class FakeGame:
             return self.answer()
         slots = rule_slots(self.rules, self.fired, 7 if self.other_build else 0)
         return rule_game.Read(CFG, Brain(CFG, self.ticks, slots))
+
+
+LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+
+def view_point(view: GraphView, scene: QPointF) -> QPoint:
+    """Where scene point `scene` is in the view's viewport."""
+    return view.viewer.mapFromScene(scene)
+
+
+def port_at(view: GraphView, node: str, port: str) -> QPoint:
+    """The centre of `node`'s port `port` in the viewport."""
+    shown_node = view._shown[node]
+    item = shown_node.outs[port] if port in shown_node.outs else shown_node.ins[port]
+    return view_point(view, item.mapToScene(item.boundingRect().center()))
+
+
+def title_at(view: GraphView, node: str) -> QPoint:
+    """A point on `node`'s title bar in the viewport."""
+    item = view._shown[node].view
+    return view_point(view, item.mapToScene(QPointF(item.boundingRect().width() / 2, 8)))
+
+
+def drag_widget(widget: QWidget, start: QPoint, end: QPoint, button: Qt.MouseButton = LEFT) -> None:
+    """Press at `start`, move in five steps and release at `end`."""
+    QTest.mousePress(widget, button, NONE, start)
+    for index in range(1, 6):
+        QTest.mouseMove(widget, start + (end - start) * (index / 5))
+    QTest.mouseRelease(widget, button, NONE, end)
+
+
+def drag(view: GraphView, start: QPoint, end: QPoint) -> None:
+    """`drag_widget` on the view's viewport."""
+    drag_widget(view.viewer.viewport(), start, end)
 
 
 @pytest.fixture(autouse=True)

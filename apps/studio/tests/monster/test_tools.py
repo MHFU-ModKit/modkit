@@ -9,19 +9,11 @@ import pytest
 from mhfu_studio.monster.render.hitboxes import HitboxOverlay
 from mhfu_studio.monster.tools import HIT, HOST, HURT, PORT, SIZE, End
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.input import Button, Key, Mod, Pointer
+from mhfu_studio.shell.input import Key, Mod
 from mhfu_studio.shell.manipulator import ARM_PX, Handle, hit, world_per_px
 from mhfu_studio.shell.overlay import Recorder
+from mhfu_studio.shell.testing import VIEW_SIZE, ScreenPoint, pointer_event
 from mhfu_studio.shell.workspace import Gesture
-
-VIEW = (320, 240)
-ScreenPoint = tuple[float, float]
-
-
-def pointer_event(kind: str, position: ScreenPoint, mods: Mod = Mod.NONE) -> Pointer:
-    held = Button.LEFT if kind in ("press", "move") else Button.NONE
-    changed = Button.NONE if kind == "move" else Button.LEFT
-    return Pointer(kind, position[0], position[1], VIEW, button=changed, buttons=held, mods=mods)  # type: ignore[arg-type]
 
 
 def picked(workspace: MonsterWorkspace, which: str = HIT, index: int = 0) -> HitboxOverlay:
@@ -43,7 +35,7 @@ def picked(workspace: MonsterWorkspace, which: str = HIT, index: int = 0) -> Hit
 
 def screen(workspace: MonsterWorkspace, point: np.ndarray) -> ScreenPoint:
     assert workspace.viewport is not None
-    x, y, _ = workspace.viewport.camera.project(np.asarray(point, np.float64), VIEW)[0]
+    x, y, _ = workspace.viewport.camera.project(np.asarray(point, np.float64), VIEW_SIZE)[0]
     return float(x), float(y)
 
 
@@ -57,11 +49,11 @@ def grip(
     cam = workspace.viewport.camera
     pivot = pose[:3, 3]
     direction = pose[:3, handle.axis or 0] / np.linalg.norm(pose[:3, handle.axis or 0])
-    arm = ARM_PX * world_per_px(cam, pivot, VIEW[1])
+    arm = ARM_PX * world_per_px(cam, pivot, VIEW_SIZE[1])
     operation = "scale" if workspace.tools.tool == SIZE else "translate"
     for fraction in np.linspace(0.95, 0.4, 12):
         position = screen(workspace, pivot + direction * arm * fraction)
-        if hit(cam, VIEW, pose, operation, *position, local=True) == handle:
+        if hit(cam, VIEW_SIZE, pose, operation, *position, local=True) == handle:
             return position, direction
     raise AssertionError(f"no {handle} on screen")
 
@@ -162,7 +154,7 @@ def test_capsule_far_end_has_its_own(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
     assert monster_workspace.edit_volume(HIT, 0, shape="capsule", far=[0.0, 0.0, 40.0])
     overlay = picked(monster_workspace)
-    rec = Recorder(VIEW)
+    rec = Recorder(VIEW_SIZE)
     monster_workspace.paint(rec)
     assert len(monster_workspace.tools._poses(overlay, overlay.volumes[0])) == 2
     start_before, end_before = overlay.volumes[0].offset, overlay.volumes[0].far
@@ -215,7 +207,7 @@ def test_the_base_monsters_are_pickable_not_draggable(workspace: MonsterWorkspac
         monster_workspace.tools.target() is None
         and "Edit yours in Hitboxes" in monster_workspace.hint()
     )
-    rec = Recorder(VIEW)
+    rec = Recorder(VIEW_SIZE)
     monster_workspace.turn.shown = False
     monster_workspace.paint(rec)
     assert not rec.calls, "no gizmo"

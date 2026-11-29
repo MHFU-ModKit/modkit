@@ -7,11 +7,12 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Sequence
 from concurrent.futures import Future
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from mhfu.findings import Finding
 
 from mhfu_studio.shell.document import History
+from mhfu_studio.shell.input import Button, Mod, Pointer
 from mhfu_studio.shell.workspace import Workspace
 
 if TYPE_CHECKING:
@@ -20,6 +21,20 @@ if TYPE_CHECKING:
     from mhfu_studio.shell.viewport import Viewport
 
 Result = TypeVar("Result")
+#: the size of the view the synthetic pointers are in
+VIEW_SIZE = (320, 240)
+ScreenPoint = tuple[float, float]
+
+
+def pointer_event(
+    kind: Literal["press", "move", "release"], position: ScreenPoint, mods: Mod = Mod.NONE
+) -> Pointer:
+    """A left-button press, move or release at `position` in a `VIEW_SIZE` view."""
+    held = Button.LEFT if kind in ("press", "move") else Button.NONE
+    changed = Button.NONE if kind == "move" else Button.LEFT
+    return Pointer(
+        kind, position[0], position[1], VIEW_SIZE, button=changed, buttons=held, mods=mods
+    )
 
 
 class Clock:
