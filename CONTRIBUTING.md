@@ -69,7 +69,7 @@ Every new file carries an SPDX header matching its area:
 
 | Area | Licence |
 |---|---|
-| `packages/mhp-formats`, `packages/mhfu-port`, `apps/studio`, `apps/blender` | GPL-3.0-or-later |
+| `packages/mhp-formats`, `packages/mhfu-port`, `packages/mhfu-map-edit`, `apps/studio`, `apps/blender` | GPL-3.0-or-later |
 | `ppsspp/patches` | GPL-2.0-or-later |
 | everything else | MIT |
 

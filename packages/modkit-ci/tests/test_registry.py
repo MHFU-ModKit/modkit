@@ -68,16 +68,33 @@ def test_real_repo_loads() -> None:
     reg = registry.load(registry.find_root(Path(__file__)))
     assert [module.name for module in reg.modules] == [
         "framework",
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
         "mhfu",
+        "mhfu-ai-script",
+        "mhfu-live",
         "mhfu-port",
         "mhp-formats",
         "ppsspp-debug",
+        "mhfu-map-edit",
         "studio",
         "hud",
         "blender",
         "ppsspp",
     ]
-    assert reg.get("framework").depends == ("mhfu", "mhfu-port")
+    assert reg.get("framework").depends == (
+        "mhfu",
+        "mhfu-port",
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
+    )
+    assert [module.name for module in reg.carried("framework")] == [
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
+    ]
     assert {schema.name for schema in reg.get("mhfu").schemas} == {"brain-file"}
 
 

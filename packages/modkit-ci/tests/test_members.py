@@ -55,10 +55,23 @@ def test_mhp_formats_dependents() -> None:
         "mhfu-port",
         "studio",
         "blender",
+        "mhfu-map-edit",
         "framework",
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
         "mhfu",
+        "mhfu-ai-script",
+        "mhfu-live",
         "hud",
     }
+
+
+def test_carried_module_affects_its_carrier() -> None:
+    reg = registry.load(ROOT)
+    result = affected.compute(reg, ["framework/modules/monster-ai/README.md"], ROOT / "uv.lock")
+    assert not result.all
+    assert {"monster-ai", "framework"} <= result.modules
 
 
 def test_ports_dir_belongs_to_mhfu_port() -> None:

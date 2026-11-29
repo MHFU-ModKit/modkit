@@ -18,6 +18,7 @@ dev = [
     "unicorn>=2.1.4",
     "pylint>=4.1",
     "clang-tidy>=23.1",
+    "import-linter>=2.17",
 ]
 # the studio's Qt tests; CI leaves it out (no display, no Qt system libraries there)
 qt = ["pytest-qt>=4.5"]
@@ -35,6 +36,9 @@ mhfu = { workspace = true }
 mhfu-port = { workspace = true }
 ppsspp-debug = { workspace = true }
 mhfu-studio = { workspace = true }
+mhfu-ai-script = { workspace = true }
+mhfu-live = { workspace = true }
+mhfu-map-edit = { workspace = true }
 
 [tool.ruff]
 line-length = 100

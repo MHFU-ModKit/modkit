@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+[project]
+name = "mhfu-live"
+version = "0.1.0"
+description = "Drive a running MHFU in PPSSPP: sessions, automation, observation and pushes."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "mhfu",
+    "mhfu-ai-script",
+    "ppsspp-debug",
+    "pillow>=11",
+    "psutil>=6",
+]
+classifiers = ["Typing :: Typed"]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
