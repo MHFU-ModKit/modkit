@@ -14,8 +14,8 @@ typedef unsigned int SceSize;
 typedef int (*SceKernelThreadEntry)(SceSize args, void *argp);
 SceUID sceKernelCreateSema(const char *name, unsigned int attr, int init, int max, void *opt);
 int    sceKernelDeleteSema(SceUID id);
-int    sceKernelSignalSema(SceUID id, int n);
-int    sceKernelWaitSema(SceUID id, int n, unsigned int *timeout);
+int    sceKernelSignalSema(SceUID id, int count);
+int    sceKernelWaitSema(SceUID id, int count, unsigned int *timeout);
 SceUID sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int prio,
                              int stack, unsigned int attr, void *opt);
 int    sceKernelStartThread(SceUID id, SceSize len, void *argp);
@@ -37,26 +37,26 @@ static int exec_thread(SceSize args, void *argp)
     (void)args; (void)argp;
     for (;;) {
         sceKernelWaitSema(g_req_sema, 1, 0);
-        mhfu_lua_req_t *q = g_pending;
-        if (q) g_serve(q);
+        mhfu_lua_req_t *request = g_pending;
+        if (request) g_serve(request);
         sceKernelSignalSema(g_resp_sema, 1);
     }
     return 0;
 }
 
-uint32_t mhfu_lua_marshal(mhfu_lua_req_t *q)
+uint32_t mhfu_lua_marshal(mhfu_lua_req_t *request)
 {
-    q->out = q->in;
-    if (!g_ready || mhfu_lua_vm_held()) return q->in;
+    request->out = request->in;
+    if (!g_ready || mhfu_lua_vm_held()) return request->in;
     sceKernelWaitSema(g_prod_sema, 1, 0);
     if (g_ready) {                        /* a panic may have stopped it meanwhile */
-        g_pending = q;
+        g_pending = request;
         sceKernelSignalSema(g_req_sema, 1);
         sceKernelWaitSema(g_resp_sema, 1, 0);
         g_pending = 0;
     }
     sceKernelSignalSema(g_prod_sema, 1);
-    return q->out;
+    return request->out;
 }
 
 /* Priority above the worker's, so it answers the blocked game thread first. */
@@ -69,10 +69,10 @@ int mhfu_lua_exec_start(mhfu_lua_serve_fn serve)
     if (g_prod_sema < 0 || g_req_sema < 0 || g_resp_sema < 0) {
         mhfu_log("[lua_host] marshal sema create FAILED"); return -1;
     }
-    SceUID ex = sceKernelCreateThread("mhfu_lua_exec", exec_thread, 0x11, 0x10000, 0, 0);
-    if (ex < 0) { mhfu_log("[lua_host] exec CreateThread FAILED"); return -1; }
-    g_exec_tid = ex;
-    sceKernelStartThread(ex, 0, 0);
+    SceUID thread_id = sceKernelCreateThread("mhfu_lua_exec", exec_thread, 0x11, 0x10000, 0, 0);
+    if (thread_id < 0) { mhfu_log("[lua_host] exec CreateThread FAILED"); return -1; }
+    g_exec_tid = thread_id;
+    sceKernelStartThread(thread_id, 0, 0);
     g_ready = 1;
     return 0;
 }
@@ -84,14 +84,14 @@ void mhfu_lua_exec_panic(void)
 {
     g_ready = 0;
     if (g_exec_tid < 0 || sceKernelGetThreadId() != g_exec_tid) return;
-    mhfu_lua_req_t *q = g_pending;
-    if (q) q->out = q->in;
+    mhfu_lua_req_t *request = g_pending;
+    if (request) request->out = request->in;
     sceKernelSignalSema(g_resp_sema, 1);
 }
 
 void mhfu_lua_exec_free(void)
 {
     SceUID *semas[] = { &g_prod_sema, &g_req_sema, &g_resp_sema };
-    for (SceUID *s : semas)
-        if (*s >= 0) { sceKernelDeleteSema(*s); *s = -1; }
+    for (SceUID *sema : semas)
+        if (*sema >= 0) { sceKernelDeleteSema(*sema); *sema = -1; }
 }

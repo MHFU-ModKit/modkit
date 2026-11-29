@@ -23,8 +23,8 @@ int lb_get_area_index(lua_State *L){ lua_pushinteger(L, mhfu_world_area_index())
 int lb_get_quest_timer(lua_State *L){ lua_pushinteger(L, (lua_Integer)mhfu_world_quest_timer()); return 1; }
 int lb_player_pos(lua_State *L)
 {
-    mhfu_vec3_t p = mhfu_world_player_pos();
-    lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z);
+    mhfu_vec3_t position = mhfu_world_player_pos();
+    lua_pushnumber(L, position.x); lua_pushnumber(L, position.y); lua_pushnumber(L, position.z);
     return 3;
 }
 int lb_get_player_hp(lua_State *L){ lua_pushinteger(L, (lua_Integer)mhfu_world_player_hp()); return 1; }

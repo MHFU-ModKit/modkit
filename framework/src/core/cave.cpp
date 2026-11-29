@@ -10,13 +10,13 @@ __attribute__((aligned(64)))
 static uint32_t g_cave[CAVE_WORDS];
 static int      g_used = 0;
 
-extern "C" uint32_t *mhfu_cave_alloc(int n_insns)
+extern "C" uint32_t *mhfu_cave_alloc(int insn_count)
 {
-    if (n_insns <= 0) return 0;
+    if (insn_count <= 0) return 0;
     /* 4-word aligned chunks */
-    int n = (n_insns + 3) & ~3;
-    if (g_used + n > CAVE_WORDS) return 0;
-    uint32_t *p = &g_cave[g_used];
-    g_used += n;
-    return p;
+    int word_count = (insn_count + 3) & ~3;
+    if (g_used + word_count > CAVE_WORDS) return 0;
+    uint32_t *block = &g_cave[g_used];
+    g_used += word_count;
+    return block;
 }

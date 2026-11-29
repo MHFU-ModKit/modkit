@@ -28,8 +28,8 @@ mhfu.on_bigmonster_action(function(ctx)
   if ctx.type ~= mhfu.MON_TIGREX or mhfu.entity_section(ent) ~= mhfu.get_area_index() then
     return nil
   end
-  local now, prev = mhfu.get_quest_timer(), last[ent]  -- the timer counts down
-  if prev and now <= prev and prev - now < EVERY then return nil end
+  local now, previous = mhfu.get_quest_timer(), last[ent]  -- the timer counts down
+  if previous and now <= previous and previous - now < EVERY then return nil end
   last[ent] = now
   -- a forced action can set the freeze gate; clear it with the swap, never per tick
   local gate = mhfu.read_u32(ent + GATE)

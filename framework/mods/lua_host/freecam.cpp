@@ -41,70 +41,70 @@ static float    g_fc_rot_spd   = 0.035f;
 static float    g_fc_look_dist = 300.0f;   /* look-at distance ahead of the eye      */
 static int      g_fc_prev_sel  = 0;
 static int      g_fc_tap_age   = 99999;
-static uint32_t *g_cam_w1 = 0;
-static uint32_t *g_cam_w3 = 0;
-static uint32_t *g_cam_w4 = 0;
+static uint32_t *g_orbit_stub = 0;
+static uint32_t *g_eye_y_stub = 0;
+static uint32_t *g_view_dir_stub = 0;
 
 /* injection 4, quest and village: the toggle and the pad; flies the village eye
  * (nothing else writes it) and sets the look-at to eye + aim. */
 static void mhfu_lua_cam_target_c(void)
 {
     SceCtrlData pad; sceCtrlPeekBufferPositive(&pad, 1);
-    unsigned b = pad.Buttons;
-    int sel = (b & PSP_CTRL_SELECT) ? 1 : 0;
+    unsigned buttons = pad.Buttons;
+    int select_held = (buttons & PSP_CTRL_SELECT) ? 1 : 0;
     if (g_fc_tap_age < 1000000) g_fc_tap_age++;
-    if (sel && !g_fc_prev_sel) {
+    if (select_held && !g_fc_prev_sel) {
         if (g_fc_tap_age < 20) { g_fc_active = !g_fc_active; g_fc_inited = 0; g_fc_ang_cap = 0; g_fc_tap_age = 1000000; }
         else g_fc_tap_age = 0;
     }
-    g_fc_prev_sel = sel;
+    g_fc_prev_sel = select_held;
     if (!g_fc_active) return;
 
     float *eye = (float *)MHFU_CAM_EYE;
-    float *tgt = (float *)MHFU_CAM_VIEW_EYE;
-    float ox=*(float*)MHFU_CAM_OFFSET, oy=*(float*)(MHFU_CAM_OFFSET+4), oz=*(float*)(MHFU_CAM_OFFSET+8);
-    int village = (ox==0.0f && oy==0.0f && oz==0.0f);   /* quest uses the offset cell */
+    float *target = (float *)MHFU_CAM_VIEW_EYE;
+    float offset_x=*(float*)MHFU_CAM_OFFSET, offset_y=*(float*)(MHFU_CAM_OFFSET+4), offset_z=*(float*)(MHFU_CAM_OFFSET+8);
+    int village = (offset_x==0.0f && offset_y==0.0f && offset_z==0.0f);   /* quest uses the offset cell */
 
     if (!g_fc_inited) {
         /* seed position: village flies the eye cell; quest flies the orbit pivot */
-        float *src = village ? eye : (float *)MHFU_CAM_PIVOT;
-        g_fc_pivot[0]=src[0]; g_fc_pivot[2]=src[2];
+        float *source = village ? eye : (float *)MHFU_CAM_PIVOT;
+        g_fc_pivot[0]=source[0]; g_fc_pivot[2]=source[2];
         g_fc_height = eye[1];
         if (village) {
-            float dx=tgt[0]-eye[0], dy=tgt[1]-eye[1], dz=tgt[2]-eye[2];
-            g_fc_yaw   = atan2f(dx, dz);
-            g_fc_pitch = atan2f(dy, sqrtf(dx*dx+dz*dz));
+            float delta_x=target[0]-eye[0], delta_y=target[1]-eye[1], delta_z=target[2]-eye[2];
+            g_fc_yaw   = atan2f(delta_x, delta_z);
+            g_fc_pitch = atan2f(delta_y, sqrtf(delta_x*delta_x+delta_z*delta_z));
         } else {
-            g_fc_yaw   = atan2f(-ox, -oz);
-            g_fc_pitch = atan2f(-oy, sqrtf(ox*ox+oz*oz));
+            g_fc_yaw   = atan2f(-offset_x, -offset_z);
+            g_fc_pitch = atan2f(-offset_y, sqrtf(offset_x*offset_x+offset_z*offset_z));
         }
         g_fc_inited = 1;
     }
 
-    if (b & PSP_CTRL_LEFT)  g_fc_yaw   -= g_fc_rot_spd;
-    if (b & PSP_CTRL_RIGHT) g_fc_yaw   += g_fc_rot_spd;
-    if (b & PSP_CTRL_UP)    g_fc_pitch += g_fc_rot_spd;
-    if (b & PSP_CTRL_DOWN)  g_fc_pitch -= g_fc_rot_spd;
+    if (buttons & PSP_CTRL_LEFT)  g_fc_yaw   -= g_fc_rot_spd;
+    if (buttons & PSP_CTRL_RIGHT) g_fc_yaw   += g_fc_rot_spd;
+    if (buttons & PSP_CTRL_UP)    g_fc_pitch += g_fc_rot_spd;
+    if (buttons & PSP_CTRL_DOWN)  g_fc_pitch -= g_fc_rot_spd;
     if (g_fc_pitch >  1.4f) g_fc_pitch =  1.4f;
     if (g_fc_pitch < -1.4f) g_fc_pitch = -1.4f;
 
-    float cp=cosf(g_fc_pitch), sp=sinf(g_fc_pitch);
-    float cy=cosf(g_fc_yaw),   sy=sinf(g_fc_yaw);
-    float mv=((int)pad.Ly - 128)/128.0f;
-    float st=((int)pad.Lx - 128)/128.0f;
-    if (mv>-0.12f && mv<0.12f) mv=0;
-    if (st>-0.12f && st<0.12f) st=0;
-    g_fc_pivot[0]+=(sy*mv + cy*st)*g_fc_move_spd;
-    g_fc_pivot[2]+=(cy*mv - sy*st)*g_fc_move_spd;
-    if (b & PSP_CTRL_RTRIGGER) g_fc_height+=g_fc_move_spd;
-    if (b & PSP_CTRL_LTRIGGER) g_fc_height-=g_fc_move_spd;
+    float cos_pitch=cosf(g_fc_pitch), sin_pitch=sinf(g_fc_pitch);
+    float cos_yaw=cosf(g_fc_yaw),   sin_yaw=sinf(g_fc_yaw);
+    float forward=((int)pad.Ly - 128)/128.0f;
+    float strafe=((int)pad.Lx - 128)/128.0f;
+    if (forward>-0.12f && forward<0.12f) forward=0;
+    if (strafe>-0.12f && strafe<0.12f) strafe=0;
+    g_fc_pivot[0]+=(sin_yaw*forward + cos_yaw*strafe)*g_fc_move_spd;
+    g_fc_pivot[2]+=(cos_yaw*forward - sin_yaw*strafe)*g_fc_move_spd;
+    if (buttons & PSP_CTRL_RTRIGGER) g_fc_height+=g_fc_move_spd;
+    if (buttons & PSP_CTRL_LTRIGGER) g_fc_height-=g_fc_move_spd;
 
     /* the quest's eye comes from the orbit pipeline (injections 1 and 3) */
     if (village) { eye[0]=g_fc_pivot[0]; eye[1]=g_fc_height; eye[2]=g_fc_pivot[2]; }
 
     /* from the live eye cell, so it matches the rendered eye in both modes */
-    float d=g_fc_look_dist;
-    tgt[0]=eye[0]+cp*sy*d; tgt[1]=eye[1]+sp*d; tgt[2]=eye[2]+cp*cy*d;
+    float look_distance=g_fc_look_dist;
+    target[0]=eye[0]+cos_pitch*sin_yaw*look_distance; target[1]=eye[1]+sin_pitch*look_distance; target[2]=eye[2]+cos_pitch*cos_yaw*look_distance;
 }
 
 /* injection 3: eye_y = our height + the rotated offset's y. */
@@ -112,8 +112,8 @@ static void mhfu_lua_cam_eye_y_c(uint32_t s4base, uint32_t player)
 {
     if (!g_fc_active) return;
     float *eye_y = (float *)(s4base + MHFU_CAM_ORBIT_EYE + 4);
-    float py = *(float *)(player + MHFU_ENTITY_POSITION + 4);
-    *eye_y = g_fc_height + (*eye_y - py);
+    float player_y = *(float *)(player + MHFU_ENTITY_POSITION + 4);
+    *eye_y = g_fc_height + (*eye_y - player_y);
 }
 
 /* injection 1, quest only: our position into the orbit pivot, and the orbit
@@ -122,92 +122,92 @@ static void mhfu_lua_cam_orbit_c(uint32_t cam_sp, uint32_t player)
 {
     (void)player;
     if (!g_fc_active) return;
-    float *ang = (float *)(cam_sp + MHFU_CAM_ORBIT_FRAME_ANGLES);
-    float *piv = (float *)MHFU_CAM_PIVOT;
+    float *angles = (float *)(cam_sp + MHFU_CAM_ORBIT_FRAME_ANGLES);
+    float *pivot = (float *)MHFU_CAM_PIVOT;
     if (!g_fc_ang_cap) {                 /* capture orbit-angle seed once */
-        g_fc_ang_seed[0]=ang[0]; g_fc_ang_seed[1]=ang[1]; g_fc_ang_seed[2]=ang[2];
+        g_fc_ang_seed[0]=angles[0]; g_fc_ang_seed[1]=angles[1]; g_fc_ang_seed[2]=angles[2];
         g_fc_ang_cap = 1;
     }
-    piv[0]=g_fc_pivot[0]; piv[2]=g_fc_pivot[2];
-    ang[0]=g_fc_ang_seed[0]; ang[1]=g_fc_ang_seed[1]; ang[2]=g_fc_ang_seed[2];
+    pivot[0]=g_fc_pivot[0]; pivot[2]=g_fc_pivot[2];
+    angles[0]=g_fc_ang_seed[0]; angles[1]=g_fc_ang_seed[1]; angles[2]=g_fc_ang_seed[2];
 }
 
 /* injection 1 stub; replays addiu v1,sp,0x180 and addiu v0,sp,0x17C. */
-static int build_cam_w1(uint32_t *w)
+static int build_orbit_stub(uint32_t *words)
 {
-    int i=0;
-    w[i++] = mips_move (MIPS_REG_T0, MIPS_REG_SP);
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x20);
-    w[i++] = mips_sw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_T0, 0x14, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A1, 0x10, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A0, 0x0C, MIPS_REG_SP);
-    w[i++] = mips_move (MIPS_REG_A0, MIPS_REG_T0);
-    w[i++] = mips_move (MIPS_REG_A1, MIPS_REG_S3);
-    w[i++] = mips_jal  ((uint32_t)(uintptr_t)&mhfu_lua_cam_orbit_c);
-    w[i++] = MIPS_NOP;
-    w[i++] = mips_lw   (MIPS_REG_A0, 0x0C, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_A1, 0x10, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_T0, 0x14, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, 0x20);
-    w[i++] = mips_addiu(MIPS_REG_V1, MIPS_REG_SP, 0x180);
-    w[i++] = mips_j    (MHFU_CAM_ORBIT_INPUTS_RESUME);
-    w[i++] = mips_addiu(MIPS_REG_V0, MIPS_REG_SP, 0x17C);
-    while (i < 20) w[i++] = MIPS_NOP;
-    return i;
+    int word_count=0;
+    words[word_count++] = mips_move (MIPS_REG_T0, MIPS_REG_SP);
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x20);
+    words[word_count++] = mips_sw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_T0, 0x14, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A1, 0x10, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A0, 0x0C, MIPS_REG_SP);
+    words[word_count++] = mips_move (MIPS_REG_A0, MIPS_REG_T0);
+    words[word_count++] = mips_move (MIPS_REG_A1, MIPS_REG_S3);
+    words[word_count++] = mips_jal  ((uint32_t)(uintptr_t)&mhfu_lua_cam_orbit_c);
+    words[word_count++] = MIPS_NOP;
+    words[word_count++] = mips_lw   (MIPS_REG_A0, 0x0C, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_A1, 0x10, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_T0, 0x14, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, 0x20);
+    words[word_count++] = mips_addiu(MIPS_REG_V1, MIPS_REG_SP, 0x180);
+    words[word_count++] = mips_j    (MHFU_CAM_ORBIT_INPUTS_RESUME);
+    words[word_count++] = mips_addiu(MIPS_REG_V0, MIPS_REG_SP, 0x17C);
+    while (word_count < 20) words[word_count++] = MIPS_NOP;
+    return word_count;
 }
 
 /* injection 3 stub */
-static int build_cam_w3(uint32_t *w)
+static int build_eye_y_stub(uint32_t *words)
 {
-    int i=0;
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x20);
-    w[i++] = mips_sw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
-    w[i++] = ENC_SWC1_F0_SP_1C;
-    w[i++] = ENC_SWC1_F1_S4_44;
-    w[i++] = mips_move (MIPS_REG_A0, MIPS_REG_S4);
-    w[i++] = mips_move (MIPS_REG_A1, MIPS_REG_S3);
-    w[i++] = mips_jal  ((uint32_t)(uintptr_t)&mhfu_lua_cam_eye_y_c);
-    w[i++] = MIPS_NOP;
-    w[i++] = ENC_LWC1_F0_SP_1C;
-    w[i++] = mips_lw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, 0x20);
-    w[i++] = ENC_LWC1_F1_S4_58;
-    w[i++] = mips_j    (MHFU_CAM_EYE_Y_STORE_RESUME);
-    w[i++] = MIPS_NOP;
-    while (i < 20) w[i++] = MIPS_NOP;
-    return i;
+    int word_count=0;
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x20);
+    words[word_count++] = mips_sw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
+    words[word_count++] = ENC_SWC1_F0_SP_1C;
+    words[word_count++] = ENC_SWC1_F1_S4_44;
+    words[word_count++] = mips_move (MIPS_REG_A0, MIPS_REG_S4);
+    words[word_count++] = mips_move (MIPS_REG_A1, MIPS_REG_S3);
+    words[word_count++] = mips_jal  ((uint32_t)(uintptr_t)&mhfu_lua_cam_eye_y_c);
+    words[word_count++] = MIPS_NOP;
+    words[word_count++] = ENC_LWC1_F0_SP_1C;
+    words[word_count++] = mips_lw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, 0x20);
+    words[word_count++] = ENC_LWC1_F1_S4_58;
+    words[word_count++] = mips_j    (MHFU_CAM_EYE_Y_STORE_RESUME);
+    words[word_count++] = MIPS_NOP;
+    while (word_count < 20) words[word_count++] = MIPS_NOP;
+    return word_count;
 }
 
 /* injection 4 stub: calls mhfu_lua_cam_target_c, then replays the displaced prologue. */
-static int build_cam_w4(uint32_t *w)
+static int build_view_dir_stub(uint32_t *words)
 {
-    int i=0;
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x20);
-    w[i++] = mips_sw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A2, 0x0C, MIPS_REG_SP);
-    w[i++] = mips_sw   (MIPS_REG_A3, 0x08, MIPS_REG_SP);
-    w[i++] = mips_jal  ((uint32_t)(uintptr_t)&mhfu_lua_cam_target_c);
-    w[i++] = MIPS_NOP;
-    w[i++] = mips_lw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_A2, 0x0C, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_A3, 0x08, MIPS_REG_SP);
-    w[i++] = mips_lw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, 0x20);
-    w[i++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x70);  /* displaced 0 */
-    w[i++] = mips_sw   (MIPS_REG_RA, 0x0C, MIPS_REG_SP);            /* displaced 1 */
-    w[i++] = mips_j    (MHFU_CAM_VIEW_DIR_RESUME);
-    w[i++] = MIPS_NOP;
-    while (i < 20) w[i++] = MIPS_NOP;
-    return i;
+    int word_count=0;
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x20);
+    words[word_count++] = mips_sw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A2, 0x0C, MIPS_REG_SP);
+    words[word_count++] = mips_sw   (MIPS_REG_A3, 0x08, MIPS_REG_SP);
+    words[word_count++] = mips_jal  ((uint32_t)(uintptr_t)&mhfu_lua_cam_target_c);
+    words[word_count++] = MIPS_NOP;
+    words[word_count++] = mips_lw   (MIPS_REG_A0, 0x10, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_A1, 0x14, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_A2, 0x0C, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_A3, 0x08, MIPS_REG_SP);
+    words[word_count++] = mips_lw   (MIPS_REG_RA, 0x18, MIPS_REG_SP);
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, 0x20);
+    words[word_count++] = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x70);  /* displaced 0 */
+    words[word_count++] = mips_sw   (MIPS_REG_RA, 0x0C, MIPS_REG_SP);            /* displaced 1 */
+    words[word_count++] = mips_j    (MHFU_CAM_VIEW_DIR_RESUME);
+    words[word_count++] = MIPS_NOP;
+    while (word_count < 20) words[word_count++] = MIPS_NOP;
+    return word_count;
 }
 
 /* Not called: its double-tap SELECT toggle collides with monster_nameplates. To
@@ -216,31 +216,31 @@ static int build_cam_w4(uint32_t *w)
 __attribute__((unused))
 static int freecam_install(void)
 {
-    if (g_cam_w1) return 0;
-    uint32_t *w1 = mhfu_cave_alloc(20);
-    if (!w1) { mhfu_log("[freecam] cave exhausted (1)"); return -1; }
-    build_cam_w1(w1); mhfu_hook_flush_caches(); g_cam_w1 = w1;
-    uint32_t o0 = mips_addiu(MIPS_REG_V1, MIPS_REG_SP, 0x180);
-    uint32_t o1 = mips_addiu(MIPS_REG_V0, MIPS_REG_SP, 0x17C);
-    mhfu_hook_rc_t r0 = mhfu_hook_word_when_quiet(MHFU_CAM_ORBIT_INPUTS+0, o0, mips_j((uint32_t)(uintptr_t)w1), "freecam");
-    mhfu_hook_rc_t r1 = mhfu_hook_word_when_quiet(MHFU_CAM_ORBIT_INPUTS+4, o1, MIPS_NOP, "freecam");
+    if (g_orbit_stub) return 0;
+    uint32_t *orbit_words = mhfu_cave_alloc(20);
+    if (!orbit_words) { mhfu_log("[freecam] cave exhausted (1)"); return -1; }
+    build_orbit_stub(orbit_words); mhfu_hook_flush_caches(); g_orbit_stub = orbit_words;
+    uint32_t orbit_first_word = mips_addiu(MIPS_REG_V1, MIPS_REG_SP, 0x180);
+    uint32_t orbit_second_word = mips_addiu(MIPS_REG_V0, MIPS_REG_SP, 0x17C);
+    mhfu_hook_rc_t orbit_first = mhfu_hook_word_when_quiet(MHFU_CAM_ORBIT_INPUTS+0, orbit_first_word, mips_j((uint32_t)(uintptr_t)orbit_words), "freecam");
+    mhfu_hook_rc_t orbit_second = mhfu_hook_word_when_quiet(MHFU_CAM_ORBIT_INPUTS+4, orbit_second_word, MIPS_NOP, "freecam");
 
-    uint32_t *w3 = mhfu_cave_alloc(20);
-    if (!w3) { mhfu_log("[freecam] cave exhausted (3)"); return -1; }
-    build_cam_w3(w3); mhfu_hook_flush_caches(); g_cam_w3 = w3;
-    mhfu_hook_rc_t r4 = mhfu_hook_word_when_quiet(MHFU_CAM_EYE_Y_STORE+0, ENC_SWC1_F1_S4_44, mips_j((uint32_t)(uintptr_t)w3), "freecam");
-    mhfu_hook_rc_t r5 = mhfu_hook_word_when_quiet(MHFU_CAM_EYE_Y_STORE+4, ENC_LWC1_F1_S4_58, MIPS_NOP, "freecam");
+    uint32_t *eye_y_words = mhfu_cave_alloc(20);
+    if (!eye_y_words) { mhfu_log("[freecam] cave exhausted (3)"); return -1; }
+    build_eye_y_stub(eye_y_words); mhfu_hook_flush_caches(); g_eye_y_stub = eye_y_words;
+    mhfu_hook_rc_t eye_y_first = mhfu_hook_word_when_quiet(MHFU_CAM_EYE_Y_STORE+0, ENC_SWC1_F1_S4_44, mips_j((uint32_t)(uintptr_t)eye_y_words), "freecam");
+    mhfu_hook_rc_t eye_y_second = mhfu_hook_word_when_quiet(MHFU_CAM_EYE_Y_STORE+4, ENC_LWC1_F1_S4_58, MIPS_NOP, "freecam");
 
-    uint32_t *w4 = mhfu_cave_alloc(20);
-    if (!w4) { mhfu_log("[freecam] cave exhausted (4)"); return -1; }
-    build_cam_w4(w4); mhfu_hook_flush_caches(); g_cam_w4 = w4;
-    uint32_t t0w = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x70);
-    uint32_t t1w = mips_sw(MIPS_REG_RA, 0x0C, MIPS_REG_SP);
-    mhfu_hook_rc_t r6 = mhfu_hook_word_when_quiet(MHFU_CAM_VIEW_DIR+0, t0w, mips_j((uint32_t)(uintptr_t)w4), "freecam");
-    mhfu_hook_rc_t r7 = mhfu_hook_word_when_quiet(MHFU_CAM_VIEW_DIR+4, t1w, MIPS_NOP, "freecam");
+    uint32_t *view_dir_words = mhfu_cave_alloc(20);
+    if (!view_dir_words) { mhfu_log("[freecam] cave exhausted (4)"); return -1; }
+    build_view_dir_stub(view_dir_words); mhfu_hook_flush_caches(); g_view_dir_stub = view_dir_words;
+    uint32_t view_dir_first_word = mips_addiu(MIPS_REG_SP, MIPS_REG_SP, (int16_t)-0x70);
+    uint32_t view_dir_second_word = mips_sw(MIPS_REG_RA, 0x0C, MIPS_REG_SP);
+    mhfu_hook_rc_t view_dir_first = mhfu_hook_word_when_quiet(MHFU_CAM_VIEW_DIR+0, view_dir_first_word, mips_j((uint32_t)(uintptr_t)view_dir_words), "freecam");
+    mhfu_hook_rc_t view_dir_second = mhfu_hook_word_when_quiet(MHFU_CAM_VIEW_DIR+4, view_dir_second_word, MIPS_NOP, "freecam");
 
     mhfu_log("[freecam] queued: orbit@0x%08X(%d,%d) eyeY@0x%08X(%d,%d) lookdir@0x%08X(%d,%d)",
-             MHFU_CAM_ORBIT_INPUTS,(int)r0,(int)r1, MHFU_CAM_EYE_Y_STORE,(int)r4,(int)r5, MHFU_CAM_VIEW_DIR,(int)r6,(int)r7);
-    return (r0==MHFU_HOOK_OK&&r1==MHFU_HOOK_OK&&r4==MHFU_HOOK_OK&&r5==MHFU_HOOK_OK
-            &&r6==MHFU_HOOK_OK&&r7==MHFU_HOOK_OK) ? 0 : -1;
+             MHFU_CAM_ORBIT_INPUTS,(int)orbit_first,(int)orbit_second, MHFU_CAM_EYE_Y_STORE,(int)eye_y_first,(int)eye_y_second, MHFU_CAM_VIEW_DIR,(int)view_dir_first,(int)view_dir_second);
+    return (orbit_first==MHFU_HOOK_OK&&orbit_second==MHFU_HOOK_OK&&eye_y_first==MHFU_HOOK_OK&&eye_y_second==MHFU_HOOK_OK
+            &&view_dir_first==MHFU_HOOK_OK&&view_dir_second==MHFU_HOOK_OK) ? 0 : -1;
 }

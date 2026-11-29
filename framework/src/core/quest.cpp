@@ -31,20 +31,20 @@ static const species_record_t SPECIES[] = {
 
 static const species_record_t *species_lookup(mhfu_monster_type_t id)
 {
-    for (unsigned i = 0; i < sizeof(SPECIES) / sizeof(SPECIES[0]); i++)
-        if (SPECIES[i].id == id) return &SPECIES[i];
+    for (unsigned index = 0; index < sizeof(SPECIES) / sizeof(SPECIES[0]); index++)
+        if (SPECIES[index].id == id) return &SPECIES[index];
     return 0;
 }
 
-static uint32_t recbase(mhfu_quest_t q) { return mhfu_mem_read_u32(q + MHFU_QUEST_RECORDS); }
+static uint32_t recbase(mhfu_quest_t quest) { return mhfu_mem_read_u32(quest + MHFU_QUEST_RECORDS); }
 
-static uint32_t list_a(mhfu_quest_t q)
+static uint32_t list_a(mhfu_quest_t quest)
 {
-    if (!mhfu_mem_valid(q)) return 0;
-    uint32_t recb = recbase(q);
-    if (!mhfu_mem_valid(recb)) return 0;
-    uint32_t la = recb + mhfu_mem_read_u32(recb + MHFU_QUEST_DATA_LIST_A);
-    return mhfu_mem_valid(la) ? la : 0;
+    if (!mhfu_mem_valid(quest)) return 0;
+    uint32_t rec_base = recbase(quest);
+    if (!mhfu_mem_valid(rec_base)) return 0;
+    uint32_t list_start = rec_base + mhfu_mem_read_u32(rec_base + MHFU_QUEST_DATA_LIST_A);
+    return mhfu_mem_valid(list_start) ? list_start : 0;
 }
 
 /* Pending ADDs of the current build: group 0 keeps the quest's own monsters and each ADD
@@ -62,59 +62,59 @@ static volatile uint32_t g_add_id[MAX_PENDING_ADD]      = { 0 };
 
 /* --- public API --- */
 
-extern "C" int mhfu_quest_monster_count(mhfu_quest_t q)
+extern "C" int mhfu_quest_monster_count(mhfu_quest_t quest)
 {
-    uint32_t la = list_a(q);
-    if (!la) return 0;
-    int n = 0;
-    for (uint32_t node = la; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0 && n < 8;
-         node += MHFU_QUEST_LIST_NODE_SIZE) n++;
-    return n;
+    uint32_t list_start = list_a(quest);
+    if (!list_start) return 0;
+    int count = 0;
+    for (uint32_t node = list_start; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0 && count < 8;
+         node += MHFU_QUEST_LIST_NODE_SIZE) count++;
+    return count;
 }
 
-extern "C" int mhfu_quest_has(mhfu_quest_t q, mhfu_monster_type_t id)
+extern "C" int mhfu_quest_has(mhfu_quest_t quest, mhfu_monster_type_t id)
 {
-    uint32_t la = list_a(q), recb = recbase(q);
-    if (!la || !mhfu_mem_valid(recb)) return 0;
-    for (uint32_t node = la; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0; node += MHFU_QUEST_LIST_NODE_SIZE) {
-        uint32_t roff = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_RECORD);
-        if (roff && (mhfu_mem_read_u16(recb + roff) & 0xFF) == (uint16_t)id) return 1;
+    uint32_t list_start = list_a(quest), rec_base = recbase(quest);
+    if (!list_start || !mhfu_mem_valid(rec_base)) return 0;
+    for (uint32_t node = list_start; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0; node += MHFU_QUEST_LIST_NODE_SIZE) {
+        uint32_t record_offset = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_RECORD);
+        if (record_offset && (mhfu_mem_read_u16(rec_base + record_offset) & 0xFF) == (uint16_t)id) return 1;
     }
     return 0;
 }
 
-extern "C" int mhfu_quest_first_monster(mhfu_quest_t q)
+extern "C" int mhfu_quest_first_monster(mhfu_quest_t quest)
 {
-    uint32_t la = list_a(q), recb = recbase(q);
-    if (!la || !mhfu_mem_valid(recb)) return -1;
-    uint32_t roff = mhfu_mem_read_u32(la + MHFU_QUEST_LIST_NODE_RECORD);
-    if (!roff) return -1;
-    return (int)(mhfu_mem_read_u16(recb + roff) & 0xFF);
+    uint32_t list_start = list_a(quest), rec_base = recbase(quest);
+    if (!list_start || !mhfu_mem_valid(rec_base)) return -1;
+    uint32_t record_offset = mhfu_mem_read_u32(list_start + MHFU_QUEST_LIST_NODE_RECORD);
+    if (!record_offset) return -1;
+    return (int)(mhfu_mem_read_u16(rec_base + record_offset) & 0xFF);
 }
 
-extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t q,
-                                                     mhfu_monster_type_t from,
-                                                     mhfu_monster_type_t to)
+extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
+                                                     mhfu_monster_type_t from_species,
+                                                     mhfu_monster_type_t to_species)
 {
-    const species_record_t *sp = species_lookup(to);
-    if (!sp) { mhfu_log("[quest] replace: species 0x%02x record layout unknown",
-                        (unsigned)to); return MHFU_HOOK_BADARG; }
-    uint32_t la = list_a(q), recb = recbase(q);
-    if (!la || !mhfu_mem_valid(recb)) return MHFU_HOOK_BADARG;
+    const species_record_t *species_info = species_lookup(to_species);
+    if (!species_info) { mhfu_log("[quest] replace: species 0x%02x record layout unknown",
+                        (unsigned)to_species); return MHFU_HOOK_BADARG; }
+    uint32_t list_start = list_a(quest), rec_base = recbase(quest);
+    if (!list_start || !mhfu_mem_valid(rec_base)) return MHFU_HOOK_BADARG;
 
-    for (uint32_t node = la; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0; node += MHFU_QUEST_LIST_NODE_SIZE) {
-        uint32_t hoff = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER);
-        uint32_t roff = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_RECORD);
-        if (!roff) continue;
-        uint32_t rec = recb + roff;
-        if ((mhfu_mem_read_u16(rec) & 0xFF) != (uint16_t)from) continue;
-        mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_EM_ID, (uint16_t)to);
-        mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, sp->model_idx);
-        mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, sp->hp);
-        mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_ID, sp->rec_id);
-        mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_FLAGS, sp->flags);
-        mhfu_mem_write_u16(recb + hoff + MHFU_QUEST_MONSTER_HEADER_EM_ID, (uint16_t)to);
-        mhfu_log("[quest] replaced 0x%02x -> 0x%02x", (unsigned)from, (unsigned)to);
+    for (uint32_t node = list_start; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0; node += MHFU_QUEST_LIST_NODE_SIZE) {
+        uint32_t header_offset = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER);
+        uint32_t record_offset = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_RECORD);
+        if (!record_offset) continue;
+        uint32_t rec = rec_base + record_offset;
+        if ((mhfu_mem_read_u16(rec) & 0xFF) != (uint16_t)from_species) continue;
+        mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_EM_ID, (uint16_t)to_species);
+        mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, species_info->model_idx);
+        mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, species_info->hp);
+        mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_ID, species_info->rec_id);
+        mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_FLAGS, species_info->flags);
+        mhfu_mem_write_u16(rec_base + header_offset + MHFU_QUEST_MONSTER_HEADER_EM_ID, (uint16_t)to_species);
+        mhfu_log("[quest] replaced 0x%02x -> 0x%02x", (unsigned)from_species, (unsigned)to_species);
         return MHFU_HOOK_OK;
     }
     return MHFU_HOOK_BADARG;
@@ -123,17 +123,17 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t q,
 /* Called from a MHFU_EVENT_QUEST_TARGETS_BUILDING subscriber: fabricates a record and
  * mon-header in rec_base's tail and appends a list-A node, so the loading screen loads the
  * model natively; the postfix then gives it its own target group. */
-extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t q, mhfu_monster_type_t id,
+extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monster_type_t id,
                                                  float x, float z)
 {
-    const species_record_t *sp = species_lookup(id);
-    if (!sp) { mhfu_log("[quest] add: species 0x%02x layout unknown", (unsigned)id);
+    const species_record_t *species_info = species_lookup(id);
+    if (!species_info) { mhfu_log("[quest] add: species 0x%02x layout unknown", (unsigned)id);
                return MHFU_HOOK_BADARG; }
-    uint32_t la = list_a(q), recb = recbase(q);
-    if (!la || !mhfu_mem_valid(recb)) return MHFU_HOOK_BADARG;
+    uint32_t list_start = list_a(quest), rec_base = recbase(quest);
+    if (!list_start || !mhfu_mem_valid(rec_base)) return MHFU_HOOK_BADARG;
 
     /* The prefix clears g_add_quest each build; bind the pending list to this quest. */
-    if (g_add_quest != q) { g_add_quest = q; g_add_n = 0; }
+    if (g_add_quest != quest) { g_add_quest = quest; g_add_n = 0; }
     int slot = g_add_n;
     if (slot >= MAX_PENDING_ADD) {
         mhfu_log("[quest] add: the quest holds %d target groups; no room for another",
@@ -143,25 +143,25 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t q, mhfu_monster_ty
 
     /* the quest's first big monster is the template */
     uint32_t src = 0;
-    for (uint32_t node = la; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0; node += MHFU_QUEST_LIST_NODE_SIZE) {
-        uint32_t roff = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_RECORD);
-        if (roff) { src = recb + roff; break; }
+    for (uint32_t node = list_start; mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_HEADER) != 0; node += MHFU_QUEST_LIST_NODE_SIZE) {
+        uint32_t record_offset = mhfu_mem_read_u32(node + MHFU_QUEST_LIST_NODE_RECORD);
+        if (record_offset) { src = rec_base + record_offset; break; }
     }
     if (!src) return MHFU_HOOK_BADARG;
 
     uint32_t rec_off = MHFU_QUEST_DATA_SCRATCH_RECORD + (uint32_t)slot * SCRATCH_SLOT_STRIDE;
     uint32_t hdr_off = MHFU_QUEST_DATA_SCRATCH_HEADER + (uint32_t)slot * SCRATCH_SLOT_STRIDE;
-    uint32_t rec = recb + rec_off;
-    uint32_t hdr = recb + hdr_off;
+    uint32_t rec = rec_base + rec_off;
+    uint32_t hdr = rec_base + hdr_off;
 
     /* clone the record, then retag the species fields */
-    for (uint32_t o = 0; o < MHFU_QUEST_RECORD_SIZE; o += 4)
-        mhfu_mem_write_u32(rec + o, mhfu_mem_read_u32(src + o));
+    for (uint32_t offset = 0; offset < MHFU_QUEST_RECORD_SIZE; offset += 4)
+        mhfu_mem_write_u32(rec + offset, mhfu_mem_read_u32(src + offset));
     mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_EM_ID, (uint16_t)id);
-    mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, sp->model_idx);
-    mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, sp->hp);
-    mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_ID, sp->rec_id);
-    mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_FLAGS, sp->flags);
+    mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, species_info->model_idx);
+    mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, species_info->hp);
+    mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_ID, species_info->rec_id);
+    mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_FLAGS, species_info->flags);
     if (x != 0.0f) mhfu_mem_write_f32(rec + MHFU_QUEST_RECORD_SPAWN_X, x);
     if (z != 0.0f) mhfu_mem_write_f32(rec + MHFU_QUEST_RECORD_SPAWN_Z, z);
 
@@ -172,7 +172,7 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t q, mhfu_monster_ty
     mhfu_mem_write_u32(hdr + MHFU_QUEST_MONSTER_HEADER_FILL + 8, 0xFFFFFFFFu);
 
     /* append a node over the end marker, then re-terminate */
-    uint32_t end = la;
+    uint32_t end = list_start;
     while (mhfu_mem_read_u32(end + MHFU_QUEST_LIST_NODE_HEADER) != 0) end += MHFU_QUEST_LIST_NODE_SIZE;
     mhfu_mem_write_u32(end + MHFU_QUEST_LIST_NODE_FLAG, 1);
     mhfu_mem_write_u32(end + MHFU_QUEST_LIST_NODE_RESERVED, 0);
@@ -207,22 +207,22 @@ static void targets_post(mhfu_regs_t *regs)
 {
     uint32_t quest = regs->a0;
     if (!g_add_quest || g_add_quest != quest || !mhfu_mem_valid(quest)) return;
-    int n = g_add_n;
-    if (n <= 0) { g_add_quest = 0; return; }
-    if (n > MAX_PENDING_ADD) n = MAX_PENDING_ADD;
-    uint32_t t0 = quest + MHFU_QUEST_TARGETS;
+    int count = g_add_n;
+    if (count <= 0) { g_add_quest = 0; return; }
+    if (count > MAX_PENDING_ADD) count = MAX_PENDING_ADD;
+    uint32_t targets_base = quest + MHFU_QUEST_TARGETS;
 
-    mhfu_mem_write_u16(t0 + MHFU_QUEST_TARGET_COUNT, 1);
-    for (int k = 0; k < n; k++) {
-        uint32_t tk = t0 + (uint32_t)(k + 1) * MHFU_QUEST_TARGET_SIZE;
-        mhfu_mem_write_u32(tk + MHFU_QUEST_TARGET_RECORD, g_add_rec_abs[k]);
-        mhfu_mem_write_u32(tk + MHFU_QUEST_TARGET_EM_ID, g_add_id[k]);
-        mhfu_mem_write_u8 (tk + MHFU_QUEST_TARGET_MEMBER_FLAGS, 1);
-        mhfu_mem_write_u16(tk + MHFU_QUEST_TARGET_COUNT, 1);
+    mhfu_mem_write_u16(targets_base + MHFU_QUEST_TARGET_COUNT, 1);
+    for (int group = 0; group < count; group++) {
+        uint32_t target = targets_base + (uint32_t)(group + 1) * MHFU_QUEST_TARGET_SIZE;
+        mhfu_mem_write_u32(target + MHFU_QUEST_TARGET_RECORD, g_add_rec_abs[group]);
+        mhfu_mem_write_u32(target + MHFU_QUEST_TARGET_EM_ID, g_add_id[group]);
+        mhfu_mem_write_u8 (target + MHFU_QUEST_TARGET_MEMBER_FLAGS, 1);
+        mhfu_mem_write_u16(target + MHFU_QUEST_TARGET_COUNT, 1);
     }
-    mhfu_mem_write_u32(quest + MHFU_QUEST_GROUP_COUNT, (uint32_t)(1 + n));
+    mhfu_mem_write_u32(quest + MHFU_QUEST_GROUP_COUNT, (uint32_t)(1 + count));
 
-    mhfu_log("[quest] add finalized: %d extra group(s), %d in all", n, 1 + n);
+    mhfu_log("[quest] add finalized: %d extra group(s), %d in all", count, 1 + count);
     g_add_quest = 0;
 }
 
@@ -230,9 +230,9 @@ static void targets_post(mhfu_regs_t *regs)
  * is EBOOT code, so the wrapper is queued for the JIT-cold title/menu window. */
 extern "C" int mhfu_quest_install_targets(void)
 {
-    mhfu_hook_rc_t rc = mhfu_hook_call(MHFU_BUILD_TARGETS_CALL, MHFU_BUILD_TARGETS,
+    mhfu_hook_rc_t status = mhfu_hook_call(MHFU_BUILD_TARGETS_CALL, MHFU_BUILD_TARGETS,
                                        targets_pre, targets_post, OWNER);
     mhfu_log("[quest] buildTargets wrapper %s (rc=%d)",
-             rc == MHFU_HOOK_OK ? "queued" : "FAILED", (int)rc);
-    return rc;
+             status == MHFU_HOOK_OK ? "queued" : "FAILED", (int)status);
+    return status;
 }

@@ -6,38 +6,41 @@
 extern "C" {
 int brain_host_rows(void) { return BRAIN_ROWS; }
 int brain_host_words(void) { return BRAIN_WORDS; }
-int brain_host_check(const uint8_t *f, uint32_t n, uint32_t rows, brain_view_t *v)
+int brain_host_check(const uint8_t *file, uint32_t size, uint32_t rows, brain_view_t *view)
 {
-    return brain_check(f, n, rows, v);
+    return brain_check(file, size, rows, view);
 }
-int brain_host_head(const uint8_t *f, uint32_t n, uint32_t rows, brain_view_t *v)
+int brain_host_head(const uint8_t *file, uint32_t size, uint32_t rows, brain_view_t *view)
 {
-    return brain_head(f, n, rows, v);
+    return brain_head(file, size, rows, view);
 }
-int brain_host_same(const brain_view_t *a, const brain_view_t *b) { return brain_same(a, b); }
-int brain_host_relocate(uint8_t *f, const brain_view_t *v, uint32_t load)
+int brain_host_same(const brain_view_t *left, const brain_view_t *right)
 {
-    return brain_relocate(f, v, load);
+    return brain_same(left, right);
 }
-int brain_host_patch(const uint8_t *f, const brain_view_t *v, uint32_t load, uint8_t *row,
-                     uint32_t at, uint32_t buf, uint32_t bytes, uint32_t *mask)
+int brain_host_relocate(uint8_t *file, const brain_view_t *view, uint32_t load)
 {
-    return brain_patch_row(f, v, load, row, at, buf, bytes, mask);
+    return brain_relocate(file, view, load);
 }
-int brain_host_unpatch(const uint8_t *f, const brain_view_t *v, uint32_t load, uint8_t *row)
+int brain_host_patch(const uint8_t *file, const brain_view_t *view, uint32_t load, uint8_t *row,
+                     uint32_t address, uint32_t buffer, uint32_t bytes, uint32_t *mask)
 {
-    return brain_unpatch_row(f, v, load, row);
+    return brain_patch_row(file, view, load, row, address, buffer, bytes, mask);
+}
+int brain_host_unpatch(const uint8_t *file, const brain_view_t *view, uint32_t load, uint8_t *row)
+{
+    return brain_unpatch_row(file, view, load, row);
 }
 uint32_t brain_host_in_image(const uint8_t *row, uint32_t load, uint32_t size)
 {
     return brain_row_words(row, load, size);
 }
-const char *brain_host_error(int rc) { return brain_error_text(rc); }
+const char *brain_host_error(int status) { return brain_error_text(status); }
 int brain_host_stage(int raw, uint32_t taken, uint32_t *budget)
 {
-    const brain_stage_t p = brain_stage_plan(raw, taken);
-    *budget = p.budget;
-    return p.route;
+    const brain_stage_t plan = brain_stage_plan(raw, taken);
+    *budget = plan.budget;
+    return plan.route;
 }
 int brain_host_stage_raw(void) { return BRAIN_STAGE_RAW; }
 int brain_host_stage_part(void) { return BRAIN_STAGE_PART; }

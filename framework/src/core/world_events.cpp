@@ -17,12 +17,12 @@ static uint16_t     g_last_area_index;
 static volatile int g_quest_armed;   /* QUEST_BEGINNING fired, QUEST_ENTERED not yet */
 static registry_watch_t g_watch;     /* what the registry poll reported (below) */
 
-static void fill_ctx(mhfu_event_ctx_t *c, mhfu_event_id_t id, uint32_t cell,
-                     const mhfu_regs_t *r)
+static void fill_ctx(mhfu_event_ctx_t *ctx, mhfu_event_id_t id, uint32_t cell,
+                     const mhfu_regs_t *regs)
 {
-    c->event_id = id;  c->cell_value = cell;
-    c->a0 = r->a0; c->a1 = r->a1; c->a2 = r->a2; c->a3 = r->a3;
-    c->v0 = r->v0; c->v1 = r->v1; c->ra = r->ra; c->sp = r->sp; c->pc = r->pc;
+    ctx->event_id = id;  ctx->cell_value = cell;
+    ctx->a0 = regs->a0; ctx->a1 = regs->a1; ctx->a2 = regs->a2; ctx->a3 = regs->a3;
+    ctx->v0 = regs->v0; ctx->v1 = regs->v1; ctx->ra = regs->ra; ctx->sp = regs->sp; ctx->pc = regs->pc;
 }
 
 extern "C" void mhfu_event_dispatch_quest_beginning(mhfu_regs_t *regs)
@@ -48,15 +48,15 @@ extern "C" void mhfu_event_dispatch_quest_entered(mhfu_regs_t *regs)
     if (cur == prev) return;
     g_last_area_index = cur;
 
-    mhfu_map_section_ctx_t m;
-    m.event_id         = MHFU_EVENT_MAP_SECTION_ENTERED;
-    m.section_id       = cur;
-    m.prev_section_id  = prev;
-    m.quest_timer      = mhfu_world_quest_timer();
-    m.screen_state     = mhfu_world_screen_state();
-    m.is_in_quest_area = m.screen_state == MHFU_WORLD_SCREEN_IN_AREA;
-    m._pad             = 0;
-    mhfu_event_fire(MHFU_EVENT_MAP_SECTION_ENTERED, &m);
+    mhfu_map_section_ctx_t section_ctx;
+    section_ctx.event_id         = MHFU_EVENT_MAP_SECTION_ENTERED;
+    section_ctx.section_id       = cur;
+    section_ctx.prev_section_id  = prev;
+    section_ctx.quest_timer      = mhfu_world_quest_timer();
+    section_ctx.screen_state     = mhfu_world_screen_state();
+    section_ctx.is_in_quest_area = section_ctx.screen_state == MHFU_WORLD_SCREEN_IN_AREA;
+    section_ctx._pad             = 0;
+    mhfu_event_fire(MHFU_EVENT_MAP_SECTION_ENTERED, &section_ctx);
 
     if (!g_quest_armed) return;
     g_quest_armed = 0;
@@ -68,24 +68,24 @@ extern "C" void mhfu_event_dispatch_quest_entered(mhfu_regs_t *regs)
 /* --- registry poll ----------------------------------------------------------------------- */
 
 /* Main and extra RAM: the engine ticks entity clones in the extra-RAM window too. */
-static int entity_in_ram(uint32_t e) { return e >= MHFU_MAIN_RAM && e < MHFU_EXTRA_RAM_END; }
+static int entity_in_ram(uint32_t entity) { return entity >= MHFU_MAIN_RAM && entity < MHFU_EXTRA_RAM_END; }
 
 static void dispatch_monster_spawned(int slot, uint32_t ent)
 {
     uint8_t  type = mhfu_entity_monster_type(ent);
-    uint16_t hp   = mhfu_entity_hp(ent);
-    mhfu_ai_on_monster_spawn(slot, ent, type, hp);   /* every spawn: the HP tracker */
+    uint16_t health   = mhfu_entity_hp(ent);
+    mhfu_ai_on_monster_spawn(slot, ent, type, health);   /* every spawn: the HP tracker */
 
     if (mhfu_event_count(MHFU_EVENT_MONSTER_SPAWNED) == 0) return;
-    mhfu_monster_spawn_ctx_t c;
-    c.event_id     = MHFU_EVENT_MONSTER_SPAWNED;
-    c.slot         = slot;
-    c.entity_ptr   = ent;
-    c.monster_type = type;
-    c.entity_id    = *(volatile uint8_t *)(ent + MHFU_ENTITY_ID);
-    c.hp           = hp;
-    c.size_scale   = mhfu_entity_size(ent);
-    mhfu_event_fire(MHFU_EVENT_MONSTER_SPAWNED, &c);
+    mhfu_monster_spawn_ctx_t spawn_ctx;
+    spawn_ctx.event_id     = MHFU_EVENT_MONSTER_SPAWNED;
+    spawn_ctx.slot         = slot;
+    spawn_ctx.entity_ptr   = ent;
+    spawn_ctx.monster_type = type;
+    spawn_ctx.entity_id    = *(volatile uint8_t *)(ent + MHFU_ENTITY_ID);
+    spawn_ctx.hp           = health;
+    spawn_ctx.size_scale   = mhfu_entity_size(ent);
+    mhfu_event_fire(MHFU_EVENT_MONSTER_SPAWNED, &spawn_ctx);
 }
 
 extern "C" int mhfu_event_spawn_poll_thread(SceSize args, void *argp)

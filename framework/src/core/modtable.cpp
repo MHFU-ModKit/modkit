@@ -30,12 +30,12 @@ static int list_has(const char *list, const char *id)
 {
     if (!list || !id) return 0;
     size_t idlen = strlen(id);
-    const char *p = list;
-    while (*p) {
-        while (*p == ' ' || *p == '\t') p++;
-        const char *start = p;
-        while (*p && *p != ' ' && *p != '\t') p++;
-        size_t toklen = (size_t)(p - start);
+    const char *cursor = list;
+    while (*cursor) {
+        while (*cursor == ' ' || *cursor == '\t') cursor++;
+        const char *start = cursor;
+        while (*cursor && *cursor != ' ' && *cursor != '\t') cursor++;
+        size_t toklen = (size_t)(cursor - start);
         if (toklen == idlen && strncmp(start, id, idlen) == 0) return 1;
     }
     return 0;
@@ -43,20 +43,20 @@ static int list_has(const char *list, const char *id)
 
 static int find_mod(const char *id)
 {
-    for (int i = 0; i < g_n_mods; i++)
-        if (g_mods[i]->id && strcmp(g_mods[i]->id, id) == 0) return i;
+    for (int index = 0; index < g_n_mods; index++)
+        if (g_mods[index]->id && strcmp(g_mods[index]->id, id) == 0) return index;
     return -1;
 }
 
 /* Does any already-active mod declare `id` as a conflict, or does `id`
  * conflict an active mod? (symmetric check) */
-static int conflicts_active(const mhfu_mod_t *m)
+static int conflicts_active(const mhfu_mod_t *mod)
 {
-    for (int i = 0; i < g_n_mods; i++) {
-        if (g_state[i] != MS_ACTIVE) continue;
-        const mhfu_mod_t *o = g_mods[i];
-        if (list_has(m->conflicts, o->id)) return 1;
-        if (list_has(o->conflicts, m->id)) return 1;
+    for (int index = 0; index < g_n_mods; index++) {
+        if (g_state[index] != MS_ACTIVE) continue;
+        const mhfu_mod_t *other = g_mods[index];
+        if (list_has(mod->conflicts, other->id)) return 1;
+        if (list_has(other->conflicts, mod->id)) return 1;
     }
     return 0;
 }
@@ -64,23 +64,23 @@ static int conflicts_active(const mhfu_mod_t *m)
 /* All `needs` satisfied (each named mod is active)? Returns 0 if a needed
  * mod is REFUSED/absent (unsatisfiable), 1 if all active, -1 if still
  * pending (a needed mod hasn't been tried yet). */
-static int needs_ready(const mhfu_mod_t *m)
+static int needs_ready(const mhfu_mod_t *mod)
 {
-    if (!m->needs || !*m->needs) return 1;
-    const char *p = m->needs;
+    if (!mod->needs || !*mod->needs) return 1;
+    const char *cursor = mod->needs;
     int all = 1;
-    while (*p) {
-        while (*p == ' ' || *p == '\t') p++;
-        const char *start = p;
-        while (*p && *p != ' ' && *p != '\t') p++;
-        size_t len = (size_t)(p - start);
+    while (*cursor) {
+        while (*cursor == ' ' || *cursor == '\t') cursor++;
+        const char *start = cursor;
+        while (*cursor && *cursor != ' ' && *cursor != '\t') cursor++;
+        size_t len = (size_t)(cursor - start);
         if (len == 0) break;
         char id[64];
         if (len >= sizeof(id)) len = sizeof(id) - 1;
         memcpy(id, start, len); id[len] = 0;
-        int idx = find_mod(id);
-        if (idx < 0 || g_state[idx] == MS_REFUSED) return 0;  /* unsatisfiable */
-        if (g_state[idx] != MS_ACTIVE) all = -1;              /* not yet */
+        int mod_index = find_mod(id);
+        if (mod_index < 0 || g_state[mod_index] == MS_REFUSED) return 0;  /* unsatisfiable */
+        if (g_state[mod_index] != MS_ACTIVE) all = -1;              /* not yet */
     }
     return all;
 }
@@ -94,10 +94,10 @@ static void release(const char *id)
 extern "C" void mhfu_mod_init_all(void)
 {
     g_n_mods = 0;
-    for (const mhfu_mod_t *m = __start_mhfu_mods;
-         m < __stop_mhfu_mods && g_n_mods < MAX_MODS; m++) {
-        if (!m->id) continue;
-        g_mods[g_n_mods] = m;
+    for (const mhfu_mod_t *mod = __start_mhfu_mods;
+         mod < __stop_mhfu_mods && g_n_mods < MAX_MODS; mod++) {
+        if (!mod->id) continue;
+        g_mods[g_n_mods] = mod;
         g_state[g_n_mods] = MS_PENDING;
         g_n_mods++;
     }
@@ -106,49 +106,49 @@ extern "C" void mhfu_mod_init_all(void)
     int progress = 1;
     while (progress) {
         progress = 0;
-        for (int i = 0; i < g_n_mods; i++) {
-            if (g_state[i] != MS_PENDING) continue;
-            const mhfu_mod_t *m = g_mods[i];
-            if (conflicts_active(m)) {
-                g_state[i] = MS_REFUSED;
-                mhfu_log("[mods] '%s' REFUSED (conflict)", m->id);
+        for (int index = 0; index < g_n_mods; index++) {
+            if (g_state[index] != MS_PENDING) continue;
+            const mhfu_mod_t *mod = g_mods[index];
+            if (conflicts_active(mod)) {
+                g_state[index] = MS_REFUSED;
+                mhfu_log("[mods] '%s' REFUSED (conflict)", mod->id);
                 progress = 1;
                 continue;
             }
-            int nr = needs_ready(m);
-            if (nr == 0) {
-                g_state[i] = MS_REFUSED;
-                mhfu_log("[mods] '%s' REFUSED (unmet dependency)", m->id);
+            int needs_state = needs_ready(mod);
+            if (needs_state == 0) {
+                g_state[index] = MS_REFUSED;
+                mhfu_log("[mods] '%s' REFUSED (unmet dependency)", mod->id);
                 progress = 1;
                 continue;
             }
-            if (nr < 0) continue;   /* deps pending — retry next pass */
-            int rc = m->init ? m->init() : 0;
-            if (rc == 0) {
-                g_state[i] = MS_ACTIVE;
-                g_init_order[g_n_init++] = m;
-                mhfu_log("[mods] '%s' v%s active", m->id,
-                         m->version ? m->version : "?");
+            if (needs_state < 0) continue;   /* deps pending — retry next pass */
+            int status = mod->init ? mod->init() : 0;
+            if (status == 0) {
+                g_state[index] = MS_ACTIVE;
+                g_init_order[g_n_init++] = mod;
+                mhfu_log("[mods] '%s' v%s active", mod->id,
+                         mod->version ? mod->version : "?");
             } else {
-                g_state[i] = MS_REFUSED;
-                release(m->id);   /* what it registered before failing */
-                mhfu_log("[mods] '%s' init failed rc=%d", m->id, rc);
+                g_state[index] = MS_REFUSED;
+                release(mod->id);   /* what it registered before failing */
+                mhfu_log("[mods] '%s' init failed rc=%d", mod->id, status);
             }
             progress = 1;
         }
     }
-    for (int i = 0; i < g_n_mods; i++)
-        if (g_state[i] == MS_PENDING)
+    for (int index = 0; index < g_n_mods; index++)
+        if (g_state[index] == MS_PENDING)
             mhfu_log("[mods] '%s' SKIPPED (dependency cycle / never ready)",
-                     g_mods[i]->id);
+                     g_mods[index]->id);
 }
 
 extern "C" void mhfu_mod_shutdown_all(void)
 {
-    for (int i = g_n_init - 1; i >= 0; i--) {
-        const mhfu_mod_t *m = g_init_order[i];
-        if (m->shutdown) m->shutdown();
-        release(m->id);
+    for (int index = g_n_init - 1; index >= 0; index--) {
+        const mhfu_mod_t *mod = g_init_order[index];
+        if (mod->shutdown) mod->shutdown();
+        release(mod->id);
     }
     g_n_init = 0;
 }

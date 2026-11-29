@@ -11,23 +11,23 @@ extern "C" int mhfu_hook_deferred_thread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
     int     village_seen = 0;
-    uint8_t prev_scr = 0xFF;
+    uint8_t previous_screen = 0xFF;
     for (;;) {
         sceKernelDelayThread(100 * 1000);   /* 10 Hz */
-        uint8_t scr = mhfu_world_screen_state();
+        uint8_t screen = mhfu_world_screen_state();
 
         /* Volatile-memory work waits for the first village visit: the savedata utility
          * borrows the volatile partition at character select; touching it then froze the load. */
-        if (scr == MHFU_WORLD_SCREEN_VILLAGE) village_seen = 1;
+        if (screen == MHFU_WORLD_SCREEN_VILLAGE) village_seen = 1;
         if (village_seen) {
             mhfu_vol_install();
             mhfu_vol_flush();
-            if (prev_scr == MHFU_WORLD_SCREEN_IN_AREA && scr != MHFU_WORLD_SCREEN_IN_AREA)
+            if (previous_screen == MHFU_WORLD_SCREEN_IN_AREA && screen != MHFU_WORLD_SCREEN_IN_AREA)
                 mhfu_xram_release();
-            prev_scr = scr;
+            previous_screen = screen;
         }
 
-        if (scr == MHFU_WORLD_SCREEN_MENU || scr == MHFU_WORLD_SCREEN_TITLE)
+        if (screen == MHFU_WORLD_SCREEN_MENU || screen == MHFU_WORLD_SCREEN_TITLE)
             mhfu_hook_land_queued();
     }
     return 0;

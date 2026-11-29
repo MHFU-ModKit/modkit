@@ -4,12 +4,12 @@
 #include "mhfu/mhfu.h"
 #include "lua_host.h"
 
-static lua_Number opt_number(lua_State *L, int t, const char *k, lua_Number def)
+static lua_Number opt_number(lua_State *L, int table, const char *key, lua_Number def)
 {
-    lua_getfield(L, t, k);
-    lua_Number v = luaL_optnumber(L, -1, def);
+    lua_getfield(L, table, key);
+    lua_Number value = luaL_optnumber(L, -1, def);
     lua_pop(L, 1);
-    return v;
+    return value;
 }
 
 /* the path as inject_register takes it */
@@ -87,29 +87,29 @@ int lb_npc_speed(lua_State *L)
 
 int lb_npc_status(lua_State *L)
 {
-    mhfu_npc_status_t st;
-    if (!mhfu_npc_status((int)luaL_checkinteger(L, 1), &st)) {
+    mhfu_npc_status_t status;
+    if (!mhfu_npc_status((int)luaL_checkinteger(L, 1), &status)) {
         lua_pushnil(L);
         return 1;
     }
     lua_createtable(L, 0, 9);
-    lua_pushinteger(L, (lua_Integer)st.object);
+    lua_pushinteger(L, (lua_Integer)status.object);
     lua_setfield(L, -2, "object");
-    lua_pushinteger(L, (lua_Integer)st.frames);
+    lua_pushinteger(L, (lua_Integer)status.frames);
     lua_setfield(L, -2, "frames");
-    lua_pushinteger(L, st.entry);
+    lua_pushinteger(L, status.entry);
     lua_setfield(L, -2, "entry");
-    lua_pushboolean(L, st.playing);
+    lua_pushboolean(L, status.playing);
     lua_setfield(L, -2, "playing");
-    lua_pushinteger(L, st.yaw);
+    lua_pushinteger(L, status.yaw);
     lua_setfield(L, -2, "yaw");
-    lua_pushnumber(L, st.pos.x);
+    lua_pushnumber(L, status.pos.x);
     lua_setfield(L, -2, "x");
-    lua_pushnumber(L, st.pos.y);
+    lua_pushnumber(L, status.pos.y);
     lua_setfield(L, -2, "y");
-    lua_pushnumber(L, st.pos.z);
+    lua_pushnumber(L, status.pos.z);
     lua_setfield(L, -2, "z");
-    lua_pushnumber(L, st.dist);
+    lua_pushnumber(L, status.dist);
     lua_setfield(L, -2, "dist");
     return 1;
 }

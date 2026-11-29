@@ -9,8 +9,8 @@
 
 int lb_resolve_attack(lua_State *L)
 {
-    uint32_t e = (uint32_t)luaL_checkinteger(L, 1);
-    if (e >= MHFU_MAIN_RAM && e < MHFU_EXTRA_RAM_END) mhfu_call(MHFU_ATTACK_RESOLVER, e);
+    uint32_t entity = (uint32_t)luaL_checkinteger(L, 1);
+    if (entity >= MHFU_MAIN_RAM && entity < MHFU_EXTRA_RAM_END) mhfu_call(MHFU_ATTACK_RESOLVER, entity);
     return 0;
 }
 
@@ -30,35 +30,35 @@ int lb_resolve_attack(lua_State *L)
  * the frame-accurate spawn a moveset wants (MHFU_EFFECT_SPAWN_FRAMED) is reached by
  * wrapping an em-overlay vtable slot, not an AI-tick prefix. */
 
-static const float *mhfu_bone_world(uint32_t ent, int bone)
+static const float *mhfu_bone_world(uint32_t entity, int bone)
 {
-    if (ent < MHFU_MAIN_RAM || ent >= MHFU_EXTRA_RAM_END) return 0;
+    if (entity < MHFU_MAIN_RAM || entity >= MHFU_EXTRA_RAM_END) return 0;
     if (bone < 0 || bone > 255) return 0;
-    uint32_t joints = mhfu_mem_read_u32(ent + MHFU_ENTITY_JOINTS);
+    uint32_t joints = mhfu_mem_read_u32(entity + MHFU_ENTITY_JOINTS);
     if (joints < MHFU_MAIN_RAM || joints >= MHFU_EXTRA_RAM_END) return 0;
     return (const float *)(joints + (uint32_t)bone * MHFU_JOINT_SIZE + MHFU_JOINT_POSITION);
 }
 
 int lb_bone_pos(lua_State *L)
 {
-    const float *p = mhfu_bone_world((uint32_t)luaL_checkinteger(L, 1),
+    const float *position = mhfu_bone_world((uint32_t)luaL_checkinteger(L, 1),
                                      (int)luaL_checkinteger(L, 2));
-    if (!p) return 0;
-    lua_pushnumber(L, p[0]); lua_pushnumber(L, p[1]); lua_pushnumber(L, p[2]);
+    if (!position) return 0;
+    lua_pushnumber(L, position[0]); lua_pushnumber(L, position[1]); lua_pushnumber(L, position[2]);
     return 3;
 }
 
-static int mhfu_fx_spawn(uint32_t ent, int eid, int bone)
+static int mhfu_fx_spawn(uint32_t entity, int eid, int bone)
 {
-    const float *p = mhfu_bone_world(ent, bone);
-    if (!p) return 0;
+    const float *position = mhfu_bone_world(entity, bone);
+    if (!position) return 0;
     /* the engine takes the vec3 by pointer to a stack copy, as em75 does */
-    float pos[3] = { p[0], p[1], p[2] };
-    uint8_t species = mhfu_mem_read_u8(ent + MHFU_ENTITY_SPECIES);
+    float pos[3] = { position[0], position[1], position[2] };
+    uint8_t species = mhfu_mem_read_u8(entity + MHFU_ENTITY_SPECIES);
     int base = *(volatile int8_t *)(MHFU_BASE_SPECIES + species);
-    uint32_t owner = mhfu_call(MHFU_EFFECT_OWNER, ent);
+    uint32_t owner = mhfu_call(MHFU_EFFECT_OWNER, entity);
     /* (entity, effect id, base species, owner, bone, const float *pos, mode) */
-    return (int)mhfu_call(MHFU_EFFECT_SPAWN, ent, (uint32_t)eid, (uint32_t)base, owner,
+    return (int)mhfu_call(MHFU_EFFECT_SPAWN, entity, (uint32_t)eid, (uint32_t)base, owner,
                           (uint32_t)bone, (uint32_t)(uintptr_t)pos, 3);
 }
 
@@ -88,26 +88,26 @@ static void clone_combat_step(const mhfu_bigmonster_ai_step_ctx_t *ctx)
 {
     if (!g_clone_resolve) return;
     if (ctx->entity_ptr >= MHFU_USER_RAM_END) return;   /* clone re-entry: bail (no recursion) */
-    int n = g_clone_count;
-    static int dbg = 0;
-    int log_now = ((dbg++ % 180) == 0);   /* ~ every 3 s @60fps */
+    int clone_count = g_clone_count;
+    static int log_tick = 0;
+    int log_now = ((log_tick++ % 180) == 0);   /* ~ every 3 s @60fps */
     if (log_now)
         mhfu_log("[clonecmb] fire nat=0x%08X resolve=%d count=%d c0=0x%08X",
-                 (unsigned)ctx->entity_ptr, g_clone_resolve, n,
-                 n > 0 ? (unsigned)g_clones[0] : 0u);
-    for (int i = 0; i < n; i++) {
-        uint32_t c = g_clones[i];
-        if (c >= MHFU_USER_RAM_END && c < MHFU_EXTRA_RAM_END) {
-            uint8_t ai0 = mhfu_mem_read_u8(c + MHFU_ENTITY_ANIM_SPEED);
+                 (unsigned)ctx->entity_ptr, g_clone_resolve, clone_count,
+                 clone_count > 0 ? (unsigned)g_clones[0] : 0u);
+    for (int slot = 0; slot < clone_count; slot++) {
+        uint32_t clone = g_clones[slot];
+        if (clone >= MHFU_USER_RAM_END && clone < MHFU_EXTRA_RAM_END) {
+            uint8_t ai_state_before = mhfu_mem_read_u8(clone + MHFU_ENTITY_ANIM_SPEED);
             /* the clone's own AI picks and drives its attacks; the resolver lands
              * the active one. Do not force a fixed action. */
-            mhfu_call(MHFU_AI_TICK, c);           /* AI: aggro + attack patterns */
-            mhfu_call(MHFU_ATTACK_RESOLVER, c);   /* resolve active attack -> damage */
-            if (log_now && i == 0)
+            mhfu_call(MHFU_AI_TICK, clone);           /* AI: aggro + attack patterns */
+            mhfu_call(MHFU_ATTACK_RESOLVER, clone);   /* resolve active attack -> damage */
+            if (log_now && slot == 0)
                 mhfu_log("[clonecmb]  c0=0x%08X AISTATE %d->%d 0x33C=%d eng=%d",
-                         (unsigned)c, ai0, mhfu_mem_read_u8(c + MHFU_ENTITY_ANIM_SPEED),
-                         mhfu_mem_read_u8(c + MHFU_ENTITY_ATTACK_GATE),
-                         (int)mhfu_mem_read_u32(c + MHFU_ENTITY_ENGAGE));
+                         (unsigned)clone, ai_state_before, mhfu_mem_read_u8(clone + MHFU_ENTITY_ANIM_SPEED),
+                         mhfu_mem_read_u8(clone + MHFU_ENTITY_ATTACK_GATE),
+                         (int)mhfu_mem_read_u32(clone + MHFU_ENTITY_ENGAGE));
         }
     }
 }
@@ -116,27 +116,27 @@ static void clone_combat_step(const mhfu_bigmonster_ai_step_ctx_t *ctx)
  * stack for the engine's VFPU transform code, which then crashes. */
 int lb_clone_combat(lua_State *L)
 {
-    int en = lua_toboolean(L, 1);
-    g_clone_resolve = en;
-    if (!en) return 0;
+    int enable = lua_toboolean(L, 1);
+    g_clone_resolve = enable;
+    if (!enable) return 0;
     /* again is a no-op once it took; a failure is retried on the next enable */
-    mhfu_hook_rc_t rc = mhfu_on_bigmonster_ai_step(clone_combat_step, 50, MHFU_LUA_HOST_ID);
-    if (rc != MHFU_HOOK_OK) mhfu_log("[clonecmb] ai_step not subscribed (rc=%d)", (int)rc);
+    mhfu_hook_rc_t result = mhfu_on_bigmonster_ai_step(clone_combat_step, 50, MHFU_LUA_HOST_ID);
+    if (result != MHFU_HOOK_OK) mhfu_log("[clonecmb] ai_step not subscribed (rc=%d)", (int)result);
     return 0;
 }
 int lb_clones_set(lua_State *L)
 {
-    int n = 0;
+    int count = 0;
     if (lua_istable(L, 1)) {
         int len = (int)lua_rawlen(L, 1);
-        for (int i = 1; i <= len && n < 12; i++) {
-            lua_rawgeti(L, 1, i);
-            uint32_t v = (uint32_t)lua_tointeger(L, -1);
+        for (int position = 1; position <= len && count < 12; position++) {
+            lua_rawgeti(L, 1, position);
+            uint32_t clone = (uint32_t)lua_tointeger(L, -1);
             lua_pop(L, 1);
-            if (v) g_clones[n++] = v;
+            if (clone) g_clones[count++] = clone;
         }
     }
-    g_clone_count = n;
+    g_clone_count = count;
     return 0;
 }
 
@@ -162,24 +162,24 @@ static uint32_t g_combat_stub = 0;
 #define MGR_FRAME_CTR (MHFU_MONSTER_MANAGER_SINGLETON + MHFU_MONSTER_MANAGER_FRAME_COUNTER)
 /* The engine never removes a node we add, so a clone gets one only while it has
  * none (building every frame floods the pool). */
-static uint32_t find_node(uint32_t g, uint32_t entity)
+static uint32_t find_node(uint32_t world, uint32_t entity)
 {
-    uint32_t n = mhfu_mem_read_u32(g + MHFU_COLLISION_WORLD_LIST_HEAD);
-    for (int i = 0; i < 96 && n >= MHFU_MAIN_RAM && n < MHFU_EXTRA_RAM_END; i++) {
-        if (mhfu_mem_read_u32(n + MHFU_COLLISION_NODE_ENTITY) == entity) return n;
-        n = mhfu_mem_read_u32(n + MHFU_COLLISION_NODE_NEXT);
+    uint32_t node = mhfu_mem_read_u32(world + MHFU_COLLISION_WORLD_LIST_HEAD);
+    for (int hops = 0; hops < 96 && node >= MHFU_MAIN_RAM && node < MHFU_EXTRA_RAM_END; hops++) {
+        if (mhfu_mem_read_u32(node + MHFU_COLLISION_NODE_ENTITY) == entity) return node;
+        node = mhfu_mem_read_u32(node + MHFU_COLLISION_NODE_NEXT);
     }
     return 0;
 }
 /* The first node whose entity backref is a low-RAM (native) monster = the fully
  * engine-populated template. */
-static uint32_t find_native_node(uint32_t g)
+static uint32_t find_native_node(uint32_t world)
 {
-    uint32_t n = mhfu_mem_read_u32(g + MHFU_COLLISION_WORLD_LIST_HEAD);
-    for (int i = 0; i < 96 && n >= MHFU_MAIN_RAM && n < MHFU_EXTRA_RAM_END; i++) {
-        uint32_t e = mhfu_mem_read_u32(n + MHFU_COLLISION_NODE_ENTITY);
-        if (e >= MHFU_MAIN_RAM && e < MHFU_USER_RAM_END && mhfu_mem_read_u8(e + MHFU_ENTITY_SPECIES) == MHFU_MONSTER_TIGREX) return n;
-        n = mhfu_mem_read_u32(n + MHFU_COLLISION_NODE_NEXT);
+    uint32_t node = mhfu_mem_read_u32(world + MHFU_COLLISION_WORLD_LIST_HEAD);
+    for (int hops = 0; hops < 96 && node >= MHFU_MAIN_RAM && node < MHFU_EXTRA_RAM_END; hops++) {
+        uint32_t entity = mhfu_mem_read_u32(node + MHFU_COLLISION_NODE_ENTITY);
+        if (entity >= MHFU_MAIN_RAM && entity < MHFU_USER_RAM_END && mhfu_mem_read_u8(entity + MHFU_ENTITY_SPECIES) == MHFU_MONSTER_TIGREX) return node;
+        node = mhfu_mem_read_u32(node + MHFU_COLLISION_NODE_NEXT);
     }
     return 0;
 }
@@ -192,35 +192,35 @@ static void combat_node_post(mhfu_regs_t *regs)
     uint32_t frame = mhfu_mem_read_u32(MGR_FRAME_CTR);
     if (frame == last_frame) return;            /* once per frame */
     last_frame = frame;
-    uint32_t g = mhfu_mem_read_u32(MHFU_COLLISION_WORLD_PTR);
-    if (g < MHFU_MAIN_RAM || g >= MHFU_EXTRA_RAM_END) return;
-    uint32_t natn = find_native_node(g);
-    if (!natn) return;                          /* native not engaged yet */
-    int n = g_clone_count;
-    static int dbg = 0;
-    if ((dbg++ % 120) == 0)
+    uint32_t world = mhfu_mem_read_u32(MHFU_COLLISION_WORLD_PTR);
+    if (world < MHFU_MAIN_RAM || world >= MHFU_EXTRA_RAM_END) return;
+    uint32_t native_node = find_native_node(world);
+    if (!native_node) return;                          /* native not engaged yet */
+    int clone_count = g_clone_count;
+    static int log_tick = 0;
+    if ((log_tick++ % 120) == 0)
         mhfu_log("[combatnode] dispatch frame=%u clones=%d count=%u natnode=0x%08X",
-                 (unsigned)frame, n, (unsigned)mhfu_mem_read_u32(g + MHFU_COLLISION_WORLD_NODE_COUNT),
-                 (unsigned)natn);
-    for (int i = 0; i < n; i++) {
-        uint32_t c = g_clones[i];
-        if (c < MHFU_USER_RAM_END || c >= MHFU_EXTRA_RAM_END) continue;
-        uint32_t cn = find_node(g, c);
-        if (!cn) { mhfu_call(MHFU_TIGREX_ATTACK_SPAWN, g, c, COMBAT_IDX); cn = find_node(g, c); }
-        if (!cn || cn == natn) continue;
+                 (unsigned)frame, clone_count, (unsigned)mhfu_mem_read_u32(world + MHFU_COLLISION_WORLD_NODE_COUNT),
+                 (unsigned)native_node);
+    for (int slot = 0; slot < clone_count; slot++) {
+        uint32_t clone = g_clones[slot];
+        if (clone < MHFU_USER_RAM_END || clone >= MHFU_EXTRA_RAM_END) continue;
+        uint32_t clone_node = find_node(world, clone);
+        if (!clone_node) { mhfu_call(MHFU_TIGREX_ATTACK_SPAWN, world, clone, COMBAT_IDX); clone_node = find_node(world, clone); }
+        if (!clone_node || clone_node == native_node) continue;
         /* the bare builder leaves the node without the hitbox fields: copy the
          * native's, keep this node's links, rebind entity and position */
-        uint32_t nx = mhfu_mem_read_u32(cn + MHFU_COLLISION_NODE_NEXT);
-        uint32_t bk = mhfu_mem_read_u32(cn + MHFU_COLLISION_NODE_PREV);
-        for (uint32_t o = 0; o < MHFU_COLLISION_NODE_SIZE; o += 4)
-            mhfu_mem_write_u32(cn + o, mhfu_mem_read_u32(natn + o));
-        mhfu_mem_write_u32(cn + MHFU_COLLISION_NODE_NEXT, nx);
-        mhfu_mem_write_u32(cn + MHFU_COLLISION_NODE_PREV, bk);
-        mhfu_mem_write_u32(cn + MHFU_COLLISION_NODE_ENTITY, c);            /* entity backref = clone */
-        mhfu_vec3_t p = mhfu_entity_pos(c);
-        mhfu_mem_write_f32(cn + MHFU_COLLISION_NODE_POSITION, p.x);
-        mhfu_mem_write_f32(cn + MHFU_COLLISION_NODE_POSITION + 4, p.y);
-        mhfu_mem_write_f32(cn + MHFU_COLLISION_NODE_POSITION + 8, p.z);
+        uint32_t next_link = mhfu_mem_read_u32(clone_node + MHFU_COLLISION_NODE_NEXT);
+        uint32_t prev_link = mhfu_mem_read_u32(clone_node + MHFU_COLLISION_NODE_PREV);
+        for (uint32_t offset = 0; offset < MHFU_COLLISION_NODE_SIZE; offset += 4)
+            mhfu_mem_write_u32(clone_node + offset, mhfu_mem_read_u32(native_node + offset));
+        mhfu_mem_write_u32(clone_node + MHFU_COLLISION_NODE_NEXT, next_link);
+        mhfu_mem_write_u32(clone_node + MHFU_COLLISION_NODE_PREV, prev_link);
+        mhfu_mem_write_u32(clone_node + MHFU_COLLISION_NODE_ENTITY, clone);            /* entity backref = clone */
+        mhfu_vec3_t position = mhfu_entity_pos(clone);
+        mhfu_mem_write_f32(clone_node + MHFU_COLLISION_NODE_POSITION, position.x);
+        mhfu_mem_write_f32(clone_node + MHFU_COLLISION_NODE_POSITION + 4, position.y);
+        mhfu_mem_write_f32(clone_node + MHFU_COLLISION_NODE_POSITION + 8, position.z);
     }
 }
 
@@ -231,17 +231,17 @@ int lb_combat_swap(lua_State *L)
     (void)L;
     if (!g_combat_nodes) return 0;
     if (!g_combat_stub) {
-        mhfu_wrap_t w = {};
-        w.call = MGR_PROC_ORIG;
-        w.post = combat_node_post;
-        w.pc   = MGR_PROC_ORIG;
-        g_combat_stub = mhfu_wrap_build(&w);
+        mhfu_wrap_t wrapper = {};
+        wrapper.call = MGR_PROC_ORIG;
+        wrapper.post = combat_node_post;
+        wrapper.pc   = MGR_PROC_ORIG;
+        g_combat_stub = mhfu_wrap_build(&wrapper);
         if (!g_combat_stub) { mhfu_log("[combatnode] cave exhausted"); return 0; }
     }
     if (mhfu_mem_read_u32(MGR_PROC_SLOT) != MGR_PROC_ORIG) return 0;
-    mhfu_hook_rc_t rc = mhfu_hook_vtable(MGR_PROC_SLOT, g_combat_stub, MHFU_LUA_HOST_ID);
+    mhfu_hook_rc_t result = mhfu_hook_vtable(MGR_PROC_SLOT, g_combat_stub, MHFU_LUA_HOST_ID);
     mhfu_log("[combatnode] field swap @0x%08X -> 0x%08X: rc=%d",
-             (unsigned)MGR_PROC_SLOT, (unsigned)g_combat_stub, (int)rc);
+             (unsigned)MGR_PROC_SLOT, (unsigned)g_combat_stub, (int)result);
     return 0;
 }
 

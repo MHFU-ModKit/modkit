@@ -21,8 +21,8 @@ mhfu.api_version = 11
 ---```lua
 ---mhfu.log("[my_mod] ready, api " .. mhfu.api_version)
 ---```
----@param msg string
-function mhfu.log(msg) end
+---@param message string
+function mhfu.log(message) end
 
 ---Reads the u8 at addr, unchecked: an unmapped address crashes the game.
 ---
@@ -258,7 +258,7 @@ function mhfu.entity_force_aggro(ent, x, y, z) end
 ---@return integer[]
 function mhfu.entities_of_type(species) end
 
----Clones src into a free registry slot, calm and sharing its model and overlay; 0 on failure.
+---Clones source into a free registry slot, calm and sharing its model and overlay; 0 on failure.
 ---Needs `memory = 64` when partition RAM is short. A clone deals no damage until it has a node.
 ---
 ---```lua
@@ -269,9 +269,9 @@ function mhfu.entities_of_type(species) end
 ---  mhfu.entity_set_pos(clone, x + 300, y, z)
 ---end
 ---```
----@param src integer
+---@param source integer
 ---@return integer ent
-function mhfu.entity_clone(src) end
+function mhfu.entity_clone(source) end
 
 ---Gives clone ent a collision node copied from a native's node template, so it can damage the
 ---hunter; 0 on failure. A nonzero uid becomes the node id (16 at most; a large one crashes).
@@ -331,8 +331,8 @@ mhfu.MON_GIADROME = 0x4D -- MHFU_MONSTER_GIADROME
 ---@return boolean
 function mhfu.quest_has(quest, species) end
 
----Retags monster from as to in place, so the engine loads to natively; false if from is missing
----or to's record layout is unknown (only Tigrex's is known).
+---Retags monster from_species as to_species in place, so the engine loads to_species natively; false
+---if from_species is missing or to_species's record layout is unknown (only Tigrex's is known).
 ---
 ---```lua
 ---mhfu.on_quest_targets_building(function(quest)
@@ -342,10 +342,10 @@ function mhfu.quest_has(quest, species) end
 ---end)
 ---```
 ---@param quest integer
----@param from integer
----@param to integer
+---@param from_species integer
+---@param to_species integer
 ---@return boolean
-function mhfu.quest_replace_monster(quest, from, to) end
+function mhfu.quest_replace_monster(quest, from_species, to_species) end
 
 ---Adds species as another big monster in its own target group, which is what lets it deal
 ---damage; false once the groups are taken or for an unknown layout (only Tigrex's is known).
@@ -616,12 +616,12 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---```lua
 ---local running = mhfu.capture(true, 2, 100)
 ---```
----@param on boolean
+---@param enabled boolean
 ---@param scale? integer 1 full size, 2 half (default), up to 4
 ---@param interval_ms? integer between frames, default 66 (about 15 fps)
 ---@param path? string default host0:/cap/stream.bin (psplink usbhostfs)
 ---@return boolean
-function mhfu.capture(on, scale, interval_ms, path) end
+function mhfu.capture(enabled, scale, interval_ms, path) end
 
 ---The capture's state.
 ---@return boolean active
@@ -689,64 +689,64 @@ function mhfu.combat_nodes(enable) end
 function mhfu.combat_register_all() end
 
 -- events (events.cpp) ------------------------------------------------------------------------
--- Each event holds one Lua handler: a second mhfu.on_X(fn) replaces the first, and priority
+-- Each event holds one Lua handler: a second mhfu.on_X(callback) replaces the first, and priority
 -- only orders it against C subscribers (higher first; the first call's stays). The game thread
--- waits for every fn but spawn, death and damaged's, so keep them short. "Register at load":
+-- waits for every callback but spawn, death and damaged's, so keep them short. "Register at load":
 -- the event's code patch lands at the next title or menu screen.
 
----Calls fn while the quest builds its monster list, before the models load: where
+---Calls callback while the quest builds its monster list, before the models load: where
 ---quest_replace_monster and quest_add_monster go. Register at load.
----@param fn fun(quest: integer)
+---@param callback fun(quest: integer)
 ---@param priority? integer
-function mhfu.on_quest_targets_building(fn, priority) end
+function mhfu.on_quest_targets_building(callback, priority) end
 
----Calls fn when a big monster enters the entity registry (5 Hz poll).
+---Calls callback when a big monster enters the entity registry (5 Hz poll).
 ---
 ---```lua
 ---mhfu.on_bigmonster_spawn(function(ent, species, slot, health)
 ---  mhfu.log(string.format("type %d spawned in slot %d with %d HP", species, slot, health))
 ---end)
 ---```
----@param fn fun(ent: integer, species: integer, slot: integer, hp: integer)
+---@param callback fun(ent: integer, species: integer, slot: integer, health: integer)
 ---@param priority? integer
-function mhfu.on_bigmonster_spawn(fn, priority) end
+function mhfu.on_bigmonster_spawn(callback, priority) end
 
----Calls fn once when a big monster's HP reaches 0 (5 Hz poll).
----@param fn fun(ent: integer, species: integer, slot: integer)
+---Calls callback once when a big monster's HP reaches 0 (5 Hz poll).
+---@param callback fun(ent: integer, species: integer, slot: integer)
 ---@param priority? integer
-function mhfu.on_bigmonster_death(fn, priority) end
+function mhfu.on_bigmonster_death(callback, priority) end
 
----Calls fn when a big monster's HP dropped since the last 5 Hz poll (hits in between add up),
+---Calls callback when a big monster's HP dropped since the last 5 Hz poll (hits in between add up),
 ---after the engine's own flinch; intercept that with on_bigmonster_action.
----@param fn fun(ent: integer, species: integer, amount: integer, hp: integer, slot: integer)
+---@param callback fun(ent: integer, species: integer, amount: integer, health: integer, slot: integer)
 ---@param priority? integer
-function mhfu.on_bigmonster_damaged(fn, priority) end
+function mhfu.on_bigmonster_damaged(callback, priority) end
 
----Calls fn after a species AI overlay is copied in and before the JIT translates it: the window
+---Calls callback after a species AI overlay is copied in and before the JIT translates it: the window
 ---to patch overlay code. Register at load.
----@param fn fun()
+---@param callback fun()
 ---@param priority? integer
-function mhfu.on_ai_overlay_loaded(fn, priority) end
+function mhfu.on_ai_overlay_loaded(callback, priority) end
 
----fn returns the body slot the slot loop processes next (cur is the engine's); one outside
+---callback returns the body slot the slot loop processes next (current is the engine's); one outside
 ---0..ctx.count-1 is ignored. Register at load.
----@param fn fun(ctx: mhfu.SlotCtx, cur: integer): integer?
+---@param callback fun(ctx: mhfu.SlotCtx, current: integer): integer?
 ---@param priority? integer
-function mhfu.on_bigmonster_slot_picked(fn, priority) end
+function mhfu.on_bigmonster_slot_picked(callback, priority) end
 
----fn returns the input the vt[8] picker reads instead of ctx.input. Fires for one body slot only,
+---callback returns the input the vt[8] picker reads instead of ctx.input. Fires for one body slot only,
 ---so forcing here desyncs the body: force with on_bigmonster_action.
----@param fn fun(ctx: mhfu.PickCtx): integer?
+---@param callback fun(ctx: mhfu.PickCtx): integer?
 ---@param priority? integer
-function mhfu.on_bigmonster_action_input(fn, priority) end
+function mhfu.on_bigmonster_action_input(callback, priority) end
 
----fn returns the vt[8] picker's outcome instead of value: a u16 action id for Popo, Anteka and
+---callback returns the vt[8] picker's outcome instead of value: a u16 action id for Popo, Anteka and
 ---Giadrome, a per-run pointer for Tigrex (action_ptr_for), never a small literal.
----@param fn fun(ctx: mhfu.PickCtx, value: integer): integer?
+---@param callback fun(ctx: mhfu.PickCtx, value: integer): integer?
 ---@param priority? integer
-function mhfu.on_bigmonster_action_decided(fn, priority) end
+function mhfu.on_bigmonster_action_decided(callback, priority) end
 
----fn returns the action id the executor runs, which the engine fans out to every body slot. It
+---callback returns the action id the executor runs, which the engine fans out to every body slot. It
 ---moves the ANIMATION only, not the move and its damage (em_request). Register at load.
 ---
 ---```lua
@@ -757,9 +757,9 @@ function mhfu.on_bigmonster_action_decided(fn, priority) end
 ---  return nil
 ---end)
 ---```
----@param fn fun(ctx: mhfu.ActionCtx): integer?
+---@param callback fun(ctx: mhfu.ActionCtx): integer?
 ---@param priority? integer
-function mhfu.on_bigmonster_action(fn, priority) end
+function mhfu.on_bigmonster_action(callback, priority) end
 
 ---What on_bigmonster_action passes. Check type: other entities use the executor too.
 ---@class mhfu.ActionCtx
@@ -972,9 +972,9 @@ function mhfu.em_moves_status() end
 ----- the spin costs 300 of 1000 stamina; at 0 the monster is tired for 15 s
 ---mhfu.em_fatigue({ max = 1000, tired = 450, pairs = { { 4, 0, 300 } } })
 ---```
----@param t? mhfu.Fatigue
+---@param settings? mhfu.Fatigue
 ---@return boolean
-function mhfu.em_fatigue(t) end
+function mhfu.em_fatigue(settings) end
 
 ---The stamina helper's state.
 ---@return mhfu.FatigueStatus
@@ -1019,9 +1019,9 @@ function mhfu.em_fatigue_status() end
 ---```lua
 ---mhfu.em_charge({ chip_gauge = 5, chip_durability = 10, cooldown_out = 900 })
 ---```
----@param t? mhfu.Charge
+---@param settings? mhfu.Charge
 ---@return boolean
-function mhfu.em_charge(t) end
+function mhfu.em_charge(settings) end
 
 ---The charge helper's state.
 ---@return mhfu.ChargeStatus
@@ -1067,56 +1067,56 @@ function mhfu.em_charge_status() end
 ---@return boolean
 function mhfu.move_react(kind, ent, spec) end
 
----Calls fn when a big monster notices the player (its ENTITY.AWARE bit for the player rises).
+---Calls callback when a big monster notices the player (its ENTITY.AWARE bit for the player rises).
 ---Monster events come from em_vhook's brain on the wrapped species, one AI frame after the
 ---engine's change, and are raised on the 5 Hz registry poll. Register at load.
----@param fn fun(ev: mhfu.MonsterEvent)
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_noticed(fn, priority) end
+function mhfu.on_bigmonster_noticed(callback, priority) end
 
----Calls fn when the player's yellow eye comes on for a big monster: in combat with the player.
----@param fn fun(ev: mhfu.MonsterEvent)
+---Calls callback when the player's yellow eye comes on for a big monster: in combat with the player.
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_combat_entered(fn, priority) end
+function mhfu.on_bigmonster_combat_entered(callback, priority) end
 
----Calls fn when the player's yellow eye goes off for a big monster: it lost the player, the player
+---Calls callback when the player's yellow eye goes off for a big monster: it lost the player, the player
 ---left its section, or it died.
----@param fn fun(ev: mhfu.MonsterEvent)
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_combat_left(fn, priority) end
+function mhfu.on_bigmonster_combat_left(callback, priority) end
 
----Calls fn when parts of a big monster flinch; ev.part is the lowest, ev.data all of them, and
----ev.main/ev.sub the reaction the engine entered (or the replacing move's carrier).
----@param fn fun(ev: mhfu.MonsterEvent)
+---Calls callback when parts of a big monster flinch; event.part is the lowest, event.data all of them, and
+---event.main/event.sub the reaction the engine entered (or the replacing move's carrier).
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_flinch(fn, priority) end
+function mhfu.on_bigmonster_flinch(callback, priority) end
 
----Calls fn when a part of a big monster breaks, once per part: ev.part is the part, ev.data its
+---Calls callback when a part of a big monster breaks, once per part: event.part is the part, event.data its
 ---BREAK_ID bit in ENTITY.BROKEN (two parts may share one, so the second adds no new bit there).
----@param fn fun(ev: mhfu.MonsterEvent)
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_part_broken(fn, priority) end
+function mhfu.on_bigmonster_part_broken(callback, priority) end
 
----Calls fn when a big monster's tail is cut; ev.data is its tail-cut count.
+---Calls callback when a big monster's tail is cut; event.data is its tail-cut count.
 ---
 ---```lua
 ---mhfu.on_bigmonster_tail_cut(function(event)
 ---  mhfu.log("tail cut " .. event.data .. " times")
 ---end)
 ---```
----@param fn fun(ev: mhfu.MonsterEvent)
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_tail_cut(fn, priority) end
+function mhfu.on_bigmonster_tail_cut(callback, priority) end
 
----Calls fn when a big monster enrages (ENTITY.FLAGS bit 0x20 rises).
----@param fn fun(ev: mhfu.MonsterEvent)
+---Calls callback when a big monster enrages (ENTITY.FLAGS bit 0x20 rises).
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_enraged(fn, priority) end
+function mhfu.on_bigmonster_enraged(callback, priority) end
 
----Calls fn when a big monster calms down (ENTITY.FLAGS bit 0x20 falls).
----@param fn fun(ev: mhfu.MonsterEvent)
+---Calls callback when a big monster calms down (ENTITY.FLAGS bit 0x20 falls).
+---@param callback fun(event: mhfu.MonsterEvent)
 ---@param priority? integer
-function mhfu.on_bigmonster_calmed(fn, priority) end
+function mhfu.on_bigmonster_calmed(callback, priority) end
 
 ---The monster events, as a brain rule's `on` and `mhfu.MonsterEvent.kind` name them.
 ---@alias mhfu.MonsterEventKind "noticed"|"combat_entered"|"combat_left"|"flinch"|"part_broken"|"tail_cut"|"enraged"|"calmed"
@@ -1185,27 +1185,27 @@ function mhfu.monster_state(ent) end
 ---@field effects? mhfu.EmEffectOp[] applied each time it fires, at most mhfu.addr.EM_RULE.EFFECTS_COUNT
 ---@field no_play? boolean plays nothing: applies its effects and counts the fire, in every AI frame before the rules that play are tried and wherever it sits among them; with `on = "flinch"` it never replaces the reaction
 
----Counter k of the board the rules and Lua share for the wrapped species' monster (16 counters,
----s16, 0 for a bad k); with v, sets it first. A new monster resets the board, from its spawn on.
+---Counter `index` of the board the rules and Lua share for the wrapped species' monster (16 counters,
+---s16, 0 for a bad `index`); with v, sets it first. A new monster resets the board, from its spawn on.
 ---
 ---```lua
 ----- count hits on the board a rule reads
 ---mhfu.em_var(0, mhfu.em_var(0) + 1)
 ---```
----@param k integer 0-based
+---@param index integer 0-based
 ---@param v? integer
 ---@return integer
-function mhfu.em_var(k, v) end
+function mhfu.em_var(index, v) end
 
----Raises board signal k (0-based): a rule with `signal = k` fires in the next AI frame, once. False
----for a bad k.
+---Raises board signal `index` (0-based): a rule with `signal = index` fires in the next AI frame, once. False
+---for a bad `index`.
 ---
 ---```lua
 ---mhfu.em_signal(0) -- a rule with `signal = 0` fires in the next AI frame
 ---```
----@param k integer
+---@param index integer
 ---@return boolean
-function mhfu.em_signal(k) end
+function mhfu.em_signal(index) end
 
 -- rage and the tail cut's gate (bind_em.cpp) -----------------------------------------------------
 
@@ -1217,26 +1217,26 @@ function mhfu.em_signal(k) end
 ---```lua
 ---mhfu.em_rage(true)
 ---```
----@param on boolean
+---@param enabled boolean
 ---@return boolean
-function mhfu.em_rage(on) end
+function mhfu.em_rage(enabled) end
 
----Off keeps the species' own anger from starting rage (its threshold is raised once per monster);
----on, the default, restores the species' value. The quest's end sets it on.
----@param on boolean
+---False keeps the species' own anger from starting rage (its threshold is raised once per monster);
+---true, the default, restores the species' value. The quest's end sets it on.
+---@param enabled boolean
 ---@return true
-function mhfu.em_natural_rage(on) end
+function mhfu.em_natural_rage(enabled) end
 
----The wrapped species' tail cut only below pct percent of the monster's HP (1..100), 0 for any;
+---The wrapped species' tail cut only below `percent`% of the monster's HP (1..100), 0 for any;
 ---the species' own gate still runs on the cuts it allows. False while nothing is wrapped or for a
----bad pct. The quest's end sets it to 0.
+---bad percent. The quest's end sets it to 0.
 ---
 ---```lua
 ---mhfu.em_sever_gate(50) -- the tail cuts only below half HP
 ---```
----@param pct integer
+---@param percent integer
 ---@return boolean
-function mhfu.em_sever_gate(pct) end
+function mhfu.em_sever_gate(percent) end
 
 -- village NPCs of our own (bind_npc.cpp) ------------------------------------------------------
 

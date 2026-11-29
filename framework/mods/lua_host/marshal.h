@@ -19,7 +19,7 @@ typedef struct {
 } mhfu_lua_req_t;
 
 /* Runs one request on the exec thread. */
-typedef void (*mhfu_lua_serve_fn)(mhfu_lua_req_t *q);
+typedef void (*mhfu_lua_serve_fn)(mhfu_lua_req_t *request);
 
 int  mhfu_lua_exec_start(mhfu_lua_serve_fn serve);   /* the exec thread; -1 on failure */
 void mhfu_lua_exec_stop(void);                       /* marshal passes through from now */
@@ -27,10 +27,10 @@ void mhfu_lua_exec_free(void);
 /* From the panic handler: stops marshalling and answers a caller blocked on the exec thread. */
 void mhfu_lua_exec_panic(void);
 
-/* Runs q on the exec thread and returns its answer, from any thread; one request at a time.
- * Passes q->in through when the exec thread is down, and when the caller is inside the VM,
+/* Runs request on the exec thread and returns its answer, from any thread; one request at a time.
+ * Passes request->in through when the exec thread is down, and when the caller is inside the VM,
  * whose exec thread would wait for it. */
-uint32_t mhfu_lua_marshal(mhfu_lua_req_t *q);
+uint32_t mhfu_lua_marshal(mhfu_lua_req_t *request);
 
 /* 1 when the calling thread is inside the VM (vm.cpp). */
 int mhfu_lua_vm_held(void);

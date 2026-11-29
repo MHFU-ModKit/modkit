@@ -13,7 +13,7 @@ PRXS  = build/mhfu_framework.prx build/mhfu_boot.prx
 FRAMEWORK_BUDGET = 589824
 BOOT_BUDGET      = 4096
 
-.PHONY: all clean
+.PHONY: all clean tidy tidy-run
 
 # psp-prxgen copies EF_MIPS_ABI_EABI32 into the PRX, which old firmware rejects (0x800200D9)
 all: $(GEN)/addresses.gen.h $(GEN)/addresses.gen.lua $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(GEN)/prelude.lua
@@ -44,6 +44,28 @@ $(GEN)/lua_api.gen.h: lua/meta/mhfu.d.lua tools/lua_api.py
 $(GEN)/prelude.lua: lua/lib/_prelude.lua
 	@mkdir -p $(@D)
 	sed 's/^[[:space:]]*---.*$$//' $< > $@
+
+# short names (.clang-tidy), parsed against the image's headers
+SYSROOT  = build/sysroot
+TIDY_C   = $(shell git ls-files '*.c' | grep -v '^third_party/')
+TIDY_CXX = $(shell git ls-files '*.cpp' | grep -v '^third_party/')
+TIDY_SYS = --target=mipsel-unknown-elf -nostdinc -Iinclude -Isrc/core -I$(GEN) -Ithird_party/tlsf \
+           $(addprefix -isystem ,$(wildcard $(SYSROOT)/psp/include/c++/*) \
+           $(wildcard $(SYSROOT)/psp/include/c++/*/psp) $(wildcard $(SYSROOT)/lib/gcc/psp/*/include) \
+           $(SYSROOT)/psp/include $(SYSROOT)/psp/sdk/include)
+
+tidy: $(GEN)/addresses.gen.h $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(SYSROOT)/.extracted
+	$(MAKE) tidy-run  # again: TIDY_SYS globs the sysroot, which only exists now
+
+tidy-run:
+	$(if $(TIDY_CXX),uv run clang-tidy --quiet $(TIDY_CXX) -- -x c++ -std=gnu++17 -fno-exceptions -fno-rtti $(TIDY_SYS))
+	$(if $(TIDY_C),uv run clang-tidy --quiet $(TIDY_C) -- -x c -std=gnu11 $(TIDY_SYS))
+
+$(SYSROOT)/.extracted:
+	@mkdir -p $(@D)
+	docker run --rm --platform linux/amd64 $(IMAGE) sh -c \
+	    'cd /usr/local/pspdev && tar -c psp/sdk/include psp/include lib/gcc/psp/*/include' | tar -C $(@D) -x
+	touch $@
 
 clean:
 	rm -rf build

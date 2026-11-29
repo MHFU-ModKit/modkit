@@ -29,18 +29,18 @@ typedef struct {
 /* Writes the save and restore routines every wrapper calls, for address base, into out (cap
  * words); returns the word count, or 0 when it does not fit. */
 int mhfu_wrap_emit_common(uint32_t *out, int cap, uint32_t base);
-/* Writes w's code for address base into out (cap words), calling the routines at common;
+/* Writes wrapper's code for address base into out (cap words), calling the routines at common;
  * returns the word count, or 0 when it does not fit or a jump leaves base's 256 MB region.
  * Pure, so a host test can run the words at base. */
 int mhfu_wrap_emit(uint32_t *out, int cap, uint32_t base, uint32_t common,
-                   const mhfu_wrap_t *w);
+                   const mhfu_wrap_t *wrapper);
 /* Words a wrapper takes at most. */
 #define MHFU_WRAP_WORDS 32
-/* Emits w into the code cave and flushes the caches; the wrapper's address, 0 when full. */
-uint32_t mhfu_wrap_build(const mhfu_wrap_t *w);
-/* Emits w at out (MHFU_WRAP_WORDS words the caller owns, rebuilt in place as often as needed)
+/* Emits wrapper into the code cave and flushes the caches; the wrapper's address, 0 when full. */
+uint32_t mhfu_wrap_build(const mhfu_wrap_t *wrapper);
+/* Emits wrapper at out (MHFU_WRAP_WORDS words the caller owns, rebuilt in place as often as needed)
  * and flushes the caches; the word count, 0 when it does not fit. */
-int mhfu_wrap_build_at(uint32_t *out, const mhfu_wrap_t *w);
+int mhfu_wrap_build_at(uint32_t *out, const mhfu_wrap_t *wrapper);
 
 #ifdef __cplusplus
 } /* extern "C" */

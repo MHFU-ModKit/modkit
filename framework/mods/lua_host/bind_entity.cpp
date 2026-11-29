@@ -13,15 +13,15 @@ int lb_entity_alive(lua_State *L){ lua_pushboolean(L, mhfu_entity_is_alive((uint
 
 int lb_entity_pos(lua_State *L)
 {
-    mhfu_vec3_t p = mhfu_entity_pos((uint32_t)luaL_checkinteger(L,1));
-    lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z);
+    mhfu_vec3_t position = mhfu_entity_pos((uint32_t)luaL_checkinteger(L,1));
+    lua_pushnumber(L, position.x); lua_pushnumber(L, position.y); lua_pushnumber(L, position.z);
     return 3;
 }
 int lb_entity_set_pos(lua_State *L)
 {
-    mhfu_vec3_t p = { (float)luaL_checknumber(L,2), (float)luaL_checknumber(L,3),
+    mhfu_vec3_t position = { (float)luaL_checknumber(L,2), (float)luaL_checknumber(L,3),
                       (float)luaL_checknumber(L,4) };
-    mhfu_entity_set_pos((uint32_t)luaL_checkinteger(L,1), p);
+    mhfu_entity_set_pos((uint32_t)luaL_checkinteger(L,1), position);
     return 0;
 }
 int lb_entity_yaw(lua_State *L){ lua_pushinteger(L, mhfu_entity_yaw((uint32_t)luaL_checkinteger(L,1))); return 1; }
@@ -40,21 +40,21 @@ int lb_entity_make_visible(lua_State *L)
 }
 int lb_entity_force_aggro(lua_State *L)
 {
-    mhfu_vec3_t t = { (float)luaL_checknumber(L,2), (float)luaL_checknumber(L,3),
+    mhfu_vec3_t target = { (float)luaL_checknumber(L,2), (float)luaL_checknumber(L,3),
                       (float)luaL_checknumber(L,4) };
-    mhfu_entity_force_aggro((uint32_t)luaL_checkinteger(L,1), t);
+    mhfu_entity_force_aggro((uint32_t)luaL_checkinteger(L,1), target);
     return 0;
 }
 
 int lb_entities_of_type(lua_State *L)
 {
     int type = (int)luaL_checkinteger(L, 1);
-    uint32_t buf[16];
-    int n = mhfu_entity_list((mhfu_monster_type_t)type, buf, 16);
-    lua_createtable(L, n, 0);
-    for (int i = 0; i < n; i++) {
-        lua_pushinteger(L, (lua_Integer)buf[i]);
-        lua_rawseti(L, -2, i + 1);
+    uint32_t entities[16];
+    int count = mhfu_entity_list((mhfu_monster_type_t)type, entities, 16);
+    lua_createtable(L, count, 0);
+    for (int index = 0; index < count; index++) {
+        lua_pushinteger(L, (lua_Integer)entities[index]);
+        lua_rawseti(L, -2, index + 1);
     }
     return 1;
 }

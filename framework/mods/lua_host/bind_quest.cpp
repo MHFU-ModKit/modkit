@@ -12,21 +12,21 @@ int lb_quest_has(lua_State *L)
 }
 int lb_quest_replace_monster(lua_State *L)
 {
-    mhfu_hook_rc_t rc = mhfu_quest_replace_monster(
+    mhfu_hook_rc_t result = mhfu_quest_replace_monster(
         (mhfu_quest_t)luaL_checkinteger(L,1),
         (mhfu_monster_type_t)luaL_checkinteger(L,2),
         (mhfu_monster_type_t)luaL_checkinteger(L,3));
-    lua_pushboolean(L, rc == MHFU_HOOK_OK);
+    lua_pushboolean(L, result == MHFU_HOOK_OK);
     return 1;
 }
 int lb_quest_add_monster(lua_State *L)
 {
     float x = (float)luaL_optnumber(L, 3, 0.0);
     float z = (float)luaL_optnumber(L, 4, 0.0);
-    mhfu_hook_rc_t rc = mhfu_quest_add_monster(
+    mhfu_hook_rc_t result = mhfu_quest_add_monster(
         (mhfu_quest_t)luaL_checkinteger(L,1),
         (mhfu_monster_type_t)luaL_checkinteger(L,2), x, z);
-    lua_pushboolean(L, rc == MHFU_HOOK_OK);
+    lua_pushboolean(L, result == MHFU_HOOK_OK);
     return 1;
 }
 int lb_quest_monster_count(lua_State *L)

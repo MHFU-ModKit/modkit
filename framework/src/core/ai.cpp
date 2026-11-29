@@ -50,8 +50,8 @@ extern "C" int mhfu_entity_is_bigmonster(uint32_t entity_ptr)
 {
     /* A species allowlist; the quest's target list would be exact. */
     if (!entity_ptr) return 0;
-    uint8_t t = mhfu_entity_monster_type(entity_ptr);
-    if (t == MHFU_MONSTER_TIGREX || t == MHFU_MONSTER_GIADROME) return 1;
+    uint8_t monster_type = mhfu_entity_monster_type(entity_ptr);
+    if (monster_type == MHFU_MONSTER_TIGREX || monster_type == MHFU_MONSTER_GIADROME) return 1;
     return 0;
 }
 
@@ -64,7 +64,7 @@ extern "C" int mhfu_entity_is_bigmonster(uint32_t entity_ptr)
 typedef struct { uint16_t input; uint16_t _pad; uint32_t ptr; } act_cache_entry_t;
 
 static act_cache_entry_t g_act_cache[4][ACT_CACHE_PER_SPECIES];
-static int               g_act_cache_n[4];
+static int               g_act_cache_count[4];
 
 static int species_cache_index(uint8_t type)
 {
@@ -80,26 +80,27 @@ static int species_cache_index(uint8_t type)
 static void ai_cache_remember(uint8_t type, uint16_t input, uint32_t ptr)
 {
     if (ptr == 0) return;          /* the picker chose nothing */
-    int sp = species_cache_index(type);
-    if (sp < 0) return;
-    for (int i = 0; i < g_act_cache_n[sp]; i++) {
-        if (g_act_cache[sp][i].input == input) {
-            g_act_cache[sp][i].ptr = ptr;
+    int species_index = species_cache_index(type);
+    if (species_index < 0) return;
+    for (int entry_index = 0; entry_index < g_act_cache_count[species_index]; entry_index++) {
+        if (g_act_cache[species_index][entry_index].input == input) {
+            g_act_cache[species_index][entry_index].ptr = ptr;
             return;
         }
     }
-    if (g_act_cache_n[sp] >= ACT_CACHE_PER_SPECIES) return;   /* full: drop */
-    g_act_cache[sp][g_act_cache_n[sp]].input = input;
-    g_act_cache[sp][g_act_cache_n[sp]].ptr   = ptr;
-    g_act_cache_n[sp]++;
+    if (g_act_cache_count[species_index] >= ACT_CACHE_PER_SPECIES) return;   /* full: drop */
+    g_act_cache[species_index][g_act_cache_count[species_index]].input = input;
+    g_act_cache[species_index][g_act_cache_count[species_index]].ptr   = ptr;
+    g_act_cache_count[species_index]++;
 }
 
 extern "C" uint32_t mhfu_ai_action_ptr_for(uint8_t monster_type, uint16_t input)
 {
-    int sp = species_cache_index(monster_type);
-    if (sp < 0) return 0;
-    for (int i = 0; i < g_act_cache_n[sp]; i++) {
-        if (g_act_cache[sp][i].input == input) return g_act_cache[sp][i].ptr;
+    int species_index = species_cache_index(monster_type);
+    if (species_index < 0) return 0;
+    for (int entry_index = 0; entry_index < g_act_cache_count[species_index]; entry_index++) {
+        const act_cache_entry_t &entry = g_act_cache[species_index][entry_index];
+        if (entry.input == input) return entry.ptr;
     }
     return 0;
 }
@@ -112,118 +113,126 @@ static volatile uint8_t g_current_slot = 0;
 
 static uint8_t slot_dispatch(uint32_t entity, uint32_t slot)
 {
-    uint8_t s = (uint8_t)slot;
-    g_current_slot = s;
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_SLOT_PICKED, h);
-    if (n == 0 || !mhfu_entity_is_bigmonster(entity)) return s;
+    uint8_t original_slot = (uint8_t)slot;
+    g_current_slot = original_slot;
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_SLOT_PICKED, handlers);
+    if (handler_count == 0 || !mhfu_entity_is_bigmonster(entity)) return original_slot;
 
     mhfu_bigmonster_slot_picked_ctx_t ctx;
     ctx.entity_ptr    = entity;
     ctx.monster_type  = mhfu_entity_monster_type(entity);
-    ctx.original_slot = s;
+    ctx.original_slot = original_slot;
     ctx.action_count  = *(volatile uint16_t *)(entity + MHFU_ENTITY_SLOT_COUNT);
 
-    uint8_t v = s;
-    for (int i = 0; i < n; i++) v = ((mhfu_bigmonster_slot_picked_cb_t)h[i].fn)(&ctx, v);
-    if (ctx.action_count == 0) return s;
-    if (v >= ctx.action_count) v = (uint8_t)(ctx.action_count - 1);   /* the loop bound */
-    g_current_slot = v;
-    return v;
+    uint8_t chosen_slot = original_slot;
+    for (int handler_index = 0; handler_index < handler_count; handler_index++)
+        chosen_slot = ((mhfu_bigmonster_slot_picked_cb_t)handlers[handler_index].fn)(
+            &ctx, chosen_slot);
+    if (ctx.action_count == 0) return original_slot;
+    /* the loop bound */
+    if (chosen_slot >= ctx.action_count) chosen_slot = (uint8_t)(ctx.action_count - 1);
+    g_current_slot = chosen_slot;
+    return chosen_slot;
 }
 
 /* EBOOT loop: the new slot and $s0 derived from it; the displaced words recompute $v0. */
-static void slot_pre(mhfu_regs_t *r)
+static void slot_pre(mhfu_regs_t *regs)
 {
-    uint32_t s = slot_dispatch(r->s2, r->s1);
-    if (s == r->s1) return;
-    r->s1 = s;
-    r->s0 = r->s2 + 2 * s;
+    uint32_t new_slot = slot_dispatch(regs->s2, regs->s1);
+    if (new_slot == regs->s1) return;
+    regs->s1 = new_slot;
+    regs->s0 = regs->s2 + 2 * new_slot;
 }
 
-static void ovl_slot_pre(mhfu_regs_t *r)
+static void ovl_slot_pre(mhfu_regs_t *regs)
 {
-    uint32_t s = slot_dispatch(r->s5, r->s3);
-    if (s == r->s3) return;
-    r->s3 = s;
-    r->s1 = s * 0xC8;
-    r->s0 = r->s5 + 2 * s;
-    r->s6 = r->s5 + s * 0x40;
+    uint32_t new_slot = slot_dispatch(regs->s5, regs->s3);
+    if (new_slot == regs->s3) return;
+    regs->s3 = new_slot;
+    regs->s1 = new_slot * 0xC8;
+    regs->s0 = regs->s5 + 2 * new_slot;
+    regs->s6 = regs->s5 + new_slot * 0x40;
 }
 
 /* Before vt[8]: the input it reads (low 16 bits). */
-static void picker_pre(mhfu_regs_t *r)
+static void picker_pre(mhfu_regs_t *regs)
 {
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION_INPUT, h);
-    if (n == 0 || !mhfu_entity_is_bigmonster(r->a0)) return;
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION_INPUT, handlers);
+    if (handler_count == 0 || !mhfu_entity_is_bigmonster(regs->a0)) return;
 
     mhfu_bigmonster_action_input_ctx_t ctx;
-    ctx.entity_ptr   = r->a0;
-    ctx.monster_type = mhfu_entity_monster_type(r->a0);
+    ctx.entity_ptr   = regs->a0;
+    ctx.monster_type = mhfu_entity_monster_type(regs->a0);
     ctx.slot         = g_current_slot;
-    ctx.vt8_input    = (uint16_t)r->a1;
+    ctx.vt8_input    = (uint16_t)regs->a1;
 
-    uint16_t v = ctx.vt8_input;
-    for (int i = 0; i < n; i++) {
-        v = ((mhfu_bigmonster_action_input_cb_t)h[i].fn)(&ctx, v);
-        ctx.vt8_input = v;
+    uint16_t input = ctx.vt8_input;
+    for (int handler_index = 0; handler_index < handler_count; handler_index++) {
+        input = ((mhfu_bigmonster_action_input_cb_t)handlers[handler_index].fn)(&ctx, input);
+        ctx.vt8_input = input;
     }
-    if (v != (uint16_t)r->a1) r->a1 = v;
+    if (input != (uint16_t)regs->a1) regs->a1 = input;
 }
 
 /* After vt[8]: caches the pair, then threads the picker's result through the chain. */
-static void picker_post(mhfu_regs_t *r)
+static void picker_post(mhfu_regs_t *regs)
 {
-    if (!mhfu_entity_is_bigmonster(r->a0)) return;
-    uint8_t  type  = mhfu_entity_monster_type(r->a0);
-    uint16_t input = (uint16_t)r->a1;
-    ai_cache_remember(type, input, r->v0);   /* with or without subscribers */
+    if (!mhfu_entity_is_bigmonster(regs->a0)) return;
+    uint8_t  type  = mhfu_entity_monster_type(regs->a0);
+    uint16_t input = (uint16_t)regs->a1;
+    ai_cache_remember(type, input, regs->v0);   /* with or without subscribers */
 
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION_DECIDED, h);
-    if (n == 0) return;
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION_DECIDED, handlers);
+    if (handler_count == 0) return;
 
     mhfu_bigmonster_action_decided_ctx_t ctx;
-    ctx.entity_ptr   = r->a0;
+    ctx.entity_ptr   = regs->a0;
     ctx.monster_type = type;
     ctx.slot         = g_current_slot;
     ctx.vt8_input    = input;
 
-    uint32_t v = r->v0;
-    for (int i = 0; i < n; i++) v = ((mhfu_bigmonster_action_decided_cb_t)h[i].fn)(&ctx, v);
-    r->v0 = v;
+    uint32_t action_ptr = regs->v0;
+    for (int handler_index = 0; handler_index < handler_count; handler_index++)
+        action_ptr = ((mhfu_bigmonster_action_decided_cb_t)handlers[handler_index].fn)(
+            &ctx, action_ptr);
+    regs->v0 = action_ptr;
 }
 
 /* The executor's entry: the action id in $a1. */
-static void action_pre(mhfu_regs_t *r)
+static void action_pre(mhfu_regs_t *regs)
 {
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION, h);
-    if (n == 0 || !mhfu_entity_is_bigmonster(r->a0)) return;   /* the executor is shared */
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_ACTION, handlers);
+    /* the executor is shared */
+    if (handler_count == 0 || !mhfu_entity_is_bigmonster(regs->a0)) return;
 
     mhfu_bigmonster_action_ctx_t ctx;
-    ctx.entity_ptr   = r->a0;
-    ctx.monster_type = mhfu_entity_monster_type(r->a0);
-    ctx.action_id    = (uint16_t)r->a1;
+    ctx.entity_ptr   = regs->a0;
+    ctx.monster_type = mhfu_entity_monster_type(regs->a0);
+    ctx.action_id    = (uint16_t)regs->a1;
 
-    uint32_t v = r->a1;
-    for (int i = 0; i < n; i++) v = ((mhfu_bigmonster_action_cb_t)h[i].fn)(&ctx, v);
-    r->a1 = v;
+    uint32_t action_id = regs->a1;
+    for (int handler_index = 0; handler_index < handler_count; handler_index++)
+        action_id = ((mhfu_bigmonster_action_cb_t)handlers[handler_index].fn)(&ctx, action_id);
+    regs->a1 = action_id;
 }
 
 /* The AI tick's entry, every frame. */
-static void step_pre(mhfu_regs_t *r)
+static void step_pre(mhfu_regs_t *regs)
 {
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_AI_STEP, h);
-    if (n == 0 || !mhfu_entity_is_bigmonster(r->a0)) return;
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_AI_STEP, handlers);
+    if (handler_count == 0 || !mhfu_entity_is_bigmonster(regs->a0)) return;
 
     mhfu_bigmonster_ai_step_ctx_t ctx;
-    ctx.entity_ptr   = r->a0;
-    ctx.monster_type = mhfu_entity_monster_type(r->a0);
+    ctx.entity_ptr   = regs->a0;
+    ctx.monster_type = mhfu_entity_monster_type(regs->a0);
     ctx._pad[0] = ctx._pad[1] = ctx._pad[2] = 0;
-    for (int i = 0; i < n; i++) ((mhfu_bigmonster_ai_step_cb_t)h[i].fn)(&ctx);
+    for (int handler_index = 0; handler_index < handler_count; handler_index++)
+        ((mhfu_bigmonster_ai_step_cb_t)handlers[handler_index].fn)(&ctx);
 }
 
 /* --- overlay hooks ----------------------------------------------------------------------
@@ -231,11 +240,11 @@ static void step_pre(mhfu_regs_t *r)
  * after the copy, so they are (re)patched from the loader's postfix. */
 
 /* BADARG (neither the original words nor our J) is logged once by the hook layer. */
-static void patch_overlay(uint32_t addr, uint32_t w0, uint32_t w1, mhfu_wrap_fn pre)
+static void patch_overlay(uint32_t addr, uint32_t word0, uint32_t word1, mhfu_wrap_fn pre)
 {
-    mhfu_hook_rc_t rc = mhfu_hook_detour_now(addr, w0, w1, pre, OWNER);
-    if (rc != MHFU_HOOK_OK && rc != MHFU_HOOK_BADARG)
-        mhfu_log("[ai] overlay patch @0x%08lx: rc=%d", (unsigned long)addr, (int)rc);
+    mhfu_hook_rc_t status = mhfu_hook_detour_now(addr, word0, word1, pre, OWNER);
+    if (status != MHFU_HOOK_OK && status != MHFU_HOOK_BADARG)
+        mhfu_log("[ai] overlay patch @0x%08lx: rc=%d", (unsigned long)addr, (int)status);
 }
 
 /* The core's chunk listeners (mhfu_ai_on_chunk). */
@@ -245,9 +254,11 @@ static mhfu_chunk_fn g_chunk[CHUNK_LISTENERS];
 /* Postfix on the loader's call into the chunk decrypt (a1 buffer, a2 bytes), for every DATA.BIN
  * chunk read: the chunk listeners see each; the AI part acts only while the executor holds its
  * original prologue, i.e. on a fresh overlay. */
-static void overlay_post(mhfu_regs_t *r)
+static void overlay_post(mhfu_regs_t *regs)
 {
-    for (int i = 0; i < CHUNK_LISTENERS && g_chunk[i]; i++) g_chunk[i](r->a1, r->a2);
+    for (int listener_index = 0;
+         listener_index < CHUNK_LISTENERS && g_chunk[listener_index]; listener_index++)
+        g_chunk[listener_index](regs->a1, regs->a2);
     if (*(volatile uint32_t *)MHFU_ACTION_EXECUTOR != EXEC_WORD0) return;
 
     if (mhfu_event_count(MHFU_EVENT_BIGMONSTER_SLOT_PICKED))
@@ -256,13 +267,14 @@ static void overlay_post(mhfu_regs_t *r)
     if (mhfu_event_count(MHFU_EVENT_BIGMONSTER_ACTION))
         patch_overlay(MHFU_ACTION_EXECUTOR, EXEC_WORD0, EXEC_WORD1, action_pre);
 
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_AI_OVERLAY_LOADED, h);
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_AI_OVERLAY_LOADED, handlers);
     mhfu_ai_overlay_loaded_ctx_t ctx;
     ctx.dest = MHFU_AI_OVERLAY;
     ctx.src  = 0;
     ctx.size = OVERLAY_AI_SIZE;
-    for (int i = 0; i < n; i++) ((mhfu_ai_overlay_loaded_cb_t)h[i].fn)(&ctx);
+    for (int handler_index = 0; handler_index < handler_count; handler_index++)
+        ((mhfu_ai_overlay_loaded_cb_t)handlers[handler_index].fn)(&ctx);
 }
 
 /* Fallback for an overlay reload the postfix missed; OK and silent while our J is in place. */
@@ -275,9 +287,9 @@ static void section_repatch(const mhfu_map_section_ctx_t *ctx)
 
 /* --- installers (events.cpp calls them for an event's first subscriber) ----------------- */
 
-static int failed(const char *what, int rc)
+static int failed(const char *what, int status)
 {
-    mhfu_log("[ai] %s: hook failed (rc=%d)", what, rc);
+    mhfu_log("[ai] %s: hook failed (rc=%d)", what, status);
     return -1;
 }
 
@@ -285,28 +297,30 @@ extern "C" int mhfu_ai_install_overlay_loaded(void)
 {
     static int s_done = 0;
     if (s_done) return 0;
-    mhfu_hook_rc_t rc = mhfu_hook_call(MHFU_OVERLAY_LOAD_CALL, MHFU_OVERLAY_SEGMENT_LOAD,
+    mhfu_hook_rc_t status = mhfu_hook_call(MHFU_OVERLAY_LOAD_CALL, MHFU_OVERLAY_SEGMENT_LOAD,
                                        0, overlay_post, OWNER);
-    if (rc != MHFU_HOOK_OK) return failed("overlay loader", rc);
+    if (status != MHFU_HOOK_OK) return failed("overlay loader", status);
     s_done = 1;
     return 0;
 }
 
-extern "C" int mhfu_ai_on_chunk(mhfu_chunk_fn fn)
+extern "C" int mhfu_ai_on_chunk(mhfu_chunk_fn handler)
 {
-    int i = 0;
-    while (i < CHUNK_LISTENERS && g_chunk[i] && g_chunk[i] != fn) i++;
-    if (i == CHUNK_LISTENERS) return failed("chunk listeners full", MHFU_HOOK_NOSPACE);
-    g_chunk[i] = fn;
+    int listener_index = 0;
+    while (listener_index < CHUNK_LISTENERS && g_chunk[listener_index]
+           && g_chunk[listener_index] != handler)
+        listener_index++;
+    if (listener_index == CHUNK_LISTENERS) return failed("chunk listeners full", MHFU_HOOK_NOSPACE);
+    g_chunk[listener_index] = handler;
     return mhfu_ai_install_overlay_loaded();
 }
 
 /* The EBOOT loop is queued; the overlay loop is patched from the loader's postfix. */
 extern "C" int mhfu_ai_install_slot_picked(void)
 {
-    mhfu_hook_rc_t rc = mhfu_hook_detour(MHFU_SLOT_LOOP, SLOT_LOOP_WORD0, SLOT_LOOP_WORD1,
+    mhfu_hook_rc_t status = mhfu_hook_detour(MHFU_SLOT_LOOP, SLOT_LOOP_WORD0, SLOT_LOOP_WORD1,
                                          slot_pre, OWNER);
-    if (rc != MHFU_HOOK_OK) return failed("slot loop", rc);
+    if (status != MHFU_HOOK_OK) return failed("slot loop", status);
     return mhfu_ai_install_overlay_loaded();
 }
 
@@ -315,36 +329,36 @@ extern "C" int mhfu_ai_install_picker(void)
 {
     static uint32_t s_wrapper = 0;
     if (!s_wrapper) {
-        mhfu_wrap_t w = {};
-        w.pre  = picker_pre;
-        w.call = MHFU_ACTION_PICKER;
-        w.post = picker_post;
-        w.pc   = MHFU_ACTION_PICKER;
-        s_wrapper = mhfu_wrap_build(&w);
+        mhfu_wrap_t wrap_spec = {};
+        wrap_spec.pre  = picker_pre;
+        wrap_spec.call = MHFU_ACTION_PICKER;
+        wrap_spec.post = picker_post;
+        wrap_spec.pc   = MHFU_ACTION_PICKER;
+        s_wrapper = mhfu_wrap_build(&wrap_spec);
         if (!s_wrapper) return failed("picker wrapper", MHFU_HOOK_NOSPACE);
     }
     int hooked = 0;
-    for (const auto &p : k_picker_slots) {
-        mhfu_hook_rc_t rc = mhfu_hook_vtable(p.slot, s_wrapper, OWNER);
-        if (rc == MHFU_HOOK_OK) hooked++;
-        else mhfu_log("[ai] vt[8] of %s: rc=%d", p.name, (int)rc);
+    for (const auto &picker_slot : k_picker_slots) {
+        mhfu_hook_rc_t status = mhfu_hook_vtable(picker_slot.slot, s_wrapper, OWNER);
+        if (status == MHFU_HOOK_OK) hooked++;
+        else mhfu_log("[ai] vt[8] of %s: rc=%d", picker_slot.name, (int)status);
     }
     return hooked ? 0 : -1;
 }
 
 extern "C" int mhfu_ai_install_ai_step(void)
 {
-    mhfu_hook_rc_t rc = mhfu_hook_detour(MHFU_AI_TICK, AI_TICK_WORD0, AI_TICK_WORD1,
+    mhfu_hook_rc_t status = mhfu_hook_detour(MHFU_AI_TICK, AI_TICK_WORD0, AI_TICK_WORD1,
                                          step_pre, OWNER);
-    return rc == MHFU_HOOK_OK ? 0 : failed("ai tick", rc);
+    return status == MHFU_HOOK_OK ? 0 : failed("ai tick", status);
 }
 
 /* The executor is overlay code: patched from the loader's postfix. */
 extern "C" int mhfu_ai_install_action(void)
 {
     if (mhfu_ai_install_overlay_loaded() != 0) return -1;
-    mhfu_hook_rc_t rc = mhfu_on_map_section_entered(section_repatch, 0, OWNER);
-    return rc == MHFU_HOOK_OK ? 0 : failed("section re-patch", rc);
+    mhfu_hook_rc_t status = mhfu_on_map_section_entered(section_repatch, 0, OWNER);
+    return status == MHFU_HOOK_OK ? 0 : failed("section re-patch", status);
 }
 
 /* --- spawn, damage and death, from the registry poll ------------------------------------ */
@@ -355,23 +369,24 @@ static uint8_t  g_was_big[MHFU_ENTITY_REGISTRY_COUNT];
 
 /* Every spawn seeds the HP tracker; big monsters fan out. */
 extern "C" void mhfu_ai_on_monster_spawn(int slot, uint32_t entity, uint8_t type,
-                                         uint16_t hp)
+                                         uint16_t health)
 {
     if (slot <= 0 || slot >= MHFU_ENTITY_REGISTRY_COUNT) return;
     int is_big = mhfu_entity_is_bigmonster(entity);
     g_was_big[slot] = (uint8_t)is_big;
-    g_last_hp[slot] = hp;
+    g_last_hp[slot] = health;
     if (!is_big) return;
 
-    mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-    int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_SPAWN, h);
-    mhfu_bigmonster_spawn_ctx_t c;
-    c.entity_ptr   = entity;
-    c.slot         = slot;
-    c.monster_type = type;
-    c._pad[0] = c._pad[1] = c._pad[2] = 0;
-    c.initial_hp   = hp;
-    for (int i = 0; i < n; i++) ((mhfu_bigmonster_spawn_cb_t)h[i].fn)(&c);
+    mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+    int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_SPAWN, handlers);
+    mhfu_bigmonster_spawn_ctx_t ctx;
+    ctx.entity_ptr   = entity;
+    ctx.slot         = slot;
+    ctx.monster_type = type;
+    ctx._pad[0] = ctx._pad[1] = ctx._pad[2] = 0;
+    ctx.initial_hp   = health;
+    for (int handler_index = 0; handler_index < handler_count; handler_index++)
+        ((mhfu_bigmonster_spawn_cb_t)handlers[handler_index].fn)(&ctx);
 }
 
 /* An HP drop fires on_damaged, HP reaching 0 fires on_death; the monster events the move
@@ -379,42 +394,44 @@ extern "C" void mhfu_ai_on_monster_spawn(int slot, uint32_t entity, uint8_t type
 extern "C" void mhfu_ai_poll_death(void)
 {
     mhfu_monster_events_drain();
-    int n_damaged = mhfu_event_count(MHFU_EVENT_BIGMONSTER_DAMAGED);
-    int n_death   = mhfu_event_count(MHFU_EVENT_BIGMONSTER_DEATH);
-    if (n_death == 0 && n_damaged == 0) return;
+    int damaged_count = mhfu_event_count(MHFU_EVENT_BIGMONSTER_DAMAGED);
+    int death_count   = mhfu_event_count(MHFU_EVENT_BIGMONSTER_DEATH);
+    if (death_count == 0 && damaged_count == 0) return;
     for (int slot = 1; slot < MHFU_ENTITY_REGISTRY_COUNT; slot++) {
         if (!g_was_big[slot]) continue;
-        uint32_t e = mhfu_entity_at(slot);
-        if (!e) { g_was_big[slot] = 0; continue; }
-        uint16_t hp = mhfu_entity_hp(e);
+        uint32_t entity = mhfu_entity_at(slot);
+        if (!entity) { g_was_big[slot] = 0; continue; }
+        uint16_t health = mhfu_entity_hp(entity);
         uint16_t prev = g_last_hp[slot];
-        g_last_hp[slot] = hp;
+        g_last_hp[slot] = health;
 
         /* Before the death edge, so the killing blow is also damage; a rise never fires. */
-        if (n_damaged != 0 && hp < prev) {
-            mhfu_bigmonster_damaged_ctx_t d;
-            d.entity_ptr   = e;
-            d.slot         = slot;
-            d.monster_type = mhfu_entity_monster_type(e);
-            d._pad[0] = d._pad[1] = d._pad[2] = 0;
-            d.hp       = hp;
-            d.prev_hp  = prev;
-            d.amount   = (uint16_t)(prev - hp);
-            d._pad2    = 0;
-            mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-            int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_DAMAGED, h);
-            for (int i = 0; i < n; i++) ((mhfu_bigmonster_damaged_cb_t)h[i].fn)(&d);
+        if (damaged_count != 0 && health < prev) {
+            mhfu_bigmonster_damaged_ctx_t damaged_ctx;
+            damaged_ctx.entity_ptr   = entity;
+            damaged_ctx.slot         = slot;
+            damaged_ctx.monster_type = mhfu_entity_monster_type(entity);
+            damaged_ctx._pad[0] = damaged_ctx._pad[1] = damaged_ctx._pad[2] = 0;
+            damaged_ctx.hp       = health;
+            damaged_ctx.prev_hp  = prev;
+            damaged_ctx.amount   = (uint16_t)(prev - health);
+            damaged_ctx._pad2    = 0;
+            mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+            int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_DAMAGED, handlers);
+            for (int handler_index = 0; handler_index < handler_count; handler_index++)
+                ((mhfu_bigmonster_damaged_cb_t)handlers[handler_index].fn)(&damaged_ctx);
         }
 
-        if (n_death != 0 && prev > 0 && hp == 0) {
-            mhfu_bigmonster_death_ctx_t c;
-            c.entity_ptr   = e;
-            c.slot         = slot;
-            c.monster_type = mhfu_entity_monster_type(e);
-            c._pad[0] = c._pad[1] = c._pad[2] = 0;
-            mhfu_handler_t h[MHFU_EVENT_MAX_HANDLERS];
-            int n = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_DEATH, h);
-            for (int i = 0; i < n; i++) ((mhfu_bigmonster_death_cb_t)h[i].fn)(&c);
+        if (death_count != 0 && prev > 0 && health == 0) {
+            mhfu_bigmonster_death_ctx_t death_ctx;
+            death_ctx.entity_ptr   = entity;
+            death_ctx.slot         = slot;
+            death_ctx.monster_type = mhfu_entity_monster_type(entity);
+            death_ctx._pad[0] = death_ctx._pad[1] = death_ctx._pad[2] = 0;
+            mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
+            int handler_count = mhfu_event_handlers(MHFU_EVENT_BIGMONSTER_DEATH, handlers);
+            for (int handler_index = 0; handler_index < handler_count; handler_index++)
+                ((mhfu_bigmonster_death_cb_t)handlers[handler_index].fn)(&death_ctx);
             g_was_big[slot] = 0;     /* one-shot: no refire on respawn */
         }
     }

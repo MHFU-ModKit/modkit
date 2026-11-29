@@ -225,6 +225,10 @@ def test_no_change_is_clean() -> None:
             _api(classes=(_make_class("m.K", Field("n", "integer", False, "")),)),
             _api(classes=(_make_class("m.K", Field("n", "integer", True, "")),)),
         ),
+        (
+            _api((_make_func(params=(Param("fn", "fun(ev: integer)", False, ""),)),)),
+            _api((_make_func(params=(Param("fn", "fun(ev: string)", False, ""),)),)),
+        ),
     ],
     ids=[
         "func removed",
@@ -239,6 +243,7 @@ def test_no_change_is_clean() -> None:
         "const value",
         "field type",
         "field optional",
+        "callback param type",
     ],
 )
 def test_breaks(old: LuaApi, new: LuaApi) -> None:
@@ -270,6 +275,16 @@ def test_breaks(old: LuaApi, new: LuaApi) -> None:
             _api((_make_func(params=(Param("a", "integer", False, ""),)),)),
             _api((_make_func(params=(Param("z", "integer", False, ""),)),)),
         ),
+        (
+            _api((_make_func(params=(Param("fn", "fun(ev: integer, n?: integer)", False, ""),)),)),
+            _api(
+                (
+                    _make_func(
+                        params=(Param("fn", "fun(event: integer, count?: integer)", False, ""),)
+                    ),
+                )
+            ),
+        ),
     ],
     ids=[
         "trailing optional",
@@ -279,10 +294,28 @@ def test_breaks(old: LuaApi, new: LuaApi) -> None:
         "api_version",
         "non-literal const",
         "param renamed",
+        "callback param renamed",
     ],
 )
 def test_not_breaks(old: LuaApi, new: LuaApi) -> None:
     assert _breaks(old, new) == []
+
+
+@pytest.mark.parametrize(
+    ("type_", "caller"),
+    [
+        (
+            "fun(ctx: mhfu.SlotCtx, cur: integer):integer",
+            "fun(_: mhfu.SlotCtx, _: integer):integer",
+        ),
+        ("fun(n?: integer, ...: any)", "fun(_?: integer, ...: any)"),
+        ("fun(cb: fun(ev: integer))|nil", "fun(_: fun(_: integer))|nil"),
+        ("fun(t: { a: integer, b: string })", "fun(_: { a: integer, b: string })"),
+        ("table<string, integer>", "table<string, integer>"),
+    ],
+)
+def test_caller_type_blanks_only_fun_params(type_: str, caller: str) -> None:
+    assert api_lua._caller_type(type_) == caller
 
 
 def test_doc_rules_on_new_items() -> None:

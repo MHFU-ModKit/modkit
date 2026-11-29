@@ -40,7 +40,7 @@ void mhfu_event_dispatch_quest_entered(mhfu_regs_t *regs);
 int  mhfu_event_spawn_poll_thread(SceSize args, void *argp);
 
 /* --- code cave (cave.cpp) --- */
-uint32_t *mhfu_cave_alloc(int n_insns);   /* bump allocator; 0 if exhausted */
+uint32_t *mhfu_cave_alloc(int insn_count);   /* bump allocator; 0 if exhausted */
 
 /* --- hook arbitration (hooks.cpp, install.cpp, anchors.cpp) --- */
 void mhfu_hook_init(void);
@@ -68,7 +68,7 @@ void mhfu_mod_init_all(void);
 void mhfu_mod_shutdown_all(void);
 
 /* --- AI events (ai.cpp) --- */
-void mhfu_ai_on_monster_spawn(int slot, uint32_t entity, uint8_t type, uint16_t hp);
+void mhfu_ai_on_monster_spawn(int slot, uint32_t entity, uint8_t type, uint16_t health);
 void mhfu_ai_poll_death(void);
 /* The hooks the registry installs for an event's first subscriber; <0 on failure. */
 int  mhfu_ai_install_overlay_loaded(void);
@@ -76,10 +76,10 @@ int  mhfu_ai_install_slot_picked(void);
 int  mhfu_ai_install_picker(void);       /* ACTION_INPUT and ACTION_DECIDED */
 int  mhfu_ai_install_ai_step(void);
 int  mhfu_ai_install_action(void);
-/* fn(buffer, bytes) for every DATA.BIN chunk once it is decrypted, on the game thread, from the
+/* handler(buffer, bytes) for every DATA.BIN chunk once it is decrypted, on the game thread, from the
  * overlay loader hook (installed here); <0 when the listeners are full or the hook failed. */
-typedef void (*mhfu_chunk_fn)(uint32_t buf, uint32_t bytes);
-int  mhfu_ai_on_chunk(mhfu_chunk_fn fn);
+typedef void (*mhfu_chunk_fn)(uint32_t chunk_addr, uint32_t bytes);
+int  mhfu_ai_on_chunk(mhfu_chunk_fn handler);
 
 /* --- quest (quest.cpp) --- */
 /* The buildTargets wrapper, queued for the first QUEST_TARGETS_BUILDING subscriber. */
@@ -117,8 +117,8 @@ void mhfu_vol_flush(void);
 
 /* --- capture (capture.cpp) --- */
 /* Low-fps framebuffer capture to ms0: or host0:; nothing is allocated until started. */
-int  mhfu_capture_set(int on);                             /* 1 start, 0 stop; returns running */
-int  mhfu_capture_status(int *frames, int *kb, int *err);  /* returns active (0/1) */
+int  mhfu_capture_set(int enabled);                             /* 1 start, 0 stop; returns running */
+int  mhfu_capture_status(int *frames, int *kilobytes, int *err);  /* returns active (0/1) */
 /* ignored while active */
 void mhfu_capture_configure(int scale, int interval_ms, const char *path);
 
@@ -132,7 +132,7 @@ int  mhfu_move_init(void);
 void mhfu_move_react_arm(uint32_t entity, uint8_t parts, uint8_t carrier_main,
                          uint8_t carrier_sub);
 int  mhfu_move_react_pending(uint32_t entity);
-void mhfu_move_react_take(const mhfu_move_t *mv, const volatile mhfu_steer_spec_t *s);
+void mhfu_move_react_take(const mhfu_move_t *move, const volatile mhfu_steer_spec_t *steer);
 
 /* --- monster events (monster_events.cpp) --- */
 /* Its block and its quest handler; the move player's init calls it. */

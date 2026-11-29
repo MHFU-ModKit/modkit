@@ -9,11 +9,11 @@ extern "C" {
 
 mhfu_vec3_t mhfu_world_player_pos(void)
 {
-    mhfu_vec3_t p;
-    p.x = mhfu_mem_read_f32(MHFU_CAM_VIEW_EYE + 0);
-    p.y = mhfu_mem_read_f32(MHFU_CAM_VIEW_EYE + 4);
-    p.z = mhfu_mem_read_f32(MHFU_CAM_VIEW_EYE + 8);
-    return p;
+    mhfu_vec3_t position;
+    position.x = mhfu_mem_read_f32(MHFU_CAM_VIEW_EYE + 0);
+    position.y = mhfu_mem_read_f32(MHFU_CAM_VIEW_EYE + 4);
+    position.z = mhfu_mem_read_f32(MHFU_CAM_VIEW_EYE + 8);
+    return position;
 }
 
 void mhfu_world_paint_map(void)

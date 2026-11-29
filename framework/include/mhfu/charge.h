@@ -94,10 +94,10 @@ typedef struct {
 } mhfu_charge_status_t;
 
 /* Arms the helper with cfg (copied), for the board's monster from its next AI step; NULL turns it
- * off, as the quest's end and mhfu_em_clear do. 1 when it took effect; 0 for a cfg it refuses
+ * off, as the quest's end and mhfu_em_clear do. 1 when it took effect; 0 for a config it refuses
  * (logged), or when the species' query slot could not be wrapped. The same settings again change
  * nothing, the state included. */
-int  mhfu_em_charge(const mhfu_charge_cfg_t *cfg);
+int  mhfu_em_charge(const mhfu_charge_cfg_t *config);
 
 void mhfu_em_charge_status(mhfu_charge_status_t *out);
 

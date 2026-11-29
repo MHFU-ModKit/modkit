@@ -129,25 +129,25 @@ typedef struct {
     int overflow;
 } emv_asm_t;
 
-static inline void emv_emit(emv_asm_t *a, uint32_t w)
+static inline void emv_emit(emv_asm_t *assembler, uint32_t word)
 {
-    if (a->i < a->cap) a->s[a->i] = w;
-    else a->overflow = 1;
-    a->i++;
+    if (assembler->i < assembler->cap) assembler->s[assembler->i] = word;
+    else assembler->overflow = 1;
+    assembler->i++;
 }
-#define E(w) emv_emit(a, (w))
+#define E(w) emv_emit(assembler, (w))
 
-/* t7 = cfg (two instructions; needed again after every call, which clobbers it) */
-static inline void emv_load_cfg(emv_asm_t *a, uint32_t cfg)
+/* t7 = config (two instructions; needed again after every call, which clobbers it) */
+static inline void emv_load_cfg(emv_asm_t *assembler, uint32_t config)
 {
-    E(mips_lui(R_T7, (uint16_t)(cfg >> 16)));
-    E(mips_ori(R_T7, R_T7, (uint16_t)cfg));
+    E(mips_lui(R_T7, (uint16_t)(config >> 16)));
+    E(mips_ori(R_T7, R_T7, (uint16_t)config));
 }
 
 /* t2 = 1 iff (mask >> main) & 1 and (from_sub == sub or from_sub == ANY),
  * with main in t0, sub in t1 and the entry's bytes at off_mask/off_sub off t7.
  * Clobbers t3, t4. */
-static inline void emv_pair_match(emv_asm_t *a, int off_mask, int off_sub)
+static inline void emv_pair_match(emv_asm_t *assembler, int off_mask, int off_sub)
 {
     E(mips_lbu(R_T2, (int16_t)off_mask, R_T7));
     E(mips_srlv(R_T2, R_T2, R_T0));
@@ -162,14 +162,14 @@ static inline void emv_pair_match(emv_asm_t *a, int off_mask, int off_sub)
 }
 
 /* --- slot 29: the per-frame pre-hook. ------------------------------------- */
-static inline int emv_build_ai_stub(uint32_t *out, int cap, uint32_t cfg,
-                                    uint32_t original, uint32_t ret_stub, uint32_t brain,
+static inline int emv_build_ai_stub(uint32_t *out, int cap, uint32_t config,
+                                    uint32_t original, uint32_t return_stub, uint32_t brain,
                                     int *overflow)
 {
-    emv_asm_t A = { out, 0, cap, 0 };
-    emv_asm_t *a = &A;
+    emv_asm_t asm_state = { out, 0, cap, 0 };
+    emv_asm_t *assembler = &asm_state;
 
-    emv_load_cfg(a, cfg);
+    emv_load_cfg(assembler, config);
     E(mips_lw(R_T0, CFG_AI_TICKS, R_T7));
     E(mips_addiu(R_T0, R_T0, 1));
     E(mips_sw(R_T0, CFG_AI_TICKS, R_T7));
@@ -188,19 +188,19 @@ static inline int emv_build_ai_stub(uint32_t *out, int cap, uint32_t cfg,
     E(mips_ori(R_T9, R_T9, (uint16_t)brain));
     E(mips_jalr(R_T9));
     E(MIPS_NOP);
-    emv_load_cfg(a, cfg);
+    emv_load_cfg(assembler, config);
     E(mips_lw(R_A0, CFG_A0_SPILL, R_T7));
 
     /* ---- the C step: fn(entity) on the game thread, its v0 = skip the host step. The
-     * jalr always runs, to fn or to the ret stub, which leaves v0 = 0. ---- */
+     * jalr always runs, to fn or to the return stub, which leaves v0 = 0. ---- */
     E(mips_lw(R_T6, CFG_STEP_FN, R_T7));
-    E(mips_lui(R_T9, (uint16_t)(ret_stub >> 16)));
-    E(mips_ori(R_T9, R_T9, (uint16_t)ret_stub));
+    E(mips_lui(R_T9, (uint16_t)(return_stub >> 16)));
+    E(mips_ori(R_T9, R_T9, (uint16_t)return_stub));
     E(mips_movn(R_T9, R_T6, R_T6));
     E(mips_addu(R_V0, R_ZERO, R_ZERO));
     E(mips_jalr(R_T9));
     E(MIPS_NOP);
-    emv_load_cfg(a, cfg);
+    emv_load_cfg(assembler, config);
     E(mips_lw(R_A0, CFG_A0_SPILL, R_T7));
     E(mips_sltu(R_V0, R_ZERO, R_V0));
     E(mips_sw(R_V0, CFG_SKIP, R_T7));
@@ -254,22 +254,22 @@ static inline int emv_build_ai_stub(uint32_t *out, int cap, uint32_t cfg,
     E(mips_lw(R_T2, CFG_SKIP, R_T7));
     E(mips_lui(R_T9, (uint16_t)(original >> 16)));
     E(mips_ori(R_T9, R_T9, (uint16_t)original));
-    E(mips_lui(R_T6, (uint16_t)(ret_stub >> 16)));
-    E(mips_ori(R_T6, R_T6, (uint16_t)ret_stub));
+    E(mips_lui(R_T6, (uint16_t)(return_stub >> 16)));
+    E(mips_ori(R_T6, R_T6, (uint16_t)return_stub));
     E(mips_movn(R_T9, R_T6, R_T2));
     E(mips_addu(R_V0, R_ZERO, R_ZERO));
     E(mips_jr(R_T9));
     E(MIPS_NOP);
 
-    if (overflow) *overflow = A.overflow;
-    return A.i;
+    if (overflow) *overflow = asm_state.overflow;
+    return asm_state.i;
 }
 
 /* The reaction replacement, after the substitution table (t8 = it took the call), with t0/t1
  * the main and id as passed and t4 the ring entry: when the entity, main and a sub in the mask
  * match, the gate byte of the entity shares a bit with PARTS and the table did not take the call,
  * a1/a2 become the replacement pair. Clobbers t5, t6, t9. */
-static inline void emv_react(emv_asm_t *a)
+static inline void emv_react(emv_asm_t *assembler)
 {
     E(mips_lw(R_T5, CFG_REACT_ENT, R_T7));
     E(mips_xor(R_T5, R_T5, R_A0));
@@ -307,16 +307,16 @@ static inline void emv_react(emv_asm_t *a)
 }
 
 /* x * k for a constant k in shifts and adds: rd = rs * k, tmp scratch; rd differs from rs and tmp. */
-static inline void emv_mul_const(emv_asm_t *a, int rd, int rs, int tmp, uint32_t k)
+static inline void emv_mul_const(emv_asm_t *assembler, int rd, int rs, int tmp, uint32_t factor)
 {
     int first = 1;
-    for (int b = 0; b < 32; b++) {
-        if (!((k >> b) & 1u)) continue;
+    for (int bit = 0; bit < 32; bit++) {
+        if (!((factor >> bit) & 1u)) continue;
         if (first) {
-            E(mips_sll(rd, rs, (uint32_t)b));
+            E(mips_sll(rd, rs, (uint32_t)bit));
             first = 0;
         } else {
-            E(mips_sll(tmp, rs, (uint32_t)b));
+            E(mips_sll(tmp, rs, (uint32_t)bit));
             E(mips_addu(rd, rd, tmp));
         }
     }
@@ -332,7 +332,7 @@ static inline void emv_mul_const(emv_asm_t *a, int rd, int rs, int tmp, uint32_t
  * and every store of a miss lands in the sink. The slot is clamped before its address is formed, so
  * an id past the slots reads slot 0 and the registry is never read past.
  * Clobbers t0, t1, t5, t6, t9, v0, v1; keeps a0, a3, t3, t4, t7, t8. */
-static inline void emv_own_move(emv_asm_t *a, uint32_t moves)
+static inline void emv_own_move(emv_asm_t *assembler, uint32_t moves)
 {
     E(mips_xori(R_T5, R_T0, MHFU_OWN_MOVE_MAIN));
     E(mips_sltiu(R_T5, R_T5, 1));                      /* t5 = an own enter */
@@ -341,7 +341,7 @@ static inline void emv_own_move(emv_asm_t *a, uint32_t moves)
         E(mips_sltiu(R_T6, R_T1, MHFU_EM_MOVES_MOVES_COUNT));   /* the id is a slot */
         E(mips_addu(R_V1, R_ZERO, R_ZERO));
         E(mips_movn(R_V1, R_T1, R_T6));                /* v1 = the slot, 0 past the registry */
-        emv_mul_const(a, R_T9, R_V1, R_V0, MHFU_EM_OWN_SIZE);
+        emv_mul_const(assembler, R_T9, R_V1, R_V0, MHFU_EM_OWN_SIZE);
         E(mips_lui(R_V0, (uint16_t)(moves >> 16)));
         E(mips_ori(R_V0, R_V0, (uint16_t)moves));      /* v0 = the registry */
         E(mips_addu(R_T9, R_T9, R_V0));                /* t9 = the slot, short of MOVES */
@@ -374,14 +374,14 @@ static inline void emv_own_move(emv_asm_t *a, uint32_t moves)
     E(mips_sb(R_V1, CFG_OWN_LAST, R_T7));
     E(mips_addiu(R_T6, R_T7, CFG_SINK));               /* t6 = the sink */
     E(mips_addiu(R_T5, R_ZERO, 1));                    /* REQ_FORCE */
-    const struct { int off; int reg; } req[] = {
+    const struct { int off; int reg; } requests[] = {
         { MHFU_EM_MOVES_REQ_SLOT, R_T1 }, { MHFU_EM_MOVES_REQ_FORCE, R_T5 },
         { MHFU_EM_MOVES_REQ_ENT, R_A0 },              /* last: the brain takes it by the entity */
     };
-    for (int k = 0; k < 3; k++) {
-        E(mips_addiu(R_V1, R_V0, (int16_t)req[k].off));
+    for (int index = 0; index < 3; index++) {
+        E(mips_addiu(R_V1, R_V0, (int16_t)requests[index].off));
         E(mips_movz(R_V1, R_T6, R_T0));
-        E(mips_sw((uint32_t)req[k].reg, 0, R_V1));
+        E(mips_sw((uint32_t)requests[index].reg, 0, R_V1));
     }
 }
 
@@ -392,17 +392,17 @@ static inline void emv_own_move(emv_asm_t *a, uint32_t moves)
 #define ACT_SP_SUB  0x08
 #define ACT_SP_RA   0x0C
 
-static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t cfg,
+static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t config,
                                      uint32_t original, uint32_t moves, int *overflow)
 {
-    emv_asm_t A = { out, 0, cap, 0 };
-    emv_asm_t *a = &A;
+    emv_asm_t asm_state = { out, 0, cap, 0 };
+    emv_asm_t *assembler = &asm_state;
 
     E(mips_addiu(R_SP, R_SP, -ACT_FRAME));
     E(mips_sw(R_RA, ACT_SP_RA,  R_SP));
     E(mips_sw(R_A0, ACT_SP_ENT, R_SP));
 
-    emv_load_cfg(a, cfg);
+    emv_load_cfg(assembler, config);
     E(mips_andi(R_T0, R_A1, 0xFF));                    /* main as passed */
     E(mips_andi(R_T1, R_A2, 0xFF));                    /* id as passed   */
 
@@ -412,7 +412,7 @@ static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t cfg,
     E(mips_andi(R_T2, R_T2, 7));
     E(mips_sw(R_T2, CFG_RING_IDX, R_T7));
     E(mips_sll(R_T3, R_T2, 2));
-    E(mips_addu(R_T3, R_T3, R_T7));                    /* t3 = cfg + idx*4 */
+    E(mips_addu(R_T3, R_T3, R_T7));                    /* t3 = config + index*4 */
     E(mips_andi(R_T4, R_A3, 0xFF));
     E(mips_sll(R_T4, R_T4, 16));
     E(mips_sll(R_T5, R_T0, 8));
@@ -421,34 +421,34 @@ static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t cfg,
 
     /* the substitution table: first matching entry wins (t8 = taken) */
     E(mips_addu(R_T8, R_ZERO, R_ZERO));
-    for (int e = 0; e < 4; e++) {
-        const int B = CFG_SUB_BASE + e * SUB_STRIDE;
-        E(mips_lbu(R_T5, B + SUB_MASK, R_T7));
+    for (int entry = 0; entry < 4; entry++) {
+        const int entry_base = CFG_SUB_BASE + entry * SUB_STRIDE;
+        E(mips_lbu(R_T5, entry_base + SUB_MASK, R_T7));
         E(mips_srlv(R_T5, R_T5, R_T0));
         E(mips_andi(R_T5, R_T5, 1));                   /* main eligible */
-        E(mips_lbu(R_T6, B + SUB_FROM_SUB, R_T7));
+        E(mips_lbu(R_T6, entry_base + SUB_FROM_SUB, R_T7));
         E(mips_xor(R_T9, R_T6, R_T1));
         E(mips_sltiu(R_T9, R_T9, 1));                  /* id == from_sub */
         E(mips_xori(R_T6, R_T6, SUB_ANY));
         E(mips_sltiu(R_T6, R_T6, 1));                  /* wildcard */
         E(mips_or(R_T9, R_T9, R_T6));
         E(mips_and(R_T5, R_T5, R_T9));
-        E(mips_lw(R_T6, B + SUB_LEFT, R_T7));
+        E(mips_lw(R_T6, entry_base + SUB_LEFT, R_T7));
         E(mips_sltu(R_T6, R_ZERO, R_T6));              /* left != 0 */
         E(mips_and(R_T5, R_T5, R_T6));
         E(mips_xori(R_T6, R_T8, 1));                   /* not taken yet */
         E(mips_and(R_T5, R_T5, R_T6));                 /* t5 = this entry fires */
         E(mips_or(R_T8, R_T8, R_T5));
-        E(mips_lbu(R_T6, B + SUB_TO_MAIN, R_T7));
+        E(mips_lbu(R_T6, entry_base + SUB_TO_MAIN, R_T7));
         E(mips_movn(R_A1, R_T6, R_T5));
-        E(mips_lbu(R_T6, B + SUB_TO_SUB, R_T7));
+        E(mips_lbu(R_T6, entry_base + SUB_TO_SUB, R_T7));
         E(mips_movn(R_A2, R_T6, R_T5));
-        E(mips_lw(R_T6, B + SUB_LEFT, R_T7));
+        E(mips_lw(R_T6, entry_base + SUB_LEFT, R_T7));
         E(mips_subu(R_T6, R_T6, R_T5));
-        E(mips_sw(R_T6, B + SUB_LEFT, R_T7));
+        E(mips_sw(R_T6, entry_base + SUB_LEFT, R_T7));
     }
-    emv_react(a);
-    emv_own_move(a, moves);
+    emv_react(assembler);
+    emv_own_move(assembler, moves);
     /* bookkeeping on the whole table */
     E(mips_lw(R_T6, CFG_SUB_HITS, R_T7));
     E(mips_addu(R_T6, R_T6, R_T8));
@@ -479,7 +479,7 @@ static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t cfg,
     E(mips_lw(R_T1, ACT_SP_SUB,  R_SP));
     E(mips_lw(R_RA, ACT_SP_RA,   R_SP));
     E(mips_addiu(R_SP, R_SP, ACT_FRAME));
-    emv_load_cfg(a, cfg);
+    emv_load_cfg(assembler, config);
     E(mips_andi(R_T0, R_T0, 0xFF));
     E(mips_andi(R_T1, R_T1, 0xFF));
     E(mips_lw(R_T6, CFG_ACT_ENTER, R_T7));
@@ -523,19 +523,19 @@ static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t cfg,
     E(mips_jr(R_RA));
     E(MIPS_NOP);
 
-    if (overflow) *overflow = A.overflow;
-    return A.i;
+    if (overflow) *overflow = asm_state.overflow;
+    return asm_state.i;
 }
 
 /* --- the animation events: skipped for one entity, else the original. ---------
  * One jr, to the original or to the ret stub (which returns to the engine); frame-free. */
-static inline int emv_build_events_stub(uint32_t *out, int cap, uint32_t cfg,
-                                        uint32_t original, uint32_t ret_stub, int *overflow)
+static inline int emv_build_events_stub(uint32_t *out, int cap, uint32_t config,
+                                        uint32_t original, uint32_t return_stub, int *overflow)
 {
-    emv_asm_t A = { out, 0, cap, 0 };
-    emv_asm_t *a = &A;
+    emv_asm_t asm_state = { out, 0, cap, 0 };
+    emv_asm_t *assembler = &asm_state;
 
-    emv_load_cfg(a, cfg);
+    emv_load_cfg(assembler, config);
     E(mips_lw(R_T0, CFG_MUTE_ENT, R_T7));
     E(mips_xor(R_T0, R_T0, R_A0));
     E(mips_sltiu(R_T0, R_T0, 1));                      /* 1 iff this entity is muted */
@@ -544,14 +544,14 @@ static inline int emv_build_events_stub(uint32_t *out, int cap, uint32_t cfg,
     E(mips_sw(R_T1, CFG_MUTED, R_T7));
     E(mips_lui(R_T9, (uint16_t)(original >> 16)));
     E(mips_ori(R_T9, R_T9, (uint16_t)original));
-    E(mips_lui(R_T6, (uint16_t)(ret_stub >> 16)));
-    E(mips_ori(R_T6, R_T6, (uint16_t)ret_stub));
+    E(mips_lui(R_T6, (uint16_t)(return_stub >> 16)));
+    E(mips_ori(R_T6, R_T6, (uint16_t)return_stub));
     E(mips_movn(R_T9, R_T6, R_T0));
     E(mips_jr(R_T9));
     E(MIPS_NOP);
 
-    if (overflow) *overflow = A.overflow;
-    return A.i;
+    if (overflow) *overflow = asm_state.overflow;
+    return asm_state.i;
 }
 
 /* --- the species' query (MONSTER_VTABLE.QUERY), what the AI script's switch_query asks:
@@ -560,14 +560,14 @@ static inline int emv_build_events_stub(uint32_t *out, int cap, uint32_t cfg,
  * yet, runs the species' own query with a0 and a1 as they came. Frame-free and branchless: the
  * table is read whatever the entity, and one jr goes to the original or to the ret stub. ---- */
 static_assert(MHFU_CHARGE_ANSWERS_COUNT == 8, "the stub masks the arg with 7");
-static inline int emv_build_query_stub(uint32_t *out, int cap, uint32_t chg, uint32_t original,
-                                       uint32_t ret_stub, int *overflow)
+static inline int emv_build_query_stub(uint32_t *out, int cap, uint32_t charge, uint32_t original,
+                                       uint32_t return_stub, int *overflow)
 {
-    emv_asm_t A = { out, 0, cap, 0 };
-    emv_asm_t *a = &A;
+    emv_asm_t asm_state = { out, 0, cap, 0 };
+    emv_asm_t *assembler = &asm_state;
 
-    E(mips_lui(R_T7, (uint16_t)(chg >> 16)));
-    E(mips_ori(R_T7, R_T7, (uint16_t)chg));
+    E(mips_lui(R_T7, (uint16_t)(charge >> 16)));
+    E(mips_ori(R_T7, R_T7, (uint16_t)charge));
     E(mips_lw(R_T0, MHFU_CHARGE_ENTITY, R_T7));
     E(mips_xor(R_T1, R_T0, R_A0));
     E(mips_sltiu(R_T1, R_T1, 1));                      /* the entity is the block's */
@@ -584,14 +584,14 @@ static inline int emv_build_query_stub(uint32_t *out, int cap, uint32_t chg, uin
     E(mips_sw(R_T4, MHFU_CHARGE_ASKED, R_T7));
     E(mips_lui(R_T9, (uint16_t)(original >> 16)));
     E(mips_ori(R_T9, R_T9, (uint16_t)original));
-    E(mips_lui(R_T6, (uint16_t)(ret_stub >> 16)));
-    E(mips_ori(R_T6, R_T6, (uint16_t)ret_stub));
+    E(mips_lui(R_T6, (uint16_t)(return_stub >> 16)));
+    E(mips_ori(R_T6, R_T6, (uint16_t)return_stub));
     E(mips_movn(R_T9, R_T6, R_T1));
     E(mips_jr(R_T9));
     E(MIPS_NOP);
 
-    if (overflow) *overflow = A.overflow;
-    return A.i;
+    if (overflow) *overflow = asm_state.overflow;
+    return asm_state.i;
 }
 
 /* the no-op callee the conditional call lands on when it does not fire */

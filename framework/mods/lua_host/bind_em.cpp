@@ -29,51 +29,51 @@ int lb_em_substitute(lua_State *L)
     lua_pushboolean(L, 1);
     return 1;
 }
-static lua_Integer tbl_int(lua_State *L, int idx, const char *k, lua_Integer def)
+static lua_Integer table_int(lua_State *L, int stack_index, const char *name, lua_Integer fallback)
 {
-    lua_getfield(L, idx, k);
-    lua_Integer v = lua_isnil(L, -1) ? def : luaL_checkinteger(L, -1);
+    lua_getfield(L, stack_index, name);
+    lua_Integer value = lua_isnil(L, -1) ? fallback : luaL_checkinteger(L, -1);
     lua_pop(L, 1);
-    return v;
+    return value;
 }
-static lua_Number tbl_num(lua_State *L, int idx, const char *k, lua_Number def)
+static lua_Number table_number(lua_State *L, int stack_index, const char *name, lua_Number fallback)
 {
-    lua_getfield(L, idx, k);
-    lua_Number v = lua_isnil(L, -1) ? def : luaL_checknumber(L, -1);
+    lua_getfield(L, stack_index, name);
+    lua_Number value = lua_isnil(L, -1) ? fallback : luaL_checknumber(L, -1);
     lua_pop(L, 1);
-    return v;
+    return value;
 }
-static int tbl_bool(lua_State *L, int idx, const char *k)
+static int table_bool(lua_State *L, int stack_index, const char *name)
 {
-    lua_getfield(L, idx, k);
-    int v = lua_toboolean(L, -1);
+    lua_getfield(L, stack_index, name);
+    int value = lua_toboolean(L, -1);
     lua_pop(L, 1);
-    return v;
+    return value;
 }
 /* the op names in addresses.toml's order: luaL_checkoption's index + 1 is the op */
-static const char *const k_conds[] = { MHFU_EM_COND_NAMES, 0 };
-static const char *const k_effects[] = { MHFU_EM_EFFECT_NAMES, 0 };
+static const char *const condition_names[] = { MHFU_EM_COND_NAMES, 0 };
+static const char *const effect_names[] = { MHFU_EM_EFFECT_NAMES, 0 };
 
-/* t[key] = { "op", arg, value, ... } at most `max` of them, arg and value default 0 */
-static void tbl_ops(lua_State *L, int idx, const char *key, const char *const *names,
-                    mhfu_em_op_t *out, int max)
+/* t[key] = { "op", arg, value, ... } at most `capacity` of them, arg and value default 0 */
+static void table_ops(lua_State *L, int stack_index, const char *key, const char *const *names,
+                    mhfu_em_op_t *out, int capacity)
 {
-    lua_getfield(L, idx, key);
+    lua_getfield(L, stack_index, key);
     if (!lua_isnil(L, -1)) {
         luaL_checktype(L, -1, LUA_TTABLE);
-        const int n = (int)luaL_len(L, -1);
-        luaL_argcheck(L, n <= max, 2, "too many entries in conds/effects");
-        for (int i = 0; i < n; i++) {
-            lua_rawgeti(L, -1, i + 1);
+        const int count = (int)luaL_len(L, -1);
+        luaL_argcheck(L, count <= capacity, 2, "too many entries in conds/effects");
+        for (int position = 0; position < count; position++) {
+            lua_rawgeti(L, -1, position + 1);
             luaL_checktype(L, -1, LUA_TTABLE);
             lua_rawgeti(L, -1, 1);
-            out[i].op = (uint8_t)(luaL_checkoption(L, -1, NULL, names) + 1);
+            out[position].op = (uint8_t)(luaL_checkoption(L, -1, NULL, names) + 1);
             lua_rawgeti(L, -2, 2);
-            out[i].arg = lua_isnil(L, -1) ? 0 : (uint8_t)luaL_checkinteger(L, -1);
+            out[position].arg = lua_isnil(L, -1) ? 0 : (uint8_t)luaL_checkinteger(L, -1);
             lua_rawgeti(L, -3, 3);
-            const lua_Integer v = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
-            luaL_argcheck(L, v >= -32768 && v <= 32767, 2, "a value past a s16");
-            out[i].value = (int16_t)v;
+            const lua_Integer value = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
+            luaL_argcheck(L, value >= -32768 && value <= 32767, 2, "a value past a s16");
+            out[position].value = (int16_t)value;
             lua_pop(L, 4);
         }
     }
@@ -85,32 +85,32 @@ int lb_em_rule(lua_State *L)
     int slot = (int)luaL_checkinteger(L, 1);
     if (lua_isnoneornil(L, 2)) { mhfu_em_rule(slot, 0); lua_pushboolean(L, 1); return 1; }
     luaL_checktype(L, 2, LUA_TTABLE);
-    mhfu_em_rule_t r = {};
-    r.from_mask  = (uint8_t)tbl_int(L, 2, "from_mask", 0);
-    r.from_sub   = (uint8_t)tbl_int(L, 2, "from_sub", MHFU_EM_SUB_ANY);
-    r.to_main    = (uint8_t)tbl_int(L, 2, "to_main", 0);
-    r.to_sub     = (uint8_t)tbl_int(L, 2, "to_sub", 0);
-    r.mode       = (uint8_t)tbl_int(L, 2, "mode", 0);
-    r.flags      = (uint8_t)((tbl_bool(L, 2, "receding") ? MHFU_EM_RULE_RECEDING : 0)
-                           | (tbl_bool(L, 2, "closing")  ? MHFU_EM_RULE_CLOSING  : 0)
-                           | (tbl_bool(L, 2, "no_play")  ? MHFU_EM_RULE_NO_PLAY  : 0));
-    r.min_frames = (uint32_t)tbl_int(L, 2, "min_frames", 0);
-    r.dist_lo    = (float)tbl_num(L, 2, "dist_lo", 0.0);
-    r.dist_hi    = (float)tbl_num(L, 2, "dist_hi", 1.0e9);
-    r.cooldown   = (uint32_t)tbl_int(L, 2, "cooldown", 0);
-    r.count      = (uint32_t)tbl_int(L, 2, "count", (lua_Integer)MHFU_EM_UNLIMITED);
-    r.from_move  = (uint8_t)(tbl_int(L, 2, "from_move", -1) + 1);
-    r.play_move  = (uint8_t)(tbl_int(L, 2, "play_move", -1) + 1);
+    mhfu_em_rule_t rule = {};
+    rule.from_mask  = (uint8_t)table_int(L, 2, "from_mask", 0);
+    rule.from_sub   = (uint8_t)table_int(L, 2, "from_sub", MHFU_EM_SUB_ANY);
+    rule.to_main    = (uint8_t)table_int(L, 2, "to_main", 0);
+    rule.to_sub     = (uint8_t)table_int(L, 2, "to_sub", 0);
+    rule.mode       = (uint8_t)table_int(L, 2, "mode", 0);
+    rule.flags      = (uint8_t)((table_bool(L, 2, "receding") ? MHFU_EM_RULE_RECEDING : 0)
+                           | (table_bool(L, 2, "closing")  ? MHFU_EM_RULE_CLOSING  : 0)
+                           | (table_bool(L, 2, "no_play")  ? MHFU_EM_RULE_NO_PLAY  : 0));
+    rule.min_frames = (uint32_t)table_int(L, 2, "min_frames", 0);
+    rule.dist_lo    = (float)table_number(L, 2, "dist_lo", 0.0);
+    rule.dist_hi    = (float)table_number(L, 2, "dist_hi", 1.0e9);
+    rule.cooldown   = (uint32_t)table_int(L, 2, "cooldown", 0);
+    rule.count      = (uint32_t)table_int(L, 2, "count", (lua_Integer)MHFU_EM_UNLIMITED);
+    rule.from_move  = (uint8_t)(table_int(L, 2, "from_move", -1) + 1);
+    rule.play_move  = (uint8_t)(table_int(L, 2, "play_move", -1) + 1);
     lua_getfield(L, 2, "on");
-    r.on = lua_isnil(L, -1) ? 0
+    rule.on = lua_isnil(L, -1) ? 0
          : (uint8_t)(luaL_checkoption(L, -1, NULL, mhfu_monster_event_names) + MHFU_MONSTER_NOTICED);
     lua_pop(L, 1);
-    r.part       = (uint8_t)tbl_int(L, 2, "part", MHFU_EM_ANY_PART);
-    r.force      = (uint8_t)tbl_bool(L, 2, "force");
-    r.signal     = (uint8_t)(tbl_int(L, 2, "signal", -1) + 1);
-    tbl_ops(L, 2, "conds", k_conds, r.conds, MHFU_EM_CONDS);
-    tbl_ops(L, 2, "effects", k_effects, r.effects, MHFU_EM_EFFECTS);
-    mhfu_em_rule(slot, &r);
+    rule.part       = (uint8_t)table_int(L, 2, "part", MHFU_EM_ANY_PART);
+    rule.force      = (uint8_t)table_bool(L, 2, "force");
+    rule.signal     = (uint8_t)(table_int(L, 2, "signal", -1) + 1);
+    table_ops(L, 2, "conds", condition_names, rule.conds, MHFU_EM_CONDS);
+    table_ops(L, 2, "effects", effect_names, rule.effects, MHFU_EM_EFFECTS);
+    mhfu_em_rule(slot, &rule);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -122,71 +122,71 @@ int lb_em_clear(lua_State *L)
 }
 int lb_em_status(lua_State *L)
 {
-    mhfu_em_status_t st;
-    mhfu_em_status(&st);
+    mhfu_em_status_t status;
+    mhfu_em_status(&status);
     lua_newtable(L);
 #define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
-    lua_pushboolean(L, (int)st.installed);   lua_setfield(L, -2, "installed");
-    SF_INT("ai_ticks",   st.ai_ticks);
-    SF_INT("act_enters", st.act_enters);
-    SF_INT("last_main",  (st.last_pair >> 8) & 0xFF);
-    SF_INT("last_sub",    st.last_pair & 0xFF);
-    SF_INT("frames",     st.frames);
-    lua_pushnumber(L, st.dist);              lua_setfield(L, -2, "dist");
-    SF_INT("sub_hits",   st.sub_hits);
-    SF_INT("sub_landed", st.sub_landed);
-    SF_INT("sub_last_main", (st.sub_last_in >> 8) & 0xFF);
-    SF_INT("sub_last_sub",   st.sub_last_in & 0xFF);
-    SF_INT("sub_last_mode", (st.sub_last_in >> 16) & 0xFF);
-    SF_INT("brain_fires", st.brain_fires);
-    SF_INT("events_muted", st.events_muted);
-    SF_INT("tip_pairs",  st.tip_pairs);
-    SF_INT("tip_copies", st.tip_copies);
-    SF_INT("cut_waits",  st.cut_waits);
-    SF_INT("broken",     st.broken);
-    SF_INT("sever_pct",  st.sever_pct);
-    SF_INT("gate_refused", st.gate_refused);
-    lua_pushboolean(L, (int)st.natural_rage); lua_setfield(L, -2, "natural_rage");
-    SF_INT("req_pending", st.req_pending);
-    SF_INT("req_done",    st.req_done);
-    SF_INT("req_main",   (st.req_result >> 8) & 0xFF);
-    SF_INT("req_sub",     st.req_result & 0xFF);
-    SF_INT("own_enters",  st.own_enters);
-    if (st.own_last) SF_INT("own_last", st.own_last - 1);
+    lua_pushboolean(L, (int)status.installed);   lua_setfield(L, -2, "installed");
+    SF_INT("ai_ticks",   status.ai_ticks);
+    SF_INT("act_enters", status.act_enters);
+    SF_INT("last_main",  (status.last_pair >> 8) & 0xFF);
+    SF_INT("last_sub",    status.last_pair & 0xFF);
+    SF_INT("frames",     status.frames);
+    lua_pushnumber(L, status.dist);              lua_setfield(L, -2, "dist");
+    SF_INT("sub_hits",   status.sub_hits);
+    SF_INT("sub_landed", status.sub_landed);
+    SF_INT("sub_last_main", (status.sub_last_in >> 8) & 0xFF);
+    SF_INT("sub_last_sub",   status.sub_last_in & 0xFF);
+    SF_INT("sub_last_mode", (status.sub_last_in >> 16) & 0xFF);
+    SF_INT("brain_fires", status.brain_fires);
+    SF_INT("events_muted", status.events_muted);
+    SF_INT("tip_pairs",  status.tip_pairs);
+    SF_INT("tip_copies", status.tip_copies);
+    SF_INT("cut_waits",  status.cut_waits);
+    SF_INT("broken",     status.broken);
+    SF_INT("sever_pct",  status.sever_pct);
+    SF_INT("gate_refused", status.gate_refused);
+    lua_pushboolean(L, (int)status.natural_rage); lua_setfield(L, -2, "natural_rage");
+    SF_INT("req_pending", status.req_pending);
+    SF_INT("req_done",    status.req_done);
+    SF_INT("req_main",   (status.req_result >> 8) & 0xFF);
+    SF_INT("req_sub",     status.req_result & 0xFF);
+    SF_INT("own_enters",  status.own_enters);
+    if (status.own_last) SF_INT("own_last", status.own_last - 1);
     lua_newtable(L);
-    for (int i = 0; i < MHFU_EM_RING; i++) {
+    for (int position = 0; position < MHFU_EM_RING; position++) {
         /* oldest first: the newest entry sits at ring_idx */
-        uint32_t e = st.ring[(st.ring_idx + 1 + i) % MHFU_EM_RING];
+        uint32_t packed = status.ring[(status.ring_idx + 1 + position) % MHFU_EM_RING];
         lua_newtable(L);
-        SF_INT("main", (e >> 8) & 0xFF);
-        SF_INT("sub",   e & 0xFF);
-        SF_INT("mode", (e >> 16) & 0xFF);
-        SF_INT("subst", (e >> 24) & 0xFF);
-        lua_rawseti(L, -2, i + 1);
+        SF_INT("main", (packed >> 8) & 0xFF);
+        SF_INT("sub",   packed & 0xFF);
+        SF_INT("mode", (packed >> 16) & 0xFF);
+        SF_INT("subst", (packed >> 24) & 0xFF);
+        lua_rawseti(L, -2, position + 1);
     }
     lua_setfield(L, -2, "ring");
     lua_newtable(L);
-    for (int i = 0; i < MHFU_EM_RULES; i++) { lua_pushinteger(L, (lua_Integer)st.rule_fired[i]); lua_rawseti(L, -2, i + 1); }
+    for (int position = 0; position < MHFU_EM_RULES; position++) { lua_pushinteger(L, (lua_Integer)status.rule_fired[position]); lua_rawseti(L, -2, position + 1); }
     lua_setfield(L, -2, "rule_fired");
     lua_newtable(L);
-    for (int i = 0; i < MHFU_EM_RULES; i++) { lua_pushinteger(L, (lua_Integer)st.rule_left[i]); lua_rawseti(L, -2, i + 1); }
+    for (int position = 0; position < MHFU_EM_RULES; position++) { lua_pushinteger(L, (lua_Integer)status.rule_left[position]); lua_rawseti(L, -2, position + 1); }
     lua_setfield(L, -2, "rule_left");
     lua_newtable(L);
-    for (int i = 0; i < MHFU_EM_SUBS; i++) { lua_pushinteger(L, (lua_Integer)st.sub_left[i]); lua_rawseti(L, -2, i + 1); }
+    for (int position = 0; position < MHFU_EM_SUBS; position++) { lua_pushinteger(L, (lua_Integer)status.sub_left[position]); lua_rawseti(L, -2, position + 1); }
     lua_setfield(L, -2, "sub_left");
     lua_newtable(L);
-    for (int i = 0; i < MHFU_EM_VARS; i++) { lua_pushinteger(L, st.vars[i]); lua_rawseti(L, -2, i + 1); }
+    for (int position = 0; position < MHFU_EM_VARS; position++) { lua_pushinteger(L, status.vars[position]); lua_rawseti(L, -2, position + 1); }
     lua_setfield(L, -2, "vars");
 #undef SF_INT
     return 1;
 }
 
-/* the board: em_var(k [, v]) reads or sets counter k; em_signal(k) raises signal k */
+/* the board: em_var(variable [, value]) reads or sets a counter; em_signal(variable) raises a signal */
 int lb_em_var(lua_State *L)
 {
-    const int k = (int)luaL_checkinteger(L, 1);
-    if (!lua_isnoneornil(L, 2)) mhfu_em_set_var(k, (int)luaL_checkinteger(L, 2));
-    lua_pushinteger(L, mhfu_em_var(k));
+    const int variable = (int)luaL_checkinteger(L, 1);
+    if (!lua_isnoneornil(L, 2)) mhfu_em_set_var(variable, (int)luaL_checkinteger(L, 2));
+    lua_pushinteger(L, mhfu_em_var(variable));
     return 1;
 }
 
@@ -221,21 +221,21 @@ int lb_em_tip(lua_State *L)
 {
     luaL_checktype(L, 1, LUA_TTABLE);
     uint8_t pairs[MHFU_EM_TIP_MAX][2];
-    int n = (int)luaL_len(L, 1);
-    if (n > MHFU_EM_TIP_MAX) {
+    int count = (int)luaL_len(L, 1);
+    if (count > MHFU_EM_TIP_MAX) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    for (int i = 0; i < n; i++) {
-        lua_rawgeti(L, 1, i + 1);
+    for (int position = 0; position < count; position++) {
+        lua_rawgeti(L, 1, position + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
         lua_rawgeti(L, -1, 1);
         lua_rawgeti(L, -2, 2);
-        pairs[i][0] = (uint8_t)luaL_checkinteger(L, -2);
-        pairs[i][1] = (uint8_t)luaL_checkinteger(L, -1);
+        pairs[position][0] = (uint8_t)luaL_checkinteger(L, -2);
+        pairs[position][1] = (uint8_t)luaL_checkinteger(L, -1);
         lua_pop(L, 3);
     }
-    lua_pushboolean(L, mhfu_em_tip(pairs, n));
+    lua_pushboolean(L, mhfu_em_tip(pairs, count));
     return 1;
 }
 
@@ -270,62 +270,63 @@ int lb_em_playing(lua_State *L)
 
 int lb_em_moves_status(lua_State *L)
 {
-    const volatile mhfu_em_moves_t *r = mhfu_em_moves();
+    const volatile mhfu_em_moves_t *moves = mhfu_em_moves();
     lua_newtable(L);
-    if (!r) return 1;
+    if (!moves) return 1;
 #define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
-    SF_INT("block", (uintptr_t)r);
+    SF_INT("block", (uintptr_t)moves);
     SF_INT("playing", mhfu_em_playing());
-    const volatile mhfu_move_state_t *m = mhfu_move_state();
-    int ours = m && r->tag_slot != MHFU_EM_NO_MOVE && m->started == r->tag_started;
-    SF_INT("last", ours ? (lua_Integer)r->tag_slot : -1);
-    SF_INT("plays", r->plays);
-    SF_INT("chained", r->chained);
-    SF_INT("keys", r->key_top);
-    SF_INT("samples", r->sample_top);
-    SF_INT("turns", r->turn_top);
-    SF_INT("lunges", r->lunge_top);
+    const volatile mhfu_move_state_t *current_move = mhfu_move_state();
+    int ours = current_move && moves->tag_slot != MHFU_EM_NO_MOVE && current_move->started == moves->tag_started;
+    SF_INT("last", ours ? (lua_Integer)moves->tag_slot : -1);
+    SF_INT("plays", moves->plays);
+    SF_INT("chained", moves->chained);
+    SF_INT("keys", moves->key_top);
+    SF_INT("samples", moves->sample_top);
+    SF_INT("turns", moves->turn_top);
+    SF_INT("lunges", moves->lunge_top);
 #undef SF_INT
     return 1;
 }
 
 /* --- fatigue (mhfu/fatigue.h) --- */
 
-/* t[k] as an integer in [lo, hi], def when missing */
-static lua_Integer tbl_in(lua_State *L, int idx, const char *k, lua_Integer def, lua_Integer lo,
-                          lua_Integer hi)
+/* t[k] as an integer in [lo, hi], fallback when missing */
+static lua_Integer table_ranged(lua_State *L, int stack_index, const char *name, lua_Integer fallback, lua_Integer low,
+                          lua_Integer high)
 {
-    const lua_Integer v = tbl_int(L, idx, k, def);
-    if (v < lo || v > hi) luaL_argerror(L, idx, lua_pushfstring(L, "%s is out of range", k));
-    return v;
+    const lua_Integer value = table_int(L, stack_index, name, fallback);
+    if (value < low || value > high)
+        luaL_argerror(L, stack_index, lua_pushfstring(L, "%s is out of range", name));
+    return value;
 }
 
-/* t.pairs = { {main, sub, cost}, ... } at the top of the stack, into c */
-static int fatigue_pairs(lua_State *L, mhfu_fatigue_cfg_t *c)
+/* t.pairs = { {main, sub, cost}, ... } at the top of the stack, into config */
+static int fatigue_pairs(lua_State *L, mhfu_fatigue_cfg_t *config)
 {
-    const int n = (int)luaL_len(L, -1);
-    if (n > MHFU_FATIGUE_PAIRS) return 0;
-    for (int i = 0; i < n; i++) {
-        lua_rawgeti(L, -1, i + 1);
+    const int count = (int)luaL_len(L, -1);
+    if (count > MHFU_FATIGUE_PAIRS) return 0;
+    for (int position = 0; position < count; position++) {
+        lua_rawgeti(L, -1, position + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
         lua_rawgeti(L, -1, 1);
         lua_rawgeti(L, -2, 2);
         lua_rawgeti(L, -3, 3);   /* main, sub, cost at -3, -2, -1 */
-        const lua_Integer m = luaL_checkinteger(L, -3), s = luaL_checkinteger(L, -2);
+        const lua_Integer main_state = luaL_checkinteger(L, -3), sub_state = luaL_checkinteger(L, -2);
         const lua_Integer cost = luaL_checkinteger(L, -1);
-        luaL_argcheck(L, m >= 0 && m <= 255 && s >= 0 && s <= 255, 1, "a pair past a byte");
+        luaL_argcheck(L, main_state >= 0 && main_state <= 255 && sub_state >= 0 && sub_state <= 255, 1, "a pair past a byte");
         luaL_argcheck(L, cost >= -32768 && cost <= 32767, 1, "a cost past a s16");
-        c->pairs[i].main = (uint8_t)m;
-        c->pairs[i].sub = (uint8_t)s;
-        c->pairs[i].cost = (int16_t)cost;
+        config->pairs[position].main = (uint8_t)main_state;
+        config->pairs[position].sub = (uint8_t)sub_state;
+        config->pairs[position].cost = (int16_t)cost;
         lua_pop(L, 4);
     }
-    c->pair_count = (uint16_t)n;
+    config->pair_count = (uint16_t)count;
     return 1;
 }
 
-/* t.own = { [slot] = cost }, a table at the top of the stack, into c */
-static void fatigue_own(lua_State *L, mhfu_fatigue_cfg_t *c)
+/* t.own = { [slot] = cost }, a table at the top of the stack, into config */
+static void fatigue_own(lua_State *L, mhfu_fatigue_cfg_t *config)
 {
     lua_pushnil(L);
     while (lua_next(L, -2)) {
@@ -333,7 +334,7 @@ static void fatigue_own(lua_State *L, mhfu_fatigue_cfg_t *c)
         const lua_Integer slot = lua_tointeger(L, -2), cost = luaL_checkinteger(L, -1);
         luaL_argcheck(L, slot >= 0 && slot < MHFU_FATIGUE_OWN, 1, "an own slot past the registry");
         luaL_argcheck(L, cost >= -32768 && cost <= 32767, 1, "a cost past a s16");
-        c->own[slot] = (int16_t)cost;
+        config->own[slot] = (int16_t)cost;
         lua_pop(L, 1);
     }
 }
@@ -345,100 +346,100 @@ int lb_em_fatigue(lua_State *L)
         return 1;
     }
     luaL_checktype(L, 1, LUA_TTABLE);
-    mhfu_fatigue_cfg_t c = {};
-    c.max = (int32_t)tbl_in(L, 1, "max", 1000, 1, MHFU_FATIGUE_MAX);
-    c.refill = (int32_t)tbl_in(L, 1, "refill", c.max / 2 > 0 ? c.max / 2 : 1, 1, c.max);
-    c.tired_frames = (uint32_t)tbl_in(L, 1, "tired", 2250, 1, 0x7FFFFFFF);
-    c.low_hp_pct = (uint8_t)tbl_in(L, 1, "low_hp", 0, 0, 100);
-    c.calm = (uint8_t)tbl_bool(L, 1, "calm");
-    c.starts[0] = c.starts[1] = c.max;
+    mhfu_fatigue_cfg_t config = {};
+    config.max = (int32_t)table_ranged(L, 1, "max", 1000, 1, MHFU_FATIGUE_MAX);
+    config.refill = (int32_t)table_ranged(L, 1, "refill", config.max / 2 > 0 ? config.max / 2 : 1, 1, config.max);
+    config.tired_frames = (uint32_t)table_ranged(L, 1, "tired", 2250, 1, 0x7FFFFFFF);
+    config.low_hp_pct = (uint8_t)table_ranged(L, 1, "low_hp", 0, 0, 100);
+    config.calm = (uint8_t)table_bool(L, 1, "calm");
+    config.starts[0] = config.starts[1] = config.max;
     if (lua_getfield(L, 1, "starts") == LUA_TTABLE) {
         lua_rawgeti(L, -1, 1);
-        c.starts[0] = c.starts[1] = lua_isnil(L, -1) ? c.max : (int32_t)luaL_checkinteger(L, -1);
+        config.starts[0] = config.starts[1] = lua_isnil(L, -1) ? config.max : (int32_t)luaL_checkinteger(L, -1);
         lua_pop(L, 1);
         lua_rawgeti(L, -1, 2);
-        if (!lua_isnil(L, -1)) c.starts[1] = (int32_t)luaL_checkinteger(L, -1);
+        if (!lua_isnil(L, -1)) config.starts[1] = (int32_t)luaL_checkinteger(L, -1);
         lua_pop(L, 1);
     }
     lua_pop(L, 1);
     int fits = 1;
-    if (lua_getfield(L, 1, "pairs") == LUA_TTABLE) fits = fatigue_pairs(L, &c);
+    if (lua_getfield(L, 1, "pairs") == LUA_TTABLE) fits = fatigue_pairs(L, &config);
     lua_pop(L, 1);
-    if (lua_getfield(L, 1, "own") == LUA_TTABLE) fatigue_own(L, &c);
+    if (lua_getfield(L, 1, "own") == LUA_TTABLE) fatigue_own(L, &config);
     lua_pop(L, 1);
-    lua_pushboolean(L, fits && mhfu_em_fatigue(&c));
+    lua_pushboolean(L, fits && mhfu_em_fatigue(&config));
     return 1;
 }
 
 int lb_em_fatigue_status(lua_State *L)
 {
-    mhfu_fatigue_status_t st;
-    mhfu_em_fatigue_status(&st);
+    mhfu_fatigue_status_t status;
+    mhfu_em_fatigue_status(&status);
     lua_newtable(L);
 #define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
-    lua_pushboolean(L, (int)st.armed);  lua_setfield(L, -2, "armed");
-    lua_pushboolean(L, (int)st.tired);  lua_setfield(L, -2, "tired");
-    SF_INT("stamina", st.stamina);
-    SF_INT("left",    st.left);
-    SF_INT("charges", st.charges);
-    SF_INT("spells",  st.spells);
-    SF_INT("gauge",   st.gauge);
+    lua_pushboolean(L, (int)status.armed);  lua_setfield(L, -2, "armed");
+    lua_pushboolean(L, (int)status.tired);  lua_setfield(L, -2, "tired");
+    SF_INT("stamina", status.stamina);
+    SF_INT("left",    status.left);
+    SF_INT("charges", status.charges);
+    SF_INT("spells",  status.spells);
+    SF_INT("gauge",   status.gauge);
 #undef SF_INT
     return 1;
 }
 
 /* --- charge (mhfu/charge.h) --- */
 
-/* t.ups = { [slot] = { g95, g75, g40, glow } }, a table at the top of the stack, into c: the ups
+/* t.ups = { [slot] = { g95, g75, g40, glow } }, a table place the top of the stack, into config: the ups
  * by slot, so the same table is always the same settings. 0 when there are too many. */
-static int charge_ups(lua_State *L, mhfu_charge_cfg_t *c)
+static int charge_ups(lua_State *L, mhfu_charge_cfg_t *config)
 {
-    int n = 0;
+    int count = 0;
     lua_pushnil(L);
     while (lua_next(L, -2)) {
         luaL_argcheck(L, lua_isinteger(L, -2), 1, "ups is keyed by slot");
         luaL_argcheck(L, lua_istable(L, -1), 1, "an up is { g95, g75, g40, glow }");
-        if (n >= MHFU_CHARGE_MAX_UPS) {
+        if (count >= MHFU_CHARGE_MAX_UPS) {
             lua_pop(L, 2);
             return 0;
         }
         const lua_Integer slot = lua_tointeger(L, -2);
         luaL_argcheck(L, slot >= 0 && slot < MHFU_EM_MOVES, 1, "an up slot past the registry");
-        mhfu_charge_up_t u = {};
-        u.slot = (uint8_t)slot;
-        for (int b = 0; b < 4; b++) {
-            lua_rawgeti(L, -1, b + 1);
-            const lua_Integer v = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
-            luaL_argcheck(L, v >= -32768 && v <= 32767, 1, "a gain past a s16");
-            u.gain[b] = (int16_t)v;
+        mhfu_charge_up_t charge_up = {};
+        charge_up.slot = (uint8_t)slot;
+        for (int gain_index = 0; gain_index < 4; gain_index++) {
+            lua_rawgeti(L, -1, gain_index + 1);
+            const lua_Integer value = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
+            luaL_argcheck(L, value >= -32768 && value <= 32767, 1, "a gain past a s16");
+            charge_up.gain[gain_index] = (int16_t)value;
             lua_pop(L, 1);
         }
-        int at = n++;
-        for (; at > 0 && c->ups[at - 1].slot > u.slot; at--) c->ups[at] = c->ups[at - 1];
-        c->ups[at] = u;
+        int place = count++;
+        for (; place > 0 && config->ups[place - 1].slot > charge_up.slot; place--) config->ups[place] = config->ups[place - 1];
+        config->ups[place] = charge_up;
         lua_pop(L, 1);
     }
-    c->up_count = (uint8_t)n;
+    config->up_count = (uint8_t)count;
     return 1;
 }
 
-/* t.discharge = { {main, sub}, ... } at the top of the stack, into c */
-static int charge_pairs(lua_State *L, mhfu_charge_cfg_t *c)
+/* t.discharge = { {main, sub}, ... } at the top of the stack, into config */
+static int charge_pairs(lua_State *L, mhfu_charge_cfg_t *config)
 {
-    const int n = (int)luaL_len(L, -1);
-    if (n > MHFU_CHARGE_MAX_PAIRS) return 0;
-    for (int i = 0; i < n; i++) {
-        lua_rawgeti(L, -1, i + 1);
+    const int count = (int)luaL_len(L, -1);
+    if (count > MHFU_CHARGE_MAX_PAIRS) return 0;
+    for (int position = 0; position < count; position++) {
+        lua_rawgeti(L, -1, position + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
         lua_rawgeti(L, -1, 1);
         lua_rawgeti(L, -2, 2);   /* main, sub at -2, -1 */
-        const lua_Integer m = luaL_checkinteger(L, -2), s = luaL_checkinteger(L, -1);
-        luaL_argcheck(L, m >= 0 && m <= 255 && s >= 0 && s <= 255, 1, "a pair past a byte");
-        c->pairs[i].main = (uint8_t)m;
-        c->pairs[i].sub = (uint8_t)s;
+        const lua_Integer main_state = luaL_checkinteger(L, -2), sub_state = luaL_checkinteger(L, -1);
+        luaL_argcheck(L, main_state >= 0 && main_state <= 255 && sub_state >= 0 && sub_state <= 255, 1, "a pair past a byte");
+        config->pairs[position].main = (uint8_t)main_state;
+        config->pairs[position].sub = (uint8_t)sub_state;
         lua_pop(L, 3);
     }
-    c->pair_count = (uint8_t)n;
+    config->pair_count = (uint8_t)count;
     return 1;
 }
 
@@ -449,37 +450,37 @@ int lb_em_charge(lua_State *L)
         return 1;
     }
     luaL_checktype(L, 1, LUA_TTABLE);
-    mhfu_charge_cfg_t c = {};
-    c.transform = (uint8_t)tbl_in(L, 1, "transform", MHFU_CHARGE_NO_SLOT, 0, 255);
-    c.chip_gauge = (int16_t)tbl_in(L, 1, "chip_gauge", 0, -32768, 32767);
-    c.chip_durability = (int16_t)tbl_in(L, 1, "chip_durability", 0, -32768, 32767);
-    c.cooldown_up = (uint16_t)tbl_in(L, 1, "cooldown_up", 420, 0, 65535);
-    c.cooldown_out = (uint16_t)tbl_in(L, 1, "cooldown_out", 900, 0, 65535);
+    mhfu_charge_cfg_t config = {};
+    config.transform = (uint8_t)table_ranged(L, 1, "transform", MHFU_CHARGE_NO_SLOT, 0, 255);
+    config.chip_gauge = (int16_t)table_ranged(L, 1, "chip_gauge", 0, -32768, 32767);
+    config.chip_durability = (int16_t)table_ranged(L, 1, "chip_durability", 0, -32768, 32767);
+    config.cooldown_up = (uint16_t)table_ranged(L, 1, "cooldown_up", 420, 0, 65535);
+    config.cooldown_out = (uint16_t)table_ranged(L, 1, "cooldown_out", 900, 0, 65535);
     int fits = 1;
-    if (lua_getfield(L, 1, "ups") == LUA_TTABLE) fits = charge_ups(L, &c);
+    if (lua_getfield(L, 1, "ups") == LUA_TTABLE) fits = charge_ups(L, &config);
     lua_pop(L, 1);
-    if (fits && lua_getfield(L, 1, "discharge") == LUA_TTABLE) fits = charge_pairs(L, &c);
+    if (fits && lua_getfield(L, 1, "discharge") == LUA_TTABLE) fits = charge_pairs(L, &config);
     lua_pop(L, 1);
-    lua_pushboolean(L, fits && mhfu_em_charge(&c));
+    lua_pushboolean(L, fits && mhfu_em_charge(&config));
     return 1;
 }
 
 int lb_em_charge_status(lua_State *L)
 {
-    mhfu_charge_status_t st;
-    mhfu_em_charge_status(&st);
+    mhfu_charge_status_t status;
+    mhfu_em_charge_status(&status);
     lua_newtable(L);
 #define SF_INT(name, v) do { lua_pushinteger(L, (lua_Integer)(v)); lua_setfield(L, -2, name); } while (0)
-    lua_pushboolean(L, (int)st.armed);    lua_setfield(L, -2, "armed");
-    lua_pushboolean(L, (int)st.charged);  lua_setfield(L, -2, "charged");
-    SF_INT("gauge",      st.gauge);
-    SF_INT("durability", st.durability);
-    SF_INT("cooldown",   st.cooldown);
-    SF_INT("ups",        st.up_starts);
-    SF_INT("transforms", st.transforms);
-    SF_INT("discharges", st.discharges);
-    SF_INT("hits",       st.hits);
-    SF_INT("asked",      st.asked);
+    lua_pushboolean(L, (int)status.armed);    lua_setfield(L, -2, "armed");
+    lua_pushboolean(L, (int)status.charged);  lua_setfield(L, -2, "charged");
+    SF_INT("gauge",      status.gauge);
+    SF_INT("durability", status.durability);
+    SF_INT("cooldown",   status.cooldown);
+    SF_INT("ups",        status.up_starts);
+    SF_INT("transforms", status.transforms);
+    SF_INT("discharges", status.discharges);
+    SF_INT("hits",       status.hits);
+    SF_INT("asked",      status.asked);
 #undef SF_INT
     return 1;
 }

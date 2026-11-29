@@ -10,5 +10,5 @@ extern "C" {
 void reg_host_reset(void) { memset(&g_w, 0, sizeof(g_w)); }
 void reg_host_forget(void) { watch_forget(&g_w); }
 void reg_host_begin(void) { watch_begin(&g_w); }
-int reg_host_spawned(int slot, uint32_t cur) { return watch_spawned(&g_w, slot, cur); }
+int reg_host_spawned(int slot, uint32_t current) { return watch_spawned(&g_w, slot, current); }
 }

@@ -17,6 +17,7 @@ dev = [
     "mhp-formats[iso]",
     "unicorn>=2.1.4",
     "pylint>=4.1",
+    "clang-tidy>=23.1",
 ]
 # the studio's Qt tests; CI leaves it out (no display, no Qt system libraries there)
 qt = ["pytest-qt>=4.5"]

@@ -83,10 +83,10 @@ typedef struct {
     int32_t  gauge;
 } mhfu_fatigue_status_t;
 
-/* Arms the helper with cfg (copied), for the board's monster from its next AI step; NULL turns it
- * off, as the quest's end and mhfu_em_clear do. 1 when it took effect; 0 for a cfg it refuses
+/* Arms the helper with config (copied), for the board's monster from its next AI step; NULL turns it
+ * off, as the quest's end and mhfu_em_clear do. 1 when it took effect; 0 for a config it refuses
  * (logged), or before the framework's init. */
-int  mhfu_em_fatigue(const mhfu_fatigue_cfg_t *cfg);
+int  mhfu_em_fatigue(const mhfu_fatigue_cfg_t *config);
 
 void mhfu_em_fatigue_status(mhfu_fatigue_status_t *out);
 

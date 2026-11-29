@@ -60,22 +60,22 @@ typedef struct {
 
 extern inject_entry_t mhfu_inject_tab[MHFU_INJECT_MAX];
 
-/* A relocate entry's grown PAC now sits in [buf, buf + cap): the one place that marks it
+/* A relocate entry's grown PAC now sits in [address, address + cap): the one place that marks it
  * ready and hands its skeleton to the joint fix. inject.cpp. */
-void mhfu_inject_relocate_ready(inject_entry_t *e, uint32_t buf, uint32_t cap, uint32_t size);
+void mhfu_inject_relocate_ready(inject_entry_t *entry, uint32_t address, uint32_t cap, uint32_t size);
 /* The block under a relocate entry is gone (volatile unlocked): forget it. inject.cpp. */
-void mhfu_inject_relocate_drop(inject_entry_t *e);
+void mhfu_inject_relocate_drop(inject_entry_t *entry);
 
 /* Where xram is, picked once by mhfu_xram_init. */
 enum { XRAM_UNDECIDED = 0, XRAM_RAW, XRAM_VOLATILE };
 extern int mhfu_xram_mode;
 
 /* 16-byte-aligned bump allocation from xram; 0 when exhausted or the lock is busy. */
-uint32_t mhfu_xram_alloc(uint32_t n);
+uint32_t mhfu_xram_alloc(uint32_t bytes);
 
-/* Reads path into the xram block *buf, allocating one when it is missing or too small;
+/* Reads path into the xram block *address_ptr, allocating one when it is missing or too small;
  * the file's size, 0 on failure. */
-uint32_t mhfu_xram_read(const char *path, uint32_t *buf, uint32_t *cap);
+uint32_t mhfu_xram_read(const char *path, uint32_t *address_ptr, uint32_t *cap);
 
 /* path read into a block of its own for good, in the RAW window only: its address and *size, 0
  * when unreadable, out of room or in any other mode, whose volatile partition is only lent for a
@@ -88,9 +88,9 @@ uint32_t mhfu_xram_stage_file(const char *path, uint32_t *size);
  * Works in every mode and never touches volatile or the raw window. */
 uint32_t mhfu_xram_stage_part(const char *path, uint32_t budget, uint32_t *size, uint32_t *taken);
 
-/* The first min(n, size) bytes of path into dst: how many, 0 when unreadable or under 0x40 bytes.
+/* The first min(length, size) bytes of path into dst: how many, 0 when unreadable or under 0x40 bytes.
  * Stages nothing. */
-uint32_t mhfu_xram_peek(const char *path, void *dst, uint32_t n);
+uint32_t mhfu_xram_peek(const char *path, void *dst, uint32_t length);
 
 /* Appends a line to ms0:/PSP/mhfu_brute_debug.txt; skipped while ms0 I/O is unsafe. */
 void mhfu_xram_log(const char *fmt, ...);

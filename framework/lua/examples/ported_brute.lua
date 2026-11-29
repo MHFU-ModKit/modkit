@@ -34,11 +34,11 @@ port.mod("ported_brute", function(P)
   }
 
   local here = false
-  brute:brain(function(s)
-    if s.same_section == here then return end
-    here = s.same_section
+  brute:brain(function(state)
+    if state.same_section == here then return end
+    here = state.same_section
     if here then
-      P.log("[ported_brute] in your section, %d units away", math.floor(s.dist))
+      P.log("[ported_brute] in your section, %d units away", math.floor(state.dist))
     else
       P.log("[ported_brute] left your section")
     end

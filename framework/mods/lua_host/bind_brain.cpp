@@ -21,28 +21,28 @@ int lb_brain_install(lua_State *L)
 
 int lb_brain_status(lua_State *L)
 {
-    mhfu_brain_status_t st;
-    if (!mhfu_brain_status((int)luaL_checkinteger(L, 1), &st)) {
+    mhfu_brain_status_t status;
+    if (!mhfu_brain_status((int)luaL_checkinteger(L, 1), &status)) {
         lua_pushnil(L);
         return 1;
     }
     lua_createtable(L, 0, 6);
-    lua_pushinteger(L, (lua_Integer)st.id);
+    lua_pushinteger(L, (lua_Integer)status.id);
     lua_setfield(L, -2, "id");
-    lua_pushinteger(L, (lua_Integer)st.image);
+    lua_pushinteger(L, (lua_Integer)status.image);
     lua_setfield(L, -2, "image");
-    lua_pushinteger(L, (lua_Integer)st.size);
+    lua_pushinteger(L, (lua_Integer)status.size);
     lua_setfield(L, -2, "size");
-    lua_pushinteger(L, (lua_Integer)st.headers);
+    lua_pushinteger(L, (lua_Integer)status.headers);
     lua_setfield(L, -2, "headers");
-    lua_pushinteger(L, (lua_Integer)st.patched);
+    lua_pushinteger(L, (lua_Integer)status.patched);
     lua_setfield(L, -2, "patched");
     lua_createtable(L, MHFU_SCRIPT_HEADERS_COUNT, 0);
-    int n = 0;
-    for (int k = 0; k < MHFU_SCRIPT_HEADERS_COUNT; k++) {
-        if (!(st.words & (1u << k))) continue;
-        lua_pushinteger(L, k);
-        lua_rawseti(L, -2, ++n);
+    int map_count = 0;
+    for (int header = 0; header < MHFU_SCRIPT_HEADERS_COUNT; header++) {
+        if (!(status.words & (1u << header))) continue;
+        lua_pushinteger(L, header);
+        lua_rawseti(L, -2, ++map_count);
     }
     lua_setfield(L, -2, "maps");
     return 1;

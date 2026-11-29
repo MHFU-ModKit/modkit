@@ -18,28 +18,28 @@ static char     g_early[EARLY_CAP];
 static unsigned g_early_n;
 static unsigned g_early_dropped;
 
-static void stash(const char *line, int n)
+static void stash(const char *line, int length)
 {
-    if (g_early_n + (unsigned)n + 1u >= EARLY_CAP) { g_early_dropped++; return; }
-    memcpy(g_early + g_early_n, line, (size_t)n);
-    g_early_n += (unsigned)n;
+    if (g_early_n + (unsigned)length + 1u >= EARLY_CAP) { g_early_dropped++; return; }
+    memcpy(g_early + g_early_n, line, (size_t)length);
+    g_early_n += (unsigned)length;
     g_early[g_early_n++] = '\n';
 }
 
 static void flush_early(void)
 {
     if (!g_early_n) return;
-    unsigned n = g_early_n, dropped = g_early_dropped;
+    unsigned held = g_early_n, dropped = g_early_dropped;
     g_early_n = 0;                       /* before the writes: they re-enter */
     g_early_dropped = 0;
-    static const char hdr[] = "--- held until ms0 was safe ---\n";
-    sceIoWrite(g_log_fd, hdr, sizeof(hdr) - 1);
-    sceIoWrite(g_log_fd, g_early, n);
+    static const char header[] = "--- held until ms0 was safe ---\n";
+    sceIoWrite(g_log_fd, header, sizeof(header) - 1);
+    sceIoWrite(g_log_fd, g_early, held);
     if (dropped) {
         char tail[80];
-        int k = snprintf(tail, sizeof(tail), "--- %u more held line(s) did not fit ---\n",
+        int written = snprintf(tail, sizeof(tail), "--- %u more held line(s) did not fit ---\n",
                          dropped);
-        if (k > 0) sceIoWrite(g_log_fd, tail, (size_t)k);
+        if (written > 0) sceIoWrite(g_log_fd, tail, (size_t)written);
     }
 }
 
@@ -55,21 +55,21 @@ static int open_log(void)
 
 extern "C" void mhfu_log(const char *fmt, ...)
 {
-    char buf[256];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n <= 0) return;
-    if (n > (int)sizeof(buf) - 1) n = (int)sizeof(buf) - 1;
+    char line[256];
+    va_list args;
+    va_start(args, fmt);
+    int length = vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    if (length <= 0) return;
+    if (length > (int)sizeof(line) - 1) length = (int)sizeof(line) - 1;
 
     /* No ms0 access at all outside gameplay: the savedata utility shares the non-reentrant
      * Memory Stick driver, and writing during a load or save freezes the PSP. */
-    if (!mhfu_world_ms0_io_safe()) { stash(buf, n); return; }
+    if (!mhfu_world_ms0_io_safe()) { stash(line, length); return; }
 
     if (open_log()) {
         flush_early();
-        sceIoWrite(g_log_fd, buf, (size_t)n);
+        sceIoWrite(g_log_fd, line, (size_t)length);
         sceIoWrite(g_log_fd, "\n", 1);
     }
 }
