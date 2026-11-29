@@ -93,7 +93,7 @@ class Curve:
     bone: str
     prop: str
     index: int
-    co: Floats
+    coords: Floats
     left: Floats
     right: Floats
     interpolation: Sequence[str] = field(default=())
@@ -105,7 +105,7 @@ class Curve:
 
 
 def points(keys: Sequence[Keyframe], step: float, offset: float = 0.0) -> tuple[Floats, ...]:
-    """`(co, left, right)` for engine keys, in Blender's units (`raw * step - offset`).
+    """`(coords, left, right)` for engine keys, in Blender's units (`raw * step - offset`).
 
     A handle sits a third of the way to the neighbouring key, or one frame out where there is
     none; its y comes from its x as Blender stores it, so the slope reads back exactly."""
@@ -223,7 +223,7 @@ def to_clip(
         channel_target = target(bit)
         offset = _offset(channel_target, bind_local, joint)
         by_track[track_of[joint]][bit] = keyframes(
-            curve.co, curve.left, curve.right, channel_target.step, offset, curve.interpolation
+            curve.coords, curve.left, curve.right, channel_target.step, offset, curve.interpolation
         )
     native = [] if base is None else list(base.tracks)
     tracks = native + [Track() for _ in range(width - len(native))]

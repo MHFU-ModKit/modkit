@@ -213,7 +213,7 @@ def _geometry(
             continue
         geo = _split(group_index, edit, notes)
         _bounds(geo, out.scale_of(group_index), group_index)
-        same = len(geo.positions) == groups[group_index].n_vertices and np.array_equal(
+        same = len(geo.positions) == groups[group_index].vertex_count and np.array_equal(
             geo.triangles, groups[group_index].triangles
         )
         if not (same and _in_place(out, group_index, geo, palettes[group_index])):

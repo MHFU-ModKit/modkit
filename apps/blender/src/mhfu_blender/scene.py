@@ -176,7 +176,8 @@ def _actions(owner: Any, model: Model, names: Sequence[str]) -> None:
         for curve in found:
             if curve.prop not in (curves.ROTATION, curves.LOCATION):
                 extra.setdefault(
-                    (curve.bone, curve.prop), float(curve.co[0, 1]) if len(curve.co) else 0.0
+                    (curve.bone, curve.prop),
+                    float(curve.coords[0, 1]) if len(curve.coords) else 0.0,
                 )
         animation.write(action, owner, found)
         slots[str(clip.slot)] = action

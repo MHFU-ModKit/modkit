@@ -40,20 +40,22 @@ def held(write: ModuleType, model: Model) -> dict[int, Any]:
             ]
             for joints, weights in zip(skin.joints, skin.weights, strict=True)
         ]
-        normals = np.zeros((group.n_vertices, 3)) if group.normals is None else group.normals
+        normals = np.zeros((group.vertex_count, 3)) if group.normals is None else group.normals
         length = np.linalg.norm(normals, axis=1, keepdims=True)
         normals = normals / np.where(length > 0, length, 1.0)
         uvs = None if group.uvs is None else group.uvs[group.triangles]
-        turned = np.zeros(group.n_vertices, dtype=bool)
+        turned = np.zeros(group.vertex_count, dtype=bool)
         out[group.index] = write.Geometry(
             group.positions.copy(), group.triangles.copy(), normals, turned, uvs, influences
         )
     return out
 
 
-def export(write: ModuleType, model: Model, groups: dict[int, Any] | None = None, **kw: Any) -> Any:
-    clips = kw.pop("clips", {clip.slot: clip.source for clip in model.clips})
-    skeleton = kw.pop("skeleton", model.skeleton)
+def export(
+    write: ModuleType, model: Model, groups: dict[int, Any] | None = None, **kwargs: Any
+) -> Any:
+    clips = kwargs.pop("clips", {clip.slot: clip.source for clip in model.clips})
+    skeleton = kwargs.pop("skeleton", model.skeleton)
     return write.write(model, skeleton, held(write, model) if groups is None else groups, clips)
 
 
@@ -130,8 +132,8 @@ def test_added_geometry(write: ModuleType, model: Model) -> None:
     assert out.rebuilt == [1] and len(out.pac) > len(model.pac or b"")
     assert len(out.pac) % write.PAD == 0
     back = Model.from_bytes(out.pac, "back")
-    assert [group.n_vertices for group in back.groups] == [3, 5, 4]
-    assert [group.n_faces for group in back.groups] == [1, 3, 2]
+    assert [group.vertex_count for group in back.groups] == [3, 5, 4]
+    assert [group.face_count for group in back.groups] == [1, 3, 2]
     assert np.allclose(back.groups[1].positions, geo.positions, atol=256 / 32768)
     raw = Pac.from_bytes(out.pac).entries[1]
     meshes, groups_at = (
@@ -148,7 +150,7 @@ def test_seam_splits(write: ModuleType, model: Model) -> None:
     out = export(write, model, groups)
     assert out.rebuilt == [1] and out.notes == ["group 1: 1 vertices split along UV seams"]
     back = Model.from_bytes(out.pac, "back").groups[1]
-    assert (back.n_vertices, back.n_faces) == (5, 2)
+    assert (back.vertex_count, back.face_count) == (5, 2)
     assert back.uvs is not None
     corner = {
         tuple(back.uvs[vertex])
@@ -162,7 +164,7 @@ def test_missing_group_draws_nothing(write: ModuleType, model: Model) -> None:
     del groups[0]
     out = export(write, model, groups)
     assert len(out.pac) == len(model.pac or b"") and "draw nothing" in out.notes[0]
-    assert Model.from_bytes(out.pac, "back").groups[0].n_faces == 0
+    assert Model.from_bytes(out.pac, "back").groups[0].face_count == 0
 
 
 def test_refused(write: ModuleType, model: Model) -> None:
@@ -217,7 +219,7 @@ def test_donor(write: ModuleType, donor: bytes) -> None:
     assert len(out.pac) % write.PAD == 0 and "manifest" in out.notes[0]
     back = Model.from_bytes(out.pac, "back")
     assert back.game == "mhfu" and back.clips == []
-    assert [group.n_vertices for group in back.groups] == [4] and back.groups[0].n_faces == 2
+    assert [group.vertex_count for group in back.groups] == [4] and back.groups[0].face_count == 2
     assert np.allclose(back.groups[0].positions, model.groups[0].positions)
     with pytest.raises(write.ExportError, match="port"):
         write.place(out.pac, model)
