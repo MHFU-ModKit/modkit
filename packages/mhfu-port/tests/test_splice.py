@@ -254,7 +254,7 @@ def test_a_wide_random_names_what_it_raises():
     nodes, translator = wide([1] * 3 + [29] * 3 + [1] * 8 + [3])
     assert ("info", "P3_WEIGHT") in found(translator) and ("info", "P3_SPLIT") in found(translator)
     assert all(
-        "random weight 1 is raised" in finding.text
+        "random weight 1 is raised" in finding.message
         for finding in translator.findings
         if finding.code == "P3_WEIGHT"
     )
@@ -404,8 +404,8 @@ def test_global_540_names_the_arms_it_drops():
     got, translator = translate(base_0=blk("switch_global_540", arms=arms))
     assert got == ["enter 1 2 0"] and found(translator) == [("warning", "P3_FOLDED")]
     assert (
-        "case 1 (1 instructions" in translator.findings[0].text
-        and "default" in translator.findings[0].text
+        "case 1 (1 instructions" in translator.findings[0].message
+        and "default" in translator.findings[0].message
     )
 
 
@@ -459,7 +459,7 @@ def test_any_other_query_is_answer_0(arg, charge):
     arms = [case(0, enter(2, 3)), case(1, enter(2, 4)), other(enter(7, 5))]
     got, translator = translate(spec(charge=charge), base_0=blk("switch_query", arg, arms=arms))
     assert got == ["enter 1 2 0"] and found(translator) == [("warning", "P3_FOLDED")]
-    text = translator.findings[0].text
+    text = translator.findings[0].message
     assert f"switch_query {arg} taken as answer 0" in text
     assert "case 1 (1 instructions, first enter 2 4), default (1 instructions" in text
     assert "case 0" not in text
@@ -581,14 +581,14 @@ def test_a_when_the_helper_answers_is_ignored():
         ("warning", "P3_WHEN_IGNORED"),
         ("warning", "P3_WHEN_IGNORED"),
     ]
-    assert [finding.text.split()[0] for finding in splice_result.findings] == [
+    assert [finding.message.split()[0] for finding in splice_result.findings] == [
         "when.if_tired",
         "when.if_stamina_low",
     ]
     late = blk("if_stamina_low", 3, head=enter(2, 3), arms=[other(enter(2, 4))])
     splice_result = splice.splice(donor(base_0=f"{TIRED} {late}"), host(), brain_spec)
     assert [
-        finding.text.split()[0]
+        finding.message.split()[0]
         for finding in splice_result.findings
         if finding.code == "P3_WHEN_IGNORED"
     ] == ["when.if_tired"]
@@ -616,7 +616,8 @@ def test_fatigue_wants_the_host_to_leave_gauge_a(op_):
         ("error", "P3_FATIGUE_HOST")
     ]
     assert (
-        op_ in splice_result.findings[0].text and "outside base_3" in splice_result.findings[0].text
+        op_ in splice_result.findings[0].message
+        and "outside base_3" in splice_result.findings[0].message
     )
     splice_result = splice.splice(donor(base_0=enter(2, 3)), host_using(use), spec(pairs=ONE))
     assert not splice_result.findings
@@ -635,7 +636,7 @@ def test_fatigue_wants_a_species_that_does_not_drain_gauge_a(monkeypatch):
     assert [(finding.level, finding.code) for finding in splice_result.findings] == [
         ("error", "P3_FATIGUE_HOST")
     ]
-    assert "GAUGE_A_LATCH 2x" in splice_result.findings[0].text
+    assert "GAUGE_A_LATCH 2x" in splice_result.findings[0].message
     assert not splice.splice(lifted, host(), brain_spec).findings
     other_spec = spec(pairs=ONE)
     assert not splice.splice(lifted, host(), other_spec, overlay=object()).findings  # type: ignore[arg-type]
@@ -718,7 +719,7 @@ def test_an_own_move_with_no_slot(slots):
         spec(pairs=SLAM), slots=slots, base_0=f"{enter(2, 3)} {enter(7, 13)}"
     )
     assert got == ["enter 1 2 0"] and found(translator) == [("error", "P3_OWN_MISSING")]
-    assert "7,13" in translator.findings[0].text and "slam" in translator.findings[0].text
+    assert "7,13" in translator.findings[0].message and "slam" in translator.findings[0].message
     assert dict(translator.uses) == {((2, 3), (1, 2)): 1}
 
 
@@ -866,7 +867,9 @@ def test_a_picker_with_a_variant_that_has_no_slot_is_an_error():
     got, translator = translate(
         spec(pairs={"7,13": "turn"}), slots={"a": 1, "b": 2}, picks=TURN, base_0=enter(7, 13)
     )
-    assert found(translator) == [("error", "P3_OWN_MISSING")] and "c" in translator.findings[0].text
+    assert (
+        found(translator) == [("error", "P3_OWN_MISSING")] and "c" in translator.findings[0].message
+    )
 
 
 # ---- the call history
@@ -1122,7 +1125,7 @@ def test_history_is_the_first_free_variable():
     _, translator = reads(spec(), survey_of())
     assert translator.var == 2 and found(translator) == [("info", "P3_HISTORY")]
     assert lines(translator.routines["p3_call_1"])[:2] == ["if_var 2 1", "  set_var 2 1"]
-    assert "variable 2" in translator.findings[0].text
+    assert "variable 2" in translator.findings[0].message
 
 
 def test_history_skips_a_variable_the_host_uses():
@@ -1134,7 +1137,7 @@ def test_history_with_no_free_variable_is_an_error():
     used = [edit.insn("set_var", 2, 1), edit.insn("set_var", 4, 1)]
     _, translator = reads(spec(), survey_of(*used))
     assert translator.var is None and found(translator) == [("error", "P3_HISTORY")]
-    assert "1 engine, 2 script" in translator.findings[0].text
+    assert "1 engine, 2 script" in translator.findings[0].message
     assert lines(translator.routines["p3_call_1"]) == ["end return"]
 
 
@@ -1148,8 +1151,8 @@ def test_history_named_but_not_free_is_a_warning(var, why):
     _, translator = reads(spec(history=var), survey_of(edit.insn("set_var", 4, 1)))
     assert translator.var == var and found(translator) == [("warning", "P3_HISTORY")]
     assert (
-        f"brain.history {var} is not free" in translator.findings[0].text
-        and why in translator.findings[0].text
+        f"brain.history {var} is not free" in translator.findings[0].message
+        and why in translator.findings[0].message
     )
 
 
@@ -1317,7 +1320,7 @@ def test_splice_without_a_prologue_goes_into_the_routine():
 )
 def test_splice_needs_both_routines(spec_kwargs, text):
     splice_result = splice.splice(donor(base_0=enter(2, 3)), host(), spec(pairs=TWO, **spec_kwargs))
-    assert [(finding.code, text in finding.text) for finding in splice_result.findings] == [
+    assert [(finding.code, text in finding.message) for finding in splice_result.findings] == [
         ("P3_ROUTINE", True)
     ]
     assert splice_result.edits.is_empty()
@@ -1340,21 +1343,21 @@ def test_splice_flags_manifest_entries_nothing_reads():
         ("warning", "P3_PAIR_UNUSED"),
         ("warning", "P3_WHEN"),
     ]
-    assert not [finding for finding in splice_result.findings if "2,3" in finding.text]
+    assert not [finding for finding in splice_result.findings if "2,3" in finding.message]
 
 
 def test_a_pair_the_charge_table_names_is_not_unused():
     brain_spec = spec(pairs=PAIRS | {"5,5": (1, 5), "1,4": (1, 5)})
     splice_result = splice.splice(donor(base_0=enter(2, 3)), host(), brain_spec, named=[(1, 4)])
     unused = [
-        finding.text.split()[0]
+        finding.message.split()[0]
         for finding in splice_result.findings
         if finding.code == "P3_PAIR_UNUSED"
     ]
     assert "5,5" in unused and "1,4" not in unused
     plain = splice.splice(donor(base_0=enter(2, 3)), host(), brain_spec)
     assert "1,4" in [
-        finding.text.split()[0] for finding in plain.findings if finding.code == "P3_PAIR_UNUSED"
+        finding.message.split()[0] for finding in plain.findings if finding.code == "P3_PAIR_UNUSED"
     ]
 
 
@@ -1364,7 +1367,7 @@ def test_a_pair_whose_move_another_pair_plays_is_not_unused():
         donor(base_0=enter(2, 3)), host(), brain_spec, slots={"p3_5_5": 0}
     )
     unused = [
-        finding.text.split()[0]
+        finding.message.split()[0]
         for finding in splice_result.findings
         if finding.code == "P3_PAIR_UNUSED"
     ]

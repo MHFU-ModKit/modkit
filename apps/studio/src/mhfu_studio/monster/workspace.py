@@ -36,14 +36,13 @@ from mhfu.em.intel import (
     SpeciesIntel,
 )
 from mhfu.files import Extracted
-from mhfu.findings import LEVELS, Finding, Level
+from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, ir, stick
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import graph as script_graph
 from mhfu_ai_script.brainfile import BrainFileError
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.build import Built
-from mhfu_ai_script.check import Finding as ScriptFinding
 from mhfu_ai_script.container import Container
 from mhfu_ai_script.edit import EditError
 from mhfu_live import script as live_script
@@ -215,18 +214,10 @@ class _Unchanged(Exception):
     """A gesture that changes nothing: `edit_brain` commits no undo step for it."""
 
 
-def _finding(finding: ScriptFinding, names: Mapping[str, str]) -> Finding:
-    """A build's finding for the shell: it jumps to the node, else to the routine."""
-    level: Level = next((level for level in LEVELS if level == finding.level), "warning")
-    target = (
-        ("node", finding.node)
-        if finding.node
-        else (("routine", finding.item) if finding.item else None)
-    )
-    where = "" if finding.item is None else brain_graph.named(finding.item, names)
-    return Finding(
-        level, finding.code, finding.text, where, target, "", FIXES.get(finding.code, "")
-    )
+def _finding(finding: Finding, names: Mapping[str, str]) -> Finding:
+    """A build's finding for the shell: its routine by name, and what to do about it."""
+    where = brain_graph.named(finding.where, names) if finding.where else ""
+    return dataclasses.replace(finding, where=where, fix=FIXES.get(finding.code, ""))
 
 
 class BrainDocument(SpeciesDocument):
@@ -1942,7 +1933,7 @@ class MonsterWorkspace(Workspace):
             return "the script is still building; try again in a moment"
         if not held.built.ok:
             first = next(finding for finding in held.built.findings if finding.level == "error")
-            return f"the script has errors, which Findings lists: {first.text}"
+            return f"the script has errors, which Findings lists: {first.message}"
         return None
 
     def brain_send_blocker(self) -> str | None:

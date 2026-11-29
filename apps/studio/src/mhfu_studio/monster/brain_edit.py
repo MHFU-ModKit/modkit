@@ -23,12 +23,13 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from mhfu.findings import Finding
 from mhfu.stage import row_name
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import edit, editset, ir, parse, walk
 from mhfu_ai_script.brainfile import BrainFile
 from mhfu_ai_script.catalogue import Pairs
-from mhfu_ai_script.check import Finding, is_terminal
+from mhfu_ai_script.check import is_terminal, node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor, Applied, EditSet, Insert, NodeEdit
 from mhfu_ai_script.opcodes import (
@@ -183,7 +184,7 @@ def _tidy(edit_set: EditSet) -> None:
 
 
 def _key(finding: Finding) -> tuple[str, str]:
-    return finding.code, finding.text
+    return finding.code, finding.message
 
 
 def _verify(lift: ir.Program, was: Sequence[Finding], edit_set: EditSet) -> None:
@@ -193,7 +194,8 @@ def _verify(lift: ir.Program, was: Sequence[Finding], edit_set: EditSet) -> None
     got = _applied(lift, edit_set)
     for finding in got.findings:
         if finding.level == "error" and _key(finding) not in known:
-            text = finding.text.removeprefix(f"{finding.node}: ") if finding.node else finding.text
+            node_id = node_of(finding)
+            text = finding.message.removeprefix(f"{node_id}: ") if node_id else finding.message
             raise EditError(text)
 
 
@@ -1267,12 +1269,14 @@ def _unhang(context: _Context) -> None:
     known = {_key(finding) for finding in context.findings}
     while True:
         lost = {
-            finding.node
+            node_of(finding)
             for finding in _applied(context.lift, edit_set).findings
-            if finding.node
+            if node_of(finding)
             and _key(finding) not in known
             and (
-                finding.code == "DOC_ANCHOR" or "inside" in finding.text or "circle" in finding.text
+                finding.code == "DOC_ANCHOR"
+                or "inside" in finding.message
+                or "circle" in finding.message
             )
         }
         gone = False

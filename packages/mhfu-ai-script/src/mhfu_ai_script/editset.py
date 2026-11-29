@@ -35,8 +35,10 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
+from mhfu.findings import Finding
+
 from mhfu_ai_script import edit, ir
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, FIRST_DEEP, LISTS, Opcode, Operand, operands
 
@@ -779,7 +781,7 @@ class _Apply:
         *,
         info: bool = False,
     ) -> None:
-        self.out.append(Finding("info" if info else "error", code, text, node, item))
+        self.out.append(finding_at("info" if info else "error", code, text, node, item))
 
     def item(self, ref: str) -> str | None:
         """The routine a native id is in."""

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu_ai_script.check import Finding
+from mhfu.findings import Finding
 
 from .. import data, manifest, moves, sequence
 from ..brain import own
@@ -30,7 +30,7 @@ def register(sub: Subparsers) -> None:
 
 def say(finding: Finding) -> None:
     """A finding on stderr, for the commands that build with derived moves."""
-    print(finding.line(), file=sys.stderr)
+    print(finding, file=sys.stderr)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -71,7 +71,7 @@ def run(args: argparse.Namespace) -> int:
                 listed.setdefault(name, head)
     errors = [finding for finding in findings if finding.level == "error"]
     for finding in findings:
-        print(finding.line())
+        print(finding)
     return 1 if errors else 0
 
 

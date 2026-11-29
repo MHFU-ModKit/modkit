@@ -20,11 +20,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mhfu.files import Extracted
+from mhfu.findings import Finding
 
 from mhfu_ai_script import asm, check, container, editset, ir, stick
 from mhfu_ai_script import lift as lifting
 from mhfu_ai_script.budget import Budget
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.disasm import Scripts
 from mhfu_ai_script.editset import Applied, EditSet
 
@@ -85,7 +86,7 @@ class Built:
         try:
             image = asm.assemble(program)
         except asm.AssembleError as error:
-            findings.append(Finding("error", "ASSEMBLE", str(error)))
+            findings.append(finding_at("error", "ASSEMBLE", str(error)))
             return cls(lift.row, lift, edit_set, applied, findings)
         runs = None
         if program is not lift:  # nothing edited, nothing for the checks to hold to the rules
@@ -121,7 +122,7 @@ def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> 
             else:
                 continue
             text = f"enter ({main}, {sub}): {why}"
-            out.append(Finding("warning", "PAIR_UNKNOWN", text, node.id, routine.name))
+            out.append(finding_at("warning", "PAIR_UNKNOWN", text, node.id, routine.name))
     return out
 
 

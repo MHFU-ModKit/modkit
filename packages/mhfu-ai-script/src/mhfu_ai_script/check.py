@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """What an edited, resolved program does that the game will not forgive.
 
-    for f in check.check(edit.resolve(p)):           # f.level, f.code, f.text, f.node
-        print(f.level, f.code, f.text)
+    for f in check.check(edit.resolve(p)):           # f.level, f.code, f.message, node_of(f)
+        print(f)
 
 Only new code is held to the rules, and the native blocks it sits in: a node with no `pc` is
 new, and a block is touched when anything inside it is. An unedited program has no findings,
@@ -21,17 +21,17 @@ deleted `end` in a routine with nothing new is left to the decoder (DECODE).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from functools import cached_property
 
 from mhfu import addresses
+from mhfu.findings import Finding, Level
 
 from mhfu_ai_script import asm, budget, draw, ir, walk
 from mhfu_ai_script.disasm import SENTINEL, Reader
 from mhfu_ai_script.lift import LiftError, routine
 from mhfu_ai_script.opcodes import END_KINDS, OPCODES, Flow, Shape, slot
 
-__all__ = ["Finding", "check", "decoded"]
+__all__ = ["Finding", "check", "decoded", "finding_at", "node_of"]
 
 _TOTAL = 32
 """What a random's weights add up to."""
@@ -43,21 +43,18 @@ own move, which the game never sees."""
 Token = tuple[object, ...]
 
 
-@dataclass(frozen=True)
-class Finding:
-    level: str
-    """`error` or `warning`."""
-    code: str
-    text: str
-    node: str | None = None
-    """The id of the node it is about."""
-    item: str | None = None
-    """The routine or list it is in."""
+def finding_at(
+    level: Level, code: str, text: str, node: str | None = None, item: str | None = None
+) -> Finding:
+    """A finding about a node (the id), else about the routine or list `item` it is in."""
+    target = ("node", node) if node else (("routine", item) if item else None)
+    return Finding(level, code, text, item or "", target)
 
-    def line(self) -> str:
-        """The finding as one line: `warning P3_X item: text`."""
-        where = f" {self.item}" if self.item else ""
-        return f"{self.level:7} {self.code}{where}: {self.text}"
+
+def node_of(finding: Finding) -> str | None:
+    """The id of the node a finding is about."""
+    target = finding.target
+    return target[1] if isinstance(target, tuple) and target[0] == "node" else None
 
 
 def _reader(img: asm.Image) -> Reader:
@@ -99,8 +96,8 @@ class _Checks:
         self.tables = program.tables()
         self.headers = {header.name: header for header in program.headers()}
 
-    def add(self, level: str, code: str, text: str, node: str | None, item: str | None) -> None:
-        self.out.append(Finding(level, code, text, node or None, item))
+    def add(self, level: Level, code: str, text: str, node: str | None, item: str | None) -> None:
+        self.out.append(finding_at(level, code, text, node, item))
 
     def run(self) -> list[Finding]:
         for script_routine in self.program.routines():
@@ -474,7 +471,7 @@ def _runs(checks: _Checks, budget_result: budget.Budget | None) -> None:
         if first in seen:
             continue
         seen.add(first)
-        level = "error" if run.count > budget.LIMIT else "warning"
+        level: Level = "error" if run.count > budget.LIMIT else "warning"
         what = "go round without yielding" if run.unbounded else f"dispatch {run.count}"
         text = f"a run from {run.entry} can {what}; the game stops a run at {budget.LIMIT}"
         item = index.routine(first).name if first else None

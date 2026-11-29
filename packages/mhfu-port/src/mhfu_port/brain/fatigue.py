@@ -29,8 +29,9 @@ from typing import Any
 from mhfu import addresses
 from mhfu.em.moveset import Moveset
 from mhfu.files import Extracted
+from mhfu.findings import Finding, Level
 from mhfu.mips import Code, Gpr, Register
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at
 from rabbitizer import InstrId
 
 from .. import moves
@@ -334,8 +335,8 @@ def derive(
     names its variants) is charged on each of them."""
     found: list[Finding] = []
 
-    def say(level: str, code: str, text: str) -> None:
-        found.append(Finding(level, code, text, None, "fatigue"))
+    def say(level: Level, code: str, text: str) -> None:
+        found.append(finding_at(level, code, text, None, "fatigue"))
 
     sources: dict[Pair | str, list[tuple[str, int]]] = {}
     for key in brain_spec.pairs:
@@ -430,13 +431,13 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Fin
     try:
         donor = read(data.p3rd, brain_spec.donor, brain_spec.slot)
     except ValueError as error:
-        return None, [Finding("error", "P3_FATIGUE_DONOR", str(error), None, "fatigue")]
+        return None, [finding_at("error", "P3_FATIGUE_DONOR", str(error), None, "fatigue")]
     species = port_manifest.port.host_species
     hosts = host_reactions(data.mhfu, species)
     found: list[Finding] = []
     if not hosts:
         text = f"no reaction table is known for host species {species}: hits cost nothing"
-        found.append(Finding("warning", "P3_FATIGUE_REACTIONS", text, None, "fatigue"))
+        found.append(finding_at("warning", "P3_FATIGUE_REACTIONS", text, None, "fatigue"))
     picks = {
         name: {target for _, _, target in move.pick}
         for name, move in port_manifest.moves.items()
@@ -454,5 +455,5 @@ def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) 
             report(finding)
     errors = [finding for finding in found if finding.level == "error"]
     if errors:
-        raise ManifestError(f"{errors[0].code}: {errors[0].text}")
+        raise ManifestError(f"{errors[0].code}: {errors[0].message}")
     return fat

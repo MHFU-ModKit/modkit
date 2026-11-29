@@ -13,7 +13,7 @@ import pytest
 from mhfu.files import Extracted
 from mhfu_ai_script import build, edit, ir
 from mhfu_ai_script import catalogue as cat
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
 from mhfu_ai_script.graph import (
     ENTRY,
@@ -322,8 +322,8 @@ def test_a_compact_block_carries_what_is_inside() -> None:
     brain_program = toy({"base_0": [target_block, end()]})
     edit.modify(brain_program, block(first(brain_program).body[0]).head[0].id, sub=5)
     found = [
-        Finding("warning", "W", "w", block(first(brain_program).body[0]).head[1].id, "base_0"),
-        Finding(
+        finding_at("warning", "W", "w", block(first(brain_program).body[0]).head[1].id, "base_0"),
+        finding_at(
             "error", "E", "elsewhere", block(first(brain_program).body[0]).head[1].id, "base_1"
         ),
     ]
@@ -345,11 +345,11 @@ def test_findings_count_on_their_nodes() -> None:
     outer, _, close = first(brain_program).body
     arm = block(outer).arms[0]
     found = [
-        Finding("warning", "A", "a", outer.id, "base_0"),
-        Finding("error", "B", "b", arm.id, "base_0"),  # an arm: its block's
-        Finding("info", "C", "c", None, "base_0"),  # the routine's: the entry's
-        Finding("error", "D", "d", close.id, "base_9"),  # another routine's
-        Finding("error", "F", "f", "nope", "base_0"),
+        finding_at("warning", "A", "a", outer.id, "base_0"),
+        finding_at("error", "B", "b", arm.id, "base_0"),  # an arm: its block's
+        finding_at("info", "C", "c", None, "base_0"),  # the routine's: the entry's
+        finding_at("error", "D", "d", close.id, "base_9"),  # another routine's
+        finding_at("error", "F", "f", "nope", "base_0"),
     ]
     box_by_id = {
         box.id: box for box in brain_graph.scene(graph(brain_program), findings=found).nodes
@@ -559,9 +559,9 @@ def test_the_outline_groups_a_header() -> None:
 def test_outline_rows_say_what_a_routine_is() -> None:
     brain_program = program()
     found = [
-        Finding("warning", "W", "w", "n0", "r_a"),
-        Finding("error", "E", "e", None, "r_a"),
-        Finding("info", "I", "i", None, "r_b"),
+        finding_at("warning", "W", "w", "n0", "r_a"),
+        finding_at("error", "E", "e", None, "r_a"),
+        finding_at("info", "I", "i", None, "r_b"),
     ]
     overview = Projection(brain_program, edited={"n1"}).overview()
     out = brain_graph.outline(overview, "h0", {"r_a": "Hub", "r_c": "Wait"}, found)

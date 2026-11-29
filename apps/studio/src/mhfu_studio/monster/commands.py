@@ -19,7 +19,7 @@ from mhfu_studio.shell import places
 
 if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel
-    from mhfu_ai_script.check import Finding
+    from mhfu.findings import Finding
     from mhfu_port.data import Data
     from mhfu_port.manifest import Manifest
 
@@ -417,7 +417,7 @@ def _expanded(args: argparse.Namespace, manifest: Manifest) -> tuple[Manifest, s
 
     def say(finding: Finding) -> None:
         if finding.level != "info" or finding.code == "P3_OWN_SPARE":
-            print(finding.line(), file=sys.stderr)
+            print(finding, file=sys.stderr)
 
     return runtime.expanded(manifest, lambda: _games(args), report=say)
 

@@ -33,10 +33,11 @@ from typing import TYPE_CHECKING
 
 from mhfu.cli import arguments
 from mhfu.files import EM_SPECIES, Extracted
+from mhfu.findings import Finding
 
 import mhfu_ai_script as script
 from mhfu_ai_script import brainfile, build
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.parse import ParseError
 from mhfu_ai_script.vars import Var
 
@@ -147,9 +148,8 @@ def report(findings: Iterable[Finding]) -> bool:
     """A line printed per finding; whether none is an error."""
     ok = True
     for finding in findings:
-        print(
-            f"{finding.level} {finding.code} {finding.node or finding.item or '-'}: {finding.text}"
-        )
+        node = node_of(finding)
+        print(f"{finding} (node {node})" if node else finding)
         ok &= finding.level != "error"
     return ok
 

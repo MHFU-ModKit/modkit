@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at, node_of
 
 
-def test_line_with_item():
-    finding = Finding("warning", "P3_X", "text here", item="call_3")
-    assert finding.line() == "warning P3_X call_3: text here"
+def test_node_finding_targets_the_node():
+    finding = finding_at("warning", "P3_X", "text here", "n3", "call_3")
+    assert (node_of(finding), finding.where, finding.target) == ("n3", "call_3", ("node", "n3"))
 
 
-def test_line_without_item():
-    assert Finding("error", "DECODE", "bad").line() == "error   DECODE: bad"
+def test_item_finding_targets_the_routine():
+    finding = finding_at("warning", "P3_X", "text here", item="call_3")
+    assert node_of(finding) is None and finding.target == ("routine", "call_3")
+
+
+def test_bare_finding_has_no_target():
+    finding = finding_at("error", "DECODE", "bad")
+    assert (node_of(finding), finding.where, finding.target) == (None, "", None)

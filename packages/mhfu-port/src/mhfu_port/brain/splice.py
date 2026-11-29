@@ -43,10 +43,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from mhfu import addresses
+from mhfu.findings import Finding, Level
 from mhfu.overlay import Overlay
 from mhfu_ai_script import budget, edit, editset, ir
 from mhfu_ai_script import vars as script_vars
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
 from mhfu_ai_script.opcodes import Shape
 
@@ -233,9 +234,9 @@ class Translator:
         """The history reads whose routine has noted its call, by `id` (held, so no other node
         takes it): a routine that inlines one sees a call there, no read of its own."""
 
-    def add(self, where: Where | str, level: str, code: str, text: str) -> None:
+    def add(self, where: Where | str, level: Level, code: str, text: str) -> None:
         item = where if isinstance(where, str) else where.item
-        self.findings.append(Finding(level, code, text, None, item))
+        self.findings.append(finding_at(level, code, text, None, item))
 
     # ---- entry
 
@@ -1026,7 +1027,7 @@ def splice(
 
 
 def _failed(edits: EditSet, spec: manifest.Brain, text: str) -> Spliced:
-    return Spliced(edits, [Finding("error", "P3_ROUTINE", text, None, spec.splice)], {})
+    return Spliced(edits, [finding_at("error", "P3_ROUTINE", text, None, spec.splice)], {})
 
 
 def _unused(
@@ -1036,12 +1037,14 @@ def _unused(
     and whose move no other entry plays."""
     met = {f"{main},{sub}" for main, sub in [*translator.entered, *named, *spec.shared()]}
     out = [
-        Finding("warning", "P3_PAIR_UNUSED", f"{key} is mapped but the donor code never enters it")
+        finding_at(
+            "warning", "P3_PAIR_UNUSED", f"{key} is mapped but the donor code never enters it"
+        )
         for key in spec.pairs
         if key not in met
     ]
     out += [
-        Finding(
+        finding_at(
             "warning", "P3_WHEN", f"when.{key} is no test the translation folds: {', '.join(WHEN)}"
         )
         for key in spec.when
@@ -1049,7 +1052,7 @@ def _unused(
     ]
     if spec.fatigue:
         out += [
-            Finding(
+            finding_at(
                 "warning",
                 "P3_WHEN_IGNORED",
                 f"when.{key} is not asked: `[brain] fatigue` answers {key}"
@@ -1073,7 +1076,7 @@ def _gauge_a(host: ir.Program, spec: manifest.Brain, overlay: Overlay | None) ->
     latch = addresses.GAUGE_A_LATCH
     if overlay is not None and (calls := script_vars.scan(overlay).calls.get(latch, 0)):
         text = f"the host's species code calls {latch.name} {calls}x and drains gauge A itself"
-        out.append(Finding("error", "P3_FATIGUE_HOST", text, None, spec.splice))
+        out.append(finding_at("error", "P3_FATIGUE_HOST", text, None, spec.splice))
     users = Counter(
         node.opcode.name
         for routine in host.routines()
@@ -1083,5 +1086,5 @@ def _gauge_a(host: ir.Program, spec: manifest.Brain, overlay: Overlay | None) ->
     )
     for operation, count in sorted(users.items()):
         text = f"the host's script uses gauge A: {operation} {count}x outside {spec.splice}"
-        out.append(Finding("error", "P3_FATIGUE_HOST", text, None, spec.splice))
+        out.append(finding_at("error", "P3_FATIGUE_HOST", text, None, spec.splice))
     return out

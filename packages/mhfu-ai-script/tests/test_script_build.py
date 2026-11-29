@@ -11,6 +11,7 @@ from mhfu.em.intel import SpeciesIntel
 from mhfu.files import EM_SPECIES
 from mhfu_ai_script import asm, brainfile, build, edit, ir, lift, parse, stick
 from mhfu_ai_script.build import Built
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.container import Head
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
 
@@ -165,7 +166,7 @@ def pair_findings(species_intel, *pairs):
         species_intel,
     )
     assert built.ok
-    return [(finding.code, finding.level, finding.text) for finding in built.findings]
+    return [(finding.code, finding.level, finding.message) for finding in built.findings]
 
 
 def test_a_pair_the_census_never_saw_warns():
@@ -199,7 +200,9 @@ def test_only_new_and_edited_enters_are_looked_at():
     first = ir_program.routines()[0].body[0].id
     set_args(edit_set, ir_program, first, sub=3)
     built = Built.from_lift(ir_program, edit_set, species_intel)
-    assert [(finding.code, finding.node) for finding in built.findings] == [("PAIR_UNKNOWN", first)]
+    assert [(finding.code, node_of(finding)) for finding in built.findings] == [
+        ("PAIR_UNKNOWN", first)
+    ]
 
 
 # ---- compile
