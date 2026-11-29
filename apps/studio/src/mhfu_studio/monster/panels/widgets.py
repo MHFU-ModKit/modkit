@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from mhfu_studio.monster import species
-from mhfu_studio.monster.workspace import HOST, PORT
+from mhfu_studio.monster.tools import HOST, PORT
 from mhfu_studio.ui import kit
 
 if TYPE_CHECKING:

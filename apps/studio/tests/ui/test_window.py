@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu_studio.shell.findings import Finding
+from mhfu.findings import Finding
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import FakeDocument
 from mhfu_studio.shell.workspace import Dock

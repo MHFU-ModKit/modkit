@@ -24,12 +24,12 @@ from mhfu.em.script import brainfile, build
 from mhfu.em.script.brainfile import BrainFile, BrainFileError
 from mhfu.em.script.build import Built
 from mhfu.em.script.editset import EditSet, equal
+from mhfu.findings import Finding
 
 from mhfu_studio.monster.brain import NoScript
 from mhfu_studio.monster.species import NAMES
 from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document, History
-from mhfu_studio.shell.findings import Finding
 
 if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel

@@ -20,9 +20,11 @@ from mhfu.em.script import brainfile, build, ir
 from mhfu.em.script import catalogue as cat
 from mhfu.em.script.edit import EditError
 from mhfu.files import Extracted
+from mhfu.findings import worst
 from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
 from mhfu_port.data import Data
+from mhfu_studio.monster import brain as brain_module
 from mhfu_studio.monster import brain_edit, brain_game, brain_graph
 from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
@@ -30,7 +32,6 @@ from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
-from mhfu_studio.shell.findings import worst
 from mhfu_studio.shell.studio import Studio
 from ppsspp_debug import DebuggerError
 
@@ -487,7 +488,7 @@ def test_the_budget_is_worked_out_when_asked(
         while (ready_budget := brain_workspace.brain_budget(75)) is None:
             assert time.monotonic() < stop
             time.sleep(0.002)
-        return monster_workspace.budget_text(ready_budget)
+        return brain_module.budget_text(ready_budget)
 
     built = settle(brain_workspace, clock)
     assert built.runs is None  # nothing edited, nothing computed yet
@@ -1020,7 +1021,7 @@ def test_em75_opens_edits_finds_and_sends(
             assert time.monotonic() < stop
             time.sleep(0.01)
         assert (
-            monster_workspace.budget_text(ready_budget).endswith(" of 999")
+            brain_module.budget_text(ready_budget).endswith(" of 999")
             and ready_budget.worst is not None
         )
     finally:

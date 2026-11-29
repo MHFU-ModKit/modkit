@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu_studio.shell.findings import worst
+from mhfu.findings import worst
 
 if TYPE_CHECKING:
     from mhfu_studio.harness.render import Shots

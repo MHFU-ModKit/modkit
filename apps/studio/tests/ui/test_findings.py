@@ -5,7 +5,7 @@
 from types import SimpleNamespace
 from typing import Any
 
-from mhfu_studio.shell.findings import Finding
+from mhfu.findings import Finding
 from mhfu_studio.ui import findings, kit
 from PySide6.QtWidgets import QScrollArea, QWidget
 

@@ -11,15 +11,14 @@ from typing import TYPE_CHECKING, Any
 
 from mhfu import hitzone
 from mhfu.em.intel import AttackIntel, AttackRecord
+from mhfu.findings import Level
 from mhfu_port.manifest import Hitbox
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from mhfu_studio.monster import validate
 from mhfu_studio.monster.attacks import LEVERS
 from mhfu_studio.monster.render.hitboxes import set_color
-from mhfu_studio.monster.tools import HIT
-from mhfu_studio.monster.workspace import PORT
-from mhfu_studio.shell.findings import Level
+from mhfu_studio.monster.tools import HIT, PORT
 from mhfu_studio.ui import findings, kit
 
 from .common import bone_span

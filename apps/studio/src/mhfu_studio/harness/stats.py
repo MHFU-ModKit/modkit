@@ -18,8 +18,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-
-from mhfu_studio.shell.findings import Finding
+from mhfu.findings import Finding
 
 BINS = 16
 #: coverage is also kept per cell of a GRID x GRID split, so a shape that moved shows

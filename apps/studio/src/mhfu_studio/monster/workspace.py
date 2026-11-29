@@ -40,12 +40,13 @@ from mhfu.em.script import catalogue as cat
 from mhfu.em.script import graph as script_graph
 from mhfu.em.script import inject as script_inject
 from mhfu.em.script.brainfile import BrainFileError
-from mhfu.em.script.budget import LIMIT, Budget
+from mhfu.em.script.budget import Budget
 from mhfu.em.script.build import Built
 from mhfu.em.script.check import Finding as ScriptFinding
 from mhfu.em.script.edit import EditError
 from mhfu.em.script.inject import Container
 from mhfu.files import Extracted
+from mhfu.findings import LEVELS, Finding, Level
 from mhfu.live import script as live_script
 from mhfu.live.script import Trace
 from mhfu_port import continuity, layout, sequence, slots
@@ -82,15 +83,15 @@ from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.clip_browser import ClipBrowser, SourceClip
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
+from mhfu_studio.monster.panels import viewport
 from mhfu_studio.monster.panels.graph import MoveGraph
 from mhfu_studio.monster.parts import PartSession
 from mhfu_studio.monster.render.preview import MovePreview
 from mhfu_studio.monster.species_doc import Builds, SpeciesDocument
-from mhfu_studio.monster.tools import HIT, HURT, NOUN, VolumeTools, describe
+from mhfu_studio.monster.tools import HIT, HOST, HURT, NOUN, PORT, VolumeTools, describe
 from mhfu_studio.monster.tools import KEYS as VOLUME_KEYS
 from mhfu_studio.monster.turn import TURN_KEY, TurnGizmo
 from mhfu_studio.shell import places
-from mhfu_studio.shell.findings import LEVELS, Finding, Level
 from mhfu_studio.shell.input import Key, Mod, Pointer
 from mhfu_studio.shell.overlay import Overlay
 from mhfu_studio.shell.text import keys
@@ -120,8 +121,6 @@ if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
 
 Pair = tuple[int, int]
-#: a table's source: the base monster's, or the port's own (the panels' switch)
-PORT, HOST = "port", "host"
 #: the Timeline's height: its title, the transport and the frame strip; the rest scrolls
 TIMELINE_HEIGHT = 120
 #: the left docks' width: the Actions table's four columns
@@ -199,11 +198,6 @@ def toml_kind(path: Path) -> Literal["port", "brain"] | None:
     if "port" in data:
         return "port"
     return "brain" if "schema" in data and "overlay" in data else None
-
-
-def budget_text(budget: Budget) -> str:
-    """The longest run between two yields as the Brain tab says it: `44 of 999`."""
-    return f"{0 if budget.worst is None else budget.worst.count} of {LIMIT}"
 
 
 def species_choice(species_id: int, game: Extracted) -> Choice:
@@ -896,8 +890,6 @@ class MonsterWorkspace(Workspace):
         return " \u00b7 ".join(bits)
 
     def paint(self, overlay: Overlay) -> None:
-        from mhfu_studio.monster.panels import viewport
-
         viewport.joint_labels(self, overlay)
         self.turn.paint(overlay)
         self.tools.paint(overlay)
@@ -1750,8 +1742,8 @@ class MonsterWorkspace(Workspace):
         return self._preview
 
     def brain_budget(self, row: int) -> Budget | None:
-        """The build's run budget (`budget_text`), worked out on the brain worker the first time
-        it is asked, as it is the slow part of a check; None until then."""
+        """The build's run budget (`brain.budget_text`), worked out on the brain worker the first
+        time it is asked, as it is the slow part of a check; None until then."""
         held = self._shown.get(row)
         if held is None:
             return None

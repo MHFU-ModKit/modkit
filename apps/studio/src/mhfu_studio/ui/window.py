@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from mhfu.findings import worst
 from PySide6.QtCore import QByteArray, QPoint, QSettings, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
@@ -33,7 +34,6 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import getCppPointer
 
-from mhfu_studio.shell.findings import worst
 from mhfu_studio.shell.studio import doc_name
 from mhfu_studio.shell.text import plain
 from mhfu_studio.shell.workspace import SEND_KEY, Dock, Tool, ToolGroup, Workspace

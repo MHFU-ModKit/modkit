@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from mhfu_studio.stage import evidence
 from mhfu_studio.stage import ops as stage_ops
 from mhfu_studio.stage.file import StageFile
 from PIL import Image
@@ -169,7 +170,7 @@ def test_vertex_range(stage_file: StageFile, assets: Path):
         {"op": "move", "group": 1, "vertices": [3], "by": [1, 0, 0]},
         {"op": "move", "group": 1, "sphere": [0, 0, 0, 1], "by": [1, 0, 0]},
     ]
-    (finding,) = stage_ops.check(ops, base_dir=assets, stage=stage_file)
+    (finding,) = evidence.check(ops, base_dir=assets, stage=stage_file)
     assert (finding.level, finding.code, finding.target) == ("error", "vertex-range", (1, 0))
     assert finding.message == "2 vertex ids past g1's 16 vertices"
 
@@ -181,7 +182,7 @@ def test_resized(stage_file: StageFile, assets: Path):
         {"op": "texture", "slot": 0, "png": "fits.png"},
         {"op": "texture", "slot": 0, "png": "small.png"},
     ]
-    (finding,) = stage_ops.check(ops, base_dir=assets, stage=stage_file)
+    (finding,) = evidence.check(ops, base_dir=assets, stage=stage_file)
     assert (finding.level, finding.code, finding.target) == ("info", "resized", (1, 1))
     assert finding.message == "small.png is 4x4; slot 0 is 16x8, so it is resized"
 
@@ -193,7 +194,7 @@ def test_evidence(stage_file: StageFile, assets: Path):
         {"op": "texture", "slot": 9, "rgb": [1, 2, 3]},
         {"op": "pack", "group": 1, "obj": "tetra.obj", "prims": [3]},
     ]
-    found = stage_ops.check(ops, base_dir=assets, stage=stage_file)
+    found = evidence.check(ops, base_dir=assets, stage=stage_file)
     assert [(finding.code, finding.target) for finding in found] == [
         ("refused", (1, 0)),
         ("did-not-fit", (1, 3)),
@@ -203,7 +204,7 @@ def test_evidence(stage_file: StageFile, assets: Path):
     assert _codes([{"op": "warp"}, *ops], stage=stage_file) == ["unknown-op"]
     assert found[0].where == "st001, edit 1"
     assert (
-        stage_ops.check(ops, base_dir=assets, stage=stage_file, where="Camp")[1].where
+        evidence.check(ops, base_dir=assets, stage=stage_file, where="Camp")[1].where
         == "Camp, edit 4"
     )
     assert stage_ops.place("", 0) == "Edit 1"
@@ -215,7 +216,7 @@ def test_writers_refuse_a_malformed_op(stage_file: StageFile, assets: Path):
         {"op": "move", "group": None, "box": [0, 0, 0, 1, 1, 1]},
         {"op": "texture", "rgb": [1, 2, 3]},
     ]
-    found = stage_ops.evidence(stage_file, ops, assets)
+    found = evidence.evidence(stage_file, ops, assets)
     assert sorted((finding.code, finding.target, finding.message) for finding in found) == [
         ("refused", (1, 0), "move: move needs `by`"),  # the mesh's and the collision's
         ("refused", (1, 0), "move: move needs `by`"),

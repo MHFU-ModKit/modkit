@@ -20,6 +20,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 
 from mhfu.em.intel import MIN_DWELL_TICKS, Handoff, SpeciesIntel
+from mhfu.findings import Finding, Level
 from mhfu_port import behaviour, build, layout, moves, records
 from mhfu_port.behaviour import KINDS, Behaviour, Rule
 from mhfu_port.layout import Layout
@@ -30,7 +31,6 @@ from mhp_formats.skeleton import Skeleton
 
 from mhfu_studio.monster import behaviour as graph
 from mhfu_studio.monster import clips, species
-from mhfu_studio.shell.findings import Finding, Level
 
 #: the controls a finding lands on
 PART_NAME, HURT_PART, HURT_JOINT, HURT_RADIUS, HURT_END, HURTBOXES, GRID = (

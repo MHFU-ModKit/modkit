@@ -7,8 +7,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from mhfu_studio.monster.render.hitboxes import HitboxOverlay
-from mhfu_studio.monster.tools import HIT, HURT, SIZE, End
-from mhfu_studio.monster.workspace import HOST, PORT, MonsterWorkspace
+from mhfu_studio.monster.tools import HIT, HOST, HURT, PORT, SIZE, End
+from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.input import Button, Key, Mod, Pointer
 from mhfu_studio.shell.manipulator import ARM_PX, Handle, hit, world_per_px
 from mhfu_studio.shell.overlay import Recorder

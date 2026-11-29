@@ -8,8 +8,9 @@ from collections.abc import Callable, Hashable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.findings import Finding
+
 from mhfu_studio.shell.document import History
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.workspace import Workspace
 
 if TYPE_CHECKING:
@@ -97,9 +98,7 @@ class FakeWorkspace(Workspace):
 
     def setup(self, ctx: moderngl.Context) -> Viewport:
         if self.make_viewport is None:
-            from mhfu_studio.harness.selftest import Selftest
-
-            self.make_viewport = Selftest
+            raise RuntimeError("this fake workspace was given no make_viewport")
         self._viewport = self.make_viewport(ctx)
         return self._viewport
 

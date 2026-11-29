@@ -15,10 +15,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mhfu.files import Extracted
+from mhfu.findings import Finding
 from mhp_formats.tmh import Tmh, TmhImage
 from PIL import Image
-
-from mhfu_studio.shell.findings import Finding
 
 from . import ops as stage_ops
 from .file import MESHES, TEXTURES, StageFile

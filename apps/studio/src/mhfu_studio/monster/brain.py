@@ -30,6 +30,8 @@ from mhfu.em.script import catalogue as cat
 from mhfu.em.script import ir, source
 from mhfu.em.script import vars as script_vars
 from mhfu.em.script.brainfile import BrainFile
+from mhfu.em.script.budget import LIMIT as RUN_LIMIT
+from mhfu.em.script.budget import Budget
 from mhfu.em.script.graph import ENTRY, join_id
 from mhfu.em.script.opcodes import BY_NAME
 from mhfu.em.script.source import Line
@@ -38,6 +40,11 @@ from mhfu.files import Extracted
 from mhfu.memory import Space
 from mhfu.overlay import Overlay
 from mhfu.structs import Species
+
+
+def budget_text(budget: Budget) -> str:
+    """The longest run between two yields as the Brain tab says it: `44 of 999`."""
+    return f"{0 if budget.worst is None else budget.worst.count} of {RUN_LIMIT}"
 
 
 class NoScript(LookupError):

@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import pytest
+from mhfu.findings import Finding
 from mhfu_studio.shell import studio
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.studio import SLOW_COST, SLOW_EVERY, Findings
 
 

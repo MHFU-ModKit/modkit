@@ -25,11 +25,10 @@ from typing import Any, Protocol
 from mhfu import addresses, files
 from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
+from mhfu.findings import Finding
 from mhfu.memory import Memory, Unmapped
 from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
 from ppsspp_debug import Client
-
-from mhfu_studio.shell.findings import Finding
 
 from . import ops as stage_ops
 from .collision import Plan, plan

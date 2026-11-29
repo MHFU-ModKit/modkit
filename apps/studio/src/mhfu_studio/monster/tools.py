@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from mhfu_studio.monster.render.hitboxes import HitboxOverlay, Volume
     from mhfu_studio.monster.workspace import MonsterWorkspace
 
+#: a table's source: the base monster's, or the port's own (the panels' switch)
+PORT, HOST = "port", "host"
 #: the overlays: the Parts panel's hurtboxes and the Hitboxes panel's hitboxes
 HURT, HIT = "hitboxes", "attacks"
 NOUN = {HURT: "hurtbox", HIT: "hitbox"}
@@ -111,8 +113,6 @@ class VolumeTools:
 
     def editable(self, which: str) -> bool:
         """Yours, not the base monster's."""
-        from mhfu_studio.monster.workspace import PORT
-
         return (
             self.workspace.attacks_source if which == HIT else self.workspace.parts_source
         ) == PORT

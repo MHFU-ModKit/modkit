@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
 
-from mhfu_studio.shell.findings import Finding
+from mhfu.findings import Finding
 
 T = TypeVar("T")
 
