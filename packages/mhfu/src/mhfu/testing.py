@@ -17,7 +17,10 @@ from typing import Any
 
 from . import addresses, files
 from .cli import main
+from .memory import Image
 from .overlay import HEADER, MAGIC, TEXT, Overlay
+from .points import Vec3
+from .stage import Exit
 
 RAM_BASE = addresses.RAM.start + 0x80_0000
 """Start of user memory; the kernel partition below it is never read."""
@@ -67,6 +70,26 @@ def words_text(words: Sequence[int], *, lead: int = 0) -> bytes:
 def bare_overlay(name: str, load: int = LOAD) -> Overlay:
     """An overlay whose only code is a return."""
     return overlay_image(name, RETURN_AND_NOP, load=load)
+
+
+def stage_exit(
+    target: int = 0,
+    trigger: Vec3 = (0.0, 0.0, 0.0),
+    radius: float = 0.0,
+    height: float = 0.0,
+    dest: Vec3 = (0.0, 0.0, 0.0),
+    yaw: int = 0,
+    *,
+    at: int = 0,
+    end: Vec3 | None = None,
+) -> Exit:
+    """A STAGE_EXIT record at address `at`; `end` makes it a capsule."""
+    stage_exit = Exit(Image(bytes(addresses.STAGE_EXIT.size or 0), at), at)
+    stage_exit.target, stage_exit.trigger, stage_exit.radius = target, trigger, radius
+    stage_exit.height, stage_exit.dest, stage_exit.yaw = height, dest, yaw
+    if end is not None:
+        stage_exit.flag, stage_exit.end = 1, end
+    return stage_exit
 
 
 def em_files(overlay: Overlay, species: Iterable[int] = files.EM_SPECIES) -> dict[int, Overlay]:
