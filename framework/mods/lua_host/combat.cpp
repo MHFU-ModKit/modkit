@@ -250,4 +250,3 @@ int lb_combat_nodes(lua_State *L)
     g_combat_nodes = lua_toboolean(L, 1);
     return 0;
 }
-int lb_combat_register_all(lua_State *L) { (void)L; return 0; }

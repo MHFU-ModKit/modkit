@@ -684,10 +684,6 @@ function mhfu.combat_swap() end
 ---@param enable boolean
 function mhfu.combat_nodes(enable) end
 
----Does nothing; combat_swap does its work.
----@deprecated
-function mhfu.combat_register_all() end
-
 -- events (events.cpp) ------------------------------------------------------------------------
 -- Each event holds one Lua handler: a second mhfu.on_X(callback) replaces the first, and priority
 -- only orders it against C subscribers (higher first; the first call's stays). The game thread
