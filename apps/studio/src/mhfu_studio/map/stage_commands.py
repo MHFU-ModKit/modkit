@@ -17,6 +17,30 @@ if TYPE_CHECKING:
     from mhfu_map_edit.file import StageFile
 
 
+HALVES = ("mesh", "collision", "textures")
+
+
+def add_push_options(parser: argparse.ArgumentParser) -> None:
+    """Adds the options every live push takes: port, halves, catch, hold, restore, scratch, dry."""
+    parser.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
+    for half in HALVES:
+        parser.add_argument(
+            f"--{half}", action="store_true", help=f"push the {half} (default: all)"
+        )
+    parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
+    parser.add_argument(
+        "--catch",
+        type=float,
+        help="seconds to watch for the area reload and re-apply the mesh on it (default: none"
+        " in the village, 120 in a quest area); the game runs slower meanwhile",
+    )
+    parser.add_argument(
+        "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
+    )
+    parser.add_argument("--scratch", type=arguments.address, help="free RAM for added collision")
+    parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
+
+
 def register(groups: Groups) -> None:
     """Adds this area's commands; nothing heavy may be imported at module level."""
     map_group = groups.map
@@ -74,27 +98,11 @@ def register(groups: Groups) -> None:
     parser = command("push", "push an edit list into the running game (PPSSPP's debugger)")
     parser.add_argument("--stage", type=int, required=True)
     edit_list(parser, required=False)
-    parser.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
-    for half in ("mesh", "collision", "textures"):
-        parser.add_argument(
-            f"--{half}", action="store_true", help=f"push the {half} (default: all)"
-        )
-    parser.add_argument(
-        "--catch",
-        type=float,
-        help="seconds to watch for the area reload and re-apply the mesh on it (default: none"
-        " in the village, 120 in a quest area); the game runs slower meanwhile",
-    )
-    parser.add_argument(
-        "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
-    )
-    parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
+    add_push_options(parser)
     parser.add_argument("--undo", type=Path, metavar="FILE", help="replay a collision undo file")
-    parser.add_argument("--scratch", type=arguments.address, help="free RAM for added collision")
     parser.add_argument(
         "--scratch-size", type=int, help="bytes free at --scratch (default: STAGE_SCRATCH's)"
     )
-    parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
     parser.set_defaults(run=push)
 
 
