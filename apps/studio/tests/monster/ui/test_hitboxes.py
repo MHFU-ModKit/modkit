@@ -144,7 +144,7 @@ def test_export_and_deploy(
 
 
 def test_push(workspace: MonsterWorkspace, qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from mhfu.live import rig
+    from mhfu_live import rig
 
     monkeypatch.setenv("MHFU_LANE", "9")
     monkeypatch.setattr(rig, "running", lambda launcher: False)

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Watch the game: how often the running game's brain fired each rule of the open port.
 
-`mhfu.live.brain` reads the brain's rule slots from the game; `match` says whether they are this
+`mhfu_live.brain` reads the brain's rule slots from the game; `match` says whether they are this
 manifest's rules, `Watch` is the state of the Behaviour tab's toggle: it asks for a read at most
 once a second (every memory request stalls the emulator about 10 ms) and keeps what the marks
 show. No toolkit.
@@ -16,15 +16,15 @@ from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, NamedTuple
 
-from mhfu.live import brain as live
-from mhfu.live.brain import Brain, Reader
+from mhfu_live import brain as live
+from mhfu_live.brain import Brain, Reader
 from mhfu_port import behaviour
 from mhfu_port.behaviour import Trigger
 from mhfu_port.manifest import Manifest, ManifestError
 from ppsspp_debug import DebuggerError
 
 if TYPE_CHECKING:
-    from mhfu.live.session import Session
+    from mhfu_live.session import Session
 
 PERIOD, FLASH, RETRY = 1.0, 1.5, 10.0
 """Seconds: between two reads, a rule's frame lit after its count rose, and between two tries to

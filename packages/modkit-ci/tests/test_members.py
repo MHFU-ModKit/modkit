@@ -60,10 +60,7 @@ def test_mhp_formats_dependents() -> None:
         "monster-ai",
         "village-npc",
         "port-runtime",
-        "mhfu",
-        "mhfu-ai-script",
         "mhfu-live",
-        "hud",
     }
 
 
@@ -92,4 +89,11 @@ def test_port_lua_affects_its_users() -> None:
     reg = registry.load(ROOT)
     result = affected.compute(reg, ["framework/lua/lib/mhfu_port.lua"], ROOT / "uv.lock")
     assert not result.all
-    assert {"framework", "mhfu", "studio", "mhfu-port", "blender", "hud"} <= result.modules
+    assert {
+        "framework",
+        "mhfu-live",
+        "studio",
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
+    } <= result.modules

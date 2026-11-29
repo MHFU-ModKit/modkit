@@ -18,8 +18,8 @@ from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu.em.script import ir, source
 from mhfu.files import Extracted
-from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
+from mhfu_live.script import Step, Trace
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain, brain_edit, brain_game, species
 from mhfu_studio.monster import workspace as monster_workspace

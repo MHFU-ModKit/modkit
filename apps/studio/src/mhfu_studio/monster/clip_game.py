@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Play in game: an executor entry held on the running game's big monster by the framework's
-`cli_bridge.lua`, through `mhfu.live.clips`, which restarts an idle monster's action so the
+`cli_bridge.lua`, through `mhfu_live.clips`, which restarts an idle monster's action so the
 entry shows at once."""
 
 from __future__ import annotations
@@ -11,12 +11,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from mhfu import inject
-from mhfu.live import clips
-from mhfu.live.clips import Played
-from mhfu.live.session import Session
-from mhfu.live.survival import BIG_MONSTER_VTABLES
 from mhfu.memory import Memory
 from mhfu.structs import Game
+from mhfu_live import clips
+from mhfu_live.clips import Played
+from mhfu_live.session import Session
+from mhfu_live.survival import BIG_MONSTER_VTABLES
 
 __all__ = ["Held", "attached", "force", "release", "target"]
 

@@ -19,10 +19,10 @@ from mhfu.em.script.build import Built
 from mhfu.em.script.container import Container, Head
 from mhfu.em.script.editset import Anchor, EditSet, Insert
 from mhfu.files import Extracted
-from mhfu.live import script_push
-from mhfu.live.script import CONTEXTS, ScriptState, Step, Trace, slot
 from mhfu.memory import Image, Memory, Space
 from mhfu.views import layout
+from mhfu_live import script_push
+from mhfu_live.script import CONTEXTS, ScriptState, Step, Trace, slot
 from mhfu_studio.monster import brain, brain_game
 from mhfu_studio.monster.brain import BrainView, Variant
 from mhfu_studio.monster.brain_game import BLOCK_END, NEXT, PARKED, PLAYING, Mark

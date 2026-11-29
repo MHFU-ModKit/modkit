@@ -80,9 +80,6 @@
               "brains/*.toml"
             ]
           }
-        ],
-        "depends": [
-          "framework"
         ]
       }
     },
@@ -101,6 +98,9 @@
       "x-modkit": {
         "api": [
           "python"
+        ],
+        "depends": [
+          "framework"
         ]
       }
     },

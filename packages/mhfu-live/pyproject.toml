@@ -17,6 +17,18 @@ dependencies = [
 ]
 classifiers = ["Typing :: Typed"]
 
+[project.entry-points."mhfu.commands"]
+brain = "mhfu_live.cli.brain"
+clips = "mhfu_live.cli.clips"
+events = "mhfu_live.cli.events"
+hits = "mhfu_live.cli.hits"
+live = "mhfu_live.cli.live"
+moves = "mhfu_live.cli.moves"
+observe = "mhfu_live.cli.observe"
+quest = "mhfu_live.cli.quest"
+rig = "mhfu_live.cli.rig"
+shell = "mhfu_live.cli.shell"
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"

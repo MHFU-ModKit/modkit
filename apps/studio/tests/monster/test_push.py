@@ -111,7 +111,7 @@ def test_push_refused(push_workspace: MonsterWorkspace, game: Game) -> None:
 
 
 def test_no_game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:
-    from mhfu.live import rig
+    from mhfu_live import rig
 
     monkeypatch.setenv("MHFU_LANE", "9")
     monkeypatch.setattr(rig, "running", lambda launcher: False)

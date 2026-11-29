@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
+from mhfu.files import Extracted
 
 
 def _game_data(var: str) -> Path:
@@ -28,3 +29,9 @@ def mhfu_data() -> Path:
 def mhp3rd_data() -> Path:
     """Directory of extracted MHP3rd DATA.BIN files, from MHP3RD_DATA."""
     return _game_data("MHP3RD_DATA")
+
+
+@pytest.fixture(scope="session")
+def game(mhfu_data: Path) -> Extracted:
+    """The extracted MHFU EU game MHFU_DATA points at."""
+    return Extracted.find(mhfu_data)

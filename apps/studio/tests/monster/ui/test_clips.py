@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu.live.clips import Played
+from mhfu_live.clips import Played
 from mhfu_studio.monster import clip_game, clips
 from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace

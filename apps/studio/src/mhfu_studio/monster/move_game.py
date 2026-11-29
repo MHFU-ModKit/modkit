@@ -18,7 +18,7 @@ from mhfu_port.manifest import Manifest
 from mhfu_studio.monster import runtime
 
 if TYPE_CHECKING:
-    from mhfu.live.session import Session
+    from mhfu_live.session import Session
 
 
 def deploy(manifest: Manifest, games: Data, mods: Path) -> tuple[list[Path], int]:
@@ -38,10 +38,10 @@ def deploy(manifest: Manifest, games: Data, mods: Path) -> tuple[list[Path], int
 
 
 def play_own(session: Session, name: str, force: bool = False, build: int = 0) -> bool:
-    """`mhfu.live.moves.play_own`: False when no port rides the big monster or it has no own
+    """`mhfu_live.moves.play_own`: False when no port rides the big monster or it has no own
     move `name`; `force` plays it at once even before combat; `build` waits for that moves
     module. The seam the tests fake."""
-    from mhfu.live import moves as live
+    from mhfu_live import moves as live
 
     return live.play_own(session, name, force=force, build=build)
 

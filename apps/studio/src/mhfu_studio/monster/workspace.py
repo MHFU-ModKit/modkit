@@ -46,9 +46,9 @@ from mhfu.em.script.container import Container
 from mhfu.em.script.edit import EditError
 from mhfu.files import Extracted
 from mhfu.findings import LEVELS, Finding, Level
-from mhfu.live import script as live_script
-from mhfu.live import script_push
-from mhfu.live.script import Trace
+from mhfu_live import script as live_script
+from mhfu_live import script_push
+from mhfu_live.script import Trace
 from mhfu_port import continuity, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
 from mhfu_port.data import Data
@@ -111,8 +111,8 @@ from mhfu_studio.shell.workspace import (
 if TYPE_CHECKING:
     import moderngl
     from mhfu.em.script import asm
-    from mhfu.live.session import Session
     from mhfu.writes import Pushed
+    from mhfu_live.session import Session
     from mhfu_port.model import Clip as SceneClip
 
     from mhfu_studio.monster.render.hitboxes import HitboxOverlay

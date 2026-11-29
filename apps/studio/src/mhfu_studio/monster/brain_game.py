@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The live side of the Brain tab: Follow the game and Count.
 
-`mhfu.live.script` reads a monster's script state; `Follow` is the state of the tab's toggle: it
+`mhfu_live.script` reads a monster's script state; `Follow` is the state of the tab's toggle: it
 asks for a read at most once a second (every memory request stalls the emulator about 10 ms) and
 turns what it got into marks on the rows of the view shown, the game's own script or an edited
 build (`built`). `Count` is a timed per-node execution count from a debugger trace; Follow waits
@@ -28,16 +28,16 @@ from mhfu import addresses
 from mhfu.em.script import Shape, asm, edit, graph, ir
 from mhfu.em.script.build import Built
 from mhfu.em.script.container import Container
-from mhfu.live import script, script_push
-from mhfu.live.script import CONTEXTS, ScriptState, Trace, slot
 from mhfu.memory import Memory
+from mhfu_live import script, script_push
+from mhfu_live.script import CONTEXTS, ScriptState, Trace, slot
 from ppsspp_debug import DebuggerError
 
 from mhfu_studio.monster import species
 from mhfu_studio.monster.brain import BrainView, Variant
 
 if TYPE_CHECKING:
-    from mhfu.live.session import Session
+    from mhfu_live.session import Session
 
 PERIOD, RETRY = 1.0, 10.0
 """Seconds: between two reads, and between two tries once the game has no such monster or did not

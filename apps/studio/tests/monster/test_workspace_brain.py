@@ -21,8 +21,8 @@ from mhfu.em.script import catalogue as cat
 from mhfu.em.script.edit import EditError
 from mhfu.files import Extracted
 from mhfu.findings import worst
-from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
+from mhfu_live.script import Step, Trace
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain as brain_module
 from mhfu_studio.monster import brain_edit, brain_game, brain_graph

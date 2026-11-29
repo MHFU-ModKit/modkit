@@ -852,7 +852,7 @@ START = { offset = 0x34, type = "u16", doc = "clip frame the clip starts at: the
 STOP = { offset = 0x36, type = "u16", doc = "the move ends when PART's clip cursor reaches this clip frame, whatever the blend and the cursor's rate; 0 = none" }
 
 [struct.MOVE_STATE]
-doc = "the move player's block in partition memory (move.cpp): the move it runs and what happened, read by mhfu.live.moves"
+doc = "the move player's block in partition memory (move.cpp): the move it runs and what happened, read by mhfu_live.moves"
 size = "auto"
 [struct.MOVE_STATE.fields]
 MAGIC = { offset = 0x00, type = "u32", doc = "0x4D4F5650 (MOVP)" }

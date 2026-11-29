@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from mhfu import addresses
-from mhfu.live.brain import RAGE_OFF, RAGE_ON, UNLIMITED, Brain, Slot
+from mhfu_live.brain import RAGE_OFF, RAGE_ON, UNLIMITED, Brain, Slot
 from mhfu_port import behaviour as model
 from mhfu_port.behaviour import Block, Trigger
 from mhfu_port.manifest import Manifest, ManifestError
