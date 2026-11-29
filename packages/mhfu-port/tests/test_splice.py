@@ -1593,7 +1593,7 @@ def test_brute_cli(brute, data, tmp_path, capsys):
     assert main(["splice", str(path), "--source", "-o", str(out), *games]) == 0
     text = capsys.readouterr().out
     assert "routines added" in text and "routine p3_call_11" in text and out.is_file()
-    assert "info    P3_HISTORY base_3: the call history is script variable 2" in text
+    assert "info base_3: the call history is script variable 2, the first free one" in text
     assert brainfile.load(out).edits(75) is not None
     bad = tmp_path / "bad.toml"
     bad.write_text(path.read_text().replace('"2,3" = [1, 2]\n', ""))
@@ -1621,8 +1621,8 @@ def test_brute_cli_fatigue(brute, data, tmp_path, capsys):
     text = capsys.readouterr().out
     assert "own moves; stamina 400 or 600 of 1000, tired 2250 frames" in text
     assert "1 own moves" in text and "P3_FATIGUE_SHARED" in text
-    ignored = [line.split(":")[0] for line in text.splitlines() if line.startswith("warning")]
-    assert ignored.count("warning P3_WHEN_IGNORED base_3") == 2
+    ignored = [line for line in text.splitlines() if line.startswith("warning base_3:")]
+    assert sum(line.endswith("[P3_WHEN_IGNORED]") for line in ignored) == 2
     assert "error" not in text
 
 

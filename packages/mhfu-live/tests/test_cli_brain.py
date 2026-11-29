@@ -113,6 +113,10 @@ def test_push_status_restore(emu, em75, game, capsys):
     assert all(launch_kwargs == {"stop_on_exit": False} for _, launch_kwargs in emu.launched)
 
 
+def _reports(level, code, out):
+    return any(line.startswith(f"{level} ") and f"[{code}]" in line for line in out.splitlines())
+
+
 def edited_text(prog, old, new):
     """em75's source with the first line reading `old` (stripped) changed to `new`."""
     lines = [line.text for line in script.source.render(prog)]
@@ -137,7 +141,7 @@ def test_an_edited_file_with_an_error_is_not_pushed(emu, em75, game, tmp_path, c
     path = tmp_path / "em75.txt"
     path.write_text(edited_text(em75[1], "branch 8", "branch 9"))  # the weights add up to 33
     assert main(["brain", "push", "75", str(path), "--data", str(game.root), "--lane", "1"]) == 1
-    assert "error RANDOM_WEIGHTS" in capsys.readouterr().out
+    assert _reports("error", "RANDOM_WEIGHTS", capsys.readouterr().out)
     assert emu.get(PUSH_ADDRESS, 16) == bytes(16) and not emu.launched
 
 
@@ -199,7 +203,7 @@ def test_an_edited_file_with_an_error_is_not_built(em75, game, tmp_path, capsys)
     path, out = tmp_path / "em75.txt", tmp_path / "row.mhai"
     path.write_text(edited_text(em75[1], "branch 8", "branch 9"))
     assert main(["brain", "build", "75", str(path), "--data", str(game.root), "-o", str(out)]) == 1
-    assert "error RANDOM_WEIGHTS" in capsys.readouterr().out and not out.exists()
+    assert _reports("error", "RANDOM_WEIGHTS", capsys.readouterr().out) and not out.exists()
 
 
 @pytest.fixture
@@ -345,7 +349,7 @@ def test_a_doc_with_an_error_is_refused(em75, game, tmp_path, capsys):
     assert (
         main(["brain", "build", "--doc", str(doc), "--data", str(game.root), "-o", str(out)]) == 1
     )
-    assert "error RANDOM_WEIGHTS" in capsys.readouterr().out and not out.exists()
+    assert _reports("error", "RANDOM_WEIGHTS", capsys.readouterr().out) and not out.exists()
 
 
 def test_a_doc_with_a_warning_is_built(em75, game, tmp_path, capsys):
@@ -353,7 +357,7 @@ def test_a_doc_with_a_warning_is_built(em75, game, tmp_path, capsys):
     assert (
         main(["brain", "build", "--doc", str(doc), "--data", str(game.root), "-o", str(out)]) == 0
     )
-    assert "warning WEIGHT_ZERO" in capsys.readouterr().out and out.exists()
+    assert _reports("warning", "WEIGHT_ZERO", capsys.readouterr().out) and out.exists()
 
 
 def test_a_doc_names_the_overlay(em75, game, tmp_path, capsys):
@@ -428,7 +432,7 @@ def test_a_doc_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
     doc = edit_75(em75, tmp_path, weights=[9, 6, 2, 10, 2, 4])
     argv = ["brain", "push", "--doc", str(doc), "--data", str(game.root), "--lane", "1"]
     assert main(argv) == 1
-    assert "error RANDOM_WEIGHTS" in capsys.readouterr().out
+    assert _reports("error", "RANDOM_WEIGHTS", capsys.readouterr().out)
     assert emu.get(PUSH_ADDRESS, 16) == bytes(16) and not emu.launched
 
 
@@ -470,7 +474,7 @@ def test_script_shows_the_program_a_doc_builds(em75, game, tmp_path, capsys):
 def test_script_refuses_a_doc_with_an_error(em75, game, tmp_path, capsys):
     doc = edit_75(em75, tmp_path, weights=[9, 6, 2, 10, 2, 4])
     assert main(["script", "75", "--doc", str(doc), "--data", str(game.root)]) == 1
-    assert "error RANDOM_WEIGHTS" in capsys.readouterr().out
+    assert _reports("error", "RANDOM_WEIGHTS", capsys.readouterr().out)
 
 
 def test_spans():

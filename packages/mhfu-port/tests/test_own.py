@@ -990,7 +990,7 @@ def test_brute_hind_feet_get_a_spare_record(derived, data):
         "its node is held from frame 76 to the clip's end"
     )
     (note,) = [finding for finding in found if finding.code == "P3_OWN_SPARE"]
-    assert "donor record 26" in note.text and f"spare record {attack.id}" in note.text
+    assert "donor record 26" in note.message and f"spare record {attack.id}" in note.message
     table = host_table(data)
     assert len(table.volumes[attack.volume].volumes) >= len(feet) and any(
         table.attacks[attack.id].raw
