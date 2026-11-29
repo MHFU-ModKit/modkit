@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import hashlib
+import json
 import os
 import struct
 from pathlib import Path
@@ -51,9 +52,9 @@ def test_placeholder():
     assert reach("game_sub") == ("game_sub", "eboot")
 
 
-def _overlay(load, words):
+def _overlay(load, words, bss=0):
     text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, load, len(text), 0, 0, 0, 0)
+    header = struct.pack("<4sIIIIIII", b"MWo3", 1, load, len(text), 0, bss, 0, 0)
     return Overlay(header.ljust(TEXT, b"\0") + text)
 
 
@@ -81,7 +82,7 @@ def _const(*values):
     ]
 
 
-def _build(load, data, funcs):
+def _build(load, data, funcs, bss=0):
     """An overlay of `funcs` (name, body), each body given a lookup of the addresses."""
     addresses = {"DATA": data}
     address = load + TEXT + 0x40
@@ -89,11 +90,11 @@ def _build(load, data, funcs):
         addresses[name] = address
         address += 4 * len(body(lambda _: 0))
     return _overlay(
-        load, [word for _, body in funcs for word in body(addresses.__getitem__)]
+        load, [word for _, body in funcs for word in body(addresses.__getitem__)], bss
     ), addresses
 
 
-def _sides():
+def _sides(bss=0, jp_data=JP_DATA, eu_data=EU_DATA):
     leaf = ("leaf", lambda _: [asm.lw("v0", 0x10, "a0"), asm.RET, asm.NOP])
     tail = ("tail", lambda _: [asm.lbu("v0", 0x1E8, "a0"), asm.RET, asm.NOP])
     jp_funcs = [
@@ -105,7 +106,7 @@ def _sides():
     ]
     eu_funcs = [("caller", _caller), leaf, ("new1", _const(7)), ("new2", _const(8))]
     eu_funcs += [("grown", _const(1, 2, 3, 9)), tail, ("tweak", _const(5, 7))]
-    return _build(JP_LOAD, JP_DATA, jp_funcs), _build(EU_LOAD, EU_DATA, eu_funcs)
+    return _build(JP_LOAD, jp_data, jp_funcs, bss), _build(EU_LOAD, eu_data, eu_funcs, bss)
 
 
 def test_match():
@@ -137,6 +138,110 @@ def test_match():
         mod.matches[jp_addresses["caller"]],
     )
     assert mod.to_eu(jp_addresses["tweak"] + 4) is None  # inside a function that changed
+
+
+class FakeDecomp:
+    """The decomp's answers for the one module that names anything: `eboot`."""
+
+    commit = "c0ffee"
+
+    def __init__(self, code, data):
+        self.code, self.data, self.checked, self.asked = code, data, [], 0
+
+    def check(self, name, blob):
+        self.checked.append((name, blob))
+
+    def names(self, spans):
+        self.asked += 1
+        return {
+            name: dict(self.code if self.asked == 1 else self.data) if name == "eboot" else {}
+            for name in spans
+        }
+
+
+class FakeGame:
+    def __init__(self, overlays):
+        self.overlays = overlays
+
+    def code(self, release):
+        return dict(self.overlays)
+
+
+def test_build_joins_the_decomp_names_to_eu(tmp_path):
+    jp_sides, eu_sides = {}, {}
+    for module in names.MODULES:
+        (jp_sides[module], jp_addresses), (eu_sides[module], eu_addresses) = _sides(
+            0x2000, JP_LOAD + 0x1000, EU_LOAD + 0x1000
+        )
+    jp_data, eu_data = JP_LOAD + 0x1000, EU_LOAD + 0x1000
+    decomp = FakeDecomp(
+        {
+            jp_addresses["caller"]: "draw__7ObjBaseFv",
+            jp_addresses["tweak"]: "what__Q23std9exceptionCFv",
+        },
+        {jp_data: "objectPtr__24Singleton<11TaskManager>"},
+    )
+    steps = []
+    table = names.build(FakeGame(eu_sides), FakeGame(jp_sides), decomp, steps.append)
+    assert steps[0] == "matching eboot" and len(steps) == len(names.MODULES)
+    assert [name for name, _ in decomp.checked] == list(names.MODULES)
+    assert decomp.checked[0][1] == jp_sides["eboot"].file
+    assert table["source"].endswith("c0ffee: ULJM-05500 code matched to ULES-01213")
+    caller_eu = f"0x{eu_addresses['caller']:08X}"
+    tweak_eu = f"0x{eu_addresses['tweak']:08X}"
+    assert table["names"][tweak_eu]["name"] == "std::exception::what() const"
+    assert table["names"][tweak_eu]["how"] == "order"
+    assert {key: value for key, value in table["names"].items() if key != tweak_eu} == {
+        caller_eu: {
+            "name": "ObjBase::draw()",
+            "symbol": "draw__7ObjBaseFv",
+            "how": "exact",
+            "jp": f"0x{jp_addresses['caller']:08X}",
+            "module": "eboot",
+        }
+    }
+    assert table["functions"][caller_eu]["how"] == "exact"
+    assert table["functions"][f"0x{eu_addresses['grown']:08X}"]["how"] == "call"
+    assert table["coverage"]["eboot"] == {
+        "jp_functions": 6,  # the zero padding before the first function counts as one
+        "eu_functions": 8,
+        "matched": {"call": 1, "exact": 4, "order": 1},
+        "named": 2,
+        "named_mapped": 2,
+    }
+    assert table["coverage"]["calls"] == {"agree": 2 * len(names.MODULES)}
+    (data_row,) = table["data"].values()
+    assert (data_row["name"], data_row["jp"], data_row["module"]) == (
+        "Singleton<TaskManager>::objectPtr",
+        f"0x{jp_data:08X}",
+        "eboot",
+    )
+    assert table["data"][f"0x{eu_data:08X}"] is data_row
+    assert (data_row["votes"], data_row["refs"]) == (1, 1)
+
+
+def test_write_round_trips_the_table(tmp_path):
+    table = {"names": {"0x00100000": {"name": "f"}}, "functions": {}}
+    path = names.write(table, tmp_path / "deep" / "names.json")
+    assert json.loads(path.read_text()) == table and path.read_text().endswith("}\n")
+
+
+def test_outbound_counts_calls_leaving_the_overlay():
+    outside = addresses.ACT_SET
+    ovl = _overlay(
+        JP_LOAD,
+        [
+            asm.jal(outside),
+            asm.NOP,
+            asm.jal(outside),
+            asm.NOP,
+            asm.jal(JP_LOAD + TEXT + 0x40),  # its own first word
+            asm.NOP,
+            asm.RET,
+            asm.NOP,
+        ],
+    )
+    assert names.outbound(ovl) == {outside: 2}
 
 
 def test_decomp(tmp_path):

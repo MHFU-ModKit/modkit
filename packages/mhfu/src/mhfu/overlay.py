@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .memory import Image
 
-_HEADER = struct.Struct("<4sIIIIIII")
+HEADER = struct.Struct("<4sIIIIIII")
+"""magic, id, load, text size, data size, bss size, ctor start, ctor end; the name follows at 32."""
 MAGIC = b"MWo3"
 TEXT = 0x40
 """The text section follows the 64-byte header; its first 64 bytes are zero, so the first
@@ -25,7 +26,7 @@ class Overlay(Image):
         if not self.sniff(data):
             raise ValueError(f"{name or 'data'} is not an MWo3 overlay")
         (_, self.id, load, text_size, data_size, bss_size, ctor_start, ctor_end) = (
-            _HEADER.unpack_from(data)
+            HEADER.unpack_from(data)
         )
         self.load = load
         self.text = range(load + TEXT, load + TEXT + text_size)

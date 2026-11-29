@@ -1330,11 +1330,15 @@ name = "modkit-testing"
 version = "0.1.0"
 source = { editable = "packages/modkit-testing" }
 dependencies = [
+    { name = "mhfu" },
     { name = "pytest" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pytest", specifier = ">=8" }]
+requires-dist = [
+    { name = "mhfu", editable = "packages/mhfu" },
+    { name = "pytest", specifier = ">=8" },
+]
 
 [[package]]
 name = "mypy"

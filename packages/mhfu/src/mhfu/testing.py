@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""Synthetic overlays and extracted-game directories for tests, with no game data.
+
+root = write_game(tmp_path, {files.em_overlay(75): overlay_image("em75.ovl", text, data)})
+code, out, err = run_command(capsys, "moveset", "75", "--data", root)
+"""
+
+from __future__ import annotations
+
+import struct
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from . import files
+from .cli import main
+from .overlay import HEADER, MAGIC, TEXT, Overlay
+
+LOAD = 0x0010_0000
+"""Where the synthetic overlays load unless told otherwise (every em overlay shares one)."""
+RETURN_AND_NOP = struct.pack("<2I", 0x03E0_0008, 0)
+"""`jr ra; nop`: the text of an overlay with nothing in it."""
+
+
+def overlay_image(
+    name: str, text: bytes, data: bytes = b"", *, load: int = LOAD, bss: int = 0
+) -> Overlay:
+    """An MWo3 overlay `name` of `text` then `data`, loaded at `load` with `bss` bytes of bss."""
+    header = HEADER.pack(MAGIC, 1, load, len(text), len(data), bss, 0, 0)
+    return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data)
+
+
+def bare_overlay(name: str, load: int = LOAD) -> Overlay:
+    """An overlay whose only code is a return."""
+    return overlay_image(name, RETURN_AND_NOP, load=load)
+
+
+def em_files(overlay: Overlay, species: Iterable[int] = files.EM_SPECIES) -> dict[int, Overlay]:
+    """`overlay` as the overlay file of each of `species`, for `write_game`."""
+    return {files.em_overlay(number): overlay for number in species}
+
+
+def write_game(root: Path, overlays: Mapping[int, Overlay | bytes]) -> str:
+    """Write each file id's overlay or raw bytes under `root/data_files`, and return `root`."""
+    game = files.Extracted(root)
+    for file_id, content in overlays.items():
+        path = game.path(file_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.file if isinstance(content, Overlay) else content)
+    return str(root)
+
+
+def run_command(capsys: Any, *argv: str) -> tuple[int, str, str]:
+    """Run `mhfu <argv>`, returning its exit code, stdout and stderr (`capsys` is pytest's)."""
+    code = main(list(argv))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err

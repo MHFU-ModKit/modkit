@@ -1,61 +1,17 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import struct
-
-from mhfu import addresses, files, hitbox, hitzone
+from mhfu import files, hitbox
 from mhfu.cli import main
 from mhfu.mips import Code, Gpr
-from mhfu.overlay import TEXT, Overlay
-from modkit_testing import mips as asm
+from mhfu.overlay import TEXT
+from mhfu.testing import LOAD
+from modkit_testing.attack_tables import SET_OFFSETS, SETTER_WORDS, attack_table_overlay
 
-LOAD = 0x0010_0000
-TEXT_SIZE = 0x28
-DATA = LOAD + TEXT + TEXT_SIZE
-
-
-def setter_overlay(store: bool, pointers: list[int]) -> Overlay:
-    """One setter call passing the handle at DATA; with `store`, an entry of the volume table
-    is stored at the node's VOLUME_SET right after it."""
-    volume_table = DATA + 0x80
-    code = [
-        asm.lui("a3", asm.hi(DATA)),
-        asm.jal(addresses.ATTACK_TABLE_SETTER),
-        asm.addiu("a3", "a3", asm.lo(DATA)),
-    ]
-    table_entry = [
-        asm.lui("t0", asm.hi(volume_table)),
-        asm.addiu("t0", "t0", asm.lo(volume_table)),
-        asm.addu("t0", "t0", "t1"),
-        asm.lw("v0", 0, "t0"),
-    ]
-    code += (
-        [*table_entry, asm.sw("v0", addresses.ATTACK_NODE.VOLUME_SET, "s0")] if store else [0] * 5
-    )
-    code += [asm.RET, asm.NOP]
-    data = bytearray(0x200)
-    struct.pack_into("<I", data, 0, DATA + 0x10)
-    data[0x28 + addresses.ATTACK_RECORD.POWER] = 50
-    data[0x40 + addresses.ATTACK_RECORD.POWER] = 70
-    data[0x40 + addresses.ATTACK_RECORD.VOLUME_SET] = 1
-    data[0x58] = 1  # a nonzero lead ends the table
-    struct.pack_into(f"<{len(pointers)}I", data, 0x80, *pointers)
-    for offset, bone, shape in ((0x100, 3, 0), (0x128, 5, 0), (0x180, 0x7E, 1)):
-        data[offset : offset + hitzone.STRIDE] = struct.pack(
-            "<4HIf6f", bone, shape, shape, 0, 0, 90, *[0] * 6
-        )
-    for offset in (0x150, 0x1A8):
-        struct.pack_into("<H", data, offset, hitzone.SENTINEL_BONE)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, TEXT_SIZE, len(data), 0, 0, 0)
-    return Overlay(
-        (header + b"em75.ovl").ljust(TEXT, b"\0") + struct.pack(f"<{len(code)}I", *code) + data
-    )
-
-
-SETS = [DATA + 0x100, DATA + 0x180]
+DATA = LOAD + TEXT + 4 * SETTER_WORDS
 
 
 def test_tables_from_the_setter_call():
-    ovl = setter_overlay(True, SETS)
+    ovl = attack_table_overlay()
     (call,) = hitbox.setter_calls(ovl)
     assert Code(ovl, ovl.text).constant(call, Gpr.a3) == DATA
     (table,) = hitbox.tables(ovl)
@@ -68,13 +24,13 @@ def test_tables_from_the_setter_call():
 
 
 def test_structural_fallback():
-    ovl = setter_overlay(False, SETS * 2)
+    ovl = attack_table_overlay(store=False, pointers=SET_OFFSETS * 2)
     (table,) = hitbox.tables(ovl)
     assert table.volume_table == DATA + 0x80 and len(table.volumes) == 4
 
 
 def test_no_setter_call():
-    ovl = setter_overlay(True, SETS)
+    ovl = attack_table_overlay()
     ovl.write_u32(ovl.text.start + 4, 0)
     assert hitbox.tables(ovl) == [] and hitbox.primary_table([]) is None
 
