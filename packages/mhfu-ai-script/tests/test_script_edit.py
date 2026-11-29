@@ -12,7 +12,7 @@ from mhfu_ai_script.check import node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, Ref, slot
 from mhfu_ai_script.testing import PROGRAM_BASE as BASE
-from mhfu_ai_script.testing import first_enter
+from mhfu_ai_script.testing import first_enter, plain
 from mhfu_ai_script.testing import native as native_program
 
 hub = partial(first_enter, main=0, sub=1, gate=0)
@@ -1399,21 +1399,6 @@ def test_game_scan(rows):
                         off.append((species, node.opcode.name))
     assert blocks > 5000 and short == 9 and longest == 794
     assert off == [(83, "random")]  # a random_shifted inside it shares its markers
-
-
-def plain(nodes):
-    """A tree as nested tuples, without ids and addresses."""
-    return [
-        (node.opcode.name, sorted(node.args.items()))
-        if isinstance(node, ir.Insn)
-        else (
-            node.opcode.name,
-            sorted(node.args.items()),
-            plain(node.head),
-            [(arm.sub, sorted(arm.args.items()), plain(arm.body)) for arm in node.arms],
-        )
-        for node in nodes
-    ]
 
 
 def flat(tree):

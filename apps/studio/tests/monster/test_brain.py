@@ -18,9 +18,9 @@ from mhfu.files import Extracted
 from mhfu.testing import overlay_image, words_text, write_game
 from mhfu_ai_script import build, edit, ir, source
 from mhfu_ai_script import vars as script_vars
-from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
+from mhfu_ai_script.editset import EditSet, apply, set_args
 from mhfu_ai_script.graph import ENTRY, Projection, Stmt, edited_ids, join_id
-from mhfu_ai_script.testing import first_enter
+from mhfu_ai_script.testing import enraged_after_hub, first_enter
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain, brain_graph, species
 from mhfu_studio.monster.brain import BrainView, History
@@ -786,12 +786,7 @@ def lift01(shipped: Extracted) -> ir.Program:
 
 
 def test_the_view_of_an_applied_edit(lift75: ir.Program) -> None:
-    hub = first_enter(lift75)
-    edit_set = EditSet.from_lift(lift75)
-    set_args(edit_set, lift75, hub.id, main=3, sub=0)
-    edit_set.inserts["u1"] = Insert(
-        Anchor("after", hub.id), [edit.if_("if_enraged", then=[enter(3, 0)])]
-    )
+    hub, edit_set = enraged_after_hub(lift75)
     built = build.Built.from_lift(lift75, edit_set)
     assert built.ok
     ids = edited_ids(built.applied)
@@ -814,7 +809,7 @@ def test_the_view_of_an_applied_edit(lift75: ir.Program) -> None:
 def test_a_view_after_one_edit_is_cheap(fixture: str, request: pytest.FixtureRequest) -> None:
     lift: ir.Program = request.getfixturevalue(fixture)
     header = brain.default_header(lift)
-    hub = first_enter(lift, routine=None)
+    hub = first_enter(lift, None)
     edit_set = EditSet.from_lift(lift)
     set_args(edit_set, lift, hub.id, sub=0)
     got = apply(lift, edit_set)

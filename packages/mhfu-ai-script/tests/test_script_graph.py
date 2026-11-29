@@ -9,7 +9,7 @@ from mhfu.files import EM_SPECIES
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import edit, ir, lift
 from mhfu_ai_script.check import is_terminal
-from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
+from mhfu_ai_script.editset import EditSet, apply
 from mhfu_ai_script.graph import (
     ENTRY,
     LINKS,
@@ -26,7 +26,7 @@ from mhfu_ai_script.graph import (
 )
 from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS, OPCODES, Flow, Shape
 from mhfu_ai_script.testing import PROGRAM_BASE as BASE
-from mhfu_ai_script.testing import first_enter, native, opcode_nodes
+from mhfu_ai_script.testing import enraged_after_hub, native, opcode_nodes
 
 NEXT, PORT, JOIN, LOOP, LINK = (
     EdgeKind.NEXT,
@@ -968,12 +968,7 @@ def test_game_shared(progs):
 
 def test_game_marks(progs):
     program = progs[75]
-    hub = first_enter(program, main=0, sub=1, gate=0)
-    edit_set = EditSet.from_lift(program)
-    set_args(edit_set, program, hub.id, main=3, sub=0)
-    edit_set.inserts["u1"] = Insert(
-        Anchor("after", hub.id), [edit.if_("if_enraged", then=[enter(3, 0)])]
-    )
+    hub, edit_set = enraged_after_hub(program, main=0, sub=1, gate=0)
     got = apply(program, edit_set)
     assert got.ok and got.touched == ("base_0",)
     want = {hub.id} | {node.id for node in got.program.nodes() if node.id.startswith("u1.")}

@@ -14,7 +14,6 @@ from mhfu.files import Extracted
 from mhfu_ai_script import build, edit, ir
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script.check import finding_at
-from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
 from mhfu_ai_script.graph import (
     ENTRY,
     ROOT,
@@ -26,7 +25,7 @@ from mhfu_ai_script.graph import (
     join_id,
 )
 from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS
-from mhfu_ai_script.testing import first_enter
+from mhfu_ai_script.testing import enraged_after_hub
 from mhfu_studio.monster import brain, brain_graph
 from mhfu_studio.monster.brain_graph import IN, OUT, Scene
 
@@ -723,12 +722,7 @@ def test_the_em75_outline(lift75: ir.Program) -> None:
 
 
 def test_an_edit_shows_in_the_graph_and_the_outline(lift75: ir.Program) -> None:
-    hub = first_enter(lift75)
-    edit_set = EditSet.from_lift(lift75)
-    set_args(edit_set, lift75, hub.id, main=3, sub=0)
-    edit_set.inserts["u1"] = Insert(
-        Anchor("after", hub.id), [edit.if_("if_enraged", then=[enter(3, 0)])]
-    )
+    hub, edit_set = enraged_after_hub(lift75)
     built = build.Built.from_lift(lift75, edit_set)
     assert built.ok
     new = {node.id for node in built.program.nodes() if node.id.startswith("u1.")}

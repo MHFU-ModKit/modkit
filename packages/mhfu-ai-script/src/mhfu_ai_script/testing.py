@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 from mhfu import addresses
 from mhfu.testing import words_text
@@ -12,6 +13,7 @@ from mhfu.testing import words_text
 from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script.container import IMAGE_OFF
 from mhfu_ai_script.disasm import SENTINEL, VARIANTS
+from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
 from mhfu_ai_script.opcodes import Opcode, Shape, operands
 
 FAKE_BASE = addresses.RAM.start + 0x1BB_0000
@@ -180,7 +182,7 @@ def opcode_nodes(opcode: Opcode, *, filled: bool = False) -> list[ir.Node]:
     return [ir.Block(opcode, opener, head, arms)]
 
 
-def first_enter(program: ir.Program, routine: str | None = "base_0", **args: int) -> ir.Insn:
+def first_enter(program: ir.Program, routine: str | None = "base_0", /, **args: int) -> ir.Insn:
     """The first `enter` of `routine` (of every routine for None) whose operands include `args`;
     LookupError when there is none."""
     items = program.routines() if routine is None else [program.item(routine)]
@@ -194,6 +196,47 @@ def first_enter(program: ir.Program, routine: str | None = "base_0", **args: int
             ):
                 return node
     raise LookupError(f"no enter {args} in {routine or 'the program'}")
+
+
+def shared_list_program(row: int, routines: list[ir.Routine]) -> ir.Program:
+    """A native program of four routines (`base_0`, `base_1`, `call_0`, `call_1`) and two headers
+    that share the lists `base_l` and `call_l`, for map types 0-4 and 5-16."""
+    fields: list[ir.Entry] = ["base_l", "call_l", *[None] * 13]
+    items: list[ir.Item] = [
+        *routines,
+        ir.Table("base_l", ["base_0", "base_1"]),
+        ir.Table("call_l", ["call_0", "call_1", None]),
+        ir.Header("h0", list(fields), tuple(range(5))),
+        ir.Header("h1", list(fields), tuple(range(5, 17))),
+    ]
+    return native(ir.Program(row, PROGRAM_BASE, items), tails=True, pc_ids=True, sha1=True)
+
+
+def plain(nodes: list[ir.Node]) -> list[tuple[Any, ...]]:
+    """A tree as nested tuples, without ids and addresses."""
+    return [
+        (node.opcode.name, sorted(node.args.items()))
+        if isinstance(node, ir.Insn)
+        else (
+            node.opcode.name,
+            sorted(node.args.items()),
+            plain(node.head),
+            [(arm.sub, sorted(arm.args.items()), plain(arm.body)) for arm in node.arms],
+        )
+        for node in nodes
+    ]
+
+
+def enraged_after_hub(program: ir.Program, **hub_args: int) -> tuple[ir.Insn, EditSet]:
+    """The hub (`first_enter` with `hub_args`) and an edit set that gives it `enter 3 0` and puts
+    an `if_enraged` over an `enter 3 0` after it."""
+    hub = first_enter(program, **hub_args)
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, hub.id, main=3, sub=0)
+    edit_set.inserts["u1"] = Insert(
+        Anchor("after", hub.id), [edit.if_("if_enraged", then=[edit.insn("enter", 3, 0, 0)])]
+    )
+    return hub, edit_set
 
 
 def poke_bytes(raw: bytes, offset: int, value: int, size: int = 4) -> bytes:
