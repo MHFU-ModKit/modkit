@@ -45,7 +45,6 @@ from typing import Any, TypeVar
 
 from mhfu import addresses, hitbox, inject, steering
 from mhfu.files import Extracted, em_overlay
-from mhfu.live import moves as live
 
 from . import behaviour
 from .behaviour import Rule
@@ -247,7 +246,7 @@ def records(game: Extracted, species: int) -> frozenset[int]:
 
 def lunge_record(lunge: Lunge) -> bytes:
     """A lunge as the registry holds it (struct STEER_LUNGE)."""
-    return live.Lunge(lunge.window, lunge.near, lunge.span, lunge.base, lunge.range).pack()
+    return steering.Lunge(lunge.window, lunge.near, lunge.span, lunge.base, lunge.range).pack()
 
 
 def keys_of(text: str | None) -> list[int]:

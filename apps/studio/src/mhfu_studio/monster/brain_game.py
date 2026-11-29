@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 from mhfu import addresses
-from mhfu.em.script import Shape, asm, edit, graph, inject, ir
+from mhfu.em.script import Shape, asm, edit, graph, ir
 from mhfu.em.script.build import Built
-from mhfu.em.script.inject import Container
-from mhfu.live import script
+from mhfu.em.script.container import Container
+from mhfu.live import script, script_push
 from mhfu.live.script import CONTEXTS, ScriptState, Trace, slot
 from mhfu.memory import Memory
 from ppsspp_debug import DebuggerError
@@ -60,7 +60,7 @@ NOT_FOLLOWING = "follow a running monster first"
 NO_LIFT = "the game's own script is not at hand to count against"
 BLOCK_END = "at the end of this block"
 DOT = "·"
-PUSH_AREA = range(int(addresses.SCRIPT_PUSH), int(addresses.SCRIPT_PUSH) + inject.PUSH_SIZE)
+PUSH_AREA = range(int(addresses.SCRIPT_PUSH), int(addresses.SCRIPT_PUSH) + script_push.PUSH_SIZE)
 """Where a pushed container sits."""
 
 Native = Callable[[int], int | None]
@@ -111,14 +111,14 @@ class Target(NamedTuple):
 
 
 def locate(mem: Memory, header: int, seen: Seen) -> Container | None:
-    """The container whose image holds the script header `header` (`inject.around`); None for the
-    game's own script. `seen` keeps the last per header address, so a container is checked by its
-    head alone, and a miss, which costs a scan to prove, is kept too, except in the push area,
-    where a container can come back."""
+    """The container whose image holds the script header `header` (`script_push.around`); None
+    for the game's own script. `seen` keeps the last per header address, so a container is checked
+    by its head alone, and a miss, which costs a scan to prove, is kept too, except in the push
+    area, where a container can come back."""
     known = seen.get(header)
     if known is None and header in seen and header not in PUSH_AREA:
         return None
-    box = inject.around(mem, header, known)
+    box = script_push.around(mem, header, known)
     if box is not None or header not in PUSH_AREA:
         seen[header] = box
     return box
@@ -143,7 +143,7 @@ def fetch(
         if not found:
             return Read(row, found, None)
         if seen is None:
-            return Read(row, found, inject.pushed(session.mem, known))
+            return Read(row, found, script_push.pushed(session.mem, known))
         return Read(row, found, locate(session.mem, found[min(found)].header, seen))
 
 

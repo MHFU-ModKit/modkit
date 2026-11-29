@@ -13,11 +13,13 @@ from typing import Any, NamedTuple
 
 import pytest
 from mhfu import addresses as mhfu_addresses
-from mhfu.em.script import asm, edit, graph, inject, ir
+from mhfu.em.script import asm, edit, graph, ir
+from mhfu.em.script import container as container_module
 from mhfu.em.script.build import Built
+from mhfu.em.script.container import Container, Head
 from mhfu.em.script.editset import Anchor, EditSet, Insert
-from mhfu.em.script.inject import Container, Head
 from mhfu.files import Extracted
+from mhfu.live import script_push
 from mhfu.live.script import CONTEXTS, ScriptState, Step, Trace, slot
 from mhfu.memory import Image, Memory, Space
 from mhfu.views import layout
@@ -206,7 +208,7 @@ def test_the_first_of_several_monsters_is_followed(view: BrainView, heads: list[
 
 def container(*, origin: tuple[tuple[int, int], ...]) -> Container:
     """A container at `IMAGE` with its header at offset 0x10 and `origin` as its native places."""
-    head = Head(75, 0, IMAGE, (inject.HEAD, 0x80), (0, 0), (0, 0), (0, 0), (0, 0))
+    head = Head(75, 0, IMAGE, (container_module.HEAD, 0x80), (0, 0), (0, 0), (0, 0), (0, 0))
     return Container(head, bytes(0x80), (), ((H0, 0x10),), origin, ())
 
 
@@ -232,7 +234,7 @@ def test_a_pushed_pc_with_no_native_place_is_said(view: BrainView, heads: list[V
 
 
 def test_a_pushed_header_the_view_lacks_is_said(view: BrainView, heads: list[Variant]) -> None:
-    head = Head(75, 0, IMAGE, (inject.HEAD, 0x80), (0, 0), (0, 0), (0, 0), (0, 0))
+    head = Head(75, 0, IMAGE, (container_module.HEAD, 0x80), (0, 0), (0, 0), (0, 0), (0, 0))
     box = Container(head, bytes(0x80), (), ((0x5555, 0x10),), PUSHED, ())
     follower = marked(view, heads, state(IMAGE + 0x24, header=IMAGE + 0x10), box)
     assert (
@@ -454,7 +456,9 @@ def world(*entities: bytes, pushed: bytes = b"", staged: tuple[int, bytes] | Non
     registry = struct.pack("<21I", 0, *addresses, *[0] * (20 - len(addresses)))
     images = [Image(registry, int(mhfu_addresses.ENTITY_REGISTRY))]
     images += [Image(raw, where) for raw, where in zip(entities, addresses, strict=True)]
-    images.append(Image(pushed.ljust(inject.PUSH_SIZE, b"\0"), int(mhfu_addresses.SCRIPT_PUSH)))
+    images.append(
+        Image(pushed.ljust(script_push.PUSH_SIZE, b"\0"), int(mhfu_addresses.SCRIPT_PUSH))
+    )
     if staged is not None:
         base, raw = staged
         images.append(Image(raw.ljust(-(-len(raw) // 0x1000) * 0x1000, b"\0"), base))
@@ -500,7 +504,7 @@ def test_fetch_reads_nothing_more_when_no_monster_is_there() -> None:
 def test_follow_hands_the_last_container_to_the_next_read(game: Game) -> None:
     brain_program = program()
     box = Container.read(
-        inject.container(
+        container_module.container(
             brain_program, asm.assemble(brain_program), int(mhfu_addresses.SCRIPT_PUSH) + 0x40
         )
     )
@@ -520,10 +524,10 @@ def test_follow_hands_the_last_container_to_the_next_read(game: Game) -> None:
 
 def test_fetch_brings_the_pushed_container() -> None:
     brain_program = program()
-    raw = inject.container(
+    raw = container_module.container(
         brain_program,
         asm.assemble(brain_program),
-        int(mhfu_addresses.SCRIPT_PUSH) + inject.IMAGE_OFF,
+        int(mhfu_addresses.SCRIPT_PUSH) + container_module.IMAGE_OFF,
     )
     got = brain_game.fetch(Attached(world(monster(75), pushed=raw)), 75)
     assert got.box is not None and got.box.row == 75
@@ -562,10 +566,10 @@ def test_em75_marks_whatever_it_resumes_at(em75: BrainView) -> None:
 def test_em75_pushed_maps_back_to_its_lines(em75: BrainView, mhfu_data: Path) -> None:
     brain_program = brain.decode(Extracted.find(mhfu_data), 75)
     box = Container.read(
-        inject.container(
+        container_module.container(
             brain_program,
             asm.assemble(brain_program),
-            int(mhfu_addresses.SCRIPT_PUSH) + inject.IMAGE_OFF,
+            int(mhfu_addresses.SCRIPT_PUSH) + container_module.IMAGE_OFF,
         )
     )
     (native,) = box.headers
@@ -618,7 +622,7 @@ def make_rig(load: int = IMAGE, sub: int = 2, *, es: EditSet | None = None) -> R
         es.inserts["u1"] = Insert(Anchor("before", "n0"), [edit.insn("enter", 1, sub, 0)])
     built = Built.from_lift(brain_program, es)
     assert built.ok and built.image is not None
-    raw = inject.container(built.program, built.image, load, origin=False)
+    raw = container_module.container(built.program, built.image, load, origin=False)
     view = brain.view(built.program, "h0")
     return Rig(built, Container.read(raw), view, brain.variants(built.program))
 
@@ -752,7 +756,7 @@ def test_edits_that_do_not_build_have_nothing_to_compare(rig: Rig) -> None:
 
 
 def test_a_quest_load_replacing_a_push_with_the_sticks_build_is_said() -> None:
-    push = int(mhfu_addresses.SCRIPT_PUSH) + inject.IMAGE_OFF
+    push = int(mhfu_addresses.SCRIPT_PUSH) + container_module.IMAGE_OFF
     mine, stick = make_rig(push), make_rig(IMAGE, sub=3)
     follower = edited(mine, state(mine.after("u1.0"), header=mine.header))
     assert (
@@ -771,7 +775,7 @@ def test_a_quest_load_replacing_a_push_with_the_sticks_build_is_said() -> None:
 
 
 def test_another_push_is_another_build_not_a_quest_load() -> None:
-    push = int(mhfu_addresses.SCRIPT_PUSH) + inject.IMAGE_OFF
+    push = int(mhfu_addresses.SCRIPT_PUSH) + container_module.IMAGE_OFF
     mine, newer = make_rig(push), make_rig(push, sub=3)
     follower = edited(mine, state(mine.after("u1.0"), header=mine.header))
     follower._read = brain_game.Read(
@@ -788,7 +792,7 @@ def test_a_build_that_never_ran_is_not_replaced(rig: Rig) -> None:
 
 
 def test_a_build_unseen_after_its_rebuild_is_just_another() -> None:
-    push = int(mhfu_addresses.SCRIPT_PUSH) + inject.IMAGE_OFF
+    push = int(mhfu_addresses.SCRIPT_PUSH) + container_module.IMAGE_OFF
     mine, newer = make_rig(push), make_rig(IMAGE, sub=3)
     follower = edited(mine, state(mine.after("u1.0"), header=mine.header))
     follower.place(
@@ -811,8 +815,8 @@ def test_reset_forgets_the_target_and_what_was_seen(rig: Rig) -> None:
 
 def staged(script_rig: Rig, base: int) -> bytes:
     """`script_rig`'s container as it sits at `base`: the image follows the head."""
-    return inject.container(
-        script_rig.built.program, script_rig.image, base + inject.HEAD, origin=False
+    return container_module.container(
+        script_rig.built.program, script_rig.image, base + container_module.HEAD, origin=False
     )
 
 
@@ -820,7 +824,7 @@ STAGE = mhfu_addresses.USER_RAM + 0x300000
 
 
 def test_fetch_with_seen_finds_a_staged_container_and_keeps_it() -> None:
-    script_rig = make_rig(STAGE + inject.HEAD)
+    script_rig = make_rig(STAGE + container_module.HEAD)
     seen: brain_game.Seen = {}
     mem = world(
         monster(75, SCRIPT_HEADER=script_rig.header), staged=(STAGE, staged(script_rig, STAGE))
@@ -835,7 +839,7 @@ def test_fetch_with_seen_finds_a_staged_container_and_keeps_it() -> None:
 
 
 def test_fetch_without_seen_looks_at_the_push_only() -> None:
-    script_rig = make_rig(STAGE + inject.HEAD)
+    script_rig = make_rig(STAGE + container_module.HEAD)
     mem = world(
         monster(75, SCRIPT_HEADER=script_rig.header), staged=(STAGE, staged(script_rig, STAGE))
     )
@@ -846,13 +850,13 @@ def test_a_miss_is_remembered_so_the_game_is_not_scanned_each_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[int] = []
-    real = inject.around
+    real = script_push.around
 
     def spy(mem: Memory, header: int, known: Container | None = None) -> Container | None:
         calls.append(header)
         return real(mem, header, known)
 
-    monkeypatch.setattr(inject, "around", spy)
+    monkeypatch.setattr(script_push, "around", spy)
     seen: brain_game.Seen = {}
     mem = world(monster(75))
     for _ in range(3):
@@ -869,9 +873,9 @@ def test_a_miss_in_the_push_area_is_not_remembered() -> None:
 
 
 def test_a_pushed_container_is_found_by_its_header_alone() -> None:
-    push = int(mhfu_addresses.SCRIPT_PUSH) + inject.IMAGE_OFF
+    push = int(mhfu_addresses.SCRIPT_PUSH) + container_module.IMAGE_OFF
     script_rig = make_rig(push)
-    raw = inject.container(script_rig.built.program, script_rig.image, push)
+    raw = container_module.container(script_rig.built.program, script_rig.image, push)
     mem = world(monster(75, SCRIPT_HEADER=script_rig.header), pushed=raw)
     got = brain_game.fetch(Attached(mem), 75, seen={})
     assert got.box is not None and got.box.head.id == script_rig.built.id
@@ -1324,7 +1328,7 @@ def test_em75_build_marks_whatever_it_resumes_at(mhfu_data: Path) -> None:
     script_view = brain.view(brain_program, brain.default_header(brain_program))
     built = Built.from_lift(brain_program, EditSet.from_lift(brain_program))
     assert built.image is not None
-    raw = inject.container(brain_program, built.image, IMAGE, origin=False)
+    raw = container_module.container(brain_program, built.image, IMAGE, origin=False)
     box = Container.read(raw)
     name = brain.default_header(brain_program)
     heads = brain.variants(brain_program)

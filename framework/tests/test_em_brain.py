@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 
 import pytest
 from mhfu import addresses, steering
-from mhfu.live.moves import Lunge
+from mhfu.steering import Lunge
 from mhfu_port import layout, manifest, moves, travel
 from mhfu_port.moves import Pools
 

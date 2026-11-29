@@ -38,15 +38,15 @@ from mhfu.em.intel import (
 from mhfu.em.script import brainfile, ir, stick
 from mhfu.em.script import catalogue as cat
 from mhfu.em.script import graph as script_graph
-from mhfu.em.script import inject as script_inject
 from mhfu.em.script.brainfile import BrainFileError
 from mhfu.em.script.budget import LIMIT, Budget
 from mhfu.em.script.build import Built
 from mhfu.em.script.check import Finding as ScriptFinding
+from mhfu.em.script.container import Container
 from mhfu.em.script.edit import EditError
-from mhfu.em.script.inject import Container
 from mhfu.files import Extracted
 from mhfu.live import script as live_script
+from mhfu.live import script_push
 from mhfu.live.script import Trace
 from mhfu_port import continuity, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
@@ -378,7 +378,7 @@ class MonsterWorkspace(Workspace):
         self.count = brain_game.Count(self.follow)
         #: runs the dispatch trace in the game (Count), and puts a build into it (Push)
         self.trace_script: Callable[[Session, int, float], Trace] = live_script.trace
-        self.push_script: Callable[[Session, ir.Program, asm.Image], Pushed] = script_inject.push
+        self.push_script: Callable[[Session, ir.Program, asm.Image], Pushed] = script_push.push
         #: the debounce's clock
         self.clock: Callable[[], float] = time.monotonic
         #: a species row's program and the rows each overlay serves, read from the extracted game
