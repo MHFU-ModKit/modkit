@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from mhfu_studio.shell.camera import Bounds, Mat, gl_bytes
+from mhfu_studio.shell.gpu import ground_quad
 from mhfu_studio.shell.lines import AXIS_COLORS, Geometry
 from mhfu_studio.shell.shaders import program, uniform
 
@@ -96,15 +97,7 @@ class Ground:
         if self._built == self.extent:
             return
         extent = self.extent
-        quad = [
-            (-extent, 0, -extent),
-            (extent, 0, -extent),
-            (extent, 0, extent),
-            (-extent, 0, -extent),
-            (extent, 0, extent),
-            (-extent, 0, extent),
-        ]
-        self._vbo.write(np.array(quad, "f4").tobytes())
+        self._vbo.write(np.array(ground_quad(extent), "f4").tobytes())
         self._built = self.extent
 
     def render(self, mvp: Mat) -> None:

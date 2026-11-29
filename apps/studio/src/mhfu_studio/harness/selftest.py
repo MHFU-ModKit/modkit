@@ -13,6 +13,7 @@ import numpy as np
 
 from mhfu_studio.harness.render import Shots, offscreen, views
 from mhfu_studio.shell.camera import Bounds, Mat
+from mhfu_studio.shell.gpu import ground_quad
 from mhfu_studio.shell.lines import (
     Geometry,
     Lines,
@@ -88,14 +89,6 @@ def geometry() -> dict[str, Geometry]:
     """The scene's batches: `solid` and `glass` are triangles, `wire` lines, `dots` points."""
     solid = concat(box((-0.5, 0.0, -0.5), (0.5, 1.0, 0.5)), box((0.7, 0.0, -1.1), (1.1, 1.4, -0.7)))
     extent = float(BOUNDS.high[0])
-    quad = [
-        (-extent, 0, -extent),
-        (extent, 0, -extent),
-        (extent, 0, extent),
-        (-extent, 0, -extent),
-        (extent, 0, extent),
-        (-extent, 0, extent),
-    ]
     ticks = np.linspace(-extent, extent, 13)
     grid = [((tick, 0.002, -extent), (tick, 0.002, extent)) for tick in ticks]
     grid += [((-extent, 0.002, tick), (extent, 0.002, tick)) for tick in ticks]
@@ -108,7 +101,7 @@ def geometry() -> dict[str, Geometry]:
     grid_values = np.linspace(-1.0, 1.0, 5)
     return {
         "solid": solid,
-        "glass": tinted(quad, (0.55, 0.65, 0.85, 0.35)),
+        "glass": tinted(ground_quad(extent), (0.55, 0.65, 0.85, 0.35)),
         "wire": wire,
         "dots": tinted(
             [(x, 1.5, z) for x in grid_values for z in grid_values], (1.0, 1.0, 1.0, 1.0)

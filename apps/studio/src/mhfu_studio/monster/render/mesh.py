@@ -18,6 +18,7 @@ from mhfu_port.model import Clip
 from mhfu_studio.monster.core.pose import Pose
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.shell.camera import Bounds, Mat, gl_bytes
+from mhfu_studio.shell.gpu import upload_texture
 from mhfu_studio.shell.shaders import HUE, program, uniform
 
 MODE_TEXTURED, MODE_FLAT, MODE_VGROUP = 0, 1, 2
@@ -251,15 +252,7 @@ def static_attributes(scene: Scene) -> npt.NDArray[np.float32]:
 def _upload_textures(ctx: moderngl.Context, scene: Scene) -> dict[int, moderngl.Texture]:
     out = {}
     for index, texture in enumerate(scene.textures):
-        tex = ctx.texture(
-            (texture.width, texture.height),
-            4,
-            texture.rgba,
-        )
-        tex.build_mipmaps()
-        tex.repeat_x = tex.repeat_y = True
-        tex.anisotropy = 4.0
-        out[index] = tex
+        out[index] = upload_texture(ctx, texture)
     return out
 
 
