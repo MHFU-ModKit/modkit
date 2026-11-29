@@ -61,6 +61,11 @@ def li(rt: Reg, imm: int) -> int:
     return addiu(rt, 0, imm)
 
 
+def load_word(rt: Reg, value: int) -> list[int]:
+    """`lui rt, value >> 16` then `ori rt, rt, value`: any 32-bit constant, two words."""
+    return [lui(rt, value >> 16), ori(rt, rt, value)]
+
+
 def ori(rt: Reg, rs: Reg, imm: int) -> int:
     return _encode_immediate(0x0D, rs, rt, imm)
 
@@ -130,14 +135,44 @@ def sll(rd: Reg, rt: Reg, shift_amount: int) -> int:
     return _encode_register(0x00, rd, rt=rt, shift_amount=shift_amount)
 
 
+def mfhi(rd: Reg) -> int:
+    return _encode_register(0x10, rd)
+
+
+def mflo(rd: Reg) -> int:
+    return _encode_register(0x12, rd)
+
+
+def mthi(rs: Reg) -> int:
+    return _encode_register(0x11, rs=rs)
+
+
+def mtlo(rs: Reg) -> int:
+    return _encode_register(0x13, rs=rs)
+
+
+def _coprocessor1_move(selector: int, rt: Reg, float_register: int) -> int:
+    return 0x11 << 26 | selector << 21 | gpr(rt) << 16 | (float_register & 0x1F) << 11
+
+
+def cfc1(rt: Reg, float_control: int) -> int:
+    """`cfc1 rt, $<fcr>`."""
+    return _coprocessor1_move(0x02, rt, float_control)
+
+
+def ctc1(rt: Reg, float_control: int) -> int:
+    """`ctc1 rt, $<fcr>`."""
+    return _coprocessor1_move(0x06, rt, float_control)
+
+
 def mtc1(rt: Reg, float_source: int) -> int:
     """`mtc1 rt, $f<fs>`."""
-    return 0x11 << 26 | 0x04 << 21 | gpr(rt) << 16 | (float_source & 0x1F) << 11
+    return _coprocessor1_move(0x04, rt, float_source)
 
 
 def mfc1(rt: Reg, float_source: int) -> int:
     """`mfc1 rt, $f<fs>`."""
-    return 0x11 << 26 | gpr(rt) << 16 | (float_source & 0x1F) << 11
+    return _coprocessor1_move(0x00, rt, float_source)
 
 
 def lwc1(float_target: int, offset: int, base: Reg) -> int:
@@ -212,3 +247,37 @@ def bc1f(target: int, address: int) -> int:
 
 NOP = 0
 RET = jr("ra")
+# a frame of 0x10 bytes (the epilogue's `addiu` fills the return's delay slot) and a bodyless leaf
+PROLOGUE = addiu("sp", "sp", -0x10)
+EPILOGUE = (RET, addiu("sp", "sp", 0x10))
+LEAF = (RET, NOP)
+
+
+def pad_to(words: list[int], index: int) -> list[int]:
+    """`words` followed by nops up to word `index`, where the next function starts."""
+    return words + [NOP] * (index - len(words))
+
+
+def switch_dispatch(
+    address: int, offset: int, count: int, table: int, default: int, first: int | None = None
+) -> list[int]:
+    """A jump through `table` on the byte at `offset(a0)`, placed at `address`.
+
+    Out of range (`count` entries, or `first` entries below the byte when given) it branches
+    to `default`; the table is word-sized absolute targets."""
+    words = [lbu("v0", offset, "a0")]
+    if first is not None:
+        words.append(addiu("v0", "v0", -first))
+    words.append(sltiu("at", "v0", count))
+    words.append(beq("at", "zero", default, address + 4 * len(words)))
+    words += [
+        NOP,
+        lui("a1", hi(table)),
+        addiu("a1", "a1", lo(table)),
+        sll("v1", "v0", 2),
+        addu("v1", "v1", "a1"),
+        lw("v1", 0, "v1"),
+        jr("v1"),
+        NOP,
+    ]
+    return words

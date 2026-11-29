@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from mhfu import addresses
 from mhfu.mips import decode
+from modkit_testing import mips as asm
 from rabbitizer import Instruction
 from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UcError
 
@@ -132,30 +133,30 @@ def _run_ai(stubs: Stubs, mips: Any, step: int | None, request: bool = False) ->
     player = int(addresses.PLAYER_ENTITY) & ~0xFFF
     machine.unicorn.mem_map(player, 0x1000)
     machine.write(STUB, list(out[:word_count]))
-    machine.write(RUN_RET, [mips.jr("ra"), mips.NOP])
+    machine.write(RUN_RET, [asm.jr("ra"), asm.NOP])
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
     machine.write(  # the brain: remember a0, count the calls, clobber the argument registers
         BRAIN,
         [
-            mips.sw("a0", BRAIN_SEEN, "zero"),
-            mips.lw("t0", BRAIN_CALLS, "zero"),
-            mips.addiu("t0", "t0", 1),
-            mips.sw("t0", BRAIN_CALLS, "zero"),
-            mips.addiu("a0", "zero", 0x77),
-            mips.addiu("a1", "zero", 0x77),
-            mips.jr("ra"),
-            mips.NOP,
+            asm.sw("a0", BRAIN_SEEN, "zero"),
+            asm.lw("t0", BRAIN_CALLS, "zero"),
+            asm.addiu("t0", "t0", 1),
+            asm.sw("t0", BRAIN_CALLS, "zero"),
+            asm.addiu("a0", "zero", 0x77),
+            asm.addiu("a1", "zero", 0x77),
+            asm.jr("ra"),
+            asm.NOP,
         ],
     )
     if step is not None:  # v0 = step; remember a0 and how often the brain ran before
         machine.write(
             STEP,
             [
-                mips.sw("a0", SEEN, "zero"),
-                mips.lw("t0", BRAIN_CALLS, "zero"),
-                mips.sw("t0", ORDER, "zero"),
-                mips.jr("ra"),
-                mips.addiu("v0", "zero", step),
+                asm.sw("a0", SEEN, "zero"),
+                asm.lw("t0", BRAIN_CALLS, "zero"),
+                asm.sw("t0", ORDER, "zero"),
+                asm.jr("ra"),
+                asm.addiu("v0", "zero", step),
             ],
         )
         machine.write(RUN_CFG + stubs.lib.cfg_step(), [STEP])
@@ -232,7 +233,7 @@ def _run_events(stubs: Stubs, mips: Any, muted: int) -> tuple[Any, int]:
     assert not any(instruction.isBranch() for instruction in _ins(words)) and _sp_uses(words) == []
     machine = mips()
     machine.write(STUB, words)
-    machine.write(RUN_RET, [mips.jr("ra"), mips.NOP])
+    machine.write(RUN_RET, [asm.jr("ra"), asm.NOP])
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
     machine.write(RUN_CFG + stubs.lib.cfg_mute(), [muted])
     machine.set_reg("a0", ENTITY)
@@ -269,7 +270,7 @@ def _run_act(
     word_count = stubs.lib.act(out, RUN_CFG, RUN_ORIG, MOVES, ctypes.byref(overflow))
     machine = mips()
     machine.write(STUB, list(out[:word_count]))
-    machine.write(RUN_ORIG, [mips.jr("ra"), mips.NOP])
+    machine.write(RUN_ORIG, [asm.jr("ra"), asm.NOP])
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
     react_address = RUN_CFG + stubs.lib.cfg_react()
     gate_off = int(addresses.ENTITY.FLINCH_MASK)
@@ -326,7 +327,7 @@ def _run_own(
     assert not overflow.value
     machine = mips()
     machine.write(STUB, list(out[:word_count]))
-    machine.write(RUN_ORIG, [mips.jr("ra"), mips.NOP])
+    machine.write(RUN_ORIG, [asm.jr("ra"), asm.NOP])
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
     size = int(addresses.EM_OWN.size)
     for slot in range(256):  # a word the stub must not trust past the registry
@@ -481,7 +482,7 @@ def _run_query(
     assert not overflow.value
     machine = mips()
     machine.write(STUB, list(out[:word_count]))
-    machine.write(QRY_RET, [mips.jr("ra"), mips.NOP])
+    machine.write(QRY_RET, [asm.jr("ra"), asm.NOP])
     machine.write(CHG_AT + int(addresses.CHARGE.ANSWERS), [*answers, *[0] * (8 - len(answers))])
     machine.write(CHG_AT + int(addresses.CHARGE.ENTITY), [owner])
     touched: list[int] = []

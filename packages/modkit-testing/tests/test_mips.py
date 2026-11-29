@@ -65,6 +65,10 @@ def test_jump(encode, opcode):
         (asm.jr("t9"), Id.cpu_jr, {"rs": Gpr.t9}),
         (asm.RET, Id.cpu_jr, {"rs": Gpr.ra}),
         (asm.jalr("t9"), Id.cpu_jalr, {"rd": Gpr.ra, "rs": Gpr.t9}),
+        (asm.mfhi("k0"), Id.cpu_mfhi, {"rd": Gpr.k0}),
+        (asm.mflo("v1"), Id.cpu_mflo, {"rd": Gpr.v1}),
+        (asm.mthi("t0"), Id.cpu_mthi, {"rs": Gpr.t0}),
+        (asm.mtlo("t1"), Id.cpu_mtlo, {"rs": Gpr.t1}),
     ],
 )
 def test_register(word, opcode, regs):
@@ -112,3 +116,41 @@ def test_register_numbers():
     for bad in ("x0", 32):
         with pytest.raises(ValueError):
             asm.gpr(bad)
+
+
+def test_control_register_moves():
+    assert "$k0, $FpcCsr" in decode(asm.cfc1("k0", 31), Id.cpu_cfc1, rt=Gpr.k0).disassemble()
+    assert "$zero, $FpcCsr" in decode(asm.ctc1("zero", 31), Id.cpu_ctc1, rt=Gpr.zero).disassemble()
+
+
+def test_load_word():
+    upper, lower = asm.load_word("v0", 0x600D_0001)
+    assert decode(upper, Id.cpu_lui, rt=Gpr.v0).getProcessedImmediate() == 0x600D
+    assert decode(lower, Id.cpu_ori, rs=Gpr.v0, rt=Gpr.v0).getProcessedImmediate() == 1
+
+
+def test_frame_words():
+    decode(asm.PROLOGUE, Id.cpu_addiu, rs=Gpr.sp, rt=Gpr.sp)
+    assert asm.EPILOGUE == (asm.RET, asm.addiu("sp", "sp", 0x10))
+    assert asm.LEAF == (asm.RET, asm.NOP)
+
+
+def test_pad_to():
+    assert asm.pad_to([asm.RET], 3) == [asm.RET, asm.NOP, asm.NOP]
+    assert asm.pad_to([asm.RET] * 3, 3) == [asm.RET] * 3
+
+
+@pytest.mark.parametrize("first", [None, 2])
+def test_switch_dispatch(first):
+    start, table, default = BASE_ADDRESS + 4, BASE_ADDRESS + 0x40, BASE_ADDRESS + 0x20
+    words = asm.switch_dispatch(start, 0x298, 3, table, default, first=first)
+    ops = [
+        rabbitizer.Instruction(word, start + 4 * index).uniqueId for index, word in enumerate(words)
+    ]
+    head = [Id.cpu_lbu] + ([Id.cpu_addiu] if first is not None else [])
+    assert ops == head + [Id.cpu_sltiu, Id.cpu_beqz, Id.cpu_nop] + [
+        Id.cpu_lui, Id.cpu_addiu, Id.cpu_sll, Id.cpu_addu, Id.cpu_lw, Id.cpu_jr, Id.cpu_nop,
+    ]  # fmt: skip
+    branch_index = len(head) + 1
+    branch = rabbitizer.Instruction(words[branch_index], start + 4 * branch_index)
+    assert branch.getBranchVramGeneric() == default

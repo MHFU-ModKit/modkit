@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from modkit_testing import mips as asm
 
 OK, CONFLICT, NOSPACE, BADARG = 0, -1, -2, -3
 PRE = ctypes.c_void_p(0x4000)  # any non-null helper; the host build never calls it
@@ -16,8 +17,8 @@ ADDIU_SP = 0x27BDFFE0  # addiu sp, sp, -0x20
 
 
 class Hooks:
-    def __init__(self, lib: ctypes.CDLL, mips: Any) -> None:
-        self.lib, self.mips = lib, mips
+    def __init__(self, lib: ctypes.CDLL) -> None:
+        self.lib = lib
         lib.mhfu_hook_init()
         lib.host_reset()
 
@@ -55,8 +56,8 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
 
 
 @pytest.fixture
-def hooks(lib: ctypes.CDLL, mips: Any) -> Hooks:
-    return Hooks(lib, mips)
+def hooks(lib: ctypes.CDLL) -> Hooks:
+    return Hooks(lib)
 
 
 def test_a_second_owner_conflicts_when_queueing(hooks: Hooks) -> None:
@@ -107,7 +108,7 @@ def test_detour_now_reuses_its_wrapper(hooks: Hooks) -> None:
     hooks.poke(D, ADDIU_SP, SW_RA)
     assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
     wrapper = hooks.host_last_wrapper()
-    patched = [hooks.mips.j(wrapper), 0]
+    patched = [asm.j(wrapper), 0]
     assert [hooks.peek(D), hooks.peek(D + 4)] == patched
     assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
     hooks.poke(D, ADDIU_SP, SW_RA)  # the overlay reloaded
@@ -124,7 +125,7 @@ def test_detour_now_reuses_its_wrapper(hooks: Hooks) -> None:
 
 
 def test_detour_refuses_displacing_a_branch(hooks: Hooks) -> None:
-    beq, jal, jr_ra = 0x10400003, hooks.mips.jal(0x1000), hooks.mips.jr("ra")
+    beq, jal, jr_ra = 0x10400003, asm.jal(0x1000), asm.jr("ra")
     for word in (beq, jal, jr_ra):
         assert hooks.mhfu_hook_detour(D, word, SW_RA, PRE, b"a") == BADARG
         assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, word, PRE, b"a") == BADARG
@@ -134,22 +135,22 @@ def test_queued_detour_lands_both_words(hooks: Hooks) -> None:
     hooks.poke(D, ADDIU_SP, SW_RA)
     assert hooks.mhfu_hook_detour(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
     hooks.mhfu_hook_land_queued()
-    assert [hooks.peek(D), hooks.peek(D + 4)] == [hooks.mips.j(hooks.host_last_wrapper()), 0]
+    assert [hooks.peek(D), hooks.peek(D + 4)] == [asm.j(hooks.host_last_wrapper()), 0]
     hooks.mhfu_hook_release(b"a")
     assert [hooks.peek(D), hooks.peek(D + 4)] == [ADDIU_SP, SW_RA]
 
 
 def test_call_hook_lands_once(hooks: Hooks) -> None:
     target = 0x1000
-    hooks.poke(S, hooks.mips.jal(target))
+    hooks.poke(S, asm.jal(target))
     assert hooks.mhfu_hook_call(S, target, PRE, None, b"a") == OK
     hooks.mhfu_hook_land_queued()
     wrapper = hooks.host_last_wrapper()
-    assert hooks.peek(S) == hooks.mips.jal(wrapper)
+    assert hooks.peek(S) == asm.jal(wrapper)
     assert hooks.mhfu_hook_call(S, target, PRE, None, b"a") == OK  # again, same helper
     hooks.logged("")
     hooks.mhfu_hook_land_queued()
-    assert (hooks.peek(S), hooks.host_last_wrapper()) == (hooks.mips.jal(wrapper), wrapper)
+    assert (hooks.peek(S), hooks.host_last_wrapper()) == (asm.jal(wrapper), wrapper)
     assert hooks.logged("waits") == 0
 
 

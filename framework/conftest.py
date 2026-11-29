@@ -16,6 +16,7 @@ from lupa.lua54 import LuaRuntime
 from mhfu import addresses
 from mhfu.fixtures import game as game
 from modkit_ci import lua_tool, registry
+from modkit_testing import mips as asm
 from unicorn import (
     UC_ARCH_MIPS,
     UC_HOOK_CODE,
@@ -61,20 +62,9 @@ def host_lib(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., ctypes.C
     return build
 
 
-_GPRS = "zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 s0 s1 s2 s3 s4 s5 s6 s7 t8 t9"
-_GPRS += " k0 k1 gp sp fp ra"
-Reg = int | str
-
-
-def _register_number(reg: Reg) -> int:
-    return reg if isinstance(reg, int) else Mips.GPR[reg]
-
-
 class Mips:
     """A little-endian MIPS32 machine with an FPU over [0, size), for running generated words.
-    Registers are names ("a0") or numbers; the encoders are static methods."""
-
-    GPR = {name: number for number, name in enumerate(_GPRS.split())}
+    Registers are names ("a0") or numbers; the words come from `modkit_testing.mips`."""
 
     def __init__(self, size: int = 0x400000) -> None:
         self.unicorn = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
@@ -91,16 +81,16 @@ class Mips:
     def read(self, addr: int, count: int = 1) -> list[int]:
         return list(struct.unpack(f"<{count}I", self.unicorn.mem_read(addr, 4 * count)))
 
-    def reg(self, reg: Reg) -> int:
+    def reg(self, reg: asm.Reg) -> int:
         uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
         if uid is None:
-            uid = getattr(mips_const, f"UC_MIPS_REG_{_register_number(reg)}")
+            uid = getattr(mips_const, f"UC_MIPS_REG_{asm.gpr(reg)}")
         return int(self.unicorn.reg_read(uid))
 
-    def set_reg(self, reg: Reg, value: int) -> None:
+    def set_reg(self, reg: asm.Reg, value: int) -> None:
         uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
         if uid is None:
-            uid = getattr(mips_const, f"UC_MIPS_REG_{_register_number(reg)}")
+            uid = getattr(mips_const, f"UC_MIPS_REG_{asm.gpr(reg)}")
         self.unicorn.reg_write(uid, value & 0xFFFFFFFF)
 
     def on_address(self, addr: int, callback: Callable[["Mips"], None]) -> None:
@@ -120,88 +110,10 @@ class Mips:
         if self.steps >= count:
             raise AssertionError(f"{until:#x} not reached in {count} instructions")
 
-    @staticmethod
-    def _encode_immediate(opcode: int, rs: int, rt: int, imm: int) -> int:
-        return (opcode << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
-
-    @staticmethod
-    def lui(rt: Reg, imm: int) -> int:
-        return Mips._encode_immediate(0x0F, 0, _register_number(rt), imm)
-
-    @staticmethod
-    def ori(rt: Reg, rs: Reg, imm: int) -> int:
-        return Mips._encode_immediate(0x0D, _register_number(rs), _register_number(rt), imm)
-
-    @staticmethod
-    def addiu(rt: Reg, rs: Reg, imm: int) -> int:
-        return Mips._encode_immediate(0x09, _register_number(rs), _register_number(rt), imm)
-
-    @staticmethod
-    def lw(rt: Reg, off: int, base: Reg) -> int:
-        return Mips._encode_immediate(0x23, _register_number(base), _register_number(rt), off)
-
-    @staticmethod
-    def sw(rt: Reg, off: int, base: Reg) -> int:
-        return Mips._encode_immediate(0x2B, _register_number(base), _register_number(rt), off)
-
-    @staticmethod
-    def lwc1(float_target: int, off: int, base: Reg) -> int:
-        return Mips._encode_immediate(0x31, _register_number(base), float_target, off)
-
-    @staticmethod
-    def swc1(float_target: int, off: int, base: Reg) -> int:
-        return Mips._encode_immediate(0x39, _register_number(base), float_target, off)
-
-    @staticmethod
-    def li(rt: Reg, value: int) -> list[int]:
-        return [Mips.lui(rt, value >> 16), Mips.ori(rt, rt, value)]
-
-    @staticmethod
-    def j(target: int) -> int:
-        return (0x02 << 26) | ((target >> 2) & 0x03FFFFFF)
-
-    @staticmethod
-    def jal(target: int) -> int:
-        return (0x03 << 26) | ((target >> 2) & 0x03FFFFFF)
-
-    @staticmethod
-    def jr(rs: Reg) -> int:
-        return (_register_number(rs) << 21) | 0x08
-
-    NOP = 0
-
-    @staticmethod
-    def mfhi(rd: Reg) -> int:
-        return (_register_number(rd) << 11) | 0x10
-
-    @staticmethod
-    def mflo(rd: Reg) -> int:
-        return (_register_number(rd) << 11) | 0x12
-
-    @staticmethod
-    def mthi(rs: Reg) -> int:
-        return (_register_number(rs) << 21) | 0x11
-
-    @staticmethod
-    def mtlo(rs: Reg) -> int:
-        return (_register_number(rs) << 21) | 0x13
-
-    @staticmethod
-    def mtc1(rt: Reg, float_source: int) -> int:
-        return (0x11 << 26) | (0x04 << 21) | (_register_number(rt) << 16) | (float_source << 11)
-
-    @staticmethod
-    def cfc1(rt: Reg, float_source: int) -> int:
-        return (0x11 << 26) | (0x02 << 21) | (_register_number(rt) << 16) | (float_source << 11)
-
-    @staticmethod
-    def ctc1(rt: Reg, float_source: int) -> int:
-        return (0x11 << 26) | (0x06 << 21) | (_register_number(rt) << 16) | (float_source << 11)
-
 
 @pytest.fixture
 def mips() -> type[Mips]:
-    """The Mips class: Mips() is a fresh machine, Mips.jal(...) and friends encode words."""
+    """The Mips class: Mips() is a fresh machine."""
     return Mips
 
 
