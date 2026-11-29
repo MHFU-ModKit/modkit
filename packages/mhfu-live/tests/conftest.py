@@ -3,9 +3,7 @@
 """A scripted game for the live flows: a FakePPSSPP whose memory tests change on presses and
 reads, served from its own loop thread, and a clock that jumps on sleep."""
 
-import asyncio
 import struct
-import threading
 from collections.abc import Callable
 
 import pytest
@@ -13,7 +11,7 @@ from mhfu.fixtures import game as game
 from mhfu.fixtures import ram as ram
 from mhfu.testing import RAM_BASE, RAM_SIZE
 from mhfu_live import Session, session
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import FakePPSSPP, ThreadedFake
 
 
 class Scripted(FakePPSSPP):
@@ -60,16 +58,8 @@ class Clock:
 def fake(request):
     """Stock PPSSPP; the modkit's build with `@pytest.mark.parametrize("fake", [True],
     indirect=True)`."""
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    server = Scripted(patched=getattr(request, "param", False))
-    asyncio.run_coroutine_threadsafe(server.__aenter__(), loop).result()
-    yield server
-    asyncio.run_coroutine_threadsafe(server.__aexit__(None, None, None), loop).result()
-    loop.call_soon_threadsafe(loop.stop)
-    thread.join()
-    loop.close()
+    with ThreadedFake(Scripted(patched=getattr(request, "param", False))) as served:
+        yield served.fake
 
 
 @pytest.fixture

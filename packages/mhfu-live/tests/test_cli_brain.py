@@ -2,10 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """`mhfu brain` against a fake PPSSPP that holds em75's native script region."""
 
-import asyncio
 import struct
-import threading
-import time
 from types import SimpleNamespace
 
 import mhfu_ai_script as script
@@ -19,7 +16,7 @@ from mhfu_ai_script import brainfile, build, container
 from mhfu_ai_script.editset import EditSet, set_args
 from mhfu_live import Launcher, Session, script_push
 from mhfu_live.cli import brain
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 BASE = addresses.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
 SIZE = int(addresses.CLI_BRIDGE_BLOCK) - BASE
@@ -31,47 +28,6 @@ ROW_AT = int(addresses.SCRIPT_HEADERS) + ROW * int(addresses.SPECIES.stride)
 
 def u32s(*words):
     return struct.pack(f"<{len(words)}I", *words)
-
-
-class Emu:
-    """A FakePPSSPP over BASE up, on its own loop thread, for the blocking client."""
-
-    def __init__(self, size=SIZE):
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP(base=BASE, size=size)
-        self.run(self.fake.__aenter__())
-
-    def run(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
-
-    def put(self, address, data):
-        self.fake.memory[address - BASE : address - BASE + len(data)] = data
-
-    def get(self, address, size):
-        return bytes(self.fake.memory[address - BASE : address - BASE + size])
-
-    def tick(self):
-        """Trip SCRIPT_TICK as soon as the code arms it."""
-
-        def trip():
-            until = time.monotonic() + 5
-            while time.monotonic() < until:
-                if addresses.SCRIPT_TICK in self.fake.breakpoints:
-                    self.run(self.fake.execute(addresses.SCRIPT_TICK))
-                    return
-                time.sleep(0.005)
-
-        thread = threading.Thread(target=trip, daemon=True)
-        thread.start()
-        return thread
-
-    def close(self):
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-        self.loop.close()
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +45,7 @@ def no_launcher_env(monkeypatch):
 
 @pytest.fixture
 def emu(monkeypatch):
-    emulator = Emu()
+    emulator = ThreadedFake(base=BASE, size=SIZE)
     launched = []
 
     def launch(launcher, **kwargs):
@@ -142,7 +98,7 @@ def test_push_status_restore(emu, em75, game, capsys):
     assert out[0] == "SCRIPT_PUSH: nothing pushed"
     assert out[1].startswith(f"slot  1  species  {ROW}  0x{ENT:08X}  native  context 0x00 pc 0x")
 
-    ticking = emu.tick()
+    ticking = emu.trip(addresses.SCRIPT_TICK)
     assert main(["brain", "push", "75", *data]) == 0
     ticking.join()
     out = capsys.readouterr().out
@@ -159,7 +115,7 @@ def test_push_status_restore(emu, em75, game, capsys):
     assert out[1] == f"row {ROW} runs it on map types 0-16"
     assert "  pushed  " in out[2]
 
-    ticking = emu.tick()
+    ticking = emu.trip(addresses.SCRIPT_TICK)
     assert main(["brain", "restore", "75", "--lane", "1"]) == 0
     ticking.join()
     assert "read back matches" in capsys.readouterr().out
@@ -182,7 +138,7 @@ def test_push_an_edited_file(emu, em75, game, tmp_path, capsys):
     play(emu, em75)
     path = tmp_path / "em75.txt"
     path.write_text(edited_text(em75[1], "enter 0 1 0", "enter 3 0 0"))
-    ticking = emu.tick()
+    ticking = emu.trip(addresses.SCRIPT_TICK)
     assert main(["brain", "push", "75", str(path), "--data", str(game.root), "--lane", "1"]) == 0
     ticking.join()
     assert "read back matches" in capsys.readouterr().out
@@ -323,7 +279,7 @@ def test_no_game(monkeypatch, capsys):
 
 
 def test_status_without_the_64_mb_mode(monkeypatch, capsys):
-    short = Emu(size=PUSH - BASE)
+    short = ThreadedFake(base=BASE, size=PUSH - BASE)
     monkeypatch.setattr(
         Session, "launch", lambda *_, **_kwargs: Session.attach(short.fake.port, timeout=5)
     )
@@ -472,7 +428,7 @@ def test_a_doc_with_an_error_is_not_deployed(em75, game, psp, tmp_path):
 def test_push_a_doc(emu, em75, game, tmp_path, capsys):
     play(emu, em75)
     doc = edit_75(em75, tmp_path)
-    ticking = emu.tick()
+    ticking = emu.trip(addresses.SCRIPT_TICK)
     argv = ["brain", "push", "--doc", str(doc), "--data", str(game.root), "--lane", "1"]
     assert main(argv) == 0
     ticking.join()

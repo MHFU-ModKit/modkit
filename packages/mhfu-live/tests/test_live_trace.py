@@ -2,7 +2,6 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """`script.trace` against a fake debugger: the log lines of the dispatch breakpoint, counted."""
 
-import asyncio
 import threading
 import time
 
@@ -11,7 +10,7 @@ from mhfu import addresses
 from mhfu_live import Session, script
 from mhfu_live.script import Step, Trace
 from ppsspp_debug import DebuggerError, Hit, SyncStream
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 BASE = addresses.RAM.start + 0x10_0000
 ENT = BASE + 0x4000
@@ -26,15 +25,11 @@ def line(timestamp: int, pc: int, opcode: int) -> str:
     )
 
 
-class Emu:
-    """A FakePPSSPP on its own loop thread, whose `usec` is `clock` and moves on `tick` a call."""
+class Emu(ThreadedFake):
+    """A fake whose `usec` is `clock` and moves on `tick` a call."""
 
     def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP(base=BASE, size=0x1000)
-        self.run(self.fake.__aenter__())
+        super().__init__(base=BASE, size=0x1000)
         self.clock, self.tick, self.fail_at = START, 0, None
         self.calls = 0
         self.fake._table["cpu.evaluate"] = self._evaluate
@@ -46,30 +41,14 @@ class Emu:
         now, self.clock = self.clock, self.clock + self.tick
         await self.fake._reply(websocket, msg, uintValue=now, floatValue="0")
 
-    def run(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
-
     def feed(self, *lines: str) -> threading.Thread:
         """Log `lines` once the code has armed the dispatch breakpoint."""
 
-        def log_when_armed() -> None:
-            until = time.monotonic() + 5
-            while time.monotonic() < until:
-                if addresses.AI_SCRIPT_DISPATCH in self.fake.breakpoints:
-                    for text in lines:
-                        self.run(self.fake.log(text, "JIT"))
-                    return
-                time.sleep(0.005)
+        def log_all() -> None:
+            for text in lines:
+                self.run(self.fake.log(text, "JIT"))
 
-        thread = threading.Thread(target=log_when_armed, daemon=True)
-        thread.start()
-        return thread
-
-    def close(self) -> None:
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-        self.loop.close()
+        return self.watch(lambda: addresses.AI_SCRIPT_DISPATCH in self.fake.breakpoints, log_all)
 
 
 @pytest.fixture
