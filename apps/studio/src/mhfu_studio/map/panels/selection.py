@@ -11,14 +11,16 @@ from mhfu_map_edit import ops
 from mhfu_map_edit.edit import COLLISION, count, describe_op
 from mhfu_map_edit.scene import group_name
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import findings, kit
 
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
+    from mhfu_map_edit.edit import EditSession
+    from mhfu_map_edit.scene import MapScene
+
     from mhfu_studio.shell.studio import Studio
 
     from ..workspace import MapWorkspace
@@ -39,14 +41,10 @@ BUDGET_TIP = (
 )
 
 
-class SelectionPanel(kit.Panel):
+class SelectionPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        super().__init__(workspace, studio)
+        page, lay = column(8)
         self.what = kit.label(role="title")
         self.hint = kit.label(HINT, role="muted")
         self.frame = kit.button(
@@ -133,8 +131,7 @@ class SelectionPanel(kit.Panel):
             more.body.addWidget(widget)
         lay.addWidget(more)
         lay.addStretch(1)
-        self.gate = Gate(page, "select things and edit them")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "select things and edit them")
         #: the session and revision the budget and the edit list were read at
         self._read: tuple[object, int] | None = None
 
@@ -145,12 +142,8 @@ class SelectionPanel(kit.Panel):
         for field in (self.shift, self.turn, self.factor):
             field.reset()
 
-    def sync(self) -> None:
+    def sync_area(self, scene: MapScene, sess: EditSession) -> None:
         workspace = self.workspace
-        if not self.gate.check(workspace):
-            return
-        scene, sess = workspace.scene, workspace.session
-        assert scene is not None and sess is not None
         col = workspace.tools.kind == COLLISION
         sel: Any = workspace.col_sel if col else workspace.selection
         said = workspace.selected()

@@ -12,12 +12,12 @@ import numpy as np
 from mhfu.stage import stage_name, stage_title
 from mhfu_map_edit import shapes
 from mhfu_map_edit.edit import OBJECT, EditError, Selection, count
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
-from .common import Gate, thumbnail
+from .common import MapPanel, column, thumbnail
 
 if TYPE_CHECKING:
     from mhfu_map_edit.scene import Array, Key, MapScene, MeshGroup
@@ -64,10 +64,9 @@ def _same(left: object, right: object) -> bool:
     return left is right or (isinstance(left, int | str | tuple) and left == right)
 
 
-class AssetsPanel(kit.Panel):
+class AssetsPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         self.src: int | None = None
         self.gid: str | None = None
         self.obj: str | None = None
@@ -156,15 +155,12 @@ class AssetsPanel(kit.Panel):
         more.body.addWidget(into)
         more.body.addWidget(self.counts)
 
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        page, lay = column()
         for part in (head, obj, tex, more):
             lay.addWidget(part)
         lay.addStretch(1)
         self.obj_section, self.tex_section = obj, tex
-        self.gate = Gate(page, "copy objects and textures into it")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "copy objects and textures into it")
 
     # ---- picks ------------------------------------------------------------------------ #
 

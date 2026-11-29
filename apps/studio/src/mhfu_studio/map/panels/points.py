@@ -16,7 +16,7 @@ from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
 from ..tools import POINT, TOOL
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -40,10 +40,9 @@ def command(name: str, folder: object) -> str:
     return f"mhfu rig goto {name}{where}"
 
 
-class PointsPanel(kit.Panel):
+class PointsPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         self.items = kit.Items(
             tip="The document's named points; this area's first. Click one to edit it (and"
             " load its area).",
@@ -108,15 +107,12 @@ class PointsPanel(kit.Panel):
         lay.addWidget(form)
         lay.addWidget(kit.row(copy, remove, stretch=True))
 
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        page, lay = column()
         lay.addWidget(self.items)
         lay.addWidget(kit.row(add, stretch=True))
         lay.addWidget(self.form)
         lay.addStretch(1)
-        self.gate = Gate(page, "set points on it")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "set points on it")
 
     # ---- actions ---------------------------------------------------------------------- #
 

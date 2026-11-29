@@ -13,13 +13,13 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPlainTextEdit, QPushButton
 
 from mhfu_studio.shell.studio import LOG_LINES
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -48,10 +48,9 @@ PARTS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-class GamePanel(kit.Panel):
+class GamePanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__(scroll=False)
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio, scroll=False)
         self._lines: list[str] = []
         how = kit.label(HOW, role="muted")
         self.running = kit.label(role="muted", wrap=True)
@@ -90,16 +89,13 @@ class GamePanel(kit.Panel):
         for widget in (form, self.village, kit.row(self.clear, stretch=True)):
             more.body.addWidget(widget)
 
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        page, lay = column()
         lay.addWidget(how)
         lay.addWidget(self.running)
         lay.addWidget(kit.row(self.restore, stretch=True))
         lay.addWidget(self.log, 1)
         lay.addWidget(more)
-        self.gate = Gate(page, "send its edits to the game")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "send its edits to the game")
 
     def _push(
         self, label: str, halves: tuple[str, ...], *, restore: bool = False
