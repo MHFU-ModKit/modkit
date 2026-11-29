@@ -215,34 +215,6 @@ class ExitRecord:
     def yaw_degrees(self) -> float:
         return self.exit.yaw * 360.0 / TURN
 
-    @property
-    def target(self) -> int:
-        return self.exit.target
-
-    @property
-    def flag(self) -> int:
-        return self.exit.flag
-
-    @property
-    def trigger(self) -> Vec3:
-        return self.exit.trigger
-
-    @property
-    def radius(self) -> float:
-        return self.exit.radius
-
-    @property
-    def height(self) -> float:
-        return self.exit.height
-
-    @property
-    def dest(self) -> Vec3:
-        return self.exit.dest
-
-    @property
-    def yaw(self) -> int:
-        return self.exit.yaw
-
 
 @dataclass
 class Sphere:
