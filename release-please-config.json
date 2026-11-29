@@ -20,7 +20,6 @@
         ],
         "depends": [
           "mhfu",
-          "mhfu-port",
           "monster-ai",
           "village-npc",
           "port-runtime"
@@ -31,6 +30,12 @@
       "component": "monster-ai",
       "release-type": "simple",
       "x-modkit": {
+        "api": [
+          "lua"
+        ],
+        "lua": [
+          "framework/modules/monster-ai/meta"
+        ],
         "depends": [
           "framework",
           "mhfu",
@@ -44,6 +49,12 @@
       "component": "village-npc",
       "release-type": "simple",
       "x-modkit": {
+        "api": [
+          "lua"
+        ],
+        "lua": [
+          "framework/modules/village-npc/meta"
+        ],
         "depends": [
           "framework",
           "mhfu",
@@ -55,9 +66,14 @@
       "component": "port-runtime",
       "release-type": "simple",
       "x-modkit": {
+        "api": [
+          "lua"
+        ],
+        "lua": [
+          "framework/modules/port-runtime/lib"
+        ],
         "depends": [
-          "framework",
-          "mhfu"
+          "framework"
         ]
       }
     },

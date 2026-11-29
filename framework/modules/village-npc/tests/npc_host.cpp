@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* npc.cpp's pure parts (src/core/npc_logic.h) for the host test, through ctypes. */
-#include "npc_logic.h"
+/* npc.cpp's pure parts (src/npc_logic.h) for the host test, through ctypes. */
+#include "../src/npc_logic.h"
 
 extern "C" {
 int npc_host_rows(uint8_t *out, const uint8_t *shipped, const uint8_t *chars, const float *sizes,

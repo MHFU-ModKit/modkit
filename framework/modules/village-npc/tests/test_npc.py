@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The village NPCs' pure parts (src/core/npc_logic.h) on the host: the spawn rows and when to
+"""The village NPCs' pure parts (src/npc_logic.h) on the host: the spawn rows and when to
 patch them, a row's slot, the hunter's frame, the turn and the arrival, the clip lookup, the part
 roots and the clip state machine."""
 
@@ -99,7 +99,7 @@ class Course(ctypes.Structure):
 
 @pytest.fixture(scope="module")
 def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
-    lib = host_lib("tests/npc_host.cpp", "src/core/steer.cpp")
+    lib = host_lib("modules/village-npc/tests/npc_host.cpp", "src/core/steer.cpp")
     u8, u16, u32, f = ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_float
     p = ctypes.c_char_p
     float_pointer = ctypes.POINTER(f)

@@ -30,7 +30,7 @@ def path(relative: str) -> Path:
 
 def port_runtime() -> Path:
     """The framework's `mhfu_port.lua`."""
-    return path("framework/lua/lib/mhfu_port.lua")
+    return path("framework/modules/port-runtime/lib/mhfu_port.lua")
 
 
 def cli_bridge() -> Path:

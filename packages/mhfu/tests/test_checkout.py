@@ -23,7 +23,7 @@ def test_root_is_the_first_parent_with_the_marker(fake_checkout: Path):
 
 def test_paths_follow_the_root(fake_checkout: Path):
     top = fake_checkout.resolve()
-    assert checkout.port_runtime() == top / "framework/lua/lib/mhfu_port.lua"
+    assert checkout.port_runtime() == top / "framework/modules/port-runtime/lib/mhfu_port.lua"
     assert checkout.cli_bridge() == top / "framework/lua/tools/cli_bridge.lua"
     assert checkout.framework_prx() == top / "framework/build/mhfu_framework.prx"
     assert (checkout.ports(), checkout.brains()) == (top / "ports", top / "brains")

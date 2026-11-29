@@ -27,7 +27,7 @@
  * takes the transform slot, from the helper or from anywhere else: charged 1, durability 100,
  * gauge 100. A charged monster takes no gain from a charge-up.
  *
- * The pure arithmetic is src/core/charge_logic.h; the seam is em_vhook.cpp's brain. The calls
+ * The pure arithmetic is src/charge_logic.h; the seam is em_vhook.cpp's brain. The calls
  * only write the charge block, so they are safe from any thread. */
 #ifndef MHFU_CHARGE_H
 #define MHFU_CHARGE_H

@@ -85,7 +85,6 @@ def test_real_repo_loads() -> None:
     ]
     assert reg.get("framework").depends == (
         "mhfu",
-        "mhfu-port",
         "monster-ai",
         "village-npc",
         "port-runtime",

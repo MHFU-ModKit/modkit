@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.on_bigmonster_<event> over the monster events (mhfu/monster_events.h); declared in
- * lua/meta/mhfu.d.lua. They arrive on the registry poll thread, which enters the VM directly. */
+ * meta/monster-ai.d.lua. They arrive on the registry poll thread, which enters the VM directly. */
 #include "mhfu/events.h"
 #include "mhfu/hooks.h"
 #include "mhfu/log.h"

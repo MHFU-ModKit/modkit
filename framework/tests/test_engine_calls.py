@@ -12,10 +12,16 @@ DIRECT = re.compile(r"\)\s*(?:MHFU_\w+|mhfu_mem_read_u32\s*\([^;]*?\))\s*\)\s*\(
 
 
 def sources() -> dict[str, str]:
+    folders = [
+        *(FRAMEWORK / name for name in ("src", "mods", "boot", "include")),
+        *(FRAMEWORK / "modules").glob("*/src"),
+        *(FRAMEWORK / "modules").glob("*/lua"),
+        *(FRAMEWORK / "modules").glob("*/include"),
+    ]
     files = [
         path
-        for folder in ("src", "mods", "boot", "include")
-        for path in sorted((FRAMEWORK / folder).rglob("*"))
+        for folder in folders
+        for path in sorted(folder.rglob("*"))
         if path.suffix in (".cpp", ".h")
     ]
     return {str(path.relative_to(FRAMEWORK)): path.read_text(encoding="utf-8") for path in files}

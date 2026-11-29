@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from lupa.lua54 import LuaError
 
-LIB = Path(__file__).parents[1] / "lua" / "lib" / "mhfu_port.lua"
+LIB = Path(__file__).parents[1] / "lib" / "mhfu_port.lua"
 
 # re-runs the library in place, as lua_host does when a required library changes
 RELOAD = f"""

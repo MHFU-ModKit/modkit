@@ -45,7 +45,7 @@ void mhfu_lua_prime_tracked(void);        /* records each script's stat for hot 
 void mhfu_lua_hot_reload_scan(void);
 void mhfu_lua_install_require(lua_State *L);  /* package, with only the mods/lib searcher */
 
-/* --- the mhfu table: lb_<name> for each function lua/meta/mhfu.d.lua declares --- */
+/* --- the mhfu table: lb_<name> for each function a declaration file declares --- */
 #include "lua_api.gen.h"
 
 #endif /* MHFU_LUA_HOST_H */

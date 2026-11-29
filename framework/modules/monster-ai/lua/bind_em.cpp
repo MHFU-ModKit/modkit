@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* mhfu.em_* bindings over em_vhook, the big-monster vtable seams (src/core/em_vhook.cpp);
- * declared in lua/meta/mhfu.d.lua. */
+/* mhfu.em_* bindings over em_vhook, the big-monster vtable seams (src/em_vhook.cpp);
+ * declared in meta/monster-ai.d.lua. */
 #include "mhfu/charge.h"
 #include "mhfu/em_vhook.h"
 #include "mhfu/fatigue.h"

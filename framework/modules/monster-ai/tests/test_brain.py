@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The memory-stick AI scripts' pure parts (src/core/brain_logic.h) on the host, against the
+"""The memory-stick AI scripts' pure parts (src/brain_logic.h) on the host, against the
 Python producer: stick containers come from `mhfu_ai_script.container.container`, from a tiny
 synthetic program and, with MHFU_DATA, from em75's and em01's lifted ones. Also where a container
 stages: the raw window or a user-partition block, relocation to a block's address, and the head
@@ -19,12 +19,12 @@ from mhfu import addresses, files
 from mhfu_ai_script import asm, ir, lift
 from mhfu_ai_script.container import Container, container
 
-FRAMEWORK = Path(__file__).parents[1]
+MODULE = Path(__file__).parents[1]
 ERRORS = {
     match[1]: int(match[2])
     for match in re.finditer(
         r"MHFU_BRAIN_E_(\w+)\s*=\s*(-\d+)",
-        (FRAMEWORK / "include" / "mhfu" / "brain.h").read_text(encoding="utf-8"),
+        (MODULE / "include" / "mhfu" / "brain.h").read_text(encoding="utf-8"),
     )
 }
 LOAD = int(addresses.INJECT_XRAM) + 0x1040
@@ -46,7 +46,7 @@ class View(ctypes.Structure):
 
 @pytest.fixture(scope="module")
 def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
-    lib = host_lib("tests/brain_host.cpp")
+    lib = host_lib("modules/monster-ai/tests/brain_host.cpp")
     u8p, u32, u32p = (
         ctypes.POINTER(ctypes.c_uint8),
         ctypes.c_uint32,

@@ -26,7 +26,7 @@
  *   tired:     max(1, t / 2)                                (at or below t, so "low")
  * A spawn refills a gauge found at 0, which is why neither is ever 0.
  *
- * The pure arithmetic is src/core/fatigue_logic.h; the seam is em_vhook.cpp's brain. Both calls
+ * The pure arithmetic is src/fatigue_logic.h; the seam is em_vhook.cpp's brain. Both calls
  * only write the fatigue block, so they are safe from any thread. */
 #ifndef MHFU_FATIGUE_H
 #define MHFU_FATIGUE_H
