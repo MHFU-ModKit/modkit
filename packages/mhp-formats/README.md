@@ -70,3 +70,5 @@ GPL-3.0-or-later. The texture, vertex, display-list and model codecs are derived
 [mhff](https://github.com/svanheulen/mhff) by Seth VanHeulen; DATA.BIN decryption uses his
 [mhef](https://github.com/svanheulen/mhef), through [a fork](https://github.com/MHFU-ModKit/mhef)
 that runs on Python 3.
+
+Throwaway line for an M1 CI check; never merged.
