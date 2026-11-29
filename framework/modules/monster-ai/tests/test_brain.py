@@ -131,8 +131,9 @@ def built(request: pytest.FixtureRequest) -> Built:
     if request.param == "tiny":
         prog, img = tiny()
     else:
-        game = files.Extracted.find(request.getfixturevalue("mhfu_data"))
-        prog = lift.lift(script.Scripts(game, request.param), request.param)
+        prog = lift.lift(
+            script.Scripts(request.getfixturevalue("game"), request.param), request.param
+        )
         img = asm.assemble(prog)
     stick = container(prog, img, 0, origin=False)
     return Built(prog, stick, Container.read(stick))

@@ -632,22 +632,17 @@ def test_the_menu_event_picks_the_line_under_the_pointer(editor: BrainPanel) -> 
 # ---- the game's own em75 ----------------------------------------------------------------------- #
 
 
-@pytest.fixture(scope="module")
-def tigrex(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
 @pytest.fixture
 def real(
-    tigrex: Extracted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    shipped: Extracted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[MonsterWorkspace]:
     """The game's own em75 open on an empty brain file; no intel, and no scan of every overlay."""
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "no-stick"),))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    workspace = MonsterWorkspace(Data(tigrex, tigrex))
+    workspace = MonsterWorkspace(Data(shipped, shipped))
     workspace.intel_cache[75] = None
     workspace.scan_brain = lambda game: {75: 75}
-    workspace.open(tigrex.path(files.monster_pac(75)))
+    workspace.open(shipped.path(files.monster_pac(75)))
     yield workspace
     workspace.close()
 

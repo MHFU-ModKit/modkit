@@ -299,10 +299,9 @@ def _need(var: str) -> Path:
 
 
 @pytest.fixture(scope="module")
-def table():
-    eu_data = Extracted.find(_need("MHFU_DATA"))
+def table(game):
     jp_data = Extracted.find(_need("MHP2G_DATA"))
-    return names.build(eu_data, jp_data, Decomp.find(_need("MHP2G_DECOMP")))
+    return names.build(game, jp_data, Decomp.find(_need("MHP2G_DECOMP")))
 
 
 ACT_CK = 0x08865CB8  # noaddr: ObjBase::act_ck, which act_set calls

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mhfu import fixtures as mhfu_fixtures
 from mhfu.files import Extracted
 from mhfu.memory import Live
 from mhp_formats.fu.stage import Stage
@@ -24,10 +25,7 @@ def isolated_state_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
-@pytest.fixture(scope="module")
-def shipped(mhfu_data: Path) -> Extracted:
-    """The extracted game MHFU_DATA points at."""
-    return Extracted.find(mhfu_data)
+shipped = mhfu_fixtures.game
 
 
 @pytest.fixture

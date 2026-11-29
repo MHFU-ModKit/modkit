@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from mhfu import files
 from mhfu.entries import PART_STREAMS
-from mhfu.files import Extracted
 from mhfu_port import fk
 from mhp_formats.anim import Channel, Clip, Keyframe, Track
 from mhp_formats.fu import Anim
@@ -177,9 +176,9 @@ def test_rig_clip_joins_parts():
     assert fk.rig_clip(Anim([[None], [None], [None]]), 0, Skeleton(bones)) is None
 
 
-def test_tigrex_parts(mhfu_data):
+def test_tigrex_parts(game):
     """The game's own split: part k's clips hold one track per joint of `Bone.stream` k."""
-    pac = Pac.from_bytes(Extracted.find(mhfu_data).read(files.monster_pac(75)))
+    pac = Pac.from_bytes(game.read(files.monster_pac(75)))
     skeleton, pack = Skeleton.from_bytes(pac.entries[0]), Anim.from_bytes(pac.entries[3])
     width = Counter(bone.stream for bone in skeleton.bones[: skeleton.params[1]])
     for part, part_width in width.items():

@@ -9,7 +9,6 @@ import hashlib
 import random
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import mhfu_ai_script as script
@@ -97,8 +96,8 @@ def world(row: int = 1) -> ir.Program:
 
 
 @pytest.fixture(scope="module")
-def em75(mhfu_data: Path) -> ir.Program:
-    return script.lift.lift(script.Scripts(Extracted.find(mhfu_data), 75), 75)
+def em75(shipped: Extracted) -> ir.Program:
+    return script.lift.lift(script.Scripts(shipped, 75), 75)
 
 
 @pytest.fixture(params=["world", "em75"])

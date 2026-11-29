@@ -1760,15 +1760,10 @@ def test_current_marks(qapp: Any) -> None:
 # ---- the real scripts -------------------------------------------------------------------------- #
 
 
-@pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
 @pytest.fixture
-def real(game: Extracted) -> Iterator[MonsterWorkspace]:
+def real(shipped: Extracted) -> Iterator[MonsterWorkspace]:
     """The game's own scripts; no intel (labelling takes a minute) and no scan of every overlay."""
-    workspace = MonsterWorkspace(Data(game, game))
+    workspace = MonsterWorkspace(Data(shipped, shipped))
     workspace.intel_cache.update({75: None, 1: None})
     workspace.scan_brain = lambda game: {75: 75, 1: 1}
     yield workspace

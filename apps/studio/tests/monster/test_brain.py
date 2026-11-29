@@ -730,13 +730,8 @@ def test_the_species_of_a_monster_pac(
 
 
 @pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
-@pytest.fixture(scope="module")
-def served(game: Extracted) -> dict[int, int]:
-    return brain.rows(game)
+def served(shipped: Extracted) -> dict[int, int]:
+    return brain.rows(shipped)
 
 
 def test_every_overlay_serves_its_own_row(served: dict[int, int]) -> None:
@@ -747,8 +742,8 @@ def test_every_overlay_serves_its_own_row(served: dict[int, int]) -> None:
     assert all(0 < row < files.SPECIES_ROWS for row in served)
 
 
-def test_em75_has_one_header_and_its_enters(game: Extracted) -> None:
-    brain_program = brain.decode(game, 75)
+def test_em75_has_one_header_and_its_enters(shipped: Extracted) -> None:
+    brain_program = brain.decode(shipped, 75)
     (only,) = brain.variants(brain_program)
     assert only.words == "Every map type" and only.address is not None
     view = brain.view(brain_program, only.header)
@@ -756,21 +751,21 @@ def test_em75_has_one_header_and_its_enters(game: Extracted) -> None:
     assert view.find("enter 3 0 0") and len(view.enters) > 100
 
 
-def test_a_sibling_row_decodes_from_its_overlay(game: Extracted) -> None:
-    brain_program = brain.decode(game, 76)
+def test_a_sibling_row_decodes_from_its_overlay(shipped: Extracted) -> None:
+    brain_program = brain.decode(shipped, 76)
     assert (
         brain_program.row == 76
         and brain.view(brain_program, brain.default_header(brain_program)).lines
     )
     with pytest.raises(brain.NoScript):
-        brain.decode(game, 5)
+        brain.decode(shipped, 5)
 
 
 def test_a_workspace_labels_the_real_em75(
-    game: Extracted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    shipped: Extracted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    workspace = MonsterWorkspace(Data(game, game))
+    workspace = MonsterWorkspace(Data(shipped, shipped))
     try:
         view = wait(lambda: workspace.brain(75), 120)
         assert workspace.intel_of(75) is not None, workspace.intel_errors
@@ -781,13 +776,13 @@ def test_a_workspace_labels_the_real_em75(
 
 
 @pytest.fixture(scope="module")
-def lift75(game: Extracted) -> ir.Program:
-    return brain.decode(game, 75)
+def lift75(shipped: Extracted) -> ir.Program:
+    return brain.decode(shipped, 75)
 
 
 @pytest.fixture(scope="module")
-def lift01(game: Extracted) -> ir.Program:
-    return brain.decode(game, 1)
+def lift01(shipped: Extracted) -> ir.Program:
+    return brain.decode(shipped, 1)
 
 
 def test_the_view_of_an_applied_edit(lift75: ir.Program) -> None:

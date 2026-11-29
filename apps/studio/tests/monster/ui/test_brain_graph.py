@@ -1073,18 +1073,19 @@ def test_the_behaviour_canvas_is_unchanged(qtbot: Any) -> None:
 
 
 @pytest.fixture(scope="module")
-def em75(mhfu_data: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Any, Clock]]:
+def em75(
+    shipped: Extracted, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tuple[Any, Clock]]:
     """Tigrex's script, read and built from the game files; skipped without MHFU_DATA."""
     root = tmp_path_factory.mktemp("em75")
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setenv(places.BRAINS.env, str(root / "brains"))
         monkeypatch.setenv("XDG_CACHE_HOME", str(root / "cache"))
         monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(root / "no-stick"),))
-        game = Extracted.find(mhfu_data)
-        workspace = MonsterWorkspace(Data(game, game))
+        workspace = MonsterWorkspace(Data(shipped, shipped))
         clock = Clock()
         workspace.clock = clock
-        pac = game.path(files.monster_pac(75))
+        pac = shipped.path(files.monster_pac(75))
         warm = workspace.warmup(pac)
         assert warm is not None and warm.done is not None
         warm.done(warm.run())

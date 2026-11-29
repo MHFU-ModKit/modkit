@@ -5,11 +5,9 @@
 import ctypes
 import random
 import struct
-from pathlib import Path
 
 import pytest
 from mhfu import files, reloc
-from mhfu.files import Extracted
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import overlay_image
 from modkit_testing import mips as asm
@@ -45,11 +43,6 @@ def relocate(host_lib):
         return (buffer.raw[: len(image)] if status.ok else None), status
 
     return run
-
-
-@pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
 
 
 def python(overlay: Overlay, delta: int) -> bytes | None:

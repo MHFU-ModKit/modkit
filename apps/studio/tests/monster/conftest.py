@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mhfu import fixtures as mhfu_fixtures
 from mhfu.em import intel
 from mhfu.em.intel import HostSummary, SpeciesIntel
 from mhfu.files import Extracted
@@ -23,6 +24,8 @@ from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhp_formats import Channel, Clip, Keyframe, Pac, Tmh, TmhImage, Track, fu
 from mhp_formats.anim import quantize
 from mhp_formats.skeleton import Bone, Skeleton
+
+shipped = mhfu_fixtures.game
 
 BASE = """
 [port]
@@ -177,8 +180,8 @@ def built(games: Data, ports: Path) -> Callable[[str], bytes]:
 
 
 @pytest.fixture(scope="session")
-def em75(mhfu_data: Path) -> SpeciesIntel:
-    return SpeciesIntel(intel.build(intel.Game(Extracted.find(mhfu_data)), 75))
+def em75(shipped: Extracted) -> SpeciesIntel:
+    return SpeciesIntel(intel.build(intel.Game(shipped), 75))
 
 
 # ---- a synthetic port: every panel branch without game data ----
