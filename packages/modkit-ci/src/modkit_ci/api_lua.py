@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, TypeVar
 
-from modkit_ci import lua_tool, luals
+from modkit_ci import lua_tool, luals, registry
 from modkit_ci.findings import Finding
-from modkit_ci.registry import Module
+from modkit_ci.registry import Module, Registry
 
 VERSION_NAME: Final = "api_version"
 _FENCE: Final = re.compile(r"^```lua[ \t]*\n(.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
@@ -357,14 +357,49 @@ def _signature(api: LuaApi) -> dict[str, object]:
     return signature
 
 
-def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
-    """Break, doc and warning findings of `head` against `base`."""
-    out: list[Finding] = []
+def _files(api: LuaApi) -> dict[str, str]:
+    """Declaration name -> the file declaring it."""
+    files = {func.name: func.file for func in api.funcs}
+    files |= {const.name: const.file for const in api.consts}
+    files |= {cls.name: cls.file for cls in api.classes}
+    return files
 
-    def add(kind: Any, message: str, item: Any = None) -> None:
+
+def _changed_in(base: LuaApi, head: LuaApi, owns: Callable[[str], bool]) -> bool:
+    """Whether a declaration whose file `owns` differs in what a caller depends on."""
+    before, after = _signature(base), _signature(head)
+    files = (_files(base), _files(head))
+    absent = object()
+    for name in before.keys() | after.keys():
+        if before.get(name, absent) == after.get(name, absent):
+            continue
+        if any(owns(file) for found in files if (file := found.get(name))):
+            return True
+    return False
+
+
+def _version_warning(
+    module: str, base: LuaApi, head: LuaApi, owns: Callable[[str], bool]
+) -> list[Finding]:
+    """A warning when declarations `owns` changed while `api_version` did not rise."""
+    old_version, new_version = _version(base), _version(head)
+    if old_version is None or new_version is None or new_version > old_version:
+        return []
+    if not _changed_in(base, head, owns):
+        return []
+    message = f"declarations changed but {VERSION_NAME} is still {new_version}"
+    return [Finding(module, "warning", message, None, None)]
+
+
+def _compare(module: str, base: LuaApi, head: LuaApi) -> list[tuple[Finding, str | None]]:
+    """Break and doc findings, each with the file that owns it (the base file if removed)."""
+    out: list[tuple[Finding, str | None]] = []
+
+    def add(kind: Any, message: str, item: Any = None, old: Any = None) -> None:
         file = item.file if item else None
         line = item.line if item else None
-        out.append(Finding(module, kind, message, file, line))
+        owner = file or (old.file if old else None)
+        out.append((Finding(module, kind, message, file, line), owner))
 
     base_funcs = _by_name(base.funcs, lambda func: func.name)
     head_funcs = _by_name(head.funcs, lambda func: func.name)
@@ -376,7 +411,7 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
     for name, old in base_funcs.items():
         new = head_funcs.get(name)
         if new is None:
-            add("break", f"function {name} removed")
+            add("break", f"function {name} removed", old=old)
             continue
         for what in _func_breaks(old, new):
             add("break", f"{name}: {what}", new)
@@ -385,7 +420,7 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
     for name, old_const in base_consts.items():
         new_const = head_consts.get(name)
         if new_const is None:
-            add("break", f"constant {name} removed")
+            add("break", f"constant {name} removed", old=old_const)
         elif (
             _bare(name) != VERSION_NAME
             and old_const.value != new_const.value
@@ -400,7 +435,7 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
     for name, old_class in base_classes.items():
         new_class = head_classes.get(name)
         if new_class is None:
-            add("break", f"class {name} removed")
+            add("break", f"class {name} removed", old=old_class)
             continue
         new_fields = _by_name(new_class.fields, lambda field: field.name)
         for old_field in old_class.fields:
@@ -427,16 +462,44 @@ def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
     for name, new_class in head_classes.items():
         if name not in base_classes and not new_class.desc:
             add("doc", f"class {name} has no description", new_class)
-
-    old_version, new_version = _version(base), _version(head)
-    if _signature(base) != _signature(head) and old_version is not None and new_version is not None:
-        if new_version <= old_version:
-            add("warning", f"declarations changed but {VERSION_NAME} is still {new_version}")
     return out
 
 
+def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
+    """Break, doc and warning findings of `head` against `base`."""
+    out = [finding for finding, _ in _compare(module, base, head)]
+    return out + _version_warning(module, base, head, lambda _file: True)
+
+
+def _family_dirs(reg: Registry, module: Module) -> list[str] | None:
+    """The lua dirs of the framework family when `module` belongs to it, else None."""
+    if all(candidate.name != lua_tool.FAMILY for candidate in reg.modules):
+        return None
+    family = (reg.get(lua_tool.FAMILY), *reg.carried(lua_tool.FAMILY))
+    if all(member.name != module.name for member in family):
+        return None
+    return list(dict.fromkeys(lua_dir for member in family for lua_dir in member.lua))
+
+
 def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
-    """Lua breaks and doc findings of `module` between two trees."""
+    """Lua breaks and doc findings of `module` between two trees.
+
+    The framework and the modules it carries are diffed as one API: a declaration moving between
+    their files is neither removed nor new, and a finding belongs to the module owning its file.
+    """
     if "lua" not in module.api or not module.lua:
         return []
-    return diff(module.name, load(base_root, module.lua), load(head_root, module.lua))
+    family = _family_dirs(registry.load(head_root), module)
+    if family is None:
+        return diff(module.name, load(base_root, module.lua), load(head_root, module.lua))
+    base, head = load(base_root, family), load(head_root, family)
+
+    def owns(file: str) -> bool:
+        return _under(file, module.lua)
+
+    found = [
+        finding
+        for finding, file in _compare(module.name, base, head)
+        if file is not None and owns(file)
+    ]
+    return found + _version_warning(module.name, base, head, owns)

@@ -1,0 +1,5 @@
+{
+  "framework": "0.2.0",
+  "framework/modules/mod-a": "0.1.1",
+  "framework/modules/mod-b": "0.3.0"
+}

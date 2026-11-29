@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from modkit_ci import docs, licences, luals, registry
+from modkit_ci import docs, licences, lua_tool, luals, registry
 from modkit_ci.archive import write_zip
 from modkit_ci.registry import Module, Registry
 
@@ -28,6 +29,7 @@ FRAMEWORK: Final = luals.FRAMEWORK
 BLENDER: Final = "blender"
 PRXS: Final = ("mhfu_framework.prx", "mhfu_boot.prx")
 PLUGIN_DIR: Final = "PSP/PLUGINS/mhfu_framework"
+MODULES_FILE: Final = "sdk/modules.json"
 NOTICE_FILE: Final = "THIRD_PARTY_NOTICES.txt"
 LICENSES: Final = "LICENSES"
 ENV_BLENDER: Final = "BLENDER"
@@ -108,6 +110,45 @@ def wheel_command(root: Path, module: Module, out: Path) -> list[str]:
     return ["uv", "build", "--package", name, "--wheel", "--out-dir", str(out)]
 
 
+def family(reg: Registry) -> tuple[Module, ...]:
+    """The framework, then the modules it carries."""
+    return (reg.get(FRAMEWORK), *reg.carried(FRAMEWORK))
+
+
+def _in_family(reg: Registry, module: Module) -> bool:
+    return any(member.name == module.name for member in family(reg))
+
+
+def modules_json(reg: Registry) -> str:
+    """`sdk/modules.json`: id and version of each family module, the framework first."""
+    rows = [{"id": member.name, "version": member.version} for member in family(reg)]
+    return json.dumps(rows, indent=2) + "\n"
+
+
+def _unique(found: dict[str, Path], archive_path: str, source: Path) -> None:
+    if archive_path in found:
+        raise BundleError(f"{source.name} is in {found[archive_path]} and {source}")
+    found[archive_path] = source
+
+
+def _family_lua(reg: Registry) -> dict[str, Path]:
+    """Archive path -> source of every family declaration file and public library."""
+    files: dict[str, Path] = {}
+    for path in lua_tool.declarations(reg):
+        _unique(files, f"sdk/meta/{path.name}", path)
+    if not files:
+        raise BundleError("no *.d.lua in the framework family")
+    libs: dict[str, Path] = {}
+    for member in family(reg):
+        for lua_dir in member.lua:
+            for path in sorted((reg.root / lua_dir).glob("*.lua")):
+                if not path.match(lua_tool.DECLARATION_GLOB) and not path.name.startswith("_"):
+                    _unique(libs, f"{PLUGIN_DIR}/mods/lib/{path.name}", path)
+    if not libs:
+        raise BundleError("no Lua libraries in the framework family")
+    return files | libs
+
+
 def _globbed(directory: Path, pattern: str, prefix: str) -> dict[str, Path]:
     found = {
         f"{prefix}/{path.name}": path for path in sorted(directory.glob(pattern)) if path.is_file()
@@ -124,17 +165,8 @@ def framework_files(root: Path, build: Path) -> dict[str, Path]:
         if not (build / prx).is_file():
             raise BundleError(f"{build / prx} is missing: run `make -C framework`")
         files[f"{PLUGIN_DIR}/{prx}"] = build / prx
-    lua = root / FRAMEWORK / "lua"
-    lib = {
-        f"{PLUGIN_DIR}/mods/lib/{path.name}": path
-        for path in sorted((lua / "lib").glob("*.lua"))
-        if not path.name.startswith("_")
-    }
-    if not lib:
-        raise BundleError(f"no Lua libraries in {lua / 'lib'}")
-    files.update(lib)
-    files.update(_globbed(lua / "meta", "*.d.lua", "sdk/meta"))
-    files.update(_globbed(lua / "examples", "*.lua", "sdk/examples"))
+    files.update(_family_lua(registry.load(root)))
+    files.update(_globbed(root / FRAMEWORK / "lua" / "examples", "*.lua", "sdk/examples"))
     for spdx in licences.licence_ids(licences.components(root)):
         text = root / LICENSES / f"{spdx}.txt"
         if not text.is_file():
@@ -143,8 +175,15 @@ def framework_files(root: Path, build: Path) -> dict[str, Path]:
     return files
 
 
+def framework_name(module: Module) -> str:
+    """The name of the module's framework zip: the framework's, or one of a carried module."""
+    if module.name == FRAMEWORK:
+        return f"mhfu_framework-{module.version}.zip"
+    return f"mhfu_framework-{module.name}-{module.version}.zip"
+
+
 def framework_zip(root: Path, build: Path, module: Module, out: Path) -> Path:
-    """Write `mhfu_framework-<version>.zip` from the PRX build and the Lua sources."""
+    """Write the framework zip of `module` from the PRX build and the family's Lua sources."""
     files = framework_files(root, build)
     try:
         addresses = luals.addresses_path(root)
@@ -153,11 +192,15 @@ def framework_zip(root: Path, build: Path, module: Module, out: Path) -> Path:
     if not addresses.is_file():
         raise BundleError(f"{addresses} is missing: run `make -C framework`")
     files["sdk/meta/addresses.gen.lua"] = addresses
+    reg = registry.load(root)
     with tempfile.TemporaryDirectory() as tmp:
         notice = Path(tmp) / NOTICE_FILE
         notice.write_text(licences.render(licences.components(root)), encoding="utf-8")
         files[NOTICE_FILE] = notice
-        archive = out / f"mhfu_framework-{module.version}.zip"
+        versions = Path(tmp) / Path(MODULES_FILE).name
+        versions.write_text(modules_json(reg), encoding="utf-8")
+        files[MODULES_FILE] = versions
+        archive = out / framework_name(module)
         write_zip(archive, files)
     return archive
 
@@ -243,10 +286,10 @@ def docs_zip(root: Path, module: Module, out: Path) -> Path:
     return archive
 
 
-def _own_asset(module: Module) -> Callable[[str], bool] | None:
+def _own_asset(reg: Registry, module: Module) -> Callable[[str], bool] | None:
     """Tells whether a name is the module's own asset; None when it has no own asset."""
-    if module.name == FRAMEWORK:
-        return f"mhfu_framework-{module.version}.zip".__eq__
+    if _in_family(reg, module):
+        return framework_name(module).__eq__
     if module.name == BLENDER:
         return lambda name: name.endswith(f"-{module.version}.zip") and name != docs_name(module)
     if module.release_type == "python":
@@ -254,15 +297,15 @@ def _own_asset(module: Module) -> Callable[[str], bool] | None:
     return None
 
 
-def complete(module: Module, names: Collection[str]) -> bool:
+def complete(reg: Registry, module: Module, names: Collection[str]) -> bool:
     """Whether a release holding the assets `names` has everything `bundle` makes for it."""
-    own = _own_asset(module)
+    own = _own_asset(reg, module)
     return docs_name(module) in names and (own is None or any(own(name) for name in names))
 
 
-def needs(module: Module) -> dict[str, bool]:
+def needs(reg: Registry, module: Module) -> dict[str, bool]:
     """Build steps `assets` expects first: `make` (the PRXs), `gl` (Blender libraries)."""
-    return {"make": module.name == FRAMEWORK, "gl": module.name == BLENDER}
+    return {"make": _in_family(reg, module), "gl": module.name == BLENDER}
 
 
 def assets(
@@ -275,7 +318,7 @@ def assets(
     binary: Path | None = None,
 ) -> list[Path]:
     """The module's own release assets, written under `out`."""
-    if module.name == FRAMEWORK:
+    if _in_family(registry.load(root), module):
         return [framework_zip(root, build or root / FRAMEWORK / "build", module, out)]
     if module.name == BLENDER:
         return [blender_zip(root, module, out, run, binary)]

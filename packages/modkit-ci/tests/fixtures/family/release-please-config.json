@@ -1,0 +1,28 @@
+{
+  "packages": {
+    "framework": {
+      "component": "framework",
+      "release-type": "simple",
+      "x-modkit": {
+        "api": ["lua"],
+        "lua": ["framework/lua/meta", "framework/lua/lib"]
+      }
+    },
+    "framework/modules/mod-a": {
+      "component": "mod-a",
+      "release-type": "simple",
+      "x-modkit": {
+        "api": ["lua"],
+        "lua": ["framework/modules/mod-a/lua/meta", "framework/modules/mod-a/lua/lib"]
+      }
+    },
+    "framework/modules/mod-b": {
+      "component": "mod-b",
+      "release-type": "simple",
+      "x-modkit": {
+        "api": ["lua"],
+        "lua": ["framework/modules/mod-b/lua/meta", "framework/modules/mod-b/lua/lib"]
+      }
+    }
+  }
+}
