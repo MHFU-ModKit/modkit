@@ -136,3 +136,11 @@ source_modules = [
     "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender",
 ]
 forbidden_modules = ["modkit_ci", "modkit_testing"]
+
+[[tool.importlinter.contracts]]
+name = "no import cycles inside a module"
+type = "acyclic_siblings"
+ancestors = [
+    "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
+    "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender",
+]
