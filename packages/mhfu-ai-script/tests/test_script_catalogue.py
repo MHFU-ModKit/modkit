@@ -24,35 +24,9 @@ from mhfu_ai_script.opcodes import (
     operands,
     slot,
 )
+from mhfu_ai_script.testing import opcode_nodes
 
 NAMES = [operand.name for operand in OPCODES.values()]
-
-
-def sample(opcode: Opcode) -> list[ir.Node]:
-    """Nodes of the opcode with every operand 0: one per layout of a plain opcode."""
-    if opcode.shape is Shape.PLAIN:
-        out = []
-        for key in (None, *opcode.sub_layouts):
-            args = dict.fromkeys((operand.name for operand in operands(opcode.layout(key))), 0)
-            if key is not None:
-                args[next(iter(args))] = key
-            out.append(ir.Insn(opcode, args))
-        return out
-    case = dict.fromkeys((operand.name for operand in operands(opcode.label)), 16)
-    match opcode.shape:
-        case Shape.SWITCH:
-            arms = [ir.Arm(1, dict.fromkeys(case, 0), []), ir.Arm(2, {}, [])]
-        case Shape.RANDOM:
-            arms = [ir.Arm(1, case, []), ir.Arm(1, case, [])]
-        case Shape.BUCKET | Shape.ZONE:
-            arms = [ir.Arm(1, {}, []) for _ in range(3)]
-        case Shape.IF_ELSE:
-            arms = [ir.Arm(1, {}, [])]
-        case _:
-            arms = []
-    return [
-        ir.Block(opcode, dict.fromkeys((operand.name for operand in opcode.opener), 0), [], arms)
-    ]
 
 
 def layout_names(opcode: Opcode) -> set[str]:
@@ -90,7 +64,7 @@ def test_no_layout():
         names = {operand.name for operand in dataclasses.fields(cls)}
         assert not names & {"args", "layout", "length", "lengths", "size"}, cls
     assert not re.search(r"\.lengths\b|length_of|\.size\b", inspect.getsource(cat))
-    nodes = sample(BY_NAME["set_target"])
+    nodes = opcode_nodes(BY_NAME["set_target"])
     assert [[operand.name for operand in cat.operands(node)] for node in nodes] == [
         ["kind", "a", "b"],
         ["kind", "a", "section"],
@@ -112,7 +86,7 @@ def test_wording(name):
     assert bool(entry.case) == (
         entry.opcode.shape is Shape.SWITCH and entry.opcode.name != "switch_zone_relation"
     )
-    for node in sample(entry.opcode):
+    for node in opcode_nodes(entry.opcode):
         assert cat.kind_of(node) is entry.kind and cat.confidence(node) in Confidence
         assert cat.summary(node) and "{" not in cat.summary(node)
         assert cat.title(node)

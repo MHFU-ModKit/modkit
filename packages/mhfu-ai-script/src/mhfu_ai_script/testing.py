@@ -13,6 +13,7 @@ from mhfu.testing import words_text
 from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script.container import IMAGE_OFF
 from mhfu_ai_script.disasm import SENTINEL, VARIANTS
+from mhfu_ai_script.opcodes import Opcode, Shape, operands
 
 FAKE_BASE = addresses.RAM.start + 0x1BB_0000
 """The first byte of a fake game's memory, below SCRIPT_HEADERS."""
@@ -147,6 +148,58 @@ def native(
     if sha1:
         program.sha1 = hashlib.sha1(asm.assemble(program).data).hexdigest()
     return program
+
+
+def opcode_nodes(opcode: Opcode, *, filled: bool = False) -> list[ir.Node]:
+    """Nodes of the opcode with every operand 0: one per layout of a plain opcode. `filled` puts
+    a nop in a block's head and in the arms that can hold one."""
+    if opcode.shape is Shape.PLAIN:
+        out: list[ir.Node] = []
+        for key in (None, *opcode.sub_layouts):
+            args: dict[str, ir.Value] = dict.fromkeys(
+                (operand.name for operand in operands(opcode.layout(key))), 0
+            )
+            if key is not None:
+                args[next(iter(args))] = key
+            out.append(ir.Insn(opcode, args))
+        return out
+
+    def body() -> list[ir.Node]:
+        return [edit.insn("nop")] if filled else []
+
+    case: dict[str, ir.Value] = dict.fromkeys(
+        (operand.name for operand in operands(opcode.label)), 16
+    )
+    match opcode.shape:
+        case Shape.SWITCH:
+            arms = [ir.Arm(1, dict.fromkeys(case, 0), body()), ir.Arm(2, {}, [])]
+        case Shape.RANDOM:
+            arms = [ir.Arm(1, case, body()), ir.Arm(1, case, [])]
+        case Shape.BUCKET | Shape.ZONE:
+            arms = [ir.Arm(1, {}, body()) for _ in range(3)]
+        case Shape.IF_ELSE:
+            arms = [ir.Arm(1, {}, body())]
+        case _:
+            arms = []
+    head = body() if opcode.shape in (Shape.IF_ELSE, Shape.REPEAT) else []
+    opener: dict[str, ir.Value] = dict.fromkeys((operand.name for operand in opcode.opener), 0)
+    return [ir.Block(opcode, opener, head, arms)]
+
+
+def first_enter(program: ir.Program, routine: str | None = "base_0", **args: int) -> ir.Insn:
+    """The first `enter` of `routine` (of every routine for None) whose operands include `args`;
+    LookupError when there is none."""
+    items = program.routines() if routine is None else [program.item(routine)]
+    for item in items:
+        assert isinstance(item, ir.Routine)
+        for node in ir.walk(item.body):
+            if (
+                isinstance(node, ir.Insn)
+                and node.opcode.name == "enter"
+                and all(node.args.get(name) == value for name, value in args.items())
+            ):
+                return node
+    raise LookupError(f"no enter {args} in {routine or 'the program'}")
 
 
 def poke_bytes(raw: bytes, offset: int, value: int, size: int = 4) -> bytes:

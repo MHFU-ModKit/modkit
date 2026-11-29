@@ -26,6 +26,7 @@ from mhfu_ai_script.graph import (
     join_id,
 )
 from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS
+from mhfu_ai_script.testing import first_enter
 from mhfu_studio.monster import brain, brain_graph
 from mhfu_studio.monster.brain_graph import IN, OUT, Scene
 
@@ -722,13 +723,7 @@ def test_the_em75_outline(lift75: ir.Program) -> None:
 
 
 def test_an_edit_shows_in_the_graph_and_the_outline(lift75: ir.Program) -> None:
-    base = lift75.item("base_0")
-    assert isinstance(base, ir.Routine)
-    hub = next(
-        node
-        for node in ir.walk(base.body)
-        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
-    )
+    hub = first_enter(lift75)
     edit_set = EditSet.from_lift(lift75)
     set_args(edit_set, lift75, hub.id, main=3, sub=0)
     edit_set.inserts["u1"] = Insert(

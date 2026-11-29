@@ -13,8 +13,10 @@ from mhfu_ai_script.check import node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, Ref, slot
 from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import first_enter
 from mhfu_ai_script.testing import native as native_program
 
+hub = partial(first_enter, main=0, sub=1, gate=0)
 native = partial(native_program, tails=True)
 
 MOVED = 0x0020_0000
@@ -1435,18 +1437,6 @@ def flat(tree):
             yield from flat(node[2])
             for _, _, body in node[3]:
                 yield from flat(body)
-
-
-def hub(program):
-    """The `enter 0 1 0` of em75's base routine 0, where it picks the hub move."""
-    (node,) = [
-        node
-        for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn)
-        and node.opcode.name == "enter"
-        and node.args == {"main": 0, "sub": 1, "gate": 0}
-    ]
-    return node
 
 
 def header_of(img, program, name):

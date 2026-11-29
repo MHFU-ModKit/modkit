@@ -25,8 +25,10 @@ from mhfu_ai_script.editset import (
     set_arms,
 )
 from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import first_enter
 from mhfu_ai_script.testing import native as native_program
 
+hub = partial(first_enter, main=0, sub=1, gate=0)
 native = partial(native_program, tails=True, pc_ids=True, sha1=True)
 
 
@@ -1261,18 +1263,6 @@ def rows(game):
         scripts = script.Scripts(game, species)
         out[species] = (scripts, lift.lift_all(scripts))
     return out
-
-
-def hub(program):
-    """The `enter 0 1 0` of em75's base routine 0."""
-    (node,) = [
-        node
-        for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn)
-        and node.opcode.name == "enter"
-        and node.args == {"main": 0, "sub": 1, "gate": 0}
-    ]
-    return node
 
 
 def test_game_empty_set_every_row(rows):
