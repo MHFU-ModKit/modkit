@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mhfu_studio.shell.findings import Finding, Level
+from mhfu.findings import Finding, Level
 
 if TYPE_CHECKING:
     from .file import StageFile

@@ -33,10 +33,10 @@ from typing import TYPE_CHECKING, Any
 import tomli_w
 from mhfu import points
 from mhfu.files import Extracted
+from mhfu.findings import Finding
 from mhfu.points import Point
 from mhfu.stage import stage_title
 
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.stage import collision, mesh, textures
 from mhfu_studio.stage import ops as stage_ops
 from mhfu_studio.stage.file import StageFile

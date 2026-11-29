@@ -8,8 +8,9 @@ from collections.abc import Callable, Hashable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.findings import Finding
+
 from mhfu_studio.shell.document import History
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.workspace import Workspace
 
 if TYPE_CHECKING:

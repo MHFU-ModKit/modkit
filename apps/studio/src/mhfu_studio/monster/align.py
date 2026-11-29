@@ -16,11 +16,11 @@ from collections.abc import Mapping, Sequence, Sized
 from dataclasses import dataclass, field
 
 from mhfu.em.intel import PairIntel, SpeciesIntel
+from mhfu.findings import Finding, Level
 from mhfu_port import layout
 from mhfu_port.manifest import Manifest
 
 from mhfu_studio.monster import species
-from mhfu_studio.shell.findings import Finding, Level
 
 GATE = "gate"
 WINDOW = "window"

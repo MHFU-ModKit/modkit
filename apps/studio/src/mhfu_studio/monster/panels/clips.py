@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from mhfu.findings import Level
 from mhfu_port import continuity
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
@@ -16,7 +17,6 @@ from mhfu_studio.monster import clips, validate
 from mhfu_studio.monster.clip_browser import SourceClip
 from mhfu_studio.monster.clips import SlotCoverage, Vocabulary
 from mhfu_studio.monster.render.playback import DEFAULT_SPEED, wall_clock
-from mhfu_studio.shell.findings import Level
 from mhfu_studio.ui import findings, kit
 
 from .common import COVERAGE

@@ -4,13 +4,13 @@
 
 from typing import Any
 
+from mhfu.findings import Finding
 from mhfu_port.manifest import Hitbox, Hurtbox
 from mhfu_studio.monster import validate
 from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.panels.hitboxes import HitboxesPanel
 from mhfu_studio.monster.panels.parts import PartsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.studio import Studio
 
 

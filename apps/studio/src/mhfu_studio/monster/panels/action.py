@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from mhfu import files
 from mhfu.em.intel import PairIntel, SpeciesIntel
+from mhfu.findings import Level, worst
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QVBoxLayout, QWidget
@@ -26,7 +27,6 @@ from mhfu_studio.monster.panels import graph
 from mhfu_studio.monster.panels.common import COVERAGE
 from mhfu_studio.monster.panels.handoffs import HandOffs
 from mhfu_studio.monster.panels.widgets import NoScene
-from mhfu_studio.shell.findings import Level, worst
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 

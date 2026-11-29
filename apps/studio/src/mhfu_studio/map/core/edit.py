@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from mhfu.findings import Finding
 
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.stage import collision, mesh, textures
 from mhfu_studio.stage import ops as stage_ops
 

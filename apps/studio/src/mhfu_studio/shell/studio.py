@@ -22,9 +22,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from mhfu.findings import Finding
+
 from mhfu_studio.shell import places, settings
 from mhfu_studio.shell.context import ContextError, attached, describe
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.workspace import Choice, Job, Warmup, Workspace, pick
 
 if TYPE_CHECKING:

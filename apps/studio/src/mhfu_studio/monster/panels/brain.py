@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal
 
 from mhfu.em.script import catalogue as cat
 from mhfu.em.script.graph import ROOT, edited_ids
+from mhfu.findings import LEVELS, Level
 from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
@@ -74,7 +75,6 @@ from mhfu_studio.monster.panels.brain_graph import GraphPane
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.operand_bar import OperandBar
 from mhfu_studio.monster.workspace import budget_text
-from mhfu_studio.shell.findings import LEVELS, Level
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:

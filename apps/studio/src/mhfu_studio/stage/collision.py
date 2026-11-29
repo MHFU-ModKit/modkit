@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
+from mhfu.findings import Finding, Level
 from mhp_formats.fu.stage import Collision, Hits, Tri, TriFlags, cells_for_tri
-
-from mhfu_studio.shell.findings import Finding, Level
 
 from . import ops as stage_ops
 from .file import StageFile

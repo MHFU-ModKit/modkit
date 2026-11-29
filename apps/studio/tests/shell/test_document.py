@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from mhfu.findings import Finding, worst
 from mhfu_studio.shell.document import History
-from mhfu_studio.shell.findings import Finding, worst
 
 
 def test_undo_redo_and_dirty() -> None:

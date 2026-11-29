@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from mhfu.findings import Finding
 from mhfu_port import sequence
 from mhfu_port.behaviour import KINDS
 from mhfu_port.manifest import DERIVED_TURNS, MOVE_ATTACKS, TURNS, Move
@@ -19,7 +20,6 @@ from mhfu_studio.monster import validate
 from mhfu_studio.monster.panels.common import kind
 from mhfu_studio.monster.panels.sequence import ClipPicker, StepChips
 from mhfu_studio.monster.panels.widgets import NoScene
-from mhfu_studio.shell.findings import Finding
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import findings, kit
 

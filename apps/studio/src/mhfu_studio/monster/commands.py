@@ -374,8 +374,9 @@ def run_align(args: argparse.Namespace) -> int:
 
 
 def run_check(args: argparse.Namespace) -> int:
+    from mhfu.findings import worst
+
     from mhfu_studio.monster import validate
-    from mhfu_studio.shell.findings import worst
 
     if args.pac and len(args.manifest) > 1:
         raise ValueError("--pac names one built PAC: check one manifest at a time")

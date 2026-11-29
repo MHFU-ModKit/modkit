@@ -46,6 +46,7 @@ from mhfu.em.script.check import Finding as ScriptFinding
 from mhfu.em.script.edit import EditError
 from mhfu.em.script.inject import Container
 from mhfu.files import Extracted
+from mhfu.findings import LEVELS, Finding, Level
 from mhfu.live import script as live_script
 from mhfu.live.script import Trace
 from mhfu_port import continuity, layout, sequence, slots
@@ -90,7 +91,6 @@ from mhfu_studio.monster.tools import HIT, HURT, NOUN, VolumeTools, describe
 from mhfu_studio.monster.tools import KEYS as VOLUME_KEYS
 from mhfu_studio.monster.turn import TURN_KEY, TurnGizmo
 from mhfu_studio.shell import places
-from mhfu_studio.shell.findings import LEVELS, Finding, Level
 from mhfu_studio.shell.input import Key, Mod, Pointer
 from mhfu_studio.shell.overlay import Overlay
 from mhfu_studio.shell.text import keys

@@ -9,11 +9,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.findings import Finding
 from mhfu_port import manifest
 from mhfu_port.manifest import Manifest
 
 from mhfu_studio.shell.document import Document, History
-from mhfu_studio.shell.findings import Finding
 
 if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel

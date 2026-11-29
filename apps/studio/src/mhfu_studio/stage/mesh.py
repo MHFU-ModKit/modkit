@@ -16,10 +16,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from mhfu.findings import Finding, Level
 from mhp_formats.pmo import Block, Pmo
 from mhp_formats.psp.vtype import quantize
-
-from mhfu_studio.shell.findings import Finding, Level
 
 from . import ops as stage_ops
 from .file import MESHES, StageFile

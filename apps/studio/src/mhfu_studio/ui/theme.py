@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from mhfu.findings import LEVELS, Level
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QPalette
 from PySide6.QtWidgets import (
@@ -26,7 +27,6 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from mhfu_studio.shell.findings import LEVELS, Level
 from mhfu_studio.shell.overlay import RGBA, Color, Ink
 
 FAMILIES = ("Ember", "Moss")

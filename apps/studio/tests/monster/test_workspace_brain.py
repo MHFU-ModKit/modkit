@@ -20,6 +20,7 @@ from mhfu.em.script import brainfile, build, ir
 from mhfu.em.script import catalogue as cat
 from mhfu.em.script.edit import EditError
 from mhfu.files import Extracted
+from mhfu.findings import worst
 from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
 from mhfu_port.data import Data
@@ -30,7 +31,6 @@ from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
-from mhfu_studio.shell.findings import worst
 from mhfu_studio.shell.studio import Studio
 from ppsspp_debug import DebuggerError
 
