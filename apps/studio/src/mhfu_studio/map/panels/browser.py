@@ -155,8 +155,8 @@ class BrowserPanel(kit.Panel):
         rebuilt = self.exits.set_items(
             [
                 kit.Item(
-                    f"Exit {stage_exit.index} \u2192 {stage_title(stage_exit.target)}",
-                    stage_exit.target,
+                    f"Exit {stage_exit.index} \u2192 {stage_title(stage_exit.exit.target)}",
+                    stage_exit.exit.target,
                     f"Walking into exit {stage_exit.index} takes the player there. Click to load "
                     "it.",
                 )

@@ -152,7 +152,7 @@ class MapViewport(Viewport):
     def _framing(self) -> Bounds:
         if self.scene is None or self.mesh is None:
             return Bounds.from_points(np.zeros((1, 3)))
-        pts = [stage_exit.trigger for stage_exit in self.scene.exits] + [
+        pts = [stage_exit.exit.trigger for stage_exit in self.scene.exits] + [
             sphere.pos for sphere in self.scene.spheres
         ]
         pts += [arrival.dest for _, arrival in self.arrivals]
@@ -166,11 +166,11 @@ class MapViewport(Viewport):
             return []
         out = []
         for stage_exit in scene.exits:
-            center_x, center_y, center_z = stage_exit.trigger
-            text = f"\u2192 {stage_title(stage_exit.target)}"
+            center_x, center_y, center_z = stage_exit.exit.trigger
+            text = f"\u2192 {stage_title(stage_exit.exit.target)}"
             out.append(
                 Label(
-                    np.array((center_x, center_y + stage_exit.height, center_z)),
+                    np.array((center_x, center_y + stage_exit.exit.height, center_z)),
                     text,
                     EXIT_COLOR,
                     "exit",
