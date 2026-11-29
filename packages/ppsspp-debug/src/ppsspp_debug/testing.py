@@ -519,6 +519,16 @@ class FakePPSSPP:
         await self._reply(websocket, msg, **state)
 
 
+def _poll(test: Callable[[], bool], timeout: float) -> bool:
+    """Whether `test` held within `timeout` seconds, checked every 5 ms."""
+    deadline = time.monotonic() + timeout
+    while not test():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+    return True
+
+
 class ThreadedFake:
     """A `FakePPSSPP` on its own loop thread, so a blocking client can talk to it.
 
@@ -572,10 +582,7 @@ class ThreadedFake:
 
     def until(self, test: Callable[[], bool], timeout: float = 5.0) -> None:
         """Wait until `test` holds, or fail after `timeout` seconds."""
-        deadline = time.monotonic() + timeout
-        while not test():
-            assert time.monotonic() < deadline, "timed out"
-            time.sleep(0.01)
+        assert _poll(test, timeout), "timed out"
 
     def watch(
         self, ready: Callable[[], bool], action: Callable[[], None], timeout: float = 5.0
@@ -583,12 +590,8 @@ class ThreadedFake:
         """Call `action` on a thread once `ready()` holds, giving up after `timeout` seconds."""
 
         def wait_then_act() -> None:
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline:
-                if ready():
-                    action()
-                    return
-                time.sleep(0.005)
+            if _poll(ready, timeout):
+                action()
 
         thread = threading.Thread(target=wait_then_act, daemon=True)
         thread.start()
