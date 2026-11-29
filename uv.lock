@@ -985,24 +985,16 @@ name = "mhfu"
 version = "0.1.0"
 source = { editable = "packages/mhfu" }
 dependencies = [
-    { name = "lark" },
-    { name = "pillow" },
     { name = "ppsspp-debug" },
-    { name = "psutil" },
     { name = "pyelftools" },
     { name = "rabbitizer" },
-    { name = "tomli-w" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "lark", specifier = ">=1.2" },
-    { name = "pillow", specifier = ">=11" },
     { name = "ppsspp-debug", editable = "packages/ppsspp-debug" },
-    { name = "psutil", specifier = ">=6" },
     { name = "pyelftools", specifier = ">=0.31" },
     { name = "rabbitizer", specifier = ">=1.16" },
-    { name = "tomli-w", specifier = ">=1.2" },
 ]
 
 [[package]]

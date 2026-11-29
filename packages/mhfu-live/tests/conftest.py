@@ -9,20 +9,16 @@ import threading
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses
-from mhfu.memory import Image
 from mhfu_live import Session, session
+from modkit_testing import RAM_BASE, RAM_SIZE
 from ppsspp_debug.testing import FakePPSSPP
-
-BASE = addresses.RAM.start + 0x80_0000  # user memory; the kernel partition below it is never read
-SIZE = 0x180_0000
 
 
 class Scripted(FakePPSSPP):
     """A fake PPSSPP with `on_press(button)` and `on_read(address)` hooks that change memory."""
 
     def __init__(self, patched: bool = False) -> None:
-        super().__init__(base=BASE, size=SIZE, patched=patched)
+        super().__init__(base=RAM_BASE, size=RAM_SIZE, patched=patched)
         self.presses: list[str] = []
         self.on_press: list[Callable[[str], None]] = []
         self.on_read: list[Callable[[int], None]] = []
@@ -56,12 +52,6 @@ class Clock:
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
-
-
-@pytest.fixture
-def ram() -> Image:
-    """The same span of memory as `fake`, as an image."""
-    return Image(bytes(SIZE), BASE)
 
 
 @pytest.fixture

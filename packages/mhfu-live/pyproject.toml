@@ -29,6 +29,9 @@ quest = "mhfu_live.cli.quest"
 rig = "mhfu_live.cli.rig"
 shell = "mhfu_live.cli.shell"
 
+[tool.coverage.report]
+fail_under = 86
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"

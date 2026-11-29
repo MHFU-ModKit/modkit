@@ -19,6 +19,9 @@ classifiers = ["Typing :: Typed"]
 [project.entry-points."mhfu.commands"]
 script = "mhfu_ai_script.cli"
 
+[tool.coverage.report]
+fail_under = 95
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
