@@ -10,33 +10,25 @@ from mhfu_studio.ui import kit
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
-
-def build(cls: Any, workspace: MonsterWorkspace, qtbot: Any) -> Any:
-    """The panel on a studio that syncs it after every action, as the window does."""
-    studio = Studio([workspace])
-    panel = cls(workspace, studio)
-    qtbot.addWidget(panel)
-    studio.listen(panel.sync)
-    panel.sync()
-    return panel
+from .conftest import show_panel
 
 
 @pytest.mark.parametrize("cls", [ScenePanel, ViewPanel, JointsPanel])
 def test_empty(cls: Any, qtbot: Any) -> None:
-    panel = build(cls, MonsterWorkspace(), qtbot)
+    panel = show_panel(qtbot, MonsterWorkspace(), cls)
     assert panel.pages.currentWidget() is panel.pages.empty
     assert kit.missing_tips(panel) == []
 
 
 @pytest.mark.parametrize("cls", [ScenePanel, ViewPanel, JointsPanel])
 def test_loaded(cls: Any, workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(cls, workspace, qtbot)
+    panel = show_panel(qtbot, workspace, cls)
     assert panel.pages.currentWidget() is panel.pages.page
     assert kit.missing_tips(panel) == []
 
 
 def test_scene_counts(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(ScenePanel, workspace, qtbot)
+    panel = show_panel(qtbot, workspace, ScenePanel)
     assert panel.name.text() == "t" and panel.values["bones"][1].text() == "3"
     assert panel.values["host"][1].text() == "Tigrex (em75)"
     assert not panel.values["vertices"][1].isVisibleTo(panel), "the mesh's counts are in More"
@@ -53,7 +45,7 @@ def test_revert_is_undone(workspace: MonsterWorkspace) -> None:
 
 
 def test_view_toggles(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel, viewport = build(ViewPanel, workspace, qtbot), workspace.viewport
+    panel, viewport = show_panel(qtbot, workspace, ViewPanel), workspace.viewport
     assert viewport is not None and viewport.mesh is not None
     panel.wire.click()
     qtbot.mouseClick(panel.shading.buttons["flat"], Qt.MouseButton.LeftButton)
@@ -72,7 +64,7 @@ def test_view_toggles(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_joints_pick_and_tag(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel, viewport = build(JointsPanel, workspace, qtbot), workspace.viewport
+    panel, viewport = show_panel(qtbot, workspace, JointsPanel), workspace.viewport
     assert viewport is not None and viewport.mesh is not None
     panel.table.cellClicked.emit(2, 1)
     assert viewport.selected_joint == 2 and panel.table.currentRow() == 2

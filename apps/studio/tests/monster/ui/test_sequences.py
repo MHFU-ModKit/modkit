@@ -19,25 +19,13 @@ from mhfu_studio.monster.panels.moves import MovesPanel
 from mhfu_studio.monster.panels.timeline import TimelinePanel
 from mhfu_studio.monster.render.playback import pose_at
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 from mhp_formats.anim import Channel, Keyframe, Track, quantize
 from mhp_formats.anim import Clip as AnimClip
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
-
-def show(qtbot: Any, workspace: MonsterWorkspace, cls: Any, size: tuple[int, int]) -> Any:
-    """A panel shown and synced on every change, as the window would."""
-    studio = Studio([workspace])
-    panel = cls(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(*size)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    return panel
+from .conftest import show_panel
 
 
 @pytest.fixture
@@ -59,7 +47,7 @@ def sequence_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
 
 @pytest.fixture
 def moves(qtbot: Any, sequence_workspace: MonsterWorkspace) -> MovesPanel:
-    return show(qtbot, sequence_workspace, MovesPanel, (460, 1000))
+    return show_panel(qtbot, sequence_workspace, MovesPanel, (460, 1000))
 
 
 def names(panel: MovesPanel) -> list[str]:
@@ -237,7 +225,7 @@ def test_a_refusal_reaches_the_status(
 
 @pytest.fixture
 def timeline(qtbot: Any, sequence_workspace: MonsterWorkspace) -> TimelinePanel:
-    return show(qtbot, sequence_workspace, TimelinePanel, (900, 320))
+    return show_panel(qtbot, sequence_workspace, TimelinePanel, (900, 320))
 
 
 def test_the_bar_shows_the_steps(
@@ -431,7 +419,7 @@ def clips(
     monkeypatch.setattr(
         sequence_workspace, "ends", lambda: poses(80.0, 30.0, 10.0, 0.0, 5.0, 90.0, 45.0, 0.0, 2.0)
     )
-    return show(qtbot, sequence_workspace, ClipsPanel, (460, 800))
+    return show_panel(qtbot, sequence_workspace, ClipsPanel, (460, 800))
 
 
 def ids(panel: ClipsPanel) -> list[str]:
@@ -472,7 +460,7 @@ def test_the_zinogre_backflip_sorts_to_its_next_part(
     workspace.setup(gl_context)
     workspace.open(zinogre_toml)
     try:
-        panel = show(qtbot, workspace, ClipsPanel, (460, 800))
+        panel = show_panel(qtbot, workspace, ClipsPanel, (460, 800))
         workspace.play_source(218)
         panel.order.buttons["fit"].click()
         assert ids(panel)[0] == "219" and panel.table.item(0, 5).text().endswith("fair")

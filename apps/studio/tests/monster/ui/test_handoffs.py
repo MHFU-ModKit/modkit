@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from functools import partial
 from typing import Any
 
 import pytest
@@ -13,22 +14,12 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from .conftest import drag_widget
+from .conftest import drag_widget, show_panel
 
 LEFT = Qt.MouseButton.LeftButton
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> HandOffs:
-    """Shown, and synced on every change as the window would."""
-    studio = Studio([workspace])
-    panel = HandOffs(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(900, 420)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    return panel
+make = partial(show_panel, cls=HandOffs, size=(900, 420))
 
 
 @pytest.fixture

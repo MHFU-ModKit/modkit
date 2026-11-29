@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, TypeVar
 
 import pytest
 from mhfu_live.brain import Brain
@@ -15,6 +15,9 @@ from mhfu_port import behaviour as model
 from mhfu_port.manifest import Manifest
 from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.panels.node_graph import GraphView
+from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell.studio import Studio
+from mhfu_studio.ui import kit
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
@@ -48,6 +51,32 @@ class FakeGame:
 
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+
+Panel = TypeVar("Panel", bound=kit.Panel)
+
+
+def show_panel(
+    qtbot: Any,
+    workspace: MonsterWorkspace,
+    cls: Callable[[MonsterWorkspace, Studio], Panel],
+    size: tuple[int, int] | None = None,
+    *,
+    settle_ms: int = 0,
+) -> Panel:
+    """A `cls` panel synced on every change as the window would; shown at `size` when given."""
+    studio = Studio([workspace])
+    panel = cls(workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    if size is not None:
+        panel.resize(*size)
+        panel.show()
+        qtbot.waitExposed(panel)
+    panel.sync()
+    if settle_ms:
+        qtbot.wait(settle_ms)
+    return panel
 
 
 def view_point(view: GraphView, scene: QPointF) -> QPoint:

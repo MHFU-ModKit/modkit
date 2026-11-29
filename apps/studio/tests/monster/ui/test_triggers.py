@@ -5,6 +5,7 @@ how the scope behaves in the panel."""
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 import pytest
@@ -26,13 +27,12 @@ from mhfu_studio.monster.panels.behaviour import (
 )
 from mhfu_studio.monster.panels.node_graph import NodeSpec
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QAction, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
-from .conftest import drag, port_at
+from .conftest import drag, port_at, show_panel
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 
@@ -81,17 +81,7 @@ def trigger_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     return workspace
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> BehaviourPanel:
-    studio = Studio([workspace])
-    panel = BehaviourPanel(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(1100, 640)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    qtbot.wait(20)
-    return panel
+make = partial(show_panel, cls=BehaviourPanel, size=(1100, 640), settle_ms=20)
 
 
 @pytest.fixture

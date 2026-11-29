@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,6 @@ from mhfu_studio.monster.panels.node_graph import DIM, FADED, GraphView, LinkSpe
 from mhfu_studio.monster.panels.properties import PropertyBar
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.overlay import Ink
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.workspace import Dock
 from mhfu_studio.ui import kit, theme
 from mhfu_studio.ui.testing import FakeWorkspace
@@ -29,7 +29,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QDockWidget, QToolButton
 
-from .conftest import drag, port_at, title_at, view_point
+from .conftest import drag, port_at, show_panel, title_at, view_point
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 STAMP, FLINCH, STEP = (
@@ -61,18 +61,7 @@ def canvas_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     return workspace
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> BehaviourPanel:
-    """Shown, and synced on every change as the window would."""
-    studio = Studio([workspace])
-    panel = BehaviourPanel(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(1000, 560)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    qtbot.wait(20)
-    return panel
+make = partial(show_panel, cls=BehaviourPanel, size=(1000, 560), settle_ms=20)
 
 
 @pytest.fixture

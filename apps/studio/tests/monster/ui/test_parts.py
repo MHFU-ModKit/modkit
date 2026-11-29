@@ -5,34 +5,26 @@ from typing import Any
 from mhfu_port.manifest import Part
 from mhfu_studio.monster.panels.parts import PartsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 from PySide6.QtCore import Qt
 
-
-def build(workspace: MonsterWorkspace, qtbot: Any) -> PartsPanel:
-    studio = Studio([workspace])
-    panel = PartsPanel(workspace, studio)
-    qtbot.addWidget(panel)
-    studio.listen(panel.sync)
-    panel.sync()
-    return panel
+from .conftest import show_panel
 
 
 def on_port(workspace: MonsterWorkspace, qtbot: Any) -> PartsPanel:
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, PartsPanel)
     qtbot.mouseClick(panel.source.buttons["port"], Qt.MouseButton.LeftButton)
     panel.draw.click()
     return panel
 
 
 def test_empty(qtbot: Any) -> None:
-    panel = build(MonsterWorkspace(), qtbot)
+    panel = show_panel(qtbot, MonsterWorkspace(), PartsPanel)
     assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
 
 
 def test_host_tables(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, PartsPanel)
     assert kit.missing_tips(panel) == [] and panel.parts.rowCount() == 8
     assert not panel.provenance.isVisibleTo(panel) and panel.to_port.isVisibleTo(panel)
     panel.more.set_open(True)
@@ -74,7 +66,7 @@ def test_orphans_warn(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_grid_adopt_and_edit(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, PartsPanel)
     assert monster_workspace.doc is not None
     assert panel.adopt_grid.isVisibleTo(panel) and not panel.shared.isVisibleTo(panel)
     panel.adopt_grid.click()
@@ -94,7 +86,7 @@ def test_grid_adopt_and_edit(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_name_part(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, PartsPanel)
     assert monster_workspace.doc is not None
     panel.parts.cellClicked.emit(2, 0)
     assert monster_workspace.selected_part == 2 and panel.name_row.isVisibleTo(panel)
@@ -111,7 +103,7 @@ def test_outside_pick_shows(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_adopt_volumes(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, PartsPanel)
     assert monster_workspace.doc is not None
     panel.adopt_vols.click()
     assert len(monster_workspace.doc.manifest.hurtboxes) == 5 and panel.vols.rowCount() == 5
@@ -119,7 +111,7 @@ def test_adopt_volumes(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 def test_no_intel_says_why(workspace: MonsterWorkspace, qtbot: Any) -> None:
     workspace.intel_cache.pop(75)
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, PartsPanel)
     text = panel.no_intel.text()
     assert panel.no_intel.isVisibleTo(panel) and "start page" in text and "survey" not in text
     assert "Your port still takes" in text
@@ -131,7 +123,7 @@ def test_a_bare_pac_has_no_host(qtbot: Any, synthetic_pac: bytes, gl_context: An
     workspace = MonsterWorkspace()
     workspace.setup(gl_context)
     workspace.load(Scene.from_bytes(synthetic_pac, "t"))
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, PartsPanel)
     assert panel.source.buttons["host"].text() == "No base monster"
     assert "No base monster" in panel.no_intel.text()
     workspace.close()
@@ -147,7 +139,7 @@ def severable_tail(workspace: MonsterWorkspace, panel: PartsPanel) -> None:
 
 
 def test_the_sever_box_is_on_a_severable_part(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, PartsPanel)
     severable_tail(monster_workspace, panel)
     for part, shown in ((3, True), (1, False), (5, False)):  # tail; head, unsevered; unnamed
         panel.parts.cellClicked.emit(part, 0)
@@ -162,7 +154,7 @@ def test_the_sever_box_is_on_a_severable_part(workspace: MonsterWorkspace, qtbot
 
 
 def test_sever_below_is_one_undo_step(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, PartsPanel)
     severable_tail(monster_workspace, panel)
     assert monster_workspace.doc is not None
     panel.parts.cellClicked.emit(3, 0)
@@ -189,7 +181,7 @@ def test_sever_below_is_one_undo_step(workspace: MonsterWorkspace, qtbot: Any) -
 def test_a_refused_sever_below_is_reported_and_goes_back(
     workspace: MonsterWorkspace, qtbot: Any
 ) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, PartsPanel)
     severable_tail(monster_workspace, panel)
     assert monster_workspace.doc is not None
     panel.parts.cellClicked.emit(1, 0)  # the head: named, not severable

@@ -6,24 +6,16 @@ from typing import Any
 import pytest
 from mhfu_studio.monster.panels.hitboxes import HitboxesPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
-
-def build(workspace: MonsterWorkspace, qtbot: Any) -> HitboxesPanel:
-    studio = Studio([workspace])
-    panel = HitboxesPanel(workspace, studio)
-    qtbot.addWidget(panel)
-    studio.listen(panel.sync)
-    panel.sync()
-    return panel
+from .conftest import show_panel
 
 
 def on_port(workspace: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> HitboxesPanel:
     """The port's hitboxes shown, set `set_index` picked."""
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, HitboxesPanel)
     qtbot.mouseClick(panel.source.buttons["port"], Qt.MouseButton.LeftButton)
     panel.draw.click()
     panel.sets.picked.emit(set_index)
@@ -31,12 +23,12 @@ def on_port(workspace: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> Hitb
 
 
 def test_empty(qtbot: Any) -> None:
-    panel = build(MonsterWorkspace(), qtbot)
+    panel = show_panel(qtbot, MonsterWorkspace(), HitboxesPanel)
     assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
 
 
 def test_host_sets(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, HitboxesPanel)
     assert kit.missing_tips(panel) == [] and panel.sets.rowCount() == 4
     assert panel.to_port.isVisibleTo(panel) and not panel.edit_box.isVisibleTo(panel)
     assert "measured" in panel.join.text() and not panel.join.isVisibleTo(panel)
@@ -162,7 +154,7 @@ def test_push(workspace: MonsterWorkspace, qtbot: Any, monkeypatch: pytest.Monke
 
 def test_no_intel_says_why(workspace: MonsterWorkspace, qtbot: Any) -> None:
     workspace.intel_cache.pop(75)
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, HitboxesPanel)
     text = panel.no_intel.text()
     assert text.startswith("No attack data for Tigrex (em75): no MHFU extraction found")
     assert "survey" not in text
@@ -172,7 +164,7 @@ def test_start_from_the_base(workspace: MonsterWorkspace, qtbot: Any) -> None:
     assert workspace.doc is not None
     workspace.select_pair(1, 4)
     workspace.doc.edit(lambda port_manifest: setattr(port_manifest, "hitboxes", []))
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, HitboxesPanel)
     assert panel.start_box.isVisibleTo(panel) and panel.adopt_pair.isVisibleTo(panel)
     panel.adopt_pair.click()
     assert [hitbox.set for hitbox in workspace.doc.manifest.hitboxes] == [2, 2]
