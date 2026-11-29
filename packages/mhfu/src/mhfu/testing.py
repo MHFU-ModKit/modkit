@@ -87,20 +87,15 @@ def run_command(capsys: Any, *argv: str) -> tuple[int, str, str]:
 
 
 _CTYPES: dict[str, Any] = {
-    "u8": ctypes.c_uint8,
-    "s8": ctypes.c_int8,
-    "u16": ctypes.c_uint16,
-    "s16": ctypes.c_int16,
-    "u32": ctypes.c_uint32,
-    "s32": ctypes.c_int32,
-    "f32": ctypes.c_float,
-    "vec3": ctypes.c_float * 3,
-    "ptr": ctypes.c_uint32,
-    "vtable": ctypes.c_uint32,
-    "fn": ctypes.c_uint32,
-    "code": ctypes.c_uint32,
-    "bytes": ctypes.c_uint8,
+    "B": ctypes.c_uint8,
+    "b": ctypes.c_int8,
+    "H": ctypes.c_uint16,
+    "h": ctypes.c_int16,
+    "I": ctypes.c_uint32,
+    "i": ctypes.c_int32,
+    "f": ctypes.c_float,
 }
+"""The ctypes type of each `struct` format character addresses.BASE_TYPE_FORMATS uses."""
 
 
 @cache
@@ -117,7 +112,13 @@ def struct_type(name: str, anonymous: tuple[str, ...] = ()) -> type[ctypes.Struc
     end = 0
     for field in sorted(struct_entry.fields.values(), key=int):
         base = field.type.partition("[")[0]
-        kind = _CTYPES[base] if base in _CTYPES else struct_type(base)
+        if base in addresses.BASE_TYPE_FORMATS:
+            element = addresses.BASE_TYPE_FORMATS[base]
+            kind = _CTYPES[element[-1]]
+            if element[:-1]:
+                kind = kind * int(element[:-1])
+        else:
+            kind = struct_type(base)
         if field.count:
             kind = kind * field.count
         if int(field) < end:
