@@ -6,66 +6,12 @@ import hashlib
 import struct
 
 import pytest
-from mhfu import addresses
-from mhfu.em import script
-from mhfu.em.script import asm, edit, ir, lift
 from mhfu.em.script import container as container_module
-from mhfu.em.script.container import IMAGE_OFF, Container, ContainerError, Kind, container
-
-E = addresses.ENTITY
-BASE = addresses.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
-N = BASE + 0x1000  # the synthetic native region
-ENT = BASE + 0x40000
-ROW = 5
-PUSH = int(addresses.SCRIPT_PUSH)
-LOAD = PUSH + IMAGE_OFF
-HEADER = 56  # the header's offset in the image
-SIZE = int(addresses.CLI_BRIDGE_BLOCK) - BASE
-
-
-def u32s(*words):
-    return struct.pack(f"<{len(words)}I", *words)
-
-
-# ---- a tiny native region: two routines, a route, two lists, a header, floats
-
-NATIVE = (
-    bytes.fromhex("0500010005000200ff00")  # base_0: two enters, an end
-    + bytes(6)
-    + bytes.fromhex("3900050003003901050004003902ff00")  # base_1: if / else
-    + bytes(range(1, 9))  # route
-    + u32s(N, N + 0x10)  # base_l
-    + u32s(N + 0x20, 0)  # walk_l
-    + u32s(N + 0x28, 0, N + 0x30)  # h0: base, -, walk
-    + bytes.fromhex("0000803f00000040")  # its floats
-)
-
-
-def program():
-    def read(address):
-        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
-
-    body0, end0 = lift.routine(read, N, ROW)
-    body1, _ = lift.routine(read, N + 0x10, ROW)
-    items = [
-        ir.Routine("base_0", body0, NATIVE[end0 - N : 0x10], N),
-        ir.Routine("base_1", body1, b"", N + 0x10),
-        ir.Data("route", NATIVE[0x20:0x28], {"route": 0}, N + 0x20),
-        ir.Table("base_l", ["base_0", "base_1"], N + 0x28),
-        ir.Table("walk_l", ["route", None], N + 0x30),
-        ir.Header("h0", ["base_l", None, "walk_l"], tuple(range(17)), N + 0x38),
-        ir.Blob(NATIVE[0x44:0x4C], N + 0x44),
-    ]
-    ir_program = ir.Program(ROW, N, items, N + len(NATIVE))
-    return ir_program, asm.assemble(ir_program)
-
-
-def edited():
-    """The program with a new enter in front of base_0, which moves its other instructions."""
-    ir_program, _ = program()
-    edit.put(ir_program, "base_0", [edit.insn("enter", 0, 9, 0)], 0)
-    return ir_program, asm.assemble(ir_program)
-
+from mhfu.em.script.container import Container, ContainerError, Kind, container
+from mhfu.em.script.testing import HEADER_OFFSET as HEADER
+from mhfu.em.script.testing import LOAD_ADDRESS as LOAD
+from mhfu.em.script.testing import NATIVE_BASE as N
+from mhfu.em.script.testing import ROW, edited_program, poke_bytes, sample_program
 
 STICK = bytes.fromhex(
     ""
@@ -104,7 +50,7 @@ def fields(raw):
 
 
 def test_golden_stick():
-    ir_program, img = program()
+    ir_program, img = sample_program()
     assert container(ir_program, img, 0, origin=False) == STICK
     magic, version, row, words = fields(STICK)
     assert (magic, version, row, words[1]) == (b"MHAI", 1, ROW, 0)
@@ -114,7 +60,7 @@ def test_golden_stick():
 
 
 def test_golden_full():
-    ir_program, img = program()
+    ir_program, img = sample_program()
     assert container(ir_program, img, LOAD) == FULL
     magic, version, row, words = fields(FULL)
     assert (magic, version, row, words[1]) == (b"MHAI", 1, ROW, LOAD)
@@ -124,16 +70,16 @@ def test_golden_full():
 
 
 def test_the_id_is_the_images_at_base_0():
-    ir_program, img = program()
+    ir_program, img = sample_program()
     ids = {fields(container(ir_program, img, load))[3][0] for load in (0, LOAD, N)}
     assert len(ids) == 1
-    other, other_img = edited()
+    other, other_img = edited_program()
     assert fields(container(other, other_img))[3][0] not in ids
 
 
 def test_read_back():
     read_container = Container.read(FULL)
-    ir_program, img = program()
+    ir_program, img = sample_program()
     assert (
         read_container.row,
         read_container.load,
@@ -170,32 +116,26 @@ def test_a_stick_container_has_no_maps_and_loads_anywhere():
     read_container = Container.read(STICK)
     assert (read_container.load, read_container.origin, read_container.items) == (0, (), ())
     assert read_container.patches == ((N + 0x38, HEADER),) and read_container.entry(HEADER) == 0
-    ir_program, img = program()
+    ir_program, img = sample_program()
     placed = read_container.place(LOAD)
     assert placed == container(ir_program, img, LOAD, origin=False)
     assert Container.read(placed).image == img.placed_at(LOAD)
     assert read_container.place(0) == STICK
 
 
-def poke(raw, offset, value, size=4):
-    out = bytearray(raw)
-    out[offset : offset + size] = value.to_bytes(size, "little")
-    return bytes(out)
-
-
 @pytest.mark.parametrize(
     ("raw", "why"),
     [
         (b"XHAI" + FULL[4:], "MHAI"),
-        (poke(FULL, 4, 2, 2), "version 2"),
+        (poke_bytes(FULL, 4, 2, 2), "version 2"),
         (FULL[:20], "shorter"),
         (FULL[:-8], "needs 376 bytes and 368"),
-        (poke(FULL, 0x42, 0xFF), "its id is not"),
-        (poke(FULL, 0x90, 74), "relocation"),
-        (poke(FULL, 0xB4, 77), "offset lies outside"),
-        (poke(FULL, 0xAC, 77), "offset lies outside"),
-        (poke(FULL, 0x108 + 8, 99), "item lies outside"),
-        (poke(FULL, 0x108 + 12, 9), "unknown kind"),
+        (poke_bytes(FULL, 0x42, 0xFF), "its id is not"),
+        (poke_bytes(FULL, 0x90, 74), "relocation"),
+        (poke_bytes(FULL, 0xB4, 77), "offset lies outside"),
+        (poke_bytes(FULL, 0xAC, 77), "offset lies outside"),
+        (poke_bytes(FULL, 0x108 + 8, 99), "item lies outside"),
+        (poke_bytes(FULL, 0x108 + 12, 9), "unknown kind"),
     ],
 )
 def test_read_refuses(raw, why):
