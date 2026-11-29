@@ -23,7 +23,7 @@ typedef struct {
     mhfu_wrap_fn post;      /* may be 0; sees the call's v0/v1 and may edit them */
     uint32_t     pc;        /* recorded in regs->pc */
     uint32_t     tail[2];   /* the words a detour displaced, run after the restore */
-    int          n_tail;
+    int          tail_count;
     uint32_t     resume;    /* 0: return through ra; else jump here */
 } mhfu_wrap_t;
 /* Writes the save and restore routines every wrapper calls, for address base, into out (cap

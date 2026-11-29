@@ -9,48 +9,48 @@
 #include "mhfu/log.h"
 #include "mhfu/world.h"
 
-static SceUID g_log_fd = -1;
+static SceUID g_log_file = -1;
 
 /* Lines logged while ms0 is not safe are held here and flushed on the next safe write or
  * mhfu_log_flush_held; overflow is counted. */
 #define EARLY_CAP 4096
 static char     g_early[EARLY_CAP];
-static unsigned g_early_n;
+static unsigned g_early_length;
 static unsigned g_early_dropped;
 
 static void stash(const char *line, int length)
 {
-    if (g_early_n + (unsigned)length + 1u >= EARLY_CAP) { g_early_dropped++; return; }
-    memcpy(g_early + g_early_n, line, (size_t)length);
-    g_early_n += (unsigned)length;
-    g_early[g_early_n++] = '\n';
+    if (g_early_length + (unsigned)length + 1u >= EARLY_CAP) { g_early_dropped++; return; }
+    memcpy(g_early + g_early_length, line, (size_t)length);
+    g_early_length += (unsigned)length;
+    g_early[g_early_length++] = '\n';
 }
 
 static void flush_early(void)
 {
-    if (!g_early_n) return;
-    unsigned held = g_early_n, dropped = g_early_dropped;
-    g_early_n = 0;                       /* before the writes: they re-enter */
+    if (!g_early_length) return;
+    unsigned held = g_early_length, dropped = g_early_dropped;
+    g_early_length = 0;                       /* before the writes: they re-enter */
     g_early_dropped = 0;
     static const char header[] = "--- held until ms0 was safe ---\n";
-    sceIoWrite(g_log_fd, header, sizeof(header) - 1);
-    sceIoWrite(g_log_fd, g_early, held);
+    sceIoWrite(g_log_file, header, sizeof(header) - 1);
+    sceIoWrite(g_log_file, g_early, held);
     if (dropped) {
         char tail[80];
         int written = snprintf(tail, sizeof(tail), "--- %u more held line(s) did not fit ---\n",
                          dropped);
-        if (written > 0) sceIoWrite(g_log_fd, tail, (size_t)written);
+        if (written > 0) sceIoWrite(g_log_file, tail, (size_t)written);
     }
 }
 
 static int open_log(void)
 {
-    if (g_log_fd < 0) {
-        g_log_fd = sceIoOpen(
+    if (g_log_file < 0) {
+        g_log_file = sceIoOpen(
             "ms0:/PSP/PLUGINS/mhfu_framework/framework.log",
             PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0666);
     }
-    return g_log_fd >= 0;
+    return g_log_file >= 0;
 }
 
 extern "C" void mhfu_log(const char *fmt, ...)
@@ -69,8 +69,8 @@ extern "C" void mhfu_log(const char *fmt, ...)
 
     if (open_log()) {
         flush_early();
-        sceIoWrite(g_log_fd, line, (size_t)length);
-        sceIoWrite(g_log_fd, "\n", 1);
+        sceIoWrite(g_log_file, line, (size_t)length);
+        sceIoWrite(g_log_file, "\n", 1);
     }
 }
 
@@ -81,5 +81,5 @@ extern "C" void mhfu_log_flush_held(void)
 
 extern "C" void mhfu_log_close(void)
 {
-    if (g_log_fd >= 0) { sceIoClose(g_log_fd); g_log_fd = -1; }
+    if (g_log_file >= 0) { sceIoClose(g_log_file); g_log_file = -1; }
 }

@@ -9,17 +9,15 @@
 -- (zinogre.bin in PLUGINS/mhfu_framework/inject/, zinogre_clips.lua and zinogre_moves.lua in
 -- mods/lib/); mhfu_port.lua in mods/lib/; `memory = 64` in plugin.ini.
 --
--- P.define reads the manifest's moves and rules from zinogre_moves.lua: the lunge claimed for
+-- port.define reads the manifest's moves and rules from zinogre_moves.lua: the lunge claimed for
 -- the host's charges and its skid, and rules that play the own move `stamp` in C on every AI
 -- frame. The brain adds one decision at 2 Hz: the hunter 1500 to 3000 away and nothing playing,
 -- so the own move `dash` at him, at most every 10 s; its `after` plays the stop.
 
-local port = require("mhfu_port")
-
 local GAP = 20   -- ticks between two dashes
 
-port.mod("ported_zinogre", function(P)
-  local zin = P.define{
+require("mhfu_port").mod("ported_zinogre", function(port)
+  local zin = port.define{
     name = "zinogre",
     species = mhfu.MON_TIGREX,
     replace = { mhfu.MON_GIADROME },
@@ -37,7 +35,7 @@ port.mod("ported_zinogre", function(P)
     zin:face(state.px, state.pz)
     if zin:move("dash") then
       last = state.tick
-      P.log("[ported_zinogre] dash at the hunter, %d away", math.floor(state.dist))
+      port.log("[ported_zinogre] dash at the hunter, %d away", math.floor(state.dist))
     end
   end)
 end)

@@ -138,30 +138,30 @@ enum { R_LUI = 1, R_BL = 2, R_LO = 4, R_DEREF = 8, R_BR = 16 };
 typedef struct {
     uint32_t value;
     uint32_t lui_at, lo_at, deref_at;   /* where each was set */
-    uint32_t f;                         /* R_*; R_BL: the lui sat in a likely branch's slot,
+    uint32_t flags;                     /* R_*; R_BL: the lui sat in a likely branch's slot,
                                          * R_BR: a branch compared it, so it pairs no lo */
 } reg_t;
-typedef struct { reg_t r[32]; } regs_t;
+typedef struct { reg_t regs[32]; } regs_t;
 
-static inline void clear_hi(reg_t *reg) { reg->f &= ~(R_LUI | R_BL); reg->lui_at = 0; }
+static inline void clear_hi(reg_t *reg) { reg->flags &= ~(R_LUI | R_BL); reg->lui_at = 0; }
 static inline void clear_lo(reg_t *reg)
 {
-    reg->f &= ~(R_LO | R_DEREF | R_BR); reg->lo_at = reg->deref_at = 0;
+    reg->flags &= ~(R_LO | R_DEREF | R_BR); reg->lo_at = reg->deref_at = 0;
 }
 static inline void set_lo(reg_t *reg, uint32_t value, uint32_t address)
 {
-    reg->value = value; reg->f = (reg->f & ~(R_DEREF | R_BR)) | R_LO; reg->lo_at = address; reg->deref_at = 0;
+    reg->value = value; reg->flags = (reg->flags & ~(R_DEREF | R_BR)) | R_LO; reg->lo_at = address; reg->deref_at = 0;
 }
 /* a move copies all but the branch mark */
-static inline void copy(reg_t *dest, const reg_t *source) { *dest = *source; dest->f &= ~R_BR; }
-static inline int any(const reg_t *reg) { return (reg->f & (R_LUI | R_LO)) != 0; }
+static inline void copy(reg_t *dest, const reg_t *source) { *dest = *source; dest->flags &= ~R_BR; }
+static inline int any(const reg_t *reg) { return (reg->flags & (R_LUI | R_LO)) != 0; }
 
 /* per instruction */
 enum { M_BT = 1, M_START = 2, M_KNOWN = 4, M_TAKEN = 8 /* x2: likely */, M_IN = 32, M_OUT = 64 };
 
 typedef struct {
-    regs_t   t;
-    uint32_t at;
+    regs_t   tracker;
+    uint32_t address;
     uint8_t  likely, resumed;
 } frame_t;
 
@@ -171,7 +171,7 @@ typedef struct {
     uint32_t foot_lo, foot_hi;
     uint8_t *mark;
     frame_t *stack;
-    uint32_t sp, cap;
+    uint32_t depth, cap;
     int      oom;
     uint32_t fn_lo, fn_hi;
 } ctx_t;
@@ -184,21 +184,21 @@ static void unset_after_call(regs_t *tracker, uint32_t prev_flags)
 {
     if (!(prev_flags & I_LINK)) return;
     for (int index = 1; index < 32; index++)
-        if (index <= 15 || index == 24 || index == 25 || index == 31) memset(&tracker->r[index], 0, sizeof(reg_t));
+        if (index <= 15 || index == 24 || index == 25 || index == 31) memset(&tracker->regs[index], 0, sizeof(reg_t));
 }
 
 /* moveRegisters: 1 when rd took a source's state */
 static int move(regs_t *tracker, uint32_t insn)
 {
     uint32_t rd = RD(insn), rs = RS(insn), rt = RT(insn), src;
-    reg_t *regs = tracker->r;
+    reg_t *regs = tracker->regs;
     if (!rs && !rt) return 0;
     if (rs && rt) {
         int rs_live = any(&regs[rs]), rt_live = any(&regs[rt]);
         if (rs_live && !rt_live)       src = rs;
         else if (rt_live && !rs_live)  src = rt;
-        else if (rd == rs) src = (regs[rs].f & R_LUI) ? rs : rt;
-        else if (rd == rt) src = (regs[rt].f & R_LUI) ? rt : rs;
+        else if (rd == rs) src = (regs[rs].flags & R_LUI) ? rs : rt;
+        else if (rd == rt) src = (regs[rt].flags & R_LUI) ? rt : rs;
         else return 0;
         copy(&regs[rd], &regs[src]);
         return 1;
@@ -217,8 +217,8 @@ static void overwrite(regs_t *tracker, uint32_t address, uint32_t insn, uint32_t
     if ((flags & I_WRT) && !(flags & I_HI)) reg_index = (int)RT(insn);
     if (flags & I_WRD) reg_index = (int)RD(insn);
     if (reg_index < 0) return;
-    reg_t *target_reg = &tracker->r[reg_index];
-    if (target_reg->f & R_LUI) clear_hi(target_reg);
+    reg_t *target_reg = &tracker->regs[reg_index];
+    if (target_reg->flags & R_LUI) clear_hi(target_reg);
     if (target_reg->lo_at != address && target_reg->deref_at != address) clear_lo(target_reg);
 }
 
@@ -230,37 +230,37 @@ static inline void pair(ctx_t *ctx, uint32_t lui_address, uint32_t value)
 /* _Walk.process; prev_flags NONE when the walk passes no previous instruction */
 static void process(ctx_t *ctx, regs_t *tracker, uint32_t address, uint32_t insn, uint32_t flags, uint32_t prev_flags)
 {
-    reg_t *regs = tracker->r;
+    reg_t *regs = tracker->regs;
     if (flags & (I_BRANCH | I_UNCOND)) {
-        if (flags & I_RRS) regs[RS(insn)].f |= R_BR;
-        if (flags & I_RRT) regs[RT(insn)].f |= R_BR;
+        if (flags & I_RRS) regs[RS(insn)].flags |= R_BR;
+        if (flags & I_RRT) regs[RT(insn)].flags |= R_BR;
     } else if (flags & I_HI) {
         reg_t *dest = &regs[RT(insn)];
         memset(dest, 0, sizeof(*dest));
-        dest->f = R_LUI; dest->lui_at = address; dest->value = (insn & 0xFFFF) << 16;
-        if (prev_flags != NONE && (prev_flags & (I_LIKELY | I_UNCOND))) dest->f |= R_BL;
+        dest->flags = R_LUI; dest->lui_at = address; dest->value = (insn & 0xFFFF) << 16;
+        if (prev_flags != NONE && (prev_flags & (I_LIKELY | I_UNCOND))) dest->flags |= R_BL;
     } else if ((flags & I_LO) && (flags & I_CONST)) {
         const reg_t *source = &regs[RS(insn)];
-        if (source->f & R_LUI) {
+        if (source->flags & R_LUI) {
             uint32_t value = (word(ctx, source->lui_at) << 16) | (insn & 0xFFFF);
             pair(ctx, source->lui_at, value);
             set_lo(&regs[RT(insn)], value, address);
         }
-    } else if ((flags & I_LO) && !(regs[RS(insn)].f & R_BR)) {
+    } else if ((flags & I_LO) && !(regs[RS(insn)].flags & R_BR)) {
         const reg_t *source = &regs[RS(insn)];
-        if ((source->f & (R_LUI | R_BL)) == R_LUI) {
+        if ((source->flags & (R_LUI | R_BL)) == R_LUI) {
             uint32_t value = source->value + (uint32_t)(int32_t)(int16_t)(insn & 0xFFFF);
             pair(ctx, source->lui_at, value);
             if (flags & I_WRT) {
                 reg_t *dest = &regs[RT(insn)];
                 set_lo(dest, value, address);
-                if (flags & I_DEREF) { dest->f |= R_DEREF; dest->deref_at = address; }
+                if (flags & I_DEREF) { dest->flags |= R_DEREF; dest->deref_at = address; }
             }
         } else if (RS(insn) != 28 && (flags & I_WRT) && (flags & I_DEREF) &&     /* not gp-relative */
-                   (source->f & R_LO) && !(source->f & R_DEREF)) {
+                   (source->flags & R_LO) && !(source->flags & R_DEREF)) {
             reg_t *dest = &regs[RT(insn)];
             copy(dest, source);
-            dest->f |= R_DEREF; dest->deref_at = address;
+            dest->flags |= R_DEREF; dest->deref_at = address;
         }
     }
     overwrite(tracker, address, insn, flags);
@@ -273,20 +273,20 @@ static void enter(ctx_t *ctx, regs_t *own, int outer, uint32_t address, uint32_t
     if (!(prev_flags & (I_BRANCH | I_UNCOND))) return;
     uint32_t destination = target(prev_insn, prev_address, prev_flags);
     if (destination < ctx->fn_lo) return;
-    if (ctx->sp == ctx->cap) {
+    if (ctx->depth == ctx->cap) {
         uint32_t cap = ctx->cap ? ctx->cap * 2 : 16;
         frame_t *grown = (frame_t *)realloc(ctx->stack, cap * sizeof(frame_t));
         if (!grown) { ctx->oom = 1; return; }
         ctx->stack = grown; ctx->cap = cap;
     }
-    frame_t *frame = &ctx->stack[ctx->sp];
-    frame->t = outer < 0 ? *own : ctx->stack[outer].t;
-    process(ctx, &frame->t, address, insn, flags, NONE);
+    frame_t *frame = &ctx->stack[ctx->depth];
+    frame->tracker = outer < 0 ? *own : ctx->stack[outer].tracker;
+    process(ctx, &frame->tracker, address, insn, flags, NONE);
     uint8_t bit = (uint8_t)(M_TAKEN << (likely ? 1 : 0));
     if (*mark_at(ctx, address) & bit) return;
     *mark_at(ctx, address) |= bit;
-    frame->at = destination; frame->likely = (uint8_t)likely; frame->resumed = 0;
-    ctx->sp++;
+    frame->address = destination; frame->likely = (uint8_t)likely; frame->resumed = 0;
+    ctx->depth++;
 }
 
 /* look_ahead: depth first into every branch target, registers as they were at the branch */
@@ -294,22 +294,22 @@ static void look_ahead(ctx_t *ctx, regs_t *own, uint32_t address, uint32_t insn,
                        uint32_t prev_insn, uint32_t prev_flags)
 {
     enter(ctx, own, -1, address, insn, flags, address - 4, prev_insn, prev_flags, (prev_flags & I_LIKELY) != 0);
-    while (ctx->sp && !ctx->oom) {
-        frame_t *frame = &ctx->stack[ctx->sp - 1];
+    while (ctx->depth && !ctx->oom) {
+        frame_t *frame = &ctx->stack[ctx->depth - 1];
         if (frame->resumed) {
-            uint32_t came = cls(word(ctx, frame->at - 4));
-            if (ends_flow(came)) { ctx->sp--; continue; }
-            unset_after_call(&frame->t, came);
-            frame->at += 4;
+            uint32_t came = cls(word(ctx, frame->address - 4));
+            if (ends_flow(came)) { ctx->depth--; continue; }
+            unset_after_call(&frame->tracker, came);
+            frame->address += 4;
             frame->resumed = 0;
         }
-        if (frame->at >= ctx->fn_hi) { ctx->sp--; continue; }
-        uint32_t frame_address = frame->at, target_insn = word(ctx, frame_address), target_flags = cls(target_insn);
-        if (frame_address < ctx->va0 + 4) { process(ctx, &frame->t, frame_address, target_insn, target_flags, NONE); frame->at += 4; continue; }
+        if (frame->address >= ctx->fn_hi) { ctx->depth--; continue; }
+        uint32_t frame_address = frame->address, target_insn = word(ctx, frame_address), target_flags = cls(target_insn);
+        if (frame_address < ctx->va0 + 4) { process(ctx, &frame->tracker, frame_address, target_insn, target_flags, NONE); frame->address += 4; continue; }
         uint32_t before_insn = word(ctx, frame_address - 4), before_flags = cls(before_insn);
-        process(ctx, &frame->t, frame_address, target_insn, target_flags, before_flags);
+        process(ctx, &frame->tracker, frame_address, target_insn, target_flags, before_flags);
         frame->resumed = 1;
-        enter(ctx, own, (int)ctx->sp - 1, frame_address, target_insn, target_flags, frame_address - 4, before_insn, before_flags, frame->likely || (before_flags & I_LIKELY));
+        enter(ctx, own, (int)ctx->depth - 1, frame_address, target_insn, target_flags, frame_address - 4, before_insn, before_flags, frame->likely || (before_flags & I_LIKELY));
     }
 }
 

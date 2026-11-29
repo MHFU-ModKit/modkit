@@ -16,15 +16,15 @@ void     mhfu_mem_write_u32(uint32_t address, uint32_t value) { *(volatile uint3
 
 float mhfu_mem_read_f32(uint32_t address)
 {
-    union { uint32_t u; float f; } cvt;
-    cvt.u = *(volatile uint32_t *)address;
-    return cvt.f;
+    union { uint32_t bits; float value; } converter;
+    converter.bits = *(volatile uint32_t *)address;
+    return converter.value;
 }
 void mhfu_mem_write_f32(uint32_t address, float value)
 {
-    union { uint32_t u; float f; } cvt;
-    cvt.f = value;
-    *(volatile uint32_t *)address = cvt.u;
+    union { uint32_t bits; float value; } converter;
+    converter.value = value;
+    *(volatile uint32_t *)address = converter.bits;
 }
 
 /* Callers that accept the extra-RAM window (clones, relocated overlays) check it themselves. */

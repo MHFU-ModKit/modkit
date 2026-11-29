@@ -52,7 +52,7 @@ static void install_model_setup_hook(void);
  * allocator cannot free and the next read reuses. */
 static void reset_entry(inject_entry_t *entry)
 {
-    if (g_joint_skel && entry->buf && g_joint_skel - entry->buf < entry->buf_cap) {
+    if (g_joint_skel && entry->edited && g_joint_skel - entry->edited < entry->edited_capacity) {
         mhfu_joint_fix_skeleton(0);
         g_joint_skel = 0;
     }
@@ -86,16 +86,16 @@ static inject_entry_t *claim_entry(uint32_t file_id)
     return 0;
 }
 
-/* Sub table of the PAC in entry->buf: u32 count, then (off, size) pairs. */
+/* Sub table of the PAC in entry->edited: u32 count, then (off, size) pairs. */
 static void parse_subs(inject_entry_t *entry)
 {
     entry->nsubs = 0;
-    if (!entry->buf || entry->file_size < 8) return;
-    uint32_t sub_count = rd32(entry->buf);
+    if (!entry->edited || entry->file_size < 8) return;
+    uint32_t sub_count = rd32(entry->edited);
     if (sub_count > MHFU_MAX_SUBS) sub_count = MHFU_MAX_SUBS;
     for (uint32_t sub_index = 0; sub_index < sub_count; sub_index++) {
-        uint32_t off  = rd32(entry->buf + 4 + sub_index * 8);
-        uint32_t size = rd32(entry->buf + 8 + sub_index * 8);
+        uint32_t off  = rd32(entry->edited + 4 + sub_index * 8);
+        uint32_t size = rd32(entry->edited + 8 + sub_index * 8);
         if (off == 0 || size == 0 || off + size > entry->file_size) {
             entry->subs[sub_index].off = entry->subs[sub_index].size =
                 entry->subs[sub_index].magic = 0;
@@ -104,7 +104,7 @@ static void parse_subs(inject_entry_t *entry)
         }
         entry->subs[sub_index].off   = off;
         entry->subs[sub_index].size  = size;
-        entry->subs[sub_index].magic = rd32(entry->buf + off);
+        entry->subs[sub_index].magic = rd32(entry->edited + off);
         entry->nsubs = sub_index + 1;
     }
 }
@@ -114,13 +114,13 @@ static void parse_subs(inject_entry_t *entry)
 static int read_file(inject_entry_t *entry)
 {
     entry->has_diff = 0;                         /* no overwrite from a half-read buffer */
-    entry->file_size = mhfu_xram_read(entry->path, &entry->buf, &entry->buf_cap);
+    entry->file_size = mhfu_xram_read(entry->path, &entry->edited, &entry->edited_capacity);
     if (!entry->file_size) return -1;
     parse_subs(entry);
 
     char orig_edit_path[176];
     snprintf(orig_edit_path, sizeof(orig_edit_path), "%s.orig", entry->path);
-    uint32_t orig_bytes = mhfu_xram_read(orig_edit_path, &entry->obuf, &entry->obuf_cap);
+    uint32_t orig_bytes = mhfu_xram_read(orig_edit_path, &entry->original, &entry->original_capacity);
     if (!orig_bytes) {
         mhfu_log("[inject] no usable %s: the edit is not applied", orig_edit_path);
         return -2;
@@ -132,7 +132,7 @@ static int read_file(inject_entry_t *entry)
     }
 
     for (uint32_t offset = 0; offset + 4 <= entry->file_size; offset += 4) {
-        uint32_t edit_word = rd32(entry->buf + offset), orig_word = rd32(entry->obuf + offset);
+        uint32_t edit_word = rd32(entry->edited + offset), orig_word = rd32(entry->original + offset);
         if (edit_word != orig_word) {
             entry->has_diff = 1;
             entry->diff_off = offset; entry->diff_orig = orig_word; entry->diff_edit = edit_word;
@@ -177,11 +177,11 @@ static int try_overwrite_buffer(uint32_t buffer)
         if (!gmem_ok(buffer + entry->file_size - 1)) continue;
         uint32_t compare_bytes = entry->file_size < 256 ? entry->file_size : 256;
         /* not our species */
-        if (memcmp((const void *)buffer, (const void *)entry->obuf, compare_bytes) != 0) continue;
+        if (memcmp((const void *)buffer, (const void *)entry->original, compare_bytes) != 0) continue;
         uint32_t cur = rd32(buffer + entry->diff_off);
         if (cur == entry->diff_edit) return 0;     /* already our edit */
         if (cur != entry->diff_orig) continue;     /* mid-write or someone else's */
-        memcpy((void *)buffer, (const void *)entry->buf, entry->file_size);
+        memcpy((void *)buffer, (const void *)entry->edited, entry->file_size);
         sceKernelDcacheWritebackRange((void *)buffer, entry->file_size);
         entry->hits++;
         mhfu_log("[inject] OVERWROTE raw buffer file=%u @0x%08X (%uB)",
@@ -194,7 +194,7 @@ static int try_overwrite_buffer(uint32_t buffer)
 extern "C" void mhfu_inject_relocate_ready(inject_entry_t *entry, uint32_t address, uint32_t cap,
                                            uint32_t size)
 {
-    entry->buf = address; entry->buf_cap = cap; entry->file_size = size;
+    entry->edited = address; entry->edited_capacity = cap; entry->file_size = size;
     entry->ready = 1; entry->tried = 0;
     parse_subs(entry);
     for (int sub_index = 0; sub_index < entry->nsubs; sub_index++) {
@@ -209,7 +209,7 @@ extern "C" void mhfu_inject_relocate_ready(inject_entry_t *entry, uint32_t addre
 extern "C" void mhfu_inject_relocate_drop(inject_entry_t *entry)
 {
     reset_entry(entry);
-    entry->buf = 0; entry->buf_cap = 0;
+    entry->edited = 0; entry->edited_capacity = 0;
 }
 
 /* Stages a relocate entry's grown PAC into xram; on a real PSP this is where volatile
@@ -219,18 +219,18 @@ static int stage_relocate(inject_entry_t *entry)
     if (entry->ready) return 1;
     if (entry->tried) return 0;
     /* keeps a new block on failure */
-    uint32_t grown_bytes = mhfu_xram_read(entry->path, &entry->buf, &entry->buf_cap);
+    uint32_t grown_bytes = mhfu_xram_read(entry->path, &entry->edited, &entry->edited_capacity);
     if (!grown_bytes) {
         entry->tried = 1;
         mhfu_xram_log("[realhw] relocate STAGE FAILED file=%u (volatile lock/read?) -> native",
                       (unsigned)entry->file_id);
         return 0;
     }
-    mhfu_inject_relocate_ready(entry, entry->buf, entry->buf_cap, grown_bytes);
+    mhfu_inject_relocate_ready(entry, entry->edited, entry->edited_capacity, grown_bytes);
     mhfu_log("[inject] RELOCATE staged file=%u grown=%uB@0x%08X",
-             (unsigned)entry->file_id, (unsigned)grown_bytes, (unsigned)entry->buf);
+             (unsigned)entry->file_id, (unsigned)grown_bytes, (unsigned)entry->edited);
     mhfu_xram_log("[realhw] relocate STAGED file=%u grown=%uB@0x%08X",
-                  (unsigned)entry->file_id, (unsigned)grown_bytes, (unsigned)entry->buf);
+                  (unsigned)entry->file_id, (unsigned)grown_bytes, (unsigned)entry->edited);
     return 1;
 }
 
@@ -245,13 +245,13 @@ static int try_redirect_pkg(mhfu_regs_t *regs)
         if (!entry->used || !entry->relocate || entry->orig_size < 0x40) continue;
         if (memcmp((const void *)a0, entry->orig_hdr, 256) != 0) continue; /* not our species */
         if (!stage_relocate(entry)) continue;   /* failed: the engine uses the native PAC */
-        regs->a0 = entry->buf;
+        regs->a0 = entry->edited;
         if (entry->redirects == 0) {
             mhfu_log("[inject] RELOCATE redirect file=%u a0 0x%08X -> 0x%08X (grown %uB)",
-                     (unsigned)entry->file_id, (unsigned)a0, (unsigned)entry->buf,
+                     (unsigned)entry->file_id, (unsigned)a0, (unsigned)entry->edited,
                      (unsigned)entry->file_size);
             mhfu_xram_log("[realhw] redirect FIRED file=%u a0=0x%08X -> 0x%08X grown=%uB",
-                          (unsigned)entry->file_id, (unsigned)a0, (unsigned)entry->buf,
+                          (unsigned)entry->file_id, (unsigned)a0, (unsigned)entry->edited,
                           (unsigned)entry->file_size);
         }
         entry->redirects++;
@@ -398,7 +398,7 @@ int mhfu_inject_register_relocate(uint32_t file_id, const char *grown_path,
         return -3;
     }
     mhfu_log("[inject] RELOCATE register file=%u grown=%uB@0x%08X orig=%uB",
-             (unsigned)file_id, (unsigned)entry->file_size, (unsigned)entry->buf,
+             (unsigned)file_id, (unsigned)entry->file_size, (unsigned)entry->edited,
              (unsigned)orig_bytes);
     return 0;
 }

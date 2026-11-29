@@ -23,26 +23,26 @@
 #define CAP_MAGIC    0x46505350u   /* 'P''S''P''F' little-endian */
 
 /* --- config (changed only while inactive) --- */
-static int  g_cfg_scale    = 2;                          /* 1=full,2=half,…   */
-static int  g_cfg_interval = 66;                         /* ms between grabs  */
-static char g_cfg_path[160] = "host0:/cap/stream.bin";
+static int  g_config_scale    = 2;                          /* 1=full,2=half,... */
+static int  g_config_interval = 66;                         /* ms between grabs  */
+static char g_config_path[160] = "host0:/cap/stream.bin";
 
 /* --- live state --- */
 static volatile int      g_run    = 0;   /* request: keep looping             */
 static volatile int      g_active = 0;   /* thread is alive (start/stop guard) */
 static SceUID            g_thread = -1;
-static SceUID            g_buf_uid = -1;
-static uint8_t          *g_buf    = 0;
+static SceUID            g_buffer_uid = -1;
+static uint8_t          *g_buffer    = 0;
 static volatile uint32_t g_frames = 0;
 static volatile uint32_t g_bytes  = 0;
-static volatile int      g_last_err = 0;
+static volatile int      g_last_error = 0;
 
 /* One record per frame, back to back on one open fd, followed by len bytes of pixels in the
  * PSP format fmt (0 565, 1 5551, 2 4444, 3 8888). */
 typedef struct {
     uint32_t magic;
     uint32_t frame;
-    uint16_t w, h;
+    uint16_t width, height;
     uint16_t fmt, bpp;
     uint32_t len;
 } cap_rec_t;
@@ -97,13 +97,13 @@ static int grab_and_write(SceUID file)
     if (!top || buffer_width <= 0) return -1;
 
     int bpp = (pixel_format == PSP_DISPLAY_PIXEL_FORMAT_8888) ? 4 : 2;
-    int step   = g_cfg_scale; if (step < 1) step = 1; if (step > 4) step = 4;
+    int step   = g_config_scale; if (step < 1) step = 1; if (step > 4) step = 4;
     int out_width  = CAP_SCREEN_W / step;
     int out_height  = CAP_SCREEN_H / step;
 
     /* read through the uncached mirror: the GE writes the framebuffer behind the cache */
     uintptr_t base = ((uintptr_t)top) | 0x40000000u;
-    uint8_t  *dst  = g_buf;
+    uint8_t  *dst  = g_buffer;
 
     if (bpp == 2) {
         const volatile uint16_t *src = (const volatile uint16_t *)base;
@@ -124,7 +124,7 @@ static int grab_and_write(SceUID file)
     cap_rec_t rec;
     rec.magic = CAP_MAGIC;
     rec.frame = g_frames;
-    rec.w = (uint16_t)out_width; rec.h = (uint16_t)out_height;
+    rec.width = (uint16_t)out_width; rec.height = (uint16_t)out_height;
     rec.fmt = (uint16_t)pixel_format; rec.bpp = (uint16_t)bpp;
     rec.len = (uint32_t)(out_width * out_height * bpp);
 
@@ -143,44 +143,44 @@ static int cap_thread(SceSize args, void *argp)
     (void)args; (void)argp;
     g_active = 1;
 
-    int step  = g_cfg_scale; if (step < 1) step = 1; if (step > 4) step = 4;
+    int step  = g_config_scale; if (step < 1) step = 1; if (step > 4) step = 4;
     int out_width = CAP_SCREEN_W / step, out_height = CAP_SCREEN_H / step;
     unsigned need = (unsigned)(out_width * out_height * 4) + 64;   /* worst case 4 bpp */
 
-    g_buf_uid = sceKernelAllocPartitionMemory(
+    g_buffer_uid = sceKernelAllocPartitionMemory(
         PSP_MEMORY_PARTITION_USER, "mhfu_capbuf", PSP_SMEM_Low, need, 0);
-    if (g_buf_uid < 0) {
-        mhfu_log("[capture] buf alloc FAILED rc=0x%08X (%uKB)", g_buf_uid, need / 1024);
-        g_last_err = g_buf_uid; g_buf_uid = -1;
+    if (g_buffer_uid < 0) {
+        mhfu_log("[capture] buf alloc FAILED rc=0x%08X (%uKB)", g_buffer_uid, need / 1024);
+        g_last_error = g_buffer_uid; g_buffer_uid = -1;
         goto done;
     }
-    g_buf = (uint8_t *)sceKernelGetBlockHeadAddr(g_buf_uid);
+    g_buffer = (uint8_t *)sceKernelGetBlockHeadAddr(g_buffer_uid);
 
-    if (path_is_host(g_cfg_path))
+    if (path_is_host(g_config_path))
         cap_usb_up();
 
-    mkdir_parent(g_cfg_path);
+    mkdir_parent(g_config_path);
     {
-        SceUID file = sceIoOpen(g_cfg_path,
+        SceUID file = sceIoOpen(g_config_path,
                               PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
         if (file < 0) {
             mhfu_log("[capture] open %s FAILED rc=0x%08X — is the Mac host (usbhostfs_pc) running?",
-                     g_cfg_path, file);
-            g_last_err = file;
+                     g_config_path, file);
+            g_last_error = file;
             goto done_free;
         }
         mhfu_log("[capture] streaming -> %s  scale=%d (%dx%d) ~%dms/frame",
-                 g_cfg_path, step, out_width, out_height, g_cfg_interval);
+                 g_config_path, step, out_width, out_height, g_config_interval);
 
         while (g_run) {
             sceDisplayWaitVblankStart();      /* less tearing */
             int status = grab_and_write(file);
             if (status < 0) {
                 mhfu_log("[capture] grab/write err rc=%d, stopping (frames=%u)", status, (unsigned)g_frames);
-                g_last_err = status;
+                g_last_error = status;
                 break;
             }
-            int delay_millis = g_cfg_interval - 16;     /* the vblank wait cost about a frame */
+            int delay_millis = g_config_interval - 16;     /* the vblank wait cost about a frame */
             if (delay_millis > 0) sceKernelDelayThread(delay_millis * 1000);
         }
         sceIoClose(file);
@@ -188,7 +188,7 @@ static int cap_thread(SceSize args, void *argp)
     }
 
 done_free:
-    if (g_buf_uid >= 0) { sceKernelFreePartitionMemory(g_buf_uid); g_buf_uid = -1; g_buf = 0; }
+    if (g_buffer_uid >= 0) { sceKernelFreePartitionMemory(g_buffer_uid); g_buffer_uid = -1; g_buffer = 0; }
 done:
     cap_usb_down();   /* so XMB USB mass storage works again */
     g_active = 0;
@@ -203,11 +203,11 @@ done:
 extern "C" void mhfu_capture_configure(int scale, int interval_ms, const char *path)
 {
     if (g_active) return;
-    if (scale >= 1 && scale <= 4) g_cfg_scale = scale;
-    if (interval_ms >= 10)        g_cfg_interval = interval_ms;
+    if (scale >= 1 && scale <= 4) g_config_scale = scale;
+    if (interval_ms >= 10)        g_config_interval = interval_ms;
     if (path && path[0]) {
-        unsigned length = 0; while (path[length] && length < sizeof(g_cfg_path) - 1) { g_cfg_path[length] = path[length]; length++; }
-        g_cfg_path[length] = 0;
+        unsigned length = 0; while (path[length] && length < sizeof(g_config_path) - 1) { g_config_path[length] = path[length]; length++; }
+        g_config_path[length] = 0;
     }
 }
 
@@ -215,7 +215,7 @@ extern "C" int mhfu_capture_set(int enable)
 {
     if (enable) {
         if (g_active || g_thread >= 0) return 1;   /* already running */
-        g_frames = 0; g_bytes = 0; g_last_err = 0;
+        g_frames = 0; g_bytes = 0; g_last_error = 0;
         g_run = 1;
         SceUID thread = sceKernelCreateThread("mhfu_capture",
                                           (SceKernelThreadEntry)cap_thread,
@@ -223,7 +223,7 @@ extern "C" int mhfu_capture_set(int enable)
                                           0x8000, PSP_THREAD_ATTR_USER, 0);
         if (thread < 0) {
             mhfu_log("[capture] CreateThread FAILED rc=0x%08X", thread);
-            g_run = 0; g_last_err = thread; return 0;
+            g_run = 0; g_last_error = thread; return 0;
         }
         g_thread = thread;
         sceKernelStartThread(thread, 0, 0);
@@ -238,6 +238,6 @@ extern "C" int mhfu_capture_status(int *frames, int *kilobytes, int *err)
 {
     if (frames) *frames = (int)g_frames;
     if (kilobytes)     *kilobytes     = (int)(g_bytes / 1024);
-    if (err)    *err    = g_last_err;
+    if (err)    *err    = g_last_error;
     return g_active;
 }

@@ -14,10 +14,10 @@
 #define LABEL_LEN   48       /* UTF-16 units, terminator included */
 #define MAX_LABELS  16
 
-/* The engine's 12-byte text descriptor; b4..adv copy its banner template. */
+/* The engine's 12-byte text descriptor; unknown_4..advance copy its banner template. */
 typedef struct {
     uint16_t x, y;
-    uint8_t  b4, b5, b6, adv;
+    uint8_t  unknown_4, unknown_5, unknown_6, advance;
     uint32_t text;   /* UTF-16LE, 0-terminated */
 } text_desc_t;
 
@@ -26,13 +26,13 @@ static int g_tap_age = DOUBLE_TAP;
 static int g_prev_select;
 
 /* The engine's view and projection matrices (column-major), read once per HUD frame. */
-static float g_view[16], g_proj[16];
+static float g_view[16], g_projection[16];
 
 static void load_matrices(void)
 {
     for (int index = 0; index < 16; index++) {
         g_view[index] = mhfu_mem_read_f32(MHFU_CAM_VIEW_MATRIX + index * 4);
-        g_proj[index] = mhfu_mem_read_f32(MHFU_CAM_PROJ_MATRIX + index * 4);
+        g_projection[index] = mhfu_mem_read_f32(MHFU_CAM_PROJ_MATRIX + index * 4);
     }
 }
 
@@ -47,7 +47,7 @@ static int project(mhfu_vec3_t point, float *screen_x, float *screen_y)
 {
     float world[4] = { point.x, point.y, point.z, 1.0f }, eye[4], clip[4];
     mat_vec(g_view, world, eye);
-    mat_vec(g_proj, eye, clip);
+    mat_vec(g_projection, eye, clip);
     if (clip[3] < 1.0f) return 0;
     *screen_x = SCREEN_CX + clip[0] / clip[3] * SCREEN_CX;
     *screen_y = SCREEN_CY - clip[1] / clip[3] * SCREEN_CY;
@@ -73,16 +73,16 @@ static int put_uint(uint16_t *label, int length, unsigned value)
 }
 
 static uint16_t    g_labels[MAX_LABELS][LABEL_LEN];
-static text_desc_t g_desc;
+static text_desc_t g_descriptor;
 
 static void draw_label(uint32_t hud_ctx, int x, int y, const uint16_t *text)
 {
     if (x < -48 || x > 528 || y < -16 || y > 288) return;
-    g_desc.x = (uint16_t)x;
-    g_desc.y = (uint16_t)y;
-    g_desc.b4 = 0x0E; g_desc.b5 = 0x0E; g_desc.b6 = 0x00; g_desc.adv = 0x0E;
-    g_desc.text = (uint32_t)(uintptr_t)text;
-    mhfu_call(MHFU_HUD_TEXT_DRAW, hud_ctx, (uint32_t)(uintptr_t)&g_desc);
+    g_descriptor.x = (uint16_t)x;
+    g_descriptor.y = (uint16_t)y;
+    g_descriptor.unknown_4 = 0x0E; g_descriptor.unknown_5 = 0x0E; g_descriptor.unknown_6 = 0x00; g_descriptor.advance = 0x0E;
+    g_descriptor.text = (uint32_t)(uintptr_t)text;
+    mhfu_call(MHFU_HUD_TEXT_DRAW, hud_ctx, (uint32_t)(uintptr_t)&g_descriptor);
 }
 
 static void poll_toggle(void)

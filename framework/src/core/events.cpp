@@ -29,8 +29,8 @@ static void nap(void)        {}
 enum { INST_NONE, INST_BUSY, INST_DONE };
 
 typedef struct {
-    mhfu_handler_t    h[MHFU_EVENT_MAX_HANDLERS];
-    volatile int      n;
+    mhfu_handler_t    handlers[MHFU_EVENT_MAX_HANDLERS];
+    volatile int      count;
     volatile uint32_t seq;    /* bumped by every write */
     volatile int      inst;
 } event_t;
@@ -78,24 +78,24 @@ static int install_once(mhfu_event_id_t id)
 /* Called with dispatch suspended. */
 static int index_of(const event_t *event, mhfu_event_fn_t callback, const char *owner)
 {
-    for (int slot = 0; slot < event->n; slot++)
-        if (event->h[slot].fn == callback && strcmp(event->h[slot].owner, owner) == 0) return slot;
+    for (int slot = 0; slot < event->count; slot++)
+        if (event->handlers[slot].callback == callback && strcmp(event->handlers[slot].owner, owner) == 0) return slot;
     return -1;
 }
 
 static mhfu_hook_rc_t insert(event_t *event, mhfu_event_fn_t callback, int priority, const char *owner)
 {
     if (index_of(event, callback, owner) >= 0) return MHFU_HOOK_OK;
-    if (event->n >= MHFU_EVENT_MAX_HANDLERS) return MHFU_HOOK_NOSPACE;
-    int pos = event->n;
-    while (pos > 0 && event->h[pos - 1].priority < priority) {   /* after equal priorities */
-        event->h[pos] = event->h[pos - 1];
+    if (event->count >= MHFU_EVENT_MAX_HANDLERS) return MHFU_HOOK_NOSPACE;
+    int pos = event->count;
+    while (pos > 0 && event->handlers[pos - 1].priority < priority) {   /* after equal priorities */
+        event->handlers[pos] = event->handlers[pos - 1];
         pos--;
     }
-    event->h[pos].fn = callback;
-    event->h[pos].priority = priority;
-    event->h[pos].owner = owner;
-    event->n = event->n + 1;
+    event->handlers[pos].callback = callback;
+    event->handlers[pos].priority = priority;
+    event->handlers[pos].owner = owner;
+    event->count = event->count + 1;
     event->seq = event->seq + 1;
     return MHFU_HOOK_OK;
 }
@@ -103,10 +103,10 @@ static mhfu_hook_rc_t insert(event_t *event, mhfu_event_fn_t callback, int prior
 static void remove_owner(event_t *event, const char *owner)
 {
     int kept = 0;
-    for (int slot = 0; slot < event->n; slot++)
-        if (strcmp(event->h[slot].owner, owner) != 0) event->h[kept++] = event->h[slot];
-    if (kept == event->n) return;
-    event->n = kept;
+    for (int slot = 0; slot < event->count; slot++)
+        if (strcmp(event->handlers[slot].owner, owner) != 0) event->handlers[kept++] = event->handlers[slot];
+    if (kept == event->count) return;
+    event->count = kept;
     event->seq = event->seq + 1;
 }
 
@@ -120,7 +120,7 @@ mhfu_hook_rc_t mhfu_event_on(mhfu_event_id_t id, mhfu_event_fn_t callback, int p
 
     int guard = no_switch();
     int dup  = index_of(event, callback, owner) >= 0;
-    int full = event->n >= MHFU_EVENT_MAX_HANDLERS;
+    int full = event->count >= MHFU_EVENT_MAX_HANDLERS;
     switch_on(guard);
     if (dup) return MHFU_HOOK_OK;
     if (full) return MHFU_HOOK_NOSPACE;
@@ -149,8 +149,8 @@ int mhfu_event_handlers(mhfu_event_id_t id, mhfu_handler_t *out)
     for (;;) {
         uint32_t seq = event->seq;
         BARRIER();
-        int count = event->n;
-        for (int slot = 0; slot < count; slot++) out[slot] = event->h[slot];
+        int count = event->count;
+        for (int slot = 0; slot < count; slot++) out[slot] = event->handlers[slot];
         BARRIER();
         if (event->seq == seq) return count;
     }
@@ -158,14 +158,14 @@ int mhfu_event_handlers(mhfu_event_id_t id, mhfu_handler_t *out)
 
 int mhfu_event_count(mhfu_event_id_t id)
 {
-    return valid(id) ? g_events[id].n : 0;
+    return valid(id) ? g_events[id].count : 0;
 }
 
 void mhfu_event_fire(mhfu_event_id_t id, const void *ctx)
 {
     mhfu_handler_t handlers[MHFU_EVENT_MAX_HANDLERS];
     int count = mhfu_event_handlers(id, handlers);
-    for (int slot = 0; slot < count; slot++) ((void (*)(const void *))handlers[slot].fn)(ctx);
+    for (int slot = 0; slot < count; slot++) ((void (*)(const void *))handlers[slot].callback)(ctx);
 }
 
 } /* extern "C" */

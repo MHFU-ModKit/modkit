@@ -9,7 +9,7 @@
 #define KINDS MHFU_MONSTER_KINDS
 
 /* a handler's registry reference per kind; constant-initialized, so the PRX runs no constructor */
-struct Ref { int v = LUA_NOREF; };
+struct Ref { int reference = LUA_NOREF; };
 static Ref kind_handler[KINDS];
 
 static const char *const *const event_names = mhfu_monster_event_names;
@@ -40,11 +40,11 @@ static void push_event(lua_State *L, const mhfu_monster_event_ctx_t *context)
 static void tramp(const mhfu_monster_event_ctx_t *context)
 {
     int kind_index = context->ev.kind - MHFU_MONSTER_NOTICED;
-    if (kind_index < 0 || kind_index >= KINDS || kind_handler[kind_index].v == LUA_NOREF ||
+    if (kind_index < 0 || kind_index >= KINDS || kind_handler[kind_index].reference == LUA_NOREF ||
         !mhfu_lua_enter())
         return;
     lua_State *L = mhfu_lua_vm;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, kind_handler[kind_index].v);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, kind_handler[kind_index].reference);
     push_event(L, context);
     if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
         mhfu_log("[lua_host] %s err: %s", event_names[kind_index],
@@ -59,10 +59,10 @@ static int subscribe(lua_State *L, int kind)
 {
     int kind_index = kind - MHFU_MONSTER_NOTICED;
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (kind_handler[kind_index].v != LUA_NOREF)
-        luaL_unref(L, LUA_REGISTRYINDEX, kind_handler[kind_index].v);
+    if (kind_handler[kind_index].reference != LUA_NOREF)
+        luaL_unref(L, LUA_REGISTRYINDEX, kind_handler[kind_index].reference);
     lua_pushvalue(L, 1);
-    kind_handler[kind_index].v = luaL_ref(L, LUA_REGISTRYINDEX);
+    kind_handler[kind_index].reference = luaL_ref(L, LUA_REGISTRYINDEX);
     mhfu_event_id_t id = (mhfu_event_id_t)(MHFU_EVENT_BIGMONSTER_NOTICED + kind_index);
     mhfu_hook_rc_t result = mhfu_on_monster_event(id, tramp, (int)luaL_optinteger(L, 2, 0),
                                               MHFU_LUA_HOST_ID);

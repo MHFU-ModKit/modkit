@@ -60,25 +60,25 @@ static int run_request(lua_State *L)
     switch (request->kind) {
     case REQ_INPUT:
         lua_rawgeti(L, LUA_REGISTRYINDEX, input_ref);
-        push_action_ctx(L, request->entity, request->mtype, request->slot, (uint16_t)request->in);
+        push_action_ctx(L, request->entity, request->mtype, request->slot, (uint16_t)request->input);
         lua_call(L, 1, 1);
-        if (lua_isnumber(L, -1)) request->out = (uint16_t)lua_tointeger(L, -1);
+        if (lua_isnumber(L, -1)) request->output = (uint16_t)lua_tointeger(L, -1);
         break;
     case REQ_DECIDED:
         lua_rawgeti(L, LUA_REGISTRYINDEX, decided_ref);
         push_action_ctx(L, request->entity, request->mtype, request->slot, request->aux);
-        lua_pushinteger(L, (lua_Integer)request->in);
+        lua_pushinteger(L, (lua_Integer)request->input);
         lua_call(L, 2, 1);
-        if (lua_isnumber(L, -1)) request->out = (uint32_t)lua_tointeger(L, -1);
+        if (lua_isnumber(L, -1)) request->output = (uint32_t)lua_tointeger(L, -1);
         break;
     case REQ_ACTIONSEL:
         lua_rawgeti(L, LUA_REGISTRYINDEX, action_ref);
         lua_createtable(L, 0, 3);
         lua_pushinteger(L, (lua_Integer)request->entity); lua_setfield(L, -2, "entity");
         lua_pushinteger(L, request->mtype);               lua_setfield(L, -2, "type");
-        lua_pushinteger(L, (lua_Integer)request->in);     lua_setfield(L, -2, "action_id");
+        lua_pushinteger(L, (lua_Integer)request->input);     lua_setfield(L, -2, "action_id");
         lua_call(L, 1, 1);
-        if (lua_isnumber(L, -1)) request->out = (uint32_t)lua_tointeger(L, -1);
+        if (lua_isnumber(L, -1)) request->output = (uint32_t)lua_tointeger(L, -1);
         break;
     case REQ_SLOT:
         lua_rawgeti(L, LUA_REGISTRYINDEX, slot_ref);
@@ -87,11 +87,11 @@ static int run_request(lua_State *L)
         lua_pushinteger(L, request->mtype);               lua_setfield(L, -2, "type");
         lua_pushinteger(L, request->slot);                lua_setfield(L, -2, "slot");
         lua_pushinteger(L, request->aux);                 lua_setfield(L, -2, "count");
-        lua_pushinteger(L, (lua_Integer)request->in);
+        lua_pushinteger(L, (lua_Integer)request->input);
         lua_call(L, 2, 1);
         if (lua_isnumber(L, -1)) {
             lua_Integer picked_slot = lua_tointeger(L, -1);
-            if (picked_slot >= 0 && picked_slot < (lua_Integer)request->aux) request->out = (uint8_t)picked_slot;   /* else a crash */
+            if (picked_slot >= 0 && picked_slot < (lua_Integer)request->aux) request->output = (uint8_t)picked_slot;   /* else a crash */
         }
         break;
     case REQ_OVERLAY:
@@ -118,7 +118,7 @@ void mhfu_lua_serve(mhfu_lua_req_t *request)
     if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
         mhfu_log("[lua_host] %s err: %s", request_names[request->kind], err_text(L));
         lua_pop(L, 1);
-        request->out = request->in;
+        request->output = request->input;
     }
     mhfu_lua_leave();
 }
@@ -132,7 +132,7 @@ static uint32_t marshal(int kind, uint32_t entity, uint8_t mtype,
     request.mtype  = mtype;
     request.slot   = slot;
     request.aux    = aux;
-    request.in     = input_value;
+    request.input  = input_value;
     return mhfu_lua_marshal(&request);
 }
 

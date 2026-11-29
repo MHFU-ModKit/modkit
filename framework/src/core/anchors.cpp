@@ -16,7 +16,7 @@ typedef struct {
     uint32_t     addr;
     mhfu_wrap_fn pre;
     uint32_t     expect[2];   /* the displaced words, read once the EBOOT is resident */
-    int          rc;          /* the last patch's; a failure is logged when it changes */
+    int          last_status; /* the last patch's; a failure is logged when it changes */
 } anchor_t;
 
 static anchor_t g_anchors[] = {
@@ -38,8 +38,8 @@ static int resident(void)
 static void patch(anchor_t *anchor)
 {
     int status = mhfu_hook_detour_now(anchor->addr, anchor->expect[0], anchor->expect[1], anchor->pre, OWNER);
-    if (status == MHFU_HOOK_OK || status != anchor->rc) mhfu_log("[events] anchor @0x%08lx rc=%d", (unsigned long)anchor->addr, status);
-    anchor->rc = status;
+    if (status == MHFU_HOOK_OK || status != anchor->last_status) mhfu_log("[events] anchor @0x%08lx rc=%d", (unsigned long)anchor->addr, status);
+    anchor->last_status = status;
 }
 
 /* Waits until the EBOOT is resident at both anchors, installs, then watches forever and

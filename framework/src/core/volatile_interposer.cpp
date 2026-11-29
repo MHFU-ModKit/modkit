@@ -19,7 +19,7 @@
 /* The game calls the blocking Lock, not TryLock. Wrappers log each call to a ring the
  * poll thread drains, since the calls come mid-load where ms0 I/O is unsafe. */
 typedef struct { uint8_t kind; uint8_t scr; uint16_t area;
-                 uint32_t a0, ptr, size; int32_t rc; uint32_t seq; } vol_evt_t;
+                 uint32_t a0, ptr, size; int32_t result; uint32_t seq; } vol_evt_t;
 #define VOL_RING 32
 static vol_evt_t        g_vol_ring[VOL_RING];
 static volatile uint32_t g_vol_head, g_vol_tail;   /* game thread pushes, poll drains */
@@ -32,7 +32,7 @@ static void vol_push(uint8_t kind, uint32_t a0, uint32_t ptr, uint32_t size, int
 {
     uint32_t head = g_vol_head;
     vol_evt_t *event = &g_vol_ring[head % VOL_RING];
-    event->kind = kind; event->a0 = a0; event->ptr = ptr; event->size = size; event->rc = status;
+    event->kind = kind; event->a0 = a0; event->ptr = ptr; event->size = size; event->result = status;
     event->scr = mhfu_world_screen_state(); event->area = mhfu_world_area_index(); event->seq = ++g_vol_seq;
     g_vol_head = head + 1;                              /* publish after fill */
 }
@@ -99,7 +99,7 @@ static uint32_t proxy_stage(uint32_t lock_base, uint32_t lock_size)
         mhfu_inject_relocate_ready(entry, bump, (file_size + 0x3FFFu) & ~0x3FFFu, file_size);
         mhfu_xram_log("[proxy] staged file=%u grown=%uB @0x%08X (volatile top)",
                       (unsigned)entry->file_id, (unsigned)file_size, (unsigned)bump);
-        bump += entry->buf_cap;
+        bump += entry->edited_capacity;
     }
     g_proxy_reserved = reserve;
     g_proxy_done = 1;
@@ -158,7 +158,7 @@ extern "C" void mhfu_vol_flush(void)
         vol_evt_t *event = &g_vol_ring[g_vol_tail % VOL_RING];
         if (event->kind == 1)
             mhfu_xram_log("[vobs] #%u LOCK(unk=%u) -> rc=0x%08X ptr=0x%08X size=%uKB @scr=%u area=%u",
-                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->rc, (unsigned)event->ptr,
+                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->result, (unsigned)event->ptr,
                           (unsigned)(event->size / 1024), (unsigned)event->scr, (unsigned)event->area);
         else if (event->kind == 3)
             mhfu_xram_log("[vobs] #%u LOCK SHRUNK(unk=%u) -> game gets base=0x%08X size=%uKB "
@@ -168,7 +168,7 @@ extern "C" void mhfu_vol_flush(void)
                           (unsigned)event->scr, (unsigned)event->area);
         else
             mhfu_xram_log("[vobs] #%u UNLOCK(unk=%u) -> rc=0x%08X @scr=%u area=%u",
-                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->rc,
+                          (unsigned)event->seq, (unsigned)event->a0, (unsigned)event->result,
                           (unsigned)event->scr, (unsigned)event->area);
         g_vol_tail++;
     }

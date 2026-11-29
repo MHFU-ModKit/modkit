@@ -27,9 +27,13 @@ def test_mod_replaces(lua: Any) -> None:
         """
         local port = require("mhfu_port")
         runs = { a = 0, b = 0 }
-        port.mod("m", function(P) runs.a = runs.a + 1; P.define{ name = "x", species = 75 } end)
+        port.mod("m", function(port)
+          runs.a = runs.a + 1; port.define{ name = "x", species = 75 }
+        end)
         first = runs.a
-        port.mod("m", function(P) runs.b = runs.b + 1; P.define{ name = "x", species = 75 } end)
+        port.mod("m", function(port)
+          runs.b = runs.b + 1; port.define{ name = "x", species = 75 }
+        end)
         """
         + RELOAD
     )
@@ -41,7 +45,7 @@ def test_hot_reload(lua: Any) -> None:
     lua.execute(
         """
         port = require("mhfu_port")
-        port.mod("m", function(P) P.define{ name = "x", species = 75 } end)
+        port.mod("m", function(port) port.define{ name = "x", species = 75 } end)
         before = port.ports.x
         """
         + RELOAD
@@ -62,8 +66,8 @@ def test_play_fallback(lua: Any) -> None:
         port = require("mhfu_port")
         mhfu.em_installed = function() return false end
         mhfu.entities_of_type = function() return { 0x100000 } end
-        port.mod("m", function(P)
-          P.define{ name = "x", species = 75, clips = { run = 61 },
+        port.mod("m", function(port)
+          port.define{ name = "x", species = 75, clips = { run = 61 },
                     moves = { charge = { main = 2, sub = 8, clip = "run" } } }
             :brain(function(s) if not s.move then s.port:play("charge") end end)
         end)
@@ -84,7 +88,7 @@ def test_play_fallback(lua: Any) -> None:
 
 
 def test_layout_module(lua: Any, tmp_path: Path) -> None:
-    """P.define takes its clips from the module mhfu-port generates, unless given its own."""
+    """port.define takes its clips from the module mhfu-port generates, unless given its own."""
     from mhfu_port import layout, manifest
 
     port_manifest = manifest.loads(
@@ -164,8 +168,8 @@ def memory(lua: Any) -> None:
 CHAIN = """
 local HOOK
 mhfu.on_bigmonster_action = function(fn) HOOK = fn end
-local P = require("mhfu_port")
-local zin = P.define{
+local port = require("mhfu_port")
+local zin = port.define{
   name = "zinogre", species = 75, replace = {77},
   clips = { lunge_forward = 6, stop_walk_forward = 5, other = 7 },
   moves = {
@@ -276,9 +280,9 @@ end
 local HOOK
 mhfu.on_bigmonster_action = function(fn) HOOK = fn end
 
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 local function define()
-  local z = P.define{
+  local z = port.define{
     name = "zinogre", species = 75, replace = {77},
     clips = { lunge_forward = 6, dash_forward_stop = 21 },
     moves = {
@@ -393,15 +397,15 @@ def test_native_seam(lua: Any) -> None:
 HIT_RELOAD = """
 local QUEST
 mhfu.on_quest_targets_building = function(fn) QUEST = fn end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 -- a table at SET whose pointer at PTR is the guard, as the studio's plan has them
 local SET, PTR = ENT + 0x4000, ENT + 0x5000
 mhfu.write_u32(PTR, SET)
-local zin = P.define{ name = "zinogre", species = 75 }
+local zin = port.define{ name = "zinogre", species = 75 }
 zin.ent = ENT
 -- a hot-reloaded <name>_hit.lua re-runs this
 local function export(id, byte)
-  P.hit("zinogre", { species = 75, id = id, writes = {
+  port.hit("zinogre", { species = 75, id = id, writes = {
     { what = "hurtboxes", at = SET, guard = { { PTR, string.format("%02X%02X%02X%02X",
         SET & 0xFF, SET >> 8 & 0xFF, SET >> 16 & 0xFF, SET >> 24) } },
       data = { "0200 0000", string.format("%02X", byte) } } } })
@@ -423,7 +427,7 @@ assert(count("first contact") == 1)
 
 -- a brain-mod reload redefines the port: what is in place stays in place
 local before = zin
-zin = P.define{ name = "zinogre", species = 75 }
+zin = port.define{ name = "zinogre", species = 75 }
 for _, k in ipairs({ "ent", "_hit_id", "_hit_last" }) do
   assert(zin[k] ~= nil and zin[k] == before[k], k)
 end
@@ -459,8 +463,8 @@ function mhfu.em_playing() return SEAM.playing end
 function mhfu.em_rule(slot, r) SEAM.rules[slot] = r; return true end
 local HOOK
 mhfu.on_bigmonster_action = function(fn) HOOK = fn end
-local P = require("mhfu_port")
-local z = P.define{ name = "z", species = 75 }
+local port = require("mhfu_port")
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 
@@ -536,7 +540,7 @@ local SEAM = { moves = {} }
 function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 local MAX = mhfu.addr.EM_MOVES.MOVES_COUNT
 
 -- a moves module's `slot` is the slot, whatever the names sort to; it is not sent on
@@ -547,7 +551,7 @@ package.loaded.z_moves = {
   },
   rules = {},
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 assert(z._slot.stamp == 0 and z._slot.spin == 1 and z._slot.dash == 3 and z._slot.lunge == nil)
@@ -558,13 +562,13 @@ mhfu.em_playing = function() return 3 end
 assert(z:own_playing() == "dash")
 
 -- a hand-written port's own moves have none: sorted by name
-local h = P.define{
+local h = port.define{
   name = "h", species = 75, moves = { b = { entry = 2 }, c = { entry = 3 }, a = { entry = 1 } },
 }
 assert(h._slot.a == 0 and h._slot.b == 1 and h._slot.c == 2 and h._own_at[0] == "a")
 
 -- both: the ones with a slot keep it, the rest take the free slots by name
-local m = P.define{
+local m = port.define{
   name = "m", species = 75,
   moves = {
     b = { entry = 2, slot = 0 }, a = { entry = 1 }, c = { entry = 3 }, d = { entry = 4, slot = 1 },
@@ -573,7 +577,7 @@ local m = P.define{
 assert(m._slot.b == 0 and m._slot.d == 1 and m._slot.a == 2 and m._slot.c == 3)
 
 -- a taken slot or one past the registry: the move is left out, said once
-local n = P.define{
+local n = port.define{
   name = "n", species = 75,
   moves = {
     a = { entry = 1, slot = 0 }, b = { entry = 2, slot = 0 }, c = { entry = 3, slot = MAX },
@@ -596,7 +600,7 @@ local SEAM = { moves = {} }
 function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 
 -- a moves module's steer window is handed to the registry as it is, beside the rest of the steer
 package.loaded.z_moves = {
@@ -606,7 +610,7 @@ package.loaded.z_moves = {
   },
   rules = {},
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 local w = SEAM.moves[0].steer
@@ -625,7 +629,7 @@ local SEAM = { moves = {} }
 function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 
 -- a moves module's travel, lunge and fixed turn window reach the registry as they are
 package.loaded.z_moves = {
@@ -637,7 +641,7 @@ package.loaded.z_moves = {
   },
   rules = {},
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 local s = SEAM.moves[0].steer
@@ -657,7 +661,7 @@ local SEAM = { moves = {} }
 function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 
 -- a moves module's code turn, aim and aim_out reach the registry as they are
 package.loaded.z_moves = {
@@ -667,7 +671,7 @@ package.loaded.z_moves = {
   },
   rules = {},
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 local w = SEAM.moves[0]
@@ -693,7 +697,7 @@ function mhfu.em_combo(id, first, after)
   SEAM.combos[id] = { first, after }
   return true
 end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 local OWN = mhfu.addr.OWN_MOVES
 
 -- a moves module's combos are registered by slot, after the moves; one that names a move the port
@@ -705,7 +709,7 @@ package.loaded.z_moves = {
              { OWN + 3, "lunge", "spin" }, { 3, "stamp", "spin" } },
   rules = {},
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 assert(SEAM.combos[OWN][1] == 0 and SEAM.combos[OWN][2] == 1)
@@ -717,7 +721,7 @@ assert(count("combo %d+ %('lunge', 'spin'%) not registered") == 1)
 assert(count("combo 3 %('stamp', 'spin'%) not registered") == 1)
 
 -- a redefine (hot reload) clears the registry and registers again
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 assert(SEAM.clears == 2 and SEAM.combos[OWN] ~= nil and SEAM.combos[OWN + 2] ~= nil)
@@ -725,7 +729,7 @@ assert(SEAM.clears == 2 and SEAM.combos[OWN] ~= nil and SEAM.combos[OWN + 2] ~= 
 -- a framework without combos, and a module without any, register none
 mhfu.em_combo = nil
 package.loaded.z_moves = { moves = { stamp = { entry = 46, slot = 0 } }, rules = {} }
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 assert(next(SEAM.combos) == nil)
@@ -743,7 +747,7 @@ function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
 function mhfu.em_fatigue(t) SEAM.fatigue, SEAM.calls = t, SEAM.calls + 1; return true end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 local MOVES = { stamp = { entry = 46, slot = 0 }, spin = { entry = 9, slot = 3 },
                 lunge = { main = 1, sub = 4 } }
 
@@ -756,7 +760,7 @@ package.loaded.z_moves = {
     own = { stamp = 15, [3] = 7, ghost = 99, lunge = 5 },
   },
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 local f = SEAM.fatigue
@@ -770,11 +774,11 @@ assert(count("fatigue: armed") == 1 and SEAM.calls == 1)
 
 -- a redefine from the same module arms it again (the framework keeps an unchanged one as it is);
 -- one whose module has none turns it off
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 ticks(1)
 assert(SEAM.calls == 2 and SEAM.fatigue.max == 1000)
 package.loaded.z_moves = { moves = MOVES, rules = {} }
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 ticks(1)
 assert(SEAM.calls == 3 and SEAM.fatigue == nil)
 assert(count("fatigue cost of 'ghost' dropped") == 1, "said once")
@@ -792,10 +796,10 @@ function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) return true end
 function mhfu.em_moves_clear() return true end
 function mhfu.em_fatigue(t) SEAM.fatigue = t; return false end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 
 -- a hand-written port gives its own; a refusal is logged and the port goes on
-local h = P.define{ name = "h", species = 75, moves = { a = { entry = 1 } },
+local h = port.define{ name = "h", species = 75, moves = { a = { entry = 1 } },
                     fatigue = { max = 500, own = { a = 3 } } }
 h.ent = ENT
 ticks(1)
@@ -815,7 +819,7 @@ function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) SEAM.moves[slot] = t; return true end
 function mhfu.em_moves_clear() SEAM.moves = {}; return true end
 function mhfu.em_charge(t) SEAM.charge, SEAM.calls = t, SEAM.calls + 1; return true end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 local MOVES = { up_a = { entry = 46, slot = 0 }, up_b = { entry = 9, slot = 3 },
                 roar = { entry = 20, slot = 4 }, lunge = { main = 1, sub = 4 } }
 
@@ -830,7 +834,7 @@ package.loaded.z_moves = {
     cooldown_out = 900, discharge = { { 11, 0 }, { 11, 1 } },
   },
 }
-local z = P.define{ name = "z", species = 75 }
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 local c = SEAM.charge
@@ -844,20 +848,20 @@ assert(count("charge: armed") == 1 and SEAM.calls == 1)
 
 -- a redefine from the same module arms it again (the framework keeps an unchanged one as it is);
 -- one whose module has none turns it off
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 ticks(1)
 assert(SEAM.calls == 2 and SEAM.charge.transform == 4)
 package.loaded.z_moves = { moves = MOVES, rules = {} }
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 ticks(1)
 assert(SEAM.calls == 3 and SEAM.charge == nil)
 assert(count("charge up 'ghost' dropped") == 1, "said once")
 
 -- a transform that is no own move of the port drops the charge, said once
 package.loaded.z_moves = { moves = MOVES, rules = {}, charge = { transform = "lunge" } }
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 ticks(1)
-z = P.define{ name = "z", species = 75 }
+z = port.define{ name = "z", species = 75 }
 ticks(1)
 assert(SEAM.charge == nil and count("charge transform 'lunge' dropped") == 1)
 assert(count("charge: armed") == 2, "the two armings before it, none after")
@@ -875,11 +879,11 @@ function mhfu.em_installed() return true end
 function mhfu.em_move(slot, t) return true end
 function mhfu.em_moves_clear() return true end
 function mhfu.em_charge(t) SEAM.charge = t; return false end
-local P = require("mhfu_port")
+local port = require("mhfu_port")
 
 -- a hand-written port gives its own, with the slots as numbers; a refusal is logged and the port
 -- goes on
-local h = P.define{ name = "h", species = 75, moves = { a = { entry = 1 }, b = { entry = 2 } },
+local h = port.define{ name = "h", species = 75, moves = { a = { entry = 1 }, b = { entry = 2 } },
                     charge = { transform = 1, ups = { [0] = { 10, 10, 10, 10 } } } }
 h.ent = ENT
 ticks(1)
@@ -887,7 +891,7 @@ assert(SEAM.charge.transform == 1 and SEAM.charge.ups[0][1] == 10)
 assert(count("charge: refused") == 1)
 
 -- the names resolve through the same slot map as an own move's
-local n = P.define{ name = "n", species = 75, moves = { a = { entry = 1 }, b = { entry = 2 } },
+local n = port.define{ name = "n", species = 75, moves = { a = { entry = 1 }, b = { entry = 2 } },
                     charge = { transform = "b", ups = { a = { 1, 2, 3, 4 } } } }
 n.ent = ENT
 ticks(1)
@@ -908,18 +912,18 @@ function mhfu.em_moves_clear() SEAM.moves = {}; return true end
 function mhfu.em_play(ent, slot) return SEAM.moves[slot] ~= nil end
 function mhfu.em_rule(slot, r) SEAM.rules[slot] = r; return true end
 package.loaded.z_moves = { build = 1, moves = { stamp = { entry = 46 } }, rules = {} }
-local P = require("mhfu_port")
-P.mod("z_rig", function(P) P.define{ name = "z", species = 75 } end)
-P.ports.z.ent = ENT
+local port = require("mhfu_port")
+port.mod("z_rig", function(port) port.define{ name = "z", species = 75 } end)
+port.ports.z.ent = ENT
 ticks(1)
-assert(not P.ports.z:move("probe"))
-assert(select(2, P.ports.z:move("stamp", { build = 2 })) == "stale")
+assert(not port.ports.z:move("probe"))
+assert(select(2, port.ports.z:move("stamp", { build = 2 })) == "stale")
 -- a new build's module re-ran in place: the next tick redefines the port from it and re-arms
 package.loaded.z_moves = {
   build = 2, moves = { stamp = { entry = 46 }, probe = { entry = 47 } }, rules = {},
 }
 ticks(2)
-local z = P.ports.z
+local z = port.ports.z
 assert(z.ent == ENT and count("moves module changed") == 1)
 assert(SEAM.moves[z._slot.probe].entry == 47)
 assert(z:move("probe", { build = 2 }))
@@ -941,18 +945,18 @@ package.loaded.z_moves = {
   moves = {}, rules = {}, tip = { { 46, 42 }, { 47, 42 }, { 48, 43 }, { 49, 44 }, { 50, 45 } },
 }
 package.loaded.y_moves = { moves = {}, rules = {} }
-local P = require("mhfu_port")
-P.define{ name = "z", species = 75 }.ent = ENT
+local port = require("mhfu_port")
+port.define{ name = "z", species = 75 }.ent = ENT
 ticks(2)
 assert(calls == 1 and TIP[1][1] == 46 and TIP[5][2] == 45, "once, when the port latches")
 assert(count("tail tip: 5 joint%(s%) follow their carriers") == 1)
-P.ports.z = nil
-P.define{ name = "y", species = 75 }.ent = ENT
+port.ports.z = nil
+port.define{ name = "y", species = 75 }.ent = ENT
 ticks(1)
 assert(calls == 1, "no tip, no call")
 -- a framework without em_tip: one line
 mhfu.em_tip = nil
-for _ = 1, 2 do P.define{ name = "z", species = 75 }.ent = ENT; ticks(1) end
+for _ = 1, 2 do port.define{ name = "z", species = 75 }.ent = ENT; ticks(1) end
 assert(count("no mhfu.em_tip") == 1)
 """
 
@@ -983,8 +987,8 @@ package.loaded.z_moves = {
   },
   vars = { kills = 0, rage = 2 }, signals = { go = 1 },
 }
-local P = require("mhfu_port")
-local z = P.define{ name = "z", species = 75 }
+local port = require("mhfu_port")
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 
@@ -1017,7 +1021,7 @@ mhfu.em_var, mhfu.em_signal = nil, nil
 assert(z:var("rage") == 0 and z:fire("go") == false)
 
 -- a hand-written port names its own
-local h = P.define{
+local h = port.define{
   name = "h", species = 75, moves = { stamp = { entry = 46 } },
   vars = { n = 4 }, signals = { s = 7 },
   rules = { { no_play = true, signal = 7, effects = { { "var_add", 4, 1 } } } },
@@ -1049,8 +1053,8 @@ package.loaded.z_moves = {
   rules = { { no_play = true, on = "flinch", effects = { { "enrage", 0, 0 } } } },
 }
 package.loaded.y_moves = { moves = {}, rules = {} }
-local P = require("mhfu_port")
-local z = P.define{ name = "z", species = 75 }
+local port = require("mhfu_port")
+local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
 ticks(1)
 
@@ -1062,13 +1066,13 @@ assert(z:enrage() == true and z:calm() == true)
 assert(SEAM.rage[1] == true and SEAM.rage[2] == false)
 
 -- none declared: any cut, natural rage on
-local y = P.define{ name = "y", species = 75 }
+local y = port.define{ name = "y", species = 75 }
 y.ent = ENT
 ticks(1)
 assert(SEAM.gate == 0 and SEAM.natural == true)
 
 -- a hand-written port says its own; the redefine re-arms
-P.define{ name = "y", species = 75, sever_below = 30, natural_rage = false }.ent = ENT
+port.define{ name = "y", species = 75, sever_below = 30, natural_rage = false }.ent = ENT
 ticks(1)
 assert(SEAM.gate == 30 and SEAM.natural == false)
 

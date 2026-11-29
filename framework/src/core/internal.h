@@ -23,7 +23,7 @@ uint32_t mhfu_usec(void);
 
 /* --- events (events.cpp; the world events in world_events.cpp) --- */
 typedef struct {
-    mhfu_event_fn_t fn;
+    mhfu_event_fn_t callback;
     int             priority;
     const char     *owner;
 } mhfu_handler_t;

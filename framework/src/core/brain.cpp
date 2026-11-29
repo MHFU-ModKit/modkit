@@ -7,7 +7,7 @@
  *   chunk     every DATA.BIN chunk decrypt: the words of the row it holds go to the image
  *
  * The listener runs on the game thread and install on the Lua thread, so a reinstall fills the
- * record the listener is not using and then flips g_cur; the listener never reads a record that
+ * record the listener is not using and then flips g_live; the listener never reads a record that
  * is being written. Data writes only: a monster already running keeps the script it has. */
 #include "mhfu/brain.h"
 #include "mhfu/log.h"
@@ -23,12 +23,12 @@ typedef struct {
     uint32_t     patched;  /* row words pointed at the image: the listener's count */
 } brain_rec_t;
 
-static brain_rec_t g_rec[MHFU_BRAIN_MAX][2];   /* by slot; g_cur says which is live */
-static volatile uint32_t g_cur[MHFU_BRAIN_MAX];
+static brain_rec_t g_records[MHFU_BRAIN_MAX][2];   /* by slot; g_live says which is live */
+static volatile uint32_t g_live[MHFU_BRAIN_MAX];
 static volatile uint32_t g_count;              /* slots in use, filled in order */
 static uint32_t g_taken;                       /* partition bytes the installs keep, never freed */
 
-static brain_rec_t *live(uint32_t slot) { return &g_rec[slot][g_cur[slot]]; }
+static brain_rec_t *live(uint32_t slot) { return &g_records[slot][g_live[slot]]; }
 
 /* row's slot; g_count when it has none yet, which is MHFU_BRAIN_MAX once every slot is taken. */
 static uint32_t slot_of(uint32_t row)
@@ -119,14 +119,14 @@ extern "C" int mhfu_brain_install(const char *path)
     const int fresh = slot == g_count;
     brain_rec_t old = {};
     if (!fresh) old = *live(slot);
-    const uint32_t next = fresh ? 0 : 1 - g_cur[slot];
-    brain_rec_t *record = &g_rec[slot][next];
+    const uint32_t next = fresh ? 0 : 1 - g_live[slot];
+    brain_rec_t *record = &g_records[slot][next];
     record->file = file;
     record->load = load;
     record->view = view;
     record->patched = 0;
     __asm__ __volatile__("" ::: "memory");   /* the record, then the flip */
-    g_cur[slot] = next;
+    g_live[slot] = next;
     __asm__ __volatile__("" ::: "memory");
     if (fresh) g_count = slot + 1;
 
