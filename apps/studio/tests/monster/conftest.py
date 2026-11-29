@@ -389,6 +389,27 @@ def workspace(
     yield from _workspace(gl_context, port_doc, synthetic_pac, intel75, monkeypatch, tmp_path)
 
 
+def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
+    """Runs the warmup of `path` to its end, as its worker would, and hands it to the workspace."""
+    warm = workspace.warmup(path)
+    assert warm is not None and warm.done is not None
+    warm.done(warm.run())
+
+
+@pytest.fixture
+def loaded_workspace(
+    port_doc: PortDocument, synthetic_pac: bytes, intel75: SpeciesIntel, tmp_path: Path
+) -> MonsterWorkspace:
+    """The workspace with the port loaded and no viewport."""
+    monster_workspace = MonsterWorkspace()
+    monster_workspace.intel_cache[75] = intel75
+    scene = Scene.from_bytes(
+        synthetic_pac, "t", manifest=port_doc.manifest, path=tmp_path / "t.bin"
+    )
+    monster_workspace.load(scene, port_doc)
+    return monster_workspace
+
+
 @pytest.fixture
 def carried(
     gl_context: Any,

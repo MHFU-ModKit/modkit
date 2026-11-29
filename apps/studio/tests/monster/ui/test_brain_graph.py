@@ -45,7 +45,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
-from ..conftest import end, enter, header, ins, routine
+from ..conftest import end, enter, header, ins, routine, warm_up
 from ..test_workspace_brain import settle
 from .test_node_graph import drag, port_at, view_point
 
@@ -1087,9 +1087,7 @@ def em75(
         clock = Clock()
         workspace.clock = clock
         pac = shipped.path(files.monster_pac(75))
-        warm = workspace.warmup(pac)
-        assert warm is not None and warm.done is not None
-        warm.done(warm.run())
+        warm_up(workspace, pac)
         workspace.open(pac)
         settle(workspace, clock)
         yield workspace, clock

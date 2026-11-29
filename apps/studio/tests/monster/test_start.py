@@ -9,23 +9,11 @@ from mhfu import checkout, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu_port.data import Data
 from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.workspace import SEND_KEY
 
-
-@pytest.fixture
-def loaded_workspace(
-    port_doc: PortDocument, synthetic_pac: bytes, intel75: SpeciesIntel, tmp_path: Path
-) -> MonsterWorkspace:
-    workspace = MonsterWorkspace()
-    workspace.intel_cache[75] = intel75
-    scene = Scene.from_bytes(
-        synthetic_pac, "t", manifest=port_doc.manifest, path=tmp_path / "t.bin"
-    )
-    workspace.load(scene, port_doc)
-    return workspace
+from .conftest import warm_up
 
 
 def test_ports(ports: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -93,9 +81,7 @@ def test_open_takes_the_warmup(
     workspace = MonsterWorkspace(games)
     workspace.intel_cache[75] = em75
     path = ports / "zinogre.toml"
-    warm = workspace.warmup(path)
-    assert warm is not None and warm.done is not None
-    warm.done(warm.run())
+    warm_up(workspace, path)
     monkeypatch.setattr(Scene, "from_manifest", None)  # open builds nothing now
     workspace.open(path)
     assert workspace.scene is not None and workspace.doc is not None and workspace.doc.path == path

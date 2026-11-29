@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.input import Key, Mod, Pointer
 from mhfu_studio.shell.overlay import Recorder
@@ -260,23 +259,14 @@ def test_survey_runs_in_the_background(tmp_path: Path, intel75: Any) -> None:
 
 def test_window_builds_the_docks(
     make_window: Callable[..., Any],
-    port_doc: PortDocument,
-    synthetic_pac: bytes,
-    intel75: Any,
-    tmp_path: Path,
+    loaded_workspace: MonsterWorkspace,
 ) -> None:
     """The real window: GL from Qt, every dock of this agent's built from its panel."""
     gl_or_skip()
     from mhfu_studio.monster.panels.action import ActionsPanel
     from mhfu_studio.monster.panels.timeline import TimelinePanel
 
-    workspace = MonsterWorkspace()
-    workspace.intel_cache[75] = intel75
-    scene = Scene.from_bytes(
-        synthetic_pac, "t", manifest=port_doc.manifest, path=tmp_path / "t.bin"
-    )
-    workspace.load(scene, port_doc)
-    monster_workspace = make_window(workspace)
+    monster_workspace = make_window(loaded_workspace)
     for label, cls in (("Timeline", TimelinePanel), ("Actions", ActionsPanel)):
         dock = monster_workspace.findChild(QDockWidget, f"monster/{label}")
         assert dock is not None and isinstance(dock.widget(), cls)
@@ -285,7 +275,7 @@ def test_window_builds_the_docks(
     assert actions is not None and actions.isVisible(), "in front of Clips"
     clips = monster_workspace.findChild(QDockWidget, "monster/Clips")
     assert clips is not None and monster_workspace.tabifiedDockWidgets(actions) == [clips]
-    workspace.focus("Clips")
+    loaded_workspace.focus("Clips")
     monster_workspace.studio.changed()
     monster_workspace.sync()
     assert clips.isVisible()
@@ -293,28 +283,20 @@ def test_window_builds_the_docks(
 
 def test_window_shows_the_host(
     make_window: Callable[..., Any],
-    port_doc: PortDocument,
+    loaded_workspace: MonsterWorkspace,
     synthetic_pac: bytes,
-    intel75: Any,
-    tmp_path: Path,
 ) -> None:
     """Show the host beside through an action, as its tick box does, then paint."""
     gl_or_skip()
-    workspace = MonsterWorkspace()
-    workspace.intel_cache[75] = intel75
-    scene = Scene.from_bytes(
-        synthetic_pac, "t", manifest=port_doc.manifest, path=tmp_path / "t.bin"
-    )
-    workspace.load(scene, port_doc)
-    workspace.host_scenes[75] = Scene.from_bytes(synthetic_pac, "em75")
-    monster_workspace = make_window(workspace)
+    loaded_workspace.host_scenes[75] = Scene.from_bytes(synthetic_pac, "em75")
+    monster_workspace = make_window(loaded_workspace)
     monster_workspace.view.grabFramebuffer()
-    assert workspace.viewport is not None
-    monster_workspace.studio.act("pick", lambda: workspace.select_pair(1, 4))()
+    assert loaded_workspace.viewport is not None
+    monster_workspace.studio.act("pick", lambda: loaded_workspace.select_pair(1, 4))()
     with elsewhere():
-        monster_workspace.studio.act("show host", lambda: workspace.set_show_host(True))()
+        monster_workspace.studio.act("show host", lambda: loaded_workspace.set_show_host(True))()
     monster_workspace.view.grabFramebuffer()
-    assert workspace.viewport.reference is not None and monster_workspace.studio.errors == []
+    assert loaded_workspace.viewport.reference is not None and monster_workspace.studio.errors == []
 
 
 def test_deploy_needs_a_stick(workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -37,7 +37,7 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import Clock, Inline
 from ppsspp_debug import DebuggerError
 
-from .conftest import end, enter, header, routine
+from .conftest import end, enter, header, routine, warm_up
 
 PAC = f"file_{files.monster_pac(75):05d}.bin"
 
@@ -244,9 +244,7 @@ def test_the_warmup_reads_the_file_off_the_gui_thread(
     workspace.scan_brain = scan
     pac = game.path(files.monster_pac(75))
     try:
-        warm = workspace.warmup(pac)
-        assert warm is not None and warm.done is not None
-        warm.done(warm.run())
+        warm_up(workspace, pac)
         monkeypatch.setattr(Scene, "from_path", None)  # open reads nothing more
         monkeypatch.setattr(workspace, "scan_brain", None)
         workspace.open(pac)
@@ -920,9 +918,7 @@ def test_em75_opens_edits_finds_and_sends(
     workspace = real(shipped, intel75, clock)
     try:
         pac = shipped.path(files.monster_pac(75))
-        warm = workspace.warmup(pac)
-        assert warm is not None and warm.done is not None
-        warm.done(warm.run())
+        warm_up(workspace, pac)
         workspace.open(pac)
         species_doc = workspace.species_doc
         assert (
