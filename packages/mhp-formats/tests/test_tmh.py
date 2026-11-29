@@ -8,7 +8,7 @@ import pytest
 from mhp_formats import FormatError
 from mhp_formats.pac import Pac, walk
 from mhp_formats.psp.swizzle import swizzle
-from mhp_formats.tmh import MAGIC, Clut, Rgba, Tmh, TmhImage, quantize
+from mhp_formats.tmh import MAGIC, Clut, Rgba, TextureImage, Tmh, TmhImage, quantize
 
 BPP = (16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8)
 
@@ -211,6 +211,19 @@ def test_decode_dxt1():
 def test_dxt3_dxt5_not_decoded(mode):
     with pytest.raises(NotImplementedError):
         TmhImage(mode, 4, 4, bytes(16)).decode()
+
+
+def test_textures_skip_what_does_not_decode():
+    good = TmhImage(3, 2, 1, bytes((1, 2, 3, 4, 5, 6, 7, 8)))
+    indexed = TmhImage(4, 32, 1, bytes(16), Clut(3, bytes(64)))
+    bank = Tmh([good, TmhImage(9, 4, 4, bytes(16)), TmhImage(4, 32, 8, bytes(128)), indexed])
+    notes: list[str] = []
+    textures = bank.textures(notes)
+    assert textures == [
+        TextureImage(0, 2, 1, bytes((1, 2, 3, 4, 5, 6, 7, 8)), 3, None),
+        TextureImage(3, 32, 1, bytes(128), 4, 16),
+    ]
+    assert [note.split(" does")[0] for note in notes] == ["texture 1", "texture 2"]
 
 
 def test_decode_rejects():
