@@ -4,7 +4,6 @@ import pytest
 from mhfu import addresses
 from mhfu.structs import Screen
 from mhfu_live import hall, travel
-from mhfu_live import navigation as nav
 
 PLAYER_AT = addresses.PLAYER_ENTITY + addresses.ENTITY.TRANSLATION
 
@@ -15,35 +14,6 @@ def staff(fake, present=True):
         fake.poke("I", base + addresses.ENTITY.VTABLE, addresses.NPC_VTABLE if present else 0)
         fake.poke("3f", base + addresses.ENTITY.TRANSLATION, x, 0.0, z)
         fake.poke("f", base + addresses.ENTITY.TRANSLATION_W, 1.0)
-
-
-def place_player(fake, x, z):
-    fake.poke("3f", PLAYER_AT, x, 0.0, z)
-
-
-@pytest.fixture
-def walks(monkeypatch, fake):
-    """Walks and creeps teleport the player to their end and are recorded."""
-    log = []
-
-    def walk_to(live_session, x, z, **kwargs):
-        log.append((x, z))
-        place_player(fake, x, z)
-        return nav.Walk(True, (x, z), 0.0, 0.0, "arrived")
-
-    def creep_to(live_session, x, z, **kwargs):
-        walk_to(live_session, x, z)
-        return True
-
-    monkeypatch.setattr(nav, "walk_to", walk_to)
-    monkeypatch.setattr(
-        nav,
-        "walk_path",
-        lambda session, points, **kwargs: [walk_to(session, *point) for point in points],
-    )
-    monkeypatch.setattr(nav, "creep_to", creep_to)
-    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_ROAM)
-    return log
 
 
 def test_in_hall(live_session, fake):
@@ -80,7 +50,7 @@ def test_stand_at_counter_sweeps_to_the_flag(live_session, fake, walks):
     def sweep(addr):
         if addr == PLAYER_AT:
             x, _, z = fake.peek("3f", PLAYER_AT)
-            place_player(fake, x, z - 20)
+            fake.place_player(x, z - 20)
             fake.poke("B", counter + addresses.ENTITY.TALKABLE, 5250 < z - 20 < 5300)
 
     fake.on_read.append(sweep)
@@ -92,7 +62,7 @@ def test_stand_at_counter_runs_off_the_desk(live_session, fake, walks):
     staff(fake)
     fake.on_read.append(
         lambda addr: (
-            addr == PLAYER_AT and place_player(fake, 4150.0, fake.peek("3f", PLAYER_AT)[2] - 100)
+            addr == PLAYER_AT and fake.place_player(4150.0, fake.peek("3f", PLAYER_AT)[2] - 100)
         )
     )
     assert not hall.stand_at_counter(live_session, addresses.NPC_HALL_COUNTER_G)

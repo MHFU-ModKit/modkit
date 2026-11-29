@@ -78,21 +78,6 @@ def _require(session: Session) -> None:
         raise NotInHall("not in the gathering hall")
 
 
-def _wait_for_room(session: Session, inside: bool, timeout: float) -> bool:
-    """Wait for a load to put the player in (or out of) the hall; it can read right mid-load."""
-
-    def there() -> bool:
-        return in_hall(session) == inside
-
-    try:
-        session.wait(
-            lambda: there() and session.holds(there, 0.6, poll=0.3), timeout, "the room", poll=0.4
-        )
-    except TimeoutError:
-        return False
-    return True
-
-
 def enter(session: Session, online: bool = False, timeout: float = 90.0, attempts: int = 8) -> bool:
     """Walk to the hall door in the village and go in; True once inside.
 
@@ -105,7 +90,7 @@ def enter(session: Session, online: bool = False, timeout: float = 90.0, attempt
         nav.walk_to(session, *DOOR_XZ, tolerance=45, timeout=15.0)
         session.sleep(PROMPT_LAG)
         session.press(button, 8)
-        if _wait_for_room(session, True, timeout / attempts + 8):
+        if nav.wait_for_room(session, lambda: in_hall(session), True, timeout / attempts + 8):
             return True
         nudge = 45 if attempt % 2 else -45
         nav.walk_to(session, DOOR_XZ[0] + nudge, DOOR_XZ[1] - nudge, tolerance=35, timeout=12.0)
@@ -132,7 +117,7 @@ def leave(session: Session, timeout: float = 90.0, attempts: int = 8) -> bool:
         if not stand_at_exit(session, tries=1):
             continue
         session.press("square", 8)
-        if _wait_for_room(session, False, timeout / attempts + 8):
+        if nav.wait_for_room(session, lambda: in_hall(session), False, timeout / attempts + 8):
             return True
     return not in_hall(session)
 
@@ -272,17 +257,12 @@ def open_item_box(session: Session) -> bool:
 def travel_to(session: Session, dest: str | int) -> bool:
     """Fast-travel out through the front door's triangle prompt (`travel.DESTINATIONS`)."""
     _require(session)
-    last: Exception = NotInHall("could not reach the hall's exit zone")
-    for _ in range(3):
-        if not stand_at_exit(session):
-            continue
-        try:
-            return travel.travel_to(session, dest)
-        except travel.DestinationUnavailable:
-            raise
-        except (RuntimeError, TimeoutError) as error:  # stopped short of the zone; come at it again
-            last = error
-    raise last
+    return travel.travel_from_zone(
+        session,
+        dest,
+        lambda: stand_at_exit(session),
+        NotInHall("could not reach the hall's exit zone"),
+    )
 
 
 def scan(session: Session) -> list[tuple[Entity, str]]:

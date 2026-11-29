@@ -396,3 +396,23 @@ def _hold(
         session.sleep(tick)
         if enough(pose(session)):
             return
+
+
+def wait_for_room(
+    session: Session, there: Callable[[], bool], inside: bool, timeout: float
+) -> bool:
+    """Wait for a load to put the player in (or out of) a room; it can read right mid-load."""
+
+    def settled() -> bool:
+        return there() == inside
+
+    try:
+        session.wait(
+            lambda: settled() and session.holds(settled, 0.6, poll=0.3),
+            timeout,
+            "the room",
+            poll=0.4,
+        )
+    except TimeoutError:
+        return False
+    return True

@@ -50,6 +50,14 @@ BINARIES = (
     "/Applications/PPSSPPSDL.app/Contents/MacOS/PPSSPPSDL",
 )
 
+_KIND_ENV = "MHFU_LAUNCHER"
+_PPSSPP_ENV = "MHFU_PPSSPP"
+_ISO_ENV = "MHFU_ISO"
+_CONTAINER_ENV = "MHFU_CONTAINER"
+_DOCKER_ENV = "MHFU_DOCKER"
+LAUNCHER_ENV = (_KIND_ENV, _PPSSPP_ENV, _ISO_ENV, _CONTAINER_ENV, _DOCKER_ENV, inject.LANE_ENV)
+"""The environment variables `Launcher.from_env` reads."""
+
 
 @dataclass(frozen=True)
 class Launcher:
@@ -70,15 +78,15 @@ class Launcher:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Launcher:
         env = os.environ if env is None else env
-        launcher = env.get("MHFU_LAUNCHER", "local")
+        launcher = env.get(_KIND_ENV, "local")
         if launcher not in ("local", "docker"):
-            raise ValueError(f"MHFU_LAUNCHER is {launcher!r}, not local or docker")
+            raise ValueError(f"{_KIND_ENV} is {launcher!r}, not local or docker")
         return cls(
             docker=launcher == "docker",
-            ppsspp=env.get("MHFU_PPSSPP"),
-            iso=env.get("MHFU_ISO"),
-            container=env.get("MHFU_CONTAINER", "ppsspp"),
-            docker_cli=env.get("MHFU_DOCKER", "docker"),
+            ppsspp=env.get(_PPSSPP_ENV),
+            iso=env.get(_ISO_ENV),
+            container=env.get(_CONTAINER_ENV, "ppsspp"),
+            docker_cli=env.get(_DOCKER_ENV, "docker"),
             lane=lane_info.number if (lane_info := inject.lane(env)) else None,
         )
 
@@ -89,7 +97,7 @@ class Launcher:
             found = shutil.which(name) or (name if Path(name).is_file() else None)
             if found:
                 return found
-        raise FileNotFoundError(f"no PPSSPP binary at {self.ppsspp or BINARIES}; set MHFU_PPSSPP")
+        raise FileNotFoundError(f"no PPSSPP binary at {self.ppsspp or BINARIES}; set {_PPSSPP_ENV}")
 
     def docker_emulator(self, state: str | os.PathLike[str] | None = None) -> DockerEmulator:
         path = os.fspath(state) if state is not None else None

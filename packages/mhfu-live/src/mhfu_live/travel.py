@@ -11,6 +11,8 @@ is the player's position jumping to another room's frame.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from mhfu import addresses
 
 from mhfu_live import navigation as nav
@@ -110,3 +112,27 @@ def travel_to(session: Session, dest: str | int, timeout: float = 60.0, confirms
     except TimeoutError:
         return False
     return session.holds(lambda: player.loaded, 1.2, poll=0.3)
+
+
+def travel_from_zone(
+    session: Session,
+    dest: str | int,
+    stand: Callable[[], bool],
+    unreached: Exception,
+    attempts: int = 3,
+) -> bool:
+    """`travel_to` after `stand()` puts the player on an exit zone, retried if it stops short.
+
+    Raises `unreached` when no attempt gets there; DestinationUnavailable is never retried.
+    """
+    last: Exception = unreached
+    for _ in range(attempts):
+        if not stand():
+            continue
+        try:
+            return travel_to(session, dest)
+        except DestinationUnavailable:
+            raise
+        except (RuntimeError, TimeoutError) as error:  # stopped short of the zone; come at it again
+            last = error
+    raise last

@@ -3,19 +3,9 @@
 import pytest
 from mhfu.cli import main
 from mhfu_live import Launcher, Session, session
+from mhfu_live.cli import live
 
-
-@pytest.fixture(autouse=True)
-def no_launcher_env(monkeypatch):
-    for name in (
-        "MHFU_LAUNCHER",
-        "MHFU_PPSSPP",
-        "MHFU_ISO",
-        "MHFU_CONTAINER",
-        "MHFU_DOCKER",
-        "MHFU_LANE",
-    ):
-        monkeypatch.delenv(name, raising=False)
+pytestmark = pytest.mark.usefixtures("no_launcher_env")
 
 
 def test_start(monkeypatch, fake, capsys):
@@ -51,3 +41,11 @@ def test_stop_local(monkeypatch, capsys):
     monkeypatch.setattr(session, "stop_local", lambda: 2)
     assert main(["stop"]) == 0
     assert capsys.readouterr().out == "stopped 2 emulator process(es)\n"
+
+
+def test_timed_log_and_fail(capsys):
+    log = live.timed_log()
+    log("up")
+    assert capsys.readouterr().out.endswith("s] up\n")
+    assert live.fail("clips ride", RuntimeError("no rig")) == 1
+    assert capsys.readouterr().err == "mhfu clips ride: no rig\n"

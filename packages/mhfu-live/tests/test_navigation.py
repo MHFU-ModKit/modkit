@@ -188,3 +188,11 @@ def test_climb_stops_holding_on_top(live_session, fake, clock):
     before, after = nav.climb(live_session, 0.0, hold=5.0)
     assert grabbed == ["circle"] and after.y - before.y == 200
     assert after.z < 1000 and clock.now - start < 3
+
+
+def test_wait_for_room(live_session, clock):
+    inside = [False]
+    assert not nav.wait_for_room(live_session, lambda: inside[0], True, 2.0)
+    inside[0] = True
+    assert nav.wait_for_room(live_session, lambda: inside[0], True, 5.0)
+    assert not nav.wait_for_room(live_session, lambda: inside[0], False, 2.0)

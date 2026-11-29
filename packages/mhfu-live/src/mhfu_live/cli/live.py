@@ -7,12 +7,19 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import sys
+import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
+
+from ppsspp_debug import DebuggerError
 
 from mhfu_live.session import Launcher, Session
 
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
+
+RIG_ERRORS = (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError)
+"""What a command that drives a running rig turns into a failure line."""
 
 
 def register(sub: Subparsers) -> None:
@@ -87,3 +94,19 @@ def start(args: argparse.Namespace) -> int:
 def stop(args: argparse.Namespace) -> int:
     print(f"stopped {launcher(args).stop()} emulator process(es)")
     return 0
+
+
+def timed_log() -> Callable[[str], None]:
+    """A `print` that prefixes each line with the seconds since this call."""
+    start = time.monotonic()
+
+    def log(message: str) -> None:
+        print(f"[{time.monotonic() - start:6.1f}s] {message}", flush=True)
+
+    return log
+
+
+def fail(command: str, error: Exception) -> int:
+    """Print `mhfu <command>: <error>` to stderr; the exit status 1."""
+    print(f"mhfu {command}: {error}", file=sys.stderr)
+    return 1

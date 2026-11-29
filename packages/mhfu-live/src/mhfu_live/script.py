@@ -43,6 +43,15 @@ INTERRUPT_STARTS: Mapping[int, Field] = {
 """The word holding the start of each pending bit's routine, for the bits whose start the entity
 keeps."""
 INTERRUPTS = tuple(INTERRUPT_STARTS)
+RETURN_WORDS = (
+    _E.SCRIPT_CALL_RETURN,
+    _E.SCRIPT_RET_RETURN,
+    _E.SCRIPT_ROUTE,
+    _E.SCRIPT_DEEP_RETURN,
+    _E.SCRIPT_LOOP_RETURN,
+    _E.SCRIPT_SPOT_RETURN,
+)
+"""The entity words holding a routine's return and route addresses."""
 _FIELDS = (
     _E.SPECIES,
     _E.SCRIPT_WAKE,
@@ -51,12 +60,7 @@ _FIELDS = (
     _E.SCRIPT_HEADER,
     _E.SCRIPT_PCS,
     *INTERRUPT_STARTS.values(),
-    _E.SCRIPT_CALL_RETURN,
-    _E.SCRIPT_RET_RETURN,
-    _E.SCRIPT_ROUTE,
-    _E.SCRIPT_DEEP_RETURN,
-    _E.SCRIPT_LOOP_RETURN,
-    _E.SCRIPT_SPOT_RETURN,
+    *RETURN_WORDS,
     _E.SCRIPT_BASE,
     _E.SCRIPT_WAIT,
     _E.MAIN_STATE,

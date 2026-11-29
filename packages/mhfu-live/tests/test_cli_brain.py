@@ -2,7 +2,6 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """`mhfu brain` against a fake PPSSPP that holds em75's native script region."""
 
-import struct
 from types import SimpleNamespace
 
 import mhfu_ai_script as script
@@ -10,42 +9,28 @@ import pytest
 from mhfu import addresses
 from mhfu import inject as sticks
 from mhfu.cli import main
+from mhfu.testing import words_text
 from mhfu.views import layout
 from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import brainfile, build, container
 from mhfu_ai_script.editset import EditSet, set_args
+from mhfu_ai_script.testing import ENTITY_BASE, FAKE_BASE, FAKE_SIZE, PUSH_ADDRESS
 from mhfu_live import Launcher, Session, script_push
 from mhfu_live.cli import brain
 from ppsspp_debug.testing import ThreadedFake
 
-BASE = addresses.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
-SIZE = int(addresses.CLI_BRIDGE_BLOCK) - BASE
-ENT = BASE + 0x40000
-PUSH = int(addresses.SCRIPT_PUSH)
 ROW = 75
 ROW_AT = int(addresses.SCRIPT_HEADERS) + ROW * int(addresses.SPECIES.stride)
 
 
-def u32s(*words):
-    return struct.pack(f"<{len(words)}I", *words)
-
-
 @pytest.fixture(autouse=True)
-def no_launcher_env(monkeypatch):
-    for name in (
-        "MHFU_LAUNCHER",
-        "MHFU_PPSSPP",
-        "MHFU_ISO",
-        "MHFU_CONTAINER",
-        "MHFU_LANE",
-        "MHFU_MEMSTICK",
-    ):
-        monkeypatch.delenv(name, raising=False)
+def no_stick_env(monkeypatch, no_launcher_env):
+    monkeypatch.delenv(sticks.MEMSTICK_ENV, raising=False)
 
 
 @pytest.fixture
 def emu(monkeypatch):
-    emulator = ThreadedFake(base=BASE, size=SIZE)
+    emulator = ThreadedFake(base=FAKE_BASE, size=FAKE_SIZE)
     launched = []
 
     def launch(launcher, **kwargs):
@@ -76,7 +61,7 @@ def play(emu, em75, *, words=True, monster=True):
     scripts, prog, address, pcs = em75
     emu.put(prog.base, scripts.ovl.read(prog.base, prog.end - prog.base))
     if words:
-        emu.put(ROW_AT, u32s(*[address] * 17))
+        emu.put(ROW_AT, words_text([address] * 17))
     if monster:
         raw = bytearray(0x800)
         for field, values in (
@@ -86,8 +71,8 @@ def play(emu, em75, *, words=True, monster=True):
             (addresses.ENTITY.SCRIPT_CONTEXT, (0x00,)),
         ):
             layout(field.type).pack_into(raw, field, *values)
-        emu.put(ENT, bytes(raw))
-        emu.put(int(addresses.ENTITY_REGISTRY), u32s(0, ENT))
+        emu.put(ENTITY_BASE, bytes(raw))
+        emu.put(int(addresses.ENTITY_REGISTRY), words_text([0, ENTITY_BASE]))
 
 
 def test_push_status_restore(emu, em75, game, capsys):
@@ -96,21 +81,23 @@ def test_push_status_restore(emu, em75, game, capsys):
     assert main(["brain", "status", "--lane", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "SCRIPT_PUSH: nothing pushed"
-    assert out[1].startswith(f"slot  1  species  {ROW}  0x{ENT:08X}  native  context 0x00 pc 0x")
+    assert out[1].startswith(
+        f"slot  1  species  {ROW}  0x{ENTITY_BASE:08X}  native  context 0x00 pc 0x"
+    )
 
     ticking = emu.trip(addresses.SCRIPT_TICK)
     assert main(["brain", "push", "75", *data]) == 0
     ticking.join()
     out = capsys.readouterr().out
     assert "stopped at SCRIPT_TICK" in out and "read back matches" in out
-    assert f"entity 0x{ENT:08X} rebased" in out
+    assert f"entity 0x{ENTITY_BASE:08X} rebased" in out
     assert not emu.fake.stepping and not emu.fake.breakpoints
 
     assert main(["brain", "status", "--lane", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert (
         out[0].startswith(f"SCRIPT_PUSH: row {ROW} id ")
-        and f"image at 0x{PUSH + 0x40:08X}" in out[0]
+        and f"image at 0x{PUSH_ADDRESS + 0x40:08X}" in out[0]
     )
     assert out[1] == f"row {ROW} runs it on map types 0-16"
     assert "  pushed  " in out[2]
@@ -142,7 +129,7 @@ def test_push_an_edited_file(emu, em75, game, tmp_path, capsys):
     assert main(["brain", "push", "75", str(path), "--data", str(game.root), "--lane", "1"]) == 0
     ticking.join()
     assert "read back matches" in capsys.readouterr().out
-    assert emu.get(PUSH, 4) == b"MHAI"
+    assert emu.get(PUSH_ADDRESS, 4) == b"MHAI"
 
 
 def test_an_edited_file_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
@@ -151,7 +138,7 @@ def test_an_edited_file_with_an_error_is_not_pushed(emu, em75, game, tmp_path, c
     path.write_text(edited_text(em75[1], "branch 8", "branch 9"))  # the weights add up to 33
     assert main(["brain", "push", "75", str(path), "--data", str(game.root), "--lane", "1"]) == 1
     assert "error RANDOM_WEIGHTS" in capsys.readouterr().out
-    assert emu.get(PUSH, 16) == bytes(16) and not emu.launched
+    assert emu.get(PUSH_ADDRESS, 16) == bytes(16) and not emu.launched
 
 
 def test_push_a_sibling_row(emu, em75, game, capsys):
@@ -165,7 +152,7 @@ def test_push_outside_a_quest(emu, em75, game, capsys):
     play(emu, em75, words=False, monster=False)
     assert main(["brain", "push", "75", "--data", str(game.root)]) == 1
     assert "mhfu brain: none of row 75's header words" in capsys.readouterr().err
-    assert emu.get(PUSH, 16) == bytes(16)
+    assert emu.get(PUSH_ADDRESS, 16) == bytes(16)
 
 
 def test_restore_without_a_push(emu, em75, capsys):
@@ -279,7 +266,7 @@ def test_no_game(monkeypatch, capsys):
 
 
 def test_status_without_the_64_mb_mode(monkeypatch, capsys):
-    short = ThreadedFake(base=BASE, size=PUSH - BASE)
+    short = ThreadedFake(base=FAKE_BASE, size=PUSH_ADDRESS - FAKE_BASE)
     monkeypatch.setattr(
         Session, "launch", lambda *_, **_kwargs: Session.attach(short.fake.port, timeout=5)
     )
@@ -433,7 +420,7 @@ def test_push_a_doc(emu, em75, game, tmp_path, capsys):
     assert main(argv) == 0
     ticking.join()
     assert "read back matches" in capsys.readouterr().out
-    assert container.Head.parse(emu.get(PUSH, 0x40)).id == doc_id(em75, doc, game)
+    assert container.Head.parse(emu.get(PUSH_ADDRESS, 0x40)).id == doc_id(em75, doc, game)
 
 
 def test_a_doc_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
@@ -442,18 +429,18 @@ def test_a_doc_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
     argv = ["brain", "push", "--doc", str(doc), "--data", str(game.root), "--lane", "1"]
     assert main(argv) == 1
     assert "error RANDOM_WEIGHTS" in capsys.readouterr().out
-    assert emu.get(PUSH, 16) == bytes(16) and not emu.launched
+    assert emu.get(PUSH_ADDRESS, 16) == bytes(16) and not emu.launched
 
 
 def test_status_shows_the_stick_container(emu, em75, capsys):
     play(emu, em75)
     _, _, address, _ = em75
     box = container.Container.read(stick_of(em75))
-    base_address = BASE + 0x50000
+    base_address = FAKE_BASE + 0x50000
     placed = box.place(base_address + container.HEAD)
     emu.put(base_address, placed)
     moved = container.Container.read(placed).headers[address]
-    emu.put(ENT + int(addresses.ENTITY.SCRIPT_HEADER), u32s(moved))
+    emu.put(ENTITY_BASE + int(addresses.ENTITY.SCRIPT_HEADER), words_text([moved]))
     assert main(["brain", "status", "--lane", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "SCRIPT_PUSH: nothing pushed"
@@ -493,20 +480,20 @@ def test_spans():
 
 def test_lines():
     box = container.Head(
-        ROW, 0xA1B2C3D4, PUSH + 0x40, (0x40, 8), (0x48, 0), (0x48, 0), (0x48, 0), (0x48, 0)
+        ROW, 0xA1B2C3D4, PUSH_ADDRESS + 0x40, (0x40, 8), (0x48, 0), (0x48, 0), (0x48, 0), (0x48, 0)
     )
-    monster = script_push.Monster(2, ENT, ROW, True, 0x20, None)
+    monster = script_push.Monster(2, ENTITY_BASE, ROW, True, 0x20, None)
     now = script_push.Status(True, box, False, {ROW: (0, 1, 2, 9)}, (monster,))
     assert brain.lines(now) == [
-        f"SCRIPT_PUSH: row {ROW} id A1B2C3D4, 72 bytes, image at 0x{PUSH + 0x40:08X}",
+        f"SCRIPT_PUSH: row {ROW} id A1B2C3D4, 72 bytes, image at 0x{PUSH_ADDRESS + 0x40:08X}",
         f"row {ROW} runs it on map types 0-2, 9",
-        f"slot  2  species  {ROW}  0x{ENT:08X}  pushed  context 0x20 pc -",
+        f"slot  2  species  {ROW}  0x{ENTITY_BASE:08X}  pushed  context 0x20 pc -",
     ]
-    staged = script_push.Monster(3, ENT, ROW, False, 0x00, None, box)
+    staged = script_push.Monster(3, ENTITY_BASE, ROW, False, 0x00, None, box)
     now = script_push.Status(True, None, False, {}, (staged,))
     assert (
         brain.lines(now)[-1]
-        == f"slot  3  species  {ROW}  0x{ENT:08X}  stick A1B2C3D4  context 0x00 pc -"
+        == f"slot  3  species  {ROW}  0x{ENTITY_BASE:08X}  stick A1B2C3D4  context 0x00 pc -"
     )
     assert brain.lines(script_push.Status(True, None, True, {}, ())) == [
         "SCRIPT_PUSH: holds something that is no script container"
