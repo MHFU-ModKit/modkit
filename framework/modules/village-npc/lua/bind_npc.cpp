@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* mhfu.npc_* bindings over the village NPCs (src/core/npc.cpp); declared in lua/meta/mhfu.d.lua. */
+/* mhfu.npc_* bindings over the village NPCs (src/npc.cpp); declared in meta/village-npc.d.lua. */
 #include "mhfu/npc.h"
 #include "lua_host.h"
 

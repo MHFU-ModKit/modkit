@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* npc.cpp's pure parts (src/core/npc_logic.h) for the host test, through ctypes. */
+/* npc.cpp's pure parts (src/npc_logic.h) for the host test, through ctypes. */
 #include "npc_logic.h"
 
 extern "C" {

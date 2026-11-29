@@ -49,6 +49,12 @@
       "component": "village-npc",
       "release-type": "simple",
       "x-modkit": {
+        "api": [
+          "lua"
+        ],
+        "lua": [
+          "framework/modules/village-npc/meta"
+        ],
         "depends": [
           "framework",
           "mhfu",
