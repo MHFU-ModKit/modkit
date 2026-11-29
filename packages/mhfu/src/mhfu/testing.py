@@ -15,20 +15,19 @@ from typing import Any
 
 from . import files
 from .cli import main
-from .overlay import MAGIC, TEXT, Overlay
+from .overlay import HEADER, MAGIC, TEXT, Overlay
 
 LOAD = 0x0010_0000
 """Where the synthetic overlays load unless told otherwise (every em overlay shares one)."""
 RETURN_AND_NOP = struct.pack("<2I", 0x03E0_0008, 0)
 """`jr ra; nop`: the text of an overlay with nothing in it."""
-_HEADER = struct.Struct("<4sIIIIIII")
 
 
 def overlay_image(
     name: str, text: bytes, data: bytes = b"", *, load: int = LOAD, bss: int = 0
 ) -> Overlay:
     """An MWo3 overlay `name` of `text` then `data`, loaded at `load` with `bss` bytes of bss."""
-    header = _HEADER.pack(MAGIC, 1, load, len(text), len(data), bss, 0, 0)
+    header = HEADER.pack(MAGIC, 1, load, len(text), len(data), bss, 0, 0)
     return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data)
 
 
