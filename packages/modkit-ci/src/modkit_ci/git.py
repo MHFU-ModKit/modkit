@@ -47,6 +47,22 @@ def changed_files(base: str, head: str = "HEAD") -> list[str]:
     return [name for name in out.split("\0") if name]
 
 
+def renames(base: str, head: str = "HEAD") -> dict[str, str]:
+    """Renamed files on `head` since it left `base` as head path -> base path."""
+    out = _out("diff", "-M", "--name-status", "-z", f"{base}...{head}")
+    tokens = out.split("\0")
+    found: dict[str, str] = {}
+    index = 0
+    while index < len(tokens) and tokens[index]:
+        status = tokens[index]
+        if status.startswith("R"):
+            found[tokens[index + 2]] = tokens[index + 1]
+            index += 3
+        else:
+            index += 2
+    return found
+
+
 @dataclass(frozen=True)
 class Commit:
     sha: str
