@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Host builds of framework sources, for tests that call them through ctypes."""
+"""Host builds of framework sources, for tests that call them through ctypes; the fake `mhfu` Lua
+runtime and a MIPS machine. Covers framework/tests and each carried module's tests."""
 
 import ctypes
 import shutil
 import struct
 import subprocess
-import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from modkit_ci import lua_tool
+from lupa.lua54 import LuaRuntime
+from mhfu import addresses
+from modkit_ci import lua_tool, registry
 from unicorn import (
     UC_ARCH_MIPS,
     UC_HOOK_CODE,
@@ -22,7 +24,14 @@ from unicorn import (
     mips_const,
 )
 
-FRAMEWORK = Path(__file__).parents[1]
+FRAMEWORK = Path(__file__).parent
+# each carried module's headers and sources, for the host builds
+CARRIED_INCLUDES = [
+    FRAMEWORK.parent / module.path / sub
+    for module in registry.load(FRAMEWORK.parent).carried(lua_tool.FAMILY)
+    for sub in ("include", "src")
+    if (FRAMEWORK.parent / module.path / sub).is_dir()
+]
 
 
 @pytest.fixture(scope="session")
@@ -33,14 +42,12 @@ def host_lib(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., ctypes.C
     if compiler is None:
         pytest.skip("no host C++ compiler")
     gen = tmp_path_factory.mktemp("gen")
-    subprocess.run(
-        [sys.executable, "-m", "mhfu.addresses", "c", "-o", str(gen / "addresses.gen.h")],
-        check=True,
-    )
+    header = addresses.RENDER["c"](addresses.table())
+    (gen / "addresses.gen.h").write_text(header, encoding="utf-8")
 
     def build(*sources: str) -> ctypes.CDLL:
         out = tmp_path_factory.mktemp("host") / "lib.so"
-        includes = [FRAMEWORK / "include", FRAMEWORK / "src" / "core", gen]
+        includes = [FRAMEWORK / "include", FRAMEWORK / "src" / "core", *CARRIED_INCLUDES, gen]
         subprocess.run(
             [compiler, "-std=gnu++17", "-shared", "-fPIC", "-O1", "-Wall", "-DMHFU_HOST"]
             + [f"-I{include_dir}" for include_dir in includes]
@@ -199,18 +206,12 @@ def mips() -> type[Mips]:
 
 @pytest.fixture
 def lua() -> Any:
-    """A Lua 5.4 runtime set up like lua_host: `require` finds lua/lib, and the global `mhfu`
-    holds every function lua/meta/mhfu.d.lua declares as a stub returning 0, every constant,
-    `addr`, and the lists `calls` ({name, args...}) and `logs`. Tests replace fields."""
-    from lupa.lua54 import LuaRuntime
-    from mhfu import addresses
-
-    api = lua_tool.load().parse(
-        (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
-    )
-
+    """A Lua 5.4 runtime set up like lua_host: `require` finds the family's libraries, and the
+    global `mhfu` holds every function the declaration files declare as a stub returning 0, every
+    constant, `addr`, and the lists `calls` ({name, args...}) and `logs`. Tests replace fields."""
+    api = lua_tool.family_api()
     lua_runtime = LuaRuntime()
-    lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
+    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
     build = lua_runtime.eval(
         """function(funcs, consts, addr)
           local m = { calls = {}, logs = {}, addr = addr }

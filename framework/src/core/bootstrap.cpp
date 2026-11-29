@@ -8,15 +8,21 @@
 #include <pspsysmem.h>
 
 #include "mhfu/log.h"
+#include "mhfu/module.h"
 #include "internal.h"
 #include "xram.h"
 #include "addresses.gen.h"
+#include "modules.gen.inc"   /* k_mhfu_modules */
 
 #define MOD_NAME "mhfu_framework"
 
 /* Linker bounds of this module's loaded image: load base and first byte past .bss. */
 extern "C" char _ftext[];
 extern "C" char _end[];
+
+/* Linker bounds of the carried modules' inits (mhfu/module.h). */
+extern "C" const mhfu_module_init_fn __start_mhfu_module_inits[];
+extern "C" const mhfu_module_init_fn __stop_mhfu_module_inits[];
 
 /* PPSSPP's plugin loader leaves our image marked free, so the engine's big-monster construction
  * thread can get a stack inside the PRX and overwrite it; reserve our own range first. */
@@ -57,6 +63,13 @@ static void reserve_stage_scratch(void)
              block >= 0 ? "reserved" : "NOT reserved", (unsigned)block);
 }
 
+/* The framework and the modules it carries, with the versions this image was built from. */
+static void log_modules(void)
+{
+    for (const auto &module : k_mhfu_modules)
+        mhfu_log("[framework] module %s %s", module.id, module.version);
+}
+
 PSP_MODULE_INFO(MOD_NAME, 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(0);
 /* Caps the newlib heap for incidental malloc; Lua runs on its own slab. */
@@ -84,13 +97,16 @@ static int framework_main(SceSize args, void *argp)
 
     /* first, before the game can place a thread stack inside our image */
     reserve_self_memory();
+    log_modules();
 
     /* before any model registers */
     mhfu_xram_init();
     /* before any mod allocates (the Lua slab would land on it) */
     reserve_stage_scratch();
     mhfu_hook_init();
-    mhfu_em_init();
+    for (const mhfu_module_init_fn *init = __start_mhfu_module_inits;
+         init < __stop_mhfu_module_inits; init++)
+        (*init)();
     mhfu_joint_fix_init();
 
     start_thread("mhfu_spawn_poll", mhfu_event_spawn_poll_thread);

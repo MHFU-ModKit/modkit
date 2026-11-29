@@ -254,11 +254,9 @@ def lua() -> Any:
     """A Lua runtime like lua_host's, `mhfu` stubbed from its declaration, its memory a byte
     map `mem` that tests seed with real bytes."""
     lua54 = pytest.importorskip("lupa.lua54")
-    api = lua_tool.load().parse(
-        (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
-    )
+    api = lua_tool.family_api()
     lua_runtime = lua54.LuaRuntime()
-    lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")
+    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
     lua_runtime.eval(
         """function(funcs, consts, addr, lo, hi)
           local m = { logs = {}, addr = addr }

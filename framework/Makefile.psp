@@ -21,12 +21,22 @@ else
 
 TARGET = build/mhfu_framework
 
+# MODULE_DIRS, the modules this PRX carries (tools/modules.py)
+include $(GEN)/modules.mk
+
 # Every mod directory compiles, so a disabled one cannot rot; only the manifest's mods link.
 MODS      := $(shell grep -vE '^[[:space:]]*(#|$$)' mods.manifest)
-objs_in    = $(patsubst %,$(OBJDIR)/%.o,$(basename $(sort $(wildcard $(addsuffix /*.cpp,$(1)) $(addsuffix /*.S,$(1))))))
-CORE_OBJS := $(call objs_in,src/core)
-MOD_OBJS  := $(foreach m,$(MODS),$(call objs_in,mods/$(m)))
-ALL_MODS  := $(call objs_in,$(wildcard mods/*))
+sources_in = $(wildcard $(addsuffix /*.cpp,$(1)) $(addsuffix /*.S,$(1)))
+objs_of    = $(patsubst %,$(OBJDIR)/%.o,$(basename $(1)))
+objs_in    = $(call objs_of,$(sort $(call sources_in,$(1))))
+# A link group spans the core's dir and each module's: sorted by file name (unique per group,
+# tools/modules.py checks), a file keeps its place when it moves into a module.
+by_name    = $(foreach name,$(sort $(notdir $(1))),$(filter %/$(name),$(1)))
+group_objs = $(call objs_of,$(call by_name,$(call sources_in,$(1))))
+CORE_OBJS := $(call group_objs,src/core $(addsuffix /src,$(MODULE_DIRS)))
+LUA_OBJS  := $(call group_objs,mods/lua_host $(addsuffix /lua,$(MODULE_DIRS)))
+MOD_OBJS  := $(foreach m,$(MODS),$(if $(filter lua_host,$(m)),$(LUA_OBJS),$(call objs_in,mods/$(m))))
+ALL_MODS  := $(call objs_in,$(wildcard mods/*)) $(LUA_OBJS)
 # TLSF, the Lua slab's allocator, without its asserts
 ifneq ($(filter lua_host,$(MODS)),)
 MOD_OBJS  += $(OBJDIR)/third_party/tlsf/tlsf.o
@@ -35,14 +45,17 @@ $(OBJDIR)/third_party/%.o: CFLAGS += -DNDEBUG
 OBJS       = $(CORE_OBJS) $(MOD_OBJS)
 
 INCDIR   = include src/core $(GEN) third_party/tlsf
-CFLAGS   = -Os -G0 -Wall -fno-strict-aliasing
+# the modules' headers after the core's: a module's own sources, lua_host and the mods use them
+CFLAGS   = -Os -G0 -Wall -fno-strict-aliasing $(addprefix -I,$(addsuffix /include,$(MODULE_DIRS)))
 # no exceptions, RTTI or static guards: the objects need no libstdc++ runtime
 CXXFLAGS = -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics
 # .incbin in a mod's .S finds the generated prelude
 ASFLAGS  = -Wa,-I$(GEN)
-# a Lua binding defined but not declared in lua/meta/mhfu.d.lua fails here; declared but not
-# defined fails the link
+# a Lua binding defined but not declared in a declaration file fails here; declared but not
+# defined fails the link. A module's bindings build like lua_host's.
 $(OBJDIR)/mods/lua_host/%.o: CXXFLAGS += -Werror=missing-declarations
+$(foreach dir,$(MODULE_DIRS),$(eval \
+    $(OBJDIR)/$(dir)/lua/%.o: CXXFLAGS += -Imods/lua_host -Werror=missing-declarations))
 
 # prxexports.o: real firmware rejects a PRX without the syslib export (0x800200D9); lua needs
 # libm, libc. libc's glue goes before the SDK libs, or its kernel calls resolve from psp-gcc's

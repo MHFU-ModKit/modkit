@@ -3,7 +3,15 @@
 /* Combat for clones and scripted movesets: the engine's attack resolver, its
  * effect spawn, the per-frame clone driver and the clone combat-node swap; declared in
  * lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/ai.h"
+#include "mhfu/call.h"
+#include "mhfu/entity.h"
+#include "mhfu/hooks.h"
+#include "mhfu/ids.h"
+#include "mhfu/log.h"
+#include "mhfu/memory.h"
+#include "mhfu/types.h"
+#include "addresses.gen.h"
 #include "wrap.h"
 #include "lua_host.h"
 

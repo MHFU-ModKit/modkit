@@ -2,10 +2,9 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* Big-monster AI events (mhfu/ai.h): dispatchers over the action picker, the slot loops, the
  * action executor and the AI tick, the hook the registry installs for each event's first
- * subscriber, the spawn, damage and death edges of the registry poll, and the poll's raising of
- * the monster events (mhfu/monster_events.h). */
+ * subscriber, the spawn, damage and death edges of the registry poll, and the polls carried
+ * modules add to it (mhfu_ai_add_poll). */
 #include "mhfu/ai.h"
-#include "mhfu/monster_events.h"
 #include "mhfu/mips.h"
 #include "mhfu/log.h"
 #include "mhfu/entity.h"
@@ -363,6 +362,17 @@ extern "C" int mhfu_ai_install_action(void)
 
 /* --- spawn, damage and death, from the registry poll ------------------------------------ */
 
+#define MAX_POLLS 4
+static void (*g_polls[MAX_POLLS])(void);
+static int g_poll_count;
+
+extern "C" int mhfu_ai_add_poll(void (*poll)(void))
+{
+    if (g_poll_count >= MAX_POLLS) return -1;
+    g_polls[g_poll_count++] = poll;
+    return 0;
+}
+
 /* Per registry slot: last HP and whether it holds a big monster, for the death edge. */
 static uint16_t g_last_health[MHFU_ENTITY_REGISTRY_COUNT];
 static uint8_t  g_was_big[MHFU_ENTITY_REGISTRY_COUNT];
@@ -389,11 +399,10 @@ extern "C" void mhfu_ai_on_monster_spawn(int slot, uint32_t entity, uint8_t type
         ((mhfu_bigmonster_spawn_cb_t)handlers[handler_index].callback)(&ctx);
 }
 
-/* An HP drop fires on_damaged, HP reaching 0 fires on_death; the monster events the move
- * player's step found are raised first. */
+/* An HP drop fires on_damaged, HP reaching 0 fires on_death; the added polls run first. */
 extern "C" void mhfu_ai_poll_death(void)
 {
-    mhfu_monster_events_drain();
+    for (int poll_index = 0; poll_index < g_poll_count; poll_index++) g_polls[poll_index]();
     int damaged_count = mhfu_event_count(MHFU_EVENT_BIGMONSTER_DAMAGED);
     int death_count   = mhfu_event_count(MHFU_EVENT_BIGMONSTER_DEATH);
     if (death_count == 0 && damaged_count == 0) return;

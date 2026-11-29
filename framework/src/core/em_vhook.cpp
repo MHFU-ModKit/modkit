@@ -113,6 +113,7 @@
 #include "mhfu/move.h"
 #include "mhfu/monster_events.h"
 #include "internal.h"
+#include "monster_ai_internal.h"
 #include "em_vhook_stubs.h"
 #include "charge_logic.h"
 #include "fatigue_logic.h"

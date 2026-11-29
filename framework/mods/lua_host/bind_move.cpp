@@ -2,7 +2,11 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.move_* bindings over the move player (src/core/move.cpp), and mhfu.em_move, the own move
  * registry's, which takes the same spec; declared in lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/em_vhook.h"
+#include "mhfu/memory.h"
+#include "mhfu/move.h"
+#include "mhfu/steer.h"
+#include "addresses.gen.h"
 #include "lua_host.h"
 
 static int opt_field(lua_State *L, int table, const char *key, int fallback)

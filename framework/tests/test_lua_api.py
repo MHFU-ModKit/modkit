@@ -4,9 +4,9 @@ import re
 from pathlib import Path
 
 import pytest
+from mhfu import addresses
 from modkit_ci import lua_tool
 
-FRAMEWORK = Path(__file__).parents[1]
 tool = lua_tool.load()
 
 DECL = """---@meta
@@ -52,7 +52,6 @@ def test_renders_prototypes_and_tables() -> None:
     [
         (DECL.replace("---Reads a byte.\n", ""), "no doc line"),
         (DECL + "\n---Again.\nfunction mhfu.read_u8(addr) end\n", "declared twice"),
-        (DECL.replace("mhfu.api_version = 3", "mhfu.version = 3"), "api_version"),
     ],
 )
 def test_rejects(decl: str, error: str) -> None:
@@ -60,18 +59,55 @@ def test_rejects(decl: str, error: str) -> None:
         tool.parse(decl)
 
 
-def test_the_declaration_parses() -> None:
-    api = tool.parse((FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8"))
+MODULE = """---Plays a move.
+function mhfu.em_play(entity) end
+
+---Rows at once.
+mhfu.EM_MAX = 8 -- MHFU_EM_MAX
+"""
+VERSIONED = MODULE.replace("EM_MAX = 8 -- MHFU_EM_MAX", "api_version = 4")
+
+
+def test_merge_sorts_by_name() -> None:
+    api = tool.merge([tool.parse(DECL), tool.parse(MODULE)])
+    assert tool.parse(MODULE).version is None
+    assert (api.version, api.funcs) == (3, ("em_play", "read_u8"))
+    assert [constant.name for constant in api.consts] == ["CTRL_UP", "EM_MAX", "api_version"]
+
+
+@pytest.mark.parametrize(
+    ("decls", "error"),
+    [
+        ([DECL, DECL.replace("mhfu.api_version = 3", "mhfu.other = 3")], "read_u8 is declared"),
+        ([DECL, VERSIONED], "api_version is declared"),
+        ([MODULE], "api_version is not declared"),
+    ],
+)
+def test_merge_rejects(decls: list[str], error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        tool.merge([tool.parse(decl) for decl in decls])
+
+
+def test_main_renders_every_file(tmp_path: Path) -> None:
+    (tmp_path / "a.d.lua").write_text(MODULE, encoding="utf-8")
+    (tmp_path / "b.d.lua").write_text(DECL, encoding="utf-8")
+    decls = [str(tmp_path / "a.d.lua"), str(tmp_path / "b.d.lua")]
+    assert tool.main([*decls, "-o", str(tmp_path)]) == 0
+    tables = (tmp_path / "lua_api.gen.inc").read_text(encoding="utf-8")
+    assert tables.index('"em_play"') < tables.index('"read_u8"')
+    assert "declared as mhfu.EM_MAX = 8" in tables
+
+
+def test_the_family_merges() -> None:
+    api = lua_tool.family_api()
     assert api.version >= 1
     assert "on_bigmonster_action" in api.funcs
 
 
 def test_the_name_lists_follow_the_addresses() -> None:
-    """The rule ops and monster events are named in addresses.toml; the declaration lists them
+    """The rule ops and monster events are named in addresses.toml; the declarations list them
     for completion, and a name added there must be added here."""
-    from mhfu import addresses
-
-    text = (FRAMEWORK / "lua" / "meta" / "mhfu.d.lua").read_text(encoding="utf-8")
+    text = "\n".join(path.read_text(encoding="utf-8") for path in lua_tool.declarations())
 
     def names(alias: str) -> tuple[str, ...]:
         found = re.search(rf"^---@alias {re.escape(alias)} (.+)$", text, re.M)

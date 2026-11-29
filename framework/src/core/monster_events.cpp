@@ -10,6 +10,7 @@
 #include "mhfu/log.h"
 #include "addresses.gen.h"
 #include "internal.h"
+#include "monster_ai_internal.h"
 #include <stddef.h>
 
 #ifndef MHFU_HOST

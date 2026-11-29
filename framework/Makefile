@@ -15,6 +15,11 @@ BOOT_BUDGET      = 4096
 
 .PHONY: all clean tidy tidy-run
 
+# the framework family (MODULE_DIRS, DECLARATIONS), from the registry
+ifneq ($(MAKECMDGOALS),clean)
+include $(GEN)/modules.mk
+endif
+
 # psp-prxgen copies EF_MIPS_ABI_EABI32 into the PRX, which old firmware rejects (0x800200D9)
 all: $(GEN)/addresses.gen.h $(GEN)/addresses.gen.lua $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(GEN)/prelude.lua
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR)":/work -w /work \
@@ -25,20 +30,26 @@ all: $(GEN)/addresses.gen.h $(GEN)/addresses.gen.lua $(GEN)/addresses_table.gen.
 
 $(GEN)/addresses.gen.h: $(ADDR).toml $(ADDR).py
 	@mkdir -p $(@D)
-	uv run python -m mhfu.addresses c -o $@
+	uv run mhfu addresses c -o $@
 
 $(GEN)/addresses.gen.lua: $(ADDR).toml $(ADDR).py
 	@mkdir -p $(@D)
-	uv run python -m mhfu.addresses lua -o $@
+	uv run mhfu addresses lua -o $@
 
 # what lua_host builds mhfu.addr from
 $(GEN)/addresses_table.gen.inc: $(ADDR).toml $(ADDR).py
 	@mkdir -p $(@D)
-	uv run python -m mhfu.addresses c-table -o $@
+	uv run mhfu addresses c-table -o $@
+
+# the module table (modules.gen.inc comes with it); a new file in a link group re-checks its names
+$(GEN)/modules.mk: ../release-please-config.json ../.release-please-manifest.json tools/modules.py \
+                   $(wildcard src/core mods/lua_host modules/*/src modules/*/lua)
+	@mkdir -p $(@D)
+	uv run python tools/modules.py -o $(GEN)
 
 # the Lua API's registration table and prototypes (lua_api.gen.inc comes with the header)
-$(GEN)/lua_api.gen.h: lua/meta/mhfu.d.lua tools/lua_api.py
-	uv run python tools/lua_api.py $< -o $(GEN)
+$(GEN)/lua_api.gen.h: $(DECLARATIONS) tools/lua_api.py
+	uv run python tools/lua_api.py $(DECLARATIONS) -o $(GEN)
 
 # the prelude the PRX embeds, annotations blanked so line numbers in its errors still hold
 $(GEN)/prelude.lua: lua/lib/_prelude.lua
@@ -50,6 +61,7 @@ SYSROOT  = build/sysroot
 TIDY_C   = $(shell git ls-files '*.c' | grep -v '^third_party/')
 TIDY_CXX = $(shell git ls-files '*.cpp' | grep -v '^third_party/')
 TIDY_SYS = --target=mipsel-unknown-elf -nostdinc -Iinclude -Isrc/core -I$(GEN) -Ithird_party/tlsf \
+           $(addprefix -I,$(addsuffix /include,$(MODULE_DIRS))) -Imods/lua_host \
            $(addprefix -isystem ,$(wildcard $(SYSROOT)/psp/include/c++/*) \
            $(wildcard $(SYSROOT)/psp/include/c++/*/psp) $(wildcard $(SYSROOT)/lib/gcc/psp/*/include) \
            $(SYSROOT)/psp/include $(SYSROOT)/psp/sdk/include)

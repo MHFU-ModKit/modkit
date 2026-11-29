@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.npc_* bindings over the village NPCs (src/core/npc.cpp); declared in lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/npc.h"
 #include "lua_host.h"
 
 static lua_Number opt_number(lua_State *L, int table, const char *key, lua_Number def)

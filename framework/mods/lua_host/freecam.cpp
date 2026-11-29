@@ -19,7 +19,10 @@
 #include <pspctrl.h>
 #include <math.h>
 
-#include "mhfu/mhfu.h"
+#include "mhfu/hooks.h"
+#include "mhfu/log.h"
+#include "mhfu/mips.h"
+#include "addresses.gen.h"
 #include "internal.h"
 
 /* displaced instructions the stubs replay */

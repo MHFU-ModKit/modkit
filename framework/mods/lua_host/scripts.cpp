@@ -8,7 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mhfu/mhfu.h"
+#include "mhfu/log.h"
+#include "mhfu/world.h"
 #include "lua_host.h"
 
 #define LUA_MODS_DIR "ms0:/PSP/PLUGINS/mhfu_framework/mods"
