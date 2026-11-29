@@ -22,8 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import tomli_w
-from mhfu import addresses, files, hitzone, inject
-from mhfu.steering import Lunge as Lunge
+from mhfu import addresses, files, hitzone, inject, steering
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
@@ -280,7 +279,7 @@ class Move:
     monster's frame at its first playing frame (x its +x, its left; z forward). Each AI frame it
     moves by the curve's change since the last cursor, turned by YAW then and scaled by its size;
     walls and the floor apply as to root motion."""
-    lunge: Lunge | None = None
+    lunge: steering.Lunge | None = None
     code_turn: list[int] | None = None
     """An own move's code turn, the donor's entity-yaw curve: cumulative YAW units (a signed 16
     bits each) every 2 clip frames from `start`. Each AI frame the entity's own yaw moves by the

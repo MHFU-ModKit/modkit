@@ -244,11 +244,6 @@ def records(game: Extracted, species: int) -> frozenset[int]:
     )
 
 
-def lunge_record(lunge: steering.Lunge) -> bytes:
-    """A lunge as the registry holds it (struct STEER_LUNGE)."""
-    return lunge.pack()
-
-
 def keys_of(text: str | None) -> list[int]:
     """The turn keys of a clips module's hex `text` (`curve`)."""
     text = text or ""
@@ -265,7 +260,7 @@ def pools(port_manifest: Manifest, layout: Layout) -> Pools:
             keys = keys_of(curve(port_manifest, name, layout))
             samples = steering.samples(move.travel or ())
             turns = steering.turn_values(move.code_turn or ())
-            record = None if move.lunge is None else lunge_record(move.lunge)
+            record = None if move.lunge is None else move.lunge.pack()
         except (ManifestError, ValueError, OverflowError, struct.error):
             continue
         out.add(keys, samples, record, turns)
