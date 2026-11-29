@@ -16,6 +16,7 @@ apps/blender/.cache/
 *.cso
 *.ppst
 workspace/
+.import_linter_cache/
 
 .DS_Store
 .idea/

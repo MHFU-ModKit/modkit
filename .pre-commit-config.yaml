@@ -49,6 +49,13 @@ repos:
         entry: uv run --frozen mypy
         types_or: [python, pyi]
         pass_filenames: false
+      # module boundaries: [tool.importlinter] in pyproject.toml
+      - id: lint-imports
+        name: import contracts (import-linter)
+        language: system
+        entry: uv run --frozen lint-imports
+        types_or: [python, toml]
+        pass_filenames: false
       # names say what they hold; [tool.pylint] enables only the naming check
       - id: pylint-names
         name: descriptive names (pylint)

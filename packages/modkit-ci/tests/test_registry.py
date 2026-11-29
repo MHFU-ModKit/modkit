@@ -68,16 +68,33 @@ def test_real_repo_loads() -> None:
     reg = registry.load(registry.find_root(Path(__file__)))
     assert [module.name for module in reg.modules] == [
         "framework",
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
         "mhfu",
+        "mhfu-ai-script",
+        "mhfu-live",
         "mhfu-port",
         "mhp-formats",
         "ppsspp-debug",
+        "mhfu-map-edit",
         "studio",
         "hud",
         "blender",
         "ppsspp",
     ]
-    assert reg.get("framework").depends == ("mhfu", "mhfu-port")
+    assert reg.get("framework").depends == (
+        "mhfu",
+        "mhfu-port",
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
+    )
+    assert [module.name for module in reg.carried("framework")] == [
+        "monster-ai",
+        "village-npc",
+        "port-runtime",
+    ]
     assert {schema.name for schema in reg.get("mhfu").schemas} == {"brain-file"}
 
 
@@ -150,6 +167,40 @@ CASES = {
     "schema without load": _extra("apps/beta", "schemas", [{"name": "s", "corpus": []}]),
     "qt not a bool": _extra("apps/beta", "qt", "yes"),
 }
+
+
+@pytest.fixture
+def carried_root(registry_root: Path) -> Path:
+    """`registry_root` plus two modules inside the framework's path."""
+    config = json.loads((registry_root / CONFIG).read_text())
+    for path in ("framework/modules/first", "framework/modules/second"):
+        config["packages"][path] = {"component": path.rsplit("/", 1)[1], "release-type": "simple"}
+        (registry_root / path).mkdir(parents=True)
+    (registry_root / CONFIG).write_text(json.dumps(config))
+    (registry_root / MANIFEST).write_text(json.dumps(dict.fromkeys(config["packages"], "0.1.0")))
+    return registry_root
+
+
+def test_carried_lists_nested_modules(carried_root: Path) -> None:
+    reg = registry.load(carried_root)
+    assert [module.name for module in reg.carried("framework")] == ["first", "second"]
+    assert [module.name for module in reg.carried("alpha")] == ["sub"]
+    assert reg.carried("first") == ()
+
+
+def test_carrier_is_the_closest_holder(carried_root: Path) -> None:
+    reg = registry.load(carried_root)
+    assert who(reg.carrier("first")) == "framework"
+    assert who(reg.carrier("sub")) == "alpha"
+    assert reg.carrier("framework") is None
+
+
+def test_nested_module_owns_its_files(carried_root: Path) -> None:
+    reg = registry.load(carried_root)
+    assert who(reg.owner("framework/modules/first/a.cpp")) == "first"
+    assert who(reg.release_owner("framework/modules/first/a.cpp")) == "first"
+    assert who(reg.owner("framework/src/core/b.cpp")) == "framework"
+    assert who(reg.release_owner("framework/src/core/b.cpp")) == "framework"
 
 
 @pytest.mark.parametrize("name", list(CASES))

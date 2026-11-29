@@ -18,6 +18,7 @@ dev = [
     "unicorn>=2.1.4",
     "pylint>=4.1",
     "clang-tidy>=23.1",
+    "import-linter>=2.17",
 ]
 # the studio's Qt tests; CI leaves it out (no display, no Qt system libraries there)
 qt = ["pytest-qt>=4.5"]
@@ -35,6 +36,9 @@ mhfu = { workspace = true }
 mhfu-port = { workspace = true }
 ppsspp-debug = { workspace = true }
 mhfu-studio = { workspace = true }
+mhfu-ai-script = { workspace = true }
+mhfu-live = { workspace = true }
+mhfu-map-edit = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -97,3 +101,38 @@ files = ["packages/*/src", "apps/*/src", "apps/blender/build.py"]
 [[tool.mypy.overrides]]
 module = ["mhef.*", "pycdlib.*", "elftools.*", "qtawesome.*", "NodeGraphQt.*", "conventional_pre_commit.*", "astroid.*"]
 ignore_missing_imports = true
+
+# module boundaries: each layer imports only lower ones, MIT code no GPL code, shipped code no
+# repo tooling; `uv run lint-imports`
+[tool.importlinter]
+root_packages = [
+    "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
+    "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender", "modkit_ci", "modkit_testing",
+]
+exclude_type_checking_imports = true
+
+[[tool.importlinter.contracts]]
+name = "modules import only lower layers"
+type = "layers"
+layers = [
+    "mhfu_studio | mhfu_hud | mhfu_blender",
+    "mhfu_live | mhfu_port | mhfu_map_edit",
+    "mhfu_ai_script",
+    "mhfu",
+    "ppsspp_debug | mhp_formats",
+]
+
+[[tool.importlinter.contracts]]
+name = "MIT code never imports GPL code"
+type = "forbidden"
+source_modules = ["ppsspp_debug", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_hud", "modkit_testing"]
+forbidden_modules = ["mhp_formats", "mhfu_port", "mhfu_map_edit", "mhfu_studio", "mhfu_blender"]
+
+[[tool.importlinter.contracts]]
+name = "shipped code never imports repo tooling"
+type = "forbidden"
+source_modules = [
+    "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
+    "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender",
+]
+forbidden_modules = ["modkit_ci", "modkit_testing"]

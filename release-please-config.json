@@ -20,7 +20,44 @@
         ],
         "depends": [
           "mhfu",
+          "mhfu-port",
+          "monster-ai",
+          "village-npc",
+          "port-runtime"
+        ]
+      }
+    },
+    "framework/modules/monster-ai": {
+      "component": "monster-ai",
+      "release-type": "simple",
+      "x-modkit": {
+        "depends": [
+          "framework",
+          "mhfu",
+          "mhfu-ai-script",
+          "mhfu-live",
           "mhfu-port"
+        ]
+      }
+    },
+    "framework/modules/village-npc": {
+      "component": "village-npc",
+      "release-type": "simple",
+      "x-modkit": {
+        "depends": [
+          "framework",
+          "mhfu",
+          "mhp-formats"
+        ]
+      }
+    },
+    "framework/modules/port-runtime": {
+      "component": "port-runtime",
+      "release-type": "simple",
+      "x-modkit": {
+        "depends": [
+          "framework",
+          "mhfu"
         ]
       }
     },
@@ -46,6 +83,24 @@
         ],
         "depends": [
           "framework"
+        ]
+      }
+    },
+    "packages/mhfu-ai-script": {
+      "component": "mhfu-ai-script",
+      "release-type": "python",
+      "x-modkit": {
+        "api": [
+          "python"
+        ]
+      }
+    },
+    "packages/mhfu-live": {
+      "component": "mhfu-live",
+      "release-type": "python",
+      "x-modkit": {
+        "api": [
+          "python"
         ]
       }
     },
@@ -82,6 +137,15 @@
     },
     "packages/ppsspp-debug": {
       "component": "ppsspp-debug",
+      "release-type": "python",
+      "x-modkit": {
+        "api": [
+          "python"
+        ]
+      }
+    },
+    "packages/mhfu-map-edit": {
+      "component": "mhfu-map-edit",
       "release-type": "python",
       "x-modkit": {
         "api": [
