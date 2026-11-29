@@ -9,9 +9,9 @@ from typing import Any
 import numpy as np
 import pytest
 from mhfu.files import Extracted
-from mhfu_studio.map.core.atlas import Atlas
-from mhfu_studio.map.core.edit import COLLISION, FACE, GROUP, OBJECT, Selection
-from mhfu_studio.map.document import MapDocument
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.document import MapDocument
+from mhfu_map_edit.edit import COLLISION, FACE, GROUP, OBJECT, Selection
 from mhfu_studio.map.tools import (
     GROUPS,
     LAYER,

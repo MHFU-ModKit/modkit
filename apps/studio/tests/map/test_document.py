@@ -8,12 +8,12 @@ import pytest
 from mhfu import points
 from mhfu.files import Extracted
 from mhfu.points import Point
-from mhfu_studio.map.core.atlas import Atlas
-from mhfu_studio.map.core.edit import EditSession, Selection, compose
-from mhfu_studio.map.core.scene import MapScene
-from mhfu_studio.map.document import DocumentError, MapDocument
+from mhfu_map_edit import mesh
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.document import DocumentError, MapDocument
+from mhfu_map_edit.edit import EditSession, Selection, compose
+from mhfu_map_edit.scene import MapScene
 from mhfu_studio.map.workspace import MapWorkspace
-from mhfu_studio.stage import mesh
 
 TRANSFORM_OP = {
     "op": "transform",

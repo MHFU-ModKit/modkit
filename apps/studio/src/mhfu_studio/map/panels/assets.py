@@ -10,19 +10,20 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 from mhfu.stage import stage_name, stage_title
+from mhfu_map_edit import shapes
+from mhfu_map_edit.edit import OBJECT, EditError, Selection, count
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
-from ..core import shapes
-from ..core.edit import OBJECT, EditError, Selection, count
 from .common import Gate, thumbnail
 
 if TYPE_CHECKING:
+    from mhfu_map_edit.scene import Array, Key, MapScene, MeshGroup, TextureImage
+
     from mhfu_studio.shell.studio import Studio
 
-    from ..core.scene import Array, Key, MapScene, MeshGroup, TextureImage
     from ..workspace import MapWorkspace
 
 T = TypeVar("T")

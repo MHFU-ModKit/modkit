@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import files
+from mhfu_map_edit.edit import count
+from mhfu_map_edit.shapes import next_asset_name
 from PySide6.QtCore import QSignalBlocker, QSize
 from PySide6.QtGui import QIcon, QResizeEvent
 from PySide6.QtWidgets import (
@@ -27,14 +29,13 @@ from PySide6.QtWidgets import (
 
 from mhfu_studio.ui import kit, theme
 
-from ..core.edit import count
-from ..core.shapes import next_asset_name
 from .common import Gate, thumbnail
 
 if TYPE_CHECKING:
+    from mhfu_map_edit.scene import MapScene, TextureImage
+
     from mhfu_studio.shell.studio import Studio
 
-    from ..core.scene import MapScene, TextureImage
     from ..workspace import MapWorkspace
 
 ZOOM = (48, 192, 72)

@@ -7,15 +7,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from mhfu_map_edit import ops
+from mhfu_map_edit.edit import COLLISION, count, describe_op
+from mhfu_map_edit.scene import group_name
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from mhfu_studio.shell.text import plain
-from mhfu_studio.stage import ops
 from mhfu_studio.ui import findings, kit
 
-from ..core.edit import COLLISION, count, describe_op
-from ..core.scene import group_name
 from .common import Gate
 
 if TYPE_CHECKING:

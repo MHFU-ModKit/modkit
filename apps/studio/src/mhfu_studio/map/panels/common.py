@@ -15,7 +15,8 @@ from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
 if TYPE_CHECKING:
-    from ..core.scene import TextureImage
+    from mhfu_map_edit.scene import TextureImage
+
     from ..workspace import MapWorkspace
 
 NO_DATA = "No game files"

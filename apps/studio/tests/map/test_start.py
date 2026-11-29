@@ -7,8 +7,8 @@ from typing import Any
 import numpy as np
 import pytest
 from mhfu.files import Extracted
-from mhfu_studio.map.core.atlas import Atlas
-from mhfu_studio.map.core.edit import OBJECT, Selection
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.edit import OBJECT, Selection
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.workspace import SEND_KEY, Job

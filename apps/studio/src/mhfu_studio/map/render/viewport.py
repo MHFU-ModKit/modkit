@@ -17,13 +17,13 @@ import moderngl
 import numpy as np
 from mhfu import stage
 from mhfu.stage import stage_title
+from mhfu_map_edit.scene import TURN, Array, MapScene
 
 from mhfu_studio.shell.camera import Bounds, Lens, Limit, Mat, OrbitCamera
 from mhfu_studio.shell.lines import Lines, axes_geometry, bounds_geometry, concat
 from mhfu_studio.shell.target import CLEAR, RGBA, SAMPLES
 from mhfu_studio.shell.viewport import Viewport, depth_write_off
 
-from ..core.scene import TURN, Array, MapScene
 from .overlays import (
     ARRIVAL_COLOR,
     EXIT_COLOR,

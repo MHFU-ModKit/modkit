@@ -150,6 +150,15 @@
       "x-modkit": {
         "api": [
           "python"
+        ],
+        "schemas": [
+          {
+            "name": "map-document",
+            "load": "mhfu_map_edit.document:check_file",
+            "corpus": [
+              "packages/mhfu-map-edit/tests/schema/*/map.toml"
+            ]
+          }
         ]
       }
     },
@@ -158,15 +167,6 @@
       "release-type": "python",
       "x-modkit": {
         "qt": true,
-        "schemas": [
-          {
-            "name": "map-document",
-            "load": "mhfu_studio.map.document:check_file",
-            "corpus": [
-              "apps/studio/tests/map/schema/*/map.toml"
-            ]
-          }
-        ],
         "depends": [
           "framework"
         ]

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu_studio.map.document import MapDocument
+from mhfu_map_edit.document import MapDocument
 from mhfu_studio.ui.app import build
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QSurfaceFormat

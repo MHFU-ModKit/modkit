@@ -5,11 +5,11 @@
 from pathlib import Path
 from typing import Any
 
-from mhfu_studio.map.document import MapDocument
+from mhfu_map_edit import ops
+from mhfu_map_edit.document import MapDocument
 from mhfu_studio.map.panels.selection import SelectionPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
-from mhfu_studio.stage import ops
 from PySide6.QtCore import Qt
 
 
