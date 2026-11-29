@@ -41,8 +41,8 @@ def test_immediate(word, opcode, regs, imm):
     [
         (asm.beq, Id.cpu_beq),
         (asm.bne, Id.cpu_bne),
-        (lambda *a: asm.beq(*a, likely=True), Id.cpu_beql),
-        (lambda *a: asm.bne(*a, likely=True), Id.cpu_bnel),
+        (lambda *args: asm.beq(*args, likely=True), Id.cpu_beql),
+        (lambda *args: asm.bne(*args, likely=True), Id.cpu_bnel),
     ],
 )
 @pytest.mark.parametrize("target", [BASE_ADDRESS + 0x40, BASE_ADDRESS - 0x40])
