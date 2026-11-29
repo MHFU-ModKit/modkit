@@ -20,7 +20,6 @@ from ..files import EM_SPECIES, Extracted
 from ..mips import Code
 from ..overlay import Overlay
 from . import arguments
-from .arguments import species as species
 
 if TYPE_CHECKING:
     from . import Subparsers

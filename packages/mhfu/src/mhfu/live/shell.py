@@ -26,18 +26,9 @@ from .. import addresses
 from ..files import Extracted
 from ..memory import Memory
 from ..structs import Game
+from . import shell_anim, shell_game, shell_hit
 from .session import Session
-from .shell_anim import register as register_anim
-from .shell_base import FREEZE_BITS as FREEZE_BITS
-from .shell_base import SCENES as SCENES
-from .shell_base import CommandError as CommandError
-from .shell_base import Monster as Monster
-from .shell_base import Poller as Poller
-from .shell_base import integer as integer
-from .shell_base import table as table
-from .shell_base import vec as vec
-from .shell_game import register as register_game
-from .shell_hit import register as register_hit
+from .shell_base import CommandError, Monster
 
 try:
     import readline
@@ -92,7 +83,7 @@ class Shell(cmd.Cmd):
         self.tasks: dict[str, Task] = {}
         self.sight_radii: dict[int, float] = {}
         """Species sight radii `mon aggro off` zeroed, to restore."""
-        for register in (_builtins, register_game, register_anim, register_hit):
+        for register in (_builtins, shell_game.register, shell_anim.register, shell_hit.register):
             register(self)
 
     @property

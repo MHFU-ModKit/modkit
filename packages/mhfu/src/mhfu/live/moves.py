@@ -24,7 +24,6 @@ from dataclasses import dataclass, replace
 
 from .. import addresses, steering
 from ..entries import entry_clip
-from ..steering import Lunge as Lunge
 from ..views import View, f32, f32s, ptr, ptrs, s16, u8, u8s, u16, u32, u32s
 from .clips import Pack, bridge, monster
 from .session import Session

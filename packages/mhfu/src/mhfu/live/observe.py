@@ -38,11 +38,7 @@ from .. import addresses, symbols
 from ..em.abi import Engine
 from ..entries import input_action
 from ..mips import Code
-from ..monster_frames import Frame as Frame
-from ..monster_frames import Leg as Leg
-from ..monster_frames import legs as legs
-from ..monster_frames import read_frames as read_frames
-from ..monster_frames import write_frames as write_frames
+from ..monster_frames import Frame, Leg
 from ..views import layout
 from .session import Session
 

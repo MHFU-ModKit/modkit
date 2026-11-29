@@ -32,11 +32,7 @@ from ..memory import Unmapped
 from ..structs import DRAW_GATE, BigMonster
 from . import boot, quests, route, survival
 from .session import Launcher, Session
-from .teleport import OffFloor as OffFloor
-from .teleport import Vec3 as Vec3
-from .teleport import floor as floor
-from .teleport import loaded_player
-from .teleport import teleport as teleport
+from .teleport import OffFloor, Vec3, floor, loaded_player, teleport
 
 if TYPE_CHECKING:
     from ..points import Point
