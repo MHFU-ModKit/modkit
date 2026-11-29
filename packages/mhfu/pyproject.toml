@@ -3,7 +3,7 @@
 [project]
 name = "mhfu"
 version = "0.1.0"
-description = "Monster Hunter Freedom Unite (PSP) at runtime: addresses, live structs, automation, overlay analysis."
+description = "Monster Hunter Freedom Unite (PSP) addresses, game structs and overlay analysis."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

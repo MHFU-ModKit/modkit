@@ -1,7 +1,7 @@
 # mhfu
 
 What the modkit knows about Monster Hunter Freedom Unite (PSP, EU release ULES01213): the game's
-addresses and structs, the analysis of its code, and automation of the running game. Everything
+addresses and structs and the analysis of its code. Everything
 reads through one memory interface, so the same code runs on the running game, a RAM dump or the
 game's own files.
 
@@ -14,9 +14,12 @@ extract`), from `--data` or `MHFU_DATA`.
 ## Example
 
 ```bash
-uv run mhfu go-on-quest --rank 1 --quest Giadrome   # cold boot to standing in the quest
-uv run mhfu shell                                   # a debug shell on the running game
+uv run mhfu addresses c -o addresses.gen.h   # the framework's C header, from addresses.toml
+uv run mhfu dis ADDR 20                      # twenty instructions of BOOT.BIN
 ```
+
+Driving the running game is [`mhfu-live`](../mhfu-live/README.md), the AI scripts are
+[`mhfu-ai-script`](../mhfu-ai-script/README.md); both add their commands to `mhfu`.
 
 ## Addresses
 
@@ -88,8 +91,7 @@ and constants; the commands below are built on it.
 
 ## Status
 
-Addresses and analysis cover MHFU EU only. The automation boots the first save slot and is
-tested in German and English; French, Spanish and Italian are untested.
+Addresses and analysis cover MHFU EU only.
 
 ## Licence
 
