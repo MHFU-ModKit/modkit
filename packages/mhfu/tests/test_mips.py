@@ -10,7 +10,24 @@ from pathlib import Path
 import pytest
 from mhfu import files
 from mhfu.memory import Image, Unmapped
-from mhfu.mips import Code, Fpr, Gpr, decode, is_prologue, move_source, writes
+from mhfu.mips import (
+    EQUALITY_BRANCHES,
+    IMMEDIATE_OPS,
+    REGISTER_OPS,
+    SHIFT_OPS,
+    SIGN_BRANCHES,
+    WORD_MASK,
+    Code,
+    Fpr,
+    Gpr,
+    decode,
+    float_of,
+    is_prologue,
+    move_source,
+    signed,
+    word_of,
+    writes,
+)
 from modkit_testing import mips as asm
 from rabbitizer import InstrId, Instruction
 
@@ -285,3 +302,22 @@ def test_every_module_that_imports_rabbitizer_loads_the_hash():
         check = f"import importlib, sys; importlib.import_module({module_name!r}); "
         check += "assert 'mhfu.mips' in sys.modules"
         subprocess.run([sys.executable, "-c", check], check=True)
+
+
+def test_words_as_values():
+    assert (signed(0xFFFFFFFE), signed(5), signed(-1)) == (-2, 5, -1)
+    assert float_of(0x3FC00000) == 1.5 and word_of(1.5) == 0x3FC00000
+    assert float_of(word_of(0.1)) != 0.1 and word_of(float_of(0x12345678)) == 0x12345678
+
+
+def test_alu_tables():
+    assert IMMEDIATE_OPS[InstrId.cpu_addiu](0xFFFFFFFF, 2) == 1
+    assert IMMEDIATE_OPS[InstrId.cpu_sltiu](0xFFFFFFFF, -1) == 0 and (
+        IMMEDIATE_OPS[InstrId.cpu_slti](0xFFFFFFFF, 0) == 1
+    )
+    assert REGISTER_OPS[InstrId.cpu_nor](0xF0, 0x0F) & WORD_MASK == 0xFFFFFF00
+    assert REGISTER_OPS[InstrId.cpu_sltu](0x1_0000_0001, 2) == 1
+    assert SHIFT_OPS[InstrId.cpu_srl](-1, 28) == 0xF and SHIFT_OPS[InstrId.cpu_sra](-8, 1) == -4
+    assert EQUALITY_BRANCHES[InstrId.cpu_beqz] and not EQUALITY_BRANCHES[InstrId.cpu_bnez]
+    taken, when, otherwise = SIGN_BRANCHES[InstrId.cpu_bltz]
+    assert taken(-1) and not taken(0) and (when, otherwise) == ("<0", ">=0")

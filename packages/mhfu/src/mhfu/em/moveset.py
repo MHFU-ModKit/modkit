@@ -16,7 +16,6 @@ channel. `Walker` interprets a function path by path; `animations` and `mhfu.em.
 
 from __future__ import annotations
 
-import struct
 from collections.abc import Callable, Collection, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -26,18 +25,31 @@ from rabbitizer import InstrId, Instruction
 
 from .. import addresses
 from ..memory import Unmapped
-from ..mips import CALL_CLOBBERS, Call, Code, Fpr, Gpr, Register, Switch
+from ..mips import (
+    CALL_CLOBBERS,
+    EQUALITY_BRANCHES,
+    IMMEDIATE_OPS,
+    REGISTER_OPS,
+    SHIFT_OPS,
+    SIGN_BRANCHES,
+    WORD_MASK,
+    ZERO_BRANCHES,
+    Call,
+    Code,
+    Fpr,
+    Gpr,
+    Register,
+    Switch,
+    float_of,
+    signed,
+    word_of,
+)
 from ..overlay import Overlay
 
 CASE_SETUP = 4
 """Instructions from a case label to the call it makes."""
 ARGS = ("a1", "a2", "a3", "t0")
 """The registers a dispatcher case passes literals in; main 3 of em75 takes a variant in t0."""
-_MASK = 0xFFFFFFFF
-
-
-def _signed(value: int) -> int:
-    return value - (1 << 32) if value & 0x80000000 else value
 
 
 def loads(ins: Instruction | None, offset: int) -> bool:
@@ -171,7 +183,7 @@ class Moveset:
                     for name in ARGS:
                         value = self.code.constant(call.site, getattr(Gpr, name))
                         if value is not None:
-                            args[name] = _signed(value)
+                            args[name] = signed(value)
                 out[main_state.main, sub] = Pair(main_state.main, sub, label, handler, args)
         return out
 
@@ -195,7 +207,7 @@ def _jr(switch: Switch) -> int:
 
 def seed_of(args: Mapping[str, int]) -> dict[Register, Value]:
     """A case's literal arguments as a walker seed."""
-    return {getattr(Gpr, name): value & _MASK for name, value in args.items()}
+    return {getattr(Gpr, name): value & WORD_MASK for name, value in args.items()}
 
 
 def pair_facts(pair: Pair) -> dict[Cell, Known]:
@@ -324,15 +336,6 @@ class _Path:
             self.facts[cell] = (old if isinstance(old, frozenset) else frozenset()) | {value}
 
 
-def _bits(value: int) -> float:
-    return float(struct.unpack("<f", struct.pack("<I", value & _MASK))[0])
-
-
-def _float_bits(value: float) -> int:
-    """`value` rounded to single precision, as the word a float register holds."""
-    return int(struct.unpack("<I", struct.pack("<f", value))[0])
-
-
 _COMPARE: dict[rabbitizer.Enum, Callable[[float, float], bool]] = {
     InstrId.cpu_c_lt_s: lambda x, y: x < y,
     InstrId.cpu_c_le_s: lambda x, y: x <= y,
@@ -402,7 +405,7 @@ class Walker:
         self.depth, self.facts, self.names = depth, dict(facts or {}), dict(names or {})
         self.pointers = {address: dict(words) for address, words in (pointers or {}).items()}
         self.args, self.probes = args, dict(probes or {})
-        self.returns = {target: _float_bits(value) for target, value in (returns or {}).items()}
+        self.returns = {target: word_of(value) for target, value in (returns or {}).items()}
         self._found: list[tuple[dict[Site, None], tuple[int, ...]]] = []
         self.guards, self.max_paths, self.max_steps = guards, max_paths, max_steps
         self.truncated: set[int] = set()
@@ -673,7 +676,7 @@ class Walker:
         frame = None
         if target in _FRAMED:
             bits = walk_path.env.get(Fpr.fa0)
-            frame = round(_bits(bits), 2) if isinstance(bits, int) else None
+            frame = round(float_of(bits), 2) if isinstance(bits, int) else None
         said = self._tell(target, walk_path)
         for register in CALL_CLOBBERS:
             walk_path.env.pop(register, None)
@@ -686,7 +689,7 @@ class Walker:
             )
         )
         if isinstance(said, float):
-            walk_path.env[Fpr.fv0] = _float_bits(said)
+            walk_path.env[Fpr.fv0] = word_of(said)
         elif isinstance(target, int) and target in self.returns:
             walk_path.env[Fpr.fv0] = self.returns[target]
 
@@ -700,14 +703,10 @@ class Walker:
                 if self._cells is None or walk_path.fcc is None
                 else _Fork(walk_path.fcc == _FCC[unique_id])
             )
-        if unique_id in _TWO:
+        if unique_id in EQUALITY_BRANCHES:
             x = _value(walk_path.env, ins.rs)
-            y = (
-                0
-                if unique_id in (InstrId.cpu_beqz, InstrId.cpu_bnez)
-                else _value(walk_path.env, ins.rt)
-            )
-            equality = _TWO[unique_id]
+            y = 0 if unique_id in ZERO_BRANCHES else _value(walk_path.env, ins.rt)
+            equality = EQUALITY_BRANCHES[unique_id]
             if isinstance(x, int) and isinstance(y, int):
                 return _Fork((x == y) == equality)
             subject, lit = (x, y) if isinstance(x, Tag) else (y, x)
@@ -726,14 +725,14 @@ class Walker:
                     ((f"!{name}",), (name,)) if lit == 0 else ((name,), (f"!{name}",))
                 )
             else:
-                yes_guards, no_guards = (f"{name}=={_signed(lit)}",), (f"{name}!={_signed(lit)}",)
+                yes_guards, no_guards = (f"{name}=={signed(lit)}",), (f"{name}!={signed(lit)}",)
             taken, fell = (yes_guards, no_guards) if equality else (no_guards, yes_guards)
-            return _Fork(None, taken, fell, cell, lit & _MASK, equality)
-        if unique_id in _ONE:
+            return _Fork(None, taken, fell, cell, lit & WORD_MASK, equality)
+        if unique_id in SIGN_BRANCHES:
             x = _value(walk_path.env, ins.rs)
-            operation, when, otherwise = _ONE[unique_id]
+            operation, when, otherwise = SIGN_BRANCHES[unique_id]
             if isinstance(x, int):
-                return _Fork(operation(_signed(x)))
+                return _Fork(operation(signed(x)))
             name = self._describe(x) if self.guards else None
             if name is None:
                 return _Fork()
@@ -779,7 +778,7 @@ class Walker:
         if unique_id in _COMPARE and self._cells is not None:
             x, y = walk_path.env.get(ins.fs), walk_path.env.get(ins.ft)
             if isinstance(x, int) and isinstance(y, int):
-                walk_path.fcc = _COMPARE[unique_id](_bits(x), _bits(y))
+                walk_path.fcc = _COMPARE[unique_id](float_of(x), float_of(y))
             else:
                 walk_path.fcc = None
             return
@@ -802,7 +801,7 @@ class Walker:
         if unique_id == InstrId.cpu_swc1:
             bits = walk_path.env.get(ins.ft)
             if self._cells is not None and isinstance(bits, int):
-                self._cells[off] = _bits(bits)
+                self._cells[off] = float_of(bits)
             elif self._cells is not None:
                 self._cells.pop(off, None)
             return
@@ -822,7 +821,7 @@ class Walker:
             out.setdefault(Site(ins.vram, "store", (off, width, got), walk_path.guards, via))
         if self._cells is not None and width == 4 and off in self._cells:
             if isinstance(value, int):
-                self._cells[off] = _bits(value)
+                self._cells[off] = float_of(value)
             else:
                 del self._cells[off]
 
@@ -835,7 +834,7 @@ class Walker:
                 if unique_id == InstrId.cpu_lw and off == 0:
                     return VTABLE
                 if unique_id == InstrId.cpu_lwc1 and self._cells is not None and off in self._cells:
-                    return _float_bits(self._cells[off])
+                    return word_of(self._cells[off])
                 if unique_id == InstrId.cpu_lwc1 and isinstance(
                     word := walk_path.facts.get((off, 4)), int
                 ):
@@ -843,15 +842,15 @@ class Walker:
                 width = _WIDTH.get(unique_id, 0)
                 fact = walk_path.facts.get((off, width))
                 if isinstance(fact, int):
-                    signed = unique_id in (InstrId.cpu_lb, InstrId.cpu_lh)
-                    return _extend(fact, width) & _MASK if signed else fact
+                    extends = unique_id in (InstrId.cpu_lb, InstrId.cpu_lh)
+                    return _extend(fact, width) & WORD_MASK if extends else fact
                 return Tag("cell", off, size=width)
             if base == VTABLE and unique_id == InstrId.cpu_lw:
                 return Tag("method", off)
             if isinstance(base, Tag) and base.kind == "global" and unique_id == InstrId.cpu_lw:
                 return self.pointers.get(base.source or 0, {}).get(off)
             if isinstance(base, int) and unique_id == InstrId.cpu_lw:
-                address = (base + off) & _MASK
+                address = (base + off) & WORD_MASK
                 return (
                     Tag("global", address)
                     if address in self.pointers
@@ -859,38 +858,40 @@ class Walker:
                 )
             if isinstance(base, int) and unique_id == InstrId.cpu_lwc1:
                 try:
-                    return self.code.mem.u32((base + off) & _MASK)
+                    return self.code.mem.u32((base + off) & WORD_MASK)
                 except Unmapped:
                     return None
             return None
         if unique_id == InstrId.cpu_lui:
-            return (ins.getProcessedImmediate() << 16) & _MASK
-        if unique_id in _IMM:
+            return (ins.getProcessedImmediate() << 16) & WORD_MASK
+        if unique_id in IMMEDIATE_OPS:
             x = _value(env, ins.rs)
             imm = ins.getProcessedImmediate()
             if unique_id == InstrId.cpu_andi and isinstance(x, Tag) and imm in (0xFF, 0xFFFF):
                 return x
-            return _IMM[unique_id](x, imm) if isinstance(x, int) else None
-        if unique_id in _REG:
+            return IMMEDIATE_OPS[unique_id](x, imm) if isinstance(x, int) else None
+        if unique_id in REGISTER_OPS:
             x, y = _value(env, ins.rs), _value(env, ins.rt)
             if unique_id in (InstrId.cpu_addu, InstrId.cpu_or) and (x == 0 or y == 0):
                 return y if x == 0 else x
             return (
-                _REG[unique_id](x, y) & _MASK if isinstance(x, int) and isinstance(y, int) else None
+                REGISTER_OPS[unique_id](x, y) & WORD_MASK
+                if isinstance(x, int) and isinstance(y, int)
+                else None
             )
-        if unique_id in _SHIFT:
+        if unique_id in SHIFT_OPS:
             x = _value(env, ins.rt)
-            return _SHIFT[unique_id](x, ins.sa) & _MASK if isinstance(x, int) else None
+            return SHIFT_OPS[unique_id](x, ins.sa) & WORD_MASK if isinstance(x, int) else None
         if unique_id in _EXTEND:
             x = _value(env, ins.rt)
-            return _extend(x, _EXTEND[unique_id]) & _MASK if isinstance(x, int) else x
+            return _extend(x, _EXTEND[unique_id]) & WORD_MASK if isinstance(x, int) else x
         if unique_id in (InstrId.cpu_negu, InstrId.cpu_neg):
             x = _value(env, ins.rt)
-            return -x & _MASK if isinstance(x, int) else None
+            return -x & WORD_MASK if isinstance(x, int) else None
         if unique_id in _MINMAX:
             x, y = _value(env, ins.rs), _value(env, ins.rt)
             if isinstance(x, int) and isinstance(y, int):
-                return _MINMAX[unique_id](_signed(x & _MASK), _signed(y & _MASK)) & _MASK
+                return _MINMAX[unique_id](signed(x & WORD_MASK), signed(y & WORD_MASK)) & WORD_MASK
             return None
         if unique_id == InstrId.cpu_move:
             return _value(env, ins.rs)
@@ -906,17 +907,17 @@ class Walker:
             x, y = env.get(ins.fs), env.get(ins.ft)
             if isinstance(x, int) and isinstance(y, int):
                 try:
-                    return _float_bits(_FLOAT[unique_id](_bits(x), _bits(y)))
+                    return word_of(_FLOAT[unique_id](float_of(x), float_of(y)))
                 except ArithmeticError:
                     return None
             return None
         if unique_id == InstrId.cpu_cvt_s_w:
             x = env.get(ins.fs)
-            return _float_bits(float(_signed(x & _MASK))) if isinstance(x, int) else None
+            return word_of(float(signed(x & WORD_MASK))) if isinstance(x, int) else None
         if unique_id == InstrId.cpu_trunc_w_s:
             x = env.get(ins.fs)
             try:
-                return int(_bits(x)) & _MASK if isinstance(x, int) else None
+                return int(float_of(x)) & WORD_MASK if isinstance(x, int) else None
             except (ValueError, OverflowError):
                 return None
         return None
@@ -957,66 +958,11 @@ def _dests(ins: Instruction) -> list[Register]:
     return out
 
 
-def _slt(x: int, y: int) -> int:
-    return int(_signed(x & _MASK) < _signed(y & _MASK))
-
-
-def _sltu(x: int, y: int) -> int:
-    return int((x & _MASK) < (y & _MASK))
-
-
-_Op2 = Callable[[int, int], int]
-_IMM: dict[rabbitizer.Enum, _Op2] = {
-    InstrId.cpu_addiu: lambda x, immediate: (x + immediate) & _MASK,
-    InstrId.cpu_addi: lambda x, immediate: (x + immediate) & _MASK,
-    InstrId.cpu_andi: lambda x, immediate: x & immediate,
-    InstrId.cpu_ori: lambda x, immediate: x | immediate,
-    InstrId.cpu_xori: lambda x, immediate: x ^ immediate,
-    InstrId.cpu_slti: _slt,
-    InstrId.cpu_sltiu: _sltu,
-}
-_REG: dict[rabbitizer.Enum, _Op2] = {
-    InstrId.cpu_addu: lambda x, y: x + y,
-    InstrId.cpu_add: lambda x, y: x + y,
-    InstrId.cpu_subu: lambda x, y: x - y,
-    InstrId.cpu_sub: lambda x, y: x - y,
-    InstrId.cpu_and: lambda x, y: x & y,
-    InstrId.cpu_or: lambda x, y: x | y,
-    InstrId.cpu_xor: lambda x, y: x ^ y,
-    InstrId.cpu_nor: lambda x, y: ~(x | y),
-    InstrId.cpu_slt: _slt,
-    InstrId.cpu_sltu: _sltu,
-}
-_SHIFT: dict[rabbitizer.Enum, _Op2] = {
-    InstrId.cpu_sll: lambda x, amount: x << amount,
-    InstrId.cpu_srl: lambda x, amount: (x & _MASK) >> amount,
-    InstrId.cpu_sra: lambda x, amount: _signed(x & _MASK) >> amount,
-}
 _MINMAX: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.r4000allegrex_max: max,
     InstrId.r4000allegrex_min: min,
 }
 _EXTEND: dict[rabbitizer.Enum, int] = {InstrId.r4000allegrex_seb: 1, InstrId.r4000allegrex_seh: 2}
-_TWO: dict[rabbitizer.Enum, bool] = {
-    InstrId.cpu_beq: True,
-    InstrId.cpu_beql: True,
-    InstrId.cpu_beqz: True,
-    InstrId.cpu_bne: False,
-    InstrId.cpu_bnel: False,
-    InstrId.cpu_bnez: False,
-}
-"""Branches on (in)equality of rs and rt: True when they branch on equal."""
-_ONE: dict[rabbitizer.Enum, tuple[Callable[[int], bool], str, str]] = {
-    InstrId.cpu_blez: (lambda x: x <= 0, "<=0", ">0"),
-    InstrId.cpu_blezl: (lambda x: x <= 0, "<=0", ">0"),
-    InstrId.cpu_bgtz: (lambda x: x > 0, ">0", "<=0"),
-    InstrId.cpu_bgtzl: (lambda x: x > 0, ">0", "<=0"),
-    InstrId.cpu_bltz: (lambda x: x < 0, "<0", ">=0"),
-    InstrId.cpu_bltzl: (lambda x: x < 0, "<0", ">=0"),
-    InstrId.cpu_bgez: (lambda x: x >= 0, ">=0", "<0"),
-    InstrId.cpu_bgezl: (lambda x: x >= 0, ">=0", "<0"),
-}
-"""Branches comparing rs with zero: (outcome, guard if taken, guard if not)."""
 _FIELD_NAMES: dict[int, str] = {
     int(offset): name.lower() for name, offset in addresses.ENTITY.fields.items()
 }
