@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import tomli_w
 from mhfu import addresses, files, hitzone, inject
+from mhfu.steering import Lunge as Lunge
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
@@ -235,20 +236,6 @@ class Steer:
     window: tuple[int, int] | None = None
     """Clip frames `[from, to)` `hunter` and `away` turn in, `fixed` turns across; None: the
     whole move."""
-
-
-@dataclass
-class Lunge:
-    """Travel toward the target across clip frames `window` (lo, hi]: none while the target is
-    nearer than `near` at the move's first playing frame, else `base + range * min((d - near) /
-    span, 1)` units along the bearing to it then, spread over the window by cursor. `near`,
-    `span`, `base` and `range` are scaled by the monster's size."""
-
-    window: tuple[int, int]
-    near: float
-    span: float
-    base: float
-    range: float
 
 
 @dataclass

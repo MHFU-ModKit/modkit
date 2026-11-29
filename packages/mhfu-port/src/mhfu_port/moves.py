@@ -49,7 +49,7 @@ from mhfu.files import Extracted, em_overlay
 from . import behaviour
 from .behaviour import Rule
 from .layout import Layout
-from .manifest import OWN_MOVES, Lunge, Manifest, ManifestError, Move, pair_of, span_problems
+from .manifest import OWN_MOVES, Manifest, ManifestError, Move, pair_of, span_problems
 from .rig import Tip
 
 Pair = tuple[int, int]
@@ -244,9 +244,9 @@ def records(game: Extracted, species: int) -> frozenset[int]:
     )
 
 
-def lunge_record(lunge: Lunge) -> bytes:
+def lunge_record(lunge: steering.Lunge) -> bytes:
     """A lunge as the registry holds it (struct STEER_LUNGE)."""
-    return steering.Lunge(lunge.window, lunge.near, lunge.span, lunge.base, lunge.range).pack()
+    return lunge.pack()
 
 
 def keys_of(text: str | None) -> list[int]:

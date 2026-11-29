@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, steering
 from mhfu_ai_script import brainfile, build, draw, edit, ir
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
@@ -221,7 +221,7 @@ def test_the_air_roll_flies_and_lunges_as_the_donor_does(zinogre):
     assert (port_manifest.clips[roll.clip].source, roll.length, roll.start) == (225, None, 0)
     assert (roll.stop, roll.steer.walls) == (39, False), "the fall past rest is the landing's"
     assert roll.travel[-1] == pytest.approx((120, 852), rel=0.01)
-    assert roll.lunge == manifest.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert roll.lunge == steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
     assert [port_manifest.moves[name].clip for name in sequence.chain(port_manifest, "p3_7_22")][
         1
     ] == roll.clip

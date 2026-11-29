@@ -43,6 +43,7 @@ import numpy as np
 from mhfu import hitbox, hitzone
 from mhfu.files import em_overlay
 from mhfu.findings import Finding, Level
+from mhfu.steering import Lunge
 from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
 from numpy.typing import NDArray
@@ -55,7 +56,6 @@ from ..manifest import (
     AttackWindow,
     Brain,
     Clip,
-    Lunge,
     Manifest,
     ManifestError,
     Move,

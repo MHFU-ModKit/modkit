@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -215,16 +216,13 @@ def test_a_lunge_outside_its_moves_span_is_refused():
     lunge = _manifest_with(JUMP).moves["jump"].lunge
     assert lunge is not None
     for window, why in [((0, 101), "(0, 101) is outside [0, 100]"), ((5, 5), "not 0 <= lo < hi")]:
-        lunge.window = window
-        assert why in _refused(lunge=lunge)[0]
-    lunge.window = (0, 32)
+        assert why in _refused(lunge=dataclasses.replace(lunge, window=window))[0]
     assert "(0, 32) is outside [0, 30]" in _refused(lunge=lunge, stop=30)[0]
     assert "(0, 32) is outside [24, 100]" in _refused(lunge=lunge, start=24)[0]
     for field, value in (("span", 0.0), ("near", -1.0), ("base", float("inf"))):
         lunge = _manifest_with(JUMP).moves["jump"].lunge
         assert lunge is not None
-        setattr(lunge, field, value)
-        assert "span above 0" in _refused(lunge=lunge)[0]
+        assert "span above 0" in _refused(lunge=dataclasses.replace(lunge, **{field: value}))[0]
 
 
 def test_a_fixed_window_outside_its_moves_span_is_refused():

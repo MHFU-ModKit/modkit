@@ -7,12 +7,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from mhfu import hitbox
+from mhfu import hitbox, steering
 from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
-from mhfu_port.manifest import AttackWindow, Effect, Lunge, Steer
+from mhfu_port.manifest import AttackWindow, Effect, Steer
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 
 PORTS = Path(__file__).parents[3] / "ports"
@@ -285,7 +285,7 @@ def test_a_copy_counts_its_frames_from_where_the_step_starts():
     move = port_manifest.moves["p3_7_13"]
     assert (port_manifest.clips["p3_61_air"].start, move.start) == (100, 0)
     assert [(attack.frame, attack.end) for attack in move.attacks] == [(10, 30)]
-    assert move.lunge == Lunge((4, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert move.lunge == steering.Lunge((4, 32), 400.0, 1800.0, -700.0, 1800.0)
     assert move.steer == Steer(turn="fixed", angle=-90.0, walls=False, window=(10, 20))
     manifest.check(port_manifest)
 
@@ -329,7 +329,7 @@ def test_travel_and_a_lunge_are_the_steps_and_a_held_tail_is_left_off():
     port_manifest, _ = derive(plan(moving(travel=travel, lunge=lunge)))
     move = port_manifest.moves["p3_7_13"]
     assert move.travel == [(0.0, 0.0), (1.0, 2.0), (3.0, 4.0)]
-    assert move.lunge == Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert move.lunge == steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
     manifest.check(port_manifest)
     port_manifest, _ = derive(plan(moving()))
     assert (
@@ -354,7 +354,9 @@ def test_a_window_is_cut_to_the_frames_the_move_plays_and_its_total_by_the_share
         plan(moving(start=6.0, ticks=100, lunge=lunge, spreads=(spread,)))
     )
     move = port_manifest.moves["p3_7_13"]
-    assert move.lunge == Lunge((6, 30), 400.0, 1800.0, -640.0, 800.0)  # 24 frames of the 30
+    assert move.lunge == steering.Lunge(
+        (6, 30), 400.0, 1800.0, -640.0, 800.0
+    )  # 24 frames of the 30
     assert (move.steer.window, move.steer.angle) == ((6, 60), 81.0)  # 54 of 60 frames of 90 degrees
     assert sum("is cut to the frames it plays" in finding.message for finding in found) == 2
     manifest.check(port_manifest)
