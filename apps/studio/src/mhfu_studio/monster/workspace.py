@@ -26,7 +26,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from mhfu import files, hitzone
+from mhfu import checkout, files, hitzone
 from mhfu.em.intel import (
     AttackIntel,
     AttackRecord,
@@ -165,9 +165,9 @@ FIXES = {
 
 def port_files() -> list[Path]:
     """modkit's `ports/*.toml`, beside the working directory or the studio's own source."""
-    here = Path(__file__).resolve().parents
     roots = [Path.cwd() / "ports", Path.cwd() / "modkit" / "ports"]
-    roots += [here[5] / "ports"] if len(here) > 5 else []  # modkit/apps/studio/src/...
+    if checkout.root() is not None:
+        roots.append(checkout.ports())
     found: dict[Path, None] = {}
     for root in roots:
         for toml_path in sorted(root.glob("*.toml")) if root.is_dir() else []:

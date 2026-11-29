@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from mhfu import inject
+from mhfu import checkout, inject
 from mhfu.em.script import brainfile
 from mhfu.files import Extracted
 from mhfu_port.data import Data
@@ -31,7 +31,7 @@ GUESS_FROM: Path | None = None
 #: how many folders up a guess looks
 GUESS_UP = 4
 #: the modkit checkout this studio runs from; with no `apps/studio` and `brains` in it, an install
-CHECKOUT: Path = Path(__file__).resolve().parents[5]
+CHECKOUT: Path | None = checkout.root()
 
 
 def _game(game: Game) -> Callable[[Path], Path]:
@@ -73,7 +73,7 @@ def _folder(path: Path) -> Path:
 def _brains() -> Path:
     """The checkout's `brains/` when the studio runs from source, else the per-user
     `$XDG_DATA_HOME/mhfu-studio/brains` (`~/.local/share` without the variable)."""
-    if (CHECKOUT / "apps" / "studio").is_dir() and (CHECKOUT / "brains").is_dir():
+    if CHECKOUT and (CHECKOUT / "apps" / "studio").is_dir() and (CHECKOUT / "brains").is_dir():
         return CHECKOUT / "brains"
     base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
     return Path(base) / "mhfu-studio" / "brains"
