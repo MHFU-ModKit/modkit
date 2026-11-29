@@ -137,7 +137,7 @@ def ride(args: argparse.Namespace) -> int:
             log=log,
         )
         with rig:
-            slot, monster = clips.monster(rig.s)
+            slot, monster = clips.monster(rig.session)
             log(f"{monster.name} in registry slot {slot} at 0x{monster.base:08X}; bridge up")
     except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
         return _fail(args, error)
@@ -170,7 +170,7 @@ def _rows(played: clips.Played, expect: clips.Expect | None) -> list[list[object
 def play(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
-            session = rig.s
+            session = rig.session
             played = clips.play(
                 session, args.entry, slot=args.slot, kick_after=args.kick, timeout=args.timeout
             )
@@ -216,7 +216,7 @@ def sweep(args: argparse.Namespace) -> int:
                 out = csv.writer(stack.enter_context(args.out.open("w", newline="")))
                 out.writerow(FIELDS)
             rig = stack.enter_context(Rig.attach(launcher(args)))
-            session = rig.s
+            session = rig.session
             todo = entries(args.entries) or sorted(expect)
             if not todo:
                 _, monster = clips.monster(session, args.slot)
@@ -250,7 +250,7 @@ def sweep(args: argparse.Namespace) -> int:
 def release(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
-            acked = clips.release(rig.s, args.slot)
+            acked = clips.release(rig.session, args.slot)
     except (ConnectionError, DebuggerError, LookupError) as error:
         return _fail(args, error)
     print("released" if acked else "no ack: the game is paused or cli_bridge.lua is not loaded")

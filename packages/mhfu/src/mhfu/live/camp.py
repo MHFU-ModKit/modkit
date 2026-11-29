@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .. import addresses as a
+from .. import addresses
 from . import navigation as nav
 from .navigation import GroundPoint
 from .session import Session
@@ -38,7 +38,7 @@ SNOWY_MOUNTAINS = SupplyBox(stand=(14520.0, 15880.0), heading=0.0)
 
 
 def is_open(session: Session) -> bool:
-    return bool(session.game.scene == a.SCENE_SUPPLY_BOX)
+    return bool(session.game.scene == addresses.SCENE_SUPPLY_BOX)
 
 
 def open_box(

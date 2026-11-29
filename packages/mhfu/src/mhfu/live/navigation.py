@@ -20,7 +20,7 @@ import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .. import addresses as a
+from .. import addresses
 from ..views import View, vec3
 from . import dialog
 from .session import Session
@@ -39,8 +39,8 @@ WALK = 0.7  # stick magnitude of a walk (about 70 units/s); 0.5 and less do not 
 class Camera(View):
     """The view the stick is relative to."""
 
-    eye = vec3(a.CAM_VIEW_EYE)
-    look = vec3(a.CAM_LOOK_AT)
+    eye = vec3(addresses.CAM_VIEW_EYE)
+    look = vec3(addresses.CAM_LOOK_AT)
 
     @property
     def yaw(self) -> float:
@@ -56,7 +56,7 @@ class Pose:
     yaw: float  # radians, the way the player faces
 
     @property
-    def xz(self) -> GroundPoint:
+    def ground_point(self) -> GroundPoint:
         return self.x, self.z
 
 
@@ -65,7 +65,7 @@ class Walk:
     """How a walk ended: `reason` is "arrived", "blocked" or "timeout"."""
 
     reached: bool
-    at: GroundPoint
+    position: GroundPoint
     remaining: float
     elapsed: float
     reason: str
@@ -101,19 +101,19 @@ class Stick:
     """The left stick; `set` sends only a vector that moved, `release` centres it."""
 
     def __init__(self, session: Session) -> None:
-        self.s = session
+        self.session = session
         self.sent: tuple[float, float] | None = None
 
     def set(self, x: float, y: float) -> None:
         if self.sent is None or max(abs(x - self.sent[0]), abs(y - self.sent[1])) > STICK_EPS:
-            self.s.client.analog(x, y)
+            self.session.client.analog(x, y)
             self.sent = x, y
 
     def toward(self, angle: float, view_yaw: float, magnitude: float = 1.0) -> None:
         self.set(*stick_for(angle, view_yaw, magnitude))
 
     def release(self) -> None:
-        self.s.client.analog(0.0, 0.0)
+        self.session.client.analog(0.0, 0.0)
         self.sent = 0.0, 0.0
 
 
@@ -247,7 +247,7 @@ def face(
     try:
         while session.now() < deadline:
             current_pose = pose(session)
-            want = world_angle(current_pose.xz, (x, z))
+            want = world_angle(current_pose.ground_point, (x, z))
             error = (want - current_pose.yaw + math.pi) % (2 * math.pi) - math.pi
             if abs(math.degrees(error)) <= tolerance_deg:
                 return True
@@ -354,7 +354,13 @@ def climb(
         stick.toward(angle, camera.yaw)
 
     try:
-        _hold(session, square_up, tick, steer, lambda p: distance(p.xz, start.xz) >= onto)
+        _hold(
+            session,
+            square_up,
+            tick,
+            steer,
+            lambda pose: distance(pose.ground_point, start.ground_point) >= onto,
+        )
         stick.release()
         before = pose(session)
         session.press("circle", 4)
@@ -364,7 +370,10 @@ def climb(
             hold,
             tick,
             steer,
-            lambda p: p.y - before.y >= lift and distance(p.xz, before.xz) >= onto,
+            lambda pose: (
+                pose.y - before.y >= lift
+                and distance(pose.ground_point, before.ground_point) >= onto
+            ),
         )
     finally:
         stick.release()

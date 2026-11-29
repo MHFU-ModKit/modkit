@@ -3,8 +3,7 @@
 import struct
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files, reloc
+from mhfu import addresses, files, reloc
 from mhfu.cli import main
 from mhfu.mips import Code
 from mhfu.overlay import TEXT, Overlay
@@ -77,13 +76,15 @@ def test_errors(tmp_path, capsys, args):
 
 def test_named_address(game, capsys):
     (line,) = run(capsys, "dis", "ACTION_EXECUTOR", 1, "--overlay", "game_task")
-    assert line.startswith(f"0x{a.ACTION_EXECUTOR:08X}")
-    assert f"0x{a.OVERLAY_LOAD_CALL:08X}" in "".join(run(capsys, "xref", "OVERLAY_SEGMENT_LOAD"))
+    assert line.startswith(f"0x{addresses.ACTION_EXECUTOR:08X}")
+    assert f"0x{addresses.OVERLAY_LOAD_CALL:08X}" in "".join(
+        run(capsys, "xref", "OVERLAY_SEGMENT_LOAD")
+    )
 
 
 def test_switch(game, capsys):
     ovl = game.species_overlay(75)
     switch = next(iter(Code(ovl, ovl.text).switches.values()))
-    head, *cases = run(capsys, "switch", hex(switch.jr), "--overlay", "em75")
-    assert head.startswith(f"jr 0x{switch.jr:08X}  table 0x{switch.table:08X}")
+    head, *cases = run(capsys, "switch", hex(switch.jump_address), "--overlay", "em75")
+    assert head.startswith(f"jr 0x{switch.jump_address:08X}  table 0x{switch.table:08X}")
     assert [int(case.split()[1], 16) for case in cases] == list(switch.targets)

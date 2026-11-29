@@ -229,7 +229,7 @@ def emit(text: str, out: Path | None) -> None:
 def stats_text(stats: script.Stats) -> str:
     def counts(rows: dict[str, int]) -> str:
         return ", ".join(
-            f"{kind} {count}" for kind, count in sorted(rows.items(), key=lambda kv: -kv[1])
+            f"{kind} {count}" for kind, count in sorted(rows.items(), key=lambda entry: -entry[1])
         )
 
     ops = {script.OPCODES[opcode].name: count for opcode, count in stats.by_op.items()}

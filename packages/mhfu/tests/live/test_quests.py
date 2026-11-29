@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import hall, quests, village
 from mhfu.structs import Screen
 
-TEXT = a.RAM.start + 0x90_0000
+TEXT = addresses.RAM.start + 0x90_0000
 CARDS = [
     ("Hunt the Velocidrome", "Hunt a Velocidrome", "Velocidrome\nVelociprey"),
     ("Mushroom Delivery", "Deliver 10 mushrooms", ""),
@@ -34,24 +34,24 @@ class Board:
         )
         self.declines = declines
         self.talks, self.contract, self.stage = [], None, "roam"
-        self.show(a.SCENE_VILLAGE)
-        fake.poke("B", a.SCREEN_STATE, Screen.BOOT)
+        self.show(addresses.SCENE_VILLAGE)
+        fake.poke("B", addresses.SCREEN_STATE, Screen.BOOT)
         fake.on_press.append(self.press)
         monkeypatch.setattr(village, "talk_to", self.talk)
 
     def show(self, scene, line=None):
         if line is not None:
             write(self.fake, TEXT, line)
-            self.fake.poke("I", a.DIALOG_TEXT, TEXT)
-        self.fake.poke("I", a.SCENE_OBJECT, scene)
+            self.fake.poke("I", addresses.DIALOG_TEXT, TEXT)
+        self.fake.poke("I", addresses.SCENE_OBJECT, scene)
 
     def card(self, index):
         name, objective, monsters = self.cards[index]
-        base = a.QUEST_CARD_TEXT
-        write(self.fake, base + a.QUEST_CARD.NAME, name)
-        write(self.fake, base + a.QUEST_CARD.OBJECTIVE, objective)
-        write(self.fake, base + a.QUEST_CARD.MONSTERS, monsters)
-        self.fake.poke("H", a.QUEST_INDEX, index)
+        base = addresses.QUEST_CARD_TEXT
+        write(self.fake, base + addresses.QUEST_CARD.NAME, name)
+        write(self.fake, base + addresses.QUEST_CARD.OBJECTIVE, objective)
+        write(self.fake, base + addresses.QUEST_CARD.MONSTERS, monsters)
+        self.fake.poke("H", addresses.QUEST_INDEX, index)
         self.index = index
 
     def talk(self, live_session, npc):
@@ -59,46 +59,46 @@ class Board:
         lines = list(self.first if ends else ["What level of Quest?"] * self.pages)
         self.talks.append(lines[0])
         self.left, self.ends, self.stage = lines[1:], ends, "talk"
-        self.show(a.SCENE_DIALOG, lines[0])
+        self.show(addresses.SCENE_DIALOG, lines[0])
         return lines[0]
 
     def press(self, button):
         stage, cross = self.stage, button == "cross"
         if button == "circle" or (stage == "talk" and cross and self.ends and not self.left):
             self.stage = "roam"
-            self.show(a.SCENE_VILLAGE)
+            self.show(addresses.SCENE_VILLAGE)
         elif stage == "talk" and cross and self.left:
-            self.show(a.SCENE_DIALOG, self.left.pop(0))
+            self.show(addresses.SCENE_DIALOG, self.left.pop(0))
         elif stage == "talk" and cross:
             self.stage, self.rank = "rank", 0
-            self.fake.poke("H", a.QUEST_RANK_CURSOR, 0)
-            self.show(a.SCENE_QUEST_RANK)
+            self.fake.poke("H", addresses.QUEST_RANK_CURSOR, 0)
+            self.show(addresses.SCENE_QUEST_RANK)
         elif stage == "rank" and button in ("up", "down"):
             self.rank = (self.rank + (1 if button == "down" else -1)) % len(quests.RANKS)
-            self.fake.poke("H", a.QUEST_RANK_CURSOR, self.rank)
+            self.fake.poke("H", addresses.QUEST_RANK_CURSOR, self.rank)
         elif stage == "rank" and cross and self.rank not in self.locked:
             self.stage = "handoff"
-            self.show(a.SCENE_DIALOG, "You can handle that.")
+            self.show(addresses.SCENE_DIALOG, "You can handle that.")
         elif stage == "handoff" and cross:
             self.stage = "list"
             self.card(0)
-            self.show(a.SCENE_QUEST_LIST)
+            self.show(addresses.SCENE_QUEST_LIST)
         elif stage == "list" and button in ("left", "right"):
             self.card((self.index + (1 if button == "right" else -1)) % len(self.cards))
         elif stage == "list" and cross:
             self.stage = "fee"
-            self.show(a.SCENE_YES_NO)
+            self.show(addresses.SCENE_YES_NO)
         elif stage == "fee" and cross and self.declines:
             self.declines -= 1
             self.stage = "roam"
-            self.show(a.SCENE_VILLAGE)
+            self.show(addresses.SCENE_VILLAGE)
         elif stage == "fee" and cross:
             self.stage = "ready"
-            self.show(a.SCENE_DIALOG, "When you're ready, press square at the exit.")
+            self.show(addresses.SCENE_DIALOG, "When you're ready, press square at the exit.")
         elif stage == "ready" and cross:
             self.stage, self.contract = "roam", self.cards[self.index][0]
-            self.show(a.SCENE_VILLAGE_CONTRACT)
-            self.fake.poke("B", a.SCREEN_STATE, Screen.CONTRACT)
+            self.show(addresses.SCENE_VILLAGE_CONTRACT)
+            self.fake.poke("B", addresses.SCREEN_STATE, Screen.CONTRACT)
 
 
 def test_open_board(live_session, fake, monkeypatch):
@@ -138,7 +138,7 @@ def test_locked_counter(live_session, fake, monkeypatch):
 
 def test_no_board(live_session, fake, monkeypatch):
     Board(fake, monkeypatch)
-    monkeypatch.setattr(village, "talk_to", lambda s, npc: None)
+    monkeypatch.setattr(village, "talk_to", lambda _, npc: None)
     with pytest.raises(TimeoutError, match="elder in 3 tries"):
         quests.open_board(live_session)
 
@@ -223,7 +223,7 @@ def test_take_retries_until_a_contract_departs(live_session, fake, monkeypatch):
 def test_take_retries_a_declined_contract_at_once(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch, declines=1)
     departs = []
-    monkeypatch.setattr(village, "depart", lambda s, attempts: departs.append(attempts) or 98)
+    monkeypatch.setattr(village, "depart", lambda _, attempts: departs.append(attempts) or 98)
     said = []
     assert quests.take(live_session, 0, "velocidrome", log=said.append).area == 98
     assert (departs, board.contract) == ([2], "Hunt the Velocidrome")
@@ -246,14 +246,16 @@ def test_take_gives_up(live_session, fake, monkeypatch):
 
 def test_take_from_the_hall(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
-    monkeypatch.setattr(hall, "talk_to_counter", lambda s, role: board.talk(s, role) and True)
-    monkeypatch.setattr(hall, "depart", lambda s, attempts: 107)
+    monkeypatch.setattr(
+        hall, "talk_to_counter", lambda session, role: board.talk(session, role) and True
+    )
+    monkeypatch.setattr(hall, "depart", lambda _, attempts: 107)
     assert quests.take(live_session, 0, "mushroom", board="hall").area == 107
 
 
 def test_take_without_leaving(live_session, fake, monkeypatch):
     board = Board(fake, monkeypatch)
-    monkeypatch.setattr(village, "depart", lambda s, attempts: pytest.fail("departed"))
+    monkeypatch.setattr(village, "depart", lambda _, attempts: pytest.fail("departed"))
     taken = quests.take(live_session, 0, "cull", leave=False)
     assert (taken.area, board.contract) == (None, "Velociprey Cull")
 

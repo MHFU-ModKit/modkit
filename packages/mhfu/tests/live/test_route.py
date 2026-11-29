@@ -4,15 +4,14 @@ import asyncio
 import math
 
 import pytest
-from mhfu import addresses as a
-from mhfu import points
+from mhfu import addresses, points
 from mhfu.live import rig, route
 from mhfu.points import Point
 from mhfu.stage import Triangle
 from mhfu.structs import Screen
 
-RECORD = a.RAM.start + 0x92_0000  # a STAGE_EXIT in `fake`
-MAP_MANAGER = a.RAM.start + 0x91_0000
+RECORD = addresses.RAM.start + 0x92_0000  # a STAGE_EXIT in `fake`
+MAP_MANAGER = addresses.RAM.start + 0x91_0000
 
 
 class Ground:
@@ -109,7 +108,7 @@ def test_a_ledge_needs_a_climb():
     assert climb is not None and climb.top[1] == 300.0
     steps = route.plan_walk(grid, (1000.0, 0.0, 1000.0), goal)
     index = steps.index(climb)
-    assert steps[index - 1] == (1950.0, 0.0, 1000.0) and steps[-1] == goal.at
+    assert steps[index - 1] == (1950.0, 0.0, 1000.0) and steps[-1] == goal.position
 
 
 def test_a_drop_is_walked():
@@ -136,31 +135,31 @@ def test_a_roof_is_not_walked_under():
 @pytest.fixture
 def area_change(fake, monkeypatch):
     """A game in stage 1 whose area changes when the request is taken at AREA_CHANGE_POLL."""
-    fake.poke("I", a.MAP_MANAGER_PTR, MAP_MANAGER)
-    fake.poke("H", MAP_MANAGER + a.MAP_MANAGER.STAGE, 1)
-    fake.poke("H", a.AREA_INDEX, 1)
-    fake.poke("B", a.SCREEN_STATE, Screen.IN_AREA)
-    fake.poke("I", a.PLAYER_ENTITY + a.ENTITY.VTABLE, a.PLAYER_QUEST_VTABLE)
-    fake.poke("H", RECORD + a.STAGE_EXIT.TARGET, 2)
+    fake.poke("I", addresses.MAP_MANAGER_PTR, MAP_MANAGER)
+    fake.poke("H", MAP_MANAGER + addresses.MAP_MANAGER.STAGE, 1)
+    fake.poke("H", addresses.AREA_INDEX, 1)
+    fake.poke("B", addresses.SCREEN_STATE, Screen.IN_AREA)
+    fake.poke("I", addresses.PLAYER_ENTITY + addresses.ENTITY.VTABLE, addresses.PLAYER_QUEST_VTABLE)
+    fake.poke("H", RECORD + addresses.STAGE_EXIT.TARGET, 2)
     add, resume = fake._table["cpu.breakpoint.add"], fake._table["cpu.resume"]
 
     async def add_breakpoint(websocket, msg):
         await add(websocket, msg)
-        if msg["address"] == a.AREA_CHANGE_POLL:
+        if msg["address"] == addresses.AREA_CHANGE_POLL:
             stop = fake.execute(msg["address"])
             asyncio.get_running_loop().call_later(0.05, asyncio.ensure_future, stop)
 
     async def resume_(websocket, msg):
         await resume(websocket, msg)
-        manager = a.MONSTER_MANAGER_SINGLETON
-        (requests,) = fake.peek("I", manager + a.MONSTER_MANAGER.REQUESTS)
-        (exit_,) = fake.peek("I", manager + a.MONSTER_MANAGER.EXIT)
-        (exiting,) = fake.peek("B", a.PLAYER_ENTITY + a.HUNTER.EXITING)
+        manager = addresses.MONSTER_MANAGER_SINGLETON
+        (requests,) = fake.peek("I", manager + addresses.MONSTER_MANAGER.REQUESTS)
+        (exit_,) = fake.peek("I", manager + addresses.MONSTER_MANAGER.EXIT)
+        (exiting,) = fake.peek("B", addresses.PLAYER_ENTITY + addresses.HUNTER.EXITING)
         if requests & 1 and exit_ and exiting:
-            (target,) = fake.peek("H", exit_ + a.STAGE_EXIT.TARGET)
-            fake.poke("H", a.AREA_INDEX, target)
-            fake.poke("H", MAP_MANAGER + a.MAP_MANAGER.STAGE, target)
-            fake.poke("I", manager + a.MONSTER_MANAGER.REQUESTS, 0)
+            (target,) = fake.peek("H", exit_ + addresses.STAGE_EXIT.TARGET)
+            fake.poke("H", addresses.AREA_INDEX, target)
+            fake.poke("H", MAP_MANAGER + addresses.MAP_MANAGER.STAGE, target)
+            fake.poke("I", manager + addresses.MONSTER_MANAGER.REQUESTS, 0)
 
     monkeypatch.setitem(fake._table, "cpu.breakpoint.add", add_breakpoint)
     monkeypatch.setitem(fake._table, "cpu.resume", resume_)
@@ -170,9 +169,9 @@ def area_change(fake, monkeypatch):
 @pytest.mark.parametrize("fake", [True], indirect=True)
 def test_change_area(live_session, area_change):
     assert route.change_area(live_session, gate(), target=3, dest=(1.0, 2.0, 3.0), yaw=0x4000) == 3
-    assert area_change.peek("H", RECORD + a.STAGE_EXIT.TARGET) == (3,)
-    assert area_change.peek("3f", RECORD + a.STAGE_EXIT.DEST) == (1.0, 2.0, 3.0)
-    assert area_change.peek("H", RECORD + a.STAGE_EXIT.YAW) == (0x4000,)
+    assert area_change.peek("H", RECORD + addresses.STAGE_EXIT.TARGET) == (3,)
+    assert area_change.peek("3f", RECORD + addresses.STAGE_EXIT.DEST) == (1.0, 2.0, 3.0)
+    assert area_change.peek("H", RECORD + addresses.STAGE_EXIT.YAW) == (0x4000,)
     assert not area_change.stepping and not area_change.breakpoints
 
 
@@ -187,15 +186,17 @@ def test_goto_another_stage(live_session, area_change, monkeypatch):
     monkeypatch.setattr(rig, "teleport", teleport)
     plan = route.Map((1, 2), {1: [gate()], 2: []})
     assert route.goto(live_session, Point("p", 2, (100.0, 5.0, 200.0)), plan) == (100.0, 5.0, 200.0)
-    assert area_change.peek("H", RECORD + a.STAGE_EXIT.TARGET) == (2,)
+    assert area_change.peek("H", RECORD + addresses.STAGE_EXIT.TARGET) == (2,)
     assert landed == [(100.0, 200.0)]
 
 
 def test_goto_this_stage_teleports(live_session, fake, monkeypatch):
-    fake.poke("I", a.MAP_MANAGER_PTR, MAP_MANAGER)
-    fake.poke("H", MAP_MANAGER + a.MAP_MANAGER.STAGE, 1)
-    monkeypatch.setattr(rig, "teleport", lambda s, x, z, near=None: (x, near, z))
-    monkeypatch.setattr(route, "change_area", lambda *a, **kw: pytest.fail("changed area"))
+    fake.poke("I", addresses.MAP_MANAGER_PTR, MAP_MANAGER)
+    fake.poke("H", MAP_MANAGER + addresses.MAP_MANAGER.STAGE, 1)
+    monkeypatch.setattr(rig, "teleport", lambda _, x, z, near=None: (x, near, z))
+    monkeypatch.setattr(
+        route, "change_area", lambda *addresses, **kwargs: pytest.fail("changed area")
+    )
     plan = route.Map((1,), {1: [gate()]})
     assert route.goto(live_session, Point("p", 1, (1.0, 2.0, 3.0)), plan) == (1.0, 2.0, 3.0)
 

@@ -23,7 +23,7 @@ from typing import Any
 
 from ppsspp_debug import Hit
 
-from .. import addresses as a
+from .. import addresses
 from ..addresses import Field
 from ..memory import Memory
 from ..structs import Game
@@ -34,7 +34,7 @@ from .session import Session
 CONTEXTS = (0x00, 0x20, 0x10, 0x01)
 """`ENTITY.SCRIPT_CONTEXT` bits in the order of `ENTITY.SCRIPT_PCS`: the base routine, then the
 interrupts that own a resume address, in the order the game tests them (`slot`)."""
-_E = a.ENTITY
+_E = addresses.ENTITY
 INTERRUPT_STARTS: Mapping[int, Field] = {
     0x08: _E.SCRIPT_INT_08,
     0x02: _E.SCRIPT_INT_02,
@@ -81,7 +81,7 @@ class ScriptState:
     entity: int
     species: int
     header: int
-    """The address of the header the script runs (`ir.Header.va`)."""
+    """The address of the header the script runs (`ir.Header.address`)."""
     pcs: tuple[int, int, int, int]
     """Resume addresses by `CONTEXTS`."""
     context: int
@@ -154,7 +154,9 @@ def read(mem: Memory, entity: int) -> ScriptState:
 def monsters(mem: Memory) -> dict[int, ScriptState]:
     """Registry slot to state, for the monsters whose script header is set."""
     found = ((slot, read(mem, monster.base)) for slot, monster in Game(mem).monsters().items())
-    return {slot: script_state for slot, script_state in found if script_state.header in a.RAM}
+    return {
+        slot: script_state for slot, script_state in found if script_state.header in addresses.RAM
+    }
 
 
 DISPATCH_FORMAT = "{usec} {s1} {v0}"
@@ -166,9 +168,9 @@ PATIENCE_BASE = 10.0
 
 @dataclass(frozen=True)
 class Step:
-    """One script instruction run, `t` emulated microseconds into the trace."""
+    """One script instruction run, `time` emulated microseconds into the trace."""
 
-    t: int
+    time: int
     pc: int
     opcode: int
 
@@ -212,7 +214,7 @@ def trace(session: Session, entity: int, seconds: float) -> Trace:
     give_up = session.now() + limit
     condition = f"s3 == {entity:#x}"
     with client.trace(
-        [a.AI_SCRIPT_DISPATCH], condition=condition, log_format=DISPATCH_FORMAT
+        [addresses.AI_SCRIPT_DISPATCH], condition=condition, log_format=DISPATCH_FORMAT
     ) as hits:
         while True:
             if session.now() > give_up:
@@ -226,7 +228,7 @@ def trace(session: Session, entity: int, seconds: float) -> Trace:
             step = _step(hit, start)
             if step is None:
                 unread += 1
-            elif step.t > window:
+            elif step.time > window:
                 break
             else:
                 steps.append(step)

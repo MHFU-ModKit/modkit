@@ -3,11 +3,11 @@
 import itertools
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import home, travel
 from mhfu.live import navigation as nav
 
-PLAYER_AT = a.PLAYER_ENTITY + a.ENTITY.TRANSLATION
+PLAYER_AT = addresses.PLAYER_ENTITY + addresses.ENTITY.TRANSLATION
 
 
 def place_player(fake, x, z):
@@ -27,12 +27,12 @@ def walks(monkeypatch, fake):
     """Walks teleport the player."""
     log = Walks()
 
-    def walk_to(live_session, x, z, **kw):
+    def walk_to(live_session, x, z, **kwargs):
         log.append((x, z))
         place_player(fake, x, z)
         return nav.Walk(True, (x, z), 0.0, 0.0, "arrived")
 
-    def creep_to(live_session, x, z, **kw):
+    def creep_to(live_session, x, z, **kwargs):
         if (x, z) in log.misses:
             return False
         walk_to(live_session, x, z)
@@ -40,10 +40,12 @@ def walks(monkeypatch, fake):
 
     monkeypatch.setattr(nav, "walk_to", walk_to)
     monkeypatch.setattr(
-        nav, "walk_path", lambda s, points, **kw: [walk_to(s, *point) for point in points]
+        nav,
+        "walk_path",
+        lambda session, points, **kwargs: [walk_to(session, *point) for point in points],
     )
     monkeypatch.setattr(nav, "creep_to", creep_to)
-    fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)
+    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_ROAM)
     place_player(fake, *home.ROOM_CENTRE)
     return log
 
@@ -57,9 +59,9 @@ def test_in_home(live_session, fake):
 
 def test_enter_and_leave(live_session, fake, walks):
     place_player(fake, 11157.0, 12273.0)
-    fake.on_press.append(lambda b: place_player(fake, *home.ROOM_CENTRE))
+    fake.on_press.append(lambda _: place_player(fake, *home.ROOM_CENTRE))
     assert home.enter(live_session)
-    fake.on_press[:] = [lambda b: place_player(fake, *home.DOOR_XZ)]
+    fake.on_press[:] = [lambda _: place_player(fake, *home.DOOR_XZ)]
     assert home.leave(live_session)
     assert fake.presses == ["square", "square"]
 
@@ -80,8 +82,10 @@ def test_stand_at_misses(live_session, fake, walks):
 
 def test_open_and_close_the_item_box(live_session, fake, walks):
     fake.on_press.append(
-        lambda b: fake.poke(
-            "I", a.SCENE_OBJECT, a.SCENE_ITEM_BOX_MENU if b == "square" else a.SCENE_PROMPT
+        lambda button: fake.poke(
+            "I",
+            addresses.SCENE_OBJECT,
+            addresses.SCENE_ITEM_BOX_MENU if button == "square" else addresses.SCENE_PROMPT,
         )
     )
     assert home.open_item_box(live_session)
@@ -92,16 +96,18 @@ def test_open_and_close_the_item_box(live_session, fake, walks):
 def test_at_save_point(live_session, fake, walks):
     place_player(fake, *home.FIXTURES["bed"].zone)
     assert not home.at_save_point(live_session)
-    flicker = itertools.cycle([a.SCENE_ROAM, a.SCENE_PROMPT + 0x40])
+    flicker = itertools.cycle([addresses.SCENE_ROAM, addresses.SCENE_PROMPT + 0x40])
     fake.on_read.append(
-        lambda addr: addr == a.SCENE_OBJECT and fake.poke("I", a.SCENE_OBJECT, next(flicker))
+        lambda addr: (
+            addr == addresses.SCENE_OBJECT and fake.poke("I", addresses.SCENE_OBJECT, next(flicker))
+        )
     )
     assert home.at_save_point(live_session)
     assert fake.presses == []
 
 
 def test_travel_to(live_session, fake, walks, monkeypatch):
-    monkeypatch.setattr(travel, "travel_to", lambda s, dest: dest == "farm")
+    monkeypatch.setattr(travel, "travel_to", lambda _, dest: dest == "farm")
     assert home.travel_to(live_session, "farm")
     place_player(fake, *home.DOOR_XZ)
     with pytest.raises(home.NotInHome):

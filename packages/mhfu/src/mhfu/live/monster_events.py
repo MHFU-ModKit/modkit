@@ -5,9 +5,9 @@ the ring the move player's step writes each AI frame, before the registry poll r
 to mods. Reading does not consume them.
 
     with Rig.attach() as rig:
-        head, found = read(rig.s)                 # the ring's last records
-        for ev in follow(rig.s, 30.0): print(ev)  # what happens in the next 30 s
-        state(rig.s.mem, monster)                 # noticed, in combat, its notice running
+        head, found = read(rig.session)                 # the ring's last records
+        for ev in follow(rig.session, 30.0): print(ev)  # what happens in the next 30 s
+        state(rig.session.mem, monster)                 # noticed, in combat, its notice running
 
 The block is found through the move player's (MOVE_STATE.EVENTS), which cli_bridge.lua publishes:
 a cold boot with the framework and the bridge (`mhfu move ride`).
@@ -20,11 +20,11 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from .. import addresses as a
+from .. import addresses
 from ..memory import Memory
 from .session import Session
 
-KINDS: tuple[str, ...] = a.MONSTER_EVENT_KIND.names
+KINDS: tuple[str, ...] = addresses.MONSTER_EVENT_KIND.names
 """MONSTER_EVENT.KIND 1.. in order: the names Lua and a port's manifest use."""
 NO_PART = 0xFF
 DEAD = 5
@@ -81,36 +81,36 @@ class State:
 
 def state(mem: Memory, entity: int) -> State:
     """`entity`'s state; its combat from the events step's watch (MONSTER_WATCH.COMBAT)."""
-    entity_bytes = mem.read(entity, a.ENTITY.size or 0x800)
-    bit = 1 << (mem.u16(a.PLAYER_ENTITY + a.ENTITY.HUNTER_INDEX) & 7)
-    main, sub = entity_bytes[a.ENTITY.MAIN_STATE], entity_bytes[a.ENTITY.SUB_STATE]
-    aware, dead = bool(entity_bytes[a.ENTITY.AWARE] & bit), main == DEAD
+    entity_bytes = mem.read(entity, addresses.ENTITY.size or 0x800)
+    bit = 1 << (mem.u16(addresses.PLAYER_ENTITY + addresses.ENTITY.HUNTER_INDEX) & 7)
+    main, sub = entity_bytes[addresses.ENTITY.MAIN_STATE], entity_bytes[addresses.ENTITY.SUB_STATE]
+    aware, dead = bool(entity_bytes[addresses.ENTITY.AWARE] & bit), main == DEAD
     combat = None
     try:
         address = block(mem)
     except ConnectionError:
         address = 0
-    watch, watch_count = a.MONSTER_WATCH, a.MONSTER_EVENTS.WATCH.count or 0
+    watch, watch_count = addresses.MONSTER_WATCH, addresses.MONSTER_EVENTS.WATCH.count or 0
     for index in range(watch_count if address else 0):
-        row = address + a.MONSTER_EVENTS.WATCH + index * (watch.size or 0)
+        row = address + addresses.MONSTER_EVENTS.WATCH + index * (watch.size or 0)
         if mem.u32(row + watch.ENTITY) == entity:
             combat = bool(mem.u8(row + watch.COMBAT))
     return State(
         aware,
         combat,
-        aware and not entity_bytes[a.ENTITY.COMBAT_MODE] and not dead,
+        aware and not entity_bytes[addresses.ENTITY.COMBAT_MODE] and not dead,
         dead,
-        bool(entity_bytes[a.ENTITY.SEVERED] & 1),
+        bool(entity_bytes[addresses.ENTITY.SEVERED] & 1),
         (main, sub),
-        entity_bytes[a.ENTITY.FLINCH_MASK],
-        struct.unpack_from("<H", entity_bytes, a.ENTITY.BROKEN)[0],
+        entity_bytes[addresses.ENTITY.FLINCH_MASK],
+        struct.unpack_from("<H", entity_bytes, addresses.ENTITY.BROKEN)[0],
     )
 
 
 def block(mem: Memory) -> int:
     """The MONSTER_EVENTS block, through the move player's block cli_bridge.lua published."""
-    moves = mem.u32(a.CLI_BRIDGE_BLOCK + a.CLI_BRIDGE.MOVE_STATE)
-    address = mem.u32(moves + a.MOVE_STATE.EVENTS) if moves else 0
+    moves = mem.u32(addresses.CLI_BRIDGE_BLOCK + addresses.CLI_BRIDGE.MOVE_STATE)
+    address = mem.u32(moves + addresses.MOVE_STATE.EVENTS) if moves else 0
     if not address:
         raise ConnectionError("no monster-event block: cold boot the framework and the bridge")
     return address
@@ -121,9 +121,9 @@ def read(
 ) -> tuple[int, list[Event]]:
     """HEAD and the records from `since` (default: as far back as the ring holds) to it."""
     address = block(mem) if address is None else address
-    head = mem.u32(address + a.MONSTER_EVENTS.HEAD)
-    ring = a.MONSTER_EVENTS.RING
-    capacity, size = ring.count or 0, a.MONSTER_EVENT.size or 0
+    head = mem.u32(address + addresses.MONSTER_EVENTS.HEAD)
+    ring = addresses.MONSTER_EVENTS.RING
+    capacity, size = ring.count or 0, addresses.MONSTER_EVENT.size or 0
     first = max(head - capacity, 0 if since is None else since)
     out = [
         unpack(mem.read(address + ring + (index % capacity) * size, size))

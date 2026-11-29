@@ -10,9 +10,7 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import files, inject
-from .. import hitbox as hb
-from .. import hitzone as hz
+from .. import files, hitbox, hitzone, inject
 from ..memory import Image, Space
 
 if TYPE_CHECKING:
@@ -44,9 +42,9 @@ def register(sub: Subparsers) -> None:
     parser.set_defaults(run=place)
 
 
-def _roundtrip(volume: hz.HitVolume) -> bool:
+def _roundtrip(volume: hitzone.HitVolume) -> bool:
     """Every byte of the record is a known field: rewriting them all rebuilds it."""
-    copy = hz.HitVolume(Image(bytes(hz.STRIDE), 0), 0)
+    copy = hitzone.HitVolume(Image(bytes(hitzone.STRIDE), 0), 0)
     for name in ("bone", "shape", "row", "part", "flags", "radius", "offset", "far"):
         setattr(copy, name, getattr(volume, name))
     return copy.raw == volume.raw
@@ -61,35 +59,37 @@ def hitzones(args: argparse.Namespace) -> int:
         print("em   hurtbox sets  own set          recs  grids")
         for species in files.EM_SPECIES:
             ovl = game.species_overlay(species)
-            own = hz.own_set(Space([task, ovl]), ovl, species)
-            hzs = hz.species_hitzones(task, species)
-            where = f"0x{own.va:08X}  {len(own.volumes):4d}" if own else "-" + " " * 15
-            hurt = sum(volume_set.kind == hz.HURTBOX for volume_set in hz.find_sets(ovl))
+            own = hitzone.own_set(Space([task, ovl]), ovl, species)
+            hzs = hitzone.species_hitzones(task, species)
+            where = f"0x{own.address:08X}  {len(own.volumes):4d}" if own else "-" + " " * 15
+            hurt = sum(volume_set.kind == hitzone.HURTBOX for volume_set in hitzone.find_sets(ovl))
             print(f"em{species:<3d} {hurt:4d}  {where}  {len(hzs.states) if hzs else 0}")
         return 0
-    species = args.species if args.species in files.EM_SPECIES else hz.owner(game, args.species)
+    species = (
+        args.species if args.species in files.EM_SPECIES else hitzone.owner(game, args.species)
+    )
     ovl = game.species_overlay(species)
-    mem = hz.space(game, species)
-    owners = hz.species_sets(mem, ovl)
-    own = hz.own_set(mem, ovl, args.species)
-    print(f"species {args.species} in {ovl.name}; walks {f'0x{own.va:08X}' if own else '-'}")
-    for volume_set in hz.find_sets(ovl):
-        if volume_set.kind == hz.UNKNOWN:
+    mem = hitzone.space(game, species)
+    owners = hitzone.species_sets(mem, ovl)
+    own = hitzone.own_set(mem, ovl, args.species)
+    print(f"species {args.species} in {ovl.name}; walks {f'0x{own.address:08X}' if own else '-'}")
+    for volume_set in hitzone.find_sets(ovl):
+        if volume_set.kind == hitzone.UNKNOWN:
             continue
         caps = sum(volume.capsule for volume in volume_set.volumes)
-        who = f"  <- species {owners[volume_set.va]}" if volume_set.va in owners else ""
+        who = f"  <- species {owners[volume_set.address]}" if volume_set.address in owners else ""
         print(
-            f"  0x{volume_set.va:08X}  {volume_set.kind:<8} {len(volume_set.volumes):3d} recs "
+            f"  0x{volume_set.address:08X}  {volume_set.kind:<8} {len(volume_set.volumes):3d} recs "
             f"({caps} capsule)"
             f"  bones {len(volume_set.bones):2d}  parts {volume_set.parts}  rows "
             f"{volume_set.rows}{who}"
         )
-    hzs = hz.species_hitzones(mem, args.species)
+    hzs = hitzone.species_hitzones(mem, args.species)
     if not hzs:
         print("no hitzone grids")
         return 0
     print(f"\n{len(hzs.states)} grid(s) at 0x{hzs.states_va:08X}")
-    print("  row  " + " ".join(f"{column:>7}" for column in hz.COLUMNS))
+    print("  row  " + " ".join(f"{column:>7}" for column in hitzone.COLUMNS))
     for state_index, grid in enumerate(hzs.states):
         print(f"  -- state {state_index}  (0x{grid.base:08X})")
         for row_index, values in enumerate(grid.rows):
@@ -102,24 +102,24 @@ def _verify_hitzones(game: files.Extracted) -> int:
     task = game.overlay(files.GAME_TASK)
     for species in files.EM_SPECIES:
         ovl = game.species_overlay(species)
-        sets = hz.find_sets(ovl)
-        hurt = [volume_set for volume_set in sets if volume_set.kind == hz.HURTBOX]
+        sets = hitzone.find_sets(ovl)
+        hurt = [volume_set for volume_set in sets if volume_set.kind == hitzone.HURTBOX]
         shape = all(
-            volume.row <= hz.MAX_ROW and volume.part & hz.PART_MASK == volume.part
+            volume.row <= hitzone.MAX_ROW and volume.part & hitzone.PART_MASK == volume.part
             for volume_set in hurt
             for volume in volume_set.volumes
         )
         rebuilt = all(_roundtrip(volume) for volume_set in sets for volume in volume_set.volumes)
-        own = hz.own_set(Space([task, ovl]), ovl, species)
+        own = hitzone.own_set(Space([task, ovl]), ovl, species)
         ok = bool(hurt) and shape and rebuilt and own is not None
         bad += not ok
-        found = own is not None and own.va in {volume_set.va for volume_set in sets}
+        found = own is not None and own.address in {volume_set.address for volume_set in sets}
         print(
             f"  em{species:<3d} {len(hurt)} hurtbox set(s)  own "
-            f"{f'0x{own.va:08X} {len(own.volumes):3d} recs' if own else 'NONE'}"
+            f"{f'0x{own.address:08X} {len(own.volumes):3d} recs' if own else 'NONE'}"
             f"{'' if found else ' (not found by shape)'}  {'ok' if ok else 'FAILED'}"
         )
-    grids = hz.all_hitzones(task)
+    grids = hitzone.all_hitzones(task)
     blocks = [grid for grid_set in grids.values() for grid in grid_set.states]
     pads = all(not any(grid.pad) for grid in blocks)
     bad += not pads
@@ -135,7 +135,7 @@ def hitboxes(args: argparse.Namespace) -> int:
     if args.species is None:
         print("em   tables  attacks  sets  volumes")
         for species in files.EM_SPECIES:
-            tables = hb.tables(game.species_overlay(species))
+            tables = hitbox.tables(game.species_overlay(species))
             sets = [volume for table in tables for volume in table.volumes]
             print(
                 f"em{species:<3d} {len(tables):5d}  "
@@ -144,11 +144,11 @@ def hitboxes(args: argparse.Namespace) -> int:
             )
         return 0
     ovl = game.species_overlay(args.species)
-    tables = hb.tables(ovl)
+    tables = hitbox.tables(ovl)
     if not tables:
         print(f"{ovl.name}: no attack table, the overlay never calls the setter")
         return 0
-    primary = hb.primary_table(tables)
+    primary = hitbox.primary_table(tables)
     for table in tables:
         volume_table = f"0x{table.volume_table:08X}" if table.volume_table else "-"
         print(
@@ -180,8 +180,8 @@ def _verify_hitboxes(game: files.Extracted) -> int:
     bad = 0
     for species in files.EM_SPECIES:
         ovl = game.species_overlay(species)
-        calls = hb.setter_calls(ovl)
-        tables = hb.tables(ovl)
+        calls = hitbox.setter_calls(ovl)
+        tables = hitbox.tables(ovl)
         sets = [volume for table in tables for volume in table.volumes]
         rebuilt = all(_roundtrip(x) for volume_set in sets for x in volume_set.volumes)
         ok = rebuilt and (not calls or (bool(tables) and all(table.volumes for table in tables)))

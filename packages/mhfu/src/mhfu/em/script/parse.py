@@ -377,7 +377,7 @@ class _Reader:
                         f"{opcode.name} is an instruction: nothing goes under it",
                     )
                 words = line.words[1:]
-                first = _number(str(words[0])) if words and opcode.by else None
+                first = _number(str(words[0])) if words and opcode.sub_layouts else None
                 layout = operands(opcode.layout(first) if first is not None else opcode.args)
                 out.append(ir.Insn(opcode, self.bind(line, opcode.name, layout, words, opcode)))
                 last = None
@@ -388,7 +388,7 @@ class _Reader:
         if block is None:
             known = "belongs to no block here" if name in _ARMS else "is no instruction"
             raise _error_at(line.first, f"{name} {known}")
-        opcode = block.op
+        opcode = block.opcode
         marks = _MARKERS[opcode.shape]
         subs = [sub for sub, mark_name in marks.items() if mark_name == name]
         if not subs:
@@ -448,7 +448,7 @@ class _Reader:
 
     def names(self) -> None:
         """Every name a list entry or label uses must be an item or a data label."""
-        for tok in sorted(self.used, key=lambda t: (t.line or 0, t.column or 0)):
+        for tok in sorted(self.used, key=lambda token: (token.line or 0, token.column or 0)):
             if str(tok) not in self.named:
                 raise _error_at(tok, f"nothing is named {tok}")
 
@@ -458,8 +458,13 @@ class _Reader:
 
 def _key(node: ir.Node) -> Hashable:
     if isinstance(node, ir.Insn):
-        return "insn", node.op.code, frozenset(node.args.items())
-    return "block", node.op.code, frozenset(node.args.items()), tuple(arm.sub for arm in node.arms)
+        return "insn", node.opcode.code, frozenset(node.args.items())
+    return (
+        "block",
+        node.opcode.code,
+        frozenset(node.args.items()),
+        tuple(arm.sub for arm in node.arms),
+    )
 
 
 def _opcodes(
@@ -489,12 +494,12 @@ class _Native:
                 same = next((blob for blob in blobs if blob.data == item.data), None)
                 if same is not None:
                     blobs.remove(same)
-                    item.va = same.va
+                    item.address = same.address
                 continue
             old = named.get((type(item), item.name))
             if old is None:
                 continue
-            item.va = old.va
+            item.address = old.address
             if isinstance(item, ir.Routine) and isinstance(old, ir.Routine):
                 self.align(item.body, old.body)
 
@@ -518,8 +523,8 @@ class _Native:
                 ]
                 same = SequenceMatcher(
                     None,
-                    [block.op.code for block in new_blocks],
-                    [block.op.code for block in old_blocks],
+                    [block.opcode.code for block in new_blocks],
+                    [block.opcode.code for block in old_blocks],
                     autojunk=False,
                 )
                 for block_match in same.get_matching_blocks():
@@ -532,8 +537,8 @@ class _Native:
         if isinstance(new_node, ir.Insn) and isinstance(old_node, ir.Insn):
             new_node.id, new_node.pc = old_node.id, old_node.pc
         elif isinstance(new_node, ir.Block) and isinstance(old_node, ir.Block):
-            if (new_node.op.code, new_node.args) == (
-                old_node.op.code,
+            if (new_node.opcode.code, new_node.args) == (
+                old_node.opcode.code,
                 old_node.args,
             ):  # not a changed opener
                 new_node.id, new_node.pc, new_node.close = old_node.id, old_node.pc, old_node.close

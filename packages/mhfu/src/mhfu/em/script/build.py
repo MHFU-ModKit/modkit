@@ -106,7 +106,7 @@ def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> 
     out = []
     for routine in (routine for routine in program.routines() if routine.name in touched):
         for node in ir.walk(routine.body):
-            if not (isinstance(node, ir.Insn) and node.pc is None and node.op.name == "enter"):
+            if not (isinstance(node, ir.Insn) and node.pc is None and node.opcode.name == "enter"):
                 continue
             main, sub = node.args.get("main"), node.args.get("sub")
             if not (isinstance(main, int) and isinstance(sub, int)):

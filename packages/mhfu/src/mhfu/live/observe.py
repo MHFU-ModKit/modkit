@@ -37,8 +37,7 @@ from typing import Any
 
 from ppsspp_debug import Disconnected, FrameStats, Hit, SyncStream
 
-from .. import addresses as a
-from .. import symbols
+from .. import addresses, symbols
 from ..em.abi import Engine
 from ..entries import input_action
 from ..mips import Code
@@ -64,7 +63,7 @@ def outbound(code: Code) -> dict[int, tuple[int, ...]]:
             sites.setdefault(call.target, []).append(call.site)
     return {
         target: tuple(site_list)
-        for target, site_list in sorted(sites.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        for target, site_list in sorted(sites.items(), key=lambda entry: (-len(entry[1]), entry[0]))
     }
 
 
@@ -78,7 +77,7 @@ def indirect(code: Code) -> dict[int, str]:
 
 
 def _pair_ref(entity: int) -> str:
-    return f"{{[{entity + a.ENTITY.MAIN_STATE:#x},2]}}"
+    return f"{{[{entity + addresses.ENTITY.MAIN_STATE:#x},2]}}"
 
 
 def log_format(entity: int, register: str | None = None) -> str:
@@ -100,12 +99,12 @@ def _unpair(word: int) -> Pair:
 @dataclass(frozen=True)
 class Call:
     """A logged call: `site` is the `jal` ($ra - 8) or the register call, `pair` the monster's
-    at entry, `t` the emulated microseconds since its run began."""
+    at entry, `time` the emulated microseconds since its run began."""
 
     callee: int
     site: int
     pair: Pair
-    t: int
+    time: int
     args: tuple[int, int, int, int]
 
 
@@ -135,7 +134,7 @@ class Write:
     pc: int
     function: int | None
     pair: Pair
-    t: int
+    time: int
 
 
 def parse_write(
@@ -153,7 +152,7 @@ def parse_write(
 class Transition:
     """SET_AI_STATE on the monster: the pair it left and the one it entered."""
 
-    t: int
+    time: int
     before: Pair
     after: Pair
     site: int
@@ -162,17 +161,17 @@ class Transition:
     def from_call(cls, call: Call) -> Transition:
         """The transition a traced call records."""
         _, main, sub, _ = call.args
-        return cls(call.t, call.pair, (main & 0xFF, sub & 0xFF), call.site)
+        return cls(call.time, call.pair, (main & 0xFF, sub & 0xFF), call.site)
 
 
 @dataclass(frozen=True)
 class Snapshot:
-    t: int
+    time: int
     data: bytes
 
     @property
     def pair(self) -> Pair:
-        return self.data[a.ENTITY.MAIN_STATE], self.data[a.ENTITY.SUB_STATE]
+        return self.data[addresses.ENTITY.MAIN_STATE], self.data[addresses.ENTITY.SUB_STATE]
 
 
 @dataclass(frozen=True)
@@ -190,7 +189,7 @@ class Change:
 @cache
 def _fields() -> tuple[tuple[str, int, struct.Struct], ...]:
     out = []
-    for entity_field in a.ENTITY.fields.values():
+    for entity_field in addresses.ENTITY.fields.values():
         fmt = layout(entity_field.type)
         if fmt is not None and entity_field + fmt.size <= SNAPSHOT_SIZE:
             out.append((entity_field.name, int(entity_field), fmt))
@@ -221,7 +220,7 @@ def diff(before: bytes, after: bytes, churn: Collection[int] = ()) -> list[Chang
         noisy = not set(churn).isdisjoint(range(word, word + 4))
         x, y = _value(_U32, before, word), _value(_U32, after, word)
         out.append(Change(f"+0x{word:03X}", word, x, y, noisy))
-    return sorted(out, key=lambda c: c.offset)
+    return sorted(out, key=lambda change: change.offset)
 
 
 def churn(snapshots: Sequence[Snapshot]) -> frozenset[int]:
@@ -284,13 +283,13 @@ class Run:
         transition."""
         if not self.snapshots:
             return []
-        end = self.snapshots[-1].t
-        out, pair, since = [], self.snapshots[0].pair, self.snapshots[0].t
-        for transition in sorted(self.transitions, key=lambda x: x.t):
-            if transition.t > end:
+        end = self.snapshots[-1].time
+        out, pair, since = [], self.snapshots[0].pair, self.snapshots[0].time
+        for transition in sorted(self.transitions, key=lambda x: x.time):
+            if transition.time > end:
                 break
-            out.append((pair, since, transition.t))
-            pair, since = transition.after, transition.t
+            out.append((pair, since, transition.time))
+            pair, since = transition.after, transition.time
         out.append((pair, since, end))
         return out
 
@@ -345,13 +344,13 @@ class Observer:
     def __init__(self, session: Session, engine: Engine, species: int) -> None:
         if species not in engine.owners:
             raise ValueError(f"no entity vtable for em{species}")
-        self.s, self.engine, self.species = session, engine, species
+        self.session, self.engine, self.species = session, engine, species
         self.code = engine.codes[species]
         self.callees = outbound(self.code)
         """Callee -> its call sites in the overlay."""
         self.indirect = indirect(self.code)
         """Register-call site in the overlay -> its register."""
-        self.vtable = engine.owners[species].vtable.va
+        self.vtable = engine.owners[species].vtable.address
         self._zones: dict[str, Code] = {}
 
     @property
@@ -381,19 +380,19 @@ class Observer:
         """Registry entities of this species, by vtable."""
         return [
             entity.base
-            for entity in self.s.game.monsters().values()
+            for entity in self.session.game.monsters().values()
             if entity.vtable == self.vtable
         ]
 
     def check_loaded(self, count: int = 8) -> None:
         """Raise unless the overlay in memory is this species': its AI step must match."""
-        step = self.engine.eboot.u32(self.vtable + a.MONSTER_VTABLE.AI_STEP)
-        live = [instruction.encoding for instruction in self.s.client.disasm(step, count)]
+        step = self.engine.eboot.u32(self.vtable + addresses.MONSTER_VTABLE.AI_STEP)
+        live = [instruction.encoding for instruction in self.session.client.disasm(step, count)]
         if live != [self.code.instruction_at(step + 4 * index).getRaw() for index in range(count)]:
             raise ValueError(f"em{self.species} is not the overlay loaded")
 
     def usec(self) -> int:
-        return self.s.client.evaluate("usec")
+        return self.session.client.evaluate("usec")
 
     def run(
         self,
@@ -423,7 +422,7 @@ class Observer:
         writes = tuple((int(offset), int(size)) for offset, size in writes)
         if overlap := set(targets) & set(holders):
             raise ValueError(f"traced both as callee and engine function: {sorted(overlap)}")
-        client = self.s.client
+        client = self.session.client
         if state is not None:
             client.load_state(state)
         self.check_loaded()
@@ -463,7 +462,7 @@ class Observer:
             return Snapshot((self.usec() - start) % WRAP, data)
 
         fmt = log_format(entity)
-        calls = take(run.calls, lambda c: c)
+        calls = take(run.calls, lambda call: call)
         wanted = [_Trace(calls, run.targets, condition=self.condition, log_format=fmt)]
         for reg, sites in _by_value({site: self.indirect[site] for site in run.indirect}).items():
             wanted.append(_Trace(calls, sites, log_format=log_format(entity, reg)))
@@ -474,7 +473,9 @@ class Observer:
         if marks:
             marked = take(run.transitions, Transition.from_call)
             condition = f"a0 == {entity:#x}"
-            wanted.append(_Trace(marked, (a.SET_AI_STATE,), condition=condition, log_format=fmt))
+            wanted.append(
+                _Trace(marked, (addresses.SET_AI_STATE,), condition=condition, log_format=fmt)
+            )
         streams: list[SyncStream[Hit]] = []
         # the traces end before their readers do, so the hits queued by then are all taken
         with ExitStack() as readers, ExitStack() as traces:
@@ -497,25 +498,29 @@ class Observer:
                 f"on 0x{entity:08X}, {seconds:g} emulated s"
             )
             run.snapshots.append(snap())
-            next_snap = next_stats = self.s.now()
+            next_snap = next_stats = self.session.now()
             while (self.usec() - start) % WRAP < seconds * 1e6:
-                now = self.s.now()
+                now = self.session.now()
                 if now >= next_stats:
                     run.stats.append(client.frame_stats())
                     next_stats = now + 1.0
                 if rate and now >= next_snap:
                     run.snapshots.append(snap())
                     next_snap = now + 1 / rate
-                self.s.sleep(min(0.25, 1 / rate) if rate else 0.25)
+                self.session.sleep(min(0.25, 1 / rate) if rate else 0.25)
             last = snap()
             run.snapshots.append(last)
-            run.seconds = last.t / 1e6
-            self.s.sleep(DRAIN)  # the log of the calls before `last` is still on its way
+            run.seconds = last.time / 1e6
+            self.session.sleep(DRAIN)  # the log of the calls before `last` is still on its way
             traces.close()
         run.dropped = sum(stream.dropped for stream in streams)
-        run.calls = [recorded_call for recorded_call in run.calls if recorded_call.t <= last.t]
-        run.writes = [write for write in run.writes if write.t <= last.t]
-        run.transitions = [transition for transition in run.transitions if transition.t <= last.t]
+        run.calls = [
+            recorded_call for recorded_call in run.calls if recorded_call.time <= last.time
+        ]
+        run.writes = [write for write in run.writes if write.time <= last.time]
+        run.transitions = [
+            transition for transition in run.transitions if transition.time <= last.time
+        ]
         return run
 
 
@@ -576,7 +581,7 @@ def batches(targets: Sequence[int], budget: int | None) -> list[tuple[int, ...]]
 
 @dataclass(frozen=True)
 class Callee:
-    va: int
+    address: int
     count: int
     per_entry: float
     sites: dict[int, int]
@@ -584,7 +589,7 @@ class Callee:
 
     @property
     def name(self) -> str | None:
-        return symbols.name(self.va)
+        return symbols.name(self.address)
 
 
 @dataclass(frozen=True)
@@ -632,7 +637,7 @@ def by_pair(runs: Sequence[Run]) -> list[PairCalls]:
                     dict(a1),
                 )
             )
-        callees.sort(key=lambda c: (-c.count, c.va))
+        callees.sort(key=lambda callee: (-callee.count, callee.address))
         total = sum(entries[run_index, pair] for run_index in range(len(runs)))
         out.append(PairCalls(pair, total, seconds[pair], tuple(callees)))
     return out
@@ -644,7 +649,7 @@ def _pair(pair: Pair) -> str:
 
 def _counts(counter: dict[int, int], limit: int, small: bool = False) -> str:
     """`value:count`, the most counted first; `small` values in decimal, as action ids are."""
-    top = sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
+    top = sorted(counter.items(), key=lambda entry: (-entry[1], entry[0]))
 
     def show(callee: int) -> str:
         if not small:
@@ -676,7 +681,7 @@ def report(runs: Sequence[Run], *, sites: int = 3, a1_limit: int = 6) -> str:
                 f"  a1 {_counts(callee.a1, a1_limit, True)}" if len(callee.a1) <= a1_limit else ""
             )
             lines.append(
-                f"  {callee.va:08X} {callee.count:6} {callee.per_entry:8.1f}/entry  "
+                f"  {callee.address:08X} {callee.count:6} {callee.per_entry:8.1f}/entry  "
                 f"{callee.name or '-'}"
                 f"  at {_counts(callee.sites, sites)}{a1_counts}"
             )
@@ -739,7 +744,7 @@ def changes_report(changes: Sequence[PairChange]) -> str:
         noisy = [change.name for change in pair_change.changes if change.churn]
         head = (
             f"{_pair(pair_change.before.pair)} -> {_pair(pair_change.after.pair)} at "
-            f"{pair_change.after.t / 1e6:.2f} s"
+            f"{pair_change.after.time / 1e6:.2f} s"
         )
         lines.append(head)
         lines.extend(
@@ -752,24 +757,26 @@ def changes_report(changes: Sequence[PairChange]) -> str:
 
 # --- a big monster's path, one AI frame at a time ---
 
-_STUCK_WORD = a.ENTITY.STUCK_WALL & ~3
-_PHASE = a.ENTITY.CLIP_BLOCKS + a.CLIP_BLOCK.PHASE
-_SPEED = a.ENTITY.CLIP_BLOCKS + a.CLIP_BLOCK.SPEED
+_STUCK_WORD = addresses.ENTITY.STUCK_WALL & ~3
+_PHASE = addresses.ENTITY.CLIP_BLOCKS + addresses.CLIP_BLOCK.PHASE
+_SPEED = addresses.ENTITY.CLIP_BLOCKS + addresses.CLIP_BLOCK.SPEED
 _FRAME_REFS = (
-    (a.ENTITY.MAIN_STATE, 2),
-    (a.ENTITY.POSITION, 4),
-    (a.ENTITY.POSITION + 4, 4),
-    (a.ENTITY.POSITION + 8, 4),
-    (a.ENTITY.YAW, 2),
-    (a.ENTITY.WALL_SECTORS, 4),
+    (addresses.ENTITY.MAIN_STATE, 2),
+    (addresses.ENTITY.POSITION, 4),
+    (addresses.ENTITY.POSITION + 4, 4),
+    (addresses.ENTITY.POSITION + 8, 4),
+    (addresses.ENTITY.YAW, 2),
+    (addresses.ENTITY.WALL_SECTORS, 4),
     (_STUCK_WORD, 4),
     (_PHASE, 4),
     (_SPEED, 4),
-    (a.ENTITY.ANIM_INPUT, 2),
-    (a.ENTITY.RENDER_SCALE, 4),
+    (addresses.ENTITY.ANIM_INPUT, 2),
+    (addresses.ENTITY.RENDER_SCALE, 4),
 )
 FRAME_FIELDS: tuple[str, ...] = ("t", "main", "sub", "x", "y", "z", "yaw", "walls", "stuck")
 FRAME_FIELDS += ("clip", "speed", "entry", "scale")
+_FRAME_ATTRIBUTES = {"t": "time"}
+"""Columns named apart from their `Frame` field: files already written keep the short name."""
 
 
 def _f32(word: int) -> float:
@@ -781,7 +788,7 @@ class Frame:
     """A big monster as MONSTER_STEP calls its AI step: the position, walls and clip the frame
     before left, which is what a step running there reads."""
 
-    t: float
+    time: float
     """Emulated seconds since the first frame."""
     main: int
     sub: int
@@ -812,7 +819,7 @@ def parse_frame(hit: Hit, start: int) -> Frame | None:
         )
     except ValueError:
         return None
-    shift = 8 * (a.ENTITY.STUCK_WALL - _STUCK_WORD)
+    shift = 8 * (addresses.ENTITY.STUCK_WALL - _STUCK_WORD)
     main, sub = _unpair(pair)
     return Frame(
         ((usec - start) % WRAP) / 1e6,
@@ -838,9 +845,9 @@ def track(session: Session, entity: int, seconds: float) -> list[Frame]:
     start = session.client.evaluate("usec")
     condition = f"s2 == {entity:#x}"
     with session.client.trace(
-        [a.MONSTER_AI_STEP_CALL], condition=condition, log_format=frame_format(entity)
+        [addresses.MONSTER_AI_STEP_CALL], condition=condition, log_format=frame_format(entity)
     ) as hits:
-        while not out or out[-1].t < seconds:
+        while not out or out[-1].time < seconds:
             try:
                 hit = hits.next(DRAIN)
             except (TimeoutError, Disconnected):
@@ -901,7 +908,9 @@ def write_frames(frames: Iterable[Frame], path: Path) -> None:
         out = csv.writer(handle)
         out.writerow(FRAME_FIELDS)
         for frame in frames:
-            out.writerow([getattr(frame, name) for name in FRAME_FIELDS])
+            out.writerow(
+                [getattr(frame, _FRAME_ATTRIBUTES.get(name, name)) for name in FRAME_FIELDS]
+            )
 
 
 def read_frames(path: Path) -> list[Frame]:

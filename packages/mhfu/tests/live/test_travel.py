@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import travel
 
-PLAYER_AT = a.PLAYER_ENTITY + a.ENTITY.TRANSLATION
+PLAYER_AT = addresses.PLAYER_ENTITY + addresses.ENTITY.TRANSLATION
 HALL = (4322.0, 5698.0)
 
 
@@ -12,17 +12,19 @@ class Menu:
     """The destination list at the house exit: triangle opens it, cross on a row that is not
     greyed goes there. `scene` is the value it shows; the first `swallow` crosses are lost."""
 
-    def __init__(self, fake, scene=a.SCENE_TRAVEL_MENU, greyed=(), swallow=0):
+    def __init__(self, fake, scene=addresses.SCENE_TRAVEL_MENU, greyed=(), swallow=0):
         self.fake, self.scene, self.greyed, self.swallow = fake, scene, greyed, swallow
         self.open, self.row, self.went = False, 0, None
-        fake.poke("I", a.PLAYER_ENTITY + a.ENTITY.VTABLE, a.PLAYER_ENTITY_VTABLE)
+        fake.poke(
+            "I", addresses.PLAYER_ENTITY + addresses.ENTITY.VTABLE, addresses.PLAYER_ENTITY_VTABLE
+        )
         fake.poke("3f", PLAYER_AT, 2360.0, 0.0, 1200.0)
-        fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)
+        fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_ROAM)
         fake.on_press.append(self.press)
 
     def show(self, open):
         self.open = open
-        self.fake.poke("I", a.SCENE_OBJECT, self.scene if open else a.SCENE_ROAM)
+        self.fake.poke("I", addresses.SCENE_OBJECT, self.scene if open else addresses.SCENE_ROAM)
 
     def press(self, button):
         if button == "triangle" and not self.open:
@@ -40,7 +42,7 @@ class Menu:
             self.went = travel.DESTINATIONS[self.row]
             self.show(False)
             self.fake.poke("3f", PLAYER_AT, HALL[0], 0.0, HALL[1])
-        self.fake.poke("B", a.TRAVEL_CURSOR, self.row)
+        self.fake.poke("B", addresses.TRAVEL_CURSOR, self.row)
 
 
 def test_travel_to(live_session, fake):
@@ -58,18 +60,18 @@ def test_greyed_row(live_session, fake):
 
 
 def test_a_lost_cross_goes_to_the_right_row(live_session, fake):
-    menu = Menu(fake, scene=a.SCENE_PROMPT + 0x100, swallow=1)  # a pool value this visit
+    menu = Menu(fake, scene=addresses.SCENE_PROMPT + 0x100, swallow=1)  # a pool value this visit
     assert travel.travel_to(live_session, "farm")
     assert menu.went == "farm"
 
 
 def test_no_menu_out_of_a_zone(live_session, fake):
-    fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)
+    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_ROAM)
     with pytest.raises(RuntimeError, match="exit zone"):
         travel.travel_to(live_session, "farm")
 
 
 def test_no_arrival(live_session, fake):
     menu = Menu(fake)
-    fake.on_press.append(lambda b: menu.went and fake.poke("3f", PLAYER_AT, 2360.0, 0.0, 1200.0))
+    fake.on_press.append(lambda _: menu.went and fake.poke("3f", PLAYER_AT, 2360.0, 0.0, 1200.0))
     assert not travel.travel_to(live_session, "farm", timeout=5)

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 from PIL import Image, ImageDraw, ImageFont
 from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
 
-from .. import addresses as a
+from .. import addresses
 from ..memory import Unmapped
 from ..stage import Floor, map_manager
 from ..structs import DRAW_GATE, BigMonster, Player
@@ -76,7 +76,7 @@ def running(launcher: Launcher) -> bool:
 
 def state_file(slot: int, lane: int) -> Path:
     """Savestate slot `slot` on a lane's memory stick (the PPSSPP menu numbers it slot + 1)."""
-    return Lane(lane).stick / "PPSSPP_STATE" / f"{a.GAME_ID}_{GAME_VERSION}_{slot}.ppst"
+    return Lane(lane).stick / "PPSSPP_STATE" / f"{addresses.GAME_ID}_{GAME_VERSION}_{slot}.ppst"
 
 
 def floor(session: Session) -> Floor:
@@ -127,7 +127,7 @@ def _first(session: Session, monster: BigMonster | None) -> BigMonster:
 @dataclass(frozen=True)
 class Summoned:
     monster: BigMonster
-    at: Vec3
+    position: Vec3
     distance: float
     """From the player, in x and z."""
     drawn: bool
@@ -266,7 +266,7 @@ class Rig:
     """
 
     def __init__(self, session: Session, launcher: Launcher | None = None) -> None:
-        self.s = session
+        self.session = session
         self.launcher = launcher or Launcher.from_env()
         self.guards: list[survival.Guard] = []
         self.fast = False
@@ -295,9 +295,9 @@ class Rig:
         if quest is not None:
             rig = cls(Session.launch(launcher, cold=True, stop_on_exit=stop_on_exit), launcher)
             try:
-                with boot.fast_forward(rig.s, fast):
-                    boot.to_village(rig.s)
-                    quests.take(rig.s, rank, quest, log=log)
+                with boot.fast_forward(rig.session, fast):
+                    boot.to_village(rig.session)
+                    quests.take(rig.session, rank, quest, log=log)
             except BaseException:
                 rig.close()
                 raise
@@ -311,7 +311,7 @@ class Rig:
                 rig.load(path)
                 return rig
             except (DebuggerError, TimeoutError):
-                rig.s.close()
+                rig.session.close()
         session = Session.launch(launcher, state=path, stop_on_exit=stop_on_exit)
         try:
             session.wait(lambda: _paused(session), 10.0, "the CPU to stop")
@@ -344,22 +344,24 @@ class Rig:
 
     def load(self, state: int | str | Path) -> None:
         """Load a savestate into the running game; a framework plugin stops until a cold boot."""
-        self.s.client.load_state(self.state_path(self.launcher, state))
-        self.s.wait(lambda: self.s.game.player.loaded, 10.0, "the player after the load")
+        self.session.client.load_state(self.state_path(self.launcher, state))
+        self.session.wait(
+            lambda: self.session.game.player.loaded, 10.0, "the player after the load"
+        )
 
     def save(self, state: int | str | Path) -> Path:
         path = self.state_path(self.launcher, state)
-        self.s.client.save_state(path)
+        self.session.client.save_state(path)
         return path
 
     def speed(self, *, fast: bool = False) -> bool:
         """Fast-forward, or the game's own rate; False on a PPSSPP that cannot."""
-        done = boot.set_fast(self.s, fast)
+        done = boot.set_fast(self.session, fast)
         self.fast = fast and done
         return done
 
     def teleport(self, x: float, z: float, near: float | None = None) -> Vec3:
-        return teleport(self.s, x, z, near)
+        return teleport(self.session, x, z, near)
 
     def summon(
         self,
@@ -368,10 +370,10 @@ class Rig:
         distance: float = SUMMON_DISTANCE,
         bearing: float | None = None,
     ) -> Summoned:
-        return summon(self.s, monster, distance=distance, bearing=bearing)
+        return summon(self.session, monster, distance=distance, bearing=bearing)
 
     def hold(self, monster: BigMonster | None = None) -> BigMonster:
-        return hold(self.s, monster)
+        return hold(self.session, monster)
 
     def aim(
         self,
@@ -381,13 +383,13 @@ class Rig:
         distance: float = AIM_DISTANCE,
         turn: bool = True,
     ) -> Vec3:
-        return aim(self.s, bone, monster, distance=distance, turn=turn)
+        return aim(self.session, bone, monster, distance=distance, turn=turn)
 
     def pin_hp(
         self, health: int | None = None, *, tick: float = 0.5, cull: bool = False
     ) -> survival.Guard:
         """`pin_hp`, stopped with the rig if it is still running."""
-        guard = pin_hp(self.s, health, tick=tick, cull=cull)
+        guard = pin_hp(self.session, health, tick=tick, cull=cull)
         self.guards.append(guard)
         return guard
 
@@ -396,8 +398,8 @@ class Rig:
             guard.__exit__(None, None, None)
         if self.fast:
             with suppress(Disconnected):
-                boot.set_fast(self.s, False)
-        self.s.close()
+                boot.set_fast(self.session, False)
+        self.session.close()
 
     def __enter__(self) -> Rig:
         return self
@@ -414,7 +416,7 @@ class Rig:
         """`route.goto`: the hunter on the floor at `point`, one area change away at most."""
         from . import route
 
-        return route.goto(self.s, point, plan, log)
+        return route.goto(self.session, point, plan, log)
 
     def walk(
         self, point: Point, plan: route.Map, climbs: Sequence[Point] = (), log: Log | None = None
@@ -422,10 +424,10 @@ class Rig:
         """`route.walk`: walked to `point`, exit to exit, taking the ledges in `climbs`."""
         from . import route
 
-        return route.walk(self.s, point, plan, climbs, log=log)
+        return route.walk(self.session, point, plan, climbs, log=log)
 
     def shot(self, path: str | Path, scale: int = 1) -> Path:
-        return shot(self.s, path, scale)
+        return shot(self.session, path, scale)
 
     def film(
         self,
@@ -436,7 +438,7 @@ class Rig:
         scale: int = 1,
         columns: int = SHEET_COLUMNS,
     ) -> Film:
-        return film(self.s, folder, seconds, fps, scale=scale, columns=columns)
+        return film(self.session, folder, seconds, fps, scale=scale, columns=columns)
 
 
 def shot(session: Session, path: str | Path, scale: int = 1) -> Path:

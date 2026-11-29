@@ -6,8 +6,7 @@ import struct
 from dataclasses import replace
 
 import pytest
-from mhfu import addresses as a
-from mhfu import steering
+from mhfu import addresses, steering
 from mhfu.cli import main
 from mhfu.cli import moves as cli
 from mhfu.live import moves
@@ -16,32 +15,34 @@ from mhfu.live import moves
 def test_pack_follows_the_table() -> None:
     atk = (moves.Attack(6, 56, 80), moves.Attack(31, 90))
     raw = moves.Move(46, atk, back=(0, 2, 1), skip=True, part=1).pack()
-    assert a.MOVE.size and len(raw) == a.MOVE.size
-    assert struct.unpack_from("<HH", raw, a.MOVE.ENTRY) == (46, 0)
-    assert raw[a.MOVE.CARRIER_MAIN : a.MOVE.ATTACK_COUNT + 1] == bytes([0, 2, 0, 2, 1, 1, 1, 2])
-    assert struct.unpack_from("<8H", raw, a.MOVE.ATTACKS) == (56, 6, 80, 0, 90, 31, 0, 0)
+    assert addresses.MOVE.size and len(raw) == addresses.MOVE.size
+    assert struct.unpack_from("<HH", raw, addresses.MOVE.ENTRY) == (46, 0)
+    assert raw[addresses.MOVE.CARRIER_MAIN : addresses.MOVE.ATTACK_COUNT + 1] == bytes(
+        [0, 2, 0, 2, 1, 1, 1, 2]
+    )
+    assert struct.unpack_from("<8H", raw, addresses.MOVE.ATTACKS) == (56, 6, 80, 0, 90, 31, 0, 0)
 
 
 def test_no_back_pair_is_ff() -> None:
     raw = moves.Move(46).pack()
-    assert raw[a.MOVE.BACK_MAIN] == moves.NO_PAIR and raw[a.MOVE.HOST_ATTACKS] == 0
-    assert moves.Move(46, host_attacks=True).pack()[a.MOVE.HOST_ATTACKS] == 1
+    assert raw[addresses.MOVE.BACK_MAIN] == moves.NO_PAIR and raw[addresses.MOVE.HOST_ATTACKS] == 0
+    assert moves.Move(46, host_attacks=True).pack()[addresses.MOVE.HOST_ATTACKS] == 1
     raw = moves.Move(46, force=True).pack()
-    assert raw[a.MOVE.FORCE] == 1 and moves.Move.unpack(raw).force
+    assert raw[addresses.MOVE.FORCE] == 1 and moves.Move.unpack(raw).force
 
 
 def test_start_and_stop_round_trip() -> None:
     move = moves.Move(53, (moves.Attack(36, 56, 66),), start=24, stop=86, length=9)
     raw = move.pack()
-    assert struct.unpack_from("<HH", raw, a.MOVE.START) == (24, 86)
+    assert struct.unpack_from("<HH", raw, addresses.MOVE.START) == (24, 86)
     assert moves.Move.unpack(raw) == move
-    assert moves.Move(53).pack()[a.MOVE.START :] == bytes(4)
+    assert moves.Move(53).pack()[addresses.MOVE.START :] == bytes(4)
 
 
 def test_aim_out_round_trips() -> None:
     raw = moves.Move(53, aim_out=10).pack()
-    assert raw[a.MOVE.AIM_OUT] == 10 and moves.Move.unpack(raw).aim_out == 10
-    assert moves.Move(53).pack()[a.MOVE.AIM_OUT] == 0
+    assert raw[addresses.MOVE.AIM_OUT] == 10 and moves.Move.unpack(raw).aim_out == 10
+    assert moves.Move(53).pack()[addresses.MOVE.AIM_OUT] == 0
 
 
 def test_attack_word() -> None:
@@ -75,50 +76,74 @@ def test_steer_packs_as_the_spec():
         (0, 0x2000, 0xFFFF), "fixed", 64, -90.0, 30, True, 90.0, (0, 6, 1), (10, 40)
     )
     packed = steer.pack()
-    assert len(packed) == a.STEER_SPEC.size
+    assert len(packed) == addresses.STEER_SPEC.size
     turn, walls, rate, total, frames, dir_ = struct.unpack_from(
-        "<BBHiHH", packed, a.STEER_SPEC.STEER
+        "<BBHiHH", packed, addresses.STEER_SPEC.STEER
     )
     assert (turn, walls, rate, total, frames, dir_) == (3, 1, 64, -0x4000, 30, 0x4000)
-    assert struct.unpack_from("<HH", packed, a.STEER_SPEC.STEER + a.STEER_PARAMS.WIN_FROM) == (
+    assert struct.unpack_from(
+        "<HH", packed, addresses.STEER_SPEC.STEER + addresses.STEER_PARAMS.WIN_FROM
+    ) == (
         10,
         40,
     )
-    assert struct.unpack_from("<HBBB", packed, a.STEER_SPEC.KEY_COUNT) == (3, 0, 6, 1)
-    assert struct.unpack_from("<3H", packed, a.STEER_SPEC.KEYS) == (0, 0x2000, 0xFFFF)
+    assert struct.unpack_from("<HBBB", packed, addresses.STEER_SPEC.KEY_COUNT) == (3, 0, 6, 1)
+    assert struct.unpack_from("<3H", packed, addresses.STEER_SPEC.KEYS) == (0, 0x2000, 0xFFFF)
 
 
 def test_travel_and_lunge_pack_as_the_spec():
     lunge = moves.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
     packed = moves.Steer(travel=((0, 0), (-2.5, 40.25), (3, 100)), lunge=lunge).pack()
-    assert len(packed) == a.STEER_SPEC.size
-    assert struct.unpack_from("<H", packed, a.STEER_SPEC.SAMPLE_COUNT) == (3,)
-    assert struct.unpack_from("<6h", packed, a.STEER_SPEC.SAMPLES) == (0, 0, -10, 161, 12, 400)
-    assert packed[a.STEER_SPEC.SAMPLES + 12 :].count(0) == len(packed) - a.STEER_SPEC.SAMPLES - 12
-    assert struct.unpack_from("<HH", packed, a.STEER_SPEC.LUNGE + a.STEER_LUNGE.LO) == (0, 32)
-    assert struct.unpack_from("<ffff", packed, a.STEER_SPEC.LUNGE + a.STEER_LUNGE.NEAR) == (
+    assert len(packed) == addresses.STEER_SPEC.size
+    assert struct.unpack_from("<H", packed, addresses.STEER_SPEC.SAMPLE_COUNT) == (3,)
+    assert struct.unpack_from("<6h", packed, addresses.STEER_SPEC.SAMPLES) == (
+        0,
+        0,
+        -10,
+        161,
+        12,
+        400,
+    )
+    assert (
+        packed[addresses.STEER_SPEC.SAMPLES + 12 :].count(0)
+        == len(packed) - addresses.STEER_SPEC.SAMPLES - 12
+    )
+    assert struct.unpack_from(
+        "<HH", packed, addresses.STEER_SPEC.LUNGE + addresses.STEER_LUNGE.LO
+    ) == (0, 32)
+    assert struct.unpack_from(
+        "<ffff", packed, addresses.STEER_SPEC.LUNGE + addresses.STEER_LUNGE.NEAR
+    ) == (
         400.0,
         1800.0,
         -700.0,
         1800.0,
     )
     plain = moves.Steer().pack()
-    assert struct.unpack_from("<H", plain, a.STEER_SPEC.SAMPLE_COUNT) == (0,)
-    assert plain[a.STEER_SPEC.SAMPLE_COUNT :] == bytes(len(plain) - a.STEER_SPEC.SAMPLE_COUNT)
+    assert struct.unpack_from("<H", plain, addresses.STEER_SPEC.SAMPLE_COUNT) == (0,)
+    assert plain[addresses.STEER_SPEC.SAMPLE_COUNT :] == bytes(
+        len(plain) - addresses.STEER_SPEC.SAMPLE_COUNT
+    )
 
 
 def test_code_turn_packs_as_the_spec():
     steer = moves.Steer(turn="aim", code_turn=(0, 3000, -2, 32767, -32768))
     packed = steer.pack()
     assert (
-        len(packed) == a.STEER_SPEC.size
-        and moves.TURNS[packed[a.STEER_SPEC.STEER + a.STEER_PARAMS.TURN]] == "aim"
+        len(packed) == addresses.STEER_SPEC.size
+        and moves.TURNS[packed[addresses.STEER_SPEC.STEER + addresses.STEER_PARAMS.TURN]] == "aim"
     )
-    assert struct.unpack_from("<H", packed, a.STEER_SPEC.TURN_COUNT) == (5,)
-    assert struct.unpack_from("<5h", packed, a.STEER_SPEC.TURNS) == (0, 3000, -2, 32767, -32768)
-    rest = a.STEER_SPEC.TURNS + 10
+    assert struct.unpack_from("<H", packed, addresses.STEER_SPEC.TURN_COUNT) == (5,)
+    assert struct.unpack_from("<5h", packed, addresses.STEER_SPEC.TURNS) == (
+        0,
+        3000,
+        -2,
+        32767,
+        -32768,
+    )
+    rest = addresses.STEER_SPEC.TURNS + 10
     assert packed[rest:] == bytes(len(packed) - rest)
-    assert struct.unpack_from("<H", moves.Steer().pack(), a.STEER_SPEC.TURN_COUNT) == (0,)
+    assert struct.unpack_from("<H", moves.Steer().pack(), addresses.STEER_SPEC.TURN_COUNT) == (0,)
 
 
 def test_code_turn_the_game_cannot_hold_is_refused():
@@ -149,7 +174,7 @@ def test_steer_unpacks_what_it_packs():
 
 
 def test_travel_the_game_cannot_hold_is_refused():
-    most = a.STEER_SAMPLES
+    most = addresses.STEER_SAMPLES
     with pytest.raises(ValueError, match="a move holds"):
         moves.Steer(travel=((0, 0),) * (most + 1)).pack()
     with pytest.raises(ValueError, match="a travel sample holds"):
@@ -171,11 +196,11 @@ def test_hp_line_takes_the_timing_part() -> None:
     parsed_hit = moves._parse(line, 0x1000 - 2_000_000, part=1)
     assert parsed_hit is not None and (
         parsed_hit.phase,
-        parsed_hit.hp,
+        parsed_hit.health,
         parsed_hit.pair,
         parsed_hit.frame,
     ) == (57.0, 150, (1, 2), 28)
-    assert parsed_hit.t == 2.0 and moves._parse("junk", 0) is None
+    assert parsed_hit.time == 2.0 and moves._parse("junk", 0) is None
 
 
 def test_play_wants_an_entry_or_own(capsys) -> None:

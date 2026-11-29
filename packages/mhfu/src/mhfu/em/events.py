@@ -26,14 +26,14 @@ from typing import Any
 
 from rabbitizer import InstrId
 
-from .. import addresses as a
+from .. import addresses
 from ..entries import ACTION_INPUT_BASE
 from ..mips import Code, Fpr, Gpr
 from . import abi
 from . import attacks as atk
 from .moveset import Site, Walker, known
 
-SLOT = (int(a.MONSTER_VTABLE.ANIM_EVENTS) - abi.offset(0)) // 4
+SLOT = (int(addresses.MONSTER_VTABLE.ANIM_EVENTS) - abi.offset(0)) // 4
 """The entity vtable slot of the events."""
 CROSSES, REACHED = "crosses", "reached"
 """A cursor test: it stepped over the frame this tick, or is at or past it."""
@@ -112,7 +112,7 @@ def branches(code: Code, function_start: int, species: int) -> dict[int, int]:
     walker = Walker(
         code, {target: f"{target:x}" for target in callees if target}, depth=0, guards=False
     )
-    sites = walker.run(function_start, facts=known({int(a.ENTITY.SPECIES): species}))
+    sites = walker.run(function_start, facts=known({int(addresses.ENTITY.SPECIES): species}))
     out: dict[int, int] = {}
     for site in sites:
         out |= links(code, code.function(int(site.kind, 16)))
@@ -124,11 +124,11 @@ def table(code: Code, function_start: int | None, species: int) -> dict[int, Ent
     if function_start is None:
         return {}
     spawner = atk.spawner(code)
-    watch = {a.CLIP_CURSOR_CROSSES: CROSSES, a.CLIP_CURSOR_REACHED: REACHED}
+    watch = {addresses.CLIP_CURSOR_CROSSES: CROSSES, addresses.CLIP_CURSOR_REACHED: REACHED}
     if spawner is not None:
-        watch[spawner.fn] = "attack"
+        watch[spawner.function] = "attack"
     walker = Walker(code, watch, depth=0, guards=False, args=(Fpr.fa0, Gpr.a2))
-    facts = known({int(a.ENTITY.SPECIES): species})
+    facts = known({int(addresses.ENTITY.SPECIES): species})
     out = {}
     for entry, start in branches(code, function_start, species).items():
         sites = walker.run(start, seed={Gpr.v1: entry + ACTION_INPUT_BASE}, facts=facts)

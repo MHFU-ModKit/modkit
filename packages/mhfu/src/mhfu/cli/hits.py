@@ -85,7 +85,7 @@ def run(args: argparse.Namespace) -> int:
     try:
         game = _game(args.data)
         with Rig.attach(launcher(args)) as rig:
-            session = rig.s
+            session = rig.session
             slot, monster = clips.monster(session, args.slot)
             aim = hits.target(monster.vtable, game)
             print(f"monster slot {slot} at 0x{monster.base:08X}", file=sys.stderr)

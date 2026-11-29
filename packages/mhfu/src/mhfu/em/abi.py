@@ -16,7 +16,7 @@ from functools import cached_property
 
 from rabbitizer import InstrId
 
-from .. import addresses as a
+from .. import addresses
 from ..eboot import Eboot
 from ..files import EM_SPECIES, GAME_SUB, GAME_TASK, Extracted
 from ..memory import Unmapped
@@ -36,7 +36,7 @@ def offset(slot: int) -> int:
 
 @dataclass(frozen=True)
 class Vtable:
-    va: int
+    address: int
     slots: tuple[int, ...]
 
 
@@ -202,13 +202,13 @@ class Engine:
 
         A case runs until the next case starts."""
         code = self.task_code
-        function_range = code.function(a.EM_FACTORY)
+        function_range = code.function(addresses.EM_FACTORY)
         switch = next(
             jump_table
             for jump_address, jump_table in code.switches.items()
             if jump_address in function_range
         )
-        vt_species = {overlay.vtable.va: species for species, overlay in self.owners.items()}
+        vt_species = {overlay.vtable.address: species for species, overlay in self.owners.items()}
         starts = sorted(set(switch.targets))
         out = {}
         for case_number, case in enumerate(switch.targets):

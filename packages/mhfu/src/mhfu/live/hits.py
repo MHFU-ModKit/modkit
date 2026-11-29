@@ -34,8 +34,7 @@ from typing import Any
 
 from ppsspp_debug import Hit
 
-from .. import addresses as a
-from .. import hitbox
+from .. import addresses, hitbox
 from ..em import attacks
 from ..em.abi import Engine
 from ..entries import ACTION_INPUT_BASE
@@ -88,10 +87,10 @@ class Target:
     def kinds(self) -> dict[int, str]:
         """Breakpoint address -> the kind of line it logs."""
         return {
-            int(a.SET_AI_STATE): STATE,
+            int(addresses.SET_AI_STATE): STATE,
             self.spawner: SPAWN,
-            int(a.ATTACK_TABLE_SETTER): NODE,
-            int(a.APPLY_HP_DELTA): HP,
+            int(addresses.ATTACK_TABLE_SETTER): NODE,
+            int(addresses.APPLY_HP_DELTA): HP,
         }
 
     def tag(self, handle: int) -> str:
@@ -103,16 +102,20 @@ def target(vtable: int, game: Extracted | None = None) -> Target:
     list; any other species' is the one its overlay calls like a moveset (`mhfu attacks`), which
     needs the extracted game. Raises `NoSpawner` for a species with no attack spawner."""
     if game is None:
-        if vtable != int(a.TIGREX_VTABLE):
+        if vtable != int(addresses.TIGREX_VTABLE):
             raise NoSpawner(
                 f"the monster's class {vtable:#x} is not em75's, whose spawner is known "
                 "offline: the others' are read from the game, which is not extracted here "
                 "(pass --data or set MHFU_DATA)"
             )
-        return Target(int(a.TIGREX_ATTACK_SPAWN), 75)
+        return Target(int(addresses.TIGREX_ATTACK_SPAWN), 75)
     engine = Engine.load(game)
     species = next(
-        (species_id for species_id, owner in engine.owners.items() if owner.vtable.va == vtable),
+        (
+            species_id
+            for species_id, owner in engine.owners.items()
+            if owner.vtable.address == vtable
+        ),
         None,
     )
     if species is None:
@@ -120,7 +123,7 @@ def target(vtable: int, game: Extracted | None = None) -> Target:
     spawner = attacks.spawner(engine.codes[species])
     if spawner is None:
         raise NoSpawner(f"em{species:02d} has no attack spawner: it spawns no attack nodes")
-    return Target(spawner.fn, species, table_tags(game, species))
+    return Target(spawner.function, species, table_tags(game, species))
 
 
 def table_tags(game: Extracted, species: int) -> dict[int, str]:
@@ -142,10 +145,10 @@ def log_format(entity: int) -> str:
     def word(address: int, size: int) -> str:
         return f"{{[{address:#x},{size}]}}"
 
-    monster = entity + int(a.ENTITY.POSITION)
-    hunter = int(a.PLAYER_ENTITY) + int(a.ENTITY.POSITION)
+    monster = entity + int(addresses.ENTITY.POSITION)
+    hunter = int(addresses.PLAYER_ENTITY) + int(addresses.ENTITY.POSITION)
     here = [
-        word(entity + int(a.ENTITY.ANIM_INPUT), 2),
+        word(entity + int(addresses.ENTITY.ANIM_INPUT), 2),
         word(monster, 4),
         word(monster + 8, 4),
         word(hunter, 4),
@@ -167,7 +170,7 @@ class Event:
     """One line of the log."""
 
     kind: str
-    t: float
+    time: float
     """Emulated seconds since the window began."""
     pair: Pair
     """The monster's pair when it logged: for a pair change, the one it left."""
@@ -175,7 +178,7 @@ class Event:
     """The executor entry its part 0 played; None below ACTION_INPUT_BASE."""
     dist: float
     """From the monster to the hunter in x and z."""
-    to: Pair | None = None
+    entered: Pair | None = None
     """STATE: the pair entered."""
     id: int | None = None
     """SPAWN, NODE: the attack id."""
@@ -187,13 +190,13 @@ class Event:
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "k": self.kind,
-            "t": round(self.t, 3),
+            "t": round(self.time, 3),
             "pair": list(self.pair),
             "entry": self.entry,
             "dist": round(self.dist, 1),
         }
-        if self.to is not None:
-            out["to"] = list(self.to)
+        if self.entered is not None:
+            out["to"] = list(self.entered)
         for name in ("id", "table", "delta"):
             if (value := getattr(self, name)) is not None:
                 out[name] = value
@@ -212,18 +215,18 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
         return None
     usec, _ra, pair, a0, a1, a2, a3, anim, monster_x, monster_z, player_x, player_z = words
     common: dict[str, Any] = {
-        "t": ((usec - start) % WRAP) / 1e6,
+        "time": ((usec - start) % WRAP) / 1e6,
         "pair": (pair & 0xFF, pair >> 8),
         "entry": anim - ACTION_INPUT_BASE if anim >= ACTION_INPUT_BASE else None,
         "dist": math.hypot(_f32(monster_x) - _f32(player_x), _f32(monster_z) - _f32(player_z)),
     }
     if kind == STATE and a0 == entity:
-        return Event(kind, to=(a1 & 0xFF, a2 & 0xFF), **common)
+        return Event(kind, entered=(a1 & 0xFF, a2 & 0xFF), **common)
     if kind == SPAWN and a1 == entity:
         return Event(kind, id=a2, **common)
     if kind == NODE and a1 == entity:
         return Event(kind, id=a2, table=a3, **common)
-    if kind == HP and a0 == int(a.PLAYER_ENTITY):
+    if kind == HP and a0 == int(addresses.PLAYER_ENTITY):
         return Event(kind, delta=_s32(a1), **common)
     return None
 
@@ -234,7 +237,7 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
 @dataclass
 class PairRow:
     entries: int = 0
-    dwell_s: float = 0.0
+    dwell_seconds: float = 0.0
     spawns: int = 0
     spawn_in_reach: int = 0
     spawn_ids: Counter[int] = field(default_factory=Counter)
@@ -255,7 +258,7 @@ class PairRow:
     def to_json(self) -> dict[str, Any]:
         return {
             "entries": self.entries,
-            "dwell_s": round(self.dwell_s, 1),
+            "dwell_s": round(self.dwell_seconds, 1),
             "spawns": self.spawns,
             "spawn_in_reach": self.spawn_in_reach,
             "spawn_ids": {str(key): value for key, value in sorted(self.spawn_ids.items())},
@@ -358,11 +361,11 @@ def census(
     since = 0.0
     node: Event | None = None
     for event in events:
-        if event.kind == STATE and event.to is not None:
+        if event.kind == STATE and event.entered is not None:
             held = event.pair if held is None else held
-            row(held).dwell_s += event.t - since
-            held, since = event.to, event.t
-            row(event.to).entries += 1
+            row(held).dwell_seconds += event.time - since
+            held, since = event.entered, event.time
+            row(event.entered).entries += 1
         elif event.kind == SPAWN and event.id is not None:
             pair_row = row(event.pair)
             pair_row.spawns += 1
@@ -376,7 +379,7 @@ def census(
             node = event
         elif event.kind == HP and event.delta is not None and event.delta < 0:
             owner = event.pair
-            if node is not None and event.t - node.t <= NODE_WINDOW:
+            if node is not None and event.time - node.time <= NODE_WINDOW:
                 owner = node.pair
             elif -event.delta < TRIP:
                 out.trips[owner] += 1
@@ -388,7 +391,7 @@ def census(
             pair_row.damage -= event.delta
             pair_row.deltas.append(event.delta)
     if held is not None:
-        row(held).dwell_s += seconds - since
+        row(held).dwell_seconds += seconds - since
     return out
 
 
@@ -408,7 +411,7 @@ def run(
     LOOK emulated seconds and returns `ok` or the reason to end the window early."""
     client, entity = session.client, monster.base
     kinds = aim.kinds
-    condition = f"a0 == {entity:#x} || a1 == {entity:#x} || a0 == {int(a.PLAYER_ENTITY):#x}"
+    condition = f"a0 == {entity:#x} || a1 == {entity:#x} || a0 == {int(addresses.PLAYER_ENTITY):#x}"
     start = client.evaluate("usec")
 
     def now() -> float:
@@ -451,7 +454,7 @@ def run(
         dropped = stream.dropped
     used = min(now(), seconds)
     result = census(
-        [logged_event for logged_event in events if logged_event.t <= used], used, reach, aim.tag
+        [logged_event for logged_event in events if logged_event.time <= used], used, reach, aim.tag
     )
     result.ended, result.skipped, result.dropped = ended, skipped, dropped
     return result
@@ -474,22 +477,22 @@ class Keeper:
         *,
         engage: bool = False,
     ) -> None:
-        self.s, self.monster, self.summon, self.engage = session, monster, summon, engage
+        self.session, self.monster, self.summon, self.engage = session, monster, summon, engage
         self.area = session.game.area_index
         self.summons = 0
         self._dead = 0
         self._idle = 0
 
     def __call__(self) -> str:
-        session, monster = self.s, self.monster
+        session, monster = self.session, self.monster
         if session.game.area_index != self.area:
             return "left"
-        self._dead = self._dead + 1 if session.game.player.hp == 0 else 0
+        self._dead = self._dead + 1 if session.game.player.health == 0 else 0
         if self._dead >= 3:
             return "dead"
         if not self.engage:
             return "ok"
-        combat = session.mem.u8(monster.base + int(a.ENTITY.COMBAT_MODE))
+        combat = session.mem.u8(monster.base + int(addresses.ENTITY.COMBAT_MODE))
         self._idle = 0 if combat else self._idle + 1
         player_x, _, player_z = session.game.player.position
         monster_x, _, monster_z = monster.position
@@ -516,7 +519,7 @@ def report(summary: Census) -> str:
         ids = " ".join(f"{spawn_id}x{count}" for spawn_id, count in sorted(pair_row.ids.items()))
         lines.append(
             f"({pair[0]},{pair[1]})".ljust(8)
-            + f"{pair_row.entries:8d}{pair_row.dwell_s:7.1f}s"
+            + f"{pair_row.entries:8d}{pair_row.dwell_seconds:7.1f}s"
             + f"{pair_row.spawns:8d}{pair_row.spawn_in_reach:9d}"
             + f"{pair_row.hits:6d}{pair_row.hits_in_reach:9d}{pair_row.damage:8d}  {ids or '-'}"
         )

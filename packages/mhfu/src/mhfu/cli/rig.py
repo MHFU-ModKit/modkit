@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 
 from ppsspp_debug import DebuggerError, Unsupported
 
-from .. import points as P
+from .. import points as map_points
 from ..files import Extracted
 from ..live import boot, navigation, route, survival
 from ..live.rig import AIM_DISTANCE, SHEET_COLUMNS, OffFloor, Rig, big_monsters, floor
@@ -157,8 +157,8 @@ def _monster(rig: Rig, slot: int | None) -> BigMonster | None:
     """The big monster in registry `slot`; None (the first) without one."""
     if slot is None:
         return None
-    found = {monster.base: monster for monster in big_monsters(rig.s)}
-    base = rig.s.game.registry[slot]
+    found = {monster.base: monster for monster in big_monsters(rig.session)}
+    base = rig.session.game.registry[slot]
     if base not in found:
         raise LookupError(f"slot {slot} holds no big monster")
     return found[base]
@@ -190,7 +190,7 @@ def save(args: argparse.Namespace) -> int:
 def where(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
-            session = rig.s
+            session = rig.session
             game, player = session.game, session.game.player
             stage = map_manager(session.mem).stage
             print(f"stage st{stage:03d}, area {game.area_index}, screen {game.screen_state}")
@@ -206,7 +206,7 @@ def where(args: argparse.Namespace) -> int:
             ground = f"{under:.1f}" if under is not None else "none"
             print(
                 f"player ({x:.0f}, {y:.1f}, {z:.0f}) facing {math.degrees(player.facing):.0f}, "
-                f"HP {player.hp}/{player.max_hp}, floor {ground}"
+                f"HP {player.health}/{player.max_hp}, floor {ground}"
             )
             for monster in big_monsters(session):
                 monster_x, monster_y, monster_z = monster.position
@@ -238,7 +238,7 @@ def summon(args: argparse.Namespace) -> int:
             name = got.monster.name
     except (ConnectionError, LookupError, OffFloor, NotLoaded, RuntimeError) as error:
         return _fail(args, error)
-    x, y, z = got.at
+    x, y, z = got.position
     drawn = "drawn" if got.drawn else "NOT drawn"
     print(f"{name} -> ({x:.0f}, {y:.0f}, {z:.0f}), {got.distance:.0f} away, {drawn}")
     return 0 if got.drawn else 1
@@ -269,7 +269,7 @@ def aim(args: argparse.Namespace) -> int:
 def pin(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig, rig.pin_hp(args.hp, cull=args.cull) as guard:
-            print(f"HP pinned at {guard.hp}; ctrl-c stops", flush=True)
+            print(f"HP pinned at {guard.health}; ctrl-c stops", flush=True)
             end = time.monotonic() + (args.seconds if args.seconds is not None else math.inf)
             try:
                 while time.monotonic() < end:
@@ -286,7 +286,7 @@ def speed(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(
             launcher(args)
-        ).s as session:  # not the rig, which would undo a fast-forward
+        ).session as session:  # not the rig, which would undo a fast-forward
             if not boot.set_fast(session, args.speed == "fast"):
                 return _fail(args, RuntimeError("this PPSSPP cannot; the modkit's build can"))
     except ConnectionError as error:
@@ -305,16 +305,16 @@ def _points(args: argparse.Namespace) -> list[Point]:
     where = args.map or os.environ.get("MHFU_MAP")
     if where is None:
         raise FileNotFoundError("no map document: pass --map or set MHFU_MAP")
-    return P.load(where)
+    return map_points.load(where)
 
 
 def points(args: argparse.Namespace) -> int:
     try:
         found = _points(args)
-    except (OSError, P.PointError) as error:
+    except (OSError, map_points.PointError) as error:
         return _fail(args, error)
     for point in found:
-        x, y, z = point.at
+        x, y, z = point.position
         kind = f"climb {point.heading:.0f}" if point.kind == "climb" else point.kind
         note = f"  {point.note}" if point.note else ""
         print(f"{point.name:<20} st{point.stage:03d} ({x:.0f}, {y:.0f}, {z:.0f}) {kind}{note}")
@@ -322,7 +322,7 @@ def points(args: argparse.Namespace) -> int:
 
 
 def _plan(rig: Rig, args: argparse.Namespace) -> route.Map:
-    return route.Map.live(rig.s, Extracted.find(args.data))
+    return route.Map.live(rig.session, Extracted.find(args.data))
 
 
 def goto(args: argparse.Namespace) -> int:
@@ -331,12 +331,19 @@ def goto(args: argparse.Namespace) -> int:
             stage, x, y, z = args.at
             point = Point("--at", int(stage), (x, y, z))
         elif args.point is not None:
-            point = P.find(_points(args), args.point)
+            point = map_points.find(_points(args), args.point)
         else:
             return _fail(args, ValueError("name a point or give --at"))
         with Rig.attach(launcher(args)) as rig:
             x, y, z = rig.goto(point, _plan(rig, args), log=print)
-    except (OSError, KeyError, LookupError, P.PointError, RuntimeError, DebuggerError) as error:
+    except (
+        OSError,
+        KeyError,
+        LookupError,
+        map_points.PointError,
+        RuntimeError,
+        DebuggerError,
+    ) as error:
         return _fail(args, error)
     print(f"player -> ({x:.0f}, {y:.1f}, {z:.0f})")
     return 0
@@ -350,12 +357,12 @@ def walk(args: argparse.Namespace) -> int:
 
     try:
         known = _points(args)
-        targets = [P.find(known, name) for name in args.point]
+        targets = [map_points.find(known, name) for name in args.point]
         climbs = [climb_point for climb_point in known if climb_point.kind == "climb"]
         with Rig.attach(launcher(args)) as rig, ExitStack() as guard:
             if args.guard or args.calm or args.cull:
                 guard.enter_context(
-                    survival.Guard(rig.s, calm_monsters=args.calm, cull_small=args.cull)
+                    survival.Guard(rig.session, calm_monsters=args.calm, cull_small=args.cull)
                 )
             plan = _plan(rig, args)
             for point in targets:
@@ -364,9 +371,16 @@ def walk(args: argparse.Namespace) -> int:
                 if not result.reached:
                     log(f"{point.name}: {result.reason}, {result.remaining:.0f} short")
                     return 1
-            pose = navigation.pose(rig.s)
+            pose = navigation.pose(rig.session)
             x, y, z = pose.x, pose.y, pose.z
-    except (OSError, KeyError, LookupError, P.PointError, RuntimeError, DebuggerError) as error:
+    except (
+        OSError,
+        KeyError,
+        LookupError,
+        map_points.PointError,
+        RuntimeError,
+        DebuggerError,
+    ) as error:
         return _fail(args, error)
     log(f"at ({x:.0f}, {y:.0f}, {z:.0f})")
     return 0

@@ -23,12 +23,12 @@ from dataclasses import dataclass
 
 from rabbitizer import InstrId, Instruction
 
-from .. import addresses as a
+from .. import addresses
 from ..mips import Code, Fpr
 from .moveset import Walker
 
 _HALF_OR_WORD = frozenset([InstrId.cpu_lh, InstrId.cpu_lhu, InstrId.cpu_lw])
-_PREDICATES = (a.CLIP_CURSOR_REACHED, a.CLIP_CURSOR_CROSSES)
+_PREDICATES = (addresses.CLIP_CURSOR_REACHED, addresses.CLIP_CURSOR_CROSSES)
 _WALKERS: weakref.WeakKeyDictionary[Code, Walker] = weakref.WeakKeyDictionary()
 
 
@@ -104,19 +104,19 @@ def gates(code: Code, handler: int) -> Gates:
         unique_id = ins.uniqueId
         if unique_id == InstrId.cpu_jal:
             target = ins.getInstrIndexAsVram()
-            if target == a.CLIP_CURSOR_REACHED:
+            if target == addresses.CLIP_CURSOR_REACHED:
                 reached.append(frames.get(ins.vram))
-            elif target == a.CLIP_CURSOR_CROSSES:
+            elif target == addresses.CLIP_CURSOR_CROSSES:
                 crosses.append(frames.get(ins.vram))
             continue
         if not (ins.doesLoad() or ins.doesStore()):
             continue
         off = ins.getProcessedImmediate()
-        if unique_id in _HALF_OR_WORD and off == a.ENTITY.CLIP_FLAGS:
+        if unique_id in _HALF_OR_WORD and off == addresses.ENTITY.CLIP_FLAGS:
             clip += 1
-        elif unique_id == InstrId.cpu_lw and off == a.ENTITY.ACTION_BUDGET:
+        elif unique_id == InstrId.cpu_lw and off == addresses.ENTITY.ACTION_BUDGET:
             budget += 1
-        elif unique_id == InstrId.cpu_sb and off == a.ENTITY.PHASE:
+        elif unique_id == InstrId.cpu_sb and off == addresses.ENTITY.PHASE:
             stores.append(ins.vram)
     return Gates(tuple(reached), tuple(crosses), clip, budget, tuple(stores))
 
@@ -151,14 +151,14 @@ def budget_seeds(code: Code, handler: int) -> tuple[int, ...]:
     action the handler chains into. A store's value is read on every path to it."""
     block: list[Instruction] = []
     for ins in code.span(code.function(handler)):
-        if block or (ins.uniqueId == InstrId.cpu_sb and _imm(ins) == a.ENTITY.PHASE):
+        if block or (ins.uniqueId == InstrId.cpu_sb and _imm(ins) == addresses.ENTITY.PHASE):
             block.append(ins)
         if len(block) > 1 and block[-2].uniqueId == InstrId.cpu_b:
             break
     stores = {
         ins.vram: ins.rt
         for ins in block[1:]
-        if ins.uniqueId == InstrId.cpu_sw and _imm(ins) == a.ENTITY.ACTION_BUDGET
+        if ins.uniqueId == InstrId.cpu_sw and _imm(ins) == addresses.ENTITY.ACTION_BUDGET
     }
     if not stores:
         return ()

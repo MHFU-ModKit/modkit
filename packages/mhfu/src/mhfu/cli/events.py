@@ -41,14 +41,15 @@ def run(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
             if args.state:
-                for monster in big_monsters(rig.s):
-                    print(f"0x{monster.base:08X} {monster_events.state(rig.s.mem, monster.base)}")
+                for monster in big_monsters(rig.session):
+                    state = monster_events.state(rig.session.mem, monster.base)
+                    print(f"0x{monster.base:08X} {state}")
                 return 0
-            _, found = monster_events.read(rig.s.mem)
+            _, found = monster_events.read(rig.session.mem)
             for event in found:
                 print(event)
             if args.follow:
-                for event in monster_events.follow(rig.s, args.follow):
+                for event in monster_events.follow(rig.session, args.follow):
                     print(event, flush=True)
     except (ConnectionError, DebuggerError) as error:
         print(f"mhfu events: {error}", file=sys.stderr)

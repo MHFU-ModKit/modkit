@@ -15,8 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import addresses as a
-from . import files
+from . import addresses, files
 from .files import Extracted
 from .memory import Image, Memory, Space, Unmapped
 from .overlay import Overlay
@@ -71,15 +70,15 @@ ELEMENT_BITS = {"fire": 0x10, "water": 0x20, "dragon": 0x80, "thunder": 0x40, "i
 class HitVolume(View):
     """One sphere at `offset`, or capsule from `offset` to `far`, bone-relative."""
 
-    struct = a.HIT_VOLUME
-    bone = u16(a.HIT_VOLUME.BONE)
-    shape = u16(a.HIT_VOLUME.SHAPE)
-    row = u16(a.HIT_VOLUME.HITZONE_ROW)
-    part = u16(a.HIT_VOLUME.PART)
-    flags = u32(a.HIT_VOLUME.FLAGS)
-    radius = f32(a.HIT_VOLUME.RADIUS)
-    offset = vec3(a.HIT_VOLUME.OFFSET_A)
-    far = vec3(a.HIT_VOLUME.OFFSET_B)
+    struct = addresses.HIT_VOLUME
+    bone = u16(addresses.HIT_VOLUME.BONE)
+    shape = u16(addresses.HIT_VOLUME.SHAPE)
+    row = u16(addresses.HIT_VOLUME.HITZONE_ROW)
+    part = u16(addresses.HIT_VOLUME.PART)
+    flags = u32(addresses.HIT_VOLUME.FLAGS)
+    radius = f32(addresses.HIT_VOLUME.RADIUS)
+    offset = vec3(addresses.HIT_VOLUME.OFFSET_A)
+    far = vec3(addresses.HIT_VOLUME.OFFSET_B)
 
     @property
     def capsule(self) -> bool:
@@ -87,10 +86,10 @@ class HitVolume(View):
 
     @property
     def raw(self) -> bytes:
-        return self.mem.read(self.base, a.HIT_VOLUME.step)
+        return self.mem.read(self.base, addresses.HIT_VOLUME.step)
 
 
-STRIDE: int = a.HIT_VOLUME.step
+STRIDE: int = addresses.HIT_VOLUME.step
 SENTINEL = bytes([0xFF] * 8) + bytes(STRIDE - 8)
 """The record that ends a set as the writers put it: every u16 0xFFFF, the rest zero."""
 
@@ -114,9 +113,9 @@ def pack(
 
 @dataclass
 class VolumeSet:
-    """HIT_VOLUME records from `va` up to (not including) the sentinel."""
+    """HIT_VOLUME records from `address` up to (not including) the sentinel."""
 
-    va: int
+    address: int
     volumes: list[HitVolume] = field(default_factory=list)
     kind: str = HURTBOX
 
@@ -139,7 +138,7 @@ class VolumeSet:
 
 
 def sentinel(mem: Memory, address: int) -> bool:
-    return mem.u16(address + a.HIT_VOLUME.BONE) == SENTINEL_BONE
+    return mem.u16(address + addresses.HIT_VOLUME.BONE) == SENTINEL_BONE
 
 
 def _plausible(volume: HitVolume) -> bool:
@@ -182,7 +181,7 @@ def find_sets(ovl: Overlay) -> list[VolumeSet]:
         if run_length >= MIN_SET:
             runs.append((address, run_length))
     taken: list[tuple[int, int]] = []
-    for start, run_length in sorted(runs, key=lambda r: (-r[1], r[0])):
+    for start, run_length in sorted(runs, key=lambda run: (-run[1], run[0])):
         end = start + run_length * STRIDE
         if not any(start < taken_end and taken_start < end for taken_start, taken_end in taken):
             taken.append((start, end))
@@ -273,9 +272,9 @@ def species_sets(mem: Memory, ovl: Overlay) -> dict[int, int]:
 
 
 class HitzoneGrid(View):
-    struct = a.HITZONE_GRID
-    percent = u8s(a.HITZONE_GRID.PERCENT)
-    pad = u8s(a.HITZONE_GRID.PAD)
+    struct = addresses.HITZONE_GRID
+    percent = u8s(addresses.HITZONE_GRID.PERCENT)
+    pad = u8s(addresses.HITZONE_GRID.PAD)
 
     @property
     def rows(self) -> list[tuple[int, ...]]:
@@ -297,9 +296,9 @@ def species_hitzones(mem: Memory, species: int) -> Hitzones | None:
     """Species `species`'s grids, or None without them. The state count is not stored: the pointer
     table follows the last grid, so the grids are the contiguous run before it."""
     row = Species.for_species(mem, species)
-    grid = a.HITZONE_GRID.step
+    grid = addresses.HITZONE_GRID.step
     try:
-        mem.read(row.base, a.SPECIES.stride)
+        mem.read(row.base, addresses.SPECIES.stride)
         table = row.hitzone_states
         mem.read(table, 4)
     except Unmapped:

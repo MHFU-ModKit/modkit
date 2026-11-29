@@ -3,9 +3,8 @@
 import struct
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files, mips
-from mhfu import stage as S
+from mhfu import addresses, files, mips
+from mhfu import stage as mhfu_stage
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
 from modkit_testing import mips as asm
@@ -13,8 +12,8 @@ from modkit_testing import mips as asm
 LOAD = 0x0010_0000
 
 
-def words(*ws: int) -> bytes:
-    return struct.pack(f"<{len(ws)}I", *ws)
+def words(*values: int) -> bytes:
+    return struct.pack(f"<{len(values)}I", *values)
 
 
 def overlay(text: bytes, data: bytes, bss: int = 0, tail: bytes = b"") -> Overlay:
@@ -35,10 +34,10 @@ def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:
     )
     data = bytearray(0x200)
     exits, spheres, table = 0x100, 0x180, 0x1E0
-    fields = a.STAGE_PARAMS
+    fields = addresses.STAGE_PARAMS
     struct.pack_into("<I", data, data_offset + fields.SURFACES, data_start + table)
     struct.pack_into("<I", data, data_offset + fields.SPHERES, data_start + spheres)
-    struct.pack_into("<10H", data, data_offset + fields.SLOTS, 1, 2, 3, *[S.NO_SLOT] * 7)
+    struct.pack_into("<10H", data, data_offset + fields.SLOTS, 1, 2, 3, *[mhfu_stage.NO_SLOT] * 7)
     struct.pack_into("<I", data, data_offset + fields.EXITS, data_start + exits)
     struct.pack_into("<BBB", data, data_offset + fields.ENV, 0, 2, 1)
     exit_rec = struct.pack("<HH3f2f12x3fH2x", 99, 0, 1, 2, 3, 500, 1000, 4, 5, 6, 0x4000)
@@ -56,7 +55,7 @@ def test_stage_files():
         files.stage_pac(0)
     with pytest.raises(ValueError):
         files.stage_variant_pac(16)
-    assert [S.variant_name(variant) for variant in (0, 5, 15)] == [
+    assert [mhfu_stage.variant_name(variant) for variant in (0, 5, 15)] == [
         "st046_1a",
         "st046_2b",
         "st046_4d",
@@ -88,7 +87,7 @@ def test_returned_constants_sign_extend():
 
 def test_stage_overlay():
     ovl, data_address = stage_overlay()
-    parsed_stage = S.StageOverlay.parse(ovl)
+    parsed_stage = mhfu_stage.StageOverlay.parse(ovl)
     assert parsed_stage.params is not None and parsed_stage.params.base == data_address
     (first_exit, second_exit) = parsed_stage.exits()
     assert (
@@ -119,7 +118,7 @@ def test_stage_overlay():
 
 
 def test_no_parameter_object():
-    parsed_stage = S.StageOverlay.parse(overlay(words(asm.RET, asm.NOP), bytes(16)))
+    parsed_stage = mhfu_stage.StageOverlay.parse(overlay(words(asm.RET, asm.NOP), bytes(16)))
     assert (
         parsed_stage.params is None
         and parsed_stage.exits() == []
@@ -128,40 +127,44 @@ def test_no_parameter_object():
 
 
 def test_map_table():
-    rows = bytearray(S.MAP_ROWS * 8)
-    stages = a.MAP_TABLE + len(rows)
+    rows = bytearray(mhfu_stage.MAP_ROWS * 8)
+    stages = addresses.MAP_TABLE + len(rows)
     struct.pack_into("<II", rows, 0, 3, stages)
     struct.pack_into("<II", rows, 8, 0, 0)
     struct.pack_into("<II", rows, 16, 2, 0x10)
-    mem = Image(bytes(rows) + struct.pack("<3H", 98, 92, 93), a.MAP_TABLE)
-    table = S.map_table(mem)
-    assert table[:3] == [(98, 92, 93), (), ()] and len(table) == S.MAP_ROWS
+    mem = Image(bytes(rows) + struct.pack("<3H", 98, 92, 93), addresses.MAP_TABLE)
+    table = mhfu_stage.map_table(mem)
+    assert table[:3] == [(98, 92, 93), (), ()] and len(table) == mhfu_stage.MAP_ROWS
 
 
 def test_exit_fault():
     table = [(98, 99), (139, 140)]
-    assert S.exit_fault(98, 99, table) == ""
-    assert S.exit_fault(98, 140, table) == "the target shares no map with this stage"
-    assert S.exit_fault(98, 0, table) == S.exit_fault(98, 999, table) == "no such stage"
+    assert mhfu_stage.exit_fault(98, 99, table) == ""
+    assert mhfu_stage.exit_fault(98, 140, table) == "the target shares no map with this stage"
+    assert (
+        mhfu_stage.exit_fault(98, 0, table)
+        == mhfu_stage.exit_fault(98, 999, table)
+        == "no such stage"
+    )
 
 
 def ram(size: int = 0x2000) -> Image:
-    return Image(bytes(size), a.USER_RAM)
+    return Image(bytes(size), addresses.USER_RAM)
 
 
 def test_resident_files_and_map_manager():
-    mem = Image(bytes(0x1000), a.RESOURCE_TABLE)
-    base = a.RESOURCE_TABLE + 0x100
-    mem.write_u32(a.RESOURCE_TABLE, base)
+    mem = Image(bytes(0x1000), addresses.RESOURCE_TABLE)
+    base = addresses.RESOURCE_TABLE + 0x100
+    mem.write_u32(addresses.RESOURCE_TABLE, base)
     mem.write(base, struct.pack("<HHII", 2, files.engine_id(5905), 0x1234, 0))
-    mem.write(base + 12, struct.pack("<HHII", 0, S.FREE_FILE, 0, 0))
+    mem.write(base + 12, struct.pack("<HHII", 0, mhfu_stage.FREE_FILE, 0, 0))
     mem.write(base + 24, struct.pack("<HHII", 0, files.engine_id(5906), 0x5678, 0))
-    (slot,) = S.resident_files(mem).items()
+    (slot,) = mhfu_stage.resident_files(mem).items()
     assert slot[0] == 5905 and slot[1].data == 0x1234
-    mgr_mem = Image(bytes(0x400), a.MAP_MANAGER_PTR)
-    mgr_mem.write_u32(a.MAP_MANAGER_PTR, a.MAP_MANAGER_PTR + 0x10)
-    mgr_mem.write_u16(a.MAP_MANAGER_PTR + 0x10 + a.MAP_MANAGER.STAGE, 107)
-    assert S.map_manager(mgr_mem).stage == 107
+    mgr_mem = Image(bytes(0x400), addresses.MAP_MANAGER_PTR)
+    mgr_mem.write_u32(addresses.MAP_MANAGER_PTR, addresses.MAP_MANAGER_PTR + 0x10)
+    mgr_mem.write_u16(addresses.MAP_MANAGER_PTR + 0x10 + addresses.MAP_MANAGER.STAGE, 107)
+    assert mhfu_stage.map_manager(mgr_mem).stage == 107
 
 
 def spot(x: float, radius: float, id: int) -> bytes:
@@ -178,54 +181,59 @@ def spot_table(groups: int) -> bytes:
                 if unused
                 else spot(1000.0 + index, 200.0, 4 * group + index)
             )
-        out += spot(S.SPOT_END_X, 0.0, 0)
+        out += spot(mhfu_stage.SPOT_END_X, 0.0, 0)
     return out
 
 
 def test_find_spots():
     mem = ram()
-    mem.write(a.USER_RAM + 0x100, spot(S.SPOT_END_X, 0.0, 0))  # a stray terminator
-    mem.write(a.USER_RAM + 0x400, spot_table(3))
-    found = S.find_spots(S.snapshot(mem, range(mem.base, mem.end)))
+    mem.write(addresses.USER_RAM + 0x100, spot(mhfu_stage.SPOT_END_X, 0.0, 0))  # a stray terminator
+    mem.write(addresses.USER_RAM + 0x400, spot_table(3))
+    found = mhfu_stage.find_spots(mhfu_stage.snapshot(mem, range(mem.base, mem.end)))
     assert [found_spot.id for found_spot in found] == list(range(12))
-    assert found[0].base == a.USER_RAM + 0x400
+    assert found[0].base == addresses.USER_RAM + 0x400
     assert [found_spot.kind for found_spot in found].count("unused") == 1
-    assert (found[5].tool, found[5].uses, found[5].uses_m) == (3, 6, 2)
-    assert S.find_spots(S.snapshot(ram(), range(a.USER_RAM, a.USER_RAM + 0x2000))) == []
+    assert (found[5].tool, found[5].uses, found[5].second_uses) == (3, 6, 2)
+    assert (
+        mhfu_stage.find_spots(
+            mhfu_stage.snapshot(ram(), range(addresses.USER_RAM, addresses.USER_RAM + 0x2000))
+        )
+        == []
+    )
 
 
 def spawn(health: int, entity: int, x: float = 5000.0) -> bytes:
     body = struct.pack("<I3f6H", 0xABCD, x, 50.0, 7000.0, 3, 2, 100, health, entity, 0)
-    return body.ljust(a.SMALL_SPAWN.size or 0, b"\0")
+    return body.ljust(addresses.SMALL_SPAWN.size or 0, b"\0")
 
 
 def test_find_spawns():
     mem = ram()
-    mem.write(a.USER_RAM + 0x100, spawn(54, 2))
-    mem.write(a.USER_RAM + 0x200, spawn(S.NO_HP, S.NO_ENTITY))
-    mem.write(a.USER_RAM + 0x300, spawn(54, 2, x=float("nan")))
-    mem.write(a.USER_RAM + 0x402, spawn(54, 2))  # misaligned
-    found = S.find_spawns(S.snapshot(mem, range(mem.base, mem.end)))
-    assert [found_spot.base - a.USER_RAM for found_spot in found] == [0x100, 0x200]
+    mem.write(addresses.USER_RAM + 0x100, spawn(54, 2))
+    mem.write(addresses.USER_RAM + 0x200, spawn(mhfu_stage.NO_HP, mhfu_stage.NO_ENTITY))
+    mem.write(addresses.USER_RAM + 0x300, spawn(54, 2, x=float("nan")))
+    mem.write(addresses.USER_RAM + 0x402, spawn(54, 2))  # misaligned
+    found = mhfu_stage.find_spawns(mhfu_stage.snapshot(mem, range(mem.base, mem.end)))
+    assert [found_spot.base - addresses.USER_RAM for found_spot in found] == [0x100, 0x200]
     assert [found_spot.here for found_spot in found] == [True, False]
-    assert found[0].hp == 54 and found[0].entity == 2
+    assert found[0].health == 54 and found[0].entity == 2
 
 
 def test_every_stage_overlay(game):
     exits = 0
     for stage in files.STAGES:
-        parsed_stage = S.StageOverlay.read(game, stage)
+        parsed_stage = mhfu_stage.StageOverlay.read(game, stage)
         assert parsed_stage.name == f"stage{stage:03d}.ovl" and parsed_stage.params is not None
         table = parsed_stage.surface_table()
-        assert table is not None and 0 < len(table) <= S.SURFACE_IDS
+        assert table is not None and 0 < len(table) <= mhfu_stage.SURFACE_IDS
         exits += len(parsed_stage.exits())
         assert all(stage_exit.target in files.STAGES for stage_exit in parsed_stage.exits())
     assert exits == 555
 
 
 def test_map_table_game(game):
-    table = S.read_map_table(game)
-    assert len(table) == S.MAP_ROWS
+    table = mhfu_stage.read_map_table(game)
+    assert len(table) == mhfu_stage.MAP_ROWS
     assert 139 in table[0] and table[11][0] == 98
     assert [row for row, stages in enumerate(table) if not stages] == [24, 25]
 
@@ -233,14 +241,16 @@ def test_map_table_game(game):
 def test_lobby_loads_the_variants(game):
     """The last 16 stage PACs are st046's: the lobby asks the variant picker for the file."""
     lobby = game.overlay(files.LOBBY_TASK)
-    assert mips.Code(lobby, lobby.text).callers(a.STAGE_VARIANT_FILE)
+    assert mips.Code(lobby, lobby.text).callers(addresses.STAGE_VARIANT_FILE)
     eboot = game.eboot()
-    picker = mips.instructions(eboot, a.STAGE_VARIANT_FILE, a.STAGE_VARIANT_FILE + 0x100)
+    picker = mips.instructions(
+        eboot, addresses.STAGE_VARIANT_FILE, addresses.STAGE_VARIANT_FILE + 0x100
+    )
     first = files.engine_id(files.stage_variant_pac(0))
     assert any(insn.isIType() and insn.getProcessedImmediate() == first for insn in picker)
 
 
-PAC_AT = a.USER_RAM + 0xE0_0000  # a heap address for the stage PAC
+PAC_AT = addresses.USER_RAM + 0xE0_0000  # a heap address for the stage PAC
 
 
 def tri(*verts: tuple[float, float, float]) -> bytes:
@@ -270,32 +280,34 @@ def resident_stage(stage: int, fixed: bool = True) -> Space:
         tri((0, 0, 0), (0, 500, 0), (0, 0, 500)),
     ]
     coll, chunk = 0x40, 0x60
-    grid = chunk + S.HITS_GRID_AT
+    grid = chunk + mhfu_stage.HITS_GRID_AT
     lists = grid + 4 * 4
     tri_at = lists + 4 * (len(tris) + 1) + 4 * 3
     size = tri_at - chunk + 56 * len(tris)
     pac = bytearray(chunk + size)
     struct.pack_into("<I", pac, 0, 6)
-    struct.pack_into("<II", pac, 4 + 8 * S.COLLISION_ENTRY, coll, chunk - coll + size)
+    struct.pack_into("<II", pac, 4 + 8 * mhfu_stage.COLLISION_ENTRY, coll, chunk - coll + size)
     struct.pack_into("<I4I", pac, coll, 2, 0, 0, chunk - coll, size)
-    grid_word = PAC_AT + grid if fixed else S.HITS_GRID_AT - 8
-    head = (S.HITS_TAG, size, 500, 500, 2, 2, 0, 0, grid_word, PAC_AT + tri_at)
+    grid_word = PAC_AT + grid if fixed else mhfu_stage.HITS_GRID_AT - 8
+    head = (mhfu_stage.HITS_TAG, size, 500, 500, 2, 2, 0, 0, grid_word, PAC_AT + tri_at)
     pac[chunk:grid] = struct.pack("<4sIIIIIiiII", *head)
-    first = [PAC_AT + tri_at + 56 * index for index in range(len(tris))] + [S.LIST_END]
+    first = [PAC_AT + tri_at + 56 * index for index in range(len(tris))] + [mhfu_stage.LIST_END]
     rest = lists + 4 * len(first)
     struct.pack_into("<4I", pac, grid, PAC_AT + lists, PAC_AT + rest, PAC_AT + rest, PAC_AT + rest)
     struct.pack_into(f"<{len(first)}I", pac, lists, *first)
-    struct.pack_into("<I", pac, rest, S.LIST_END)
+    struct.pack_into("<I", pac, rest, mhfu_stage.LIST_END)
     pac[tri_at:] = b"".join(tris)
-    table = Image(bytes(0x400), a.RESOURCE_TABLE)
-    table.write_u32(a.RESOURCE_TABLE, a.RESOURCE_TABLE + 0x10)
-    row = struct.pack("<HHII", S.LOADED, files.engine_id(files.stage_pac(stage)), PAC_AT, 0)
-    table.write(a.RESOURCE_TABLE + 0x10, row)
+    table = Image(bytes(0x400), addresses.RESOURCE_TABLE)
+    table.write_u32(addresses.RESOURCE_TABLE, addresses.RESOURCE_TABLE + 0x10)
+    row = struct.pack(
+        "<HHII", mhfu_stage.LOADED, files.engine_id(files.stage_pac(stage)), PAC_AT, 0
+    )
+    table.write(addresses.RESOURCE_TABLE + 0x10, row)
     return Space([table, Image(bytes(pac), PAC_AT)])
 
 
 def test_floor():
-    floor = S.Floor.read(resident_stage(98), 98)
+    floor = mhfu_stage.Floor.read(resident_stage(98), 98)
     assert floor.heights(100, 100) == pytest.approx([100, 20])
     assert floor.height(100, 100) == pytest.approx(100)
     assert floor.height(450, 20, near=0) == pytest.approx(90)
@@ -305,37 +317,37 @@ def test_floor():
 
 
 def test_floor_not_loaded():
-    with pytest.raises(S.NotLoaded, match="not resident"):
-        S.Floor.read(resident_stage(98), 99)
-    with pytest.raises(S.NotLoaded, match="not fixed up"):
-        S.Floor.read(resident_stage(98, fixed=False), 98)
+    with pytest.raises(mhfu_stage.NotLoaded, match="not resident"):
+        mhfu_stage.Floor.read(resident_stage(98), 99)
+    with pytest.raises(mhfu_stage.NotLoaded, match="not fixed up"):
+        mhfu_stage.Floor.read(resident_stage(98, fixed=False), 98)
 
 
 def test_floor_triangles():
     mem = resident_stage(98)
-    floor = S.Floor.read(mem, 98, chunk=S.FLOOR_CHUNK)
+    floor = mhfu_stage.Floor.read(mem, 98, chunk=mhfu_stage.FLOOR_CHUNK)
     tris = list(floor.triangles())
     assert len(tris) == 3
-    assert tris[0].v1 == (0, 100, 400) and tris[0].normal[1] == pytest.approx(1)
+    assert tris[0].second_vertex == (0, 100, 400) and tris[0].normal[1] == pytest.approx(1)
     assert tris[2].normal[1] == pytest.approx(0) and tris[2].material == 0
     assert tris[1].address == tris[0].address + 56
-    with pytest.raises(S.NotLoaded, match="chunk 0"):
-        S.Floor.read(mem, 98, chunk=S.WALL_CHUNK)
+    with pytest.raises(mhfu_stage.NotLoaded, match="chunk 0"):
+        mhfu_stage.Floor.read(mem, 98, chunk=mhfu_stage.WALL_CHUNK)
 
 
 def test_triangle_flags():
     mem = resident_stage(98)
-    floor = S.Floor.read(mem, 98)
+    floor = mhfu_stage.Floor.read(mem, 98)
     address = next(floor.triangles()).address
     mem.write_u32(address, 0x0101_0A02)
-    tri = next(S.Floor.read(mem, 98).triangles())
+    tri = next(mhfu_stage.Floor.read(mem, 98).triangles())
     assert (tri.surface, tri.material, tri.exclude) == (2, 10, 0x101)
 
 
 def test_wall_class():
-    base = a.USER_RAM + 0x100
+    base = addresses.USER_RAM + 0x100
     mem = Image(struct.pack("<3I", 0, 1, 0x0102), base)
-    params = S.StageParams(mem, base)
+    params = mhfu_stage.StageParams(mem, base)
     assert params.wall_classes == (0, 1, 0x0102)
     assert [params.wall_class(index) for index in range(3)] == [0, 1, 2]
 
@@ -344,17 +356,17 @@ def on_disk(mem: Space) -> bytes:
     """`resident_stage`'s PAC as the file holds it: the chunk's words offsets again."""
     pac = bytearray(mem.read(PAC_AT, 0x60 + mem.u32(PAC_AT + 0x60 + 4)))
     chunk = 0x60
-    base = PAC_AT + chunk + S.HITS_BASE
+    base = PAC_AT + chunk + mhfu_stage.HITS_BASE
     head = list(struct.unpack_from("<4sIIIIIiiII", pac, chunk))
     tris = head[9]
     head[8], head[9] = head[8] - base, head[9] - base
     struct.pack_into("<4sIIIIIiiII", pac, chunk, *head)
     for index in range(4):
-        offset = chunk + S.HITS_GRID_AT + 4 * index
+        offset = chunk + mhfu_stage.HITS_GRID_AT + 4 * index
         (list_address,) = struct.unpack_from("<I", pac, offset)
         struct.pack_into("<I", pac, offset, list_address - base)
-    address = chunk + S.HITS_GRID_AT + 16
-    while (word := struct.unpack_from("<I", pac, address)[0]) != S.LIST_END:
+    address = chunk + mhfu_stage.HITS_GRID_AT + 16
+    while (word := struct.unpack_from("<I", pac, address)[0]) != mhfu_stage.LIST_END:
         struct.pack_into("<I", pac, address, word - tris)
         address += 4
     return bytes(pac)
@@ -366,31 +378,37 @@ def test_floor_from_file(tmp_path):
     data.mkdir()
     (data / f"file_{files.stage_pac(98):05d}.bin").write_bytes(on_disk(mem))
     game = files.Extracted.find(tmp_path)
-    live, offline = S.Floor.read(mem, 98), S.Floor.from_file(game, 98)
-    assert offline.chunk.data == S.fix_up(on_disk(mem)[0x60:], 0x60)
+    live, offline = mhfu_stage.Floor.read(mem, 98), mhfu_stage.Floor.from_file(game, 98)
+    assert offline.chunk.data == mhfu_stage.fix_up(on_disk(mem)[0x60:], 0x60)
     assert offline.heights(100, 100) == pytest.approx(live.heights(100, 100))
-    assert [triangle.v1 for triangle in offline.triangles()] == [
-        triangle.v1 for triangle in live.triangles()
+    assert [triangle.second_vertex for triangle in offline.triangles()] == [
+        triangle.second_vertex for triangle in live.triangles()
     ]
-    with pytest.raises(S.NotLoaded, match="chunk 3"):
-        S.Floor.from_file(game, 98, chunk=3)
+    with pytest.raises(mhfu_stage.NotLoaded, match="chunk 3"):
+        mhfu_stage.Floor.from_file(game, 98, chunk=3)
 
 
 def test_fix_up_matches_the_loader():
     mem = resident_stage(98)
     size = mem.u32(PAC_AT + 0x60 + 4)
     loaded = mem.read(PAC_AT + 0x60, size)
-    assert S.fix_up(on_disk(mem)[0x60 : 0x60 + size], PAC_AT + 0x60) == loaded
+    assert mhfu_stage.fix_up(on_disk(mem)[0x60 : 0x60 + size], PAC_AT + 0x60) == loaded
 
 
 def test_names_are_not_guessed():
-    assert S.row_name(0) == "Pokke village & town" and S.row_name(7) == "Map 7"
-    assert S.stage_name(98) == "Snowy base camp" and S.stage_name(200) == "Area st200"
+    assert mhfu_stage.row_name(0) == "Pokke village & town" and mhfu_stage.row_name(7) == "Map 7"
+    assert (
+        mhfu_stage.stage_name(98) == "Snowy base camp"
+        and mhfu_stage.stage_name(200) == "Area st200"
+    )
 
 
 def test_an_unnamed_stage_says_its_id_once():
-    assert S.stage_title(139) == "Pokke village (st139)" and S.stage_title(140) == "Area st140"
+    assert (
+        mhfu_stage.stage_title(139) == "Pokke village (st139)"
+        and mhfu_stage.stage_title(140) == "Area st140"
+    )
 
 
 def test_maps_of():
-    assert S.maps_of([(1, 2), (), (2, 3, 2)]) == {1: (0,), 2: (0, 2), 3: (2,)}
+    assert mhfu_stage.maps_of([(1, 2), (), (2, 3, 2)]) == {1: (0,), 2: (0, 2), 3: (2,)}

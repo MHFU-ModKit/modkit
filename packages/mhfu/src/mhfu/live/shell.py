@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, NoReturn, Protocol
 
-from .. import addresses as a
+from .. import addresses
 from ..files import Extracted
 from ..memory import Memory
 from ..structs import Entity, Game
@@ -70,7 +70,9 @@ class Command:
 
 
 SCENES = {
-    int(address): name for name, address in a.table().addresses.items() if name.startswith("SCENE_")
+    int(address): name
+    for name, address in addresses.table().addresses.items()
+    if name.startswith("SCENE_")
 }
 
 
@@ -188,7 +190,7 @@ class Shell(cmd.Cmd):
             if given[: len(command_words)] == command_words
         ]
         if found:
-            return max(found, key=lambda c: len(c.words))
+            return max(found, key=lambda command: len(command.words))
         near = sorted(
             " ".join(command_words)
             for command_words in self.commands
@@ -333,7 +335,7 @@ def _run_python(shell: Shell, args: argparse.Namespace) -> None:
         "game": shell.game,
         "player": shell.game.player,
         "monsters": shell.monsters(),
-        "a": a,
+        "a": addresses,
         "shell": shell,
         "run": shell.onecmd,
     }

@@ -3,7 +3,7 @@
 """One species row's AI script as a program: routines as trees, the lists that name them, data,
 and the headers that point at the lists.
 
-Addresses are not part of it. A native node keeps the address it was decoded at (`pc`, `va`) so
+Addresses are not part of it. A native node keeps the address it was decoded at (`pc`, `address`) so
 a program can be laid out as the game has it and live addresses mapped back; a new node has none.
 Everything the bytes derive is left out: a switch's, random's or bucket's `n`, the sub-codes of
 numbered markers, a block's closing marker.
@@ -52,7 +52,7 @@ Entry = str | External | None
 
 @dataclass
 class Insn:
-    op: Opcode
+    opcode: Opcode
     args: dict[str, Value]
     id: str = ""
     pc: int | None = None
@@ -62,7 +62,7 @@ class Insn:
 
     @property
     def length(self) -> int:
-        return self.op.length_of(self.args)
+        return self.opcode.length_of(self.args)
 
 
 @dataclass
@@ -83,7 +83,7 @@ class Arm:
 
 @dataclass
 class Block:
-    op: Opcode
+    opcode: Opcode
     args: dict[str, Value]
     """The opener's operands without the derived `n`."""
     head: list[Node]
@@ -98,7 +98,7 @@ class Block:
 
     @property
     def count(self) -> int | None:
-        return derived_count(self.op.shape, [arm.sub for arm in self.arms])
+        return derived_count(self.opcode.shape, [arm.sub for arm in self.arms])
 
 
 Node = Insn | Block
@@ -111,14 +111,14 @@ class Routine:
     body: list[Node]
     tail: bytes = b""
     """The bytes after the last instruction, up to the next item."""
-    va: int | None = None
+    address: int | None = None
 
 
 @dataclass
 class Table:
     name: str
     slots: list[Entry]
-    va: int | None = None
+    address: int | None = None
 
 
 @dataclass
@@ -127,13 +127,13 @@ class Data:
     data: bytes
     labels: dict[str, int] = field(default_factory=dict)
     """Label to offset: the targets of the list slots that name this data."""
-    va: int | None = None
+    address: int | None = None
 
 
 @dataclass
 class Blob:
     data: bytes
-    va: int | None = None
+    address: int | None = None
 
 
 @dataclass
@@ -143,7 +143,7 @@ class Header:
     """One per pointer field, by header field: the table's name, an External, or None."""
     variants: tuple[int, ...] = ()
     """The map types that use this header."""
-    va: int | None = None
+    address: int | None = None
 
 
 Item = Routine | Table | Data | Blob | Header
@@ -151,7 +151,7 @@ Item = Routine | Table | Data | Blob | Header
 
 def refs(node: Node) -> tuple[Ref, ...]:
     """The list entries a node names; an operand that is a Sym is left out."""
-    return node.op.refs(node.args) if isinstance(node, Insn) else node.op.refs(node.args, 0)
+    return node.opcode.refs(node.args) if isinstance(node, Insn) else node.opcode.refs(node.args, 0)
 
 
 def labels(node: Node) -> list[tuple[str, Sym, Ref]]:
@@ -162,9 +162,9 @@ def labels(node: Node) -> list[tuple[str, Sym, Ref]]:
     ):
         return []
     args = {name: 0 if isinstance(value, Sym) else value for name, value in node.args.items()}
-    tagged = [operand.name for operand in operands(node.op.plain_layout(args)) if operand.ref]
+    tagged = [operand.name for operand in operands(node.opcode.plain_layout(args)) if operand.ref]
     out = []
-    for name, ref in zip(tagged, node.op.refs(args)[len(node.op.fixed) :], strict=True):
+    for name, ref in zip(tagged, node.opcode.refs(args)[len(node.opcode.fixed) :], strict=True):
         if isinstance(sym := node.args[name], Sym):
             out.append((name, sym, ref))
     return out
@@ -208,7 +208,7 @@ class Index:
             self._at.setdefault(node.pc, []).append(node)
         if isinstance(node, Block) and node.close is not None:
             self._at.setdefault(node.close, []).append(node)
-        if isinstance(node, Insn) and node.op.resume and node.pc is not None:
+        if isinstance(node, Insn) and node.opcode.resume and node.pc is not None:
             self._ending.setdefault(node.pc + node.length, node)
         if node.id:
             self._node[node.id] = node
@@ -247,7 +247,7 @@ class Index:
 class Program:
     row: int
     base: int
-    """The native address of the region's first byte, which an item's `va` is measured from."""
+    """The native address of the region's first byte, which an item's `address` is measured from."""
     items: list[Item]
     """In layout order."""
     end: int = 0

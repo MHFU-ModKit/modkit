@@ -40,14 +40,14 @@ class PointError(ValueError):
 class Point:
     name: str
     stage: int
-    at: Vec3
+    position: Vec3
     kind: str = "point"
     heading: float | None = None
     note: str = ""
 
     @property
-    def xz(self) -> tuple[float, float]:
-        return self.at[0], self.at[2]
+    def ground_point(self) -> tuple[float, float]:
+        return self.position[0], self.position[2]
 
     def check(self) -> None:
         """Raise PointError unless every field is in range."""
@@ -55,7 +55,7 @@ class Point:
             raise PointError(f"point name {self.name!r} is empty or padded")
         if self.stage not in files.STAGES:
             raise PointError(f"{self.name}: no stage {self.stage}")
-        if len(self.at) != 3 or not all(math.isfinite(value) for value in self.at):
+        if len(self.position) != 3 or not all(math.isfinite(value) for value in self.position):
             raise PointError(f"{self.name}: `at` needs three finite numbers")
         if self.kind not in KINDS:
             raise PointError(f"{self.name}: kind {self.kind!r} is not one of {', '.join(KINDS)}")
@@ -109,7 +109,11 @@ def dump(points: Iterable[Point]) -> list[dict[str, Any]]:
     """The `point` array for TOML, the inverse of `parse`."""
     out = []
     for point in points:
-        table: dict[str, Any] = {"name": point.name, "stage": point.stage, "at": list(point.at)}
+        table: dict[str, Any] = {
+            "name": point.name,
+            "stage": point.stage,
+            "at": list(point.position),
+        }
         if point.kind != "point":
             table["kind"] = point.kind
         if point.heading is not None:

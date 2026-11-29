@@ -2,9 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
-from mhfu import addresses as a
-from mhfu import files
-from mhfu import hitzone as hz
+from mhfu import addresses, files, hitzone
 from mhfu.cli import main
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
@@ -19,7 +17,7 @@ def record(
     return struct.pack("<4HIf6f", bone, 0, row, part, 0, 100.0, *position, 4, 5, 6)
 
 
-SENTINEL = struct.pack("<4H", *[hz.SENTINEL_BONE] * 4).ljust(hz.STRIDE, b"\0")
+SENTINEL = struct.pack("<4H", *[hitzone.SENTINEL_BONE] * 4).ljust(hitzone.STRIDE, b"\0")
 
 
 def species_overlay(data: bytes) -> Overlay:
@@ -40,12 +38,12 @@ VOLUMES = b"".join(record(bone_index, position=(0, 0, 0)) for bone_index in (4, 
 
 def game_task(set_va: int, grids: int = 2) -> Image:
     """A species row pointing at `set_va` and at `grids` hitzone grids, then the grid table."""
-    row = a.SPECIES_TABLE + SPECIES * a.SPECIES.stride
+    row = addresses.SPECIES_TABLE + SPECIES * addresses.SPECIES.stride
     data = bytearray(0x600)
     grid0 = row + 0x400
-    table = grid0 + grids * (a.HITZONE_GRID.size or 0)
-    struct.pack_into("<I", data, a.SPECIES.HURTBOX_SET, set_va)
-    struct.pack_into("<I", data, a.SPECIES.HITZONE_STATES, table)
+    table = grid0 + grids * (addresses.HITZONE_GRID.size or 0)
+    struct.pack_into("<I", data, addresses.SPECIES.HURTBOX_SET, set_va)
+    struct.pack_into("<I", data, addresses.SPECIES.HITZONE_STATES, table)
     for grid in range(grids):
         offset = 0x400 + grid * 0x48
         data[offset : offset + 70] = bytes(
@@ -57,10 +55,10 @@ def game_task(set_va: int, grids: int = 2) -> Image:
 
 def test_find_sets():
     ovl = species_overlay(bytes(0x28) + HURTBOX + bytes(0x50) + VOLUMES + bytes(0x28))
-    hurt, vol = hz.find_sets(ovl)
-    assert (hurt.va, hurt.kind, len(hurt.volumes)) == (DATA + 0x28, hz.HURTBOX, 5)
+    hurt, vol = hitzone.find_sets(ovl)
+    assert (hurt.address, hurt.kind, len(hurt.volumes)) == (DATA + 0x28, hitzone.HURTBOX, 5)
     assert hurt.parts == [1, 2, 3, 4, 5] and hurt.rows == [1, 2, 3, 4, 5]
-    assert vol.kind == hz.VOLUME and vol.bones == [4, 9, 12]
+    assert vol.kind == hitzone.VOLUME and vol.bones == [4, 9, 12]
     volume = hurt.volumes[0]
     assert (volume.bone, volume.radius, volume.offset, volume.far, volume.capsule) == (
         1,
@@ -74,10 +72,10 @@ def test_find_sets():
 def test_own_set_and_grids():
     ovl = species_overlay(bytes(0x28) + HURTBOX)
     mem = Space([game_task(DATA + 0x28), ovl])
-    own = hz.own_set(mem, ovl, SPECIES)
-    assert own is not None and own.va == DATA + 0x28 and len(own.volumes) == 5
-    assert hz.species_sets(mem, ovl) == {DATA + 0x28: SPECIES}
-    zones = hz.species_hitzones(mem, SPECIES)
+    own = hitzone.own_set(mem, ovl, SPECIES)
+    assert own is not None and own.address == DATA + 0x28 and len(own.volumes) == 5
+    assert hitzone.species_sets(mem, ovl) == {DATA + 0x28: SPECIES}
+    zones = hitzone.species_hitzones(mem, SPECIES)
     assert zones is not None and len(zones.states) == 2
     assert zones.states[1].rows[2][:3] == (21, 22, 23)
 
@@ -85,24 +83,24 @@ def test_own_set_and_grids():
 def test_pointer_outside_the_overlay():
     ovl = species_overlay(HURTBOX)
     mem = Space([game_task(LOAD), ovl])
-    assert hz.own_set(mem, ovl, SPECIES) is None
-    assert hz.species_hitzones(mem, SPECIES + 1) is None
+    assert hitzone.own_set(mem, ovl, SPECIES) is None
+    assert hitzone.species_hitzones(mem, SPECIES + 1) is None
 
 
 def test_walk_needs_a_sentinel():
     ovl = species_overlay(record(1) * 3)
-    assert hz.walk_set(ovl, DATA) is None
+    assert hitzone.walk_set(ovl, DATA) is None
 
 
 def test_every_overlay(game):
     task = game.overlay(files.GAME_TASK)
     for species in files.EM_SPECIES:
         ovl = game.species_overlay(species)
-        own = hz.own_set(Space([task, ovl]), ovl, species)
+        own = hitzone.own_set(Space([task, ovl]), ovl, species)
         assert own is not None and own.volumes
-        assert any(found_set.kind == hz.HURTBOX for found_set in hz.find_sets(ovl))
-    assert hz.owner(game, 76) == 75
-    assert len(hz.all_hitzones(task)) == 90
+        assert any(found_set.kind == hitzone.HURTBOX for found_set in hitzone.find_sets(ovl))
+    assert hitzone.owner(game, 76) == 75
+    assert len(hitzone.all_hitzones(task)) == 90
 
 
 def test_verify(game, capsys):

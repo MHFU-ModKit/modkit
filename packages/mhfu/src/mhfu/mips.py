@@ -127,8 +127,8 @@ class Call:
 class Pair:
     """A `lui` and an instruction taking the low half from its register."""
 
-    hi: int
-    lo: int
+    lui_address: int
+    low_address: int
     value: int
 
 
@@ -136,7 +136,7 @@ class Pair:
 class Switch:
     """A jump table and the `jr` that dispatches through it."""
 
-    jr: int
+    jump_address: int
     table: int
     targets: tuple[int, ...]
     first: int
@@ -257,7 +257,7 @@ class Code:
             Pair(lui_address, low_address, value)
             for (lui_address, low_address), value in pairs.items()
         )
-        return tuple(sorted(found, key=lambda p: (p.lo, p.hi))), tables
+        return tuple(sorted(found, key=lambda pair: (pair.low_address, pair.lui_address))), tables
 
     @property
     def pairs(self) -> tuple[Pair, ...]:
@@ -297,9 +297,13 @@ class Code:
         check = None
         if shift is not None:
             index = shift.rt
-            check = self._search(shift.vram, index, lambda i: _bound_check(i, index))
+            check = self._search(
+                shift.vram, index, lambda instruction: _bound_check(instruction, index)
+            )
         if check is None:
-            check = self._search(jump_address, None, lambda i: _bound_check(i, None))
+            check = self._search(
+                jump_address, None, lambda instruction: _bound_check(instruction, None)
+            )
         if check is None:
             return None, 0, None
         first, reg = 0, check.rs
@@ -357,7 +361,7 @@ class Code:
         out = {target: list(sites) for target, sites in self._into_branches.items()}
         for switch in self.switches.values():
             for target in dict.fromkeys(switch.targets):
-                out.setdefault(target, []).append(switch.jr)
+                out.setdefault(target, []).append(switch.jump_address)
         return out
 
     @cached_property
@@ -554,7 +558,7 @@ class Code:
 @dataclass
 class _Frame:
     tracker: RegistersTracker
-    at: int
+    address: int
     likely: bool
     resumed: bool = False
 
@@ -570,14 +574,19 @@ class _Walk:
         pairs: dict[tuple[int, int], int],
         tables: dict[int, int],
     ) -> None:
-        self.code, self.fn, self.pairs, self.tables = code, function_range, pairs, tables
+        self.code, self.function_range, self.pairs, self.tables = (
+            code,
+            function_range,
+            pairs,
+            tables,
+        )
         self.luis: dict[int, Instruction] = {}
         self.taken: set[tuple[int, bool]] = set()
 
     def run(self) -> None:
         tracker = RegistersTracker()
         prev: Instruction | None = None
-        for ins in self.code.span(self.fn):
+        for ins in self.code.span(self.function_range):
             if prev is None or not (prev.isBranchLikely() or prev.isUnconditionalBranch()):
                 self.process(tracker, ins, prev)
             if prev is not None:
@@ -585,7 +594,7 @@ class _Walk:
                 if (
                     prev.isJumpWithAddress()
                     and not prev.doesLink()
-                    and prev.getBranchVramGeneric() not in self.fn
+                    and prev.getBranchVramGeneric() not in self.function_range
                 ):
                     tracker = RegistersTracker()
                 tracker.unsetRegistersAfterFuncCall(ins, prev)
@@ -604,26 +613,26 @@ class _Walk:
             frame = stack[-1]
             if frame.resumed:
                 came, landed = (
-                    self.code.instruction_at(frame.at - 4),
-                    self.code.instruction_at(frame.at),
+                    self.code.instruction_at(frame.address - 4),
+                    self.code.instruction_at(frame.address),
                 )
                 if came.isUnconditionalBranch() or (came.isJump() and not came.doesLink()):
                     stack.pop()
                     continue
                 frame.tracker.unsetRegistersAfterFuncCall(landed, came)
-                frame.at += 4
+                frame.address += 4
                 frame.resumed = False
-            if frame.at >= self.fn.stop:
+            if frame.address >= self.function_range.stop:
                 stack.pop()
                 continue
-            first = frame.at - 4 < self.code.text.start
+            first = frame.address - 4 < self.code.text.start
             before, target = (
-                None if first else self.code.instruction_at(frame.at - 4),
-                self.code.instruction_at(frame.at),
+                None if first else self.code.instruction_at(frame.address - 4),
+                self.code.instruction_at(frame.address),
             )
             self.process(frame.tracker, target, before)
             if before is None:
-                frame.at += 4
+                frame.address += 4
                 continue
             frame.resumed = True
             self.enter(
@@ -641,7 +650,7 @@ class _Walk:
         if not (prev.isBranch() or prev.isUnconditionalBranch()):
             return
         target = prev.getBranchVramGeneric()
-        if target < self.fn.start:
+        if target < self.function_range.start:
             return
         tracker = RegistersTracker(outer)
         self.process(tracker, ins, None)

@@ -2,8 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
-from mhfu import addresses as a
-from mhfu import files
+from mhfu import addresses, files
 from mhfu.em import phases
 from mhfu.em.moveset import Moveset
 from mhfu.memory import Image
@@ -21,18 +20,18 @@ def code(*words):
 HANDLER = code(
     asm.addiu("sp", "sp", -0x10),
     asm.li("v0", 1),
-    asm.sb("v0", a.ENTITY.PHASE, "a0"),  # phase 0 ends
+    asm.sb("v0", addresses.ENTITY.PHASE, "a0"),  # phase 0 ends
     asm.li("v1", 150),
-    asm.sw("v1", a.ENTITY.ACTION_BUDGET, "a0"),
+    asm.sw("v1", addresses.ENTITY.ACTION_BUDGET, "a0"),
     asm.beq("zero", "zero", BASE + 32, BASE + 20),  # b +2
-    asm.sw("zero", a.ENTITY.ACTION_BUDGET, "a0"),  # the delay slot stores 0
+    asm.sw("zero", addresses.ENTITY.ACTION_BUDGET, "a0"),  # the delay slot stores 0
     asm.li("v1", 30),
-    asm.sw("v1", a.ENTITY.ACTION_BUDGET, "a0"),  # a later phase's seed
+    asm.sw("v1", addresses.ENTITY.ACTION_BUDGET, "a0"),  # a later phase's seed
     asm.lui("at", 0x4270),  # 60.0
-    asm.jal(a.CLIP_CURSOR_REACHED),
+    asm.jal(addresses.CLIP_CURSOR_REACHED),
     asm.mtc1("at", 12),  # f12 in the delay slot
-    asm.lhu("v0", a.ENTITY.CLIP_FLAGS, "a0"),
-    asm.lw("v0", a.ENTITY.ACTION_BUDGET, "a0"),
+    asm.lhu("v0", addresses.ENTITY.CLIP_FLAGS, "a0"),
+    asm.lw("v0", addresses.ENTITY.ACTION_BUDGET, "a0"),
     asm.RET,
     asm.NOP,
 )

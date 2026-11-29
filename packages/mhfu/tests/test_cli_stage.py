@@ -6,16 +6,14 @@ import threading
 from collections.abc import Iterator
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files
-from mhfu import stage as S
+from mhfu import addresses, files, stage
 from mhfu.cli import main
 from ppsspp_debug.testing import FakePPSSPP
 
-HEAP = a.USER_RAM + 0x10_0000
-SPOTS = a.USER_RAM + 0x20_0000
-SPAWNS = a.USER_RAM + 0x30_0000
-POPO = a.USER_RAM + 0x40_0000
+HEAP = addresses.USER_RAM + 0x10_0000
+SPOTS = addresses.USER_RAM + 0x20_0000
+SPAWNS = addresses.USER_RAM + 0x30_0000
+POPO = addresses.USER_RAM + 0x40_0000
 
 
 class Game:
@@ -25,14 +23,16 @@ class Game:
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
         self.thread.start()
-        self.fake = FakePPSSPP(base=a.USER_RAM, size=a.USER_RAM_END - a.USER_RAM)
+        self.fake = FakePPSSPP(
+            base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM
+        )
         self.run(self.fake.__aenter__())
 
     def run(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
 
     def put(self, address: int, data: bytes) -> None:
-        offset = address - a.USER_RAM
+        offset = address - addresses.USER_RAM
         self.fake.memory[offset : offset + len(data)] = data
 
     def close(self) -> None:
@@ -50,26 +50,26 @@ def u32(value: int) -> bytes:
 def live(monkeypatch) -> Iterator[Game]:
     monkeypatch.delenv("MHFU_DATA", raising=False)
     game = Game()
-    game.put(a.MAP_MANAGER_PTR, u32(HEAP))
-    game.put(HEAP + a.MAP_MANAGER.ROW, u32(11))
-    game.put(HEAP + a.MAP_MANAGER.STAGE, struct.pack("<H", 98))
-    game.put(a.PLAYER_ENTITY + a.ENTITY.POSITION, struct.pack("<3f", 1000, 0, 2000))
-    game.put(a.RESOURCE_TABLE, u32(HEAP + 0x1000))
+    game.put(addresses.MAP_MANAGER_PTR, u32(HEAP))
+    game.put(HEAP + addresses.MAP_MANAGER.ROW, u32(11))
+    game.put(HEAP + addresses.MAP_MANAGER.STAGE, struct.pack("<H", 98))
+    game.put(addresses.PLAYER_ENTITY + addresses.ENTITY.POSITION, struct.pack("<3f", 1000, 0, 2000))
+    game.put(addresses.RESOURCE_TABLE, u32(HEAP + 0x1000))
     slot = struct.pack("<HHII", 2, files.engine_id(files.stage_pac(98)), HEAP + 0x8000, 0)
     game.put(HEAP + 0x1000, slot)
     for index in range(10):
-        x, radius = (S.SPOT_END_X, 0.0) if index % 5 == 4 else (1000.0 + index, 200.0)
+        x, radius = (stage.SPOT_END_X, 0.0) if index % 5 == 4 else (1000.0 + index, 200.0)
         game.put(
             SPOTS + 0x18 * index,
             struct.pack("<4f4H", x, 0, 2000, radius, index - index // 5, 6, 3, 2),
         )
-    game.put(a.GATHER_SPOT_CURRENT, u32(SPOTS + 0x18))
-    for index, (health, ent) in enumerate(((54, 2), (S.NO_HP, S.NO_ENTITY))):
+    game.put(addresses.GATHER_SPOT_CURRENT, u32(SPOTS + 0x18))
+    for index, (health, ent) in enumerate(((54, 2), (stage.NO_HP, stage.NO_ENTITY))):
         rec = struct.pack("<I3f6H", 7, 5000, 50, 7000, index, 2, 100, health, ent, 0)
         game.put(SPAWNS + 0x40 * index, rec)
-    game.put(a.ENTITY_REGISTRY + 4 * 3, u32(POPO))
-    game.put(POPO, u32(a.POPO_VTABLE))
-    game.put(POPO + a.ENTITY.HP, struct.pack("<H", 54))
+    game.put(addresses.ENTITY_REGISTRY + 4 * 3, u32(POPO))
+    game.put(POPO, u32(addresses.POPO_VTABLE))
+    game.put(POPO + addresses.ENTITY.HP, struct.pack("<H", 54))
     yield game
     game.close()
 

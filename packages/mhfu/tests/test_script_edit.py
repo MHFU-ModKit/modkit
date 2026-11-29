@@ -106,7 +106,7 @@ def enter(main, sub):
 
 
 def native(program):
-    """Give a program the addresses the game has: ids, `va`, `pc`, `close` and `end` from its
+    """Give a program the addresses the game has: ids, `address`, `pc`, `close` and `end` from its
     own layout, a routine's padding up to the next item its tail."""
     for position, node in enumerate(program.nodes()):
         node.id = node.id or f"n{position}"
@@ -119,7 +119,7 @@ def native(program):
     img = asm.assemble(program)
     for item in program.items:
         if not isinstance(item, ir.Blob):
-            item.va = BASE + img.items[item.name][0]
+            item.address = BASE + img.items[item.name][0]
     for node in program.nodes():
         node.pc = BASE + img.nodes[node.id][0]
         if isinstance(node, ir.Block):
@@ -225,14 +225,14 @@ def test_relayout_header_last():
     img = asm.assemble(program)
     fresh, moved, header = (img.items[name][0] for name in ("fresh", "base_0", "h0"))
     assert moved < fresh < header  # new and moved items in program order, the header after
-    assert header == img.headers[program.items[4].va] and header % 8 == 0
+    assert header == img.headers[program.items[4].address] and header % 8 == 0
     assert len(img.data) == header + 64
     assert word(img, "h0", 15) == BASE + 48 and img.data[64:124] == bytes(60)
 
 
 def test_relayout_unlifted_program():
     program = ir.Program(
-        1, BASE, [ir.Routine("a", [ins("end", kind=0)], va=BASE), ir.Table("t", [], BASE + 2)]
+        1, BASE, [ir.Routine("a", [ins("end", kind=0)], address=BASE), ir.Table("t", [], BASE + 2)]
     )
     assert asm.assemble(program).data == b"\xff\x00"
 
@@ -331,7 +331,13 @@ def ent(main, sub):
 
 def test_insn():
     insn_node = edit.insn("enter", 3, 0, 0)
-    assert (insn_node.op.name, insn_node.args, insn_node.id, insn_node.pc, insn_node.origin) == (
+    assert (
+        insn_node.opcode.name,
+        insn_node.args,
+        insn_node.id,
+        insn_node.pc,
+        insn_node.origin,
+    ) == (
         "enter",
         {"main": 3, "sub": 0, "gate": 0},
         "",
@@ -422,7 +428,7 @@ def test_random_builder():
     assert [arm.args["weight"] for arm in edit.random([(16, []), (16, [])]).arms] == [16, 16]
     assert [arm.args["weight"] for arm in edit.random([]).arms] == [32]
     shifted = edit.random([(20, [])], shift=5)
-    assert shifted.op.name == "random_shifted" and shifted.args == {"shift": 5}
+    assert shifted.opcode.name == "random_shifted" and shifted.args == {"shift": 5}
     assert encoded(shifted) == hexed("85000205", "800114", "80020c", "80ff")
     full = edit.random([(2, [])] * 12 + [(8, [])])
     assert len(full.arms) == 13 and encoded(full)[2] == 13
@@ -451,9 +457,9 @@ def test_repeat_builder():
 def shape(nodes):
     """The tree as nested names: a block is `(name, head, [arm bodies])`."""
     return [
-        node.op.name
+        node.opcode.name
         if isinstance(node, ir.Insn)
-        else (node.op.name, shape(node.head), [shape(arm.body) for arm in node.arms])
+        else (node.opcode.name, shape(node.head), [shape(arm.body) for arm in node.arms])
         for node in nodes
     ]
 
@@ -982,7 +988,7 @@ def test_add():
     program = world()
     routine = ir.Routine("spin", [edit.insn("end", 1)])
     edit.add(program, routine)
-    assert program.items[-1] is routine and routine.va is None and routine.body[0].id == "n11"
+    assert program.items[-1] is routine and routine.address is None and routine.body[0].id == "n11"
     edit.add(program, ir.Table("t2", []))
     edit.add(program, ir.Blob(b"12"))
     edit.add(program, ir.Data("d", b"1234", {"d": 0, "e": 2}))
@@ -990,7 +996,7 @@ def test_add():
         with pytest.raises(EditError, match="names something already"):
             edit.add(program, dup)
     with pytest.raises(EditError, match="no address"):
-        edit.add(program, ir.Table("t3", [], va=BASE))
+        edit.add(program, ir.Table("t3", [], address=BASE))
     assert len(program.items) == 9
 
 
@@ -1023,7 +1029,7 @@ def test_fork_table():
     twin = ir.Header("h1", ["base_l", "call_l", *[None] * 13], (1,))
     edit.add(program, twin)
     name = edit.fork_table(program, "h0", 1)
-    assert name == "h0_call_l" and program.item(name).va is None
+    assert name == "h0_call_l" and program.item(name).address is None
     assert program.item(name).slots == ["call_0", None] and program.item(name) is not program.item(
         "call_l"
     )
@@ -1380,7 +1386,7 @@ def test_check_takes_an_image():
     img = asm.assemble(program, MOVED)
     assert check.check(program, img) == []
     tree = check.decoded(img, "base_0")
-    assert [node.op.name for node in tree] == ["wait", "if_latch", "call", "end"]
+    assert [node.opcode.name for node in tree] == ["wait", "if_latch", "call", "end"]
     assert tree[0].args == {"frames": 5} and tree[1].arms[0].sub == 1
 
 
@@ -1407,13 +1413,13 @@ def test_game_scan(rows):
                     continue
                 stmt = walk.scan(scripts.mem.u8, node.pc)
                 blocks, longest = blocks + 1, max(longest, stmt.steps)
-                if node.op.code == walk.SHORT:
+                if node.opcode.code == walk.SHORT:
                     short += 1
                     assert stmt.stop == "stall"
                 else:
                     assert stmt.stop is None
                     if stmt.markers != [arm.pc for arm in node.arms] + [node.close]:
-                        off.append((species, node.op.name))
+                        off.append((species, node.opcode.name))
     assert blocks > 5000 and short == 9 and longest == 794
     assert off == [(83, "random")]  # a random_shifted inside it shares its markers
 
@@ -1421,10 +1427,10 @@ def test_game_scan(rows):
 def plain(nodes):
     """A tree as nested tuples, without ids and addresses."""
     return [
-        (node.op.name, sorted(node.args.items()))
+        (node.opcode.name, sorted(node.args.items()))
         if isinstance(node, ir.Insn)
         else (
-            node.op.name,
+            node.opcode.name,
             sorted(node.args.items()),
             plain(node.head),
             [(arm.sub, sorted(arm.args.items()), plain(arm.body)) for arm in node.arms],
@@ -1451,7 +1457,7 @@ def hub(program):
         node
         for node in ir.walk(program.item("base_0").body)
         if isinstance(node, ir.Insn)
-        and node.op.name == "enter"
+        and node.opcode.name == "enter"
         and node.args == {"main": 0, "sub": 1, "gate": 0}
     ]
     return node
@@ -1532,7 +1538,7 @@ def test_game_new_routine_by_label(rows):
     assert word(img, "call_l", 22) == resolved.base + img.items["it"][0]
     space = Space([Image(img.placed_at(MOVED), MOVED), scripts.ovl])
     want, got = (
-        scripts.listing(program.headers()[0].va),
+        scripts.listing(program.headers()[0].address),
         script.disassemble(space.u8, header_of(img, resolved, "h0")),
     )
     assert len(got.routines) == len(want.routines) + 1 and all(
@@ -1558,7 +1564,7 @@ def test_game_every_routine_grows(rows):
     assert check.check(program, img) == []
     space = Space([Image(img.placed_at(MOVED), MOVED), scripts.ovl])
     want, got = (
-        scripts.listing(program.headers()[0].va),
+        scripts.listing(program.headers()[0].address),
         script.disassemble(space.u8, header_of(img, program, "h0")),
     )
     assert len(got.routines) == len(want.routines) and all(

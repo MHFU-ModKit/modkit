@@ -25,7 +25,7 @@ from functools import cached_property
 
 from ppsspp_debug import Client, Disconnected
 
-from ... import addresses as a
+from ... import addresses
 from ...files import SPECIES_ROWS
 from ...live import script as live_script
 from ...live.script import ScriptState
@@ -42,7 +42,7 @@ IMAGE_OFF = HEAD
 """Where the image starts in a container."""
 GUARD = 16
 """Bytes at SCRIPT_PUSH a plan guards: a container's first fields, or zeros."""
-PUSH_SIZE = a.CLI_BRIDGE_BLOCK - a.SCRIPT_PUSH
+PUSH_SIZE = addresses.CLI_BRIDGE_BLOCK - addresses.SCRIPT_PUSH
 TIMEOUT = 5.0
 """Seconds `push` waits for a monster of the species to tick before it pauses the CPU."""
 NEEDS_64 = (
@@ -59,7 +59,7 @@ _HEAD = struct.Struct("<4sHH12I8x")
 _ENTRY = (4, 8, 8, 16)
 """Bytes of a reloc, patch, origin and item entry."""
 
-_E = a.ENTITY
+_E = addresses.ENTITY
 _PLAIN = (
     _E.SCRIPT_HEADER,
     *live_script.INTERRUPT_STARTS.values(),
@@ -233,8 +233,8 @@ class Container:
     def _spans(self) -> tuple[list[Item], list[int], list[Item], list[int]]:
         """The tables and data by native address and by image offset, each with its keys."""
         kept = [item for item in self.items if item.kind in (Kind.TABLE, Kind.DATA)]
-        by_native = sorted(kept, key=lambda i: i.native)
-        by_offset = sorted(kept, key=lambda i: i.offset)
+        by_native = sorted(kept, key=lambda item: item.native)
+        by_offset = sorted(kept, key=lambda item: item.offset)
         return (
             by_native,
             [item.native for item in by_native],
@@ -339,12 +339,12 @@ def _items(program: ir.Program, img: asm.Image) -> list[Item]:
     """The native items of `program`, by native address."""
     out = []
     for item in program.items:
-        if item.va is None:
+        if item.address is None:
             continue
         if isinstance(item, ir.Blob):  # unnamed and never moved: it stays where it was lifted
-            off, size, kind = item.va - program.base, len(item.data), Kind.BLOB
+            off, size, kind = item.address - program.base, len(item.data), Kind.BLOB
             if img.data[off : off + size] != item.data:
-                raise ValueError(f"the blob at 0x{item.va:08X} is not where it was lifted")
+                raise ValueError(f"the blob at 0x{item.address:08X} is not where it was lifted")
         else:
             off, size = img.items[item.name]
             kind = {
@@ -353,8 +353,8 @@ def _items(program: ir.Program, img: asm.Image) -> list[Item]:
                 ir.Data: Kind.DATA,
                 ir.Header: Kind.HEADER,
             }[type(item)]
-        out.append(Item(item.va, off, size, kind))
-    return sorted(out, key=lambda i: i.native)
+        out.append(Item(item.address, off, size, kind))
+    return sorted(out, key=lambda item: item.native)
 
 
 def container(program: ir.Program, img: asm.Image, load: int = 0, origin: bool = True) -> bytes:
@@ -499,7 +499,7 @@ def _old(home: bytes, row: int) -> Container | None:
 
 def _placed(program: ir.Program, source: asm.Image | Container) -> bytes:
     """The container written for an image at SCRIPT_PUSH."""
-    load = int(a.SCRIPT_PUSH) + IMAGE_OFF
+    load = int(addresses.SCRIPT_PUSH) + IMAGE_OFF
     if isinstance(source, Container):
         if source.row != program.row:
             raise ValueError(
@@ -510,7 +510,7 @@ def _placed(program: ir.Program, source: asm.Image | Container) -> bytes:
 
 
 def _row_write(row: int, words: Sequence[int], moved: Sequence[int], what: str) -> Write:
-    address = int(a.SCRIPT_HEADERS) + row * a.SPECIES.stride
+    address = int(addresses.SCRIPT_HEADERS) + row * addresses.SPECIES.stride
     pieces = tuple(
         (struct.pack("<I", new), f"map type {index}: 0x{old:08X} -> 0x{new:08X}")
         for index, (old, new) in enumerate(zip(words, moved, strict=True))
@@ -566,7 +566,7 @@ def plan(
     if None in moved:
         raise Refused(f"a header word of row {program.row} has no place in the new script")
     route = _Route(headers, mine, remap, new.entry)
-    push_address = int(a.SCRIPT_PUSH)
+    push_address = int(addresses.SCRIPT_PUSH)
     label = f"container 'MHAI' row {program.row} id {new.head.id:08X}"
     writes = [
         Write("container", push_address, ((data, label),), ((push_address, bytes(home[:GUARD])),)),
@@ -622,7 +622,7 @@ def plan_restore(
         more, note = _bind(route, script_state)
         writes += more
         notes.append(note)
-    push_address = int(a.SCRIPT_PUSH)
+    push_address = int(addresses.SCRIPT_PUSH)
     writes.append(
         Write(
             "container",
@@ -645,26 +645,26 @@ class _Snapshot:
 
 
 def _row_at(row: int) -> int:
-    return int(a.SCRIPT_HEADERS) + row * int(a.SPECIES.stride)
+    return int(addresses.SCRIPT_HEADERS) + row * int(addresses.SPECIES.stride)
 
 
 def _home(mem: Memory) -> bytes:
     """The container at SCRIPT_PUSH if there is one, else its first bytes."""
-    head = mem.read(a.SCRIPT_PUSH, HEAD)
+    head = mem.read(addresses.SCRIPT_PUSH, HEAD)
     if head[:4] != MAGIC:
         return head
     try:
         size = Head.parse(head).extent
     except ContainerError:
         return head
-    return mem.read(a.SCRIPT_PUSH, size) if HEAD < size <= PUSH_SIZE else head
+    return mem.read(addresses.SCRIPT_PUSH, size) if HEAD < size <= PUSH_SIZE else head
 
 
 def pushed(mem: Memory, known: Container | None = None) -> Container | None:
     """The container at SCRIPT_PUSH, `known` while its header reads the same; None when there is
     none, it does not read, or the address is outside the emulator's memory."""
     try:
-        head = mem.read(a.SCRIPT_PUSH, HEAD)
+        head = mem.read(addresses.SCRIPT_PUSH, HEAD)
         if head[:4] != MAGIC:
             return None
         if known is not None and Head.parse(head) == known.head:
@@ -676,7 +676,7 @@ def pushed(mem: Memory, known: Container | None = None) -> Container | None:
 
 def _container_at(mem: Memory, base: int, header: int, known: Container | None) -> Container | None:
     """The container at `base` whose image holds `header`; `known` while its head reads the same."""
-    if base not in a.RAM:
+    if base not in addresses.RAM:
         return None
     try:
         raw = mem.read(base, HEAD)
@@ -708,7 +708,7 @@ def around(mem: Memory, header: int, known: Container | None = None) -> Containe
             box = _container_at(mem, header - off - known.head.image[0], header, known)
             if box is not None:
                 return box
-    low = -(-max(header - SCAN, a.RAM.start) // _WORD) * _WORD
+    low = -(-max(header - SCAN, addresses.RAM.start) // _WORD) * _WORD
     end = header - header % _WORD + _WORD  # the bases are words, up to the header
     while end > low:
         start = max((end - 1) // _CHUNK * _CHUNK, low)  # a chunk never spans a page
@@ -745,7 +745,7 @@ def _stop(client: Client, entities: Sequence[int], timeout: float) -> str:
     else after `timeout` s wherever it is (a monster out of the hunter's section may not tick)."""
     if entities:
         condition = " || ".join(f"a0 == {entity:#x}" for entity in entities)
-        with client.breakpoint(a.SCRIPT_TICK, condition=condition) as hits:
+        with client.breakpoint(addresses.SCRIPT_TICK, condition=condition) as hits:
             try:
                 hits.next(timeout)
                 return "the game, stopped at SCRIPT_TICK"
@@ -759,7 +759,7 @@ def _act(session: Session, row: int, timeout: float, build: Callable[[_Snapshot]
     """Stop the game, read what a plan needs, apply it and let the game run."""
     mem, client = session.mem, session.client
     try:
-        mem.read(a.SCRIPT_PUSH, GUARD)
+        mem.read(addresses.SCRIPT_PUSH, GUARD)
     except Unmapped:
         raise Refused(NEEDS_64) from None
     entities = [monster.entity for monster in _species(mem, row)]
@@ -782,8 +782,13 @@ def push(
         session,
         program.row,
         timeout,
-        lambda st: plan(
-            program, img, st.live, st.row_words, st.home, _staged(session.mem, program, st)
+        lambda snapshot: plan(
+            program,
+            img,
+            snapshot.live,
+            snapshot.row_words,
+            snapshot.home,
+            _staged(session.mem, program, snapshot),
         ),
     )
 
@@ -791,7 +796,7 @@ def push(
 def _staged(mem: Memory, program: ir.Program, snapshot: _Snapshot) -> list[Container]:
     """The stick containers of `program`'s row that its header words and monsters point into."""
     known = range(program.base, program.end or program.base)
-    home = range(int(a.SCRIPT_PUSH), int(a.SCRIPT_PUSH) + PUSH_SIZE)
+    home = range(int(addresses.SCRIPT_PUSH), int(addresses.SCRIPT_PUSH) + PUSH_SIZE)
     found: list[Container] = []
     for word in dict.fromkeys(
         (*snapshot.row_words, *(script_state.header for script_state in snapshot.live))
@@ -824,7 +829,7 @@ def restore(session: Session, row: int, *, timeout: float = TIMEOUT) -> Pushed:
         session,
         row,
         timeout,
-        lambda st: plan_restore(row, st.live, st.row_words, st.home, first),
+        lambda snapshot: plan_restore(row, snapshot.live, snapshot.row_words, snapshot.home, first),
     )
 
 
@@ -860,7 +865,7 @@ def status(mem: Memory, find: Callable[[int], Container | None] | None = None) -
     `around` with the caller's cache, each other monster's `container` is `find(its header)`."""
     found = live_script.monsters(mem)
     try:
-        head = mem.read(a.SCRIPT_PUSH, HEAD)
+        head = mem.read(addresses.SCRIPT_PUSH, HEAD)
     except Unmapped:
         return Status(False, None, False, {}, _seen(found, None, find))
     box: Head | None = None
@@ -871,8 +876,8 @@ def status(mem: Memory, find: Callable[[int], Container | None] | None = None) -
             pass
     rows: dict[int, tuple[int, ...]] = {}
     if box:
-        stride = a.SPECIES.stride
-        raw = mem.read(a.SCRIPT_HEADERS, (SPECIES_ROWS - 1) * stride + 4 * VARIANTS)
+        stride = addresses.SPECIES.stride
+        raw = mem.read(addresses.SCRIPT_HEADERS, (SPECIES_ROWS - 1) * stride + 4 * VARIANTS)
         for row in range(SPECIES_ROWS):
             words = struct.unpack_from(f"<{VARIANTS}I", raw, row * stride)
             if hit := tuple(index for index, word in enumerate(words) if word in box.addresses):

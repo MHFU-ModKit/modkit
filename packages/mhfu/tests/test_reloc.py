@@ -75,7 +75,10 @@ def moves_by(built_overlay, moved, delta):
     foot = reloc.footprint(built_overlay)
     before, after = Code(built_overlay, built_overlay.text), Code(moved, moved.text)
     for before_pair, after_pair in zip(before.pairs, after.pairs, strict=True):
-        assert (before_pair.hi + delta, before_pair.lo + delta) == (after_pair.hi, after_pair.lo)
+        assert (before_pair.lui_address + delta, before_pair.low_address + delta) == (
+            after_pair.lui_address,
+            after_pair.low_address,
+        )
         assert after_pair.value == (
             before_pair.value + delta if before_pair.value in foot else before_pair.value
         )

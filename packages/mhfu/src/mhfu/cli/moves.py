@@ -183,7 +183,7 @@ def ride(args: argparse.Namespace) -> int:
             brain=args.brain,
         )
         with rig:
-            slot, monster = clips.monster(rig.s)
+            slot, monster = clips.monster(rig.session)
             log(f"{monster.name} in registry slot {slot} at 0x{monster.base:08X}; bridge up")
     except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
         return _fail(args, error)
@@ -203,7 +203,8 @@ def report(played: moves.Played) -> list[str]:
     out = [
         f"entry {move.entry}: {played.reason} after {played.frames} AI frames, then "
         f"({played.end_pair[0]},"
-        f"{played.end_pair[1]}); {played.skipped} host steps skipped; end at {played.t_end:.2f} s",
+        f"{played.end_pair[1]}); {played.skipped} host steps skipped; "
+        f"end at {played.end_time:.2f} s",
         f"  YAW 0x{played.yaw0:04X} -> 0x{played.yaw:04X}, turned "
         f"{turned * 360 / moves.FULL_TURN:.1f}"
         f" degrees (curve {len(played.steer.curve)} keys, {played.steer.turn})",
@@ -220,7 +221,7 @@ def report(played: moves.Played) -> list[str]:
         )
     for spawn in played.spawns:
         name = f"{spawn.id}@{spawn.frame}" + (f"-{spawn.end}" if spawn.end else "")
-        if spawn.at is None:
+        if spawn.spawned is None:
             out.append(f"  attack {name}: never spawned")
             continue
         ended = ""
@@ -228,23 +229,25 @@ def report(played: moves.Played) -> list[str]:
             how = {0: "it had ended itself", 0xFF: "no longer ours"}.get(spawn.ended_state, "ended")
             ended = f"; at AI frame {spawn.ended}: {how}"
         out.append(
-            f"  attack {name}: AI frame {spawn.at}, cursor {spawn.cursor:g}, node "
+            f"  attack {name}: AI frame {spawn.spawned}, cursor {spawn.cursor:g}, node "
             f"0x{spawn.node:08X}{ended}"
         )
     for hit, drop in played.damage():
         late = [
-            f"AI frame {hit.frame}, {hit.frame - spawn.at:+d} from the spawn"
+            f"AI frame {hit.frame}, {hit.frame - spawn.spawned:+d} from the spawn"
             for spawn in played.spawns
-            if spawn.at is not None
+            if spawn.spawned is not None
         ]
         out.append(
-            f"  hunter -{drop} HP at {hit.t:.2f} s, phase {hit.phase:g}, pair {hit.pair}, "
+            f"  hunter -{drop} HP at {hit.time:.2f} s, phase {hit.phase:g}, pair {hit.pair}, "
             f"pc 0x{hit.pc:08X} ra 0x{hit.ra:08X}" + (f"; {late[0]}" if late else "")
         )
     after = [f"{seconds:.2f}s {main_id},{sub_id}" for seconds, (main_id, sub_id) in played.pairs]
     out.append("  pairs: " + "  ".join(after))
     later = [
-        (hit.t - played.t_end, damage) for hit, damage in played.damage() if hit.t > played.t_end
+        (hit.time - played.end_time, damage)
+        for hit, damage in played.damage()
+        if hit.time > played.end_time
     ]
     if later:
         out.append(f"  first hit after the end: {later[0][0]:.2f} s, -{later[0][1]} HP")
@@ -303,11 +306,11 @@ def play(args: argparse.Namespace) -> int:
     size = _log_size(args)
     try:
         with Rig.attach(launcher(args)) as rig:
-            session = rig.s
+            session = rig.session
             for attempt in range(1, args.repeat + 1):
                 if args.hp:
                     player = session.game.player
-                    player.hp_cap, player.max_hp, player.hp = args.hp, args.hp, args.hp
+                    player.hp_cap, player.max_hp, player.health = args.hp, args.hp, args.hp
                 played = _start(args, session, move, steer)
                 ends[played.reason] = ends.get(played.reason, 0) + 1
                 if args.repeat > 1:
@@ -328,7 +331,11 @@ def watch(args: argparse.Namespace) -> int:
         with Rig.attach(launcher(args)) as rig:
             for attempt in range(1, args.repeat + 1):
                 watched = moves.watch(
-                    rig.s, lambda: None, slot=args.slot, after=args.after, timeout=args.timeout
+                    rig.session,
+                    lambda: None,
+                    slot=args.slot,
+                    after=args.after,
+                    timeout=args.timeout,
                 )
                 if args.repeat > 1:
                     print(f"--- move {attempt}/{args.repeat}")
@@ -341,7 +348,7 @@ def watch(args: argparse.Namespace) -> int:
 def stop(args: argparse.Namespace) -> int:
     try:
         with Rig.attach(launcher(args)) as rig:
-            acked = moves.stop(rig.s, args.slot)
+            acked = moves.stop(rig.session, args.slot)
     except (ConnectionError, DebuggerError, LookupError) as error:
         return _fail(args, error)
     print("stopped" if acked else "no ack: the game is paused or cli_bridge.lua is not loaded")

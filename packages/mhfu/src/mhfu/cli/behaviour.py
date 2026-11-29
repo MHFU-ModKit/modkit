@@ -108,7 +108,7 @@ def _edge(edge: Edge) -> str:
     targets = (
         "(computed)"
         if edge.computed
-        else " ".join(f"({main_id},{sub_id})" for main_id, sub_id in edge.to) or "nothing"
+        else " ".join(f"({main_id},{sub_id})" for main_id, sub_id in edge.targets) or "nothing"
     )
     call = f"{edge.kind}({edge.main},{edge.id},{edge.mode})"
     via = " via " + ",".join(f"0x{address:08X}" for address in edge.via) if edge.via else ""
@@ -155,7 +155,7 @@ def chain(args: argparse.Namespace) -> int:
     for (main_id, sub), link in sorted(handoffs.pairs.items()):
         if not link.next:
             continue
-        succ = sorted({target for edge in link.next for target in edge.to})
+        succ = sorted({target for edge in link.next for target in edge.targets})
         computed = sum(1 for edge in link.next if edge.computed)
         extra = f"  +{computed} computed" if computed else ""
         print(

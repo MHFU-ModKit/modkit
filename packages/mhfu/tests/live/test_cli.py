@@ -21,8 +21,8 @@ def no_launcher_env(monkeypatch):
 def test_start(monkeypatch, fake, capsys):
     calls = []
 
-    def launch(launcher, **kw):
-        calls.append((launcher, kw))
+    def launch(launcher, **kwargs):
+        calls.append((launcher, kwargs))
         return Session.attach(fake.port, timeout=5)
 
     monkeypatch.setattr(Session, "launch", launch)
@@ -39,7 +39,7 @@ def test_start(monkeypatch, fake, capsys):
 
 
 def test_start_fails_cleanly(monkeypatch, capsys):
-    def launch(launcher, **kw):
+    def launch(launcher, **kwargs):
         raise TimeoutError("no game")
 
     monkeypatch.setattr(Session, "launch", launch)

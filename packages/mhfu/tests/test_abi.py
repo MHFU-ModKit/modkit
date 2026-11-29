@@ -48,8 +48,8 @@ def engine():
 def test_vtables():
     task_engine = engine()
     first, second = task_engine.vtables
-    assert first.va == EBOOT + 32 and len(first.slots) == abi.ENTITY_SLOTS
-    assert second.va == first.va + abi.offset(abi.ENTITY_SLOTS)
+    assert first.address == EBOOT + 32 and len(first.slots) == abi.ENTITY_SLOTS
+    assert second.address == first.address + abi.offset(abi.ENTITY_SLOTS)
     assert {species: owner.vtable for species, owner in task_engine.owners.items()} == {
         1: first,
         2: second,

@@ -21,9 +21,9 @@ def test_game(game):
         assert chain.enter.function is not None and chain.pairs
         assert not chain.walker.truncated
     chain = Chain(Moveset(game.species_overlay(75)))
-    succ = {target for edge in chain.pairs[1, 4].next for target in edge.to}
+    succ = {target for edge in chain.pairs[1, 4].next for target in edge.targets}
     assert succ == {(0, 3), (0, 6), (2, 2)}
-    collided = next(edge for edge in chain.pairs[1, 4].next if edge.to == ((0, 6),))
+    collided = next(edge for edge in chain.pairs[1, 4].next if edge.targets == ((0, 6),))
     assert collided.guards == ("phase==3", "collided")
     assert chain.enter.resolve(1, 0) == ((1, 0), (1, 1))
     assert (1, 4) in chain.predecessors()[0, 6]

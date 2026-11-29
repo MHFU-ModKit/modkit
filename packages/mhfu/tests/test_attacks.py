@@ -2,16 +2,15 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
-from mhfu import addresses as a
-from mhfu import files, hitbox
+from mhfu import addresses, files, hitbox
 from mhfu.em import attacks
 from mhfu.memory import Image
 from mhfu.mips import Code
 from modkit_testing import mips as asm
 
 BASE = 0x0010_0000
-MOVESET = a.ATTACK_SPAWNERS + 0x100
-SHARED = a.ATTACK_SPAWNERS + 0x200
+MOVESET = addresses.ATTACK_SPAWNERS + 0x100
+SHARED = addresses.ATTACK_SPAWNERS + 0x200
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 
 
@@ -44,8 +43,8 @@ def test_spawner():
     assert list(family) == [MOVESET, SHARED]
     main = attacks.spawner(code)
     assert main == family[MOVESET] and main.ids == [1, 2, 5] and main.literal == 4
-    assert [site.fn for site in main.sites] == [BASE] * 2 + [BASE + 36] * 3
-    assert [site.fn for site in attacks.extras(code, main)] == [SHARED]
+    assert [site.function for site in main.sites] == [BASE] * 2 + [BASE + 36] * 3
+    assert [site.function for site in attacks.extras(code, main)] == [SHARED]
     assert family[SHARED].ids == [34] and not family[SHARED].moveset
     assert attacks.by_handler(code) == {BASE: [1, 2], BASE + 36: [2, 5]}
 
@@ -57,7 +56,7 @@ def test_fit():
     assert attacks.fit(attacks.Spawner(MOVESET, [attacks.Site(0, 5, 0)]), table) == (
         "ids_exceed_table"
     )
-    assert attacks.fit(attacks.Spawner(a.TIGREX_ATTACK_SPAWN), table) == "measured"
+    assert attacks.fit(attacks.Spawner(addresses.TIGREX_ATTACK_SPAWN), table) == "measured"
     assert attacks.fit(spawner, None) == "no_table"
     assert attacks.fit(None, table) == "no_spawner"
 
@@ -69,7 +68,7 @@ def test_game(game):
         if species in (1, 33):
             assert spawner is None
             continue
-        assert spawner is not None and spawner.fn in attacks.SPAWNERS
-        assert (spawner.fn == a.TIGREX_ATTACK_SPAWN) == (species == 75)
+        assert spawner is not None and spawner.function in attacks.SPAWNERS
+        assert (spawner.function == addresses.TIGREX_ATTACK_SPAWN) == (species == 75)
         fit = attacks.fit(spawner, hitbox.primary_table(hitbox.tables(ovl)))
         assert fit in ("measured", "consistent", "ids_exceed_table")

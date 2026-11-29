@@ -5,8 +5,8 @@ and what came of it: each body part's clip, each attack's spawn, the hunter's HP
 the clip's phase, and the pairs the monster went through after.
 
     with Rig.attach() as rig:
-        r = play(rig.s, Move(46, attacks=(Attack(6, 56, 90),)))
-        r.parts[0].played, r.spawns[0].at, r.hits
+        r = play(rig.session, Move(46, attacks=(Attack(6, 56, 90),)))
+        r.parts[0].played, r.spawns[0].spawned, r.hits
 
 It asks through the debug bridge (`cli_bridge.lua`, CMD 4), so the game needs the framework,
 the bridge and a monster whose vtable em_vhook wrapped: a cold boot (`clips.ride`). `watch`
@@ -22,8 +22,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from .. import addresses as a
-from .. import steering
+from .. import addresses, steering
 from ..entries import entry_clip
 from ..views import View, f32, f32s, ptr, ptrs, s16, u8, u8s, u16, u32, u32s
 from .clips import Pack, bridge, monster
@@ -45,7 +44,9 @@ WORDS = {
     "reaction": "a reaction's move",
 }
 """How a MOVE_END name reads, where its name alone does not say it."""
-ENDS: dict[int, str] = {a.MOVE_END.number(name): WORDS.get(name, name) for name in a.MOVE_END.names}
+ENDS: dict[int, str] = {
+    addresses.MOVE_END.number(name): WORDS.get(name, name) for name in addresses.MOVE_END.names
+}
 """MOVE_STATE.END in words."""
 TURNS = ("still", "hunter", "away", "fixed", "aim")
 """STEER_PARAMS.TURN by name."""
@@ -104,18 +105,18 @@ class Move:
     @classmethod
     def unpack(cls, raw: bytes) -> Move:
         """struct MOVE, as the move player holds it."""
-        fields = a.MOVE
+        fields = addresses.MOVE
         entry, length = struct.unpack_from("<HH", raw, fields.ENTRY)
         carrier_main, carrier_sub, branch_main, branch_sub, bmode = struct.unpack_from(
             "<BBBBB", raw, fields.CARRIER_MAIN
         )
         skip, part, attack_count = struct.unpack_from("<BBB", raw, fields.SKIP)
-        assert a.MOVE_ATTACK.size
+        assert addresses.MOVE_ATTACK.size
         attacks = []
-        for index in range(min(attack_count, a.MOVE.ATTACKS.count or 0)):
-            offset = fields.ATTACKS + index * a.MOVE_ATTACK.size
-            frame, id_ = struct.unpack_from("<HH", raw, offset + a.MOVE_ATTACK.FRAME)
-            (end,) = struct.unpack_from("<H", raw, offset + a.MOVE_ATTACK.END)
+        for index in range(min(attack_count, addresses.MOVE.ATTACKS.count or 0)):
+            offset = fields.ATTACKS + index * addresses.MOVE_ATTACK.size
+            frame, id_ = struct.unpack_from("<HH", raw, offset + addresses.MOVE_ATTACK.FRAME)
+            (end,) = struct.unpack_from("<H", raw, offset + addresses.MOVE_ATTACK.END)
             attacks.append(Attack(id_, frame, end or None))
         (spawner,) = struct.unpack_from("<I", raw, fields.SPAWNER)
         start, stop = struct.unpack_from("<HH", raw, fields.START)
@@ -137,20 +138,20 @@ class Move:
 
     def pack(self) -> bytes:
         """struct MOVE."""
-        fields = a.MOVE
-        most = a.MOVE.ATTACKS.count or 0
+        fields = addresses.MOVE
+        most = addresses.MOVE.ATTACKS.count or 0
         if len(self.attacks) > most:
             raise ValueError(f"at most {most} attacks")
-        assert a.MOVE.size and a.MOVE_ATTACK.size
-        out = bytearray(a.MOVE.size)
+        assert addresses.MOVE.size and addresses.MOVE_ATTACK.size
+        out = bytearray(addresses.MOVE.size)
         back = self.back or (NO_PAIR, 0, 0)
         struct.pack_into("<HH", out, fields.ENTRY, self.entry, self.length)
         struct.pack_into("<BBBBB", out, fields.CARRIER_MAIN, *self.carrier, *back)
         struct.pack_into("<BBB", out, fields.SKIP, int(self.skip), self.part, len(self.attacks))
         for index, atk in enumerate(self.attacks):
-            offset = fields.ATTACKS + index * a.MOVE_ATTACK.size
-            struct.pack_into("<HH", out, offset + a.MOVE_ATTACK.FRAME, atk.frame, atk.id)
-            struct.pack_into("<H", out, offset + a.MOVE_ATTACK.END, atk.end or 0)
+            offset = fields.ATTACKS + index * addresses.MOVE_ATTACK.size
+            struct.pack_into("<HH", out, offset + addresses.MOVE_ATTACK.FRAME, atk.frame, atk.id)
+            struct.pack_into("<H", out, offset + addresses.MOVE_ATTACK.END, atk.end or 0)
         struct.pack_into("<I", out, fields.SPAWNER, self.spawner)
         struct.pack_into("<BB", out, fields.HOST_ATTACKS, int(self.host_attacks), int(self.force))
         struct.pack_into("<HH", out, fields.START, self.start, self.stop)
@@ -173,7 +174,7 @@ class Lunge:
 
     def pack(self) -> bytes:
         """struct STEER_LUNGE."""
-        fields = a.STEER_LUNGE
+        fields = addresses.STEER_LUNGE
         assert fields.size
         out = bytearray(fields.size)
         struct.pack_into("<HH", out, fields.LO, *self.window)
@@ -183,7 +184,7 @@ class Lunge:
     @classmethod
     def unpack(cls, raw: bytes) -> Lunge | None:
         """struct STEER_LUNGE; None where it has no window (its HI is 0)."""
-        fields = a.STEER_LUNGE
+        fields = addresses.STEER_LUNGE
         low, high = struct.unpack_from("<HH", raw, fields.LO)
         near, span, base, rng = struct.unpack_from("<ffff", raw, fields.NEAR)
         return cls((low, high), near, span, base, rng) if high else None
@@ -219,11 +220,11 @@ class Steer:
 
     def pack(self) -> bytes:
         """struct STEER_SPEC."""
-        fields, params = a.STEER_SPEC, a.STEER_PARAMS
-        most = a.STEER_SPEC.KEYS.count or 0
+        fields, params = addresses.STEER_SPEC, addresses.STEER_PARAMS
+        most = addresses.STEER_SPEC.KEYS.count or 0
         if len(self.curve) > most:
             raise ValueError(f"at most {most} curve keys")
-        assert fields.size and a.TRAVEL_SAMPLE.size
+        assert fields.size and addresses.TRAVEL_SAMPLE.size
         out = bytearray(fields.size)
         total = round(self.total * FULL_TURN / 360)
         struct.pack_into(
@@ -243,7 +244,9 @@ class Steer:
         held = steering.samples(self.travel)
         struct.pack_into("<H", out, fields.SAMPLE_COUNT, len(held))
         for index, point in enumerate(held):
-            struct.pack_into("<hh", out, fields.SAMPLES + index * a.TRAVEL_SAMPLE.size, *point)
+            struct.pack_into(
+                "<hh", out, fields.SAMPLES + index * addresses.TRAVEL_SAMPLE.size, *point
+            )
         if self.lunge:
             raw = self.lunge.pack()
             out[fields.LUNGE : fields.LUNGE + len(raw)] = raw
@@ -255,8 +258,8 @@ class Steer:
     @classmethod
     def unpack(cls, raw: bytes) -> Steer:
         """struct STEER_SPEC; `dir` comes back in [0, 360)."""
-        fields, params = a.STEER_SPEC, a.STEER_PARAMS
-        assert a.TRAVEL_SAMPLE.size
+        fields, params = addresses.STEER_SPEC, addresses.STEER_PARAMS
+        assert addresses.TRAVEL_SAMPLE.size
         turn, walls, rate = struct.unpack_from("<BBH", raw, fields.STEER + params.TURN)
         total, frames, dir_ = struct.unpack_from("<iHH", raw, fields.STEER + params.TOTAL)
         window = struct.unpack_from("<HH", raw, fields.STEER + params.WIN_FROM)
@@ -264,7 +267,7 @@ class Steer:
         (count,) = struct.unpack_from("<H", raw, fields.SAMPLE_COUNT)
         (turn_count,) = struct.unpack_from("<H", raw, fields.TURN_COUNT)
         held = [
-            struct.unpack_from("<hh", raw, fields.SAMPLES + index * a.TRAVEL_SAMPLE.size)
+            struct.unpack_from("<hh", raw, fields.SAMPLES + index * addresses.TRAVEL_SAMPLE.size)
             for index in range(min(count, steering.MOST))
         ]
         return cls(
@@ -278,7 +281,7 @@ class Steer:
             (stuck[0], stuck[1], stuck[2]),
             (window[0], window[1]),
             steering.path_of(held),
-            Lunge.unpack(raw[fields.LUNGE : fields.LUNGE + (a.STEER_LUNGE.size or 0)]),
+            Lunge.unpack(raw[fields.LUNGE : fields.LUNGE + (addresses.STEER_LUNGE.size or 0)]),
             struct.unpack_from(f"<{min(turn_count, steering.MOST_TURNS)}h", raw, fields.TURNS),
         )
 
@@ -304,43 +307,43 @@ NO_STEER = Steer()
 class SteerState(View):
     """The move player's steering (struct STEER_STATE) in its block."""
 
-    struct = a.STEER_STATE
-    yaw_base = u16(a.STEER_STATE.BASE)
-    wall = u8(a.STEER_STATE.WALL)
-    yaw0 = u16(a.STEER_STATE.YAW0)
-    yaw = u16(a.STEER_STATE.YAW)
-    lunge_x = f32(a.STEER_STATE.LUNGE_X)
-    lunge_z = f32(a.STEER_STATE.LUNGE_Z)
-    keep = u8(a.STEER_STATE.KEEP)
-    blend = u16(a.STEER_STATE.BLEND)
-    ramp = s16(a.STEER_STATE.RAMP)
-    turn_scale = f32(a.STEER_STATE.TURN_SCALE)
-    out_total = s16(a.STEER_STATE.OUT_TOTAL)
-    out_frames = u16(a.STEER_STATE.OUT_FRAMES)
+    struct = addresses.STEER_STATE
+    yaw_base = u16(addresses.STEER_STATE.BASE)
+    wall = u8(addresses.STEER_STATE.WALL)
+    yaw0 = u16(addresses.STEER_STATE.YAW0)
+    yaw = u16(addresses.STEER_STATE.YAW)
+    lunge_x = f32(addresses.STEER_STATE.LUNGE_X)
+    lunge_z = f32(addresses.STEER_STATE.LUNGE_Z)
+    keep = u8(addresses.STEER_STATE.KEEP)
+    blend = u16(addresses.STEER_STATE.BLEND)
+    ramp = s16(addresses.STEER_STATE.RAMP)
+    turn_scale = f32(addresses.STEER_STATE.TURN_SCALE)
+    out_total = s16(addresses.STEER_STATE.OUT_TOTAL)
+    out_frames = u16(addresses.STEER_STATE.OUT_FRAMES)
 
 
 class MoveState(View):
     """The move player's block (struct MOVE_STATE)."""
 
-    struct = a.MOVE_STATE
-    magic = u32(a.MOVE_STATE.MAGIC)
-    started = u32(a.MOVE_STATE.STARTED)
-    pending = u32(a.MOVE_STATE.PENDING)
-    state = u8(a.MOVE_STATE.STATE)
-    end = u8(a.MOVE_STATE.END)
-    entity = ptr(a.MOVE_STATE.ENTITY)
-    frames = u32(a.MOVE_STATE.FRAMES)
-    skipped = u32(a.MOVE_STATE.SKIPPED)
-    end_pair = u16(a.MOVE_STATE.END_PAIR)
-    end_frame = u32(a.MOVE_STATE.END_FRAME)
-    node = ptrs(a.MOVE_STATE.NODE)
-    clip_end = f32s(a.MOVE_STATE.CLIP_END)
-    peak = f32s(a.MOVE_STATE.PEAK)
-    spawn_frame = u32s(a.MOVE_STATE.SPAWN_FRAME)
-    spawn_cursor = f32s(a.MOVE_STATE.SPAWN_CURSOR)
-    spawn_node = ptrs(a.MOVE_STATE.SPAWN_NODE)
-    ended_frame = u32s(a.MOVE_STATE.ENDED_FRAME)
-    ended_state = u8s(a.MOVE_STATE.ENDED_STATE)
+    struct = addresses.MOVE_STATE
+    magic = u32(addresses.MOVE_STATE.MAGIC)
+    started = u32(addresses.MOVE_STATE.STARTED)
+    pending = u32(addresses.MOVE_STATE.PENDING)
+    state = u8(addresses.MOVE_STATE.STATE)
+    end = u8(addresses.MOVE_STATE.END)
+    entity = ptr(addresses.MOVE_STATE.ENTITY)
+    frames = u32(addresses.MOVE_STATE.FRAMES)
+    skipped = u32(addresses.MOVE_STATE.SKIPPED)
+    end_pair = u16(addresses.MOVE_STATE.END_PAIR)
+    end_frame = u32(addresses.MOVE_STATE.END_FRAME)
+    node = ptrs(addresses.MOVE_STATE.NODE)
+    clip_end = f32s(addresses.MOVE_STATE.CLIP_END)
+    peak = f32s(addresses.MOVE_STATE.PEAK)
+    spawn_frame = u32s(addresses.MOVE_STATE.SPAWN_FRAME)
+    spawn_cursor = f32s(addresses.MOVE_STATE.SPAWN_CURSOR)
+    spawn_node = ptrs(addresses.MOVE_STATE.SPAWN_NODE)
+    ended_frame = u32s(addresses.MOVE_STATE.ENDED_FRAME)
+    ended_state = u8s(addresses.MOVE_STATE.ENDED_STATE)
 
 
 @dataclass(frozen=True)
@@ -364,7 +367,7 @@ class Spawn:
     id: int
     frame: int
     """The clip frame it was asked for."""
-    at: int | None
+    spawned: int | None
     """AI frame after the dispatch; None if it never spawned."""
     cursor: float
     node: int
@@ -382,11 +385,11 @@ class HpWrite:
     """A CPU write to the hunter's HP: what it read just before, the timing part's cursor and
     the move's AI frame (MOVE_STATE.FRAMES) then."""
 
-    t: float
+    time: float
     """Seconds after the ask, emulated."""
     pc: int
     ra: int
-    hp: int
+    health: int
     phase: float
     pair: Pair
     frame: int
@@ -406,11 +409,11 @@ class Played:
     hits: tuple[HpWrite, ...]
     pairs: tuple[tuple[float, Pair], ...]
     """Each pair the monster entered, emulated seconds after the ask, at the poll's grain."""
-    t_end: float
+    end_time: float
     hp_after: int
     """The hunter's HP once the watch was over."""
     start: int
-    """The emulated clock at the ask, in microseconds cut to 32 bits: the zero of every `t`."""
+    """The emulated clock at the ask, in microseconds cut to 32 bits: the zero of every `time`."""
     steer: Steer = NO_STEER
     yaw0: int = 0
     """The entity's own yaw (BASE) on the move's first playing frame."""
@@ -424,9 +427,11 @@ class Played:
     def damage(self) -> list[tuple[HpWrite, int]]:
         """HP writes that lowered it, with the drop: each write's reading against the next
         one's, the last against `hp_after`. Only right while nothing but the CPU writes HP."""
-        after = [hit.hp for hit in self.hits[1:]] + [self.hp_after]
+        after = [hit.health for hit in self.hits[1:]] + [self.hp_after]
         return [
-            (hit, hit.hp - nxt) for hit, nxt in zip(self.hits, after, strict=False) if hit.hp > nxt
+            (hit, hit.health - nxt)
+            for hit, nxt in zip(self.hits, after, strict=False)
+            if hit.health > nxt
         ]
 
 
@@ -455,7 +460,7 @@ def _parse(message: str | None, start: int, part: int = 0) -> HpWrite | None:
 
 def block(session: Session) -> MoveState:
     """The move player's block, as cli_bridge.lua published it."""
-    block_address = session.mem.u32(a.CLI_BRIDGE_BLOCK + a.CLI_BRIDGE.MOVE_STATE)
+    block_address = session.mem.u32(addresses.CLI_BRIDGE_BLOCK + addresses.CLI_BRIDGE.MOVE_STATE)
     if not block_address:
         raise ConnectionError("no move player: cli_bridge.lua has not published its block")
     return MoveState(session.mem, block_address)
@@ -467,8 +472,10 @@ def ask(
     """Write `move` into the bridge and `steer` into the block, and have it played on `slot`'s
     monster."""
     before = state.started
-    session.mem.write(state.base + a.MOVE_STATE.STEER + a.STEER_STATE.NEXT, steer.pack())
-    session.mem.write(a.CLI_BRIDGE_BLOCK + a.CLI_BRIDGE.MOVE, move.pack())
+    session.mem.write(
+        state.base + addresses.MOVE_STATE.STEER + addresses.STEER_STATE.NEXT, steer.pack()
+    )
+    session.mem.write(addresses.CLI_BRIDGE_BLOCK + addresses.CLI_BRIDGE.MOVE, move.pack())
     if not link.request(session, Opcode.MOVE, slot)[1]:
         raise TimeoutError("no ack: the game is paused or cli_bridge.lua is not loaded")
     if not state.pending and state.started == before:
@@ -506,18 +513,20 @@ def play_own(
     except LookupError:
         return False
     raw = name.encode("utf-8")
-    size = a.CLI_BRIDGE.NAME.count or 0
+    size = addresses.CLI_BRIDGE.NAME.count or 0
     if not raw or len(raw) >= size or b"\0" in raw:
         return False
     link = bridge(session)
-    session.mem.write(a.CLI_BRIDGE_BLOCK + a.CLI_BRIDGE.NAME, raw.ljust(size, b"\0"))
+    session.mem.write(
+        addresses.CLI_BRIDGE_BLOCK + addresses.CLI_BRIDGE.NAME, raw.ljust(size, b"\0")
+    )
     until = time.monotonic() + wait
     while True:
         if not link.request(session, Opcode.MOVE, slot_index, OWN | (FORCE if force else 0), build)[
             1
         ]:
             raise TimeoutError(f"no ack: {STALLED}")
-        result = session.mem.u32(a.CLI_BRIDGE_BLOCK + a.CLI_BRIDGE.RESULT)
+        result = session.mem.u32(addresses.CLI_BRIDGE_BLOCK + addresses.CLI_BRIDGE.RESULT)
         if result != STALE:
             return result == 1
         if time.monotonic() >= until:
@@ -563,11 +572,11 @@ def watch(
     from the block."""
     _, big_monster = monster(session, slot)
     pack = Pack.read(session.mem, big_monster.action_table)
-    health_address = a.PLAYER_ENTITY + a.ENTITY.HP
-    cells = big_monster.base + a.ENTITY.MAIN_STATE
+    health_address = addresses.PLAYER_ENTITY + addresses.ENTITY.HP
+    cells = big_monster.base + addresses.ENTITY.MAIN_STATE
     state = block(session)
-    frames = state.base + a.MOVE_STATE.FRAMES
-    assert a.CLIP_BLOCK.size
+    frames = state.base + addresses.MOVE_STATE.FRAMES
+    assert addresses.CLIP_BLOCK.size
     pairs: list[tuple[float, Pair]] = []
     raw: list[str | None] = []
     before = state.started
@@ -589,7 +598,9 @@ def watch(
         session.wait(
             lambda: state.started != before and not state.pending, timeout, "the move's start"
         )
-        move = Move.unpack(session.mem.read(state.base + a.MOVE_STATE.MOVE, a.MOVE.size or 0))
+        move = Move.unpack(
+            session.mem.read(state.base + addresses.MOVE_STATE.MOVE, addresses.MOVE.size or 0)
+        )
         phase = move.part
         deadline = session.now() + timeout
         while state.state != DONE and session.now() < deadline:
@@ -633,7 +644,7 @@ def watch(
             strict=False,
         )
     )
-    sst = SteerState(session.mem, state.base + a.MOVE_STATE.STEER)
+    sst = SteerState(session.mem, state.base + addresses.MOVE_STATE.STEER)
     return Played(
         move,
         state.end,
@@ -655,12 +666,13 @@ def watch(
 
 def _hp_format(ent: int, part: int, cells: int, frames: int) -> str:
     """A HP write's log line: the clock, pc, ra, every part's cursor, HP, the pair, FRAMES."""
-    assert a.CLIP_BLOCK.size
+    block = addresses.CLIP_BLOCK
+    assert block.size
     cursors = " ".join(
-        f"{{[{ent + a.ENTITY.CLIP_BLOCKS + index * a.CLIP_BLOCK.size + a.CLIP_BLOCK.PHASE:#x},4]}}"
-        for index in range(a.ENTITY.CLIP_BLOCKS.count or 0)
+        f"{{[{ent + addresses.ENTITY.CLIP_BLOCKS + index * block.size + block.PHASE:#x},4]}}"
+        for index in range(addresses.ENTITY.CLIP_BLOCKS.count or 0)
     )
-    health_address = a.PLAYER_ENTITY + a.ENTITY.HP
+    health_address = addresses.PLAYER_ENTITY + addresses.ENTITY.HP
     return (
         f"{{usec}} {{pc}} {{ra}} {cursors} {{[{health_address:#x},2]}} {{[{cells:#x},2]}} "
         f"{{[{frames:#x},4]}}"

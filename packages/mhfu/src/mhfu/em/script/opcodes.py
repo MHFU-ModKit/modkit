@@ -21,7 +21,7 @@ class Shape(Enum):
     block; the markers of BLOCKS follow, the last of them ends it."""
 
     PLAIN = "plain"
-    IF = "if"
+    IF_ELSE = "if"
     SWITCH = "switch"
     """The first case follows the header as an ordinary case marker."""
     REPEAT = "repeat"
@@ -31,7 +31,7 @@ class Shape(Enum):
 
 
 BLOCKS: Mapping[Shape, Mapping[int, str]] = {
-    Shape.IF: {1: "else", 2: "end"},
+    Shape.IF_ELSE: {1: "else", 2: "end"},
     Shape.SWITCH: {1: "case", 2: "default", 3: "end"},
     Shape.REPEAT: {1: "end"},
     Shape.RANDOM: {**dict.fromkeys(range(1, 14), "branch"), 0xFF: "end"},
@@ -186,7 +186,7 @@ class Opcode:
     flow: Flow
     marker: int
     """The opcode of the markers inside a block this opcode opens."""
-    by: Mapping[int, str] = field(default_factory=dict)
+    sub_layouts: Mapping[int, str] = field(default_factory=dict)
     """The operand layout of a plain opcode by the byte after it, where it differs from `args`."""
     ordered: bool = False
     """A switch whose scan stops at the first case above the value: cases must ascend."""
@@ -230,7 +230,7 @@ class Opcode:
         """The operand layout of the instruction `key` selects: a block's sub-code, or for a
         plain opcode the byte after it."""
         if not self.coded:
-            return self.by.get(key, self.args) if key is not None else self.args
+            return self.sub_layouts.get(key, self.args) if key is not None else self.args
         if key == 0:
             return self.args
         marks = BLOCKS[self.shape]
@@ -238,7 +238,7 @@ class Opcode:
 
     def plain_layout(self, args: Mapping[str, object]) -> str:
         """The layout of a plain opcode with these operands."""
-        if self.by:
+        if self.sub_layouts:
             key = args.get(operands(self.args)[0].name)
             return self.layout(key if isinstance(key, int) else None)
         return self.args
@@ -279,16 +279,16 @@ def _opcode(
     *,
     shape: Shape = Shape.PLAIN,
     label: str = "",
-    by: Mapping[int, str] | None = None,
+    sub_layouts: Mapping[int, str] | None = None,
     flow: Flow = Flow.NEXT,
     marker: int | None = None,
     ordered: bool = False,
     resume: bool = False,
     fixed: tuple[Ref, ...] = (),
 ) -> Opcode:
-    """An Op whose lengths follow from its layouts; `by` gives the layout of a plain opcode by
-    the byte after it."""
-    layouts = dict(by or {})
+    """An Op whose lengths follow from its layouts; `sub_layouts` gives the layout of a plain
+    opcode by the byte after it."""
+    layouts = dict(sub_layouts or {})
     if shape is Shape.PLAIN:
         lengths = {code: 1 + _size(layout) for code, layout in layouts.items()}
         size = 1 + _size(args)
@@ -316,7 +316,7 @@ def _opcode(
 
 
 C, F, S, A = "condition", "flow", "state", "action"
-_IF, _SW = Shape.IF, Shape.SWITCH
+_IF, _SW = Shape.IF_ELSE, Shape.SWITCH
 
 OPCODES: Mapping[int, Opcode] = {
     opcode.code: opcode
@@ -326,7 +326,7 @@ OPCODES: Mapping[int, Opcode] = {
         _opcode(0x03, "if_goal_elsewhere", C, shape=_IF),
         _opcode(0x04, "goto_base", F, flow=Flow.GOTO, fixed=(Ref("goto", 0, 0),)),
         _opcode(0x05, "enter", A, "main sub gate", resume=True),
-        _opcode(0x06, "set_target", S, "kind a b", by={3: "kind a section:u16"}),
+        _opcode(0x06, "set_target", S, "kind a b", sub_layouts={3: "kind a section:u16"}),
         _opcode(0x07, "goto", F, "routine@base", flow=Flow.GOTO),
         _opcode(0x08, "if_mode0", C, shape=_IF),
         _opcode(0x09, "if_mode2", C, shape=_IF),

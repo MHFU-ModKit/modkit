@@ -46,7 +46,7 @@ def native(program):
     img = asm.assemble(program)
     for item in program.items:
         if not isinstance(item, ir.Blob):
-            item.va = BASE + img.items[item.name][0]
+            item.address = BASE + img.items[item.name][0]
     for node in program.nodes():
         node.pc = BASE + img.nodes[node.id][0]
         if isinstance(node, ir.Block):
@@ -91,7 +91,7 @@ def ids(program, name):
 
 
 def names(nodes):
-    return [node.op.name for node in nodes]
+    return [node.opcode.name for node in nodes]
 
 
 def run(program, edit_set):
@@ -104,7 +104,7 @@ def same(want, have, offset_ids, base):
     """A routine's tree and the one decoded from its bytes, ids mapped back by offset."""
     assert len(want) == len(have)
     for want_node, have_node in zip(want, have, strict=True):
-        assert (want_node.op, want_node.args) == (have_node.op, have_node.args)
+        assert (want_node.opcode, want_node.args) == (have_node.opcode, have_node.args)
         assert offset_ids[have_node.pc - base] == want_node.id
         if isinstance(want_node, ir.Block):
             assert isinstance(have_node, ir.Block) and len(want_node.arms) == len(have_node.arms)
@@ -132,10 +132,10 @@ def roundtrip(got):
 def shape(nodes):
     """A tree as nested tuples of names and operands."""
     return [
-        (node.op.name, sorted(node.args.items()))
+        (node.opcode.name, sorted(node.args.items()))
         if isinstance(node, ir.Insn)
         else (
-            node.op.name,
+            node.opcode.name,
             sorted(node.args.items()),
             shape(node.head),
             [(arm.sub, sorted(arm.args.items()), shape(arm.body)) for arm in node.arms],
@@ -631,26 +631,26 @@ def test_op_a_block_keeps_its_arms():
     program = world()
     top = program.item("base_0").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(top.id).op = "if_aware"
+    edit_set.node(top.id).opcode = "if_aware"
     got = run(program, edit_set)
     roundtrip(got)
     node = got.program.item("base_0").body[0]
-    assert (node.op.name, node.id, node.pc, node.origin) == ("if_aware", top.id, None, top.id)
+    assert (node.opcode.name, node.id, node.pc, node.origin) == ("if_aware", top.id, None, top.id)
     assert shape(node.head) == shape(top.head) and shape(node.arms[0].body) == shape(
         top.arms[0].body
     )
     assert node.head[0] is not top.head[0] and got.touched == ("base_0",)
-    assert top.op.name == "if_latch"  # the lift is as it was
+    assert top.opcode.name == "if_latch"  # the lift is as it was
 
 
 def test_op_an_instruction_keeps_the_operands_it_names_alike():
     program = world()
     call = program.item("base_0").body[1]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(call.id).op = "call_ret"  # the same operand, in another list
+    edit_set.node(call.id).opcode = "call_ret"  # the same operand, in another list
     got = run(program, edit_set)
     node = got.program.item("base_0").body[1]
-    assert (node.op.name, node.args, node.id, node.pc) == (
+    assert (node.opcode.name, node.args, node.id, node.pc) == (
         "call_ret",
         {"routine": 0},
         call.id,
@@ -664,7 +664,7 @@ def test_op_an_instruction_lacking_an_operand():
     program = world()
     first_node = program.item("base_1").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(first_node.id).op = "call"
+    edit_set.node(first_node.id).opcode = "call"
     got = apply(program, edit_set)
     assert [(finding.code, finding.node) for finding in got.findings] == [
         ("DOC_CONFLICT", first_node.id)
@@ -682,16 +682,16 @@ def test_op_a_block_whose_arms_take_other_operands():
     program = world()
     pick, switch_node = program.item("call_0").body[0], program.item("call_1").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(pick.id).op = "random_shifted"
+    edit_set.node(pick.id).opcode = "random_shifted"
     assert "needs ['shift']" in apply(program, edit_set).findings[0].text
     edit_set.node(pick.id).args = {"shift": 1}
     got = run(program, edit_set)
     roundtrip(got)
     node = got.program.item("call_0").body[0]
-    assert (node.op.name, node.args) == ("random_shifted", {"shift": 1})
+    assert (node.opcode.name, node.args) == ("random_shifted", {"shift": 1})
     assert [arm.args["weight"] for arm in node.arms] == [16, 8, 8]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(switch_node.id).op = "switch_section"
+    edit_set.node(switch_node.id).opcode = "switch_section"
     assert "needs ['section']" in apply(program, edit_set).findings[0].text
     for position, arm in enumerate(switch_node.arms[:2]):
         edit_set.node(arm.id).args = {"section": 10 + position}
@@ -714,7 +714,7 @@ def test_op_is_refused_where_the_layout_does_not_allow_it():
         (call.id, "nope", "no opcode"),
     ):
         edit_set = EditSet.from_lift(program)
-        edit_set.node(nid).op = opcode
+        edit_set.node(nid).opcode = opcode
         got = apply(program, edit_set)
         assert [finding.code for finding in got.findings] == [
             "DOC_CONFLICT"
@@ -722,10 +722,10 @@ def test_op_is_refused_where_the_layout_does_not_allow_it():
         assert got.touched == ()
     edit_set = EditSet.from_lift(program)
     edit_set.node(call.id).delete = True
-    edit_set.node(call.id).op = "call_ret"
-    edit_set.node(switch_node.arms[0].id).op = "case"
+    edit_set.node(call.id).opcode = "call_ret"
+    edit_set.node(switch_node.arms[0].id).opcode = "case"
     edit_set.node(top.id).bypass = "then"
-    edit_set.node(top.id).op = "if_aware"
+    edit_set.node(top.id).opcode = "if_aware"
     got = apply(program, edit_set)
     assert sorted(finding.node for finding in got.findings) == sorted(
         [call.id, switch_node.arms[0].id, top.id]
@@ -737,7 +737,7 @@ def test_op_the_same_opcode_changes_nothing():
     program = world()
     top = program.item("base_0").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(top.id).op = top.op.name
+    edit_set.node(top.id).opcode = top.opcode.name
     got = run(program, edit_set)
     assert got.touched == () and got.program.item("base_0") is program.item("base_0")
 
@@ -746,26 +746,26 @@ def test_op_goes_through_the_other_edits():
     program = world()
     top = program.item("base_0").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(top.id).op = "if_aware"
+    edit_set.node(top.id).opcode = "if_aware"
     edit_set.node(top.head[0].id).move = Anchor("into", "base_1", 0)
     edit_set.inserts["u1"] = Insert(Anchor("into", top.id, 0), [enter(7, 0)])
     got = run(program, edit_set)
     roundtrip(got)
     node = got.program.item("base_0").body[0]
-    assert (node.op.name, [x.id for x in node.head]) == ("if_aware", ["u1.0"])
+    assert (node.opcode.name, [x.id for x in node.head]) == ("if_aware", ["u1.0"])
 
 
 def test_op_in_data():
     program = world()
     top = program.item("base_0").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(top.id).op = "if_aware"
+    edit_set.node(top.id).opcode = "if_aware"
     set_args(edit_set, program, top.head[0].id, main=3)
     data = edit_set.to_data()
     assert data["node"][top.id] == {"op": "if_aware"}
     back = EditSet.from_data(1, data)
-    assert back == edit_set and back.node(top.id).copy().op == "if_aware"
-    assert back.retarget(2).nodes[top.id.replace("1:", "2:")].op == "if_aware"
+    assert back == edit_set and back.node(top.id).copy().opcode == "if_aware"
+    assert back.retarget(2).nodes[top.id.replace("1:", "2:")].opcode == "if_aware"
     assert not edit_set.node(top.id).is_empty()
     with pytest.raises(DocError, match="op is no text"):
         EditSet.from_data(1, {"node": {"a": {"op": 3}}})
@@ -775,7 +775,7 @@ def test_set_args_follows_the_new_opcode():
     program = world()
     first_node = program.item("base_1").body[0]
     edit_set = EditSet.from_lift(program)
-    edit_set.node(first_node.id).op = "call"
+    edit_set.node(first_node.id).opcode = "call"
     set_args(edit_set, program, first_node.id, routine=1, sub=4)
     assert edit_set.nodes[first_node.id].args == {"routine": 1}
 
@@ -810,7 +810,7 @@ def test_bypass_arm_of_a_switch_and_a_repeat():
     got = run(program, edit_set)
     roundtrip(got)
     body = got.program.item("call_1").body
-    assert [(node.op.name, node.args["main"]) for node in body[:3]] == [
+    assert [(node.opcode.name, node.args["main"]) for node in body[:3]] == [
         ("enter", 2),
         ("enter", 3),
         ("enter", 6),
@@ -1286,7 +1286,7 @@ def hub(program):
         node
         for node in ir.walk(program.item("base_0").body)
         if isinstance(node, ir.Insn)
-        and node.op.name == "enter"
+        and node.opcode.name == "enter"
         and node.args == {"main": 0, "sub": 1, "gate": 0}
     ]
     return node
@@ -1317,7 +1317,7 @@ def test_game_modify_every_row(rows):
             node = next(
                 node
                 for node in program.nodes()
-                if isinstance(node, ir.Insn) and node.op.name == "enter" and node.id
+                if isinstance(node, ir.Insn) and node.opcode.name == "enter" and node.id
             )
             edit_set = EditSet.from_lift(program)
             set_args(edit_set, program, node.id, sub=node.args["sub"] ^ 1)
@@ -1355,10 +1355,10 @@ def test_game_every_operation(rows):
     pick = next(
         node
         for node in ir.walk(home.body)
-        if isinstance(node, ir.Block) and node.op.name == "random"
+        if isinstance(node, ir.Block) and node.opcode.name == "random"
     )
     target, enraged = fourth_home.body[0], fourth_home.body[1]
-    assert (target.op.name, enraged.op.name, len(pick.arms)) == (
+    assert (target.opcode.name, enraged.opcode.name, len(pick.arms)) == (
         "target_remembered",
         "if_enraged",
         6,

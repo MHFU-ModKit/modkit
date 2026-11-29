@@ -101,7 +101,7 @@ def test_pairs():
         asm.RET,
         asm.NOP,
     )
-    found = {(pair.hi, pair.lo, pair.value) for pair in code.pairs}
+    found = {(pair.lui_address, pair.low_address, pair.value) for pair in code.pairs}
     assert found == {
         (word_address(0), word_address(1), 0x0011_FFF0),
         (word_address(3), word_address(4), 0x0013_0020),
@@ -247,7 +247,7 @@ def test_game_code(game):
         }
         for switch in code.switches.values():
             assert switch.targets and all(
-                target in code.function(switch.jr) for target in switch.targets
+                target in code.function(switch.jump_address) for target in switch.targets
             )
 
 

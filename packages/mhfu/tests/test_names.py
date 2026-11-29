@@ -6,8 +6,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files, names, symbols
+from mhfu import addresses, files, names, symbols
 from mhfu.files import Extracted
 from mhfu.names import Module
 from mhfu.names.decomp import Decomp, placeholder, reach
@@ -75,7 +74,7 @@ def _caller(address_of):
 
 
 def _const(*values):
-    return lambda at: [
+    return lambda _: [
         *(asm.li(f"v{index % 2}", value) for index, value in enumerate(values)),
         asm.RET,
         asm.NOP,
@@ -95,8 +94,8 @@ def _build(load, data, funcs):
 
 
 def _sides():
-    leaf = ("leaf", lambda at: [asm.lw("v0", 0x10, "a0"), asm.RET, asm.NOP])
-    tail = ("tail", lambda at: [asm.lbu("v0", 0x1E8, "a0"), asm.RET, asm.NOP])
+    leaf = ("leaf", lambda _: [asm.lw("v0", 0x10, "a0"), asm.RET, asm.NOP])
+    tail = ("tail", lambda _: [asm.lbu("v0", 0x1E8, "a0"), asm.RET, asm.NOP])
     jp_funcs = [
         ("caller", _caller),
         leaf,
@@ -113,14 +112,16 @@ def test_match():
     (jp_overlay, jp_addresses), (eu_overlay, eu_addresses) = _sides()
     mod = Module("eboot", jp_overlay, eu_overlay)
     assert (
-        mod.jp.starts[jp_addresses["caller"]].words == mod.eu.starts[eu_addresses["caller"]].words
+        mod.jp_side.starts[jp_addresses["caller"]].words
+        == mod.eu_side.starts[eu_addresses["caller"]].words
     )
     how = {
         name: mod.matches.get(jp_addresses[name])
         for name in ("caller", "leaf", "grown", "tail", "tweak")
     }
     assert {
-        name: match and (match.how, match.eu == eu_addresses[name]) for name, match in how.items()
+        name: match and (match.how, match.eu_start == eu_addresses[name])
+        for name, match in how.items()
     } == {
         "caller": ("exact", True),
         "leaf": ("exact", True),
@@ -130,7 +131,7 @@ def test_match():
     }
     assert names._propagate({"eboot": mod}) == {"agree": 2}
     grown = mod.matches[jp_addresses["grown"]]
-    assert (grown.how, grown.eu, grown.ratio) == ("call", eu_addresses["grown"], 0.833)
+    assert (grown.how, grown.eu_start, grown.ratio) == ("call", eu_addresses["grown"], 0.833)
     assert mod.to_eu(jp_addresses["caller"] + 8) == (
         eu_addresses["caller"] + 8,
         mod.matches[jp_addresses["caller"]],
@@ -183,7 +184,7 @@ def test_symbols_lookups(tmp_path, monkeypatch):
     symbols.functions.cache_clear()
     assert symbols.functions() == {0x0010_0000: {"jp": "0x00F00000"}}
     symbols.functions.cache_clear()
-    assert symbols.own(a.ACT_SET) == "ACT_SET"
+    assert symbols.own(addresses.ACT_SET) == "ACT_SET"
 
 
 def _need(var: str) -> Path:
@@ -205,8 +206,8 @@ ACT_CK = 0x08865CB8  # noaddr: ObjBase::act_ck, which act_set calls
 def test_anchors(table):
     act_ck = table["names"][f"0x{ACT_CK:08X}"]
     assert act_ck["name"] == "ObjBase::act_ck(unsigned char, unsigned char)"
-    assert table["functions"][f"0x{a.ACTION_EXECUTOR:08X}"]["jp"] == "0x09AC04F8"  # noaddr
-    assert table["functions"][f"0x{a.ACT_SET:08X}"]["jp"] == "0x09AC3960"  # noaddr
+    assert table["functions"][f"0x{addresses.ACTION_EXECUTOR:08X}"]["jp"] == "0x09AC04F8"  # noaddr
+    assert table["functions"][f"0x{addresses.ACT_SET:08X}"]["jp"] == "0x09AC3960"  # noaddr
     task = table["data"]["0x08A8B1E8"]  # noaddr
     assert task["name"] == "Singleton<TaskManager>::objectPtr"
     assert int(task["jp"], 16) + 0x4F30 == 0x08A8B1E8  # noaddr

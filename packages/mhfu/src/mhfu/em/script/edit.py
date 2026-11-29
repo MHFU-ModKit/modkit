@@ -93,7 +93,7 @@ def insn(name: str, *args: ir.Value) -> ir.Insn:
     if opcode.coded:
         raise EditError(f"{name} opens a block: use if_, switch, random or repeat")
     first = args[0] if args else None
-    layout = opcode.layout(first) if opcode.by and isinstance(first, int) else opcode.args
+    layout = opcode.layout(first) if opcode.sub_layouts and isinstance(first, int) else opcode.args
     return ir.Insn(opcode, _bind(name, operands(layout), args))
 
 
@@ -103,7 +103,7 @@ def if_(
     then: Sequence[ir.Node],
     else_: Sequence[ir.Node] | None = None,
 ) -> ir.Block:
-    opcode = _block(name, Shape.IF)
+    opcode = _block(name, Shape.IF_ELSE)
     arms = [] if else_ is None else [ir.Arm(1, {}, list(else_))]
     return ir.Block(opcode, _bind(name, opcode.opener, args), list(then), arms)
 
@@ -161,7 +161,7 @@ def _check_arms(opcode: Opcode, arms: Sequence[ir.Arm]) -> None:
     """Whether `arms` is what a block of `opcode` can hold, in this order."""
     shape = opcode.shape
     subs = [arm.sub for arm in arms]
-    if shape is Shape.IF and (len(arms) > 1 or any(sub != 1 for sub in subs)):
+    if shape is Shape.IF_ELSE and (len(arms) > 1 or any(sub != 1 for sub in subs)):
         raise EditError(f"{opcode.name} has at most one arm, its else")
     if shape is Shape.SWITCH:
         if any(sub not in (1, 2) for sub in subs) or subs.count(2) > 1 or 2 in subs[:-1]:
@@ -189,7 +189,7 @@ def build(
         if head or arms:
             raise EditError(f"{name} is no block")
         return ir.Insn(opcode, _named(name, operands(opcode.plain_layout(args)), args))
-    if head and opcode.shape not in (Shape.IF, Shape.REPEAT):
+    if head and opcode.shape not in (Shape.IF_ELSE, Shape.REPEAT):
         raise EditError(f"{name} has no head; its nodes go in its arms")
     block = ir.Block(opcode, _named(name, opcode.opener, args), list(head), list(arms))
     _check_arms(opcode, block.arms)
@@ -210,7 +210,7 @@ def _copy(nodes: Sequence[ir.Node], clone: bool) -> list[ir.Node]:
     out: list[ir.Node] = []
     for node in nodes:
         if isinstance(node, ir.Insn):
-            out.append(ir.Insn(node.op, dict(node.args), **_ident(node, clone)))
+            out.append(ir.Insn(node.opcode, dict(node.args), **_ident(node, clone)))
             continue
         arms = [
             ir.Arm(arm.sub, dict(arm.args), _copy(arm.body, clone), **_ident(arm, clone))
@@ -219,7 +219,7 @@ def _copy(nodes: Sequence[ir.Node], clone: bool) -> list[ir.Node]:
         close = None if clone else node.close
         head = _copy(node.head, clone)
         out.append(
-            ir.Block(node.op, dict(node.args), head, arms, close=close, **_ident(node, clone))
+            ir.Block(node.opcode, dict(node.args), head, arms, close=close, **_ident(node, clone))
         )
     return out
 
@@ -251,21 +251,25 @@ def _program(program: ir.Program, share: bool = False) -> ir.Program:
             case ir.Routine():
                 keep = share and not _labelled(item.body)
                 items.append(
-                    item if keep else ir.Routine(item.name, copy(item.body), item.tail, item.va)
+                    item
+                    if keep
+                    else ir.Routine(item.name, copy(item.body), item.tail, item.address)
                 )
             case ir.Table():
-                items.append(item if share else ir.Table(item.name, list(item.slots), item.va))
+                items.append(item if share else ir.Table(item.name, list(item.slots), item.address))
             case ir.Data():
                 items.append(
-                    item if share else ir.Data(item.name, item.data, dict(item.labels), item.va)
+                    item
+                    if share
+                    else ir.Data(item.name, item.data, dict(item.labels), item.address)
                 )
             case ir.Blob():
-                items.append(item if share else ir.Blob(item.data, item.va))
+                items.append(item if share else ir.Blob(item.data, item.address))
             case ir.Header():
                 items.append(
                     item
                     if share
-                    else ir.Header(item.name, list(item.fields), item.variants, item.va)
+                    else ir.Header(item.name, list(item.fields), item.variants, item.address)
                 )
     return ir.Program(program.row, program.base, items, program.end, program.sha1)
 
@@ -392,8 +396,8 @@ def _scope(program: ir.Program, index: ir.Index, target: str) -> list[ir.Node]:
     if isinstance(target_node, ir.Arm):
         return target_node.body
     if isinstance(target_node, ir.Block):
-        if target_node.op.shape not in (Shape.IF, Shape.REPEAT):
-            raise EditError(f"{target_node.op.name} has no head; name one of its arms")
+        if target_node.opcode.shape not in (Shape.IF_ELSE, Shape.REPEAT):
+            raise EditError(f"{target_node.opcode.name} has no head; name one of its arms")
         return target_node.head
     raise EditError(f"{target} is an instruction, with no place inside")
 
@@ -423,13 +427,13 @@ def modify(p: ir.Program, nid: str, /, **args: ir.Value) -> None:
         raise EditError(f"nothing to change on {nid}")
     match node:
         case ir.Insn():
-            what, ops = node.op.name, operands(node.op.plain_layout({**node.args, **args}))
+            what, ops = node.opcode.name, operands(node.opcode.plain_layout({**node.args, **args}))
         case ir.Block():
-            what, ops = node.op.name, node.op.opener
+            what, ops = node.opcode.name, node.opcode.opener
         case ir.Arm():
             block = _owner(p, node)
-            sub = marker_sub(block.op.shape, node.sub, _position(block.arms, node))
-            what, ops = f"{block.op.name} arm", operands(block.op.layout(sub))
+            sub = marker_sub(block.opcode.shape, node.sub, _position(block.arms, node))
+            what, ops = f"{block.opcode.name} arm", operands(block.opcode.layout(sub))
     names = [operand.name for operand in ops]
     if extra := sorted(set(args) - set(names)):
         raise EditError(f"{what} takes {names}, not {extra}")
@@ -474,12 +478,12 @@ def _kept(block: ir.Block, keep: str | None) -> list[ir.Node]:
     if keep is None:
         return []
     if keep == "then":
-        if block.op.shape not in (Shape.IF, Shape.REPEAT):
-            raise EditError(f"{block.op.name} has no then-branch")
+        if block.opcode.shape not in (Shape.IF_ELSE, Shape.REPEAT):
+            raise EditError(f"{block.opcode.name} has no then-branch")
         return block.head
     if keep == "else":
-        if block.op.shape is not Shape.IF or not block.arms:
-            raise EditError(f"{block.op.name} {block.id} has no else")
+        if block.opcode.shape is not Shape.IF_ELSE or not block.arms:
+            raise EditError(f"{block.opcode.name} {block.id} has no else")
         return block.arms[0].body
     for arm in block.arms:
         if arm.id == keep:
@@ -515,7 +519,7 @@ def add_arm(program: ir.Program, nid: str, arm: ir.Arm, position: int | None = N
     if not 0 <= insertion <= len(block.arms):
         raise EditError(f"{nid} has {len(block.arms)} arms; {insertion} is out of range")
     arms = [*block.arms[:insertion], arm, *block.arms[insertion:]]
-    _check_arms(block.op, arms)
+    _check_arms(block.opcode, arms)
     _ids(program, index, [arm])
     block.arms[:] = arms
     _renew(block)
@@ -530,7 +534,7 @@ def insert_arm(program: ir.Program, nid: str, arm: ir.Arm, *, after: bool = Fals
     block = _owner(program, anchor)
     position = _position(block.arms, anchor) + after
     arms = [*block.arms[:position], arm, *block.arms[position:]]
-    _check_arms(block.op, arms)
+    _check_arms(block.opcode, arms)
     _ids(program, index, [arm])
     block.arms[:] = arms
     _renew(block)
@@ -543,7 +547,7 @@ def delete_arm(program: ir.Program, nid: str) -> None:
         raise EditError(f"{nid} is no arm")
     block = _owner(program, anchor)
     arms = [arm for arm in block.arms if arm is not anchor]
-    _check_arms(block.op, arms)
+    _check_arms(block.opcode, arms)
     block.arms[:] = arms
     _renew(block)
 
@@ -558,7 +562,7 @@ def reorder_arms(program: ir.Program, nid: str, order: Sequence[str]) -> None:
     if sorted(order) != sorted(by_id) or len(by_id) != len(block.arms):
         raise EditError(f"{nid} has the arms {list(by_id)}, not {list(order)}")
     arms = [by_id[arm_id] for arm_id in order]
-    _check_arms(block.op, arms)
+    _check_arms(block.opcode, arms)
     block.arms[:] = arms
     _renew(block)
 
@@ -597,7 +601,7 @@ def taken(program: ir.Program) -> set[str]:
 
 def add(program: ir.Program, item: ir.Item) -> None:
     """Append a new item: no address, and a name nothing has."""
-    if item.va is not None:
+    if item.address is not None:
         raise EditError("a new item has no address")
     if clash := sorted(_names(item) & taken(program)):
         raise EditError(f"{clash[0]} names something already")
@@ -713,7 +717,7 @@ def resolve(program: ir.Program, *, share: bool = False) -> ir.Program:
                     raise EditError(f"{table} cannot hold more than {ir.MAX_LIST} entries")
                 if share and table not in grown:  # the list is the program's own until now
                     old = tables[table]
-                    tables[table] = ir.Table(table, list(old.slots), old.va)
+                    tables[table] = ir.Table(table, list(old.slots), old.address)
                     out.items[out.items.index(old)] = tables[table]
                     grown.add(table)
                 tables[table].slots.append(lab.label)

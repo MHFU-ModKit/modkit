@@ -18,12 +18,12 @@ from types import TracebackType
 
 from ppsspp_debug import DebuggerError, Disconnected
 
-from .. import addresses as a
+from .. import addresses
 from ..structs import Entity
 from .session import Session
 
 FULL_TIMER = 90000  # quest frames at 30 Hz, 50 minutes, what a new quest starts with
-BIG_MONSTER_VTABLES = frozenset({a.TIGREX_VTABLE})
+BIG_MONSTER_VTABLES = frozenset({addresses.TIGREX_VTABLE})
 
 
 def big_monsters(session: Session, vtables: Collection[int] = BIG_MONSTER_VTABLES) -> list[Entity]:
@@ -40,9 +40,9 @@ def cull(session: Session) -> int:
     """Zero the HP of every living small monster in the player's section; how many."""
     targets, area = session.game.quest.target_species - {0}, session.game.area_index
     small = [entity for entity in session.game.monsters().values() if not is_big(entity, targets)]
-    found = [entity for entity in small if entity.section == area and entity.hp > 0]
+    found = [entity for entity in small if entity.section == area and entity.health > 0]
     for entity in found:
-        entity.hp = 0
+        entity.health = 0
     return len(found)
 
 
@@ -55,7 +55,7 @@ def hold_timer(session: Session, frames: int = FULL_TIMER) -> None:
 def top_up_hp(session: Session, health: int = 100) -> None:
     player = session.game.player
     player.hp_cap = health
-    player.hp = health
+    player.health = health
 
 
 def calm(session: Session, monsters: Iterable[Entity]) -> None:
@@ -74,7 +74,8 @@ class Guard:
             ...
         print(guard.report())
 
-    `hp=None` leaves HP alone, the honest setting when the question is whether a hunter survives.
+    `health=None` leaves HP alone, the honest setting when the question is whether a hunter
+    survives.
     The writes are blind: reading first only delays the one write that must not be late.
     """
 
@@ -92,8 +93,8 @@ class Guard:
         timer_frames: int = FULL_TIMER,
         log: Callable[[str], None] | None = None,
     ) -> None:
-        self.s = session
-        self.hp = health
+        self.session = session
+        self.health = health
         self.timer = timer
         self.calm_monsters = calm_monsters
         self.cull_small = cull_small
@@ -125,15 +126,15 @@ class Guard:
             self._thread.join()
 
     def _run(self) -> None:
-        next_timer = next_rescan = self.s.now()
+        next_timer = next_rescan = self.session.now()
         while not self._stop.is_set():
-            now = self.s.now()
+            now = self.session.now()
             try:
                 if self.timer and now >= next_timer:
-                    hold_timer(self.s, self.timer_frames)
+                    hold_timer(self.session, self.timer_frames)
                     next_timer = now + self.timer_every
                 if self.calm_monsters and now >= next_rescan:
-                    found = big_monsters(self.s)
+                    found = big_monsters(self.session)
                     if [monster.base for monster in found] != [
                         monster.base for monster in self.monsters
                     ]:
@@ -141,11 +142,11 @@ class Guard:
                         self.monsters = found
                     next_rescan = now + self.rescan
                 if self.calm_monsters:
-                    calm(self.s, self.monsters)
+                    calm(self.session, self.monsters)
                 if self.cull_small:
-                    self.culled += cull(self.s)
-                if self.hp is not None:
-                    top_up_hp(self.s, self.hp)
+                    self.culled += cull(self.session)
+                if self.health is not None:
+                    top_up_hp(self.session, self.health)
                     self.hp_writes += 1
             except Disconnected:
                 return
@@ -155,8 +156,8 @@ class Guard:
 
     def report(self) -> str:
         held = []
-        if self.hp is not None:
-            held.append(f"hp pinned at {self.hp} ({self.hp_writes} writes)")
+        if self.health is not None:
+            held.append(f"hp pinned at {self.health} ({self.hp_writes} writes)")
         if self.timer:
             held.append("clock held")
         if self.calm_monsters:

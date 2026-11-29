@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from ppsspp_debug import Button
 
-from .. import addresses as a
+from .. import addresses
 from ..structs import Entity
 from . import area, dialog, travel
 from . import navigation as nav
@@ -43,14 +43,14 @@ COUNTER_START = ((4330.0, 5620.0), (4150.0, 5620.0))  # the near end of the desk
 DESK_END_Z = 4900.0
 
 NPCS = {
-    a.NPC_ELDER: ("info", (4122.0, 5555.0)),
-    a.NPC_HALL_COUNTER_LOW: ("counter_low", (4010.0, 5400.0)),
-    a.NPC_HALL_COUNTER_HIGH: ("counter_high", (4010.0, 5250.0)),
-    a.NPC_HALL_COUNTER_G: ("counter_g", (4010.0, 5100.0)),
-    a.NPC_HALL_SHOP: ("shop", (4902.0, 4529.0)),
-    a.NPC_HALL_TRESHI: ("treshi", (5816.0, 5151.0)),
-    a.NPC_HALL_HUNTER: ("hunter", (4398.0, 4766.0)),
-    a.NPC_HALL_FELYNE: ("felyne", (5378.0, 5232.0)),
+    addresses.NPC_ELDER: ("info", (4122.0, 5555.0)),
+    addresses.NPC_HALL_COUNTER_LOW: ("counter_low", (4010.0, 5400.0)),
+    addresses.NPC_HALL_COUNTER_HIGH: ("counter_high", (4010.0, 5250.0)),
+    addresses.NPC_HALL_COUNTER_G: ("counter_g", (4010.0, 5100.0)),
+    addresses.NPC_HALL_SHOP: ("shop", (4902.0, 4529.0)),
+    addresses.NPC_HALL_TRESHI: ("treshi", (5816.0, 5151.0)),
+    addresses.NPC_HALL_HUNTER: ("hunter", (4398.0, 4766.0)),
+    addresses.NPC_HALL_FELYNE: ("felyne", (5378.0, 5232.0)),
 }
 """Who stands where in the hall, by NPC slot; the counter staff never move."""
 
@@ -67,7 +67,7 @@ def in_hall(session: Session, tolerance: float = 80.0) -> bool:
         _, (x, z) = NPCS[npc]
         if not npc_present(session, npc):
             return False
-        npc_x, npc_z = Entity(session.mem, npc).xz
+        npc_x, npc_z = Entity(session.mem, npc).ground_point
         if abs(npc_x - x) > tolerance or abs(npc_z - z) > tolerance:
             return False
     return True
@@ -198,7 +198,7 @@ def read_conversation(session: Session, steps: int = 30) -> str:
         line = session.game.text()
         if line and (not seen or line != seen[-1]):
             seen.append(line)
-        if session.game.scene != a.SCENE_DIALOG:
+        if session.game.scene != addresses.SCENE_DIALOG:
             break
         session.press("cross", 6)
         try:

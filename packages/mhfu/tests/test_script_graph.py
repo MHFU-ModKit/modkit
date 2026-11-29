@@ -55,7 +55,7 @@ def native(program):
     img = asm.assemble(program)
     for item in program.items:
         if not isinstance(item, ir.Blob):
-            item.va = BASE + img.items[item.name][0]
+            item.address = BASE + img.items[item.name][0]
     for node in program.nodes():
         node.pc = BASE + img.nodes[node.id][0]
         if isinstance(node, ir.Block):
@@ -86,8 +86,8 @@ def build(routines, headers=None, data=()):
     return native(ir.Program(1, BASE, items))
 
 
-def graph_of(routines, name=None, **kw):
-    return Projection(build(routines, **kw)).routine(name or next(iter(routines)))
+def graph_of(routines, name=None, **kwargs):
+    return Projection(build(routines, **kwargs)).routine(name or next(iter(routines)))
 
 
 def edges(graph, kind=None):
@@ -105,7 +105,7 @@ def rebuild(graph, key=ROOT):
         node = graph.nodes[nid]
         assert isinstance(node, Stmt)
         if not node.block:
-            out.append(ir.Insn(node.op, dict(node.args), node.id, node.pc, node.origin))
+            out.append(ir.Insn(node.opcode, dict(node.args), node.id, node.pc, node.origin))
             continue
         head, arms = [], []
         for port in node.ports:
@@ -118,7 +118,7 @@ def rebuild(graph, key=ROOT):
                 arms.append(ir.Arm(port.sub, dict(port.args), body, port.arm, port.pc, port.origin))
         out.append(
             ir.Block(
-                node.op, dict(node.args), head, arms, node.id, node.pc, node.close, node.origin
+                node.opcode, dict(node.args), head, arms, node.id, node.pc, node.close, node.origin
             )
         )
     return out
@@ -674,7 +674,7 @@ def test_overview_marks():
         for routine_name, routine_info in overview.routines.items()
         if routine_info.edited
     ] == ["call_0"]
-    prog.routines()[1].va = None
+    prog.routines()[1].address = None
     overview = Projection(prog).overview()
     assert [
         routine_name for routine_name, routine_info in overview.routines.items() if routine_info.new
@@ -694,7 +694,7 @@ def sample(opcode):
     """Nodes of the opcode with every operand 0: one per layout of a plain opcode."""
     if opcode.shape is Shape.PLAIN:
         out = []
-        for key in (None, *opcode.by):
+        for key in (None, *opcode.sub_layouts):
             args = dict.fromkeys((operand.name for operand in operands(opcode.layout(key))), 0)
             if key is not None:
                 args[next(iter(args))] = key
@@ -708,11 +708,11 @@ def sample(opcode):
             arms = [ir.Arm(1, case, [nop()]), ir.Arm(1, case, [])]
         case Shape.BUCKET | Shape.ZONE:
             arms = [ir.Arm(1, {}, [nop()]) for _ in range(3)]
-        case Shape.IF:
+        case Shape.IF_ELSE:
             arms = [ir.Arm(1, {}, [nop()])]
         case _:
             arms = []
-    head = [nop()] if opcode.shape in (Shape.IF, Shape.REPEAT) else []
+    head = [nop()] if opcode.shape in (Shape.IF_ELSE, Shape.REPEAT) else []
     return [
         ir.Block(opcode, dict.fromkeys((operand.name for operand in opcode.opener), 0), head, arms)
     ]
@@ -724,15 +724,15 @@ def test_every_opcode():
         node.id = f"s{position}"
     prog = ir.Program(1, BASE, [ir.Routine("all", nodes)])
     graph = Projection(prog).routine("all")
-    assert {node.op.name for node in graph.nodes.values() if isinstance(node, Stmt)} == {
+    assert {node.opcode.name for node in graph.nodes.values() if isinstance(node, Stmt)} == {
         operand.name for operand in OPCODES.values()
     }
     assert rebuild(graph) == nodes
     for node in graph.nodes.values():
         if isinstance(node, Stmt):
             assert node.title and node.summary and "{" not in node.summary
-            assert node.kind is cat.kind_of(node.op) and node.confidence in cat.Confidence
-            assert (node.end is not None) == (node.op.flow is Flow.END)
+            assert node.kind is cat.kind_of(node.opcode) and node.confidence in cat.Confidence
+            assert (node.end is not None) == (node.opcode.flow is Flow.END)
 
 
 # ---- the game
@@ -757,8 +757,13 @@ def expected(nodes, live, stmts, joins):
             expected(node.head, not ended, stmts, joins)
             for arm in node.arms:
                 expected(arm.body, not ended, stmts, joins)
-            ports = node.head or node.arms or node.op.shape is Shape.IF
-            if not ended and not is_terminal(node) and node.op.shape is not Shape.REPEAT and ports:
+            ports = node.head or node.arms or node.opcode.shape is Shape.IF_ELSE
+            if (
+                not ended
+                and not is_terminal(node)
+                and node.opcode.shape is not Shape.REPEAT
+                and ports
+            ):
                 joins.add(join_id(node.id))
         ended = ended or is_terminal(node)
 
@@ -850,15 +855,15 @@ def test_game_ports(progs):
                     second_node
                 )
                 extra = [port for port in stmt.ports if port.scope is None]
-                if second_node.op.shape is Shape.IF and not second_node.arms:
+                if second_node.opcode.shape is Shape.IF_ELSE and not second_node.arms:
                     assert [port.name for port in extra] == ["else"]
-                elif second_node.op.shape is Shape.SWITCH and not any(
+                elif second_node.opcode.shape is Shape.SWITCH and not any(
                     arm.sub == 2 for arm in second_node.arms
                 ):
                     assert [port.name for port in extra] == ["otherwise"]
                 else:
                     assert not extra
-                if second_node.op.shape is Shape.RANDOM:
+                if second_node.opcode.shape is Shape.RANDOM:
                     assert sum(port.share for port in stmt.ports) == cat.DRAW
                     assert [port.weight for port in stmt.ports] == [
                         arm.args["weight"] for arm in second_node.arms
@@ -870,12 +875,14 @@ def test_game_ops(progs):
     kinds: Counter[str] = Counter()
     for program in progs.values():
         proj = Projection(program)
-        used |= {node.op.name for node in program.nodes() if isinstance(node, ir.Insn | ir.Block)}
+        used |= {
+            node.opcode.name for node in program.nodes() if isinstance(node, ir.Insn | ir.Block)
+        }
         for routine in program.routines():
             graph = proj.routine(routine.name)
             for node in graph.nodes.values():
                 if isinstance(node, Stmt):
-                    seen.add(node.op.name)
+                    seen.add(node.opcode.name)
                     assert node.title and node.summary and "{" not in node.summary
             kinds.update(edge.link.kind for edge in graph.edges if edge.link)
     assert used == seen and len(used) > 100
@@ -887,7 +894,7 @@ def hub_ids(program):
     return {
         node.id
         for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn) and node.op.name == "enter"
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     }
 
 
@@ -958,14 +965,17 @@ def test_game_calls(progs):
                 if header.name not in reach[routine.name]:
                     continue
                 for node in ir.walk(routine.body):
-                    if not isinstance(node, ir.Insn) or node.op.name in ("route_run", "call_spot"):
+                    if not isinstance(node, ir.Insn) or node.opcode.name in (
+                        "route_run",
+                        "call_spot",
+                    ):
                         continue
-                    if node.op.flow not in (Flow.GOTO, Flow.CALL):
+                    if node.opcode.flow not in (Flow.GOTO, Flow.CALL):
                         continue
                     for ref in ir.refs(node):
                         dst = program.entry(header, ref, tables)
                         if dst in names and ref.kind in ("goto", "call", "walk"):
-                            kind = "goto" if node.op.flow is Flow.GOTO else node.op.name
+                            kind = "goto" if node.opcode.flow is Flow.GOTO else node.opcode.name
                             want[(routine.name, dst, kind)] += 1
             have = {
                 (third_node.src, third_node.dst, third_node.kind): third_node.count
@@ -1013,7 +1023,7 @@ def test_game_marks(progs):
         node
         for node in ir.walk(program.item("base_0").body)
         if isinstance(node, ir.Insn)
-        and node.op.name == "enter"
+        and node.opcode.name == "enter"
         and node.args == {"main": 0, "sub": 1, "gate": 0}
     )
     edit_set = EditSet.from_lift(program)
@@ -1058,7 +1068,7 @@ def test_game_marks(progs):
         for routine in program.routines()
         if routine.name != "base_0"
         for node in ir.walk(routine.body)
-        if isinstance(node, ir.Insn) and node.op.flow is Flow.NEXT
+        if isinstance(node, ir.Insn) and node.opcode.flow is Flow.NEXT
     )
     dele.node(gone[1].id).delete = True
     cut = apply(program, dele)

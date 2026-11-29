@@ -49,7 +49,7 @@ def _tree(row: int, insns: Sequence[disasm.Insn]) -> list[ir.Node]:
     stack: list[_Frame] = []
     cur = out
     for ins in insns:
-        opcode, role = ins.op, ins.role
+        opcode, role = ins.opcode, ins.role
         nid = f"{row}:{ins.pc:08X}"
         if role is None:
             cur.append(ir.Insn(opcode, dict(ins.args), nid, ins.pc))
@@ -62,14 +62,14 @@ def _tree(row: int, insns: Sequence[disasm.Insn]) -> list[ir.Node]:
             stack.append(_Frame(block, cur, block.head, ins.args.get(COUNT)))
             cur = block.head
         else:
-            if not stack or stack[-1].block.op.marker != opcode.code:
+            if not stack or stack[-1].block.opcode.marker != opcode.code:
                 raise LiftError(f"{ins.mnemonic} at 0x{ins.pc:08X} belongs to no open block")
             frame = stack[-1]
             block = frame.block
-            shape, sub = block.op.shape, ins.sub or 0
+            shape, sub = block.opcode.shape, ins.sub or 0
             if role == "mid":
                 if not block.arms and block.head and shape in _HEADLESS:
-                    raise LiftError(f"nodes between {block.op.name} and its first marker")
+                    raise LiftError(f"nodes between {block.opcode.name} and its first marker")
                 kind = 1 if shape in NUMBERED else sub
                 if marker_sub(shape, kind, len(block.arms)) != sub:
                     raise LiftError(f"{ins.mnemonic} at 0x{ins.pc:08X} is out of order")
@@ -80,13 +80,15 @@ def _tree(row: int, insns: Sequence[disasm.Insn]) -> list[ir.Node]:
                 count = derived_count(shape, [arm.sub for arm in block.arms])
                 if count != frame.count:
                     raise LiftError(
-                        f"{block.op.name} at 0x{block.pc:08X} counts {frame.count}, not {count}"
+                        f"{block.opcode.name} at 0x{block.pc:08X} counts {frame.count}, not {count}"
                     )
                 block.close = ins.pc
                 stack.pop()
                 cur = frame.outer
     if stack:
-        raise LiftError(f"{stack[-1].block.op.name} at 0x{stack[-1].block.pc:08X} is never closed")
+        raise LiftError(
+            f"{stack[-1].block.opcode.name} at 0x{stack[-1].block.pc:08X} is never closed"
+        )
     return out
 
 
@@ -115,7 +117,7 @@ def routine(
 
 class _Lifter:
     def __init__(self, scripts: Scripts) -> None:
-        self.sc = scripts
+        self.scripts = scripts
         self.ovl = scripts.ovl
         self.read = scripts.read
         self.data = range(self.ovl.text.stop, self.ovl.initialised.stop)
@@ -125,8 +127,8 @@ class _Lifter:
         """Where the items a row's headers point at begin: the headers, their lists and every
         list word that points into the overlay's data."""
         out: set[int] = set()
-        for address in self.sc.variants(row):
-            header = self.sc.header_in(address)
+        for address in self.scripts.variants(row):
+            header = self.scripts.header_in(address)
             out.add(address)
             out.update(pointer for pointer in header.fields if pointer in self.data)
             out.update(
@@ -145,7 +147,7 @@ class _Lifter:
         data: set[int] = set()
         idle: set[int] = set()
         for address, header in headers.items():
-            listing = self.sc.listing(address)
+            listing = self.scripts.listing(address)
             named = set(listing.routines)
             data.update(pointer for pointer in listing.stages if pointer in self.data)
             for field_index, pointer_list in header.pointers.items():
@@ -166,7 +168,7 @@ class _Lifter:
         }
 
     def program(self, row: int) -> ir.Program:
-        scripts, ovl = self.sc, self.ovl
+        scripts, ovl = self.scripts, self.ovl
         variants = scripts.variants(row)
         headers = {address: scripts.header_in(address) for address in sorted(variants)}
         kinds = self._kinds(headers)
@@ -176,7 +178,7 @@ class _Lifter:
         for word, region_kind in kinds.items():
             starts.setdefault(word, region_kind)
         low = min(starts)
-        high = max(header.va + 4 * len(header.fields) for header in headers.values())
+        high = max(header.address + 4 * len(header.fields) for header in headers.values())
         if max(starts) >= high:
             raise LiftError(f"row {row} has items after its last header")
         fence = sorted({*self.fence, *starts})
@@ -241,8 +243,8 @@ class _Lifter:
         last = items[-1] if items else None
         if (
             isinstance(last, ir.Data)
-            and last.va is not None
-            and last.va + len(last.data) == address
+            and last.address is not None
+            and last.address + len(last.data) == address
         ):
             last.labels[name] = len(last.data)
             last.data += chunk
@@ -258,7 +260,7 @@ class _Lifter:
         if kind == "data":
             return None
         try:
-            body, stop = routine(self.read, start, row, self.sc.decode(start))
+            body, stop = routine(self.read, start, row, self.scripts.decode(start))
             if stop > limit:
                 raise LiftError(f"the routine at 0x{start:08X} runs into the next item")
         except LiftError as err:

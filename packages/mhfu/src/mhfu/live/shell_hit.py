@@ -15,8 +15,7 @@ import argparse
 import functools
 from typing import TYPE_CHECKING
 
-from .. import addresses as a
-from .. import files, hitbox, hitzone
+from .. import addresses, files, hitbox, hitzone
 from ..files import Extracted
 from ..hitbox import Attack, AttackTable
 from ..hitzone import COLUMNS, GRID_COLS, GRID_ROWS, HitVolume, HitzoneGrid, Hitzones, VolumeSet
@@ -36,12 +35,12 @@ ATTACK_FIELDS = sorted(
 
 def snapshot(mem: Memory, address: int, size: int) -> Image:
     """`size` bytes from `address` in one read, up to the end of its RAM partition."""
-    end = a.USER_RAM_END if address < a.USER_RAM_END else a.RAM.stop
+    end = addresses.USER_RAM_END if address < addresses.USER_RAM_END else addresses.RAM.stop
     return Image(mem.read(address, max(0, min(size, end - address))), address)
 
 
 def _set(mem: Memory, address: int, what: str) -> VolumeSet:
-    if address not in a.RAM:
+    if address not in addresses.RAM:
         raise CommandError(f"{what} is 0x{address:08X}, not a pointer")
     found = hitzone.walk_set(snapshot(mem, address, hitzone.MAX_WALK * hitzone.STRIDE), address)
     if found is None:
@@ -123,7 +122,7 @@ def hitzone_show(shell: Shell, args: argparse.Namespace) -> str:
     volume_set = _hurtboxes(shell, monster)
     out = [
         f"mon {args.slot} {monster.name}: {len(volume_set.volumes)} hurtboxes at "
-        f"0x{volume_set.va:08X}",
+        f"0x{volume_set.address:08X}",
         _volumes(volume_set),
     ]
     current = monster.hitzone_state

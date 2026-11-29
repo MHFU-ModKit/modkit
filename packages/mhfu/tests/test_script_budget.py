@@ -24,14 +24,14 @@ def enter(main=0, sub=1, gate=0):
 
 
 def native(program):
-    """Give a program the addresses the game has: ids, `va`, `pc`, `close` and `end` from its
+    """Give a program the addresses the game has: ids, `address`, `pc`, `close` and `end` from its
     own layout."""
     for position, node in enumerate(program.nodes()):
         node.id = node.id or f"n{position}"
     img = asm.assemble(program)
     for item in program.items:
         if not isinstance(item, ir.Blob):
-            item.va = BASE + img.items[item.name][0]
+            item.address = BASE + img.items[item.name][0]
     for node in program.nodes():
         node.pc = BASE + img.nodes[node.id][0]
         if isinstance(node, ir.Block):

@@ -139,7 +139,10 @@ def xref(args: argparse.Namespace) -> int:
     for pair in code.pairs:
         if pair.value == target:
             found += 1
-            print(f"hi/lo  0x{pair.hi:08X} 0x{pair.lo:08X}{_enclosing_function(code, pair.lo)}")
+            print(
+                f"hi/lo  0x{pair.lui_address:08X} 0x{pair.low_address:08X}"
+                f"{_enclosing_function(code, pair.low_address)}"
+            )
     for data_range in _data(image):
         for address in range(data_range.start, data_range.stop - 3, 4):
             if image.u32(address) == target:
@@ -165,8 +168,8 @@ def switch(args: argparse.Namespace) -> int:
         else f", on {jump_table.operand.disassemble()} at 0x{jump_table.operand.vram:08X}"
     )
     print(
-        f"jr 0x{jump_table.jr:08X}  table 0x{jump_table.table:08X}  {len(jump_table.targets)} "
-        f"cases from {jump_table.first}{operand}"
+        f"jr 0x{jump_table.jump_address:08X}  table 0x{jump_table.table:08X}  "
+        f"{len(jump_table.targets)} cases from {jump_table.first}{operand}"
     )
     for index, target in enumerate(jump_table.targets):
         print(f"  {jump_table.first + index:4d}  0x{target:08X}")
