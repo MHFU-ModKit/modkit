@@ -6,6 +6,8 @@
         async with AsyncClient.connect(port=fake.port) as ppsspp:
             ...
 
+`ThreadedFake` serves one on its own loop thread, for a blocking client.
+
 Quirks it keeps: cpu.stepping and cpu.resume answer with a broadcast instead of a reply, errors
 come back with the request's ticket, an unknown event is an error, cpu.stepping on a stopped CPU
 does nothing, log lines held while the log was switched off arrive when it is switched on,
@@ -19,7 +21,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import Awaitable, Callable
+import threading
+import time
+from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -513,3 +517,88 @@ class FakePPSSPP:
         limit = 0 if self.fast_forward else self.speed
         state = {"fastForward": self.fast_forward, "percent": self.percent, "limitFps": limit}
         await self._reply(websocket, msg, **state)
+
+
+class ThreadedFake:
+    """A `FakePPSSPP` on its own loop thread, so a blocking client can talk to it.
+
+    `fake` is the server to run, else one is made from `options` (`base`, `size`, ...).
+    `timeout` bounds `run`; None waits as long as it takes. Memory helpers take absolute
+    addresses.
+    """
+
+    def __init__(
+        self, fake: FakePPSSPP | None = None, *, timeout: float | None = None, **options: Any
+    ) -> None:
+        self.timeout = timeout
+        self.fake = fake if fake is not None else FakePPSSPP(**options)
+        self.tripped: list[dict[str, Any]] = []
+        """The breakpoint each `trip` found armed."""
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.thread.start()
+        self.run(self.fake.__aenter__())
+
+    def run(self, coro: Coroutine[Any, Any, Any]) -> Any:
+        """Run a coroutine on the loop thread and wait for it."""
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=self.timeout)
+
+    def close(self) -> None:
+        """Stop the fake and its loop thread."""
+        self.run(self.fake.__aexit__(None, None, None))
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(timeout=self.timeout)
+        self.loop.close()
+
+    def __enter__(self) -> ThreadedFake:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def put(self, address: int, data: bytes) -> None:
+        """Write `data` into the fake's memory at `address`."""
+        offset = address - self.fake.base
+        self.fake.memory[offset : offset + len(data)] = data
+
+    def get(self, address: int, size: int) -> bytes:
+        """Read `size` bytes of the fake's memory at `address`."""
+        offset = address - self.fake.base
+        return bytes(self.fake.memory[offset : offset + size])
+
+    def events(self) -> list[str]:
+        """The event of every request the fake received, in order."""
+        return [message["event"] for message in self.fake.received]
+
+    def until(self, test: Callable[[], bool], timeout: float = 5.0) -> None:
+        """Wait until `test` holds, or fail after `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        while not test():
+            assert time.monotonic() < deadline, "timed out"
+            time.sleep(0.01)
+
+    def watch(
+        self, ready: Callable[[], bool], action: Callable[[], None], timeout: float = 5.0
+    ) -> threading.Thread:
+        """Call `action` on a thread once `ready()` holds, giving up after `timeout` seconds."""
+
+        def wait_then_act() -> None:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if ready():
+                    action()
+                    return
+                time.sleep(0.005)
+
+        thread = threading.Thread(target=wait_then_act, daemon=True)
+        thread.start()
+        return thread
+
+    def trip(self, address: int, timeout: float = 5.0) -> threading.Thread:
+        """Execute `address` as soon as the code under test arms a breakpoint there."""
+
+        def execute() -> None:
+            self.tripped.append(dict(self.fake.breakpoints[address]))
+            self.run(self.fake.execute(address))
+
+        return self.watch(lambda: address in self.fake.breakpoints, execute, timeout)
