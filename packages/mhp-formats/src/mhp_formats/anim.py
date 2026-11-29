@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain
-from typing import Literal, NamedTuple, Self
+from typing import ClassVar, Literal, NamedTuple, Self
 
 from construct import Array, Int32ul
 
@@ -128,14 +128,109 @@ class AnimPack:
     tail: bytes = b""
     """Bytes after the last clip (a standalone pack pads to 0x800)."""
 
+    # A format names its three section headers and translates them to and from the common fields;
+    # the clip, track and channel walk is shared.
+    _clip_struct: ClassVar[struct.Struct]
+    _track_struct: ClassVar[struct.Struct]
+    _channel_struct: ClassVar[struct.Struct]
+
+    @classmethod
+    def _read_clip_header(cls, values: tuple[int | float, ...]) -> tuple[int, int, int, float]:
+        """`(tracks, size, loop, loop_start)`; raises FormatError for a header that is not one."""
+        raise NotImplementedError
+
+    @classmethod
+    def _read_track_header(cls, values: tuple[int, ...]) -> tuple[int, int, int]:
+        """`(channels, size, tag)`; the tag is what `_track_tag_matches` gets back."""
+        raise NotImplementedError
+
+    @classmethod
+    def _read_channel_header(cls, values: tuple[int, ...]) -> tuple[int, int, int]:
+        """`(bit, keyframes, size)`; raises FormatError for a header that is not one."""
+        raise NotImplementedError
+
+    @classmethod
+    def _track_tag_matches(cls, tag: int, mask: int) -> bool:
+        return True
+
+    @classmethod
+    def _write_clip_header(
+        cls, tracks: int, size: int, loop: int, loop_start: float
+    ) -> tuple[int | float, ...]:
+        raise NotImplementedError
+
+    @classmethod
+    def _write_track_header(cls, mask: int, channels: int, size: int) -> tuple[int, ...]:
+        raise NotImplementedError
+
+    @classmethod
+    def _write_channel_header(cls, bit: int, keyframes: int, size: int) -> tuple[int, ...]:
+        raise NotImplementedError
+
     @classmethod
     def _read_clip(cls, data: memoryview, off: int) -> tuple[Clip, int]:
         """The clip at `off` and where it ends."""
-        raise NotImplementedError
+        count, size, loop, loop_start = cls._read_clip_header(
+            cls._clip_struct.unpack_from(data, off)
+        )
+        end = off + size
+        if end > len(data):
+            raise FormatError(f"clip at {off:#x}: size {size:#x} runs past the data")
+        tracks = []
+        cursor = off + cls._clip_struct.size
+        for _ in range(count):
+            channels, size, tag = cls._read_track_header(
+                cls._track_struct.unpack_from(data, cursor)
+            )
+            track_end = cursor + size
+            if track_end > end:
+                raise FormatError(f"track at {cursor:#x} runs past its clip")
+            cursor += cls._track_struct.size
+            track = Track()
+            for _ in range(channels):
+                bit, keys, size = cls._read_channel_header(
+                    cls._channel_struct.unpack_from(data, cursor)
+                )
+                header_size = cls._channel_struct.size
+                if size != header_size + 8 * keys or cursor + size > track_end:
+                    raise FormatError(f"channel at {cursor:#x}: size {size:#x}")
+                keyframes = read_keyframes(data[cursor + header_size : cursor + size])
+                track.channels.append(Channel(bit, keyframes))
+                cursor += size
+            if cursor != track_end or not cls._track_tag_matches(tag, track.mask):
+                raise FormatError(f"track ending at {cursor:#x}, not {track_end:#x}, or bad tag")
+            tracks.append(track)
+        if cursor != end:
+            raise FormatError(f"clip at {off:#x} ends at {cursor:#x}, not {end:#x}")
+        return Clip(tracks, loop, loop_start), end
 
-    @staticmethod
-    def _write_clip(clip: Clip, out: bytearray) -> None:
-        raise NotImplementedError
+    @classmethod
+    def _write_clip(cls, clip: Clip, out: bytearray) -> None:
+        start = len(out)
+        out += bytes(cls._clip_struct.size)
+        try:
+            for track in clip.tracks:
+                track_start = len(out)
+                out += bytes(cls._track_struct.size)
+                for channel in track.channels:
+                    keys = len(channel.keyframes)
+                    out += cls._channel_struct.pack(
+                        *cls._write_channel_header(
+                            channel.bit, keys, cls._channel_struct.size + 8 * keys
+                        )
+                    )
+                    out += write_keyframes(channel.keyframes)
+                size = len(out) - track_start
+                cls._track_struct.pack_into(
+                    out,
+                    track_start,
+                    *cls._write_track_header(track.mask, len(track.channels), size),
+                )
+            size = len(out) - start
+            header = cls._write_clip_header(len(clip.tracks), size, clip.loop, clip.loop_start)
+            cls._clip_struct.pack_into(out, start, *header)
+        except struct.error as error:
+            raise ValueError(f"a section header does not fit its fields: {error}") from None
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
