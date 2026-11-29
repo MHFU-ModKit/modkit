@@ -124,4 +124,4 @@ def test_brain_keeps_its_call_history_in_the_first_free_variable(data):
     port_manifest, _, _, splice_result = spliced(data)
     assert port_manifest.brain is not None and port_manifest.brain.history is None
     (note,) = [finding for finding in splice_result.findings if finding.code == "P3_HISTORY"]
-    assert note.level == "info" and "script variable 2" in note.text
+    assert note.level == "info" and "script variable 2" in note.message
