@@ -16,7 +16,7 @@ import pytest
 from mhfu import files
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
-from mhfu.overlay import TEXT
+from mhfu.testing import overlay_image, write_game
 from mhfu_ai_script import build, edit, ir, source
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
@@ -313,11 +313,8 @@ def em_file(root: Path, species_: int, *offsets: int) -> Path:
     """`root`'s em overlay of `species_`: one `sb $zero, offset($s0)` per offset."""
     words = [SB_OPCODE << 26 | 16 << 21 | offset for offset in offsets] or [0]
     text = struct.pack(f"<{len(words)}I", *words)
-    head = struct.pack("<4sIIIIIII", b"MWo3", 1, 0x100000, len(text), 0, 0, 0, 0)
-    path = root / "data_files" / f"file_{files.em_overlay(species_):05d}.bin"
-    path.parent.mkdir(exist_ok=True)
-    path.write_bytes(head.ljust(TEXT, b"\0") + text)
-    return path
+    write_game(root, {files.em_overlay(species_): overlay_image("", text)})
+    return Extracted(root).path(files.em_overlay(species_))
 
 
 def test_uses_are_the_survey_and_the_ranges() -> None:

@@ -12,7 +12,8 @@ from mhfu.files import Extracted
 from mhfu.names import Module
 from mhfu.names.decomp import Decomp, placeholder, reach
 from mhfu.names.demangle import demangle
-from mhfu.overlay import TEXT, Overlay
+from mhfu.overlay import TEXT
+from mhfu.testing import overlay_image
 from modkit_testing import mips as asm
 
 JP_LOAD, EU_LOAD = 0x0010_0000, 0x0010_4C80
@@ -54,8 +55,7 @@ def test_placeholder():
 
 def _overlay(load, words, bss=0):
     text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, load, len(text), 0, bss, 0, 0)
-    return Overlay(header.ljust(TEXT, b"\0") + text)
+    return overlay_image("", text, load=load, bss=bss)
 
 
 def _caller(address_of):

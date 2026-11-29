@@ -9,7 +9,7 @@ import pytest
 from mhfu.cli import main
 from mhfu.files import EM_SPECIES
 from mhfu.memory import Image, Space, Unmapped
-from mhfu.overlay import Overlay
+from mhfu.testing import overlay_image
 from mhfu_ai_script import asm, ir, lift, opcodes, source
 from mhfu_ai_script.asm import AssembleError
 from mhfu_ai_script.opcodes import BY_NAME, LISTS, OPCODES, Ref, Shape
@@ -319,9 +319,7 @@ def test_edit_that_outgrows():
 
 
 def overlay(data):
-    text = bytes(0x40)
-    head = struct.pack("<4sIIIIIII", b"MWo3", 7, BASE, len(text), len(data), 0x100, 0, 0)
-    return Overlay(head.ljust(0x40, b"\0") + text + data)
+    return overlay_image("", bytes(0x40), data, load=BASE, bss=0x100, overlay_id=7)
 
 
 class Synth:

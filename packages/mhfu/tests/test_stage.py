@@ -7,6 +7,7 @@ from mhfu import addresses, files, mips
 from mhfu import stage as mhfu_stage
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
+from mhfu.testing import overlay_image
 from modkit_testing import mips as asm
 
 LOAD = 0x0010_0000
@@ -17,8 +18,7 @@ def words(*values: int) -> bytes:
 
 
 def overlay(text: bytes, data: bytes, bss: int = 0, tail: bytes = b"") -> Overlay:
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), len(data), bss, 0, 0)
-    return Overlay((header + b"stage001.ovl").ljust(TEXT, b"\0") + text + data + tail)
+    return overlay_image("stage001.ovl", text, data, bss=bss, tail=tail)
 
 
 def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:

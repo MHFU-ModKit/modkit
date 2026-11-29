@@ -5,16 +5,12 @@ import struct
 import pytest
 from mhfu import files, mips
 from mhfu.overlay import TEXT, Overlay
-
-
-def overlay(load: int = 0x100000, text: bytes = b"") -> bytes:
-    header = struct.pack("<4sIIIIIII", b"MWo3", 7, load, len(text), 0, 16, 0, 0)
-    return (header + b"em75.ovl").ljust(TEXT, b"\0") + text
+from mhfu.testing import overlay_image
 
 
 def test_overlay_maps_at_its_load_address():
     text = bytes(64) + struct.pack("<I", 0x03E00008)
-    ovl = Overlay(overlay(text=text))
+    ovl = overlay_image("em75.ovl", text, load=0x100000, bss=16, overlay_id=7)
     assert ovl.name == "em75.ovl" and ovl.species == 75
     assert ovl.text == range(0x100000 + TEXT, 0x100000 + TEXT + len(text))
     assert ovl.u32(ovl.text.stop - 4) == 0x03E00008

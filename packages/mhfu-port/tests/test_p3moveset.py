@@ -10,6 +10,7 @@ import pytest
 from mhfu.memory import Image
 from mhfu.mips import Code
 from mhfu.overlay import Overlay
+from mhfu.testing import overlay_image
 from mhfu_port import p3moveset
 from mhfu_port.cli import main
 from mhfu_port.cli.p3moveset import COLUMNS
@@ -242,8 +243,7 @@ def assemble(text: tuple[Item, ...], data: tuple[Item, ...]) -> tuple[bytes, byt
 
 def overlay(text: tuple[Item, ...], data: tuple[Item, ...]) -> tuple[Overlay, dict[str, int]]:
     code, tables, labels = assemble(text, data)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 0, LOAD, len(code), len(tables), 0, 0, 0)
-    return Overlay(header.ljust(0x40, b"\0") + code + tables, "em000m0.ovl"), labels
+    return overlay_image("em000m0.ovl", code, tables, load=LOAD, overlay_id=0), labels
 
 
 @pytest.fixture(scope="module")

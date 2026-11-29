@@ -8,7 +8,8 @@ import pytest
 from mhfu import addresses
 from mhfu.cli import main
 from mhfu.files import EM_SPECIES
-from mhfu.overlay import TEXT, Overlay
+from mhfu.overlay import Overlay
+from mhfu.testing import overlay_image
 from mhfu_ai_script import brainfile, edit, ir, vars
 from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_ai_script.vars import Kind
@@ -34,8 +35,7 @@ def word(opcode: int, offset: int) -> int:
 
 def overlay(*words: int) -> Overlay:
     text = struct.pack(f"<{len(words)}I", *words)
-    head = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), 0, 0, 0, 0)
-    return Overlay(head.ljust(TEXT, b"\0") + text, "em75.ovl")
+    return overlay_image("em75.ovl", text, load=LOAD)
 
 
 def kinds(survey: dict[int, vars.Var]) -> dict[int, Kind]:

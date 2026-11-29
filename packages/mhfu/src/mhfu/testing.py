@@ -27,11 +27,22 @@ RETURN_AND_NOP = struct.pack("<2I", 0x03E0_0008, 0)
 
 
 def overlay_image(
-    name: str, text: bytes, data: bytes = b"", *, load: int = LOAD, bss: int = 0
+    name: str,
+    text: bytes,
+    data: bytes = b"",
+    *,
+    load: int = LOAD,
+    bss: int = 0,
+    overlay_id: int = 1,
+    ctors: tuple[int, int] = (0, 0),
+    tail: bytes = b"",
 ) -> Overlay:
-    """An MWo3 overlay `name` of `text` then `data`, loaded at `load` with `bss` bytes of bss."""
-    header = HEADER.pack(MAGIC, 1, load, len(text), len(data), bss, 0, 0)
-    return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data)
+    """An MWo3 overlay `name` of `text`, `data` and `tail` (disc padding), loaded at `load`.
+
+    `bss` bytes of bss; `ctors` is the ctor list's (start, end) address.
+    """
+    header = HEADER.pack(MAGIC, overlay_id, load, len(text), len(data), bss, *ctors)
+    return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data + tail, name)
 
 
 def bare_overlay(name: str, load: int = LOAD) -> Overlay:
