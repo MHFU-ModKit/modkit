@@ -154,7 +154,7 @@ def lua_fields(move: Move) -> tuple[object, ...]:
 
 
 def define(snippet: str) -> Any:
-    """`snippet` through the framework's own `P.define`, `mhfu` stubbed."""
+    """`snippet` through the framework's own `port.define`, `mhfu` stubbed."""
     lua54 = pytest.importorskip("lupa.lua54")
     lua_runtime = lua54.LuaRuntime()
     lua_runtime.execute(f"package.path = {str(FRAMEWORK / 'lua' / 'lib' / '?.lua')!r}")

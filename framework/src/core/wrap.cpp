@@ -55,22 +55,22 @@ static const int RESTORE_WORDS = 2 + N_FPRS + 4 + 1 + N_GPRS + 1;
 
 typedef struct {
     uint32_t *out;
-    int       cap, n;
+    int       cap, count;
     uint32_t  base;
     int       ok;
 } emitter_t;
 
 static void put(emitter_t *emitter, uint32_t word)
 {
-    if (emitter->n < emitter->cap) emitter->out[emitter->n] = word;
+    if (emitter->count < emitter->cap) emitter->out[emitter->count] = word;
     else emitter->ok = 0;
-    emitter->n++;
+    emitter->count++;
 }
 
 /* j and jal keep the top 4 bits of the delay slot's address */
 static int reachable(const emitter_t *emitter, uint32_t target)
 {
-    uint32_t slot = emitter->base + 4u * (uint32_t)emitter->n + 4u;
+    uint32_t slot = emitter->base + 4u * (uint32_t)emitter->count + 4u;
     return !(target & 3u) && ((slot ^ target) & 0xF0000000u) == 0;
 }
 static void put_jal(emitter_t *emitter, uint32_t target)
@@ -104,7 +104,7 @@ extern "C" int mhfu_wrap_emit_common(uint32_t *out, int cap, uint32_t base)
         put(&emitter, enc_swc1(fpr, (int16_t)(FPRS + 4 * fpr), MIPS_REG_SP));
     put(&emitter, mips_jr(MIPS_REG_RA));
     put(&emitter, MIPS_NOP);
-    if (emitter.n != SAVE_WORDS) return 0;
+    if (emitter.count != SAVE_WORDS) return 0;
 
     /* restore: everything but ra and sp, which the wrapper still needs */
     put(&emitter, mips_lw(MIPS_REG_T0, FCSR, MIPS_REG_SP));
@@ -121,13 +121,13 @@ extern "C" int mhfu_wrap_emit_common(uint32_t *out, int cap, uint32_t base)
             put(&emitter, mips_lw(k_gprs[index].reg, k_gprs[index].off, MIPS_REG_SP));
     put(&emitter, mips_jr(MIPS_REG_RA));
     put(&emitter, mips_lw(MIPS_REG_T0, OFF(t0), MIPS_REG_SP));
-    return emitter.ok && emitter.n == SAVE_WORDS + RESTORE_WORDS ? emitter.n : 0;
+    return emitter.ok && emitter.count == SAVE_WORDS + RESTORE_WORDS ? emitter.count : 0;
 }
 
 extern "C" int mhfu_wrap_emit(uint32_t *out, int cap, uint32_t base, uint32_t common,
                               const mhfu_wrap_t *wrapper)
 {
-    if (!out || !wrapper || !common || wrapper->n_tail < 0 || wrapper->n_tail > 2) return 0;
+    if (!out || !wrapper || !common || wrapper->tail_count < 0 || wrapper->tail_count > 2) return 0;
     uint32_t pre     = (uint32_t)(uintptr_t)wrapper->pre;
     uint32_t post    = (uint32_t)(uintptr_t)wrapper->post;
     uint32_t restore = common + 4u * SAVE_WORDS;
@@ -165,11 +165,11 @@ extern "C" int mhfu_wrap_emit(uint32_t *out, int cap, uint32_t base, uint32_t co
     put(&emitter, MIPS_NOP);
     put(&emitter, mips_lw(MIPS_REG_RA, OFF(ra), MIPS_REG_SP));
     put(&emitter, mips_addiu(MIPS_REG_SP, MIPS_REG_SP, FRAME));
-    for (int index = 0; index < wrapper->n_tail; index++) put(&emitter, wrapper->tail[index]);
+    for (int index = 0; index < wrapper->tail_count; index++) put(&emitter, wrapper->tail[index]);
     if (wrapper->resume) put_j(&emitter, wrapper->resume);
     else           put(&emitter, mips_jr(MIPS_REG_RA));
     put(&emitter, MIPS_NOP);
-    return emitter.ok ? emitter.n : 0;
+    return emitter.ok ? emitter.count : 0;
 }
 
 #ifndef MHFU_HOST

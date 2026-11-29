@@ -124,16 +124,16 @@
 #define R_V1 MIPS_REG_V1
 
 typedef struct {
-    uint32_t *s;
-    int i, cap;
+    uint32_t *words;
+    int count, cap;
     int overflow;
 } emv_asm_t;
 
 static inline void emv_emit(emv_asm_t *assembler, uint32_t word)
 {
-    if (assembler->i < assembler->cap) assembler->s[assembler->i] = word;
+    if (assembler->count < assembler->cap) assembler->words[assembler->count] = word;
     else assembler->overflow = 1;
-    assembler->i++;
+    assembler->count++;
 }
 #define E(w) emv_emit(assembler, (w))
 
@@ -262,7 +262,7 @@ static inline int emv_build_ai_stub(uint32_t *out, int cap, uint32_t config,
     E(MIPS_NOP);
 
     if (overflow) *overflow = asm_state.overflow;
-    return asm_state.i;
+    return asm_state.count;
 }
 
 /* The reaction replacement, after the substitution table (t8 = it took the call), with t0/t1
@@ -524,7 +524,7 @@ static inline int emv_build_act_stub(uint32_t *out, int cap, uint32_t config,
     E(MIPS_NOP);
 
     if (overflow) *overflow = asm_state.overflow;
-    return asm_state.i;
+    return asm_state.count;
 }
 
 /* --- the animation events: skipped for one entity, else the original. ---------
@@ -551,7 +551,7 @@ static inline int emv_build_events_stub(uint32_t *out, int cap, uint32_t config,
     E(MIPS_NOP);
 
     if (overflow) *overflow = asm_state.overflow;
-    return asm_state.i;
+    return asm_state.count;
 }
 
 /* --- the species' query (MONSTER_VTABLE.QUERY), what the AI script's switch_query asks:
@@ -591,7 +591,7 @@ static inline int emv_build_query_stub(uint32_t *out, int cap, uint32_t charge, 
     E(MIPS_NOP);
 
     if (overflow) *overflow = asm_state.overflow;
-    return asm_state.i;
+    return asm_state.count;
 }
 
 /* the no-op callee the conditional call lands on when it does not fire */

@@ -369,9 +369,8 @@ def rider(
         [
             f"-- {name}{RIDER}, {GENERATED}: the {name} port on em {host} in",
             f"-- place of em {victims}, with {what}; cli_bridge.lua plays its clips.",
-            'local port = require("mhfu_port")',
-            f'port.mod("{name}_rig", function(P)',
-            f'  P.define{{ name = "{name}", species = {host}, replace = {{ {victims} }},',
+            f'require("mhfu_port").mod("{name}_rig", function(port)',
+            f'  port.define{{ name = "{name}", species = {host}, replace = {{ {victims} }},',
             f'            pac = "{pac}", orig = "{inject.orig_filename(frame)}",',
             f"            fid = {files.engine_id(frame)}{none}",
             "  }",

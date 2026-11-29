@@ -73,7 +73,7 @@ def test_hit(offline, games, tmp_path, capsys, monkeypatch):
     assert "build its intel" in capsys.readouterr().err
     data = ["--data", str(games.mhfu.root)]
     assert main(["port", "hit", str(offline), "--print", *data]) == 0
-    assert 'P.hit("t", {' in capsys.readouterr().out
+    assert 'port.hit("t", {' in capsys.readouterr().out
     assert main(["port", "hit", str(offline), "--capacity", "0", *data]) == 0
     assert (tmp_path / "t_hit.lua").is_file() and "left out" in capsys.readouterr().out
     stick = tmp_path / "PSP"
@@ -92,7 +92,7 @@ def test_hit_of_a_port_with_a_brain(games, ports, capsys):
     path = str(ports / "brute_tigrex.toml")
     assert main(["port", "hit", path, "--print", *data]) == 0
     got = capsys.readouterr()
-    assert 'P.hit("brute_tigrex", {' in got.out and "-- donor 26" in got.out
+    assert 'port.hit("brute_tigrex", {' in got.out and "-- donor 26" in got.out
     assert "+ the donor's spare attack records" in got.out
     assert "P3_OWN_SPARE" in got.err and "P3_OWN_BRANCH" not in got.err, "warnings and spares"
     assert main(["port", "push", path, "--dry", *data]) == 0

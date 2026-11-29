@@ -21,9 +21,9 @@ enum mod_state { MS_PENDING = 0, MS_ACTIVE, MS_REFUSED };
 
 static const mhfu_mod_t *g_mods[MAX_MODS];
 static uint8_t           g_state[MAX_MODS];
-static int               g_n_mods = 0;
+static int               g_mod_count = 0;
 static const mhfu_mod_t *g_init_order[MAX_MODS];
-static int               g_n_init = 0;
+static int               g_init_count = 0;
 
 /* True if `id` appears as a whitespace-separated token in `list`. */
 static int list_has(const char *list, const char *id)
@@ -43,7 +43,7 @@ static int list_has(const char *list, const char *id)
 
 static int find_mod(const char *id)
 {
-    for (int index = 0; index < g_n_mods; index++)
+    for (int index = 0; index < g_mod_count; index++)
         if (g_mods[index]->id && strcmp(g_mods[index]->id, id) == 0) return index;
     return -1;
 }
@@ -52,7 +52,7 @@ static int find_mod(const char *id)
  * conflict an active mod? (symmetric check) */
 static int conflicts_active(const mhfu_mod_t *mod)
 {
-    for (int index = 0; index < g_n_mods; index++) {
+    for (int index = 0; index < g_mod_count; index++) {
         if (g_state[index] != MS_ACTIVE) continue;
         const mhfu_mod_t *other = g_mods[index];
         if (list_has(mod->conflicts, other->id)) return 1;
@@ -93,20 +93,20 @@ static void release(const char *id)
 
 extern "C" void mhfu_mod_init_all(void)
 {
-    g_n_mods = 0;
+    g_mod_count = 0;
     for (const mhfu_mod_t *mod = __start_mhfu_mods;
-         mod < __stop_mhfu_mods && g_n_mods < MAX_MODS; mod++) {
+         mod < __stop_mhfu_mods && g_mod_count < MAX_MODS; mod++) {
         if (!mod->id) continue;
-        g_mods[g_n_mods] = mod;
-        g_state[g_n_mods] = MS_PENDING;
-        g_n_mods++;
+        g_mods[g_mod_count] = mod;
+        g_state[g_mod_count] = MS_PENDING;
+        g_mod_count++;
     }
-    mhfu_log("[mods] %d descriptor(s) found", g_n_mods);
+    mhfu_log("[mods] %d descriptor(s) found", g_mod_count);
 
     int progress = 1;
     while (progress) {
         progress = 0;
-        for (int index = 0; index < g_n_mods; index++) {
+        for (int index = 0; index < g_mod_count; index++) {
             if (g_state[index] != MS_PENDING) continue;
             const mhfu_mod_t *mod = g_mods[index];
             if (conflicts_active(mod)) {
@@ -126,7 +126,7 @@ extern "C" void mhfu_mod_init_all(void)
             int status = mod->init ? mod->init() : 0;
             if (status == 0) {
                 g_state[index] = MS_ACTIVE;
-                g_init_order[g_n_init++] = mod;
+                g_init_order[g_init_count++] = mod;
                 mhfu_log("[mods] '%s' v%s active", mod->id,
                          mod->version ? mod->version : "?");
             } else {
@@ -137,7 +137,7 @@ extern "C" void mhfu_mod_init_all(void)
             progress = 1;
         }
     }
-    for (int index = 0; index < g_n_mods; index++)
+    for (int index = 0; index < g_mod_count; index++)
         if (g_state[index] == MS_PENDING)
             mhfu_log("[mods] '%s' SKIPPED (dependency cycle / never ready)",
                      g_mods[index]->id);
@@ -145,10 +145,10 @@ extern "C" void mhfu_mod_init_all(void)
 
 extern "C" void mhfu_mod_shutdown_all(void)
 {
-    for (int index = g_n_init - 1; index >= 0; index--) {
+    for (int index = g_init_count - 1; index >= 0; index--) {
         const mhfu_mod_t *mod = g_init_order[index];
         if (mod->shutdown) mod->shutdown();
         release(mod->id);
     }
-    g_n_init = 0;
+    g_init_count = 0;
 }

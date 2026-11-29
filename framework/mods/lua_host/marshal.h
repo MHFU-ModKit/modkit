@@ -14,8 +14,8 @@ typedef struct {
     uint8_t  mtype;
     uint8_t  slot;
     uint16_t aux;        /* action_count (slot) / vt8_input (decided ctx) */
-    uint32_t in;         /* the engine's value */
-    uint32_t out;        /* the answer; in until the server sets it */
+    uint32_t input;      /* the engine's value */
+    uint32_t output;     /* the answer; input until the server sets it */
 } mhfu_lua_req_t;
 
 /* Runs one request on the exec thread. */

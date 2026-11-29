@@ -28,19 +28,19 @@
 #define ENC_SWC1_F0_SP_1C  0xE7A0001Cu
 #define ENC_LWC1_F0_SP_1C  0xC7A0001Cu
 
-static volatile int   g_fc_active   = 0;
-static volatile int   g_fc_inited   = 0;
-static volatile int   g_fc_ang_cap  = 0;   /* quest orbit-angle seed captured        */
-static float    g_fc_pivot[3] = {0,0,0};   /* camera focus x/z (eye anchor)           */
-static float    g_fc_height    = 0.0f;     /* camera focus Y (eye_y anchor)           */
-static float    g_fc_ang_seed[3] = {0,0,0};/* frozen orbit angles (no eye-orbit)      */
-static float    g_fc_yaw       = 0.0f;     /* AIM yaw   (free-look)                    */
-static float    g_fc_pitch     = 0.0f;     /* AIM pitch (free-look)                    */
-static float    g_fc_move_spd  = 25.0f;
-static float    g_fc_rot_spd   = 0.035f;
-static float    g_fc_look_dist = 300.0f;   /* look-at distance ahead of the eye      */
-static int      g_fc_prev_sel  = 0;
-static int      g_fc_tap_age   = 99999;
+static volatile int   g_active   = 0;
+static volatile int   g_initialized   = 0;
+static volatile int   g_angle_captured  = 0;   /* quest orbit-angle seed captured        */
+static float    g_pivot[3] = {0,0,0};   /* camera focus x/z (eye anchor)           */
+static float    g_height    = 0.0f;     /* camera focus Y (eye_y anchor)           */
+static float    g_angle_seed[3] = {0,0,0};/* frozen orbit angles (no eye-orbit)      */
+static float    g_yaw       = 0.0f;     /* AIM yaw   (free-look)                    */
+static float    g_pitch     = 0.0f;     /* AIM pitch (free-look)                    */
+static float    g_move_speed  = 25.0f;
+static float    g_rotate_speed   = 0.035f;
+static float    g_look_distance = 300.0f;   /* look-at distance ahead of the eye      */
+static int      g_prev_select  = 0;
+static int      g_tap_age   = 99999;
 static uint32_t *g_orbit_stub = 0;
 static uint32_t *g_eye_y_stub = 0;
 static uint32_t *g_view_dir_stub = 0;
@@ -52,68 +52,68 @@ static void mhfu_lua_cam_target_c(void)
     SceCtrlData pad; sceCtrlPeekBufferPositive(&pad, 1);
     unsigned buttons = pad.Buttons;
     int select_held = (buttons & PSP_CTRL_SELECT) ? 1 : 0;
-    if (g_fc_tap_age < 1000000) g_fc_tap_age++;
-    if (select_held && !g_fc_prev_sel) {
-        if (g_fc_tap_age < 20) { g_fc_active = !g_fc_active; g_fc_inited = 0; g_fc_ang_cap = 0; g_fc_tap_age = 1000000; }
-        else g_fc_tap_age = 0;
+    if (g_tap_age < 1000000) g_tap_age++;
+    if (select_held && !g_prev_select) {
+        if (g_tap_age < 20) { g_active = !g_active; g_initialized = 0; g_angle_captured = 0; g_tap_age = 1000000; }
+        else g_tap_age = 0;
     }
-    g_fc_prev_sel = select_held;
-    if (!g_fc_active) return;
+    g_prev_select = select_held;
+    if (!g_active) return;
 
     float *eye = (float *)MHFU_CAM_EYE;
     float *target = (float *)MHFU_CAM_VIEW_EYE;
     float offset_x=*(float*)MHFU_CAM_OFFSET, offset_y=*(float*)(MHFU_CAM_OFFSET+4), offset_z=*(float*)(MHFU_CAM_OFFSET+8);
     int village = (offset_x==0.0f && offset_y==0.0f && offset_z==0.0f);   /* quest uses the offset cell */
 
-    if (!g_fc_inited) {
+    if (!g_initialized) {
         /* seed position: village flies the eye cell; quest flies the orbit pivot */
         float *source = village ? eye : (float *)MHFU_CAM_PIVOT;
-        g_fc_pivot[0]=source[0]; g_fc_pivot[2]=source[2];
-        g_fc_height = eye[1];
+        g_pivot[0]=source[0]; g_pivot[2]=source[2];
+        g_height = eye[1];
         if (village) {
             float delta_x=target[0]-eye[0], delta_y=target[1]-eye[1], delta_z=target[2]-eye[2];
-            g_fc_yaw   = atan2f(delta_x, delta_z);
-            g_fc_pitch = atan2f(delta_y, sqrtf(delta_x*delta_x+delta_z*delta_z));
+            g_yaw   = atan2f(delta_x, delta_z);
+            g_pitch = atan2f(delta_y, sqrtf(delta_x*delta_x+delta_z*delta_z));
         } else {
-            g_fc_yaw   = atan2f(-offset_x, -offset_z);
-            g_fc_pitch = atan2f(-offset_y, sqrtf(offset_x*offset_x+offset_z*offset_z));
+            g_yaw   = atan2f(-offset_x, -offset_z);
+            g_pitch = atan2f(-offset_y, sqrtf(offset_x*offset_x+offset_z*offset_z));
         }
-        g_fc_inited = 1;
+        g_initialized = 1;
     }
 
-    if (buttons & PSP_CTRL_LEFT)  g_fc_yaw   -= g_fc_rot_spd;
-    if (buttons & PSP_CTRL_RIGHT) g_fc_yaw   += g_fc_rot_spd;
-    if (buttons & PSP_CTRL_UP)    g_fc_pitch += g_fc_rot_spd;
-    if (buttons & PSP_CTRL_DOWN)  g_fc_pitch -= g_fc_rot_spd;
-    if (g_fc_pitch >  1.4f) g_fc_pitch =  1.4f;
-    if (g_fc_pitch < -1.4f) g_fc_pitch = -1.4f;
+    if (buttons & PSP_CTRL_LEFT)  g_yaw   -= g_rotate_speed;
+    if (buttons & PSP_CTRL_RIGHT) g_yaw   += g_rotate_speed;
+    if (buttons & PSP_CTRL_UP)    g_pitch += g_rotate_speed;
+    if (buttons & PSP_CTRL_DOWN)  g_pitch -= g_rotate_speed;
+    if (g_pitch >  1.4f) g_pitch =  1.4f;
+    if (g_pitch < -1.4f) g_pitch = -1.4f;
 
-    float cos_pitch=cosf(g_fc_pitch), sin_pitch=sinf(g_fc_pitch);
-    float cos_yaw=cosf(g_fc_yaw),   sin_yaw=sinf(g_fc_yaw);
+    float cos_pitch=cosf(g_pitch), sin_pitch=sinf(g_pitch);
+    float cos_yaw=cosf(g_yaw),   sin_yaw=sinf(g_yaw);
     float forward=((int)pad.Ly - 128)/128.0f;
     float strafe=((int)pad.Lx - 128)/128.0f;
     if (forward>-0.12f && forward<0.12f) forward=0;
     if (strafe>-0.12f && strafe<0.12f) strafe=0;
-    g_fc_pivot[0]+=(sin_yaw*forward + cos_yaw*strafe)*g_fc_move_spd;
-    g_fc_pivot[2]+=(cos_yaw*forward - sin_yaw*strafe)*g_fc_move_spd;
-    if (buttons & PSP_CTRL_RTRIGGER) g_fc_height+=g_fc_move_spd;
-    if (buttons & PSP_CTRL_LTRIGGER) g_fc_height-=g_fc_move_spd;
+    g_pivot[0]+=(sin_yaw*forward + cos_yaw*strafe)*g_move_speed;
+    g_pivot[2]+=(cos_yaw*forward - sin_yaw*strafe)*g_move_speed;
+    if (buttons & PSP_CTRL_RTRIGGER) g_height+=g_move_speed;
+    if (buttons & PSP_CTRL_LTRIGGER) g_height-=g_move_speed;
 
     /* the quest's eye comes from the orbit pipeline (injections 1 and 3) */
-    if (village) { eye[0]=g_fc_pivot[0]; eye[1]=g_fc_height; eye[2]=g_fc_pivot[2]; }
+    if (village) { eye[0]=g_pivot[0]; eye[1]=g_height; eye[2]=g_pivot[2]; }
 
     /* from the live eye cell, so it matches the rendered eye in both modes */
-    float look_distance=g_fc_look_dist;
+    float look_distance=g_look_distance;
     target[0]=eye[0]+cos_pitch*sin_yaw*look_distance; target[1]=eye[1]+sin_pitch*look_distance; target[2]=eye[2]+cos_pitch*cos_yaw*look_distance;
 }
 
 /* injection 3: eye_y = our height + the rotated offset's y. */
 static void mhfu_lua_cam_eye_y_c(uint32_t s4base, uint32_t player)
 {
-    if (!g_fc_active) return;
+    if (!g_active) return;
     float *eye_y = (float *)(s4base + MHFU_CAM_ORBIT_EYE + 4);
     float player_y = *(float *)(player + MHFU_ENTITY_POSITION + 4);
-    *eye_y = g_fc_height + (*eye_y - player_y);
+    *eye_y = g_height + (*eye_y - player_y);
 }
 
 /* injection 1, quest only: our position into the orbit pivot, and the orbit
@@ -121,15 +121,15 @@ static void mhfu_lua_cam_eye_y_c(uint32_t s4base, uint32_t player)
 static void mhfu_lua_cam_orbit_c(uint32_t cam_sp, uint32_t player)
 {
     (void)player;
-    if (!g_fc_active) return;
+    if (!g_active) return;
     float *angles = (float *)(cam_sp + MHFU_CAM_ORBIT_FRAME_ANGLES);
     float *pivot = (float *)MHFU_CAM_PIVOT;
-    if (!g_fc_ang_cap) {                 /* capture orbit-angle seed once */
-        g_fc_ang_seed[0]=angles[0]; g_fc_ang_seed[1]=angles[1]; g_fc_ang_seed[2]=angles[2];
-        g_fc_ang_cap = 1;
+    if (!g_angle_captured) {                 /* capture orbit-angle seed once */
+        g_angle_seed[0]=angles[0]; g_angle_seed[1]=angles[1]; g_angle_seed[2]=angles[2];
+        g_angle_captured = 1;
     }
-    pivot[0]=g_fc_pivot[0]; pivot[2]=g_fc_pivot[2];
-    angles[0]=g_fc_ang_seed[0]; angles[1]=g_fc_ang_seed[1]; angles[2]=g_fc_ang_seed[2];
+    pivot[0]=g_pivot[0]; pivot[2]=g_pivot[2];
+    angles[0]=g_angle_seed[0]; angles[1]=g_angle_seed[1]; angles[2]=g_angle_seed[2];
 }
 
 /* injection 1 stub; replays addiu v1,sp,0x180 and addiu v0,sp,0x17C. */

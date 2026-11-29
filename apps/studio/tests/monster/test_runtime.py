@@ -139,8 +139,8 @@ def test_plan_leaves_out(make):
 def test_module(make):
     port_manifest = hits(hurt(make()))
     text = runtime.lua_hit_module(port_manifest, HOST, source="ports/t.toml")
-    assert 'local port = require("mhfu_port")' in text and 'port.mod("t_hit"' in text
-    assert 'P.hit("t", {' in text and "species = 75," in text and "ports/t.toml" in text
+    assert 'require("mhfu_port").mod("t_hit"' in text
+    assert 'port.hit("t", {' in text and "species = 75," in text and "ports/t.toml" in text
     assert 'what = "hurtboxes", at = 0x00001000, guard = {' in text
     assert '{ 0x00001078, "FFFF" }' in text
     assert '"02000000 00000100 00000000 00001644 00000000 00005C42 00000000 00000000' in text
@@ -323,9 +323,7 @@ AY, BZ = HV.OFFSET_A + 4, HV.OFFSET_B + 8
 
 def run(lua: Any, text: str) -> list[str]:
     lua.execute(text)
-    lua.execute(
-        'P = require("mhfu_port"); port = P.define{ name = "t", species = 75, replace = {77} }'
-    )
+    lua.execute('port = require("mhfu_port").define{ name = "t", species = 75, replace = {77} }')
     lua.globals().port.ent = addresses.NPC_HEAP
     lua.execute("mhfu_tick(); mhfu_tick()")
     return list(lua.eval("mhfu.logs").values())
@@ -411,7 +409,7 @@ def test_a_failing_guard_writes_nothing(lua, make, games, em75):
 
 
 def test_old_export_is_ignored(lua):
-    lua.execute('P = require("mhfu_port"); P.hit("t", { species = 75, volumes = {} }); mhfu_tick()')
+    lua.execute('require("mhfu_port").hit("t", { species = 75, volumes = {} }); mhfu_tick()')
     assert any("re-export" in x for x in lua.eval("mhfu.logs").values())
 
 

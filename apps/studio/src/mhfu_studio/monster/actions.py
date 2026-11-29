@@ -312,7 +312,7 @@ def rows(
 
 
 def lua_moves(manifest: Manifest) -> str:
-    """The `moves` field of a mod's `P.define{…}` with the pair moves; empty without one. Its
+    """The `moves` field of a mod's `port.define{...}` with the pair moves; empty without one. Its
     clips come from the layout module `mhfu-port inject` writes with the PAC, not from a copy
     here; own moves come from the module mhfu-port generates for them."""
     pairs = {
@@ -323,7 +323,7 @@ def lua_moves(manifest: Manifest) -> str:
     source = manifest.path.name if manifest.path is not None else manifest.port.name
     return "\n".join(
         [
-            f"-- from {source}, for your mod's P.define{{ ... }}; the clips are in "
+            f"-- from {source}, for your mod's port.define{{ ... }}; the clips are in "
             f"{layout.module_name(manifest)}",
             "moves = {",
             *(

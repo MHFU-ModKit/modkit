@@ -5,7 +5,7 @@
 --
 -- A big monster runs on two channels: the executor's action id picks the CLIP, the behaviour pair
 -- (ENTITY.MAIN_STATE, SUB_STATE) picks the MOVE, whose handler owns hitbox and damage. A port's
--- clips sit in the executor entries its manifest gives them (<name>_clips.lua, P.layout), not by
+-- clips sit in the executor entries its manifest gives them (<name>_clips.lua, port.layout), not by
 -- meaning, so a port declares which clip each move shows
 --
 --   moves = { charge = { main = 3, sub = 6, clip = "charge", after = "skid", hold_max = 8 },
@@ -14,7 +14,7 @@
 -- and port:play("charge") enters the pair and latches the port's clip in one call. A move with an
 -- executor `entry` and no pair is the port's own: port:move("stamp") plays it through the
 -- framework's move player (mhfu.em_move). A port's moves and rules default to its manifest's,
--- from <name>_moves.lua (P.behaviour), whose `vars` and `signals` name the monster's board:
+-- from <name>_moves.lua (port.behaviour), whose `vars` and `signals` name the monster's board:
 -- port:var("kills") reads a counter the rules change, port:fire("rage") raises a signal.
 -- port:enrage() and port:calm() start and end the monster's rage through the engine's own levers,
 -- and the module's `sever_below` (an HP percent) and `natural_rage = false` set the tail cut's
@@ -23,9 +23,8 @@
 -- A mod requires the library at its top level and registers a setup function, which runs at once
 -- and again after a library reload; registering the same name again replaces it:
 --
---   local port = require("mhfu_port")
---   port.mod("my_mod", function(P)
---     local m = P.define{ ... }
+--   require("mhfu_port").mod("my_mod", function(port)
+--     local m = port.define{ ... }
 --     m:brain(function(s) ... end)
 --   end)
 --
@@ -40,10 +39,10 @@ if (mhfu.api_version or 0) < 1 then
         .. tostring(mhfu.api_version or 0))
 end
 
-local P = package.loaded.mhfu_port or {}
-P.ports  = {}              -- name -> port handle, rebuilt on a library reload
-P._mods  = P._mods or {}   -- name -> setup fn, kept so a library reload rebuilds P.ports
-P._once  = P._once or {}   -- side effects that happen once per boot
+local port = package.loaded.mhfu_port or {}
+port.ports = {}               -- name -> port handle, rebuilt on a library reload
+port._mods = port._mods or {} -- name -> setup fn, kept so a library reload rebuilds port.ports
+port._once = port._once or {} -- side effects that happen once per boot
 
 -- ------------------------------------------------------------- offsets
 -- Named here so a brain never needs a raw offset.
@@ -96,13 +95,13 @@ local atan2 = math.atan2 or math.atan
 -- ------------------------------------------------------------- logging
 -- mhfu.log takes one string (extra args vanish). Lines queue here and only the tick writes them:
 -- lines logged at load or from an event callback go missing from framework.log. The queue lives
--- on P, so handlers registered before a library reload still reach it.
-P._pend = P._pend or {}
-local PEND = P._pend
+-- on port, so handlers registered before a library reload still reach it.
+port._pend = port._pend or {}
+local PEND = port._pend
 local function log(template, ...)
   PEND[#PEND + 1] = (select("#", ...) == 0) and template or string.format(template, ...)
 end
-P.log = log
+port.log = log
 
 local function drain()
   local count = #PEND
@@ -129,11 +128,11 @@ local MAX_SIGNALS  = mhfu.addr.EM_BOARD.SIGNALS_COUNT -- the board's signals
 local function native_ready()
   return mhfu.em_installed ~= nil and mhfu.em_installed() == true
 end
-P.native_ready = native_ready
+port.native_ready = native_ready
 
 --- The seam's counters, or nil without it. `ring` is the last 8 enter-action dispatches (oldest
 --- first: main, sub, mode, subst), what to read when a request or a substitution did not land.
-function P.native_status()
+function port.native_status()
   if mhfu.em_status == nil then return nil end
   return mhfu.em_status()
 end
@@ -183,7 +182,7 @@ local function act_set(ent, main, sub)
   local gate = mhfu.read_u32(ent + OFF_FREEZE)
   if (gate & FREEZE_BITS) ~= 0 then mhfu.write_u32(ent + OFF_FREEZE, gate & ~FREEZE_BITS) end
 end
-P.act_set = act_set
+port.act_set = act_set
 
 -- ------------------------------------------------------------- Port handle
 local Port = {}
@@ -195,11 +194,11 @@ local KEEP = { "ent", "_hit_id", "_hit_last" }
 
 --- A port's clips, name -> executor entry, from mods/lib/<name>_clips.lua: `mhfu-port inject`
 --- generates it from the manifest with the PAC, so the two agree. Empty, logged once, without it.
-function P.layout(name)
+function port.layout(name)
   local ok, loaded = pcall(require, name .. "_clips")
   if ok and type(loaded) == "table" then return loaded end
-  if not P._once["layout:" .. name] then
-    P._once["layout:" .. name] = true
+  if not port._once["layout:" .. name] then
+    port._once["layout:" .. name] = true
     log("[port:%s] no clip layout, so no clip names (mhfu-port inject writes %s_clips.lua): %s",
         name, name, tostring(loaded))
   end
@@ -210,11 +209,11 @@ end
 --- from the manifest with the clips module: { moves = {...}, combos = { {id, first, then}, ... },
 --- rules = {...}, vars = {name = index}, signals = {name = index}, sever_below = pct,
 --- natural_rage = false, fatigue = {...}, charge = {...} }. Empty, logged once, without it.
-function P.behaviour(name)
+function port.behaviour(name)
   local ok, loaded = pcall(require, name .. "_moves")
   if ok and type(loaded) == "table" then return loaded end
-  if not P._once["behaviour:" .. name] then
-    P._once["behaviour:" .. name] = true
+  if not port._once["behaviour:" .. name] then
+    port._once["behaviour:" .. name] = true
     log("[port:%s] no moves module, so no moves or rules from the manifest (mhfu-port inject "
         .. "writes %s_moves.lua): %s", name, name, tostring(loaded))
   end
@@ -223,7 +222,7 @@ end
 
 --- An own move: an executor entry the move player plays, with no host pair.
 local function is_own(move) return move ~= nil and move.main == nil and move.entry ~= nil end
-P.is_own = is_own
+port.is_own = is_own
 
 --- Declare a ported monster.
 --
@@ -234,7 +233,7 @@ P.is_own = is_own
 --   fid     cosmetic file id for the injector (matching is by content)
 --   replace list of quest monster ids to swap for `species`
 --   clips   name -> executor a1, the port's own animation vocabulary; by default every clip of
---           its source, from the module `mhfu-port inject` writes (P.layout)
+--           its source, from the module `mhfu-port inject` writes (port.layout)
 --   moves   name -> { main, sub, clip }: which host behaviour runs and which of the port's
 --           clips is shown while it does. `claim = { main = 1 }` (or `{ main = {0, 1}, sub = 7 }`)
 --           enters this move in place of every host-brain pair in that set, so a port with one
@@ -245,7 +244,7 @@ P.is_own = is_own
 --           turn, rate, `window = { from, to }` the clip frames a turn keeps to or a fixed turn
 --           spreads across, `travel` the move's own travel by code, `code_turn` its own yaw's
 --           curve, `lunge` toward the target); its `aim_out` spreads the angle left to the target
---           over the next move's first AI frames. Default: the manifest's (P.behaviour)
+--           over the next move's first AI frames. Default: the manifest's (port.behaviour)
 --   combos  { {id, first, then}, ... }: enter id `id` (mhfu.addr.OWN_MOVES..255, the brain
 --           splice's `enter 16 id 0`) plays own move `first` on the hub, then `then` in place
 --           (mhfu.em_combo); moves by name, registered after the moves; default: the manifest's
@@ -266,13 +265,13 @@ P.is_own = is_own
 --           own move names; default: the manifest's, none
 --
 -- Returns a port handle. Safe to call again (hot reload): the injector is armed once per boot.
-function P.define(spec)
-  local previous = P.ports[spec.name]
-  local made = (spec.moves == nil or spec.rules == nil) and P.behaviour(spec.name) or {}
+function port.define(spec)
+  local previous = port.ports[spec.name]
+  local made = (spec.moves == nil or spec.rules == nil) and port.behaviour(spec.name) or {}
   local self = setmetatable({
     name    = spec.name,
     species = spec.species,
-    clips   = spec.clips or P.layout(spec.name),
+    clips   = spec.clips or port.layout(spec.name),
     moves   = spec.moves or made.moves or {},
     combos  = spec.combos or made.combos or {},
     tip     = spec.tip or made.tip,
@@ -328,8 +327,8 @@ function P.define(spec)
   end
   for _, rule_spec in ipairs(spec.rules or made.rules or {}) do self:rule(rule_spec) end
 
-  if spec.pac and not P._once["inject:" .. spec.name] then
-    P._once["inject:" .. spec.name] = true
+  if spec.pac and not port._once["inject:" .. spec.name] then
+    port._once["inject:" .. spec.name] = true
     local dir  = spec.inject_dir or "ms0:/PSP/PLUGINS/mhfu_framework/inject"
     local ok = mhfu.inject_relocate(spec.fid, dir .. "/" .. spec.pac,
                                     dir .. "/" .. spec.orig)
@@ -337,7 +336,7 @@ function P.define(spec)
         ok and "OK" or "FAILED", spec.fid, spec.pac)
   end
 
-  P.ports[spec.name] = self
+  port.ports[spec.name] = self
   return self
 end
 
@@ -396,13 +395,13 @@ function Port:play(move_name, min_gap, opts)
   -- (<= 33 ms) and provisions the pair. The clip is latched first because the dispatch that
   -- opens the move happens in that frame; `_req` checks the landing on the next tick.
   if native_ready() and not (opts and opts.raw) then
-    local status = P.native_status()
+    local status = port.native_status()
     self._req = { name = move_name, at = self._tick, done = status and status.req_done or 0,
                   main = move.main, sub = move.sub }
     mhfu.em_request(move.main, move.sub, move.mode or 0)
   else
-    if not P._once.raw_warned and mhfu.em_installed == nil then
-      P._once.raw_warned = true
+    if not port._once.raw_warned and mhfu.em_installed == nil then
+      port._once.raw_warned = true
       log("[port] this framework has no em_vhook seam: pairs are written by hand "
           .. "(unprovisioned — a forced charge parks; after=/hold_max= end it)")
     end
@@ -431,8 +430,8 @@ function Port:move(name, opts)
   end
   if self.ent == 0 then return false end
   if not native_ready() or mhfu.em_play == nil then
-    if not P._once["own:" .. self.name] then
-      P._once["own:" .. self.name] = true
+    if not port._once["own:" .. self.name] then
+      port._once["own:" .. self.name] = true
       log("[port:%s] own moves need the em_vhook seam, which is not live", self.name)
     end
     return false
@@ -616,8 +615,8 @@ end
 function Port:var(name, value)
   local index = self._vars[name]
   if index == nil or mhfu.em_var == nil then
-    if index == nil and not P._once["var:" .. self.name .. ":" .. tostring(name)] then
-      P._once["var:" .. self.name .. ":" .. tostring(name)] = true
+    if index == nil and not port._once["var:" .. self.name .. ":" .. tostring(name)] then
+      port._once["var:" .. self.name .. ":" .. tostring(name)] = true
       log("[port:%s] var('%s'): not in the moves module's vars", self.name, tostring(name))
     end
     return 0
@@ -630,8 +629,8 @@ end
 function Port:fire(name)
   local index = self._signals[name]
   if index == nil or mhfu.em_signal == nil then
-    if index == nil and not P._once["signal:" .. self.name .. ":" .. tostring(name)] then
-      P._once["signal:" .. self.name .. ":" .. tostring(name)] = true
+    if index == nil and not port._once["signal:" .. self.name .. ":" .. tostring(name)] then
+      port._once["signal:" .. self.name .. ":" .. tostring(name)] = true
       log("[port:%s] fire('%s'): not in the moves module's signals", self.name, tostring(name))
     end
     return false
@@ -675,8 +674,8 @@ function Port:_seam_fatigue()
       local slot = key
       if type(key) == "string" then slot = self._slot[key] end
       if slot == nil then
-        if not P._once["fatigue:" .. self.name .. ":" .. key] then
-          P._once["fatigue:" .. self.name .. ":" .. key] = true
+        if not port._once["fatigue:" .. self.name .. ":" .. key] then
+          port._once["fatigue:" .. self.name .. ":" .. key] = true
           log("[port:%s] fatigue cost of '%s' dropped: no such own move", self.name, key)
         end
       else
@@ -695,8 +694,8 @@ function Port:_seam_charge()
   if charge == nil then return nil end
   local function lost(what, key)
     local once_key = "charge:" .. self.name .. ":" .. what .. ":" .. tostring(key)
-    if not P._once[once_key] then
-      P._once[once_key] = true
+    if not port._once[once_key] then
+      port._once[once_key] = true
       log("[port:%s] charge %s '%s' dropped: no such own move", self.name, what, tostring(key))
     end
   end
@@ -822,8 +821,8 @@ function Port:_arm_native()
   end
   if self.tip then
     if mhfu.em_tip == nil then
-      if not P._once["tip:" .. self.name] then
-        P._once["tip:" .. self.name] = true
+      if not port._once["tip:" .. self.name] then
+        port._once["tip:" .. self.name] = true
         log("[port:%s] this framework has no mhfu.em_tip: the tail tip stays unattached",
             self.name)
       end
@@ -883,7 +882,7 @@ end
 
 -- ------------------------------------------------------------- hit tables
 -- A port's hurtboxes, hitzone grid and attacks, written into the game. The studio exports them
--- as a generated `<name>_hit.lua` calling P.hit(name, tbl), where `tbl.writes` is the whole plan
+-- as a generated `<name>_hit.lua` calling port.hit(name, tbl), where `tbl.writes` is the whole plan
 -- (mhfu_studio.monster.runtime.plan, which also feeds the studio's debugger push): each `data`
 -- goes at `at` once every `guard` reads back as given. Where a record goes, how many fit and what
 -- is refused are decided there; this only writes what it is given.
@@ -893,7 +892,7 @@ end
 --
 -- Applied once the port is live in-area, compared byte for byte every tick, and re-applied with a
 -- log line when the live bytes change (an overlay reload) or a re-export registers a new id.
-P._hit = P._hit or {}         -- port name -> table, from the generated module
+port._hit = port._hit or {}         -- port name -> table, from the generated module
 
 local function unhex(text)
   return (text:gsub("%s", ""):gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end))
@@ -946,7 +945,7 @@ end
 --- Register a port's hit tables: `plan` = { species, id, notes, writes = {{ what, at,
 --- guard = {{at, hex}, ...}, data = {hex, ...} }, ...} }. Keyed by PORT name so the data module
 --- and the brain module can load in either order; the tick joins them.
-function P.hit(name, plan)
+function port.hit(name, plan)
   if not plan.writes then
     log("[port:%s] hit tables ignored: an export without `writes`, from an older studio; "
         .. "re-export it", name)
@@ -963,7 +962,7 @@ function P.hit(name, plan)
     size = size + #writes[index].bin
   end
   plan._w = writes
-  P._hit[name] = plan           -- a new id applies on the next tick (hit_tick)
+  port._hit[name] = plan           -- a new id applies on the next tick (hit_tick)
   log("[port:%s] hit tables registered: %d write(s), %d byte(s), id %s", name, #writes, size,
       tostring(plan.id))
   for _, note in ipairs(plan.notes or {}) do log("[port:%s] hit tables: %s", name, note) end
@@ -983,40 +982,40 @@ end
 
 --- Called from the tick for a live, in-area port. Applies on the first opportunity, on a new
 --- export id and whenever the live bytes stop matching; all or nothing.
-local function hit_tick(port)
-  local plan = P._hit[port.name]
+local function hit_tick(handle)
+  local plan = port._hit[handle.name]
   if not plan then return end
   local intact = true
   for _, write in ipairs(plan._w) do
     if not holds(write.at, write.bin) then intact = false; break end
   end
-  if intact and port._hit_id == plan.id then return end
-  if plan.species ~= port.species and not port._hit_species_warned then
-    port._hit_species_warned = true
-    log("[port:%s] hit tables are for species %s, the port runs as %s", port.name,
-        tostring(plan.species), tostring(port.species))
+  if intact and handle._hit_id == plan.id then return end
+  if plan.species ~= handle.species and not handle._hit_species_warned then
+    handle._hit_species_warned = true
+    log("[port:%s] hit tables are for species %s, the port runs as %s", handle.name,
+        tostring(plan.species), tostring(handle.species))
   end
   if not intact then
     local failure = failing(plan._w)
     if failure then
-      port._hit_id = nil
-      if (port._hit_fail or 0) % 20 == 0 then
+      handle._hit_id = nil
+      if (handle._hit_fail or 0) % 20 == 0 then
         log("[port:%s] hit tables NOT written: %s (not the table the export was built "
-            .. "against: another overlay, or a relocated one)", port.name, failure)
+            .. "against: another overlay, or a relocated one)", handle.name, failure)
       end
-      port._hit_fail = (port._hit_fail or 0) + 1
+      handle._hit_fail = (handle._hit_fail or 0) + 1
       return
     end
     for _, write in ipairs(plan._w) do put(write.at, write.bin) end
   end
   -- _hit_id is what is in place; _hit_last names what got in last, for the log
   local id = tostring(plan.id)
-  local cause = port._hit_last == nil and "first contact"
-           or (port._hit_last == id and "live table changed under us" or "new export")
-  port._hit_id, port._hit_last, port._hit_fail = plan.id, id, 0
+  local cause = handle._hit_last == nil and "first contact"
+           or (handle._hit_last == id and "live table changed under us" or "new export")
+  handle._hit_id, handle._hit_last, handle._hit_fail = plan.id, id, 0
   local size = 0
   for _, write in ipairs(plan._w) do size = size + #write.bin end
-  log("[port:%s] HIT TABLES APPLIED (%s%s): %d write(s), %d byte(s)  id=%s", port.name, cause,
+  log("[port:%s] HIT TABLES APPLIED (%s%s): %d write(s), %d byte(s)  id=%s", handle.name, cause,
       intact and ", already in place" or "", #plan._w, size, id)
 end
 
@@ -1030,26 +1029,26 @@ end
 -- once block on purpose: the binding installs its trampoline once and replaces the closure, so a
 -- library reload picks up a new format without stacking.
 mhfu.on_bigmonster_damaged(function(ent, monster_type, amount, health, slot)
-  for _, port in pairs(P.ports) do
-    if port.ent == ent then
-      port._hits = (port._hits or 0) + 1
-      log("[port:%s] HIT #%d  -%d  hp=%d  st=%d f638=0x%X", port.name, port._hits,
+  for _, handle in pairs(port.ports) do
+    if handle.ent == ent then
+      handle._hits = (handle._hits or 0) + 1
+      log("[port:%s] HIT #%d  -%d  hp=%d  st=%d f638=0x%X", handle.name, handle._hits,
           amount, health, mhfu.read_u8(ent + OFF_HZ_STATE), mhfu.read_u32(ent + OFF_FLAGS))
     end
   end
 end)
 
-if not P._once.events then
-P._once.events = true
+if not port._once.events then
+port._once.events = true
 
 mhfu.on_quest_targets_building(function(quest)
   if quest == 0 then return end
-  for name, port in pairs(P.ports) do
-    port._hit_last = nil        -- the quest's first hit apply logs as first contact
-    for _, victim in ipairs(port.replace) do
+  for name, handle in pairs(port.ports) do
+    handle._hit_last = nil        -- the quest's first hit apply logs as first contact
+    for _, victim in ipairs(handle.replace) do
       if mhfu.quest_has(quest, victim) then
-        local ok = mhfu.quest_replace_monster(quest, victim, port.species)
-        log("[port:%s] swap %d -> %d %s", name, victim, port.species,
+        local ok = mhfu.quest_replace_monster(quest, victim, handle.species)
+        log("[port:%s] swap %d -> %d %s", name, victim, handle.species,
             ok and "applied" or "FAILED")
       end
     end
@@ -1057,10 +1056,10 @@ mhfu.on_quest_targets_building(function(quest)
 end)
 
 mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
-  for name, port in pairs(P.ports) do
-    if monster_type == port.species and port.ent == 0 then
-      port.ent = ent
-      port._native_armed = false   -- a new quest's seam starts empty
+  for name, handle in pairs(port.ports) do
+    if monster_type == handle.species and handle.ent == 0 then
+      handle.ent = ent
+      handle._native_armed = false   -- a new quest's seam starts empty
       log("[port:%s] SPAWN ent=0x%08X slot=%d hp=%d sec=%d pos=(%d,%d,%d)",
           name, ent, slot, health, mhfu.read_u16(ent + OFF_SECTION),
           math.floor(read_float(ent + OFF_POS)), math.floor(read_float(ent + OFF_POS + 4)),
@@ -1074,45 +1073,45 @@ mhfu.on_bigmonster_spawn(function(ent, monster_type, slot, health)
 end)
 
 mhfu.on_bigmonster_death(function(ent)
-  for _, port in pairs(P.ports) do
-    if port.ent == ent then port.ent = 0; port:release() end
+  for _, handle in pairs(port.ports) do
+    if handle.ent == ent then handle.ent = 0; handle:release() end
   end
 end)
 
 -- The alignment seam: the host handler has just asked the executor for its own clip; with a
 -- scripted move active the port's is returned instead. nil abstains and the engine's choice stands.
 mhfu.on_bigmonster_action(function(ctx)
-  for _, port in pairs(P.ports) do
+  for _, handle in pairs(port.ports) do
     -- an own move's dispatch is the move player's: never painted over
-    if ctx.entity == port.ent and mhfu.em_playing ~= nil and mhfu.em_playing() >= 0 then
+    if ctx.entity == handle.ent and mhfu.em_playing ~= nil and mhfu.em_playing() >= 0 then
       return nil
     end
-    if ctx.entity == port.ent then
-      if port.clip and (port._clip_uses or 0) > 0 then
-        port._clip_uses = port._clip_uses - 1
-        if port.clip ~= ctx.action_id then
-          log("[port:%s] clip %d -> %d  (move=%s)", port.name, ctx.action_id,
-              port.clip, tostring(port.scripted))
+    if ctx.entity == handle.ent then
+      if handle.clip and (handle._clip_uses or 0) > 0 then
+        handle._clip_uses = handle._clip_uses - 1
+        if handle.clip ~= ctx.action_id then
+          log("[port:%s] clip %d -> %d  (move=%s)", handle.name, ctx.action_id,
+              handle.clip, tostring(handle.scripted))
         end
-        return port.clip
+        return handle.clip
       end
       -- no scripted move, but the engine entered a declared pair itself: its clip paints it for
       -- as many dispatches as its latch says. No `move`, no `after`: the engine walks its chain.
-      if port.ent ~= 0 and next(port._by_pair) ~= nil then
-        local pair_key = mhfu.read_u8(port.ent + OFF_MAIN) * 256 + mhfu.read_u8(port.ent + OFF_SUB)
-        local name = port._by_pair[pair_key]
-        local move = name and port.moves[name]
-        local clip = move and (move.clip and port.clips[move.clip] or move.anim)
+      if handle.ent ~= 0 and next(handle._by_pair) ~= nil then
+        local pair_key = mhfu.read_u8(handle.ent + OFF_MAIN) * 256 + mhfu.read_u8(handle.ent + OFF_SUB)
+        local name = handle._by_pair[pair_key]
+        local move = name and handle.moves[name]
+        local clip = move and (move.clip and handle.clips[move.clip] or move.anim)
         if clip then
-          local paint = port._paint
+          local paint = handle._paint
           if not paint or paint.key ~= pair_key then
             paint = { key = pair_key, uses = move.latch or 1 }
-            port._paint = paint
+            handle._paint = paint
           end
           if paint.uses > 0 then
             paint.uses = paint.uses - 1
             if clip ~= ctx.action_id then
-              log("[port:%s] clip %d -> %d  (engine entered '%s' itself)", port.name,
+              log("[port:%s] clip %d -> %d  (engine entered '%s' itself)", handle.name,
                   ctx.action_id, clip, name)
             end
             return clip
@@ -1124,15 +1123,15 @@ mhfu.on_bigmonster_action(function(ctx)
   return nil
 end, 10)
 
-end  -- P._once.events
+end  -- port._once.events
 
 -- ------------------------------------------------------------- the tick
 local g_tick = 0
 
-local function port_state(port)
+local function port_state(handle)
   -- travelled since the last tick is a 2 Hz brain's only speed signal: ~650 units in a charge,
   -- ~180 in the pursuit walk
-  local ent = port.ent
+  local ent = handle.ent
   local monster_x = read_float(ent + OFF_POS)
   local monster_y = read_float(ent + OFF_POS + 4)
   local monster_z = read_float(ent + OFF_POS + 8)
@@ -1143,7 +1142,7 @@ local function port_state(port)
   -- every section has its own world frame: positions from either side of a section change do
   -- not subtract, so the first tick after one has no previous sample
   local dist = math.sqrt((monster_x - player_x) ^ 2 + (monster_z - player_z) ^ 2)
-  local last = port._last
+  local last = handle._last
   local travelled, closing = 0, 0
   if last and last[3] == section_id then
     travelled = math.sqrt((monster_x - last[1]) ^ 2 + (monster_z - last[2]) ^ 2)
@@ -1151,18 +1150,18 @@ local function port_state(port)
     -- shrinks the gap by both speeds. travelled says which pair is running.
     closing = last[4] - dist
   end
-  port._last = { monster_x, monster_z, section_id, dist }
+  handle._last = { monster_x, monster_z, section_id, dist }
   local target = mhfu.read_u32(ent + OFF_TARGET)
   return {
     travelled = travelled, closing = closing,
-    move = port.scripted or port.own, own = port.own, pinned = (port.pinned ~= nil),
-    slip = port.slip,
+    move = handle.scripted or handle.own, own = handle.own, pinned = (handle.pinned ~= nil),
+    slip = handle.slip,
     -- what the LAST scripted move achieved, so a brain can drop a pair the
     -- engine refuses instead of re-issuing it forever
-    last_move = port.last_move, last_move_ticks = port.last_move_ticks,
-    since_play = g_tick - (port._played_at or -999),
+    last_move = handle.last_move, last_move_ticks = handle.last_move_ticks,
+    since_play = g_tick - (handle._played_at or -999),
     phase = mhfu.read_u8(ent + OFF_PHASE),
-    port = port, ent = ent, tick = g_tick,
+    port = handle, ent = ent, tick = g_tick,
     x = monster_x, y = monster_y, z = monster_z,
     px = player_x, py = player_y, pz = player_z,
     dist = dist,
@@ -1195,157 +1194,157 @@ function mhfu_tick()
   g_tick = g_tick + 1
   relink_changed()
 
-  for _, port in pairs(P.ports) do
-    port._tick = g_tick
+  for _, handle in pairs(port.ports) do
+    handle._tick = g_tick
     -- no entity but one of the species is live: adopt it (a missed spawn event, or a reload)
-    if port.ent == 0 then
-      local live_entities = mhfu.entities_of_type(port.species)
+    if handle.ent == 0 then
+      local live_entities = mhfu.entities_of_type(handle.species)
       if live_entities and live_entities[1] and live_entities[1] ~= 0 then
-        port.ent = live_entities[1]
-        log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", port.name, port.ent)
+        handle.ent = live_entities[1]
+        log("[port:%s] adopted live_entities entity 0x%08X (no spawn event)", handle.name, handle.ent)
       end
     end
-    if port.ent ~= 0 and mhfu.entity_alive(port.ent) then
+    if handle.ent ~= 0 and mhfu.entity_alive(handle.ent) then
       -- a paint of an engine-entered pair is per entry: forget it once he has left that pair,
       -- so his next native entry is painted too
-      if port._paint then
-        local pair_key = mhfu.read_u8(port.ent + OFF_MAIN) * 256 + mhfu.read_u8(port.ent + OFF_SUB)
-        if pair_key ~= port._paint.key then port._paint = nil end
+      if handle._paint then
+        local pair_key = mhfu.read_u8(handle.ent + OFF_MAIN) * 256 + mhfu.read_u8(handle.ent + OFF_SUB)
+        if pair_key ~= handle._paint.key then handle._paint = nil end
       end
       -- the seam comes up on the spawn event; the first tick after it is where
       -- the claims and rules go in (and again after a redefine)
-      if not port._native_armed and native_ready() then
-        if not P._once["native:" .. port.name] then
-          P._once["native:" .. port.name] = true
+      if not handle._native_armed and native_ready() then
+        if not port._once["native:" .. handle.name] then
+          port._once["native:" .. handle.name] = true
           log("[port:%s] native seam live_entities: play() enters through the engine's "
-              .. "enter-action (provisioned); claims and rules installed", port.name)
+              .. "enter-action (provisioned); claims and rules installed", handle.name)
         end
-        port:_arm_native()
+        handle:_arm_native()
       end
       -- the own move playing; once ours has ended into its `after` pair move, that move is
       -- adopted as scripted, so its own after/hold_max apply
-      port.own = port:own_playing()
-      if port.own then
-        port._own_last = port.own
-      elseif port._own_last then
-        local move = port.moves[port._own_last]
-        local next_move = move and move.after and port.moves[move.after]
-        port._own_last = nil
-        if next_move and next_move.main and not port.scripted and mhfu.read_u8(port.ent + OFF_MAIN) == next_move.main
-           and mhfu.read_u8(port.ent + OFF_SUB) == next_move.sub then
-          port.scripted, port._played, port._played_at = move.after, move.after, g_tick
-          port._phase_seen, port._phase_ticks, port._parked = nil, 0, false
-          port._entered = { next_move.main, next_move.sub }
-          log("[port:%s] own move ended into after='%s' (%d,%d), adopted", port.name, move.after,
+      handle.own = handle:own_playing()
+      if handle.own then
+        handle._own_last = handle.own
+      elseif handle._own_last then
+        local move = handle.moves[handle._own_last]
+        local next_move = move and move.after and handle.moves[move.after]
+        handle._own_last = nil
+        if next_move and next_move.main and not handle.scripted and mhfu.read_u8(handle.ent + OFF_MAIN) == next_move.main
+           and mhfu.read_u8(handle.ent + OFF_SUB) == next_move.sub then
+          handle.scripted, handle._played, handle._played_at = move.after, move.after, g_tick
+          handle._phase_seen, handle._phase_ticks, handle._parked = nil, 0, false
+          handle._entered = { next_move.main, next_move.sub }
+          log("[port:%s] own move ended into after='%s' (%d,%d), adopted", handle.name, move.after,
               next_move.main, next_move.sub)
         end
       end
       -- a play() issued through the seam: did the engine take it?
-      if port._req then
-        local request, status = port._req, P.native_status()
-        local live_main, live_sub = mhfu.read_u8(port.ent + OFF_MAIN), mhfu.read_u8(port.ent + OFF_SUB)
+      if handle._req then
+        local request, status = handle._req, port.native_status()
+        local live_main, live_sub = mhfu.read_u8(handle.ent + OFF_MAIN), mhfu.read_u8(handle.ent + OFF_SUB)
         if live_main == request.main and live_sub == request.sub then
-          log("[port:%s] '%s' entered natively (%d,%d), provisioned", port.name, request.name, live_main, live_sub)
-          port._req = nil
+          log("[port:%s] '%s' entered natively (%d,%d), provisioned", handle.name, request.name, live_main, live_sub)
+          handle._req = nil
         elseif live_sub == request.sub then
           -- the translator's alternative main (em75 id 4: (1,4) or (2,4))
           log("[port:%s] '%s' entered natively as (%d,%d) — the translator's main for "
-              .. "id %d; tracking that pair", port.name, request.name, live_main, live_sub, request.sub)
-          port._entered = { live_main, live_sub }
-          port._req = nil
+              .. "id %d; tracking that pair", handle.name, request.name, live_main, live_sub, request.sub)
+          handle._entered = { live_main, live_sub }
+          handle._req = nil
         elseif status and status.req_done > request.done and g_tick - request.at >= 1
                and status.req_main == request.main and status.req_sub == request.sub then
           -- it landed (the cells read our pair right after the call) and was over within the
           -- tick, as a charge a 30 Hz rule ends does; the ended path below adopts or plays `after`
           log("[port:%s] '%s' entered natively (%d,%d) and was over within the tick "
-              .. "(now (%d,%d))", port.name, request.name, request.main, request.sub, live_main, live_sub)
-          port._req = nil
+              .. "(now (%d,%d))", handle.name, request.name, request.main, request.sub, live_main, live_sub)
+          handle._req = nil
         elseif status and status.req_done > request.done and g_tick - request.at >= 1 then
           -- issued (req_done moved) but the cells never showed it: the enter-
           -- action declined it, or something re-entered in the same frame
           log("[port:%s] '%s' (%d,%d) was requested and issued but the cells read "
               .. "(%d,%d) — result after the call (%d,%d); last enter-actions: %s",
-              port.name, request.name, request.main, request.sub, live_main, live_sub, status.req_main, status.req_sub,
+              handle.name, request.name, request.main, request.sub, live_main, live_sub, status.req_main, status.req_sub,
               ring_text(status))
-          port._req, port.scripted, port.clip, port._clip_uses = nil, nil, nil, 0
-          port._entered = nil
+          handle._req, handle.scripted, handle.clip, handle._clip_uses = nil, nil, nil, 0
+          handle._entered = nil
         elseif g_tick - request.at >= 3 then
           log("[port:%s] '%s' request never issued after %d ticks (req_done %s) — "
-              .. "is the seam still latched?", port.name, request.name, g_tick - request.at,
+              .. "is the seam still latched?", handle.name, request.name, g_tick - request.at,
               tostring(status and status.req_done))
-          port._req, port.scripted, port.clip, port._clip_uses = nil, nil, nil, 0
-          port._entered = nil
+          handle._req, handle.scripted, handle.clip, handle._clip_uses = nil, nil, nil, 0
+          handle._entered = nil
         end
       end
-      if port.scripted then
-        local move = port.moves[port.scripted]
-        local live_main, live_sub = mhfu.read_u8(port.ent + OFF_MAIN), mhfu.read_u8(port.ent + OFF_SUB)
-        local held = g_tick - (port._played_at or g_tick)
+      if handle.scripted then
+        local move = handle.moves[handle.scripted]
+        local live_main, live_sub = mhfu.read_u8(handle.ent + OFF_MAIN), mhfu.read_u8(handle.ent + OFF_SUB)
+        local held = g_tick - (handle._played_at or g_tick)
         local expected_main, expected_sub = move and move.main, move and move.sub
-        if port._entered then expected_main, expected_sub = port._entered[1], port._entered[2] end
-        if port._req then
+        if handle._entered then expected_main, expected_sub = handle._entered[1], handle._entered[2] end
+        if handle._req then
           -- not landed yet (<= 1 tick): nothing to judge
         elseif move and (live_main ~= expected_main or live_sub ~= expected_sub) then
           -- the pair is the ground truth: once the engine has left ours the move is over, and
           -- its clip goes with it, or it would paint whatever the engine does next
-          log("[port:%s] move '%s' (%d,%d) ended after %d ticks -> (%d,%d)", port.name,
-              port.scripted, expected_main, expected_sub, held, live_main, live_sub)
-          local ended = port.scripted
-          port.last_move, port.last_move_ticks = ended, held
-          port.scripted, port.clip, port._clip_uses, port._entered = nil, nil, 0, nil
-          port:_walk_after(move, ended, "ended")
+          log("[port:%s] move '%s' (%d,%d) ended after %d ticks -> (%d,%d)", handle.name,
+              handle.scripted, expected_main, expected_sub, held, live_main, live_sub)
+          local ended = handle.scripted
+          handle.last_move, handle.last_move_ticks = ended, held
+          handle.scripted, handle.clip, handle._clip_uses, handle._entered = nil, nil, 0, nil
+          handle:_walk_after(move, ended, "ended")
         elseif move then
           -- still standing. `hold_max` ends it from here; otherwise watch the
           -- phase byte, because a pair whose phase stops moving has nothing
           -- left to do and will not leave by itself.
           if move.hold_max and held >= move.hold_max then
-            log("[port:%s] move '%s' held %d ticks (hold_max %d) on (%d,%d)", port.name,
-                port.scripted, held, move.hold_max, live_main, live_sub)
-            local ended = port.scripted
-            port.last_move, port.last_move_ticks = ended, held
-            port.scripted, port.clip, port._clip_uses, port._entered = nil, nil, 0, nil
-            if not port:_walk_after(move, ended, "hold_max") then port:release() end
+            log("[port:%s] move '%s' held %d ticks (hold_max %d) on (%d,%d)", handle.name,
+                handle.scripted, held, move.hold_max, live_main, live_sub)
+            local ended = handle.scripted
+            handle.last_move, handle.last_move_ticks = ended, held
+            handle.scripted, handle.clip, handle._clip_uses, handle._entered = nil, nil, 0, nil
+            if not handle:_walk_after(move, ended, "hold_max") then handle:release() end
           elseif not move.after then
-            local phase = mhfu.read_u8(port.ent + OFF_PHASE)
-            if phase == port._phase_seen then
-              port._phase_ticks = (port._phase_ticks or 0) + 1
+            local phase = mhfu.read_u8(handle.ent + OFF_PHASE)
+            if phase == handle._phase_seen then
+              handle._phase_ticks = (handle._phase_ticks or 0) + 1
             else
-              port._phase_seen, port._phase_ticks = phase, 0
+              handle._phase_seen, handle._phase_ticks = phase, 0
             end
-            if port._phase_ticks >= PARKED_TICKS and not port._parked then
-              port._parked = true
+            if handle._phase_ticks >= PARKED_TICKS and not handle._parked then
+              handle._parked = true
               log("[port:%s] move '%s' PARKED: (%d,%d) phase %d unchanged for %d ticks. "
                   .. "A parked pair spawns nothing more — the engine provisions this pair "
                   .. "on its own way in (a run budget, a target) and act_set does not. "
                   .. "Declare after=/hold_max= on the move, or release().",
-                  port.name, port.scripted, live_main, live_sub, phase, port._phase_ticks)
+                  handle.name, handle.scripted, live_main, live_sub, phase, handle._phase_ticks)
             end
           end
         end
       end
-      if port.pinned then
-        port.slip = port:hold_pin()
+      if handle.pinned then
+        handle.slip = handle:hold_pin()
         -- one log line per 20 corrections, not per tick: the running total is what matters
-        port._slip_n = (port._slip_n or 0) + (port.slip > 4 and 1 or 0)
-        port._slip_sum = (port._slip_sum or 0) + port.slip
-        if port.slip > 40 and (port._slip_n == 1 or port._slip_n % 20 == 0) then
+        handle._slip_n = (handle._slip_n or 0) + (handle.slip > 4 and 1 or 0)
+        handle._slip_sum = (handle._slip_sum or 0) + handle.slip
+        if handle.slip > 40 and (handle._slip_n == 1 or handle._slip_n % 20 == 0) then
           log("[port:%s] pin has corrected %d ticks, %d units total (last %d) t=%d",
-              port.name, port._slip_n, math.floor(port._slip_sum), port.slip, g_tick)
+              handle.name, handle._slip_n, math.floor(handle._slip_sum), handle.slip, g_tick)
         end
       else
-        port.slip = 0
+        handle.slip = 0
       end
       -- the hit tables land once he is live in-area, and are re-checked here
       if mhfu.get_screen_state() == 17 then
-        local ok, message = pcall(hit_tick, port)
-        if not ok then log("[port:%s] hit error: %s", port.name, tostring(message)) end
+        local ok, message = pcall(hit_tick, handle)
+        if not ok then log("[port:%s] hit error: %s", handle.name, tostring(message)) end
       end
-      if port._brain then
-        local ok, message = pcall(port._brain, port_state(port))
-        if not ok then log("[port:%s] brain error: %s", port.name, tostring(message)) end
+      if handle._brain then
+        local ok, message = pcall(handle._brain, port_state(handle))
+        if not ok then log("[port:%s] brain error: %s", handle.name, tostring(message)) end
       end
-    elseif port.ent ~= 0 then
-      port.ent = 0; port:release()
+    elseif handle.ent ~= 0 then
+      handle.ent = 0; handle:release()
     end
   end
   drain()
@@ -1353,28 +1352,28 @@ end
 
 -- ------------------------------------------------------------- ready
 -- port.mod keeps a setup by name (the same name replaces it) and runs it now. A library reload
--- resets P.ports, so every kept setup runs again to rebuild them.
+-- resets port.ports, so every kept setup runs again to rebuild them.
 local function run_setup(name, setup, suffix)
-  P._mods[name] = setup
-  local ok, message = pcall(setup, P)
+  port._mods[name] = setup
+  local ok, message = pcall(setup, port)
   log("[port] mod '%s' setup %s%s", name, ok and "ok" or ("FAILED: " .. tostring(message)), suffix)
 end
 
 -- A port's moves module re-ran in place (lua_host re-runs a changed library): every kept setup
 -- runs again, so the ports take the new moves and rules and re-arm the seam.
 relink_changed = function()
-  for _, port in pairs(P.ports) do
-    if port._made ~= nil and package.loaded[port.name .. "_moves"] ~= port._made then
-      for name, setup in pairs(P._mods) do run_setup(name, setup, " (moves module changed)") end
+  for _, handle in pairs(port.ports) do
+    if handle._made ~= nil and package.loaded[handle.name .. "_moves"] ~= handle._made then
+      for name, setup in pairs(port._mods) do run_setup(name, setup, " (moves module changed)") end
       return
     end
   end
 end
 
-P.mod = function(name, setup) run_setup(name, setup, "") end
+port.mod = function(name, setup) run_setup(name, setup, "") end
 
-for name, setup in pairs(P._mods) do run_setup(name, setup, " (relink)") end
+for name, setup in pairs(port._mods) do run_setup(name, setup, " (relink)") end
 
 log("[port] mhfu_port runtime ready")
 
-return P
+return port

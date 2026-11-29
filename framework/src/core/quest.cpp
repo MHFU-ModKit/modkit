@@ -19,8 +19,8 @@
 /* The species-specific QUEST_RECORD fields; only Tigrex is known. */
 typedef struct {
     mhfu_monster_type_t id;
-    uint8_t  model_idx;
-    uint32_t hp;
+    uint8_t  model_index;
+    uint32_t health;
     uint16_t rec_id;
     uint16_t flags;
 } species_record_t;
@@ -56,8 +56,8 @@ static_assert(MHFU_QUEST_DATA_SCRATCH_HEADER - MHFU_QUEST_DATA_SCRATCH_RECORD
               == MHFU_QUEST_RECORD_SIZE, "a scratch slot is a record, then its header");
 
 static volatile uint32_t g_add_quest = 0;
-static volatile int      g_add_n     = 0;
-static volatile uint32_t g_add_rec_abs[MAX_PENDING_ADD] = { 0 };  /* each fabricated record */
+static volatile int      g_add_count = 0;
+static volatile uint32_t g_add_record_abs[MAX_PENDING_ADD] = { 0 };  /* each fabricated record */
 static volatile uint32_t g_add_id[MAX_PENDING_ADD]      = { 0 };
 
 /* --- public API --- */
@@ -109,8 +109,8 @@ extern "C" mhfu_hook_rc_t mhfu_quest_replace_monster(mhfu_quest_t quest,
         uint32_t rec = rec_base + record_offset;
         if ((mhfu_mem_read_u16(rec) & 0xFF) != (uint16_t)from_species) continue;
         mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_EM_ID, (uint16_t)to_species);
-        mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, species_info->model_idx);
-        mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, species_info->hp);
+        mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, species_info->model_index);
+        mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, species_info->health);
         mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_ID, species_info->rec_id);
         mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_FLAGS, species_info->flags);
         mhfu_mem_write_u16(rec_base + header_offset + MHFU_QUEST_MONSTER_HEADER_EM_ID, (uint16_t)to_species);
@@ -133,8 +133,8 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
     if (!list_start || !mhfu_mem_valid(rec_base)) return MHFU_HOOK_BADARG;
 
     /* The prefix clears g_add_quest each build; bind the pending list to this quest. */
-    if (g_add_quest != quest) { g_add_quest = quest; g_add_n = 0; }
-    int slot = g_add_n;
+    if (g_add_quest != quest) { g_add_quest = quest; g_add_count = 0; }
+    int slot = g_add_count;
     if (slot >= MAX_PENDING_ADD) {
         mhfu_log("[quest] add: the quest holds %d target groups; no room for another",
                  (int)MHFU_QUEST_TARGETS_COUNT);
@@ -158,8 +158,8 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
     for (uint32_t offset = 0; offset < MHFU_QUEST_RECORD_SIZE; offset += 4)
         mhfu_mem_write_u32(rec + offset, mhfu_mem_read_u32(src + offset));
     mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_EM_ID, (uint16_t)id);
-    mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, species_info->model_idx);
-    mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, species_info->hp);
+    mhfu_mem_write_u8 (rec + MHFU_QUEST_RECORD_MODEL, species_info->model_index);
+    mhfu_mem_write_u32(rec + MHFU_QUEST_RECORD_HP_PERCENT, species_info->health);
     mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_ID, species_info->rec_id);
     mhfu_mem_write_u16(rec + MHFU_QUEST_RECORD_FLAGS, species_info->flags);
     if (x != 0.0f) mhfu_mem_write_f32(rec + MHFU_QUEST_RECORD_SPAWN_X, x);
@@ -180,9 +180,9 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
     mhfu_mem_write_u32(end + MHFU_QUEST_LIST_NODE_RECORD, rec_off);
     mhfu_mem_write_u32(end + MHFU_QUEST_LIST_NODE_SIZE + MHFU_QUEST_LIST_NODE_HEADER, 0);   /* new END */
 
-    g_add_rec_abs[slot] = rec;
+    g_add_record_abs[slot] = rec;
     g_add_id[slot]      = (uint32_t)id;
-    g_add_n             = slot + 1;
+    g_add_count             = slot + 1;
 
     mhfu_log("[quest] add 0x%02x queued: record @0x%08X", (unsigned)id, (unsigned)rec);
     return MHFU_HOOK_OK;
@@ -193,7 +193,7 @@ extern "C" mhfu_hook_rc_t mhfu_quest_add_monster(mhfu_quest_t quest, mhfu_monste
 static void targets_pre(mhfu_regs_t *regs)
 {
     g_add_quest = 0;             /* arm fresh each build */
-    g_add_n     = 0;
+    g_add_count = 0;
     mhfu_quest_ctx_t ctx;
     ctx.event_id = MHFU_EVENT_QUEST_TARGETS_BUILDING;
     ctx.quest    = mhfu_mem_valid(regs->a0) ? regs->a0 : 0;
@@ -207,7 +207,7 @@ static void targets_post(mhfu_regs_t *regs)
 {
     uint32_t quest = regs->a0;
     if (!g_add_quest || g_add_quest != quest || !mhfu_mem_valid(quest)) return;
-    int count = g_add_n;
+    int count = g_add_count;
     if (count <= 0) { g_add_quest = 0; return; }
     if (count > MAX_PENDING_ADD) count = MAX_PENDING_ADD;
     uint32_t targets_base = quest + MHFU_QUEST_TARGETS;
@@ -215,7 +215,7 @@ static void targets_post(mhfu_regs_t *regs)
     mhfu_mem_write_u16(targets_base + MHFU_QUEST_TARGET_COUNT, 1);
     for (int group = 0; group < count; group++) {
         uint32_t target = targets_base + (uint32_t)(group + 1) * MHFU_QUEST_TARGET_SIZE;
-        mhfu_mem_write_u32(target + MHFU_QUEST_TARGET_RECORD, g_add_rec_abs[group]);
+        mhfu_mem_write_u32(target + MHFU_QUEST_TARGET_RECORD, g_add_record_abs[group]);
         mhfu_mem_write_u32(target + MHFU_QUEST_TARGET_EM_ID, g_add_id[group]);
         mhfu_mem_write_u8 (target + MHFU_QUEST_TARGET_MEMBER_FLAGS, 1);
         mhfu_mem_write_u16(target + MHFU_QUEST_TARGET_COUNT, 1);

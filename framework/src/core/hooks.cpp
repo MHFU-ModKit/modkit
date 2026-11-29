@@ -28,15 +28,15 @@ enum hook_kind { HK_FREE = 0, HK_CODE, HK_VTABLE };
 
 typedef struct {
     uint8_t  kind;
-    uint8_t  n;                /* words: 1, or 2 for a detour */
+    uint8_t  word_count;   /* words: 1, or 2 for a detour */
     uint32_t addr;
-    uint32_t orig[2];
+    uint32_t original[2];
     char     owner[OWNER_LEN];
 } hook_record_t;
 
 typedef struct {
     uint8_t  pending;
-    uint8_t  n;
+    uint8_t  word_count;
     uint8_t  warned;           /* expect mismatch logged */
     uint32_t addr;
     uint32_t expect[2];
@@ -46,7 +46,7 @@ typedef struct {
 
 typedef struct {
     uint32_t    addr;          /* 0: free */
-    mhfu_wrap_t w;
+    mhfu_wrap_t wrap;
     uint32_t    wrapper;
 } wrapper_rec_t;
 
@@ -121,13 +121,13 @@ static const char *other_owner(uint32_t addr, int word_count, const char *owner)
 {
     for (int hook_index = 0; hook_index < MAX_HOOKS; hook_index++) {
         const hook_record_t *record = &g_hooks[hook_index];
-        if (record->kind != HK_FREE && overlaps(addr, word_count, record->addr, record->n)
+        if (record->kind != HK_FREE && overlaps(addr, word_count, record->addr, record->word_count)
             && strncmp(record->owner, owner, OWNER_LEN - 1) != 0)
             return record->owner;
     }
     for (int queue_index = 0; queue_index < MAX_QUEUED; queue_index++) {
         const queued_t *queued = &g_queue[queue_index];
-        if (queued->pending && overlaps(addr, word_count, queued->addr, queued->n)
+        if (queued->pending && overlaps(addr, word_count, queued->addr, queued->word_count)
             && strncmp(queued->owner, owner, OWNER_LEN - 1) != 0)
             return queued->owner;
     }
@@ -140,7 +140,7 @@ static int holds(uint32_t addr, int word_count, const char *owner)
 {
     for (int hook_index = 0; hook_index < MAX_HOOKS; hook_index++) {
         const hook_record_t *record = &g_hooks[hook_index];
-        if (record->kind != HK_FREE && record->addr == addr && record->n == word_count
+        if (record->kind != HK_FREE && record->addr == addr && record->word_count == word_count
             && strncmp(record->owner, owner, OWNER_LEN - 1) == 0)
             return 1;
     }
@@ -171,8 +171,8 @@ static mhfu_hook_rc_t claim(uint8_t kind, uint32_t addr, int word_count, const c
     for (int hook_index = 0; hook_index < MAX_HOOKS; hook_index++) {
         hook_record_t *record = &g_hooks[hook_index];
         if (record->kind == HK_FREE) { if (!free_rec) free_rec = record; continue; }
-        if (!overlaps(addr, word_count, record->addr, record->n)) continue;
-        if (record->kind == kind && record->addr == addr && record->n == word_count) {
+        if (!overlaps(addr, word_count, record->addr, record->word_count)) continue;
+        if (record->kind == kind && record->addr == addr && record->word_count == word_count) {
             *out = record;
             return MHFU_HOOK_OK;
         }
@@ -184,10 +184,10 @@ static mhfu_hook_rc_t claim(uint8_t kind, uint32_t addr, int word_count, const c
         return MHFU_HOOK_NOSPACE;
     }
     free_rec->kind = kind;
-    free_rec->n    = (uint8_t)word_count;
+    free_rec->word_count = (uint8_t)word_count;
     free_rec->addr = addr;
     for (int word_index = 0; word_index < word_count; word_index++)
-        free_rec->orig[word_index] = WORD(addr + 4u * word_index);
+        free_rec->original[word_index] = WORD(addr + 4u * word_index);
     set_owner(free_rec->owner, owner);
     *out = free_rec;
     return MHFU_HOOK_OK;
@@ -203,9 +203,9 @@ static void write_code(uint32_t addr, const uint32_t *words, int word_count)
 /* Lowest address first, so the J goes before the NOP it needs. */
 static void restore(hook_record_t *record)
 {
-    if (record->kind == HK_VTABLE) data_write(record->addr, record->orig[0]);
-    else for (int word_index = 0; word_index < record->n; word_index++)
-        mhfu_smc_patch_word(record->addr + 4u * word_index, record->orig[word_index]);
+    if (record->kind == HK_VTABLE) data_write(record->addr, record->original[0]);
+    else for (int word_index = 0; word_index < record->word_count; word_index++)
+        mhfu_smc_patch_word(record->addr + 4u * word_index, record->original[word_index]);
     mhfu_log("[hook] restored '%s' @0x%08lx", record->owner, (unsigned long)record->addr);
     record->kind = HK_FREE;
 }
@@ -239,9 +239,9 @@ static int same_wrap(const mhfu_wrap_t *left, const mhfu_wrap_t *right)
 {
     if (left->pre != right->pre || left->call != right->call || left->post != right->post
         || left->pc != right->pc
-        || left->n_tail != right->n_tail || left->resume != right->resume)
+        || left->tail_count != right->tail_count || left->resume != right->resume)
         return 0;
-    for (int word_index = 0; word_index < left->n_tail; word_index++)
+    for (int word_index = 0; word_index < left->tail_count; word_index++)
         if (left->tail[word_index] != right->tail[word_index]) return 0;
     return 1;
 }
@@ -251,7 +251,7 @@ static uint32_t wrapper_find(uint32_t addr, const mhfu_wrap_t *wrap)
 {
     for (int wrapper_index = 0; wrapper_index < MAX_WRAPPERS; wrapper_index++) {
         const wrapper_rec_t *record = &g_wrappers[wrapper_index];
-        if (record->addr == addr && same_wrap(&record->w, wrap)) return record->wrapper;
+        if (record->addr == addr && same_wrap(&record->wrap, wrap)) return record->wrapper;
     }
     return 0;
 }
@@ -270,8 +270,8 @@ static uint32_t wrapper_for(uint32_t addr, const mhfu_wrap_t *wrap)
     }
     wrapper = mhfu_wrap_build(wrap);
     if (!wrapper) { mhfu_log("[hook] code cave full @0x%08lx", (unsigned long)addr); return 0; }
-    free_rec->addr    = addr;
-    free_rec->w       = *wrap;
+    free_rec->addr = addr;
+    free_rec->wrap = *wrap;
     free_rec->wrapper = wrapper;
     return wrapper;
 }
@@ -297,7 +297,7 @@ static void detour_wrap(mhfu_wrap_t *wrap, uint32_t addr, uint32_t expect0, uint
     wrap->pc      = addr;
     wrap->tail[0] = expect0;
     wrap->tail[1] = expect1;
-    wrap->n_tail  = 2;
+    wrap->tail_count  = 2;
     wrap->resume  = addr + 8;
 }
 
@@ -317,8 +317,8 @@ static mhfu_hook_rc_t queue(uint32_t addr, int word_count, const uint32_t *expec
         mhfu_log("[hook] queue full, '%s' refused @0x%08lx", owner, (unsigned long)addr);
         return MHFU_HOOK_NOSPACE;
     }
-    queued->addr   = addr;
-    queued->n      = (uint8_t)word_count;
+    queued->addr = addr;
+    queued->word_count = (uint8_t)word_count;
     queued->warned = 0;
     for (int word_index = 0; word_index < word_count; word_index++) {
         queued->expect[word_index] = expect[word_index];
@@ -336,12 +336,12 @@ extern "C" void mhfu_hook_land_queued(void)
         queued_t *queued = &g_queue[queue_index];
         if (!queued->pending) continue;
         int match = 1, placed = 1;
-        for (int word_index = 0; word_index < queued->n; word_index++) {
+        for (int word_index = 0; word_index < queued->word_count; word_index++) {
             match  &= WORD(queued->addr + 4u * word_index) == queued->expect[word_index];
             placed &= WORD(queued->addr + 4u * word_index) == queued->word[word_index];
         }
         /* re-queued, landed */
-        if (placed && !match && holds(queued->addr, queued->n, queued->owner)) {
+        if (placed && !match && holds(queued->addr, queued->word_count, queued->owner)) {
             queued->pending = 0;
             continue;
         }
@@ -355,14 +355,14 @@ extern "C" void mhfu_hook_land_queued(void)
         }
         queued->pending = 0;
         hook_record_t *record;
-        mhfu_hook_rc_t status = claim(HK_CODE, queued->addr, queued->n, queued->owner, &record);
+        mhfu_hook_rc_t status = claim(HK_CODE, queued->addr, queued->word_count, queued->owner, &record);
         if (status != MHFU_HOOK_OK) {
             mhfu_log("[hook] dropped '%s' @0x%08lx: rc %d, held by '%s'", queued->owner,
                      (unsigned long)queued->addr, status,
                      status == MHFU_HOOK_CONFLICT ? g_holder : "-");
             continue;
         }
-        write_code(queued->addr, queued->word, queued->n);
+        write_code(queued->addr, queued->word, queued->word_count);
         mhfu_log("[hook] quiet-patched '%s' @0x%08lx", queued->owner, (unsigned long)queued->addr);
     }
     unlock();

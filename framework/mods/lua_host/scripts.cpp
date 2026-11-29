@@ -38,20 +38,20 @@ static int ends_with_lua(const char *text)
 
 /* Scripts compile straight from the file through this buffer, so no whole script is held in
  * memory (the slab has that room, vm.cpp). The VM lock serialises every compile. */
-static char g_readbuf[2048];
+static char g_read_buffer[2048];
 
-typedef struct { SceUID fd; int total; int err; } reader_t;
+typedef struct { SceUID file; int total; int err; } reader_t;
 
 static const char *read_chunk(lua_State *L, void *user_data, size_t *size)
 {
     (void)L;
     reader_t *reader = (reader_t *)user_data;
-    int bytes_read = sceIoRead(reader->fd, g_readbuf, sizeof(g_readbuf));
+    int bytes_read = sceIoRead(reader->file, g_read_buffer, sizeof(g_read_buffer));
     if (bytes_read < 0) reader->err = bytes_read;
     if (bytes_read <= 0) { *size = 0; return 0; }
     reader->total += bytes_read;
     *size = (size_t)bytes_read;
-    return g_readbuf;
+    return g_read_buffer;
 }
 
 /* Compile one script (a basename, or lib/<name>.lua), leaving its chunk on the stack; its size,
@@ -61,11 +61,11 @@ static int compile_script(lua_State *L, const char *name)
     script_path_t path;
     script_path(path, name);
     reader_t reader = { sceIoOpen(path, PSP_O_RDONLY, 0), 0, 0 };
-    if (reader.fd < 0) { mhfu_log("[lua_host] open FAILED %s rc=0x%08X", path, (unsigned)reader.fd); return -1; }
+    if (reader.file < 0) { mhfu_log("[lua_host] open FAILED %s rc=0x%08X", path, (unsigned)reader.file); return -1; }
     char chunk[NAME_CAP + 1];
     snprintf(chunk, sizeof(chunk), "@%.*s", NAME_CAP - 1, name);   /* '@': a file name */
     int load_status = lua_load(L, read_chunk, &reader, chunk, 0);
-    sceIoClose(reader.fd);
+    sceIoClose(reader.file);
     if (reader.err < 0) {
         mhfu_log("[lua_host] read FAILED %s rc=0x%08X", name, (unsigned)reader.err);
         lua_pop(L, 1);

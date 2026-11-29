@@ -53,7 +53,11 @@ Notify = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 
 
 class Handler(ctypes.Structure):
-    _fields_ = [("fn", ctypes.c_void_p), ("priority", ctypes.c_int), ("owner", ctypes.c_char_p)]
+    _fields_ = [
+        ("callback", ctypes.c_void_p),
+        ("priority", ctypes.c_int),
+        ("owner", ctypes.c_char_p),
+    ]
 
 
 class Registry:
@@ -80,7 +84,7 @@ class Registry:
     def handlers(self, event: str) -> list[tuple[int, int, bytes]]:
         out = (Handler * MAX)()
         count = self.lib.mhfu_event_handlers(EV[event], out)
-        return [(handler.fn, handler.priority, handler.owner) for handler in out[:count]]
+        return [(handler.callback, handler.priority, handler.owner) for handler in out[:count]]
 
 
 @pytest.fixture

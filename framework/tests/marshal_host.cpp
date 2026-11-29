@@ -13,8 +13,8 @@
 namespace {
 
 struct Sema {
-    std::mutex              m;
-    std::condition_variable cv;
+    std::mutex              mutex;
+    std::condition_variable condition;
     int                     count = 0, max = 1;
 };
 
@@ -35,12 +35,12 @@ int my_tid()
     return t_tid;
 }
 
-std::mutex       g_vm;
+std::mutex       g_vm_mutex;
 std::atomic<int> g_vm_holder{0};
 std::atomic<int> g_release_parked{0};
 
-void vm_enter() { g_vm.lock(); g_vm_holder = my_tid(); }
-void vm_leave() { g_vm_holder = 0; g_vm.unlock(); }
+void vm_enter() { g_vm_mutex.lock(); g_vm_holder = my_tid(); }
+void vm_leave() { g_vm_holder = 0; g_vm_mutex.unlock(); }
 
 enum { KIND_DOUBLE = 1, KIND_PANIC = 2 };
 
@@ -55,7 +55,7 @@ void serve(mhfu_lua_req_t *request)
         while (!g_release_parked) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return;
     }
-    request->out = request->in * 2;
+    request->output = request->input * 2;
     vm_leave();
 }
 
@@ -78,17 +78,17 @@ int sceKernelDeleteSema(int) { return 0; }
 int sceKernelSignalSema(int id, int count)
 {
     Sema &sema = g_semas[id];
-    std::lock_guard<std::mutex> lock(sema.m);
+    std::lock_guard<std::mutex> lock(sema.mutex);
     if (sema.count + count > sema.max) return -1;
     sema.count += count;
-    sema.cv.notify_all();
+    sema.condition.notify_all();
     return 0;
 }
 int sceKernelWaitSema(int id, int count, unsigned int *)
 {
     Sema &sema = g_semas[id];
-    std::unique_lock<std::mutex> lock(sema.m);
-    sema.cv.wait(lock, [&] { return sema.count >= count; });
+    std::unique_lock<std::mutex> lock(sema.mutex);
+    sema.condition.wait(lock, [&] { return sema.count >= count; });
     sema.count -= count;
     return 0;
 }
@@ -113,7 +113,7 @@ uint32_t host_marshal(int kind, uint32_t input_value)
 {
     mhfu_lua_req_t request = {};
     request.kind = kind;
-    request.in = input_value;
+    request.input = input_value;
     return mhfu_lua_marshal(&request);
 }
 

@@ -14,17 +14,15 @@
 -- "[ported_brute] in your section, D units away" when he comes to you.
 --
 -- A brain can also script moves: brute:play(name) enters a host (main, sub) pair declared in
--- P.define's `moves` and shows the port's clip with it. The engine bounces or parks a pair it
+-- port.define's `moves` and shows the port's clip with it. The engine bounces or parks a pair it
 -- does not enter on its own, so pick pairs that hold when forced (`mhfu census`); mhfu_port logs
 -- which happened. No move is verified for this port yet.
 --
--- The P.define values mirror ports/brute_tigrex.toml. A brain runs at 2 Hz, and mhfu_port owns
+-- The port.define values mirror ports/brute_tigrex.toml. A brain runs at 2 Hz, and mhfu_port owns
 -- the one mhfu_tick: a mod never defines it.
 
-local port = require("mhfu_port")
-
-port.mod("ported_brute", function(P)
-  local brute = P.define{
+require("mhfu_port").mod("ported_brute", function(port)
+  local brute = port.define{
     name = "brute_tigrex",
     species = mhfu.MON_TIGREX,
     replace = { mhfu.MON_GIADROME },
@@ -38,9 +36,9 @@ port.mod("ported_brute", function(P)
     if state.same_section == here then return end
     here = state.same_section
     if here then
-      P.log("[ported_brute] in your section, %d units away", math.floor(state.dist))
+      port.log("[ported_brute] in your section, %d units away", math.floor(state.dist))
     else
-      P.log("[ported_brute] left your section")
+      port.log("[ported_brute] left your section")
     end
   end)
 end)

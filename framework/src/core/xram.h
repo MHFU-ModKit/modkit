@@ -31,10 +31,10 @@ typedef struct {
     SceOff         st_size;
     ScePspDateTime st_mtime;
     /* xram blocks: kept for the entry's next read, since a bump allocator cannot free them */
-    uint32_t       buf;           /* the edited PAC, or a relocate entry's grown one */
-    uint32_t       buf_cap;
-    uint32_t       obuf;          /* the original PAC, the species match */
-    uint32_t       obuf_cap;
+    uint32_t       edited;        /* the edited PAC, or a relocate entry's grown one */
+    uint32_t       edited_capacity;
+    uint32_t       original;      /* the original PAC, the species match */
+    uint32_t       original_capacity;
     uint32_t       file_size;
     int            nsubs;
     sub_ent_t      subs[MHFU_MAX_SUBS];

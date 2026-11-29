@@ -132,20 +132,20 @@ typedef struct {
 typedef struct {
     uint8_t  from_mask, from_sub, to_main, to_sub, mode, flags;
     uint8_t  from_move, play_move;   /* own move slot + 1, 0 none (mhfu_em_rule_t) */
-    uint32_t min_frames, d2_lo, d2_hi, left, fired, last_fire, cooldown;
-    uint8_t  on, part, force, signal;  /* a monster event, 0 none; its part or MHFU_EM_ANY_PART;
+    uint32_t min_frames, min_distance_squared, max_distance_squared, left, fired, last_fire, cooldown;
+    uint8_t  event, part, force, signal;  /* a monster event, 0 none; its part or MHFU_EM_ANY_PART;
                                         * a board signal + 1 */
     mhfu_em_op_t conds[MHFU_EM_CONDS], effects[MHFU_EM_EFFECTS];
 } cfg_rule_t;
 typedef struct {
     uint8_t  want_main, want_sub, armed, arm29;    /* +0x00 */
-    uint32_t patch_off, patch_val, sink;            /* +0x04 */
+    uint32_t patch_off, patch_value, sink;            /* +0x04 */
     uint32_t ai_ticks, act_enters, last_pair;       /* +0x10 */
     uint32_t canary;                                /* +0x1C */
     uint32_t prev_pair, prev2_pair;                 /* +0x20 */
     uint32_t frames;                                /* +0x28 */
     uint32_t ra_spill, a_spill[4];                  /* +0x2C */
-    uint32_t d2, d2_prev, brain_fires, own_enters;  /* +0x40 */
+    uint32_t distance_squared, previous_distance_squared, brain_fires, own_enters;  /* +0x40 */
     uint32_t req_pending;                           /* +0x50 */
     uint8_t  req_main, req_sub, req_mode, own_last; /* +0x54 */
     uint32_t req_done, req_result;                  /* +0x58 */
@@ -166,7 +166,7 @@ static_assert(offsetof(em_vhook_cfg_t, prev_pair)   == CFG_PREV,        "cfg lay
 static_assert(offsetof(em_vhook_cfg_t, frames)      == CFG_FRAMES,      "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, ra_spill)    == CFG_RA_SPILL,    "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, a_spill)     == CFG_A0_SPILL,    "cfg layout");
-static_assert(offsetof(em_vhook_cfg_t, d2)          == CFG_D2,          "cfg layout");
+static_assert(offsetof(em_vhook_cfg_t, distance_squared)          == CFG_D2,          "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, own_enters)  == CFG_OWN_ENTERS,  "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, own_last)    == CFG_OWN_LAST,    "cfg layout");
 static_assert(offsetof(em_vhook_cfg_t, req_pending) == CFG_REQ_PENDING, "cfg layout");
@@ -193,11 +193,11 @@ static_assert(offsetof(em_vhook_cfg_t, react_gate)  == CFG_REACT_GATE,  "cfg lay
 static_assert(offsetof(em_vhook_cfg_t, react_last)  == CFG_REACT_LAST,  "cfg layout");
 static_assert(sizeof(em_vhook_cfg_t)                == CFG_SIZE,        "cfg layout");
 static_assert(offsetof(cfg_rule_t, min_frames) == MHFU_EM_RULE_MIN_FRAMES, "EM_RULE layout");
-static_assert(offsetof(cfg_rule_t, d2_lo)      == MHFU_EM_RULE_D2_LO,      "EM_RULE layout");
+static_assert(offsetof(cfg_rule_t, min_distance_squared)      == MHFU_EM_RULE_D2_LO,      "EM_RULE layout");
 static_assert(offsetof(cfg_rule_t, left)       == MHFU_EM_RULE_LEFT,       "EM_RULE layout");
 static_assert(offsetof(cfg_rule_t, last_fire)  == MHFU_EM_RULE_LAST_FIRE,  "EM_RULE layout");
 static_assert(offsetof(cfg_rule_t, cooldown)   == MHFU_EM_RULE_COOLDOWN,   "EM_RULE layout");
-static_assert(offsetof(cfg_rule_t, on)         == MHFU_EM_RULE_ON,         "EM_RULE layout");
+static_assert(offsetof(cfg_rule_t, event)         == MHFU_EM_RULE_ON,         "EM_RULE layout");
 static_assert(offsetof(cfg_rule_t, part)       == MHFU_EM_RULE_PART,       "EM_RULE layout");
 static_assert(offsetof(cfg_rule_t, force)      == MHFU_EM_RULE_FORCE,      "EM_RULE layout");
 static_assert(offsetof(cfg_rule_t, signal)     == MHFU_EM_RULE_SIGNAL,     "EM_RULE layout");
@@ -291,16 +291,16 @@ static_assert(MHFU_EM_BLOCK_FATIGUE + sizeof(mhfu_fatigue_t) == MHFU_EM_BLOCK_CH
 
 static uint32_t *g_stub_ai;
 static uint32_t *g_stub_act;
-static uint32_t *g_stub_evt;
+static uint32_t *g_stub_event;
 static uint32_t *g_stub_brain;        /* the OBJ_VTABLE.BRAIN wrapper (wrap.h) */
 static uint32_t *g_stub_gate;         /* the OBJ_VTABLE.CUT_GATE wrapper */
-static uint32_t *g_stub_qry;          /* the MONSTER_VTABLE.QUERY stub */
-static uint32_t *g_stub_ret;
-static em_vhook_cfg_t *g_cfgp;
+static uint32_t *g_stub_query;          /* the MONSTER_VTABLE.QUERY stub */
+static uint32_t *g_stub_return;
+static em_vhook_cfg_t *g_config;
 static volatile tail_t *g_tail;
 static volatile mhfu_em_board_t *g_board;   /* after the tail: the board the rules and Lua share */
-static volatile mhfu_fatigue_t *g_fat;      /* after the board: the fatigue helper's block */
-static volatile mhfu_charge_t *g_chg;       /* after the fatigue block: the charge helper's */
+static volatile mhfu_fatigue_t *g_fatigue;      /* after the board: the fatigue helper's block */
+static volatile mhfu_charge_t *g_charge;       /* after the fatigue block: the charge helper's */
 static volatile mhfu_em_moves_t *g_moves;   /* the own-move registry */
 
 #define MOVES_MAGIC 0x564F4D45u        /* 'EMOV' */
@@ -349,12 +349,12 @@ static void cfg_reset_live(void)
 {
     /* everything the stubs derive from the running monster; (0,0) packs to 0, so
      * a zeroed history would read as two ticks in (0,0) and fire the one-shot */
-    g_cfgp->prev_pair = g_cfgp->prev2_pair = 0xFFFFFFFFu;
-    g_cfgp->frames = 0;
-    g_cfgp->d2 = g_cfgp->d2_prev = 0;
-    g_cfgp->sub_pending = g_cfgp->sub_to_pending = 0;
-    g_cfgp->skip = 0;
-    g_cfgp->mute_ent = 0;
+    g_config->prev_pair = g_config->prev2_pair = 0xFFFFFFFFu;
+    g_config->frames = 0;
+    g_config->distance_squared = g_config->previous_distance_squared = 0;
+    g_config->sub_pending = g_config->sub_to_pending = 0;
+    g_config->skip = 0;
+    g_config->mute_ent = 0;
 }
 
 static void place_block(uint8_t *base)
@@ -362,19 +362,19 @@ static void place_block(uint8_t *base)
     base = (uint8_t *)(((uintptr_t)base + 63) & ~(uintptr_t)63);
     g_stub_ai  = (uint32_t *)base;
     g_stub_act = (uint32_t *)(base + STUB_AI_INSNS * 4);
-    g_stub_evt = (uint32_t *)(base + (STUB_AI_INSNS + STUB_ACT_INSNS) * 4);
+    g_stub_event = (uint32_t *)(base + (STUB_AI_INSNS + STUB_ACT_INSNS) * 4);
     g_stub_brain = (uint32_t *)(base + (STUB_AI_INSNS + STUB_ACT_INSNS + STUB_EVT_INSNS) * 4);
     g_stub_gate = (uint32_t *)(base + (STUB_AI_INSNS + STUB_ACT_INSNS + STUB_EVT_INSNS
                                        + MHFU_WRAP_WORDS) * 4);
-    g_stub_qry = (uint32_t *)(base + (STUBS - RET_INSNS - STUB_QRY_INSNS) * 4);
-    g_stub_ret = (uint32_t *)(base + (STUBS - RET_INSNS) * 4);
-    g_cfgp     = (em_vhook_cfg_t *)(base + STUBS * 4);
+    g_stub_query = (uint32_t *)(base + (STUBS - RET_INSNS - STUB_QRY_INSNS) * 4);
+    g_stub_return = (uint32_t *)(base + (STUBS - RET_INSNS) * 4);
+    g_config     = (em_vhook_cfg_t *)(base + STUBS * 4);
     g_tail          = (volatile tail_t *)(base + STUBS * 4 + CFG_SIZE);
     g_board    = (volatile mhfu_em_board_t *)(base + STUBS * 4 + CFG_SIZE + sizeof(tail_t));
-    g_fat      = (volatile mhfu_fatigue_t *)(base + STUBS * 4 + CFG_SIZE + sizeof(tail_t)
+    g_fatigue      = (volatile mhfu_fatigue_t *)(base + STUBS * 4 + CFG_SIZE + sizeof(tail_t)
                                              + sizeof(mhfu_em_board_t));
-    g_chg      = (volatile mhfu_charge_t *)(base + STUBS * 4 + MHFU_EM_BLOCK_CHARGE);
-    for (unsigned word = 0; word < MHFU_EM_BLOCK_SIZE / 4; word++) ((uint32_t *)g_cfgp)[word] = 0;
+    g_charge      = (volatile mhfu_charge_t *)(base + STUBS * 4 + MHFU_EM_BLOCK_CHARGE);
+    for (unsigned word = 0; word < MHFU_EM_BLOCK_SIZE / 4; word++) ((uint32_t *)g_config)[word] = 0;
     cfg_reset_live();
 }
 
@@ -419,7 +419,7 @@ static int alloc_block(void)
     if (!base) return -1;
     place_block(base);
     mhfu_log("[%s] block @0x%08X (outside the PRX image), cfg @0x%08X, %u bytes for %d rules",
-             OWNER, (unsigned)(uintptr_t)g_stub_ai, (unsigned)(uintptr_t)g_cfgp,
+             OWNER, (unsigned)(uintptr_t)g_stub_ai, (unsigned)(uintptr_t)g_config,
              (unsigned)BLOCK_BYTES, MHFU_EM_RULES);
     return 0;
 }
@@ -438,14 +438,14 @@ static int alloc_moves(void)
 
 #ifndef MHFU_HOST
 static uint32_t g_vtable;            /* the species vtable we latched onto */
-static uint32_t g_orig_ai;
-static uint32_t g_orig_act;
-static uint32_t g_orig_evt;
-static uint32_t g_orig_gate;         /* the species' own CUT_GATE */
-static uint32_t g_orig_qry;          /* the species' own QUERY */
+static uint32_t g_original_ai;
+static uint32_t g_original_act;
+static uint32_t g_original_event;
+static uint32_t g_original_gate;         /* the species' own CUT_GATE */
+static uint32_t g_original_query;          /* the species' own QUERY */
 #endif
 static int      g_installed;
-static int      g_qry_wrapped;       /* MONSTER_VTABLE.QUERY carries the charge stub */
+static int      g_query_wrapped;       /* MONSTER_VTABLE.QUERY carries the charge stub */
 
 /* --- the brain: slot 29 calls it every AI frame, before the C step. ----
  *
@@ -474,7 +474,7 @@ static void enter(uint32_t ent, uint32_t main_state, uint32_t sub_state, uint32_
 
 /* the species' own tail-cut gate on ent */
 #ifndef MHFU_HOST
-static uint32_t gate_orig(uint32_t ent) { return mhfu_call(g_orig_gate, ent); }
+static uint32_t gate_orig(uint32_t ent) { return mhfu_call(g_original_gate, ent); }
 #else
 extern "C" uint32_t mhfu_host_gate(uint32_t ent);
 static uint32_t gate_orig(uint32_t ent) { return mhfu_host_gate(ent); }
@@ -493,8 +493,8 @@ static uint32_t pair_of(uint32_t ent)
          | mhfu_mem_read_u8(ent + MHFU_ENTITY_SUB_STATE);
 }
 
-static uint32_t f32_bits(float value) { union { float f; uint32_t u; } converter; converter.f = value; return converter.u; }
-static float bits_f32(uint32_t bits) { union { float f; uint32_t u; } converter; converter.u = bits; return converter.f; }
+static uint32_t f32_bits(float value) { union { float value; uint32_t bits; } converter; converter.value = value; return converter.bits; }
+static float bits_f32(uint32_t bits) { union { float value; uint32_t bits; } converter; converter.bits = bits; return converter.value; }
 
 /* the move player runs a move, or one waits for its step */
 static int busy(const volatile mhfu_move_state_t *move_state)
@@ -652,7 +652,7 @@ extern "C" int mhfu_em_chain(uint32_t ent, mhfu_move_t *move, const mhfu_steer_s
 /* rule r's pair or own move, dwell, distance and cooldown hold on ent this frame */
 static int gates(const cfg_rule_t *rule, uint32_t ent, const volatile mhfu_move_state_t *move_state)
 {
-    uint32_t dwell = g_cfgp->frames;
+    uint32_t dwell = g_config->frames;
     if (rule->from_move) {
         if (ours(move_state) != rule->from_move - 1 || move_state->state != MHFU_MOVE_PLAYING || move_state->entity != ent)
             return 0;
@@ -663,11 +663,11 @@ static int gates(const cfg_rule_t *rule, uint32_t ent, const volatile mhfu_move_
         if (rule->from_sub != MHFU_EM_SUB_ANY && rule->from_sub != (pair & 0xFF)) return 0;
     }
     /* distances squared as f32 bits: non-negative floats order like unsigned ints */
-    uint32_t distance_squared = g_cfgp->d2, prev = g_cfgp->d2_prev;
-    if (dwell < rule->min_frames || distance_squared < rule->d2_lo || distance_squared >= rule->d2_hi) return 0;
+    uint32_t distance_squared = g_config->distance_squared, prev = g_config->previous_distance_squared;
+    if (dwell < rule->min_frames || distance_squared < rule->min_distance_squared || distance_squared >= rule->max_distance_squared) return 0;
     if ((rule->flags & MHFU_EM_RULE_RECEDING) && !(prev < distance_squared)) return 0;
     if ((rule->flags & MHFU_EM_RULE_CLOSING) && !(distance_squared < prev)) return 0;
-    return g_cfgp->ai_ticks - rule->last_fire >= rule->cooldown;
+    return g_config->ai_ticks - rule->last_fire >= rule->cooldown;
 }
 
 /* --- the board: counters and signals the rules and Lua share for the monster ---------------- */
@@ -689,19 +689,19 @@ static uint32_t rng_next(void)   /* xorshift32; the state is never 0 */
 #define NO_ANGER 32767   /* an ANGER_THRESHOLD no hit reaches */
 
 static uint8_t  g_natural = 1;    /* mhfu_em_natural_rage: the species' anger starts rage */
-static uint8_t  g_thr_pending;    /* the board's monster is due its threshold */
-static uint32_t g_thr_ent;        /* the monster whose threshold we raised, 0 none ... */
-static uint16_t g_thr_saved;      /* ... and the species' value there */
-static uint32_t g_gate_pct;       /* mhfu_em_sever_gate: the cut only below this HP percent, 0 any */
+static uint8_t  g_threshold_pending;    /* the board's monster is due its threshold */
+static uint32_t g_threshold_entity;        /* the monster whose threshold we raised, 0 none ... */
+static uint16_t g_threshold_saved;      /* ... and the species' value there */
+static uint32_t g_gate_percent;       /* mhfu_em_sever_gate: the cut only below this HP percent, 0 any */
 static uint32_t g_gate_refused;
 
 /* the defaults: natural rage on, any cut, nothing raised */
 static void rage_reset(void)
 {
     g_natural = 1;
-    g_thr_pending = 0;
-    g_thr_ent = 0;
-    g_gate_pct = 0;
+    g_threshold_pending = 0;
+    g_threshold_entity = 0;
+    g_gate_percent = 0;
     g_gate_refused = 0;
 }
 
@@ -727,15 +727,15 @@ static void threshold_sync(uint32_t ent)
 {
     const uint32_t address = ent + MHFU_ENTITY_ANGER_THRESHOLD;
     if (g_natural) {
-        if (g_thr_ent == ent) {
-            mhfu_mem_write_u16(address, g_thr_saved);
-            g_thr_ent = 0;
+        if (g_threshold_entity == ent) {
+            mhfu_mem_write_u16(address, g_threshold_saved);
+            g_threshold_entity = 0;
         }
         return;
     }
-    if (g_thr_ent != ent) {
-        g_thr_saved = mhfu_mem_read_u16(address);
-        g_thr_ent = ent;
+    if (g_threshold_entity != ent) {
+        g_threshold_saved = mhfu_mem_read_u16(address);
+        g_threshold_entity = ent;
     }
     mhfu_mem_write_u16(address, NO_ANGER);
 }
@@ -743,12 +743,12 @@ static void threshold_sync(uint32_t ent)
 /* --- the tail cut's gate: REACTION_CHECK asks vt[CUT_GATE](entity) when the cut counter runs out,
  * and a 0 puts the counter back. The wrapper (wrap_gate) calls this in the gate's place. */
 
-/* no cut at or above g_gate_pct of the HP, for a monster of the species vtable the brain serves */
+/* no cut at or above g_gate_percent of the HP, for a monster of the species vtable the brain serves */
 static int gate_refuses(uint32_t ent)
 {
-    if (!g_gate_pct || mhfu_mem_read_u32(ent + MHFU_ENTITY_VTABLE) != g_tail->vtable) return 0;
+    if (!g_gate_percent || mhfu_mem_read_u32(ent + MHFU_ENTITY_VTABLE) != g_tail->vtable) return 0;
     const int32_t max = mhfu_mem_read_u16(ent + MHFU_ENTITY_MAX_HP);
-    return max && (int32_t)mhfu_mem_read_u16(ent + MHFU_ENTITY_HP) * 100 >= (int32_t)g_gate_pct * max;
+    return max && (int32_t)mhfu_mem_read_u16(ent + MHFU_ENTITY_HP) * 100 >= (int32_t)g_gate_percent * max;
 }
 
 /* the species' gate has refusals of its own, so it runs on every cut the percent allows */
@@ -771,22 +771,22 @@ static int enraged_now(uint32_t ent)
 static int fat_low_hp_now(uint32_t ent)
 {
     return fat_low_hp(mhfu_mem_read_u16(ent + MHFU_ENTITY_HP),
-                      mhfu_mem_read_u16(ent + MHFU_ENTITY_MAX_HP), g_fat->cfg.low_hp_pct);
+                      mhfu_mem_read_u16(ent + MHFU_ENTITY_MAX_HP), g_fatigue->cfg.low_hp_pct);
 }
 
 /* The species' own anger starts no rage while the monster is tired and CFG.CALM asks; the
  * setting Lua made is given back after, and is left alone when it was already off. */
 static void fat_rage(void)
 {
-    fat_t *fatigue = g_fat;
+    fat_t *fatigue = g_fatigue;
     const int want = fatigue->tired && fatigue->cfg.calm;
     if (want && !fatigue->held && g_natural) {
         g_natural = 0;
-        g_thr_pending = 1;
+        g_threshold_pending = 1;
         fatigue->held = 1;
     } else if (!want && fatigue->held) {
         g_natural = 1;
-        g_thr_pending = 1;
+        g_threshold_pending = 1;
         fatigue->held = 0;
     }
 }
@@ -794,7 +794,7 @@ static void fat_rage(void)
 /* A tired spell starts at 0 stamina; gauge A follows the state, written only when it differs. */
 static void fat_settle_now(uint32_t ent, int enraged)
 {
-    fat_t *fatigue = g_fat;
+    fat_t *fatigue = g_fatigue;
     fat_settle(fatigue, enraged);
     fat_rage();
     const int32_t gmax = (int32_t)mhfu_mem_read_u32(ent + MHFU_ENTITY_GAUGE_A_MAX);
@@ -808,7 +808,7 @@ static void fat_settle_now(uint32_t ent, int enraged)
 /* Each AI frame of the board's monster: the start, the cost of a pair entered, the tired spell. */
 static void fat_frame(uint32_t ent, uint32_t pair)
 {
-    fat_t *fatigue = g_fat;
+    fat_t *fatigue = g_fatigue;
     if (!fatigue->enabled || ent != g_board->entity) return;
     const int enraged = enraged_now(ent);
     if (!fatigue->seen) {
@@ -825,7 +825,7 @@ static void fat_frame(uint32_t ent, uint32_t pair)
 /* The move player took own move `slot` on ent: its cost. */
 static void fat_own(uint32_t ent, uint32_t slot)
 {
-    fat_t *fatigue = g_fat;
+    fat_t *fatigue = g_fatigue;
     if (!fatigue->enabled || !fatigue->seen || ent != g_board->entity) return;
     const int enraged = enraged_now(ent);
     if (!enraged) fat_charge(fatigue, fat_own_cost(&fatigue->cfg, slot), fat_low_hp_now(ent));
@@ -835,17 +835,17 @@ static void fat_own(uint32_t ent, uint32_t slot)
 /* A new monster, or none: nothing seen, and the species' anger given back. */
 static void fat_forget(void)
 {
-    fat_t *fatigue = g_fat;
+    fat_t *fatigue = g_fatigue;
     if (fatigue->held) {
         g_natural = 1;
-        g_thr_pending = 1;
+        g_threshold_pending = 1;
     }
     fat_reset(fatigue);
 }
 
 static void fat_off(void)
 {
-    g_fat->enabled = 0;
+    g_fatigue->enabled = 0;
     fat_forget();
 }
 
@@ -853,11 +853,11 @@ static void fat_off(void)
  * the species' query slot (mhfu/charge.h) ------------------------------------------------------ */
 
 /* A new monster, or none: nothing seen, and the query stub answers for nobody. */
-static void chg_forget(void) { chg_reset(g_chg); }
+static void chg_forget(void) { chg_reset(g_charge); }
 
 static void chg_off(void)
 {
-    g_chg->enabled = 0;
+    g_charge->enabled = 0;
     chg_forget();
 }
 
@@ -865,7 +865,7 @@ static void chg_off(void)
  * transform once the gauge is full and the move player has nothing of ours to finish. */
 static void chg_frame(uint32_t ent, uint32_t pair, const volatile mhfu_move_state_t *move_state)
 {
-    chg_t *charge = g_chg;
+    chg_t *charge = g_charge;
     if (!charge->enabled || ent != g_board->entity) return;
     const uint32_t health = mhfu_mem_read_u16(ent + MHFU_ENTITY_HP);
     if (!charge->seen) {
@@ -875,7 +875,7 @@ static void chg_frame(uint32_t ent, uint32_t pair, const volatile mhfu_move_stat
         if (health < charge->hp) chg_hit(charge);
         charge->hp = health;
         chg_settle(charge, pair);
-        const uint32_t now = g_cfgp->ai_ticks;
+        const uint32_t now = g_config->ai_ticks;
         if (chg_wants_transform(charge) && health && !busy(move_state) && chain_due(ent, move_state) < 0 && !g_moves->req_ent
             && !chg_pair_discharges(&charge->cfg, pair)
             && (!charge->xform_at || now - charge->xform_at >= MHFU_CHARGE_ASK_GAP)
@@ -889,7 +889,7 @@ static void chg_frame(uint32_t ent, uint32_t pair, const volatile mhfu_move_stat
  * raises the gauge. */
 static void chg_own(uint32_t ent, uint32_t slot)
 {
-    chg_t *charge = g_chg;
+    chg_t *charge = g_charge;
     if (!charge->enabled || !charge->seen || ent != g_board->entity) return;
     if (!chg_transform_start(charge, slot))
         chg_up_start(charge, slot, mhfu_mem_read_u16(ent + MHFU_ENTITY_HP),
@@ -905,8 +905,8 @@ static void board_reset(uint32_t ent)
     chg_forget();
     volatile uint32_t *words = (volatile uint32_t *)g_board;
     for (unsigned index = 0; index < sizeof(mhfu_em_board_t) / 4; index++) words[index] = 0;
-    g_thr_ent = 0;
-    g_thr_pending = 1;
+    g_threshold_entity = 0;
+    g_threshold_pending = 1;
     g_board->entity = ent;
     g_board->rng = ((ent * 0x9E3779B1u) ^ mhfu_usec()) | 1u;
     for (int index = 0; index < 4; index++) rng_next();   /* a near seed gives a near first draw */
@@ -1044,7 +1044,7 @@ static void apply(const cfg_rule_t *rule, uint32_t ent)
 /* what an AI frame saw, for the rules */
 typedef struct {
     uint16_t edges;   /* the monster events raised, bit kind */
-    uint16_t sigs;    /* the signals taken, bit index */
+    uint16_t signals;    /* the signals taken, bit index */
     uint8_t  parts;   /* the parts that flinched */
     uint8_t  broke;   /* the parts that broke */
 } seen_t;
@@ -1061,11 +1061,11 @@ static int quiet(const cfg_rule_t *rule) { return (rule->flags & MHFU_EM_RULE_NO
 static int holds(const cfg_rule_t *rule, uint32_t ent, const volatile mhfu_move_state_t *move_state,
                  const seen_t *seen)
 {
-    if (rule->on == MHFU_MONSTER_FLINCH && !quiet(rule)) return 0;
-    if (rule->on && (!((seen->edges >> rule->on) & 1)
-                  || !part_of(rule, rule->on == MHFU_MONSTER_PART_BROKEN ? seen->broke : seen->parts)))
+    if (rule->event == MHFU_MONSTER_FLINCH && !quiet(rule)) return 0;
+    if (rule->event && (!((seen->edges >> rule->event) & 1)
+                  || !part_of(rule, rule->event == MHFU_MONSTER_PART_BROKEN ? seen->broke : seen->parts)))
         return 0;
-    if (rule->signal && (rule->signal > MHFU_EM_SIGNALS || !((seen->sigs >> (rule->signal - 1)) & 1)))
+    if (rule->signal && (rule->signal > MHFU_EM_SIGNALS || !((seen->signals >> (rule->signal - 1)) & 1)))
         return 0;
     return gates(rule, ent, move_state) && conds_hold(rule, ent);
 }
@@ -1076,9 +1076,9 @@ static void count_fire(cfg_rule_t *rule, uint32_t ent)
 {
     if (rule->left != MHFU_EM_UNLIMITED) rule->left--;
     rule->fired++;
-    rule->last_fire = g_cfgp->ai_ticks;
-    g_cfgp->brain_fires++;
-    if (!quiet(rule)) g_cfgp->frames = 0;
+    rule->last_fire = g_config->ai_ticks;
+    g_config->brain_fires++;
+    if (!quiet(rule)) g_config->frames = 0;
     apply(rule, ent);
 }
 
@@ -1107,7 +1107,7 @@ static const volatile mhfu_em_own_t *rule_move(const cfg_rule_t *rule)
 /* a rule on the flinch with a move to play: what the replacement may enter */
 static const volatile mhfu_em_own_t *flinch_move(const cfg_rule_t *rule)
 {
-    return rule->on == MHFU_MONSTER_FLINCH ? rule_move(rule) : 0;
+    return rule->event == MHFU_MONSTER_FLINCH ? rule_move(rule) : 0;
 }
 
 static int g_reacts;                       /* the brain owns the reaction replacement */
@@ -1123,17 +1123,17 @@ static int react_take(uint32_t ent, const volatile mhfu_move_state_t *move_state
     uint8_t flinched = mhfu_mem_read_u8(ent + MHFU_ENTITY_FLINCH_MASK);
     cfg_rule_t *first = 0;
     for (int index = 0; index < MHFU_EM_RULES && ((seen->edges >> MHFU_MONSTER_PART_BROKEN) & 1); index++) {
-        cfg_rule_t *rule = &g_cfgp->rules[index];
+        cfg_rule_t *rule = &g_config->rules[index];
         const volatile mhfu_em_own_t *own_move = rule_move(rule);
-        if (rule->on == MHFU_MONSTER_PART_BROKEN && own_move && part_of(rule, seen->broke) && gates(rule, ent, move_state)
-            && own_move->move.carrier_main == g_cfgp->react_to_main
-            && own_move->move.carrier_sub == g_cfgp->react_to_sub && conds_hold(rule, ent)) {
+        if (rule->event == MHFU_MONSTER_PART_BROKEN && own_move && part_of(rule, seen->broke) && gates(rule, ent, move_state)
+            && own_move->move.carrier_main == g_config->react_to_main
+            && own_move->move.carrier_sub == g_config->react_to_sub && conds_hold(rule, ent)) {
             first = rule;
             break;
         }
     }
     for (int index = 0; index < MHFU_EM_RULES && !first; index++) {
-        cfg_rule_t *rule = &g_cfgp->rules[index];
+        cfg_rule_t *rule = &g_config->rules[index];
         if (g_armed[index] && flinch_move(rule) && part_of(rule, flinched)) first = rule;
     }
     if (!first) return 1;   /* the rules went meanwhile: the carrier runs as it is */
@@ -1153,8 +1153,8 @@ static void react_arm(uint32_t ent, const volatile mhfu_move_state_t *move_state
     uint8_t parts = 0, carrier_main = 0, carrier_sub = 0;
     for (int index = 0; index < MHFU_EM_RULES; index++) {
         g_armed[index] = 0;
-        const cfg_rule_t *rule = &g_cfgp->rules[index];
-        if (rule->on != MHFU_MONSTER_FLINCH || !rule->left || quiet(rule)) continue;
+        const cfg_rule_t *rule = &g_config->rules[index];
+        if (rule->event != MHFU_MONSTER_FLINCH || !rule->left || quiet(rule)) continue;
         any = 1;
         const volatile mhfu_em_own_t *own_move = flinch_move(rule);
         if (!own_move || !gates(rule, ent, move_state)) continue;
@@ -1173,7 +1173,7 @@ static void react_arm(uint32_t ent, const volatile mhfu_move_state_t *move_state
         g_reacts = 0;
         return;
     }
-    em_vhook_cfg_t *config = g_cfgp;
+    em_vhook_cfg_t *config = g_config;
     if (!g_reacts || config->react_ent != ent || config->react_parts != parts
         || (have && (config->react_to_main != carrier_main || config->react_to_sub != carrier_sub)))
         mhfu_move_react_arm(ent, parts, have ? carrier_main : config->react_to_main,
@@ -1187,7 +1187,7 @@ static void scan(uint32_t ent, const volatile mhfu_move_state_t *move_state, con
                  int quiet_rules)
 {
     for (int index = 0; index < MHFU_EM_RULES; index++) {
-        cfg_rule_t *rule = &g_cfgp->rules[index];
+        cfg_rule_t *rule = &g_config->rules[index];
         if (!rule->left || quiet(rule) != quiet_rules) continue;
         if (holds(rule, ent, move_state, seen) && fire(rule, ent, move_state) && !quiet_rules) break;
     }
@@ -1234,7 +1234,7 @@ extern "C" int mhfu_em_cut_waits(uint32_t entity) { return entity && cut_waits(e
 /* the pair mhfu_em_request asked for, through the engine's dispatcher */
 static void request(uint32_t ent)
 {
-    em_vhook_cfg_t *config = g_cfgp;
+    em_vhook_cfg_t *config = g_config;
     if (!config->req_pending) return;
     uint8_t main_state = config->req_main, sub_state = config->req_sub, mode = config->req_mode;
     config->req_pending = 0;
@@ -1274,10 +1274,10 @@ static void held(uint32_t ent, seen_t *seen)
 
 static uint32_t brain(uint32_t ent)
 {
-    em_vhook_cfg_t *config = g_cfgp;
+    em_vhook_cfg_t *config = g_config;
     if (!g_board->entity) board_reset(ent);   /* unclaimed: the first monster seen owns it */
-    if (g_thr_pending && ent == g_board->entity) {
-        g_thr_pending = 0;
+    if (g_threshold_pending && ent == g_board->entity) {
+        g_threshold_pending = 0;
         threshold_sync(ent);
     }
     const int waits = cut_waits(ent);
@@ -1288,8 +1288,8 @@ static uint32_t brain(uint32_t ent)
     const uint32_t address = mhfu_move_target_pos(ent);
     float delta_x = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION) - mhfu_mem_read_f32(address);
     float delta_z = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 8) - mhfu_mem_read_f32(address + 8);
-    config->d2_prev = config->d2;
-    config->d2 = f32_bits(delta_x * delta_x + delta_z * delta_z);
+    config->previous_distance_squared = config->distance_squared;
+    config->distance_squared = f32_bits(delta_x * delta_x + delta_z * delta_z);
     fat_frame(ent, pair);
     const volatile mhfu_move_state_t *move_state = mhfu_move_state();
     if (!move_state || !g_moves) return 0;
@@ -1302,7 +1302,7 @@ static uint32_t brain(uint32_t ent)
         hold(ent, &seen);
         return 0;
     }
-    seen.sigs = take_signals();
+    seen.signals = take_signals();
     take_rage(ent);
     held(ent, &seen);
     if (!act(ent, move_state, &seen)) react_arm(ent, move_state);
@@ -1359,8 +1359,8 @@ static void tip_post(mhfu_regs_t *regs) { tip(regs->a0); }
  */
 static void build_ai_stub(uint32_t original)
 {
-    uint32_t config = (uint32_t)(uintptr_t)g_cfgp;
-    uint32_t return_stub = (uint32_t)(uintptr_t)g_stub_ret;
+    uint32_t config = (uint32_t)(uintptr_t)g_config;
+    uint32_t return_stub = (uint32_t)(uintptr_t)g_stub_return;
     int overflow = 0;
     uint32_t brain_address = (uint32_t)(uintptr_t)brain;
     int insn_count = emv_build_ai_stub(g_stub_ai, STUB_AI_INSNS, config, original, return_stub, brain_address, &overflow);
@@ -1398,7 +1398,7 @@ static void build_ai_stub(uint32_t original)
  */
 static void build_act_stub(uint32_t original)
 {
-    uint32_t config = (uint32_t)(uintptr_t)g_cfgp;
+    uint32_t config = (uint32_t)(uintptr_t)g_config;
     int overflow = 0;
     int insn_count = emv_build_act_stub(g_stub_act, STUB_ACT_INSNS, config, original,
                                (uint32_t)(uintptr_t)g_moves, &overflow);
@@ -1418,14 +1418,14 @@ static void build_act_stub(uint32_t original)
 static void build_events_stub(uint32_t original)
 {
     int overflow = 0;
-    int insn_count = emv_build_events_stub(g_stub_evt, STUB_EVT_INSNS, (uint32_t)(uintptr_t)g_cfgp,
-                                  original, (uint32_t)(uintptr_t)g_stub_ret, &overflow);
+    int insn_count = emv_build_events_stub(g_stub_event, STUB_EVT_INSNS, (uint32_t)(uintptr_t)g_config,
+                                  original, (uint32_t)(uintptr_t)g_stub_return, &overflow);
     if (overflow) {
-        g_stub_evt[0] = mips_j(original);
-        g_stub_evt[1] = MIPS_NOP;
+        g_stub_event[0] = mips_j(original);
+        g_stub_event[1] = MIPS_NOP;
         return;
     }
-    for (int index = insn_count; index < STUB_EVT_INSNS; index++) g_stub_evt[index] = MIPS_NOP;
+    for (int index = insn_count; index < STUB_EVT_INSNS; index++) g_stub_event[index] = MIPS_NOP;
 }
 
 /* --- MONSTER_VTABLE.QUERY: the charge block's monster answered from its table, any other
@@ -1434,14 +1434,14 @@ static void build_events_stub(uint32_t original)
 static int build_query_stub(uint32_t original)
 {
     int overflow = 0;
-    int insn_count = emv_build_query_stub(g_stub_qry, STUB_QRY_INSNS, (uint32_t)(uintptr_t)g_chg, original,
-                                 (uint32_t)(uintptr_t)g_stub_ret, &overflow);
+    int insn_count = emv_build_query_stub(g_stub_query, STUB_QRY_INSNS, (uint32_t)(uintptr_t)g_charge, original,
+                                 (uint32_t)(uintptr_t)g_stub_return, &overflow);
     if (overflow) {
         mhfu_log("[%s] query stub is %d insns > STUB_QRY_INSNS %d - no charge", OWNER, insn_count,
                  STUB_QRY_INSNS);
         return 0;
     }
-    for (int index = insn_count; index < STUB_QRY_INSNS; index++) g_stub_qry[index] = MIPS_NOP;
+    for (int index = insn_count; index < STUB_QRY_INSNS; index++) g_stub_query[index] = MIPS_NOP;
     return 1;
 }
 #endif
@@ -1454,8 +1454,8 @@ extern "C" int mhfu_em_installed(void) { return g_installed; }
 extern "C" void mhfu_em_substitute(int slot, uint8_t from_mask, uint8_t from_sub,
                                     uint8_t to_main, uint8_t to_sub, uint32_t count)
 {
-    if (!g_cfgp || slot < 0 || slot >= MHFU_EM_SUBS) return;
-    cfg_sub_t *substitution = &g_cfgp->subs[slot];
+    if (!g_config || slot < 0 || slot >= MHFU_EM_SUBS) return;
+    cfg_sub_t *substitution = &g_config->subs[slot];
     /* order: disable first (left = 0 is the stub's off switch), then the
      * bytes, then enable — a dispatch racing in between sees off or the
      * complete new entry, never a half-written one */
@@ -1480,7 +1480,7 @@ static mhfu_em_step_fn g_host_step;   /* a host pointer does not fit the config 
 
 extern "C" void mhfu_em_step(mhfu_em_step_fn callback)
 {
-    if (g_cfgp) g_cfgp->step_fn = (uint32_t)(uintptr_t)callback;
+    if (g_config) g_config->step_fn = (uint32_t)(uintptr_t)callback;
 #ifdef MHFU_HOST
     g_host_step = callback;
 #endif
@@ -1488,18 +1488,18 @@ extern "C" void mhfu_em_step(mhfu_em_step_fn callback)
 
 extern "C" void mhfu_em_mute_events(uint32_t entity)
 {
-    if (g_cfgp) g_cfgp->mute_ent = entity;
+    if (g_config) g_config->mute_ent = entity;
 }
 
 /* A pair to enter on the next AI frame, through the engine's dispatcher. */
 extern "C" int mhfu_em_request(uint8_t main_state, uint8_t sub_state, uint8_t mode)
 {
-    if (!g_cfgp || !g_installed) return 0;
-    g_cfgp->req_pending = 0;
-    g_cfgp->req_main = main_state;
-    g_cfgp->req_sub  = sub_state;
-    g_cfgp->req_mode = mode;
-    g_cfgp->req_pending = 1;
+    if (!g_config || !g_installed) return 0;
+    g_config->req_pending = 0;
+    g_config->req_main = main_state;
+    g_config->req_sub  = sub_state;
+    g_config->req_mode = mode;
+    g_config->req_pending = 1;
     return 1;
 }
 
@@ -1536,14 +1536,14 @@ static const char *rule_error(const mhfu_em_rule_t *rule)
  * as raw f32 bits, which is what the brain compares. */
 extern "C" void mhfu_em_rule(int slot, const mhfu_em_rule_t *rule)
 {
-    if (!g_cfgp || slot < 0 || slot >= MHFU_EM_RULES) return;
-    cfg_rule_t *config = &g_cfgp->rules[slot];
+    if (!g_config || slot < 0 || slot >= MHFU_EM_RULES) return;
+    cfg_rule_t *config = &g_config->rules[slot];
     config->left = 0;                                    /* off while we write */
     const char *bad = rule ? rule_error(rule) : 0;
     if (!rule || rule->count == 0 || bad) {
         config->from_mask = 0;
         config->from_move = 0;
-        config->on = 0;
+        config->event = 0;
         config->signal = 0;
         mhfu_log("[%s] rule[%d]: cleared%s%s", OWNER, slot, bad ? ": " : "", bad ? bad : "");
         return;
@@ -1559,15 +1559,15 @@ extern "C" void mhfu_em_rule(int slot, const mhfu_em_rule_t *rule)
     config->flags      = rule->flags;
     config->from_move  = rule->from_move;
     config->play_move  = none ? 0 : rule->play_move;
-    config->on         = rule->on;
+    config->event         = rule->on;
     config->part       = rule->part;
     config->force      = rule->force;
     config->signal     = rule->signal;
     for (int index = 0; index < MHFU_EM_CONDS; index++)   config->conds[index] = rule->conds[index];
     for (int index = 0; index < MHFU_EM_EFFECTS; index++) config->effects[index] = rule->effects[index];
     config->min_frames = rule->min_frames;
-    config->d2_lo      = f32_bits(low * low);
-    config->d2_hi      = f32_bits(high * high);
+    config->min_distance_squared      = f32_bits(low * low);
+    config->max_distance_squared      = f32_bits(high * high);
     config->cooldown   = rule->cooldown;
     config->fired      = 0;
     config->last_fire  = 0;
@@ -1586,22 +1586,22 @@ extern "C" void mhfu_em_rule(int slot, const mhfu_em_rule_t *rule)
 
 extern "C" void mhfu_em_clear(void)
 {
-    if (!g_cfgp) return;
-    g_cfgp->req_pending = 0;
+    if (!g_config) return;
+    g_config->req_pending = 0;
     if (g_moves) g_moves->req_ent = 0;
-    for (int index = 0; index < MHFU_EM_SUBS; index++)  { g_cfgp->subs[index].left = 0; g_cfgp->subs[index].from_mask = 0; }
+    for (int index = 0; index < MHFU_EM_SUBS; index++)  { g_config->subs[index].left = 0; g_config->subs[index].from_mask = 0; }
     for (int index = 0; index < MHFU_EM_RULES; index++) {
-        cfg_rule_t *rule = &g_cfgp->rules[index];
+        cfg_rule_t *rule = &g_config->rules[index];
         rule->left = 0;
-        rule->from_mask = rule->from_move = rule->on = rule->signal = 0;
+        rule->from_mask = rule->from_move = rule->event = rule->signal = 0;
         g_armed[index] = 0;
     }
     if (g_reacts) mhfu_move_react_arm(0, 0, 0, 0);
     g_reacts = 0;
     g_tail->held_ent = 0;
-    g_gate_pct = 0;
+    g_gate_percent = 0;
     g_natural = 1;
-    g_thr_pending = 1;
+    g_threshold_pending = 1;
     fat_off();
     chg_off();
 }
@@ -1787,34 +1787,34 @@ extern "C" void mhfu_em_status(mhfu_em_status_t *out)
 {
     if (!out) return;
     for (unsigned word = 0; word < sizeof(*out) / 4; word++) ((uint32_t *)out)[word] = 0;
-    if (!g_cfgp) return;
+    if (!g_config) return;
     out->installed   = (uint32_t)g_installed;
-    out->ai_ticks    = g_cfgp->ai_ticks;
-    out->act_enters  = g_cfgp->act_enters;
-    out->last_pair   = g_cfgp->last_pair;
-    out->frames      = g_cfgp->frames;
-    out->dist        = sqrt_approx(bits_f32(g_cfgp->d2));
-    out->sub_hits    = g_cfgp->sub_hits;
-    out->sub_landed  = g_cfgp->sub_landed;
-    out->sub_last_in = g_cfgp->sub_last_in;
-    out->brain_fires = g_cfgp->brain_fires;
-    out->events_muted = g_cfgp->muted;
+    out->ai_ticks    = g_config->ai_ticks;
+    out->act_enters  = g_config->act_enters;
+    out->last_pair   = g_config->last_pair;
+    out->frames      = g_config->frames;
+    out->dist        = sqrt_approx(bits_f32(g_config->distance_squared));
+    out->sub_hits    = g_config->sub_hits;
+    out->sub_landed  = g_config->sub_landed;
+    out->sub_last_in = g_config->sub_last_in;
+    out->brain_fires = g_config->brain_fires;
+    out->events_muted = g_config->muted;
     out->tip_pairs   = g_tail->count;
     out->tip_copies  = g_tail->copies;
     out->cut_waits   = g_tail->waits;
-    out->req_pending = g_cfgp->req_pending;
-    out->req_done    = g_cfgp->req_done;
-    out->req_result  = g_cfgp->req_result;
-    out->own_enters  = g_cfgp->own_enters;
-    out->own_last    = g_cfgp->own_last;
-    out->ring_idx    = g_cfgp->ring_idx;
-    for (int index = 0; index < MHFU_EM_RING; index++)  out->ring[index] = g_cfgp->ring[index];
-    for (int index = 0; index < MHFU_EM_RULES; index++) { out->rule_fired[index] = g_cfgp->rules[index].fired;
-                                               out->rule_left[index]  = g_cfgp->rules[index].left; }
-    for (int index = 0; index < MHFU_EM_SUBS; index++)  out->sub_left[index] = g_cfgp->subs[index].left;
+    out->req_pending = g_config->req_pending;
+    out->req_done    = g_config->req_done;
+    out->req_result  = g_config->req_result;
+    out->own_enters  = g_config->own_enters;
+    out->own_last    = g_config->own_last;
+    out->ring_idx    = g_config->ring_idx;
+    for (int index = 0; index < MHFU_EM_RING; index++)  out->ring[index] = g_config->ring[index];
+    for (int index = 0; index < MHFU_EM_RULES; index++) { out->rule_fired[index] = g_config->rules[index].fired;
+                                               out->rule_left[index]  = g_config->rules[index].left; }
+    for (int index = 0; index < MHFU_EM_SUBS; index++)  out->sub_left[index] = g_config->subs[index].left;
     for (int index = 0; index < MHFU_EM_VARS; index++)  out->vars[index] = g_board->vars[index];
     out->broken = g_board->broken;
-    out->sever_pct = g_gate_pct;
+    out->sever_pct = g_gate_percent;
     out->gate_refused = g_gate_refused;
     out->natural_rage = g_natural;
 }
@@ -1844,9 +1844,9 @@ extern "C" const volatile mhfu_em_board_t *mhfu_em_board(void) { return g_board;
 
 extern "C" int mhfu_em_fatigue(const mhfu_fatigue_cfg_t *config)
 {
-    if (!g_fat) return 0;
+    if (!g_fatigue) return 0;
     if (!config) {
-        const int was = g_fat->enabled != 0;
+        const int was = g_fatigue->enabled != 0;
         fat_off();
         if (was) mhfu_log("[%s] fatigue off", OWNER);
         return 1;
@@ -1856,15 +1856,15 @@ extern "C" int mhfu_em_fatigue(const mhfu_fatigue_cfg_t *config)
         return 0;
     }
     /* the same settings again change nothing, a monster's stamina included */
-    const volatile uint32_t *live = (const volatile uint32_t *)&g_fat->cfg;
+    const volatile uint32_t *live = (const volatile uint32_t *)&g_fatigue->cfg;
     const uint32_t *next = (const uint32_t *)config;
-    int same = g_fat->enabled != 0;
+    int same = g_fatigue->enabled != 0;
     for (unsigned word = 0; same && word < sizeof(*config) / 4; word++) same = live[word] == next[word];
     if (same) return 1;
-    g_fat->enabled = 0;                      /* off while we write, as a rule's LEFT */
-    copy_words(&g_fat->cfg, config, sizeof(*config));
+    g_fatigue->enabled = 0;                      /* off while we write, as a rule's LEFT */
+    copy_words(&g_fatigue->cfg, config, sizeof(*config));
     fat_forget();
-    g_fat->enabled = 1;
+    g_fatigue->enabled = 1;
     mhfu_log("[%s] fatigue: max %d, starts %d/%d, tired %u frames, refill %d, %u pair cost(s)%s",
              OWNER, (int)config->max, (int)config->starts[0], (int)config->starts[1],
              (unsigned)config->tired_frames, (int)config->refill, (unsigned)config->pair_count,
@@ -1876,23 +1876,23 @@ extern "C" void mhfu_em_fatigue_status(mhfu_fatigue_status_t *out)
 {
     if (!out) return;
     *out = mhfu_fatigue_status_t();
-    if (!g_fat) return;
-    out->armed = g_fat->enabled;
-    out->stamina = g_fat->stamina;
-    out->tired = g_fat->tired;
-    out->left = g_fat->left;
-    out->charges = g_fat->charges;
-    out->spells = g_fat->spells;
-    out->gauge = g_fat->gauge;
+    if (!g_fatigue) return;
+    out->armed = g_fatigue->enabled;
+    out->stamina = g_fatigue->stamina;
+    out->tired = g_fatigue->tired;
+    out->left = g_fatigue->left;
+    out->charges = g_fatigue->charges;
+    out->spells = g_fatigue->spells;
+    out->gauge = g_fatigue->gauge;
 }
 
 /* --- charge --- */
 
 extern "C" int mhfu_em_charge(const mhfu_charge_cfg_t *config)
 {
-    if (!g_chg) return 0;
+    if (!g_charge) return 0;
     if (!config) {
-        const int was = g_chg->enabled != 0;
+        const int was = g_charge->enabled != 0;
         chg_off();
         if (was) mhfu_log("[%s] charge off", OWNER);
         return 1;
@@ -1901,20 +1901,20 @@ extern "C" int mhfu_em_charge(const mhfu_charge_cfg_t *config)
         mhfu_log("[%s] charge refused: %s", OWNER, bad);
         return 0;
     }
-    if (g_installed && !g_qry_wrapped) {
+    if (g_installed && !g_query_wrapped) {
         mhfu_log("[%s] charge refused: the species' query slot is not wrapped", OWNER);
         return 0;
     }
     /* the same settings again change nothing, the state included */
-    const volatile uint32_t *live = (const volatile uint32_t *)&g_chg->cfg;
+    const volatile uint32_t *live = (const volatile uint32_t *)&g_charge->cfg;
     const uint32_t *next = (const uint32_t *)config;
-    int same = g_chg->enabled != 0;
+    int same = g_charge->enabled != 0;
     for (unsigned word = 0; same && word < sizeof(*config) / 4; word++) same = live[word] == next[word];
     if (same) return 1;
-    g_chg->enabled = 0;                      /* off while we write, as a rule's LEFT */
-    copy_words(&g_chg->cfg, config, sizeof(*config));
+    g_charge->enabled = 0;                      /* off while we write, as a rule's LEFT */
+    copy_words(&g_charge->cfg, config, sizeof(*config));
     chg_forget();
-    g_chg->enabled = 1;
+    g_charge->enabled = 1;
     mhfu_log("[%s] charge: transform slot %d, %u charge-up(s), chips %d/%d, cooldowns %u/%u, "
              "%u discharge pair(s)", OWNER,
              config->transform == MHFU_CHARGE_NO_SLOT ? -1 : (int)config->transform,
@@ -1927,17 +1927,17 @@ extern "C" void mhfu_em_charge_status(mhfu_charge_status_t *out)
 {
     if (!out) return;
     *out = mhfu_charge_status_t();
-    if (!g_chg) return;
-    out->armed = g_chg->enabled;
-    out->charged = g_chg->charged;
-    out->gauge = g_chg->gauge;
-    out->durability = g_chg->durability;
-    out->cooldown = g_chg->cooldown;
-    out->up_starts = g_chg->up_starts;
-    out->transforms = g_chg->transforms;
-    out->discharges = g_chg->discharges;
-    out->hits = g_chg->hits;
-    out->asked = g_chg->asked;
+    if (!g_charge) return;
+    out->armed = g_charge->enabled;
+    out->charged = g_charge->charged;
+    out->gauge = g_charge->gauge;
+    out->durability = g_charge->durability;
+    out->cooldown = g_charge->cooldown;
+    out->up_starts = g_charge->up_starts;
+    out->transforms = g_charge->transforms;
+    out->discharges = g_charge->discharges;
+    out->hits = g_charge->hits;
+    out->asked = g_charge->asked;
 }
 
 /* --- rage and the cut's gate --- */
@@ -1952,7 +1952,7 @@ extern "C" int mhfu_em_rage(int enabled)
 extern "C" void mhfu_em_natural_rage(int enabled)
 {
     g_natural = enabled != 0;
-    g_thr_pending = 1;
+    g_threshold_pending = 1;
 }
 
 #ifndef MHFU_HOST
@@ -1965,7 +1965,7 @@ extern "C" int mhfu_em_sever_gate(int pct)
 #ifndef MHFU_HOST
     if (pct && !wrap_gate()) return 0;
 #endif
-    g_gate_pct = (uint32_t)pct;
+    g_gate_percent = (uint32_t)pct;
     mhfu_log("[%s] sever gate: the tail cuts %s", OWNER, pct ? "below the HP percent" : "at any HP");
     return 1;
 }
@@ -2001,22 +2001,22 @@ static void quest_reset(void)
 extern "C" void mhfu_em_react(uint32_t entity, uint8_t main_state, uint32_t sub_mask,
                               uint16_t gate, uint8_t parts, uint8_t to_main, uint8_t to_sub)
 {
-    if (!g_cfgp) return;
-    g_cfgp->react_ent = 0;                          /* off while we write */
-    g_cfgp->react_main = main_state;
-    g_cfgp->react_mask = sub_mask;
-    g_cfgp->react_gate = gate;
-    g_cfgp->react_parts = parts;
-    g_cfgp->react_to_main = to_main;
-    g_cfgp->react_to_sub = to_sub;
-    g_cfgp->react_ent = entity;
+    if (!g_config) return;
+    g_config->react_ent = 0;                          /* off while we write */
+    g_config->react_main = main_state;
+    g_config->react_mask = sub_mask;
+    g_config->react_gate = gate;
+    g_config->react_parts = parts;
+    g_config->react_to_main = to_main;
+    g_config->react_to_sub = to_sub;
+    g_config->react_ent = entity;
 }
 
 extern "C" uint32_t mhfu_em_react_hits(uint32_t *last)
 {
-    if (!g_cfgp) return 0;
-    if (last) *last = g_cfgp->react_last;
-    return g_cfgp->react_hits;
+    if (!g_config) return 0;
+    if (last) *last = g_config->react_last;
+    return g_config->react_hits;
 }
 
 /* ------------------------------------------------------------ latch */
@@ -2051,16 +2051,16 @@ static int g_gate_wrapped;
 static void wrap_query(uint32_t vtable)
 {
     const uint32_t slot = vtable + MHFU_MONSTER_VTABLE_QUERY;
-    g_orig_qry = mhfu_mem_read_u32(slot);
-    if (!g_orig_qry || !build_query_stub(g_orig_qry)) {
-        mhfu_log("[%s] query 0x%08X: no wrapper, no charge", OWNER, (unsigned)g_orig_qry);
+    g_original_query = mhfu_mem_read_u32(slot);
+    if (!g_original_query || !build_query_stub(g_original_query)) {
+        mhfu_log("[%s] query 0x%08X: no wrapper, no charge", OWNER, (unsigned)g_original_query);
         return;
     }
     mhfu_hook_flush_caches();
-    mhfu_hook_rc_t hook_result = mhfu_hook_vtable(slot, (uint32_t)(uintptr_t)g_stub_qry, OWNER);
-    g_qry_wrapped = hook_result == MHFU_HOOK_OK;
-    mhfu_log("[%s] query 0x%08X -> 0x%08X%s", OWNER, (unsigned)g_orig_qry,
-             (unsigned)(uintptr_t)g_stub_qry, g_qry_wrapped ? "" : ": claim failed, no charge");
+    mhfu_hook_rc_t hook_result = mhfu_hook_vtable(slot, (uint32_t)(uintptr_t)g_stub_query, OWNER);
+    g_query_wrapped = hook_result == MHFU_HOOK_OK;
+    mhfu_log("[%s] query 0x%08X -> 0x%08X%s", OWNER, (unsigned)g_original_query,
+             (unsigned)(uintptr_t)g_stub_query, g_query_wrapped ? "" : ": claim failed, no charge");
 }
 
 /* The cut's gate of this species, wrapped on the first percent; a vtable swap, claimed with the
@@ -2073,7 +2073,7 @@ static int wrap_gate(void)
     mhfu_wrap_t wrapper = {};
     wrapper.call = (uint32_t)(uintptr_t)gate_call;
     wrapper.pc = orig;
-    g_orig_gate = orig;
+    g_original_gate = orig;
     if (!orig || !mhfu_wrap_build_at(g_stub_gate, &wrapper)) {
         mhfu_log("[%s] cut gate 0x%08X: no wrapper, no sever gate", OWNER, (unsigned)orig);
         return 0;
@@ -2104,16 +2104,16 @@ static void install_for(uint32_t entity)
         return;
     }
     g_vtable  = vtable;
-    g_orig_ai  = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_AI_STEP);
-    g_orig_act = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_ENTER_ACTION);
-    g_orig_evt = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_ANIM_EVENTS);
+    g_original_ai  = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_AI_STEP);
+    g_original_act = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_ENTER_ACTION);
+    g_original_event = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_ANIM_EVENTS);
 
     cfg_reset_live();
-    emv_build_ret_stub(g_stub_ret);
-    g_stub_ret[2] = MIPS_NOP; g_stub_ret[3] = MIPS_NOP;
-    build_ai_stub(g_orig_ai);
-    build_act_stub(g_orig_act);
-    build_events_stub(g_orig_evt);
+    emv_build_ret_stub(g_stub_return);
+    g_stub_return[2] = MIPS_NOP; g_stub_return[3] = MIPS_NOP;
+    build_ai_stub(g_original_ai);
+    build_act_stub(g_original_act);
+    build_events_stub(g_original_event);
     mhfu_hook_flush_caches();
 
     /* data writes, not code patches: they take outside the JIT-cold window */
@@ -2124,7 +2124,7 @@ static void install_for(uint32_t entity)
                               (uint32_t)(uintptr_t)g_stub_act, OWNER);
     if (hook_result == MHFU_HOOK_OK)
         hook_result = mhfu_hook_vtable(vtable + MHFU_MONSTER_VTABLE_ANIM_EVENTS,
-                              (uint32_t)(uintptr_t)g_stub_evt, OWNER);
+                              (uint32_t)(uintptr_t)g_stub_event, OWNER);
     if (hook_result != MHFU_HOOK_OK) {
         mhfu_hook_release(OWNER);
         mhfu_log("[%s] vtable 0x%08X: slot claim failed (rc=%d), not installed",
@@ -2134,10 +2134,10 @@ static void install_for(uint32_t entity)
     g_installed = 1;
 
     mhfu_log("[%s] vtable 0x%08X: slot29 0x%08X -> 0x%08X, slot32 0x%08X -> 0x%08X, "
-             "slot30 0x%08X -> 0x%08X", OWNER, (unsigned)vtable, (unsigned)g_orig_ai,
-             (unsigned)(uintptr_t)g_stub_ai, (unsigned)g_orig_act,
-             (unsigned)(uintptr_t)g_stub_act, (unsigned)g_orig_evt,
-             (unsigned)(uintptr_t)g_stub_evt);
+             "slot30 0x%08X -> 0x%08X", OWNER, (unsigned)vtable, (unsigned)g_original_ai,
+             (unsigned)(uintptr_t)g_stub_ai, (unsigned)g_original_act,
+             (unsigned)(uintptr_t)g_stub_act, (unsigned)g_original_event,
+             (unsigned)(uintptr_t)g_stub_event);
     wrap_brain(vtable);
     wrap_query(vtable);
 }
@@ -2149,16 +2149,16 @@ static void uninstall(void)
     g_installed = 0;
     g_tip_wrapped = 0;
     g_gate_wrapped = 0;
-    g_qry_wrapped = 0;
+    g_query_wrapped = 0;
     g_tail->count = 0;
-    g_cfgp->step_fn = 0;
+    g_config->step_fn = 0;
     mhfu_em_clear();
     mhfu_log("[%s] restored vtable 0x%08X (ai_ticks=%u act_enters=%u sub %u/%u "
              "req %u own %u brain %u tip %u cut %u)", OWNER, (unsigned)g_vtable,
-             (unsigned)g_cfgp->ai_ticks, (unsigned)g_cfgp->act_enters,
-             (unsigned)g_cfgp->sub_hits, (unsigned)g_cfgp->sub_landed,
-             (unsigned)g_cfgp->req_done, (unsigned)g_cfgp->own_enters,
-             (unsigned)g_cfgp->brain_fires, (unsigned)g_tail->copies, (unsigned)g_tail->waits);
+             (unsigned)g_config->ai_ticks, (unsigned)g_config->act_enters,
+             (unsigned)g_config->sub_hits, (unsigned)g_config->sub_landed,
+             (unsigned)g_config->req_done, (unsigned)g_config->own_enters,
+             (unsigned)g_config->brain_fires, (unsigned)g_tail->copies, (unsigned)g_tail->waits);
 }
 
 static void on_spawn(const mhfu_monster_spawn_ctx_t *ctx)
@@ -2178,11 +2178,11 @@ static void on_quest(const mhfu_event_ctx_t *ctx)
      * longer describe resident code: drop the hook and everything declared for
      * the old monster, and re-latch on the next big-monster spawn */
     uninstall();
-    g_cfgp->ai_ticks = g_cfgp->act_enters = 0;
-    g_cfgp->sub_hits = g_cfgp->sub_landed = g_cfgp->brain_fires = 0;
-    g_cfgp->muted = 0;
-    g_cfgp->req_done = 0;
-    g_cfgp->own_enters = g_cfgp->own_last = 0;
+    g_config->ai_ticks = g_config->act_enters = 0;
+    g_config->sub_hits = g_config->sub_landed = g_config->brain_fires = 0;
+    g_config->muted = 0;
+    g_config->req_done = 0;
+    g_config->own_enters = g_config->own_last = 0;
     quest_reset();
 }
 
@@ -2190,11 +2190,11 @@ extern "C" int mhfu_em_init(void)
 {
     if (alloc_block() < 0 || alloc_moves() < 0) return -1;
     rage_reset();
-    g_cfgp->patch_off = MHFU_ENTITY_ACTION_BUDGET;
-    g_cfgp->patch_val = 900;
-    g_cfgp->want_main = 0xFF;      /* matches nothing: nothing arms the budget override */
-    g_cfgp->want_sub  = 0xFF;
-    g_cfgp->canary    = CFG_CANARY_VAL;
+    g_config->patch_off = MHFU_ENTITY_ACTION_BUDGET;
+    g_config->patch_value = 900;
+    g_config->want_main = 0xFF;      /* matches nothing: nothing arms the budget override */
+    g_config->want_sub  = 0xFF;
+    g_config->canary    = CFG_CANARY_VAL;
     if (mhfu_on_monster_spawned(on_spawn, 0, OWNER) != MHFU_HOOK_OK ||
         mhfu_on_quest_beginning(on_quest, 0, OWNER) != MHFU_HOOK_OK) {
         mhfu_event_release(OWNER);
@@ -2202,7 +2202,7 @@ extern "C" int mhfu_em_init(void)
         return -1;
     }
     mhfu_log("[%s] ready; cfg @0x%08X, stubs @0x%08X / 0x%08X", OWNER,
-             (unsigned)(uintptr_t)g_cfgp,
+             (unsigned)(uintptr_t)g_config,
              (unsigned)(uintptr_t)g_stub_ai, (unsigned)(uintptr_t)g_stub_act);
     mhfu_move_init();
     return 0;
@@ -2219,7 +2219,7 @@ extern "C" int mhfu_em_init(void)
     place_moves(g_host_moves);
     g_installed = 1;
     g_tip_wrapped = 1;
-    g_qry_wrapped = 1;
+    g_query_wrapped = 1;
     g_host_step = 0;
     rage_reset();
     mhfu_move_init();
@@ -2239,9 +2239,9 @@ extern "C" uint32_t mhfu_em_host_gate(uint32_t ent) { return gate_call(ent); }
  * the species' own (the game_task default) and for an arg past the table */
 extern "C" uint32_t mhfu_em_host_query(uint32_t ent, uint32_t arg)
 {
-    const int own = g_chg->entity && g_chg->entity == ent;
-    if (own) g_chg->asked = g_chg->asked + 1;
-    return own && arg < MHFU_CHARGE_ANSWERS_N ? g_chg->answers[arg] : 0;
+    const int own = g_charge->entity && g_charge->entity == ent;
+    if (own) g_charge->asked = g_charge->asked + 1;
+    return own && arg < MHFU_CHARGE_ANSWERS_N ? g_charge->answers[arg] : 0;
 }
 
 /* the monster spawned, as on_spawn's */
@@ -2257,11 +2257,11 @@ extern "C" void mhfu_em_host_brain(uint32_t ent)
 
 extern "C" uint32_t mhfu_em_host_frame(uint32_t ent)
 {
-    g_cfgp->ai_ticks++;
+    g_config->ai_ticks++;
     brain(ent);
     uint32_t skip = g_host_step ? g_host_step(ent) : 0;
-    g_cfgp->prev2_pair = g_cfgp->prev_pair;
-    g_cfgp->prev_pair = pair_of(ent);
+    g_config->prev2_pair = g_config->prev_pair;
+    g_config->prev_pair = pair_of(ent);
     return skip;
 }
 
@@ -2275,7 +2275,7 @@ extern "C" void mhfu_em_host_quest(void)
  * modelled (test_em_vhook_stubs.py runs the stub itself) */
 extern "C" void mhfu_em_host_reaction(uint32_t ent, uint8_t main_state, uint8_t sub)
 {
-    em_vhook_cfg_t *config = g_cfgp;
+    em_vhook_cfg_t *config = g_config;
     uint8_t gate = mhfu_mem_read_u8(ent + (config->react_gate & 0x7FF));
     if (config->react_ent == ent && main_state == config->react_main && sub < 32
         && ((config->react_mask >> sub) & 1) && (gate & config->react_parts)) {

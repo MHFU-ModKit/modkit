@@ -42,7 +42,7 @@ ROWS, CLIP_ROWS = 10, 8
 EVERYWHERE = {"UNMEASURED"}
 LUA_NOTE = (
     "The game reads moves from your mod's Lua file, not from this file. Copy them into the"
-    " mod's P.define{…}; Send hitboxes to game carries nothing else."
+    " mod's port.define{...}; Send hitboxes to game carries nothing else."
 )
 ROWS_TIP = (
     "Every action worth a clip: your moves, then the base monster's attacks, then what the game"
@@ -244,12 +244,12 @@ class ActionsPanel(kit.Panel):
         self.copy = kit.button(
             "Copy Lua",
             tip="Copies your moves as the clips = {…} and moves = {…} lines of a mod's"
-            " P.define{…}, to paste over the old ones",
+            " port.define{...}, to paste over the old ones",
             on=act("copy lua", self._copy),
             icon="ph.copy",
         )
         self.lua = kit.label(role="mono", selectable=True)
-        self.lua.setToolTip("What Copy Lua copies: paste it into your mod's P.define{…}")
+        self.lua.setToolTip("What Copy Lua copies: paste it into your mod's port.define{...}")
         game = kit.Section(
             "How this reaches the game", tip="Moves live in your mod's Lua, not in the manifest"
         )
@@ -433,7 +433,7 @@ class ActionsPanel(kit.Panel):
             else sum(move_def.pair is not None for move_def in manifest.moves.values())
         )
         self.workspace.message = (
-            f"copied {count} moves as Lua: paste them into your mod's P.define{{…}}"
+            f"copied {count} moves as Lua: paste them into your mod's port.define{{...}}"
         )
 
     # ---- sync -------------------------------------------------------------------------- #
