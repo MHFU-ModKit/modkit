@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* mhfu.move_* bindings over the move player (src/core/move.cpp), and mhfu.em_move, the own move
- * registry's, which takes the same spec; declared in lua/meta/mhfu.d.lua. */
+/* mhfu.move_* bindings over the move player (src/move.cpp), and mhfu.em_move, the own move
+ * registry's, which takes the same spec; declared in meta/monster-ai.d.lua. */
 #include "mhfu/em_vhook.h"
 #include "mhfu/memory.h"
 #include "mhfu/move.h"
@@ -26,7 +26,7 @@ static int list_at(lua_State *L, int table, int position, int fallback)
     return value;
 }
 
-/* the move spec (lua/meta/mhfu.d.lua mhfu.Move), the one parser of it */
+/* the move spec (meta/monster-ai.d.lua mhfu.Move), the one parser of it */
 static void spec_of(lua_State *L, int table, mhfu_move_t *move)
 {
     mhfu_move_init_spec(move, (uint16_t)opt_field(L, table, "entry", 0));

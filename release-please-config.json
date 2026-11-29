@@ -20,7 +20,6 @@
         ],
         "depends": [
           "mhfu",
-          "mhfu-port",
           "monster-ai",
           "village-npc",
           "port-runtime"
@@ -31,6 +30,12 @@
       "component": "monster-ai",
       "release-type": "simple",
       "x-modkit": {
+        "api": [
+          "lua"
+        ],
+        "lua": [
+          "framework/modules/monster-ai/meta"
+        ],
         "depends": [
           "framework",
           "mhfu",

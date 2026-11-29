@@ -41,10 +41,10 @@ class Ctx(ctypes.Structure):
 @pytest.fixture(scope="module")
 def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib = host_lib(
-        "src/core/monster_events.cpp",
-        "src/core/move.cpp",
+        "modules/monster-ai/src/monster_events.cpp",
+        "modules/monster-ai/src/move.cpp",
         "src/core/steer.cpp",
-        "tests/move_host.cpp",
+        "modules/monster-ai/tests/move_host.cpp",
     )
     lib.host_mem.restype = ctypes.c_void_p
     lib.host_set.argtypes = [ctypes.c_int, ctypes.c_float]

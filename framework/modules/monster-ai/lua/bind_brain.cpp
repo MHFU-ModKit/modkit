@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* mhfu.brain_* bindings over the memory-stick AI scripts (src/core/brain.cpp); declared in
- * lua/meta/mhfu.d.lua. */
+/* mhfu.brain_* bindings over the memory-stick AI scripts (src/brain.cpp); declared in
+ * meta/monster-ai.d.lua. */
 #include "mhfu/brain.h"
 #include "addresses.gen.h"
 #include "lua_host.h"

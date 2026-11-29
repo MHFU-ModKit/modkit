@@ -13,8 +13,19 @@ from pathlib import Path
 import pytest
 from mhfu import addresses
 
-FRAMEWORK = Path(__file__).parents[1]
-SOURCES = ("em_vhook.cpp", "move.cpp", "steer.cpp")
+FRAMEWORK = Path(__file__).parents[3]
+MODULE = Path(__file__).parents[1]
+SOURCES = (
+    MODULE / "src" / "em_vhook.cpp",
+    MODULE / "src" / "move.cpp",
+    FRAMEWORK / "src" / "core" / "steer.cpp",
+)
+INCLUDES = (
+    FRAMEWORK / "include",
+    FRAMEWORK / "src" / "core",
+    MODULE / "include",
+    MODULE / "src",
+)
 
 
 @pytest.mark.parametrize(
@@ -43,7 +54,7 @@ def test_a_raised_capacity_agrees_with_the_c_structs(
     for src in SOURCES:
         subprocess.run(
             [compiler, "-std=gnu++17", "-fsyntax-only", "-Wall", "-Werror", "-DMHFU_HOST"]
-            + [f"-I{FRAMEWORK / 'include'}", f"-I{FRAMEWORK / 'src' / 'core'}", f"-I{tmp_path}"]
-            + [str(FRAMEWORK / "src" / "core" / src)],
+            + [f"-I{include_dir}" for include_dir in (*INCLUDES, tmp_path)]
+            + [str(src)],
             check=True,
         )

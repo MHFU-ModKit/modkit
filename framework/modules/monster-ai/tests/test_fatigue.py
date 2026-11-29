@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The fatigue helper's arithmetic and state machine (src/core/fatigue_logic.h) on the host. The
+"""The fatigue helper's arithmetic and state machine (src/fatigue_logic.h) on the host. The
 brain's use of it, against a game, is in test_em_brain.py."""
 
 import ctypes
@@ -17,7 +17,7 @@ GAUGE_MAX = 120000  # em75's gauge A
 
 @pytest.fixture(scope="module")
 def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
-    lib = host_lib("tests/fatigue_host.cpp")
+    lib = host_lib("modules/monster-ai/tests/fatigue_host.cpp")
     i32, u32, vp = ctypes.c_int32, ctypes.c_uint32, ctypes.c_void_p
     lib.fat_host_low.restype = i32
     lib.fat_host_low.argtypes = [i32]

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* The charge helper's pure parts (src/core/charge_logic.h) for the host test, through ctypes. */
+/* The charge helper's pure parts (src/charge_logic.h) for the host test, through ctypes. */
 #include "charge_logic.h"
 
 extern "C" {

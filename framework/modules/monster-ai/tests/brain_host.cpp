@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
-/* brain.cpp's pure parts (src/core/brain_logic.h) for the host test, through ctypes. */
+/* brain.cpp's pure parts (src/brain_logic.h) for the host test, through ctypes. */
 #include "brain_logic.h"
 
 extern "C" {

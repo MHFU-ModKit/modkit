@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The charge helper's arithmetic and state machine (src/core/charge_logic.h) on the host. The
+"""The charge helper's arithmetic and state machine (src/charge_logic.h) on the host. The
 brain's use of it, against a game, is in test_em_brain.py; the query stub's, in
 test_em_vhook_stubs.py."""
 
@@ -21,7 +21,7 @@ PAIR_KO = (11 << 8) | 0
 
 @pytest.fixture(scope="module")
 def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
-    lib = host_lib("tests/charge_host.cpp")
+    lib = host_lib("modules/monster-ai/tests/charge_host.cpp")
     u32, vp = ctypes.c_uint32, ctypes.c_void_p
     lib.chg_host_check.restype = ctypes.c_char_p
     lib.chg_host_check.argtypes = [vp]
