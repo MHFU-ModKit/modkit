@@ -239,7 +239,7 @@ def test_the_zinogres_curves_give_the_numbers_the_donor_walks(mhp3rd_data: Path)
     """The somersault's three curves, read from the overlay, at the cursors the research took
     them at (units a frame at a step of 2): the first rows of its table."""
     from mhfu.files import Extracted
-    from mhfu_port.brain.p3 import Species
+    from mhfu_port.p3species import Species
 
     extracted = Extracted.find(mhp3rd_data)
     found = Species.read(extracted).slots[40][0]

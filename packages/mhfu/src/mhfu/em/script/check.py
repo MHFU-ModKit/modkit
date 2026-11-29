@@ -53,6 +53,11 @@ class Finding:
     item: str | None = None
     """The routine or list it is in."""
 
+    def line(self) -> str:
+        """The finding as one line: `warning P3_X item: text`."""
+        where = f" {self.item}" if self.item else ""
+        return f"{self.level:7} {self.code}{where}: {self.text}"
+
 
 def _reader(img: asm.Image) -> Reader:
     """The image's bytes at their addresses; past them, the byte a scan stops on."""

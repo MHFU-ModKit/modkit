@@ -19,9 +19,9 @@ from mhfu_port import build as builds
 from mhfu_port.brain import charge, fatigue, own, p3, p3ops, splice
 from mhfu_port.build import build as build_port
 from mhfu_port.cli import main
-from mhfu_port.cli.build import modules
 from mhfu_port.cli.splice import routines
 from mhfu_port.data import Data
+from mhfu_port.lua_modules import write
 from mhfu_port.model import ANIMATION, SKELETON
 from mhp_formats import fu
 from mhp_formats.pac import Pac
@@ -801,7 +801,7 @@ def module_text(zinogre, data, tmp_path_factory):
     where = tmp_path_factory.mktemp("zinogre")
     port_manifest = zinogre.manifest  # built as the CLI does: after its own moves are derived
     built = build_port(port_manifest, data)
-    modules(port_manifest, built, where, data)
+    write(port_manifest, built, where, data)
     return (where / moves.module_name(port_manifest)).read_text(), built
 
 

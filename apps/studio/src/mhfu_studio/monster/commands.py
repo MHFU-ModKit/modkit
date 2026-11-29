@@ -413,13 +413,11 @@ def _host(args: argparse.Namespace, manifest: Manifest) -> Host | None:
 def _expanded(args: argparse.Namespace, manifest: Manifest) -> tuple[Manifest, str]:
     """`runtime.expanded`: a port with a `[brain]` also ships the spare attack records its own
     moves play; what the derivation says about them goes to stderr."""
-    from mhfu_port.cli import finding_line
-
     from mhfu_studio.monster import runtime
 
     def say(finding: Finding) -> None:
         if finding.level != "info" or finding.code == "P3_OWN_SPARE":
-            print(finding_line(finding), file=sys.stderr)
+            print(finding.line(), file=sys.stderr)
 
     return runtime.expanded(manifest, lambda: _games(args), report=say)
 

@@ -36,7 +36,7 @@ from rabbitizer import InstrId
 from .. import moves
 from ..data import Data
 from ..manifest import Brain, Manifest, ManifestError
-from . import p3
+from ..p3species import GAME_TASK, Species
 from .own import Report
 
 Pair = tuple[int, int]
@@ -165,7 +165,7 @@ def _charge(code: Code, start: int) -> int | None:
 
 def reaction_costs(p3rd: Extracted) -> dict[int, int]:
     """The stamina a reaction costs, by sub: each case of `REACTION_COST`'s jump table."""
-    task = p3rd.overlay(p3.GAME_TASK)
+    task = p3rd.overlay(GAME_TASK)
     code = Code(task, task.text)
     handler = code.function(REACTION_COST)
     table = next(
@@ -183,7 +183,7 @@ def reaction_costs(p3rd: Extracted) -> dict[int, int]:
 
 def stamina_max(p3rd: Extracted) -> int:
     """The maximum `STAMINA_RESET` gives a new monster."""
-    task = p3rd.overlay(p3.GAME_TASK)
+    task = p3rd.overlay(GAME_TASK)
     code = Code(task, task.text)
     for ins in code.span(code.function(STAMINA_RESET)):
         if ins.uniqueId == InstrId.cpu_sh and ins.getProcessedImmediate() == STAMINA_MAX_AT:
@@ -202,7 +202,7 @@ def _starts(row: tuple[int, int, int, int, int]) -> tuple[tuple[int, int], bool]
 
 def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> Donor:
     """The fatigue row of `monster`'s overlay `slot`; ValueError where the species has none."""
-    found = p3.Species.read(p3rd).slots.get(monster, ())
+    found = Species.read(p3rd).slots.get(monster, ())
     if slot >= len(found):
         raise ValueError(f"monster {monster} has {len(found)} slots, not {slot + 1}")
     ovl = p3rd.overlay(found[slot].file)

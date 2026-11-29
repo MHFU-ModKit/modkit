@@ -10,16 +10,8 @@ import sys
 from importlib import import_module
 from typing import TYPE_CHECKING, TypeAlias
 
-from mhfu.em.script.check import Finding
-
 if TYPE_CHECKING:
     Subparsers: TypeAlias = argparse._SubParsersAction[argparse.ArgumentParser]
-
-
-def finding_line(finding: Finding) -> str:
-    """A finding as one line: `warning P3_X item: text`."""
-    where = f" {finding.item}" if finding.item else ""
-    return f"{finding.level:7} {finding.code}{where}: {finding.text}"
 
 
 def parser() -> argparse.ArgumentParser:

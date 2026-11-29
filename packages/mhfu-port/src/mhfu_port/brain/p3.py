@@ -25,18 +25,12 @@ from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from mhfu.files import ENGINE_SKEW, Extracted
+from mhfu.files import Extracted
 from mhfu.overlay import Overlay
 
+from ..p3species import IDS, Species
 from .p3ops import CASE, CLOSE, ENDS, LISTS, OPEN, OPS, P3Op
 
-GAME_TASK = 99
-"""MHP3rd's game_task.ovl, by extracted file id: the species table, and the lengths."""
-SPECIES_TABLE = 0x09D78C04  # noaddr: MHP3rd game_task
-IDS = range(1, 75)
-"""The monster ids with a row in the species table; the records follow its last row."""
-RESIDENT = 0xFFFF
-"""The engine file id of a descriptor that sits in game_task."""
 DESCRIPTOR_WORDS = 24
 """Words of a descriptor read for pointers into the script data."""
 TABLE_AT = 0x14
@@ -48,43 +42,6 @@ Each slot of those ids has one."""
 UNKNOWN = "unknown opcode"
 CUT = "runs into the next item"
 NESTING = "marker outside its block"
-
-
-@dataclass(frozen=True)
-class Slot:
-    addr: int
-    """The species descriptor's address."""
-    file: int
-    """The extracted file of the overlay that holds it."""
-
-
-@dataclass(frozen=True)
-class Species:
-    """The species table: each monster id's descriptors, one per overlay slot (m0, m1, ...)."""
-
-    slots: Mapping[int, tuple[Slot, ...]]
-
-    @classmethod
-    def read(cls, extracted: Extracted) -> Species:
-        game_task = extracted.overlay(GAME_TASK)
-        out: dict[int, tuple[Slot, ...]] = {}
-        for ident in IDS:
-            records, info = struct.unpack("<II", game_task.read(SPECIES_TABLE + 8 * ident, 8))
-            pairs = [
-                struct.unpack("<II", game_task.read(records + 8 * index, 8))
-                for index in range(info & 0xFF if records else 0)
-            ]
-            out[ident] = tuple(
-                Slot(addr, GAME_TASK if file == RESIDENT else file - ENGINE_SKEW)
-                for addr, file in pairs
-            )
-        return cls(out)
-
-    def descriptors(self, file: int) -> list[int]:
-        """Every descriptor in that overlay, of all ids: they share lists and items."""
-        return sorted(
-            {slot.addr for slots in self.slots.values() for slot in slots if slot.file == file}
-        )
 
 
 @dataclass(frozen=True)

@@ -51,6 +51,7 @@ from mhfu.em.script.opcodes import Shape
 from mhfu.overlay import Overlay
 
 from .. import manifest
+from ..p3species import GLOBAL_540
 from . import p3, p3ops
 
 Pair = manifest.Pair
@@ -69,8 +70,6 @@ WHEN = ("if_target_state", "if_tired", "if_stamina_low", "if_target_set")
 SIDE = (0, 127)
 """The arc `if_target_in_arc` tests for `if_target_side`: the target's bearing minus the facing in
 0 to 127/256 of a turn, MHP3rd's bit 15 clear (its upper bound is the byte below the half)."""
-GLOBAL_540 = 2
-"""The one value of the word `switch_global_540` reads that the donors' scripts test for."""
 HP_SHIFT = 1
 """MHP3rd's `switch_hp` case matches an HP percent at or below it, MHFU's below it (both compare
 the truncated integer percent), so each case moves up by one."""

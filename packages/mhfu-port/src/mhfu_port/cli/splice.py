@@ -19,7 +19,6 @@ from mhfu.em.script.check import Finding
 
 from .. import data, manifest, moves
 from ..brain import charge, fatigue, own, p3, splice
-from . import finding_line
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -79,7 +78,7 @@ def run(args: argparse.Namespace) -> int:
     )
     print(summary(spliced, built, findings, stamina, charging))
     for finding in findings:
-        print(finding_line(finding))
+        print(finding.line())
     ok = not any(finding.level == "error" for finding in findings)
     if args.source:
         print("\n".join(routines(built)))

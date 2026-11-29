@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from mhfu_port import layout, manifest, motion, moves, slots
 from mhfu_port.brain.splice import Spliced
 from mhfu_port.cli import main
-from mhfu_port.cli.build import modules
 from mhfu_port.cli.own import describe
 from mhfu_port.cli.splice import summary
+from mhfu_port.lua_modules import write
 
 PORTS = Path(__file__).parents[3] / "ports"
 TEXT = """
@@ -120,7 +120,7 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
         port_manifest, donor, slots.anim_of(data.mhfu.read(port_manifest.port.host_frame))
     )
     seen: list = []
-    modules(port_manifest, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
+    write(port_manifest, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
     text = (tmp_path / moves.module_name(port_manifest)).read_text()
     entry = placed.ids[59]
     assert f'p3_7_14_a0 = {{ entry = {entry}, slot = 10, clip = "p3_59"' in text

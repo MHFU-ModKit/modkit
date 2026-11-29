@@ -53,10 +53,9 @@ from mhfu.overlay import Overlay
 from rabbitizer import InstrId, Instruction
 
 from . import motion, p3motion, p3moveset
-from .brain.p3 import Species
-from .brain.splice import GLOBAL_540
 from .p3motion import Lunge, Motion, Pose, Spread
 from .p3moveset import Moveset, Pair, Pairs
+from .p3species import GLOBAL_540, Species
 from .travel import KEY_STEP
 
 DESCRIPTOR_HITS = 0xA4

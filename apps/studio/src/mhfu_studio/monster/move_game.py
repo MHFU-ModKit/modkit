@@ -25,13 +25,13 @@ def deploy(manifest: Manifest, games: Data, mods: Path) -> tuple[list[Path], int
     """`manifest` built as it is, its modules written into `mods/lib` where they changed, and
     `mhfu_port.lua` kept in step: what was written, and the build of the moves module now on the
     stick, the one the port must run. The game re-runs a changed module."""
+    from mhfu_port import lua_modules  # the writer `mhfu-port inject` uses
     from mhfu_port.brain import own
-    from mhfu_port.cli.build import modules  # the writer `mhfu-port inject` uses
 
     manifest = own.expanded(
         manifest, games
     )  # the lifted copies of its jumps are clips of the build
-    out = modules(manifest, build.build(manifest, games), mods / layout.LIB, games)
+    out = lua_modules.write(manifest, build.build(manifest, games), mods / layout.LIB, games)
     lib = runtime.sync_library(mods, runtime.library())
     text = (mods / layout.LIB / moves.module_name(manifest)).read_text(encoding="utf-8")
     return (out if lib is None else [*out, lib]), moves.build_of(text)
