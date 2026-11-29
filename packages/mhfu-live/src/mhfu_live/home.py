@@ -71,19 +71,6 @@ def _require(session: Session) -> None:
         raise NotInHome("not in the player's house")
 
 
-def _wait_for_room(session: Session, inside: bool, timeout: float) -> bool:
-    def there() -> bool:
-        return in_home(session) == inside
-
-    try:
-        session.wait(
-            lambda: there() and session.holds(there, 0.6, poll=0.3), timeout, "the room", poll=0.4
-        )
-    except TimeoutError:
-        return False
-    return True
-
-
 def enter(session: Session, timeout: float = 60.0, attempts: int = 6) -> bool:
     """Walk to the house door in the village and go in; True once inside."""
     dialog.dismiss(session)
@@ -92,7 +79,7 @@ def enter(session: Session, timeout: float = 60.0, attempts: int = 6) -> bool:
         nav.walk_to(session, *DOOR_XZ, tolerance=60, timeout=15.0)
         nav.creep_to(session, *DOOR_XZ, seconds=6)
         session.press("square", 8)
-        if _wait_for_room(session, True, timeout / attempts + 8):
+        if nav.wait_for_room(session, lambda: in_home(session), True, timeout / attempts + 8):
             return True
         nudge = 60 if attempt % 2 else -60
         nav.walk_to(session, DOOR_XZ[0] + nudge, DOOR_XZ[1] + nudge, tolerance=45, timeout=12.0)
@@ -107,7 +94,7 @@ def leave(session: Session, timeout: float = 60.0, attempts: int = 6) -> bool:
         if not stand_at(session, "exit"):
             continue
         session.press("square", 8)
-        if _wait_for_room(session, False, timeout / attempts + 8):
+        if nav.wait_for_room(session, lambda: in_home(session), False, timeout / attempts + 8):
             return True
     return not in_home(session)
 
@@ -197,14 +184,10 @@ def at_save_point(session: Session) -> bool:
 def travel_to(session: Session, dest: str | int, attempts: int = 3) -> bool:
     """Fast-travel out of the house from its exit zone (`travel.DESTINATIONS`)."""
     _require(session)
-    last: Exception = NotInHome("could not reach the house's exit zone")
-    for _ in range(attempts):
-        if not stand_at(session, "exit"):
-            continue
-        try:
-            return travel.travel_to(session, dest)
-        except travel.DestinationUnavailable:
-            raise
-        except (RuntimeError, TimeoutError) as error:  # stopped short of the zone; come at it again
-            last = error
-    raise last
+    return travel.travel_from_zone(
+        session,
+        dest,
+        lambda: stand_at(session, "exit"),
+        NotInHome("could not reach the house's exit zone"),
+        attempts,
+    )

@@ -75,3 +75,47 @@ def test_no_arrival(live_session, fake):
     menu = Menu(fake)
     fake.on_press.append(lambda _: menu.went and fake.poke("3f", PLAYER_AT, 2360.0, 0.0, 1200.0))
     assert not travel.travel_to(live_session, "farm", timeout=5)
+
+
+class Stand:
+    """A stand step that counts its calls and reports `result`."""
+
+    def __init__(self, result):
+        self.calls, self.result = 0, result
+
+    def __call__(self):
+        self.calls += 1
+        return self.result
+
+
+def test_travel_from_zone_retries_a_short_stop(live_session, monkeypatch):
+    attempts = []
+
+    def travel_to(_, dest):
+        attempts.append(dest)
+        if len(attempts) < 3:
+            raise RuntimeError("short")
+        return True
+
+    monkeypatch.setattr(travel, "travel_to", travel_to)
+    stand = Stand(True)
+    assert travel.travel_from_zone(live_session, "farm", stand, RuntimeError("zone"))
+    assert stand.calls == 3
+
+
+def test_travel_from_zone_gives_up_after_its_attempts(live_session, monkeypatch):
+    def stops_short(_, dest):
+        raise TimeoutError("short")
+
+    monkeypatch.setattr(travel, "travel_to", stops_short)
+    stand = Stand(True)
+    with pytest.raises(TimeoutError, match="short"):
+        travel.travel_from_zone(live_session, "farm", stand, RuntimeError("zone"), attempts=2)
+    assert stand.calls == 2
+
+
+def test_travel_from_zone_raises_the_unreached_error(live_session):
+    stand = Stand(False)
+    with pytest.raises(RuntimeError, match="zone"):
+        travel.travel_from_zone(live_session, "farm", stand, RuntimeError("zone"))
+    assert stand.calls == 3
