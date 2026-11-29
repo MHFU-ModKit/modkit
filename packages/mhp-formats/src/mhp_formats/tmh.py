@@ -57,26 +57,31 @@ def _image_size(context: Any) -> int:
 
 
 _CLUT = Struct(
-    "size" / Rebuild(Int32ul, lambda c: 16 + len(c.data)),
+    "size" / Rebuild(Int32ul, lambda context: 16 + len(context.data)),
     Const(2, Int32ul),  # block tag: CLUT
     "mode" / OneOf(Int32ul, range(4)),
-    "entries" / Rebuild(Int32ul, lambda c: _entries(c.mode, c.data)),
+    "entries" / Rebuild(Int32ul, lambda context: _entries(context.mode, context.data)),
     "data" / Bytes(this.size - 16),
-    Check(lambda c: _whole_entries(c.mode, c.data) and c.entries == _entries(c.mode, c.data)),
+    Check(
+        lambda context: (
+            _whole_entries(context.mode, context.data)
+            and context.entries == _entries(context.mode, context.data)
+        )
+    ),
 )
 _IMAGE = Struct(
     "size" / Rebuild(Int32ul, _image_size),
     "reserved" / Int32ul,
     Const(1, Int32ul),  # 1 in every shipped image
-    "has_clut" / Rebuild(OneOf(Int32ul, (0, 1)), lambda c: int(c.clut is not None)),
-    "pixel_size" / Rebuild(Int32ul, lambda c: 16 + len(c.pixels)),
+    "has_clut" / Rebuild(OneOf(Int32ul, (0, 1)), lambda context: int(context.clut is not None)),
+    "pixel_size" / Rebuild(Int32ul, lambda context: 16 + len(context.pixels)),
     Const(1, Int32ul),  # block tag: pixels
     "mode" / OneOf(Int32ul, range(len(_BPP))),
     "width" / Int16ul,
     "height" / Int16ul,
     "pixels" / Bytes(this.pixel_size - 16),
     "clut" / If(this.has_clut == 1, _CLUT),
-    Check(lambda c: c.size == _image_size(c)),
+    Check(lambda context: context.size == _image_size(context)),
 )
 _BANK = Struct(
     Const(MAGIC),
@@ -303,9 +308,9 @@ def quantize(
 def _nearest(palette: list[Rgba], colour: Rgba) -> int:
     return min(
         range(len(palette)),
-        key=lambda i: sum(
+        key=lambda index: sum(
             (palette_channel - colour_channel) ** 2
-            for palette_channel, colour_channel in zip(palette[i], colour, strict=True)
+            for palette_channel, colour_channel in zip(palette[index], colour, strict=True)
         ),
     )
 
@@ -316,11 +321,11 @@ def _median_cut(weighted: list[tuple[Rgba, int]], colour_count: int) -> list[Rgb
     boxes = [weighted]
     while len(boxes) < colour_count:
         spreads = [_spread(box) if len(box) > 1 else (-1, 0) for box in boxes]
-        widest = max(range(len(boxes)), key=lambda i: spreads[i][0])
+        widest = max(range(len(boxes)), key=lambda index: spreads[index][0])
         if spreads[widest][0] < 0:
             break
         channel = spreads[widest][1]
-        box = sorted(boxes.pop(widest), key=lambda t: t[0][channel])
+        box = sorted(boxes.pop(widest), key=lambda entry: entry[0][channel])
         total, acc, cut = sum(count for _, count in box), 0, 1
         for index, (_, count) in enumerate(box):
             acc += count

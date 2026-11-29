@@ -30,7 +30,8 @@ class _MeshRecord(DataclassMixin):
 class Mesh(pmo.Mesh):
     scale: Vec3 = (1.0, 1.0, 1.0)
     """Multiplies the dequantised positions of the mesh's groups, in place of `Pmo.scale`."""
-    scale_w: float = 0.0
+    scale_fourth: float = 0.0
+    """The fourth float of the record's scale, kept for the round trip."""
     uv_offset: tuple[float, float] = (0.0, 0.0)
 
 
@@ -84,8 +85,8 @@ class Pmo(pmo.Pmo):
             raise ValueError("the geometry is inline")
         return self._layout()[1] + self.geometry_tail
 
-    def scale_of(self, g: int) -> Vec3:
-        mesh = self.mesh_of(g)
+    def scale_of(self, group_index: int) -> Vec3:
+        mesh = self.mesh_of(group_index)
         return mesh.scale if isinstance(mesh, Mesh) else self.scale
 
     @classmethod
@@ -96,7 +97,7 @@ class Pmo(pmo.Pmo):
             lighting=rec.lighting,
             blend=rec.blend,
             scale=(rec.scale[0], rec.scale[1], rec.scale[2]),
-            scale_w=rec.scale[3],
+            scale_fourth=rec.scale[3],
             uv_offset=(rec.uv_offset[0], rec.uv_offset[1]),
         )
         return mesh, rec.counts
@@ -105,7 +106,7 @@ class Pmo(pmo.Pmo):
         if not isinstance(mesh, Mesh):
             raise ValueError("an MHP3rd PMO takes p3rd.pmo.Mesh meshes")
         return _MeshRecord(
-            [*mesh.scale, mesh.scale_w],
+            [*mesh.scale, mesh.scale_fourth],
             list(mesh.uv_scale),
             list(mesh.uv_offset),
             mesh.lighting,

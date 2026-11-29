@@ -149,11 +149,11 @@ class Block:
         self.indices = []
         if keep_layout:
             self.commands = [
-                Command(Opcode.NOP) if command.op == Opcode.PRIM else command
+                Command(Opcode.NOP) if command.opcode == Opcode.PRIM else command
                 for command in self.commands
             ]
             return
-        self.commands = [command for command in self.commands if command.op != Opcode.PRIM]
+        self.commands = [command for command in self.commands if command.opcode != Opcode.PRIM]
         self.vertices = Vertices(self.vertices.vtype)
 
     def clear_prims(self, prims: Iterable[int]) -> int:
@@ -242,7 +242,7 @@ class Block:
             raise ValueError("the block draws without indices")
         spans, cursor = [], 0
         for command in self.commands:
-            if command.op == Opcode.PRIM:
+            if command.opcode == Opcode.PRIM:
                 spans.append((cursor, command.arg & 0xFFFF))
                 cursor += command.arg & 0xFFFF
         return spans
@@ -251,9 +251,9 @@ class Block:
         """Per primitive, its type plus 256 when FFACE 1 is in force."""
         face_order, out = 0, []
         for command in self.commands:
-            if command.op == Opcode.FFACE:
+            if command.opcode == Opcode.FFACE:
                 face_order = command.arg & 1
-            elif command.op == Opcode.PRIM:
+            elif command.opcode == Opcode.PRIM:
                 out.append(command.arg >> 16 & 7 | face_order << 8)
         return out
 
@@ -596,7 +596,7 @@ class Pmo:
     # views -----------------------------------------------------------------------------------
 
     def groups(self) -> list[Group]:
-        """Every group in table order; `g` below is a position here."""
+        """Every group in table order; `group_index` below is a position here."""
         return [group for mesh in self.meshes for group in mesh.groups]
 
     def mesh_of(self, group_index: int) -> Mesh:
@@ -885,7 +885,7 @@ def _unique_blocks(groups: list[Group]) -> list[Block]:
 def _read_block(mem: bytes, base: int, rec: _GroupRecord) -> Block:
     address = base + rec.list_offset
     display_list = DisplayList.from_bytes(mem, address)
-    vtypes = {command.arg for command in display_list.commands if command.op == Opcode.VTYPE}
+    vtypes = {command.arg for command in display_list.commands if command.opcode == Opcode.VTYPE}
     if len(vtypes) != 1:
         raise FormatError(f"the list at {rec.list_offset:#x} sets {len(vtypes)} vertex types")
     vtype = VertexType.from_word(vtypes.pop())
