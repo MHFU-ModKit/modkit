@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import struct
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,7 @@ from mhfu.names import Module
 from mhfu.names.decomp import Decomp, placeholder, reach
 from mhfu.names.demangle import demangle
 from mhfu.overlay import TEXT
-from mhfu.testing import overlay_image
+from mhfu.testing import overlay_image, words_text
 from modkit_testing import mips as asm
 
 JP_LOAD, EU_LOAD = 0x0010_0000, 0x0010_4C80
@@ -54,7 +53,7 @@ def test_placeholder():
 
 
 def _overlay(load, words, bss=0):
-    text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words, lead=0x40)
     return overlay_image("", text, load=load, bss=bss)
 
 

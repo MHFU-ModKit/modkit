@@ -6,7 +6,7 @@ import pytest
 from mhfu import files, reloc
 from mhfu.mips import Code
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import overlay_image
+from mhfu.testing import overlay_image, words_text
 from modkit_testing import mips as asm
 
 LOAD = 0x0012_0180
@@ -35,7 +35,7 @@ def overlay():
         asm.RET,  # 14
         asm.NOP,
     ]
-    text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words, lead=0x40)
     data = struct.pack("<4I", data_at + 12, OUTSIDE, 7, CODE)  # the last word: a ctor list
     ctors = (data_at + 12, data_at + 16)
     return overlay_image("em99.ovl", text, data, load=LOAD, bss=0x10, ctors=ctors)

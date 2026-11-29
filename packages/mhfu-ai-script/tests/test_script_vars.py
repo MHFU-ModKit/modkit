@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
-import struct
 
 import mhfu_ai_script as script
 import pytest
@@ -9,7 +8,7 @@ from mhfu import addresses
 from mhfu.cli import main
 from mhfu.files import EM_SPECIES
 from mhfu.overlay import Overlay
-from mhfu.testing import overlay_image
+from mhfu.testing import overlay_image, words_text
 from mhfu_ai_script import brainfile, edit, ir, vars
 from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_ai_script.vars import Kind
@@ -34,7 +33,7 @@ def word(opcode: int, offset: int) -> int:
 
 
 def overlay(*words: int) -> Overlay:
-    text = struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words)
     return overlay_image("em75.ovl", text, load=LOAD)
 
 

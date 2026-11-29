@@ -9,7 +9,7 @@ import struct
 import pytest
 from mhfu import files, reloc
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import overlay_image
+from mhfu.testing import overlay_image, words_text
 from modkit_testing import mips as asm
 
 LOAD = 0x0012_0180
@@ -53,7 +53,7 @@ def python(overlay: Overlay, delta: int) -> bytes | None:
 
 
 def build(words: list[int], data: list[int], bss: int, ctors=(0, 0), padding=0) -> bytes:
-    text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words, lead=0x40)
     raw = struct.pack(f"<{len(data)}I", *data)
     return overlay_image("", text, raw, load=LOAD, bss=bss, ctors=ctors, tail=bytes(padding)).file
 

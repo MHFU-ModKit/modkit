@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import struct
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -57,6 +57,11 @@ def overlay_image(
     """
     header = HEADER.pack(MAGIC, overlay_id, load, len(text), len(data), bss, *ctors)
     return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data + tail, name)
+
+
+def words_text(words: Sequence[int], *, lead: int = 0) -> bytes:
+    """`words` as little-endian code, after `lead` zero bytes (0x40 for an overlay's text)."""
+    return bytes(lead) + struct.pack(f"<{len(words)}I", *words)
 
 
 def bare_overlay(name: str, load: int = LOAD) -> Overlay:

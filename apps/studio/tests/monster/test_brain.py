@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import re
-import struct
 import threading
 import time
 from collections.abc import Callable
@@ -16,7 +15,7 @@ import pytest
 from mhfu import files
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
-from mhfu.testing import overlay_image, write_game
+from mhfu.testing import overlay_image, words_text, write_game
 from mhfu_ai_script import build, edit, ir, source
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
@@ -312,7 +311,7 @@ def test_the_history_is_bounded() -> None:
 def em_file(root: Path, species_: int, *offsets: int) -> Path:
     """`root`'s em overlay of `species_`: one `sb $zero, offset($s0)` per offset."""
     words = [SB_OPCODE << 26 | 16 << 21 | offset for offset in offsets] or [0]
-    text = struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words)
     write_game(root, {files.em_overlay(species_): overlay_image("", text)})
     return Extracted(root).path(files.em_overlay(species_))
 

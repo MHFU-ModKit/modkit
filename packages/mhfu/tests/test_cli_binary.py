@@ -7,7 +7,7 @@ from mhfu import addresses, files, reloc
 from mhfu.cli import main
 from mhfu.mips import Code
 from mhfu.overlay import TEXT
-from mhfu.testing import overlay_image, write_game
+from mhfu.testing import overlay_image, words_text, write_game
 from modkit_testing import mips as asm
 
 LOAD = 0x0012_0180
@@ -28,7 +28,7 @@ def extracted(tmp_path):
         asm.RET,  # CALLEE
         asm.NOP,
     ]
-    text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words, lead=0x40)
     data = struct.pack("<2I", CALLEE, 7)
     ovl = overlay_image("", text, data, load=LOAD, ctors=(DATA, DATA))
     root = write_game(tmp_path, {files.em_overlay(75): ovl})
