@@ -11,11 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from mhfu.em.script import build, edit, ir
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script.check import Finding
-from mhfu.em.script.editset import Anchor, EditSet, Insert, set_args
-from mhfu.em.script.graph import (
+from mhfu.files import Extracted
+from mhfu_ai_script import build, edit, ir
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script.check import Finding
+from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
+from mhfu_ai_script.graph import (
     ENTRY,
     ROOT,
     EdgeKind,
@@ -25,8 +26,7 @@ from mhfu.em.script.graph import (
     head_key,
     join_id,
 )
-from mhfu.em.script.opcodes import FIRST_DEEP, LISTS
-from mhfu.files import Extracted
+from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS
 from mhfu_studio.monster import brain, brain_graph
 from mhfu_studio.monster.brain_graph import IN, OUT, Scene
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """A move's travel curve and code turn as the game holds them, so that what a port's moves module
-writes and what `mhfu.live.moves` puts in the game agree. Travel is cumulative (x, z) every `STEP`
+writes and what `mhfu_live.moves` puts in the game agree. Travel is cumulative (x, z) every `STEP`
 clip frames in 16-bit samples of `1 / SCALE` world units (struct TRAVEL_SAMPLE), and as
 `steer.travel` in that module, 8 hex digits a sample (x, then z). The code turn is the donor's
 entity-yaw curve: cumulative YAW units every `STEP` clip frames from the move's start, a signed 16

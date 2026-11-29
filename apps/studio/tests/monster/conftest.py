@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 from mhfu.em import intel
 from mhfu.em.intel import HostSummary, SpeciesIntel
-from mhfu.em.script import ir
-from mhfu.em.script.opcodes import BY_NAME
 from mhfu.files import Extracted
+from mhfu_ai_script import ir
+from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_port import behaviour, build, manifest, mesh
 from mhfu_port.data import Data
 from mhfu_port.manifest import Manifest

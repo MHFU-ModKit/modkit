@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from mhfu import addresses
-from mhfu.live.brain import RAGE_OFF, RAGE_ON
+from mhfu_live.brain import RAGE_OFF, RAGE_ON
 from mhfu_port import behaviour as model
 from mhfu_port.behaviour import Block
 from mhfu_port.manifest import Move

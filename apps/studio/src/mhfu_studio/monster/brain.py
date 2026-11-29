@@ -24,22 +24,22 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache, cached_property, lru_cache
 
+import mhfu_ai_script as script
 from mhfu import files, stage
-from mhfu.em import script
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import ir, source
-from mhfu.em.script import vars as script_vars
-from mhfu.em.script.brainfile import BrainFile
-from mhfu.em.script.budget import LIMIT as RUN_LIMIT
-from mhfu.em.script.budget import Budget
-from mhfu.em.script.graph import ENTRY, join_id
-from mhfu.em.script.opcodes import BY_NAME
-from mhfu.em.script.source import Line
-from mhfu.em.script.vars import var_of as var_of  # the panels import it from here
 from mhfu.files import Extracted
 from mhfu.memory import Space
 from mhfu.overlay import Overlay
 from mhfu.structs import Species
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import ir, source
+from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.brainfile import BrainFile
+from mhfu_ai_script.budget import LIMIT as RUN_LIMIT
+from mhfu_ai_script.budget import Budget
+from mhfu_ai_script.graph import ENTRY, join_id
+from mhfu_ai_script.opcodes import BY_NAME
+from mhfu_ai_script.source import Line
+from mhfu_ai_script.vars import var_of as var_of  # the panels import it from here
 
 
 def budget_text(budget: Budget) -> str:

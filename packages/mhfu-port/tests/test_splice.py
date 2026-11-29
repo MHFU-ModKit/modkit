@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 from mhfu import addresses
-from mhfu.em.script import brainfile, budget, build, edit, ir, opcodes, source
-from mhfu.em.script import vars as script_vars
-from mhfu.em.script.editset import Anchor
+from mhfu_ai_script import brainfile, budget, build, edit, ir, opcodes, source
+from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.editset import Anchor
 from mhfu_port import manifest
 from mhfu_port.brain import p3, p3ops, splice
 from mhfu_port.cli import main

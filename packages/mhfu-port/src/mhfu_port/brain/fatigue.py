@@ -28,9 +28,9 @@ from typing import Any
 
 from mhfu import addresses
 from mhfu.em.moveset import Moveset
-from mhfu.em.script.check import Finding
 from mhfu.files import Extracted
 from mhfu.mips import Code, Gpr, Register
+from mhfu_ai_script.check import Finding
 from rabbitizer import InstrId
 
 from .. import moves

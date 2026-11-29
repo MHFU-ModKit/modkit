@@ -13,10 +13,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from . import files
+from . import addresses, files
 from .cli import main
 from .overlay import HEADER, MAGIC, TEXT, Overlay
 
+RAM_BASE = addresses.RAM.start + 0x80_0000
+"""Start of user memory; the kernel partition below it is never read."""
+RAM_SIZE = 0x180_0000
 LOAD = 0x0010_0000
 """Where the synthetic overlays load unless told otherwise (every em overlay shares one)."""
 RETURN_AND_NOP = struct.pack("<2I", 0x03E0_0008, 0)

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 from mhfu import addresses
-from mhfu.em.script import brainfile, build, draw, edit, ir
-from mhfu.em.script import vars as script_vars
-from mhfu.em.script.budget import LIMIT
+from mhfu_ai_script import brainfile, build, draw, edit, ir
+from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.budget import LIMIT
 from mhfu_port import behaviour, fk, manifest, moves, sequence
 from mhfu_port import build as builds
 from mhfu_port.brain import charge, fatigue, own, p3, p3ops, splice

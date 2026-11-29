@@ -4,7 +4,7 @@ One TOML file per big-monster em overlay, `emNN.toml` (`em75.toml`, `em01.toml`)
 native AI scripts of the species rows the overlay serves, as data. A file holds only what differs
 from the game's own script, never the script, so it carries no game data; an empty one builds the
 game's bytes again. The format is [`docs/formats/brain_file.md`](../docs/formats/brain_file.md),
-read and written by `mhfu.em.script.brainfile`.
+read and written by `mhfu_ai_script.brainfile`.
 
 | File | Species |
 |---|---|

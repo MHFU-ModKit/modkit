@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 import pytest
 from mhfu import addresses
-from mhfu.live import monster_events
+from mhfu_live import monster_events
 
 BASE = 0x09000000  # move_host.cpp's memory; noaddr
 ENT = BASE + 0x1000

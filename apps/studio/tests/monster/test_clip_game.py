@@ -4,8 +4,8 @@ from contextlib import nullcontext
 
 import pytest
 from mhfu import addresses
-from mhfu.live import clips
 from mhfu.memory import Image, Space
+from mhfu_live import clips
 from mhfu_studio.monster import clip_game
 from mhfu_studio.monster.workspace import MonsterWorkspace
 
@@ -55,7 +55,7 @@ def played(entry: int, dispatched: bool = True) -> clips.Played:
 
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
-    """What `mhfu.live.clips` was asked to play and release, by entry and slot."""
+    """What `mhfu_live.clips` was asked to play and release, by entry and slot."""
     seen: list[tuple[str, int]] = []
 
     def play(live: Live, entry: int, *, slot: int, link: object) -> clips.Played:

@@ -1,0 +1,1430 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+import hashlib
+import time
+
+import mhfu_ai_script as script
+import pytest
+from mhfu.files import EM_SPECIES
+from mhfu_ai_script import asm, check, edit, editset, ir, lift
+from mhfu_ai_script.edit import EditError
+from mhfu_ai_script.editset import (
+    Anchor,
+    DocError,
+    EditSet,
+    Insert,
+    ListEdit,
+    apply,
+    equal,
+    revert_insert,
+    revert_node,
+    revert_routine,
+    set_args,
+    set_arms,
+)
+
+BASE = 0x0010_0000
+
+
+# ---- a native program by hand
+
+
+def enter(main, sub):
+    return edit.insn("enter", main, sub, 0)
+
+
+def native(program):
+    """Give a program the addresses, tails and ids a lift has: `{row}:{pc:08X}`."""
+    for position, node in enumerate(program.nodes()):
+        node.id = f"t{position}"
+    img = asm.assemble(program)
+    order = sorted(img.items.values())
+    for routine in program.routines():
+        off, size = img.items[routine.name]
+        nxt = next((offset for offset, _ in order if offset > off), len(img.data))
+        routine.tail += bytes(nxt - off - size)
+    img = asm.assemble(program)
+    for item in program.items:
+        if not isinstance(item, ir.Blob):
+            item.address = BASE + img.items[item.name][0]
+    for node in program.nodes():
+        node.pc = BASE + img.nodes[node.id][0]
+        if isinstance(node, ir.Block):
+            node.close = BASE + img.closes[node.id]
+    for node in program.nodes():
+        node.id = f"{program.row}:{node.pc:08X}"
+    program.end = BASE + len(img.data)
+    program.sha1 = hashlib.sha1(asm.assemble(program).data).hexdigest()
+    return program
+
+
+def world(row=1):
+    """Four routines and two headers that share the lists; if, random, switch and repeat."""
+    top = edit.if_("if_latch", then=[enter(0, 1)], else_=[enter(0, 2)])
+    pick = edit.random([(16, [enter(1, 0)]), (8, [enter(1, 1)])])
+    switch_node = edit.switch(
+        "switch_hp", cases=[(1, [enter(2, 0)]), (2, [enter(2, 1)])], default=[enter(2, 2)]
+    )
+    loop = edit.repeat(3, [enter(3, 0)])
+    fields = ["base_l", "call_l", *[None] * 13]
+    return native(
+        ir.Program(
+            row,
+            BASE,
+            [
+                ir.Routine("base_0", [top, edit.insn("call", 0), edit.insn("end", 0)]),
+                ir.Routine("base_1", [enter(5, 0), edit.insn("goto", 0)]),
+                ir.Routine("call_0", [pick, edit.insn("end", 1)]),
+                ir.Routine("call_1", [switch_node, loop, enter(6, 0), edit.insn("end", 1)]),
+                ir.Table("base_l", ["base_0", "base_1"]),
+                ir.Table("call_l", ["call_0", "call_1", None]),
+                ir.Header("h0", list(fields), tuple(range(5))),
+                ir.Header("h1", list(fields), tuple(range(5, 17))),
+            ],
+        )
+    )
+
+
+def ids(program, name):
+    """The ids of a routine's top-level nodes."""
+    return [node.id for node in program.item(name).body]
+
+
+def names(nodes):
+    return [node.opcode.name for node in nodes]
+
+
+def run(program, edit_set):
+    got = apply(program, edit_set)
+    assert got.findings == []
+    return got
+
+
+def same(want, have, offset_ids, base):
+    """A routine's tree and the one decoded from its bytes, ids mapped back by offset."""
+    assert len(want) == len(have)
+    for want_node, have_node in zip(want, have, strict=True):
+        assert (want_node.opcode, want_node.args) == (have_node.opcode, have_node.args)
+        assert offset_ids[have_node.pc - base] == want_node.id
+        if isinstance(want_node, ir.Block):
+            assert isinstance(have_node, ir.Block) and len(want_node.arms) == len(have_node.arms)
+            same(want_node.head, have_node.head, offset_ids, base)
+            for want_arm, have_arm in zip(want_node.arms, have_node.arms, strict=True):
+                assert (want_arm.sub, want_arm.args) == (
+                    have_arm.sub,
+                    have_arm.args,
+                ) and offset_ids[have_arm.pc - base] == want_arm.id
+                same(want_arm.body, have_arm.body, offset_ids, base)
+
+
+def roundtrip(got):
+    """The program assembles, checks clean and decodes to itself, every node by its id."""
+    assert got.ok
+    prog = got.program
+    img = asm.assemble(prog)
+    assert check.check(prog, img) == []
+    offset_ids = edit.ids_by_offset(img)
+    for routine in prog.routines():
+        same(routine.body, check.decoded(img, routine.name), offset_ids, img.base)
+    return img
+
+
+def shape(nodes):
+    """A tree as nested tuples of names and operands."""
+    return [
+        (node.opcode.name, sorted(node.args.items()))
+        if isinstance(node, ir.Insn)
+        else (
+            node.opcode.name,
+            sorted(node.args.items()),
+            shape(node.head),
+            [(arm.sub, sorted(arm.args.items()), shape(arm.body)) for arm in node.arms],
+        )
+        for node in nodes
+    ]
+
+
+def errors(got):
+    return [finding for finding in got.findings if finding.level == "error"]
+
+
+def test_world_is_native():
+    program = world()
+    assert check.check(program) == []
+    assert asm.assemble(program).data == asm.assemble(edit.resolve(program)).data
+    assert program.item("call_1").body[0].id.startswith("1:")
+
+
+# ---- the empty set, and what refuses
+
+
+def test_empty():
+    program = world()
+    got = apply(program, EditSet.from_lift(program))
+    assert got.program is program and got.findings == [] and got.touched == () and got.ok
+    assert asm.assemble(edit.resolve(got.program)).data == asm.assemble(program).data
+
+
+def test_build_refused():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.build = "0" * 40
+    edit_set.node(ids(program, "base_1")[0]).delete = True
+    got = apply(program, edit_set)
+    assert got.program is program and not got.ok
+    assert [(finding.level, finding.code) for finding in got.findings] == [("error", "DOC_BUILD")]
+    edit_set.build, edit_set.row = program.sha1, 2
+    assert [finding.code for finding in apply(program, edit_set).findings] == ["DOC_BUILD"]
+
+
+def test_names_and_notes_change_nothing():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.names["base_0"], edit_set.notes[ids(program, "base_0")[0]] = "Top", "the hub"
+    assert edit_set.is_empty() and apply(program, edit_set).program is program
+
+
+# ---- operands
+
+
+def test_args():
+    program = world()
+    nid = program.item("base_0").body[0].head[0].id
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, nid, main=3, sub=0)
+    got = run(program, edit_set)
+    node = got.program.item("base_0").body[0].head[0]
+    assert (node.id, node.pc, node.origin, node.args) == (
+        nid,
+        None,
+        nid,
+        {"main": 3, "sub": 0, "gate": 0},
+    )
+    img = roundtrip(got)
+    assert nid in img.nodes and got.touched == ("base_0",)
+    assert program.item("base_0").body[0].head[0].args["main"] == 0  # the lift is as it was
+
+
+def test_args_of_a_block_and_an_arm():
+    program = world()
+    loop = program.item("call_1").body[1]
+    pick = program.item("call_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, loop.id, count=5)
+    set_args(edit_set, program, pick.arms[0].id, weight=8)
+    set_args(edit_set, program, pick.arms[2].id, weight=16)
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert got.program.item("call_1").body[1].args == {"count": 5}
+    assert [arm.args["weight"] for arm in got.program.item("call_0").body[0].arms] == [8, 8, 16]
+
+
+def test_args_kind_changes_layout():
+    native_words = native(
+        ir.Program(
+            1, BASE, [ir.Routine("base_0", [edit.insn("set_target", 1, 2, 3), edit.insn("end", 0)])]
+        )
+    )
+    nid = native_words.item("base_0").body[0].id
+    edit_set = EditSet.from_lift(native_words)
+    set_args(edit_set, native_words, nid, kind=3, section=0x101)
+    assert edit_set.nodes[nid].args == {"kind": 3, "section": 0x101}  # a is the game's
+    got = run(native_words, edit_set)
+    assert got.program.item("base_0").body[0].args == {"kind": 3, "a": 2, "section": 0x101}
+    roundtrip(got)
+    set_args(edit_set, native_words, nid, kind=1)
+    assert edit_set.nodes == {}  # the stale section went with the layout
+
+
+def test_args_bad_operand():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    nid = ids(program, "base_1")[0]
+    edit_set.node(nid).args = {"volume": 3}
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.node, finding.item) for finding in got.findings] == [
+        ("DOC_CONFLICT", nid, "base_1")
+    ]
+    assert got.touched == () and got.program.item("base_1") is program.item("base_1")
+
+
+def test_args_wrong_total_is_the_checks():
+    program = world()
+    pick = program.item("call_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, pick.arms[0].id, weight=20)
+    got = run(program, edit_set)
+    assert [finding.code for finding in check.check(got.program)] == ["RANDOM_WEIGHTS"]
+
+
+# ---- arm order
+
+
+def test_arm_order():
+    program = world()
+    switch_node, pick = program.item("call_1").body[0], program.item("call_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    set_arms(
+        edit_set,
+        program,
+        switch_node.id,
+        [switch_node.arms[1].id, switch_node.arms[0].id, switch_node.arms[2].id],
+    )
+    set_arms(edit_set, program, pick.id, [arm.id for arm in reversed(pick.arms)])
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert [arm.args for arm in out.item("call_1").body[0].arms[:2]] == [{"case": 2}, {"case": 1}]
+    assert [arm.args["weight"] for arm in out.item("call_0").body[0].arms] == [8, 8, 16]
+    set_arms(
+        edit_set, program, pick.id, [arm.id for arm in pick.arms]
+    )  # the game's order is no edit
+    assert pick.id not in edit_set.nodes
+
+
+def test_arm_order_wrong():
+    program = world()
+    switch_node = program.item("call_1").body[0]
+    for order in (
+        [switch_node.arms[0].id],
+        [switch_node.arms[2].id, switch_node.arms[0].id, switch_node.arms[1].id],
+    ):
+        edit_set = EditSet.from_lift(program)
+        edit_set.node(switch_node.id).arms = order
+        assert [finding.code for finding in apply(program, edit_set).findings] == [
+            "DOC_CONFLICT"
+        ], order
+
+
+# ---- moves
+
+
+def test_move_beside():
+    program = world()
+    first_id, second_id, third_id = (node.id for node in program.item("base_0").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(second_id).move = Anchor("before", first_id)
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert ids(got.program, "base_0") == [second_id, first_id, third_id]
+    assert got.program.item("base_0").body[0].origin == second_id
+
+
+def test_move_into():
+    program = world()
+    top, call, _ = program.item("base_0").body
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(call.id).move = Anchor("into", top.arms[0].id)  # the else arm, at its end
+    edit_set.node(top.head[0].id).move = Anchor("into", "base_1", 0)
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert names(out.item("base_1").body) == ["enter", "enter", "goto"]
+    assert out.item("base_1").body[0].id == top.head[0].id
+    assert names(out.item("base_0").body[0].arms[0].body) == ["enter", "call"]
+    assert out.item("base_0").body[0].head == []
+
+
+def test_move_across_routines_and_into_head():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    loop = program.item("call_1").body[1]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(first_node.id).move = Anchor("into", loop.id, 0)
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert out.item("call_1").body[1].head[0].id == first_node.id
+    assert names(out.item("base_1").body) == ["goto"]
+    assert got.touched == ("base_1", "call_1")
+
+
+def test_move_a_block_whole():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).move = Anchor("into", "base_1", 0)
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert names(got.program.item("base_1").body) == ["if_latch", "enter", "goto"]
+    assert shape(got.program.item("base_1").body[:1]) == shape([top])
+    assert names(got.program.item("base_0").body) == ["call", "end"]
+
+
+def test_move_depends_on_move():
+    program = world()
+    first_id, second_id, third_id, fourth_id = (node.id for node in program.item("call_1").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(first_id).move = Anchor("after", second_id)  # b is moved first
+    edit_set.node(second_id).move = Anchor("after", third_id)
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert ids(got.program, "call_1") == [third_id, second_id, first_id, fourth_id]
+
+
+def test_move_cycle_and_inside():
+    program = world()
+    top, call, _ = program.item("base_0").body
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).move = Anchor("after", call.id)
+    edit_set.node(call.id).move = Anchor("after", top.id)
+    assert [finding.code for finding in apply(program, edit_set).findings] == ["DOC_CONFLICT"] * 2
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).move = Anchor("into", top.arms[0].id)
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.node) for finding in got.findings] == [("DOC_CONFLICT", top.id)]
+
+
+# ---- inserts
+
+
+def test_insert_beside_and_into():
+    program = world()
+    first_id, second_id, third_id = (node.id for node in program.item("base_0").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("before", first_id), [enter(7, 0)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", second_id), [enter(7, 1), enter(7, 2)])
+    edit_set.inserts["u3"] = Insert(Anchor("into", "base_1", 0), [enter(7, 3)])
+    edit_set.inserts["u4"] = Insert(
+        Anchor("into", program.item("call_1").body[1].id), [enter(7, 4)]
+    )
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert ids(out, "base_0") == ["u1.0", first_id, second_id, "u2.0", "u2.1", third_id]
+    assert out.item("base_1").body[0].id == "u3.0"
+    assert [node.id for node in out.item("call_1").body[1].head][-1] == "u4.0"
+    assert out.item("base_0").body[0].pc is None and out.item("base_0").body[0].origin is None
+
+
+def test_insert_block_ids_in_source_order():
+    program = world()
+    block = edit.if_("if_enraged", then=[enter(7, 0)], else_=[enter(7, 1), enter(7, 2)])
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("into", "call_0", 0), [block])
+    got = run(program, edit_set)
+    roundtrip(got)
+    blk = got.program.item("call_0").body[0]
+    got_ids = [blk.id, blk.head[0].id, blk.arms[0].id, *(node.id for node in blk.arms[0].body)]
+    assert got_ids == [f"u1.{index}" for index in range(5)]
+    assert block.id == "" and block.head[0].id == ""  # the edit set's nodes stay as they were
+
+
+def test_insert_in_an_insert_any_key_order():
+    program = world()
+    arm = program.item("base_0").body[0].id
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", "u2.1"), [enter(7, 2)])  # needs u2
+    edit_set.inserts["u2"] = Insert(Anchor("after", arm), [enter(7, 0), enter(7, 1)])
+    edit_set.inserts["u3"] = Insert(Anchor("before", "u1.0"), [enter(7, 3)])
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert ids(got.program, "base_0")[:5] == [arm, "u2.0", "u2.1", "u3.0", "u1.0"]
+
+
+def test_insert_same_anchor_later_key_is_closer():
+    program = world()
+    arm = program.item("base_0").body[0].id
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", arm), [enter(7, 1)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", arm), [enter(7, 2)])
+    edit_set.inserts["u10"] = Insert(Anchor("before", arm), [enter(7, 3)])
+    got = run(program, edit_set)
+    assert ids(got.program, "base_0")[:4] == ["u10.0", arm, "u2.0", "u1.0"]
+
+
+def test_insert_arms():
+    program = world()
+    pick, switch_node = program.item("call_0").body[0], program.item("call_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, pick.arms[2].id, weight=4)  # the empty last branch gives up 4
+    edit_set.inserts["u1"] = Insert(
+        Anchor("after", pick.arms[1].id), arm=ir.Arm(1, {"weight": 4}, [enter(1, 0)])
+    )
+    edit_set.inserts["u2"] = Insert(
+        Anchor("into", switch_node.id, 1), arm=ir.Arm(1, {"case": 5}, [enter(1, 1)])
+    )
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    arms = out.item("call_0").body[0].arms
+    assert [arm.args["weight"] for arm in arms] == [16, 8, 4, 4]
+    assert arms[2].id == "u1.0" and arms[2].body[0].id == "u1.1"
+    assert [arm.args.get("case") for arm in out.item("call_1").body[0].arms] == [1, 5, 2, None]
+
+
+def test_new_routine():
+    program = world()
+    arm = program.item("base_0").body[0].id
+    edit_set = EditSet.from_lift(program)
+    edit_set.routines["spin"] = [enter(2, 0), edit.insn("end", 1)]
+    edit_set.inserts["u1"] = Insert(Anchor("before", arm), [edit.insn("call", ir.Sym("spin"))])
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert out.item("call_l").slots == ["call_0", "call_1", None, "spin"]
+    assert out.item("base_0").body[0].args == {"routine": 3}
+    assert [node.id for node in out.item("spin").body] == ["spin.0", "spin.1"]
+    assert got.touched == ("base_0", "spin")
+    assert program.item("call_l").slots == [
+        "call_0",
+        "call_1",
+        None,
+    ]  # the lift's list is as it was
+
+
+def test_move_into_a_new_routine():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.routines["spin"] = [edit.insn("end", 1)]
+    edit_set.node(first_node.id).move = Anchor("into", "spin", 0)
+    edit_set.inserts["u1"] = Insert(
+        Anchor("into", "base_1", 0), [edit.insn("call", ir.Sym("spin"))]
+    )
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert names(got.program.item("spin").body) == ["enter", "end"]
+    assert got.program.item("spin").body[0].id == first_node.id
+    assert names(got.program.item("base_1").body) == ["call", "goto"]
+
+
+# ---- moves into new code
+
+
+def guard(program):
+    """A new `if_aware` before base_0's first node: u1.0 the block, u1.1 its enter, u1.2..."""
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    block = edit.if_("if_aware", then=[enter(7, 0)], else_=[enter(7, 1)])
+    edit_set.inserts["u1"] = Insert(Anchor("before", top.id), [block])
+    return edit_set
+
+
+def test_move_beside_and_into_inserted_code():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    for anchor, want in (
+        (Anchor("after", "u1.1"), ["enter", "enter"]),  # then: u1.1 e
+        (Anchor("before", "u1.1"), ["enter", "enter"]),
+        (Anchor("into", "u1.0", 0), ["enter", "enter"]),  # the head, first
+        (Anchor("into", "u1.0"), ["enter", "enter"]),
+    ):
+        edit_set = guard(program)
+        edit_set.node(first_node.id).move = anchor
+        got = run(program, edit_set)
+        roundtrip(got)
+        block = got.program.item("base_0").body[0]
+        assert names(block.head) == want and first_node.id in [node.id for node in block.head]
+        assert names(got.program.item("base_1").body) == ["goto"]
+        assert sorted(got.touched) == ["base_0", "base_1"]
+    edit_set = guard(program)
+    edit_set.node(first_node.id).move = Anchor("after", "u1.1")
+    assert [node.id for node in run(program, edit_set).program.item("base_0").body[0].head] == [
+        "u1.1",
+        first_node.id,
+    ]
+    edit_set.node(first_node.id).move = Anchor("into", "u1.2")  # the else arm, at its end
+    block = run(program, edit_set).program.item("base_0").body[0]
+    assert [node.id for node in block.arms[0].body] == ["u1.3", first_node.id]
+    edit_set.node(first_node.id).move = Anchor("into", "u1.0", 0)
+    assert [node.id for node in run(program, edit_set).program.item("base_0").body[0].head] == [
+        first_node.id,
+        "u1.1",
+    ]
+
+
+def test_move_a_block_into_inserted_code():
+    program = world()
+    pick = program.item("call_0").body[0]
+    edit_set = guard(program)
+    edit_set.node(pick.id).move = Anchor("into", "u1.2")
+    got = run(program, edit_set)
+    roundtrip(got)
+    inner = got.program.item("base_0").body[0].arms[0].body
+    assert [node.id for node in inner] == ["u1.3", pick.id]
+    assert shape(inner[1:]) == shape([pick])
+
+
+def test_inserts_sit_beside_a_node_that_moved():
+    program = world()
+    first_node, second_node = program.item("base_1").body
+    edit_set = guard(program)
+    edit_set.node(first_node.id).move = Anchor("after", "u1.1")
+    edit_set.inserts["u2"] = Insert(Anchor("after", first_node.id), [enter(7, 2)])
+    edit_set.inserts["u3"] = Insert(Anchor("before", first_node.id), [enter(7, 3)])
+    got = run(program, edit_set)
+    roundtrip(got)
+    head = got.program.item("base_0").body[0].head
+    assert [node.id for node in head] == ["u1.1", "u3.0", first_node.id, "u2.0"]
+    assert ids(got.program, "base_1") == [second_node.id]
+
+
+def test_moves_go_before_inserts_that_share_an_anchor():
+    program = world()
+    first_id, second_id, third_id = (node.id for node in program.item("base_0").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(third_id).move = Anchor("after", first_id)
+    edit_set.inserts["u1"] = Insert(Anchor("after", first_id), [enter(7, 0)])
+    got = run(program, edit_set)
+    assert ids(got.program, "base_0") == [first_id, "u1.0", third_id, second_id]
+
+
+def test_a_move_that_waits_still_goes_before_the_inserts():
+    program = world()
+    first_id, second_id, third_id, fourth_id = (node.id for node in program.item("call_1").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(first_id).move = Anchor("after", second_id)  # waits for b's move
+    edit_set.node(second_id).move = Anchor("after", third_id)
+    edit_set.inserts["u1"] = Insert(Anchor("after", second_id), [enter(7, 0)])  # waits for it too
+    got = run(program, edit_set)
+    assert ids(got.program, "call_1") == [third_id, second_id, "u1.0", first_id, fourth_id]
+
+
+def test_a_move_into_inserted_code_waits_for_a_move_it_hangs_on():
+    program = world()
+    top, call, end = program.item("base_0").body
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", call.id), [enter(7, 0)])
+    edit_set.node(call.id).move = Anchor("after", end.id)  # u1 goes with call
+    edit_set.node(top.id).move = Anchor("after", "u1.0")
+    got = run(program, edit_set)
+    assert ids(got.program, "base_0") == [end.id, call.id, "u1.0", top.id]
+
+
+def test_a_move_and_an_insert_that_hang_on_each_other_are_findings():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    edit_set = guard(program)
+    edit_set.inserts["u1"].anchor = Anchor("after", first_node.id)
+    edit_set.node(first_node.id).move = Anchor("after", "u1.0")
+    got = apply(program, edit_set)
+    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+        ("DOC_CONFLICT", first_node.id),
+        ("DOC_CONFLICT", "u1"),
+    ]
+    assert names(got.program.item("base_1").body) == ["enter", "goto"]
+
+
+def test_a_move_into_inserted_code_that_was_lost():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    edit_set = guard(program)
+    edit_set.inserts["u1"].anchor = Anchor("after", "1:DEADBEEF")
+    edit_set.node(first_node.id).move = Anchor("after", "u1.1")
+    got = apply(program, edit_set)
+    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+        ("DOC_ANCHOR", first_node.id),
+        ("DOC_ANCHOR", "u1"),
+    ]
+    edit_set = guard(program)
+    edit_set.node(first_node.id).move = Anchor("after", "u1.9")
+    assert [(finding.code, finding.node) for finding in apply(program, edit_set).findings] == [
+        ("DOC_ANCHOR", first_node.id)
+    ]
+
+
+# ---- a node of another opcode
+
+
+def test_op_a_block_keeps_its_arms():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).opcode = "if_aware"
+    got = run(program, edit_set)
+    roundtrip(got)
+    node = got.program.item("base_0").body[0]
+    assert (node.opcode.name, node.id, node.pc, node.origin) == ("if_aware", top.id, None, top.id)
+    assert shape(node.head) == shape(top.head) and shape(node.arms[0].body) == shape(
+        top.arms[0].body
+    )
+    assert node.head[0] is not top.head[0] and got.touched == ("base_0",)
+    assert top.opcode.name == "if_latch"  # the lift is as it was
+
+
+def test_op_an_instruction_keeps_the_operands_it_names_alike():
+    program = world()
+    call = program.item("base_0").body[1]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(call.id).opcode = "call_ret"  # the same operand, in another list
+    got = run(program, edit_set)
+    node = got.program.item("base_0").body[1]
+    assert (node.opcode.name, node.args, node.id, node.pc) == (
+        "call_ret",
+        {"routine": 0},
+        call.id,
+        None,
+    )
+    edit_set.node(call.id).args = {"routine": 2}
+    assert run(program, edit_set).program.item("base_0").body[1].args == {"routine": 2}
+
+
+def test_op_an_instruction_lacking_an_operand():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(first_node.id).opcode = "call"
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.node) for finding in got.findings] == [
+        ("DOC_CONFLICT", first_node.id)
+    ]
+    assert "needs ['routine']" in got.findings[0].text and got.touched == ()
+    edit_set.node(first_node.id).args = {"routine": 1}
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert got.program.item("base_1").body[0].args == {"routine": 1}
+    edit_set.node(first_node.id).args = {"routine": 300}
+    assert "does not fit" in apply(program, edit_set).findings[0].text
+
+
+def test_op_a_block_whose_arms_take_other_operands():
+    program = world()
+    pick, switch_node = program.item("call_0").body[0], program.item("call_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(pick.id).opcode = "random_shifted"
+    assert "needs ['shift']" in apply(program, edit_set).findings[0].text
+    edit_set.node(pick.id).args = {"shift": 1}
+    got = run(program, edit_set)
+    roundtrip(got)
+    node = got.program.item("call_0").body[0]
+    assert (node.opcode.name, node.args) == ("random_shifted", {"shift": 1})
+    assert [arm.args["weight"] for arm in node.arms] == [16, 8, 8]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(switch_node.id).opcode = "switch_section"
+    assert "needs ['section']" in apply(program, edit_set).findings[0].text
+    for position, arm in enumerate(switch_node.arms[:2]):
+        edit_set.node(arm.id).args = {"section": 10 + position}
+    got = run(program, edit_set)
+    roundtrip(got)
+    node = got.program.item("call_1").body[0]
+    assert [arm.args for arm in node.arms] == [{"section": 10}, {"section": 11}, {}]
+    assert [arm.sub for arm in node.arms] == [1, 1, 2]
+    assert node.arms[0].origin == switch_node.arms[0].id
+
+
+def test_op_is_refused_where_the_layout_does_not_allow_it():
+    program = world()
+    top, call = program.item("base_0").body[:2]
+    switch_node = program.item("call_1").body[0]
+    for nid, opcode, why in (
+        (top.id, "switch_hp", "not alike"),
+        (top.id, "enter", "not alike"),
+        (call.id, "if_aware", "cannot become the block"),
+        (call.id, "nope", "no opcode"),
+    ):
+        edit_set = EditSet.from_lift(program)
+        edit_set.node(nid).opcode = opcode
+        got = apply(program, edit_set)
+        assert [finding.code for finding in got.findings] == [
+            "DOC_CONFLICT"
+        ] and why in got.findings[0].text
+        assert got.touched == ()
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(call.id).delete = True
+    edit_set.node(call.id).opcode = "call_ret"
+    edit_set.node(switch_node.arms[0].id).opcode = "case"
+    edit_set.node(top.id).bypass = "then"
+    edit_set.node(top.id).opcode = "if_aware"
+    got = apply(program, edit_set)
+    assert sorted(finding.node for finding in got.findings) == sorted(
+        [call.id, switch_node.arms[0].id, top.id]
+    )
+    assert {finding.code for finding in got.findings} == {"DOC_CONFLICT"}
+
+
+def test_op_the_same_opcode_changes_nothing():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).opcode = top.opcode.name
+    got = run(program, edit_set)
+    assert got.touched == () and got.program.item("base_0") is program.item("base_0")
+
+
+def test_op_goes_through_the_other_edits():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).opcode = "if_aware"
+    edit_set.node(top.head[0].id).move = Anchor("into", "base_1", 0)
+    edit_set.inserts["u1"] = Insert(Anchor("into", top.id, 0), [enter(7, 0)])
+    got = run(program, edit_set)
+    roundtrip(got)
+    node = got.program.item("base_0").body[0]
+    assert (node.opcode.name, [x.id for x in node.head]) == ("if_aware", ["u1.0"])
+
+
+def test_op_in_data():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).opcode = "if_aware"
+    set_args(edit_set, program, top.head[0].id, main=3)
+    data = edit_set.to_data()
+    assert data["node"][top.id] == {"op": "if_aware"}
+    back = EditSet.from_data(1, data)
+    assert back == edit_set and back.node(top.id).copy().opcode == "if_aware"
+    assert back.retarget(2).nodes[top.id.replace("1:", "2:")].opcode == "if_aware"
+    assert not edit_set.node(top.id).is_empty()
+    with pytest.raises(DocError, match="op is no text"):
+        EditSet.from_data(1, {"node": {"a": {"op": 3}}})
+
+
+def test_set_args_follows_the_new_opcode():
+    program = world()
+    first_node = program.item("base_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(first_node.id).opcode = "call"
+    set_args(edit_set, program, first_node.id, routine=1, sub=4)
+    assert edit_set.nodes[first_node.id].args == {"routine": 1}
+
+
+# ---- bypass and delete
+
+
+@pytest.mark.parametrize(
+    ("keep", "want"),
+    [("then", ["enter", "call"]), ("else", ["enter", "call"]), (editset.NOTHING, ["call"])],
+)
+def test_bypass_if(keep, want):
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).bypass = keep
+    got = run(program, edit_set)
+    roundtrip(got)
+    body = got.program.item("base_0").body
+    assert names(body)[:-1] == want
+    if keep != editset.NOTHING:
+        kept = top.head[0] if keep == "then" else top.arms[0].body[0]
+        assert body[0].id == kept.id and body[0].pc is None and body[0].origin == kept.id
+
+
+def test_bypass_arm_of_a_switch_and_a_repeat():
+    program = world()
+    switch_node, loop = program.item("call_1").body[:2]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(switch_node.id).bypass = switch_node.arms[1].id
+    edit_set.node(loop.id).bypass = "then"
+    got = run(program, edit_set)
+    roundtrip(got)
+    body = got.program.item("call_1").body
+    assert [(node.opcode.name, node.args["main"]) for node in body[:3]] == [
+        ("enter", 2),
+        ("enter", 3),
+        ("enter", 6),
+    ]
+    assert body[0].args["sub"] == 1
+
+
+def test_bypass_keeps_what_is_inserted_in_it():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).bypass = "then"
+    edit_set.inserts["u1"] = Insert(Anchor("after", top.head[0].id), [enter(7, 7)])
+    edit_set.inserts["u2"] = Insert(Anchor("into", top.arms[0].id), [enter(7, 8)])
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.node) for finding in got.findings] == [
+        ("DOC_ANCHOR", "u2")
+    ]  # the else is lost
+    assert ids(got.program, "base_0")[:2] == [top.head[0].id, "u1.0"]
+
+
+def test_delete():
+    program = world()
+    top, call, _ = program.item("base_0").body
+    pick, switch_node = program.item("call_0").body[0], program.item("call_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(call.id).delete = True
+    edit_set.node(top.arms[0].body[0].id).delete = True  # the else arm stays, empty
+    edit_set.node(pick.arms[0].id).delete = True
+    edit_set.node(switch_node.arms[2].id).delete = True
+    set_args(edit_set, program, pick.arms[1].id, weight=24)
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert names(out.item("base_0").body) == ["if_latch", "end"]
+    assert out.item("base_0").body[0].arms[0].body == []
+    assert [arm.args["weight"] for arm in out.item("call_0").body[0].arms] == [24, 8]
+    assert [arm.sub for arm in out.item("call_1").body[0].arms] == [1, 1]
+
+
+def test_delete_a_block_and_what_is_in_it():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).delete = True
+    edit_set.node(top.head[0].id).delete = True
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert names(got.program.item("base_0").body) == ["call", "end"]
+
+
+# ---- lists
+
+
+def test_lists_set_append():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.call"] = ListEdit({2: "base_1", 1: "call_0"}, ["call_1", None])
+    got = apply(program, edit_set)
+    assert [(finding.level, finding.code) for finding in got.findings] == [("info", "SHARED_LIST")]
+    roundtrip(got)
+    out = got.program
+    assert out.item("call_l").slots == ["call_0", "call_0", "base_1", "call_1", None]
+    assert program.item("call_l").slots == ["call_0", "call_1", None]
+    assert out.item("h1") is program.item("h1") and out.item("h0") is program.item("h0")
+
+
+def test_lists_fork():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h1.call"] = ListEdit({0: "call_1"}, fork=True)
+    got = run(program, edit_set)
+    roundtrip(got)
+    out = got.program
+    assert out.item("h1").fields[1] == "h1_call_l" and out.item("h0").fields[1] == "call_l"
+    assert out.item("h1_call_l").slots == ["call_1", "call_1", None]
+    assert out.item("call_l") is program.item("call_l")
+    assert program.item("h1").fields[1] == "call_l"
+
+
+def test_lists_labels_must_agree_after_a_fork():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h1.call"] = ListEdit(append=[None], fork=True)
+    edit_set.routines["spin"] = [edit.insn("end", 1)]
+    edit_set.inserts["u1"] = Insert(
+        Anchor("into", "base_1", 0), [edit.insn("call", ir.Sym("spin"))]
+    )
+    got = apply(program, edit_set)
+    assert [finding.code for finding in got.findings] == [
+        "DOC_CONFLICT"
+    ]  # slot 3 under h0, 4 under h1
+
+
+def test_lists_bad():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h9.call"] = ListEdit({0: "call_0"})
+    edit_set.lists["h0.walk"] = ListEdit({0: "call_0"})
+    edit_set.lists["h0.call_x"] = ListEdit({0: "call_0"})
+    edit_set.lists["h0.base"] = ListEdit({0: "nowhere"})
+    edit_set.lists["h0.int_0x20"] = ListEdit({0: "base_0"})
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.item) for finding in errors(got)] == [
+        ("DOC_ANCHOR", "base_l"),
+        ("DOC_ANCHOR", "h0.call_x"),
+        ("DOC_ANCHOR", "h0.int_0x20"),
+        ("DOC_ANCHOR", "h0.walk"),
+        ("DOC_ANCHOR", "h9.call"),
+    ]
+
+
+def test_lists_gap_is_conflict():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.base"] = ListEdit({5: "base_0"})
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.item) for finding in errors(got)] == [("DOC_CONFLICT", "base_l")]
+    assert got.program.item("base_l").slots == ["base_0", "base_1"]
+
+
+# ---- anchors and conflicts
+
+
+def test_anchors():
+    program = world()
+    first_id, second_id, third_id = (node.id for node in program.item("base_0").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", "1:DEADBEEF"), [enter(7, 0)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", second_id), [enter(7, 1)])
+    edit_set.inserts["u3"] = Insert(Anchor("after", "u9.0"), [enter(7, 2)])
+    edit_set.inserts["u4"] = Insert(Anchor("into", "nowhere"), [enter(7, 3)])
+    edit_set.inserts["u5"] = Insert(Anchor("after", "u1.0"), [enter(7, 4)])
+    edit_set.node(second_id).delete = True
+    edit_set.node("1:DEADBEEF").delete = True
+    got = apply(program, edit_set)
+    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+        ("DOC_ANCHOR", "1:DEADBEEF"),
+        ("DOC_ANCHOR", "u1"),
+        ("DOC_ANCHOR", "u2"),
+        ("DOC_ANCHOR", "u3"),
+        ("DOC_ANCHOR", "u4"),
+        ("DOC_ANCHOR", "u5"),
+    ]
+    assert names(got.program.item("base_0").body) == ["if_latch", "end"]  # the rest was applied
+
+
+def test_move_anchors():
+    program = world()
+    first_id, second_id, third_id = (node.id for node in program.item("base_0").body)
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(first_id).move = Anchor("after", "u1.0")
+    edit_set.node(second_id).move = Anchor("before", third_id)
+    edit_set.node(third_id).delete = True
+    got = apply(program, edit_set)
+    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+        ("DOC_ANCHOR", first_id),
+        ("DOC_ANCHOR", second_id),
+    ]
+
+
+def test_insert_cycle():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", "u2.0"), [enter(7, 0)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", "u1.0"), [enter(7, 1)])
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.node) for finding in got.findings] == [
+        ("DOC_CONFLICT", "u1"),
+        ("DOC_CONFLICT", "u2"),
+    ]
+
+
+def test_conflicts():
+    program = world()
+    top, call, end = program.item("base_0").body
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(call.id).delete = True
+    edit_set.node(call.id).args = {"routine": 1}
+    edit_set.node(top.id).bypass = "then"
+    edit_set.node(top.id).arms = [top.arms[0].id]
+    edit_set.node(top.arms[0].id).move = Anchor("after", end.id)
+    edit_set.node(end.id).bypass = "then"
+    got = apply(program, edit_set)
+    assert sorted(finding.node for finding in got.findings) == sorted(
+        [call.id, top.id, top.arms[0].id, end.id]
+    )
+    assert {finding.code for finding in got.findings} == {"DOC_CONFLICT"}
+    assert got.touched == () and got.program.item("base_0") is program.item("base_0")
+
+
+def test_bad_edits_are_findings_not_errors():
+    program = world()
+    top = program.item("base_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.head[0].id).bypass = "then"  # not a block
+    edit_set.node("nope").delete = True
+    edit_set.node(top.id).bypass = "elsewhere"
+    edit_set.routines["u7"] = []
+    edit_set.routines["base_0"] = []
+    edit_set.node(program.item("call_1").body[0].id).bypass = (
+        program.item("call_1").body[0].arms[1].id
+    )
+    edit_set.node(program.item("call_1").body[0].arms[1].id).delete = True
+    edit_set.inserts["u1"] = Insert(Anchor("into", top.head[0].id), [enter(7, 0)])
+    edit_set.inserts["u2"] = Insert(Anchor("into", "base_0"), [enter(7, 0)], ir.Arm(1, {}, []))
+    got = apply(program, edit_set)
+    assert len(got.findings) == 8
+    assert {finding.code for finding in got.findings} == {"DOC_CONFLICT", "DOC_ANCHOR"}
+
+
+def test_unknown_label():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(
+        Anchor("into", "base_1"), [edit.insn("call", ir.Sym("nowhere"))]
+    )
+    got = apply(program, edit_set)
+    assert [(finding.code, finding.node, finding.item) for finding in got.findings] == [
+        ("DOC_ANCHOR", "u1.0", "base_1")
+    ]
+
+
+# ---- sharing and aliases
+
+
+def test_copy_on_write():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(ids(program, "base_1")[0]).delete = True
+    edit_set.inserts["u1"] = Insert(Anchor("into", "call_0", 0), [enter(7, 0)])
+    got = run(program, edit_set)
+    items = {item.name: item for item in program.items if not isinstance(item, ir.Blob)}
+    for item in got.program.items:
+        assert (item is items[item.name]) == (item.name not in ("base_1", "call_0")), item.name
+    assert got.touched == ("base_1", "call_0")
+
+
+def test_apply_twice():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    block = edit.if_("if_enraged", then=[enter(7, 0)])
+    edit_set.inserts["u1"] = Insert(Anchor("into", "call_0", 0), [block])
+    edit_set.routines["spin"] = [edit.insn("end", 1)]
+    edit_set.inserts["u2"] = Insert(
+        Anchor("into", "base_1", 0), [edit.insn("call", ir.Sym("spin"))]
+    )
+    before = edit_set.copy()
+    first, second = run(program, edit_set), run(program, edit_set)
+    assert asm.assemble(first.program).data == asm.assemble(second.program).data
+    assert edit_set == before
+
+
+def test_alias_row():
+    program, second_program = world(1), world(2)
+    assert program.sha1 == second_program.sha1
+    edit_set = EditSet.from_lift(program)
+    edit_set.also = [2]
+    edit_set.node(ids(program, "base_1")[0]).delete = True
+    edit_set.inserts["u1"] = Insert(Anchor("before", ids(program, "base_0")[0]), [enter(7, 0)])
+    got = run(second_program, edit_set)
+    assert names(got.program.item("base_1").body) == ["goto"]
+    assert ids(got.program, "base_0")[1].startswith("2:")
+    assert [routine for routine in edit_set.retarget(2).nodes] == [ids(second_program, "base_1")[0]]
+    assert asm.assemble(got.program).data == asm.assemble(run(program, edit_set).program).data
+    assert [finding.code for finding in apply(world(3), edit_set).findings] == ["DOC_BUILD"]
+
+
+# ---- as data
+
+
+def full(program):
+    top = program.item("base_0").body[0]
+    pick, switch_node = program.item("call_0").body[0], program.item("call_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.also = [2, 3]
+    set_args(edit_set, program, top.head[0].id, main=3)
+    set_args(edit_set, program, pick.arms[0].id, weight=8)
+    set_arms(
+        edit_set,
+        program,
+        switch_node.id,
+        [switch_node.arms[1].id, switch_node.arms[0].id, switch_node.arms[2].id],
+    )
+    edit_set.node(program.item("base_0").body[1].id).delete = True
+    edit_set.node(top.id).bypass = editset.NOTHING
+    edit_set.node(program.item("base_1").body[0].id).move = Anchor("into", "call_0", 0)
+    edit_set.node(program.item("call_1").body[1].id).move = Anchor(
+        "after", program.item("call_1").body[2].id
+    )
+    block = edit.if_("if_enraged", then=[enter(7, 0)])
+    edit_set.inserts["u1"] = Insert(Anchor("before", top.id), [block])
+    edit_set.inserts["u12"] = Insert(Anchor("into", "spin"), [edit.insn("call", ir.Sym("spin"))])
+    arm = ir.Arm(1, {"weight": 4}, [enter(1, 0)])
+    edit_set.inserts["u3"] = Insert(Anchor("after", pick.arms[1].id), arm=arm)
+    edit_set.routines["spin"] = [enter(2, 0), edit.insn("end", 1)]
+    edit_set.lists["h0.call"] = ListEdit({0: "spin", 5: None}, ["call_1", ir.External(0x1234)])
+    edit_set.lists["h1.deep2"] = ListEdit(fork=True)
+    edit_set.names["call_0"], edit_set.notes[top.id] = "Pick", "the hub"
+    return edit_set
+
+
+def test_data_round_trip():
+    program = world()
+    edit_set = full(program)
+    data = edit_set.to_data()
+    assert data["build"] == program.sha1 and data["also"] == [2, 3]
+    assert list(data["insert"]) == ["u1", "u3", "u12"]
+    assert data["list"]["h0.call"] == {
+        "set": {"0": "spin", "5": "-"},
+        "append": ["call_1", "extern 0x00001234"],
+    }
+    back = EditSet.from_data(1, data)
+    assert back == edit_set and back.to_data() == data and equal(back, edit_set)
+    assert back.inserts["u1"].nodes is not edit_set.inserts["u1"].nodes
+
+
+def test_data_with_code_text():
+    program = world()
+    data = full(program).to_data(lambda nodes: f"<{len(nodes)}>")
+    assert data["insert"]["u1"]["code"] == "<1>" and data["routine"]["spin"] == "<2>"
+    assert data["insert"]["u3"]["arm"] == {"args": {"weight": 4}}
+    parsed = EditSet.from_data(1, data, lambda text: [enter(int(text[1]), 0)])
+    assert parsed.inserts["u1"].nodes == [enter(1, 0)]
+    assert parsed.inserts["u3"].arm.body == [enter(1, 0)]
+    with pytest.raises(DocError, match="code text"):
+        EditSet.from_data(1, data)
+
+
+def test_data_is_plain():
+    def plain(value):
+        if isinstance(value, dict):
+            return all(isinstance(key, str) and plain(x) for key, x in value.items())
+        if isinstance(value, list):
+            return all(plain(x) for x in value)
+        return isinstance(value, str | int | bool)
+
+    assert plain(full(world()).to_data())
+    assert EditSet(1, "x").to_data() == {"build": "x"}
+
+
+ONE = {"op": "enter", "args": {"main": 0, "sub": 0, "gate": 0}}
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        ({"nodes": {}}, "no nodes"),
+        ({"node": {"a": {"delet": True}}}, "no delet"),
+        ({"node": {"a": {"args": {"x": 1.5}}}}, "no number"),
+        ({"node": {"a": {"args": {"x": "y"}}}}, "no operand"),
+        ({"node": {"a": {"move": {"before": "x", "after": "y"}}}}, "one of before"),
+        ({"node": {"a": {"move": {"into": "x", "at": -1}}}}, "from 0"),
+        ({"node": {"a": {"delete": 1}}}, "yes or no"),
+        ({"insert": {"x1": {"before": "a"}}}, "u<k>"),
+        ({"insert": {"u1": {"before": "a", "code": [{"op": "enter"}]}}}, "takes"),
+        ({"insert": {"u1": {"before": "a", "code": [{"op": "nope"}]}}}, "no opcode"),
+        ({"insert": {"u1": {"before": "a", "code": [{**ONE, "head": [ONE]}]}}}, "no block"),
+        ({"routine": {"1a": []}}, "no routine name"),
+        ({"list": {"h0.nope": {}}}, "header.list"),
+        ({"list": {"h0.call": {"set": {"x": "a"}}}}, "no number"),
+        ({"list": {"h0.call": {"append": ["extern zz"]}}}, "no address"),
+        ({"build": 5}, "no text"),
+    ],
+)
+def test_data_errors(data, match):
+    with pytest.raises(DocError, match=match):
+        EditSet.from_data(1, {"build": "x", **data})
+
+
+# ---- gestures
+
+
+def test_set_args_normal_form():
+    program = world()
+    node = program.item("base_0").body[0].head[0]
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, node.id, main=0)
+    assert edit_set.nodes == {} and edit_set.is_empty()
+    set_args(edit_set, program, node.id, main=2, sub=1)
+    assert edit_set.nodes[node.id].args == {"main": 2}
+    set_args(edit_set, program, node.id, main=0)
+    assert edit_set.nodes == {}
+    with pytest.raises(EditError, match="no node"):
+        set_args(edit_set, program, "1:DEADBEEF", main=1)
+
+
+def test_revert_node():
+    program = world()
+    top, pick = program.item("base_0").body[0], program.item("call_0").body[0]
+    edit_set = full(program)
+    edit_set.inserts["u4"] = Insert(Anchor("after", "u1.0"), [enter(7, 7)])
+    edit_set.inserts["u5"] = Insert(Anchor("into", top.arms[0].id), [enter(7, 8)])
+    revert_node(edit_set, program, top.id)
+    assert top.id not in edit_set.nodes and top.head[0].id not in edit_set.nodes
+    assert set(edit_set.inserts) == {"u12", "u3"}  # u1 and what hangs on it, and u5, went
+    assert top.id not in edit_set.notes
+    assert pick.arms[0].id in edit_set.nodes
+    revert_node(edit_set, program, pick.id)
+    assert pick.arms[0].id not in edit_set.nodes and "u3" not in edit_set.inserts
+
+
+def test_revert_insert():
+    program = world()
+    edit_set = full(program)
+    edit_set.inserts["u4"] = Insert(Anchor("after", "u1.0"), [enter(7, 7)])
+    edit_set.inserts["u5"] = Insert(Anchor("after", "u4.0"), [enter(7, 8)])
+    edit_set.node(program.item("call_1").body[2].id).move = Anchor("before", "u5.0")
+    edit_set.notes["u1"] = "hub guard"
+    revert_insert(edit_set, "u1")
+    assert set(edit_set.inserts) == {"u12", "u3"} and "u1" not in edit_set.notes
+    assert program.item("call_1").body[2].id not in edit_set.nodes
+    revert_insert(edit_set, "u99")
+    assert set(edit_set.inserts) == {"u12", "u3"}
+
+
+def test_revert_routine():
+    program = world()
+    edit_set = full(program)
+    revert_routine(edit_set, program, "base_1")
+    assert program.item("base_1").body[0].id not in edit_set.nodes
+    revert_routine(edit_set, program, "base_0")
+    left = {program.item("call_0").body[0].arms[0].id, *ids(program, "call_1")[:2]}
+    assert set(edit_set.nodes) == left
+    assert "u1" not in edit_set.inserts and program.item("base_0").body[0].id not in edit_set.notes
+    revert_routine(edit_set, program, "spin")
+    assert "spin" not in edit_set.routines and "u12" not in edit_set.inserts
+    assert (
+        edit_set.lists["h0.call"].slots == {5: None}
+        and edit_set.lists["h0.call"].append[0] == "call_1"
+    )
+    revert_routine(edit_set, program, "call_0")
+    assert "call_0" not in edit_set.names
+    with pytest.raises(EditError, match="no routine"):
+        revert_routine(edit_set, program, "nope")
+
+
+def test_empty_and_equal():
+    program = world()
+    first_set, second_node = EditSet.from_lift(program), EditSet.from_lift(program)
+    first_set.node("x")  # an empty edit is none
+    first_set.lists["h0.call"] = ListEdit()
+    assert (
+        equal(first_set, second_node)
+        and first_set != second_node
+        and first_set.is_empty()
+        and editset.is_empty(first_set)
+    )
+    first_set.notes["x"] = "note"
+    assert first_set.is_empty() and not equal(first_set, second_node)
+    first_set.lists["h0.call"].fork = True
+    assert not first_set.is_empty()
+    assert EditSet.from_lift(program).new_key() == "u1"
+    assert full(program).new_key() == "u13"
+
+
+# ---- the game
+
+
+@pytest.fixture(scope="module")
+def rows(game):
+    """Every overlay's species rows, lifted: {em: (Scripts, {row: Program})}."""
+    out = {}
+    for species in EM_SPECIES:
+        scripts = script.Scripts(game, species)
+        out[species] = (scripts, lift.lift_all(scripts))
+    return out
+
+
+def hub(program):
+    """The `enter 0 1 0` of em75's base routine 0."""
+    (node,) = [
+        node
+        for node in ir.walk(program.item("base_0").body)
+        if isinstance(node, ir.Insn)
+        and node.opcode.name == "enter"
+        and node.args == {"main": 0, "sub": 1, "gate": 0}
+    ]
+    return node
+
+
+def test_game_empty_set_every_row(rows):
+    count = 0
+    for species, (scripts, programs) in rows.items():
+        for row, program in programs.items():
+            got = apply(program, EditSet.from_lift(program))
+            assert got.program is program and got.findings == [], (species, row)
+            img = asm.assemble(edit.resolve(got.program))
+            assert img.data == scripts.ovl.read(program.base, program.end - program.base), (
+                species,
+                row,
+            )
+            assert hashlib.sha1(img.data).hexdigest() == program.sha1
+            count += 1
+    assert count == 42
+
+
+def test_game_modify_every_row(rows):
+    for species, (_, programs) in rows.items():
+        # rows with one region differ in nothing the edit touches
+        for program in {
+            (program.sha1, len(program.routines())): program for program in programs.values()
+        }.values():
+            node = next(
+                node
+                for node in program.nodes()
+                if isinstance(node, ir.Insn) and node.opcode.name == "enter" and node.id
+            )
+            edit_set = EditSet.from_lift(program)
+            set_args(edit_set, program, node.id, sub=node.args["sub"] ^ 1)
+            got = apply(program, edit_set)
+            roundtrip(got)
+            assert len(got.touched) == 1, (species, program.row)
+            same_items = sum(
+                arm is second for arm, second in zip(got.program.items, program.items, strict=True)
+            )
+            assert same_items == len(program.items) - 1
+
+
+def test_game_enter_and_if_enraged(rows):
+    program = rows[75][1][75]
+    edit_set = EditSet.from_lift(program)
+    nid = hub(program).id
+    set_args(edit_set, program, nid, main=3, sub=0)
+    edit_set.inserts["u1"] = Insert(
+        Anchor("after", nid), [edit.if_("if_enraged", then=[enter(3, 0)])]
+    )
+    got = run(program, edit_set)
+    img = roundtrip(got)
+    assert (len(asm.assemble(program).data), len(img.data)) == (6320, 6432)
+    assert img.items["base_0"][0] >= program.end - program.base  # it grew, so it moved
+    assert got.touched == ("base_0",)
+    assert (
+        sum(arm is second for arm, second in zip(got.program.items, program.items, strict=True))
+        == len(program.items) - 1
+    )
+
+
+def test_game_every_operation(rows):
+    program = rows[75][1][75]
+    home, fourth_home = program.item("base_0"), program.item("base_3")
+    pick = next(
+        node
+        for node in ir.walk(home.body)
+        if isinstance(node, ir.Block) and node.opcode.name == "random"
+    )
+    target, enraged = fourth_home.body[0], fourth_home.body[1]
+    assert (target.opcode.name, enraged.opcode.name, len(pick.arms)) == (
+        "target_remembered",
+        "if_enraged",
+        6,
+    )
+    edit_set = EditSet.from_lift(program)
+    set_args(edit_set, program, pick.arms[0].id, weight=pick.arms[0].args["weight"] - 1)
+    set_args(edit_set, program, pick.arms[1].id, weight=pick.arms[1].args["weight"] + 1)
+    set_args(
+        edit_set,
+        program,
+        pick.arms[5].id,
+        weight=pick.arms[5].args["weight"] + pick.arms[4].args["weight"],
+    )
+    edit_set.node(pick.arms[4].id).delete = True
+    set_arms(edit_set, program, pick.id, [pick.arms[index].id for index in (2, 0, 1, 3, 4, 5)])
+    edit_set.node(target.id).move = Anchor("after", enraged.id)
+    edit_set.node(enraged.id).bypass = "else"
+    edit_set.routines["extra"] = [enter(3, 0), edit.insn("end", 1)]
+    edit_set.inserts["u1"] = Insert(
+        Anchor("into", "base_4", 0), [edit.insn("call", ir.Sym("extra"))]
+    )
+    edit_set.inserts["u2"] = Insert(
+        Anchor("into", "base_5", 0), [edit.if_("if_enraged", then=[enter(3, 0)])]
+    )
+    edit_set.lists["h0.int_0x20"] = ListEdit({1: "extra"})
+    got = run(program, edit_set)
+    roundtrip(got)
+    assert names(got.program.item("base_3").body) == ["call", "target_remembered", "end"]
+    assert got.program.item("int_0x20_l").slots == ["int_0x20_0", "extra"]
+    assert got.touched == ("base_0", "base_3", "base_4", "base_5", "extra")
+
+
+def test_game_alias_rows(rows):
+    programs = rows[75][1]
+    first_node, second_node = programs[76], programs[88]
+    assert first_node.sha1 == second_node.sha1 and first_node.row != second_node.row
+    edit_set = EditSet.from_lift(first_node)
+    edit_set.also = [88]
+    nid = next(
+        node for node in ir.walk(first_node.item("base_0").body) if isinstance(node, ir.Insn)
+    ).id
+    set_args(edit_set, first_node, nid, main=3)
+    got = run(second_node, edit_set)
+    roundtrip(got)
+    (twin,) = edit_set.retarget(88).nodes
+    assert twin.startswith("88:") and ir.Index(got.program).node(twin).origin == twin
+    assert got.touched == ("base_0",)
+    assert apply(programs[75], edit_set).findings[0].code == "DOC_BUILD"
+
+
+def test_game_em01_time(rows):
+    program = rows[1][1][1]
+    assert len(program.routines()) == 438
+    edit_set = EditSet.from_lift(program)
+    target = program.routines()[200]
+    nid = next(node for node in ir.walk(target.body) if isinstance(node, ir.Insn)).id
+    edit_set.node(nid).delete = True
+    edit_set.inserts["u1"] = Insert(Anchor("into", target.name, 0), [edit.insn("nop")])
+    start = time.perf_counter()
+    got = apply(program, edit_set)
+    assert time.perf_counter() - start < 0.5
+    assert got.findings == [] and got.touched == (target.name,)
+    assert (
+        sum(arm is second for arm, second in zip(got.program.items, program.items, strict=True))
+        == len(program.items) - 1
+    )
+    start = time.perf_counter()
+    apply(program, EditSet.from_lift(program))
+    assert time.perf_counter() - start < 0.05

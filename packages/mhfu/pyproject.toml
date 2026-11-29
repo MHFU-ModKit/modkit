@@ -3,7 +3,7 @@
 [project]
 name = "mhfu"
 version = "0.1.0"
-description = "Monster Hunter Freedom Unite (PSP) at runtime: addresses, live structs, automation, overlay analysis."
+description = "Monster Hunter Freedom Unite (PSP) addresses, game structs and overlay analysis."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -12,10 +12,6 @@ dependencies = [
     "ppsspp-debug",
     "rabbitizer>=1.16",
     "pyelftools>=0.31",
-    "psutil>=6",
-    "pillow>=11",
-    "lark>=1.2",
-    "tomli-w>=1.2",
 ]
 classifiers = ["Typing :: Typed"]
 
@@ -26,20 +22,9 @@ mhfu = "mhfu.cli:main"
 addresses = "mhfu.cli.addresses"
 behaviour = "mhfu.cli.behaviour"
 binary = "mhfu.cli.binary"
-brain = "mhfu.cli.brain"
-clips = "mhfu.cli.clips"
-events = "mhfu.cli.events"
-hits = "mhfu.cli.hits"
 intel = "mhfu.cli.intel"
-live = "mhfu.cli.live"
-moves = "mhfu.cli.moves"
 names = "mhfu.cli.names"
-observe = "mhfu.cli.observe"
 parts = "mhfu.cli.parts"
-quest = "mhfu.cli.quest"
-rig = "mhfu.cli.rig"
-script = "mhfu.cli.script"
-shell = "mhfu.cli.shell"
 stage = "mhfu.cli.stage"
 
 [tool.coverage.report]

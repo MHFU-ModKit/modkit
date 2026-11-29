@@ -15,12 +15,12 @@ from typing import Any
 import pytest
 from mhfu import files
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import build, edit, ir, source
-from mhfu.em.script import vars as script_vars
-from mhfu.em.script.editset import Anchor, EditSet, Insert, apply, set_args
-from mhfu.em.script.graph import ENTRY, Projection, Stmt, edited_ids, join_id
 from mhfu.files import Extracted
 from mhfu.overlay import TEXT
+from mhfu_ai_script import build, edit, ir, source
+from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
+from mhfu_ai_script.graph import ENTRY, Projection, Stmt, edited_ids, join_id
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain, brain_graph, species
 from mhfu_studio.monster.brain import BrainView, History

@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Literal
 
 from mhfu import checkout, inject
-from mhfu.em.script import brainfile
 from mhfu.files import Extracted
+from mhfu_ai_script import brainfile
 from mhfu_port.data import Data
 from mhp_formats.databin import Game
 from ppsspp_debug import Lane

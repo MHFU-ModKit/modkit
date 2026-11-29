@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from mhfu import inject
-from mhfu.live import moves as live_moves
+from mhfu_live import moves as live_moves
 from mhfu_port import layout, manifest, moves
 from mhfu_port.data import Data
 from mhfu_studio.monster import move_game, runtime

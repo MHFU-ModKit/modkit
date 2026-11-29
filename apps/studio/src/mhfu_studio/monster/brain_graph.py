@@ -3,7 +3,7 @@
 """What the Brain tab's graph pane and outline show of the native AI script, laid out. No toolkit:
 the pane draws these specs and the outline lists these rows.
 
-    proj = Projection(built.applied, edited, words)           # `mhfu.em.script.graph`
+    proj = Projection(built.applied, edited, words)           # `mhfu_ai_script.graph`
     scene(proj.routine("base_0"), ROOT)                       # one scope: a routine or an arm
     plan(routine_graph, key).place(sizes)                     # the second pass, with drawn sizes
     outline(proj.overview(), "h0", names=bf_names)            # the outline, by meaning
@@ -24,10 +24,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import source
-from mhfu.em.script.check import Finding
-from mhfu.em.script.graph import (
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import source
+from mhfu_ai_script.check import Finding
+from mhfu_ai_script.graph import (
     ENTRY,
     ROOT,
     Caller,

@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager
 from typing import Any
 
 import pytest
-from mhfu.live.brain import UNLIMITED, Brain, Slot
+from mhfu_live.brain import UNLIMITED, Brain, Slot
 from mhfu_port import behaviour as model
 from mhfu_port.manifest import Manifest
 from mhfu_studio.monster import rule_game

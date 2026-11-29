@@ -2,8 +2,8 @@
 
 The edits to a big monster's brain, as TOML: one file per em overlay, `brains/emNN.toml`, for the
 species rows the overlay serves. A file holds only what differs from the game's own script, never
-the script: no listing, no bytes. Read and written by `mhfu.em.script.brainfile`, built by
-`mhfu.em.script.build` into the container `docs/formats/ai_script.md` describes. An empty file
+the script: no listing, no bytes. Read and written by `mhfu_ai_script.brainfile`, built by
+`mhfu_ai_script.build` into the container `docs/formats/ai_script.md` describes. An empty file
 builds the game's bytes again, container for container (all 42 rows).
 
 ```toml

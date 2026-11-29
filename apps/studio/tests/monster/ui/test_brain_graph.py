@@ -14,11 +14,11 @@ from typing import Any
 import pytest
 from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import ir
-from mhfu.em.script.graph import ENTRY, ROOT
-from mhfu.em.script.opcodes import BY_NAME
 from mhfu.files import Extracted
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import ir
+from mhfu_ai_script.graph import ENTRY, ROOT
+from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain_edit, brain_game
 from mhfu_studio.monster.brain_graph import Box, Scene

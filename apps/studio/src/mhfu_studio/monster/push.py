@@ -41,8 +41,8 @@ def present(game: Game, host: Host) -> bool:
 @contextmanager
 def attach() -> Iterator[tuple[Game, str]]:
     """The game in `$MHFU_LANE`'s lane, else the PPSSPP on this machine; never starts one."""
-    from mhfu.live.rig import running
-    from mhfu.live.session import Launcher, Session
+    from mhfu_live.rig import running
+    from mhfu_live.session import Launcher, Session
 
     launcher = Launcher.from_env()
     where = f"lane {launcher.lane}" if launcher.lane is not None else "this machine"

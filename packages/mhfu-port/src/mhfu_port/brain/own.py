@@ -41,8 +41,8 @@ from typing import NamedTuple
 
 import numpy as np
 from mhfu import hitbox, hitzone
-from mhfu.em.script.check import Finding
 from mhfu.files import em_overlay
+from mhfu_ai_script.check import Finding
 from mhp_formats import fu
 from numpy.typing import NDArray
 
