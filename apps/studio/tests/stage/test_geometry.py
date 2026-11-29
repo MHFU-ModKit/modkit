@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from mhfu_studio.stage.checks import floor_at, surface_ids
-from mhfu_studio.stage.file import StageFile
-from mhfu_studio.stage.obj import read_obj
+from mhfu_map_edit.checks import floor_at, surface_ids
+from mhfu_map_edit.file import StageFile
+from mhfu_map_edit.obj import read_obj
 from mhp_formats.fu.stage import Tri, build_hits
 
 

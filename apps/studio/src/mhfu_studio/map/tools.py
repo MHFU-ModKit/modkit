@@ -15,13 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from mhfu.stage import FLOOR_CHUNK
-
-from mhfu_studio.shell.input import Button, Key, Mod, Pointer
-from mhfu_studio.shell.manipulator import Manipulation, Manipulator, Operation
-from mhfu_studio.shell.overlay import Ink, Overlay
-from mhfu_studio.shell.workspace import Gesture, Tool, ToolGroup
-
-from .core.edit import (
+from mhfu_map_edit.edit import (
     COLLISION,
     FACE,
     GROUP,
@@ -31,8 +25,14 @@ from .core.edit import (
     EditError,
     Selection,
 )
-from .core.pick import Hit, in_rect, pick, pick_collision
-from .core.scene import Array
+from mhfu_map_edit.pick import Hit, in_rect, pick, pick_collision
+from mhfu_map_edit.scene import Array
+
+from mhfu_studio.shell.input import Button, Key, Mod, Pointer
+from mhfu_studio.shell.manipulator import Manipulation, Manipulator, Operation
+from mhfu_studio.shell.overlay import Ink, Overlay
+from mhfu_studio.shell.workspace import Gesture, Tool, ToolGroup
+
 from .render.stage_mesh import HL_HOVER
 
 if TYPE_CHECKING:

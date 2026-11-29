@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from mhfu.files import Extracted
-from mhfu_studio.map.core import shapes
-from mhfu_studio.map.core.edit import (
+from mhfu_map_edit import mesh, shapes
+from mhfu_map_edit.edit import (
     FACE,
     GROUP,
     OBJECT,
@@ -21,9 +21,8 @@ from mhfu_studio.map.core.edit import (
     describe_op,
     transform_op,
 )
-from mhfu_studio.map.core.pick import in_rect, pick, pick_collision, ray_faces
-from mhfu_studio.map.core.scene import CLIMB, MapScene, open_stage
-from mhfu_studio.stage import mesh
+from mhfu_map_edit.pick import in_rect, pick, pick_collision, ray_faces
+from mhfu_map_edit.scene import CLIMB, MapScene, open_stage
 from mhp_formats.pmo import Pmo
 
 QUANTUM = 30000.0 / 32768.0

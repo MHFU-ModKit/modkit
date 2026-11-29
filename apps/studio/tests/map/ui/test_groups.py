@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from mhfu.files import Extracted
-from mhfu_studio.map.core.atlas import Atlas
+from mhfu_map_edit.atlas import Atlas
 from mhfu_studio.map.panels.common import NO_AREA, NO_DATA
 from mhfu_studio.map.panels.groups import GroupsPanel
 from mhfu_studio.map.workspace import MapWorkspace

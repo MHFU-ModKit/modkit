@@ -11,11 +11,11 @@ from dataclasses import dataclass, replace
 
 import moderngl
 from mhfu import stage
+from mhfu_map_edit.scene import MapScene
 
 from mhfu_studio.harness.render import Image8, Shots, offscreen
 from mhfu_studio.shell.context import describe
 
-from ..core.scene import MapScene
 from .viewport import MapViewport
 
 Arrivals = Sequence[tuple[int, stage.Exit]]

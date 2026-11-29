@@ -23,6 +23,25 @@ from mhfu import points
 from mhfu.files import Extracted
 from mhfu.points import Point
 from mhfu.stage import STAGE_NAMES, row_name, stage_id, stage_name, stage_title
+from mhfu_map_edit import ops
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.document import MANIFEST, MapDocument
+from mhfu_map_edit.edit import (
+    COLLISION,
+    FACE,
+    GROUP,
+    OBJECT,
+    CollisionSelection,
+    EditError,
+    EditOperation,
+    EditSession,
+    Selection,
+    compose,
+    count,
+    describe_op,
+)
+from mhfu_map_edit.live import CLIMB, QUEST_CATCH
+from mhfu_map_edit.scene import Key, MapScene, SceneError, group_name, open_stage
 
 from mhfu_studio.shell import places
 from mhfu_studio.shell.camera import Bounds
@@ -43,27 +62,8 @@ from mhfu_studio.shell.workspace import (
     Workspace,
     register,
 )
-from mhfu_studio.stage import ops
-from mhfu_studio.stage.live import CLIMB, QUEST_CATCH
 
 from .adding import AddForm
-from .core.atlas import Atlas
-from .core.edit import (
-    COLLISION,
-    FACE,
-    GROUP,
-    OBJECT,
-    CollisionSelection,
-    EditError,
-    EditOperation,
-    EditSession,
-    Selection,
-    compose,
-    count,
-    describe_op,
-)
-from .core.scene import Key, MapScene, SceneError, group_name, open_stage
-from .document import MANIFEST, MapDocument
 from .tools import GROUPS, MOVE, POINT, ROTATE, SCALE, SELECT, VERBS, ViewportTools
 
 if TYPE_CHECKING:

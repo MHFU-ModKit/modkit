@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from mhfu.files import Extracted
-from mhfu_studio.map.core.atlas import Atlas
+from mhfu_map_edit.atlas import Atlas
 from mhfu_studio.map.panels.game import GamePanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import MAIN, Studio

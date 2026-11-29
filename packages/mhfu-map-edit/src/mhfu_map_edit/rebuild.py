@@ -13,8 +13,8 @@ from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.strip import Stripper
 from mhp_formats.psp.vtype import BITS8, BITS16, quantize
 
-from .file import TERRAIN, StageFile
-from .obj import ObjMesh
+from mhfu_map_edit.file import TERRAIN, StageFile
+from mhfu_map_edit.obj import ObjMesh
 
 Vec3 = tuple[float, float, float]
 

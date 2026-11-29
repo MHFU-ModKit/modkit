@@ -7,14 +7,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from mhfu_map_edit.edit import GROUP, Selection, count
+from mhfu_map_edit.scene import Key, MeshGroup, group_name
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHeaderView, QVBoxLayout, QWidget
 
 from mhfu_studio.shell.camera import Bounds
 from mhfu_studio.ui import kit
 
-from ..core.edit import GROUP, Selection, count
-from ..core.scene import Key, MeshGroup, group_name
 from .common import Gate
 
 if TYPE_CHECKING:

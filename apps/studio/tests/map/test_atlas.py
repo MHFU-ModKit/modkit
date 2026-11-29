@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 from mhfu.files import Extracted
-from mhfu_studio.map.core.atlas import ORPHAN_STAGES, Atlas
+from mhfu_map_edit.atlas import ORPHAN_STAGES, Atlas
 
 
 def test_synthetic(atlas: Atlas, game: Extracted):

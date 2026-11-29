@@ -18,7 +18,7 @@ from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.stage import row_name, stage_name, stage_title
 
-from mhfu_studio.stage.file import COLLISION, StageFile
+from mhfu_map_edit.file import COLLISION, StageFile
 
 PLACEHOLDER = 2048
 """A stub stage is this many bytes or fewer."""

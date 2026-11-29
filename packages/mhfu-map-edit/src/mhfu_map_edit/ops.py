@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from mhfu.findings import Finding, Level
 
 if TYPE_CHECKING:
-    from .file import StageFile
+    from mhfu_map_edit.file import StageFile
 
 EditOperation = Mapping[str, Any]
 

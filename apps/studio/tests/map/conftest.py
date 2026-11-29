@@ -15,9 +15,9 @@ from types import SimpleNamespace
 import pytest
 from mhfu import files
 from mhfu.files import Extracted
-from mhfu_studio.map.core.atlas import Atlas
-from mhfu_studio.map.core.scene import ExitRecord, MapScene, Sphere, build, open_stage
-from mhfu_studio.stage.file import StageFile
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.file import StageFile
+from mhfu_map_edit.scene import ExitRecord, MapScene, Sphere, build, open_stage
 from mhp_formats.fu.stage import Collision, Environment, Stage, Tri, TriFlags, build_hits
 from mhp_formats.pmo import Block, Group, Material, Mesh, Pmo
 from mhp_formats.psp.ge import Command, Opcode, Prim

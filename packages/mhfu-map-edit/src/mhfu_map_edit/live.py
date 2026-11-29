@@ -30,11 +30,11 @@ from mhfu.memory import Memory, Unmapped
 from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
 from ppsspp_debug import Client
 
-from . import ops as stage_ops
-from .collision import Plan, plan
-from .file import PROPS, TERRAIN, TEXTURES, StageFile
-from .mesh import MeshEdit, diff_runs, edits
-from .textures import TextureEdit, build
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.collision import Plan, plan
+from mhfu_map_edit.file import PROPS, TERRAIN, TEXTURES, StageFile
+from mhfu_map_edit.mesh import MeshEdit, diff_runs, edits
+from mhfu_map_edit.textures import TextureEdit, build
 
 Log = Callable[[str], None]
 

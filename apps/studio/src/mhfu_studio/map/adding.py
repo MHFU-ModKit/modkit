@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-
-from .core import shapes
-from .core.edit import OBJECT, EditError, Selection
-from .core.scene import Array, MeshGroup
+from mhfu_map_edit import shapes
+from mhfu_map_edit.edit import OBJECT, EditError, Selection
+from mhfu_map_edit.scene import Array, MeshGroup
 
 if TYPE_CHECKING:
     from .workspace import MapWorkspace

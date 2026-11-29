@@ -19,8 +19,8 @@ from mhfu.findings import Finding
 from mhp_formats.tmh import Tmh, TmhImage
 from PIL import Image
 
-from . import ops as stage_ops
-from .file import MESHES, TEXTURES, StageFile
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.file import MESHES, TEXTURES, StageFile
 
 UNTEXTURED = 0xFF
 """A material texture of 255 draws without one."""

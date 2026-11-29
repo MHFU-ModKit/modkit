@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from .scene import Array, Key, MapScene, Point
+from mhfu_map_edit.scene import Array, Key, MapScene, Point
 
 Mesh = tuple[Array, Array, Array]
 SHAPES = ("box", "plane", "ramp", "cylinder", "sphere")

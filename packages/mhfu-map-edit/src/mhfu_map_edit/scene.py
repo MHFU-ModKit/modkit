@@ -23,9 +23,9 @@ from mhp_formats.pmo import Block, Budget, Material, Pmo
 from mhp_formats.psp.ge import Opcode, triangles
 from mhp_formats.tmh import Tmh
 
-from mhfu_studio.stage.collision import Plan
-from mhfu_studio.stage.file import MESHES, TEXTURES, StageFile
-from mhfu_studio.stage.textures import UNTEXTURED
+from mhfu_map_edit.collision import Plan
+from mhfu_map_edit.file import MESHES, TEXTURES, StageFile
+from mhfu_map_edit.textures import UNTEXTURED
 
 Array = npt.NDArray[Any]
 Point = Sequence[float] | Array

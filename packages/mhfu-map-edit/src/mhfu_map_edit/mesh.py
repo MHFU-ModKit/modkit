@@ -20,9 +20,9 @@ from mhfu.findings import Finding, Level
 from mhp_formats.pmo import Block, Pmo
 from mhp_formats.psp.vtype import quantize
 
-from . import ops as stage_ops
-from .file import MESHES, StageFile
-from .obj import ObjMesh, read_obj
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.file import MESHES, StageFile
+from mhfu_map_edit.obj import ObjMesh, read_obj
 
 Vec3 = tuple[float, float, float]
 

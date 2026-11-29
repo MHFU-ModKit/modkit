@@ -17,9 +17,9 @@ import pytest
 from mhfu import addresses, files
 from mhfu.files import Extracted
 from mhfu.memory import Image, Live, Memory, Space
+from mhfu_map_edit import collision, live
+from mhfu_map_edit.file import TEXTURES, StageFile
 from mhfu_studio.cli import main
-from mhfu_studio.stage import collision, live
-from mhfu_studio.stage.file import TEXTURES, StageFile
 from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
 from ppsspp_debug import Client
 from ppsspp_debug.testing import FakePPSSPP

@@ -3,8 +3,8 @@
 from pathlib import Path
 
 from mhfu.files import Extracted
-from mhfu_studio.stage import textures
-from mhfu_studio.stage.file import TEXTURES, StageFile
+from mhfu_map_edit import textures
+from mhfu_map_edit.file import TEXTURES, StageFile
 from mhp_formats.tmh import Tmh, TmhImage
 from PIL import Image
 

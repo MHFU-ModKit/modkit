@@ -37,12 +37,12 @@ from mhfu.findings import Finding
 from mhfu.points import Point
 from mhfu.stage import stage_title
 
-from mhfu_studio.stage import collision, evidence, mesh, textures
-from mhfu_studio.stage import ops as stage_ops
-from mhfu_studio.stage.file import StageFile
+from mhfu_map_edit import collision, evidence, mesh, textures
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.file import StageFile
 
 if TYPE_CHECKING:
-    from .core.edit import EditSession
+    from mhfu_map_edit.edit import EditSession
 
 MANIFEST = "map.toml"
 SCHEMA = 1

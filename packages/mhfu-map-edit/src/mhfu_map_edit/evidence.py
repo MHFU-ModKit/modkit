@@ -10,12 +10,12 @@ from pathlib import Path
 
 from mhfu.findings import Finding
 
-from mhfu_studio.stage import ops
-from mhfu_studio.stage.collision import plan
-from mhfu_studio.stage.file import StageFile
-from mhfu_studio.stage.mesh import edits
-from mhfu_studio.stage.ops import EDIT, EditOperation
-from mhfu_studio.stage.textures import build
+from mhfu_map_edit import ops
+from mhfu_map_edit.collision import plan
+from mhfu_map_edit.file import StageFile
+from mhfu_map_edit.mesh import edits
+from mhfu_map_edit.ops import EDIT, EditOperation
+from mhfu_map_edit.textures import build
 
 
 def check(

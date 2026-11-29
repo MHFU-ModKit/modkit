@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 from mhfu import files
 from mhfu.files import Extracted
-from mhfu_studio.map.core.scene import (
+from mhfu_map_edit import collision
+from mhfu_map_edit.file import TERRAIN, StageFile
+from mhfu_map_edit.scene import (
     CLIMB,
     FLOOR,
     SINK,
@@ -18,8 +20,6 @@ from mhfu_studio.map.core.scene import (
     open_stage,
     weld_components,
 )
-from mhfu_studio.stage import collision
-from mhfu_studio.stage.file import TERRAIN, StageFile
 from mhp_formats.fu.stage import Stage
 
 
@@ -255,7 +255,7 @@ def test_other_stages(shipped: Extracted):
 
 def test_climbable_census(shipped: Extracted):
     """253 triangles over 34 stages: CLIMB needs no surface table, so the files suffice."""
-    from mhfu_studio.map.core.scene import _decode_collision
+    from mhfu_map_edit.scene import _decode_collision
 
     tris = stages = 0
     for stage_number in files.STAGES[1:]:

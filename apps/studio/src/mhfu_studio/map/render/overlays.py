@@ -14,12 +14,7 @@ from collections.abc import Iterable, Sequence
 
 import moderngl
 import numpy as np
-
-from mhfu_studio.shell.camera import Mat, gl_bytes
-from mhfu_studio.shell.lines import Geometry, Lines, circle_geometry, tinted
-from mhfu_studio.shell.shaders import uniform
-
-from ..core.scene import (
+from mhfu_map_edit.scene import (
     CLASSES,
     CLIMB,
     FLOOR,
@@ -32,6 +27,11 @@ from ..core.scene import (
     MapScene,
     Sphere,
 )
+
+from mhfu_studio.shell.camera import Mat, gl_bytes
+from mhfu_studio.shell.lines import Geometry, Lines, circle_geometry, tinted
+from mhfu_studio.shell.shaders import uniform
+
 from .shaders import flat_program
 
 Pair = tuple[int, int]

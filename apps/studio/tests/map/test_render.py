@@ -6,11 +6,11 @@ from typing import Any
 import numpy as np
 import pytest
 from mhfu.files import Extracted
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.edit import EditSession, Selection, compose
+from mhfu_map_edit.scene import MapScene
 from mhfu_studio.harness.render import Shots
 from mhfu_studio.harness.stats import compare_all, load_golden, measure
-from mhfu_studio.map.core.atlas import Atlas
-from mhfu_studio.map.core.edit import EditSession, Selection, compose
-from mhfu_studio.map.core.scene import MapScene
 from mhfu_studio.map.render.headless import Layers, tiles, views
 from mhfu_studio.map.render.stage_mesh import HL_SELECTED
 from mhfu_studio.map.render.viewport import EYE_HEIGHT, MapViewport, hunter
@@ -90,7 +90,7 @@ def test_layers_change_pixels(gl_context: Any, scene: MapScene, synth: Any):
 
 
 def test_edits_reach_the_gpu(gl_context: Any, scene: MapScene, tmp_path: Path):
-    from mhfu_studio.map.core.edit import EditSession, Selection, compose
+    from mhfu_map_edit.edit import EditSession, Selection, compose
 
     with MapViewport(gl_context, SIZE, samples=0) as viewport:
         viewport.set_scene(scene)
@@ -192,7 +192,7 @@ def test_tiles(gl_context: Any, game: Extracted, synth: Any):
 
 @pytest.mark.parametrize("stage", [98, 139])
 def test_shipped_golden(gl_context: Any, shipped: Extracted, stage: int):
-    from mhfu_studio.map.core.scene import open_stage
+    from mhfu_map_edit.scene import open_stage
 
     shots = views(
         open_stage(shipped, stage),

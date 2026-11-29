@@ -5,9 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from mhfu_studio.stage import mesh, rebuild
-from mhfu_studio.stage.file import StageFile
-from mhfu_studio.stage.obj import read_obj
+from mhfu_map_edit import mesh, rebuild
+from mhfu_map_edit.file import StageFile
+from mhfu_map_edit.obj import read_obj
 from mhp_formats.fu.stage import Stage, Tri
 from mhp_formats.pmo import Block, Pmo
 from mhp_formats.psp.ge import Opcode

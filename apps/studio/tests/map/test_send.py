@@ -11,15 +11,15 @@ from typing import Any
 
 import pytest
 from mhfu.files import Extracted
+from mhfu_map_edit import live
+from mhfu_map_edit.atlas import Atlas
+from mhfu_map_edit.document import MapDocument
+from mhfu_map_edit.live import QUEST_CATCH
 from mhfu_studio.cli import main, parser
-from mhfu_studio.map.core.atlas import Atlas
-from mhfu_studio.map.document import MapDocument
 from mhfu_studio.map.stage_commands import read_list
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.workspace import Job
-from mhfu_studio.stage import live
-from mhfu_studio.stage.live import QUEST_CATCH
 
 MOVE = {"op": "move", "sub": 0, "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]}
 CLIMB = {"op": "collision", "group": None, "chunk": 0, "tri": 0, "flags": {"material": 9}}

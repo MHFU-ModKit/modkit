@@ -19,10 +19,10 @@ import numpy as np
 from mhfu.findings import Finding, Level
 from mhp_formats.fu.stage import Collision, Hits, Tri, TriFlags, cells_for_tri
 
-from . import ops as stage_ops
-from .file import StageFile
-from .mesh import select, transform_matrix
-from .obj import read_obj
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.file import StageFile
+from mhfu_map_edit.mesh import select, transform_matrix
+from mhfu_map_edit.obj import read_obj
 
 Vec3 = tuple[float, float, float]
 LIST_CAP = 124

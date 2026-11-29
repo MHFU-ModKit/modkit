@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from mhfu import files
 from mhfu.files import Extracted
-from mhfu_studio.stage.file import StageFile
+from mhfu_map_edit.file import StageFile
 from mhp_formats.fu.stage import Collision, Environment, Stage, Tri, TriFlags, build_hits
 from mhp_formats.pmo import Block, Group, Material, Mesh, Pmo
 from mhp_formats.psp.ge import Command, Opcode, Prim

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from mhfu_studio.map.document import DocumentError, check_file
+from mhfu_map_edit.document import DocumentError, check_file
 
 CORPUS = sorted((Path(__file__).parent / "schema").glob("*/map.toml"))
 

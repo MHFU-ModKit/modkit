@@ -14,8 +14,7 @@ from mhfu_studio.map import stage_commands
 
 if TYPE_CHECKING:
     from mhfu.files import Extracted
-
-    from .core.scene import MapScene
+    from mhfu_map_edit.scene import MapScene
 
 VIEWS = ("iso", "top", "front", "back", "side", "low", "hunter")
 HALVES = ("mesh", "collision", "textures")
@@ -94,11 +93,9 @@ def _game(args: argparse.Namespace) -> Extracted:
 def inject(args: argparse.Namespace) -> int:
     from mhfu import addresses
     from mhfu.memory import Live
-
-    from mhfu_studio.stage import live, ops
-    from mhfu_studio.stage.file import StageFile
-
-    from .document import MapDocument
+    from mhfu_map_edit import live, ops
+    from mhfu_map_edit.document import MapDocument
+    from mhfu_map_edit.file import StageFile
 
     doc = MapDocument.load(args.document)
     base = doc.directory or Path(".")
@@ -151,8 +148,9 @@ def inject(args: argparse.Namespace) -> int:
 
 
 def render(args: argparse.Namespace) -> int:
-    from .core.atlas import Atlas
-    from .core.scene import open_stage
+    from mhfu_map_edit.atlas import Atlas
+    from mhfu_map_edit.scene import open_stage
+
     from .render import headless
 
     if args.contact is None or args.out is not None or args.golden is not None:
@@ -202,8 +200,8 @@ def _edited(scene: MapScene, doc_dir: Path | None) -> MapScene:
     """The scene with the document's list for its stage replayed, when there is one."""
     if doc_dir is None:
         return scene
-    from .core.edit import EditSession
-    from .document import MapDocument
+    from mhfu_map_edit.document import MapDocument
+    from mhfu_map_edit.edit import EditSession
 
     doc = MapDocument.load(doc_dir)
     entry = doc.stage(scene.stage)

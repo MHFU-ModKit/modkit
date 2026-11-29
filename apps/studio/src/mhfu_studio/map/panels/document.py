@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu.stage import stage_title
+from mhfu_map_edit.document import MapDocument
+from mhfu_map_edit.edit import count
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
-from ..core.edit import count
-from ..document import MapDocument
 from .common import DATA_HINT, NO_DATA, fit
 
 if TYPE_CHECKING:

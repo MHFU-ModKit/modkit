@@ -9,14 +9,14 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
+from mhfu_map_edit.edit import COLLISION, CollisionSelection, count, triangle_name
+from mhfu_map_edit.scene import CLASS_NAMES, CLASSES, MapScene
 from PySide6.QtWidgets import QCheckBox, QSpinBox, QVBoxLayout, QWidget
 
 from mhfu_studio.shell.camera import Bounds
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
-from ..core.edit import COLLISION, CollisionSelection, count, triangle_name
-from ..core.scene import CLASS_NAMES, CLASSES, MapScene
 from ..render.overlays import CLASS_COLORS
 from .common import Gate
 

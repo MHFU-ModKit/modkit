@@ -21,10 +21,17 @@ from typing import Any
 import numpy as np
 from mhfu.findings import Finding
 
-from mhfu_studio.stage import collision, mesh, textures
-from mhfu_studio.stage import ops as stage_ops
-
-from .scene import CLASS_NAMES, CLIMB_MATERIALS, Array, Key, MapScene, Point, group_name
+from mhfu_map_edit import collision, mesh, textures
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.scene import (
+    CLASS_NAMES,
+    CLIMB_MATERIALS,
+    Array,
+    Key,
+    MapScene,
+    Point,
+    group_name,
+)
 
 GROUP, OBJECT, FACE, COLLISION = "group", "object", "face", "collision"
 KINDS = (GROUP, OBJECT, FACE, COLLISION)

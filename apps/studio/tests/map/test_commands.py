@@ -8,10 +8,10 @@ from typing import Any
 
 import pytest
 from mhfu.files import Extracted
+from mhfu_map_edit import live
+from mhfu_map_edit.document import MapDocument
 from mhfu_studio.cli import main
 from mhfu_studio.harness import flags
-from mhfu_studio.map.document import MapDocument
-from mhfu_studio.stage import live
 from PIL import Image
 
 MOVE = {"op": "move", "sub": 0, "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]}

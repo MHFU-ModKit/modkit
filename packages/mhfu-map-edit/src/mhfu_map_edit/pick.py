@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .scene import Array, Key, MapScene
+from mhfu_map_edit.scene import Array, Key, MapScene
 
 
 @dataclass

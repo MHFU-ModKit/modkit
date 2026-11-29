@@ -15,11 +15,11 @@ from collections.abc import Iterable
 
 import moderngl
 import numpy as np
+from mhfu_map_edit.scene import Array, Key, MapScene
 
 from mhfu_studio.shell.camera import Bounds, Mat, gl_bytes
 from mhfu_studio.shell.shaders import uniform
 
-from ..core.scene import Array, Key, MapScene
 from .shaders import mesh_program
 
 MODES = ("textured", "vertex colour", "texture only", "by group", "flat")

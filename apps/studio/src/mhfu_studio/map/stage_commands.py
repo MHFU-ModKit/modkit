@@ -12,8 +12,7 @@ from mhfu_studio.cli import Groups
 
 if TYPE_CHECKING:
     from mhfu.files import Extracted
-
-    from mhfu_studio.stage.file import StageFile
+    from mhfu_map_edit.file import StageFile
 
 
 def register(groups: Groups) -> None:
@@ -107,8 +106,7 @@ def _game(args: argparse.Namespace) -> Extracted:
 
 def exits(args: argparse.Namespace) -> int:
     from mhfu import files
-
-    from mhfu_studio.stage.checks import landings
+    from mhfu_map_edit.checks import landings
 
     stages = [args.stage] if args.stage is not None else list(files.STAGES)
     found = landings(_game(args), stages)
@@ -134,10 +132,9 @@ def exits(args: argparse.Namespace) -> int:
 def surfaces(args: argparse.Namespace) -> int:
     from collections import Counter
 
+    from mhfu_map_edit import checks
+    from mhfu_map_edit.file import StageFile
     from mhp_formats.fu.stage import SURFACE_BITS
-
-    from mhfu_studio.stage import checks
-    from mhfu_studio.stage.file import StageFile
 
     game = _game(args)
 
@@ -191,8 +188,8 @@ def surfaces(args: argparse.Namespace) -> int:
 
 
 def budget(args: argparse.Namespace) -> int:
-    from mhfu_studio.stage import mesh
-    from mhfu_studio.stage.file import MESHES, StageFile
+    from mhfu_map_edit import mesh
+    from mhfu_map_edit.file import MESHES, StageFile
 
     stage_file = StageFile.read(_game(args), args.stage)
     for sub in [args.sub] if args.sub is not None else list(MESHES):
@@ -211,10 +208,9 @@ def budget(args: argparse.Namespace) -> int:
 
 
 def textures(args: argparse.Namespace) -> int:
+    from mhfu_map_edit import textures
+    from mhfu_map_edit.file import TEXTURES, StageFile
     from mhp_formats.tmh import Tmh
-
-    from mhfu_studio.stage import textures
-    from mhfu_studio.stage.file import TEXTURES, StageFile
 
     stage_file = StageFile.read(_game(args), args.stage)
     images = Tmh.from_bytes(stage_file.entry(TEXTURES)).images
@@ -240,8 +236,7 @@ def textures(args: argparse.Namespace) -> int:
 
 def verify(args: argparse.Namespace) -> int:
     from mhfu import files
-
-    from mhfu_studio.stage import checks, textures
+    from mhfu_map_edit import checks, textures
 
     game = _game(args)
     stages = args.stages or list(files.STAGES[1:])
@@ -272,7 +267,7 @@ def read_list(args: argparse.Namespace) -> tuple[list[dict[str, Any]], Path]:
     import json
     import sys
 
-    from mhfu_studio.stage import ops as stage_ops
+    from mhfu_map_edit import ops as stage_ops
 
     if args.ops == Path("-"):
         try:
@@ -284,8 +279,8 @@ def read_list(args: argparse.Namespace) -> tuple[list[dict[str, Any]], Path]:
 
 
 def _load(args: argparse.Namespace) -> tuple[StageFile, list[dict[str, Any]], Path]:
-    from mhfu_studio.stage import ops as stage_ops
-    from mhfu_studio.stage.file import StageFile
+    from mhfu_map_edit import ops as stage_ops
+    from mhfu_map_edit.file import StageFile
 
     stage_file = StageFile.read(_game(args), args.stage)
     ops, base = read_list(args)
@@ -301,8 +296,8 @@ def _load(args: argparse.Namespace) -> tuple[StageFile, list[dict[str, Any]], Pa
 def edit(args: argparse.Namespace) -> int:
     import json
 
-    from mhfu_studio.stage import collision, mesh, textures
-    from mhfu_studio.stage import ops as stage_ops
+    from mhfu_map_edit import collision, mesh, textures
+    from mhfu_map_edit import ops as stage_ops
 
     stage_file, ops, base = _load(args)
     out: dict[str, bytes] = {}
@@ -351,9 +346,8 @@ def edit(args: argparse.Namespace) -> int:
 def push(args: argparse.Namespace) -> int:
     from mhfu import addresses
     from mhfu.memory import Live
-
-    from mhfu_studio.stage import live
-    from mhfu_studio.stage.file import StageFile
+    from mhfu_map_edit import live
+    from mhfu_map_edit.file import StageFile
 
     if args.restore or args.undo:
         stage_file = StageFile.read(_game(args), args.stage)

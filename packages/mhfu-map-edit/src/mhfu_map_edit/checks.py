@@ -17,8 +17,8 @@ from mhfu.files import Extracted
 from mhp_formats.fu.stage import Hits, Stage
 from mhp_formats.pmo import Pmo
 
-from .collision import FLOOR
-from .file import MESHES, StageFile
+from mhfu_map_edit.collision import FLOOR
+from mhfu_map_edit.file import MESHES, StageFile
 
 LANDING_TOLERANCE = 60.0
 """How far from a floor an exit's destination may be and still stand on it."""

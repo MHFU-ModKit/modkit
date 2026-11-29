@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 import pytest
-from mhfu_studio.stage import evidence
-from mhfu_studio.stage import ops as stage_ops
-from mhfu_studio.stage.file import StageFile
+from mhfu_map_edit import evidence
+from mhfu_map_edit import ops as stage_ops
+from mhfu_map_edit.file import StageFile
 from PIL import Image
 
 GOOD = [

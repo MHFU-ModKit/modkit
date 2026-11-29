@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from mhfu_studio.stage import collision
-from mhfu_studio.stage.file import StageFile
+from mhfu_map_edit import collision
+from mhfu_map_edit.file import StageFile
 from mhp_formats.fu.stage import Collision, TriFlags, cell_map, cells_for_tri
 
 

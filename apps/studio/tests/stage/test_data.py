@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from mhfu import files
 from mhfu.files import Extracted
-from mhfu_studio.stage import checks, collision, mesh, rebuild, textures
-from mhfu_studio.stage.file import TEXTURES, StageFile
-from mhfu_studio.stage.obj import read_obj
+from mhfu_map_edit import checks, collision, mesh, rebuild, textures
+from mhfu_map_edit.file import TEXTURES, StageFile
+from mhfu_map_edit.obj import read_obj
 from mhp_formats.fu.stage import Tri, cells_for_tri
 from mhp_formats.pmo import Pmo
 from mhp_formats.tmh import Tmh
