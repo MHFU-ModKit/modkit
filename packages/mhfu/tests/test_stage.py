@@ -7,14 +7,10 @@ from mhfu import addresses, files, mips
 from mhfu import stage as mhfu_stage
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import overlay_image, write_game
+from mhfu.testing import overlay_image, words_text, write_game
 from modkit_testing import mips as asm
 
 LOAD = 0x0010_0000
-
-
-def words(*values: int) -> bytes:
-    return struct.pack(f"<{len(values)}I", *values)
 
 
 def overlay(text: bytes, data: bytes, bss: int = 0, tail: bytes = b"") -> Overlay:
@@ -26,11 +22,13 @@ def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:
     text_size = 0x20
     data_start = LOAD + TEXT + text_size
     data_address = data_start + data_offset
-    text = words(
-        asm.lui("v0", asm.hi(data_address)),
-        asm.RET,
-        asm.addiu("v0", "v0", asm.lo(data_address)),
-        *[0] * 5,
+    text = words_text(
+        [
+            asm.lui("v0", asm.hi(data_address)),
+            asm.RET,
+            asm.addiu("v0", "v0", asm.lo(data_address)),
+            *[0] * 5,
+        ]
     )
     data = bytearray(0x200)
     exits, spheres, table = 0x100, 0x180, 0x1E0
@@ -43,7 +41,7 @@ def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:
     exit_rec = struct.pack("<HH3f2f12x3fH2x", 99, 0, 1, 2, 3, 500, 1000, 4, 5, 6, 0x4000)
     data[exits : exits + 2 * len(exit_rec)] = exit_rec * 2
     data[spheres : spheres + 0x18] = struct.pack("<HH3ffI", 0, 7, 1, 2, 3, 50, 9)
-    data[table : table + 8] = words(0x1, 0x80)
+    data[table : table + 8] = words_text([0x1, 0x80])
     return overlay(text, bytes(data), bss=0x40, tail=b"\xff" * 0x40), data_address
 
 
@@ -70,14 +68,16 @@ def test_loaded_zeroes_bss_not_slack():
 
 
 def test_returned_constants_sign_extend():
-    text = words(
-        asm.NOP,
-        asm.lui("v0", 0x11),
-        asm.RET,
-        asm.addiu("v0", "v0", 0x8010),
-        asm.lui("v0", 0x11),
-        asm.RET,
-        asm.addiu("v1", "v0", 1),
+    text = words_text(
+        [
+            asm.NOP,
+            asm.lui("v0", 0x11),
+            asm.RET,
+            asm.addiu("v0", "v0", 0x8010),
+            asm.lui("v0", 0x11),
+            asm.RET,
+            asm.addiu("v1", "v0", 1),
+        ]
     )
     ovl = overlay(text, b"")
     code = mips.Code(ovl, ovl.text)
@@ -118,7 +118,7 @@ def test_stage_overlay():
 
 
 def test_no_parameter_object():
-    parsed_stage = mhfu_stage.StageOverlay.parse(overlay(words(asm.RET, asm.NOP), bytes(16)))
+    parsed_stage = mhfu_stage.StageOverlay.parse(overlay(words_text([asm.RET, asm.NOP]), bytes(16)))
     assert (
         parsed_stage.params is None
         and parsed_stage.exits() == []
