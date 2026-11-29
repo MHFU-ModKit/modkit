@@ -11,7 +11,7 @@ from mhfu.testing import words_text
 
 from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script.container import IMAGE_OFF
-from mhfu_ai_script.disasm import SENTINEL
+from mhfu_ai_script.disasm import SENTINEL, VARIANTS
 
 FAKE_BASE = addresses.RAM.start + 0x1BB_0000
 """The first byte of a fake game's memory, below SCRIPT_HEADERS."""
@@ -68,6 +68,38 @@ def sample_program() -> tuple[ir.Program, asm.Image]:
         ir.Blob(NATIVE_REGION[0x44:0x4C], base + 0x44),
     ]
     program = ir.Program(ROW, base, items, base + len(NATIVE_REGION))
+    return program, asm.assemble(program)
+
+
+TWO_HEADER_ROW = 0x2A
+"""The species row of `two_header_program`."""
+TWO_HEADER_BASE = int(addresses.AI_OVERLAY) + 0x1000
+"""Where `two_header_program`'s native region sits."""
+TWO_HEADER_REGION = (
+    bytes.fromhex("0500010005000200ff00")  # r0: two enters and an end
+    + bytes(6)
+    + words_text([TWO_HEADER_BASE, 0])  # base_l: r0 and an empty slot
+    + words_text([TWO_HEADER_BASE + 0x10, TWO_HEADER_BASE + 0x10])  # h0 and h1
+)
+"""The bytes `two_header_program` is lifted from."""
+
+
+def two_header_program() -> tuple[ir.Program, asm.Image]:
+    """Two headers over one list, for map types 0-4 and 5-16, and its assembled image."""
+    base = TWO_HEADER_BASE
+
+    def read(address: int) -> int:
+        offset = address - base
+        return TWO_HEADER_REGION[offset] if 0 <= offset < len(TWO_HEADER_REGION) else SENTINEL
+
+    body, end = lift.routine(read, base, TWO_HEADER_ROW)
+    items: list[ir.Item] = [
+        ir.Routine("r0", body, TWO_HEADER_REGION[end - base : 0x10], base),
+        ir.Table("base_l", ["r0", None], base + 0x10),
+        ir.Header("h0", ["base_l"], tuple(range(5)), base + 0x18),
+        ir.Header("h1", ["base_l"], tuple(range(5, VARIANTS)), base + 0x1C),
+    ]
+    program = ir.Program(TWO_HEADER_ROW, base, items, base + len(TWO_HEADER_REGION))
     return program, asm.assemble(program)
 
 

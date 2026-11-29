@@ -16,8 +16,10 @@ from pathlib import Path
 import mhfu_ai_script as script
 import pytest
 from mhfu import addresses, files
+from mhfu.testing import words_text
 from mhfu_ai_script import asm, ir, lift
 from mhfu_ai_script.container import Container, container
+from mhfu_ai_script.testing import two_header_program
 
 MODULE = Path(__file__).parents[1]
 ERRORS = {
@@ -70,38 +72,6 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
 
 # ---- stick containers from Python's producer
 
-ROW = 0x2A
-N = int(addresses.AI_OVERLAY) + 0x1000  # the synthetic native region
-
-
-def u32s(*words: int) -> bytes:
-    return struct.pack(f"<{len(words)}I", *words)
-
-
-NATIVE = (
-    bytes.fromhex("0500010005000200ff00")  # r0: two enters and an end
-    + bytes(6)
-    + u32s(N, 0)  # base_l: r0 and an empty slot
-    + u32s(N + 0x10, N + 0x10)  # h0 and h1
-)
-
-
-def tiny() -> tuple[ir.Program, asm.Image]:
-    """Two headers over one list: map types 0-4 and 5-16."""
-
-    def read(address: int) -> int:
-        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
-
-    body, end = lift.routine(read, N, ROW)
-    items: list[ir.Item] = [
-        ir.Routine("r0", body, NATIVE[end - N : 0x10], N),
-        ir.Table("base_l", ["r0", None], N + 0x10),
-        ir.Header("h0", ["base_l"], tuple(range(5)), N + 0x18),
-        ir.Header("h1", ["base_l"], tuple(range(5, WORDS)), N + 0x1C),
-    ]
-    program = ir.Program(ROW, N, items, N + len(NATIVE))
-    return program, asm.assemble(program)
-
 
 @dataclass(frozen=True)
 class Built:
@@ -129,7 +99,7 @@ class Built:
 @pytest.fixture(scope="module", params=["tiny", 75, 1])
 def built(request: pytest.FixtureRequest) -> Built:
     if request.param == "tiny":
-        prog, img = tiny()
+        prog, img = two_header_program()
     else:
         prog = lift.lift(
             script.Scripts(request.getfixturevalue("game"), request.param), request.param
@@ -159,7 +129,7 @@ def relocated(lib: ctypes.CDLL, built_brain: Built, load: int) -> tuple[bytes, V
 
 
 def row_of(words: list[int]) -> "ctypes.Array[ctypes.c_uint8]":
-    return (ctypes.c_uint8 * (4 * WORDS)).from_buffer_copy(u32s(*words))
+    return (ctypes.c_uint8 * (4 * WORDS)).from_buffer_copy(words_text(words))
 
 
 def words_of(row: "ctypes.Array[ctypes.c_uint8]") -> list[int]:

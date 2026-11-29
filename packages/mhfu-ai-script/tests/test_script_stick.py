@@ -2,50 +2,18 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """An AI script on the memory stick: its container and the mod that installs it, carrying its id."""
 
-import struct
 from pathlib import Path
 
-import mhfu_ai_script as script
 import pytest
 from lupa.lua54 import LuaRuntime
-from mhfu import addresses
 from mhfu import inject as sticks
-from mhfu_ai_script import asm, build, edit, ir, lift, stick
+from mhfu_ai_script import build, edit, stick
 from mhfu_ai_script.container import Container, Head, container
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
+from mhfu_ai_script.testing import TWO_HEADER_ROW as ROW
+from mhfu_ai_script.testing import two_header_program as program
 
-ROW = 0x2A
 ID = 0xA1B2C3D4
-N = int(addresses.AI_OVERLAY) + 0x1000  # the synthetic native region
-
-
-def u32s(*words):
-    return struct.pack(f"<{len(words)}I", *words)
-
-
-NATIVE = (
-    bytes.fromhex("0500010005000200ff00")  # r0: two enters and an end
-    + bytes(6)
-    + u32s(N, 0)  # base_l: r0 and an empty slot
-    + u32s(N + 0x10, N + 0x10)  # h0 and h1
-)
-
-
-def program():
-    """Two headers over one list, for map types 0-4 and 5-16."""
-
-    def read(address):
-        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
-
-    body, end = lift.routine(read, N, ROW)
-    items = [
-        ir.Routine("r0", body, NATIVE[end - N : 0x10], N),
-        ir.Table("base_l", ["r0", None], N + 0x10),
-        ir.Header("h0", ["base_l"], tuple(range(5)), N + 0x18),
-        ir.Header("h1", ["base_l"], tuple(range(5, script.VARIANTS)), N + 0x1C),
-    ]
-    ir_program = ir.Program(ROW, N, items, N + len(NATIVE))
-    return ir_program, asm.assemble(ir_program)
 
 
 @pytest.fixture(autouse=True)
