@@ -181,3 +181,16 @@ def test_real_repo_schema_dependent() -> None:
     dependents = api.affected_modules(reg, ["packages/mhfu/src/mhfu/__init__.py"])
     assert "mhfu-port" in dependents
     assert "port-manifest" in {schema.name for schema in reg.get("mhfu-port").schemas}
+
+
+def test_moved_module_no_finding(repo: GitRepo) -> None:
+    body = '"""M."""\n\n\ndef h(a):\n    pass\n' + "    return a\n" * 12
+    repo.commit(
+        {"apps/beta/src/beta/__init__.py": "", "apps/beta/src/beta/m.py": body}, "feat(beta): m"
+    )
+    repo.branch("base", repo.git("rev-parse", "HEAD"))
+    repo.commit(
+        {"apps/beta/src/beta/m.py": None, "packages/alpha/src/alpha/m.py": body},
+        "refactor(alpha): move m",
+    )
+    assert api.run("base") == 0

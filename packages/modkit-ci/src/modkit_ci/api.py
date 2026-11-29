@@ -40,11 +40,17 @@ def affected_modules(reg: registry.Registry, files: list[str]) -> set[str]:
 
 
 def _module_checks(
-    module: registry.Module, base_root: Path, head_root: Path, *, own: bool, dependent: bool
+    module: registry.Module,
+    base_root: Path,
+    head_root: Path,
+    *,
+    own: bool,
+    dependent: bool,
+    renames: dict[str, str],
 ) -> list[Finding]:
     out: list[Finding] = []
     if own and "python" in module.api:
-        out += api_python.check(module, base_root, head_root)
+        out += api_python.check(module, base_root, head_root, renames)
     if own and "lua" in module.api:
         out += api_lua.check(module, base_root, head_root)
     if dependent and module.schemas:
@@ -60,6 +66,7 @@ def run(base: str) -> int:
     changed = {module for file in files if (module := reg.owner(file))}
     dependents = affected_modules(reg, files)
     marked = marked_modules(reg, merge_base)
+    renames = git.renames(merge_base)
     results: list[Finding] = []
     with tempfile.TemporaryDirectory(prefix="modkit-ci-base-") as tmp:
         base_root = git.materialize(merge_base, Path(tmp))
@@ -70,6 +77,7 @@ def run(base: str) -> int:
                 reg.root,
                 own=module in changed,
                 dependent=module in changed or module.name in dependents,
+                renames=renames,
             )
     errors = [finding for finding in results if finding.kind == "doc"]
     errors += [
