@@ -21,6 +21,8 @@ from pathlib import Path
 FUNC = re.compile(r"^function mhfu\.([a-z_][a-z0-9_]*)\(.*\) end$")
 CONST = re.compile(r"^mhfu\.(\w+) = (-?(?:0x[0-9A-Fa-f]+|\d+))(?: -- ([A-Z_][A-Z0-9_]*))?$")
 VERSION = "api_version"
+FENCE_OPEN = "---```lua"
+FENCE_CLOSE = "---```"
 
 
 @dataclass(frozen=True)
@@ -44,20 +46,20 @@ def parse(text: str) -> Api:
     consts: list[Const] = []
     seen: set[str] = set()
     documented = False
-    for n, raw in enumerate(text.splitlines(), 1):
+    for line_number, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
-        m = FUNC.match(line) or CONST.match(line)
-        if m:
-            name = m[1]
+        match = FUNC.match(line) or CONST.match(line)
+        if match:
+            name = match[1]
             if not documented:
-                raise ValueError(f"line {n}: mhfu.{name} has no doc line")
+                raise ValueError(f"line {line_number}: mhfu.{name} has no doc line")
             if name in seen:
-                raise ValueError(f"line {n}: mhfu.{name} declared twice")
+                raise ValueError(f"line {line_number}: mhfu.{name} declared twice")
             seen.add(name)
-            if m.re is FUNC:
+            if match.re is FUNC:
                 funcs.append(name)
             else:
-                consts.append(Const(name, int(m[2], 0), m[2], m[3]))
+                consts.append(Const(name, int(match[2], 0), match[2], match[3]))
         if not line.startswith("---"):
             documented = False
         elif not line.startswith("---@"):
@@ -66,6 +68,40 @@ def parse(text: str) -> Api:
     if not version:
         raise ValueError(f"mhfu.{VERSION} is not declared")
     return Api(version[0], tuple(funcs), tuple(consts))
+
+
+def examples(text: str) -> dict[str, list[str]]:
+    """The ```lua fences in the functions' doc blocks: function name -> its examples' code."""
+    found: dict[str, list[str]] = {}
+    code: list[str] | None = None
+    pending: list[str] = []
+    for line_number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip()
+        if code is not None:
+            if line == FENCE_CLOSE:
+                pending.append("\n".join(code))
+                code = None
+            elif line.startswith("---"):
+                code.append(line[3:])
+            else:
+                raise ValueError(f"line {line_number}: the example is not closed")
+        elif line == FENCE_OPEN:
+            code = []
+        elif line == FENCE_CLOSE:
+            raise ValueError(f"line {line_number}: a closing fence without an opening one")
+        elif match := FUNC.match(line):
+            if pending:
+                found.setdefault(match[1], []).extend(pending)
+            pending = []
+        elif pending and not line.startswith("---"):
+            raise ValueError(
+                f"line {line_number}: an example above something that is not a function"
+            )
+    if code is not None:
+        raise ValueError("the last example is not closed")
+    if pending:
+        raise ValueError("an example at the end of the file has no function")
+    return found
 
 
 def render_header(api: Api) -> str:
