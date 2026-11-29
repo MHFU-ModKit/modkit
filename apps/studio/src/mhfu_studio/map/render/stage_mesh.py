@@ -292,7 +292,7 @@ def _upload(ctx: moderngl.Context, scene: MapScene) -> dict[int, moderngl.Textur
         tex = ctx.texture(
             (texture.width, texture.height),
             4,
-            np.ascontiguousarray(texture.rgba, np.uint8).tobytes(),
+            texture.rgba,
         )
         tex.build_mipmaps()
         tex.repeat_x = tex.repeat_y = True
@@ -303,4 +303,6 @@ def _upload(ctx: moderngl.Context, scene: MapScene) -> dict[int, moderngl.Textur
 
 def _alpha_slots(scene: MapScene) -> set[int]:
     """Slots whose image has a transparent pixel."""
-    return {texture.index for texture in scene.textures if (texture.rgba[:, :, 3] < 250).any()}
+    return {
+        texture.index for texture in scene.textures if min(texture.rgba[3::4], default=255) < 250
+    }

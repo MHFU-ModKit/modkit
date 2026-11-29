@@ -20,7 +20,8 @@ from mhfu_studio.ui import kit
 from .common import Gate, thumbnail
 
 if TYPE_CHECKING:
-    from mhfu_map_edit.scene import Array, Key, MapScene, MeshGroup, TextureImage
+    from mhfu_map_edit.scene import Array, Key, MapScene, MeshGroup
+    from mhp_formats.tmh import TextureImage
 
     from mhfu_studio.shell.studio import Studio
 
@@ -421,5 +422,6 @@ def _differs(group: MeshGroup, here: MapScene, there: MapScene) -> bool:
     return (
         here_texture is None
         or there_texture is None
-        or not np.array_equal(here_texture.rgba, there_texture.rgba)
+        or (here_texture.width, here_texture.height, here_texture.rgba)
+        != (there_texture.width, there_texture.height, there_texture.rgba)
     )

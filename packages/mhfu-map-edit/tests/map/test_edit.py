@@ -29,6 +29,11 @@ QUANTUM = 30000.0 / 32768.0
 """One step of the synthetic stage's positions."""
 
 
+def _rgb(rgba: bytes) -> bytes:
+    """The colour bytes of a 4-byte-per-pixel image, alpha dropped."""
+    return np.frombuffer(rgba, np.uint8).reshape(-1, 4)[:, :3].tobytes()
+
+
 def test_compose_decompose():
     pivot = (100.0, 20.0, -50.0)
     for shift, rot, scale in (
@@ -209,11 +214,11 @@ def test_material_and_texture(scene: MapScene):
         sess.set_material((0, 1))
     sess.undo()
     assert scene.group(0, 1).texture == 1
-    pixels = scene.textures[0].rgba.copy()
+    pixels = scene.textures[0].rgba
     sess.import_texture(0, rgb=(200, 40, 40))
-    assert sess.textures_changed and (scene.textures[0].rgba[:, :, :3] != pixels[:, :, :3]).any()
+    assert sess.textures_changed and _rgb(scene.textures[0].rgba) != _rgb(pixels)
     sess.undo()
-    assert np.array_equal(scene.textures[0].rgba, pixels)
+    assert scene.textures[0].rgba == pixels
     with pytest.raises(EditError, match="needs a png"):
         sess.import_texture(0)
     sess.import_texture(1, from_=(139, 0))
