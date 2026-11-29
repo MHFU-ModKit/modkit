@@ -11,7 +11,6 @@ from . import asm, edit, ir, lift
 from .container import IMAGE_OFF
 from .disasm import SENTINEL
 
-ENTITY = addresses.ENTITY
 FAKE_BASE = addresses.RAM.start + 0x1BB_0000
 """The first byte of a fake game's memory, below SCRIPT_HEADERS."""
 NATIVE_BASE = FAKE_BASE + 0x1000

@@ -8,10 +8,15 @@ import struct
 import pytest
 from mhfu.em.script import container as container_module
 from mhfu.em.script.container import Container, ContainerError, Kind, container
-from mhfu.em.script.testing import HEADER_OFFSET as HEADER
-from mhfu.em.script.testing import LOAD_ADDRESS as LOAD
-from mhfu.em.script.testing import NATIVE_BASE as N
-from mhfu.em.script.testing import ROW, edited_program, poke_bytes, sample_program
+from mhfu.em.script.testing import (
+    HEADER_OFFSET,
+    LOAD_ADDRESS,
+    NATIVE_BASE,
+    ROW,
+    edited_program,
+    poke_bytes,
+    sample_program,
+)
 
 STICK = bytes.fromhex(
     ""
@@ -61,9 +66,9 @@ def test_golden_stick():
 
 def test_golden_full():
     ir_program, img = sample_program()
-    assert container(ir_program, img, LOAD) == FULL
+    assert container(ir_program, img, LOAD_ADDRESS) == FULL
     magic, version, row, words = fields(FULL)
-    assert (magic, version, row, words[1]) == (b"MHAI", 1, ROW, LOAD)
+    assert (magic, version, row, words[1]) == (b"MHAI", 1, ROW, LOAD_ADDRESS)
     assert words[0] == int.from_bytes(hashlib.sha1(img.placed_at(0)).digest()[:4], "little")
     assert words[2:] == [0x40, 76, 0x90, 5, 0xA8, 1, 0xB0, 11, 0x108, 7]
     assert len(FULL) == 0x108 + 7 * 16
@@ -71,7 +76,9 @@ def test_golden_full():
 
 def test_the_id_is_the_images_at_base_0():
     ir_program, img = sample_program()
-    ids = {fields(container(ir_program, img, load))[3][0] for load in (0, LOAD, N)}
+    ids = {
+        fields(container(ir_program, img, load))[3][0] for load in (0, LOAD_ADDRESS, NATIVE_BASE)
+    }
     assert len(ids) == 1
     other, other_img = edited_program()
     assert fields(container(other, other_img))[3][0] not in ids
@@ -85,17 +92,18 @@ def test_read_back():
         read_container.load,
         read_container.head.extent,
         read_container.image,
-    ) == (ROW, LOAD, len(FULL), img.placed_at(LOAD))
+    ) == (ROW, LOAD_ADDRESS, len(FULL), img.placed_at(LOAD_ADDRESS))
     assert read_container.relocs == tuple(img.relocs) == (40, 44, 48, 56, 64)
-    assert read_container.patches == ((N + 0x38, HEADER),) and read_container.headers == {
-        N + 0x38: LOAD + HEADER
-    }
+    assert read_container.patches == (
+        (NATIVE_BASE + 0x38, HEADER_OFFSET),
+    ) and read_container.headers == {NATIVE_BASE + 0x38: LOAD_ADDRESS + HEADER_OFFSET}
     assert (
         read_container.origin == tuple(sorted(img.origin.items()))
         and len(read_container.origin) == 11
     )
     assert [
-        (item.native - N, item.offset, item.size, item.kind) for item in read_container.items
+        (item.native - NATIVE_BASE, item.offset, item.size, item.kind)
+        for item in read_container.items
     ] == [
         (0x00, 0, 16, Kind.ROUTINE),
         (0x10, 16, 16, Kind.ROUTINE),
@@ -105,7 +113,7 @@ def test_read_back():
         (0x38, 56, 12, Kind.HEADER),
         (0x44, 68, 8, Kind.BLOB),
     ]
-    assert read_container.entry(LOAD + HEADER) == LOAD
+    assert read_container.entry(LOAD_ADDRESS + HEADER_OFFSET) == LOAD_ADDRESS
 
 
 def test_read_ignores_what_follows():
@@ -115,11 +123,14 @@ def test_read_ignores_what_follows():
 def test_a_stick_container_has_no_maps_and_loads_anywhere():
     read_container = Container.read(STICK)
     assert (read_container.load, read_container.origin, read_container.items) == (0, (), ())
-    assert read_container.patches == ((N + 0x38, HEADER),) and read_container.entry(HEADER) == 0
+    assert (
+        read_container.patches == ((NATIVE_BASE + 0x38, HEADER_OFFSET),)
+        and read_container.entry(HEADER_OFFSET) == 0
+    )
     ir_program, img = sample_program()
-    placed = read_container.place(LOAD)
-    assert placed == container(ir_program, img, LOAD, origin=False)
-    assert Container.read(placed).image == img.placed_at(LOAD)
+    placed = read_container.place(LOAD_ADDRESS)
+    assert placed == container(ir_program, img, LOAD_ADDRESS, origin=False)
+    assert Container.read(placed).image == img.placed_at(LOAD_ADDRESS)
     assert read_container.place(0) == STICK
 
 
@@ -145,20 +156,28 @@ def test_read_refuses(raw, why):
 
 def test_rebase_and_native():
     read_container = Container.read(FULL)
-    address = LOAD
+    address = LOAD_ADDRESS
     found = {
-        N: address,  # an instruction start
-        N + 0x04: address + 4,
-        N + 0x0A: address + 0x0A,  # the end of base_0's last instruction
-        N + 0x16: address + 0x16,  # a marker
-        N + 0x24: address + 0x24,  # inside the route
-        N + 0x2C: address + 0x2C,  # inside a list
-        N + 0x38: address + 0x38,  # a header
+        NATIVE_BASE: address,  # an instruction start
+        NATIVE_BASE + 0x04: address + 4,
+        NATIVE_BASE + 0x0A: address + 0x0A,  # the end of base_0's last instruction
+        NATIVE_BASE + 0x16: address + 0x16,  # a marker
+        NATIVE_BASE + 0x24: address + 0x24,  # inside the route
+        NATIVE_BASE + 0x2C: address + 0x2C,  # inside a list
+        NATIVE_BASE + 0x38: address + 0x38,  # a header
     }
     for native, image in found.items():
         assert read_container.rebase(native) == image
         assert read_container.native(image) == native
-    for native in (N + 0x0C, N + 0x13, N + 0x40, N + 0x44, N - 4, N + 0x4C, N + 0x1000):
+    for native in (
+        NATIVE_BASE + 0x0C,
+        NATIVE_BASE + 0x13,
+        NATIVE_BASE + 0x40,
+        NATIVE_BASE + 0x44,
+        NATIVE_BASE - 4,
+        NATIVE_BASE + 0x4C,
+        NATIVE_BASE + 0x1000,
+    ):
         assert (
             read_container.rebase(native) is None
         )  # a tail, mid-instruction, a header's inside, a blob, out
