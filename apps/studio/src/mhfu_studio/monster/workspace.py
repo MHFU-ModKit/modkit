@@ -274,8 +274,6 @@ class _Shown:
         default_factory=dict
     )
     index: ir.Index | None = None
-    blocks: dict[str, ir.Block] | None = None
-    """The block of each arm, by the arm's id."""
     routines: dict[str, str] | None = None
     """The routine of each node, by id."""
     budget: Future[Budget] | None = None
@@ -1659,7 +1657,7 @@ class MonsterWorkspace(Workspace):
             node = self._index(held).node(ref)
         except KeyError:
             return None
-        block = (held.blocks or {}).get(ref) if isinstance(node, ir.Arm) else None
+        block = self._index(held).block_of(ref) if isinstance(node, ir.Arm) else None
         try:
             return brain_edit.bar(
                 node,
@@ -1674,17 +1672,9 @@ class MonsterWorkspace(Workspace):
             return None
 
     def _index(self, held: _Shown) -> ir.Index:
-        """The build's index and the block of each arm, made once per build."""
+        """The build's index, made once per build."""
         if held.index is None:
-            program = held.built.program
-            held.index = ir.Index(program)
-            held.blocks = {
-                arm.id: node
-                for routine in program.routines()
-                for node in ir.walk(routine.body)
-                if isinstance(node, ir.Block)
-                for arm in node.arms
-            }
+            held.index = ir.Index(held.built.program)
         return held.index
 
     def brain_move(self, row: int, ref: str) -> Pair | None:
