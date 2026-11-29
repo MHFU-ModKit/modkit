@@ -105,3 +105,18 @@ def test_dispatch_has_its_own_group() -> None:
 def test_upload_token_only_in_the_upload_step(name: str) -> None:
     holders = [step for step in JOBS[name]["steps"] if "GH_TOKEN" in step.get("env", {})]
     assert len(holders) == 1
+
+
+def test_uploads_use_the_leg_tag() -> None:
+    for name in ("docs", "assets"):
+        uploads = [
+            step for step in JOBS[name]["steps"] if "gh release upload" in step.get("run", "")
+        ]
+        assert [upload["env"]["TAG"] for upload in uploads] == ["${{ matrix.tag }}"]
+
+
+def test_build_steps_come_from_the_plan() -> None:
+    conditions = {step.get("if") for step in JOBS["assets"]["steps"]}
+    assert {"${{ matrix.make }}", "${{ matrix.gl }}"} <= conditions
+    text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "matrix.module ==" not in text and "contains(matrix.module" not in text

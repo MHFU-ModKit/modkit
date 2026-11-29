@@ -15,6 +15,7 @@ writes lua_api.gen.h (the lb_<name> prototypes and MHFU_LUA_API_VERSION) and lua
 
 import argparse
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,42 +65,55 @@ def parse(text: str) -> Api:
             documented = False
         elif not line.startswith("---@"):
             documented = True
-    version = [k.value for k in consts if k.name == VERSION]
+    version = [const.value for const in consts if const.name == VERSION]
     if not version:
         raise ValueError(f"mhfu.{VERSION} is not declared")
     return Api(version[0], tuple(funcs), tuple(consts))
 
 
-def examples(text: str) -> dict[str, list[str]]:
-    """The ```lua fences in the functions' doc blocks: function name -> its examples' code."""
-    found: dict[str, list[str]] = {}
+def block_fences(block: Sequence[str]) -> list[str]:
+    """The ```lua fences of one `---` doc block (its lines, `---` kept): each fence's code."""
+    found: list[str] = []
     code: list[str] | None = None
-    pending: list[str] = []
-    for line_number, raw in enumerate(text.splitlines(), 1):
+    for raw in block:
         line = raw.rstrip()
         if code is not None:
             if line == FENCE_CLOSE:
-                pending.append("\n".join(code))
+                found.append("\n".join(code))
                 code = None
-            elif line.startswith("---"):
-                code.append(line[3:])
             else:
-                raise ValueError(f"line {line_number}: the example is not closed")
+                code.append(line[3:])
         elif line == FENCE_OPEN:
             code = []
         elif line == FENCE_CLOSE:
-            raise ValueError(f"line {line_number}: a closing fence without an opening one")
-        elif match := FUNC.match(line):
-            if pending:
-                found.setdefault(match[1], []).extend(pending)
-            pending = []
-        elif pending and not line.startswith("---"):
+            raise ValueError("a closing fence without an opening one")
+    if code is not None:
+        raise ValueError("an example is not closed")
+    return found
+
+
+def examples(text: str) -> dict[str, list[str]]:
+    """The ```lua fences in the functions' doc blocks: function name -> its examples' code."""
+    found: dict[str, list[str]] = {}
+    block: list[str] = []
+    for line_number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip()
+        if line.startswith("---"):
+            block.append(line)
+            continue
+        try:
+            fences = block_fences(block)
+        except ValueError as error:
+            raise ValueError(f"line {line_number}: {error}") from None
+        if match := FUNC.match(line):
+            if fences:
+                found.setdefault(match[1], []).extend(fences)
+        elif fences:
             raise ValueError(
                 f"line {line_number}: an example above something that is not a function"
             )
-    if code is not None:
-        raise ValueError("the last example is not closed")
-    if pending:
+        block = []
+    if block_fences(block):
         raise ValueError("an example at the end of the file has no function")
     return found
 
