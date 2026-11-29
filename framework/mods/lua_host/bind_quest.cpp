@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.quest_* bindings; declared in lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/hooks.h"
+#include "mhfu/ids.h"
+#include "mhfu/quest.h"
+#include "mhfu/types.h"
 #include "lua_host.h"
 
 int lb_quest_has(lua_State *L)

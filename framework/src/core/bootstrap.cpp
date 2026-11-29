@@ -8,6 +8,7 @@
 #include <pspsysmem.h>
 
 #include "mhfu/log.h"
+#include "mhfu/module.h"
 #include "internal.h"
 #include "xram.h"
 #include "addresses.gen.h"
@@ -17,6 +18,10 @@
 /* Linker bounds of this module's loaded image: load base and first byte past .bss. */
 extern "C" char _ftext[];
 extern "C" char _end[];
+
+/* Linker bounds of the carried modules' inits (mhfu/module.h). */
+extern "C" const mhfu_module_init_fn __start_mhfu_module_inits[];
+extern "C" const mhfu_module_init_fn __stop_mhfu_module_inits[];
 
 /* PPSSPP's plugin loader leaves our image marked free, so the engine's big-monster construction
  * thread can get a stack inside the PRX and overwrite it; reserve our own range first. */
@@ -90,7 +95,9 @@ static int framework_main(SceSize args, void *argp)
     /* before any mod allocates (the Lua slab would land on it) */
     reserve_stage_scratch();
     mhfu_hook_init();
-    mhfu_em_init();
+    for (const mhfu_module_init_fn *init = __start_mhfu_module_inits;
+         init < __stop_mhfu_module_inits; init++)
+        (*init)();
     mhfu_joint_fix_init();
 
     start_thread("mhfu_spawn_poll", mhfu_event_spawn_poll_thread);

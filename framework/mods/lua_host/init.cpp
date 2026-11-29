@@ -5,7 +5,14 @@
 #include <pspctrl.h>
 #include <pspthreadman.h>
 
-#include "mhfu/mhfu.h"
+#include "mhfu/inject.h"
+#include "mhfu/log.h"
+#include "mhfu/mod.h"
+#include "mhfu/world.h"
+#include "mhfu/brain.h"           /* the C constants the declarations name */
+#include "mhfu/em_vhook.h"
+#include "mhfu/ids.h"
+#include "mhfu/npc.h"
 #include "lua_host.h"
 #include "lua_api.gen.inc"        /* k_mhfu_funcs, k_mhfu_consts */
 

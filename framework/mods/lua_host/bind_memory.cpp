@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.* log, raw memory and world-state bindings; declared in lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/log.h"
+#include "mhfu/memory.h"
+#include "mhfu/types.h"
+#include "mhfu/world.h"
 #include "lua_host.h"
 
 int lb_log(lua_State *L) { mhfu_log("%s", luaL_checkstring(L, 1)); return 0; }

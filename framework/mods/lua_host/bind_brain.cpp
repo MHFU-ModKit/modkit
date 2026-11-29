@@ -2,7 +2,8 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.brain_* bindings over the memory-stick AI scripts (src/core/brain.cpp); declared in
  * lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/brain.h"
+#include "addresses.gen.h"
 #include "lua_host.h"
 
 /* the path as inject_register takes it */

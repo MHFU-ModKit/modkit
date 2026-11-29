@@ -11,15 +11,11 @@
 typedef unsigned int SceSize;   /* host tests compile the core's pure parts */
 #endif
 #include "mhfu/events.h"
-#include "mhfu/move.h"
 #include "wrap.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* The emulated clock, microseconds (monster_events.cpp). */
-uint32_t mhfu_usec(void);
 
 /* --- events (events.cpp; the world events in world_events.cpp) --- */
 typedef struct {
@@ -85,11 +81,6 @@ int  mhfu_ai_on_chunk(mhfu_chunk_fn handler);
 /* The buildTargets wrapper, queued for the first QUEST_TARGETS_BUILDING subscriber. */
 int  mhfu_quest_install_targets(void);
 
-/* --- em_vhook (em_vhook.cpp) --- */
-int  mhfu_em_init(void);
-/* 1 while entity's tail cut waits for its drop: nothing of ours enters a pair meanwhile. */
-int  mhfu_em_cut_waits(uint32_t entity);
-
 /* --- joint fix (joint_fix.cpp) --- */
 void mhfu_joint_fix_init(void);
 /* The skeleton the joint builder gets when the engine passes it a bad one: the relocated
@@ -121,22 +112,6 @@ int  mhfu_capture_set(int enabled);                             /* 1 start, 0 st
 int  mhfu_capture_status(int *frames, int *kilobytes, int *err);  /* returns active (0/1) */
 /* ignored while active */
 void mhfu_capture_configure(int scale, int interval_ms, const char *path);
-
-/* --- move player (move.cpp) --- */
-/* Its block and its quest handler; em_vhook's init calls it. */
-int  mhfu_move_init(void);
-/* The brain's rules on the flinch (em_vhook.cpp) own the reaction replacement through these: a
- * flinch of entity in parts (ENTITY.FLINCH_MASK bits) enters the carrier; entity 0 turns it off.
- * The move is not armed: the brain hands it over at the hit, while a replaced reaction waits for
- * the step. */
-void mhfu_move_react_arm(uint32_t entity, uint8_t parts, uint8_t carrier_main,
-                         uint8_t carrier_sub);
-int  mhfu_move_react_pending(uint32_t entity);
-void mhfu_move_react_take(const mhfu_move_t *move, const volatile mhfu_steer_spec_t *steer);
-
-/* --- monster events (monster_events.cpp) --- */
-/* Its block and its quest handler; the move player's init calls it. */
-int  mhfu_monster_events_init(void);
 
 #ifdef __cplusplus
 } /* extern "C" */

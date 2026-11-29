@@ -4,7 +4,6 @@
  * the slab holds only the entries scripts use. */
 #include <string.h>
 
-#include "mhfu/mhfu.h"
 #include "lua_host.h"
 #include "addresses_table.gen.inc"   /* k_mhfu_addr */
 

@@ -2,7 +2,10 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* The event bridge: each mhfu.on_<event> (lua/meta/mhfu.d.lua) stores fn and subscribes a C
  * trampoline (owner lua_host); game-thread events run their Lua on the exec thread (marshal.h). */
-#include "mhfu/mhfu.h"
+#include "mhfu/ai.h"
+#include "mhfu/events.h"
+#include "mhfu/hooks.h"
+#include "mhfu/log.h"
 #include "lua_host.h"
 
 static int quest_ref   = LUA_NOREF;       /* registry ref to the Lua handler */

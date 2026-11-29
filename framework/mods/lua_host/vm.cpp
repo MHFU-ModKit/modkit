@@ -4,7 +4,7 @@
 #include <pspthreadman.h>
 #include <pspsysmem.h>
 
-#include "mhfu/mhfu.h"
+#include "mhfu/log.h"
 #include "lua_host.h"
 #include "tlsf.h"
 

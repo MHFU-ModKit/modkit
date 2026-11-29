@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* mhfu.* entity, entity-clone and collision-node bindings; declared in lua/meta/mhfu.d.lua. */
-#include "mhfu/mhfu.h"
+#include "mhfu/entity.h"
+#include "mhfu/ids.h"
+#include "mhfu/types.h"
 #include "lua_host.h"
 
 int lb_entity_at(lua_State *L){ lua_pushinteger(L, (lua_Integer)mhfu_entity_at((int)luaL_checkinteger(L,1))); return 1; }

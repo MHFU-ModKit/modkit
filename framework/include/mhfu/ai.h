@@ -162,6 +162,10 @@ static inline mhfu_hook_rc_t mhfu_on_bigmonster_damaged(
  * every pick is cached, 96 per type), or 0 before the engine has picked it once. */
 uint32_t mhfu_ai_action_ptr_for(uint8_t monster_type, uint16_t vt8_input);
 
+/* Runs poll on the registry poll thread before each pass of the damage and death edges; for a
+ * carried module's init. 0, or -1 when all 4 places are taken. */
+int mhfu_ai_add_poll(void (*poll)(void));
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
