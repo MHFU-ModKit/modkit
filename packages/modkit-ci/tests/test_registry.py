@@ -152,6 +152,40 @@ CASES = {
 }
 
 
+@pytest.fixture
+def carried_root(registry_root: Path) -> Path:
+    """`registry_root` plus two modules inside the framework's path."""
+    config = json.loads((registry_root / CONFIG).read_text())
+    for path in ("framework/modules/first", "framework/modules/second"):
+        config["packages"][path] = {"component": path.rsplit("/", 1)[1], "release-type": "simple"}
+        (registry_root / path).mkdir(parents=True)
+    (registry_root / CONFIG).write_text(json.dumps(config))
+    (registry_root / MANIFEST).write_text(json.dumps(dict.fromkeys(config["packages"], "0.1.0")))
+    return registry_root
+
+
+def test_carried_lists_nested_modules(carried_root: Path) -> None:
+    reg = registry.load(carried_root)
+    assert [module.name for module in reg.carried("framework")] == ["first", "second"]
+    assert [module.name for module in reg.carried("alpha")] == ["sub"]
+    assert reg.carried("first") == ()
+
+
+def test_carrier_is_the_closest_holder(carried_root: Path) -> None:
+    reg = registry.load(carried_root)
+    assert who(reg.carrier("first")) == "framework"
+    assert who(reg.carrier("sub")) == "alpha"
+    assert reg.carrier("framework") is None
+
+
+def test_nested_module_owns_its_files(carried_root: Path) -> None:
+    reg = registry.load(carried_root)
+    assert who(reg.owner("framework/modules/first/a.cpp")) == "first"
+    assert who(reg.release_owner("framework/modules/first/a.cpp")) == "first"
+    assert who(reg.owner("framework/src/core/b.cpp")) == "framework"
+    assert who(reg.release_owner("framework/src/core/b.cpp")) == "framework"
+
+
 @pytest.mark.parametrize("name", list(CASES))
 def test_invalid(registry_root: Path, name: str) -> None:
     with pytest.raises(RegistryError):

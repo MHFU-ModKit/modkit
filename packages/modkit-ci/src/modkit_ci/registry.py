@@ -92,6 +92,23 @@ class Registry:
                 best = module
         return best
 
+    def carried(self, name: str) -> tuple[Module, ...]:
+        """Modules whose path lies inside `name`'s path, in registry order."""
+        outer = self.get(name).path
+        return tuple(
+            module for module in self.modules if module.path != outer and _under(module.path, outer)
+        )
+
+    def carrier(self, name: str) -> Module | None:
+        """The module whose path most closely holds `name`'s; None for a top-level module."""
+        inner = self.get(name).path
+        best: Module | None = None
+        for module in self.modules:
+            holds = module.path != inner and _under(inner, module.path)
+            if holds and (best is None or len(module.path) > len(best.path)):
+                best = module
+        return best
+
 
 def find_root(start: Path | None = None) -> Path:
     """The nearest ancestor of `start` (default: cwd) holding the registry file."""
