@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from mhfu.files import Extracted
+from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
 
 from mhfu_ai_script import asm, check, container, editset, ir, stick
@@ -146,7 +146,8 @@ def compile(  # noqa: A001
     if the overlay does not serve the row, or the intel is another species'."""
     if intel is not None and intel.host_species != brain_file.overlay:
         raise ValueError(
-            f"the intel is em{intel.host_species:02d}'s, the file em{brain_file.overlay:02d}'s"
+            f"the intel is {em_label(intel.host_species)}'s, "
+            f"the file {em_label(brain_file.overlay)}'s"
         )
     if lift is None:
         if game is None:

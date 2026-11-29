@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu.cli import arguments
-from mhfu.files import EM_SPECIES, Extracted
+from mhfu.files import EM_SPECIES, Extracted, em_label
 from mhfu.findings import Finding
 
 import mhfu_ai_script as script
@@ -276,8 +276,9 @@ def coverage(game: Extracted, as_json: bool) -> int:
     else:
         for row in rows:
             print(
-                f"em{row['species']:02d}  headers {row['headers']}  routines {row['routines']:3d}  "
-                f"instructions {row['instructions']:6d}  unknown {row['unknown']}  "
+                f"{em_label(row['species'])}  headers {row['headers']}  "
+                f"routines {row['routines']:3d}  instructions {row['instructions']:6d}  "
+                f"unknown {row['unknown']}  "
                 f"unterminated {row['unterminated']}  unresolved calls {row['unresolved']}"
             )
     return int(any(row["unknown"] or row["unterminated"] for row in rows))

@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.files import em_label
 from mhfu.writes import Refused
 from mhfu_port import data
 
@@ -393,7 +394,7 @@ def run_check(args: argparse.Namespace) -> int:
                 else _sources(args, manifest)
             )
         found = validate.validate(manifest, pac, _intel(args, manifest.port.host_species), sources)
-        print(f"== {path} ({manifest.port.name} on em{manifest.port.host_species:02d})")
+        print(f"== {path} ({manifest.port.name} on {em_label(manifest.port.host_species)})")
         print(validate.report(found) + "\n")
         level = worst(found)
         if level == "error" or (args.strict and level == "warning"):

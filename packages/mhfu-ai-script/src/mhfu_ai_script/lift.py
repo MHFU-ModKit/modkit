@@ -20,6 +20,8 @@ from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from mhfu.files import em_label
+
 from mhfu_ai_script import disasm, ir
 from mhfu_ai_script.disasm import BadScript, Scripts
 from mhfu_ai_script.opcodes import COUNT, NUMBERED, Shape, derived_count, marker_sub, slot
@@ -299,7 +301,7 @@ def lift(scripts: Scripts, row: int | None = None) -> ir.Program:
     """The program of one species row, by default the overlay's own."""
     row = scripts.species if row is None else row
     if row not in scripts.rows:
-        raise ValueError(f"em{scripts.species:02d} does not serve species row {row}")
+        raise ValueError(f"{em_label(scripts.species)} does not serve species row {row}")
     return _Lifter(scripts).program(row)
 
 

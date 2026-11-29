@@ -35,7 +35,7 @@ from mhfu import addresses, hitbox
 from mhfu.em import attacks
 from mhfu.em.abi import Engine
 from mhfu.entries import ACTION_INPUT_BASE
-from mhfu.files import Extracted
+from mhfu.files import Extracted, em_label
 from mhfu.mips import float_of, signed
 from mhfu.structs import BigMonster
 from ppsspp_debug import Hit
@@ -122,7 +122,7 @@ def target(vtable: int, game: Extracted | None = None) -> Target:
         raise NoSpawner(f"no species overlay owns the entity class at {vtable:#x}")
     spawner = attacks.spawner(engine.codes[species])
     if spawner is None:
-        raise NoSpawner(f"em{species:02d} has no attack spawner: it spawns no attack nodes")
+        raise NoSpawner(f"{em_label(species)} has no attack spawner: it spawns no attack nodes")
     return Target(spawner.function, species, table_tags(game, species))
 
 
