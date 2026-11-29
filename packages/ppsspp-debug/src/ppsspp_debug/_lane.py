@@ -24,7 +24,7 @@ from types import TracebackType
 
 import psutil
 
-from ._launch import LANES, LocalEmulator, StrPath, _listening
+from ._launch import LANES, LocalEmulator, StrPath, _listening, _wait_for_port
 
 PORT = 45100
 """Lane n listens on PORT + n."""
@@ -163,19 +163,14 @@ class AppEmulator:
         """The debugger port, once the emulator listens on one."""
         if self._proc is None:
             raise RuntimeError("the emulator was not started")
-        deadline = time.monotonic() + timeout
-        while True:
-            if not self.running():
-                raise RuntimeError("PPSSPP exited")
-            if ports := sorted(_listening(self._proc)):
-                hide(self._proc.pid)
-                return ports[0]
-            if time.monotonic() > deadline:
-                raise TimeoutError(
-                    f"PPSSPP opened no debugger port within {timeout:g}s; "
-                    "is RemoteDebuggerOnStartup = True in ppsspp.ini?"
-                )
-            time.sleep(0.1)
+        proc = self._proc
+        port = _wait_for_port(
+            lambda: None if self.running() else "PPSSPP exited",
+            lambda: sorted(_listening(proc)),
+            timeout,
+        )
+        hide(proc.pid)
+        return port
 
     def stop(self, grace: float = 3.0) -> None:
         proc, self._proc = self._proc, None
