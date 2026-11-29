@@ -95,7 +95,7 @@ def test_real_repo_loads() -> None:
         "village-npc",
         "port-runtime",
     ]
-    assert {schema.name for schema in reg.get("mhfu").schemas} == {"brain-file"}
+    assert {schema.name for schema in reg.get("mhfu-ai-script").schemas} == {"brain-file"}
 
 
 def who(module: Module | None) -> str | None:
