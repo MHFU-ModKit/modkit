@@ -12,6 +12,7 @@
 #include "internal.h"
 #include "xram.h"
 #include "addresses.gen.h"
+#include "modules.gen.inc"   /* k_mhfu_modules */
 
 #define MOD_NAME "mhfu_framework"
 
@@ -62,6 +63,13 @@ static void reserve_stage_scratch(void)
              block >= 0 ? "reserved" : "NOT reserved", (unsigned)block);
 }
 
+/* The framework and the modules it carries, with the versions this image was built from. */
+static void log_modules(void)
+{
+    for (const auto &module : k_mhfu_modules)
+        mhfu_log("[framework] module %s %s", module.id, module.version);
+}
+
 PSP_MODULE_INFO(MOD_NAME, 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(0);
 /* Caps the newlib heap for incidental malloc; Lua runs on its own slab. */
@@ -89,6 +97,7 @@ static int framework_main(SceSize args, void *argp)
 
     /* first, before the game can place a thread stack inside our image */
     reserve_self_memory();
+    log_modules();
 
     /* before any model registers */
     mhfu_xram_init();
