@@ -14,7 +14,6 @@ from mhfu.em.script.check import Finding
 
 from .. import data, manifest, moves, sequence
 from ..brain import own
-from . import finding_line
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -31,7 +30,7 @@ def register(sub: Subparsers) -> None:
 
 def say(finding: Finding) -> None:
     """A finding on stderr, for the commands that build with derived moves."""
-    print(finding_line(finding), file=sys.stderr)
+    print(finding.line(), file=sys.stderr)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -72,7 +71,7 @@ def run(args: argparse.Namespace) -> int:
                 listed.setdefault(name, head)
     errors = [finding for finding in findings if finding.level == "error"]
     for finding in findings:
-        print(finding_line(finding))
+        print(finding.line())
     return 1 if errors else 0
 
 

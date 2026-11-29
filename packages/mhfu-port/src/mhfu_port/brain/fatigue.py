@@ -36,8 +36,7 @@ from rabbitizer import InstrId
 from .. import moves
 from ..data import Data
 from ..manifest import Brain, Manifest, ManifestError
-from ..p3species import GAME_TASK
-from . import p3
+from ..p3species import GAME_TASK, Species
 from .own import Report
 
 Pair = tuple[int, int]
@@ -203,7 +202,7 @@ def _starts(row: tuple[int, int, int, int, int]) -> tuple[tuple[int, int], bool]
 
 def read(p3rd: Extracted, monster: int, slot: int = 0, row: int = START_ROW) -> Donor:
     """The fatigue row of `monster`'s overlay `slot`; ValueError where the species has none."""
-    found = p3.Species.read(p3rd).slots.get(monster, ())
+    found = Species.read(p3rd).slots.get(monster, ())
     if slot >= len(found):
         raise ValueError(f"monster {monster} has {len(found)} slots, not {slot + 1}")
     ovl = p3rd.overlay(found[slot].file)

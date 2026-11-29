@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, TextIO
 from mhfu.files import Extracted
 from mhfu.overlay import Overlay
 
-from ..brain import p3
 from ..p3moveset import Moveset, Pair, Pairs
+from ..p3species import Species
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -59,7 +59,7 @@ def _overlay(args: argparse.Namespace) -> Overlay:
     if args.overlay is not None:
         return Overlay.from_path(args.overlay)
     extracted = Extracted.find(args.p3rd_data, env="MHP3RD_DATA")
-    slots = p3.Species.read(extracted).slots.get(args.id, ())
+    slots = Species.read(extracted).slots.get(args.id, ())
     if args.slot >= len(slots):
         raise ValueError(f"id {args.id} has {len(slots)} slots, not {args.slot + 1}")
     return extracted.overlay(slots[args.slot].file)

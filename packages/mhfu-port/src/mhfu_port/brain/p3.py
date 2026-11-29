@@ -28,9 +28,7 @@ from dataclasses import dataclass, field
 from mhfu.files import Extracted
 from mhfu.overlay import Overlay
 
-from ..p3species import IDS
-from ..p3species import Slot as Slot
-from ..p3species import Species as Species
+from ..p3species import IDS, Species
 from .p3ops import CASE, CLOSE, ENDS, LISTS, OPEN, OPS, P3Op
 
 DESCRIPTOR_WORDS = 24

@@ -68,6 +68,3 @@ def run_inject(args: argparse.Namespace) -> int:
 
 def _listed(written: list[Path]) -> str:
     return ", ".join(map(str, written)) or "the modules unchanged"
-
-
-modules = lua_modules.write

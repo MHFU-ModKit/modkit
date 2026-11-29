@@ -235,8 +235,8 @@ def extracted(mhp3rd_data: Path) -> Extracted:
 
 
 @pytest.fixture(scope="module")
-def species(extracted: Extracted) -> p3.Species:
-    return p3.Species.read(extracted)
+def species(extracted: Extracted) -> p3species.Species:
+    return p3species.Species.read(extracted)
 
 
 @pytest.fixture(scope="module")

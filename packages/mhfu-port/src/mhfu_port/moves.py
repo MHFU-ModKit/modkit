@@ -31,7 +31,7 @@ past the slots: each (first, then) pair of own moves a `[brain.pairs]` list name
 no slot and is not in the module: the splice picks its variants by the target's bearing, and a list
 that names a picker and an own move is one combo per variant (`picks`, `combo_ids`: what the splice
 takes). The manifest it is given has the own moves `[brain.pairs]` derive from the donor
-(`brain.own.expand`), which `cli.build.modules` adds.
+(`brain.own.expand`), which `lua_modules.write` adds.
 """
 
 from __future__ import annotations

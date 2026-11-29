@@ -51,7 +51,7 @@ from mhfu.em.script.opcodes import Shape
 from mhfu.overlay import Overlay
 
 from .. import manifest
-from ..p3species import GLOBAL_540 as GLOBAL_540
+from ..p3species import GLOBAL_540
 from . import p3, p3ops
 
 Pair = manifest.Pair
