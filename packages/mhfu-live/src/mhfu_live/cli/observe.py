@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mhfu import addresses, monster_frames
+from mhfu.cli import arguments
 from mhfu.em.abi import Engine
 from mhfu.files import Extracted
 from mhfu.views import layout
@@ -121,11 +122,6 @@ def _err(line: str) -> None:
     print(line, file=sys.stderr)
 
 
-def _address(item: str) -> int:
-    table = addresses.table().addresses
-    return int(table[item]) if item in table else int(item, 0)
-
-
 def _items(spec: str) -> list[str]:
     return [item.strip() for item in spec.split(",") if item.strip()]
 
@@ -133,7 +129,7 @@ def _items(spec: str) -> list[str]:
 def _callees(spec: str, obs: observe.Observer) -> list[int]:
     if spec in ("all", "none"):
         return list(obs.callees) if spec == "all" else []
-    return [_address(item) for item in _items(spec)]
+    return [arguments.address(item) for item in _items(spec)]
 
 
 def _engine(spec: str) -> dict[int, str]:
@@ -141,7 +137,7 @@ def _engine(spec: str) -> dict[int, str]:
     out = {}
     for item in _items(spec):
         where, _, reg = item.partition("@")
-        out[_address(where)] = reg or "a0"
+        out[arguments.address(where)] = reg or "a0"
     return out
 
 
