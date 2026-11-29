@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import argparse
+import pkgutil
 from importlib import import_module
 from importlib.metadata import entry_points
 
@@ -32,3 +33,13 @@ def test_duplicate_command_name_raises(monkeypatch):
     monkeypatch.setattr(cli, "entry_points", lambda group: [point, point])
     with pytest.raises(ValueError, match="declared twice"):
         cli.parser()
+
+
+def test_every_command_module_is_declared():
+    declared = {
+        point.value
+        for point in entry_points(group="mhfu.commands")
+        if point.value.startswith("mhfu.cli.")
+    }
+    modules = (f"mhfu.cli.{info.name}" for info in pkgutil.iter_modules(cli.__path__))
+    assert declared == {name for name in modules if hasattr(import_module(name), "register")}
