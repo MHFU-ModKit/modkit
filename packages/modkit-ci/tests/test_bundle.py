@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import tarfile
 import zipfile
 from collections.abc import Sequence
@@ -15,7 +16,9 @@ from pathlib import Path
 
 import pytest
 from modkit_ci import bundle, cli, commits, docs, licences, registry
-from modkit_ci.registry import MANIFEST, Module, Registry
+from modkit_ci.registry import CONFIG, MANIFEST, Module, Registry
+
+FAMILY = Path(__file__).parent / "fixtures" / "family"
 
 LAYOUT = [
     "LICENSES/BSD-3-Clause.txt",
@@ -27,6 +30,7 @@ LAYOUT = [
     "sdk/examples/b.lua",
     "sdk/meta/addresses.gen.lua",
     "sdk/meta/mhfu.d.lua",
+    "sdk/modules.json",
     "THIRD_PARTY_NOTICES.txt",
 ]
 
@@ -47,6 +51,9 @@ def _load(root: Path) -> Registry:
 
 
 def _fake_framework(root: Path) -> Path:
+    config = json.loads((root / CONFIG).read_text(encoding="utf-8"))
+    config["packages"]["framework"]["x-modkit"]["lua"] = ["framework/lua/meta", "framework/lua/lib"]
+    (root / CONFIG).write_text(json.dumps(config), encoding="utf-8")
     lua = root / "framework" / "lua"
     for rel in ("lib/_prelude.lua", "lib/mhfu_port.lua", "meta/mhfu.d.lua", "meta/notes.txt"):
         (lua / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +61,10 @@ def _fake_framework(root: Path) -> Path:
     for name in ("a", "b"):
         (lua / "examples").mkdir(exist_ok=True)
         (lua / "examples" / f"{name}.lua").write_text(name, encoding="utf-8")
+    return _fake_build(root)
+
+
+def _fake_build(root: Path) -> Path:
     (root / "LICENSES").mkdir()
     for spdx in ("MIT", "BSD-3-Clause", "GPL-3.0-or-later"):
         (root / "LICENSES" / f"{spdx}.txt").write_text(spdx, encoding="utf-8")
@@ -70,6 +81,14 @@ def _fake_framework(root: Path) -> Path:
     for prx in bundle.PRXS:
         (build / prx).write_bytes(b"\x7fPRX " + prx.encode())
     return build
+
+
+@pytest.fixture
+def family_root(tmp_path: Path) -> Path:
+    """The framework and two carried modules, each with declarations and libraries."""
+    root = tmp_path / "family"
+    shutil.copytree(FAMILY, root)
+    return root
 
 
 def test_tag_from_manifest(registry_root: Path) -> None:
@@ -101,6 +120,65 @@ def test_framework_layout(registry_root: Path, tmp_path: Path) -> None:
         assert archive_zip.read("LICENSES/MIT.txt") == b"MIT"
         assert archive_zip.read("sdk/meta/addresses.gen.lua") == b"-- generated\n"
         assert archive_zip.read("sdk/examples/a.lua") == b"a"
+
+
+def test_family_layout(family_root: Path, tmp_path: Path) -> None:
+    build = _fake_build(family_root)
+    module = _load(family_root).get("framework")
+    archive = bundle.framework_zip(family_root, build, module, tmp_path / "out")
+    assert archive.name == "mhfu_framework-0.2.0.zip"
+    with zipfile.ZipFile(archive) as archive_zip:
+        names = set(archive_zip.namelist())
+        assert {
+            "sdk/meta/core.d.lua",
+            "sdk/meta/a.d.lua",
+            "sdk/meta/b.d.lua",
+            f"{bundle.PLUGIN_DIR}/mods/lib/core.lua",
+            f"{bundle.PLUGIN_DIR}/mods/lib/a_lib.lua",
+            f"{bundle.PLUGIN_DIR}/mods/lib/b_lib.lua",
+        } <= names
+        assert not [name for name in names if "/_" in name]  # a leading underscore is private
+        assert json.loads(archive_zip.read("sdk/modules.json")) == [
+            {"id": "framework", "version": "0.2.0"},
+            {"id": "mod-a", "version": "0.1.1"},
+            {"id": "mod-b", "version": "0.3.0"},
+        ]
+
+
+def test_carried_module_zip_has_the_same_content(family_root: Path, tmp_path: Path) -> None:
+    build = _fake_build(family_root)
+    reg = _load(family_root)
+    first = bundle.framework_zip(family_root, build, reg.get("framework"), tmp_path / "x")
+    second = bundle.framework_zip(family_root, build, reg.get("mod-a"), tmp_path / "y")
+    assert second.name == "mhfu_framework-mod-a-0.1.1.zip"
+    with zipfile.ZipFile(first) as one, zipfile.ZipFile(second) as two:
+        assert one.namelist() == two.namelist()
+        assert [one.read(name) for name in one.namelist()] == [
+            two.read(name) for name in two.namelist()
+        ]
+
+
+def test_carried_module_assets_and_completeness(family_root: Path, tmp_path: Path) -> None:
+    build = _fake_build(family_root)
+    reg = _load(family_root)
+    mod_a = reg.get("mod-a")
+    (made,) = bundle.assets(family_root, mod_a, tmp_path, build=build)
+    assert made.name == "mhfu_framework-mod-a-0.1.1.zip"
+    assert bundle.needs(reg, mod_a) == {"make": True, "gl": False}
+    docs_name = bundle.docs_name(mod_a)
+    assert bundle.complete(reg, mod_a, [docs_name, made.name])
+    assert not bundle.complete(reg, mod_a, [docs_name, "mhfu_framework-0.1.1.zip"])
+
+
+def test_family_duplicate_library_name_fails(family_root: Path, tmp_path: Path) -> None:
+    build = _fake_build(family_root)
+    shutil.copy(
+        family_root / "framework/lua/lib/core.lua",
+        family_root / "framework/modules/mod-a/lua/lib/core.lua",
+    )
+    module = _load(family_root).get("framework")
+    with pytest.raises(bundle.BundleError, match="core.lua"):
+        bundle.framework_zip(family_root, build, module, tmp_path)
 
 
 def test_framework_zip_is_reproducible(registry_root: Path, tmp_path: Path) -> None:
@@ -285,13 +363,17 @@ def test_complete_by_kind(registry_root: Path) -> None:
     reg = _load(registry_root)
     alpha, framework, beta = reg.get("alpha"), reg.get("framework"), reg.get("beta")
     docs_alpha = bundle.docs_name(alpha)
-    assert not bundle.complete(alpha, [docs_alpha])
-    assert bundle.complete(alpha, [docs_alpha, "alpha-0.1.0-py3-none-any.whl"])
-    assert not bundle.complete(alpha, ["alpha-0.1.0-py3-none-any.whl"])
-    assert not bundle.complete(framework, [bundle.docs_name(framework)])
-    assert bundle.complete(framework, [bundle.docs_name(framework), "mhfu_framework-0.1.0.zip"])
-    assert not bundle.complete(framework, [bundle.docs_name(framework), "mhfu_framework-0.0.9.zip"])
-    assert bundle.complete(beta, [bundle.docs_name(beta), "x.whl"])
+    assert not bundle.complete(reg, alpha, [docs_alpha])
+    assert bundle.complete(reg, alpha, [docs_alpha, "alpha-0.1.0-py3-none-any.whl"])
+    assert not bundle.complete(reg, alpha, ["alpha-0.1.0-py3-none-any.whl"])
+    assert not bundle.complete(reg, framework, [bundle.docs_name(framework)])
+    assert bundle.complete(
+        reg, framework, [bundle.docs_name(framework), "mhfu_framework-0.1.0.zip"]
+    )
+    assert not bundle.complete(
+        reg, framework, [bundle.docs_name(framework), "mhfu_framework-0.0.9.zip"]
+    )
+    assert bundle.complete(reg, beta, [bundle.docs_name(beta), "x.whl"])
 
 
 def test_cli_unknown_module(

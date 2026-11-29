@@ -25,9 +25,9 @@ class ReleaseError(RuntimeError):
     """The release-please outputs or the release listing are unusable."""
 
 
-def leg(module: Module, tag: str) -> dict[str, Any]:
+def leg(reg: Registry, module: Module, tag: str) -> dict[str, Any]:
     """One matrix leg of the asset jobs: the module, its tag and the build steps it needs."""
-    return {"module": module.name, "tag": tag, **bundle.needs(module)}
+    return {"module": module.name, "tag": tag, **bundle.needs(reg, module)}
 
 
 def from_outputs(reg: Registry, outputs: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -42,7 +42,7 @@ def from_outputs(reg: Registry, outputs: Mapping[str, str]) -> list[dict[str, An
         name = outputs.get(f"{path}{TAG_SUFFIX}")
         if not name:
             raise ReleaseError(f"release-please gave no {path}{TAG_SUFFIX}")
-        legs.append(leg(module, name))
+        legs.append(leg(reg, module, name))
     return legs
 
 
@@ -51,8 +51,8 @@ def unfinished(reg: Registry, assets_of: ListAssets) -> list[dict[str, Any]]:
     legs = []
     for module in reg.modules:
         names = assets_of(bundle.tag(module))
-        if names is not None and not bundle.complete(module, names):
-            legs.append(leg(module, bundle.tag(module)))
+        if names is not None and not bundle.complete(reg, module, names):
+            legs.append(leg(reg, module, bundle.tag(module)))
     return legs
 
 
@@ -62,7 +62,7 @@ def dispatched(reg: Registry, name: str, tag: str | None) -> list[dict[str, Any]
     chosen = tag or bundle.tag(module)
     if not chosen.startswith(f"{module.name}-v"):
         raise ReleaseError(f"tag {chosen!r} is not a {module.name} release")
-    return [leg(module, chosen)]
+    return [leg(reg, module, chosen)]
 
 
 def plan(reg: Registry, outputs: Mapping[str, str], assets_of: ListAssets) -> list[dict[str, Any]]:

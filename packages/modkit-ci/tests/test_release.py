@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -117,5 +118,17 @@ def test_cli_push_without_outputs(
 
 def test_blender_needs_libraries(registry_root: Path) -> None:
     reg = _reg(registry_root)
-    assert bundle.needs(reg.get("framework")) == {"make": True, "gl": False}
-    assert bundle.needs(reg.get("alpha")) == {"make": False, "gl": False}
+    assert bundle.needs(reg, reg.get("framework")) == {"make": True, "gl": False}
+    assert bundle.needs(reg, reg.get("alpha")) == {"make": False, "gl": False}
+
+
+def test_carried_module_leg_needs_make(tmp_path: Path) -> None:
+    root = tmp_path / "family"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "family", root)
+    reg = _reg(root)
+    outputs = _outputs(**{"framework_modules_mod-a": "mod-a-v0.1.1"})
+    assert release.plan(reg, outputs, lambda tag: None) == [
+        _leg("mod-a", "mod-a-v0.1.1", make=True)
+    ]
+    assert bundle.needs(reg, reg.get("mod-b")) == {"make": True, "gl": False}
+    assert release.dispatched(reg, "mod-b", None) == [_leg("mod-b", "mod-b-v0.3.0", make=True)]
