@@ -373,7 +373,7 @@ def _note(label: str) -> str:
 
 
 def lua_hit_module(port_manifest: Manifest, host: Host | None, source: str = "") -> str:
-    """The module's text: `plan` as data for `P.hit()`."""
+    """The module's text: `plan` as data for `port.hit()`."""
     name = port_manifest.port.name
     source = source or source_of(port_manifest)
     module_plan = plan(port_manifest, host, source)
@@ -388,14 +388,12 @@ def lua_hit_module(port_manifest: Manifest, host: Host | None, source: str = "")
         "-- The studio computed every write from the host's tables "
         f"(em{port_manifest.port.host_species:02d})."
         " mhfu_port.lua's",
-        "-- P.hit() puts each `data` at `at` once every `guard` reads back as given, and writes",
+        "-- port.hit() puts each `data` at `at` once every `guard` reads back as given, and writes",
         "-- nothing while one does not (another overlay, or a relocated one).",
         *(f"-- {note}" for note in module_plan.notes),
         "",
-        'local port = require("mhfu_port")',
-        "",
-        f'port.mod("{mod}", function(P)',
-        f'  P.hit("{name}", {{',
+        f'require("mhfu_port").mod("{mod}", function(port)',
+        f'  port.hit("{name}", {{',
         f"    species = {port_manifest.port.host_species},",
         f'    id = "{content_id(port_manifest)}",',
     ]
