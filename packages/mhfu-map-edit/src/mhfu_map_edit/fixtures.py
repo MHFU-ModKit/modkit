@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mhfu import fixtures as mhfu_fixtures
 from mhfu.files import Extracted
 from mhfu.memory import Live
 from mhp_formats.fu.stage import Stage
@@ -23,9 +22,6 @@ from mhfu_map_edit.scene import MapScene, open_stage
 def isolated_state_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A push's undo goes to the test's folder, never the user's."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-
-
-shipped = mhfu_fixtures.game
 
 
 @pytest.fixture
