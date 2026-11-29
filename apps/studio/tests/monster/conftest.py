@@ -3,7 +3,7 @@
 """Synthetic manifests, intel documents and PACs, and the real games and builds."""
 
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +17,13 @@ from mhfu.testing import write_game
 from mhfu_ai_script import edit, ir
 from mhfu_ai_script.opcodes import BY_NAME
 from mhfu_ai_script.testing import shared_list_program
+from mhfu_live.brain import UNLIMITED, Slot
 from mhfu_port import behaviour, build, manifest
 from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
 from mhfu_port.manifest import Manifest
-from mhfu_port.testing import model_pac
+from mhfu_port.testing import manifest_head, model_pac
+from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -31,20 +33,17 @@ from mhp_formats import Channel, Clip, Keyframe, Track
 shipped = mhfu_fixtures.game
 games = port_fixtures.data
 
-BASE = """
-[port]
-name = "t"
-host_species = 75
-pac = "t.bin"
-
-[source]
-model = 5248
-em_id = 58
+#: the `[port]` and `[source]` tables every synthetic port starts with
+HEAD = manifest_head(name="t", model=5248)
+BASE = (
+    HEAD
+    + """em_id = 58
 
 [build]
 source_skeleton = true
 skin = "source"
 """
+)
 
 
 @pytest.fixture
@@ -159,17 +158,39 @@ def em75(shipped: Extracted) -> SpeciesIntel:
     return SpeciesIntel(intel.build(intel.Game(shipped), 75))
 
 
+#: a port with a clip, a move chain and a behaviour graph of one block, for the behaviour tests
+BODY = """
+[clips.walk]
+slot = 1
+frames = 10
+[parts.head]
+index = 1
+[moves.charge]
+main = 1
+sub = 4
+clip = "walk"
+[moves.stamp]
+clip = "walk"
+after = "stamp_2"
+[moves.stamp_2]
+clip = "walk"
+[moves.flinch_head]
+clip = "walk"
+[behaviour.blocks.b1]
+kind = "played_for"
+at = [260.0, 0.0]
+frames = 20
+play = ["stamp"]
+[behaviour.moves.charge]
+at = [0.0, 0.0]
+during = ["b1"]
+"""
+
 # ---- a synthetic port: every panel branch without game data ----
 
-PORT = """
-[port]
-name = "t"
-host_species = 75
-pac = "t.bin"
-
-[source]
-model = 5248
-
+PORT = (
+    HEAD
+    + """
 [clips.walk]
 slot = 1
 frames = 10
@@ -209,6 +230,27 @@ frame = 3
 id = 5
 bone = 2
 """
+)
+
+
+def rule_slots(
+    rules: Sequence[behaviour.Rule], fired: Sequence[int], cooldown_shift: int = 0
+) -> tuple[Slot, ...]:
+    """The slots a game that runs `rules` shows, each fired `fired[index]` times."""
+    return tuple(
+        Slot(
+            index,
+            rule_game.kind(rule.event),
+            -1 if rule.signal is None else rule.signal,
+            bool(rule.play),
+            rule.min_frames,
+            rule.cooldown + cooldown_shift,
+            count,
+            UNLIMITED,
+            0,
+        )
+        for index, (rule, count) in enumerate(zip(rules, fired, strict=True))
+    )
 
 
 def chain_pairs(pair: Callable[..., dict[str, Any]]) -> list[dict[str, Any]]:

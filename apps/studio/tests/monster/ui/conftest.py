@@ -10,10 +10,12 @@ from contextlib import AbstractContextManager
 from typing import Any
 
 import pytest
-from mhfu_live.brain import UNLIMITED, Brain, Slot
+from mhfu_live.brain import Brain
 from mhfu_port import behaviour as model
 from mhfu_port.manifest import Manifest
 from mhfu_studio.monster import rule_game
+
+from ..conftest import rule_slots
 
 CFG = 0x1000
 
@@ -37,20 +39,7 @@ class FakeGame:
         self.calls.append(config)
         if self.answer is not None:
             return self.answer()
-        slots = tuple(
-            Slot(
-                index,
-                rule_game.kind(rule.event),
-                -1 if rule.signal is None else rule.signal,
-                bool(rule.play),
-                rule.min_frames,
-                rule.cooldown + (7 if self.other_build else 0),
-                fired_count,
-                UNLIMITED,
-                0,
-            )
-            for index, (rule, fired_count) in enumerate(zip(self.rules, self.fired, strict=True))
-        )
+        slots = rule_slots(self.rules, self.fired, 7 if self.other_build else 0)
         return rule_game.Read(CFG, Brain(CFG, self.ticks, slots))
 
 

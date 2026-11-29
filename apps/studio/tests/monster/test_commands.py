@@ -7,15 +7,11 @@ from mhfu import inject
 from mhfu_port import manifest
 from mhfu_studio.cli import main
 
-PORT = """
-[port]
-name = "t"
-host_species = 75
-pac = "t.bin"
+from .conftest import HEAD
 
-[source]
-model = 5248
-
+PORT = (
+    HEAD
+    + """
 [clips.idle]
 slot = 1
 frames = 10
@@ -31,6 +27,7 @@ bone = 1
 radius = 9.0
 part = 1
 """
+)
 
 
 @pytest.fixture

@@ -19,33 +19,15 @@ from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.shell.testing import resolved
 
-BODY = """
-[clips.walk]
-slot = 1
-frames = 10
-[moves.charge]
-main = 1
-sub = 4
-clip = "walk"
-[moves.stamp]
-clip = "walk"
-[moves.howl]
-clip = "walk"
-[behaviour.blocks.b1]
-kind = "played_for"
-at = [260.0, 0.0]
-frames = 20
-play = ["stamp"]
-[behaviour.moves.charge]
-at = [0.0, 0.0]
-during = ["b1"]
-"""
+from .conftest import BODY, rule_slots
+
 Open = Callable[[str], PortDocument]
+HOWL = '[moves.howl]\nclip = "walk"\n'
 
 
 @pytest.fixture
 def port_manifest(doc: Open) -> Manifest:
-    document = doc(BODY)
+    document = doc(BODY + HOWL)
 
     def more(x: Manifest) -> None:
         behaviour_graph = x.behaviour
@@ -64,26 +46,7 @@ CFG = 0x1000
 
 def brain(port_manifest: Manifest, fired: list[int], ticks: int = 100) -> Brain:
     """The slots a game that runs `port_manifest` shows."""
-    return Brain(
-        CFG,
-        ticks,
-        tuple(
-            Slot(
-                index,
-                rule_game.kind(rule.event),
-                -1 if rule.signal is None else rule.signal,
-                bool(rule.play),
-                rule.min_frames,
-                rule.cooldown,
-                count,
-                UNLIMITED,
-                0,
-            )
-            for index, (rule, count) in enumerate(
-                zip(model.compile(port_manifest), fired, strict=True)
-            )
-        ),
-    )
+    return Brain(CFG, ticks, rule_slots(model.compile(port_manifest), fired))
 
 
 @pytest.fixture
