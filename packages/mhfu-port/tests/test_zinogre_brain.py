@@ -16,13 +16,14 @@ from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
 from mhfu_port import behaviour, fk, manifest, moves, sequence
 from mhfu_port import build as builds
-from mhfu_port.brain import charge, fatigue, own, p3, p3ops, splice
+from mhfu_port.brain import charge, fatigue, own, p3, splice
 from mhfu_port.build import build as build_port
 from mhfu_port.cli import main
 from mhfu_port.cli.splice import routines
 from mhfu_port.data import Data
 from mhfu_port.lua_modules import write
 from mhfu_port.model import ANIMATION, SKELETON
+from mhfu_port.testing import ZINOGRE_UPS, assert_zinogre_charge_timing, entered_pairs
 from mhp_formats import fu
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
@@ -588,19 +589,6 @@ def test_zinogre_without_the_charge_helper_is_never_charged(zinogre):
     assert len(splice_result.routines) < 40  # the charged picker and what only it calls are gone
 
 
-def expanded(brain_: p3.Brain, nodes: Sequence[p3.Node]) -> list[tuple[int, int]]:
-    """The pairs a routine enters, with each call replaced by its routine's."""
-    out: list[tuple[int, int]] = []
-    for node in p3.walk(nodes):
-        if isinstance(node, p3.Insn) and node.opcode.name == "enter":
-            out.append((node.args["main"], node.args["sub"]))
-        elif isinstance(node, p3.Insn) and node.opcode.name == "call":
-            name = brain_.entry(p3ops.CALL, node.args["routine"])
-            assert name is not None
-            out += expanded(brain_, brain_.routines[name].body)
-    return out
-
-
 def enters_of(z: SimpleNamespace, targets: Sequence[manifest.Target]) -> list[tuple[int, int]]:
     """The enters a pair's targets come to: a host pair as it is, an own move by its slot, a
     picker one a variant, or one of the combo of the variant and the own move that follows it."""
@@ -651,7 +639,7 @@ def test_zinogre_turns_then_moves(zinogre):
             if isinstance(node, ir.Insn) and node.opcode.name == "enter"
         )
         want: Counter[tuple[int, int]] = Counter()
-        for pair in expanded(zinogre.donor, zinogre.donor.routines[name].body):
+        for pair in entered_pairs(zinogre.donor, zinogre.donor.routines[name].body):
             for sub in enters_of(zinogre, port_brain.targets(pair)):
                 want[sub] += 1
         assert got == want, label
@@ -776,19 +764,12 @@ def test_the_charge_table(zinogre):
     charge_table = zinogre.charge
     assert charge_table is not None
     assert charge_table.ups == {
-        "p3_1_6": (10, 15, 15, 20),
+        **ZINOGRE_UPS,
         "p3_1_15": (25, 35, 40, 55),
-        "charge_up": (40, 55, 65, 100),
-        "p3_1_17": (55, 75, 100, 100),
         "p3_1_3": (50, 50, 50, 50),
         "p3_1_20": (50, 50, 50, 50),
     }
-    assert charge_table.transform == "p3_1_4" and (
-        charge_table.chip_gauge,
-        charge_table.chip_durability,
-    ) == (5, 5)
-    assert (charge_table.cooldown_up, charge_table.cooldown_out) == (420, 900)
-    assert charge_table.discharge == ((4, 16), (4, 29), (4, 30), (4, 31))
+    assert_zinogre_charge_timing(charge_table)
     assert zinogre.said == [], "every charge-up pair has its own move"
 
 

@@ -12,6 +12,7 @@ from mhfu_port import manifest
 from mhfu_port.brain import p3, p3ops, splice
 from mhfu_port.cli import main
 from mhfu_port.data import Data
+from mhfu_port.testing import entered_pairs
 
 PAIRS = {"2,3": (1, 2), "2,4": (1, 3), "7,5": (1, 4)}
 TWO = {key: PAIRS[key] for key in ("2,3", "2,4")}
@@ -1445,19 +1446,6 @@ def region_pairs(brain: p3.Brain) -> set[tuple[int, int]]:
     return translator.entered
 
 
-def expanded(brain: p3.Brain, nodes: Sequence[p3.Node]) -> list[tuple[int, int]]:
-    """The pairs a routine enters, in order, with each call replaced by its routine's."""
-    out: list[tuple[int, int]] = []
-    for node in p3.walk(nodes):
-        if isinstance(node, p3.Insn) and node.opcode.name == "enter":
-            out.append((node.args["main"], node.args["sub"]))
-        elif isinstance(node, p3.Insn) and node.opcode.name == "call":
-            name = brain.entry(p3ops.CALL, node.args["routine"])
-            assert name is not None
-            out += expanded(brain, brain.routines[name].body)
-    return out
-
-
 @pytest.fixture(scope="module")
 def brute(data: Data) -> tuple[p3.Brain, ir.Program]:
     return p3.lift(data.p3rd, 23, 0), build.lift_row(data.mhfu, 75, 75)
@@ -1508,7 +1496,7 @@ def test_brute_routines_enter_what_the_donor_does(brute):
             for node in ir.walk(splice_result.edits.routines[label])
             if isinstance(node, ir.Insn) and node.opcode.name == "enter"
         ]
-        assert got == expanded(brain, brain.routines[name].body), name
+        assert got == entered_pairs(brain, brain.routines[name].body), name
 
 
 def test_brute_with_fatigue(brute, data):
@@ -1570,7 +1558,7 @@ def test_brute_with_an_own_move(brute, data, tmp_path):
         ]
         want = [
             (OWN, 5) if pair == (7, 13) else (1, pair[0] * 32 + pair[1])
-            for pair in expanded(brain, brain.routines[name].body)
+            for pair in entered_pairs(brain, brain.routines[name].body)
         ]
         assert got == want, name
         if (OWN, 5) in got:

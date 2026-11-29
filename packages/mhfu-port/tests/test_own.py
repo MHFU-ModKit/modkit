@@ -14,26 +14,15 @@ from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
 from mhfu_port.manifest import AttackWindow, Effect, Steer
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
+from mhfu_port.testing import brain_text, manifest_head, table_text
 
 PORTS = Path(__file__).parents[3] / "ports"
 Pair = tuple[int, int]
-TEXT = """
-schema = 2
-[port]
-name = "z"
-host_species = 75
-pac = "z.bin"
-[source]
-model = 5248
-[clips.charge]
-source = 61
-[brain]
-donor = 23
-splice = "base_3"
-entry = "base_12"
-[brain.pairs]
-"7,13" = "own"
-"""
+TEXT = (
+    manifest_head(model=5248, schema=2)
+    + table_text("clips.charge", source=61)
+    + brain_text(23, "base_12", {"7,13": "own"})
+)
 LENGTHS = {
     61: Length(382.0),
     59: Length(144.0, True),

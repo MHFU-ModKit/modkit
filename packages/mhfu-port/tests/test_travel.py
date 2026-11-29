@@ -10,10 +10,11 @@ from mhfu_port import build, fk, manifest, motion, travel
 from mhfu_port.cli import main
 from mhfu_port.model import ANIMATION, SKELETON
 from mhfu_port.rig import tip_of
+from mhfu_port.testing import skeleton as rig
 from mhp_formats import fu
 from mhp_formats.anim import Channel, Clip, Keyframe, Track
 from mhp_formats.pac import Pac
-from mhp_formats.skeleton import Bone, Skeleton
+from mhp_formats.skeleton import Skeleton
 
 PORTS = Path(__file__).parents[3] / "ports"
 LOC = (0x040, 0x080, 0x100)
@@ -22,18 +23,6 @@ UNIT = 16
 """Raw location units in one world unit."""
 QUARTER = 4096
 """Raw rotation units in a quarter turn."""
-
-
-def rig() -> Skeleton:
-    """Joint 0, the root, then a body and a head off it."""
-    return Skeleton(
-        [
-            Bone(parent=-1, child=1),
-            Bone(parent=0, child=2),
-            Bone(parent=1, child=3, position=(0.0, 0.0, 50.0)),
-            Bone(parent=2, position=(0.0, 30.0, 100.0)),
-        ]
-    )
 
 
 def loc(axis: int, *keys: tuple[int, float], ease: int = 0) -> Channel:

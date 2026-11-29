@@ -7,18 +7,11 @@ import pytest
 from mhfu import addresses
 from mhfu_port import behaviour, manifest
 from mhfu_port.manifest import ManifestError
+from mhfu_port.testing import manifest_head
 
 PORTS = Path(__file__).parents[3] / "ports"
 
-MINIMAL = """
-[port]
-name = "x"
-host_species = 75
-pac = "x.bin"
-
-[source]
-model = 100
-"""
+MINIMAL = manifest_head(name="x", model=100)
 
 BODY = """
 [port]
