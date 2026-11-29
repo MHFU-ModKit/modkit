@@ -271,6 +271,7 @@ def test_index():
     assert index.home(first.id) is top.head and index.home(top.id) is program.items[0].body
     assert index.home(other.body[0].id) is other.body
     assert first.id in index and "zz" not in index
+    assert index.block_of(other.id) is top and index.block_of(first.id) is None
     for bad in (index.node, index.routine, index.home):
         with pytest.raises(KeyError):
             bad("zz")

@@ -197,6 +197,7 @@ class Index:
         self._node: dict[str, Located] = {}
         self._routine: dict[str, Routine] = {}
         self._home: dict[str, list[Node]] = {}
+        self._block: dict[str, Block] = {}
         for routine in program.routines():
             self._add(routine, routine.body)
 
@@ -207,6 +208,8 @@ class Index:
                 self._add(routine, node.head)
                 for arm in node.arms:
                     self._see(routine, arm, None)
+                    if arm.id:
+                        self._block[arm.id] = node
                     self._add(routine, arm.body)
 
     def _see(self, routine: Routine, node: Located, home: list[Node] | None) -> None:
@@ -247,6 +250,10 @@ class Index:
         """The list a node sits in: a routine's body, a block's head or an arm's body. An arm
         has none."""
         return self._home[nid]
+
+    def block_of(self, arm_id: str) -> Block | None:
+        """The block an arm belongs to, by the arm's id; None for an id that is no arm's."""
+        return self._block.get(arm_id)
 
 
 @dataclass
