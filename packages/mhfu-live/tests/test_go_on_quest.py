@@ -6,7 +6,7 @@ from mhfu_live import Launcher, Session, boot, hall, quests
 
 
 @pytest.fixture
-def run(monkeypatch, fake):
+def run(monkeypatch, fake, no_launcher_env):
     """`mhfu go-on-quest` on the fake, with the flows replaced by a log of what ran."""
     calls = []
     launched = []
@@ -33,15 +33,6 @@ def run(monkeypatch, fake):
         return quests.Taken(card, 98 if kwargs["leave"] else None)
 
     monkeypatch.setattr(quests, "take", take)
-    for name in (
-        "MHFU_LAUNCHER",
-        "MHFU_PPSSPP",
-        "MHFU_ISO",
-        "MHFU_CONTAINER",
-        "MHFU_DOCKER",
-        "MHFU_LANE",
-    ):
-        monkeypatch.delenv(name, raising=False)
 
     def run_command(*argv):
         calls.clear()
