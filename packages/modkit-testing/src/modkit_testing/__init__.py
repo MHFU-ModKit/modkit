@@ -6,13 +6,6 @@ import os
 from pathlib import Path
 
 import pytest
-from mhfu import addresses
-from mhfu.files import Extracted
-from mhfu.memory import Image
-
-RAM_BASE = addresses.RAM.start + 0x80_0000
-"""Start of user memory; the kernel partition below it is never read."""
-RAM_SIZE = 0x180_0000
 
 
 def _game_data(var: str) -> Path:
@@ -35,15 +28,3 @@ def mhfu_data() -> Path:
 def mhp3rd_data() -> Path:
     """Directory of extracted MHP3rd DATA.BIN files, from MHP3RD_DATA."""
     return _game_data("MHP3RD_DATA")
-
-
-@pytest.fixture(scope="session")
-def game(mhfu_data: Path) -> Extracted:
-    """The extracted MHFU EU game MHFU_DATA points at."""
-    return Extracted.find(mhfu_data)
-
-
-@pytest.fixture
-def ram() -> Image:
-    """A zeroed span of game memory, RAM_SIZE bytes from RAM_BASE."""
-    return Image(bytes(RAM_SIZE), RAM_BASE)

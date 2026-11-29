@@ -9,8 +9,10 @@ import threading
 from collections.abc import Callable
 
 import pytest
+from mhfu.fixtures import game as game
+from mhfu.fixtures import ram as ram
+from mhfu.testing import RAM_BASE, RAM_SIZE
 from mhfu_live import Session, session
-from modkit_testing import RAM_BASE, RAM_SIZE
 from ppsspp_debug.testing import FakePPSSPP
 
 
