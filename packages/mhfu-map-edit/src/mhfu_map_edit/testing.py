@@ -28,7 +28,7 @@ from mhp_formats.fu.stage import (
     TriFlags,
     build_hits,
 )
-from mhp_formats.pmo import Block, Group, Material, Mesh, Pmo
+from mhp_formats.pmo import Block, Group, Material, Mesh, Pmo, block_commands
 from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import (
     BITS8,
@@ -96,22 +96,14 @@ def build_block(
         texture=BITS16, color=color_format, position=BITS16, index=index_format
     )
     vertices.vtype = vertex_type
-    commands = [
-        Command(Opcode.ORIGIN),
-        Command(Opcode.BASE),
-        Command(Opcode.IADDR),
-        Command(Opcode.VADDR),
-        Command(Opcode.VTYPE, vertex_type.to_word()),
-        Command(Opcode.FFACE),
-    ]
+    draws: list[Command] = []
     indices: list[int] = []
     for prim, run, face_flag in segments:
         if face_flag is not None:
-            commands.append(Command(Opcode.FFACE, face_flag))
-        commands.append(Command.prim(prim, len(run)))
+            draws.append(Command(Opcode.FFACE, face_flag))
+        draws.append(Command.prim(prim, len(run)))
         indices += run
-    commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
-    return Block(commands, vertices, indices)
+    return Block(block_commands(vertex_type, draws), vertices, indices)
 
 
 def grid_positions(size: int, origin: Vec3, step: float) -> list[Vec3]:

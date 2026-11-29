@@ -8,7 +8,7 @@ from mhp_formats import FormatError
 from mhp_formats import pmo as fu_pmo
 from mhp_formats.p3rd.pmo import Mesh, Pmo
 from mhp_formats.pac import Pac, walk
-from mhp_formats.pmo import Block, BoneSlot, Group, Material
+from mhp_formats.pmo import Block, BoneSlot, Group, Material, block_commands
 from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import BITS8, BITS16, VertexType, Vertices, quantize_vertices
 
@@ -33,18 +33,15 @@ def _quad(scale: float) -> Block:
 def _strips() -> Block:
     """MHP3rd's unindexed shape: one strip per VADDR, each from its own run of the buffer."""
     vtype = VertexType(position=BITS16)
-    commands = [Command(Opcode.ORIGIN), Command(Opcode.BASE), Command(Opcode.VADDR)]
-    commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
-    commands += [
-        Command.prim(Prim.TRIANGLE_STRIP, 4),
-        Command(Opcode.VADDR, 4),
-        Command(Opcode.FFACE, 1),
-    ]
-    commands += [
-        Command.prim(Prim.TRIANGLE_STRIP, 3),
-        Command(Opcode.OFFSETADDR),
-        Command(Opcode.RET),
-    ]
+    commands = block_commands(
+        vtype,
+        [
+            Command.prim(Prim.TRIANGLE_STRIP, 4),
+            Command(Opcode.VADDR, 4),
+            Command(Opcode.FFACE, 1),
+            Command.prim(Prim.TRIANGLE_STRIP, 3),
+        ],
+    )
     positions = [(index, 0, index % 2) for index in range(7)]
     return Block(commands, Vertices(vtype, position=positions))  # type: ignore[arg-type]
 

@@ -7,7 +7,7 @@ import pytest
 from mhp_formats import FormatError
 from mhp_formats.fu.stage import Stage
 from mhp_formats.pac import Pac, walk
-from mhp_formats.pmo import Block, BoneSlot, Group, Material, Mesh, Pmo
+from mhp_formats.pmo import Block, BoneSlot, Group, Material, Mesh, Pmo, block_commands
 from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import (
     BITS8,
@@ -68,24 +68,27 @@ def _grid(size: int = 4) -> Block:
     )
     vtype = VertexType(texture=BITS16, color=COLOR_5650, position=BITS16, index=BITS8)
     vertices.vtype = vtype
-    commands = [
-        Command(Opcode.ORIGIN),
-        Command(Opcode.BASE),
-        Command(Opcode.IADDR),
-        Command(Opcode.VADDR),
-    ]
-    commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
+    draws: list[Command] = []
     indices: list[int] = []
     for z in range(size - 1):
         row = [
             vertex_index for x in range(size) for vertex_index in (z * size + x, (z + 1) * size + x)
         ]
-        commands.append(Command.prim(Prim.TRIANGLE_STRIP, len(row)))
+        draws.append(Command.prim(Prim.TRIANGLE_STRIP, len(row)))
         indices += row
-    commands += [Command(Opcode.FFACE, 1), Command.prim(Prim.TRIANGLES, 3)]
+    draws += [Command(Opcode.FFACE, 1), Command.prim(Prim.TRIANGLES, 3)]
     indices += [0, 1, size]
-    commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
-    return Block(commands, vertices, indices)
+    return Block(block_commands(vtype, draws), vertices, indices)
+
+
+def test_block_commands_indexed_head():
+    indexed = [
+        command.opcode for command in block_commands(VertexType(position=BITS16, index=BITS8), [])
+    ]
+    plain = [command.opcode for command in block_commands(VertexType(position=BITS16), [])]
+    assert Opcode.IADDR in indexed
+    assert Opcode.IADDR not in plain
+    assert plain[-2:] == [Opcode.OFFSETADDR, Opcode.RET]
 
 
 def test_round_trip():

@@ -10,8 +10,8 @@ from mhfu_port.mesh import Part, Skinned
 from mhfu_port.rig import Tip
 from mhp_formats import p3rd, pmo
 from mhp_formats.pac import Pac
-from mhp_formats.pmo import Block, BoneSlot, Group, Material
-from mhp_formats.psp.ge import Command, Opcode, Prim
+from mhp_formats.pmo import Block, BoneSlot, Group, Material, block_commands
+from mhp_formats.psp.ge import Command, Prim
 from mhp_formats.psp.vtype import (
     BITS8,
     BITS16,
@@ -40,10 +40,9 @@ def _vertices(vertex_type: VertexType, count: int, **extra: object) -> Vertices:
 
 def _strips() -> Block:
     """Two unindexed strips after one VADDR: the second starts where the first ends."""
-    commands = [Command(Opcode.ORIGIN), Command(Opcode.BASE), Command(Opcode.VADDR)]
-    commands += [Command(Opcode.VTYPE, VERTEX_TYPE.to_word()), Command(Opcode.FFACE)]
-    commands += [Command.prim(Prim.TRIANGLE_STRIP, 4), Command.prim(Prim.TRIANGLE_STRIP, 3)]
-    commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
+    commands = block_commands(
+        VERTEX_TYPE, [Command.prim(Prim.TRIANGLE_STRIP, 4), Command.prim(Prim.TRIANGLE_STRIP, 3)]
+    )
     return Block(commands, _vertices(VERTEX_TYPE, 7, normals=[(0.0, 0.5, 0.0)] * 7))
 
 
@@ -52,14 +51,7 @@ def _list() -> Block:
     vertex_type = VertexType(
         texture=BITS16, color=COLOR_4444, position=BITS16, weight=BITS8, index=1
     )
-    commands = [
-        Command(Opcode.ORIGIN),
-        Command(Opcode.BASE),
-        Command(Opcode.IADDR),
-        Command(Opcode.VADDR),
-    ]
-    commands += [Command(Opcode.VTYPE, vertex_type.to_word()), Command(Opcode.FFACE)]
-    commands += [Command.prim(Prim.TRIANGLES, 6), Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
+    commands = block_commands(vertex_type, [Command.prim(Prim.TRIANGLES, 6)])
     colors = [(255, 0, 0, 255)] * 4
     vertices = quantize_vertices(
         vertex_type,
