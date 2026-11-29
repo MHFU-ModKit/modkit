@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from mhfu import addresses, hitzone
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import LOAD, overlay_image
+from mhfu.testing import LOAD, overlay_image, words_text
 
 from . import mips as asm
 
@@ -71,4 +71,4 @@ def attack_table_overlay(
         )
     for offset in (0x150, 0x1A8):
         struct.pack_into("<H", data, offset, hitzone.SENTINEL_BONE)
-    return overlay_image("em75.ovl", struct.pack(f"<{len(code)}I", *code), bytes(data))
+    return overlay_image("em75.ovl", words_text(code), bytes(data))
