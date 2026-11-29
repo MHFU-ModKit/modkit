@@ -58,7 +58,7 @@ WORD = 4
 
 
 def library() -> Path:
-    """The checkout's `framework/lua/lib/mhfu_port.lua`."""
+    """The checkout's `framework/modules/port-runtime/lib/mhfu_port.lua`."""
     path = checkout.port_runtime()
     if not path.is_file():
         raise FileNotFoundError(f"no {LIBRARY} beside this studio: pass --library")
