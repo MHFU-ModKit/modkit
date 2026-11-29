@@ -19,6 +19,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from mhfu_port import behaviour, motion, slots
 from mhfu_port import layout as layouts
@@ -27,7 +28,8 @@ from mhfu_port.model import clip_key
 from mhp_formats import anim
 from mhp_formats.anim import AnimPack
 
-from mhfu_studio.monster.document import PortDocument
+if TYPE_CHECKING:
+    from mhfu_studio.monster.document import PortDocument
 
 Fingerprint = tuple[int, bool]
 """(last keyframe, loop): what identifies a clip across builds."""

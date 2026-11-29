@@ -14,6 +14,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
 
+from mhfu_studio.harness.selftest import Selftest
 from mhfu_studio.shell import testing
 from mhfu_studio.shell.input import Key, Pointer
 from mhfu_studio.shell.overlay import Ink, Overlay
@@ -87,7 +88,7 @@ class FakeWorkspace(testing.FakeWorkspace):
         suffix: str = ".txt",
         make_viewport: Callable[[moderngl.Context], Viewport] | None = None,
     ) -> None:
-        super().__init__(name, suffix, make_viewport)
+        super().__init__(name, suffix, make_viewport or Selftest)
         self.tool = "select"
         self.snap = False
         self.pointers: list[Pointer] = []

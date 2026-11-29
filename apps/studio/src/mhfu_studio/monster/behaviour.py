@@ -15,13 +15,14 @@ import itertools
 import typing
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import Any, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from mhfu_port import behaviour, sequence
 from mhfu_port.behaviour import KINDS, Block, MoveNode, Param, Path, Trigger
 from mhfu_port.manifest import Manifest, ManifestError
 
-from mhfu_studio.monster.document import PortDocument
+if TYPE_CHECKING:
+    from mhfu_studio.monster.document import PortDocument
 
 Point = tuple[float, float]
 #: a move's node is `move:<name>`; a block id has no colon

@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -300,9 +299,9 @@ def check(
     stage: StageFile | None = None,
     where: str = "",
 ) -> list[Finding]:
-    """Grade an edit list. With `base_dir` the files it names must exist; with `stage` the
-    writers run over it and report what they would refuse or could not fit. `where` names
-    the area in every finding's place, the writers' too."""
+    """Grade an edit list. With `base_dir` the files it names must exist; with `stage` each
+    finding targets it (`evidence.check` also runs the writers). `where` names the area in
+    every finding's place."""
     area = where or (stage.label if stage else "")
     out: list[Finding] = []
     for index, operation in enumerate(ops):
@@ -311,36 +310,6 @@ def check(
             Finding(level, code, message, position_text, target, EDIT)
             for level, code, message in _check_op(operation, base_dir)
         ]
-    if stage is not None and not any(finding.level == "error" for finding in out):
-        out += [_placed(finding, area) for finding in evidence(stage, ops, base_dir or Path("."))]
-    return out
-
-
-def _placed(finding: Finding, area: str) -> Finding:
-    """A writer's finding on an op, its place named for `area`, landing on the edit."""
-    found_target = finding.target
-    if (
-        isinstance(found_target, tuple)
-        and len(found_target) == 2
-        and isinstance(found_target[1], int)
-    ):
-        return replace(finding, where=place(area, found_target[1]), focus=EDIT)
-    return finding
-
-
-def evidence(stage: StageFile, ops: Sequence[EditOperation], base_dir: Path) -> list[Finding]:
-    """What the writers say about the list on this stage."""
-    from .collision import plan
-    from .mesh import edits
-    from .textures import build
-
-    out: list[Finding] = []
-    for edit in edits(stage, ops, base_dir).values():
-        out += edit.findings
-    if any(touches_collision(operation) for operation in ops):
-        out += plan(stage, ops, base_dir).findings
-    if any(touches_textures(operation) for operation in ops):
-        out += build(stage, ops, base_dir).findings
     return out
 
 

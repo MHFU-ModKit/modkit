@@ -13,6 +13,7 @@ from mhfu.findings import Finding
 from mhfu_port import manifest
 from mhfu_port.manifest import Manifest
 
+from mhfu_studio.monster.validate import validate
 from mhfu_studio.shell.document import Document, History
 
 if TYPE_CHECKING:
@@ -79,8 +80,6 @@ class PortDocument:
             self._history.saved()
 
     def findings(self) -> list[Finding]:
-        from mhfu_studio.monster.validate import validate
-
         return validate(self.manifest, pac=self.pac, intel=self.intel, sources=self.sources)
 
     def can_undo(self) -> bool:

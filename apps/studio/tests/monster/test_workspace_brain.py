@@ -24,6 +24,7 @@ from mhfu.findings import worst
 from mhfu.live.script import Step, Trace
 from mhfu.writes import Plan, Pushed
 from mhfu_port.data import Data
+from mhfu_studio.monster import brain as brain_module
 from mhfu_studio.monster import brain_edit, brain_game, brain_graph
 from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
@@ -487,7 +488,7 @@ def test_the_budget_is_worked_out_when_asked(
         while (ready_budget := brain_workspace.brain_budget(75)) is None:
             assert time.monotonic() < stop
             time.sleep(0.002)
-        return monster_workspace.budget_text(ready_budget)
+        return brain_module.budget_text(ready_budget)
 
     built = settle(brain_workspace, clock)
     assert built.runs is None  # nothing edited, nothing computed yet
@@ -1020,7 +1021,7 @@ def test_em75_opens_edits_finds_and_sends(
             assert time.monotonic() < stop
             time.sleep(0.01)
         assert (
-            monster_workspace.budget_text(ready_budget).endswith(" of 999")
+            brain_module.budget_text(ready_budget).endswith(" of 999")
             and ready_budget.worst is not None
         )
     finally:

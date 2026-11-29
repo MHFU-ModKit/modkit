@@ -1111,8 +1111,7 @@ def test_a_species_file_makes_the_tab_the_editor(editor: BrainPanel) -> None:
     budget = brain_panel.workspace.brain_budget(75)
     assert (
         budget is not None
-        and brain_panel.status.text()
-        == f"longest run {monster_workspace.budget_text(budget)} instructions"
+        and brain_panel.status.text() == f"longest run {brain.budget_text(budget)} instructions"
     )
     assert kit.missing_tips(brain_panel) == [] and brain_panel.studio.errors == []
 

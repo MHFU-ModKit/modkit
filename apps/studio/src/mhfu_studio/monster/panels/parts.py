@@ -17,8 +17,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from mhfu_studio.monster import validate
 from mhfu_studio.monster.render.hitboxes import PART_COLORS
-from mhfu_studio.monster.tools import HURT
-from mhfu_studio.monster.workspace import HOST, PORT
+from mhfu_studio.monster.tools import HOST, HURT, PORT
 from mhfu_studio.ui import findings, kit
 
 from .push import PushRow

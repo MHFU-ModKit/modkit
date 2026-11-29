@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 )
 
 from mhfu_studio.monster import brain, brain_game, brain_graph, species
+from mhfu_studio.monster.brain import budget_text
 from mhfu_studio.monster.panels import brain_names
 from mhfu_studio.monster.panels.brain_code import (
     LINK,
@@ -74,7 +75,6 @@ from mhfu_studio.monster.panels.brain_code import (
 from mhfu_studio.monster.panels.brain_graph import GraphPane
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.operand_bar import OperandBar
-from mhfu_studio.monster.workspace import budget_text
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
