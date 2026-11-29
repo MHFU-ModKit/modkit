@@ -471,9 +471,6 @@ def offline(plan: collision.Plan) -> list[list[set[bytes]]]:
     ]
 
 
-Game = ThreadedFake
-
-
 @contextmanager
 def running_game(stage_file: StageFile) -> Iterator[tuple[ThreadedFake, Client, Live]]:
     """A fake game with the stage loaded, and a client and live memory connected to it."""
