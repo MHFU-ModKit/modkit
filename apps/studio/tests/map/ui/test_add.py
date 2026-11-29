@@ -13,25 +13,13 @@ from mhfu_studio.map.panels.common import NO_AREA, NO_DATA
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QPushButton
+
+from .conftest import click_button, shown
 
 
 @pytest.fixture
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> AddPanel:
-    add_panel = AddPanel(workspace, studio)
-    qtbot.addWidget(add_panel)
-    add_panel.sync()
-    return add_panel
-
-
-def press(panel: AddPanel, text: str) -> None:
-    panel.sync()
-    push_button = next(
-        push_button for push_button in panel.findChildren(QPushButton) if push_button.text() == text
-    )
-    assert push_button.isEnabled(), text
-    push_button.click()
-    panel.sync()
+    return shown(qtbot, AddPanel, workspace, studio)
 
 
 def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,7 +79,7 @@ def test_placement(panel: AddPanel, workspace: MapWorkspace) -> None:
 
 
 def test_add_needs_a_folder(panel: AddPanel, workspace: MapWorkspace) -> None:
-    press(panel, "Add")
+    click_button(panel, "Add")
     assert "save the document first" in panel.message.text()
 
 
@@ -101,13 +89,13 @@ def test_add_and_remove(panel: AddPanel, workspace: MapWorkspace, doc_dir: Path)
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 1))
     panel.sync()
     assert panel.group.currentText() == "group 1"
-    press(panel, "Add")
+    click_button(panel, "Add")
     assert (
         workspace.session.ops[-1]["op"] == "pack" and (doc_dir / "assets" / "box_1.obj").is_file()
     )
     assert "added box_1.obj" in panel.message.text()
     assert workspace.selection.vertex_count == 24 and workspace.tools.kind == OBJECT
-    press(panel, "Remove the selection")
+    click_button(panel, "Remove the selection")
     assert workspace.session.ops[-1]["op"] == "clear"
 
 
@@ -117,5 +105,5 @@ def test_over_budget(panel: AddPanel, workspace: MapWorkspace, doc_dir: Path) ->
     workspace.add.rings, workspace.add.segments = 16, 24
     panel.sync()
     assert panel.fits.property("level") == "error"
-    press(panel, "Add")
+    click_button(panel, "Add")
     assert "refused" in panel.message.text() or "no free primitive" in panel.message.text()
