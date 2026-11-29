@@ -113,7 +113,7 @@ class Rig:
             raise ValueError(f"{len(self.parents)} parents, {len(self.bind_local)} offsets")
         self.levels = _levels(self.parents)
         self.bind_world = self.world()
-        self.bind_inverse = np.tile(np.eye(4), (self.n, 1, 1))
+        self.bind_inverse = np.tile(np.eye(4), (self.joint_count, 1, 1))
         self.bind_inverse[:, :3, 3] = -self.bind_world[:, :3, 3]
 
     @classmethod
@@ -123,7 +123,7 @@ class Rig:
         )
 
     @property
-    def n(self) -> int:
+    def joint_count(self) -> int:
         return len(self.parents)
 
     @property
@@ -133,7 +133,9 @@ class Rig:
 
     def world(self, rot: ArrayLike | None = None, loc: ArrayLike | None = None) -> Floats:
         """World matrices; a missing rotation is zero, a missing location the bind offset."""
-        rotation = np.zeros((self.n, 3)) if rot is None else np.asarray(rot, dtype=np.float64)
+        rotation = (
+            np.zeros((self.joint_count, 3)) if rot is None else np.asarray(rot, dtype=np.float64)
+        )
         location = self.bind_local if loc is None else np.asarray(loc, dtype=np.float64)
         rotation, location = np.broadcast_arrays(rotation, location)
         local = np.zeros((*rotation.shape[:-1], 4, 4))
@@ -190,13 +192,13 @@ class Curves:
     def __init__(self, clip: Clip, rig: Rig, tracks: Mapping[int, int] | None = None) -> None:
         self.bind_local = rig.bind_local
         track_of = (
-            {joint: joint for joint in range(min(rig.n, len(clip.tracks)))}
+            {joint: joint for joint in range(min(rig.joint_count, len(clip.tracks)))}
             if tracks is None
             else tracks
         )
         rows: dict[tuple[int, int, int], list[tuple[float, ...]]] = {}
         for joint, track_index in sorted(track_of.items()):
-            if not (0 <= joint < rig.n and 0 <= track_index < len(clip.tracks)):
+            if not (0 <= joint < rig.joint_count and 0 <= track_index < len(clip.tracks)):
                 continue
             for channel in clip.tracks[track_index].channels:
                 named = channel_kind(channel.bit)

@@ -72,24 +72,28 @@ def drag(
     matrix: np.ndarray = I4,
     cam: OrbitCamera = CAM,
     rec: Recorder | None = None,
-    **kw: object,
+    **kwargs: object,
 ) -> list[Manipulation]:
     """Press at `start_point`, move to `end_point` (painting into `rec`), release."""
     out = [
         manipulator.pointer(
-            pointer_event("press", start_point, Button.LEFT), cam, matrix, operation, **kw
+            pointer_event("press", start_point, Button.LEFT), cam, matrix, operation, **kwargs
         )
     ]
     out.append(
         manipulator.pointer(
-            pointer_event("move", end_point, Button.LEFT), cam, out[-1].matrix, operation, **kw
+            pointer_event("move", end_point, Button.LEFT), cam, out[-1].matrix, operation, **kwargs
         )
     )
     if rec is not None:
         manipulator.paint(rec, cam, SIZE, out[-1].matrix, operation)
     out.append(
         manipulator.pointer(
-            pointer_event("release", end_point, Button.LEFT), cam, out[-1].matrix, operation, **kw
+            pointer_event("release", end_point, Button.LEFT),
+            cam,
+            out[-1].matrix,
+            operation,
+            **kwargs,
         )
     )
     return out

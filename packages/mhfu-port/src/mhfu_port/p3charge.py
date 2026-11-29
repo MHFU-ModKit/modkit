@@ -30,8 +30,7 @@ from mhfu.em.moveset import Walker, known
 from mhfu.files import Extracted
 from mhfu.mips import Code
 
-from . import p3hits
-from . import p3moveset as p3
+from . import p3hits, p3moveset
 from .p3hits import Walk
 
 Pair = tuple[int, int]
@@ -99,7 +98,7 @@ def _stored(code: Code, function: int, offset: int) -> set[int]:
 
 
 def _chip(walk: Walk, rows: int) -> Chip:
-    ovl = walk.ms.ovl
+    ovl = walk.moveset.ovl
     rank_address = rows + ROW.size * RANK
     if rank_address not in ovl.initialised:
         raise ValueError(f"no chip row at 0x{rank_address:08X}")
@@ -120,17 +119,19 @@ def _reaching(code: Code, targets: Collection[int], depth: int) -> set[int]:
     return found
 
 
-def _pairs(moveset: p3.Moveset) -> dict[str, list[p3.Pair]]:
+def _pairs(moveset: p3moveset.Moveset) -> dict[str, list[p3moveset.Pair]]:
     """The pairs whose handler reaches `CHARGE_ADD` (UP) and `SET_CHARGED` (TRANSFORM)."""
     walker = Walker(
         moveset.code, {CHARGE_ADD: UP, SET_CHARGED: TRANSFORM}, depth=DEPTH, guards=False
     )
     near = _reaching(moveset.code, [CHARGE_ADD, SET_CHARGED], DEPTH + 1)
-    out: dict[str, list[p3.Pair]] = {UP: [], TRANSFORM: []}
+    out: dict[str, list[p3moveset.Pair]] = {UP: [], TRANSFORM: []}
     for pair in moveset.pairs.values():
         if pair.handler is None or moveset.code.function(pair.handler).start not in near:
             continue
-        sites = walker.run(pair.handler, None, known({p3.MAIN: pair.main, p3.SUB: pair.sub}))
+        sites = walker.run(
+            pair.handler, None, known({p3moveset.MAIN: pair.main, p3moveset.SUB: pair.sub})
+        )
         for kind in sorted({site.kind for site in sites}):
             out[kind].append(pair)
     return out
@@ -140,7 +141,7 @@ def read(p3rd: Extracted, anim: bytes, monster: int, slot: int = 0) -> Donor:
     """The charge state of `monster`'s overlay `slot`, with `anim` its animation file (clip
     lengths); ValueError where the species has none or its code is not laid out as expected."""
     walk = Walk.from_monster(p3rd, monster, anim, slot, track=TRACK, facts=START)
-    moveset = walk.ms
+    moveset = walk.moveset
     ins = moveset.code.instruction_at(CHARGE_ADD) if CHARGE_ADD in moveset.code.text else None
     if ins is None or ins.getProcessedImmediate() != GAUGE or not ins.doesLoad():
         raise ValueError(f"monster {monster} has no charge state")
@@ -170,7 +171,7 @@ def read(p3rd: Extracted, anim: bytes, monster: int, slot: int = 0) -> Donor:
         raise ValueError(
             f"monster {monster}'s cooldowns are {sorted(up_cooldowns)} and {sorted(out)}"
         )
-    first = min(found[TRANSFORM], key=lambda p: (p.main, p.sub))
+    first = min(found[TRANSFORM], key=lambda entry: (entry.main, entry.sub))
     return Donor(
         ups=ups,
         transform=(first.main, first.sub),

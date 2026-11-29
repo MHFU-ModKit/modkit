@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import addresses as a
+from .. import addresses
 from ..em.abi import Engine
 from ..files import Extracted
 from ..live import clips, observe, survival
@@ -121,7 +121,7 @@ def _err(line: str) -> None:
 
 
 def _address(item: str) -> int:
-    table = a.table().addresses
+    table = addresses.table().addresses
     return int(table[item]) if item in table else int(item, 0)
 
 
@@ -149,7 +149,7 @@ def _writes(spec: str) -> list[tuple[int, int]]:
     out = []
     for item in _items(spec):
         where, _, size = item.partition(":")
-        field = a.ENTITY.fields.get(where)
+        field = addresses.ENTITY.fields.get(where)
         if field is not None:
             fmt = layout(field.type)
             out.append((int(field), int(size or 0) or (fmt.size if fmt else 4)))
@@ -192,11 +192,21 @@ def trace(args: argparse.Namespace) -> int:
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         data = {
-            "runs": [dataclasses.asdict(traced_run) for traced_run in runs],
-            "pairs": [dataclasses.asdict(pair) for pair in observe.by_pair(runs)],
+            "runs": [dataclasses.asdict(traced_run, dict_factory=_keyed) for traced_run in runs],
+            "pairs": [
+                dataclasses.asdict(pair, dict_factory=_keyed) for pair in observe.by_pair(runs)
+            ],
         }
         args.json.write_text(json.dumps(data, default=_json), encoding="utf-8")
     return 0
+
+
+_JSON_KEYS = {"time": "t", "address": "va"}
+"""Fields whose JSON key is the older short name, kept for files already written."""
+
+
+def _keyed(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    return {_JSON_KEYS.get(name, name): value for name, value in items}
 
 
 def _json(value: Any) -> Any:

@@ -50,12 +50,12 @@ def test_pick_name_save(workspace: MonsterWorkspace, qtbot: Any) -> None:
     assert (
         monster_workspace.doc is not None
         and monster_workspace.scene is not None
-        and monster_workspace.vp is not None
+        and monster_workspace.viewport is not None
     )
     panel.table.cellClicked.emit(1, 0)
     assert (
-        monster_workspace.vp.clip is not None
-        and monster_workspace.vp.clip.slot == 2
+        monster_workspace.viewport.clip is not None
+        and monster_workspace.viewport.clip.slot == 2
         and monster_workspace.edit_slot == 2
     )
     assert panel.name.text() == "clip_02" and panel.table.currentRow() == 1
@@ -120,7 +120,7 @@ def ids(panel: ClipsPanel) -> list[str]:
 def test_every_clip(zinogre: ClipsPanel) -> None:
     panel = zinogre
     assert panel.table.rowCount() == 102 and not panel.table.isColumnHidden(0)
-    named = len(panel.ws.doc.manifest.clips)
+    named = len(panel.workspace.doc.manifest.clips)
     assert panel.count.text() == f"102 clips in 3 streams, {named} named"
     assert kit.missing_tips(panel) == []
     assert ids(panel)[:3] == ["1", "2", "4"] and panel.table.item(101, 1).text() == "56"
@@ -132,7 +132,7 @@ def test_every_clip(zinogre: ClipsPanel) -> None:
 
 def test_name_and_next(zinogre: ClipsPanel) -> None:
     """Return in Shows applies and plays the next clip, its name ready to type over."""
-    panel, workspace = zinogre, zinogre.ws
+    panel, workspace = zinogre, zinogre.workspace
     panel.table.setCurrentCell(0, 0)
     assert workspace.edit_clip == 1 and panel.name.text() == "clip_01" and panel.anim.value() == 1
     panel.name.setText("idle")
@@ -150,7 +150,7 @@ def test_name_and_next(zinogre: ClipsPanel) -> None:
 
 
 def test_place(zinogre: ClipsPanel) -> None:
-    panel, workspace = zinogre, zinogre.ws
+    panel, workspace = zinogre, zinogre.workspace
     row = ids(panel).index("248")
     panel.table.cellClicked.emit(row, 0)
     assert workspace.edit_clip == 248 and panel.anim.value() == 50
@@ -164,7 +164,7 @@ def test_place(zinogre: ClipsPanel) -> None:
 
 
 def test_play_in_game(zinogre: ClipsPanel, monkeypatch: pytest.MonkeyPatch) -> None:
-    panel, workspace, sent = zinogre, zinogre.ws, []
+    panel, workspace, sent = zinogre, zinogre.workspace, []
 
     def force(session: object, entry: int, species: int | None) -> clip_game.Held:
         sent.append((entry, species))

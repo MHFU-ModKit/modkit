@@ -15,12 +15,12 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .. import addresses as a
+from .. import addresses
 from ..hitbox import AttackTable
 from ..mips import Code, Gpr
 from .effects import literal
 
-SPAWNERS = range(a.ATTACK_SPAWNERS, a.ATTACK_SPAWNERS_END)
+SPAWNERS = range(addresses.ATTACK_SPAWNERS, addresses.ATTACK_SPAWNERS_END)
 ID = Gpr.a2
 """The register every spawner takes the attack id in."""
 MIN_IDS = 3
@@ -34,13 +34,13 @@ class Site:
     site: int
     id: int | None
     """The literal attack id, None where the code computes it."""
-    fn: int
+    function: int
     """The function holding the call."""
 
 
 @dataclass
 class Spawner:
-    fn: int
+    function: int
     sites: list[Site] = field(default_factory=list)
 
     @property
@@ -75,7 +75,7 @@ def spawner(code: Code) -> Spawner | None:
     literal sites. None for em01 and em33, which have no attack table either."""
     return max(
         (candidate for candidate in family(code).values() if candidate.moveset),
-        key=lambda s: (s.literal, -s.fn),
+        key=lambda candidate: (candidate.literal, -candidate.function),
         default=None,
     )
 
@@ -85,7 +85,7 @@ def extras(code: Code, main: Spawner | None) -> list[Spawner]:
     return [
         extra
         for function_start, extra in family(code).items()
-        if main is None or function_start != main.fn
+        if main is None or function_start != main.function
     ]
 
 
@@ -95,7 +95,7 @@ def by_handler(code: Code) -> dict[int, list[int]]:
     out: dict[int, set[int]] = defaultdict(set)
     for site in [] if spawn_info is None else spawn_info.sites:
         if site.id is not None:
-            out[site.fn].add(site.id)
+            out[site.function].add(site.id)
     return {function_start: sorted(ids) for function_start, ids in sorted(out.items())}
 
 
@@ -106,7 +106,7 @@ def fit(spawn_info: Spawner | None, table: AttackTable | None) -> str:
         return "no_spawner"
     if table is None:
         return "no_table"
-    if spawn_info.fn == a.TIGREX_ATTACK_SPAWN:
+    if spawn_info.function == addresses.TIGREX_ATTACK_SPAWN:
         return "measured"
     return (
         "consistent"

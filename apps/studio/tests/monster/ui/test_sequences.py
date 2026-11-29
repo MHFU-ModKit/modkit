@@ -45,7 +45,9 @@ def sequence_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     """The synthetic port with clips walk (anim 1, 10 frames) and roar (anim 2, 6) and the own
     moves a (walk), a_2 (roar), a_3 (walk), a sequence; a_3 selected."""
     assert workspace.doc is not None
-    workspace.doc.edit(lambda m: m.clips.__setitem__("roar", Clip(slot=2, frames=6)))
+    workspace.doc.edit(
+        lambda port_manifest: port_manifest.clips.__setitem__("roar", Clip(slot=2, frames=6))
+    )
     workspace.sync()
     workspace.play_slot(1)
     workspace.new_move("a")
@@ -101,7 +103,7 @@ def test_the_strip_shows_the_chain(moves: MovesPanel, sequence_workspace: Monste
     assert (
         sequence_workspace.move == "a_2"
         and chips.value == "a_2"
-        and sequence_workspace.vp.clip.slot == 2
+        and sequence_workspace.viewport.clip.slot == 2
     )  # type: ignore[union-attr]
     moves.table.picked.emit("a")
     assert chips.value == "a"
@@ -135,7 +137,7 @@ def test_add_a_step_through_the_picker(
         ["roar", "", "6f", "90° poor", "a_2"],
     ]
     assert moves.picker.title.text() == "A step after a"
-    moves.picker.by.buttons["near"].click()
+    moves.picker.order.buttons["near"].click()
     assert sequence_workspace.pick_by == "near" and table.item(0, 0).text() == "roar", (
         "clip 2 is next to clip 1"
     )
@@ -216,7 +218,9 @@ def test_a_refusal_reaches_the_status(
 ) -> None:
     assert sequence_workspace.doc is not None
     sequence_workspace.doc.edit(
-        lambda m: m.behaviour.blocks.__setitem__("b1", Block("on_noticed", (0, 0), play=["a_3"]))
+        lambda port_manifest: port_manifest.behaviour.blocks.__setitem__(
+            "b1", Block("on_noticed", (0, 0), play=["a_3"])
+        )
     )
     sequence_workspace.sync()
     moves.table.picked.emit("a_3")
@@ -265,7 +269,7 @@ def test_the_bar_hides_for_one_move(
 
 
 def test_a_sequence_plays_step_after_step(sequence_workspace: MonsterWorkspace) -> None:
-    viewport = sequence_workspace.vp
+    viewport = sequence_workspace.viewport
     assert viewport is not None
     sequence_workspace.select_move("a_2")
     sequence_workspace.play_sequence()
@@ -359,7 +363,7 @@ def walking(sequence_workspace: MonsterWorkspace, synthetic_pac: bytes) -> Monst
 
 def test_a_sequence_carries_the_body(walking: MonsterWorkspace) -> None:
     workspace = walking
-    viewport = workspace.vp
+    viewport = workspace.viewport
     assert viewport is not None and viewport.actor is not None and viewport.clip is not None
     first, speed = viewport.clip, viewport.playback.speed
     workspace.play_sequence()
@@ -387,7 +391,7 @@ def test_a_sequence_carries_the_body(walking: MonsterWorkspace) -> None:
 
 def test_anything_else_played_starts_where_clips_start(walking: MonsterWorkspace) -> None:
     workspace = walking
-    viewport = workspace.vp
+    viewport = workspace.viewport
     assert viewport is not None and viewport.actor is not None
     workspace.play_sequence()
     workspace.frame(1.0)

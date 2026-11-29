@@ -5,7 +5,7 @@
 from typing import Any
 
 from mhfu_port.manifest import Hitbox, Hurtbox
-from mhfu_studio.monster import validate as V
+from mhfu_studio.monster import validate
 from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.panels.hitboxes import HitboxesPanel
 from mhfu_studio.monster.panels.parts import PartsPanel
@@ -32,7 +32,7 @@ def finding(workspace: MonsterWorkspace, code: str) -> Finding:
 def test_an_unnamed_part_lands_on_its_name(workspace: MonsterWorkspace, qtbot: Any) -> None:
     monster_workspace = workspace
     found_finding = finding(monster_workspace, "HURTBOX_PART_UNNAMED")
-    assert found_finding.target == ("hurtbox", 1) and found_finding.focus == V.PART_NAME
+    assert found_finding.target == ("hurtbox", 1) and found_finding.focus == validate.PART_NAME
     panel = shown(PartsPanel, monster_workspace, qtbot)
     monster_workspace.reveal(found_finding.target, found_finding.focus)
     assert monster_workspace.take_focus() == "Parts" and monster_workspace.selected_part == 2
@@ -63,7 +63,7 @@ def test_a_group_over_capacity_lands_on_its_row(workspace: MonsterWorkspace, qtb
     for _ in range(2):
         sess.add_volume(Hitbox(bone=1, radius=5.0, set=2))
     found_finding = finding(monster_workspace, "HITBOX_OVER_CAPACITY")
-    assert found_finding.target == ("set", 2) and found_finding.focus == V.HIT_GROUP
+    assert found_finding.target == ("set", 2) and found_finding.focus == validate.HIT_GROUP
     panel = shown(HitboxesPanel, monster_workspace, qtbot)
     monster_workspace.reveal(found_finding.target, found_finding.focus)
     assert monster_workspace.selected_set == 2 and monster_workspace.attacks_source == "port"
@@ -99,7 +99,7 @@ def test_a_joint_off_the_rig_lands_on_the_joint(workspace: MonsterWorkspace, qtb
 def test_a_clip_finding_lands_on_its_name(workspace: MonsterWorkspace, qtbot: Any) -> None:
     monster_workspace = workspace
     panel = shown(ClipsPanel, monster_workspace, qtbot)
-    monster_workspace.reveal(("clips", "walk"), V.CLIP_NAME)
+    monster_workspace.reveal(("clips", "walk"), validate.CLIP_NAME)
     assert monster_workspace.take_focus() == "Clips" and monster_workspace.edit_slot == 1
     panel.sync()
     assert monster_workspace.landing == "" and panel.name.text() == "walk"

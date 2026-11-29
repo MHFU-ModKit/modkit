@@ -67,7 +67,7 @@ def new_move(doc: PortDocument, name: str, clip: str) -> str:
 
 def _edit(doc: PortDocument, name: str, callback: Callable[[Move], object]) -> None:
     own(doc.manifest, name)
-    doc.edit(lambda m: callback(m.moves[name]))
+    doc.edit(lambda draft: callback(draft.moves[name]))
 
 
 def set_fields(doc: PortDocument, name: str, **fields: Any) -> str:
@@ -116,7 +116,7 @@ def add_window(doc: PortDocument, name: str, window: AttackWindow) -> int:
     new_index = len(own(doc.manifest, name).attacks)
     if new_index >= MOVE_ATTACKS:
         raise ManifestError(f"the move player holds {MOVE_ATTACKS} attacks a move: {name} has them")
-    _edit(doc, name, lambda mv: mv.attacks.append(dataclasses.replace(window)))
+    _edit(doc, name, lambda move: move.attacks.append(dataclasses.replace(window)))
     return new_index
 
 
@@ -139,7 +139,7 @@ def remove_window(doc: PortDocument, name: str, index: int) -> str:
     attacks = own(doc.manifest, name).attacks
     if not 0 <= index < len(attacks):
         raise ManifestError(f"{name} has no attack {index}")
-    _edit(doc, name, lambda mv: mv.attacks.pop(index))
+    _edit(doc, name, lambda move: move.attacks.pop(index))
     return f"moves.{name}: attack {index} removed"
 
 
@@ -156,11 +156,11 @@ def live(attacks: Sequence[AttackWindow], phase: float) -> list[int]:
 @dataclass(frozen=True)
 class Grab:
     """What a press on the attack lanes took: window `index` (None: a new one) by `part`, at
-    clip frame `at`."""
+    clip frame `frame`."""
 
     index: int | None
     part: Part
-    at: float
+    frame: float
     was: AttackWindow | None
 
 
@@ -235,7 +235,9 @@ class WindowDrag:
         frame_count = self.frames
         clamped = min(max(round(frame), 0), frame_count)
         if grab.part == "new" or grab.was is None:
-            window_start, window_end = sorted((min(max(round(grab.at), 0), frame_count), clamped))
+            window_start, window_end = sorted(
+                (min(max(round(grab.frame), 0), frame_count), clamped)
+            )
             window_start = min(window_start, frame_count - 1)
             return AttackWindow(
                 self.id, window_start, None if window_end <= window_start else window_end
@@ -248,7 +250,7 @@ class WindowDrag:
             return dataclasses.replace(window, end=max(clamped, window.frame + 1))
         span = 0 if window.end is None else window.end - window.frame
         start = min(
-            max(window.frame + round(frame - grab.at), 0), frame_count - 1 - max(span - 1, 0)
+            max(window.frame + round(frame - grab.frame), 0), frame_count - 1 - max(span - 1, 0)
         )
         return dataclasses.replace(
             window, frame=start, end=None if window.end is None else start + span

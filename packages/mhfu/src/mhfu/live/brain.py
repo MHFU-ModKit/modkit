@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
-from .. import addresses as a
+from .. import addresses
 from ..memory import Memory, Unmapped
 
 CANARY = 0x5645484B
@@ -41,7 +41,7 @@ class Reader(Protocol):
 @dataclass(frozen=True)
 class Slot:
     index: int
-    on: int
+    event: int
     """The monster event that fires it (`MONSTER_EVENT_KIND` number); 0 for none."""
     signal: int
     """The board signal that fires it; -1 for none."""
@@ -75,23 +75,23 @@ def _scan(mem: Memory, low: int, high: int) -> Iterator[int]:
         position = raw.find(word)
         while position >= 0:
             if (address + position) % 4 == 0:
-                yield address + position - a.EM_CFG.CANARY
+                yield address + position - addresses.EM_CFG.CANARY
             position = raw.find(word, position + 1)
 
 
 def _live(mem: Memory, entity: int) -> bool:
     """A monster in the entity registry (past slot 0)."""
-    registry = a.ENTITY_REGISTRY
+    registry = addresses.ENTITY_REGISTRY
     ptrs = struct.unpack(f"<{registry.count}I", mem.read(registry, 4 * (registry.count or 0)))
     return entity != 0 and entity in ptrs[1:]
 
 
 def _board() -> int | None:
     """The board's ENTITY word in the block; None for a build with no board."""
-    structs = a.table().structs
+    structs = addresses.table().structs
     if "EM_BLOCK" not in structs or "EM_BOARD" not in structs:
         return None
-    return int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.ENTITY)
+    return int(addresses.EM_BLOCK.BOARD) + int(addresses.EM_BOARD.ENTITY)
 
 
 def _owned(mem: Memory, config_address: int) -> bool:
@@ -104,9 +104,12 @@ def locate(reader: Reader) -> int | None:
     """The config block's address, or None until a wrapped monster has taken its first AI step.
     Scans the window above the PRX, then user RAM (~1 s): cache the answer."""
     mem = reader.mem
-    first = int(a.FRAMEWORK_PRX)
+    first = int(addresses.FRAMEWORK_PRX)
     seen = False
-    for low, high in ((first, first + WINDOW), (int(a.USER_RAM), int(a.USER_RAM_END))):
+    for low, high in (
+        (first, first + WINDOW),
+        (int(addresses.USER_RAM), int(addresses.USER_RAM_END)),
+    ):
         for config_address in _scan(mem, low, high):
             seen = True
             if _owned(mem, config_address):
@@ -118,10 +121,10 @@ def locate(reader: Reader) -> int | None:
 
 def read(reader: Reader, config_address: int) -> Brain:
     """The block's tick count and rules, in one request."""
-    rules = a.EM_CFG.RULES
-    rule_count, size = rules.count or 0, a.EM_RULE.step
+    rules = addresses.EM_CFG.RULES
+    rule_count, size = rules.count or 0, addresses.EM_RULE.step
     raw = reader.mem.read(config_address, int(rules) + rule_count * size)
-    (ticks,) = struct.unpack_from("<I", raw, a.EM_CFG.AI_TICKS)
+    (ticks,) = struct.unpack_from("<I", raw, addresses.EM_CFG.AI_TICKS)
     slots = []
     for index in range(rule_count):
         slot = _decode(index, raw[int(rules) + index * size : int(rules) + (index + 1) * size])
@@ -132,19 +135,19 @@ def read(reader: Reader, config_address: int) -> Brain:
 
 def _decode(index: int, record: bytes) -> Slot | None:
     """None for a slot nothing is installed in."""
-    rule = a.EM_RULE
+    rule = addresses.EM_RULE
     left, fired, last = struct.unpack_from("<3I", record, rule.LEFT)
-    enabled = record[rule.ON]
+    event = record[rule.ON]
     signal_at = getattr(rule, "SIGNAL", None)
     signal = record[signal_at] - 1 if signal_at is not None and record[signal_at] else -1
-    triggered = bool(record[rule.FROM_MASK] or record[rule.FROM_MOVE] or enabled or signal >= 0)
+    triggered = bool(record[rule.FROM_MASK] or record[rule.FROM_MOVE] or event or signal >= 0)
     if not (triggered or fired):
         return None
     (min_frames,) = struct.unpack_from("<I", record, rule.MIN_FRAMES)
     (cooldown,) = struct.unpack_from("<I", record, rule.COOLDOWN)
     return Slot(
         index,
-        enabled,
+        event,
         signal,
         not record[rule.FLAGS] & NO_PLAY,
         min_frames,
@@ -156,21 +159,21 @@ def _decode(index: int, record: bytes) -> Slot | None:
 
 
 def _board_at(config_address: int, field: int) -> int:
-    return config_address + int(a.EM_BLOCK.BOARD) + field
+    return config_address + int(addresses.EM_BLOCK.BOARD) + field
 
 
 def fire_signal(reader: Reader, config_address: int, index: int) -> None:
     """Raises board signal `index` (its place in `behaviour.signals`), as Lua's `em_signal` does;
     the brain clears it as it fires the rules."""
-    signal_count = a.EM_BOARD.SIGNALS.count or 0
+    signal_count = addresses.EM_BOARD.SIGNALS.count or 0
     if not 0 <= index < signal_count:
         raise ValueError(f"signal {index}: the board holds {signal_count}")
-    reader.mem.write_u8(_board_at(config_address, int(a.EM_BOARD.SIGNALS)) + index, 1)
+    reader.mem.write_u8(_board_at(config_address, int(addresses.EM_BOARD.SIGNALS)) + index, 1)
 
 
 def set_rage(reader: Reader, config_address: int, enraged: bool) -> None:
     """Requests rage (calm if not `enraged`) for the brain's next AI frame, as Lua's `em_rage` does.
     A no-op while no monster is wrapped; it enrages with a roar and calms only while enraged."""
     reader.mem.write_u8(
-        _board_at(config_address, int(a.EM_BOARD.RAGE)), RAGE_ON if enraged else RAGE_OFF
+        _board_at(config_address, int(addresses.EM_BOARD.RAGE)), RAGE_ON if enraged else RAGE_OFF
     )

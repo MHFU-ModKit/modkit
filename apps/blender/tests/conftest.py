@@ -64,7 +64,7 @@ def posed(
 
     def run(owner: Any, frame: float) -> np.ndarray:
         bpy.context.scene.frame_set(int(frame), subframe=frame - int(frame))
-        bones = sorted(owner.pose.bones, key=lambda b: b.bone[joint])
+        bones = sorted(owner.pose.bones, key=lambda pose_bone: pose_bone.bone[joint])
         return np.array([np.array(bone.matrix) for bone in bones])
 
     return run

@@ -192,9 +192,9 @@ def test_hits_unbuildable():
 
 def test_tri():
     tri = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
-    assert tri.normal == (0.0, 1.0, 0.0) and tri.plane_d == 0.0 and not tri.vertical()
+    assert tri.normal == (0.0, 1.0, 0.0) and tri.plane_offset == 0.0 and not tri.vertical()
     slanted = Tri.from_verts((0.1, 0.2, 0.3), (1.1, 0.2, 0.3), (0.1, 1.2, 0.3))
-    assert slanted.v0 == struct.unpack("<3f", struct.pack("<3f", 0.1, 0.2, 0.3))
+    assert slanted.first_vertex == struct.unpack("<3f", struct.pack("<3f", 0.1, 0.2, 0.3))
     assert _floor()[-1].vertical()
     with pytest.raises(ValueError):
         Tri.from_verts((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (2.0, 2.0, 2.0))
@@ -208,7 +208,7 @@ def test_tri_flags():
 def test_verify():
     hits = build_hits(_floor())
     assert hits.verify() == PlaneCheck(5, 0)
-    hits.tris[0] = replace(hits.tris[0], plane_d=500.0)
+    hits.tris[0] = replace(hits.tris[0], plane_offset=500.0)
     hits.tris[1] = replace(hits.tris[1], normal=(0.0, 2.0, 0.0))
     assert hits.verify() == PlaneCheck(3, 2)
     assert Collision([hits, build_hits(_floor())]).verify() == PlaneCheck(8, 2)

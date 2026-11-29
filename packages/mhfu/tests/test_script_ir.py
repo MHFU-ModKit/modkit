@@ -80,7 +80,7 @@ def test_flags():
         (Shape.SWITCH, [], 0),
         (Shape.RANDOM, [1, 1, 1], 3),
         (Shape.BUCKET, [1, 1, 1], 2),
-        (Shape.IF, [1], None),
+        (Shape.IF_ELSE, [1], None),
         (Shape.ZONE, [1, 1], None),
     ],
 )
@@ -191,7 +191,7 @@ SHAPES = {
 def test_shape(shape):
     nodes, parts = SHAPES[shape]
     assert encode(*nodes) == hexed(*parts)
-    ends = isinstance(nodes[-1], ir.Insn) and nodes[-1].op.name == "end"
+    ends = isinstance(nodes[-1], ir.Insn) and nodes[-1].opcode.name == "end"
     closed = nodes if ends else [*nodes, ins("end", kind=0)]
     got = script.decode(reader(encode(*closed)), BASE)
     assert got.clean and len(got.insns) == count(closed)
@@ -302,7 +302,7 @@ def test_render_bytes_and_empty():
 
 def test_edit_that_outgrows():
     program = ir.Program(
-        1, BASE, [ir.Routine("a", [ins("end", kind=0)], va=BASE), ir.Table("t", [], BASE + 2)]
+        1, BASE, [ir.Routine("a", [ins("end", kind=0)], address=BASE), ir.Table("t", [], BASE + 2)]
     )
     assert asm.assemble(program).data == b"\xff\x00"
     program.items[0].body.append(ins("wait", frames=1))
@@ -431,14 +431,14 @@ def test_lift_items():
     names = [item.name for item in program.items if not isinstance(item, ir.Blob)]
     assert names[:6] == ["base_0", "base_1", "call_0", "walk_1", "walk_2", "int_0x10_0"]
     data = program.item("walk_0")
-    assert isinstance(data, ir.Data) and data.va == addresses["arr"] and len(data.data) == 40
+    assert isinstance(data, ir.Data) and data.address == addresses["arr"] and len(data.data) == 40
     assert data.labels == {"walk_0": 0, "stages_0": 8, "stages_1": 16, "pick_0": 24}
     walk = program.item("walk_l")
     assert isinstance(walk, ir.Table)
     assert walk.slots == ["walk_0", "walk_1", "walk_2", ir.External(scripts.ovl.bss.start + 8)]
     assert program.item("call_l").slots == ["call_0", None]
     row_header = program.headers()[0]
-    assert row_header.variants == tuple(range(17)) and row_header.va == addresses["header"]
+    assert row_header.variants == tuple(range(17)) and row_header.address == addresses["header"]
     assert (
         row_header.fields[:3] == ["base_l", "call_l", "walk_l"]
         and row_header.fields[5] == "stages_l"
@@ -450,7 +450,7 @@ def test_lift_tail_and_ids():
     scripts, addresses = world()
     program = lift.lift(scripts)
     main, other = program.routines()[:2]
-    assert main.tail == bytes(4) and main.va == addresses["main"]
+    assert main.tail == bytes(4) and main.address == addresses["main"]
     assert other.tail == b"\x12\x34"
     first = main.body[0]
     assert isinstance(first, ir.Block) and first.id == f"1:{addresses['main']:08X}"
@@ -498,7 +498,10 @@ def test_image_decodes_where_it_moves():
     assert listing.stats().instructions == want.stats().instructions
     assert row_header.fields[0] == MOVED + img.items["base_l"][0]
     again = script.Header.read(
-        Space([mem, scripts.ovl]).u8, row_header.va, window, range(MOVED, MOVED + len(img.data))
+        Space([mem, scripts.ovl]).u8,
+        row_header.address,
+        window,
+        range(MOVED, MOVED + len(img.data)),
     )
     assert again == row_header
     with pytest.raises(ValueError, match="window"):
@@ -529,7 +532,7 @@ def test_lookups():
     program = lift.lift(scripts)
     main = addresses["main"]
     (found,) = program.starting_at(main + 2)
-    assert isinstance(found, ir.Insn) and found.op.name == "enter"
+    assert isinstance(found, ir.Insn) and found.opcode.name == "enter"
     assert program.ending_at(main + 2 + 4) is found
     (marker,) = program.starting_at(main + 6)
     assert isinstance(marker, ir.Arm) and marker.sub == 1
@@ -538,7 +541,7 @@ def test_lookups():
     assert isinstance(block, ir.Block) and block.close == close
     walk_pc = main + 6 + 2 + 2 + 2
     (walk,) = program.starting_at(walk_pc)
-    assert walk.op.name == "walk" and program.ending_at(walk_pc + 6) is walk
+    assert walk.opcode.name == "walk" and program.ending_at(walk_pc + 6) is walk
     assert program.ending_at(walk_pc + 5) is None and program.starting_at(main + 1) == ()
     assert program.fresh() == "n0"
     program.routines()[0].body.append(ir.Insn(BY_NAME["wait"], {"frames": 1}, "n7"))
@@ -622,12 +625,12 @@ def test_nested_random():
     ovl, addresses = synth.build()
     program = lift.lift(Fake(ovl, {1: addresses["header"]}))
     outer, end = program.routines()[0].body
-    assert isinstance(outer, ir.Block) and outer.op.name == "random" and len(outer.arms) == 2
+    assert isinstance(outer, ir.Block) and outer.opcode.name == "random" and len(outer.arms) == 2
     inner = outer.arms[0].body[0]
-    assert isinstance(inner, ir.Block) and inner.op.name == "random_shifted"
+    assert isinstance(inner, ir.Block) and inner.opcode.name == "random_shifted"
     assert inner.args == {"shift": 5} and len(inner.arms) == 2
     assert inner.arms[1].args == {"weight": 16} and outer.arms[1].body[0].args["sub"] == 3
-    assert end.op.name == "end"
+    assert end.opcode.name == "end"
     assert asm.assemble(program).data == ovl.read(program.base, program.end - program.base)
 
 
@@ -664,7 +667,7 @@ def test_siblings_fence_each_other():
     assert [type(item).__name__ for item in one.items] == ["Routine", "Blob", "Table", "Header"]
     assert [type(item).__name__ for item in two.items] == ["Routine", "Table", "Header"]
     blob = one.items[1]
-    assert isinstance(blob, ir.Blob) and blob.va == addresses["r2"]
+    assert isinstance(blob, ir.Blob) and blob.address == addresses["r2"]
     assert (
         len(blob.data) == addresses["l1"] - addresses["r2"]
     )  # the sibling's items, kept as they are
@@ -701,8 +704,8 @@ def test_floats_after_inner_header():
     ]
     assert [row_header.name for row_header in program.headers()] == ["h0", "h1"]
     assert (
-        program.item("h1_base_0").va == addresses["rb"]
-        and program.item("h1_base_l").va == addresses["lb"]
+        program.item("h1_base_0").address == addresses["rb"]
+        and program.item("h1_base_l").address == addresses["lb"]
     )
     assert asm.assemble(program).data == ovl.read(program.base, program.end - program.base)
     heads = [line.text for line in source.render(program) if line.node is None]
@@ -785,9 +788,9 @@ def test_game_relocs(rows):
             inside = range(program.base, program.end)
             want = set()
             for row_header in program.headers():
-                decoded_header = scripts.header_in(row_header.va)
+                decoded_header = scripts.header_in(row_header.address)
                 want |= {
-                    row_header.va - program.base + 4 * field
+                    row_header.address - program.base + 4 * field
                     for field, field_word in enumerate(decoded_header.fields)
                     if field_word in inside
                 }
@@ -820,9 +823,12 @@ def test_game_moved_image_decodes(rows):
         window = range(FAR, scripts.ovl.bss.stop)
         for row_header in program.headers():
             moved = script.Header.read(
-                space, FAR + img.headers[row_header.va], window, range(FAR, FAR + len(img.data))
+                space,
+                FAR + img.headers[row_header.address],
+                window,
+                range(FAR, FAR + len(img.data)),
             )
-            got, want = script.disassemble(space.u8, moved), scripts.listing(row_header.va)
+            got, want = script.disassemble(space.u8, moved), scripts.listing(row_header.address)
             assert len(got.routines) == len(want.routines)
             assert all(routine.clean for routine in got.routines.values())
             assert got.stats().instructions == want.stats().instructions
@@ -867,9 +873,9 @@ def test_game_tree(rows):
         )
         for routine in program.routines():
             for node in ir.walk(routine.body):
-                if isinstance(node, ir.Block) and node.op.shape in opcodes.NUMBERED:
+                if isinstance(node, ir.Block) and node.opcode.shape in opcodes.NUMBERED:
                     assert all(arm.sub == 1 for arm in node.arms)
-                if isinstance(node, ir.Block) and node.op.ordered:
+                if isinstance(node, ir.Block) and node.opcode.ordered:
                     cases = [next(iter(arm.args.values())) for arm in node.arms if arm.sub == 1]
                     assert cases == sorted(cases)
                     ordered += 1
@@ -882,8 +888,8 @@ def inner_random(nodes, inside):
     out = []
     for node in nodes:
         if isinstance(node, ir.Block):
-            random = node.op.marker == 0x80
-            if node.op.name == "random_shifted" and inside:
+            random = node.opcode.marker == 0x80
+            if node.opcode.name == "random_shifted" and inside:
                 out.append(node)
             for part in [node.head, *(arm.body for arm in node.arms)]:
                 out += inner_random(part, inside or random)
@@ -923,7 +929,7 @@ def test_game_row_split(rows):
 def test_game_lookups(rows):
     program = rows[75][1][75]
     nodes = list(program.nodes())
-    resumes = [node for node in nodes if isinstance(node, ir.Insn) and node.op.resume]
+    resumes = [node for node in nodes if isinstance(node, ir.Insn) and node.opcode.resume]
     assert len(resumes) > 100
     for node in resumes:
         assert program.ending_at(node.pc + node.length) is node

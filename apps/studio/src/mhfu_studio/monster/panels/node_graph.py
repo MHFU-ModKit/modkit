@@ -105,7 +105,7 @@ class NodeSpec:
     id: str
     title: str
     role: str
-    at: Point
+    position: Point
     inputs: tuple[str, ...] = ()
     outputs: tuple[str, ...] = ()
     summary: str = ""
@@ -229,7 +229,7 @@ class _Navigation(QObject):
 
 
 class _Hover(QObject):
-    """The node under the mouse, to `on`, each time it changes; None off any node and while a
+    """The node under the mouse, to `callback`, each time it changes; None off any node and while a
     button is held."""
 
     def __init__(
@@ -239,7 +239,7 @@ class _Hover(QObject):
         callback: Callable[[str | None], object],
     ) -> None:
         super().__init__(viewer)
-        self._node_at, self._on = node_at, callback
+        self._node_at, self._callback = node_at, callback
         self._now: str | None = None
         viewer.viewport().setMouseTracking(True)
         viewer.viewport().installEventFilter(self)
@@ -255,7 +255,7 @@ class _Hover(QObject):
     def _tell(self, node: str | None) -> None:
         if node != self._now:
             self._now = node
-            self._on(node)
+            self._callback(node)
 
 
 def _tuples(body: QColor, edge: QColor) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -363,7 +363,7 @@ class _Item(NodeItem):  # type: ignore[misc]
         return width, max(float(height), self._top() + body + 8.0)
 
     # NodeGraphQt calls this by keyword (h_offset=), so the name stays.
-    # pylint: disable-next=invalid-name
+    # pylint: disable-next=override-argument-name
     def align_label(self, h_offset: float = 0.0, v_offset: float = 0.0) -> None:
         if not self.tree:
             super().align_label(h_offset, v_offset)
@@ -639,7 +639,7 @@ class GraphView(QWidget):
             for kind, name, tip in kinds:
                 act = sub.addAction(name)
                 act.setToolTip(tip)
-                act.triggered.connect(lambda _=False, k=kind: self._create(k))
+                act.triggered.connect(lambda _=False, kind=kind: self._create(kind))
 
     def select(self, ids: Sequence[str]) -> None:
         """Selects exactly these nodes and frames, without a `picked`."""
@@ -818,7 +818,7 @@ class GraphView(QWidget):
             port_name: node.add_output(port_name, multi_output=True, display_name=named_out).view
             for port_name in spec.outputs
         }
-        self._graph.add_node(node, pos=spec.at, selected=False, push_undo=False)
+        self._graph.add_node(node, pos=spec.position, selected=False, push_undo=False)
         base = (node.view.color, node.view.border_color)
         shown = _Shown(node, _signature(spec), ins, outs, base)
         self._shown[spec.id] = shown
@@ -858,8 +858,8 @@ class GraphView(QWidget):
         )
         view.setOpacity(DIM if spec.dim else STAND_IN if spec.ref else 1.0)
         x, y = view.xy_pos
-        if abs(x - spec.at[0]) > 1e-3 or abs(y - spec.at[1]) > 1e-3:
-            view.xy_pos = spec.at
+        if abs(x - spec.position[0]) > 1e-3 or abs(y - spec.position[1]) > 1e-3:
+            view.xy_pos = spec.position
         view.summary = spec.summary
         if resized:
             view.draw_node()

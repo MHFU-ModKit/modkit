@@ -150,7 +150,9 @@ class FrameStrip(QWidget):
         painter.setFont(font)
         font_metrics = painter.fontMetrics()
         taken: list[tuple[float, float]] = []
-        for marker in sorted(self.markers, key=lambda k: (k.kind != IMPACT, k.frame)):
+        for marker in sorted(
+            self.markers, key=lambda marker: (marker.kind != IMPACT, marker.frame)
+        ):
             text_width = font_metrics.horizontalAdvance(marker.label)
             x = self.x_of(marker.frame) + 3.0
             if x + text_width > self.width():  # no room on the right: on the left
@@ -206,14 +208,14 @@ class AttackLanes(QWidget):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio, strip: FrameStrip) -> None:
         super().__init__()
-        self.ws, self.studio, self.strip = workspace, studio, strip
+        self.workspace, self.studio, self.strip = workspace, studio, strip
         self.setToolTip(LANES_TIP)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def lanes(self) -> int:
-        move_def = self.ws.own_move()
+        move_def = self.workspace.own_move()
         attack_count = 0 if move_def is None else len(move_def.attacks)
         return attack_count + (attack_count < MOVE_ATTACKS)
 
@@ -227,7 +229,7 @@ class AttackLanes(QWidget):
         return x_of(frame, self.strip.span, self.width())
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
-        workspace, painter = self.ws, QPainter(self)
+        workspace, painter = self.workspace, QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         move_def = workspace.own_move()
         if move_def is None:
@@ -272,7 +274,7 @@ class AttackLanes(QWidget):
             painter.setPen(theme.color(theme.current().view) if lit else theme.color(Ink.TEXT))
             tail = " →" if attack.end is None else ""
             painter.drawText(QPointF(x_start + 4, top + LANE_HEIGHT - 6), f"{attack.id}{tail}")
-        viewport = workspace.vp
+        viewport = workspace.viewport
         if viewport is not None and viewport.clip is not None and move_def.length is not None:
             x = self.x_of(move_def.length * viewport.playback.speed)  # Length is AI frames
             painter.setPen(QPen(theme.color(Ink.WARNING), 1.5, Qt.PenStyle.DashLine))
@@ -292,34 +294,34 @@ class AttackLanes(QWidget):
             return
         lane, frame = self._lane_and_frame(event)
         slop = EDGE_PX * self.strip.span / max(self.width() - 2 * INSET, 1.0)
-        self.studio.act("attack window", lambda: self.ws.press_window(lane, frame, slop))()
+        self.studio.act("attack window", lambda: self.workspace.press_window(lane, frame, slop))()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if self.ws.windows.dragging:
-            self.ws.windows.move(self._lane_and_frame(event)[1])
+        if self.workspace.windows.dragging:
+            self.workspace.windows.move(self._lane_and_frame(event)[1])
             self.update()
             return
         lane, frame = self._lane_and_frame(event)
-        move_def = self.ws.own_move()
+        move_def = self.workspace.own_move()
         part = None
         if move_def is not None:
-            self.ws.windows.frames = self.ws.window_frames()
+            self.workspace.windows.frames = self.workspace.window_frames()
             slop = EDGE_PX * self.strip.span / max(self.width() - 2 * INSET, 1.0)
-            got = self.ws.windows.part_at(move_def.attacks, lane, frame, slop)
+            got = self.workspace.windows.part_at(move_def.attacks, lane, frame, slop)
             part = None if got is None else got[1]
         edge = part in ("start", "end")
         self.setCursor(Qt.CursorShape.SizeHorCursor if edge else Qt.CursorShape.PointingHandCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton and self.ws.windows.dragging:
+        if event.button() == Qt.MouseButton.LeftButton and self.workspace.windows.dragging:
             frame = self._lane_and_frame(event)[1]
-            self.studio.act("attack window", lambda: self.ws.windows.release(frame))()
+            self.studio.act("attack window", lambda: self.workspace.windows.release(frame))()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            self.studio.act("remove attack", self.ws.remove_window)()
-        elif event.key() == Qt.Key.Key_Escape and self.ws.windows.dragging:
-            self.ws.windows.cancel()
+            self.studio.act("remove attack", self.workspace.remove_window)()
+        elif event.key() == Qt.Key.Key_Escape and self.workspace.windows.dragging:
+            self.workspace.windows.cancel()
             self.update()
         else:
             super().keyPressEvent(event)
@@ -328,7 +330,7 @@ class AttackLanes(QWidget):
 class TimelinePanel(kit.Panel):
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         act = studio.act
         self.rewind = kit.icon_button(
             "ph.skip-back",
@@ -355,13 +357,13 @@ class TimelinePanel(kit.Panel):
         self.loop = kit.check(
             "Loop",
             tip="Starts over at the end instead of stopping, as the engine runs a looping clip",
-            on=lambda on: act("loop", lambda: self._set("loop", on))(),
+            on=lambda checked: act("loop", lambda: self._set("loop", checked))(),
         )
         self.in_place = kit.check(
             "In place",
             tip="Holds the body where the clip starts, so one that travels (a charge, a leap)"
             " plays on the spot. Changes only the view, not the port.",
-            on=lambda on: act("in place", lambda: self._in_place(on))(),
+            on=lambda checked: act("in place", lambda: self._in_place(checked))(),
         )
         self.speed = kit.number(
             tip="Clip frames played per game frame. The action sets it, not the clip: one"
@@ -467,24 +469,24 @@ class TimelinePanel(kit.Panel):
 
     def _set_id(self, value: int) -> None:
         """The picked window's id, else the next one's."""
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.picked_window is None:
             workspace.next_window_id = value
         else:
             workspace.set_window(workspace.picked_window, id=value)
 
     def _set(self, what: str, value: float | bool) -> None:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         if viewport is not None and viewport.clip is not None:
             setattr(viewport.playback, what, value)
 
     def _in_place(self, enabled: bool) -> None:
-        if self.ws.vp is not None:
-            self.ws.vp.strip_root = enabled
+        if self.workspace.viewport is not None:
+            self.workspace.viewport.strip_root = enabled
 
     def sync(self) -> None:
-        workspace = self.ws
-        viewport = workspace.vp
+        workspace = self.workspace
+        viewport = workspace.viewport
         clip = None if viewport is None else viewport.clip
         self.pages.show_page(clip is not None)
         if viewport is None or clip is None:
@@ -527,7 +529,7 @@ class TimelinePanel(kit.Panel):
 
     def _sequence(self) -> None:
         """The picked move's steps above the transport, when it has company."""
-        workspace = self.ws
+        workspace = self.workspace
         steps = workspace.sequence_of()
         self.steps.setVisible(len(steps) > 1)
         self.steps.show_steps(
@@ -537,7 +539,7 @@ class TimelinePanel(kit.Panel):
 
     def _attacks(self) -> None:
         """The lanes and the picked attack's row, while an own move's clip is on screen."""
-        workspace = self.ws
+        workspace = self.workspace
         on_screen = workspace.own_move_on_screen() is not None
         self.lanes.setVisible(on_screen)
         self.attack_row.setVisible(on_screen)
@@ -562,7 +564,7 @@ class TimelinePanel(kit.Panel):
         self._show_live()
 
     def _show_live(self) -> None:
-        workspace, move_def = self.ws, self.ws.own_move()
+        workspace, move_def = self.workspace, self.workspace.own_move()
         live = (
             []
             if move_def is None
@@ -572,22 +574,22 @@ class TimelinePanel(kit.Panel):
         self.lanes.update()
 
     def _show_phase(self) -> None:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         if viewport is None or viewport.clip is None:
             return
         playback = viewport.playback
         self.frame.setText(f"frame {playback.phase:.1f} / {playback.end:.0f}")
         self.impact.setText(f"Set impact = frame {round(playback.phase)}")
-        self.strip.show_frames(self.ws.markers, playback.end, playback.phase)
+        self.strip.show_frames(self.workspace.markers, playback.end, playback.phase)
         if self.lanes.isVisible():
             self._show_live()
 
     def _tick(self) -> None:
         """The playhead follows playback; a stop by itself (the end, no loop) re-syncs, and so
         does a played sequence going on to its next step."""
-        if self.ws.take_stepped():
+        if self.workspace.take_stepped():
             self.studio.changed()
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         if viewport is None or viewport.clip is None or not viewport.playback.playing:
             self.timer.stop()
             self.sync()

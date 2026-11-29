@@ -3,9 +3,10 @@
 """The operand bar under the Brain tab's graph: the selected node's or arm's operands, one control
 each.
 
-`ws.brain_bar` says what to offer (`brain_edit.Bar`); a pick's weights add to a whole draw, so they
-are edited as one set, with an Even button. A control never changes the file itself: its gesture
-runs through `studio.act`, one undo step, and a refusal puts the control back with its reason.
+`workspace.brain_bar` says what to offer (`brain_edit.Bar`); a pick's weights add to a whole draw,
+so they are edited as one set, with an Even button. A control never changes the file itself: its
+gesture runs through `studio.act`, one undo step, and a refusal puts the control back with its
+reason.
 """
 
 from __future__ import annotations
@@ -55,7 +56,9 @@ def rebalance(
     base = sum(weights[index] for index in rest)
     exact = [weights[index] * left / base if base else left / len(rest) for index in rest]
     whole = [int(x) for x in exact]
-    by_fraction = sorted(range(len(rest)), key=lambda k: exact[k] - whole[k], reverse=True)
+    by_fraction = sorted(
+        range(len(rest)), key=lambda index: exact[index] - whole[index], reverse=True
+    )
     for arm_slot in by_fraction[: left - sum(whole)]:
         whole[arm_slot] += 1
     for index, weight in zip(rest, whole, strict=True):
@@ -95,7 +98,7 @@ class _Programs:
         except KeyError:
             return None
         block = self._blocks.get(ref) if isinstance(node, ir.Arm) else node
-        if not isinstance(block, ir.Block) or block.op.shape is not Shape.RANDOM:
+        if not isinstance(block, ir.Block) or block.opcode.shape is not Shape.RANDOM:
             return None
         arms: list[tuple[str, int]] = []
         for arm in block.arms:
@@ -114,7 +117,7 @@ class OperandBar(QWidget):
         self, workspace: MonsterWorkspace, studio: Studio, preview: MovePopup | None = None
     ) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         #: the move under the mouse in miniature, shared with the graph's
         self.preview = preview or MovePopup(workspace, studio, self)
         self._at: tuple[int, str | None] | None = None
@@ -165,8 +168,10 @@ class OperandBar(QWidget):
     def _fetch(self, row: int, ref: str | None) -> tuple[Bar | None, Pick | None]:
         if ref is None:
             return None, None
-        built = self.ws.brain_built(row)  # takes a build that is done, which the bar then reads
-        bar = self.ws.brain_bar(row, ref, self.ws.brain_header)
+        built = self.workspace.brain_built(
+            row
+        )  # takes a build that is done, which the bar then reads
+        bar = self.workspace.brain_bar(row, ref, self.workspace.brain_header)
         return bar, None if bar is None or built is None else self._programs.pick(built, ref)
 
     def _show(self, bar: Bar | None, pick: Pick | None) -> None:
@@ -176,8 +181,8 @@ class OperandBar(QWidget):
         self._clear()
         if bar is None:
             self.title.setText("")
-            row = self.ws.brain_species if self._at is None else self._at[0]
-            editable = row is not None and self.ws.brain_editable(row)
+            row = self.workspace.brain_species if self._at is None else self._at[0]
+            editable = row is not None and self.workspace.brain_editable(row)
             self.note.setText(NO_NODE if editable else NO_FILE)
             self.note.setToolTip("")
             self.note.set_level(None)
@@ -214,7 +219,7 @@ class OperandBar(QWidget):
     def _say(self) -> None:
         """The refusal beside the bar, else that an edit is still being built."""
         row = None if self._at is None else self._at[0]
-        pending = row is not None and self.ws.brain_pending(row)
+        pending = row is not None and self.workspace.brain_pending(row)
         text = self._refusal or ("updating…" if pending else "")
         self.note.setText(text)
         self.note.setToolTip(self._refusal)
@@ -252,16 +257,16 @@ class OperandBar(QWidget):
             self._field(
                 control.name,
                 control.label,
-                self._spin(control, lambda v: self._apply(bar.set(control.name, v))),
+                self._spin(control, lambda value: self._apply(bar.set(control.name, value))),
             )
 
     def _spin(self, control: Control, callback: Callable[[int], object]) -> QSpinBox:
         value = control.value if isinstance(control.value, int) else 0
         return kit.integer(
             tip=f"{control.meaning}\nNow: {control.text}",
-            value=max(control.lo, min(control.hi, value)),
-            low=control.lo,
-            high=control.hi,
+            value=max(control.low, min(control.high, value)),
+            low=control.low,
+            high=control.high,
             on=callback,
         )
 
@@ -292,11 +297,11 @@ class OperandBar(QWidget):
         if not text or text == listed[box.currentIndex()].text:
             return  # unchanged, or a pick `kit.choice` already took
         hit = next((choice for choice in listed if choice.text.lower() == text.lower()), None)
-        value = hit.value if hit is not None else _number(text, control.lo, control.hi)
+        value = hit.value if hit is not None else _number(text, control.low, control.high)
         if value is None or isinstance(value, tuple):
             self._refusal = (
                 f"{control.label}: {text!r} is not a name or a number from "
-                f"{control.lo} to {control.hi}"
+                f"{control.low} to {control.high}"
             )
             self._show(self._bar, self._pick)
         else:
@@ -306,7 +311,7 @@ class OperandBar(QWidget):
         box = kit.choice(
             [("", f"Becomes… ({bar.title})"), *((swap.name, swap.title) for swap in bar.swaps)],
             tip="Makes this node another opcode, keeping every operand",
-            on=lambda op: self._apply(bar.swap(op)) if op else None,
+            on=lambda name: self._apply(bar.swap(name)) if name else None,
             current="",
         )
         for index, swap in enumerate(bar.swaps, 1):
@@ -382,9 +387,11 @@ class OperandBar(QWidget):
             return False
         row = self._at[0]
         done: list[bool] = []
-        self.studio.act(gesture.label, lambda: done.append(self.ws.edit_brain(gesture, row)))()
+        self.studio.act(
+            gesture.label, lambda: done.append(self.workspace.edit_brain(gesture, row))
+        )()
         ok = bool(done and done[0])
-        self._refusal = "" if ok else self.ws.message
+        self._refusal = "" if ok else self.workspace.message
         if ok:
             self._say()
         else:

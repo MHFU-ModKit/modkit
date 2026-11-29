@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import boot
 from mhfu.structs import Screen
 
@@ -17,65 +17,72 @@ class Boot:
 
     def set(self, screen=None, scene=None):
         if screen is not None:
-            self.fake.poke("B", a.SCREEN_STATE, screen)
+            self.fake.poke("B", addresses.SCREEN_STATE, screen)
         if scene is not None:
-            self.fake.poke("I", a.SCENE_OBJECT, scene)
+            self.fake.poke("I", addresses.SCENE_OBJECT, scene)
 
     def get(self, fmt, address):
         return self.fake.peek(fmt, address)[0]
 
     def read(self, address):
-        if address == a.SCENE_OBJECT and self.get("I", a.SCENE_OBJECT) in (0, a.SCENE_ROAM):
+        if address == addresses.SCENE_OBJECT and self.get("I", addresses.SCENE_OBJECT) in (
+            0,
+            addresses.SCENE_ROAM,
+        ):
             self.logo_reads -= 1
             if self.logo_reads < 0:
-                self.set(scene=a.SCENE_LANGUAGE_MENU)
+                self.set(scene=addresses.SCENE_LANGUAGE_MENU)
 
     def press(self, button):
-        screen, scene = self.get("B", a.SCREEN_STATE), self.get("I", a.SCENE_OBJECT)
-        if scene == a.SCENE_LANGUAGE_MENU and button in ("up", "down"):
-            row = self.get("B", a.LANGUAGE_CURSOR) + (1 if button == "down" else -1)
-            self.fake.poke("B", a.LANGUAGE_CURSOR, row % 5)
-        elif scene == a.SCENE_LANGUAGE_MENU and button == "cross":
+        screen, scene = self.get("B", addresses.SCREEN_STATE), self.get("I", addresses.SCENE_OBJECT)
+        if scene == addresses.SCENE_LANGUAGE_MENU and button in ("up", "down"):
+            row = self.get("B", addresses.LANGUAGE_CURSOR) + (1 if button == "down" else -1)
+            self.fake.poke("B", addresses.LANGUAGE_CURSOR, row % 5)
+        elif scene == addresses.SCENE_LANGUAGE_MENU and button == "cross":
             self.set(screen=Screen.TITLE, scene=0)
         elif screen == Screen.TITLE and button == "start":
-            self.set(screen=Screen.MENU, scene=a.SCENE_MAIN_MENU)  # it opens on Continue
+            self.set(screen=Screen.MENU, scene=addresses.SCENE_MAIN_MENU)  # it opens on Continue
         elif button == "cross":
             after = {
-                a.SCENE_MAIN_MENU: a.SCENE_CHAR_SELECT,
-                a.SCENE_CHAR_SELECT: a.SCENE_YES_NO,
-                a.SCENE_YES_NO: a.SCENE_MESSAGE_BOX,
+                addresses.SCENE_MAIN_MENU: addresses.SCENE_CHAR_SELECT,
+                addresses.SCENE_CHAR_SELECT: addresses.SCENE_YES_NO,
+                addresses.SCENE_YES_NO: addresses.SCENE_MESSAGE_BOX,
             }
             if scene in after:
                 self.set(scene=after[scene])
-            elif scene == a.SCENE_MESSAGE_BOX:
-                self.set(screen=Screen.BOOT, scene=a.SCENE_VILLAGE)
-                self.fake.poke("B", a.MAP_SUBSECTION, 35)
+            elif scene == addresses.SCENE_MESSAGE_BOX:
+                self.set(screen=Screen.BOOT, scene=addresses.SCENE_VILLAGE)
+                self.fake.poke("B", addresses.MAP_SUBSECTION, 35)
 
 
 def test_cold_boot_to_the_village(live_session, fake):
     Boot(fake)
     boot.to_village(live_session, "deutsch")
     assert live_session.game.language_cursor == boot.LANGUAGES.index("deutsch")
-    assert live_session.game.scene == a.SCENE_VILLAGE
+    assert live_session.game.scene == addresses.SCENE_VILLAGE
     assert fake.presses == ["down", "down", "cross", "start"] + ["cross"] * 4
 
 
 def test_logos_that_flash_a_village_scene(live_session, fake):
     Boot(fake)
-    fake.poke("I", a.SCENE_OBJECT, a.SCENE_ROAM)  # the logos reuse village scene ids
+    fake.poke(
+        "I", addresses.SCENE_OBJECT, addresses.SCENE_ROAM
+    )  # the logos reuse village scene ids
     boot.to_village(live_session, "english")
-    assert live_session.game.scene == a.SCENE_VILLAGE
+    assert live_session.game.scene == addresses.SCENE_VILLAGE
 
 
 def test_main_menu_is_a_no_op_on_the_main_menu(live_session, fake):
-    fake.poke("B", a.SCREEN_STATE, Screen.MENU)
+    fake.poke("B", addresses.SCREEN_STATE, Screen.MENU)
     boot.boot_to_main_menu(live_session)
     assert fake.presses == []
 
 
 def test_past_the_title_in_the_village(live_session, fake):
-    fake.poke("I", a.SCENE_OBJECT, a.SCENE_VILLAGE)
-    fake.poke("I", a.PLAYER_ENTITY + a.ENTITY.VTABLE, a.PLAYER_ENTITY_VTABLE)
+    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_VILLAGE)
+    fake.poke(
+        "I", addresses.PLAYER_ENTITY + addresses.ENTITY.VTABLE, addresses.PLAYER_ENTITY_VTABLE
+    )
     assert not boot.boot_to_title(live_session)
     with pytest.raises(RuntimeError, match="past the title"):
         boot.boot_to_main_menu(live_session)

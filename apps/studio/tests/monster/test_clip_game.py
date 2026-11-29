@@ -3,36 +3,36 @@
 from contextlib import nullcontext
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import clips
 from mhfu.memory import Image, Space
 from mhfu_studio.monster import clip_game
 from mhfu_studio.monster.workspace import MonsterWorkspace
 
-MON = a.RAM.start + 0x90_0000  # entities inside the fake's memory
+MON = addresses.RAM.start + 0x90_0000  # entities inside the fake's memory
 
 
 class Fake(Space):
     """The registry, two entities and, with `bridge`, the bridge block."""
 
     def __init__(self, bridge: bool = True) -> None:
-        images = [Image(bytes(4 * 21), a.ENTITY_REGISTRY), Image(bytes(0x1000 * 5), MON)]
+        images = [Image(bytes(4 * 21), addresses.ENTITY_REGISTRY), Image(bytes(0x1000 * 5), MON)]
         if bridge:
-            images.append(Image(bytes(0x40), a.CLI_BRIDGE_BLOCK))
+            images.append(Image(bytes(0x40), addresses.CLI_BRIDGE_BLOCK))
         super().__init__(images)
 
     def monster(self, slot: int, species: int, vtable: int = 0) -> None:
         base = MON + 0x1000 * (slot - 1)
-        self.write_u32(a.ENTITY_REGISTRY + 4 * slot, base)
-        self.write_u32(base + a.ENTITY.VTABLE, vtable)
-        self.write_u8(base + a.ENTITY.SPECIES, species)
+        self.write_u32(addresses.ENTITY_REGISTRY + 4 * slot, base)
+        self.write_u32(base + addresses.ENTITY.VTABLE, vtable)
+        self.write_u8(base + addresses.ENTITY.SPECIES, species)
 
 
 @pytest.fixture
 def game() -> Fake:
     fake = Fake()
     fake.monster(1, 77)
-    fake.monster(3, 75, a.TIGREX_VTABLE)
+    fake.monster(3, 75, addresses.TIGREX_VTABLE)
     return fake
 
 
@@ -86,7 +86,7 @@ def test_release(game, calls):
 
 def test_target():
     fake = Fake()
-    fake.monster(2, 40, a.TIGREX_VTABLE)
+    fake.monster(2, 40, addresses.TIGREX_VTABLE)
     fake.monster(4, 75)
     assert clip_game.target(fake, 75) == 4, "the host species first"
     assert clip_game.target(fake, 99) == 2, "else a known big-monster class"

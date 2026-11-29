@@ -54,7 +54,7 @@ class Prim(IntEnum):
 class Command(NamedTuple):
     """One word: the opcode and its 24-bit argument."""
 
-    op: int
+    opcode: int
     arg: int = 0
 
     @classmethod
@@ -63,9 +63,9 @@ class Command(NamedTuple):
 
     @property
     def word(self) -> int:
-        if not (0 <= self.op < 1 << 8 and 0 <= self.arg < 1 << 24):
-            raise ValueError(f"not a command: op {self.op:#x}, arg {self.arg:#x}")
-        return self.op << 24 | self.arg
+        if not (0 <= self.opcode < 1 << 8 and 0 <= self.arg < 1 << 24):
+            raise ValueError(f"not a command: op {self.opcode:#x}, arg {self.arg:#x}")
+        return self.opcode << 24 | self.arg
 
     @classmethod
     def prim(cls, prim: int, count: int) -> Self:

@@ -9,12 +9,12 @@ from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live.brain import RAGE_OFF, RAGE_ON
 from mhfu_port import behaviour as model
 from mhfu_port.behaviour import Block
 from mhfu_port.manifest import Move
-from mhfu_studio.monster import rule_game as rg
+from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.panels import triggers
 from mhfu_studio.monster.panels.behaviour import BehaviourPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -54,7 +54,7 @@ class Mem:
         self.opened = 0
 
     def session(self) -> AbstractContextManager[Session]:
-        """The game's session, as `ws.game_session` opens it."""
+        """The game's session, as `workspace.game_session` opens it."""
         self.opened += 1
         return nullcontext(Session(self))
 
@@ -127,7 +127,7 @@ def watching(qtbot: Any, panel: BehaviourPanel, clock: list[float]) -> None:
     def step() -> bool:
         clock[0] += 1.0
         panel._tick()
-        return panel.ws.fires is not None
+        return panel.workspace.fires is not None
 
     qtbot.waitUntil(step, timeout=3000)
 
@@ -148,7 +148,7 @@ def test_fire_is_there_for_a_signal_enraged_or_calmed_trigger_only(
 def test_not_watching_is_the_first_reason(qtbot: Any, panel: BehaviourPanel) -> None:
     scope(qtbot, panel, ROAR)
     assert not panel.fire.isEnabled()
-    assert panel.fire.toolTip() == f"Fire: {panel.ws.watch.blocker()}"
+    assert panel.fire.toolTip() == f"Fire: {panel.workspace.watch.blocker()}"
     assert "Watch the game" in panel.fire.toolTip()
 
 
@@ -158,31 +158,31 @@ def test_it_says_why_it_cannot_fire_while_watching(
     scope(qtbot, panel, ROAR)
     QTest.mouseClick(panel.watch, LEFT, NONE)
     assert panel.fire.toolTip() == "Fire: Watch the game has not read the game yet"
-    panel.ws.game_running = lambda: False
+    panel.workspace.game_running = lambda: False
     clock[0] += 1.0
     panel._tick()
-    assert panel.fire.toolTip() == f"Fire: {rg.NO_GAME}" and not panel.fire.isEnabled()
+    assert panel.fire.toolTip() == f"Fire: {rule_game.NO_GAME}" and not panel.fire.isEnabled()
 
 
 def test_a_brain_not_found_and_another_build_disable_it_with_their_reason(
     qtbot: Any, panel: BehaviourPanel, game: FakeGame, clock: list[float]
 ) -> None:
     scope(qtbot, panel, ROAR)
-    game.answer = lambda: rg.Read(None, None)
+    game.answer = lambda: rule_game.Read(None, None)
     QTest.mouseClick(panel.watch, LEFT, NONE)
 
     def step(until: str) -> bool:
         clock[0] += 1.0
         panel._tick()
-        return panel.ws.watch.status == until
+        return panel.workspace.watch.status == until
 
-    qtbot.waitUntil(lambda: step(rg.NOT_FOUND), timeout=3000)
-    assert panel.fire.toolTip() == f"Fire: {rg.NOT_FOUND}" and not panel.fire.isEnabled()
+    qtbot.waitUntil(lambda: step(rule_game.NOT_FOUND), timeout=3000)
+    assert panel.fire.toolTip() == f"Fire: {rule_game.NOT_FOUND}" and not panel.fire.isEnabled()
     QTest.mouseClick(panel.watch, LEFT, NONE)
     game.answer, game.other_build = None, True
     QTest.mouseClick(panel.watch, LEFT, NONE)
-    qtbot.waitUntil(lambda: step(rg.OTHER_BUILD), timeout=3000)
-    assert panel.fire.toolTip() == f"Fire: {rg.OTHER_BUILD}" and not panel.fire.isEnabled()
+    qtbot.waitUntil(lambda: step(rule_game.OTHER_BUILD), timeout=3000)
+    assert panel.fire.toolTip() == f"Fire: {rule_game.OTHER_BUILD}" and not panel.fire.isEnabled()
 
 
 def test_found_and_running_these_rules_it_is_on_with_the_tip(
@@ -199,15 +199,15 @@ def test_fire_writes_the_triggers_board_signal_where_watch_found_the_brain(
     scope(qtbot, panel, ROAR)
     watching(qtbot, panel, clock)
     qtbot.wait(100)  # the read the last tick asked has landed on its worker
-    reads, doc = len(game.calls), panel.ws.doc
+    reads, doc = len(game.calls), panel.workspace.doc
     assert doc is not None
     before = (doc.manifest, doc.can_undo())
     index = model.signals(doc.manifest)["roar"]
     assert index == 1
     QTest.mouseClick(panel.fire, LEFT, NONE)
-    board = CFG + int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.SIGNALS)
+    board = CFG + int(addresses.EM_BLOCK.BOARD) + int(addresses.EM_BOARD.SIGNALS)
     assert mem.writes == [(board + index, 1)]
-    assert panel.ws.message == f"raised signal roar in the game (board signal {index})"
+    assert panel.workspace.message == f"raised signal roar in the game (board signal {index})"
     assert len(game.calls) == reads, "no second look for the brain"
     assert (doc.manifest, doc.can_undo()) == before, "the game is not the document"
 
@@ -218,8 +218,8 @@ def test_fire_on_another_signal_writes_its_own_index(
     scope(qtbot, panel, "on_signal:bellow")
     watching(qtbot, panel, clock)
     QTest.mouseClick(panel.fire, LEFT, NONE)
-    board = CFG + int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.SIGNALS)
-    assert mem.writes == [(board + model.signals(panel.ws.manifest)["bellow"], 1)]  # type: ignore[arg-type]
+    board = CFG + int(addresses.EM_BLOCK.BOARD) + int(addresses.EM_BOARD.SIGNALS)
+    assert mem.writes == [(board + model.signals(panel.workspace.manifest)["bellow"], 1)]  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -244,8 +244,10 @@ def test_fire_on_enraged_or_calmed_writes_the_boards_rage_byte(
     watching(qtbot, panel, clock)
     assert panel.fire.isEnabled()
     QTest.mouseClick(panel.fire, LEFT, NONE)
-    assert mem.writes == [(CFG + int(a.EM_BLOCK.BOARD) + int(a.EM_BOARD.RAGE), byte)]
-    assert panel.ws.message.startswith(said)
+    assert mem.writes == [
+        (CFG + int(addresses.EM_BLOCK.BOARD) + int(addresses.EM_BOARD.RAGE), byte)
+    ]
+    assert panel.workspace.message.startswith(said)
 
 
 def test_a_disabled_fire_on_enraged_writes_nothing(
@@ -253,8 +255,8 @@ def test_a_disabled_fire_on_enraged_writes_nothing(
 ) -> None:
     scope(qtbot, panel, ENRAGED)
     trigger = panel._current()
-    assert trigger is not None and panel.ws.fire_blocker(trigger) is not None
-    panel.ws.fire(trigger)
+    assert trigger is not None and panel.workspace.fire_blocker(trigger) is not None
+    panel.workspace.fire(trigger)
     assert mem.writes == [] and mem.opened == 0
 
 
@@ -273,10 +275,10 @@ def test_a_click_is_one_act_and_one_session(
 def test_a_disabled_fire_writes_nothing(qtbot: Any, panel: BehaviourPanel, mem: Mem) -> None:
     scope(qtbot, panel, ROAR)
     trigger = panel._current()
-    assert trigger is not None and panel.ws.fire_blocker(trigger) is not None
-    panel.ws.fire(trigger)
+    assert trigger is not None and panel.workspace.fire_blocker(trigger) is not None
+    panel.workspace.fire(trigger)
     assert mem.writes == [] and mem.opened == 0
-    assert panel.ws.message.startswith("not fired: ")
+    assert panel.workspace.message.startswith("not fired: ")
 
 
 def test_a_write_that_fails_says_so(
@@ -286,13 +288,16 @@ def test_a_write_that_fails_says_so(
     watching(qtbot, panel, clock)
     mem.fail = OSError("connection reset")
     QTest.mouseClick(panel.fire, LEFT, NONE)
-    assert panel.ws.message == "not fired: connection reset" and panel.studio.errors == []
+    assert panel.workspace.message == "not fired: connection reset" and panel.studio.errors == []
 
 
 def test_only_a_trigger_in_the_table_can_fire(panel: BehaviourPanel) -> None:
     flinch = next(trigger for trigger in panel._triggers if trigger.key == FLINCH)
-    assert set(rg.FIRE) == {"on_signal", "on_enraged", "on_calmed"} and flinch.kind not in rg.FIRE
-    assert panel.ws.fire_blocker(flinch) == "nothing in the studio raises this trigger"
+    assert (
+        set(rule_game.FIRE) == {"on_signal", "on_enraged", "on_calmed"}
+        and flinch.kind not in rule_game.FIRE
+    )
+    assert panel.workspace.fire_blocker(flinch) == "nothing in the studio raises this trigger"
     assert (
         triggers.title(next(trigger for trigger in panel._triggers if trigger.key == ROAR))
         == "Signal · roar"

@@ -64,30 +64,30 @@ def test_lists_groups(panel: GroupsPanel, workspace: MapWorkspace) -> None:
 
 
 def test_pick_and_frame(panel: GroupsPanel, workspace: MapWorkspace) -> None:
-    assert workspace.vp is not None
+    assert workspace.viewport is not None
     panel.table.cellClicked.emit(row_of(panel, "group 1"), 0)
     panel.sync()
     assert workspace.selected_group == (0, 1) and "group 1: material 1" in panel.details.text()
     assert panel.hint.isHidden() and not panel.material.isHidden()
-    target = workspace.vp.camera.target.copy()
+    target = workspace.viewport.camera.target.copy()
     press(panel, "Frame")
-    assert (workspace.vp.camera.target != target).any()
+    assert (workspace.viewport.camera.target != target).any()
     panel.table.cellClicked.emit(row_of(panel, "group 1"), 0)
     panel.sync()
     assert workspace.selected_group is None and workspace.selection.empty
-    target = workspace.vp.camera.target.copy()
+    target = workspace.viewport.camera.target.copy()
     panel.table.cellDoubleClicked.emit(row_of(panel, "group 0"), 0)
-    assert (workspace.vp.camera.target != target).any()
+    assert (workspace.viewport.camera.target != target).any()
 
 
 def test_hide_and_show(panel: GroupsPanel, workspace: MapWorkspace) -> None:
-    assert workspace.vp is not None and workspace.vp.mesh is not None
+    assert workspace.viewport is not None and workspace.viewport.mesh is not None
     workspace.select_group((0, 1))
     press(panel, "Hide")
-    assert workspace.vp.mesh.is_hidden((0, 1)) and panel.hide_button.text() == "Show"
+    assert workspace.viewport.mesh.is_hidden((0, 1)) and panel.hide_button.text() == "Show"
     assert panel.table.item(row_of(panel, "group 1 (hidden)"), 0) is not None
     press(panel, "Show all")
-    assert not workspace.vp.mesh.is_hidden((0, 1)) and not panel.show_all.isEnabled()
+    assert not workspace.viewport.mesh.is_hidden((0, 1)) and not panel.show_all.isEnabled()
 
 
 def test_material(panel: GroupsPanel, workspace: MapWorkspace) -> None:

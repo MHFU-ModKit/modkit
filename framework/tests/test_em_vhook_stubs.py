@@ -56,7 +56,7 @@ class Stubs:
     def __init__(
         self, lib: ctypes.CDLL, ai_words: list[int], act: list[int], qry: list[int]
     ) -> None:
-        self.lib, self.ai, self.act, self.qry = lib, ai_words, act, qry
+        self.lib, self.ai_words, self.act, self.qry = lib, ai_words, act, qry
         self.cfg_size, self.act_frame = lib.cfg_size(), lib.act_frame()
 
 
@@ -103,13 +103,13 @@ def _imm(word: int) -> int:
 
 
 def test_branchless(stubs: Stubs) -> None:
-    for words in (stubs.ai, stubs.act, stubs.qry):
+    for words in (stubs.ai_words, stubs.act, stubs.qry):
         assert not any(instruction.isBranch() for instruction in _ins(words))
 
 
 def test_ai_stub_is_frame_free_and_ends_in_one_jr(stubs: Stubs) -> None:
-    assert _sp_uses(stubs.ai) == []
-    ins = _ins(stubs.ai)
+    assert _sp_uses(stubs.ai_words) == []
+    ins = _ins(stubs.ai_words)
     assert not any(instruction.isJumpWithAddress() for instruction in ins)
     assert ins[-2].isJump() and not ins[-2].isJrRa() and ins[-1].isNop()
     for index, instruction in enumerate(ins):
@@ -130,7 +130,7 @@ def _run_ai(stubs: Stubs, mips: Any, step: int | None, request: bool = False) ->
     word_count = stubs.lib.ai(out, RUN_CFG, RUN_ORIG, RUN_RET, BRAIN, ctypes.byref(overflow))
     machine = mips()
     player = int(addresses.PLAYER_ENTITY) & ~0xFFF
-    machine.uc.mem_map(player, 0x1000)
+    machine.unicorn.mem_map(player, 0x1000)
     machine.write(STUB, list(out[:word_count]))
     machine.write(RUN_RET, [mips.jr("ra"), mips.NOP])
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
@@ -166,9 +166,11 @@ def _run_ai(stubs: Stubs, mips: Any, step: int | None, request: bool = False) ->
     machine.set_reg("sp", 0x3F000)
     went: list[int] = []
     for stop in (RUN_ORIG, CALLER):
-        machine.on_address(stop, lambda mm, s=stop: (went.append(s), mm.uc.emu_stop()))
+        machine.on_address(
+            stop, lambda machine, address=stop: (went.append(address), machine.unicorn.emu_stop())
+        )
     with suppress(UcError):
-        machine.uc.emu_start(STUB, 0xFFFFFFF0, count=5000)
+        machine.unicorn.emu_start(STUB, 0xFFFFFFF0, count=5000)
     assert len(went) == 1
     return machine, went[0]
 
@@ -216,7 +218,7 @@ def test_act_stub_uses_only_its_frame(stubs: Stubs) -> None:
 
 
 def test_config_offsets_in_block(stubs: Stubs) -> None:
-    for words in (stubs.ai, stubs.act):
+    for words in (stubs.ai_words, stubs.act):
         for word, instruction in zip(words, _ins(words), strict=True):
             if (instruction.doesLoad() or instruction.doesStore()) and (word >> 21) & 31 == T7:
                 assert 0 <= _imm(word) < stubs.cfg_size
@@ -237,9 +239,11 @@ def _run_events(stubs: Stubs, mips: Any, muted: int) -> tuple[Any, int]:
     machine.set_reg("ra", CALLER)
     went: list[int] = []
     for stop in (RUN_ORIG, CALLER):
-        machine.on_address(stop, lambda mm, s=stop: (went.append(s), mm.uc.emu_stop()))
+        machine.on_address(
+            stop, lambda machine, address=stop: (went.append(address), machine.unicorn.emu_stop())
+        )
     with suppress(UcError):
-        machine.uc.emu_start(STUB, 0xFFFFFFF0, count=200)
+        machine.unicorn.emu_start(STUB, 0xFFFFFFF0, count=200)
     assert len(went) == 1
     return machine, went[0]
 
@@ -271,11 +275,11 @@ def _run_act(
     gate_off = int(addresses.ENTITY.FLINCH_MASK)
     to_word = 4 | (0 << 8) | (2 << 16) | (parts << 24)  # main, to (0, 2), parts
     machine.write(react_address, [ENTITY, 0b100100011, to_word, gate_off])
-    machine.uc.mem_write(ENTITY + gate_off, bytes([gate]))
+    machine.unicorn.mem_write(ENTITY + gate_off, bytes([gate]))
     if table:  # a standing substitution of main 4, any sub, to (1, 3)
         machine.write(RUN_CFG + stubs.lib.cfg_sub(), [0x0301FE10, 0xFFFFFFFF])
     got: list[int] = []
-    machine.on_address(RUN_ORIG, lambda mm: got.extend([mm.reg("a1"), mm.reg("a2")]))
+    machine.on_address(RUN_ORIG, lambda machine: got.extend([machine.reg("a1"), machine.reg("a2")]))
     for reg, value in (("a0", ENTITY), ("a1", 4), ("a2", sub), ("a3", 2), ("ra", CALLER)):
         machine.set_reg(reg, value)
     machine.set_reg("sp", 0x3F000)
@@ -329,19 +333,20 @@ def _run_own(
         address = MOVES + int(addresses.EM_MOVES.MOVES) + slot * size
         if slot in valid or slot >= SLOTS:
             machine.write(address + int(addresses.EM_OWN.VALID), [1])
-        machine.uc.mem_write(
+        machine.unicorn.mem_write(
             address + int(addresses.EM_OWN.MOVE) + int(addresses.MOVE.CARRIER_MAIN),
             bytes([3, (10 + slot) & 0xFF]),
         )
     got: list[int] = []
     machine.on_address(
-        RUN_ORIG, lambda mm: got.extend(mm.reg(register) for register in ("a0", "a1", "a2", "a3"))
+        RUN_ORIG,
+        lambda machine: got.extend(machine.reg(register) for register in ("a0", "a1", "a2", "a3")),
     )
     strays: list[int] = []
     past = MOVES + int(addresses.EM_MOVES.size)
-    machine.uc.hook_add(
+    machine.unicorn.hook_add(
         UC_HOOK_MEM_READ,
-        lambda _u, _t, addr, _s, _v, _d: strays.append(addr),
+        lambda _unicorn, _access, addr, _size, _value, _user_data: strays.append(addr),
         begin=past,
         end=past + 0x8000,
     )
@@ -355,7 +360,7 @@ def _run_own(
 def _req(stubs: Stubs, machine: Any) -> list[int]:
     """The play filed (EM_MOVES REQ_ENT, REQ_SLOT, REQ_FORCE), then own_enters and own_last."""
     reg = (addresses.EM_MOVES.REQ_ENT, addresses.EM_MOVES.REQ_SLOT, addresses.EM_MOVES.REQ_FORCE)
-    last = machine.uc.mem_read(RUN_CFG + stubs.lib.cfg_own_last(), 1)[0]
+    last = machine.unicorn.mem_read(RUN_CFG + stubs.lib.cfg_own_last(), 1)[0]
     return [
         *(machine.read(MOVES + int(offset))[0] for offset in reg),
         machine.read(RUN_CFG + stubs.lib.cfg_own_enters())[0],
@@ -480,9 +485,9 @@ def _run_query(
     machine.write(CHG_AT + int(addresses.CHARGE.ANSWERS), [*answers, *[0] * (8 - len(answers))])
     machine.write(CHG_AT + int(addresses.CHARGE.ENTITY), [owner])
     touched: list[int] = []
-    machine.uc.hook_add(
+    machine.unicorn.hook_add(
         UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE,
-        lambda _u, _t, addr, _s, _v, _d: touched.append(addr),
+        lambda _unicorn, _access, addr, _size, _value, _user_data: touched.append(addr),
     )
     for index, reg in enumerate(SAVED):
         machine.set_reg(reg, 0x1000 + index if reg not in ("a0", "a1", "ra", "sp") else 0)
@@ -490,9 +495,11 @@ def _run_query(
         machine.set_reg(reg, value)
     went: list[int] = []
     for stop in (RUN_ORIG, CALLER):
-        machine.on_address(stop, lambda mm, s=stop: (went.append(s), mm.uc.emu_stop()))
+        machine.on_address(
+            stop, lambda machine, address=stop: (went.append(address), machine.unicorn.emu_stop())
+        )
     with suppress(UcError):
-        machine.uc.emu_start(STUB, 0xFFFFFFF0, count=200)
+        machine.unicorn.emu_start(STUB, 0xFFFFFFF0, count=200)
     assert len(went) == 1
     return machine, went[0], touched
 

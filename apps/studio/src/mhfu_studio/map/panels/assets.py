@@ -42,7 +42,7 @@ def object_label(group: MeshGroup, component: int) -> str:
 
 def objects(group: MeshGroup) -> list[tuple[str, str]]:
     """(component, label) of the group's largest objects, largest first."""
-    sizes = np.bincount(group.components, minlength=group.n_components)
+    sizes = np.bincount(group.components, minlength=group.component_count)
     order = [int(component) for component in np.argsort(sizes)[::-1] if sizes[component] >= 3][
         :OBJECTS
     ]
@@ -63,9 +63,9 @@ def _same(left: object, right: object) -> bool:
 
 
 class AssetsPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self.src: int | None = None
         self.gid: str | None = None
         self.obj: str | None = None
@@ -76,7 +76,7 @@ class AssetsPanel(kit.Panel):
         self.section = kit.choice(
             [],
             tip="The area to copy from: any area of the loaded one's map, itself too",
-            on=lambda v: self._pick("src", int(v)),
+            on=lambda value: self._pick("src", int(value)),
         )
         head = kit.Form()
         head.row("From", self.section)
@@ -88,13 +88,13 @@ class AssetsPanel(kit.Panel):
             [],
             tip="The group to take an object from: a group draws all its triangles with one"
             " texture",
-            on=lambda v: self._pick("gid", v),
+            on=lambda value: self._pick("gid", value),
         )
         self.object = kit.choice(
             [],
             tip="An object of that group: one connected piece of mesh, largest first, with its"
             " triangles and size",
-            on=lambda v: self._pick("obj", v),
+            on=lambda value: self._pick("obj", value),
         )
         form = kit.Form()
         form.row("Group", self.group)
@@ -125,7 +125,7 @@ class AssetsPanel(kit.Panel):
         self.slot_box = kit.choice(
             [],
             tip="A slot of that area's textures: one numbered picture, with its size",
-            on=lambda v: self._pick("slot", v),
+            on=lambda value: self._pick("slot", value),
         )
         self.thumb = QLabel()
         self.thumb.setToolTip("The picture in that slot")
@@ -146,7 +146,7 @@ class AssetsPanel(kit.Panel):
             [],
             tip="The group here that draws the copy, in its free drawing slots or those of its"
             " objects you select. Picking something in the view picks its group.",
-            on=lambda v: self._pick("into", v),
+            on=lambda value: self._pick("into", value),
         )
         into = kit.Form()
         into.row("Into group", self.target)
@@ -185,7 +185,7 @@ class AssetsPanel(kit.Panel):
     # ---- what is picked --------------------------------------------------------------- #
 
     def other(self) -> MapScene | None:
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.scene is not None and self.src == workspace.scene.stage:
             return workspace.scene
         return workspace.asset_scene(self.src) if self.src is not None else None
@@ -201,7 +201,7 @@ class AssetsPanel(kit.Panel):
             return None
 
     def into_group(self) -> MeshGroup | None:
-        scene = self.ws.scene
+        scene = self.workspace.scene
         if scene is None or self.into is None:
             return None
         try:
@@ -210,7 +210,7 @@ class AssetsPanel(kit.Panel):
             return None
 
     def sacrifice(self, target_group: MeshGroup) -> Selection | None:
-        sel = self.ws.selection
+        sel = self.workspace.selection
         return sel if target_group.key in sel.vertices else None
 
     # ---- actions ---------------------------------------------------------------------- #
@@ -218,8 +218,8 @@ class AssetsPanel(kit.Panel):
     def copy(self) -> None:
         """The picked object packed into the target group here."""
         workspace, sess, src, target_group = (
-            self.ws,
-            self.ws.session,
+            self.workspace,
+            self.workspace.session,
             self.source(),
             self.into_group(),
         )
@@ -266,7 +266,7 @@ class AssetsPanel(kit.Panel):
         workspace.tools.select(new)
 
     def copy_texture(self) -> None:
-        workspace, sess = self.ws, self.ws.session
+        workspace, sess = self.workspace, self.workspace.session
         if sess is None or self.src is None or self.slot is None:
             return
         workspace.perform(
@@ -280,7 +280,7 @@ class AssetsPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace):
             return
         scene, atlas = workspace.scene, workspace.atlas
@@ -314,16 +314,16 @@ class AssetsPanel(kit.Panel):
             return
         self.counts.setText(
             f"{stage_name(self.src)} holds {count(len(other.groups), 'group')},"
-            f" {count(sum(group.n_components for group in other.groups), 'object')} and"
+            f" {count(sum(group.component_count for group in other.groups), 'object')} and"
             f" {count(len(other.textures), 'texture')}."
         )
         self._sync_object(scene, other)
         self._sync_texture(other)
 
     def _sync_object(self, scene: MapScene, other: MapScene) -> None:
-        workspace, sess = self.ws, self.ws.session
+        workspace, sess = self.workspace, self.workspace.session
         assert sess is not None
-        groups = [group for group in other.groups if group.n_faces]
+        groups = [group for group in other.groups if group.face_count]
         ids = [group_id(group.key) for group in groups]
         if self.gid not in ids:
             self.gid = ids[0] if ids else None
@@ -332,7 +332,7 @@ class AssetsPanel(kit.Panel):
             [
                 (
                     group_id(group.key),
-                    f"{group.label}: {count(group.n_components, 'object')}, "
+                    f"{group.label}: {count(group.component_count, 'object')}, "
                     + ("no texture" if group.untextured else f"texture slot {group.texture}"),
                 )
                 for group in groups
@@ -384,7 +384,7 @@ class AssetsPanel(kit.Panel):
         self.copy_button.setEnabled(sess.base_dir is not None and tris <= cap)
 
     def _sync_texture(self, other: MapScene) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         slots = [
             (str(texture.index), f"slot {texture.index} ({texture.width} x {texture.height})")
             for texture in other.textures

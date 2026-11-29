@@ -117,12 +117,12 @@ def test_every_route_shares_the_undo(
 
     undos: list[Path] = []
 
-    def run(client: str, mem: str, push_plan: live.Push, **kw: Any) -> None:
-        undos.append(kw["undo_file"])
+    def run(client: str, mem: str, push_plan: live.Push, **kwargs: Any) -> None:
+        undos.append(kwargs["undo_file"])
 
     monkeypatch.setattr(Client, "connect", staticmethod(connect))
     monkeypatch.setattr(memory, "Live", lambda client: "mem")
-    monkeypatch.setattr(live, "pac_address", lambda mem, n: 0x1000)
+    monkeypatch.setattr(live, "pac_address", lambda mem, stage: 0x1000)
     monkeypatch.setattr(live, "run", run)
     workspace = loaded(game, atlas)
     assert workspace.session is not None

@@ -21,7 +21,7 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidMessage
 from websockets.typing import Subprotocol
 
-from . import _types as t
+from . import _types
 from ._errors import DebuggerError, Disconnected, Unsupported
 from ._launch import find_debuggers
 
@@ -95,7 +95,7 @@ class _Subscription:
 class Stream(Generic[T]):
     """Events or hits in arrival order: iterate it, or take one at a time with `next()`."""
 
-    def __init__(self, sub: _Subscription, convert: Callable[[t.Event], T | None]) -> None:
+    def __init__(self, sub: _Subscription, convert: Callable[[_types.Event], T | None]) -> None:
         self._sub = sub
         self._convert = convert
 
@@ -108,14 +108,14 @@ class Stream(Generic[T]):
         """The next item; raises TimeoutError after `timeout` seconds."""
         async with asyncio.timeout(timeout):
             while True:
-                item = self._convert(t.parse_event(await self._sub.get()))
+                item = self._convert(_types.parse_event(await self._sub.get()))
                 if item is not None:
                     return item
 
     def _untaken(self) -> bool:
         """Whether an item arrived that nobody took; clears the queue."""
         return any(
-            self._convert(t.parse_event(message)) is not None for message in self._sub.drain()
+            self._convert(_types.parse_event(message)) is not None for message in self._sub.drain()
         )
 
     def __aiter__(self) -> Stream[T]:
@@ -139,7 +139,7 @@ class _LogFeed:
     def __init__(
         self, websocket: ClientConnection, dispatch: Callable[[dict[str, Any]], None]
     ) -> None:
-        self._ws = websocket
+        self._websocket = websocket
         self._reader = asyncio.create_task(self._read(dispatch), name="ppsspp-debug log")
 
     @classmethod
@@ -153,13 +153,13 @@ class _LogFeed:
 
     async def _read(self, dispatch: Callable[[dict[str, Any]], None]) -> None:
         with suppress(ConnectionClosed):
-            async for raw in self._ws:
+            async for raw in self._websocket:
                 msg = json.loads(raw)
                 if msg.get("event") == "log":
                     dispatch(msg)
 
     async def close(self) -> None:
-        await self._ws.close()
+        await self._websocket.close()
         await self._reader
 
 
@@ -211,7 +211,7 @@ class AsyncClient:
         """Seconds to wait for each reply."""
         self.server = ""
         """The server's name and version, such as "PPSSPP v1.20.4"."""
-        self._ws = websocket
+        self._websocket = websocket
         self._tickets = itertools.count(1)
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._subs: set[_Subscription] = set()
@@ -283,7 +283,7 @@ class AsyncClient:
         if self._log is not None:
             await self._log.close()
             self._log = None
-        await self._ws.close()
+        await self._websocket.close()
         with suppress(asyncio.CancelledError):
             await self._reader
 
@@ -306,7 +306,7 @@ class AsyncClient:
 
     async def _read(self) -> None:
         try:
-            async for raw in self._ws:
+            async for raw in self._websocket:
                 try:
                     msg = json.loads(raw)
                 except ValueError:
@@ -350,7 +350,7 @@ class AsyncClient:
 
     async def _send(self, msg: dict[str, Any]) -> None:
         try:
-            await self._ws.send(json.dumps(msg))
+            await self._websocket.send(json.dumps(msg))
         except ConnectionClosed as error:
             raise Disconnected("the debugger connection closed") from error
 
@@ -486,10 +486,10 @@ class AsyncClient:
         return await self._call(event, params)
 
     @asynccontextmanager
-    async def events(self, *names: str) -> AsyncIterator[Stream[t.Event]]:
+    async def events(self, *names: str) -> AsyncIterator[Stream[_types.Event]]:
         """Receive the named broadcasts (all if none are named) while the block runs."""
         async with self._subscribed(names or None) as sub:
-            yield Stream(sub, lambda e: e)
+            yield Stream(sub, lambda event: event)
 
     # memory
 
@@ -532,28 +532,29 @@ class AsyncClient:
 
     async def disasm(
         self, address: int, count: int = 1, *, symbols: bool = True
-    ) -> list[t.Instruction]:
+    ) -> list[_types.Instruction]:
         """Disassemble `count` instructions; this sees through JIT markers, a RAM read does not."""
         params = {"address": address, "count": count, "displaySymbols": symbols}
         return [
-            t.instruction(line) for line in (await self._call("memory.disasm", params))["lines"]
+            _types.instruction(line)
+            for line in (await self._call("memory.disasm", params))["lines"]
         ]
 
     # cpu
 
-    async def status(self) -> t.CpuStatus:
-        return t.cpu_status(await self._call("cpu.status", {}))
+    async def status(self) -> _types.CpuStatus:
+        return _types.cpu_status(await self._call("cpu.status", {}))
 
-    async def pause(self) -> t.Stepping:
+    async def pause(self) -> _types.Stepping:
         """Stop the CPU and return where it stopped; a stopped CPU is fine."""
         async with self._subscribed({"cpu.stepping"}) as sub:
             status = await self.status()
             if status.stepping:
-                return t.Stepping(status.pc, status.ticks, None, None, requested=True)
-            return t.stepping(await self._command("cpu.stepping", "cpu.stepping", sub))
+                return _types.Stepping(status.pc, status.ticks, None, None, requested=True)
+            return _types.stepping(await self._command("cpu.stepping", "cpu.stepping", sub))
 
     @asynccontextmanager
-    async def paused(self) -> AsyncIterator[t.Stepping]:
+    async def paused(self) -> AsyncIterator[_types.Stepping]:
         """Stop the CPU for the block, and let it run after unless it was stopped before.
 
         While the game runs, PPSSPP stops and restarts the CPU for every memory request; in a
@@ -577,17 +578,17 @@ class AsyncClient:
             if error.message != "CPU not stepping":
                 raise
 
-    async def step_into(self) -> t.Stepping:
-        return t.stepping(await self._command("cpu.stepInto", "cpu.stepping"))
+    async def step_into(self) -> _types.Stepping:
+        return _types.stepping(await self._command("cpu.stepInto", "cpu.stepping"))
 
-    async def step_over(self) -> t.Stepping:
-        return t.stepping(await self._command("cpu.stepOver", "cpu.stepping"))
+    async def step_over(self) -> _types.Stepping:
+        return _types.stepping(await self._command("cpu.stepOver", "cpu.stepping"))
 
-    async def step_out(self) -> t.Stepping:
-        return t.stepping(await self._command("cpu.stepOut", "cpu.stepping"))
+    async def step_out(self) -> _types.Stepping:
+        return _types.stepping(await self._command("cpu.stepOut", "cpu.stepping"))
 
-    async def run_until(self, address: int) -> t.Stepping:
-        return t.stepping(await self._command("cpu.runUntil", "cpu.stepping", address=address))
+    async def run_until(self, address: int) -> _types.Stepping:
+        return _types.stepping(await self._command("cpu.runUntil", "cpu.stepping", address=address))
 
     async def registers(self, thread: int | None = None) -> dict[str, int]:
         """Every register by name: the GPRs with pc, hi and lo, then FPU and VFPU registers."""
@@ -633,9 +634,9 @@ class AsyncClient:
         await self._call("cpu.breakpoint.remove", {"address": address})
         self._stopping_breakpoints.discard(address)
 
-    async def breakpoints(self) -> list[t.Breakpoint]:
+    async def breakpoints(self) -> list[_types.Breakpoint]:
         return [
-            t.breakpoint(entry)
+            _types.breakpoint(entry)
             for entry in (await self._call("cpu.breakpoint.list", {}))["breakpoints"]
         ]
 
@@ -674,9 +675,9 @@ class AsyncClient:
     async def remove_watchpoint(self, address: int, size: int = 4) -> None:
         await self._call("memory.breakpoint.remove", {"address": address, "size": size})
 
-    async def watchpoints(self) -> list[t.Watchpoint]:
+    async def watchpoints(self) -> list[_types.Watchpoint]:
         reply = await self._call("memory.breakpoint.list", {})
-        return [t.watchpoint(entry) for entry in reply["breakpoints"]]
+        return [_types.watchpoint(entry) for entry in reply["breakpoints"]]
 
     @asynccontextmanager
     async def breakpoint(
@@ -686,25 +687,25 @@ class AsyncClient:
         stop: bool = True,
         condition: str | None = None,
         log_format: str | None = None,
-    ) -> AsyncIterator[Stream[t.Hit]]:
+    ) -> AsyncIterator[Stream[_types.Hit]]:
         """An execution breakpoint for the block; yields its hits and removes it on exit.
 
         With `stop`, each hit leaves the CPU stopped until `resume()`. Without, the game keeps
         running; a `log_format` message comes from the log.
         """
 
-        def match(event: t.Event) -> t.Hit | None:
-            if isinstance(event, t.Stepping):
+        def match(event: _types.Event) -> _types.Hit | None:
+            if isinstance(event, _types.Stepping):
                 if event.hit is not None:
                     return event.hit if _trips(event.hit, "exec", address) else None
                 if self._hit_events or event.requested or event.pc != address:
                     return None
                 # stock PPSSPP 1.20.4 gives no reason; the pc tells
                 if event.reason in (None, "cpu.breakpoint"):
-                    return t.Hit("exec", address, event.pc, True, start=address)
-            elif isinstance(event, t.Hit):
+                    return _types.Hit("exec", address, event.pc, True, start=address)
+            elif isinstance(event, _types.Hit):
                 return event if _trips(event, "exec", address) else None
-            elif isinstance(event, t.LogLine):
+            elif isinstance(event, _types.LogLine):
                 hit = event.hit
                 if hit is not None and hit.kind == "exec" and hit.pc == address:
                     return hit
@@ -734,7 +735,7 @@ class AsyncClient:
         stop: bool = True,
         condition: str | None = None,
         log_format: str | None = None,
-    ) -> AsyncIterator[Stream[t.Hit]]:
+    ) -> AsyncIterator[Stream[_types.Hit]]:
         """A memory breakpoint for the block; yields its hits and removes it on exit.
 
         With `stop`, each hit leaves the CPU stopped until `resume()`. Without, the game keeps
@@ -745,19 +746,19 @@ class AsyncClient:
         PPSSPP's own UI included.
         """
 
-        def match(event: t.Event) -> t.Hit | None:
-            if isinstance(event, t.Stepping):
+        def match(event: _types.Event) -> _types.Hit | None:
+            if isinstance(event, _types.Stepping):
                 if event.hit is not None:
                     return event.hit if _trips(event.hit, "memory", address) else None
                 if self._hit_events or event.requested:
                     return None
                 if event.reason == "memory.breakpoint" and event.related_address == address:
-                    return t.Hit("memory", address, event.pc, True, start=address)
+                    return _types.Hit("memory", address, event.pc, True, start=address)
                 if event.reason is None and event.pc not in self._stopping_breakpoints:
-                    return t.Hit("memory", address, event.pc, True, start=address)
-            elif isinstance(event, t.Hit):
+                    return _types.Hit("memory", address, event.pc, True, start=address)
+            elif isinstance(event, _types.Hit):
                 return event if _trips(event, "memory", address) else None
-            elif isinstance(event, t.LogLine):
+            elif isinstance(event, _types.LogLine):
                 hit = event.hit
                 if hit is not None and hit.kind == "memory" and 0 <= hit.address - address < size:
                     return hit
@@ -791,7 +792,7 @@ class AsyncClient:
         writes: Iterable[tuple[int, int]] = (),
         condition: str | None = None,
         log_format: str | None = None,
-    ) -> AsyncIterator[Stream[t.Hit]]:
+    ) -> AsyncIterator[Stream[_types.Hit]]:
         """Execution breakpoints on `addresses` and watchpoints on the `(address, size)` spans
         in `writes`, all only logging, for the block, as one stream.
 
@@ -806,9 +807,9 @@ class AsyncClient:
         def watched(address: int) -> bool:
             return any(0 <= address - start < size for start, size in spans)
 
-        def match(event: t.Event) -> t.Hit | None:
-            hit = event.hit if isinstance(event, t.LogLine) else event
-            if not isinstance(hit, t.Hit):
+        def match(event: _types.Event) -> _types.Hit | None:
+            hit = event.hit if isinstance(event, _types.LogLine) else event
+            if not isinstance(hit, _types.Hit):
                 return None
             if hit.kind == "exec":
                 return hit if (hit.pc if hit.start is None else hit.start) in points else None
@@ -865,7 +866,7 @@ class AsyncClient:
             return {"cpu.stepping"}
         return {"cpu.breakpoint.hit"} if self._hit_events and log_format is None else {"log"}
 
-    async def _release_untaken(self, hits: Stream[t.Hit], stop: bool) -> None:
+    async def _release_untaken(self, hits: Stream[_types.Hit], stop: bool) -> None:
         """Resume a CPU left stopped by a hit that arrived after its caller stopped reading."""
         # a stop broadcast comes after the reply to the removal, but before this one
         if stop and (await self.status()).stepping and hits._untaken():
@@ -873,18 +874,18 @@ class AsyncClient:
 
     # input
 
-    async def press(self, button: t.Button, frames: int = 1) -> None:
+    async def press(self, button: _types.Button, frames: int = 1) -> None:
         """Hold a button for `frames` emulated frames; returns once it is released."""
         params = {"button": button, "duration": frames}
         await self._call("input.buttons.press", params, self.timeout + frames / 15)
 
-    async def hold(self, *buttons: t.Button) -> None:
+    async def hold(self, *buttons: _types.Button) -> None:
         """Press buttons until `release()`."""
         await self._call("input.buttons.send", {"buttons": dict.fromkeys(buttons, True)})
 
-    async def release(self, *buttons: t.Button) -> None:
+    async def release(self, *buttons: _types.Button) -> None:
         """Release buttons, or every button if none are given."""
-        names = buttons or t.BUTTONS
+        names = buttons or _types.BUTTONS
         await self._call("input.buttons.send", {"buttons": dict.fromkeys(names, False)})
 
     async def analog(self, x: float, y: float, stick: Literal["left", "right"] = "left") -> None:
@@ -895,11 +896,11 @@ class AsyncClient:
 
     # game
 
-    async def game(self) -> t.GameInfo | None:
+    async def game(self) -> _types.GameInfo | None:
         """The running game, or None before one has booted."""
-        return t.game_info((await self._call("game.status", {})).get("game"))
+        return _types.game_info((await self._call("game.status", {})).get("game"))
 
-    async def wait_for_game(self, timeout: float = 60.0) -> t.GameInfo:
+    async def wait_for_game(self, timeout: float = 60.0) -> _types.GameInfo:
         """Wait until a game has booted; the debugger answers well before that."""
         async with asyncio.timeout(timeout):
             while (game := await self.game()) is None:
@@ -910,22 +911,24 @@ class AsyncClient:
         """Restart the game; with `stop`, the CPU waits at the first instruction."""
         await self._call("game.reset", {"break": stop})
 
-    async def speed(self) -> t.Speed:
+    async def speed(self) -> _types.Speed:
         """The emulation speed; stock PPSSPP 1.20 and older raise Unsupported."""
-        return t.speed(await self._call("game.speed.get", {}))
+        return _types.speed(await self._call("game.speed.get", {}))
 
-    async def set_speed(self, percent: int | None = None, *, fast_forward: bool = False) -> t.Speed:
+    async def set_speed(
+        self, percent: int | None = None, *, fast_forward: bool = False
+    ) -> _types.Speed:
         """Run at `percent` of real time, at the game's own rate with None, or unlimited."""
         params = {"percent": percent, "fastForward": fast_forward}
-        return t.speed(await self._call("game.speed.set", params))
+        return _types.speed(await self._call("game.speed.set", params))
 
-    async def frame_stats(self) -> t.FrameStats:
+    async def frame_stats(self) -> _types.FrameStats:
         """Rates after the next frame; times out while the CPU is stopped."""
-        return t.frame_stats(await self._call("gpu.stats.get", {}))
+        return _types.frame_stats(await self._call("gpu.stats.get", {}))
 
-    async def screenshot(self) -> t.Screenshot:
+    async def screenshot(self) -> _types.Screenshot:
         """The current output frame, while stepping and not in a lane; else `save_screenshot`."""
-        return t.screenshot(await self._call("gpu.buffer.screenshot", {"type": "uri"}))
+        return _types.screenshot(await self._call("gpu.buffer.screenshot", {"type": "uri"}))
 
     # the modkit's patched PPSSPP only: Unsupported on stock builds
 
@@ -947,7 +950,7 @@ class AsyncClient:
         await self._call("screenshot.save", params, timeout)
 
 
-def _trips(hit: t.Hit, kind: str, start: int) -> bool:
+def _trips(hit: _types.Hit, kind: str, start: int) -> bool:
     return hit.kind == kind and hit.start == start
 
 

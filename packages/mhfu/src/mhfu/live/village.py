@@ -16,7 +16,7 @@ import math
 import struct
 from collections.abc import Callable
 
-from .. import addresses as a
+from .. import addresses
 from ..memory import Image
 from ..structs import Entity
 from . import area, dialog
@@ -24,7 +24,7 @@ from . import navigation as nav
 from .navigation import GroundPoint
 from .session import Session
 
-ELDER = a.NPC_ELDER
+ELDER = addresses.NPC_ELDER
 NPC_SPAN = 0x20_0000  # bytes of NPC_HEAP that hold NPCs
 SCAN_CHUNK = 0x8_0000
 
@@ -36,7 +36,7 @@ TALK_PRESSES = 4  # a cross right after a walk stops can be lost
 
 EXIT_XZ = (9500.0, 8400.0)  # the square prompt "go on the quest" at the bottom of the village
 EXIT_ROUTE = ((10140.0, 8404.0), (9800.0, 8450.0), EXIT_XZ)
-EXIT_PROMPTS = frozenset({a.SCENE_PROMPT, a.SCENE_PROMPT_ALT})
+EXIT_PROMPTS = frozenset({addresses.SCENE_PROMPT, addresses.SCENE_PROMPT_ALT})
 DEPART_PRESSES = 6
 TOOK_WINDOW = 2.0  # for a taken square to move SCREEN_STATE; the prompt shows a beat before it
 # takes input, so the first press can be lost (two boots of three, fast-forwarded)
@@ -44,27 +44,27 @@ TOOK_WINDOW = 2.0  # for a taken square to move SCREEN_STATE; the prompt shows a
 
 def scan_npcs(session: Session) -> list[Entity]:
     """Every loaded NPC, by address; they wander, so re-read positions rather than keep them."""
-    start = a.NPC_HEAP
+    start = addresses.NPC_HEAP
     data = b"".join(
         session.mem.read(address, SCAN_CHUNK)
         for address in range(start, start + NPC_SPAN, SCAN_CHUNK)
     )
     heap = Image(data, start)
-    key = struct.pack("<I", a.NPC_VTABLE)
+    key = struct.pack("<I", addresses.NPC_VTABLE)
     found = []
     position = data.find(key)
     while position >= 0:
-        base = start + position - a.ENTITY.VTABLE
-        if position % 4 == 0 and base + a.ENTITY.TRANSLATION_W + 4 <= heap.end:
+        base = start + position - addresses.ENTITY.VTABLE
+        if position % 4 == 0 and base + addresses.ENTITY.TRANSLATION_W + 4 <= heap.end:
             npc = Entity(heap, base)
-            if npc.translation_w == 1.0 and all(map(math.isfinite, npc.translation)):
+            if npc.translation_fourth == 1.0 and all(map(math.isfinite, npc.translation)):
                 found.append(Entity(session.mem, base))
         position = data.find(key, position + 1)
     return found
 
 
 def npc_present(session: Session, npc: int) -> bool:
-    return bool(Entity(session.mem, npc).vtable == a.NPC_VTABLE)
+    return bool(Entity(session.mem, npc).vtable == addresses.NPC_VTABLE)
 
 
 def can_talk(session: Session, npc: int) -> bool:
@@ -79,9 +79,9 @@ def move_npc(session: Session, npc: int, x: float, y: float, z: float) -> None:
 
 
 def nearest_npc(session: Session, x: float, z: float, within: float = math.inf) -> Entity | None:
-    near = [(nav.distance((x, z), npc.xz), npc) for npc in scan_npcs(session)]
+    near = [(nav.distance((x, z), npc.ground_point), npc) for npc in scan_npcs(session)]
     near = [(distance, npc) for distance, npc in near if distance < within]
-    return min(near, key=lambda dn: dn[0])[1] if near else None
+    return min(near, key=lambda candidate: candidate[0])[1] if near else None
 
 
 def wait_talkable(session: Session, npc: int, timeout: float = 12.0, tick: float = 0.15) -> bool:
@@ -90,7 +90,7 @@ def wait_talkable(session: Session, npc: int, timeout: float = 12.0, tick: float
     while session.now() < deadline:
         if can_talk(session, npc):
             return True
-        nav.face(session, *Entity(session.mem, npc).xz, tolerance_deg=12, timeout=2.0)
+        nav.face(session, *Entity(session.mem, npc).ground_point, tolerance_deg=12, timeout=2.0)
         session.sleep(tick)
     return can_talk(session, npc)
 
@@ -105,7 +105,7 @@ def approach(
     """Walk to a point, counting a stop against the NPC standing there as arrival."""
     walk = nav.walk_to(session, x, z, tolerance=tolerance, timeout=60.0, until=until)
     if not walk.reached and walk.remaining <= tolerance + 30:
-        return nav.Walk(True, walk.at, walk.remaining, walk.elapsed, "contact", walk.detours)
+        return nav.Walk(True, walk.position, walk.remaining, walk.elapsed, "contact", walk.detours)
     return walk
 
 
@@ -120,7 +120,7 @@ def talk_to(session: Session, npc: int | GroundPoint) -> str | None:
     if isinstance(npc, int):
         if not npc_present(session, npc):
             return None
-        who, target = npc, Entity(session.mem, npc).xz
+        who, target = npc, Entity(session.mem, npc).ground_point
     else:
         target = npc
 
@@ -144,7 +144,7 @@ def talk_to(session: Session, npc: int | GroundPoint) -> str | None:
         else:
             if not npc_present(session, who):
                 return None
-            target = Entity(session.mem, who).xz
+            target = Entity(session.mem, who).ground_point
             if not wait_talkable(session, who, timeout=5.0):
                 continue
         if speak(session, lit if who is not None else None):
@@ -181,7 +181,7 @@ def open_npc_menu(session: Session, npc: int, attempts: int = 5) -> str | None:
     def ready() -> bool:
         return (
             menu.partner == npc
-            and session.game.scene != a.SCENE_DIALOG
+            and session.game.scene != addresses.SCENE_DIALOG
             and not dialog.has_control(session)
         )
 

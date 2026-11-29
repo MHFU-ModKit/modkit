@@ -123,9 +123,9 @@ def test_skin(monkeypatch, asked, mode, weighted, host_model, want):
         monkeypatch.setattr(
             build.skins,
             name,
-            lambda *a, track_count=name, **stream: called.append(track_count) or [],
+            lambda *args, track_count=name, **stream: called.append(track_count) or [],
         )
-    monkeypatch.setattr(build.skins, "weld", lambda *a, **stream: called.append("weld"))
+    monkeypatch.setattr(build.skins, "weld", lambda *args, **stream: called.append("weld"))
     host_info = build.Host(Pac(), Skeleton(), pmo.Pmo() if host_model else None, fu.Anim())
     _, used = build.skin([part(weighted)], Build(skin=asked), binding(mode), host_info)
     assert used == want
@@ -151,7 +151,7 @@ def test_animation(monkeypatch):
     donor_info = donor(3, 2)
     donor_info.clips[1] = lifted
     seen = {}
-    monkeypatch.setattr(build.motion, "build", lambda *a: seen.update(args=a) or fu.Anim())
+    monkeypatch.setattr(build.motion, "build", lambda *args: seen.update(args=args) or fu.Anim())
     bind = binding("retarget", {0: 1, 1: None, 2: 2})
     placed = layout.Layout({4: 1, 5: 1}, cuts={5: (1, 2)})
     build.animation(donor_info, host(), bind, {1: 0, 2: 1}, placed, 2.0)
@@ -174,7 +174,7 @@ def test_port(data, name):
 
 def test_cli(data, tmp_path):
     toml = PORTS / "brute_tigrex.toml"
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     out = tmp_path / "built" / "out.bin"
     out.parent.mkdir()
     assert main(["build", str(toml), "-o", str(out), *games]) == 0
@@ -183,7 +183,7 @@ def test_cli(data, tmp_path):
     port_manifest = manifest.load(toml)
     port = port_manifest.port
     assert (tmp_path / port.pac).read_bytes() == out.read_bytes()
-    assert (tmp_path / port.orig).read_bytes() == data.fu.read(port.host_frame)
+    assert (tmp_path / port.orig).read_bytes() == data.mhfu.read(port.host_frame)
     for module in (
         layout.module_name(port_manifest),
         layout.turns_module_name(port_manifest),

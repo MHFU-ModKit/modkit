@@ -44,14 +44,14 @@ class StageMesh:
         self.backdrop_alpha = 1.0
         self.alpha_cut = 0.5
         self.show_backdrop = True
-        groups = [group for group in scene.groups if group.n_vertices]
+        groups = [group for group in scene.groups if group.vertex_count]
         self._ordinal = {group.key: index for index, group in enumerate(groups)}
         self._range: dict[Key, tuple[int, int]] = {}
         cursor = 0
         for group in groups:
-            self._range[group.key] = (cursor, cursor + group.n_vertices)
-            cursor += group.n_vertices
-        self.n_vertices = cursor
+            self._range[group.key] = (cursor, cursor + group.vertex_count)
+            cursor += group.vertex_count
+        self.vertex_count = cursor
         cpu = np.zeros((max(cursor, 1), _STRIDE), np.float32)
         for group in groups:
             self._fill(cpu, group.key)
@@ -59,8 +59,8 @@ class StageMesh:
             cpu[low:high, 9] = float(self._ordinal[group.key])
         self._cpu = cpu
         self._static = ctx.buffer(cpu.tobytes())
-        self._hl = np.zeros(max(cursor, 1), np.float32)
-        self._flags = ctx.buffer(self._hl.tobytes(), dynamic=True)
+        self._highlights = np.zeros(max(cursor, 1), np.float32)
+        self._flags = ctx.buffer(self._highlights.tobytes(), dynamic=True)
         self._textures = _upload(ctx, scene)
         self._alpha_slots = _alpha_slots(scene)
         self._vaos: dict[Batch, moderngl.VertexArray] = {}
@@ -105,7 +105,7 @@ class StageMesh:
         parts: dict[Batch, list[Array]] = {}
         for key, (face_start, _) in self._range.items():
             group = self.scene.group(*key)
-            if group.n_faces:
+            if group.face_count:
                 parts.setdefault((group.texture, group.backdrop), []).append(
                     group.triangles.astype(np.int64) + face_start
                 )
@@ -166,14 +166,14 @@ class StageMesh:
         `rebuild`."""
         low, high = self._range[key]
         group = self.scene.group(*key)
-        if group.n_vertices == high - low:
+        if group.vertex_count == high - low:
             self._cpu[low:high, 0:3] = group.positions
             self._upload(key)
 
     def update_group(self, key: Key) -> None:
         """Positions, UVs and colours: a `pack` may rewrite any of them."""
         low, high = self._range[key]
-        if self.scene.group(*key).n_vertices == high - low:
+        if self.scene.group(*key).vertex_count == high - low:
             self._fill(self._cpu, key)
             self._upload(key)
 
@@ -204,23 +204,23 @@ class StageMesh:
 
     def clear_highlight(self, kind: float | None = None) -> None:
         if kind is None:
-            self._hl[:] = HL_NONE
+            self._highlights[:] = HL_NONE
         else:
-            self._hl[self._hl == kind] = HL_NONE
-        self._flags.write(self._hl.tobytes())
+            self._highlights[self._highlights == kind] = HL_NONE
+        self._flags.write(self._highlights.tobytes())
 
     def highlight(
         self, key: Key, vertices: Iterable[int], kind: float, *, replace: bool = True
     ) -> None:
         """Marks vertices of a group HL_HOVER or HL_SELECTED; a selection outranks a hover."""
         if replace:
-            self._hl[self._hl == kind] = HL_NONE
+            self._highlights[self._highlights == kind] = HL_NONE
         low, _ = self._range[key]
         ids = low + np.asarray(list(vertices), dtype=np.int64)
         if len(ids):
-            cur = self._hl[ids]
-            self._hl[ids] = np.maximum(cur, kind) if kind == HL_HOVER else kind
-        self._flags.write(self._hl.tobytes())
+            cur = self._highlights[ids]
+            self._highlights[ids] = np.maximum(cur, kind) if kind == HL_HOVER else kind
+        self._flags.write(self._highlights.tobytes())
 
     # drawing
 
@@ -282,7 +282,7 @@ class StageMesh:
         self._textures = {}
 
     def __repr__(self) -> str:
-        vertex_count, batches = self.n_vertices, len(self._vaos)
+        vertex_count, batches = self.vertex_count, len(self._vaos)
         return f"<StageMesh st{self.scene.stage:03d}: {vertex_count} verts, {batches} batches>"
 
 

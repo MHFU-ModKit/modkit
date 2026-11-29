@@ -25,21 +25,21 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
-from .. import addresses as a
+from .. import addresses
 from ..mips import Gpr, Switch
 from .moveset import Facts, Moveset, Site, Walker, known, pair_facts, seed_of
 
 ENTER_SLOT = 0x88
 """Vtable offset of the species' enter-action(entity, main, id, mode)."""
-ACT_SETS = frozenset([a.ACT_SET, a.SET_AI_STATE, a.SET_AI_STATE_ALERT])
+ACT_SETS = frozenset([addresses.ACT_SET, addresses.SET_AI_STATE, addresses.SET_AI_STATE_ALERT])
 """Calls that set a pair directly."""
 PREDICATES = {
-    a.CLIP_CURSOR_CROSSES: "cursor crosses {frame}",
-    a.CLIP_CURSOR_REACHED: "cursor reached {frame}",
-    a.BUDGET_STEP: "budget spent",
+    addresses.CLIP_CURSOR_CROSSES: "cursor crosses {frame}",
+    addresses.CLIP_CURSOR_REACHED: "cursor reached {frame}",
+    addresses.BUDGET_STEP: "budget spent",
 }
 """Guard names for the calls handlers branch on; `frame` is the $f12 literal."""
-LOCAL_PREDICATES = {75: {a.EM75_COLLIDED: "collided"}}
+LOCAL_PREDICATES = {75: {addresses.EM75_COLLIDED: "collided"}}
 """Per overlay species: predicates that live in that overlay."""
 Pair = tuple[int, int]
 
@@ -56,7 +56,7 @@ class Edge:
     mode: int | None
     via: tuple[int, ...]
     """Helpers the call sits in, outermost first."""
-    to: tuple[Pair, ...]
+    targets: tuple[Pair, ...]
     """The pairs it lands in; empty when it is computed or its id enters nothing."""
     guards: tuple[str, ...]
     """The plainest guard set that reaches the call."""
@@ -79,7 +79,7 @@ class Enter:
     """The species' enter-action and the translators it switches into."""
 
     def __init__(self, moveset: Moveset, cells: Mapping[int, int]) -> None:
-        self.ms, self.code = moveset, moveset.code
+        self.moveset, self.code = moveset, moveset.code
         self.cells = dict(cells)
         """Byte cells every walk takes as given: the species byte."""
 
@@ -119,7 +119,7 @@ class Enter:
     @cached_property
     def switch(self) -> Switch | None:
         """The switch on main in enter-action."""
-        return None if self.function is None else self.ms.switch_in(self.function)
+        return None if self.function is None else self.moveset.switch_in(self.function)
 
     @cached_property
     def _walker(self) -> Walker:
@@ -155,10 +155,10 @@ class Enter:
         if self.switch is None:
             return out
         for index, label in enumerate(self.switch.targets):
-            call = self.ms.case_call(label)
+            call = self.moveset.case_call(label)
             if call is None or call.target not in self.translators:
                 continue
-            switch = self.ms.switch_in(call.target)
+            switch = self.moveset.switch_in(call.target)
             if switch is None:
                 continue
             main = index + self.switch.first
@@ -171,9 +171,9 @@ class Chain:
     """The successor graph of one em overlay."""
 
     def __init__(self, moveset: Moveset, species: int | None = None) -> None:
-        self.ms, self.code = moveset, moveset.code
+        self.moveset, self.code = moveset, moveset.code
         self.species = moveset.ovl.species if species is None else species
-        self.cells = {} if self.species is None else {a.ENTITY.SPECIES: self.species}
+        self.cells = {} if self.species is None else {addresses.ENTITY.SPECIES: self.species}
         self.enter = Enter(moveset, self.cells)
 
     @cached_property
@@ -183,7 +183,9 @@ class Chain:
         found = {
             code.function(call.site).start
             for call in code.calls
-            if call.target in ACT_SETS or call.target == a.ENTER_ACTION or call.slot == ENTER_SLOT
+            if call.target in ACT_SETS
+            or call.target == addresses.ENTER_ACTION
+            or call.slot == ENTER_SLOT
         }
         tails = [
             (code.function(call.site).start, code.function(call.target).start)
@@ -204,8 +206,8 @@ class Chain:
 
     @cached_property
     def walker(self) -> Walker:
-        names = dict(PREDICATES) | LOCAL_PREDICATES.get(self.ms.ovl.species or -1, {})
-        watch = dict.fromkeys(ACT_SETS, "act_set") | {a.ENTER_ACTION: "enter"}
+        names = dict(PREDICATES) | LOCAL_PREDICATES.get(self.moveset.ovl.species or -1, {})
+        watch = dict.fromkeys(ACT_SETS, "act_set") | {addresses.ENTER_ACTION: "enter"}
         return Walker(
             self.code,
             watch,
@@ -232,7 +234,7 @@ class Chain:
     def pairs(self) -> dict[Pair, Link]:
         """Every pair with a handler; `next` is empty when the handler never hands off."""
         out = {}
-        for key, pair in sorted(self.ms.pairs.items()):
+        for key, pair in sorted(self.moveset.pairs.items()):
             if pair.handler is None:
                 continue
             sites: list[Site] = []
@@ -244,7 +246,7 @@ class Chain:
     @cached_property
     def brain(self) -> dict[int, tuple[Edge, ...]]:
         """Enter calls in functions that are neither handlers, translators nor enter-action."""
-        handlers = {pair.handler for pair in self.ms.pairs.values()}
+        handlers = {pair.handler for pair in self.moveset.pairs.values()}
         skip = handlers | self.enter.translators | self.enter.functions
         found = {
             function_start: self.edges(self.walker.run(function_start))
@@ -257,7 +259,7 @@ class Chain:
         out: dict[Pair, list[Pair]] = {}
         for key, link in self.pairs.items():
             for edge in link.next:
-                for target in edge.to:
+                for target in edge.targets:
                     if key not in out.setdefault(target, []):
                         out[target].append(key)
         return {pair: sorted(sources) for pair, sources in out.items()}

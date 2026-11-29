@@ -133,7 +133,7 @@ def test_clip_round_trip(curves: ModuleType) -> None:
         ('j01 "neck"', "rotation_euler", 0),
         ('j01 "neck"', "mhfu_ch_200", 0),
     ]
-    assert found[0].co[:, 1].tolist() == [0.0, 20.0]
+    assert found[0].coords[:, 1].tolist() == [0.0, 20.0]
     joints = {bone: joint for joint, bone in enumerate(BONES)}
     assert curves.to_clip(found, joints, BIND, 1, 3.5, base=built_clip) == built_clip
     fresh = curves.to_clip(found, joints, BIND, 1, 3.5)

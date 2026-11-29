@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import hitbox
-from ..em import abi, attacks, effects, intel
-from ..em import census as cs
+from ..em import abi, attacks, census, effects, intel
 from ..files import EM_SPECIES, Extracted
 from ..mips import Code
 from ..overlay import Overlay
@@ -135,7 +134,7 @@ def run_effects(args: argparse.Namespace) -> int:
         )
         by_fn: dict[int, list[effects.Spawn]] = defaultdict(list)
         for x in named:
-            by_fn[x.fn].append(x)
+            by_fn[x.function].append(x)
         for handler, rows in sorted(by_fn.items()):
             seen = sorted({(row.id, _arg(row.bone), _arg(row.frame)) for row in rows})
             recipes = " ".join(
@@ -156,7 +155,7 @@ def run_attacks(args: argparse.Namespace) -> int:
             ids = [] if spawner_info is None else spawner_info.ids
             print(
                 f"em{species_id:02d} "
-                f"{'-' if spawner_info is None else f'0x{spawner_info.fn:08X}':10s} "
+                f"{'-' if spawner_info is None else f'0x{spawner_info.function:08X}':10s} "
                 f"{0 if spawner_info is None else len(spawner_info.sites):3d} site(s) "
                 f"{0 if spawner_info is None else spawner_info.literal:3d} literal  "
                 f"ids {ids[0] if ids else '-'}..{ids[-1] if ids else '-'}  "
@@ -167,12 +166,12 @@ def run_attacks(args: argparse.Namespace) -> int:
             print(f"em{species_id:02d}  no attack spawner\n")
             continue
         print(
-            f"em{species_id:02d}  spawner 0x{spawner_info.fn:08X}: {len(spawner_info.sites)} "
+            f"em{species_id:02d}  spawner 0x{spawner_info.function:08X}: {len(spawner_info.sites)} "
             f"site(s), {spawner_info.literal} "
             f"literal; table {records} records -> {attacks.fit(spawner_info, table)}"
         )
         for x in attacks.extras(code, spawner_info):
-            print(f"  extra 0x{x.fn:08X}: {len(x.sites)} site(s), ids {x.ids or '-'}")
+            print(f"  extra 0x{x.function:08X}: {len(x.sites)} site(s), ids {x.ids or '-'}")
         for handler, ids in attacks.by_handler(code).items():
             print(
                 f"  fn 0x{handler:08X}  "
@@ -208,7 +207,7 @@ def run_abi(args: argparse.Namespace) -> int:
                 slot for slot, pointer in enumerate(owner.vtable.slots) if engine.in_em(pointer)
             ]
             print(
-                f"0x{owner.vtable.va:08X} {f'em{species_id:02d}':>7s} {owner.pointers:4d} "
+                f"0x{owner.vtable.address:08X} {f'em{species_id:02d}':>7s} {owner.pointers:4d} "
                 f"{owner.score:6.0%} "
                 f"{owner.second:6.0%}   {','.join(map(str, over))}"
             )
@@ -281,7 +280,7 @@ def _inventory(game: Extracted, em_only: bool) -> int:
 
 
 def run_census(args: argparse.Namespace) -> int:
-    census_data, why = cs.load(args.log, args.since)
+    census_data, why = census.load(args.log, args.since)
     if census_data is None:
         raise FileNotFoundError(why)
     print(
@@ -304,13 +303,13 @@ def run_census(args: argparse.Namespace) -> int:
     return 0
 
 
-def _census_row(census_data: cs.Census, pair: cs.Pair) -> str:
-    measure = cs.measured(census_data, pair)
+def _census_row(census_data: census.Census, pair: census.Pair) -> str:
+    measure = census.measured(census_data, pair)
     move = "?" if measure["move_per_tick"] is None else f"{measure['move_per_tick']:.0f}"
     dwell = f"{measure['dwell_ticks']:.1f}" if measure["entered"] else "-"
     return (
         f"{str(pair):8s} {dwell:>6s} {measure['entered']:4d} {move:>6s}  "
-        f"{cs.verdict(census_data, pair)}  a1 {measure['a1']}"
+        f"{census.verdict(census_data, pair)}  a1 {measure['a1']}"
     )
 
 
@@ -318,7 +317,7 @@ def run_intel(args: argparse.Namespace) -> int:
     todo = list(EM_SPECIES) if args.all or not args.species else args.species
     measured, reason = None, "no census log given (--log)"
     if args.log is not None:
-        census_data, reason = cs.load(args.log, args.since)
+        census_data, reason = census.load(args.log, args.since)
         measured = (
             None if census_data is None else intel.Measured(census_data, args.log, args.since)
         )

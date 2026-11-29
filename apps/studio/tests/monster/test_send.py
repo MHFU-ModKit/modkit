@@ -45,7 +45,9 @@ def f32(value: float) -> str:
 
 def radius(send_workspace: MonsterWorkspace, value: float) -> None:
     assert send_workspace.doc is not None
-    send_workspace.doc.edit(lambda m: setattr(m.hurtboxes[0], "radius", value))
+    send_workspace.doc.edit(
+        lambda port_manifest: setattr(port_manifest.hurtboxes[0], "radius", value)
+    )
 
 
 def test_send_copies_the_module_and_the_library(

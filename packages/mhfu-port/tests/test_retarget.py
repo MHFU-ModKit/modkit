@@ -41,7 +41,7 @@ def test_depth_of():
 @pytest.mark.parametrize(("model", "matched", "hip"), [(5248, 46, 1), (5339, 36, 2)])
 def test_donor(data, model, matched, hip):
     """Onto the Tigrex, whose hip is joint 2."""
-    host = Skeleton.from_bytes(Pac.from_bytes(data.fu.read(files.monster_pac(75))).entries[0])
+    host = Skeleton.from_bytes(Pac.from_bytes(data.mhfu.read(files.monster_pac(75))).entries[0])
     donor = Skeleton.from_bytes(Pac.from_bytes(data.p3rd.read(model)).entries[0])
     matching = retarget.match(donor, host)
     bones = [bone for bone in matching.values() if bone is not None]

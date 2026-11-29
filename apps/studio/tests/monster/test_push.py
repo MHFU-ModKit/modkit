@@ -9,17 +9,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
 from mhfu.memory import Memory
 from mhfu.writes import Plan
-from mhfu_studio.monster import push
-from mhfu_studio.monster import runtime as RT
+from mhfu_studio.monster import push, runtime
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
 
-REC = a.HIT_VOLUME.step
+REC = addresses.HIT_VOLUME.step
 
 
 @dataclass
@@ -72,7 +71,7 @@ def push_workspace(
 def game(push_workspace: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch) -> Game:
     """The fake game `push.attach` hands over, never a real PPSSPP."""
     port_manifest, host, _ = push_workspace._module()
-    fake_game = Game(memory(RT.plan(port_manifest, host)))
+    fake_game = Game(memory(runtime.plan(port_manifest, host)))
 
     @contextmanager
     def attach() -> Iterator[tuple[Any, str]]:
@@ -89,7 +88,7 @@ def test_push(push_workspace: MonsterWorkspace, game: Game) -> None:
     assert push_workspace.message.endswith("read back matches")
     assert (
         game.mem.read(0x1000, 2 * REC)
-        == RT.plan(*push_workspace._module()[:2]).writes[0].data[: 2 * REC]
+        == runtime.plan(*push_workspace._module()[:2]).writes[0].data[: 2 * REC]
     )
 
 
@@ -140,5 +139,5 @@ def test_stick_differs(push_workspace: MonsterWorkspace, tmp_path: Path) -> None
     assert "t_hit.lua (id 0badf00d) puts its own tables back" in push.stick_differs(
         port_manifest, tmp_path
     )
-    (tmp_path / "t_hit.lua").write_text(f'    id = "{RT.content_id(port_manifest)}",\n')
+    (tmp_path / "t_hit.lua").write_text(f'    id = "{runtime.content_id(port_manifest)}",\n')
     assert push.stick_differs(port_manifest, tmp_path) == ""

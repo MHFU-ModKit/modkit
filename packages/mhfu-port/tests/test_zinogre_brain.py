@@ -42,10 +42,10 @@ def zinogre(data: Data) -> SimpleNamespace:
     charge_table, said = charge.table(port_manifest, data)
     return SimpleNamespace(
         donor=p3.lift(data.p3rd, port_manifest.brain.donor, port_manifest.brain.slot),
-        host=build.lift_row(data.fu, 75, 75),
-        overlay=data.fu.species_overlay(75),
-        survey=script_vars.survey(build.lift_row(data.fu, 75, 75), data.fu.species_overlay(75)),
-        m=port_manifest,
+        host=build.lift_row(data.mhfu, 75, 75),
+        overlay=data.mhfu.species_overlay(75),
+        survey=script_vars.survey(build.lift_row(data.mhfu, 75, 75), data.mhfu.species_overlay(75)),
+        manifest=port_manifest,
         derived=derived,
         slots=moves.slots(port_manifest),
         charge=charge_table,
@@ -55,7 +55,7 @@ def zinogre(data: Data) -> SimpleNamespace:
 
 def splice_of(z: SimpleNamespace, port_brain: manifest.Brain):
     named = z.charge.named if z.charge is not None else ()
-    picks, combos = moves.picks(z.m), moves.combo_ids(z.m)
+    picks, combos = moves.picks(z.manifest), moves.combo_ids(z.manifest)
     splice_result = splice.splice(
         z.donor, z.host, port_brain, z.survey, z.slots, z.overlay, named, picks, combos
     )
@@ -67,7 +67,7 @@ def codes(found: Sequence[object]) -> Counter[str]:
 
 
 def test_the_manifest_carries_its_brain(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     port_brain = port_manifest.brain
     assert (
         port_brain.donor,
@@ -85,7 +85,7 @@ def test_the_manifest_carries_its_brain(zinogre):
 
 
 def test_a_donor_pair_plays_the_authored_move_where_it_is_the_donors(zinogre):
-    port_brain = zinogre.m.brain
+    port_brain = zinogre.manifest.brain
     assert port_brain.targets((1, 16)) == ["charge_up"] and port_brain.targets((1, 15)) == [
         "p3_1_15"
     ]
@@ -95,11 +95,11 @@ def test_a_donor_pair_plays_the_authored_move_where_it_is_the_donors(zinogre):
         ["p3_7_29", "dash"],
         ["p3_7_30", "dash"],
     ]
-    assert zinogre.m.moves["dash"].after is None
+    assert zinogre.manifest.moves["dash"].after is None
 
 
 def test_a_wrapper_turns_and_plays_the_move_of_the_pair_it_leads_to(zinogre):
-    port_brain = zinogre.m.brain
+    port_brain = zinogre.manifest.brain
     assert port_brain.targets((7, 23)) == ["p3_7_23", "p3_7_0"] and port_brain.targets((7, 0)) == [
         "p3_7_0"
     ]
@@ -137,7 +137,7 @@ WALKS = {
 
 
 def test_the_walks_play_own_moves_not_the_host_pair_1_0(zinogre):
-    port_brain = zinogre.m.brain
+    port_brain = zinogre.manifest.brain
     assert not [
         key for key in port_brain.pairs if (1, 0) in port_brain.targets(manifest.pair_of(key))
     ]
@@ -165,7 +165,7 @@ them at cursor 54 of the 56 the attack needs. (7, 19)'s are the same moves."""
 
 def test_the_d2_steps_start_where_the_donor_did_and_stop_past_their_attack(zinogre):
     for name, start in LATE_ENDING_STEPS.items():
-        move = zinogre.m.moves[name]
+        move = zinogre.manifest.moves[name]
         (attack,) = move.attacks
         assert (move.start, move.length) == (start, None), name
         assert attack.frame <= attack.end <= move.stop and move.stop > attack.frame, name
@@ -175,14 +175,14 @@ def test_every_derived_window_lies_inside_its_move_s_frames(zinogre, module_text
     _, built = module_text
     made = {
         name: move
-        for name, move in zinogre.m.moves.items()
+        for name, move in zinogre.manifest.moves.items()
         if name.startswith("p3_") and move.played
     }
     assert sum(bool(move.start) for move in made.values()) == 26
     assert sum(bool(move.stop) for move in made.values()) == 44
     assert sum(move.length is not None for move in made.values()) == 2
     for name, move in made.items():
-        frames = built.layout.frames[moves.entry(zinogre.m, name, built.layout)]
+        frames = built.layout.frames[moves.entry(zinogre.manifest, name, built.layout)]
         assert move.start < frames and move.stop <= frames, name
         assert not (move.stop and move.length is not None), name
         for attack in move.attacks:
@@ -199,7 +199,7 @@ def air_clips(port_manifest: manifest.Manifest) -> dict[int, manifest.Clip]:
 
 
 def test_the_jumps_are_lifted_copies_in_entries_nothing_else_holds(zinogre, data):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     air = air_clips(port_manifest)
     assert {source: max(air_clip.lift) for source, air_clip in air.items()} == pytest.approx(
         {225: 644, 209: 300}, rel=0.01
@@ -216,7 +216,7 @@ def test_the_jumps_are_lifted_copies_in_entries_nothing_else_holds(zinogre, data
 
 
 def test_the_air_roll_flies_and_lunges_as_the_donor_does(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     roll = port_manifest.moves["p3_7_22_2"]
     assert (port_manifest.clips[roll.clip].source, roll.length, roll.start) == (225, None, 0)
     assert (roll.stop, roll.steer.walls) == (39, False), "the fall past rest is the landing's"
@@ -228,7 +228,7 @@ def test_the_air_roll_flies_and_lunges_as_the_donor_does(zinogre):
 
 
 def test_the_stamp_waits_16_or_39_frames_and_hops_for_18(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     short, long = port_manifest.moves["p3_7_21"], port_manifest.moves[manifest.own_name((7, 86))]
     assert (short.start, short.stop, long.start, long.stop) == (
         46,
@@ -245,7 +245,7 @@ def test_the_stamp_waits_16_or_39_frames_and_hops_for_18(zinogre):
 def test_a_step_no_test_ended_stops_where_the_walks_cursor_was(zinogre):
     """Clip 25 has 118 frames; the donor leaves it at 60. 30 AI frames stopped it at 54 live,
     the blend having held the cursor."""
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     back = port_manifest.moves["p3_7_33"]
     assert (port_manifest.clips[back.clip].source, back.start, back.stop, back.length) == (
         25,
@@ -256,21 +256,22 @@ def test_a_step_no_test_ended_stops_where_the_walks_cursor_was(zinogre):
 
 
 def test_only_a_loop_is_cut_by_length(zinogre, data):
-    donor_info = builds.donor(zinogre.m, data)
+    donor_info = builds.donor(zinogre.manifest, data)
     cut = [
         name
-        for name, move in zinogre.m.moves.items()
+        for name, move in zinogre.manifest.moves.items()
         if name.startswith("p3_") and move.length is not None
     ]
     assert cut and all(
-        donor_info.clips[zinogre.m.clips[zinogre.m.moves[name].clip].source].loop for name in cut
+        donor_info.clips[zinogre.manifest.clips[zinogre.manifest.moves[name].clip].source].loop
+        for name in cut
     )
 
 
 def test_every_hunter_turn_has_the_donors_rate(zinogre):
     hunters = {
         name: move.steer.rate
-        for name, move in zinogre.m.moves.items()
+        for name, move in zinogre.manifest.moves.items()
         if name.startswith("p3_") and move.steer.turn == "hunter"
     }
     assert hunters and None not in hunters.values()
@@ -283,7 +284,7 @@ def test_every_hunter_turn_has_the_donors_rate(zinogre):
 
 
 def test_the_sidesteps_travel_across_their_window_and_turn_half_way(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     left, right = port_manifest.moves["p3_2_16"], port_manifest.moves["p3_2_17"]
     assert left.travel[-1] == (-257.0, -525.0) and right.travel[-1] == (192.0, -525.0)
     assert left.steer == manifest.Steer(turn="fixed", angle=-180.0, walls=False, window=(40, 160))
@@ -296,7 +297,7 @@ def test_the_built_clips_carry_the_jumps_height_on_joint_0(zinogre, module_text)
     anim = fu.Anim.from_bytes(pac.entries[ANIMATION])
     skeleton = Skeleton.from_bytes(pac.entries[SKELETON])
     for source, peak in {225: 644, 209: 300}.items():
-        air_clip = air_clips(zinogre.m)[source]
+        air_clip = air_clips(zinogre.manifest)[source]
         clip = fk.rig_clip(anim, air_clip.slot, skeleton)
         assert clip is not None
         (height,) = [channel for channel in clip.tracks[0].channels if channel.bit == 0x80]
@@ -323,7 +324,7 @@ HANDS = {
 
 
 def test_the_chains_play_the_donor_s_clips_across_its_hand_overs(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     for head, clips in HANDS.items():
         steps = sequence.chain(port_manifest, head)
         assert [
@@ -337,11 +338,11 @@ def test_the_chains_play_the_donor_s_clips_across_its_hand_overs(zinogre):
 def test_every_hand_over_is_followed_but_to_the_pair_with_no_clip(zinogre):
     (finding,) = [finding for finding in zinogre.derived if finding.code == "P3_OWN_NEXT"]
     assert finding.item == "p3_7_65" and "pair 8,0, which the port does not play" in finding.text
-    assert zinogre.m.moves["p3_7_65"].after is None
+    assert zinogre.manifest.moves["p3_7_65"].after is None
 
 
 def test_equal_tails_are_one_move(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     assert sequence.chain(port_manifest, "p3_7_14")[-3:] == ["p3_7_0", "p3_7_0_2", "p3_7_0_3"]
     assert (
         port_manifest.moves["p3_7_16"].after == "p3_7_14_2" == port_manifest.moves["p3_7_14"].after
@@ -373,7 +374,7 @@ the move each plays."""
 def test_the_pairs_that_share_a_move_derive_the_same_one(zinogre, data):
     """A pair that names its twin's move would derive that very move itself, and the wrappers play
     the moves of twins of the pairs they lead to."""
-    port_brain = zinogre.m.brain
+    port_brain = zinogre.manifest.brain
     twins = {
         key: value
         for key, value in port_brain.pairs.items()
@@ -393,7 +394,7 @@ def test_the_pairs_that_share_a_move_derive_the_same_one(zinogre, data):
 
 
 def test_the_wrappers_play_the_moves_of_the_twins_they_lead_to(zinogre):
-    port_brain = zinogre.m.brain
+    port_brain = zinogre.manifest.brain
     wrappers = {72: 70, 73: 71, 83: 81, 84: 82, 120: 118, 121: 119}
     assert {wrapper: port_brain.targets((7, wrapper)) for wrapper in wrappers} == {
         wrapper: [manifest.own_name((7, wrapper)), manifest.own_name((7, twin))]
@@ -403,7 +404,7 @@ def test_the_wrappers_play_the_moves_of_the_twins_they_lead_to(zinogre):
 
 
 def test_what_fought_the_brain_is_gone(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     assert not [name for name, move in port_manifest.moves.items() if move.claim is not None]
     assert set(port_manifest.behaviour.blocks) == KEPT
     assert not {"flinches", "in_combat"} - set(
@@ -422,7 +423,7 @@ def test_what_fought_the_brain_is_gone(zinogre):
 
 
 def test_zinogre_splices_into_em75(zinogre):
-    splice_result, built = splice_of(zinogre, zinogre.m.brain)
+    splice_result, built = splice_of(zinogre, zinogre.manifest.brain)
     assert not [finding for finding in splice_result.findings if finding.level == "error"], (
         splice_result.findings
     )
@@ -448,7 +449,7 @@ def test_zinogre_splices_into_em75(zinogre):
 def inner_of(arm: ir.Arm) -> ir.Block | None:
     """The random an arm opens with."""
     first = arm.body[0] if arm.body else None
-    return first if isinstance(first, ir.Block) and first.op.name == "random" else None
+    return first if isinstance(first, ir.Block) and first.opcode.name == "random" else None
 
 
 def reached(outer: ir.Block) -> int:
@@ -462,7 +463,7 @@ def reached(outer: ir.Block) -> int:
 
 
 def test_zinogre_splits_reach_every_donor_arm(zinogre):
-    splice_result, built = splice_of(zinogre, zinogre.m.brain)
+    splice_result, built = splice_of(zinogre, zinogre.manifest.brain)
     nodes = [
         node
         for insert in splice_result.edits.inserts.values()
@@ -476,7 +477,9 @@ def test_zinogre_splits_reach_every_donor_arm(zinogre):
     outers = [
         node
         for node in nodes
-        if isinstance(node, ir.Block) and node.op.name == "random" and any(map(inner_of, node.arms))
+        if isinstance(node, ir.Block)
+        and node.opcode.name == "random"
+        and any(map(inner_of, node.arms))
     ]
     live = sorted(
         int(finding.text.split()[2])
@@ -494,30 +497,30 @@ def queries(built: build.Built) -> Counter[int]:
         node.args["arg"]
         for routine in built.program.routines()
         for node in ir.walk(routine.body)
-        if isinstance(node, ir.Block) and node.op.name == "switch_query"
+        if isinstance(node, ir.Block) and node.opcode.name == "switch_query"
     )
 
 
 def test_zinogre_keeps_the_charge_queries(zinogre):
-    _, built = splice_of(zinogre, zinogre.m.brain)
+    _, built = splice_of(zinogre, zinogre.manifest.brain)
     got = queries(built)
     assert set(got) == {0, 6} and got[0] > 100 and got[6] > 70
 
 
 def test_zinogre_reads_tired_from_gauge_a(zinogre):
-    _, built = splice_of(zinogre, zinogre.m.brain)
+    _, built = splice_of(zinogre, zinogre.manifest.brain)
     tests = [
         node
         for routine in built.program.routines()
         for node in ir.walk(routine.body)
         if isinstance(node, ir.Block)
     ]
-    assert any(node.op.name == "if_gauge_a_low" for node in tests)
-    assert not any(node.op.name in ("if_tired", "if_stamina_low") for node in tests)
+    assert any(node.opcode.name == "if_gauge_a_low" for node in tests)
+    assert not any(node.opcode.name in ("if_tired", "if_stamina_low") for node in tests)
 
 
 def test_zinogre_walks_enter_their_own_moves(zinogre):
-    splice_result, _ = splice_of(zinogre, zinogre.m.brain)
+    splice_result, _ = splice_of(zinogre, zinogre.manifest.brain)
     for pair, name in WALKS.items():
         assert splice_result.uses[pair, name] > 0 and not [
             target
@@ -537,20 +540,20 @@ def test_zinogre_walks_enter_their_own_moves(zinogre):
     pairs = {
         (node.args["main"], node.args["sub"])
         for node in nodes
-        if isinstance(node, ir.Insn) and node.op.name == "enter"
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     }
     assert (1, 0) not in pairs and set(WALKS.values()) <= set(splice_result.slots)
 
 
 def test_zinogre_enters_its_own_moves(zinogre):
-    splice_result, built = splice_of(zinogre, zinogre.m.brain)
+    splice_result, built = splice_of(zinogre, zinogre.manifest.brain)
     own_enters = {
         node.args["sub"]
         for routine in built.program.routines()
         for node in ir.walk(routine.body)
-        if isinstance(node, ir.Insn) and node.op.name == "enter" and node.args["main"] == OWN
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter" and node.args["main"] == OWN
     }
-    ids = set(moves.combo_ids(zinogre.m).values())
+    ids = set(moves.combo_ids(zinogre.manifest).values())
     assert own_enters & ids, "the wrappers enter combos"
     assert own_enters - ids <= {
         zinogre.slots[target] for _, target in splice_result.uses if isinstance(target, str)
@@ -564,7 +567,7 @@ def test_zinogre_enters_its_own_moves(zinogre):
 
 
 def test_zinogre_without_the_charge_helper_is_never_charged(zinogre):
-    plain = copy.deepcopy(zinogre.m.brain)
+    plain = copy.deepcopy(zinogre.manifest.brain)
     plain.charge = False
     splice_result, built = splice_of(zinogre, plain)
     assert built.ok and not queries(built)
@@ -587,9 +590,9 @@ def expanded(brain_: p3.Brain, nodes: Sequence[p3.Node]) -> list[tuple[int, int]
     """The pairs a routine enters, with each call replaced by its routine's."""
     out: list[tuple[int, int]] = []
     for node in p3.walk(nodes):
-        if isinstance(node, p3.Insn) and node.op.name == "enter":
+        if isinstance(node, p3.Insn) and node.opcode.name == "enter":
             out.append((node.args["main"], node.args["sub"]))
-        elif isinstance(node, p3.Insn) and node.op.name == "call":
+        elif isinstance(node, p3.Insn) and node.opcode.name == "call":
             name = brain_.entry(p3ops.CALL, node.args["routine"])
             assert name is not None
             out += expanded(brain_, brain_.routines[name].body)
@@ -599,15 +602,15 @@ def expanded(brain_: p3.Brain, nodes: Sequence[p3.Node]) -> list[tuple[int, int]
 def enters_of(z: SimpleNamespace, targets: Sequence[manifest.Target]) -> list[tuple[int, int]]:
     """The enters a pair's targets come to: a host pair as it is, an own move by its slot, a
     picker one a variant, or one of the combo of the variant and the own move that follows it."""
-    ids = moves.combo_ids(z.m)
+    ids = moves.combo_ids(z.manifest)
     out: list[tuple[int, int]] = []
     index = 0
     while index < len(targets):
         target = targets[index]
         if isinstance(target, tuple):
             out.append(target)
-        elif z.m.moves[target].picker:
-            variants = [variant for _, _, variant in z.m.moves[target].pick]
+        elif z.manifest.moves[target].picker:
+            variants = [variant for _, _, variant in z.manifest.moves[target].pick]
             then = targets[index + 1] if index + 1 < len(targets) else None
             if isinstance(then, str) and all((variant, then) in ids for variant in variants):
                 out += [(OWN, ids[variant, then]) for variant in variants]
@@ -621,7 +624,7 @@ def enters_of(z: SimpleNamespace, targets: Sequence[manifest.Target]) -> list[tu
 
 
 def test_zinogre_turns_then_moves(zinogre):
-    port_brain = zinogre.m.brain
+    port_brain = zinogre.manifest.brain
     splice_result, _ = splice_of(zinogre, port_brain)
     turned = [
         manifest.pair_of(key)
@@ -629,12 +632,12 @@ def test_zinogre_turns_then_moves(zinogre):
         if len(port_brain.targets(manifest.pair_of(key))) == 2
     ]
     assert len(turned) == 38
-    shared = {variant for _, _, variant in zinogre.m.moves["p3_7_23"].pick}
+    shared = {variant for _, _, variant in zinogre.manifest.moves["p3_7_23"].pick}
     assert len(shared) == 4 and shared <= set(zinogre.slots)
     for pair in turned:
         picker, move = port_brain.targets(pair)
-        assert picker == manifest.own_name(pair) and zinogre.m.moves[picker].picker
-        assert {variant for _, _, variant in zinogre.m.moves[picker].pick} == shared
+        assert picker == manifest.own_name(pair) and zinogre.manifest.moves[picker].picker
+        assert {variant for _, _, variant in zinogre.manifest.moves[picker].pick} == shared
         assert splice_result.uses[pair, move] > 0 and splice_result.uses[pair, move] % 4 == 0
         assert {splice_result.uses[pair, variant] for variant in shared} == {
             splice_result.uses[pair, move] // 4
@@ -643,7 +646,7 @@ def test_zinogre_turns_then_moves(zinogre):
         got = Counter(
             (node.args["main"], node.args["sub"])
             for node in ir.walk(splice_result.edits.routines[label])
-            if isinstance(node, ir.Insn) and node.op.name == "enter"
+            if isinstance(node, ir.Insn) and node.opcode.name == "enter"
         )
         want: Counter[tuple[int, int]] = Counter()
         for pair in expanded(zinogre.donor, zinogre.donor.routines[name].body):
@@ -653,7 +656,7 @@ def test_zinogre_turns_then_moves(zinogre):
 
 
 def test_the_turns_in_place_aim_along_the_curves_of_90_and_180_degrees(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     names = [f"p3_2_26_a{index}" for index in range(4)]
     assert [port_manifest.moves["p3_2_26"].pick[index][2] for index in range(4)] == names
     assert [port_manifest.clips[port_manifest.moves[name].clip].source for name in names] == [
@@ -687,7 +690,7 @@ def test_the_turns_in_place_aim_along_the_curves_of_90_and_180_degrees(zinogre):
 
 
 def test_the_wrappers_share_four_variants_that_stop_where_the_donor_hands_over(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     arcs = [(low, high) for low, high, _ in port_manifest.moves["p3_7_23"].pick]
     assert arcs == [(0, 85), (86, 127), (128, 170), (171, 255)]
     first = [variant for _, _, variant in port_manifest.moves["p3_7_23"].pick]
@@ -722,7 +725,7 @@ def test_the_wrappers_share_four_variants_that_stop_where_the_donor_hands_over(z
 
 
 def test_the_spliced_wrapper_branches_on_the_arc_and_enters_a_combo_of_each_variant(zinogre):
-    port_manifest = zinogre.m
+    port_manifest = zinogre.manifest
     _, built = splice_of(zinogre, port_manifest.brain)
     text = "\n".join(routines(built))
     ids = [moves.combo_id(port_manifest, f"p3_7_23_a{index}", "p3_7_0") for index in range(4)]
@@ -739,8 +742,8 @@ def test_the_spliced_wrapper_branches_on_the_arc_and_enters_a_combo_of_each_vari
 
 def test_the_module_the_check_and_the_ids_agree_on_the_variants_and_combos(zinogre, module_text):
     text, built = module_text
-    port_manifest = zinogre.m
-    assert not moves.problems(port_manifest, built.layout, moves.records(Data.find().fu, 75))
+    port_manifest = zinogre.manifest
+    assert not moves.problems(port_manifest, built.layout, moves.records(Data.find().mhfu, 75))
     slotted = moves.slots(port_manifest)
     assert len(slotted) == 137 and "p3_7_23" not in slotted and "p3_7_23_a0" in slotted
     assert "    p3_7_23 = " not in text and "    p3_7_23_a0 = " in text
@@ -759,11 +762,11 @@ def test_the_module_the_check_and_the_ids_agree_on_the_variants_and_combos(zinog
 
 
 def test_zinogre_brain_file_round_trip(zinogre, data, tmp_path):
-    splice_result, built = splice_of(zinogre, zinogre.m.brain)
+    splice_result, built = splice_of(zinogre, zinogre.manifest.brain)
     brain_file = brainfile.new(75)
     brain_file.put(splice_result.edits)
     path = brainfile.save(brain_file, tmp_path / "em75.toml")
-    again = build.compile(brainfile.load(path), data.fu, 75, lift=zinogre.host)
+    again = build.compile(brainfile.load(path), data.mhfu, 75, lift=zinogre.host)
     assert again.id == built.id
 
 
@@ -788,7 +791,7 @@ def test_the_charge_table(zinogre):
 
 
 def test_the_fatigue_table(zinogre, data):
-    fat, found = fatigue.table(zinogre.m, data)
+    fat, found = fatigue.table(zinogre.manifest, data)
     assert fat is not None and not [finding for finding in found if finding.level == "error"]
     assert fat.pairs[4, 16] == 200 and {"p3_7_12", "p3_7_94", "p3_7_85"} <= set(fat.own)
 
@@ -796,7 +799,7 @@ def test_the_fatigue_table(zinogre, data):
 @pytest.fixture(scope="module")
 def module_text(zinogre, data, tmp_path_factory):
     where = tmp_path_factory.mktemp("zinogre")
-    port_manifest = zinogre.m  # built as the CLI does: after its own moves are derived
+    port_manifest = zinogre.manifest  # built as the CLI does: after its own moves are derived
     built = build_port(port_manifest, data)
     modules(port_manifest, built, where, data)
     return (where / moves.module_name(port_manifest)).read_text(), built
@@ -818,20 +821,20 @@ def test_the_moves_module_carries_fatigue_and_charge(module_text):
 def test_the_own_moves_fit_the_framework(zinogre, module_text):
     """The slots and the pools the registry holds: sharing equal runs is what fits the port."""
     _, built = module_text
-    names = [name for name, move in zinogre.m.moves.items() if move.played]
-    held = moves.pools(zinogre.m, built.layout)
-    assert len(names) == 137 and len(moves.combos(zinogre.m)) == 88
+    names = [name for name, move in zinogre.manifest.moves.items() if move.played]
+    held = moves.pools(zinogre.manifest, built.layout)
+    assert len(names) == 137 and len(moves.combos(zinogre.manifest)) == 88
     assert (len(held.keys), len(held.samples), len(held.turns), len(held.lunges)) == (
         4711,
         1447,
         322,
         10,
     )
-    assert not moves.problems(zinogre.m, built.layout, moves.records(Data.find().fu, 75))
+    assert not moves.problems(zinogre.manifest, built.layout, moves.records(Data.find().mhfu, 75))
 
 
 def test_the_cli_splices_the_port(data, capsys):
-    args = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    args = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["splice", str(PORT), *args]) == 0
     out = capsys.readouterr().out
     assert "routines added" in out and "worst run" in out

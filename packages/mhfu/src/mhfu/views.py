@@ -5,10 +5,10 @@ declared here with a type the table disagrees with fails at import.
 
     class Entity(View):
         struct = addresses.ENTITY
-        hp = u16(addresses.ENTITY.HP)
+        health = u16(addresses.ENTITY.HP)
         position = vec3(addresses.ENTITY.POSITION)
 
-    Entity(mem, base).hp          # reads; assigning writes
+    Entity(mem, base).health          # reads; assigning writes
 
 A view with no `struct` reads absolute addresses (`u8(addresses.SCREEN_STATE)`) at base 0.
 """

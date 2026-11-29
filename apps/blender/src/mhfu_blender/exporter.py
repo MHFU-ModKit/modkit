@@ -76,7 +76,7 @@ def export(context: Any, owner: Any) -> tuple[Model, write.Written]:
 
 def joints(owner: Any, model: Model) -> curves.Floats:
     """Each joint's bind position, from its bone's rest head; the bones must be the model's."""
-    joint_count = model.rig.n
+    joint_count = model.rig.joint_count
     by_joint: dict[int, Any] = {}
     for bone in owner.data.bones:
         if stored.JOINT not in bone:

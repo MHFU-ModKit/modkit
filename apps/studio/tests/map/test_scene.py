@@ -18,7 +18,7 @@ from mhfu_studio.map.core.scene import (
     open_stage,
     weld_components,
 )
-from mhfu_studio.stage import collision as C
+from mhfu_studio.stage import collision
 from mhfu_studio.stage.file import TERRAIN, StageFile
 from mhp_formats.fu.stage import Stage
 
@@ -62,7 +62,7 @@ def test_synthetic(scene: MapScene, synth: SimpleNamespace):
     assert [group.key for group in scene.groups] == [(0, 0), (0, 1), (0, 2), (0, 3), (2, 0)]
     floor, crates, far, plain = scene.terrain
     assert floor.texture == 0 and crates.texture == 1 and plain.untextured and plain.texture is None
-    assert crates.n_components == 2 and floor.n_components == 1
+    assert crates.component_count == 2 and floor.component_count == 1
     assert far.backdrop and far.untextured and not floor.backdrop and not crates.backdrop
     assert crates.budget.triangles == 144 and len(crates.prims) == 12
     assert crates.free_prims().tolist() == []
@@ -102,12 +102,14 @@ def test_collision_plan(scene: MapScene, tmp_path: Path):
         {"op": "collision", "group": None, "chunk": 1, "tris": [1], "delete": True},
         {"op": "collision", "group": None, "solid_box": [100, 0, 100, 300, 200, 300]},
     ]
-    scene.replace_collision(C.plan(scene.file, ops, tmp_path))
+    scene.replace_collision(collision.plan(scene.file, ops, tmp_path))
     walls, ground = scene.collision
     assert (
-        not ground.alive[1] and ground.n_shipped == 4 and ground.n_alive == ground.n_triangles - 1
+        not ground.alive[1]
+        and ground.shipped_count == 4
+        and ground.alive_count == ground.triangle_count - 1
     )
-    assert walls.n_triangles + ground.n_triangles == 6 + 12
+    assert walls.triangle_count + ground.triangle_count == 6 + 12
     scene.replace_collision(None)
     assert scene.chunk(1).alive.all()
 
@@ -142,13 +144,13 @@ def test_camp(camp: MapScene):
     terrain = camp.terrain
     assert len(terrain) == 13 and len(camp.props) == 7
     assert (
-        sum(group.n_vertices for group in terrain) == 16502
-        and sum(group.n_faces for group in terrain) == 12597
+        sum(group.vertex_count for group in terrain) == 16502
+        and sum(group.face_count for group in terrain) == 12597
     )
     assert sum(group.budget.triangles for group in terrain) == 12597
     assert camp.fog_rgba == (170, 204, 255, 255) and camp.name == "Snowy base camp"
     assert camp.sub_sizes[:2] == [263104, 123472]
-    assert [camp.group(0, group_number).n_components for group_number in (11, 9, 10)] == [
+    assert [camp.group(0, group_number).component_count for group_number in (11, 9, 10)] == [
         186,
         158,
         569,
@@ -180,7 +182,7 @@ def test_camp(camp: MapScene):
 
 
 def test_camp_collision(camp: MapScene):
-    assert [chunk.n_triangles for chunk in camp.collision] == [254, 503]
+    assert [chunk.triangle_count for chunk in camp.collision] == [254, 503]
     floor = camp.floor
     assert floor is not None and (floor.klass == FLOOR).sum() == 495
     assert (floor.grid, floor.cell, floor.origin) == ((40, 40), (501, 501), (0, 0))
@@ -199,7 +201,7 @@ def test_mesh_and_collision_share_a_frame(camp: MapScene):
     diffs = [
         abs(height - y)
         for x, y, z in fourth_group.positions[
-            rng.choice(fourth_group.n_vertices, 50, replace=False)
+            rng.choice(fourth_group.vertex_count, 50, replace=False)
         ]
         if (height := camp.floor_height(float(x), float(z))) is not None
     ]
@@ -226,7 +228,9 @@ def test_camp_overlay(camp: MapScene):
 
 def test_other_stages(shipped: Extracted):
     village = open_stage(shipped, 139)
-    assert len(village.terrain) == 79 and sum(group.n_faces for group in village.terrain) == 11251
+    assert (
+        len(village.terrain) == 79 and sum(group.face_count for group in village.terrain) == 11251
+    )
     assert len(village.props) == 27 and len(village.textures) == 42 and not village.exits
     assert village.floor is not None and (village.floor.klass == FLOOR).sum() == 558
     stage_2 = open_stage(shipped, 2)
@@ -268,7 +272,9 @@ def test_added_triangles_follow_the_shipped(shipped: Extracted, tmp_path: Path):
     add = [[[0, 0, 0], [0, 500, 0], [500, 500, 0]]]
     scene = open_stage(shipped, 98)
     scene.replace_collision(
-        C.plan(scene.file, [{"op": "collision", "group": None, "chunk": 0, "add": add}], tmp_path)
+        collision.plan(
+            scene.file, [{"op": "collision", "group": None, "chunk": 0, "add": add}], tmp_path
+        )
     )
     walls = scene.chunk(0)
-    assert (walls.n_triangles, walls.n_shipped) == (255, 254) and walls.klass[254] == WALL
+    assert (walls.triangle_count, walls.shipped_count) == (255, 254) and walls.klass[254] == WALL

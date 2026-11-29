@@ -13,9 +13,8 @@ from typing import TYPE_CHECKING
 
 from ppsspp_debug import Client
 
-from .. import addresses as a
-from .. import files
-from .. import stage as S
+from .. import addresses, files
+from .. import stage as mhfu_stage
 from ..memory import Live, Memory
 from ..structs import Entity
 
@@ -67,7 +66,7 @@ def register(sub: Subparsers) -> None:
 def ids(args: argparse.Namespace) -> int:
     game = files.Extracted.find(args.data)
     rows = defaultdict(list)
-    for row, stages in enumerate(S.read_map_table(game)):
+    for row, stages in enumerate(mhfu_stage.read_map_table(game)):
         for stage in stages:
             rows[stage].append(row)
     print("stage     overlay      name           pac         map rows")
@@ -80,13 +79,16 @@ def ids(args: argparse.Namespace) -> int:
         )
     for variant in files.STAGE_VARIANTS:
         pac = f"file_{files.stage_variant_pac(variant):05d}"
-        print(f"{S.variant_name(variant)}  -            -              {pac:<11} (lobby variant)")
+        print(
+            f"{mhfu_stage.variant_name(variant)}  -            -"
+            f"              {pac:<11} (lobby variant)"
+        )
     print(f"\n{len(files.STAGES)} overlays, {len(files.STAGE_PACS)} PACs")
     return 0
 
 
 def maps(args: argparse.Namespace) -> int:
-    for row, stages in enumerate(S.read_map_table(files.Extracted.find(args.data))):
+    for row, stages in enumerate(mhfu_stage.read_map_table(files.Extracted.find(args.data))):
         if stages:
             areas = " ".join(f"st{stage:03d}" for stage in stages)
             print(f"row {row:2d} n={len(stages):<2d} entry=st{stages[0]:03d}  areas: {areas}")
@@ -95,8 +97,8 @@ def maps(args: argparse.Namespace) -> int:
 
 def exits(args: argparse.Namespace) -> int:
     game = files.Extracted.find(args.data)
-    table = S.read_map_table(game)
-    links = {stage: S.StageOverlay.read(game, stage).exits() for stage in files.STAGES}
+    table = mhfu_stage.read_map_table(game)
+    links = {stage: mhfu_stage.StageOverlay.read(game, stage).exits() for stage in files.STAGES}
     edges = {
         (stage, stage_exit.target)
         for stage, stage_exits in links.items()
@@ -109,7 +111,7 @@ def exits(args: argparse.Namespace) -> int:
             continue
         print(f"st{stage:03d}  stage{stage:03d}.ovl")
         for stage_exit in links[stage]:
-            fault = S.exit_fault(stage, stage_exit.target, table) if args.check else ""
+            fault = mhfu_stage.exit_fault(stage, stage_exit.target, table) if args.check else ""
             note = f"   !! {fault}" if fault else ""
             flagged += bool(note)
             trigger_x, trigger_y, trigger_z = stage_exit.trigger
@@ -140,7 +142,7 @@ def exits(args: argparse.Namespace) -> int:
 def surfaces(args: argparse.Namespace) -> int:
     game = files.Extracted.find(args.data)
     if args.stage is not None:
-        overlay = S.StageOverlay.read(game, args.stage)
+        overlay = mhfu_stage.StageOverlay.read(game, args.stage)
         if not overlay.params:
             print(f"st{args.stage:03d}  {overlay.name} has no parameter object")
             return 1
@@ -154,7 +156,7 @@ def surfaces(args: argparse.Namespace) -> int:
         return 0
     census: dict[int, set[int]] = defaultdict(set)
     for stage in files.STAGES:
-        for mask in S.StageOverlay.read(game, stage).surface_table() or []:
+        for mask in mhfu_stage.StageOverlay.read(game, stage).surface_table() or []:
             census[mask].add(stage)
     print("mask    stages")
     for mask in sorted(census):
@@ -175,15 +177,15 @@ def _row_areas(args: argparse.Namespace, row: int) -> tuple[int, ...]:
         game = files.Extracted.find(args.data)
     except FileNotFoundError:
         return ()
-    table = S.read_map_table(game)
+    table = mhfu_stage.read_map_table(game)
     return table[row][1:] if 0 <= row < len(table) else ()
 
 
 def _where(mem: Memory) -> tuple[int, int, tuple[float, float, float]]:
     """The stage, the map row and the hunter's position, printed."""
-    mgr = S.map_manager(mem)
+    mgr = mhfu_stage.map_manager(mem)
     stage, row = mgr.stage, mgr.row
-    pos = Entity(mem, a.PLAYER_ENTITY).position
+    pos = Entity(mem, addresses.PLAYER_ENTITY).position
     x, y, z = pos
     print(f"stage st{stage:03d} (row {row}), hunter ({x:.0f}, {y:.0f}, {z:.0f})")
     return stage, row, pos
@@ -193,15 +195,15 @@ def spots(args: argparse.Namespace) -> int:
     with _connect(args) as client:
         mem = Live(client)
         stage, row, (hunter_x, _, hunter_z) = _where(mem)
-        resident = S.resident_files(mem)
+        resident = mhfu_stage.resident_files(mem)
         listing = ", ".join(
             f"{file_id}@{entry.data:08X}" for file_id, entry in sorted(resident.items())
         )
         print(f"\nresident files ({len(resident)}): {listing}")
         pac = resident.get(files.stage_pac(stage)) if stage in files.STAGES[1:] else None
         print(f"  this stage's PAC is {f'at 0x{pac.data:08X}' if pac else 'NOT resident'}")
-        here = mem.u32(a.GATHER_SPOT_CURRENT)
-        table = S.find_spots(S.snapshot(mem))
+        here = mem.u32(addresses.GATHER_SPOT_CURRENT)
+        table = mhfu_stage.find_spots(mhfu_stage.snapshot(mem))
     if not table:
         print("\nno gathering-spot table found")
         return 1
@@ -219,7 +221,7 @@ def spots(args: argparse.Namespace) -> int:
         mark = "   <- the hunter is here" if spot.base == here else ""
         print(
             f"  {spot.base:08X} {spot.id:3d}  {area:<6} {spot.tool:4d} "
-            f"{spot.uses:2d}/{spot.uses_m:<2d}  "
+            f"{spot.uses:2d}/{spot.second_uses:<2d}  "
             f"{x:9.0f} {y:8.0f} {z:9.0f}  {spot.radius:6.0f}  d={distance:.0f}{mark}"
         )
     return 0
@@ -228,14 +230,14 @@ def spots(args: argparse.Namespace) -> int:
 def spawns(args: argparse.Namespace) -> int:
     species = {
         int(variant): variant.name.removesuffix("_VTABLE").lower()
-        for variant in a.table().addresses.values()
+        for variant in addresses.table().addresses.values()
         if variant.type == "vtable"
     }
     with _connect(args) as client:
         mem = Live(client)
         _where(mem)
-        registry = S.Registry(mem).slots
-        found = S.find_spawns(S.snapshot(mem))
+        registry = mhfu_stage.Registry(mem).slots
+        found = mhfu_stage.find_spawns(mhfu_stage.snapshot(mem))
         if not found:
             print("no spawn table found")
             return 1
@@ -246,17 +248,17 @@ def spawns(args: argparse.Namespace) -> int:
                 continue
             live = ""
             slot = spot.entity + 1
-            if spot.entity != S.NO_ENTITY and slot < len(registry) and registry[slot]:
+            if spot.entity != mhfu_stage.NO_ENTITY and slot < len(registry) and registry[slot]:
                 entity = Entity(mem, registry[slot])
                 kind = species.get(entity.vtable, f"vtable {entity.vtable:08X}")
                 entity_x, entity_y, entity_z = entity.position
                 live = (
                     f"{kind:<10} {entity.base:08X} ({entity_x:.0f} {entity_y:.0f} "
-                    f"{entity_z:.0f}) hp={entity.hp}"
+                    f"{entity_z:.0f}) hp={entity.health}"
                 )
             x, y, z = spot.position
-            health = "-" if spot.hp == S.NO_HP else spot.hp
-            ent = "-" if spot.entity == S.NO_ENTITY else spot.entity
+            health = "-" if spot.health == mhfu_stage.NO_HP else spot.health
+            ent = "-" if spot.entity == mhfu_stage.NO_ENTITY else spot.entity
             print(
                 f"  {spot.index:3d} {spot.base:08X}  {spot.seed:08X}  {x:9.0f} {y:8.0f} {z:9.0f}"
                 f"  {health:>4}  {ent:>3}  {live}"

@@ -10,8 +10,7 @@ import struct
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses as a
-from mhfu import steering
+from mhfu import addresses, steering
 
 BASE = 0x09000000  # move_host.cpp's memory; noaddr
 ENT = BASE + 0x1000
@@ -48,7 +47,7 @@ class Move(ctypes.Structure):
     ]
 
 
-assert ctypes.sizeof(Move) == a.MOVE.size
+assert ctypes.sizeof(Move) == addresses.MOVE.size
 
 
 class Game:
@@ -66,16 +65,16 @@ class Game:
 
     @property
     def pair(self) -> tuple[int, int]:
-        main, sub = self.peek(a.ENTITY.MAIN_STATE, "BB")
+        main, sub = self.peek(addresses.ENTITY.MAIN_STATE, "BB")
         return int(main), int(sub)
 
     @pair.setter
     def pair(self, pair: tuple[int, int]) -> None:
-        self.poke(a.ENTITY.MAIN_STATE, "BB", *pair)
+        self.poke(addresses.ENTITY.MAIN_STATE, "BB", *pair)
 
     def block(self, part: int) -> int:
-        assert a.CLIP_BLOCK.size
-        return int(a.ENTITY.CLIP_BLOCKS) + part * a.CLIP_BLOCK.size
+        assert addresses.CLIP_BLOCK.size
+        return int(addresses.ENTITY.CLIP_BLOCKS) + part * addresses.CLIP_BLOCK.size
 
     def frame(self) -> int:
         """One AI frame: the step, then the clip advances at `speed`, held while the blend
@@ -84,20 +83,20 @@ class Game:
         for index in range(3):
             block = self.block(index)
             self.poke(
-                block + a.CLIP_BLOCK.SPEED, "f", self.speed
+                block + addresses.CLIP_BLOCK.SPEED, "f", self.speed
             )  # MONSTER_STEP writes it every frame
-            (phase,) = self.peek(block + a.CLIP_BLOCK.PHASE, "f")
-            (end,) = self.peek(block + a.CLIP_BLOCK.END, "f")
-            if self.peek(block + a.CLIP_BLOCK.FLAGS, "H")[0] & 1:
-                (left,) = self.peek(block + a.CLIP_BLOCK.BLEND, "i")
+            (phase,) = self.peek(block + addresses.CLIP_BLOCK.PHASE, "f")
+            (end,) = self.peek(block + addresses.CLIP_BLOCK.END, "f")
+            if self.peek(block + addresses.CLIP_BLOCK.FLAGS, "H")[0] & 1:
+                (left,) = self.peek(block + addresses.CLIP_BLOCK.BLEND, "i")
                 if left:
-                    self.poke(block + a.CLIP_BLOCK.BLEND, "i", left - 1)
+                    self.poke(block + addresses.CLIP_BLOCK.BLEND, "i", left - 1)
                     if left > 1:
                         continue
                 phase = min(phase + self.speed, end)
-                self.poke(block + a.CLIP_BLOCK.PHASE, "f", phase)
+                self.poke(block + addresses.CLIP_BLOCK.PHASE, "f", phase)
                 if phase >= end:
-                    self.poke(block + a.CLIP_BLOCK.FLAGS, "H", 0)
+                    self.poke(block + addresses.CLIP_BLOCK.FLAGS, "H", 0)
         return skip
 
     def calls(self) -> list[tuple[str, int, int, int, int]]:
@@ -110,22 +109,22 @@ class Game:
     def state(self, field: str, fmt: str = "I") -> tuple[float, ...]:
         base = int(self.lib.mhfu_move_state())
         return struct.unpack_from(
-            "<" + fmt, ctypes.string_at(base + getattr(a.MOVE_STATE, field), 32)
+            "<" + fmt, ctypes.string_at(base + getattr(addresses.MOVE_STATE, field), 32)
         )
 
     def steer_state(self, field: str, fmt: str = "f") -> tuple[float, ...]:
-        base = int(self.lib.mhfu_move_state()) + a.MOVE_STATE.STEER
+        base = int(self.lib.mhfu_move_state()) + addresses.MOVE_STATE.STEER
         return struct.unpack_from(
-            "<" + fmt, ctypes.string_at(base + getattr(a.STEER_STATE, field), 8)
+            "<" + fmt, ctypes.string_at(base + getattr(addresses.STEER_STATE, field), 8)
         )
 
-    def play(self, entry: int = 46, **kw: int) -> None:
+    def play(self, entry: int = 46, **kwargs: int) -> None:
         move = Move(entry=entry, carrier_main=0, carrier_sub=1, back_main=NO_PAIR)
-        for name, value in kw.items():
+        for name, value in kwargs.items():
             if name == "attacks":
                 continue
             setattr(move, name, value)
-        for index, (frame, id_, *end) in enumerate(kw.get("attacks", ())):  # type: ignore[attr-defined]
+        for index, (frame, id_, *end) in enumerate(kwargs.get("attacks", ())):  # type: ignore[attr-defined]
             move.attacks[4 * index], move.attacks[4 * index + 1] = frame, id_
             move.attacks[4 * index + 2] = end[0] if end else 0
             move.attack_count = index + 1
@@ -204,7 +203,7 @@ def test_attack_spawns_when_the_cursor_crosses_its_frame(game: Game) -> None:
     for _ in range(40):
         game.frame()
     spawns = [call for call in game.calls() if call[0] == "S"]
-    assert spawns == [("S", int(a.TIGREX_ATTACK_SPAWN), ENT, 6, 0)]
+    assert spawns == [("S", int(addresses.TIGREX_ATTACK_SPAWN), ENT, 6, 0)]
     assert game.state("SPAWN_FRAME") == (28,) and game.state("SPAWN_CURSOR", "f") == (56.0,)
     assert game.state("SPAWN_NODE") == (NODE6,)
     assert game.state("ENDED_FRAME") == (NEVER,)  # no end frame: the node's own life
@@ -222,9 +221,9 @@ def test_a_reaction_ends_the_move(game: Game) -> None:
 def test_skip_takes_the_frame_except_on_a_hit(game: Game) -> None:
     game.play(46, skip=1)
     assert [game.frame() for _ in range(4)] == [0, 0, 1, 1]
-    game.poke(a.ENTITY.HIT_PENDING, "B", 1)
+    game.poke(addresses.ENTITY.HIT_PENDING, "B", 1)
     assert game.frame() == 0
-    game.poke(a.ENTITY.HIT_PENDING, "B", 0)
+    game.poke(addresses.ENTITY.HIT_PENDING, "B", 0)
     assert game.frame() == 1
 
 
@@ -234,13 +233,13 @@ def test_the_back_pair_clears_the_wake_when_a_move_follows(game: Game, hold: int
     move player clears it, so the script cannot pick a pair before the next move starts."""
     game.play(46, length=10, back_main=0, back_sub=2, hold_script=hold)
     for _ in range(20):
-        game.poke(a.ENTITY.SCRIPT_WAKE, "B", 1)
+        game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
         game.frame()
         if ("E", ENT, 0, 2, 0) in game.calls():
             break
     else:
         raise AssertionError("the back pair was never entered")
-    assert game.peek(a.ENTITY.SCRIPT_WAKE, "B") == (1 - hold,)
+    assert game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (1 - hold,)
 
 
 def test_length_enters_the_back_pair(game: Game) -> None:
@@ -256,7 +255,7 @@ def test_start_is_the_executors_a3(game: Game) -> None:
     game.frame()
     game.frame()
     assert game.calls() == [("E", ENT, 0, 1, 0), ("M", ENT, 0, 0, 0), ("X", ENT, 46, 0, 24)]
-    cursors = {game.peek(game.block(index) + a.CLIP_BLOCK.PHASE, "f") for index in range(3)}
+    cursors = {game.peek(game.block(index) + addresses.CLIP_BLOCK.PHASE, "f") for index in range(3)}
     assert cursors == {(24.0 + SPEED,)}  # every part on the dispatch frame's step
 
 
@@ -310,7 +309,7 @@ def test_a_lost_clip_ends_the_move(game: Game) -> None:
     game.play(46)
     for _ in range(5):
         game.frame()
-    game.poke(game.block(0) + a.CLIP_BLOCK.NODE, "I", 0x5001)
+    game.poke(game.block(0) + addresses.CLIP_BLOCK.NODE, "I", 0x5001)
     game.frame()
     assert game.state("END", "B") == (LOST,)
 
@@ -350,7 +349,7 @@ def test_node_that_ended_itself_is_left_alone(game: Game) -> None:
     game.play(46, attacks=[(56, 6, 80)])  # type: ignore[arg-type]
     for _ in range(35):
         game.frame()
-    game.mem[NODE6 - BASE + a.ATTACK_NODE.STATE] = 0
+    game.mem[NODE6 - BASE + addresses.ATTACK_NODE.STATE] = 0
     for _ in range(10):
         game.frame()
     assert not [call for call in game.calls() if call[0] == "K"]
@@ -415,12 +414,12 @@ class Spec(ctypes.Structure):
         ("stuck_sub", ctypes.c_uint8),
         ("stuck_mode", ctypes.c_uint8),
         ("_pad", ctypes.c_uint8 * 3),
-        ("keys", ctypes.c_uint16 * a.STEER_KEYS),
+        ("keys", ctypes.c_uint16 * addresses.STEER_KEYS),
         ("sample_count", ctypes.c_uint16),
         ("lunge", Lunge),
-        ("samples", Sample * a.STEER_SAMPLES),
+        ("samples", Sample * addresses.STEER_SAMPLES),
         ("turn_count", ctypes.c_uint16),
-        ("turns", ctypes.c_int16 * a.STEER_TURNS),
+        ("turns", ctypes.c_int16 * addresses.STEER_TURNS),
     ]
 
 
@@ -433,13 +432,13 @@ def spec_of(
     samples: tuple[Point, ...] = (),
     lunge: tuple[int, int, float, float, float, float] | None = None,
     turns: tuple[int, ...] = (),
-    **kw: int,
+    **kwargs: int,
 ) -> Spec:
     """A spec: turn `keys`, travel `samples` (world units), a `lunge` as (lo, hi, near, span, base,
     range), a code turn `turns` (YAW units, cumulative) and steer fields by name."""
     spec = Spec()
     game.lib.mhfu_steer_init_spec(ctypes.byref(spec))
-    for name, value in kw.items():
+    for name, value in kwargs.items():
         setattr(spec, name, value)
     spec.key_count = len(keys)
     for index, value in enumerate(keys):
@@ -461,35 +460,47 @@ def steer(
     samples: tuple[Point, ...] = (),
     lunge: tuple[int, int, float, float, float, float] | None = None,
     turns: tuple[int, ...] = (),
-    **kw: int,
+    **kwargs: int,
 ) -> None:
     """The spec the next move takes (spec_of's arguments)."""
-    game.lib.mhfu_move_steer(ctypes.byref(spec_of(game, keys, samples, lunge, turns, **kw)))
+    game.lib.mhfu_move_steer(ctypes.byref(spec_of(game, keys, samples, lunge, turns, **kwargs)))
 
 
 def yaw(game: Game) -> int:
-    return int(game.peek(a.ENTITY.YAW, "H")[0])
+    return int(game.peek(addresses.ENTITY.YAW, "H")[0])
 
 
 def test_steer_spec_layout() -> None:
-    assert ctypes.sizeof(Spec) == a.STEER_SPEC.size
-    assert Spec.keys.offset == a.STEER_SPEC.KEYS and Spec.key_count.offset == a.STEER_SPEC.KEY_COUNT
-    assert Spec.win_from.offset == a.STEER_SPEC.STEER + a.STEER_PARAMS.WIN_FROM
-    assert Spec.stuck_main.offset == a.STEER_SPEC.STUCK_MAIN
-    assert Spec.sample_count.offset == a.STEER_SPEC.SAMPLE_COUNT
-    assert Spec.lunge.offset == a.STEER_SPEC.LUNGE and Spec.samples.offset == a.STEER_SPEC.SAMPLES
+    assert ctypes.sizeof(Spec) == addresses.STEER_SPEC.size
     assert (
-        Spec.turn_count.offset == a.STEER_SPEC.TURN_COUNT
-        and Spec.turns.offset == a.STEER_SPEC.TURNS
+        Spec.keys.offset == addresses.STEER_SPEC.KEYS
+        and Spec.key_count.offset == addresses.STEER_SPEC.KEY_COUNT
     )
-    assert ctypes.sizeof(Lunge) == a.STEER_LUNGE.size and Lunge.range.offset == a.STEER_LUNGE.RANGE
-    assert ctypes.sizeof(Sample) == a.TRAVEL_SAMPLE.size and Sample.z.offset == a.TRAVEL_SAMPLE.Z
+    assert Spec.win_from.offset == addresses.STEER_SPEC.STEER + addresses.STEER_PARAMS.WIN_FROM
+    assert Spec.stuck_main.offset == addresses.STEER_SPEC.STUCK_MAIN
+    assert Spec.sample_count.offset == addresses.STEER_SPEC.SAMPLE_COUNT
+    assert (
+        Spec.lunge.offset == addresses.STEER_SPEC.LUNGE
+        and Spec.samples.offset == addresses.STEER_SPEC.SAMPLES
+    )
+    assert (
+        Spec.turn_count.offset == addresses.STEER_SPEC.TURN_COUNT
+        and Spec.turns.offset == addresses.STEER_SPEC.TURNS
+    )
+    assert (
+        ctypes.sizeof(Lunge) == addresses.STEER_LUNGE.size
+        and Lunge.range.offset == addresses.STEER_LUNGE.RANGE
+    )
+    assert (
+        ctypes.sizeof(Sample) == addresses.TRAVEL_SAMPLE.size
+        and Sample.z.offset == addresses.TRAVEL_SAMPLE.Z
+    )
 
 
 def test_yaw_follows_the_clip_turn(game: Game) -> None:
     """A move that starts on a host clip sets base to YAW; YAW is base plus the curve at the
     cursor (no blend: no ramp), a loop's turn kept."""
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     steer(game, keys=tuple(100 * index for index in range(int(CLIP_END) // 2 + 1)))
     game.play(46)
     game.frame()
@@ -499,14 +510,14 @@ def test_yaw_follows_the_clip_turn(game: Game) -> None:
     for _ in range(10):
         game.frame()
     assert yaw(game) == 0x1000 + 11 * 100
-    state_address = int(game.lib.mhfu_move_state()) + a.MOVE_STATE.STEER
-    assert struct.unpack_from("<H", ctypes.string_at(state_address + a.STEER_STATE.YAW0, 2)) == (
-        0x1000,
-    )
+    state_address = int(game.lib.mhfu_move_state()) + addresses.MOVE_STATE.STEER
+    assert struct.unpack_from(
+        "<H", ctypes.string_at(state_address + addresses.STEER_STATE.YAW0, 2)
+    ) == (0x1000,)
 
 
 def test_fixed_turn_spreads_its_total(game: Game) -> None:
-    game.poke(a.ENTITY.YAW, "H", 0xF000)
+    game.poke(addresses.ENTITY.YAW, "H", 0xF000)
     steer(game, turn=3, total=0x2000, frames=20)
     game.play(46)
     for _ in range(2 + 25):
@@ -519,7 +530,7 @@ def test_a_wall_ahead_ends_the_move(game: Game) -> None:
     game.play(46)
     for _ in range(6):
         game.frame()
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0x40000000)
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x40000000)
     game.frame()
     game.frame()
     assert game.state("END", "B") == (WALL,) and game.state("STATE", "B") == (DONE,)
@@ -530,13 +541,15 @@ def test_a_class_2_wall_enters_the_stuck_pair_and_quiets_the_script(game: Game) 
     game.play(46)
     for _ in range(6):
         game.frame()
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0x00000001)
-    game.poke(a.ENTITY.STUCK_WALL, "B", 1)
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 1)
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x00000001)
+    game.poke(addresses.ENTITY.STUCK_WALL, "B", 1)
+    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
     game.calls()
     game.frame()
     assert ("E", ENT, 0, 6, 1) in game.calls() and game.pair == (0, 6)
-    assert game.state("END", "B") == (STUCK,) and game.peek(a.ENTITY.SCRIPT_WAKE, "B") == (0,)
+    assert game.state("END", "B") == (STUCK,) and game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (
+        0,
+    )
 
 
 def test_walls_off_or_beside_do_not_end_it(game: Game) -> None:
@@ -544,15 +557,15 @@ def test_walls_off_or_beside_do_not_end_it(game: Game) -> None:
     game.play(46)
     for _ in range(6):
         game.frame()
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0x00000100)  # beside, not ahead
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x00000100)  # beside, not ahead
     for _ in range(4):
         game.frame()
     assert game.state("STATE", "B") == (2,)
 
 
 def notice(game: Game, combat: int) -> None:
-    game.poke(a.ENTITY.AWARE, "B", 1)
-    game.poke(a.ENTITY.COMBAT_MODE, "B", combat)
+    game.poke(addresses.ENTITY.AWARE, "B", 1)
+    game.poke(addresses.ENTITY.COMBAT_MODE, "B", combat)
 
 
 def test_a_move_waits_for_the_notice(game: Game) -> None:
@@ -579,29 +592,31 @@ def test_a_move_waits_for_the_cut_forced_or_not(game: Game) -> None:
 
 def test_a_forced_move_does_not_wait(game: Game) -> None:
     notice(game, 0)
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 1)
+    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
     game.play(46, force=1)
     game.frame()
     assert game.calls()[0] == ("E", ENT, 0, 1, 0)
-    assert game.peek(a.ENTITY.SCRIPT_WAKE, "B") == (0,)  # the notice's pair would cut the carrier
+    assert game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (
+        0,
+    )  # the notice's pair would cut the carrier
 
 
 def test_the_script_keeps_its_wake_in_combat(game: Game) -> None:
     notice(game, 1)
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 1)
+    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
     game.play(46)
     game.frame()
-    assert game.peek(a.ENTITY.SCRIPT_WAKE, "B") == (1,)
+    assert game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (1,)
 
 
 def test_the_script_is_quieted_on_the_hub_in_combat(game: Game) -> None:
     """The hub's entry after a reaction wakes the script, which would cut the carrier at once."""
     notice(game, 1)
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 1)
+    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 1)
     game.play(46, carrier_sub=2)  # (0, 2)
     game.frame()
     assert game.calls()[0] == ("E", ENT, 0, 2, 0)
-    assert game.peek(a.ENTITY.SCRIPT_WAKE, "B") == (0,)
+    assert game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (0,)
 
 
 def test_the_wait_has_an_end(game: Game) -> None:
@@ -617,9 +632,9 @@ def test_the_wait_has_an_end(game: Game) -> None:
 def flinch(game: Game, sub: int = 1, mask: int = 1) -> None:
     """The engine's flinch: REACTION_CHECK set FLINCH_MASK, then its reaction's enter-action ran
     and the host step ran the entered pair's phase 0."""
-    game.poke(a.ENTITY.FLINCH_MASK, "B", mask)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", mask)
     game.lib.host_react_enter(ENT, 4, sub)
-    game.poke(a.ENTITY.PHASE, "B", 1)
+    game.poke(addresses.ENTITY.PHASE, "B", 1)
 
 
 def test_a_replaced_flinch_plays_the_move_next_frame(game: Game) -> None:
@@ -648,7 +663,7 @@ def test_a_reaction_ends_the_move_it_replaces(game: Game) -> None:
     for _ in range(5):
         game.frame()
     flinch(game)
-    game.poke(a.ENTITY.PHASE, "B", 0)  # the carrier's phase 0 still to run
+    game.poke(addresses.ENTITY.PHASE, "B", 0)  # the carrier's phase 0 still to run
     game.frame()
     assert game.state("STATE", "B") == (1,) and game.state("STARTED") == (2,)
     game.frame()
@@ -681,7 +696,7 @@ def world(yaw0: int, x: float, z: float) -> Point:
 
 
 def entity_position(game: Game) -> Point:
-    x, _, z = game.peek(a.ENTITY.POSITION, "fff")
+    x, _, z = game.peek(addresses.ENTITY.POSITION, "fff")
     return x, z
 
 
@@ -718,9 +733,9 @@ def test_travel_is_the_curves_change_turned_and_scaled(
     YAW as it was then and scaled by its size, puts it; the blend's held cursor moves it not."""
     game.lib.host_blend(blend)
     game.speed = speed
-    game.poke(a.ENTITY.YAW, "H", yaw0)
-    game.poke(a.ENTITY.SIZE_SCALE, "f", size)
-    game.poke(a.ENTITY.POSITION, "fff", 100.0, 7.0, -50.0)
+    game.poke(addresses.ENTITY.YAW, "H", yaw0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", size)
+    game.poke(addresses.ENTITY.POSITION, "fff", 100.0, 7.0, -50.0)
     steer(game, samples=CURVE)
     game.play(46, start=start)
     seen = settle(game, 2 + blend + int((CLIP_END - start) / speed))
@@ -733,21 +748,21 @@ def test_travel_is_the_curves_change_turned_and_scaled(
     held = [position for seen_cursor, position in seen if seen_cursor == start]
     assert (len(held) > 0) == (blend > 0) and all(position == (100.0, -50.0) for position in held)
     assert seen[-1][1] != (100.0, -50.0)
-    assert game.peek(a.ENTITY.POSITION + 4, "f") == (7.0,)  # y is the floor's
+    assert game.peek(addresses.ENTITY.POSITION + 4, "f") == (7.0,)  # y is the floor's
 
 
 def test_travel_turns_by_the_first_frames_yaw_not_the_live_one(game: Game) -> None:
     """The move's own turn changes YAW as it plays; the curve stays in the first frame's."""
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     steer(game, samples=((0, 0), (0, 100)), turn=3, total=0x4000, frames=10)
     game.play(46)
     seen = settle(game, 12)
-    assert game.peek(a.ENTITY.YAW, "H")[0] == 0x4000
+    assert game.peek(addresses.ENTITY.YAW, "H")[0] == 0x4000
     assert seen[-1][1] == pytest.approx((0.0, 100.0), abs=0.02)  # along world +z, not the turn
 
 
 def test_travel_keeps_the_resolution(game: Game) -> None:
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     steer(game, samples=((0, 0), (0.25, -0.75)))
     game.play(46)
     settle(game, 8)
@@ -755,11 +770,11 @@ def test_travel_keeps_the_resolution(game: Game) -> None:
 
 
 def test_a_wall_ahead_stops_the_travel_that_frame(game: Game) -> None:
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     steer(game, samples=CURVE, walls=1)
     game.play(46)
     seen = settle(game, 8)
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0x40000000)
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x40000000)
     game.frame()
     assert entity_position(game) == seen[-1][1] and game.state("END", "B") == (WALL,)
 
@@ -767,13 +782,13 @@ def test_a_wall_ahead_stops_the_travel_that_frame(game: Game) -> None:
 def test_a_loop_carries_the_curve_on(game: Game) -> None:
     """A clip that loops back to its loop start does not undo the travel: the rest of the curve
     is travelled, then the part from the loop start again."""
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     steer(game, samples=((0, 0), (0, 10), (0, 20), (0, 30)))
     game.play(46)
     settle(game, 6)
     block = game.block(0)
-    game.poke(block + a.CLIP_BLOCK.PHASE, "f", 0.0)  # the engine wrapped the cursor
-    game.poke(block + a.CLIP_BLOCK.LOOP_START, "f", 0.0)
+    game.poke(block + addresses.CLIP_BLOCK.PHASE, "f", 0.0)  # the engine wrapped the cursor
+    game.poke(block + addresses.CLIP_BLOCK.LOOP_START, "f", 0.0)
     game.frame()
     assert entity_position(game) == pytest.approx((0.0, 30.0), abs=0.02)
     game.frame()
@@ -804,13 +819,13 @@ def test_lunge_is_the_distances_length_along_the_bearing(
     frame in world axes, whatever YAW is; near, span, base and range times the size."""
     monster_x, monster_z = 10.0, -20.0
     unit_x, unit_z = math.sin(bearing), math.cos(bearing)
-    game.poke(a.ENTITY.POSITION, "fff", monster_x, 0.0, monster_z)
-    game.poke(a.ENTITY.YAW, "H", yaw0)
-    game.poke(a.ENTITY.SIZE_SCALE, "f", size)
+    game.poke(addresses.ENTITY.POSITION, "fff", monster_x, 0.0, monster_z)
+    game.poke(addresses.ENTITY.YAW, "H", yaw0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", size)
     struct.pack_into(
         "<fff",
         game.hunter,
-        a.ENTITY.POSITION,
+        addresses.ENTITY.POSITION,
         monster_x + unit_x * distance,
         0.0,
         monster_z + unit_z * distance,
@@ -831,13 +846,15 @@ def test_lunge_is_the_distances_length_along_the_bearing(
 
 
 def test_lunge_takes_the_hunter_where_the_move_began(game: Game) -> None:
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
-    game.poke(a.ENTITY.POSITION, "fff", 0.0, 0.0, 0.0)
-    struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, 0.0, 0.0, 1000.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.POSITION, "fff", 0.0, 0.0, 0.0)
+    struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, 0.0, 0.0, 1000.0)
     steer(game, lunge=LUNGE)
     game.play(46)
     settle(game, 3)
-    struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, 1000.0, 0.0, 0.0)  # steps aside
+    struct.pack_into(
+        "<fff", game.hunter, addresses.ENTITY.POSITION, 1000.0, 0.0, 0.0
+    )  # steps aside
     settle(game, 40)
     total = lunge_total(1000.0)
     assert entity_position(game) == pytest.approx((0.0, total), abs=0.02)
@@ -846,8 +863,8 @@ def test_lunge_takes_the_hunter_where_the_move_began(game: Game) -> None:
 @pytest.mark.parametrize("speed", [2.0, 2.8])
 def test_travel_and_lunge_add(game: Game, speed: float) -> None:
     game.speed = speed
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 2.0)
-    struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, 0.0, 0.0, 1300.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 2.0)
+    struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, 0.0, 0.0, 1300.0)
     steer(game, samples=CURVE, lunge=LUNGE)
     game.play(46)
     settle(game, 2 + int(CLIP_END / speed))
@@ -869,7 +886,7 @@ def test_fixed_turn_spreads_across_its_window_by_the_cursor(
     the cumulative rounding makes the sum exact whatever the cursor's step."""
     low, high = FIXED_WINDOW
     game.speed = speed
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     steer(game, turn=3, total=total, win_from=low, win_to=high)
     game.play(46)
     for _ in range(2 + int(CLIP_END / speed)):
@@ -878,13 +895,13 @@ def test_fixed_turn_spreads_across_its_window_by_the_cursor(
             continue
         (cursor,) = game.steer_state("CURSOR")
         share = min(max((cursor - low) / (high - low), 0.0), 1.0)
-        turned = (int(game.peek(a.ENTITY.YAW, "H")[0]) - 0x1000 + 0x8000) % 0x10000 - 0x8000
+        turned = (int(game.peek(addresses.ENTITY.YAW, "H")[0]) - 0x1000 + 0x8000) % 0x10000 - 0x8000
         assert abs(turned - total * share) <= 1
     assert yaw(game) == (0x1000 + total) % 0x10000
 
 
 def test_fixed_turn_without_a_window_still_runs_over_its_frames(game: Game) -> None:
-    game.poke(a.ENTITY.YAW, "H", 0)
+    game.poke(addresses.ENTITY.YAW, "H", 0)
     steer(game, turn=3, total=0x1000, frames=8)
     game.play(46)
     for _ in range(2 + 6):
@@ -903,16 +920,16 @@ def test_a_move_without_travel_leaves_the_entity_as_it_was(game: Game) -> None:
         game.lib.host_set(1, ctypes.c_float(CLIP_END))
         ctypes.memset(ctypes.addressof(game.mem), 0, 0x4000)
         game.pair = (1, 3)
-        game.poke(a.ENTITY.SIZE_SCALE, "f", 1.5)
-        game.poke(a.ENTITY.POSITION, "fff", 5.0, 6.0, 7.0)
-        struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, 300.0, 0.0, 400.0)
+        game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.5)
+        game.poke(addresses.ENTITY.POSITION, "fff", 5.0, 6.0, 7.0)
+        struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, 300.0, 0.0, 400.0)
         spec = Spec()
         game.lib.mhfu_steer_init_spec(ctypes.byref(spec))
         spec.turn, spec.rate, spec.walls = 1, 64, 1
         spec.key_count = 3
         spec.keys[:3] = (0, 0x400, 0x800)
         if junk:
-            for index in range(a.STEER_SAMPLES):
+            for index in range(addresses.STEER_SAMPLES):
                 spec.samples[index].x, spec.samples[index].z = 1000 + index, -2000
             spec.lunge.lo, spec.lunge.near, spec.lunge.span = 1, 1.0, 1.0
             spec.lunge.base = spec.lunge.range = 900.0
@@ -932,8 +949,8 @@ def test_the_lunge_halves_at_half_the_size(game: Game) -> None:
         game.lib.host_set(1, ctypes.c_float(CLIP_END))
         ctypes.memset(ctypes.addressof(game.mem), 0, 0x4000)
         game.pair = (1, 3)
-        game.poke(a.ENTITY.SIZE_SCALE, "f", size)
-        struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, 0.0, 0.0, 9000.0)
+        game.poke(addresses.ENTITY.SIZE_SCALE, "f", size)
+        struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, 0.0, 0.0, 9000.0)
         steer(game, lunge=LUNGE)
         game.play(46)
         settle(game, 2 + int(CLIP_END / SPEED))
@@ -946,18 +963,18 @@ def test_the_lunge_halves_at_half_the_size(game: Game) -> None:
 # --- the target
 
 TARGET = BASE + 0x2000  # a second entity in move_host.cpp's memory: what the monster aims at
-HUNTER_POS = int(a.PLAYER_ENTITY) + int(a.ENTITY.POSITION)
-TARGET_POS = TARGET + int(a.ENTITY.POSITION)
+HUNTER_POS = int(addresses.PLAYER_ENTITY) + int(addresses.ENTITY.POSITION)
+TARGET_POS = TARGET + int(addresses.ENTITY.POSITION)
 
 
 def aim_at(game: Game, x: float, z: float) -> None:
     """ENTITY.TARGET points at an entity standing at (x, z)."""
-    struct.pack_into("<fff", game.mem, TARGET - BASE + a.ENTITY.POSITION, x, 0.0, z)
-    game.poke(a.ENTITY.TARGET, "I", TARGET)
+    struct.pack_into("<fff", game.mem, TARGET - BASE + addresses.ENTITY.POSITION, x, 0.0, z)
+    game.poke(addresses.ENTITY.TARGET, "I", TARGET)
 
 
 def hunter_at(game: Game, x: float, z: float) -> None:
-    struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, x, 0.0, z)
+    struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, x, 0.0, z)
 
 
 def test_the_aim_is_the_target(game: Game) -> None:
@@ -965,10 +982,10 @@ def test_the_aim_is_the_target(game: Game) -> None:
     assert game.lib.mhfu_move_target_pos(ENT) == TARGET_POS
 
 
-@pytest.mark.parametrize("pointer", [0, 0x1234, int(a.USER_RAM_END)])
+@pytest.mark.parametrize("pointer", [0, 0x1234, int(addresses.USER_RAM_END)])
 def test_the_aim_falls_back_to_the_hunter(game: Game, pointer: int) -> None:
     """No target, or one that is not game memory."""
-    game.poke(a.ENTITY.TARGET, "I", pointer)
+    game.poke(addresses.ENTITY.TARGET, "I", pointer)
     assert game.lib.mhfu_move_target_pos(ENT) == HUNTER_POS
 
 
@@ -986,14 +1003,14 @@ def test_the_turn_follows_the_target_every_frame(game: Game) -> None:
     for _ in range(0x8000 // 0x400):
         game.frame()
     assert yaw(game) == 0xC000
-    game.poke(a.ENTITY.TARGET, "I", 0)  # the target is gone: the hunter, ahead
+    game.poke(addresses.ENTITY.TARGET, "I", 0)  # the target is gone: the hunter, ahead
     for _ in range(0x4000 // 0x400):
         game.frame()
     assert yaw(game) == 0
 
 
 def test_the_lunge_goes_to_the_target(game: Game) -> None:
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     hunter_at(game, 0.0, 3000.0)
     aim_at(game, 3000.0, 0.0)
     steer(game, lunge=LUNGE)
@@ -1042,15 +1059,15 @@ def test_the_hunter_turn_turns_base_and_the_curve_rides_on_top(game: Game) -> No
 # --- a chain in place
 
 
-def chained(game: Game, entry: int = 53, times: int = 1, **kw: int) -> None:
+def chained(game: Game, entry: int = 53, times: int = 1, **kwargs: int) -> None:
     """The next `times` ends are handed over in place to a move on `entry` (em_vhook's choke
     point), the move player's other arguments steer's."""
     move = Move(entry=entry, carrier_main=0, carrier_sub=1, back_main=NO_PAIR)
     fields = {field for field, _ in Move._fields_}
-    for name, value in kw.items():
+    for name, value in kwargs.items():
         if name in fields:
             setattr(move, name, value)
-    spec = spec_of(game, **{name: value for name, value in kw.items() if name not in fields})  # type: ignore[arg-type]
+    spec = spec_of(game, **{name: value for name, value in kwargs.items() if name not in fields})  # type: ignore[arg-type]
     game.lib.host_chain(ctypes.byref(move), ctypes.byref(spec), times)
 
 
@@ -1106,11 +1123,11 @@ def test_a_class_2_wall_and_a_reaction_do_not_chain(game: Game) -> None:
     game.play(46)
     chained(game, 53, times=2)
     run(game, 6)
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0x00000001)
-    game.poke(a.ENTITY.STUCK_WALL, "B", 1)
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x00000001)
+    game.poke(addresses.ENTITY.STUCK_WALL, "B", 1)
     flat = [call for frame in run(game, 2) for call in frame]
     assert game.state("END", "B") == (STUCK,) and ("X", ENT, 53, 0, 0) not in flat
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0)
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0)
     game.pair = (1, 3)
     game.play(46)
     run(game, 6)
@@ -1124,7 +1141,7 @@ def test_a_wall_ends_into_the_successor_in_place(game: Game) -> None:
     game.play(46)
     chained(game, 53)
     run(game, 6)
-    game.poke(a.ENTITY.WALL_SECTORS, "I", 0x40000000)
+    game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x40000000)
     flat = [call for frame in run(game, 2) for call in frame]
     assert ("X", ENT, 53, 0, 0) in flat and game.state("STARTED") == (2,)
 
@@ -1153,7 +1170,7 @@ def two_steps(game: Game, blend: int) -> tuple[int, int, int, int]:
     place; runs to the second's first playing frame: (YAW the first step left, base, the ramp's
     start, YAW on that frame)."""
     game.lib.host_blend(blend)
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     steer(game, keys=FIRST_CURVE)
     game.play(46, stop=40)
     chained(game, 53, keys=SECOND_CURVE)
@@ -1183,7 +1200,7 @@ def test_a_chained_step_keeps_the_base_and_ramps_the_jump_out(game: Game) -> Non
     jump = ramp
     seen = []
     for _ in range(blend + 4):
-        (held,) = game.peek(game.block(0) + a.CLIP_BLOCK.BLEND, "i")
+        (held,) = game.peek(game.block(0) + addresses.CLIP_BLOCK.BLEND, "i")
         game.frame()
         (cursor,) = game.steer_state("CURSOR")
         want = (
@@ -1207,7 +1224,7 @@ def test_a_chained_step_without_a_blend_has_no_ramp(game: Game) -> None:
 
 def test_a_step_that_starts_on_a_host_clip_takes_the_entitys_yaw_as_base(game: Game) -> None:
     game.lib.host_blend(3)
-    game.poke(a.ENTITY.YAW, "H", 0x1234)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1234)
     steer(game, keys=SECOND_CURVE)
     game.play(46)
     run(game, 3)
@@ -1233,8 +1250,8 @@ def test_the_hunter_turn_carries_over_a_chain_through_base(game: Game) -> None:
 def test_a_chained_steps_travel_goes_along_base_not_the_drawn_yaw(game: Game) -> None:
     """The first clip ends with a facing key, so the drawn YAW is off base when the second step
     starts; its travel is in the entity's own frame, the base."""
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     steer(game, keys=FIRST_CURVE)
     game.play(46, stop=40)
     chained(game, 53, keys=SECOND_CURVE, samples=((0, 0), (0, 100)))
@@ -1301,7 +1318,7 @@ def test_the_code_turn_moves_base_along_its_curve(
     blend's hold and the start; the keys ride on top and are not part of it."""
     game.lib.host_blend(blend)
     game.speed = speed
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     steer(game, turns=CODE_TURN, keys=FIRST_CURVE)
     game.play(46, start=start)
     seen = playing(game, 2 + blend + int((CLIP_END - start) / speed))
@@ -1318,8 +1335,8 @@ def test_a_loop_carries_the_code_turn_on(game: Game) -> None:
     game.play(46)
     playing(game, 6)
     block = game.block(0)
-    game.poke(block + a.CLIP_BLOCK.PHASE, "f", 0.0)  # the engine wrapped the cursor
-    game.poke(block + a.CLIP_BLOCK.LOOP_START, "f", 0.0)
+    game.poke(block + addresses.CLIP_BLOCK.PHASE, "f", 0.0)  # the engine wrapped the cursor
+    game.poke(block + addresses.CLIP_BLOCK.LOOP_START, "f", 0.0)
     game.frame()
     assert base_of(game) == 300  # the rest of the curve, then the part from the loop start
     game.frame()
@@ -1340,7 +1357,7 @@ def test_aim_turns_exactly_the_angle_to_the_target(game: Game, degrees: int, tot
     """s is the angle to the target on the first frame over the curve's total: any curve (its shape,
     size and sign) turns the move exactly that, and the target moving later changes nothing."""
     turns = tuple(total * index // 100 for index in SHAPE)
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     angle = math.radians(degrees) + 0x1000 / TURN * math.tau
     x, z = 1000 * math.sin(angle), 1000 * math.cos(angle)
     aim_at(game, x, z)
@@ -1368,7 +1385,7 @@ def test_aim_follows_the_curve_in_proportion(game: Game) -> None:
 
 @pytest.mark.parametrize("turns", [(0, 0, 0), ()])
 def test_aim_with_no_total_turns_nothing(game: Game, turns: tuple[int, ...]) -> None:
-    game.poke(a.ENTITY.YAW, "H", 0x1000)
+    game.poke(addresses.ENTITY.YAW, "H", 0x1000)
     aim_at(game, 1000.0, 0.0)
     steer(game, turns=turns, turn=4)
     game.play(46)
@@ -1377,7 +1394,7 @@ def test_aim_with_no_total_turns_nothing(game: Game, turns: tuple[int, ...]) -> 
 
 
 def test_aim_at_a_target_on_the_monster_turns_nothing(game: Game) -> None:
-    game.poke(a.ENTITY.POSITION, "fff", 5.0, 0.0, 6.0)
+    game.poke(addresses.ENTITY.POSITION, "fff", 5.0, 0.0, 6.0)
     aim_at(game, 5.0, 6.0)
     steer(game, turns=(0, 1000, 2000), turn=4)
     game.play(46)
@@ -1397,7 +1414,7 @@ def test_the_aim_is_the_target_not_the_hunter(game: Game) -> None:
 def two_with_aim_out(game: Game, out: int, **chain: object) -> tuple[int, int, int]:
     """A step with aim_out `out`, ended at clip frame 20, hands over in place to one on entry 53;
     runs to the switch: (base there, the angle to the target then, the successor's first frame)."""
-    game.poke(a.ENTITY.YAW, "H", 0x0800)
+    game.poke(addresses.ENTITY.YAW, "H", 0x0800)
     aim_at(game, 1000.0, 0.0)
     steer(game)
     game.play(46, stop=20, aim_out=out)
@@ -1440,7 +1457,7 @@ def test_aim_out_goes_on_top_of_the_successors_own_steering(game: Game) -> None:
 def test_aim_out_needs_a_hand_over_in_place(game: Game) -> None:
     """Without a successor in place the residual stays where it was: a plain next move starts at
     its own first frame and takes nothing."""
-    game.poke(a.ENTITY.YAW, "H", 0x0800)
+    game.poke(addresses.ENTITY.YAW, "H", 0x0800)
     aim_at(game, 1000.0, 0.0)
     game.play(46, stop=20, aim_out=5)
     for _ in range(2 + 12):

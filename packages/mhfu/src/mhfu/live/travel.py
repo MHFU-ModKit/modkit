@@ -11,7 +11,7 @@ is the player's position jumping to another room's frame.
 
 from __future__ import annotations
 
-from .. import addresses as a
+from .. import addresses
 from . import navigation as nav
 from .menus import TRAVEL_MENU
 from .session import Session
@@ -28,7 +28,7 @@ class DestinationUnavailable(RuntimeError):
 
 def menu_is_open(session: Session) -> bool:
     """Fast check; the scene is a pool value, so a False may be wrong (see cursor_responds)."""
-    return bool(session.game.scene == a.SCENE_TRAVEL_MENU)
+    return bool(session.game.scene == addresses.SCENE_TRAVEL_MENU)
 
 
 def cursor_responds(session: Session) -> bool:

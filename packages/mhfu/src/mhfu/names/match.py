@@ -39,8 +39,8 @@ class Function:
 
 @dataclass(frozen=True)
 class Match:
-    jp: int
-    eu: int
+    jp_start: int
+    eu_start: int
     how: str
     """`exact` (the same code in the same place), `order` (the same place in a stretch that
     changed), `call` (called from the same site of matched code)."""
@@ -83,7 +83,7 @@ class Side:
         low = bisect.bisect_left(self._pairs_lo, function.start)
         high = bisect.bisect_left(self._pairs_lo, function.stop)
         return {
-            (pair.hi - function.start, pair.lo - function.start): pair.value
+            (pair.lui_address - function.start, pair.low_address - function.start): pair.value
             for pair in self._pairs[low:high]
         }
 
@@ -93,7 +93,7 @@ class Side:
 
     @cached_property
     def _pairs_lo(self) -> list[int]:
-        return [pair.lo for pair in self._pairs]
+        return [pair.low_address for pair in self._pairs]
 
 
 def align(jp_side: Side, eu_side: Side) -> dict[int, Match]:

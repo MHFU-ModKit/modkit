@@ -91,7 +91,7 @@ class _Links:
     """Where a routine-naming operand leads, as the headers that run the routine see it."""
 
     def __init__(self, program: ir.Program, header: str | None) -> None:
-        self.p = program
+        self.program = program
         self.only = header
         self.tables = program.tables()
         self.headers = {header.name: header for header in program.headers()}
@@ -107,12 +107,12 @@ class _Links:
             seen = [self.headers[self.only]]
         else:
             if self._reach is None:
-                self._reach = self.p.reach()
+                self._reach = self.program.reach()
             seen = [self.headers[header_name] for header_name in self._reach.get(routine, ())]
         for ref in ir.refs(node):
             if ref.kind in ("stages", "route"):
                 continue
-            names = {self.p.entry(header, ref, self.tables) for header in seen} - {None}
+            names = {self.program.entry(header, ref, self.tables) for header in seen} - {None}
             if len(names) == 1:
                 return self.first.get(next(iter(names)) or "")
             return None
@@ -138,7 +138,7 @@ class _Writer:
     def body(self, routine: str, nodes: list[ir.Node], depth: int) -> None:
         for node in nodes:
             if isinstance(node, ir.Insn):
-                opcode = node.op
+                opcode = node.opcode
                 text = " ".join(
                     [opcode.name, *_args(opcode, opcode.plain_layout(node.args), node.args)]
                 )
@@ -149,7 +149,7 @@ class _Writer:
                 self.block(routine, node, depth)
 
     def block(self, routine: str, block: ir.Block, depth: int) -> None:
-        opcode, kind = block.op, _kind(block.op)
+        opcode, kind = block.opcode, _kind(block.opcode)
         args = [
             _value(opcode, operand.name, block.args[operand.name], operand.size)
             for operand in opcode.opener
@@ -174,7 +174,7 @@ class _Writer:
     def item(self, item: ir.Item) -> None:
         match item:
             case ir.Routine():
-                self.add(0, f"routine {item.name}", "structure", None, item.va)
+                self.add(0, f"routine {item.name}", "structure", None, item.address)
                 self.body(item.name, item.body, 1)
                 if item.tail:
                     tail = _rows(item.tail)
@@ -188,19 +188,22 @@ class _Writer:
                     f"table {item.name}:" + (f" {slots}" if slots else ""),
                     "structure",
                     None,
-                    item.va,
+                    item.address,
                 )
             case ir.Data():
-                self.add(0, f"data {item.name}", "structure", None, item.va)
+                self.add(0, f"data {item.name}", "structure", None, item.address)
                 self.rows(
-                    1, item.data, item.va, {offset: name for name, offset in item.labels.items()}
+                    1,
+                    item.data,
+                    item.address,
+                    {offset: name for name, offset in item.labels.items()},
                 )
             case ir.Blob():
-                self.add(0, "blob", "structure", None, item.va)
-                self.rows(1, item.data, item.va, {})
+                self.add(0, "blob", "structure", None, item.address)
+                self.rows(1, item.data, item.address, {})
             case ir.Header():
                 variants = f" variants {ranges(item.variants)}" if item.variants else ""
-                self.add(0, f"header {item.name}{variants}", "structure", None, item.va)
+                self.add(0, f"header {item.name}{variants}", "structure", None, item.address)
                 for field_index, entry in enumerate(item.fields):
                     self.add(1, f"{slot(field_index).name} {_entry(entry)}", "structure")
 

@@ -14,8 +14,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QSpinBox, QToolButton
 
-COUNT = Param("n", "int", "Times", 1, lo=1, hi=9, tip="how often")
-HEALTH_PARAM = Param("hp", "float", "HP below", optional=True, lo=0, hi=1, tip="a fraction")
+COUNT = Param("n", "int", "Times", 1, low=1, high=9, tip="how often")
+HEALTH_PARAM = Param("hp", "float", "HP below", optional=True, low=0, high=1, tip="a fraction")
 OPERATOR_PARAM = Param("op", "choice", "Compare", choices=("below", "above"), tip="which way")
 PART = Param("part", "part", "Part", optional=True, tip="a part")
 MAINS = Param("mains", "mains", "Mains", tip="mains")
@@ -111,7 +111,7 @@ def test_the_multi_select_says_how_many_it_holds(qtbot: Any) -> None:
     assert mains.same([3, 2, 1])
 
 
-def detail(**kw: Any) -> Detail:
+def detail(**kwargs: Any) -> Detail:
     base: dict[str, Any] = {
         "id": "b1",
         "title": "Check",
@@ -121,7 +121,7 @@ def detail(**kw: Any) -> Detail:
         "options": {"part": PARTS},
         "label": "a note",
     }
-    return Detail(**(base | kw))
+    return Detail(**(base | kwargs))
 
 
 def test_the_bar_is_empty_until_it_is_shown_a_node(qtbot: Any) -> None:
@@ -150,8 +150,8 @@ def test_the_bar_tells_edits_with_the_node(qtbot: Any) -> None:
     bar.show_detail(detail())
     params: list[tuple[str, str, object]] = []
     notes: list[tuple[str, str]] = []
-    bar.param_changed.connect(lambda *a: params.append(a))
-    bar.label_changed.connect(lambda *a: notes.append(a))
+    bar.param_changed.connect(lambda *args: params.append(args))
+    bar.label_changed.connect(lambda *args: notes.append(args))
     bar.controls["op"].ctl.setCurrentIndex(0)
     bar.controls["hp"].ctl.setValue(0.25)
     assert bar.note is not None
@@ -166,7 +166,7 @@ def test_an_unchanged_note_says_nothing(qtbot: Any) -> None:
     qtbot.addWidget(bar)
     bar.show_detail(detail())
     notes: list[tuple[str, str]] = []
-    bar.label_changed.connect(lambda *a: notes.append(a))
+    bar.label_changed.connect(lambda *args: notes.append(args))
     assert bar.note is not None
     bar.note.ctl.editingFinished.emit()
     assert notes == []
@@ -178,8 +178,8 @@ def test_the_same_node_again_updates_quietly_and_keeps_the_editors(qtbot: Any) -
     bar.show_detail(detail())
     editors = dict(bar.controls)
     heard: list[Any] = []
-    bar.param_changed.connect(lambda *a: heard.append(a))
-    bar.label_changed.connect(lambda *a: heard.append(a))
+    bar.param_changed.connect(lambda *args: heard.append(args))
+    bar.label_changed.connect(lambda *args: heard.append(args))
     bar.show_detail(
         detail(values={"op": "below", "hp": None, "part": 1}, label="", options={"part": HEADS})
     )
@@ -210,7 +210,7 @@ SIDES = Param("sides", "sides", "Sides", choices=("front", "left", "right", "beh
 NAMES_IN_USE = [("armor", "armor"), ("hits", "hits")]
 
 
-def named(**kw: Any) -> Detail:
+def named(**kwargs: Any) -> Detail:
     """A node of a counter, a signal and sides."""
     base: dict[str, Any] = {
         "id": "e",
@@ -220,7 +220,7 @@ def named(**kw: Any) -> Detail:
         "values": {"counter": "hits", "name": "rage", "sides": ("front",)},
         "options": {"counter": NAMES_IN_USE, "name": [("rage", "rage")]},
     }
-    return Detail(**(base | kw))
+    return Detail(**(base | kwargs))
 
 
 def shown(qtbot: Any) -> tuple[PropertyBar, list[tuple[str, str, object]]]:
@@ -229,7 +229,7 @@ def shown(qtbot: Any) -> tuple[PropertyBar, list[tuple[str, str, object]]]:
     qtbot.addWidget(bar)
     bar.show_detail(named())
     got: list[tuple[str, str, object]] = []
-    bar.param_changed.connect(lambda *a: got.append(a))
+    bar.param_changed.connect(lambda *args: got.append(args))
     return bar, got
 
 

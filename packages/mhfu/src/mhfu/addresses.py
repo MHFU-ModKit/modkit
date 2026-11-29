@@ -129,15 +129,15 @@ class Const(_Named):
 
 
 class AddressSet(frozenset[Address]):
-    """Addresses named together (`[set]`); `of` keeps the file's order."""
+    """Addresses named together (`[set]`); `members` keeps the file's order."""
 
     name: str
     doc: str
-    of: tuple[Address, ...]
+    members: tuple[Address, ...]
 
-    def __new__(cls, of: tuple[Address, ...], name: str, doc: str) -> AddressSet:
-        self = super().__new__(cls, of)
-        self.name, self.doc, self.of = name, doc, of
+    def __new__(cls, members: tuple[Address, ...], name: str, doc: str) -> AddressSet:
+        self = super().__new__(cls, members)
+        self.name, self.doc, self.members = name, doc, members
         return self
 
 
@@ -513,10 +513,10 @@ def render_c(table: Table) -> str:
         out += ["", f"/* set: {address_set.doc} */"]
         out.append(
             f"#define MHFU_{address_set.name} {{ "
-            + ", ".join(f"MHFU_{address.name}" for address in address_set.of)
+            + ", ".join(f"MHFU_{address.name}" for address in address_set.members)
             + " }"
         )
-        out.append(f"#define MHFU_{address_set.name}_COUNT {len(address_set.of)}")
+        out.append(f"#define MHFU_{address_set.name}_COUNT {len(address_set.members)}")
     for const in table.consts.values():
         out += ["", f"/* const: {const.doc} */", f"#define MHFU_{const.name} {int(const)}"]
     out += ["", "#endif", ""]
@@ -571,7 +571,9 @@ def render_lua(table: Table) -> str:
         )
     for address_set in table.sets.values():
         out += [f"    ---set, member = address: {address_set.doc}", f"    {address_set.name} = {{"]
-        out += [f"        {address.name} = 0x{int(address):08X}," for address in address_set.of]
+        out += [
+            f"        {address.name} = 0x{int(address):08X}," for address in address_set.members
+        ]
         out.append("    },")
     for const in table.consts.values():
         out += [f"    ---const: {const.doc}", f"    {const.name} = {int(const)},"]
@@ -620,7 +622,9 @@ def render_c_table(table: Table) -> str:
         rows.append(f'    {{ "{enum.name}", 0, 0, k_addr_{enum.name} }},')
     for address_set in table.sets.values():
         out.append(f"static const mhfu_addr_field k_addr_{address_set.name}[] = {{")
-        out += [f'    {{ "{address.name}", MHFU_{address.name} }},' for address in address_set.of]
+        out += [
+            f'    {{ "{address.name}", MHFU_{address.name} }},' for address in address_set.members
+        ]
         out += ["    { 0, 0 },", "};"]
         rows.append(f'    {{ "{address_set.name}", 0, k_addr_{address_set.name}, 0 }},')
     for const in table.consts.values():

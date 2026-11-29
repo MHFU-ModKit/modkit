@@ -55,11 +55,11 @@ def write(action: Any, owner: Any, items: Iterable[curves.Curve]) -> None:
                 curve.bone
             )
         fcurve.group = groups[curve.bone]
-        point_count = len(curve.co)
+        point_count = len(curve.coords)
         points = fcurve.keyframe_points
         points.add(point_count)
         for name, coord_array in (
-            ("co", curve.co),
+            ("co", curve.coords),
             ("handle_left", curve.left),
             ("handle_right", curve.right),
         ):

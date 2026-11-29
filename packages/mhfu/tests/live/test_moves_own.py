@@ -3,12 +3,12 @@
 """`moves.play_own`: a port's own move asked for by name through the bridge."""
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import moves
 from mhfu.live.shell_anim import MAGIC, Opcode
 
-MON = a.RAM.start + 0x90_0000  # inside the fake's memory
-BR, CB = a.CLI_BRIDGE_BLOCK, a.CLI_BRIDGE
+MON = addresses.RAM.start + 0x90_0000  # inside the fake's memory
+BR, CB = addresses.CLI_BRIDGE_BLOCK, addresses.CLI_BRIDGE
 
 
 class Bridge:
@@ -19,8 +19,8 @@ class Bridge:
         self.fake, self.own, self.acks, self.stale = fake, own, acks, stale
         self.asked: list[tuple[int, str, bool]] = []
         fake.memory.extend(bytes(BR + 0x100 - fake.base - len(fake.memory)))
-        fake.poke("I", a.ENTITY_REGISTRY + 4, MON)
-        fake.poke("I", MON + a.ENTITY.VTABLE, a.TIGREX_VTABLE)
+        fake.poke("I", addresses.ENTITY_REGISTRY + 4, MON)
+        fake.poke("I", MON + addresses.ENTITY.VTABLE, addresses.TIGREX_VTABLE)
         fake.on_read.append(self.tick)
 
     def tick(self, address: int) -> None:

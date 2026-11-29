@@ -46,8 +46,8 @@ def test_edit_volume_and_undo(workspace: MonsterWorkspace, qtbot: Any) -> None:
     monster_workspace, panel = workspace, on_port(workspace, qtbot)
     assert (
         monster_workspace.doc is not None
-        and monster_workspace.vp is not None
-        and monster_workspace.vp.hitboxes is not None
+        and monster_workspace.viewport is not None
+        and monster_workspace.viewport.hitboxes is not None
     )
     panel.vols.cellClicked.emit(0, 0)
     assert monster_workspace.selected_volume == 0 and panel.form_box.isVisibleTo(panel)
@@ -56,7 +56,7 @@ def test_edit_volume_and_undo(workspace: MonsterWorkspace, qtbot: Any) -> None:
         monster_workspace.doc.dirty and monster_workspace.doc.manifest.hurtboxes[0].radius == 30.0
     )
     assert (
-        monster_workspace.vp.hitboxes.volumes[0].radius == 30.0
+        monster_workspace.viewport.hitboxes.volumes[0].radius == 30.0
         and panel.vols.item(0, 0).text() == "0 *"
     )
     panel.studio.undo()  # the window's Edit > Undo
@@ -139,7 +139,9 @@ def test_a_bare_pac_has_no_host(qtbot: Any, synthetic_pac: bytes, gl_context: An
 
 def severable_tail(workspace: MonsterWorkspace, panel: PartsPanel) -> None:
     assert workspace.doc is not None
-    workspace.doc.edit(lambda m: m.parts.__setitem__("tail", Part(3, severable=True)))
+    workspace.doc.edit(
+        lambda port_manifest: port_manifest.parts.__setitem__("tail", Part(3, severable=True))
+    )
     workspace.sync()
     panel.sync()
 
@@ -198,7 +200,9 @@ def test_a_refused_sever_below_is_reported_and_goes_back(
         monster_workspace.doc.manifest is before
         and "sever_below goes with severable" in monster_workspace.message
     )
-    monster_workspace.doc.edit(lambda m: m.parts.__setitem__("wing", Part(4, severable=True)))
+    monster_workspace.doc.edit(
+        lambda port_manifest: port_manifest.parts.__setitem__("wing", Part(4, severable=True))
+    )
     monster_workspace.sync()
     panel.sync()
     panel.parts.cellClicked.emit(3, 0)

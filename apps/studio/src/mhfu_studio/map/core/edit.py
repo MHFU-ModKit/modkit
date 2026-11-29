@@ -22,7 +22,7 @@ import numpy as np
 
 from mhfu_studio.shell.findings import Finding
 from mhfu_studio.stage import collision, mesh, textures
-from mhfu_studio.stage import ops as O
+from mhfu_studio.stage import ops as stage_ops
 
 from .scene import CLASS_NAMES, CLIMB_MATERIALS, Array, Key, MapScene, Point, group_name
 
@@ -107,7 +107,7 @@ class Selection:
     @classmethod
     def group(cls, scene: MapScene, key: Key) -> Selection:
         group = scene.group(*key)
-        return cls(GROUP, {key: np.arange(group.n_vertices, dtype=np.int64)}, {key: [0]})
+        return cls(GROUP, {key: np.arange(group.vertex_count, dtype=np.int64)}, {key: [0]})
 
     @classmethod
     def object(cls, scene: MapScene, key: Key, component: int) -> Selection:
@@ -167,7 +167,7 @@ class Selection:
                 return group.component_vertices(part_id)
             return np.unique(group.triangles[part_id])
 
-        keep = np.zeros(group.n_vertices, bool)
+        keep = np.zeros(group.vertex_count, bool)
         for part_id in out.parts[key]:
             keep[ids_of(part_id)] = True  # a vertex a kept part shares stays
         ids = out.vertices[key]
@@ -190,7 +190,7 @@ class Selection:
         )
 
     @property
-    def n_vertices(self) -> int:
+    def vertex_count(self) -> int:
         return int(sum(len(ids) for ids in self.vertices.values()))
 
     def faces(self, scene: MapScene) -> dict[Key, Array]:
@@ -201,7 +201,7 @@ class Selection:
             out[key] = np.nonzero(np.isin(group.triangles, ids).all(1))[0]
         return out
 
-    def n_faces(self, scene: MapScene) -> int:
+    def face_count(self, scene: MapScene) -> int:
         return int(sum(len(faces) for faces in self.faces(scene).values()))
 
     def straddling(self, scene: MapScene) -> int:
@@ -238,9 +238,12 @@ class Selection:
             except KeyError:
                 continue
             if self.kind == GROUP:
-                out.vertices[key], out.parts[key] = np.arange(group.n_vertices, dtype=np.int64), [0]
+                out.vertices[key], out.parts[key] = (
+                    np.arange(group.vertex_count, dtype=np.int64),
+                    [0],
+                )
                 continue
-            ids = ids[(ids < group.n_vertices) & np.isin(ids, np.unique(group.triangles))]
+            ids = ids[(ids < group.vertex_count) & np.isin(ids, np.unique(group.triangles))]
             if not len(ids):
                 continue
             out.vertices[key] = ids
@@ -569,7 +572,9 @@ class EditSession:
         if not new:
             return []
         bad = [
-            finding for finding in O.check(new, base_dir=self.base_dir) if finding.level == "error"
+            finding
+            for finding in stage_ops.check(new, base_dir=self.base_dir)
+            if finding.level == "error"
         ]
         if bad:
             raise EditError(bad[0].message)
@@ -613,7 +618,7 @@ class EditSession:
         return bool(self._undone)
 
     @property
-    def n_steps(self) -> int:
+    def step_count(self) -> int:
         return len(self._steps)
 
     def _rebuild(self, changed: Sequence[EditOperation]) -> None:
@@ -621,10 +626,12 @@ class EditSession:
         even when no op left in the list names that half."""
         self.revision += 1
         self._ever_subs |= {
-            sub_number for operation in changed if (sub_number := O.sub_of(operation)) is not None
+            sub_number
+            for operation in changed
+            if (sub_number := stage_ops.sub_of(operation)) is not None
         }
-        self._ever_collision |= any(O.touches_collision(operation) for operation in changed)
-        self._ever_textures |= any(O.touches_textures(operation) for operation in changed)
+        self._ever_collision |= any(stage_ops.touches_collision(operation) for operation in changed)
+        self._ever_textures |= any(stage_ops.touches_textures(operation) for operation in changed)
         scene, base = self.scene, self.base_dir or Path(".")
         found: list[Finding] = []
         self.log = []
@@ -637,7 +644,7 @@ class EditSession:
             self.dirty |= {group.key for group in scene.groups if group.sub == sub}
         if self._ever_collision:
             plan = None
-            if any(O.touches_collision(operation) for operation in self.ops):
+            if any(stage_ops.touches_collision(operation) for operation in self.ops):
                 plan = collision.plan(scene.file, self.ops, base)
                 found += plan.findings
                 self.log += plan.log
@@ -931,7 +938,7 @@ class EditSession:
         """Per group, vertices past +-scale: positions the PMO cannot store."""
         out = {}
         for group in self.scene.groups:
-            if (key is not None and group.key != key) or not group.n_vertices:
+            if (key is not None and group.key != key) or not group.vertex_count:
                 continue
             # a shipped vertex at -32768 lands a hair past -scale
             limit = np.asarray(self.scene.pmo_scale.get(group.sub, (1, 1, 1)), np.float32) * 1.0001
@@ -946,7 +953,7 @@ class EditSession:
         per = {
             group.key: {
                 "strip": group.budget.triangles,
-                "drawn": group.n_faces,
+                "drawn": group.face_count,
                 "free": group.prim_capacity(group.free_prims()),
                 "slots": group.budget.slots,
             }

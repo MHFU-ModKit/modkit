@@ -38,27 +38,29 @@ class Module:
 
     def __init__(self, name: str, jp_code: Eboot | Overlay, eu_code: Eboot | Overlay) -> None:
         self.name, self.jp_image, self.eu_image = name, jp_code, eu_code
-        self.jp, self.eu = Side(jp_code, jp_code.text), Side(eu_code, eu_code.text)
-        self.matches = align(self.jp, self.eu)
-        self.taken = {match.eu for match in self.matches.values()}
+        self.jp_side, self.eu_side = Side(jp_code, jp_code.text), Side(eu_code, eu_code.text)
+        self.matches = align(self.jp_side, self.eu_side)
+        self.taken = {match.eu_start for match in self.matches.values()}
 
     def add(self, match: Match) -> None:
-        self.matches[match.jp] = match
-        self.taken.add(match.eu)
+        self.matches[match.jp_start] = match
+        self.taken.add(match.eu_start)
 
     def to_eu(self, address: int) -> tuple[int, Match] | None:
         """The EU address of JP code address `address`: a function start, or any instruction of a
         function matched to the same code."""
-        function = self.jp.function_at(address)
+        function = self.jp_side.function_at(address)
         match = None if function is None else self.matches.get(function.start)
         if function is None or match is None:
             return None
         if address == function.start or self.same(match):
-            return match.eu + address - function.start, match
+            return match.eu_start + address - function.start, match
         return None
 
     def same(self, match: Match) -> bool:
-        return self.jp.starts[match.jp].words == self.eu.starts[match.eu].words
+        return (
+            self.jp_side.starts[match.jp_start].words == self.eu_side.starts[match.eu_start].words
+        )
 
 
 def build(
@@ -77,7 +79,7 @@ def build(
         progress(f"matching {name}")
         modules[name] = Module(name, jp_code[name], eu_code[name])
     calls = _propagate(modules)
-    code = decomp.names({name: module.jp.text for name, module in modules.items()})
+    code = decomp.names({name: module.jp_side.text for name, module in modules.items()})
     names: dict[str, Any] = {}
     coverage: dict[str, Any] = {}
     for name, mod in modules.items():
@@ -97,22 +99,22 @@ def build(
             }
         hows = Counter(match.how for match in mod.matches.values())
         coverage[name] = {
-            "jp_functions": len(mod.jp.functions),
-            "eu_functions": len(mod.eu.functions),
+            "jp_functions": len(mod.jp_side.functions),
+            "eu_functions": len(mod.eu_side.functions),
             "matched": dict(sorted(hows.items())),
             "named": len(code[name]),
             "named_mapped": mapped,
         }
     coverage["calls"] = calls
     functions = {
-        _hex(match.eu): {
-            "jp": _hex(match.jp),
+        _hex(match.eu_start): {
+            "jp": _hex(match.jp_start),
             "module": name,
             "how": match.how,
             "ratio": match.ratio,
         }
         for name, mod in modules.items()
-        for match in sorted(mod.matches.values(), key=lambda match: match.eu)
+        for match in sorted(mod.matches.values(), key=lambda match: match.eu_start)
     }
     return {
         "source": f"tclamb/mhp2g-decomp {decomp.commit}: ULJM-05500 code matched to ULES-01213",
@@ -152,7 +154,7 @@ def _owner(modules: dict[str, Module], caller: str, address: int, side: str) -> 
     """The module whose code `address` is, seen from code in `caller`."""
     for name in reach(caller):
         mod = modules[name]
-        if address in (mod.jp if side == "jp" else mod.eu).text:
+        if address in (mod.jp_side if side == "jp" else mod.eu_side).text:
             return mod
     return None
 
@@ -176,8 +178,8 @@ def _propagate(modules: dict[str, Module]) -> dict[str, int]:
                     ):
                         continue
                     jp_function, eu_function = (
-                        jp_module.jp.starts.get(jp_target),
-                        jp_module.eu.starts.get(eu_target),
+                        jp_module.jp_side.starts.get(jp_target),
+                        jp_module.eu_side.starts.get(eu_target),
                     )
                     if jp_function is None or eu_function is None:
                         continue
@@ -201,11 +203,14 @@ def _callees(mod: Module, match: Match) -> list[tuple[int, int]]:
     """(JP target, EU target) at each call site of a same-code pair."""
     if not mod.same(match):
         return []
-    jp_function, eu_function = mod.jp.starts[match.jp], mod.eu.starts[match.eu]
+    jp_function, eu_function = (
+        mod.jp_side.starts[match.jp_start],
+        mod.eu_side.starts[match.eu_start],
+    )
     return [
         (jp_target, eu_target)
         for (_, jp_target), (_, eu_target) in zip(
-            mod.jp.calls(jp_function), mod.eu.calls(eu_function), strict=True
+            mod.jp_side.calls(jp_function), mod.eu_side.calls(eu_function), strict=True
         )
     ]
 
@@ -219,8 +224,8 @@ def _data(modules: dict[str, Module], decomp: Decomp) -> dict[str, Any]:
         for match in mod.matches.values():
             if not mod.same(match):
                 continue
-            jp_pairs = mod.jp.pairs(mod.jp.starts[match.jp])
-            eu_pairs = mod.eu.pairs(mod.eu.starts[match.eu])
+            jp_pairs = mod.jp_side.pairs(mod.jp_side.starts[match.jp_start])
+            eu_pairs = mod.eu_side.pairs(mod.eu_side.starts[match.eu_start])
             for key, jp_value in jp_pairs.items():
                 owner = next((name for name in reach(mod.name) if jp_value in spans[name]), None)
                 if key in eu_pairs and owner is not None:
@@ -229,7 +234,7 @@ def _data(modules: dict[str, Module], decomp: Decomp) -> dict[str, Any]:
     out = {}
     for (owner, jp_value), votes in sorted(seen.items()):
         symbol = named[owner].get(jp_value)
-        if symbol is None or jp_value in modules[owner].jp.text:
+        if symbol is None or jp_value in modules[owner].jp_side.text:
             continue
         eu_value, vote_count = votes.most_common(1)[0]
         out[_hex(eu_value)] = {

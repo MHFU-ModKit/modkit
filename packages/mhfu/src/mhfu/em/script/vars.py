@@ -28,8 +28,7 @@ from enum import StrEnum
 
 from rabbitizer import InstrId
 
-from ... import addresses as a
-from ... import mips
+from ... import addresses, mips
 from ...addresses import Address
 from ...overlay import Overlay
 from . import catalogue as cat
@@ -72,10 +71,10 @@ MEANING: Mapping[Kind, str] = {
 """What each kind says to a modder, for every place that shows one."""
 
 BYTE: Mapping[int, int] = {
-    1: a.ENTITY.SCRIPT_VAR_1,
-    2: a.ENTITY.SCRIPT_VAR_2,
-    3: a.ENTITY.SCRIPT_VAR_3,
-    4: a.ENTITY.SCRIPT_VAR_4,
+    1: addresses.ENTITY.SCRIPT_VAR_1,
+    2: addresses.ENTITY.SCRIPT_VAR_2,
+    3: addresses.ENTITY.SCRIPT_VAR_3,
+    4: addresses.ENTITY.SCRIPT_VAR_4,
 }
 """The variables that are a byte of the entity, with its offset."""
 CODE: Mapping[int, tuple[int, int]] = {
@@ -95,22 +94,22 @@ class Fact:
     text: str
     owns: bool = False
     """The engine keeps the variable itself; false for a mere reset."""
-    op: str | None = None
+    opcode: str | None = None
     """An AI-script op that has this effect, counted in the script."""
 
 
-_STEP = f"{a.MONSTER_STEP.name} (every species)"
-_SPAWN = Fact(f"{a.MONSTER_SPAWN_INIT.name} zeroes it at spawn")
+_STEP = f"{addresses.MONSTER_STEP.name} (every species)"
+_SPAWN = Fact(f"{addresses.MONSTER_SPAWN_INIT.name} zeroes it at spawn")
 ENGINE: Mapping[int, tuple[Fact, ...]] = {
     1: (Fact(f"{_STEP} counts it down every frame while +0x4C4 is 0", owns=True), _SPAWN),
     2: (
         _SPAWN,
-        Fact(f"{a.MAIN6_ENTRY_CLEAR.name} zeroes it on entering main 6"),
-        Fact(f"{a.CLEAR_COUNTERS.name} zeroes it", op="clear_counters"),
+        Fact(f"{addresses.MAIN6_ENTRY_CLEAR.name} zeroes it on entering main 6"),
+        Fact(f"{addresses.CLEAR_COUNTERS.name} zeroes it", opcode="clear_counters"),
     ),
     3: (
         Fact(
-            f"{_STEP} zeroes it every frame while {a.ENTITY.COMBAT_MODE.name} is 1,"
+            f"{_STEP} zeroes it every frame while {addresses.ENTITY.COMBAT_MODE.name} is 1,"
             " else counts it down",
             owns=True,
         ),
@@ -125,13 +124,13 @@ class Helper:
     """A game_task function that writes a variable when a species calls it."""
 
     var: int
-    fn: Address
+    function: Address
     text: str
 
 
 HELPERS = (
-    Helper(1, a.SET_SCRIPT_VAR_1, "sets it to 2"),
-    Helper(2, a.GAUGE_A_LATCH, "sets it to 1 when gauge A runs out"),
+    Helper(1, addresses.SET_SCRIPT_VAR_1, "sets it to 2"),
+    Helper(2, addresses.GAUGE_A_LATCH, "sets it to 1 when gauge A runs out"),
 )
 """The shared writers; an overlay that calls one owns the variable's value in that species."""
 
@@ -190,7 +189,7 @@ def scan(overlay: Overlay) -> Sites:
     key = (overlay.load, len(overlay.file), zlib.crc32(overlay.file))
     if key not in _SCANNED:
         by_offset = {offset: var_number for var_number, offset in BYTE.items()}
-        fns = {helper.fn for helper in HELPERS}
+        fns = {helper.function for helper in HELPERS}
         stores: Counter[int] = Counter()
         calls: Counter[int] = Counter()
         for ins in mips.instructions(overlay, overlay.text.start, overlay.text.stop):
@@ -206,15 +205,15 @@ def scan(overlay: Overlay) -> Sites:
 def survey(program: ir.Program, overlay: Overlay | None = None) -> dict[int, Var]:
     """Every variable, 1 to `catalogue.VARS`, as `program` and the engine use it and, with `overlay`
     (the species overlay that serves the row), as its code does."""
-    ops = {fact.op for facts in ENGINE.values() for fact in facts if fact.op}
+    ops = {fact.opcode for facts in ENGINE.values() for fact in facts if fact.opcode}
     named: Counter[int] = Counter()
     counted: Counter[str] = Counter()
     for node in program.nodes():
         if isinstance(node, ir.Insn | ir.Block):
-            if (var_number := var_of(node.op, node.args)) is not None:
+            if (var_number := var_of(node.opcode, node.args)) is not None:
                 named[var_number] += 1
-            if node.op.name in ops:
-                counted[node.op.name] += 1
+            if node.opcode.name in ops:
+                counted[node.opcode.name] += 1
     sites = None if overlay is None else scan(overlay)
     return {
         var_number: _var(var_number, named[var_number], sites, counted)
@@ -232,13 +231,15 @@ def _var(var_number: int, uses: int, sites: Sites | None, counted: Mapping[str, 
             (f"no byte: set_var calls vtable +0x{set_:X}, if_var +0x{test:X}",),
         )
     facts = ENGINE.get(var_number, ())
-    why = [fact.text + _in_script(counted[fact.op]) if fact.op else fact.text for fact in facts]
+    why = [
+        fact.text + _in_script(counted[fact.opcode]) if fact.opcode else fact.text for fact in facts
+    ]
     stores = 0 if sites is None else sites.stores.get(var_number, 0)
     called = (
         []
         if sites is None
         else [
-            (helper, sites.calls.get(helper.fn, 0))
+            (helper, sites.calls.get(helper.function, 0))
             for helper in HELPERS
             if helper.var == var_number
         ]
@@ -251,7 +252,7 @@ def _var(var_number: int, uses: int, sites: Sites | None, counted: Mapping[str, 
         if call_count:
             plural = "" if call_count == 1 else "s"
             why.append(
-                f"{call_count} call{plural} to {helper.fn.name} in the species overlay: it "
+                f"{call_count} call{plural} to {helper.function.name} in the species overlay: it "
                 f"{helper.text}"
             )
     if any(fact.owns for fact in facts):

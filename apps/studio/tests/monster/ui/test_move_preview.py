@@ -26,18 +26,18 @@ class Fake:
     """`MovePreview` without GL: the next clip every third frame."""
 
     def __init__(self) -> None:
-        self.at, self.frames, self.size = 0, 0, (1, 1)
+        self.clip_index, self.frames, self.size = 0, 0, (1, 1)
         self.shown: list[int] = []
 
     def resize(self, size: tuple[int, int]) -> None:
         self.size = size
 
     def show(self, scene: Any, clips: Sequence[Clip]) -> None:
-        self.shown, self.at = [clip.slot for clip in clips], 0
+        self.shown, self.clip_index = [clip.slot for clip in clips], 0
 
     def advance(self, delta_time: float) -> None:
         self.frames += 1
-        self.at = self.frames // 3 % len(self.shown)
+        self.clip_index = self.frames // 3 % len(self.shown)
 
     def picture(self, background: Any = None) -> Any:
         return np.full((self.size[1], self.size[0], 4), 200, np.uint8)
@@ -96,7 +96,7 @@ def test_the_open_list_follows_the_mouse(bench: Bench, qtbot: Any) -> None:
     box.highlighted.emit(first_index)
     qtbot.waitUntil(popup.isVisible, timeout=2000)
     assert popup.title.text() == box.itemText(first_index)
-    assert popup.caption.text() == f"anim 1 · {bench.ws.scene.clip(1).frames} frames\n" + (
+    assert popup.caption.text() == f"anim 1 · {bench.workspace.scene.clip(1).frames} frames\n" + (
         "The picture needs the 3D view shown once"
     )
     second_index = item(box, "(1, 3)")
@@ -120,9 +120,9 @@ def test_it_goes_above_beside_or_below(bench: Bench, qtbot: Any) -> None:
 def test_the_picture_plays_each_anim_in_turn(
     bench: Bench, qtbot: Any, species: Any, make_pair: Any
 ) -> None:
-    bench.ws.intel_cache[75] = species([make_pair(1, 4, a1=[1, 2])])
+    bench.workspace.intel_cache[75] = species([make_pair(1, 4, a1=[1, 2])])
     fake = Fake()
-    bench.ws.preview = lambda: fake  # type: ignore[assignment,return-value]
+    bench.workspace.preview = lambda: fake  # type: ignore[assignment,return-value]
     popup = bench.bar.preview
     popup.ask(ROW, (1, 4), on_screen(bench.bar))
     qtbot.waitUntil(popup.isVisible, timeout=2000)

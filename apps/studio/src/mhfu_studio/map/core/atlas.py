@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from mhfu import files
-from mhfu import stage as S
+from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.stage import row_name, stage_name, stage_title
 
@@ -66,8 +66,10 @@ class Atlas:
         self.game = game
         self.rows: list[MapRow] = []
         self._by_stage: dict[int, list[tuple[int, int]]] = {}
-        self._overlays: dict[int, S.StageOverlay | None] = {}
-        for row_index, stages in enumerate(S.read_map_table(game) if table is None else table):
+        self._overlays: dict[int, mhfu_stage.StageOverlay | None] = {}
+        for row_index, stages in enumerate(
+            mhfu_stage.read_map_table(game) if table is None else table
+        ):
             row = MapRow(row_index, row_name(row_index))
             for slot, stage in enumerate(stages):
                 size = self.size(stage)
@@ -113,15 +115,15 @@ class Atlas:
         row_index, slot = hits[0]
         return self.rows[row_index].sections[slot]
 
-    def overlay(self, stage: int) -> S.StageOverlay | None:
+    def overlay(self, stage: int) -> mhfu_stage.StageOverlay | None:
         if stage not in self._overlays:
             try:
-                self._overlays[stage] = S.StageOverlay.read(self.game, stage)
+                self._overlays[stage] = mhfu_stage.StageOverlay.read(self.game, stage)
             except (OSError, ValueError):
                 self._overlays[stage] = None
         return self._overlays[stage]
 
-    def arrivals(self, stage: int) -> list[tuple[int, S.Exit]]:
+    def arrivals(self, stage: int) -> list[tuple[int, mhfu_stage.Exit]]:
         """(from stage, exit) of every exit in the stage's rows that lands in it: an exit's
         `dest` is in the target's frame, so only these can be drawn here."""
         out = []

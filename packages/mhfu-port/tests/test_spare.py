@@ -53,9 +53,9 @@ def table(sizes: dict[int, int] | None = None, records: int = RECORDS, **kinds: 
     )
 
 
-def vol(bone: int, shape: str = "sphere", **kw) -> Volume:
+def vol(bone: int, shape: str = "sphere", **kwargs) -> Volume:
     base = Volume(bone, 0, shape, 0, 130.0, (0.0, 1.0, 2.0), (0.0, 0.0, 0.0))
-    return base._replace(**kw)
+    return base._replace(**kwargs)
 
 
 def donor(*records: Record, sets: tuple[tuple[Volume, ...], ...] = ((vol(5),),)) -> Hits:
@@ -96,7 +96,7 @@ def test_a_spare_takes_the_first_plain_record_and_a_fitting_set():
         18,
     )
     (hitbox,) = port_manifest.hitboxes
-    assert (hitbox.bone, hitbox.radius, hitbox.set, hitbox.shape, hitbox.offset, hitbox.to) == (
+    assert (hitbox.bone, hitbox.radius, hitbox.set, hitbox.shape, hitbox.offset, hitbox.far) == (
         9,
         130.0,
         18,
@@ -203,9 +203,9 @@ def test_volumes_land_on_the_ports_joints():
     port_manifest = manifest_of()
     vols = (
         vol(5),
-        vol(6, "capsule", to=(0.0, 0.0, 50.0)),
-        vol(5, "capsule2", bone2=6, to=(10.0, 0.0, 0.0), radius=77.0),
-        vol(5, "capsule2", bone2=99, to=(10.0, 0.0, 0.0)),
+        vol(6, "capsule", far=(0.0, 0.0, 50.0)),
+        vol(5, "capsule2", bone2=6, far=(10.0, 0.0, 0.0), radius=77.0),
+        vol(5, "capsule2", bone2=99, far=(10.0, 0.0, 0.0)),
         vol(99),
         vol(5, radius=0.0),
         vol(125),
@@ -217,10 +217,10 @@ def test_volumes_land_on_the_ports_joints():
     assert isinstance(got, spare.Spare) and got.volumes == 4
     cap, across, short = port_manifest.hitboxes[1:]
     assert (port_manifest.hitboxes[0].bone, port_manifest.hitboxes[0].shape) == (9, "sphere")
-    assert (cap.bone, cap.shape, cap.to) == (12, "capsule", [0.0, 0.0, 50.0])
+    assert (cap.bone, cap.shape, cap.far) == (12, "capsule", [0.0, 0.0, 50.0])
     assert (across.bone, across.shape, across.radius) == (9, "capsule", 77.0)
-    assert across.to == [5.0, 94.0, -7.0]  # bone 12 at (0, 100, 0) + to, from bone 9 at (5, 6, 7)
-    assert short.shape == "sphere" and short.to is None, "a second bone off the rig: a sphere"
+    assert across.far == [5.0, 94.0, -7.0]  # bone 12 at (0, 100, 0) + far, from bone 9 at (5, 6, 7)
+    assert short.shape == "sphere" and short.far is None, "a second bone off the rig: a sphere"
 
 
 def test_no_volume_on_the_rig_or_no_such_record():
@@ -255,7 +255,7 @@ class Stub:
 
     def __init__(self, plan: Plan, hits: Hits, hosts: dict[int, int], tbl=None) -> None:
         self.lengths = {61: Length(382.0)}
-        self.ms = SimpleNamespace(pairs={plan.pair: object()})
+        self.moveset = SimpleNamespace(pairs={plan.pair: object()})
         self._plan, self.hits, self.hosts = plan, hits, hosts
         self.table = tbl or table()
         self.binding = SimpleNamespace(joint_of={5: 9, 6: 12})
@@ -312,7 +312,7 @@ class Two(Stub):
     def __init__(self, plans: dict, hits: Hits, hosts: dict[int, int]) -> None:
         super().__init__(next(iter(plans.values())), hits, hosts)
         self.plans = plans
-        self.ms = SimpleNamespace(pairs={pair: pair for pair in plans})
+        self.moveset = SimpleNamespace(pairs={pair: pair for pair in plans})
 
     def plan(self, pair: object) -> Plan:
         return self.plans[pair]

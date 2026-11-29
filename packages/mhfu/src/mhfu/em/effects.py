@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from rabbitizer import InstrId
 
-from .. import addresses as a
+from .. import addresses
 from ..mips import Code, Gpr, Register
 
 
@@ -30,9 +30,9 @@ class Entry:
 
 
 ENTRIES = {
-    a.EFFECT_SPAWN: Entry("biased", Gpr.a1, Gpr.t0),
-    a.EFFECT_SPAWN_FRAMED: Entry("framed", Gpr.a3, Gpr.t0, Gpr.a1),
-    a.EFFECT_SPAWN_AT: Entry("positional", Gpr.a1, Gpr.a2),
+    addresses.EFFECT_SPAWN: Entry("biased", Gpr.a1, Gpr.t0),
+    addresses.EFFECT_SPAWN_FRAMED: Entry("framed", Gpr.a3, Gpr.t0, Gpr.a1),
+    addresses.EFFECT_SPAWN_AT: Entry("positional", Gpr.a1, Gpr.a2),
 }
 """game_task's spawn entries; EFFECT_SPAWN_AT's bone is a base the call offsets."""
 LOCAL = Entry("local", Gpr.a1, Gpr.a2)
@@ -52,7 +52,7 @@ class Spawn:
     """The literal effect id, None where the code computes it."""
     bone: int | None
     frame: int | None
-    fn: int
+    function: int
     """The function holding the call."""
 
 
@@ -65,7 +65,11 @@ def _short(code: Code, start: int) -> bool:
 
 def wrappers(code: Code) -> list[int]:
     """The overlay's own forwarders to EFFECT_SPAWN."""
-    fns = {code.function(call.site).start for call in code.calls if call.target == a.EFFECT_SPAWN}
+    fns = {
+        code.function(call.site).start
+        for call in code.calls
+        if call.target == addresses.EFFECT_SPAWN
+    }
     return sorted(function_start for function_start in fns if _short(code, function_start))
 
 
@@ -116,7 +120,7 @@ def bias(game_task: Code) -> dict[int, int]:
     The spawn compares the species byte against literals; the taken path adds the bias to the
     id, in a likely branch's delay slot or at the branch target."""
     out: dict[int, int] = {}
-    for ins in game_task.span(game_task.function(a.EFFECT_SPAWN)):
+    for ins in game_task.span(game_task.function(addresses.EFFECT_SPAWN)):
         if not ins.isBranch() or ins.isUnconditionalBranch() or ins.rt == Gpr.zero:
             continue
         values = [game_task.constant(ins.vram, register) for register in (ins.rs, ins.rt)]

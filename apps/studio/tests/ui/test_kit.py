@@ -190,7 +190,7 @@ def test_grid_edits(qtbot: Any) -> None:
     grid = kit.Grid(["a", "b"], tip="values", high=100)
     qtbot.addWidget(grid)
     got: list[tuple[int, int, int]] = []
-    grid.edited.connect(lambda r, c, v: got.append((r, c, v)))
+    grid.edited.connect(lambda row, column, value: got.append((row, column, value)))
     assert grid.set_cells([["1", "2"]], editable=[True, False], tips=["row"])
     assert not grid.set_cells([["1", "2"]], editable=[True, False], tips=["row"])
     assert not grid.item(0, 1).flags() & Qt.ItemFlag.ItemIsEditable

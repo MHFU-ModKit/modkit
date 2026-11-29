@@ -24,10 +24,10 @@ class Refused(ValueError):
 
 @dataclass(frozen=True)
 class Write:
-    """`data` at `at`, once every guard reads back as given; no write changes a guard."""
+    """`data` at `address`, once every guard reads back as given; no write changes a guard."""
 
     what: str
-    at: int
+    address: int
     pieces: tuple[tuple[bytes, str], ...]
     """The bytes in order, each with a label for whoever renders the plan."""
     guards: tuple[tuple[int, bytes], ...] = ()
@@ -98,6 +98,10 @@ def apply(mem: Memory, plan: Plan, where: str = "", refusal: str = STALE) -> Pus
     if why is not None:
         raise Refused(refusal.format(why=why))
     for write in plan.writes:
-        mem.write(write.at, write.data)
-    bad = [write.what for write in plan.writes if mem.read(write.at, len(write.data)) != write.data]
+        mem.write(write.address, write.data)
+    bad = [
+        write.what
+        for write in plan.writes
+        if mem.read(write.address, len(write.data)) != write.data
+    ]
     return Pushed(plan, time.monotonic() - start_time, bad, where)

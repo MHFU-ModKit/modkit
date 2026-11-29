@@ -202,7 +202,7 @@ class Stmt:
 
     id: str
     kind: cat.Kind
-    op: Opcode
+    opcode: Opcode
     title: str
     summary: str
     confidence: cat.Confidence
@@ -231,7 +231,7 @@ class Stmt:
 
     @property
     def block(self) -> bool:
-        return self.op.coded
+        return self.opcode.coded
 
 
 GNode = Entry | Stmt | Join
@@ -327,7 +327,7 @@ def _link_kind(opcode: Opcode) -> str:
 
 def _tagged(node: ir.Node) -> list[str]:
     """The names of the list operands that `ir.refs` gives a ref for, in its order."""
-    opcode = node.op
+    opcode = node.opcode
     layout = opcode.args if opcode.coded else opcode.plain_layout(node.args)
     return [
         operand.name
@@ -338,7 +338,7 @@ def _tagged(node: ir.Node) -> list[str]:
 
 def _sites(node: ir.Node) -> tuple[_Site, ...]:
     """The routines an instruction leads to, by list and slot; data (a stage array) is no link."""
-    opcode = node.op
+    opcode = node.opcode
     if opcode.name in ROUTE_LISTS:
         return (_Site(_link_kind(opcode), "", LISTS[ROUTE_LISTS[opcode.name]], None),)
     refs = ir.refs(node)
@@ -383,7 +383,7 @@ class _Body(NamedTuple):
 
 class _Build:
     def __init__(self, proj: Projection, routine: ir.Routine, seen: tuple[ir.Header, ...]) -> None:
-        self.proj, self.r, self.seen = proj, routine, seen
+        self.proj, self.routine, self.seen = proj, routine, seen
         self.made: dict[str, GNode] = {}
         self.order: list[str] = []
         self.scopes: dict[str, Scope] = {}
@@ -393,10 +393,10 @@ class _Build:
         self.edges.append(Edge(kind, src, dst, port))
 
     def run(self) -> RoutineGraph:
-        name = self.r.name
+        name = self.routine.name
         self.order.append(ENTRY)
         self.made[ENTRY] = Entry(name)
-        body = self.body(self.r.body, _Placement(ROOT, None, None, None, 0, False, False))
+        body = self.body(self.routine.body, _Placement(ROOT, None, None, None, 0, False, False))
         if body.first is None:
             self.made[ENTRY] = Entry(name, falls_off=True)
         else:
@@ -455,7 +455,7 @@ class _Build:
         """Build a statement and all under it: its exit, None where it is terminal, its size and
         whether it or anything in it is edited."""
         if not node.id:
-            raise ValueError(f"{self.r.name}: a node has no id")
+            raise ValueError(f"{self.routine.name}: a node has no id")
         self.order.append(node.id)
         terminal = is_terminal(node)
         ports: tuple[Port, ...] = ()
@@ -468,7 +468,7 @@ class _Build:
         self.made[node.id] = Stmt(
             id=node.id,
             kind=cat.kind_of(node),
-            op=node.op,
+            opcode=node.opcode,
             title=cat.title(node),
             summary=cat.summary(node, self.proj.words, self.refs(node)),
             confidence=cat.confidence(node),
@@ -483,7 +483,7 @@ class _Build:
             join=join,
             end=_end_of(node),
             chance=cat.chance(node) if isinstance(node, ir.Block) else None,
-            yields=node.op.resume,
+            yields=node.opcode.resume,
             terminal=terminal,
             dead=dead,
             falls_off=False,
@@ -501,7 +501,7 @@ class _Build:
         self, block: ir.Block, key: str, depth: int, dead: bool, terminal: bool
     ) -> tuple[tuple[Port, ...], str | None, int, bool]:
         """The ports of a block, each with its body a scope, and the join they meet at."""
-        shape = block.op.shape
+        shape = block.opcode.shape
         loop = shape is Shape.REPEAT
         spec = cat.ports(block, self.proj.words)
         wanted: list[tuple[str, list[ir.Node] | None, int | None]] = []
@@ -511,7 +511,7 @@ class _Build:
             (name, arm.body, index)
             for index, (arm, name) in enumerate(zip(block.arms, spec.arms, strict=True))
         ]
-        if (shape is Shape.IF and not block.arms) or (
+        if (shape is Shape.IF_ELSE and not block.arms) or (
             shape is Shape.SWITCH and not any(arm.sub == 2 for arm in block.arms)
         ):
             wanted.append((_implicit(block), None, None))
@@ -591,7 +591,7 @@ class _Build:
 
 
 def _end_of(node: ir.Node) -> cat.EndKind | None:
-    if isinstance(node, ir.Insn) and node.op.flow is Flow.END:
+    if isinstance(node, ir.Insn) and node.opcode.flow is Flow.END:
         kind = node.args.get("kind")
         return cat.end_kind(kind) if isinstance(kind, int) else None
     return None
@@ -599,7 +599,7 @@ def _end_of(node: ir.Node) -> cat.EndKind | None:
 
 def _implicit(block: ir.Block) -> str:
     """The name of the port a block has no arm for: an if's else, a switch's default."""
-    arm = ir.Arm(1 if block.op.shape is Shape.IF else 2, {}, [])
+    arm = ir.Arm(1 if block.opcode.shape is Shape.IF_ELSE else 2, {}, [])
     return cat.ports(replace(block, arms=[*block.arms, arm])).arms[-1]
 
 
@@ -729,20 +729,20 @@ class Projection:
         edited: Collection[str] = (),
         words: cat.Words = cat.NO_WORDS,
     ) -> None:
-        self.p = source.program if isinstance(source, Applied) else source
+        self.program = source.program if isinstance(source, Applied) else source
         self.touched = frozenset(source.touched) if isinstance(source, Applied) else frozenset()
         self.edited = frozenset(edited)
         self.words = words
-        self.routines = {routine.name: routine for routine in self.p.routines()}
-        self.headers = {header.name: header for header in self.p.headers()}
-        self.tables = self.p.tables()
+        self.routines = {routine.name: routine for routine in self.program.routines()}
+        self.headers = {header.name: header for header in self.program.headers()}
+        self.tables = self.program.tables()
         self._graphs: dict[tuple[str, str | None], RoutineGraph] = {}
         self._names: dict[tuple[str, int, int | None], tuple[str | None, ...]] = {}
         self._overview: Overview | None = None
 
     @cached_property
     def reach(self) -> dict[str, tuple[str, ...]]:
-        return self.p.reach()
+        return self.program.reach()
 
     def routine(self, name: str, header: str | None = None) -> RoutineGraph:
         """The graph of a routine; its links are resolved through `header`, by default through
@@ -775,7 +775,7 @@ class Projection:
                 names = [x for x in slots if isinstance(x, str) and x in self.routines]
                 self._names[key] = tuple(dict.fromkeys(names)) or (None,)
             else:
-                found = self.p.entry(header, Ref("goto", site.field, site.index), self.tables)
+                found = self.program.entry(header, Ref("goto", site.field, site.index), self.tables)
                 self._names[key] = (found if found in self.routines else None,)
         return self._names[key]
 
@@ -788,7 +788,7 @@ class Projection:
         return self._overview
 
     def _build_overview(self) -> Overview:
-        program, reach = self.p, self.reach
+        program, reach = self.program, self.reach
         sites = {
             routine.name: [
                 (node.id, index, site)
@@ -856,7 +856,7 @@ class Projection:
                 tuple(Caller(src, call) for src, call in callers[routine.name].items()),
                 tuple(entries[routine.name]),
                 edited,
-                routine.va is None,
+                routine.address is None,
                 cat.hint(routine, self.words),
             )
         return Overview(program.row, tuple(views), infos)
@@ -864,7 +864,7 @@ class Projection:
     def _entry_points(self, header: ir.Header) -> tuple[EntryRoutine, ...]:
         out = []
         for entry_point in cat.ENTRY_POINTS:
-            name = self.p.entry(
+            name = self.program.entry(
                 header, Ref("goto", LISTS[entry_point.list_name], entry_point.index), self.tables
             )
             out.append(EntryRoutine(entry_point, name if name in self.routines else None))

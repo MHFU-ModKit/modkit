@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import camp
 from mhfu.live import navigation as nav
 
@@ -10,9 +10,9 @@ from mhfu.live import navigation as nav
 def moves(monkeypatch, fake):
     """Walks and pushes, recorded."""
     log = []
-    monkeypatch.setattr(nav, "walk_to", lambda s, x, z, **kw: log.append((x, z)))
-    monkeypatch.setattr(nav, "push", lambda s, heading, seconds, **kw: log.append(heading))
-    fake.poke("I", a.SCENE_OBJECT, a.SCENE_QUEST)
+    monkeypatch.setattr(nav, "walk_to", lambda _, x, z, **kwargs: log.append((x, z)))
+    monkeypatch.setattr(nav, "push", lambda _, heading, seconds, **kwargs: log.append(heading))
+    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_QUEST)
     return log
 
 
@@ -23,8 +23,8 @@ def box(fake, opens_on=1):
         if button != "circle":
             return
         press_count = fake.presses.count("circle")
-        grid = a.SCENE_SUPPLY_BOX if press_count == opens_on else a.SCENE_QUEST
-        fake.poke("I", a.SCENE_OBJECT, grid)
+        grid = addresses.SCENE_SUPPLY_BOX if press_count == opens_on else addresses.SCENE_QUEST
+        fake.poke("I", addresses.SCENE_OBJECT, grid)
 
     fake.on_press.append(press)
 

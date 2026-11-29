@@ -78,8 +78,8 @@ def test_click_picks_the_action(panel: HandOffs, workspace: MonsterWorkspace) ->
     panel.sync()
     assert workspace.graph.picked == (1, 4) == panel.canvas.picked == workspace.pair
     assert workspace.move == "charge", "as a row does: the move bound on it"
-    assert workspace.vp is not None and workspace.vp.clip is not None
-    assert workspace.vp.clip.slot == 1 and workspace.vp.playback.phase == 0.0
+    assert workspace.viewport is not None and workspace.viewport.clip is not None
+    assert workspace.viewport.clip.slot == 1 and workspace.viewport.playback.phase == 0.0
     lines, hint = panel.canvas.info_lines()
     assert not hint and lines[0].startswith("(1,4)  charge")
     hot = [edge for edge in panel.canvas.edges if edge.hot]

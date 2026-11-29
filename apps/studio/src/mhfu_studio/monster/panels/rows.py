@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Rules as rows, for the Behaviour canvas: display only, nothing here is written to a block's
-`at`.
+`position`.
 
 A row is one rule in the order the brain checks them, in a frame titled `#n · note`: its blocks
 left to right and the move it plays as a reference at its end. A rule with no move yet comes
@@ -293,7 +293,7 @@ def place(plan_: Plan, sizes: Mapping[str, Size]) -> tuple[list[NodeSpec], list[
         x, tall = x_start, 0.0
         for spec in row.nodes:
             width, height = sizes[spec.id]
-            out.append(dataclasses.replace(spec, at=(x, y)))
+            out.append(dataclasses.replace(spec, position=(x, y)))
             x += width + GAP_X
             tall = max(tall, height)
         ids = tuple(node.id for node in row.nodes)
@@ -302,5 +302,5 @@ def place(plan_: Plan, sizes: Mapping[str, Size]) -> tuple[list[NodeSpec], list[
     if plan_.start is not None:
         used = y - FRAME_TOP - FRAME_BOTTOM - GAP_Y if plan_.rows else 0.0
         mid = (used - sizes[plan_.start.id][1]) / 2
-        out.insert(0, dataclasses.replace(plan_.start, at=(0.0, max(0.0, mid))))
+        out.insert(0, dataclasses.replace(plan_.start, position=(0.0, max(0.0, mid))))
     return out, frames

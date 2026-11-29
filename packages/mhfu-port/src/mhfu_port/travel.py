@@ -175,7 +175,9 @@ def carry(anim: fu.Anim, skeleton: Skeleton) -> fu.Anim:
     swapped = _each(
         anim,
         streams,
-        lambda c: _carried(c, pad_track, root_track) if len(c.tracks) > root_track else c,
+        lambda clip: (
+            _carried(clip, pad_track, root_track) if len(clip.tracks) > root_track else clip
+        ),
     )
     rig = fk.Rig.from_skeleton(skeleton)
     turned: dict[int, Clip] = {}
@@ -186,7 +188,7 @@ def carry(anim: fu.Anim, skeleton: Skeleton) -> fu.Anim:
         if own is None or whole is None or id(own) in turned or len(own.tracks) <= root_track:
             continue
         turned[id(own)] = _turned(own, whole, rig, skeleton, pad_track, root_track)
-    return _each(swapped, streams, lambda c: turned.get(id(c), c))
+    return _each(swapped, streams, lambda clip: turned.get(id(clip), clip))
 
 
 def raised(anim: fu.Anim, skeleton: Skeleton, lifts: Mapping[int, Sequence[float]]) -> fu.Anim:
@@ -344,7 +346,7 @@ def _turned(
 
     def back(joint: int) -> Callable[[fk.Floats], fk.Floats]:
         """`joint`'s x and z at frames, turned back by the curve."""
-        return lambda f: _turn_xz(curves.pose(f)[1][:, joint], -turn(f))
+        return lambda frames: _turn_xz(curves.pose(frames)[1][:, joint], -turn(frames))
 
     def bake(sample_frames: fk.Floats, values: fk.Floats, joint: int) -> list[Channel]:
         ins, outs = _ease(back(joint), sample_frames, -1), _ease(back(joint), sample_frames, 1)
@@ -378,7 +380,7 @@ def _turned(
         travel = _track(travel, {X: x, Y: None, Z: z}, frame_count)
     slope = -np.gradient(turn_samples, grid)
     rot = Channel(_ROT_Y, _keys(grid, -turn_samples, slope, slope, "rot"))
-    tracks[root_track] = Track(sorted([*travel.channels, rot], key=lambda ch: ch.bit))
+    tracks[root_track] = Track(sorted([*travel.channels, rot], key=lambda channel: channel.bit))
     return Clip(tracks, own.loop, own.loop_start)
 
 
@@ -411,7 +413,7 @@ def _ease(
 
 def _curve(grid: fk.Floats, values: fk.Floats) -> Callable[[ArrayLike], fk.Floats]:
     """The curve `_keys` makes of `values` at `grid` with central-difference slopes, held
-    outside it: what the root's turn and `Turn.at` follow."""
+    outside it: what the root's turn and `Turn.yaw` follow."""
     slope = np.gradient(values, grid) if len(grid) > 1 else np.zeros(1)
 
     def evaluate(frame: ArrayLike) -> fk.Floats:
@@ -550,7 +552,7 @@ def _track(old: Track, loc: dict[int, Channel | None], span: int) -> Track:
         for axis, channel in loc.items()
         if channel is not None
     ]
-    channels = sorted(kept + moved, key=lambda c: c.bit)
+    channels = sorted(kept + moved, key=lambda channel: channel.bit)
     if not channels and old.channels:
         return motion.rest(span)
     return Track(channels)

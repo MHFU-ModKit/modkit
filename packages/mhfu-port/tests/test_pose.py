@@ -102,7 +102,7 @@ def test_rest_floor():
 
 def test_host_floor(data):
     """The control: MHFU's rest pose stands on the origin."""
-    floor = pose.rest_floor(verify.Port(data.fu.read(monster_pac(TIGREX))))
+    floor = pose.rest_floor(verify.Port(data.mhfu.read(monster_pac(TIGREX))))
     assert abs(floor.height) < 5.0
 
 
@@ -125,5 +125,5 @@ def test_ports_play_their_donor(data, tmp_path, name):
     assert len(report.slots) == len(out.layout.entries) and not report.absent and not report.partial
     path = tmp_path / "port.bin"
     path.write_bytes(built)
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["pose", str(path), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0

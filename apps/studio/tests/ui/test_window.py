@@ -72,7 +72,7 @@ class Tabbed(FakeWorkspace):
     def docks(self) -> tuple[Dock, ...]:
         own = tuple(super().docks())
         more = (
-            Dock(f"{dock_widget.label} 2", dock_widget.area, lambda s: kit.Panel(), dock_widget.tip)
+            Dock(f"{dock_widget.label} 2", dock_widget.area, lambda _: kit.Panel(), dock_widget.tip)
             for dock_widget in own
         )
         return (*own, *more)
@@ -95,7 +95,9 @@ def stray_tabs(window: Window) -> list[list[str]]:
 def test_arranged_once(make_window: Make, qtbot: Any, monkeypatch: Any) -> None:
     arranged: list[str] = []
     arrange = Window._arrange
-    monkeypatch.setattr(Window, "_arrange", lambda w, n: arranged.append(n) or arrange(w, n))
+    monkeypatch.setattr(
+        Window, "_arrange", lambda window, name: arranged.append(name) or arrange(window, name)
+    )
     window = make_window(Tabbed("map"), Tabbed("monster"))
     switch(window, "monster")
     switch(window, "map")
@@ -239,8 +241,8 @@ class Centred(FakeWorkspace):
     def docks(self) -> tuple[Dock, ...]:
         return (
             *super().docks(),
-            Dock("Extra", "right", lambda s: kit.Panel(), "A closed panel", shown=False),
-            Dock("Canvas", "centre", lambda s: Canvas(), "A tab of the centre"),
+            Dock("Extra", "right", lambda _: kit.Panel(), "A closed panel", shown=False),
+            Dock("Canvas", "centre", lambda _: Canvas(), "A tab of the centre"),
         )
 
     def reveal(self, target: Hashable, focus: str = "") -> None:
@@ -594,12 +596,12 @@ def test_close_asks(make_window: Make, asked: list[Any], monkeypatch: Any, tmp_p
     window = make_window()
     window.studio.active.add_item()
     monkeypatch.setattr(
-        dialogs, "confirm_unsaved", lambda p, names: asked.append(names) or "cancel"
+        dialogs, "confirm_unsaved", lambda parent, names: asked.append(names) or "cancel"
     )
     assert not window.close() and window.isVisible()
     assert asked == [["untitled map"]]
-    monkeypatch.setattr(dialogs, "confirm_unsaved", lambda p, names: "save")
-    monkeypatch.setattr(dialogs, "ask_save_as", lambda p, s: tmp_path / "a.toml")
+    monkeypatch.setattr(dialogs, "confirm_unsaved", lambda parent, names: "save")
+    monkeypatch.setattr(dialogs, "ask_save_as", lambda parent, workspace: tmp_path / "a.toml")
     assert window.close() and not window.isVisible()
     assert window.studio.workspace("map").doc.saved_to == [tmp_path / "a.toml"]
 
@@ -607,12 +609,16 @@ def test_close_asks(make_window: Make, asked: list[Any], monkeypatch: Any, tmp_p
 def test_open_asks(make_window: Make, asked: list[Any], monkeypatch: Any, tmp_path: Path) -> None:
     window = make_window()
     window.studio.active.add_item()
-    monkeypatch.setattr(dialogs, "ask_open", lambda *a: tmp_path / "b.toml")
-    monkeypatch.setattr(dialogs, "confirm_unsaved", lambda p, n: asked.append(n) or "cancel")
+    monkeypatch.setattr(dialogs, "ask_open", lambda *args: tmp_path / "b.toml")
+    monkeypatch.setattr(
+        dialogs, "confirm_unsaved", lambda parent, names: asked.append(names) or "cancel"
+    )
     (tmp_path / "b.toml").write_text("x")
     window.open_action.trigger()
     assert asked == [["untitled map"]] and window.studio.active.doc.path is None
-    monkeypatch.setattr(dialogs, "confirm_unsaved", lambda p, n: "discard")  # teardown closes
+    monkeypatch.setattr(
+        dialogs, "confirm_unsaved", lambda parent, names: "discard"
+    )  # teardown closes
 
 
 def test_revert_menu(make_window: Make, asked: list[Any], tmp_path: Path) -> None:
@@ -805,7 +811,7 @@ def test_draws(make_window: Make, qtbot: Any) -> None:
     gl_or_skip()
     window = make_window()
     workspace = window.studio.active
-    qtbot.waitUntil(lambda: workspace.vp is not None, timeout=5000)
+    qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
     img = window.view.grabFramebuffer()
     assert window.studio.error is None and window.studio.errors == []
     colours = {img.pixel(x, y) for x in range(0, img.width(), 7) for y in range(0, img.height(), 7)}
@@ -817,11 +823,13 @@ def test_view_follows_resize(make_window: Make, qtbot: Any) -> None:
     gl_or_skip()
     window = make_window()
     workspace, view = window.studio.active, window.view
-    qtbot.waitUntil(lambda: workspace.vp is not None, timeout=5000)
+    qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
 
     def follows() -> bool:
         view.grabFramebuffer()
-        return bool(workspace.vp.target.size == (view.size() * view.devicePixelRatioF()).toTuple())
+        return bool(
+            workspace.viewport.target.size == (view.size() * view.devicePixelRatioF()).toTuple()
+        )
 
     for size in ((700, 500), (1200, 800)):
         before = view.size()
@@ -835,7 +843,7 @@ def test_actions_run_in_the_view_context(make_window: Make, qtbot: Any) -> None:
     gl_or_skip()
     window = make_window()
     workspace = window.studio.active
-    qtbot.waitUntil(lambda: workspace.vp is not None, timeout=5000)
+    qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
     seen: list[Any] = []
     with elsewhere():
         window.studio.act("look", lambda: seen.append(QOpenGLContext.currentContext()))()
@@ -851,6 +859,6 @@ def test_viewport_follows_theme(make_window: Make, qtbot: Any, mode: str) -> Non
     window = make_window()
     window.set_theme(family="Moss", mode=mode)
     workspace = window.studio.active
-    qtbot.waitUntil(lambda: workspace.vp is not None, timeout=5000)
+    qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
     window.view.grabFramebuffer()
-    assert workspace.vp.background == theme.current().view
+    assert workspace.viewport.background == theme.current().view

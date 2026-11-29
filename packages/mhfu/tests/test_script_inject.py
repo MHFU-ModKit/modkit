@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.em import script
 from mhfu.em.script import asm, edit, inject, ir, lift
 from mhfu.em.script.inject import Container, ContainerError, Kind, container
@@ -22,15 +22,15 @@ from mhfu.views import layout
 from mhfu.writes import Refused, apply
 from ppsspp_debug.testing import FakePPSSPP
 
-E = a.ENTITY
-BASE = a.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
+E = addresses.ENTITY
+BASE = addresses.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
 N = BASE + 0x1000  # the synthetic native region
 ENT = BASE + 0x40000
 ROW = 5
-PUSH = int(a.SCRIPT_PUSH)
+PUSH = int(addresses.SCRIPT_PUSH)
 LOAD = PUSH + inject.IMAGE_OFF
 HEADER = 56  # the header's offset in the image
-SIZE = int(a.CLI_BRIDGE_BLOCK) - BASE
+SIZE = int(addresses.CLI_BRIDGE_BLOCK) - BASE
 
 
 def u32s(*words):
@@ -325,13 +325,13 @@ def parts(states=(), *, words=None):
     return [
         (N, NATIVE),
         (row_at(), u32s(*(words or [N + 0x38] * 17))),
-        (int(a.ENTITY_REGISTRY), registry),
+        (int(addresses.ENTITY_REGISTRY), registry),
         *((script_state.entity, entity_image(script_state)) for script_state in states),
     ]
 
 
-def world(states=(), **kw):
-    images = [Image(data, address) for address, data in parts(states, **kw)]
+def world(states=(), **kwargs):
+    images = [Image(data, address) for address, data in parts(states, **kwargs)]
     return Space([*images, Image(bytes(inject.PUSH_SIZE), PUSH)])
 
 
@@ -348,8 +348,8 @@ def row_words(mem):
     return row_words_at(mem, row_at())
 
 
-def pushed_world(*states, **kw):
-    mem = world(list(states), **kw)
+def pushed_world(*states, **kwargs):
+    mem = world(list(states), **kwargs)
     apply(mem, make_plan(mem, *program()))
     return mem
 
@@ -367,7 +367,7 @@ def test_plan_fresh_push():
     ir_program, img = program()
     plan = make_plan(mem, ir_program, img)
     assert [write.what for write in plan.writes[:2]] == ["container", f"row {ROW} headers"]
-    assert plan.writes[0].at == PUSH and plan.writes[0].data == FULL
+    assert plan.writes[0].address == PUSH and plan.writes[0].data == FULL
     assert plan.notes == tuple(
         f"entity 0x{ent(entity_index):08X} rebased" for entity_index in (0, 1)
     )
@@ -391,7 +391,7 @@ def test_plan_writes_what_changes_in_runs():
     ir_program, img = program()
     plan = make_plan(mem, ir_program, img)
     first, *rest = plan.writes[2:]
-    assert first.at == ent(0) + int(E.SCRIPT_HEADER)
+    assert first.address == ent(0) + int(E.SCRIPT_HEADER)
     labels = [label for write in (first, *rest) for _, label in write.pieces]
     assert labels[0] == f"SCRIPT_HEADER 0x{N + 0x38:08X} -> 0x{LOAD + HEADER:08X}"
     assert [len(write.pieces) for write in (first, *rest)] == [
@@ -816,7 +816,7 @@ def test_restore_without_a_container_refuses():
     mem = world([state(0)])
     snap = inject._snapshot(mem, ROW)
     with pytest.raises(Refused, match="nothing is pushed"):
-        inject.plan_restore(ROW, snap.live, snap.row_words, snap.home, lambda h: None)
+        inject.plan_restore(ROW, snap.live, snap.row_words, snap.home, lambda _: None)
 
 
 def test_restore_clears_a_container_nothing_points_at():
@@ -833,14 +833,14 @@ def test_restore_restart_needs_a_base_routine():
     mem.write_u32(ent(0) + int(E.SCRIPT_PCS), LOAD + 0x0C)
     snap = inject._snapshot(mem, ROW)
     with pytest.raises(Refused, match="no base routine"):
-        inject.plan_restore(ROW, snap.live, snap.row_words, snap.home, lambda h: None)
+        inject.plan_restore(ROW, snap.live, snap.row_words, snap.home, lambda _: None)
 
 
 def test_restore_refuses_the_other_rows_container():
     mem = pushed_world(state(0))
     snap = inject._snapshot(mem, ROW)
     with pytest.raises(Refused, match="restore row 5 first"):
-        inject.plan_restore(ROW + 1, snap.live, snap.row_words, snap.home, lambda h: None)
+        inject.plan_restore(ROW + 1, snap.live, snap.row_words, snap.home, lambda _: None)
 
 
 # ---- the fake PPSSPP
@@ -872,9 +872,9 @@ class Emu:
         def trip():
             until = time.monotonic() + 5
             while time.monotonic() < until:
-                if (armed := self.fake.breakpoints.get(a.SCRIPT_TICK)) is not None:
+                if (armed := self.fake.breakpoints.get(addresses.SCRIPT_TICK)) is not None:
                     self.conditions.append(armed["condition"])
-                    self.run(self.fake.execute(a.SCRIPT_TICK))
+                    self.run(self.fake.execute(addresses.SCRIPT_TICK))
                     return
                 time.sleep(0.005)
 
@@ -899,8 +899,8 @@ def emu():
     emulator.close()
 
 
-def play(emu, states=(), **kw):
-    for address, data in parts(states, **kw):
+def play(emu, states=(), **kwargs):
+    for address, data in parts(states, **kwargs):
         emu.put(address, data)
     return Session.attach(emu.fake.port, timeout=5)
 
@@ -1001,8 +1001,8 @@ def test_push_refuses_a_stale_plan(emu, monkeypatch):
     with play(emu, [state(0)]) as push_session:
         real = inject.plan
 
-        def stale(*args, **kw):
-            built = real(*args, **kw)
+        def stale(*args, **kwargs):
+            built = real(*args, **kwargs)
             emu.put(row_at(), u32s(*[0x1234] * 17))  # the game moves on after the read
             return built
 
@@ -1063,7 +1063,7 @@ def planned(plan):
     """Address and value of every word a plan writes."""
     out = {}
     for write in plan.writes:
-        address = write.at
+        address = write.address
         for data, _ in write.pieces:
             if len(data) == 4:
                 out[address] = struct.unpack("<I", data)[0]
@@ -1109,12 +1109,12 @@ def test_game_every_planned_word_is_an_instruction_start(lifted):
     words = [scripts.header_at(row_index, prog.row) for row_index in range(17)]
     native, states = {}, []
     for header in prog.headers():
-        native[header.va] = {
+        native[header.address] = {
             item.pc: item
-            for routine in scripts.listing(header.va).routines.values()
+            for routine in scripts.listing(header.address).routines.values()
             for item in routine.insns
         }
-        pcs = sorted(native[header.va])
+        pcs = sorted(native[header.address])
         for row_index in range(0, len(pcs) - 3, 4):
             chunk = tuple(pcs[row_index : row_index + 4])
             states.append(
@@ -1122,7 +1122,7 @@ def test_game_every_planned_word_is_an_instruction_start(lifted):
                     state(),
                     entity=ENT + 0x800 * len(states),
                     species=prog.row,
-                    header=header.va,
+                    header=header.address,
                     pcs=chunk,
                     context=0,
                     interrupts={0x08: chunk[0], 0x02: 0, 0x04: 0},

@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 
-from ... import addresses as a
+from ... import addresses
 from ...files import GAME_TASK, SPECIES_ROWS, Extracted
 from ...memory import Memory, Space, Unmapped
 from ...overlay import Overlay
@@ -47,7 +47,7 @@ from .opcodes import (
 Reader = Callable[[int], int]
 """The byte at an address."""
 
-VARIANTS: int = a.SCRIPT_HEADERS.count or 0
+VARIANTS: int = addresses.SCRIPT_HEADERS.count or 0
 """Headers per species row: one per map type."""
 SCAN_LIMIT = 100_000
 """Instructions a scan for the end of a block steps before it is taken for a runaway."""
@@ -154,7 +154,7 @@ class Insn:
     """One decoded instruction."""
 
     pc: int
-    op: Opcode
+    opcode: Opcode
     sub: int | None
     """The byte after the opcode of an instruction that has a sub-code, else None."""
     raw: bytes
@@ -171,21 +171,21 @@ class Insn:
 
     @property
     def kind(self) -> str:
-        return self.op.kind
+        return self.opcode.kind
 
     @property
     def role(self) -> str | None:
-        return self.op.role(self.sub)
+        return self.opcode.role(self.sub)
 
     @property
     def mnemonic(self) -> str:
-        if self.op.flow is Flow.END:
-            return f"{self.op.name}.{END_KINDS[self.args['kind']]}"
-        return self.op.mnemonic(self.sub)
+        if self.opcode.flow is Flow.END:
+            return f"{self.opcode.name}.{END_KINDS[self.args['kind']]}"
+        return self.opcode.mnemonic(self.sub)
 
 
 def _operands(opcode: Opcode, sub: int | None, raw: bytes) -> dict[str, int]:
-    key = sub if opcode.coded else (raw[1] if opcode.by and len(raw) > 1 else None)
+    key = sub if opcode.coded else (raw[1] if opcode.sub_layouts and len(raw) > 1 else None)
     out: dict[str, int] = {}
     offset = 1 if sub is None else 2
     for operand in operands(opcode.layout(key)):
@@ -243,7 +243,7 @@ def _flow(
     markers of the block it opens, which belong to the routine whether or not a path runs
     through them. `ends` holds the end marker of each marker an opener's scan found, so an arm
     is not scanned again."""
-    opcode, pc, nxt = ins.op, ins.pc, ins.pc + ins.length
+    opcode, pc, nxt = ins.opcode, ins.pc, ins.pc + ins.length
     role = ins.role
     if opcode.flow in (Flow.GOTO, Flow.END):
         return [], []
@@ -259,7 +259,7 @@ def _flow(
     ends.update(dict.fromkeys(found, end))
     bodies = [address + length(read, address) for address in found[:-1]]
     match opcode.shape:
-        case Shape.IF:
+        case Shape.IF_ELSE:
             return [nxt, bodies[0] if bodies else end + length(read, end)], found
         case Shape.REPEAT:
             loops[end] = nxt
@@ -346,7 +346,7 @@ def _plausible(word: int, window: range) -> bool:
 class Header:
     """A species' script header: pointer fields, then the words of each list."""
 
-    va: int
+    address: int
     fields: tuple[int, ...]
     """The pointer fields, 0 for none; floats follow them in memory."""
     lists: Mapping[int, tuple[int, ...]]
@@ -452,16 +452,16 @@ class Stats:
             seen |= routine.by_pc
         real = [insn for insn in seen.values() if insn.role not in ("mid", "close")]
         enters = Counter(
-            (insn.args["main"], insn.args["sub"]) for insn in real if insn.op.name == "enter"
+            (insn.args["main"], insn.args["sub"]) for insn in real if insn.opcode.name == "enter"
         )
-        tests = Counter(insn.op.code for insn in real if insn.kind == "condition")
+        tests = Counter(insn.opcode.code for insn in real if insn.kind == "condition")
         return cls(
             len(routine_list),
             len(seen),
             sum(routine.unknown for routine in routine_list),
             sum(not routine.clean for routine in routine_list),
             dict(Counter(insn.kind for insn in real)),
-            dict(sorted(Counter(insn.op.code for insn in real).items())),
+            dict(sorted(Counter(insn.opcode.code for insn in real).items())),
             dict(sorted(enters.items())),
             dict(sorted(tests.items())),
         )
@@ -531,7 +531,7 @@ class Listing:
     def line(self, ins: Insn) -> str:
         args = (
             ""
-            if ins.op.flow is Flow.END
+            if ins.opcode.flow is Flow.END
             else " ".join(f"{name}={value}" for name, value in ins.args.items())
         )
         text = f"{ins.pc:08X}  {ins.raw.hex(' '):<20s}  {'  ' * ins.depth}{ins.mnemonic} {args}"
@@ -542,7 +542,7 @@ class Listing:
 
     def to_dict(self, entries: Iterable[int] | None = None) -> dict[str, object]:
         return {
-            "header": self.header.va,
+            "header": self.header.address,
             "interrupts": {
                 f"0x{bit:02X}": interrupt
                 for bit, interrupt in sorted(self.header.interrupts.items())
@@ -563,7 +563,7 @@ class Listing:
     def _insn(self, insn: Insn) -> dict[str, object]:
         return {
             "pc": insn.pc,
-            "op": insn.op.code,
+            "op": insn.opcode.code,
             "name": insn.mnemonic,
             "sub": insn.sub,
             "raw": insn.raw.hex(),
@@ -638,7 +638,9 @@ def disassemble(read: Reader, header: Header, decoded: dict[int, Routine] | None
         header,
         dict(sorted(routines.items())),
         {
-            entry_address: tuple(sorted(entry_sources, key=lambda s: (s.field, s.index)))
+            entry_address: tuple(
+                sorted(entry_sources, key=lambda source: (source.field, source.index))
+            )
             for entry_address, entry_sources in sources.items()
         },
         tuple(sorted(stages)),
@@ -678,7 +680,9 @@ class Scripts:
             raise ValueError(f"map type {variant} is not 0..{VARIANTS - 1}")
         species = self.species if row is None else row
         try:
-            return self.task.u32(a.SCRIPT_HEADERS + species * a.SPECIES.stride + 4 * variant)
+            return self.task.u32(
+                addresses.SCRIPT_HEADERS + species * addresses.SPECIES.stride + 4 * variant
+            )
         except Unmapped:
             raise ValueError(f"species row {species} is not in the table") from None
 

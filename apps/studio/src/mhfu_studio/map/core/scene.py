@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-from mhfu import stage as S
+from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.stage import stage_name, stage_title
 from mhp_formats.fu.stage import Hits, Tri
@@ -99,17 +99,17 @@ class MeshGroup:
     backdrop: bool
     components: Array = field(default_factory=lambda: np.zeros(0, np.int32))
     """Welded component per vertex."""
-    n_components: int = 0
+    component_count: int = 0
     prims: list[tuple[int, int]] = field(default_factory=list)
     """(type, index count) per primitive."""
     prim_of_face: Array = field(default_factory=lambda: np.zeros(0, np.int32))
 
     @property
-    def n_vertices(self) -> int:
+    def vertex_count(self) -> int:
         return len(self.positions)
 
     @property
-    def n_faces(self) -> int:
+    def face_count(self) -> int:
         return len(self.triangles)
 
     @property
@@ -180,7 +180,7 @@ class CollisionChunk:
     verts: Array
     """(t, 3, 3) float32."""
     normals: Array
-    plane_d: Array
+    plane_offsets: Array
     flags: Array
     """(t,) uint32: the whole word."""
     surface_id: Array
@@ -194,15 +194,15 @@ class CollisionChunk:
     cells: list[list[int]]
     alive: Array
     """False for a triangle an edit deleted."""
-    n_shipped: int
+    shipped_count: int
     """Triangles in the file; later ones are those the edit list added, in order."""
 
     @property
-    def n_triangles(self) -> int:
+    def triangle_count(self) -> int:
         return len(self.verts)
 
     @property
-    def n_alive(self) -> int:
+    def alive_count(self) -> int:
         return int(self.alive.sum())
 
     def climbable(self) -> Array:
@@ -295,10 +295,10 @@ class MapScene:
     def playable_bounds(self) -> tuple[Array, Array]:
         """The floor's box, else the near-field groups'; backdrop never counts."""
         floor = self.floor
-        if floor is not None and floor.n_triangles:
+        if floor is not None and floor.triangle_count:
             verts = floor.verts.reshape(-1, 3)
             return verts.min(0), verts.max(0)
-        near = [group for group in self.groups if not group.backdrop and group.n_vertices]
+        near = [group for group in self.groups if not group.backdrop and group.vertex_count]
         if not near:
             return np.zeros(3, np.float32), np.zeros(3, np.float32)
         low = np.min([group.positions.min(0) for group in near], 0)
@@ -316,7 +316,7 @@ class MapScene:
     def floor_height(self, x: float, z: float) -> float | None:
         """The highest walkable floor under (x, z), or None."""
         floor = self.floor
-        if floor is None or not floor.n_triangles:
+        if floor is None or not floor.triangle_count:
             return None
         verts = floor.verts
         point = np.array([x, z], np.float64)
@@ -332,7 +332,7 @@ class MapScene:
         inside_indices = np.nonzero(inside & floor.alive)[0]
         normals, plane_offsets = (
             floor.normals[inside_indices].astype(np.float64),
-            floor.plane_d[inside_indices].astype(np.float64),
+            floor.plane_offsets[inside_indices].astype(np.float64),
         )
         ok = np.abs(normals[:, 1]) > 1e-6
         if not ok.any():
@@ -368,9 +368,9 @@ class MapScene:
 
     def _playable(self) -> tuple[Array, Array] | None:
         floor = self.floor
-        if floor is None or not floor.n_shipped:
+        if floor is None or not floor.shipped_count:
             return None
-        verts = floor.verts[: floor.n_shipped].reshape(-1, 3)
+        verts = floor.verts[: floor.shipped_count].reshape(-1, 3)
         return verts.min(0), verts.max(0)
 
     def _resolve_textures(self, groups: Iterable[MeshGroup]) -> None:
@@ -391,8 +391,8 @@ class MapScene:
             sub_groups = [group for group in self.groups if group.sub == sub]
             lines.append(
                 f"  {label}: {len(sub_groups)} groups, "
-                f"{sum(group.n_vertices for group in sub_groups)} verts,"
-                f" {sum(group.n_faces for group in sub_groups)} faces,"
+                f"{sum(group.vertex_count for group in sub_groups)} verts,"
+                f" {sum(group.face_count for group in sub_groups)} faces,"
                 f" pack budget {sum(group.budget.triangles for group in sub_groups)} triangles"
             )
         for chunk in self.collision:
@@ -401,7 +401,9 @@ class MapScene:
                 for class_name in CLASSES
                 if (chunk.klass == class_name).any()
             )
-            lines.append(f"  collision chunk {chunk.index}: {chunk.n_triangles} triangles  {kinds}")
+            lines.append(
+                f"  collision chunk {chunk.index}: {chunk.triangle_count} triangles  {kinds}"
+            )
         lines.append(f"  textures: {len(self.textures)}")
         for stage_exit in self.exits:
             lines.append(f"  exit {stage_exit.index} -> {stage_title(stage_exit.target)}")
@@ -425,11 +427,11 @@ def faces(block: Block) -> tuple[Array, Array, list[tuple[int, int]]]:
     owner: list[int] = []
     prims: list[tuple[int, int]] = []
     for command in block.commands:
-        if command.op == Opcode.FFACE:
+        if command.opcode == Opcode.FFACE:
             face_order = command.arg & 1
-        elif command.op == Opcode.VADDR:
+        elif command.opcode == Opcode.VADDR:
             first = command.arg
-        elif command.op == Opcode.PRIM:
+        elif command.opcode == Opcode.PRIM:
             prim, count = command.arg >> 16 & 7, command.arg & 0xFFFF
             prim_count = len(prims)
             prims.append((prim, count))
@@ -617,9 +619,11 @@ def _decode_collision(
     for chunk_index, hits in enumerate(chunks):
         tris: list[Tri] = hits.tris
         tri_count = len(tris)
-        verts = np.array([(x.v0, x.v1, x.v2) for x in tris], np.float32).reshape(-1, 3, 3)
+        verts = np.array(
+            [(x.first_vertex, x.second_vertex, x.third_vertex) for x in tris], np.float32
+        ).reshape(-1, 3, 3)
         normals = np.array([x.normal for x in tris], np.float32).reshape(-1, 3)
-        plane_offsets = np.array([x.plane_d for x in tris], np.float32)
+        plane_offsets = np.array([x.plane_offset for x in tris], np.float32)
         flags = np.array([x.flags.word for x in tris], np.uint32)
         alive = np.ones(tri_count, bool)
         for deleted_chunk, tri_index in deleted or ():
@@ -664,7 +668,7 @@ def build(
     fog = env.fog_rgba if env is not None else [0, 0, 0, 255]
     table = list(surface_table) if surface_table is not None else None
     collision = _decode_collision(file.chunks, table)
-    floor = next((chunk for chunk in collision if chunk.index == 1 and chunk.n_triangles), None)
+    floor = next((chunk for chunk in collision if chunk.index == 1 and chunk.triangle_count), None)
     playable = (
         None
         if floor is None
@@ -710,7 +714,7 @@ def open_stage(game: Extracted, stage: int) -> MapScene:
     spheres: list[Sphere] = []
     table = None
     try:
-        overlay = S.StageOverlay.read(game, stage)
+        overlay = mhfu_stage.StageOverlay.read(game, stage)
         ids = [tri.flags.surface_id for hits in file.chunks for tri in hits.tris]
         table = overlay.surface_table(count=max(ids) + 1 if ids else 1)
         exits = [

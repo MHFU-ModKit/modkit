@@ -18,7 +18,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Any, TypeVar
 
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.addresses import Field
 from mhfu.memory import Image, Space
 from mhfu.structs import (
@@ -73,46 +73,46 @@ WORLD_SANE = 1e7
 class HudGame(Game):
     """Game plus the player stats Game has no descriptor for."""
 
-    bag = u32s(a.PLAYER_BAG)
-    sharpness = u16(a.SHARPNESS)
-    sharpness_max = u16(a.SHARPNESS_MAX)
-    sharpness_tier = u8(a.SHARPNESS_TIER)
+    bag = u32s(addresses.PLAYER_BAG)
+    sharpness = u16(addresses.SHARPNESS)
+    sharpness_max = u16(addresses.SHARPNESS_MAX)
+    sharpness_tier = u8(addresses.SHARPNESS_TIER)
 
 
 class HudEntity(Entity):
     """Entity plus the AI cells the inspector lists."""
 
-    draw_node = ptr(a.ENTITY.DRAW_NODE)
-    frame_counter = u8(a.ENTITY.FRAME_COUNTER)
-    clip_flags = u16(a.ENTITY.CLIP_FLAGS)
-    slot_count = u16(a.ENTITY.SLOT_COUNT)
-    slot_inputs = u16s(a.ENTITY.SLOT_INPUTS)
-    phase = u8(a.ENTITY.PHASE)
-    target_acquired = u8(a.ENTITY.TARGET_ACQUIRED)
-    target = ptr(a.ENTITY.TARGET)
-    stimulus_tag = u16(a.ENTITY.STIMULUS_TAG)
-    condition_flags = u32(a.ENTITY.CONDITION_FLAGS)
-    action_budget = u32(a.ENTITY.ACTION_BUDGET)
-    tick_main = u8(a.ENTITY.TICK_MAIN)
-    tick_sub = u8(a.ENTITY.TICK_SUB)
-    ai_timer_a = u16(a.ENTITY.AI_TIMER_A)
-    ai_timer_b = u16(a.ENTITY.AI_TIMER_B)
-    stress = u16(a.ENTITY.STRESS)
-    flags = u32(a.ENTITY.FLAGS)
-    flee = u8(a.ENTITY.FLEE)
-    herd_rally = vec3(a.ENTITY.HERD_RALLY)
-    herd_members = ptrs(a.ENTITY.HERD_MEMBERS)
+    draw_node = ptr(addresses.ENTITY.DRAW_NODE)
+    frame_counter = u8(addresses.ENTITY.FRAME_COUNTER)
+    clip_flags = u16(addresses.ENTITY.CLIP_FLAGS)
+    slot_count = u16(addresses.ENTITY.SLOT_COUNT)
+    slot_inputs = u16s(addresses.ENTITY.SLOT_INPUTS)
+    phase = u8(addresses.ENTITY.PHASE)
+    target_acquired = u8(addresses.ENTITY.TARGET_ACQUIRED)
+    target = ptr(addresses.ENTITY.TARGET)
+    stimulus_tag = u16(addresses.ENTITY.STIMULUS_TAG)
+    condition_flags = u32(addresses.ENTITY.CONDITION_FLAGS)
+    action_budget = u32(addresses.ENTITY.ACTION_BUDGET)
+    tick_main = u8(addresses.ENTITY.TICK_MAIN)
+    tick_sub = u8(addresses.ENTITY.TICK_SUB)
+    ai_timer_first = u16(addresses.ENTITY.AI_TIMER_A)
+    ai_timer_second = u16(addresses.ENTITY.AI_TIMER_B)
+    stress = u16(addresses.ENTITY.STRESS)
+    flags = u32(addresses.ENTITY.FLAGS)
+    flee = u8(addresses.ENTITY.FLEE)
+    herd_rally = vec3(addresses.ENTITY.HERD_RALLY)
+    herd_members = ptrs(addresses.ENTITY.HERD_MEMBERS)
 
 
 class HudSpecies(Species):
     """Species plus every field the species panel lists."""
 
-    cooldowns = ptr(a.SPECIES.COOLDOWNS)
-    weights = ptr(a.SPECIES.WEIGHTS)
-    action_list = ptr(a.SPECIES.ACTION_LIST)
-    range_params = f32s(a.SPECIES.RANGE_PARAMS)
-    scalars = f32s(a.SPECIES.SCALARS)
-    attack_patterns = ptr(a.SPECIES.ATTACK_PATTERNS)
+    cooldowns = ptr(addresses.SPECIES.COOLDOWNS)
+    weights = ptr(addresses.SPECIES.WEIGHTS)
+    action_list = ptr(addresses.SPECIES.ACTION_LIST)
+    range_params = f32s(addresses.SPECIES.RANGE_PARAMS)
+    scalars = f32s(addresses.SPECIES.SCALARS)
+    attack_patterns = ptr(addresses.SPECIES.ATTACK_PATTERNS)
 
 
 E, S, G = HudEntity, HudSpecies, HudGame
@@ -137,8 +137,8 @@ AI_CELLS: tuple[Value[Any], ...] = (
     E.condition_flags,
     E.action_budget,
     E.stimulus_tag,
-    E.ai_timer_a,
-    E.ai_timer_b,
+    E.ai_timer_first,
+    E.ai_timer_second,
     E.stress,
     E.engage,
     E.target,
@@ -206,10 +206,10 @@ GLOBALS = region(
 AREA = region([(0, G.area_index)])
 PLAYER = region(
     [
-        (a.PLAYER_ENTITY, value_spec)
-        for value_spec in (Player.vtable, Player.rotation, Player.position, Player.hp)
+        (addresses.PLAYER_ENTITY, value_spec)
+        for value_spec in (Player.vtable, Player.rotation, Player.position, Player.health)
     ]
-    + [(a.PLAYER_ENTITY, value_spec) for value_spec in (Player.hp_cap, Player.max_hp)]
+    + [(addresses.PLAYER_ENTITY, value_spec) for value_spec in (Player.hp_cap, Player.max_hp)]
     + [
         (0, value_spec)
         for value_spec in (G.bag, G.sharpness, G.sharpness_max, G.sharpness_tier, G.weapon_drawn)
@@ -217,9 +217,14 @@ PLAYER = region(
 )
 """PLAYER_ENTITY through SHARPNESS: the entity, the bag and the weapon stats in one read."""
 QUEST = region(
-    [(a.QUEST_SINGLETON, Quest.timer)]
+    [(addresses.QUEST_SINGLETON, Quest.timer)]
     + [
-        (a.QUEST_SINGLETON + a.QUEST.TARGETS + group * a.QUEST_TARGET.step, value_spec)
+        (
+            addresses.QUEST_SINGLETON
+            + addresses.QUEST.TARGETS
+            + group * addresses.QUEST_TARGET.step,
+            value_spec,
+        )
         for group in range(TARGET_GROUPS)
         for value_spec in (QuestTarget.em_id, QuestTarget.count)
     ]
@@ -237,11 +242,11 @@ def classify(screen: int, scene: int, player_vtable: int) -> Context:
     The player's vtable says village or quest (the village reads BOOT like the logos); MENU with
     the player in memory is a zone load.
     """
-    if player_vtable in (a.PLAYER_ENTITY_VTABLE, a.PLAYER_QUEST_VTABLE):
+    if player_vtable in (addresses.PLAYER_ENTITY_VTABLE, addresses.PLAYER_QUEST_VTABLE):
         if screen == Screen.MENU:
             return Context.LOADING
-        return Context.QUEST if player_vtable == a.PLAYER_QUEST_VTABLE else Context.VILLAGE
-    if screen == Screen.BOOT and scene != a.SCENE_LANGUAGE_MENU:
+        return Context.QUEST if player_vtable == addresses.PLAYER_QUEST_VTABLE else Context.VILLAGE
+    if screen == Screen.BOOT and scene != addresses.SCENE_LANGUAGE_MENU:
         return Context.BOOT
     return Context.MENU
 
@@ -510,7 +515,7 @@ class MemoryReader:
     def _player(self, hud_game: HudGame, loaded: bool, context: Context) -> PlayerHUD:
         hud_player = hud_game.player
         health, hp_cap, max_hp, stamina = (
-            hud_player.hp,
+            hud_player.health,
             hud_player.hp_cap,
             hud_player.max_hp,
             hud_game.stamina,
@@ -536,7 +541,7 @@ class MemoryReader:
             loaded=True,
             pos=_vec(hud_player.position),
             facing_rad=hud_player.facing,
-            hp=health if health <= HP_MAX_SANE else None,
+            health=health if health <= HP_MAX_SANE else None,
             hp_recov=hp_cap if hp_cap <= HP_MAX_SANE else None,
             hp_max=(max_hp if 0 < max_hp <= HP_MAX_SANE else self._hp_max) or HP_MAX_FALLBACK,
             stamina=stamina if stamina <= STAMINA_MAX_SANE else None,
@@ -562,12 +567,12 @@ class MemoryReader:
 
     def _monster(self, slot: int, entity: HudEntity, targets: frozenset[int]) -> MonsterHUD | None:
         vtable = entity.vtable
-        if not a.VTABLE_BAND <= vtable < a.VTABLE_BAND_END:
+        if not addresses.VTABLE_BAND <= vtable < addresses.VTABLE_BAND_END:
             return None
         pos = _vec(entity.position)
         if not _finite(pos):
             return None
-        species, health = entity.species, entity.hp
+        species, health = entity.species, entity.health
         big = species in targets
         name, slug = identify(vtable, species)
         scale = entity.render_scale[0]
@@ -583,7 +588,7 @@ class MemoryReader:
             icon_slug=slug,
             big=big,
             pos=pos,
-            hp=health,
+            health=health,
             hp_max=max(entity.max_hp, health),
             render_scale=scale if low < scale < high else None,
             drawn=entity.draw_node != 0,
@@ -598,7 +603,7 @@ class MemoryReader:
         """Read a species row the first time it is seen this quest."""
         if species in self._species:
             return
-        base = a.SPECIES_TABLE + species * a.SPECIES.step
+        base = addresses.SPECIES_TABLE + species * addresses.SPECIES.step
         try:
             img = self._read(base + SPECIES_ROW[0], SPECIES_ROW[1])
         except DEBUGGER_ERRORS:

@@ -12,8 +12,7 @@ from mhfu_port import continuity
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from mhfu_studio.monster import clips
-from mhfu_studio.monster import validate as V
+from mhfu_studio.monster import clips, validate
 from mhfu_studio.monster.clip_browser import SourceClip
 from mhfu_studio.monster.clips import SlotCoverage, Vocabulary
 from mhfu_studio.monster.render.playback import DEFAULT_SPEED, wall_clock
@@ -66,9 +65,9 @@ def _page() -> tuple[QWidget, QVBoxLayout]:
 class ClipsPanel(kit.Panel):
     """Every clip: play one, see what it really holds, name it, place it."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self._picked: tuple[str, int] | None = None
         #: the row whose name and label the boxes were loaded with
         self._loaded: tuple[str, int] | None = None
@@ -118,10 +117,10 @@ class ClipsPanel(kit.Panel):
             tip="By id: the original's order. Fits after the one on screen: best first by how"
             " well each clip's first pose continues where the clip on screen ends, to find the"
             " next part of a chain.",
-            on=lambda v: self.studio.act(
-                "order clips", lambda: setattr(self.ws, "clip_order", v)
+            on=lambda value: self.studio.act(
+                "order clips", lambda: setattr(self.workspace, "clip_order", value)
             )(),
-            current=ws.clip_order,
+            current=workspace.clip_order,
         )
         self.order_note = kit.label(role="muted")
         lay.addWidget(kit.row(self.order, stretch=True))
@@ -184,18 +183,20 @@ class ClipsPanel(kit.Panel):
             low=-359,
             high=359,
             suffix="\u00b0",
-            on=lambda v: self.studio.act("clip turn", lambda: self.ws.set_clip_turn(v))(),
+            on=lambda value: self.studio.act(
+                "clip turn", lambda: self.workspace.set_clip_turn(value)
+            )(),
         )
         self.own_turn = kit.button(
             "Its own",
             tip="Drops the turn set here: the clip turns as its own body does",
-            on=self.studio.act("clip turn", lambda: self.ws.set_clip_turn(None)),
+            on=self.studio.act("clip turn", lambda: self.workspace.set_clip_turn(None)),
             icon="ph.arrow-counter-clockwise",
         )
         self.gizmo = kit.check(
             "Ring",
             tip="Shows the turn gizmo on the floor of the view (T)",
-            on=lambda on: self.studio.act("turn gizmo", lambda: self._gizmo(on))(),
+            on=lambda checked: self.studio.act("turn gizmo", lambda: self._gizmo(checked))(),
             checked=True,
         )
         self.turn_label = form.row("Turn", kit.row(self.turn, self.own_turn, self.gizmo))
@@ -210,13 +211,13 @@ class ClipsPanel(kit.Panel):
             "Play in game",
             tip="Holds this clip's anim on the running game's big monster through the"
             " framework's cli_bridge.lua (MHFU_LANE's PPSSPP, else the one running)",
-            on=self.studio.act("play in game", self.ws.play_in_game),
+            on=self.studio.act("play in game", self.workspace.play_in_game),
             icon="ph.play",
         )
         self.release = kit.button(
             "Release",
             tip="Lets the big monster's own brain pick its moves again",
-            on=self.studio.act("release", self.ws.release_in_game),
+            on=self.studio.act("release", self.workspace.release_in_game),
             icon="ph.square",
         )
         self.new_move = kit.button(
@@ -246,16 +247,16 @@ class ClipsPanel(kit.Panel):
     # acting
 
     def _filter(self, text: str) -> None:
-        self.studio.act("filter clips", lambda: setattr(self.ws, "clip_filter", text))()
+        self.studio.act("filter clips", lambda: setattr(self.workspace, "clip_filter", text))()
 
     def _play(self, key: object) -> None:
         if not isinstance(key, tuple):
             return
         what, clip_id = key
         if what == "clip":
-            self.studio.act(f"play clip {clip_id}", lambda: self.ws.play_source(clip_id))()
+            self.studio.act(f"play clip {clip_id}", lambda: self.workspace.play_source(clip_id))()
         else:
-            self.studio.act(f"play anim {clip_id}", lambda: self.ws.play_slot(clip_id))()
+            self.studio.act(f"play anim {clip_id}", lambda: self.workspace.play_slot(clip_id))()
 
     def _stepped(self, row: int, _col: int, before: int, _before_col: int) -> None:
         """A new current row plays: the arrow keys, or the press of a click."""
@@ -272,8 +273,8 @@ class ClipsPanel(kit.Panel):
 
     def _apply(self) -> None:
         def run() -> None:
-            self.ws.name_buf, self.ws.label_buf = self.name.text(), self.label.text()
-            self.ws.label()
+            self.workspace.name_buf, self.workspace.label_buf = self.name.text(), self.label.text()
+            self.workspace.label()
 
         self.studio.act("name clip", run)()
 
@@ -281,37 +282,37 @@ class ClipsPanel(kit.Panel):
         """Apply, then the next row plays, the name box ready for it."""
         name, label = self.name.text().strip(), self.label.text()
         self._apply()
-        clip = None if self.ws.manifest is None else self.ws.manifest.clips.get(name)
+        clip = None if self.workspace.manifest is None else self.workspace.manifest.clips.get(name)
         if clip is None or clip.label != label:
             return  # refused: stay on the clip
         keys = [row.key for row in self._rows]
         if self._picked in keys and keys.index(self._picked) + 1 < len(keys):
             self._play(keys[keys.index(self._picked) + 1])
-        self.name.setText(self.ws.name_buf)
-        self.label.setText(self.ws.label_buf)
+        self.name.setText(self.workspace.name_buf)
+        self.label.setText(self.workspace.label_buf)
         self.name.setFocus()
         self.name.selectAll()
 
     def _gizmo(self, enabled: bool) -> None:
-        self.ws.turn.shown = enabled
+        self.workspace.turn.shown = enabled
 
     def _new_move(self) -> None:
-        before = self.ws.manifest
-        self.ws.new_move()
-        if self.ws.manifest is not before:
-            self.ws.focus("Moves")
+        before = self.workspace.manifest
+        self.workspace.new_move()
+        if self.workspace.manifest is not before:
+            self.workspace.focus("Moves")
 
     def _place(self) -> None:
         def run() -> None:
-            self.ws.name_buf = self.name.text()
-            self.ws.place_clip(self.anim.value())
+            self.workspace.name_buf = self.name.text()
+            self.workspace.place_clip(self.anim.value())
 
         self.studio.act("place clip", run)()
 
     # showing
 
     def sync(self) -> None:
-        workspace, scene = self.ws, self.ws.scene
+        workspace, scene = self.workspace, self.workspace.scene
         has = scene is not None and bool(scene.clips)
         self.pages.show_page(has)
         if scene is None or not has:
@@ -336,11 +337,11 @@ class ClipsPanel(kit.Panel):
         self.table.setColumnHidden(0, not donor)
         self._table(vocab)
         self._editor(vocab)
-        findings.take(workspace, {V.CLIP_NAME: self.name})
+        findings.take(workspace, {validate.CLIP_NAME: self.name})
 
     def _editing(self) -> tuple[str, int] | None:
         """The row picked for naming: the one in the picked anim, else a clip in none."""
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.edit_slot is not None:
             return next((row.key for row in self._rows if row.entry == workspace.edit_slot), None)
         if workspace.edit_clip is not None and any(
@@ -350,11 +351,11 @@ class ClipsPanel(kit.Panel):
         return None
 
     def _playing(self) -> tuple[str, int] | None:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         clip = None if viewport is None else viewport.clip
         if clip is None:
             return None
-        cid = self.ws.playing_clip()
+        cid = self.workspace.playing_clip()
         if cid is not None and any(row.id == cid for row in self._rows):
             return "clip", cid
         return "anim", clip.slot
@@ -375,7 +376,10 @@ class ClipsPanel(kit.Panel):
             f"{len(out)} of the original's clips are in no anim: " + ", ".join(map(str, out))
         )
         self.dropped.setVisible(bool(out))
-        notes = [*vocab.notes, *([self.ws.browser_note] if self.ws.browser_note else [])]
+        notes = [
+            *vocab.notes,
+            *([self.workspace.browser_note] if self.workspace.browser_note else []),
+        ]
         self.notes.setText("\n".join(f"• {note}" for note in notes))
         self.notes.setVisible(bool(notes))
         bad = vocab.suspect
@@ -395,7 +399,7 @@ class ClipsPanel(kit.Panel):
         )
 
     def _table(self, vocab: Vocabulary) -> None:
-        workspace, viewport = self.ws, self.ws.vp
+        workspace, viewport = self.workspace, self.workspace.viewport
         kit.put(self.filter, workspace.clip_filter)
         needle = workspace.clip_filter.strip().lower()
         speed = (
@@ -443,7 +447,7 @@ class ClipsPanel(kit.Panel):
 
     def _fits(self) -> dict[int, float]:
         """How well each clip follows the one on screen, when the table is ordered by it."""
-        workspace = self.ws
+        workspace = self.workspace
         kit.put(self.order, workspace.clip_order)
         by_fit = workspace.clip_order == "fit"
         self.table.setColumnHidden(FIT_COLUMN, not by_fit)
@@ -455,7 +459,7 @@ class ClipsPanel(kit.Panel):
         return fit
 
     def _editor(self, vocab: Vocabulary) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         row = next((row for row in self._rows if row.key == self._picked), None)
         editing = workspace.manifest is not None and row is not None
         for widget in (self.slot, self.why, self.name, self.label, self.apply, self.slot_kind):
@@ -499,14 +503,14 @@ class ClipsPanel(kit.Panel):
 
     def _turn(self) -> None:
         """The clip on screen's turn: the one set here, else its own body's."""
-        got = self.ws.clip_turn()
+        got = self.workspace.clip_turn()
         for widget in (self.turn, self.own_turn, self.gizmo, self.turn_label):
             widget.setVisible(got is not None)
         if got is None:
             return
         deg, given = got
         kit.put(self.turn, deg)
-        kit.put(self.gizmo, self.ws.turn.shown)
+        kit.put(self.gizmo, self.workspace.turn.shown)
         self.own_turn.setEnabled(given)
         self.turn_label.setText("Turn" if given else "Turn (own)")
 
@@ -523,7 +527,9 @@ def level_of(cov: SlotCoverage | None) -> Level | None:
 def rated_first(rows: list[SourceClip], fit: dict[int, float]) -> list[SourceClip]:
     """`rows` with the clips `fit` rates first, best first, the rest as they were."""
     place = {cid: rank for rank, cid in enumerate(fit)}
-    return sorted(rows, key=lambda r: len(place) if r.id is None else place.get(r.id, len(place)))
+    return sorted(
+        rows, key=lambda row: len(place) if row.id is None else place.get(row.id, len(place))
+    )
 
 
 def fit_text(degrees: float | None) -> str:

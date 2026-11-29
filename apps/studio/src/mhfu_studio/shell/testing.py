@@ -33,7 +33,7 @@ class FakeDocument:
         return self.history.dirty
 
     def edit(self, item: str) -> None:
-        self.history.edit(lambda v: v.append(item))
+        self.history.edit(lambda items: items.append(item))
 
     def save(self, path: Path | None = None) -> Path:
         where = path or self.path
@@ -75,7 +75,7 @@ class FakeWorkspace(Workspace):
         self.filters = (f"{name} files", f"*{suffix}")
         self.make_viewport = make_viewport
         self.doc: FakeDocument | None = None
-        self.vp: Viewport | None = None
+        self._viewport: Viewport | None = None
         self.log: list[tuple[str, object]] = []
 
     @property
@@ -84,7 +84,7 @@ class FakeWorkspace(Workspace):
 
     @property
     def viewport(self) -> Viewport | None:
-        return self.vp
+        return self._viewport
 
     def can_open(self, path: Path) -> bool:
         return path.suffix == self.suffix
@@ -100,8 +100,8 @@ class FakeWorkspace(Workspace):
             from mhfu_studio.harness.selftest import Selftest
 
             self.make_viewport = Selftest
-        self.vp = self.make_viewport(ctx)
-        return self.vp
+        self._viewport = self.make_viewport(ctx)
+        return self._viewport
 
     def status(self) -> str:
         return f"{0 if self.doc is None else len(self.doc.history.value)} items"
@@ -113,7 +113,7 @@ class FakeWorkspace(Workspace):
         self.log.append(("refresh", None))
 
     def close(self) -> None:
-        if self.vp is not None:
-            self.vp.release()
-            self.vp = None
+        if self._viewport is not None:
+            self._viewport.release()
+            self._viewport = None
         self.log.append(("close", None))

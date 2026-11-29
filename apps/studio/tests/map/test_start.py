@@ -56,8 +56,8 @@ def test_setup_shows_what_was_chosen(gl_context: Any, game: Extracted, atlas: At
     workspace.choose("area:98:0")
     workspace.setup(gl_context)
     assert (
-        workspace.vp is not None
-        and workspace.vp.scene is workspace.scene
+        workspace.viewport is not None
+        and workspace.viewport.scene is workspace.scene
         and workspace.scene is not None
     )
     assert workspace.scene.stage == 98

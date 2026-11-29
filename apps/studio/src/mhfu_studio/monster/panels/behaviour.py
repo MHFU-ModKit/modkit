@@ -5,7 +5,7 @@
 A node is a move or a block, drawn compact; a wire is a link the manifest stores
 (`monster/behaviour.py`). The outline beside the canvas scopes it: All is the canvas as stored,
 a trigger shows only its rules, one framed row each in the order they are checked (`rows`), laid
-out for display and never written to a block's `at`. The selected node's values and note are
+out for display and never written to a block's `position`. The selected node's values and note are
 edited in the bar under the canvas. The document is the owner: every gesture of the canvas and
 every edit of the bar arrives as intents, is applied as one undo step, and is shown again from
 the document.
@@ -70,9 +70,9 @@ CROSSED = "; a rule moves only among its own trigger's rules, the others keep th
 
 
 class BehaviourPanel(kit.Panel):
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         #: the manifest and theme the canvas was last shown for
         self._drawn: Manifest | None = None
         self._theme: object = None
@@ -124,7 +124,7 @@ class BehaviourPanel(kit.Panel):
             tip="All rules: each as a framed row in the order they are checked, or the free"
             " canvas as stored",
             on=self._mode,
-            current=ws.all_view,
+            current=workspace.all_view,
             tips={
                 ORDER: "Every rule as a row, first checked first; edit them here as in a trigger",
                 CANVAS: "The canvas as stored: free blocks, free wires, and how every path crosses",
@@ -134,7 +134,7 @@ class BehaviourPanel(kit.Panel):
             "Spread out",
             tip="Moves every node away from the top left so crowded ones stop overlapping; which"
             " block is higher stays so, and so does every path's priority",
-            on=studio.act("spread nodes", lambda: ws.edit("", self._spread)),
+            on=studio.act("spread nodes", lambda: workspace.edit("", self._spread)),
             icon="ph.arrows-out-simple",
         )
         self.rage = kit.check(
@@ -148,8 +148,8 @@ class BehaviourPanel(kit.Panel):
             tip="Marks every rule with how often the running game has fired it, read once a"
             " second while this tab is open. The game must run this port's rules: Play in game"
             " sends them",
-            on=lambda on: studio.act("watch the game", lambda: self._watching(on))(),
-            checked=ws.watch.on,
+            on=lambda checked: studio.act("watch the game", lambda: self._watching(checked))(),
+            checked=workspace.watch.enabled,
         )
         self.live = kit.Elided("", None, role="muted")
         self.ticker = QTimer(self)
@@ -161,8 +161,8 @@ class BehaviourPanel(kit.Panel):
         self.view = GraphView()
         self.view.set_palette(graph.palette())
         view = self.view
-        view.link_requested.connect(lambda *w: self._collect(self._wire(graph.link, *w)))
-        view.unlink_requested.connect(lambda *w: self._collect(self._wire(graph.unlink, *w)))
+        view.link_requested.connect(lambda *wire: self._collect(self._wire(graph.link, *wire)))
+        view.unlink_requested.connect(lambda *wire: self._collect(self._wire(graph.unlink, *wire)))
         view.delete_requested.connect(self._delete)
         view.moved.connect(self._moved)
         view.create_requested.connect(self._create)
@@ -220,33 +220,33 @@ class BehaviourPanel(kit.Panel):
         self.body.addWidget(self.pages)
 
     def _spread(self) -> str:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc is None:
             raise ManifestError("no port manifest open")
         return graph.spread(doc)
 
     def _natural_rage(self, enabled: bool) -> None:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc is not None:
             self.studio.act(
                 "natural rage",
-                lambda: self.ws.edit("", lambda: graph.set_natural_rage(doc, enabled)),
+                lambda: self.workspace.edit("", lambda: graph.set_natural_rage(doc, enabled)),
             )()
 
     def _scoped(self, key: str) -> None:
         """A row of the outline picked: that trigger's rules, framed to fit."""
-        self.ws.scope = key
+        self.workspace.scope = key
         self.sync()
 
     def _mode(self, mode: str) -> None:
         """In order or Canvas picked for All."""
-        self.ws.all_view = mode
+        self.workspace.all_view = mode
         self.sync()
 
     # what the bar tells: the same intents as the canvas's, one undo step each
 
     def _param(self, node: str, name: str, value: object) -> None:
-        self._collect(lambda e: graph.set_param(e, node, name, value))
+        self._collect(lambda edits: graph.set_param(edits, node, name, value))
         self._settle()
 
     def _label(self, node: str, text: str) -> None:
@@ -255,11 +255,11 @@ class BehaviourPanel(kit.Panel):
             node = row.path.blocks[0]
         else:
             node = rows.node_of(node)
-        self._collect(lambda e: graph.set_label(e, node, text))
+        self._collect(lambda edits: graph.set_label(edits, node, text))
         self._settle()
 
     def _plays(self, block: str, old: str | None, new: str | None) -> None:
-        self._collect(lambda e: graph.set_play(e, block, old, new))
+        self._collect(lambda edits: graph.set_play(edits, block, old, new))
         self._after = (block, new)
         self._settle()
 
@@ -267,28 +267,30 @@ class BehaviourPanel(kit.Panel):
         """Play in game, as the Moves panel does it, for `move`."""
 
         def play() -> None:
-            if self.ws.move != move:
-                self.ws.select_move(move)
-            self.ws.play_move_in_game()
+            if self.workspace.move != move:
+                self.workspace.select_move(move)
+            self.workspace.play_move_in_game()
 
         self.studio.act("play move in game", play)()
 
     def _add_rule(self) -> None:
-        trigger, doc = self._current(), self.ws.doc
+        trigger, doc = self._current(), self.workspace.doc
         if trigger is None or doc is None:
             return
         self._made = model.new_id(doc.manifest.behaviour)
-        self._collect(lambda e: graph.add_rule(e, trigger))
+        self._collect(lambda edits: graph.add_rule(edits, trigger))
         self._settle()
 
     def _current(self) -> Trigger | None:
         """The trigger the canvas is scoped to; None for All."""
-        return next((trigger for trigger in self._triggers if trigger.key == self.ws.scope), None)
+        return next(
+            (trigger for trigger in self._triggers if trigger.key == self.workspace.scope), None
+        )
 
     # what a node's menu offers, in a trigger's rows
 
     def _menu(self, node: str, menu: QMenu) -> None:
-        plan, manifest = self._plan, self.ws.manifest
+        plan, manifest = self._plan, self.workspace.manifest
         row = plan.row_of(node) if plan is not None else None
         menu.setToolTipsVisible(True)
         if manifest is None or row is None:
@@ -332,15 +334,17 @@ class BehaviourPanel(kit.Panel):
                 act = inner.addAction(name)
                 act.setToolTip(tip)
                 act.triggered.connect(
-                    lambda _=False, k=kind_: self._insert(after, k, target_id, play)
+                    lambda _=False, block_kind=kind_: self._insert(
+                        after, block_kind, target_id, play
+                    )
                 )
 
     def _playable(self, move: str) -> Play:
-        return Play(move, self.ws.play_move_blocker(move) or "")
+        return Play(move, self.workspace.play_move_blocker(move) or "")
 
     def _play_entry(self, menu: QMenu, move: str) -> None:
         act = menu.addAction("Play in game")
-        off = self.ws.play_move_blocker(move)
+        off = self.workspace.play_move_blocker(move)
         act.setEnabled(off is None)
         act.setToolTip(
             "Plays this move in the running game, as Play in game does in Moves"
@@ -350,22 +354,22 @@ class BehaviourPanel(kit.Panel):
         act.triggered.connect(lambda: self._play(move))
 
     def _insert(self, after: str, kind_: str, target_id: str | None, play: str | None) -> None:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc is None:
             return
         self._made = model.new_id(doc.manifest.behaviour)
-        self._collect(lambda e: graph.insert_block(e, after, kind_, target_id, play))
+        self._collect(lambda edits: graph.insert_block(edits, after, kind_, target_id, play))
         self._settle()
 
     def _drop_play(self, block: str, move: str) -> None:
-        self._collect(lambda e: graph.set_play(e, block, move, None))
+        self._collect(lambda edits: graph.set_play(edits, block, move, None))
         self._after = (block, None)
         self._settle()
 
     # what the canvas tells
 
     def _collect(self, callback: Callable[[graph.Edits], str]) -> None:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc is None:
             return
         if self._gesture is None:
@@ -374,16 +378,16 @@ class BehaviourPanel(kit.Panel):
 
     def _free(self) -> bool:
         """Whether the canvas is the stored one, where blocks and wires are free."""
-        return self.ws.scope == ALL and self.ws.all_view == CANVAS
+        return self.workspace.scope == ALL and self.workspace.all_view == CANVAS
 
     def _wire(self, edit: Callable[..., str], *wire: str) -> Callable[[graph.Edits], str]:
         """The edit of a wire intent, or the refusal the rows give for it."""
-        return (lambda e: edit(e, *wire)) if self._free() else self._refuse(SCOPED)
+        return (lambda edits: edit(edits, *wire)) if self._free() else self._refuse(SCOPED)
 
     def _delete(self, ids: list[str]) -> None:
         plan = self._plan
         if plan is None:
-            self._collect(lambda e: graph.delete(e, list(dict.fromkeys(ids))))
+            self._collect(lambda edits: graph.delete(edits, list(dict.fromkeys(ids))))
             return
         whole = {  # a rule goes with its frame or its first block
             plan_row.id
@@ -473,18 +477,18 @@ class BehaviourPanel(kit.Panel):
             self._dropped[node] = (x, y)
 
     def _create(self, kind_: str, x: float, y: float) -> None:
-        doc = self.ws.doc
+        doc = self.workspace.doc
         if doc is None:
             return
         if not self._free():
             self._collect(self._refuse(SCOPED))
             return
         self._made = model.new_id(doc.manifest.behaviour)
-        self._collect(lambda e: graph.add_block(e, kind_, (x, y)))
+        self._collect(lambda edits: graph.add_block(edits, kind_, (x, y)))
 
     def _settle(self) -> None:
         """The gesture is whole: one undo step, or one refusal."""
-        doc, gesture, dropped = self.ws.doc, self._gesture, self._dropped
+        doc, gesture, dropped = self.workspace.doc, self._gesture, self._dropped
         made, self._gesture, self._dropped, self._made = self._made, None, {}, None
         after, self._after = self._after, None
         frame, self._frame_after = self._frame_after, None
@@ -492,17 +496,17 @@ class BehaviourPanel(kit.Panel):
             return
         if dropped:
             gesture = gesture or graph.Gesture(doc)
-            gesture.run(lambda e: graph.move_nodes(e, dropped))
+            gesture.run(lambda edits: graph.move_nodes(edits, dropped))
         if gesture is None:
             return
         done, was = gesture, doc.manifest
 
         def edit() -> None:
-            self.ws.edit("", done.commit)
+            self.workspace.edit("", done.commit)
             self.sync()  # the window syncs a turn on: after the view would have put the canvas back
 
         self.studio.act("edit behaviour", edit)()
-        manifest = self.ws.manifest
+        manifest = self.workspace.manifest
         if made is not None and manifest is not None and made in manifest.behaviour.blocks:
             self.view.select([made])
             self._show_bar()
@@ -524,12 +528,12 @@ class BehaviourPanel(kit.Panel):
         """A move node picks its move, as the Moves table does; the bar shows the node."""
         self._show_bar()
         name = graph.move_name(rows.node_of(node)) if isinstance(node, str) else None
-        if name is None or name == self.ws.move:
+        if name is None or name == self.workspace.move:
             return
 
         def pick() -> None:
-            self.ws.select_move(name)
-            self._move = self.ws.move
+            self.workspace.select_move(name)
+            self._move = self.workspace.move
 
         self.studio.act("pick move", pick)()
 
@@ -547,33 +551,33 @@ class BehaviourPanel(kit.Panel):
     # Watch the game: the marks
 
     def _watching(self, enabled: bool) -> None:
-        self.ws.watch.set(enabled)
+        self.workspace.watch.set(enabled)
         self._arm()
         if enabled:
-            self.ws.poll_game()
+            self.workspace.poll_game()
         self._marks()
 
     def _arm(self) -> None:
         """Polls once a second while the toggle is on and this tab is shown, else not at all."""
-        if self.ws.watch.on and self.isVisible():
+        if self.workspace.watch.enabled and self.isVisible():
             if not self.ticker.isActive():
                 self.ticker.start()
         else:
             self.ticker.stop()
 
     def _tick(self) -> None:
-        if self.ws.poll_game():
+        if self.workspace.poll_game():
             self._marks()
 
     def _marks(self) -> None:
         """Draws the status and the marks again, nothing else of the canvas."""
         self._status()
-        if self.ws.manifest is None or self._read is None:
+        if self.workspace.manifest is None or self._read is None:
             return
         if self._laid is not None:
             nodes, links, frames = self._laid
             self.view.show(nodes, links, self._marked(frames))
-        if self.ws.watch.lit():
+        if self.workspace.watch.lit():
             self.glow.start(round(rule_game.FLASH * 1000) + 50)
 
     def _fire(self) -> None:
@@ -581,19 +585,19 @@ class BehaviourPanel(kit.Panel):
         is no undo step."""
         trigger = self._current()
         if trigger is not None:
-            self.ws.fire(trigger)
+            self.workspace.fire(trigger)
 
     def _status(self) -> None:
         """The header's words on the watch, Fire's state, and the outline's totals."""
         trigger = self._current()
         self.fire.setVisible(trigger is not None and trigger.kind in rule_game.FIRE)
         if trigger is not None and trigger.kind in rule_game.FIRE:
-            why = self.ws.fire_blocker(trigger)
+            why = self.workspace.fire_blocker(trigger)
             self.fire.setEnabled(why is None)
             self.fire.setToolTip(
                 FIRE_TIP.format(triggers.title(trigger)) if why is None else f"Fire: {why}"
             )
-        watch = self.ws.watch
+        watch = self.workspace.watch
         self.live.setText(watch.status)
         self.live.setToolTip(watch.status)
         self.live.set_level(None if watch.fires is not None else "warning")
@@ -614,10 +618,10 @@ class BehaviourPanel(kit.Panel):
     def _marked(self, frames: list[FrameSpec]) -> list[FrameSpec]:
         """`frames` with how often the game fired each rule after its title, quiet at none and
         outlined when the count just rose."""
-        fires, plan = self.ws.fires, self._plan
+        fires, plan = self.workspace.fires, self._plan
         if fires is None or plan is None:
             return frames
-        lit, place = self.ws.watch.lit(), {row.id: row.rank for row in plan.rows}
+        lit, place = self.workspace.watch.lit(), {row.id: row.rank for row in plan.rows}
         out = []
         for frame in frames:
             rank = place.get(frame.id)
@@ -636,7 +640,7 @@ class BehaviourPanel(kit.Panel):
         return out
 
     def sync(self) -> None:
-        manifest = self.ws.manifest
+        manifest = self.workspace.manifest
         self.pages.show_page(manifest is not None)
         if manifest is None:
             return
@@ -654,12 +658,12 @@ class BehaviourPanel(kit.Panel):
                 self._opens.setdefault(model.trigger_key(manifest, open_path), []).append(open_path)
             self._scope = None
             kit.put(self.rage, graph.natural_rage(manifest))
-        block = self.ws.take_block()
+        block = self.workspace.take_block()
         if block in manifest.behaviour.blocks:
             self._reach(block)
-        if self.ws.scope not in (ALL, *(trigger.key for trigger in self._triggers)):
-            self.ws.scope = ALL  # its trigger is gone
-        if self._scope != (self.ws.scope, self.ws.all_view) or self._outlined is None:
+        if self.workspace.scope not in (ALL, *(trigger.key for trigger in self._triggers)):
+            self.workspace.scope = ALL  # its trigger is gone
+        if self._scope != (self.workspace.scope, self.workspace.all_view) or self._outlined is None:
             self._draw(manifest)
         self._follow(manifest, block)
         self._show_bar()
@@ -667,17 +671,17 @@ class BehaviourPanel(kit.Panel):
     def _reach(self, block: str) -> None:
         """A block that a finding named and the scope does not draw: its trigger's rows, or All
         for a block on no rule."""
-        key = self.ws.scope
+        key = self.workspace.scope
         on_rule = triggers.owner(self._triggers, self._opens, block)
         if key != ALL and not triggers.holds(self._triggers, self._opens, key, block):
-            self.ws.scope = on_rule or ALL
-        if self.ws.scope == ALL and on_rule is None:
-            self.ws.all_view = CANVAS  # a block on no rule is not in the rows
+            self.workspace.scope = on_rule or ALL
+        if self.workspace.scope == ALL and on_rule is None:
+            self.workspace.all_view = CANVAS  # a block on no rule is not in the rows
 
     def _show_bar(self) -> None:
         """The bar shows the one frame or node selected, from the document: a refused edit goes
         back."""
-        manifest, ids = self.ws.manifest, self.view.selected()
+        manifest, ids = self.workspace.manifest, self.view.selected()
         frames = self.view.selected_frames()
         pick = frames[0] if len(frames) == 1 else ids[0] if len(ids) == 1 else None
         self.bar.show_detail(
@@ -773,7 +777,7 @@ class BehaviourPanel(kit.Panel):
     def _draw(self, manifest: Manifest) -> None:
         reading = self._read
         assert reading is not None
-        scope = self.ws.scope
+        scope = self.workspace.scope
         total = len(reading.paths)
         key = (
             tuple((trigger.key, trigger.ranks) for trigger in self._triggers),
@@ -786,7 +790,7 @@ class BehaviourPanel(kit.Panel):
             self.outline.set_triggers(self._triggers, total, scope)
         blocks, moves = self._blocks(manifest, reading), self._moves(manifest)
         trigger = self._current()
-        free = trigger is None and self.ws.all_view == CANVAS
+        free = trigger is None and self.workspace.all_view == CANVAS
         self._laid = None
         if free:
             self._plan = None
@@ -803,14 +807,14 @@ class BehaviourPanel(kit.Panel):
             )
         self.hint.setText(HINT if free else SCOPED_HINT if trigger is not None else ORDER_HINT)
         self.mode.setVisible(trigger is None)
-        self.mode.set(self.ws.all_view)
+        self.mode.set(self.workspace.all_view)
         self.spread.setVisible(free)
         self.add_rule.setVisible(trigger is not None)
         if self._palette != (ALL if free else ""):  # rows take no free blocks
             self._palette = ALL if free else ""
             self.view.set_palette(graph.palette() if free else [])
         self._status()
-        here = (scope, self.ws.all_view)
+        here = (scope, self.workspace.all_view)
         if self._scope is not None and self._scope != here:
             self.view.fit()
         self._scope = here
@@ -830,7 +834,7 @@ class BehaviourPanel(kit.Panel):
 
     def _focus(self) -> None:
         """The selection changed: the stored canvas follows it."""
-        manifest = self.ws.manifest
+        manifest = self.workspace.manifest
         if manifest is not None and self._read is not None and self._free():
             self._canvas(
                 manifest, self._read, self._blocks(manifest, self._read) + self._moves(manifest)
@@ -864,7 +868,9 @@ class BehaviourPanel(kit.Panel):
             plan = rows.plan_all(self._triggers, opens, specs, notes, played, labels, tips)
         self._plan = plan
         links = list(plan.links)
-        self.view.show([dataclasses.replace(node, at=(0.0, 0.0)) for node in plan.nodes], links)
+        self.view.show(
+            [dataclasses.replace(node, position=(0.0, 0.0)) for node in plan.nodes], links
+        )
         placed, frames = rows.place(plan, self.view.sizes())
         self._laid = (placed, links, frames)
         self.view.show(placed, links, self._marked(frames))
@@ -897,7 +903,7 @@ class BehaviourPanel(kit.Panel):
                     block_id,
                     kind_info.title,
                     kind_info.role,
-                    blk.at,
+                    blk.position,
                     (graph.IN,),
                     (graph.OUT,),
                     model.summary(manifest, blk),
@@ -928,7 +934,7 @@ class BehaviourPanel(kit.Panel):
 
     def _follow(self, manifest: Manifest, block: str | None) -> None:
         """A block a finding named is picked and framed; a move picked elsewhere is selected."""
-        workspace = self.ws
+        workspace = self.workspace
         if block in manifest.behaviour.blocks:
             self.view.select([block])
             self.view.frame([block])

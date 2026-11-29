@@ -10,7 +10,7 @@ import pytest
 from mhfu.memory import Image
 from mhfu.mips import Code
 from mhfu.overlay import Overlay
-from mhfu_port import p3moveset as p3
+from mhfu_port import p3moveset
 from mhfu_port.cli import main
 from mhfu_port.cli.p3moveset import COLUMNS
 from mhfu_port.p3moveset import Attack, Moveset
@@ -23,9 +23,9 @@ Item = int | str | Callable[[dict[str, int], int], int]
 """A word, a label, or a word that needs the labels and its own address."""
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 EPILOGUE = (asm.RET, asm.addiu("sp", "sp", 0x10))
-RECORD = next(iter(p3.RECORDS))
-REACTION = p3.REACTIONS[0]
-LEAVE = next(iter(p3.END))
+RECORD = next(iter(p3moveset.RECORDS))
+REACTION = p3moveset.REACTIONS[0]
+LEAVE = next(iter(p3moveset.END))
 
 
 def beq(rs, rt, label):
@@ -76,7 +76,7 @@ def handler(label, *body):
 
 
 def play(clip):
-    return asm.li("a1", clip), asm.jal(p3.EXECUTOR), asm.NOP
+    return asm.li("a1", clip), asm.jal(p3moveset.EXECUTOR), asm.NOP
 
 
 def inline(label, *body):
@@ -85,7 +85,7 @@ def inline(label, *body):
 
 TICK = (
     "tick",
-    *switch(p3.MAIN, 2, "mains", "tick_end"),
+    *switch(p3moveset.MAIN, 2, "mains", "tick_end"),
     "tick_end",
     asm.RET,
     asm.NOP,
@@ -102,7 +102,7 @@ TICK = (
 )
 THREE_WAY_SWITCH = (
     "d0",
-    *switch(p3.SUB, 3, "d0_subs", "d0_end"),
+    *switch(p3moveset.SUB, 3, "d0_subs", "d0_end"),
     "d0_end",
     asm.RET,
     asm.NOP,
@@ -122,11 +122,11 @@ HANDLERS = (
         *play(5),
         asm.li("a1", 2),
         asm.li("a2", 7),
-        asm.jal(p3.ATTACK0),
+        asm.jal(p3moveset.ATTACK0),
         asm.NOP,
         asm.li("a1", 1),
         asm.li("a2", 2),
-        asm.jal(p3.ACT_SET),
+        asm.jal(p3moveset.ACT_SET),
         asm.NOP,
     ),
     *handler(
@@ -135,14 +135,14 @@ HANDLERS = (
         asm.li("a1", 3),
         asm.li("a2", 11),
         asm.li("a3", 1),
-        asm.jal(p3.ATTACK),
+        asm.jal(p3moveset.ATTACK),
         asm.NOP,
     ),
-    *handler("h02", asm.lbu("a1", 0x18E, "a0"), asm.jal(p3.EXECUTOR), asm.NOP),
+    *handler("h02", asm.lbu("a1", 0x18E, "a0"), asm.jal(p3moveset.EXECUTOR), asm.NOP),
 )
 FIVE_WAY_SWITCH = (
     "d1",
-    *switch(p3.SUB, 5, "d1_subs", "d1_end"),
+    *switch(p3moveset.SUB, 5, "d1_subs", "d1_end"),
     "d1_end",
     asm.RET,
     asm.NOP,
@@ -295,7 +295,7 @@ def test_what_a_pair_does(species):
     assert moveset.pairs[0, 0].next == ((1, 2),)
     assert moveset.pairs[0, 1].attacks == (Attack(3, 11, 1),)
     assert moveset.pairs[0, 0].attacks == (Attack(2, 7, 0),)  # the spawner that takes no flags
-    assert moveset.pairs[1, 4].next == tuple(sorted(p3.END[LEAVE]))
+    assert moveset.pairs[1, 4].next == tuple(sorted(p3moveset.END[LEAVE]))
     assert moveset.pairs[1, 4].clips == ()
 
 
@@ -323,7 +323,9 @@ def virtual_address(index):
 def translator(*words, data=()):
     """The translator whose code is `words` at BASE, followed by the data words."""
     blob = struct.pack(f"<{len(words) + len(data)}I", *words, *data)
-    return p3._Translator(Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE)
+    return p3moveset._Translator(
+        Code(Image(blob, BASE), range(BASE, virtual_address(len(words)))), BASE
+    )
 
 
 def test_translator_learns_equality():

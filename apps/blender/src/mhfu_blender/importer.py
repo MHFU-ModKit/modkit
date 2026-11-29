@@ -89,7 +89,7 @@ class IMPORT_SCENE_OT_mhfu_model(bpy.types.Operator, ImportHelper):  # type: ign
         for note in model.notes:
             self.report({"WARNING"}, note)
         played = len(model.clips) if self.clips else 0
-        counts = f"{model.rig.n} bones, {len(model.groups)} groups, {played} clips"
+        counts = f"{model.rig.joint_count} bones, {len(model.groups)} groups, {played} clips"
         self.report({"INFO"}, f"{model.name}: {counts}")
         return {"FINISHED"}
 
@@ -103,7 +103,7 @@ def _clip_items(_: Any, context: Any) -> list[tuple[str, str, str]]:
     found = {} if owner is None else clips(owner)
     _items[:] = [
         (slot, f"{action.name} (slot {slot})", "")
-        for slot, action in sorted(found.items(), key=lambda kv: int(kv[0]))
+        for slot, action in sorted(found.items(), key=lambda entry: int(entry[0]))
     ]
     return _items
 

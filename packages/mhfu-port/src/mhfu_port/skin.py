@@ -59,9 +59,9 @@ def auto(
     parents: Sequence[int],
     *,
     exclude: Collection[int] = (),
-    nb: int = 3,
+    blend_count: int = 3,
 ) -> list[Skinned]:
-    """A guess from the bind pose: each vertex blends its `nb` nearest joint segments by
+    """A guess from the bind pose: each vertex blends its `blend_count` nearest joint segments by
     inverse distance, among the joints near its part's dominant one, never an `exclude` one.
     `bind` and `parents` are per output joint, `bind` in model units."""
     joints = np.asarray(bind, dtype=np.float64)
@@ -90,7 +90,7 @@ def auto(
             ranked = [(float(dist[candidate]), int(live[candidate])) for candidate in rank]
             near = [
                 (squared_distance, joint) for squared_distance, joint in ranked if joint in region
-            ][:nb] or ranked[:1]
+            ][:blend_count] or ranked[:1]
             inverse_weights = [
                 (joint, 1.0 / (math.sqrt(squared_distance) + _SOFT))
                 for squared_distance, joint in near
@@ -154,7 +154,7 @@ def weld(
                 if share > _FAINT and 0 <= joint < len(bind):
                     weight[joint] = weight.get(joint, 0.0) + share
             if row:
-                top = max(row, key=lambda jw: jw[1])[0]
+                top = max(row, key=lambda joint_weight: joint_weight[1])[0]
                 if 0 <= top < len(bind):
                     dominant.append(top)
         if len(weight) < 2 or len(set(dominant)) < 2:
@@ -165,7 +165,7 @@ def weld(
         shared = next(
             (
                 joint
-                for joint, _ in sorted(weight.items(), key=lambda jw: -jw[1])
+                for joint, _ in sorted(weight.items(), key=lambda joint_weight: -joint_weight[1])
                 if all(
                     joint in used[group_index] or len(used[group_index]) < PALETTE
                     for group_index in groups
@@ -236,7 +236,10 @@ def _cap(rows: Rows) -> Rows:
     for row in rows:
         for joint, weight in row:
             total[joint] = total.get(joint, 0.0) + weight
-    kept = [joint for joint, _ in sorted(total.items(), key=lambda jw: -jw[1])[:PALETTE]]
+    kept = [
+        joint
+        for joint, _ in sorted(total.items(), key=lambda joint_weight: -joint_weight[1])[:PALETTE]
+    ]
     out = []
     for row in rows:
         inside = [(joint, weight) for joint, weight in row if joint in kept] or [(kept[0], 1.0)]

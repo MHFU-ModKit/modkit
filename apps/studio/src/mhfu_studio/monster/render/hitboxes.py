@@ -169,14 +169,14 @@ class Volume:
     radius: float
     part: int = 0
     hitzone_row: int = 0
-    a: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    b: tuple[float, float, float] | None = None
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    far: tuple[float, float, float] | None = None
     label: str = ""
     group: int = 0
 
     @property
     def is_capsule(self) -> bool:
-        return self.b is not None
+        return self.far is not None
 
     @property
     def is_node_space(self) -> bool:
@@ -198,20 +198,20 @@ def volume(shape: HitSphere | Hurtbox | Hitbox | Volume, group: int | None = Non
         return shape
     if isinstance(shape, HitSphere):
         part = shape.part & hitzone.PART_MASK
-        end = _vec(shape.b) if shape.is_capsule else None
+        end = _vec(shape.far) if shape.is_capsule else None
         volume_group = part if group is None else group
         return Volume(
             shape.bone,
             shape.radius,
             part,
             shape.hitzone_row,
-            _vec(shape.a) or (0, 0, 0),
+            _vec(shape.offset) or (0, 0, 0),
             end,
             "",
             volume_group,
         )
     start = _vec(shape.offset) or (0.0, 0.0, 0.0)
-    end = _vec(shape.to) if shape.is_capsule else None
+    end = _vec(shape.far) if shape.is_capsule else None
     if isinstance(shape, Hitbox):
         return Volume(shape.bone, shape.radius, 0, 0, start, end, shape.label, int(shape.set))
     part = (shape.part or 0) & hitzone.PART_MASK
@@ -251,7 +251,7 @@ class HitboxOverlay:
         self.volumes = list(vols)
         #: as given: `preview` puts one back from here
         self._given = list(vols)
-        self.n_bones = int(bone_count)
+        self.bone_count = int(bone_count)
         self.palette: Palette = palette
         self.visible: frozenset[int] | None = None
         self.selected_group: int | None = None
@@ -259,7 +259,7 @@ class HitboxOverlay:
         self.orphans = tuple(
             volume
             for volume in self.volumes
-            if not 0 <= volume.bone < self.n_bones and not volume.is_marker
+            if not 0 <= volume.bone < self.bone_count and not volume.is_marker
         )
         self._lines = Lines(ctx)
         self._fill = Lines(ctx, ctx.TRIANGLES)
@@ -299,7 +299,7 @@ class HitboxOverlay:
         self._dirty = True
 
     def drawable(self, volume: Volume) -> bool:
-        return 0 <= volume.bone < self.n_bones or volume.is_node_space
+        return 0 <= volume.bone < self.bone_count or volume.is_node_space
 
     def shows(self, index: int) -> bool:
         """Volume `index` is drawn: on the rig and in a visible group."""
@@ -326,9 +326,9 @@ class HitboxOverlay:
         """Its end points in world space under the current pose."""
         matrix = self.frame(volume)
         rot, translation = matrix[:3, :3], matrix[:3, 3]
-        start = rot @ np.asarray(volume.a, np.float64) + translation
-        return start, None if volume.b is None else rot @ np.asarray(
-            volume.b, np.float64
+        start = rot @ np.asarray(volume.offset, np.float64) + translation
+        return start, None if volume.far is None else rot @ np.asarray(
+            volume.far, np.float64
         ) + translation
 
     def world_centres(self) -> Floats:

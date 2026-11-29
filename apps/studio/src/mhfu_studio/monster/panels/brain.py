@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The Brain tab: the AI script a species runs (`monster/brain.py`) as code and as a graph.
 
-With a species' brain file open (`ws.brain_editable`) it is the editor: an outline of the script's
-routines by meaning, a Graph | Code pair linked by node, the gestures of `brain_edit` in the code's
-context menu (`brain_code.py`), and Count, Send and Push in a bar. The graph pane and the operand
-bar are other widgets, put in `graph_slot` and `bar_slot` with `plug`. With a port open it only
-reads: the script's lines beside an outline of its lists, with a find, a history and links from a
-call to the routine it leads to. Follow the game marks where the running monster's script stands
+With a species' brain file open (`workspace.brain_editable`) it is the editor: an outline of the
+script's routines by meaning, a Graph | Code pair linked by node, the gestures of `brain_edit` in
+the code's context menu (`brain_code.py`), and Count, Send and Push in a bar. The graph pane and the
+operand bar are other widgets, put in `graph_slot` and `bar_slot` with `plug`. With a port open it
+only reads: the script's lines beside an outline of its lists, with a find, a history and links from
+a call to the routine it leads to. Follow the game marks where the running monster's script stands
 (`monster/brain_game.py`) in the first column.
 """
 
@@ -434,9 +434,9 @@ class BrainPanel(kit.Panel):
     """The tab: a bar (species, variant, find, history, copy), the script's outline, its code and,
     for a species file, the graph, the operand bar and what to do with the script."""
 
-    def __init__(self, ws: MonsterWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         #: whether `sync` has read the species yet, the species and the document shown
         self._loaded = False
         self._species: int | None = None
@@ -509,8 +509,8 @@ class BrainPanel(kit.Panel):
             tip="Marks where the running monster's script stands: NEXT is the line it resumes at,"
             " PLAYING the move it was last asked for, PARKED where its other contexts wait. Read"
             " once a second while this tab is open; going anywhere yourself ends it",
-            on=lambda on: studio.act("follow the game", lambda: self._following(on))(),
-            checked=ws.follow.on,
+            on=lambda checked: studio.act("follow the game", lambda: self._following(checked))(),
+            checked=workspace.follow.enabled,
         )
         self.live = kit.Elided("", None, role="muted")
         self.live.setVisible(False)
@@ -535,7 +535,7 @@ class BrainPanel(kit.Panel):
         self.tools = kit.row(self.counting, self.send, self.push, self.status, grow=self.status)
 
         self.model = BrainModel()
-        self.tree = Code(ws, studio, self.model)
+        self.tree = Code(workspace, studio, self.model)
         self.tree.setToolTip(
             "The AI script as code. Double-click or Return on an underlined call, goto or walk"
             " to follow it. Routines start folded. With a brain file open, the context menu"
@@ -544,7 +544,7 @@ class BrainPanel(kit.Panel):
         self.delegate = self.tree.delegate
         self.tree.setItemDelegate(self.delegate)
         self.tree.expanded.connect(self._opened)
-        self.tree.activated.connect(lambda i: self._follow(i.internalId()))
+        self.tree.activated.connect(lambda index: self._follow(index.internalId()))
         self.tree.entered.connect(self._hover)
         self.tree.viewportEntered.connect(lambda: self.tree.viewport().unsetCursor())
         selection = self.tree.selectionModel()
@@ -553,9 +553,9 @@ class BrainPanel(kit.Panel):
         self.lists = Lists()
         self.lists.jumped.connect(self.goto)
         self.outline = Routines()
-        self.outline.picked.connect(lambda r: self._show_node(None, r, own=False))
+        self.outline.picked.connect(lambda routine: self._show_node(None, routine, own=False))
         self.outline.reached.connect(self._reached)
-        self.outline.renamed.connect(lambda r: self._rename(brain_names.ROUTINE, r))
+        self.outline.renamed.connect(lambda routine: self._rename(brain_names.ROUTINE, routine))
         self.left = QStackedWidget()
         self.left.addWidget(self.lists)
         self.left.addWidget(self.outline)
@@ -636,9 +636,9 @@ class BrainPanel(kit.Panel):
         self.ticker.timeout.connect(studio.guard("follow the game", self._tick))
         self._modes(False)
         self._ready(False)
-        self.preview = MovePopup(ws, studio, self)
-        self.graph = GraphPane(ws, studio, self.preview)
-        self.operands = OperandBar(ws, studio, self.preview)
+        self.preview = MovePopup(workspace, studio, self)
+        self.graph = GraphPane(workspace, studio, self.preview)
+        self.operands = OperandBar(workspace, studio, self.preview)
         self.graph.node_picked.connect(self.on_node)
         self.graph.link_followed.connect(self.on_node)
         self.graph.scope_opened.connect(self.on_scope)
@@ -664,7 +664,7 @@ class BrainPanel(kit.Panel):
     def sync(self) -> None:
         """Only notices another species or document, a change of the file and a request to show a
         place; everything slower waits for `_pull`'s timer."""
-        workspace, species_id = self.ws, self.ws.brain_species
+        workspace, species_id = self.workspace, self.workspace.brain_species
         if (
             not self._loaded
             or species_id != self._species
@@ -693,10 +693,10 @@ class BrainPanel(kit.Panel):
 
     def _load(self, species_id: int | None) -> None:
         self._loaded, self._species, self._header = True, species_id, None
-        self._doc = self.ws.species_doc
+        self._doc = self.workspace.species_doc
         self._built = self._outline = self._want = None
         self._focused, self._version = 0, -1
-        self.ws.follow.reset()
+        self.workspace.follow.reset()
         self._clear()
         self._pull()
 
@@ -718,7 +718,7 @@ class BrainPanel(kit.Panel):
         """Asks the workspace for what the panel waits for, and shows it; the timer runs until
         it is all there (a decode takes seconds, the scan of the species a few more, a build
         longer on a big overlay)."""
-        workspace, species_id = self.ws, self._species
+        workspace, species_id = self.workspace, self._species
         view = None if species_id is None else workspace.brain_view(species_id, self._header)
         rows = workspace.brain_rows()  # after the decode: the worker takes them in order
         editing = species_id is not None and workspace.brain_editable(species_id)
@@ -766,9 +766,9 @@ class BrainPanel(kit.Panel):
         kept = self.tree.keep() if swap else None
         trail = self._trail(old, view) if swap and old is not None else None
         self._view, self._editing = view, editing
-        self.model.notes = self.ws.brain_notes(view.row) if editing else {}
+        self.model.notes = self.workspace.brain_notes(view.row) if editing else {}
         self.model.changed = self._changed(view.row) if editing else frozenset()
-        self.model.set_words(self.ws.brain_words(view.row))
+        self.model.set_words(self.workspace.brain_words(view.row))
         with self._silent():
             self.model.set_view(view)
             self.tree.editing = editing
@@ -777,9 +777,9 @@ class BrainPanel(kit.Panel):
         if trail is None:
             self.history.clear()
         else:
-            self.history.rows[:], self.history.at = trail
+            self.history.rows[:], self.history.position = trail
         self.lists.show_lists(() if editing else view.outline)
-        heads = self.ws.brain_headers(view.row)
+        heads = self.workspace.brain_headers(view.row)
         kit.refill(self.variant, [(head.header, head.words) for head in heads], view.header)
         self.variant.setVisible(len(heads) > 1)
         self._modes(editing)
@@ -787,8 +787,8 @@ class BrainPanel(kit.Panel):
         self.main.show_page(True)
         self._ready(True)
         self._rematch()
-        self.ws.place_follow(view)
-        self._seen = self.ws.follow.next_row if swap else None
+        self.workspace.place_follow(view)
+        self._seen = self.workspace.follow.next_row if swap else None
         self._marks()
         self._counted()
         self._focus_check()
@@ -796,7 +796,7 @@ class BrainPanel(kit.Panel):
 
     def _changed(self, row: int) -> frozenset[str]:
         """The ids of the game's nodes the edits of the build change."""
-        built = self.ws.brain_built(row)
+        built = self.workspace.brain_built(row)
         return frozenset() if built is None else edited_ids(built.edits)
 
     def _trail(self, old: brain.BrainView, view: brain.BrainView) -> tuple[list[int], int]:
@@ -808,7 +808,7 @@ class BrainPanel(kit.Panel):
             now = row_of(view, key_of(old, row))
             if now is not None and (not rows or rows[-1] != now):
                 rows.append(now)
-            if index <= history.at:
+            if index <= history.position:
                 position = len(rows) - 1
         return rows, position
 
@@ -839,12 +839,14 @@ class BrainPanel(kit.Panel):
         if not cid:
             return
         self._leave()
-        model = self.ws.brain_model(int(cid))
+        model = self.workspace.brain_model(int(cid))
         if model is not None:  # another overlay's script: open that monster, as File > Open would
             self.studio.open_later(model)
-            self._fill_species(self.ws.brain_rows())  # the list shows the script shown until then
+            self._fill_species(
+                self.workspace.brain_rows()
+            )  # the list shows the script shown until then
             return
-        self.ws.browse_brain(int(cid))
+        self.workspace.browse_brain(int(cid))
         self.sync()
 
     def _pick_variant(self, cid: str) -> None:
@@ -856,7 +858,7 @@ class BrainPanel(kit.Panel):
         if self._view is not None and header != self._view.header:
             self._header = header
             if self._editing:
-                self.ws.brain_header = header
+                self.workspace.brain_header = header
             self._pull()
 
     @contextmanager
@@ -873,7 +875,7 @@ class BrainPanel(kit.Panel):
     def _editor(self) -> bool:
         """What a script that takes edits has beyond a view: the findings, the outline, Count's
         answer, the status and the buttons. True while something is still on its way."""
-        workspace, species_id, view = self.ws, self._species, self._view
+        workspace, species_id, view = self.workspace, self._species, self._view
         if species_id is None or view is None:
             return False
         workspace.poll_count()
@@ -900,21 +902,24 @@ class BrainPanel(kit.Panel):
     def _names(self, species_id: int, built: Built | None) -> None:
         """The file's names and notes on the lines and in the Names list, after they change:
         neither makes a new build."""
-        words, notes = self.ws.brain_words(species_id), self.ws.brain_notes(species_id)
+        words, notes = (
+            self.workspace.brain_words(species_id),
+            self.workspace.brain_notes(species_id),
+        )
         changed = self.model.set_words(words) or notes != self.model.notes
         self.model.notes = notes
         if changed:
             self.tree.viewport().update()
-        doc = self.ws.species_doc
+        doc = self.workspace.species_doc
         if built is not None and doc is not None:
             if self._uses is None or self._uses[0] is not built:  # once a build: the survey scans
-                overlay = brain.em_overlay(self.ws.extracted, doc.overlay)
+                overlay = brain.em_overlay(self.workspace.extracted, doc.overlay)
                 self._uses = (built, brain.uses(built.program, overlay))
             self.names.show_names(words, self._uses[1])
 
     def _rename(self, table: str, key: str | int) -> None:
         if self._species is not None and self._editing:
-            brain_names.rename(self, self.ws, self.studio, self._species, table, key)
+            brain_names.rename(self, self.workspace, self.studio, self._species, table, key)
 
     def _routine(self) -> str | None:
         view, row = self._view, self.tree.row()
@@ -928,7 +933,7 @@ class BrainPanel(kit.Panel):
             parts.append(BUILDING)
         elif budget is not None:
             parts.append(f"longest run {budget_text(budget)} instructions")
-        if said := self.ws.count.status:
+        if said := self.workspace.count.status:
             parts.append(said)
         text = f" {brain_game.DOT} ".join(parts)
         self.status.setText(text)
@@ -937,11 +942,11 @@ class BrainPanel(kit.Panel):
 
     def _buttons(self) -> None:
         """Count when a followed monster can be counted, Send and Push when the script can go."""
-        workspace, follow = self.ws, self.ws.follow
+        workspace, follow = self.workspace, self.workspace.follow
         why = ""
         if workspace.count.busy:
             why = "counting\u2026"
-        elif not follow.on or follow.target is None:
+        elif not follow.enabled or follow.target is None:
             why = brain_game.NOT_FOLLOWING
         self.counting.setEnabled(not why)
         self.counting.setToolTip(COUNT_TIP if not why else f"{COUNT_TIP}. Not now: {why}")
@@ -954,18 +959,18 @@ class BrainPanel(kit.Panel):
             button.setToolTip(tip if blocked is None else blocked)
 
     def _start_count(self) -> None:
-        self.studio.act("count the script", self.ws.count_brain)()
+        self.studio.act("count the script", self.workspace.count_brain)()
         self._arm_poll()
 
     def _send(self) -> None:
-        self.studio.act("send the brain", self.ws.send_brain)()
+        self.studio.act("send the brain", self.workspace.send_brain)()
 
     def _push(self) -> None:
-        self.studio.act("push the brain", self.ws.push_brain)()
+        self.studio.act("push the brain", self.workspace.push_brain)()
 
     def _counted(self) -> None:
         """Count's answer on the lines, while it is of the build shown."""
-        workspace = self.ws
+        workspace = self.workspace
         got = workspace.count.result
         nodes = {} if got is None or workspace.count.stale or not self._editing else got.nodes
         if nodes != self.model.counts:
@@ -975,7 +980,7 @@ class BrainPanel(kit.Panel):
     def _noticed(self) -> None:
         """After a change: a place to show, a new version of the file to wait for a build of, the
         buttons."""
-        doc = self.ws.species_doc
+        doc = self.workspace.species_doc
         self._focus_check()
         if doc is not None and doc.version != self._version:
             self._version = doc.version
@@ -989,7 +994,7 @@ class BrainPanel(kit.Panel):
         if (
             self.isVisible()
             and species_id is not None
-            and (self.ws.count.busy or self.ws.brain_pending(species_id))
+            and (self.workspace.count.busy or self.workspace.brain_pending(species_id))
         ):
             self.poll.start()
 
@@ -997,7 +1002,7 @@ class BrainPanel(kit.Panel):
 
     def _focus_check(self) -> None:
         """A place was asked for (`workspace.show_brain_node`) by another view: go there."""
-        workspace, view = self.ws, self._view
+        workspace, view = self.workspace, self._view
         if not self._editing or view is None or workspace.brain_focused == self._focused:
             return
         self._focused = workspace.brain_focused
@@ -1036,7 +1041,7 @@ class BrainPanel(kit.Panel):
     def _show_node(self, node: str | None, routine: str | None, *, own: bool) -> None:
         """Tells the workspace the place picked, so that every view goes there: `own` when it is
         this panel's cursor, which is there already."""
-        workspace, view = self.ws, self._view
+        workspace, view = self.workspace, self._view
 
         def apply() -> None:
             if view is not None:
@@ -1060,7 +1065,7 @@ class BrainPanel(kit.Panel):
     def on_scope(self, routine: str, scope: str) -> None:
         """The graph pane opened a scope of a routine: the code goes to the arm or block it is,
         the outline to the routine, and the workspace keeps it for the next place."""
-        workspace, view = self.ws, self._view
+        workspace, view = self.workspace, self._view
         if view is None or not self._editing:
             return
         routine_graph = workspace.brain_routine_graph(view.row, routine, view.header)
@@ -1091,7 +1096,7 @@ class BrainPanel(kit.Panel):
 
     def _place(self) -> None:
         """The graph pane and the operand bar at the workspace's place, once it moved."""
-        workspace, view = self.ws, self._view
+        workspace, view = self.workspace, self._view
         if not self._editing or view is None or workspace.brain_routine is None:
             return
         place = (view.row, workspace.brain_routine, workspace.brain_scope, workspace.brain_focus)
@@ -1265,7 +1270,7 @@ class BrainPanel(kit.Panel):
         addresses = self.addresses.isChecked()
         head = self.tree.header()
         self.delegate.addresses = addresses
-        self.tree.setColumnHidden(PC, not (addresses or self.ws.follow.on))
+        self.tree.setColumnHidden(PC, not (addresses or self.workspace.follow.enabled))
         self.tree.viewport().update()
         if addresses:
             width = QFontMetricsF(theme.mono()).horizontalAdvance(address(0)) + 6 * PAD
@@ -1274,9 +1279,9 @@ class BrainPanel(kit.Panel):
         head.resizeSection(PC, round(width))
 
     def _following(self, enabled: bool) -> None:
-        self.ws.follow.set(enabled)
-        if not enabled and self.ws.count.busy:
-            self.ws.count.reset()  # a count in flight ends with Follow; a finished one stays
+        self.workspace.follow.set(enabled)
+        if not enabled and self.workspace.count.busy:
+            self.workspace.count.reset()  # a count in flight ends with Follow; a finished one stays
         self._seen = None
         self._gutter()
         self._arm()
@@ -1285,44 +1290,44 @@ class BrainPanel(kit.Panel):
 
     def _leave(self) -> None:
         """The user went somewhere: the view stays where they put it."""
-        if self.ws.follow.on:
+        if self.workspace.follow.enabled:
             self.following.setChecked(False)  # its slot ends Follow
 
     def _arm(self) -> None:
         """Polls once a second while Follow is on and this tab is shown, else not at all."""
-        if self.ws.follow.on and self.isVisible():
+        if self.workspace.follow.enabled and self.isVisible():
             if not self.ticker.isActive():
                 self.ticker.start()
         else:
             self.ticker.stop()
 
     def _tick(self) -> None:
-        if self.ws.poll_follow(self._view):
+        if self.workspace.poll_follow(self._view):
             self._marks()
         if self._editing:
             self._editor()
 
     def _marks(self) -> None:
         """Shows what Follow says: its status and marks, and goes where the monster is."""
-        follow, view = self.ws.follow, self._view
-        self.model.set_marks(follow.marks if follow.on and view is not None else {})
+        follow, view = self.workspace.follow, self._view
+        self.model.set_marks(follow.marks if follow.enabled and view is not None else {})
         if view is not None:
             for row in self.model.marks:  # a routine holding a mark is open
                 self.tree.expand(self.model.index_of(view.top_of(row)))
         next_in = (
             None
-            if not follow.on or view is None or follow.next_row is None
+            if not follow.enabled or view is None or follow.next_row is None
             else view.routine_at(follow.next_row)
         )
         self.outline.mark(next_in)
         text = follow.status
-        if follow.on and follow.target is not None and follow.target.runs == brain_game.BUILD:
+        if follow.enabled and follow.target is not None and follow.target.runs == brain_game.BUILD:
             text += f" {brain_game.DOT} {YOURS}"
-        self.live.setVisible(follow.on)
+        self.live.setVisible(follow.enabled)
         self.live.setText(text)
         self.live.setToolTip(text)
         self.live.set_level(None if follow.next_row is not None else "warning")
-        if not follow.on or view is None:
+        if not follow.enabled or view is None:
             return
         if follow.header is not None and follow.header != view.header:
             self._switch(follow.header)

@@ -53,7 +53,10 @@ def target(mem: Memory, species: int | None) -> int:
     """The registry slot of the big monster to hold: the first of `species`, else the first of
     a known big-monster class."""
     found = sorted(Game(mem).monsters().items())
-    for want in (lambda e: e.species == species, lambda e: e.vtable in BIG_MONSTER_VTABLES):
+    for want in (
+        lambda entity: entity.species == species,
+        lambda entity: entity.vtable in BIG_MONSTER_VTABLES,
+    ):
         slot = next((slot_index for slot_index, entry in found if want(entry)), None)
         if slot is not None:
             return slot

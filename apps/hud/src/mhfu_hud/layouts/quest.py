@@ -12,8 +12,7 @@ import math
 
 import pygame
 
-from .. import item_db, panels
-from .. import widgets as W
+from .. import item_db, panels, widgets
 from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..panels import action_text, cell_label, fmt_value, state_text
@@ -161,7 +160,7 @@ class QuestLayout(Layout):
     # --- render ---
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        surface.fill(Palette.BG_QUEST)
+        surface.fill(Palette.BACKGROUND_QUEST)
         monsters = snapshot.monsters
         self.selected = self.selected % len(monsters) if monsters else 0
 
@@ -192,24 +191,28 @@ class QuestLayout(Layout):
 
     def _player_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         """The player's world position and heading, to check map anchors against."""
-        W.panel(surface, R_PLAYER, title="PLAYER")
+        widgets.panel(surface, R_PLAYER, title="PLAYER")
         player = snapshot.player
         x, y_start = R_PLAYER.x + 12, R_PLAYER.y + 26
         col, col2 = R_PLAYER.x + 156, R_PLAYER.x + 296
         if not player.loaded:
-            W.text(surface, "not loaded", (x, y_start + 14), size=13, color=Palette.PLACEHOLDER)
+            widgets.text(
+                surface, "not loaded", (x, y_start + 14), size=13, color=Palette.PLACEHOLDER
+            )
             return
         heading = (
             "  -" if player.facing_rad is None else f"{math.degrees(player.facing_rad) % 360:5.1f}°"
         )
-        W.stat_block(surface, (x, y_start), "WORLD X", f"{player.pos.x:.0f}", size_value=20)
-        W.stat_block(surface, (col, y_start), "WORLD Z", f"{player.pos.z:.0f}", size_value=20)
-        W.stat_block(surface, (col2, y_start), "WORLD Y", f"{player.pos.y:.0f}", size_value=20)
+        widgets.stat_block(surface, (x, y_start), "WORLD X", f"{player.pos.x:.0f}", size_value=20)
+        widgets.stat_block(surface, (col, y_start), "WORLD Z", f"{player.pos.z:.0f}", size_value=20)
+        widgets.stat_block(
+            surface, (col2, y_start), "WORLD Y", f"{player.pos.y:.0f}", size_value=20
+        )
         sub_y = y_start + 44
-        W.text(surface, "HEADING", (x, sub_y), size=10, color=Palette.TEXT_DIM, bold=True)
-        W.text(surface, heading, (x + 60, sub_y - 1), size=13, color=Palette.TEXT, bold=True)
-        W.text(surface, "MAP SEC", (col, sub_y), size=10, color=Palette.TEXT_DIM, bold=True)
-        sec = W.text(
+        widgets.text(surface, "HEADING", (x, sub_y), size=10, color=Palette.TEXT_DIM, bold=True)
+        widgets.text(surface, heading, (x + 60, sub_y - 1), size=13, color=Palette.TEXT, bold=True)
+        widgets.text(surface, "MAP SEC", (col, sub_y), size=10, color=Palette.TEXT_DIM, bold=True)
+        sec = widgets.text(
             surface,
             panels.section_text(snapshot),
             (col + 60, sub_y - 1),
@@ -217,7 +220,7 @@ class QuestLayout(Layout):
             color=Palette.TEXT,
             bold=True,
         )
-        W.text(
+        widgets.text(
             surface,
             f"({snapshot.tracked_section_source}, idx {snapshot.area_index})",
             (sec.right + 10, sub_y - 1),
@@ -226,10 +229,10 @@ class QuestLayout(Layout):
         )
 
     def _timer_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        W.panel(surface, R_TIMER, title="QUEST TIME")
+        widgets.panel(surface, R_TIMER, title="QUEST TIME")
         frames = snapshot.quest_timer_frames
         running = 0 < frames < 60 * 60 * 100
-        W.text(
+        widgets.text(
             surface,
             panels.fmt_timer(frames) if running else "--:--",
             (R_TIMER.centerx, R_TIMER.y + 28),
@@ -238,7 +241,7 @@ class QuestLayout(Layout):
             bold=True,
             align="center",
         )
-        W.text(
+        widgets.text(
             surface,
             f"{frames} frames",
             (R_TIMER.centerx, R_TIMER.y + 66),
@@ -248,13 +251,13 @@ class QuestLayout(Layout):
         )
 
     def _sharpness_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        W.panel(surface, R_SHARP, title="SHARPNESS")
+        widgets.panel(surface, R_SHARP, title="SHARPNESS")
         player = snapshot.player
         cur, maximum, tier = player.sharpness, player.sharpness_max, player.sharpness_tier
         bar_rect = (R_SHARP.x + 12, R_SHARP.y + 32, R_SHARP.w - 24, 18)
         if cur is None or maximum is None or maximum <= 0:
-            W.placeholder_box(surface, bar_rect, "")
-            W.text(
+            widgets.placeholder_box(surface, bar_rect, "")
+            widgets.text(
                 surface,
                 "not loaded" if not player.loaded else "no live read",
                 (R_SHARP.centerx, R_SHARP.y + 56),
@@ -264,9 +267,11 @@ class QuestLayout(Layout):
             )
             return
         name, color = SHARPNESS_TIERS[tier] if tier is not None else ("?", SHARPNESS_TIERS[2][1])
-        W.bar(surface, bar_rect, cur / maximum, color)
-        W.text(surface, name, (R_SHARP.x + 14, R_SHARP.y + 54), size=14, color=color, bold=True)
-        W.text(
+        widgets.bar(surface, bar_rect, cur / maximum, color)
+        widgets.text(
+            surface, name, (R_SHARP.x + 14, R_SHARP.y + 54), size=14, color=color, bold=True
+        )
+        widgets.text(
             surface,
             f"{cur} / {maximum}",
             (R_SHARP.right - 14, R_SHARP.y + 54),
@@ -277,8 +282,8 @@ class QuestLayout(Layout):
         )
 
     def _map_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        W.panel(surface, R_MAP, fill=Palette.BG)
-        W.text(
+        widgets.panel(surface, R_MAP, fill=Palette.BACKGROUND)
+        widgets.text(
             surface,
             f"MAP — {self.map_slug.replace('_', ' ').title()}",
             (R_MAP.x + 10, R_MAP.y + 6),
@@ -297,7 +302,7 @@ class QuestLayout(Layout):
                 f"sec {panels.section_text(snapshot)}  ({quest_map['mode']}  "
                 f"x{quest_map['scale']:.3f})"
             )
-        W.text(
+        widgets.text(
             surface,
             status,
             (R_MAP.right - 10, R_MAP.y + 6),
@@ -311,14 +316,14 @@ class QuestLayout(Layout):
         self._map_blit = None
         scaled = None
         if img is not None:
-            scale = W.fit_scale(img.get_size(), img_box.size)
+            scale = widgets.fit_scale(img.get_size(), img_box.size)
             scaled = self.assets.scaled(img, (img.get_width() * scale, img.get_height() * scale))
         if img is not None and scaled is not None:
             blit_rect = scaled.get_rect(center=img_box.center)
             surface.blit(scaled, blit_rect)
-            self._map_blit = (blit_rect, W.fit_scale(img.get_size(), img_box.size))
+            self._map_blit = (blit_rect, widgets.fit_scale(img.get_size(), img_box.size))
         else:
-            W.placeholder_box(surface, img_box, "no map image in the assets folder")
+            widgets.placeholder_box(surface, img_box, "no map image in the assets folder")
         self._draw_entities(surface, img_box, snapshot)
 
     def _project(
@@ -359,7 +364,7 @@ class QuestLayout(Layout):
             self._marker_hits.append((hit, monster_index))
 
         ppx, ppy = clamp(self._project(box, player.pos.x, player.pos.z, player, section))
-        W.marker(
+        widgets.marker(
             surface,
             (ppx, ppy),
             self._player_heading(player),
@@ -368,7 +373,7 @@ class QuestLayout(Layout):
         )
         surface.set_clip(prev_clip)
         if not snap.monsters:
-            W.text(
+            widgets.text(
                 surface,
                 "no monsters loaded",
                 box.center,
@@ -404,7 +409,7 @@ class QuestLayout(Layout):
             surface.blit(icon, icon.get_rect(center=(center_x, center_y)))
         else:
             pygame.draw.circle(surface, Palette.MONSTER_DIM, (center_x, center_y), ring_radius - 2)
-            W.text(
+            widgets.text(
                 surface,
                 monster.name[:1],
                 (center_x, center_y - 7),
@@ -414,7 +419,7 @@ class QuestLayout(Layout):
                 align="center",
             )
         if selected or monster.big:
-            W.text(
+            widgets.text(
                 surface,
                 monster.name,
                 (center_x, center_y - ring_radius - 10),
@@ -425,10 +430,10 @@ class QuestLayout(Layout):
             )
 
     def _roster_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        W.panel(surface, R_ROSTER, title="MONSTERS")
+        widgets.panel(surface, R_ROSTER, title="MONSTERS")
         monsters = snapshot.monsters
         if not monsters:
-            W.text(
+            widgets.text(
                 surface,
                 "none loaded",
                 (R_ROSTER.x + 12, R_ROSTER.y + 34),
@@ -445,7 +450,7 @@ class QuestLayout(Layout):
         for label, group in groups:
             if not group:
                 continue
-            W.text(
+            widgets.text(
                 surface, label, (R_ROSTER.x + 12, y - 2), size=10, color=Palette.ACCENT, bold=True
             )
             y += 12
@@ -460,7 +465,7 @@ class QuestLayout(Layout):
                 icon = self.assets.scaled(self.assets.monster_icon(monster.icon_slug), (30, 30))
                 if icon is not None:
                     surface.blit(icon, (row.x + 4, row.y + 4))
-                W.text(
+                widgets.text(
                     surface,
                     monster.name,
                     (row.x + 40, row.y + 4),
@@ -469,20 +474,22 @@ class QuestLayout(Layout):
                     bold=True,
                 )
                 size = "?" if monster.render_scale is None else f"{monster.render_scale:.2f}x"
-                W.text(
+                widgets.text(
                     surface,
                     f"slot {monster.slot}  ·  size {size}",
                     (row.x + 40, row.y + 21),
                     size=10,
                     color=Palette.TEXT_FAINT,
                 )
-                W.bar(
+                widgets.bar(
                     surface,
                     (row.x + 40, row.y + 33, row.w - 46, 4),
-                    monster.hp / max(1, monster.hp_max),
+                    monster.health / max(1, monster.hp_max),
                     Palette.MONSTER,
                 )
-                W.text(surface, str(monster.hp), (row.right - 6, row.y + 4), size=12, align="right")
+                widgets.text(
+                    surface, str(monster.health), (row.right - 6, row.y + 4), size=12, align="right"
+                )
                 y += ROSTER_ROW_HEIGHT
             y += 4
 
@@ -490,8 +497,8 @@ class QuestLayout(Layout):
         self, surface: pygame.Surface, snapshot: GameSnapshot, rect: pygame.Rect
     ) -> None:
         """PLAYER_BAG as a 6x4 grid: known items by icon, the rest by id, each with its count."""
-        W.panel(surface, rect, title="BAG")
-        W.text(
+        widgets.panel(surface, rect, title="BAG")
+        widgets.text(
             surface,
             f"poll #{snapshot.poll_count}",
             (rect.right - 8, rect.y + 6),
@@ -522,7 +529,7 @@ class QuestLayout(Layout):
             if icon is not None:
                 surface.blit(icon, icon.get_rect(center=cell.center))
             else:
-                W.text(
+                widgets.text(
                     surface,
                     f"{slot.item_id:X}",
                     (cell.centerx, cell.y + 1),
@@ -531,22 +538,24 @@ class QuestLayout(Layout):
                     align="center",
                 )
             position = (cell.right - 2, cell.bottom - 12)
-            W.text(surface, f"x{slot.count}", position, 9, Palette.SELECT, bold=True, align="right")
+            widgets.text(
+                surface, f"x{slot.count}", position, 9, Palette.SELECT, bold=True, align="right"
+            )
             surface.set_clip(prev)
 
     def _detail_panel(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         rect = self._detail_rect
-        W.panel(surface, rect, title="DETAIL")
+        widgets.panel(surface, rect, title="DETAIL")
         monsters = snapshot.monsters
         if not monsters:
-            W.text(
+            widgets.text(
                 surface,
                 "select a monster",
                 (rect.x + 12, rect.y + 34),
                 size=12,
                 color=Palette.TEXT_FAINT,
             )
-            W.text(
+            widgets.text(
                 surface,
                 "[ ] to cycle  ·  B toggles bag",
                 (rect.x + 12, rect.y + 52),
@@ -561,17 +570,22 @@ class QuestLayout(Layout):
         if icon is not None:
             surface.blit(icon, icon_rect)
         else:
-            W.placeholder_box(surface, icon_rect, "")
+            widgets.placeholder_box(surface, icon_rect, "")
         prev = surface.get_clip()
         surface.set_clip(rect.inflate(-8, -4).clip(prev))  # long values stop at the border
         right = icon_rect.right + 10
-        W.text(
+        widgets.text(
             surface, monster.name, (right, rect.y + 28), size=14, color=Palette.SELECT, bold=True
         )
         bar = pygame.Rect(right, rect.y + 52, rect.right - 10 - right, 14)
-        W.bar(surface, bar, monster.hp / max(1, monster.hp_max), Palette.MONSTER)
-        W.text(
-            surface, f"HP {monster.hp}", (bar.centerx, bar.y), size=10, bold=True, align="center"
+        widgets.bar(surface, bar, monster.health / max(1, monster.hp_max), Palette.MONSTER)
+        widgets.text(
+            surface,
+            f"HP {monster.health}",
+            (bar.centerx, bar.y),
+            size=10,
+            bold=True,
+            align="center",
         )
         dist = self._distance(monster, snapshot.player)
         size = "?" if monster.render_scale is None else f"{monster.render_scale:.3f}x"
@@ -589,9 +603,11 @@ class QuestLayout(Layout):
         ]
         top, line_height, footer = rect.y + 82, 16, rect.bottom - 18
         fit = max(0, (footer - top) // line_height)
-        W.kv_rows(surface, (x, top), rows[:fit], size=11, line_height=line_height, key_width=84)
+        widgets.kv_rows(
+            surface, (x, top), rows[:fit], size=11, line_height=line_height, key_width=84
+        )
         surface.set_clip(prev)
-        W.text(
+        widgets.text(
             surface,
             "ENTER details  ·  B bag",
             (rect.centerx, footer),
@@ -607,8 +623,8 @@ class QuestLayout(Layout):
     ) -> None:
         self.dim(surface, pygame.Rect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT), 170)
         box = pygame.Rect(CANVAS_WIDTH // 2 - 280, CANVAS_HEIGHT // 2 - 200, 560, 400)
-        W.panel(surface, box, fill=Palette.PANEL_HI, border=Palette.SELECT)
-        W.text(
+        widgets.panel(surface, box, fill=Palette.PANEL_HI, border=Palette.SELECT)
+        widgets.text(
             surface,
             f"{monster.name}  —  {self.detail_subtab.upper()}",
             (box.x + 20, box.y + 14),
@@ -619,7 +635,7 @@ class QuestLayout(Layout):
         chip_x = box.x + 20
         for tab in self.DETAIL_SUBTABS:
             active = tab == self.detail_subtab
-            chip = W.text(
+            chip = widgets.text(
                 surface,
                 tab.upper(),
                 (chip_x, box.y + 40),
@@ -628,7 +644,7 @@ class QuestLayout(Layout):
                 bold=active,
             )
             chip_x = chip.right + 18
-        W.text(
+        widgets.text(
             surface,
             "TAB switch  ·  ENTER/ESC close",
             (box.right - 20, box.bottom - 24),
@@ -648,10 +664,14 @@ class QuestLayout(Layout):
         if icon is not None:
             surface.blit(icon, (box.x + 24, box.y + 60))
         else:
-            W.placeholder_box(surface, (box.x + 24, box.y + 60, 140, 140), "no icon")
+            widgets.placeholder_box(surface, (box.x + 24, box.y + 60, 140, 140), "no icon")
         hp_max = max(1, monster.hp_max)
-        W.bar(surface, (box.x + 24, box.y + 214, 140, 16), monster.hp / hp_max, Palette.MONSTER)
-        W.text(surface, f"HP  {monster.hp} / {hp_max}", (box.x + 24, box.y + 236), size=12)
+        widgets.bar(
+            surface, (box.x + 24, box.y + 214, 140, 16), monster.health / hp_max, Palette.MONSTER
+        )
+        widgets.text(
+            surface, f"HP  {monster.health} / {hp_max}", (box.x + 24, box.y + 236), size=12
+        )
         dist = self._distance(monster, player)
         size = "?" if monster.render_scale is None else f"{monster.render_scale:.4f}"
         rows = [
@@ -667,7 +687,9 @@ class QuestLayout(Layout):
             ("Position", f"{monster.pos.x:.1f}, {monster.pos.y:.1f}, {monster.pos.z:.1f}"),
             ("Distance", "-" if dist is None else f"{dist:.0f} units"),
         ]
-        W.kv_rows(surface, (box.x + 190, box.y + 62), rows, size=13, line_height=24, key_width=150)
+        widgets.kv_rows(
+            surface, (box.x + 190, box.y + 62), rows, size=13, line_height=24, key_width=150
+        )
 
     def _detail_ai(self, surface: pygame.Surface, box: pygame.Rect, monster: MonsterHUD) -> None:
         """The AI cells in two columns; AI_MOD lists them with their docs."""
@@ -677,13 +699,15 @@ class QuestLayout(Layout):
         for cell_index, cell in enumerate(monster.cells[: 2 * per_col]):
             x = cols[cell_index // per_col]
             y = box.y + 62 + (cell_index % per_col) * line_height
-            W.text(surface, cell_label(cell.field), (x, y), size=11, color=Palette.TEXT_DIM)
-            W.text(surface, fmt_value(cell.field, cell.value)[:14], (x + key_width, y), size=11)
+            widgets.text(surface, cell_label(cell.field), (x, y), size=11, color=Palette.TEXT_DIM)
+            widgets.text(
+                surface, fmt_value(cell.field, cell.value)[:14], (x + key_width, y), size=11
+            )
 
     def _calib_hint(self, surface: pygame.Surface) -> None:
         box = pygame.Rect(CANVAS_WIDTH // 2 - 320, CANVAS_HEIGHT - 116, 640, 76)
-        W.panel(surface, box, fill=Palette.PANEL_HI, border=Palette.ACCENT)
-        W.text(
+        widgets.panel(surface, box, fill=Palette.PANEL_HI, border=Palette.ACCENT)
+        widgets.text(
             surface,
             "MAP CALIBRATION",
             (box.x + 16, box.y + 8),
@@ -691,7 +715,7 @@ class QuestLayout(Layout):
             color=Palette.ACCENT,
             bold=True,
         )
-        W.text(
+        widgets.text(
             surface,
             "+/-: scale   , .: rotate   T: mode   arrows: origin (fixed)",
             (box.x + 16, box.y + 26),
@@ -699,7 +723,7 @@ class QuestLayout(Layout):
         )
         quest_map = self.calib.quest
         flip = "ON" if quest_map.get("facing_flip") else "off"
-        W.text(
+        widgets.text(
             surface,
             f"H/J: heading offset ({quest_map.get('facing_offset_deg', 0):.0f}°)  F: flip ({flip}) "
             "  "

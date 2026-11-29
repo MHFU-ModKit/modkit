@@ -58,9 +58,9 @@ def test_bundled_modules_import_without_the_live_chain():
 
 def test_mhfu():
     model = Model.from_bytes(synthetic(), "t")
-    assert model.game == MHFU and model.rig.n == 3 and isinstance(model.anim, fu.Anim)
+    assert model.game == MHFU and model.rig.joint_count == 3 and isinstance(model.anim, fu.Anim)
     (group,) = model.groups
-    assert (group.n_vertices, group.n_faces, group.material, group.texture) == (3, 1, 0, 0)
+    assert (group.vertex_count, group.face_count, group.material, group.texture) == (3, 1, 0, 0)
     assert np.allclose(group.positions[1], (0.0, 100.0, 50.0), atol=0.01)
     assert group.uvs is not None and np.allclose(group.uvs[1], (1.0, 0.0), atol=1e-3)
     (texture,) = model.textures
@@ -71,7 +71,7 @@ def test_mhfu():
     assert not head.whole_rig and head.driven == (2,) and "are partial" in model.notes[0]
     rot, loc = model.curves(1).pose(10.0)
     assert np.allclose(model.rig.world(rot, loc)[2, :3, 3], (50.0, 100.0, 0.0), atol=0.05)
-    assert model.group_range(0) == (0, 3) and len(model.merged.positions) == model.n_vertices == 3
+    assert model.group_range(0) == (0, 3) and len(model.merged.positions) == model.vertex_count == 3
 
 
 def test_names():

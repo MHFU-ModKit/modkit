@@ -59,8 +59,8 @@ class _Header(DataclassMixin):
     size: int = csfield(Int32ul)
     cell_x: int = csfield(Int32ul)
     cell_z: int = csfield(Int32ul)
-    nx: int = csfield(Int32ul)
-    nz: int = csfield(Int32ul)
+    grid_x: int = csfield(Int32ul)
+    grid_z: int = csfield(Int32ul)
     origin_x: int = csfield(Int32sl)
     origin_z: int = csfield(Int32sl)
     grid: int = csfield(Int32ul)
@@ -117,14 +117,14 @@ class TriFlags:
 
 @dataclass
 class Tri:
-    """One 56-byte collision triangle: `dot(normal, v) + plane_d == 0`."""
+    """One 56-byte collision triangle: `dot(normal, v) + plane_offset == 0`."""
 
     flags: TriFlags
-    v0: Vec3
-    v1: Vec3
-    v2: Vec3
+    first_vertex: Vec3
+    second_vertex: Vec3
+    third_vertex: Vec3
     normal: Vec3
-    plane_d: float
+    plane_offset: float
 
     @classmethod
     def from_verts(
@@ -163,11 +163,11 @@ class Tri:
             tri_flags.surface_id,
             tri_flags.material,
             tri_flags.exclude,
-            *self.v0,
-            *self.v1,
-            *self.v2,
+            *self.first_vertex,
+            *self.second_vertex,
+            *self.third_vertex,
             *self.normal,
-            self.plane_d,
+            self.plane_offset,
         )
 
     def vertical(self) -> bool:
@@ -232,7 +232,7 @@ class Hits:
         if len(data) < GRID_AT or not cls.sniff(data):
             raise FormatError("not a HITS chunk")
         header = _HEADER.parse(data)
-        ncells = header.nx * header.nz
+        ncells = header.grid_x * header.grid_z
         lists_at = GRID_AT + 4 * ncells
         tri_at = BASE + header.tris
         if (
@@ -263,7 +263,7 @@ class Hits:
             raise FormatError("HITS cell lists do not end at the triangle array")
         tris = [_read_tri(record) for record in _TRI.iter_unpack(data[tri_at:])]
         return cls(
-            (header.nx, header.nz),
+            (header.grid_x, header.grid_z),
             (header.cell_x, header.cell_z),
             (header.origin_x, header.origin_z),
             cells,
@@ -286,8 +286,8 @@ class Hits:
             size=self.tri_offset + TRI_SIZE * len(self.tris),
             cell_x=self.cell[0],
             cell_z=self.cell[1],
-            nx=grid_x,
-            nz=grid_z,
+            grid_x=grid_x,
+            grid_z=grid_z,
             origin_x=self.origin[0],
             origin_z=self.origin[1],
             grid=GRID_AT - BASE,
@@ -328,11 +328,11 @@ class Hits:
             resid = abs(
                 sum(
                     normal_value * vertex_value
-                    for normal_value, vertex_value in zip(tri.normal, tri.v0, strict=True)
+                    for normal_value, vertex_value in zip(tri.normal, tri.first_vertex, strict=True)
                 )
-                + tri.plane_d
+                + tri.plane_offset
             )
-            scale = max(max(abs(component) for component in tri.v0), 1.0)
+            scale = max(max(abs(component) for component in tri.first_vertex), 1.0)
             ok += abs(length - 1.0) < 0.02 and resid / scale < 0.02
         return PlaneCheck(ok, len(self.tris) - ok)
 
@@ -480,7 +480,11 @@ def _f32v(values: Sequence[float]) -> Vec3:
 
 
 def _corners_xz(tri: Tri) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
-    return (tri.v0[0], tri.v0[2]), (tri.v1[0], tri.v1[2]), (tri.v2[0], tri.v2[2])
+    return (
+        (tri.first_vertex[0], tri.first_vertex[2]),
+        (tri.second_vertex[0], tri.second_vertex[2]),
+        (tri.third_vertex[0], tri.third_vertex[2]),
+    )
 
 
 def _tri_hits_rect(
@@ -577,11 +581,25 @@ def fit_grid(
     """Smallest (nx, nz) covering every triangle, clamped to `cap`."""
     tris = list(tris)
     hix = (
-        max((vertex[0] for tri in tris for vertex in (tri.v0, tri.v1, tri.v2)), default=0.0)
+        max(
+            (
+                vertex[0]
+                for tri in tris
+                for vertex in (tri.first_vertex, tri.second_vertex, tri.third_vertex)
+            ),
+            default=0.0,
+        )
         - origin[0]
     )
     hiz = (
-        max((vertex[2] for tri in tris for vertex in (tri.v0, tri.v1, tri.v2)), default=0.0)
+        max(
+            (
+                vertex[2]
+                for tri in tris
+                for vertex in (tri.first_vertex, tri.second_vertex, tri.third_vertex)
+            ),
+            default=0.0,
+        )
         - origin[1]
     )
     return (

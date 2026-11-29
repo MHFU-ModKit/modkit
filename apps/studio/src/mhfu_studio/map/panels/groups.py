@@ -35,9 +35,9 @@ def rgba_of(word: int) -> list[int]:
 
 
 class GroupsPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self.show_backdrop = True
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -95,7 +95,7 @@ class GroupsPanel(kit.Panel):
         self.slot = kit.choice(
             [],
             tip="The texture slot the group draws with",
-            on=lambda _k: None,
+            on=lambda _: None,
         )
         self.rgba = [
             kit.integer(tip=f"The colour's {name}, 0 to 255", low=0, high=255)
@@ -131,7 +131,7 @@ class GroupsPanel(kit.Panel):
 
     def picked(self) -> Key | None:
         """The group the details and the material editor show."""
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.selected_group is not None:
             return workspace.selected_group
         if len(workspace.selection.vertices) == 1:
@@ -144,7 +144,7 @@ class GroupsPanel(kit.Panel):
     def _pick(self, key: object) -> None:
         if not isinstance(key, tuple):
             return
-        workspace = self.ws
+        workspace = self.workspace
 
         def run() -> None:
             scene = workspace.scene
@@ -161,23 +161,28 @@ class GroupsPanel(kit.Panel):
             self.studio.act("frame group", lambda: self._frame(key))()
 
     def _frame(self, key: Key | None = None) -> None:
-        workspace, key = self.ws, key or self.picked()
-        if workspace.vp is not None and workspace.scene is not None and key is not None:
-            workspace.vp.camera.frame(Bounds.from_points(workspace.scene.group(*key).positions))
+        workspace, key = self.workspace, key or self.picked()
+        if workspace.viewport is not None and workspace.scene is not None and key is not None:
+            workspace.viewport.camera.frame(
+                Bounds.from_points(workspace.scene.group(*key).positions)
+            )
 
     def _hide(self) -> None:
-        mesh, key = self.ws.vp.mesh if self.ws.vp else None, self.picked()
+        mesh, key = self.workspace.viewport.mesh if self.workspace.viewport else None, self.picked()
         if mesh is not None and key is not None:
             mesh.hide_group(key, not mesh.is_hidden(key))
 
     def _show_all(self) -> None:
-        mesh, scene = self.ws.vp.mesh if self.ws.vp else None, self.ws.scene
+        mesh, scene = (
+            self.workspace.viewport.mesh if self.workspace.viewport else None,
+            self.workspace.scene,
+        )
         if mesh is not None and scene is not None:
             for group in scene.groups:
                 mesh.hide_group(group.key, False)
 
     def _apply(self) -> None:
-        workspace, key = self.ws, self.picked()
+        workspace, key = self.workspace, self.picked()
         scene, sess = workspace.scene, workspace.session
         if key is None or scene is None or sess is None:
             return
@@ -197,10 +202,10 @@ class GroupsPanel(kit.Panel):
         )
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace):
             return
-        scene, viewport = workspace.scene, workspace.vp
+        scene, viewport = workspace.scene, workspace.viewport
         if viewport is None or viewport.mesh is None or scene is None:
             self.gate.need("No view yet", "The area shows here once the 3D view is up.")
             return
@@ -209,9 +214,9 @@ class GroupsPanel(kit.Panel):
         budget = sum(group.budget.triangles for group in scene.groups)
         self.summary.setText(
             f"Model: {count(len(terrain), 'group')}, "
-            f"{count(sum(group.n_faces for group in terrain), 'triangle')}."
+            f"{count(sum(group.face_count for group in terrain), 'triangle')}."
             f" Second model: {count(len(props), 'group')},"
-            f" {count(sum(group.n_faces for group in props), 'triangle')}.\nCan draw {budget} "
+            f" {count(sum(group.face_count for group in props), 'triangle')}.\nCan draw {budget} "
             "triangles."
         )
         kit.put(self.backdrop, self.show_backdrop)
@@ -236,13 +241,13 @@ class GroupsPanel(kit.Panel):
         tex = "none" if group.untextured else group.texture
         self.details.setText(
             f"{group.label}: material {group.material}, texture slot {tex},"
-            f" {count(group.n_components, 'object')}.\nx {low[0]:.0f}..{high[0]:.0f}"
+            f" {count(group.component_count, 'object')}.\nx {low[0]:.0f}..{high[0]:.0f}"
             f"  y {low[1]:.0f}..{high[1]:.0f}  z {low[2]:.0f}..{high[2]:.0f}"
         )
         self._sync_material(group)
 
     def _sync_material(self, group: MeshGroup) -> None:
-        workspace, scene = self.ws, self.ws.scene
+        workspace, scene = self.workspace, self.workspace.scene
         assert scene is not None and workspace.session is not None
         editable = group.material is not None
         for widget in (self.slot, *self.rgba, self.apply):
@@ -272,4 +277,4 @@ class GroupsPanel(kit.Panel):
 def _row(group: MeshGroup, hidden: bool) -> list[str]:
     name = group.label + (" (far)" if group.backdrop else "") + (" (hidden)" if hidden else "")
     tex = "none" if group.untextured else ("?" if group.texture is None else str(group.texture))
-    return [name, tex, str(group.n_faces), str(group.n_components)]
+    return [name, tex, str(group.face_count), str(group.component_count)]

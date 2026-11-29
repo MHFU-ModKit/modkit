@@ -14,7 +14,7 @@ from mhfu.em.intel import AttackIntel, AttackRecord
 from mhfu_port.manifest import Hitbox
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from mhfu_studio.monster import validate as V
+from mhfu_studio.monster import validate
 from mhfu_studio.monster.attacks import LEVERS
 from mhfu_studio.monster.render.hitboxes import set_color
 from mhfu_studio.monster.tools import HIT
@@ -77,7 +77,7 @@ class HitboxesPanel(kit.Panel):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         self._records: list[AttackRecord] = []
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -88,7 +88,7 @@ class HitboxesPanel(kit.Panel):
         self.source = source_switch(
             workspace,
             "hitboxes and attacks",
-            lambda k: self._act("hitboxes", lambda: self._source(k)),
+            lambda source: self._act("hitboxes", lambda: self._source(source)),
         )
         self.draw = kit.check(
             "Show in view",
@@ -205,7 +205,7 @@ class HitboxesPanel(kit.Panel):
         self.label.editingFinished.connect(self._label)
         self.form = VolumeForm(
             self._stage,
-            lambda: None if workspace.vp is None else workspace.vp.selected_joint,
+            lambda: None if workspace.viewport is None else workspace.viewport.selected_joint,
             bone_tip="A joint of your port's skeleton; 126 and 127 are the attack's own place."
             " Pick a joint in the view to read it.",
             extra=[
@@ -290,11 +290,11 @@ class HitboxesPanel(kit.Panel):
         self.body.addStretch(1)
         #: where a finding lands (`validate.FOCUS`)
         self.lands = {
-            V.HIT_JOINT: self.form.bone,
-            V.HIT_RADIUS: self.form.radius,
-            V.HIT_END: self.form.to,
-            V.HIT_GROUP: self.sets,
-            V.ATTACK_STATS: self.records,
+            validate.HIT_JOINT: self.form.bone,
+            validate.HIT_RADIUS: self.form.radius,
+            validate.HIT_END: self.form.far,
+            validate.HIT_GROUP: self.sets,
+            validate.ATTACK_STATS: self.records,
         }
 
     # ---- actions --------------------------------------------------------------------- #
@@ -303,57 +303,59 @@ class HitboxesPanel(kit.Panel):
         self.studio.act(label, action)()
 
     def _source(self, key: str) -> None:
-        self.ws.attacks_source = key
-        self.ws.selected_attack_volume = None
-        self.ws.sync_attacks()
+        self.workspace.attacks_source = key
+        self.workspace.selected_attack_volume = None
+        self.workspace.sync_attacks()
 
     def _show(self, enabled: bool) -> None:
-        self.ws.show_attacks = enabled
-        self.ws.sync_attacks()
+        self.workspace.show_attacks = enabled
+        self.workspace.sync_attacks()
 
     def _move_only(self, enabled: bool) -> None:
-        self.ws.sets_of_move_only = enabled
-        self.ws.sync_attacks()
+        self.workspace.sets_of_move_only = enabled
+        self.workspace.sync_attacks()
 
     def _session(self) -> AttackSession:
-        sess = self.ws.attack_session
+        sess = self.workspace.attack_session
         if sess is None:
             raise RuntimeError("no manifest to edit")
         return sess
 
     def _pick_set(self, index: object) -> None:
         if isinstance(index, int):
-            pick = None if self.ws.selected_set == index else index
-            self._act("pick set", lambda: self.ws.select_set(pick))
+            pick = None if self.workspace.selected_set == index else index
+            self._act("pick set", lambda: self.workspace.select_set(pick))
 
     def _pick_volume(self, index: object) -> None:
         if isinstance(index, int):
-            pick = None if self.ws.selected_attack_volume == index else index
-            self._act("pick hitbox", lambda: self.ws.select_attack_volume(pick))
+            pick = None if self.workspace.selected_attack_volume == index else index
+            self._act("pick hitbox", lambda: self.workspace.select_attack_volume(pick))
 
     def _stage(self, **fields: Any) -> None:
-        index = self.ws.selected_attack_volume
+        index = self.workspace.selected_attack_volume
 
         if index is not None:
-            self._act("edit hitbox", lambda: self.ws.edit_volume(HIT, index, **fields))
+            self._act("edit hitbox", lambda: self.workspace.edit_volume(HIT, index, **fields))
 
     def _label(self) -> None:
-        sess, index = self.ws.attack_session, self.ws.selected_attack_volume
+        sess, index = self.workspace.attack_session, self.workspace.selected_attack_volume
         if sess is None or index is None or not 0 <= index < len(sess.volumes()):
             return
         if self.label.text() != sess.volumes()[index].label:
             self._stage(label=self.label.text())
 
     def _add(self) -> None:
-        set_index = self.ws.selected_set
+        set_index = self.workspace.selected_set
 
         def run() -> None:
             sess = self._session()
             if set_index is None:
                 return
             new = Hitbox(bone=1, radius=150.0, set=set_index, offset=[0.0, 0.0, 0.0])
-            if self.ws.edit(f"added a hitbox to group {set_index}", lambda: sess.add_volume(new)):
-                self.ws.select_attack_volume(len(sess.volumes()) - 1)
+            if self.workspace.edit(
+                f"added a hitbox to group {set_index}", lambda: sess.add_volume(new)
+            ):
+                self.workspace.select_attack_volume(len(sess.volumes()) - 1)
 
         self._act("add hitbox", run)
 
@@ -361,44 +363,46 @@ class HitboxesPanel(kit.Panel):
         host_set = host.set(set_index)
         if host_set is None or not host_set.spheres:
             return False
-        src = f"{base_name(self.ws)} hit group {set_index}"
+        src = f"{base_name(self.workspace)} hit group {set_index}"
         try:
             got = sess.adopt_set(set_index, host_set.spheres, source=src)
         except ValueError as error:
-            self.ws.message = str(error)
+            self.workspace.message = str(error)
             return False
-        self.ws.message = got.describe()
+        self.workspace.message = got.describe()
         return True
 
     def _adopt_set(self) -> None:
-        set_index = self.ws.selected_set
+        set_index = self.workspace.selected_set
 
         def run() -> None:
-            sess, host = self._session(), self.ws.host_attacks()
+            sess, host = self._session(), self.workspace.host_attacks()
             if set_index is not None and host is not None and self._adopt(sess, host, set_index):
-                msg = self.ws.message
-                self.ws.sync()
-                self.ws.message = msg
+                msg = self.workspace.message
+                self.workspace.sync()
+                self.workspace.message = msg
 
         self._act("copy hit group", run)
 
     def _adopt_pair(self) -> None:
         def run() -> None:
-            sess, host = self._session(), self.ws.host_attacks()
+            sess, host = self._session(), self.workspace.host_attacks()
             if host is None:
                 return
-            done = sum(self._adopt(sess, host, set_index) for set_index in self.ws.pair_sets())
-            self.ws.attacks_source = PORT
-            self.ws.sync()
-            self.ws.message = (
-                f"copied {done} hit group(s) from {base_name(self.ws)}: its joint numbers on"
+            done = sum(
+                self._adopt(sess, host, set_index) for set_index in self.workspace.pair_sets()
+            )
+            self.workspace.attacks_source = PORT
+            self.workspace.sync()
+            self.workspace.message = (
+                f"copied {done} hit group(s) from {base_name(self.workspace)}: its joint numbers on"
                 " your skeleton, a start you can see, not the answer"
             )
 
         self._act("copy the action's groups", run)
 
     def _keep(self) -> None:
-        index = self.ws.selected_attack_volume
+        index = self.workspace.selected_attack_volume
 
         def run() -> None:
             sess = self._session()
@@ -411,38 +415,38 @@ class HitboxesPanel(kit.Panel):
                 "there or"
                 " nowhere"
             )
-            if self.ws.edit(msg, lambda: sess.keep_only(index)):
-                self.ws.select_attack_volume(sess.volumes_of(set_index)[0][0])
+            if self.workspace.edit(msg, lambda: sess.keep_only(index)):
+                self.workspace.select_attack_volume(sess.volumes_of(set_index)[0][0])
 
         self._act("keep only", run)
 
     def _delete(self) -> None:
-        index = self.ws.selected_attack_volume
+        index = self.workspace.selected_attack_volume
 
         def run() -> None:
             sess = self._session()
-            if index is not None and self.ws.edit(
+            if index is not None and self.workspace.edit(
                 f"deleted hitbox {index}", lambda: sess.remove_volume(index)
             ):
-                self.ws.select_attack_volume(None)
+                self.workspace.select_attack_volume(None)
 
         self._act("delete hitbox", run)
 
     def _copy(self) -> None:
-        index = self.ws.selected_attack_volume
+        index = self.workspace.selected_attack_volume
 
         def run() -> None:
             sess = self._session()
             if index is None:
                 return
             volume = sess.volumes()[index]
-            if self.ws.edit(f"hitbox {index} duplicated", lambda: sess.add_volume(volume)):
-                self.ws.select_attack_volume(len(sess.volumes()) - 1)
+            if self.workspace.edit(f"hitbox {index} duplicated", lambda: sess.add_volume(volume)):
+                self.workspace.select_attack_volume(len(sess.volumes()) - 1)
 
         self._act("duplicate hitbox", run)
 
     def _look(self) -> None:
-        self.ws.tools.frame(HIT, self.ws.selected_attack_volume)
+        self.workspace.tools.frame(HIT, self.workspace.selected_attack_volume)
 
     def _lever(self, row: int, column: int, value: int) -> None:
         if not 0 <= row < len(self._records) or not 1 <= column <= len(LEVERS):
@@ -455,7 +459,7 @@ class HitboxesPanel(kit.Panel):
             same = ", the base monster's, so nothing changes" if value == host_value else ""
             levers = {key: None if value == host_value else value}
             msg = f"attack {record.id} {key} = {value}{same}"
-            self.ws.edit(msg, lambda: sess.set_attack(record.id, **levers))
+            self.workspace.edit(msg, lambda: sess.set_attack(record.id, **levers))
 
         self._act("attack lever", run)
 
@@ -465,10 +469,10 @@ class HitboxesPanel(kit.Panel):
         def run() -> None:
             sess = self._session()
             if not 0 <= row < len(self._records):
-                self.ws.message = "pick an attack first"
+                self.workspace.message = "pick an attack first"
                 return
             aid = self._records[row].id
-            self.ws.edit(
+            self.workspace.edit(
                 f"attack {aid}: back to the base monster's",
                 lambda: sess.clear_attack(aid),
             )
@@ -478,7 +482,7 @@ class HitboxesPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------ #
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         self.pages.show_page(workspace.scene is not None)
         if workspace.scene is None:
             return
@@ -512,7 +516,7 @@ class HitboxesPanel(kit.Panel):
 
     def _start(self, sess: AttackSession | None) -> None:
         """Copying the action's groups: on top while you have no hitboxes, else in More."""
-        workspace = self.ws
+        workspace = self.workspace
         empty = sess is not None and not sess.volumes()
         place(self.adopt_pair, self.start_lay if empty else self.again)
         pair = bool(workspace.pair_sets()) and workspace.pair is not None
@@ -525,7 +529,7 @@ class HitboxesPanel(kit.Panel):
         self.start_box.setVisible(empty)
 
     def _provenance(self, host: AttackIntel) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         spawner_text = f"0x{host.spawner:08X}" if host.spawner else "?"
         if host.join == "measured":
             attack_count = len(host.primary.attacks) if host.primary else 0
@@ -554,7 +558,7 @@ class HitboxesPanel(kit.Panel):
         self.offset_note.setVisible(off is None or bool(off))
 
     def _sets(self, host: AttackIntel, sess: AttackSession | None) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         pair_sets = workspace.pair_sets()
         on_pair = bool(pair_sets) and workspace.pair is not None
         self.move_only.setVisible(on_pair)
@@ -640,7 +644,7 @@ class HitboxesPanel(kit.Panel):
             self.sets.select_data(workspace.selected_set)
 
     def _volumes(self, host: AttackIntel, sess: AttackSession | None, port: bool) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         set_index = workspace.selected_set
         self.vols_box.title.setText(
             "2  Pick a hitbox" + ("" if set_index is None else f" in hit group {set_index}")
@@ -731,7 +735,7 @@ class HitboxesPanel(kit.Panel):
             return
         self.vols.select_data(pick)
         volume = vols[pick]
-        bone_count = 0 if workspace.scene is None else workspace.scene.rig.n
+        bone_count = 0 if workspace.scene is None else workspace.scene.rig.joint_count
         self.form.show_volume(f"Hitbox {pick}", volume, bone_count)
         self.form.bone.setToolTip(
             f"A joint of your port's skeleton ({bone_count} joints); 126 and 127 are the attack's "
@@ -745,7 +749,7 @@ class HitboxesPanel(kit.Panel):
         self.edit_box.setVisible(True)
 
     def _levers(self, host: AttackIntel, sess: AttackSession | None) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         host_pair = workspace.host_pair()
         if workspace.selected_set is not None:
             recs = host.attacks_using(workspace.selected_set)
@@ -782,7 +786,7 @@ class HitboxesPanel(kit.Panel):
                 ]
             )
             tips.append(
-                f"attack 0x{record.va:08X}: kind {record.kind}, angle {record.angle}, tag "
+                f"attack 0x{record.address:08X}: kind {record.kind}, angle {record.angle}, tag "
                 f"0x{record.tag:02X};"
                 " the rest is not decoded"
             )

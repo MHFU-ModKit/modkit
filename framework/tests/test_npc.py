@@ -10,7 +10,7 @@ import struct
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Bone, Skeleton
 
@@ -18,7 +18,7 @@ TURN = 0x10000
 NONE = 0xFFFF
 OWN_KIND = 5
 SHIPPED = 16
-ROW = int(a.NPC_SPAWN_ROW.size or 0)
+ROW = int(addresses.NPC_SPAWN_ROW.size or 0)
 STILL, POINT, HUNTER = 0, 1, 2
 SKELETON = 0xC0000000
 HOME = 0x08812340  # where the block put it; noaddr
@@ -149,7 +149,7 @@ def test_rows(lib: ctypes.CDLL) -> None:
     sizes = (ctypes.c_float * 2)(0.5, 2.0)
     assert lib.npc_host_rows(out, shipped, bytes([0x1E, 0x21]), sizes, 2, HOME) == SHIPPED + 2
     assert out.raw[: SHIPPED * ROW] == shipped
-    spawn_row = a.NPC_SPAWN_ROW
+    spawn_row = addresses.NPC_SPAWN_ROW
     for index, (char, size) in enumerate(((0x1E, 0.5), (0x21, 2.0))):
         row = out.raw[(SHIPPED + index) * ROW : (SHIPPED + index + 1) * ROW]
         assert row[spawn_row.CHAR] == char and row[spawn_row.BEHAVIOUR] == 0xFF
@@ -176,7 +176,7 @@ def test_rows_in_place(lib: ctypes.CDLL) -> None:
 
 
 def test_patch_decision(lib: ctypes.CDLL) -> None:
-    rows, counts = int(a.NPC_SPAWN_ROWS_VILLAGE), int(a.NPC_SPAWN_COUNTS)
+    rows, counts = int(addresses.NPC_SPAWN_ROWS_VILLAGE), int(addresses.NPC_SPAWN_COUNTS)
     live = (0x09AFF200, 0x10D80)  # the lobby chunk seen live; noaddr
     assert lib.npc_host_chunk(*live, rows, SHIPPED)
     assert not lib.npc_host_chunk(*live, 0x0BF00000, SHIPPED + 1)  # patched already; noaddr
@@ -382,9 +382,9 @@ def test_spawn(lib: ctypes.CDLL) -> None:
 
 
 def test_alive(lib: ctypes.CDLL) -> None:
-    vtable = int(a.NPC_VTABLE)
+    vtable = int(addresses.NPC_VTABLE)
     assert lib.npc_host_alive(vtable, OWN_KIND, 17, 1, 33_000, 250_000)
-    assert not lib.npc_host_alive(int(a.OBJ_BASE_VTABLE), OWN_KIND, 17, 1, 0, 250_000)
+    assert not lib.npc_host_alive(int(addresses.OBJ_BASE_VTABLE), OWN_KIND, 17, 1, 0, 250_000)
     assert not lib.npc_host_alive(vtable, 2, 17, 1, 0, 250_000)
     assert not lib.npc_host_alive(vtable, OWN_KIND, 16, 1, 0, 250_000)
     assert not lib.npc_host_alive(vtable, OWN_KIND, 17, 1, 300_000, 250_000)

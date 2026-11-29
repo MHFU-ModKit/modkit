@@ -249,7 +249,7 @@ def status(args: argparse.Namespace) -> int:
 def spans(numbers: Sequence[int]) -> str:
     """`0-2, 5`: the numbers as runs."""
     out = []
-    for _, group in groupby(enumerate(numbers), lambda t: t[1] - t[0]):
+    for _, group in groupby(enumerate(numbers), lambda indexed: indexed[1] - indexed[0]):
         run = [name for _, name in group]
         out.append(str(run[0]) if len(run) == 1 else f"{run[0]}-{run[-1]}")
     return ", ".join(out)

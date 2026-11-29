@@ -60,7 +60,7 @@ def run_inject(args: argparse.Namespace) -> int:
     written = modules(port_manifest, built, lib, games, say)
     host = port_manifest.port.host_frame
     path = inject.write_relocate_bytes(
-        built.pac, host, args.dir, orig=games.fu.read(host), name=port_manifest.port.pac
+        built.pac, host, args.dir, orig=games.mhfu.read(host), name=port_manifest.port.pac
     )
     print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
     return 0
@@ -87,7 +87,7 @@ def modules(
     port_manifest = own.expanded(port_manifest, games, report)
     stamina = fatigue.expanded(port_manifest, games, report)
     charging = charge.expanded(port_manifest, games, report)
-    known = moves.records(games.fu, port_manifest.port.host_species)
+    known = moves.records(games.mhfu, port_manifest.port.host_species)
     texts = {
         layout.module_name(port_manifest): layout.lua(port_manifest, built.layout),
         layout.turns_module_name(port_manifest): layout.turns_lua(port_manifest, built.layout),

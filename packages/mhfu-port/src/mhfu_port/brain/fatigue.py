@@ -168,7 +168,9 @@ def reaction_costs(p3rd: Extracted) -> dict[int, int]:
     task = p3rd.overlay(p3.GAME_TASK)
     code = Code(task, task.text)
     handler = code.function(REACTION_COST)
-    table = next((switch for switch in code.switches.values() if switch.jr in handler), None)
+    table = next(
+        (switch for switch in code.switches.values() if switch.jump_address in handler), None
+    )
     if table is None:
         raise ValueError("no sub switch in the reaction cost function")
     out = {}
@@ -430,7 +432,7 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Fin
     except ValueError as error:
         return None, [Finding("error", "P3_FATIGUE_DONOR", str(error), None, "fatigue")]
     species = port_manifest.port.host_species
-    hosts = host_reactions(data.fu, species)
+    hosts = host_reactions(data.mhfu, species)
     found: list[Finding] = []
     if not hosts:
         text = f"no reaction table is known for host species {species}: hits cost nothing"

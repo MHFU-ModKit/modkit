@@ -31,9 +31,9 @@ def pointer_event(kind: str, position: ScreenPoint, mods: Mod = Mod.NONE) -> Poi
 
 def ring(workspace: MonsterWorkspace, deg: float) -> ScreenPoint:
     """The point of the ring `deg` degrees round, on screen."""
-    assert workspace.vp is not None
+    assert workspace.viewport is not None
     point = heading(deg) * workspace.turn._radius()
-    x, y, _ = workspace.vp.camera.project(point, VIEW)[0]
+    x, y, _ = workspace.viewport.camera.project(point, VIEW)[0]
     return float(x), float(y)
 
 
@@ -49,7 +49,7 @@ def drag_to(workspace: MonsterWorkspace, deg: float, mods: Mod = Mod.NONE) -> li
 
 def facing(workspace: MonsterWorkspace) -> float:
     """Degrees the drawn skeleton is turned about y from the clip's own pose, at the playhead."""
-    viewport = workspace.vp
+    viewport = workspace.viewport
     assert viewport is not None and viewport.actor is not None and viewport.clip is not None
     scene = viewport.actor.scene
     drawn = viewport.actor.skeleton.positions[:, [0, 2]]
@@ -68,8 +68,8 @@ def test_drag_to_90_sets_the_clip_turn(carried: MonsterWorkspace) -> None:
     assert target is not None and target.end == 0.0 and target.writes == "clip"
     assert drag_to(workspace, 90.0) == [Gesture.ALL] * 4
     assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn == 90.0
-    assert workspace.vp is not None and workspace.vp.clip is not None
-    workspace.seek(workspace.vp.clip.frames)
+    assert workspace.viewport is not None and workspace.viewport.clip is not None
+    workspace.seek(workspace.viewport.clip.frames)
     assert facing(workspace) == pytest.approx(90.0, abs=1.0)
     workspace.seek(0.0)
     assert facing(workspace) == pytest.approx(0.0, abs=1.0)
@@ -130,7 +130,7 @@ def test_a_fixed_steer_is_dragged(carried: MonsterWorkspace) -> None:
     move = workspace.own_move()
     assert move is not None and move.steer == Steer("fixed", angle=90.0, frames=5)
     assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn is None
-    assert workspace.vp is not None
+    assert workspace.viewport is not None
     workspace.seek(10.0)
     assert facing(workspace) == pytest.approx(90.0, abs=1.0)
 
@@ -191,11 +191,11 @@ def test_zinogre_turn_left_by_90(gl_context: object, games: Data, zinogre_toml: 
         workspace.play_source(9)
         workspace.name_buf, workspace.label_buf = "turn_left", "turning left in standing position"
         workspace.label()
-        assert workspace.vp is not None and workspace.vp.clip is not None
-        workspace.vp.camera.frame(workspace.vp.bounds()).look("three")
+        assert workspace.viewport is not None and workspace.viewport.clip is not None
+        workspace.viewport.camera.frame(workspace.viewport.bounds()).look("three")
         drag_to(workspace, 90.0)
         assert workspace.manifest is not None and workspace.manifest.clips["turn_left"].turn == 90.0
-        workspace.seek(workspace.vp.clip.frames)
+        workspace.seek(workspace.viewport.clip.frames)
         assert facing(workspace) == pytest.approx(90.0, abs=1.0)
         assert workspace.doc is not None
         assert manifest.load(workspace.doc.save()).clips["turn_left"].turn == 90.0

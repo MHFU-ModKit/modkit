@@ -24,8 +24,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
-from .. import addresses as a
-from .. import points
+from .. import addresses, points
 from ..files import Extracted
 from ..points import Point
 from ..stage import (
@@ -305,7 +304,7 @@ class Map:
         Dijkstra over (stage, where the hunter enters it), each stage flooded from its file.
         [] when the goal is on `stage` and walkable; NoPath when no way leads there."""
         target = self.local(goal.stage)
-        goal_x, goal_y, goal_z = goal.at
+        goal_x, goal_y, goal_z = goal.position
 
         def done(x: float, y: float, z: float) -> bool:
             return math.hypot(x - goal_x, z - goal_z) <= 2 * STEP and abs(y - goal_y) < LEVEL
@@ -380,10 +379,10 @@ def change_area(
     AREA_INDEX in the new stage. The game stops once, at AREA_CHANGE_POLL."""
     start = session.game.area_index
     record = Exit(session.mem, gate.address)
-    original = session.mem.read(gate.address, a.STAGE_EXIT.size)
+    original = session.mem.read(gate.address, addresses.STAGE_EXIT.size)
     client = session.client
     try:
-        with client.breakpoint(a.AREA_CHANGE_POLL) as hits:
+        with client.breakpoint(addresses.AREA_CHANGE_POLL) as hits:
             hits.next(timeout)
             if target is not None:
                 record.target = target
@@ -391,10 +390,10 @@ def change_area(
                 record.dest = dest
             if yaw is not None:
                 record.yaw = yaw
-            changer = AreaChange(session.mem, a.MONSTER_MANAGER_SINGLETON)
+            changer = AreaChange(session.mem, addresses.MONSTER_MANAGER_SINGLETON)
             changer.exit = gate.address
             changer.requests = changer.requests | 1
-            Hunter(session.mem, a.PLAYER_ENTITY).exiting = 1
+            Hunter(session.mem, addresses.PLAYER_ENTITY).exiting = 1
     finally:
         if client.status().stepping:
             client.resume()
@@ -415,13 +414,13 @@ def goto(session: Session, point: Point, plan: Map, log: Log | None = None) -> V
     say = log or (lambda _: None)
     here = map_manager(session.mem).stage
     stage = plan.local(point.stage)
-    x, y, z = point.at
+    x, y, z = point.position
     if stage != here:
         gates = plan.gates.get(here)
         if not gates:
             raise NoPath(f"st{here:03d} has no exit to leave by")
         gate = next((candidate for candidate in gates if candidate.target == stage), gates[0])
-        landed = change_area(session, gate, target=stage, dest=point.at)
+        landed = change_area(session, gate, target=stage, dest=point.position)
         say(f"st{here:03d} -> st{landed:03d}")
         if landed != stage:
             raise RuntimeError(f"asked for st{stage:03d}, landed in st{landed:03d}")
@@ -496,8 +495,8 @@ def ledges(floor: Floor, walls: Iterable[Triangle]) -> list[Climb]:
         for triangle in walls
         if _vertical(triangle)
         and triangle.material not in CLIMB_MATERIALS
-        and max(triangle.v0[1], triangle.v1[1], triangle.v2[1])
-        - min(triangle.v0[1], triangle.v1[1], triangle.v2[1])
+        and max(triangle.first_vertex[1], triangle.second_vertex[1], triangle.third_vertex[1])
+        - min(triangle.first_vertex[1], triangle.second_vertex[1], triangle.third_vertex[1])
         <= hi_rise + LEVEL
     ]
     out: dict[tuple[int, int, int, int], Climb] = {}
@@ -564,8 +563,14 @@ def _faces(tris: Sequence[Triangle]) -> list[Face]:
 
     buckets: dict[tuple[int, int], list[int]] = {}
     for index, triangle in enumerate(tris):
-        x_values = [vertex[0] for vertex in (triangle.v0, triangle.v1, triangle.v2)]
-        z_values = [vertex[2] for vertex in (triangle.v0, triangle.v1, triangle.v2)]
+        x_values = [
+            vertex[0]
+            for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
+        ]
+        z_values = [
+            vertex[2]
+            for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
+        ]
         for bucket_x in range(int(min(x_values) // BUCKET), int(max(x_values) // BUCKET) + 1):
             for bucket_z in range(int(min(z_values) // BUCKET), int(max(z_values) // BUCKET) + 1):
                 buckets.setdefault((bucket_x, bucket_z), []).append(index)
@@ -586,7 +591,11 @@ def _face(group: Sequence[Triangle]) -> Face:
     length = math.hypot(normal_x, normal_z)
     normal = (normal_x / length, normal_z / length)
     along = (normal[1], -normal[0])
-    verts = [vertex for triangle in group for vertex in (triangle.v0, triangle.v1, triangle.v2)]
+    verts = [
+        vertex
+        for triangle in group
+        for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
+    ]
     offsets = [vertex[0] * along[0] + vertex[2] * along[1] for vertex in verts]
     centre_x, centre_z = (
         sum(vertex[0] for vertex in verts) / len(verts),
@@ -603,12 +612,18 @@ def _same_face(triangle: Triangle, other: Triangle) -> bool:
     dot = triangle.normal[0] * other.normal[0] + triangle.normal[2] * other.normal[2]
     if dot < 0.985:
         return False
-    if abs(sum(triangle.normal[axis] * other.v0[axis] for axis in range(3)) + triangle.d) > 30:
+    if (
+        abs(
+            sum(triangle.normal[axis] * other.first_vertex[axis] for axis in range(3))
+            + triangle.plane_offset
+        )
+        > 30
+    ):
         return False
     return any(
         math.dist(corner, other_corner) < 60
-        for corner in (triangle.v0, triangle.v1, triangle.v2)
-        for other_corner in (other.v0, other.v1, other.v2)
+        for corner in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
+        for other_corner in (other.first_vertex, other.second_vertex, other.third_vertex)
     )
 
 
@@ -671,8 +686,15 @@ class NavGrid:
         self._levels: dict[tuple[int, int], list[float]] = {}
 
     def _wall(self, triangle: Triangle) -> None:
-        corners = [(vertex[0], vertex[2]) for vertex in (triangle.v0, triangle.v1, triangle.v2)]
-        corner_heights = (triangle.v0[1], triangle.v1[1], triangle.v2[1])
+        corners = [
+            (vertex[0], vertex[2])
+            for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
+        ]
+        corner_heights = (
+            triangle.first_vertex[1],
+            triangle.second_vertex[1],
+            triangle.third_vertex[1],
+        )
         span = (min(corner_heights), max(corner_heights))
         low = [
             int((min(corner[axis] for corner in corners) - CLEARANCE) // self.step)
@@ -687,7 +709,7 @@ class NavGrid:
                 if _triangle_distance(self.cell_centre(cell_x, cell_z), corners) <= CLEARANCE:
                     self.walls.setdefault((cell_x, cell_z), []).append(span)
         edges = [(corners[index], corners[(index + 1) % 3]) for index in range(3)]
-        edge_start, edge_end = max(edges, key=lambda e: math.dist(*e))
+        edge_start, edge_end = max(edges, key=lambda edge: math.dist(*edge))
         for cell_x in range(low[0], high[0] + 1):
             for cell_z in range(low[1], high[1] + 1):
                 self.lines.setdefault((cell_x, cell_z), []).append((edge_start, edge_end, span))
@@ -764,7 +786,9 @@ class NavGrid:
             for offset_z in range(-reach, reach + 1):
                 open_levels = self.open((cell_x + offset_x, cell_z + offset_z))
                 if open_levels:
-                    level, level_height = min(open_levels, key=lambda kh: abs(kh[1] - y))
+                    level, level_height = min(
+                        open_levels, key=lambda candidate: abs(candidate[1] - y)
+                    )
                     sample_x, sample_z = self.cell_centre(cell_x + offset_x, cell_z + offset_z)
                     found.append(
                         (
@@ -801,7 +825,7 @@ class NavGrid:
                 open_levels = self.open(cell)
                 if not open_levels:
                     continue
-                level, level_height = min(open_levels, key=lambda kh: abs(kh[1] - y))
+                level, level_height = min(open_levels, key=lambda candidate: abs(candidate[1] - y))
                 sample_x, sample_z = self.cell_centre(*cell)
                 if abs(level_height - y) < LEVEL and not self.crosses(
                     (sample_x, sample_z), (x, z), level_height
@@ -854,7 +878,7 @@ class NavGrid:
                     continue
                 run = self.step * math.hypot(offset_x, offset_z)
                 neighbour_level = min(
-                    range(len(neighbour_levels)), key=lambda i: abs(neighbour_levels[i] - y)
+                    range(len(neighbour_levels)), key=lambda index: abs(neighbour_levels[index] - y)
                 )
                 rise = neighbour_levels[neighbour_level] - y
                 if rise > self.rise * run:
@@ -954,7 +978,7 @@ class NavGrid:
             heights = self.levels(*nxt)
             if nxt in self.blocked or not heights:
                 return False
-            landing_height = min(heights, key=lambda v: abs(v - y))
+            landing_height = min(heights, key=lambda height: abs(height - y))
             if landing_height - y > self.rise * self.step * math.dist(cell, nxt):
                 return False
             if landing_height - y >= -LEDGE[0] and self.walled(nxt, landing_height):
@@ -1037,13 +1061,13 @@ def terrain(
     """A stage's walk planner: its floor and walls, its climbable walls and ledges as climbs,
     and the hand-set climb points, which replace a found climb within OVERRIDE of them."""
     grid = NavGrid(floor, walls, avoid=avoid)
-    hand = [point.at for point in climbs if point.heading is not None]
+    hand = [point.position for point in climbs if point.heading is not None]
     for climb in (*wall_climbs(floor, walls), *ledges(floor, walls)):
         if all(math.dist(climb.foot, hand_point) > OVERRIDE for hand_point in hand):
             grid.add_edge(climb)
     for point in climbs:
         if point.heading is not None:
-            grid.add_climb(point.at, point.heading)
+            grid.add_climb(point.position, point.heading)
     return grid
 
 
@@ -1056,12 +1080,12 @@ def plan_walk(grid: NavGrid, start: Vec3, goal: Point | Gate) -> list[Step]:
             raise NoPath(f"no floor inside the exit to st{goal.target:03d}")
         nodes = grid.search(start, goal.holds, (target[0], target[2]))
         return grid.steps(nodes, start, None)
-    goal_x, goal_y, goal_z = goal.at
+    goal_x, goal_y, goal_z = goal.position
 
     def done(x: float, y: float, z: float) -> bool:
         return math.hypot(x - goal_x, z - goal_z) <= 2 * grid.step and abs(y - goal_y) < LEVEL
 
-    return grid.steps(grid.search(start, done, (goal_x, goal_z)), start, goal.at)
+    return grid.steps(grid.search(start, done, (goal_x, goal_z)), start, goal.position)
 
 
 def climb(
@@ -1146,7 +1170,7 @@ def _walk_stage(
                 return result
         if left():
             return result
-        x, z = result.at
+        x, z = result.position
         say(f"  {result.reason} at ({x:.0f}, {z:.0f}), {result.remaining:.0f} short")
         grid.block(x, z, nav.pose(session).yaw)
     return result
@@ -1248,7 +1272,7 @@ def walk(
     )
     if result.reached and point.kind == "climb" and point.heading is not None:
         current_pose = nav.pose(session)
-        lifted = climb(session, Climb(point.at, point.heading, point.at))
+        lifted = climb(session, Climb(point.position, point.heading, point.position))
         say(
             f"  climbed {point.heading:.0f} deg from y {current_pose.y:.0f}: "
             f"{'up' if lifted else 'no lift'}"

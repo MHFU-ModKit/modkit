@@ -5,7 +5,7 @@ the pane draws these specs and the outline lists these rows.
 
     proj = Projection(built.applied, edited, words)           # `mhfu.em.script.graph`
     scene(proj.routine("base_0"), ROOT)                       # one scope: a routine or an arm
-    plan(rg, key).place(sizes)                                # the second pass, with drawn sizes
+    plan(routine_graph, key).place(sizes)                     # the second pass, with drawn sizes
     outline(proj.overview(), "h0", names=bf_names)            # the outline, by meaning
 
 A scope is a column of statements top to bottom, the routine's own or an arm's. A block whose arms
@@ -136,7 +136,7 @@ class Box:
     """The role the pane tints it by: a catalogue kind in lower case, or entry, join."""
     title: str
     summary: str
-    at: Point
+    position: Point
     size: Size
     ports: tuple[PortSpec, ...] = ()
     inputs: tuple[str, ...] = (IN,)
@@ -170,7 +170,7 @@ class Box:
 
     @property
     def rect(self) -> tuple[float, float, float, float]:
-        return (*self.at, *self.size)
+        return (*self.position, *self.size)
 
 
 @dataclass(frozen=True)
@@ -182,14 +182,14 @@ class Frame:
     title: str
     nodes: tuple[str, ...]
     role: str
-    at: Point
+    position: Point
     size: Size
     depth: int
     edited: bool
 
     @property
     def rect(self) -> tuple[float, float, float, float]:
-        return (*self.at, *self.size)
+        return (*self.position, *self.size)
 
 
 @dataclass(frozen=True)
@@ -396,7 +396,12 @@ class _Boxes:
         findings: Sequence[Finding],
         labels: Mapping[str, str],
     ) -> None:
-        self.rg, self.key, self.collapse, self.labels = routine_graph, key, collapse, labels
+        self.routine_graph, self.key, self.collapse, self.labels = (
+            routine_graph,
+            key,
+            collapse,
+            labels,
+        )
         self.found = _tally(routine_graph, findings)
         self.ids, self.compact = _shown(routine_graph, key, collapse)
 
@@ -404,27 +409,27 @@ class _Boxes:
         return [self.box(nid) for nid in self.ids]
 
     def box(self, nid: str) -> Box:
-        node = self.rg.nodes[nid]
+        node = self.routine_graph.nodes[nid]
         if isinstance(node, Entry):
             return self.entry(node)
         if isinstance(node, Join):
             return self.join(node)
-        return self.stmt(_stmt(self.rg, nid))
+        return self.stmt(_stmt(self.routine_graph, nid))
 
     def entry(self, entry_node: Entry) -> Box:
         found = self.found.get(ENTRY, [])
-        summary = "empty" if entry_node.falls_off else f"{self.rg.size} nodes"
+        summary = "empty" if entry_node.falls_off else f"{self.routine_graph.size} nodes"
         return Box(
             ENTRY,
             "entry",
-            named(self.rg.name, self.labels),
+            named(self.routine_graph.name, self.labels),
             summary,
             (0.0, 0.0),
             estimate(summary),
             exit=not entry_node.falls_off,
             inputs=(),
             nodes=0,
-            edited=self.rg.edited,
+            edited=self.routine_graph.edited,
             dead=entry_node.dead,
             falls_off=entry_node.falls_off,
             findings=len(found),
@@ -433,7 +438,7 @@ class _Boxes:
         )
 
     def join(self, join_node: Join) -> Box:
-        owner = _stmt(self.rg, join_node.owner)
+        owner = _stmt(self.routine_graph, join_node.owner)
         summary = f"after {owner.title}"
         return Box(
             join_node.id,
@@ -451,12 +456,12 @@ class _Boxes:
 
     def stmt(self, stmt: Stmt) -> Box:
         compact = stmt.id in self.compact
-        inside = list(_under(self.rg, stmt)) if compact else []
+        inside = list(_under(self.routine_graph, stmt)) if compact else []
         found = [*self.found.get(stmt.id, [])]
         for x in inside:
             found += self.found.get(x.id, [])
         conf = min([stmt.confidence, *(x.confidence for x in inside)])
-        links = _links(self.rg, stmt.id, self.labels)
+        links = _links(self.routine_graph, stmt.id, self.labels)
         summary = self.summary(stmt) if compact else _brief(stmt.title, stmt.summary)
         ports = () if compact else _ports(stmt)
         exits = not stmt.terminal and (compact or stmt.join is None)
@@ -487,7 +492,7 @@ class _Boxes:
             confidence=conf,
             findings=len(found),
             level=_worst(found),
-            tip=_tip(cat.entry(stmt.op).meaning, conf, found),
+            tip=_tip(cat.entry(stmt.opcode).meaning, conf, found),
         )
 
     @staticmethod
@@ -503,7 +508,7 @@ class _Boxes:
 class Plan:
     """A scope's nodes before they are placed, as the Behaviour tab's `rows.Plan` is."""
 
-    rg: RoutineGraph
+    routine_graph: RoutineGraph
     scope: str
     collapse: int
     crumbs: tuple[Crumb, ...]
@@ -549,15 +554,15 @@ def scene(
 
 class _Layout:
     def __init__(self, plan: Plan, sizes: Mapping[str, Size]) -> None:
-        self.p, self.rg = plan, plan.rg
+        self.plan, self.routine_graph = plan, plan.routine_graph
         self.boxes = {box.id: box for box in plan.boxes}
         self.sizes = {box.id: sizes.get(box.id, box.size) for box in plan.boxes}
-        self.at: dict[str, Point] = {}
+        self.positions: dict[str, Point] = {}
         self.frames: list[Frame] = []
 
     def column(self, key: str, x: float, y: float) -> tuple[Size, list[str]]:
         """The statements of a scope as a column from (x, y): its extent, the ids placed."""
-        body = self.rg.scopes[key].body
+        body = self.routine_graph.scopes[key].body
         placed: list[str] = []
         stack = [*([ENTRY] if key == ROOT else []), *body]
         joins = [join_node for sid in body if (join_node := self.join_of(sid)) is not None]
@@ -565,17 +570,21 @@ class _Layout:
         right, cursor = x + spine, y
         for sid in stack:
             width, height = self.sizes[sid]
-            self.at[sid] = (x, cursor)
+            self.positions[sid] = (x, cursor)
             placed.append(sid)
             end = cursor + height
-            if sid != ENTRY and (stmt := _stmt(self.rg, sid)).block and sid not in self.p.compact:
+            if (
+                sid != ENTRY
+                and (stmt := _stmt(self.routine_graph, sid)).block
+                and sid not in self.plan.compact
+            ):
                 end, right = self.arms(stmt, x, spine, end, right, placed)
             cursor = end + NODE_GAP
         return (right - x, max(cursor - NODE_GAP - y, 0.0)), placed
 
     def join_of(self, sid: str) -> str | None:
-        node = self.rg.nodes[sid]
-        return node.join if isinstance(node, Stmt) and sid not in self.p.compact else None
+        node = self.routine_graph.nodes[sid]
+        return node.join if isinstance(node, Stmt) and sid not in self.plan.compact else None
 
     def arms(
         self, stmt: Stmt, x: float, spine: float, end: float, right: float, placed: list[str]
@@ -585,12 +594,12 @@ class _Layout:
         left, bottom = x + spine + COLUMN_GAP, end
         for port in stmt.ports:
             key = port.scope
-            if key is None or not self.rg.scopes[key].body:
+            if key is None or not self.routine_graph.scopes[key].body:
                 continue
             top = end + ARM_DROP
             (width, height), inner = self.column(key, left + FRAME_PAD, top + FRAME_TOP)
             size = (width + 2 * FRAME_PAD, FRAME_TOP + height + FRAME_BOTTOM)
-            depth = self.rg.scopes[key].depth
+            depth = self.routine_graph.scopes[key].depth
             role = self.boxes[stmt.id].kind
             self.frames.append(
                 Frame(key, port.name, tuple(inner), role, (left, top), size, depth, port.edited)
@@ -600,7 +609,7 @@ class _Layout:
             right = max(right, left + size[0])
             left += size[0] + COLUMN_GAP
         if stmt.join is not None:
-            self.at[stmt.join] = (x, bottom + NODE_GAP)
+            self.positions[stmt.join] = (x, bottom + NODE_GAP)
             placed.append(stmt.join)
             bottom += NODE_GAP + self.sizes[stmt.join][1]
         return bottom, right
@@ -609,11 +618,22 @@ class _Layout:
 def _place(plan: Plan, sizes: Mapping[str, Size]) -> Scene:
     lay = _Layout(plan, sizes)
     (width, height), _ = lay.column(plan.scope, 0.0, 0.0)
-    boxes = tuple(replace(box, at=lay.at[box.id], size=lay.sizes[box.id]) for box in plan.boxes)
-    frames = tuple(sorted(lay.frames, key=lambda f: f.depth))
+    boxes = tuple(
+        replace(box, position=lay.positions[box.id], size=lay.sizes[box.id]) for box in plan.boxes
+    )
+    frames = tuple(sorted(lay.frames, key=lambda frame: frame.depth))
     placed = {box.id: box for box in boxes}
     wires = tuple(_wires(plan, placed, {frame.id: frame for frame in frames}))
-    return Scene(plan.rg.name, plan.scope, plan.crumbs, boxes, frames, wires, (width, height), plan)
+    return Scene(
+        plan.routine_graph.name,
+        plan.scope,
+        plan.crumbs,
+        boxes,
+        frames,
+        wires,
+        (width, height),
+        plan,
+    )
 
 
 # ---- wires
@@ -622,13 +642,13 @@ def _place(plan: Plan, sizes: Mapping[str, Size]) -> Scene:
 def _bottom(box: Box, key: str) -> Point:
     """Where an output leaves a node: along its bottom edge, in the order of its outputs."""
     outs = box.outputs
-    x, y = box.at
+    x, y = box.position
     width, height = box.size
     return x + width * (outs.index(key) + 1) / (len(outs) + 1), y + height
 
 
 def _top(box: Box) -> Point:
-    return box.at[0] + box.size[0] / 2, box.at[1]
+    return box.position[0] + box.size[0] / 2, box.position[1]
 
 
 def _down(start: Point, end: Point, mid: float) -> tuple[Point, ...]:
@@ -639,7 +659,7 @@ def _down(start: Point, end: Point, mid: float) -> tuple[Point, ...]:
 
 
 def _wires(plan: Plan, boxes: Mapping[str, Box], frames: Mapping[str, Frame]) -> Iterator[Wire]:
-    routine_graph = plan.rg
+    routine_graph = plan.routine_graph
     for edge in routine_graph.edges:
         if edge.kind is EdgeKind.LINK:
             continue
@@ -709,7 +729,7 @@ def _loop(
     above = end_point[1] - EDGE
     frame = frames.get(head_key(target_box.id))
     if frame is None:
-        right = target_box.at[0] + target_box.size[0] + EDGE
+        right = target_box.position[0] + target_box.size[0] + EDGE
         return (
             start_point,
             (start_point[0], start_point[1] + EDGE),
@@ -718,7 +738,7 @@ def _loop(
             (end_point[0], above),
             end_point,
         )
-    side = frame.at[0] + frame.size[0] + COLUMN_GAP / 2
+    side = frame.position[0] + frame.size[0] + COLUMN_GAP / 2
     low = start_point[1] + EDGE
     return (
         start_point,

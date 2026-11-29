@@ -22,8 +22,7 @@ from mhfu.em.script.graph import ENTRY, Projection, Stmt, edited_ids, join_id
 from mhfu.files import Extracted
 from mhfu.overlay import TEXT
 from mhfu_port.data import Data
-from mhfu_studio.monster import brain, species
-from mhfu_studio.monster import brain_graph as bg
+from mhfu_studio.monster import brain, brain_graph, species
 from mhfu_studio.monster.brain import BrainView, History
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -107,7 +106,7 @@ def test_the_view_is_the_kept_source_as_a_tree(name: str) -> None:
     brain_program = program()
     view = brain.view(brain_program, name)
     assert "\n".join(line.text for line in view.lines) == kept(
-        brain_program, name, lambda h: h.startswith(KEPT[name])
+        brain_program, name, lambda first_line: first_line.startswith(KEPT[name])
     )
     order: list[int] = []
 
@@ -236,17 +235,19 @@ def test_lines_by_address_and_where_an_enter_resumes() -> None:
     block.close = 0x1100
     view = brain.view(brain_program, "h0")
     row = view.row_of
-    assert view.at[0x1000] == row["n0"] and view.at[0x1004] == row["n1"]
-    assert view.at[0x100C] == row["n3"]  # an arm's marker is a line too
-    assert 0x1100 not in view.at and view.closes == {0x1100: row["n0"]}
+    assert view.rows_by_address[0x1000] == row["n0"] and view.rows_by_address[0x1004] == row["n1"]
+    assert view.rows_by_address[0x100C] == row["n3"]  # an arm's marker is a line too
+    assert 0x1100 not in view.rows_by_address and view.closes == {0x1100: row["n0"]}
     assert view.ends == {0x1008: row["n1"], 0x1014: row["n4"], 0x101C: row["n6"]}
     assert all(
         view.lines[end_row].text.strip().startswith("enter") for end_row in view.ends.values()
     )
-    assert all(view.lines[line_row].pc == pc for pc, line_row in view.at.items())
-    assert len(view.at) == len(view.row_of) and 0x2000 not in view.at  # no routine line has one
+    assert all(view.lines[line_row].pc == pc for pc, line_row in view.rows_by_address.items())
+    assert (
+        len(view.rows_by_address) == len(view.row_of) and 0x2000 not in view.rows_by_address
+    )  # no routine line has one
     other = brain.view(brain_program, "h1")
-    assert 0x1018 not in other.at and set(other.ends) == {0x1008, 0x1014, 0x102C}
+    assert 0x1018 not in other.rows_by_address and set(other.ends) == {0x1008, 0x1014, 0x102C}
 
 
 def test_the_headers_in_words() -> None:
@@ -257,7 +258,7 @@ def test_the_headers_in_words() -> None:
     ]
     assert (
         brain.variants(brain_program)[1].variants == (4, 5, 6, 8)
-        and brain.variants(brain_program)[0].va == 0x3000
+        and brain.variants(brain_program)[0].address == 0x3000
     )
     assert brain.default_header(brain_program) == "h0"  # of equals, the first
     assert brain.map_words(tuple(range(17))) == "Every map type"
@@ -373,7 +374,7 @@ def test_every_node_of_a_scene_is_a_row_in_its_routine() -> None:
     view = brain.view(brain_program, "h0")
     routine_graph = Projection(brain_program).routine("r_a")
     for key in routine_graph.scopes:
-        for box in bg.scene(routine_graph, key).nodes:
+        for box in brain_graph.scene(routine_graph, key).nodes:
             row = view.row_for(box.id, "r_a")
             assert row is not None and view.routine_at(row) == "r_a"
             assert (view.node_at(row) == box.id) is (box.kind not in ("entry", "join"))
@@ -418,7 +419,7 @@ def test_rows_and_graph_agree_on_edited() -> None:
             if isinstance(node, Stmt):
                 assert (view.row_of[node.id] in view.edited) == node.edited, node.id
         assert (view.routine_row[routine.name] in view.edited) == routine_graph.edited
-    out = bg.outline(proj.overview(), "h0")
+    out = brain_graph.outline(proj.overview(), "h0")
     assert {
         routine.routine for group in out.groups for routine in group.rows if routine.edited
     } == {"r_a"}
@@ -441,7 +442,7 @@ def same(left: brain.BrainView, right: brain.BrainView) -> bool:
         left.lines,
         left.parent,
         left.row_of,
-        left.at,
+        left.rows_by_address,
         left.closes,
         left.ends,
         left.edited,
@@ -450,7 +451,7 @@ def same(left: brain.BrainView, right: brain.BrainView) -> bool:
         right.lines,
         right.parent,
         right.row_of,
-        right.at,
+        right.rows_by_address,
         right.closes,
         right.ends,
         right.edited,
@@ -491,7 +492,7 @@ def test_a_routine_an_edit_left_alone_is_not_drawn_again() -> None:
     swapped = swap(
         brain_program,
         routine_a,
-        ir.Routine("r_a", [routine_a.body[0], mid, *routine_a.body[1:]], va=routine_a.va),
+        ir.Routine("r_a", [routine_a.body[0], mid, *routine_a.body[1:]], address=routine_a.address),
     )
     after = brain.view(swapped, "h0", renderer=cache)
     for name in ("r_b", "r_c"):
@@ -513,18 +514,18 @@ def test_links_are_drawn_again_when_what_they_lead_to_changed() -> None:
     # a new first node in r_c: the call that leads there leads to it now
     target_routine = brain_program.item("r_c")
     assert isinstance(target_routine, ir.Routine)
-    head = ir.Insn(target_routine.body[0].op, dict(target_routine.body[0].args), "n90")
+    head = ir.Insn(target_routine.body[0].opcode, dict(target_routine.body[0].args), "n90")
     swapped = swap(
         brain_program,
         target_routine,
-        ir.Routine("r_c", [head, *target_routine.body[1:]], va=target_routine.va),
+        ir.Routine("r_c", [head, *target_routine.body[1:]], address=target_routine.address),
     )
     got = brain.view(swapped, "h0", renderer=cache)
     assert same(got, brain.view(swapped, "h0")) and got.lines[got.find("call 0")[0]].target == "n90"
     # a list slot changed: the goto leads elsewhere, though its routine is the same object
     table = swapped.item("h0_base_l")
     assert isinstance(table, ir.Table)
-    z = swap(swapped, table, ir.Table(table.name, ["r_a", "r_c"], table.va))
+    z = swap(swapped, table, ir.Table(table.name, ["r_a", "r_c"], table.address))
     moved = brain.view(z, "h0", renderer=cache)
     assert same(moved, brain.view(z, "h0"))
     assert moved.lines[moved.find("goto")[0]].target == got.lines[got.find("call 0")[0]].target
@@ -752,7 +753,7 @@ def test_every_overlay_serves_its_own_row(served: dict[int, int]) -> None:
 def test_em75_has_one_header_and_its_enters(game: Extracted) -> None:
     brain_program = brain.decode(game, 75)
     (only,) = brain.variants(brain_program)
-    assert only.words == "Every map type" and only.va is not None
+    assert only.words == "Every map type" and only.address is not None
     view = brain.view(brain_program, only.header)
     assert view.header == "h0" and len(view.lines) > 1000
     assert view.find("enter 3 0 0") and len(view.enters) > 100
@@ -796,7 +797,9 @@ def test_the_view_of_an_applied_edit(lift75: ir.Program) -> None:
     base = lift75.item("base_0")
     assert isinstance(base, ir.Routine)
     hub = next(
-        node for node in ir.walk(base.body) if isinstance(node, ir.Insn) and node.op.name == "enter"
+        node
+        for node in ir.walk(base.body)
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     )
     edit_set = EditSet.from_lift(lift75)
     set_args(edit_set, lift75, hub.id, main=3, sub=0)
@@ -829,7 +832,7 @@ def test_a_view_after_one_edit_is_cheap(fixture: str, request: pytest.FixtureReq
         node
         for routine in lift.routines()
         for node in ir.walk(routine.body)
-        if isinstance(node, ir.Insn) and node.op.name == "enter"
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     )
     edit_set = EditSet.from_lift(lift)
     set_args(edit_set, lift, hub.id, sub=0)

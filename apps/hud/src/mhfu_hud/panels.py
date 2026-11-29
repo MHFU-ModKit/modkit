@@ -7,7 +7,7 @@ from __future__ import annotations
 import pygame
 from mhfu.addresses import Field
 
-from . import widgets as W
+from . import widgets
 from .state import Cell, CellValue, Context, GameSnapshot, MonsterHUD, PlayerHUD
 from .theme import Palette, font, hp_color
 
@@ -64,7 +64,7 @@ def section_text(snap: GameSnapshot) -> str:
 def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> None:
     """HP and stamina bars with their numbers, like the game's own top-left HUD."""
     rect = pygame.Rect(rect)
-    W.panel(surface, rect, title="VITALS")
+    widgets.panel(surface, rect, title="VITALS")
     x, y, width = rect.x, rect.y, rect.width
 
     if player.weapon_drawn is None:
@@ -73,7 +73,7 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
         badge, badge_colour = "DRAWN", Palette.ACCENT
     else:
         badge, badge_colour = "SHEATHED", Palette.TEXT_DIM
-    W.text(
+    widgets.text(
         surface,
         badge,
         (x + width - 10, y + 6),
@@ -84,11 +84,11 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
     )
 
     hp_row = y + 30
-    W.text(surface, "HP", (x + 12, hp_row + 1), size=14, color=Palette.TEXT_DIM, bold=True)
+    widgets.text(surface, "HP", (x + 12, hp_row + 1), size=14, color=Palette.TEXT_DIM, bold=True)
     hp_bar = pygame.Rect(x + 44, hp_row, width - 134, 16)
-    if player.hp is None:
-        W.placeholder_box(surface, hp_bar, "not loaded")
-        W.text(
+    if player.health is None:
+        widgets.placeholder_box(surface, hp_bar, "not loaded")
+        widgets.text(
             surface,
             "--/--",
             (x + width - 10, hp_row),
@@ -98,12 +98,12 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
         )
     else:
         hp_max = max(1, player.hp_max)
-        frac = player.hp / hp_max
-        recov = player.hp_recov if player.hp_recov is not None else player.hp
-        W.hp_bar(surface, hp_bar, frac, recov / hp_max, hp_color(frac))
-        W.text(
+        frac = player.health / hp_max
+        recov = player.hp_recov if player.hp_recov is not None else player.health
+        widgets.hp_bar(surface, hp_bar, frac, recov / hp_max, hp_color(frac))
+        widgets.text(
             surface,
-            f"{player.hp}/{hp_max}",
+            f"{player.health}/{hp_max}",
             (x + width - 10, hp_row),
             size=14,
             color=Palette.TEXT,
@@ -112,11 +112,11 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
         )
 
     st_row = y + 56
-    W.text(surface, "STA", (x + 12, st_row + 1), size=14, color=Palette.TEXT_DIM, bold=True)
+    widgets.text(surface, "STA", (x + 12, st_row + 1), size=14, color=Palette.TEXT_DIM, bold=True)
     st_bar = pygame.Rect(x + 44, st_row, width - 134, 16)
     if player.stamina is None:
-        W.placeholder_box(surface, st_bar, "not loaded")
-        W.text(
+        widgets.placeholder_box(surface, st_bar, "not loaded")
+        widgets.text(
             surface,
             "--/--",
             (x + width - 10, st_row),
@@ -126,8 +126,8 @@ def draw_vitals(surface: pygame.Surface, rect: RectLike, player: PlayerHUD) -> N
         )
     else:
         st_max = max(1, player.stamina_max)
-        W.bar(surface, st_bar, player.stamina / st_max, Palette.STAMINA)
-        W.text(
+        widgets.bar(surface, st_bar, player.stamina / st_max, Palette.STAMINA)
+        widgets.text(
             surface,
             f"{player.stamina}/{st_max}",
             (x + width - 10, st_row),
@@ -147,7 +147,7 @@ def fmt_timer(frames: int) -> str:
 def draw_raw_strip(surface: pygame.Surface, rect: RectLike, snapshot: GameSnapshot) -> pygame.Rect:
     """A row of raw memory oracles: the debug truth behind the HUD."""
     rect = pygame.Rect(rect)
-    W.panel(surface, rect, fill=Palette.PANEL)
+    widgets.panel(surface, rect, fill=Palette.PANEL)
     big = sum(1 for monster in snapshot.monsters if monster.big)
     bag_used = sum(1 for slot in snapshot.player.bag if not slot.empty)
     cells = [
@@ -164,8 +164,10 @@ def draw_raw_strip(surface: pygame.Surface, rect: RectLike, snapshot: GameSnapsh
     for cell_index, (label, value) in enumerate(cells):
         cell_x = rect.x + cell_width * cell_index + 10
         size = 15 if font(15).size(str(value))[0] <= cell_width - 14 else 11  # a narrow strip
-        W.text(surface, label, (cell_x, rect.y + 7), size=10, color=Palette.TEXT_FAINT, bold=True)
-        W.text(
+        widgets.text(
+            surface, label, (cell_x, rect.y + 7), size=10, color=Palette.TEXT_FAINT, bold=True
+        )
+        widgets.text(
             surface, value, (cell_x, rect.y + 20 + (15 - size) // 2), size=size, color=Palette.TEXT
         )
     return rect
@@ -173,7 +175,7 @@ def draw_raw_strip(surface: pygame.Surface, rect: RectLike, snapshot: GameSnapsh
 
 def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
     """The whole canvas for a context without a layout: disconnected, menus, loading."""
-    surface.fill(Palette.BG)
+    surface.fill(Palette.BACKGROUND)
     width, height = surface.get_size()
     ctx = snapshot.context
     headline = {
@@ -189,7 +191,7 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         Context.LOADING: Palette.ACCENT,
     }.get(ctx, Palette.TEXT_DIM)
 
-    W.text(
+    widgets.text(
         surface,
         "MHFU LIVE HUD",
         (width // 2, height // 2 - 96),
@@ -198,7 +200,7 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         bold=True,
         align="center",
     )
-    W.text(
+    widgets.text(
         surface,
         headline,
         (width // 2, height // 2 - 56),
@@ -207,7 +209,7 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         bold=True,
         align="center",
     )
-    W.text(
+    widgets.text(
         surface,
         snapshot.status_text,
         (width // 2, height // 2 + 4),
@@ -216,7 +218,7 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
         align="center",
     )
     if snapshot.game_title:
-        W.text(
+        widgets.text(
             surface,
             snapshot.game_title,
             (width // 2, height // 2 + 34),
@@ -230,7 +232,7 @@ def draw_status_screen(surface: pygame.Surface, snapshot: GameSnapshot) -> None:
     )
     if ctx in (Context.MENU, Context.LOADING, Context.BOOT):
         hint = "The HUD switches automatically once you enter a village or quest."
-    W.text(
+    widgets.text(
         surface,
         hint,
         (width // 2, height // 2 + 80),

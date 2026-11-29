@@ -73,7 +73,7 @@ def run_verify(args: argparse.Namespace) -> int:
         else None
     )
     games = None if frame is None else data.from_arguments(args)
-    host = None if games is None or frame is None else verify.Port(games.fu.read(frame))
+    host = None if games is None or frame is None else verify.Port(games.mhfu.read(frame))
     if port_manifest is not None and games is not None:
         donor = build.donor(port_manifest, games)
         checks = verify.audit(port, donor.skeleton, build.parts(donor, port_manifest.build), host)
@@ -91,7 +91,7 @@ def run_validate(args: argparse.Namespace) -> int:
     port = verify.Port(args.pac.read_bytes())
     template = None
     if args.template is not None:
-        mhfu_files = data.from_arguments(args).fu
+        mhfu_files = data.from_arguments(args).mhfu
         template = verify.Port(mhfu_files.read(monster_pac(args.template))).skeleton
     results = constraints.validate(port.model, port.skeleton, port.anim, template)
     for result in results:
@@ -177,7 +177,7 @@ def run_stretch(args: argparse.Namespace) -> int:
 def run_floor(args: argparse.Namespace) -> int:
     pacs: list[tuple[str, bytes]] = []
     if args.host is not None:
-        mhfu_files = data.from_arguments(args).fu
+        mhfu_files = data.from_arguments(args).mhfu
         pacs.append((f"host {args.host}", mhfu_files.read(monster_pac(args.host))))
     pacs += [(pac_path.name, pac_path.read_bytes()) for pac_path in args.pacs]
     if not pacs:

@@ -49,31 +49,31 @@ def demangle(symbol: str) -> str:
 
 class _Reader:
     def __init__(self, text: str) -> None:
-        self.s, self.i = text, 0
+        self.text, self.position = text, 0
 
     def peek(self) -> str:
-        return self.s[self.i] if self.i < len(self.s) else ""
+        return self.text[self.position] if self.position < len(self.text) else ""
 
     def take(self, char: str) -> bool:
         if self.peek() == char:
-            self.i += 1
+            self.position += 1
             return True
         return False
 
     def end(self) -> bool:
-        return self.i == len(self.s)
+        return self.position == len(self.text)
 
     def entity(self, name: str) -> str:
         """`name` and what follows it: a qualifier, then `F` and the parameters, or nothing for
         a data member."""
         scope = self.scope() if self.peek().isdigit() or self.peek() == "Q" else []
-        const = self.s[self.i : self.i + 2] == "CF" and self.take("C")
+        const = self.text[self.position : self.position + 2] == "CF" and self.take("C")
         if self.end():
             if not scope:
                 raise _Bad(name)
             return "::".join([*scope, _special(name, scope)])
         if not self.take("F"):
-            raise _Bad(self.s)
+            raise _Bad(self.text)
         params = self.params(stop="")
         return "::".join([*scope, _special(name, scope)]) + f"({params})" + " const" * const
 
@@ -84,19 +84,19 @@ class _Reader:
         return ", ".join(type_name for type_name in out if type_name != "void" or len(out) > 1)
 
     def number(self) -> int:
-        start = self.i
+        start = self.position
         while self.peek().isdigit():
-            self.i += 1
-        if start == self.i:
-            raise _Bad(self.s)
-        return int(self.s[start : self.i])
+            self.position += 1
+        if start == self.position:
+            raise _Bad(self.text)
+        return int(self.text[start : self.position])
 
     def name(self) -> str:
         length = self.number()
-        text = self.s[self.i : self.i + length]
+        text = self.text[self.position : self.position + length]
         if len(text) != length:
-            raise _Bad(self.s)
-        self.i += length
+            raise _Bad(self.text)
+        self.position += length
         return _template(text)
 
     def scope(self) -> list[str]:
@@ -105,17 +105,17 @@ class _Reader:
             return [self.name()]
         count = self.peek()
         if not count.isdigit():
-            raise _Bad(self.s)
-        self.i += 1
+            raise _Bad(self.text)
+        self.position += 1
         return [self.name() for _ in range(int(count))]
 
     def type(self) -> str:
         char = self.peek()
         if not char:
-            raise _Bad(self.s)
+            raise _Bad(self.text)
         if char.isdigit() or char == "Q":
             return "::".join(self.scope())
-        self.i += 1
+        self.position += 1
         if char in _BUILTIN:
             return _BUILTIN[char]
         if char in "US":
@@ -130,17 +130,17 @@ class _Reader:
         if char == "A":
             length = self.number()
             if not self.take("_"):
-                raise _Bad(self.s)
+                raise _Bad(self.text)
             return f"{self.type()}[{length}]"
         if char == "F":
             params = self.params(stop="_")
             if not self.take("_"):
-                raise _Bad(self.s)
+                raise _Bad(self.text)
             return f"{self.type()} ({params})"
         if char == "M":
             cls = "::".join(self.scope())
             return f"{self.type()} {cls}::*"
-        raise _Bad(self.s)
+        raise _Bad(self.text)
 
 
 def _special(name: str, scope: list[str]) -> str:

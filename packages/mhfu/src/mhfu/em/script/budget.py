@@ -114,7 +114,7 @@ class _Site:
     dirty: bool = False
     """An opener whose block or one of its arms is new: its distribution is new or edited."""
     next: int = _NO_RETURN
-    to: tuple[int, ...] = ()
+    targets: tuple[int, ...] = ()
     node: ir.Insn | None = None
     arg: int = 0
     """A repeat's count; 1 on an opener that draws."""
@@ -144,11 +144,11 @@ class _Val:
     """The longest paths from a state in four channels: 0 any path to a leaf, 1 any path to an
     interrupt's end, 2 and 3 the same through new code."""
 
-    __slots__ = ("p", "unb", "v")
+    __slots__ = ("lengths", "unb", "via")
 
     def __init__(self) -> None:
-        self.v: list[int | None] = [None] * 4
-        self.p: list[tuple[_State, int] | None] = [None] * 4
+        self.lengths: list[int | None] = [None] * 4
+        self.via: list[tuple[_State, int] | None] = [None] * 4
         self.unb: _State | None = None
         """A state on a cycle with no yield, or the next one on the way to it."""
 
@@ -159,18 +159,18 @@ class _Cont(NamedTuple):
 
 
 class _Graph:
-    """A program's routines as sites: a site is one dispatch, and its `next` or `to` the sites
+    """A program's routines as sites: a site is one dispatch, and its `next` or `targets` the sites
     it can go to. Where a block falls through to a marker, the marker is a site."""
 
     def __init__(self, program: ir.Program) -> None:
-        self.p = program
+        self.program = program
         self.sites: list[_Site] = []
         self.entry: dict[str, int] = {}
         self.nested: set[int] = set()
         for routine in program.routines():
             self.nested |= nested(routine.body).keys()
         for routine in program.routines():
-            fall = self._add(_Site("fall", "", routine.va is None))
+            fall = self._add(_Site("fall", "", routine.address is None))
             self.entry[routine.name] = self._list(routine.body, fall)
 
     def _add(self, site: _Site) -> int:
@@ -184,34 +184,42 @@ class _Graph:
         return cur
 
     def _insn(self, insn: ir.Insn, nxt: int) -> int:
-        name = insn.op.name
+        name = insn.opcode.name
         kind = _SITE.get(name, "call" if name in _CALL_SLOT else "op")
         return self._add(_Site(kind, insn.id, insn.pc is None, next=nxt, node=insn))
 
     def _block(self, block: ir.Block, after: int) -> int:
-        new, shape = block.pc is None, block.op.shape
+        new, shape = block.pc is None, block.opcode.shape
         dirty = new or any(arm.pc is None for arm in block.arms)
         if shape is Shape.REPEAT:
             count = block.args.get("count")
             end = self._add(_Site("rep_end", block.id, new, next=after))
             body = self._list(block.head, end)
-            self.sites[end].to = (body,)
+            self.sites[end].targets = (body,)
             repeats = count if isinstance(count, int) and count >= 1 else 1
             return self._add(_Site("rep_open", block.id, new, dirty, next=body, arg=repeats))
         mark = self._add(_Site("marker", block.id, new, next=after))
-        branch_targets = [self._list(block.head, mark)] if shape is Shape.IF else []
+        branch_targets = [self._list(block.head, mark)] if shape is Shape.IF_ELSE else []
         arms = (
             [arm for arm in block.arms if arm.args.get("weight") != 0]
             if shape is Shape.RANDOM
             else block.arms
         )
         branch_targets += [self._list(arm.body, mark) for arm in arms]
-        skips = shape is Shape.SWITCH or (shape is Shape.IF and not block.arms)
+        skips = shape is Shape.SWITCH or (shape is Shape.IF_ELSE and not block.arms)
         if skips and not any(arm.sub == 2 for arm in block.arms):
             branch_targets.append(after)
         draws, inside = int(shape is Shape.RANDOM), id(block) in self.nested
         return self._add(
-            _Site("open", block.id, new, dirty, to=tuple(branch_targets), arg=draws, nested=inside)
+            _Site(
+                "open",
+                block.id,
+                new,
+                dirty,
+                targets=tuple(branch_targets),
+                arg=draws,
+                nested=inside,
+            )
         )
 
 
@@ -219,8 +227,8 @@ class _Walk:
     """The states one header's lists lead to: their steps, and the longest run from each."""
 
     def __init__(self, graph: _Graph, header: ir.Header) -> None:
-        self.g, self.h = graph, header
-        self.tables = graph.p.tables()
+        self.graph, self.header = graph, header
+        self.tables = graph.program.tables()
         base = self.names(0)
         self.base0 = graph.entry.get(base[0] or "") if base else None
         self.memo: dict[_State, _Val] = {}
@@ -229,7 +237,7 @@ class _Walk:
         self._seen: set[_State] = set()
 
     def names(self, field: int) -> list[str | None]:
-        table_name = self.h.fields[field] if field < len(self.h.fields) else None
+        table_name = self.header.fields[field] if field < len(self.header.fields) else None
         if not isinstance(table_name, str) or table_name not in self.tables:
             return []
         return [
@@ -238,7 +246,7 @@ class _Walk:
         ]
 
     def root(self, name: str) -> _State:
-        return _State(self.g.entry[name], (_NO_RETURN,) * 4, 0, 0, False)
+        return _State(self.graph.entry[name], (_NO_RETURN,) * 4, 0, 0, False)
 
     def entries(self) -> Iterator[tuple[str, _State]]:
         """The routines a run starts in: the base list and the first of each interrupt list."""
@@ -247,33 +255,33 @@ class _Walk:
             *(slot_index for slot_index, slot_info in enumerate(SLOTS) if slot_info.interrupt),
         ):
             for index, name in enumerate(self.names(field_index)):
-                if name in self.g.entry and (field_index == 0 or index == 0):
+                if name in self.graph.entry and (field_index == 0 or index == 0):
                     yield name, self.root(name)
 
     def _targets(self, insn: ir.Insn) -> list[int]:
-        if insn.op.name in ROUTE_LISTS:
-            names = self.names(LISTS[ROUTE_LISTS[insn.op.name]])
+        if insn.opcode.name in ROUTE_LISTS:
+            names = self.names(LISTS[ROUTE_LISTS[insn.opcode.name]])
         else:
-            want = "walk" if insn.op.name == "walk" else "call"
+            want = "walk" if insn.opcode.name == "walk" else "call"
             names = [
-                self.g.p.entry(self.h, ref, self.tables)
+                self.graph.program.entry(self.header, ref, self.tables)
                 for ref in ir.refs(insn)
                 if ref.kind == want
             ]
-        return [self.g.entry[x] for x in dict.fromkeys(names) if x in self.g.entry]
+        return [self.graph.entry[x] for x in dict.fromkeys(names) if x in self.graph.entry]
 
     def step(self, state: _State) -> _Step:
-        site = self.g.sites[state.site]
+        site = self.graph.sites[state.site]
         match site.kind:
             case "op" | "marker":
                 return _Step("", (state._replace(site=site.next),))
             case "open":
-                return _Step("", tuple(state._replace(site=target) for target in site.to))
+                return _Step("", tuple(state._replace(site=target) for target in site.targets))
             case "rep_open":
                 return _Step("", (state._replace(site=site.next, rem=site.arg - 1),))
             case "rep_end":
                 if state.rem > 0:
-                    return _Step("", (state._replace(site=site.to[0], rem=state.rem - 1),))
+                    return _Step("", (state._replace(site=site.targets[0], rem=state.rem - 1),))
                 return _Step("", (state._replace(site=site.next),))
             case "enter":
                 return _Step(
@@ -304,13 +312,13 @@ class _Walk:
             return _Step("reset", ())
         if refs[0].index == 0:
             return self._restart(state)
-        name = self.g.p.entry(self.h, refs[0], self.tables)
-        if name not in self.g.entry:
+        name = self.graph.program.entry(self.header, refs[0], self.tables)
+        if name not in self.graph.entry:
             return _Step("reset", ())
-        return _Step("", (state._replace(site=self.g.entry[name]),))
+        return _Step("", (state._replace(site=self.graph.entry[name]),))
 
     def _call(self, state: _State, insn: ir.Insn, back: int) -> _Step:
-        rets_index = _CALL_SLOT[insn.op.name]
+        rets_index = _CALL_SLOT[insn.opcode.name]
         rets, depth = list(state.rets), state.depth
         if rets_index == 0:
             if depth == 0:
@@ -347,7 +355,7 @@ class _Walk:
 
     def solve(self, root: _State) -> _Val:
         """The longest paths from `root`, memoised; a walk with no recursion."""
-        memo, sites = self.memo, self.g.sites
+        memo, sites = self.memo, self.graph.sites
         if root in memo:
             return memo[root]
         onstack: set[_State] = set()
@@ -379,8 +387,8 @@ class _Walk:
         out = _Val()
         if not stp.nxt:
             lead = 1 if stp.leaf == "int" else 0
-            out.v[lead] = 1
-            out.v[lead + 2] = 1 if site.new else None
+            out.lengths[lead] = 1
+            out.lengths[lead + 2] = 1 if site.new else None
             return out
         for next_site in stp.nxt:
             next_value = self.memo.get(next_site)
@@ -391,27 +399,27 @@ class _Walk:
                 out.unb = out.unb or next_site
             for channel in _CHANNELS:
                 src = channel & 1 if site.new else channel
-                got = next_value.v[src]
-                if got is not None and (out.v[channel] is None or got + 1 > out.v[channel]):  # type: ignore[operator]
-                    out.v[channel], out.p[channel] = got + 1, (next_site, src)
+                got, best = next_value.lengths[src], out.lengths[channel]
+                if got is not None and (best is None or got + 1 > best):
+                    out.lengths[channel], out.via[channel] = got + 1, (next_site, src)
         return out
 
     def path(self, state: _State, channel: int) -> tuple[tuple[str, ...], str, bool]:
         """The ids along the longest path of a channel, how it ends and whether it is new."""
-        sites, ids, new = self.g.sites, [], False
+        sites, ids, new = self.graph.sites, [], False
         while True:
             site = sites[state.site]
             if site.id:
                 ids.append(site.id)
             new = new or site.new
-            ptr = self.memo[state].p[channel]
+            ptr = self.memo[state].via[channel]
             if ptr is None:
                 return tuple(ids), self.step(state).leaf, new
             state, channel = ptr
 
     def cycle(self, state: _State) -> tuple[tuple[str, ...], bool]:
         """The ids from `state` to where a cycle with no yield closes, and whether it is new."""
-        sites, ids, new, seen = self.g.sites, [], False, set()
+        sites, ids, new, seen = self.graph.sites, [], False, set()
         while state not in seen:
             seen.add(state)
             site = sites[state.site]
@@ -443,7 +451,7 @@ class Budget:
 
     @property
     def worst(self) -> Run | None:
-        return max(self.runs.values(), key=lambda r: r.count, default=None)
+        return max(self.runs.values(), key=lambda run: run.count, default=None)
 
     def _header(self, walk: _Walk) -> None:
         roots: dict[_State, str] = {}
@@ -484,7 +492,9 @@ class Budget:
         best: list[_Cont | None] = [None, None]
         for index, chans in enumerate(((0, 1), (2, 3))):
             got = [
-                (value, channel) for channel in chans if (value := solution.v[channel]) is not None
+                (value, channel)
+                for channel in chans
+                if (value := solution.lengths[channel]) is not None
             ]
             if got:
                 value, channel = max(got)
@@ -530,9 +540,11 @@ class Budget:
             ids, touched = walk.cycle(solution.unb)
             if new and not touched:
                 return None
-            return Run(label, walk.h.name, LIMIT + 1, LIMIT + 1, ids, "unbounded", touched, True)
+            return Run(
+                label, walk.header.name, LIMIT + 1, LIMIT + 1, ids, "unbounded", touched, True
+            )
         any_, new_ = cont
-        values = solution.v
+        values = solution.lengths
         cands: list[tuple[int, int | None, _Cont | None]] = (
             [(2, values[2], None), (3, values[3], any_), (1, values[1], new_)]
             if new
@@ -549,13 +561,13 @@ class Budget:
             return None
         op_count, channel, tail = best
         ids, ends, touched = walk.path(state, channel)
-        own = solution.v[channel]
+        own = solution.lengths[channel]
         assert own is not None
         if tail:
             ids += tail.path
         return Run(
             label,
-            walk.h.name,
+            walk.header.name,
             op_count,
             own,
             ids,
@@ -589,7 +601,7 @@ class Budget:
                             ids.append(sites[chain_key[0].site].id)
                             chain_key = parent[chain_key]
                         path = tuple(site_id for site_id in reversed(ids) if site_id)
-                        found[site.id] = Restart(site.id, walk.h.name, path, not decided)
+                        found[site.id] = Restart(site.id, walk.header.name, path, not decided)
                     continue
                 decided = decided or site.kind == "open"
                 for next_site in stp.nxt:
@@ -619,7 +631,7 @@ class Budget:
                 site = sites[state.site]
                 if site.kind == "open" and site.arg:
                     if drew and site.dirty and not site.nested and site.id not in found:
-                        found[site.id] = Draw(site.id, walk.h.name)
+                        found[site.id] = Draw(site.id, walk.header.name)
                     drew = True
                 stp = walk.step(state)
                 if not stp.restart:  # a restart re-rolls: that pass is a run of its own
@@ -695,7 +707,7 @@ def _calls(
 ) -> list[tuple[str, str | None]]:
     """The routines an instruction goes to under header `header`, each with the label a call gives
     it, None for a goto."""
-    name = insn.op.name
+    name = insn.opcode.name
     out: list[tuple[str, str | None]] = []
     if name in ROUTE_LISTS:
         field_index = LISTS[ROUTE_LISTS[name]]
@@ -705,9 +717,9 @@ def _calls(
         ):
             if isinstance(slot_name, str):
                 out.append((slot_name, ROUTE_LISTS[name]))
-    elif insn.op.flow in (Flow.GOTO, Flow.CALL):
+    elif insn.opcode.flow in (Flow.GOTO, Flow.CALL):
         for ref in ir.refs(insn):
             found = program.entry(header, ref, tables)
             if found and ref.kind in ("goto", "call", "walk"):
-                out.append((found, None if insn.op.flow is Flow.GOTO else _CALL_LABEL[name]))
+                out.append((found, None if insn.opcode.flow is Flow.GOTO else _CALL_LABEL[name]))
     return out

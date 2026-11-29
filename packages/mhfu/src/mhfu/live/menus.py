@@ -41,8 +41,8 @@ class Menu:
     read: Callable[[Game], int]
     count: Callable[[Game], int] | None = None
     wrap: bool = True
-    up: Button = "up"
-    down: Button = "down"
+    up_button: Button = "up"
+    down_button: Button = "down"
 
     def row(self, session: Session) -> int:
         return self.read(session.game)
@@ -90,37 +90,39 @@ class Menu:
         delta = want - row
         if self.wrap and abs(delta) > rows // 2:
             delta -= rows if delta > 0 else -rows
-        return self.down if delta > 0 else self.up
+        return self.down_button if delta > 0 else self.up_button
 
 
 LANGUAGE_MENU = Menu(
     "language menu",
     ("english", "francais", "deutsch", "espanol", "italiano"),
-    lambda g: g.language_cursor,
+    lambda game: game.language_cursor,
 )
 
 QUEST_RANK_MENU = Menu(
     "quest rank menu",
     ("1_star", "2_star", "3_star", "4_star", "5_star", "6_star", "urgent"),
-    lambda g: g.quest_rank_cursor,
+    lambda game: game.quest_rank_cursor,
 )
 """The elder's and the hall counters' rank list; a locked rank ignores cross."""
 
-NPC_MENU = Menu("npc menu", (), lambda g: g.npc_menu.cursor, count=lambda g: g.npc_menu.row_count)
+NPC_MENU = Menu(
+    "npc menu", (), lambda game: game.npc_menu.cursor, count=lambda game: game.npc_menu.row_count
+)
 """Every NPC's option list; its labels are not readable, so steer it by index."""
 
 TRAVEL_MENU = Menu(
     "travel menu",
     ("house", "farm", "kitchen", "hall_offline", "hall_online", "training_school"),
-    lambda g: g.travel_cursor,
+    lambda game: game.travel_cursor,
 )
 
 _BOX_ROWS = ("put_in", "take_out", "combine", "equipment", "sort", "sell")
 ITEM_BOX_MENU = Menu(
     "item box menu",
     _BOX_ROWS,
-    lambda g: _highlight_row(
-        g.box_menu_highlight, BOX_MENU_TOP, BOX_MENU_STEP, len(_BOX_ROWS), "item box"
+    lambda game: _highlight_row(
+        game.box_menu_highlight, BOX_MENU_TOP, BOX_MENU_STEP, len(_BOX_ROWS), "item box"
     ),
 )
 """The house's item box, as the German UI draws it; the hall's draws its highlight elsewhere,

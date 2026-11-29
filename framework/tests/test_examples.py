@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 
 LUA = Path(__file__).parents[1] / "lua"
 TIGREX, GIADROME, POPO = 0x4B, 0x4D, 0x46
-ENT = a.RAM.start + 0x100000
-QUEST = a.RAM.start + 0x200000
+ENT = addresses.RAM.start + 0x100000
+QUEST = addresses.RAM.start + 0x200000
 SPIN = 43
 
 
@@ -61,7 +61,7 @@ def test_action_override_clears_the_freeze_gate(lua: Any) -> None:
     mhfu = run(lua, "action_override")
     mhfu.read_u32 = lambda _at: 0x10107
     handler(mhfu, "on_bigmonster_action")(action(lua))
-    assert calls(mhfu, "write_u32") == [(ENT + a.ENTITY.FREEZE_GATE, 0x7)]
+    assert calls(mhfu, "write_u32") == [(ENT + addresses.ENTITY.FREEZE_GATE, 0x7)]
 
 
 @pytest.mark.parametrize(
@@ -82,7 +82,7 @@ def test_second_monster_adds_a_tigrex(lua: Any, monsters: set[int], done: list[s
         did.append("add")
         return mon == TIGREX
 
-    mhfu.quest_has = lambda _q, mon: mon in quest
+    mhfu.quest_has = lambda _, mon: mon in quest
     mhfu.quest_replace_monster, mhfu.quest_add_monster = replace, add
     handler(mhfu, "on_quest_targets_building")(QUEST)
     assert did == done
@@ -161,8 +161,8 @@ def test_ported_zinogre_dashes_at_a_far_hunter(lua: Any, tmp_path: Path) -> None
 PORT = Path(__file__).parents[2] / "ports" / "zinogre.toml"
 FOLLOWER_CLIPS = ("idle", "start_walk_forward", "stop_walk_forward", "walk_forwards_faster")
 FOLLOWER_CLIPS += ("turn_right", "turn_left")
-HUNTER = int(a.PLAYER_ENTITY) + a.ENTITY.TRANSLATION  # x at +0, z at +8
-HUNTER_YAW = int(a.PLAYER_ENTITY) + a.ENTITY.YAW
+HUNTER = int(addresses.PLAYER_ENTITY) + addresses.ENTITY.TRANSLATION  # x at +0, z at +8
+HUNTER_YAW = int(addresses.PLAYER_ENTITY) + addresses.ENTITY.YAW
 SIZE = 0.3  # the follower's distances scale with it
 # 150 deg/s, a quarter turn in 50 frames
 WALK_RATE, TURN_RATE = 910, 327
@@ -197,9 +197,9 @@ class Follower:
     def __init__(self, lua: Any, *, settle: bool = True) -> None:
         fields = ", ".join(f"{name} = {clip}" for name, clip in CLIPS.items())
         lua.execute(f"package.loaded.zinogre_clips = {{ {fields} }}")
-        self.lua, self.m = lua, lua.globals().mhfu
+        self.lua, self.mhfu = lua, lua.globals().mhfu
         run(lua, "village_follower")
-        self.added = calls(self.m, "npc_add")
+        self.added = calls(self.mhfu, "npc_add")
         self.status: Any = None
         self.hunter: dict[int, float] = {}
         self.hyaw = 0
@@ -207,9 +207,9 @@ class Follower:
         self.arrived: list[tuple[Any, ...]] = []
         self.speeds: list[tuple[Any, ...]] = []
         self.speed = 1.0
-        self.m.npc_status = lambda _slot: self.status
-        self.m.read_f32 = lambda address: self.hunter.get(address, 0.0)
-        self.m.read_u16 = lambda address: self.hyaw if address == HUNTER_YAW else 0
+        self.mhfu.npc_status = lambda _slot: self.status
+        self.mhfu.read_f32 = lambda address: self.hunter.get(address, 0.0)
+        self.mhfu.read_u16 = lambda address: self.hyaw if address == HUNTER_YAW else 0
         lua.execute("mhfu.player_pos = function() return eye_x, 300.0, eye_z end")
         if settle:
             self.tick(frames=3)
@@ -245,24 +245,25 @@ class Follower:
         self.status = self.lua.table_from(fields) if shown else None
         self.lua.execute("mhfu.calls = {}")
         self.lua.globals().mhfu_tick()
-        self.arrived = calls(self.m, "npc_arrive")
-        self.speeds = calls(self.m, "npc_speed")
+        self.arrived = calls(self.mhfu, "npc_arrive")
+        self.speeds = calls(self.mhfu, "npc_speed")
         self.speed = self.speeds[-1][1] if self.speeds else self.speed
-        return calls(self.m, "npc_play"), calls(self.m, "npc_face")
+        return calls(self.mhfu, "npc_play"), calls(self.mhfu, "npc_face")
 
-    def still(self, **kw: Any) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    def still(self, **kwargs: Any) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
         """Two ticks with nothing moving; the second's calls."""
-        self.tick(**kw)
-        return self.tick(**kw)
+        self.tick(**kwargs)
+        return self.tick(**kwargs)
 
     def run(
-        self, ticks: int, *, hunter_position: tuple[float, float], speed: float = RUN, **kw: Any
+        self, ticks: int, *, hunter_position: tuple[float, float], speed: float = RUN, **kwargs: Any
     ) -> Any:
         """`ticks` ticks of a hunter running from `hunter_position` along +z; the last one's
         calls."""
         for index in range(ticks):
             out = self.tick(
-                hunter_position=(hunter_position[0], hunter_position[1] + index * speed / 2), **kw
+                hunter_position=(hunter_position[0], hunter_position[1] + index * speed / 2),
+                **kwargs,
             )
         return out
 
@@ -278,14 +279,14 @@ def test_follower_adds_a_small_zinogre(lua: Any) -> None:
 def test_follower_adds_once_per_boot(lua: Any) -> None:
     follower = Follower(lua, settle=False)
     run(lua, "village_follower")  # a hot reload
-    assert len(calls(follower.m, "npc_add")) == 1 and lua.eval("type(mhfu_tick)") == "function"
+    assert len(calls(follower.mhfu, "npc_add")) == 1 and lua.eval("type(mhfu_tick)") == "function"
 
 
 def test_follower_starts_at_clip_speed_1(lua: Any) -> None:
     """C keeps the clip speed over a hot reload: each load sets it back."""
     follower = Follower(lua, settle=False)
     run(lua, "village_follower")
-    assert calls(follower.m, "npc_speed") == [(0, 1), (0, 1)]
+    assert calls(follower.mhfu, "npc_speed") == [(0, 1), (0, 1)]
 
 
 @pytest.mark.parametrize("fail", ["add", "clips"])
@@ -330,7 +331,7 @@ def test_follower_walks_to_a_far_hunter(lua: Any) -> None:
     assert (
         follower.arrived == [stop(SLIDE)] and follower.speed == 1
     )  # a still hunter: the clips' own speed
-    assert list(follower.m.logs.values())[-1] == "[village_follower] walk, 420 away"
+    assert list(follower.mhfu.logs.values())[-1] == "[village_follower] walk, 420 away"
     assert follower.tick(entry=START, hunter_position=place(420), npc=(0, 50)) == (
         [],
         [],
@@ -413,7 +414,7 @@ def test_follower_arrival_leads_the_hunter(lua: Any, was: float, dist: float) ->
 
 def order(follower: Follower) -> list[str]:
     """The names of the calls the last tick made, in order; npc_speed's aside."""
-    return [call[1] for call in follower.m.calls.values() if call[1] != "npc_speed"]
+    return [call[1] for call in follower.mhfu.calls.values() if call[1] != "npc_speed"]
 
 
 def test_follower_arms_every_walk(lua: Any) -> None:
@@ -547,7 +548,7 @@ def test_follower_walks_faster_to_keep_pace(lua: Any) -> None:
             entry=START, hunter_position=(0.0, hunter_z), npc=(-SIDE, hunter_z - gap)
         )
     assert plays == [(0, FAST, 6)]
-    assert list(follower.m.logs.values())[-1].startswith("[village_follower] walk faster")
+    assert list(follower.mhfu.logs.values())[-1].startswith("[village_follower] walk faster")
 
 
 def test_follower_walks_on_for_a_still_hunter_past_pace(lua: Any) -> None:

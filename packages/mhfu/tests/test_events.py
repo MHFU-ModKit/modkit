@@ -2,8 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
-from mhfu import addresses as a
-from mhfu import files
+from mhfu import addresses, files
 from mhfu.em import abi, events
 from mhfu.em.events import Entry, Gate, Spawn
 from mhfu.memory import Image
@@ -12,7 +11,7 @@ from modkit_testing import mips as asm
 
 BASE = 0x0010_0000
 INPUT = 0x3E8
-SPAWNER = a.ATTACK_SPAWNERS + 0x100
+SPAWNER = addresses.ATTACK_SPAWNERS + 0x100
 HUNDRED, TWENTY = 0x42C8, 0x41A0  # the high halves of 100.0 and 20.0
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 
@@ -37,7 +36,7 @@ def branch(frame_hi, attack_id):
     return [
         asm.lui("at", frame_hi),
         asm.mtc1("at", 12),
-        asm.jal(a.CLIP_CURSOR_CROSSES),
+        asm.jal(addresses.CLIP_CURSOR_CROSSES),
         asm.NOP,
         asm.li("a2", attack_id),
         asm.jal(SPAWNER),
@@ -88,7 +87,7 @@ def test_a_species_switch_names_the_table():
     first, second = 16, 32
     switch = [
         PROLOGUE,
-        asm.lbu("v0", a.ENTITY.SPECIES, "a0"),
+        asm.lbu("v0", addresses.ENTITY.SPECIES, "a0"),
         asm.li("v1", 76),
         asm.bne("v0", "v1", word_address(9), word_address(3)),
         asm.NOP,

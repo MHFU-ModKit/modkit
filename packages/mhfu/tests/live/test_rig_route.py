@@ -36,8 +36,10 @@ def doc(tmp_path, monkeypatch):
 @pytest.fixture
 def cli(fake, clock, monkeypatch):
     monkeypatch.setattr(rig, "running", lambda launcher: True)
-    monkeypatch.setattr(Session, "launch", lambda *a, **kw: Session.attach(fake.port, timeout=5))
-    monkeypatch.setattr(route.Map, "live", classmethod(lambda cls, s, game: cls((97,), {97: []})))
+    monkeypatch.setattr(
+        Session, "launch", lambda *args, **kwargs: Session.attach(fake.port, timeout=5)
+    )
+    monkeypatch.setattr(route.Map, "live", classmethod(lambda cls, _, game: cls((97,), {97: []})))
     monkeypatch.setattr(cli_rig.Extracted, "find", lambda path=None: None)
     return lambda *argv: main(["rig", *argv, "--lane", "1"])
 
@@ -61,7 +63,7 @@ def test_goto(doc, cli, monkeypatch, capsys):
 
     def goto(live_session, point, plan, log=None):
         went.append(point)
-        return point.at
+        return point.position
 
     monkeypatch.setattr(route, "goto", goto)
     assert cli("goto", "wall") == 0
@@ -76,10 +78,10 @@ def test_walk(doc, cli, monkeypatch, capsys):
 
     def walk(live_session, point, plan, climbs=(), log=None):
         calls.append((point.name, [climb.name for climb in climbs]))
-        return navigation.Walk(True, point.xz, 0.0, 1.0, "arrived")
+        return navigation.Walk(True, point.ground_point, 0.0, 1.0, "arrived")
 
     monkeypatch.setattr(route, "walk", walk)
-    monkeypatch.setattr(navigation, "pose", lambda s: navigation.Pose(1.0, 2.0, 3.0, 0.0))
+    monkeypatch.setattr(navigation, "pose", lambda _: navigation.Pose(1.0, 2.0, 3.0, 0.0))
     assert cli("walk", "ledge", "wall", "--no-guard") == 0
     assert calls == [("ledge", ["ledge"]), ("wall", ["ledge"])]
     assert capsys.readouterr().out.splitlines()[-1].endswith("at (1, 2, 3)")
@@ -87,6 +89,8 @@ def test_walk(doc, cli, monkeypatch, capsys):
 
 def test_walk_stops_short(doc, cli, monkeypatch):
     monkeypatch.setattr(
-        route, "walk", lambda *a, **kw: navigation.Walk(False, (0.0, 0.0), 90.0, 1.0, "blocked")
+        route,
+        "walk",
+        lambda *args, **kwargs: navigation.Walk(False, (0.0, 0.0), 90.0, 1.0, "blocked"),
     )
     assert cli("walk", "wall", "--no-guard") == 1

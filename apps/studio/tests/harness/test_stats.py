@@ -72,13 +72,13 @@ def test_contact_sheet() -> None:
         contact_sheet([])
 
 
-def args(**kw: object) -> argparse.Namespace:
+def args(**kwargs: object) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     flags.add_flags(parser)
     return (
         parser.parse_args([])
-        if not kw
-        else argparse.Namespace(**{**vars(parser.parse_args([])), **kw})
+        if not kwargs
+        else argparse.Namespace(**{**vars(parser.parse_args([])), **kwargs})
     )
 
 

@@ -4,10 +4,9 @@ import json
 import struct
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files, hitzone
+from mhfu import addresses, files, hitzone
 from mhfu.cli import main
-from mhfu.em import census as cs
+from mhfu.em import census as em_census
 from mhfu.em import intel
 from mhfu.memory import Image
 from mhfu.mips import Code
@@ -25,14 +24,14 @@ def function_words(*body):
     return [PROLOGUE, *body, asm.RET, asm.NOP]
 
 
-SPAWN = a.ATTACK_SPAWNERS
+SPAWN = addresses.ATTACK_SPAWNERS
 CODE = [
     *function_words(asm.jal(word_address(5)), asm.NOP),  # 0 A calls B
     *function_words(asm.j(word_address(10)), asm.NOP),  # 5 B tail-calls C
     *function_words(
-        asm.jal(a.EFFECT_SPAWN), asm.li("a1", 40), asm.jal(word_address(17)), asm.NOP
+        asm.jal(addresses.EFFECT_SPAWN), asm.li("a1", 40), asm.jal(word_address(17)), asm.NOP
     ),  # 10 C calls D
-    *function_words(asm.jal(a.EFFECT_SPAWN), asm.li("a1", 41)),  # 17 D, three calls from A
+    *function_words(asm.jal(addresses.EFFECT_SPAWN), asm.li("a1", 41)),  # 17 D, three calls from A
     # 22 E, which no one calls; its jal makes C a function start, as a j alone does not
     *function_words(
         asm.jal(word_address(10)),
@@ -85,7 +84,7 @@ def test_census_block(tmp_path):
     assert not absent["present"] and absent["reason"] == "no census log given"
     log = tmp_path / "framework.log"
     log.write_text("[state] main=0 sub=1 (a1=5) t=1 d=1\n[state] main=0 sub=2 (a1=6) t=4 d=2\n")
-    census, _ = cs.load(log)
+    census, _ = em_census.load(log)
     assert census is not None
     doc = intel.census(intel.Measured(census, log), "")
     assert doc["present"] and doc["transitions"] == 2 and doc["observed_pairs"] == 1
@@ -133,7 +132,7 @@ def test_build(game, tmp_path):
             for main_state, sub, seconds in states
         )
     )
-    census, _ = cs.load(log)
+    census, _ = em_census.load(log)
     assert census is not None
     doc = intel.build(intel.Game(game), 33, intel.Measured(census, log))
     pairs = {(pair_doc["main"], pair_doc["sub"]): pair_doc for pair_doc in doc["pairs"]}
@@ -360,7 +359,7 @@ def test_parts():
     )
     assert part_intel.rows_of_part(1) == [1, 2] and part_intel.bones_of_part(1) == [2, 3]
     cap = part_intel.spheres()[2]
-    assert cap.is_capsule and cap.b == (330.0, 0.0, 0.0) and cap.flags == 0x101
+    assert cap.is_capsule and cap.far == (330.0, 0.0, 0.0) and cap.flags == 0x101
     assert len(part_intel.all_spheres()) == 4
     assert part_intel.states[0].value(0, "cut") == 75 and part_intel.states[0].value(0, "ko") == 110
     assert part_intel.inferred_columns() == ["thunder"] and part_intel.grid_note
@@ -566,7 +565,7 @@ def test_em75_parts(em75):
         part_intel.inferred_columns()
     ) and "cut" not in part_intel.inferred_columns()
     assert (
-        part_intel.n_states == 2
+        part_intel.state_count == 2
         and part_intel.states[0].value(0, "cut") == 75
         and part_intel.grid_note
     )

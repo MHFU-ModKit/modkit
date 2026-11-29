@@ -84,7 +84,7 @@ class MonsterHUD:
     big: bool
     """Its species is a quest target."""
     pos: Vec3
-    hp: int
+    health: int
     hp_max: int
     render_scale: float | None
     """RENDER_SCALE x, the size the edits write; None when implausible."""
@@ -106,7 +106,7 @@ class PlayerHUD:
     loaded: bool = False
     pos: Vec3 = field(default_factory=Vec3)
     facing_rad: float | None = None
-    hp: int | None = None
+    health: int | None = None
     hp_recov: int | None = None
     """HP_CAP, the red bar's ceiling."""
     hp_max: int = 0

@@ -37,7 +37,7 @@ def test_before_the_view(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
 
 def test_toggles_and_modes(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> None:
     view_panel = panel(qtbot, workspace, studio)
-    viewport = workspace.vp
+    viewport = workspace.viewport
     assert viewport is not None and viewport.mesh is not None and kit.missing_tips(view_panel) == []
     assert "show_collision" not in [attr for _, _, attr in view_panel._toggles]  # the toolbar's
     more = view_panel.findChild(kit.More)
@@ -59,10 +59,10 @@ def test_toggles_and_modes(qtbot: Any, workspace: MapWorkspace, studio: Studio) 
 
 def test_follows_the_view(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> None:
     view_panel = panel(qtbot, workspace, studio)
-    assert workspace.vp is not None and workspace.vp.mesh is not None
-    workspace.vp.wireframe = True
-    workspace.vp.mesh.mode = 4
-    workspace.vp.camera.fov = 70.0
+    assert workspace.viewport is not None and workspace.viewport.mesh is not None
+    workspace.viewport.wireframe = True
+    workspace.viewport.mesh.mode = 4
+    workspace.viewport.camera.fov = 70.0
     view_panel.sync()
     wire = next(push_button for push_button, _, attr in view_panel._toggles if attr == "wireframe")
     assert wire.isChecked() and view_panel.mode.currentData() == "4"

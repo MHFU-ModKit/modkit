@@ -33,7 +33,7 @@ def stub(host_lib: Callable[..., ctypes.CDLL]) -> list[int]:
 def _run(mips: Any, words: list[int], passed_magic: int, skel: int) -> tuple[int, int]:
     """Runs the stub with a2 = PASSED to the resume point; returns (s2, s4)."""
     machine = mips()
-    machine.uc.mem_map(RESUME & ~0xFFF, 0x1000)
+    machine.unicorn.mem_map(RESUME & ~0xFFF, 0x1000)
     machine.write(STUB, words)
     machine.write(SKEL_WORD, [skel])
     machine.write(PASSED, [passed_magic])
@@ -42,7 +42,9 @@ def _run(mips: Any, words: list[int], passed_magic: int, skel: int) -> tuple[int
         machine.set_reg(reg, value)
     machine.set_reg("sp", SP)
     stores: list[int] = []
-    machine.uc.hook_add(UC_HOOK_MEM_WRITE, lambda _uc, _a, addr, *_: stores.append(addr))
+    machine.unicorn.hook_add(
+        UC_HOOK_MEM_WRITE, lambda _unicorn, _access, addr, *_: stores.append(addr)
+    )
     machine.run(STUB, RESUME, count=64)
     assert not stores and machine.reg("sp") == SP, "the stub is frame-free"
     return machine.reg("s2"), machine.reg("s4")

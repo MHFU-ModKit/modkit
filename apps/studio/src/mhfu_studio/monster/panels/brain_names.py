@@ -14,8 +14,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import QHeaderView, QInputDialog, QTreeWidget, QTreeWidgetItem, QWidget
 
-from mhfu_studio.monster import brain
-from mhfu_studio.monster import brain_edit as be
+from mhfu_studio.monster import brain, brain_edit
 from mhfu_studio.ui import theme
 
 if TYPE_CHECKING:
@@ -63,11 +62,11 @@ def rename(
     if got is None or got.strip() == current:
         return
     if table == ROUTINE:
-        gesture = be.rename_routine(str(key), got)
+        gesture = brain_edit.rename_routine(str(key), got)
     elif table == VARS:
-        gesture = be.name_var(int(key), got)
+        gesture = brain_edit.name_var(int(key), got)
     else:
-        gesture = be.name_range(int(key), got)
+        gesture = brain_edit.name_range(int(key), got)
     studio.act(gesture.label, lambda: workspace.edit_brain(gesture, row))()
 
 

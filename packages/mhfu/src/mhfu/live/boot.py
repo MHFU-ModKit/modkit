@@ -19,7 +19,7 @@ from contextlib import contextmanager, suppress
 
 from ppsspp_debug import Disconnected, Unsupported
 
-from .. import addresses as a
+from .. import addresses
 from ..structs import Screen
 from . import dialog
 from .area import VILLAGE
@@ -30,7 +30,10 @@ LANGUAGES = LANGUAGE_MENU.rows
 
 
 def at_language_menu(session: Session) -> bool:
-    return session.game.screen_state == Screen.BOOT and session.game.scene == a.SCENE_LANGUAGE_MENU
+    return (
+        session.game.screen_state == Screen.BOOT
+        and session.game.scene == addresses.SCENE_LANGUAGE_MENU
+    )
 
 
 def select_language(session: Session, language: str = "english", timeout: float = 60.0) -> None:

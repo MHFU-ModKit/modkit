@@ -77,18 +77,18 @@ def test_selection_algebra(scene: MapScene):
     first = Selection.object(scene, (0, 1), 0)
     second = Selection.object(scene, (0, 1), 1)
     both = first.add(second)
-    assert both.n_vertices == 98 and both.parts[(0, 1)] == [0, 1] and both.straddling(scene) == 0
-    assert both.n_faces(scene) == 144 and both.describe() == "2 objects in group 1"
+    assert both.vertex_count == 98 and both.parts[(0, 1)] == [0, 1] and both.straddling(scene) == 0
+    assert both.face_count(scene) == 144 and both.describe() == "2 objects in group 1"
     back = both.toggle(scene, second)
-    assert back.n_vertices == 49 and back.parts[(0, 1)] == [0]
+    assert back.vertex_count == 49 and back.parts[(0, 1)] == [0]
     assert back.toggle(scene, first).empty
     group = Selection.group(scene, (0, 0))
-    assert group.kind == GROUP and group.n_vertices == 81
+    assert group.kind == GROUP and group.vertex_count == 81
     assert group.remove(scene, (0, 0), 0).empty
     face = Selection.face(scene, (0, 0), 0)
-    assert face.kind == FACE and face.n_vertices == 3 and face.straddling(scene) > 0
+    assert face.kind == FACE and face.vertex_count == 3 and face.straddling(scene) > 0
     two = face.add(Selection.face(scene, (0, 0), 1))
-    assert two.remove(scene, (0, 0), 1).n_vertices == 3
+    assert two.remove(scene, (0, 0), 1).vertex_count == 3
     assert Selection.from_pick(scene, OBJECT, (0, 1), 100).parts == {(0, 1): [1]}
     low, high = second.bounds(scene)
     assert np.allclose(high - low, (300, 0, 300), atol=1)
@@ -113,7 +113,7 @@ def test_session_preview_commit_undo(scene: MapScene):
     assert np.abs(after - apply(matrix, before)).max() < QUANTUM
     again = sel.refresh(scene)
     assert again.vertices[(0, 1)].tolist() == ids.tolist() and len(again.parts[(0, 1)]) == 1
-    assert sess.undo() == ops and sess.n_steps == 0 and not sess.ops
+    assert sess.undo() == ops and sess.step_count == 0 and not sess.ops
     assert np.allclose(scene.group(0, 1).positions[ids], before, atol=1e-3)
     assert sess.redo() == ops and len(sess.ops) == 1
     assert np.allclose(scene.group(0, 1).positions[ids], after)
@@ -157,7 +157,7 @@ def test_refused_step(scene: MapScene, tmp_path: Path):
 def test_add_remove_budget(scene: MapScene, tmp_path: Path):
     sess = EditSession(scene, base_dir=tmp_path)
     sel = Selection.object(scene, (0, 1), 1)
-    faces0 = scene.group(0, 1).n_faces
+    faces0 = scene.group(0, 1).face_count
     cap = sess.capacity((0, 1), sel)
     assert cap == 72 and sess.capacity((0, 1)) == 0
     centroid = sel.centroid(scene)
@@ -171,23 +171,23 @@ def test_add_remove_budget(scene: MapScene, tmp_path: Path):
     with pytest.raises(EditError, match="needs 80"):
         sess.add_mesh((0, 1), name, 80, sacrifice=sel)
     new = sess.add_mesh((0, 1), name, 12, sacrifice=sel, solid="box", colour=(1, 2, 3))
-    assert new.n_vertices == 24 and new.n_faces(scene) == 12
+    assert new.vertex_count == 24 and new.face_count(scene) == 12
     low, high = new.bounds(scene)
     assert np.allclose(high - low, (150, 150, 150), atol=2 * QUANTUM)
-    assert scene.group(0, 1).n_faces == faces0 - 72 + 12
+    assert scene.group(0, 1).face_count == faces0 - 72 + 12
     budget = sess.budget()
     assert budget["spent"] == 1 and budget["free"] <= cap - 12
-    assert sum(chunk.n_triangles - chunk.n_shipped for chunk in scene.collision) == 12
+    assert sum(chunk.triangle_count - chunk.shipped_count for chunk in scene.collision) == 12
     assert sess.ops[-1]["op"] == "pack" and sess.ops[-1]["prims"] == [6, 7, 8, 9, 10, 11]
     ops = sess.remove(new, solid=True)
     assert ops[0]["op"] == "clear" and ops[0]["solid"] and len(ops[0]["box"]) == 6
-    assert scene.group(0, 1).n_faces == faces0 - 72 and sess.budget()["free"] == cap
+    assert scene.group(0, 1).face_count == faces0 - 72 and sess.budget()["free"] == cap
     with pytest.raises(EditError, match="no whole primitive"):
         sess.remove(Selection.face(scene, (0, 0), 0))
     sess.undo()
     sess.undo()
-    assert scene.group(0, 1).n_faces == faces0 and not sess.ops
-    assert sum(chunk.n_triangles - chunk.n_shipped for chunk in scene.collision) == 0
+    assert scene.group(0, 1).face_count == faces0 and not sess.ops
+    assert sum(chunk.triangle_count - chunk.shipped_count for chunk in scene.collision) == 0
 
 
 def test_add_needs_a_folder(scene: MapScene):
@@ -230,10 +230,10 @@ def test_collision_ops(scene: MapScene):
     sess.collision_delete([(1, 3)])
     assert not scene.chunk(1).alive[3] and 3 not in scene.chunk(1).cells_of(3)
     sess.collision_box((100, 0, 100), (300, 200, 300), flags={"material": 3}, inflate=5)
-    assert sum(chunk.n_triangles - chunk.n_shipped for chunk in scene.collision) == 12
+    assert sum(chunk.triangle_count - chunk.shipped_count for chunk in scene.collision) == 12
     wall = [[100, 0, 1000], [100, 500, 1000], [600, 500, 1000]]
     sess.collision_add([wall], flags={"material": 10}, chunk=0)
-    added = scene.chunk(0).n_triangles - 1
+    added = scene.chunk(0).triangle_count - 1
     assert scene.chunk(0).klass[added] == CLIMB
     sess.collision_set(0, [added], verts=[[100, 0, 1000], [100, 600, 1000], [600, 600, 1000]])
     assert scene.chunk(0).verts[added][1][1] == 600 and scene.chunk(0).cells_of(added)
@@ -251,7 +251,7 @@ def test_collision_ops(scene: MapScene):
         sess.collision_add([])
     while sess.undo():
         pass
-    assert not sess.ops and scene.chunk(1).alive.all() and scene.chunk(0).n_triangles == 2
+    assert not sess.ops and scene.chunk(1).alive.all() and scene.chunk(0).triangle_count == 2
     assert sess.climb_warnings([(1, 0)]) and sess.climb_warnings([(0, 0), (0, 1)])
 
 
@@ -296,6 +296,6 @@ def test_pick_camp(camp: MapScene):
     g11 = camp.group(0, 11)
     assert int((g11.components == g11.components[g11.triangles[hit.face][0]]).sum()) == 169
     below = pick(camp, origin, direction, hidden=[(0, 11)])
-    assert below is not None and below.key != (0, 11) and below.t > hit.t
+    assert below is not None and below.key != (0, 11) and below.distance > hit.distance
     col = pick_collision(camp, origin, direction, chunks=[1])
     assert col is not None and col[0] == 1

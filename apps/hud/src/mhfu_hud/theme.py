@@ -21,8 +21,8 @@ Color = tuple[int, int, int]
 class Palette:
     """Palette: dark slate panels, warm amber accents."""
 
-    BG: Color = (10, 12, 16)
-    BG_QUEST: Color = (16, 18, 22)
+    BACKGROUND: Color = (10, 12, 16)
+    BACKGROUND_QUEST: Color = (16, 18, 22)
     PANEL: Color = (26, 30, 38)
     PANEL_HI: Color = (34, 39, 49)
     PANEL_BORDER: Color = (62, 70, 86)

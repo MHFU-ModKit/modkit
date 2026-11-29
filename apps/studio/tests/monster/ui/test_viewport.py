@@ -24,26 +24,26 @@ def click(
 
 def joint(workspace: MonsterWorkspace) -> tuple[int, float, float]:
     """The last joint on screen and where."""
-    assert workspace.vp is not None and workspace.vp.skeleton is not None
-    points, ok = project(workspace.vp.camera, workspace.vp.skeleton.positions, SIZE)
+    assert workspace.viewport is not None and workspace.viewport.skeleton is not None
+    points, ok = project(workspace.viewport.camera, workspace.viewport.skeleton.positions, SIZE)
     joint_index = int(np.flatnonzero(ok)[-1])
     return joint_index, float(points[joint_index][0]), float(points[joint_index][1])
 
 
 def test_click_picks_a_joint(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None
+    assert monster_workspace.viewport is not None
     joint_index, x, y = joint(monster_workspace)
     click(monster_workspace, x, y)
-    assert monster_workspace.vp.selected_joint == joint_index
+    assert monster_workspace.viewport.selected_joint == joint_index
     click(monster_workspace, x, y)
-    assert monster_workspace.vp.selected_joint is None, "a second click lets go"
+    assert monster_workspace.viewport.selected_joint is None, "a second click lets go"
 
 
 def test_drag_does_not_pick(workspace: MonsterWorkspace) -> None:
     joint_index, x, y = joint(workspace)
     click(workspace, x, y, end_point=(x + 30, y))
-    assert workspace.vp is not None and workspace.vp.selected_joint is None
+    assert workspace.viewport is not None and workspace.viewport.selected_joint is None
 
 
 def test_selected_joint_is_labelled(workspace: MonsterWorkspace) -> None:
@@ -63,12 +63,16 @@ def test_selected_joint_is_labelled(workspace: MonsterWorkspace) -> None:
 
 def test_joint_ids_label_every_joint(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
-    assert monster_workspace.vp is not None and monster_workspace.vp.skeleton is not None
+    assert (
+        monster_workspace.viewport is not None and monster_workspace.viewport.skeleton is not None
+    )
     monster_workspace.show_joint_ids = True
     monster_workspace.turn.shown = False
     recorder = Recorder(SIZE)
     monster_workspace.paint(recorder)
-    _, ok = project(monster_workspace.vp.camera, monster_workspace.vp.skeleton.positions, SIZE)
+    _, ok = project(
+        monster_workspace.viewport.camera, monster_workspace.viewport.skeleton.positions, SIZE
+    )
     assert recorder.texts() == [str(index) for index in np.flatnonzero(ok)]
     assert {call[3] for call in recorder.calls} == {Ink.TEXT}
 
@@ -76,14 +80,14 @@ def test_joint_ids_label_every_joint(workspace: MonsterWorkspace) -> None:
 def test_a_port_volume_wins_over_a_joint(workspace: MonsterWorkspace) -> None:
     monster_workspace = workspace
     sess, host = monster_workspace.part_session, monster_workspace.host_parts()
-    assert sess is not None and host is not None and monster_workspace.vp is not None
+    assert sess is not None and host is not None and monster_workspace.viewport is not None
     sess.adopt_volumes(host.spheres()[:2])
     monster_workspace.show_parts, monster_workspace.parts_source = True, "port"
     monster_workspace.sync()
-    overlay = monster_workspace.vp.hitboxes
+    overlay = monster_workspace.viewport.hitboxes
     assert overlay is not None
-    points, ok = project(monster_workspace.vp.camera, overlay.world_centres(), SIZE)
+    points, ok = project(monster_workspace.viewport.camera, overlay.world_centres(), SIZE)
     index = int(np.flatnonzero(ok)[0])
     click(monster_workspace, float(points[index][0]), float(points[index][1]))
     assert monster_workspace.selected_volume == overlay.index_of(overlay.shown()[index])
-    assert monster_workspace.vp.selected_joint is None
+    assert monster_workspace.viewport.selected_joint is None

@@ -15,7 +15,7 @@ from mhfu.em.intel import HitSphere, PartIntel
 from mhfu_port.manifest import Hurtbox
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from mhfu_studio.monster import validate as V
+from mhfu_studio.monster import validate
 from mhfu_studio.monster.render.hitboxes import PART_COLORS
 from mhfu_studio.monster.tools import HURT
 from mhfu_studio.monster.workspace import HOST, PORT
@@ -70,7 +70,7 @@ class PartsPanel(kit.Panel):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -80,7 +80,7 @@ class PartsPanel(kit.Panel):
         self.source = source_switch(
             workspace,
             "hurtboxes and damage grid",
-            lambda k: self._act("parts", lambda: self._source(k)),
+            lambda source: self._act("parts", lambda: self._source(source)),
         )
         self.draw = kit.check(
             "Show in view",
@@ -129,7 +129,7 @@ class PartsPanel(kit.Panel):
             placeholder="head",
         )
         self.part_name.returnPressed.connect(self._name_part)
-        self.part_name.textEdited.connect(lambda t: setattr(workspace, "part_name_buf", t))
+        self.part_name.textEdited.connect(lambda text: setattr(workspace, "part_name_buf", text))
         self.name_button = kit.button(
             "Name", tip="Names the picked part in your manifest", on=self._name_part
         )
@@ -185,17 +185,17 @@ class PartsPanel(kit.Panel):
             " lands. Not the damage row.",
             low=0,
             high=hitzone.PART_MASK,
-            on=lambda v: self._stage(part=v),
+            on=lambda value: self._stage(part=value),
         )
         self.row_box = kit.integer(
             tip="Which damage row's percentages this hurtbox takes (0 to 6). Not the part.",
             low=0,
             high=hitzone.MAX_ROW,
-            on=lambda v: self._stage(hitzone_row=v),
+            on=lambda value: self._stage(hitzone_row=value),
         )
         self.form = VolumeForm(
             self._stage,
-            lambda: None if workspace.vp is None else workspace.vp.selected_joint,
+            lambda: None if workspace.viewport is None else workspace.viewport.selected_joint,
             bone_tip="A joint of your port's skeleton. Pick a joint in the view to read it.",
             extra=[("Part", self.part_box), ("Damage row", self.row_box)],
         )
@@ -239,7 +239,9 @@ class PartsPanel(kit.Panel):
         self.states = kit.Segmented(
             [("0", "state 0")],
             tip="The monster's states: normal, enraged and so on, each with its own grid",
-            on=lambda k: self._act("grid state", lambda: setattr(workspace, "grid_state", int(k))),
+            on=lambda state: self._act(
+                "grid state", lambda: setattr(workspace, "grid_state", int(state))
+            ),
         )
         self.state_row = QWidget()
         self.state_lay = QVBoxLayout(self.state_row)
@@ -304,13 +306,13 @@ class PartsPanel(kit.Panel):
         self.body.addStretch(1)
         #: where a finding lands (`validate.FOCUS`)
         self.lands = {
-            V.PART_NAME: self.part_name,
-            V.HURT_PART: self.part_box,
-            V.HURT_JOINT: self.form.bone,
-            V.HURT_RADIUS: self.form.radius,
-            V.HURT_END: self.form.to,
-            V.HURTBOXES: self.vols,
-            V.GRID: self.grid,
+            validate.PART_NAME: self.part_name,
+            validate.HURT_PART: self.part_box,
+            validate.HURT_JOINT: self.form.bone,
+            validate.HURT_RADIUS: self.form.radius,
+            validate.HURT_END: self.form.far,
+            validate.HURTBOXES: self.vols,
+            validate.GRID: self.grid,
         }
 
     # ---- actions --------------------------------------------------------------------- #
@@ -322,68 +324,68 @@ class PartsPanel(kit.Panel):
         return self.studio.act(label, action)
 
     def _source(self, key: str) -> None:
-        self.ws.parts_source = key
-        self.ws.selected_volume = None  # an index into the other source's list
-        self.ws.sync_hitboxes()
+        self.workspace.parts_source = key
+        self.workspace.selected_volume = None  # an index into the other source's list
+        self.workspace.sync_hitboxes()
 
     def _show(self, enabled: bool) -> None:
-        self.ws.show_parts = enabled
-        self.ws.sync_hitboxes()
+        self.workspace.show_parts = enabled
+        self.workspace.sync_hitboxes()
 
     def _session(self) -> PartSession:
-        sess = self.ws.part_session
+        sess = self.workspace.part_session
         if sess is None:
             raise RuntimeError("no manifest to edit")
         return sess
 
     def _pick_part(self, part: object) -> None:
         if isinstance(part, int):
-            pick = None if self.ws.selected_part == part else part
-            self._act("pick part", lambda: self.ws.select_part(pick))
+            pick = None if self.workspace.selected_part == part else part
+            self._act("pick part", lambda: self.workspace.select_part(pick))
 
     def _name_part(self) -> None:
-        part, name = self.ws.selected_part, self.part_name.text()
+        part, name = self.workspace.selected_part, self.part_name.text()
 
         def run() -> None:
             sess = self._session()
             if part is not None:
-                self.ws.edit(f"part {part} = {name}", lambda: sess.name_part(part, name))
+                self.workspace.edit(f"part {part} = {name}", lambda: sess.name_part(part, name))
 
         self._act("name part", run)
 
     def _sever_below(self, pct: int) -> None:
-        part = self.ws.selected_part
+        part = self.workspace.selected_part
 
         def run() -> None:
             sess = self._session()
             if part is not None:
                 msg = f"part {part}: cut only below {pct}% HP" if pct else f"part {part}: any HP"
-                self.ws.edit(msg, lambda: sess.set_sever_below(part, pct))
+                self.workspace.edit(msg, lambda: sess.set_sever_below(part, pct))
 
         self._act("sever below", run)
 
     def _pick_volume(self, index: object) -> None:
         if isinstance(index, int):
-            pick = None if self.ws.selected_volume == index else index
-            self._act("pick volume", lambda: self.ws.select_volume(pick))
+            pick = None if self.workspace.selected_volume == index else index
+            self._act("pick volume", lambda: self.workspace.select_volume(pick))
 
     def _stage(self, **fields: Any) -> None:
-        index = self.ws.selected_volume
+        index = self.workspace.selected_volume
 
         if index is not None:
-            self._act("edit volume", lambda: self.ws.edit_volume(HURT, index, **fields))
+            self._act("edit volume", lambda: self.workspace.edit_volume(HURT, index, **fields))
 
     def _add(self) -> None:
         def run() -> None:
             sess = self._session()
             new = Hurtbox(bone=1, radius=150.0, part=1, hitzone_row=0, offset=[0.0, 0.0, 0.0])
-            if self.ws.edit("added a hurtbox", lambda: sess.add_volume(new)):
-                self.ws.select_volume(len(sess.volumes()) - 1)
+            if self.workspace.edit("added a hurtbox", lambda: sess.add_volume(new)):
+                self.workspace.select_volume(len(sess.volumes()) - 1)
 
         self._act("add volume", run)
 
     def _keep(self) -> None:
-        index = self.ws.selected_volume
+        index = self.workspace.selected_volume
 
         def run() -> None:
             sess = self._session()
@@ -391,85 +393,85 @@ class PartsPanel(kit.Panel):
                 return
             gone = len(sess.volumes()) - 1
             msg = f"kept hurtbox {index}, dropped {gone}: a hit lands there or nowhere"
-            if self.ws.edit(msg, lambda: sess.keep_only(index)):
-                self.ws.select_volume(0)
+            if self.workspace.edit(msg, lambda: sess.keep_only(index)):
+                self.workspace.select_volume(0)
 
         self._act("keep only", run)
 
     def _delete(self) -> None:
-        index = self.ws.selected_volume
+        index = self.workspace.selected_volume
 
         def run() -> None:
             sess = self._session()
-            if index is not None and self.ws.edit(
+            if index is not None and self.workspace.edit(
                 f"deleted hurtbox {index}", lambda: sess.remove_volume(index)
             ):
-                self.ws.select_volume(None)
+                self.workspace.select_volume(None)
 
         self._act("delete volume", run)
 
     def _copy(self) -> None:
-        index = self.ws.selected_volume
+        index = self.workspace.selected_volume
 
         def run() -> None:
             sess = self._session()
             if index is None:
                 return
             volume = sess.volumes()[index]
-            if self.ws.edit(f"hurtbox {index} duplicated", lambda: sess.add_volume(volume)):
-                self.ws.select_volume(len(sess.volumes()) - 1)
+            if self.workspace.edit(f"hurtbox {index} duplicated", lambda: sess.add_volume(volume)):
+                self.workspace.select_volume(len(sess.volumes()) - 1)
 
         self._act("duplicate volume", run)
 
     def _look(self) -> None:
-        self.ws.tools.frame(HURT, self.ws.selected_volume)
+        self.workspace.tools.frame(HURT, self.workspace.selected_volume)
 
     def _grid_edit(self, row: int, column: int, value: int) -> None:
-        state = self.ws.grid_state
+        state = self.workspace.grid_state
 
         def run() -> None:
             sess = self._session()
             name = sess.states()[state].name
             msg = f"{name} row {row} {hitzone.COLUMNS[column]} = {value}"
-            self.ws.edit(msg, lambda: sess.set_hitzone(state, row, column, value))
+            self.workspace.edit(msg, lambda: sess.set_hitzone(state, row, column, value))
 
         self._act("grid", run)
 
     def _max_row(self) -> None:
-        state, row = self.ws.grid_state, self.grid.currentRow()
+        state, row = self.workspace.grid_state, self.grid.currentRow()
 
         def run() -> None:
             sess = self._session()
             if row < 0:
-                self.ws.message = "pick a damage row in the grid first"
+                self.workspace.message = "pick a damage row in the grid first"
                 return
             name = sess.states()[state].name
             msg = f"{name} row {row}: cut, impact, shot = 255, the most a byte says"
-            self.ws.edit(msg, lambda: sess.fill_row(state, row, 255))
+            self.workspace.edit(msg, lambda: sess.fill_row(state, row, 255))
 
         self._act("max row", run)
 
     def _adopt_grid(self) -> None:
         def run() -> None:
-            sess, host = self._session(), self.ws.host_parts()
+            sess, host = self._session(), self.workspace.host_parts()
             if host is None:
                 return
             states = host.states
-            msg = f"copied the damage grid of {base_name(self.ws)} into yours"
-            if self.ws.edit(msg, lambda: sess.adopt_grid(states)):
+            msg = f"copied the damage grid of {base_name(self.workspace)} into yours"
+            if self.workspace.edit(msg, lambda: sess.adopt_grid(states)):
                 self._source(PORT)
 
         self._act("adopt grid", run)
 
     def _adopt_volumes(self) -> None:
         def run() -> None:
-            sess, host = self._session(), self.ws.host_parts()
+            sess, host = self._session(), self.workspace.host_parts()
             if host is None:
                 return
-            got = sess.adopt_volumes(host.spheres(), source=base_name(self.ws))
-            self.ws.parts_source = PORT
-            self.ws.sync()
-            self.ws.message = got.describe()
+            got = sess.adopt_volumes(host.spheres(), source=base_name(self.workspace))
+            self.workspace.parts_source = PORT
+            self.workspace.sync()
+            self.workspace.message = got.describe()
 
         self._act("adopt volumes", run)
 
@@ -477,7 +479,7 @@ class PartsPanel(kit.Panel):
 
     def volumes_now(self) -> Sequence[Vol]:
         """Whichever source the panel shows."""
-        workspace = self.ws
+        workspace = self.workspace
         if workspace.parts_source == PORT:
             sess = workspace.part_session
             return [] if sess is None else sess.volumes()
@@ -485,7 +487,7 @@ class PartsPanel(kit.Panel):
         return [] if host is None else host.spheres()
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         self.pages.show_page(workspace.scene is not None)
         if workspace.scene is None:
             return
@@ -539,8 +541,8 @@ class PartsPanel(kit.Panel):
     def _parts(
         self, vols: Sequence[Vol], host: PartIntel | None, sess: PartSession | None, missing: bool
     ) -> None:
-        workspace = self.ws
-        bone_count = 0 if workspace.scene is None else workspace.scene.rig.n
+        workspace = self.workspace
+        bone_count = 0 if workspace.scene is None else workspace.scene.rig.joint_count
         real = [volume for volume in vols if not volume.is_marker]
         markers = "" if len(real) == len(vols) else f", +{len(vols) - len(real)} marker(s)"
         self.summary.setText(
@@ -552,7 +554,7 @@ class PartsPanel(kit.Panel):
             if host.active is not None:
                 species_text = ",".join(map(str, host.active.species)) or "?"
                 prov = (
-                    f"The hurtbox set species {species_text} walks: 0x{host.active.va:08X}"
+                    f"The hurtbox set species {species_text} walks: 0x{host.active.address:08X}"
                     f" ({host.capacity} records). The overlay holds {len(host.hurtboxes)}; the"
                     " rest are other species ids'."
                 )
@@ -617,7 +619,7 @@ class PartsPanel(kit.Panel):
             kit.put(self.sever, sess.sever_below(part) or 0)
 
     def _volumes(self, sess: PartSession | None, port: bool) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         vols = [] if sess is None else sess.volumes()
         editing = port and sess is not None
         self.vols_box.setVisible(sess is not None)
@@ -676,7 +678,7 @@ class PartsPanel(kit.Panel):
         picked = pick is not None and 0 <= pick < len(vols)
         if picked and pick is not None:
             self.vols.select_data(pick)
-            bone_count = 0 if workspace.scene is None else workspace.scene.rig.n
+            bone_count = 0 if workspace.scene is None else workspace.scene.rig.joint_count
             volume = vols[pick]
             self.form.show_volume(f"Hurtbox {pick}", volume, bone_count)
             kit.put(self.part_box, volume.part or 0)
@@ -692,7 +694,7 @@ class PartsPanel(kit.Panel):
         self.form_box.setVisible(picked)
 
     def _grid(self, host: PartIntel | None, sess: PartSession | None) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         own = [] if sess is None else sess.states()
         states: Sequence[Any] = own if own else (host.states if host is not None else ())
         editable = bool(own)
@@ -718,8 +720,8 @@ class PartsPanel(kit.Panel):
                 self.states = kit.Segmented(
                     [(str(index), name) for index, name in enumerate(names)],
                     tip="The monster's states: normal, enraged and so on, each with its own grid",
-                    on=lambda k: self._act(
-                        "grid state", lambda: setattr(workspace, "grid_state", int(k))
+                    on=lambda state: self._act(
+                        "grid state", lambda: setattr(workspace, "grid_state", int(state))
                     ),
                 )
                 self.state_lay.addWidget(self.states)
@@ -749,7 +751,7 @@ class PartsPanel(kit.Panel):
 
     def row_owner(self, row: int) -> str:
         """Which named parts read this grid row: what makes the grid legible."""
-        sess = self.ws.part_session
+        sess = self.workspace.part_session
         if sess is None:
             return ""
         names: list[str] = []

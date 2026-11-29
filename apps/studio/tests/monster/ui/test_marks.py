@@ -12,7 +12,7 @@ import pytest
 from mhfu_port import behaviour as model
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.manifest import Manifest, Move
-from mhfu_studio.monster import rule_game as rg
+from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.panels import triggers
 from mhfu_studio.monster.panels.behaviour import BehaviourPanel
 from mhfu_studio.monster.panels.node_graph import GLOW_MUTED
@@ -108,7 +108,7 @@ def poll(qtbot: Any, panel: BehaviourPanel, clock: list[float], until: Callable[
 
 def watch(qtbot: Any, panel: BehaviourPanel, clock: list[float]) -> None:
     QTest.mouseClick(panel.watch, LEFT, NONE)
-    poll(qtbot, panel, clock, lambda: panel.ws.fires is not None)
+    poll(qtbot, panel, clock, lambda: panel.workspace.fires is not None)
 
 
 def scope(qtbot: Any, panel: BehaviourPanel, key: str) -> None:
@@ -130,14 +130,22 @@ def test_the_toggle_starts_a_poll_once_a_second_while_the_tab_is_shown(
     qtbot: Any, panel: BehaviourPanel, clock: list[float]
 ) -> None:
     QTest.mouseClick(panel.watch, LEFT, NONE)
-    assert panel.ws.watch.on and panel.ticker.isActive() and panel.ticker.interval() == 1000
-    assert panel.live.text() == rg.READING
+    assert (
+        panel.workspace.watch.enabled
+        and panel.ticker.isActive()
+        and panel.ticker.interval() == 1000
+    )
+    assert panel.live.text() == rule_game.READING
     panel.hide()
     assert not panel.ticker.isActive()
     panel.show()
     assert panel.ticker.isActive()
     QTest.mouseClick(panel.watch, LEFT, NONE)
-    assert not panel.ws.watch.on and not panel.ticker.isActive() and panel.live.text() == ""
+    assert (
+        not panel.workspace.watch.enabled
+        and not panel.ticker.isActive()
+        and panel.live.text() == ""
+    )
 
 
 def test_a_tab_hidden_polls_nothing(
@@ -161,7 +169,7 @@ def test_it_reads_at_most_once_a_second_whatever_the_ticks(
         clock[0] += 0.1
         panel._tick()
         qtbot.wait(5)
-    qtbot.waitUntil(lambda: panel.ws.fires is not None, timeout=3000)
+    qtbot.waitUntil(lambda: panel.workspace.fires is not None, timeout=3000)
     assert len(game.calls) <= 5 and game.calls[0] is None
     assert set(game.calls[1:]) <= {CFG}
 
@@ -201,9 +209,9 @@ def test_a_long_title_is_cut_before_its_mark_never_through_it(
     def note(manifest: Manifest) -> None:
         manifest.behaviour.blocks["b4"].label = "a note that goes on and on and on " * 6
 
-    panel.ws.doc.edit(note)  # type: ignore[union-attr]
-    panel.ws.refresh()
-    game.rules = model.compile(panel.ws.manifest)  # type: ignore[arg-type]
+    panel.workspace.doc.edit(note)  # type: ignore[union-attr]
+    panel.workspace.refresh()
+    game.rules = model.compile(panel.workspace.manifest)  # type: ignore[arg-type]
     game.fired = [0, 0, 12, 0, 0, 0]
     watch(qtbot, panel, clock)
     scope(qtbot, panel, "on_flinch")
@@ -235,12 +243,12 @@ def test_a_rule_that_just_fired_is_outlined_for_a_moment(
     watch(qtbot, panel, clock)
     assert panel.view._glows == []
     game.fired = [0, 0, 0, 0, 2, 0]
-    poll(qtbot, panel, clock, lambda: panel.ws.watch.lit() == frozenset({5}))
+    poll(qtbot, panel, clock, lambda: panel.workspace.watch.lit() == frozenset({5}))
     assert len(panel.view._glows) == 1 and panel.glow.isActive()
     rect = panel.view.frame_rects()["frame:5"]
     assert panel.view._glows[0].rect() == rect
     assert panel.view._glows[0].pen().color() == theme.accent()
-    clock[0] += rg.FLASH + 0.1
+    clock[0] += rule_game.FLASH + 0.1
     panel._marks()
     assert panel.view._glows == []
 
@@ -251,7 +259,7 @@ def test_counts_that_fall_are_taken_and_say_since_when(
     game.fired = [5, 5, 5, 5, 5, 5]
     watch(qtbot, panel, clock)
     game.fired, game.ticks = [0, 1, 0, 0, 0, 0], 12
-    poll(qtbot, panel, clock, lambda: panel.ws.fires == {1: 0, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0})
+    poll(qtbot, panel, clock, lambda: panel.workspace.fires == {1: 0, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0})
     assert panel.live.text() == "watching · since AI tick 12"
     assert panel.view._glows == [] and titles(panel)[1].endswith(" · 1×")
 
@@ -265,11 +273,11 @@ def test_a_game_running_other_rules_shows_no_marks_and_says_so(
     def edit(manifest: Manifest) -> None:
         manifest.behaviour.blocks["b2"].params["frames"] = 31
 
-    panel.ws.doc.edit(edit)  # type: ignore[union-attr]
-    panel.ws.refresh()
+    panel.workspace.doc.edit(edit)  # type: ignore[union-attr]
+    panel.workspace.refresh()
     panel.sync()
-    poll(qtbot, panel, clock, lambda: panel.ws.watch.status == rg.OTHER_BUILD)
-    assert panel.ws.fires is None and panel.live.text() == rg.OTHER_BUILD
+    poll(qtbot, panel, clock, lambda: panel.workspace.watch.status == rule_game.OTHER_BUILD)
+    assert panel.workspace.fires is None and panel.live.text() == rule_game.OTHER_BUILD
     assert panel.live.level == "warning"
     assert all("×" not in title for title in titles(panel))
     assert panel.outline.item_of("on_flinch").data(triggers.FIRED) == ""
@@ -278,17 +286,21 @@ def test_a_game_running_other_rules_shows_no_marks_and_says_so(
 def test_no_game_running_is_said_and_nothing_is_read(
     qtbot: Any, panel: BehaviourPanel, game: FakeGame, clock: list[float]
 ) -> None:
-    panel.ws.game_running = lambda: False
+    panel.workspace.game_running = lambda: False
     QTest.mouseClick(panel.watch, LEFT, NONE)
     clock[0] += 1.0
     panel._tick()
-    assert panel.live.text() == rg.NO_GAME and panel.live.level == "warning" and game.calls == []
+    assert (
+        panel.live.text() == rule_game.NO_GAME
+        and panel.live.level == "warning"
+        and game.calls == []
+    )
 
 
 def test_the_canvas_has_no_frames_to_mark_but_still_says_how_it_goes(
     qtbot: Any, panel: BehaviourPanel, game: FakeGame, clock: list[float]
 ) -> None:
-    panel.ws.all_view = "canvas"
+    panel.workspace.all_view = "canvas"
     panel.sync()
     game.fired = [1, 2, 3, 4, 5, 6]
     watch(qtbot, panel, clock)

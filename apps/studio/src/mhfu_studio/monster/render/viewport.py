@@ -35,7 +35,7 @@ BACKGROUND: RGBA = (0.102, 0.110, 0.129, 1.0)
 
 def scene_bounds(scene: Scene) -> Bounds:
     """The bind extent: the geometry, or the joints when there is none."""
-    parts = [Bounds.from_points(group.positions) for group in scene.groups if group.n_vertices]
+    parts = [Bounds.from_points(group.positions) for group in scene.groups if group.vertex_count]
     return Bounds.union(*parts) if parts else Bounds.from_points(scene.rig.bind_joints)
 
 
@@ -107,7 +107,9 @@ class Actor:
         old = getattr(self, which)
         if old is not None:
             old.release()
-        overlay = HitboxOverlay(self.ctx, vols, self.scene.rig.n, palette) if vols else None
+        overlay = (
+            HitboxOverlay(self.ctx, vols, self.scene.rig.joint_count, palette) if vols else None
+        )
         setattr(self, which, overlay)
         if overlay is not None:
             self.repose()
@@ -151,7 +153,7 @@ class Reference(Actor):
     @property
     def bounds(self) -> Bounds:
         base_bounds = super().bounds
-        return Bounds(base_bounds.lo + self.offset, base_bounds.hi + self.offset)
+        return Bounds(base_bounds.low + self.offset, base_bounds.high + self.offset)
 
     def model(self) -> Mat:
         matrix = np.eye(4)
@@ -246,7 +248,7 @@ class MonsterViewport(Viewport):
         self.bind_bounds = self.actor.bind_bounds
         self._ground.fit(self.bind_bounds)
         self._axes.set(*axes_geometry(self.bind_bounds.radius * 0.6))
-        pts = [group.positions for group in scene.groups if group.n_vertices]
+        pts = [group.positions for group in scene.groups if group.vertex_count]
         cloud = np.concatenate(pts) if pts else scene.rig.bind_joints
         self._points.set(*point_cloud_geometry(cloud))
         if posed:
@@ -477,15 +479,15 @@ class MonsterViewport(Viewport):
 
 
 class _xray:
-    """Depth testing off inside, when `on`."""
+    """Depth testing off inside, when `enabled`."""
 
     def __init__(self, ctx: moderngl.Context, enabled: bool) -> None:
-        self.ctx, self.on = ctx, enabled
+        self.ctx, self.enabled = ctx, enabled
 
     def __enter__(self) -> None:
-        if self.on:
+        if self.enabled:
             self.ctx.disable(self.ctx.DEPTH_TEST)
 
     def __exit__(self, *exc: object) -> None:
-        if self.on:
+        if self.enabled:
             self.ctx.enable(self.ctx.DEPTH_TEST)

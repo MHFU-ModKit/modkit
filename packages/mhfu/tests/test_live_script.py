@@ -6,14 +6,14 @@ import struct
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import script
 from mhfu.memory import Image, Space
 from mhfu.views import layout
 
-E = a.ENTITY
+E = addresses.ENTITY
 SIZE = 0x800
-HEADER = a.USER_RAM + 0x9000
+HEADER = addresses.USER_RAM + 0x9000
 
 
 class Counting(Space):
@@ -45,14 +45,14 @@ def entity(**fields: Any) -> bytes:
 
 
 def entity_address(index: int) -> int:
-    return a.USER_RAM + 0x10000 * (index + 1)
+    return addresses.USER_RAM + 0x10000 * (index + 1)
 
 
 def memory(*entities: bytes) -> Counting:
     """The entity registry (slot 1 on) and an image per entity at `at(k)`."""
     slots = [entity_address(index) for index in range(len(entities))]
     registry = struct.pack("<21I", 0, *slots, *[0] * (20 - len(slots)))
-    images = [Image(registry, int(a.ENTITY_REGISTRY))]
+    images = [Image(registry, int(addresses.ENTITY_REGISTRY))]
     return Counting(
         images + [Image(raw, entity_address(index)) for index, raw in enumerate(entities)]
     )
@@ -64,16 +64,21 @@ FIELDS: dict[str, Any] = dict(
     SCRIPT_PENDING=0x12,
     SCRIPT_CONTEXT=0x20,
     SCRIPT_HEADER=HEADER,
-    SCRIPT_PCS=(a.USER_RAM + 0x100, a.USER_RAM + 0x200, a.USER_RAM + 0x300, a.USER_RAM + 0x400),
-    SCRIPT_INT_08=a.USER_RAM + 0x508,
-    SCRIPT_INT_02=a.USER_RAM + 0x502,
-    SCRIPT_INT_04=a.USER_RAM + 0x504,
-    SCRIPT_CALL_RETURN=a.USER_RAM + 0x601,
-    SCRIPT_RET_RETURN=a.USER_RAM + 0x602,
-    SCRIPT_ROUTE=a.USER_RAM + 0x603,
-    SCRIPT_DEEP_RETURN=a.USER_RAM + 0x604,
-    SCRIPT_LOOP_RETURN=a.USER_RAM + 0x605,
-    SCRIPT_SPOT_RETURN=a.USER_RAM + 0x606,
+    SCRIPT_PCS=(
+        addresses.USER_RAM + 0x100,
+        addresses.USER_RAM + 0x200,
+        addresses.USER_RAM + 0x300,
+        addresses.USER_RAM + 0x400,
+    ),
+    SCRIPT_INT_08=addresses.USER_RAM + 0x508,
+    SCRIPT_INT_02=addresses.USER_RAM + 0x502,
+    SCRIPT_INT_04=addresses.USER_RAM + 0x504,
+    SCRIPT_CALL_RETURN=addresses.USER_RAM + 0x601,
+    SCRIPT_RET_RETURN=addresses.USER_RAM + 0x602,
+    SCRIPT_ROUTE=addresses.USER_RAM + 0x603,
+    SCRIPT_DEEP_RETURN=addresses.USER_RAM + 0x604,
+    SCRIPT_LOOP_RETURN=addresses.USER_RAM + 0x605,
+    SCRIPT_SPOT_RETURN=addresses.USER_RAM + 0x606,
     SCRIPT_BASE=3,
     SCRIPT_WAIT=-5,
     MAIN_STATE=1,
@@ -94,14 +99,18 @@ def test_one_request_reads_every_field() -> None:
         0x12,
         1,
         -5,
-        {0x08: a.USER_RAM + 0x508, 0x02: a.USER_RAM + 0x502, 0x04: a.USER_RAM + 0x504},
-        a.USER_RAM + 0x601,
-        a.USER_RAM + 0x602,
-        a.USER_RAM + 0x603,
-        a.USER_RAM + 0x604,
-        a.USER_RAM + 0x605,
+        {
+            0x08: addresses.USER_RAM + 0x508,
+            0x02: addresses.USER_RAM + 0x502,
+            0x04: addresses.USER_RAM + 0x504,
+        },
+        addresses.USER_RAM + 0x601,
+        addresses.USER_RAM + 0x602,
+        addresses.USER_RAM + 0x603,
+        addresses.USER_RAM + 0x604,
+        addresses.USER_RAM + 0x605,
         3,
-        a.USER_RAM + 0x606,
+        addresses.USER_RAM + 0x606,
         1,
         4,
     )

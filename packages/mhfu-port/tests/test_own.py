@@ -70,7 +70,7 @@ class Fake:
         self.armed = arms or {}
         self.lengths, self.step = LENGTHS, p3hits.STEP_FRAMES
         self.plans = {plan.pair: plan for plan in plans}
-        self.ms = SimpleNamespace(pairs={pair: pair for pair in self.plans})
+        self.moveset = SimpleNamespace(pairs={pair: pair for pair in self.plans})
         self.hosts, self.active = hosts, active
         self.hits = SimpleNamespace(records=[])
         self.table = None  # no spare records to hand out
@@ -91,10 +91,10 @@ class Fake:
         return SimpleNamespace(unknown_01=self.active, power=50)
 
 
-def derive(plan: Plan, spare: Sequence[int] = (), **kw):
+def derive(plan: Plan, spare: Sequence[int] = (), **kwargs):
     port_manifest = manifest.loads(TEXT)
     found: list = []
-    fake = Fake(plan, **kw)
+    fake = Fake(plan, **kwargs)
     derivation = own.Derivation(
         port_manifest, fake, lambda: fake, found.append, spare=lambda: list(spare)
     )  # type: ignore[arg-type]
@@ -107,8 +107,8 @@ def step(clip: int, hits=(), turns=(), ended="clip", ticks=10, start=0.0, stop=N
     return Step(clip, 4, start, ended, ticks, tuple(hits), tuple(turns), stop)
 
 
-def plan(*steps: Step, **kw) -> Plan:
-    return Plan((7, 13), steps, ((0, 0),), True, **kw)
+def plan(*steps: Step, **kwargs) -> Plan:
+    return Plan((7, 13), steps, ((0, 0),), True, **kwargs)
 
 
 def codes(found) -> list[str]:
@@ -615,10 +615,10 @@ def arm(low: int, high: int, *steps: Step, pair: Pair = (7, 13), to: Pair = (0, 
     return p3hits.Arm(((low, high),), hand(pair, *steps, to=to))
 
 
-def two_arms(*first: Step, pair: Pair = (7, 13), then: Sequence[Step] = (), **kw) -> dict:
+def two_arms(*first: Step, pair: Pair = (7, 13), then: Sequence[Step] = (), **kwargs) -> dict:
     """Arms of `pair`, left and right: the first's steps, then the others'."""
-    left = arm(0, 127, *first, pair=pair, to=kw.get("left", (0, 0)))
-    right = arm(128, 255, *(then or first), pair=pair, to=kw.get("right", (0, 0)))
+    left = arm(0, 127, *first, pair=pair, to=kwargs.get("left", (0, 0)))
+    right = arm(128, 255, *(then or first), pair=pair, to=kwargs.get("right", (0, 0)))
     return {pair: (left, right)}
 
 
@@ -974,7 +974,7 @@ def test_brute_rush_and_leap(derived):
 
 
 def host_table(data):
-    return hitbox.primary_table(hitbox.tables(data.fu.overlay(em_overlay(75))))
+    return hitbox.primary_table(hitbox.tables(data.mhfu.overlay(em_overlay(75))))
 
 
 def test_brute_hind_feet_get_a_spare_record(derived, data):
@@ -1052,7 +1052,7 @@ def zinogre(pairs: list[tuple[int, int]]) -> manifest.Manifest:
 
 def test_zinogre_derives_without_an_error(data):
     walk = p3hits.Walk.from_monster(data.p3rd, 40, data.p3rd.read(manifest.Source(model=5339).anim))
-    keys = [key for key, pair_plan in walk.ms.pairs.items() if pair_plan.attacks][:8]
+    keys = [key for key, pair_plan in walk.moveset.pairs.items() if pair_plan.attacks][:8]
     port_manifest, found = own.expand(zinogre(keys), data)
     assert not [finding for finding in found if finding.level == "error"]
     manifest.check(port_manifest)

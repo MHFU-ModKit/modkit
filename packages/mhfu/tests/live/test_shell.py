@@ -5,22 +5,21 @@ import io
 import time
 
 import pytest
-from mhfu import addresses as a
-from mhfu import hitbox, hitzone
+from mhfu import addresses, hitbox, hitzone
 from mhfu.cli import main
 from mhfu.entries import ACTION_INPUT_BASE
 from mhfu.live import Session, shell_anim
 from mhfu.live import shell as shell_module
 from mhfu.live.shell import FREEZE_BITS, Shell
 
-MON = a.RAM.start + 0x90_0000  # entities, hurtbox set and grids inside the fake's memory
+MON = addresses.RAM.start + 0x90_0000  # entities, hurtbox set and grids inside the fake's memory
 MON2 = MON + 0x1_0000
-SET = a.RAM.start + 0xA0_0000
-GRIDS = a.RAM.start + 0xA1_0000
-ACTIONS = a.RAM.start + 0xA2_0000
-E = a.ENTITY
-BRIDGE = a.CLI_BRIDGE_BLOCK
-B = a.CLI_BRIDGE
+SET = addresses.RAM.start + 0xA0_0000
+GRIDS = addresses.RAM.start + 0xA1_0000
+ACTIONS = addresses.RAM.start + 0xA2_0000
+E = addresses.ENTITY
+BRIDGE = addresses.CLI_BRIDGE_BLOCK
+B = addresses.CLI_BRIDGE
 
 
 @pytest.fixture
@@ -44,8 +43,8 @@ def until(done, seconds: float = 3.0) -> None:
         time.sleep(0.01)
 
 
-def monster(fake, base=MON, slot=1, species=0x4B, health=900, vtable=a.TIGREX_VTABLE):
-    fake.poke("I", a.ENTITY_REGISTRY + 4 * slot, base)
+def monster(fake, base=MON, slot=1, species=0x4B, health=900, vtable=addresses.TIGREX_VTABLE):
+    fake.poke("I", addresses.ENTITY_REGISTRY + 4 * slot, base)
     fake.poke("I", base + E.VTABLE, vtable)
     fake.poke("B", base + E.SPECIES, species)
     fake.poke("H", base + E.HP, health)
@@ -71,8 +70,8 @@ def test_complete(live_shell):
 
 def test_player(live_shell, fake):
     assert run(live_shell, "get player hp").startswith("! no player entity")
-    player_address = a.PLAYER_ENTITY
-    fake.poke("I", player_address + E.VTABLE, a.PLAYER_ENTITY_VTABLE)
+    player_address = addresses.PLAYER_ENTITY
+    fake.poke("I", player_address + E.VTABLE, addresses.PLAYER_ENTITY_VTABLE)
     fake.poke("H", player_address + E.HP, 55)
     fake.poke("H", player_address + E.HP_CAP, 100)
     fake.poke("H", player_address + E.MAX_HP, 150)
@@ -83,18 +82,22 @@ def test_player(live_shell, fake):
     assert fake.peek("3f", player_address + E.POSITION) == (1.0, 2.5, -3.0)
     assert run(live_shell, "get player pos") == "pos (1.0, 2.5, -3.0)"
     run(live_shell, "set player stamina 120")
-    assert fake.peek("H", a.PLAYER_STAMINA) == fake.peek("H", a.PLAYER_STAMINA_HEAP) == (120,)
+    assert (
+        fake.peek("H", addresses.PLAYER_STAMINA)
+        == fake.peek("H", addresses.PLAYER_STAMINA_HEAP)
+        == (120,)
+    )
     assert run(live_shell, "get player stamina") == "stamina 120"
 
 
 def test_timer_and_sys(live_shell, fake):
     run(live_shell, "set timer 90")
-    timer_address = a.QUEST_SINGLETON + a.QUEST.TIMER
-    assert fake.peek("I", timer_address) == fake.peek("I", a.QUEST_TIMER_MIRROR) == (2700,)
+    timer_address = addresses.QUEST_SINGLETON + addresses.QUEST.TIMER
+    assert fake.peek("I", timer_address) == fake.peek("I", addresses.QUEST_TIMER_MIRROR) == (2700,)
     assert run(live_shell, "get timer") == "quest timer 01:30 (2700 frames)"
-    fake.poke("B", a.SCREEN_STATE, 17)
-    fake.poke("I", a.SCENE_OBJECT, a.SCENE_QUEST)
-    fake.poke("H", a.AREA_INDEX, 100)
+    fake.poke("B", addresses.SCREEN_STATE, 17)
+    fake.poke("I", addresses.SCENE_OBJECT, addresses.SCENE_QUEST)
+    fake.poke("H", addresses.AREA_INDEX, 100)
     assert run(live_shell, "sys screen") == "screen 17 (IN_AREA), scene SCENE_QUEST"
     assert run(live_shell, "sys section") == "area 100, sub-area 0"
     monster(fake)
@@ -105,21 +108,27 @@ def test_timer_and_sys(live_shell, fake):
 
 def test_paint(live_shell, fake):
     assert run(live_shell, "paint on").startswith("map paint on")
-    until(lambda: fake.peek("B", a.MAP_PAINT) == (0xFF,))
+    until(lambda: fake.peek("B", addresses.MAP_PAINT) == (0xFF,))
     run(live_shell, "paint off")
-    assert fake.peek("B", a.MAP_PAINT) == (0,) and not live_shell.tasks
+    assert fake.peek("B", addresses.MAP_PAINT) == (0,) and not live_shell.tasks
 
 
 def test_monsters(live_shell, fake):
     assert run(live_shell, "ls mon") == "(no monsters loaded)"
     monster(fake)
-    monster(fake, MON2, slot=3, species=0x46, health=100, vtable=a.POPO_VTABLE)
+    monster(fake, MON2, slot=3, species=0x46, health=100, vtable=addresses.POPO_VTABLE)
     rows = run(live_shell, "ls mon").splitlines()
     assert rows[0].split() == ["slot", "entity", "species", "name", "hp", "size", "pos"]
     assert rows[2].split()[2:5] == ["0x4B", "Tigrex", "900"]
     assert rows[3].split()[2:5] == ["0x46", "Popo", "100"]
-    fake.poke("I", a.QUEST_SINGLETON + a.QUEST.TARGETS + a.QUEST_TARGET.EM_ID, 0x4B)
-    fake.poke("H", a.QUEST_SINGLETON + a.QUEST.TARGETS + a.QUEST_TARGET.COUNT, 1)
+    fake.poke(
+        "I",
+        addresses.QUEST_SINGLETON + addresses.QUEST.TARGETS + addresses.QUEST_TARGET.EM_ID,
+        0x4B,
+    )
+    fake.poke(
+        "H", addresses.QUEST_SINGLETON + addresses.QUEST.TARGETS + addresses.QUEST_TARGET.COUNT, 1
+    )
     assert len(run(live_shell, "ls bigmon").splitlines()) == 3
     assert run(live_shell, "get mon 1 species") == "species = 0x4B Tigrex"
     assert "pos = (1.0, 2.0, 3.0)" in run(live_shell, "get mon 1")
@@ -136,7 +145,9 @@ def test_monsters(live_shell, fake):
 
 def test_aggro(live_shell, fake):
     monster(fake)
-    sight = a.SPECIES_TABLE + 0x4B * a.SPECIES.stride + a.SPECIES.SIGHT_RADIUS
+    sight = (
+        addresses.SPECIES_TABLE + 0x4B * addresses.SPECIES.stride + addresses.SPECIES.SIGHT_RADIUS
+    )
     fake.poke("f", sight, 1500.0)
     run(live_shell, "mon aggro 1 off")
     assert fake.peek("f", sight) == fake.peek("f", MON + E.ENGAGE) == (0.0,)
@@ -249,7 +260,7 @@ def test_sweep(live_shell, lua, tmp_path):
 
 
 def test_watch_and_py(live_shell, fake, monkeypatch):
-    fake.poke("H", a.AREA_INDEX, 7)
+    fake.poke("H", addresses.AREA_INDEX, 7)
     out = run(live_shell, "watch -n 2 -i 0 sys section").splitlines()
     assert out == [
         "watch [1/2] sys section",
@@ -258,7 +269,9 @@ def test_watch_and_py(live_shell, fake, monkeypatch):
         "area 7, sub-area 0",
     ]
     seen = {}
-    monkeypatch.setattr(shell_module.code, "interact", lambda **kw: seen.update(kw["local"]))
+    monkeypatch.setattr(
+        shell_module.code, "interact", lambda **kwargs: seen.update(kwargs["local"])
+    )
     run(live_shell, "py")
     assert {"s", "game", "player", "monsters", "a", "run"} <= seen.keys()
 
@@ -277,16 +290,16 @@ def test_connect(live_shell, fake):
 
 
 def hurtboxes(fake, species=0x4B):
-    row = a.SPECIES_TABLE + species * a.SPECIES.stride
-    fake.poke("I", row + a.SPECIES.HURTBOX_SET, SET)
+    row = addresses.SPECIES_TABLE + species * addresses.SPECIES.stride
+    fake.poke("I", row + addresses.SPECIES.HURTBOX_SET, SET)
     for index in range(3):
         address = SET + index * hitzone.STRIDE
         fake.poke("4H", address, index + 1, index % 2, index, index)
-        fake.poke("f", address + a.HIT_VOLUME.RADIUS, 50.0)
+        fake.poke("f", address + addresses.HIT_VOLUME.RADIUS, 50.0)
     fake.poke("4H", SET + 3 * hitzone.STRIDE, *[hitzone.SENTINEL_BONE] * 4)
-    grid = a.HITZONE_GRID.size
+    grid = addresses.HITZONE_GRID.size
     table = GRIDS + 2 * grid
-    fake.poke("I", row + a.SPECIES.HITZONE_STATES, table)
+    fake.poke("I", row + addresses.SPECIES.HITZONE_STATES, table)
     fake.poke("2I", table, GRIDS, GRIDS + grid)
     fake.poke("B", GRIDS + grid + 3, 45)  # state 1, row 0, shot
 
@@ -298,7 +311,7 @@ def test_hitzone(live_shell, fake):
     out = run(live_shell, "hitzone show 1").splitlines()
     assert out[0] == f"mon 1 Tigrex: 3 hurtboxes at 0x{SET:08X}"
     assert out[3].split()[:3] == ["0", "1", "sphere"] and out[4].split()[2] == "capsule"
-    assert out[-10] == f"hitzone state 1 at 0x{GRIDS + a.HITZONE_GRID.size:08X}, current:"
+    assert out[-10] == f"hitzone state 1 at 0x{GRIDS + addresses.HITZONE_GRID.size:08X}, current:"
     assert out[-7].split()[:5] == ["0", "0", "0", "0", "45"]
     run(live_shell, "hitzone setvol 1 1 9 75.5")
     volume = hitzone.HitVolume(live_shell.mem, SET + hitzone.STRIDE)
@@ -307,7 +320,7 @@ def test_hitzone(live_shell, fake):
     run(live_shell, "hitzone setwk 1 0 6 ice 150")
     assert fake.peek("B", GRIDS + 6 * hitzone.GRID_COLS + 8) == (150,)
     run(live_shell, "hitzone setwk 1 1 2 0 10")
-    assert fake.peek("B", GRIDS + a.HITZONE_GRID.size + 2 * hitzone.GRID_COLS) == (10,)
+    assert fake.peek("B", GRIDS + addresses.HITZONE_GRID.size + 2 * hitzone.GRID_COLS) == (10,)
     assert "percent 0..255" in run(live_shell, "hitzone setwk 1 0 7 0 10")
 
 
@@ -328,11 +341,11 @@ def test_hitbox(live_shell, fake, game):
         out[0] == f"mon 1 Tigrex: {len(table.attacks)} attacks at 0x{table.records:08X} (em75.ovl)"
     )
     run(live_shell, "hitbox set 1 1 power 99")
-    assert fake.peek("B", table.records + hitbox.RECORD + a.ATTACK_RECORD.POWER) == (99,)
+    assert fake.peek("B", table.records + hitbox.RECORD + addresses.ATTACK_RECORD.POWER) == (99,)
     one = run(live_shell, "hitbox show 1 1").splitlines()
     assert "power 99" in one[0] and len(one) == 3 + len(table.volume_for(1).volumes)
     run(live_shell, "hitbox setvol 1 1 0 5 12.5")
-    volume = hitzone.HitVolume(live_shell.mem, table.volume_for(1).va)
+    volume = hitzone.HitVolume(live_shell.mem, table.volume_for(1).address)
     assert (volume.bone, volume.radius) == (5, 12.5)
     monster(fake, MON2, slot=2, species=76)  # a subspecies em75.ovl serves
     assert run(live_shell, "hitbox show 2").splitlines()[0].endswith("(em75.ovl)")
@@ -348,7 +361,7 @@ def test_cli(fake, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(shell_module, "HISTORY", tmp_path / "history")
     monkeypatch.setattr(Session, "attach", lambda port, host: attach(fake.port, timeout=5))
     monkeypatch.setattr("sys.stdin", io.StringIO("sys section\nquit\n"))
-    fake.poke("H", a.AREA_INDEX, 3)
+    fake.poke("H", addresses.AREA_INDEX, 3)
     assert main(["shell"]) == 0
     assert "area 3, sub-area 0" in capsys.readouterr().out
 

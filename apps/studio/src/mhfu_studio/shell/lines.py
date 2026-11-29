@@ -94,7 +94,7 @@ def axes_geometry(length: float, origin: Sequence[float] = (0.0, 0.0, 0.0)) -> G
 
 def bounds_geometry(bounds: Bounds, rgba: Sequence[float] = BOX_COLOR) -> Geometry:
     """The twelve edges of a box."""
-    (min_x, min_y, min_z), (max_x, max_y, max_z) = bounds.lo, bounds.hi
+    (min_x, min_y, min_z), (max_x, max_y, max_z) = bounds.low, bounds.high
     corners = np.array(
         [[x, y, z] for x in (min_x, max_x) for y in (min_y, max_y) for z in (min_z, max_z)]
     )

@@ -206,52 +206,54 @@ class _Shape:
 class _Arm(_Shape):
     """An arrow (translate) or a stick with a box end (scale)."""
 
-    a: Vec
-    b: Vec
+    start: Vec
+    end: Vec
     box: bool
 
-    def dist(self, p: Vec) -> float:
-        return _poly_dist(p, np.array([self.a, self.b]), closed=False)
+    def dist(self, point: Vec) -> float:
+        return _poly_dist(point, np.array([self.start, self.end]), closed=False)
 
-    def draw(self, o: Overlay, ink: Ink) -> None:
+    def draw(self, overlay: Overlay, ink: Ink) -> None:
         if self.box:
-            o.line(_point(self.a), _point(self.b), ink, WIDTH)
-            o.rect(_point(self.b - BOX_PX), _point(self.b + BOX_PX), fill=ink)
+            overlay.line(_point(self.start), _point(self.end), ink, WIDTH)
+            overlay.rect(_point(self.end - BOX_PX), _point(self.end + BOX_PX), fill=ink)
             return
-        unit = (self.b - self.a) / max(float(np.linalg.norm(self.b - self.a)), 1e-9)
+        unit = (self.end - self.start) / max(float(np.linalg.norm(self.end - self.start)), 1e-9)
         normal = np.array([-unit[1], unit[0]])
-        base = self.b - unit * HEAD[0]
-        o.line(_point(self.a), _point(base), ink, WIDTH)
-        o.polygon(_pts(np.array([self.b, base + normal * HEAD[1], base - normal * HEAD[1]])), ink)
+        base = self.end - unit * HEAD[0]
+        overlay.line(_point(self.start), _point(base), ink, WIDTH)
+        overlay.polygon(
+            _pts(np.array([self.end, base + normal * HEAD[1], base - normal * HEAD[1]])), ink
+        )
 
 
 @dataclass(frozen=True, eq=False)
 class _Quad(_Shape):
     pts: Mat
 
-    def dist(self, p: Vec) -> float:
-        return 0.0 if _inside(p, self.pts) else _poly_dist(p, self.pts, closed=True)
+    def dist(self, point: Vec) -> float:
+        return 0.0 if _inside(point, self.pts) else _poly_dist(point, self.pts, closed=True)
 
-    def draw(self, o: Overlay, ink: Ink) -> None:
-        o.polygon(_pts(self.pts), ink)
+    def draw(self, overlay: Overlay, ink: Ink) -> None:
+        overlay.polygon(_pts(self.pts), ink)
 
 
 @dataclass(frozen=True, eq=False)
 class _Center(_Shape):
     """A circle (translate) or a box (scale) on the pivot."""
 
-    c: Vec
+    center: Vec
     box: bool
 
-    def dist(self, p: Vec) -> float:
-        delta = np.abs(p - self.c)
+    def dist(self, point: Vec) -> float:
+        delta = np.abs(point - self.center)
         return max(0.0, float(delta.max() if self.box else np.linalg.norm(delta)) - CENTER_PX)
 
-    def draw(self, o: Overlay, ink: Ink) -> None:
+    def draw(self, overlay: Overlay, ink: Ink) -> None:
         if self.box:
-            o.rect(_point(self.c - CENTER_PX), _point(self.c + CENTER_PX), fill=ink)
+            overlay.rect(_point(self.center - CENTER_PX), _point(self.center + CENTER_PX), fill=ink)
         else:
-            o.circle(_point(self.c), CENTER_PX, color=ink, width=WIDTH)
+            overlay.circle(_point(self.center), CENTER_PX, color=ink, width=WIDTH)
 
 
 @dataclass(frozen=True, eq=False)
@@ -262,29 +264,29 @@ class _Ring(_Shape):
     back: Mat
     back_width: float
 
-    def dist(self, p: Vec) -> float:
-        back = _poly_dist(p, self.back, closed=False) + BACK_PENALTY
-        return min(_poly_dist(p, self.front, closed=False), back)
+    def dist(self, point: Vec) -> float:
+        back = _poly_dist(point, self.back, closed=False) + BACK_PENALTY
+        return min(_poly_dist(point, self.front, closed=False), back)
 
-    def under(self, o: Overlay, ink: Ink) -> None:
-        o.polyline(_pts(self.back), ink, self.back_width)
+    def under(self, overlay: Overlay, ink: Ink) -> None:
+        overlay.polyline(_pts(self.back), ink, self.back_width)
 
-    def draw(self, o: Overlay, ink: Ink) -> None:
-        o.polyline(_pts(self.front), ink, WIDTH)
+    def draw(self, overlay: Overlay, ink: Ink) -> None:
+        overlay.polyline(_pts(self.front), ink, WIDTH)
 
 
 @dataclass(frozen=True, eq=False)
 class _Circle(_Shape):
     """The view ring, a circle on screen."""
 
-    c: Vec
-    r: float
+    center: Vec
+    radius: float
 
-    def dist(self, p: Vec) -> float:
-        return abs(float(np.linalg.norm(p - self.c)) - self.r)
+    def dist(self, point: Vec) -> float:
+        return abs(float(np.linalg.norm(point - self.center)) - self.radius)
 
-    def draw(self, o: Overlay, ink: Ink) -> None:
-        o.circle(_point(self.c), self.r, color=ink, width=WIDTH)
+    def draw(self, overlay: Overlay, ink: Ink) -> None:
+        overlay.circle(_point(self.center), self.radius, color=ink, width=WIDTH)
 
 
 @dataclass(frozen=True, eq=False)
@@ -419,7 +421,7 @@ class _Move(_Drag):
             assert axis is not None
             self.dirs = self.axes[[axis]]
             self.normal: Vec | None = None
-            self.t0 = along(self.pivot, self.dirs[0], *ray) or 0.0
+            self.start_distance = along(self.pivot, self.dirs[0], *ray) or 0.0
             return
         if handle.part == "plane":
             assert axis is not None
@@ -427,15 +429,15 @@ class _Move(_Drag):
         else:
             self.normal, self.dirs = cam.forward.copy(), self.axes
         hit0 = ray_plane(*ray, self.pivot, self.normal)
-        self.p0 = self.pivot if hit0 is None else hit0
+        self.start_point = self.pivot if hit0 is None else hit0
 
     def pose(self, ray: Ray, pos: tuple[float, float], snap: float | None) -> Mat:
         if self.normal is None:
             distance = along(self.pivot, self.dirs[0], *ray)
-            raw = None if distance is None else self.dirs[0] * (distance - self.t0)
+            raw = None if distance is None else self.dirs[0] * (distance - self.start_distance)
         else:
             hit_point = ray_plane(*ray, self.pivot, self.normal)
-            raw = None if hit_point is None else hit_point - self.p0
+            raw = None if hit_point is None else hit_point - self.start_point
         if raw is not None:
             self.steps = np.array(
                 [snapped(float(direction @ raw), snap) for direction in self.dirs]
@@ -512,19 +514,19 @@ class _Grow(_Drag):
         super().__init__(handle, start, lay)
         axis = handle.axis
         self.dir = None if axis is None else self.axes[axis]
-        self.t0 = 0.0 if self.dir is None else along(self.pivot, self.dir, *ray) or 0.0
-        self.x0 = pos[0]
+        self.start_distance = 0.0 if self.dir is None else along(self.pivot, self.dir, *ray) or 0.0
+        self.start_x = pos[0]
         self.raw = 1.0
         self.factor = 1.0
 
     def pose(self, ray: Ray, pos: tuple[float, float], snap: float | None) -> Mat:
         direction = self.dir
         if direction is None:
-            self.raw = 1.0 + (pos[0] - self.x0) / ARM_PX
+            self.raw = 1.0 + (pos[0] - self.start_x) / ARM_PX
         else:
             distance = along(self.pivot, direction, *ray)
-            if distance is not None and abs(self.t0) > 1e-12:
-                self.raw = distance / self.t0
+            if distance is not None and abs(self.start_distance) > 1e-12:
+                self.raw = distance / self.start_distance
         new_factor = self.factor = max(1.0 + snapped(self.raw - 1.0, snap), MIN_SCALE)
         lin = (
             new_factor * np.eye(3)

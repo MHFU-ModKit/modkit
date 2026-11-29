@@ -70,7 +70,9 @@ def test_layers_change_pixels(gl_context: Any, scene: MapScene, synth: Any):
         assert changed(base, viewport.target.read()) > 0.01
         viewport.mesh.hide_group((0, 0), False)
         for group in scene.terrain:
-            viewport.mesh.highlight(group.key, range(group.n_vertices), HL_SELECTED, replace=False)
+            viewport.mesh.highlight(
+                group.key, range(group.vertex_count), HL_SELECTED, replace=False
+            )
         viewport.draw()
         assert changed(base, viewport.target.read()) > 0.01
         viewport.mesh.clear_highlight()
@@ -138,7 +140,7 @@ def golden_shots(scene: MapScene, arrivals: Any, ctx: Any = None) -> Shots:
             layers=layers,
             size=SIZE,
             ctx=ctx,
-            label=lambda v, name=name: f"{v}_{name}",
+            label=lambda view, name=name: f"{view}_{name}",
         )
         images |= alone.images
     return Shots(images, shots.renderer, shots.clear)
@@ -198,7 +200,7 @@ def test_shipped_golden(gl_context: Any, shipped: Extracted, stage: int):
         arrivals=Atlas(shipped).arrivals(stage),
         size=SIZE,
         ctx=gl_context,
-        label=lambda v: f"st{stage:03d}_{v}",
+        label=lambda view: f"st{stage:03d}_{view}",
     )
     assert coverage(next(iter(shots.images.values())), shots.clear) > 0.5
     assert matches(shots, GOLDEN / f"st{stage:03d}.json") == []

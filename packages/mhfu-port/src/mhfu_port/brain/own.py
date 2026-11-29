@@ -105,7 +105,7 @@ class Matcher:
         assert port_manifest.brain is not None
         self.hits, self.brain = hits, port_manifest.brain
         species = port_manifest.port.host_species
-        self.table = hitbox.primary_table(hitbox.tables(data.fu.overlay(em_overlay(species))))
+        self.table = hitbox.primary_table(hitbox.tables(data.mhfu.overlay(em_overlay(species))))
         donor_source, host_source = (
             build.donor(port_manifest, data),
             build.host(port_manifest, data),
@@ -177,12 +177,12 @@ class Matcher:
             start = self.bind[joint] + np.asarray(volume.offset)
             end = start
             if volume.shape == "capsule":
-                end = self.bind[joint] + np.asarray(volume.to)
+                end = self.bind[joint] + np.asarray(volume.far)
             elif (
                 volume.shape == "capsule2"
                 and (second_joint := self.binding.joint_of.get(volume.bone2)) is not None
             ):
-                end = self.bind[second_joint] + np.asarray(volume.to)
+                end = self.bind[second_joint] + np.asarray(volume.far)
             out.append((start, end, volume.radius))
         return out
 
@@ -261,7 +261,7 @@ class Derivation:
         pairs: Sequence[Pair] = (),
         spare: Callable[[], list[int]] = list,
     ) -> None:
-        self.m, self.walk, self.matcher, self.say, self.spare = (
+        self.manifest, self.walk, self.matcher, self.say, self.spare = (
             port_manifest,
             walk,
             matcher,
@@ -288,7 +288,7 @@ class Derivation:
         self.say(Finding(level, code, text, None, self.item))
 
     def _plan(self, pair: Pair) -> Plan | None:
-        donor = self.walk.ms.pairs.get(pair)
+        donor = self.walk.moveset.pairs.get(pair)
         if donor is None:
             return None
         if pair not in self._plans:
@@ -308,7 +308,7 @@ class Derivation:
             return
         arms: tuple[Arm, ...] = (Arm(((0, 255),), plan),)
         if pair not in self._handed():
-            donor = self.walk.ms.pairs[pair]
+            donor = self.walk.moveset.pairs[pair]
             arms = self.walk.arms(donor, plan)
         if len(arms) > 1:
             self._pick(pair, head, arms)
@@ -325,11 +325,11 @@ class Derivation:
         names = [head, *(f"{head}_{step_number}" for step_number in range(2, len(plan.steps) + 1))]
         made = []
         for step_number, step in enumerate(plan.steps):
-            if names[step_number] in self.m.moves:
+            if names[step_number] in self.manifest.moves:
                 continue
             self.item = names[step_number]
             after = names[step_number + 1] if step_number + 1 < len(names) else None
-            self.m.moves[names[step_number]] = self._move(step, after, variant)
+            self.manifest.moves[names[step_number]] = self._move(step, after, variant)
             made.append(names[step_number])
         self.made += made
         return names[-1] if names[-1] in made else None
@@ -337,7 +337,7 @@ class Derivation:
     def _pick(self, pair: Pair, head: str, arms: Sequence[Arm]) -> None:
         """A picker `head` over a variant per arm. Each variant hands over as any chain does,
         unless the pair's list names the move after it: that is the combo the splice enters."""
-        brain = self.m.brain
+        brain = self.manifest.brain
         listed = brain is not None and len(brain.targets(pair)) > 1
         picks = []
         for arm_index, arm in enumerate(arms):
@@ -351,7 +351,7 @@ class Derivation:
                 self._follow(pair, arm.plan, last)
             picks += [(low, high, name) for low, high in arm.arcs]
         self.pair, self.item = pair, head
-        self.m.moves[head] = Move(pick=sorted(picks), label=f"MHP3rd {pair[0]},{pair[1]}")
+        self.manifest.moves[head] = Move(pick=sorted(picks), label=f"MHP3rd {pair[0]},{pair[1]}")
         self.made.append(head)
 
     def _follow(self, pair: Pair, plan: Plan, last: str) -> None:
@@ -362,18 +362,18 @@ class Derivation:
             return
         name, text = hand.name, hand.text
         if name is not None:
-            target = self.m.moves.get(name)
+            target = self.manifest.moves.get(name)
             if target is not None and not target.own:
                 text = f"{self._lead(plan)}: moves.{name} is no own move"
             elif target is not None and target.picker:
                 text = f"{self._lead(plan)}: moves.{name} picks by the target's bearing"
-            elif last in sequence.chain(self.m, name):
+            elif last in sequence.chain(self.manifest, name):
                 text = f"{self._lead(plan)}: following it would close a ring"
         if name is None or text:
             self.pair, self.item = pair, own_name(pair)
             self.find("info", "P3_OWN_NEXT", text)
             return
-        self.m.moves[last].after = name
+        self.manifest.moves[last].after = name
         if hand.make is not None:
             self._handed().add(hand.make)
             self.run(hand.make)
@@ -393,7 +393,7 @@ class Derivation:
             return Hand(text=f"it hands over to one of pairs {ends}, as the run goes: not followed")
         lead = self._lead(plan)
         (target,) = over
-        brain = self.m.brain
+        brain = self.manifest.brain
         plays = [] if brain is None else brain.targets(target)
         if plays and not (len(plays) == 1 and isinstance(plays[0], str)):
             what = f"host pair {plays[0][0]},{plays[0][1]}" if len(plays) == 1 else "several moves"
@@ -489,13 +489,13 @@ class Derivation:
             self.find("warning", "P3_OWN_PARTIAL", "the walk gave up before the handler ended")
 
     def _clip(self, cid: int) -> str:
-        held = layout.holder(self.m, cid)
+        held = layout.holder(self.manifest, cid)
         if held is not None:
             return held
         name = f"p3_{cid}"
-        while name in self.m.clips:
+        while name in self.manifest.clips:
             name += "_"
-        self.m.clips[name] = Clip(source=cid)
+        self.manifest.clips[name] = Clip(source=cid)
         return name
 
     def _move(self, step: Step, after: str | None, variant: bool = False) -> Move:
@@ -573,7 +573,7 @@ class Derivation:
             )
             return None
         lift = list(step.lift)
-        for name, clip in self.m.clips.items():
+        for name, clip in self.manifest.clips.items():
             if (clip.source, clip.start, clip.frames, clip.lift) == (
                 step.clip,
                 start,
@@ -581,7 +581,7 @@ class Derivation:
                 lift,
             ):
                 return name
-        taken = {clip.slot for clip in self.m.clips.values() if clip.lift is not None}
+        taken = {clip.slot for clip in self.manifest.clips.values() if clip.lift is not None}
         free = [entry for entry in self.spare() if entry not in taken]
         if not free:
             self.find(
@@ -591,9 +591,9 @@ class Derivation:
             )
             return None
         name = f"p3_{step.clip}_air"
-        while name in self.m.clips:
+        while name in self.manifest.clips:
             name += "_"
-        self.m.clips[name] = Clip(
+        self.manifest.clips[name] = Clip(
             slot=free[0], source=step.clip, start=start, frames=last_frame, lift=lift
         )
         peak = max(lift, key=abs)
@@ -715,7 +715,7 @@ class Derivation:
         if self._spares is None:
             matcher = self.matcher()
             self._spares = Spares(
-                self.m,
+                self.manifest,
                 matcher.hits,
                 matcher.table,
                 matcher.binding.joint_of,
@@ -756,7 +756,7 @@ class Derivation:
             return self._spread(step, walls, off, played)
         if not step.turns:
             return Steer(walls=walls)
-        turn = max(step.turns, key=lambda t: t.window[1] - t.window[0])
+        turn = max(step.turns, key=lambda candidate: candidate.window[1] - candidate.window[0])
         if len(step.turns) > 1:
             self.find(
                 "info",
@@ -776,7 +776,7 @@ class Derivation:
     def _spread(self, step: Step, walls: bool, off: int, played: tuple[int, int]) -> Steer:
         """The turn of a fixed total across a window: the longest of the step's, if it has more
         than one."""
-        spread = max(step.spreads, key=lambda s: s.window[1] - s.window[0])
+        spread = max(step.spreads, key=lambda candidate: candidate.window[1] - candidate.window[0])
         if len(step.spreads) > 1:
             self.find("info", "P3_OWN_MOTION", f"{len(step.spreads)} fixed turns: kept the longest")
         if step.turns:

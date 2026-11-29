@@ -80,8 +80,8 @@ def test_added_geometry(
     obj.vertex_groups["j01"].add([4], 1.0, "REPLACE")
     out = export(bpy, tmp_path / "out.bin")
     back = Model.from_bytes(out, "back")
-    assert [group.n_vertices for group in back.groups] == [3, 5, 4]
-    assert [group.n_faces for group in back.groups] == [1, 3, 2]
+    assert [group.vertex_count for group in back.groups] == [3, 5, 4]
+    assert [group.face_count for group in back.groups] == [1, 3, 2]
     assert back.groups[1].positions[4] == pytest.approx((20.0, 120.0, 0.0), abs=STEP)
     pmo = Pac.from_bytes(out).entries[1]
     meshes, groups = (int.from_bytes(pmo[offset : offset + 4], "little") for offset in (0x20, 0x24))
@@ -95,7 +95,7 @@ def test_seam(bpy: ModuleType, load: Callable[..., Any], source: Path, tmp_path:
     mesh = group(owner, 2).data
     mesh.uv_layers["UV"].data[mesh.polygons[1].loop_start].uv = (0.25, 0.25)  # vertex 2
     back = Model.from_bytes(export(bpy, tmp_path / "out.bin"), "back").groups[2]
-    assert (back.n_vertices, back.n_faces) == (5, 2) and back.uvs is not None
+    assert (back.vertex_count, back.face_count) == (5, 2) and back.uvs is not None
     selected = np.flatnonzero(np.abs(back.positions - (10.0, 120.0, 0.0)).max(axis=1) < STEP)
     assert {tuple(back.uvs[vertex]) for vertex in selected} == {(0.0, 1.0), (0.25, 0.75)}
 

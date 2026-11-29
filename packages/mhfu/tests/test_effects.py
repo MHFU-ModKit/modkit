@@ -2,8 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
-from mhfu import addresses as a
-from mhfu import files
+from mhfu import addresses, files
 from mhfu.em import effects
 from mhfu.memory import Image
 from mhfu.mips import Code
@@ -31,23 +30,23 @@ def test_spawns():
         asm.NOP,
         asm.li("a1", 90),  # frame
         asm.li("a3", 60),
-        asm.jal(a.EFFECT_SPAWN_FRAMED),  # 7
+        asm.jal(addresses.EFFECT_SPAWN_FRAMED),  # 7
         asm.addu("t0", "zero", "zero"),  # bone 0, in the delay slot
         asm.lw("a1", 0, "s0"),
-        asm.jal(a.EFFECT_SPAWN_AT),  # 10 a computed id
+        asm.jal(addresses.EFFECT_SPAWN_AT),  # 10 a computed id
         asm.li("a2", 3),
         asm.RET,
         asm.NOP,
         *[asm.NOP] * 6,
         PROLOGUE,  # 20 the wrapper
-        asm.jal(a.EFFECT_SPAWN),
+        asm.jal(addresses.EFFECT_SPAWN),
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
     assert effects.wrappers(code) == [word_address(20)]
     local, framed, positional, inner = effects.spawns(code)
-    assert (local.via, local.id, local.bone, local.fn) == ("local", 12, 12, word_address(0))
+    assert (local.via, local.id, local.bone, local.function) == ("local", 12, 12, word_address(0))
     assert (framed.via, framed.id, framed.bone, framed.frame) == ("framed", 60, 0, 90)
     assert (positional.via, positional.id, positional.bone, positional.frame) == (
         "positional",
@@ -55,21 +54,25 @@ def test_spawns():
         3,
         None,
     )
-    assert (inner.via, inner.fn) == ("biased", word_address(20))
+    assert (inner.via, inner.function) == ("biased", word_address(20))
     census = effects.census({7: [local, framed, positional], 75: [local]})
     assert census == {12: {7: 1, 75: 1}, 60: {7: 1}}
 
 
 def test_long_caller_is_no_wrapper():
     code = build(
-        PROLOGUE, asm.jal(a.EFFECT_SPAWN), *[asm.NOP] * effects.WRAPPER_SIZE, asm.RET, asm.NOP
+        PROLOGUE,
+        asm.jal(addresses.EFFECT_SPAWN),
+        *[asm.NOP] * effects.WRAPPER_SIZE,
+        asm.RET,
+        asm.NOP,
     )
     assert effects.wrappers(code) == []
 
 
 def test_bias():
     def spawn_address(index):
-        return word_address(index, a.EFFECT_SPAWN)
+        return word_address(index, addresses.EFFECT_SPAWN)
 
     code = build(
         PROLOGUE,
@@ -84,7 +87,7 @@ def test_bias():
         asm.addiu("s0", "s0", 100),  # 9
         asm.RET,
         asm.NOP,
-        base=a.EFFECT_SPAWN,
+        base=addresses.EFFECT_SPAWN,
     )
     assert effects.bias(code) == {80: 30, 13: 100}
 

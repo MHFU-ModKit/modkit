@@ -25,22 +25,18 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from .. import addresses as a
-from .. import files
-from .. import hitbox as hb
-from .. import hitzone as hz
+from .. import addresses, files, hitbox, hitzone
 from ..entries import ACTION_INPUT_BASE
 from ..files import Extracted
 from ..memory import Space
 from ..mips import Code
 from ..overlay import Overlay
-from . import abi, phases
+from . import abi, events, phases
 from . import attacks as atk
-from . import census as cs
-from . import chain as ch
-from . import effects as fx
-from . import events as ev
-from . import moveset as mv
+from . import census as em_census
+from . import chain as em_chain
+from . import effects as em_effects
+from . import moveset as em_moveset
 
 SCHEMA = "mhfu.species_intel/1"
 EFFECT_CALL_DEPTH = 2
@@ -78,7 +74,7 @@ def reachable(graph: dict[int, set[int]], function_start: int, depth: int) -> se
     return seen
 
 
-def effect(spawn: fx.Spawn, include_function: bool = True) -> Doc:
+def effect(spawn: em_effects.Spawn, include_function: bool = True) -> Doc:
     out: Doc = {
         "id": spawn.id,
         "bone": spawn.bone,
@@ -87,7 +83,7 @@ def effect(spawn: fx.Spawn, include_function: bool = True) -> Doc:
         "via": spawn.via,
     }
     if include_function:
-        out["fn"] = hex32(spawn.fn)
+        out["fn"] = hex32(spawn.function)
     return out
 
 
@@ -96,7 +92,7 @@ class Credit:
     """An overlay's effect and attack spawn sites, credited to handlers as they are asked for."""
 
     code: Code
-    effects: list[fx.Spawn]
+    effects: list[em_effects.Spawn]
     attacks: list[atk.Site]
     credited: set[int] = field(default_factory=set)
     """Effect sites some handler reaches."""
@@ -106,7 +102,7 @@ class Credit:
     def from_code(cls, code: Code) -> Credit:
         """The spawn sites of `code`."""
         spawn_info = atk.spawner(code)
-        return cls(code, fx.spawns(code), [] if spawn_info is None else spawn_info.sites)
+        return cls(code, em_effects.spawns(code), [] if spawn_info is None else spawn_info.sites)
 
     @cached_property
     def graph(self) -> dict[int, set[int]]:
@@ -120,17 +116,19 @@ class Credit:
         fns = self._reach(handler)
         out = []
         for site in self.effects:
-            if site.fn in fns and site.id is not None:
+            if site.function in fns and site.id is not None:
                 self.credited.add(site.site)
                 out.append(effect(site))
-        return sorted(out, key=lambda e: (e["id"], _key(e["bone"]), _key(e["frame"])))
+        return sorted(
+            out, key=lambda record: (record["id"], _key(record["bone"]), _key(record["frame"]))
+        )
 
     def attacks_of(self, handler: int) -> tuple[list[int], int, int]:
         """(literal attack ids, sites, sites with a computed id) the handler can reach."""
         fns = self._reach(handler)
         ids, sites, computed = set(), 0, 0
         for site in self.attacks:
-            if site.fn in fns:
+            if site.function in fns:
                 sites += 1
                 self.attacks_credited.add(site.site)
                 if site.id is None:
@@ -141,10 +139,10 @@ class Credit:
 
     def unattributed(self) -> list[Doc]:
         """Literal effect sites no handler asked for so far, by function."""
-        by_fn: dict[int, list[fx.Spawn]] = defaultdict(list)
+        by_fn: dict[int, list[em_effects.Spawn]] = defaultdict(list)
         for site in self.effects:
             if site.id is not None and site.site not in self.credited:
-                by_fn[site.fn].append(site)
+                by_fn[site.function].append(site)
         return [
             {
                 "fn": hex32(function_start),
@@ -165,12 +163,12 @@ def _round(values: tuple[float, ...]) -> list[float]:
     return [round(value, DIGITS) for value in values]
 
 
-def _volume(volume: hz.HitVolume, hurtbox: bool) -> Doc:
+def _volume(volume: hitzone.HitVolume, hurtbox: bool) -> Doc:
     """A hurtbox record, or an attack volume's (whose row and part only matter to a round
     trip, and whose bone may be a marker)."""
     out: Doc = {"bone": volume.bone, "shape": "capsule" if volume.capsule else "sphere"}
     if hurtbox:
-        out |= {"hitzone_row": volume.row, "part": volume.part & hz.PART_MASK}
+        out |= {"hitzone_row": volume.row, "part": volume.part & hitzone.PART_MASK}
     out |= {"radius": round(volume.radius, DIGITS), "a": _round(volume.offset)}
     if volume.capsule:
         out["b"] = _round(volume.far)
@@ -185,11 +183,11 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
     """The overlay's hit-volume sets and the species' hitzone grid, static; a grid write changes
     the damage in game, a hit-volume edit is unverified in game."""
     mem = Space([game_task, ovl])
-    sets = hz.find_sets(ovl)
-    own = hz.own_set(mem, ovl, species)
-    if own is not None and own.va not in {volume_set.va for volume_set in sets}:
+    sets = hitzone.find_sets(ovl)
+    own = hitzone.own_set(mem, ovl, species)
+    if own is not None and own.address not in {volume_set.address for volume_set in sets}:
         sets.append(own)  # the row names it; the shape search can miss it
-    owners = hz.species_sets(mem, ovl)
+    owners = hitzone.species_sets(mem, ovl)
     out: Doc = {
         "present": True,
         "source": "mhfu.hitzone",
@@ -197,7 +195,7 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
         "hit-volume edit is unverified in game.",
         "sets": [
             {
-                "va": hex32(volume_set.va),
+                "va": hex32(volume_set.address),
                 "kind": volume_set.kind,
                 "count": len(volume_set.volumes),
                 "bones": volume_set.bones,
@@ -206,26 +204,28 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
                 "species": [
                     species
                     for address, species in sorted(owners.items())
-                    if address == volume_set.va
+                    if address == volume_set.address
                 ],
                 "spheres": [_volume(volume, hurtbox=True) for volume in volume_set.volumes],
             }
-            for volume_set in sorted(sets, key=lambda volume_set: volume_set.va)
-            if volume_set.kind != hz.UNKNOWN
+            for volume_set in sorted(sets, key=lambda volume_set: volume_set.address)
+            if volume_set.kind != hitzone.UNKNOWN
         ],
-        "unclassified_runs": sum(volume_set.kind == hz.UNKNOWN for volume_set in sets),
-        "active_set": None if own is None else hex32(own.va),
+        "unclassified_runs": sum(volume_set.kind == hitzone.UNKNOWN for volume_set in sets),
+        "active_set": None if own is None else hex32(own.address),
         "active_capacity": None if own is None else len(own.volumes),
         "sphere_table_field": hex32(
-            a.SPECIES_TABLE + species * a.SPECIES.stride + a.SPECIES.HURTBOX_SET
+            addresses.SPECIES_TABLE
+            + species * addresses.SPECIES.stride
+            + addresses.SPECIES.HURTBOX_SET
         ),
     }
-    grid = hz.species_hitzones(mem, species)
+    grid = hitzone.species_hitzones(mem, species)
     if grid is None:
         out["grid"] = {
             "present": False,
             "reason": f"species {species} has no hitzone state table at "
-            f"row+0x{a.SPECIES.HITZONE_STATES:X}",
+            f"row+0x{addresses.SPECIES.HITZONE_STATES:X}",
         }
         return out
     out["grid"] = {
@@ -233,9 +233,9 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
         "file": task_file,
         "species_row": hex32(grid.row),
         "state_table": hex32(grid.states_va),
-        "columns": list(hz.COLUMNS),
-        "column_provenance": dict(hz.COLUMN_PROVENANCE),
-        "element_bits": {name: f"0x{bits:X}" for name, bits in hz.ELEMENT_BITS.items()},
+        "columns": list(hitzone.COLUMNS),
+        "column_provenance": dict(hitzone.COLUMN_PROVENANCE),
+        "element_bits": {name: f"0x{bits:X}" for name, bits in hitzone.ELEMENT_BITS.items()},
         "states": [
             {"va": hex32(state.base), "rows": [list(row) for row in state.rows]}
             for state in grid.states
@@ -249,21 +249,21 @@ def parts(game_task: Overlay, ovl: Overlay, species: int, task_file: str) -> Doc
 # --- where he hits you ---
 
 RECORD_FIELDS = {
-    "power": a.ATTACK_RECORD.POWER,
-    "volume": a.ATTACK_RECORD.VOLUME_SET,
-    "element": a.ATTACK_RECORD.ELEMENT,
-    "u16_0c": a.ATTACK_RECORD.HALF_0C,
-    "unknown_01": a.ATTACK_RECORD.UNKNOWN_01,
-    "kind": a.ATTACK_RECORD.KIND,
-    "flags": a.ATTACK_RECORD.FAMILY,
-    "angle": a.ATTACK_RECORD.ANGLE,
-    "tag": a.ATTACK_RECORD.TAG,
-    "value_14": a.ATTACK_RECORD.VALUE_14,
+    "power": addresses.ATTACK_RECORD.POWER,
+    "volume": addresses.ATTACK_RECORD.VOLUME_SET,
+    "element": addresses.ATTACK_RECORD.ELEMENT,
+    "u16_0c": addresses.ATTACK_RECORD.HALF_0C,
+    "unknown_01": addresses.ATTACK_RECORD.UNKNOWN_01,
+    "kind": addresses.ATTACK_RECORD.KIND,
+    "flags": addresses.ATTACK_RECORD.FAMILY,
+    "angle": addresses.ATTACK_RECORD.ANGLE,
+    "tag": addresses.ATTACK_RECORD.TAG,
+    "value_14": addresses.ATTACK_RECORD.VALUE_14,
 }
 """The attack record's JSON keys and the fields they hold; a field's doc says how it is known."""
 
 
-def _record(record: hb.Attack) -> Doc:
+def _record(record: hitbox.Attack) -> Doc:
     return {
         "id": record.index,
         "va": hex32(record.base),
@@ -280,7 +280,7 @@ def _record(record: hb.Attack) -> Doc:
     }
 
 
-def _table(table: hb.AttackTable, primary: bool) -> Doc:
+def _table(table: hitbox.AttackTable, primary: bool) -> Doc:
     return {
         "handle": hex32(table.handle),
         "records": hex32(table.records),
@@ -292,9 +292,9 @@ def _table(table: hb.AttackTable, primary: bool) -> Doc:
         "sets": [
             {
                 "index": index,
-                "va": hex32(volume.va),
+                "va": hex32(volume.address),
                 "count": len(volume.volumes),
-                "bones": [bone for bone in volume.bones if bone not in hz.MARKER_BONES],
+                "bones": [bone for bone in volume.bones if bone not in hitzone.MARKER_BONES],
                 "rigged": volume.rigged,
                 "spheres": [_volume(x, hurtbox=False) for x in volume.volumes],
             }
@@ -307,24 +307,24 @@ def _table(table: hb.AttackTable, primary: bool) -> Doc:
 def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
     """The species' attack tables and the spawner its handlers call. The em75 join was walked
     live; the others are the spawner's ids fitting the biggest table (`attacks.fit`)."""
-    tables = hb.tables(ovl)
-    primary = hb.primary_table(tables)
+    tables = hitbox.tables(ovl)
+    primary = hitbox.primary_table(tables)
     spawn_info = atk.spawner(code)
     join = atk.fit(spawn_info, primary)
     if not tables:
         return {
             "present": False,
             "reason": f"this overlay never calls the table setter "
-            f"0x{a.ATTACK_TABLE_SETTER:08X} — no attack table (em1/em33)",
-            "spawner": None if spawn_info is None else hex32(spawn_info.fn),
+            f"0x{addresses.ATTACK_TABLE_SETTER:08X} — no attack table (em1/em33)",
+            "spawner": None if spawn_info is None else hex32(spawn_info.function),
         }
     return {
         "present": True,
         "source": "mhfu.hitbox + mhfu.em.attacks",
         "note": "static: bytes in the ISO. Overwriting a set in place works on a native "
         "Tigrex; writing it from the generated Lua module is unverified in game.",
-        "setter": hex32(a.ATTACK_TABLE_SETTER),
-        "spawner": None if spawn_info is None else hex32(spawn_info.fn),
+        "setter": hex32(addresses.ATTACK_TABLE_SETTER),
+        "spawner": None if spawn_info is None else hex32(spawn_info.function),
         "spawner_sites": 0 if spawn_info is None else len(spawn_info.sites),
         "spawner_literal_sites": 0 if spawn_info is None else spawn_info.literal,
         "join": join,
@@ -335,12 +335,12 @@ def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
             "against the biggest table; see mhfu.em.attacks.fit"
         ),
         "extra_spawners": [
-            {"fn": hex32(x.fn), "sites": len(x.sites), "ids": x.ids}
+            {"fn": hex32(x.function), "sites": len(x.sites), "ids": x.ids}
             for x in atk.extras(code, spawn_info)
         ],
         "id_offsets": {
             str(species_id): offset
-            for species_id, offset in sorted(hb.ID_OFFSETS.get(species, {species: 0}).items())
+            for species_id, offset in sorted(hitbox.ID_OFFSETS.get(species, {species: 0}).items())
         },
         "field_provenance": {
             name: record_field.doc for name, record_field in RECORD_FIELDS.items()
@@ -360,7 +360,7 @@ def attacks(ovl: Overlay, code: Code, species: int, credit: Credit) -> Doc:
 class Measured:
     """A census and the log it came from."""
 
-    census: cs.Census
+    census: em_census.Census
     log: Path
     since: int = 0
 
@@ -396,7 +396,7 @@ def census(measured: Measured | None, reason: str) -> Doc:
 # --- the behaviour pairs ---
 
 
-def _main(main_state: mv.Main) -> Doc:
+def _main(main_state: em_moveset.Main) -> Doc:
     out: Doc = {"main": main_state.main, "dispatcher": hex32(main_state.dispatcher)}
     if main_state.switch is None:
         return out | {
@@ -413,7 +413,9 @@ def _main(main_state: mv.Main) -> Doc:
     }
 
 
-def handled(moveset: mv.Moveset, pair: mv.Pair, handler: int, credit: Credit) -> Doc:
+def handled(
+    moveset: em_moveset.Moveset, pair: em_moveset.Pair, handler: int, credit: Credit
+) -> Doc:
     """What the code says about a pair whose case calls handler `handler`."""
     anim = moveset.animations(pair)
     gates = phases.gates(moveset.code, handler)
@@ -444,7 +446,7 @@ def handled(moveset: mv.Moveset, pair: mv.Pair, handler: int, credit: Credit) ->
     }
 
 
-def edge(chain_edge: ch.Edge) -> Doc:
+def edge(chain_edge: em_chain.Edge) -> Doc:
     return {
         "site": hex32(chain_edge.site),
         "kind": chain_edge.kind,
@@ -453,30 +455,30 @@ def edge(chain_edge: ch.Edge) -> Doc:
         "mode": chain_edge.mode,
         "via": [hex32(via_address) for via_address in chain_edge.via],
         "guards": list(chain_edge.guards),
-        "to": [list(pair) for pair in chain_edge.to],
+        "to": [list(pair) for pair in chain_edge.targets],
         "computed": chain_edge.computed,
         "alts": [list(x) for x in chain_edge.alts],
     }
 
 
-def hubs(chain: ch.Chain, least: int = 8) -> list[list[int]]:
+def hubs(chain: em_chain.Chain, least: int = 8) -> list[list[int]]:
     """The pairs at least `least` handlers can hand off to, most first: where the brain thinks
     again. Counted per handler, since one handler can serve many subs."""
-    targets: dict[int, set[ch.Pair]] = defaultdict(set)
+    targets: dict[int, set[em_chain.Pair]] = defaultdict(set)
     for link in chain.pairs.values():
         for chain_edge in link.next:
-            targets[link.handler].update(chain_edge.to)
-    count: Counter[ch.Pair] = Counter()
+            targets[link.handler].update(chain_edge.targets)
+    count: Counter[em_chain.Pair] = Counter()
     for found in targets.values():
         count.update(found)
     return [
         list(pair)
-        for pair, edge_count in sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))
+        for pair, edge_count in sorted(count.items(), key=lambda entry: (-entry[1], entry[0]))
         if edge_count >= least
     ]
 
 
-def _chain(chain: ch.Chain) -> Doc:
+def _chain(chain: em_chain.Chain) -> Doc:
     return {
         "source": "mhfu.em.chain",
         "enter_action": hex32(chain.enter.function),
@@ -516,7 +518,7 @@ class Game:
 
     @cached_property
     def bias(self) -> dict[int, int]:
-        return fx.bias(Code(self.task, self.task.text))
+        return em_effects.bias(Code(self.task, self.task.text))
 
     @cached_property
     def engine(self) -> abi.Engine:
@@ -526,12 +528,12 @@ class Game:
 def build(game: Game, species: int, measured: Measured | None = None, reason: str = "") -> Doc:
     """The species' document; `measured` must come from a log of this species."""
     ovl = game.game.species_overlay(species)
-    moveset = mv.Moveset(ovl)
+    moveset = em_moveset.Moveset(ovl)
     code = moveset.code
     owner = game.engine.owners.get(species)
-    events_fn = None if owner is None else owner.vtable.slots[ev.SLOT]
+    events_fn = None if owner is None else owner.vtable.slots[events.SLOT]
     credit = Credit.from_code(code)
-    chain = ch.Chain(moveset)
+    chain = em_chain.Chain(moveset)
     prev = chain.predecessors()
 
     static = {
@@ -572,7 +574,7 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
             rec["measured"] = None
             prov |= dict.fromkeys(fields, ABSENT)
         else:
-            rec["measured"] = cs.measured(measured.census, key)
+            rec["measured"] = em_census.measured(measured.census, key)
             prov |= dict.fromkeys(fields, MEASURED)
             if rec["measured"]["a1"]:
                 prov["measured_a1"] = MEASURED
@@ -590,7 +592,7 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
             "sha1": hashlib.sha1(ovl.file).hexdigest(),
             "load": hex32(ovl.load),
             "text": [hex32(ovl.text.start), hex32(ovl.text.stop)],
-            "region": f"MHFU {a.REGION.upper()} ({a.GAME_ID})",
+            "region": f"MHFU {addresses.REGION.upper()} ({addresses.GAME_ID})",
             "effect_id_bias": game.bias.get(species, 0),
         },
         "action_tick": hex32(moveset.tick_entry),
@@ -611,7 +613,7 @@ def build(game: Game, species: int, measured: Measured | None = None, reason: st
         "unattributed_effects": credit.unattributed(),
         "parts": parts(game.task, ovl, species, game.game.path(files.GAME_TASK).name),
         "attacks": attacks(ovl, code, species, credit),
-        "events": ev.document(ev.table(code, events_fn, species), events_fn),
+        "events": events.document(events.table(code, events_fn, species), events_fn),
     }
 
 
@@ -641,7 +643,7 @@ def summarise(doc: Doc) -> str:
         f"  {len(budget)} budget-gated, {len(owned)} of them ownable by a slot-32 post-hook",
     ]
     parts = doc["parts"]
-    hurt = [hit_set for hit_set in parts["sets"] if hit_set["kind"] == hz.HURTBOX]
+    hurt = [hit_set for hit_set in parts["sets"] if hit_set["kind"] == hitzone.HURTBOX]
     grid = parts["grid"]
     states = f"{len(grid['states'])} state(s)" if grid["present"] else f"ABSENT ({grid['reason']})"
     out.append(
@@ -663,7 +665,7 @@ def summarise(doc: Doc) -> str:
         )
     else:
         out.append(f"  attacks: ABSENT ({attack_info['reason']})")
-    entries = ev.read(doc.get("events"))
+    entries = events.read(doc.get("events"))
     if entries:
         spawning = [entry for entry in entries.values() if entry.attacks]
         out.append(
@@ -693,7 +695,7 @@ BIND_SHORT_DWELL = "SHORT_DWELL"
 BIND_UNMEASURED = "UNMEASURED"
 BIND_UNKNOWN_PAIR = "UNKNOWN_PAIR"
 
-Pair = ch.Pair
+Pair = em_chain.Pair
 
 
 def _address(value: Any) -> int | None:
@@ -720,7 +722,7 @@ class EffectRecipe:
     frame: int | None = None
     site: int | None = None
     via: str = ""
-    fn: int | None = None
+    function: int | None = None
 
     def __str__(self) -> str:
         text = f"{self.id}@b{'?' if self.bone is None else self.bone}"
@@ -760,13 +762,13 @@ class Budget:
 
 _CELLS = {
     0x280: "reaction pending",
-    a.ENTITY.ACTION_BUDGET: "frame budget",
+    addresses.ENTITY.ACTION_BUDGET: "frame budget",
     0x637: "run budget armed",
-    a.ENTITY.SECTION: "section",
-    a.ENTITY.PHASE + 2: "phase3",
-    a.ENTITY.SPECIES: "species",
+    addresses.ENTITY.SECTION: "section",
+    addresses.ENTITY.PHASE + 2: "phase3",
+    addresses.ENTITY.SPECIES: "species",
     0xBE: "clip busy",
-    a.ENTITY.CLIP_FLAGS: "clip playing",
+    addresses.ENTITY.CLIP_FLAGS: "clip playing",
 }
 """Entity cells a guard tests, named where pinned; the rest stay `+0xNNN`."""
 _FLAG_OFF = {
@@ -788,12 +790,12 @@ def describe_guard(guard: str) -> str:
         return guard
     off, operator, value = int(match[2], 16), match[3], int(match[4])
     if (
-        off == a.ENTITY.ANIM_INPUT
+        off == addresses.ENTITY.ANIM_INPUT
         and operator in ("==", "!=")
         and 0 <= value - ACTION_INPUT_BASE < 200
     ):
         return f"{'not ' if operator == '!=' else ''}playing a1 {value - ACTION_INPUT_BASE}"
-    if off == a.ENTITY.ACTION_BUDGET and value == 0 and operator in ("<=", ">"):
+    if off == addresses.ENTITY.ACTION_BUDGET and value == 0 and operator in ("<=", ">"):
         return "frame budget spent" if operator == "<=" else "frame budget left"
     name = _CELLS.get(off)
     if name is None:
@@ -810,10 +812,10 @@ def describe_guard(guard: str) -> str:
 class Handoff:
     """One way a handler ends its action: the pair(s) it enters and the guards on the path.
 
-    `to` holds two pairs where the translator remaps the id under a flag; `mode` is act_set's
+    `targets` holds two pairs where the translator remaps the id under a flag; `mode` is act_set's
     fourth argument; `alts` are the other guard sets that reach the same call."""
 
-    to: tuple[Pair, ...]
+    targets: tuple[Pair, ...]
     guards: tuple[str, ...] = ()
     mode: int | None = None
     site: int | None = None
@@ -846,7 +848,7 @@ class Handoff:
 
     def __str__(self) -> str:
         target = (
-            "/".join(f"({main_action},{sub_action})" for main_action, sub_action in self.to)
+            "/".join(f"({main_action},{sub_action})" for main_action, sub_action in self.targets)
             or "(computed)"
         )
         return target + (f"  [{self.describe()}]" if self.guards else "")
@@ -911,7 +913,7 @@ class PairIntel:
         """Every pair this one hands to, first seen first."""
         out: list[Pair] = []
         for handoff in self.next or ():
-            out += [target for target in handoff.to if target not in out]
+            out += [target for target in handoff.targets if target not in out]
         return out
 
     @property
@@ -1033,8 +1035,8 @@ class HitSphere:
     hitzone_row: int
     radius: float
     shape: str = "sphere"
-    a: Vec = (0.0, 0.0, 0.0)
-    b: Vec | None = None
+    offset: Vec = (0.0, 0.0, 0.0)
+    far: Vec | None = None
     flags: int = 0
 
     @property
@@ -1043,7 +1045,7 @@ class HitSphere:
 
     @property
     def is_marker(self) -> bool:
-        return self.bone in hz.MARKER_BONES
+        return self.bone in hitzone.MARKER_BONES
 
     @classmethod
     def read(cls, doc: Doc) -> HitSphere:
@@ -1065,7 +1067,7 @@ class HitboxSet:
     """One sentinel-delimited run of volumes in the overlay; `species` are the ids whose row
     points at it."""
 
-    va: int
+    address: int
     kind: str
     spheres: tuple[HitSphere, ...] = ()
     species: tuple[int, ...] = ()
@@ -1092,11 +1094,11 @@ class HitboxSet:
 class GridState:
     """One hitzone grid: rows of `hz.COLUMNS` percentages."""
 
-    va: int
+    address: int
     rows: tuple[tuple[int, ...], ...]
 
     def value(self, row: int, column: str) -> int:
-        return self.rows[row][hz.COLUMNS.index(column)]
+        return self.rows[row][hitzone.COLUMNS.index(column)]
 
 
 @dataclass(frozen=True)
@@ -1107,7 +1109,7 @@ class PartIntel:
     present: bool = False
     sets: tuple[HitboxSet, ...] = ()
     states: tuple[GridState, ...] = ()
-    columns: tuple[str, ...] = hz.COLUMNS
+    columns: tuple[str, ...] = hitzone.COLUMNS
     column_provenance: Mapping[str, str] = field(default_factory=dict)
     species_row: int | None = None
     state_table: int | None = None
@@ -1124,18 +1126,19 @@ class PartIntel:
         return bool(self.states)
 
     @property
-    def n_states(self) -> int:
+    def state_count(self) -> int:
         return len(self.states)
 
     @property
     def hurtboxes(self) -> list[HitboxSet]:
-        return [hitbox_set for hitbox_set in self.sets if hitbox_set.kind == hz.HURTBOX]
+        return [hitbox_set for hitbox_set in self.sets if hitbox_set.kind == hitzone.HURTBOX]
 
     @property
     def active(self) -> HitboxSet | None:
         """The one set a weapon resolves against for this species."""
         return next(
-            (hitbox_set for hitbox_set in self.sets if hitbox_set.va == self.active_set_va), None
+            (hitbox_set for hitbox_set in self.sets if hitbox_set.address == self.active_set_va),
+            None,
         )
 
     @property
@@ -1185,7 +1188,7 @@ class PartIntel:
                 )
                 for state in grid.get("states", [])
             ),
-            columns=tuple(grid.get("columns") or hz.COLUMNS),
+            columns=tuple(grid.get("columns") or hitzone.COLUMNS),
             column_provenance=dict(grid.get("column_provenance") or {}),
             species_row=_address(grid.get("species_row")),
             state_table=_address(grid.get("state_table")),
@@ -1203,7 +1206,7 @@ class AttackSet:
     place, so `capacity` is its record count."""
 
     index: int
-    va: int
+    address: int
     spheres: tuple[HitSphere, ...] = ()
     rigged: bool = True
     """Some record is on a real joint; else it hangs on the node's own position."""
@@ -1215,20 +1218,26 @@ class AttackSet:
     @property
     def bones(self) -> list[int]:
         return sorted(
-            {sphere.bone for sphere in self.spheres if sphere.bone not in hz.MARKER_BONES}
+            {sphere.bone for sphere in self.spheres if sphere.bone not in hitzone.MARKER_BONES}
         )
 
     def describe(self) -> str:
         return ", ".join(
             f"bone{sphere.bone}{'/cap' if sphere.is_capsule else ''} r={sphere.radius:g}"
-            + (f" @{tuple(round(coordinate) for coordinate in sphere.a)}" if any(sphere.a) else "")
+            + (
+                f" @{tuple(round(coordinate) for coordinate in sphere.offset)}"
+                if any(sphere.offset)
+                else ""
+            )
             for sphere in self.spheres
         )
 
     @classmethod
     def read(cls, doc: Doc) -> AttackSet:
         spheres = tuple(HitSphere.read(x) for x in doc.get("spheres", []))
-        rigged = doc.get("rigged", any(sphere.bone not in hz.MARKER_BONES for sphere in spheres))
+        rigged = doc.get(
+            "rigged", any(sphere.bone not in hitzone.MARKER_BONES for sphere in spheres)
+        )
         return cls(int(doc.get("index", 0)), _address(doc.get("va")) or 0, spheres, bool(rigged))
 
 
@@ -1237,7 +1246,7 @@ class AttackRecord:
     """One attack record; `power`, `element` and `volume` are the measured levers."""
 
     id: int
-    va: int
+    address: int
     power: int
     element: int
     volume: int
@@ -1439,7 +1448,7 @@ class SpeciesIntel:
         self.parts = PartIntel.read(doc.get("parts"))
         self.attacks = AttackIntel.read(doc.get("attacks"))
         self.has_events = "events" in doc
-        self.events = ev.read(doc.get("events"))
+        self.events = events.read(doc.get("events"))
         """Executor entry -> its animation events; empty when the document predates them or the
         species' event function has no entry branches (`has_events` tells which)."""
 
@@ -1472,7 +1481,7 @@ class SpeciesIntel:
             for site in unattributed.get("sites", [])
             if site.get("frame") is not None
         ]
-        return sorted(out, key=lambda e: (e.frame or 0, e.id))
+        return sorted(out, key=lambda record: (record.frame or 0, record.id))
 
     def bindable(self, main: int, sub: int, override: bool = False) -> Bind:
         """Refuses only a pair the census measured as never entered (forced, it survives one

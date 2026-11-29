@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu import inject as sticks
 from mhfu.cli import brain, main
 from mhfu.em import script
@@ -20,12 +20,12 @@ from mhfu.views import layout
 from mhfu.writes import Plan, Pushed
 from ppsspp_debug.testing import FakePPSSPP
 
-BASE = a.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
-SIZE = int(a.CLI_BRIDGE_BLOCK) - BASE
+BASE = addresses.RAM.start + 0x1BB_0000  # the fake's first byte, below SCRIPT_HEADERS
+SIZE = int(addresses.CLI_BRIDGE_BLOCK) - BASE
 ENT = BASE + 0x40000
-PUSH = int(a.SCRIPT_PUSH)
+PUSH = int(addresses.SCRIPT_PUSH)
 ROW = 75
-ROW_AT = int(a.SCRIPT_HEADERS) + ROW * int(a.SPECIES.stride)
+ROW_AT = int(addresses.SCRIPT_HEADERS) + ROW * int(addresses.SPECIES.stride)
 
 
 def u32s(*words):
@@ -57,8 +57,8 @@ class Emu:
         def trip():
             until = time.monotonic() + 5
             while time.monotonic() < until:
-                if a.SCRIPT_TICK in self.fake.breakpoints:
-                    self.run(self.fake.execute(a.SCRIPT_TICK))
+                if addresses.SCRIPT_TICK in self.fake.breakpoints:
+                    self.run(self.fake.execute(addresses.SCRIPT_TICK))
                     return
                 time.sleep(0.005)
 
@@ -91,8 +91,8 @@ def emu(monkeypatch):
     emulator = Emu()
     launched = []
 
-    def launch(launcher, **kw):
-        launched.append((launcher, kw))
+    def launch(launcher, **kwargs):
+        launched.append((launcher, kwargs))
         return Session.attach(emulator.fake.port, timeout=5)
 
     monkeypatch.setattr(Session, "launch", launch)
@@ -108,10 +108,10 @@ def em75(game):
     [header] = prog.headers()
     pcs = sorted(
         insn.pc
-        for routine in scripts.listing(header.va).routines.values()
+        for routine in scripts.listing(header.address).routines.values()
         for insn in routine.insns
     )
-    return scripts, prog, header.va, pcs
+    return scripts, prog, header.address, pcs
 
 
 def play(emu, em75, *, words=True, monster=True):
@@ -123,14 +123,14 @@ def play(emu, em75, *, words=True, monster=True):
     if monster:
         raw = bytearray(0x800)
         for field, values in (
-            (a.ENTITY.SPECIES, (ROW,)),
-            (a.ENTITY.SCRIPT_HEADER, (address,)),
-            (a.ENTITY.SCRIPT_PCS, tuple(pcs[:4])),
-            (a.ENTITY.SCRIPT_CONTEXT, (0x00,)),
+            (addresses.ENTITY.SPECIES, (ROW,)),
+            (addresses.ENTITY.SCRIPT_HEADER, (address,)),
+            (addresses.ENTITY.SCRIPT_PCS, tuple(pcs[:4])),
+            (addresses.ENTITY.SCRIPT_CONTEXT, (0x00,)),
         ):
             layout(field.type).pack_into(raw, field, *values)
         emu.put(ENT, bytes(raw))
-        emu.put(int(a.ENTITY_REGISTRY), u32s(0, ENT))
+        emu.put(int(addresses.ENTITY_REGISTRY), u32s(0, ENT))
 
 
 def test_push_status_restore(emu, em75, game, capsys):
@@ -219,7 +219,9 @@ def test_restore_without_a_push(emu, em75, capsys):
 
 def test_a_failed_read_back_is_a_failed_command(emu, em75, game, monkeypatch, capsys):
     play(emu, em75, monster=False)
-    monkeypatch.setattr(inject, "push", lambda *_, **__: Pushed(Plan(()), 0.0, ["row 75 headers"]))
+    monkeypatch.setattr(
+        inject, "push", lambda *_, **_kwargs: Pushed(Plan(()), 0.0, ["row 75 headers"])
+    )
     assert main(["brain", "push", "75", "--data", str(game.root)]) == 1
     assert "read back DIFFERS at row 75 headers" in capsys.readouterr().out
 
@@ -275,7 +277,9 @@ def test_deploy_to_a_stick(em75, game, psp, capsys):
 
 
 def test_deploy_to_a_lanes_stick(em75, game, psp, monkeypatch):
-    monkeypatch.setattr(brain, "Lane", lambda n: SimpleNamespace(stick=psp if n == 4 else None))
+    monkeypatch.setattr(
+        brain, "Lane", lambda number: SimpleNamespace(stick=psp if number == 4 else None)
+    )
     assert main(["brain", "deploy", "75", "--data", str(game.root), "--lane", "4"]) == 0
     assert (psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(75)).read_bytes() == stick_of(em75)
 
@@ -307,7 +311,7 @@ def test_an_edited_file_with_an_error_is_not_deployed(em75, game, psp, tmp_path)
 
 
 def test_no_game(monkeypatch, capsys):
-    def launch(launcher, **kw):
+    def launch(launcher, **kwargs):
         raise TimeoutError("no game")
 
     monkeypatch.setattr(Session, "launch", launch)
@@ -318,7 +322,7 @@ def test_no_game(monkeypatch, capsys):
 def test_status_without_the_64_mb_mode(monkeypatch, capsys):
     short = Emu(size=PUSH - BASE)
     monkeypatch.setattr(
-        Session, "launch", lambda *_, **__: Session.attach(short.fake.port, timeout=5)
+        Session, "launch", lambda *_, **_kwargs: Session.attach(short.fake.port, timeout=5)
     )
     try:
         assert main(["brain", "status"]) == 0
@@ -336,14 +340,14 @@ def edit_75(em75, tmp_path, *, weights=None):
     first = next(
         node
         for node in script.ir.walk(body)
-        if isinstance(node, script.ir.Insn) and node.op.name == "enter"
+        if isinstance(node, script.ir.Insn) and node.opcode.name == "enter"
     )
     set_args(edit_set, prog, first.id, sub=2)
     if weights:
         pick = next(
             node
             for node in script.ir.walk(body)
-            if isinstance(node, script.ir.Block) and node.op.name == "random"
+            if isinstance(node, script.ir.Block) and node.opcode.name == "random"
         )
         for arm, weight in zip(pick.arms, weights, strict=False):
             set_args(edit_set, prog, arm.id, weight=weight)
@@ -488,7 +492,7 @@ def test_status_shows_the_stick_container(emu, em75, capsys):
     placed = box.place(base_address + inject.HEAD)
     emu.put(base_address, placed)
     moved = inject.Container.read(placed).headers[address]
-    emu.put(ENT + int(a.ENTITY.SCRIPT_HEADER), u32s(moved))
+    emu.put(ENT + int(addresses.ENTITY.SCRIPT_HEADER), u32s(moved))
     assert main(["brain", "status", "--lane", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "SCRIPT_PUSH: nothing pushed"

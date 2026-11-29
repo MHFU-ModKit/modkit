@@ -14,21 +14,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files
+from mhfu import addresses, files
 from mhfu.files import Extracted
 from mhfu.memory import Image, Live, Memory, Space
 from mhfu_studio.cli import main
-from mhfu_studio.stage import collision as C
-from mhfu_studio.stage import live
+from mhfu_studio.stage import collision, live
 from mhfu_studio.stage.file import TEXTURES, StageFile
 from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
 from ppsspp_debug import Client
 from ppsspp_debug.testing import FakePPSSPP
 
-PAC = a.USER_RAM + 0x10_0000
-TABLE = a.MAP_MANAGER_PTR + 0x1000
-MANAGER = a.MAP_MANAGER_PTR + 0x400
+PAC = addresses.USER_RAM + 0x10_0000
+TABLE = addresses.MAP_MANAGER_PTR + 0x1000
+MANAGER = addresses.MAP_MANAGER_PTR + 0x400
 
 OPS = [
     {"op": "move", "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]},
@@ -55,13 +53,13 @@ def load(mem: Memory, stage_file: StageFile, pac: int = PAC, loaded: bool = True
             while (word := mem.u32(run)) != TERM:
                 mem.write_u32(run, tris + word)
                 run += 4
-    mem.write_u32(a.RESOURCE_TABLE, TABLE)
+    mem.write_u32(addresses.RESOURCE_TABLE, TABLE)
     slot = struct.pack(
         "<HHII", 2 if loaded else 0, files.engine_id(files.stage_pac(stage_file.number)), pac, 0
     )
     mem.write(TABLE, slot)
-    mem.write_u32(a.MAP_MANAGER_PTR, MANAGER)
-    mem.write_u16(MANAGER + a.MAP_MANAGER.STAGE, stage_file.number)
+    mem.write_u32(addresses.MAP_MANAGER_PTR, MANAGER)
+    mem.write_u16(MANAGER + addresses.MAP_MANAGER.STAGE, stage_file.number)
 
 
 def walk(mem: Memory, stage_file: StageFile, pac: int = PAC) -> list[list[set[bytes]]]:
@@ -81,7 +79,7 @@ def walk(mem: Memory, stage_file: StageFile, pac: int = PAC) -> list[list[set[by
     return out
 
 
-def offline(plan: C.Plan) -> list[list[set[bytes]]]:
+def offline(plan: collision.Plan) -> list[list[set[bytes]]]:
     coll = plan.collision()
     return [
         [{hits.tris[triangle].to_bytes() for triangle in run} for run in hits.cells]
@@ -93,9 +91,9 @@ def offline(plan: C.Plan) -> list[list[set[bytes]]]:
 def mem() -> Space:
     return Space(
         [
-            Image(bytes(0x2000), a.MAP_MANAGER_PTR),
+            Image(bytes(0x2000), addresses.MAP_MANAGER_PTR),
             Image(bytes(0x10000), PAC),
-            Image(bytes(0x10000), a.STAGE_SCRATCH),
+            Image(bytes(0x10000), addresses.STAGE_SCRATCH),
         ]
     )
 
@@ -166,12 +164,15 @@ def test_collision_lands_as_planned(
 
 def test_scratch_of_another_owner_is_refused(mem: Space, stage_file: StageFile, assets: Path):
     load(mem, stage_file)
-    mem.write(a.STAGE_SCRATCH + 40, b"lua heap")
-    before = (mem.read(PAC, len(stage_file.data)), mem.read(a.STAGE_SCRATCH, 0x1000))
+    mem.write(addresses.STAGE_SCRATCH + 40, b"lua heap")
+    before = (mem.read(PAC, len(stage_file.data)), mem.read(addresses.STAGE_SCRATCH, 0x1000))
     push = live.prepare(stage_file, OPS, assets)
-    with pytest.raises(live.ScratchError, match=f"0x{a.STAGE_SCRATCH + 40:08X}"):
+    with pytest.raises(live.ScratchError, match=f"0x{addresses.STAGE_SCRATCH + 40:08X}"):
         live.run(None, mem, push, log=lambda _: None)
-    assert (mem.read(PAC, len(stage_file.data)), mem.read(a.STAGE_SCRATCH, 0x1000)) == before
+    assert (
+        mem.read(PAC, len(stage_file.data)),
+        mem.read(addresses.STAGE_SCRATCH, 0x1000),
+    ) == before
 
 
 def test_a_repush_takes_its_own_records(mem: Space, stage_file: StageFile, assets: Path):
@@ -186,7 +187,9 @@ def test_a_repush_takes_its_own_records(mem: Space, stage_file: StageFile, asset
     assert any("took the last push's" in line for line in lines)
     assert walk(mem, stage_file) == offline(fresh.collision.plan)
     used = fresh.collision.scratch_used
-    assert not any(mem.read(a.STAGE_SCRATCH + used, 0x1000))  # the last push's tail is cleared
+    assert not any(
+        mem.read(addresses.STAGE_SCRATCH + used, 0x1000)
+    )  # the last push's tail is cleared
 
 
 def test_a_plan_bigger_than_the_scratch_is_refused(mem: Space, stage_file: StageFile, assets: Path):
@@ -245,7 +248,9 @@ class Game:
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
         self.thread.start()
-        self.fake = FakePPSSPP(base=a.USER_RAM, size=a.USER_RAM_END - a.USER_RAM)
+        self.fake = FakePPSSPP(
+            base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM
+        )
         self.run(self.fake.__aenter__())
 
     def run(self, coro: Any) -> Any:

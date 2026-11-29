@@ -410,7 +410,9 @@ class LabelSession:
         src = self.sources.get(slot)
         build = self.build
         self.doc.edit(
-            lambda m: _label(m, slot, name, fingerprint, label, build, impact_frame, src, turn)
+            lambda draft: _label(
+                draft, slot, name, fingerprint, label, build, impact_frame, src, turn
+            )
         )
         return f"clips.{name} = slot {slot}"
 
@@ -431,10 +433,10 @@ class LabelSession:
         """`slot`'s clip name (`clip_key` when it has none) and the edit that names it."""
         found = self.entry(slot)
         if found is not None:
-            return found[0], lambda m: None
+            return found[0], lambda draft: None
         name = clip_key(slot)
         fingerprint, src, build = self._fingerprint(slot, name), self.sources.get(slot), self.build
-        return name, lambda m: _label(m, slot, name, fingerprint, None, build, source=src)
+        return name, lambda draft: _label(draft, slot, name, fingerprint, None, build, source=src)
 
     def bind_move(self, name: str, main: int, sub: int, slot: int | None = None) -> str:
         """`[moves.<name>]` on the pair, painting `slot`'s clip (named `clip_key` when it has no

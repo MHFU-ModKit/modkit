@@ -42,20 +42,20 @@ VIEW = ToolGroup(
 class ItemsPanel(kit.Panel):
     """The document's items and a button that adds one."""
 
-    def __init__(self, ws: FakeWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: FakeWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = ws
+        self.workspace = workspace
         self.syncs = 0
         self.list = kit.Items(tip="The document's items", empty="No items")
         self.add = kit.button(
-            "Add", tip="Adds an item to the document", on=studio.act("add item", ws.add_item)
+            "Add", tip="Adds an item to the document", on=studio.act("add item", workspace.add_item)
         )
         self.body.addWidget(self.list)
         self.body.addWidget(self.add)
 
     def sync(self) -> None:
         self.syncs += 1
-        doc = self.ws.doc
+        doc = self.workspace.doc
         self.list.set_items(
             [kit.Item(entry) for entry in ([] if doc is None else doc.history.value)]
         )
@@ -123,23 +123,23 @@ class FakeWorkspace(testing.FakeWorkspace):
     def tool_on(self, group: str, tool: str) -> bool:
         return self.snap if group == VIEW.id else self.tool == tool
 
-    def set_tool(self, group: str, tool: str, on: bool = True) -> None:
+    def set_tool(self, group: str, tool: str, enabled: bool = True) -> None:
         if group == VIEW.id:
-            self.snap = on
+            self.snap = enabled
         else:
             self.tool = tool
 
-    def pointer(self, ev: Pointer) -> Gesture:
-        self.pointers.append(ev)
-        return self.consume if ev.kind == "press" else Gesture.NONE
+    def pointer(self, event: Pointer) -> Gesture:
+        self.pointers.append(event)
+        return self.consume if event.kind == "press" else Gesture.NONE
 
-    def key(self, ev: Key) -> bool:
-        self.keys.append(ev)
-        return ev.name == "Delete"
+    def key(self, event: Key) -> bool:
+        self.keys.append(event)
+        return event.name == "Delete"
 
-    def paint(self, o: Overlay) -> None:
-        o.line((20.0, 90.0), (120.0, 90.0), Ink.SELECTION, 3.0)
-        o.text((20.0, 100.0), f"{self.name} overlay")
+    def paint(self, overlay: Overlay) -> None:
+        overlay.line((20.0, 90.0), (120.0, 90.0), Ink.SELECTION, 3.0)
+        overlay.text((20.0, 100.0), f"{self.name} overlay")
 
     def hud(self) -> str:
         return f"{self.name}: {self.status()}"

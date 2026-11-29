@@ -4,11 +4,10 @@ import json
 import struct
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.cli import main
 from mhfu.em import script
-from mhfu.em.script import brainfile, edit, ir
-from mhfu.em.script import vars as sv
+from mhfu.em.script import brainfile, edit, ir, vars
 from mhfu.em.script.opcodes import BY_NAME
 from mhfu.em.script.vars import Kind
 from mhfu.files import EM_SPECIES
@@ -39,7 +38,7 @@ def overlay(*words: int) -> Overlay:
     return Overlay(head.ljust(TEXT, b"\0") + text, "em75.ovl")
 
 
-def kinds(survey: dict[int, sv.Var]) -> dict[int, Kind]:
+def kinds(survey: dict[int, vars.Var]) -> dict[int, Kind]:
     return {variable: x.kind for variable, x in survey.items()}
 
 
@@ -47,12 +46,12 @@ def kinds(survey: dict[int, sv.Var]) -> dict[int, Kind]:
 
 
 def test_bytes_are_the_entity_fields():
-    assert dict(sv.BYTE) == OFFSET
-    assert a.ENTITY.SCRIPT_VAR_2 == 0x52B and a.ENTITY.SCRIPT_VAR_3 == 0x4B4
+    assert dict(vars.BYTE) == OFFSET
+    assert addresses.ENTITY.SCRIPT_VAR_2 == 0x52B and addresses.ENTITY.SCRIPT_VAR_3 == 0x4B4
 
 
 def test_every_variable_is_a_byte_or_species_code():
-    assert sorted({*sv.BYTE, *sv.CODE}) == list(range(1, script.catalogue.VARS + 1))
+    assert sorted({*vars.BYTE, *vars.CODE}) == list(range(1, script.catalogue.VARS + 1))
 
 
 # ---- the script
@@ -67,7 +66,7 @@ def test_var_of_names_the_variable_a_node_sets_or_tests():
         (edit.insn("set_var", 0, 1), None),
         (edit.insn("wait", 3), None),
     ]
-    assert [sv.var_of(node.op, node.args) for node, _ in pairs] == [
+    assert [vars.var_of(node.opcode, node.args) for node, _ in pairs] == [
         variable for _, variable in pairs
     ]
 
@@ -78,12 +77,12 @@ def test_uses_count_the_nodes_that_name_a_variable():
         edit.if_("if_var", 4, 1, then=[edit.insn("reset_var", 4)], else_=[edit.insn("wait", 1)]),
         edit.if_("if_var3_zero", then=[edit.insn("set_var", 6, 2)]),
     )
-    survey = sv.survey(ir_program)
+    survey = vars.survey(ir_program)
     assert {variable: x.uses for variable, x in survey.items() if x.uses} == {3: 1, 4: 3, 6: 1}
 
 
 def test_a_script_with_no_variable_has_two_free_bytes():
-    survey = sv.survey(program(edit.insn("wait", 1)), overlay(0))
+    survey = vars.survey(program(edit.insn("wait", 1)), overlay(0))
     assert kinds(survey) == {
         1: Kind.ENGINE,
         2: Kind.FREE,
@@ -91,47 +90,49 @@ def test_a_script_with_no_variable_has_two_free_bytes():
         4: Kind.FREE,
         **dict.fromkeys(range(5, 10), Kind.CODE),
     }
-    assert sv.free(survey) == [2, 4]
+    assert vars.free(survey) == [2, 4]
 
 
 def test_a_variable_the_script_names_is_the_scripts():
-    survey = sv.survey(program(edit.insn("set_var", 4, 1)), overlay(0))
-    assert survey[4].kind is Kind.SCRIPT and sv.free(survey) == [2]
+    survey = vars.survey(program(edit.insn("set_var", 4, 1)), overlay(0))
+    assert survey[4].kind is Kind.SCRIPT and vars.free(survey) == [2]
 
 
 def test_the_engine_owns_a_variable_whatever_the_script_does():
-    survey = sv.survey(program(edit.insn("set_var", 1, 1)), overlay(0))
+    survey = vars.survey(program(edit.insn("set_var", 1, 1)), overlay(0))
     assert survey[1].kind is Kind.ENGINE and survey[1].uses == 1 and survey[1].why
 
 
 def test_clear_counters_is_a_reset_not_a_use():
-    survey = sv.survey(
+    survey = vars.survey(
         program(edit.insn("clear_counters"), edit.insn("clear_counters")), overlay(0)
     )
     assert survey[2].kind is Kind.FREE and survey[2].uses == 0
     assert any("(2 in this script)" in line for line in survey[2].why)
-    assert not any("this script" in line for line in sv.survey(program(), overlay(0))[2].why)
+    assert not any("this script" in line for line in vars.survey(program(), overlay(0))[2].why)
 
 
 def test_species_code_has_no_byte():
-    survey = sv.survey(program(edit.insn("set_var", 5, 1)))
+    survey = vars.survey(program(edit.insn("set_var", 5, 1)))
     assert (
         survey[5].kind is Kind.CODE and survey[5].uses == 1 and "vtable +0x94" in survey[5].why[0]
     )
 
 
 def test_reasons_lead_with_what_the_script_does():
-    survey = sv.survey(program(edit.insn("set_var", 4, 1), edit.insn("set_var", 4, 2)), overlay(0))
+    survey = vars.survey(
+        program(edit.insn("set_var", 4, 1), edit.insn("set_var", 4, 2)), overlay(0)
+    )
     assert survey[4].reasons == ("2 script nodes name it",)
     assert (
         survey[2].reasons[0] == "no script node names it" and survey[2].reasons[1:] == survey[2].why
     )
-    one = sv.survey(program(edit.insn("set_var", 1, 1)), overlay(0))
+    one = vars.survey(program(edit.insn("set_var", 1, 1)), overlay(0))
     assert one[1].reasons[0] == "1 script node names it"
 
 
 def test_every_variable_is_in_the_survey():
-    assert list(sv.survey(program())) == list(range(1, 10))
+    assert list(vars.survey(program())) == list(range(1, 10))
 
 
 # ---- the species overlay
@@ -150,12 +151,12 @@ def test_every_variable_is_in_the_survey():
     ],
 )
 def test_a_store_at_the_byte_counts(words, hit):
-    assert sv.scan(overlay(*words)).stores.get(2, 0) == hit
+    assert vars.scan(overlay(*words)).stores.get(2, 0) == hit
 
 
 def test_the_scan_counts_each_variable():
     ovl = overlay(word(SB, 0x4B6), word(SB, 0x4B6), word(SB, 0x4B4), word(SB, 0x52E))
-    assert sv.scan(ovl).stores == {1: 2, 3: 1, 4: 1}
+    assert vars.scan(ovl).stores == {1: 2, 3: 1, 4: 1}
 
 
 def jal(target: int) -> int:
@@ -164,31 +165,36 @@ def jal(target: int) -> int:
 
 def test_the_scan_counts_calls_of_a_helper():
     ovl = overlay(
-        jal(a.GAUGE_A_LATCH), jal(a.GAUGE_A_LATCH), jal(a.SET_SCRIPT_VAR_1), jal(a.MONSTER_STEP)
+        jal(addresses.GAUGE_A_LATCH),
+        jal(addresses.GAUGE_A_LATCH),
+        jal(addresses.SET_SCRIPT_VAR_1),
+        jal(addresses.MONSTER_STEP),
     )
-    assert sv.scan(ovl).calls == {a.GAUGE_A_LATCH: 2, a.SET_SCRIPT_VAR_1: 1}
+    assert vars.scan(ovl).calls == {addresses.GAUGE_A_LATCH: 2, addresses.SET_SCRIPT_VAR_1: 1}
 
 
 def test_a_species_store_makes_a_variable_the_species():
-    survey = sv.survey(program(), overlay(word(SB, 0x52B)))
+    survey = vars.survey(program(), overlay(word(SB, 0x52B)))
     assert survey[2].kind is Kind.SPECIES and "1 store in the species overlay" in survey[2].why[-1]
-    assert sv.free(survey) == [4]
+    assert vars.free(survey) == [4]
 
 
 def test_a_species_that_calls_the_gauge_latch_owns_variable_2():
-    survey = sv.survey(program(), overlay(jal(a.GAUGE_A_LATCH), jal(a.GAUGE_A_LATCH)))
-    assert survey[2].kind is Kind.SPECIES and sv.free(survey) == [4]
+    survey = vars.survey(
+        program(), overlay(jal(addresses.GAUGE_A_LATCH), jal(addresses.GAUGE_A_LATCH))
+    )
+    assert survey[2].kind is Kind.SPECIES and vars.free(survey) == [4]
     assert survey[2].why[-1].startswith("2 calls to GAUGE_A_LATCH in the species overlay")
 
 
 def test_a_call_of_the_var_1_helper_leaves_it_the_engines():
-    survey = sv.survey(program(), overlay(jal(a.SET_SCRIPT_VAR_1)))
+    survey = vars.survey(program(), overlay(jal(addresses.SET_SCRIPT_VAR_1)))
     assert survey[1].kind is Kind.ENGINE and "1 call to SET_SCRIPT_VAR_1" in survey[1].why[-1]
     assert survey[2].kind is Kind.FREE
 
 
 def test_the_species_outranks_the_script_and_the_engine_the_species():
-    survey = sv.survey(
+    survey = vars.survey(
         program(edit.insn("set_var", 4, 1)), overlay(word(SB, 0x52E), word(SB, 0x4B6))
     )
     assert survey[4].kind is Kind.SPECIES and survey[4].uses == 1
@@ -196,15 +202,15 @@ def test_the_species_outranks_the_script_and_the_engine_the_species():
 
 
 def test_without_an_overlay_the_species_is_not_known():
-    survey = sv.survey(program())
+    survey = vars.survey(program())
     assert survey[2].kind is Kind.FREE and survey[2].why[-1] == "the species overlay is not scanned"
     assert all("not scanned" not in line for line in survey[1].why)
 
 
 def test_the_scan_is_kept_per_overlay_content():
-    first = sv.scan(overlay(word(SB, 0x52B)))
-    assert sv.scan(overlay(word(SB, 0x52B))) is first
-    assert first.stores == {2: 1} and sv.scan(overlay(word(SB, 0x52E))).stores == {4: 1}
+    first = vars.scan(overlay(word(SB, 0x52B)))
+    assert vars.scan(overlay(word(SB, 0x52B))) is first
+    assert first.stores == {2: 1} and vars.scan(overlay(word(SB, 0x52E))).stores == {4: 1}
 
 
 # ---- with the game
@@ -212,7 +218,7 @@ def test_the_scan_is_kept_per_overlay_content():
 
 def test_em75(game):
     scripts = script.Scripts(game, 75)
-    survey = sv.survey(script.lift.lift(scripts), scripts.ovl)
+    survey = vars.survey(script.lift.lift(scripts), scripts.ovl)
     assert kinds(survey) == {
         1: Kind.ENGINE,
         2: Kind.FREE,
@@ -220,19 +226,19 @@ def test_em75(game):
         4: Kind.SCRIPT,
         **dict.fromkeys(range(5, 10), Kind.CODE),
     }
-    assert sv.free(survey) == [2]
-    found = sv.scan(scripts.ovl)
+    assert vars.free(survey) == [2]
+    found = vars.scan(scripts.ovl)
     assert found.stores.get(1, 0) > 0 and found.stores.get(3, 0) > 0
     assert 2 not in found.stores and 4 not in found.stores
-    assert found.calls == {a.SET_SCRIPT_VAR_1: 2}
+    assert found.calls == {addresses.SET_SCRIPT_VAR_1: 2}
     assert survey[4].uses > 0 and survey[2].uses == 0
 
 
 def test_em01_owns_variable_2(game):
     scripts = script.Scripts(game, 1)
-    survey = sv.survey(script.lift.lift(scripts), scripts.ovl)
-    assert survey[2].kind is Kind.SPECIES and sv.free(survey) == []
-    assert sv.scan(scripts.ovl).calls[a.GAUGE_A_LATCH] > 0
+    survey = vars.survey(script.lift.lift(scripts), scripts.ovl)
+    assert survey[2].kind is Kind.SPECIES and vars.free(survey) == []
+    assert vars.scan(scripts.ovl).calls[addresses.GAUGE_A_LATCH] > 0
 
 
 SPECIES_OWN_2 = (1, 15, 20, 54, 59, 82)
@@ -242,7 +248,7 @@ SCRIPT_NAMES_4 = (1, 15, 17, 20, 21, 40, 54, 59, 75, 82)
 def test_variable_2_is_free_unless_the_species_calls_the_gauge_latch(game):
     for species in EM_SPECIES:
         scripts = script.Scripts(game, species)
-        survey = sv.survey(script.lift.lift(scripts), scripts.ovl)
+        survey = vars.survey(script.lift.lift(scripts), scripts.ovl)
         assert (survey[2].kind is Kind.SPECIES) == (species in SPECIES_OWN_2), species
         assert (survey[4].kind is Kind.SCRIPT) == (species in SCRIPT_NAMES_4), species
         assert survey[1].kind is survey[3].kind is Kind.ENGINE, species

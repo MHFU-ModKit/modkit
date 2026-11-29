@@ -10,7 +10,7 @@ MHFU host's script.
 
     extracted = Extracted.find(env="MHP3RD_DATA")
     brain = p3.lift(extracted, 23)           # Brute Tigrex: its lists and routines
-    brain.routines["call_12"]                # a Routine: name, va, body, problems
+    brain.routines["call_12"]                # a Routine: name, address, body, problems
     p3.encode(brain.routines["call_12"])     # its bytes, identical to the game's
     p3.render(brain)                         # the text lines
     p3.check(extracted).ok                   # every id and slot lifts and encodes back

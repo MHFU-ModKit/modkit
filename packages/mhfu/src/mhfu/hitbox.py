@@ -19,14 +19,14 @@ from dataclasses import dataclass, field
 
 from rabbitizer import InstrId
 
-from . import addresses as a
+from . import addresses
 from .hitzone import SENTINEL_BONE, STRIDE, HitVolume, VolumeSet
 from .memory import Memory, Unmapped
 from .mips import Code, Gpr
 from .overlay import Overlay
 from .views import View, u8, u16, u32
 
-RECORD: int = a.ATTACK_RECORD.step
+RECORD: int = addresses.ATTACK_RECORD.step
 MAX_SET = 64
 """A longer walk ran off its set."""
 MAX_RADIUS = 4000.0
@@ -52,18 +52,18 @@ def id_offset(overlay_species: int, entity_species: int) -> int | None:
 class Attack(View):
     """One ATTACK_RECORD, the `index`th of its table."""
 
-    struct = a.ATTACK_RECORD
-    lead = u8(a.ATTACK_RECORD.LEAD)
-    unknown_01 = u8(a.ATTACK_RECORD.UNKNOWN_01)
-    power = u8(a.ATTACK_RECORD.POWER)
-    kind = u8(a.ATTACK_RECORD.KIND)
-    family = u8(a.ATTACK_RECORD.FAMILY)
-    angle = u8(a.ATTACK_RECORD.ANGLE)
-    tag = u8(a.ATTACK_RECORD.TAG)
-    element = u8(a.ATTACK_RECORD.ELEMENT)
-    volume_set = u8(a.ATTACK_RECORD.VOLUME_SET)
-    half_0c = u16(a.ATTACK_RECORD.HALF_0C)
-    value_14 = u32(a.ATTACK_RECORD.VALUE_14)
+    struct = addresses.ATTACK_RECORD
+    lead = u8(addresses.ATTACK_RECORD.LEAD)
+    unknown_01 = u8(addresses.ATTACK_RECORD.UNKNOWN_01)
+    power = u8(addresses.ATTACK_RECORD.POWER)
+    kind = u8(addresses.ATTACK_RECORD.KIND)
+    family = u8(addresses.ATTACK_RECORD.FAMILY)
+    angle = u8(addresses.ATTACK_RECORD.ANGLE)
+    tag = u8(addresses.ATTACK_RECORD.TAG)
+    element = u8(addresses.ATTACK_RECORD.ELEMENT)
+    volume_set = u8(addresses.ATTACK_RECORD.VOLUME_SET)
+    half_0c = u16(addresses.ATTACK_RECORD.HALF_0C)
+    value_14 = u32(addresses.ATTACK_RECORD.VALUE_14)
 
     def __init__(self, mem: Memory, base: int, index: int) -> None:
         super().__init__(mem, base)
@@ -99,7 +99,7 @@ class AttackTable:
 def primary_table(tables: list[AttackTable]) -> AttackTable | None:
     """The overlay's moveset: the table with the most records (em75's first holds 107 against
     1, 5, 1 and 4; em54's extras are movesets too, so "the first" would be wrong)."""
-    return max(tables, key=lambda t: (len(t.attacks), -t.records), default=None)
+    return max(tables, key=lambda table: (len(table.attacks), -table.records), default=None)
 
 
 # --- the tables ---
@@ -183,7 +183,11 @@ def find_volume_table(ovl: Overlay) -> int | None:
 def setter_calls(ovl: Overlay, code: Code | None = None) -> list[int]:
     """The overlay's calls to ATTACK_TABLE_SETTER."""
     code = code or Code(ovl, ovl.text)
-    return [call.site for call in code.calls if call.target == a.ATTACK_TABLE_SETTER and call.link]
+    return [
+        call.site
+        for call in code.calls
+        if call.target == addresses.ATTACK_TABLE_SETTER and call.link
+    ]
 
 
 def _volume_table_va(ovl: Overlay, code: Code, call: int) -> int | None:
@@ -191,7 +195,7 @@ def _volume_table_va(ovl: Overlay, code: Code, call: int) -> int | None:
     for ins in code.span(range(call + 4, call + 4 * STORE_AFTER)):
         if (
             ins.uniqueId == InstrId.cpu_sw
-            and ins.getProcessedImmediate() == a.ATTACK_NODE.VOLUME_SET
+            and ins.getProcessedImmediate() == addresses.ATTACK_NODE.VOLUME_SET
         ):
             load = code.source(ins.vram, ins.rt)
             table = code.table(load.vram) if load is not None and load.doesLoad() else None

@@ -53,8 +53,12 @@ def sites(overlay: Overlay, code: Code | None = None) -> Sites:
         for instruction in code
         if instruction.isJumpWithAddress() and instruction.getInstrIndexAsVram() in foot
     ]
-    inside = {pair.hi for pair in code.pairs if pair.value in foot}
-    torn = sorted(pair.hi for pair in code.pairs if pair.hi in inside and pair.value not in foot)
+    inside = {pair.lui_address for pair in code.pairs if pair.value in foot}
+    torn = sorted(
+        pair.lui_address
+        for pair in code.pairs
+        if pair.lui_address in inside and pair.value not in foot
+    )
     if torn:
         raise ValueError(f"{overlay.name}: lui at 0x{torn[0]:08X} forms addresses in and out of it")
     words = [

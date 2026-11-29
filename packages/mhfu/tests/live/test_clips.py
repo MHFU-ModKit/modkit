@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.cli import clips as cli
 from mhfu.cli import main
 from mhfu.entries import ACTION_INPUT_BASE, ACTION_INPUT_STEP, entry_clip
@@ -9,8 +9,16 @@ from mhfu.live import Launcher, Session, clips, rig
 from mhfu.live.shell_anim import MAGIC, Opcode
 from ppsspp_debug import Lane
 
-MON, PACK = a.RAM.start + 0x90_0000, a.RAM.start + 0x91_0000  # inside the fake's memory
-E, B, CB, BR = a.ENTITY, a.CLIP_BLOCK, a.CLI_BRIDGE, a.CLI_BRIDGE_BLOCK
+MON, PACK = (
+    addresses.RAM.start + 0x90_0000,
+    addresses.RAM.start + 0x91_0000,
+)  # inside the fake's memory
+E, B, CB, BR = (
+    addresses.ENTITY,
+    addresses.CLIP_BLOCK,
+    addresses.CLI_BRIDGE,
+    addresses.CLI_BRIDGE_BLOCK,
+)
 STREAMS, SLOTS = 6, 100
 FILLED = {0: 58, 3: 164, 100: 202, 101: 228}
 """Entry -> frames, in every part."""
@@ -31,8 +39,8 @@ class Engine:
         self.parked = False
         self.frames = dict(FILLED)
         fake.memory.extend(bytes(BR + 0x40 - fake.base - len(fake.memory)))
-        fake.poke("I", a.ENTITY_REGISTRY + 4, MON)
-        fake.poke("I", MON + E.VTABLE, a.TIGREX_VTABLE)
+        fake.poke("I", addresses.ENTITY_REGISTRY + 4, MON)
+        fake.poke("I", MON + E.VTABLE, addresses.TIGREX_VTABLE)
         fake.poke("B", MON + E.SPECIES, 0x4B)
         fake.poke("I", MON + E.ACTION_TABLE, PACK)
         fake.poke("3B", MON + E.PHASE, 4, 0, 0)
@@ -158,7 +166,7 @@ def test_a_head_only_entry(live_session, engine):
 
 def test_no_dispatch(live_session, engine):
     engine.parked = True
-    engine.fake.on_read.insert(0, lambda at: engine.fake.poke("B", MON + E.PHASE, 4))
+    engine.fake.on_read.insert(0, lambda _: engine.fake.poke("B", MON + E.PHASE, 4))
     played = clips.play(live_session, 3, timeout=1.0)
     assert not played.dispatched and "no dispatch" in clips.verdict(played, None)
 
@@ -219,7 +227,9 @@ def test_deploy(tmp_path):
 
 def test_cli(fake, engine, clock, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(rig, "running", lambda launcher: True)
-    monkeypatch.setattr(Session, "launch", lambda *a, **kw: Session.attach(fake.port, timeout=5))
+    monkeypatch.setattr(
+        Session, "launch", lambda *addresses, **kwargs: Session.attach(fake.port, timeout=5)
+    )
     expect, out = tmp_path / "slots.csv", tmp_path / "sweep.csv"
     rows = [
         f"{entry},{' '.join(map(str, range(entry // 100, 6, 2)))},{frames}"
@@ -241,9 +251,9 @@ def test_cli(fake, engine, clock, monkeypatch, tmp_path, capsys):
 
 def test_ride_deploys_to_the_launchers_lane(monkeypatch):
     seen = []
-    monkeypatch.setattr(clips, "deploy", lambda *args, **kw: seen.append(args))
+    monkeypatch.setattr(clips, "deploy", lambda *args, **kwargs: seen.append(args))
 
-    def no_boot(*args, **kw):
+    def no_boot(*args, **kwargs):
         raise RuntimeError("no boot here")
 
     monkeypatch.setattr(clips.Rig, "open", no_boot)

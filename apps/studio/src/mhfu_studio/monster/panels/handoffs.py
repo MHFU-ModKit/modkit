@@ -221,7 +221,7 @@ class EdgeItem(QGraphicsItem):
         self.canvas, self.arrow, self.src, self.dst = canvas, arrow, src, dst
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         #: where the label sits along the curve, staggered so a fan does not pile up
-        self.t = 0.5
+        self.label_along = 0.5
         self._ends: tuple[Point, Point, Point, Point] | None = None
         self._path = QPainterPath()
         src.edges.append(self)
@@ -278,7 +278,7 @@ class EdgeItem(QGraphicsItem):
         start_point, control_1, control_2, end_point = self._ends
         self._head(painter, control_2, end_point, col)
         if self.hot and arrow.label:
-            x, y = bezier(start_point, control_1, control_2, end_point, self.t)
+            x, y = bezier(start_point, control_1, control_2, end_point, self.label_along)
             self._pill(
                 painter,
                 x,
@@ -398,7 +398,7 @@ class GraphView(QGraphicsView):
         for edge in self.edges:
             if edge.hot:
                 edge.setZValue(3)
-                edge.t = (0.30, 0.50, 0.70, 0.40, 0.60)[hot % 5]
+                edge.label_along = (0.30, 0.50, 0.70, 0.40, 0.60)[hot % 5]
                 hot += 1
             else:
                 edge.setZValue(0)
@@ -555,13 +555,13 @@ class HandOffs(QWidget):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         act = studio.act
         self.scope = kit.Segmented(
             SCOPES,
             tip="Which actions the graph starts from",
             tips=SCOPE_TIPS,
-            on=lambda s: act("graph scope", lambda: workspace.graph.set_scope(s))(),
+            on=lambda scope: act("graph scope", lambda: workspace.graph.set_scope(scope))(),
         )
         self.fit = kit.icon_button(
             "ph.arrows-in", tip="Fits the whole graph in view", on=lambda: self.canvas.fit()
@@ -587,12 +587,14 @@ class HandOffs(QWidget):
         """A click on a node picks its action (`select_action`); on empty canvas, only the
         info box lets go."""
         if pair is None:
-            self.studio.act("let go of node", lambda: setattr(self.ws.graph, "picked", None))()
+            self.studio.act(
+                "let go of node", lambda: setattr(self.workspace.graph, "picked", None)
+            )()
         else:
-            self.studio.act("pick action", lambda: self.ws.select_action(*pair))()
+            self.studio.act("pick action", lambda: self.workspace.select_action(*pair))()
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         manifest, intel = workspace.manifest, workspace.intel
         if manifest is None:
             return
@@ -619,7 +621,7 @@ class HandOffs(QWidget):
         self.canvas.viewport().update()
 
     def _walk_line(self, intel: SpeciesIntel | None) -> str:
-        name, sel = species.label(self.ws.browsing_species or 0), self.ws.pair
+        name, sel = species.label(self.workspace.browsing_species or 0), self.workspace.pair
         if intel is None or not intel.has_chain:
             return f"{name}: where its actions lead is not known"
         if sel is not None and intel.pair(*sel) is not None:

@@ -5,7 +5,7 @@
 The model walks a `BrainView` as it is and one delegate draws the lines, so a script of ten
 thousand lines opens as fast as one of a thousand. Edited and new lines are tinted (`theme.edit`),
 dead ones dimmed. With a brain file open a context menu on a line runs a gesture of `brain_edit` as
-one undo step through `studio.act`; a refusal says why in `ws.message` and commits nothing.
+one undo step through `studio.act`; a refusal says why in `workspace.message` and commits nothing.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mhfu_studio.monster import brain_edit as be
+from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain import BrainView, var_of
 from mhfu_studio.monster.brain_game import Mark, Marks
 from mhfu_studio.monster.panels import brain_names
@@ -392,12 +392,12 @@ class Spot:
     routine: str
     edit: str = ""
     """What the edits did to it: `edited`, `new` or empty."""
-    op: str = ""
+    opcode: str = ""
     """A node's opcode."""
     scope: str | None = None
     """The list that holds a node as a `Place` names it (a routine, an arm, or the block of a
     then-branch or body); None when the graph is not at hand."""
-    at: int = 0
+    position: int = 0
     size: int = 0
     """Its position in that list, and the list's length."""
     shape: Shape | None = None
@@ -419,7 +419,7 @@ class Code(QTreeView):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio, model: BrainModel) -> None:
         super().__init__()
-        self.ws, self.studio, self.brain = workspace, studio, model
+        self.workspace, self.studio, self.brain = workspace, studio, model
         self.editing = False
         self.ask_note = ask_note
         self.setStyleSheet(ROW_QSS)
@@ -543,7 +543,11 @@ class Code(QTreeView):
 
     def _graph(self, routine: str) -> RoutineGraph | None:
         view = self.brain.view
-        return None if view is None else self.ws.brain_routine_graph(view.row, routine, view.header)
+        return (
+            None
+            if view is None
+            else self.workspace.brain_routine_graph(view.row, routine, view.header)
+        )
 
     def _dead(self, routine: str) -> Collection[str]:
         routine_graph = self._graph(routine)
@@ -566,7 +570,7 @@ class Code(QTreeView):
             return Spot("node", node, routine, edit)
         if node in routine_graph.scopes:  # an arm: its block is the scope's owner
             owner = routine_graph.nodes.get(routine_graph.scopes[node].owner or "")
-            shape = owner.op.shape if isinstance(owner, Stmt) else None
+            shape = owner.opcode.shape if isinstance(owner, Stmt) else None
             return Spot("arm", node, routine, edit, shape=shape)
         stmt = routine_graph.nodes.get(node)
         if not isinstance(stmt, Stmt):
@@ -580,41 +584,55 @@ class Code(QTreeView):
             if scope.owner == node and key != head_key(node)
         )
         position = scope.body.index(node) if node in scope.body else 0
-        shape = stmt.op.shape if stmt.block else None
+        shape = stmt.opcode.shape if stmt.block else None
         return Spot(
-            "node", node, routine, edit, stmt.op.name, ref, position, len(scope.body), shape, arms
+            "node",
+            node,
+            routine,
+            edit,
+            stmt.opcode.name,
+            ref,
+            position,
+            len(scope.body),
+            shape,
+            arms,
         )
 
     # ---- gestures ---------------------------------------------------------------------- #
 
-    def run(self, label: str, make: Callable[[], be.Gesture]) -> None:
+    def run(self, label: str, make: Callable[[], brain_edit.Gesture]) -> None:
         """The gesture `make` builds, as one undo step. A gesture the constructor refuses, or the
         workspace does, says why in the message and changes nothing."""
         try:
             gesture = make()
         except EditError as error:
-            self.ws.message = f"{label}: {error}"
+            self.workspace.message = f"{label}: {error}"
             self.studio.changed()
             return
-        self.studio.act(gesture.label, lambda: self.ws.edit_brain(gesture))()
+        self.studio.act(gesture.label, lambda: self.workspace.edit_brain(gesture))()
 
     def _single(self) -> Spot | None:
         """The line the cursor is on, when gestures are on and it is the only one selected."""
         view, row = self.brain.view, self.row()
-        if not self.editing or view is None or row is None or not self.ws.brain_editable(view.row):
+        if (
+            not self.editing
+            or view is None
+            or row is None
+            or not self.workspace.brain_editable(view.row)
+        ):
             return None
         return self.spot(row) if len(self.selected()) <= 1 else None
 
     def _shift(self, steps: int) -> None:
         spot = self._single()
         if spot is not None and spot.what == "node":
-            move = be.earlier if steps < 0 else be.later
+            move = brain_edit.earlier if steps < 0 else brain_edit.later
             self.run("Move up" if steps < 0 else "Move down", lambda: move(spot.ref))
 
     def _delete(self) -> None:
         spot = self._single()
         if spot is not None and spot.what == "node":
-            self.run("Delete", lambda: be.delete(spot.ref))
+            self.run("Delete", lambda: brain_edit.delete(spot.ref))
 
     def _outer(self) -> list[Spot]:
         """The outermost nodes selected, when nothing else is selected: what Wrap takes."""
@@ -652,7 +670,12 @@ class Code(QTreeView):
         """The gestures on the line the cursor is on, or on the lines selected; None when there is
         no brain file to edit, or nothing to do there."""
         view, row = self.brain.view, self.row()
-        if not self.editing or view is None or row is None or not self.ws.brain_editable(view.row):
+        if (
+            not self.editing
+            or view is None
+            or row is None
+            or not self.workspace.brain_editable(view.row)
+        ):
             return None
         if len(self.selected()) > 1:
             spots = self._outer()
@@ -685,7 +708,7 @@ class Code(QTreeView):
         self,
         menu: QMenu,
         text: str,
-        make: Callable[[], be.Gesture],
+        make: Callable[[], brain_edit.Gesture],
         tip: str,
         enabled: bool = True,
     ) -> None:
@@ -695,14 +718,14 @@ class Code(QTreeView):
         self,
         menu: QMenu,
         title: str,
-        pick: Callable[[be.PaletteEntry], be.Gesture],
-        keep: Callable[[be.PaletteEntry], bool] = lambda e: True,
+        pick: Callable[[brain_edit.PaletteEntry], brain_edit.Gesture],
+        keep: Callable[[brain_edit.PaletteEntry], bool] = lambda entry: True,
     ) -> QMenu:
         """A submenu of the palette: a submenu a group, a long one split by theme."""
         sub = self._sub(menu, title)
         groups = {
             group: got
-            for group, entries in be.PALETTE.items()
+            for group, entries in brain_edit.PALETTE.items()
             if (got := [entry for entry in entries if keep(entry)])
         }
         sub.setEnabled(bool(groups))
@@ -720,46 +743,60 @@ class Code(QTreeView):
         sub.setToolTipsVisible(True)
         return sub
 
-    def _insert(self, menu: QMenu, title: str, place: be.Place) -> None:
-        pairs = self.ws.brain_pairs()
-        self._palette(menu, title, lambda e: be.insert_entry(place, e, pairs))
+    def _insert(self, menu: QMenu, title: str, place: brain_edit.Place) -> None:
+        pairs = self.workspace.brain_pairs()
+        self._palette(menu, title, lambda entry: brain_edit.insert_entry(place, entry, pairs))
 
     def _node(self, menu: QMenu, spot: Spot) -> None:
         ref = spot.ref
-        self._insert(menu, "Insert before", be.Place.before(ref))
-        self._insert(menu, "Insert after", be.Place.after(ref))
+        self._insert(menu, "Insert before", brain_edit.Place.before(ref))
+        self._insert(menu, "Insert after", brain_edit.Place.after(ref))
         if spot.scope:
-            self._insert(menu, "Insert at end of scope", be.Place.end(spot.scope))
-        if spot.shape in (Shape.IF, Shape.REPEAT):
-            self._insert(menu, "Insert inside", be.Place.end(ref))
+            self._insert(menu, "Insert at end of scope", brain_edit.Place.end(spot.scope))
+        if spot.shape in (Shape.IF_ELSE, Shape.REPEAT):
+            self._insert(menu, "Insert inside", brain_edit.Place.end(ref))
         menu.addSeparator()
         self._add(
-            menu, "Delete", lambda: be.delete(ref), "Takes the line out, with all in it (Del)"
+            menu,
+            "Delete",
+            lambda: brain_edit.delete(ref),
+            "Takes the line out, with all in it (Del)",
         )
 
-        def alike(entry: be.PaletteEntry) -> bool:
-            opcode = entry.entry.op
-            return opcode.name != spot.op and (
+        def alike(entry: brain_edit.PaletteEntry) -> bool:
+            opcode = entry.entry.opcode
+            return opcode.name != spot.opcode and (
                 opcode.shape is spot.shape if spot.shape is not None else not opcode.coded
             )
 
-        self._palette(menu, "Replace with", lambda e: be.replace(ref, e.op), alike)
+        self._palette(
+            menu, "Replace with", lambda entry: brain_edit.replace(ref, entry.opcode), alike
+        )
         known = spot.scope is not None
         for text, tip, make, stop in (
-            ("Move up", "Swaps it with the line above it (Alt+Up)", be.earlier, spot.at == 0),
+            (
+                "Move up",
+                "Swaps it with the line above it (Alt+Up)",
+                brain_edit.earlier,
+                spot.position == 0,
+            ),
             (
                 "Move down",
                 "Swaps it with the line below it (Alt+Down)",
-                be.later,
-                spot.at >= spot.size - 1,
+                brain_edit.later,
+                spot.position >= spot.size - 1,
             ),
         ):
             self._add(menu, text, partial(make, ref), tip, not (known and stop))
         self._wrap(menu, [spot])
-        if spot.shape is Shape.IF and not spot.arms:
-            self._add(menu, "Add else", lambda: be.add_else(ref), "Gives the if an else branch")
+        if spot.shape is Shape.IF_ELSE and not spot.arms:
+            self._add(
+                menu, "Add else", lambda: brain_edit.add_else(ref), "Gives the if an else branch"
+            )
         elif spot.shape in (Shape.SWITCH, Shape.RANDOM, Shape.BUCKET, Shape.ZONE):
-            self._add(menu, "Add arm", lambda: be.add_arm(ref), "Adds a branch to the block")
+            self._add(
+                menu, "Add arm", lambda: brain_edit.add_arm(ref), "Adds a branch to the block"
+            )
         self._words(menu, spot)
 
     def _wrap(self, menu: QMenu, spots: Sequence[Spot]) -> None:
@@ -767,26 +804,32 @@ class Code(QTreeView):
         sub = self._palette(
             menu,
             "Wrap in",
-            lambda e: be.wrap_if(refs, e.op),
-            lambda e: e.group == "Conditions" and e.entry.op.shape is Shape.IF,
+            lambda entry: brain_edit.wrap_if(refs, entry.opcode),
+            lambda entry: entry.group == "Conditions" and entry.entry.opcode.shape is Shape.IF_ELSE,
         )
-        self._add(sub, "Pick one", lambda: be.wrap_pick(refs), "Two branches of an even draw")
+        self._add(
+            sub, "Pick one", lambda: brain_edit.wrap_pick(refs), "Two branches of an even draw"
+        )
 
     def _arm(self, menu: QMenu, spot: Spot) -> None:
         ref = spot.ref
-        self._insert(menu, "Insert at start of arm", be.Place.start(ref))
-        self._insert(menu, "Insert at end of arm", be.Place.end(ref))
+        self._insert(menu, "Insert at start of arm", brain_edit.Place.start(ref))
+        self._insert(menu, "Insert at end of arm", brain_edit.Place.end(ref))
         menu.addSeparator()
-        if spot.shape is Shape.IF:
-            self._add(menu, "Remove else", lambda: be.remove_else(ref), "Takes the else out")
+        if spot.shape is Shape.IF_ELSE:
+            self._add(
+                menu, "Remove else", lambda: brain_edit.remove_else(ref), "Takes the else out"
+            )
         else:
-            self._add(menu, "Remove arm", lambda: be.remove_arm(ref), "Takes the branch out")
+            self._add(
+                menu, "Remove arm", lambda: brain_edit.remove_arm(ref), "Takes the branch out"
+            )
         self._words(menu, spot)
 
     def _routine(self, menu: QMenu, spot: Spot) -> None:
         ref = spot.ref
-        self._insert(menu, "Insert at start of routine", be.Place.start(ref))
-        self._insert(menu, "Insert at end of routine", be.Place.end(ref))
+        self._insert(menu, "Insert at start of routine", brain_edit.Place.start(ref))
+        self._insert(menu, "Insert at end of routine", brain_edit.Place.end(ref))
         self._words(menu, spot)
 
     def _words(self, menu: QMenu, spot: Spot) -> None:
@@ -798,8 +841,8 @@ class Code(QTreeView):
         if spot.what != "routine" and spot.edit == "edited":
             self._add(
                 menu,
-                f"{be.BACK} {spot.what}",
-                lambda: be.back_to_game(ref),
+                f"{brain_edit.BACK} {spot.what}",
+                lambda: brain_edit.back_to_game(ref),
                 "Drops the edits to this line, and the code and moves hanging on it",
             )
         mine = spot.routine
@@ -808,14 +851,14 @@ class Code(QTreeView):
             self._add(
                 menu,
                 "Remove this new routine",
-                lambda: be.back_to_game(mine),
+                lambda: brain_edit.back_to_game(mine),
                 "Takes the routine out, with all in it",
             )
         elif kind:
             self._add(
                 menu,
-                f"{be.BACK} routine",
-                lambda: be.back_to_game(mine),
+                f"{brain_edit.BACK} routine",
+                lambda: brain_edit.back_to_game(mine),
                 "Drops all the edits to this routine, with the code and moves in it",
             )
         self._item(
@@ -829,7 +872,7 @@ class Code(QTreeView):
                 lambda: self._rename(brain_names.ROUTINE, ref),
             )
         node = view.nodes.get(ref)
-        var = None if node is None or isinstance(node, ir.Arm) else var_of(node.op, node.args)
+        var = None if node is None or isinstance(node, ir.Arm) else var_of(node.opcode, node.args)
         if var is not None:
             self._item(
                 menu,
@@ -840,11 +883,11 @@ class Code(QTreeView):
 
     def _rename(self, table: str, key: str | int) -> None:
         if (view := self.brain.view) is not None:
-            brain_names.rename(self, self.ws, self.studio, view.row, table, key)
+            brain_names.rename(self, self.workspace, self.studio, view.row, table, key)
 
     def _note(self, spot: Spot) -> None:
         """Asks for the note; blank takes it away, Cancel leaves it as it was."""
         text = self.brain.notes.get(spot.ref, "")
         got = self.ask_note(self, spot.ref, text)
         if got is not None:
-            self.run("Note", lambda: be.set_note(spot.ref, got))
+            self.run("Note", lambda: brain_edit.set_note(spot.ref, got))

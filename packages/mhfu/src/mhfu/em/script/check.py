@@ -84,7 +84,7 @@ def _touched(nodes: Sequence[ir.Node], out: set[int]) -> bool:
 
 class _Checks:
     def __init__(self, program: ir.Program) -> None:
-        self.p = program
+        self.program = program
         self.out: list[Finding] = []
         self.touched: set[int] = set()
         self.bands: dict[int, range] = {}
@@ -97,12 +97,12 @@ class _Checks:
         self.out.append(Finding(level, code, text, node or None, item))
 
     def run(self) -> list[Finding]:
-        for script_routine in self.p.routines():
+        for script_routine in self.program.routines():
             _touched(script_routine.body, self.touched)
             self.bands |= draw.nested(script_routine.body)
-        for script_routine in self.p.routines():
+        for script_routine in self.program.routines():
             self.nodes(script_routine, script_routine.body, [])
-        for item in self.p.items:
+        for item in self.program.items:
             if isinstance(item, ir.Table) and len(item.slots) > ir.MAX_LIST:
                 text = f"{item.name} holds {len(item.slots)} entries, and an index is a byte"
                 self.add("error", "LIST_TOO_LONG", text, None, item.name)
@@ -128,7 +128,7 @@ class _Checks:
                 self.nodes(script_routine, arm.body, [*stack, node])
 
     def labels(self, script_routine: ir.Routine, node: ir.Located) -> None:
-        what = node.op.name if not isinstance(node, ir.Arm) else "arm"
+        what = node.opcode.name if not isinstance(node, ir.Arm) else "arm"
         for name, value in node.args.items():
             if isinstance(value, ir.Sym):
                 text = f"{what}: {name} is the label {value.label!r}; resolve it first"
@@ -137,11 +137,11 @@ class _Checks:
     def nest(self, script_routine: ir.Routine, block: ir.Block, stack: list[ir.Block]) -> None:
         """Nesting that new code creates: a random_shifted shares its markers with a random,
         and a repeat keeps one loop return."""
-        if block.op.code != block.op.marker and block.op.marker == _RANDOM:
-            outer = [enclosing for enclosing in stack if enclosing.op.marker == _RANDOM]
+        if block.opcode.code != block.opcode.marker and block.opcode.marker == _RANDOM:
+            outer = [enclosing for enclosing in stack if enclosing.opcode.marker == _RANDOM]
             code, why = "RANDOM_NESTED", "its markers are the outer block's"
-        elif block.op.shape is Shape.REPEAT:
-            outer = [enclosing for enclosing in stack if enclosing.op.shape is Shape.REPEAT]
+        elif block.opcode.shape is Shape.REPEAT:
+            outer = [enclosing for enclosing in stack if enclosing.opcode.shape is Shape.REPEAT]
             code, why = "REPEAT_NESTED", "a repeat keeps one loop return"
         else:
             return
@@ -149,13 +149,13 @@ class _Checks:
             self.add(
                 "error",
                 code,
-                f"{block.op.name} inside {outer[-1].op.name}: {why}",
+                f"{block.opcode.name} inside {outer[-1].opcode.name}: {why}",
                 block.id,
                 script_routine.name,
             )
 
     def block(self, script_routine: ir.Routine, block: ir.Block) -> None:
-        opcode = block.op
+        opcode = block.opcode
         if opcode.shape is Shape.RANDOM:
             weights = draw.weights(block)
             if weights is not None and sum(weights) != _TOTAL:
@@ -189,7 +189,7 @@ class _Checks:
         """ARM_UNREACHABLE: a branch of a random that reads its parent's draw, which only the
         draws of `band` reach, and none of them takes."""
         text = (
-            f"{block.op.name}: only draws {band.start} to {band.stop - 1} reach it, none this "
+            f"{block.opcode.name}: only draws {band.start} to {band.stop - 1} reach it, none this "
             "branch"
         )
         got = draw.spans(weights, band.start, band.stop)
@@ -213,19 +213,19 @@ class _Checks:
             ):
                 if next_value <= previous_value:
                     text = (
-                        f"{block.op.name}: case {next_value} follows case {previous_value}; "
+                        f"{block.opcode.name}: case {next_value} follows case {previous_value}; "
                         "cases must ascend"
                     )
                     self.add("error", "ORDERED", text, arm.id, script_routine.name)
 
     @cached_property
     def contexts(self) -> dict[str, frozenset[str]]:
-        return budget.contexts(self.p)
+        return budget.contexts(self.program)
 
     def insn(self, script_routine: ir.Routine, insn: ir.Insn) -> None:
         """What a new or edited instruction must not say: an `enter` gate (the game stores it in
         FREEZE_GATE's low byte), a pair with no action table, an `end` that does not belong."""
-        if insn.op.name == "enter":
+        if insn.opcode.name == "enter":
             gate, main = insn.args.get("gate"), insn.args.get("main")
             if isinstance(gate, int) and gate != 0:
                 text = f"enter: gate {gate} lands in the freeze gate; natively it is 0"
@@ -233,7 +233,7 @@ class _Checks:
             if isinstance(main, int) and main not in _MAINS and main != addresses.OWN_MOVE_MAIN:
                 text = f"enter: main {main} is outside 0..{_MAINS[-1]}"
                 self.add("error", "PAIR_RANGE", text, insn.id, script_routine.name)
-        elif insn.op.name == "end" and isinstance(kind := insn.args.get("kind"), int):
+        elif insn.opcode.name == "end" and isinstance(kind := insn.args.get("kind"), int):
             need = budget.needs(kind)
             have = self.contexts[script_routine.name]
             if need is None:
@@ -256,7 +256,7 @@ class _Checks:
                 table = fields[ref.field] if ref.field < len(fields) else None
                 if isinstance(table, ir.External):
                     continue
-                site = f"{node.op.name} {name}[{ref.index}] under {header_name}"
+                site = f"{node.opcode.name} {name}[{ref.index}] under {header_name}"
                 if table is None or table not in self.tables:
                     self.add(
                         "error",
@@ -284,10 +284,10 @@ def is_terminal(node: ir.Node, fresh: bool = True) -> bool:
     """Whether control never goes on past the node: an end or goto, or a block every way
     through which ends. `fresh` False does not count the ends and gotos that are new."""
     if isinstance(node, ir.Insn):
-        return node.op.flow in (Flow.END, Flow.GOTO) and (fresh or node.pc is not None)
+        return node.opcode.flow in (Flow.END, Flow.GOTO) and (fresh or node.pc is not None)
     bodies = [arm.body for arm in node.arms]
-    match node.op.shape:
-        case Shape.IF:
+    match node.opcode.shape:
+        case Shape.IF_ELSE:
             return bool(node.arms) and _ends(node.head, fresh) and _ends(bodies[0], fresh)
         case Shape.SWITCH:
             return any(arm.sub == 2 for arm in node.arms) and all(
@@ -314,8 +314,8 @@ def _leaks(nodes: Sequence[ir.Node], owner: ir.Located | None) -> list[ir.Locate
     if isinstance(last, ir.Insn):
         return [last]
     out: list[ir.Located | None] = []
-    shape, arms = last.op.shape, last.arms
-    if shape is Shape.IF:
+    shape, arms = last.opcode.shape, last.arms
+    if shape is Shape.IF_ELSE:
         out += _leaks(last.head, last)
         out += _leaks(arms[0].body, arms[0]) if arms else [last]
     elif shape is Shape.REPEAT:
@@ -332,10 +332,10 @@ def _tokens(nodes: Sequence[ir.Node], out: list[Token], ids: list[str]) -> None:
     """The tree flattened, with every block's end marked, ignoring ids and addresses."""
     for node in nodes:
         if isinstance(node, ir.Insn):
-            out.append(("insn", node.op.code, tuple(sorted(node.args.items()))))
+            out.append(("insn", node.opcode.code, tuple(sorted(node.args.items()))))
             ids.append(node.id)
             continue
-        out.append(("block", node.op.code, tuple(sorted(node.args.items()))))
+        out.append(("block", node.opcode.code, tuple(sorted(node.args.items()))))
         ids.append(node.id)
         _tokens(node.head, out, ids)
         for arm in node.arms:
@@ -368,7 +368,7 @@ def decoded(img: asm.Image, name: str) -> list[ir.Node]:
 
 def _image(checks: _Checks, img: asm.Image) -> None:
     read = _reader(img)
-    for script_routine in checks.p.routines():
+    for script_routine in checks.program.routines():
         for block in (
             node
             for node in ir.walk(script_routine.body)
@@ -378,7 +378,7 @@ def _image(checks: _Checks, img: asm.Image) -> None:
                 continue
             found = walk.scan(read, img.base + img.nodes[block.id][0])
             if found.stop:
-                text = f"{block.op.name}: the game's scan stops at a {found.stop}"
+                text = f"{block.opcode.name}: the game's scan stops at a {found.stop}"
                 checks.add(
                     "error", f"SKIP_{found.stop.upper()}", text, block.id, script_routine.name
                 )
@@ -387,7 +387,10 @@ def _image(checks: _Checks, img: asm.Image) -> None:
                 img.base + img.closes[block.id]
             ]
             if found.markers != want:
-                text = f"{block.op.name}: the game's scan finds markers elsewhere than the tree has"
+                text = (
+                    f"{block.opcode.name}: the game's scan finds markers"
+                    " elsewhere than the tree has"
+                )
                 checks.add("error", "SKIP_DISAGREES", text, block.id, script_routine.name)
         _decode(checks, img, script_routine)
 
@@ -435,15 +438,15 @@ def _dead(checks: _Checks, script_routine: ir.Routine, nodes: Sequence[ir.Node])
         if is_terminal(node) and (
             not is_terminal(node, False) or _touched(nodes[index + 1 :], set())
         ):
-            text = f"{nodes[index + 1].op.name} follows an end or goto and never runs"
+            text = f"{nodes[index + 1].opcode.name} follows an end or goto and never runs"
             checks.add("warning", "DEAD_CODE", text, nodes[index + 1].id, script_routine.name)
             return
 
 
 def _structure(checks: _Checks) -> None:
-    for script_routine in checks.p.routines():
+    for script_routine in checks.program.routines():
         _dead(checks, script_routine, script_routine.body)
-        if script_routine.va is not None and not _touched(script_routine.body, set()):
+        if script_routine.address is not None and not _touched(script_routine.body, set()):
             continue
         for leak in _leaks(script_routine.body, None):
             text = f"{script_routine.name} can run off its end: finish it with end or goto"
@@ -452,13 +455,13 @@ def _structure(checks: _Checks) -> None:
 
 def _runs(checks: _Checks, budget_result: budget.Budget | None) -> None:
     """OPS_PER_RUN, RESTART_LOOP and CORRELATED_DRAW, from `budget`. Nothing new, nothing to say."""
-    if all(node.pc is not None for node in checks.p.nodes()):
+    if all(node.pc is not None for node in checks.program.nodes()):
         return
-    budget_result = budget.Budget(checks.p) if budget_result is None else budget_result
-    fresh = {node.id for node in checks.p.nodes() if node.pc is None}
-    index = ir.Index(checks.p)
+    budget_result = budget.Budget(checks.program) if budget_result is None else budget_result
+    fresh = {node.id for node in checks.program.nodes() if node.pc is None}
+    index = ir.Index(checks.program)
     seen: set[str | None] = set()
-    for run in sorted(budget_result.new.values(), key=lambda r: -r.count):
+    for run in sorted(budget_result.new.values(), key=lambda run: -run.count):
         if run.count <= budget.WARN:
             break
         first = next((node_id for node_id in run.path if node_id in fresh), None)

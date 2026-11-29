@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import Launcher, Session, session
 
 
 def test_reads_through_views(live_session, fake):
-    fake.poke("B", a.SCREEN_STATE, 17)
+    fake.poke("B", addresses.SCREEN_STATE, 17)
     assert live_session.game.screen_state == 17
-    live_session.game.player.hp = 55
-    assert fake.peek("H", a.PLAYER_ENTITY + a.ENTITY.HP) == (55,)
+    live_session.game.player.health = 55
+    assert fake.peek("H", addresses.PLAYER_ENTITY + addresses.ENTITY.HP) == (55,)
 
 
 def test_wait(live_session, clock):
@@ -27,7 +27,9 @@ def test_holds(live_session):
 
 
 def test_press_until(live_session, fake):
-    fake.on_press.append(lambda b: len(fake.presses) == 3 and fake.poke("B", a.SCREEN_STATE, 1))
+    fake.on_press.append(
+        lambda _: len(fake.presses) == 3 and fake.poke("B", addresses.SCREEN_STATE, 1)
+    )
     assert live_session.press_until(lambda: live_session.game.screen_state, "menu", "start") == 1
     assert fake.presses == ["start"] * 3
     with pytest.raises(TimeoutError, match="after 2 cross presses"):

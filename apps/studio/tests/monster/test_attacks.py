@@ -3,7 +3,7 @@
 import pytest
 from mhfu.em.intel import HitSphere
 from mhfu_port.manifest import Hitbox, ManifestError
-from mhfu_studio.monster import attacks as A
+from mhfu_studio.monster import attacks
 
 SETS = """
 [[hitbox]]
@@ -27,14 +27,14 @@ power = 30
 """
 HOST = [
     HitSphere(10, 0, 0, 150.0),
-    HitSphere(125, 0, 0, 0.0, "capsule", b=(0.0, 0.0, 0.0)),
+    HitSphere(125, 0, 0, 0.0, "capsule", far=(0.0, 0.0, 0.0)),
     HitSphere(60, 0, 0, 120.0),
 ]
 
 
 def test_adopt_set(doc):
     document = doc(SETS)
-    session = A.AttackSession(document, bone_count=47)
+    session = attacks.AttackSession(document, bone_count=47)
     got = session.adopt_set(2, HOST, source="em75 set 2", label="charge")
     assert got.adopted == 3 and got.off_rig == [60]
     assert [volume.bone for _, volume in session.volumes_of(2)] == [10, 125, 60]
@@ -44,7 +44,7 @@ def test_adopt_set(doc):
 
 def test_volumes(doc):
     document = doc(SETS)
-    session = A.AttackSession(document)
+    session = attacks.AttackSession(document)
     session.capacities = {2: 1}
     assert session.over_capacity(2) == 1 and session.over_capacity(0) == 0
     assert session.over_capacity_all() == {2: 1}
@@ -62,7 +62,7 @@ def test_volumes(doc):
 
 def test_levers(doc):
     document = doc(SETS)
-    session = A.AttackSession(document)
+    session = attacks.AttackSession(document)
     session.set_attack(6, power=40, label="softer")
     session.set_attack(31, volume=5)
     assert [(attack.id, attack.power, attack.volume) for attack in session.attacks()] == [
@@ -79,19 +79,19 @@ def test_levers(doc):
     session.clear_attack(6)
     assert (
         session.attack(6) is None
-        and A.summarise(document.manifest)[1] == "attacks: 1 record(s) tuned: 31(volume)"
+        and attacks.summarise(document.manifest)[1] == "attacks: 1 record(s) tuned: 31(volume)"
     )
 
 
 def test_summarise(make):
-    assert A.summarise(make(SETS))[0] == "hitboxes: 3 volume(s) over set(s) 0, 2"
+    assert attacks.summarise(make(SETS))[0] == "hitboxes: 3 volume(s) over set(s) 0, 2"
     assert (
-        A.summarise(make(), host_records=106)[1]
+        attacks.summarise(make(), host_records=106)[1]
         == "attacks: none tuned; the host's 106 record(s) stand"
     )
 
 
 def test_tigrex_charge(doc, em75):
-    session = A.AttackSession(doc(), bone_count=47)
+    session = attacks.AttackSession(doc(), bone_count=47)
     got = session.adopt_set(2, em75.attacks.set(2).spheres)
     assert got.adopted == 10 and got.clean

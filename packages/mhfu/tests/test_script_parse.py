@@ -28,7 +28,7 @@ def enter(main, sub):
 
 
 def native(program):
-    """Give a program the addresses the game has: ids, `va`, `pc`, `close`, `end` and `sha1`,
+    """Give a program the addresses the game has: ids, `address`, `pc`, `close`, `end` and `sha1`,
     a routine's padding up to the next item its tail."""
     for position, node in enumerate(program.nodes()):
         node.id = f"{program.row}:{position:04X}"
@@ -41,9 +41,9 @@ def native(program):
     img = asm.assemble(program)
     for item in program.items:
         if isinstance(item, ir.Blob):
-            item.va = BASE + img.data.index(item.data)
+            item.address = BASE + img.data.index(item.data)
         else:
-            item.va = BASE + img.items[item.name][0]
+            item.address = BASE + img.items[item.name][0]
     for node in program.nodes():
         node.pc = BASE + img.nodes[node.id][0]
         if isinstance(node, ir.Block):
@@ -171,7 +171,7 @@ def test_without_like_nothing_is_native():
     program = world()
     reparsed = parse(text_of(program))
     assert (reparsed.row, reparsed.base, reparsed.end, reparsed.sha1) == (1, BASE, 0, "")
-    assert all(item.va is None for item in reparsed.items)
+    assert all(item.address is None for item in reparsed.items)
     assert all(node.pc is None for node in all_nodes(reparsed))
     assert [node.id for node in all_nodes(reparsed)] == [
         f"n{index}" for index in range(len(all_nodes(reparsed)))
@@ -235,7 +235,7 @@ def test_inserted_line_keeps_its_neighbours():
     lines.insert(line_index, indent(lines[line_index]) + "wait 5")
     reparsed = parse("\n".join(lines), like=program)
     (new,) = new_nodes(reparsed)
-    assert new.op.name == "wait"
+    assert new.opcode.name == "wait"
     assert native_ids(reparsed) == native_ids(program)
     assert check.check(edit.resolve(reparsed)) == []
 
@@ -269,7 +269,7 @@ def test_added_arm_keeps_the_code_inside():
     switch = next(
         node
         for node in all_nodes(reparsed)
-        if isinstance(node, ir.Block) and node.op.name == "switch_area"
+        if isinstance(node, ir.Block) and node.opcode.name == "switch_area"
     )
     assert switch.pc is not None and switch.close is not None
     assert check.check(edit.resolve(reparsed)) == []
@@ -304,7 +304,7 @@ def test_moved_code_is_new():
     lines.insert(wait_index, indent(lines[wait_index]) + moved.strip())
     reparsed = parse("\n".join(lines), like=program)
     (new,) = new_nodes(reparsed)
-    assert new.op.name == "set_var"
+    assert new.opcode.name == "set_var"
 
 
 def test_new_ids_follow_the_ones_in_use():
@@ -324,12 +324,12 @@ def test_items_take_their_address_by_name():
     )
     items_by_name = {item.name: item for item in reparsed.items if not isinstance(item, ir.Blob)}
     old = {item.name: item for item in program.items if not isinstance(item, ir.Blob)}
-    assert items_by_name["call_2"].va is None and all(
+    assert items_by_name["call_2"].address is None and all(
         node.pc is None for node in ir.walk(items_by_name["call_2"].body)
     )
     assert (
-        items_by_name["base_l"].va == old["base_l"].va
-        and items_by_name["call_0"].va == old["call_0"].va
+        items_by_name["base_l"].address == old["base_l"].address
+        and items_by_name["call_0"].address == old["call_0"].address
     )
     assert (reparsed.base, reparsed.end, reparsed.sha1) == (program.base, program.end, program.sha1)
 
@@ -337,15 +337,15 @@ def test_items_take_their_address_by_name():
 def test_blobs_match_by_their_bytes():
     program = world()
     lines = lines_of(program)
-    assert parse("\n".join(lines), like=program).items[-1].va == program.items[-1].va
+    assert parse("\n".join(lines), like=program).items[-1].address == program.items[-1].address
     lines[-1] = lines[-1].replace("3f", "3e", 1)
-    assert parse("\n".join(lines), like=program).items[-1].va is None
+    assert parse("\n".join(lines), like=program).items[-1].address is None
 
 
 def test_unlisted_nodes_of_a_new_routine_are_new():
     program = world()
     reparsed = parse(text_of(program) + "\nroutine more\n  enter 0 1 0\n", like=program)
-    assert reparsed.routines()[-1].va is None and new_nodes(reparsed)[0].pc is None
+    assert reparsed.routines()[-1].address is None and new_nodes(reparsed)[0].pc is None
 
 
 def test_like_must_be_the_row():
@@ -493,7 +493,7 @@ def test_game_without_like(em75):
     reparsed = parse("\n".join(lines))
     assert text_of(reparsed).split("\n")[1:] == lines[1:]
     assert all(node.pc is None for node in all_nodes(reparsed)) and all(
-        item.va is None for item in reparsed.items
+        item.address is None for item in reparsed.items
     )
 
 
@@ -513,7 +513,7 @@ def test_game_inserted_and_deleted_lines(em75):
     line_index = where(lines, "enter 0 1 0", routine_start(lines, "base_0"))
     more = [*lines[:line_index], indent(lines[line_index]) + "wait 5", *lines[line_index:]]
     reparsed = parse("\n".join(more), like=program)
-    assert [node.op.name for node in new_nodes(reparsed)] == ["wait"] and native_ids(
+    assert [node.opcode.name for node in new_nodes(reparsed)] == ["wait"] and native_ids(
         reparsed
     ) == native_ids(program)
     assert check.check(edit.resolve(reparsed)) == []
@@ -552,8 +552,8 @@ def test_game_misordered_case_is_found(em75):
 def synthetic(monkeypatch):
     program = world()
     monkeypatch.setattr(cli, "Extracted", SimpleNamespace(find=lambda root: None))
-    monkeypatch.setattr(script, "Scripts", lambda game, em: None)
-    monkeypatch.setattr(lift, "lift", lambda sc, row=None: program)
+    monkeypatch.setattr(script, "Scripts", lambda game, _: None)
+    monkeypatch.setattr(lift, "lift", lambda _, row=None: program)
     return program
 
 
@@ -669,7 +669,7 @@ def test_cli_game(game, tmp_path, capsys):
     scripts = script.Scripts(game, 75)
     program = lift.lift(scripts)
     assert out.read_bytes() == scripts.ovl.read(program.base, program.end - program.base)
-    assert json.loads(tab.read_text())["headers"][f"0x{program.headers()[0].va:08X}"] >= 0
+    assert json.loads(tab.read_text())["headers"][f"0x{program.headers()[0].address:08X}"] >= 0
     lines = src.read_text().split("\n")
     line_index = where(lines, "enter 0 1 0", routine_start(lines, "base_0"))
     lines[line_index] = indent(lines[line_index]) + "enter 3 0 0"

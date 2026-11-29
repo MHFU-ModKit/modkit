@@ -20,7 +20,7 @@ from PIL import Image
 
 from mhfu_studio.shell.findings import Finding
 
-from . import ops as O
+from . import ops as stage_ops
 from .file import MESHES, TEXTURES, StageFile
 
 UNTEXTURED = 0xFF
@@ -61,19 +61,19 @@ def usage(stage: StageFile) -> dict[int, Usage]:
     return out
 
 
-def build(stage: StageFile, ops: Sequence[O.EditOperation], base_dir: Path) -> TextureEdit:
+def build(stage: StageFile, ops: Sequence[stage_ops.EditOperation], base_dir: Path) -> TextureEdit:
     """The bank with every texture op applied in order; a refused op is skipped."""
     original = stage.entry(TEXTURES)
     out = TextureEdit(stage.number, original, original)
-    if not any(O.touches_textures(operation) for operation in ops):
+    if not any(stage_ops.touches_textures(operation) for operation in ops):
         return out
     bank = Tmh.from_bytes(original)
     shipped: dict[int, bytes | None] = {}
     for index, operation in enumerate(ops):
-        if not O.touches_textures(operation):
+        if not stage_ops.touches_textures(operation):
             continue
-        where, target = O.place(stage.label, index), (stage.number, index)
-        if why := O.malformed(operation):
+        where, target = stage_ops.place(stage.label, index), (stage.number, index)
+        if why := stage_ops.malformed(operation):
             out.findings.append(Finding("error", "refused", f"texture: {why}", where, target))
             continue
         slot = operation["slot"]
@@ -123,7 +123,7 @@ def _decoded(img: TmhImage) -> bytes | None:
 
 def _source(
     stage: StageFile,
-    operation: O.EditOperation,
+    operation: stage_ops.EditOperation,
     img: TmhImage,
     base_dir: Path,
     current: bytes | None,

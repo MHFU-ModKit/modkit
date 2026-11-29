@@ -9,13 +9,13 @@ import struct
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 
-C = a.CHARGE
-G = a.CHARGE_CFG
+C = addresses.CHARGE
+G = addresses.CHARGE_CFG
 NO_SLOT = 0xFF
 FULL = 100
-CHARGED, COOLDOWN = int(a.CHARGE_QUERY_CHARGED), int(a.CHARGE_QUERY_COOLDOWN)
+CHARGED, COOLDOWN = int(addresses.CHARGE_QUERY_CHARGED), int(addresses.CHARGE_QUERY_COOLDOWN)
 PAIR_KO = (11 << 8) | 0
 
 
@@ -80,7 +80,10 @@ def test_layout() -> None:
     assert C.CFG + G.size == C.GAUGE
     assert (C.ANSWERS.count, G.UPS.count, G.PAIRS.count) == (8, 8, 8)
     assert (CHARGED, COOLDOWN) == (0, 6)
-    assert a.MONSTER_VTABLE.QUERY == 0xDC and a.EM_BLOCK.CHARGE + C.size == a.EM_BLOCK.size
+    assert (
+        addresses.MONSTER_VTABLE.QUERY == 0xDC
+        and addresses.EM_BLOCK.CHARGE + C.size == addresses.EM_BLOCK.size
+    )
 
 
 def test_gain_bands_by_hp(lib: ctypes.CDLL) -> None:
@@ -266,7 +269,7 @@ def check(block: Block, lib: ctypes.CDLL) -> bytes | None:
 def test_check_accepts_the_defaults_and_refuses_the_rest(lib: ctypes.CDLL) -> None:
     assert check(Block(), lib) is None
     assert check(Block(transform=NO_SLOT), lib) is None
-    slots = int(a.EM_MOVES.MOVES.count or 0)
+    slots = int(addresses.EM_MOVES.MOVES.count or 0)
     assert check(Block(transform=slots), lib) == b"a transform slot past the registry"
     assert check(Block(transform=slots - 1), lib) is None
     assert check(Block(ups=((slots, (1, 1, 1, 1)),)), lib) == b"a charge-up slot past the registry"

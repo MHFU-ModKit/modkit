@@ -29,8 +29,7 @@ from pathlib import Path
 
 from ppsspp_debug import Lane
 
-from .. import addresses as a
-from .. import files, inject
+from .. import addresses, files, inject
 from ..entries import ACTION_INPUT_STEP, ENTRY_BANK, entry_clip, input_action
 from ..memory import Memory
 from ..structs import BigMonster, ClipBlock
@@ -257,7 +256,7 @@ def play(
     link = link or bridge(session)
     blocks = [
         ClipBlock.at_part(session.mem, big_monster.base, part)
-        for part in range(a.ENTITY.CLIP_BLOCKS.count)
+        for part in range(addresses.ENTITY.CLIP_BLOCKS.count)
     ]
     stale = any(_taken(big_monster, entry))
     if not link.request(session, Opcode.FORCE_ACTION, slot_index, entry)[1]:
@@ -277,7 +276,7 @@ def play(
     start, kicked = session.now(), False
     while not (done := dispatched()) and session.now() - start < timeout:
         if not kicked and (stale or session.now() - start >= kick_after):
-            session.mem.write(big_monster.base + a.ENTITY.PHASE, bytes(3))
+            session.mem.write(big_monster.base + addresses.ENTITY.PHASE, bytes(3))
             kicked = True
         session.sleep(0.1)
     waited = session.now() - start
@@ -444,7 +443,7 @@ def ride(
     deploy(name, pac, host, replace, stick, prx, brain=brain)
     rig = Rig.open(launcher, quest=quest, rank=rank, log=log)
     try:
-        session = rig.s
+        session = rig.session
         session.wait(lambda: big_monsters(session), 30.0, "the port's monster")
         bridge(session)
     except BaseException:

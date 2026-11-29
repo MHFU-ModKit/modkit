@@ -54,7 +54,7 @@ def heading(deg: float) -> np.ndarray:
 
 class TurnGizmo:
     def __init__(self, workspace: MonsterWorkspace) -> None:
-        self.ws = workspace
+        self.workspace = workspace
         self.shown = True
         self.hot = False
         #: the angle under a drag, unwrapped from the press
@@ -65,7 +65,7 @@ class TurnGizmo:
 
     def target(self) -> Target | None:
         """None while no clip of a port is on screen."""
-        workspace, viewport = self.ws, self.ws.vp
+        workspace, viewport = self.workspace, self.workspace.viewport
         if not self.shown or viewport is None or viewport.clip is None or viewport.scene is None:
             return None
         manifest = workspace.manifest
@@ -93,11 +93,11 @@ class TurnGizmo:
     # drawing
 
     def _radius(self) -> float:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         return 0.0 if viewport is None else max(viewport.bind_bounds.radius * RING, 1.0)
 
     def _screen(self, pts: np.ndarray, size: tuple[int, int]) -> list[Point]:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         assert viewport is not None
         got = viewport.camera.project(pts, size)
         return [(float(x), float(y)) for x, y, _ in got]
@@ -110,7 +110,7 @@ class TurnGizmo:
         return self._screen(heading(deg)[None] * self._radius(), size)[0]
 
     def paint(self, canvas: Overlay) -> None:
-        target, viewport = self.target(), self.ws.vp
+        target, viewport = self.target(), self.workspace.viewport
         if target is None or viewport is None or viewport.clip is None or viewport.scene is None:
             return
         radius, size = self._radius(), canvas.size
@@ -180,18 +180,18 @@ class TurnGizmo:
             return None
         if event.kind == "press" and event.button == Button.LEFT and over and target is not None:
             if target.writes is None:
-                self.ws.message = (
+                self.workspace.message = (
                     target.text + ": nothing to drag. Set the move's steer to clip or fixed."
                 )
                 return Gesture.ALL
             self.dragged = target.end
-            if self.ws.vp is not None:
-                self.ws.vp.playback.pause()
+            if self.workspace.viewport is not None:
+                self.workspace.viewport.playback.pause()
             return Gesture.ALL
         return None
 
     def _drag(self, event: Pointer) -> None:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         if viewport is None or self.dragged is None:
             return
         origin, direction = viewport.camera.ray(event.x, event.y, event.size)
@@ -211,7 +211,7 @@ class TurnGizmo:
         target = self.target()
         if target is not None and target.end is not None and deg == round(target.end, 6):
             return
-        self.ws.set_turn(deg)
+        self.workspace.set_turn(deg)
 
 
 def _side(vector: np.ndarray, scale: float) -> np.ndarray:

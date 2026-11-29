@@ -3,15 +3,18 @@
 import math
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.cli import main
 from mhfu.live import Launcher, Session, rig
 from mhfu.structs import DRAW_GATE, SKIP_DRAW
 from PIL import Image
 from ppsspp_debug import DebuggerError, Lane
 
-TIGREX, MAP_MANAGER = a.RAM.start + 0x90_0000, a.RAM.start + 0x91_0000  # heap in `fake`
-JOINTS = a.RAM.start + 0x92_0000
+TIGREX, MAP_MANAGER = (
+    addresses.RAM.start + 0x90_0000,
+    addresses.RAM.start + 0x91_0000,
+)  # heap in `fake`
+JOINTS = addresses.RAM.start + 0x92_0000
 AREA = 109
 TAIL = 44
 
@@ -29,25 +32,25 @@ class Ground:
 @pytest.fixture
 def game(fake, monkeypatch):
     """A player at the origin facing +x in AREA, and a Tigrex that VISIBILITY_GATE culls."""
-    monkeypatch.setattr(rig, "floor", lambda s: Ground())
-    player = a.PLAYER_ENTITY
-    fake.poke("I", player + a.ENTITY.VTABLE, a.PLAYER_QUEST_VTABLE)
-    fake.poke("2f", player + a.ENTITY.ROTATION + 4 * 8, 1.0, 0.0)  # forward row: +x
-    fake.poke("H", player + a.ENTITY.MAX_HP, 150)
-    fake.poke("H", a.AREA_INDEX, AREA)
+    monkeypatch.setattr(rig, "floor", lambda _: Ground())
+    player = addresses.PLAYER_ENTITY
+    fake.poke("I", player + addresses.ENTITY.VTABLE, addresses.PLAYER_QUEST_VTABLE)
+    fake.poke("2f", player + addresses.ENTITY.ROTATION + 4 * 8, 1.0, 0.0)  # forward row: +x
+    fake.poke("H", player + addresses.ENTITY.MAX_HP, 150)
+    fake.poke("H", addresses.AREA_INDEX, AREA)
     registry = [0] * 21
     registry[2] = TIGREX
-    fake.poke("21I", a.ENTITY_REGISTRY, *registry)
-    fake.poke("I", TIGREX + a.ENTITY.VTABLE, a.TIGREX_VTABLE)
-    fake.poke("B", TIGREX + a.ENTITY.SPECIES, 0x4B)
-    fake.poke("H", TIGREX + a.ENTITY.SECTION, AREA - 1)
-    fake.poke("I", TIGREX + a.ENTITY.RENDER_FLAGS, 0x3 | SKIP_DRAW)
+    fake.poke("21I", addresses.ENTITY_REGISTRY, *registry)
+    fake.poke("I", TIGREX + addresses.ENTITY.VTABLE, addresses.TIGREX_VTABLE)
+    fake.poke("B", TIGREX + addresses.ENTITY.SPECIES, 0x4B)
+    fake.poke("H", TIGREX + addresses.ENTITY.SECTION, AREA - 1)
+    fake.poke("I", TIGREX + addresses.ENTITY.RENDER_FLAGS, 0x3 | SKIP_DRAW)
 
     def gate(address: int) -> None:
-        if address == TIGREX + a.ENTITY.RENDER_FLAGS:
+        if address == TIGREX + addresses.ENTITY.RENDER_FLAGS:
             (section,), (flags,) = (
-                fake.peek("H", TIGREX + a.ENTITY.SECTION),
-                fake.peek("I", TIGREX + a.ENTITY.FLAGS),
+                fake.peek("H", TIGREX + addresses.ENTITY.SECTION),
+                fake.peek("I", TIGREX + addresses.ENTITY.FLAGS),
             )
             shown = section == AREA and flags & DRAW_GATE
             fake.poke("I", address, 0x3 | (0 if shown else SKIP_DRAW))
@@ -58,11 +61,11 @@ def game(fake, monkeypatch):
 
 def test_teleport(live_session, game):
     assert rig.teleport(live_session, 300, -40) == (300, 5.0, -40)
-    assert game.peek("3f", a.PLAYER_ENTITY + a.ENTITY.POSITION) == (300, 5.0, -40)
+    assert game.peek("3f", addresses.PLAYER_ENTITY + addresses.ENTITY.POSITION) == (300, 5.0, -40)
 
 
 def test_teleport_off_the_floor(live_session, game, monkeypatch):
-    monkeypatch.setattr(rig, "floor", lambda s: Ground(edge=0))
+    monkeypatch.setattr(rig, "floor", lambda _: Ground(edge=0))
     with pytest.raises(rig.OffFloor):
         rig.teleport(live_session, 300, 0)
 
@@ -75,18 +78,20 @@ def test_teleport_needs_a_player(live_session, fake):
 def test_summon(live_session, game):
     got = rig.summon(live_session, distance=600)
     assert got.monster.base == TIGREX and got.drawn
-    assert got.at == pytest.approx((600, 5.0, 0)) and got.distance == pytest.approx(600)
-    assert game.peek("H", TIGREX + a.ENTITY.SECTION) == (AREA,)
-    assert game.peek("I", TIGREX + a.ENTITY.FLAGS)[0] & DRAW_GATE
-    assert game.peek("H", TIGREX + a.ENTITY.YAW) == (0xC000,)  # facing -x, back at the player
+    assert got.position == pytest.approx((600, 5.0, 0)) and got.distance == pytest.approx(600)
+    assert game.peek("H", TIGREX + addresses.ENTITY.SECTION) == (AREA,)
+    assert game.peek("I", TIGREX + addresses.ENTITY.FLAGS)[0] & DRAW_GATE
+    assert game.peek("H", TIGREX + addresses.ENTITY.YAW) == (
+        0xC000,
+    )  # facing -x, back at the player
 
 
 def test_summon_turns_where_the_floor_ends(live_session, game, monkeypatch):
-    monkeypatch.setattr(rig, "floor", lambda s: Ground(edge=1))
+    monkeypatch.setattr(rig, "floor", lambda _: Ground(edge=1))
     got = rig.summon(
         live_session, distance=600
     )  # facing +x; every bearing with x > 1 is off the floor
-    assert got.at == pytest.approx((0, 5.0, -600), abs=1e-6)  # 90 degrees round
+    assert got.position == pytest.approx((0, 5.0, -600), abs=1e-6)  # 90 degrees round
 
 
 def test_summon_not_drawn(live_session, game):
@@ -95,28 +100,30 @@ def test_summon_not_drawn(live_session, game):
 
 
 def test_summon_without_a_monster(live_session, game):
-    game.poke("21I", a.ENTITY_REGISTRY, *[0] * 21)
+    game.poke("21I", addresses.ENTITY_REGISTRY, *[0] * 21)
     with pytest.raises(LookupError):
         rig.summon(live_session)
 
 
 def test_pin_hp(live_session, game):
     guard = rig.pin_hp(live_session, tick=0.01)
-    assert guard.hp == 150 and not guard.calm_monsters and not guard.cull_small
+    assert guard.health == 150 and not guard.calm_monsters and not guard.cull_small
     assert rig.pin_hp(live_session, cull=True).cull_small
 
 
 def test_hold(live_session, game):
     assert rig.hold(live_session).base == TIGREX
-    assert game.peek("h", TIGREX + a.ENTITY.SCRIPT_WAIT) == (rig.HOLD,)
+    assert game.peek("h", TIGREX + addresses.ENTITY.SCRIPT_WAIT) == (rig.HOLD,)
 
 
 @pytest.fixture
 def tail(game):
     """The Tigrex at (600, 5, 0), facing +z, its tail tip posed 300 behind it."""
-    game.poke("3f", TIGREX + a.ENTITY.POSITION, 600.0, 5.0, 0.0)
-    game.poke("I", TIGREX + a.ENTITY.JOINTS, JOINTS)
-    game.poke("3f", JOINTS + TAIL * a.JOINT.size + a.JOINT.POSITION, 600.0, 5.0, -300.0)
+    game.poke("3f", TIGREX + addresses.ENTITY.POSITION, 600.0, 5.0, 0.0)
+    game.poke("I", TIGREX + addresses.ENTITY.JOINTS, JOINTS)
+    game.poke(
+        "3f", JOINTS + TAIL * addresses.JOINT.size + addresses.JOINT.POSITION, 600.0, 5.0, -300.0
+    )
     return game
 
 
@@ -124,7 +131,9 @@ def test_aim(live_session, tail):
     assert rig.aim(live_session, TAIL) == pytest.approx(
         (430, 5.0, -300)
     )  # 170 short of it along +x
-    assert tail.peek("H", TIGREX + a.ENTITY.YAW) == (0x4000,), "turned a quarter, tail to us"
+    assert tail.peek("H", TIGREX + addresses.ENTITY.YAW) == (0x4000,), (
+        "turned a quarter, tail to us"
+    )
 
 
 def test_aim_takes_the_floor_at_the_monster(live_session, tail, monkeypatch):
@@ -134,13 +143,13 @@ def test_aim_takes_the_floor_at_the_monster(live_session, tail, monkeypatch):
         def height(self, x: float, z: float, near: float | None = None) -> float:
             return 600.0 if near is None or abs(near - 600.0) < abs(near - 5.0) else 5.0
 
-    monkeypatch.setattr(rig, "floor", lambda s: Ledge())
+    monkeypatch.setattr(rig, "floor", lambda _: Ledge())
     assert rig.aim(live_session, TAIL)[1] == 5.0
 
 
 def test_aim_without_turn(live_session, tail):
     assert rig.aim(live_session, TAIL, distance=100, turn=False) == pytest.approx((500, 5.0, -300))
-    assert tail.peek("H", TIGREX + a.ENTITY.YAW) == (0,)
+    assert tail.peek("H", TIGREX + addresses.ENTITY.YAW) == (0,)
 
 
 def test_state_path():
@@ -155,12 +164,14 @@ def test_state_path():
 @pytest.mark.parametrize("fake", [True], indirect=True)
 def test_open_from_a_state(fake, game, clock, monkeypatch):
     monkeypatch.setattr(rig, "running", lambda launcher: True)
-    monkeypatch.setattr(Session, "launch", lambda *a, **kw: Session.attach(fake.port, timeout=5))
+    monkeypatch.setattr(
+        Session, "launch", lambda *addresses, **kwargs: Session.attach(fake.port, timeout=5)
+    )
     path = str(rig.state_file(6, 1))
     fake.states[path] = bytes(fake.memory)
-    fake.poke("H", a.PLAYER_ENTITY + a.ENTITY.MAX_HP, 99)
+    fake.poke("H", addresses.PLAYER_ENTITY + addresses.ENTITY.MAX_HP, 99)
     with rig.Rig.open(Launcher(lane=1), state=6) as opened_rig:
-        assert opened_rig.s.game.player.max_hp == 150
+        assert opened_rig.session.game.player.max_hp == 150
         assert opened_rig.speed(fast=True) and fake.fast_forward
     assert not fake.fast_forward
 
@@ -170,7 +181,7 @@ def test_open_launches_a_state_and_reads_it_stopped(fake, game, clock, monkeypat
     monkeypatch.setattr(rig, "running", lambda launcher: False)
     launched = []
 
-    def launch(*args, state=None, **kw):
+    def launch(*args, state=None, **kwargs):
         launched.append(state)
         attached_session = Session.attach(fake.port, timeout=5)
         pause, refusals = (
@@ -198,9 +209,11 @@ def test_open_launches_a_state_and_reads_it_stopped(fake, game, clock, monkeypat
 def cli(fake, game, clock, monkeypatch):
     """`mhfu rig ...` against the fake game, attached rather than launched."""
     monkeypatch.setattr(rig, "running", lambda launcher: True)
-    monkeypatch.setattr(Session, "launch", lambda *a, **kw: Session.attach(fake.port, timeout=5))
-    fake.poke("I", a.MAP_MANAGER_PTR, MAP_MANAGER)
-    fake.poke("H", MAP_MANAGER + a.MAP_MANAGER.STAGE, AREA)
+    monkeypatch.setattr(
+        Session, "launch", lambda *addresses, **kwargs: Session.attach(fake.port, timeout=5)
+    )
+    fake.poke("I", addresses.MAP_MANAGER_PTR, MAP_MANAGER)
+    fake.poke("H", MAP_MANAGER + addresses.MAP_MANAGER.STAGE, AREA)
     return lambda *argv: main(["rig", *argv, "--lane", "1"])
 
 

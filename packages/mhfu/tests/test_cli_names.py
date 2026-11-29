@@ -4,8 +4,7 @@ from collections import Counter
 from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses as a
-from mhfu import names, symbols
+from mhfu import addresses, names, symbols
 from mhfu.cli import main
 from mhfu.cli import names as cli
 
@@ -22,7 +21,7 @@ TABLE = {
     },
     "functions": {
         f"0x{FUNCTION_ADDRESS:08X}": {"jp": "0x00F00000", "module": "eboot", "how": "exact"},
-        f"0x{a.ACT_SET:08X}": {"jp": "0x00F00100", "module": "game_task", "how": "exact"},
+        f"0x{addresses.ACT_SET:08X}": {"jp": "0x00F00100", "module": "game_task", "how": "exact"},
     },
     "data": {},
     "coverage": {
@@ -66,7 +65,7 @@ def test_coverage(table, capsys, monkeypatch):
         cli.Extracted, "find", lambda path: SimpleNamespace(species_overlay=lambda species: species)
     )
     monkeypatch.setattr(
-        cli.names, "outbound", lambda em: Counter({FUNCTION_ADDRESS: 3, a.ACT_SET: 1, 4: 1})
+        cli.names, "outbound", lambda _: Counter({FUNCTION_ADDRESS: 3, addresses.ACT_SET: 1, 4: 1})
     )
     out = run(capsys, "names", "coverage")
     assert "eboot            3       2        2      1       1" in out
@@ -78,7 +77,7 @@ def test_coverage(table, capsys, monkeypatch):
 def test_build(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli.Extracted, "find", lambda path, env="": path)
     monkeypatch.setattr(cli.Decomp, "find", lambda path: path)
-    monkeypatch.setattr(cli.names, "build", lambda eu, jp, decomp, progress: TABLE)
+    monkeypatch.setattr(cli.names, "build", lambda _, _unused, decomp, progress: TABLE)
     out = tmp_path / "t.json"
     assert "1 names, 2 functions" in run(capsys, "names", "build", "-o", out)
     symbols.functions.cache_clear()

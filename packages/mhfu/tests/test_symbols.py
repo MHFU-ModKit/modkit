@@ -3,8 +3,7 @@
 import json
 
 import pytest
-from mhfu import addresses as a
-from mhfu import symbols
+from mhfu import addresses, symbols
 
 
 @pytest.fixture
@@ -17,7 +16,7 @@ def table(tmp_path, monkeypatch):
 
 
 def test_own_names_win(table):
-    function_entry = next(x for x in a.table().addresses.values() if x.type == "fn")
+    function_entry = next(x for x in addresses.table().addresses.values() if x.type == "fn")
     table.write_text(
         json.dumps(
             {"source": "t", "names": {f"0x{function_entry:08X}": {"name": "other", "symbol": "s"}}}

@@ -71,7 +71,7 @@ class ScenePanel(kit.Panel):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = workspace
+        self.workspace = workspace
         page, lay = _page()
         self.name = kit.label(role="title")
         self.game = kit.label(role="muted")
@@ -103,18 +103,18 @@ class ScenePanel(kit.Panel):
         self.body.addStretch(1)
 
     def sync(self) -> None:
-        scene = self.ws.scene
+        scene = self.workspace.scene
         self.pages.show_page(scene is not None)
         if scene is None:
             return
         self.name.setText(scene.name)
         self.game.setText(GAMES.get(scene.game, scene.game))
-        host_species = self.ws.host_species
+        host_species = self.workspace.host_species
         for key, value in (
-            ("host", "" if host_species is None else base_name(self.ws)),
-            ("bones", scene.rig.n),
+            ("host", "" if host_species is None else base_name(self.workspace)),
+            ("bones", scene.rig.joint_count),
             ("groups", len(scene.groups)),
-            ("vertices", scene.n_vertices),
+            ("vertices", scene.vertex_count),
             ("textures", len(scene.textures)),
             ("clips", len(scene.clips)),
         ):
@@ -131,7 +131,7 @@ class ViewPanel(kit.Panel):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         page, lay = _page()
 
         cam = kit.Section("Camera", tip="Where you look from; drag in the view to orbit")
@@ -158,8 +158,8 @@ class ViewPanel(kit.Panel):
             40.0,
             tip="The lens: narrow flattens the monster like a telephoto, wide exaggerates depth",
             decimals=0,
-            on=lambda v: self._vp_act(
-                "field of view", lambda viewport: setattr(viewport.camera, "fov", v)
+            on=lambda value: self._vp_act(
+                "field of view", lambda viewport: setattr(viewport.camera, "fov", value)
             )(),
         )
         fov = kit.Form()
@@ -170,8 +170,8 @@ class ViewPanel(kit.Panel):
             [(key, label) for key, (label, _) in SHADING.items()],
             tip="How the mesh is coloured",
             tips={key: tip for key, (_, tip) in SHADING.items()},
-            on=lambda m: self._vp_act(
-                "shading", lambda viewport: setattr(viewport.mesh, "mode", MODES.index(m))
+            on=lambda mode: self._vp_act(
+                "shading", lambda viewport: setattr(viewport.mesh, "mode", MODES.index(mode))
             )(),
         )
         self.mesh = self._toggle("Mesh", "show_mesh", "Draws the model; off leaves the bones")
@@ -193,8 +193,8 @@ class ViewPanel(kit.Panel):
         self.ids = kit.check(
             "Joint numbers",
             tip="Writes every joint's number beside it; off shows only the picked joint's",
-            on=lambda on: studio.act(
-                "joint numbers", lambda: setattr(workspace, "show_joint_ids", on)
+            on=lambda checked: studio.act(
+                "joint numbers", lambda: setattr(workspace, "show_joint_ids", checked)
             )(),
         )
         bones.body.addWidget(kit.row(self.bones, self.xray, stretch=True))
@@ -205,7 +205,7 @@ class ViewPanel(kit.Panel):
             "Base monster beside",
             tip="Loads the base monster's own model and stands it beside yours, playing the clip"
             " it plays for the picked action: what the action really looks like",
-            on=lambda on: studio.act("base monster beside", lambda: self._host(on))(),
+            on=lambda checked: studio.act("base monster beside", lambda: self._host(checked))(),
         )
         self.ground = self._toggle("Ground", "show_ground", "Draws a floor grid under the feet")
         self.axes = self._toggle("Axes", "show_axes", "Draws the X, Y and Z axes at the origin")
@@ -232,8 +232,8 @@ class ViewPanel(kit.Panel):
         self, label: str, action: Callable[[MonsterViewport], object]
     ) -> Callable[..., None]:
         def run() -> None:
-            if self.ws.vp is not None:
-                action(self.ws.vp)
+            if self.workspace.viewport is not None:
+                action(self.workspace.viewport)
 
         return self.studio.act(label, run)
 
@@ -241,15 +241,17 @@ class ViewPanel(kit.Panel):
         return kit.check(
             text,
             tip=tip,
-            on=lambda on: self._vp_act(text, lambda viewport: setattr(viewport, attr, on))(),
+            on=lambda checked: self._vp_act(
+                text, lambda viewport: setattr(viewport, attr, checked)
+            )(),
         )
 
     def _host(self, enabled: bool) -> None:
-        self.ws.show_host = enabled
-        self.ws.sync_reference()
+        self.workspace.show_host = enabled
+        self.workspace.sync_reference()
 
     def sync(self) -> None:
-        workspace, viewport = self.ws, self.ws.vp
+        workspace, viewport = self.workspace, self.workspace.viewport
         ready = viewport is not None and viewport.mesh is not None
         self.pages.show_page(ready)
         if viewport is None or viewport.mesh is None:
@@ -287,7 +289,7 @@ class JointsPanel(kit.Panel):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         self._picked: int | None = None
         page, lay = _page()
         self.head = kit.label(role="mono", selectable=True)
@@ -336,7 +338,7 @@ class JointsPanel(kit.Panel):
         self, label: str, action: Callable[[MonsterViewport], object]
     ) -> Callable[..., None]:
         def run() -> None:
-            viewport = self.ws.vp
+            viewport = self.workspace.viewport
             if viewport is not None and viewport.skeleton is not None:
                 action(viewport)
 
@@ -346,7 +348,7 @@ class JointsPanel(kit.Panel):
         self._vp_act(label, lambda viewport: setattr(viewport.mesh, "isolate", isolate))()
 
     def _clicked(self, row: int, column: int) -> None:
-        viewport = self.ws.vp
+        viewport = self.workspace.viewport
         if viewport is None or viewport.mesh is None:
             return
         if column == 0:
@@ -357,7 +359,7 @@ class JointsPanel(kit.Panel):
             self.studio.act("pick joint", lambda: viewport.select_joint(joint))()
 
     def sync(self) -> None:
-        workspace, viewport = self.ws, self.ws.vp
+        workspace, viewport = self.workspace, self.workspace.viewport
         skeleton_overlay = None if viewport is None else viewport.skeleton
         self.pages.show_page(skeleton_overlay is not None)
         if viewport is None or skeleton_overlay is None or viewport.mesh is None:

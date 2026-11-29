@@ -12,44 +12,44 @@ from __future__ import annotations
 
 from ppsspp_debug import Button
 
-from .. import addresses as a
+from .. import addresses
 from .session import POLL, Session
 
-WALKING: frozenset[int] = a.FREE_ROAM_SCENES
+WALKING: frozenset[int] = addresses.FREE_ROAM_SCENES
 """Free roam with nothing on screen."""
 
-FREE = WALKING | {a.SCENE_PROMPT, a.SCENE_PROMPT_ALT}
+FREE = WALKING | {addresses.SCENE_PROMPT, addresses.SCENE_PROMPT_ALT}
 """Free roam, counting the square-prompt zones the player can walk out of."""
 
 MODAL = frozenset(
     {
-        a.SCENE_LANGUAGE_MENU,
-        a.SCENE_MAIN_MENU,
-        a.SCENE_CHAR_SELECT,
-        a.SCENE_DIALOG,
-        a.SCENE_MESSAGE_BOX,
-        a.SCENE_YES_NO,
-        a.SCENE_SAVE_CONFIRM,
-        a.SCENE_PAUSE_MENU,
-        a.SCENE_NPC_MENU,
-        a.SCENE_SHOP_MENU,
-        a.SCENE_FELYNE_MENU,
-        a.SCENE_SHOP_SELL,
-        a.SCENE_FARM_UPGRADES,
-        a.SCENE_QUEST_RANK,
-        a.SCENE_QUEST_LIST,
-        a.SCENE_QUEST_LIST_ALT,
-        a.SCENE_TRAVEL_MENU,
-        a.SCENE_ITEM_BOX_MENU,
-        a.SCENE_ITEM_BOX_MENU_HALL,
+        addresses.SCENE_LANGUAGE_MENU,
+        addresses.SCENE_MAIN_MENU,
+        addresses.SCENE_CHAR_SELECT,
+        addresses.SCENE_DIALOG,
+        addresses.SCENE_MESSAGE_BOX,
+        addresses.SCENE_YES_NO,
+        addresses.SCENE_SAVE_CONFIRM,
+        addresses.SCENE_PAUSE_MENU,
+        addresses.SCENE_NPC_MENU,
+        addresses.SCENE_SHOP_MENU,
+        addresses.SCENE_FELYNE_MENU,
+        addresses.SCENE_SHOP_SELL,
+        addresses.SCENE_FARM_UPGRADES,
+        addresses.SCENE_QUEST_RANK,
+        addresses.SCENE_QUEST_LIST,
+        addresses.SCENE_QUEST_LIST_ALT,
+        addresses.SCENE_TRAVEL_MENU,
+        addresses.SCENE_ITEM_BOX_MENU,
+        addresses.SCENE_ITEM_BOX_MENU_HALL,
     }
 )
 """Known menus; not complete and cannot be, since each NPC's option list has its own scene."""
 
 _NAMES = {
     int(address): address.name.removeprefix("SCENE_").lower()
-    for address in a.table().addresses.values()
-    if address.name.startswith("SCENE_") and address != a.SCENE_OBJECT
+    for address in addresses.table().addresses.values()
+    if address.name.startswith("SCENE_") and address != addresses.SCENE_OBJECT
 }
 
 

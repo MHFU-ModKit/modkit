@@ -3,10 +3,10 @@
 import math
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import navigation as nav
 
-PLAYER_AT = a.PLAYER_ENTITY + a.ENTITY.TRANSLATION
+PLAYER_AT = addresses.PLAYER_ENTITY + addresses.ENTITY.TRANSLATION
 
 
 def stick(fake):
@@ -41,15 +41,15 @@ class World:
         live_session.client.analog = analog
 
     def look(self, yaw):
-        self.fake.poke("3f", a.CAM_VIEW_EYE, 0.0, 0.0, 0.0)
-        self.fake.poke("3f", a.CAM_LOOK_AT, math.sin(yaw), 0.0, math.cos(yaw))
+        self.fake.poke("3f", addresses.CAM_VIEW_EYE, 0.0, 0.0, 0.0)
+        self.fake.poke("3f", addresses.CAM_LOOK_AT, math.sin(yaw), 0.0, math.cos(yaw))
         self.yaw = yaw
 
     def place(self, x, z, heading=None):
         self.x, self.z = x, z
         self.fake.poke("3f", PLAYER_AT, x, 0.0, z)
         if heading is not None:
-            rotation = a.PLAYER_ENTITY + a.ENTITY.ROTATION
+            rotation = addresses.PLAYER_ENTITY + addresses.ENTITY.ROTATION
             self.fake.poke("f", rotation + 8 * 4, math.sin(heading))
             self.fake.poke("f", rotation + 10 * 4, math.cos(heading))
 
@@ -120,14 +120,14 @@ def test_face(live_session, fake, clock):
 
 def test_creep_stops_on_until(live_session, fake, clock):
     World(live_session, fake, clock)
-    assert nav.creep_to(live_session, 500.0, 0.0, until=lambda s: nav.where(s)[0] > 200)
+    assert nav.creep_to(live_session, 500.0, 0.0, until=lambda session: nav.where(session)[0] > 200)
     assert stick(fake) == (0.0, 0.0)
 
 
 def test_creep_gives_up_wedged(live_session, fake, clock):
     World(live_session, fake, clock, blocked=lambda x, z: x > 100)
     start = clock.now
-    assert not nav.creep_to(live_session, 500.0, 0.0, until=lambda s: False)
+    assert not nav.creep_to(live_session, 500.0, 0.0, until=lambda _: False)
     assert clock.now - start < 5
 
 
@@ -159,7 +159,7 @@ def test_path_stops_on_until(live_session, fake, clock):
     walk = nav.walk_path(
         live_session, [(1000.0, 0.0), (1000.0, 1000.0)], until=lambda: clock.now > 3
     )
-    assert walk.reason == "until" and walk.at[1] < 1
+    assert walk.reason == "until" and walk.position[1] < 1
     assert stick(fake) == (0.0, 0.0)
 
 

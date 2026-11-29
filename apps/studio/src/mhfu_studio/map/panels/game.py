@@ -49,9 +49,9 @@ PARTS: tuple[tuple[str, str, str], ...] = (
 
 
 class GamePanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self._lines: list[str] = []
         how = kit.label(HOW, role="muted")
         self.running = kit.label(role="muted", wrap=True)
@@ -72,7 +72,7 @@ class GamePanel(kit.Panel):
         ]
         self.catch = kit.number(
             tip=CATCH_TIP,
-            value=ws.catch,
+            value=workspace.catch,
             low=0,
             high=600,
             suffix=" s",
@@ -105,12 +105,12 @@ class GamePanel(kit.Panel):
         self, label: str, halves: tuple[str, ...], *, restore: bool = False
     ) -> Callable[..., None]:
         def run() -> None:
-            self.studio.start(self.ws.push_job(halves, restore=restore))
+            self.studio.start(self.workspace.push_job(halves, restore=restore))
 
         return self.studio.act(f"send {label.lower()}", run)
 
     def _set_catch(self) -> None:
-        self.ws.catch = self.catch.value()
+        self.workspace.catch = self.catch.value()
 
     def _show_log(self) -> None:
         """The studio's log, appended to while it only grew."""
@@ -127,7 +127,7 @@ class GamePanel(kit.Panel):
 
     def sync(self) -> None:
         self._show_log()
-        workspace, studio = self.ws, self.studio
+        workspace, studio = self.workspace, self.studio
         if not self.gate.check(workspace):
             return
         with QSignalBlocker(self.catch):

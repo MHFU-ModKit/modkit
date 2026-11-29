@@ -14,7 +14,7 @@ import pytest
 from mhfu_port import behaviour as model
 from mhfu_port.behaviour import KINDS, Block, Kind, MoveNode, Rule
 from mhfu_port.manifest import Move
-from mhfu_studio.monster import behaviour as B
+from mhfu_studio.monster import behaviour
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.panels.behaviour import ROLES, WARN, BehaviourPanel
 from mhfu_studio.monster.panels.node_graph import DIM, FADED, GraphView, LinkSpec
@@ -30,7 +30,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QDockWidget, QToolButton
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
-STAMP, FLINCH, STEP = B.move_id("stamp"), B.move_id("flinch_head"), B.move_id("stamp_2")
+STAMP, FLINCH, STEP = (
+    behaviour.move_id("stamp"),
+    behaviour.move_id("flinch_head"),
+    behaviour.move_id("stamp_2"),
+)
 
 
 def graph(manifest: Any) -> None:
@@ -50,7 +54,7 @@ def graph(manifest: Any) -> None:
 def canvas_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     assert workspace.doc is not None
     workspace.doc.edit(graph)
-    workspace.all_view = B.CANVAS  # these tests are of the canvas as stored
+    workspace.all_view = behaviour.CANVAS  # these tests are of the canvas as stored
     workspace.sync()
     return workspace
 
@@ -91,8 +95,8 @@ def drawn(panel: BehaviourPanel) -> tuple[set[str], set[LinkSpec]]:
 def stored(workspace: MonsterWorkspace) -> tuple[set[str], set[LinkSpec]]:
     manifest = doc(workspace).manifest
     return (
-        {*manifest.behaviour.blocks, *map(B.move_id, manifest.moves)},
-        {LinkSpec(*wire) for wire in B.wires(manifest)},
+        {*manifest.behaviour.blocks, *map(behaviour.move_id, manifest.moves)},
+        {LinkSpec(*wire) for wire in behaviour.wires(manifest)},
     )
 
 
@@ -175,7 +179,7 @@ class Hosted(FakeWorkspace):
 
     def docks(self) -> tuple[Dock, ...]:
         [spec] = [dock for dock in self.own.docks() if dock.label == "Behaviour"]
-        strip = Dock("Strip", "bottom", lambda s: kit.Panel(), "A panel never tabbed", alone=True)
+        strip = Dock("Strip", "bottom", lambda _: kit.Panel(), "A panel never tabbed", alone=True)
         return (*super().docks(), spec, strip)
 
 
@@ -253,7 +257,7 @@ def test_an_accepted_edit_applies_once_in_the_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     own, panel = open_hosted(make_window, qtbot, port_doc)
-    own.all_view = B.CANVAS
+    own.all_view = behaviour.CANVAS
     panel.sync()
     select(qtbot, panel, "b1")
     seen, shown = applies(panel, "b1", monkeypatch), sets(panel, "frames", monkeypatch)
@@ -271,9 +275,9 @@ def test_a_refused_edit_reverts_once_in_the_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     blk = Block("host_state", (0.0, 0.0), {"mains": [0]})
-    port_doc.edit(lambda m: m.behaviour.blocks.__setitem__("b4", blk))
+    port_doc.edit(lambda port_manifest: port_manifest.behaviour.blocks.__setitem__("b4", blk))
     own, panel = open_hosted(make_window, qtbot, port_doc)
-    own.all_view = B.CANVAS
+    own.all_view = behaviour.CANVAS
     panel.sync()
     panel.view.select(["b4"])  # it sits under a move: no click would find it
     panel.sync()
@@ -289,7 +293,7 @@ def test_a_block_made_in_the_window_is_selected(
     make_window: Callable[..., Any], qtbot: Any, port_doc: PortDocument
 ) -> None:
     own, panel = open_hosted(make_window, qtbot, port_doc)
-    own.all_view = B.CANVAS
+    own.all_view = behaviour.CANVAS
     panel.sync()
     create(qtbot, panel, KINDS["on_noticed"].title, QPoint(300, 120))
     assert "b4" in doc(own).manifest.behaviour.blocks and panel.view.selected() == ["b4"]
@@ -315,7 +319,7 @@ def test_every_block_and_move_is_a_node(
         "while playing",
         "then",
     ]
-    assert "plays walk" in shown_nodes[B.move_id("charge")].view.toolTip()
+    assert "plays walk" in shown_nodes[behaviour.move_id("charge")].view.toolTip()
     assert shown_nodes["b1"].view.toolTip() == KINDS["played_for"].tip
     assert kit.missing_tips(panel) == []
 
@@ -356,7 +360,7 @@ def test_the_zinogre_opens(
     canvas_workspace.load(
         Scene.from_bytes(synthetic_pac, "z", path=zinogre_toml.with_suffix(".bin")), zin
     )
-    canvas_workspace.all_view = B.CANVAS  # a loaded document starts in order
+    canvas_workspace.all_view = behaviour.CANVAS  # a loaded document starts in order
     panel = make(qtbot, canvas_workspace)
     manifest = zin.manifest
     assert len(manifest.behaviour.blocks) == 17 and len(panel.view._shown) == 17 + len(
@@ -367,7 +371,7 @@ def test_the_zinogre_opens(
     )
     assert plays == sorted(f"#{index}" for index in range(1, 11))
     for place, path in enumerate(
-        B.read(manifest).paths, 1
+        behaviour.read(manifest).paths, 1
     ):  # a path that plays nothing has its place too
         assert badge(panel, path.blocks[-1]) == rank(place)
     assert [badge(panel, index) for index in ("b15", "b17")] == [rank(index) for index in (1, 2)]
@@ -424,9 +428,10 @@ def test_a_new_name_leaves_the_other_node_sizes_on_the_zinogre(
 def test_spread_out_is_one_step(panel: BehaviourPanel, canvas_workspace: MonsterWorkspace) -> None:
     before = doc(canvas_workspace).manifest
     panel.spread.click()
-    assert doc(canvas_workspace).manifest.behaviour.blocks["b2"].at == (390.0, 272.0) and in_step(
-        panel, canvas_workspace
-    )
+    assert doc(canvas_workspace).manifest.behaviour.blocks["b2"].position == (
+        390.0,
+        272.0,
+    ) and in_step(panel, canvas_workspace)
     assert panel.view._shown["b2"].view.xy_pos == [390.0, 272.0]
     doc(canvas_workspace).undo()
     assert doc(canvas_workspace).manifest == before
@@ -458,7 +463,9 @@ def test_part_and_main_options(
     qtbot: Any, panel: BehaviourPanel, canvas_workspace: MonsterWorkspace
 ) -> None:
     doc(canvas_workspace).edit(
-        lambda m: m.behaviour.blocks.__setitem__("b4", Block("on_flinch", (0.0, 0.0)))
+        lambda port_manifest: port_manifest.behaviour.blocks.__setitem__(
+            "b4", Block("on_flinch", (0.0, 0.0))
+        )
     )
     panel.sync()
     select(qtbot, panel, "b4")
@@ -515,7 +522,7 @@ def test_the_users_example_through_the_canvas(
     wire(qtbot, panel, "b4", "out", FLINCH, "play")
     manifest = doc(canvas_workspace).manifest
     assert manifest.behaviour.blocks["b4"].play == ["flinch_head"]
-    assert Rule("flinch_head", on="part_broken", part=1) in model.compile(manifest)
+    assert Rule("flinch_head", event="part_broken", part=1) in model.compile(manifest)
     assert badge(panel, "b4") == rank(2) and in_step(panel, canvas_workspace)
     for _ in range(3):  # the wire, the part, the block
         doc(canvas_workspace).undo()
@@ -610,7 +617,7 @@ def test_a_refused_reroute_puts_the_wire_back(
     qtbot: Any, panel: BehaviourPanel, canvas_workspace: MonsterWorkspace
 ) -> None:
     before = doc(canvas_workspace).manifest
-    during = LinkSpec(B.move_id("charge"), "while playing", "b1", "in")
+    during = LinkSpec(behaviour.move_id("charge"), "while playing", "b1", "in")
     drag(panel.view, pick_up(panel, during), port_at(panel.view, STEP, "play"))
     qtbot.wait(30)
     assert (
@@ -721,8 +728,8 @@ def test_each_bar_edit_is_one_undo_step(
 def test_a_refused_value_goes_back(
     qtbot: Any, panel: BehaviourPanel, canvas_workspace: MonsterWorkspace
 ) -> None:
-    mains = B.Gesture(doc(canvas_workspace))
-    mains.run(lambda e: B.add_block(e, "host_state", (0, 0)))
+    mains = behaviour.Gesture(doc(canvas_workspace))
+    mains.run(lambda edits: behaviour.add_block(edits, "host_state", (0, 0)))
     canvas_workspace.edit("", mains.commit)
     panel.sync()
     select(qtbot, panel, "b4")
@@ -777,9 +784,9 @@ def test_a_move_shows_its_name_and_edits_its_note(
 def test_every_bar_editor_has_its_tip(
     qtbot: Any, panel: BehaviourPanel, canvas_workspace: MonsterWorkspace
 ) -> None:
-    every = B.Gesture(doc(canvas_workspace))
+    every = behaviour.Gesture(doc(canvas_workspace))
     for kind in KINDS:
-        every.run(lambda e, k=kind: B.add_block(e, k, (0.0, 0.0)))
+        every.run(lambda edits, kind=kind: behaviour.add_block(edits, kind, (0.0, 0.0)))
     canvas_workspace.edit("", every.commit)
     panel.sync()
     blocks = doc(canvas_workspace).manifest.behaviour.blocks
@@ -800,7 +807,7 @@ def test_a_drag_moves_a_node_and_a_group_drag_is_one_step(
     title = title_at(panel.view, "b2")
     drag(panel.view, title, title + QPoint(40, 25))
     qtbot.wait(30)
-    x, y = doc(canvas_workspace).manifest.behaviour.blocks["b2"].at
+    x, y = doc(canvas_workspace).manifest.behaviour.blocks["b2"].position
     assert x > 260.0 and y > 160.0
     doc(canvas_workspace).undo()
     assert doc(canvas_workspace).manifest == before
@@ -811,7 +818,7 @@ def test_a_drag_moves_a_node_and_a_group_drag_is_one_step(
     drag(panel.view, title, title + QPoint(30, 0))
     qtbot.wait(30)
     blocks = doc(canvas_workspace).manifest.behaviour.blocks
-    assert blocks["b2"].at[0] > 260.0 and blocks["b3"].at[0] > 260.0
+    assert blocks["b2"].position[0] > 260.0 and blocks["b3"].position[0] > 260.0
     doc(canvas_workspace).undo()
     assert doc(canvas_workspace).manifest == before, "two nodes moved, one step"
 
@@ -819,16 +826,16 @@ def test_a_drag_moves_a_node_and_a_group_drag_is_one_step(
 def test_the_first_drag_of_a_move_writes_its_node(
     qtbot: Any, canvas_workspace: MonsterWorkspace, panel: BehaviourPanel
 ) -> None:
-    doc(canvas_workspace).edit(lambda m: m.behaviour.moves.pop("stamp_2"))
+    doc(canvas_workspace).edit(lambda port_manifest: port_manifest.behaviour.moves.pop("stamp_2"))
     canvas_workspace.sync()
     panel.sync()
     here = panel.view._shown[STEP].view.xy_pos
-    assert here == list(B.spots(doc(canvas_workspace).manifest)["stamp_2"])
+    assert here == list(behaviour.spots(doc(canvas_workspace).manifest)["stamp_2"])
     title = title_at(panel.view, STEP)
     drag(panel.view, title, title + QPoint(0, 60))
     qtbot.wait(30)
     node = doc(canvas_workspace).manifest.behaviour.moves["stamp_2"]
-    assert node.at[1] > here[1] and node.during == []
+    assert node.position[1] > here[1] and node.during == []
 
 
 # ---- following the rest of the studio -------------------------------------------------------- #
@@ -937,7 +944,7 @@ def test_an_effect_block_wears_the_effect_colour(
     new_kinds: tuple[Kind, ...], panel: BehaviourPanel, canvas_workspace: MonsterWorkspace
 ) -> None:
     doc(canvas_workspace).edit(
-        lambda m: m.behaviour.blocks.__setitem__(
+        lambda port_manifest: port_manifest.behaviour.blocks.__setitem__(
             "b4", Block("t_count", (0.0, 400.0), {"counter": "hits"})
         )
     )
@@ -1084,7 +1091,9 @@ def test_every_real_kind_draws_and_edits(
     ids: dict[str, str] = {}
     for node_id, kind in enumerate(KINDS):
         ids[kind] = model.new_id(doc(canvas_workspace).manifest.behaviour)
-        B.add_block(doc(canvas_workspace), kind, (300.0 + 20 * node_id, 900.0 + 60 * node_id))
+        behaviour.add_block(
+            doc(canvas_workspace), kind, (300.0 + 20 * node_id, 900.0 + 60 * node_id)
+        )
     canvas_workspace.sync()
     panel.sync()
     assert in_step(panel, canvas_workspace)
@@ -1109,7 +1118,7 @@ def test_every_real_kind_draws_and_edits(
 
 
 def test_natural_rage_starts_on(panel: BehaviourPanel) -> None:
-    assert panel.rage.isChecked() and B.natural_rage(panel.ws.manifest)
+    assert panel.rage.isChecked() and behaviour.natural_rage(panel.workspace.manifest)
 
 
 def test_natural_rage_stays_out_of_the_header(panel: BehaviourPanel) -> None:
@@ -1166,7 +1175,7 @@ def test_a_selected_node_dims_what_is_not_on_its_rules(
     doc(canvas_workspace).edit(rules)
     canvas_workspace.refresh()
     panel.sync()
-    assert bright(panel) == {"b1", "b4", "b5", STAMP, STEP, FLINCH, B.move_id("charge")}
+    assert bright(panel) == {"b1", "b4", "b5", STAMP, STEP, FLINCH, behaviour.move_id("charge")}
     select(qtbot, panel, "b4")
     assert bright(panel) == {"b4", STAMP, STEP}
     assert panel.view._shown["b1"].view.opacity() == DIM
@@ -1174,7 +1183,7 @@ def test_a_selected_node_dims_what_is_not_on_its_rules(
     assert ops[LinkSpec("b4", "out", STAMP, "play")] == 1.0
     assert ops[LinkSpec(STAMP, "then", STEP, "play")] == 1.0
     assert ops[LinkSpec("b1", "out", STAMP, "play")] == FADED
-    assert ops[LinkSpec(B.move_id("charge"), "while playing", "b1", "in")] == FADED
+    assert ops[LinkSpec(behaviour.move_id("charge"), "while playing", "b1", "in")] == FADED
     assert ops[LinkSpec("b5", "out", FLINCH, "play")] == FADED
 
 
@@ -1185,7 +1194,7 @@ def test_a_selected_move_lights_every_rule_that_plays_it(
     canvas_workspace.refresh()
     panel.sync()
     select(qtbot, panel, STAMP)
-    assert bright(panel) == {"b1", "b4", STAMP, STEP, B.move_id("charge")}
+    assert bright(panel) == {"b1", "b4", STAMP, STEP, behaviour.move_id("charge")}
     assert {wire for wire, opacity in wire_ops(panel).items() if opacity == FADED} == {
         LinkSpec("b5", "out", FLINCH, "play")
     }
@@ -1235,7 +1244,9 @@ def test_the_focus_follows_an_edit_and_an_undo(
     canvas_workspace.refresh()
     panel.sync()
     select(qtbot, panel, "b4")
-    doc(canvas_workspace).edit(lambda m: setattr(m.behaviour.blocks["b4"], "play", ["flinch_head"]))
+    doc(canvas_workspace).edit(
+        lambda port_manifest: setattr(port_manifest.behaviour.blocks["b4"], "play", ["flinch_head"])
+    )
     canvas_workspace.refresh()
     panel.sync()
     assert panel.view.selected() == ["b4"] and bright(panel) == {"b4", FLINCH}
@@ -1248,7 +1259,7 @@ def test_the_focus_follows_an_edit_and_an_undo(
 def test_the_rows_do_not_dim(
     qtbot: Any, panel: BehaviourPanel, canvas_workspace: MonsterWorkspace
 ) -> None:
-    canvas_workspace.all_view = B.ORDER
+    canvas_workspace.all_view = behaviour.ORDER
     panel.sync()
     first = next(block_id for block_id in panel.view._shown if block_id == "b1")
     QTest.mouseClick(panel.view.viewer.viewport(), LEFT, NONE, title_at(panel.view, first))

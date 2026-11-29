@@ -112,7 +112,7 @@ def test_roles():
 
 def test_fetch():
     ins = script.fetch(reader("0e00ff74"), BASE)
-    assert (ins.op.name, ins.sub, ins.args, ins.length) == (
+    assert (ins.opcode.name, ins.sub, ins.args, ins.length) == (
         "if_in_section",
         0,
         {"section": 0xFF74},
@@ -415,7 +415,7 @@ def test_game(game):
     for species in EM_SPECIES:
         listings = script.Scripts(game, species).listings()
         for header_address, listing in listings.items():
-            assert listing.header.va == header_address
+            assert listing.header.address == header_address
             stats = listing.stats()
             assert stats.routines > 15 and stats.unknown == 0 and stats.unterminated == 0, (
                 species,

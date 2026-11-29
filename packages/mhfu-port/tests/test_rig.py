@@ -152,7 +152,7 @@ DONORS = [
 
 @pytest.mark.parametrize(("model", "streams", "pad", "tip", "joints", "digest"), DONORS)
 def test_donor(data, model, streams, pad, tip, joints, digest):
-    host = Skeleton.from_bytes(Pac.from_bytes(data.fu.read(files.monster_pac(75))).entries[0])
+    host = Skeleton.from_bytes(Pac.from_bytes(data.mhfu.read(files.monster_pac(75))).entries[0])
     donor = Skeleton.from_bytes(Pac.from_bytes(data.p3rd.read(model)).entries[0])
     animated = donor.params[1]  # the driven range, as test_records shows
     built_rig = rig.from_donor(donor, host, animated)
@@ -169,7 +169,7 @@ def test_donor(data, model, streams, pad, tip, joints, digest):
 
 
 def test_host(data):
-    host = Skeleton.from_bytes(Pac.from_bytes(data.fu.read(files.monster_pac(75))).entries[0])
+    host = Skeleton.from_bytes(Pac.from_bytes(data.mhfu.read(files.monster_pac(75))).entries[0])
     built_rig = rig.from_host(host)
     assert (built_rig.streams, len(built_rig.parents)) == ([31, 9, 5], 48)
     assert built_rig.tip is not None and built_rig.tip.pairs == (

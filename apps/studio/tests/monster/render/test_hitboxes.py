@@ -44,9 +44,9 @@ def test_adapters_group_by_set_and_part() -> None:
         [
             Hitbox(bone=10, radius=150.0, set=2),
             Hitbox(bone=127, radius=300.0, set=5),
-            Hitbox(bone=125, radius=0.0, set=2, shape="capsule", to=[0.0, 0.0, 0.0]),
+            Hitbox(bone=125, radius=0.0, set=2, shape="capsule", far=[0.0, 0.0, 0.0]),
             Hurtbox(bone=3, radius=1.0, part=6, hitzone_row=5),
-            Hurtbox(bone=3, radius=1.0, part=9, shape="capsule", to=[1.0, 2.0, 3.0]),
+            Hurtbox(bone=3, radius=1.0, part=9, shape="capsule", far=[1.0, 2.0, 3.0]),
         ]
     )
     assert [volume.group for volume in volume_list] == [2, 5, 2, 6, 1]
@@ -56,7 +56,7 @@ def test_adapters_group_by_set_and_part() -> None:
         and volume_list[1].is_marker
         and not volume_list[2].is_node_space
     )
-    assert volume_list[4].b == (1.0, 2.0, 3.0) and volume_list[3].b is None
+    assert volume_list[4].far == (1.0, 2.0, 3.0) and volume_list[3].far is None
     host = attack_volumes(
         [
             AttackSet(2, 0, (HitSphere(10, 0, 0, 150.0), HitSphere(18, 0, 0, 150.0))),
@@ -86,7 +86,7 @@ def test_hurtboxes_ride_the_pose(viewport: Any, rig: Scene, lit: Lit) -> None:
     vols = [
         Volume(2, 97.0, 1, 2, (0.0, -30.0, 30.0), group=1),
         Volume(3, 65.0, 4, 5, (35.0, 0.0, 0.0), (0.0, 0.0, 180.0), group=4),
-        Volume(rig.rig.n + 5, 50.0, 7, group=7),
+        Volume(rig.rig.joint_count + 5, 50.0, 7, group=7),
     ]
 
     def count() -> int:
@@ -157,14 +157,14 @@ def test_hurtboxes_ride_the_pose(viewport: Any, rig: Scene, lit: Lit) -> None:
 def test_attack_volumes_by_set(viewport: Any, rig: Scene, lit: Lit) -> None:
     monster_viewport = viewport
     monster_viewport.set_scene(rig)
-    bone_count = rig.rig.n
+    bone_count = rig.rig.joint_count
     vols = volumes(
         [
             Hitbox(bone=3, radius=150.0, set=2),
-            Hitbox(bone=4, radius=120.0, set=2, shape="capsule", to=[0.0, 0.0, -200.0]),
+            Hitbox(bone=4, radius=120.0, set=2, shape="capsule", far=[0.0, 0.0, -200.0]),
             Hitbox(bone=6, radius=200.0, set=3),
             Hitbox(bone=127, radius=250.0, set=4),
-            Hitbox(bone=125, radius=0.0, set=2, shape="capsule", to=[0.0, 0.0, 0.0]),
+            Hitbox(bone=125, radius=0.0, set=2, shape="capsule", far=[0.0, 0.0, 0.0]),
             Hitbox(bone=bone_count + 3, radius=50.0, set=2),
         ]
     )

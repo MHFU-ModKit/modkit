@@ -157,9 +157,9 @@ def test_random_pads_when_weights_fall_short():
 def taken(nodes: Sequence[ir.Node], draw: int) -> int | None:
     """The k of the `enter 1 k` that the draw `draw` reaches, through randoms that all read it."""
     for node in nodes:
-        if isinstance(node, ir.Insn) and node.op.name == "enter":
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter":
             return int(node.args["sub"])
-        if isinstance(node, ir.Block) and node.op.name == "random":
+        if isinstance(node, ir.Block) and node.opcode.name == "random":
             total = 0
             for arm in node.arms:
                 total += arm.args["weight"]
@@ -193,7 +193,7 @@ def test_random_too_wide():
 
 def test_random_with_thirteen_arms_and_no_padding_fits():
     nodes, translator = wide([8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7, 8])
-    assert [node.op.name for node in nodes] == ["random"] and len(nodes[0].arms) == splice.ARMS
+    assert [node.opcode.name for node in nodes] == ["random"] and len(nodes[0].arms) == splice.ARMS
     assert not translator.findings
 
 
@@ -201,7 +201,7 @@ def test_random_with_thirteen_arms_and_padding_is_split():
     nodes, translator = wide([6] * 13)
     assert found(translator) == [("info", "P3_SPLIT")]
     (outer,) = nodes
-    assert [arm.body[0].op.name for arm in outer.arms[:2]] == ["random", "random"]
+    assert [arm.body[0].opcode.name for arm in outer.arms[:2]] == ["random", "random"]
     assert [sum(arm.args["weight"] for arm in outer.arms)] == [splice.TOTAL]
     assert [len(arm.body[0].arms) for arm in outer.arms[:2]] == [7, 6]
 
@@ -628,7 +628,7 @@ def test_fatigue_wants_the_host_to_leave_gauge_a(op_):
 
 def test_fatigue_wants_a_species_that_does_not_drain_gauge_a(monkeypatch):
     latch = int(addresses.GAUGE_A_LATCH)
-    monkeypatch.setattr(script_vars, "scan", lambda o: script_vars.Sites({}, {latch: 2}))
+    monkeypatch.setattr(script_vars, "scan", lambda _: script_vars.Sites({}, {latch: 2}))
     brain_spec = spec(fatigue=True, pairs=ONE)
     lifted = donor(base_0=enter(2, 3))
     splice_result = splice.splice(lifted, host(), brain_spec, overlay=object())  # type: ignore[arg-type]
@@ -1169,7 +1169,7 @@ def test_splice_takes_the_survey():
         ("info", "P3_HISTORY")
     ]
     assert any(
-        node.op.name == "if_var" and node.args["var"] == 2
+        node.opcode.name == "if_var" and node.args["var"] == 2
         for routine in splice_result.edits.routines.values()
         for node in ir.walk(routine)
         if isinstance(node, ir.Block)
@@ -1375,7 +1375,7 @@ def test_a_draw_after_a_draw_is_stepped():
     pick = blk("random", arms=[case(50, ""), case(50, enter(2, 3))])
     both = f"{pick} {blk('random', arms=[case(50, enter(2, 4)), case(50, enter(2, 3))])}"
     splice_result = splice.splice(donor(base_0=both), host(), spec(pairs=TWO))
-    assert [node.op.name for node in splice_result.edits.inserts["u1"].nodes] == [
+    assert [node.opcode.name for node in splice_result.edits.inserts["u1"].nodes] == [
         "random",
         "rng_step2",
         "random",
@@ -1387,7 +1387,7 @@ def test_the_inner_draws_of_a_split_random_are_not_stepped():
     splice_result = splice.splice(donor(base_0=blk("random", arms=arms)), host(), spec(pairs=TWO))
     (outer,) = splice_result.edits.inserts["u1"].nodes
     inner = [arm.body for arm in outer.arms if arm.body]
-    assert inner and all([node.op.name for node in body] == ["random"] for body in inner)
+    assert inner and all([node.opcode.name for node in body] == ["random"] for body in inner)
     built = build.Built.from_lift(host(), splice_result.edits)
     assert built.ok and not [
         finding for finding in built.findings if finding.code.endswith("_DRAW")
@@ -1400,14 +1400,14 @@ def test_a_random_first_in_an_arm_is_not_stepped_but_a_draw_after_a_draw_is():
     later = blk("random", arms=[case(50, enter(2, 4)), case(50, enter(2, 3))])
     splice_result = splice.splice(donor(base_0=f"{first} {later}"), host(), spec(pairs=TWO))
     first_, step, later_ = splice_result.edits.inserts["u1"].nodes
-    assert step.op.name == "rng_step2" and later_.op.name == "random"
-    assert [node.op.name for node in first_.arms[0].body] == ["random"]
+    assert step.opcode.name == "rng_step2" and later_.opcode.name == "random"
+    assert [node.opcode.name for node in first_.arms[0].body] == ["random"]
 
 
 def test_a_draw_after_a_yield_is_not_stepped():
     pick = blk("random", arms=[case(50, enter(2, 3)), case(50, enter(2, 3))])
     splice_result = splice.splice(donor(base_0=f"{pick} {pick}"), host(), spec(pairs=TWO))
-    assert [node.op.name for node in splice_result.edits.inserts["u1"].nodes] == [
+    assert [node.opcode.name for node in splice_result.edits.inserts["u1"].nodes] == [
         "random",
         "random",
     ]
@@ -1446,9 +1446,9 @@ def expanded(brain: p3.Brain, nodes: Sequence[p3.Node]) -> list[tuple[int, int]]
     """The pairs a routine enters, in order, with each call replaced by its routine's."""
     out: list[tuple[int, int]] = []
     for node in p3.walk(nodes):
-        if isinstance(node, p3.Insn) and node.op.name == "enter":
+        if isinstance(node, p3.Insn) and node.opcode.name == "enter":
             out.append((node.args["main"], node.args["sub"]))
-        elif isinstance(node, p3.Insn) and node.op.name == "call":
+        elif isinstance(node, p3.Insn) and node.opcode.name == "call":
             name = brain.entry(p3ops.CALL, node.args["routine"])
             assert name is not None
             out += expanded(brain, brain.routines[name].body)
@@ -1457,7 +1457,7 @@ def expanded(brain: p3.Brain, nodes: Sequence[p3.Node]) -> list[tuple[int, int]]
 
 @pytest.fixture(scope="module")
 def brute(data: Data) -> tuple[p3.Brain, ir.Program]:
-    return p3.lift(data.p3rd, 23, 0), build.lift_row(data.fu, 75, 75)
+    return p3.lift(data.p3rd, 23, 0), build.lift_row(data.mhfu, 75, 75)
 
 
 def brute_spec(brain: p3.Brain, distinct: bool = False) -> manifest.Brain:
@@ -1491,7 +1491,7 @@ def test_brute_into_em75(brute, data, tmp_path):
     brain_file = brainfile.new(75)
     brain_file.put(splice_result.edits)
     path = brainfile.save(brain_file, tmp_path / "em75.toml")
-    again = build.compile(brainfile.load(path), data.fu, 75, lift=host_program)
+    again = build.compile(brainfile.load(path), data.mhfu, 75, lift=host_program)
     assert again.id == built.id
 
 
@@ -1503,7 +1503,7 @@ def test_brute_routines_enter_what_the_donor_does(brute):
         got = [
             divmod(node.args["sub"], 32)
             for node in ir.walk(splice_result.edits.routines[label])
-            if isinstance(node, ir.Insn) and node.op.name == "enter"
+            if isinstance(node, ir.Insn) and node.opcode.name == "enter"
         ]
         assert got == expanded(brain, brain.routines[name].body), name
 
@@ -1515,7 +1515,7 @@ def test_brute_with_fatigue(brute, data):
     del brain_spec.when["if_tired"], brain_spec.when["if_stamina_low"]
     base = splice.splice(brain, host_program, brute_spec(brain))
     splice_result = splice.splice(
-        brain, host_program, brain_spec, overlay=data.fu.species_overlay(75)
+        brain, host_program, brain_spec, overlay=data.mhfu.species_overlay(75)
     )
     assert not [finding for finding in splice_result.findings if finding.level == "error"], (
         splice_result.findings
@@ -1527,18 +1527,18 @@ def test_brute_with_fatigue(brute, data):
     tired = [
         node
         for node in p3.walk(brain.routines["base_13"].body)
-        if isinstance(node, p3.Block) and node.op.name == "if_tired"
+        if isinstance(node, p3.Block) and node.opcode.name == "if_tired"
     ]
     assert len(tired) == 1 and brain.routines["base_13"].body[1] is tired[0]
     gauge = [
         node
         for nodes in (insert.nodes for insert in splice_result.edits.inserts.values())
         for node in ir.walk(nodes)
-        if isinstance(node, ir.Block) and node.op.name == "if_gauge_a_low"
+        if isinstance(node, ir.Block) and node.opcode.name == "if_gauge_a_low"
     ]
     assert len(gauge) == 1
     assert not any(
-        node.op.name == "if_gauge_a_low"
+        node.opcode.name == "if_gauge_a_low"
         for insert in base.edits.inserts.values()
         for node in ir.walk(insert.nodes)
         if isinstance(node, ir.Block)
@@ -1563,7 +1563,7 @@ def test_brute_with_an_own_move(brute, data, tmp_path):
         got = [
             (node.args["main"], node.args["sub"])
             for node in ir.walk(splice_result.edits.routines[label])
-            if isinstance(node, ir.Insn) and node.op.name == "enter"
+            if isinstance(node, ir.Insn) and node.opcode.name == "enter"
         ]
         want = [
             (OWN, 5) if pair == (7, 13) else (1, pair[0] * 32 + pair[1])
@@ -1582,7 +1582,7 @@ def test_brute_with_an_own_move(brute, data, tmp_path):
     brain_file = brainfile.new(75)
     brain_file.put(splice_result.edits)
     path = brainfile.save(brain_file, tmp_path / "em75.toml")
-    assert build.compile(brainfile.load(path), data.fu, 75, lift=host_program).id == built.id
+    assert build.compile(brainfile.load(path), data.mhfu, 75, lift=host_program).id == built.id
 
 
 def test_brute_cli(brute, data, tmp_path, capsys):
@@ -1597,7 +1597,7 @@ def test_brute_cli(brute, data, tmp_path, capsys):
         '[port]\nname = "t"\nhost_species = 75\npac = "t.bin"\n[source]\nmodel = 5248\n'
         + f"{BRAIN}[brain.pairs]\n{pairs}[brain.when]\n{when}"
     )
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     out = tmp_path / "em75.toml"
     assert main(["splice", str(path), "--source", "-o", str(out), *games]) == 0
     text = capsys.readouterr().out
@@ -1625,7 +1625,7 @@ def test_brute_cli_fatigue(brute, data, tmp_path, capsys):
         '[port]\nname = "t"\nhost_species = 75\npac = "t.bin"\n[source]\nmodel = 5248\n'
         + f'{BRAIN}fatigue = true\n[brain.pairs]\n{pairs}"7,13" = "own"\n[brain.when]\n{when}'
     )
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["splice", str(path), *games]) == 0
     text = capsys.readouterr().out
     assert "own moves; stamina 400 or 600 of 1000, tired 2250 frames" in text
@@ -1650,13 +1650,13 @@ def test_brute_cli_own_moves(brute, data, tmp_path, capsys):
         + f'[moves.slam]\nanim = 40\n{BRAIN}[brain.pairs]\n{pairs}"7,13" = "slam"\n'
         + f"[brain.when]\n{when}"
     )
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     out = tmp_path / "em75.toml"
     assert main(["splice", str(path), "-o", str(out), *games]) == 0
     assert "pair 7,13 -> own slam (slot 0)  x2" in capsys.readouterr().out
     brain_file = brainfile.load(out)
     assert brain_file.pairs == {(OWN, 0): "slam"}
-    built = build.compile(brain_file, data.fu, 75)
+    built = build.compile(brain_file, data.mhfu, 75)
     assert built.ok and "enter 16 0 0" in [
         line for routine in built.program.routines() for line in lines(routine.body)
     ]

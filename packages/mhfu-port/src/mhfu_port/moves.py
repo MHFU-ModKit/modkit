@@ -409,7 +409,7 @@ def problems(
         rules = []
         out.append(str(err))
     for rule in rules:
-        if rule.on == "flinch" and rule.play in port_manifest.moves:
+        if rule.event == "flinch" and rule.play in port_manifest.moves:
             try:
                 flinch.add(carrier(port_manifest, rule.play))
             except ManifestError:
@@ -517,8 +517,8 @@ def _own_move(port_manifest: Manifest, name: str, layout: Layout, slot: int) -> 
 
 def _rule(rule: Rule) -> dict[str, Any]:
     out: dict[str, Any] = {"no_play": True} if rule.play is None else {"play": rule.play}
-    if rule.on is not None:
-        out["on"] = rule.on
+    if rule.event is not None:
+        out["on"] = rule.event
     if rule.part is not None:
         out["part"] = rule.part
     if rule.signal is not None:

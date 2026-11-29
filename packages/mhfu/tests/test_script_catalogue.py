@@ -32,7 +32,7 @@ def sample(opcode: Opcode) -> list[ir.Node]:
     """Nodes of the opcode with every operand 0: one per layout of a plain opcode."""
     if opcode.shape is Shape.PLAIN:
         out = []
-        for key in (None, *opcode.by):
+        for key in (None, *opcode.sub_layouts):
             args = dict.fromkeys((operand.name for operand in operands(opcode.layout(key))), 0)
             if key is not None:
                 args[next(iter(args))] = key
@@ -46,7 +46,7 @@ def sample(opcode: Opcode) -> list[ir.Node]:
             arms = [ir.Arm(1, case, []), ir.Arm(1, case, [])]
         case Shape.BUCKET | Shape.ZONE:
             arms = [ir.Arm(1, {}, []) for _ in range(3)]
-        case Shape.IF:
+        case Shape.IF_ELSE:
             arms = [ir.Arm(1, {}, [])]
         case _:
             arms = []
@@ -58,7 +58,9 @@ def sample(opcode: Opcode) -> list[ir.Node]:
 def layout_names(opcode: Opcode) -> set[str]:
     if opcode.shape is Shape.PLAIN:
         return {
-            operand.name for lay in (opcode.args, *opcode.by.values()) for operand in operands(lay)
+            operand.name
+            for lay in (opcode.args, *opcode.sub_layouts.values())
+            for operand in operands(lay)
         }
     return {operand.name for operand in (*opcode.opener, *operands(opcode.label))}
 
@@ -72,14 +74,14 @@ def insn(name: str, *args: ir.Value) -> ir.Insn:
 
 def test_every_opcode():
     assert sorted(cat.ENTRIES) == sorted(NAMES)
-    assert [entry.op for entry in cat.entries()] == list(OPCODES.values())
+    assert [entry.opcode for entry in cat.entries()] == list(OPCODES.values())
     assert cat.entry(BY_NAME["enter"]) is cat.entry("enter")
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_operand_names(name):
     entry = cat.entry(name)
-    assert {operand.name for operand in entry.operands} == layout_names(entry.op)
+    assert {operand.name for operand in entry.operands} == layout_names(entry.opcode)
     assert len(entry.operands) == len({operand.name for operand in entry.operands})
 
 
@@ -105,12 +107,12 @@ def test_wording(name):
         assert operand.label and operand.meaning
         assert (operand.fmt is cat.Fmt.WORD) == (operand.words is not None)
     slots = {field_name for _, field_name, *_ in string.Formatter().parse(entry.text) if field_name}
-    pair = {"pair"} if {"main", "sub"} <= layout_names(entry.op) else set()
-    assert slots <= layout_names(entry.op) | pair, name
+    pair = {"pair"} if {"main", "sub"} <= layout_names(entry.opcode) else set()
+    assert slots <= layout_names(entry.opcode) | pair, name
     assert bool(entry.case) == (
-        entry.op.shape is Shape.SWITCH and entry.op.name != "switch_zone_relation"
+        entry.opcode.shape is Shape.SWITCH and entry.opcode.name != "switch_zone_relation"
     )
-    for node in sample(entry.op):
+    for node in sample(entry.opcode):
         assert cat.kind_of(node) is entry.kind and cat.confidence(node) in Confidence
         assert cat.summary(node) and "{" not in cat.summary(node)
         assert cat.title(node)
@@ -121,7 +123,7 @@ def test_wording(name):
             assert len(node_ports.arms) == len(node.arms) and all(node_ports.arms)
             for arm in node.arms:
                 assert [operand.name for operand in cat.arm_operands(node, arm)] == [
-                    operand.name for operand in operands(node.op.layout(arm.sub))
+                    operand.name for operand in operands(node.opcode.layout(arm.sub))
                 ]
 
 
@@ -153,14 +155,17 @@ def test_kinds():
         name == "set_target" or name.startswith(("target_", "pick_target"))
         for name in names_by_kind[Kind.TARGET]
     )
-    shapes = {Kind.IF: {Shape.IF}, Kind.SWITCH: {Shape.SWITCH, Shape.BUCKET, Shape.ZONE}}
+    shapes = {
+        Kind.CONDITION: {Shape.IF_ELSE},
+        Kind.SWITCH: {Shape.SWITCH, Shape.BUCKET, Shape.ZONE},
+    }
     for kind, want in shapes.items():
         assert {BY_NAME[name].shape for name in names_by_kind[kind]} == want
-    assert {name for name in NAMES if BY_NAME[name].shape in {Shape.IF, Shape.SWITCH}} <= (
-        names_by_kind[Kind.IF] | names_by_kind[Kind.SWITCH]
+    assert {name for name in NAMES if BY_NAME[name].shape in {Shape.IF_ELSE, Shape.SWITCH}} <= (
+        names_by_kind[Kind.CONDITION] | names_by_kind[Kind.SWITCH]
     )
     assert cat.kind_of(BY_NAME["enter"]) is Kind.MOVE
-    assert cat.kind_of(insn("rng_step")) is Kind.OP and names_by_kind[Kind.OP] >= {
+    assert cat.kind_of(insn("rng_step")) is Kind.OPERATION and names_by_kind[Kind.OPERATION] >= {
         "rng_step",
         "wait",
         "face",
@@ -169,11 +174,13 @@ def test_kinds():
 
 
 def test_pickers():
-    for kind in (Kind.IF, Kind.SWITCH):
+    for kind in (Kind.CONDITION, Kind.SWITCH):
         titles = [entry.title for entry in cat.entries(kind)]
         assert len(titles) == len(set(titles)), kind
-    assert len(cat.entries(Kind.IF)) == sum(opcode.shape is Shape.IF for opcode in OPCODES.values())
-    assert {entry.group for entry in cat.entries(Kind.IF)} >= {
+    assert len(cat.entries(Kind.CONDITION)) == sum(
+        opcode.shape is Shape.IF_ELSE for opcode in OPCODES.values()
+    )
+    assert {entry.group for entry in cat.entries(Kind.CONDITION)} >= {
         "Hunter",
         "Distance",
         "Angle",
@@ -450,7 +457,7 @@ def test_game_nodes(progs):
                     node_ports = cat.ports(node)
                     assert len(node_ports.arms) == len(node.arms) and all(node_ports.arms)
                     assert (node_ports.head is not None) == (
-                        node.op.shape in {Shape.IF, Shape.REPEAT}
+                        node.opcode.shape in {Shape.IF_ELSE, Shape.REPEAT}
                     )
                     for arm in node.arms:
                         assert all(operand.text for operand in cat.arm_operands(node, arm))
@@ -462,7 +469,7 @@ def test_game_nodes(progs):
 
 def test_game_ops(progs):
     ops = {
-        node.op.name
+        node.opcode.name
         for program in progs.values()
         for node in program.nodes()
         if isinstance(node, ir.Insn | ir.Block)
@@ -470,7 +477,7 @@ def test_game_ops(progs):
     assert ops <= set(cat.ENTRIES) and len(ops) > 100
     for program in progs.values():
         for node in program.nodes():
-            if isinstance(node, ir.Block) and node.op.shape is Shape.RANDOM:
+            if isinstance(node, ir.Block) and node.opcode.shape is Shape.RANDOM:
                 weights = [arm.args["weight"] for arm in node.arms]
                 assert cat.shares(weights) == tuple(weights) and cat.chance(node) is None
     for program in progs.values():

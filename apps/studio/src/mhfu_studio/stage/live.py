@@ -22,9 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from mhfu import addresses as a
-from mhfu import files
-from mhfu import stage as S
+from mhfu import addresses, files
+from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.memory import Memory, Unmapped
 from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
@@ -32,7 +31,7 @@ from ppsspp_debug import Client
 
 from mhfu_studio.shell.findings import Finding
 
-from . import ops as O
+from . import ops as stage_ops
 from .collision import Plan, plan
 from .file import PROPS, TERRAIN, TEXTURES, StageFile
 from .mesh import MeshEdit, diff_runs, edits
@@ -58,7 +57,7 @@ class NotThisStage(ValueError):
 
 
 def pac_address(mem: Memory, stage: int) -> int | None:
-    slot = S.resident_files(mem).get(files.stage_pac(stage))
+    slot = mhfu_stage.resident_files(mem).get(files.stage_pac(stage))
     return slot.data if slot else None
 
 
@@ -82,7 +81,7 @@ def undo_path(stage: int) -> Path:
 
 def in_village(game: Extracted, stage: int) -> bool:
     """Row 0 of the map table: the village and its interiors, whose PAC is never re-read."""
-    return stage in S.read_map_table(game)[0]
+    return stage in mhfu_stage.read_map_table(game)[0]
 
 
 class Patch(Protocol):
@@ -144,8 +143,8 @@ class Collision:
 
     stage: StageFile
     plan: Plan
-    scratch: int = a.STAGE_SCRATCH
-    size: int = a.STAGE_SCRATCH.count or 0
+    scratch: int = addresses.STAGE_SCRATCH
+    size: int = addresses.STAGE_SCRATCH.count or 0
     """Bytes the push may use from `scratch`."""
     name: str = "collision"
     undo: list[tuple[int, bytes, bytes]] = field(default_factory=list)
@@ -306,14 +305,14 @@ class Push:
 
 def prepare(
     stage: StageFile,
-    ops: Sequence[O.EditOperation],
+    ops: Sequence[stage_ops.EditOperation],
     base_dir: Path,
     *,
     mesh: bool = True,
     collision: bool = True,
     textures: bool = True,
-    scratch: int = a.STAGE_SCRATCH,
-    scratch_size: int = a.STAGE_SCRATCH.count or 0,
+    scratch: int = addresses.STAGE_SCRATCH,
+    scratch_size: int = addresses.STAGE_SCRATCH.count or 0,
 ) -> Push:
     """The writes for the halves asked for, built offline."""
     out = Push(stage)
@@ -327,13 +326,13 @@ def prepare(
                 out.log.append(f"sub {sub}: the same as the file")
             else:
                 out.mesh.append(_entry(stage, sub, edit))
-    if collision and any(O.touches_collision(operation) for operation in ops):
+    if collision and any(stage_ops.touches_collision(operation) for operation in ops):
         collision_plan = plan(stage, ops, base_dir)
         out.log += collision_plan.log
         out.findings += collision_plan.findings
         if not collision_plan.empty:
             out.collision = Collision(stage, collision_plan, scratch, scratch_size)
-    if textures and any(O.touches_textures(operation) for operation in ops):
+    if textures and any(stage_ops.touches_textures(operation) for operation in ops):
         bank = build(stage, ops, base_dir)
         out.log += bank.log
         out.findings += bank.findings
@@ -398,7 +397,7 @@ def run(
     `catch_for` seconds), then collision and textures, which that reload would have undone;
     `hold_for` seconds re-applies all three across further loads."""
     stage = push.stage
-    here = S.map_manager(mem).stage
+    here = mhfu_stage.map_manager(mem).stage
     if here != stage.number:
         log(f"[!] the game shows st{here:03d}; walk to {stage.label} first")
     pac = pac_address(mem, stage.number)

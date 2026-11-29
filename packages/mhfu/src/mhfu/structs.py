@@ -8,24 +8,24 @@ from __future__ import annotations
 import math
 from enum import IntEnum
 
-from . import addresses as a
+from . import addresses
 from .addresses import Struct
 from .entries import input_action
 from .memory import Memory
 from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u16, u16s, u32, vec3
 
-assert a.QUEST.TARGETS.count  # an array
-TARGET_GROUPS = a.QUEST.TARGETS.count  # the engine's cap
+assert addresses.QUEST.TARGETS.count  # an array
+TARGET_GROUPS = addresses.QUEST.TARGETS.count  # the engine's cap
 EM_ID_SPECIES = 0xFF
 """QUEST_TARGET.EM_ID holds the species in its low byte."""
 
-EXECUTOR_VTABLES = frozenset({a.TIGREX_VTABLE})
+EXECUTOR_VTABLES = frozenset({addresses.TIGREX_VTABLE})
 """Species known to animate through ACTION_EXECUTOR, so their ANIM_INPUT decodes to action ids;
 the small-monster-shaped AI keeps its own ids there."""
 
 
 def _named(suffix: str) -> dict[int, str]:
-    table = a.table().addresses
+    table = addresses.table().addresses
     return {
         int(value): name.removesuffix(suffix)
         for name, value in table.items()
@@ -99,11 +99,11 @@ class Screen(IntEnum):
 class Species(View):
     """A SPECIES_TABLE row, shared by every entity of that species on the map."""
 
-    struct = a.SPECIES
-    sight_radius = f32(a.SPECIES.SIGHT_RADIUS)
-    hurtbox_set = ptr(a.SPECIES.HURTBOX_SET)
-    hitzone_states = ptr(a.SPECIES.HITZONE_STATES)
-    range_sets = f32s(a.SPECIES.RANGE_SETS)
+    struct = addresses.SPECIES
+    sight_radius = f32(addresses.SPECIES.SIGHT_RADIUS)
+    hurtbox_set = ptr(addresses.SPECIES.HURTBOX_SET)
+    hitzone_states = ptr(addresses.SPECIES.HITZONE_STATES)
+    range_sets = f32s(addresses.SPECIES.RANGE_SETS)
 
     @property
     def limits(self) -> tuple[tuple[float, ...], tuple[float, ...]]:
@@ -114,44 +114,44 @@ class Species(View):
     @classmethod
     def for_species(cls, mem: Memory, species: int) -> Species:
         """The species-table row of `species`."""
-        return cls(mem, a.SPECIES_TABLE + species * a.SPECIES.stride)
+        return cls(mem, addresses.SPECIES_TABLE + species * addresses.SPECIES.stride)
 
 
 class Entity(View):
     """A monster, the player's combat entity or a village NPC."""
 
-    struct = a.ENTITY
+    struct = addresses.ENTITY
 
-    vtable = ptr(a.ENTITY.VTABLE)
-    rotation = f32s(a.ENTITY.ROTATION)
-    size_scale = f32(a.ENTITY.SIZE_SCALE)
-    translation = vec3(a.ENTITY.TRANSLATION)
-    id = u8(a.ENTITY.ID)
-    species = u8(a.ENTITY.SPECIES)
-    yaw = u16(a.ENTITY.YAW)
-    position = vec3(a.ENTITY.POSITION)
-    section = u16(a.ENTITY.SECTION)
-    hp = u16(a.ENTITY.HP)
-    talkable = u8(a.ENTITY.TALKABLE)
-    anim_input = u16s(a.ENTITY.ANIM_INPUT)
-    anim_mode = u16s(a.ENTITY.ANIM_MODE)
-    hp_cap = u16(a.ENTITY.HP_CAP)
-    max_hp = u16(a.ENTITY.MAX_HP)
-    engage = f32(a.ENTITY.ENGAGE)
-    translation_w = f32(a.ENTITY.TRANSLATION_W)
-    clip = ptr(a.ENTITY.CLIP)
-    action_table = ptr(a.ENTITY.ACTION_TABLE)
-    render_scale = vec3(a.ENTITY.RENDER_SCALE)
-    size_radius = f32(a.ENTITY.SIZE_RADIUS)
-    main_state = u8(a.ENTITY.MAIN_STATE)
-    sub_state = u8(a.ENTITY.SUB_STATE)
-    anim_speed = u16s(a.ENTITY.ANIM_SPEED)
-    hitzone_state = s8(a.ENTITY.HITZONE_STATE)
-    freeze_gate = u32(a.ENTITY.FREEZE_GATE)
-    action_list = ptr(a.ENTITY.ACTION_LIST)
+    vtable = ptr(addresses.ENTITY.VTABLE)
+    rotation = f32s(addresses.ENTITY.ROTATION)
+    size_scale = f32(addresses.ENTITY.SIZE_SCALE)
+    translation = vec3(addresses.ENTITY.TRANSLATION)
+    id = u8(addresses.ENTITY.ID)
+    species = u8(addresses.ENTITY.SPECIES)
+    yaw = u16(addresses.ENTITY.YAW)
+    position = vec3(addresses.ENTITY.POSITION)
+    section = u16(addresses.ENTITY.SECTION)
+    health = u16(addresses.ENTITY.HP)
+    talkable = u8(addresses.ENTITY.TALKABLE)
+    anim_input = u16s(addresses.ENTITY.ANIM_INPUT)
+    anim_mode = u16s(addresses.ENTITY.ANIM_MODE)
+    hp_cap = u16(addresses.ENTITY.HP_CAP)
+    max_hp = u16(addresses.ENTITY.MAX_HP)
+    engage = f32(addresses.ENTITY.ENGAGE)
+    translation_fourth = f32(addresses.ENTITY.TRANSLATION_W)
+    clip = ptr(addresses.ENTITY.CLIP)
+    action_table = ptr(addresses.ENTITY.ACTION_TABLE)
+    render_scale = vec3(addresses.ENTITY.RENDER_SCALE)
+    size_radius = f32(addresses.ENTITY.SIZE_RADIUS)
+    main_state = u8(addresses.ENTITY.MAIN_STATE)
+    sub_state = u8(addresses.ENTITY.SUB_STATE)
+    anim_speed = u16s(addresses.ENTITY.ANIM_SPEED)
+    hitzone_state = s8(addresses.ENTITY.HITZONE_STATE)
+    freeze_gate = u32(addresses.ENTITY.FREEZE_GATE)
+    action_list = ptr(addresses.ENTITY.ACTION_LIST)
 
     @property
-    def xz(self) -> tuple[float, float]:
+    def ground_point(self) -> tuple[float, float]:
         """The ground position, from TRANSLATION."""
         x, _, z = self.translation
         return x, z
@@ -191,42 +191,42 @@ class Player(Entity):
     @property
     def loaded(self) -> bool:
         """False during loads and on menus, where the entity is not the player's."""
-        return self.vtable in (a.PLAYER_ENTITY_VTABLE, a.PLAYER_QUEST_VTABLE)
+        return self.vtable in (addresses.PLAYER_ENTITY_VTABLE, addresses.PLAYER_QUEST_VTABLE)
 
 
 class QuestTarget(View):
-    struct = a.QUEST_TARGET
+    struct = addresses.QUEST_TARGET
 
-    record = ptr(a.QUEST_TARGET.RECORD)
-    em_id = u32(a.QUEST_TARGET.EM_ID)
-    count = u16(a.QUEST_TARGET.COUNT)
+    record = ptr(addresses.QUEST_TARGET.RECORD)
+    em_id = u32(addresses.QUEST_TARGET.EM_ID)
+    count = u16(addresses.QUEST_TARGET.COUNT)
 
 
 class QuestRecord(View):
-    struct = a.QUEST_RECORD
+    struct = addresses.QUEST_RECORD
 
-    em_id = u16(a.QUEST_RECORD.EM_ID)
-    spawn_x = f32(a.QUEST_RECORD.SPAWN_X)
-    spawn_z = f32(a.QUEST_RECORD.SPAWN_Z)
+    em_id = u16(addresses.QUEST_RECORD.EM_ID)
+    spawn_x = f32(addresses.QUEST_RECORD.SPAWN_X)
+    spawn_z = f32(addresses.QUEST_RECORD.SPAWN_Z)
 
 
 class QuestListNode(View):
-    struct = a.QUEST_LIST_NODE
+    struct = addresses.QUEST_LIST_NODE
 
-    header = u32(a.QUEST_LIST_NODE.HEADER)
-    record = u32(a.QUEST_LIST_NODE.RECORD)
+    header = u32(addresses.QUEST_LIST_NODE.HEADER)
+    record = u32(addresses.QUEST_LIST_NODE.RECORD)
 
 
 class QuestData(View):
     """The parsed quest data QUEST.RECORDS points at."""
 
-    struct = a.QUEST_DATA
+    struct = addresses.QUEST_DATA
 
-    list_a = u32(a.QUEST_DATA.LIST_A)
+    list_a = u32(addresses.QUEST_DATA.LIST_A)
 
     def monsters(self, limit: int = 64) -> list[QuestRecord]:
         """The big-monster records, in list order."""
-        first, stride = self.base + self.list_a, a.QUEST_LIST_NODE.step
+        first, stride = self.base + self.list_a, addresses.QUEST_LIST_NODE.step
         out = []
         for index in range(limit):
             node = QuestListNode(self.mem, first + index * stride)
@@ -239,15 +239,15 @@ class QuestData(View):
 class Quest(View):
     """The quest singleton; TIMER counts down only during a quest."""
 
-    struct = a.QUEST
+    struct = addresses.QUEST
 
-    timer = u32(a.QUEST.TIMER)
-    records = ptr(a.QUEST.RECORDS)
-    group_count = u32(a.QUEST.GROUP_COUNT)
+    timer = u32(addresses.QUEST.TIMER)
+    records = ptr(addresses.QUEST.RECORDS)
+    group_count = u32(addresses.QUEST.GROUP_COUNT)
 
     @property
     def targets(self) -> list[QuestTarget]:
-        first, stride = self.base + a.QUEST.TARGETS, a.QUEST_TARGET.step
+        first, stride = self.base + addresses.QUEST.TARGETS, addresses.QUEST_TARGET.step
         return [QuestTarget(self.mem, first + group * stride) for group in range(TARGET_GROUPS)]
 
     @property
@@ -270,16 +270,16 @@ def _text_limits(struct: Struct, last: int) -> dict[str, int]:
     }
 
 
-_CARD = _text_limits(a.QUEST_CARD, 64)
+_CARD = _text_limits(addresses.QUEST_CARD, 64)
 
 
 class QuestCard(View):
     """The quest card being browsed, as text; rewritten on every page step."""
 
-    struct = a.QUEST_CARD
+    struct = addresses.QUEST_CARD
 
     def _text(self, name: str) -> str:
-        return self.mem.cstr(self.base + a.QUEST_CARD.fields[name], _CARD[name]).strip()
+        return self.mem.cstr(self.base + addresses.QUEST_CARD.fields[name], _CARD[name]).strip()
 
     @property
     def name(self) -> str:
@@ -313,49 +313,49 @@ class QuestCard(View):
 class NpcMenu(View):
     """The option menu every NPC shares; it is not cleared when a menu closes."""
 
-    struct = a.NPC_MENU
+    struct = addresses.NPC_MENU
 
-    player = ptr(a.NPC_MENU.PLAYER)
-    partner = ptr(a.NPC_MENU.PARTNER)
-    cursor = u8(a.NPC_MENU.CURSOR)
-    row_count = u8(a.NPC_MENU.ROW_COUNT)
+    player = ptr(addresses.NPC_MENU.PLAYER)
+    partner = ptr(addresses.NPC_MENU.PARTNER)
+    cursor = u8(addresses.NPC_MENU.CURSOR)
+    row_count = u8(addresses.NPC_MENU.ROW_COUNT)
 
 
 class Game(View):
     """Fixed addresses: screens, areas, menu cursors, dialogue, player stats, the registry."""
 
-    scene = ptr(a.SCENE_OBJECT)
-    screen_state = u8(a.SCREEN_STATE)
-    map_subsection = u8(a.MAP_SUBSECTION)
-    area_index = u16(a.AREA_INDEX)
-    box_menu_highlight = u16(a.BOX_MENU_HIGHLIGHT)
-    language_cursor = u8(a.LANGUAGE_CURSOR)
-    quest_index = u16(a.QUEST_INDEX)
-    quest_rank_cursor = u16(a.QUEST_RANK_CURSOR)
-    travel_cursor = u8(a.TRAVEL_CURSOR)
-    dialog_text = ptr(a.DIALOG_TEXT)
-    stamina = u16(a.PLAYER_STAMINA)
-    weapon_drawn = u8(a.WEAPON_DRAWN)
-    map_paint = u8(a.MAP_PAINT)
-    carve_count = u8(a.CARVE_COUNT)
-    quest_timer_mirror = u32(a.QUEST_TIMER_MIRROR)
-    registry = ptrs(a.ENTITY_REGISTRY)
+    scene = ptr(addresses.SCENE_OBJECT)
+    screen_state = u8(addresses.SCREEN_STATE)
+    map_subsection = u8(addresses.MAP_SUBSECTION)
+    area_index = u16(addresses.AREA_INDEX)
+    box_menu_highlight = u16(addresses.BOX_MENU_HIGHLIGHT)
+    language_cursor = u8(addresses.LANGUAGE_CURSOR)
+    quest_index = u16(addresses.QUEST_INDEX)
+    quest_rank_cursor = u16(addresses.QUEST_RANK_CURSOR)
+    travel_cursor = u8(addresses.TRAVEL_CURSOR)
+    dialog_text = ptr(addresses.DIALOG_TEXT)
+    stamina = u16(addresses.PLAYER_STAMINA)
+    weapon_drawn = u8(addresses.WEAPON_DRAWN)
+    map_paint = u8(addresses.MAP_PAINT)
+    carve_count = u8(addresses.CARVE_COUNT)
+    quest_timer_mirror = u32(addresses.QUEST_TIMER_MIRROR)
+    registry = ptrs(addresses.ENTITY_REGISTRY)
 
     @property
     def player(self) -> Player:
-        return Player(self.mem, a.PLAYER_ENTITY)
+        return Player(self.mem, addresses.PLAYER_ENTITY)
 
     @property
     def quest(self) -> Quest:
-        return Quest(self.mem, a.QUEST_SINGLETON)
+        return Quest(self.mem, addresses.QUEST_SINGLETON)
 
     @property
     def quest_card(self) -> QuestCard:
-        return QuestCard(self.mem, a.QUEST_CARD_TEXT)
+        return QuestCard(self.mem, addresses.QUEST_CARD_TEXT)
 
     @property
     def npc_menu(self) -> NpcMenu:
-        return NpcMenu(self.mem, a.NPC_MENU_STATE)
+        return NpcMenu(self.mem, addresses.NPC_MENU_STATE)
 
     def species(self, species: int) -> Species:
         return Species.for_species(self.mem, species)
@@ -367,13 +367,15 @@ class Game(View):
         another opens.
         """
         line = self.dialog_text
-        return self.mem.cstr(line, limit) if line in a.RAM else ""
+        return self.mem.cstr(line, limit) if line in addresses.RAM else ""
 
     def monsters(self) -> dict[int, Entity]:
         """Every entity in registry slots 1..20; the registry is sparse, so nulls are skipped."""
         slots = enumerate(self.registry)
         return {
-            slot: Entity(self.mem, pointer) for slot, pointer in slots if slot and pointer in a.RAM
+            slot: Entity(self.mem, pointer)
+            for slot, pointer in slots
+            if slot and pointer in addresses.RAM
         }
 
 
@@ -389,10 +391,10 @@ class BigMonster(Entity):
     """A big monster: the two words VISIBILITY_GATE reads and writes, its AI script's wait, its
     posed joints."""
 
-    render_flags = u32(a.ENTITY.RENDER_FLAGS)
-    flags = u32(a.ENTITY.FLAGS)
-    script_wait = s16(a.ENTITY.SCRIPT_WAIT)
-    joints = ptr(a.ENTITY.JOINTS)
+    render_flags = u32(addresses.ENTITY.RENDER_FLAGS)
+    flags = u32(addresses.ENTITY.FLAGS)
+    script_wait = s16(addresses.ENTITY.SCRIPT_WAIT)
+    joints = ptr(addresses.ENTITY.JOINTS)
 
     @property
     def drawn(self) -> bool:
@@ -401,13 +403,13 @@ class BigMonster(Entity):
 
     def joint(self, bone: int) -> tuple[float, float, float]:
         """Where the engine posed `bone`, in world space."""
-        return Joint(self.mem, self.joints + bone * a.JOINT.size).position
+        return Joint(self.mem, self.joints + bone * addresses.JOINT.size).position
 
 
 class Joint(View):
-    struct = a.JOINT
+    struct = addresses.JOINT
 
-    position = vec3(a.JOINT.POSITION)
+    position = vec3(addresses.JOINT.POSITION)
 
 
 # --- clips ---
@@ -416,19 +418,19 @@ class Joint(View):
 class ClipBlock(View):
     """One body part's clip player, at ENTITY.CLIP_BLOCKS + part * CLIP_BLOCK.SIZE."""
 
-    struct = a.CLIP_BLOCK
-    phase = f32(a.CLIP_BLOCK.PHASE)
-    speed = f32(a.CLIP_BLOCK.SPEED)
-    loop_start = f32(a.CLIP_BLOCK.LOOP_START)
-    end = f32(a.CLIP_BLOCK.END)
-    node = ptr(a.CLIP_BLOCK.NODE)
-    flags = u16(a.CLIP_BLOCK.FLAGS)
+    struct = addresses.CLIP_BLOCK
+    phase = f32(addresses.CLIP_BLOCK.PHASE)
+    speed = f32(addresses.CLIP_BLOCK.SPEED)
+    loop_start = f32(addresses.CLIP_BLOCK.LOOP_START)
+    end = f32(addresses.CLIP_BLOCK.END)
+    node = ptr(addresses.CLIP_BLOCK.NODE)
+    flags = u16(addresses.CLIP_BLOCK.FLAGS)
 
     @classmethod
     def at_part(cls, mem: Memory, entity: int, part: int) -> ClipBlock:
         """The clip block of `part` of the monster at `entity`."""
-        assert a.CLIP_BLOCK.size
-        return cls(mem, entity + a.ENTITY.CLIP_BLOCKS + part * a.CLIP_BLOCK.size)
+        assert addresses.CLIP_BLOCK.size
+        return cls(mem, entity + addresses.ENTITY.CLIP_BLOCKS + part * addresses.CLIP_BLOCK.size)
 
 
 # --- areas ---
@@ -437,17 +439,17 @@ class ClipBlock(View):
 class AreaChange(View):
     """The area-change half of MONSTER_MANAGER_SINGLETON: a pending exit and where it lands."""
 
-    struct = a.MONSTER_MANAGER
+    struct = addresses.MONSTER_MANAGER
 
-    landing = vec3(a.MONSTER_MANAGER.LANDING)
-    landing_yaw = u16(a.MONSTER_MANAGER.LANDING_YAW)
-    exit = ptr(a.MONSTER_MANAGER.EXIT)
-    requests = u32(a.MONSTER_MANAGER.REQUESTS)
+    landing = vec3(addresses.MONSTER_MANAGER.LANDING)
+    landing_yaw = u16(addresses.MONSTER_MANAGER.LANDING_YAW)
+    exit = ptr(addresses.MONSTER_MANAGER.EXIT)
+    requests = u32(addresses.MONSTER_MANAGER.REQUESTS)
 
 
 class Hunter(View):
     """PLAYER_ENTITY's own fields."""
 
-    struct = a.HUNTER
+    struct = addresses.HUNTER
 
-    exiting = u8(a.HUNTER.EXITING)
+    exiting = u8(addresses.HUNTER.EXITING)

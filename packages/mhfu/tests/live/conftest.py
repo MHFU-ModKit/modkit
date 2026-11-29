@@ -9,12 +9,12 @@ import threading
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.live import Session, session
 from mhfu.memory import Image
 from ppsspp_debug.testing import FakePPSSPP
 
-BASE = a.RAM.start + 0x80_0000  # user memory; the kernel partition below it is never read
+BASE = addresses.RAM.start + 0x80_0000  # user memory; the kernel partition below it is never read
 SIZE = 0x180_0000
 
 

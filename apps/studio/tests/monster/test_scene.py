@@ -23,10 +23,17 @@ def scene(synthetic_pac, tmp_path):
 
 
 def test_synthetic(scene):
-    assert scene.game == MHFU and scene.rig.n == 3 and scene.build_id.startswith("file_09999.bin@")
+    assert (
+        scene.game == MHFU
+        and scene.rig.joint_count == 3
+        and scene.build_id.startswith("file_09999.bin@")
+    )
     (group,) = scene.groups
     assert (
-        group.n_vertices == 3 and group.n_faces == 1 and group.material == 0 and group.texture == 0
+        group.vertex_count == 3
+        and group.face_count == 1
+        and group.material == 0
+        and group.texture == 0
     )
     assert np.allclose(group.positions[1], (0.0, 100.0, 50.0), atol=0.01)
     assert group.uvs.shape == (3, 2) and np.allclose(group.uvs[1], (1.0, 0.0), atol=1e-3)
@@ -73,11 +80,11 @@ def test_refused():
 
 
 def test_tigrex(games):
-    monster_scene = open_scene(games.fu.path(monster_pac(75)))
+    monster_scene = open_scene(games.mhfu.path(monster_pac(75)))
     assert (
-        monster_scene.rig.n,
+        monster_scene.rig.joint_count,
         len(monster_scene.groups),
-        monster_scene.n_vertices,
+        monster_scene.vertex_count,
         len(monster_scene.clips),
     ) == (48, 214, 4128, 64)
     assert [clip.slot for clip in monster_scene.clips if not clip.whole_rig] == [24, 25]
@@ -130,10 +137,10 @@ def test_donor_matches_port(games, built, ports, name, joints, groups, vertices,
     lay = layout.for_manifest(port_manifest, inputs.donor_clips(port_manifest, games), host)
     played = layout.clips(lay, {source_clip.slot: source_clip.source for source_clip in src.clips})
     tracks = {source_clip.slot: source_clip.joint_tracks for source_clip in src.clips}
-    assert src.game == MHP3RD and src.rig.n == joints and src.record_to_bone
+    assert src.game == MHP3RD and src.rig.joint_count == joints and src.record_to_bone
     assert (
-        (len(src.groups), src.n_vertices)
-        == (len(port.groups), port.n_vertices)
+        (len(src.groups), src.vertex_count)
+        == (len(port.groups), port.vertex_count)
         == (
             groups,
             vertices,

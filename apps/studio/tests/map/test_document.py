@@ -228,7 +228,7 @@ def test_points_round_trip(tmp_path: Path):
     back = MapDocument.load(path)
     assert back.points == doc.points and not back.dirty
     assert points.load(path) == doc.points  # what `mhfu rig goto` reads
-    back.put_point(Point("tigrex_wall", 97, wall.at), replacing="wall")
+    back.put_point(Point("tigrex_wall", 97, wall.position), replacing="wall")
     assert [point.name for point in back.points] == ["tigrex_wall", "ledge"] and back.dirty
     back.remove_point("ledge")
     assert back.point("ledge") is None and back.findings() == []

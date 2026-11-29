@@ -5,12 +5,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from mhfu_studio.stage import collision as C
+from mhfu_studio.stage import collision
 from mhfu_studio.stage.file import StageFile
 from mhp_formats.fu.stage import Collision, TriFlags, cell_map, cells_for_tri
 
 
-def _complete(plan: C.Plan) -> Collision:
+def _complete(plan: collision.Plan) -> Collision:
     """The plan as a file, checked: every live triangle listed in each cell it overlaps."""
     coll = plan.collision()
     gone = set(plan.deleted)
@@ -27,35 +27,42 @@ def _complete(plan: C.Plan) -> Collision:
 
 
 def test_box_is_closed_and_outward():
-    tris = C.box_tris((0, 0, 0), (100, 200, 300), TriFlags(0, 4, 0), inflate=1)
+    tris = collision.box_tris((0, 0, 0), (100, 200, 300), TriFlags(0, 4, 0), inflate=1)
     assert len(tris) == 12 and {triangle.flags.material for triangle in tris} == {4}
     centre = np.array((50.0, 100.0, 150.0))
     for triangle in tris:
-        mid = np.mean([triangle.v0, triangle.v1, triangle.v2], axis=0)
+        mid = np.mean(
+            [triangle.first_vertex, triangle.second_vertex, triangle.third_vertex], axis=0
+        )
         assert np.dot(mid - centre, triangle.normal) > 0
     low = np.min(
-        [vertex for triangle in tris for vertex in (triangle.v0, triangle.v1, triangle.v2)], axis=0
+        [
+            vertex
+            for triangle in tris
+            for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
+        ],
+        axis=0,
     )
     assert low.tolist() == [-1, -1, -1]
 
 
 def test_flags():
     base = TriFlags(1, 3, 7)
-    assert C.flags_of({"flags": {"material": 10}}, base) == TriFlags(1, 10, 7)
-    assert C.flags_of({"flags": 0x10500}) == TriFlags(0, 5, 1)
-    assert C.flags_of({}) == TriFlags()
+    assert collision.flags_of({"flags": {"material": 10}}, base) == TriFlags(1, 10, 7)
+    assert collision.flags_of({"flags": 0x10500}) == TriFlags(0, 5, 1)
+    assert collision.flags_of({}) == TriFlags()
 
 
 def test_move_relinks_the_cells_left_and_entered(stage_file: StageFile, assets: Path):
     operation = {"op": "move", "group": None, "box": [-1, -1, -1, 751, 1, 1001], "by": [600, 0, 0]}
-    plan = C.plan(stage_file, [operation], assets)
+    plan = collision.plan(stage_file, [operation], assets)
     assert sorted((chunk, triangle) for chunk, triangle, _ in plan.moved) == [(1, 0), (1, 1)]
     hits = plan.chunks[1]
     for _, triangle, tri in plan.moved:
         now = set(cells_for_tri(tri, hits.grid, hits.cell, hits.origin))
         for cell, run in enumerate(hits.cells):
-            listed = C.Ref(False, triangle) in plan.cells[1].get(
-                cell, [C.Ref(False, x) for x in run]
+            listed = collision.Ref(False, triangle) in plan.cells[1].get(
+                cell, [collision.Ref(False, x) for x in run]
             )
             assert listed == (cell in now)
     _complete(plan)
@@ -64,7 +71,7 @@ def test_move_relinks_the_cells_left_and_entered(stage_file: StageFile, assets: 
 
 def test_a_relinked_cell_keeps_the_rest(stage_file: StageFile, assets: Path):
     operation = {"op": "move", "group": None, "box": [-1, -1, -1, 751, 1, 1001], "by": [600, 0, 0]}
-    plan = C.plan(stage_file, [operation], assets)
+    plan = collision.plan(stage_file, [operation], assets)
     moved = {triangle for _, triangle, _ in plan.moved}
     assert plan.cells[1]
     for cell, refs in plan.cells[1].items():
@@ -89,7 +96,7 @@ def test_collision_ops_compose(stage_file: StageFile, assets: Path):
         {"op": "collision", "group": None, "chunk": 1, "tri": 4, "flags": {"surface": 2}},
         {"op": "collision", "group": None, "chunk": 1, "tri": 77, "delete": True},
     ]
-    plan = C.plan(stage_file, ops, assets)
+    plan = collision.plan(stage_file, ops, assets)
     assert plan.added[0][0] == 0 and plan.added[0][1].flags.material == 10
     assert (0, 0) in plan.deleted and len(plan.added) == 13
     floor = [index for index, (chunk, _) in enumerate(plan.added) if chunk == 1]
@@ -97,7 +104,7 @@ def test_collision_ops_compose(stage_file: StageFile, assets: Path):
     assert [finding.code for finding in plan.findings] == ["no-triangle"]
     coll = _complete(plan)
     assert all(0 not in run for run in coll.chunks[0].cells)
-    assert coll.chunks[1].tris[3].v0 == (0.0, 5.0, 0.0)
+    assert coll.chunks[1].tris[3].first_vertex == (0.0, 5.0, 0.0)
 
 
 def test_solid_from_the_mesh_ops(stage_file: StageFile, assets: Path):
@@ -121,12 +128,12 @@ def test_solid_from_the_mesh_ops(stage_file: StageFile, assets: Path):
             "inflate": 10,
         },
     ]
-    plan = C.plan(stage_file, ops, assets)
+    plan = collision.plan(stage_file, ops, assets)
     assert [chunk for chunk, _ in plan.added[:2]] == [1, 1] and len(plan.added) == 2 + 12 + 4 + 12
     x_values = [
         vertex[0]
         for _, triangle in plan.added[-12:]
-        for vertex in (triangle.v0, triangle.v1, triangle.v2)
+        for vertex in (triangle.first_vertex, triangle.second_vertex, triangle.third_vertex)
     ]
     assert (min(x_values), max(x_values)) == pytest.approx((490.0, 810.0), abs=0.2)
     _complete(plan)
@@ -139,8 +146,8 @@ def test_volumes_see_added_and_skip_deleted(stage_file: StageFile, assets: Path)
         {"op": "collision", "group": None, "chunk": 0, "tri": 0, "delete": True},
         {"op": "move", "group": None, "box": [1100, -1, 0, 1400, 901, 900], "by": [0, 10, 0]},
     ]
-    plan = C.plan(stage_file, ops, assets)
-    assert [triangle for _, triangle, _ in plan.moved] == [1] and plan.added[0][1].v0 == (
+    plan = collision.plan(stage_file, ops, assets)
+    assert [triangle for _, triangle, _ in plan.moved] == [1] and plan.added[0][1].first_vertex == (
         1300.0,
         10.0,
         100.0,
@@ -150,15 +157,15 @@ def test_volumes_see_added_and_skip_deleted(stage_file: StageFile, assets: Path)
 
 def test_clear_unlinks_inside(stage_file: StageFile, assets: Path):
     operation = {"op": "clear", "group": 0, "solid": True, "box": [1100, -1, 200, 1300, 900, 800]}
-    plan = C.plan(stage_file, [operation], assets)
+    plan = collision.plan(stage_file, [operation], assets)
     assert sorted(plan.deleted) == [(0, 0), (0, 1)]
     assert all(not refs for refs in plan.cells[0].values())
-    assert C.plan(stage_file, [{**operation, "solid": False}], assets).empty
+    assert collision.plan(stage_file, [{**operation, "solid": False}], assets).empty
 
 
 def test_serialise(stage_file: StageFile, assets: Path):
     ops = [{"op": "collision", "group": None, "add": [[[0, 0, 0], [0, 0, 9], [9, 0, 0]]]}]
-    data = json.loads(json.dumps(C.serialise(C.plan(stage_file, ops, assets))))
+    data = json.loads(json.dumps(collision.serialise(collision.plan(stage_file, ops, assets))))
     assert data["added"][0]["chunk"] == 1 and data["moved"] == []
     assert [1, 0] in data["cells"]["1"]["0"]
 
@@ -167,5 +174,7 @@ def test_no_collision(bare: StageFile, assets: Path):
     stage = bare.stage
     stage.collision = None
     stage_file = StageFile(1, stage.to_bytes())
-    plan = C.plan(stage_file, [{"op": "collision", "tri": 0, "flags": {"material": 9}}], assets)
+    plan = collision.plan(
+        stage_file, [{"op": "collision", "tri": 0, "flags": {"material": 9}}], assets
+    )
     assert plan.empty and plan.findings[0].code == "no-collision"

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from ppsspp_debug import DebuggerError
 
-from .. import addresses as a
+from .. import addresses
 from ..addresses import Field
 from ..memory import Memory
 from ..views import View, u32
@@ -55,16 +55,16 @@ class Opcode(IntEnum):
 
 
 class BridgeBlock(View):
-    struct = a.CLI_BRIDGE
+    struct = addresses.CLI_BRIDGE
 
-    magic = u32(a.CLI_BRIDGE.MAGIC)
-    seq = u32(a.CLI_BRIDGE.SEQ)
-    cmd = u32(a.CLI_BRIDGE.CMD)
-    slot = u32(a.CLI_BRIDGE.SLOT)
-    arg = u32(a.CLI_BRIDGE.ARG)
-    ack = u32(a.CLI_BRIDGE.ACK)
-    status = u32(a.CLI_BRIDGE.STATUS)
-    probe = u32(a.CLI_BRIDGE.PROBE)
+    magic = u32(addresses.CLI_BRIDGE.MAGIC)
+    seq = u32(addresses.CLI_BRIDGE.SEQ)
+    cmd = u32(addresses.CLI_BRIDGE.CMD)
+    slot = u32(addresses.CLI_BRIDGE.SLOT)
+    arg = u32(addresses.CLI_BRIDGE.ARG)
+    ack = u32(addresses.CLI_BRIDGE.ACK)
+    status = u32(addresses.CLI_BRIDGE.STATUS)
+    probe = u32(addresses.CLI_BRIDGE.PROBE)
 
 
 _WORD = struct.Struct("<I")
@@ -74,7 +74,7 @@ class Bridge:
     """The command block at CLI_BRIDGE_BLOCK."""
 
     def __init__(self, mem: Memory) -> None:
-        self.block = BridgeBlock(mem, a.CLI_BRIDGE_BLOCK)
+        self.block = BridgeBlock(mem, addresses.CLI_BRIDGE_BLOCK)
 
     def reachable(self) -> bool:
         """The block is backed by memory: extra RAM is mapped."""
@@ -90,7 +90,7 @@ class Bridge:
         SEQ continues from the block's, so it differs from ACK, which is what makes it new.
         Clearing also zeroes STATUS, which the script stops writing but never resets.
         """
-        block, cli_bridge = self.block, a.CLI_BRIDGE
+        block, cli_bridge = self.block, addresses.CLI_BRIDGE
         seq = (block.seq + 1) & 0xFFFF_FFFF
         command = {
             cli_bridge.MAGIC: MAGIC,
@@ -198,7 +198,7 @@ def anim_ls(shell: Shell, args: argparse.Namespace) -> str:
 
 def _cell(name: str) -> tuple[Field, struct.Struct]:
     """An integer ENTITY field, or an array's first element, and how to read it."""
-    entity_field = a.ENTITY.fields.get(name.upper())
+    entity_field = addresses.ENTITY.fields.get(name.upper())
     base = entity_field.type.split("[")[0] if entity_field else ""
     formats = {"u8": "B", "u16": "H", "u32": "I", "s8": "b", "s16": "h", "s32": "i", "ptr": "I"}
     if entity_field is None or base not in formats:
@@ -259,7 +259,7 @@ def anim_record(shell: Shell, args: argparse.Namespace) -> str:
 def anim_table(shell: Shell, args: argparse.Namespace) -> str:
     monster = shell.monster(args.slot)
     address = args.addr if args.addr is not None else monster.action_list
-    if address not in a.RAM:
+    if address not in addresses.RAM:
         raise CommandError(f"ACTION_LIST is 0x{address:08X}, not a pointer; pass --addr")
     stride = max(args.stride, ROW.size)
     data = shell.mem.read(address, stride * args.rows)

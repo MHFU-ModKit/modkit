@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from mhfu.em import census as cs
+from mhfu.em import census as em_census
 
 LOG = """\
 [lua] loaded mod brute_dmg.lua
@@ -17,7 +17,7 @@ LOG = """\
 
 
 def test_parse():
-    census = cs.parse(LOG.splitlines())
+    census = em_census.parse(LOG.splitlines())
     assert (census.transitions, census.forced) == (4, 1)
     assert census.dwell == {(0, 1): [20], (2, 2): [1]}  # 31 -> 200 is a gap; 200 was forced
     assert census.anims[0, 1] == {5}
@@ -25,27 +25,27 @@ def test_parse():
 
 
 def test_measured():
-    census = cs.parse(LOG.splitlines())
-    held = cs.measured(census, (0, 1))
+    census = em_census.parse(LOG.splitlines())
+    held = em_census.measured(census, (0, 1))
     assert (held["entered"], held["dwell_ticks"], held["move_per_tick"]) == (1, 20.0, 10.0)
-    assert "note" not in held and cs.verdict(census, (0, 1)) == "holds, still"
-    short = cs.measured(census, (2, 2))
+    assert "note" not in held and em_census.verdict(census, (0, 1)) == "holds, still"
+    short = em_census.measured(census, (2, 2))
     assert short["move_per_tick"] is None and "unmeasured" in short["note"]
-    assert cs.verdict(census, (2, 2)).startswith("short")
-    never = cs.measured(census, (9, 9))
+    assert em_census.verdict(census, (2, 2)).startswith("short")
+    never = em_census.measured(census, (9, 9))
     assert never["entered"] == 0 and never["a1"] == [] and "0 of 4" in never["note"]
-    assert cs.verdict(census, (9, 9)) == "never entered"
+    assert em_census.verdict(census, (9, 9)) == "never entered"
 
 
 def test_load(tmp_path):
-    census, why = cs.load(tmp_path / "missing.log")
+    census, why = em_census.load(tmp_path / "missing.log")
     assert census is None and "no log" in why
     empty = tmp_path / "framework.log"
     empty.write_text("[lua] nothing here\n")
-    census, why = cs.load(empty)
+    census, why = em_census.load(empty)
     assert census is None and "0 [state] line(s)" in why
     empty.write_text(LOG)
-    census, why = cs.load(empty, since=LOG.index("[state] main=2"))
+    census, why = em_census.load(empty, since=LOG.index("[state] main=2"))
     assert census is not None and why == "" and census.dwell == {(2, 2): [1]}
 
 
@@ -58,6 +58,6 @@ def test_forced_visits_are_skipped():
         "[state] main=1 sub=1 (a1=3) t=14 d=3",
         "[state] main=2 sub=2 (a1=4) t=20 d=4",
     ]
-    census = cs.parse(log)
+    census = em_census.parse(log)
     assert census.dwell == {(1, 1): [6]}  # the visit the force cut short is not the monster's
     assert census.moved == {} and (census.transitions, census.forced) == (3, 1)

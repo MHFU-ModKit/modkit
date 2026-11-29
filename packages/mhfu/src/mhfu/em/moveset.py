@@ -24,7 +24,7 @@ from functools import cached_property
 import rabbitizer
 from rabbitizer import InstrId, Instruction
 
-from .. import addresses as a
+from .. import addresses
 from ..memory import Unmapped
 from ..mips import CALL_CLOBBERS, Call, Code, Fpr, Gpr, Register, Switch
 from ..overlay import Overlay
@@ -102,7 +102,8 @@ class Moveset:
         there is one, else the first."""
         where = self.code.function(function_start)
         found = sorted(
-            (switch for switch in self.code.switches.values() if switch.jr in where), key=_jr
+            (switch for switch in self.code.switches.values() if switch.jump_address in where),
+            key=_jr,
         )
         keyed = [switch for switch in found if offset is not None and loads(switch.operand, offset)]
         return (keyed or found)[0] if found else None
@@ -115,11 +116,11 @@ class Moveset:
         function that loads MAIN_STATE anywhere qualifies."""
         best, most = None, -1
         for switch in sorted(self.code.switches.values(), key=_jr):
-            if not loads(switch.operand, a.ENTITY.MAIN_STATE) and not (
+            if not loads(switch.operand, addresses.ENTITY.MAIN_STATE) and not (
                 switch.operand is None
                 and any(
-                    loads(instruction, a.ENTITY.MAIN_STATE)
-                    for instruction in self.code.span(self.code.function(switch.jr))
+                    loads(instruction, addresses.ENTITY.MAIN_STATE)
+                    for instruction in self.code.span(self.code.function(switch.jump_address))
                 )
             ):
                 continue
@@ -133,7 +134,7 @@ class Moveset:
     @property
     def tick_entry(self) -> int | None:
         """The function holding the tick's switch."""
-        return None if self.tick is None else self.code.function(self.tick.jr).start
+        return None if self.tick is None else self.code.function(self.tick.jump_address).start
 
     def _mains(self, tick: Switch) -> dict[int, Main]:
         out = {}
@@ -142,7 +143,7 @@ class Moveset:
             if call is None or call.target is None:
                 continue
             sub = (
-                self.switch_in(call.target, a.ENTITY.SUB_STATE)
+                self.switch_in(call.target, addresses.ENTITY.SUB_STATE)
                 if call.target in self.code.text
                 else None
             )
@@ -185,11 +186,11 @@ class Moveset:
 
     @cached_property
     def _anim_walker(self) -> Walker:
-        return Walker(self.code, {a.ACTION_EXECUTOR: "anim"}, depth=1, guards=False)
+        return Walker(self.code, {addresses.ACTION_EXECUTOR: "anim"}, depth=1, guards=False)
 
 
 def _jr(switch: Switch) -> int:
-    return switch.jr
+    return switch.jump_address
 
 
 def seed_of(args: Mapping[str, int]) -> dict[Register, Value]:
@@ -199,7 +200,7 @@ def seed_of(args: Mapping[str, int]) -> dict[Register, Value]:
 
 def pair_facts(pair: Pair) -> dict[Cell, Known]:
     """The pair's own MAIN_STATE and SUB_STATE: a handler shared by several subs reads them."""
-    return known({a.ENTITY.MAIN_STATE: pair.main, a.ENTITY.SUB_STATE: pair.sub})
+    return known({addresses.ENTITY.MAIN_STATE: pair.main, addresses.ENTITY.SUB_STATE: pair.sub})
 
 
 # --- the walker ---
@@ -212,7 +213,7 @@ class Tag:
     kind: str
     """entity, vtable, method (a vtable slot), cell (a load from the entity), result, global (a
     pointer the walker was told of)."""
-    n: int | None = None
+    source: int | None = None
     """The slot, the cell's offset, the callee a result came from, or the global's address."""
     frame: float | None = None
     """For a clip predicate's result, the frame it tested."""
@@ -232,7 +233,7 @@ Cell = tuple[int, int]
 Known = int | frozenset[int]
 """What a path knows of a cell: its value, or values it is not."""
 Facts = Mapping[Cell, Known]
-_FRAMED = frozenset([a.CLIP_CURSOR_CROSSES, a.CLIP_CURSOR_REACHED])
+_FRAMED = frozenset([addresses.CLIP_CURSOR_CROSSES, addresses.CLIP_CURSOR_REACHED])
 _WIDTH: dict[rabbitizer.Enum, int] = {
     InstrId.cpu_lb: 1,
     InstrId.cpu_lbu: 1,
@@ -269,7 +270,7 @@ class Site:
 class _Operand:
     """Where the walker keeps the value a switch's operand loaded."""
 
-    jr: int
+    jump_address: int
 
 
 Decide = Callable[[int, int | None, tuple[int | None, ...]], int | float | None]
@@ -410,7 +411,9 @@ class Walker:
         self._cells: MutableMapping[int, float] | None = None
         self._persist = False
         self._operands = {
-            switch.operand.vram: switch.jr for switch in code.switches.values() if switch.operand
+            switch.operand.vram: switch.jump_address
+            for switch in code.switches.values()
+            if switch.operand
         }
         self._tables = {
             switch.table + 4 * case_number: target
@@ -592,7 +595,7 @@ class Walker:
         """Follow a jump table: to its case when the index is known, else fork every case.
         True when `walk_path` goes on."""
         dest = walk_path.env.get(ins.rs)
-        raw = walk_path.env.get(_Operand(switch.jr))
+        raw = walk_path.env.get(_Operand(switch.jump_address))
         self._exec(slot, walk_path)
         if isinstance(raw, int) and 0 <= raw - switch.first < len(switch.targets):
             dest = switch.targets[raw - switch.first]
@@ -622,8 +625,8 @@ class Walker:
         kind = None
         if isinstance(target, int):
             kind = self.watch.get(target)
-        elif isinstance(target, Tag) and target.kind == "method" and target.n is not None:
-            kind = self.methods.get(target.n)
+        elif isinstance(target, Tag) and target.kind == "method" and target.source is not None:
+            kind = self.methods.get(target.source)
         site = walk_path.pc
         if kind is not None:
             args = tuple(
@@ -739,14 +742,14 @@ class Walker:
 
     def _describe(self, value: Value | None) -> str | None:
         """A guard's subject: an entity cell or a call's result."""
-        if not isinstance(value, Tag) or value.n is None:
+        if not isinstance(value, Tag) or value.source is None:
             return None
         if value.kind == "cell":
-            return _FIELD_NAMES.get(value.n, f"+0x{value.n:X}")
+            return _FIELD_NAMES.get(value.source, f"+0x{value.source:X}")
         if value.kind == "result":
-            name = self.names.get(value.n)
+            name = self.names.get(value.source)
             if name is None:
-                return f"0x{value.n:08X}()"
+                return f"0x{value.source:08X}()"
             frame = "?" if value.frame is None else f"{value.frame:g}"
             return name.format(frame=frame, site=value.site)
         return None
@@ -846,7 +849,7 @@ class Walker:
             if base == VTABLE and unique_id == InstrId.cpu_lw:
                 return Tag("method", off)
             if isinstance(base, Tag) and base.kind == "global" and unique_id == InstrId.cpu_lw:
-                return self.pointers.get(base.n or 0, {}).get(off)
+                return self.pointers.get(base.source or 0, {}).get(off)
             if isinstance(base, int) and unique_id == InstrId.cpu_lw:
                 address = (base + off) & _MASK
                 return (
@@ -920,8 +923,8 @@ class Walker:
 
 
 def _cell(value: Value | None) -> Cell | None:
-    if isinstance(value, Tag) and value.kind == "cell" and value.n is not None and value.size:
-        return (value.n, value.size)
+    if isinstance(value, Tag) and value.kind == "cell" and value.source is not None and value.size:
+        return (value.source, value.size)
     return None
 
 
@@ -964,11 +967,11 @@ def _sltu(x: int, y: int) -> int:
 
 _Op2 = Callable[[int, int], int]
 _IMM: dict[rabbitizer.Enum, _Op2] = {
-    InstrId.cpu_addiu: lambda x, i: (x + i) & _MASK,
-    InstrId.cpu_addi: lambda x, i: (x + i) & _MASK,
-    InstrId.cpu_andi: lambda x, i: x & i,
-    InstrId.cpu_ori: lambda x, i: x | i,
-    InstrId.cpu_xori: lambda x, i: x ^ i,
+    InstrId.cpu_addiu: lambda x, immediate: (x + immediate) & _MASK,
+    InstrId.cpu_addi: lambda x, immediate: (x + immediate) & _MASK,
+    InstrId.cpu_andi: lambda x, immediate: x & immediate,
+    InstrId.cpu_ori: lambda x, immediate: x | immediate,
+    InstrId.cpu_xori: lambda x, immediate: x ^ immediate,
     InstrId.cpu_slti: _slt,
     InstrId.cpu_sltiu: _sltu,
 }
@@ -985,9 +988,9 @@ _REG: dict[rabbitizer.Enum, _Op2] = {
     InstrId.cpu_sltu: _sltu,
 }
 _SHIFT: dict[rabbitizer.Enum, _Op2] = {
-    InstrId.cpu_sll: lambda x, s: x << s,
-    InstrId.cpu_srl: lambda x, s: (x & _MASK) >> s,
-    InstrId.cpu_sra: lambda x, s: _signed(x & _MASK) >> s,
+    InstrId.cpu_sll: lambda x, amount: x << amount,
+    InstrId.cpu_srl: lambda x, amount: (x & _MASK) >> amount,
+    InstrId.cpu_sra: lambda x, amount: _signed(x & _MASK) >> amount,
 }
 _MINMAX: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.r4000allegrex_max: max,
@@ -1015,6 +1018,6 @@ _ONE: dict[rabbitizer.Enum, tuple[Callable[[int], bool], str, str]] = {
 }
 """Branches comparing rs with zero: (outcome, guard if taken, guard if not)."""
 _FIELD_NAMES: dict[int, str] = {
-    int(offset): name.lower() for name, offset in a.ENTITY.fields.items()
+    int(offset): name.lower() for name, offset in addresses.ENTITY.fields.items()
 }
 """Guard subjects by entity offset: the ENTITY field starting there."""

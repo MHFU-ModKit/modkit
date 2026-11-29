@@ -13,7 +13,7 @@ import pytest
 from mhfu.live.brain import UNLIMITED, Brain, Slot
 from mhfu_port import behaviour as model
 from mhfu_port.manifest import Manifest
-from mhfu_studio.monster import rule_game as rg
+from mhfu_studio.monster import rule_game
 
 CFG = 0x1000
 
@@ -28,19 +28,19 @@ class FakeGame:
         self.ticks = 100
         self.calls: list[int | None] = []
         #: a read to answer with instead of the brain, and whether the game runs other rules
-        self.answer: Callable[[], rg.Read] | None = None
+        self.answer: Callable[[], rule_game.Read] | None = None
         self.other_build = False
 
     def __call__(
         self, attach: Callable[[], AbstractContextManager[Any]], config: int | None
-    ) -> rg.Read:
+    ) -> rule_game.Read:
         self.calls.append(config)
         if self.answer is not None:
             return self.answer()
         slots = tuple(
             Slot(
                 index,
-                rg.kind(rule.on),
+                rule_game.kind(rule.event),
                 -1 if rule.signal is None else rule.signal,
                 bool(rule.play),
                 rule.min_frames,
@@ -51,7 +51,7 @@ class FakeGame:
             )
             for index, (rule, fired_count) in enumerate(zip(self.rules, self.fired, strict=True))
         )
-        return rg.Read(CFG, Brain(CFG, self.ticks, slots))
+        return rule_game.Read(CFG, Brain(CFG, self.ticks, slots))
 
 
 @pytest.fixture(autouse=True)

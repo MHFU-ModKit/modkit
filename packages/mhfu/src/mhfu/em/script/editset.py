@@ -84,17 +84,17 @@ class DocError(EditError):
 @dataclass(frozen=True)
 class Anchor:
     """Where nodes go: before or after the node `ref` (an arm: the start or end of its body),
-    or into the list `ref` names (a routine, a block's head or an arm) at position `at`, by
-    default the end."""
+    or into the list `ref` names (a routine, a block's head or an arm) at `position`, by default
+    the end."""
 
     kind: str
     ref: str
-    at: int | None = None
+    position: int | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
             raise EditError(f"an anchor is before, after or into, not {self.kind!r}")
-        if self.at is not None and (self.kind != "into" or self.at < 0):
+        if self.position is not None and (self.kind != "into" or self.position < 0):
             raise EditError("only into takes a position, from 0")
 
 
@@ -110,7 +110,7 @@ class NodeEdit:
     move: Anchor | None = None
     arms: list[str] | None = None
     """A block's native arms, in the order wanted."""
-    op: str | None = None
+    opcode: str | None = None
     """The mnemonic the node becomes, in place: a block keeps its arms and what is in them, an
     instruction the operands whose names the new opcode has. `args` give what it lacks; so do the
     edits of its arms, for a block whose arms take other operands."""
@@ -122,12 +122,12 @@ class NodeEdit:
             or self.bypass is not None
             or self.move
             or self.arms is not None
-            or self.op is not None
+            or self.opcode is not None
         )
 
     def copy(self) -> NodeEdit:
         arms = None if self.arms is None else list(self.arms)
-        return NodeEdit(dict(self.args), self.delete, self.bypass, self.move, arms, self.op)
+        return NodeEdit(dict(self.args), self.delete, self.bypass, self.move, arms, self.opcode)
 
 
 @dataclass
@@ -242,7 +242,7 @@ class EditSet:
             return f"{row}:{match[2]}" if match else text
 
         def anchor(edit_anchor: Anchor) -> Anchor:
-            return Anchor(edit_anchor.kind, rid(edit_anchor.ref), edit_anchor.at)
+            return Anchor(edit_anchor.kind, rid(edit_anchor.ref), edit_anchor.position)
 
         out = self.copy()
         out.row, out.also = row, []
@@ -253,7 +253,7 @@ class EditSet:
                 None if value.bypass is None else rid(value.bypass),
                 None if value.move is None else anchor(value.move),
                 None if value.arms is None else [rid(arm_id) for arm_id in value.arms],
-                value.op,
+                value.opcode,
             )
             for key, value in out.nodes.items()
         }
@@ -297,7 +297,7 @@ def set_args(es: EditSet, lift: ir.Program, nid: str, /, **args: ir.Value) -> No
     if (
         isinstance(native_node, ir.Insn) and node_edit.args
     ):  # a new kind of set_target has other operands
-        opcode = BY_NAME.get(node_edit.op or "", native_node.op)
+        opcode = BY_NAME.get(node_edit.opcode or "", native_node.opcode)
         names = {
             operand.name
             for operand in operands(opcode.plain_layout({**native_node.args, **node_edit.args}))
@@ -466,7 +466,7 @@ def _entry(what: str, value: Any) -> ir.Entry:
 
 
 def _node_data(node: ir.Node) -> Plain:
-    plain: Plain = {"op": node.op.name}
+    plain: Plain = {"op": node.opcode.name}
     if node.args:
         plain["args"] = _args_data(node.args)
     if node.origin:
@@ -529,7 +529,7 @@ def _code(what: str, value: Any, parse: Parse | None) -> list[ir.Node]:
 
 
 def _anchor_data(anchor: Anchor) -> Plain:
-    return {anchor.kind: anchor.ref} | ({} if anchor.at is None else {"at": anchor.at})
+    return {anchor.kind: anchor.ref} | ({} if anchor.position is None else {"at": anchor.position})
 
 
 def _anchor(what: str, data: Plain) -> Anchor:
@@ -568,8 +568,8 @@ def _to_data(edit_set: EditSet, code: Code | None) -> Plain:
     nodes: Plain = {}
     for nid, node_edit in sorted(edit_set.nodes.items()):
         plain: Plain = {}
-        if node_edit.op is not None:
-            plain["op"] = node_edit.op
+        if node_edit.opcode is not None:
+            plain["op"] = node_edit.opcode
         if node_edit.args:
             plain["args"] = _args_data(node_edit.args)
         if node_edit.delete:
@@ -583,7 +583,7 @@ def _to_data(edit_set: EditSet, code: Code | None) -> Plain:
         if plain:
             nodes[nid] = plain
     inserts: Plain = {}
-    for key, ins in sorted(edit_set.inserts.items(), key=lambda kv: _number(kv[0])):
+    for key, ins in sorted(edit_set.inserts.items(), key=lambda entry: _number(entry[0])):
         plain = _anchor_data(ins.anchor)
         if ins.arm is not None:
             plain["arm"] = _arm_data(ins.arm, False)
@@ -755,7 +755,7 @@ def _carry(
 
 class _Apply:
     def __init__(self, lift: ir.Program, edit_set: EditSet) -> None:
-        self.lift, self.es = lift, edit_set
+        self.lift, self.edit_set = lift, edit_set
         self.out: list[Finding] = []
         self.index: ir.Index
         self.names: set[str] = set()
@@ -794,7 +794,7 @@ class _Apply:
         self.native = {routine.name: routine for routine in self.lift.routines()}
 
     def build(self) -> bool:
-        edit_set, lift = self.es, self.lift
+        edit_set, lift = self.edit_set, self.lift
         if lift.row != edit_set.row and lift.row not in edit_set.also:
             self.add("DOC_BUILD", f"the edits are for row {edit_set.row}, not row {lift.row}")
         elif edit_set.build.lower() != lift.sha1:
@@ -803,7 +803,7 @@ class _Apply:
             )
         else:
             if lift.row != edit_set.row:
-                self.es = edit_set.retarget(lift.row)
+                self.edit_set = edit_set.retarget(lift.row)
             return True
         return False
 
@@ -812,12 +812,12 @@ class _Apply:
         if name in self.copies or name not in self.native:
             return
         routine = self.native[name]
-        self.copies[name] = ir.Routine(name, edit.copy(routine.body), routine.tail, routine.va)
+        self.copies[name] = ir.Routine(name, edit.copy(routine.body), routine.tail, routine.address)
         self.scope.items.append(self.copies[name])
 
     def collect(self) -> None:
         """Copy the routines the edits name, and set aside edits that cannot go together."""
-        edit_set = self.es
+        edit_set = self.edit_set
         for nid, node_edit in sorted(edit_set.nodes.items()):
             if node_edit.is_empty():
                 continue
@@ -849,30 +849,30 @@ class _Apply:
             or node_edit.bypass is not None
             or node_edit.move
             or node_edit.arms is not None
-            or node_edit.op is not None
+            or node_edit.opcode is not None
         )
         if node_edit.delete and rest:
             return "deleted, so nothing else can be done to it"
         if node_edit.bypass is not None and (
-            node_edit.args or node_edit.arms is not None or node_edit.op is not None
+            node_edit.args or node_edit.arms is not None or node_edit.opcode is not None
         ):
             return "bypassed, so its operands, opcode and arms are no matter"
         if (node_edit.bypass is not None or node_edit.arms is not None) and not isinstance(
             native, ir.Block
         ):
             return "bypass and arm order are for blocks"
-        if node_edit.op is not None and isinstance(native, ir.Arm):
+        if node_edit.opcode is not None and isinstance(native, ir.Arm):
             return "an arm has no opcode"
         if node_edit.move and isinstance(native, ir.Arm):
             return "an arm moves by the order of its block's arms"
-        if node_edit.bypass in self.es.nodes and self.es.nodes[node_edit.bypass].delete:
+        if node_edit.bypass in self.edit_set.nodes and self.edit_set.nodes[node_edit.bypass].delete:
             return f"it keeps {node_edit.bypass}, which is deleted"
         return None
 
     def sweep(self) -> None:
         """Find what the deletes and bypasses take away, a node that moves out of it excepted:
         an anchor there is lost."""
-        nodes = self.es.nodes
+        nodes = self.edit_set.nodes
 
         def edits(node_id: str) -> NodeEdit | None:
             return None if node_id in self.skip else nodes.get(node_id)
@@ -936,11 +936,11 @@ class _Apply:
         return True
 
     def routines(self) -> None:
-        for name in sorted(self.es.routines):
+        for name in sorted(self.edit_set.routines):
             if not _NAME.fullmatch(name) or _KEY.fullmatch(name) or name in self.names:
                 self.add("DOC_CONFLICT", f"{name} is no name for a new routine", None, name)
                 continue
-            body = edit.copy(self.es.routines[name])
+            body = edit.copy(self.edit_set.routines[name])
             _stamp(name, body)
             routine = ir.Routine(name, body)
             if self.attempt(name, partial(edit.add, self.scope, routine), item=name):
@@ -948,9 +948,9 @@ class _Apply:
                 self.fresh.append(routine)
 
     def ops(self) -> None:
-        for nid, node_edit in sorted(self.es.nodes.items()):
-            if node_edit.op is not None and nid not in self.skip:
-                self.attempt(nid, partial(self.retype, nid, node_edit.op), nid)
+        for nid, node_edit in sorted(self.edit_set.nodes.items()):
+            if node_edit.opcode is not None and nid not in self.skip:
+                self.attempt(nid, partial(self.retype, nid, node_edit.opcode), nid)
 
     def retype(self, nid: str, name: str) -> None:
         """Make the node `nid` another opcode, in place."""
@@ -960,18 +960,20 @@ class _Apply:
             raise EditError(f"{name} is no opcode") from None
         index = ir.Index(self.scope)
         node = index.node(nid)
-        if isinstance(node, ir.Arm) or opcode is node.op:
+        if isinstance(node, ir.Arm) or opcode is node.opcode:
             return
-        given = self.es.nodes[nid].args
+        given = self.edit_set.nodes[nid].args
         if isinstance(node, ir.Insn):
             if opcode.coded:
-                raise EditError(f"{node.op.name} cannot become the block {name}")
+                raise EditError(f"{node.opcode.name} cannot become the block {name}")
             args = _carry(opcode, node.args, given)
             edit.build(name, args)
-            node.op, node.args = opcode, args
+            node.opcode, node.args = opcode, args
         else:
-            if opcode.shape is not node.op.shape:
-                raise EditError(f"{node.op.name} cannot become {name}: the blocks are not alike")
+            if opcode.shape is not node.opcode.shape:
+                raise EditError(
+                    f"{node.opcode.name} cannot become {name}: the blocks are not alike"
+                )
             args = _carry(opcode, node.args, given)
             carried = [
                 _carry(opcode, arm.args, self.arm_edits(arm.id), arm.sub) for arm in node.arms
@@ -985,7 +987,7 @@ class _Apply:
                     for arm, carried_args in zip(node.arms, carried, strict=True)
                 ],
             )
-            node.op, node.args = opcode, args
+            node.opcode, node.args = opcode, args
             for arm, carried_args in zip(node.arms, carried, strict=True):
                 if carried_args != arm.args:
                     arm.args = carried_args
@@ -995,16 +997,16 @@ class _Apply:
             node.origin, node.pc = node.id or None, None
 
     def arm_edits(self, nid: str) -> dict[str, ir.Value]:
-        node_edit = self.es.nodes.get(nid)
+        node_edit = self.edit_set.nodes.get(nid)
         return {} if node_edit is None or nid in self.skip else node_edit.args
 
     def args(self) -> None:
-        for nid, node_edit in sorted(self.es.nodes.items()):
+        for nid, node_edit in sorted(self.edit_set.nodes.items()):
             if node_edit.args and nid not in self.skip:
                 self.attempt(nid, partial(edit.modify, self.scope, nid, **node_edit.args), nid)
 
     def arm_order(self) -> None:
-        for nid, node_edit in sorted(self.es.nodes.items()):
+        for nid, node_edit in sorted(self.edit_set.nodes.items()):
             if node_edit.arms is not None and nid not in self.skip:
                 self.attempt(nid, partial(edit.reorder_arms, self.scope, nid, node_edit.arms), nid)
 
@@ -1046,10 +1048,10 @@ class _Apply:
         game node that something moved beside lands next to it, the move after it."""
         moves = {
             nid: node_edit.move
-            for nid, node_edit in self.es.nodes.items()
+            for nid, node_edit in self.edit_set.nodes.items()
             if node_edit.move and nid not in self.skip
         }
-        ins = self.es.inserts
+        ins = self.edit_set.inserts
 
         def dep(key: str) -> str | None:
             ref = (moves[key] if key in moves else ins[key].anchor).ref
@@ -1063,11 +1065,15 @@ class _Apply:
             if anchor.ref in self.dead:
                 self.add("DOC_ANCHOR", f"{nid}: anchored at {anchor.ref}, which is not there", nid)
                 return False
-            if anchor.kind == "into" and anchor.at not in (None, 0):
+            if anchor.kind == "into" and anchor.position not in (None, 0):
                 self.add("DOC_CONFLICT", f"{nid}: a move goes to the start or the end", nid)
                 return False
             where = (
-                anchor.kind if anchor.kind != "into" else "end" if anchor.at is None else "start"
+                anchor.kind
+                if anchor.kind != "into"
+                else "end"
+                if anchor.position is None
+                else "start"
             )
             return self.attempt(
                 nid, partial(edit.move, self.scope, nid, anchor.ref, where), anchor.ref
@@ -1091,7 +1097,7 @@ class _Apply:
                         edit.insert, self.scope, anchor.ref, nodes, after=anchor.kind == "after"
                     )
                 else:
-                    action = partial(edit.put_in, self.scope, anchor.ref, nodes, anchor.at)
+                    action = partial(edit.put_in, self.scope, anchor.ref, nodes, anchor.position)
             else:
                 arm = edit.copy_arm(insert_edit.arm)
                 _stamp(key, [arm])
@@ -1100,7 +1106,7 @@ class _Apply:
                         edit.insert_arm, self.scope, anchor.ref, arm, after=anchor.kind == "after"
                     )
                 else:
-                    action = partial(edit.add_arm, self.scope, anchor.ref, arm, anchor.at)
+                    action = partial(edit.add_arm, self.scope, anchor.ref, arm, anchor.position)
             return self.attempt(key, action, anchor.ref)
 
         self.drain(
@@ -1111,13 +1117,13 @@ class _Apply:
         )
 
     def bypass(self) -> None:
-        for nid, node_edit in sorted(self.es.nodes.items()):
+        for nid, node_edit in sorted(self.edit_set.nodes.items()):
             if node_edit.bypass is not None and nid not in self.skip:
                 keep = None if node_edit.bypass == NOTHING else node_edit.bypass
                 self.attempt(nid, partial(edit.unwrap, self.scope, nid, keep), nid, vanished=True)
 
     def delete(self) -> None:
-        for nid, node_edit in sorted(self.es.nodes.items()):
+        for nid, node_edit in sorted(self.edit_set.nodes.items()):
             if node_edit.delete and nid not in self.skip:
                 gone = edit.delete_arm if isinstance(self.index.node(nid), ir.Arm) else edit.remove
                 self.attempt(nid, partial(gone, self.scope, nid), nid, vanished=True)
@@ -1146,16 +1152,18 @@ class _Apply:
         for index, item in enumerate(items):
             match item:
                 case ir.Table() if item.name == name and name not in self.owned:
-                    items[index] = ir.Table(item.name, list(item.slots), item.va)
+                    items[index] = ir.Table(item.name, list(item.slots), item.address)
                 case ir.Header() if item.name == name and name not in self.owned:
-                    items[index] = ir.Header(item.name, list(item.fields), item.variants, item.va)
+                    items[index] = ir.Header(
+                        item.name, list(item.fields), item.variants, item.address
+                    )
                 case _:
                     continue
             self.owned.add(name)
             return
 
     def lists(self) -> None:
-        for key, list_edit in sorted(self.es.lists.items()):
+        for key, list_edit in sorted(self.edit_set.lists.items()):
             if list_edit.is_empty():
                 continue
             try:
@@ -1232,7 +1240,7 @@ class _Apply:
             return self.result
 
     def run(self) -> Applied:
-        if not self.build() or self.es.is_empty():
+        if not self.build() or self.edit_set.is_empty():
             return Applied(self.lift, self.out)
         self.prepare()
         self.collect()

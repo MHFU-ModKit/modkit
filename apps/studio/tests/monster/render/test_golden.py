@@ -70,7 +70,7 @@ def test_synthetic(gl_context: Any, rig: Scene) -> None:
 def broken_fk(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Euler composed in the wrong order: a transposed rotation."""
     right = fk.euler_xyz
-    monkeypatch.setattr(fk, "euler_xyz", lambda r: np.swapaxes(right(r), -1, -2))
+    monkeypatch.setattr(fk, "euler_xyz", lambda angles: np.swapaxes(right(angles), -1, -2))
     yield
 
 
@@ -85,7 +85,7 @@ def shifted_palette(scene: Scene) -> Scene:
     """Every influence one joint further along: a bone palette off by one."""
     skeleton = scene.merged
     skeleton.joints[:] = np.where(
-        skeleton.weights > 0, (skeleton.joints + 1) % scene.rig.n, skeleton.joints
+        skeleton.weights > 0, (skeleton.joints + 1) % scene.rig.joint_count, skeleton.joints
     )
     return scene
 

@@ -188,7 +188,7 @@ def test_clear():
     block.clear()
     assert pmo.triangles(0) == [] and pmo.triangles(1) == []
     assert len(pmo.groups()[0].block.vertices) == 4 and len(block.vertices) == 0
-    assert Opcode.NOP in [command.op for command in pmo.groups()[0].block.commands]
+    assert Opcode.NOP in [command.opcode for command in pmo.groups()[0].block.commands]
     back = Pmo.from_bytes(pmo.to_bytes())
     assert back.triangles(0) == [] and len(back.groups()[0].block.vertices) == 0  # undrawn
     assert back.groups()[1] == pmo.groups()[1]

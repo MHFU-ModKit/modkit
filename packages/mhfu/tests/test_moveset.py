@@ -2,8 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
-from mhfu import addresses as a
-from mhfu import files
+from mhfu import addresses, files
 from mhfu.em.moveset import Moveset, Walker, known
 from mhfu.memory import Image
 from mhfu.mips import Code, Gpr
@@ -23,12 +22,12 @@ def code(*words):
 
 
 SPECIES_FORK = code(
-    asm.lbu("v0", a.ENTITY.SPECIES, "a0"),
+    asm.lbu("v0", addresses.ENTITY.SPECIES, "a0"),
     asm.li("v1", 81),
     asm.bne("v0", "v1", word_address(5), word_address(2)),
     asm.li("a1", 46),  # the delay slot runs either way
     asm.li("a1", 54),
-    asm.jal(a.ACTION_EXECUTOR),  # 5
+    asm.jal(addresses.ACTION_EXECUTOR),  # 5
     asm.NOP,
     asm.RET,
     asm.NOP,
@@ -36,9 +35,9 @@ SPECIES_FORK = code(
 
 
 def test_fork():
-    walker = Walker(SPECIES_FORK, {a.ACTION_EXECUTOR: "anim"})
+    walker = Walker(SPECIES_FORK, {addresses.ACTION_EXECUTOR: "anim"})
     assert sorted(site.args[0] for site in walker.run(BASE)) == [46, 54]
-    fixed = walker.run(BASE, facts=known({a.ENTITY.SPECIES: 75}))
+    fixed = walker.run(BASE, facts=known({addresses.ENTITY.SPECIES: 75}))
     assert [site.args[0] for site in fixed] == [46]
     guards = {site.args[0]: site.guards for site in walker.run(BASE)}
     assert guards == {46: ("species!=81",), 54: ("species==81",)}
@@ -52,17 +51,19 @@ def test_counted_loop_falls_through():
         asm.bne("s0", "v1", word_address(1), word_address(3)),
         asm.NOP,
         asm.li("a1", 46),
-        asm.jal(a.ACTION_EXECUTOR),
+        asm.jal(addresses.ACTION_EXECUTOR),
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
-    assert [site.args[0] for site in Walker(loop, {a.ACTION_EXECUTOR: "anim"}).run(BASE)] == [46]
+    assert [
+        site.args[0] for site in Walker(loop, {addresses.ACTION_EXECUTOR: "anim"}).run(BASE)
+    ] == [46]
 
 
 def test_tail_call_through_vtable():
     helper = code(
-        asm.lbu("v0", a.ENTITY.PHASE, "a0"),
+        asm.lbu("v0", addresses.ENTITY.PHASE, "a0"),
         asm.li("v1", 3),
         asm.bne("v0", "v1", word_address(10), word_address(2)),
         asm.NOP,
@@ -94,18 +95,18 @@ def test_facts():
         asm.bne("v1", "zero", word_address(8), word_address(5)),
         asm.NOP,
         asm.li("a1", 2),
-        asm.jal(a.ACTION_EXECUTOR),  # 8
+        asm.jal(addresses.ACTION_EXECUTOR),  # 8
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
-    walker = Walker(twice, {a.ACTION_EXECUTOR: "anim"}, guards=False)
+    walker = Walker(twice, {addresses.ACTION_EXECUTOR: "anim"}, guards=False)
     assert {site.args[0] for site in walker.run(BASE)} == {2, None}  # never 1: both tests agree
     stored = code(
         asm.sb("zero", 0x280, "a0"),
         *(twice.instruction_at(word_address(index)).getRaw() for index in range(12)),
     )
-    walker = Walker(stored, {a.ACTION_EXECUTOR: "anim"}, guards=False)
+    walker = Walker(stored, {addresses.ACTION_EXECUTOR: "anim"}, guards=False)
     assert [site.args[0] for site in walker.run(BASE)] == [2]
 
 
@@ -116,18 +117,20 @@ def test_tail_call_and_probe():
         asm.jal(word_address(4)),  # never runs; makes va(4) a function
         asm.NOP,
         asm.sb("a1", 0x280, "a0"),  # 4
-        asm.jal(a.ACTION_EXECUTOR),
+        asm.jal(addresses.ACTION_EXECUTOR),
         asm.NOP,
         asm.RET,
         asm.NOP,
     )
-    walker = Walker(thunk, {a.ACTION_EXECUTOR: "anim"}, depth=0, probes={word_address(4): Gpr.a1})
+    walker = Walker(
+        thunk, {addresses.ACTION_EXECUTOR: "anim"}, depth=0, probes={word_address(4): Gpr.a1}
+    )
     found = {(site.kind, site.args[0], site.via) for site in walker.run(BASE)}
     assert found == {("probe", 7, (word_address(4),)), ("anim", 7, (word_address(4),))}
 
 
 def test_float_constants():
-    thing = a.ACTION_EXECUTOR
+    thing = addresses.ACTION_EXECUTOR
     words = [
         asm.lui("v0", asm.hi(BASE + 0x40)),
         asm.lwc1(1, asm.lo(BASE + 0x40), "v0"),
@@ -151,7 +154,7 @@ def test_float_constants():
 
 
 def test_float_returned_by_a_call():
-    step, thing = 0x0020_0000, a.ACTION_EXECUTOR
+    step, thing = 0x0020_0000, addresses.ACTION_EXECUTOR
     words = [
         asm.jal(step),
         asm.NOP,
@@ -171,7 +174,7 @@ def test_float_returned_by_a_call():
 
 
 def test_calls_of_one_function_have_their_own_guards():
-    gate, thing = 0x0020_0000, a.ACTION_EXECUTOR
+    gate, thing = 0x0020_0000, addresses.ACTION_EXECUTOR
     twice = code(
         asm.jal(gate),
         asm.NOP,
@@ -194,7 +197,7 @@ def test_calls_of_one_function_have_their_own_guards():
 
 
 def test_decide_answers_a_call_and_a_branch():
-    gate, thing = 0x0020_0000, a.ACTION_EXECUTOR
+    gate, thing = 0x0020_0000, addresses.ACTION_EXECUTOR
     code_image = code(
         asm.jal(gate),
         asm.NOP,
@@ -236,7 +239,7 @@ def test_decide_answers_a_call_and_a_branch():
 
 
 def test_decide_answers_a_call_with_a_float():
-    getter, thing = 0x0020_0000, a.ACTION_EXECUTOR
+    getter, thing = 0x0020_0000, addresses.ACTION_EXECUTOR
     code_image = code(
         asm.jal(getter),
         asm.NOP,
@@ -249,12 +252,12 @@ def test_decide_answers_a_call_with_a_float():
         asm.NOP,
     )
     walker = Walker(code_image, {thing: "anim"})
-    assert [site.args[0] for site in walker.run(BASE, decide=lambda pc, t, args: 4.0)] == [16]
-    assert [site.args[0] for site in walker.run(BASE, decide=lambda pc, t, args: 3)] == [None]
+    assert [site.args[0] for site in walker.run(BASE, decide=lambda _, _unused, args: 4.0)] == [16]
+    assert [site.args[0] for site in walker.run(BASE, decide=lambda _, _unused, args: 3)] == [None]
 
 
 def test_cells_are_read_and_written():
-    thing = a.ACTION_EXECUTOR
+    thing = addresses.ACTION_EXECUTOR
     code_image = code(
         asm.addu("s0", "a0", "zero"),  # a call takes $a0 away
         asm.lwc1(1, 0xB0, "s0"),
@@ -279,7 +282,7 @@ def test_cells_are_read_and_written():
 
 def float_branch(branch, compare=asm.c_lt_s) -> Code:
     """Plays 1 where `$f1 < 10.0` fails and 2 where it holds (`branch` the bc1 flavour)."""
-    thing = a.ACTION_EXECUTOR
+    thing = addresses.ACTION_EXECUTOR
     words = [
         asm.lwc1(1, 0x84, "a0"),
         asm.lui("v0", asm.hi(BASE + 0x80)),
@@ -309,7 +312,7 @@ def float_branch(branch, compare=asm.c_lt_s) -> Code:
 
 
 def test_a_float_compare_of_known_values_decides_its_branch():
-    walker = Walker(float_branch(asm.bc1t), {a.ACTION_EXECUTOR: "anim"})
+    walker = Walker(float_branch(asm.bc1t), {addresses.ACTION_EXECUTOR: "anim"})
 
     def played(cells):
         return sorted(site.args[0] for site in walker.run(BASE, cells=cells))
@@ -348,7 +351,7 @@ def global_word() -> Code:
         asm.bne("t0", "v0", word_address(7), word_address(4)),
         asm.li("a1", 46),  # the delay slot runs either way
         asm.li("a1", 54),
-        asm.jal(a.ACTION_EXECUTOR),  # 7
+        asm.jal(addresses.ACTION_EXECUTOR),  # 7
         asm.NOP,
         asm.RET,
         asm.NOP,
@@ -356,8 +359,8 @@ def global_word() -> Code:
 
 
 def test_a_word_off_a_global_pointer_is_the_one_told():
-    def played(**kw):
-        walker = Walker(global_word(), {a.ACTION_EXECUTOR: "anim"}, **kw)
+    def played(**kwargs):
+        walker = Walker(global_word(), {addresses.ACTION_EXECUTOR: "anim"}, **kwargs)
         return sorted(site.args[0] for site in walker.run(BASE))
 
     assert played() == [46, 54]  # unknown: it forks
@@ -367,7 +370,7 @@ def test_a_word_off_a_global_pointer_is_the_one_told():
 
 
 def test_a_branch_on_the_compare_not_holding():
-    walker = Walker(float_branch(asm.bc1f), {a.ACTION_EXECUTOR: "anim"})
+    walker = Walker(float_branch(asm.bc1f), {addresses.ACTION_EXECUTOR: "anim"})
     assert [site.args[0] for site in walker.run(BASE, cells={0x84: 5.0})] == [1]
     assert [site.args[0] for site in walker.run(BASE, cells={0x84: 20.0})] == [2]
 
@@ -393,7 +396,7 @@ def cvt_s_w(float_dest, float_source):
 
 
 def test_negate_maximum_and_minimum_of_known_values():
-    thing = a.ACTION_EXECUTOR
+    thing = addresses.ACTION_EXECUTOR
     code_image = code(
         asm.li("v0", -5),
         negu("v1", "v0"),  # 5
@@ -413,7 +416,7 @@ def test_negate_maximum_and_minimum_of_known_values():
 
 
 def test_an_integer_converts_to_a_float():
-    thing = a.ACTION_EXECUTOR
+    thing = addresses.ACTION_EXECUTOR
     code_image = code(
         asm.li("v0", 3),
         asm.mtc1("v0", 1),
@@ -430,7 +433,7 @@ def test_an_integer_converts_to_a_float():
 
 
 def test_a_float_load_reads_the_word_the_path_stored_before():
-    thing = a.ACTION_EXECUTOR
+    thing = addresses.ACTION_EXECUTOR
     code_image = code(
         asm.addu("s0", "a0", "zero"),
         asm.lui("v0", 0x4040),  # 3.0
@@ -482,7 +485,7 @@ def test_game(game):
     moveset = Moveset(game.species_overlay(75))
     assert (
         len(moveset.pairs) == 242
-        and moveset.tick_entry == moveset.code.function(moveset.tick.jr).start
+        and moveset.tick_entry == moveset.code.function(moveset.tick.jump_address).start
     )
     assert moveset.animations(moveset.pairs[0, 5]).ids == (46, 54)
     assert moveset.animations(moveset.pairs[0, 8]).ids == (24,)  # the case passes a1 = 0

@@ -37,8 +37,8 @@ def panel(qtbot: Any, workspace: MonsterWorkspace) -> TimelinePanel:
 def test_empty(qtbot: Any, workspace: MonsterWorkspace) -> None:
     panel = make(qtbot, MonsterWorkspace())
     assert panel.empty.currentWidget() is panel.no_scene and kit.missing_tips(panel) == []
-    assert workspace.vp is not None
-    workspace.vp.play_clip(None)
+    assert workspace.viewport is not None
+    workspace.viewport.play_clip(None)
     panel = make(qtbot, workspace)
     assert (
         panel.empty.currentWidget() is panel.no_clip and panel.pages.currentWidget() is panel.empty
@@ -56,8 +56,8 @@ def test_loaded(panel: TimelinePanel) -> None:
 
 
 def test_transport(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
-    assert workspace.vp is not None
-    playback = workspace.vp.playback
+    assert workspace.viewport is not None
+    playback = workspace.viewport.playback
     panel.play.click()
     assert playback.playing and panel.timer.isActive()
     panel.play.click()
@@ -75,12 +75,12 @@ def test_transport(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
     panel.loop.click()
     assert not playback.loop
     panel.in_place.click()
-    assert workspace.vp.strip_root
+    assert workspace.viewport.strip_root
 
 
 def test_playback_ends_by_itself(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
-    assert workspace.vp is not None
-    playback = workspace.vp.playback
+    assert workspace.viewport is not None
+    playback = workspace.viewport.playback
     playback.loop = False
     panel.play.click()
     workspace.frame(1.0)
@@ -90,18 +90,18 @@ def test_playback_ends_by_itself(panel: TimelinePanel, workspace: MonsterWorkspa
 
 
 def test_scrub(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
-    assert workspace.vp is not None
+    assert workspace.viewport is not None
     strip = panel.strip
     x = round(strip.x_of(6.0))
     QTest.mousePress(strip, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(x, 10))
-    assert workspace.vp.playback.phase == pytest.approx(6.0, abs=0.2)
+    assert workspace.viewport.playback.phase == pytest.approx(6.0, abs=0.2)
     QTest.mouseMove(strip, QPoint(round(strip.x_of(3.0)), 10))
     QTest.mouseRelease(
         strip, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(round(strip.x_of(3.0)), 10)
     )
-    assert workspace.vp.frame == pytest.approx(3.0, abs=0.2)
+    assert workspace.viewport.frame == pytest.approx(3.0, abs=0.2)
     QTest.mousePress(strip, LEFT, Qt.KeyboardModifier.NoModifier, QPoint(strip.width() - 1, 10))
-    assert workspace.vp.playback.phase == 10.0, "a scrub stops at the clip's end"
+    assert workspace.viewport.playback.phase == 10.0, "a scrub stops at the clip's end"
 
 
 def test_markers_and_the_past_end(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
@@ -173,7 +173,7 @@ def own(qtbot: Any, workspace: MonsterWorkspace) -> TimelinePanel:
     """The walk made an own move, paused at frame 0."""
     workspace.play_slot(1)
     workspace.new_move("stamp")
-    workspace.vp.playback.pause()  # type: ignore[union-attr]
+    workspace.viewport.playback.pause()  # type: ignore[union-attr]
     return make(qtbot, workspace)
 
 

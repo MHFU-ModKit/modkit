@@ -112,7 +112,7 @@ def fits_after(ends: Ends, clip_id: int, *, top: int | None = None, itself: bool
         for candidate, score in zip(ends.ids, ends.scores(clip_id), strict=True)
         if itself or candidate != clip_id
     ]
-    rows.sort(key=lambda r: (round(r[1], 3), abs(r[0] - clip_id), r[0]))
+    rows.sort(key=lambda row: (round(row[1], 3), abs(row[0] - clip_id), row[0]))
     return rows if top is None else rows[:top]
 
 

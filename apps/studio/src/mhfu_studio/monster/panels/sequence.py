@@ -85,17 +85,19 @@ class ClipPicker(QWidget):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws = workspace
+        self.workspace = workspace
         self.after: str | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.title = kit.label(role="caps", wrap=False)
-        self.by = kit.Segmented(
+        self.order = kit.Segmented(
             list(ORDER_BY),
             tip="Fits after: the clips whose first pose continues where the clip before ends,"
             " best first. Neighbours: the clips numbered next to it in the original.",
-            on=lambda v: studio.act("order clips", lambda: setattr(workspace, "pick_by", v))(),
+            on=lambda value: studio.act(
+                "order clips", lambda: setattr(workspace, "pick_by", value)
+            )(),
             current=workspace.pick_by,
         )
         self.cancel = kit.button(
@@ -110,9 +112,9 @@ class ClipPicker(QWidget):
             tip="Click a clip to use it. Fit is the mean angle between the two poses where the"
             " clips meet: the lower, the smoother the join. Used in names the moves playing it.",
         )
-        self.table.picked.connect(lambda n: self.picked.emit(str(n)))
+        self.table.picked.connect(lambda name: self.picked.emit(str(name)))
         for widget in (
-            kit.row(self.title, self.by, self.cancel, stretch=True),
+            kit.row(self.title, self.order, self.cancel, stretch=True),
             self.note,
             self.table,
         ):
@@ -125,11 +127,11 @@ class ClipPicker(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        rows = self.ws.pick_rows(self.after)
-        kit.put(self.by, self.ws.pick_by)
+        rows = self.workspace.pick_rows(self.after)
+        kit.put(self.order, self.workspace.pick_by)
         rated = any(row.fit is not None for row in rows)
         self.note.setText(
-            "" if rated else self.ws.ends_note or "No clip before this one to rank by"
+            "" if rated else self.workspace.ends_note or "No clip before this one to rank by"
         )
         self.note.setVisible(not rated)
         self.table.set_rows(
@@ -151,7 +153,7 @@ class SequenceBar(QWidget):
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
         super().__init__()
-        self.ws, self.studio = workspace, studio
+        self.workspace, self.studio = workspace, studio
         self.steps: list[Step] = []
         self.picked: str | None = None
         self.setMouseTracking(True)
@@ -216,4 +218,4 @@ class SequenceBar(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         step = self.step_at(event.position().x())
         if event.button() == Qt.MouseButton.LeftButton and step is not None:
-            self.studio.act("pick step", lambda: self.ws.select_move(step.name))()
+            self.studio.act("pick step", lambda: self.workspace.select_move(step.name))()

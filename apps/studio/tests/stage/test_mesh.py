@@ -237,11 +237,13 @@ def test_grow(stage_file: StageFile, assets: Path):
     assert len(pmo.groups()[0].block.vertices) == 36 + 4 and "g0" in line
     assert _source(assets / "quad.obj") <= _drawn(pmo, 0)
     block = pmo.groups()[0].block
-    prims = [index for index, command in enumerate(block.commands) if command.op == Opcode.PRIM]
+    prims = [index for index, command in enumerate(block.commands) if command.opcode == Opcode.PRIM]
     assert (
         prims[-1]
         < [
-            index for index, command in enumerate(block.commands) if command.op == Opcode.OFFSETADDR
+            index
+            for index, command in enumerate(block.commands)
+            if command.opcode == Opcode.OFFSETADDR
         ][0]
     )
     assert stage.collision and len(stage.collision.chunks[1].tris) == 4 + 2

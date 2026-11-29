@@ -21,7 +21,7 @@ from mhp_formats.psp.vtype import quantize
 
 from mhfu_studio.shell.findings import Finding, Level
 
-from . import ops as O
+from . import ops as stage_ops
 from .file import MESHES, StageFile
 from .obj import ObjMesh, read_obj
 
@@ -68,7 +68,7 @@ def diff_runs(new: bytes, old: bytes, gap: int = 0) -> list[tuple[int, int]]:
     return out
 
 
-def transform_matrix(operation: O.EditOperation) -> np.ndarray:
+def transform_matrix(operation: stage_ops.EditOperation) -> np.ndarray:
     """The 4x4 of a `transform` op: its `matrix` (row-major), else
     T(by) T(pivot) R S T(-pivot) with R the rotations about x, then y, then z, in degrees."""
     if "matrix" in operation:
@@ -95,7 +95,7 @@ def transform_matrix(operation: O.EditOperation) -> np.ndarray:
     return matrix
 
 
-def select(operation: O.EditOperation, positions: Sequence[Vec3]) -> list[int]:
+def select(operation: stage_ops.EditOperation, positions: Sequence[Vec3]) -> list[int]:
     """The vertices an op's selector names: explicit ids, or those inside its sphere or box."""
     if "vertices" in operation:
         return [index for index in operation["vertices"] if 0 <= index < len(positions)]
@@ -116,16 +116,20 @@ def select(operation: O.EditOperation, positions: Sequence[Vec3]) -> list[int]:
     return []
 
 
-def edits(stage: StageFile, ops: Sequence[O.EditOperation], base_dir: Path) -> dict[int, MeshEdit]:
+def edits(
+    stage: StageFile, ops: Sequence[stage_ops.EditOperation], base_dir: Path
+) -> dict[int, MeshEdit]:
     """An edit of each PMO the list touches."""
     return {
         sub: edit(stage, sub, ops, base_dir)
         for sub in MESHES
-        if any(O.sub_of(operation) == sub for operation in ops)
+        if any(stage_ops.sub_of(operation) == sub for operation in ops)
     }
 
 
-def edit(stage: StageFile, sub: int, ops: Sequence[O.EditOperation], base_dir: Path) -> MeshEdit:
+def edit(
+    stage: StageFile, sub: int, ops: Sequence[stage_ops.EditOperation], base_dir: Path
+) -> MeshEdit:
     """Apply the list's ops on PMO `sub`, in order. An op a writer refuses is skipped with an
     error finding; the rest still apply."""
     original = stage.entry(sub)
@@ -138,7 +142,7 @@ def edit(stage: StageFile, sub: int, ops: Sequence[O.EditOperation], base_dir: P
         return out
     run = _Run(stage, pmo, out, base_dir)
     for index, operation in enumerate(ops):
-        if O.sub_of(operation) == sub:
+        if stage_ops.sub_of(operation) == sub:
             run.apply(index, operation)
     out.data, out.moved = pmo.to_bytes_inplace(original)
     if run.shapes != run.shape():
@@ -163,7 +167,7 @@ class _Run:
         self.groups = pmo.groups()
         self.current: dict[int, list[Vec3]] = {}
         self.shapes = self.shape()
-        self.i = 0
+        self.operation_index = 0
 
     def shape(self) -> dict[int, tuple[int, int]]:
         """Per block, what places its buffers: the command and vertex counts."""
@@ -180,10 +184,10 @@ class _Run:
             if now[id(group.block)] != self.shapes[id(group.block)]
         }
 
-    def apply(self, index: int, operation: O.EditOperation) -> None:
+    def apply(self, index: int, operation: stage_ops.EditOperation) -> None:
         kind, group_index = operation["op"], operation["group"]
-        self.i = index
-        if why := O.malformed(operation):
+        self.operation_index = index
+        if why := stage_ops.malformed(operation):
             self._say("error", "refused", f"{kind}: {why}")
             return
         if not 0 <= group_index < len(self.groups):
@@ -205,10 +209,13 @@ class _Run:
             self._say("error", "refused", f"{kind} g{group_index}: {error}")
             return
         self.out.applied += 1
-        self.out.log.append(f"{O.place(self.stage.label, index)}: {line}")
+        self.out.log.append(f"{stage_ops.place(self.stage.label, index)}: {line}")
 
     def _say(self, level: Level, code: str, message: str) -> None:
-        where, target = O.place(self.stage.label, self.i), (self.stage.number, self.i)
+        where, target = (
+            stage_ops.place(self.stage.label, self.operation_index),
+            (self.stage.number, self.operation_index),
+        )
         self.out.findings.append(Finding(level, code, message, where, target))
 
     @property
@@ -238,7 +245,7 @@ class _Run:
         return f"{whole} faces whole, {cut} straddling" + ("  (these stretch)" if cut else "")
 
     def _select(
-        self, operation: O.EditOperation, group_index: int, positions: Sequence[Vec3]
+        self, operation: stage_ops.EditOperation, group_index: int, positions: Sequence[Vec3]
     ) -> list[int]:
         chosen = select(operation, positions)
         past = len(operation["vertices"]) - len(chosen) if "vertices" in operation else 0
@@ -251,7 +258,7 @@ class _Run:
             )
         return chosen
 
-    def _transform(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _transform(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         positions = self.positions(block)
         chosen = self._select(operation, group_index, positions)
         matrix = transform_matrix(operation)
@@ -265,7 +272,7 @@ class _Run:
             f"transform g{group_index} {len(chosen)} vertices, {self._counts(block, set(chosen))}"
         )
 
-    def _move(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _move(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         positions = self.positions(block)
         chosen = self._select(operation, group_index, positions)
         delta_x, delta_y, delta_z = operation["by"]
@@ -285,7 +292,7 @@ class _Run:
             f"{self._counts(block, set(chosen))}"
         )
 
-    def _obj(self, operation: O.EditOperation) -> ObjMesh:
+    def _obj(self, operation: stage_ops.EditOperation) -> ObjMesh:
         mesh = read_obj(self.base_dir / operation["obj"])
         if not mesh.triangles:
             raise ValueError(f"{operation['obj']} has no faces")
@@ -293,7 +300,7 @@ class _Run:
 
     def _pack_into(
         self,
-        operation: O.EditOperation,
+        operation: stage_ops.EditOperation,
         group_index: int,
         block: Block,
         prims: Iterable[int] | None,
@@ -336,7 +343,7 @@ class _Run:
         )
 
     def _uvs(
-        self, operation: O.EditOperation, uv_mode: str, mesh: ObjMesh, block: Block
+        self, operation: stage_ops.EditOperation, uv_mode: str, mesh: ObjMesh, block: Block
     ) -> list[tuple[float, float]] | None:
         if block.vertices.vtype.layout.texture is None or uv_mode == "keep":
             return None
@@ -350,7 +357,7 @@ class _Run:
         low = [min(point[axis] for point in mesh.positions) for axis in range(3)]
         high = [max(point[axis] for point in mesh.positions) for axis in range(3)]
         extent = [high[axis] - low[axis] for axis in range(3)]
-        first_axis, second_axis = sorted(range(3), key=lambda k: -extent[k])[:2]
+        first_axis, second_axis = sorted(range(3), key=lambda axis: -extent[axis])[:2]
         have = block.vertices.uvs()
         if not have:
             return [
@@ -376,7 +383,7 @@ class _Run:
             for point in mesh.positions
         ]
 
-    def _pack(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _pack(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         prims: Iterable[int] | None = operation.get("prims")
         if prims is None and ("first" in operation or "count" in operation):
             span_count = len(block.spans())
@@ -396,7 +403,7 @@ class _Run:
             collapse=operation.get("collapse", True),
         )
 
-    def _sculpt(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _sculpt(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         """Positions only, from primitive `first` on: no index or command word changes."""
         span_count = len(block.spans())
         return self._pack_into(
@@ -409,13 +416,13 @@ class _Run:
             collapse=operation.get("collapse", True),
         )
 
-    def _replace(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _replace(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         """The whole group becomes the OBJ, packed into its own primitives."""
         return self._pack_into(
             operation, group_index, block, None, uv=operation.get("uv"), reindex=True, collapse=True
         )
 
-    def _clear(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _clear(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         if operation.get("prims") is not None:
             cleared_count = block.clear_prims(operation["prims"])
             return (
@@ -424,7 +431,7 @@ class _Run:
         block.clear(keep_layout=True)
         return f"clear g{group_index} draws nothing"
 
-    def _material(self, operation: O.EditOperation, group_index: int, block: Block) -> str:
+    def _material(self, operation: stage_ops.EditOperation, group_index: int, block: Block) -> str:
         if "mat" in operation:
             if not operation["mat"] < len(self.pmo.materials):
                 raise ValueError(

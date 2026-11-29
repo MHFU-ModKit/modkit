@@ -31,7 +31,7 @@ def errors(window: Window) -> list[str]:
 
 def open_map(make_window: Callable[..., Window], workspace: MapWorkspace) -> Window:
     no_gl_or_skip()
-    assert workspace.vp is not None and workspace.scene is not None
+    assert workspace.viewport is not None and workspace.scene is not None
     window = make_window(workspace)
     window.sync()
     return window
@@ -39,8 +39,8 @@ def open_map(make_window: Callable[..., Window], workspace: MapWorkspace) -> Win
 
 def screen_of(window: Window, point: Any) -> tuple[float, float]:
     workspace = window.studio.active
-    assert isinstance(workspace, MapWorkspace) and workspace.vp is not None
-    x, y, _ = workspace.vp.camera.project(
+    assert isinstance(workspace, MapWorkspace) and workspace.viewport is not None
+    x, y, _ = workspace.viewport.camera.project(
         np.asarray(point, np.float64), (window.view.width(), window.view.height())
     )[0]
     return float(x), float(y)
@@ -78,9 +78,9 @@ def drag(window: Window, start: tuple[float, float], end: tuple[float, float]) -
 def arm(window: Window, fraction: float) -> tuple[float, float]:
     """A point `fraction` arm's lengths along the gizmo's x arrow."""
     workspace = window.studio.active
-    assert isinstance(workspace, MapWorkspace) and workspace.vp is not None
+    assert isinstance(workspace, MapWorkspace) and workspace.viewport is not None
     pivot = workspace.tools.pose()[:3, 3]
-    reach = ARM_PX * world_per_px(workspace.vp.camera, pivot, window.view.height())
+    reach = ARM_PX * world_per_px(workspace.viewport.camera, pivot, window.view.height())
     return screen_of(window, pivot + np.array([fraction * reach, 0.0, 0.0]))
 
 
@@ -109,18 +109,20 @@ def test_default_docks(workspace: MapWorkspace) -> None:
 def test_click_drag_undo(make_window: Callable[..., Window], workspace: MapWorkspace) -> None:
     window = open_map(make_window, workspace)
     assert (
-        workspace.vp is not None and workspace.scene is not None and workspace.session is not None
+        workspace.viewport is not None
+        and workspace.scene is not None
+        and workspace.session is not None
     )
-    workspace.vp.camera.look("top")
+    workspace.viewport.camera.look("top")
     group = workspace.scene.group(0, 1)
     click(window, screen_of(window, group.positions[group.component_vertices(1)].mean(0)))
     assert workspace.selection.parts == {(0, 1): [1]}
     assert panel(window, "Selection").what.text() == "1 object in group 1"
     workspace.set_tool(TOOL, MOVE)
     start = workspace.selection.centroid(workspace.scene)
-    yaw = workspace.vp.camera.yaw
+    yaw = workspace.viewport.camera.yaw
     drag(window, arm(window, 0.7), arm(window, 1.7))
-    assert len(workspace.session.ops) == 1 and workspace.vp.camera.yaw == yaw, (
+    assert len(workspace.session.ops) == 1 and workspace.viewport.camera.yaw == yaw, (
         "the drag must not orbit"
     )
     workspace.frame(0.0)
@@ -139,11 +141,13 @@ def test_click_drag_undo(make_window: Callable[..., Window], workspace: MapWorks
 def test_real_village(make_window: Callable[..., Window], mhfu_data: Path, gl_context: Any) -> None:
     workspace = MapWorkspace(Extracted.find(mhfu_data))
     workspace.setup(gl_context)
-    assert workspace.vp is not None
-    workspace.vp.resize((640, 400))
+    assert workspace.viewport is not None
+    workspace.viewport.resize((640, 400))
     window = open_map(make_window, workspace)
     assert (
-        workspace.vp is not None and workspace.scene is not None and workspace.session is not None
+        workspace.viewport is not None
+        and workspace.scene is not None
+        and workspace.session is not None
     )
     assert workspace.scene.stage == 139 and "Pokke" in workspace.scene.name
     click(window, (window.view.width() / 2, window.view.height() / 2))

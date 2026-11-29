@@ -13,7 +13,7 @@ import textwrap
 
 import pygame
 
-from .. import widgets as W
+from .. import widgets
 from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..panels import action_text, cell_label, fmt_value, section_text, state_text
@@ -101,13 +101,13 @@ class AIModLayout(Layout):
     # --- render ---
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        surface.fill(Palette.BG)
+        surface.fill(Palette.BACKGROUND)
         monster = self._selected(snapshot.monsters)
         self._header(surface, snapshot, monster)
         self._roster(surface, snapshot, monster)
         self._cells(surface, monster)
         self._species(surface, snapshot, monster)
-        W.text(
+        widgets.text(
             surface,
             "] / [ monster   up/down PgUp/PgDn scroll   HOME top   hover a cell for its doc",
             (10, CANVAS_HEIGHT - 18),
@@ -119,7 +119,7 @@ class AIModLayout(Layout):
     def _header(
         self, surface: pygame.Surface, snap: GameSnapshot, monster: MonsterHUD | None
     ) -> None:
-        W.panel(surface, R_HEADER, fill=Palette.PANEL_HI, border=Palette.ACCENT)
+        widgets.panel(surface, R_HEADER, fill=Palette.PANEL_HI, border=Palette.ACCENT)
         if monster is None:
             title, color = "AI MOD  no monster loaded", Palette.PLACEHOLDER
         else:
@@ -129,8 +129,10 @@ class AIModLayout(Layout):
                 f"vt 0x{monster.vtable:08X}  at 0x{monster.ptr:08X}{big}"
             )
             color = Palette.SELECT
-        W.text(surface, title, (R_HEADER.x + 12, R_HEADER.y + 4), size=15, color=color, bold=True)
-        W.text(
+        widgets.text(
+            surface, title, (R_HEADER.x + 12, R_HEADER.y + 4), size=15, color=color, bold=True
+        )
+        widgets.text(
             surface,
             f"ctx {snap.context.value}  area {snap.area_index}  section {section_text(snap)}  "
             f"poll #{snap.poll_count}",
@@ -140,9 +142,9 @@ class AIModLayout(Layout):
         )
 
     def _roster(self, surface: pygame.Surface, snap: GameSnapshot, sel: MonsterHUD | None) -> None:
-        W.panel(surface, R_ROSTER, title="ROSTER")
+        widgets.panel(surface, R_ROSTER, title="ROSTER")
         if not snap.monsters:
-            W.text(
+            widgets.text(
                 surface,
                 "no monsters loaded",
                 (R_ROSTER.x + 12, R_ROSTER.y + 32),
@@ -158,7 +160,7 @@ class AIModLayout(Layout):
             if sel is not None and monster.ptr == sel.ptr:
                 pygame.draw.rect(surface, Palette.PANEL_HI, row, border_radius=3)
                 pygame.draw.rect(surface, Palette.SELECT, row, width=1, border_radius=3)
-            W.text(
+            widgets.text(
                 surface,
                 f"{monster.name[:14]:<14}  s{monster.slot}",
                 (row.x + 8, row.y + 2),
@@ -166,9 +168,9 @@ class AIModLayout(Layout):
                 color=Palette.WARN if monster.big else Palette.TEXT,
                 bold=True,
             )
-            W.text(
+            widgets.text(
                 surface,
-                f"{action_text(monster)[:22]}  hp {monster.hp}",
+                f"{action_text(monster)[:22]}  hp {monster.health}",
                 (row.x + 8, row.y + 16),
                 size=10,
                 color=Palette.TEXT_FAINT,
@@ -176,7 +178,7 @@ class AIModLayout(Layout):
             y += ROSTER_ROW_HEIGHT
 
     def _cells(self, surface: pygame.Surface, monster: MonsterHUD | None) -> None:
-        W.panel(surface, R_CELLS, title="AI CELLS")
+        widgets.panel(surface, R_CELLS, title="AI CELLS")
         self._rows = []
         if monster is None:
             return
@@ -189,7 +191,7 @@ class AIModLayout(Layout):
         if not monster.big:
             summary.append(("herd", f"{len(monster.herd)} members"))
         y = int(
-            W.kv_rows(
+            widgets.kv_rows(
                 surface, (x, y), summary, size=11, line_height=ROW_HEIGHT, key_width=LABEL_WIDTH
             )
         )
@@ -201,11 +203,11 @@ class AIModLayout(Layout):
         for cell in monster.cells[self.scroll : self.scroll + visible]:
             rect = pygame.Rect(x - 4, y, R_CELLS.w - 12, ROW_HEIGHT)
             self._rows.append((rect, cell))
-            W.text(surface, cell_label(cell.field), (x, y), size=11, color=Palette.TEXT_DIM)
-            W.text(surface, fmt_value(cell.field, cell.value), (x + LABEL_WIDTH, y), size=11)
+            widgets.text(surface, cell_label(cell.field), (x, y), size=11, color=Palette.TEXT_DIM)
+            widgets.text(surface, fmt_value(cell.field, cell.value), (x + LABEL_WIDTH, y), size=11)
             y += ROW_HEIGHT
         if len(monster.cells) > visible:
-            W.text(
+            widgets.text(
                 surface,
                 f"{self.scroll + 1}-{self.scroll + visible} of {len(monster.cells)}",
                 (R_CELLS.right - 10, R_CELLS.y + 6),
@@ -217,15 +219,15 @@ class AIModLayout(Layout):
     def _species(
         self, surface: pygame.Surface, snap: GameSnapshot, monster: MonsterHUD | None
     ) -> None:
-        W.panel(surface, R_SPECIES, title="SPECIES ROW")
+        widgets.panel(surface, R_SPECIES, title="SPECIES ROW")
         if monster is None:
             return
         x, y = R_SPECIES.x + 10, R_SPECIES.y + 26
         row = snap.species_rows.get(monster.species)
         if row is None:
-            W.text(surface, "not read yet", (x, y), size=11, color=Palette.PLACEHOLDER)
+            widgets.text(surface, "not read yet", (x, y), size=11, color=Palette.PLACEHOLDER)
             return
-        W.text(
+        widgets.text(
             surface,
             f"species 0x{row.species:02X} at 0x{row.address:08X}",
             (x, y),
@@ -238,16 +240,16 @@ class AIModLayout(Layout):
                 break
             rect = pygame.Rect(x - 4, y, R_SPECIES.w - 12, ROW_HEIGHT)
             self._rows.append((rect, cell))
-            W.text(surface, cell_label(cell.field), (x, y), size=11, color=Palette.TEXT_DIM)
+            widgets.text(surface, cell_label(cell.field), (x, y), size=11, color=Palette.TEXT_DIM)
             value = cell.value
             if isinstance(value, tuple) and len(value) > FLOATS_PER_LINE:
                 for start in range(0, len(value), FLOATS_PER_LINE):
                     y += ROW_HEIGHT
                     part = value[start : start + FLOATS_PER_LINE]
-                    W.text(surface, fmt_value(cell.field, part), (x + 12, y), size=10)
+                    widgets.text(surface, fmt_value(cell.field, part), (x + 12, y), size=10)
             else:
                 text = fmt_value(cell.field, value)
-                W.text(surface, text, (R_SPECIES.right - 10, y), size=11, align="right")
+                widgets.text(surface, text, (R_SPECIES.right - 10, y), size=11, align="right")
             y += ROW_HEIGHT
 
     def _tooltip(self, surface: pygame.Surface) -> None:
@@ -274,4 +276,6 @@ class AIModLayout(Layout):
         surface.blit(veil, tip.topleft)
         pygame.draw.rect(surface, Palette.ACCENT, tip, width=1, border_radius=4)
         for line_index, line in enumerate(lines):
-            W.text(surface, line, (tip.x + pad, tip.y + pad + line_index * line_height), size=11)
+            widgets.text(
+                surface, line, (tip.x + pad, tip.y + pad + line_index * line_height), size=11
+            )

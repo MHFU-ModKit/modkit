@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ppsspp_debug import Unsupported
 
-from .. import addresses as a
+from .. import addresses
 from ..structs import Player, Screen
 from .shell import SCENES, CommandError, Monster, Poller, integer, table, vec
 
@@ -82,12 +82,12 @@ def _player(shell: Shell) -> Player:
 
 def get_player_hp(shell: Shell, args: argparse.Namespace) -> str:
     player = _player(shell)
-    health, cap = player.hp, player.hp_cap
+    health, cap = player.health, player.hp_cap
     return f"HP {health}/{player.max_hp}" + (f" (cap {cap})" if cap != health else "")
 
 
 def set_player_hp(shell: Shell, args: argparse.Namespace) -> str:
-    _player(shell).hp = args.value
+    _player(shell).health = args.value
     return f"player HP -> {args.value}"
 
 
@@ -97,7 +97,7 @@ def get_player_stamina(shell: Shell, args: argparse.Namespace) -> str:
 
 def set_player_stamina(shell: Shell, args: argparse.Namespace) -> str:
     shell.game.stamina = args.value
-    shell.mem.write_u16(a.PLAYER_STAMINA_HEAP, args.value)
+    shell.mem.write_u16(addresses.PLAYER_STAMINA_HEAP, args.value)
     return f"player stamina -> {args.value}"
 
 
@@ -162,7 +162,7 @@ def sys_section(shell: Shell, args: argparse.Namespace) -> str:
 def sys_status(shell: Shell, args: argparse.Namespace) -> str:
     game = shell.game
     player = game.player
-    health_text = f"{player.hp}/{player.max_hp}" if player.loaded else "n/a"
+    health_text = f"{player.health}/{player.max_hp}" if player.loaded else "n/a"
     return (
         f"screen={_screen(shell)} area={game.area_index} timer={_clock(game.quest.timer)} "
         f"monsters={len(game.monsters())} player_hp={health_text}"
@@ -181,7 +181,7 @@ def _rows(monsters: dict[int, Monster]) -> str:
             f"0x{monster.base:08X}",
             f"0x{monster.species:02X}",
             monster.name,
-            monster.hp,
+            monster.health,
             f"{monster.size_scale:.2f}",
         ]
         + [vec(monster.position)]
@@ -202,7 +202,7 @@ def ls_bigmon(shell: Shell, args: argparse.Namespace) -> str:
 
 
 FIELDS: dict[str, Callable[[Monster], object]] = {
-    "hp": lambda monster: f"{monster.hp}/{monster.max_hp}",
+    "hp": lambda monster: f"{monster.health}/{monster.max_hp}",
     "size": lambda monster: f"{monster.size_scale:.3f}",
     "pos": lambda monster: vec(monster.position),
     "species": lambda monster: f"0x{monster.species:02X} {monster.name}",
@@ -224,8 +224,8 @@ def set_mon(shell: Shell, args: argparse.Namespace) -> str:
     if len(args.values) != want:
         raise CommandError(f"{args.field} takes {want} value(s)")
     if args.field == "hp":
-        monster.hp = int(args.values[0])
-        return f"mon {args.slot} hp -> {monster.hp}"
+        monster.health = int(args.values[0])
+        return f"mon {args.slot} hp -> {monster.health}"
     if args.field == "size":
         value = args.values[0]
         monster.resize(value)

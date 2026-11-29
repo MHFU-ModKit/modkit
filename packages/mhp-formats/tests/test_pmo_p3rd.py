@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from mhp_formats import FormatError
-from mhp_formats import pmo as fu
+from mhp_formats import pmo as fu_pmo
 from mhp_formats.p3rd.pmo import Mesh, Pmo
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Block, BoneSlot, Group, Material
@@ -62,7 +62,7 @@ def _model(**kwargs: object) -> Pmo:
 def test_round_trip():
     pmo = _model()
     data = pmo.to_bytes()
-    assert Pmo.sniff(data) and not fu.Pmo.sniff(data) and not Pmo.needs_geometry(data)
+    assert Pmo.sniff(data) and not fu_pmo.Pmo.sniff(data) and not Pmo.needs_geometry(data)
     assert Pmo.from_bytes(data) == pmo
     groups, remaps = struct.unpack_from("<2I", data, 36)
     assert (groups, remaps) == (0x40 + 0x60, 0)
@@ -86,7 +86,7 @@ def test_views():
     assert pmo.triangles(1) == [(0, 1, 2), (2, 1, 3), (5, 4, 6)]
     assert pmo.influences(2)[0] == [(1, 0.5), (2, 0.25), (3, 0.25)]
     assert Pmo.from_bytes(pmo.to_bytes()).groups()[1].block.commands[6] == Command(Opcode.VADDR, 4)
-    plain = Pmo([fu.Mesh([Group(_quad(1.0))], [0])], [Material()], scale=(8.0, 8.0, 8.0))
+    plain = Pmo([fu_pmo.Mesh([Group(_quad(1.0))], [0])], [Material()], scale=(8.0, 8.0, 8.0))
     assert plain.scale_of(0) == (8.0, 8.0, 8.0)
 
 
@@ -120,17 +120,20 @@ def test_unwritable():
     with pytest.raises(ValueError):
         _model(external=True, tail=b"x").to_bytes()
     with pytest.raises(ValueError):
-        Pmo([fu.Mesh([Group(_quad(1.0))], [0])], [Material()]).to_bytes()
+        Pmo([fu_pmo.Mesh([Group(_quad(1.0))], [0])], [Material()]).to_bytes()
 
 
 def test_rejects():
     data = _model().to_bytes()
     assert not Pmo.needs_geometry(b"pmo\0")
-    for blob in (fu.Pmo([fu.Mesh([Group(_quad(1.0))], [0])], [Material()]).to_bytes(), data[:60]):
+    for blob in (
+        fu_pmo.Pmo([fu_pmo.Mesh([Group(_quad(1.0))], [0])], [Material()]).to_bytes(),
+        data[:60],
+    ):
         with pytest.raises(FormatError):
             Pmo.from_bytes(blob)
     with pytest.raises(FormatError):
-        fu.Pmo.from_bytes(data)
+        fu_pmo.Pmo.from_bytes(data)
 
 
 def _pmos(data_dir: Path):

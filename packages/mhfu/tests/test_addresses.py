@@ -37,7 +37,9 @@ def constants(table: addresses.Table) -> dict[str, int]:
         }
         out[f"{enum.name}_COUNT"] = len(enum.names)
     for address_set in table.sets.values():
-        out |= {f"{address_set.name}_{address.name}": int(address) for address in address_set.of}
+        out |= {
+            f"{address_set.name}_{address.name}": int(address) for address in address_set.members
+        }
     out |= {name: int(constant) for name, constant in table.consts.items()}
     return out
 
@@ -50,7 +52,7 @@ def in_c(table: addresses.Table, tmp_path) -> dict[str, int]:
     members = {
         f"{address_set.name}_{address.name}"
         for address_set in table.sets.values()
-        for address in address_set.of
+        for address in address_set.members
     }
     names = [name for name in constants(table) if name not in members]
     prints = "".join(
@@ -62,12 +64,12 @@ def in_c(table: addresses.Table, tmp_path) -> dict[str, int]:
         sets += f"static const unsigned long set_{address_set.name}[] = MHFU_{address_set.name};\n"
         sets += (
             f"typedef char count_{address_set.name}[MHFU_{address_set.name}_COUNT == "
-            f"{len(address_set.of)} ? 1 : -1];\n"
+            f"{len(address_set.members)} ? 1 : -1];\n"
         )
         prints += "".join(
             f'    printf("{address_set.name}_{address.name} %lu\\n", '
             f"set_{address_set.name}[{position}]);\n"
-            for position, address in enumerate(address_set.of)
+            for position, address in enumerate(address_set.members)
         )
     (tmp_path / "main.c").write_text(
         f'#include <stdio.h>\n#include "addresses.gen.h"\n{sets}'
@@ -223,7 +225,7 @@ def test_a_set_reaches_all_three_languages(tmp_path):
     }
     table = addresses.parse(data)
     set_ab = table.sets["AB"]
-    assert set_ab == frozenset({BASE + 8, BASE + 4}) and set_ab.of == (BASE + 8, BASE + 4)
+    assert set_ab == frozenset({BASE + 8, BASE + 4}) and set_ab.members == (BASE + 8, BASE + 4)
     assert (set_ab.name, set_ab.doc) == ("AB", "d")
     for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert (found["AB_A"], found["AB_B"]) == (BASE + 8, BASE + 4)

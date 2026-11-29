@@ -80,7 +80,9 @@ def test_the_list_names_the_pair_and_the_chain_a_step_is_shared_with():
 
 def test_the_cli_lists_the_chains_across_hand_overs(data, capsys):
     path = PORTS / "zinogre.toml"
-    code = main(["own", str(path), "--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)])
+    code = main(
+        ["own", str(path), "--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    )
     out = capsys.readouterr().out
     assert code == 0 and f"91 pairs, 137 own moves of {manifest.OWN_MOVES}" in out
     lines = out.splitlines()
@@ -99,7 +101,9 @@ def test_the_cli_lists_the_chains_across_hand_overs(data, capsys):
 
 def test_the_cli_lists_the_moves(data, capsys):
     path = PORTS / "brute_tigrex.toml"
-    code = main(["own", str(path), "--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)])
+    code = main(
+        ["own", str(path), "--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
+    )
     out = capsys.readouterr().out
     assert code == 0 and "p3_7_13 (slot 9)  clip 61 charge" in out
     assert (
@@ -113,7 +117,7 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
     port_manifest = brute()
     donor = motion.moveset(data.p3rd.read(port_manifest.source.anim))
     placed = layout.for_manifest(
-        port_manifest, donor, slots.anim_of(data.fu.read(port_manifest.port.host_frame))
+        port_manifest, donor, slots.anim_of(data.mhfu.read(port_manifest.port.host_frame))
     )
     seen: list = []
     modules(port_manifest, SimpleNamespace(layout=placed, tip=None), tmp_path, data, seen.append)  # type: ignore[arg-type]
@@ -129,7 +133,7 @@ def test_the_moves_module_carries_the_derived_moves(data, tmp_path):
 
 
 def test_the_splice_enters_the_derived_moves(data, capsys):
-    args = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    args = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["splice", str(PORTS / "brute_tigrex.toml"), *args]) == 0
     out = capsys.readouterr().out
     assert "pair 7,13 -> own p3_7_13 (slot 9)" in out

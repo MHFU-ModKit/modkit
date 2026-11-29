@@ -16,8 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, NamedTuple, TypeVar
 
-from . import addresses as a
-from . import files
+from . import addresses, files
 from .files import Extracted
 from .memory import Image, Memory, Unmapped
 from .mips import Code, Gpr
@@ -61,42 +60,42 @@ def _mapped(mem: Memory, address: int, size: int) -> bool:
 
 
 class StageParams(View):
-    struct = a.STAGE_PARAMS
-    surfaces = ptr(a.STAGE_PARAMS.SURFACES)
-    spheres = ptr(a.STAGE_PARAMS.SPHERES)
-    slots = u16s(a.STAGE_PARAMS.SLOTS)
-    exits = ptr(a.STAGE_PARAMS.EXITS)
-    objects_a = ptr(a.STAGE_PARAMS.OBJECTS_A)
-    objects_b = ptr(a.STAGE_PARAMS.OBJECTS_B)
-    env = u8(a.STAGE_PARAMS.ENV)
-    exit_count = u8(a.STAGE_PARAMS.EXIT_COUNT)
-    sphere_count = u8(a.STAGE_PARAMS.SPHERE_COUNT)
-    wall_classes = u32s(a.STAGE_PARAMS.WALL_CLASSES)
+    struct = addresses.STAGE_PARAMS
+    surfaces = ptr(addresses.STAGE_PARAMS.SURFACES)
+    spheres = ptr(addresses.STAGE_PARAMS.SPHERES)
+    slots = u16s(addresses.STAGE_PARAMS.SLOTS)
+    exits = ptr(addresses.STAGE_PARAMS.EXITS)
+    first_objects = ptr(addresses.STAGE_PARAMS.OBJECTS_A)
+    second_objects = ptr(addresses.STAGE_PARAMS.OBJECTS_B)
+    env = u8(addresses.STAGE_PARAMS.ENV)
+    exit_count = u8(addresses.STAGE_PARAMS.EXIT_COUNT)
+    sphere_count = u8(addresses.STAGE_PARAMS.SPHERE_COUNT)
+    wall_classes = u32s(addresses.STAGE_PARAMS.WALL_CLASSES)
 
     def wall_class(self, surface: int) -> int:
         """The class the wall resolver reads for a triangle's surface id: byte 0 of the word at
         4 * surface, past WALL_CLASSES for an id over 2 as the engine reads it."""
-        return self.mem.u8(self.base + a.STAGE_PARAMS.WALL_CLASSES + 4 * surface)
+        return self.mem.u8(self.base + addresses.STAGE_PARAMS.WALL_CLASSES + 4 * surface)
 
 
 class Exit(View):
-    struct = a.STAGE_EXIT
-    target = u16(a.STAGE_EXIT.TARGET)
-    flag = u16(a.STAGE_EXIT.FLAG)
-    trigger = vec3(a.STAGE_EXIT.TRIGGER)
-    radius = f32(a.STAGE_EXIT.RADIUS)
-    height = f32(a.STAGE_EXIT.HEIGHT)
-    dest = vec3(a.STAGE_EXIT.DEST)
-    yaw = u16(a.STAGE_EXIT.YAW)
-    end = vec3(a.STAGE_EXIT.END)
+    struct = addresses.STAGE_EXIT
+    target = u16(addresses.STAGE_EXIT.TARGET)
+    flag = u16(addresses.STAGE_EXIT.FLAG)
+    trigger = vec3(addresses.STAGE_EXIT.TRIGGER)
+    radius = f32(addresses.STAGE_EXIT.RADIUS)
+    height = f32(addresses.STAGE_EXIT.HEIGHT)
+    dest = vec3(addresses.STAGE_EXIT.DEST)
+    yaw = u16(addresses.STAGE_EXIT.YAW)
+    end = vec3(addresses.STAGE_EXIT.END)
 
 
 class Sphere(View):
-    struct = a.STAGE_SPHERE
-    id = u16(a.STAGE_SPHERE.ID)
-    position = vec3(a.STAGE_SPHERE.POSITION)
-    radius = f32(a.STAGE_SPHERE.RADIUS)
-    tail = u32(a.STAGE_SPHERE.TAIL)
+    struct = addresses.STAGE_SPHERE
+    id = u16(addresses.STAGE_SPHERE.ID)
+    position = vec3(addresses.STAGE_SPHERE.POSITION)
+    radius = f32(addresses.STAGE_SPHERE.RADIUS)
+    tail = u32(addresses.STAGE_SPHERE.TAIL)
 
 
 def _params_score(mem: Image, address: int) -> int | None:
@@ -168,8 +167,8 @@ class StageOverlay:
                 params.base,
                 params.spheres,
                 params.exits,
-                params.objects_a,
-                params.objects_b,
+                params.first_objects,
+                params.second_objects,
                 self.mem.end,
             )
             count = min(SURFACE_IDS, (min(end for end in ends if end > base) - base) // 4)
@@ -249,16 +248,16 @@ def row_name(row: int) -> str:
 
 
 class MapRow(View):
-    struct = a.MAP_ROW
-    count = u32(a.MAP_ROW.COUNT)
-    stages = ptr(a.MAP_ROW.STAGES)
+    struct = addresses.MAP_ROW
+    count = u32(addresses.MAP_ROW.COUNT)
+    stages = ptr(addresses.MAP_ROW.STAGES)
 
 
 def map_table(mem: Memory) -> list[tuple[int, ...]]:
     """The stages of each map row, entry area first; `mem` covers game_sub.ovl."""
     out = []
     for row_index in range(MAP_ROWS):
-        row = MapRow(mem, a.MAP_TABLE + row_index * a.MAP_ROW.step)
+        row = MapRow(mem, addresses.MAP_TABLE + row_index * addresses.MAP_ROW.step)
         stage_count = row.count
         try:
             out.append(
@@ -296,42 +295,42 @@ def exit_fault(stage: int, target: int, table: list[tuple[int, ...]]) -> str:
 
 
 class ResourceSlot(View):
-    struct = a.RESOURCE_SLOT
-    flags = u16(a.RESOURCE_SLOT.FLAGS)
-    file_id = u16(a.RESOURCE_SLOT.FILE_ID)
+    struct = addresses.RESOURCE_SLOT
+    flags = u16(addresses.RESOURCE_SLOT.FLAGS)
+    file_id = u16(addresses.RESOURCE_SLOT.FILE_ID)
     """Engine file id; `files` ids are ENGINE_SKEW lower."""
-    data = ptr(a.RESOURCE_SLOT.DATA)
+    data = ptr(addresses.RESOURCE_SLOT.DATA)
 
 
 def resident_files(mem: Memory) -> dict[int, ResourceSlot]:
     """The loaded files by extracted file id: slots flagged LOADED, with a buffer."""
-    base = mem.u32(a.RESOURCE_TABLE)
+    base = mem.u32(addresses.RESOURCE_TABLE)
     if not base:
         return {}
     out = {}
     for slot_index in range(RESOURCE_SLOTS):
-        slot = ResourceSlot(mem, base + slot_index * a.RESOURCE_SLOT.step)
+        slot = ResourceSlot(mem, base + slot_index * addresses.RESOURCE_SLOT.step)
         if slot.file_id != FREE_FILE and slot.data and slot.flags & LOADED:
             out[slot.file_id - files.ENGINE_SKEW] = slot
     return out
 
 
 class MapManager(View):
-    struct = a.MAP_MANAGER
-    row = u32(a.MAP_MANAGER.ROW)
-    stage = u16(a.MAP_MANAGER.STAGE)
+    struct = addresses.MAP_MANAGER
+    row = u32(addresses.MAP_MANAGER.ROW)
+    stage = u16(addresses.MAP_MANAGER.STAGE)
 
 
 def map_manager(mem: Memory) -> MapManager:
-    return MapManager(mem, mem.u32(a.MAP_MANAGER_PTR))
+    return MapManager(mem, mem.u32(addresses.MAP_MANAGER_PTR))
 
 
 class Registry(View):
-    slots = ptrs(a.ENTITY_REGISTRY)
+    slots = ptrs(addresses.ENTITY_REGISTRY)
     """Entity pointers; a spawn's SMALL_SPAWN.ENTITY is its slot minus one."""
 
 
-USER_RAM = range(a.USER_RAM, a.USER_RAM_END)
+USER_RAM = range(addresses.USER_RAM, addresses.USER_RAM_END)
 WORLD = (-3000.0, 30000.0)
 """x and z of any map lie inside this."""
 SPOT_GROUP = 5
@@ -343,13 +342,13 @@ MAX_SPOT_RADIUS = 3000.0
 
 
 class GatherSpot(View):
-    struct = a.GATHER_SPOT
-    position = vec3(a.GATHER_SPOT.POSITION)
-    radius = f32(a.GATHER_SPOT.RADIUS)
-    id = u16(a.GATHER_SPOT.ID)
-    uses = u16(a.GATHER_SPOT.USES)
-    tool = u16(a.GATHER_SPOT.TOOL)
-    uses_m = u16(a.GATHER_SPOT.USES_M)
+    struct = addresses.GATHER_SPOT
+    position = vec3(addresses.GATHER_SPOT.POSITION)
+    radius = f32(addresses.GATHER_SPOT.RADIUS)
+    id = u16(addresses.GATHER_SPOT.ID)
+    uses = u16(addresses.GATHER_SPOT.USES)
+    tool = u16(addresses.GATHER_SPOT.TOOL)
+    second_uses = u16(addresses.GATHER_SPOT.USES_M)
 
     @property
     def kind(self) -> str | None:
@@ -394,7 +393,7 @@ def find_spots(image: Image) -> list[GatherSpot]:
 
     Anchored on the id sequence 0, 1, 2, 3, end, 4, ...: the table has no static pointer.
     """
-    stride = a.GATHER_SPOT.step
+    stride = addresses.GATHER_SPOT.step
     end_x = struct.pack("<f", SPOT_END_X)
     position = image.data.find(end_x)
     while position >= 0:
@@ -428,19 +427,19 @@ SPAWN_HEIGHT = (-3000.0, 10000.0)
 
 
 class SmallSpawn(View):
-    struct = a.SMALL_SPAWN
-    seed = u32(a.SMALL_SPAWN.SEED)
-    position = vec3(a.SMALL_SPAWN.POSITION)
-    index = u16(a.SMALL_SPAWN.INDEX)
-    kind = u16(a.SMALL_SPAWN.KIND)
-    mark = u16(a.SMALL_SPAWN.MARK)
-    hp = u16(a.SMALL_SPAWN.HP)
-    entity = u16(a.SMALL_SPAWN.ENTITY)
+    struct = addresses.SMALL_SPAWN
+    seed = u32(addresses.SMALL_SPAWN.SEED)
+    position = vec3(addresses.SMALL_SPAWN.POSITION)
+    index = u16(addresses.SMALL_SPAWN.INDEX)
+    kind = u16(addresses.SMALL_SPAWN.KIND)
+    mark = u16(addresses.SMALL_SPAWN.MARK)
+    health = u16(addresses.SMALL_SPAWN.HP)
+    entity = u16(addresses.SMALL_SPAWN.ENTITY)
 
     @property
     def here(self) -> bool:
         """The record belongs to the area the hunter is in."""
-        return not (self.hp == NO_HP and self.entity == NO_ENTITY)
+        return not (self.health == NO_HP and self.entity == NO_ENTITY)
 
     def valid(self) -> bool:
         x, y, z = self.position
@@ -452,7 +451,7 @@ class SmallSpawn(View):
             and all(_finite(value) for value in (x, y, z))
             and abs(x) > 1.0
             and abs(z) > 1.0
-            and (self.hp == NO_HP or self.hp < MAX_SPAWN_HP)
+            and (self.health == NO_HP or self.health < MAX_SPAWN_HP)
             and _in_world(x)
             and _in_world(z)
             and SPAWN_HEIGHT[0] < y < SPAWN_HEIGHT[1]
@@ -464,7 +463,7 @@ def find_spawns(image: Image) -> list[SmallSpawn]:
 
     The table is rebuilt per area, and records of areas left behind linger with `here` false.
     """
-    stride, at_kind = a.SMALL_SPAWN.step, a.SMALL_SPAWN.KIND
+    stride, at_kind = addresses.SMALL_SPAWN.step, addresses.SMALL_SPAWN.KIND
     marker = struct.pack("<HH", SPAWN_KIND, SPAWN_MARK)
     out = []
     position = image.data.find(marker)
@@ -507,7 +506,7 @@ class NotLoaded(LookupError):
 
 
 class Triangle(NamedTuple):
-    """One collision triangle: `dot(normal, v) + d == 0`; the flags word split as
+    """One collision triangle: `dot(normal, v) + plane_offset == 0`; the flags word split as
     `mhp_formats.fu.stage.TriFlags` names it."""
 
     surface: int
@@ -516,11 +515,11 @@ class Triangle(NamedTuple):
     """Footstep/effect class; 9 or 10 on a near-vertical triangle is a climbable wall."""
     exclude: int
     """Query mask: a query sharing a bit skips the triangle."""
-    v0: tuple[float, float, float]
-    v1: tuple[float, float, float]
-    v2: tuple[float, float, float]
+    first_vertex: tuple[float, float, float]
+    second_vertex: tuple[float, float, float]
+    third_vertex: tuple[float, float, float]
     normal: tuple[float, float, float]
-    d: float
+    plane_offset: float
     address: int
 
 

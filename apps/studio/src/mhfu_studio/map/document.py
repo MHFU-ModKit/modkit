@@ -31,14 +31,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import tomli_w
-from mhfu import points as P
+from mhfu import points
 from mhfu.files import Extracted
 from mhfu.points import Point
 from mhfu.stage import stage_title
 
 from mhfu_studio.shell.findings import Finding
 from mhfu_studio.stage import collision, mesh, textures
-from mhfu_studio.stage import ops as O
+from mhfu_studio.stage import ops as stage_ops
 from mhfu_studio.stage.file import StageFile
 
 if TYPE_CHECKING:
@@ -75,7 +75,7 @@ def check_file(path: Path) -> MapDocument:
     errors = [
         str(finding)
         for stage in doc.stages
-        for finding in O.check(stage.ops, base_dir=doc.directory, where=stage.label)
+        for finding in stage_ops.check(stage.ops, base_dir=doc.directory, where=stage.label)
         if finding.level == "error"
     ]
     if errors:
@@ -174,7 +174,7 @@ class MapDocument:
             existing_point for existing_point in self.points if existing_point.name != replacing
         ]
         if any(existing_point.name == point.name for existing_point in others):
-            raise P.PointError(f"a point is already named {point.name}")
+            raise points.PointError(f"a point is already named {point.name}")
         found_index = next(
             (
                 index
@@ -246,13 +246,13 @@ class MapDocument:
                         f"{manifest_path}: st{number:03d} names {ops_path}, which does not exist"
                     )
                 try:
-                    lists[file] = O.load(ops_path)
+                    lists[file] = stage_ops.load(ops_path)
                 except ValueError as error:
                     raise DocumentError(str(error)) from None
             doc.stages.append(StageEntry(number, file, lists[file]))
         try:
-            doc.points = P.parse(data.get("point", []))
-        except P.PointError as error:
+            doc.points = points.parse(data.get("point", []))
+        except points.PointError as error:
             raise DocumentError(f"{manifest_path}: {error}") from None
         doc._saved = doc._state()
         return doc
@@ -292,7 +292,7 @@ class MapDocument:
         if stages := [{"number": entry.number, "ops": entry.ops_file} for entry in self.kept()]:
             out["stage"] = stages
         if self.points:
-            out["point"] = P.dump(self.points)
+            out["point"] = points.dump(self.points)
         return out
 
     def _lists(self) -> dict[str, list[EditOperation]]:
@@ -373,7 +373,7 @@ class MapDocument:
                             "error", "no-stage", str(error), area, (entry.number, None), fix=fix
                         )
                     )
-            out += O.check(entry.ops, base_dir=self.directory, stage=stage_file, where=area)
+            out += stage_ops.check(entry.ops, base_dir=self.directory, stage=stage_file, where=area)
         return out
 
     def export(self, out_dir: Path) -> dict[str, Any]:
@@ -401,7 +401,7 @@ class MapDocument:
                     "applied": stage_edit.applied,
                     "size": len(stage_edit.data),
                 }
-            if any(O.touches_collision(operation) for operation in entry.ops):
+            if any(stage_ops.touches_collision(operation) for operation in entry.ops):
                 plan = collision.serialise(collision.plan(stage_file, entry.ops, base))
                 name = f"{entry.label}_collision.json"
                 (out_dir / name).write_text(json.dumps(plan, indent=1), encoding="utf-8")
@@ -412,7 +412,7 @@ class MapDocument:
                     "added": len(plan["added"]),
                     "cells": cells,
                 }
-            if any(O.touches_textures(operation) for operation in entry.ops):
+            if any(stage_ops.touches_textures(operation) for operation in entry.ops):
                 bank = textures.build(stage_file, entry.ops, base)
                 name = f"{entry.label}_sub1.bin"
                 (out_dir / name).write_bytes(bank.data)

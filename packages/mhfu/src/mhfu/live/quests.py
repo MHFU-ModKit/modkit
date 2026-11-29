@@ -20,7 +20,7 @@ from typing import Literal
 
 from ppsspp_debug import Button
 
-from .. import addresses as a
+from .. import addresses
 from ..structs import Screen
 from . import dialog, hall, village
 from .menus import QUEST_RANK_MENU
@@ -30,7 +30,7 @@ Board = Literal["elder", "hall"]
 Log = Callable[[str], None]
 
 RANKS = QUEST_RANK_MENU.rows
-QUEST_LIST = frozenset({a.SCENE_QUEST_LIST, a.SCENE_QUEST_LIST_ALT})
+QUEST_LIST = frozenset({addresses.SCENE_QUEST_LIST, addresses.SCENE_QUEST_LIST_ALT})
 ADVANCE_PRESSES = 40  # a first visit to a hall counter talks for 24 pages before its board
 ADVANCE_WINDOW = 0.9
 RANK_PRESSES = 12  # a locked rank ignores cross, leaving the rank menu up through these
@@ -134,7 +134,7 @@ def open_board(
         elif village.talk_to(session, village.ELDER) is None:
             continue
         try:
-            advance_until(session, {a.SCENE_QUEST_RANK}, "the quest-rank menu")
+            advance_until(session, {addresses.SCENE_QUEST_RANK}, "the quest-rank menu")
         except TimeoutError:
             line = session.game.text()
             if board == "hall" and line == ended:
@@ -145,7 +145,7 @@ def open_board(
         try:
             advance_until(session, QUEST_LIST, "the quest list", attempts=RANK_PRESSES)
         except TimeoutError:
-            if session.game.scene == a.SCENE_QUEST_RANK:
+            if session.game.scene == addresses.SCENE_QUEST_RANK:
                 raise LockedRankError(
                     f"rank {RANKS[want]} ignores cross; locked on this save"
                 ) from None

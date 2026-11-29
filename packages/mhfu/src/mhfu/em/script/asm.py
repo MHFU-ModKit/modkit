@@ -124,14 +124,14 @@ class _Routine:
                 self.block(node)
 
     def insn(self, insn: ir.Insn) -> None:
-        opcode = insn.op
+        opcode = insn.opcode
         if opcode.coded:
             raise AssembleError(f"{opcode.name} opens a block, which a Block holds")
         raw = bytes([opcode.code]) + _bytes(opcode.name, opcode.plain_layout(insn.args), insn.args)
         self.emit(raw, insn.pc, insn.id)
 
     def block(self, block: ir.Block) -> None:
-        opcode, shape = block.op, block.op.shape
+        opcode, shape = block.opcode, block.opcode.shape
         if not opcode.coded:
             raise AssembleError(f"{opcode.name} is a plain instruction, not a block")
         count = derived_count(shape, [arm.sub for arm in block.arms])
@@ -211,9 +211,9 @@ def _layout(program: ir.Program, pieces: list[_Piece]) -> tuple[list[int], int]:
     """The offset of each item and the size of the whole: a native item stays where it was if
     it fits up to the next native item; the others follow the native region."""
     native = sorted(
-        (item.va - program.base, item_index)
+        (item.address - program.base, item_index)
         for item_index, item in enumerate(program.items)
-        if item.va is not None
+        if item.address is not None
     )
     limit = program.end - program.base if program.end else None
     where: dict[int, int] = {}
@@ -232,7 +232,7 @@ def _layout(program: ir.Program, pieces: list[_Piece]) -> tuple[list[int], int]:
         (where[item_index] + len(pieces[item_index].data) for item_index in where), default=0
     )
     grown = [item_index for item_index in moved if isinstance(program.items[item_index], ir.Header)]
-    new = [item_index for item_index, item in enumerate(program.items) if item.va is None]
+    new = [item_index for item_index, item in enumerate(program.items) if item.address is None]
     for item_index in sorted({*moved, *new} - set(grown)) + grown:
         end = -(-end // _ALIGN) * _ALIGN
         where[item_index] = end
@@ -277,8 +277,8 @@ def assemble(program: ir.Program, base: int | None = None) -> Image:
                 4, "little"
             )
             img.relocs.append(off + piece_offset)
-        if isinstance(item, ir.Header) and item.va is not None:
-            img.headers[item.va] = off
+        if isinstance(item, ir.Header) and item.address is not None:
+            img.headers[item.address] = off
         for pc, piece_offset in piece.starts:
             starts[pc] = off + piece_offset
         for pc, piece_offset in piece.ends:

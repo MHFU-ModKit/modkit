@@ -551,7 +551,7 @@ def test_graph_makes_the_same_module():
 def test_rules_follow_the_canvas():
     port_manifest = _manifest_with()
     assert [rule.play for rule in behaviour.compile(port_manifest)] == ["stamp", "lunge"]
-    port_manifest.behaviour.blocks["b1"].at = (0.0, 9999.0)
+    port_manifest.behaviour.blocks["b1"].position = (0.0, 9999.0)
     text = moves.lua(port_manifest, LAYOUT, {6})
     assert _body(text)[-2].startswith('{ play = "lunge"')
     assert _body(text)[-1].startswith('{ play = "stamp"')
@@ -695,7 +695,7 @@ def test_mode_is_a_pairs():
 def test_zinogre(data):
     port_manifest = manifest.load(PORTS / "zinogre.toml")
     built = build.build(port_manifest, data)
-    text = moves.lua(port_manifest, built.layout, moves.records(data.fu, 75), built.tip)
+    text = moves.lua(port_manifest, built.layout, moves.records(data.mhfu, 75), built.tip)
     assert "  tip = { { 46, 42 }, { 47, 42 }, { 48, 43 }, { 49, 44 }, { 50, 45 } },\n" in text
     own = {
         name: moves.entry(port_manifest, name, built.layout)
@@ -718,7 +718,7 @@ def test_zinogre(data):
         "topple_right_3": 107,
         "charge_up": 18,
     }
-    assert built.layout.frames[46] == 228 and 6 in moves.records(data.fu, 75)
+    assert built.layout.frames[46] == 228 and 6 in moves.records(data.mhfu, 75)
     assert f'curve = "{built.layout.turns[46].lua()}"' in text
     slots_by_name = moves.slots(port_manifest)
     assert sorted(slots_by_name.values()) == list(range(len(own))) and slots_by_name["stamp"] == 6

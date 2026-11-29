@@ -24,7 +24,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.em.script import Shape, asm, edit, graph, inject, ir
 from mhfu.em.script.build import Built
 from mhfu.em.script.inject import Container
@@ -60,7 +60,7 @@ NOT_FOLLOWING = "follow a running monster first"
 NO_LIFT = "the game's own script is not at hand to count against"
 BLOCK_END = "at the end of this block"
 DOT = "·"
-PUSH_AREA = range(int(a.SCRIPT_PUSH), int(a.SCRIPT_PUSH) + inject.PUSH_SIZE)
+PUSH_AREA = range(int(addresses.SCRIPT_PUSH), int(addresses.SCRIPT_PUSH) + inject.PUSH_SIZE)
 """Where a pushed container sits."""
 
 Native = Callable[[int], int | None]
@@ -156,7 +156,7 @@ def row_at(view: BrainView, address: int | None) -> tuple[int, str] | None:
     (which has no line: it answers with its opener); None when the view has nothing there."""
     if address is None:
         return None
-    if (row := view.at.get(address)) is not None:
+    if (row := view.rows_by_address.get(address)) is not None:
         return row, ""
     if (row := view.closes.get(address)) is not None:
         return row, BLOCK_END
@@ -212,7 +212,7 @@ class Layout:
         self.size = len(image.data)
         self.items = image.items
         row_of = view.row_of
-        self.at = {
+        self.rows_by_offset = {
             off: row_of[node_id]
             for off, node_id in edit.ids_by_offset(image).items()
             if node_id in row_of
@@ -228,7 +228,7 @@ class Layout:
 
     def find(self, off: int) -> Spot | None:
         """The place at image offset `off`."""
-        if (row := self.at.get(off)) is not None:
+        if (row := self.rows_by_offset.get(off)) is not None:
             return Spot(row, "", self.ends.get(off))
         if (row := self.closes.get(off)) is not None:
             return Spot(row, BLOCK_END, self.ends.get(off))
@@ -266,7 +266,8 @@ def spot_marks(view: BrainView, state: ScriptState, find: Find) -> tuple[int | N
         words = ", ".join(context_words(context_kind) for context_kind in contexts)
         out.setdefault(row, []).append(Mark(PARKED, f"parked in {words}"))
     ordered = {
-        row: tuple(sorted(marks, key=lambda m: KINDS.index(m.kind))) for row, marks in out.items()
+        row: tuple(sorted(marks, key=lambda mark: KINDS.index(mark.kind)))
+        for row, marks in out.items()
     }
     return (None if here is None else here.row), ordered
 
@@ -284,7 +285,7 @@ class Follow:
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
-        self.on = False
+        self.enabled = False
         self.paused = False
         self.status = ""
         self.marks: Marks = {}
@@ -302,7 +303,7 @@ class Follow:
         self._layout: tuple[BrainView, asm.Image, Layout] | None = None
 
     def set(self, enabled: bool) -> None:
-        self.on = enabled
+        self.enabled = enabled
         self.reset()
 
     def reset(self) -> None:
@@ -311,7 +312,7 @@ class Follow:
         self.marks, self.header, self.next_row, self.next_node = {}, None, None, None
         self.target, self._held, self._layout = None, None, None
         self.seen.clear()
-        self.status = READING if self.on else ""
+        self.status = READING if self.enabled else ""
         self._asked = self._lost = float("-inf")
 
     def hold(self, enabled: bool) -> None:
@@ -335,7 +336,7 @@ class Follow:
         """Takes a finished read, and asks for the next when `PERIOD` has passed (`ask` runs it
         on a worker, told the species row and the container read last). `built` is the build the
         view shows, when it shows an edited one. True when what the tab shows changed."""
-        if not self.on or view is None or self.paused:
+        if not self.enabled or view is None or self.paused:
             return False
         before = self._shown()
         if self._job is not None and not self._job.done():
@@ -362,7 +363,7 @@ class Follow:
         """Marks `view` from what was read last, for a view, header or build that came after the
         read. True when what the tab shows changed."""
         before = self._shown()
-        if self.on and view is not None:
+        if self.enabled and view is not None:
             self._place(view, heads, built)
         return before != self._shown()
 
@@ -419,10 +420,11 @@ class Follow:
         who: str,
     ) -> None:
         """A view of the game's own script: the monster's, or a container's mapped back to it."""
-        native: Native = (lambda pc: pc) if box is None else box.native
+        native: Native = (lambda position: position) if box is None else box.native
         header = native(state.header)
         want = next(
-            (head.header for head in heads if head.va is not None and head.va == header), None
+            (head.header for head in heads if head.address is not None and head.address == header),
+            None,
         )
         why = NOT_SHOWN if box is None else PUSHED
         if box is not None:
@@ -454,7 +456,9 @@ class Follow:
         if built.id is None or built.image is None:
             self.target = Target(entity, OTHER, None, None)
             self.status = f"{who} {DOT} {NOT_BUILT}"
-        elif box is None and any(head.va is not None and head.va == state.header for head in heads):
+        elif box is None and any(
+            head.address is not None and head.address == state.header for head in heads
+        ):
             self.target = Target(entity, NATIVE, None, None)
             self.status = f"{who} {DOT} " + (replaced("the game's own script") if pushed else OWN)
         elif box is None:
@@ -490,7 +494,11 @@ class Follow:
         if view.header == want:
             load = box.load
             self.next_row, self.marks = spot_marks(
-                view, state, lambda pc: lay.find(pc - load) if 0 <= pc - load < lay.size else None
+                view,
+                state,
+                lambda position: (
+                    lay.find(position - load) if 0 <= position - load < lay.size else None
+                ),
             )
             if self.next_row is None:
                 self.status += f" {DOT} {NOT_SHOWN}"
@@ -629,7 +637,11 @@ def _taken(program: ir.Program, hits: Counter[str]) -> dict[str, int]:
             ]
             counts = [hits[first[0]] if first else None for first in firsts]
             empty = [position for position, count in enumerate(counts) if count is None]
-            if len(empty) == 1 and block.op.shape in (Shape.IF, Shape.SWITCH, Shape.RANDOM):
+            if len(empty) == 1 and block.opcode.shape in (
+                Shape.IF_ELSE,
+                Shape.SWITCH,
+                Shape.RANDOM,
+            ):
                 rest = hits[bid] - sum(count for count in counts if count is not None)
                 counts[empty[0]] = max(rest, 0)
             out |= {

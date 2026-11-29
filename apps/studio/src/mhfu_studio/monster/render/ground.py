@@ -72,7 +72,7 @@ def nice_cell(radius: float) -> float:
         return 1.0
     raw = radius / 5.0
     mag = 10.0 ** np.floor(np.log10(raw))
-    return float(mag * min((1, 2, 5, 10), key=lambda m: abs(raw / mag - m)))
+    return float(mag * min((1, 2, 5, 10), key=lambda mantissa: abs(raw / mag - mantissa)))
 
 
 class Ground:

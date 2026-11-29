@@ -43,7 +43,7 @@ class Donor:
     """Its TMH as stored; None keeps the host's."""
     clips: dict[int, Clip]
     """Its moveset by MHP3rd id (`motion.clip_id`)."""
-    em: int | None
+    species: int | None
     """Its species, which picks the record map; None builds unmapped."""
 
 
@@ -77,7 +77,7 @@ class Summary:
     mode: Mode
     skin: Skin
     """The skin built, after the upgrade and the fallbacks."""
-    em: int | None
+    species: int | None
     lead_pad: int
     streams: tuple[int, ...]
     groups: int
@@ -93,7 +93,7 @@ class Summary:
 
     def text(self) -> str:
         species_text = (
-            f"em {self.em}" if self.em is not None else "unmapped (default record offset)"
+            f"em {self.species}" if self.species is not None else "unmapped (default record offset)"
         )
         return "\n".join(
             (
@@ -142,13 +142,13 @@ def donor(port_manifest: Manifest, data: Data) -> Donor:
         skeleton=skeleton,
         textures=next((entry for entry in entries if Tmh.sniff(entry)), None),
         clips=motion.moveset(data.p3rd.read(port_manifest.source.anim)),
-        em=em_of(port_manifest),
+        species=em_of(port_manifest),
     )
 
 
 def host(port_manifest: Manifest, data: Data) -> Host:
     """The host species' model PAC."""
-    pac = Pac.from_bytes(data.fu.read(port_manifest.port.host_frame))
+    pac = Pac.from_bytes(data.mhfu.read(port_manifest.port.host_frame))
     entry = pac.entries
     return Host(
         pac=pac,
@@ -166,7 +166,7 @@ def record_map(donor_source: Donor, build_spec: Build) -> dict[int, int]:
     species' table rows."""
     return records.for_moveset(
         donor_source.clips.values(),
-        donor_source.em,
+        donor_source.species,
         len(donor_source.skeleton.bones),
         build_spec.bone_offset,
         build_spec.skip_bones,
@@ -231,7 +231,9 @@ def skin(
             parts, host_source.model, bind.rig.parents, dead=bind.dead
         ), "transfer"
     rig = bind.rig
-    out = skins.auto(parts, rig.bind, rig.parents, exclude=bind.dead, nb=build_spec.nb)
+    out = skins.auto(
+        parts, rig.bind, rig.parents, exclude=bind.dead, blend_count=build_spec.blend_count
+    )
     skins.weld(out, rig.bind)
     return out, "auto"
 
@@ -338,7 +340,7 @@ def build(port_manifest: Manifest, data: Data) -> Built:
     summary = Summary(
         mode=bind.mode,
         skin=skin_used,
-        em=donor_source.em,
+        species=donor_source.species,
         lead_pad=bind.rig.lead_pad,
         streams=tuple(bind.rig.streams),
         groups=len(kept),

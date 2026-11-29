@@ -50,7 +50,7 @@ BASE, CALL, WALK = 0, 1, 2
 
 class Kind(Enum):
     PLAIN = "plain"
-    IF = "if"
+    IF_ELSE = "if"
     """The true branch is the body between the opener and the first marker; the else follows."""
     SWITCH = "switch"
     RANDOM = "random"
@@ -111,7 +111,7 @@ class P3Op:
         if sub == CASE:
             return "branch" if self.kind is Kind.RANDOM else "case"
         if sub == ELSE:
-            return "else" if self.kind is Kind.IF else "default"
+            return "else" if self.kind is Kind.IF_ELSE else "default"
         return "break" if sub == BREAK else f"m{sub}"
 
     def mnemonic(self, sub: int | None = None) -> str:
@@ -139,7 +139,7 @@ def _block(
 
 
 def _conditional(code: int, name: str, args: str = "", *, doc: str) -> P3Op:
-    return _block(code, name, Kind.IF, args, doc=doc)
+    return _block(code, name, Kind.IF_ELSE, args, doc=doc)
 
 
 def _switch(code: int, name: str, args: str = "", *, case: str = "case", doc: str) -> P3Op:

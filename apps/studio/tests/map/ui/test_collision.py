@@ -50,7 +50,7 @@ def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.Mo
 
 
 def test_shows(panel: CollisionPanel, workspace: MapWorkspace) -> None:
-    assert workspace.vp is not None and workspace.vp.collision is not None
+    assert workspace.viewport is not None and workspace.viewport.collision is not None
     assert kit.missing_tips(panel) == []
     assert sorted(panel.chunk_checks) == [0, 1] and "4 triangles" in panel.chunk_checks[1].text()
     assert "grid of 5 x 5 cells" in panel.chunk_checks[1].toolTip()
@@ -72,20 +72,21 @@ def test_shows(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     panel.chunk_checks[0].setChecked(False)
     panel.fill.slider.setValue(1000)
     assert (
-        not workspace.vp.collision.show_class["floor"] and not workspace.vp.collision.show_chunk[0]
+        not workspace.viewport.collision.show_class["floor"]
+        and not workspace.viewport.collision.show_chunk[0]
     )
-    assert workspace.vp.collision.fill_alpha == 1.0
-    xray, edges = workspace.vp.collision_xray, workspace.vp.collision_edges
+    assert workspace.viewport.collision.fill_alpha == 1.0
+    xray, edges = workspace.viewport.collision_xray, workspace.viewport.collision_edges
     panel.xray.click()
     panel.edge_on.click()
-    assert workspace.vp.collision_xray != xray and workspace.vp.collision_edges != edges
+    assert workspace.viewport.collision_xray != xray and workspace.viewport.collision_edges != edges
 
 
 def test_climbable(panel: CollisionPanel, workspace: MapWorkspace) -> None:
-    assert workspace.vp is not None
-    target = workspace.vp.camera.target.copy()
+    assert workspace.viewport is not None
+    target = workspace.viewport.camera.target.copy()
     press(panel, "Frame them")
-    assert (workspace.vp.camera.target != target).any()
+    assert (workspace.viewport.camera.target != target).any()
     press(panel, "Select them")
     assert workspace.tools.kind == COLLISION and workspace.col_sel.tris == [(0, 0)]
 

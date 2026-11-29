@@ -65,9 +65,9 @@ def describe(texture: TextureImage) -> str:
 
 
 class TexturesPanel(kit.Panel):
-    def __init__(self, ws: MapWorkspace, studio: Studio) -> None:
+    def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__(scroll=False)
-        self.ws, self.studio = ws, studio
+        self.workspace, self.studio = workspace, studio
         self.rgb = (128, 128, 128)
         self._worn: tuple[object, dict[int, list[str]]] | None = None
         self._iconed: tuple[object, int] | None = None
@@ -93,7 +93,9 @@ class TexturesPanel(kit.Panel):
             "Keep palette",
             tip="Draws the new picture with the slot's own colours (its palette) instead of"
             " making new ones: same colours, new arrangement. Off, the picture brings its own.",
-            on=lambda on: studio.act("keep palette", lambda: setattr(ws, "tex_keep", on))(),
+            on=lambda checked: studio.act(
+                "keep palette", lambda: setattr(workspace, "tex_keep", checked)
+            )(),
         )
         self.from_stage = kit.integer(
             tip="The area, by its stNNN number, to take a slot from. The Assets panel shows the"
@@ -116,7 +118,7 @@ class TexturesPanel(kit.Panel):
             *ZOOM,
             tip="How big the thumbnails are",
             decimals=0,
-            on=lambda _v: self._icons(force=True),
+            on=lambda _: self._icons(force=True),
         )
         for box in (self.from_stage, self.from_slot):
             box.setMinimumWidth(SPIN)
@@ -171,11 +173,13 @@ class TexturesPanel(kit.Panel):
 
     def _pick(self, slot: object) -> None:
         if isinstance(slot, int):
-            self.studio.act(f"pick slot {slot}", lambda: setattr(self.ws, "tex_target", slot))()
+            self.studio.act(
+                f"pick slot {slot}", lambda: setattr(self.workspace, "tex_target", slot)
+            )()
 
     def png(self, source: Path) -> None:
         """Copies a PNG into the document's assets/ and spends the target slot on it."""
-        workspace, sess = self.ws, self.ws.session
+        workspace, sess = self.workspace, self.workspace.session
         if sess is None:
             return
         if sess.base_dir is None:
@@ -195,13 +199,13 @@ class TexturesPanel(kit.Panel):
 
     def _png(self) -> None:
         got, _ = QFileDialog.getOpenFileName(
-            self, f"A PNG for slot {self.ws.tex_target}", "", "PNG images (*.png)"
+            self, f"A PNG for slot {self.workspace.tex_target}", "", "PNG images (*.png)"
         )
         if got:
             self.studio.act("import picture", lambda: self.png(Path(got)))()
 
     def copy_slot(self) -> None:
-        workspace, sess = self.ws, self.ws.session
+        workspace, sess = self.workspace, self.workspace.session
         if sess is not None:
             source = (self.from_stage.value(), self.from_slot.value())
             keep = workspace.tex_keep
@@ -214,7 +218,7 @@ class TexturesPanel(kit.Panel):
             )
 
     def fill(self, rgb: tuple[int, int, int]) -> None:
-        workspace, sess = self.ws, self.ws.session
+        workspace, sess = self.workspace, self.workspace.session
         if sess is not None:
             self.rgb = rgb
             workspace.perform("texture", sess.import_texture, workspace.tex_target, rgb=list(rgb))
@@ -224,7 +228,7 @@ class TexturesPanel(kit.Panel):
         got = QColorDialog.getColor(
             theme.color((red / 255, green / 255, blue / 255, 1.0)),
             self,
-            f"A flat colour for slot {self.ws.tex_target}",
+            f"A flat colour for slot {self.workspace.tex_target}",
         )
         if got.isValid():
             rgb = (got.red(), got.green(), got.blue())
@@ -233,7 +237,7 @@ class TexturesPanel(kit.Panel):
     # ---- sync ------------------------------------------------------------------------- #
 
     def sync(self) -> None:
-        workspace = self.ws
+        workspace = self.workspace
         if not self.gate.check(workspace):
             return
         scene, sess = workspace.scene, workspace.session
@@ -283,7 +287,7 @@ class TexturesPanel(kit.Panel):
 
     def _icons(self, *, force: bool = False) -> None:
         """Thumbnails for the grid, made again only when the pixels or the size change."""
-        scene = self.ws.scene
+        scene = self.workspace.scene
         if scene is None:
             return
         side = round(self.zoom.value())

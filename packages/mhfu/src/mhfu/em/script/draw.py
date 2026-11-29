@@ -60,10 +60,10 @@ def nested(nodes: Sequence[Node], sees: range | None = None) -> dict[int, range]
     for index, node in enumerate(nodes):
         if not isinstance(node, Block):
             continue
-        mine = sees if index == 0 and node.op.name == "random" else None
+        mine = sees if index == 0 and node.opcode.name == "random" else None
         if mine is not None:
             out[id(node)] = mine
-        arm_weights = weights(node) if node.op.name == "random" else None
+        arm_weights = weights(node) if node.opcode.name == "random" else None
         within = mine or range(DRAW)
         got = (
             spans(arm_weights, within.start, within.stop)

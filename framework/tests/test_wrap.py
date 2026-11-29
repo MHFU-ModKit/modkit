@@ -37,7 +37,7 @@ class Wrap(ctypes.Structure):
         ("post", ctypes.c_void_p),
         ("pc", ctypes.c_uint32),
         ("tail", ctypes.c_uint32 * 2),
-        ("n_tail", ctypes.c_int),
+        ("tail_count", ctypes.c_int),
         ("resume", ctypes.c_uint32),
     ]
 
@@ -117,7 +117,7 @@ class Rig:
     """A caller at SITE, the wrapper at WRAPPER, and fake pre, callee and post helpers."""
 
     def __init__(self, machine_class: Mips, lib: ctypes.CDLL, spec: Wrap, site: list[int]) -> None:
-        self.m = machine = machine_class()
+        self.machine = machine = machine_class()
         self.seen: dict[str, dict[str, int]] = {}
         self.edits: dict[str, dict[str, int]] = {}
         machine.write(COMMON, emit_common(lib))
@@ -162,16 +162,16 @@ class Rig:
         return hook
 
     def run(self) -> dict[str, int]:
-        self.m.run(SITE, self.end)
-        return dumped(self.m, DUMP_RESUME)
+        self.machine.run(SITE, self.end)
+        return dumped(self.machine, DUMP_RESUME)
 
 
-def wrap(**kw: Any) -> Wrap:
+def wrap(**kwargs: Any) -> Wrap:
     spec = Wrap()
-    for name, value in kw.items():
+    for name, value in kwargs.items():
         if name == "tail":
             spec.tail[: len(value)] = value
-            spec.n_tail = len(value)
+            spec.tail_count = len(value)
         else:
             setattr(spec, name, value)
     return spec
@@ -200,7 +200,7 @@ def test_pre_sees_the_callers_registers(call_rig: Rig) -> None:
 def test_call_gets_every_register_and_the_edit(call_rig: Rig) -> None:
     call_rig.edits["pre"] = {"a1": 0x0A1ED17}
     call_rig.run()
-    at_call = dumped(call_rig.m, DUMP_CALL)
+    at_call = dumped(call_rig.machine, DUMP_CALL)
     want = call_rig.start | {"a1": 0x0A1ED17}
     names = KEPT + FPRS + ["fcsr"]
     assert {reg: at_call[reg] for reg in names} == {reg: want[reg] for reg in names}
@@ -230,7 +230,7 @@ def test_detour_runs_the_tail_and_resumes(detour_rig: Rig) -> None:
     assert {reg: back[reg] for reg in names} == {reg: want[reg] for reg in names}
     assert (back["sp"], back["ra"]) == (STACK, CALLER_RA)
     # the tail's store used the caller's sp
-    assert detour_rig.m.read(STACK)[0] == detour_rig.start["s0"]
+    assert detour_rig.machine.read(STACK)[0] == detour_rig.start["s0"]
 
 
 def test_no_conditional_branches(call_rig: Rig, detour_rig: Rig, lib: ctypes.CDLL) -> None:

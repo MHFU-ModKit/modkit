@@ -10,9 +10,9 @@ from mhp_formats.psp.vtype import BITS8, BITS16, FLOAT, NONE, VertexType
 STRIP, LIST, FAN = Prim.TRIANGLE_STRIP, Prim.TRIANGLES, Prim.TRIANGLE_FAN
 
 
-def _vtype(index=NONE, **kw):
+def _vtype(index=NONE, **kwargs):
     return Command(
-        Opcode.VTYPE, VertexType(texture=BITS16, position=BITS16, index=index, **kw).to_word()
+        Opcode.VTYPE, VertexType(texture=BITS16, position=BITS16, index=index, **kwargs).to_word()
     )
 
 

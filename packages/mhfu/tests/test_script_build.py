@@ -5,7 +5,7 @@
 import struct
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.em import script
 from mhfu.em.intel import SpeciesIntel
 from mhfu.em.script import asm, brainfile, build, edit, ir, lift, parse, stick
@@ -15,7 +15,7 @@ from mhfu.em.script.inject import Head
 from mhfu.files import EM_SPECIES
 
 ROW = 0x2A
-N = int(a.AI_OVERLAY) + 0x1000  # the synthetic native region
+N = int(addresses.AI_OVERLAY) + 0x1000  # the synthetic native region
 
 
 def u32s(*words):
@@ -271,7 +271,7 @@ def first_enter(lifted):
     return next(
         node
         for node in ir.walk(lifted.routines()[0].body)
-        if isinstance(node, ir.Insn) and node.op.name == "enter"
+        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
     )
 
 
@@ -281,12 +281,14 @@ def edited_75(lifted):
     body = lifted.routines()[0].body
     set_args(edit_set, lifted, first_enter(lifted).id, sub=2)
     pick = next(
-        node for node in ir.walk(body) if isinstance(node, ir.Block) and node.op.name == "random"
+        node
+        for node in ir.walk(body)
+        if isinstance(node, ir.Block) and node.opcode.name == "random"
     )
     set_args(edit_set, lifted, pick.arms[0].id, weight=pick.arms[3].args["weight"])
     set_args(edit_set, lifted, pick.arms[3].id, weight=pick.arms[0].args["weight"])
     gate = next(
-        node for node in body if isinstance(node, ir.Block) and node.op.name == "if_counter"
+        node for node in body if isinstance(node, ir.Block) and node.opcode.name == "if_counter"
     )
     edit_set.inserts["u1"] = Insert(
         Anchor("before", gate.id), parse.nodes("if_enraged\n  enter 3 0 0\n")
@@ -313,7 +315,7 @@ def test_weights_that_break_the_total_leave_no_container(game, lifts):
     pick = next(
         node
         for node in ir.walk(lifted.routines()[0].body)
-        if isinstance(node, ir.Block) and node.op.name == "random"
+        if isinstance(node, ir.Block) and node.opcode.name == "random"
     )
     set_args(edit_set, lifted, pick.arms[0].id, weight=pick.arms[0].args["weight"] + 1)
     brain_file = brainfile.new(75)

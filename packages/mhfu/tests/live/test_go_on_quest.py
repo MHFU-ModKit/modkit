@@ -11,26 +11,26 @@ def run(monkeypatch, fake):
     calls = []
     launched = []
 
-    def launch(launcher, **kw):
-        launched.append((launcher, kw))
+    def launch(launcher, **kwargs):
+        launched.append((launcher, kwargs))
         return Session.attach(fake.port, timeout=5)
 
     card = quests.Card(
         3, "Hunt the Velocidrome", "Hunt a Velocidrome", "", "", ("Velocidrome",), ""
     )
     monkeypatch.setattr(Session, "launch", launch)
-    monkeypatch.setattr(boot, "to_village", lambda s, language: calls.append(("village", language)))
-    monkeypatch.setattr(hall, "in_hall", lambda s: False)
-    monkeypatch.setattr(hall, "enter", lambda s: calls.append(("enter hall",)) or True)
+    monkeypatch.setattr(boot, "to_village", lambda _, language: calls.append(("village", language)))
+    monkeypatch.setattr(hall, "in_hall", lambda _: False)
+    monkeypatch.setattr(hall, "enter", lambda _: calls.append(("enter hall",)) or True)
     monkeypatch.setattr(
-        quests, "open_board", lambda s, rank, **kw: calls.append(("board", rank, kw))
+        quests, "open_board", lambda _, rank, **kwargs: calls.append(("board", rank, kwargs))
     )
-    monkeypatch.setattr(quests, "list_quests", lambda s: [card])
+    monkeypatch.setattr(quests, "list_quests", lambda _: [card])
 
-    def take(live_session, rank, name, **kw):
-        kw.pop("log")
-        calls.append(("take", rank, name, kw))
-        return quests.Taken(card, 98 if kw["leave"] else None)
+    def take(live_session, rank, name, **kwargs):
+        kwargs.pop("log")
+        calls.append(("take", rank, name, kwargs))
+        return quests.Taken(card, 98 if kwargs["leave"] else None)
 
     monkeypatch.setattr(quests, "take", take)
     for name in (
@@ -92,7 +92,7 @@ def test_refuses_before_booting(run, argv, capsys):
 
 
 def test_a_failure_is_one_line(run, monkeypatch, capsys):
-    def take(live_session, rank, name, **kw):
+    def take(live_session, rank, name, **kwargs):
         raise quests.NoContractError("no contract for 'velo' in 3 attempts")
 
     monkeypatch.setattr(quests, "take", take)

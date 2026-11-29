@@ -97,12 +97,12 @@ class Kind(Enum):
     CALL = "Call"
     JUMP = "Jump"
     END = "End"
-    IF = "If"
+    CONDITION = "If"
     SWITCH = "Switch"
     REPEAT = "Repeat"
     TARGET = "Target"
     VAR = "Variable"
-    OP = "Op"
+    OPERATION = "Op"
 
     @property
     def label(self) -> str:
@@ -181,7 +181,7 @@ class Entry:
     """The one-line form with `{operand}` and `{pair}` slots; the title and operands if empty."""
 
     @property
-    def op(self) -> Opcode:
+    def opcode(self) -> Opcode:
         return BY_NAME[self.name]
 
     def info(self, name: str) -> OperandInfo:
@@ -336,8 +336,8 @@ def _kind(opcode: Opcode) -> Kind:
         case Flow.NEXT:
             pass
     match opcode.shape:
-        case Shape.IF:
-            return Kind.IF
+        case Shape.IF_ELSE:
+            return Kind.CONDITION
         case Shape.SWITCH | Shape.BUCKET | Shape.ZONE:
             return Kind.SWITCH
         case Shape.REPEAT:
@@ -352,7 +352,7 @@ def _kind(opcode: Opcode) -> Kind:
         return Kind.VAR
     if opcode.name == "set_target" or opcode.name.startswith(("target_", "pick_target")):
         return Kind.TARGET
-    return Kind.OP
+    return Kind.OPERATION
 
 
 def _entry(
@@ -1120,15 +1120,15 @@ def entries(kind: Kind | None = None) -> tuple[Entry, ...]:
 
 
 def kind_of(node: Node | Opcode) -> Kind:
-    return entry(node if isinstance(node, Opcode) else node.op).kind
+    return entry(node if isinstance(node, Opcode) else node.opcode).kind
 
 
 def confidence(node: Node) -> Confidence:
-    if isinstance(node, Insn) and node.op.flow is Flow.END:
+    if isinstance(node, Insn) and node.opcode.flow is Flow.END:
         kind = node.args.get("kind")
         if isinstance(kind, int):
             return end_kind(kind).confidence
-    return entry(node.op).confidence
+    return entry(node.opcode).confidence
 
 
 # ---- values
@@ -1210,14 +1210,14 @@ def operands(
     """The operands of an instruction, or of a block's opener, with their values. `refs` are
     the routines the list operands lead to, by operand, where one header's lists are known."""
     if isinstance(node, Insn):
-        layout = layout_operands(node.op.plain_layout(node.args))
-        return _fields(node.op, layout, node.args, words, refs)
-    return _fields(node.op, node.op.opener, node.args, words, refs)
+        layout = layout_operands(node.opcode.plain_layout(node.args))
+        return _fields(node.opcode, layout, node.args, words, refs)
+    return _fields(node.opcode, node.opcode.opener, node.args, words, refs)
 
 
 def arm_operands(block: Block, arm: Arm, words: Words = NO_WORDS) -> tuple[Field, ...]:
     """The operands of an arm's marker: a case's value, a branch's weight."""
-    return _fields(block.op, layout_operands(block.op.layout(arm.sub)), arm.args, words)
+    return _fields(block.opcode, layout_operands(block.opcode.layout(arm.sub)), arm.args, words)
 
 
 def pair_text(main: int | str, sub: int | str, pairs: Pairs | None = None) -> str:
@@ -1232,7 +1232,7 @@ def pair_text(main: int | str, sub: int | str, pairs: Pairs | None = None) -> st
 
 def _where(node: Node, words: Words) -> str:
     """The map an area switch's cases are all in, `Map 3`; empty for any other node."""
-    if not isinstance(node, Block) or not entry(node.op).has("section"):
+    if not isinstance(node, Block) or not entry(node.opcode).has("section"):
         return ""
     return words.where(
         [section for arm in node.arms if isinstance(section := arm.args.get("section"), int)]
@@ -1241,7 +1241,7 @@ def _where(node: Node, words: Words) -> str:
 
 def summary(node: Node, words: Words = NO_WORDS, refs: Mapping[str, str] | None = None) -> str:
     """One line for the node with its values: `Within 500 units (flat)`, `Move (3, 27)`."""
-    catalogue_entry, rendered = entry(node.op), operands(node, words, refs)
+    catalogue_entry, rendered = entry(node.opcode), operands(node, words, refs)
     if not catalogue_entry.text:
         if where := _where(node, words):
             return f"{title(node)}: {where}"
@@ -1272,19 +1272,19 @@ def gloss(node: Node | Arm, words: Words = NO_WORDS, block: Block | None = None)
         if arm_index is None:
             return ""
         name = ports(block, words).arms[arm_index]
-        if block.op.shape is Shape.BUCKET:
+        if block.opcode.shape is Shape.BUCKET:
             return name
-        if block.op.shape is Shape.RANDOM:  # only a share the weight does not say
+        if block.opcode.shape is Shape.RANDOM:  # only a share the weight does not say
             weight = node.args.get("weight")
             return "" if name in ("otherwise", f"{weight}/{DRAW}") else name
         rendered = arm_operands(block, node, words)
         return name if any(rendered_operand.says for rendered_operand in rendered) else ""
-    if node.op.name == "enter":
+    if node.opcode.name == "enter":
         return ""
     if where := _where(node, words):
         return where
     rendered = operands(node, words)
-    if node.op.flow is Flow.END:
+    if node.opcode.flow is Flow.END:
         return " ".join(
             rendered_operand.text for rendered_operand in rendered if rendered_operand.says
         )
@@ -1303,7 +1303,7 @@ def shares(weights: Sequence[int]) -> tuple[int, ...]:
 
 def chance(block: Block) -> Chance | None:
     """A pick of two arms, one of them empty: the arm with a body and its share."""
-    if block.op.shape is not Shape.RANDOM or len(block.arms) != 2:
+    if block.opcode.shape is not Shape.RANDOM or len(block.arms) != 2:
         return None
     weights = draw.weights(block)
     full = [index for index, arm in enumerate(block.arms) if arm.body]
@@ -1314,13 +1314,13 @@ def chance(block: Block) -> Chance | None:
 
 def steps_draw(node: Node) -> bool:
     """Whether the node only steps the draw of the pick after it."""
-    return isinstance(node, Insn) and node.op.name in ("rng_step", "rng_step2")
+    return isinstance(node, Insn) and node.opcode.name in ("rng_step", "rng_step2")
 
 
 def title(node: Node) -> str:
     if isinstance(node, Block) and (odds := chance(node)):
         return f"Chance {odds.share}/{DRAW}"
-    return entry(node.op).title
+    return entry(node.opcode).title
 
 
 # ---- routines
@@ -1340,7 +1340,7 @@ def hint(routine: Routine, words: Words = NO_WORDS) -> str:
             (main_action, sub_action)
             for node in walk(routine.body)
             if isinstance(node, Insn)
-            and node.op.name == "enter"
+            and node.opcode.name == "enter"
             and isinstance(main_action := node.args.get("main"), int)
             and isinstance(sub_action := node.args.get("sub"), int)
         )
@@ -1351,19 +1351,21 @@ def hint(routine: Routine, words: Words = NO_WORDS) -> str:
         parts.append("plays " + ", ".join(pair_text(*move) for move in moves))
     elif moves:
         parts.append(f"plays {len(moves)} moves")
-    elif any(isinstance(node, Insn) and node.op.name == "walk" for node in walk(routine.body)):
+    elif any(isinstance(node, Insn) and node.opcode.name == "walk" for node in walk(routine.body)):
         parts.append("walks a route")
     return " \u00b7 ".join(parts) or summary(body[0], words)
 
 
 def _idle(node: Node) -> bool:
-    return isinstance(node, Insn) and (node.op.flow is Flow.END or node.op.name in ("nop", "nop2"))
+    return isinstance(node, Insn) and (
+        node.opcode.flow is Flow.END or node.opcode.name in ("nop", "nop2")
+    )
 
 
 def _decides(block: Block, words: Words) -> str:
     """What a block decides by, as a hint says it: `if Mode 2`, `picks 1 of 3`, `by map`."""
-    match block.op.shape:
-        case Shape.IF:
+    match block.opcode.shape:
+        case Shape.IF_ELSE:
             return f"if {summary(block, words)}"
         case Shape.RANDOM:
             return _lower(title(block)) if chance(block) else f"picks 1 of {len(block.arms)}"
@@ -1381,12 +1383,12 @@ def _lower(text: str) -> str:
 
 # ---- ports
 
-_MARKS = {Shape.IF: "then", Shape.REPEAT: "body"}
+_MARKS = {Shape.IF_ELSE: "then", Shape.REPEAT: "body"}
 
 
 def ports(block: Block, words: Words = NO_WORDS) -> Ports:
     """The names of a block's ports: its head, where it has one, and each arm."""
-    opcode, catalogue_entry = block.op, entry(block.op)
+    opcode, catalogue_entry = block.opcode, entry(block.opcode)
     weights = draw.weights(block)
     got = shares(weights) if weights else None
     odds = chance(block)
@@ -1407,7 +1409,7 @@ def ports(block: Block, words: Words = NO_WORDS) -> Ports:
                 name = words.bucket(index, index == len(block.arms) - 1)
             case Shape.ZONE:
                 name = f"relation {index + 1}"
-            case Shape.IF:
+            case Shape.IF_ELSE:
                 name = "else"
             case Shape.PLAIN | Shape.REPEAT:
                 name = "arm"
