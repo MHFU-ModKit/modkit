@@ -21,7 +21,6 @@ from modkit_ci.archive import write_zip
 from modkit_ci.lua_md import anchor, render
 from modkit_ci.registry import Module, Registry
 
-DECLARATION: Final = "mhfu.d.lua"
 SHIM_SOURCE: Final = "docs/vendor/iframe-worker-1.0.4.js"
 SHIM_PAGE: Final = "assets/iframe-worker.js"
 _LINK: Final = re.compile(r"\]\(([^)\s]+)")
@@ -142,7 +141,7 @@ def stage(root: Path, reg: Registry, docs: Path) -> Site:
     python: list[Any] = []
     for module in reg.modules:
         if "lua" in module.api and module.lua:
-            rel = f"reference/lua/{module.name}.md"
+            rel = lua_page(module)
             site.lua_pages[rel] = _lua_pages(root, module)
             (docs / rel).parent.mkdir(parents=True, exist_ok=True)
             (docs / rel).write_text(site.lua_pages[rel], encoding="utf-8")
@@ -186,23 +185,28 @@ def config(site: Site, docs_dir: str, site_dir: str) -> dict[str, Any]:
 
 
 def _declared(root: Path, module: Module) -> list[str]:
-    """Function names `mhfu.d.lua` registers, via the framework's own parser."""
-    for folder in module.lua:
-        decl = root / folder / DECLARATION
-        if not decl.is_file():
-            continue
-        names: list[str] = list(lua_tool.load().parse(decl.read_text(encoding="utf-8")).funcs)
-        return names
-    raise DocsError(f"{module.name}: no {DECLARATION} in {', '.join(module.lua)}")
+    """Function names the module's `*.d.lua` files register, via the framework's own parser."""
+    parse = lua_tool.load().parse
+    files = sorted(
+        path for folder in module.lua for path in (root / folder).glob(lua_tool.DECLARATION_GLOB)
+    )
+    if not files and module.name == lua_tool.FAMILY:
+        raise DocsError(f"{module.name}: no {lua_tool.DECLARATION_GLOB} in {', '.join(module.lua)}")
+    return [name for path in files for name in parse(path.read_text(encoding="utf-8")).funcs]
+
+
+def lua_page(module: Module) -> str:
+    """The docs-relative path of the module's Lua reference page."""
+    return f"reference/lua/{module.name}.md"
 
 
 def missing_lua(root: Path, reg: Registry, site: Site) -> list[str]:
-    """Declared Lua functions that no rendered page documents."""
-    text = "\n".join(site.lua_pages.values())
+    """Declared Lua functions that the declaring module's own page does not document."""
     out: list[str] = []
     for module in reg.modules:
         if "lua" not in module.api:
             continue
+        text = site.lua_pages.get(lua_page(module), "")
         for name in _declared(root, module):
             if f"{{ #{anchor('mhfu.' + name)} }}" not in text:
                 out.append(f"mhfu.{name}")

@@ -7,16 +7,18 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shutil
 import zipfile
 from pathlib import Path
 
 import pytest
-from modkit_ci import api_lua, docs, luals, registry
+from modkit_ci import api_lua, docs, lua_tool, luals, registry
 from modkit_ci.api_lua import Func, LuaApi
 
 EXTERNAL = re.compile(r"""<(?:script|link)\b[^>]*\b(?:src|href)=["'](?:https?:)?//[^"']+""")
 ALLOWED_EXTERNAL: frozenset[str] = frozenset()  # an entry needs a reason on its line
 REPO = Path(__file__).resolve().parents[3]
+FAMILY = Path(__file__).parent / "fixtures" / "family"
 DECL = "---Doc.\n---@return integer\nfunction mhfu.foo() end\n---Doc.\nmhfu.api_version = 1\n"
 
 
@@ -129,11 +131,11 @@ def test_missing_declaration_fails(
     tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tree / "framework/lua/meta/mhfu.d.lua").unlink()
-    with pytest.raises(docs.DocsError, match="no mhfu.d.lua"):
+    with pytest.raises(docs.DocsError, match=r"no \*.d.lua"):
         docs._declared(tree, registry.load(tree).get("framework"))
     monkeypatch.setattr(docs, "_zensical", lambda *_: pytest.fail("built anyway"))
     assert docs.build(tree, tmp_path / "out") == 1
-    assert "no mhfu.d.lua" in capsys.readouterr().out
+    assert "no *.d.lua" in capsys.readouterr().out
 
 
 def test_missing_lua_function(tree: Path, tmp_path: Path) -> None:
@@ -151,6 +153,61 @@ def test_build_fails_on_missing_function(
     monkeypatch.setattr(docs, "_zensical", lambda *_: pytest.fail("built anyway"))
     assert docs.build(tree, tmp_path / "out") == 1
     assert "mhfu.foo" in capsys.readouterr().out
+
+
+def _family_tree(tmp_path: Path) -> Path:
+    root = tmp_path / "family"
+    shutil.copytree(FAMILY, root)
+    return root
+
+
+def _fake_model(root: Path, dirs: list[str]) -> LuaApi:
+    """The model of the family's declaration files: name and file only."""
+    funcs = [
+        Func(f"mhfu.{name}", (), (), "d", (), path.relative_to(root).as_posix(), 1)
+        for directory in dirs
+        for path in sorted((root / directory).glob("*.d.lua"))
+        for name in lua_tool.load().parse(path.read_text(encoding="utf-8")).funcs
+    ]
+    return LuaApi(tuple(funcs), (), ())
+
+
+def test_family_declarations_are_read_per_module(tmp_path: Path) -> None:
+    root = _family_tree(tmp_path)
+    reg = registry.load(root)
+    assert docs._declared(root, reg.get("framework")) == ["core_ping", "core_move"]
+    assert docs._declared(root, reg.get("mod-a")) == ["a_one"]
+    assert docs._declared(root, reg.get("mod-b")) == ["b_one"]
+
+
+def test_family_gets_one_page_per_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_lua, "load", _fake_model)
+    root = _family_tree(tmp_path)
+    reg = registry.load(root)
+    site, out = _stage(root, tmp_path)
+    assert sorted(site.lua_pages) == [
+        f"reference/lua/{name}.md" for name in ("framework", "mod-a", "mod-b")
+    ]
+    assert all((out / page).is_file() for page in site.lua_pages)
+    assert docs.missing_lua(root, reg, site) == []
+
+
+def test_family_function_is_checked_on_its_own_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_lua, "load", _fake_model)
+    root = _family_tree(tmp_path)
+    reg = registry.load(root)
+    site, _ = _stage(root, tmp_path)
+    first_page, second_page = (
+        site.lua_pages["reference/lua/mod-a.md"],
+        site.lua_pages["reference/lua/mod-b.md"],
+    )
+    site.lua_pages["reference/lua/mod-a.md"] = first_page.replace("a_one", "x_one")
+    site.lua_pages["reference/lua/mod-b.md"] = (
+        second_page + first_page
+    )  # on another page it does not count
+    assert docs.missing_lua(root, reg, site) == ["mhfu.a_one"]
 
 
 def _fake_zensical(config_path: Path, cwd: Path) -> list[str]:
