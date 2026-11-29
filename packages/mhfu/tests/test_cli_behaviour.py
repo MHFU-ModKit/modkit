@@ -2,17 +2,16 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 from collections import defaultdict
-from pathlib import Path
 
 import pytest
-from mhfu import addresses, files
+from mhfu import addresses
 from mhfu.cli import main
 from mhfu.em.chain import Chain
 from mhfu.em.moveset import Moveset
-from mhfu.overlay import TEXT, Overlay
+from mhfu.overlay import TEXT
+from mhfu.testing import LOAD, em_files, overlay_image, run_command, write_game
 from modkit_testing import mips as asm
 
-LOAD = 0x0010_0000
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 EPILOGUE = asm.addiu("sp", "sp", 0x10)
 STATE = addresses.ENTITY.MAIN_STATE
@@ -77,8 +76,7 @@ class Layout:
 
     def overlay(self, name="em75.ovl"):
         text = struct.pack(f"<{len(self.text)}I", *self.text)
-        header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), len(self.data), 0, 0, 0)
-        return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + self.data)
+        return overlay_image(name, text, self.data)
 
 
 def moveset_layout():
@@ -186,16 +184,6 @@ def moveset_layout():
     )
 
 
-def game_dir(tmp_path: Path, **overlays: Overlay) -> str:
-    """An extracted-game directory holding the overlays (`em75=...`) it is given."""
-    folder = tmp_path / "data_files"
-    folder.mkdir()
-    for name, overlay in overlays.items():
-        file_id = files.em_overlay(int(name.removeprefix("em")))
-        (folder / f"file_{file_id:05d}.bin").write_bytes(overlay.file)
-    return str(tmp_path)
-
-
 @pytest.fixture(scope="module")
 def layout():
     return moveset_layout()
@@ -203,16 +191,11 @@ def layout():
 
 @pytest.fixture
 def data(tmp_path, layout):
-    return game_dir(tmp_path, em75=layout.overlay())
-
-
-def run(capsys, *argv):
-    code = main(list(argv))
-    return code, capsys.readouterr().out
+    return write_game(tmp_path, em_files(layout.overlay(), [75]))
 
 
 def test_moveset(capsys, data, layout):
-    code, out = run(capsys, "moveset", "75", "--data", data)
+    code, out, _ = run_command(capsys, "moveset", "75", "--data", data)
     lines = out.splitlines()
     assert code == 0 and lines[0] == "em75.ovl: action tick 0x00100040"
     at = layout.at
@@ -222,13 +205,15 @@ def test_moveset(capsys, data, layout):
     assert any(line.startswith("  (0,  1)") and "anim 11" in line for line in lines)
     assert any(line.startswith("  (0,  2)") and "anim -" in line for line in lines)
     assert any(line.startswith("  (1,  2)  inline at 0x") for line in lines)
-    only = run(capsys, "moveset", "75", "--main", "1", "--data", data)[1]
+    only = run_command(capsys, "moveset", "75", "--main", "1", "--data", data)[1]
     assert "main 0:" not in only and "(0," not in only and "(1,  1)" in only
 
 
 def test_moveset_without_a_tick(capsys, tmp_path):
     bare = Layout({"nothing": lambda at: function(asm.NOP)}).overlay()
-    code, out = run(capsys, "moveset", "75", "--data", game_dir(tmp_path, em75=bare))
+    code, out, _ = run_command(
+        capsys, "moveset", "75", "--data", write_game(tmp_path, em_files(bare, [75]))
+    )
     assert (code, out) == (1, "em75.ovl: no switch on the main state\n")
 
 
@@ -239,7 +224,7 @@ def test_species_without_an_overlay(command, capsys, data):
 
 
 def test_phases(capsys, data):
-    out = run(capsys, "phases", "75", "--data", data)[1]
+    out = run_command(capsys, "phases", "75", "--data", data)[1]
     rows = {
         line.split()[0] + line.split()[1]: line for line in out.splitlines() if "reached" in line
     }
@@ -247,12 +232,12 @@ def test_phases(capsys, data):
     assert "budget" in rows["(0,1)"] and "budget 1" in rows["(0,1)"]
     assert "cursor " in rows["(1,0)"] and "reached ?" in rows["(1,0)"]
     assert out.splitlines()[-1].strip() == "2 budget, 1 clip, 1 unknown, 1 cursor"
-    only = run(capsys, "phases", "75", "--main", "1", "--data", data)[1]
+    only = run_command(capsys, "phases", "75", "--main", "1", "--data", data)[1]
     assert "(0," not in only and only.splitlines()[-1].strip() == "1 cursor, 1 budget"
 
 
 def test_phases_budget_names_who_owns_it(capsys, data, layout):
-    out = run(capsys, "phases", "75", "--budget", "--data", data)[1]
+    out = run_command(capsys, "phases", "75", "--budget", "--data", data)[1]
     owners = [line.split("  ", 3)[-1] for line in out.splitlines()]
     assert owners == [
         f"0x{layout.at['h01']:08X}  phase 0 seeds [90]",
@@ -261,7 +246,7 @@ def test_phases_budget_names_who_owns_it(capsys, data, layout):
 
 
 def test_chain_summary(capsys, data, layout):
-    out = run(capsys, "chain", "75", "--data", data)[1].splitlines()
+    out = run_command(capsys, "chain", "75", "--data", data)[1].splitlines()
     assert (
         out[0]
         == f"em75.ovl: 5 pairs with a handler, 4 hand off; enter-action 0x{layout.at['enter']:08X}"
@@ -275,19 +260,19 @@ def test_chain_summary(capsys, data, layout):
 
 
 def test_chain_one_pair(capsys, data):
-    out = run(capsys, "chain", "75", "1", "0", "--data", data)[1].splitlines()
+    out = run_command(capsys, "chain", "75", "1", "0", "--data", data)[1].splitlines()
     assert out[0].startswith("(1,0) handler 0x")
     assert out[1].startswith("    act_set(0,0,None) -> (0,0)  [cursor reached ?]  @0x")
-    out = run(capsys, "chain", "75", "0", "2", "--data", data)[1].splitlines()
+    out = run_command(capsys, "chain", "75", "0", "2", "--data", data)[1].splitlines()
     assert out[1].startswith("    enter(1,1,None) -> (1,1) via 0x")
 
 
 def test_chain_computed_edge_and_missing_pair(capsys, data):
     assert (
         "enter(1,None,None) -> (computed)"
-        in run(capsys, "chain", "75", "1", "1", "--data", data)[1]
+        in run_command(capsys, "chain", "75", "1", "1", "--data", data)[1]
     )
-    code, out = run(capsys, "chain", "75", "1", "2", "--data", data)
+    code, out, _ = run_command(capsys, "chain", "75", "1", "2", "--data", data)
     assert (code, out) == (1, "(1,2) has no handler\n")
 
 
@@ -298,7 +283,7 @@ def test_chain_pair_needs_two_numbers(capsys, data):
 
 def test_chain_brain_and_enter_table(capsys, data, layout):
     out = (
-        run(capsys, "chain", "75", "--brain", "--data", data)[1]
+        run_command(capsys, "chain", "75", "--brain", "--data", data)[1]
         .rstrip()
         .replace("\n    ", "\n    ")
         .split("\n0x")
@@ -311,7 +296,7 @@ def test_chain_brain_and_enter_table(capsys, data, layout):
             ("brain", 0, layout.at["brain"] + 12),
         )
     ]
-    out = run(capsys, "chain", "75", "--enter", "--data", data)[1].splitlines()
+    out = run_command(capsys, "chain", "75", "--enter", "--data", data)[1].splitlines()
     assert out == [
         "  enter(0,  0) -> (0, 1)",
         "  enter(0,  1) -> (0, 2)",

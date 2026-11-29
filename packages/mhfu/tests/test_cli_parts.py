@@ -7,9 +7,15 @@ import pytest
 from mhfu import addresses, files, hitzone, inject
 from mhfu.cli import main
 from mhfu.overlay import TEXT, Overlay
+from mhfu.testing import (
+    LOAD,
+    em_files,
+    overlay_image,
+    run_command,
+    write_game,
+)
 from modkit_testing import mips as asm
 
-LOAD = 0x0010_0000
 TEXT_SIZE = 0x28
 DATA = LOAD + TEXT + TEXT_SIZE
 GRIDS = 2
@@ -34,8 +40,7 @@ HURTBOX_AT = 0x28
 
 
 def overlay(data: bytes, text: bytes = bytes(TEXT_SIZE)) -> Overlay:
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), len(data), 0, 0, 0)
-    return Overlay((header + b"em75.ovl").ljust(TEXT, b"\0") + text + data)
+    return overlay_image("em75.ovl", text, data)
 
 
 def hitzone_overlay() -> Overlay:
@@ -65,26 +70,13 @@ def game_task(rows: tuple[int, ...], broken_grid: bool = False) -> Overlay:
             struct.pack_into("<I", data, states + 4 * grid, table + grids + grid * 0x48)
         if broken_grid and species == 75:
             data[grids + 0x46] = 9
-    load = table - TEXT - 0x10
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, load, 0x10, len(data), 0, 0, 0)
-    return Overlay((header + b"game_task.ovl").ljust(TEXT, b"\0") + bytes(0x10) + bytes(data))
+    return overlay_image("game_task.ovl", bytes(0x10), bytes(data), load=table - TEXT - 0x10)
 
 
 def game_dir(tmp_path: Path, task: Overlay | None, ems: Overlay | None) -> str:
     """Every em species file is `ems`; file GAME_TASK is `task`."""
-    folder = tmp_path / "data_files"
-    folder.mkdir()
-    if task is not None:
-        (folder / f"file_{files.GAME_TASK:05d}.bin").write_bytes(task.file)
-    for species in files.EM_SPECIES if ems else ():
-        (folder / f"file_{files.em_overlay(species):05d}.bin").write_bytes(ems.file)
-    return str(tmp_path)
-
-
-def run(capsys, *argv):
-    code = main([*argv])
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
+    found = {} if task is None else {files.GAME_TASK: task}
+    return write_game(tmp_path, found | (em_files(ems) if ems else {}))
 
 
 @pytest.fixture
@@ -93,7 +85,7 @@ def zones(tmp_path):
 
 
 def test_hitzones_summary(capsys, zones):
-    code, out, _ = run(capsys, "hitzones", "--data", zones)
+    code, out, _ = run_command(capsys, "hitzones", "--data", zones)
     lines = out.splitlines()
     assert code == 0 and lines[0] == "em   hurtbox sets  own set          recs  grids"
     assert len(lines) == 1 + len(files.EM_SPECIES)
@@ -103,14 +95,14 @@ def test_hitzones_summary(capsys, zones):
 
 def test_hitzones_summary_without_a_row(capsys, tmp_path):
     only_one = game_dir(tmp_path, game_task((75,)), hitzone_overlay())
-    lines = run(capsys, "hitzones", "--data", only_one)[1].splitlines()
+    lines = run_command(capsys, "hitzones", "--data", only_one)[1].splitlines()
     rows = {line.split()[0]: line.split()[1:] for line in lines[1:]}
     assert rows["em1"] == ["1", "-", "0"]
     assert rows["em75"] == ["1", f"0x{DATA + HURTBOX_AT:08X}", "5", "2"]
 
 
 def test_hitzones_one_species(capsys, zones):
-    code, out, _ = run(capsys, "hitzones", "75", "--data", zones)
+    code, out, _ = run_command(capsys, "hitzones", "75", "--data", zones)
     lines = out.splitlines()
     assert code == 0
     assert lines[0] == f"species 75 in em75.ovl; walks 0x{DATA + HURTBOX_AT:08X}"
@@ -124,12 +116,12 @@ def test_hitzones_one_species(capsys, zones):
 
 
 def test_hitzones_borrowed_set_resolves_the_owner(capsys, zones):
-    code, out, _ = run(capsys, "hitzones", str(EXTRA_SPECIES), "--data", zones)
+    code, out, _ = run_command(capsys, "hitzones", str(EXTRA_SPECIES), "--data", zones)
     assert code == 0 and out.startswith(f"species {EXTRA_SPECIES} in em75.ovl; walks 0x")
 
 
 def test_hitzones_unknown_species(capsys, zones):
-    code, _, err = run(capsys, "hitzones", "9", "--data", zones)
+    code, _, err = run_command(capsys, "hitzones", "9", "--data", zones)
     assert code == 1 and "no big-monster overlay holds species 9's hit volumes" in err
 
 
@@ -139,11 +131,11 @@ def test_hitzones_without_grids(capsys, tmp_path):
     states_at = TEXT + 0x10 + 75 * addresses.SPECIES.stride + addresses.SPECIES.HITZONE_STATES
     data[states_at : states_at + 4] = bytes(4)
     game = game_dir(tmp_path, Overlay(bytes(data)), hitzone_overlay())
-    assert run(capsys, "hitzones", "75", "--data", game)[1].endswith("no hitzone grids\n")
+    assert run_command(capsys, "hitzones", "75", "--data", game)[1].endswith("no hitzone grids\n")
 
 
 def test_hitzones_verify_passes(capsys, zones):
-    code, out, _ = run(capsys, "hitzones", "--verify", "--data", zones)
+    code, out, _ = run_command(capsys, "hitzones", "--verify", "--data", zones)
     assert code == 0 and out.splitlines()[-1] == "all checks passed"
     assert f"  em75  1 hurtbox set(s)  own 0x{DATA + HURTBOX_AT:08X}   5 recs  ok" in out
     species = len(files.EM_SPECIES) + 1
@@ -152,14 +144,14 @@ def test_hitzones_verify_passes(capsys, zones):
 
 def test_hitzones_verify_flags_a_species_without_a_set(capsys, tmp_path):
     game = game_dir(tmp_path, game_task((75,)), hitzone_overlay())
-    code, out, _ = run(capsys, "hitzones", "--verify", "--data", game)
+    code, out, _ = run_command(capsys, "hitzones", "--verify", "--data", game)
     assert code == 1 and "  em1   1 hurtbox set(s)  own NONE (not found by shape)  FAILED" in out
     assert out.splitlines()[-1] == f"{len(files.EM_SPECIES) - 1} problem(s)"
 
 
 def test_hitzones_verify_flags_a_pad_byte(capsys, tmp_path):
     game = game_dir(tmp_path, game_task(files.EM_SPECIES, broken_grid=True), hitzone_overlay())
-    code, out, _ = run(capsys, "hitzones", "--verify", "--data", game)
+    code, out, _ = run_command(capsys, "hitzones", "--verify", "--data", game)
     assert code == 1 and "pads NOT ZERO" in out and out.splitlines()[-1] == "1 problem(s)"
 
 
@@ -168,7 +160,7 @@ def test_hitzone_verify_flags_an_out_of_range_row(capsys, tmp_path):
         bytes(HURTBOX_AT) + record(1, row=hitzone.MAX_ROW + 1) * 3 + SENTINEL + bytes(0x80)
     )
     game = game_dir(tmp_path, game_task(files.EM_SPECIES), bad)
-    code, out, _ = run(capsys, "hitzones", "--verify", "--data", game)
+    code, out, _ = run_command(capsys, "hitzones", "--verify", "--data", game)
     assert code == 1 and "FAILED" in out
 
 
@@ -193,6 +185,7 @@ def hitbox_overlay(store: bool = True, call: bool = True) -> Overlay:
         asm.RET,
         asm.NOP,
     ]
+    text = struct.pack(f"<{len(code)}I", *code)
     data = bytearray(0x200)
     struct.pack_into("<I", data, 0, DATA + 0x10)
     attack = addresses.ATTACK_RECORD
@@ -206,7 +199,6 @@ def hitbox_overlay(store: bool = True, call: bool = True) -> Overlay:
         data[offset : offset + hitzone.STRIDE] = record(bone, shape=shape, radius=90.0)
     for offset in (0x150, 0x1A8):
         struct.pack_into("<H", data, offset, hitzone.SENTINEL_BONE)
-    text = struct.pack(f"<{len(code)}I", *code)
     return overlay(bytes(data), text)
 
 
@@ -216,7 +208,7 @@ def boxes(tmp_path):
 
 
 def test_hitboxes_summary(capsys, boxes):
-    code, out, _ = run(capsys, "hitboxes", "--data", boxes)
+    code, out, _ = run_command(capsys, "hitboxes", "--data", boxes)
     lines = out.splitlines()
     assert code == 0 and lines[0] == "em   tables  attacks  sets  volumes"
     assert lines[1].split() == ["em1", "1", "3", "2", "3"]
@@ -224,7 +216,7 @@ def test_hitboxes_summary(capsys, boxes):
 
 
 def test_hitboxes_one_species(capsys, boxes):
-    code, out, _ = run(capsys, "hitboxes", "75", "--data", boxes)
+    code, out, _ = run_command(capsys, "hitboxes", "75", "--data", boxes)
     lines = out.splitlines()
     assert code == 0
     assert lines[0] == (
@@ -239,19 +231,19 @@ def test_hitboxes_one_species(capsys, boxes):
 
 def test_hitboxes_without_a_setter_call(capsys, tmp_path):
     game = game_dir(tmp_path, None, hitbox_overlay(call=False))
-    code, out, _ = run(capsys, "hitboxes", "75", "--data", game)
+    code, out, _ = run_command(capsys, "hitboxes", "75", "--data", game)
     assert code == 0 and out == "em75.ovl: no attack table, the overlay never calls the setter\n"
 
 
 def test_hitboxes_verify_passes(capsys, boxes):
-    code, out, _ = run(capsys, "hitboxes", "--verify", "--data", boxes)
+    code, out, _ = run_command(capsys, "hitboxes", "--verify", "--data", boxes)
     assert code == 0 and out.splitlines()[-1] == "all checks passed"
     assert "  em75  1 table(s)    3 attacks   2 sets  ok" in out
 
 
 def test_hitboxes_verify_reports_a_missing_setter(capsys, tmp_path):
     game = game_dir(tmp_path, None, hitbox_overlay(call=False))
-    code, out, _ = run(capsys, "hitboxes", "--verify", "--data", game)
+    code, out, _ = run_command(capsys, "hitboxes", "--verify", "--data", game)
     assert code == 0 and "  em75  0 table(s)    0 attacks   0 sets  no setter call" in out
 
 
@@ -262,7 +254,7 @@ def test_inject_places_the_file_and_its_original(capsys, tmp_path):
     pac, orig, out_dir = tmp_path / "new.pac", tmp_path / "orig.pac", tmp_path / "inject"
     pac.write_bytes(b"new" * 4)
     orig.write_bytes(b"old" * 8)
-    code, out, _ = run(
+    code, out, _ = run_command(
         capsys, "inject", "6185", str(pac), "--orig", str(orig), "--dir", str(out_dir)
     )
     assert code == 0
@@ -276,11 +268,11 @@ def test_inject_refuses_a_larger_file_without_relocate(capsys, tmp_path):
     pac, orig, out_dir = tmp_path / "new.pac", tmp_path / "orig.pac", tmp_path / "inject"
     pac.write_bytes(bytes(100))
     orig.write_bytes(bytes(50))
-    code, _, err = run(
+    code, _, err = run_command(
         capsys, "inject", "6185", str(pac), "--orig", str(orig), "--dir", str(out_dir)
     )
     assert code == 1 and "(100 > 50 bytes): use --relocate" in err and not out_dir.exists()
-    code, _, _ = run(
+    code, _, _ = run_command(
         capsys, "inject", "6185", str(pac), "--orig", str(orig), "--dir", str(out_dir), "--relocate"
     )
     assert code == 0 and (out_dir / inject.relocate_filename(6185)).read_bytes() == bytes(100)
@@ -288,12 +280,10 @@ def test_inject_refuses_a_larger_file_without_relocate(capsys, tmp_path):
 
 
 def test_inject_reads_the_original_from_the_game(capsys, tmp_path):
-    folder = tmp_path / "game" / "data_files"
-    folder.mkdir(parents=True)
-    (folder / "file_06185.bin").write_bytes(b"pristine")
+    game = write_game(tmp_path / "game", {6185: b"pristine"})
     pac = tmp_path / "new.pac"
     pac.write_bytes(b"mine")
     out_dir = tmp_path / "inject"
-    argv = ["inject", "6185", str(pac), "--dir", str(out_dir), "--data", str(tmp_path / "game")]
+    argv = ["inject", "6185", str(pac), "--dir", str(out_dir), "--data", game]
     assert main(argv) == 0
     assert (out_dir / (inject.inject_filename(6185) + inject.ORIG)).read_bytes() == b"pristine"

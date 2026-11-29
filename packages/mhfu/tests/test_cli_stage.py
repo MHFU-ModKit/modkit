@@ -9,6 +9,7 @@ import pytest
 from mhfu import addresses, files, stage
 from mhfu.cli import main
 from mhfu.overlay import TEXT, Overlay
+from mhfu.testing import LOAD, bare_overlay, overlay_image, run_command, write_game
 from modkit_testing import mips as asm
 from ppsspp_debug.testing import FakePPSSPP
 
@@ -117,13 +118,7 @@ def test_maps_exits_surfaces(game, capsys):
 
 # --- offline commands over a synthetic game ---
 
-LOAD = 0x0010_0000
 MAP_ROW_BASES = {11: (98, 99, 95), 12: (139, 140)}
-
-
-def overlay(name: str, text: bytes, data: bytes = b"", load: int = LOAD) -> Overlay:
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, load, len(text), len(data), 0x40, 0, 0)
-    return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data)
 
 
 def stage_with_exits(number: int, targets: tuple[tuple[int, int], ...]) -> Overlay:
@@ -152,7 +147,7 @@ def stage_with_exits(number: int, targets: tuple[tuple[int, int], ...]) -> Overl
         )
         data[0x100 + index * len(record) : 0x100 + (index + 1) * len(record)] = record
     data[0x1E0:0x1E8] = struct.pack("<2I", 0x1, 0x80)
-    return overlay(f"stage{number:03d}.ovl", text, bytes(data))
+    return overlay_image(f"stage{number:03d}.ovl", text, bytes(data), bss=0x40)
 
 
 def map_table_overlay() -> Overlay:
@@ -162,8 +157,8 @@ def map_table_overlay() -> Overlay:
     for row, stages in MAP_ROW_BASES.items():
         struct.pack_into("<II", rows, 8 * row, len(stages), list_base + len(lists))
         lists += struct.pack(f"<{len(stages)}H", *stages)
-    return overlay(
-        "game_sub.ovl", bytes(0x20), bytes(rows + lists), addresses.MAP_TABLE - TEXT - 0x20
+    return overlay_image(
+        "game_sub.ovl", bytes(0x20), bytes(rows + lists), load=addresses.MAP_TABLE - TEXT - 0x20
     )
 
 
@@ -177,24 +172,19 @@ EXIT_STAGES = {
 @pytest.fixture(scope="module")
 def offline(tmp_path_factory) -> str:
     """A game with a map table and all stage overlays, those of EXIT_STAGES with exits."""
-    root = tmp_path_factory.mktemp("offline")
-    folder = root / "data_files"
-    folder.mkdir()
-    bare = overlay("bare.ovl", struct.pack("<2I", asm.RET, asm.NOP))
-    (folder / f"file_{files.GAME_SUB:05d}.bin").write_bytes(map_table_overlay().file)
-    for number in files.STAGES:
-        built = stage_with_exits(number, EXIT_STAGES[number]) if number in EXIT_STAGES else bare
-        (folder / f"file_{files.stage_overlay(number):05d}.bin").write_bytes(built.file)
-    return str(root)
-
-
-def run(capsys, *argv) -> tuple[int, str]:
-    code = main([*argv])
-    return code, capsys.readouterr().out
+    bare = bare_overlay("bare.ovl")
+    built = {
+        files.stage_overlay(number): (
+            stage_with_exits(number, EXIT_STAGES[number]) if number in EXIT_STAGES else bare
+        )
+        for number in files.STAGES
+    }
+    built[files.GAME_SUB] = map_table_overlay()
+    return write_game(tmp_path_factory.mktemp("offline"), built)
 
 
 def test_ids_lists_every_stage(offline, capsys):
-    code, out = run(capsys, "stage", "ids", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "ids", "--data", offline)
     lines = out.splitlines()
     assert code == 0 and lines[1].split()[:3] == [
         "st000",
@@ -216,7 +206,7 @@ def test_ids_lists_every_stage(offline, capsys):
 
 
 def test_maps_lists_the_rows_with_stages(offline, capsys):
-    code, out = run(capsys, "stage", "maps", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "maps", "--data", offline)
     assert code == 0 and out.splitlines() == [
         "row 11 n=3  entry=st098  areas: st098 st099 st095",
         "row 12 n=2  entry=st139  areas: st139 st140",
@@ -224,7 +214,7 @@ def test_maps_lists_the_rows_with_stages(offline, capsys):
 
 
 def test_exits_of_one_stage(offline, capsys):
-    code, out = run(capsys, "stage", "exits", "98", "--check", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "exits", "98", "--check", "--data", offline)
     lines = out.splitlines()
     assert code == 0 and lines[0] == "st098  stage098.ovl"
     assert lines[1] == (
@@ -238,34 +228,34 @@ def test_exits_of_one_stage(offline, capsys):
 
 
 def test_exits_of_every_stage(offline, capsys):
-    code, out = run(capsys, "stage", "exits", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "exits", "--data", offline)
     assert code == 0 and "   !! " not in out
     assert out.count("\nst0") + out.startswith("st0") == 3
     assert "\n4 exits over 3 stages\n" in out
     assert out.splitlines()[-1] == "one-way (no exit back): st005->st098, st098->st140"
-    flagged = run(capsys, "stage", "exits", "--check", "--data", offline)[1]
+    flagged = run_command(capsys, "stage", "exits", "--check", "--data", offline)[1]
     assert flagged.count("!! the target shares no map") == 2 and flagged.endswith("flagged: 2\n")
 
 
 def test_exits_of_a_stage_without_any(offline, capsys):
-    code, out = run(capsys, "stage", "exits", "7", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "exits", "7", "--data", offline)
     assert code == 0 and out == "one-way (no exit back): -\n"
 
 
 def test_surfaces_of_one_stage(offline, capsys):
-    code, out = run(capsys, "stage", "surfaces", "98", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "surfaces", "98", "--data", offline)
     lines = out.splitlines()
     assert code == 0 and lines[0].startswith("st098  stage098.ovl parameter object 0x")
     assert lines[1:3] == ["  id 0  mask 0x0001", "  id 1  mask 0x0080"]
 
 
 def test_surfaces_of_a_stage_without_parameters(offline, capsys):
-    code, out = run(capsys, "stage", "surfaces", "7", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "surfaces", "7", "--data", offline)
     assert (code, out) == (1, "st007  bare.ovl has no parameter object\n")
 
 
 def test_surface_census_counts_stages_per_mask(offline, capsys):
-    code, out = run(capsys, "stage", "surfaces", "--data", offline)
+    code, out, _ = run_command(capsys, "stage", "surfaces", "--data", offline)
     rows = [line.split() for line in out.splitlines()]
     assert code == 0 and rows[0] == ["mask", "stages"]
     assert rows[1:] == [["0x0000", "3"], ["0x0001", "3"], ["0x0080", "3"]]
