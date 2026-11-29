@@ -22,8 +22,8 @@ LOAD = 0x0010_0000
 TEXT = LOAD + 0x40
 Item = int | str | Callable[[dict[str, int], int], int]
 """A word, a label, or a word that needs the labels and its own address."""
-PROLOGUE = asm.addiu("sp", "sp", -0x10)
-EPILOGUE = (asm.RET, asm.addiu("sp", "sp", 0x10))
+PROLOGUE = asm.PROLOGUE
+EPILOGUE = asm.EPILOGUE
 RECORD = next(iter(p3moveset.RECORDS))
 REACTION = p3moveset.REACTIONS[0]
 LEAVE = next(iter(p3moveset.END))
@@ -58,17 +58,12 @@ def addr(label):
 
 def switch(offset, count, table, default):
     """The tick's and a dispatcher's jump through `table` on the byte at `offset`."""
-    return (
-        asm.lbu("v0", offset, "a0"),
-        asm.sltiu("at", "v0", count),
-        beq("at", "zero", default),
-        asm.NOP,
-        *la("a1", table),
-        asm.sll("v1", "v0", 2),
-        asm.addu("v1", "v1", "a1"),
-        asm.lw("v1", 0, "v1"),
-        asm.jr("v1"),
-        asm.NOP,
+    length = len(asm.switch_dispatch(0, offset, count, 0, 0))
+    return tuple(
+        lambda labels, address, index=index: asm.switch_dispatch(
+            address - 4 * index, offset, count, labels[table], labels[default]
+        )[index]
+        for index in range(length)
     )
 
 
@@ -379,11 +374,9 @@ def test_translator_forks_on_a_call():
         asm.li("at", 5),
         asm.sb("at", 0, "s0"),
         asm.NOP,
-        asm.RET,  # 9
-        asm.addiu("sp", "sp", 0x10),
+        *asm.EPILOGUE,  # 9
         asm.NOP,
-        asm.RET,  # 12: the callee
-        asm.NOP,
+        *asm.LEAF,  # 12: the callee
     )
     assert run(2, 0) == {(2, 0), (2, 5)}
 

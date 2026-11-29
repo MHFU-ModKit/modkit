@@ -29,12 +29,9 @@ def overlay():
         asm.RET,
         asm.NOP,
         asm.lw("a1", asm.lo(ptr), "v1"),  # 10 pairs with the lui in the branch-likely slot
-        asm.RET,
-        asm.NOP,
-        asm.NOP,
-        asm.RET,  # 14
-        asm.NOP,
+        *asm.LEAF,
     ]
+    words = asm.pad_to(words, 14) + list(asm.LEAF)  # 14
     text = words_text(words, lead=0x40)
     data = struct.pack("<4I", data_at + 12, OUTSIDE, 7, CODE)  # the last word: a ctor list
     ctors = (data_at + 12, data_at + 16)
