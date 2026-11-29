@@ -1,90 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The live push against fake memory: a loader that puts a PAC down and fixes it up as the
-game does, and a fake PPSSPP for the watchpoint the catch waits on."""
+"""The live push against fake memory and a fake PPSSPP for the watchpoint the catch waits on."""
 
-import asyncio
-import io
 import json
-import struct
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
-from mhfu import addresses, files
-from mhfu.files import Extracted
-from mhfu.memory import Image, Live, Memory, Space
-from mhfu_map_edit import collision, live
+from mhfu import addresses
+from mhfu.memory import Image, Live, Space
+from mhfu_map_edit import live
 from mhfu_map_edit.file import TEXTURES, StageFile
-from mhfu_studio.cli import main
-from mhp_formats.fu.stage import BASE, GRID_POINTER, TERM, TRI_SIZE, TRIS_POINTER
+from mhfu_map_edit.testing import OPS, PAC, Game, load, offline, running_game, walk
+from mhp_formats.fu.stage import TRIS_POINTER
 from ppsspp_debug import Client
-from ppsspp_debug.testing import FakePPSSPP
-
-PAC = addresses.USER_RAM + 0x10_0000
-TABLE = addresses.MAP_MANAGER_PTR + 0x1000
-MANAGER = addresses.MAP_MANAGER_PTR + 0x400
-
-OPS = [
-    {"op": "move", "group": 0, "vertices": [0, 1, 2], "by": [0, 40, 0]},
-    {"op": "move", "group": None, "box": [-1, -1, -1, 751, 1, 1001], "by": [600, 0, 0]},
-    {"op": "collision", "group": None, "solid_box": [100, 0, 100, 300, 200, 300]},
-    {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"material": 10}},
-    {"op": "texture", "slot": 1, "rgb": [9, 9, 9]},
-]
-
-
-def load(mem: Memory, stage_file: StageFile, pac: int = PAC, loaded: bool = True) -> None:
-    """Put the PAC down as the loader does: bytes, then every collision offset a pointer."""
-    mem.write(pac, stage_file.data)
-    for chunk_index, hits in enumerate(stage_file.chunks):
-        chunk_address = pac + stage_file.chunk_offset(chunk_index)
-        base = chunk_address + BASE
-        tris = base + mem.u32(chunk_address + TRIS_POINTER)
-        mem.write_u32(chunk_address + GRID_POINTER, base + mem.u32(chunk_address + GRID_POINTER))
-        mem.write_u32(chunk_address + TRIS_POINTER, tris)
-        grid = mem.u32(chunk_address + GRID_POINTER)
-        for cell, head in enumerate(hits.heads()):
-            mem.write_u32(grid + 4 * cell, base + head)
-            run = base + head
-            while (word := mem.u32(run)) != TERM:
-                mem.write_u32(run, tris + word)
-                run += 4
-    mem.write_u32(addresses.RESOURCE_TABLE, TABLE)
-    slot = struct.pack(
-        "<HHII", 2 if loaded else 0, files.engine_id(files.stage_pac(stage_file.number)), pac, 0
-    )
-    mem.write(TABLE, slot)
-    mem.write_u32(addresses.MAP_MANAGER_PTR, MANAGER)
-    mem.write_u16(MANAGER + addresses.MAP_MANAGER.STAGE, stage_file.number)
-
-
-def walk(mem: Memory, stage_file: StageFile, pac: int = PAC) -> list[list[set[bytes]]]:
-    """The live broadphase: per chunk, per cell, the records its list points at."""
-    out = []
-    for chunk_index, hits in enumerate(stage_file.chunks):
-        chunk_address = pac + stage_file.chunk_offset(chunk_index)
-        grid = mem.u32(chunk_address + GRID_POINTER)
-        cells = []
-        for cell in range(len(hits.cells)):
-            run, found = mem.u32(grid + 4 * cell), set()
-            while (word := mem.u32(run)) != TERM:
-                found.add(mem.read(word, TRI_SIZE))
-                run += 4
-            cells.append(found)
-        out.append(cells)
-    return out
-
-
-def offline(plan: collision.Plan) -> list[list[set[bytes]]]:
-    coll = plan.collision()
-    return [
-        [{hits.tris[triangle].to_bytes() for triangle in run} for run in hits.cells]
-        for hits in coll.chunks
-    ]
 
 
 @pytest.fixture
@@ -241,43 +172,10 @@ def test_hold_reapplies_after_a_reload(mem: Space, stage_file: StageFile, push: 
 # --- the catch, against a fake PPSSPP ---
 
 
-class Game:
-    """A FakePPSSPP over the user partition, on its own loop thread for the blocking client."""
-
-    def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP(
-            base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM
-        )
-        self.run(self.fake.__aenter__())
-
-    def run(self, coro: Any) -> Any:
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=10)
-
-    def close(self) -> None:
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join(timeout=10)
-        self.loop.close()
-
-    def until(self, test: Callable[[], bool], timeout: float = 5.0) -> None:
-        deadline = time.monotonic() + timeout
-        while not test():
-            assert time.monotonic() < deadline, "timed out"
-            time.sleep(0.01)
-
-
 @pytest.fixture
 def ppsspp(stage_file: StageFile) -> Iterator[tuple[Game, Client, Live]]:
-    game = Game()
-    client = Client.connect(port=game.fake.port, timeout=10)
-    mem = Live(client)
-    load(mem, stage_file)
-    yield game, client, mem
-    client.close()
-    game.close()
+    with running_game(stage_file) as running:
+        yield running
 
 
 def _tail(push: live.Push) -> int:
@@ -322,58 +220,3 @@ def test_catch_stops_once_on_another_file(ppsspp, stage_file: StageFile, push: l
     assert caught == [False] and time.monotonic() - start_time < 10
     assert "went to another file" in lines[-1] and "--hold" in lines[-1]
     assert not push.mesh[0].verify(mem, PAC)
-
-
-def test_push_command(
-    ppsspp,
-    stage_file: StageFile,
-    game: Extracted,
-    assets: Path,
-    capsys,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    fake_game, client, mem = ppsspp
-    ops = assets / "st001.json"
-    ops.write_text(json.dumps(OPS))
-    base = ["map", "push", "--stage", "1", "--data", str(game.root)]
-    port = ["--port", str(fake_game.fake.port)]
-    pristine = mem.read(PAC, len(stage_file.data))
-    assert main([*base, "--ops", str(ops), "--catch", "0", "--dry"]) == 0
-    assert mem.read(PAC, len(stage_file.data)) == pristine and "runs" in capsys.readouterr().out
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(OPS)))
-    assert main([*base, "--ops", "-", "--base", str(assets), *port, "--catch", "0"]) == 0
-    out = capsys.readouterr().out
-    undo = live.undo_path(1)
-    assert "verified True" in out and f"undo in {undo}" in out and undo.is_file()
-    prepared = live.prepare(stage_file, OPS, assets)
-    assert all(piece.verify(mem, PAC) for piece in [*prepared.mesh, prepared.textures])
-    assert walk(mem, stage_file) == offline(prepared.collision.plan)
-    assert main([*base, *port, "--undo", str(undo)]) == 0
-    assert walk(mem, stage_file) == walk(Image(pristine, PAC), stage_file)
-    assert main([*base, *port, "--restore"]) == 0
-    assert mem.read(PAC, len(stage_file.data)) == pristine
-    assert main(base) == 1 and "--ops" in capsys.readouterr().err
-
-
-def test_push_reads_stdin(game: Extracted, capsys, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("sys.stdin", io.StringIO('[{"op": "bogus"}]'))
-    argv = ["map", "push", "--stage", "1", "--ops", "-", "--data", str(game.root), "--dry"]
-    assert main(argv) == 1 and "stdin has errors" in capsys.readouterr().err
-    monkeypatch.setattr("sys.stdin", io.StringIO("[{"))
-    assert main(argv) == 1 and "stdin:" in capsys.readouterr().err
-
-
-def test_edit_command(game: Extracted, assets: Path, capsys):
-    ops = assets / "st001.json"
-    ops.write_text(json.dumps(OPS))
-    out = assets / "out"
-    assert (
-        main(["map", "edit", "1", "--ops", str(ops), "--data", str(game.root), "--out", str(out)])
-        == 0
-    )
-    names = sorted(path.name for path in out.iterdir())
-    assert names == ["st001_collision.json", "st001_sub0.bin", "st001_sub1.bin"]
-    assert "resident-safe" in capsys.readouterr().out
-    ops.write_text(json.dumps([{"op": "add", "group": 0, "obj": "quad.obj"}]))
-    assert main(["map", "edit", "1", "--ops", str(ops), "--data", str(game.root)]) == 1
-    assert "retired-op" in capsys.readouterr().out
