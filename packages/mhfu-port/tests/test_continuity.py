@@ -6,23 +6,11 @@ from pathlib import Path
 import pytest
 from mhfu_port import continuity, fk, manifest
 from mhfu_port.data import Data
+from mhfu_port.testing import skeleton
 from mhp_formats.anim import Channel, Clip, Keyframe, Track, quantize
-from mhp_formats.skeleton import Bone, Skeleton
 
 PORTS = Path(__file__).parents[3] / "ports"
 ROT = (0x008, 0x010, 0x020)
-
-
-def skeleton() -> Skeleton:
-    """Joint 0 and the root 1 carry the travel; the body 2 and a limb 3 turn."""
-    return Skeleton(
-        [
-            Bone(parent=-1, child=1),
-            Bone(parent=0, child=2),
-            Bone(parent=1, child=3, position=(0.0, 0.0, 50.0)),
-            Bone(parent=2, position=(0.0, 30.0, 100.0)),
-        ]
-    )
 
 
 def turn(axis: int, degrees: float) -> Channel:

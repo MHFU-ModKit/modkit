@@ -10,6 +10,7 @@ from mhfu.mips import Code
 from mhfu_port import manifest, moves
 from mhfu_port.brain import fatigue
 from mhfu_port.cli import main
+from mhfu_port.testing import FATIGUE_BASE, brain_text, manifest_head, table_text
 
 PORTS = Path(__file__).parents[3] / "ports"
 CLASSES = {"flinch": 15, "fall": 50, "knockout": 200}
@@ -137,12 +138,7 @@ def test_an_uneven_roll_is_noted():
 def test_the_module_table():
     fat, _ = derive(brain(**{"7,13": "own", "7,1": (3, 3)}), {(4, 1): "flinch"})
     assert fat.module() == {
-        "max": 1000,
-        "starts": [400, 600],
-        "tired": 2250,
-        "refill": 500,
-        "low_hp": 15,
-        "calm": True,
+        **FATIGUE_BASE,
         "pairs": [[3, 3, 5], [4, 1, 15]],
         "own": {"p3_7_13": 20},
     }
@@ -208,24 +204,11 @@ def test_a_case_that_adds_nothing():
 
 # ---- the table of a manifest
 
-TEXT = """
-schema = 2
-[port]
-name = "z"
-host_species = 75
-pac = "z.bin"
-[source]
-model = 5248
-[clips.charge]
-source = 61
-[brain]
-donor = 23
-splice = "base_3"
-entry = "base_12"
-[brain.pairs]
-"7,13" = "own"
-"7,1" = [3, 3]
-"""
+TEXT = (
+    manifest_head(model=5248, schema=2)
+    + table_text("clips.charge", source=61)
+    + brain_text(23, "base_12", {"7,13": "own", "7,1": [3, 3]})
+)
 
 
 def test_carriers_of_a_manifest():

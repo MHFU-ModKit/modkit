@@ -7,22 +7,9 @@ from mhfu_port import manifest
 from mhfu_port.brain import own, spare
 from mhfu_port.manifest import AttackWindow
 from mhfu_port.p3hits import Arm, Hit, Hits, Length, Plan, Record, Step, Volume
+from mhfu_port.testing import brain_text, manifest_head
 
-TEXT = """
-schema = 2
-[port]
-name = "z"
-host_species = 75
-pac = "z.bin"
-[source]
-model = 5248
-[brain]
-donor = 23
-splice = "base_3"
-entry = "base_12"
-[brain.pairs]
-"7,13" = "own"
-"""
+TEXT = manifest_head(model=5248, schema=2) + brain_text(23, "base_12", {"7,13": "own"})
 RECORDS = 107
 ROAR_KIND, WEAK_KIND = 29, 1
 

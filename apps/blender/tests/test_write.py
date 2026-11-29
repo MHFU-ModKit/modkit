@@ -226,16 +226,17 @@ def test_donor(write: ModuleType, donor: bytes) -> None:
 
 
 @pytest.mark.parametrize("side", ["source", "port"])
-def test_zinogre_tip(write: ModuleType, mhfu_data: Path, mhp3rd_data: Path, side: str) -> None:
+def test_zinogre_tip(
+    write: ModuleType, data: Data, mhfu_data: Path, mhp3rd_data: Path, side: str
+) -> None:
     """An export of the Zinogre, its MHP3rd model or its port edited, keeps the tail tip in mesh
     record 1, which the Tigrex's dropped tail draws: verify's tip check passes."""
     if side == "source":
         model = Model.from_path(mhp3rd_data / "file_05339.bin")
         groups = None
     else:
-        games = Data.find(mhfu_data, mhp3rd_data)
         ports = Path(__file__).parents[3] / "ports"
-        pac = build.build(manifest.load(ports / "zinogre.toml"), games).pac
+        pac = build.build(manifest.load(ports / "zinogre.toml"), data).pac
         model = Model.from_bytes(pac, "file_06185")
         groups = held(write, model)
         groups[0].positions[0] += (3.0, -2.0, 1.5)

@@ -7,30 +7,17 @@ import pytest
 from mhfu_port import behaviour, build, layout, manifest, moves, travel
 from mhfu_port.manifest import ManifestError
 from mhfu_port.rig import Tip
+from mhfu_port.testing import CHARGE_TIMING, FATIGUE_BASE, manifest_head, table_text
 
 PORTS = Path(__file__).parents[3] / "ports"
 
-HEAD = """
-schema = 1
-[port]
-name = "z"
-host_species = 75
-pac = "z.bin"
-[source]
-model = 5339
-[clips.stamp]
-source = 200
-[clips.dash]
-slot = 20
-[clips.stop]
-slot = 21
-[moves.lunge]
-main = 1
-sub = 4
-clip = "dash"
-hold_max = 12
-claim = 1
-"""
+HEAD = (
+    manifest_head(schema=1)
+    + table_text("clips.stamp", source=200)
+    + table_text("clips.dash", slot=20)
+    + table_text("clips.stop", slot=21)
+    + table_text("moves.lunge", main=1, sub=4, clip="dash", hold_max=12, claim=1)
+)
 OWN = """
 [moves.stamp]
 clip = "stamp"
@@ -495,16 +482,7 @@ def test_tip():
 
 
 def test_fatigue():
-    table = {
-        "max": 1000,
-        "starts": [400, 600],
-        "tired": 2250,
-        "refill": 500,
-        "low_hp": 15,
-        "calm": True,
-        "pairs": [[3, 3, 5]],
-        "own": {"stamp": 15},
-    }
+    table = {**FATIGUE_BASE, "pairs": [[3, 3, 5]], "own": {"stamp": 15}}
     text = moves.lua(_manifest_with(), LAYOUT, {6}, None, table)
     assert _body(text)[-1] == (
         "fatigue = { max = 1000, starts = { 400, 600 }, tired = 2250, refill = 500, low_hp = 15, "
@@ -519,11 +497,7 @@ def test_charge():
     table = {
         "ups": {"stamp": [25, 35, 40, 55]},
         "transform": "dash",
-        "chip_gauge": 5,
-        "chip_durability": 4,
-        "cooldown_up": 420,
-        "cooldown_out": 900,
-        "discharge": [[4, 16], [4, 30]],
+        **CHARGE_TIMING,
     }
     text = moves.lua(_manifest_with(), LAYOUT, {6}, None, None, table)
     assert _body(text)[-1] == (

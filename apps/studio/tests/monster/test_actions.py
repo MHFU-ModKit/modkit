@@ -8,6 +8,7 @@ from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
 from mhfu_port import manifest
 from mhfu_port.manifest import Claim, Manifest, Move
+from mhfu_port.testing import table_text
 from mhfu_studio.monster import actions, clips
 from mhfu_studio.monster.document import PortDocument
 from modkit_ci import lua_tool
@@ -116,35 +117,24 @@ def test_timing_in_the_row(make: Any, intel: SpeciesIntel) -> None:
 
 # the moves as Lua
 
-LUA = """
-[clips.lunge_forward]
-slot = 6
-
-[clips.stop]
-slot = 21
-
-[moves.lunge]
-main = 1
-sub = 4
-clip = "lunge_forward"
-after = "halt"
-hold_max = 12
-latch = 2
-min_gap = 4
-label = "not in the Lua"
-claim = { main = [0, 1], sub = 7 }
-
-[moves.halt]
-main = 0
-sub = 3
-clip = "stop"
-claim = 3
-
-[moves.raw-anim]
-main = 2
-sub = 1
-anim = 40
-"""
+LUA = (
+    table_text("clips.lunge_forward", slot=6)
+    + table_text("clips.stop", slot=21)
+    + table_text(
+        "moves.lunge",
+        main=1,
+        sub=4,
+        clip="lunge_forward",
+        after="halt",
+        hold_max=12,
+        latch=2,
+        min_gap=4,
+        label="not in the Lua",
+        claim={"main": [0, 1], "sub": 7},
+    )
+    + table_text("moves.halt", main=0, sub=3, clip="stop", claim=3)
+    + table_text("moves.raw-anim", main=2, sub=1, anim=40)
+)
 
 
 def lua_fields(move: Move) -> tuple[object, ...]:

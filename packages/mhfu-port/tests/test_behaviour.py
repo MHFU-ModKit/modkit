@@ -8,16 +8,13 @@ from mhfu import addresses
 from mhfu_port import behaviour as port_behaviour
 from mhfu_port import manifest, sequence
 from mhfu_port.behaviour import Block, ManifestError, MoveNode, Rule
+from mhfu_port.testing import manifest_head
 
 PORTS = Path(__file__).parents[3] / "ports"
 
-BASE = """
-[port]
-name = "x"
-host_species = 75
-pac = "x.bin"
-[source]
-model = 100
+BASE = (
+    manifest_head(name="x", model=100)
+    + """
 [moves.m]
 main = 1
 sub = 4
@@ -29,6 +26,7 @@ anim = 18
 [moves.o]
 anim = 46
 """
+)
 
 
 def blk(kind, x=0, y=0, *, nxt=(), play=(), label="", **params):

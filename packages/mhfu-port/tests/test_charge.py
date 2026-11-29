@@ -9,6 +9,14 @@ from mhfu_port.brain import charge, fatigue, own
 from mhfu_port.brain.splice import Spliced
 from mhfu_port.cli.splice import summary
 from mhfu_port.p3charge import Chip
+from mhfu_port.testing import (
+    CHARGE_TIMING,
+    ZINOGRE_UPS,
+    assert_zinogre_charge_timing,
+    brain_text,
+    manifest_head,
+    table_text,
+)
 
 PORTS = Path(__file__).parents[3] / "ports"
 
@@ -170,11 +178,7 @@ def test_the_module_table():
             "p3_1_6": [10, 15, 15, 20],
         },
         "transform": "p3_1_4",
-        "chip_gauge": 5,
-        "chip_durability": 4,
-        "cooldown_up": 420,
-        "cooldown_out": 900,
-        "discharge": [[4, 16], [4, 30]],
+        **CHARGE_TIMING,
     }
     assert moves.lua_value(charge_table.module()).startswith(
         "{ ups = { p3_1_15 = { 25, 35, 40, 55 }, "
@@ -198,23 +202,11 @@ def test_the_classes_are_fatigues():
 
 # ---- the table of a manifest
 
-TEXT = """
-schema = 2
-[port]
-name = "z"
-host_species = 75
-pac = "z.bin"
-[source]
-model = 5339
-[clips.charge]
-source = 18
-[brain]
-donor = 40
-splice = "base_3"
-entry = "base_3"
-[brain.pairs]
-"1,15" = "own"
-"""
+TEXT = (
+    manifest_head(schema=2)
+    + table_text("clips.charge", source=18)
+    + brain_text(40, "base_3", {"1,15": "own"})
+)
 
 
 def test_a_port_without_the_flag_has_no_table():
@@ -262,17 +254,8 @@ def test_zinogres_table(data):
         ("warning", "P3_CHARGE_UNMAPPED"),
         ("info", "P3_CHARGE_SHARED"),
     ]
-    assert charge_table.ups == {
-        "p3_1_6": (10, 15, 15, 20),
-        "charge_up": (40, 55, 65, 100),
-        "p3_1_17": (55, 75, 100, 100),
-    }
-    assert charge_table.transform == "p3_1_4" and (
-        charge_table.chip_gauge,
-        charge_table.chip_durability,
-    ) == (5, 5)
-    assert (charge_table.cooldown_up, charge_table.cooldown_out) == (420, 900)
-    assert charge_table.discharge == ((4, 16), (4, 29), (4, 30), (4, 31))
+    assert charge_table.ups == ZINOGRE_UPS
+    assert_zinogre_charge_timing(charge_table)
     assert "charge_up takes 1,15 (25, 35, 40, 55), 1,16 (40, 55, 65, 100)" in found[2].message
     assert {pair for pair in charge_table.named} >= {(1, 3), (1, 20), (1, 4)}
 

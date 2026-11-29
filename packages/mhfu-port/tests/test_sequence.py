@@ -1,17 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 from mhfu_port import manifest, sequence
+from mhfu_port.testing import manifest_head, table_text
 
-HEAD = """
-[port]
-name = "z"
-host_species = 75
-pac = "z.bin"
-[source]
-model = 5339
-[clips.a]
-slot = 1
-"""
+HEAD = manifest_head() + table_text("clips.a", slot=1)
 
 
 def moves(**after: str | None) -> manifest.Manifest:
