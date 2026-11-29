@@ -12,9 +12,8 @@ from collections.abc import Callable
 import pytest
 from mhfu import addresses, steering
 from mhfu.testing import struct_type
+from modkit_testing.host_entity import BASE, ENT, HostEntity, bind_host
 
-BASE = 0x09000000  # move_host.cpp's memory; noaddr
-ENT = BASE + 0x1000
 CLIP_END = 228.0
 SPEED = 2.0
 NO_PAIR = 0xFF
@@ -28,27 +27,10 @@ NODE6 = BASE + 0x3000 + 0x600  # move_host.cpp's node for attack 6
 Move = struct_type("MOVE")
 
 
-class Game:
+class Game(HostEntity):
     def __init__(self, lib: ctypes.CDLL) -> None:
-        self.lib = lib
-        self.mem = (ctypes.c_uint8 * 0x4000).from_address(lib.host_mem())
-        self.hunter = (ctypes.c_uint8 * 0x300).from_address(lib.host_hunter())
+        super().__init__(lib)
         self.speed = SPEED
-
-    def poke(self, off: int, fmt: str, *values: float) -> None:
-        struct.pack_into("<" + fmt, self.mem, ENT - BASE + off, *values)
-
-    def peek(self, off: int, fmt: str) -> tuple[float, ...]:
-        return struct.unpack_from("<" + fmt, self.mem, ENT - BASE + off)
-
-    @property
-    def pair(self) -> tuple[int, int]:
-        main, sub = self.peek(addresses.ENTITY.MAIN_STATE, "BB")
-        return int(main), int(sub)
-
-    @pair.setter
-    def pair(self, pair: tuple[int, int]) -> None:
-        self.poke(addresses.ENTITY.MAIN_STATE, "BB", *pair)
 
     def block(self, part: int) -> int:
         assert addresses.CLIP_BLOCK.size
@@ -58,31 +40,8 @@ class Game:
         """One AI frame: the step, then the clip advances at `speed`, held while the blend
         counts down, and stops at its end."""
         skip = int(self.lib.host_frame(ENT))
-        for index in range(3):
-            block = self.block(index)
-            self.poke(
-                block + addresses.CLIP_BLOCK.SPEED, "f", self.speed
-            )  # MONSTER_STEP writes it every frame
-            (phase,) = self.peek(block + addresses.CLIP_BLOCK.PHASE, "f")
-            (end,) = self.peek(block + addresses.CLIP_BLOCK.END, "f")
-            if self.peek(block + addresses.CLIP_BLOCK.FLAGS, "H")[0] & 1:
-                (left,) = self.peek(block + addresses.CLIP_BLOCK.BLEND, "i")
-                if left:
-                    self.poke(block + addresses.CLIP_BLOCK.BLEND, "i", left - 1)
-                    if left > 1:
-                        continue
-                phase = min(phase + self.speed, end)
-                self.poke(block + addresses.CLIP_BLOCK.PHASE, "f", phase)
-                if phase >= end:
-                    self.poke(block + addresses.CLIP_BLOCK.FLAGS, "H", 0)
+        self.advance_clips(self.speed)
         return skip
-
-    def calls(self) -> list[tuple[str, int, int, int, int]]:
-        out = (ctypes.c_uint32 * (64 * 5))()
-        count = self.lib.host_calls(out)
-        return [
-            (chr(out[5 * index]), *out[5 * index + 1 : 5 * index + 5]) for index in range(count)
-        ]
 
     def state(self, field: str, fmt: str = "I") -> tuple[float, ...]:
         base = int(self.lib.mhfu_move_state())
@@ -121,8 +80,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
         "modules/monster-ai/src/monster_events.cpp",
         "modules/monster-ai/tests/move_host.cpp",
     )
-    lib.host_mem.restype = ctypes.c_void_p
-    lib.host_hunter.restype = ctypes.c_void_p
+    bind_host(lib)
     lib.host_frame.restype = ctypes.c_uint32
     lib.host_frame.argtypes = [ctypes.c_uint32]
     lib.host_set.argtypes = [ctypes.c_int, ctypes.c_float]
@@ -892,10 +850,6 @@ def aim_at(game: Game, x: float, z: float) -> None:
     game.poke(addresses.ENTITY.TARGET, "I", TARGET)
 
 
-def hunter_at(game: Game, x: float, z: float) -> None:
-    struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, x, 0.0, z)
-
-
 def test_the_aim_is_the_target(game: Game) -> None:
     aim_at(game, 5.0, 6.0)
     assert game.lib.mhfu_move_target_pos(ENT) == TARGET_POS
@@ -911,7 +865,7 @@ def test_the_aim_falls_back_to_the_hunter(game: Game, pointer: int) -> None:
 def test_the_turn_follows_the_target_every_frame(game: Game) -> None:
     """The hunter is ahead; the target to the left, then to the right: it turns after whoever
     ENTITY.TARGET holds that frame, the way the donor's turn refreshes its target."""
-    hunter_at(game, 0.0, 1000.0)
+    game.hunter_at(0.0, 1000.0)
     steer(game, turn=1, rate=0x400)
     game.play(46)
     aim_at(game, 1000.0, 0.0)
@@ -930,7 +884,7 @@ def test_the_turn_follows_the_target_every_frame(game: Game) -> None:
 
 def test_the_lunge_goes_to_the_target(game: Game) -> None:
     game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
-    hunter_at(game, 0.0, 3000.0)
+    game.hunter_at(0.0, 3000.0)
     aim_at(game, 3000.0, 0.0)
     steer(game, lunge=LUNGE)
     game.play(46)
@@ -948,7 +902,7 @@ def test_the_turn_rate_is_the_donors_at_clip_speed_1(game: Game, speed: float, r
     """A move's rate is its units a frame at speed 1; the move player times it by the clip's
     speed / 2 (1.0 calm, 1.4 enraged)."""
     game.speed = speed
-    hunter_at(game, 1000.0, 0.0)  # 0x4000 to the left
+    game.hunter_at(1000.0, 0.0)  # 0x4000 to the left
     steer(game, turn=1, rate=1000)
     game.play(46)
     steps = []
@@ -966,7 +920,7 @@ def test_the_hunter_turn_turns_base_and_the_curve_rides_on_top(game: Game) -> No
     """The entity's own YAW is what turns toward the target; the clip's facing is added to it, so
     the body ends facing the target plus the clip's last key."""
     keys = tuple(0x80 * index for index in range(int(CLIP_END) // 2 + 1))
-    hunter_at(game, 1000.0, 1000.0)  # 0x2000
+    game.hunter_at(1000.0, 1000.0)  # 0x2000
     steer(game, keys=keys, turn=1, rate=0x400)
     game.play(46)
     for _ in range(2 + int(CLIP_END / SPEED)):
@@ -990,15 +944,6 @@ def chained(game: Game, entry: int = 53, times: int = 1, **kwargs: int) -> None:
     game.lib.host_chain(ctypes.byref(move), ctypes.byref(spec), times)
 
 
-def run(game: Game, frames: int) -> list[list[tuple[str, int, int, int, int]]]:
-    """The calls of each of `frames` AI frames."""
-    out = []
-    for _ in range(frames):
-        game.frame()
-        out.append(game.calls())
-    return out
-
-
 ENDS = [{"length": 10}, {"stop": 30}, {}]
 """How the first step ends: its AI frames, a clip frame, its clip."""
 
@@ -1011,7 +956,7 @@ def test_a_chain_dispatches_the_successor_in_the_frame_the_first_ends(
     the first step ends, and the second's frames count from there."""
     game.play(46, **end)
     chained(game, 53)
-    frames = run(game, 2 + int(CLIP_END / SPEED) + 1)
+    frames = game.frames_calls(2 + int(CLIP_END / SPEED) + 1)
     flat = [call for frame in frames for call in frame]
     assert [call for call in flat if call[0] == "E"] == [("E", ENT, 0, 1, 0)]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 53]
@@ -1024,16 +969,16 @@ def test_a_chain_dispatches_the_successor_in_the_frame_the_first_ends(
 def test_a_chain_restarts_the_frame_count_and_the_attacks(game: Game) -> None:
     game.play(46, length=6, attacks=[(2, 6, 4)])  # type: ignore[arg-type]
     chained(game, 53)
-    run(game, 2 + 6)
+    game.frames_calls(2 + 6)
     assert game.state("FRAMES") == (0,) and game.state("SPAWN_FRAME", "I") == (NEVER,)
-    run(game, 1)
+    game.frames_calls(1)
     assert game.state("FRAMES") == (1,)
 
 
 def test_a_chain_ends_the_windowed_attacks_of_the_step_before(game: Game) -> None:
     game.play(46, length=8, attacks=[(4, 6, 200)])  # type: ignore[arg-type]
     chained(game, 53)
-    flat = [call for frame in run(game, 2 + 8) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 8) for call in frame]
     assert [call[0] for call in flat].count("S") == 1 and [call[0] for call in flat].count("K") == 1
 
 
@@ -1041,17 +986,17 @@ def test_a_class_2_wall_and_a_reaction_do_not_chain(game: Game) -> None:
     steer(game, walls=1)
     game.play(46)
     chained(game, 53, times=2)
-    run(game, 6)
+    game.frames_calls(6)
     game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x00000001)
     game.poke(addresses.ENTITY.STUCK_WALL, "B", 1)
-    flat = [call for frame in run(game, 2) for call in frame]
+    flat = [call for frame in game.frames_calls(2) for call in frame]
     assert game.state("END", "B") == (STUCK,) and ("X", ENT, 53, 0, 0) not in flat
     game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0)
     game.pair = (1, 3)
     game.play(46)
-    run(game, 6)
+    game.frames_calls(6)
     game.pair = (4, 1)
-    flat = [call for frame in run(game, 2) for call in frame]
+    flat = [call for frame in game.frames_calls(2) for call in frame]
     assert game.state("END", "B") == (PAIR,) and ("X", ENT, 53, 0, 0) not in flat
 
 
@@ -1059,9 +1004,9 @@ def test_a_wall_ends_into_the_successor_in_place(game: Game) -> None:
     steer(game, walls=1)
     game.play(46)
     chained(game, 53)
-    run(game, 6)
+    game.frames_calls(6)
     game.poke(addresses.ENTITY.WALL_SECTORS, "I", 0x40000000)
-    flat = [call for frame in run(game, 2) for call in frame]
+    flat = [call for frame in game.frames_calls(2) for call in frame]
     assert ("X", ENT, 53, 0, 0) in flat and game.state("STARTED") == (2,)
 
 
@@ -1146,7 +1091,7 @@ def test_a_step_that_starts_on_a_host_clip_takes_the_entitys_yaw_as_base(game: G
     game.poke(addresses.ENTITY.YAW, "H", 0x1234)
     steer(game, keys=SECOND_CURVE)
     game.play(46)
-    run(game, 3)
+    game.frames_calls(3)
     assert game.steer_state("BASE", "H") == (0x1234,)
     (ramp,) = game.steer_state("RAMP", "h")
     assert ramp == signed(-SECOND_CURVE[0])  # YAW continuous at the switch
@@ -1155,7 +1100,7 @@ def test_a_step_that_starts_on_a_host_clip_takes_the_entitys_yaw_as_base(game: G
 
 def test_the_hunter_turn_carries_over_a_chain_through_base(game: Game) -> None:
     """The base the first step turned is the one the second starts from."""
-    hunter_at(game, 1000.0, 1000.0)
+    game.hunter_at(1000.0, 1000.0)
     steer(game, turn=1, rate=0x200)
     game.play(46, stop=24)
     chained(game, 53, keys=SECOND_CURVE)
@@ -1322,7 +1267,7 @@ def test_aim_at_a_target_on_the_monster_turns_nothing(game: Game) -> None:
 
 
 def test_the_aim_is_the_target_not_the_hunter(game: Game) -> None:
-    hunter_at(game, 0.0, 1000.0)
+    game.hunter_at(0.0, 1000.0)
     aim_at(game, 1000.0, 0.0)
     steer(game, turns=(0, 4000, 8000), turn=4)
     game.play(46)
