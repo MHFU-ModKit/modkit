@@ -3,7 +3,7 @@
 # MHFU runtime addresses and struct layouts, EU release (ULES01213).
 #
 # The single source for every game address the modkit uses. Python reads this file; the C header
-# and the Lua table are generated from it with `python -m mhfu.addresses c` / `lua`.
+# and the Lua table are generated from it with `mhfu addresses c` / `lua`.
 #
 #   [address]
 #   NAME = { eu = <absolute address>, type = "<type>", doc = "<one line>" }

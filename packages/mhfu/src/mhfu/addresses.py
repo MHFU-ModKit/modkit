@@ -17,16 +17,15 @@ an array's `[n]` may name a `[const]`, so a table's capacity is one number.
 The C header, the Lua table and the C data lua_host builds mhfu.addr from are generated from
 the same file:
 
-    python -m mhfu.addresses c -o addresses.gen.h
-    python -m mhfu.addresses lua -o addresses.gen.lua
-    python -m mhfu.addresses c-table -o addresses_table.gen.inc
+    mhfu addresses c -o addresses.gen.h
+    mhfu addresses lua -o addresses.gen.lua
+    mhfu addresses c-table -o addresses_table.gen.inc
 """
 
 from __future__ import annotations
 
 import functools
 import re
-import sys
 import tomllib
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -469,7 +468,7 @@ def render_c(table: Table) -> str:
     """The table as a C header of MHFU_ macros."""
     out = [
         f"/* MHFU {GAME_ID} addresses, generated from mhfu/addresses.toml by",
-        " * `python -m mhfu.addresses c`. Do not edit. */",
+        " * `mhfu addresses c`. Do not edit. */",
         "#ifndef MHFU_ADDRESSES_GEN_H",
         "#define MHFU_ADDRESSES_GEN_H",
         "",
@@ -527,7 +526,7 @@ def render_lua(table: Table) -> str:
     """The table as a Lua module returning mhfu.addr, annotated for LuaLS."""
     out = [
         f"-- MHFU {GAME_ID} addresses, generated from mhfu/addresses.toml by",
-        "-- `python -m mhfu.addresses lua`. Do not edit.",
+        "-- `mhfu addresses lua`. Do not edit.",
         "",
         "---@class mhfu.addr",
         "local addr = {",
@@ -586,7 +585,7 @@ def render_c_table(table: Table) -> str:
     one entry at a time."""
     out = [
         f"/* mhfu.addr for MHFU {GAME_ID}, generated from mhfu/addresses.toml by",
-        " * `python -m mhfu.addresses c-table`. Do not edit. */",
+        " * `mhfu addresses c-table`. Do not edit. */",
         "#include <stdint.h>",
         '#include "addresses.gen.h"',
         "",
@@ -670,14 +669,3 @@ def __dir__() -> list[str]:
             *parsed.consts,
         }
     )
-
-
-def main(argv: list[str] | None = None) -> int:
-    """`python -m mhfu.addresses c|lua`, the same as `mhfu addresses c|lua`."""
-    from .cli import main as cli
-
-    return cli(["addresses", *(sys.argv[1:] if argv is None else argv)])
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

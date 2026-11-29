@@ -7,7 +7,7 @@ from importlib.resources import files
 
 import pytest
 from lupa.lua54 import LuaRuntime
-from mhfu import addresses
+from mhfu import addresses, cli
 
 RAW = tomllib.loads(files("mhfu").joinpath("addresses.toml").read_text(encoding="utf-8"))
 BASE = addresses.RAM.start
@@ -190,7 +190,7 @@ def test_an_added_address_reaches_all_three_languages(tmp_path):
 @pytest.mark.parametrize("lang", ["c", "c-table", "lua"])
 def test_cli_writes_the_rendering(lang, tmp_path):
     out = tmp_path / f"addresses.gen.{lang}"
-    assert addresses.main([lang, "-o", str(out)]) == 0
+    assert cli.main(["addresses", lang, "-o", str(out)]) == 0
     assert out.read_text() == addresses.RENDER[lang](addresses.table())
 
 
