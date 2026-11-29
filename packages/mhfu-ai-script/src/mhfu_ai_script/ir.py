@@ -20,8 +20,9 @@ numbered markers, a block's closing marker.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from mhfu_ai_script.opcodes import Opcode, Ref, derived_count, operands, slot
 
@@ -170,15 +171,20 @@ def labels(node: Node) -> list[tuple[str, Sym, Ref]]:
     return out
 
 
-def walk(nodes: Iterable[Node]) -> Iterator[Located]:
-    """Every node and arm under `nodes`, in source order."""
+def walk_tree(nodes: Iterable[Any]) -> Iterator[Any]:
+    """Every node and arm under `nodes`, in source order: the one walk for any IR whose blocks
+    carry `head` and `arms` and whose arms carry `body` (this one and `mhfu_port.brain.p3`)."""
     for node in nodes:
         yield node
-        if isinstance(node, Block):
-            yield from walk(node.head)
+        if hasattr(node, "arms"):
+            yield from walk_tree(node.head)
             for arm in node.arms:
                 yield arm
-                yield from walk(arm.body)
+                yield from walk_tree(arm.body)
+
+
+walk: Callable[[Iterable[Node]], Iterator[Located]] = walk_tree
+"""Every node and arm under `nodes`, in source order."""
 
 
 class Index:

@@ -62,7 +62,8 @@ def _args(opcode: Opcode, layout: str, args: Mapping[str, ir.Value]) -> list[str
     ]
 
 
-def _entry(entry: ir.Entry) -> str:
+def entry_text(entry: ir.Entry) -> str:
+    """A table entry as source text: `-`, `extern 0x...` or the routine name."""
     match entry:
         case None:
             return "-"
@@ -182,7 +183,7 @@ class _Writer:
                     for row in tail[1:]:
                         self.add(1, f": {row}", "data")
             case ir.Table():
-                slots = " ".join(_entry(entry) for entry in item.slots)
+                slots = " ".join(entry_text(entry) for entry in item.slots)
                 self.add(
                     0,
                     f"table {item.name}:" + (f" {slots}" if slots else ""),
@@ -205,7 +206,7 @@ class _Writer:
                 variants = f" variants {ranges(item.variants)}" if item.variants else ""
                 self.add(0, f"header {item.name}{variants}", "structure", None, item.address)
                 for field_index, entry in enumerate(item.fields):
-                    self.add(1, f"{slot(field_index).name} {_entry(entry)}", "structure")
+                    self.add(1, f"{slot(field_index).name} {entry_text(entry)}", "structure")
 
 
 def render(program: ir.Program, header: str | None = None) -> list[Line]:

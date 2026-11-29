@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import struct
 from bisect import bisect_right
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from mhfu.files import Extracted
 from mhfu.overlay import Overlay
+from mhfu_ai_script import ir
 
 from ..p3species import IDS, Species
 from .p3ops import CASE, CLOSE, ENDS, LISTS, OPEN, OPS, P3Op
@@ -151,15 +152,8 @@ class Brain:
         return found.entries[index] if found and index < len(found.entries) else None
 
 
-def walk(nodes: Iterable[Node]) -> Iterator[Located]:
-    """Every node and arm under `nodes`, in source order."""
-    for node in nodes:
-        yield node
-        if isinstance(node, Block):
-            yield from walk(node.head)
-            for arm in node.arms:
-                yield arm
-                yield from walk(arm.body)
+walk: Callable[[Iterable[Node]], Iterator[Located]] = ir.walk_tree
+"""Every node and arm under `nodes`, in source order."""
 
 
 def count(nodes: Iterable[Node]) -> int:
