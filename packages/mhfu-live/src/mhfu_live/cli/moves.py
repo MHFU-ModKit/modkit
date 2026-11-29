@@ -19,8 +19,6 @@ framework's move player (`mhfu_live.moves`), and what came of it.
 from __future__ import annotations
 
 import argparse
-import sys
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -28,7 +26,7 @@ from mhfu import checkout, inject
 from ppsspp_debug import DebuggerError, Lane
 
 from mhfu_live import clips, moves
-from mhfu_live.cli.live import launcher, launcher_args
+from mhfu_live.cli.live import RIG_ERRORS, fail, launcher, launcher_args, timed_log
 from mhfu_live.rig import Rig
 
 if TYPE_CHECKING:
@@ -162,17 +160,8 @@ def _ints(word: str) -> tuple[int, ...]:
     return tuple(int(piece) for piece in word.split(","))
 
 
-def _fail(args: argparse.Namespace, error: Exception) -> int:
-    print(f"mhfu move {args.move_command}: {error}", file=sys.stderr)
-    return 1
-
-
 def ride(args: argparse.Namespace) -> int:
-    start = time.monotonic()
-
-    def log(message: str) -> None:
-        print(f"[{time.monotonic() - start:6.1f}s] {message}", flush=True)
-
+    log = timed_log()
     try:
         rig = clips.ride(
             args.name,
@@ -186,8 +175,8 @@ def ride(args: argparse.Namespace) -> int:
         with rig:
             slot, monster = clips.monster(rig.session)
             log(f"{monster.name} in registry slot {slot} at 0x{monster.base:08X}; bridge up")
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
-        return _fail(args, error)
+    except RIG_ERRORS as error:
+        return fail(f"move {args.move_command}", error)
     return 0
 
 
@@ -270,7 +259,7 @@ def _start(
 
 def play(args: argparse.Namespace) -> int:
     if (args.entry is None) == (args.own is None):
-        return _fail(args, ValueError("give an entry or --own NAME"))
+        return fail(f"move {args.move_command}", ValueError("give an entry or --own NAME"))
     back = tuple(args.back) + (0,) * (3 - len(args.back)) if args.back else None
     move = moves.Move(
         args.entry or 0,
@@ -317,8 +306,8 @@ def play(args: argparse.Namespace) -> int:
                 if args.repeat > 1:
                     print(f"--- move {attempt}/{args.repeat}")
                 print("\n".join(report(played)), flush=True)
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
-        return _fail(args, error)
+    except RIG_ERRORS as error:
+        return fail(f"move {args.move_command}", error)
     grew = _log_size(args)
     if args.repeat > 1:
         print("ends: " + ", ".join(f"{kind} x{count}" for kind, count in sorted(ends.items())))
@@ -341,8 +330,8 @@ def watch(args: argparse.Namespace) -> int:
                 if args.repeat > 1:
                     print(f"--- move {attempt}/{args.repeat}")
                 print("\n".join(report(watched)), flush=True)
-    except (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError) as error:
-        return _fail(args, error)
+    except RIG_ERRORS as error:
+        return fail(f"move {args.move_command}", error)
     return 0
 
 
@@ -351,6 +340,6 @@ def stop(args: argparse.Namespace) -> int:
         with Rig.attach(launcher(args)) as rig:
             acked = moves.stop(rig.session, args.slot)
     except (ConnectionError, DebuggerError, LookupError) as error:
-        return _fail(args, error)
+        return fail(f"move {args.move_command}", error)
     print("stopped" if acked else "no ack: the game is paused or cli_bridge.lua is not loaded")
     return 0 if acked else 1
