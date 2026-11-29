@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 
 import pygame
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu_hud.app import TAB_QUEST_PREP
 from mhfu_hud.calibration import Calibration
 from mhfu_hud.edits import Edit, Kind
@@ -16,7 +16,7 @@ from mhfu_hud.monster_db import PICKER_SPECIES
 from mhfu_hud.reader import QUEST_MAP, MemoryReader
 from mhfu_hud.writer import GameWriter
 
-E = a.ENTITY
+E = addresses.ENTITY
 
 
 def wait(cond, timeout=2.0):
@@ -43,7 +43,7 @@ def test_once(writer, recorder, snaps):
 
 
 def test_rearm(writer, recorder, snaps):
-    writer.stage(Edit(Kind.HP, 0x4B, 500))
+    writer.stage(Edit(Kind.HEALTH, 0x4B, 500))
     assert writer.apply(snaps["quest"]) == 1
     assert writer.apply(snaps["disconnected"], snaps["quest"]) == 0  # no game: no new area
     assert writer.apply(snaps["loading"], snaps["quest"]) == 1  # one batch, in order

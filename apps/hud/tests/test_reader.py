@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The reader over a fake PPSSPP: what a quest's memory turns into, in a few batched reads."""
 
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu_hud.calibration import Calibration
 from mhfu_hud.reader import QUEST_MAP, MemoryReader
 from mhfu_hud.state import Context
@@ -32,7 +32,7 @@ def test_snapshot(fake, tmp_path):
     )
     assert snapshot.quest_timer_frames == 30 * 60 * 35
     player = snapshot.player
-    assert (player.loaded, player.hp, player.hp_recov, player.hp_max, player.stamina) == (
+    assert (player.loaded, player.health, player.hp_recov, player.hp_max, player.stamina) == (
         True,
         100,
         120,
@@ -42,14 +42,14 @@ def test_snapshot(fake, tmp_path):
     assert (player.sharpness, player.sharpness_max, player.sharpness_tier) == (80, 150, 1)
     assert (player.bag[0].item_id, player.bag[0].count) == (0x40, 1)
     tigrex, popo = snapshot.monsters
-    assert (tigrex.slot, tigrex.name, tigrex.big, tigrex.hp) == (1, "Tigrex", True, 2400)
+    assert (tigrex.slot, tigrex.name, tigrex.big, tigrex.health) == (1, "Tigrex", True, 2400)
     assert tigrex.actions == (0x2B,) * 3 and tigrex.state == (8, 3)
     assert tigrex.render_scale is not None and abs(tigrex.render_scale - 1.1) < 1e-6
     assert (popo.slot, popo.name, popo.big, popo.actions) == (2, "Popo", False, None)
     assert popo.herd and not tigrex.herd  # herd fields are small monsters'
-    assert a.ENTITY.HERD_RALLY in [cell.field for cell in popo.cells]
-    assert a.ENTITY.HERD_RALLY not in [cell.field for cell in tigrex.cells]
+    assert addresses.ENTITY.HERD_RALLY in [cell.field for cell in popo.cells]
+    assert addresses.ENTITY.HERD_RALLY not in [cell.field for cell in tigrex.cells]
     sight = dict((cell.field, cell.value) for cell in snapshot.species_rows[0x4B].cells)
-    assert sight[a.SPECIES.SIGHT_RADIUS] == 2700.0
+    assert sight[addresses.SPECIES.SIGHT_RADIUS] == 2700.0
     assert per_poll == 6 + len(snapshot.monsters)  # the fixed regions, then one per monster
     assert not fake.writes

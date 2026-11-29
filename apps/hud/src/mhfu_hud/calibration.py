@@ -106,7 +106,7 @@ def _solve(matrix: list[list[float]], vector: list[float]) -> list[float]:
     size = len(vector)
     augmented = [row[:] + [vector[row_index]] for row_index, row in enumerate(matrix)]
     for col in range(size):
-        pivot = max(range(col, size), key=lambda r: abs(augmented[r][col]))
+        pivot = max(range(col, size), key=lambda row: abs(augmented[row][col]))
         if abs(augmented[pivot][col]) < 1e-12:
             return [0.0] * size
         augmented[col], augmented[pivot] = augmented[pivot], augmented[col]

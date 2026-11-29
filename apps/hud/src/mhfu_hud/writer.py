@@ -41,7 +41,7 @@ def write(edit: Edit, entity: Entity) -> None:
     elif edit.kind is Kind.SPECIES:
         entity.species = int(edit.value) & 0xFF
     else:
-        entity.hp = int(edit.value) & 0xFFFF
+        entity.health = int(edit.value) & 0xFFFF
 
 
 def in_area(snap: GameSnapshot) -> bool:

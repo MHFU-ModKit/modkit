@@ -12,8 +12,7 @@ from pathlib import Path
 
 import pygame
 
-from . import panels
-from . import widgets as W
+from . import panels, widgets
 from .assets import AssetLibrary
 from .calibration import Calibration
 from .layouts import AIModLayout, QuestLayout, QuestPrepLayout, VillageLayout
@@ -239,7 +238,7 @@ class HUDApp:
 
     def _status_row(self, snap: GameSnapshot, ctx: Context) -> None:
         """Connection, context, tab and rates; a badge while edits would be written."""
-        self.canvas.fill(Palette.BG, (0, 0, CANVAS_WIDTH, STATUS_HEIGHT))
+        self.canvas.fill(Palette.BACKGROUND, (0, 0, CANVAS_WIDTH, STATUS_HEIGHT))
         mid = STATUS_HEIGHT // 2
         pygame.draw.circle(self.canvas, Palette.OK if snap.connected else Palette.ERR, (14, mid), 5)
         tab = {TAB_AI_MOD: "[AI-MOD]", TAB_QUEST_PREP: "[PREP]"}.get(self.tab, "[LIVE]")
@@ -247,9 +246,11 @@ class HUDApp:
         if self.forced is not None:
             parts.append("[FORCED]")
         parts += [f"{self.clock.get_fps():.0f}fps", f"poll {snap.poll_latency_ms:.0f}ms"]
-        W.text(self.canvas, "  ·  ".join(parts), (26, mid - 8), size=12, color=Palette.TEXT_DIM)
+        widgets.text(
+            self.canvas, "  ·  ".join(parts), (26, mid - 8), size=12, color=Palette.TEXT_DIM
+        )
         help_at = (CANVAS_WIDTH - 10, mid - 8)
-        right = W.text(self.canvas, "F1 help", help_at, 12, Palette.TEXT_DIM, align="right")
+        right = widgets.text(self.canvas, "F1 help", help_at, 12, Palette.TEXT_DIM, align="right")
         status = self.writer.status if self.writer else None
         if status is not None and status.active:
             enabled_count = sum(1 for staged_edit in status.staged if staged_edit.edit.enabled)
@@ -259,12 +260,12 @@ class HUDApp:
             badge.right = right.x - 14
             pygame.draw.rect(self.canvas, Palette.WARN, badge, border_radius=4)
             position = (badge.centerx, badge.y + (badge.h - height) // 2)
-            W.text(
+            widgets.text(
                 self.canvas,
                 label,
                 position,
                 12,
-                Palette.BG,
+                Palette.BACKGROUND,
                 bold=True,
                 align="center",
                 shadow=False,
@@ -275,8 +276,8 @@ class HUDApp:
         veil.fill((0, 0, 0, 200))
         self.body.blit(veil, (0, 0))
         box = pygame.Rect(CANVAS_WIDTH // 2 - 300, 40, 600, 464)
-        W.panel(self.body, box, fill=Palette.PANEL_HI, border=Palette.ACCENT)
-        W.text(
+        widgets.panel(self.body, box, fill=Palette.PANEL_HI, border=Palette.ACCENT)
+        widgets.text(
             self.body,
             "MHFU LIVE HUD — CONTROLS",
             (box.x + 20, box.y + 16),
@@ -287,10 +288,12 @@ class HUDApp:
         y = box.y + 48
         for keys, desc in _HELP:
             if keys:
-                W.text(self.body, keys, (box.x + 24, y), size=13, color=Palette.SELECT, bold=True)
-                W.text(self.body, desc, (box.x + 180, y), size=13, color=Palette.TEXT)
+                widgets.text(
+                    self.body, keys, (box.x + 24, y), size=13, color=Palette.SELECT, bold=True
+                )
+                widgets.text(self.body, desc, (box.x + 180, y), size=13, color=Palette.TEXT)
             y += 14 if keys else 6
-        W.text(
+        widgets.text(
             self.body,
             "only QUEST-PREP's staged edits write game memory (none with --read-only)",
             (box.x + 20, box.bottom - 24),

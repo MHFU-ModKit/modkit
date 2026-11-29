@@ -22,7 +22,7 @@ from dataclasses import replace
 
 import pygame
 
-from .. import widgets as W
+from .. import widgets
 from ..assets import AssetLibrary
 from ..calibration import Calibration
 from ..edits import Edit, Kind, WriterStatus
@@ -139,7 +139,7 @@ class QuestPrepLayout(Layout):
     # --- render ---
 
     def render(self, surface: pygame.Surface, snapshot: GameSnapshot) -> None:
-        surface.fill(Palette.BG)
+        surface.fill(Palette.BACKGROUND)
         status = self.writer.status if self.writer else None
         self._header(surface, snapshot, status)
         self._picker(surface)
@@ -149,8 +149,8 @@ class QuestPrepLayout(Layout):
     def _header(
         self, surface: pygame.Surface, snapshot: GameSnapshot, status: WriterStatus | None
     ) -> None:
-        W.panel(surface, R_HEADER)
-        W.text(
+        widgets.panel(surface, R_HEADER)
+        widgets.text(
             surface,
             "QUEST PREP — staged edits, written to game memory as monsters spawn",
             (R_HEADER.x + 12, R_HEADER.y + 6),
@@ -166,7 +166,7 @@ class QuestPrepLayout(Layout):
             if status.error:
                 line += f"   last error: {status.error}"
             color = Palette.TEXT_DIM
-        W.text(
+        widgets.text(
             surface,
             f"ctx={snapshot.context.value}   area_index={snapshot.area_index}   {line}",
             (R_HEADER.x + 12, R_HEADER.y + 28),
@@ -176,10 +176,10 @@ class QuestPrepLayout(Layout):
 
     def _picker(self, surface: pygame.Surface) -> None:
         title = "SPECIES" + (" (selected)" if self.zone == "picker" else "")
-        W.panel(surface, R_PICKER, title=title)
+        widgets.panel(surface, R_PICKER, title=title)
         # 'B' input mode banner
         if self._binding_input is not None:
-            W.text(
+            widgets.text(
                 surface,
                 f"BIND SPECIES ID: 0x{self._binding_input}__   (hex digits; ESC cancel)",
                 (R_PICKER.x + 12, R_PICKER.y + 30),
@@ -206,15 +206,15 @@ class QuestPrepLayout(Layout):
             else:
                 byte_str = "  ? "
                 color = Palette.PLACEHOLDER
-            W.text(surface, byte_str, (row.x + 6, row.y + 1), size=11, color=color, bold=True)
-            W.text(surface, name, (row.x + 56, row.y + 1), size=11, color=Palette.TEXT)
+            widgets.text(surface, byte_str, (row.x + 6, row.y + 1), size=11, color=color, bold=True)
+            widgets.text(surface, name, (row.x + 56, row.y + 1), size=11, color=Palette.TEXT)
 
     def _edits(self, surface: pygame.Surface, status: WriterStatus | None) -> None:
         title = "STAGED EDITS" + (" (selected)" if self.zone == "edits" else "")
-        W.panel(surface, R_EDITS, title=title)
+        widgets.panel(surface, R_EDITS, title=title)
         if status is None or not status.staged:
             hint = "no edits queued — focus PICKER (←), select species, ENTER to stage"
-            W.text(
+            widgets.text(
                 surface,
                 READ_ONLY if status is None else hint,
                 (R_EDITS.x + 12, R_EDITS.y + 34),
@@ -232,9 +232,11 @@ class QuestPrepLayout(Layout):
                 pygame.draw.rect(surface, Palette.SELECT, row, width=1, border_radius=3)
             mark = "[x]" if edit.enabled else "[ ]"
             mark_color = Palette.OK if edit.enabled else Palette.TEXT_FAINT
-            W.text(surface, mark, (row.x + 8, row.y + 4), size=12, color=mark_color, bold=True)
-            W.text(surface, edit.label, (row.x + 38, row.y + 4), size=12, color=Palette.TEXT)
-            W.text(
+            widgets.text(
+                surface, mark, (row.x + 8, row.y + 4), size=12, color=mark_color, bold=True
+            )
+            widgets.text(surface, edit.label, (row.x + 38, row.y + 4), size=12, color=Palette.TEXT)
+            widgets.text(
                 surface,
                 f"applied {staged_edit.applied}",
                 (row.right - 8, row.y + 4),
@@ -244,7 +246,7 @@ class QuestPrepLayout(Layout):
             )
 
     def _footer(self, surface: pygame.Surface) -> None:
-        W.text(
+        widgets.text(
             surface,
             "←/→ panel   ↑/↓ select   PgUp/Dn jump 10   "
             "ENTER stage/toggle   +/- value   T kind   "

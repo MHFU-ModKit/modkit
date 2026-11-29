@@ -18,7 +18,7 @@ from dataclasses import replace
 
 import pygame
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 from mhfu.structs import Screen
 from mhfu_hud.app import HUDApp
 from mhfu_hud.calibration import Calibration
@@ -35,11 +35,11 @@ from mhfu_hud.state import (
 from mhfu_hud.writer import GameWriter
 from ppsspp_debug.testing import FakePPSSPP
 
-BASE = a.RAM.start + 0x80_0000  # user memory, as the mhfu live tests use
+BASE = addresses.RAM.start + 0x80_0000  # user memory, as the mhfu live tests use
 SIZE = 0x180_0000
 MON = BASE + 0x90_0000
 TIGREX, POPO = 0x4B, 0x46
-E = a.ENTITY
+E = addresses.ENTITY
 
 
 @pytest.fixture(autouse=True)
@@ -79,31 +79,31 @@ class Quest(FakePPSSPP):
         super().__init__(base=BASE, size=SIZE)
         self.tigrex, self.popo = MON, MON + 0x2000
         poke = self.poke
-        poke("B", a.SCREEN_STATE, Screen.IN_AREA)
-        poke("H", a.AREA_INDEX, 99)
-        poke("H", a.PLAYER_STAMINA, 150)
-        player = a.PLAYER_ENTITY
-        poke("I", player + E.VTABLE, a.PLAYER_QUEST_VTABLE)
+        poke("B", addresses.SCREEN_STATE, Screen.IN_AREA)
+        poke("H", addresses.AREA_INDEX, 99)
+        poke("H", addresses.PLAYER_STAMINA, 150)
+        player = addresses.PLAYER_ENTITY
+        poke("I", player + E.VTABLE, addresses.PLAYER_QUEST_VTABLE)
         poke("3f", player + E.POSITION, 18490.0, 0.0, 12600.0)
         rot = [0.0] * 12
         rot[8] = rot[10] = 1.0
         poke("12f", player + E.ROTATION, *rot)
         poke("HH", player + E.HP_CAP, 120, 150)
         poke("H", player + E.HP, 100)
-        poke("I", a.PLAYER_BAG, 0x00010040)
-        poke("H", a.SHARPNESS, 80)
-        poke("H", a.SHARPNESS_MAX, 150)
-        poke("B", a.SHARPNESS_TIER, 1)
-        poke("I", a.QUEST_SINGLETON + a.QUEST.TIMER, 30 * 60 * 35)
-        target = a.QUEST_SINGLETON + a.QUEST.TARGETS
-        poke("I", target + a.QUEST_TARGET.EM_ID, TIGREX)
-        poke("H", target + a.QUEST_TARGET.COUNT, 1)
+        poke("I", addresses.PLAYER_BAG, 0x00010040)
+        poke("H", addresses.SHARPNESS, 80)
+        poke("H", addresses.SHARPNESS_MAX, 150)
+        poke("B", addresses.SHARPNESS_TIER, 1)
+        poke("I", addresses.QUEST_SINGLETON + addresses.QUEST.TIMER, 30 * 60 * 35)
+        target = addresses.QUEST_SINGLETON + addresses.QUEST.TARGETS
+        poke("I", target + addresses.QUEST_TARGET.EM_ID, TIGREX)
+        poke("H", target + addresses.QUEST_TARGET.COUNT, 1)
         rows = [
-            (self.tigrex, a.TIGREX_VTABLE, TIGREX, 2400, (0x413, 0x4DB, 0x5A3)),
-            (self.popo, a.POPO_VTABLE, POPO, 102, (1011, 1111, 0)),
+            (self.tigrex, addresses.TIGREX_VTABLE, TIGREX, 2400, (0x413, 0x4DB, 0x5A3)),
+            (self.popo, addresses.POPO_VTABLE, POPO, 102, (1011, 1111, 0)),
         ]
         for slot, (base, vtable, species, health, inputs) in enumerate(rows, start=1):
-            poke("I", a.ENTITY_REGISTRY + 4 * slot, base)
+            poke("I", addresses.ENTITY_REGISTRY + 4 * slot, base)
             poke("I", base + E.VTABLE, vtable)
             poke("B", base + E.SPECIES, species)
             poke("H", base + E.HP, health)
@@ -113,7 +113,11 @@ class Quest(FakePPSSPP):
             poke("3H", base + E.ANIM_INPUT, *inputs)
             poke("BB", base + E.MAIN_STATE, 8, 3)
             poke("I", base + E.HERD_MEMBERS, MON + 0x4000)
-        sight = a.SPECIES_TABLE + TIGREX * a.SPECIES.step + a.SPECIES.SIGHT_RADIUS
+        sight = (
+            addresses.SPECIES_TABLE
+            + TIGREX * addresses.SPECIES.step
+            + addresses.SPECIES.SIGHT_RADIUS
+        )
         poke("f", sight, 2700.0)
 
     def poke(self, fmt: str, address: int, *values: object) -> None:
@@ -141,7 +145,7 @@ def fake():
     loop.close()
 
 
-def monster(slot, species, vtable, big, **kw) -> MonsterHUD:
+def monster(slot, species, vtable, big, **kwargs) -> MonsterHUD:
     cells = (
         Cell(E.MAIN_STATE, 8),
         Cell(E.ANIM_INPUT, (1051, 1251, 1451)),
@@ -159,7 +163,7 @@ def monster(slot, species, vtable, big, **kw) -> MonsterHUD:
         icon_slug="tigrex" if big else "popo",
         big=big,
         pos=Vec3(18000.0 + slot * 300, 0.0, 12000.0),
-        hp=2400 if big else 102,
+        health=2400 if big else 102,
         hp_max=2400 if big else 102,
         render_scale=1.1,
         drawn=True,
@@ -169,7 +173,7 @@ def monster(slot, species, vtable, big, **kw) -> MonsterHUD:
         cells=cells,
         herd=() if big else (MON,),
     )
-    return MonsterHUD(**(fields | kw))
+    return MonsterHUD(**(fields | kwargs))
 
 
 @pytest.fixture
@@ -179,7 +183,7 @@ def snaps() -> dict[str, GameSnapshot]:
         loaded=True,
         pos=Vec3(18490.0, 0.0, 12600.0),
         facing_rad=1.0,
-        hp=100,
+        health=100,
         hp_recov=120,
         hp_max=150,
         stamina=150,
@@ -192,8 +196,11 @@ def snaps() -> dict[str, GameSnapshot]:
     )
     row = SpeciesRow(
         TIGREX,
-        a.SPECIES_TABLE + TIGREX * a.SPECIES.step,
-        (Cell(a.SPECIES.SIGHT_RADIUS, 2700.0), Cell(a.SPECIES.RANGE_PARAMS, (40.0,) * 12)),
+        addresses.SPECIES_TABLE + TIGREX * addresses.SPECIES.step,
+        (
+            Cell(addresses.SPECIES.SIGHT_RADIUS, 2700.0),
+            Cell(addresses.SPECIES.RANGE_PARAMS, (40.0,) * 12),
+        ),
     )
     quest = GameSnapshot(
         connected=True,
@@ -206,8 +213,8 @@ def snaps() -> dict[str, GameSnapshot]:
         quest_timer_frames=30 * 60 * 35,
         player=player,
         monsters=(
-            monster(1, TIGREX, a.TIGREX_VTABLE, True),
-            monster(2, POPO, a.POPO_VTABLE, False),
+            monster(1, TIGREX, addresses.TIGREX_VTABLE, True),
+            monster(2, POPO, addresses.POPO_VTABLE, False),
         ),
         species_rows={TIGREX: row},
     )
