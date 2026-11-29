@@ -91,4 +91,5 @@ def test_port_lua_affects_its_users() -> None:
         reg, ["framework/modules/port-runtime/lib/mhfu_port.lua"], ROOT / "uv.lock"
     )
     assert not result.all
-    assert {"port-runtime", "framework", "mhfu-live", "studio"} <= result.modules
+    users = {"port-runtime", "framework", "monster-ai", "village-npc", "mhfu-live", "studio"}
+    assert users <= result.modules
