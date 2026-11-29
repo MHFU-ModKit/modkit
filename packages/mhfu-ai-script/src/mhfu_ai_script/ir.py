@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from mhfu_ai_script.opcodes import Opcode, Ref, derived_count, operands, slot
 
@@ -170,15 +171,21 @@ def labels(node: Node) -> list[tuple[str, Sym, Ref]]:
     return out
 
 
-def walk(nodes: Iterable[Node]) -> Iterator[Located]:
-    """Every node and arm under `nodes`, in source order."""
+def walk_tree(nodes: Iterable[Any]) -> Iterator[Any]:
+    """Every node and arm under `nodes`, in source order: the one walk for any IR whose blocks
+    carry `head` and `arms` and whose arms carry `body` (this one and `mhfu_port.brain.p3`)."""
     for node in nodes:
         yield node
-        if isinstance(node, Block):
-            yield from walk(node.head)
+        if hasattr(node, "arms"):
+            yield from walk_tree(node.head)
             for arm in node.arms:
                 yield arm
-                yield from walk(arm.body)
+                yield from walk_tree(arm.body)
+
+
+def walk(nodes: Iterable[Node]) -> Iterator[Located]:
+    """Every node and arm under `nodes`, in source order."""
+    return walk_tree(nodes)
 
 
 class Index:
@@ -191,6 +198,7 @@ class Index:
         self._node: dict[str, Located] = {}
         self._routine: dict[str, Routine] = {}
         self._home: dict[str, list[Node]] = {}
+        self._block: dict[str, Block] = {}
         for routine in program.routines():
             self._add(routine, routine.body)
 
@@ -201,6 +209,8 @@ class Index:
                 self._add(routine, node.head)
                 for arm in node.arms:
                     self._see(routine, arm, None)
+                    if arm.id:
+                        self._block[arm.id] = node
                     self._add(routine, arm.body)
 
     def _see(self, routine: Routine, node: Located, home: list[Node] | None) -> None:
@@ -241,6 +251,10 @@ class Index:
         """The list a node sits in: a routine's body, a block's head or an arm's body. An arm
         has none."""
         return self._home[nid]
+
+    def block_of(self, arm_id: str) -> Block | None:
+        """The block an arm belongs to, by the arm's id; None for an id that is no arm's."""
+        return self._block.get(arm_id)
 
 
 @dataclass

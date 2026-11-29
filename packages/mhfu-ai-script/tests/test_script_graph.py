@@ -6,10 +6,10 @@ from collections import Counter
 import mhfu_ai_script as script
 import pytest
 from mhfu.files import EM_SPECIES
-from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import edit, ir, lift
 from mhfu_ai_script.check import is_terminal
-from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
+from mhfu_ai_script.editset import EditSet, apply
 from mhfu_ai_script.graph import (
     ENTRY,
     LINKS,
@@ -24,9 +24,10 @@ from mhfu_ai_script.graph import (
     head_key,
     join_id,
 )
-from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS, OPCODES, Flow, Shape, operands
+from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS, OPCODES, Flow, Shape
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import enraged_after_hub, native, opcode_nodes
 
-BASE = 0x0010_0000
 NEXT, PORT, JOIN, LOOP, LINK = (
     EdgeKind.NEXT,
     EdgeKind.PORT,
@@ -46,22 +47,6 @@ def end(kind=0):
 
 def nop():
     return edit.insn("nop")
-
-
-def native(program):
-    """Give a program the ids, addresses and closes a lift has."""
-    for position, node in enumerate(program.nodes()):
-        node.id = node.id or f"n{position}"
-    img = asm.assemble(program)
-    for item in program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    program.end = BASE + len(img.data)
-    return program
 
 
 def build(routines, headers=None, data=()):
@@ -690,36 +675,8 @@ def test_overview_marks():
 # ---- every opcode
 
 
-def sample(opcode):
-    """Nodes of the opcode with every operand 0: one per layout of a plain opcode."""
-    if opcode.shape is Shape.PLAIN:
-        out = []
-        for key in (None, *opcode.sub_layouts):
-            args = dict.fromkeys((operand.name for operand in operands(opcode.layout(key))), 0)
-            if key is not None:
-                args[next(iter(args))] = key
-            out.append(ir.Insn(opcode, args))
-        return out
-    case = dict.fromkeys((operand.name for operand in operands(opcode.label)), 16)
-    match opcode.shape:
-        case Shape.SWITCH:
-            arms = [ir.Arm(1, dict.fromkeys(case, 0), [nop()]), ir.Arm(2, {}, [])]
-        case Shape.RANDOM:
-            arms = [ir.Arm(1, case, [nop()]), ir.Arm(1, case, [])]
-        case Shape.BUCKET | Shape.ZONE:
-            arms = [ir.Arm(1, {}, [nop()]) for _ in range(3)]
-        case Shape.IF_ELSE:
-            arms = [ir.Arm(1, {}, [nop()])]
-        case _:
-            arms = []
-    head = [nop()] if opcode.shape in (Shape.IF_ELSE, Shape.REPEAT) else []
-    return [
-        ir.Block(opcode, dict.fromkeys((operand.name for operand in opcode.opener), 0), head, arms)
-    ]
-
-
 def test_every_opcode():
-    nodes = [node for opcode in OPCODES.values() for node in sample(opcode)]
+    nodes = [node for opcode in OPCODES.values() for node in opcode_nodes(opcode, filled=True)]
     for position, node in enumerate(x for x in ir.walk(nodes)):
         node.id = f"s{position}"
     prog = ir.Program(1, BASE, [ir.Routine("all", nodes)])
@@ -890,14 +847,6 @@ def test_game_ops(progs):
     assert kinds["call_deep"] > kinds["call"] > 0
 
 
-def hub_ids(program):
-    return {
-        node.id
-        for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn) and node.opcode.name == "enter"
-    }
-
-
 def test_game_em75(progs):
     program = progs[75]
     overview = Projection(program).overview()
@@ -1019,18 +968,7 @@ def test_game_shared(progs):
 
 def test_game_marks(progs):
     program = progs[75]
-    hub = next(
-        node
-        for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn)
-        and node.opcode.name == "enter"
-        and node.args == {"main": 0, "sub": 1, "gate": 0}
-    )
-    edit_set = EditSet.from_lift(program)
-    set_args(edit_set, program, hub.id, main=3, sub=0)
-    edit_set.inserts["u1"] = Insert(
-        Anchor("after", hub.id), [edit.if_("if_enraged", then=[enter(3, 0)])]
-    )
+    hub, edit_set = enraged_after_hub(program, main=0, sub=1, gate=0)
     got = apply(program, edit_set)
     assert got.ok and got.touched == ("base_0",)
     want = {hub.id} | {node.id for node in got.program.nodes() if node.id.startswith("u1.")}

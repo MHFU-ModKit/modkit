@@ -2,47 +2,21 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """From a brain file to a container: one build path, findings, and what an error blocks."""
 
-import struct
-
 import mhfu_ai_script as script
 import pytest
-from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import EM_SPECIES
-from mhfu_ai_script import asm, brainfile, build, edit, ir, lift, parse, stick
+from mhfu_ai_script import asm, brainfile, build, edit, ir, parse, stick
 from mhfu_ai_script.build import Built
 from mhfu_ai_script.check import node_of
 from mhfu_ai_script.container import Head
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
-
-ROW = 0x2A
-N = int(addresses.AI_OVERLAY) + 0x1000  # the synthetic native region
-
-
-def u32s(*words):
-    return struct.pack(f"<{len(words)}I", *words)
-
-
-NATIVE = (
-    bytes.fromhex("0500010005000200ff00")  # r0: two enters and an end
-    + bytes(6)
-    + u32s(N, 0)  # base_l: r0 and an empty slot
-    + u32s(N + 0x10, N + 0x10)  # h0 and h1
-)
+from mhfu_ai_script.testing import TWO_HEADER_ROW as ROW
+from mhfu_ai_script.testing import two_header_program
 
 
 def program():
-    def read(address):
-        return NATIVE[address - N] if 0 <= address - N < len(NATIVE) else script.SENTINEL
-
-    body, end = lift.routine(read, N, ROW)
-    items = [
-        ir.Routine("r0", body, NATIVE[end - N : 0x10], N),
-        ir.Table("base_l", ["r0", None], N + 0x10),
-        ir.Header("h0", ["base_l"], tuple(range(5)), N + 0x18),
-        ir.Header("h1", ["base_l"], tuple(range(5, script.VARIANTS)), N + 0x1C),
-    ]
-    return ir.Program(ROW, N, items, N + len(NATIVE))
+    return two_header_program()[0]
 
 
 def after_first(ir_program, *nodes, key="u1"):

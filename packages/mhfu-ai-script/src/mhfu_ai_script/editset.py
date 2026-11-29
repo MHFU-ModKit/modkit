@@ -37,7 +37,7 @@ from typing import Any
 
 from mhfu.findings import Finding
 
-from mhfu_ai_script import edit, ir
+from mhfu_ai_script import edit, ir, source
 from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, FIRST_DEEP, LISTS, Opcode, Operand, operands
@@ -445,16 +445,6 @@ def _args(what: str, data: Any) -> dict[str, ir.Value]:
     return {name: _value(f"{what} {name}", value) for name, value in _only(what, data).items()}
 
 
-def _entry_data(entry: ir.Entry) -> str:
-    match entry:
-        case None:
-            return "-"
-        case ir.External(addr):
-            return f"extern 0x{addr:08X}"
-        case _:
-            return entry
-
-
 def _entry(what: str, value: Any) -> ir.Entry:
     text = _str(what, value)
     if text == "-":
@@ -598,11 +588,11 @@ def _to_data(edit_set: EditSet, code: Code | None) -> Plain:
             plain["fork"] = True
         if list_edit.slots:
             plain["set"] = {
-                str(slot_index): _entry_data(entry)
+                str(slot_index): source.entry_text(entry)
                 for slot_index, entry in sorted(list_edit.slots.items())
             }
         if list_edit.append:
-            plain["append"] = [_entry_data(entry) for entry in list_edit.append]
+            plain["append"] = [source.entry_text(entry) for entry in list_edit.append]
         if plain:
             lists[key] = plain
     for name, value in (

@@ -5,10 +5,10 @@
 from __future__ import annotations
 
 import collections
-import hashlib
 import random
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import mhfu_ai_script as script
@@ -20,39 +20,16 @@ from mhfu_ai_script.check import is_terminal
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor, EditSet, ListEdit
 from mhfu_ai_script.opcodes import Shape, operands
+from mhfu_ai_script.testing import native as native_program
+from mhfu_ai_script.testing import shared_list_program
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain_edit import Gesture, Place
 
-BASE = 0x0010_0000
+native = partial(native_program, tails=True, pc_ids=True, sha1=True)
 
 
 def enter(main: int, sub: int) -> ir.Insn:
     return edit.insn("enter", main, sub, 0)
-
-
-def native(brain_program: ir.Program) -> ir.Program:
-    """Give a program the addresses, tails and ids a lift has: `{row}:{pc:08X}`."""
-    for index, node in enumerate(brain_program.nodes()):
-        node.id = f"t{index}"
-    img = asm.assemble(brain_program)
-    order = sorted(img.items.values())
-    for routine in brain_program.routines():
-        off, size = img.items[routine.name]
-        nxt = next((offset for offset, _ in order if offset > off), len(img.data))
-        routine.tail += bytes(nxt - off - size)
-    img = asm.assemble(brain_program)
-    for item in brain_program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in brain_program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    for node in brain_program.nodes():
-        node.id = f"{brain_program.row}:{node.pc:08X}"
-    brain_program.end = BASE + len(img.data)
-    brain_program.sha1 = hashlib.sha1(asm.assemble(brain_program).data).hexdigest()
-    return brain_program
 
 
 def world(row: int = 1) -> ir.Program:
@@ -65,33 +42,25 @@ def world(row: int = 1) -> ir.Program:
         "switch_hp", cases=[(1, [enter(2, 0)]), (2, [enter(2, 1)])], default=[enter(2, 2)]
     )
     deep = edit.if_("if_aware", then=[edit.random([(20, [enter(4, 0)]), (12, [enter(4, 1)])])])
-    fields = ["base_l", "call_l", *[None] * 13]
-    return native(
-        ir.Program(
-            row,
-            BASE,
-            [
-                ir.Routine("base_0", [top, pick, edit.insn("call", 0), edit.insn("end", 0)]),
-                ir.Routine("base_1", [enter(5, 0), enter(5, 1), enter(5, 2), edit.insn("goto", 0)]),
-                ir.Routine(
-                    "call_0", [switch, deep, edit.repeat(3, [enter(3, 0)]), edit.insn("end", 1)]
-                ),
-                ir.Routine(
-                    "call_1",
-                    [
-                        enter(6, 0),
-                        enter(6, 1),
-                        enter(6, 2),
-                        edit.switch("switch_range", cases=[([enter(6, 3)],), ([enter(6, 4)],)]),
-                        edit.insn("end", 1),
-                    ],
-                ),
-                ir.Table("base_l", ["base_0", "base_1"]),
-                ir.Table("call_l", ["call_0", "call_1", None]),
-                ir.Header("h0", list(fields), tuple(range(5))),
-                ir.Header("h1", list(fields), tuple(range(5, 17))),
-            ],
-        )
+    return shared_list_program(
+        row,
+        [
+            ir.Routine("base_0", [top, pick, edit.insn("call", 0), edit.insn("end", 0)]),
+            ir.Routine("base_1", [enter(5, 0), enter(5, 1), enter(5, 2), edit.insn("goto", 0)]),
+            ir.Routine(
+                "call_0", [switch, deep, edit.repeat(3, [enter(3, 0)]), edit.insn("end", 1)]
+            ),
+            ir.Routine(
+                "call_1",
+                [
+                    enter(6, 0),
+                    enter(6, 1),
+                    enter(6, 2),
+                    edit.switch("switch_range", cases=[([enter(6, 3)],), ([enter(6, 4)],)]),
+                    edit.insn("end", 1),
+                ],
+            ),
+        ],
     )
 
 

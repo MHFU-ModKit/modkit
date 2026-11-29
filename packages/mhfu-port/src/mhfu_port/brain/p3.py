@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 from mhfu.files import Extracted
 from mhfu.overlay import Overlay
+from mhfu_ai_script import ir
 
 from ..p3species import IDS, Species
 from .p3ops import CASE, CLOSE, ENDS, LISTS, OPEN, OPS, P3Op
@@ -153,13 +154,7 @@ class Brain:
 
 def walk(nodes: Iterable[Node]) -> Iterator[Located]:
     """Every node and arm under `nodes`, in source order."""
-    for node in nodes:
-        yield node
-        if isinstance(node, Block):
-            yield from walk(node.head)
-            for arm in node.arms:
-                yield arm
-                yield from walk(arm.body)
+    return ir.walk_tree(nodes)
 
 
 def count(nodes: Iterable[Node]) -> int:

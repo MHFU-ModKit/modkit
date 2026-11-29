@@ -2,17 +2,22 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 import time
+from functools import partial
 
 import mhfu_ai_script as script
 import pytest
-from mhfu.files import EM_SPECIES
 from mhfu.memory import Image, Space
 from mhfu_ai_script import asm, check, disasm, edit, ir, lift, walk
 from mhfu_ai_script.check import node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, Ref, slot
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import first_enter, plain
+from mhfu_ai_script.testing import native as native_program
 
-BASE = 0x0010_0000
+hub = partial(first_enter, main=0, sub=1, gate=0)
+native = partial(native_program, tails=True)
+
 MOVED = 0x0020_0000
 
 
@@ -104,29 +109,6 @@ def arm(sub, *body, **args):
 
 def enter(main, sub):
     return ins("enter", main=main, sub=sub, gate=0)
-
-
-def native(program):
-    """Give a program the addresses the game has: ids, `address`, `pc`, `close` and `end` from its
-    own layout, a routine's padding up to the next item its tail."""
-    for position, node in enumerate(program.nodes()):
-        node.id = node.id or f"n{position}"
-    img = asm.assemble(program)
-    order = sorted(img.items.values())
-    for routine in program.routines():
-        off, size = img.items[routine.name]
-        nxt = next((offset for offset, _ in order if offset > off), len(img.data))
-        routine.tail += bytes(nxt - off - size)
-    img = asm.assemble(program)
-    for item in program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    program.end = BASE + len(img.data)
-    return program
 
 
 def world():
@@ -271,6 +253,7 @@ def test_index():
     assert index.home(first.id) is top.head and index.home(top.id) is program.items[0].body
     assert index.home(other.body[0].id) is other.body
     assert first.id in index and "zz" not in index
+    assert index.block_of(other.id) is top and index.block_of(first.id) is None
     for bad in (index.node, index.routine, index.home):
         with pytest.raises(KeyError):
             bad("zz")
@@ -1397,16 +1380,6 @@ def test_check_takes_an_image():
 # ---- the game
 
 
-@pytest.fixture(scope="module")
-def rows(game):
-    """Every overlay's species rows, lifted: {em: (Scripts, {row: Program})}."""
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
-
-
 def test_game_scan(rows):
     blocks = short = longest = 0
     off = []
@@ -1428,21 +1401,6 @@ def test_game_scan(rows):
     assert off == [(83, "random")]  # a random_shifted inside it shares its markers
 
 
-def plain(nodes):
-    """A tree as nested tuples, without ids and addresses."""
-    return [
-        (node.opcode.name, sorted(node.args.items()))
-        if isinstance(node, ir.Insn)
-        else (
-            node.opcode.name,
-            sorted(node.args.items()),
-            plain(node.head),
-            [(arm.sub, sorted(arm.args.items()), plain(arm.body)) for arm in node.arms],
-        )
-        for node in nodes
-    ]
-
-
 def flat(tree):
     """The nodes of a `plain` tree in order, a block as its opener."""
     for node in tree:
@@ -1453,18 +1411,6 @@ def flat(tree):
             yield from flat(node[2])
             for _, _, body in node[3]:
                 yield from flat(body)
-
-
-def hub(program):
-    """The `enter 0 1 0` of em75's base routine 0, where it picks the hub move."""
-    (node,) = [
-        node
-        for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn)
-        and node.opcode.name == "enter"
-        and node.args == {"main": 0, "sub": 1, "gate": 0}
-    ]
-    return node
 
 
 def header_of(img, program, name):

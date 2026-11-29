@@ -1,20 +1,22 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import hashlib
 import json
 import re
 import time
+from functools import partial
 from types import SimpleNamespace
 
 import mhfu_ai_script as script
 import pytest
 from mhfu.cli import main
-from mhfu.files import EM_SPECIES
 from mhfu_ai_script import asm, check, cli, edit, ir, lift, source
 from mhfu_ai_script.opcodes import BLOCKS, BY_NAME, CLOSE
 from mhfu_ai_script.parse import ParseError, parse
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import native as native_program
 
-BASE = 0x0010_0000
+native = partial(native_program, tails=True, pc_ids=True, sha1=True)
+
 HEAD = "row 1 at 0x00100000\n"
 
 
@@ -24,32 +26,6 @@ def ins(name, *args):
 
 def enter(main, sub):
     return ins("enter", main, sub, 0)
-
-
-def native(program):
-    """Give a program the addresses the game has: ids, `address`, `pc`, `close`, `end` and `sha1`,
-    a routine's padding up to the next item its tail."""
-    for position, node in enumerate(program.nodes()):
-        node.id = f"{program.row}:{position:04X}"
-    img = asm.assemble(program)
-    order = sorted(img.items.values())
-    for routine in program.routines():
-        off, size = img.items[routine.name]
-        nxt = next((offset for offset, _ in order if offset > off), len(img.data))
-        routine.tail += bytes(nxt - off - size)
-    img = asm.assemble(program)
-    for item in program.items:
-        if isinstance(item, ir.Blob):
-            item.address = BASE + img.data.index(item.data)
-        else:
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    program.end = BASE + len(img.data)
-    program.sha1 = hashlib.sha1(img.data).hexdigest()
-    return program
 
 
 def world():
@@ -450,15 +426,6 @@ def test_region_line_forms():
 
 
 # ---- the game
-
-
-@pytest.fixture(scope="module")
-def rows(game):
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
 
 
 def test_game_round_trip(rows):

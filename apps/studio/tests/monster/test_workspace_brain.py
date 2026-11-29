@@ -23,6 +23,7 @@ from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import brainfile, build, ir
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script.edit import EditError
+from mhfu_ai_script.testing import first_enter
 from mhfu_live.script import Step, Trace
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain as brain_module
@@ -966,13 +967,7 @@ def test_em75_opens_edits_finds_and_sends(
         assert view is not None and len(view.lines) > 1000 and not view.edited
         program = workspace.brain_lift(75)
         assert program is not None
-        base = program.item("base_0")
-        assert isinstance(base, ir.Routine)
-        hub = next(
-            node
-            for node in ir.walk(base.body)
-            if isinstance(node, ir.Insn) and node.opcode.name == "enter"
-        )
+        hub = first_enter(program)
         assert workspace.edit_brain(brain_edit.set_pair(hub.id, 7, 7))
         assert not workspace.edit_brain(brain_edit.set_pair(hub.id, 7, 7))  # already so
         built = settle(workspace, clock)

@@ -9,6 +9,7 @@ import mhfu_ai_script as script
 import pytest
 from mhfu import addresses
 from mhfu.memory import Image, Space
+from mhfu.testing import words_text
 from mhfu.views import layout
 from mhfu.writes import Refused, apply
 from mhfu_ai_script import asm, lift
@@ -25,7 +26,6 @@ from mhfu_ai_script.testing import (
     PUSH_ADDRESS,
     ROW,
     edited_program,
-    pack_words,
     poke_bytes,
     sample_program,
 )
@@ -106,10 +106,10 @@ def parts(states=(), *, words=None):
     """Address and bytes of the synthetic game: the native region, the row, the registry, the
     entities."""
     slots = [script_state.entity for script_state in states]
-    registry = pack_words(0, *slots, *[0] * (20 - len(slots)))
+    registry = words_text([0, *slots, *[0] * (20 - len(slots))])
     return [
         (NATIVE_BASE, NATIVE_REGION),
-        (row_at(), pack_words(*(words or [NATIVE_BASE + 0x38] * 17))),
+        (row_at(), words_text(words or [NATIVE_BASE + 0x38] * 17)),
         (int(addresses.ENTITY_REGISTRY), registry),
         *((script_state.entity, entity_image(script_state)) for script_state in states),
     ]
@@ -638,7 +638,7 @@ def test_restore_without_a_container_refuses():
 def test_restore_clears_a_container_nothing_points_at():
     mem = pushed_world()
     mem.write(
-        row_at(), pack_words(*[NATIVE_BASE + 0x38] * 17)
+        row_at(), words_text([NATIVE_BASE + 0x38] * 17)
     )  # a quest load put the game's words back
     plan = restore_plan(mem)
     assert plan.notes == (f"no header word of row {ROW} pointed into the container",)
@@ -720,7 +720,7 @@ def test_push_status_restore(emu):
         assert live_script.read(push_session.mem, ent(0)) == state(0)
         got = live_script.read(push_session.mem, ent(1))
         assert got.header == NATIVE_BASE + 0x38 and got.pcs == (NATIVE_BASE,) * 4
-        assert emu.get(row_at(), 68) == pack_words(*[NATIVE_BASE + 0x38] * 17)
+        assert emu.get(row_at(), 68) == words_text([NATIVE_BASE + 0x38] * 17)
         assert emu.get(PUSH_ADDRESS, script_push.GUARD) == bytes(script_push.GUARD)
         after = script_push.status(push_session.mem)
         assert after.container is None and after.rows == {}
@@ -734,8 +734,8 @@ def test_push_pauses_when_no_monster_ticks(emu):
     assert pushed.where == "the game, paused" and pushed.mismatched == []
     assert "cpu.breakpoint.add" in emu.events() and not emu.fake.stepping
     assert emu.get(PUSH_ADDRESS, len(FULL)) == FULL
-    assert emu.get(ent(0) + int(addresses.ENTITY.SCRIPT_HEADER), 4) == pack_words(
-        LOAD_ADDRESS + HEADER_OFFSET
+    assert emu.get(ent(0) + int(addresses.ENTITY.SCRIPT_HEADER), 4) == words_text(
+        [LOAD_ADDRESS + HEADER_OFFSET]
     )
 
 
@@ -757,7 +757,7 @@ def test_push_without_a_monster_stops_nowhere(emu):
     assert pushed.where == "the game, paused" and not emu.fake.stepping
     assert "cpu.breakpoint.add" not in emu.events()
     assert pushed.plan.notes == (f"no live monster runs row {ROW}'s script",)
-    assert emu.get(row_at(), 68) == pack_words(*[LOAD_ADDRESS + HEADER_OFFSET] * 17)
+    assert emu.get(row_at(), 68) == words_text([LOAD_ADDRESS + HEADER_OFFSET] * 17)
 
 
 def test_push_refuses_outside_a_quest(emu):
@@ -779,7 +779,7 @@ def test_push_refuses_a_stale_plan(emu, monkeypatch):
 
         def stale(*args, **kwargs):
             built = real(*args, **kwargs)
-            emu.put(row_at(), pack_words(*[0x1234] * 17))  # the game moves on after the read
+            emu.put(row_at(), words_text([0x1234] * 17))  # the game moves on after the read
             return built
 
         monkeypatch.setattr(script_push, "plan", stale)

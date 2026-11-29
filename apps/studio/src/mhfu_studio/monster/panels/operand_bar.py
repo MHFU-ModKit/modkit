@@ -80,24 +80,16 @@ class _Programs:
     def __init__(self) -> None:
         self._built: Built | None = None
         self._index: ir.Index | None = None
-        self._blocks: dict[str, ir.Block] = {}
 
     def pick(self, built: Built, ref: str) -> Pick | None:
         if built is not self._built or self._index is None:
             program = built.program
             self._built, self._index = built, ir.Index(program)
-            self._blocks = {
-                arm.id: node
-                for routine in program.routines()
-                for node in ir.walk(routine.body)
-                if isinstance(node, ir.Block)
-                for arm in node.arms
-            }
         try:
             node = self._index.node(ref)
         except KeyError:
             return None
-        block = self._blocks.get(ref) if isinstance(node, ir.Arm) else node
+        block = self._index.block_of(ref) if isinstance(node, ir.Arm) else node
         if not isinstance(block, ir.Block) or block.opcode.shape is not Shape.RANDOM:
             return None
         arms: list[tuple[str, int]] = []

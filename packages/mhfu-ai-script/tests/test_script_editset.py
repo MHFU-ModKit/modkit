@@ -2,11 +2,10 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import hashlib
 import time
+from functools import partial
 
-import mhfu_ai_script as script
 import pytest
-from mhfu.files import EM_SPECIES
-from mhfu_ai_script import asm, check, edit, editset, ir, lift
+from mhfu_ai_script import asm, check, edit, editset, ir
 from mhfu_ai_script.check import node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import (
@@ -23,8 +22,12 @@ from mhfu_ai_script.editset import (
     set_args,
     set_arms,
 )
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import first_enter, plain, shared_list_program
+from mhfu_ai_script.testing import native as native_program
 
-BASE = 0x0010_0000
+hub = partial(first_enter, main=0, sub=1, gate=0)
+native = partial(native_program, tails=True, pc_ids=True, sha1=True)
 
 
 # ---- a native program by hand
@@ -32,31 +35,6 @@ BASE = 0x0010_0000
 
 def enter(main, sub):
     return edit.insn("enter", main, sub, 0)
-
-
-def native(program):
-    """Give a program the addresses, tails and ids a lift has: `{row}:{pc:08X}`."""
-    for position, node in enumerate(program.nodes()):
-        node.id = f"t{position}"
-    img = asm.assemble(program)
-    order = sorted(img.items.values())
-    for routine in program.routines():
-        off, size = img.items[routine.name]
-        nxt = next((offset for offset, _ in order if offset > off), len(img.data))
-        routine.tail += bytes(nxt - off - size)
-    img = asm.assemble(program)
-    for item in program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    for node in program.nodes():
-        node.id = f"{program.row}:{node.pc:08X}"
-    program.end = BASE + len(img.data)
-    program.sha1 = hashlib.sha1(asm.assemble(program).data).hexdigest()
-    return program
 
 
 def world(row=1):
@@ -67,22 +45,14 @@ def world(row=1):
         "switch_hp", cases=[(1, [enter(2, 0)]), (2, [enter(2, 1)])], default=[enter(2, 2)]
     )
     loop = edit.repeat(3, [enter(3, 0)])
-    fields = ["base_l", "call_l", *[None] * 13]
-    return native(
-        ir.Program(
-            row,
-            BASE,
-            [
-                ir.Routine("base_0", [top, edit.insn("call", 0), edit.insn("end", 0)]),
-                ir.Routine("base_1", [enter(5, 0), edit.insn("goto", 0)]),
-                ir.Routine("call_0", [pick, edit.insn("end", 1)]),
-                ir.Routine("call_1", [switch_node, loop, enter(6, 0), edit.insn("end", 1)]),
-                ir.Table("base_l", ["base_0", "base_1"]),
-                ir.Table("call_l", ["call_0", "call_1", None]),
-                ir.Header("h0", list(fields), tuple(range(5))),
-                ir.Header("h1", list(fields), tuple(range(5, 17))),
-            ],
-        )
+    return shared_list_program(
+        row,
+        [
+            ir.Routine("base_0", [top, edit.insn("call", 0), edit.insn("end", 0)]),
+            ir.Routine("base_1", [enter(5, 0), edit.insn("goto", 0)]),
+            ir.Routine("call_0", [pick, edit.insn("end", 1)]),
+            ir.Routine("call_1", [switch_node, loop, enter(6, 0), edit.insn("end", 1)]),
+        ],
     )
 
 
@@ -128,21 +98,6 @@ def roundtrip(got):
     for routine in prog.routines():
         same(routine.body, check.decoded(img, routine.name), offset_ids, img.base)
     return img
-
-
-def shape(nodes):
-    """A tree as nested tuples of names and operands."""
-    return [
-        (node.opcode.name, sorted(node.args.items()))
-        if isinstance(node, ir.Insn)
-        else (
-            node.opcode.name,
-            sorted(node.args.items()),
-            shape(node.head),
-            [(arm.sub, sorted(arm.args.items()), shape(arm.body)) for arm in node.arms],
-        )
-        for node in nodes
-    ]
 
 
 def errors(got):
@@ -348,7 +303,7 @@ def test_move_a_block_whole():
     got = run(program, edit_set)
     roundtrip(got)
     assert names(got.program.item("base_1").body) == ["if_latch", "enter", "goto"]
-    assert shape(got.program.item("base_1").body[:1]) == shape([top])
+    assert plain(got.program.item("base_1").body[:1]) == plain([top])
     assert names(got.program.item("base_0").body) == ["call", "end"]
 
 
@@ -546,7 +501,7 @@ def test_move_a_block_into_inserted_code():
     roundtrip(got)
     inner = got.program.item("base_0").body[0].arms[0].body
     assert [node.id for node in inner] == ["u1.3", pick.id]
-    assert shape(inner[1:]) == shape([pick])
+    assert plain(inner[1:]) == plain([pick])
 
 
 def test_inserts_sit_beside_a_node_that_moved():
@@ -639,7 +594,7 @@ def test_op_a_block_keeps_its_arms():
     roundtrip(got)
     node = got.program.item("base_0").body[0]
     assert (node.opcode.name, node.id, node.pc, node.origin) == ("if_aware", top.id, None, top.id)
-    assert shape(node.head) == shape(top.head) and shape(node.arms[0].body) == shape(
+    assert plain(node.head) == plain(top.head) and plain(node.arms[0].body) == plain(
         top.arms[0].body
     )
     assert node.head[0] is not top.head[0] and got.touched == ("base_0",)
@@ -1273,28 +1228,6 @@ def test_empty_and_equal():
 
 
 # ---- the game
-
-
-@pytest.fixture(scope="module")
-def rows(game):
-    """Every overlay's species rows, lifted: {em: (Scripts, {row: Program})}."""
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
-
-
-def hub(program):
-    """The `enter 0 1 0` of em75's base routine 0."""
-    (node,) = [
-        node
-        for node in ir.walk(program.item("base_0").body)
-        if isinstance(node, ir.Insn)
-        and node.opcode.name == "enter"
-        and node.args == {"main": 0, "sub": 1, "gate": 0}
-    ]
-    return node
 
 
 def test_game_empty_set_every_row(rows):
