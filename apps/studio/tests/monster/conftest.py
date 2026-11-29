@@ -284,21 +284,21 @@ def sphere(
     return {"bone": bone, "part": part, "hitzone_row": row, "radius": radius, **kwargs}
 
 
+def hurtbox_set(address: str, species: list[int], spheres: list[dict[str, Any]]) -> dict[str, Any]:
+    """An intel document's hurtbox set."""
+    return {"va": address, "kind": "hurtbox", "species": species, "spheres": spheres}
+
+
 PARTS = {
     "present": True,
     "active_set": "0x1000",
     "sets": [
-        {
-            "va": "0x1000",
-            "kind": "hurtbox",
-            "species": [75],
-            "spheres": [
-                sphere(1, 1, 1),
-                sphere(2, 2, 2, shape="capsule", b=[0, 0, 30]),
-                sphere(125),
-            ],
-        },
-        {"va": "0x2000", "kind": "hurtbox", "species": [76], "spheres": [sphere(1, 3, 3)]},
+        hurtbox_set(
+            "0x1000",
+            [75],
+            [sphere(1, 1, 1), sphere(2, 2, 2, shape="capsule", b=[0, 0, 30]), sphere(125)],
+        ),
+        hurtbox_set("0x2000", [76], [sphere(1, 3, 3)]),
     ],
     "grid": {
         "present": True,
