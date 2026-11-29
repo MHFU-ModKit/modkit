@@ -4,9 +4,8 @@
 const: the C structs that mirror the generated layout still agree with it, or the host build of
 their static_asserts fails."""
 
-import shutil
-import subprocess
 import tomllib
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 
@@ -19,12 +18,6 @@ SOURCES = (
     MODULE / "src" / "em_vhook.cpp",
     MODULE / "src" / "move.cpp",
     FRAMEWORK / "src" / "core" / "steer.cpp",
-)
-INCLUDES = (
-    FRAMEWORK / "include",
-    FRAMEWORK / "src" / "core",
-    MODULE / "include",
-    MODULE / "src",
 )
 
 
@@ -43,18 +36,10 @@ INCLUDES = (
     ],
 )
 def test_a_raised_capacity_agrees_with_the_c_structs(
-    const: str, value: int, tmp_path: Path
+    const: str, value: int, host_compile: Callable[..., None]
 ) -> None:
-    compiler = shutil.which("c++")
-    if compiler is None:
-        pytest.skip("no host C++ compiler")
     data = tomllib.loads(files("mhfu").joinpath("addresses.toml").read_text(encoding="utf-8"))
     data["const"][const]["value"] = value
-    (tmp_path / "addresses.gen.h").write_text(addresses.render_c(addresses.parse(data)))
-    for src in SOURCES:
-        subprocess.run(
-            [compiler, "-std=gnu++17", "-fsyntax-only", "-Wall", "-Werror", "-DMHFU_HOST"]
-            + [f"-I{include_dir}" for include_dir in (*INCLUDES, tmp_path)]
-            + [str(src)],
-            check=True,
-        )
+    host_compile(
+        SOURCES, "-fsyntax-only", "-Werror", header=addresses.RENDER["c"](addresses.parse(data))
+    )
