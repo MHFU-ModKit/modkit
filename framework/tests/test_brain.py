@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The memory-stick AI scripts' pure parts (src/core/brain_logic.h) on the host, against the
-Python producer: stick containers come from `mhfu.em.script.container.container`, from a tiny
+Python producer: stick containers come from `mhfu_ai_script.container.container`, from a tiny
 synthetic program and, with MHFU_DATA, from em75's and em01's lifted ones. Also where a container
 stages: the raw window or a user-partition block, relocation to a block's address, and the head
 read alone that lets a reinstall of the live script stage nothing."""
@@ -13,11 +13,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import mhfu_ai_script as script
 import pytest
 from mhfu import addresses, files
-from mhfu.em import script
-from mhfu.em.script import asm, ir, lift
-from mhfu.em.script.container import Container, container
+from mhfu_ai_script import asm, ir, lift
+from mhfu_ai_script.container import Container, container
 
 FRAMEWORK = Path(__file__).parents[1]
 ERRORS = {

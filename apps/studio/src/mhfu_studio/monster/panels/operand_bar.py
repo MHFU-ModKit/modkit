@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import ir
-from mhfu.em.script.build import Built
-from mhfu.em.script.opcodes import Shape
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import ir
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.opcodes import Shape
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QSpinBox, QWidget
 

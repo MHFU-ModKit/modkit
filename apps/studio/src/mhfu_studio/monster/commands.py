@@ -19,7 +19,7 @@ from mhfu_studio.shell import places
 
 if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel
-    from mhfu.em.script.check import Finding
+    from mhfu_ai_script.check import Finding
     from mhfu_port.data import Data
     from mhfu_port.manifest import Manifest
 

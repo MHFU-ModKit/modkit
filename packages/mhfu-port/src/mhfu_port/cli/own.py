@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu.em.script.check import Finding
+from mhfu_ai_script.check import Finding
 
 from .. import data, manifest, moves, sequence
 from ..brain import own

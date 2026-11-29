@@ -3,7 +3,7 @@
 A big monster's brain is bytecode: game_task's `AI_SCRIPT` interprets it. The script picks what
 the monster does next; the moves themselves (`(main, sub)` pairs) are code in the overlay. Of the
 90 species rows, 42 have their script in one of the 17 big-monster em overlays (em75 also serves
-rows 76, 81 and 88), 43 in game_task and 5 have none. Read and written by `mhfu.em.script`
+rows 76, 81 and 88), 43 in game_task and 5 have none. Read and written by `mhfu_ai_script`
 (`mhfu script EM`): each of the 42 rows lifts into a program that assembles back to the same bytes.
 `mhfu script EM --row N` also disassembles one of the 43, which are not lifted or edited. Edits to
 a row are kept as data in a [brain file](brain_file.md), `brains/emNN.toml`.
@@ -39,7 +39,7 @@ fields:
 ## Instructions
 
 An instruction is an opcode byte and its operands. 130 opcodes exist (0x01 to 0x99 with gaps, and
-0xFF); `mhfu.em.script.OPCODES` has each one's name, kind and layout. The names are modkit's. Operands
+0xFF); `mhfu_ai_script.OPCODES` has each one's name, kind and layout. The names are modkit's. Operands
 are `u8` unless the layout says otherwise; a `u16` (a section number, a mask) is **big-endian**,
 `s8` is signed.
 
@@ -94,7 +94,7 @@ and `if_in_section` match a night area by its day twin, `switch_area` a night ma
 ## Variables
 
 `set_var`, `reset_var`, `if_var` and `if_var3_zero` name a script variable, 1 to 9. Who keeps each
-is in `mhfu.em.script.vars`, `mhfu script EM --vars` and the Brain tab's Names list:
+is in `mhfu_ai_script.vars`, `mhfu script EM --vars` and the Brain tab's Names list:
 
 | Variable | Storage | Kept by |
 |---|---|---|
@@ -134,7 +134,7 @@ and the resume point behind each `enter`) is an upper bound. `check` turns it in
 
 ## Editing
 
-`mhfu.em.script.edit` changes a lifted program in place, `asm` lays it out, `check` vets it.
+`mhfu_ai_script.edit` changes a lifted program in place, `asm` lays it out, `check` vets it.
 `editset` and `brainfile` keep the same edits as data.
 
 - **Nodes.** Builders (`insn`, `if_`, `switch`, `random`, `repeat`, `build`) make nodes; `insert`,
@@ -202,7 +202,7 @@ and the resume point behind each `enter`) is an upper bound. `check` turns it in
 ## Source text
 
 `mhfu script EM --source` writes a row as text, `--check FILE` and `--build FILE -o OUT` read an
-edited one back (`mhfu.em.script.parse`). Lines and indentation, one item per top-level line:
+edited one back (`mhfu_ai_script.parse`). Lines and indentation, one item per top-level line:
 
 | Line | Item |
 |---|---|

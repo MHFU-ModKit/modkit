@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mhfu import addresses
-from mhfu.em.script.check import Finding
+from mhfu_ai_script.check import Finding
 
 from .. import p3charge
 from ..data import Data

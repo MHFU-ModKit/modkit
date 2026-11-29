@@ -8,13 +8,16 @@ import threading
 import time
 from dataclasses import replace
 
+import mhfu_ai_script as script
 import pytest
 from mhfu import addresses
-from mhfu.em import script
-from mhfu.em.script import asm, lift
-from mhfu.em.script import container as container_module
-from mhfu.em.script.container import HEAD, IMAGE_OFF, Container, Kind, container
-from mhfu.em.script.testing import (
+from mhfu.memory import Image, Space
+from mhfu.views import layout
+from mhfu.writes import Refused, apply
+from mhfu_ai_script import asm, lift
+from mhfu_ai_script import container as container_module
+from mhfu_ai_script.container import HEAD, IMAGE_OFF, Container, Kind, container
+from mhfu_ai_script.testing import (
     ENTITY_BASE,
     FAKE_BASE,
     FAKE_SIZE,
@@ -29,9 +32,6 @@ from mhfu.em.script.testing import (
     poke_bytes,
     sample_program,
 )
-from mhfu.memory import Image, Space
-from mhfu.views import layout
-from mhfu.writes import Refused, apply
 from mhfu_live import Session, script_push
 from mhfu_live import script as live_script
 from mhfu_live.script import ScriptState

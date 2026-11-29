@@ -19,13 +19,13 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from mhfu import addresses
-from mhfu.em.script import asm, ir
-from mhfu.em.script import container as container_file
-from mhfu.em.script.container import HEAD, IMAGE_OFF, MAGIC, Container, ContainerError, Head
-from mhfu.em.script.disasm import VARIANTS
 from mhfu.files import SPECIES_ROWS
 from mhfu.memory import Memory, Unmapped
 from mhfu.writes import Plan, Pushed, Refused, Write, apply
+from mhfu_ai_script import asm, ir
+from mhfu_ai_script import container as container_file
+from mhfu_ai_script.container import HEAD, IMAGE_OFF, MAGIC, Container, ContainerError, Head
+from mhfu_ai_script.disasm import VARIANTS
 from ppsspp_debug import Client, Disconnected
 
 from mhfu_live import script as live_script

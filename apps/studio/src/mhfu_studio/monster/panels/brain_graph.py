@@ -15,9 +15,9 @@ from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mhfu.em.script import graph as script_graph
-from mhfu.em.script.graph import ENTRY, ROOT, Stmt
-from mhfu.em.script.opcodes import Shape
+from mhfu_ai_script import graph as script_graph
+from mhfu_ai_script.graph import ENTRY, ROOT, Stmt
+from mhfu_ai_script.opcodes import Shape
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (

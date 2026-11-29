@@ -35,17 +35,17 @@ from mhfu.em.intel import (
     PartIntel,
     SpeciesIntel,
 )
-from mhfu.em.script import brainfile, ir, stick
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import graph as script_graph
-from mhfu.em.script.brainfile import BrainFileError
-from mhfu.em.script.budget import Budget
-from mhfu.em.script.build import Built
-from mhfu.em.script.check import Finding as ScriptFinding
-from mhfu.em.script.container import Container
-from mhfu.em.script.edit import EditError
 from mhfu.files import Extracted
 from mhfu.findings import LEVELS, Finding, Level
+from mhfu_ai_script import brainfile, ir, stick
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import graph as script_graph
+from mhfu_ai_script.brainfile import BrainFileError
+from mhfu_ai_script.budget import Budget
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.check import Finding as ScriptFinding
+from mhfu_ai_script.container import Container
+from mhfu_ai_script.edit import EditError
 from mhfu_live import script as live_script
 from mhfu_live import script_push
 from mhfu_live.script import Trace
@@ -110,8 +110,8 @@ from mhfu_studio.shell.workspace import (
 
 if TYPE_CHECKING:
     import moderngl
-    from mhfu.em.script import asm
     from mhfu.writes import Pushed
+    from mhfu_ai_script import asm
     from mhfu_live.session import Session
     from mhfu_port.model import Clip as SceneClip
 

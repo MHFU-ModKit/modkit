@@ -67,19 +67,6 @@
       "x-modkit": {
         "api": [
           "python"
-        ],
-        "paths": [
-          "brains"
-        ],
-        "schemas": [
-          {
-            "name": "brain-file",
-            "load": "mhfu.em.script.brainfile:load",
-            "dump": "mhfu.em.script.brainfile:dumps",
-            "corpus": [
-              "brains/*.toml"
-            ]
-          }
         ]
       }
     },
@@ -89,6 +76,19 @@
       "x-modkit": {
         "api": [
           "python"
+        ],
+        "paths": [
+          "brains"
+        ],
+        "schemas": [
+          {
+            "name": "brain-file",
+            "load": "mhfu_ai_script.brainfile:load",
+            "dump": "mhfu_ai_script.brainfile:dumps",
+            "corpus": [
+              "brains/*.toml"
+            ]
+          }
         ]
       }
     },

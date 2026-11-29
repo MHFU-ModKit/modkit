@@ -17,9 +17,9 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Literal
 
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script.graph import ROOT, edited_ids
 from mhfu.findings import LEVELS, Level
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script.graph import ROOT, edited_ids
 from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
@@ -78,8 +78,8 @@ from mhfu_studio.monster.panels.operand_bar import OperandBar
 from mhfu_studio.ui import kit, theme
 
 if TYPE_CHECKING:
-    from mhfu.em.script.budget import Budget
-    from mhfu.em.script.build import Built
+    from mhfu_ai_script.budget import Budget
+    from mhfu_ai_script.build import Built
 
     from mhfu_studio.monster.workspace import MonsterWorkspace
     from mhfu_studio.shell.studio import Studio

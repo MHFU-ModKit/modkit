@@ -8,7 +8,7 @@ resumes, which interrupts are raised.
     script.monsters(session.mem)  # registry slot -> state, for each monster with a script
     script.trace(session, entity, 30).counts   # executions by instruction address
 
-`mhfu.em.script` turns the addresses into routines: `header` picks the program's header, `pc` a
+`mhfu_ai_script` turns the addresses into routines: `header` picks the program's header, `pc` a
 line of its source. Read about once a second: a request stops the emulator for ms.
 """
 

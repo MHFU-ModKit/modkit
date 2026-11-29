@@ -23,14 +23,15 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import edit, editset, ir, parse, walk
-from mhfu.em.script.brainfile import BrainFile
-from mhfu.em.script.catalogue import Pairs
-from mhfu.em.script.check import Finding, is_terminal
-from mhfu.em.script.edit import EditError
-from mhfu.em.script.editset import Anchor, Applied, EditSet, Insert, NodeEdit
-from mhfu.em.script.opcodes import (
+from mhfu.stage import row_name
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import edit, editset, ir, parse, walk
+from mhfu_ai_script.brainfile import BrainFile
+from mhfu_ai_script.catalogue import Pairs
+from mhfu_ai_script.check import Finding, is_terminal
+from mhfu_ai_script.edit import EditError
+from mhfu_ai_script.editset import Anchor, Applied, EditSet, Insert, NodeEdit
+from mhfu_ai_script.opcodes import (
     BY_NAME,
     FIRST_DEEP,
     LISTS,
@@ -40,7 +41,6 @@ from mhfu.em.script.opcodes import (
     operands,
     slot,
 )
-from mhfu.stage import row_name
 
 from mhfu_studio.monster import brain
 

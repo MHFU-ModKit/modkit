@@ -13,8 +13,8 @@ from typing import Any
 import pytest
 from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import brainfile
 from mhfu.files import Extracted
+from mhfu_ai_script import brainfile
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.panels.brain import ROW, BrainPanel

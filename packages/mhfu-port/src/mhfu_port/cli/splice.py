@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import addresses
-from mhfu.em.script import brainfile, source
-from mhfu.em.script import vars as script_vars
-from mhfu.em.script.budget import LIMIT
-from mhfu.em.script.build import Built, lift_row
-from mhfu.em.script.check import Finding
+from mhfu_ai_script import brainfile, source
+from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.budget import LIMIT
+from mhfu_ai_script.build import Built, lift_row
+from mhfu_ai_script.check import Finding
 
 from .. import data, manifest, moves
 from ..brain import charge, fatigue, own, p3, splice

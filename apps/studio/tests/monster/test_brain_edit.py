@@ -12,15 +12,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import mhfu_ai_script as script
 import pytest
-from mhfu.em import script
-from mhfu.em.script import asm, brainfile, build, edit, editset, ir, parse, source
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script.check import is_terminal
-from mhfu.em.script.edit import EditError
-from mhfu.em.script.editset import Anchor, EditSet, ListEdit
-from mhfu.em.script.opcodes import Shape, operands
 from mhfu.files import Extracted
+from mhfu_ai_script import asm, brainfile, build, edit, editset, ir, parse, source
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script.check import is_terminal
+from mhfu_ai_script.edit import EditError
+from mhfu_ai_script.editset import Anchor, EditSet, ListEdit
+from mhfu_ai_script.opcodes import Shape, operands
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain_edit import Gesture, Place
 

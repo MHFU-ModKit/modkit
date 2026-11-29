@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import brainfile, build, ir
-from mhfu.em.script.brainfile import BrainFile, BrainFileError
-from mhfu.em.script.build import Built
-from mhfu.em.script.editset import EditSet, set_args
 from mhfu.files import Extracted
+from mhfu_ai_script import brainfile, build, ir
+from mhfu_ai_script.brainfile import BrainFile, BrainFileError
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.editset import EditSet, set_args
 from mhfu_studio.monster import species_doc
 from mhfu_studio.monster.brain import NoScript
 from mhfu_studio.monster.species_doc import Builds, SpeciesDocument

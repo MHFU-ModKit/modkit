@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import ir
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import ir
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.panels.operand_bar import (
     NO_FILE,

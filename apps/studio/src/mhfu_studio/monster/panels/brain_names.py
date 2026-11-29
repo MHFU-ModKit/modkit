@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script.vars import BYTE, MEANING, Kind, Var
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script.vars import BYTE, MEANING, Kind, Var
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import QHeaderView, QInputDialog, QTreeWidget, QTreeWidgetItem, QWidget

@@ -33,12 +33,12 @@ from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
+import mhfu_ai_script as script
 from mhfu.cli import arguments
-from mhfu.cli.script import report, vet
-from mhfu.em import script
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import brainfile, build, container, stick
 from mhfu.files import Extracted
+from mhfu_ai_script import brainfile, build, container, stick
+from mhfu_ai_script.cli import report, vet
 from ppsspp_debug import Lane
 
 from mhfu_live import script_push

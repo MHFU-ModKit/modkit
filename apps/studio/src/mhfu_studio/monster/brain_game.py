@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 from mhfu import addresses
-from mhfu.em.script import Shape, asm, edit, graph, ir
-from mhfu.em.script.build import Built
-from mhfu.em.script.container import Container
 from mhfu.memory import Memory
+from mhfu_ai_script import Shape, asm, edit, graph, ir
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.container import Container
 from mhfu_live import script, script_push
 from mhfu_live.script import CONTEXTS, ScriptState, Trace, slot
 from ppsspp_debug import DebuggerError

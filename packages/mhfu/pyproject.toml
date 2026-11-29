@@ -29,7 +29,6 @@ binary = "mhfu.cli.binary"
 intel = "mhfu.cli.intel"
 names = "mhfu.cli.names"
 parts = "mhfu.cli.parts"
-script = "mhfu.cli.script"
 stage = "mhfu.cli.stage"
 
 [tool.coverage.report]

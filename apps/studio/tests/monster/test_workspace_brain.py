@@ -16,12 +16,12 @@ from typing import Any
 import pytest
 from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
-from mhfu.em.script import brainfile, build, ir
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script.edit import EditError
 from mhfu.files import Extracted
 from mhfu.findings import worst
 from mhfu.writes import Plan, Pushed
+from mhfu_ai_script import brainfile, build, ir
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script.edit import EditError
 from mhfu_live.script import Step, Trace
 from mhfu_port.data import Data
 from mhfu_studio.monster import brain as brain_module

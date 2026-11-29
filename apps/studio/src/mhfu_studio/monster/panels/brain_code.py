@@ -15,11 +15,11 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
-from mhfu.em.script import catalogue as cat
-from mhfu.em.script import ir
-from mhfu.em.script.edit import EditError
-from mhfu.em.script.graph import ROOT, RoutineGraph, Stmt, head_key
-from mhfu.em.script.opcodes import Shape
+from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import ir
+from mhfu_ai_script.edit import EditError
+from mhfu_ai_script.graph import ROOT, RoutineGraph, Stmt, head_key
+from mhfu_ai_script.opcodes import Shape
 from PySide6.QtCore import (
     QAbstractItemModel,
     QModelIndex,

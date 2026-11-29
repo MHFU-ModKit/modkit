@@ -7,7 +7,7 @@
     builds = Builds(doc)                                       # on the brain worker:
     built = builds.get(76, lift, intel)                        # cached per (row, edit version)
 
-The document is the shell's `Document` over `mhfu.em.script.brainfile`. An overlay with no file
+The document is the shell's `Document` over `mhfu_ai_script.brainfile`. An overlay with no file
 yet starts empty in memory: an empty file builds the game's own bytes, so there is nothing to
 start, and the first save makes the file.
 """
@@ -20,11 +20,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu.em.script import brainfile, build
-from mhfu.em.script.brainfile import BrainFile, BrainFileError
-from mhfu.em.script.build import Built
-from mhfu.em.script.editset import EditSet, equal
 from mhfu.findings import Finding
+from mhfu_ai_script import brainfile, build
+from mhfu_ai_script.brainfile import BrainFile, BrainFileError
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.editset import EditSet, equal
 
 from mhfu_studio.monster.brain import NoScript
 from mhfu_studio.monster.species import NAMES
@@ -33,7 +33,7 @@ from mhfu_studio.shell.document import Document, History
 
 if TYPE_CHECKING:
     from mhfu.em.intel import SpeciesIntel
-    from mhfu.em.script import ir
+    from mhfu_ai_script import ir
 
 
 def overlay_of(row: int, serves: Mapping[int, int]) -> int:

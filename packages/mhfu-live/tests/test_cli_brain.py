@@ -8,15 +8,15 @@ import threading
 import time
 from types import SimpleNamespace
 
+import mhfu_ai_script as script
 import pytest
 from mhfu import addresses
 from mhfu import inject as sticks
 from mhfu.cli import main
-from mhfu.em import script
-from mhfu.em.script import brainfile, build, container
-from mhfu.em.script.editset import EditSet, set_args
 from mhfu.views import layout
 from mhfu.writes import Plan, Pushed
+from mhfu_ai_script import brainfile, build, container
+from mhfu_ai_script.editset import EditSet, set_args
 from mhfu_live import Launcher, Session, script_push
 from mhfu_live.cli import brain
 from ppsspp_debug.testing import FakePPSSPP

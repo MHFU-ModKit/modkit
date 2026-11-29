@@ -13,14 +13,14 @@ from typing import Any, NamedTuple
 
 import pytest
 from mhfu import addresses as mhfu_addresses
-from mhfu.em.script import asm, edit, graph, ir
-from mhfu.em.script import container as container_module
-from mhfu.em.script.build import Built
-from mhfu.em.script.container import Container, Head
-from mhfu.em.script.editset import Anchor, EditSet, Insert
 from mhfu.files import Extracted
 from mhfu.memory import Image, Memory, Space
 from mhfu.views import layout
+from mhfu_ai_script import asm, edit, graph, ir
+from mhfu_ai_script import container as container_module
+from mhfu_ai_script.build import Built
+from mhfu_ai_script.container import Container, Head
+from mhfu_ai_script.editset import Anchor, EditSet, Insert
 from mhfu_live import script_push
 from mhfu_live.script import CONTEXTS, ScriptState, Step, Trace, slot
 from mhfu_studio.monster import brain, brain_game

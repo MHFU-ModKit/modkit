@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import tomli_w
 from mhfu import addresses, files, hitzone, inject
-from mhfu.em.script import vars as script_vars
+from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
 from .behaviour import Behaviour, Rule, migrate, validate
@@ -468,7 +468,7 @@ class Brain:
     """The donor's overlay slot (m0, m1, ...)."""
     history: int | None = None
     """The script variable that keeps the last call, for `switch_prev_call`. None: the host's
-    first free variable (`mhfu.em.script.vars`)."""
+    first free variable (`mhfu_ai_script.vars`)."""
     pairs: dict[str, Plays] = field(default_factory=dict)
     """What each donor pair, keyed `"main,sub"`, plays: a host pair, the name of an own move in
     `[moves]`, or `OWN`, or the name `OWN` gives another pair (`derived`); or a list of those, each

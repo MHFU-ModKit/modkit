@@ -30,7 +30,7 @@ from shiboken6 import isValid
 from mhfu_studio.shell.overlay import RGBA, Color, Ink
 
 FAMILIES = ("Ember", "Moss")
-#: the kinds of a line of AI script (`mhfu.em.script.source.Line.kind`); `code` colours each, and
+#: the kinds of a line of AI script (`mhfu_ai_script.source.Line.kind`); `code` colours each, and
 #: "label" the words after a line
 CODE_KINDS = ("condition", "action", "random", "flow", "state", "structure", "data")
 #: the marks Follow the game puts on a line (`monster.brain_game.KINDS`); `marks` fills each, and

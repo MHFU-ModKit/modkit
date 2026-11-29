@@ -43,12 +43,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from mhfu import addresses
-from mhfu.em.script import budget, edit, editset, ir
-from mhfu.em.script import vars as script_vars
-from mhfu.em.script.check import Finding
-from mhfu.em.script.editset import Anchor, EditSet, Insert
-from mhfu.em.script.opcodes import Shape
 from mhfu.overlay import Overlay
+from mhfu_ai_script import budget, edit, editset, ir
+from mhfu_ai_script import vars as script_vars
+from mhfu_ai_script.check import Finding
+from mhfu_ai_script.editset import Anchor, EditSet, Insert
+from mhfu_ai_script.opcodes import Shape
 
 from .. import manifest
 from ..p3species import GLOBAL_540
