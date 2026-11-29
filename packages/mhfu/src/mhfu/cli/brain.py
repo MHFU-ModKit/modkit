@@ -37,8 +37,9 @@ from ppsspp_debug import Lane
 
 from ..em import script
 from ..em.intel import SpeciesIntel
-from ..em.script import brainfile, build, inject, stick
+from ..em.script import brainfile, build, container, stick
 from ..files import Extracted
+from ..live import script_push
 from ..live.session import Session
 from . import arguments
 from .live import launcher, launcher_args
@@ -120,7 +121,7 @@ def live_args(command_parser: argparse.ArgumentParser) -> None:
     command_parser.add_argument(
         "--timeout",
         type=float,
-        default=inject.TIMEOUT,
+        default=script_push.TIMEOUT,
         help="seconds to wait for a monster's tick before pausing the game instead",
     )
     launcher_args(command_parser, paths=False)
@@ -187,7 +188,7 @@ def push(args: argparse.Namespace) -> int:
         return 1
 
     def act(session: Session) -> int:
-        pushed = inject.push(session, got.program, got.image, timeout=args.timeout)
+        pushed = script_push.push(session, got.program, got.image, timeout=args.timeout)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 
@@ -196,7 +197,7 @@ def push(args: argparse.Namespace) -> int:
 
 def restore(args: argparse.Namespace) -> int:
     def act(session: Session) -> int:
-        pushed = inject.restore(session, row_of(args), timeout=args.timeout)
+        pushed = script_push.restore(session, row_of(args), timeout=args.timeout)
         print(pushed.describe())
         return int(bool(pushed.mismatched))
 
@@ -208,7 +209,7 @@ def build_cmd(args: argparse.Namespace) -> int:
     if got is None:
         return 1
     args.out.write_bytes(got.container)
-    head = inject.Head.parse(got.container)
+    head = container.Head.parse(got.container)
     print(f"{args.out}: row {head.row} id {head.id:08X}, {len(got.container)} bytes")
     return 0
 
@@ -232,15 +233,15 @@ def deploy(args: argparse.Namespace) -> int:
 
 def status(args: argparse.Namespace) -> int:
     def act(session: Session) -> int:
-        staged: dict[int, inject.Container | None] = {}
+        staged: dict[int, container.Container | None] = {}
 
-        def find(header: int) -> inject.Container | None:
+        def find(header: int) -> container.Container | None:
             """The stick container a header is in, looked for once per header."""
             if header not in staged:
-                staged[header] = inject.around(session.mem, header)
+                staged[header] = script_push.around(session.mem, header)
             return staged[header]
 
-        print("\n".join(lines(inject.status(session.mem, find))))
+        print("\n".join(lines(script_push.status(session.mem, find))))
         return 0
 
     return live(args, act)
@@ -255,10 +256,10 @@ def spans(numbers: Sequence[int]) -> str:
     return ", ".join(out)
 
 
-def lines(now: inject.Status) -> list[str]:
+def lines(now: script_push.Status) -> list[str]:
     """The status as text, a line each."""
     if not now.mapped:
-        out = [f"SCRIPT_PUSH: {inject.NEEDS_64}"]
+        out = [f"SCRIPT_PUSH: {script_push.NEEDS_64}"]
     elif now.container is not None:
         container = now.container
         out = [

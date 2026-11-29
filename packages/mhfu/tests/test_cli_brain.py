@@ -13,9 +13,9 @@ from mhfu import addresses
 from mhfu import inject as sticks
 from mhfu.cli import brain, main
 from mhfu.em import script
-from mhfu.em.script import brainfile, build, inject
+from mhfu.em.script import brainfile, build, container
 from mhfu.em.script.editset import EditSet, set_args
-from mhfu.live import Launcher, Session
+from mhfu.live import Launcher, Session, script_push
 from mhfu.views import layout
 from mhfu.writes import Plan, Pushed
 from ppsspp_debug.testing import FakePPSSPP
@@ -220,7 +220,7 @@ def test_restore_without_a_push(emu, em75, capsys):
 def test_a_failed_read_back_is_a_failed_command(emu, em75, game, monkeypatch, capsys):
     play(emu, em75, monster=False)
     monkeypatch.setattr(
-        inject, "push", lambda *_, **_kwargs: Pushed(Plan(()), 0.0, ["row 75 headers"])
+        script_push, "push", lambda *_, **_kwargs: Pushed(Plan(()), 0.0, ["row 75 headers"])
     )
     assert main(["brain", "push", "75", "--data", str(game.root)]) == 1
     assert "read back DIFFERS at row 75 headers" in capsys.readouterr().out
@@ -229,14 +229,14 @@ def test_a_failed_read_back_is_a_failed_command(emu, em75, game, monkeypatch, ca
 def stick_of(em75):
     """em75's stick container, built from the lift directly."""
     _, prog, _, _ = em75
-    return inject.container(prog, script.asm.assemble(prog), 0, origin=False)
+    return container.container(prog, script.asm.assemble(prog), 0, origin=False)
 
 
 def test_build_a_stick_container(em75, game, tmp_path, capsys):
     out = tmp_path / "row.mhai"
     assert main(["brain", "build", "75", "--data", str(game.root), "-o", str(out)]) == 0
     assert out.read_bytes() == stick_of(em75)
-    head = inject.Head.parse(out.read_bytes())
+    head = container.Head.parse(out.read_bytes())
     assert (
         capsys.readouterr().out == f"{out}: row 75 id {head.id:08X}, {len(stick_of(em75))} bytes\n"
     )
@@ -247,8 +247,8 @@ def test_build_an_edited_file(em75, game, tmp_path):
     path, out = tmp_path / "em75.txt", tmp_path / "row.mhai"
     path.write_text(edited_text(em75[1], "enter 0 1 0", "enter 3 0 0"))
     assert main(["brain", "build", "75", str(path), "--data", str(game.root), "-o", str(out)]) == 0
-    built = inject.Container.read(out.read_bytes())
-    assert built.head.id != inject.Container.read(stick_of(em75)).head.id
+    built = container.Container.read(out.read_bytes())
+    assert built.head.id != container.Container.read(stick_of(em75)).head.id
 
 
 def test_an_edited_file_with_an_error_is_not_built(em75, game, tmp_path, capsys):
@@ -288,7 +288,9 @@ def test_deploy_a_sibling_row(game, psp):
     argv = ["brain", "deploy", "75", "--row", "76", "--data", str(game.root), "--stick", str(psp)]
     assert main(argv) == 0
     assert (
-        inject.Head.parse((psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(76)).read_bytes()).row
+        container.Head.parse(
+            (psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(76)).read_bytes()
+        ).row
         == 76
     )
 
@@ -366,8 +368,10 @@ def test_build_from_a_doc(em75, game, tmp_path, capsys):
     assert (
         main(["brain", "build", "--doc", str(doc), "--data", str(game.root), "-o", str(out)]) == 0
     )
-    built = inject.Container.read(out.read_bytes())
-    assert built.head.id == doc_id(em75, doc, game) != inject.Container.read(stick_of(em75)).head.id
+    built = container.Container.read(out.read_bytes())
+    assert (
+        built.head.id == doc_id(em75, doc, game) != container.Container.read(stick_of(em75)).head.id
+    )
     assert (built.head.row, built.head.load) == (75, 0)
     assert (
         capsys.readouterr().out
@@ -388,7 +392,7 @@ def test_a_doc_row_is_picked_by_row(em75, game, tmp_path):
     brainfile.save(brainfile.new(75), doc)
     argv = ["brain", "build", "75", "--doc", str(doc), "--row", "76", "--data", str(game.root)]
     assert main([*argv, "-o", str(out)]) == 0
-    assert inject.Head.parse(out.read_bytes()).row == 76
+    assert container.Head.parse(out.read_bytes()).row == 76
 
 
 def test_a_doc_with_an_error_is_refused(em75, game, tmp_path, capsys):
@@ -441,7 +445,7 @@ def test_deploy_a_doc(em75, game, psp, tmp_path, capsys):
     brain = psp / sticks.BRAIN_SUBDIR / sticks.brain_filename(75)
     mod = psp / sticks.MODS_SUBDIR / sticks.brain_module(75)
     want = doc_id(em75, doc, game)
-    assert inject.Head.parse(brain.read_bytes()).id == want
+    assert container.Head.parse(brain.read_bytes()).id == want
     assert f"container {want:08X}" in mod.read_text()
     assert capsys.readouterr().out == f"wrote {brain}\nwrote {mod}\n"
 
@@ -472,7 +476,7 @@ def test_push_a_doc(emu, em75, game, tmp_path, capsys):
     assert main(argv) == 0
     ticking.join()
     assert "read back matches" in capsys.readouterr().out
-    assert inject.Head.parse(emu.get(PUSH, 0x40)).id == doc_id(em75, doc, game)
+    assert container.Head.parse(emu.get(PUSH, 0x40)).id == doc_id(em75, doc, game)
 
 
 def test_a_doc_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
@@ -487,11 +491,11 @@ def test_a_doc_with_an_error_is_not_pushed(emu, em75, game, tmp_path, capsys):
 def test_status_shows_the_stick_container(emu, em75, capsys):
     play(emu, em75)
     _, _, address, _ = em75
-    box = inject.Container.read(stick_of(em75))
+    box = container.Container.read(stick_of(em75))
     base_address = BASE + 0x50000
-    placed = box.place(base_address + inject.HEAD)
+    placed = box.place(base_address + container.HEAD)
     emu.put(base_address, placed)
-    moved = inject.Container.read(placed).headers[address]
+    moved = container.Container.read(placed).headers[address]
     emu.put(ENT + int(addresses.ENTITY.SCRIPT_HEADER), u32s(moved))
     assert main(["brain", "status", "--lane", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
@@ -531,22 +535,22 @@ def test_spans():
 
 
 def test_lines():
-    box = inject.Head(
+    box = container.Head(
         ROW, 0xA1B2C3D4, PUSH + 0x40, (0x40, 8), (0x48, 0), (0x48, 0), (0x48, 0), (0x48, 0)
     )
-    monster = inject.Monster(2, ENT, ROW, True, 0x20, None)
-    now = inject.Status(True, box, False, {ROW: (0, 1, 2, 9)}, (monster,))
+    monster = script_push.Monster(2, ENT, ROW, True, 0x20, None)
+    now = script_push.Status(True, box, False, {ROW: (0, 1, 2, 9)}, (monster,))
     assert brain.lines(now) == [
         f"SCRIPT_PUSH: row {ROW} id A1B2C3D4, 72 bytes, image at 0x{PUSH + 0x40:08X}",
         f"row {ROW} runs it on map types 0-2, 9",
         f"slot  2  species  {ROW}  0x{ENT:08X}  pushed  context 0x20 pc -",
     ]
-    staged = inject.Monster(3, ENT, ROW, False, 0x00, None, box)
-    now = inject.Status(True, None, False, {}, (staged,))
+    staged = script_push.Monster(3, ENT, ROW, False, 0x00, None, box)
+    now = script_push.Status(True, None, False, {}, (staged,))
     assert (
         brain.lines(now)[-1]
         == f"slot  3  species  {ROW}  0x{ENT:08X}  stick A1B2C3D4  context 0x00 pc -"
     )
-    assert brain.lines(inject.Status(True, None, True, {}, ())) == [
+    assert brain.lines(script_push.Status(True, None, True, {}, ())) == [
         "SCRIPT_PUSH: holds something that is no script container"
     ]

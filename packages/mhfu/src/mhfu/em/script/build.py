@@ -10,7 +10,7 @@ the result vetted, laid out and packed.
 
 The CLI and the studio both call `compile`. Per gesture the studio keeps the lift and passes it
 back, so only apply, assemble and check run (em75: tens of ms, em01: about two seconds, most of
-it the run budget). Nothing here writes: `stick.ship` and `inject.push` take a `Built`.
+it the run budget). Nothing here writes: `stick.ship` and `script_push.push` take a `Built`.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ...files import Extracted
-from . import asm, check, editset, inject, ir, stick
+from . import asm, check, container, editset, ir, stick
 from . import lift as lifting
 from .budget import Budget
 from .check import Finding
@@ -94,7 +94,7 @@ class Built:
         built = cls(lift.row, lift, edit_set, applied, findings, image, runs=runs)
         if built.ok:
             built.container = stick.build(program, image)
-            built.id = inject.Head.parse(built.container).id
+            built.id = container.Head.parse(built.container).id
         return built
 
 
