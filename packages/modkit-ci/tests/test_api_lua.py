@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,7 @@ from modkit_ci import api_lua, lua_tool, luals, registry
 from modkit_ci.api_lua import Class, Const, Field, Func, LuaApi, Param
 
 FIXTURE = Path(__file__).parent / "fixtures" / "lua"
+FAMILY = Path(__file__).parent / "fixtures" / "family"
 REPO = Path(__file__).resolve().parents[3]
 DIRS = ["meta", "lib"]
 
@@ -389,6 +393,161 @@ def test_finding_location() -> None:
 def test_check_skips_module_without_lua(registry_root: Path) -> None:
     alpha = registry.load(registry_root).get("alpha")
     assert api_lua.check(alpha, registry_root, registry_root) == []
+
+
+# the framework family: one API over the framework and the modules it carries ----------------
+
+CORE_DECLARATION = "framework/lua/meta/core.d.lua"
+FIRST_DECLARATION = "framework/modules/mod-a/lua/meta/a.d.lua"
+SECOND_DECLARATION = "framework/modules/mod-b/lua/meta/b.d.lua"
+MOVE_BLOCK = """---Moves the core.
+---
+---```lua
+---mhfu.core_move(1)
+---```
+---@param step integer
+function mhfu.core_move(step) end
+"""
+A_ONE_BLOCK = """---Does the first thing of module A.
+---
+---```lua
+---mhfu.a_one(1)
+---```
+---@param value integer
+function mhfu.a_one(value) end
+"""
+NEW_NO_EXAMPLE = """
+---Does the second thing of module B.
+---@param value integer
+function mhfu.b_two(value) end
+"""
+
+
+def _fake_load(root: Path, dirs: Sequence[str]) -> LuaApi:
+    """The declaration files under `dirs` as a model, parsed by the framework's own parser."""
+    funcs: list[Func] = []
+    consts: list[Const] = []
+    for directory in dirs:
+        for path in sorted((root / directory).glob("*.d.lua")):
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(root).as_posix()
+            parsed, found = lua_api.parse(text), lua_api.examples(text)
+            for name in parsed.funcs:
+                args = re.search(rf"function mhfu\.{name}\((.*)\) end", text)
+                params = tuple(
+                    Param(arg.strip(), "any", False, "")
+                    for arg in (args[1] if args else "").split(",")
+                    if arg.strip()
+                )
+                funcs.append(
+                    Func(f"mhfu.{name}", params, (), "d", tuple(found.get(name, ())), rel, 1)
+                )
+            consts += [
+                Const(f"mhfu.{const.name}", const.literal, "d", rel, 1) for const in parsed.consts
+            ]
+    return LuaApi(tuple(funcs), tuple(consts), ())
+
+
+class Trees:
+    """A base and a head copy of the fixture family."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.base, self.head = tmp_path / "base", tmp_path / "head"
+        shutil.copytree(FAMILY, self.base)
+        shutil.copytree(FAMILY, self.head)
+        self.reg = registry.load(self.head)
+
+    def edit(self, rel: str, old: str, new: str) -> None:
+        """Replace `old` by `new` in a head file."""
+        path = self.head / rel
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def findings(self, name: str) -> list[tuple[str, str]]:
+        """(kind, message) of the module's findings, head against base."""
+        found = api_lua.check(self.reg.get(name), self.base, self.head)
+        return [(finding.kind, finding.message) for finding in found]
+
+
+@pytest.fixture
+def trees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Trees:
+    monkeypatch.setattr(api_lua, "load", _fake_load)
+    return Trees(tmp_path)
+
+
+MODULES = ("framework", "mod-a", "mod-b")
+
+
+def test_family_unchanged_is_clean(trees: Trees) -> None:
+    assert [trees.findings(name) for name in MODULES] == [[], [], []]
+
+
+def test_family_function_moving_between_files_is_not_a_change(trees: Trees) -> None:
+    trees.edit(CORE_DECLARATION, MOVE_BLOCK, "")
+    trees.edit(
+        FIRST_DECLARATION,
+        "function mhfu.a_one(value) end\n",
+        "function mhfu.a_one(value) end\n" + MOVE_BLOCK,
+    )
+    assert [trees.findings(name) for name in MODULES] == [[], [], []]
+
+
+def test_family_removal_is_owned_by_the_file_of_the_function(trees: Trees) -> None:
+    trees.edit(FIRST_DECLARATION, A_ONE_BLOCK, "")
+    assert trees.findings("mod-b") == []
+    assert [kind for kind, _ in trees.findings("framework")] == []
+    assert ("break", "function mhfu.a_one removed") in trees.findings("mod-a")
+
+
+def test_family_new_function_without_example_is_a_doc_finding_there(trees: Trees) -> None:
+    trees.edit(
+        SECOND_DECLARATION,
+        "function mhfu.b_one(value) end\n",
+        "function mhfu.b_one(value) end\n" + NEW_NO_EXAMPLE,
+    )
+    assert ("doc", "function mhfu.b_two has no example") in trees.findings("mod-b")
+    assert trees.findings("framework") == [] and trees.findings("mod-a") == []
+
+
+def test_family_version_warning_follows_own_declarations(trees: Trees) -> None:
+    trees.edit(
+        SECOND_DECLARATION,
+        "function mhfu.b_one(value) end\n",
+        "function mhfu.b_one(value, extra) end\n",
+    )
+    warning = ("warning", "declarations changed but api_version is still 1")
+    assert warning in trees.findings("mod-b")
+    assert trees.findings("framework") == [] and trees.findings("mod-a") == []
+
+
+def test_family_version_rise_covers_every_module(trees: Trees) -> None:
+    trees.edit(
+        SECOND_DECLARATION,
+        "function mhfu.b_one(value) end\n",
+        "function mhfu.b_one(value, extra) end\n",
+    )
+    trees.edit(CORE_DECLARATION, "mhfu.api_version = 1", "mhfu.api_version = 2")
+    assert not [kind for kind, _ in trees.findings("mod-b") if kind == "warning"]
+
+
+def test_family_dir_missing_in_base_loads_nothing(trees: Trees) -> None:
+    shutil.rmtree(trees.base / "framework/modules/mod-b")
+    found = trees.findings("mod-b")
+    assert ("doc", "function mhfu.b_one has no example") not in found
+    assert [kind for kind, _ in found if kind == "break"] == []
+
+
+def test_real_family_move_is_clean(trees: Trees, monkeypatch: pytest.MonkeyPatch) -> None:
+    _need_luals()
+    monkeypatch.undo()
+    trees.edit(CORE_DECLARATION, MOVE_BLOCK, "")
+    trees.edit(
+        FIRST_DECLARATION,
+        "function mhfu.a_one(value) end\n",
+        "function mhfu.a_one(value) end\n" + MOVE_BLOCK,
+    )
+    assert [trees.findings(name) for name in MODULES] == [[], [], []]
 
 
 # integration: needs the real LuaLS ---------------------------------------------------------
