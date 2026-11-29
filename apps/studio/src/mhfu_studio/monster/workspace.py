@@ -1989,7 +1989,7 @@ class MonsterWorkspace(Workspace):
         return self._brain_blocker()
 
     def push_brain(self) -> None:
-        """The build shown into the running game, read back (`inject.push`): its monsters run
+        """The build shown into the running game, read back (`script_push.push`): its monsters run
         it until the next quest load."""
         why = self.brain_push_blocker()
         row = self.brain_species
