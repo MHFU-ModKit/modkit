@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 import pytest
 from mhfu import addresses, steering
 from mhfu.steering import Lunge
+from mhfu.testing import struct_type
 from mhfu_port import layout, manifest, moves, travel
 from mhfu_port.moves import Pools
 
@@ -42,34 +43,10 @@ MOVES = addresses.EM_MOVES.MOVES.count or 0
 IDS = addresses.EM_MOVES.COMBOS.count or 0
 
 
-class Move(ctypes.Structure):
-    _fields_ = [
-        ("entry", ctypes.c_uint16),
-        ("length", ctypes.c_uint16),
-        ("carrier_main", ctypes.c_uint8),
-        ("carrier_sub", ctypes.c_uint8),
-        ("back_main", ctypes.c_uint8),
-        ("back_sub", ctypes.c_uint8),
-        ("back_mode", ctypes.c_uint8),
-        ("skip", ctypes.c_uint8),
-        ("part", ctypes.c_uint8),
-        ("attack_count", ctypes.c_uint8),
-        ("attacks", ctypes.c_uint16 * 16),
-        ("spawner", ctypes.c_uint32),
-        ("host_attacks", ctypes.c_uint8),
-        ("force", ctypes.c_uint8),
-        ("hold_script", ctypes.c_uint8),
-        ("aim_out", ctypes.c_uint8),
-        ("start", ctypes.c_uint16),
-        ("stop", ctypes.c_uint16),
-    ]
+Move = struct_type("MOVE")
 
 
-assert ctypes.sizeof(Move) == addresses.MOVE.size
-
-
-class Operation(ctypes.Structure):
-    _fields_ = [("op", ctypes.c_uint8), ("arg", ctypes.c_uint8), ("value", ctypes.c_int16)]
+Operation = struct_type("EM_OP")
 
 
 def cond(name: str, arg: int = 0, value: int = 0) -> Operation:

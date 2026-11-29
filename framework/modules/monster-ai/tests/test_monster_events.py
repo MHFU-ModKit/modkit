@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 import pytest
 from mhfu import addresses
+from mhfu.testing import struct_type
 from mhfu_live import monster_events
 
 BASE = 0x09000000  # move_host.cpp's memory; noaddr
@@ -20,18 +21,7 @@ ENRAGED, CALMED = (
 )
 
 
-class Event(ctypes.Structure):
-    _fields_ = [
-        ("entity", ctypes.c_uint32),
-        ("frame", ctypes.c_uint32),
-        ("usec", ctypes.c_uint32),
-        ("kind", ctypes.c_uint8),
-        ("part", ctypes.c_uint8),
-        ("main", ctypes.c_uint8),
-        ("sub", ctypes.c_uint8),
-        ("data", ctypes.c_uint16),
-        ("_pad", ctypes.c_uint16),
-    ]
+Event = struct_type("MONSTER_EVENT")
 
 
 class Ctx(ctypes.Structure):

@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 import pytest
 from mhfu import addresses
+from mhfu.testing import struct_type
 
 TURN = 0x10000
 GO, WALL, STUCK = 0, 1, 2
@@ -19,17 +20,7 @@ class Vec3(ctypes.Structure):
     _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float), ("z", ctypes.c_float)]
 
 
-class Steer(ctypes.Structure):
-    _fields_ = [
-        ("turn", ctypes.c_uint8),
-        ("walls", ctypes.c_uint8),
-        ("rate", ctypes.c_uint16),
-        ("total", ctypes.c_int32),
-        ("frames", ctypes.c_uint16),
-        ("dir", ctypes.c_uint16),
-        ("win_from", ctypes.c_uint16),
-        ("win_to", ctypes.c_uint16),
-    ]
+Steer = struct_type("STEER_PARAMS")
 
 
 @pytest.fixture(scope="module")

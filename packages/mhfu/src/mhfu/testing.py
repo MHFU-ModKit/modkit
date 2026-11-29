@@ -8,8 +8,10 @@ code, out, err = run_command(capsys, "moveset", "75", "--data", root)
 
 from __future__ import annotations
 
+import ctypes
 import struct
 from collections.abc import Iterable, Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -82,3 +84,60 @@ def run_command(capsys: Any, *argv: str) -> tuple[int, str, str]:
     code = main(list(argv))
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+_CTYPES: dict[str, Any] = {
+    "u8": ctypes.c_uint8,
+    "s8": ctypes.c_int8,
+    "u16": ctypes.c_uint16,
+    "s16": ctypes.c_int16,
+    "u32": ctypes.c_uint32,
+    "s32": ctypes.c_int32,
+    "f32": ctypes.c_float,
+    "vec3": ctypes.c_float * 3,
+    "ptr": ctypes.c_uint32,
+    "vtable": ctypes.c_uint32,
+    "fn": ctypes.c_uint32,
+    "code": ctypes.c_uint32,
+    "bytes": ctypes.c_uint8,
+}
+
+
+@cache
+def struct_type(name: str, anonymous: tuple[str, ...] = ()) -> type[ctypes.Structure]:
+    """The ctypes layout of the addresses.toml struct `name`, fields lower-cased.
+
+    The offsets and size are the file's own (rendered into C by `render_c`), checked here; a
+    struct whose fields overlap (ENTITY) has no layout and raises ValueError.
+    A nested struct is a field of its own type; those named in `anonymous` (lower-case)
+    expose their fields on the outer struct instead.
+    """
+    struct_entry = addresses.table().structs[name]
+    members: list[tuple[str, Any]] = []
+    end = 0
+    for field in sorted(struct_entry.fields.values(), key=int):
+        base = field.type.partition("[")[0]
+        kind = _CTYPES[base] if base in _CTYPES else struct_type(base)
+        if field.count:
+            kind = kind * field.count
+        if int(field) < end:
+            raise ValueError(f"struct {name}: {field.name} overlaps the field before it")
+        if int(field) > end:
+            members.append((f"_pad{end:X}", ctypes.c_uint8 * (int(field) - end)))
+        members.append((field.name.lower(), kind))
+        end = int(field) + ctypes.sizeof(kind)
+    if struct_entry.size and struct_entry.size > end:
+        members.append((f"_pad{end:X}", ctypes.c_uint8 * (struct_entry.size - end)))
+    layout: type[ctypes.Structure] = type(
+        name.title().replace("_", ""),
+        (ctypes.Structure,),
+        {"_fields_": members, "_anonymous_": tuple(anonymous)},
+    )
+    wrong = [
+        field.name
+        for field in struct_entry.fields.values()
+        if getattr(layout, field.name.lower()).offset != int(field)
+    ]
+    if wrong or (struct_entry.size and ctypes.sizeof(layout) != struct_entry.size):
+        raise ValueError(f"struct {name} does not lay out as ctypes does: {wrong or 'size'}")
+    return layout
