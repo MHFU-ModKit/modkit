@@ -9,11 +9,10 @@ import re
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
 from modkit_ci import api_lua, lua_tool, luals, registry
-from modkit_ci.api_lua import Class, Const, Field, Func, LuaApi, Param
+from modkit_ci.api_lua import Alias, Class, Const, Field, Func, LuaApi, Param
 
 FIXTURE = Path(__file__).parent / "fixtures" / "lua"
 FAMILY = Path(__file__).parent / "fixtures" / "family"
@@ -101,7 +100,7 @@ def test_classes_and_fields() -> None:
         Field("count", "integer", False, "how many"),
         Field("label", "string", True, "optional label"),
     )
-    assert classes["fx.Opts"].fields[1] == Field("name", "string", True, "the name")
+    assert Field("name", "string", True, "the name") in classes["fx.Opts"].fields
     assert classes["fx.Opts"].desc == "Options of a call."
 
 
@@ -122,38 +121,21 @@ def test_literal_values() -> None:
 # rules -------------------------------------------------------------------------------------
 
 
-def _alias_doc(view: str) -> list[dict[str, Any]]:
-    """Alias `t.P` = `table|t.E`, and `t.f(p)` whose param and return LuaLS printed as `view`."""
-    alias = {"type": "doc.alias", "file": "lib/t.lua", "view": "table|t.E"}
-    func_def = {
-        "type": "setfield",
-        "file": "lib/t.lua",
-        "start": [0, 0],
-        "extends": {
-            "type": "function",
-            "args": [{"name": "p", "view": view}],
-            "returns": [{"view": view}],
-        },
-    }
-    return [
-        {"type": "type", "name": "t.P", "defines": [alias], "fields": []},
-        {"type": "variable", "name": "t.f", "defines": [func_def]},
-    ]
+def test_alias_read_from_source() -> None:
+    assert _fixture_api().aliases == (
+        Alias(
+            "fx.Mode",
+            '"first"|"second"|"third"|"fourth"|"fifth"|"sixth"',
+            "The run modes, more than LuaLS lists by default.",
+            "meta/fx.d.lua",
+            47,
+        ),
+    )
 
 
-@pytest.mark.parametrize(
-    ("view", "want"),
-    [
-        ("number|t.P", ("number|table|t.E", False)),
-        ("number|table|t.E", ("number|table|t.E", False)),
-        ("t.P?", ("table|t.E", True)),
-        ("table<string, t.P>|t.P", ("table<string, t.P>|table|t.E", False)),
-    ],
-)
-def test_alias_expanded(view: str, want: tuple[str, bool]) -> None:
-    (func,) = api_lua.model(_alias_doc(view), FIXTURE, ["lib"]).funcs
-    assert (func.params[0].type, func.params[0].optional) == want
-    assert func.returns == (want[0] + "?" * want[1],)
+def test_field_keeps_alias_name() -> None:
+    classes = {cls.name: cls for cls in _fixture_api().classes}
+    assert Field("mode", "(fx.Mode)", True, "how it runs") in classes["fx.Opts"].fields
 
 
 def _make_func(
@@ -170,8 +152,9 @@ def _api(
     funcs: tuple[Func, ...] = (),
     consts: tuple[Const, ...] = (),
     classes: tuple[Class, ...] = (),
+    aliases: tuple[Alias, ...] = (),
 ) -> LuaApi:
-    return LuaApi(funcs, consts, classes)
+    return LuaApi(funcs, consts, classes, aliases)
 
 
 def _make_const(name: str, value: str, desc: str = "d") -> Const:
@@ -328,6 +311,7 @@ def test_doc_rules_on_new_items() -> None:
         (_make_func("m.a", desc=""), _make_func("m.b", examples=()), _make_func("m.ok")),
         (_make_const("m.X", "1", desc=""),),
         (_make_class("m.K", desc=""),),
+        (Alias("m.Mode", '"a"|"b"', "", "a.lua", 1),),
     )
     docs = {message for kind, message in _kinds(base, head) if kind == "doc"}
     assert docs == {
@@ -335,7 +319,18 @@ def test_doc_rules_on_new_items() -> None:
         "function m.b has no example",
         "constant m.X has no description",
         "class m.K has no description",
+        "alias m.Mode has no description",
     }
+
+
+def test_alias_change_and_removal_are_breaks() -> None:
+    mode = Alias("m.Mode", '"a"|"b"', "Modes.", "a.lua", 1)
+    kind = Alias("m.Kind", "integer", "Kinds.", "a.lua", 2)
+    wider = Alias("m.Mode", '"a"|"b"|"c"', "Modes.", "a.lua", 1)
+    assert _breaks(_api(aliases=(mode, kind)), _api(aliases=(wider,))) == [
+        'alias m.Mode type "a"|"b" -> "a"|"b"|"c"',
+        "alias m.Kind removed",
+    ]
 
 
 def test_removed_param_is_break() -> None:
@@ -558,6 +553,11 @@ def _need_luals() -> None:
         luals.binary(lambda url: (_ for _ in ()).throw(OSError("offline")))
     except luals.LualsMissing:
         pytest.skip("LuaLS is not installed")
+
+
+def test_real_doc_matches_fixture() -> None:
+    _need_luals()
+    assert api_lua.load(FIXTURE, DIRS) == _fixture_api()
 
 
 def test_real_load_covers_registration_parser() -> None:

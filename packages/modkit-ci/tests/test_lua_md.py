@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from modkit_ci.api_lua import Class, Const, Field, Func, LuaApi, Param
+from modkit_ci.api_lua import Alias, Class, Const, Field, Func, LuaApi, Param
 from modkit_ci.lua_md import anchor, render, signature
 
 READ = Func(
@@ -26,6 +26,7 @@ API = LuaApi(
     classes=(
         Class("mhfu.Entity", (Field("ptr", "integer", True, "the pointer"),), "A handle.", "m", 5),
     ),
+    aliases=(Alias("mhfu.Kind", '"a"|"b"', "The kinds.", "m", 4),),
 )
 
 
@@ -49,6 +50,8 @@ def test_page() -> None:
     assert "Returns: `integer`, `boolean`" in page
     assert '<a id="mhfu.api_version"></a>`mhfu.api_version` | `11` | The version.' in page
     assert "| `ptr` | `integer?` | the pointer |" in page
+    assert '<a id="mhfu.Kind"></a>`mhfu.Kind` | `"a"|"b"` | The kinds. |' in page
+    assert page.index("## Constants") < page.index("## Aliases") < page.index("## Classes")
     assert page.endswith("\n") and not page.endswith("\n\n")
 
 

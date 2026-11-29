@@ -39,6 +39,8 @@ _URL: Final = (
     "{v}/lua-language-server-{v}-{plat}.tar.gz"
 )
 _TIMEOUT: Final = 120
+# Types as written: LuaLS expands an alias only when its file loaded first, and cuts long unions.
+DOC_SETTINGS: Final = {"hover.expandAlias": False, "hover.enumsLimit": 100_000}
 
 Opener = Callable[[str], bytes]
 
@@ -133,9 +135,14 @@ def _run(args: list[str], root: Path, quiet: bool = False) -> int:
 
 
 def doc(root: Path, out: Path) -> list[dict[str, Any]]:
-    """LuaLS `--doc` JSON of `root`, written to `out`."""
+    """LuaLS `--doc` JSON of `root` under its `.luarc.json` plus DOC_SETTINGS, written to `out`."""
+    luarc = root / LUARC
+    config = json.loads(luarc.read_text(encoding="utf-8")) if luarc.is_file() else {}
     with tempfile.TemporaryDirectory() as tmp:
-        code = _run([f"--doc={root}", f"--doc_out_path={tmp}"], root, quiet=True)
+        settings = Path(tmp) / LUARC
+        settings.write_text(json.dumps(config | DOC_SETTINGS), encoding="utf-8")
+        args = [f"--configpath={settings}", f"--doc={root}", f"--doc_out_path={tmp}"]
+        code = _run(args, root, quiet=True)
         produced = Path(tmp) / "doc.json"
         if code != 0 or not produced.is_file():
             raise RuntimeError(f"LuaLS --doc failed on {root} (exit {code})")

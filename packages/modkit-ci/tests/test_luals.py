@@ -180,3 +180,18 @@ def test_fixture_doc_is_current(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
         if entry["type"] == "luals.config":
             entry["DOC"] = ""
     assert got == json.loads((FIXTURE / "doc.json").read_text(encoding="utf-8"))
+
+
+def test_doc_settings_over_luarc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / luals.LUARC).write_text('{"runtime.version": "Lua 5.4", "hover.enumsLimit": 5}')
+    used: dict[str, object] = {}
+
+    def fake_run(args: list[str], root: Path, quiet: bool = False) -> int:
+        flags = dict(arg.removeprefix("--").split("=", 1) for arg in args)
+        used.update(json.loads(Path(flags["configpath"]).read_text(encoding="utf-8")))
+        (Path(flags["doc_out_path"]) / "doc.json").write_text("[]", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(luals, "_run", fake_run)
+    assert luals.doc(tmp_path, tmp_path / "out" / "doc.json") == []
+    assert used == {"runtime.version": "Lua 5.4", **luals.DOC_SETTINGS}
