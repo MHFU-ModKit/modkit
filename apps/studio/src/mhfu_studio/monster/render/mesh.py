@@ -254,7 +254,7 @@ def _upload_textures(ctx: moderngl.Context, scene: Scene) -> dict[int, moderngl.
         tex = ctx.texture(
             (texture.width, texture.height),
             4,
-            np.ascontiguousarray(texture.rgba, np.uint8).tobytes(),
+            texture.rgba,
         )
         tex.build_mipmaps()
         tex.repeat_x = tex.repeat_y = True

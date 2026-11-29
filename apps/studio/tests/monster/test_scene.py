@@ -38,7 +38,7 @@ def test_synthetic(scene):
     assert np.allclose(group.positions[1], (0.0, 100.0, 50.0), atol=0.01)
     assert group.uvs.shape == (3, 2) and np.allclose(group.uvs[1], (1.0, 0.0), atol=1e-3)
     (texture,) = scene.textures
-    assert (texture.width, texture.height) == (2, 2) and texture.rgba[0, 1].tolist() == [4, 5, 6, 7]
+    assert (texture.width, texture.height) == (2, 2) and list(texture.rgba[4:8]) == [4, 5, 6, 7]
     assert scene.clip_table() == {1: (10, True), 2: (6, False)}
     walk, head = scene.clips
     assert walk.whole_rig and walk.driven == (0, 1, 2) and walk.tracks == 3
