@@ -25,18 +25,6 @@ needs_signal = pytest.mark.skipif(
 )
 
 
-class Counting(Space):
-    """A memory that counts the requests it is asked."""
-
-    def __init__(self, images: list[Image]) -> None:
-        super().__init__(images)
-        self.reads: list[tuple[int, int]] = []
-
-    def read(self, address: int, size: int) -> bytes:
-        self.reads.append((address, size))
-        return super().read(address, size)
-
-
 def block(rules: dict[str, dict[str, int]] | None = None, *, entity: int = MONSTER) -> bytearray:
     """A config block: its canary, the ticks, the board's owner and `rules` by slot (EM_RULE
     fields by name)."""
@@ -58,14 +46,22 @@ def registry(*monsters: int) -> Image:
     return Image(ptrs, int(addresses.ENTITY_REGISTRY))
 
 
-def memory(
-    block_bytes: bytearray, block_address: int = BLOCK, monsters: tuple[int, ...] = (MONSTER,)
-) -> Counting:
-    """The PRX window with `block_bytes` in it at `block_address`, and the entity registry."""
-    window = bytearray(0x100000)
-    offset = block_address - int(addresses.FRAMEWORK_PRX)
-    window[offset : offset + len(block_bytes)] = block_bytes
-    return Counting([Image(bytes(window), int(addresses.FRAMEWORK_PRX)), registry(*monsters)])
+@pytest.fixture
+def memory(counting_space):
+    """The builder of a counting memory over this module's images."""
+
+    def build(
+        block_bytes: bytearray, block_address: int = BLOCK, monsters: tuple[int, ...] = (MONSTER,)
+    ) -> Space:
+        """The PRX window with `block_bytes` in it at `block_address`, and the entity registry."""
+        window = bytearray(0x100000)
+        offset = block_address - int(addresses.FRAMEWORK_PRX)
+        window[offset : offset + len(block_bytes)] = block_bytes
+        return counting_space(
+            [Image(bytes(window), int(addresses.FRAMEWORK_PRX)), registry(*monsters)]
+        )
+
+    return build
 
 
 @pytest.fixture(autouse=True)
@@ -78,13 +74,13 @@ def session(mem: Space) -> Any:
     return SimpleNamespace(mem=mem)
 
 
-def test_the_block_is_found_by_its_canary_and_its_monster() -> None:
+def test_the_block_is_found_by_its_canary_and_its_monster(memory) -> None:
     mem = memory(block())
     assert brain.locate(session(mem)) == BLOCK
     assert all(size <= brain.CHUNK for _, size in mem.reads)
 
 
-def test_a_canary_whose_board_names_no_live_monster_is_refused() -> None:
+def test_a_canary_whose_board_names_no_live_monster_is_refused(memory) -> None:
     mem = memory(block(entity=MONSTER + 0x100))
     assert brain.locate(session(mem)) is None
     assert {size for _, size in mem.reads if size > 0x1000} == {brain.CHUNK}
@@ -94,15 +90,17 @@ def test_a_canary_whose_board_names_no_live_monster_is_refused() -> None:
     assert brain.locate(session(memory(block(entity=0)))) is None
 
 
-def test_no_canary_no_block() -> None:
+def test_no_canary_no_block(memory) -> None:
     assert brain.locate(session(memory(bytearray(SIZE)))) is None
 
 
-def test_a_block_outside_the_window_is_found_in_user_ram(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_block_outside_the_window_is_found_in_user_ram(
+    monkeypatch: pytest.MonkeyPatch, counting_space
+) -> None:
     monkeypatch.setattr(brain, "WINDOW", 0x1000)
     address = int(addresses.USER_RAM) + 0x1000
     ram = bytes(0x1000) + bytes(block()).ljust(0x3F000, b"\0")
-    mem = Counting(
+    mem = counting_space(
         [
             Image(bytes(0x1000), int(addresses.FRAMEWORK_PRX)),
             Image(ram, int(addresses.USER_RAM)),
@@ -112,7 +110,7 @@ def test_a_block_outside_the_window_is_found_in_user_ram(monkeypatch: pytest.Mon
     assert brain.locate(session(mem)) == address
 
 
-def test_the_rules_are_decoded() -> None:
+def test_the_rules_are_decoded(memory) -> None:
     rules: dict[str, dict[str, int]] = {
         "r0": {
             "ON": EVENT,
@@ -138,13 +136,13 @@ def test_the_rules_are_decoded() -> None:
 
 
 @needs_signal
-def test_a_signal_rule_says_which_signal() -> None:
+def test_a_signal_rule_says_which_signal(memory) -> None:
     mem = memory(block({"r0": {"SIGNAL": 3, "LEFT": brain.UNLIMITED}}))
     [slot] = brain.read(session(mem), BLOCK).slots
     assert (slot.signal, slot.event) == (2, 0)
 
 
-def test_a_read_is_one_request() -> None:
+def test_a_read_is_one_request(memory) -> None:
     mem = memory(block({"r0": {"ON": EVENT, "LEFT": brain.UNLIMITED}}))
     brain.read(session(mem), BLOCK)
     assert mem.reads == [
@@ -153,7 +151,7 @@ def test_a_read_is_one_request() -> None:
 
 
 @needs_board
-def test_a_signal_is_one_byte_of_the_board() -> None:
+def test_a_signal_is_one_byte_of_the_board(memory) -> None:
     mem = memory(block())
     before = mem.read(BLOCK, len(block()))
     brain.fire_signal(session(mem), BLOCK, 3)
@@ -165,7 +163,7 @@ def test_a_signal_is_one_byte_of_the_board() -> None:
 
 
 @needs_board
-def test_a_signal_the_board_lacks_is_refused() -> None:
+def test_a_signal_the_board_lacks_is_refused(memory) -> None:
     mem = memory(block())
     for bad in (-1, addresses.EM_BOARD.SIGNALS.count or 0):
         with pytest.raises(ValueError, match="the board holds"):
@@ -173,7 +171,7 @@ def test_a_signal_the_board_lacks_is_refused() -> None:
 
 
 @needs_board
-def test_rage_is_one_byte_of_the_board() -> None:
+def test_rage_is_one_byte_of_the_board(memory) -> None:
     mem = memory(block())
     address = BLOCK + int(addresses.EM_BLOCK.BOARD) + int(addresses.EM_BOARD.RAGE)
     brain.set_rage(session(mem), BLOCK, True)

@@ -16,22 +16,6 @@ SIZE = 0x800
 HEADER = addresses.USER_RAM + 0x9000
 
 
-class Counting(Space):
-    """A memory that counts the requests it is asked."""
-
-    def __init__(self, images: list[Image]) -> None:
-        super().__init__(images)
-        self.reads: list[tuple[int, int]] = []
-
-    def read(self, address: int, size: int) -> bytes:
-        self.reads.append((address, size))
-        return super().read(address, size)
-
-    def unpack(self, fmt: struct.Struct, address: int) -> tuple[Any, ...]:
-        self.reads.append((address, fmt.size))  # a Space reads without `read`; Live does not
-        return super().unpack(fmt, address)
-
-
 def entity(**fields: Any) -> bytes:
     """An entity image with the fields (`SCRIPT_PCS=(1, 2, 3, 4)`) set by name."""
     raw = bytearray(SIZE)
@@ -48,14 +32,20 @@ def entity_address(index: int) -> int:
     return addresses.USER_RAM + 0x10000 * (index + 1)
 
 
-def memory(*entities: bytes) -> Counting:
-    """The entity registry (slot 1 on) and an image per entity at `at(k)`."""
-    slots = [entity_address(index) for index in range(len(entities))]
-    registry = struct.pack("<21I", 0, *slots, *[0] * (20 - len(slots)))
-    images = [Image(registry, int(addresses.ENTITY_REGISTRY))]
-    return Counting(
-        images + [Image(raw, entity_address(index)) for index, raw in enumerate(entities)]
-    )
+@pytest.fixture
+def memory(counting_space):
+    """The builder of a counting memory over this module's images."""
+
+    def build(*entities: bytes) -> Space:
+        """The entity registry (slot 1 on) and an image per entity at `at(k)`."""
+        slots = [entity_address(index) for index in range(len(entities))]
+        registry = struct.pack("<21I", 0, *slots, *[0] * (20 - len(slots)))
+        images = [Image(registry, int(addresses.ENTITY_REGISTRY))]
+        return counting_space(
+            images + [Image(raw, entity_address(index)) for index, raw in enumerate(entities)]
+        )
+
+    return build
 
 
 FIELDS: dict[str, Any] = dict(
@@ -86,7 +76,7 @@ FIELDS: dict[str, Any] = dict(
 )
 
 
-def test_one_request_reads_every_field() -> None:
+def test_one_request_reads_every_field(memory) -> None:
     mem = memory(entity(**FIELDS))
     state = script.read(mem, entity_address(0))
     assert mem.reads == [(entity_address(0) + E.SPECIES, E.SCRIPT_WAIT + 2 - E.SPECIES)]
@@ -121,7 +111,7 @@ def test_one_request_reads_every_field() -> None:
     ("context", "index"),
     [(0x00, 0), (0x20, 1), (0x10, 2), (0x01, 3), (0x08, 0), (0x80, 0), (0x30, 1), (0x19, 2)],
 )
-def test_pc_is_the_running_contexts(context: int, index: int) -> None:
+def test_pc_is_the_running_contexts(context: int, index: int, memory) -> None:
     state = script.read(memory(entity(**{**FIELDS, "SCRIPT_CONTEXT": context})), entity_address(0))
     assert state.pc == FIELDS["SCRIPT_PCS"][index]
 
@@ -131,7 +121,7 @@ def test_contexts_follow_the_pc_words() -> None:
     assert E.SCRIPT_PCS.count == len(script.CONTEXTS)
 
 
-def test_monsters_with_a_script() -> None:
+def test_monsters_with_a_script(memory) -> None:
     bare = entity(SPECIES=5)
     stray = entity(SPECIES=6, SCRIPT_HEADER=0x1234)
     mem = memory(entity(**FIELDS), bare, stray, entity(**{**FIELDS, "SPECIES": 76}))
@@ -144,5 +134,5 @@ def test_monsters_with_a_script() -> None:
     assert len(mem.reads) == 1 + 4  # the registry, then an entity at a time
 
 
-def test_no_monsters() -> None:
+def test_no_monsters(memory) -> None:
     assert script.monsters(memory()) == {}
