@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from mhp_formats import FormatError
-from mhp_formats.pac import Pac
+from mhp_formats.pac import Pac, walk
 
 
 def test_layout():
@@ -23,6 +23,23 @@ def test_nested_alignment():
     data = pac.to_bytes()
     assert data.index(b"fg") == 28
     assert Pac.from_bytes(data) == pac
+
+
+def test_walk_names_nested_entries():
+    inner = Pac([b"xy", b"", b"zzz"]).to_bytes()
+    outer = Pac([b"abc", inner]).to_bytes()
+    assert list(walk(outer, "f")) == [
+        ("f", outer),
+        ("f[0]", b"abc"),
+        ("f[1]", inner),
+        ("f[1][0]", b"xy"),
+        ("f[1][1]", b""),
+        ("f[1][2]", b"zzz"),
+    ]
+
+
+def test_walk_leaf():
+    assert list(walk(b"plain")) == [("", b"plain")]
 
 
 @pytest.mark.parametrize("data", [b"", b"\xff" * 16])

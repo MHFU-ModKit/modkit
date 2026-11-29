@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from mhp_formats import FormatError
 from mhp_formats.fu.stage import Stage
-from mhp_formats.pac import Pac
+from mhp_formats.pac import Pac, walk
 from mhp_formats.pmo import Block, BoneSlot, Group, Material, Mesh, Pmo
 from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import (
@@ -540,15 +540,7 @@ def _pmos(data_dir: Path):
                 (f"{path.name} stage", entry) for entry in (stage.terrain, stage.props) if entry
             )
             continue
-        yield from _walk(path.name, data)
-
-
-def _walk(name: str, data: bytes):
-    if Pmo.sniff(data):
-        yield name, data
-    elif Pac.sniff(data):
-        for index, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(f"{name}[{index}]", entry)
+        yield from ((name, blob) for name, blob in walk(data, path.name) if Pmo.sniff(blob))
 
 
 def test_round_trip_mhfu(mhfu_data):

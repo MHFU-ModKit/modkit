@@ -3,6 +3,7 @@
 """PAC, the container both games pack everything into: a count, an `(offset, size)` table and the
 entries, each aligned. Monster models, stages and the collision inside a stage are all PACs."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Self
 
@@ -68,6 +69,16 @@ class Pac:
             out.append((cursor, len(entry)))
             cursor += len(entry)
         return out
+
+
+def walk(data: bytes, name: str = "") -> Iterator[tuple[str, bytes]]:
+    """`(name, blob)` of `data` and, depth first, of every entry of the PACs nested in it.
+
+    An entry is named `<parent>[<index>]`; blobs that are not PACs are leaves."""
+    yield name, data
+    if Pac.sniff(data):
+        for index, entry in enumerate(Pac.from_bytes(data).entries):
+            yield from walk(entry, f"{name}[{index}]")
 
 
 def _layout(data: bytes) -> list[tuple[int, int]] | None:

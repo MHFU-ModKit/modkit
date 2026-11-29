@@ -8,7 +8,7 @@ from mhp_formats import FormatError
 from mhp_formats.anim import EMPTY, Channel, Clip, Keyframe, Track
 from mhp_formats.fu.anim import CHANNEL_TAG, CLIP_TAG, TRACK_TAG, Anim
 from mhp_formats.p3rd.anim import Anim as P3rdAnim
-from mhp_formats.pac import Pac
+from mhp_formats.pac import Pac, walk
 
 
 def _clip():
@@ -110,16 +110,9 @@ def test_unwritable(clip):
         Anim([[clip]]).to_bytes()
 
 
-def _walk(name, data):
-    yield name, data
-    if Pac.sniff(data):
-        for index, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(f"{name}[{index}]", entry)
-
-
 def _blobs(data_dir: Path):
     for path in sorted(data_dir.glob("file_*")):
-        yield from _walk(path.name, path.read_bytes())
+        yield from walk(path.read_bytes(), path.name)
 
 
 def test_round_trip_mhfu(mhfu_data):

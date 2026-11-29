@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from mhp_formats import FormatError
-from mhp_formats.pac import Pac
+from mhp_formats.pac import Pac, walk
 from mhp_formats.psp.swizzle import swizzle
 from mhp_formats.tmh import MAGIC, Clut, Rgba, Tmh, TmhImage, quantize
 
@@ -271,17 +271,11 @@ def _banks(data_dir: Path) -> Iterator[tuple[str, bytes]]:
         data = path.read_bytes()
         if path.suffix == ".tmh":
             assert Tmh.sniff(data), path.name
-        yield from _find(path.name, data)
-
-
-def _find(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
-    if Tmh.sniff(data):
-        yield name, data
-    elif Pac.sniff(data):
-        for index, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _find(f"{name}/{index}", entry)
-    elif (offset := data.find(MAGIC)) > 0:  # a bank closing some other structure
-        yield f"{name}@{offset}", data[offset:]
+        for name, blob in walk(data, path.name):
+            if Tmh.sniff(blob):
+                yield name, blob
+            elif not Pac.sniff(blob) and (offset := blob.find(MAGIC)) > 0:
+                yield f"{name}@{offset}", blob[offset:]  # a bank closing some other structure
 
 
 def _check(data_dir: Path) -> tuple[int, int]:
