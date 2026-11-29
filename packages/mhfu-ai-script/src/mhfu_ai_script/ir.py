@@ -20,7 +20,7 @@ numbered markers, a block's closing marker.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -183,8 +183,9 @@ def walk_tree(nodes: Iterable[Any]) -> Iterator[Any]:
                 yield from walk_tree(arm.body)
 
 
-walk: Callable[[Iterable[Node]], Iterator[Located]] = walk_tree
-"""Every node and arm under `nodes`, in source order."""
+def walk(nodes: Iterable[Node]) -> Iterator[Located]:
+    """Every node and arm under `nodes`, in source order."""
+    return walk_tree(nodes)
 
 
 class Index:
