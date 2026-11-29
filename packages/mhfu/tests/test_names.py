@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import struct
 from pathlib import Path
 
 import pytest
@@ -12,7 +11,8 @@ from mhfu.files import Extracted
 from mhfu.names import Module
 from mhfu.names.decomp import Decomp, placeholder, reach
 from mhfu.names.demangle import demangle
-from mhfu.overlay import TEXT, Overlay
+from mhfu.overlay import TEXT
+from mhfu.testing import overlay_image, words_text
 from modkit_testing import mips as asm
 
 JP_LOAD, EU_LOAD = 0x0010_0000, 0x0010_4C80
@@ -53,9 +53,8 @@ def test_placeholder():
 
 
 def _overlay(load, words, bss=0):
-    text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, load, len(text), 0, bss, 0, 0)
-    return Overlay(header.ljust(TEXT, b"\0") + text)
+    text = words_text(words, lead=0x40)
+    return overlay_image("", text, load=load, bss=bss)
 
 
 def _caller(address_of):
@@ -299,10 +298,9 @@ def _need(var: str) -> Path:
 
 
 @pytest.fixture(scope="module")
-def table():
-    eu_data = Extracted.find(_need("MHFU_DATA"))
+def table(game):
     jp_data = Extracted.find(_need("MHP2G_DATA"))
-    return names.build(eu_data, jp_data, Decomp.find(_need("MHP2G_DECOMP")))
+    return names.build(game, jp_data, Decomp.find(_need("MHP2G_DECOMP")))
 
 
 ACT_CK = 0x08865CB8  # noaddr: ObjBase::act_ck, which act_set calls

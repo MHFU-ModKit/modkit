@@ -18,6 +18,7 @@ from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
 from mhfu.findings import worst
+from mhfu.testing import write_game
 from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import brainfile, build, ir
 from mhfu_ai_script import catalogue as cat
@@ -85,11 +86,9 @@ class Inline:
 @pytest.fixture
 def game(tmp_path: Path, synthetic_pac: bytes) -> Extracted:
     """An extraction with Tigrex's, its sibling 76's and a small monster's model PAC."""
-    (tmp_path / "data_files").mkdir()
-    for species_id in (75, 76, 5):
-        (tmp_path / "data_files" / f"file_{files.monster_pac(species_id):05d}.bin").write_bytes(
-            synthetic_pac
-        )
+    write_game(
+        tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76, 5)}
+    )
     return Extracted(tmp_path)
 
 
@@ -937,24 +936,19 @@ def test_the_shell_drives_the_document(brain_workspace: MonsterWorkspace, clock:
 # ---- the real Tigrex
 
 
-@pytest.fixture(scope="module")
-def tigrex(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
-def real(tigrex: Extracted, intel75: SpeciesIntel, clock: Clock) -> MonsterWorkspace:
-    workspace = MonsterWorkspace(Data(tigrex, tigrex))
+def real(shipped: Extracted, intel75: SpeciesIntel, clock: Clock) -> MonsterWorkspace:
+    workspace = MonsterWorkspace(Data(shipped, shipped))
     workspace.intel_cache[75] = intel75
     workspace.clock = clock
     return workspace
 
 
 def test_em75_opens_edits_finds_and_sends(
-    tigrex: Extracted, intel75: SpeciesIntel, clock: Clock, stick: Path
+    shipped: Extracted, intel75: SpeciesIntel, clock: Clock, stick: Path
 ) -> None:
-    workspace = real(tigrex, intel75, clock)
+    workspace = real(shipped, intel75, clock)
     try:
-        pac = tigrex.path(files.monster_pac(75))
+        pac = shipped.path(files.monster_pac(75))
         warm = workspace.warmup(pac)
         assert warm is not None and warm.done is not None
         warm.done(warm.run())

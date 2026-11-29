@@ -9,6 +9,7 @@ from mhfu.cli import main
 from mhfu.files import EM_SPECIES
 from mhfu.memory import Unmapped
 from mhfu.overlay import Overlay
+from mhfu.testing import overlay_image
 from mhfu_ai_script import BadScript, Flow, Header, Ref, Shape, Source
 
 BASE = 0x0010_0000
@@ -319,9 +320,7 @@ def test_stats_share():
 
 
 def overlay(data: bytes) -> Overlay:
-    text = bytes(0x40)
-    head = struct.pack("<4sIIIIIII", b"MWo3", 7, BASE, len(text), len(data), 0x100, 0, 0)
-    return Overlay(head.ljust(0x40, b"\0") + text + data)
+    return overlay_image("", bytes(0x40), data, load=BASE, bss=0x100, overlay_id=7)
 
 
 def synthetic() -> tuple[Overlay, dict[str, int]]:

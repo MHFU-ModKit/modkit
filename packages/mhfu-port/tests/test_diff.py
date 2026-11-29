@@ -4,7 +4,6 @@ import json
 
 import numpy as np
 from mhfu import files
-from mhfu.files import Extracted
 from mhfu_port import cli
 from mhfu_port.diff import diff
 from mhp_formats import fu, pmo
@@ -157,9 +156,9 @@ def test_cli(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["counts"] == {"skeleton.parent": 1}
 
 
-def test_native_restrip(mhfu_data):
+def test_native_restrip(game):
     """Every block of the Tigrex with its vertices shuffled and re-stripped: layout only."""
-    raw = Extracted.find(mhfu_data).read(files.monster_pac(75))
+    raw = game.read(files.monster_pac(75))
     pac = Pac.from_bytes(raw)
     model = pmo.Pmo.from_bytes(pac.entries[1])
     rng = np.random.default_rng(0)

@@ -4,7 +4,6 @@
 the menus. The workspace draws on the shared headless context; the view only takes input."""
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -138,8 +137,10 @@ def test_click_drag_undo(make_window: Callable[..., Window], workspace: MapWorks
     assert errors(window) == []
 
 
-def test_real_village(make_window: Callable[..., Window], mhfu_data: Path, gl_context: Any) -> None:
-    workspace = MapWorkspace(Extracted.find(mhfu_data))
+def test_real_village(
+    make_window: Callable[..., Window], shipped: Extracted, gl_context: Any
+) -> None:
+    workspace = MapWorkspace(shipped)
     workspace.setup(gl_context)
     assert workspace.viewport is not None
     workspace.viewport.resize((640, 400))

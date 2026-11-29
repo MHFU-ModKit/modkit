@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from mhfu import addresses, files
 from mhfu.files import Extracted
 from mhfu.memory import Live, Memory
+from mhfu.testing import write_game
 from mhp_formats.fu.stage import (
     BASE,
     GRID_POINTER,
@@ -177,11 +178,9 @@ def assemble_stage(
 
 def write_extraction(root: Path, stages: Mapping[int, bytes]) -> Extracted:
     """An extraction under `root` holding one stage PAC per number."""
-    data = root / "game" / "data_files"
-    data.mkdir(parents=True)
-    for number, stage_data in stages.items():
-        (data / f"file_{files.stage_pac(number):05d}.bin").write_bytes(stage_data)
-    return Extracted(root / "game")
+    game = root / "game"
+    write_game(game, {files.stage_pac(number): stage_data for number, stage_data in stages.items()})
+    return Extracted(game)
 
 
 def write_obj_assets(folder: Path) -> Path:

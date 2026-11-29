@@ -30,6 +30,7 @@ import tomllib
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
+from struct import calcsize
 from typing import Any
 
 GAME_ID = "ULES01213"
@@ -38,12 +39,29 @@ RAM = range(0x0800_0000, 0x0C00_0000)  # noaddr: user RAM and the extra-RAM wind
 
 _NAME = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _LOWER = re.compile(r"[a-z][a-z0-9_]*\Z")
-_BASE_TYPES = frozenset("u8 u16 u32 s8 s16 s32 f32 vec3 ptr vtable fn code bytes".split())
+BASE_TYPE_FORMATS = {
+    "u8": "B",
+    "s8": "b",
+    "u16": "H",
+    "s16": "h",
+    "u32": "I",
+    "s32": "i",
+    "f32": "f",
+    "vec3": "3f",
+    "ptr": "I",
+    "vtable": "I",
+    "fn": "I",
+    "code": "I",
+    "bytes": "B",
+}
+"""Each base type of addresses.toml as the `struct` format of one element (little endian)."""
+_BASE_TYPES = frozenset(BASE_TYPE_FORMATS)
 # a base type or a struct name, optionally [n] of them, n a number or a [const]'s name
 _TYPE = re.compile(r"(\w+)(?:\[([1-9][0-9]*|[A-Z][A-Z0-9_]*)\])?\Z")
 # the bytes of a base type that a field can have; its alignment is its size, a vec3's 4
-_SIZES = {"u8": 1, "s8": 1, "u16": 2, "s16": 2, "u32": 4, "s32": 4, "f32": 4, "vec3": 12}
-_SIZES |= {"ptr": 4, "vtable": 4, "fn": 4, "code": 4}
+_SIZES = {
+    name: calcsize("<" + element) for name, element in BASE_TYPE_FORMATS.items() if name != "bytes"
+}
 AUTO, NEXT = "auto", "next"
 
 

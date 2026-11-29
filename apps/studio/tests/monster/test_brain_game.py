@@ -8,7 +8,6 @@ import struct
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
@@ -537,8 +536,8 @@ def test_fetch_brings_the_pushed_container() -> None:
 
 
 @pytest.fixture(scope="module")
-def em75(mhfu_data: Path) -> BrainView:
-    brain_program = brain.decode(Extracted.find(mhfu_data), 75)
+def em75(shipped: Extracted) -> BrainView:
+    brain_program = brain.decode(shipped, 75)
     return brain.view(brain_program, brain.default_header(brain_program))
 
 
@@ -563,8 +562,8 @@ def test_em75_marks_whatever_it_resumes_at(em75: BrainView) -> None:
         assert follower.next_row == where and follower.header == "h0"
 
 
-def test_em75_pushed_maps_back_to_its_lines(em75: BrainView, mhfu_data: Path) -> None:
-    brain_program = brain.decode(Extracted.find(mhfu_data), 75)
+def test_em75_pushed_maps_back_to_its_lines(em75: BrainView, shipped: Extracted) -> None:
+    brain_program = brain.decode(shipped, 75)
     box = Container.read(
         container_module.container(
             brain_program,
@@ -1323,8 +1322,8 @@ def test_reset_forgets_the_result_and_follow_waits_for_the_trace_in_flight(
     assert not follow.paused and count.status == ""
 
 
-def test_em75_build_marks_whatever_it_resumes_at(mhfu_data: Path) -> None:
-    brain_program = brain.decode(Extracted.find(mhfu_data), 75)
+def test_em75_build_marks_whatever_it_resumes_at(shipped: Extracted) -> None:
+    brain_program = brain.decode(shipped, 75)
     script_view = brain.view(brain_program, brain.default_header(brain_program))
     built = Built.from_lift(brain_program, EditSet.from_lift(brain_program))
     assert built.image is not None

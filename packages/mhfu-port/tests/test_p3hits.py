@@ -9,7 +9,7 @@ import pytest
 from mhfu.files import Extracted
 from mhfu.memory import Image
 from mhfu.mips import Code
-from mhfu.overlay import Overlay
+from mhfu.testing import overlay_image
 from mhfu_port import p3hits, p3motion, p3moveset
 from mhfu_port.manifest import Source
 from mhfu_port.p3hits import Hit, Hits, Length, Record, Walk, window
@@ -201,8 +201,7 @@ def test_hit_block():
     one = struct.pack("<HhHxxI4f3f", 9, -1, 1, 0, 150.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     blob[volumes - blob_address : volumes - blob_address + len(one)] = one
     struct.pack_into("<H", blob, volumes - blob_address + p3hits.VOLUME_SIZE, 0xFFFF)
-    head = struct.pack("<4sIIIIIII", b"MWo3", 1, load, 0x10, len(blob), 0, 0, 0).ljust(0x40, b"\0")
-    ovl = Overlay(head + bytes(0x10) + bytes(blob), "em000.ovl")
+    ovl = overlay_image("em000.ovl", bytes(0x10), bytes(blob), load=load)
     got = Hits.read(ovl, descriptor)
     assert got.records[:2] == (
         Record(0, 20, 30, 40, 2, 7, 0),

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from lupa.lua54 import LuaRuntime
 from mhfu import addresses
+from mhfu.fixtures import game as game
 from modkit_ci import lua_tool, registry
 from unicorn import (
     UC_ARCH_MIPS,

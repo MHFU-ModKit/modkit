@@ -17,6 +17,7 @@ import pytest
 from mhfu import files, inject
 from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
+from mhfu.testing import write_game
 from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import ir, source
 from mhfu_live.script import Step, Trace
@@ -1030,10 +1031,7 @@ class Clock:
 
 def new_pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
     """An extraction with Tigrex's and its sibling's model PAC; no stick, a cache of its own."""
-    (tmp_path / "data_files").mkdir()
-    for species_id in (75, 76):
-        pac = tmp_path / "data_files" / f"file_{files.monster_pac(species_id):05d}.bin"
-        pac.write_bytes(synthetic_pac)
+    write_game(tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76)})
     monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "no-stick"),))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     return Extracted(tmp_path)
@@ -1762,15 +1760,10 @@ def test_current_marks(qapp: Any) -> None:
 # ---- the real scripts -------------------------------------------------------------------------- #
 
 
-@pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
 @pytest.fixture
-def real(game: Extracted) -> Iterator[MonsterWorkspace]:
+def real(shipped: Extracted) -> Iterator[MonsterWorkspace]:
     """The game's own scripts; no intel (labelling takes a minute) and no scan of every overlay."""
-    workspace = MonsterWorkspace(Data(game, game))
+    workspace = MonsterWorkspace(Data(shipped, shipped))
     workspace.intel_cache.update({75: None, 1: None})
     workspace.scan_brain = lambda game: {75: 75, 1: 1}
     yield workspace

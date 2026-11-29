@@ -8,8 +8,10 @@ code, out, err = run_command(capsys, "moveset", "75", "--data", root)
 
 from __future__ import annotations
 
+import ctypes
 import struct
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -24,14 +26,42 @@ LOAD = 0x0010_0000
 """Where the synthetic overlays load unless told otherwise (every em overlay shares one)."""
 RETURN_AND_NOP = struct.pack("<2I", 0x03E0_0008, 0)
 """`jr ra; nop`: the text of an overlay with nothing in it."""
+CENSUS_LOG = """\
+[lua] loaded mod brute_dmg.lua
+[state] main=0 sub=1 (a1=5) t=10 d=1
+[brute] t=10 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=500
+[brute] t=11 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=510
+[state] main=2 sub=2 (a1=7) t=30 d=2
+[brute] t=31 sec=100/100 SAME out=2 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=700
+[state] main=0 sub=1 (a1=6) t=31 d=3
+[state] main=4 sub=15 (a1=9) t=200 d=4
+[state] main=0 sub=1 (a1=5) t=201 d=5
+"""
+"""A framework log of state transitions and brute samples, for the census parser."""
 
 
 def overlay_image(
-    name: str, text: bytes, data: bytes = b"", *, load: int = LOAD, bss: int = 0
+    name: str,
+    text: bytes,
+    data: bytes = b"",
+    *,
+    load: int = LOAD,
+    bss: int = 0,
+    overlay_id: int = 1,
+    ctors: tuple[int, int] = (0, 0),
+    tail: bytes = b"",
 ) -> Overlay:
-    """An MWo3 overlay `name` of `text` then `data`, loaded at `load` with `bss` bytes of bss."""
-    header = HEADER.pack(MAGIC, 1, load, len(text), len(data), bss, 0, 0)
-    return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data)
+    """An MWo3 overlay `name` of `text`, `data` and `tail` (disc padding), loaded at `load`.
+
+    `bss` bytes of bss; `ctors` is the ctor list's (start, end) address.
+    """
+    header = HEADER.pack(MAGIC, overlay_id, load, len(text), len(data), bss, *ctors)
+    return Overlay((header + name.encode()).ljust(TEXT, b"\0") + text + data + tail, name)
+
+
+def words_text(words: Sequence[int], *, lead: int = 0) -> bytes:
+    """`words` as little-endian code, after `lead` zero bytes (0x40 for an overlay's text)."""
+    return bytes(lead) + struct.pack(f"<{len(words)}I", *words)
 
 
 def bare_overlay(name: str, load: int = LOAD) -> Overlay:
@@ -59,3 +89,61 @@ def run_command(capsys: Any, *argv: str) -> tuple[int, str, str]:
     code = main(list(argv))
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+_CTYPES: dict[str, Any] = {
+    "B": ctypes.c_uint8,
+    "b": ctypes.c_int8,
+    "H": ctypes.c_uint16,
+    "h": ctypes.c_int16,
+    "I": ctypes.c_uint32,
+    "i": ctypes.c_int32,
+    "f": ctypes.c_float,
+}
+"""The ctypes type of each `struct` format character addresses.BASE_TYPE_FORMATS uses."""
+
+
+@cache
+def struct_type(name: str, anonymous: tuple[str, ...] = ()) -> type[ctypes.Structure]:
+    """The ctypes layout of the addresses.toml struct `name`, fields lower-cased.
+
+    The offsets and size are the file's own (rendered into C by `render_c`), checked here; a
+    struct whose fields overlap (ENTITY) has no layout and raises ValueError.
+    A nested struct is a field of its own type; those named in `anonymous` (lower-case)
+    expose their fields on the outer struct instead.
+    """
+    struct_entry = addresses.table().structs[name]
+    members: list[tuple[str, Any]] = []
+    end = 0
+    for field in sorted(struct_entry.fields.values(), key=int):
+        base = field.type.partition("[")[0]
+        if base in addresses.BASE_TYPE_FORMATS:
+            element = addresses.BASE_TYPE_FORMATS[base]
+            kind = _CTYPES[element[-1]]
+            if element[:-1]:
+                kind = kind * int(element[:-1])
+        else:
+            kind = struct_type(base)
+        if field.count:
+            kind = kind * field.count
+        if int(field) < end:
+            raise ValueError(f"struct {name}: {field.name} overlaps the field before it")
+        if int(field) > end:
+            members.append((f"_pad{end:X}", ctypes.c_uint8 * (int(field) - end)))
+        members.append((field.name.lower(), kind))
+        end = int(field) + ctypes.sizeof(kind)
+    if struct_entry.size and struct_entry.size > end:
+        members.append((f"_pad{end:X}", ctypes.c_uint8 * (struct_entry.size - end)))
+    layout: type[ctypes.Structure] = type(
+        name.title().replace("_", ""),
+        (ctypes.Structure,),
+        {"_fields_": members, "_anonymous_": tuple(anonymous)},
+    )
+    wrong = [
+        field.name
+        for field in struct_entry.fields.values()
+        if getattr(layout, field.name.lower()).offset != int(field)
+    ]
+    if wrong or (struct_entry.size and ctypes.sizeof(layout) != struct_entry.size):
+        raise ValueError(f"struct {name} does not lay out as ctypes does: {wrong or 'size'}")
+    return layout

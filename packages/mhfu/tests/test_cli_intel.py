@@ -10,6 +10,7 @@ from mhfu.cli import main
 from mhfu.em import events
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import (
+    CENSUS_LOG,
     LOAD,
     bare_overlay,
     em_files,
@@ -134,22 +135,10 @@ def test_attacks_without_a_spawner(tmp_path, capsys):
 
 # --- census ---
 
-LOG = """\
-[lua] loaded mod brute_dmg.lua
-[state] main=0 sub=1 (a1=5) t=10 d=1
-[brute] t=10 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=500
-[brute] t=11 sec=100/100 SAME out=1 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=510
-[state] main=2 sub=2 (a1=7) t=30 d=2
-[brute] t=31 sec=100/100 SAME out=2 in=0 bc0=1 eng=1.0 node=0x0 hp=2400 d=700
-[state] main=0 sub=1 (a1=6) t=31 d=3
-[state] main=4 sub=15 (a1=9) t=200 d=4
-[state] main=0 sub=1 (a1=5) t=201 d=5
-"""
-
 
 def test_census_rows_name_the_verdict(tmp_path, capsys):
     log = tmp_path / "framework.log"
-    log.write_text(LOG)
+    log.write_text(CENSUS_LOG)
     code, out, _ = run_command(capsys, "census", "--log", str(log), "--min-samples", "1")
     rows = out.splitlines()[1:]
     assert code == 0
@@ -160,7 +149,7 @@ def test_census_rows_name_the_verdict(tmp_path, capsys):
 
 def test_census_state_rows_include_pairs_never_entered(tmp_path, capsys):
     log = tmp_path / "framework.log"
-    log.write_text(LOG)
+    log.write_text(CENSUS_LOG)
     out = run_command(capsys, "census", "--log", str(log), "--state", "9,9", "--top", "0")[1]
     assert out.splitlines()[-1].split()[:2] == ["(9,", "9)"] and "never entered" in out
 
@@ -175,7 +164,7 @@ def test_census_without_a_log(tmp_path, capsys):
 
 def test_abi_inventory_lists_overlays_only(tmp_path, capsys):
     data = game_dir(tmp_path)
-    (tmp_path / "data_files" / "file_00001.bin").write_bytes(b"not an overlay" * 8)
+    write_game(tmp_path, {1: b"not an overlay" * 8})
     code, out, _ = run_command(capsys, "abi", "inventory", "--data", data)
     lines = out.splitlines()
     assert code == 0 and len(lines) == 2 and lines[1].endswith("em75.ovl")
@@ -193,7 +182,7 @@ def test_abi_inventory_lists_overlays_only(tmp_path, capsys):
 def test_abi_inventory_skips_non_species_with_em_only(tmp_path, capsys):
     data = game_dir(tmp_path)
     other = species_overlay().file.replace(b"em75.ovl", b"stage1.ovl")
-    (tmp_path / "data_files" / "file_00002.bin").write_bytes(other)
+    write_game(tmp_path, {2: other})
     assert len(run_command(capsys, "abi", "inventory", "--data", data)[1].splitlines()) == 3
     assert len(run_command(capsys, "abi", "inventory", "--em", "--data", data)[1].splitlines()) == 2
 
@@ -312,7 +301,7 @@ def test_intel_writes_one_file_and_a_summary(whole, tmp_path, capsys):
 
 def test_intel_attaches_the_census_of_a_single_species(whole, tmp_path, capsys):
     log = tmp_path / "framework.log"
-    log.write_text(LOG)
+    log.write_text(CENSUS_LOG)
     out = run_command(capsys, "intel", "75", "--stdout", "--log", str(log), "--data", whole)[1]
     census = json.loads(out)["census"]
     assert census["present"] is True and census["observed_pairs"] == 3

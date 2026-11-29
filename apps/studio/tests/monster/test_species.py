@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from mhfu import files
 from mhfu.em import intel
+from mhfu.files import Extracted
+from mhfu.testing import write_game
 from mhfu_studio.monster import species
 
 
@@ -34,9 +36,8 @@ def test_of_model_file(tmp_path):
 def test_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     game = tmp_path / "game"
-    (game / "data_files").mkdir(parents=True)
-    ovl = game / "data_files" / f"file_{files.em_overlay(75):05d}.bin"
-    ovl.write_bytes(b"one")
+    write_game(game, {files.em_overlay(75): b"one"})
+    ovl = Extracted(game).path(files.em_overlay(75))
     builds = []
 
     def build(game_data, species):

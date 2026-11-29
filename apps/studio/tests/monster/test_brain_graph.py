@@ -8,7 +8,6 @@ from __future__ import annotations
 import itertools
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 from mhfu.files import Extracted
@@ -650,18 +649,13 @@ def test_routines_only_links_reach_have_a_group_of_their_own() -> None:
 
 
 @pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
+def lift75(shipped: Extracted) -> ir.Program:
+    return brain.decode(shipped, 75)
 
 
 @pytest.fixture(scope="module")
-def lift75(game: Extracted) -> ir.Program:
-    return brain.decode(game, 75)
-
-
-@pytest.fixture(scope="module")
-def lift01(game: Extracted) -> ir.Program:
-    return brain.decode(game, 1)
+def lift01(shipped: Extracted) -> ir.Program:
+    return brain.decode(shipped, 1)
 
 
 def every_scope(brain_program: ir.Program, collapse: int = brain_graph.COLLAPSE) -> list[str]:

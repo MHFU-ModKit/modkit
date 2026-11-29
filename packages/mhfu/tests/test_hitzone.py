@@ -6,6 +6,7 @@ from mhfu import addresses, files, hitzone
 from mhfu.cli import main
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
+from mhfu.testing import overlay_image
 
 LOAD = 0x0010_0000
 SPECIES = 75
@@ -22,8 +23,7 @@ SENTINEL = struct.pack("<4H", *[hitzone.SENTINEL_BONE] * 4).ljust(hitzone.STRIDE
 
 def species_overlay(data: bytes) -> Overlay:
     text = bytes(0x10)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), len(data), 0x20, 0, 0)
-    return Overlay((header + b"em75.ovl").ljust(TEXT, b"\0") + text + data)
+    return overlay_image("em75.ovl", text, data, bss=0x20)
 
 
 DATA = LOAD + TEXT + 0x10

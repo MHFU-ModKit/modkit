@@ -25,12 +25,6 @@ def isolated_state_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
-@pytest.fixture(scope="module")
-def shipped(mhfu_data: Path) -> Extracted:
-    """The extracted game MHFU_DATA points at."""
-    return Extracted.find(mhfu_data)
-
-
 @pytest.fixture
 def game(tmp_path: Path) -> Extracted:
     """An extraction holding st139 and st098, both the synthetic section."""

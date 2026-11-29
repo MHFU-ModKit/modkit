@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 import pytest
 from mhfu import addresses, steering
+from mhfu.testing import struct_type
 
 BASE = 0x09000000  # move_host.cpp's memory; noaddr
 ENT = BASE + 0x1000
@@ -24,30 +25,7 @@ NEVER = 0xFFFF_FFFF
 NODE6 = BASE + 0x3000 + 0x600  # move_host.cpp's node for attack 6
 
 
-class Move(ctypes.Structure):
-    _fields_ = [
-        ("entry", ctypes.c_uint16),
-        ("length", ctypes.c_uint16),
-        ("carrier_main", ctypes.c_uint8),
-        ("carrier_sub", ctypes.c_uint8),
-        ("back_main", ctypes.c_uint8),
-        ("back_sub", ctypes.c_uint8),
-        ("back_mode", ctypes.c_uint8),
-        ("skip", ctypes.c_uint8),
-        ("part", ctypes.c_uint8),
-        ("attack_count", ctypes.c_uint8),
-        ("attacks", ctypes.c_uint16 * 16),
-        ("spawner", ctypes.c_uint32),
-        ("host_attacks", ctypes.c_uint8),
-        ("force", ctypes.c_uint8),
-        ("hold_script", ctypes.c_uint8),
-        ("aim_out", ctypes.c_uint8),
-        ("start", ctypes.c_uint16),
-        ("stop", ctypes.c_uint16),
-    ]
-
-
-assert ctypes.sizeof(Move) == addresses.MOVE.size
+Move = struct_type("MOVE")
 
 
 class Game:
@@ -125,8 +103,8 @@ class Game:
                 continue
             setattr(move, name, value)
         for index, (frame, id_, *end) in enumerate(kwargs.get("attacks", ())):  # type: ignore[attr-defined]
-            move.attacks[4 * index], move.attacks[4 * index + 1] = frame, id_
-            move.attacks[4 * index + 2] = end[0] if end else 0
+            move.attacks[index].frame, move.attacks[index].id = frame, id_
+            move.attacks[index].end = end[0] if end else 0
             move.attack_count = index + 1
         assert self.lib.mhfu_move_play(ENT, ctypes.byref(move)) == 1
 
@@ -387,41 +365,9 @@ def test_host_attacks_keeps_them(game: Game) -> None:
 WALL, STUCK = 8, 9
 
 
-class Lunge(ctypes.Structure):
-    _fields_ = [
-        ("lo", ctypes.c_uint16),
-        ("hi", ctypes.c_uint16),
-        *[(name, ctypes.c_float) for name in ("near", "span", "base", "range")],
-    ]
-
-
-class Sample(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_int16), ("z", ctypes.c_int16)]
-
-
-class Spec(ctypes.Structure):
-    _fields_ = [
-        ("turn", ctypes.c_uint8),
-        ("walls", ctypes.c_uint8),
-        ("rate", ctypes.c_uint16),
-        ("total", ctypes.c_int32),
-        ("frames", ctypes.c_uint16),
-        ("dir", ctypes.c_uint16),
-        ("win_from", ctypes.c_uint16),
-        ("win_to", ctypes.c_uint16),
-        ("key_count", ctypes.c_uint16),
-        ("stuck_main", ctypes.c_uint8),
-        ("stuck_sub", ctypes.c_uint8),
-        ("stuck_mode", ctypes.c_uint8),
-        ("_pad", ctypes.c_uint8 * 3),
-        ("keys", ctypes.c_uint16 * addresses.STEER_KEYS),
-        ("sample_count", ctypes.c_uint16),
-        ("lunge", Lunge),
-        ("samples", Sample * addresses.STEER_SAMPLES),
-        ("turn_count", ctypes.c_uint16),
-        ("turns", ctypes.c_int16 * addresses.STEER_TURNS),
-    ]
-
+Lunge = struct_type("STEER_LUNGE")
+Sample = struct_type("TRAVEL_SAMPLE")
+Spec = struct_type("STEER_SPEC", ("steer",))
 
 Point = steering.Point
 
@@ -468,33 +414,6 @@ def steer(
 
 def yaw(game: Game) -> int:
     return int(game.peek(addresses.ENTITY.YAW, "H")[0])
-
-
-def test_steer_spec_layout() -> None:
-    assert ctypes.sizeof(Spec) == addresses.STEER_SPEC.size
-    assert (
-        Spec.keys.offset == addresses.STEER_SPEC.KEYS
-        and Spec.key_count.offset == addresses.STEER_SPEC.KEY_COUNT
-    )
-    assert Spec.win_from.offset == addresses.STEER_SPEC.STEER + addresses.STEER_PARAMS.WIN_FROM
-    assert Spec.stuck_main.offset == addresses.STEER_SPEC.STUCK_MAIN
-    assert Spec.sample_count.offset == addresses.STEER_SPEC.SAMPLE_COUNT
-    assert (
-        Spec.lunge.offset == addresses.STEER_SPEC.LUNGE
-        and Spec.samples.offset == addresses.STEER_SPEC.SAMPLES
-    )
-    assert (
-        Spec.turn_count.offset == addresses.STEER_SPEC.TURN_COUNT
-        and Spec.turns.offset == addresses.STEER_SPEC.TURNS
-    )
-    assert (
-        ctypes.sizeof(Lunge) == addresses.STEER_LUNGE.size
-        and Lunge.range.offset == addresses.STEER_LUNGE.RANGE
-    )
-    assert (
-        ctypes.sizeof(Sample) == addresses.TRAVEL_SAMPLE.size
-        and Sample.z.offset == addresses.TRAVEL_SAMPLE.Z
-    )
 
 
 def test_yaw_follows_the_clip_turn(game: Game) -> None:

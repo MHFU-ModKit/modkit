@@ -5,12 +5,11 @@
 import ctypes
 import random
 import struct
-from pathlib import Path
 
 import pytest
 from mhfu import files, reloc
-from mhfu.files import Extracted
 from mhfu.overlay import TEXT, Overlay
+from mhfu.testing import overlay_image, words_text
 from modkit_testing import mips as asm
 
 LOAD = 0x0012_0180
@@ -46,11 +45,6 @@ def relocate(host_lib):
     return run
 
 
-@pytest.fixture(scope="module")
-def game(mhfu_data: Path) -> Extracted:
-    return Extracted.find(mhfu_data)
-
-
 def python(overlay: Overlay, delta: int) -> bytes | None:
     try:
         return reloc.relocate(overlay, delta)
@@ -59,10 +53,9 @@ def python(overlay: Overlay, delta: int) -> bytes | None:
 
 
 def build(words: list[int], data: list[int], bss: int, ctors=(0, 0), padding=0) -> bytes:
-    text = bytes(0x40) + struct.pack(f"<{len(words)}I", *words)
+    text = words_text(words, lead=0x40)
     raw = struct.pack(f"<{len(data)}I", *data)
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), len(raw), bss, *ctors)
-    return header.ljust(TEXT, b"\0") + text + raw + bytes(padding)
+    return overlay_image("", text, raw, load=LOAD, bss=bss, ctors=ctors, tail=bytes(padding)).file
 
 
 def rules() -> tuple[bytes, int]:

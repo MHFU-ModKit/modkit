@@ -359,9 +359,8 @@ def test_an_older_build_never_replaces_a_newer(doc: SpeciesDocument, spy: Spy) -
 # ---- the real game
 
 
-def test_a_real_em75_edit_builds(mhfu_data: Path, doc: SpeciesDocument) -> None:
-    game = Extracted.find(mhfu_data)
-    brain_program = build.lift_row(game, 75, 75)
+def test_a_real_em75_edit_builds(shipped: Extracted, doc: SpeciesDocument) -> None:
+    brain_program = build.lift_row(shipped, 75, 75)
     builds = Builds(doc)
     empty = builds.get(75, brain_program)
     assert empty.ok and empty.container is not None and empty.program is brain_program

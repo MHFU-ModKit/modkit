@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from mhfu.fixtures import game as game
 from mhfu_port.data import Data
 
 

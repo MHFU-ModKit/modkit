@@ -7,6 +7,7 @@ from mhfu import addresses, files, mips
 from mhfu import stage as mhfu_stage
 from mhfu.memory import Image, Space
 from mhfu.overlay import TEXT, Overlay
+from mhfu.testing import overlay_image, write_game
 from modkit_testing import mips as asm
 
 LOAD = 0x0010_0000
@@ -17,8 +18,7 @@ def words(*values: int) -> bytes:
 
 
 def overlay(text: bytes, data: bytes, bss: int = 0, tail: bytes = b"") -> Overlay:
-    header = struct.pack("<4sIIIIIII", b"MWo3", 1, LOAD, len(text), len(data), bss, 0, 0)
-    return Overlay((header + b"stage001.ovl").ljust(TEXT, b"\0") + text + data + tail)
+    return overlay_image("stage001.ovl", text, data, bss=bss, tail=tail)
 
 
 def stage_overlay(data_offset: int = 0x40) -> tuple[Overlay, int]:
@@ -374,9 +374,7 @@ def on_disk(mem: Space) -> bytes:
 
 def test_floor_from_file(tmp_path):
     mem = resident_stage(98)
-    data = tmp_path / "data_files"
-    data.mkdir()
-    (data / f"file_{files.stage_pac(98):05d}.bin").write_bytes(on_disk(mem))
+    write_game(tmp_path, {files.stage_pac(98): on_disk(mem)})
     game = files.Extracted.find(tmp_path)
     live, offline = mhfu_stage.Floor.read(mem, 98), mhfu_stage.Floor.from_file(game, 98)
     assert offline.chunk.data == mhfu_stage.fix_up(on_disk(mem)[0x60:], 0x60)
