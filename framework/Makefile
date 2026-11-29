@@ -30,16 +30,16 @@ all: $(GEN)/addresses.gen.h $(GEN)/addresses.gen.lua $(GEN)/addresses_table.gen.
 
 $(GEN)/addresses.gen.h: $(ADDR).toml $(ADDR).py
 	@mkdir -p $(@D)
-	uv run python -m mhfu.addresses c -o $@
+	uv run mhfu addresses c -o $@
 
 $(GEN)/addresses.gen.lua: $(ADDR).toml $(ADDR).py
 	@mkdir -p $(@D)
-	uv run python -m mhfu.addresses lua -o $@
+	uv run mhfu addresses lua -o $@
 
 # what lua_host builds mhfu.addr from
 $(GEN)/addresses_table.gen.inc: $(ADDR).toml $(ADDR).py
 	@mkdir -p $(@D)
-	uv run python -m mhfu.addresses c-table -o $@
+	uv run mhfu addresses c-table -o $@
 
 # the module table (modules.gen.inc comes with it); a new file in a link group re-checks its names
 $(GEN)/modules.mk: ../release-please-config.json ../.release-please-manifest.json tools/modules.py \
