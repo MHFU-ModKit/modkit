@@ -36,6 +36,7 @@ from rabbitizer import InstrId
 from .. import moves
 from ..data import Data
 from ..manifest import Brain, Manifest, ManifestError
+from ..p3species import GAME_TASK
 from . import p3
 from .own import Report
 
@@ -165,7 +166,7 @@ def _charge(code: Code, start: int) -> int | None:
 
 def reaction_costs(p3rd: Extracted) -> dict[int, int]:
     """The stamina a reaction costs, by sub: each case of `REACTION_COST`'s jump table."""
-    task = p3rd.overlay(p3.GAME_TASK)
+    task = p3rd.overlay(GAME_TASK)
     code = Code(task, task.text)
     handler = code.function(REACTION_COST)
     table = next(
@@ -183,7 +184,7 @@ def reaction_costs(p3rd: Extracted) -> dict[int, int]:
 
 def stamina_max(p3rd: Extracted) -> int:
     """The maximum `STAMINA_RESET` gives a new monster."""
-    task = p3rd.overlay(p3.GAME_TASK)
+    task = p3rd.overlay(GAME_TASK)
     code = Code(task, task.text)
     for ins in code.span(code.function(STAMINA_RESET)):
         if ins.uniqueId == InstrId.cpu_sh and ins.getProcessedImmediate() == STAMINA_MAX_AT:

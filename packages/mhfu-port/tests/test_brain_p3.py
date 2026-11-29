@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from mhfu.files import Extracted
+from mhfu_port import p3species
 from mhfu_port.brain import p3, p3ops
 from mhfu_port.brain.p3ops import BY_NAME, OPS, Kind
 from mhfu_port.cli import main
@@ -244,7 +245,7 @@ def report(extracted: Extracted) -> p3.Report:
 
 
 def test_lengths_equal_the_games_table(extracted):
-    table = extracted.overlay(p3.GAME_TASK).read(p3ops.LENGTH_TABLE, p3ops.NUM_OPS)
+    table = extracted.overlay(p3species.GAME_TASK).read(p3ops.LENGTH_TABLE, p3ops.NUM_OPS)
     for code, entry in enumerate(table):
         if entry < 0x80:
             assert [p3ops.length(code, sub) for sub in (0, 1, 2, 0xFF)] == [1 + entry] * 4
@@ -254,13 +255,13 @@ def test_lengths_equal_the_games_table(extracted):
 
 
 def test_species_table(species):
-    assert len(species.slots) == len(p3.IDS)
+    assert len(species.slots) == len(p3species.IDS)
     assert [slot.file for slot in species.slots[23]][0] == [
         slot.file for slot in species.slots[58]
     ][0]
     assert len(species.slots[1]) == 2
     assert len(species.slots[10]) == 4
-    assert species.slots[65][0].file == p3.GAME_TASK
+    assert species.slots[65][0].file == p3species.GAME_TASK
 
 
 def sizes(brain: p3.Brain) -> list[int]:
