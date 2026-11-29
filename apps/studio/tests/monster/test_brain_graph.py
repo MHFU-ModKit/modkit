@@ -389,11 +389,12 @@ def test_links_are_badges_with_names() -> None:
     routine_graph = graph(brain_program)
     scene = brain_graph.scene(routine_graph, labels={"call_0": "Roar", "base_1": "Chase"})
     box_by_id = {box.id: box for box in scene.nodes}
-    (link,) = box_by_id[call.id].links
+    (badge,) = box_by_id[call.id].links
+    link = badge.link
     assert (link.kind, link.list, link.index, link.target) == ("call", "call", 0, "call_0")
-    assert link.text == "call to Roar (call_0)" and box_by_id[call.id].badge == "→ Roar"
+    assert badge.text == "call to Roar (call_0)" and box_by_id[call.id].badge == "→ Roar"
     assert box_by_id[jump.id].links[0].text == "goto to Chase (base_1)"
-    empty = next(box for box in scene.nodes if box.links and box.links[0].target is None)
+    empty = next(box for box in scene.nodes if box.links and box.links[0].link.target is None)
     assert empty.links[0].text == "call to call[1]: nothing" and empty.badge == "→ ?"
     assert not any(wire.kind is EdgeKind.LINK for wire in scene.wires)
     assert (
