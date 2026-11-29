@@ -38,7 +38,7 @@ from ..stage import (
     read_map_table,
 )
 from ..structs import AreaChange, Hunter
-from . import area, boot, rig
+from . import area, boot, teleport
 from . import navigation as nav
 from .navigation import GroundPoint
 from .session import Session
@@ -425,7 +425,7 @@ def goto(session: Session, point: Point, plan: Map, log: Log | None = None) -> V
         if landed != stage:
             raise RuntimeError(f"asked for st{stage:03d}, landed in st{landed:03d}")
         session.wait(lambda: session.game.player.loaded, 10.0, "the hunter after the load")
-    return rig.teleport(session, x, z, near=y)
+    return teleport.teleport(session, x, z, near=y)
 
 
 # --- walks planned over the floor ---

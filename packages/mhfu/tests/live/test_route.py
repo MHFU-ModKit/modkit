@@ -5,7 +5,7 @@ import math
 
 import pytest
 from mhfu import addresses, points
-from mhfu.live import rig, route
+from mhfu.live import route, teleport
 from mhfu.points import Point
 from mhfu.stage import Triangle
 from mhfu.structs import Screen
@@ -179,11 +179,11 @@ def test_change_area(live_session, area_change):
 def test_goto_another_stage(live_session, area_change, monkeypatch):
     landed = []
 
-    def teleport(live_session, x, z, near=None):
+    def fake_teleport(live_session, x, z, near=None):
         landed.append((x, z))
         return x, near, z
 
-    monkeypatch.setattr(rig, "teleport", teleport)
+    monkeypatch.setattr(teleport, "teleport", fake_teleport)
     plan = route.Map((1, 2), {1: [gate()], 2: []})
     assert route.goto(live_session, Point("p", 2, (100.0, 5.0, 200.0)), plan) == (100.0, 5.0, 200.0)
     assert area_change.peek("H", RECORD + addresses.STAGE_EXIT.TARGET) == (2,)
@@ -193,7 +193,7 @@ def test_goto_another_stage(live_session, area_change, monkeypatch):
 def test_goto_this_stage_teleports(live_session, fake, monkeypatch):
     fake.poke("I", addresses.MAP_MANAGER_PTR, MAP_MANAGER)
     fake.poke("H", MAP_MANAGER + addresses.MAP_MANAGER.STAGE, 1)
-    monkeypatch.setattr(rig, "teleport", lambda _, x, z, near=None: (x, near, z))
+    monkeypatch.setattr(teleport, "teleport", lambda _, x, z, near=None: (x, near, z))
     monkeypatch.setattr(
         route, "change_area", lambda *addresses, **kwargs: pytest.fail("changed area")
     )

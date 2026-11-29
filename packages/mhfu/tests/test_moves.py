@@ -92,7 +92,7 @@ def test_steer_packs_as_the_spec():
 
 
 def test_travel_and_lunge_pack_as_the_spec():
-    lunge = moves.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
+    lunge = steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
     packed = moves.Steer(travel=((0, 0), (-2.5, 40.25), (3, 100)), lunge=lunge).pack()
     assert len(packed) == addresses.STEER_SPEC.size
     assert struct.unpack_from("<H", packed, addresses.STEER_SPEC.SAMPLE_COUNT) == (3,)
@@ -165,7 +165,7 @@ def test_steer_unpacks_what_it_packs():
         (0, 6, 1),
         (10, 40),
         ((0, 0), (-2.5, 40.25), (3, 100)),
-        moves.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0),
+        steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0),
         (0, 300, -900, 32767),
     )
     assert moves.Steer.unpack(steer.pack()) == steer

@@ -10,7 +10,8 @@ from mhfu.cli import main
 from mhfu.entries import ACTION_INPUT_BASE
 from mhfu.live import Session, shell_anim
 from mhfu.live import shell as shell_module
-from mhfu.live.shell import FREEZE_BITS, Shell
+from mhfu.live.shell import Shell
+from mhfu.live.shell_base import FREEZE_BITS
 
 MON = addresses.RAM.start + 0x90_0000  # entities, hurtbox set and grids inside the fake's memory
 MON2 = MON + 0x1_0000

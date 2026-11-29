@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 
 from .. import addresses, steering
 from ..entries import entry_clip
+from ..steering import Lunge as Lunge
 from ..views import View, f32, f32s, ptr, ptrs, s16, u8, u8s, u16, u32, u32s
 from .clips import Pack, bridge, monster
 from .session import Session
@@ -160,37 +161,6 @@ class Move:
 
 
 @dataclass(frozen=True)
-class Lunge:
-    """`mhfu_steer_lunge_t`: over the clip frames `window` (lo, hi] the monster travels
-    `base + range * min((d - near) / span, 1)` units along the bearing to its target, nothing
-    while the target's distance `d` at the move's first playing frame is under `near`; `near`,
-    `span`, `base` and `range` are scaled by the monster's size."""
-
-    window: tuple[int, int]
-    near: float
-    span: float
-    base: float
-    range: float
-
-    def pack(self) -> bytes:
-        """struct STEER_LUNGE."""
-        fields = addresses.STEER_LUNGE
-        assert fields.size
-        out = bytearray(fields.size)
-        struct.pack_into("<HH", out, fields.LO, *self.window)
-        struct.pack_into("<ffff", out, fields.NEAR, self.near, self.span, self.base, self.range)
-        return bytes(out)
-
-    @classmethod
-    def unpack(cls, raw: bytes) -> Lunge | None:
-        """struct STEER_LUNGE; None where it has no window (its HI is 0)."""
-        fields = addresses.STEER_LUNGE
-        low, high = struct.unpack_from("<HH", raw, fields.LO)
-        near, span, base, rng = struct.unpack_from("<ffff", raw, fields.NEAR)
-        return cls((low, high), near, span, base, rng) if high else None
-
-
-@dataclass(frozen=True)
 class Steer:
     """What `mhfu_steer_spec_t` holds: the clip's turn curve (`curve`, YAW every 2 clip frames:
     a port's turns module, `turns_of`), a turn mode on top, whether a wall ends the move, a
@@ -215,7 +185,7 @@ class Steer:
     """Clip frames [from, to) the target and away turns apply in, a fixed turn spreads across;
     0, 0 the whole move."""
     travel: tuple[steering.Point, ...] = ()
-    lunge: Lunge | None = None
+    lunge: steering.Lunge | None = None
     code_turn: tuple[int, ...] = ()
 
     def pack(self) -> bytes:
@@ -281,7 +251,9 @@ class Steer:
             (stuck[0], stuck[1], stuck[2]),
             (window[0], window[1]),
             steering.path_of(held),
-            Lunge.unpack(raw[fields.LUNGE : fields.LUNGE + (addresses.STEER_LUNGE.size or 0)]),
+            steering.Lunge.unpack(
+                raw[fields.LUNGE : fields.LUNGE + (addresses.STEER_LUNGE.size or 0)]
+            ),
             struct.unpack_from(f"<{min(turn_count, steering.MOST_TURNS)}h", raw, fields.TURNS),
         )
 

@@ -5,7 +5,7 @@ import math
 import pytest
 from mhfu import addresses
 from mhfu.cli import main
-from mhfu.live import Launcher, Session, rig
+from mhfu.live import Launcher, Session, rig, teleport
 from mhfu.structs import DRAW_GATE, SKIP_DRAW
 from PIL import Image
 from ppsspp_debug import DebuggerError, Lane
@@ -29,10 +29,16 @@ class Ground:
         return 5.0 if x <= self.edge else None
 
 
+def use_floor(monkeypatch, ground):
+    """`ground` as the floor teleport and summon read."""
+    monkeypatch.setattr(teleport, "floor", ground)
+    monkeypatch.setattr(rig, "floor", ground)
+
+
 @pytest.fixture
 def game(fake, monkeypatch):
     """A player at the origin facing +x in AREA, and a Tigrex that VISIBILITY_GATE culls."""
-    monkeypatch.setattr(rig, "floor", lambda _: Ground())
+    use_floor(monkeypatch, lambda _: Ground())
     player = addresses.PLAYER_ENTITY
     fake.poke("I", player + addresses.ENTITY.VTABLE, addresses.PLAYER_QUEST_VTABLE)
     fake.poke("2f", player + addresses.ENTITY.ROTATION + 4 * 8, 1.0, 0.0)  # forward row: +x
@@ -60,19 +66,19 @@ def game(fake, monkeypatch):
 
 
 def test_teleport(live_session, game):
-    assert rig.teleport(live_session, 300, -40) == (300, 5.0, -40)
+    assert teleport.teleport(live_session, 300, -40) == (300, 5.0, -40)
     assert game.peek("3f", addresses.PLAYER_ENTITY + addresses.ENTITY.POSITION) == (300, 5.0, -40)
 
 
 def test_teleport_off_the_floor(live_session, game, monkeypatch):
-    monkeypatch.setattr(rig, "floor", lambda _: Ground(edge=0))
-    with pytest.raises(rig.OffFloor):
-        rig.teleport(live_session, 300, 0)
+    use_floor(monkeypatch, lambda _: Ground(edge=0))
+    with pytest.raises(teleport.OffFloor):
+        teleport.teleport(live_session, 300, 0)
 
 
 def test_teleport_needs_a_player(live_session, fake):
     with pytest.raises(RuntimeError, match="no player"):
-        rig.teleport(live_session, 0, 0)
+        teleport.teleport(live_session, 0, 0)
 
 
 def test_summon(live_session, game):
@@ -87,7 +93,7 @@ def test_summon(live_session, game):
 
 
 def test_summon_turns_where_the_floor_ends(live_session, game, monkeypatch):
-    monkeypatch.setattr(rig, "floor", lambda _: Ground(edge=1))
+    use_floor(monkeypatch, lambda _: Ground(edge=1))
     got = rig.summon(
         live_session, distance=600
     )  # facing +x; every bearing with x > 1 is off the floor
@@ -143,7 +149,7 @@ def test_aim_takes_the_floor_at_the_monster(live_session, tail, monkeypatch):
         def height(self, x: float, z: float, near: float | None = None) -> float:
             return 600.0 if near is None or abs(near - 600.0) < abs(near - 5.0) else 5.0
 
-    monkeypatch.setattr(rig, "floor", lambda _: Ledge())
+    use_floor(monkeypatch, lambda _: Ledge())
     assert rig.aim(live_session, TAIL)[1] == 5.0
 
 
