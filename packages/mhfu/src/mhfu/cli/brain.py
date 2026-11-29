@@ -40,7 +40,7 @@ from ..em.intel import SpeciesIntel
 from ..em.script import brainfile, build, inject, stick
 from ..files import Extracted
 from ..live.session import Session
-from .intel import species
+from . import arguments
 from .live import launcher, launcher_args
 from .script import report, vet
 
@@ -87,7 +87,7 @@ def register(sub: Subparsers) -> None:
 
 def target(command_parser: argparse.ArgumentParser) -> None:
     """The overlay and its row."""
-    command_parser.add_argument("species", type=species, help="em overlay (em75, 75)")
+    command_parser.add_argument("species", type=arguments.species, help="em overlay (em75, 75)")
     command_parser.add_argument(
         "--row", type=int, help="species row the overlay serves (default its own)"
     )
@@ -97,7 +97,7 @@ def source(command_parser: argparse.ArgumentParser) -> None:
     """The overlay and row, and the script to take: the row as lifted, an edited source text, or
     a brain file's edits."""
     command_parser.add_argument(
-        "species", nargs="?", type=species, help="em overlay (em75, 75); --doc's own"
+        "species", nargs="?", type=arguments.species, help="em overlay (em75, 75); --doc's own"
     )
     command_parser.add_argument(
         "--row", type=int, help="species row the overlay serves (default its own)"
