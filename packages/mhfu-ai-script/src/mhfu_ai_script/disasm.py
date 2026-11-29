@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 
 from mhfu import addresses
-from mhfu.files import GAME_TASK, SPECIES_ROWS, Extracted
+from mhfu.files import GAME_TASK, SPECIES_ROWS, Extracted, em_label
 from mhfu.memory import Memory, Space, Unmapped
 from mhfu.overlay import Overlay
 
@@ -698,7 +698,9 @@ class Scripts:
         """The header at `address`, in this overlay or in game_task."""
         holder = next((overlay for overlay in (self.ovl, self.task) if address in overlay), None)
         if holder is None:
-            raise ValueError(f"0x{address:08X} is in neither game_task nor em{self.species:02d}")
+            raise ValueError(
+                f"0x{address:08X} is in neither game_task nor {em_label(self.species)}"
+            )
         return Header.read(holder, address)
 
     def header(self, variant: int = 0, row: int | None = None) -> Header:

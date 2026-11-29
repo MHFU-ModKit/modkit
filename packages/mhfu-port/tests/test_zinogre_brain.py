@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, steering
 from mhfu_ai_script import brainfile, build, draw, edit, ir
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
@@ -221,7 +221,7 @@ def test_the_air_roll_flies_and_lunges_as_the_donor_does(zinogre):
     assert (port_manifest.clips[roll.clip].source, roll.length, roll.start) == (225, None, 0)
     assert (roll.stop, roll.steer.walls) == (39, False), "the fall past rest is the landing's"
     assert roll.travel[-1] == pytest.approx((120, 852), rel=0.01)
-    assert roll.lunge == manifest.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert roll.lunge == steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
     assert [port_manifest.moves[name].clip for name in sequence.chain(port_manifest, "p3_7_22")][
         1
     ] == roll.clip
@@ -337,7 +337,9 @@ def test_the_chains_play_the_donor_s_clips_across_its_hand_overs(zinogre):
 
 def test_every_hand_over_is_followed_but_to_the_pair_with_no_clip(zinogre):
     (finding,) = [finding for finding in zinogre.derived if finding.code == "P3_OWN_NEXT"]
-    assert finding.item == "p3_7_65" and "pair 8,0, which the port does not play" in finding.text
+    assert (
+        finding.where == "p3_7_65" and "pair 8,0, which the port does not play" in finding.message
+    )
     assert zinogre.manifest.moves["p3_7_65"].after is None
 
 
@@ -353,9 +355,9 @@ def test_equal_tails_are_one_move(zinogre):
     assert "p3_7_19_3" not in port_manifest.moves
     assert {"p3_1_6", "p3_1_15", "p3_1_17"} <= set(port_manifest.moves), "named moves stay apart"
     assert all(
-        finding.item in port_manifest.moves
+        finding.where in port_manifest.moves
         for finding in zinogre.derived
-        if finding.item and finding.item.startswith("p3_")
+        if finding.where and finding.where.startswith("p3_")
     )
 
 
@@ -440,7 +442,7 @@ def test_zinogre_splices_into_em75(zinogre):
         "warning P3_APPROX",
     }
     folded = " ".join(
-        finding.text for finding in splice_result.findings if finding.code == "P3_FOLDED"
+        finding.message for finding in splice_result.findings if finding.code == "P3_FOLDED"
     )
     assert "switch_global_540 taken as answer 2" in folded
     assert "switch_query 2 taken as answer 0" in folded and "switch_query 0" not in folded
@@ -482,7 +484,7 @@ def test_zinogre_splits_reach_every_donor_arm(zinogre):
         and any(map(inner_of, node.arms))
     ]
     live = sorted(
-        int(finding.text.split()[2])
+        int(finding.message.split()[2])
         for finding in splice_result.findings
         if finding.code == "P3_SPLIT"
     )
@@ -573,7 +575,7 @@ def test_zinogre_without_the_charge_helper_is_never_charged(zinogre):
     assert built.ok and not queries(built)
     assert not [finding for finding in splice_result.findings if finding.level == "error"]
     folded = Counter(
-        finding.text.split(" taken")[0]
+        finding.message.split(" taken")[0]
         for finding in splice_result.findings
         if finding.code == "P3_FOLDED"
     )

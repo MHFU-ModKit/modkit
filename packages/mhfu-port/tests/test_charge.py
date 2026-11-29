@@ -83,7 +83,7 @@ def test_two_pairs_on_one_move_take_the_larger_gain_in_each_band():
     assert charge_table is not None and charge_table.ups == {"up": (40, 60, 65, 55)}
     assert found[0].code == "P3_CHARGE_SHARED"
     assert (
-        found[0].text
+        found[0].message
         == "up takes 1,15 (25, 60, 40, 55), 1,16 (40, 55, 65, 50): the larger, (40, 60, 65, 55)"
     )
 
@@ -112,7 +112,7 @@ def test_a_charge_up_on_a_host_pair_is_a_warning():
     assert [(finding.level, finding.code) for finding in found] == [
         ("warning", "P3_CHARGE_UNMAPPED")
     ]
-    assert found[0].text == "charge-up 1,16 plays host pair 1,2, not an own move"
+    assert found[0].message == "charge-up 1,16 plays host pair 1,2, not an own move"
 
 
 def test_a_transform_the_map_lacks_is_an_error():
@@ -273,7 +273,7 @@ def test_zinogres_table(data):
     ) == (5, 5)
     assert (charge_table.cooldown_up, charge_table.cooldown_out) == (420, 900)
     assert charge_table.discharge == ((4, 16), (4, 29), (4, 30), (4, 31))
-    assert "charge_up takes 1,15 (25, 35, 40, 55), 1,16 (40, 55, 65, 100)" in found[2].text
+    assert "charge_up takes 1,15 (25, 35, 40, 55), 1,16 (40, 55, 65, 100)" in found[2].message
     assert {pair for pair in charge_table.named} >= {(1, 3), (1, 20), (1, 4)}
 
 

@@ -574,7 +574,9 @@ def test_cli_check_lists_findings(synthetic, tmp_path, capsys):
     lines[line_index + 1] = lines[line_index + 1].replace("branch 10", "branch 11")
     assert main(["script", "75", "--check", write(tmp_path, lines)]) == 1
     (out,) = capsys.readouterr().out.splitlines()
-    assert re.fullmatch(r"error RANDOM_WEIGHTS \S+: random_shifted weights add up to 33.*", out)
+    assert re.fullmatch(
+        r"error \S+: random_shifted weights add up to 33.*\[RANDOM_WEIGHTS\].*", out
+    )
 
 
 def test_cli_check_index_past_list(synthetic, tmp_path, capsys):
@@ -582,7 +584,10 @@ def test_cli_check_index_past_list(synthetic, tmp_path, capsys):
     line_index = where(lines, "call 0")
     lines[line_index] = indent(lines[line_index]) + "call 2"
     assert main(["script", "75", "--check", write(tmp_path, lines)]) == 1
-    assert "error INDEX_PAST_LIST n0: call call[2] under h0" in capsys.readouterr().out
+    assert (
+        "error base_0: call call[2] under h0: the list has 2 entries [INDEX_PAST_LIST] (node n0)"
+        in capsys.readouterr().out
+    )
 
 
 def test_cli_check_warning_passes(synthetic, tmp_path, capsys):
@@ -590,7 +595,7 @@ def test_cli_check_warning_passes(synthetic, tmp_path, capsys):
     line_index = where(lines, "end return", where(lines, "routine call_0"))
     lines[line_index] = indent(lines[line_index]) + "goto 1"
     assert main(["script", "75", "--check", write(tmp_path, lines)]) == 0
-    assert capsys.readouterr().out.startswith("warning EMPTY_SLOT n0: goto base[1] under h0")
+    assert capsys.readouterr().out.startswith("warning call_0: goto base[1] under h0")
 
 
 def test_cli_parse_error(synthetic, tmp_path, capsys):
@@ -644,7 +649,7 @@ def test_cli_build_refuses_an_error(synthetic, tmp_path, capsys):
     lines[line_index + 1] = lines[line_index + 1].replace("branch 10", "branch 11")
     out = tmp_path / "out.bin"
     assert main(["script", "75", "--build", write(tmp_path, lines), "-o", str(out)]) == 1
-    assert not out.exists() and "error RANDOM_WEIGHTS" in capsys.readouterr().out
+    assert not out.exists() and "[RANDOM_WEIGHTS]" in capsys.readouterr().out
 
 
 def test_cli_build_arguments(synthetic, tmp_path, capsys):

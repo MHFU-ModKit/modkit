@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from .. import hitbox
 from ..em import abi, attacks, census, effects, intel
-from ..files import EM_SPECIES, Extracted
+from ..files import EM_SPECIES, Extracted, em_label
 from ..mips import Code
 from ..overlay import Overlay
 from . import arguments
@@ -108,11 +108,11 @@ def run_effects(args: argparse.Namespace) -> int:
         print("per species")
         for species_id, sites in found.items():
             ids = sorted({x.id for x in sites if x.id is not None})
-            print(f"em{species_id:02d} {len(ids):3d} id(s): " + " ".join(map(str, ids)))
+            print(f"{em_label(species_id)} {len(ids):3d} id(s): " + " ".join(map(str, ids)))
         print("\nper effect id (shared ids are the portable vocabulary)")
         for eid, users in effects.census(found).items():
             use = " ".join(
-                f"em{species_id:02d}:{count}" for species_id, count in sorted(users.items())
+                f"{em_label(species_id)}:{count}" for species_id, count in sorted(users.items())
             )
             print(f"{eid:4d} {len(users):2d} species  {use}")
         return 0
@@ -121,7 +121,7 @@ def run_effects(args: argparse.Namespace) -> int:
         named = [x for x in sites if x.id is not None]
         wrappers = ", ".join(f"0x{wrapper:08X}" for wrapper in effects.wrappers(code)) or "none"
         print(
-            f"em{species_id:02d}  {len(sites)} spawn site(s), {len(named)} with a literal id, "
+            f"{em_label(species_id)}  {len(sites)} spawn site(s), {len(named)} with a literal id, "
             f"{len(sites) - len(named)} computed; wrappers {wrappers}"
         )
         by_fn: dict[int, list[effects.Spawn]] = defaultdict(list)
@@ -146,7 +146,7 @@ def run_attacks(args: argparse.Namespace) -> int:
         if args.census:
             ids = [] if spawner_info is None else spawner_info.ids
             print(
-                f"em{species_id:02d} "
+                f"{em_label(species_id)} "
                 f"{'-' if spawner_info is None else f'0x{spawner_info.function:08X}':10s} "
                 f"{0 if spawner_info is None else len(spawner_info.sites):3d} site(s) "
                 f"{0 if spawner_info is None else spawner_info.literal:3d} literal  "
@@ -155,11 +155,11 @@ def run_attacks(args: argparse.Namespace) -> int:
             )
             continue
         if spawner_info is None:
-            print(f"em{species_id:02d}  no attack spawner\n")
+            print(f"{em_label(species_id)}  no attack spawner\n")
             continue
         print(
-            f"em{species_id:02d}  spawner 0x{spawner_info.function:08X}: {len(spawner_info.sites)} "
-            f"site(s), {spawner_info.literal} "
+            f"{em_label(species_id)}  spawner 0x{spawner_info.function:08X}: "
+            f"{len(spawner_info.sites)} site(s), {spawner_info.literal} "
             f"literal; table {records} records -> {attacks.fit(spawner_info, table)}"
         )
         for x in attacks.extras(code, spawner_info):
@@ -199,7 +199,7 @@ def run_abi(args: argparse.Namespace) -> int:
                 slot for slot, pointer in enumerate(owner.vtable.slots) if engine.in_em(pointer)
             ]
             print(
-                f"0x{owner.vtable.address:08X} {f'em{species_id:02d}':>7s} {owner.pointers:4d} "
+                f"0x{owner.vtable.address:08X} {em_label(species_id):>7s} {owner.pointers:4d} "
                 f"{owner.score:6.0%} "
                 f"{owner.second:6.0%}   {','.join(map(str, over))}"
             )
@@ -210,7 +210,7 @@ def run_abi(args: argparse.Namespace) -> int:
             print(f"{kind}: {len(rows)} slot(s)")
             for x in rows:
                 base = ", ".join(f"0x{slot_address:08X}" for slot_address in x.inherited) or "-"
-                who = ",".join(f"em{species_id:02d}" for species_id in x.overrides)
+                who = ",".join(f"{em_label(species_id)}" for species_id in x.overrides)
                 tail = f"em75 0x{x.impl[75]:08X}" if kind == "mandatory" else f"{base}  {who}"
                 print(
                     f"  {x.index:3d} vt+0x{abi.offset(x.index):03X} "
@@ -227,12 +227,12 @@ def run_abi(args: argparse.Namespace) -> int:
         )
         for species_id, ids in sorted(ids_by_species.items()):
             print(
-                f"  em{species_id:02d} <- emId "
+                f"  {em_label(species_id)} <- emId "
                 + ", ".join(f"0x{factory_id:02X}" for factory_id in ids)
             )
     elif args.abi == "classes":
         found = engine.classes(args.species)
-        print(f"em{args.species:02d} installs {len(found)} vtable(s)")
+        print(f"{em_label(args.species)} installs {len(found)} vtable(s)")
         for address, sites in found.items():
             vtable = engine.vtable(address)
             own = sum(engine.in_em(pointer) for pointer in vtable.slots)
@@ -343,7 +343,7 @@ def run_intel(args: argparse.Namespace) -> int:
             print(text)
             continue
         args.out.mkdir(parents=True, exist_ok=True)
-        dest = args.out / f"em{species_id:02d}.json"
+        dest = args.out / f"{em_label(species_id)}.json"
         dest.write_text(text + "\n", encoding="utf-8")
         if not args.quiet:
             print(intel.summarise(doc))

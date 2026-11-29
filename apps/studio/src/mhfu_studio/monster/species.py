@@ -19,7 +19,7 @@ from pathlib import Path
 
 from mhfu import files
 from mhfu.em.intel import HostSummary, SpeciesIntel
-from mhfu.files import Extracted
+from mhfu.files import Extracted, em_label
 from mhfu.structs import SPECIES_IDS
 
 from mhfu_studio.shell import places
@@ -34,7 +34,7 @@ def label(species: int | None) -> str:
     if species is None:
         return "no base monster"
     name = NAMES.get(species)
-    return f"{name} (em{species:02d})" if name else f"em{species:02d}"
+    return f"{name} ({em_label(species)})" if name else em_label(species)
 
 
 def of_model_file(path: Path) -> int | None:
@@ -54,7 +54,7 @@ def cache_dir() -> Path:
 
 
 def _name(species: int) -> str:
-    return f"em{species:02d}.json"
+    return f"{em_label(species)}.json"
 
 
 def available(root: Path) -> list[int]:
@@ -91,7 +91,7 @@ def load(species: int, root: Path | None = None, data: str | Path | None = None)
         return SpeciesIntel.load(path)
     if species not in files.EM_SPECIES:
         raise LookupError(
-            f"em{species:02d} has no overlay in the game: check host_species in the manifest"
+            f"{em_label(species)} has no overlay in the game: check host_species in the manifest"
         )
     try:
         game = places.extracted(given=data)

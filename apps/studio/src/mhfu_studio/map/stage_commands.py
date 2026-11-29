@@ -8,6 +8,8 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mhfu.cli import arguments
+
 from mhfu_studio.cli import Groups
 
 if TYPE_CHECKING:
@@ -88,9 +90,7 @@ def register(groups: Groups) -> None:
     )
     parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
     parser.add_argument("--undo", type=Path, metavar="FILE", help="replay a collision undo file")
-    parser.add_argument(
-        "--scratch", type=lambda text: int(text, 0), help="free RAM for added collision"
-    )
+    parser.add_argument("--scratch", type=arguments.address, help="free RAM for added collision")
     parser.add_argument(
         "--scratch-size", type=int, help="bytes free at --scratch (default: STAGE_SCRATCH's)"
     )

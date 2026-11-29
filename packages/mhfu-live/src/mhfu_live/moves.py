@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 
 from mhfu import addresses, steering
 from mhfu.entries import entry_clip
+from mhfu.mips import float_of
 from mhfu.views import View, f32, f32s, ptr, ptrs, s16, u8, u8s, u16, u32, u32s
 
 from mhfu_live.clips import Pack, bridge, monster
@@ -424,7 +425,7 @@ def _parse(message: str | None, start: int, part: int = 0) -> HpWrite | None:
         phase = phases[part]
     except (ValueError, IndexError):
         return None
-    (cursor,) = struct.unpack("<f", struct.pack("<I", phase & 0xFFFF_FFFF))
+    cursor = float_of(phase)
     # the logged pair is the u16 at MAIN_STATE: main in the low byte
     seconds = ((usec - start) % WRAP) / 1e6
     return HpWrite(seconds, pc, ra, health, cursor, (pair & 0xFF, pair >> 8), frame)

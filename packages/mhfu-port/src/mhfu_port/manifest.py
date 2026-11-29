@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import tomli_w
-from mhfu import addresses, files, hitzone, inject
+from mhfu import addresses, files, hitzone, inject, steering
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
@@ -238,20 +238,6 @@ class Steer:
 
 
 @dataclass
-class Lunge:
-    """Travel toward the target across clip frames `window` (lo, hi]: none while the target is
-    nearer than `near` at the move's first playing frame, else `base + range * min((d - near) /
-    span, 1)` units along the bearing to it then, spread over the window by cursor. `near`,
-    `span`, `base` and `range` are scaled by the monster's size."""
-
-    window: tuple[int, int]
-    near: float
-    span: float
-    base: float
-    range: float
-
-
-@dataclass
 class Move:
     """A host behaviour pair `(main, sub)` and the clip painted while it runs, or, without a
     pair, an own move the framework's move player plays.
@@ -293,7 +279,7 @@ class Move:
     monster's frame at its first playing frame (x its +x, its left; z forward). Each AI frame it
     moves by the curve's change since the last cursor, turned by YAW then and scaled by its size;
     walls and the floor apply as to root motion."""
-    lunge: Lunge | None = None
+    lunge: steering.Lunge | None = None
     code_turn: list[int] | None = None
     """An own move's code turn, the donor's entity-yaw curve: cumulative YAW units (a signed 16
     bits each) every 2 clip frames from `start`. Each AI frame the entity's own yaw moves by the

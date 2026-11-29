@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import names, symbols
-from ..files import Extracted
+from ..files import Extracted, em_label
 from ..names.decomp import Decomp
 from . import arguments
 
@@ -111,7 +111,7 @@ def coverage(args: argparse.Namespace) -> int:
     )
     targets = names.outbound(game.species_overlay(args.em))
     sites = sum(targets.values())
-    print(f"em{args.em:02d} outbound: {len(targets)} targets, {sites} call sites")
+    print(f"{em_label(args.em)} outbound: {len(targets)} targets, {sites} call sites")
     known = {int(key, 16) for key in table["names"]}
     matched = {int(key, 16) for key in table["functions"]}
     rows: list[tuple[str, Callable[[int], object]]] = [

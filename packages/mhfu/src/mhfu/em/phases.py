@@ -17,14 +17,13 @@ re-seeds it.
 
 from __future__ import annotations
 
-import struct
 import weakref
 from dataclasses import dataclass
 
 from rabbitizer import InstrId, Instruction
 
 from .. import addresses
-from ..mips import Code, Fpr
+from ..mips import Code, Fpr, float_of
 from .moveset import Walker
 
 _HALF_OR_WORD = frozenset([InstrId.cpu_lh, InstrId.cpu_lhu, InstrId.cpu_lw])
@@ -130,7 +129,7 @@ def _frames(code: Code, handler: int) -> dict[int, float]:
     for site, values in seen.items():
         bits = values.pop() if len(values) == 1 else None
         if bits is not None:
-            out[site] = round(float(struct.unpack("<f", struct.pack("<I", bits))[0]), 2)
+            out[site] = round(float_of(bits), 2)
     return out
 
 

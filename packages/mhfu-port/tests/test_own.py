@@ -7,12 +7,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from mhfu import hitbox
+from mhfu import hitbox, steering
 from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
 from mhfu_port.brain import own, spare
-from mhfu_port.manifest import AttackWindow, Effect, Lunge, Steer
+from mhfu_port.manifest import AttackWindow, Effect, Steer
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 
 PORTS = Path(__file__).parents[3] / "ports"
@@ -135,7 +135,7 @@ def test_a_turn_rate_the_walk_lacks_is_the_hosts_and_said(rate, said):
     port_manifest, found = derive(plan(step(61, turns=[Turn(rate, (10.0, 40.0))])))
     assert port_manifest.moves["p3_7_13"].steer.rate is None
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_MOTION"]
-    assert finding.level == "info" and said in finding.text and "the host's" in finding.text
+    assert finding.level == "info" and said in finding.message and "the host's" in finding.message
 
 
 def test_a_chain_hands_on_and_a_loop_is_cut():
@@ -212,8 +212,8 @@ def test_an_attack_with_no_host_record_is_left_out():
     port_manifest, found = derive(own_plan)
     assert [attack.id for attack in port_manifest.moves["p3_7_13"].attacks] == [7]
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_ATTACK"]
-    assert finding.level == "warning" and "26" in finding.text and finding.item == "p3_7_13"
-    assert "no spare (the host has no attack table)" in finding.text
+    assert finding.level == "warning" and "26" in finding.message and finding.where == "p3_7_13"
+    assert "no spare (the host has no attack table)" in finding.message
 
 
 def test_the_move_player_holds_four_attacks():
@@ -242,7 +242,7 @@ def test_a_jump_plays_a_lifted_copy_of_its_clip_in_a_free_entry():
     assert port_manifest.clips["charge"].lift is None, "the whole clip stays as it was"
     assert [(attack.id, attack.frame, attack.end) for attack in move.attacks] == [(7, 10, 30)]
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_AIR"]
-    assert finding.level == "info" and "+44" in finding.text and "entry 90" in finding.text
+    assert finding.level == "info" and "+44" in finding.message and "entry 90" in finding.message
     manifest.check(port_manifest)
 
 
@@ -285,7 +285,7 @@ def test_a_copy_counts_its_frames_from_where_the_step_starts():
     move = port_manifest.moves["p3_7_13"]
     assert (port_manifest.clips["p3_61_air"].start, move.start) == (100, 0)
     assert [(attack.frame, attack.end) for attack in move.attacks] == [(10, 30)]
-    assert move.lunge == Lunge((4, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert move.lunge == steering.Lunge((4, 32), 400.0, 1800.0, -700.0, 1800.0)
     assert move.steer == Steer(turn="fixed", angle=-90.0, walls=False, window=(10, 20))
     manifest.check(port_manifest)
 
@@ -313,14 +313,14 @@ def test_a_jump_with_no_free_entry_is_an_error_and_plays_the_clip_plain():
         clip.lift for clip in port_manifest.clips.values()
     )
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_AIR"]
-    assert finding.level == "error" and "no free executor entry" in finding.text
+    assert finding.level == "error" and "no free executor entry" in finding.message
 
 
 def test_a_jump_that_outruns_its_clip_keeps_no_height():
     port_manifest, found = derive(plan(moving(start=60.0, clip=62, lift=JUMP)), spare=[90])
     assert port_manifest.moves["p3_7_13"].clip == "p3_62"
     (finding,) = [finding for finding in found if finding.code == "P3_OWN_AIR"]
-    assert finding.level == "info" and "height is left out" in finding.text
+    assert finding.level == "info" and "height is left out" in finding.message
 
 
 def test_travel_and_a_lunge_are_the_steps_and_a_held_tail_is_left_off():
@@ -329,7 +329,7 @@ def test_travel_and_a_lunge_are_the_steps_and_a_held_tail_is_left_off():
     port_manifest, _ = derive(plan(moving(travel=travel, lunge=lunge)))
     move = port_manifest.moves["p3_7_13"]
     assert move.travel == [(0.0, 0.0), (1.0, 2.0), (3.0, 4.0)]
-    assert move.lunge == Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
+    assert move.lunge == steering.Lunge((0, 32), 400.0, 1800.0, -700.0, 1800.0)
     manifest.check(port_manifest)
     port_manifest, _ = derive(plan(moving()))
     assert (
@@ -342,7 +342,9 @@ def test_travel_past_the_clips_end_is_cut_there():
     long = tuple((float(index), 0.0) for index in range(60))  # clip 62 is 100 frames: 51 samples
     port_manifest, found = derive(plan(moving(clip=62, travel=long)))
     assert len(port_manifest.moves["p3_7_13"].travel) == 51
-    assert any(finding.code == "P3_OWN_MOTION" and "outruns" in finding.text for finding in found)
+    assert any(
+        finding.code == "P3_OWN_MOTION" and "outruns" in finding.message for finding in found
+    )
 
 
 def test_a_window_is_cut_to_the_frames_the_move_plays_and_its_total_by_the_share_left():
@@ -352,9 +354,11 @@ def test_a_window_is_cut_to_the_frames_the_move_plays_and_its_total_by_the_share
         plan(moving(start=6.0, ticks=100, lunge=lunge, spreads=(spread,)))
     )
     move = port_manifest.moves["p3_7_13"]
-    assert move.lunge == Lunge((6, 30), 400.0, 1800.0, -640.0, 800.0)  # 24 frames of the 30
+    assert move.lunge == steering.Lunge(
+        (6, 30), 400.0, 1800.0, -640.0, 800.0
+    )  # 24 frames of the 30
     assert (move.steer.window, move.steer.angle) == ((6, 60), 81.0)  # 54 of 60 frames of 90 degrees
-    assert sum("is cut to the frames it plays" in finding.text for finding in found) == 2
+    assert sum("is cut to the frames it plays" in finding.message for finding in found) == 2
     manifest.check(port_manifest)
 
 
@@ -365,7 +369,7 @@ def test_a_window_the_move_never_plays_is_left_out():
     )
     move = port_manifest.moves["p3_7_13"]
     assert move.lunge is None and move.steer.turn == "clip"
-    assert sum("falls outside the frames it plays" in finding.text for finding in found) == 2
+    assert sum("falls outside the frames it plays" in finding.message for finding in found) == 2
 
 
 def test_a_fixed_turn_is_the_steps_and_beats_a_turn_toward_the_hunter():
@@ -375,12 +379,12 @@ def test_a_fixed_turn_is_the_steps_and_beats_a_turn_toward_the_hunter():
     )
     steer = port_manifest.moves["p3_7_13"].steer
     assert (steer.turn, steer.window, round(steer.angle or 0)) == ("fixed", (60, 98), 54)
-    assert any("kept the fixed" in finding.text for finding in found)
+    assert any("kept the fixed" in finding.message for finding in found)
     manifest.check(port_manifest)
     whole = p3motion.Spread(0x10000, (0.0, 10.0))  # a whole turn is no turn the player can make
     port_manifest, found = derive(plan(moving(ticks=60, spreads=(whole,))))
     assert port_manifest.moves["p3_7_13"].steer.turn == "clip" and any(
-        "left out" in finding.text for finding in found
+        "left out" in finding.message for finding in found
     )
 
 
@@ -524,9 +528,9 @@ def test_a_hand_over_the_manifest_plays_as_a_host_pair_is_not_followed(value, wh
     (finding,) = next_findings(found)
     assert (
         finding.level == "info"
-        and finding.item == "p3_7_13"
-        and what in finding.text
-        and "7,14" in finding.text
+        and finding.where == "p3_7_13"
+        and what in finding.message
+        and "7,14" in finding.message
     )
 
 
@@ -546,8 +550,8 @@ def test_a_follow_up_the_port_cannot_play_is_not_followed(follow, why):
     assert port_manifest.moves["p3_7_13"].after is None and "p3_7_14" not in port_manifest.moves
     (finding,) = next_findings(found)
     assert (
-        f"pair 7,14, which the port does not play: {why}" in finding.text
-        and finding.item == "p3_7_13"
+        f"pair 7,14, which the port does not play: {why}" in finding.message
+        and finding.where == "p3_7_13"
     )
     assert not [finding for finding in found if finding.level == "error"], (
         "the follow-up is not an error"
@@ -559,14 +563,14 @@ def test_a_follow_up_with_a_move_that_is_no_own_move_is_not_followed():
     tables = "[moves.p3_7_14]\nmain = 1\nsub = 2\nclip = 'charge'\n"
     port_manifest, found, _ = chained(plans, '"7,14" = "own"\n', tables=tables)
     assert port_manifest.moves["p3_7_13"].after is None
-    assert "moves.p3_7_14 is no own move" in next_findings(found)[0].text
+    assert "moves.p3_7_14 is no own move" in next_findings(found)[0].message
 
 
 def test_a_handler_that_ends_in_several_pairs_is_not_followed():
     own_plan = Plan((7, 13), (step(61),), ((7, 14), (7, 15)), True)
     port_manifest, found, _ = chained([own_plan])
     assert port_manifest.moves["p3_7_13"].after is None
-    assert "one of pairs 7,14, 7,15" in next_findings(found)[0].text
+    assert "one of pairs 7,14, 7,15" in next_findings(found)[0].message
 
 
 def test_a_ring_is_cut_where_it_closes():
@@ -576,12 +580,13 @@ def test_a_ring_is_cut_where_it_closes():
     assert port_manifest.moves["p3_7_14"].after is None
     (finding,) = next_findings(found)
     assert (
-        finding.item == "p3_7_14" and "pair 7,13: following it would close a ring" in finding.text
+        finding.where == "p3_7_14"
+        and "pair 7,13: following it would close a ring" in finding.message
     )
     port_manifest, found, _ = chained([hand((7, 13), step(61), to=(7, 13))])
     assert (
         port_manifest.moves["p3_7_13"].after is None
-        and "close a ring" in next_findings(found)[0].text
+        and "close a ring" in next_findings(found)[0].message
     )
     manifest.check(port_manifest)
 
@@ -596,7 +601,7 @@ def test_a_ring_through_three_pairs_is_cut_at_the_last_link():
     assert sequence.chain(port_manifest, "p3_7_13") == ["p3_7_13", "p3_7_14", "p3_7_15"]
     assert (
         port_manifest.moves["p3_7_15"].after is None
-        and "close a ring" in next_findings(found)[0].text
+        and "close a ring" in next_findings(found)[0].message
     )
 
 

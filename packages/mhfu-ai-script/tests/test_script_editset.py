@@ -7,6 +7,7 @@ import mhfu_ai_script as script
 import pytest
 from mhfu.files import EM_SPECIES
 from mhfu_ai_script import asm, check, edit, editset, ir, lift
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import (
     Anchor,
@@ -242,7 +243,7 @@ def test_args_bad_operand():
     nid = ids(program, "base_1")[0]
     edit_set.node(nid).args = {"volume": 3}
     got = apply(program, edit_set)
-    assert [(finding.code, finding.node, finding.item) for finding in got.findings] == [
+    assert [(finding.code, node_of(finding), finding.where) for finding in got.findings] == [
         ("DOC_CONFLICT", nid, "base_1")
     ]
     assert got.touched == () and got.program.item("base_1") is program.item("base_1")
@@ -372,7 +373,9 @@ def test_move_cycle_and_inside():
     edit_set = EditSet.from_lift(program)
     edit_set.node(top.id).move = Anchor("into", top.arms[0].id)
     got = apply(program, edit_set)
-    assert [(finding.code, finding.node) for finding in got.findings] == [("DOC_CONFLICT", top.id)]
+    assert [(finding.code, node_of(finding)) for finding in got.findings] == [
+        ("DOC_CONFLICT", top.id)
+    ]
 
 
 # ---- inserts
@@ -599,7 +602,7 @@ def test_a_move_and_an_insert_that_hang_on_each_other_are_findings():
     edit_set.inserts["u1"].anchor = Anchor("after", first_node.id)
     edit_set.node(first_node.id).move = Anchor("after", "u1.0")
     got = apply(program, edit_set)
-    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+    assert sorted((finding.code, node_of(finding)) for finding in got.findings) == [
         ("DOC_CONFLICT", first_node.id),
         ("DOC_CONFLICT", "u1"),
     ]
@@ -613,13 +616,13 @@ def test_a_move_into_inserted_code_that_was_lost():
     edit_set.inserts["u1"].anchor = Anchor("after", "1:DEADBEEF")
     edit_set.node(first_node.id).move = Anchor("after", "u1.1")
     got = apply(program, edit_set)
-    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+    assert sorted((finding.code, node_of(finding)) for finding in got.findings) == [
         ("DOC_ANCHOR", first_node.id),
         ("DOC_ANCHOR", "u1"),
     ]
     edit_set = guard(program)
     edit_set.node(first_node.id).move = Anchor("after", "u1.9")
-    assert [(finding.code, finding.node) for finding in apply(program, edit_set).findings] == [
+    assert [(finding.code, node_of(finding)) for finding in apply(program, edit_set).findings] == [
         ("DOC_ANCHOR", first_node.id)
     ]
 
@@ -666,16 +669,16 @@ def test_op_an_instruction_lacking_an_operand():
     edit_set = EditSet.from_lift(program)
     edit_set.node(first_node.id).opcode = "call"
     got = apply(program, edit_set)
-    assert [(finding.code, finding.node) for finding in got.findings] == [
+    assert [(finding.code, node_of(finding)) for finding in got.findings] == [
         ("DOC_CONFLICT", first_node.id)
     ]
-    assert "needs ['routine']" in got.findings[0].text and got.touched == ()
+    assert "needs ['routine']" in got.findings[0].message and got.touched == ()
     edit_set.node(first_node.id).args = {"routine": 1}
     got = run(program, edit_set)
     roundtrip(got)
     assert got.program.item("base_1").body[0].args == {"routine": 1}
     edit_set.node(first_node.id).args = {"routine": 300}
-    assert "does not fit" in apply(program, edit_set).findings[0].text
+    assert "does not fit" in apply(program, edit_set).findings[0].message
 
 
 def test_op_a_block_whose_arms_take_other_operands():
@@ -683,7 +686,7 @@ def test_op_a_block_whose_arms_take_other_operands():
     pick, switch_node = program.item("call_0").body[0], program.item("call_1").body[0]
     edit_set = EditSet.from_lift(program)
     edit_set.node(pick.id).opcode = "random_shifted"
-    assert "needs ['shift']" in apply(program, edit_set).findings[0].text
+    assert "needs ['shift']" in apply(program, edit_set).findings[0].message
     edit_set.node(pick.id).args = {"shift": 1}
     got = run(program, edit_set)
     roundtrip(got)
@@ -692,7 +695,7 @@ def test_op_a_block_whose_arms_take_other_operands():
     assert [arm.args["weight"] for arm in node.arms] == [16, 8, 8]
     edit_set = EditSet.from_lift(program)
     edit_set.node(switch_node.id).opcode = "switch_section"
-    assert "needs ['section']" in apply(program, edit_set).findings[0].text
+    assert "needs ['section']" in apply(program, edit_set).findings[0].message
     for position, arm in enumerate(switch_node.arms[:2]):
         edit_set.node(arm.id).args = {"section": 10 + position}
     got = run(program, edit_set)
@@ -718,7 +721,7 @@ def test_op_is_refused_where_the_layout_does_not_allow_it():
         got = apply(program, edit_set)
         assert [finding.code for finding in got.findings] == [
             "DOC_CONFLICT"
-        ] and why in got.findings[0].text
+        ] and why in got.findings[0].message
         assert got.touched == ()
     edit_set = EditSet.from_lift(program)
     edit_set.node(call.id).delete = True
@@ -727,7 +730,7 @@ def test_op_is_refused_where_the_layout_does_not_allow_it():
     edit_set.node(top.id).bypass = "then"
     edit_set.node(top.id).opcode = "if_aware"
     got = apply(program, edit_set)
-    assert sorted(finding.node for finding in got.findings) == sorted(
+    assert sorted(node_of(finding) for finding in got.findings) == sorted(
         [call.id, switch_node.arms[0].id, top.id]
     )
     assert {finding.code for finding in got.findings} == {"DOC_CONFLICT"}
@@ -826,7 +829,7 @@ def test_bypass_keeps_what_is_inserted_in_it():
     edit_set.inserts["u1"] = Insert(Anchor("after", top.head[0].id), [enter(7, 7)])
     edit_set.inserts["u2"] = Insert(Anchor("into", top.arms[0].id), [enter(7, 8)])
     got = apply(program, edit_set)
-    assert [(finding.code, finding.node) for finding in got.findings] == [
+    assert [(finding.code, node_of(finding)) for finding in got.findings] == [
         ("DOC_ANCHOR", "u2")
     ]  # the else is lost
     assert ids(got.program, "base_0")[:2] == [top.head[0].id, "u1.0"]
@@ -914,7 +917,7 @@ def test_lists_bad():
     edit_set.lists["h0.base"] = ListEdit({0: "nowhere"})
     edit_set.lists["h0.int_0x20"] = ListEdit({0: "base_0"})
     got = apply(program, edit_set)
-    assert [(finding.code, finding.item) for finding in errors(got)] == [
+    assert [(finding.code, finding.where) for finding in errors(got)] == [
         ("DOC_ANCHOR", "base_l"),
         ("DOC_ANCHOR", "h0.call_x"),
         ("DOC_ANCHOR", "h0.int_0x20"),
@@ -928,7 +931,9 @@ def test_lists_gap_is_conflict():
     edit_set = EditSet.from_lift(program)
     edit_set.lists["h0.base"] = ListEdit({5: "base_0"})
     got = apply(program, edit_set)
-    assert [(finding.code, finding.item) for finding in errors(got)] == [("DOC_CONFLICT", "base_l")]
+    assert [(finding.code, finding.where) for finding in errors(got)] == [
+        ("DOC_CONFLICT", "base_l")
+    ]
     assert got.program.item("base_l").slots == ["base_0", "base_1"]
 
 
@@ -947,7 +952,7 @@ def test_anchors():
     edit_set.node(second_id).delete = True
     edit_set.node("1:DEADBEEF").delete = True
     got = apply(program, edit_set)
-    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+    assert sorted((finding.code, node_of(finding)) for finding in got.findings) == [
         ("DOC_ANCHOR", "1:DEADBEEF"),
         ("DOC_ANCHOR", "u1"),
         ("DOC_ANCHOR", "u2"),
@@ -966,7 +971,7 @@ def test_move_anchors():
     edit_set.node(second_id).move = Anchor("before", third_id)
     edit_set.node(third_id).delete = True
     got = apply(program, edit_set)
-    assert sorted((finding.code, finding.node) for finding in got.findings) == [
+    assert sorted((finding.code, node_of(finding)) for finding in got.findings) == [
         ("DOC_ANCHOR", first_id),
         ("DOC_ANCHOR", second_id),
     ]
@@ -978,7 +983,7 @@ def test_insert_cycle():
     edit_set.inserts["u1"] = Insert(Anchor("after", "u2.0"), [enter(7, 0)])
     edit_set.inserts["u2"] = Insert(Anchor("after", "u1.0"), [enter(7, 1)])
     got = apply(program, edit_set)
-    assert [(finding.code, finding.node) for finding in got.findings] == [
+    assert [(finding.code, node_of(finding)) for finding in got.findings] == [
         ("DOC_CONFLICT", "u1"),
         ("DOC_CONFLICT", "u2"),
     ]
@@ -995,7 +1000,7 @@ def test_conflicts():
     edit_set.node(top.arms[0].id).move = Anchor("after", end.id)
     edit_set.node(end.id).bypass = "then"
     got = apply(program, edit_set)
-    assert sorted(finding.node for finding in got.findings) == sorted(
+    assert sorted(node_of(finding) for finding in got.findings) == sorted(
         [call.id, top.id, top.arms[0].id, end.id]
     )
     assert {finding.code for finding in got.findings} == {"DOC_CONFLICT"}
@@ -1029,7 +1034,7 @@ def test_unknown_label():
         Anchor("into", "base_1"), [edit.insn("call", ir.Sym("nowhere"))]
     )
     got = apply(program, edit_set)
-    assert [(finding.code, finding.node, finding.item) for finding in got.findings] == [
+    assert [(finding.code, node_of(finding), finding.where) for finding in got.findings] == [
         ("DOC_ANCHOR", "u1.0", "base_1")
     ]
 

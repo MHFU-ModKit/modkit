@@ -15,15 +15,29 @@ from __future__ import annotations
 
 import struct
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal, NamedTuple
 
-import rabbitizer
 from mhfu.em.moveset import Site, Walker, known, loads
 from mhfu.memory import Unmapped
-from mhfu.mips import CALL_CLOBBERS, Code, Gpr, Register, Switch, move_source
+from mhfu.mips import (
+    CALL_CLOBBERS,
+    EQUALITY_BRANCHES,
+    IMMEDIATE_OPS,
+    REGISTER_OPS,
+    SHIFT_OPS,
+    SIGN_BRANCHES,
+    WORD_MASK,
+    ZERO_BRANCHES,
+    Code,
+    Gpr,
+    Register,
+    Switch,
+    move_source,
+    signed,
+)
 from mhfu.overlay import Overlay
 from rabbitizer import InstrId, Instruction
 
@@ -135,7 +149,6 @@ MAX_PATHS, MAX_STEPS = 64, 400
 Pairs = tuple[int, int]
 """(main, sub): what act_set takes."""
 Kind = Literal["move", "reaction"]
-_MASK = 0xFFFFFFFF
 
 
 class Attack(NamedTuple):
@@ -495,7 +508,9 @@ class Moveset:
             ]
             if base is None or not spills:
                 continue
-            table = self.ovl.read((base + ins.getProcessedImmediate()) & _MASK, VARIANTS * PHASES)
+            table = self.ovl.read(
+                (base + ins.getProcessedImmediate()) & WORD_MASK, VARIANTS * PHASES
+            )
             variant = entry[0] if entry else None
             if variant is not None and variant < VARIANTS:
                 return list(table[variant * PHASES : (variant + 1) * PHASES])
@@ -567,60 +582,8 @@ class _Sym:
 
 
 _Value = int | _Sym
-_Operation = Callable[[int, int], int]
-_IMM: dict[rabbitizer.Enum, _Operation] = {
-    InstrId.cpu_addiu: lambda x, immediate: x + immediate,
-    InstrId.cpu_addi: lambda x, immediate: x + immediate,
-    InstrId.cpu_andi: lambda x, immediate: x & immediate,
-    InstrId.cpu_ori: lambda x, immediate: x | immediate,
-    InstrId.cpu_xori: lambda x, immediate: x ^ immediate,
-    InstrId.cpu_slti: lambda x, immediate: int(_signed(x) < _signed(immediate)),
-    InstrId.cpu_sltiu: lambda x, immediate: int(x < immediate & _MASK),
-}
-_REG: dict[rabbitizer.Enum, _Operation] = {
-    InstrId.cpu_addu: lambda x, y: x + y,
-    InstrId.cpu_add: lambda x, y: x + y,
-    InstrId.cpu_subu: lambda x, y: x - y,
-    InstrId.cpu_sub: lambda x, y: x - y,
-    InstrId.cpu_and: lambda x, y: x & y,
-    InstrId.cpu_or: lambda x, y: x | y,
-    InstrId.cpu_xor: lambda x, y: x ^ y,
-    InstrId.cpu_slt: lambda x, y: int(_signed(x) < _signed(y)),
-    InstrId.cpu_sltu: lambda x, y: int(x < y),
-}
-_SHIFT: dict[rabbitizer.Enum, _Operation] = {
-    InstrId.cpu_sll: lambda x, shift: x << shift,
-    InstrId.cpu_srl: lambda x, shift: x >> shift,
-    InstrId.cpu_sra: lambda x, shift: _signed(x) >> shift,
-}
-_EQUAL: dict[rabbitizer.Enum, bool] = {
-    InstrId.cpu_beq: True,
-    InstrId.cpu_beql: True,
-    InstrId.cpu_beqz: True,
-    InstrId.cpu_bne: False,
-    InstrId.cpu_bnel: False,
-    InstrId.cpu_bnez: False,
-}
-"""Branches comparing two values: taken on equal when True."""
-_ZERO = frozenset([InstrId.cpu_beqz, InstrId.cpu_bnez])
-_SIGN: dict[rabbitizer.Enum, Callable[[int], bool]] = {
-    InstrId.cpu_blez: lambda x: x <= 0,
-    InstrId.cpu_blezl: lambda x: x <= 0,
-    InstrId.cpu_bgtz: lambda x: x > 0,
-    InstrId.cpu_bgtzl: lambda x: x > 0,
-    InstrId.cpu_bltz: lambda x: x < 0,
-    InstrId.cpu_bltzl: lambda x: x < 0,
-    InstrId.cpu_bgez: lambda x: x >= 0,
-    InstrId.cpu_bgezl: lambda x: x >= 0,
-}
-"""Branches comparing a value with zero."""
 _AT_MAIN, _AT_SUB = 0x1000, 0x1004
 """Where the run puts the two bytes the translator gets pointers to."""
-
-
-def _signed(x: int) -> int:
-    x &= _MASK
-    return x - (1 << 32) if x & 0x80000000 else x
 
 
 @dataclass
@@ -743,17 +706,17 @@ class _Translator:
     ) -> tuple[bool | None, tuple[_Sym, int] | None, tuple[_Sym, int] | None]:
         """(whether it is taken, if known; what the taken side learns; what the other learns)."""
         unique_id = ins.uniqueId
-        if unique_id in _EQUAL:
+        if unique_id in EQUALITY_BRANCHES:
             x = state.get(ins.rs)
-            y = 0 if unique_id in _ZERO else state.get(ins.rt)
+            y = 0 if unique_id in ZERO_BRANCHES else state.get(ins.rt)
             if isinstance(x, int) and isinstance(y, int):
-                return (x == y) == _EQUAL[unique_id], None, None
+                return (x == y) == EQUALITY_BRANCHES[unique_id], None, None
             sym, lit = (x, y) if isinstance(x, _Sym) else (y, x)
             fact = (sym, lit) if isinstance(sym, _Sym) and isinstance(lit, int) else None
-            return (None, fact, None) if _EQUAL[unique_id] else (None, None, fact)
+            return (None, fact, None) if EQUALITY_BRANCHES[unique_id] else (None, None, fact)
         x = state.get(ins.rs)
-        if unique_id in _SIGN and isinstance(x, int):
-            return _SIGN[unique_id](_signed(x)), None, None
+        if unique_id in SIGN_BRANCHES and isinstance(x, int):
+            return SIGN_BRANCHES[unique_id][0](signed(x)), None, None
         return None, None, None
 
     def _exec(self, ins: Instruction, state: _State) -> None:
@@ -763,7 +726,7 @@ class _Translator:
         if ins.doesStore():
             base = state.get(ins.rs)
             if ins.uniqueId == InstrId.cpu_sb and isinstance(base, int):
-                address = (base + ins.getProcessedImmediate()) & _MASK
+                address = (base + ins.getProcessedImmediate()) & WORD_MASK
                 if address in state.cells:
                     value = state.get(ins.rt)
                     state.cells[address] = value & 0xFF if isinstance(value, int) else value
@@ -777,7 +740,7 @@ class _Translator:
         if ins.doesLoad():
             base = state.get(ins.rs)
             if isinstance(base, int):
-                address = (base + ins.getProcessedImmediate()) & _MASK
+                address = (base + ins.getProcessedImmediate()) & WORD_MASK
                 if unique_id in (InstrId.cpu_lbu, InstrId.cpu_lb) and address in state.cells:
                     return state.cells[address]
                 if unique_id == InstrId.cpu_lw:
@@ -789,13 +752,13 @@ class _Translator:
         if (moved := move_source(ins)) is not None:
             return state.get(moved)
         if unique_id == InstrId.cpu_lui:
-            return (ins.getProcessedImmediate() << 16) & _MASK
-        if unique_id in _IMM and isinstance(x := state.get(ins.rs), int):
-            return _IMM[unique_id](x, ins.getProcessedImmediate()) & _MASK
-        if unique_id in _REG:
+            return (ins.getProcessedImmediate() << 16) & WORD_MASK
+        if unique_id in IMMEDIATE_OPS and isinstance(x := state.get(ins.rs), int):
+            return IMMEDIATE_OPS[unique_id](x, ins.getProcessedImmediate()) & WORD_MASK
+        if unique_id in REGISTER_OPS:
             x, y = state.get(ins.rs), state.get(ins.rt)
             if isinstance(x, int) and isinstance(y, int):
-                return _REG[unique_id](x, y) & _MASK
-        if unique_id in _SHIFT and isinstance(x := state.get(ins.rt), int):
-            return _SHIFT[unique_id](x, ins.sa) & _MASK
+                return REGISTER_OPS[unique_id](x, y) & WORD_MASK
+        if unique_id in SHIFT_OPS and isinstance(x := state.get(ins.rt), int):
+            return SHIFT_OPS[unique_id](x, ins.sa) & WORD_MASK
         return _Sym()

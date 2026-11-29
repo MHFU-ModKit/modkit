@@ -64,7 +64,7 @@ def test_two_donor_pairs_on_one_pair_take_the_larger():
         ("info", "P3_FATIGUE_UNMAPPED"),
         ("info", "P3_FATIGUE_SHARED"),
     ]
-    assert found[1].text == "host pair 1,5 takes 2,10 (15), 7,13 (20): the larger, 20"
+    assert found[1].message == "host pair 1,5 takes 2,10 (15), 7,13 (20): the larger, 20"
 
 
 def test_equal_costs_on_one_pair_say_nothing():
@@ -87,7 +87,7 @@ def test_a_costed_pair_with_no_move_is_noted():
     fat, found = fatigue.derive(DONOR, {}, brain(**{"7,1": (3, 3)}), ())
     assert fat.pairs == {(3, 3): 5}
     assert [(finding.level, finding.code) for finding in found] == [("info", "P3_FATIGUE_UNMAPPED")]
-    assert "2,10, 7,13" in found[0].text
+    assert "2,10, 7,13" in found[0].message
 
 
 def test_a_free_pair_is_not_in_the_table():

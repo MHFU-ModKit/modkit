@@ -19,12 +19,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from mhfu.files import Extracted
+from mhfu.files import Extracted, em_label
+from mhfu.findings import Finding
 
 from mhfu_ai_script import asm, check, container, editset, ir, stick
 from mhfu_ai_script import lift as lifting
 from mhfu_ai_script.budget import Budget
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import finding_at
 from mhfu_ai_script.disasm import Scripts
 from mhfu_ai_script.editset import Applied, EditSet
 
@@ -85,7 +86,7 @@ class Built:
         try:
             image = asm.assemble(program)
         except asm.AssembleError as error:
-            findings.append(Finding("error", "ASSEMBLE", str(error)))
+            findings.append(finding_at("error", "ASSEMBLE", str(error)))
             return cls(lift.row, lift, edit_set, applied, findings)
         runs = None
         if program is not lift:  # nothing edited, nothing for the checks to hold to the rules
@@ -121,7 +122,7 @@ def _pairs(program: ir.Program, touched: Sequence[str], intel: SpeciesIntel) -> 
             else:
                 continue
             text = f"enter ({main}, {sub}): {why}"
-            out.append(Finding("warning", "PAIR_UNKNOWN", text, node.id, routine.name))
+            out.append(finding_at("warning", "PAIR_UNKNOWN", text, node.id, routine.name))
     return out
 
 
@@ -145,7 +146,8 @@ def compile(  # noqa: A001
     if the overlay does not serve the row, or the intel is another species'."""
     if intel is not None and intel.host_species != brain_file.overlay:
         raise ValueError(
-            f"the intel is em{intel.host_species:02d}'s, the file em{brain_file.overlay:02d}'s"
+            f"the intel is {em_label(intel.host_species)}'s, "
+            f"the file {em_label(brain_file.overlay)}'s"
         )
     if lift is None:
         if game is None:

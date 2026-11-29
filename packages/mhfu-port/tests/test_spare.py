@@ -300,8 +300,8 @@ def test_a_donor_record_without_a_match_plays_its_spare():
     (attack,) = port_manifest.attacks
     assert (attack.id, attack.power, attack.kind, attack.active) == (34, round(60 * 0.875), 2, 40)
     (note,) = [finding for finding in found if finding.code == "P3_OWN_SPARE"]
-    assert note.level == "info" and note.item == "p3_7_13"
-    assert "donor record 3" in note.text and "spare record 34 on set 18" in note.text
+    assert note.level == "info" and note.where == "p3_7_13"
+    assert "donor record 3" in note.message and "spare record 34 on set 18" in note.message
     assert "P3_OWN_ATTACK" not in [finding.code for finding in found]
     manifest.check(port_manifest)
 
@@ -347,7 +347,11 @@ def test_a_refused_spare_is_a_warning_and_the_attack_is_left_out():
     port_manifest, found = derive(donor(rec(1)), {}, spawns, table(records=34))
     assert port_manifest.moves["p3_7_13"].attacks == []
     warnings = [finding for finding in found if finding.code == "P3_OWN_ATTACK"]
-    assert len(warnings) == 2 and "no spare" in warnings[0].text and "record 9" in warnings[1].text
+    assert (
+        len(warnings) == 2
+        and "no spare" in warnings[0].message
+        and "record 9" in warnings[1].message
+    )
     assert not [finding for finding in found if finding.code == "P3_OWN_SPARE"]
 
 

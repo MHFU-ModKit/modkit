@@ -30,7 +30,7 @@ from typing import Any
 
 import tomli_w
 from mhfu import inject as sticks
-from mhfu.files import EM_SPECIES, SPECIES_ROWS
+from mhfu.files import EM_SPECIES, SPECIES_ROWS, em_label
 
 from mhfu_ai_script import ir, parse, source
 from mhfu_ai_script.catalogue import BEYOND, VARS
@@ -158,7 +158,7 @@ class BrainFile:
 
 def filename(overlay: int) -> str:
     """The file of an em overlay in `brains/`: `em75.toml`, `em01.toml`."""
-    return f"em{overlay:02d}.toml"
+    return f"{em_label(overlay)}.toml"
 
 
 def new(overlay: int, label: str = "") -> BrainFile:

@@ -35,7 +35,7 @@ from typing import Any
 from mhfu import addresses, symbols
 from mhfu.em.abi import Engine
 from mhfu.entries import input_action
-from mhfu.mips import Code
+from mhfu.mips import Code, float_of
 from mhfu.monster_frames import Frame, Leg
 from mhfu.views import layout
 from ppsspp_debug import Disconnected, FrameStats, Hit, SyncStream
@@ -773,10 +773,6 @@ _FRAME_REFS = (
 )
 
 
-def _f32(word: int) -> float:
-    return float(struct.unpack("<f", struct.pack("<I", word))[0])
-
-
 def frame_format(entity: int) -> str:
     """What the frame breakpoint logs: the clock and each field of `Frame`, in hex."""
     return " ".join(["{usec}", *(f"{{[{entity + off:#x},{size}]}}" for off, size in _FRAME_REFS)])
@@ -796,16 +792,16 @@ def parse_frame(hit: Hit, start: int) -> Frame | None:
         ((usec - start) % WRAP) / 1e6,
         main,
         sub,
-        _f32(x),
-        _f32(y),
-        _f32(z),
+        float_of(x),
+        float_of(y),
+        float_of(z),
         yaw,
         walls,
         (stuck >> shift) & 0xFF,
-        _f32(clip),
-        _f32(speed),
+        float_of(clip),
+        float_of(speed),
         input_action(entry, 0),
-        _f32(scale),
+        float_of(scale),
     )
 
 

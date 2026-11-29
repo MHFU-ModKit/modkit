@@ -51,7 +51,7 @@ def test_hunter():
 
 
 def test_layers_change_pixels(gl_context: Any, scene: MapScene, synth: Any):
-    arrivals = [(98, synth.EXITS[0])]
+    arrivals = [(98, synth.EXITS[0].exit)]
     with MapViewport(gl_context, SIZE, samples=0) as viewport:
         viewport.set_scene(scene, arrivals)
         assert viewport.clear_color()[:3] == tuple(channel / 255 for channel in synth.FOG[:3])
@@ -162,14 +162,14 @@ def errors(shots: Shots, renderer: str | None = None) -> list[str]:
 
 
 def test_synthetic_golden(gl_context: Any, scene: MapScene, synth: Any):
-    assert errors(golden_shots(scene, [(98, synth.EXITS[0])], gl_context)) == []
+    assert errors(golden_shots(scene, [(98, synth.EXITS[0].exit)], gl_context)) == []
 
 
 def test_golden_sees_a_shift(gl_context: Any, game: Extracted, synth: Any):
     """Statistics alone, as on a renderer the golden was not written on, still fail a moved
     mesh, a missing overlay or a deleted collision triangle."""
     other = "another renderer"
-    arrivals = [(98, synth.EXITS[0])]
+    arrivals = [(98, synth.EXITS[0].exit)]
     assert errors(golden_shots(synth.build(game), arrivals, gl_context), other) == []
     moved = synth.build(game)
     EditSession(moved).apply_now(Selection.group(moved, (0, 0)), compose(by=(500, 0, 0)))

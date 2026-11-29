@@ -18,7 +18,7 @@ from rabbitizer import InstrId
 
 from .. import addresses
 from ..eboot import Eboot
-from ..files import EM_SPECIES, GAME_SUB, GAME_TASK, Extracted
+from ..files import EM_SPECIES, GAME_SUB, GAME_TASK, Extracted, em_label
 from ..memory import Unmapped
 from ..mips import Code, is_prologue
 from ..overlay import Overlay
@@ -182,7 +182,7 @@ class Engine:
             )
             (best, species), (second, _) = scores[0], scores[1]
             if species in out:
-                raise ValueError(f"em{species:02d} owns two entity vtables")
+                raise ValueError(f"{em_label(species)} owns two entity vtables")
             out[species] = Owner(vtable, species, best, second, len(overlay_slots))
         return dict(sorted(out.items()))
 

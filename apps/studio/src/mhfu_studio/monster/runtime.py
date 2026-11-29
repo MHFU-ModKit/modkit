@@ -30,6 +30,7 @@ from pathlib import Path
 
 from mhfu import addresses, checkout, hitzone
 from mhfu.em.intel import SpeciesIntel
+from mhfu.files import em_label
 from mhfu.writes import Plan, Write
 from mhfu_port import manifest
 from mhfu_port.brain import own
@@ -129,7 +130,7 @@ class Host:
 
     @property
     def label(self) -> str:
-        return f"host em{self.species:02d}"
+        return f"host {em_label(self.species)}"
 
 
 def host(intel: SpeciesIntel | None) -> Host | None:
@@ -239,7 +240,7 @@ def source_of(port_manifest: Manifest) -> str:
 def check(port_manifest: Manifest, host: Host | None, source: str = "") -> None:
     """Raises `ManifestError` with why `port_manifest` cannot be written over `host`."""
     source = source or source_of(port_manifest)
-    name = f"host em{port_manifest.port.host_species:02d}"
+    name = f"host {em_label(port_manifest.port.host_species)}"
     if not has_tables(port_manifest):
         raise ManifestError(f"{source} authors no hurtbox, hitzone, hitbox or attack to ship")
     attacks = host.attacks if host is not None else None
@@ -386,7 +387,7 @@ def lua_hit_module(port_manifest: Manifest, host: Host | None, source: str = "")
         f"{content_id(port_manifest)}). Do not edit: "
         "re-export.",
         "-- The studio computed every write from the host's tables "
-        f"(em{port_manifest.port.host_species:02d})."
+        f"({em_label(port_manifest.port.host_species)})."
         " mhfu_port.lua's",
         "-- port.hit() puts each `data` at `at` once every `guard` reads back as given, and writes",
         "-- nothing while one does not (another overlay, or a relocated one).",

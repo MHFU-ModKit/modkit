@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu import addresses
+from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, source
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
 from mhfu_ai_script.build import Built, lift_row
-from mhfu_ai_script.check import Finding
 
 from .. import data, manifest, moves
 from ..brain import charge, fatigue, own, p3, splice
@@ -78,7 +78,7 @@ def run(args: argparse.Namespace) -> int:
     )
     print(summary(spliced, built, findings, stamina, charging))
     for finding in findings:
-        print(finding.line())
+        print(finding)
     ok = not any(finding.level == "error" for finding in findings)
     if args.source:
         print("\n".join(routines(built)))

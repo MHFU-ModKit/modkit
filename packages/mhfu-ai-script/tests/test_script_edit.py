@@ -8,6 +8,7 @@ import pytest
 from mhfu.files import EM_SPECIES
 from mhfu.memory import Image, Space
 from mhfu_ai_script import asm, check, disasm, edit, ir, lift, walk
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.opcodes import BY_NAME, Ref, slot
 
@@ -1220,13 +1221,13 @@ def test_unresolved():
     edit.add(program, ir.Routine("spin", [edit.insn("end", 1)]))
     edit.put(program, "base_0", [edit.insn("call", ir.Sym("spin"))])
     (finding,) = check.check(program)
-    assert (finding.level, finding.code, finding.node, finding.item) == (
+    assert (finding.level, finding.code, node_of(finding), finding.where) == (
         "error",
         "UNRESOLVED",
         "n12",
         "base_0",
     )
-    assert "label 'spin'" in finding.text
+    assert "label 'spin'" in finding.message
     assert check.check(edit.resolve(program)) == []
 
 
@@ -1346,14 +1347,14 @@ def test_index_checks():
     assert with_call(0, bare) == [("error", "INDEX_PAST_LIST")]
     edit.add(bare, ir.Routine("orphan", [edit.insn("end", 1)]))
     edit.put(bare, "orphan", [edit.insn("call", 9)])
-    assert [finding.item for finding in check.check(bare)] == ["base_0"]  # nothing runs the orphan
+    assert [finding.where for finding in check.check(bare)] == ["base_0"]  # nothing runs the orphan
 
 
 def test_list_too_long():
     program = world()
     program.item("call_l").slots += ["call_0"] * 255
     (finding,) = check.check(program)
-    assert (finding.level, finding.code, finding.item) == ("error", "LIST_TOO_LONG", "call_l")
+    assert (finding.level, finding.code, finding.where) == ("error", "LIST_TOO_LONG", "call_l")
     program.item("call_l").slots.pop()
     assert check.check(program) == []
 
@@ -1363,17 +1364,20 @@ def test_decode():
     edit.add(program, ir.Routine("loose", [edit.insn("wait", 1)]))  # falls off its end
     edit.set_slot(program, "call_l", 2, "loose")
     got = {finding.code: finding for finding in check.check(program)}
-    assert got["FALLS_OFF"].item == "loose"
+    assert got["FALLS_OFF"].where == "loose"
     finding = got["DECODE"]
-    assert (finding.code, finding.item) == ("DECODE", "loose") and "does not decode" in finding.text
+    assert (finding.code, finding.where) == (
+        "DECODE",
+        "loose",
+    ) and "does not decode" in finding.message
     second_program = world()
     edit.add(second_program, ir.Routine("dead", [edit.insn("end", 1), edit.insn("wait", 1)]))
     edit.set_slot(second_program, "call_l", 2, "dead")
     got = {finding.code: finding for finding in check.check(second_program)}
-    assert got["DEAD_CODE"].node == "n12"
+    assert node_of(got["DEAD_CODE"]) == "n12"
     finding = got["DECODE"]
-    assert (finding.code, finding.item, finding.node) == ("DECODE", "dead", "n12")
-    assert finding.text == "dead decodes to nothing, not wait 1"
+    assert (finding.code, finding.where, node_of(finding)) == ("DECODE", "dead", "n12")
+    assert finding.message == "dead decodes to nothing, not wait 1"
     ok = world()
     edit.add(ok, ir.Routine("fine", [edit.insn("end", 1)]))
     edit.set_slot(ok, "call_l", 2, "fine")

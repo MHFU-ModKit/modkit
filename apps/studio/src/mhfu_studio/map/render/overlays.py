@@ -205,8 +205,8 @@ def lattice_geometry(chunk: CollisionChunk, y: float = 0.0, major: int = 5) -> G
 
 def exit_geometry(stage_exit: ExitRecord, color: RGBA = EXIT_COLOR) -> Geometry:
     """The trigger cylinder: two rings, four uprights, a cross on the floor."""
-    center_x, center_y, center_z = stage_exit.trigger
-    radius, height = stage_exit.radius, stage_exit.height
+    center_x, center_y, center_z = stage_exit.exit.trigger
+    radius, height = stage_exit.exit.radius, stage_exit.exit.height
     parts = [
         circle_geometry((center_x, center_y, center_z), radius),
         circle_geometry((center_x, center_y + height, center_z), radius),

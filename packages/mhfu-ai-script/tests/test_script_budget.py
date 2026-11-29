@@ -6,6 +6,7 @@ from mhfu import addresses
 from mhfu.files import EM_SPECIES
 from mhfu_ai_script import asm, budget, check, edit, ir, lift
 from mhfu_ai_script.budget import Budget
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS
 
 BASE = 0x0010_0000
@@ -294,7 +295,7 @@ def only_ops(bodies, passes, extra=0):
     edit.put(program, "base_0", [edit.repeat(passes, nops(bodies)), *nops(extra)])
     got = [finding for finding in findings(program) if finding.code == "OPS_PER_RUN"]
     return Budget(program).new["base_0"].count, [
-        (finding.level, finding.node, finding.item) for finding in got
+        (finding.level, node_of(finding), finding.where) for finding in got
     ]
 
 
@@ -323,35 +324,35 @@ def test_ops_unbounded():
     edit.set_slot(program, "base_l", 1, "spin")
     edit.put(program, "base_0", [edit.insn("goto", 1)])
     finding = findings(program, "OPS_PER_RUN")[0]
-    assert finding.level == "error" and "go round" in finding.text
+    assert finding.level == "error" and "go round" in finding.message
 
 
 def test_falls_off():
     program = world()
     edit.add(program, ir.Routine("loose", [enter()]))
     edit.put(program, "base_0", [edit.insn("call", ir.Sym("loose"))])
-    assert [(finding.node, finding.item) for finding in findings(program, "FALLS_OFF")] == [
+    assert [(node_of(finding), finding.where) for finding in findings(program, "FALLS_OFF")] == [
         ("n10", "loose")
     ]
     second_program = world()
     edit.replace(second_program, "n9", nop())  # the native end becomes a new nop
-    assert [(finding.node, finding.item) for finding in findings(second_program, "FALLS_OFF")] == [
-        ("n10", "call_0")
-    ]
+    assert [
+        (node_of(finding), finding.where) for finding in findings(second_program, "FALLS_OFF")
+    ] == [("n10", "call_0")]
     third_program = world()
     edit.replace(third_program, "n9", edit.if_("if_latch", then=[edit.insn("end", 1)]))
-    assert [finding.node for finding in findings(third_program, "FALLS_OFF")] == [
+    assert [node_of(finding) for finding in findings(third_program, "FALLS_OFF")] == [
         ("n10")
     ]  # a new if lets it through
     fourth_program = world()
     edit.replace(fourth_program, "n9", edit.random([(16, [edit.insn("end", 1)]), (16, [])]))
-    assert [finding.node for finding in findings(fourth_program, "FALLS_OFF")] == [
+    assert [node_of(finding) for finding in findings(fourth_program, "FALLS_OFF")] == [
         "n13"
     ]  # the empty new arm
     fifth_program = world()
     edit.remove(fifth_program, "n9")
     edit.put(fifth_program, "call_0", [nop()])  # the end is gone and the routine has new code in it
-    assert [finding.node for finding in findings(fifth_program, "FALLS_OFF")] == ["n8"]
+    assert [node_of(finding) for finding in findings(fifth_program, "FALLS_OFF")] == ["n8"]
     sixth_program = world()
     edit.remove(sixth_program, "n9")
     assert findings(sixth_program, "FALLS_OFF") == []  # nothing new: the decoder says it
@@ -361,12 +362,12 @@ def test_falls_off():
 def test_restart_loop():
     forced = world()
     edit.put(forced, "base_0", [nop(), edit.insn("end", 0)])
-    assert [(finding.level, finding.node) for finding in findings(forced, "RESTART_LOOP")] == [
+    assert [(finding.level, node_of(finding)) for finding in findings(forced, "RESTART_LOOP")] == [
         ("error", "n11")
     ]
     cond = world()
     edit.put(cond, "base_0", [edit.if_("if_enraged", then=[edit.insn("end", 0)])])
-    assert [(finding.level, finding.node) for finding in findings(cond, "RESTART_LOOP")] == [
+    assert [(finding.level, node_of(finding)) for finding in findings(cond, "RESTART_LOOP")] == [
         ("warning", "n11")
     ]
     (restart,) = Budget(edit.resolve(cond)).restarts
@@ -386,11 +387,12 @@ def test_dead_code():
     program = world()
     edit.insert(program, "n9", [nop()], after=True)
     assert [
-        (finding.level, finding.node, finding.item) for finding in findings(program, "DEAD_CODE")
+        (finding.level, node_of(finding), finding.where)
+        for finding in findings(program, "DEAD_CODE")
     ] == [("warning", "n10", "call_0")]
     second_program = world()
     edit.insert(second_program, "n1", [edit.insn("end", 0), nop()], after=True)
-    assert [finding.node for finding in findings(second_program, "DEAD_CODE")] == [
+    assert [node_of(finding) for finding in findings(second_program, "DEAD_CODE")] == [
         "n11"
     ]  # inside a block
     ok = world()
@@ -399,7 +401,7 @@ def test_dead_code():
     both = world()
     ends = [edit.insn("end", 0)]
     edit.put(both, "base_0", [edit.if_("if_latch", then=ends, else_=[edit.insn("end", 0)]), nop()])
-    assert [finding.node for finding in findings(both, "DEAD_CODE")] == [
+    assert [node_of(finding) for finding in findings(both, "DEAD_CODE")] == [
         "n14"
     ]  # every way through ends
     third_program = world()
@@ -428,14 +430,14 @@ def test_native_dead_code_is_left_alone():
     edit.replace(
         third_program, "n1", edit.insn("end", 0)
     )  # the new end makes the if end: the nop is dead
-    assert [finding.node for finding in findings(third_program, "DEAD_CODE")] == ["n4"]
+    assert [node_of(finding) for finding in findings(third_program, "DEAD_CODE")] == ["n4"]
 
 
 def test_end_kind_context():
     def bad(kind, routine="base_0"):
         program = world()
         edit.put(program, routine, [edit.insn("end", kind)])
-        return [finding.node for finding in findings(program, "END_KIND_CONTEXT")]
+        return [node_of(finding) for finding in findings(program, "END_KIND_CONTEXT")]
 
     assert bad(0xFC) == ["n10"]  # notice outside int 0x20
     assert bad(2) == ["n10"]  # return2 outside a call_deep
@@ -444,7 +446,7 @@ def test_end_kind_context():
     program = world()
     edit.add(program, ir.Routine("spin", [enter(), edit.insn("end", 2)]))
     edit.put(program, "base_0", [edit.insn("call", ir.Sym("spin"))])
-    assert [finding.item for finding in findings(program, "END_KIND_CONTEXT")] == [
+    assert [finding.where for finding in findings(program, "END_KIND_CONTEXT")] == [
         "spin"
     ]  # a call routine
 
@@ -465,7 +467,7 @@ def test_enter_fields():
 def test_weight_zero():
     program = world()
     edit.put(program, "base_0", [edit.random([(0, [enter(0, 1)]), (32, [])])])
-    assert [(finding.level, finding.node) for finding in findings(program, "WEIGHT_ZERO")] == [
+    assert [(finding.level, node_of(finding)) for finding in findings(program, "WEIGHT_ZERO")] == [
         ("warning", "n11")
     ]
     run = Budget(edit.resolve(program)).new["base_0"]
@@ -475,7 +477,7 @@ def test_weight_zero():
 def test_correlated_draw():
     program = world()
     edit.insert(program, "n2", [edit.random([(16, [enter(2, 0)]), (16, [])])], after=True)
-    assert [(finding.level, finding.item) for finding in findings(program, "CORRELATED_DRAW")] == [
+    assert [(finding.level, finding.where) for finding in findings(program, "CORRELATED_DRAW")] == [
         ("warning", "base_0")
     ]
     second_program = world()
@@ -485,7 +487,7 @@ def test_correlated_draw():
     )  # the native draw after it is not the edit's
     third_program = world()
     edit.put(third_program, "call_0", [edit.random([(16, [enter(2, 0)]), (16, [])])])
-    assert [finding.item for finding in findings(third_program, "CORRELATED_DRAW")] == [
+    assert [finding.where for finding in findings(third_program, "CORRELATED_DRAW")] == [
         "call_0"
     ]  # after the hub's pick
 
@@ -500,7 +502,7 @@ def test_correlated_draw_edited_random():
     assert findings(program, "CORRELATED_DRAW") == []
     second_program = two()
     second_program.item("base_0").body[1].arms[0].pc = None  # a branch of it edited in place
-    assert [finding.node for finding in findings(second_program, "CORRELATED_DRAW")] == ["n3"]
+    assert [node_of(finding) for finding in findings(second_program, "CORRELATED_DRAW")] == ["n3"]
     third_program = two()
     third_program.item("base_0").body[0].arms[
         0
@@ -511,7 +513,7 @@ def test_correlated_draw_edited_random():
 def test_correlated_draw_in_a_repeat():
     program = world()
     edit.put(program, "base_0", [edit.repeat(2, [edit.random([(16, []), (16, [])])])])
-    assert [finding.node for finding in findings(program, "CORRELATED_DRAW")] == [
+    assert [node_of(finding) for finding in findings(program, "CORRELATED_DRAW")] == [
         "n11"
     ]  # the second pass
 
@@ -644,8 +646,8 @@ def test_game_edits_on_em75(rows):
     lifted = lift.lift(scripts, 75)
     edit.put(lifted, "base_0", [edit.repeat(255, nops(4))])
     (finding,) = check.check(edit.resolve(lifted))
-    assert (finding.level, finding.code, finding.item) == ("error", "OPS_PER_RUN", "base_0")
-    assert "a run from" in finding.text and "stops a run at 999" in finding.text
+    assert (finding.level, finding.code, finding.where) == ("error", "OPS_PER_RUN", "base_0")
+    assert "a run from" in finding.message and "stops a run at 999" in finding.message
     third_program = lift.lift(scripts, 75)
     edit.put(third_program, "base_0", [edit.insn("end", 0)])
     assert {finding.code for finding in check.check(edit.resolve(third_program))} >= {

@@ -32,11 +32,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mhfu.cli import arguments
-from mhfu.files import EM_SPECIES, Extracted
+from mhfu.files import EM_SPECIES, Extracted, em_label
+from mhfu.findings import Finding
 
 import mhfu_ai_script as script
 from mhfu_ai_script import brainfile, build
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.parse import ParseError
 from mhfu_ai_script.vars import Var
 
@@ -147,9 +148,8 @@ def report(findings: Iterable[Finding]) -> bool:
     """A line printed per finding; whether none is an error."""
     ok = True
     for finding in findings:
-        print(
-            f"{finding.level} {finding.code} {finding.node or finding.item or '-'}: {finding.text}"
-        )
+        node = node_of(finding)
+        print(f"{finding} (node {node})" if node else finding)
         ok &= finding.level != "error"
     return ok
 
@@ -276,8 +276,9 @@ def coverage(game: Extracted, as_json: bool) -> int:
     else:
         for row in rows:
             print(
-                f"em{row['species']:02d}  headers {row['headers']}  routines {row['routines']:3d}  "
-                f"instructions {row['instructions']:6d}  unknown {row['unknown']}  "
+                f"{em_label(row['species'])}  headers {row['headers']}  "
+                f"routines {row['routines']:3d}  instructions {row['instructions']:6d}  "
+                f"unknown {row['unknown']}  "
                 f"unterminated {row['unterminated']}  unresolved calls {row['unresolved']}"
             )
     return int(any(row["unknown"] or row["unterminated"] for row in rows))

@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mhfu import addresses
-from mhfu_ai_script.check import Finding
+from mhfu.findings import Finding, Level
+from mhfu_ai_script.check import finding_at
 
 from .. import p3charge
 from ..data import Data
@@ -87,12 +88,12 @@ def derive(
     does not look."""
     found: list[Finding] = []
 
-    def say(level: str, code: str, text: str) -> None:
-        found.append(Finding(level, code, text, None, "charge"))
+    def say(level: Level, code: str, text: str) -> None:
+        found.append(finding_at(level, code, text, None, "charge"))
 
     def own(pair: Pair, what: str) -> str | None:
         """The own move the donor `pair` plays, or None, said: the transform's is an error."""
-        level = "error" if what == "transform" else "warning"
+        level: Level = "error" if what == "transform" else "warning"
         target = brain_spec.target(pair)
         if isinstance(target, str):
             if moves is None or moves.get(target, False):
@@ -164,7 +165,7 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
             data.p3rd, data.p3rd.read(port_manifest.source.anim), brain_spec.donor, brain_spec.slot
         )
     except ValueError as error:
-        return None, [Finding("error", "P3_CHARGE_DONOR", str(error), None, "charge")]
+        return None, [finding_at("error", "P3_CHARGE_DONOR", str(error), None, "charge")]
     species = port_manifest.port.host_species
     hosts = fatigue.host_reactions(data.mhfu, species)
     found: list[Finding] = []
@@ -172,7 +173,7 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
         text = (
             f"no reaction table is known for host species {species}: a knockout does not discharge"
         )
-        found.append(Finding("warning", "P3_CHARGE_REACTIONS", text, None, "charge"))
+        found.append(finding_at("warning", "P3_CHARGE_REACTIONS", text, None, "charge"))
     charging, more = derive(
         donor, hosts, brain_spec, {name: move.played for name, move in port_manifest.moves.items()}
     )
@@ -187,5 +188,5 @@ def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) 
             report(finding)
     errors = [finding for finding in found if finding.level == "error"]
     if errors:
-        raise ManifestError(f"{errors[0].code}: {errors[0].text}")
+        raise ManifestError(f"{errors[0].code}: {errors[0].message}")
     return charging

@@ -42,7 +42,9 @@ from typing import NamedTuple
 import numpy as np
 from mhfu import hitbox, hitzone
 from mhfu.files import em_overlay
-from mhfu_ai_script.check import Finding
+from mhfu.findings import Finding, Level
+from mhfu.steering import Lunge
+from mhfu_ai_script.check import finding_at
 from mhp_formats import fu
 from numpy.typing import NDArray
 
@@ -54,7 +56,6 @@ from ..manifest import (
     AttackWindow,
     Brain,
     Clip,
-    Lunge,
     Manifest,
     ManifestError,
     Move,
@@ -284,8 +285,8 @@ class Derivation:
         self._near: dict[int, tuple[str, str]] = {}
         """Spare donor record -> what it came closest to, and the move that first needed it."""
 
-    def find(self, level: str, code: str, text: str) -> None:
-        self.say(Finding(level, code, text, None, self.item))
+    def find(self, level: Level, code: str, text: str) -> None:
+        self.say(finding_at(level, code, text, None, self.item))
 
     def _plan(self, pair: Pair) -> Plan | None:
         donor = self.walk.moveset.pairs.get(pair)
@@ -468,7 +469,7 @@ class Derivation:
                 )
 
     def _notes(self, plan: Plan) -> None:
-        codes = {
+        codes: dict[str, tuple[Level, str]] = {
             "branch": ("info", "P3_OWN_BRANCH"),
             "record": ("info", "P3_OWN_BRANCH"),
             "limit": ("info", "P3_OWN_BRANCH"),
@@ -939,7 +940,13 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
     derive.finish()
     dropped = share(out, derive.made)
     found[:] = dict.fromkeys(
-        dataclasses.replace(finding, item=dropped.get(finding.item or "", finding.item))
+        finding_at(
+            finding.level,
+            finding.code,
+            finding.message,
+            None,
+            dropped.get(finding.where, finding.where) or None,
+        )
         for finding in found
     )
     species = port_manifest.port.host_species
@@ -948,11 +955,13 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
         and moves.hub(species) is None
     ):
         found.append(
-            Finding("error", "P3_OWN_CARRIER", f"no carrier is known for host species {species}")
+            finding_at("error", "P3_OWN_CARRIER", f"no carrier is known for host species {species}")
         )
     if (name := sum(move.played for move in out.moves.values())) > OWN_MOVES:
         found.append(
-            Finding("error", "P3_OWN_SLOTS", f"{name} own moves, the framework holds {OWN_MOVES}")
+            finding_at(
+                "error", "P3_OWN_SLOTS", f"{name} own moves, the framework holds {OWN_MOVES}"
+            )
         )
     return out, found
 
@@ -965,5 +974,5 @@ def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) 
             report(finding)
     errors = [finding for finding in found if finding.level == "error"]
     if errors:
-        raise ManifestError(f"{errors[0].code}: {errors[0].text}")
+        raise ManifestError(f"{errors[0].code}: {errors[0].message}")
     return out

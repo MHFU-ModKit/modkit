@@ -46,7 +46,8 @@ def _value_hash(self: rabbitizer.Enum) -> int:
 # have equal values, so this hash agrees with ==.
 rabbitizer.Enum.__hash__ = _value_hash  # type: ignore[method-assign]
 
-_MASK = 0xFFFFFFFF
+WORD_MASK = 0xFFFFFFFF
+"""The bits of a 32-bit word."""
 CALL_CLOBBERS = frozenset(
     [Gpr.at, Gpr.v0, Gpr.v1, Gpr.a0, Gpr.a1, Gpr.a2, Gpr.a3, Gpr.t8, Gpr.t9, Gpr.ra]
     + [getattr(Gpr, f"t{number}") for number in range(8)]
@@ -57,6 +58,83 @@ CALL_CLOBBERS = frozenset(
     ]
 )
 """What a call may change: the caller-saved GPRs and $f0-$f19."""
+
+
+def signed(word: int) -> int:
+    """The two's-complement value of the low 32 bits of `word`."""
+    word &= WORD_MASK
+    return word - (1 << 32) if word & 0x80000000 else word
+
+
+def float_of(word: int) -> float:
+    """The single-precision float the low 32 bits of `word` hold."""
+    return float(struct.unpack("<f", struct.pack("<I", word & WORD_MASK))[0])
+
+
+def word_of(value: float) -> int:
+    """`value` rounded to single precision, as the word a float register holds."""
+    return int(struct.unpack("<I", struct.pack("<f", value))[0])
+
+
+def _set_less(x: int, y: int) -> int:
+    return int(signed(x) < signed(y))
+
+
+def _set_less_unsigned(x: int, y: int) -> int:
+    return int((x & WORD_MASK) < (y & WORD_MASK))
+
+
+IMMEDIATE_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
+    InstrId.cpu_addiu: lambda x, immediate: (x + immediate) & WORD_MASK,
+    InstrId.cpu_addi: lambda x, immediate: (x + immediate) & WORD_MASK,
+    InstrId.cpu_andi: lambda x, immediate: x & immediate,
+    InstrId.cpu_ori: lambda x, immediate: x | immediate,
+    InstrId.cpu_xori: lambda x, immediate: x ^ immediate,
+    InstrId.cpu_slti: _set_less,
+    InstrId.cpu_sltiu: _set_less_unsigned,
+}
+"""What an I-type ALU instruction computes from rs and its immediate."""
+REGISTER_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
+    InstrId.cpu_addu: lambda x, y: x + y,
+    InstrId.cpu_add: lambda x, y: x + y,
+    InstrId.cpu_subu: lambda x, y: x - y,
+    InstrId.cpu_sub: lambda x, y: x - y,
+    InstrId.cpu_and: lambda x, y: x & y,
+    InstrId.cpu_or: lambda x, y: x | y,
+    InstrId.cpu_xor: lambda x, y: x ^ y,
+    InstrId.cpu_nor: lambda x, y: ~(x | y),
+    InstrId.cpu_slt: _set_less,
+    InstrId.cpu_sltu: _set_less_unsigned,
+}
+"""What an R-type ALU instruction computes from rs and rt; the caller masks the result."""
+SHIFT_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
+    InstrId.cpu_sll: lambda x, amount: x << amount,
+    InstrId.cpu_srl: lambda x, amount: (x & WORD_MASK) >> amount,
+    InstrId.cpu_sra: lambda x, amount: signed(x) >> amount,
+}
+"""What a shift computes from rt and its amount; the caller masks the result."""
+EQUALITY_BRANCHES: dict[rabbitizer.Enum, bool] = {
+    InstrId.cpu_beq: True,
+    InstrId.cpu_beql: True,
+    InstrId.cpu_beqz: True,
+    InstrId.cpu_bne: False,
+    InstrId.cpu_bnel: False,
+    InstrId.cpu_bnez: False,
+}
+"""Branches on (in)equality of rs and rt (zero for beqz, bnez): True when they branch on equal."""
+ZERO_BRANCHES = frozenset([InstrId.cpu_beqz, InstrId.cpu_bnez])
+"""The equality branches whose second operand is the constant zero, not rt."""
+SIGN_BRANCHES: dict[rabbitizer.Enum, tuple[Callable[[int], bool], str, str]] = {
+    InstrId.cpu_blez: (lambda x: x <= 0, "<=0", ">0"),
+    InstrId.cpu_blezl: (lambda x: x <= 0, "<=0", ">0"),
+    InstrId.cpu_bgtz: (lambda x: x > 0, ">0", "<=0"),
+    InstrId.cpu_bgtzl: (lambda x: x > 0, ">0", "<=0"),
+    InstrId.cpu_bltz: (lambda x: x < 0, "<0", ">=0"),
+    InstrId.cpu_bltzl: (lambda x: x < 0, "<0", ">=0"),
+    InstrId.cpu_bgez: (lambda x: x >= 0, ">=0", "<0"),
+    InstrId.cpu_bgezl: (lambda x: x >= 0, ">=0", "<0"),
+}
+"""Branches comparing rs (signed) with zero: (taken, guard if taken, guard if not)."""
 
 
 def decode(word: int, address: int) -> Instruction:
@@ -452,7 +530,7 @@ class Code:
             base = self.constant(add.vram, add.rs)
             if base is None:
                 base = self.constant(add.vram, add.rt)
-        return None if base is None else (base + offset) & _MASK
+        return None if base is None else (base + offset) & WORD_MASK
 
     def constant(self, site: int, reg: Register) -> int | None:
         """The literal `reg` holds at `site` on every path (the writes `source` would see),
@@ -475,13 +553,13 @@ class Code:
     def _value(self, ins: Instruction) -> int | None:
         unique_id, address = ins.uniqueId, ins.vram
         if unique_id == InstrId.cpu_lui:
-            return (ins.getProcessedImmediate() << 16) & _MASK
+            return (ins.getProcessedImmediate() << 16) & WORD_MASK
         if unique_id in (InstrId.cpu_addiu, InstrId.cpu_ori):
             base = self.constant(address, ins.rs)
             if base is None:
                 return None
             imm = ins.getProcessedImmediate()
-            return (base | imm) if unique_id == InstrId.cpu_ori else (base + imm) & _MASK
+            return (base | imm) if unique_id == InstrId.cpu_ori else (base + imm) & WORD_MASK
         if (moved := move_source(ins)) is not None:
             return self.constant(address, moved)
         if unique_id == InstrId.cpu_mtc1:
@@ -700,6 +778,6 @@ class _Walk:
         info = tracker.preprocessLoAndGetInfo(ins, address)
         if not info.shouldProcess or info.isGpRel or info.isGpGot:
             return
-        value = (info.value + ins.getProcessedImmediate()) & _MASK
+        value = (info.value + ins.getProcessedImmediate()) & WORD_MASK
         self.pairs[(info.instrOffset, address)] = value
         tracker.processLo(ins, value, address)

@@ -8,6 +8,8 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mhfu.cli import arguments
+
 from mhfu_studio.cli import Groups
 from mhfu_studio.harness import flags
 from mhfu_studio.map import stage_commands
@@ -43,9 +45,7 @@ def register(groups: Groups) -> None:
     parser.add_argument(
         "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
     )
-    parser.add_argument(
-        "--scratch", type=lambda text: int(text, 0), help="free RAM for added collision"
-    )
+    parser.add_argument("--scratch", type=arguments.address, help="free RAM for added collision")
     parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
     parser.set_defaults(run=inject)
 

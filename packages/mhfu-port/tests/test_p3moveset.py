@@ -490,3 +490,15 @@ def test_cli_by_monster_id(mhp3rd_data, capsys):
     assert len(list(csv.reader(io.StringIO(out)))) == 1 + 131
     assert "145 of 145 play calls reached" in err
     assert main(["p3moveset", "23", "--slot", "9", "--p3rd-data", str(mhp3rd_data)]) == 1
+
+
+def test_translator_evaluates_nor():
+    run = translator(
+        asm.lbu("v1", 0, "a1"),
+        asm.lbu("a0", 0, "a2"),
+        0x00600027 | (4 << 16) | (2 << 11),  # nor v0, v1, a0
+        asm.sb("v0", 0, "a2"),
+        asm.RET,
+        asm.NOP,
+    )
+    assert run(3, 9) == {(3, 0xF4)}

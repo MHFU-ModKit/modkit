@@ -35,15 +35,14 @@ from mhfu.em.intel import (
     PartIntel,
     SpeciesIntel,
 )
-from mhfu.files import Extracted
-from mhfu.findings import LEVELS, Finding, Level
+from mhfu.files import Extracted, em_label
+from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, ir, stick
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import graph as script_graph
 from mhfu_ai_script.brainfile import BrainFileError
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.build import Built
-from mhfu_ai_script.check import Finding as ScriptFinding
 from mhfu_ai_script.container import Container
 from mhfu_ai_script.edit import EditError
 from mhfu_live import script as live_script
@@ -202,12 +201,12 @@ def toml_kind(path: Path) -> Literal["port", "brain"] | None:
 
 def species_choice(species_id: int, game: Extracted) -> Choice:
     """A big monster as the start page lists it: its model, with its brain file attached."""
-    name = species.NAMES.get(species_id, f"em{species_id:02d}")
+    name = species.NAMES.get(species_id, em_label(species_id))
     return Choice(
         name,
         f"Opens {name}'s model and its brain: the AI script as a graph you can edit",
         path=game.path(files.monster_pac(species_id)),
-        detail=f"em{species_id:02d}",
+        detail=em_label(species_id),
     )
 
 
@@ -215,18 +214,10 @@ class _Unchanged(Exception):
     """A gesture that changes nothing: `edit_brain` commits no undo step for it."""
 
 
-def _finding(finding: ScriptFinding, names: Mapping[str, str]) -> Finding:
-    """A build's finding for the shell: it jumps to the node, else to the routine."""
-    level: Level = next((level for level in LEVELS if level == finding.level), "warning")
-    target = (
-        ("node", finding.node)
-        if finding.node
-        else (("routine", finding.item) if finding.item else None)
-    )
-    where = "" if finding.item is None else brain_graph.named(finding.item, names)
-    return Finding(
-        level, finding.code, finding.text, where, target, "", FIXES.get(finding.code, "")
-    )
+def _finding(finding: Finding, names: Mapping[str, str]) -> Finding:
+    """A build's finding for the shell: its routine by name, and what to do about it."""
+    where = brain_graph.named(finding.where, names) if finding.where else ""
+    return dataclasses.replace(finding, where=where, fix=FIXES.get(finding.code, ""))
 
 
 class BrainDocument(SpeciesDocument):
@@ -1942,7 +1933,7 @@ class MonsterWorkspace(Workspace):
             return "the script is still building; try again in a moment"
         if not held.built.ok:
             first = next(finding for finding in held.built.findings if finding.level == "error")
-            return f"the script has errors, which Findings lists: {first.text}"
+            return f"the script has errors, which Findings lists: {first.message}"
         return None
 
     def brain_send_blocker(self) -> str | None:
@@ -2799,7 +2790,7 @@ class MonsterWorkspace(Workspace):
             scene = None
             try:
                 data = self.extracted().read(files.monster_pac(species_id))
-                scene = Scene.from_bytes(data, f"em{species_id:02d}")
+                scene = Scene.from_bytes(data, em_label(species_id))
             except (OSError, ValueError) as error:
                 self.message = f"no model for {species.label(species_id)}: {error}"
             self.host_scenes[species_id] = scene

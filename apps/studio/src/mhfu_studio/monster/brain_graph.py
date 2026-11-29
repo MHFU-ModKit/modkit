@@ -24,9 +24,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
+from mhfu.findings import Finding, worst
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import source
-from mhfu_ai_script.check import Finding
+from mhfu_ai_script.check import node_of
 from mhfu_ai_script.graph import (
     ENTRY,
     ROOT,
@@ -53,8 +54,6 @@ COLLAPSE = 12
 """Nodes a block may hold and still be drawn in line."""
 IN, OUT = "in", "out"
 """A node's input, and its one output when it has no ports; a block's ports are `p<i>`."""
-LEVELS = ("error", "warning", "info")
-"""A finding's levels, worst first."""
 UNLISTED = "Linked only"
 """The outline's section for routines no list names, which are reached by links alone."""
 DEEP = "deep"
@@ -296,24 +295,15 @@ def _tally(routine_graph: RoutineGraph, findings: Sequence[Finding]) -> dict[str
     owner = _owners(routine_graph)
     out: dict[str, list[Finding]] = defaultdict(list)
     for finding in findings:
-        if finding.node is None:
-            if finding.item == routine_graph.name:
+        node_id = node_of(finding)
+        if node_id is None:
+            if finding.where == routine_graph.name:
                 out[ENTRY].append(finding)
             continue
-        nid = owner.get(finding.node, finding.node)
-        if nid in routine_graph.nodes and (
-            finding.item is None or finding.item == routine_graph.name
-        ):
+        nid = owner.get(node_id, node_id)
+        if nid in routine_graph.nodes and finding.where in ("", routine_graph.name):
             out[nid].append(finding)
     return out
-
-
-def _worst(found: Sequence[Finding]) -> str | None:
-    return min((finding.level for finding in found), key=_rank, default=None)
-
-
-def _rank(level: str) -> int:
-    return LEVELS.index(level) if level in LEVELS else len(LEVELS)
 
 
 def estimate(summary: str) -> Size:
@@ -381,7 +371,7 @@ def _tip(meaning: str, conf: cat.Confidence, found: Sequence[Finding]) -> str:
     lines = [meaning]
     if conf is not cat.Confidence.HIGH:
         lines.append(f"{conf.label} confidence in what this means")
-    lines += [f"{finding.level}: {finding.text}" for finding in found]
+    lines += [f"{finding.level}: {finding.message}" for finding in found]
     return "\n".join(lines)
 
 
@@ -433,7 +423,7 @@ class _Boxes:
             dead=entry_node.dead,
             falls_off=entry_node.falls_off,
             findings=len(found),
-            level=_worst(found),
+            level=worst(found),
             tip=_tip("where the routine starts", cat.Confidence.HIGH, found),
         )
 
@@ -491,7 +481,7 @@ class _Boxes:
             terminal=stmt.terminal,
             confidence=conf,
             findings=len(found),
-            level=_worst(found),
+            level=worst(found),
             tip=_tip(cat.entry(stmt.opcode).meaning, conf, found),
         )
 
@@ -915,8 +905,8 @@ def outline(
     header_view = overview.header(header)
     found: dict[str, list[Finding]] = defaultdict(list)
     for finding in findings:
-        if finding.item is not None:
-            found[finding.item].append(finding)
+        if finding.where:
+            found[finding.where].append(finding)
     sites: dict[str, Counter[str]] = defaultdict(Counter)
     for call in header_view.calls:
         if call.src != call.dst:
@@ -937,7 +927,7 @@ def outline(
             info.edited,
             info.new,
             len(got),
-            _worst(got),
+            worst(got),
             ", ".join(info.title for info in name_points),
             min((info.confidence for info in name_points), default=None),
             info.shared,

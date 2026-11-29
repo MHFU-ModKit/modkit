@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from rabbitizer import InstrId
 
 from . import addresses
-from .hitzone import SENTINEL_BONE, STRIDE, HitVolume, VolumeSet
+from .hitzone import SENTINEL_BONE, STRIDE, HitVolume, VolumeSet, within_bounds
 from .memory import Memory, Unmapped
 from .mips import Code, Gpr
 from .overlay import Overlay
@@ -30,8 +30,7 @@ RECORD: int = addresses.ATTACK_RECORD.step
 MAX_SET = 64
 """A longer walk ran off its set."""
 MAX_RADIUS = 4000.0
-MAX_OFFSET = 4000.0
-MAX_BONE, MAX_SHAPE, MAX_ROW, MAX_PART = 0x7F, 1, 6, 7
+MAX_SHAPE = 1
 MIN_TABLE = 4
 """The structural volume-table search wants at least this many set pointers."""
 STORE_AFTER = 16
@@ -117,16 +116,7 @@ def _attack_volume(volume: HitVolume) -> bool:
     row and part are not required to be 0."""
     if not any(volume.raw):
         return False
-    if (
-        volume.bone > MAX_BONE
-        or volume.shape > MAX_SHAPE
-        or volume.row > MAX_ROW
-        or volume.part > MAX_PART
-    ):
-        return False
-    return 0.0 <= volume.radius < MAX_RADIUS and all(
-        abs(coordinate) <= MAX_OFFSET for coordinate in (*volume.offset, *volume.far)
-    )
+    return within_bounds(volume, MAX_SHAPE, MAX_RADIUS)
 
 
 def walk_set(ovl: Overlay, address: int) -> VolumeSet | None:

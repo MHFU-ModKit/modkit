@@ -19,7 +19,6 @@ function has no such links gets an empty table, which says nothing about its eve
 
 from __future__ import annotations
 
-import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -28,7 +27,7 @@ from rabbitizer import InstrId
 
 from .. import addresses
 from ..entries import ACTION_INPUT_BASE
-from ..mips import Code, Fpr, Gpr
+from ..mips import Code, Fpr, Gpr, float_of
 from . import abi
 from . import attacks as atk
 from .moveset import Site, Walker, known
@@ -74,8 +73,7 @@ class Entry:
 
 
 def _frame(bits: int) -> float:
-    (value,) = struct.unpack("<f", struct.pack("<I", bits & 0xFFFF_FFFF))
-    return round(float(value), FRAME_DIGITS)
+    return round(float_of(bits), FRAME_DIGITS)
 
 
 def links(code: Code, function_range: range) -> dict[int, int]:
