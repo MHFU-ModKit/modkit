@@ -2,15 +2,11 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Synthetic stages and a fake running game for tests: no game data, no pytest."""
 
-import asyncio
 import struct
-import threading
-import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 from mhfu import addresses, files
 from mhfu.files import Extracted
@@ -40,7 +36,7 @@ from mhp_formats.psp.vtype import (
 )
 from mhp_formats.tmh import Clut, Tmh, TmhImage
 from ppsspp_debug import Client
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 from mhfu_map_edit import collision
 from mhfu_map_edit.file import StageFile
@@ -467,41 +463,12 @@ def offline(plan: collision.Plan) -> list[list[set[bytes]]]:
     ]
 
 
-class Game:
-    """A FakePPSSPP over the user partition, on its own loop thread for the blocking client."""
-
-    def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP(
-            base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM
-        )
-        self.run(self.fake.__aenter__())
-
-    def run(self, coro: Any) -> Any:
-        """Run a coroutine on the loop thread and wait for it."""
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=10)
-
-    def close(self) -> None:
-        """Stop the fake and its loop thread."""
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join(timeout=10)
-        self.loop.close()
-
-    def until(self, test: Callable[[], bool], timeout: float = 5.0) -> None:
-        """Wait until `test` holds, or fail after `timeout` seconds."""
-        deadline = time.monotonic() + timeout
-        while not test():
-            assert time.monotonic() < deadline, "timed out"
-            time.sleep(0.01)
-
-
 @contextmanager
-def running_game(stage_file: StageFile) -> Iterator[tuple[Game, Client, Live]]:
+def running_game(stage_file: StageFile) -> Iterator[tuple[ThreadedFake, Client, Live]]:
     """A fake game with the stage loaded, and a client and live memory connected to it."""
-    game = Game()
+    game = ThreadedFake(
+        base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM, timeout=10
+    )
     client = Client.connect(port=game.fake.port, timeout=10)
     try:
         mem = Live(client)

@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import asyncio
-import threading
 
 import pytest
 from ppsspp_debug import Client
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 BASE = 0x1000_0000
 
@@ -69,22 +67,9 @@ async def test_trace_removed_on_error(client, fake):
 
 
 def test_blocking_trace():
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-
-    def run(coro):
-        return asyncio.run_coroutine_threadsafe(coro, loop).result()
-
-    fake = FakePPSSPP()
-    run(fake.__aenter__())
-    try:
-        with Client.connect(port=fake.port) as client:
+    with ThreadedFake() as served:
+        with Client.connect(port=served.fake.port) as client:
             with client.trace([BASE], log_format="a") as hits:
-                run(fake.execute(BASE))
+                served.run(served.fake.execute(BASE))
                 assert hits.next(1).message == "a"
-            assert not fake.breakpoints
-    finally:
-        run(fake.__aexit__(None, None, None))
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join()
+            assert not served.fake.breakpoints

@@ -9,7 +9,6 @@ os.environ["SDL_VIDEODRIVER"] = "dummy"
 os.environ["SDL_AUDIODRIVER"] = "dummy"
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 
-import asyncio
 import queue
 import struct
 import threading
@@ -33,7 +32,7 @@ from mhfu_hud.state import (
     Vec3,
 )
 from mhfu_hud.writer import GameWriter
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import FakePPSSPP, ThreadedFake
 
 BASE = addresses.RAM.start + 0x80_0000  # user memory, as the mhfu live tests use
 SIZE = 0x180_0000
@@ -133,16 +132,8 @@ class Quest(FakePPSSPP):
 
 @pytest.fixture
 def fake():
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    server = Quest()
-    asyncio.run_coroutine_threadsafe(server.__aenter__(), loop).result()
-    yield server
-    asyncio.run_coroutine_threadsafe(server.__aexit__(None, None, None), loop).result()
-    loop.call_soon_threadsafe(loop.stop)
-    thread.join()
-    loop.close()
+    with ThreadedFake(Quest()) as served:
+        yield served.fake
 
 
 def monster(slot, species, vtable, big, **kwargs) -> MonsterHUD:

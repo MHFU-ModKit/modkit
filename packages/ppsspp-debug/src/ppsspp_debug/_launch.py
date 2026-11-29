@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import TracebackType
 
@@ -53,6 +53,24 @@ def _listening(proc: psutil.Process) -> set[int]:
     return {
         connection.laddr.port for connection in conns if connection.status == psutil.CONN_LISTEN
     }
+
+
+def _wait_for_port(
+    exit_reason: Callable[[], str | None], ports: Callable[[], Sequence[int]], timeout: float
+) -> int:
+    """The first port `ports` reports; `exit_reason` gives a message once the emulator died."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if (reason := exit_reason()) is not None:
+            raise RuntimeError(reason)
+        if found := ports():
+            return found[0]
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"PPSSPP opened no debugger port within {timeout:g}s; "
+                "is RemoteDebuggerOnStartup = True in ppsspp.ini?"
+            )
+        time.sleep(0.1)
 
 
 class LocalEmulator:
@@ -103,23 +121,20 @@ class LocalEmulator:
         """The debugger port, once the emulator listens on one."""
         if self._proc is None:
             raise RuntimeError("the emulator was not started")
-        deadline = time.monotonic() + timeout
-        while True:
-            if (code := self._proc.poll()) is not None:
-                raise RuntimeError(f"PPSSPP exited with code {code}")
-            try:
-                proc = psutil.Process(self._proc.pid)
-                ports = sorted(set().union(*map(_listening, [proc, *proc.children(True)])))
-            except psutil.NoSuchProcess:
-                ports = []
-            if ports:
-                return ports[0]
-            if time.monotonic() > deadline:
-                raise TimeoutError(
-                    f"PPSSPP opened no debugger port within {timeout:g}s; "
-                    "is RemoteDebuggerOnStartup = True in ppsspp.ini?"
-                )
-            time.sleep(0.1)
+        return _wait_for_port(self._exit_reason, self._ports, timeout)
+
+    def _exit_reason(self) -> str | None:
+        assert self._proc is not None
+        code = self._proc.poll()
+        return None if code is None else f"PPSSPP exited with code {code}"
+
+    def _ports(self) -> list[int]:
+        assert self._proc is not None
+        try:
+            proc = psutil.Process(self._proc.pid)
+            return sorted(set().union(*map(_listening, [proc, *proc.children(True)])))
+        except psutil.NoSuchProcess:
+            return []
 
     def stop(self, grace: float = 3.0) -> None:
         """Terminate the emulator and its helpers, killing them after `grace` seconds."""

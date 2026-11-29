@@ -11,6 +11,7 @@ from mhfu.files import Extracted
 from mhfu.memory import Live
 from mhp_formats.fu.stage import Stage
 from ppsspp_debug import Client
+from ppsspp_debug.testing import ThreadedFake
 
 from mhfu_map_edit import testing
 from mhfu_map_edit.atlas import Atlas
@@ -92,7 +93,7 @@ def assets(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def ppsspp(stage_file: StageFile) -> Iterator[tuple[testing.Game, Client, Live]]:
+def ppsspp(stage_file: StageFile) -> Iterator[tuple[ThreadedFake, Client, Live]]:
     """A fake game with the small stage loaded, its client and live memory."""
     with testing.running_game(stage_file) as running:
         yield running

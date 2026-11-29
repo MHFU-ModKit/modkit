@@ -1,41 +1,19 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import asyncio
 import threading
 import time
 
 import pytest
 from ppsspp_debug import AsyncClient, Client, Disconnected
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 BASE = 0x1000_0000
 
 
-class Served:
-    """A FakePPSSPP on its own loop thread, so a blocking client can talk to it."""
-
-    def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP()
-        self.run(self.fake.__aenter__())
-
-    def run(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
-
-    def close(self) -> None:
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-        self.loop.close()
-
-
 @pytest.fixture
 def served():
-    instance = Served()
-    yield instance
-    instance.close()
+    with ThreadedFake() as instance:
+        yield instance
 
 
 def test_round_trip(served):

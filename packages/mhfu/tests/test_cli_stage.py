@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import asyncio
 import struct
-import threading
 from collections.abc import Iterator
 
 import pytest
@@ -11,7 +9,7 @@ from mhfu.cli import main
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import LOAD, bare_overlay, overlay_image, run_command, write_game
 from modkit_testing import mips as asm
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 HEAP = addresses.USER_RAM + 0x10_0000
 SPOTS = addresses.USER_RAM + 0x20_0000
@@ -19,40 +17,14 @@ SPAWNS = addresses.USER_RAM + 0x30_0000
 POPO = addresses.USER_RAM + 0x40_0000
 
 
-class Game:
-    """A FakePPSSPP over the user partition on its own loop thread, for the blocking client."""
-
-    def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP(
-            base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM
-        )
-        self.run(self.fake.__aenter__())
-
-    def run(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
-
-    def put(self, address: int, data: bytes) -> None:
-        offset = address - addresses.USER_RAM
-        self.fake.memory[offset : offset + len(data)] = data
-
-    def close(self) -> None:
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-        self.loop.close()
-
-
 def u32(value: int) -> bytes:
     return struct.pack("<I", value)
 
 
 @pytest.fixture
-def live(monkeypatch) -> Iterator[Game]:
+def live(monkeypatch) -> Iterator[ThreadedFake]:
     monkeypatch.delenv("MHFU_DATA", raising=False)
-    game = Game()
+    game = ThreadedFake(base=addresses.USER_RAM, size=addresses.USER_RAM_END - addresses.USER_RAM)
     game.put(addresses.MAP_MANAGER_PTR, u32(HEAP))
     game.put(HEAP + addresses.MAP_MANAGER.ROW, u32(11))
     game.put(HEAP + addresses.MAP_MANAGER.STAGE, struct.pack("<H", 98))

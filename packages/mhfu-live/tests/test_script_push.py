@@ -2,10 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Pushing an assembled AI script into a (fake) running game."""
 
-import asyncio
 import struct
-import threading
-import time
 from dataclasses import replace
 
 import mhfu_ai_script as script
@@ -35,7 +32,7 @@ from mhfu_ai_script.testing import (
 from mhfu_live import Session, script_push
 from mhfu_live import script as live_script
 from mhfu_live.script import ScriptState
-from ppsspp_debug.testing import FakePPSSPP
+from ppsspp_debug.testing import ThreadedFake
 
 STICK = container(*sample_program(), 0, origin=False)
 FULL = container(*sample_program(), LOAD_ADDRESS)
@@ -667,55 +664,9 @@ def test_restore_refuses_the_other_rows_container():
 # ---- the fake PPSSPP
 
 
-class Emu:
-    """A FakePPSSPP over FAKE_BASE up, on its own loop thread, for the blocking client."""
-
-    def __init__(self, size=FAKE_SIZE):
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.fake = FakePPSSPP(base=FAKE_BASE, size=size)
-        self.run(self.fake.__aenter__())
-        self.conditions = []
-
-    def run(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
-
-    def put(self, address, data):
-        self.fake.memory[address - FAKE_BASE : address - FAKE_BASE + len(data)] = data
-
-    def get(self, address, size):
-        return bytes(self.fake.memory[address - FAKE_BASE : address - FAKE_BASE + size])
-
-    def tick(self):
-        """Trip SCRIPT_TICK as soon as the code arms it."""
-
-        def trip():
-            until = time.monotonic() + 5
-            while time.monotonic() < until:
-                if (armed := self.fake.breakpoints.get(addresses.SCRIPT_TICK)) is not None:
-                    self.conditions.append(armed["condition"])
-                    self.run(self.fake.execute(addresses.SCRIPT_TICK))
-                    return
-                time.sleep(0.005)
-
-        thread = threading.Thread(target=trip, daemon=True)
-        thread.start()
-        return thread
-
-    def events(self):
-        return [message["event"] for message in self.fake.received]
-
-    def close(self):
-        self.run(self.fake.__aexit__(None, None, None))
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-        self.loop.close()
-
-
 @pytest.fixture
 def emu():
-    emulator = Emu()
+    emulator = ThreadedFake(base=FAKE_BASE, size=FAKE_SIZE)
     yield emulator
     emulator.close()
 
@@ -738,11 +689,13 @@ def test_push_status_restore(emu):
         assert before.mapped and before.container is None and not before.foreign
         assert before.rows == {} and [monster.pushed for monster in before.monsters] == [False] * 3
 
-        ticking = emu.tick()
+        ticking = emu.trip(addresses.SCRIPT_TICK)
         pushed = script_push.push(push_session, ir_program, img)
         ticking.join()
         assert pushed.mismatched == [] and "stopped at SCRIPT_TICK" in pushed.where
-        assert emu.conditions == [f"a0 == {ent(0):#x} || a0 == {ent(1):#x}"]
+        assert [armed["condition"] for armed in emu.tripped] == [
+            f"a0 == {ent(0):#x} || a0 == {ent(1):#x}"
+        ]
         assert not emu.fake.breakpoints and not emu.fake.stepping
         assert emu.get(PUSH_ADDRESS, len(FULL)) == FULL
         assert live_script.read(push_session.mem, ent(0)).header == LOAD_ADDRESS + HEADER_OFFSET
@@ -760,7 +713,7 @@ def test_push_status_restore(emu):
         ]
         assert now.monsters[0].pc == LOAD_ADDRESS + 8  # context 0x20 resumes at pcs[1]
 
-        ticking = emu.tick()
+        ticking = emu.trip(addresses.SCRIPT_TICK)
         done = script_push.restore(push_session, ROW)
         ticking.join()
         assert done.mismatched == [] and not emu.fake.stepping and not emu.fake.breakpoints
@@ -810,7 +763,7 @@ def test_push_without_a_monster_stops_nowhere(emu):
 def test_push_refuses_outside_a_quest(emu):
     ir_program, img = sample_program()
     with play(emu, [state(0)], words=[0] * 17) as push_session:
-        ticking = emu.tick()
+        ticking = emu.trip(addresses.SCRIPT_TICK)
         with pytest.raises(Refused, match="none of row 5's header words"):
             script_push.push(push_session, ir_program, img, timeout=0.5)
         ticking.join()
@@ -830,7 +783,7 @@ def test_push_refuses_a_stale_plan(emu, monkeypatch):
             return built
 
         monkeypatch.setattr(script_push, "plan", stale)
-        ticking = emu.tick()
+        ticking = emu.trip(addresses.SCRIPT_TICK)
         with pytest.raises(Refused, match="row 5 headers"):
             script_push.push(push_session, ir_program, img)
         ticking.join()
@@ -838,7 +791,7 @@ def test_push_refuses_a_stale_plan(emu, monkeypatch):
 
 
 def test_push_needs_the_64_mb_mode():
-    short = Emu(size=PUSH_ADDRESS - FAKE_BASE)
+    short = ThreadedFake(base=FAKE_BASE, size=PUSH_ADDRESS - FAKE_BASE)
     try:
         ir_program, img = sample_program()
         with play(short, [state(0)]) as push_session:
