@@ -71,8 +71,8 @@ def _layout(
 def run_slots(args: argparse.Namespace) -> int:
     port_manifest = _resolve(args)
     game_data = data.from_arguments(args)
-    host = slots.anim_of(game_data.fu.read(monster_pac(args.host)))
-    drivers = slots.driven(Moveset(game_data.fu.species_overlay(args.host)))
+    host = slots.anim_of(game_data.mhfu.read(monster_pac(args.host)))
+    drivers = slots.driven(Moveset(game_data.mhfu.species_overlay(args.host)))
     port = slots.anim_of(args.port.read_bytes()) if args.port else None
     donor = motion.moveset(game_data.p3rd.read(args.donor)) if args.donor is not None else None
     placed = _layout(port_manifest, donor, host, args.host) if donor is not None else None
@@ -126,8 +126,8 @@ def run_labels(args: argparse.Namespace) -> int:
             raise ValueError(f"two builds named {path.stem}")
         builds[path.stem] = slots.anim_of(path.read_bytes())
     donor = motion.moveset(game_data.p3rd.read(args.donor))
-    host = slots.anim_of(game_data.fu.read(monster_pac(args.host)))
-    drivers = slots.driven(Moveset(game_data.fu.species_overlay(args.host)))
+    host = slots.anim_of(game_data.mhfu.read(monster_pac(args.host)))
+    drivers = slots.driven(Moveset(game_data.mhfu.species_overlay(args.host)))
     rows = slots.verdicts(
         labels, builds, donor, _layout(port_manifest, donor, host, args.host), drivers
     )

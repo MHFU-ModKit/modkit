@@ -244,7 +244,7 @@ def test_lift():
 
 
 def _host(data: Data) -> fu.Anim:
-    return fu.Anim.from_bytes(Pac.from_bytes(data.fu.read(6185)).entries[3])
+    return fu.Anim.from_bytes(Pac.from_bytes(data.mhfu.read(6185)).entries[3])
 
 
 @pytest.mark.parametrize(

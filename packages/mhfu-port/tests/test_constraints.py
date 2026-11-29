@@ -111,7 +111,7 @@ def test_check():
 def test_big_monsters(data):
     """Every big monster of the game, the Tigrex included, keeps every rule."""
     for file_id in [*BIG_MONSTERS, monster_pac(75)]:
-        entries = Pac.from_bytes(data.fu.read(file_id)).entries
+        entries = Pac.from_bytes(data.mhfu.read(file_id)).entries
         model = pmo.Pmo.from_bytes(entries[MODEL])
         skeleton = Skeleton.from_bytes(entries[SKELETON])
         anim = fu.Anim.from_bytes(entries[ANIMATION])

@@ -325,7 +325,9 @@ def _pick_appendage(
     live = [bone for bone in range(ceiling) if bone not in taken]
     if not live:
         return set()
-    best = _appendage(parents, kids, pick(live, key=lambda i: bind[i][2]), limit, taken, ceiling)
+    best = _appendage(
+        parents, kids, pick(live, key=lambda bone: bind[bone][2]), limit, taken, ceiling
+    )
     if len(best) >= 2:
         return best
     whole = (_subtree(kids, bone) for bone in range(1, ceiling) if parents[bone] >= 0)
@@ -336,4 +338,4 @@ def _pick_appendage(
     ]
     if not cands:
         return best
-    return pick(cands, key=lambda st: pick(bind[bone][2] for bone in st))
+    return pick(cands, key=lambda subtree: pick(bind[bone][2] for bone in subtree))

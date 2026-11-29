@@ -68,11 +68,11 @@ class MeshGroup:
     normals: fk.Floats | None = None
 
     @property
-    def n_vertices(self) -> int:
+    def vertex_count(self) -> int:
         return len(self.positions)
 
     @property
-    def n_faces(self) -> int:
+    def face_count(self) -> int:
         return len(self.triangles)
 
 
@@ -129,7 +129,7 @@ class Model:
         self.rig = fk.Rig.from_skeleton(skeleton)
         self.groups = groups
         self.textures = textures
-        self.clips = sorted(clips, key=lambda c: c.slot)
+        self.clips = sorted(clips, key=lambda clip: clip.slot)
         self.anim = anim
         """The MHFU animation pack the clips come from, which `motion.put` writes back into;
         None for a donor."""
@@ -285,8 +285,8 @@ class Model:
     # geometry
 
     @property
-    def n_vertices(self) -> int:
-        return sum(group.n_vertices for group in self.groups)
+    def vertex_count(self) -> int:
+        return sum(group.vertex_count for group in self.groups)
 
     @property
     def merged(self) -> fk.Skin:
@@ -306,7 +306,7 @@ class Model:
                     for joints, weights in zip(group.skin.joints, group.skin.weights, strict=True)
                 ]
                 self._ranges.append((start, len(positions)))
-            self._merged = fk.Skin(positions, influences, self.rig.n)
+            self._merged = fk.Skin(positions, influences, self.rig.joint_count)
         return self._merged
 
     def group_range(self, index: int) -> tuple[int, int]:
@@ -315,7 +315,7 @@ class Model:
 
     def __repr__(self) -> str:
         return (
-            f"<{type(self).__name__} {self.name!r} {self.game}: {self.rig.n} bones, "
+            f"<{type(self).__name__} {self.name!r} {self.game}: {self.rig.joint_count} bones, "
             f"{len(self.groups)} groups, {len(self.clips)} clips>"
         )
 

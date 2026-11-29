@@ -166,7 +166,7 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Charge | None, list[Find
     except ValueError as error:
         return None, [Finding("error", "P3_CHARGE_DONOR", str(error), None, "charge")]
     species = port_manifest.port.host_species
-    hosts = fatigue.host_reactions(data.fu, species)
+    hosts = fatigue.host_reactions(data.mhfu, species)
     found: list[Finding] = []
     if not hosts:
         text = (

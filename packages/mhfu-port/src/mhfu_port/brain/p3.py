@@ -8,7 +8,7 @@ routines decoded, encoded back to the game's bytes and written as text.
 
     extracted = Extracted.find(env="MHP3RD_DATA")
     brain = p3.lift(extracted, 23)           # Brute Tigrex: its lists and routines
-    routine = brain.routines["call_12"]      # name, va, body (a tree), problems
+    routine = brain.routines["call_12"]      # name, address, body (a tree), problems
     p3.encode(routine)                       # its bytes, as the game has them
     p3.render(brain)                         # the text lines
     p3.check(extracted).ok                   # every id and slot lifts and encodes back
@@ -100,7 +100,7 @@ class Problem:
 
 @dataclass
 class Insn:
-    op: P3Op
+    opcode: P3Op
     args: dict[str, int]
     pc: int | None = None
     """The address it was decoded at; None for a new one."""
@@ -111,7 +111,7 @@ class Leave:
     """A marker of an enclosing block met inside a block of another opcode: the repeat's
     break inside an if, which leaves the loop."""
 
-    op: P3Op
+    opcode: P3Op
     sub: int
     value: int | None = None
     pc: int | None = None
@@ -130,7 +130,7 @@ class Arm:
 
 @dataclass
 class Block:
-    op: P3Op
+    opcode: P3Op
     args: dict[str, int]
     """The opener's operands."""
     head: list[Node]
@@ -148,7 +148,7 @@ Located = Insn | Block | Leave | Arm
 @dataclass
 class Routine:
     name: str
-    va: int
+    address: int
     body: list[Node]
     problems: list[Problem] = field(default_factory=list)
 
@@ -156,7 +156,7 @@ class Routine:
     def ends(self) -> bool:
         """Whether it stops at an end instruction, as opposed to running into the next item."""
         last = self.body[-1] if self.body else None
-        return isinstance(last, Insn) and last.op.code in ENDS
+        return isinstance(last, Insn) and last.opcode.code in ENDS
 
     @property
     def instructions(self) -> int:
@@ -167,7 +167,7 @@ class Routine:
 class List:
     index: int
     """The list's number: LISTS[index] names it."""
-    va: int
+    address: int
     entries: list[str | None]
     """A routine's name per slot, None for an empty one. The zero words that end the list in the
     data (a terminator, or padding to the next item) are not slots."""
@@ -254,7 +254,7 @@ def decode(code: bytes, address: int = 0, name: str = "") -> Routine:
                 (
                     index
                     for index in reversed(range(len(frames)))
-                    if frames[index][0].op is operation
+                    if frames[index][0].opcode is operation
                 ),
                 None,
             )
@@ -294,11 +294,11 @@ def _own(node: Node) -> bytes:
     """The bytes of the instruction, opener or marker itself: not what is inside a block."""
     match node:
         case Insn():
-            return bytes([node.op.code]) + _operands(node.op, node.args)
+            return bytes([node.opcode.code]) + _operands(node.opcode, node.args)
         case Block():
-            return bytes([node.op.code, OPEN]) + _operands(node.op, node.args)
+            return bytes([node.opcode.code, OPEN]) + _operands(node.opcode, node.args)
         case Leave():
-            return _marker(node.op, node.sub, node.value)
+            return _marker(node.opcode, node.sub, node.value)
 
 
 def encode_nodes(nodes: Iterable[Node]) -> bytes:
@@ -308,8 +308,8 @@ def encode_nodes(nodes: Iterable[Node]) -> bytes:
         if isinstance(node, Block):
             out += encode_nodes(node.head)
             for arm in node.arms:
-                out += _marker(node.op, arm.sub, arm.value) + encode_nodes(arm.body)
-            out += _marker(node.op, CLOSE, None)
+                out += _marker(node.opcode, arm.sub, arm.value) + encode_nodes(arm.body)
+            out += _marker(node.opcode, CLOSE, None)
     return bytes(out)
 
 
@@ -431,12 +431,14 @@ def render(brain: Brain, routine: str | None = None, raw: bool = False) -> list[
         for found in brain.lists:
             if found is not None:
                 count = sum(entry is not None for entry in found.entries)
-                out.append(f"; list {found.index} {LISTS[found.index]} 0x{found.va:08X} ({count})")
+                out.append(
+                    f"; list {found.index} {LISTS[found.index]} 0x{found.address:08X} ({count})"
+                )
     for shown in brain.routines.values() if routine is None else [brain.routines[routine]]:
         out += (
-            ["", f"; {shown.name} 0x{shown.va:08X}"]
+            ["", f"; {shown.name} 0x{shown.address:08X}"]
             if out
-            else [f"; {shown.name} 0x{shown.va:08X}"]
+            else [f"; {shown.name} 0x{shown.address:08X}"]
         )
         _lines(brain, shown.body, 0, raw, out)
         out += [f"; {problem}" for problem in shown.problems]
@@ -456,21 +458,24 @@ def _lines(brain: Brain, nodes: list[Node], depth: int, raw: bool, out: list[str
                 put(
                     depth,
                     arm.pc,
-                    _marker(node.op, arm.sub, arm.value),
-                    _marker_text(node.op, arm.sub, arm.value),
+                    _marker(node.opcode, arm.sub, arm.value),
+                    _marker_text(node.opcode, arm.sub, arm.value),
                 )
                 _lines(brain, arm.body, depth + 1, raw, out)
             put(
-                depth, node.close, _marker(node.op, CLOSE, None), _marker_text(node.op, CLOSE, None)
+                depth,
+                node.close,
+                _marker(node.opcode, CLOSE, None),
+                _marker_text(node.opcode, CLOSE, None),
             )
 
 
 def _text(brain: Brain, node: Node) -> str:
     """A line's words: the mnemonic and its operands, and the routine a call or goto enters."""
     if isinstance(node, Leave):
-        return _marker_text(node.op, node.sub, node.value)
-    text = node.op.name + "".join(f" {name}={value}" for name, value in node.args.items())
-    if (entered := node.op.entry(node.args)) is not None:
+        return _marker_text(node.opcode, node.sub, node.value)
+    text = node.opcode.name + "".join(f" {name}={value}" for name, value in node.args.items())
+    if (entered := node.opcode.entry(node.args)) is not None:
         text += f"  ; {brain.entry(*entered) or '?'}"
     return text
 
@@ -528,8 +533,8 @@ class Report:
 def _padding(region: Region, routine: Routine, data: bytes) -> int:
     """Bytes after the routine's end that the next item does not account for: anything but
     fewer than a word of zeros."""
-    end = routine.va + len(data)
-    gap = region.limit(routine.va) - end
+    end = routine.address + len(data)
+    gap = region.limit(routine.address) - end
     return gap if gap >= 4 or any(region.overlay.read(end, gap)) else 0
 
 

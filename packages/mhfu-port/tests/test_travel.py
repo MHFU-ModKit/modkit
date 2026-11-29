@@ -231,7 +231,7 @@ def test_port_carries_its_turns_exactly(data, monkeypatch, name, between):
     joints = fk.part_joints([bone.stream for bone in skeleton.bones])[part]
     streams = range(2 * part, 2 * part + 2)
     swapped = travel._each(
-        raw, streams, lambda c: travel._carried(c, joints.index(0), joints.index(root))
+        raw, streams, lambda clip: travel._carried(clip, joints.index(0), joints.index(root))
     )
     carried = travel.carry(raw, skeleton)
     turns = travel.turns(carried, skeleton)

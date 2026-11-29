@@ -135,14 +135,14 @@ def test_commands():
 
 
 def test_driven(data):
-    driven = slots.driven(Moveset(data.fu.species_overlay(TIGREX)))
+    driven = slots.driven(Moveset(data.mhfu.species_overlay(TIGREX)))
     assert driven[24] == ((0, 8),) and driven[25] == (
         (0, 9),
     )  # one handler, told apart by its case
 
 
 def test_cli(data, tmp_path, capsys):
-    host = Pac.from_bytes(data.fu.read(monster_pac(TIGREX)))
+    host = Pac.from_bytes(data.mhfu.read(monster_pac(TIGREX)))
     donor = motion.moveset(data.p3rd.read(BRUTE_MOVESET))
     anim = next(index for index, entry in enumerate(host.entries) if fu.Anim.sniff(entry))
     streams = fu.Anim.from_bytes(host.entries[anim]).streams
@@ -153,7 +153,7 @@ def test_cli(data, tmp_path, capsys):
     host.entries[anim] = build(donor, used, len(streams[0])).to_bytes()
     port = tmp_path / "port.bin"
     port.write_bytes(host.to_bytes())
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     common = ["--host", str(TIGREX), "--donor", str(BRUTE_MOVESET), *games]
 
     out = tmp_path / "slots.csv"

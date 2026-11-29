@@ -105,7 +105,7 @@ def donor(model: bytes, geometry: bytes | None = None) -> p3rd.Pmo:
         p3rd.Pmo.from_bytes(entry, geometry if p3rd.Pmo.needs_geometry(entry) else None)
         for entry in pmos
     ]
-    return max(read, key=lambda m: len(m.meshes))
+    return max(read, key=lambda model_pmo: len(model_pmo.meshes))
 
 
 def parts(model: p3rd.Pmo) -> list[Part]:

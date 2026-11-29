@@ -8,8 +8,7 @@ from mhfu_port import mesh, skin
 from mhfu_port.data import Data
 from mhfu_port.mesh import Part, Skinned
 from mhfu_port.rig import Tip
-from mhp_formats import p3rd
-from mhp_formats import pmo as fu
+from mhp_formats import p3rd, pmo
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Block, BoneSlot, Group, Material
 from mhp_formats.psp.ge import Command, Opcode, Prim
@@ -143,7 +142,7 @@ def test_build():
     parts = mesh.parts(_donor())
     joint_of = {4: 1, 7: 2, 9: 3}
     built = mesh.build(skin.source(parts, joint_of), SCALE, tip=None)
-    back = fu.Pmo.from_bytes(built.to_bytes())
+    back = pmo.Pmo.from_bytes(built.to_bytes())
     assert back == built and back.clip == max(SCALE) and back.scale == SCALE
     assert [material.texture for material in back.materials] == [2, 6]
     assert {(material.color, material.shadow) for material in back.materials} == {
@@ -223,7 +222,7 @@ def test_cut_parts():
 
 
 def test_build_tip():
-    built = fu.Pmo.from_bytes(mesh.build(_tail(), SCALE, tip=TIP).to_bytes())
+    built = pmo.Pmo.from_bytes(mesh.build(_tail(), SCALE, tip=TIP).to_bytes())
     body, tip = built.meshes
     assert len(body.groups) == 1 and body.materials == [0]
     assert tip.materials == [1, 2, 3] and [group.material for group in tip.groups] == [2, 1, 0]
@@ -280,7 +279,7 @@ def test_game(data: Data, name: str):
     built = mesh.build(
         skin.source(parts, {bone: bone for bone in bones}), donor.scale, tip=None
     ).to_bytes()
-    back = fu.Pmo.from_bytes(built)
+    back = pmo.Pmo.from_bytes(built)
     assert [back.positions(group_index) for group_index in range(groups)] == [
         part.positions for part in parts
     ]

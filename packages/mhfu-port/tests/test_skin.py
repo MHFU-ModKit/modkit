@@ -4,7 +4,7 @@ import pytest
 from mhfu_port import mesh, skin
 from mhfu_port.data import Data
 from mhfu_port.mesh import Part, Skinned
-from mhp_formats import pmo as fu
+from mhp_formats import pmo
 from mhp_formats.pac import Pac
 
 # a spine along x (joints 0-3) and a limb up y (joints 4-5), forking at the root
@@ -45,13 +45,13 @@ def test_auto():
     assert [joint for joint, _ in out.influences[0]] == [2, 1, 3]
     assert out.influences[0][0][1] > out.influences[0][1][1] == out.influences[0][2][1]
     assert sum(weight for _, weight in out.influences[0]) == pytest.approx(1.0)
-    (out,) = skin.auto([_part([(150.0, 5.0, 0.0)])], BIND, PARENTS, exclude={2}, nb=1)
+    (out,) = skin.auto([_part([(150.0, 5.0, 0.0)])], BIND, PARENTS, exclude={2}, blend_count=1)
     assert out.influences == [[(1, 1.0)]]
 
 
 def test_auto_region():
     limb = (0.0, 150.0, 0.0)
-    (alone,) = skin.auto([_part([limb])], BIND, PARENTS, nb=1)
+    (alone,) = skin.auto([_part([limb])], BIND, PARENTS, blend_count=1)
     assert alone.influences == [[(5, 1.0)]]
     spine = [(250.0, 1.0, 0.0), (260.0, 1.0, 0.0), (270.0, 1.0, 0.0)]
     (locked,) = skin.auto([_part([*spine, limb])], BIND, PARENTS)
@@ -69,7 +69,7 @@ def test_weld():
     assert skin.weld(one, BIND) == 0
 
 
-def _host() -> fu.Pmo:
+def _host() -> pmo.Pmo:
     quad = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 0.0, 100.0), (100.0, 0.0, 100.0)]
     part = Part(quad, [], [(0.0, 0.0)] * 4, [], [(0, 1, 2), (2, 1, 3)], [], 0)
     return mesh.build(
@@ -101,7 +101,7 @@ def test_transfer_flat():
 def test_game(data: Data, model: int):
     donor = mesh.donor(data.p3rd.read(model), data.p3rd.read(model + 1))
     parts = mesh.parts(donor)
-    host = fu.Pmo.from_bytes(Pac.from_bytes(data.fu.read(6185)).entries[1])
+    host = pmo.Pmo.from_bytes(Pac.from_bytes(data.mhfu.read(6185)).entries[1])
     moved = skin.transfer(parts, host, [])
     assert all(len(mesh.palette(part)) <= mesh.PALETTE for part in moved)
     assert all(

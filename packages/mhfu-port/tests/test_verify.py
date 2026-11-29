@@ -179,28 +179,28 @@ def test_commands(tmp_path, capsys):
 
 
 def test_host(data):
-    ported = verify.Port(data.fu.read(monster_pac(TIGREX)))
+    ported = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     assert all(check.ok for check in verify.audit(ported, host=ported))
     assert verify.tear(ported) is None
 
 
 def test_tip_check(data, tmp_path, capsys):
-    host = verify.Port(data.fu.read(monster_pac(TIGREX)))
+    host = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     assert verify.tip_check(host, host).detail == "chain 45 46 47, carriers 43 43 44"
-    one = verify.Port(data.fu.read(monster_pac(TIGREX)))
+    one = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     del one.model.meshes[1:]
     assert verify.tip_check(one, host).detail.startswith("one mesh record")
-    adopted = verify.Port(data.fu.read(monster_pac(TIGREX)))
+    adopted = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     adopted.skeleton.bones[45].parent = 1
     assert verify.tip_check(adopted, host).detail == "no tip chain at params[1]"
-    swapped = verify.Port(data.fu.read(monster_pac(TIGREX)))
+    swapped = verify.Port(data.mhfu.read(monster_pac(TIGREX)))
     swapped.model.meshes[1].groups[0] = swapped.model.meshes[0].groups[0]
     assert "ride joints off the tip" in verify.tip_check(swapped, host).detail
     assert verify.tip_check(port(rest()), port(rest())).ok
     bare = tmp_path / "bare.bin"
     bare.write_bytes(pac(rest()))
     assert main(["verify", str(bare)]) == 0
-    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.fu.root)]) == 1
+    assert main(["verify", str(bare), "--host", str(TIGREX), "--data", str(data.mhfu.root)]) == 1
     assert "FAIL  the host's dropped tail" in capsys.readouterr().out
 
 
@@ -210,5 +210,5 @@ def test_ports(data, tmp_path, name):
     port_manifest = manifest.load(PORTS / f"{name}.toml")
     pac = tmp_path / "port.bin"
     pac.write_bytes(build.build(port_manifest, data).pac)
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["verify", str(pac), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0

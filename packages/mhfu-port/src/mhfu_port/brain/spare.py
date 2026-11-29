@@ -81,7 +81,7 @@ class Row(NamedTuple):
     shape: Literal["sphere", "capsule"]
     radius: float
     offset: list[float]
-    to: list[float] | None
+    far: list[float] | None
 
 
 class Spares:
@@ -96,7 +96,7 @@ class Spares:
         bind: Floats,
         scale: float = POWER_SCALE,
     ) -> None:
-        self.m, self.hits, self.table = port_manifest, hits, table
+        self.manifest, self.hits, self.table = port_manifest, hits, table
         self.joint_of, self.bind, self.scale = joint_of, bind, scale
         self._ids: list[int] = []
         self._sets: dict[int, int] = {}
@@ -173,8 +173,8 @@ class Spares:
             self._shared[donor.volumes] = host_set
             del self._sets[host_set]
             label = f"donor {record}"
-            self.m.hitboxes += [
-                Hitbox(row.joint, row.radius, host_set, row.shape, row.offset, row.to, 0, label)
+            self.manifest.hitboxes += [
+                Hitbox(row.joint, row.radius, host_set, row.shape, row.offset, row.far, 0, label)
                 for row in rows
             ]
         fam = family(donor)
@@ -183,7 +183,7 @@ class Spares:
         power = 0 if fam == "roar" else max(1, min(255, round(donor.power * self.scale)))
         active = max(1, min(MAX_ACTIVE, donor.length))
         attack = Attack(set_index, power, None, host_set, HOST_KIND[fam], active, f"donor {record}")
-        self.m.attacks.append(attack)
+        self.manifest.attacks.append(attack)
         return Spare(set_index, host_set, fam, len(rows), attack, tuple(row.joint for row in rows))
 
     def _rank(self, attack_index: int, fam: Family) -> tuple[bool, bool, bool, bool, int]:
@@ -212,11 +212,11 @@ class Spares:
             target_offset = None
             second_joint = self.joint_of.get(volume.bone2)
             if volume.shape == "capsule":
-                target_offset = [float(x) for x in volume.to]
+                target_offset = [float(x) for x in volume.far]
             elif volume.shape == "capsule2" and second_joint is not None:
                 target_offset = [
                     float(x)
-                    for x in self.bind[second_joint] + np.asarray(volume.to) - self.bind[joint]
+                    for x in self.bind[second_joint] + np.asarray(volume.far) - self.bind[joint]
                 ]
             out.append(
                 Row(

@@ -140,7 +140,8 @@ class Build:
     skip_bones: list[int] | None = None
     """Overrides the donor species' skipped bones."""
     drop_joints: list[int] | None = None
-    nb: int = 3
+    blend_count: int = field(default=3, metadata=_toml("nb"))
+    """Joints a guessed skin blends per vertex."""
 
 
 @dataclass
@@ -336,7 +337,7 @@ class Hurtbox:
     """A volume where the port is hit, on the rig the port ships.
 
     `part` is the damage accumulator it feeds, `hitzone_row` the grid row the hit is scaled by;
-    `offset` and `to` (a capsule's far end) are bone-relative. `flags` ships verbatim.
+    `offset` and `far` (a capsule's far end, key `to`) are bone-relative. `flags` ships verbatim.
     """
 
     bone: int
@@ -345,7 +346,7 @@ class Hurtbox:
     hitzone_row: int | None = None
     shape: Shape = "sphere"
     offset: list[float] | None = None
-    to: list[float] | None = None
+    far: list[float] | None = field(default=None, metadata=_toml("to"))
     flags: int = 0
     label: str = ""
 
@@ -393,7 +394,7 @@ class Hitbox:
     set: int
     shape: Shape = "sphere"
     offset: list[float] | None = None
-    to: list[float] | None = None
+    far: list[float] | None = field(default=None, metadata=_toml("to"))
     flags: int = 0
     label: str = ""
 
@@ -1006,7 +1007,7 @@ def _validate(port_manifest: Manifest) -> None:
             f"hitzone_row {hurtbox.hitzone_row} is not a row",
         )
         _vec3(hurtbox.offset, where + ".offset")
-        _vec3(hurtbox.to, where + ".to")
+        _vec3(hurtbox.far, where + ".to")
     for index, zone in enumerate(port_manifest.hitzones):
         where = f"hitzone[{index}]"
         _need(len(zone.rows) == len(ROWS), where, f"needs {len(ROWS)} rows")
@@ -1024,7 +1025,7 @@ def _validate(port_manifest: Manifest) -> None:
     for index, hitbox in enumerate(port_manifest.hitboxes):
         _need(hitbox.set >= 0, f"hitbox[{index}]", "set is 0 or more")
         _vec3(hitbox.offset, f"hitbox[{index}].offset")
-        _vec3(hitbox.to, f"hitbox[{index}].to")
+        _vec3(hitbox.far, f"hitbox[{index}].to")
     ids: set[int] = set()
     for index, attack in enumerate(port_manifest.attacks):
         where = f"attack[{index}]"

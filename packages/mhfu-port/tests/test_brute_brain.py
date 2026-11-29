@@ -35,8 +35,10 @@ def test_moves_with_no_host_pair_are_derived():
 def spliced(data):
     port_manifest, derived = own.expand(manifest.load(PORT), data)
     assert port_manifest.brain is not None
-    host = build.lift_row(data.fu, port_manifest.port.host_species, port_manifest.port.host_species)
-    survey = script_vars.survey(host, data.fu.species_overlay(port_manifest.port.host_species))
+    host = build.lift_row(
+        data.mhfu, port_manifest.port.host_species, port_manifest.port.host_species
+    )
+    survey = script_vars.survey(host, data.mhfu.species_overlay(port_manifest.port.host_species))
     donor = p3.lift(data.p3rd, port_manifest.brain.donor, port_manifest.brain.slot)
     splice_result = splice.splice(
         donor,
@@ -55,7 +57,7 @@ def spliced(data):
 def test_pins_land(data):
     port_manifest = manifest.load(PORT)
     donor = motion.moveset(data.p3rd.read(port_manifest.source.anim))
-    host = slots.anim_of(data.fu.read(port_manifest.port.host_frame))
+    host = slots.anim_of(data.mhfu.read(port_manifest.port.host_frame))
     got = layout.for_manifest(port_manifest, donor, host)
     pinned = [clip for clip in port_manifest.clips.values() if clip.slot is not None]
     assert pinned and got.unplaced == ()
@@ -106,7 +108,7 @@ def test_brain_enters_own_moves_and_reads_tired_from_gauge_a(data):
     own_enters = {
         node.args["sub"]
         for node in insns
-        if node.op.name == "enter" and node.args["main"] == addresses.OWN_MOVE_MAIN
+        if node.opcode.name == "enter" and node.args["main"] == addresses.OWN_MOVE_MAIN
     }
     assert own_enters == set(splice_result.slots.values())
     tests = [
@@ -115,7 +117,7 @@ def test_brain_enters_own_moves_and_reads_tired_from_gauge_a(data):
         for node in ir.walk(routine.body)
         if isinstance(node, ir.Block)
     ]
-    assert any(node.op.name == "if_gauge_a_low" for node in tests)
+    assert any(node.opcode.name == "if_gauge_a_low" for node in tests)
 
 
 def test_brain_keeps_its_call_history_in_the_first_free_variable(data):

@@ -18,8 +18,8 @@ tried, that spawns the most attacks and plays the fewest clips.
 
 A walk can also carry entity cells from one AI frame to the next (`track`, read off the stores it
 meets, a counter or a gauge a handler keeps), start them at known values (`facts`), and answer the
-float tests of the monster's HP ratio against a constant (`hp`); `Walk.settle` runs a pair so and
-returns the cells where it ends.
+float tests of the monster's HP ratio against a constant (`health`); `Walk.settle` runs a pair so
+and returns the cells where it ends.
 
 It keeps a `p3motion.Motion` too, the cells a handler moves the monster by (position, velocity,
 acceleration, the floor), which the float loads, stores and helpers of the code act on, so the
@@ -52,8 +52,7 @@ from mhfu.mips import Code, Register
 from mhfu.overlay import Overlay
 from rabbitizer import InstrId, Instruction
 
-from . import motion, p3motion
-from . import p3moveset as p3
+from . import motion, p3motion, p3moveset
 from .brain.p3 import Species
 from .brain.splice import GLOBAL_540
 from .p3motion import Lunge, Motion, Pose, Spread
@@ -89,7 +88,7 @@ COMPARES = {
     InstrId.cpu_c_le_s: lambda left, right: left <= right,
     InstrId.cpu_c_eq_s: lambda left, right: left == right,
 }
-"""The float compares `Walk.hp` answers, as the test of their two operands."""
+"""The float compares `Walk.health` answers, as the test of their two operands."""
 SCAN = 16
 """Instructions back from a float compare the constant it tests is searched for."""
 HOOK = 0x90
@@ -151,13 +150,13 @@ FLAG_OUTLIVES, FLAG_REFRESH, FLAG_OPENS, FLAG_JOINS = 1, 2, 8, 16
 opens a hit group; it joins one (a hit lands once between the nodes of a group)."""
 
 WATCH = {
-    **dict.fromkeys(p3.PLAYERS, "play"),
-    **{address: f"record:{address:x}" for address in p3.RECORDS},
-    **dict.fromkeys(p3.REACTIONS, "react"),
-    **dict.fromkeys(p3.ENTER, "enter"),
-    **{address: f"end:{address:x}" for address in p3.END},
-    p3.ATTACK: "spawn",
-    p3.ATTACK0: "spawn0",
+    **dict.fromkeys(p3moveset.PLAYERS, "play"),
+    **{address: f"record:{address:x}" for address in p3moveset.RECORDS},
+    **dict.fromkeys(p3moveset.REACTIONS, "react"),
+    **dict.fromkeys(p3moveset.ENTER, "enter"),
+    **{address: f"end:{address:x}" for address in p3moveset.END},
+    p3moveset.ATTACK: "spawn",
+    p3moveset.ATTACK0: "spawn0",
     KILL: "kill",
     TURN: "turn",
     SIDE: "side",
@@ -165,7 +164,7 @@ WATCH = {
     **dict.fromkeys(MOTION, "motion"),
 }
 """What the walk records, by call target; a kind that needs its target carries it after a colon."""
-SPAWNERS = {p3.ATTACK: "spawn", p3.ATTACK0: "spawn0", KILL: "kill"}
+SPAWNERS = {p3moveset.ATTACK: "spawn", p3moveset.ATTACK0: "spawn0", KILL: "kill"}
 HANDLED = frozenset([*p3motion.TARGETS, p3motion.CURSOR, p3motion.CLIP_END, p3motion.SCALE])
 """The calls whose effect or answer the walk's motion supplies."""
 STARTERS = frozenset(["play", "record", "react"])
@@ -196,7 +195,7 @@ class Volume(NamedTuple):
     flags: int
     radius: float
     offset: tuple[float, float, float]
-    to: tuple[float, float, float]
+    far: tuple[float, float, float]
 
 
 @dataclass(frozen=True)
@@ -406,8 +405,8 @@ class _Query(NamedTuple):
 
     mode: int | None
     """The cursor gate's mode; None for the clip's end."""
-    lo: float = 0.0
-    hi: float = 0.0
+    low: float = 0.0
+    high: float = 0.0
 
 
 @dataclass
@@ -480,7 +479,7 @@ class _Run:
     """A clip started this tick."""
     cells: dict[Cell, int] = field(default_factory=dict)
     """The tracked entity cells, as the handler's stores left them."""
-    hp: float | None = None
+    health: float | None = None
     """The HP ratio the float tests of it are answered for."""
     moved: bool = False
     moving: int = 0
@@ -525,7 +524,7 @@ class Walk:
         to the next, read off the stores it meets; `facts` the values cells hold when a run starts,
         a tracked one's start or a constant; `rest` the height over the floor the monster stands
         at, which the landing tests of a jump are answered from."""
-        self.ms, self.hits, self.lengths, self.step = moveset, hits, lengths, step
+        self.moveset, self.hits, self.lengths, self.step = moveset, hits, lengths, step
         self.facts, self.rest = dict(facts or {}), rest
         stores = {
             instruction.vram: instruction.rt
@@ -582,11 +581,11 @@ class Walk:
         return cls(moveset, Hits.read(moveset.ovl, found[slot].addr), lengths, **options)
 
     def _hook_function(self) -> int | None:
-        vtable = self.ms.vtable
+        vtable = self.moveset.vtable
         if vtable is None:
             return None
-        function = self.ms.ovl.u32(vtable + HOOK)
-        return function if function in self.ms.code.text else None
+        function = self.moveset.ovl.u32(vtable + HOOK)
+        return function if function in self.moveset.code.text else None
 
     # --- the plan ---
 
@@ -598,7 +597,7 @@ class Walk:
         With a `bearing` (YAW units, the target to the left of the facing) the handler's reads of
         the target's bearing are answered, and what it stores carried from frame to frame."""
         entry_pair = (pair.main, pair.sub)
-        if pair.handler is None or self.ms.tick_entry is None:
+        if pair.handler is None or self.moveset.tick_entry is None:
             return Plan(
                 entry_pair, (), (), False, (Note("unresolved", "it has no handler of its own"),)
             )
@@ -608,7 +607,7 @@ class Walk:
             for pc in first.trail:
                 if len(runs) < MAX_RUNS:
                     runs.append(self._run(pair, {**first.vector, pc: how}, bearing=bearing))
-        best = min(runs, key=lambda r: (not r.left, -_spawns(r), len(r.done)))
+        best = min(runs, key=lambda run: (not run.left, -_spawns(run), len(run.done)))
         chain = tuple(step.clip for step in best.done)
         others: list[tuple[int, ...]] = []
         for run in runs:
@@ -658,7 +657,7 @@ class Walk:
         each leading to another pair) walk alike at every bearing sampled: they share the arms."""
         base = base if base is not None else self.plan(pair)
         whole = ((0, BUCKETS - 1),)
-        if not base.reads or pair.handler is None or self.ms.tick_entry is None:
+        if not base.reads or pair.handler is None or self.moveset.tick_entry is None:
             return (Arm(whole, base),)
         runs: dict[int, _Run] = {}
 
@@ -692,7 +691,7 @@ class Walk:
             groups.setdefault(signature_at(span[0]), []).append(span)
         planned: dict[tuple[object, ...], Arm] = {}
         for arcs in groups.values():
-            low, high = max(arcs, key=lambda a: a[1] - a[0])
+            low, high = max(arcs, key=lambda arc: arc[1] - arc[0])
             middle = (low + high) // 2
             alt = low if middle - low >= high - middle else high
             plan = self.plan(pair, _bearing_of(middle))
@@ -715,13 +714,13 @@ class Walk:
         health: float | None = None,
         bearing: int | None = None,
     ) -> _Run:
-        tick = self.ms.tick_entry
+        tick = self.moveset.tick_entry
         assert tick is not None
         run = _Run(
             dict(vector),
-            Motion(self.ms.ovl, self.rest),
+            Motion(self.moveset.ovl, self.rest),
             cells=dict(self.facts),
-            hp=health,
+            health=health,
             bearing=bearing,
         )
         if bearing is not None:
@@ -734,7 +733,9 @@ class Walk:
             run.plays, run.marks, run.events = 0, {}, []
             self._begin(run)
             facts = {
-                **known({PHASE: run.phase, p3.MAIN: dispatched[0], p3.SUB: dispatched[1]}),
+                **known(
+                    {PHASE: run.phase, p3moveset.MAIN: dispatched[0], p3moveset.SUB: dispatched[1]}
+                ),
                 **run.cells,
             }
             sites = self._walker.run(
@@ -764,7 +765,7 @@ class Walk:
 
     def _dispatched(self, pair: Pair) -> Pairs:
         """The pair the tick dispatches `pair` as: the one the species translator rewrites it to."""
-        destinations = self.ms.translator.get((pair.main, pair.sub), frozenset())
+        destinations = self.moveset.translator.get((pair.main, pair.sub), frozenset())
         return next(iter(destinations)) if len(destinations) == 1 else (pair.main, pair.sub)
 
     # --- the world the walk answers from ---
@@ -773,7 +774,7 @@ class Walk:
         def decide(pc: int, target: int | None, args: tuple[int | None, ...]) -> int | float | None:
             if target is None:
                 return self._branch(run, pc)
-            if target not in HANDLED and not self.ms.code.instruction_at(pc).doesLink():
+            if target not in HANDLED and not self.moveset.code.instruction_at(pc).doesLink():
                 return None  # a tail call: only the motion is told of those
             if target in CURSOR_GATES:
                 return self._gate(run, args)
@@ -834,7 +835,7 @@ class Walk:
                 step.yaws[step.elapsed] = step.turned
 
     def _branch(self, run: _Run, pc: int) -> int:
-        if run.hp is not None and (said := self._test_hp(pc, run.hp)) is not None:
+        if run.health is not None and (said := self._test_hp(pc, run.health)) is not None:
             return said
         if pc not in run.vector:
             run.vector[pc] = FALL
@@ -855,7 +856,7 @@ class Walk:
         """The outcome of the float-compare branch at `pc` when one operand is a constant loaded
         from the species' data and the other, the HP ratio, is `health`; None for any other
         branch."""
-        code = self.ms.code
+        code = self.moveset.code
         branch = code.instruction_at(pc)
         if branch.uniqueId not in (InstrId.cpu_bc1t, InstrId.cpu_bc1f):
             return None
@@ -907,9 +908,9 @@ class Walk:
         if question.mode is None:
             run.ended = run.ended or yes
         elif yes and question.mode in WINDOWS:
-            run.windows.append((question.lo, question.hi))
+            run.windows.append((question.low, question.high))
         elif yes:
-            run.crossed.append(question.lo)
+            run.crossed.append(question.low)
         return int(yes)
 
     def _answer(self, question: _Query, clip: int | None, cursor: float) -> bool | None:
@@ -921,7 +922,7 @@ class Walk:
         if question.mode is None:
             return nxt >= end
         nxt = min(nxt, end)
-        low, high = question.lo, question.hi
+        low, high = question.low, question.high
         return (
             cursor < low <= nxt,
             nxt >= low,
@@ -980,13 +981,13 @@ class Walk:
             if kind == "play":
                 self._play(run, pair, site)
             elif kind == "record":
-                helper = p3.RECORDS[int(target, 16)]
+                helper = p3moveset.RECORDS[int(target, 16)]
                 self._play_first(
-                    run, self.ms.descriptors(site.args[helper.arg], helper.offsets), site
+                    run, self.moveset.descriptors(site.args[helper.arg], helper.offsets), site
                 )
             elif kind == "react":
                 self._play_first(
-                    run, None if site.args[0] is None else self.ms.steps(site.args[0]), site
+                    run, None if site.args[0] is None else self.moveset.steps(site.args[0]), site
                 )
             elif kind in ("spawn", "spawn0"):
                 self._spawn(run, site, kind == "spawn")
@@ -1014,7 +1015,7 @@ class Walk:
                 if not any(note.code == "motion" for note in run.notes):
                     run.notes.append(Note("motion", "the handler moves the monster by code"))
             elif kind == "end":
-                self._leave(run, p3.END[int(target, 16)])
+                self._leave(run, p3moveset.END[int(target, 16)])
             elif kind in ("enter", "carry"):
                 args = site.args
                 self._leave(
@@ -1027,7 +1028,11 @@ class Walk:
     def _play(self, run: _Run, pair: Pair, site: Site) -> None:
         clip = site.args[0]
         if clip is None:  # a byte of the constant table the handler copies: one per phase
-            ids = [clip_id for clip_id in self.ms.table_ids(site.site, pair.entry) or [] if clip_id]
+            ids = [
+                clip_id
+                for clip_id in self.moveset.table_ids(site.site, pair.entry) or []
+                if clip_id
+            ]
             clip = ids[min(run.phase, len(ids) - 1)] if ids else None
         if clip is None:
             run.notes.append(
@@ -1137,7 +1142,7 @@ class Walk:
 
     def _crossed(self, run: _Run) -> float | None:
         """The clip frame the step ends at: of the last cursor test this tick whose answer changed
-        since the tick before, its `lo`, or its `hi` for a window the cursor left. None on a
+        since the tick before, its `low`, or its `high` for a window the cursor left. None on a
         step's first tick, which has no tick before."""
         step, clip = run.current, run.clip
         length = self.lengths.get(clip) if clip is not None else None
@@ -1149,7 +1154,7 @@ class Walk:
         for question, yes in reversed(run.asked):
             was = None if question.mode is None else self._answer(question, clip, before)
             if was is not None and was != yes:
-                return question.hi if was and question.mode in WINDOWS else question.lo
+                return question.high if was and question.mode in WINDOWS else question.low
         return None
 
     def _close_step(
@@ -1410,5 +1415,5 @@ def _wrappers(code: Code) -> frozenset[int]:
     return frozenset(
         function
         for function, targets in calls.items()
-        if targets[0] in CURSOR_GATES and targets[-1] in (p3.ATTACK, p3.ATTACK0)
+        if targets[0] in CURSOR_GATES and targets[-1] in (p3moveset.ATTACK, p3moveset.ATTACK0)
     )

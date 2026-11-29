@@ -304,7 +304,7 @@ def test_a_species_without_a_row(data):
 
 
 def test_em75_reaction_cases(data):
-    codes = fatigue.entered(data.fu, 75)
+    codes = fatigue.entered(data.mhfu, 75)
     assert len(codes) == addresses.EM75_REACTIONS.count
     assert codes[11] == {(4, 4)}  # the tail cut
     assert {0, 1, 5, 6, 8} <= {sub for _, sub in codes[12]}  # the flinch, by part and posture
@@ -313,7 +313,7 @@ def test_em75_reaction_cases(data):
 
 
 def test_em75_reaction_pairs_by_class(data):
-    got = fatigue.host_reactions(data.fu, 75)
+    got = fatigue.host_reactions(data.mhfu, 75)
     assert {got[4, sub] for sub in (0, 1, 4, 24)} == {"flinch"}
     assert {got[4, sub] for sub in (5, 6, 8, 20)} == {"fall"}
     assert {pair for pair, category in got.items() if category == "knockout"} == {
@@ -376,7 +376,7 @@ def test_a_host_without_reactions_says_so(data):
 def test_the_moves_module_carries_the_table(data, tmp_path, capsys):
     path = tmp_path / "m.toml"
     path.write_text((PORTS / "brute_tigrex.toml").read_text())
-    games = ["--data", str(data.fu.root), "--p3rd-data", str(data.p3rd.root)]
+    games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["build", str(path), "-o", str(tmp_path / "out.bin"), *games]) == 0
     module = (tmp_path / moves.module_name(manifest.load(path))).read_text()
     assert "  fatigue = { max = 1000, starts = { 400, 600 }, tired = 2250, refill = 500," in module

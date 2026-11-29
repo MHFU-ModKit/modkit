@@ -13,7 +13,7 @@ from mhfu.files import Extracted
 
 @dataclass(frozen=True)
 class Data:
-    fu: Extracted
+    mhfu: Extracted
     p3rd: Extracted
 
     @classmethod

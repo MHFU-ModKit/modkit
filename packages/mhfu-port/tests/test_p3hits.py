@@ -11,13 +11,12 @@ from mhfu.memory import Image
 from mhfu.mips import Code
 from mhfu.overlay import Overlay
 from mhfu_port import p3hits, p3motion, p3moveset
-from mhfu_port import p3moveset as p3
 from mhfu_port.manifest import Source
 from mhfu_port.p3hits import Hit, Hits, Length, Record, Walk, window
 from modkit_testing import mips as asm
 
 BASE = 0x0010_0000
-LEAVE = next(iter(p3.END))
+LEAVE = next(iter(p3moveset.END))
 UNKNOWN = 0x0020_0000  # a call the walk knows nothing about
 STACK = asm.addiu("sp", "sp", -0x10)
 
@@ -37,10 +36,10 @@ class Asm:
 
     def branch(self, kind: str, rs: str, rt: str, label: str) -> None:
         emit_branch = {"beq": asm.beq, "bne": asm.bne}[kind]
-        self.words += [lambda labels, at: emit_branch(rs, rt, labels[label], at), asm.NOP]
+        self.words += [lambda labels, address: emit_branch(rs, rt, labels[label], address), asm.NOP]
 
     def jump(self, label: str) -> None:
-        self.words += [lambda labels, at: asm.j(labels[label]), asm.NOP]
+        self.words += [lambda labels, address: asm.j(labels[label]), asm.NOP]
 
     def call(self, target: int) -> None:
         self.words += [asm.jal(target), asm.NOP]
@@ -48,7 +47,7 @@ class Asm:
     def float_branch(self, kind: str, label: str) -> None:
         """A branch on the float compare just made."""
         emit_branch = {"t": asm.bc1t, "f": asm.bc1f}[kind]
-        self.words += [lambda labels, at: emit_branch(labels[label], at), asm.NOP]
+        self.words += [lambda labels, address: emit_branch(labels[label], address), asm.NOP]
 
     def load_float(self, freg: int, label: str) -> None:
         """`freg` from the float at `label`, by the pool's lui and lwc1 pair."""
@@ -70,12 +69,12 @@ def spawn(assembler: Asm, slot: int, record: int) -> None:
     assembler(
         asm.addu("a0", "s0", "zero"), asm.li("a1", slot), asm.li("a2", record), asm.li("a3", 0)
     )
-    assembler.call(p3.ATTACK)
+    assembler.call(p3moveset.ATTACK)
 
 
 def play(assembler: Asm, clip: int) -> None:
     assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", clip), asm.li("a2", 4), asm.li("a3", 0))
-    assembler.call(p3.EXECUTOR)
+    assembler.call(p3moveset.EXECUTOR)
 
 
 def gate(assembler: Asm, mode: int, low: int, high: int = 0) -> None:
@@ -164,8 +163,8 @@ def walk(code: Code, lengths=LENGTHS, **options) -> Walk:
     return Walk(moveset, HITS, lengths, **options)  # type: ignore[arg-type]
 
 
-def pair() -> p3.Pair:
-    return p3.Pair(0, 0, BASE, (), False, "move", (), (), frozenset(), ())
+def pair() -> p3moveset.Pair:
+    return p3moveset.Pair(0, 0, BASE, (), False, "move", (), (), frozenset(), ())
 
 
 def test_window():
@@ -217,7 +216,7 @@ def test_hit_block():
 
 def test_straight_pair():
     plan = walk(species(straight, first_phase)).plan(pair())
-    assert plan.complete and plan.leaves == p3.END[LEAVE] and not plan.alternatives
+    assert plan.complete and plan.leaves == p3moveset.END[LEAVE] and not plan.alternatives
     (step,) = plan.steps
     assert (step.clip, step.start, step.ended, step.ticks) == (61, 0, "clip", 50)
     assert step.hits == (Hit(0, 5, 0, 20, 50), Hit(1, 6, 0, 60, 70))
@@ -652,7 +651,7 @@ ZINOGRE, ZINOGRE_MODEL = 40, 5339
 def walker(mhp3rd_data: Path, monster: int, model: int) -> tuple[Walk, p3moveset.Moveset]:
     extracted = Extracted.find(mhp3rd_data)
     walker = Walk.from_monster(extracted, monster, extracted.read(Source(model=model).anim))
-    return walker, walker.ms
+    return walker, walker.moveset
 
 
 @pytest.fixture(scope="module")

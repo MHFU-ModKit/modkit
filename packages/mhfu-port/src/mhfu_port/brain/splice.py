@@ -146,7 +146,9 @@ def shares(weights: Sequence[int], whole: int = 100) -> tuple[list[int], list[in
     exact = [weight * TOTAL for weight in weights]
     out = [scaled_weight // whole for scaled_weight in exact]
     spare = max(0, min(TOTAL, (sum(exact) + whole // 2) // whole) - sum(out))
-    for index in sorted(range(len(out)), key=lambda j: (-(exact[j] % whole), j))[:spare]:
+    for index in sorted(
+        range(len(out)), key=lambda position: (-(exact[position] % whole), position)
+    )[:spare]:
         out[index] += 1
     raised = [
         index
@@ -181,12 +183,12 @@ def layout(slots: Sequence[Sequence[int]]) -> list[tuple[int, list[int]]]:
 
 def _text(node: p3.Node) -> str:
     if isinstance(node, p3.Leave):
-        return node.op.mnemonic(node.sub)
-    return " ".join([node.op.name, *map(str, node.args.values())])
+        return node.opcode.mnemonic(node.sub)
+    return " ".join([node.opcode.name, *map(str, node.args.values())])
 
 
 def _is_end(node: p3.Node) -> bool:
-    return isinstance(node, p3.Insn) and node.op.code in p3ops.ENDS
+    return isinstance(node, p3.Insn) and node.opcode.code in p3ops.ENDS
 
 
 def _branches(block: p3.Block) -> tuple[list[p3.Node], list[p3.Node]]:
@@ -260,10 +262,10 @@ class Translator:
             for node in p3.walk(routine.body):
                 if not isinstance(node, p3.Insn | p3.Block):
                     continue
-                reads = reads or node.op.name == "switch_prev_call"
-                if node.op.name == "enter":
+                reads = reads or node.opcode.name == "switch_prev_call"
+                if node.opcode.name == "enter":
                     self.entered.add((node.args["main"], node.args["sub"]))
-                entry_pair = node.op.entry(node.args) if node.op.name in TRANSFERS else None
+                entry_pair = node.opcode.entry(node.args) if node.opcode.name in TRANSFERS else None
                 if entry_pair and (entry_address := self.donor.entry(*entry_pair)):
                     todo.append(entry_address)
         if reads:
@@ -349,7 +351,7 @@ class Translator:
         def is_read(node: ir.Located) -> bool:
             return (
                 isinstance(node, ir.Block)
-                and node.op.name == "if_var"
+                and node.opcode.name == "if_var"
                 and node.args.get("var") == var
             )
 
@@ -360,8 +362,8 @@ class Translator:
             return any(
                 isinstance(node, ir.Insn)
                 and (
-                    node.op.name == "call"
-                    or (node.op.name == "set_var" and node.args.get("var") == var)
+                    node.opcode.name == "call"
+                    or (node.opcode.name == "set_var" and node.args.get("var") == var)
                 )
                 for node in ir.walk(nodes)
             )
@@ -381,13 +383,13 @@ class Translator:
         def sink(node: ir.Node) -> ir.Node:
             """The note on each path through the block that does not read."""
             assert isinstance(node, ir.Block)
-            if node.op.shape is Shape.IF:
+            if node.opcode.shape is Shape.IF_ELSE:
                 node.head = place(node.head)
                 if not node.arms:
                     node.arms.append(ir.Arm(1, {}, []))
             for arm in node.arms:
                 arm.body = place(arm.body)
-            if node.op.shape is Shape.SWITCH and not any(arm.sub == 2 for arm in node.arms):
+            if node.opcode.shape is Shape.SWITCH and not any(arm.sub == 2 for arm in node.arms):
                 node.arms.append(ir.Arm(2, {}, [note()]))
             return node
 
@@ -418,12 +420,14 @@ class Translator:
     def node(self, node: p3.Node, where: Where) -> list[ir.Node]:
         if isinstance(node, p3.Leave):
             self.add(
-                where, "error", "P3_UNSUPPORTED", f"{node.op.mnemonic(node.sub)} leaves a loop"
+                where, "error", "P3_UNSUPPORTED", f"{node.opcode.mnemonic(node.sub)} leaves a loop"
             )
             return []
-        handler = OPS.get(node.op.name)
+        handler = OPS.get(node.opcode.name)
         if handler is None:
-            self.add(where, "error", "P3_UNSUPPORTED", f"{node.op.name} has no MHFU counterpart")
+            self.add(
+                where, "error", "P3_UNSUPPORTED", f"{node.opcode.name} has no MHFU counterpart"
+            )
             return []
         out: list[ir.Node] = handler(self, node, where)
         return out
@@ -463,15 +467,15 @@ class Translator:
     def _yields(self, node: ir.Node) -> Yields:
         if isinstance(node, ir.Insn):
             label = node.args.get("routine")
-            if node.op.name == "call" and isinstance(label, ir.Sym):
+            if node.opcode.name == "call" and isinstance(label, ir.Sym):
                 return (
                     self.yields(self.routines[label.label])
                     if label.label in self.routines
                     else Yields.MAYBE
                 )
-            return Yields.ALWAYS if node.op.name == "enter" else Yields.NEVER
+            return Yields.ALWAYS if node.opcode.name == "enter" else Yields.NEVER
         ways = [self.yields(arm.body) for arm in node.arms]
-        if node.op.shape is Shape.IF:
+        if node.opcode.shape is Shape.IF_ELSE:
             ways += [self.yields(node.head)] + ([] if node.arms else [Yields.NEVER])
         if all(way is Yields.ALWAYS for way in ways):
             return Yields.ALWAYS
@@ -683,7 +687,10 @@ class Translator:
             value = min(arm.value + shift, 0xFF)
             if value <= top if bound else value in cases:
                 self.add(
-                    where, "info", "P3_DROPPED", f"{node.op.name} case {arm.value} is never reached"
+                    where,
+                    "info",
+                    "P3_DROPPED",
+                    f"{node.opcode.name} case {arm.value} is never reached",
                 )
                 continue
             cases[value] = self.sub(arm.body, where)
@@ -696,9 +703,9 @@ class Translator:
         """A switch of the same name on the host, its cases kept in step."""
         cases, default = self._cases(node, where, bound, shift)
         if not default and not any(body for _, body in cases):
-            self.add(where, "info", "P3_DROPPED", f"{node.op.name}: every arm is empty")
+            self.add(where, "info", "P3_DROPPED", f"{node.opcode.name}: every arm is empty")
             return []
-        return [edit.switch(node.op.name, *args, cases=cases, default=default or None)]
+        return [edit.switch(node.opcode.name, *args, cases=cases, default=default or None)]
 
     def _answer(
         self, node: p3.Block, where: Where, value: int, why: str, say: bool = False
@@ -739,7 +746,7 @@ class Translator:
         then, other = _branches(node)
         return self.if_(
             where,
-            node.op.name,
+            node.opcode.name,
             "if_target_in_arc",
             SIDE,
             self.sub(then, where),
@@ -770,7 +777,7 @@ class Translator:
     def _enraged(self, node: p3.Block, where: Where) -> list[ir.Node]:
         then, other = _branches(node)
         return self.if_(
-            where, node.op.name, "if_enraged", [], self.sub(then, where), self.sub(other, where)
+            where, node.opcode.name, "if_enraged", [], self.sub(then, where), self.sub(other, where)
         )
 
     def _facing(self, node: p3.Block, where: Where) -> list[ir.Node]:
@@ -784,14 +791,16 @@ class Translator:
             text = f"if_facing {ang} is {deg} degrees, over the 127 of if_pursuit_off_facing"
             self.add(where, "warning", "P3_APPROX", f"{text}: if_off_facing tests the hunter")
         out = self.sub(outside, where)
-        return self.if_(where, node.op.name, name, [min(deg, 255)], out, self.sub(inside, where))
+        return self.if_(
+            where, node.opcode.name, name, [min(deg, 255)], out, self.sub(inside, where)
+        )
 
     def _gauge(self, node: p3.Block) -> bool:
         """Whether the fatigue helper answers this test."""
         if not self.spec.fatigue:
             return False
-        return node.op.name == "if_tired" or (
-            node.op.name == "if_stamina_low" and node.args["pct10"] == 0
+        return node.opcode.name == "if_tired" or (
+            node.opcode.name == "if_stamina_low" and node.args["pct10"] == 0
         )
 
     def _when(self, node: p3.Block, where: Where) -> list[ir.Node]:
@@ -800,12 +809,12 @@ class Translator:
         if self._gauge(node):
             then, other = _branches(node)
             return self.if_(
-                where, node.op.name, GAUGE, [], self.sub(then, where), self.sub(other, where)
+                where, node.opcode.name, GAUGE, [], self.sub(then, where), self.sub(other, where)
             )
-        self.asked.add(node.op.name)
-        answer = self.spec.when.get(node.op.name)
+        self.asked.add(node.opcode.name)
+        answer = self.spec.when.get(node.opcode.name)
         if answer is not None:
-            return self.fold(node, where, answer, f"when.{node.op.name}")
+            return self.fold(node, where, answer, f"when.{node.opcode.name}")
         if not any(self.sub(arm, where) for arm in _branches(node)):
             self.add(where, "info", "P3_DROPPED", f"{_text(node)}: every arm is empty")
             return []
@@ -813,7 +822,7 @@ class Translator:
             where,
             "error",
             "P3_UNDECIDED",
-            f"{node.op.name} has no host state: set when.{node.op.name}",
+            f"{node.opcode.name} has no host state: set when.{node.opcode.name}",
         )
         return []
 
@@ -876,7 +885,7 @@ class Translator:
         return out
 
     def _host(self, node: p3.Insn | p3.Block, where: Where) -> list[ir.Node]:
-        self.add(where, "error", "P3_HOST_OP", f"{node.op.name}: the host's roaming owns it")
+        self.add(where, "error", "P3_HOST_OP", f"{node.opcode.name}: the host's roaming owns it")
         return []
 
 
@@ -923,7 +932,7 @@ class Spliced:
 
 
 def _origin(donor: p3.Brain, name: str) -> str:
-    return f"MHP3rd {donor.id} {name} 0x{donor.routines[name].va:08X}"
+    return f"MHP3rd {donor.id} {name} 0x{donor.routines[name].address:08X}"
 
 
 def _home(nodes: list[ir.Node], target: ir.Located) -> list[ir.Node] | None:
@@ -984,7 +993,7 @@ def splice(
         return _failed(edits, spec, f"the host has no routine {spec.splice}")
     if spec.entry not in donor.routines:
         return _failed(edits, spec, f"the donor has no routine {spec.entry}")
-    if not (isinstance(last, ir.Insn) and last.op.name == "end"):
+    if not (isinstance(last, ir.Insn) and last.opcode.name == "end"):
         return _failed(edits, spec, f"{spec.splice} has no end to keep")
     keep = 0
     while keep < len(target.body) - 1 and isinstance(target.body[keep], ir.Insn):
@@ -1067,11 +1076,11 @@ def _gauge_a(host: ir.Program, spec: manifest.Brain, overlay: Overlay | None) ->
         text = f"the host's species code calls {latch.name} {calls}x and drains gauge A itself"
         out.append(Finding("error", "P3_FATIGUE_HOST", text, None, spec.splice))
     users = Counter(
-        node.op.name
+        node.opcode.name
         for routine in host.routines()
         if routine.name != spec.splice
         for node in ir.walk(routine.body)
-        if isinstance(node, ir.Insn | ir.Block) and node.op.name in GAUGE_A_OPS
+        if isinstance(node, ir.Insn | ir.Block) and node.opcode.name in GAUGE_A_OPS
     )
     for operation, count in sorted(users.items()):
         text = f"the host's script uses gauge A: {operation} {count}x outside {spec.splice}"

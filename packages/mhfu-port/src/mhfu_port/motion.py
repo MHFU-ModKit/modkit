@@ -329,7 +329,7 @@ def pelvis(
     if bone_of_track and parents:
         placed = [track_index for track_index in score if track_index in bone_of_track]
         if placed:
-            return min(placed, key=lambda t: (_depth(bone_of_track[t], parents), t))
+            return min(placed, key=lambda track: (_depth(bone_of_track[track], parents), track))
     return max(score, key=score.__getitem__)
 
 

@@ -80,7 +80,7 @@ class Port:
 
     @cached_property
     def surface(self) -> Surface:
-        return Surface.from_model(self.model, self.rig.n)
+        return Surface.from_model(self.model, self.rig.joint_count)
 
 
 @dataclass(frozen=True)

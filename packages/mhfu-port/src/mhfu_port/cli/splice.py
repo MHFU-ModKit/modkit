@@ -53,8 +53,8 @@ def run(args: argparse.Namespace) -> int:
     games = data.from_arguments(args)
     port_manifest, derived = own.expand(port_manifest, games)
     row = port_manifest.port.host_species
-    host = lift_row(games.fu, row, row)
-    overlay = games.fu.species_overlay(row)
+    host = lift_row(games.mhfu, row, row)
+    overlay = games.mhfu.species_overlay(row)
     survey = script_vars.survey(host, overlay)
     donor = p3.lift(games.p3rd, brain_spec.donor, brain_spec.slot)
     stamina, helper = fatigue.table(port_manifest, games)

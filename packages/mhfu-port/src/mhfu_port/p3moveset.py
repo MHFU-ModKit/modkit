@@ -226,7 +226,8 @@ class Moveset:
     def _switch_on_sub(self, function: int) -> Switch | None:
         where = self.code.function(function)
         found = sorted(
-            (switch for switch in self.code.switches.values() if switch.jr in where), key=_jr
+            (switch for switch in self.code.switches.values() if switch.jump_address in where),
+            key=_jr,
         )
         return next((switch for switch in found if loads(switch.operand, SUB)), None)
 
@@ -503,7 +504,7 @@ class Moveset:
 
 
 def _jr(switch: Switch) -> int:
-    return switch.jr
+    return switch.jump_address
 
 
 def _loaded(code: Code, site: int, reg: Register) -> bool:
@@ -568,13 +569,13 @@ class _Sym:
 _Value = int | _Sym
 _Operation = Callable[[int, int], int]
 _IMM: dict[rabbitizer.Enum, _Operation] = {
-    InstrId.cpu_addiu: lambda x, i: x + i,
-    InstrId.cpu_addi: lambda x, i: x + i,
-    InstrId.cpu_andi: lambda x, i: x & i,
-    InstrId.cpu_ori: lambda x, i: x | i,
-    InstrId.cpu_xori: lambda x, i: x ^ i,
-    InstrId.cpu_slti: lambda x, i: int(_signed(x) < _signed(i)),
-    InstrId.cpu_sltiu: lambda x, i: int(x < i & _MASK),
+    InstrId.cpu_addiu: lambda x, immediate: x + immediate,
+    InstrId.cpu_addi: lambda x, immediate: x + immediate,
+    InstrId.cpu_andi: lambda x, immediate: x & immediate,
+    InstrId.cpu_ori: lambda x, immediate: x | immediate,
+    InstrId.cpu_xori: lambda x, immediate: x ^ immediate,
+    InstrId.cpu_slti: lambda x, immediate: int(_signed(x) < _signed(immediate)),
+    InstrId.cpu_sltiu: lambda x, immediate: int(x < immediate & _MASK),
 }
 _REG: dict[rabbitizer.Enum, _Operation] = {
     InstrId.cpu_addu: lambda x, y: x + y,
@@ -588,9 +589,9 @@ _REG: dict[rabbitizer.Enum, _Operation] = {
     InstrId.cpu_sltu: lambda x, y: int(x < y),
 }
 _SHIFT: dict[rabbitizer.Enum, _Operation] = {
-    InstrId.cpu_sll: lambda x, s: x << s,
-    InstrId.cpu_srl: lambda x, s: x >> s,
-    InstrId.cpu_sra: lambda x, s: _signed(x) >> s,
+    InstrId.cpu_sll: lambda x, shift: x << shift,
+    InstrId.cpu_srl: lambda x, shift: x >> shift,
+    InstrId.cpu_sra: lambda x, shift: _signed(x) >> shift,
 }
 _EQUAL: dict[rabbitizer.Enum, bool] = {
     InstrId.cpu_beq: True,
@@ -652,12 +653,14 @@ class _Translator:
     unknown, a branch on one forks, and the equal side learns its value. A pc runs once per path."""
 
     def __init__(self, code: Code, function: int) -> None:
-        self.code, self.fn = code, function
+        self.code, self.function = code, function
 
     def __call__(self, main: int, sub: int) -> frozenset[Pairs]:
         """The (main, sub) pairs the translator can end with for this input."""
         out: set[Pairs] = set()
-        start = _State(self.fn, {Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB}, {_AT_MAIN: main, _AT_SUB: sub})
+        start = _State(
+            self.function, {Gpr.a1: _AT_MAIN, Gpr.a2: _AT_SUB}, {_AT_MAIN: main, _AT_SUB: sub}
+        )
         work, paths = [start], 0
         while work and paths < MAX_PATHS:
             paths += 1
@@ -690,7 +693,7 @@ class _Translator:
                 if ins.doesLink():
                     self._call(state)
                     state.pc += 8
-                elif target in self.code.function(self.fn):
+                elif target in self.code.function(self.function):
                     state.pc = target
                 else:
                     return

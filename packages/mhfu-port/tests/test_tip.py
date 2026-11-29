@@ -29,7 +29,7 @@ def _skin(ported: verify.Port, groups: range) -> fk.Skin:
     return fk.Skin(
         pos,
         [influence for group in groups for influence in ported.model.influences(group)],
-        ported.rig.n,
+        ported.rig.joint_count,
     )
 
 

@@ -74,7 +74,7 @@ def test_flat_instructions():
 
 def test_if_has_head_and_else():
     block = routine("if").body[0]
-    assert isinstance(block, p3.Block) and block.op is BY_NAME["if_timer_c6e"]
+    assert isinstance(block, p3.Block) and block.opcode is BY_NAME["if_timer_c6e"]
     assert [node.args for node in block.head] == [{"main": 1, "sub": 2}]
     [arm] = block.arms
     assert (arm.sub, arm.value) == (2, None)
@@ -86,7 +86,7 @@ def test_switch_arms():
     block = routine("switch").body[0]
     assert block.head == []
     assert [(arm.sub, arm.value, len(arm.body)) for arm in block.arms] == [(1, 3, 1), (2, None, 1)]
-    assert block.op.kind is Kind.SWITCH
+    assert block.opcode.kind is Kind.SWITCH
 
 
 def test_nested_same_op_marker_goes_to_the_inner_block():
@@ -101,7 +101,7 @@ def test_nested_same_op_marker_goes_to_the_inner_block():
 def test_random_weights():
     block = routine("random").body[0]
     assert [arm.value for arm in block.arms] == [50, 50]
-    assert block.arms[1].body[-1].op is BY_NAME["nop"]
+    assert block.arms[1].body[-1].opcode is BY_NAME["nop"]
 
 
 def test_break_inside_an_if_is_a_leave():
@@ -109,19 +109,19 @@ def test_break_inside_an_if_is_a_leave():
     loop = parsed.body[0]
     assert loop.arms == []
     leave = first(parsed, p3.Leave)
-    assert (leave.op, leave.sub, leave.value) == (loop.op, 3, None)
+    assert (leave.opcode, leave.sub, leave.value) == (loop.opcode, 3, None)
     assert loop.head[0].head == [leave]
 
 
 def test_end_inside_a_block_does_not_end_the_routine():
     parsed = routine("end-in-block")
     assert len(parsed.body) == 2
-    assert parsed.body[0].head[1].op.code == 0xFF
+    assert parsed.body[0].head[1].opcode.code == 0xFF
 
 
 def test_alias_end_is_kept():
     parsed = routine("alias")
-    assert parsed.body[-1].op is OPS[0x10]
+    assert parsed.body[-1].opcode is OPS[0x10]
     assert parsed.ends
 
 
@@ -290,8 +290,8 @@ def test_tigrex_shares_brute_tigrex_lists(extracted, species):
     brute, tigrex = (p3.lift(extracted, ident, 0, species) for ident in (23, 58))
     assert brute.overlay == tigrex.overlay
     assert brute.descriptor != tigrex.descriptor
-    assert [entry_list and entry_list.va for entry_list in brute.lists] == [
-        entry_list and entry_list.va for entry_list in tigrex.lists
+    assert [entry_list and entry_list.address for entry_list in brute.lists] == [
+        entry_list and entry_list.address for entry_list in tigrex.lists
     ]
 
 
@@ -309,7 +309,7 @@ def test_every_routine_encodes_to_its_bytes(extracted, species):
     overlay = extracted.overlay(species.slots[23][0].file)
     for routine in brain.routines.values():
         data = p3.encode(routine)
-        assert overlay.read(routine.va, len(data)) == data
+        assert overlay.read(routine.address, len(data)) == data
 
 
 def test_lift_errors(extracted, species):

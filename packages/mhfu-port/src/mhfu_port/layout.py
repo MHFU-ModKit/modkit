@@ -66,7 +66,9 @@ class Layout:
     """MHP3rd clip id -> executor entry; a cut source's first cut."""
 
     def __post_init__(self) -> None:
-        last_first = sorted(self.entries, key=lambda e: (self.cuts.get(e, (0, 0)), e), reverse=True)
+        last_first = sorted(
+            self.entries, key=lambda entry: (self.cuts.get(entry, (0, 0)), entry), reverse=True
+        )
         object.__setattr__(self, "ids", {self.entries[entry]: entry for entry in last_first})
 
     def entry(self, clip: manifest.Clip) -> int | None:
@@ -200,7 +202,7 @@ def spare(
     asked = set(filled(host))
     taken = held.entries.keys() | held.partial
     free = [entry for entry in range(held.capacity) if entry not in taken]
-    return sorted(free, key=lambda e: (e in asked, e))
+    return sorted(free, key=lambda entry: (entry in asked, entry))
 
 
 def _free(taken: Collection[int], cap: int, asked: Collection[int]) -> list[int]:

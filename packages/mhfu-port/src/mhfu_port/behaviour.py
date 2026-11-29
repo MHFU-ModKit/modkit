@@ -85,8 +85,8 @@ class Param:
     """None: required unless `optional`."""
     optional: bool = False
     """May be left out: None, unlimited or any."""
-    lo: float | None = None
-    hi: float | None = None
+    low: float | None = None
+    high: float | None = None
     choices: tuple[str, ...] = ()
     tip: str = ""
 
@@ -106,7 +106,7 @@ class Kind:
     tip: str = ""
     summary: Words | None = None
     """The values in a line or two, for a compact node; None: `summary` words them generically."""
-    by: str = ""
+    trigger_param: str = ""
     """An event kind's param whose value tells its rules apart: each value is a trigger of its
     own (a signal's name). Empty: the kind is one trigger."""
 
@@ -173,7 +173,7 @@ def _event(name: Event) -> Kind:
         title,
         (_PART,) if part else (),
         tip,
-        (lambda v: str(v["part"])) if part else (lambda _: says),
+        (lambda values: str(values["part"])) if part else (lambda _: says),
     )
 
 
@@ -191,8 +191,8 @@ KINDS: dict[str, Kind] = {
                 ),
             ),
             "A mod raises this signal",
-            summary=lambda v: str(v["name"]),
-            by="name",
+            summary=lambda values: str(values["name"]),
+            trigger_param="name",
         ),
         Kind(
             "any_time",
@@ -223,7 +223,7 @@ KINDS: dict[str, Kind] = {
                 ),
             ),
             "Fires while the base monster is in one of these main states",
-            summary=lambda v: "states " + ", ".join(map(str, v["mains"])),
+            summary=lambda values: "states " + ", ".join(map(str, values["mains"])),
         ),
         Kind(
             "played_for",
@@ -234,30 +234,30 @@ KINDS: dict[str, Kind] = {
                     "frames",
                     "int",
                     "Frames",
-                    lo=1,
+                    low=1,
                     tip="AI frames the move or main state must have stood",
                 ),
             ),
             "The move it follows, or the main state, has stood this long",
-            summary=lambda v: f"{_plural(v['frames'], 'frame')} or more",
+            summary=lambda values: f"{_plural(values['frames'], 'frame')} or more",
         ),
         Kind(
             "distance",
             "condition",
             "Hunter distance",
             (
-                Param("lo", "float", "Nearest", 0.0, lo=0, tip="The nearest the target may be"),
+                Param("lo", "float", "Nearest", 0.0, low=0, tip="The nearest the target may be"),
                 Param(
                     "hi",
                     "float",
                     "Farthest",
                     optional=True,
-                    lo=0,
+                    low=0,
                     tip="The farthest the target may be; else any distance",
                 ),
             ),
             "The monster's target is this far from it, in world units",
-            summary=lambda v: _span(v["lo"], v.get("hi")),
+            summary=lambda values: _span(values["lo"], values.get("hi")),
         ),
         Kind(
             "hunter_moving",
@@ -273,23 +273,23 @@ KINDS: dict[str, Kind] = {
                 ),
             ),
             "The monster's target is moving away from it or closer to it",
-            summary=lambda v: f"moving {v['way']}",
+            summary=lambda values: f"moving {values['way']}",
         ),
         Kind(
             "cooldown",
             "modifier",
             "Then wait",
-            (Param("frames", "int", "Frames", lo=1, tip="AI frames before it may fire again"),),
+            (Param("frames", "int", "Frames", low=1, tip="AI frames before it may fire again"),),
             "After it fired, the path waits before it may fire again",
-            summary=lambda v: _plural(v["frames"], "frame"),
+            summary=lambda values: _plural(values["frames"], "frame"),
         ),
         Kind(
             "limit",
             "modifier",
             "At most",
-            (Param("times", "int", "Times", lo=1, tip="How often it may fire"),),
+            (Param("times", "int", "Times", low=1, tip="How often it may fire"),),
             "The path fires at most this often; without it, every time",
-            summary=lambda v: _plural(v["times"], "time"),
+            summary=lambda values: _plural(values["times"], "time"),
         ),
         Kind(
             "force",
@@ -309,13 +309,13 @@ KINDS: dict[str, Kind] = {
                     "mode",
                     "int",
                     "Mode",
-                    lo=0,
-                    hi=0xFF,
+                    low=0,
+                    high=0xFF,
                     tip="The mode a pair move's action is entered with; an own move has none",
                 ),
             ),
             "The mode the base monster's action is entered with",
-            summary=lambda v: f"mode {v['mode']}",
+            summary=lambda values: f"mode {values['mode']}",
         ),
         Kind(
             "monster_hp",
@@ -323,20 +323,26 @@ KINDS: dict[str, Kind] = {
             "Monster HP",
             (
                 Param(
-                    "lo", "int", "At least %", 0, lo=0, hi=100, tip="Its HP share is this or more"
+                    "lo",
+                    "int",
+                    "At least %",
+                    0,
+                    low=0,
+                    high=100,
+                    tip="Its HP share is this or more",
                 ),
                 Param(
                     "hi",
                     "int",
                     "Below %",
                     optional=True,
-                    lo=0,
-                    hi=100,
+                    low=0,
+                    high=100,
                     tip="Its HP share is under this; else any",
                 ),
             ),
             "The monster's HP, as a share of its maximum",
-            summary=lambda v: _share(v["lo"], v.get("hi")),
+            summary=lambda values: _share(values["lo"], values.get("hi")),
         ),
         Kind(
             "part_broken",
@@ -354,7 +360,7 @@ KINDS: dict[str, Kind] = {
                 ),
             ),
             "A body part has, or has not, broken on this monster",
-            summary=lambda v: f"{v['part']} {v['state']}",
+            summary=lambda values: f"{values['part']} {values['state']}",
         ),
         Kind(
             "rage",
@@ -371,7 +377,7 @@ KINDS: dict[str, Kind] = {
                 ),
             ),
             "The monster is enraged or calm",
-            summary=lambda v: str(v["state"]),
+            summary=lambda values: str(values["state"]),
         ),
         Kind(
             "hunter_side",
@@ -387,15 +393,15 @@ KINDS: dict[str, Kind] = {
                 ),
             ),
             "The monster's target is on one of these sides of it",
-            summary=lambda v: ", ".join(v["sides"]),
+            summary=lambda values: ", ".join(values["sides"]),
         ),
         Kind(
             "chance",
             "condition",
             "Chance",
-            (Param("percent", "int", "Percent", lo=1, hi=100, tip="How often it holds"),),
+            (Param("percent", "int", "Percent", low=1, high=100, tip="How often it holds"),),
             "Holds this often; rolled last, once every other block holds",
-            summary=lambda v: f"{_format_number(v['percent'])} %",
+            summary=lambda values: f"{_format_number(values['percent'])} %",
         ),
         Kind(
             "counter_is",
@@ -411,10 +417,10 @@ KINDS: dict[str, Kind] = {
                     choices=tuple(_TESTS),
                     tip="How the counter compares with the value",
                 ),
-                Param("value", "int", "Value", 1, lo=S16[0], hi=S16[1], tip="The number"),
+                Param("value", "int", "Value", 1, low=S16[0], high=S16[1], tip="The number"),
             ),
             "A counter the rules and mods share, against a number; it starts at 0",
-            summary=lambda v: f"{v['counter']} {v['test']} {v['value']}",
+            summary=lambda values: f"{values['counter']} {values['test']} {values['value']}",
         ),
         Kind(
             "flag_is",
@@ -425,7 +431,7 @@ KINDS: dict[str, Kind] = {
                 Param("state", "choice", "State", "set", choices=tuple(_FLAG), tip="Set or clear"),
             ),
             "A flag the rules and mods share is set; it starts clear",
-            summary=lambda v: f"{v['flag']} is {v['state']}",
+            summary=lambda values: f"{values['flag']} is {values['state']}",
         ),
         Kind(
             "counter_add",
@@ -433,10 +439,12 @@ KINDS: dict[str, Kind] = {
             "Add to counter",
             (
                 Param("counter", "var", "Counter", tip=_NAME_TIP),
-                Param("by", "int", "By", 1, lo=S16[0], hi=S16[1], tip="Added; negative takes away"),
+                Param(
+                    "by", "int", "By", 1, low=S16[0], high=S16[1], tip="Added; negative takes away"
+                ),
             ),
             "When the path fires, adds to a counter; it stops at the 16-bit limits",
-            summary=lambda v: f"{v['counter']} {v['by']:+}",
+            summary=lambda values: f"{values['counter']} {values['by']:+}",
         ),
         Kind(
             "counter_set",
@@ -444,10 +452,10 @@ KINDS: dict[str, Kind] = {
             "Set counter",
             (
                 Param("counter", "var", "Counter", tip=_NAME_TIP),
-                Param("to", "int", "To", 0, lo=S16[0], hi=S16[1], tip="The new value"),
+                Param("to", "int", "To", 0, low=S16[0], high=S16[1], tip="The new value"),
             ),
             "When the path fires, sets a counter",
-            summary=lambda v: f"{v['counter']} to {v['to']}",
+            summary=lambda values: f"{values['counter']} to {values['to']}",
         ),
         Kind(
             "flag_set",
@@ -458,7 +466,7 @@ KINDS: dict[str, Kind] = {
                 Param("state", "choice", "State", "set", choices=tuple(_FLAG), tip="Set or clear"),
             ),
             "When the path fires, sets or clears a flag",
-            summary=lambda v: f"{v['flag']} to {v['state']}",
+            summary=lambda values: f"{values['flag']} to {values['state']}",
         ),
         Kind(
             "enrage",
@@ -486,7 +494,7 @@ class Block:
     """A node on the canvas. `params` sit flat beside `kind` in the TOML."""
 
     kind: str
-    at: tuple[float, float]
+    position: tuple[float, float] = field(metadata=toml("at"))
     """Canvas x, y."""
     params: dict[str, Any] = field(default_factory=dict, metadata={"flat": True})
     next: list[str] = field(default_factory=list)
@@ -500,7 +508,8 @@ class Block:
 class MoveNode:
     """A move on the canvas."""
 
-    at: tuple[float, float]
+    position: tuple[float, float] = field(metadata=toml("at"))
+    """Canvas x, y."""
     during: list[str] = field(default_factory=list)
     """Block ids fed while the move plays."""
 
@@ -529,14 +538,14 @@ class Rule:
     `count` times (None: unlimited). A pair rule waits while an own move plays. With no `play`
     the rule only applies its effects and the scan goes on.
 
-    With `on`, the rule fires on that monster event instead (`part`: only the flinch or break of
-    that part), or on Lua signal `signal` (a board index), under the same distance, cooldown and
-    count; `on = "flinch"` plays its move in place of the host's flinch. An own move asked while
-    the monster's notice runs waits for combat (else it cuts off the "!" and the roar) unless
-    `force`. An op's arg is a part, a side mask or a board var index."""
+    With `event` (key `on`), the rule fires on that monster event instead (`part`: only the
+    flinch or break of that part), or on Lua signal `signal` (a board index), under the same
+    distance, cooldown and count; `on = "flinch"` plays its move in place of the host's flinch.
+    An own move asked while the monster's notice runs waits for combat (else it cuts off the "!"
+    and the roar) unless `force`. An op's arg is a part, a side mask or a board var index."""
 
     play: str | None
-    on: Event | None = None
+    event: Event | None = field(default=None, metadata=toml("on"))
     part: int | None = None
     from_move: str | None = field(default=None, metadata=toml("from"))
     from_main: list[int] = field(default_factory=list)
@@ -616,10 +625,10 @@ def summary(port_manifest: Manifest, block: Block) -> str:
 
 def _generic(kind: Kind) -> Words:
     """`title value` for each value a block has, for a kind that words none."""
-    return lambda v: ", ".join(
-        f"{param.title.lower()} {_format_number(v[param.name])}"
+    return lambda values: ", ".join(
+        f"{param.title.lower()} {_format_number(values[param.name])}"
         for param in kind.params
-        if v.get(param.name) is not None
+        if values.get(param.name) is not None
     )
 
 
@@ -663,8 +672,8 @@ def _check_value(param: Param, value: object, where: str) -> None:
         )
         need(ok, where, f"{value!r} is not a list of main states, 0..{MAIN_STATES[-1]}")
     if number is not None:
-        need(param.lo is None or number >= param.lo, where, f"{number} is under {param.lo}")
-        need(param.hi is None or number <= param.hi, where, f"{number} is over {param.hi}")
+        need(param.low is None or number >= param.low, where, f"{number} is under {param.low}")
+        need(param.high is None or number <= param.high, where, f"{number} is over {param.high}")
 
 
 def _check_params(kind: Kind, params: dict[str, Any], where: str) -> None:
@@ -730,13 +739,13 @@ def validate(port_manifest: Manifest) -> None:
         )
         need(blk.kind in KINDS, where, f"kind {blk.kind!r} is not one of " + ", ".join(KINDS))
         _check_params(KINDS[blk.kind], blk.params, where)
-        _check_at(blk.at, where + ".at")
+        _check_at(blk.position, where + ".at")
         _check_names(blk.next, graph.blocks, where + ".next", "blocks")
         _check_names(blk.play, port_manifest.moves, where + ".play", "moves")
     for name, node in graph.moves.items():
         where = f"behaviour.moves.{name}"
         need(name in port_manifest.moves, where, "is not in moves")
-        _check_at(node.at, where + ".at")
+        _check_at(node.position, where + ".at")
         _check_names(node.during, graph.blocks, where + ".during", "blocks")
     cyclic = _cycle(graph.blocks)
     need(cyclic is None, f"behaviour.blocks.{cyclic}", "next leads back to the block")
@@ -778,7 +787,7 @@ def paths(port_manifest: Manifest) -> list[Path]:
 
     for block_id, during in sources(port_manifest):
         walk((block_id,), during)
-    return sorted(out, key=lambda p: _priority(port_manifest, p))
+    return sorted(out, key=lambda path: _priority(port_manifest, path))
 
 
 DURING = "during:"
@@ -788,15 +797,15 @@ Section = Literal["event", "state", "move"]
 
 @dataclass(frozen=True)
 class Trigger:
-    """What starts rules: an event kind (one trigger per value of its `by` param), a state kind,
-    or a move playing. `rules` are its paths with their places in `paths(m)`, counted from 1."""
+    """What starts rules: an event kind (one trigger per value of its `trigger_param`), a state
+    kind, or a move playing. `rules` are its paths with their places in `paths(m)`, from 1."""
 
     key: str
     section: Section
     kind: str = ""
     """The root block's kind; empty for a move."""
     name: str = ""
-    """The `by` value of an event kind, or the move."""
+    """The `trigger_param` value of an event kind, or the move."""
     rules: tuple[tuple[int, Path], ...] = ()
 
     @property
@@ -810,20 +819,20 @@ def trigger_key(port_manifest: Manifest, path: Path) -> str:
         return DURING + path.during
     blk = port_manifest.behaviour.blocks[path.blocks[0]]
     kind = KINDS[blk.kind]
-    return f"{kind.name}:{params(blk).get(kind.by)}" if kind.by else kind.name
+    return f"{kind.name}:{params(blk).get(kind.trigger_param)}" if kind.trigger_param else kind.name
 
 
 def triggers(port_manifest: Manifest) -> list[Trigger]:
-    """Every trigger, in the order to list them: each event kind (a kind with `by`: each value
-    in use, else one empty), each state kind, then each move with a while-playing port, the one
-    whose rules come first first. A trigger with no rules is there, empty."""
+    """Every trigger, in the order to list them: each event kind (a kind with `trigger_param`:
+    each value in use, else one empty), each state kind, then each move with a while-playing
+    port, the one whose rules come first first. A trigger with no rules is there, empty."""
     held: dict[str, list[tuple[int, Path]]] = {}
     for rank, path in enumerate(paths(port_manifest), 1):
         held.setdefault(trigger_key(port_manifest, path), []).append((rank, path))
     out: list[Trigger] = []
     for section in ("event", "state"):
         for kind in (candidate for candidate in KINDS.values() if candidate.role == section):
-            if not kind.by:
+            if not kind.trigger_param:
                 out.append(
                     Trigger(kind.name, section, kind.name, "", tuple(held.get(kind.name, ())))
                 )
@@ -842,7 +851,7 @@ def triggers(port_manifest: Manifest) -> list[Trigger]:
     first = {key: entries[0][0] for key, entries in held.items()}
     moving = sorted(
         (name for name, node in port_manifest.behaviour.moves.items() if node.during),
-        key=lambda n: (first.get(DURING + n, math.inf), n),
+        key=lambda name: (first.get(DURING + name, math.inf), name),
     )
     return out + [
         Trigger(DURING + name, "move", "", name, tuple(held.get(DURING + name, ())))
@@ -859,10 +868,10 @@ def _priority(port_manifest: Manifest, path: Path) -> tuple[Any, ...]:
         return position[1], position[0]
 
     node = graph.moves.get(path.play) if path.play is not None else None
-    move = row(node.at) if node is not None else (math.inf, math.inf)
+    move = row(node.position) if node is not None else (math.inf, math.inf)
     return (
         path.play is not None,
-        tuple(row(graph.blocks[block_id].at) for block_id in path.blocks),
+        tuple(row(graph.blocks[block_id].position) for block_id in path.blocks),
         move,
         path.blocks,
         path.play or "",
@@ -885,18 +894,21 @@ def _dist(params: dict[str, Any]) -> dict[str, Any]:
 
 
 _APPLY: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
-    "any_time": lambda p: {"from_main": list(MAIN_STATES)},
-    "idle": lambda p: {"from_main": [IDLE_MAIN]},
-    "host_state": lambda p: {"from_main": list(p["mains"])},
-    "played_for": lambda p: {"min_frames": p["frames"]},
+    "any_time": lambda _: {"from_main": list(MAIN_STATES)},
+    "idle": lambda _: {"from_main": [IDLE_MAIN]},
+    "host_state": lambda params: {"from_main": list(params["mains"])},
+    "played_for": lambda params: {"min_frames": params["frames"]},
     "distance": _dist,
-    "hunter_moving": lambda p: {"receding": p["way"] == "away", "closing": p["way"] == "closer"},
-    "cooldown": lambda p: {"cooldown": p["frames"]},
-    "limit": lambda p: {"count": p["times"]},
-    "force": lambda p: {"force": True},
-    "mode": lambda p: {"mode": p["mode"]},
+    "hunter_moving": lambda params: {
+        "receding": params["way"] == "away",
+        "closing": params["way"] == "closer",
+    },
+    "cooldown": lambda params: {"cooldown": params["frames"]},
+    "limit": lambda params: {"count": params["times"]},
+    "force": lambda _: {"force": True},
+    "mode": lambda params: {"mode": params["mode"]},
 }
-"""A block kind's fields of the `Rule`; an event block sets `on` and `part` itself."""
+"""A block kind's fields of the `Rule`; an event block sets `event` and `part` itself."""
 
 
 def _health(params: dict[str, Any], _: dict[str, int]) -> list[Operation]:
@@ -914,21 +926,29 @@ def _sides(params: dict[str, Any], _: dict[str, int]) -> list[Operation]:
 
 _CONDS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Operation]]] = {
     "monster_hp": _health,
-    "part_broken": lambda p, _: [(_BROKEN[p["state"]], p["part"], 0)],
-    "rage": lambda p, _: [(_RAGE[p["state"]], 0, 0)],
+    "part_broken": lambda params, _: [(_BROKEN[params["state"]], params["part"], 0)],
+    "rage": lambda params, _: [(_RAGE[params["state"]], 0, 0)],
     "hunter_side": _sides,
-    "chance": lambda p, _: [("chance", 0, p["percent"])],
-    "counter_is": lambda p, v: [(_TESTS[p["test"]], v[p["counter"]], p["value"])],
-    "flag_is": lambda p, v: [
-        ("var_at_least" if _FLAG[p["state"]] else "var_below", v[p["flag"]], 1)
+    "chance": lambda params, _: [("chance", 0, params["percent"])],
+    "counter_is": lambda params, variables: [
+        (_TESTS[params["test"]], variables[params["counter"]], params["value"])
+    ],
+    "flag_is": lambda params, variables: [
+        ("var_at_least" if _FLAG[params["state"]] else "var_below", variables[params["flag"]], 1)
     ],
 }
 _EFFECTS: dict[str, Callable[[dict[str, Any], dict[str, int]], list[Operation]]] = {
-    "counter_add": lambda p, v: [("var_add", v[p["counter"]], p["by"])],
-    "counter_set": lambda p, v: [("var_set", v[p["counter"]], p["to"])],
-    "flag_set": lambda p, v: [("var_set", v[p["flag"]], _FLAG[p["state"]])],
-    "enrage": lambda p, v: [("enrage", 0, 0)],
-    "calm": lambda p, v: [("calm", 0, 0)],
+    "counter_add": lambda params, variables: [
+        ("var_add", variables[params["counter"]], params["by"])
+    ],
+    "counter_set": lambda params, variables: [
+        ("var_set", variables[params["counter"]], params["to"])
+    ],
+    "flag_set": lambda params, variables: [
+        ("var_set", variables[params["flag"]], _FLAG[params["state"]])
+    ],
+    "enrage": lambda _, _unused: [("enrage", 0, 0)],
+    "calm": lambda _, _unused: [("calm", 0, 0)],
 }
 """A block kind's ops, given its params and the vars' indices; each may repeat on a path."""
 REPEATS = frozenset(_CONDS) | frozenset(_EFFECTS)
@@ -1003,7 +1023,7 @@ def _rule(port_manifest: Manifest, path: Path) -> Rule:
         if blk.kind == _SIGNAL:
             kwargs["signal"] = signals(port_manifest)[params(blk)["name"]]
         elif (event := event_of(blk.kind)) is not None:
-            kwargs |= {"on": event, "part": blk.params.get("part")}
+            kwargs |= {"event": event, "part": blk.params.get("part")}
         elif blk.kind not in REPEATS:
             kwargs |= _APPLY[blk.kind](params(blk))
     variables = vars(port_manifest)
@@ -1035,7 +1055,7 @@ def _rule(port_manifest: Manifest, path: Path) -> Rule:
             need(rule.mode == 0, where, "mode is a pair's: an own move enters its carrier")
         else:
             need(
-                rule.on != "flinch",
+                rule.event != "flinch",
                 where,
                 "on = flinch plays an own move, in place of the reaction",
             )
@@ -1138,16 +1158,16 @@ def _legacy(raw: dict[str, Any], where: str) -> Rule:
 
 def _chain(rule: Rule, where: str) -> list[tuple[str, dict[str, Any]]]:
     """The blocks a schema 1 rule becomes, in order."""
-    need(bool(rule.from_move or rule.from_main or rule.on), where, "needs from, from_main or on")
-    need(rule.on in (None, *EVENTS), where, "on is one of " + ", ".join(map(repr, EVENTS)))
-    need(rule.part is None or rule.on in PART_EVENTS, where, "part goes with a flinch or break")
+    need(bool(rule.from_move or rule.from_main or rule.event), where, "needs from, from_main or on")
+    need(rule.event in (None, *EVENTS), where, "on is one of " + ", ".join(map(repr, EVENTS)))
+    need(rule.part is None or rule.event in PART_EVENTS, where, "part goes with a flinch or break")
     need(not (rule.receding and rule.closing), where, "cannot be receding and closing")
     low, high = rule.dist
     chain: list[tuple[str, dict[str, Any]]] = []
     if rule.from_main:
         chain.append(("host_state", {"mains": list(rule.from_main)}))
-    if rule.on:
-        chain.append((_ON_PREFIX + rule.on, {} if rule.part is None else {"part": rule.part}))
+    if rule.event:
+        chain.append((_ON_PREFIX + rule.event, {} if rule.part is None else {"part": rule.part}))
     if rule.min_frames:
         chain.append(("played_for", {"frames": rule.min_frames}))
     if rule.dist != Rule("").dist:
@@ -1200,7 +1220,7 @@ def migrate(rules: list[dict[str, Any]]) -> Behaviour:
         width = max(width, len(chain))
     for name, node in graph.moves.items():
         if name in from_row:
-            node.at = (0.0, float(from_row[name] * ROW))
+            node.position = (0.0, float(from_row[name] * ROW))
         else:
-            node.at = (float(LEFT + width * COLUMN), float(play_row[name] * ROW))
+            node.position = (float(LEFT + width * COLUMN), float(play_row[name] * ROW))
     return graph

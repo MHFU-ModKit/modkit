@@ -285,7 +285,7 @@ class _Group:
                 if weight and joint >= 0:
                     vertex_weights[joint] = vertex_weights.get(joint, 0.0) + weight
             weights.append(vertex_weights)
-        prims = [command for command in group.block.commands if command.op == Opcode.PRIM]
+        prims = [command for command in group.block.commands if command.opcode == Opcode.PRIM]
         return cls(
             positions=positions,
             step=step,
