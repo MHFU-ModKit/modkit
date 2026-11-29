@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from rabbitizer import InstrId
 
 from . import addresses
-from .hitzone import SENTINEL_BONE, STRIDE, HitVolume, VolumeSet
+from .hitzone import SENTINEL_BONE, STRIDE, HitVolume, VolumeSet, within_bounds
 from .memory import Memory, Unmapped
 from .mips import Code, Gpr
 from .overlay import Overlay
@@ -117,16 +117,7 @@ def _attack_volume(volume: HitVolume) -> bool:
     row and part are not required to be 0."""
     if not any(volume.raw):
         return False
-    if (
-        volume.bone > MAX_BONE
-        or volume.shape > MAX_SHAPE
-        or volume.row > MAX_ROW
-        or volume.part > MAX_PART
-    ):
-        return False
-    return 0.0 <= volume.radius < MAX_RADIUS and all(
-        abs(coordinate) <= MAX_OFFSET for coordinate in (*volume.offset, *volume.far)
-    )
+    return within_bounds(volume, MAX_SHAPE, MAX_RADIUS)
 
 
 def walk_set(ovl: Overlay, address: int) -> VolumeSet | None:

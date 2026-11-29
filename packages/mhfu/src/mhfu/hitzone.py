@@ -141,20 +141,25 @@ def sentinel(mem: Memory, address: int) -> bool:
     return mem.u16(address + addresses.HIT_VOLUME.BONE) == SENTINEL_BONE
 
 
-def _plausible(volume: HitVolume) -> bool:
-    """A record, or a sentinel, as far as its values go."""
-    if (volume.bone, volume.shape, volume.row, volume.part) == (SENTINEL_BONE,) * 4:
-        return True
+def within_bounds(volume: HitVolume, max_shape: int, max_radius: float) -> bool:
+    """A record's values fit a hit volume: shape up to `max_shape`, radius under `max_radius`."""
     if (
         volume.bone > MAX_BONE
-        or volume.shape > CAPSULE
+        or volume.shape > max_shape
         or volume.row > MAX_ROW
         or volume.part > MAX_PART
     ):
         return False
-    return 0.0 <= volume.radius < MAX_RADIUS and all(
+    return 0.0 <= volume.radius < max_radius and all(
         abs(coordinate) <= MAX_OFFSET for coordinate in (*volume.offset, *volume.far)
     )
+
+
+def _plausible(volume: HitVolume) -> bool:
+    """A record, or a sentinel, as far as its values go."""
+    if (volume.bone, volume.shape, volume.row, volume.part) == (SENTINEL_BONE,) * 4:
+        return True
+    return within_bounds(volume, CAPSULE, MAX_RADIUS)
 
 
 def _member(ovl: Overlay, address: int) -> bool:
