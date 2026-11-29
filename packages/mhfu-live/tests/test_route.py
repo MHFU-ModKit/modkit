@@ -8,6 +8,7 @@ from mhfu import addresses, points
 from mhfu.points import Point
 from mhfu.stage import Triangle
 from mhfu.structs import Screen
+from mhfu.testing import stage_exit
 from mhfu_live import route, teleport
 
 RECORD = addresses.RAM.start + 0x92_0000  # a STAGE_EXIT in `fake`
@@ -26,8 +27,11 @@ class Ground:
         return list(self.height(x, z)) if 0 <= x < 4000 and 0 <= z < 4000 else []
 
 
-def gate(stage=1, target=2, trigger=(3500.0, -100.0, 2000.0), radius=300.0, end=None):
-    return route.Gate(stage, target, trigger, radius, 1000.0, (10.0, 0.0, 20.0), 0, RECORD, end)
+def gate(stage=1, target=2, trigger=(3500.0, -100.0, 2000.0), radius=300.0, end=None, dest=None):
+    record = stage_exit(
+        target, trigger, radius, 1000.0, dest or (10.0, 0.0, 20.0), at=RECORD, end=end
+    )
+    return route.Gate(stage, record)
 
 
 def wall(x, z_start, z_end, top=500.0):
@@ -267,10 +271,7 @@ def test_route_takes_the_climb_not_the_fewest_exits():
     """1 -> 2 is up an unclimbable cliff; 1 -> 3 -> 2 walks round. The route goes round."""
     gate_up = gate(1, 2, trigger=(3500.0, 800.0, 2000.0))
     via = gate(1, 3, trigger=(500.0, -100.0, 500.0))
-    gate_on = gate(3, 2, trigger=(500.0, -100.0, 500.0))
-    gate_on = route.Gate(
-        3, 2, gate_on.trigger, gate_on.radius, gate_on.height, (3000.0, 900.0, 3000.0), 0, RECORD
-    )
+    gate_on = gate(3, 2, trigger=(500.0, -100.0, 500.0), dest=(3000.0, 900.0, 3000.0))
     plan = route.Map((1, 2, 3), {1: [gate_up, via], 2: [], 3: [gate_on]}, game=None)
     plan._grids = {(1, ()): route.NavGrid(cliff(900.0)), (2, ()): route.NavGrid(cliff(900.0))}
     plan._grids[(3, ())] = route.NavGrid(Ground())

@@ -23,6 +23,7 @@ import math
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from mhfu import addresses, points
 from mhfu.files import Extracted
@@ -115,58 +116,40 @@ class NoPath(LookupError):
 
 @dataclass(frozen=True)
 class Gate:
-    """One STAGE_EXIT of `stage`, as the engine tests it, and its live record's address."""
+    """One STAGE_EXIT of `stage`, as the engine tests it; `exit` is its record, at its live
+    address (`exit.base`)."""
 
     stage: int
-    target: int
-    trigger: Vec3
-    radius: float
-    height: float
-    dest: Vec3
-    yaw: int
-    address: int
-    end: Vec3 | None = None
-    """A capsule's far end (STAGE_EXIT.FLAG 1); None for the cylinder."""
+    exit: Exit
 
-    @classmethod
-    def from_exit(cls, stage: int, stage_exit: Exit) -> Gate:
-        """The gate of one exit of `stage`."""
-        end = stage_exit.end if stage_exit.flag == 1 else None
-        return cls(
-            stage,
-            stage_exit.target,
-            stage_exit.trigger,
-            stage_exit.radius,
-            stage_exit.height,
-            stage_exit.dest,
-            stage_exit.yaw,
-            stage_exit.base,
-            end,
-        )
+    @cached_property
+    def end(self) -> Vec3 | None:
+        """A capsule's far end (STAGE_EXIT.FLAG 1); None for the cylinder."""
+        return self.exit.end if self.exit.flag == 1 else None
 
     @property
     def centre(self) -> GroundPoint:
-        trigger_x, _, trigger_z = self.trigger
+        trigger_x, _, trigger_z = self.exit.trigger
         if self.end is None:
             return trigger_x, trigger_z
         return (trigger_x + self.end[0]) / 2, (trigger_z + self.end[2]) / 2
 
     def holds(self, x: float, y: float, z: float) -> bool:
         """The trigger test of INTERSECTING_EXIT; a capsule is measured in x and z."""
-        trigger_x, trigger_y, trigger_z = self.trigger
-        if not trigger_y <= y < trigger_y + self.height:
+        trigger_x, trigger_y, trigger_z = self.exit.trigger
+        radius = self.exit.radius
+        if not trigger_y <= y < trigger_y + self.exit.height:
             return False
         if self.end is None:
-            return (x - trigger_x) ** 2 + (z - trigger_z) ** 2 <= self.radius**2
+            return (x - trigger_x) ** 2 + (z - trigger_z) ** 2 <= radius**2
         return (
-            _segment_distance((x, z), (trigger_x, trigger_z), (self.end[0], self.end[2]))
-            <= self.radius
+            _segment_distance((x, z), (trigger_x, trigger_z), (self.end[0], self.end[2])) <= radius
         )
 
     def spot(self, floor: Floor, step: float = STEP) -> Vec3 | None:
         """A point on the floor inside the trigger, the nearest to its centre; None for none."""
         centre_x, centre_z = self.centre
-        rings = int(self.radius // step) + 1
+        rings = int(self.exit.radius // step) + 1
         for ring in range(rings):
             radius = ring * step
             point_count = max(1, int(2 * math.pi * radius // step))
@@ -259,9 +242,9 @@ class Map:
         while todo and goal not in came:
             stage = todo.popleft()
             for gate in self.gates.get(stage, []):
-                if gate.target not in came and gate not in skip:
-                    came[gate.target] = gate
-                    todo.append(gate.target)
+                if gate.exit.target not in came and gate not in skip:
+                    came[gate.exit.target] = gate
+                    todo.append(gate.exit.target)
         if goal not in came:
             raise NoPath(f"no exits lead from st{start:03d} to st{goal:03d}")
         out: list[Gate] = []
@@ -327,7 +310,7 @@ class Map:
             gates = [
                 gate
                 for gate in self.gates.get(current_stage, [])
-                if gate not in skip and gate.target in self.stages
+                if gate not in skip and gate.exit.target in self.stages
             ]
             reach, here = self.grid(current_stage, climbs).flood(
                 pos, gates, done if current_stage == target else None
@@ -337,7 +320,13 @@ class Map:
             for gate, walked in reach.items():
                 heapq.heappush(
                     todo,
-                    (cost + walked + CHANGE_COST, next(tie), gate.target, gate.dest, (*path, gate)),
+                    (
+                        cost + walked + CHANGE_COST,
+                        next(tie),
+                        gate.exit.target,
+                        gate.exit.dest,
+                        (*path, gate),
+                    ),
                 )
         raise NoPath(f"no walk or climb leads from st{stage:03d} to {goal.name} (st{target:03d})")
 
@@ -355,9 +344,7 @@ class Map:
 
 
 def _gates(game: Extracted, stage: int) -> list[Gate]:
-    return [
-        Gate.from_exit(stage, stage_exit) for stage_exit in StageOverlay.read(game, stage).exits()
-    ]
+    return [Gate(stage, stage_exit) for stage_exit in StageOverlay.read(game, stage).exits()]
 
 
 def _names(stages: Iterable[int]) -> str:
@@ -379,8 +366,8 @@ def change_area(
     """Leave the stage through `gate`, to its target and landing or to those given; returns
     AREA_INDEX in the new stage. The game stops once, at AREA_CHANGE_POLL."""
     start = session.game.area_index
-    record = Exit(session.mem, gate.address)
-    original = session.mem.read(gate.address, addresses.STAGE_EXIT.size)
+    record = Exit(session.mem, gate.exit.base)
+    original = session.mem.read(gate.exit.base, addresses.STAGE_EXIT.size)
     client = session.client
     try:
         with client.breakpoint(addresses.AREA_CHANGE_POLL) as hits:
@@ -392,7 +379,7 @@ def change_area(
             if yaw is not None:
                 record.yaw = yaw
             changer = AreaChange(session.mem, addresses.MONSTER_MANAGER_SINGLETON)
-            changer.exit = gate.address
+            changer.exit = gate.exit.base
             changer.requests = changer.requests | 1
             Hunter(session.mem, addresses.PLAYER_ENTITY).exiting = 1
     finally:
@@ -402,7 +389,7 @@ def change_area(
         return area.wait_for_transition(session, start, timeout)
     except TimeoutError:
         if map_manager(session.mem).stage == gate.stage:
-            session.mem.write(gate.address, original)
+            session.mem.write(gate.exit.base, original)
         raise
 
 
@@ -420,7 +407,7 @@ def goto(session: Session, point: Point, plan: Map, log: Log | None = None) -> V
         gates = plan.gates.get(here)
         if not gates:
             raise NoPath(f"st{here:03d} has no exit to leave by")
-        gate = next((candidate for candidate in gates if candidate.target == stage), gates[0])
+        gate = next((candidate for candidate in gates if candidate.exit.target == stage), gates[0])
         landed = change_area(session, gate, target=stage, dest=point.position)
         say(f"st{here:03d} -> st{landed:03d}")
         if landed != stage:
@@ -1078,7 +1065,7 @@ def plan_walk(grid: NavGrid, start: Vec3, goal: Point | Gate) -> list[Step]:
     if isinstance(goal, Gate):
         target = goal.spot(grid.floor, grid.step)
         if target is None:
-            raise NoPath(f"no floor inside the exit to st{goal.target:03d}")
+            raise NoPath(f"no floor inside the exit to st{goal.exit.target:03d}")
         nodes = grid.search(start, goal.holds, (target[0], target[2]))
         return grid.steps(nodes, start, None)
     goal_x, goal_y, goal_z = goal.position
@@ -1248,12 +1235,13 @@ def walk(
             say(
                 "route: "
                 + " ".join(
-                    f"st{route_gate.stage:03d}>st{route_gate.target:03d}" for route_gate in route
+                    f"st{route_gate.stage:03d}>st{route_gate.exit.target:03d}"
+                    for route_gate in route
                 )
             )
             gate = route[0]
         start = session.game.area_index
-        say(f"st{here:03d} -> st{gate.target:03d}")
+        say(f"st{here:03d} -> st{gate.exit.target:03d}")
         try:
             left = _walk_stage(
                 session, gate, plan, climbs, tolerance=tolerance, timeout=timeout, say=say
