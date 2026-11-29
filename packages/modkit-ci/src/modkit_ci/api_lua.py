@@ -72,52 +72,30 @@ class Const:
 
 
 @dataclass(frozen=True)
+class Alias:
+    name: str
+    type: str
+    desc: str
+    file: str
+    line: int
+
+
+@dataclass(frozen=True)
 class LuaApi:
     funcs: tuple[Func, ...]
     consts: tuple[Const, ...]
     classes: tuple[Class, ...]
+    aliases: tuple[Alias, ...] = ()
 
 
 def _under(file: str, dirs: Sequence[str]) -> bool:
     return any(file == dir_ or file.startswith(dir_.rstrip("/") + "/") for dir_ in dirs)
 
 
-def _members(view: str) -> list[str]:
-    """The members of a union view: its `|`s outside brackets and quotes."""
-    out: list[str] = []
-    depth, quote, start = 0, "", 0
-    for index, char in enumerate(view):
-        if quote:
-            quote = "" if char == quote else quote
-        elif char in "\"'":
-            quote = char
-        elif char in "<([{":
-            depth += 1
-        elif char in ">)]}":
-            depth -= 1
-        elif char == "|" and depth == 0:
-            out.append(view[start:index].strip())
-            start = index + 1
-    out.append(view[start:].strip())
-    return out
-
-
-def _expand(view: str, aliases: Mapping[str, str], seen: frozenset[str] = frozenset()) -> str:
-    """`view` with each alias member replaced by its expansion; LuaLS prints either, run to run."""
-    out: list[str] = []
-    for member in _members(view):
-        if member in aliases and member not in seen:
-            parts = _members(_expand(aliases[member], aliases, seen | {member}))
-        else:
-            parts = [member]
-        out += [part for part in parts if part not in out]
-    return "|".join(out)
-
-
-def _view(view: str, aliases: Mapping[str, str]) -> tuple[str, bool]:
-    """A LuaLS view split into (type, optional), aliases expanded."""
+def _view(view: str) -> tuple[str, bool]:
+    """A LuaLS view split into (type, optional)."""
     optional = view.endswith("?")
-    return _expand(view[:-1] if optional else view, aliases), optional
+    return (view[:-1] if optional else view), optional
 
 
 def _prose(raw: str) -> str:
@@ -137,28 +115,20 @@ def _examples(root: Path, file: str, line: int, cache: dict[str, list[str]]) -> 
     return tuple(lua_tool.load().block_fences(lines[top : line - 1]))
 
 
-def _typed(view: str, aliases: Mapping[str, str]) -> str:
-    """One view, aliases expanded, optional kept as its `?`."""
-    type_, optional = _view(view, aliases)
-    return type_ + "?" if optional else type_
-
-
-def _param(arg: Mapping[str, Any], aliases: Mapping[str, str]) -> Param:
-    type_, optional = _view(str(arg.get("view", "any")), aliases)
+def _param(arg: Mapping[str, Any]) -> Param:
+    type_, optional = _view(str(arg.get("view", "any")))
     return Param(str(arg.get("name", "")), type_, optional, str(arg.get("rawdesc", "")))
 
 
-def _slice(root: Path, member: Mapping[str, Any], cache: dict[str, list[str]]) -> str:
-    """The source text of a member's value expression, whitespace collapsed."""
-    extends = member["extends"]
-    file = str(member["file"])
+def _slice(root: Path, file: str, node: Mapping[str, Any], cache: dict[str, list[str]]) -> str:
+    """The source text a doc node spans in `file`, whitespace collapsed."""
     if file not in cache:
         path = root / file
         cache[file] = path.read_text(encoding="utf-8").split("\n") if path.is_file() else []
     lines = cache[file]
-    (start_line, start_col), (end_line, end_col) = extends["start"], extends["finish"]
+    (start_line, start_col), (end_line, end_col) = node["start"], node["finish"]
     if end_line >= len(lines):
-        return str(extends.get("view", ""))
+        return str(node.get("view", ""))
     parts = [lines[row] for row in range(start_line, end_line + 1)]
     parts[-1] = parts[-1][:end_col]
     parts[0] = parts[0][start_col:] if start_line != end_line else parts[0][start_col:end_col]
@@ -170,17 +140,13 @@ def _func(
     member: Mapping[str, Any],
     root: Path,
     cache: dict[str, list[str]],
-    aliases: Mapping[str, str],
 ) -> Func:
     extends = member["extends"]
     line = int(member["start"][0]) + 1
     return Func(
         name=name,
-        params=tuple(_param(arg, aliases) for arg in extends.get("args", [])),
-        returns=tuple(
-            _typed(str(returned.get("view", "any")), aliases)
-            for returned in extends.get("returns", [])
-        ),
+        params=tuple(_param(arg) for arg in extends.get("args", [])),
+        returns=tuple(str(returned.get("view", "any")) for returned in extends.get("returns", [])),
         desc=_prose(str(member.get("rawdesc", ""))),
         examples=_examples(root, str(member["file"]), line, cache),
         file=str(member["file"]),
@@ -193,14 +159,9 @@ def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
     funcs: list[Func] = []
     consts: list[Const] = []
     classes: list[Class] = []
+    aliases: list[Alias] = []
     cache: dict[str, list[str]] = {}
     class_names = {str(entry["name"]) for entry in doc if entry.get("type") == "type"}
-    aliases = {
-        str(entry["name"]): str(define["view"])
-        for entry in doc
-        for define in entry.get("defines", [])
-        if define.get("type") == "doc.alias"
-    }
 
     def add_member(owner: str, item: Mapping[str, Any]) -> None:
         if not _under(str(item["file"]), dirs):
@@ -212,10 +173,10 @@ def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
             sep = ":" if kind == "setmethod" else "."
             name = f"{owner}{sep}{item['name']}" if owner else str(item["name"])
             if item["extends"]["type"] == "function":
-                funcs.append(_func(name, item, root, cache, aliases))
+                funcs.append(_func(name, item, root, cache))
             else:
                 desc = _prose(str(item.get("rawdesc", "")))
-                value = _slice(root, item, cache)
+                value = _slice(root, str(item["file"]), item["extends"], cache)
                 consts.append(
                     Const(name, value, desc, str(item["file"]), int(item["start"][0]) + 1)
                 )
@@ -233,7 +194,7 @@ def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
                 fields = tuple(
                     Field(
                         str(field["name"]),
-                        *_view(str(field["view"]), aliases),
+                        *_view(str(field["view"])),
                         str(field.get("rawdesc", "")),
                     )
                     for field in entry.get("fields", [])
@@ -245,6 +206,18 @@ def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
                 classes.append(Class(name, fields, desc, str(first["file"]), line))
             for field in entry.get("fields", []):
                 add_member(name, field)
+            for define in defines:
+                if define["type"] == "doc.alias" and _under(str(define["file"]), dirs):
+                    text = _slice(root, str(define["file"]), define, cache)
+                    aliases.append(
+                        Alias(
+                            name,
+                            text.removeprefix(name).strip(),
+                            _prose(str(entry.get("rawdesc", ""))),
+                            str(define["file"]),
+                            int(define["start"][0]) + 1,
+                        )
+                    )
         elif entry.get("type") == "variable":
             owner, _, short = name.rpartition(".")
             if owner in class_names or name in class_names:
@@ -252,9 +225,9 @@ def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
             for define in defines:
                 if define["type"] in ("setglobal", "setfield", "setmethod"):
                     add_member(owner, {**define, "name": short})
-    for items in (funcs, consts, classes):
+    for items in (funcs, consts, classes, aliases):
         items.sort(key=lambda item: (item.file, item.line))
-    return LuaApi(tuple(funcs), tuple(consts), tuple(classes))
+    return LuaApi(tuple(funcs), tuple(consts), tuple(classes), tuple(aliases))
 
 
 def load(root: Path, dirs: Sequence[str]) -> LuaApi:
@@ -354,6 +327,8 @@ def _signature(api: LuaApi) -> dict[str, object]:
         signature[cls.name] = [
             (field.name, _caller_type(field.type), field.optional) for field in cls.fields
         ]
+    for alias in api.aliases:
+        signature[alias.name] = _caller_type(alias.type)
     return signature
 
 
@@ -362,6 +337,7 @@ def _files(api: LuaApi) -> dict[str, str]:
     files = {func.name: func.file for func in api.funcs}
     files |= {const.name: const.file for const in api.consts}
     files |= {cls.name: cls.file for cls in api.classes}
+    files |= {alias.name: alias.file for alias in api.aliases}
     return files
 
 
@@ -407,6 +383,8 @@ def _compare(module: str, base: LuaApi, head: LuaApi) -> list[tuple[Finding, str
     head_consts = _by_name(head.consts, lambda const: const.name)
     base_classes = _by_name(base.classes, lambda cls: cls.name)
     head_classes = _by_name(head.classes, lambda cls: cls.name)
+    base_aliases = _by_name(base.aliases, lambda alias: alias.name)
+    head_aliases = _by_name(head.aliases, lambda alias: alias.name)
 
     for name, old in base_funcs.items():
         new = head_funcs.get(name)
@@ -449,6 +427,12 @@ def _compare(module: str, base: LuaApi, head: LuaApi) -> list[tuple[Finding, str
                 old_type = old_field.type + ("?" if old_field.optional else "")
                 new_type = new_field.type + ("?" if new_field.optional else "")
                 add("break", f"{name}.{old_field.name} type {old_type} -> {new_type}", new_class)
+    for name, old_alias in base_aliases.items():
+        new_alias = head_aliases.get(name)
+        if new_alias is None:
+            add("break", f"alias {name} removed", old=old_alias)
+        elif _caller_type(old_alias.type) != _caller_type(new_alias.type):
+            add("break", f"alias {name} type {old_alias.type} -> {new_alias.type}", new_alias)
 
     for name, new in head_funcs.items():
         if name not in base_funcs:
@@ -462,6 +446,9 @@ def _compare(module: str, base: LuaApi, head: LuaApi) -> list[tuple[Finding, str
     for name, new_class in head_classes.items():
         if name not in base_classes and not new_class.desc:
             add("doc", f"class {name} has no description", new_class)
+    for name, new_alias in head_aliases.items():
+        if name not in base_aliases and not new_alias.desc:
+            add("doc", f"alias {name} has no description", new_alias)
     return out
 
 

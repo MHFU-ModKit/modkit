@@ -12,6 +12,45 @@
     "async": false,
     "deprecated": false,
     "desc": "The fixture API.",
+    "extends": {
+     "desc": "The fixture API.",
+     "finish": [
+      8,
+      7
+     ],
+     "rawdesc": "The fixture API.",
+     "start": [
+      8,
+      5
+     ],
+     "type": "table",
+     "view": "fx"
+    },
+    "file": "meta/fx.d.lua",
+    "finish": [
+     8,
+     2
+    ],
+    "rawdesc": "The fixture API.",
+    "start": [
+     8,
+     0
+    ],
+    "type": "setglobal",
+    "view": "fx",
+    "visible": "public"
+   }
+  ],
+  "name": "fx",
+  "type": "variable",
+  "view": "unknown"
+ },
+ {
+  "defines": [
+   {
+    "async": false,
+    "deprecated": false,
+    "desc": "The fixture API.",
     "file": "meta/fx.d.lua",
     "finish": [
      5,
@@ -481,45 +520,6 @@
    {
     "async": false,
     "deprecated": false,
-    "desc": "The fixture API.",
-    "extends": {
-     "desc": "The fixture API.",
-     "finish": [
-      8,
-      7
-     ],
-     "rawdesc": "The fixture API.",
-     "start": [
-      8,
-      5
-     ],
-     "type": "table",
-     "view": "fx"
-    },
-    "file": "meta/fx.d.lua",
-    "finish": [
-     8,
-     2
-    ],
-    "rawdesc": "The fixture API.",
-    "start": [
-     8,
-     0
-    ],
-    "type": "setglobal",
-    "view": "fx",
-    "visible": "public"
-   }
-  ],
-  "name": "fx",
-  "type": "variable",
-  "view": "unknown"
- },
- {
-  "defines": [
-   {
-    "async": false,
-    "deprecated": false,
     "desc": "The item limit.",
     "extends": {
      "finish": [
@@ -594,6 +594,31 @@
  {
   "defines": [
    {
+    "desc": "```lua\n-- The run modes, more than LuaLS lists by default.\nfx.Mode:\n    | \"first\"\n    | \"second\"\n    | \"third\"\n    | \"fourth\"\n    | \"fifth\"\n    | \"sixth\"\n```",
+    "file": "meta/fx.d.lua",
+    "finish": [
+     46,
+     67
+    ],
+    "rawdesc": "```lua\n-- The run modes, more than LuaLS lists by default.\nfx.Mode:\n    | \"first\"\n    | \"second\"\n    | \"third\"\n    | \"fourth\"\n    | \"fifth\"\n    | \"sixth\"\n```",
+    "start": [
+     46,
+     10
+    ],
+    "type": "doc.alias",
+    "view": "fx.Mode"
+   }
+  ],
+  "desc": "The run modes, more than LuaLS lists by default.",
+  "fields": [],
+  "name": "fx.Mode",
+  "rawdesc": "The run modes, more than LuaLS lists by default.",
+  "type": "type",
+  "view": "fx.Mode"
+ },
+ {
+  "defines": [
+   {
     "async": false,
     "deprecated": false,
     "desc": "Options of a call.",
@@ -614,6 +639,55 @@
   ],
   "desc": "Options of a call.",
   "fields": [
+   {
+    "async": false,
+    "deprecated": false,
+    "desc": "how it runs",
+    "extends": {
+     "desc": "The run modes, more than LuaLS lists by default.",
+     "finish": [
+      43,
+      23
+     ],
+     "rawdesc": "The run modes, more than LuaLS lists by default.",
+     "start": [
+      43,
+      16
+     ],
+     "type": "doc.type",
+     "types": [
+      {
+       "desc": "The run modes, more than LuaLS lists by default.",
+       "finish": [
+        43,
+        23
+       ],
+       "rawdesc": "The run modes, more than LuaLS lists by default.",
+       "start": [
+        43,
+        16
+       ],
+       "type": "doc.type.name",
+       "view": "fx.Mode"
+      }
+     ],
+     "view": "(fx.Mode)?"
+    },
+    "file": "meta/fx.d.lua",
+    "finish": [
+     43,
+     23
+    ],
+    "name": "mode",
+    "rawdesc": "how it runs",
+    "start": [
+     43,
+     10
+    ],
+    "type": "doc.field",
+    "view": "(fx.Mode)?",
+    "visible": "public"
+   },
    {
     "async": false,
     "deprecated": false,

@@ -41,3 +41,7 @@ function fx.bare(v) end
 ---@class fx.Opts
 ---@field n integer
 ---@field name? string the name
+---@field mode? fx.Mode how it runs
+
+---The run modes, more than LuaLS lists by default.
+---@alias fx.Mode "first"|"second"|"third"|"fourth"|"fifth"|"sixth"

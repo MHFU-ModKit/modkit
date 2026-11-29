@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterable
 from typing import Final
 
-from modkit_ci.api_lua import Class, Const, Func, LuaApi, Param
+from modkit_ci.api_lua import Alias, Class, Const, Func, LuaApi, Param
 
 _SHORT: Final = 60
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
@@ -77,6 +77,18 @@ def _consts(items: Iterable[Const]) -> list[str]:
     return ["## Constants", "", "| Name | Value | Description |", "| --- | --- | --- |", *rows, ""]
 
 
+def _alias_row(alias: Alias) -> str:
+    name = f'<a id="{anchor(alias.name)}"></a>`{alias.name}`'
+    return f"| {name} | `{alias.type}` | {_cell(alias.desc)} |"
+
+
+def _aliases(items: Iterable[Alias]) -> list[str]:
+    rows = [_alias_row(alias) for alias in items]
+    if not rows:
+        return []
+    return ["## Aliases", "", "| Name | Type | Description |", "| --- | --- | --- |", *rows, ""]
+
+
 def _class(klass: Class) -> list[str]:
     out = [f"### `{klass.name}` {{ #{anchor(klass.name)} }}", ""]
     if klass.desc:
@@ -92,9 +104,10 @@ def _class(klass: Class) -> list[str]:
 
 
 def render(api: LuaApi, title: str) -> str:
-    """One Markdown page: constants, classes, then functions, each in declaration order."""
+    """One Markdown page: constants, aliases, classes, then functions, each in declaration order."""
     out = [f"# {title}", ""]
     out += _consts(api.consts)
+    out += _aliases(api.aliases)
     if api.classes:
         out += ["## Classes", ""]
         for klass in api.classes:
