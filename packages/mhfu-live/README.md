@@ -103,6 +103,11 @@ with Rig.attach() as rig:
     print(hits.report(hits.run(rig.s, monster, aim, seconds=60)))
 ```
 
+## Status
+
+The automation boots the first save slot and is tested in German and English; French, Spanish and
+Italian are untested.
+
 ## Licence
 
 MIT.
