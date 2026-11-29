@@ -732,16 +732,6 @@ def test_shared_lists_and_externals():
 # ---- the game
 
 
-@pytest.fixture(scope="module")
-def rows(game):
-    """Every species row of every overlay, lifted: {em: (Scripts, {row: Program})}."""
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
-
-
 def region(scripts, program):
     return scripts.ovl.read(program.base, program.end - program.base)
 

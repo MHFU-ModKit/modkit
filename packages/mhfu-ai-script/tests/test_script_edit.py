@@ -6,7 +6,6 @@ from functools import partial
 
 import mhfu_ai_script as script
 import pytest
-from mhfu.files import EM_SPECIES
 from mhfu.memory import Image, Space
 from mhfu_ai_script import asm, check, disasm, edit, ir, lift, walk
 from mhfu_ai_script.check import node_of
@@ -1379,16 +1378,6 @@ def test_check_takes_an_image():
 
 
 # ---- the game
-
-
-@pytest.fixture(scope="module")
-def rows(game):
-    """Every overlay's species rows, lifted: {em: (Scripts, {row: Program})}."""
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
 
 
 def test_game_scan(rows):

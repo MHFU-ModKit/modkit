@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import mhfu_ai_script as script
 import pytest
 from mhfu.cli import main
-from mhfu.files import EM_SPECIES
 from mhfu_ai_script import asm, check, cli, edit, ir, lift, source
 from mhfu_ai_script.opcodes import BLOCKS, BY_NAME, CLOSE
 from mhfu_ai_script.parse import ParseError, parse
@@ -427,15 +426,6 @@ def test_region_line_forms():
 
 
 # ---- the game
-
-
-@pytest.fixture(scope="module")
-def rows(game):
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
 
 
 def test_game_round_trip(rows):

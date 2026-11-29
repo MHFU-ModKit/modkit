@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import mhfu_ai_script as script
 import pytest
 from mhfu import addresses
-from mhfu.files import EM_SPECIES
 from mhfu_ai_script import budget, check, edit, ir, lift
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.check import node_of
@@ -566,16 +564,6 @@ def test_unresolved_labels_skip_run_checks():
 
 
 # ---- the game
-
-
-@pytest.fixture(scope="module")
-def rows(game):
-    """Every overlay's species rows, lifted: {em: (Scripts, {row: Program})}."""
-    out = {}
-    for species in EM_SPECIES:
-        scripts = script.Scripts(game, species)
-        out[species] = (scripts, lift.lift_all(scripts))
-    return out
 
 
 def test_game_rows_stay_in_budget(rows):
