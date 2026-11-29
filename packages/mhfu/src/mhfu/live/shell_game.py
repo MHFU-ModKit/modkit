@@ -12,7 +12,7 @@ from ppsspp_debug import Unsupported
 
 from .. import addresses
 from ..structs import Player, Screen
-from .shell import SCENES, CommandError, Monster, Poller, integer, table, vec
+from .shell_base import SCENES, CommandError, Monster, Poller, integer, table, vec
 
 if TYPE_CHECKING:
     from .shell import Shell

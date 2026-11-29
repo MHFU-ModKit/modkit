@@ -4,6 +4,7 @@ import struct
 
 from mhfu import addresses
 from mhfu.live import observe
+from mhfu.monster_frames import legs
 from ppsspp_debug import Hit
 
 
@@ -41,17 +42,7 @@ def test_parse_frame():
     assert observe.parse_frame(Hit("exec", 0, None, False, message="nope"), 0) is None
 
 
-def test_legs_cut_on_entry_and_restart(tmp_path):
-    hits = [
-        frame_hit(micros, z, clip, entry)
-        for micros, z, clip, entry in [(0, 0, 0, 20), (1, 30, 2, 20), (2, 70, 4, 20)]
-    ]
-    hits += [frame_hit(3, 70, 0, 20), frame_hit(4, 70, 2, 21)]
+def test_legs_report_names_a_wall_class():
+    hits = [frame_hit(micros, z, clip) for micros, z, clip in [(0, 0, 0), (1, 30, 2), (2, 70, 4)]]
     frames = [frame for hit in hits if (frame := observe.parse_frame(hit, 0)) is not None]
-    legs = observe.legs(frames)
-    assert [(leg.entry, len(leg.frames)) for leg in legs] == [(20, 3), (20, 1), (21, 1)]
-    assert legs[0].path == 70.0 and legs[0].turn == 0
-    path = tmp_path / "f.csv"
-    observe.write_frames(frames, path)
-    assert observe.read_frames(path) == frames
-    assert "class 2" in observe.legs_report(legs)
+    assert "class 2" in observe.legs_report(legs(frames))

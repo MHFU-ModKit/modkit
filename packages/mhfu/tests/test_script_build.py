@@ -10,8 +10,8 @@ from mhfu.em import script
 from mhfu.em.intel import SpeciesIntel
 from mhfu.em.script import asm, brainfile, build, edit, ir, lift, parse, stick
 from mhfu.em.script.build import Built
+from mhfu.em.script.container import Head
 from mhfu.em.script.editset import Anchor, EditSet, Insert, set_args
-from mhfu.em.script.inject import Head
 from mhfu.files import EM_SPECIES
 
 ROW = 0x2A

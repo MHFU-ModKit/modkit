@@ -11,8 +11,8 @@ from mhfu import addresses
 from mhfu import inject as sticks
 from mhfu.em import script
 from mhfu.em.script import asm, build, edit, ir, lift, stick
+from mhfu.em.script.container import Container, Head, container
 from mhfu.em.script.editset import Anchor, EditSet, Insert
-from mhfu.em.script.inject import Container, Head, container
 
 ROW = 0x2A
 ID = 0xA1B2C3D4

@@ -8,10 +8,11 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import addresses, files, reloc
+from .. import files, reloc
 from ..eboot import Eboot
 from ..mips import Code, instructions
 from ..overlay import Overlay
+from . import arguments
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -27,20 +28,22 @@ def register(sub: Subparsers) -> None:
     )
 
     parser = sub.add_parser("dis", parents=[source], help="disassemble BOOT.BIN or an overlay")
-    parser.add_argument("address", type=_address, metavar="ADDR")
+    parser.add_argument("address", type=arguments.address, metavar="ADDR")
     parser.add_argument("count", type=int, nargs="?", default=32, metavar="COUNT")
     parser.set_defaults(run=dis)
 
     parser = sub.add_parser(
         "xref", parents=[source], help="calls, lui/lo pairs and data words to ADDR"
     )
-    parser.add_argument("address", type=_address, metavar="ADDR")
+    parser.add_argument("address", type=arguments.address, metavar="ADDR")
     parser.set_defaults(run=xref)
 
     parser = sub.add_parser(
         "switch", parents=[source], help="the jump table a jr dispatches through"
     )
-    parser.add_argument("address", type=_address, metavar="ADDR", help="the jr, or its table")
+    parser.add_argument(
+        "address", type=arguments.address, metavar="ADDR", help="the jr, or its table"
+    )
     parser.set_defaults(run=switch)
 
     parser = sub.add_parser(
@@ -55,18 +58,6 @@ def register(sub: Subparsers) -> None:
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
     parser.set_defaults(run=move)
-
-
-def _address(text: str) -> int:
-    """A number, or a name from the address table."""
-    try:
-        return int(text, 0)
-    except ValueError:
-        if text.isupper() and text.isidentifier() and text in addresses.table().addresses:
-            return int(getattr(addresses, text))
-        raise argparse.ArgumentTypeError(
-            f"{text!r} is neither a number nor an address name"
-        ) from None
 
 
 def _overlay_id(spec: str) -> int:

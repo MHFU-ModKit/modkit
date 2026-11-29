@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from .. import names, symbols
 from ..files import Extracted
 from ..names.decomp import Decomp
-from .binary import _address
+from . import arguments
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -68,7 +68,7 @@ def build(args: argparse.Namespace) -> int:
 def show(args: argparse.Namespace) -> int:
     table = _table()
     try:
-        address = _address(args.what)
+        address = arguments.address(args.what)
     except argparse.ArgumentTypeError:
         found = [
             (key, entry)

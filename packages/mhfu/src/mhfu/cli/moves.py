@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 from ppsspp_debug import DebuggerError, Lane
 
-from .. import inject
+from .. import checkout, inject
 from ..live import clips, moves
 from ..live.rig import Rig
 from .live import launcher, launcher_args
@@ -48,7 +48,7 @@ def register(sub: Subparsers) -> None:
     launcher_args(command_parser)
     command_parser.add_argument("name", help="the port, as `mhfu-port inject` placed it")
     command_parser.add_argument(
-        "--prx", type=Path, default=clips.PRX, help="the framework (default: built)"
+        "--prx", type=Path, help="the framework (default: the checkout's build)"
     )
     command_parser.add_argument("--quest", default="Giadrome", help="substring of the quest's name")
     command_parser.add_argument("--rank", type=int, default=1, help="0 = 1 star ...")
@@ -179,7 +179,7 @@ def ride(args: argparse.Namespace) -> int:
             rank=args.rank,
             launcher=launcher(args),
             log=log,
-            prx=args.prx,
+            prx=args.prx or checkout.framework_prx(),
             brain=args.brain,
         )
         with rig:

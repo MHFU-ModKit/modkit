@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mhfu import addresses, hitzone
+from mhfu import addresses, checkout, hitzone
 from mhfu.em.intel import SpeciesIntel
 from mhfu.writes import Plan, Write
 from mhfu_port import manifest
@@ -59,7 +59,7 @@ WORD = 4
 
 def library() -> Path:
     """The checkout's `framework/lua/lib/mhfu_port.lua`."""
-    path = Path(__file__).resolve().parents[5] / "framework" / "lua" / "lib" / LIBRARY
+    path = checkout.port_runtime()
     if not path.is_file():
         raise FileNotFoundError(f"no {LIBRARY} beside this studio: pass --library")
     return path

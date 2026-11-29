@@ -19,27 +19,19 @@ from ..em import abi, attacks, census, effects, intel
 from ..files import EM_SPECIES, Extracted
 from ..mips import Code
 from ..overlay import Overlay
+from . import arguments
 
 if TYPE_CHECKING:
     from . import Subparsers
-
-
-def species(text: str) -> int:
-    """`75`, `em75` or `em75.ovl`."""
-    try:
-        species_id = int(text.removesuffix(".ovl").removeprefix("em"))
-    except ValueError:
-        species_id = -1
-    if species_id not in EM_SPECIES:
-        raise argparse.ArgumentTypeError(f"{text}: not one of the em overlays {EM_SPECIES}")
-    return species_id
 
 
 def register(sub: Subparsers) -> None:
     data = argparse.ArgumentParser(add_help=False)
     data.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
     many = argparse.ArgumentParser(add_help=False, parents=[data])
-    many.add_argument("species", nargs="*", type=species, help="em overlays (default: all)")
+    many.add_argument(
+        "species", nargs="*", type=arguments.species, help="em overlays (default: all)"
+    )
 
     parser = sub.add_parser(
         "effects", parents=[many], help="effect ids, bones and frames per handler"
@@ -61,7 +53,7 @@ def register(sub: Subparsers) -> None:
     command_parser = cmds.add_parser(
         "classes", parents=[data], help="vtables an overlay installs itself"
     )
-    command_parser.add_argument("species", type=species)
+    command_parser.add_argument("species", type=arguments.species)
     command_parser = cmds.add_parser(
         "callers", parents=[data], help="game_task's calls through a slot"
     )
@@ -89,7 +81,7 @@ def register(sub: Subparsers) -> None:
     parser.add_argument("--since", type=int, default=0, help="byte offset into the log")
     parser.add_argument(
         "--census-species",
-        type=species,
+        type=arguments.species,
         help="the species the log watched; needed with more than one overlay",
     )
     parser.add_argument("-q", "--quiet", action="store_true", help="no per-species summary")

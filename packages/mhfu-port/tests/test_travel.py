@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from mhfu.live import observe
+from mhfu import monster_frames
 from mhfu_port import build, fk, manifest, motion, travel
 from mhfu_port.cli import main
 from mhfu_port.model import ANIMATION, SKELETON
@@ -381,10 +381,10 @@ def test_against_a_game_trace(tmp_path, capsys):
     path = pac(tmp_path, anim)
     root_z = travel.path(anim, rig(), 0, [frame - 2 for frame in range(2, 22, 2)])[:, 1]
     frames = [
-        observe.Frame(index / 30, 1, 4, 0.0, 0.0, 0.5 * z, 0, 0, 0, frame, 2.0, 0, 0.5)
+        monster_frames.Frame(index / 30, 1, 4, 0.0, 0.0, 0.5 * z, 0, 0, 0, frame, 2.0, 0, 0.5)
         for index, (frame, z) in enumerate(zip(range(2, 22, 2), root_z, strict=True))
     ]
     csv = tmp_path / "game.csv"
-    observe.write_frames(frames, csv)
+    monster_frames.write_frames(frames, csv)
     assert main(["travel", str(path), "--against", str(csv)]) == 0
     assert " 1.000 " in capsys.readouterr().out

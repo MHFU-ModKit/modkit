@@ -37,8 +37,7 @@ from ..em.script.check import Finding
 from ..em.script.parse import ParseError
 from ..em.script.vars import Var
 from ..files import EM_SPECIES, Extracted
-from .binary import _address
-from .intel import species
+from . import arguments
 
 if TYPE_CHECKING:
     from . import Subparsers
@@ -46,12 +45,14 @@ if TYPE_CHECKING:
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("script", help="a big monster's AI script, disassembled")
-    parser.add_argument("species", nargs="?", type=species, help="em overlay (em75, 75)")
+    parser.add_argument("species", nargs="?", type=arguments.species, help="em overlay (em75, 75)")
     parser.add_argument("--variant", type=int, default=0, help="map type, 0 to 16 (default 0)")
     parser.add_argument(
         "--row", type=int, help="species row of a sibling the overlay serves (em75: 76)"
     )
-    parser.add_argument("--routine", type=_address, metavar="ADDR", help="only this routine")
+    parser.add_argument(
+        "--routine", type=arguments.address, metavar="ADDR", help="only this routine"
+    )
     parser.add_argument("--stats", action="store_true", help="counts instead of the listing")
     parser.add_argument(
         "--vars", action="store_true", help="the script variables: free, or who keeps each"
@@ -69,7 +70,9 @@ def register(sub: Subparsers) -> None:
     parser.add_argument(
         "--doc", type=Path, metavar="FILE", help="vet the edits of the brain file FILE"
     )
-    parser.add_argument("--base", type=_address, metavar="ADDR", help="--build: place it at ADDR")
+    parser.add_argument(
+        "--base", type=arguments.address, metavar="ADDR", help="--build: place it at ADDR"
+    )
     parser.add_argument(
         "--map", type=Path, metavar="MAP", help="--build: write where things landed"
     )

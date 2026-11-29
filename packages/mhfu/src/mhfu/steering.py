@@ -14,7 +14,9 @@ bits each (`steer.code_turn`, 4 hex digits a value).
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 from . import addresses
 
@@ -106,3 +108,34 @@ def point_at(path: Sequence[Point], clip_frame: float, start: float = 0) -> Poin
     fraction = position - index
     (x_start, z_start), (x_end, z_end) = path[index], path[index + 1]
     return x_start + (x_end - x_start) * fraction, z_start + (z_end - z_start) * fraction
+
+
+@dataclass(frozen=True)
+class Lunge:
+    """`mhfu_steer_lunge_t`: over the clip frames `window` (lo, hi] the monster travels
+    `base + range * min((d - near) / span, 1)` units along the bearing to its target, nothing
+    while the target's distance `d` at the move's first playing frame is under `near`; `near`,
+    `span`, `base` and `range` are scaled by the monster's size."""
+
+    window: tuple[int, int]
+    near: float
+    span: float
+    base: float
+    range: float
+
+    def pack(self) -> bytes:
+        """struct STEER_LUNGE."""
+        fields = addresses.STEER_LUNGE
+        assert fields.size
+        out = bytearray(fields.size)
+        struct.pack_into("<HH", out, fields.LO, *self.window)
+        struct.pack_into("<ffff", out, fields.NEAR, self.near, self.span, self.base, self.range)
+        return bytes(out)
+
+    @classmethod
+    def unpack(cls, raw: bytes) -> Lunge | None:
+        """struct STEER_LUNGE; None where it has no window (its HI is 0)."""
+        fields = addresses.STEER_LUNGE
+        low, high = struct.unpack_from("<HH", raw, fields.LO)
+        near, span, base, rng = struct.unpack_from("<ffff", raw, fields.NEAR)
+        return cls((low, high), near, span, base, rng) if high else None

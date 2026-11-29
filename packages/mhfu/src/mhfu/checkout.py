@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""Where things are in a modkit checkout; each lookup raises FileNotFoundError outside one."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Final
+
+MARKER: Final = "release-please-config.json"
+"""The file that marks a checkout's root."""
+PRX_NAME: Final = "mhfu_framework.prx"
+"""The framework's file name, built and deployed."""
+
+
+def root() -> Path | None:
+    """The first parent of this file that holds `MARKER`; None for an install."""
+    return next(
+        (parent for parent in Path(__file__).resolve().parents if (parent / MARKER).is_file()), None
+    )
+
+
+def path(relative: str) -> Path:
+    """`relative` under the checkout's root."""
+    top = root()
+    if top is None:
+        raise FileNotFoundError(f"{relative}: this is an install, not a modkit checkout")
+    return top / relative
+
+
+def port_runtime() -> Path:
+    """The framework's `mhfu_port.lua`."""
+    return path("framework/lua/lib/mhfu_port.lua")
+
+
+def cli_bridge() -> Path:
+    """The debug bridge's `cli_bridge.lua`."""
+    return path("framework/lua/tools/cli_bridge.lua")
+
+
+def framework_prx() -> Path:
+    """What `make -C framework` builds."""
+    return path(f"framework/build/{PRX_NAME}")
+
+
+def ports() -> Path:
+    """The port manifests' folder."""
+    return path("ports")
+
+
+def brains() -> Path:
+    """The brain files' folder."""
+    return path("brains")

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import addresses
+from .. import addresses, monster_frames
 from ..em.abi import Engine
 from ..files import Extracted
 from ..live import clips, observe, survival
@@ -235,6 +235,6 @@ def path(args: argparse.Namespace) -> int:
         _, monster = clips.monster(session, args.slot)
         frames = observe.track(session, monster.base, args.seconds)
     if args.csv:
-        observe.write_frames(frames, args.csv)
-    print(observe.legs_report(observe.legs(frames)))
+        monster_frames.write_frames(frames, args.csv)
+    print(observe.legs_report(monster_frames.legs(frames)))
     return 0 if frames else 1

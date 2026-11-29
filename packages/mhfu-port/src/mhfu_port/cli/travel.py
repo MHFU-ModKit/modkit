@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from mhfu.live import observe
+from mhfu import monster_frames
 from mhp_formats import fu
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
@@ -113,13 +113,13 @@ def _against(anim: fu.Anim, skeleton: Skeleton, csv: Path, names: dict[int, str]
     """Each clip played in the game against its root path, up to its first wall."""
     filled = set(motion.filled(anim))
     print(f"{'entry':>5} {'clip':34} {'from':>6} {'to':>6} {'game':>6} {'expect':>6} ratio  wall")
-    for leg in observe.legs(observe.read_frames(csv)):
+    for leg in monster_frames.legs(monster_frames.read_frames(csv)):
         hit = leg.wall
         frames = leg.frames if hit is None else leg.frames[: leg.frames.index(hit)]
         if len(frames) < 2 or leg.entry not in filled:
             continue
         want = sum(_step(anim, skeleton, leg.entry, frame) for frame in frames[:-1])
-        got = observe.Leg(leg.entry, tuple(frames)).path
+        got = monster_frames.Leg(leg.entry, tuple(frames)).path
         ratio = f"{got / want:5.3f}" if want >= MOVES else "    -"
         wall = f"{hit.walls:#010x} class {2 if hit.stuck else 1} at {hit.clip:g}" if hit else "-"
         print(
@@ -130,7 +130,7 @@ def _against(anim: fu.Anim, skeleton: Skeleton, csv: Path, names: dict[int, str]
     return 0
 
 
-def _step(anim: fu.Anim, skeleton: Skeleton, entry: int, frame: observe.Frame) -> float:
+def _step(anim: fu.Anim, skeleton: Skeleton, entry: int, frame: monster_frames.Frame) -> float:
     """What the next frame adds to the position: the root's move over the speed's span up to
     the cursor, from 0 while the cursor is under the speed (ROOT_MOTION)."""
     span_start = frame.clip - frame.speed

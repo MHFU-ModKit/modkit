@@ -26,7 +26,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from mhfu import files, hitzone
+from mhfu import checkout, files, hitzone
 from mhfu.em.intel import (
     AttackIntel,
     AttackRecord,
@@ -38,16 +38,16 @@ from mhfu.em.intel import (
 from mhfu.em.script import brainfile, ir, stick
 from mhfu.em.script import catalogue as cat
 from mhfu.em.script import graph as script_graph
-from mhfu.em.script import inject as script_inject
 from mhfu.em.script.brainfile import BrainFileError
 from mhfu.em.script.budget import Budget
 from mhfu.em.script.build import Built
 from mhfu.em.script.check import Finding as ScriptFinding
+from mhfu.em.script.container import Container
 from mhfu.em.script.edit import EditError
-from mhfu.em.script.inject import Container
 from mhfu.files import Extracted
 from mhfu.findings import LEVELS, Finding, Level
 from mhfu.live import script as live_script
+from mhfu.live import script_push
 from mhfu.live.script import Trace
 from mhfu_port import continuity, layout, sequence, slots
 from mhfu_port.behaviour import Trigger
@@ -164,9 +164,9 @@ FIXES = {
 
 def port_files() -> list[Path]:
     """modkit's `ports/*.toml`, beside the working directory or the studio's own source."""
-    here = Path(__file__).resolve().parents
     roots = [Path.cwd() / "ports", Path.cwd() / "modkit" / "ports"]
-    roots += [here[5] / "ports"] if len(here) > 5 else []  # modkit/apps/studio/src/...
+    if checkout.root() is not None:
+        roots.append(checkout.ports())
     found: dict[Path, None] = {}
     for root in roots:
         for toml_path in sorted(root.glob("*.toml")) if root.is_dir() else []:
@@ -372,7 +372,7 @@ class MonsterWorkspace(Workspace):
         self.count = brain_game.Count(self.follow)
         #: runs the dispatch trace in the game (Count), and puts a build into it (Push)
         self.trace_script: Callable[[Session, int, float], Trace] = live_script.trace
-        self.push_script: Callable[[Session, ir.Program, asm.Image], Pushed] = script_inject.push
+        self.push_script: Callable[[Session, ir.Program, asm.Image], Pushed] = script_push.push
         #: the debounce's clock
         self.clock: Callable[[], float] = time.monotonic
         #: a species row's program and the rows each overlay serves, read from the extracted game
@@ -1981,7 +1981,7 @@ class MonsterWorkspace(Workspace):
         return self._brain_blocker()
 
     def push_brain(self) -> None:
-        """The build shown into the running game, read back (`inject.push`): its monsters run
+        """The build shown into the running game, read back (`script_push.push`): its monsters run
         it until the next quest load."""
         why = self.brain_push_blocker()
         row = self.brain_species

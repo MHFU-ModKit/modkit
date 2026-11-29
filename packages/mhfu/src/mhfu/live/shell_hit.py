@@ -21,7 +21,7 @@ from ..hitbox import Attack, AttackTable
 from ..hitzone import COLUMNS, GRID_COLS, GRID_ROWS, HitVolume, HitzoneGrid, Hitzones, VolumeSet
 from ..memory import Image, Memory
 from ..views import Value
-from .shell import CommandError, Monster, integer, table, vec
+from .shell_base import CommandError, Monster, integer, table, vec
 
 if TYPE_CHECKING:
     from .shell import Shell

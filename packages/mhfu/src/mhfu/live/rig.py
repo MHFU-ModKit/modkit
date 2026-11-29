@@ -29,16 +29,15 @@ from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
 
 from .. import addresses
 from ..memory import Unmapped
-from ..stage import Floor, map_manager
-from ..structs import DRAW_GATE, BigMonster, Player
-from . import boot, quests, survival
+from ..structs import DRAW_GATE, BigMonster
+from . import boot, quests, route, survival
 from .session import Launcher, Session
+from .teleport import OffFloor, Vec3, floor, loaded_player, teleport
 
 if TYPE_CHECKING:
     from ..points import Point
-    from . import navigation, route
+    from . import navigation
 
-Vec3 = tuple[float, float, float]
 Log = Callable[[str], None]
 
 GAME_VERSION = "1.01"
@@ -61,10 +60,6 @@ SHEET_COLUMNS = 6
 """Frames across a film's contact sheet."""
 
 
-class OffFloor(ValueError):
-    """No floor of the player's stage under the point."""
-
-
 def running(launcher: Launcher) -> bool:
     """An emulator runs in the lane, the container, or on this machine outside a lane."""
     if launcher.docker:
@@ -77,32 +72,6 @@ def running(launcher: Launcher) -> bool:
 def state_file(slot: int, lane: int) -> Path:
     """Savestate slot `slot` on a lane's memory stick (the PPSSPP menu numbers it slot + 1)."""
     return Lane(lane).stick / "PPSSPP_STATE" / f"{addresses.GAME_ID}_{GAME_VERSION}_{slot}.ppst"
-
-
-def floor(session: Session) -> Floor:
-    """The walkable floor of the stage on screen, read with the CPU stopped (one frame)."""
-    with session.client.paused():
-        return Floor.read(session.mem, map_manager(session.mem).stage)
-
-
-def _player(session: Session) -> Player:
-    player = session.game.player
-    if not player.loaded:
-        raise RuntimeError("no player entity: the game is loading or on a menu")
-    return player
-
-
-def teleport(session: Session, x: float, z: float, near: float | None = None) -> Vec3:
-    """Put the player at (x, z) on the floor (the highest there, or the one nearest `near`).
-
-    Within the stage on screen only: crossing to another section is a load, not a write.
-    """
-    player = _player(session)
-    y = floor(session).height(x, z, near)
-    if y is None:
-        raise OffFloor(f"no floor of this stage under ({x:.0f}, {z:.0f})")
-    player.position = (x, y, z)
-    return x, y, z
 
 
 def big_monsters(session: Session) -> list[BigMonster]:
@@ -148,7 +117,7 @@ def summon(
     where the floor ends along it the bearing turns in BEARING_STEP steps. One relocation and
     one visibility fix (ENTITY.SECTION, DRAW_GATE), then the draw is read back from memory.
     """
-    player = _player(session)
+    player = loaded_player(session)
     monster = _first(session, monster)
     player_x, player_y, player_z = player.position
     ground = floor(session)
@@ -207,7 +176,7 @@ def aim(
     floor nearest the monster's height, not a ledge above it. With `turn` the monster is turned
     first so the bone is on the player's side of its body (a tail end-on).
     """
-    player, monster = _player(session), _first(session, monster)
+    player, monster = loaded_player(session), _first(session, monster)
     facing = player.facing
     if turn:
         monster_x, _, monster_z = monster.position
@@ -230,7 +199,7 @@ def pin_hp(
     """A Guard holding the player's HP (the maximum by default) and the quest clock, and with
     `cull` no small monster in the player's section; enter it to start, leave it to stop. Big
     monsters stay free to attack."""
-    pinned = _player(session).max_hp if health is None else health
+    pinned = loaded_player(session).max_hp if health is None else health
     return survival.Guard(session, health=pinned, calm_monsters=False, cull_small=cull, tick=tick)
 
 
@@ -414,16 +383,12 @@ class Rig:
 
     def goto(self, point: Point, plan: route.Map, log: Log | None = None) -> Vec3:
         """`route.goto`: the hunter on the floor at `point`, one area change away at most."""
-        from . import route
-
         return route.goto(self.session, point, plan, log)
 
     def walk(
         self, point: Point, plan: route.Map, climbs: Sequence[Point] = (), log: Log | None = None
     ) -> navigation.Walk:
         """`route.walk`: walked to `point`, exit to exit, taking the ledges in `climbs`."""
-        from . import route
-
         return route.walk(self.session, point, plan, climbs, log=log)
 
     def shot(self, path: str | Path, scale: int = 1) -> Path:

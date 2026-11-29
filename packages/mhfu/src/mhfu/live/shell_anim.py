@@ -25,7 +25,7 @@ from .. import addresses
 from ..addresses import Field
 from ..memory import Memory
 from ..views import View, u32
-from .shell import FREEZE_BITS, CommandError, Monster, Poller, integer, table
+from .shell_base import FREEZE_BITS, CommandError, Monster, Poller, integer, table
 
 if TYPE_CHECKING:
     from .session import Session

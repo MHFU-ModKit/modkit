@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from ... import inject as sticks
 from . import asm, ir
-from .inject import Head, container
+from .container import Head, container
 
 if TYPE_CHECKING:
     from .build import Built

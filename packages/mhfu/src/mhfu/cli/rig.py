@@ -36,7 +36,8 @@ from ppsspp_debug import DebuggerError, Unsupported
 from .. import points as map_points
 from ..files import Extracted
 from ..live import boot, navigation, route, survival
-from ..live.rig import AIM_DISTANCE, SHEET_COLUMNS, OffFloor, Rig, big_monsters, floor
+from ..live.rig import AIM_DISTANCE, SHEET_COLUMNS, Rig, big_monsters
+from ..live.teleport import OffFloor, floor
 from ..points import Point
 from ..stage import NotLoaded, map_manager
 from ..structs import BigMonster

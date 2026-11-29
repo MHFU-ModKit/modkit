@@ -22,6 +22,26 @@ classifiers = ["Typing :: Typed"]
 [project.scripts]
 mhfu = "mhfu.cli:main"
 
+[project.entry-points."mhfu.commands"]
+addresses = "mhfu.cli.addresses"
+behaviour = "mhfu.cli.behaviour"
+binary = "mhfu.cli.binary"
+brain = "mhfu.cli.brain"
+clips = "mhfu.cli.clips"
+events = "mhfu.cli.events"
+hits = "mhfu.cli.hits"
+intel = "mhfu.cli.intel"
+live = "mhfu.cli.live"
+moves = "mhfu.cli.moves"
+names = "mhfu.cli.names"
+observe = "mhfu.cli.observe"
+parts = "mhfu.cli.parts"
+quest = "mhfu.cli.quest"
+rig = "mhfu.cli.rig"
+script = "mhfu.cli.script"
+shell = "mhfu.cli.shell"
+stage = "mhfu.cli.stage"
+
 [tool.coverage.report]
 fail_under = 87
 

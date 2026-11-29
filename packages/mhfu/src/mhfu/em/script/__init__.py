@@ -4,7 +4,7 @@
 (`lift`, `ir`), edited (`edit`, `editset`, vetted by `check`, `walk` and `budget`), encoded back
 (`asm`), written as source text (`source`), read back from it (`parse`), worded for an editor
 (`catalogue`) and drawn as a graph (`graph`), kept as a species' edit file (`brainfile`) and
-built from it (`build`), pushed into the running game (`inject`), put on the memory stick for
+built from it (`build`), packed in its container (`container`), put on the memory stick for
 the framework to load (`stick`) and surveyed for the script variables a modder may use (`vars`).
 
     from mhfu.em import script
@@ -25,10 +25,10 @@ from . import (
     build,
     catalogue,
     check,
+    container,
     edit,
     editset,
     graph,
-    inject,
     ir,
     lift,
     opcodes,
@@ -109,13 +109,13 @@ __all__ = [
     "build",
     "catalogue",
     "check",
+    "container",
     "decode",
     "disassemble",
     "edit",
     "editset",
     "fetch",
     "graph",
-    "inject",
     "ir",
     "length",
     "lift",
