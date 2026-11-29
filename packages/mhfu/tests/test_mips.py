@@ -32,7 +32,7 @@ from modkit_testing import mips as asm
 from rabbitizer import InstrId, Instruction
 
 BASE = 0x0010_0000
-PROLOGUE = asm.addiu("sp", "sp", -0x10)
+PROLOGUE = asm.PROLOGUE
 
 
 def build(*words, data=b""):
@@ -60,8 +60,7 @@ def test_functions():
         PROLOGUE,  # 0 caller
         asm.jal(word_address(6)),
         asm.NOP,
-        asm.RET,
-        asm.addiu("sp", "sp", 0x10),
+        *asm.EPILOGUE,
         asm.NOP,  # 5 padding
         asm.RET,  # 6 leaf, found by the jal
         asm.li("v0", 1),
@@ -131,20 +130,8 @@ def switch_code(bias):
     table = word_address(16)
     words = [
         PROLOGUE,
-        asm.lbu("v0", 0x298, "a0"),
-        asm.addiu("v0", "v0", -bias),
-        asm.sltiu("at", "v0", 3),
-        asm.beq("at", "zero", word_address(13), word_address(4)),
-        asm.NOP,
-        asm.lui("a1", asm.hi(table)),
-        asm.addiu("a1", "a1", asm.lo(table)),
-        asm.sll("v1", "v0", 2),
-        asm.addu("v1", "v1", "a1"),
-        asm.lw("v1", 0, "v1"),
-        asm.jr("v1"),
-        asm.NOP,
-        asm.RET,  # 13 default and every case
-        asm.addiu("sp", "sp", 0x10),
+        *asm.switch_dispatch(word_address(1), 0x298, 3, table, word_address(13), first=bias),
+        *asm.EPILOGUE,  # 13 default and every case
         asm.NOP,
     ]
     return build(

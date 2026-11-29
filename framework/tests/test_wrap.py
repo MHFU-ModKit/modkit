@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from modkit_testing import mips as asm
 
 Mips = Any  # the conftest's Mips class, handed in by the mips fixture
 
@@ -79,24 +80,20 @@ def start_values() -> dict[str, int]:
 
 def probe(machine_class: Mips, area: int) -> list[int]:
     """Stores every register at area (only k0 changes): 32 GPRs, hi, lo, f0-f19, FCR31."""
-    words = [
-        machine_class.sw(reg, area + 4 * reg, "zero")
-        for reg in range(1, 32)
-        if reg != machine_class.GPR["k0"]
-    ]
-    words += [machine_class.mfhi("k0"), machine_class.sw("k0", area + 0x80, "zero")]
-    words += [machine_class.mflo("k0"), machine_class.sw("k0", area + 0x84, "zero")]
-    words += [machine_class.swc1(fpr, area + 0x88 + 4 * fpr, "zero") for fpr in range(FPR_COUNT)]
+    words = [asm.sw(reg, area + 4 * reg, "zero") for reg in range(1, 32) if reg != asm.gpr("k0")]
+    words += [asm.mfhi("k0"), asm.sw("k0", area + 0x80, "zero")]
+    words += [asm.mflo("k0"), asm.sw("k0", area + 0x84, "zero")]
+    words += [asm.swc1(fpr, area + 0x88 + 4 * fpr, "zero") for fpr in range(FPR_COUNT)]
     words += [
-        machine_class.cfc1("k0", 31),
-        machine_class.sw("k0", area + 0x88 + 4 * FPR_COUNT, "zero"),
+        asm.cfc1("k0", 31),
+        asm.sw("k0", area + 0x88 + 4 * FPR_COUNT, "zero"),
     ]
     return words
 
 
 def dumped(machine: Any, area: int) -> dict[str, int]:
     words = machine.read(area, 0x22 + FPR_COUNT + 1)
-    values = {name: words[index] for name, index in machine.GPR.items()}
+    values = {name: words[index] for index, name in enumerate(asm.GPRS)}
     values |= {"hi": words[0x20], "lo": words[0x21], "fcsr": words[0x22 + FPR_COUNT]}
     values |= {fpr: words[0x22 + index] for index, fpr in enumerate(FPRS)}
     return values
@@ -106,10 +103,10 @@ def clobber(machine_class: Mips) -> list[int]:
     """What a C function may do: every scratch register, HI/LO, f0-f19 and FCR31 change."""
     words: list[int] = []
     for reg in SCRATCH:
-        words += machine_class.li(reg, 0xDEAD0000 | machine_class.GPR[reg])
-    words += [machine_class.mthi("t0"), machine_class.mtlo("t1")]
-    words += [machine_class.mtc1("t2", fpr) for fpr in range(FPR_COUNT)]
-    words += [machine_class.ctc1("zero", 31)]
+        words += asm.load_word(reg, 0xDEAD0000 | asm.gpr(reg))
+    words += [asm.mthi("t0"), asm.mtlo("t1")]
+    words += [asm.mtc1("t2", fpr) for fpr in range(FPR_COUNT)]
+    words += [asm.ctc1("zero", 31)]
     return words
 
 
@@ -124,26 +121,26 @@ class Rig:
         self.words = emit(lib, WRAPPER, spec)
         assert self.words
         machine.write(WRAPPER, self.words)
-        return_words = [machine_class.jr("ra"), machine_class.NOP]
+        return_words = [asm.jr("ra"), asm.NOP]
         for name, addr in (("pre", PRE), ("post", POST)):
             machine.write(addr, clobber(machine_class) + return_words)
             machine.on_address(addr, self._helper(name))
-        results = machine_class.li("v0", 0x600D0000) + machine_class.li("v1", 0x600D0001)
-        results += machine_class.li("k0", 0x40490FDB) + [machine_class.mtc1("k0", 0)]
+        results = asm.load_word("v0", 0x600D0000) + asm.load_word("v1", 0x600D0001)
+        results += asm.load_word("k0", 0x40490FDB) + [asm.mtc1("k0", 0)]
         machine.write(
             CALLEE,
             probe(machine_class, DUMP_CALL) + clobber(machine_class) + results + return_words,
         )
         caller = site + probe(machine_class, DUMP_RESUME)
-        machine.write(SITE, caller + [machine_class.NOP])
+        machine.write(SITE, caller + [asm.NOP])
         self.end = SITE + 4 * len(caller)
 
         self.start = start_values()
         machine.write(INIT, [self.start[fpr] for fpr in FPRS] + [self.start["fcsr"]])
-        setup = [machine_class.lwc1(fpr, INIT + 4 * fpr, "zero") for fpr in range(FPR_COUNT)]
+        setup = [asm.lwc1(fpr, INIT + 4 * fpr, "zero") for fpr in range(FPR_COUNT)]
         setup += [
-            machine_class.lw("k0", INIT + 4 * FPR_COUNT, "zero"),
-            machine_class.ctc1("k0", 31),
+            asm.lw("k0", INIT + 4 * FPR_COUNT, "zero"),
+            asm.ctc1("k0", 31),
         ]
         machine.write(SETUP, setup)
         machine.run(SETUP, SETUP + 4 * len(setup))
@@ -180,14 +177,14 @@ def wrap(**kwargs: Any) -> Wrap:
 @pytest.fixture
 def call_rig(mips: Mips, lib: ctypes.CDLL) -> Rig:
     spec = wrap(pre=PRE, call=CALLEE, post=POST, pc=SITE)
-    return Rig(mips, lib, spec, [mips.jal(WRAPPER), mips.NOP])
+    return Rig(mips, lib, spec, [asm.jal(WRAPPER), asm.NOP])
 
 
 @pytest.fixture
 def detour_rig(mips: Mips, lib: ctypes.CDLL) -> Rig:
-    tail = [mips.sw("s0", 0, "sp"), mips.addiu("v1", "v1", 1)]
+    tail = [asm.sw("s0", 0, "sp"), asm.addiu("v1", "v1", 1)]
     spec = wrap(pre=PRE, pc=SITE, tail=tail, resume=SITE + 8)
-    return Rig(mips, lib, spec, [mips.j(WRAPPER), mips.NOP])
+    return Rig(mips, lib, spec, [asm.j(WRAPPER), asm.NOP])
 
 
 def test_pre_sees_the_callers_registers(call_rig: Rig) -> None:

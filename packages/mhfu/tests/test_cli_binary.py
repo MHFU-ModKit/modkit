@@ -22,12 +22,9 @@ def extracted(tmp_path):
         asm.lui("a0", asm.hi(DATA)),
         asm.jal(CALLEE),
         asm.addiu("a0", "a0", asm.lo(DATA)),
-        asm.RET,
-        asm.NOP,
-        asm.NOP,
-        asm.RET,  # CALLEE
-        asm.NOP,
+        *asm.LEAF,
     ]
+    words = asm.pad_to(words, 6) + list(asm.LEAF)  # CALLEE
     text = words_text(words, lead=0x40)
     data = struct.pack("<2I", CALLEE, 7)
     ovl = overlay_image("", text, data, load=LOAD, ctors=(DATA, DATA))
