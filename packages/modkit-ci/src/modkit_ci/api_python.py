@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import griffe
@@ -68,8 +69,85 @@ def _describe(breakage: griffe.Breakage) -> str:
     return f"{breakage.obj.path}: {breakage.kind.value}{details}"
 
 
-def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
-    """Breaks and doc findings of `module` between two trees."""
+def _dotted(path: str) -> tuple[str, str] | None:
+    """(`<owner path>/src`, dotted module name) of a `.py` file under a src directory."""
+    src, found, rest = path.partition("/src/")
+    if not found or not rest.endswith(".py"):
+        return None
+    parts = rest[: -len(".py")].split("/")
+    if parts[-1] == "__init__":
+        parts.pop()
+    return (f"{src}/src", ".".join(parts)) if parts else None
+
+
+def _modules(top: griffe.Module) -> Iterator[griffe.Module]:
+    """`top` and the modules below it, private ones too."""
+    yield top
+    for _, member in sorted(top.members.items()):
+        if not member.is_alias and member.is_module:
+            assert isinstance(member, griffe.Module)
+            yield from _modules(member)
+
+
+def _relative(obj: griffe.Object, root: Path) -> str | None:
+    path = obj.filepath if isinstance(obj.filepath, Path) else None
+    if path is None or not path.resolve().is_relative_to(root.resolve()):
+        return None
+    return path.resolve().relative_to(root.resolve()).as_posix()
+
+
+@dataclass(frozen=True)
+class _Moved:
+    """A head module and the base module its file was renamed from."""
+
+    old: griffe.Module
+    new: griffe.Module
+
+    def contains(self, obj: griffe.Object) -> bool:
+        """Whether `obj` is defined in the moved file (on either side)."""
+        return obj.filepath in (self.old.filepath, self.new.filepath)
+
+    def before(self) -> dict[str, bool]:
+        """The old file's objects by their new path, with their doc state."""
+        return {
+            self.new.path + obj_path[len(self.old.path) :]: documented
+            for obj_path, obj, documented in _objects(self.old)
+            if self.contains(obj)
+        }
+
+
+def _moved(
+    top: griffe.Module, base_root: Path, head_root: Path, renames: dict[str, str]
+) -> Iterator[_Moved]:
+    """The modules of `top` whose file was renamed from a `.py` under some src directory."""
+    loaded: dict[tuple[str, str], griffe.Module] = {}
+    for new in _modules(top):
+        rel = _relative(new, head_root)
+        origin = _dotted(renames[rel]) if rel in renames else None
+        if origin is None:
+            continue
+        src, dotted = origin
+        package = dotted.split(".")[0]
+        if (src, package) not in loaded:
+            found = griffe.load(package, search_paths=[base_root / src], allow_inspection=False)
+            assert isinstance(found, griffe.Module)
+            loaded[src, package] = found
+        old = (
+            loaded[src, package][dotted.removeprefix(package).lstrip(".")]
+            if "." in dotted
+            else loaded[src, package]
+        )
+        assert isinstance(old, griffe.Module)
+        yield _Moved(old, new)
+
+
+def check(
+    module: Module, base_root: Path, head_root: Path, renames: dict[str, str] | None = None
+) -> list[Finding]:
+    """Breaks and doc findings of `module` between two trees.
+
+    `renames` (head path -> base path) compares a moved file with its old self.
+    """
     out: list[Finding] = []
     for package in sorted({*module.packages(base_root), *module.packages(head_root)}):
         old = _try_load(base_root, module, package)
@@ -82,6 +160,12 @@ def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
             for breakage in griffe.find_breaking_changes(old, new):
                 path, line = _where(breakage.obj, head_root)
                 out.append(Finding(module.name, "break", _describe(breakage), path, line))
+        for moved in _moved(new, base_root, head_root, renames or {}):
+            before.update(moved.before())
+            for breakage in griffe.find_breaking_changes(moved.old, moved.new):
+                if moved.contains(breakage.obj):
+                    path, line = _where(breakage.obj, head_root)
+                    out.append(Finding(module.name, "break", _describe(breakage), path, line))
         for obj_path, obj, documented in _objects(new):
             if documented:
                 continue

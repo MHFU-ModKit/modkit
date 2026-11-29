@@ -37,6 +37,21 @@ def test_changed_files_no_renames(git_repo: GitRepo) -> None:
     assert sorted(git.changed_files(base, top)) == ["new.txt", "old.txt"]
 
 
+def test_renames(git_repo: GitRepo) -> None:
+    body = "same content\n" * 20
+    base = git_repo.commit({"old.txt": body, "keep.txt": "k", "gone.txt": "g"}, "feat(x): a")
+    top = git_repo.commit(
+        {"old.txt": None, "dir/new.txt": body, "gone.txt": None, "added.txt": "a"}, "feat(x): b"
+    )
+    assert git.renames(base, top) == {"dir/new.txt": "old.txt"}
+
+
+def test_renames_none(git_repo: GitRepo) -> None:
+    base = git_repo.commit({"a": "1"}, "feat(x): a")
+    top = git_repo.commit({"a": "2"}, "feat(x): b")
+    assert git.renames(base, top) == {}
+
+
 def test_changed_files_since_merge_base(git_repo: GitRepo) -> None:
     root = git_repo.commit({"r": "r"}, "feat(x): root")
     main = git_repo.commit({"m": "m"}, "feat(x): main side", parents=[root])

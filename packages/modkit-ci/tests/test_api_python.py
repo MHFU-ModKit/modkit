@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from modkit_ci import api_python
+from modkit_ci import api_python, git
 from modkit_ci.findings import Finding
 from modkit_ci.registry import Module
+
+if TYPE_CHECKING:
+    from conftest import GitRepo  # the fixture's type; tests are not importable by name
 
 MODULE = Module("m", "pkg", "python", "0.1.0", ("pkg",), (), ("python",), (), (), False)
 
@@ -146,3 +150,53 @@ def test_public_objects(tmp_path: Path) -> None:
     root = tree(tmp_path / "r", pkg(body))
     got = {path: documented for path, _, documented in api_python.public_objects(root, MODULE)}
     assert got == {"p": True, "p.f": True, "p.g": False}
+
+
+NEW_MODULE = Module("n", "new", "python", "0.1.0", ("new",), (), ("python",), (), (), False)
+OLD_SRC = "old/src/oldpkg"
+NEW_SRC = "new/src/newpkg"
+MOVED_BODY = '"""M."""\n\n\ndef f(a):\n    """D."""\n' + "    return a\n" * 12
+
+
+def moved(repo: GitRepo, head_body: str) -> list[Finding]:
+    """Move oldpkg/mod.py (a module with no `api` key) to newpkg/mod.py and check both owners."""
+    base = repo.commit(
+        {f"{OLD_SRC}/__init__.py": '"""O."""\n', f"{OLD_SRC}/mod.py": MOVED_BODY},
+        "feat(repo): base",
+    )
+    repo.commit(
+        {
+            f"{OLD_SRC}/mod.py": None,
+            f"{NEW_SRC}/__init__.py": '"""N."""\n',
+            f"{NEW_SRC}/mod.py": head_body,
+        },
+        "refactor(repo): move",
+    )
+    renames = git.renames(base)
+    assert renames[f"{NEW_SRC}/mod.py"] == f"{OLD_SRC}/mod.py"
+    base_root = git.materialize(base, repo.path.parent / "base")
+    return api_python.check(NEW_MODULE, base_root, repo.path, renames)
+
+
+def test_moved_clean(git_repo: GitRepo) -> None:
+    assert moved(git_repo, MOVED_BODY) == []
+
+
+def test_moved_old_owner_breaks(git_repo: GitRepo) -> None:
+    moved(git_repo, MOVED_BODY)
+    old_module = Module("o", "old", "python", "0.1.0", ("old",), (), ("python",), (), (), False)
+    base_root = git.materialize(git_repo.git("rev-parse", "HEAD~1"), git_repo.path.parent / "b2")
+    found = api_python.check(old_module, base_root, git_repo.path, git.renames("HEAD~1"))
+    assert kinds(found) == [("break", "oldpkg.mod")]
+
+
+def test_moved_signature_break(git_repo: GitRepo) -> None:
+    found = moved(git_repo, MOVED_BODY.replace("def f(a)", "def f(a, b)"))
+    assert [(finding.kind, finding.module) for finding in found] == [("break", "n")]
+    assert "f" in found[0].message
+
+
+def test_moved_new_undocumented(git_repo: GitRepo) -> None:
+    found = moved(git_repo, MOVED_BODY + "\n\ndef g():\n    pass\n")
+    assert kinds(found) == [("doc", "newpkg.mod.g")]
+    assert found[0].path == f"{NEW_SRC}/mod.py"
