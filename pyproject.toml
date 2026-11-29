@@ -46,17 +46,26 @@ select = ["E", "W", "F", "I", "UP", "B"]
 [tool.pylint.main]
 py-version = "3.11"
 ignore-paths = ["^framework/third_party/"]
+load-plugins = ["modkit_ci.pylint_names"]
 
 [tool.pylint."messages control"]
 # only the naming check; ruff does the rest
 disable = ["all"]
-enable = ["invalid-name", "disallowed-name"]
+enable = [
+    "invalid-name",
+    "disallowed-name",
+    "override-argument-name",
+    "lambda-argument-name",
+    "variadic-argument-name",
+]
 
 [tool.pylint.basic]
-# Names say what they hold. Variables, arguments and constants: three characters or more and no
-# one-letter word but x, y, z, u, v or a. Functions, methods and classes: three characters or
-# more, or a mnemonic or reader of the MIPS helpers. Short ones kept everywhere: `_`,
-# coordinates, `ok`, `id`, `qt`, numpy's `np`, the MIPS register names. Attributes are not checked.
+# Names say what they hold. Variables, arguments, attributes and constants: three characters or
+# more and no one-letter word but x, y, z, u, v or a. Functions, methods and classes: three
+# characters or more, or a mnemonic or reader of the MIPS helpers. Short ones kept everywhere:
+# `_`, coordinates, `ok`, `id`, `qt`, numpy's `np`, the MIPS register names. The parameters
+# invalid-name skips (overriding methods, lambdas, `*args`, `**kwargs`) are checked by
+# modkit_ci.pylint_names.
 good-names = ["_"]
 good-names-rgxs = ['(?i)^_*(?:x|y|z|ok|id|qt|np|at|v0|v1|a0|a1|a2|a3|t0|t1|t2|t3|t4|t5|t6|t7|t8|t9|s0|s1|s2|s3|s4|s5|s6|s7|k0|k1|gp|sp|fp|ra|pc|hi|lo|rs|rt|rd)$']
 bad-names = ["ext", "sig", "ret", "cfg", "idx", "cnt", "num", "val", "elt", "lst", "dct", "res", "buf"]
@@ -67,9 +76,9 @@ const-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
 function-rgx = '^(?:__\w+__|_*(?:[^\W_]\w\w+|j|jr|la|li|lw|sw|sb|sh|u8|s8))$'
 method-rgx = '^(?:__\w+__|_*(?:[^\W_]\w\w+|j|jr|la|li|lw|sw|sb|sh|u8|s8))$'
 class-rgx = '^(?:__\w+__|_*(?:[^\W_]\w\w+|j|jr|la|li|lw|sw|sb|sh|u8|s8))$'
-attr-naming-style = "any"
-class-attribute-naming-style = "any"
-class-const-naming-style = "any"
+attr-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
+class-attribute-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
+class-const-rgx = '^(?:__\w+__|_*(?=[^\W_]\w\w)(?!(?:\w*_)?[b-tB-TwW](?:_|$))\w+)$'
 module-naming-style = "any"
 
 [tool.pytest.ini_options]
@@ -86,5 +95,5 @@ native_parser = true
 files = ["packages/*/src", "apps/*/src", "apps/blender/build.py"]
 
 [[tool.mypy.overrides]]
-module = ["mhef.*", "pycdlib.*", "elftools.*", "qtawesome.*", "NodeGraphQt.*", "conventional_pre_commit.*"]
+module = ["mhef.*", "pycdlib.*", "elftools.*", "qtawesome.*", "NodeGraphQt.*", "conventional_pre_commit.*", "astroid.*"]
 ignore_missing_imports = true
