@@ -15,13 +15,26 @@ from modkit_ci import (
     commits,
     coverage,
     docs,
+    duplicates,
     luals,
     registry,
     release,
     testrun,
 )
 
-_MODULES = (registry, affected, testrun, coverage, commits, api, luals, docs, bundle, release)
+_MODULES = (
+    registry,
+    affected,
+    testrun,
+    coverage,
+    commits,
+    api,
+    luals,
+    docs,
+    bundle,
+    release,
+    duplicates,
+)
 
 
 def _split(argv: list[str]) -> tuple[list[str], bool, list[str]]:
