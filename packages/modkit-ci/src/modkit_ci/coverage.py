@@ -35,11 +35,11 @@ def excludes(text: str | None) -> frozenset[str]:
     """Every omit and exclusion entry of a pyproject's coverage config, tagged by key."""
     if text is None:
         return frozenset()
-    cfg = tomllib.loads(text).get("tool", {}).get("coverage", {})
+    coverage_config = tomllib.loads(text).get("tool", {}).get("coverage", {})
     return frozenset(
         f"{section}.{key}: {entry}"
         for section, key in _EXCLUDES
-        for entry in cfg.get(section, {}).get(key, [])
+        for entry in coverage_config.get(section, {}).get(key, [])
     )
 
 
