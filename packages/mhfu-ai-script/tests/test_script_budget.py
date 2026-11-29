@@ -4,12 +4,12 @@ import mhfu_ai_script as script
 import pytest
 from mhfu import addresses
 from mhfu.files import EM_SPECIES
-from mhfu_ai_script import asm, budget, check, edit, ir, lift
+from mhfu_ai_script import budget, check, edit, ir, lift
 from mhfu_ai_script.budget import Budget
 from mhfu_ai_script.check import node_of
 from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS
-
-BASE = 0x0010_0000
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import native
 
 
 def nop():
@@ -22,23 +22,6 @@ def nops(count):
 
 def enter(main=0, sub=1, gate=0):
     return edit.insn("enter", main, sub, gate)
-
-
-def native(program):
-    """Give a program the addresses the game has: ids, `address`, `pc`, `close` and `end` from its
-    own layout."""
-    for position, node in enumerate(program.nodes()):
-        node.id = node.id or f"n{position}"
-    img = asm.assemble(program)
-    for item in program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    program.end = BASE + len(img.data)
-    return program
 
 
 def build(routines, lists=None):

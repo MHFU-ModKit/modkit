@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import hashlib
 import time
+from functools import partial
 
 import mhfu_ai_script as script
 import pytest
@@ -23,8 +24,10 @@ from mhfu_ai_script.editset import (
     set_args,
     set_arms,
 )
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import native as native_program
 
-BASE = 0x0010_0000
+native = partial(native_program, tails=True, pc_ids=True, sha1=True)
 
 
 # ---- a native program by hand
@@ -32,31 +35,6 @@ BASE = 0x0010_0000
 
 def enter(main, sub):
     return edit.insn("enter", main, sub, 0)
-
-
-def native(program):
-    """Give a program the addresses, tails and ids a lift has: `{row}:{pc:08X}`."""
-    for position, node in enumerate(program.nodes()):
-        node.id = f"t{position}"
-    img = asm.assemble(program)
-    order = sorted(img.items.values())
-    for routine in program.routines():
-        off, size = img.items[routine.name]
-        nxt = next((offset for offset, _ in order if offset > off), len(img.data))
-        routine.tail += bytes(nxt - off - size)
-    img = asm.assemble(program)
-    for item in program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    for node in program.nodes():
-        node.id = f"{program.row}:{node.pc:08X}"
-    program.end = BASE + len(img.data)
-    program.sha1 = hashlib.sha1(asm.assemble(program).data).hexdigest()
-    return program
 
 
 def world(row=1):

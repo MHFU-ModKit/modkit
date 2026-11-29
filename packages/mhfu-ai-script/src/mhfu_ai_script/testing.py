@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import struct
 
 from mhfu import addresses
@@ -108,6 +109,44 @@ def edited_program() -> tuple[ir.Program, asm.Image]:
     program, _ = sample_program()
     edit.put(program, "base_0", [edit.insn("enter", 0, 9, 0)], 0)
     return program, asm.assemble(program)
+
+
+PROGRAM_BASE = 0x0010_0000
+"""Where `native` puts a hand-built program."""
+
+
+def native(
+    program: ir.Program, *, tails: bool = False, pc_ids: bool = False, sha1: bool = False
+) -> ir.Program:
+    """Give a program the ids, addresses, `pc`, `close` and `end` a lift has, from its own layout.
+    `tails` makes a routine's padding up to the next item its tail, `pc_ids` names each node
+    `{row}:{pc:08X}`, `sha1` sets the program's hash."""
+    for position, node in enumerate(program.nodes()):
+        node.id = f"t{position}" if pc_ids else node.id or f"n{position}"
+    img = asm.assemble(program)
+    if tails:
+        order = sorted(img.items.values())
+        for routine in program.routines():
+            offset, size = img.items[routine.name]
+            following = next((start for start, _ in order if start > offset), len(img.data))
+            routine.tail += bytes(following - offset - size)
+        img = asm.assemble(program)
+    for item in program.items:
+        if isinstance(item, ir.Blob):
+            item.address = PROGRAM_BASE + img.data.index(item.data)
+        else:
+            item.address = PROGRAM_BASE + img.items[item.name][0]
+    for node in program.nodes():
+        node.pc = PROGRAM_BASE + img.nodes[node.id][0]
+        if isinstance(node, ir.Block):
+            node.close = PROGRAM_BASE + img.closes[node.id]
+    if pc_ids:
+        for node in program.nodes():
+            node.id = f"{program.row}:{node.pc:08X}"
+    program.end = PROGRAM_BASE + len(img.data)
+    if sha1:
+        program.sha1 = hashlib.sha1(asm.assemble(program).data).hexdigest()
+    return program
 
 
 def poke_bytes(raw: bytes, offset: int, value: int, size: int = 4) -> bytes:

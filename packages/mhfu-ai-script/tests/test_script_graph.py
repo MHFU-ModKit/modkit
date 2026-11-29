@@ -6,8 +6,8 @@ from collections import Counter
 import mhfu_ai_script as script
 import pytest
 from mhfu.files import EM_SPECIES
-from mhfu_ai_script import asm, edit, ir, lift
 from mhfu_ai_script import catalogue as cat
+from mhfu_ai_script import edit, ir, lift
 from mhfu_ai_script.check import is_terminal
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply, set_args
 from mhfu_ai_script.graph import (
@@ -25,8 +25,9 @@ from mhfu_ai_script.graph import (
     join_id,
 )
 from mhfu_ai_script.opcodes import FIRST_DEEP, LISTS, OPCODES, Flow, Shape, operands
+from mhfu_ai_script.testing import PROGRAM_BASE as BASE
+from mhfu_ai_script.testing import native
 
-BASE = 0x0010_0000
 NEXT, PORT, JOIN, LOOP, LINK = (
     EdgeKind.NEXT,
     EdgeKind.PORT,
@@ -46,22 +47,6 @@ def end(kind=0):
 
 def nop():
     return edit.insn("nop")
-
-
-def native(program):
-    """Give a program the ids, addresses and closes a lift has."""
-    for position, node in enumerate(program.nodes()):
-        node.id = node.id or f"n{position}"
-    img = asm.assemble(program)
-    for item in program.items:
-        if not isinstance(item, ir.Blob):
-            item.address = BASE + img.items[item.name][0]
-    for node in program.nodes():
-        node.pc = BASE + img.nodes[node.id][0]
-        if isinstance(node, ir.Block):
-            node.close = BASE + img.closes[node.id]
-    program.end = BASE + len(img.data)
-    return program
 
 
 def build(routines, headers=None, data=()):
