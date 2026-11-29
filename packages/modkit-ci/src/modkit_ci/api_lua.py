@@ -1,16 +1,29 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The Lua API model and its break and doc rules (stub)."""
+"""The Lua API model from LuaLS doc JSON, and its break and doc rules."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, TypeVar
 
+from modkit_ci import luals
 from modkit_ci.findings import Finding
 from modkit_ci.registry import Module
+
+VERSION_NAME: Final = "api_version"
+_FENCE: Final = re.compile(r"^```lua[ \t]*\n(.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
+FENCE_OPEN: Final = "---```lua"
+FENCE_CLOSE: Final = "---```"
+_SPACE: Final = re.compile(r"\s+")
+_STRING: Final = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'")
+_NUMBER: Final = re.compile(r"\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)\b")
+_KEY: Final = re.compile(r"\b[A-Za-z_]\w*\s*=(?!=)")
+_WORD: Final = re.compile(r"\b(?!(?:true|false|nil)\b)[A-Za-z_]\w*")
 
 
 @dataclass(frozen=True)
@@ -65,16 +78,360 @@ class LuaApi:
     classes: tuple[Class, ...]
 
 
+def _under(file: str, dirs: Sequence[str]) -> bool:
+    return any(file == dir_ or file.startswith(dir_.rstrip("/") + "/") for dir_ in dirs)
+
+
+def _members(view: str) -> list[str]:
+    """The members of a union view: its `|`s outside brackets and quotes."""
+    out: list[str] = []
+    depth, quote, start = 0, "", 0
+    for index, char in enumerate(view):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in "<([{":
+            depth += 1
+        elif char in ">)]}":
+            depth -= 1
+        elif char == "|" and depth == 0:
+            out.append(view[start:index].strip())
+            start = index + 1
+    out.append(view[start:].strip())
+    return out
+
+
+def _expand(view: str, aliases: Mapping[str, str], seen: frozenset[str] = frozenset()) -> str:
+    """`view` with each alias member replaced by its expansion; LuaLS prints either, run to run."""
+    out: list[str] = []
+    for member in _members(view):
+        if member in aliases and member not in seen:
+            parts = _members(_expand(aliases[member], aliases, seen | {member}))
+        else:
+            parts = [member]
+        out += [part for part in parts if part not in out]
+    return "|".join(out)
+
+
+def _view(view: str, aliases: Mapping[str, str]) -> tuple[str, bool]:
+    """A LuaLS view split into (type, optional), aliases expanded."""
+    optional = view.endswith("?")
+    return _expand(view[:-1] if optional else view, aliases), optional
+
+
+def _prose(raw: str) -> str:
+    """A raw description without its ```lua blocks (LuaLS adds some for literal types)."""
+    return _FENCE.sub("", raw).strip()
+
+
+def block_examples(block: Sequence[str]) -> tuple[str, ...]:
+    """The ```lua fences of one `---` doc block, by the rule of `lua_api.examples`."""
+    found: list[str] = []
+    code: list[str] | None = None
+    for raw in block:
+        line = raw.rstrip()
+        if code is not None:
+            if line == FENCE_CLOSE:
+                found.append("\n".join(code))
+                code = None
+            else:
+                code.append(line[3:])
+        elif line == FENCE_OPEN:
+            code = []
+        elif line == FENCE_CLOSE:
+            raise ValueError("a closing fence without an opening one")
+    if code is not None:
+        raise ValueError("an example is not closed")
+    return tuple(found)
+
+
+def _examples(root: Path, file: str, line: int, cache: dict[str, list[str]]) -> tuple[str, ...]:
+    """The examples in the doc block directly above 1-based `line` of `file`."""
+    if file not in cache:
+        path = root / file
+        cache[file] = path.read_text(encoding="utf-8").split("\n") if path.is_file() else []
+    lines = cache[file]
+    top = line - 1
+    while top > 0 and lines[top - 1].lstrip().startswith("---"):
+        top -= 1
+    return block_examples(lines[top : line - 1])
+
+
+def _typed(view: str, aliases: Mapping[str, str]) -> str:
+    """One view, aliases expanded, optional kept as its `?`."""
+    type_, optional = _view(view, aliases)
+    return type_ + "?" if optional else type_
+
+
+def _param(arg: Mapping[str, Any], aliases: Mapping[str, str]) -> Param:
+    type_, optional = _view(str(arg.get("view", "any")), aliases)
+    return Param(str(arg.get("name", "")), type_, optional, str(arg.get("rawdesc", "")))
+
+
+def _slice(root: Path, member: Mapping[str, Any], cache: dict[str, list[str]]) -> str:
+    """The source text of a member's value expression, whitespace collapsed."""
+    extends = member["extends"]
+    file = str(member["file"])
+    if file not in cache:
+        path = root / file
+        cache[file] = path.read_text(encoding="utf-8").split("\n") if path.is_file() else []
+    lines = cache[file]
+    (start_line, start_col), (end_line, end_col) = extends["start"], extends["finish"]
+    if end_line >= len(lines):
+        return str(extends.get("view", ""))
+    parts = [lines[row] for row in range(start_line, end_line + 1)]
+    parts[-1] = parts[-1][:end_col]
+    parts[0] = parts[0][start_col:] if start_line != end_line else parts[0][start_col:end_col]
+    return _SPACE.sub(" ", " ".join(parts)).strip()
+
+
+def _func(
+    name: str,
+    member: Mapping[str, Any],
+    root: Path,
+    cache: dict[str, list[str]],
+    aliases: Mapping[str, str],
+) -> Func:
+    extends = member["extends"]
+    line = int(member["start"][0]) + 1
+    return Func(
+        name=name,
+        params=tuple(_param(arg, aliases) for arg in extends.get("args", [])),
+        returns=tuple(
+            _typed(str(returned.get("view", "any")), aliases)
+            for returned in extends.get("returns", [])
+        ),
+        desc=_prose(str(member.get("rawdesc", ""))),
+        examples=_examples(root, str(member["file"]), line, cache),
+        file=str(member["file"]),
+        line=line,
+    )
+
+
 def model(doc: list[dict[str, Any]], root: Path, dirs: Sequence[str]) -> LuaApi:
     """The entries of LuaLS doc JSON defined under `dirs`, sorted by (file, line)."""
-    raise NotImplementedError
+    funcs: list[Func] = []
+    consts: list[Const] = []
+    classes: list[Class] = []
+    cache: dict[str, list[str]] = {}
+    class_names = {str(entry["name"]) for entry in doc if entry.get("type") == "type"}
+    aliases = {
+        str(entry["name"]): str(define["view"])
+        for entry in doc
+        for define in entry.get("defines", [])
+        if define.get("type") == "doc.alias"
+    }
+
+    def add_member(owner: str, item: Mapping[str, Any]) -> None:
+        if not _under(str(item["file"]), dirs):
+            return
+        kind = item["type"]
+        if str(item["name"]).startswith("__"):
+            return  # metamethod plumbing, not API
+        if kind in ("setfield", "setmethod"):
+            sep = ":" if kind == "setmethod" else "."
+            name = f"{owner}{sep}{item['name']}" if owner else str(item["name"])
+            if item["extends"]["type"] == "function":
+                funcs.append(_func(name, item, root, cache, aliases))
+            else:
+                desc = _prose(str(item.get("rawdesc", "")))
+                value = _slice(root, item, cache)
+                consts.append(
+                    Const(name, value, desc, str(item["file"]), int(item["start"][0]) + 1)
+                )
+
+    for entry in doc:
+        name = str(entry.get("name", ""))
+        defines = entry.get("defines", [])
+        if entry.get("type") == "type":
+            own = [
+                define
+                for define in defines
+                if define["type"] == "doc.class" and _under(define["file"], dirs)
+            ]
+            if own:
+                fields = tuple(
+                    Field(
+                        str(field["name"]),
+                        *_view(str(field["view"]), aliases),
+                        str(field.get("rawdesc", "")),
+                    )
+                    for field in entry.get("fields", [])
+                    if field["type"] == "doc.field" and _under(str(field["file"]), dirs)
+                )
+                first = own[0]
+                desc = _prose(str(first.get("rawdesc", "")))
+                line = int(first["start"][0]) + 1
+                classes.append(Class(name, fields, desc, str(first["file"]), line))
+            for field in entry.get("fields", []):
+                add_member(name, field)
+        elif entry.get("type") == "variable":
+            owner, _, short = name.rpartition(".")
+            if owner in class_names or name in class_names:
+                continue  # reached through its class
+            for define in defines:
+                if define["type"] in ("setglobal", "setfield", "setmethod"):
+                    add_member(owner, {**define, "name": short})
+    for items in (funcs, consts, classes):
+        items.sort(key=lambda item: (item.file, item.line))
+    return LuaApi(tuple(funcs), tuple(consts), tuple(classes))
 
 
 def load(root: Path, dirs: Sequence[str]) -> LuaApi:
     """LuaLS doc of `root` through `model`."""
-    raise NotImplementedError
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = luals.doc(root, Path(tmp) / "doc.json")
+    return model(raw, root, dirs)
+
+
+Item = TypeVar("Item")
+
+
+def _by_name(items: Sequence[Item], key: Callable[[Item], str]) -> dict[str, Item]:
+    return {key(item): item for item in items}
+
+
+def _bare(name: str) -> str:
+    return re.split(r"[.:]", name)[-1]
+
+
+def _version(api: LuaApi) -> int | None:
+    for const in api.consts:
+        if _bare(const.name) == VERSION_NAME:
+            try:
+                return int(const.value, 0)
+            except ValueError:
+                return None
+    return None
+
+
+def _literal(value: str) -> bool:
+    """True when `value` is only literals: an expression naming code can change freely."""
+    bare = _KEY.sub("", _NUMBER.sub("", _STRING.sub('""', value)))
+    return _WORD.search(bare) is None
+
+
+def _func_breaks(old: Func, new: Func) -> list[str]:
+    out: list[str] = []
+    out += [
+        f"param {index + 1} ({param.name}) removed"
+        for index, param in enumerate(old.params)
+        if index >= len(new.params)
+    ]
+    for index, (old_param, new_param) in enumerate(zip(old.params, new.params, strict=False)):
+        if old_param.type != new_param.type:
+            out.append(
+                f"param {index + 1} ({old_param.name}) type {old_param.type} -> {new_param.type}"
+            )
+        elif old_param.optional and not new_param.optional:
+            out.append(f"param {index + 1} ({old_param.name}) is now required")
+    out += [
+        f"required param {param.name} added"
+        for param in new.params[len(old.params) :]
+        if not param.optional
+    ]
+    if len(new.returns) < len(old.returns):
+        out.append(f"return {len(new.returns) + 1} removed")
+    for index, (old_return, new_return) in enumerate(zip(old.returns, new.returns, strict=False)):
+        if old_return != new_return:
+            out.append(f"return {index + 1} type {old_return} -> {new_return}")
+    return out
+
+
+def _signature(api: LuaApi) -> dict[str, object]:
+    """Every declaration reduced to what a caller depends on."""
+    signature: dict[str, object] = {}
+    for func in api.funcs:
+        signature[func.name] = (
+            [(param.type, param.optional) for param in func.params],
+            func.returns,
+        )
+    for const in api.consts:
+        keep = _bare(const.name) != VERSION_NAME and _literal(const.value)
+        signature[const.name] = const.value if keep else None
+    for cls in api.classes:
+        signature[cls.name] = [(field.name, field.type, field.optional) for field in cls.fields]
+    return signature
+
+
+def diff(module: str, base: LuaApi, head: LuaApi) -> list[Finding]:
+    """Break, doc and warning findings of `head` against `base`."""
+    out: list[Finding] = []
+
+    def add(kind: Any, message: str, item: Any = None) -> None:
+        file = item.file if item else None
+        line = item.line if item else None
+        out.append(Finding(module, kind, message, file, line))
+
+    base_funcs = _by_name(base.funcs, lambda func: func.name)
+    head_funcs = _by_name(head.funcs, lambda func: func.name)
+    base_consts = _by_name(base.consts, lambda const: const.name)
+    head_consts = _by_name(head.consts, lambda const: const.name)
+    base_classes = _by_name(base.classes, lambda cls: cls.name)
+    head_classes = _by_name(head.classes, lambda cls: cls.name)
+
+    for name, old in base_funcs.items():
+        new = head_funcs.get(name)
+        if new is None:
+            add("break", f"function {name} removed")
+            continue
+        for what in _func_breaks(old, new):
+            add("break", f"{name}: {what}", new)
+        if len(new.examples) < len(old.examples):
+            add("doc", f"{name}: example removed", new)
+    for name, old_const in base_consts.items():
+        new_const = head_consts.get(name)
+        if new_const is None:
+            add("break", f"constant {name} removed")
+        elif (
+            _bare(name) != VERSION_NAME
+            and old_const.value != new_const.value
+            and _literal(old_const.value)
+            and _literal(new_const.value)
+        ):
+            add(
+                "break",
+                f"constant {name} changed: {old_const.value} -> {new_const.value}",
+                new_const,
+            )
+    for name, old_class in base_classes.items():
+        new_class = head_classes.get(name)
+        if new_class is None:
+            add("break", f"class {name} removed")
+            continue
+        new_fields = _by_name(new_class.fields, lambda field: field.name)
+        for old_field in old_class.fields:
+            new_field = new_fields.get(old_field.name)
+            if new_field is None:
+                add("break", f"{name}.{old_field.name} removed", new_class)
+            elif (old_field.type, old_field.optional) != (new_field.type, new_field.optional):
+                old_type = old_field.type + ("?" if old_field.optional else "")
+                new_type = new_field.type + ("?" if new_field.optional else "")
+                add("break", f"{name}.{old_field.name} type {old_type} -> {new_type}", new_class)
+
+    for name, new in head_funcs.items():
+        if name not in base_funcs:
+            if not new.desc:
+                add("doc", f"function {name} has no description", new)
+            if not new.examples:
+                add("doc", f"function {name} has no example", new)
+    for name, new_const in head_consts.items():
+        if name not in base_consts and not new_const.desc:
+            add("doc", f"constant {name} has no description", new_const)
+    for name, new_class in head_classes.items():
+        if name not in base_classes and not new_class.desc:
+            add("doc", f"class {name} has no description", new_class)
+
+    old_version, new_version = _version(base), _version(head)
+    if _signature(base) != _signature(head) and old_version is not None and new_version is not None:
+        if new_version <= old_version:
+            add("warning", f"declarations changed but {VERSION_NAME} is still {new_version}")
+    return out
 
 
 def check(module: Module, base_root: Path, head_root: Path) -> list[Finding]:
     """Lua breaks and doc findings of `module` between two trees."""
-    raise NotImplementedError
+    if "lua" not in module.api or not module.lua:
+        return []
+    return diff(module.name, load(base_root, module.lua), load(head_root, module.lua))
