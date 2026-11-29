@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from mhfu.memory import Memory
-from mhfu.mips import Fpr, Gpr
+from mhfu.mips import Fpr, Gpr, float_of, signed
 
 ARGS = (
     Gpr.a1,
@@ -172,12 +172,7 @@ Args = tuple[int | None, ...]
 def _float(bits: int | None) -> float | None:
     if bits is None:
         return None
-    return float(struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0])
-
-
-def _signed(bits: int) -> int:
-    bits &= 0xFFFFFFFF
-    return bits - (1 << 32) if bits & 0x80000000 else bits
+    return float_of(bits)
 
 
 def _turned(x: float, z: float, yaw: int) -> tuple[float, float]:
@@ -362,7 +357,7 @@ class Motion:
         if total is None or low is None or high is None or high <= low:
             self._lose("a turn's total or window is not known")
             return None
-        spread = Spread(_signed(total), (low, high))
+        spread = Spread(signed(total), (low, high))
         if spread not in self.events:
             self.events.append(spread)
         if self.cursor is None or self.end is None:

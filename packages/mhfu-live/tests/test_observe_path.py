@@ -3,6 +3,7 @@
 import struct
 
 from mhfu import addresses
+from mhfu.mips import float_of
 from mhfu.monster_frames import legs
 from mhfu_live import observe
 from ppsspp_debug import Hit
@@ -38,7 +39,7 @@ def test_parse_frame():
         0x4000,
     )
     assert (frame.walls, frame.stuck, frame.clip, frame.speed, frame.entry) == (1, 1, 12.0, 2.0, 20)
-    assert frame.scale == observe._f32(f32(0.9))
+    assert frame.scale == float_of(f32(0.9))
     assert observe.parse_frame(Hit("exec", 0, None, False, message="nope"), 0) is None
 
 

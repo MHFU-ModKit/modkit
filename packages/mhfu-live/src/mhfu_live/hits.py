@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import math
 import statistics
-import struct
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -37,6 +36,7 @@ from mhfu.em import attacks
 from mhfu.em.abi import Engine
 from mhfu.entries import ACTION_INPUT_BASE
 from mhfu.files import Extracted
+from mhfu.mips import float_of, signed
 from mhfu.structs import BigMonster
 from ppsspp_debug import Hit
 
@@ -157,14 +157,6 @@ def log_format(entity: int) -> str:
     return " ".join([observe.log_format(entity), *here])
 
 
-def _f32(word: int) -> float:
-    return float(struct.unpack("<f", struct.pack("<I", word))[0])
-
-
-def _s32(word: int) -> int:
-    return word - WRAP if word & 0x8000_0000 else word
-
-
 @dataclass(frozen=True)
 class Event:
     """One line of the log."""
@@ -218,7 +210,9 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
         "time": ((usec - start) % WRAP) / 1e6,
         "pair": (pair & 0xFF, pair >> 8),
         "entry": anim - ACTION_INPUT_BASE if anim >= ACTION_INPUT_BASE else None,
-        "dist": math.hypot(_f32(monster_x) - _f32(player_x), _f32(monster_z) - _f32(player_z)),
+        "dist": math.hypot(
+            float_of(monster_x) - float_of(player_x), float_of(monster_z) - float_of(player_z)
+        ),
     }
     if kind == STATE and a0 == entity:
         return Event(kind, entered=(a1 & 0xFF, a2 & 0xFF), **common)
@@ -227,7 +221,7 @@ def parse(hit: Hit, start: int, entity: int, kinds: Mapping[int, str]) -> Event 
     if kind == NODE and a1 == entity:
         return Event(kind, id=a2, table=a3, **common)
     if kind == HP and a0 == int(addresses.PLAYER_ENTITY):
-        return Event(kind, delta=_s32(a1), **common)
+        return Event(kind, delta=signed(a1), **common)
     return None
 
 

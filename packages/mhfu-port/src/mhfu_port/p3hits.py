@@ -48,7 +48,7 @@ import rabbitizer
 from mhfu.em.moveset import Cell, Decide, Site, Walker, known
 from mhfu.files import Extracted
 from mhfu.memory import Unmapped
-from mhfu.mips import Code, Register
+from mhfu.mips import Code, Register, float_of
 from mhfu.overlay import Overlay
 from rabbitizer import InstrId, Instruction
 
@@ -849,7 +849,9 @@ class Walk:
         mode, f12, f13 = args[MODE], args[F12], args[F13]
         if mode is None or f12 is None or mode > max(WINDOWS):
             return None
-        return self._ask(run, _Query(mode, _float(f12), _float(f13) if f13 is not None else 0.0))
+        return self._ask(
+            run, _Query(mode, float_of(f12), float_of(f13) if f13 is not None else 0.0)
+        )
 
     def _test_hp(self, pc: int, health: float) -> int | None:
         """The outcome of the float-compare branch at `pc` when one operand is a constant loaded
@@ -892,7 +894,7 @@ class Walk:
                 if base is None:
                     return None
                 try:
-                    return _float(code.mem.u32((base + ins.getProcessedImmediate()) & 0xFFFFFFFF))
+                    return float_of(code.mem.u32((base + ins.getProcessedImmediate()) & 0xFFFFFFFF))
                 except Unmapped:
                     return None
             if ins.modifiesFd() and ins.fd == reg or ins.modifiesFt() and ins.ft == reg:
@@ -1207,10 +1209,6 @@ def _neutral(sites: Sequence[Site]) -> bool:
 
 def _ended(hit: Hit, end: float) -> Hit:
     return Hit(hit.slot, hit.record, hit.flags, hit.frame, end, hit.carried)
-
-
-def _float(bits: int) -> float:
-    return float(struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0])
 
 
 def _turns(step: _Step) -> tuple[Turn, ...]:
