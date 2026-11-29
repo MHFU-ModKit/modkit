@@ -18,20 +18,18 @@ from mhfu.testing import (
     write_game,
 )
 from modkit_testing import mips as asm
+from modkit_testing.attack_tables import SETTER_WORDS, attack_table_overlay
 
 PROLOGUE = asm.addiu("sp", "sp", -0x10)
 SPAWN = addresses.ATTACK_SPAWNERS
-CODE_WORDS = 23
-FIRST_HANDLER = LOAD + TEXT + 8
+FIRST_HANDLER = LOAD + TEXT + 4 * SETTER_WORDS
 
 
 def species_code() -> list[int]:
     """Words of the overlay: a handler spawning effects 40 and 41 (the second on a computed bone)
     and the attacks 0 to 2, and one spawning a computed id."""
     return [
-        asm.RET,  # 0: padding, so no stub overlay has a function where the handler is
-        asm.NOP,
-        PROLOGUE,  # 2: the first handler
+        PROLOGUE,  # the first handler
         asm.li("t0", 5),
         asm.jal(addresses.EFFECT_SPAWN),
         asm.li("a1", 40),
@@ -46,7 +44,7 @@ def species_code() -> list[int]:
         asm.li("a2", 2),
         asm.RET,
         asm.NOP,
-        PROLOGUE,  # 17: a handler with a computed id
+        PROLOGUE,  # a handler with a computed id
         asm.lbu("a1", 0x10, "a0"),
         asm.jal(addresses.EFFECT_SPAWN),
         asm.li("t0", 7),
@@ -56,10 +54,8 @@ def species_code() -> list[int]:
 
 
 def species_overlay() -> Overlay:
-    """An overlay of the code above, with no attack table."""
-    assert len(species_code()) == CODE_WORDS
-    text = struct.pack(f"<{CODE_WORDS}I", *species_code())
-    return overlay_image("em75.ovl", text)
+    """The shared attack-table overlay with the handlers above after its setter block."""
+    return attack_table_overlay(extra_code=species_code())
 
 
 def game_dir(tmp_path: Path, species: tuple[int, ...] = (75,)) -> str:
@@ -102,8 +98,10 @@ def test_attacks_per_handler(data, capsys):
     code, out, _ = run_command(capsys, "attacks", "75", "--data", data)
     lines = out.splitlines()
     assert code == 0
-    assert lines[0].endswith("3 site(s), 3 literal; table - records -> no_table")
-    assert lines[1] == f"  fn 0x{FIRST_HANDLER:08X}  id 0; id 1; id 2"
+    assert lines[0].endswith("3 site(s), 3 literal; table 3 records -> consistent")
+    assert lines[1].startswith(f"  fn 0x{FIRST_HANDLER:08X}  id 0 (power 0, set 0")
+    assert "id 1 (power 50, set 0: b3 r90, b5 r90)" in lines[1]
+    assert "id 2 (power 70, set 1: b126 r90)" in lines[1]
 
 
 def test_attacks_census_is_one_line_per_species(data, capsys):
@@ -118,8 +116,8 @@ def test_attacks_census_is_one_line_per_species(data, capsys):
         "ids",
         "0..2",
         "records",
-        "-",
-        "no_table",
+        "3",
+        "consistent",
     ]
 
 
@@ -185,8 +183,8 @@ def test_abi_inventory_lists_overlays_only(tmp_path, capsys):
         f"file_{files.em_overlay(75):05d}.bin",
         "1",
         f"0x{LOAD:08X}",
-        str(4 * CODE_WORDS),
-        "0",
+        str(4 * (SETTER_WORDS + len(species_code()))),
+        "512",
     ]
     only_em = run_command(capsys, "abi", "inventory", "--em", "--data", data)[1].splitlines()
     assert len(only_em) == 2
@@ -298,7 +296,7 @@ def test_intel_prints_the_document(whole, capsys):
     assert code == 0 and doc["host_species"] == 75 and doc["generated_by"] == "mhfu intel"
     assert doc["overlay"]["name"] == "em75.ovl" and doc["pairs"] == []
     assert doc["census"]["present"] is False and "no census log given" in doc["census"]["reason"]
-    assert doc["attacks"]["present"] is False
+    assert doc["attacks"]["present"] is True
     assert doc["static"]["effect_sites"] == 3 and doc["static"]["effect_sites_computed"] == 1
 
 

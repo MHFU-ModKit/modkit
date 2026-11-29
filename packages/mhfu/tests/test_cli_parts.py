@@ -14,10 +14,11 @@ from mhfu.testing import (
     run_command,
     write_game,
 )
-from modkit_testing import mips as asm
+from modkit_testing.attack_tables import SETTER_WORDS, TABLE_AT, attack_table_overlay
 
 TEXT_SIZE = 0x28
 DATA = LOAD + TEXT + TEXT_SIZE
+assert TEXT_SIZE == 4 * SETTER_WORDS
 GRIDS = 2
 EXTRA_SPECIES = 76
 """A species id with no overlay of its own, whose hit volumes are em75's."""
@@ -166,45 +167,10 @@ def test_hitzone_verify_flags_an_out_of_range_row(capsys, tmp_path):
 
 # --- hitboxes ---
 
-TABLE_AT = 0x80
-
-
-def hitbox_overlay(store: bool = True, call: bool = True) -> Overlay:
-    """One setter call passing the handle at DATA; attack records 1 and 2 use volume sets 0
-    and 1, set 1 holding a capsule."""
-    table = DATA + TABLE_AT
-    code = [
-        asm.lui("a3", asm.hi(DATA)),
-        asm.jal(addresses.ATTACK_TABLE_SETTER) if call else asm.NOP,
-        asm.addiu("a3", "a3", asm.lo(DATA)),
-        asm.lui("t0", asm.hi(table)),
-        asm.addiu("t0", "t0", asm.lo(table)),
-        asm.addu("t0", "t0", "t1"),
-        asm.lw("v0", 0, "t0"),
-        asm.sw("v0", addresses.ATTACK_NODE.VOLUME_SET, "s0") if store else asm.NOP,
-        asm.RET,
-        asm.NOP,
-    ]
-    text = struct.pack(f"<{len(code)}I", *code)
-    data = bytearray(0x200)
-    struct.pack_into("<I", data, 0, DATA + 0x10)
-    attack = addresses.ATTACK_RECORD
-    for offset, power, volume in ((0x28, 50, 0), (0x40, 70, 1)):
-        data[offset + attack.POWER] = power
-        data[offset + attack.VOLUME_SET] = volume
-        data[offset + attack.KIND] = 3
-    data[0x58] = 1  # a nonzero lead ends the table
-    struct.pack_into("<2I", data, TABLE_AT, DATA + 0x100, DATA + 0x180)
-    for offset, bone, shape in ((0x100, 3, 0), (0x128, 5, 0), (0x180, 0x7E, 1)):
-        data[offset : offset + hitzone.STRIDE] = record(bone, shape=shape, radius=90.0)
-    for offset in (0x150, 0x1A8):
-        struct.pack_into("<H", data, offset, hitzone.SENTINEL_BONE)
-    return overlay(bytes(data), text)
-
 
 @pytest.fixture
 def boxes(tmp_path):
-    return game_dir(tmp_path, None, hitbox_overlay())
+    return game_dir(tmp_path, None, attack_table_overlay(kind=3))
 
 
 def test_hitboxes_summary(capsys, boxes):
@@ -230,7 +196,7 @@ def test_hitboxes_one_species(capsys, boxes):
 
 
 def test_hitboxes_without_a_setter_call(capsys, tmp_path):
-    game = game_dir(tmp_path, None, hitbox_overlay(call=False))
+    game = game_dir(tmp_path, None, attack_table_overlay(setter=False, kind=3))
     code, out, _ = run_command(capsys, "hitboxes", "75", "--data", game)
     assert code == 0 and out == "em75.ovl: no attack table, the overlay never calls the setter\n"
 
@@ -242,7 +208,7 @@ def test_hitboxes_verify_passes(capsys, boxes):
 
 
 def test_hitboxes_verify_reports_a_missing_setter(capsys, tmp_path):
-    game = game_dir(tmp_path, None, hitbox_overlay(call=False))
+    game = game_dir(tmp_path, None, attack_table_overlay(setter=False, kind=3))
     code, out, _ = run_command(capsys, "hitboxes", "--verify", "--data", game)
     assert code == 0 and "  em75  0 table(s)    0 attacks   0 sets  no setter call" in out
 
