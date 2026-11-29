@@ -21,8 +21,7 @@ from mhp_formats import anim, fu, p3rd, pmo
 from mhp_formats.anim import channel_kind
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import P3RD_MAGIC, Skeleton
-from mhp_formats.tmh import TextureImage as TextureImage
-from mhp_formats.tmh import Tmh
+from mhp_formats.tmh import TextureImage, Tmh
 from numpy.typing import NDArray
 
 from . import fk, mesh, motion, records
