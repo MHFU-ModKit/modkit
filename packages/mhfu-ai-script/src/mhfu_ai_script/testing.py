@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import hashlib
-import struct
 
 from mhfu import addresses
 from mhfu.testing import words_text
@@ -30,11 +29,6 @@ HEADER_OFFSET = 56
 """The script header's offset in the image."""
 FAKE_SIZE = int(addresses.CLI_BRIDGE_BLOCK) - FAKE_BASE
 """Bytes of a fake game's memory."""
-
-
-def pack_words(*words: int) -> bytes:
-    """`words` as little-endian u32s."""
-    return struct.pack(f"<{len(words)}I", *words)
 
 
 NATIVE_REGION = (
