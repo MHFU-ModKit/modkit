@@ -2,7 +2,7 @@
 
 `st<NNN>.pac` holds one area of a map: terrain, textures, props, environment and collision. MHFU
 only. Read and written by `mhp_formats.fu.stage.Stage`; the stage overlay and the runtime tables
-by `mhfu.stage`; edits, offline and into a running game, by `mhfu_studio.stage`.
+by `mhfu.stage`; edits, offline and into a running game, by `mhfu_map_edit`.
 
 ## Files
 
@@ -91,7 +91,7 @@ ceilings and camera blockers, chunk 1 the walkable floor. A chunk (`Hits`):
 
 The engine reads the first word as these three fields (`TriFlags`). A **climbable wall** is
 material 9 or 10 on a near-vertical triangle, `|normal.y| < 0.34`
-(`mhfu_studio.map.core.scene.CLIMB_MAX_UP`).
+(`mhfu_map_edit.scene.CLIMB_MAX_UP`).
 
 The **surface table** is a `u32` bitmask per surface id, held by the stage overlay
 (`STAGE_PARAMS.SURFACES`), not by the PAC (`mhp_formats.fu.stage.SURFACE_BITS`):
@@ -133,10 +133,10 @@ entries 4 and 5 with pointers. Each part is read at a different time:
 
 A **quest area** evicts its PAC when the hunter leaves and reads it from disc again on the way
 back, so every write is lost on a transition until re-applied (`studio map push --hold`). The
-village (map row 0) never re-reads its PAC. `mhfu_studio.stage.live` writes each part.
+village (map row 0) never re-reads its PAC. `mhfu_map_edit.live` writes each part.
 
 **Meshes.** Rewrite vertices, indices and materials, or turn a `PRIM` into a `NOP`; nothing
-else (`mhfu_studio.stage.mesh`):
+else (`mhfu_map_edit.mesh`):
 
 - The engine compiles the display lists at load but reads the group table while it draws. Keep
   the PMO's length and move no block (`Pmo.to_bytes_inplace` reports moved groups; there must be
@@ -147,16 +147,16 @@ else (`mhfu_studio.stage.mesh`):
 - In a quest area the write has to land while the loader puts the PAC down: a write watchpoint
   on the end of the last edited entry stops it there (`studio map push --catch`). The loader
   copies in 0x40000-byte pieces and stops at the start of the piece holding the watchpoint, so
-  an edit inside that piece is overwritten (`mhfu_studio.stage.live.CATCH_CHUNK`). An armed
+  an edit inside that piece is overwritten (`mhfu_map_edit.live.CATCH_CHUNK`). An armed
   watchpoint slows the game; the village needs none.
-- Growing a group is a file edit for a repacked game (`mhfu_studio.stage.rebuild.grow`). Its new
+- Growing a group is a file edit for a repacked game (`mhfu_map_edit.rebuild.grow`). Its new
   draw goes before the list's closing `OFFSETADDR`.
 
 **Collision.** After the loader's fixup every offset in a chunk is an absolute address: the two
 header words, each grid word (chunk start + 8 + value) and each list entry (triangle array +
 value). So a moved triangle is rewritten in place, added triangles and changed cell lists can
 live anywhere in free memory (`STAGE_SCRATCH`), and one grid word per cell links them in
-(`mhfu_studio.stage.collision.plan`). Write collision after the area has loaded, when the fixup
+(`mhfu_map_edit.collision.plan`). Write collision after the area has loaded, when the fixup
 has run. A list longer than 124 entries is untested, and a thin collider can be walked into at
 speed: give it depth.
 
@@ -172,4 +172,4 @@ surface.
 - The ground query casts downward from the actor and runs only while it moves. A floor added
   above the hunter is never hit.
 - A live player position sits 140 units above the floor it stands on
-  (`mhfu_studio.map.core.scene.STANDING_HEIGHT`).
+  (`mhfu_map_edit.scene.STANDING_HEIGHT`).
