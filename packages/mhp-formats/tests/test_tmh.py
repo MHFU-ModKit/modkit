@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 from mhp_formats import FormatError
-from mhp_formats.pac import Pac
+from mhp_formats.pac import Pac, walk
 from mhp_formats.psp.swizzle import swizzle
-from mhp_formats.tmh import MAGIC, Clut, Rgba, Tmh, TmhImage, quantize
+from mhp_formats.tmh import MAGIC, Clut, Rgba, TextureImage, Tmh, TmhImage, quantize
 
 BPP = (16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8)
 
@@ -213,6 +213,19 @@ def test_dxt3_dxt5_not_decoded(mode):
         TmhImage(mode, 4, 4, bytes(16)).decode()
 
 
+def test_textures_skip_what_does_not_decode():
+    good = TmhImage(3, 2, 1, bytes((1, 2, 3, 4, 5, 6, 7, 8)))
+    indexed = TmhImage(4, 32, 1, bytes(16), Clut(3, bytes(64)))
+    bank = Tmh([good, TmhImage(9, 4, 4, bytes(16)), TmhImage(4, 32, 8, bytes(128)), indexed])
+    notes: list[str] = []
+    textures = bank.textures(notes)
+    assert textures == [
+        TextureImage(0, 2, 1, bytes((1, 2, 3, 4, 5, 6, 7, 8)), 3, None),
+        TextureImage(3, 32, 1, bytes(128), 4, 16),
+    ]
+    assert [note.split(" does")[0] for note in notes] == ["texture 1", "texture 2"]
+
+
 def test_decode_rejects():
     with pytest.raises(FormatError):
         TmhImage(5, 16, 8, bytes(127), Clut(3, bytes(1024))).decode()
@@ -271,17 +284,11 @@ def _banks(data_dir: Path) -> Iterator[tuple[str, bytes]]:
         data = path.read_bytes()
         if path.suffix == ".tmh":
             assert Tmh.sniff(data), path.name
-        yield from _find(path.name, data)
-
-
-def _find(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
-    if Tmh.sniff(data):
-        yield name, data
-    elif Pac.sniff(data):
-        for index, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _find(f"{name}/{index}", entry)
-    elif (offset := data.find(MAGIC)) > 0:  # a bank closing some other structure
-        yield f"{name}@{offset}", data[offset:]
+        for name, blob in walk(data, path.name):
+            if Tmh.sniff(blob):
+                yield name, blob
+            elif not Pac.sniff(blob) and (offset := blob.find(MAGIC)) > 0:
+                yield f"{name}@{offset}", blob[offset:]  # a bank closing some other structure
 
 
 def _check(data_dir: Path) -> tuple[int, int]:

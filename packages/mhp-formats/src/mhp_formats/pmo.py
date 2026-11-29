@@ -92,6 +92,16 @@ class Packed(NamedTuple):
     """Packing stopped for want of a vertex slot."""
 
 
+def block_commands(vtype: VertexType, draws: Iterable[Command]) -> list[Command]:
+    """A block's command stream: the head setting up `vtype` (with IADDR when it is indexed),
+    then `draws`, then the tail."""
+    head = [Command(Opcode.ORIGIN), Command(Opcode.BASE)]
+    if vtype.index:
+        head.append(Command(Opcode.IADDR))
+    head += [Command(Opcode.VADDR), Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
+    return [*head, *draws, Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
+
+
 @dataclass
 class Block:
     """A group's display list and the buffers it draws from.
@@ -114,20 +124,13 @@ class Block:
         if any(not 0 <= vertex_index < vertex_count for tri in triangles for vertex_index in tri):
             raise ValueError(f"a triangle indexes past the {vertex_count} vertices")
         vtype = replace(vertices.vtype, index=1 if vertex_count <= 0x100 else 2)
-        commands = [
-            Command(Opcode.ORIGIN),
-            Command(Opcode.BASE),
-            Command(Opcode.IADDR),
-            Command(Opcode.VADDR),
-        ]
-        commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
+        draws: list[Command] = []
         indices: list[int] = []
         stripper = Stripper(triangles)
         while strip := stripper.strip(0xFFFF):
-            commands.append(Command.prim(Prim.TRIANGLE_STRIP, len(strip)))
+            draws.append(Command.prim(Prim.TRIANGLE_STRIP, len(strip)))
             indices += strip
-        commands += [Command(Opcode.OFFSETADDR), Command(Opcode.RET)]
-        return cls(commands, _copy(vertices, vtype), indices)
+        return cls(block_commands(vtype, draws), _copy(vertices, vtype), indices)
 
     def triangles(self) -> list[Triangle]:
         """Every triangle drawn, as vertex numbers in `vertices`; degenerate ones included."""

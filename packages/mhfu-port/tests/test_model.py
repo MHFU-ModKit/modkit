@@ -64,7 +64,7 @@ def test_mhfu():
     assert np.allclose(group.positions[1], (0.0, 100.0, 50.0), atol=0.01)
     assert group.uvs is not None and np.allclose(group.uvs[1], (1.0, 0.0), atol=1e-3)
     (texture,) = model.textures
-    assert (texture.width, texture.height) == (2, 2) and texture.rgba[0, 1].tolist() == [4, 5, 6, 7]
+    assert (texture.width, texture.height) == (2, 2) and list(texture.rgba[4:8]) == [4, 5, 6, 7]
     walk, head = model.clips
     assert (walk.slot, walk.frames, walk.loop, walk.tracks) == (1, 10, True, 3)
     assert walk.whole_rig and walk.driven == (0, 1, 2) and walk.name == "clip_01"

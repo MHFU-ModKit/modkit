@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QListWidget, QWidget
@@ -15,7 +14,7 @@ from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
 if TYPE_CHECKING:
-    from mhfu_map_edit.scene import TextureImage
+    from mhp_formats.tmh import TextureImage
 
     from ..workspace import MapWorkspace
 
@@ -66,9 +65,10 @@ def fit(view: QListWidget, most: int = 5) -> None:
 
 def image(texture: TextureImage) -> QImage:
     """The slot's pixels as an image that owns its memory."""
-    height, width = texture.rgba.shape[:2]
-    data = np.ascontiguousarray(texture.rgba, np.uint8).tobytes()
-    return QImage(data, width, height, 4 * width, QImage.Format.Format_RGBA8888).copy()
+    width = texture.width
+    return QImage(
+        texture.rgba, width, texture.height, 4 * width, QImage.Format.Format_RGBA8888
+    ).copy()
 
 
 def thumbnail(texture: TextureImage, side: int) -> QPixmap:

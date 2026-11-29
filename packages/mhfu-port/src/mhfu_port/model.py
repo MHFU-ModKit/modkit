@@ -21,7 +21,7 @@ from mhp_formats import anim, fu, p3rd, pmo
 from mhp_formats.anim import channel_kind
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import P3RD_MAGIC, Skeleton
-from mhp_formats.tmh import Tmh
+from mhp_formats.tmh import TextureImage, Tmh
 from numpy.typing import NDArray
 
 from . import fk, mesh, motion, records
@@ -40,16 +40,6 @@ class ModelError(ValueError):
 def clip_key(slot: int) -> str:
     """An unnamed slot's clip name, in a port manifest and on screen alike."""
     return f"clip_{slot:02d}"
-
-
-@dataclass
-class TextureImage:
-    index: int
-    """The TMH image number."""
-    width: int
-    height: int
-    rgba: NDArray[np.uint8]
-    """`(height, width, 4)`, row 0 at the top."""
 
 
 @dataclass
@@ -395,16 +385,7 @@ def _textures(tmh: bytes | None, notes: list[str]) -> list[TextureImage]:
     if tmh is None:
         notes.append("no TMH: the model has no textures")
         return []
-    out = []
-    for index, image in enumerate(Tmh.from_bytes(tmh).images):
-        try:
-            rgba = image.decode()
-        except ValueError as error:
-            notes.append(f"texture {index} does not decode: {error}")
-            continue
-        pixels = np.frombuffer(rgba, dtype=np.uint8).reshape(image.height, image.width, 4)
-        out.append(TextureImage(index, image.width, image.height, pixels))
-    return out
+    return Tmh.from_bytes(tmh).textures(notes)
 
 
 def _driven(

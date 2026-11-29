@@ -227,6 +227,21 @@ class TmhImage:
 
 
 @dataclass
+class TextureImage:
+    """One image of a bank, decoded."""
+
+    index: int
+    """The image's number in the bank."""
+    width: int
+    height: int
+    rgba: bytes
+    """Row-major, 4 bytes per pixel, row 0 at the top."""
+    mode: int
+    colours: int | None
+    """Palette entries; None for a direct-colour image."""
+
+
+@dataclass
 class Tmh:
     images: list[TmhImage] = field(default_factory=list)
     reserved: int = 0
@@ -256,6 +271,19 @@ class Tmh:
             for image in bank.images
         ]
         return cls(images, bank.reserved, bank.tail)
+
+    def textures(self, notes: list[str]) -> list[TextureImage]:
+        """Every image that decodes; one that does not is skipped and named in `notes`."""
+        out = []
+        for index, image in enumerate(self.images):
+            try:
+                rgba = image.decode()
+            except (NotImplementedError, ValueError) as error:
+                notes.append(f"texture {index} does not decode: {error}")
+                continue
+            colours = image.clut.entries if image.clut else None
+            out.append(TextureImage(index, image.width, image.height, rgba, image.mode, colours))
+        return out
 
     def to_bytes(self) -> bytes:
         images = [

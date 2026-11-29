@@ -21,7 +21,7 @@ from mhfu.stage import stage_name, stage_title
 from mhp_formats.fu.stage import Hits, Tri
 from mhp_formats.pmo import Block, Budget, Material, Pmo
 from mhp_formats.psp.ge import Opcode, triangles
-from mhp_formats.tmh import Tmh
+from mhp_formats.tmh import TextureImage, Tmh
 
 from mhfu_map_edit.collision import Plan
 from mhfu_map_edit.file import MESHES, TEXTURES, StageFile
@@ -60,19 +60,6 @@ def group_name(key: Key) -> str:
     """`group 8`; one of the props model (sub 2) is `group 8 (second model)`."""
     sub, group = key
     return f"group {group}" + (" (second model)" if sub else "")
-
-
-@dataclass
-class TextureImage:
-    """One slot of the bank; `rgba` is (h, w, 4) uint8, row 0 the top."""
-
-    index: int
-    width: int
-    height: int
-    rgba: Array
-    mode: int
-    colours: int | None
-    """Palette entries; None for a direct-colour image."""
 
 
 @dataclass
@@ -571,19 +558,7 @@ def _decode_group(
 
 
 def _decode_textures(blob: bytes, notes: list[str]) -> list[TextureImage]:
-    if not Tmh.sniff(blob):
-        return []
-    out = []
-    for slot, img in enumerate(Tmh.from_bytes(blob).images):
-        try:
-            rgba = img.decode()
-        except (NotImplementedError, ValueError) as error:
-            notes.append(f"texture slot {slot}: {error}")
-            continue
-        pixels = np.frombuffer(rgba, np.uint8).reshape(img.height, img.width, 4).copy()
-        colours = img.clut.entries if img.clut else None
-        out.append(TextureImage(slot, img.width, img.height, pixels, img.mode, colours))
-    return out
+    return Tmh.from_bytes(blob).textures(notes) if Tmh.sniff(blob) else []
 
 
 def classify(

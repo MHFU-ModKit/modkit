@@ -15,7 +15,8 @@ from typing import Any
 
 import bpy
 import numpy as np
-from mhfu_port.model import MeshGroup, Model, TextureImage
+from mhfu_port.model import MeshGroup, Model
+from mhp_formats.tmh import TextureImage
 
 from . import animation, curves, stored
 
@@ -92,7 +93,8 @@ def _material(prefix: str, texture: TextureImage) -> Any:
         f"{prefix} tex{texture.index:02d}", texture.width, texture.height, alpha=True
     )
     pixels: Any = image.pixels
-    pixels.foreach_set((texture.rgba[::-1].astype(np.float32) / 255.0).ravel())
+    rows = np.frombuffer(texture.rgba, np.uint8).reshape(texture.height, texture.width, 4)
+    pixels.foreach_set((rows[::-1].astype(np.float32) / 255.0).ravel())
     image.pack()
     material = bpy.data.materials.new(f"{prefix} tex{texture.index:02d}")
     if material.node_tree is None:  # before 5.0 a new material has no node tree

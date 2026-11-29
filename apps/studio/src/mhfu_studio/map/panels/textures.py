@@ -32,7 +32,8 @@ from mhfu_studio.ui import kit, theme
 from .common import Gate, thumbnail
 
 if TYPE_CHECKING:
-    from mhfu_map_edit.scene import MapScene, TextureImage
+    from mhfu_map_edit.scene import MapScene
+    from mhp_formats.tmh import TextureImage
 
     from mhfu_studio.shell.studio import Studio
 

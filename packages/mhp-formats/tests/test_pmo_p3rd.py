@@ -7,8 +7,8 @@ import pytest
 from mhp_formats import FormatError
 from mhp_formats import pmo as fu_pmo
 from mhp_formats.p3rd.pmo import Mesh, Pmo
-from mhp_formats.pac import Pac
-from mhp_formats.pmo import Block, BoneSlot, Group, Material
+from mhp_formats.pac import Pac, walk
+from mhp_formats.pmo import Block, BoneSlot, Group, Material, block_commands
 from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.vtype import BITS8, BITS16, VertexType, Vertices, quantize_vertices
 
@@ -33,18 +33,15 @@ def _quad(scale: float) -> Block:
 def _strips() -> Block:
     """MHP3rd's unindexed shape: one strip per VADDR, each from its own run of the buffer."""
     vtype = VertexType(position=BITS16)
-    commands = [Command(Opcode.ORIGIN), Command(Opcode.BASE), Command(Opcode.VADDR)]
-    commands += [Command(Opcode.VTYPE, vtype.to_word()), Command(Opcode.FFACE)]
-    commands += [
-        Command.prim(Prim.TRIANGLE_STRIP, 4),
-        Command(Opcode.VADDR, 4),
-        Command(Opcode.FFACE, 1),
-    ]
-    commands += [
-        Command.prim(Prim.TRIANGLE_STRIP, 3),
-        Command(Opcode.OFFSETADDR),
-        Command(Opcode.RET),
-    ]
+    commands = block_commands(
+        vtype,
+        [
+            Command.prim(Prim.TRIANGLE_STRIP, 4),
+            Command(Opcode.VADDR, 4),
+            Command(Opcode.FFACE, 1),
+            Command.prim(Prim.TRIANGLE_STRIP, 3),
+        ],
+    )
     positions = [(index, 0, index % 2) for index in range(7)]
     return Block(commands, Vertices(vtype, position=positions))  # type: ignore[arg-type]
 
@@ -138,17 +135,10 @@ def test_rejects():
 
 def _pmos(data_dir: Path):
     for path in sorted(data_dir.glob("file_*.bin")):
-        yield from _walk(path, path.name, path.read_bytes())
-
-
-def _walk(path: Path, name: str, data: bytes):
-    if Pmo.sniff(data):
-        number = int(path.name[5:10])
-        companion = path.with_name(f"file_{number + 1:05d}.bin")
-        yield name, data, companion.read_bytes() if Pmo.needs_geometry(data) else None
-    elif Pac.sniff(data):
-        for index, entry in enumerate(Pac.from_bytes(data).entries):
-            yield from _walk(path, f"{name}[{index}]", entry)
+        companion = path.with_name(f"file_{int(path.name[5:10]) + 1:05d}.bin")
+        for name, data in walk(path.read_bytes(), path.name):
+            if Pmo.sniff(data):
+                yield name, data, companion.read_bytes() if Pmo.needs_geometry(data) else None
 
 
 def test_round_trip_mhp3rd(mhp3rd_data):
