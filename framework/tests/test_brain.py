@@ -14,8 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from mhfu import addresses as a
-from mhfu import files
+from mhfu import addresses, files
 from mhfu.em import script
 from mhfu.em.script import asm, ir, lift
 from mhfu.em.script.inject import Container, container
@@ -28,13 +27,13 @@ ERRORS = {
         (FRAMEWORK / "include" / "mhfu" / "brain.h").read_text(encoding="utf-8"),
     )
 }
-LOAD = int(a.INJECT_XRAM) + 0x1040
+LOAD = int(addresses.INJECT_XRAM) + 0x1040
 OTHER = LOAD + 0x20000
-USER = int(a.MAIN_RAM) + 0x800000  # the user partition's first byte
+USER = int(addresses.MAIN_RAM) + 0x800000  # the user partition's first byte
 HEAD = USER + 0x123400  # a partition block's head
-PART_LOADS = [USER + 0x40, HEAD + 0x40, int(a.USER_RAM_END) - 0x200000 + 0x40]
+PART_LOADS = [USER + 0x40, HEAD + 0x40, int(addresses.USER_RAM_END) - 0x200000 + 0x40]
 RAW, PART = 1, 2
-WORDS = int(a.SCRIPT_HEADERS.count or 0)
+WORDS = int(addresses.SCRIPT_HEADERS.count or 0)
 JUNK = 0x12345678
 
 
@@ -72,7 +71,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
 # ---- stick containers from Python's producer
 
 ROW = 0x2A
-N = int(a.AI_OVERLAY) + 0x1000  # the synthetic native region
+N = int(addresses.AI_OVERLAY) + 0x1000  # the synthetic native region
 
 
 def u32s(*words: int) -> bytes:
@@ -111,16 +110,16 @@ class Built:
     box: Container
 
     @property
-    def at(self) -> int:
+    def header_address(self) -> int:
         """Where the game keeps the row's header words."""
-        return int(a.SCRIPT_HEADERS) + self.prog.row * int(a.SPECIES.stride)
+        return int(addresses.SCRIPT_HEADERS) + self.prog.row * int(addresses.SPECIES.stride)
 
     def native(self) -> list[int]:
         """The row as the game loads it: each map type's native header."""
         words = [0] * WORDS
         for header in self.prog.headers():
             for variant in header.variants:
-                words[variant] = header.va
+                words[variant] = header.address
         return words
 
     def placed(self, load: int) -> Container:
@@ -176,10 +175,17 @@ def patch(
     """C's patch of `row` for the container at `load`, over `chunk` (default: the row): how many
     words and which."""
     raw, view = relocated(lib, built_brain, load)
-    buffer, size = chunk or (built_brain.at, 4 * WORDS)
+    buffer, size = chunk or (built_brain.header_address, 4 * WORDS)
     mask = ctypes.c_uint32(0)
     patched_count = lib.brain_host_patch(
-        raw, ctypes.byref(view), load, row, built_brain.at, buffer, size, ctypes.byref(mask)
+        raw,
+        ctypes.byref(view),
+        load,
+        row,
+        built_brain.header_address,
+        buffer,
+        size,
+        ctypes.byref(mask),
     )
     assert patched_count == mask.value.bit_count()
     return patched_count, mask.value
@@ -259,20 +265,29 @@ def test_a_second_pass_changes_nothing(lib: ctypes.CDLL, built: Built) -> None:
 def test_only_the_chunk_is_patched(lib: ctypes.CDLL, built: Built) -> None:
     words = built.native()
     row = row_of(words)
-    patched_count, _ = patch(lib, built, LOAD, row, (built.at + 4 * 4, 4 * 5))  # words 4 to 8
+    patched_count, _ = patch(
+        lib, built, LOAD, row, (built.header_address + 4 * 4, 4 * 5)
+    )  # words 4 to 8
     want = expected(built, words, LOAD)
     assert words_of(row) == words[:4] + want[4:9] + words[9:]
     assert patched_count == sum(word != x for word, x in zip(words[4:9], want[4:9], strict=True))
-    before, after = built.at - 0x800, built.at + 4 * WORDS
-    for chunk in ((before, 0x800), (after, 0x800), (built.at, 3), (built.at + 2, 4)):
+    before, after = built.header_address - 0x800, built.header_address + 4 * WORDS
+    for chunk in (
+        (before, 0x800),
+        (after, 0x800),
+        (built.header_address, 3),
+        (built.header_address + 2, 4),
+    ):
         assert patch(lib, built, LOAD, row_of(words), chunk)[0] == 0
 
 
 def test_a_row_over_two_chunks(lib: ctypes.CDLL, built: Built) -> None:
     words = built.native()
     row = row_of(words)
-    split = built.at + 4 * 6
-    first = patch(lib, built, LOAD, row, (built.at - 0x100, split - built.at + 0x100))
+    split = built.header_address + 4 * 6
+    first = patch(
+        lib, built, LOAD, row, (built.header_address - 0x100, split - built.header_address + 0x100)
+    )
     assert words_of(row)[6:] == words[6:] and words_of(row)[:6] == expected(built, words, LOAD)[:6]
     second = patch(lib, built, LOAD, row, (split, 0x200))
     assert words_of(row) == expected(built, words, LOAD)
@@ -313,21 +328,36 @@ def poke(raw: bytes, offset: int, value: int, size: int = 4) -> bytes:
 @pytest.mark.parametrize(
     ("name", "mend"),
     [
-        ("MAGIC", lambda s, h: b"XHAI" + s[4:]),
-        ("VERSION", lambda s, h: poke(s, 4, 2, 2)),
-        ("SHORT", lambda s, h: s[:0x3F]),
-        ("SECTION", lambda s, h: s[:-8]),
-        ("SECTION", lambda s, h: poke(s, 0x10, 0x20)),  # the image starts inside the header
-        ("SECTION", lambda s, h: poke(s, 0x14, 0xFFFFFFF0)),  # an image larger than the file
-        ("SECTION", lambda s, h: poke(s, 0x1C, 0xFFFFFFFF)),  # a count that wraps
-        ("LOAD", lambda s, h: poke(s, 0x0C, 0x1000)),
-        ("ROW", lambda s, h: poke(s, 6, files.SPECIES_ROWS, 2)),
-        ("RELOC", lambda s, h: poke(s, h.relocs[0], h.image[1])),  # the first word past the image
-        ("RELOC", lambda s, h: poke(s, h.relocs[0], h.image[1] - 2)),  # a word that is not aligned
-        ("PATCH", lambda s, h: poke(s, h.patches[0] + 4, h.image[1])),  # a header past the image
-        ("PATCH", lambda s, h: poke(s, h.patches[0] + 4, 2)),  # not aligned
-        ("PATCH", lambda s, h: poke(s, h.patches[0], 0)),  # no native address
-        ("PATCH", lambda s, h: poke(s, 0x24, 0)),  # no header at all
+        ("MAGIC", lambda stick, header: b"XHAI" + stick[4:]),
+        ("VERSION", lambda stick, header: poke(stick, 4, 2, 2)),
+        ("SHORT", lambda stick, header: stick[:0x3F]),
+        ("SECTION", lambda stick, header: stick[:-8]),
+        (
+            "SECTION",
+            lambda stick, header: poke(stick, 0x10, 0x20),
+        ),  # the image starts inside the header
+        (
+            "SECTION",
+            lambda stick, header: poke(stick, 0x14, 0xFFFFFFF0),
+        ),  # an image larger than the file
+        ("SECTION", lambda stick, header: poke(stick, 0x1C, 0xFFFFFFFF)),  # a count that wraps
+        ("LOAD", lambda stick, header: poke(stick, 0x0C, 0x1000)),
+        ("ROW", lambda stick, header: poke(stick, 6, files.SPECIES_ROWS, 2)),
+        (
+            "RELOC",
+            lambda stick, header: poke(stick, header.relocs[0], header.image[1]),
+        ),  # the first word past the image
+        (
+            "RELOC",
+            lambda stick, header: poke(stick, header.relocs[0], header.image[1] - 2),
+        ),  # a word that is not aligned
+        (
+            "PATCH",
+            lambda stick, header: poke(stick, header.patches[0] + 4, header.image[1]),
+        ),  # a header past the image
+        ("PATCH", lambda stick, header: poke(stick, header.patches[0] + 4, 2)),  # not aligned
+        ("PATCH", lambda stick, header: poke(stick, header.patches[0], 0)),  # no native address
+        ("PATCH", lambda stick, header: poke(stick, 0x24, 0)),  # no header at all
     ],
 )
 def test_refuses(lib: ctypes.CDLL, built: Built, name: str, mend: Callable[..., bytes]) -> None:
@@ -433,11 +463,11 @@ def test_the_head_alone_is_the_checks_view(lib: ctypes.CDLL, built: Built) -> No
 @pytest.mark.parametrize(
     ("name", "mend"),
     [
-        ("MAGIC", lambda s: b"XHAI" + s[4:]),
-        ("VERSION", lambda s: poke(s, 4, 2, 2)),
-        ("SHORT", lambda s: s[:0x3F]),
-        ("LOAD", lambda s: poke(s, 0x0C, 0x1000)),
-        ("ROW", lambda s: poke(s, 6, files.SPECIES_ROWS, 2)),
+        ("MAGIC", lambda stick: b"XHAI" + stick[4:]),
+        ("VERSION", lambda stick: poke(stick, 4, 2, 2)),
+        ("SHORT", lambda stick: stick[:0x3F]),
+        ("LOAD", lambda stick: poke(stick, 0x0C, 0x1000)),
+        ("ROW", lambda stick: poke(stick, 6, files.SPECIES_ROWS, 2)),
     ],
 )
 def test_the_head_refuses_what_the_check_refuses_first(

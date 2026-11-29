@@ -63,7 +63,7 @@ class Registry:
         lib.mhfu_event_release.argtypes = [ctypes.c_char_p]
         lib.mhfu_event_handlers.argtypes = [ctypes.c_int, ctypes.POINTER(Handler)]
         lib.mhfu_event_fire.argtypes = [ctypes.c_int, ctypes.c_void_p]
-        self.rc = (ctypes.c_int * 64).in_dll(lib, "g_install_rc")
+        self.return_codes = (ctypes.c_int * 64).in_dll(lib, "g_install_rc")
         self.calls = (ctypes.c_int * 64).in_dll(lib, "g_install_calls")
         self.keep: list[object] = []
 
@@ -123,10 +123,10 @@ def test_release_drops_only_that_owner(reg: Registry) -> None:
 
 def test_installer_once_and_failure_is_conflict(reg: Registry) -> None:
     event = "BIGMONSTER_ACTION"
-    reg.rc[EV[event]] = -1
+    reg.return_codes[EV[event]] = -1
     assert reg.register(event, reg.new_func()) == CONFLICT
     assert reg.lib.mhfu_event_count(EV[event]) == 0
-    reg.rc[EV[event]] = 0
+    reg.return_codes[EV[event]] = 0
     assert reg.register(event, reg.new_func()) == OK
     assert reg.register(event, reg.new_func(), 0, b"x") == OK
     assert reg.calls[EV[event]] == 2

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from lupa.lua54 import LuaRuntime
-from mhfu import addresses as a
+from mhfu import addresses
 
 SCRIPT = Path(__file__).parents[1] / "lua" / "tools" / "cli_bridge.lua"
 MAGIC = 0x4D484252
@@ -14,8 +14,8 @@ FORCE, FREEZE, CLEAR, MOVE = 1, 2, 3, 4
 MOVE_BLOCK = 0x09F00000  # noaddr
 FREEZE_BITS = 0x10100
 OTHER_BITS = 0x7
-GATE = a.ENTITY.FREEZE_GATE
-BR, CB = a.CLI_BRIDGE_BLOCK, a.CLI_BRIDGE
+GATE = addresses.ENTITY.FREEZE_GATE
+BR, CB = addresses.CLI_BRIDGE_BLOCK, addresses.CLI_BRIDGE
 
 
 class Game:
@@ -23,7 +23,7 @@ class Game:
 
     def __init__(self, port_lib: str | None = None) -> None:
         self.mem: dict[int, int] = {}
-        self.slots = {1: a.RAM.start + 0x100000, 2: a.RAM.start + 0x110000}
+        self.slots = {1: addresses.RAM.start + 0x100000, 2: addresses.RAM.start + 0x110000}
         self.seq = 0
         self.lua = LuaRuntime()
         lua_globals = self.lua.globals()
@@ -33,12 +33,12 @@ class Game:
         self.wrapped = True
         lua_globals.mhfu = self.lua.table_from(
             {
-                "addr": self.lua.execute(a.render_lua(a.table())),
+                "addr": self.lua.execute(addresses.render_lua(addresses.table())),
                 "read_u32": lambda offset: self.mem.get(offset, 0),
                 "read_u8": lambda offset: self.mem.get(offset, 0) & 0xFF,
                 "write_u32": self.mem.__setitem__,
                 "entity_at": lambda slot: self.slots.get(slot, 0),
-                "on_bigmonster_action": lambda fn, _pri: self.handlers.append(fn),
+                "on_bigmonster_action": lambda handler, _pri: self.handlers.append(handler),
                 "log": lambda _msg: None,
                 "move_play": self._move_play,
                 "move_stop": self._move_stop,

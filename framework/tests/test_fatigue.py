@@ -8,10 +8,10 @@ import struct
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 
-F = a.FATIGUE
-C = a.FATIGUE_CFG
+F = addresses.FATIGUE
+C = addresses.FATIGUE_CFG
 GAUGE_MAX = 120000  # em75's gauge A
 
 
@@ -50,8 +50,8 @@ class Block:
         self.put(base + int(C.TIRED_FRAMES), "I", cfg.get("tired", 3))
         self.put(base + int(C.LOW_HP_PCT), "B", cfg.get("low_hp", 0))
 
-    def put(self, offset: int, fmt: str, *v: int) -> None:
-        struct.pack_into("<" + fmt, self.memory, offset, *v)
+    def put(self, offset: int, fmt: str, *values: int) -> None:
+        struct.pack_into("<" + fmt, self.memory, offset, *values)
 
     def get(self, field: str, fmt: str = "i") -> int:
         return int(struct.unpack_from("<" + fmt, self.memory, int(getattr(F, field)))[0])
@@ -76,8 +76,8 @@ def engine_low(gauge_max: int) -> int:
 
 
 def test_layout() -> None:
-    assert (a.ENTITY.GAUGE_A, a.ENTITY.GAUGE_A_MAX) == (0x498, 0x4A0)
-    assert C.OWN.count == a.EM_MOVES.MOVES.count
+    assert (addresses.ENTITY.GAUGE_A, addresses.ENTITY.GAUGE_A_MAX) == (0x498, 0x4A0)
+    assert C.OWN.count == addresses.EM_MOVES.MOVES.count
     assert F.CFG + C.size == F.STAMINA
 
 
@@ -213,7 +213,7 @@ def test_cost_tables(lib: ctypes.CDLL) -> None:
         and lib.fat_host_pair_cost(block.memory, 0, 2) == 0
     )
     block.own(3, 40)
-    move_count = int(a.EM_MOVES.MOVES.count or 0)
+    move_count = int(addresses.EM_MOVES.MOVES.count or 0)
     assert [
         lib.fat_host_own_cost(block.memory, index)
         for index in (0, 3, move_count - 1, move_count, 1000)

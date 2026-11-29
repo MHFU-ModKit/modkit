@@ -12,8 +12,7 @@ import struct
 from collections.abc import Callable, Sequence
 
 import pytest
-from mhfu import addresses as a
-from mhfu import steering
+from mhfu import addresses, steering
 from mhfu.live.moves import Lunge
 from mhfu_port import layout, manifest, moves, travel
 from mhfu_port.moves import Pools
@@ -28,7 +27,7 @@ NO_VALUE = ANY = 0xFF
 UNLIMITED = 0xFFFF_FFFF
 CLIP, BACK, PAIR, STOPPED = 1, 2, 3, 4
 PLAYING, DONE = 2, 4
-KIND = a.MONSTER_EVENT_KIND.number
+KIND = addresses.MONSTER_EVENT_KIND.number
 NOTICED, FLINCH, BROKEN, TAIL = (
     KIND("noticed"),
     KIND("flinch"),
@@ -38,9 +37,9 @@ NOTICED, FLINCH, BROKEN, TAIL = (
 ENRAGED, CALMED = KIND("enraged"), KIND("calmed")
 ENTERED = KIND("combat_entered")
 NO_PLAY = 4  # MHFU_EM_RULE_NO_PLAY
-RULES = a.EM_CFG.RULES.count or 0
-MOVES = a.EM_MOVES.MOVES.count or 0
-IDS = a.EM_MOVES.COMBOS.count or 0
+RULES = addresses.EM_CFG.RULES.count or 0
+MOVES = addresses.EM_MOVES.MOVES.count or 0
+IDS = addresses.EM_MOVES.COMBOS.count or 0
 
 
 class Move(ctypes.Structure):
@@ -66,7 +65,7 @@ class Move(ctypes.Structure):
     ]
 
 
-assert ctypes.sizeof(Move) == a.MOVE.size
+assert ctypes.sizeof(Move) == addresses.MOVE.size
 
 
 class Operation(ctypes.Structure):
@@ -74,11 +73,11 @@ class Operation(ctypes.Structure):
 
 
 def cond(name: str, arg: int = 0, value: int = 0) -> Operation:
-    return Operation(a.EM_COND.number(name), arg, value)
+    return Operation(addresses.EM_COND.number(name), arg, value)
 
 
 def effect(name: str, arg: int = 0, value: int = 0) -> Operation:
-    return Operation(a.EM_EFFECT.number(name), arg, value)
+    return Operation(addresses.EM_EFFECT.number(name), arg, value)
 
 
 class Rule(ctypes.Structure):
@@ -100,8 +99,8 @@ class Rule(ctypes.Structure):
         ("part", ctypes.c_uint8),
         ("force", ctypes.c_uint8),
         ("signal", ctypes.c_uint8),
-        ("conds", Operation * (a.EM_RULE.CONDS.count or 0)),
-        ("effects", Operation * (a.EM_RULE.EFFECTS.count or 0)),
+        ("conds", Operation * (addresses.EM_RULE.CONDS.count or 0)),
+        ("effects", Operation * (addresses.EM_RULE.EFFECTS.count or 0)),
     ]
 
 
@@ -128,7 +127,7 @@ class Status(ctypes.Structure):
             (name, ctypes.c_uint32)
             for name in ("events_muted", "tip_pairs", "tip_copies", "cut_waits")
         ],
-        ("vars", ctypes.c_int32 * (a.EM_BOARD.VARS.count or 0)),
+        ("vars", ctypes.c_int32 * (addresses.EM_BOARD.VARS.count or 0)),
         ("broken", ctypes.c_uint32),
         ("sever_pct", ctypes.c_uint32),
         ("gate_refused", ctypes.c_uint32),
@@ -182,30 +181,32 @@ class Game:
 
     @property
     def pair(self) -> tuple[int, int]:
-        main, sub = self.peek(a.ENTITY.MAIN_STATE, "BB")
+        main, sub = self.peek(addresses.ENTITY.MAIN_STATE, "BB")
         return int(main), int(sub)
 
     @pair.setter
     def pair(self, pair: tuple[int, int]) -> None:
-        self.poke(a.ENTITY.MAIN_STATE, "BB", *pair)
+        self.poke(addresses.ENTITY.MAIN_STATE, "BB", *pair)
 
     def hunter_at(self, x: float, z: float) -> None:
-        struct.pack_into("<fff", self.hunter, a.ENTITY.POSITION, x, 0.0, z)
+        struct.pack_into("<fff", self.hunter, addresses.ENTITY.POSITION, x, 0.0, z)
 
     def frame(self) -> None:
         """One AI frame: the brain and the step, then each playing clip advances."""
         self.lib.mhfu_em_host_frame(ENT)
-        assert a.CLIP_BLOCK.size
+        assert addresses.CLIP_BLOCK.size
         for index in range(3):
-            block = int(a.ENTITY.CLIP_BLOCKS) + index * a.CLIP_BLOCK.size
-            self.poke(block + a.CLIP_BLOCK.SPEED, "f", SPEED)  # MONSTER_STEP writes it every frame
-            (phase,) = self.peek(block + a.CLIP_BLOCK.PHASE, "f")
-            (end,) = self.peek(block + a.CLIP_BLOCK.END, "f")
-            if self.peek(block + a.CLIP_BLOCK.FLAGS, "H")[0] & 1:
+            block = int(addresses.ENTITY.CLIP_BLOCKS) + index * addresses.CLIP_BLOCK.size
+            self.poke(
+                block + addresses.CLIP_BLOCK.SPEED, "f", SPEED
+            )  # MONSTER_STEP writes it every frame
+            (phase,) = self.peek(block + addresses.CLIP_BLOCK.PHASE, "f")
+            (end,) = self.peek(block + addresses.CLIP_BLOCK.END, "f")
+            if self.peek(block + addresses.CLIP_BLOCK.FLAGS, "H")[0] & 1:
                 phase = min(phase + SPEED, end)
-                self.poke(block + a.CLIP_BLOCK.PHASE, "f", phase)
+                self.poke(block + addresses.CLIP_BLOCK.PHASE, "f", phase)
                 if phase >= end:
-                    self.poke(block + a.CLIP_BLOCK.FLAGS, "H", 0)
+                    self.poke(block + addresses.CLIP_BLOCK.FLAGS, "H", 0)
 
     def frames(self, count: int) -> None:
         for _ in range(count):
@@ -224,15 +225,17 @@ class Game:
     def move(self, field: str, fmt: str = "I") -> int:
         base = int(self.lib.mhfu_move_state())
         return int(
-            struct.unpack_from("<" + fmt, ctypes.string_at(base + getattr(a.MOVE_STATE, field), 4))[
-                0
-            ]
+            struct.unpack_from(
+                "<" + fmt, ctypes.string_at(base + getattr(addresses.MOVE_STATE, field), 4)
+            )[0]
         )
 
     def moves(self, field: str) -> int:
         base = int(self.lib.mhfu_em_moves())
         return int(
-            struct.unpack_from("<I", ctypes.string_at(base + getattr(a.EM_MOVES, field), 4))[0]
+            struct.unpack_from(
+                "<I", ctypes.string_at(base + getattr(addresses.EM_MOVES, field), 4)
+            )[0]
         )
 
     def own(
@@ -247,47 +250,51 @@ class Game:
         samples: Sequence[tuple[int, int]] = (),
         lunge: tuple[int, int, float, float, float, float] | None = None,
         turns: Sequence[int] = (),
-        **kw: int,
+        **kwargs: int,
     ) -> int:
         """Own move `slot`; `keys` are its turn keys, `turn` and `window` its steer's (a hunter
         turn at rate 64), `samples` its travel in sample units, `lunge` (lo, hi, near, span,
         base, range) and `turns` its code turn."""
         move = Move(entry=entry, carrier_main=0, carrier_sub=2, back_main=NO_VALUE)
-        for field, value in kw.items():
+        for field, value in kwargs.items():
             setattr(move, field, value)
-        spec = ctypes.create_string_buffer(a.STEER_SPEC.size)
+        spec = ctypes.create_string_buffer(addresses.STEER_SPEC.size)
         self.lib.mhfu_steer_init_spec(spec)
-        struct.pack_into("<H", spec, a.STEER_SPEC.KEY_COUNT, len(keys))
-        struct.pack_into(f"<{len(keys)}H", spec, a.STEER_SPEC.KEYS, *keys)
-        steer_offset = a.STEER_SPEC.STEER
-        struct.pack_into("<BBH", spec, steer_offset + a.STEER_PARAMS.TURN, turn, 0, 64)
-        struct.pack_into("<HH", spec, steer_offset + a.STEER_PARAMS.WIN_FROM, *window)
-        struct.pack_into("<H", spec, a.STEER_SPEC.SAMPLE_COUNT, len(samples))
+        struct.pack_into("<H", spec, addresses.STEER_SPEC.KEY_COUNT, len(keys))
+        struct.pack_into(f"<{len(keys)}H", spec, addresses.STEER_SPEC.KEYS, *keys)
+        steer_offset = addresses.STEER_SPEC.STEER
+        struct.pack_into("<BBH", spec, steer_offset + addresses.STEER_PARAMS.TURN, turn, 0, 64)
+        struct.pack_into("<HH", spec, steer_offset + addresses.STEER_PARAMS.WIN_FROM, *window)
+        struct.pack_into("<H", spec, addresses.STEER_SPEC.SAMPLE_COUNT, len(samples))
         for index, sample in enumerate(samples):
-            struct.pack_into("<hh", spec, int(a.STEER_SPEC.SAMPLES) + 4 * index, *sample)
+            struct.pack_into("<hh", spec, int(addresses.STEER_SPEC.SAMPLES) + 4 * index, *sample)
         if lunge:
-            struct.pack_into("<HHffff", spec, a.STEER_SPEC.LUNGE, *lunge)
-        struct.pack_into("<H", spec, a.STEER_SPEC.TURN_COUNT, len(turns))
-        struct.pack_into(f"<{len(turns)}h", spec, a.STEER_SPEC.TURNS, *turns)
+            struct.pack_into("<HHffff", spec, addresses.STEER_SPEC.LUNGE, *lunge)
+        struct.pack_into("<H", spec, addresses.STEER_SPEC.TURN_COUNT, len(turns))
+        struct.pack_into(f"<{len(turns)}h", spec, addresses.STEER_SPEC.TURNS, *turns)
         return int(self.lib.mhfu_em_move(slot, ctypes.byref(move), spec, after))
 
     def slot(self, slot: int, field: str, fmt: str = "B") -> int:
         """A field of the registry's own move `slot`."""
-        base = int(self.lib.mhfu_em_moves()) + a.EM_MOVES.MOVES + slot * int(a.EM_OWN.size or 0)
+        base = (
+            int(self.lib.mhfu_em_moves())
+            + addresses.EM_MOVES.MOVES
+            + slot * int(addresses.EM_OWN.size or 0)
+        )
         size = struct.calcsize("<" + fmt)
         return int(
-            struct.unpack_from("<" + fmt, ctypes.string_at(base + getattr(a.EM_OWN, field), size))[
-                0
-            ]
+            struct.unpack_from(
+                "<" + fmt, ctypes.string_at(base + getattr(addresses.EM_OWN, field), size)
+            )[0]
         )
 
     def flinch(self, parts: int, sub: int = 1) -> None:
         """A host step whose REACTION_CHECK flinched `parts` and entered (4, sub); the next AI
         frame, after which the mask is cleared again."""
-        self.poke(a.ENTITY.FLINCH_MASK, "B", parts)
+        self.poke(addresses.ENTITY.FLINCH_MASK, "B", parts)
         self.lib.mhfu_em_host_reaction(ENT, 4, sub)
         self.frame()
-        self.poke(a.ENTITY.FLINCH_MASK, "B", 0)
+        self.poke(addresses.ENTITY.FLINCH_MASK, "B", 0)
 
     def rule(
         self,
@@ -296,11 +303,11 @@ class Game:
         effects: list[Operation] | None = None,
         signal: int | None = None,
         no_play: bool = False,
-        **kw: float,
+        **kwargs: float,
     ) -> None:
         """Rule `slot`; `signal` is the board index (the C field holds it plus one)."""
         rule = Rule(from_sub=0xFE, dist_hi=1.0e9, count=UNLIMITED, part=ANY)
-        for field, value in kw.items():
+        for field, value in kwargs.items():
             setattr(rule, field, value)
         for index, operation in enumerate(conds or []):
             rule.conds[index] = operation
@@ -317,7 +324,7 @@ class Game:
 
     def board(self, field: str, fmt: str = "B", offset: int = 0) -> int:
         """A field of the board; `offset` the byte offset into it, for an array."""
-        base = int(self.lib.mhfu_em_board()) + getattr(a.EM_BOARD, field) + offset
+        base = int(self.lib.mhfu_em_board()) + getattr(addresses.EM_BOARD, field) + offset
         return int(struct.unpack_from("<" + fmt, ctypes.string_at(base, 4))[0])
 
     def run_frame(self, pair: tuple[int, int] = (1, 3)) -> list[tuple[int, int]]:
@@ -345,7 +352,7 @@ class Game:
         own: dict[int, int] | None = None,
     ) -> int:
         """mhfu_em_fatigue with these settings; what it returned."""
-        struct_layout = a.FATIGUE_CFG
+        struct_layout = addresses.FATIGUE_CFG
         buffer = ctypes.create_string_buffer(int(struct_layout.size or 0))
         struct.pack_into(
             "<i2iiIBBH",
@@ -373,8 +380,8 @@ class Game:
     def gauge(self, value: int | None = None) -> int:
         """ENTITY.GAUGE_A, set first when given."""
         if value is not None:
-            self.poke(a.ENTITY.GAUGE_A, "i", value)
-        return int(self.peek(a.ENTITY.GAUGE_A, "i")[0])
+            self.poke(addresses.ENTITY.GAUGE_A, "i", value)
+        return int(self.peek(addresses.ENTITY.GAUGE_A, "i")[0])
 
     def charge(
         self,
@@ -390,7 +397,7 @@ class Game:
         """mhfu_em_charge with these settings (an up gains 100 at any HP unless told); what it
         returned."""
         ups = {0: (100, 100, 100, 100)} if ups is None else ups
-        struct_layout = a.CHARGE_CFG
+        struct_layout = addresses.CHARGE_CFG
         buffer = ctypes.create_string_buffer(int(struct_layout.size or 0))
         struct.pack_into("<BBB", buffer, struct_layout.TRANSFORM, transform, len(ups), len(pairs))
         struct.pack_into(
@@ -412,7 +419,7 @@ class Game:
         return int(self.lib.mhfu_em_host_query(ent, arg))
 
     def set_health(self, health: int) -> None:
-        self.poke(a.ENTITY.HP, "H", health)
+        self.poke(addresses.ENTITY.HP, "H", health)
 
     def until(self, done: Callable[[], bool], limit: int = 60) -> int:
         """AI frames until done(); asserts it comes."""
@@ -696,7 +703,7 @@ def test_a_script_enter_of_a_combo_plays_both(game: Game) -> None:
     assert game.lib.mhfu_em_combo(COMBO, 0, 1)
     game.lib.mhfu_host_enter(ENT, *HUB, 1)
     assert game.lib.mhfu_em_play(ENT, COMBO, 1)
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 0)
+    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 0)
     game.calls()
     seen = []
     for _ in range(4 + 2 * int(CLIP_END / SPEED)):
@@ -709,9 +716,9 @@ def file_play(game: Game, ident: int) -> None:
     """What the slot-32 stub stores for an enter of `ident`, whether anything is there or not."""
     base = int(game.lib.mhfu_em_moves())
     for off, value in (
-        (a.EM_MOVES.REQ_SLOT, ident),
-        (a.EM_MOVES.REQ_FORCE, 1),
-        (a.EM_MOVES.REQ_ENT, ENT),
+        (addresses.EM_MOVES.REQ_SLOT, ident),
+        (addresses.EM_MOVES.REQ_FORCE, 1),
+        (addresses.EM_MOVES.REQ_ENT, ENT),
     ):
         ctypes.memmove(base + int(off), struct.pack("<I", value), 4)
 
@@ -829,13 +836,15 @@ def test_receding_and_cooldown(game: Game) -> None:
 
 def yaws(game: Game, frames: int) -> list[tuple[float, int]]:
     """(the move player's clip cursor, YAW change) of each of `frames` AI frames."""
-    base = int(game.lib.mhfu_move_state()) + a.MOVE_STATE.STEER
+    base = int(game.lib.mhfu_move_state()) + addresses.MOVE_STATE.STEER
     out = []
     for _ in range(frames):
-        before = int(game.peek(a.ENTITY.YAW, "H")[0])
+        before = int(game.peek(addresses.ENTITY.YAW, "H")[0])
         game.frame()
-        (cursor,) = struct.unpack_from("<f", ctypes.string_at(base + a.STEER_STATE.CURSOR, 4))
-        out.append((cursor, int(game.peek(a.ENTITY.YAW, "H")[0]) - before))
+        (cursor,) = struct.unpack_from(
+            "<f", ctypes.string_at(base + addresses.STEER_STATE.CURSOR, 4)
+        )
+        out.append((cursor, int(game.peek(addresses.ENTITY.YAW, "H")[0]) - before))
     return out
 
 
@@ -846,7 +855,7 @@ def test_an_own_moves_hunter_turn_keeps_to_its_steer_window(
     """The registry carries the window to the move player: it turns toward the hunter, 64 a frame,
     only on the frames whose clip cursor is in [from, to); no window turns on all of them."""
     struct.pack_into(
-        "<fff", game.hunter, a.ENTITY.POSITION, 500.0, 0.0, 0.0
+        "<fff", game.hunter, addresses.ENTITY.POSITION, 500.0, 0.0, 0.0
     )  # the steer reads this
     assert game.own(0, 46, turn=1, window=window) and game.lib.mhfu_em_play(ENT, 0, 1)
     seen = [
@@ -864,8 +873,8 @@ TARGET = BASE + 0x2000  # a second entity in em_host.cpp's memory: what the mons
 
 def aim_at(game: Game, x: float, z: float) -> None:
     """ENTITY.TARGET points at an entity standing at (x, z)."""
-    struct.pack_into("<fff", game.mem, TARGET - BASE + a.ENTITY.POSITION, x, 0.0, z)
-    game.poke(a.ENTITY.TARGET, "I", TARGET)
+    struct.pack_into("<fff", game.mem, TARGET - BASE + addresses.ENTITY.POSITION, x, 0.0, z)
+    game.poke(addresses.ENTITY.TARGET, "I", TARGET)
 
 
 def test_the_distance_is_measured_to_the_target(game: Game) -> None:
@@ -875,7 +884,7 @@ def test_the_distance_is_measured_to_the_target(game: Game) -> None:
     assert game.status().dist == pytest.approx(300.0)
     game.rule(0, from_mask=1 << 1, dist_lo=250.0, dist_hi=350.0, to_main=3, to_sub=6)
     assert game.run_frame() == [(3, 6)]
-    game.poke(a.ENTITY.TARGET, "I", 0)  # without one it is the hunter's
+    game.poke(addresses.ENTITY.TARGET, "I", 0)  # without one it is the hunter's
     game.frame()
     assert game.status().dist == pytest.approx(500.0)
     game.rule(0, from_mask=1 << 1, dist_lo=250.0, dist_hi=350.0, to_main=3, to_sub=6)
@@ -889,13 +898,13 @@ def test_the_side_is_the_targets(game: Game) -> None:
     aim_at(game, 0.0, 500.0)
     game.rule(0, from_mask=1 << 1, to_main=3, to_sub=6, conds=[cond("side", 1)])
     assert game.run_frame() == [(3, 6)]
-    game.poke(a.ENTITY.TARGET, "I", 0)
+    game.poke(addresses.ENTITY.TARGET, "I", 0)
     game.rule(0, from_mask=1 << 1, to_main=3, to_sub=6, conds=[cond("side", 1)])
     assert game.run_frame() == []
 
 
 def test_keys_have_room(game: Game) -> None:
-    cap = a.EM_MOVES.KEYS.count
+    cap = addresses.EM_MOVES.KEYS.count
     for slot, start in enumerate(range(0, cap, 256)):
         assert game.own(slot, 46, keys=[slot] * min(256, cap - start))
     full = slot + 1
@@ -906,7 +915,7 @@ def test_keys_have_room(game: Game) -> None:
 
 
 def test_turns_have_room(game: Game) -> None:
-    cap, most = a.EM_MOVES.TURNS.count, a.STEER_SPEC.TURNS.count
+    cap, most = addresses.EM_MOVES.TURNS.count, addresses.STEER_SPEC.TURNS.count
     for slot, start in enumerate(range(0, cap, most)):
         assert game.own(slot, 46, turns=[slot + 1] * min(most, cap - start))
     full = slot + 1
@@ -919,7 +928,9 @@ def test_turns_have_room(game: Game) -> None:
 
 def base_of(game: Game) -> int:
     """The move player's own yaw, the base a code turn moves."""
-    address = int(game.lib.mhfu_move_state()) + a.MOVE_STATE.STEER + a.STEER_STATE.BASE
+    address = (
+        int(game.lib.mhfu_move_state()) + addresses.MOVE_STATE.STEER + addresses.STEER_STATE.BASE
+    )
     return int(struct.unpack("<H", ctypes.string_at(address, 2))[0])
 
 
@@ -931,7 +942,7 @@ def test_the_registry_hands_a_slots_code_turn_to_the_move_player(game: Game) -> 
     assert [game.slot(index, "TURN_AT", "H") for index in range(4)] == [0, 3, 0, 0]
     assert [game.slot(index, "TURN_COUNT", "H") for index in range(4)] == [3, 3, 3, 0]
     for slot, want in ((0, 2000), (1, 0x4000), (2, 2000), (3, 0)):
-        game.poke(a.ENTITY.YAW, "H", 0)
+        game.poke(addresses.ENTITY.YAW, "H", 0)
         assert game.lib.mhfu_em_play(ENT, slot, 1)
         game.frames(2 + int(CLIP_END / SPEED) + 2)
         assert base_of(game) == want
@@ -944,11 +955,11 @@ def test_the_registry_carries_aim_out_through_a_chain(game: Game) -> None:
     game.own(1, 53)
     assert game.lib.mhfu_em_play(ENT, 0, 1)
     game.frames(2 + int(CLIP_END / SPEED) + 1)
-    status = int(game.lib.mhfu_move_state()) + a.MOVE_STATE.STEER
+    status = int(game.lib.mhfu_move_state()) + addresses.MOVE_STATE.STEER
     total, frames = struct.unpack(
         "<hH",
-        ctypes.string_at(status + a.STEER_STATE.OUT_TOTAL, 2)
-        + ctypes.string_at(status + a.STEER_STATE.OUT_FRAMES, 2),
+        ctypes.string_at(status + addresses.STEER_STATE.OUT_TOTAL, 2)
+        + ctypes.string_at(status + addresses.STEER_STATE.OUT_FRAMES, 2),
     )
     assert (total, frames) == (0x4000, 5) and base_of(game) < 0x4000
     game.frames(6)
@@ -957,11 +968,11 @@ def test_the_registry_carries_aim_out_through_a_chain(game: Game) -> None:
 
 def played_to_the_end(game: Game, slot: int) -> tuple[float, float]:
     """Where the monster stands after own move `slot` ran its clip out, from the origin."""
-    game.poke(a.ENTITY.POSITION, "fff", 0.0, 0.0, 0.0)
-    game.poke(a.ENTITY.SIZE_SCALE, "f", 1.0)
+    game.poke(addresses.ENTITY.POSITION, "fff", 0.0, 0.0, 0.0)
+    game.poke(addresses.ENTITY.SIZE_SCALE, "f", 1.0)
     assert game.lib.mhfu_em_play(ENT, slot, 1)
     game.frames(2 + int(CLIP_END / SPEED) + 2)
-    x, _, z = game.peek(a.ENTITY.POSITION, "fff")
+    x, _, z = game.peek(addresses.ENTITY.POSITION, "fff")
     return x, z
 
 
@@ -969,7 +980,7 @@ def test_the_registry_hands_a_slots_travel_and_lunge_to_the_move_player(game: Ga
     """Each slot plays its own samples out of the shared pool, and the lunge only the slot that
     has one: the sizes and offsets come from the table both sides read."""
     game.hunter_at(0.0, 0.0)
-    struct.pack_into("<fff", game.hunter, a.ENTITY.POSITION, 0.0, 0.0, 800.0)
+    struct.pack_into("<fff", game.hunter, addresses.ENTITY.POSITION, 0.0, 0.0, 800.0)
     lunge = (0, 10, 400.0, 1000.0, 0.0, 500.0)
     other = (0, 10, 400.0, 1000.0, 0.0, 600.0)
     assert game.own(0, 46, samples=steering.samples([(0, 0), (5, 20)]))
@@ -984,7 +995,7 @@ def test_the_registry_hands_a_slots_travel_and_lunge_to_the_move_player(game: Ga
 
 
 def test_samples_have_room(game: Game) -> None:
-    cap, most = a.EM_MOVES.SAMPLES.count, a.STEER_SPEC.SAMPLES.count
+    cap, most = addresses.EM_MOVES.SAMPLES.count, addresses.STEER_SPEC.SAMPLES.count
     for slot, start in enumerate(range(0, cap, most)):
         assert game.own(
             slot, 46, samples=[(slot, index) for index in range(min(most, cap - start))]
@@ -1001,15 +1012,21 @@ def test_lunges_have_room_and_a_rewrite_adds_only_what_is_new(game: Game) -> Non
     def lunge(index: int) -> tuple[int, int, float, float, float, float]:
         return 0, 10, 400.0 + index, 1000.0, 0.0, 500.0
 
-    for slot in range(a.EM_LUNGES):
+    for slot in range(addresses.EM_LUNGES):
         assert game.own(slot, 46, lunge=lunge(slot))
-    assert not game.own(a.EM_LUNGES, 46, lunge=lunge(99)) and game.moves("LUNGE_TOP") == a.EM_LUNGES
-    assert game.own(a.EM_LUNGES, 46, lunge=lunge(5)) and game.slot(a.EM_LUNGES, "LUNGE_AT") == 5
+    assert (
+        not game.own(addresses.EM_LUNGES, 46, lunge=lunge(99))
+        and game.moves("LUNGE_TOP") == addresses.EM_LUNGES
+    )
+    assert (
+        game.own(addresses.EM_LUNGES, 46, lunge=lunge(5))
+        and game.slot(addresses.EM_LUNGES, "LUNGE_AT") == 5
+    )
     assert game.own(3, 46, lunge=lunge(3)) and game.slot(3, "LUNGE_AT") == 3  # again: nothing new
     assert not game.own(3, 46, lunge=(0, 20, 1.0, 2.0, 3.0, 4.0))  # a changed one is new
     assert game.own(3, 46) and game.slot(3, "LUNGE_AT") == NO_VALUE
     game.lib.mhfu_em_moves_clear()
-    assert game.moves("LUNGE_TOP") == 0 and game.own(a.EM_LUNGES, 46, lunge=lunge(0))
+    assert game.moves("LUNGE_TOP") == 0 and game.own(addresses.EM_LUNGES, 46, lunge=lunge(0))
 
 
 def test_the_registry_places_runs_where_pools_does(game: Game) -> None:
@@ -1140,7 +1157,7 @@ def test_a_rule_on_an_event_fires_in_the_frame_it_is_seen(game: Game) -> None:
     game.own(0, 46)
     game.rule(0, on=NOTICED, play_move=1, force=1)
     game.frame()
-    game.poke(a.ENTITY.AWARE, "B", 1)  # the notice, in the host step
+    game.poke(addresses.ENTITY.AWARE, "B", 1)  # the notice, in the host step
     game.frame()
     assert game.entered() == [(0, 2)] and game.lib.mhfu_em_playing() == 0
     game.frames(3)
@@ -1151,7 +1168,7 @@ def test_a_move_on_the_notice_waits_unless_forced(game: Game) -> None:
     game.own(0, 46, force=1)  # a slot's own FORCE is not the call's
     game.rule(0, on=NOTICED, play_move=1)
     game.frame()
-    game.poke(a.ENTITY.AWARE, "B", 1)
+    game.poke(addresses.ENTITY.AWARE, "B", 1)
     game.frames(3)
     assert game.entered() == [] and game.move("WAITED") == 3
 
@@ -1159,7 +1176,7 @@ def test_a_move_on_the_notice_waits_unless_forced(game: Game) -> None:
 def test_play_asked_forced(game: Game) -> None:
     game.own(0, 46, after=1)
     game.own(1, 53)
-    game.poke(a.ENTITY.AWARE, "B", 1)
+    game.poke(addresses.ENTITY.AWARE, "B", 1)
     game.lib.mhfu_em_play(ENT, 0, 0)
     game.frames(2)
     assert game.entered() == []
@@ -1173,8 +1190,8 @@ def test_an_event_rule_keeps_its_gates(game: Game) -> None:
     game.rule(0, on=NOTICED, from_mask=1 << 3, to_main=3, to_sub=6)
     game.rule(1, on=TAIL, dist_hi=100.0, to_main=3, to_sub=7)
     game.frame()
-    game.poke(a.ENTITY.AWARE, "B", 1)
-    game.poke(a.ENTITY.SEVERED, "B", 1)
+    game.poke(addresses.ENTITY.AWARE, "B", 1)
+    game.poke(addresses.ENTITY.SEVERED, "B", 1)
     game.frames(2)
     assert game.entered() == []  # not in main 3, the hunter too far
 
@@ -1182,12 +1199,12 @@ def test_an_event_rule_keeps_its_gates(game: Game) -> None:
 def test_a_break_of_its_part_only(game: Game) -> None:
     game.rule(0, on=BROKEN, part=2, to_main=3, to_sub=6)
     game.frame()
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b001)
-    game.poke(a.ENTITY.BROKEN, "H", 1)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0b001)
+    game.poke(addresses.ENTITY.BROKEN, "H", 1)
     game.frame()
     assert game.entered() == []
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b100)
-    game.poke(a.ENTITY.BROKEN, "H", 3)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0b100)
+    game.poke(addresses.ENTITY.BROKEN, "H", 3)
     game.frame()
     assert game.entered() == [(3, 6)]
 
@@ -1275,7 +1292,7 @@ def test_clear_hands_the_flinch_back(game: Game) -> None:
 
 
 def test_every_rule_slot_holds_one(game: Game) -> None:
-    rule_count = a.EM_CFG.RULES.count or 0
+    rule_count = addresses.EM_CFG.RULES.count or 0
     assert rule_count >= 8
     for index in range(rule_count):
         game.rule(index, from_mask=1 << 6, to_main=3, to_sub=index)
@@ -1291,7 +1308,7 @@ def test_a_flinch_that_breaks_plays_the_break_rule(game: Game) -> None:
     game.rule(0, on=FLINCH, part=0, play_move=1)
     game.rule(1, on=BROKEN, play_move=2, count=1)
     game.frame()
-    game.poke(a.ENTITY.BROKEN, "H", 2)
+    game.poke(addresses.ENTITY.BROKEN, "H", 2)
     game.flinch(0b001)
     game.frame()
     assert ("X", ENT, 61, 0, 0) in game.calls() and game.lib.mhfu_em_playing() == 1
@@ -1306,28 +1323,28 @@ def test_a_flinch_that_breaks_plays_the_break_rule(game: Game) -> None:
 
 def tailed(game: Game, meshes: int = 7) -> None:
     """The monster's joints, its model's mesh count and the wrapped species' vtable."""
-    game.poke(a.ENTITY.VTABLE, "I", int(a.TIGREX_VTABLE))
-    game.poke(a.ENTITY.JOINTS, "I", JOINTS)
-    game.poke(a.ENTITY.JOINT_COUNT, "H", 12)
-    game.poke(a.ENTITY.PMO, "I", PMO)
-    struct.pack_into("<H", game.mem, PMO - BASE + a.PMO.MESH_COUNT, meshes)
-    game.lib.mhfu_em_host_latch(int(a.TIGREX_VTABLE))
+    game.poke(addresses.ENTITY.VTABLE, "I", int(addresses.TIGREX_VTABLE))
+    game.poke(addresses.ENTITY.JOINTS, "I", JOINTS)
+    game.poke(addresses.ENTITY.JOINT_COUNT, "H", 12)
+    game.poke(addresses.ENTITY.PMO, "I", PMO)
+    struct.pack_into("<H", game.mem, PMO - BASE + addresses.PMO.MESH_COUNT, meshes)
+    game.lib.mhfu_em_host_latch(int(addresses.TIGREX_VTABLE))
 
 
 def cut(game: Game, meshes: int = 7) -> None:
     tailed(game, meshes)
     game.pair = (4, 4)
-    game.poke(a.ENTITY.SEVERED, "B", 1)
+    game.poke(addresses.ENTITY.SEVERED, "B", 1)
 
 
 def drop(game: Game) -> None:
-    game.poke(a.ENTITY.FLAGS, "I", 0x4000)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x4000)
     game.pair = (4, 15)
 
 
 def _pose_at(joint: int) -> int:
-    assert a.JOINT.size
-    return JOINTS - BASE + joint * a.JOINT.size + a.JOINT.POSE
+    assert addresses.JOINT.size
+    return JOINTS - BASE + joint * addresses.JOINT.size + addresses.JOINT.POSE
 
 
 def pose(game: Game, joint: int) -> tuple[float, ...]:
@@ -1367,10 +1384,10 @@ def test_tip_skips_other_vtables_and_joints(game: Game) -> None:
     tailed(game)
     tip(game, [(5, 3), (12, 3), (6, 12)])  # JOINT_COUNT is 12
     set_pose(game, 3, 30.0)
-    game.poke(a.ENTITY.VTABLE, "I", int(a.GIADROME_VTABLE))
+    game.poke(addresses.ENTITY.VTABLE, "I", int(addresses.GIADROME_VTABLE))
     game.lib.mhfu_em_host_brain(ENT)
     assert pose(game, 5) == (0.0,) * 16
-    game.poke(a.ENTITY.VTABLE, "I", int(a.TIGREX_VTABLE))
+    game.poke(addresses.ENTITY.VTABLE, "I", int(addresses.TIGREX_VTABLE))
     game.lib.mhfu_em_host_brain(ENT)
     assert pose(game, 5) == pose(game, 3) and pose(game, 6) == (0.0,) * 16
 
@@ -1437,13 +1454,13 @@ def test_a_one_mesh_model_leaves_the_cut_as_before(game: Game) -> None:
 # --- conditions, effects, signals and the board
 
 PLAY = {"from_mask": 1 << 1, "to_main": 3, "to_sub": 6}  # from the fixture's pair, enter (3, 6)
-VARS = a.EM_BOARD.VARS.count or 0
-SIGNALS = a.EM_BOARD.SIGNALS.count or 0
+VARS = addresses.EM_BOARD.VARS.count or 0
+SIGNALS = addresses.EM_BOARD.SIGNALS.count or 0
 
 
 def set_health(game: Game, now: int, full: int = 1000) -> None:
-    game.poke(a.ENTITY.MAX_HP, "H", full)
-    game.poke(a.ENTITY.HP, "H", now)
+    game.poke(addresses.ENTITY.MAX_HP, "H", full)
+    game.poke(addresses.ENTITY.HP, "H", now)
 
 
 def test_hp_conditions(game: Game) -> None:
@@ -1465,18 +1482,18 @@ def test_broken_conditions_follow_the_latch(game: Game) -> None:
     game.rule(0, **PLAY, conds=[cond("broken", 2)])
     game.rule(1, **PLAY | {"to_sub": 7}, conds=[cond("not_broken", 2)])
     assert game.run_frame() == [(3, 7)]
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b100)
-    game.poke(a.ENTITY.BROKEN, "H", 1)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0b100)
+    game.poke(addresses.ENTITY.BROKEN, "H", 1)
     game.pair = (3, 7)
     game.frame()  # part 2 broke
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0)
     assert game.board("BROKEN") == 0b100
     assert game.run_frame() == [(3, 6)]  # it stays latched after the flinch
 
 
 def test_a_break_without_a_flinching_part_latches_nothing(game: Game) -> None:
     game.frame()
-    game.poke(a.ENTITY.BROKEN, "H", 1)
+    game.poke(addresses.ENTITY.BROKEN, "H", 1)
     game.frame()
     assert game.board("BROKEN") == 0
 
@@ -1485,7 +1502,7 @@ def test_enraged_and_calm(game: Game) -> None:
     game.rule(0, **PLAY, conds=[cond("enraged")])
     game.rule(1, **PLAY | {"to_sub": 7}, conds=[cond("calm")])
     assert game.run_frame() == [(3, 7)]
-    game.poke(a.ENTITY.FLAGS, "I", 0x20 | 0x8000)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x20 | 0x8000)
     assert game.run_frame() == [(3, 6)]
 
 
@@ -1497,7 +1514,7 @@ def face(game: Game, yaw: float, forward: float = 1.0, left: float = 1.0) -> Non
     rows[0], rows[2] = left * math.cos(angle), -left * math.sin(angle)
     rows[5] = 1.0
     rows[8], rows[10] = forward * math.sin(angle), forward * math.cos(angle)
-    game.poke(a.ENTITY.ROTATION, "12f", *rows)
+    game.poke(addresses.ENTITY.ROTATION, "12f", *rows)
 
 
 SIDES = {"front": 1, "left": 2, "right": 4, "behind": 8}
@@ -1719,7 +1736,7 @@ def test_a_no_play_rule_counts_while_a_request_takes_the_frame(game: Game) -> No
     game.rule(0, on=NOTICED, no_play=True, effects=[effect("var_add", 0, 1)])
     game.frame()
     game.lib.mhfu_em_request(3, 6, 1)
-    game.poke(a.ENTITY.AWARE, "B", 1)
+    game.poke(addresses.ENTITY.AWARE, "B", 1)
     game.frame()
     assert (3, 6) in game.entered() and game.var(0) == 1
 
@@ -1752,10 +1769,10 @@ def test_a_playing_rule_does_not_starve_the_rules_that_count(game: Game) -> None
     and the counter on combat_entered below it in the slots still counts."""
     game.rule(0, on=NOTICED, **{"to_main": 3, "to_sub": 6})
     game.rule(1, on=ENTERED, no_play=True, effects=[effect("var_set", 0, 1)])
-    game.poke(a.ENTITY.FLAGS, "I", 0x8)  # the eye's own condition
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x8)  # the eye's own condition
     game.frame()
-    game.poke(a.ENTITY.AWARE, "B", 1)
-    game.poke(a.ENTITY.COMBAT_MODE, "B", 1)
+    game.poke(addresses.ENTITY.AWARE, "B", 1)
+    game.poke(addresses.ENTITY.COMBAT_MODE, "B", 1)
     game.frame()
     assert (3, 6) in game.entered() and game.var(0) == 1
 
@@ -1764,8 +1781,8 @@ def test_a_break_that_flinches_is_counted_whatever_plays(game: Game) -> None:
     game.rule(0, on=BROKEN, to_main=3, to_sub=6)
     game.rule(1, on=FLINCH, no_play=True, effects=[effect("var_add", 0, 1)])
     game.frame()
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b001)
-    game.poke(a.ENTITY.BROKEN, "H", 1)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0b001)
+    game.poke(addresses.ENTITY.BROKEN, "H", 1)
     game.frame()
     assert (3, 6) in game.entered() and game.var(0) == 1
 
@@ -1844,10 +1861,10 @@ def test_the_board_belongs_to_one_monster(game: Game) -> None:
     game.frame()
     assert game.var(3) == 7 and game.board("ENTITY", "I") == ENT  # its spawn started the board
     game.lib.mhfu_em_signal(5)
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 1)
-    game.poke(a.ENTITY.BROKEN, "H", 1)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 1)
+    game.poke(addresses.ENTITY.BROKEN, "H", 1)
     game.frame()
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0)
     assert game.var(3) == 7 and game.board("BROKEN") == 1
     game.lib.mhfu_em_signal(5)
     game.lib.mhfu_em_host_frame(ENT2)  # a second monster of the species shares it
@@ -1879,8 +1896,8 @@ def test_the_quest_clears_the_board_and_reseeds_the_roll(game: Game) -> None:
 def test_the_status_carries_the_board(game: Game) -> None:
     game.frame()
     game.var(2, -5)
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 0b10)
-    game.poke(a.ENTITY.BROKEN, "H", 1)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 0b10)
+    game.poke(addresses.ENTITY.BROKEN, "H", 1)
     game.frame()
     status = game.status()
     assert (status.vars[2], status.broken) == (-5, 0b10)
@@ -1899,18 +1916,18 @@ def test_enraged_and_calmed_reach_their_rules(game: Game) -> None:
     game.rule(0, on=ENRAGED, to_main=3, to_sub=6)
     game.rule(1, on=CALMED, to_main=3, to_sub=7)
     game.frame()
-    game.poke(a.ENTITY.FLAGS, "I", 0x20)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x20)
     game.frame()
     assert game.entered() == [(3, 6)]
     game.frame()
     assert game.entered() == []  # an edge, not a level
-    game.poke(a.ENTITY.FLAGS, "I", 0)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0)
     game.frame()
     assert game.entered() == [(3, 7)]
 
 
 def test_a_monster_first_seen_enraged_raises_nothing(game: Game) -> None:
-    game.poke(a.ENTITY.FLAGS, "I", 0x20)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x20)
     game.rule(0, on=ENRAGED, to_main=3, to_sub=6)
     game.frames(2)
     assert game.entered() == []
@@ -1952,27 +1969,27 @@ ENRAGED_FLAG, START_FLAG = 0x20, 0x400
 
 
 def flags(game: Game) -> int:
-    return int(game.peek(a.ENTITY.FLAGS, "I")[0])
+    return int(game.peek(addresses.ENTITY.FLAGS, "I")[0])
 
 
 def timer(game: Game) -> int:
-    return int(game.peek(a.ENTITY.RAGE_TIMER, "h")[0])
+    return int(game.peek(addresses.ENTITY.RAGE_TIMER, "h")[0])
 
 
 def threshold(game: Game) -> int:
-    return int(game.peek(a.ENTITY.ANGER_THRESHOLD, "h")[0])
+    return int(game.peek(addresses.ENTITY.ANGER_THRESHOLD, "h")[0])
 
 
 def test_the_enrage_effect_sets_the_start_pending(game: Game) -> None:
     game.rule(0, **PLAY, no_play=True, count=1, effects=[effect("enrage")])
-    game.poke(a.ENTITY.FLAGS, "I", 0x8000)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x8000)
     game.frame()
     assert flags(game) == 0x8000 | START_FLAG
 
 
 def test_the_enrage_effect_never_sets_it_while_enraged(game: Game) -> None:
     game.rule(0, **PLAY, no_play=True, effects=[effect("enrage", 99)])
-    game.poke(a.ENTITY.FLAGS, "I", 0x8000 | ENRAGED_FLAG)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x8000 | ENRAGED_FLAG)
     game.frames(3)
     assert flags(game) == 0x8000 | ENRAGED_FLAG
     assert game.status().rule_fired[0] == 3  # a counter-free effect takes any arg
@@ -1980,10 +1997,10 @@ def test_the_enrage_effect_never_sets_it_while_enraged(game: Game) -> None:
 
 def test_the_calm_effect_leaves_one_frame_of_rage(game: Game) -> None:
     game.rule(0, **PLAY, no_play=True, effects=[effect("calm")])
-    game.poke(a.ENTITY.RAGE_TIMER, "h", 2400)
+    game.poke(addresses.ENTITY.RAGE_TIMER, "h", 2400)
     game.frame()
     assert timer(game) == 2400  # not enraged: nothing to end
-    game.poke(a.ENTITY.FLAGS, "I", ENRAGED_FLAG)
+    game.poke(addresses.ENTITY.FLAGS, "I", ENRAGED_FLAG)
     game.frame()
     assert timer(game) == 1 and flags(game) == ENRAGED_FLAG  # the engine's own end clears the flag
 
@@ -2007,10 +2024,10 @@ def test_lua_queues_the_rage_for_the_brain(game: Game) -> None:
     assert flags(game) == 0  # the caller's thread writes nothing
     game.frame()
     assert flags(game) == START_FLAG and game.board("RAGE") == 0
-    game.poke(a.ENTITY.FLAGS, "I", 0)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0)
     game.frame()
     assert flags(game) == 0  # asked once
-    game.poke(a.ENTITY.FLAGS, "I", ENRAGED_FLAG)
+    game.poke(addresses.ENTITY.FLAGS, "I", ENRAGED_FLAG)
     assert game.lib.mhfu_em_rage(0) == 1
     game.frame()
     assert timer(game) == 1
@@ -2029,7 +2046,7 @@ def test_the_cut_holds_a_rage_request(game: Game) -> None:
     game.frames(3)
     assert not flags(game) & START_FLAG
     drop(game)
-    game.poke(a.ENTITY.FLAGS, "I", 0x4000)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0x4000)
     game.frame()
     assert flags(game) & START_FLAG
 
@@ -2042,24 +2059,24 @@ def test_a_new_monster_drops_the_queued_rage(game: Game) -> None:
 
 
 def test_natural_rage_is_on_by_default(game: Game) -> None:
-    game.poke(a.ENTITY.ANGER_THRESHOLD, "h", 600)
+    game.poke(addresses.ENTITY.ANGER_THRESHOLD, "h", 600)
     game.frames(3)
     assert threshold(game) == 600 and game.status().natural_rage == 1
 
 
 def test_natural_rage_off_raises_the_threshold_once(game: Game) -> None:
-    game.poke(a.ENTITY.ANGER_THRESHOLD, "h", 600)
+    game.poke(addresses.ENTITY.ANGER_THRESHOLD, "h", 600)
     game.lib.mhfu_em_natural_rage(0)
     assert threshold(game) == 600  # the brain writes it, in its next frame
     game.frame()
     assert threshold(game) == 32767 and game.status().natural_rage == 0
-    game.poke(a.ENTITY.ANGER_THRESHOLD, "h", 500)
+    game.poke(addresses.ENTITY.ANGER_THRESHOLD, "h", 500)
     game.frames(3)
     assert threshold(game) == 500  # not maintained
 
 
 def test_natural_rage_on_restores_the_species_value(game: Game) -> None:
-    game.poke(a.ENTITY.ANGER_THRESHOLD, "h", 600)
+    game.poke(addresses.ENTITY.ANGER_THRESHOLD, "h", 600)
     game.lib.mhfu_em_natural_rage(0)
     game.frame()
     game.lib.mhfu_em_natural_rage(0)  # again: the saved value is the species', not ours
@@ -2075,10 +2092,13 @@ def test_natural_rage_on_restores_the_species_value(game: Game) -> None:
 def test_natural_rage_off_reaches_each_new_monster(game: Game) -> None:
     game.lib.mhfu_em_natural_rage(0)
     game.frame()
-    struct.pack_into("<h", game.mem, ENT2 - BASE + a.ENTITY.ANGER_THRESHOLD, 800)
+    struct.pack_into("<h", game.mem, ENT2 - BASE + addresses.ENTITY.ANGER_THRESHOLD, 800)
     game.lib.mhfu_em_host_spawn(ENT2)
     game.lib.mhfu_em_host_frame(ENT2)
-    read = lambda: struct.unpack_from("<h", game.mem, ENT2 - BASE + a.ENTITY.ANGER_THRESHOLD)[0]  # noqa: E731
+
+    def read() -> int:
+        return struct.unpack_from("<h", game.mem, ENT2 - BASE + addresses.ENTITY.ANGER_THRESHOLD)[0]
+
     assert read() == 32767
     game.lib.mhfu_em_natural_rage(1)
     game.lib.mhfu_em_host_frame(ENT2)
@@ -2086,7 +2106,7 @@ def test_natural_rage_off_reaches_each_new_monster(game: Game) -> None:
 
 
 def test_clear_sets_natural_rage_back_on(game: Game) -> None:
-    game.poke(a.ENTITY.ANGER_THRESHOLD, "h", 600)
+    game.poke(addresses.ENTITY.ANGER_THRESHOLD, "h", 600)
     game.lib.mhfu_em_natural_rage(0)
     game.frame()
     game.lib.mhfu_em_clear()
@@ -2126,9 +2146,11 @@ def test_the_gate_keeps_the_species_own_refusals(game: Game) -> None:
 def test_the_gate_passes_other_species_through(game: Game) -> None:
     tailed(game)
     game.lib.mhfu_em_sever_gate(50)
-    struct.pack_into("<I", game.mem, ENT2 - BASE + a.ENTITY.VTABLE, int(a.GIADROME_VTABLE))
-    struct.pack_into("<HH", game.mem, ENT2 - BASE + a.ENTITY.MAX_HP, 1000, 0)
-    struct.pack_into("<H", game.mem, ENT2 - BASE + a.ENTITY.HP, 1000)
+    struct.pack_into(
+        "<I", game.mem, ENT2 - BASE + addresses.ENTITY.VTABLE, int(addresses.GIADROME_VTABLE)
+    )
+    struct.pack_into("<HH", game.mem, ENT2 - BASE + addresses.ENTITY.MAX_HP, 1000, 0)
+    struct.pack_into("<H", game.mem, ENT2 - BASE + addresses.ENTITY.HP, 1000)
     assert gate(game, ENT2) == 1 and gate_asked(game) == 1
     assert game.status().gate_refused == 0
 
@@ -2168,7 +2190,13 @@ def test_clear_lifts_the_gate(game: Game) -> None:
 
 
 def flinch_part(game: Game, part: int, count: int) -> None:
-    game.poke(a.ENTITY.FLINCH_PARTS + part * a.FLINCH_PART.size + a.FLINCH_PART.COUNT, "B", count)
+    game.poke(
+        addresses.ENTITY.FLINCH_PARTS
+        + part * addresses.FLINCH_PART.size
+        + addresses.FLINCH_PART.COUNT,
+        "B",
+        count,
+    )
 
 
 def test_the_second_foreleg_break_reaches_its_rule(game: Game) -> None:
@@ -2176,18 +2204,18 @@ def test_the_second_foreleg_break_reaches_its_rule(game: Game) -> None:
     the second, and only the part that reached its count counts as broken."""
     game.lib.host_break_row(0, 0x4B, 4, 1, 1)
     game.lib.host_break_row(1, 0x4B, 6, 1, 1)
-    game.poke(a.ENTITY.SPECIES, "B", 0x4B)
+    game.poke(addresses.ENTITY.SPECIES, "B", 0x4B)
     game.rule(0, on=BROKEN, part=4, to_main=3, to_sub=6)
     game.rule(1, on=BROKEN, part=6, to_main=3, to_sub=7)
     game.frame()
     flinch_part(game, 4, 1)
-    game.poke(a.ENTITY.FLINCH_MASK, "B", 1 << 4)
-    game.poke(a.ENTITY.BROKEN, "H", 0b10)
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", 1 << 4)
+    game.poke(addresses.ENTITY.BROKEN, "H", 0b10)
     game.frame()
     assert game.entered() == [(3, 6)] and game.board("BROKEN") == 1 << 4
     flinch_part(game, 4, 2)
     flinch_part(game, 6, 1)
-    game.poke(a.ENTITY.FLINCH_MASK, "B", (1 << 4) | (1 << 6))
+    game.poke(addresses.ENTITY.FLINCH_MASK, "B", (1 << 4) | (1 << 6))
     game.frame()
     assert game.entered() == [(3, 7)] and game.board("BROKEN") == (1 << 4) | (1 << 6)
 
@@ -2196,7 +2224,7 @@ TIGREX_ID, POPO_ID = 0x4B, 0x46
 
 
 def latches(game: Game, species: int) -> int:
-    game.poke(a.ENTITY.SPECIES, "B", species)
+    game.poke(addresses.ENTITY.SPECIES, "B", species)
     return int(game.lib.mhfu_em_host_latches(ENT))
 
 
@@ -2249,9 +2277,9 @@ def script_frame(game: Game) -> list[tuple[str, int, int, int, int]]:
     """An AI frame with the engine's SCRIPT_TICK after the host step: a set wake runs the script,
     which enters SCRIPT_PAIR (mode 1) and has its wake cleared after the run. Returns the calls."""
     game.frame()
-    if game.peek(a.ENTITY.SCRIPT_WAKE, "B")[0]:
+    if game.peek(addresses.ENTITY.SCRIPT_WAKE, "B")[0]:
         game.lib.mhfu_host_enter(ENT, *SCRIPT_PAIR, 1)
-        game.poke(a.ENTITY.SCRIPT_WAKE, "B", 0)
+        game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 0)
     return game.calls()
 
 
@@ -2260,14 +2288,14 @@ def script_enters(game: Game, slot: int) -> None:
     carrier in mode 1, the forced play filed, and the wake the hub raised cleared by SCRIPT_TICK."""
     game.lib.mhfu_host_enter(ENT, *HUB, 1)
     assert game.lib.mhfu_em_play(ENT, slot, 1)
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 0)
+    game.poke(addresses.ENTITY.SCRIPT_WAKE, "B", 0)
 
 
 def test_a_script_enter_plays_the_move_to_its_end(game: Game) -> None:
     """The play starts the AI frame after the enter, past the notice, and the script, woken by the
     hub twice, does not enter its pair until the carrier hands back."""
     game.own(2, 46)
-    game.poke(a.ENTITY.AWARE, "B", 1)  # the notice runs: an unforced move would wait
+    game.poke(addresses.ENTITY.AWARE, "B", 1)  # the notice runs: an unforced move would wait
     game.calls()
     script_enters(game, 2)
     assert game.calls() == [("E", ENT, *HUB, 1)]
@@ -2277,7 +2305,9 @@ def test_a_script_enter_plays_the_move_to_its_end(game: Game) -> None:
         seen += script_frame(game)
     assert game.move("END", "B") == CLIP and game.moves("PLAYS") == 1
     assert ("X", ENT, 46, 0, 0) in seen and ("E", ENT, *SCRIPT_PAIR, 1) not in seen
-    game.poke(a.ENTITY.SCRIPT_WAKE, "B", 1)  # the carrier hands back: the hub wakes the script
+    game.poke(
+        addresses.ENTITY.SCRIPT_WAKE, "B", 1
+    )  # the carrier hands back: the hub wakes the script
     assert script_frame(game) == [("E", ENT, *SCRIPT_PAIR, 1)]
 
 
@@ -2303,13 +2333,13 @@ def gauge_of(stamina: int, max: int = 1000) -> int:
     return LOW + 1 + (GAUGE_MAX - LOW - 1) * stamina // max
 
 
-def armed(game: Game, **kw: object) -> None:
+def armed(game: Game, **kwargs: object) -> None:
     """The helper armed on a monster at full HP with a full gauge A, and its first AI step taken."""
-    game.poke(a.ENTITY.GAUGE_A_MAX, "i", GAUGE_MAX)
+    game.poke(addresses.ENTITY.GAUGE_A_MAX, "i", GAUGE_MAX)
     game.gauge(GAUGE_MAX)
-    game.poke(a.ENTITY.HP, "H", 100)
-    game.poke(a.ENTITY.MAX_HP, "H", 100)
-    assert game.fatigue(**kw)  # type: ignore[arg-type]
+    game.poke(addresses.ENTITY.HP, "H", 100)
+    game.poke(addresses.ENTITY.MAX_HP, "H", 100)
+    assert game.fatigue(**kwargs)  # type: ignore[arg-type]
     game.frame()
 
 
@@ -2340,10 +2370,10 @@ def test_a_pair_entered_is_charged_once(game: Game) -> None:
 
 def test_costs_halve_at_low_hp(game: Game) -> None:
     armed(game, starts=(500, 500), low_hp=25, pairs=((2, 10, 20),))
-    game.poke(a.ENTITY.HP, "H", 26)
+    game.poke(addresses.ENTITY.HP, "H", 26)
     game.run_frame((2, 10))
     assert game.fat().stamina == 480
-    game.poke(a.ENTITY.HP, "H", 25)
+    game.poke(addresses.ENTITY.HP, "H", 25)
     game.run_frame((1, 3))
     game.run_frame((2, 10))
     assert game.fat().stamina == 470
@@ -2351,21 +2381,21 @@ def test_costs_halve_at_low_hp(game: Game) -> None:
 
 def test_nothing_is_charged_while_enraged(game: Game) -> None:
     armed(game, starts=(500, 500), pairs=((2, 10, 20), (2, 11, 600)))
-    game.poke(a.ENTITY.FLAGS, "I", ENRAGED_FLAG)
+    game.poke(addresses.ENTITY.FLAGS, "I", ENRAGED_FLAG)
     game.run_frame((2, 10))
     game.run_frame((2, 11))
     assert (game.fat().stamina, game.fat().charges, game.fat().tired) == (500, 0, 0)
-    game.poke(a.ENTITY.FLAGS, "I", 0)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0)
     game.run_frame((1, 3))
     game.run_frame((2, 11))  # a cost past the stamina: 0, and the spell begins
     assert (game.fat().stamina, game.fat().tired, game.fat().spells) == (0, 1, 1)
 
 
 def test_a_tired_spell_waits_for_the_rage_to_end(game: Game) -> None:
-    game.poke(a.ENTITY.FLAGS, "I", ENRAGED_FLAG)
+    game.poke(addresses.ENTITY.FLAGS, "I", ENRAGED_FLAG)
     armed(game, starts=(0, 0))
     assert game.fat().tired == 0 and game.gauge() > LOW
-    game.poke(a.ENTITY.FLAGS, "I", 0)
+    game.poke(addresses.ENTITY.FLAGS, "I", 0)
     game.frame()
     assert game.fat().tired == 1 and 1 <= game.gauge() <= LOW
 
@@ -2397,14 +2427,18 @@ def test_nothing_is_charged_in_a_tired_spell(game: Game) -> None:
 
 
 def test_calm_keeps_the_species_anger_off_while_tired(game: Game) -> None:
-    game.poke(a.ENTITY.ANGER_THRESHOLD, "h", 600)
+    game.poke(addresses.ENTITY.ANGER_THRESHOLD, "h", 600)
     armed(game, starts=(500, 500), calm=1, tired=3, pairs=((2, 10, 1000),))
     assert game.status().natural_rage == 1
     game.run_frame((2, 10))
     game.frame()  # the brain takes the threshold the frame after
-    assert game.status().natural_rage == 0 and game.peek(a.ENTITY.ANGER_THRESHOLD, "h") == (32767,)
+    assert game.status().natural_rage == 0 and game.peek(addresses.ENTITY.ANGER_THRESHOLD, "h") == (
+        32767,
+    )
     game.frames(3)
-    assert game.status().natural_rage == 1 and game.peek(a.ENTITY.ANGER_THRESHOLD, "h") == (600,)
+    assert game.status().natural_rage == 1 and game.peek(addresses.ENTITY.ANGER_THRESHOLD, "h") == (
+        600,
+    )
 
 
 def test_calm_leaves_a_setting_lua_made(game: Game) -> None:
@@ -2444,7 +2478,7 @@ def test_an_own_move_in_place_of_a_flinch_is_charged(game: Game) -> None:
 
 def test_an_own_move_at_low_hp_halves_and_a_free_slot_costs_nothing(game: Game) -> None:
     armed(game, starts=(500, 500), low_hp=50, own={0: 40})
-    game.poke(a.ENTITY.HP, "H", 50)
+    game.poke(addresses.ENTITY.HP, "H", 50)
     game.own(0, 46)
     game.own(1, 53)
     game.lib.mhfu_em_play(ENT, 0, 0)
@@ -2500,23 +2534,23 @@ def test_a_new_monster_starts_afresh(game: Game) -> None:
     game.lib.mhfu_em_host_spawn(ENT2)
     status = game.fat()
     assert (status.stamina, status.charges, status.armed) == (0, 0, 1)
-    struct.pack_into("<ii", game.mem, ENT2 - BASE + a.ENTITY.GAUGE_A, 0, 0)
-    struct.pack_into("<i", game.mem, ENT2 - BASE + a.ENTITY.GAUGE_A_MAX, GAUGE_MAX)
+    struct.pack_into("<ii", game.mem, ENT2 - BASE + addresses.ENTITY.GAUGE_A, 0, 0)
+    struct.pack_into("<i", game.mem, ENT2 - BASE + addresses.ENTITY.GAUGE_A_MAX, GAUGE_MAX)
     game.lib.mhfu_em_host_frame(ENT2)
     assert game.fat().stamina == 500
-    (written,) = struct.unpack_from("<i", game.mem, ENT2 - BASE + a.ENTITY.GAUGE_A)
+    (written,) = struct.unpack_from("<i", game.mem, ENT2 - BASE + addresses.ENTITY.GAUGE_A)
     assert written == gauge_of(500)
 
 
 def test_only_the_boards_monster_is_charged_and_shown(game: Game) -> None:
     armed(game, starts=(500, 500), pairs=((2, 10, 15),))
-    struct.pack_into("<i", game.mem, ENT2 - BASE + a.ENTITY.GAUGE_A_MAX, GAUGE_MAX)
-    struct.pack_into("BB", game.mem, ENT2 - BASE + a.ENTITY.MAIN_STATE, 1, 3)
+    struct.pack_into("<i", game.mem, ENT2 - BASE + addresses.ENTITY.GAUGE_A_MAX, GAUGE_MAX)
+    struct.pack_into("BB", game.mem, ENT2 - BASE + addresses.ENTITY.MAIN_STATE, 1, 3)
     game.lib.mhfu_em_host_frame(ENT2)
-    struct.pack_into("BB", game.mem, ENT2 - BASE + a.ENTITY.MAIN_STATE, 2, 10)
+    struct.pack_into("BB", game.mem, ENT2 - BASE + addresses.ENTITY.MAIN_STATE, 2, 10)
     game.lib.mhfu_em_host_frame(ENT2)
     assert (game.fat().stamina, game.fat().charges) == (500, 0)
-    assert struct.unpack_from("<i", game.mem, ENT2 - BASE + a.ENTITY.GAUGE_A) == (0,)
+    assert struct.unpack_from("<i", game.mem, ENT2 - BASE + addresses.ENTITY.GAUGE_A) == (0,)
 
 
 def test_a_gauge_the_engine_refilled_is_written_back(game: Game) -> None:
@@ -2527,7 +2561,7 @@ def test_a_gauge_the_engine_refilled_is_written_back(game: Game) -> None:
 
 
 def test_a_monster_without_gauge_a_is_left_alone(game: Game) -> None:
-    game.poke(a.ENTITY.GAUGE_A_MAX, "i", 0)
+    game.poke(addresses.ENTITY.GAUGE_A_MAX, "i", 0)
     game.gauge(0)
     assert game.fatigue(starts=(500, 500))
     game.frames(3)
@@ -2548,19 +2582,19 @@ def test_the_gauge_is_never_0_through_a_fight(game: Game) -> None:
 
 # --- charge
 
-CHARGED_Q, COOLDOWN_Q = int(a.CHARGE_QUERY_CHARGED), int(a.CHARGE_QUERY_COOLDOWN)
+CHARGED_Q, COOLDOWN_Q = int(addresses.CHARGE_QUERY_CHARGED), int(addresses.CHARGE_QUERY_COOLDOWN)
 UP_A, UP_B, XFORM = 0, 1, 2  # own-move slots: two charge-ups and the transform
 XFORM_ENTRY = 59
 
 
-def charge_armed(game: Game, **kw: object) -> None:
+def charge_armed(game: Game, **kwargs: object) -> None:
     """Three own moves, the helper armed on a monster at full HP, and its first AI step taken."""
     game.own(UP_A, 46)
     game.own(UP_B, 53)
     game.own(XFORM, XFORM_ENTRY)
-    game.poke(a.ENTITY.MAX_HP, "H", 100)
+    game.poke(addresses.ENTITY.MAX_HP, "H", 100)
     game.set_health(100)
-    assert game.charge(**kw)  # type: ignore[arg-type]
+    assert game.charge(**kwargs)  # type: ignore[arg-type]
     game.frame()
 
 
@@ -2570,9 +2604,9 @@ def start(game: Game, slot: int) -> None:
     game.frame()
 
 
-def charged(game: Game, **kw: object) -> None:
+def charged(game: Game, **kwargs: object) -> None:
     """Armed and charged: one charge-up that fills the gauge, then the transform."""
-    charge_armed(game, **kw)
+    charge_armed(game, **kwargs)
     start(game, UP_A)
     game.until(lambda: game.chg().charged == 1)
     game.calls()
@@ -2744,7 +2778,9 @@ def test_the_state_stays_across_an_area_change(game: Game) -> None:
     game.frame()
     before = game.chg()
     for section, pair in ((0x0102, (2, 10)), (0x0103, (1, 3)), (0x0104, (2, 11))):
-        game.poke(a.ENTITY.SECTION, "H", section)  # the monster moves to the player's next area
+        game.poke(
+            addresses.ENTITY.SECTION, "H", section
+        )  # the monster moves to the player's next area
         game.run_frame(pair)
         game.frames(3)
         status = game.chg()
@@ -2764,16 +2800,16 @@ def test_a_new_monster_starts_afresh_and_keeps_the_settings(game: Game) -> None:
         0,
     )
     assert game.ask(CHARGED_Q) == 0 and game.ask(CHARGED_Q, ENT2) == 0  # nobody owns it yet
-    struct.pack_into("<HH", game.mem, ENT2 - BASE + a.ENTITY.HP, 100, 0)
+    struct.pack_into("<HH", game.mem, ENT2 - BASE + addresses.ENTITY.HP, 100, 0)
     game.lib.mhfu_em_host_frame(ENT2)
     assert game.chg().armed == 1 and game.chg().charged == 0
 
 
 def test_only_the_boards_monster_is_tracked_and_answered(game: Game) -> None:
     charged(game, chip_durability=10)
-    struct.pack_into("<H", game.mem, ENT2 - BASE + a.ENTITY.HP, 100)
+    struct.pack_into("<H", game.mem, ENT2 - BASE + addresses.ENTITY.HP, 100)
     game.lib.mhfu_em_host_frame(ENT2)
-    struct.pack_into("<H", game.mem, ENT2 - BASE + a.ENTITY.HP, 10)
+    struct.pack_into("<H", game.mem, ENT2 - BASE + addresses.ENTITY.HP, 10)
     game.lib.mhfu_em_host_frame(ENT2)
     assert (game.chg().hits, game.chg().durability) == (0, 100)
     assert (game.ask(CHARGED_Q), game.ask(CHARGED_Q, ENT2), game.ask(COOLDOWN_Q, ENT2)) == (1, 0, 0)
@@ -2812,7 +2848,7 @@ def test_arming_again_with_the_same_settings_keeps_the_state(game: Game) -> None
 
 
 def test_a_refused_setting_arms_nothing_and_leaves_the_armed_ones(game: Game) -> None:
-    slots = a.EM_MOVES.MOVES.count or 0
+    slots = addresses.EM_MOVES.MOVES.count or 0
     assert game.charge(transform=slots) == 0 and game.charge(ups={slots: (1, 1, 1, 1)}) == 0
     assert game.charge(ups={0: (1, 1, 1, 101)}) == 0 and game.charge(chip_gauge=-1) == 0
     assert game.charge(chip_durability=101) == 0

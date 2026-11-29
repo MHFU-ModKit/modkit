@@ -31,7 +31,8 @@ class Const:
     name: str
     value: int
     literal: str
-    c_name: str | None
+    symbol: str | None
+    """The C constant the value is taken from and checked against."""
 
 
 @dataclass(frozen=True)
@@ -145,13 +146,13 @@ def render_tables(api: Api) -> str:
         "static const struct { const char *name; lua_Integer value; } k_mhfu_consts[] = {",
     ]
     for constant in api.consts:
-        value = f"(lua_Integer)({constant.c_name})" if constant.c_name else constant.literal
+        value = f"(lua_Integer)({constant.symbol})" if constant.symbol else constant.literal
         lines.append(f'    {{ "{constant.name}", {value} }},')
     lines += ["    { 0, 0 },", "};", ""]
     for constant in api.consts:
-        if constant.c_name:
+        if constant.symbol:
             lines.append(
-                f"static_assert((int32_t)({constant.c_name}) == (int32_t)({constant.literal}), "
+                f"static_assert((int32_t)({constant.symbol}) == (int32_t)({constant.literal}), "
                 f'"mhfu.d.lua declares {constant.name} = {constant.literal}");'
             )
     return "\n".join(lines) + "\n"

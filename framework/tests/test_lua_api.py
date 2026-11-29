@@ -30,7 +30,7 @@ def test_parses_functions_and_constants() -> None:
     api = tool.parse(DECL)
     assert api.version == 3
     assert api.funcs == ("read_u8",)
-    assert [(constant.name, constant.value, constant.c_name) for constant in api.consts] == [
+    assert [(constant.name, constant.value, constant.symbol) for constant in api.consts] == [
         ("api_version", 3, None),
         ("CTRL_UP", 0x10, "PSP_CTRL_UP"),
     ]

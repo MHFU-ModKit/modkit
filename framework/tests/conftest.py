@@ -69,41 +69,46 @@ class Mips:
     GPR = {name: number for number, name in enumerate(_GPRS.split())}
 
     def __init__(self, size: int = 0x400000) -> None:
-        self.uc = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
-        self.uc.mem_map(0, size)
+        self.unicorn = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
+        self.unicorn.mem_map(0, size)
         self.steps = 0
-        self.uc.hook_add(UC_HOOK_CODE, self._step)
+        self.unicorn.hook_add(UC_HOOK_CODE, self._step)
 
     def _step(self, _emulator: Uc, _addr: int, _size: int, _data: object) -> None:
         self.steps += 1
 
     def write(self, addr: int, words: Sequence[int]) -> None:
-        self.uc.mem_write(addr, struct.pack(f"<{len(words)}I", *words))
+        self.unicorn.mem_write(addr, struct.pack(f"<{len(words)}I", *words))
 
     def read(self, addr: int, count: int = 1) -> list[int]:
-        return list(struct.unpack(f"<{count}I", self.uc.mem_read(addr, 4 * count)))
+        return list(struct.unpack(f"<{count}I", self.unicorn.mem_read(addr, 4 * count)))
 
     def reg(self, reg: Reg) -> int:
         uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
         if uid is None:
             uid = getattr(mips_const, f"UC_MIPS_REG_{_register_number(reg)}")
-        return int(self.uc.reg_read(uid))
+        return int(self.unicorn.reg_read(uid))
 
     def set_reg(self, reg: Reg, value: int) -> None:
         uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
         if uid is None:
             uid = getattr(mips_const, f"UC_MIPS_REG_{_register_number(reg)}")
-        self.uc.reg_write(uid, value & 0xFFFFFFFF)
+        self.unicorn.reg_write(uid, value & 0xFFFFFFFF)
 
     def on_address(self, addr: int, callback: Callable[["Mips"], None]) -> None:
         """Calls callback(self) each time execution reaches addr, before that instruction runs."""
-        self.uc.hook_add(UC_HOOK_CODE, lambda _uc, _a, _s, _d: callback(self), begin=addr, end=addr)
+        self.unicorn.hook_add(
+            UC_HOOK_CODE,
+            lambda _unicorn, _address, _size, _user_data: callback(self),
+            begin=addr,
+            end=addr,
+        )
 
     def run(self, start: int, until: int, count: int = 100_000) -> None:
         """Runs from start until execution reaches until (which does not run); raises when
         that takes count instructions. Unicorn's pc after a stop is not reliable."""
         self.steps = 0
-        self.uc.emu_start(start, until, count=count)
+        self.unicorn.emu_start(start, until, count=count)
         if self.steps >= count:
             raise AssertionError(f"{until:#x} not reached in {count} instructions")
 

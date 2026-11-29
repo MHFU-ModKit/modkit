@@ -8,7 +8,7 @@ import struct
 from collections.abc import Callable
 
 import pytest
-from mhfu import addresses as a
+from mhfu import addresses
 
 TURN = 0x10000
 GO, WALL, STUCK = 0, 1, 2
@@ -110,15 +110,15 @@ def test_wall(lib: ctypes.CDLL) -> None:
 
 def entity(yaw: int, pos: tuple[float, float, float], sectors: int = 0, stuck: int = 0):
     entity_buffer = ctypes.create_string_buffer(0x800)
-    struct.pack_into("<H", entity_buffer, a.ENTITY.YAW, yaw)
-    struct.pack_into("<3f", entity_buffer, a.ENTITY.POSITION, *pos)
-    struct.pack_into("<I", entity_buffer, a.ENTITY.WALL_SECTORS, sectors)
-    entity_buffer[a.ENTITY.STUCK_WALL] = stuck
+    struct.pack_into("<H", entity_buffer, addresses.ENTITY.YAW, yaw)
+    struct.pack_into("<3f", entity_buffer, addresses.ENTITY.POSITION, *pos)
+    struct.pack_into("<I", entity_buffer, addresses.ENTITY.WALL_SECTORS, sectors)
+    entity_buffer[addresses.ENTITY.STUCK_WALL] = stuck
     return entity_buffer
 
 
 def yaw_of(entity_buffer) -> int:
-    return int(struct.unpack_from("<H", entity_buffer, a.ENTITY.YAW)[0])
+    return int(struct.unpack_from("<H", entity_buffer, addresses.ENTITY.YAW)[0])
 
 
 def test_step_turns_toward_the_hunter(lib: ctypes.CDLL) -> None:
@@ -152,7 +152,7 @@ def test_step_stops_at_a_wall_before_turning(lib: ctypes.CDLL) -> None:
 
 
 def test_layout() -> None:
-    layout = a.STEER_PARAMS
+    layout = addresses.STEER_PARAMS
     assert ctypes.sizeof(Steer) == layout.size
     assert (Steer.dir.offset, Steer.win_from.offset, Steer.win_to.offset) == (
         layout.DIR,
