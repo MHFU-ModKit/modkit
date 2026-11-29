@@ -17,9 +17,8 @@ from mhfu.steering import Lunge
 from mhfu.testing import struct_type
 from mhfu_port import layout, manifest, moves, travel
 from mhfu_port.moves import Pools
+from modkit_testing.host_entity import BASE, ENT, HostEntity, bind_host
 
-BASE = 0x09000000  # em_host.cpp's memory; noaddr
-ENT = BASE + 0x1000
 PMO = BASE + 0x3900
 JOINTS = BASE + 0x4000
 CLIP_END = 20.0
@@ -144,60 +143,18 @@ class ChgStatus(ctypes.Structure):
     ]
 
 
-class Game:
+class Game(HostEntity):
     def __init__(self, lib: ctypes.CDLL) -> None:
-        self.lib = lib
-        self.mem = (ctypes.c_uint8 * 0x8000).from_address(lib.host_mem())
-        self.hunter = (ctypes.c_uint8 * 0x300).from_address(lib.host_hunter())
-
-    def poke(self, off: int, fmt: str, *values: float) -> None:
-        struct.pack_into("<" + fmt, self.mem, ENT - BASE + off, *values)
-
-    def peek(self, off: int, fmt: str) -> tuple[float, ...]:
-        return struct.unpack_from("<" + fmt, self.mem, ENT - BASE + off)
-
-    @property
-    def pair(self) -> tuple[int, int]:
-        main, sub = self.peek(addresses.ENTITY.MAIN_STATE, "BB")
-        return int(main), int(sub)
-
-    @pair.setter
-    def pair(self, pair: tuple[int, int]) -> None:
-        self.poke(addresses.ENTITY.MAIN_STATE, "BB", *pair)
-
-    def hunter_at(self, x: float, z: float) -> None:
-        struct.pack_into("<fff", self.hunter, addresses.ENTITY.POSITION, x, 0.0, z)
+        super().__init__(lib, 0x8000)
 
     def frame(self) -> None:
         """One AI frame: the brain and the step, then each playing clip advances."""
         self.lib.mhfu_em_host_frame(ENT)
-        assert addresses.CLIP_BLOCK.size
-        for index in range(3):
-            block = int(addresses.ENTITY.CLIP_BLOCKS) + index * addresses.CLIP_BLOCK.size
-            self.poke(
-                block + addresses.CLIP_BLOCK.SPEED, "f", SPEED
-            )  # MONSTER_STEP writes it every frame
-            (phase,) = self.peek(block + addresses.CLIP_BLOCK.PHASE, "f")
-            (end,) = self.peek(block + addresses.CLIP_BLOCK.END, "f")
-            if self.peek(block + addresses.CLIP_BLOCK.FLAGS, "H")[0] & 1:
-                phase = min(phase + SPEED, end)
-                self.poke(block + addresses.CLIP_BLOCK.PHASE, "f", phase)
-                if phase >= end:
-                    self.poke(block + addresses.CLIP_BLOCK.FLAGS, "H", 0)
+        self.advance_clips(SPEED)
 
     def frames(self, count: int) -> None:
         for _ in range(count):
             self.frame()
-
-    def calls(self) -> list[tuple[str, int, int, int, int]]:
-        out = (ctypes.c_uint32 * (64 * 5))()
-        count = self.lib.host_calls(out)
-        return [
-            (chr(out[5 * index]), *out[5 * index + 1 : 5 * index + 5]) for index in range(count)
-        ]
-
-    def entered(self) -> list[tuple[int, int]]:
-        return [(call[2], call[3]) for call in self.calls() if call[0] == "E"]
 
     def move(self, field: str, fmt: str = "I") -> int:
         base = int(self.lib.mhfu_move_state())
@@ -416,7 +373,8 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
         "modules/monster-ai/src/monster_events.cpp",
         "modules/monster-ai/tests/em_host.cpp",
     )
-    for name in ("host_mem", "host_hunter", "mhfu_move_state", "mhfu_em_moves"):
+    bind_host(lib)
+    for name in ("mhfu_move_state", "mhfu_em_moves"):
         getattr(lib, name).restype = ctypes.c_void_p
     lib.host_reset.argtypes = [ctypes.c_float]
     lib.mhfu_em_host_frame.argtypes = [ctypes.c_uint32]
@@ -443,13 +401,6 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
     lib.mhfu_em_sever_gate.argtypes = [ctypes.c_int]
     lib.mhfu_em_host_gate.argtypes = [ctypes.c_uint32]
     lib.host_gate.argtypes = [ctypes.c_uint32]
-    lib.host_break_row.argtypes = [
-        ctypes.c_int,
-        ctypes.c_uint8,
-        ctypes.c_uint8,
-        ctypes.c_uint8,
-        ctypes.c_uint16,
-    ]
     lib.mhfu_em_tip.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.mhfu_host_enter.argtypes = [ctypes.c_uint32] * 4
     lib.mhfu_em_fatigue.argtypes = [ctypes.c_void_p]
@@ -489,22 +440,13 @@ def test_a_slots_start_and_stop_reach_the_move(game: Game) -> None:
     assert game.move("END", "B") == BACK and game.move("END_FRAME") == 4  # (14 - 6) / SPEED
 
 
-def played(game: Game, frames: int) -> list[list[tuple[str, int, int, int, int]]]:
-    """The calls of each of `frames` AI frames."""
-    out = []
-    for _ in range(frames):
-        game.frame()
-        out.append(game.calls())
-    return out
-
-
 def test_after_on_the_same_carrier_plays_in_the_frame_the_move_ends(game: Game) -> None:
     """The carrier is not entered again: the next entry goes to the executor in the AI frame the
     clip ends, before the host step."""
     game.own(0, 46, after=1)
     game.own(1, 53)
     game.lib.mhfu_em_play(ENT, 0, 0)
-    frames = played(game, 2 + int(CLIP_END / SPEED))
+    frames = game.frames_calls(2 + int(CLIP_END / SPEED))
     flat = [call for frame in frames for call in frame]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 2)]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 53] and (
@@ -526,7 +468,7 @@ def test_after_on_another_carrier_goes_through_the_carrier(game: Game) -> None:
     game.lib.mhfu_em_play(ENT, 0, 0)
     game.frames(2 + int(CLIP_END / SPEED))
     assert game.move("END", "B") == BACK and game.entered() == [(0, 2), (0, 2)]
-    flat = [call for frame in played(game, 2) for call in frame]
+    flat = [call for frame in game.frames_calls(2) for call in frame]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 3)] and (
         "X",
         ENT,
@@ -561,7 +503,9 @@ def test_an_after_chain_runs_through_in_place(game: Game) -> None:
     game.own(1, 53, after=2)
     game.own(2, 59)
     game.lib.mhfu_em_play(ENT, 0, 0)
-    flat = [call for frame in played(game, 3 * (int(CLIP_END / SPEED) + 1) + 2) for call in frame]
+    flat = [
+        call for frame in game.frames_calls(3 * (int(CLIP_END / SPEED) + 1) + 2) for call in frame
+    ]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 53, 59]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 2)]
     assert game.moves("CHAINED") == 2
@@ -576,7 +520,7 @@ def test_a_combo_plays_first_then_then_in_place(game: Game) -> None:
     game.own(0, 46)
     game.own(1, 53)
     assert game.lib.mhfu_em_combo(COMBO, 0, 1) and game.lib.mhfu_em_play(ENT, COMBO, 1)
-    frames = played(game, 2 + int(CLIP_END / SPEED) + 2)
+    frames = game.frames_calls(2 + int(CLIP_END / SPEED) + 2)
     flat = [call for frame in frames for call in frame]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 2)]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 53]
@@ -592,7 +536,7 @@ def test_only_the_play_of_a_combo_is_followed(game: Game) -> None:
     game.own(1, 53)
     assert game.lib.mhfu_em_combo(COMBO, 0, 1)
     assert game.lib.mhfu_em_play(ENT, 0, 1)  # the slot itself, no combo
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert [call[2] for call in flat if call[0] == "X"] == [46] and game.moves("CHAINED") == 0
 
 
@@ -602,13 +546,15 @@ def test_a_combos_then_follows_the_firsts_after_chain(game: Game) -> None:
     game.own(2, 59)
     assert game.lib.mhfu_em_combo(COMBO, 0, 1)
     assert game.lib.mhfu_em_play(ENT, COMBO, 1)
-    flat = [call for frame in played(game, 2 + 3 * (int(CLIP_END / SPEED) + 1)) for call in frame]
+    flat = [
+        call for frame in game.frames_calls(2 + 3 * (int(CLIP_END / SPEED) + 1)) for call in frame
+    ]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 59, 53]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 2)] and game.moves(
         "CHAINED"
     ) == 2
     assert game.lib.mhfu_em_play(ENT, 0, 1)  # played alone: its own after only
-    flat = [call for frame in played(game, 2 + 3 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 3 * int(CLIP_END / SPEED)) for call in frame]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 59]
 
 
@@ -617,7 +563,9 @@ def test_a_combos_then_has_its_own_after_chain(game: Game) -> None:
     game.own(1, 53, after=2)
     game.own(2, 59)
     assert game.lib.mhfu_em_combo(COMBO, 0, 1) and game.lib.mhfu_em_play(ENT, COMBO, 1)
-    flat = [call for frame in played(game, 2 + 3 * (int(CLIP_END / SPEED) + 1)) for call in frame]
+    flat = [
+        call for frame in game.frames_calls(2 + 3 * (int(CLIP_END / SPEED) + 1)) for call in frame
+    ]
     assert [call[2] for call in flat if call[0] == "X"] == [46, 53, 59]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 2)] and game.moves(
         "CHAINED"
@@ -630,7 +578,7 @@ def test_a_combos_then_on_another_carrier_goes_through_it(game: Game) -> None:
     assert game.lib.mhfu_em_combo(COMBO, 0, 1) and game.lib.mhfu_em_play(ENT, COMBO, 1)
     game.frames(2 + int(CLIP_END / SPEED))
     assert game.move("END", "B") == BACK and game.entered() == [(0, 2), (0, 2)]
-    flat = [call for frame in played(game, 2) for call in frame]
+    flat = [call for frame in game.frames_calls(2) for call in frame]
     assert [(call[2], call[3]) for call in flat if call[0] == "E"] == [(0, 3)] and (
         "X",
         ENT,
@@ -647,11 +595,11 @@ def test_a_reaction_drops_the_combos_then(game: Game) -> None:
     assert game.lib.mhfu_em_combo(COMBO, 0, 1) and game.lib.mhfu_em_play(ENT, COMBO, 1)
     game.frames(4)
     game.pair = (4, 1)
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert game.move("END", "B") == PAIR and ("X", ENT, 53, 0, 0) not in flat
     assert game.moves("CHAINED") == 0
     assert game.lib.mhfu_em_play(ENT, 0, 1)  # the first alone again: the dropped then does not come
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert [call[2] for call in flat if call[0] == "X"] == [46] and game.moves("CHAINED") == 0
 
 
@@ -662,13 +610,13 @@ def test_a_stop_or_a_replacement_drops_the_combos_then(game: Game) -> None:
     assert game.lib.mhfu_em_combo(COMBO, 0, 1) and game.lib.mhfu_em_play(ENT, COMBO, 1)
     game.frames(5)
     game.lib.mhfu_move_stop()
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert ("X", ENT, 53, 0, 0) not in flat and game.move("END", "B") == STOPPED
     assert game.lib.mhfu_em_combo(COMBO, 0, 1) and game.lib.mhfu_em_play(ENT, COMBO, 1)
     game.frames(5)
     game.calls()
     assert game.lib.mhfu_em_play(ENT, 2, 1)  # replaced by another slot's play
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert [call[2] for call in flat if call[0] == "X"] == [59] and game.moves("CHAINED") == 0
 
 
@@ -1123,7 +1071,7 @@ def test_the_registry_holds_what_the_check_counts_for_shared_turns_and_combos(ga
     assert [game.slot(slot_by_name[label], "TURN_AT", "H") for label in "abcde"] == [0, 0, 3, 7, 0]
     ident = moves.combo_id(port_manifest, "c", "a")
     assert ident is not None and game.lib.mhfu_em_play(ENT, ident, 1)
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert [call[2] for call in flat if call[0] == "X"] == [
         40 + slot_by_name["c"],
         40 + slot_by_name["a"],
@@ -1248,7 +1196,7 @@ def test_a_replaced_flinch_drops_the_combos_then(game: Game) -> None:
     game.flinch(0b100)
     game.frame()
     assert game.lib.mhfu_em_playing() == 2 and game.moves("TAG_THEN") == NO_VALUE
-    flat = [call for frame in played(game, 2 + 2 * int(CLIP_END / SPEED)) for call in frame]
+    flat = [call for frame in game.frames_calls(2 + 2 * int(CLIP_END / SPEED)) for call in frame]
     assert ("X", ENT, 53, 0, 0) not in flat and game.moves("CHAINED") == 0
 
 
@@ -2166,16 +2114,6 @@ def test_clear_lifts_the_gate(game: Game) -> None:
     assert gate(game) == 1 and game.status().sever_pct == 0
 
 
-def flinch_part(game: Game, part: int, count: int) -> None:
-    game.poke(
-        addresses.ENTITY.FLINCH_PARTS
-        + part * addresses.FLINCH_PART.size
-        + addresses.FLINCH_PART.COUNT,
-        "B",
-        count,
-    )
-
-
 def test_the_second_foreleg_break_reaches_its_rule(game: Game) -> None:
     """Both forelegs break at their first flinch with one BREAK_ID: ENTITY.BROKEN gains no bit for
     the second, and only the part that reached its count counts as broken."""
@@ -2185,13 +2123,13 @@ def test_the_second_foreleg_break_reaches_its_rule(game: Game) -> None:
     game.rule(0, on=BROKEN, part=4, to_main=3, to_sub=6)
     game.rule(1, on=BROKEN, part=6, to_main=3, to_sub=7)
     game.frame()
-    flinch_part(game, 4, 1)
+    game.flinch_part(4, 1)
     game.poke(addresses.ENTITY.FLINCH_MASK, "B", 1 << 4)
     game.poke(addresses.ENTITY.BROKEN, "H", 0b10)
     game.frame()
     assert game.entered() == [(3, 6)] and game.board("BROKEN") == 1 << 4
-    flinch_part(game, 4, 2)
-    flinch_part(game, 6, 1)
+    game.flinch_part(4, 2)
+    game.flinch_part(6, 1)
     game.poke(addresses.ENTITY.FLINCH_MASK, "B", (1 << 4) | (1 << 6))
     game.frame()
     assert game.entered() == [(3, 7)] and game.board("BROKEN") == (1 << 4) | (1 << 6)

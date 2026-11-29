@@ -37,25 +37,45 @@ CARRIED_INCLUDES = [
 
 
 @pytest.fixture(scope="session")
-def host_lib(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., ctypes.CDLL]:
-    """build(*sources) compiles framework sources (paths relative to framework/) into one
-    shared library; the address header is rendered fresh, and MHFU_HOST is defined."""
+def host_compile(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., None]:
+    """compile(sources, *flags, header=text) runs the host C++ compiler over absolute source
+    paths with the framework and carried includes; `header` is written as addresses.gen.h."""
     compiler = shutil.which("c++")
     if compiler is None:
         pytest.skip("no host C++ compiler")
-    gen = tmp_path_factory.mktemp("gen")
+
+    def compile_host(sources: Sequence[Path], *flags: str, header: str) -> None:
+        gen = tmp_path_factory.mktemp("gen")
+        (gen / "addresses.gen.h").write_text(header, encoding="utf-8")
+        includes = [FRAMEWORK / "include", FRAMEWORK / "src" / "core", *CARRIED_INCLUDES, gen]
+        subprocess.run(
+            [compiler, "-std=gnu++17", "-Wall", "-DMHFU_HOST", *flags]
+            + [f"-I{include_dir}" for include_dir in includes]
+            + [str(source) for source in sources],
+            check=True,
+        )
+
+    return compile_host
+
+
+@pytest.fixture(scope="session")
+def host_lib(
+    host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFactory
+) -> Callable[..., ctypes.CDLL]:
+    """build(*sources) compiles framework sources (paths relative to framework/) into one
+    shared library; the address header is rendered fresh, and MHFU_HOST is defined."""
     header = addresses.RENDER["c"](addresses.table())
-    (gen / "addresses.gen.h").write_text(header, encoding="utf-8")
 
     def build(*sources: str) -> ctypes.CDLL:
         out = tmp_path_factory.mktemp("host") / "lib.so"
-        includes = [FRAMEWORK / "include", FRAMEWORK / "src" / "core", *CARRIED_INCLUDES, gen]
-        subprocess.run(
-            [compiler, "-std=gnu++17", "-shared", "-fPIC", "-O1", "-Wall", "-DMHFU_HOST"]
-            + [f"-I{include_dir}" for include_dir in includes]
-            + [str(FRAMEWORK / source) for source in sources]
-            + ["-o", str(out)],
-            check=True,
+        host_compile(
+            [FRAMEWORK / source for source in sources],
+            "-shared",
+            "-fPIC",
+            "-O1",
+            "-o",
+            str(out),
+            header=header,
         )
         return ctypes.CDLL(str(out))
 

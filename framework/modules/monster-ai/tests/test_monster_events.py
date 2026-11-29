@@ -11,9 +11,8 @@ import pytest
 from mhfu import addresses
 from mhfu.testing import struct_type
 from mhfu_live import monster_events
+from modkit_testing.host_entity import ENT, HostEntity, bind_host
 
-BASE = 0x09000000  # move_host.cpp's memory; noaddr
-ENT = BASE + 0x1000
 NOTICED, ENTERED, LEFT, FLINCH, BROKEN, TAIL = range(1, 7)
 ENRAGED, CALMED = (
     addresses.MONSTER_EVENT_KIND.number("enraged"),
@@ -36,7 +35,7 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
         "src/core/steer.cpp",
         "modules/monster-ai/tests/move_host.cpp",
     )
-    lib.host_mem.restype = ctypes.c_void_p
+    bind_host(lib)
     lib.host_set.argtypes = [ctypes.c_int, ctypes.c_float]
     lib.mhfu_monster_events_frame.argtypes = [
         ctypes.c_uint32,
@@ -44,26 +43,12 @@ def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
         ctypes.c_void_p,
         ctypes.c_void_p,
     ]
-    lib.host_break_row.argtypes = [
-        ctypes.c_int,
-        ctypes.c_uint8,
-        ctypes.c_uint8,
-        ctypes.c_uint8,
-        ctypes.c_uint16,
-    ]
     lib.mhfu_monster_events_frame.restype = ctypes.c_uint16
     lib.mhfu_monster_events.restype = ctypes.c_void_p
     return lib
 
 
-class Game:
-    def __init__(self, lib: ctypes.CDLL) -> None:
-        self.lib = lib
-        self.mem = (ctypes.c_uint8 * 0x4000).from_address(lib.host_mem())
-
-    def poke(self, off: int, fmt: str, *values: int) -> None:
-        struct.pack_into("<" + fmt, self.mem, ENT - BASE + off, *values)
-
+class Game(HostEntity):
     def frame(self, stale: int = 0) -> tuple[int, int]:
         """(edges, parts) of one frame; self.broke the parts that broke in it."""
         parts, broke = ctypes.c_uint8(), ctypes.c_uint8()
@@ -72,17 +57,6 @@ class Game:
         )
         self.broke = broke.value
         return int(edges), parts.value
-
-    def flinch_part(self, part: int, count: int) -> None:
-        """A flinch of `part` that took its flinch count to `count`."""
-        self.poke(
-            addresses.ENTITY.FLINCH_PARTS
-            + part * addresses.FLINCH_PART.size
-            + addresses.FLINCH_PART.COUNT,
-            "B",
-            count,
-        )
-        self.poke(addresses.ENTITY.FLINCH_MASK, "B", 1 << part)
 
     def raised(self) -> list[tuple[int, int, int, int]]:
         """(kind, part, data, frame) of each event the poll raises."""
