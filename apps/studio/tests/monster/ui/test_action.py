@@ -8,12 +8,11 @@ from mhfu_studio.monster import actions
 from mhfu_studio.monster.panels.action import ActionsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton, QWidget
-
-from .conftest import show_panel
 
 make = partial(show_panel, cls=ActionsPanel, size=(460, 900))
 

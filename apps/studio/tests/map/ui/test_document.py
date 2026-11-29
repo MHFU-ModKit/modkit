@@ -11,26 +11,14 @@ from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import dialogs, kit
+from mhfu_studio.ui.testing import button, show_panel
 from PySide6.QtWidgets import QFileDialog, QPushButton
 
 TEXTURE = {"op": "texture", "slot": 1, "rgb": [9, 9, 9]}
 
 
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio | None = None) -> DocumentPanel:
-    studio = studio or Studio([workspace])
-    document_panel = DocumentPanel(workspace, studio)
-    qtbot.addWidget(document_panel)
-    studio.listen(document_panel.sync)  # the window's part
-    document_panel.sync()
-    return document_panel
-
-
-def button(document_panel: DocumentPanel, text: str) -> QPushButton:
-    return next(
-        push_button
-        for push_button in document_panel.findChildren(QPushButton)
-        if push_button.text() == text
-    )
+    return show_panel(qtbot, workspace, DocumentPanel, studio=studio)
 
 
 def folder(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:

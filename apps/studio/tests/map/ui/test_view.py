@@ -9,22 +9,11 @@ from mhfu_studio.map.panels.view import ViewPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QPushButton
+from mhfu_studio.ui.testing import button, show_panel
 
 
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio | None = None) -> ViewPanel:
-    view_panel = ViewPanel(workspace, studio or Studio([workspace]))
-    qtbot.addWidget(view_panel)
-    view_panel.sync()
-    return view_panel
-
-
-def button(view_panel: ViewPanel, text: str) -> QPushButton:
-    return next(
-        push_button
-        for push_button in view_panel.findChildren(QPushButton)
-        if push_button.text() == text
-    )
+    return show_panel(qtbot, workspace, ViewPanel, studio=studio)
 
 
 def test_before_the_view(qtbot: Any, game: Extracted, atlas: Atlas) -> None:

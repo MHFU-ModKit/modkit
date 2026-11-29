@@ -11,8 +11,7 @@ from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.panels.hitboxes import HitboxesPanel
 from mhfu_studio.monster.panels.parts import PartsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-
-from .conftest import show_panel
+from mhfu_studio.ui.testing import show_panel
 
 
 def finding(workspace: MonsterWorkspace, code: str) -> Finding:

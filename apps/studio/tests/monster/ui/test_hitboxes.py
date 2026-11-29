@@ -7,10 +7,9 @@ import pytest
 from mhfu_studio.monster.panels.hitboxes import HitboxesPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
-
-from .conftest import show_panel
 
 
 def on_port(workspace: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> HitboxesPanel:

@@ -2,42 +2,14 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """A map workspace on a viewport and a Studio over it."""
 
-from collections.abc import Callable, Iterator
-from typing import Any, TypeVar
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from mhfu.files import Extracted
 from mhfu_map_edit.atlas import Atlas
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
-from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QPushButton
-
-Panel = TypeVar("Panel", bound=kit.Panel)
-
-
-def shown(
-    qtbot: Any,
-    panel_class: Callable[[MapWorkspace, Studio], Panel],
-    workspace: MapWorkspace,
-    studio: Studio,
-) -> Panel:
-    """A synced `panel_class` the test closes with its window."""
-    panel = panel_class(workspace, studio)
-    qtbot.addWidget(panel)
-    panel.sync()
-    return panel
-
-
-def click_button(panel: kit.Panel, text: str) -> None:
-    """Clicks the button `text` as the window would: synced before and after."""
-    panel.sync()
-    push_button = next(
-        push_button for push_button in panel.findChildren(QPushButton) if push_button.text() == text
-    )
-    assert push_button.isEnabled(), text
-    push_button.click()
-    panel.sync()
 
 
 @pytest.fixture(autouse=True)

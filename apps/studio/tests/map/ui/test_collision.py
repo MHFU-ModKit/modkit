@@ -11,13 +11,12 @@ from mhfu_studio.map.panels.common import NO_AREA, NO_DATA
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-
-from .conftest import click_button, shown
+from mhfu_studio.ui.testing import click_button, show_panel
 
 
 @pytest.fixture
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> CollisionPanel:
-    return shown(qtbot, CollisionPanel, workspace, studio)
+    return show_panel(qtbot, workspace, CollisionPanel, studio=studio)
 
 
 def pick(workspace: MapWorkspace, *tris: tuple[int, int]) -> None:

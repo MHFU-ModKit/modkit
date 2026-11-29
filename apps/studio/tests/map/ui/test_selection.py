@@ -11,13 +11,12 @@ from mhfu_studio.map.panels.selection import SelectionPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-
-from .conftest import click_button, shown
+from mhfu_studio.ui.testing import click_button, show_panel
 
 
 @pytest.fixture
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> SelectionPanel:
-    return shown(qtbot, SelectionPanel, workspace, studio)
+    return show_panel(qtbot, workspace, SelectionPanel, studio=studio)
 
 
 def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch) -> None:

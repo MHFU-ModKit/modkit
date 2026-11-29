@@ -8,10 +8,9 @@ from mhfu_port.manifest import AttackWindow
 from mhfu_studio.monster.panels.timeline import LANE_HEIGHT, STRIP_TIP, TimelinePanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit, theme
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-
-from .conftest import show_panel
 
 LEFT = Qt.MouseButton.LeftButton
 

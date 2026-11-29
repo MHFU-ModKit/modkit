@@ -6,9 +6,8 @@ from mhfu_port.manifest import Part
 from mhfu_studio.monster.panels.parts import PartsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import Qt
-
-from .conftest import show_panel
 
 
 def on_port(workspace: MonsterWorkspace, qtbot: Any) -> PartsPanel:

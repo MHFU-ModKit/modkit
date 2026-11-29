@@ -24,12 +24,12 @@ from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.overlay import Ink
 from mhfu_studio.shell.workspace import Dock
 from mhfu_studio.ui import kit, theme
-from mhfu_studio.ui.testing import FakeWorkspace
+from mhfu_studio.ui.testing import FakeWorkspace, show_panel
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QDockWidget, QToolButton
 
-from .conftest import drag, port_at, show_panel, title_at, view_point
+from .conftest import drag, port_at, title_at, view_point
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 STAMP, FLINCH, STEP = (

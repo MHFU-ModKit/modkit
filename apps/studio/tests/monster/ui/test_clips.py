@@ -10,8 +10,7 @@ from mhfu_studio.monster import clip_game, clips
 from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit, theme
-
-from .conftest import show_panel
+from mhfu_studio.ui.testing import show_panel
 
 
 def test_empty(qtbot: Any) -> None:
