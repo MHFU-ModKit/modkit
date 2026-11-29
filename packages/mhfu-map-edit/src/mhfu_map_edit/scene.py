@@ -21,8 +21,7 @@ from mhfu.stage import stage_name, stage_title
 from mhp_formats.fu.stage import Hits, Tri
 from mhp_formats.pmo import Block, Budget, Material, Pmo
 from mhp_formats.psp.ge import Opcode, triangles
-from mhp_formats.tmh import TextureImage as TextureImage
-from mhp_formats.tmh import Tmh
+from mhp_formats.tmh import TextureImage, Tmh
 
 from mhfu_map_edit.collision import Plan
 from mhfu_map_edit.file import MESHES, TEXTURES, StageFile
