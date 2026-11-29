@@ -35,7 +35,7 @@ from mhfu.em.intel import (
     PartIntel,
     SpeciesIntel,
 )
-from mhfu.files import Extracted
+from mhfu.files import Extracted, em_label
 from mhfu.findings import Finding
 from mhfu_ai_script import brainfile, ir, stick
 from mhfu_ai_script import catalogue as cat
@@ -201,12 +201,12 @@ def toml_kind(path: Path) -> Literal["port", "brain"] | None:
 
 def species_choice(species_id: int, game: Extracted) -> Choice:
     """A big monster as the start page lists it: its model, with its brain file attached."""
-    name = species.NAMES.get(species_id, f"em{species_id:02d}")
+    name = species.NAMES.get(species_id, em_label(species_id))
     return Choice(
         name,
         f"Opens {name}'s model and its brain: the AI script as a graph you can edit",
         path=game.path(files.monster_pac(species_id)),
-        detail=f"em{species_id:02d}",
+        detail=em_label(species_id),
     )
 
 
@@ -2790,7 +2790,7 @@ class MonsterWorkspace(Workspace):
             scene = None
             try:
                 data = self.extracted().read(files.monster_pac(species_id))
-                scene = Scene.from_bytes(data, f"em{species_id:02d}")
+                scene = Scene.from_bytes(data, em_label(species_id))
             except (OSError, ValueError) as error:
                 self.message = f"no model for {species.label(species_id)}: {error}"
             self.host_scenes[species_id] = scene

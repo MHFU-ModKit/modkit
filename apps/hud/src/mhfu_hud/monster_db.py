@@ -8,6 +8,7 @@ ids mhfu has checked (SPECIES_IDS) first.
 
 from __future__ import annotations
 
+from mhfu.files import em_label
 from mhfu.structs import SPECIES_IDS, SPECIES_NAMES
 
 
@@ -52,12 +53,12 @@ def slugify(name: str) -> str:
 
 
 def species_name(species: int) -> str:
-    return SPECIES_IDS.get(species, f"em{species}")
+    return SPECIES_IDS.get(species, em_label(species))
 
 
 def identify(vtable: int, species: int) -> tuple[str, str | None]:
     """(name, icon slug); no slug for a monster known by neither key."""
     name = SPECIES_NAMES.get(vtable) or SPECIES_IDS.get(species)
     if name is None:
-        return f"em{species}", None
+        return em_label(species), None
     return name, slugify(name)

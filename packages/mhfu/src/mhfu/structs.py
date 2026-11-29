@@ -11,6 +11,7 @@ from enum import IntEnum
 from . import addresses
 from .addresses import Struct
 from .entries import input_action
+from .files import em_label
 from .memory import Memory
 from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u16, u16s, u32, vec3
 
@@ -164,7 +165,7 @@ class Entity(View):
 
     @property
     def name(self) -> str:
-        return SPECIES_NAMES.get(self.vtable, f"em{self.species}")
+        return SPECIES_NAMES.get(self.vtable, em_label(self.species))
 
     @property
     def action(self) -> int:

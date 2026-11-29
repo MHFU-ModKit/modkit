@@ -30,7 +30,7 @@ from .decomp import SHARED, Decomp, reach
 from .demangle import demangle
 from .match import MIN_RATIO, Match, Side, align, similarity
 
-MODULES = (*SHARED, *(f"em{species:02d}" for species in EM_SPECIES))
+MODULES = (*SHARED, *(files.em_label(species) for species in EM_SPECIES))
 
 
 class Module:

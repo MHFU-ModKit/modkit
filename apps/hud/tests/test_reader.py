@@ -4,6 +4,7 @@
 
 from mhfu import addresses
 from mhfu_hud.calibration import Calibration
+from mhfu_hud.monster_db import identify, species_name
 from mhfu_hud.reader import QUEST_MAP, MemoryReader
 from mhfu_hud.state import Context
 from ppsspp_debug import Client
@@ -53,3 +54,7 @@ def test_snapshot(fake, tmp_path):
     assert sight[addresses.SPECIES.SIGHT_RADIUS] == 2700.0
     assert per_poll == 6 + len(snapshot.monsters)  # the fixed regions, then one per monster
     assert not fake.writes
+
+
+def test_an_unchecked_species_goes_by_its_overlay_stem():
+    assert (species_name(7), identify(0, 7)) == ("em07", ("em07", None))

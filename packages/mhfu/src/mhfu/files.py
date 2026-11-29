@@ -52,6 +52,11 @@ def engine_id(file_id: int) -> int:
     return file_id + ENGINE_SKEW
 
 
+def em_label(species: int) -> str:
+    """`em07`: a species by overlay number, where it has no name or names a file."""
+    return f"em{species:02d}"
+
+
 def em_overlay(species: int) -> int:
     return EM_FIRST + EM_SPECIES.index(species)
 
@@ -156,7 +161,6 @@ class Extracted:
         out["game_task"] = self.overlay(release.game_task)
         out["game_sub"] = self.overlay(release.game_sub)
         out |= {
-            f"em{species:02d}": self.overlay(release.species_file(species))
-            for species in EM_SPECIES
+            em_label(species): self.overlay(release.species_file(species)) for species in EM_SPECIES
         }
         return out

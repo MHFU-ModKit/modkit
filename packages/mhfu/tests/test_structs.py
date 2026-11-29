@@ -4,6 +4,7 @@ import math
 
 import pytest
 from mhfu import addresses
+from mhfu.files import em_label
 from mhfu.memory import Image
 from mhfu.structs import Entity, Game
 
@@ -117,3 +118,7 @@ def test_npc_menu(ram):
     menu = Game(ram).npc_menu
     ram.write_u8(addresses.NPC_MENU_STATE + addresses.NPC_MENU.ROW_COUNT, 3)
     assert (menu.cursor, menu.row_count) == (0, 3)
+
+
+def test_species_label_pads_to_the_overlay_stem():
+    assert (em_label(7), em_label(75)) == ("em07", "em75")
