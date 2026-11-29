@@ -36,8 +36,9 @@ from rabbitizer import InstrId
 
 from .. import moves
 from ..data import Data
-from ..manifest import Brain, Manifest, ManifestError
+from ..manifest import Brain, Manifest
 from ..p3species import GAME_TASK, Species
+from ._report import hand_over
 from .own import Report
 
 Pair = tuple[int, int]
@@ -450,10 +451,5 @@ def table(port_manifest: Manifest, data: Data) -> tuple[Fatigue | None, list[Fin
 def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Fatigue | None:
     """`table`, each finding handed to `report`; `ManifestError` for the first error."""
     fat, found = table(port_manifest, data)
-    for finding in found:
-        if report is not None:
-            report(finding)
-    errors = [finding for finding in found if finding.level == "error"]
-    if errors:
-        raise ManifestError(f"{errors[0].code}: {errors[0].message}")
+    hand_over(found, report)
     return fat

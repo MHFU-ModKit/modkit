@@ -57,7 +57,6 @@ from ..manifest import (
     Brain,
     Clip,
     Manifest,
-    ManifestError,
     Move,
     Steer,
     own_name,
@@ -65,6 +64,7 @@ from ..manifest import (
 )
 from ..p3hits import Arm, Plan, Step, Walk
 from ..travel import KEY_STEP
+from ._report import hand_over
 from .spare import HOST_NO_DAMAGE, NO_DAMAGE, POWER_SCALE, Spare, Spares
 
 Pair = tuple[int, int]
@@ -969,10 +969,5 @@ def expand(port_manifest: Manifest, data: Data) -> tuple[Manifest, list[Finding]
 def expanded(port_manifest: Manifest, data: Data, report: Report | None = None) -> Manifest:
     """`expand`, each finding handed to `report`; `ManifestError` for the first error."""
     out, found = expand(port_manifest, data)
-    for finding in found:
-        if report is not None:
-            report(finding)
-    errors = [finding for finding in found if finding.level == "error"]
-    if errors:
-        raise ManifestError(f"{errors[0].code}: {errors[0].message}")
+    hand_over(found, report)
     return out
