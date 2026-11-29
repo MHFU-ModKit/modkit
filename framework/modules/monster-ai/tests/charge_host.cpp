@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* The charge helper's pure parts (src/charge_logic.h) for the host test, through ctypes. */
-#include "charge_logic.h"
+#include "../src/charge_logic.h"
 
 extern "C" {
 const char *chg_host_check(const mhfu_charge_cfg_t *config) { return chg_check(config); }

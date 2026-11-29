@@ -19,7 +19,7 @@ make -C framework clean
 | `build/mhfu_boot.prx` | the real-PSP loader: a kernel plugin that loads the framework from its own directory once the game shows the title or a menu |
 | `build/*.elf` | the same with symbols and relocations |
 | `build/gen/addresses.gen.h`, `addresses_table.gen.inc` | the address map, rendered from `packages/mhfu`; Lua reads it as `mhfu.addr`, an entry built when first read |
-| `build/gen/lua_api.gen.h`, `.inc` | the `mhfu` table's C side, rendered from `lua/meta/mhfu.d.lua` |
+| `build/gen/lua_api.gen.h`, `.inc` | the `mhfu` table's C side, rendered from the declaration files of the framework and its modules |
 
 The image budget is `FRAMEWORK_BUDGET` in `Makefile`, raised in a reviewed change.
 
@@ -84,8 +84,8 @@ The plugin loads on a cold boot only; after loading a PPSSPP savestate it no lon
 
 | `lua/` | |
 |---|---|
-| `meta/mhfu.d.lua` | the `mhfu` API, every function and constant with its doc; the build registers exactly what it declares |
-| `lib/` | `_prelude.lua`, embedded and run before any mod, and `mhfu_port.lua`, the ported-monster runtime |
+| `meta/mhfu.d.lua` | the core's part of the `mhfu` API, every function and constant with its doc; the build registers exactly what the declaration files of the framework and its modules declare |
+| `lib/` | `_prelude.lua`, embedded and run before any mod |
 | `tools/` | `cli_bridge.lua`, the in-game side of `mhfu shell` |
 | `examples/` | small mods to start from |
 
@@ -100,8 +100,8 @@ and `VM ready` the largest free block, which bounds what a hot reload can compil
 
 An editor with the Lua language server (VS Code's Lua extension) gets completion and hover docs
 from `.luarc.json` at the repo root; `mhfu.addr` needs `make -C framework
-build/gen/addresses.gen.lua` once. Outside this repo, add `framework/lua/meta` and
-`framework/lua/lib` to `workspace.library`.
+build/gen/addresses.gen.lua` once. Outside this repo, add `framework/lua/meta`, `framework/lua/lib`
+and each `framework/modules/<module>/meta` (and `port-runtime/lib`) to `workspace.library`.
 
 ## Moves of a port's own
 

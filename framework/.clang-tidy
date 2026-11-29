@@ -5,7 +5,7 @@
 # its parameters as the definition does.
 Checks: '-*,readability-identifier-length,readability-inconsistent-declaration-parameter-name'
 WarningsAsErrors: '*'
-HeaderFilterRegex: '/framework/(include|src|mods|boot|tests)/'
+HeaderFilterRegex: '/framework/(include|src|mods|modules|boot|tests)/'
 CheckOptions:
   readability-identifier-length.MinimumVariableNameLength: 3
   readability-identifier-length.MinimumParameterNameLength: 3

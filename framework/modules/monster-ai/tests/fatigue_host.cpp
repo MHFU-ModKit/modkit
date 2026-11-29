@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* The fatigue helper's pure parts (src/fatigue_logic.h) for the host test, through ctypes. */
-#include "fatigue_logic.h"
+#include "../src/fatigue_logic.h"
 
 extern "C" {
 int32_t fat_host_low(int32_t gauge_max) { return fat_low(gauge_max); }

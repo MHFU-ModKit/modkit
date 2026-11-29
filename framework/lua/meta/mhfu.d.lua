@@ -1,8 +1,9 @@
 -- SPDX-License-Identifier: MIT
 -- SPDX-FileCopyrightText: 2026 sp00ktober
 ---@meta
--- The declaration of the mhfu API: tools/lua_api.py builds the registered table from it, so a
--- function exists in the game exactly when it is declared here.
+-- The core's part of the mhfu API; each module declares its own in modules/<module>/meta.
+-- tools/lua_api.py builds the registered table from all of them, so a function exists in the game
+-- exactly when one declares it.
 
 ---The C bindings lua_host gives every mod, and what lua/lib/_prelude.lua adds to them.
 ---@class mhfu
