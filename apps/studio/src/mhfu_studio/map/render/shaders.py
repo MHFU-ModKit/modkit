@@ -87,34 +87,6 @@ void main() {
 """
 )
 
-#: collision: one flat colour per triangle, blended over the mesh
-FLAT_VS = """
-#version 330 core
-uniform mat4 u_mvp;
-in vec3 in_pos;
-in vec4 in_color;
-out vec4 v_color;
-void main() {
-    gl_Position = u_mvp * vec4(in_pos, 1.0);
-    v_color = in_color;
-}
-"""
-
-FLAT_FS = """
-#version 330 core
-uniform float u_alpha;
-in vec4 v_color;
-out vec4 f_color;
-void main() {
-    if (v_color.a < 0.004) discard;
-    f_color = vec4(v_color.rgb, v_color.a * u_alpha);
-}
-"""
-
 
 def mesh_program(ctx: moderngl.Context) -> moderngl.Program:
     return program(ctx, MESH_VS, MESH_FS)
-
-
-def flat_program(ctx: moderngl.Context) -> moderngl.Program:
-    return program(ctx, FLAT_VS, FLAT_FS)
