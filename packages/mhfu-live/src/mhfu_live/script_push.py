@@ -50,12 +50,7 @@ _E = addresses.ENTITY
 _PLAIN = (
     _E.SCRIPT_HEADER,
     *live_script.INTERRUPT_STARTS.values(),
-    _E.SCRIPT_CALL_RETURN,
-    _E.SCRIPT_RET_RETURN,
-    _E.SCRIPT_ROUTE,
-    _E.SCRIPT_DEEP_RETURN,
-    _E.SCRIPT_LOOP_RETURN,
-    _E.SCRIPT_SPOT_RETURN,
+    *live_script.RETURN_WORDS,
 )
 _NAMES = {
     **{int(member): str(member.name) for member in _PLAIN},
