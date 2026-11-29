@@ -17,6 +17,7 @@ from mhfu_port.behaviour import Block, Trigger
 from mhfu_port.manifest import Manifest, ManifestError
 from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.document import PortDocument
+from mhfu_studio.shell.testing import resolved
 
 BODY = """
 [clips.walk]
@@ -223,12 +224,7 @@ class Game:
 
     def ask(self, config: int | None) -> Future[rule_game.Read]:
         self.asked.append((self.time, config))
-        future: Future[rule_game.Read] = Future()
-        try:
-            future.set_result(self.answer())
-        except Exception as error:
-            future.set_exception(error)
-        return future
+        return resolved(self.answer)
 
     def poll(self, port_manifest: Manifest, running: bool = True, delta_time: float = 0.0) -> bool:
         self.time += delta_time

@@ -8,12 +8,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mhfu import files, inject
 from mhfu import fixtures as mhfu_fixtures
 from mhfu.em import intel
 from mhfu.em.intel import HostSummary, SpeciesIntel
 from mhfu.files import Extracted
-from mhfu_ai_script import ir
+from mhfu.testing import write_game
+from mhfu_ai_script import edit, ir
 from mhfu_ai_script.opcodes import BY_NAME
+from mhfu_ai_script.testing import shared_list_program
 from mhfu_port import behaviour, build, manifest
 from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
@@ -22,6 +25,7 @@ from mhfu_port.testing import model_pac
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell.testing import Clock
 from mhp_formats import Channel, Clip, Keyframe, Track
 
 shipped = mhfu_fixtures.game
@@ -98,6 +102,12 @@ def species() -> Callable[..., SpeciesIntel]:
         return SpeciesIntel(doc | over)
 
     return make_
+
+
+@pytest.fixture
+def clock() -> Clock:
+    """The debounce's clock: a test moves it."""
+    return Clock()
 
 
 @pytest.fixture
@@ -498,6 +508,60 @@ def program() -> ir.Program:
     for index, node in enumerate(brain_program.nodes()):
         node.id, node.pc = f"n{index}", 0x1000 + 4 * index
     return brain_program
+
+
+def world(row: int = 1) -> ir.Program:
+    """Routines of every shape of node, two headers that share their lists."""
+    top = edit.if_(
+        "if_latch", then=[enter(0, 1), enter(0, 2)], else_=[edit.insn("wait", 3), enter(0, 3)]
+    )
+    pick = edit.random([(16, [enter(1, 0)]), (8, [enter(1, 1), enter(1, 2)])])
+    switch = edit.switch(
+        "switch_hp", cases=[(1, [enter(2, 0)]), (2, [enter(2, 1)])], default=[enter(2, 2)]
+    )
+    deep = edit.if_("if_aware", then=[edit.random([(20, [enter(4, 0)]), (12, [enter(4, 1)])])])
+    return shared_list_program(
+        row,
+        [
+            ir.Routine("base_0", [top, pick, edit.insn("call", 0), edit.insn("end", 0)]),
+            ir.Routine("base_1", [enter(5, 0), enter(5, 1), enter(5, 2), edit.insn("goto", 0)]),
+            ir.Routine(
+                "call_0", [switch, deep, edit.repeat(3, [enter(3, 0)]), edit.insn("end", 1)]
+            ),
+            ir.Routine(
+                "call_1",
+                [
+                    enter(6, 0),
+                    enter(6, 1),
+                    enter(6, 2),
+                    edit.switch("switch_range", cases=[([enter(6, 3)],), ([enter(6, 4)],)]),
+                    edit.insn("end", 1),
+                ],
+            ),
+        ],
+    )
+
+
+@pytest.fixture
+def pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
+    """An extraction with Tigrex's and its sibling's model PAC; no stick, a cache of its own."""
+    write_game(tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76)})
+    monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "no-stick"),))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return Extracted(tmp_path)
+
+
+@pytest.fixture
+def edit_ws(pak: Extracted, intel75: SpeciesIntel, clock: Clock) -> Iterator[MonsterWorkspace]:
+    """The Tigrex open on an empty brain file, over a fake decode of `world`."""
+    workspace = MonsterWorkspace(Data(pak, pak))
+    workspace.intel_cache[75] = intel75
+    workspace.decode_brain = lambda game, row: world(row)
+    workspace.scan_brain = lambda game: {75: 75, 76: 75}
+    workspace.clock = clock
+    workspace.open(pak.path(files.monster_pac(75)))
+    yield workspace
+    workspace.close()
 
 
 @pytest.fixture

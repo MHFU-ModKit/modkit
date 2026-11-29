@@ -23,10 +23,11 @@ from mhfu_studio.monster.panels.operand_bar import (
 )
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
+from mhfu_studio.shell.testing import Clock
 from mhfu_studio.ui import kit
 from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
 
-from ..test_workspace_brain import Clock, settle
+from ..test_workspace_brain import settle
 from .test_brain_graph import (  # noqa: F401  (`_isolated` is autouse here too)
     ROW,
     _isolated,

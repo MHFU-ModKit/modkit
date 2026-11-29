@@ -37,6 +37,7 @@ from mhfu_studio.monster.panels.node_graph import (
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import Studio
+from mhfu_studio.shell.testing import Clock
 from mhfu_studio.ui import kit, theme
 from NodeGraphQt.errors import PortError
 from PySide6.QtCore import QPoint, QPointF, Qt
@@ -45,7 +46,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
 from ..conftest import end, enter, header, ins, routine
-from ..test_workspace_brain import Clock, settle
+from ..test_workspace_brain import settle
 from .test_node_graph import drag, port_at, view_point
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier

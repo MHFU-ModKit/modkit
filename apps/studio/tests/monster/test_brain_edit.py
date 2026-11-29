@@ -21,47 +21,12 @@ from mhfu_ai_script.edit import EditError
 from mhfu_ai_script.editset import Anchor, EditSet, ListEdit
 from mhfu_ai_script.opcodes import Shape, operands
 from mhfu_ai_script.testing import native as native_program
-from mhfu_ai_script.testing import shared_list_program
 from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain_edit import Gesture, Place
 
+from .conftest import enter, world
+
 native = partial(native_program, tails=True, pc_ids=True, sha1=True)
-
-
-def enter(main: int, sub: int) -> ir.Insn:
-    return edit.insn("enter", main, sub, 0)
-
-
-def world(row: int = 1) -> ir.Program:
-    """Routines of every shape of node, two headers that share their lists."""
-    top = edit.if_(
-        "if_latch", then=[enter(0, 1), enter(0, 2)], else_=[edit.insn("wait", 3), enter(0, 3)]
-    )
-    pick = edit.random([(16, [enter(1, 0)]), (8, [enter(1, 1), enter(1, 2)])])
-    switch = edit.switch(
-        "switch_hp", cases=[(1, [enter(2, 0)]), (2, [enter(2, 1)])], default=[enter(2, 2)]
-    )
-    deep = edit.if_("if_aware", then=[edit.random([(20, [enter(4, 0)]), (12, [enter(4, 1)])])])
-    return shared_list_program(
-        row,
-        [
-            ir.Routine("base_0", [top, pick, edit.insn("call", 0), edit.insn("end", 0)]),
-            ir.Routine("base_1", [enter(5, 0), enter(5, 1), enter(5, 2), edit.insn("goto", 0)]),
-            ir.Routine(
-                "call_0", [switch, deep, edit.repeat(3, [enter(3, 0)]), edit.insn("end", 1)]
-            ),
-            ir.Routine(
-                "call_1",
-                [
-                    enter(6, 0),
-                    enter(6, 1),
-                    enter(6, 2),
-                    edit.switch("switch_range", cases=[([enter(6, 3)],), ([enter(6, 4)],)]),
-                    edit.insn("end", 1),
-                ],
-            ),
-        ],
-    )
 
 
 @pytest.fixture(scope="module")

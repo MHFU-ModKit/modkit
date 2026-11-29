@@ -28,8 +28,7 @@ from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 
-from .conftest import end, enter, program
-from .test_brain_edit import world
+from .conftest import end, enter, program, world
 
 SB_OPCODE = 0x28
 

@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 from mhfu import files, inject
-from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
 from mhfu_ai_script import brainfile
 from mhfu_port.data import Data
@@ -21,29 +20,13 @@ from mhfu_studio.monster.panels.brain import ROW, BrainPanel
 from mhfu_studio.monster.panels.brain_code import DEAD, EDIT, NOTE, TEXT, Spot
 from mhfu_studio.monster.species_doc import SpeciesDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell.testing import Clock
 from mhfu_studio.ui import theme
 from PySide6.QtCore import QItemSelectionModel, QPoint
 from PySide6.QtGui import QContextMenuEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QMenu
 
-from .test_brain import Clock, cursor, make, new_editor_ws, new_pak, settle, view
-
-
-@pytest.fixture
-def clock() -> Clock:
-    return Clock()
-
-
-@pytest.fixture
-def pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
-    return new_pak(tmp_path, synthetic_pac, monkeypatch)
-
-
-@pytest.fixture
-def edit_ws(pak: Extracted, intel75: SpeciesIntel, clock: Clock) -> Iterator[MonsterWorkspace]:
-    workspace = new_editor_ws(pak, intel75, clock)
-    yield workspace
-    workspace.close()
+from .test_brain import cursor, make, settle, view
 
 
 @pytest.fixture

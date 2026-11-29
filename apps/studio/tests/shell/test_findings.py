@@ -8,16 +8,7 @@ import pytest
 from mhfu.findings import Finding
 from mhfu_studio.shell import studio
 from mhfu_studio.shell.studio import SLOW_COST, SLOW_EVERY, Findings
-
-
-class Clock:
-    """`time.monotonic`, moved by the checks themselves."""
-
-    def __init__(self) -> None:
-        self.time = 0.0
-
-    def __call__(self) -> float:
-        return self.time
+from mhfu_studio.shell.testing import Clock
 
 
 class Doc:
