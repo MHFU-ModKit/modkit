@@ -54,7 +54,14 @@ breaking change is `!` or a `BREAKING CHANGE:` footer). CI checks every commit w
 
 release-please opens one release PR per module from its commits; merging it tags
 `<module>-v<version>` and `release.yml` attaches the assets (`modkit-ci bundle`). Nothing else
-bumps a version.
+bumps a version. Below 1.0 a breaking change bumps the minor and a feature the patch.
+
+A module goes 1.0 once it meets all of:
+
+- no undocumented public objects (`modkit-ci docs build` prints the count per module)
+- one minor release with no breaking change
+- its README example runs in a test
+- a framework module: every Lua function has an example that the lupa tests run
 
 ## No game data
 
