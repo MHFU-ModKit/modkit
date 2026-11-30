@@ -83,6 +83,7 @@ def test_shows_in_the_views_place(make_window: Make, none: None) -> None:
     assert "No MHFU extraction found" in text
     assert "Maps and monsters need the MHFU extraction." in text
     assert [tile.label.text() for tile in start_page.tiles] == ["Area A"] and "Map one" in text
+    assert not start_page.busy.isVisibleTo(start_page)  # nothing opens
     window.studio.switch("monster")
     window.sync()
     assert window.stage.currentWidget() is window.view  # a workspace that always has a view

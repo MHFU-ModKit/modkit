@@ -42,6 +42,25 @@ def switch(window: Window, name: str) -> None:
     window.sync()
 
 
+def test_every_widget_has_a_qt_owner(make_window: Make) -> None:
+    """A widget only Python holds dies when the collector runs, even while Qt walks every widget
+    (a segfault)."""
+    before = {getCppPointer(widget)[0] for widget in QApplication.topLevelWidgets()}
+    window = make_window()
+    window.studio.show_start(True)
+    window.sync()
+    window.studio.show_start(False)
+    window.sync()
+    loose = [
+        type(widget).__name__
+        for widget in QApplication.topLevelWidgets()
+        if widget.parent() is None
+        and widget is not window
+        and getCppPointer(widget)[0] not in before
+    ]
+    assert loose == []
+
+
 def test_layout_per_workspace(make_window: Make) -> None:
     window = make_window()
     items, notes = dock(window, "map/Items"), dock(window, "map/Notes")
