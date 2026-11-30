@@ -11,8 +11,8 @@ from collections.abc import Collection, Mapping, Sequence
 
 import numpy as np
 import numpy.typing as npt
-from mhp_formats import pmo
-from mhp_formats.pmo import Influence, Vec3
+from mhp_formats import Vec3, pmo
+from mhp_formats.pmo import Influence
 
 from .mesh import PALETTE, Part, Skinned
 

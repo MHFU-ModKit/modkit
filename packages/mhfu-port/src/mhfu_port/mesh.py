@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
-from mhp_formats import p3rd, pmo
+from mhp_formats import Vec3, p3rd, pmo
 from mhp_formats.pac import Pac
-from mhp_formats.pmo import Influence, Triangle, Vec3
+from mhp_formats.pmo import Influence, Triangle
 from mhp_formats.psp.color import Rgba
 from mhp_formats.psp.vtype import BITS8, BITS16, VertexType, quantize_vertices
 from numpy.typing import NDArray

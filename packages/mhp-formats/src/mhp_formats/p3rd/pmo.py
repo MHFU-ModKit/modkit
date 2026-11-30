@@ -12,8 +12,8 @@ from construct import Array, Float32l, Int32ul
 from construct_typed import DataclassMixin, DataclassStruct, csfield
 
 from .. import pmo
-from .._base import FormatError
-from ..pmo import Vec3, _MeshCounts
+from .._base import FormatError, Vec3
+from ..pmo import _MeshCounts
 
 __all__ = ["Mesh", "Pmo"]
 

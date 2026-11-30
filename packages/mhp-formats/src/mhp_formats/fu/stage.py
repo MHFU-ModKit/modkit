@@ -17,7 +17,7 @@ from typing import Any, NamedTuple, Self
 from construct import Array, Const, Float32l, GreedyBytes, Int8ul, Int16ul, Int32sl, Int32ul
 from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_noinit
 
-from .._base import FormatError
+from .._base import FormatError, Vec3
 from ..pac import Pac
 
 __all__ = [
@@ -40,8 +40,6 @@ __all__ = [
     "cells_for_tri",
     "fit_grid",
 ]
-
-Vec3 = tuple[float, float, float]
 
 TRI_SIZE = 56
 TERM = 0xFFFFFFFF

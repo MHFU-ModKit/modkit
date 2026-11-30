@@ -26,13 +26,14 @@ from typing import TYPE_CHECKING
 
 from mhfu import addresses
 from mhfu.memory import Unmapped
+from mhfu.points import Vec3
 from mhfu.structs import DRAW_GATE, BigMonster
 from PIL import Image, ImageDraw, ImageFont
 from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
 
 from mhfu_live import boot, quests, route, survival
 from mhfu_live.session import Launcher, Session
-from mhfu_live.teleport import OffFloor, Vec3, floor, loaded_player, teleport
+from mhfu_live.teleport import OffFloor, floor, loaded_player, teleport
 
 if TYPE_CHECKING:
     from mhfu.points import Point

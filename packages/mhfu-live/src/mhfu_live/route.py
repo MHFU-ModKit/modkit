@@ -27,7 +27,7 @@ from functools import cached_property
 
 from mhfu import addresses, points
 from mhfu.files import Extracted
-from mhfu.points import Point
+from mhfu.points import Point, Vec3
 from mhfu.stage import (
     WALL_CHUNK,
     Exit,
@@ -62,7 +62,6 @@ __all__ = [
     "wall_climbs",
 ]
 
-Vec3 = tuple[float, float, float]
 Log = Callable[[str], None]
 
 STEP = 100.0

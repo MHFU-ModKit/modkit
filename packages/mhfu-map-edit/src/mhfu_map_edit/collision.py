@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 from mhfu.findings import Finding, Level
+from mhp_formats import Vec3
 from mhp_formats.fu.stage import Collision, Hits, Tri, TriFlags, cells_for_tri
 
 from mhfu_map_edit import ops as stage_ops
@@ -34,7 +35,6 @@ __all__ = [
     "serialise",
 ]
 
-Vec3 = tuple[float, float, float]
 LIST_CAP = 124
 """The longest cell list retail ships; whether the engine minds a longer one is unknown."""
 FLOOR = 1

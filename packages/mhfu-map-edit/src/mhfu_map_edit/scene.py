@@ -18,6 +18,7 @@ import numpy.typing as npt
 from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
 from mhfu.stage import stage_name, stage_title
+from mhp_formats import Vec3
 from mhp_formats.fu.stage import Hits, Tri
 from mhp_formats.pmo import Block, Budget, Material, Pmo
 from mhp_formats.psp.ge import Opcode, triangles
@@ -56,7 +57,6 @@ __all__ = [
 Array = npt.NDArray[Any]
 Point = Sequence[float] | Array
 """A position: three numbers, or an array of them."""
-Vec3 = tuple[float, float, float]
 Key = tuple[int, int]
 """(sub, group)."""
 

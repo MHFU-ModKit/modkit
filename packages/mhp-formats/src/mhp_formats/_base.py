@@ -4,6 +4,8 @@
 
 from typing import Protocol, Self
 
+Vec3 = tuple[float, float, float]
+
 
 class FormatError(ValueError):
     """Bytes that are not the format they were read as."""

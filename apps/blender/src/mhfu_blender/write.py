@@ -20,10 +20,10 @@ from mhfu import inject
 from mhfu_port import constraints, fk, mesh, motion, rig
 from mhfu_port.mesh import Part, Skinned
 from mhfu_port.model import ANIMATION, MHFU, MODEL, SKELETON, MeshGroup, Model
-from mhp_formats import fu, pmo
+from mhp_formats import Vec3, fu, pmo
 from mhp_formats.anim import Clip
 from mhp_formats.pac import Pac
-from mhp_formats.pmo import BoneSlot, Vec3
+from mhp_formats.pmo import BoneSlot
 from mhp_formats.psp.vtype import Row, Vertices, quantize, quantize_weights
 from mhp_formats.skeleton import FU_MAGIC, Skeleton
 from mhp_formats.tmh import Tmh

@@ -13,15 +13,13 @@ from typing import Self
 from construct import Array, ConstructError, Float32l, Int32sl, Int32ul
 from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_const
 
-from ._base import FormatError
+from ._base import FormatError, Vec3
 
-__all__ = ["BONE_TAG", "Bone", "FU_MAGIC", "P3RD_MAGIC", "Skeleton", "Vec3"]
+__all__ = ["BONE_TAG", "Bone", "FU_MAGIC", "P3RD_MAGIC", "Skeleton"]
 
 FU_MAGIC = 0xC0000000
 P3RD_MAGIC = 0x80000000
 BONE_TAG = 0x40000000
-
-Vec3 = tuple[float, float, float]
 
 
 @dataclass

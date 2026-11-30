@@ -9,6 +9,7 @@ from functools import cached_property
 
 from mhfu import files
 from mhfu.files import Extracted
+from mhp_formats import Vec3
 from mhp_formats.fu.stage import TRI_SIZE, Hits, Stage
 from mhp_formats.pac import Pac
 from mhp_formats.pmo import Pmo
@@ -25,7 +26,6 @@ __all__ = [
 TERRAIN, TEXTURES, PROPS, COLLISION = 0, 1, 2, 5
 """Entries of a stage PAC; an op's `sub` names one of the two PMOs."""
 MESHES = (TERRAIN, PROPS)
-Vec3 = tuple[float, float, float]
 
 
 @dataclass(frozen=True)

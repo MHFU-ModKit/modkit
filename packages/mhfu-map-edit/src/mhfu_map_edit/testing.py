@@ -12,6 +12,7 @@ from mhfu import addresses, files
 from mhfu.files import Extracted
 from mhfu.memory import Live, Memory
 from mhfu.testing import stage_exit, write_game
+from mhp_formats import Vec3
 from mhp_formats.fu.stage import (
     BASE,
     GRID_POINTER,
@@ -60,7 +61,6 @@ __all__ = [
     "write_obj_assets",
 ]
 
-Vec3 = tuple[float, float, float]
 Segment = tuple[Prim, list[int], int | None]
 """A primitive run: its kind, its vertex indices, and the face flag set before it or None."""
 

@@ -14,6 +14,7 @@ import numpy as np
 from mhfu import files
 from mhfu import stage as mhfu_stage
 from mhfu.files import Extracted
+from mhp_formats import Vec3
 from mhp_formats.fu.stage import Hits, Stage
 from mhp_formats.pmo import Pmo
 
@@ -32,8 +33,6 @@ __all__ = [
 
 LANDING_TOLERANCE = 60.0
 """How far from a floor an exit's destination may be and still stand on it."""
-
-Vec3 = tuple[float, float, float]
 
 
 class Landing(NamedTuple):
