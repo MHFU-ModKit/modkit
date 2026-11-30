@@ -6,6 +6,8 @@ left to right and top to bottom. Bytes, not pixels, so it serves every bit depth
 
 from array import array
 
+__all__ = ["BLOCK_ROWS", "swizzle", "unswizzle"]
+
 BLOCK_BYTES = 16
 BLOCK_ROWS = 8
 

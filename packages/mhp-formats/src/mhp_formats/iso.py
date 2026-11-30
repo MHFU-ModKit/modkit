@@ -9,6 +9,8 @@ from typing import Any
 from ._base import FormatError
 from .databin import DataBin, Game, _iso_extra, decrypt
 
+__all__ = ["DATA_BIN", "data_file_name", "extract"]
+
 DATA_BIN = "PSP_GAME/USRDIR/DATA.BIN"
 DATA_FILES = "data_files"
 _ID_FILE = "UMD_DATA.BIN"

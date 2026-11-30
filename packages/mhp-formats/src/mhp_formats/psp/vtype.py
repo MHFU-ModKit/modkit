@@ -19,6 +19,22 @@ from typing import Self
 from .._base import FormatError
 from .color import Color, Rgba, pack, unpack
 
+__all__ = [
+    "BITS16",
+    "BITS8",
+    "COLOR_4444",
+    "COLOR_5650",
+    "COLOR_8888",
+    "FLOAT",
+    "NONE",
+    "Row",
+    "VertexType",
+    "Vertices",
+    "quantize",
+    "quantize_vertices",
+    "quantize_weights",
+]
+
 NONE, BITS8, BITS16, FLOAT = 0, 1, 2, 3
 """Component format of weights, texture, normal and position (8/16-bit are fixed point)."""
 COLOR_5650, COLOR_5551, COLOR_4444, COLOR_8888 = 4, 5, 6, 7

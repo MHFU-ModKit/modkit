@@ -32,6 +32,20 @@ from .psp.ge import Command, DisplayList, Opcode, Prim, origins
 from .psp.strip import Stripper
 from .psp.vtype import COLOR_5650, VertexType, Vertices, quantize
 
+__all__ = [
+    "Block",
+    "BoneSlot",
+    "Budget",
+    "Group",
+    "Influence",
+    "Material",
+    "Mesh",
+    "Pmo",
+    "Triangle",
+    "Vec3",
+    "block_commands",
+]
+
 Vec3 = tuple[float, float, float]
 Triangle = tuple[int, int, int]
 Influence = tuple[int, float]

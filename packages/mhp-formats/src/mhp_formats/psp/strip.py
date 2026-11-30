@@ -9,6 +9,8 @@ list) rather than for the stripifier's own decomposition.
 
 from collections.abc import Iterable
 
+__all__ = ["Stripper"]
+
 Triangle = tuple[int, int, int]
 
 

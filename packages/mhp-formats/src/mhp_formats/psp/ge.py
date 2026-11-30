@@ -16,6 +16,8 @@ from typing import NamedTuple, Self
 from .._base import FormatError
 from .vtype import VertexType
 
+__all__ = ["Command", "DisplayList", "Draw", "Opcode", "Prim", "origins", "triangles"]
+
 
 class Opcode(IntEnum):
     """The command opcodes (the top byte of a word) the games' lists use, and their kin."""

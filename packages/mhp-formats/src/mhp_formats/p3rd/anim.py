@@ -11,6 +11,8 @@ import struct
 
 from ..anim import AnimPack, sniff_pack
 
+__all__ = ["Anim"]
+
 
 class Anim(AnimPack):
     _clip_struct = struct.Struct("<3If")

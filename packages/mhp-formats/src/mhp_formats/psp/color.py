@@ -9,6 +9,8 @@ import sys
 from array import array
 from enum import IntEnum
 
+__all__ = ["Color", "Rgba", "from_rgba", "pack", "to_rgba", "unpack"]
+
 Rgba = tuple[int, int, int, int]
 
 

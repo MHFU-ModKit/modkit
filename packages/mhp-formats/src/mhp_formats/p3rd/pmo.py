@@ -15,6 +15,8 @@ from .. import pmo
 from .._base import FormatError
 from ..pmo import Vec3, _MeshCounts
 
+__all__ = ["Mesh", "Pmo"]
+
 
 @dataclass
 class _MeshRecord(DataclassMixin):

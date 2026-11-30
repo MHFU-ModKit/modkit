@@ -20,6 +20,24 @@ from construct import Array, Int32ul
 
 from ._base import FormatError
 
+__all__ = [
+    "AnimPack",
+    "CHANNEL_BITS",
+    "Channel",
+    "Clip",
+    "EMPTY",
+    "Keyframe",
+    "Kind",
+    "Stream",
+    "Track",
+    "channel_kind",
+    "dequantize",
+    "quantize",
+    "read_keyframes",
+    "sniff_pack",
+    "write_keyframes",
+]
+
 EMPTY = 0xFFFFFFFF
 """A slot without a clip."""
 

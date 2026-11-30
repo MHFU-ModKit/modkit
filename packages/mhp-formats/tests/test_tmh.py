@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from mhp_formats import FormatError
 from mhp_formats.pac import Pac, walk
+from mhp_formats.psp.color import Rgba
 from mhp_formats.psp.swizzle import swizzle
-from mhp_formats.tmh import MAGIC, Clut, Rgba, TextureImage, Tmh, TmhImage, quantize
+from mhp_formats.tmh import MAGIC, Clut, TextureImage, Tmh, TmhImage, quantize
 
 BPP = (16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8)
 
