@@ -47,7 +47,7 @@ from mhfu_ai_script import ir
 from mhfu_ai_script.draw import nested
 from mhfu_ai_script.opcodes import END_KINDS, LISTS, SLOTS, Flow, Shape, slot
 
-__all__ = ["LIMIT", "WARN", "Budget", "Draw", "Restart", "Run", "contexts", "needs"]
+__all__ = ["LIMIT", "ROUTE_LISTS", "WARN", "Budget", "Draw", "Restart", "Run", "contexts", "needs"]
 
 LIMIT = 999
 """Dispatches in one run: the 1000th is not made."""

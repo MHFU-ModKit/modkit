@@ -16,6 +16,30 @@ from mhfu_ai_script.disasm import SENTINEL, VARIANTS
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, set_args
 from mhfu_ai_script.opcodes import Opcode, Shape, operands
 
+__all__ = [
+    "ENTITY_BASE",
+    "FAKE_BASE",
+    "FAKE_SIZE",
+    "HEADER_OFFSET",
+    "LOAD_ADDRESS",
+    "NATIVE_BASE",
+    "NATIVE_REGION",
+    "PROGRAM_BASE",
+    "PUSH_ADDRESS",
+    "ROW",
+    "TWO_HEADER_ROW",
+    "edited_program",
+    "enraged_after_hub",
+    "first_enter",
+    "native",
+    "opcode_nodes",
+    "plain",
+    "poke_bytes",
+    "sample_program",
+    "shared_list_program",
+    "two_header_program",
+]
+
 FAKE_BASE = addresses.RAM.start + 0x1BB_0000
 """The first byte of a fake game's memory, below SCRIPT_HEADERS."""
 NATIVE_BASE = FAKE_BASE + 0x1000

@@ -24,6 +24,8 @@ from mhfu import inject as sticks
 from mhfu_ai_script import asm, ir
 from mhfu_ai_script.container import Head, container
 
+__all__ = ["build", "deploy", "lua_module", "ship"]
+
 if TYPE_CHECKING:
     from mhfu_ai_script.build import Built
 

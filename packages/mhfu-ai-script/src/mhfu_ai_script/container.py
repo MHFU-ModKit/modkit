@@ -22,6 +22,8 @@ from functools import cached_property
 
 from mhfu_ai_script import asm, ir
 
+__all__ = ["HEAD", "IMAGE_OFF", "MAGIC", "Container", "ContainerError", "Head", "Kind", "container"]
+
 MAGIC = b"MHAI"
 VERSION = 1
 HEAD = 0x40

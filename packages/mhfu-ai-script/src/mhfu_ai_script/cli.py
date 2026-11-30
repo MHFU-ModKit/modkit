@@ -41,6 +41,8 @@ from mhfu_ai_script.check import node_of
 from mhfu_ai_script.parse import ParseError
 from mhfu_ai_script.vars import Var
 
+__all__ = ["register", "report", "vet"]
+
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 

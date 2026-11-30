@@ -26,6 +26,8 @@ from mhfu_ai_script import disasm, ir
 from mhfu_ai_script.disasm import BadScript, Scripts
 from mhfu_ai_script.opcodes import COUNT, NUMBERED, Shape, derived_count, marker_sub, slot
 
+__all__ = ["LiftError", "lift", "lift_all", "routine"]
+
 _HEADLESS = frozenset({Shape.SWITCH, Shape.RANDOM, Shape.BUCKET, Shape.ZONE})
 """Shapes whose first marker follows the header with nothing between."""
 
