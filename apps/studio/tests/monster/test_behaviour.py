@@ -16,32 +16,8 @@ from mhfu_port.manifest import Manifest, ManifestError
 from mhfu_studio.monster import behaviour, clips
 from mhfu_studio.monster.document import PortDocument
 
-BODY = """
-[clips.walk]
-slot = 1
-frames = 10
-[parts.head]
-index = 1
-[moves.charge]
-main = 1
-sub = 4
-clip = "walk"
-[moves.stamp]
-clip = "walk"
-after = "stamp_2"
-[moves.stamp_2]
-clip = "walk"
-[moves.flinch_head]
-clip = "walk"
-[behaviour.blocks.b1]
-kind = "played_for"
-at = [260.0, 0.0]
-frames = 20
-play = ["stamp"]
-[behaviour.moves.charge]
-at = [0.0, 0.0]
-during = ["b1"]
-"""
+from .conftest import BODY
+
 Open = Callable[[str], PortDocument]
 
 

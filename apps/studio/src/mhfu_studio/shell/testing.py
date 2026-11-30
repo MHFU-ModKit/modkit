@@ -1,22 +1,70 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Toolkit-free test doubles: a document and a workspace."""
+"""Toolkit-free test doubles: a document, a workspace, a clock and an inline executor."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Sequence
+from concurrent.futures import Future
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from mhfu.findings import Finding
 
 from mhfu_studio.shell.document import History
+from mhfu_studio.shell.input import Button, Mod, Pointer
 from mhfu_studio.shell.workspace import Workspace
 
 if TYPE_CHECKING:
     import moderngl
 
     from mhfu_studio.shell.viewport import Viewport
+
+Result = TypeVar("Result")
+#: the size of the view the synthetic pointers are in
+VIEW_SIZE = (320, 240)
+ScreenPoint = tuple[float, float]
+
+
+def pointer_event(
+    kind: Literal["press", "move", "release"], position: ScreenPoint, mods: Mod = Mod.NONE
+) -> Pointer:
+    """A left-button press, move or release at `position` in a `VIEW_SIZE` view."""
+    held = Button.LEFT if kind in ("press", "move") else Button.NONE
+    changed = Button.NONE if kind == "move" else Button.LEFT
+    return Pointer(
+        kind, position[0], position[1], VIEW_SIZE, button=changed, buttons=held, mods=mods
+    )
+
+
+class Clock:
+    """`time.monotonic` as a test moves it."""
+
+    def __init__(self) -> None:
+        self.time = 0.0
+
+    def __call__(self) -> float:
+        return self.time
+
+
+def resolved(func: Callable[..., Result], *args: Any) -> Future[Result]:
+    """A future already holding what `func(*args)` returned, or the error it raised."""
+    done: Future[Result] = Future()
+    try:
+        done.set_result(func(*args))
+    except Exception as error:
+        done.set_exception(error)
+    return done
+
+
+class Inline:
+    """An executor that runs a call as it is asked."""
+
+    def submit(self, func: Callable[..., Any], *args: Any) -> Future[Any]:
+        return resolved(func, *args)
+
+    def shutdown(self, *_: Any, **_kwargs: Any) -> None:
+        pass
 
 
 class FakeDocument:

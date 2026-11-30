@@ -1,30 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from functools import partial
 from typing import Any
 
 import pytest
 from mhfu_port.manifest import AttackWindow
 from mhfu_studio.monster.panels.timeline import LANE_HEIGHT, STRIP_TIP, TimelinePanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit, theme
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
+from .conftest import show_panel
+
 LEFT = Qt.MouseButton.LeftButton
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> TimelinePanel:
-    """Shown, and synced on every change as the window would."""
-    studio = Studio([workspace])
-    panel = TimelinePanel(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(900, 320)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    return panel
+make = partial(show_panel, cls=TimelinePanel, size=(900, 320))
 
 
 @pytest.fixture

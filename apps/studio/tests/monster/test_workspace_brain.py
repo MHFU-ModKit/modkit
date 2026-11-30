@@ -7,8 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterator
-from concurrent.futures import Future
+from collections.abc import Iterator
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -35,9 +34,10 @@ from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
 from mhfu_studio.shell.studio import Studio
+from mhfu_studio.shell.testing import Clock, Inline
 from ppsspp_debug import DebuggerError
 
-from .conftest import end, enter, header, routine
+from .conftest import end, enter, header, routine, warm_up
 
 PAC = f"file_{files.monster_pac(75):05d}.bin"
 
@@ -59,31 +59,6 @@ def lift(row: int = 75) -> ir.Program:
 HUB = "75:00002000"
 
 
-class Clock:
-    """The debounce's clock: a test moves it."""
-
-    def __init__(self) -> None:
-        self.time = 0.0
-
-    def __call__(self) -> float:
-        return self.time
-
-
-class Inline:
-    """An executor that runs a call as it is asked."""
-
-    def submit(self, func: Callable[..., Any], *args: Any) -> Future[Any]:
-        done: Future[Any] = Future()
-        try:
-            done.set_result(func(*args))
-        except Exception as error:
-            done.set_exception(error)
-        return done
-
-    def shutdown(self, *_: Any, **_kwargs: Any) -> None:
-        pass
-
-
 @pytest.fixture
 def game(tmp_path: Path, synthetic_pac: bytes) -> Extracted:
     """An extraction with Tigrex's, its sibling 76's and a small monster's model PAC."""
@@ -91,11 +66,6 @@ def game(tmp_path: Path, synthetic_pac: bytes) -> Extracted:
         tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76, 5)}
     )
     return Extracted(tmp_path)
-
-
-@pytest.fixture
-def clock() -> Clock:
-    return Clock()
 
 
 @pytest.fixture(autouse=True)
@@ -274,9 +244,7 @@ def test_the_warmup_reads_the_file_off_the_gui_thread(
     workspace.scan_brain = scan
     pac = game.path(files.monster_pac(75))
     try:
-        warm = workspace.warmup(pac)
-        assert warm is not None and warm.done is not None
-        warm.done(warm.run())
+        warm_up(workspace, pac)
         monkeypatch.setattr(Scene, "from_path", None)  # open reads nothing more
         monkeypatch.setattr(workspace, "scan_brain", None)
         workspace.open(pac)
@@ -950,9 +918,7 @@ def test_em75_opens_edits_finds_and_sends(
     workspace = real(shipped, intel75, clock)
     try:
         pac = shipped.path(files.monster_pac(75))
-        warm = workspace.warmup(pac)
-        assert warm is not None and warm.done is not None
-        warm.done(warm.run())
+        warm_up(workspace, pac)
         workspace.open(pac)
         species_doc = workspace.species_doc
         assert (

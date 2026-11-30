@@ -5,12 +5,14 @@ how the scope behaves in the panel."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import pytest
 from mhfu_port import behaviour as model
-from mhfu_port.behaviour import Block, MoveNode, Path, Trigger
-from mhfu_port.manifest import Move
+from mhfu_port.behaviour import Block, Path, Trigger
+from mhfu_port.manifest import Manifest, Move
 from mhfu_studio.monster import behaviour
 from mhfu_studio.monster.behaviour import ALL, CANVAS, ORDER
 from mhfu_studio.monster.document import PortDocument
@@ -26,11 +28,12 @@ from mhfu_studio.monster.panels.behaviour import (
 )
 from mhfu_studio.monster.panels.node_graph import NodeSpec
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QAction, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
+
+from .conftest import drag, port_at, rules_graph, scope, show_panel, titles
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 
@@ -49,64 +52,28 @@ def rng(low: int, high: int) -> str:
     return f"#{low}\u2013#{high}"
 
 
-def graph(manifest: Any) -> None:
-    """Six rules: two while charge plays (ranks 1, 2), a flinch of any part (3), a flinch of
-    the head (4), a notice (5) and a part break (6); stamp is played by three of them."""
-    for name in ("stamp", "stamp_2", "flinch_head", "howl"):
-        manifest.moves[name] = Move(clip="walk")
-    behaviour = manifest.behaviour
-    behaviour.blocks["b1"] = Block(
-        "played_for", (260.0, 0.0), {"frames": 20}, next=["b2"], label="first"
-    )
-    behaviour.blocks["b2"] = Block("cooldown", (460.0, 0.0), {"frames": 30}, play=["stamp"])
-    behaviour.blocks["b3"] = Block("played_for", (260.0, 100.0), {"frames": 90}, play=["stamp_2"])
-    behaviour.blocks["b4"] = Block("on_flinch", (260.0, 200.0), play=["stamp"], label="any flinch")
-    behaviour.blocks["b5"] = Block("on_flinch", (260.0, 300.0), {"part": 1}, play=["flinch_head"])
-    behaviour.blocks["b6"] = Block("on_noticed", (260.0, 400.0), next=["b7"])
-    behaviour.blocks["b7"] = Block("force", (460.0, 400.0), play=["howl"], label="at once")
-    behaviour.blocks["b8"] = Block("on_part_broken", (260.0, 500.0), {"part": 1}, play=["stamp"])
-    behaviour.moves["charge"] = MoveNode((0.0, 0.0), ["b1", "b3"])
-    manifest.moves["charge"] = Move(clip="walk")
-    for index, name in enumerate(("stamp", "stamp_2", "flinch_head", "howl")):
-        behaviour.moves[name] = MoveNode((900.0, 160.0 * index))
+def labelled_graph(manifest: Manifest) -> None:
+    """`rules_graph`, its first block labelled."""
+    rules_graph(manifest)
+    manifest.behaviour.blocks["b1"].label = "first"
 
 
 @pytest.fixture
-def trigger_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
-    assert workspace.doc is not None
-    workspace.doc.edit(graph)
-    workspace.sync()
-    return workspace
+def graph_edit() -> Callable[[Manifest], None]:
+    return labelled_graph
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> BehaviourPanel:
-    studio = Studio([workspace])
-    panel = BehaviourPanel(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(1100, 640)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    qtbot.wait(20)
-    return panel
+make = partial(show_panel, cls=BehaviourPanel, size=(1100, 640), settle_ms=20)
 
 
 @pytest.fixture
-def panel(qtbot: Any, trigger_workspace: MonsterWorkspace) -> BehaviourPanel:
-    return make(qtbot, trigger_workspace)
+def panel(qtbot: Any, graphed_workspace: MonsterWorkspace) -> BehaviourPanel:
+    return make(qtbot, graphed_workspace)
 
 
 def doc(workspace: MonsterWorkspace) -> PortDocument:
     assert workspace.doc is not None
     return workspace.doc
-
-
-def pick(qtbot: Any, panel: BehaviourPanel, key: str) -> None:
-    """A click on the outline's row for `key`."""
-    out = panel.outline
-    QTest.mouseClick(out.viewport(), LEFT, NONE, out.visualItemRect(out.item_of(key)).center())
-    qtbot.wait(40)
 
 
 def shown(panel: BehaviourPanel) -> set[str]:
@@ -115,12 +82,6 @@ def shown(panel: BehaviourPanel) -> set[str]:
 
 def node_position(panel: BehaviourPanel, node: str) -> list[float]:
     return list(panel.view._shown[node].view.xy_pos)
-
-
-def frames(panel: BehaviourPanel) -> list[str]:
-    """The frame titles top to bottom."""
-    nodes = [node for node in panel.view.viewer.all_nodes() if not hasattr(node, "text_item")]
-    return [node.name for node in sorted(nodes, key=lambda node: node.xy_pos[1])]
 
 
 def cells(panel: BehaviourPanel) -> dict[str, tuple[str, str, str, str]]:
@@ -181,23 +142,23 @@ def test_every_row_has_a_tip(panel: BehaviourPanel) -> None:
 
 
 def test_the_outline_follows_the_document(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: port_manifest.behaviour.blocks.__setitem__(
             "b9", Block("on_tail_cut", (0.0, 600.0), play=["howl"])
         )
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
     rowsby = cells(panel)
     assert rowsby[ALL][0] == "All rules (7)" and rowsby["on_tail_cut"][1:3] == ("1", rank_label(7))
 
 
-def test_the_words_of_a_trigger(trigger_workspace: MonsterWorkspace) -> None:
-    assert trigger_workspace.manifest is not None
+def test_the_words_of_a_trigger(graphed_workspace: MonsterWorkspace) -> None:
+    assert graphed_workspace.manifest is not None
     trigger_by_key = {
-        trigger.key: trigger for trigger in model.triggers(trigger_workspace.manifest)
+        trigger.key: trigger for trigger in model.triggers(graphed_workspace.manifest)
     }
     assert triggers.span(trigger_by_key["on_flinch"]) == rng(3, 4) and triggers.span(
         trigger_by_key["on_noticed"]
@@ -235,7 +196,7 @@ NOTES = {"b1": "go", "b2": "", "b3": "then"}
 MOVES = {"m": spec("move:m", "m"), "n": spec("move:n", "n")}
 
 
-def test_node_of_maps_a_displayed_node_back(trigger_workspace: MonsterWorkspace) -> None:
+def test_node_of_maps_a_displayed_node_back(graphed_workspace: MonsterWorkspace) -> None:
     shown = ("b1", "b1~2", "ref:b3:stamp", "ref:b3~2:stamp", "open:b3", "frame:4", "move:charge")
     assert [rows.node_of(index) for index in shown] == [
         "b1",
@@ -255,8 +216,8 @@ def test_node_of_maps_a_displayed_node_back(trigger_workspace: MonsterWorkspace)
         None,
         None,
     ]
-    assert trigger_workspace.manifest is not None
-    assert rows.players(model.paths(trigger_workspace.manifest)) == {
+    assert graphed_workspace.manifest is not None
+    assert rows.players(model.paths(graphed_workspace.manifest)) == {
         "stamp": (1, 3, 6),
         "stamp_2": (2,),
         "flinch_head": (4,),
@@ -411,27 +372,27 @@ def to_order(qtbot: Any, panel: BehaviourPanel) -> None:
 
 
 def test_all_canvas_is_the_stored_canvas_unchanged(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     to_canvas(qtbot, panel)
-    manifest = doc(trigger_workspace).manifest
-    assert panel.workspace.scope == ALL and trigger_workspace.all_view == CANVAS
+    manifest = doc(graphed_workspace).manifest
+    assert panel.workspace.scope == ALL and graphed_workspace.all_view == CANVAS
     assert shown(panel) == {*manifest.behaviour.blocks, *map(behaviour.move_id, manifest.moves)}
     assert node_position(panel, "b2") == [460.0, 0.0] and not panel.spread.isHidden()
     assert panel.title.text().startswith("8 blocks · 6 of")
 
 
 def test_a_trigger_shows_only_its_rules_in_rank_order(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    assert trigger_workspace.scope == "on_flinch" and shown(panel) == {
+    scope(qtbot, panel, "on_flinch")
+    assert graphed_workspace.scope == "on_flinch" and shown(panel) == {
         "b4",
         "b5",
         "ref:b4:stamp",
         "ref:b5:flinch_head",
     }
-    assert frames(panel) == [f"{rank_label(3)} · any flinch", f"{rank_label(4)} · (no note)"]
+    assert titles(panel) == [f"{rank_label(3)} · any flinch", f"{rank_label(4)} · (no note)"]
     assert panel.title.text() == f"All › Flinch — 2 rules, {rng(3, 4)} of 6"
     assert panel.spread.isHidden() and panel.hint.text() == SCOPED_HINT
     assert panel.view._shown["ref:b4:stamp"].view.badge == "×3"
@@ -441,24 +402,24 @@ def test_a_trigger_shows_only_its_rules_in_rank_order(
         rule_line(3, "Flinch"),
         rule_line(6, "Part break"),
     ]
-    pick(qtbot, panel, ALL)
-    assert trigger_workspace.scope == ALL and "b8" in shown(panel) and panel.spread.isHidden()
+    scope(qtbot, panel, ALL)
+    assert graphed_workspace.scope == ALL and "b8" in shown(panel) and panel.spread.isHidden()
 
 
 def test_a_rule_that_plays_nothing_is_a_row_without_a_move(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     def count(manifest: Any) -> None:
         blocks = manifest.behaviour.blocks
         blocks["b9"] = Block("on_tail_cut", (260.0, 600.0), next=["b10"], label="count the cuts")
         blocks["b10"] = Block("counter_add", (460.0, 600.0), {"counter": "cuts"})
 
-    doc(trigger_workspace).edit(count)
-    trigger_workspace.sync()
+    doc(graphed_workspace).edit(count)
+    graphed_workspace.sync()
     panel.sync()
-    pick(qtbot, panel, "on_tail_cut")
+    scope(qtbot, panel, "on_tail_cut")
     assert shown(panel) == {"b9", "b10"}
-    assert frames(panel) == [f"{rank_label(1)} · count the cuts"], (
+    assert titles(panel) == [f"{rank_label(1)} · count the cuts"], (
         "a rule that plays nothing ranks first"
     )
     assert {(wire.src, wire.dst) for wire in panel.view._links} == {("b9", "b10")}
@@ -468,7 +429,7 @@ def test_a_rule_that_plays_nothing_is_a_row_without_a_move(
 def test_a_while_trigger_draws_its_move_once_wired_into_every_row(
     qtbot: Any, panel: BehaviourPanel
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     assert behaviour.move_id("charge") in shown(panel)
     assert {"b1", "b2", "b3", "ref:b2:stamp", "ref:b3:stamp_2"} <= shown(panel)
     wires = {(wire.src, wire.dst) for wire in panel.view._links}
@@ -477,27 +438,27 @@ def test_a_while_trigger_draws_its_move_once_wired_into_every_row(
         (behaviour.move_id("charge"), "b3"),
         ("b1", "b2"),
     }
-    assert frames(panel) == [f"{rank_label(1)} · first", f"{rank_label(2)} · (no note)"]
+    assert titles(panel) == [f"{rank_label(1)} · first", f"{rank_label(2)} · (no note)"]
     first = panel.view._shown["b1"].view
     start = panel.view._shown[behaviour.move_id("charge")].view
     assert start.xy_pos[0] + start.width < first.xy_pos[0]
 
 
 def test_an_empty_trigger_shows_nothing_and_says_so(qtbot: Any, panel: BehaviourPanel) -> None:
-    pick(qtbot, panel, "on_tail_cut")
-    assert shown(panel) == set() and frames(panel) == []
+    scope(qtbot, panel, "on_tail_cut")
+    assert shown(panel) == set() and titles(panel) == []
     assert panel.title.text() == "All › Tail cut — no rules"
 
 
 def test_a_scope_changes_fit_the_canvas(qtbot: Any, panel: BehaviourPanel) -> None:
-    pick(qtbot, panel, "on_noticed")
+    scope(qtbot, panel, "on_noticed")
     seen = panel.view.viewer.mapToScene(panel.view.viewer.viewport().rect()).boundingRect()
     assert all(
         seen.contains(shown_node.view.sceneBoundingRect())
         for shown_node in panel.view._shown.values()
     )
     panel.view.viewer.set_zoom(0.2)
-    pick(qtbot, panel, "on_part_broken")
+    scope(qtbot, panel, "on_part_broken")
     seen = panel.view.viewer.mapToScene(panel.view.viewer.viewport().rect()).boundingRect()
     assert all(
         seen.contains(shown_node.view.sceneBoundingRect())
@@ -507,80 +468,80 @@ def test_a_scope_changes_fit_the_canvas(qtbot: Any, panel: BehaviourPanel) -> No
 
 
 def test_the_scope_survives_a_sync_and_a_rebuilt_panel(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     before = shown(panel)
     panel.sync()
-    trigger_workspace.sync()
+    graphed_workspace.sync()
     panel.sync()
-    assert trigger_workspace.scope == "during:charge" and shown(panel) == before
-    again = make(qtbot, trigger_workspace)
+    assert graphed_workspace.scope == "during:charge" and shown(panel) == before
+    again = make(qtbot, graphed_workspace)
     assert (
         shown(again) == before and again.outline.currentItem().data(triggers.KEY) == "during:charge"
     )
 
 
 def test_a_scope_that_is_gone_falls_back_to_all(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
-    doc(trigger_workspace).edit(
+    scope(qtbot, panel, "during:charge")
+    doc(graphed_workspace).edit(
         lambda port_manifest: setattr(port_manifest.behaviour.moves["charge"], "during", [])
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
-    assert trigger_workspace.scope == ALL and "b8" in shown(panel)
+    assert graphed_workspace.scope == ALL and "b8" in shown(panel)
 
 
 def test_a_finding_on_a_block_outside_the_scope_switches_to_its_trigger(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    trigger_workspace.reveal(("block", "b8"), "behaviour")
+    scope(qtbot, panel, "on_flinch")
+    graphed_workspace.reveal(("block", "b8"), "behaviour")
     panel.sync()
-    assert trigger_workspace.scope == "on_part_broken" and "b8" in shown(panel)
+    assert graphed_workspace.scope == "on_part_broken" and "b8" in shown(panel)
     assert panel.view.selected() == ["b8"]
     assert panel.outline.currentItem().data(triggers.KEY) == "on_part_broken"
-    trigger_workspace.reveal(("block", "b8"), "behaviour")
+    graphed_workspace.reveal(("block", "b8"), "behaviour")
     panel.sync()
-    assert trigger_workspace.scope == "on_part_broken", "a block in the scope keeps it"
+    assert graphed_workspace.scope == "on_part_broken", "a block in the scope keeps it"
 
 
 def test_a_finding_on_a_loose_block_switches_to_all(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: port_manifest.behaviour.blocks.__setitem__(
             "b9", Block("cooldown", (0.0, 700.0), {"frames": 5})
         )
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
-    pick(qtbot, panel, "on_flinch")
-    trigger_workspace.reveal(("block", "b9"), "behaviour")
+    scope(qtbot, panel, "on_flinch")
+    graphed_workspace.reveal(("block", "b9"), "behaviour")
     panel.sync()
     assert (
-        trigger_workspace.scope == ALL
+        graphed_workspace.scope == ALL
         and panel.view.selected() == ["b9"]
-        and trigger_workspace.all_view == CANVAS
+        and graphed_workspace.all_view == CANVAS
     )
 
 
 def test_a_move_picked_elsewhere_does_not_switch_the_scope(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    trigger_workspace.select_move("stamp")
+    scope(qtbot, panel, "on_flinch")
+    graphed_workspace.select_move("stamp")
     panel.sync()
-    assert trigger_workspace.scope == "on_flinch"
+    assert graphed_workspace.scope == "on_flinch"
 
 
 def test_a_drag_in_a_scope_writes_nothing_and_snaps_back(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    before, here = doc(trigger_workspace).manifest, node_position(panel, "b4")
+    scope(qtbot, panel, "on_flinch")
+    before, here = doc(graphed_workspace).manifest, node_position(panel, "b4")
     item = panel.view._shown["b4"].view
     point = panel.view.viewer.mapFromScene(item.mapToScene(QPointF(item.width / 2, 8)))
     viewport = panel.view.viewer.viewport()
@@ -589,21 +550,7 @@ def test_a_drag_in_a_scope_writes_nothing_and_snaps_back(
         QTest.mouseMove(viewport, point + QPoint(10 * index, 14 * index))
     QTest.mouseRelease(viewport, LEFT, NONE, point + QPoint(50, 70))
     qtbot.wait(60)
-    assert doc(trigger_workspace).manifest is before and node_position(panel, "b4") == here
-
-
-def port_at(panel: BehaviourPanel, node: str, port: str) -> QPoint:
-    shown_node = panel.view._shown[node]
-    item = shown_node.outs[port] if port in shown_node.outs else shown_node.ins[port]
-    return panel.view.viewer.mapFromScene(item.mapToScene(item.boundingRect().center()))
-
-
-def drag(panel: BehaviourPanel, start: QPoint, end: QPoint) -> None:
-    viewport = panel.view.viewer.viewport()
-    QTest.mousePress(viewport, LEFT, NONE, start)
-    for index in range(1, 6):
-        QTest.mouseMove(viewport, start + (end - start) * (index / 5))
-    QTest.mouseRelease(viewport, LEFT, NONE, end)
+    assert doc(graphed_workspace).manifest is before and node_position(panel, "b4") == here
 
 
 def test_a_trigger_has_no_free_block_menu_and_all_has_it_back(
@@ -613,9 +560,9 @@ def test_a_trigger_has_no_free_block_menu_and_all_has_it_back(
     assert menu.actions() == [], "the rows of All take no free blocks either"
     to_canvas(qtbot, panel)
     assert len(menu.actions()) == 5
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     assert menu.actions() == []
-    pick(qtbot, panel, ALL)
+    scope(qtbot, panel, ALL)
     assert [action.text() for action in menu.actions()] == [
         "Events",
         "State",
@@ -626,46 +573,48 @@ def test_a_trigger_has_no_free_block_menu_and_all_has_it_back(
 
 
 def test_wiring_in_a_scope_is_refused_with_the_hint(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    before = doc(trigger_workspace).manifest
-    drag(panel, port_at(panel, "b4", "out"), port_at(panel, "b5", "in"))  # a block into a block
+    scope(qtbot, panel, "on_flinch")
+    before = doc(graphed_workspace).manifest
+    drag(
+        panel.view, port_at(panel.view, "b4", "out"), port_at(panel.view, "b5", "in")
+    )  # a block into a block
     qtbot.wait(40)
-    assert doc(trigger_workspace).manifest is before and trigger_workspace.message == SCOPED
+    assert doc(graphed_workspace).manifest is before and graphed_workspace.message == SCOPED
     assert {(wire.src, wire.dst) for wire in panel.view._links} == {
         ("b4", "ref:b4:stamp"),
         ("b5", "ref:b5:flinch_head"),
     }
-    trigger_workspace.message = ""
+    graphed_workspace.message = ""
     pipe = panel.view._pipes()[next(wire for wire in panel.view._links if wire.src == "b4")]
     point = panel.view.viewer.mapFromScene(pipe.path().pointAtPercent(0.25))
-    drag(panel, point, point + QPoint(0, 120))  # a wire pulled off
+    drag(panel.view, point, point + QPoint(0, 120))  # a wire pulled off
     qtbot.wait(40)
-    assert doc(trigger_workspace).manifest is before and trigger_workspace.message == SCOPED
+    assert doc(graphed_workspace).manifest is before and graphed_workspace.message == SCOPED
 
 
 def test_delete_still_works_in_a_scope_and_a_reference_is_its_move(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     panel.view.select(["b4", "ref:b4:stamp"])
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(40)
-    blocks = doc(trigger_workspace).manifest.behaviour.blocks
-    assert "b4" not in blocks and "stamp" in doc(trigger_workspace).manifest.moves
+    blocks = doc(graphed_workspace).manifest.behaviour.blocks
+    assert "b4" not in blocks and "stamp" in doc(graphed_workspace).manifest.moves
     assert "b4" not in shown(panel)
 
 
 def test_picking_a_reference_shows_the_real_move_with_its_note_in_the_bar(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: setattr(port_manifest.moves["stamp"], "label", "the stamp")
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     ref = panel.view._shown["ref:b4:stamp"].view
     QTest.mouseClick(
         panel.view.viewer.viewport(),
@@ -674,37 +623,37 @@ def test_picking_a_reference_shows_the_real_move_with_its_note_in_the_bar(
         panel.view.viewer.mapFromScene(ref.mapToScene(QPointF(ref.width / 2, 8))),
     )
     qtbot.wait(60)
-    assert panel.view.selected() == ["ref:b4:stamp"] and trigger_workspace.move == "stamp"
+    assert panel.view.selected() == ["ref:b4:stamp"] and graphed_workspace.move == "stamp"
     assert panel.bar.note is not None and panel.bar.note.get_value() == "the stamp"
     panel.bar.note.ctl.setText("again")
     panel.bar.note.ctl.editingFinished.emit()
     qtbot.wait(40)
-    assert doc(trigger_workspace).manifest.moves["stamp"].label == "again"
+    assert doc(graphed_workspace).manifest.moves["stamp"].label == "again"
 
 
 def test_a_bar_edit_in_a_scope_redraws_the_rows_and_keeps_the_scope(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     panel.view.select(["b1"])
     panel.sync()
     panel.bar.controls["frames"].ctl.setValue(45)
     qtbot.wait(60)
-    assert doc(trigger_workspace).manifest.behaviour.blocks["b1"].params == {"frames": 45}
+    assert doc(graphed_workspace).manifest.behaviour.blocks["b1"].params == {"frames": 45}
     assert (
-        trigger_workspace.scope == "during:charge"
+        graphed_workspace.scope == "during:charge"
         and panel.view._shown["b1"].view.summary == "45 frames or more"
     )
 
 
 def test_a_scope_writes_no_block_position(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     for key in ("during:charge", "on_flinch", "on_noticed", "on_part_broken", ALL):
-        pick(qtbot, panel, key)
+        scope(qtbot, panel, key)
         panel.view.fit()
-    assert doc(trigger_workspace).manifest is before, "looking is not an edit"
+    assert doc(graphed_workspace).manifest is before, "looking is not an edit"
 
 
 # ---- editing in a trigger's rows -------------------------------------------------------------- #
@@ -776,51 +725,51 @@ def blocks(workspace: MonsterWorkspace) -> dict[str, Block]:
 
 
 def test_plus_rule_is_for_a_trigger_and_adds_a_rule_checked_last(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     assert panel.add_rule.isHidden()
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     assert (
         not panel.add_rule.isHidden()
         and "checked after every other rule" in panel.add_rule.toolTip()
     )
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     panel.add_rule.click()
     qtbot.wait(60)
-    new = blocks(trigger_workspace)["b9"]
+    new = blocks(graphed_workspace)["b9"]
     assert (new.kind, new.params, new.play) == ("on_flinch", {}, [])
     assert new.position[1] > max(
-        block.position[1] for index, block in blocks(trigger_workspace).items() if index != "b9"
+        block.position[1] for index, block in blocks(graphed_workspace).items() if index != "b9"
     )
-    assert model.paths(doc(trigger_workspace).manifest) == model.paths(before), (
+    assert model.paths(doc(graphed_workspace).manifest) == model.paths(before), (
         "no move yet: not a rule yet"
     )
     assert panel.view.selected() == ["b9"] and "b9" in shown(panel) and "open:b9" in shown(panel)
-    assert frames(panel)[-1] == "unfinished · (no note)"
+    assert titles(panel)[-1] == "unfinished · (no note)"
     assert list(panel.bar.controls) == ["part"] and panel.bar.note is not None
     assert panel.outline.item_of("on_flinch").data(triggers.CELL)[1] == "2", "it does not run yet"
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert doc(trigger_workspace).manifest == before and "b9" not in shown(panel)
+    assert doc(graphed_workspace).manifest == before and "b9" not in shown(panel)
 
 
 def test_plus_rule_in_a_while_trigger_hangs_from_the_moves_port(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     panel.add_rule.click()
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b9"].kind == "played_for"
-    assert doc(trigger_workspace).manifest.behaviour.moves["charge"].during == ["b1", "b3", "b9"]
+    assert blocks(graphed_workspace)["b9"].kind == "played_for"
+    assert doc(graphed_workspace).manifest.behaviour.moves["charge"].during == ["b1", "b3", "b9"]
     start = behaviour.move_id("charge")
     assert (start, "b9") in {(wire.src, wire.dst) for wire in panel.view._links}
 
 
 def test_the_placeholder_picks_the_move_and_the_new_rule_ranks_last(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     panel.add_rule.click()
     qtbot.wait(60)
     click(qtbot, panel, node_pos(panel, "open:b9"))
@@ -829,77 +778,77 @@ def test_the_placeholder_picks_the_move_and_the_new_rule_ranks_last(
     assert [ctl.itemText(index) for index in range(ctl.count())][:2] == ["pick a move", "charge"]
     ctl.setCurrentIndex(ctl.findText("howl"))
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b9"].play == ["howl"]
-    assert [rule.play for rule in model.compile(doc(trigger_workspace).manifest)][-1] == "howl"
+    assert blocks(graphed_workspace)["b9"].play == ["howl"]
+    assert [rule.play for rule in model.compile(doc(graphed_workspace).manifest)][-1] == "howl"
     assert panel.view.selected() == ["ref:b9:howl"]
     assert panel.outline.item_of("on_flinch").data(triggers.CELL)[1:3] == ("3", rng(3, 7))
-    assert frames(panel)[-1] == f"{rank_label(7)} · (no note)"
+    assert titles(panel)[-1] == f"{rank_label(7)} · (no note)"
 
 
 def test_the_plays_picker_of_a_reference_retargets_or_empties_it(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     click(qtbot, panel, node_pos(panel, "ref:b4:stamp"))
     assert panel.bar.plays is not None and panel.bar.play is not None
     assert panel.bar.plays.get_value() == "stamp"
     ctl = panel.bar.plays.ctl
     ctl.setCurrentIndex(ctl.findText("howl"))
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b4"].play == ["howl"] and panel.view.selected() == [
+    assert blocks(graphed_workspace)["b4"].play == ["howl"] and panel.view.selected() == [
         "ref:b4:howl"
     ]
     assert panel.bar.plays.get_value() == "howl"
     panel.bar.plays.ctl.setCurrentIndex(0)  # nothing
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b4"].play == [] and panel.view.selected() == ["open:b4"]
-    assert [finding for finding in frames(panel) if finding.startswith("unfinished")] == [
+    assert blocks(graphed_workspace)["b4"].play == [] and panel.view.selected() == ["open:b4"]
+    assert [finding for finding in titles(panel) if finding.startswith("unfinished")] == [
         "unfinished \u00b7 any flinch"
     ]
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert blocks(trigger_workspace)["b4"].play == ["howl"]
+    assert blocks(graphed_workspace)["b4"].play == ["howl"]
 
 
 def test_the_insert_menu_offers_a_rules_blocks_and_puts_one_after_the_clicked(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     menu = right_click(qtbot, panel, "b1")
     after = entry(menu, "Insert after", "Conditions", "Hunter distance")
     assert names(menu, "Insert after", "Conditions")[:1] == ["Played for at least"]
     assert {action.text() for action in menu.actions()} == {"Insert after", "Delete the rule"}
     assert names(menu, "Insert after") == ["Conditions", "Modifiers", "Effects"]
     assert entry(menu, "Delete the rule") is not None
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     after.trigger()
     qtbot.wait(60)
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert (
         block_table["b1"].next == ["b9"]
         and block_table["b9"].kind == "distance"
         and block_table["b9"].next == ["b2"]
     )
     assert panel.view.selected() == ["b9"]
-    assert [path.blocks for path in model.paths(doc(trigger_workspace).manifest)][0] == (
+    assert [path.blocks for path in model.paths(doc(graphed_workspace).manifest)][0] == (
         "b1",
         "b9",
         "b2",
     )
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert doc(trigger_workspace).manifest == before
+    assert doc(graphed_workspace).manifest == before
 
 
 def test_the_menu_of_the_last_block_and_of_a_reference_insert_before_the_play(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     entry(right_click(qtbot, panel, "b4"), "Insert after", "Modifiers", "At most").trigger()
     qtbot.wait(60)
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert (
         block_table["b4"].next == ["b9"]
         and block_table["b4"].play == []
@@ -913,7 +862,7 @@ def test_the_menu_of_the_last_block_and_of_a_reference_insert_before_the_play(
     }
     entry(menu, "Insert before the play", "Modifiers", "Then wait").trigger()
     qtbot.wait(60)
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert (
         block_table["b9"].next == ["b10"]
         and block_table["b10"].play == ["stamp"]
@@ -922,9 +871,9 @@ def test_the_menu_of_the_last_block_and_of_a_reference_insert_before_the_play(
 
 
 def test_the_menu_of_the_placeholder_inserts_and_has_no_play(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     panel.add_rule.click()
     qtbot.wait(60)
     menu = right_click(qtbot, panel, "open:b9")
@@ -932,15 +881,15 @@ def test_the_menu_of_the_placeholder_inserts_and_has_no_play(
     entry(menu, "Insert before the play", "Modifiers", "At most").trigger()
     qtbot.wait(60)
     assert (
-        blocks(trigger_workspace)["b9"].next == ["b10"]
-        and blocks(trigger_workspace)["b10"].play == []
+        blocks(graphed_workspace)["b9"].next == ["b10"]
+        and blocks(graphed_workspace)["b10"].play == []
     )
     assert "open:b10" in shown(panel)
 
 
 def three(qtbot: Any, panel: BehaviourPanel) -> None:
     """Rule 1 of while-charge made b1 -> b9 -> b2."""
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     entry(
         right_click(qtbot, panel, "b1"), "Insert after", "Conditions", "Hunter distance"
     ).trigger()
@@ -948,34 +897,34 @@ def three(qtbot: Any, panel: BehaviourPanel) -> None:
 
 
 def test_deleting_a_block_closes_the_chain_up(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     three(qtbot, panel)
-    mid = doc(trigger_workspace).manifest
+    mid = doc(graphed_workspace).manifest
     click(qtbot, panel, node_pos(panel, "b9"))
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert (
         "b9" not in block_table
         and block_table["b1"].next == ["b2"]
         and block_table["b2"].play == ["stamp"]
     )
-    assert [path.blocks for path in model.paths(doc(trigger_workspace).manifest)][0] == ("b1", "b2")
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    assert [path.blocks for path in model.paths(doc(graphed_workspace).manifest)][0] == ("b1", "b2")
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert doc(trigger_workspace).manifest == mid
+    assert doc(graphed_workspace).manifest == mid
 
 
 def test_deleting_the_last_block_gives_its_play_back_to_the_one_before(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     three(qtbot, panel)
     click(qtbot, panel, node_pos(panel, "b2"))
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert (
         "b2" not in block_table
         and block_table["b9"].play == ["stamp"]
@@ -985,63 +934,63 @@ def test_deleting_the_last_block_gives_its_play_back_to_the_one_before(
 
 
 def test_deleting_the_first_block_or_the_frame_deletes_the_rule(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     three(qtbot, panel)
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     click(qtbot, panel, node_pos(panel, "b1"))
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert not {"b1", "b9", "b2"} & set(block_table) and doc(
-        trigger_workspace
+        graphed_workspace
     ).manifest.behaviour.moves["charge"].during == ["b3"]
-    assert frames(panel) == [f"{rank_label(2)} · (no note)"] or len(frames(panel)) == 1
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    assert titles(panel) == [f"{rank_label(2)} · (no note)"] or len(titles(panel)) == 1
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert doc(trigger_workspace).manifest == before
+    assert doc(graphed_workspace).manifest == before
     click(qtbot, panel, frame_pos(panel, "frame:2"))
     assert panel.view.selected_frames() == ["frame:2"]
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
-    assert "b3" not in blocks(trigger_workspace) and "b1" in blocks(trigger_workspace)
+    assert "b3" not in blocks(graphed_workspace) and "b1" in blocks(graphed_workspace)
 
 
 def test_deleting_a_reference_takes_only_the_play(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     click(qtbot, panel, node_pos(panel, "ref:b4:stamp"))
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
     assert (
-        blocks(trigger_workspace)["b4"].play == []
-        and "stamp" in doc(trigger_workspace).manifest.moves
+        blocks(graphed_workspace)["b4"].play == []
+        and "stamp" in doc(graphed_workspace).manifest.moves
     )
     assert "open:b4" in shown(panel)
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert blocks(trigger_workspace)["b4"].play == ["stamp"]
+    assert blocks(graphed_workspace)["b4"].play == ["stamp"]
 
 
 def test_the_menu_deletes_a_block_or_a_play(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     three(qtbot, panel)
     entry(right_click(qtbot, panel, "b9"), "Delete the block").trigger()
     qtbot.wait(60)
-    assert "b9" not in blocks(trigger_workspace)
+    assert "b9" not in blocks(graphed_workspace)
     entry(right_click(qtbot, panel, "ref:b2:stamp"), "Delete the play").trigger()
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b2"].play == [] and panel.view.selected() == ["open:b2"]
+    assert blocks(graphed_workspace)["b2"].play == [] and panel.view.selected() == ["open:b2"]
 
 
 def test_a_frame_shows_the_rules_note_and_edits_it(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     click(qtbot, panel, frame_pos(panel, "frame:3"))
     assert panel.view.selected_frames() == ["frame:3"]
     assert panel.bar.note is not None and panel.bar.note.get_value() == "any flinch"
@@ -1050,23 +999,23 @@ def test_a_frame_shows_the_rules_note_and_edits_it(
     panel.bar.note.ctl.setText("the flinch rule")
     panel.bar.note.ctl.editingFinished.emit()
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b4"].label == "the flinch rule"
-    assert frames(panel)[0] == f"{rank_label(3)} · the flinch rule"
+    assert blocks(graphed_workspace)["b4"].label == "the flinch rule"
+    assert titles(panel)[0] == f"{rank_label(3)} · the flinch rule"
     assert panel.view.selected_frames() == ["frame:3"], "the frame stays selected"
     assert panel.bar.note.get_value() == "the flinch rule"
 
 
 def test_a_block_note_is_not_the_rules_note_but_joins_it(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     entry(right_click(qtbot, panel, "b1"), "Insert after", "Modifiers", "At most").trigger()
     qtbot.wait(60)
     assert panel.bar.note is not None
     panel.bar.note.ctl.setText("limit it")
     panel.bar.note.ctl.editingFinished.emit()
     qtbot.wait(60)
-    assert frames(panel)[0] == f"{rank_label(1)} · first; limit it"
+    assert titles(panel)[0] == f"{rank_label(1)} · first; limit it"
 
 
 # ---- order and play ------------------------------------------------------------------------- #
@@ -1090,135 +1039,135 @@ def order(workspace: MonsterWorkspace) -> list[str]:
 
 
 def test_dragging_a_frame_down_swaps_two_ranks_and_leaves_the_rest(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    before, rules = doc(trigger_workspace).manifest, model.compile(doc(trigger_workspace).manifest)
-    assert order(trigger_workspace) == ["stamp", "stamp_2", "stamp", "flinch_head", "howl", "stamp"]
+    scope(qtbot, panel, "on_flinch")
+    before, rules = doc(graphed_workspace).manifest, model.compile(doc(graphed_workspace).manifest)
+    assert order(graphed_workspace) == ["stamp", "stamp_2", "stamp", "flinch_head", "howl", "stamp"]
     drag_frame(qtbot, panel, "frame:3", "frame:4")
-    after = model.compile(doc(trigger_workspace).manifest)
+    after = model.compile(doc(graphed_workspace).manifest)
     assert after[2] == rules[3] and after[3] == rules[2]
     assert after[:2] == rules[:2] and after[4:] == rules[4:], "no other rule changes its place"
-    assert frames(panel) == [f"{rank_label(3)} · (no note)", f"{rank_label(4)} · any flinch"]
-    assert trigger_workspace.message.startswith("rule moved")
-    block_table = blocks(trigger_workspace)
+    assert titles(panel) == [f"{rank_label(3)} · (no note)", f"{rank_label(4)} · any flinch"]
+    assert graphed_workspace.message.startswith("rule moved")
+    block_table = blocks(graphed_workspace)
     assert (block_table["b4"].position[1], block_table["b5"].position[1]) == (300.0, 200.0), (
         "the places were handed round"
     )
     assert panel.view.selected_frames() == ["frame:4"], "the frame that was dragged stays picked"
     assert panel.bar.note is not None and panel.bar.note.get_value() == "any flinch"
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
     assert (
-        doc(trigger_workspace).manifest == before
-        and model.compile(doc(trigger_workspace).manifest) == rules
+        doc(graphed_workspace).manifest == before
+        and model.compile(doc(graphed_workspace).manifest) == rules
     )
 
 
 def test_dragging_a_frame_up_takes_the_place_above(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
-    rules = model.compile(doc(trigger_workspace).manifest)
+    scope(qtbot, panel, "during:charge")
+    rules = model.compile(doc(graphed_workspace).manifest)
     drag_frame(qtbot, panel, "frame:2", "frame:1", below=False)
-    after = model.compile(doc(trigger_workspace).manifest)
+    after = model.compile(doc(graphed_workspace).manifest)
     assert after[0] == rules[1] and after[1] == rules[0] and after[2:] == rules[2:]
 
 
 def test_a_drop_in_the_same_place_changes_nothing(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
-    before, here = doc(trigger_workspace).manifest, panel.view.frame_rects()["frame:3"]
+    scope(qtbot, panel, "on_flinch")
+    before, here = doc(graphed_workspace).manifest, panel.view.frame_rects()["frame:3"]
     viewport, frame_point = panel.view.viewer.viewport(), frame_pos(panel, "frame:3")
     QTest.mousePress(viewport, LEFT, NONE, frame_point)
     for index in range(1, 5):
         QTest.mouseMove(viewport, frame_point + QPoint(0, 3 * index))
     QTest.mouseRelease(viewport, LEFT, NONE, frame_point + QPoint(0, 12))
     qtbot.wait(80)
-    assert doc(trigger_workspace).manifest is before
+    assert doc(graphed_workspace).manifest is before
     assert panel.view.frame_rects()["frame:3"] == here, "the frame went back"
 
 
 def test_a_drop_that_cannot_change_the_rank_is_refused_and_says_why(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: setattr(
             port_manifest.behaviour.blocks["b5"], "position", (260.0, 200.0)
         )
     )  # level with b4
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
-    pick(qtbot, panel, "on_flinch")
-    before = doc(trigger_workspace).manifest
+    scope(qtbot, panel, "on_flinch")
+    before = doc(graphed_workspace).manifest
     drag_frame(qtbot, panel, "frame:4", "frame:3", below=False)
     assert (
-        doc(trigger_workspace).manifest is before
-        and "would not change the rule's rank" in trigger_workspace.message
+        doc(graphed_workspace).manifest is before
+        and "would not change the rule's rank" in graphed_workspace.message
     )
 
 
 def test_a_drop_above_a_rule_that_plays_nothing_is_refused_and_says_why(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     def count(manifest: Any) -> None:
         blocks = manifest.behaviour.blocks
         blocks["b9"] = Block("on_flinch", (260.0, 600.0), next=["b10"], label="count")
         blocks["b10"] = Block("counter_add", (460.0, 600.0), {"counter": "hits"})
 
-    doc(trigger_workspace).edit(count)
-    trigger_workspace.refresh()
+    doc(graphed_workspace).edit(count)
+    graphed_workspace.refresh()
     panel.sync()
-    pick(qtbot, panel, "on_flinch")
-    assert frames(panel)[0] == f"{rank_label(1)} · count", "a rule that plays nothing is first"
-    before = doc(trigger_workspace).manifest
+    scope(qtbot, panel, "on_flinch")
+    assert titles(panel)[0] == f"{rank_label(1)} · count", "a rule that plays nothing is first"
+    before = doc(graphed_workspace).manifest
     drag_frame(qtbot, panel, "frame:4", "frame:1", below=False)
     assert (
-        doc(trigger_workspace).manifest is before
-        and "rules that play nothing go first" in trigger_workspace.message
+        doc(graphed_workspace).manifest is before
+        and "rules that play nothing go first" in graphed_workspace.message
     )
 
 
 def test_a_signals_new_rule_is_an_on_signal_block_of_that_name(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: port_manifest.behaviour.blocks.__setitem__(
             "b9", Block("on_signal", (260.0, 600.0), {"name": "roar"}, play=["howl"])
         )
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
-    pick(qtbot, panel, "on_signal:roar")
+    scope(qtbot, panel, "on_signal:roar")
     panel.add_rule.click()
     qtbot.wait(60)
-    made = blocks(trigger_workspace)["b10"]
+    made = blocks(graphed_workspace)["b10"]
     assert (made.kind, made.params) == ("on_signal", {"name": "roar"})
 
 
 def test_a_rule_with_no_move_cannot_be_dragged(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     panel.add_rule.click()
     qtbot.wait(60)
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     drag_frame(qtbot, panel, "frame:new:b9:1", "frame:3", below=False)
-    assert doc(trigger_workspace).manifest is before and trigger_workspace.message == UNPLACED
+    assert doc(graphed_workspace).manifest is before and graphed_workspace.message == UNPLACED
 
 
 def test_a_reorder_moves_a_rules_own_blocks_with_it_and_no_move_node(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    pick(qtbot, panel, "during:charge")
+    scope(qtbot, panel, "during:charge")
     nodes = {
         index: node.position
-        for index, node in doc(trigger_workspace).manifest.behaviour.moves.items()
+        for index, node in doc(graphed_workspace).manifest.behaviour.moves.items()
     }
     drag_frame(qtbot, panel, "frame:1", "frame:2")
-    block_table = blocks(trigger_workspace)
+    block_table = blocks(graphed_workspace)
     assert (block_table["b1"].position, block_table["b2"].position, block_table["b3"].position) == (
         (260.0, 100.0),
         (460.0, 100.0),
@@ -1226,24 +1175,24 @@ def test_a_reorder_moves_a_rules_own_blocks_with_it_and_no_move_node(
     )
     assert {
         index: block.position
-        for index, block in doc(trigger_workspace).manifest.behaviour.moves.items()
+        for index, block in doc(graphed_workspace).manifest.behaviour.moves.items()
     } == nodes
 
 
 def test_a_reference_plays_in_the_game_from_its_menu_and_the_bar(
     qtbot: Any,
     panel: BehaviourPanel,
-    trigger_workspace: MonsterWorkspace,
+    graphed_workspace: MonsterWorkspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     played: list[str | None] = []
     monkeypatch.setattr(
-        trigger_workspace,
+        graphed_workspace,
         "play_move_in_game",
-        lambda force=False: played.append(trigger_workspace.move),
+        lambda force=False: played.append(graphed_workspace.move),
     )
-    monkeypatch.setattr(trigger_workspace, "play_move_blocker", lambda name=None: None)
-    pick(qtbot, panel, "on_flinch")
+    monkeypatch.setattr(graphed_workspace, "play_move_blocker", lambda name=None: None)
+    scope(qtbot, panel, "on_flinch")
     menu = right_click(qtbot, panel, "ref:b4:stamp")
     assert {action.text() for action in menu.actions()} == {
         "Insert before the play",
@@ -1263,17 +1212,17 @@ def test_a_reference_plays_in_the_game_from_its_menu_and_the_bar(
 def test_the_move_a_while_trigger_starts_from_plays_in_the_game_too(
     qtbot: Any,
     panel: BehaviourPanel,
-    trigger_workspace: MonsterWorkspace,
+    graphed_workspace: MonsterWorkspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     played: list[str | None] = []
     monkeypatch.setattr(
-        trigger_workspace,
+        graphed_workspace,
         "play_move_in_game",
-        lambda force=False: played.append(trigger_workspace.move),
+        lambda force=False: played.append(graphed_workspace.move),
     )
-    monkeypatch.setattr(trigger_workspace, "play_move_blocker", lambda name=None: None)
-    pick(qtbot, panel, "during:charge")
+    monkeypatch.setattr(graphed_workspace, "play_move_blocker", lambda name=None: None)
+    scope(qtbot, panel, "during:charge")
     assert "Play in game" in [
         action.text() for action in right_click(qtbot, panel, behaviour.move_id("charge")).actions()
     ]
@@ -1287,12 +1236,12 @@ def test_the_move_a_while_trigger_starts_from_plays_in_the_game_too(
 def test_play_is_off_with_the_reason_when_the_move_cannot_play(
     qtbot: Any,
     panel: BehaviourPanel,
-    trigger_workspace: MonsterWorkspace,
+    graphed_workspace: MonsterWorkspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     why = ["no game running"]
-    monkeypatch.setattr(trigger_workspace, "play_move_blocker", lambda name=None: why[0] or None)
-    pick(qtbot, panel, "on_flinch")
+    monkeypatch.setattr(graphed_workspace, "play_move_blocker", lambda name=None: why[0] or None)
+    scope(qtbot, panel, "on_flinch")
     click(qtbot, panel, node_pos(panel, "ref:b4:stamp"))
     assert panel.bar.play is not None and not panel.bar.play.isEnabled()
     assert panel.bar.play.toolTip() == "Play in game: no game running"
@@ -1308,43 +1257,43 @@ def test_play_is_off_with_the_reason_when_the_move_cannot_play(
 
 
 def test_a_move_that_rides_the_base_monster_is_off_whatever_the_game_does(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: port_manifest.moves.__setitem__(
             "charge", Move(main=1, sub=4, clip="walk")
         )
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
     click(qtbot, panel, node_pos(panel, "start:b1:charge"))
     assert panel.bar.play is not None and not panel.bar.play.isEnabled()
     assert "charge rides the base monster's" in panel.bar.play.toolTip()
-    assert (trigger_workspace.play_move_blocker("charge") or "").startswith(
+    assert (graphed_workspace.play_move_blocker("charge") or "").startswith(
         "charge rides the base monster's"
     )
-    assert trigger_workspace.play_move_blocker("nope") == "pick a move first"
+    assert graphed_workspace.play_move_blocker("nope") == "pick a move first"
 
 
 # ---- All, in order --------------------------------------------------------------------------- #
 
 
 def test_all_opens_in_order_and_the_toggle_is_there_only_for_all(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    assert trigger_workspace.all_view == ORDER and not panel.mode.isHidden()
+    assert graphed_workspace.all_view == ORDER and not panel.mode.isHidden()
     assert panel.mode.toolTip() and all(button.toolTip() for button in panel.mode.buttons.values())
     assert panel.mode.value == ORDER and panel.spread.isHidden() and panel.add_rule.isHidden()
-    pick(qtbot, panel, "on_flinch")
+    scope(qtbot, panel, "on_flinch")
     assert panel.mode.isHidden()
-    pick(qtbot, panel, ALL)
+    scope(qtbot, panel, ALL)
     assert not panel.mode.isHidden() and panel.hint.text() == ORDER_HINT
 
 
 def test_in_order_draws_every_rule_in_rank_order_and_names_its_trigger(
-    panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    assert frames(panel) == [
+    assert titles(panel) == [
         f"{rank_label(1)} \u00b7 while charge \u00b7 first",
         f"{rank_label(2)} \u00b7 while charge \u00b7 (no note)",
         f"{rank_label(3)} \u00b7 Flinch \u00b7 any flinch",
@@ -1356,18 +1305,18 @@ def test_in_order_draws_every_rule_in_rank_order_and_names_its_trigger(
 
 
 def test_in_order_puts_a_rule_that_plays_nothing_first_without_a_reference(
-    panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     def count(manifest: Any) -> None:
         blocks = manifest.behaviour.blocks
         blocks["b9"] = Block("on_tail_cut", (260.0, 600.0), next=["b10"], label="count the cuts")
         blocks["b10"] = Block("counter_add", (460.0, 600.0), {"counter": "cuts"})
 
-    doc(trigger_workspace).edit(count)
-    trigger_workspace.refresh()
+    doc(graphed_workspace).edit(count)
+    graphed_workspace.refresh()
     panel.sync()
-    assert frames(panel)[0] == f"{rank_label(1)} \u00b7 Tail cut \u00b7 count the cuts"
-    assert f"{rank_label(2)} \u00b7 while charge \u00b7 first" in frames(panel)
+    assert titles(panel)[0] == f"{rank_label(1)} \u00b7 Tail cut \u00b7 count the cuts"
+    assert f"{rank_label(2)} \u00b7 while charge \u00b7 first" in titles(panel)
     assert {"b9", "b10"} <= shown(panel)
     assert {(wire.src, wire.dst) for wire in panel.view._links if wire.src == "b10"} == set()
 
@@ -1387,117 +1336,117 @@ def test_a_while_rule_starts_from_a_dashed_reference_with_the_count(
 
 
 def test_in_order_has_no_free_position_to_write(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     for key in (ALL, "on_flinch", ALL):
-        pick(qtbot, panel, key)
+        scope(qtbot, panel, key)
     to_canvas(qtbot, panel)
     to_order(qtbot, panel)
-    assert doc(trigger_workspace).manifest is before
+    assert doc(graphed_workspace).manifest is before
 
 
 def test_the_choice_belongs_to_the_document_and_outlives_a_panel(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     to_canvas(qtbot, panel)
     assert (
-        trigger_workspace.all_view == CANVAS
+        graphed_workspace.all_view == CANVAS
         and "b8" in shown(panel)
         and behaviour.move_id("charge") in shown(panel)
     )
-    again = make(qtbot, trigger_workspace)
+    again = make(qtbot, graphed_workspace)
     assert again.mode.value == CANVAS and shown(again) == shown(panel)
     to_order(qtbot, panel)
-    assert trigger_workspace.all_view == ORDER and behaviour.move_id("charge") not in shown(panel)
+    assert graphed_workspace.all_view == ORDER and behaviour.move_id("charge") not in shown(panel)
 
 
 def test_a_finding_on_a_block_in_a_rule_keeps_the_rows(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    trigger_workspace.reveal(("block", "b8"), "behaviour")
+    graphed_workspace.reveal(("block", "b8"), "behaviour")
     panel.sync()
-    assert trigger_workspace.all_view == ORDER and panel.view.selected() == ["b8"]
+    assert graphed_workspace.all_view == ORDER and panel.view.selected() == ["b8"]
 
 
 def test_editing_in_order_is_as_in_a_trigger(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    rules = model.compile(doc(trigger_workspace).manifest)
+    rules = model.compile(doc(graphed_workspace).manifest)
     entry(right_click(qtbot, panel, "b4"), "Insert after", "Modifiers", "At most").trigger()
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b4"].next == ["b9"] and blocks(trigger_workspace)[
+    assert blocks(graphed_workspace)["b4"].next == ["b9"] and blocks(graphed_workspace)[
         "b9"
     ].play == ["stamp"]
-    assert trigger_workspace.all_view == ORDER and "b9" in shown(panel)
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    assert graphed_workspace.all_view == ORDER and "b9" in shown(panel)
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert model.compile(doc(trigger_workspace).manifest) == rules
+    assert model.compile(doc(graphed_workspace).manifest) == rules
     click(qtbot, panel, node_pos(panel, "b4"))
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
-    assert "b4" not in blocks(trigger_workspace) and "b4" not in shown(panel)
-    doc(trigger_workspace).undo()
-    trigger_workspace.refresh()
+    assert "b4" not in blocks(graphed_workspace) and "b4" not in shown(panel)
+    doc(graphed_workspace).undo()
+    graphed_workspace.refresh()
     panel.sync()
-    assert model.compile(doc(trigger_workspace).manifest) == rules
+    assert model.compile(doc(graphed_workspace).manifest) == rules
     click(qtbot, panel, node_pos(panel, "ref:b4:stamp"))
     assert panel.bar.plays is not None
     panel.bar.plays.ctl.setCurrentIndex(panel.bar.plays.ctl.findText("howl"))
     qtbot.wait(60)
-    assert blocks(trigger_workspace)["b4"].play == ["howl"]
+    assert blocks(graphed_workspace)["b4"].play == ["howl"]
     click(qtbot, panel, frame_pos(panel, "frame:3"))
     assert panel.bar.note is not None and panel.bar.note.get_value() == "any flinch"
 
 
 def test_wiring_and_dragging_are_refused_in_order_as_in_a_trigger(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    before, here = doc(trigger_workspace).manifest, node_position(panel, "b4")
-    drag(panel, port_at(panel, "b4", "out"), port_at(panel, "b5", "in"))
+    before, here = doc(graphed_workspace).manifest, node_position(panel, "b4")
+    drag(panel.view, port_at(panel.view, "b4", "out"), port_at(panel.view, "b5", "in"))
     qtbot.wait(40)
-    assert doc(trigger_workspace).manifest is before and trigger_workspace.message == SCOPED
+    assert doc(graphed_workspace).manifest is before and graphed_workspace.message == SCOPED
     item = panel.view._shown["b4"].view
     point = panel.view.viewer.mapFromScene(item.mapToScene(QPointF(item.width / 2, 8)))
-    drag(panel, point, point + QPoint(40, 60))
+    drag(panel.view, point, point + QPoint(40, 60))
     qtbot.wait(60)
-    assert doc(trigger_workspace).manifest is before and node_position(panel, "b4") == here
+    assert doc(graphed_workspace).manifest is before and node_position(panel, "b4") == here
 
 
 def test_selecting_a_start_shows_its_move_and_deleting_it_does_nothing(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    before = doc(trigger_workspace).manifest
+    before = doc(graphed_workspace).manifest
     click(qtbot, panel, node_pos(panel, "start:b1:charge"))
-    assert panel.view.selected() == ["start:b1:charge"] and trigger_workspace.move == "charge"
+    assert panel.view.selected() == ["start:b1:charge"] and graphed_workspace.move == "charge"
     assert [widget.text() for widget in panel.bar.findChildren(type(panel.title))][0] == "charge"
     QTest.keyClick(panel.view, Qt.Key.Key_Delete)
     qtbot.wait(60)
-    assert doc(trigger_workspace).manifest is before
+    assert doc(graphed_workspace).manifest is before
 
 
 def test_a_drop_among_other_triggers_rules_moves_the_rule_only_among_its_own(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    rules = model.compile(doc(trigger_workspace).manifest)
+    rules = model.compile(doc(graphed_workspace).manifest)
     drag_frame(qtbot, panel, "frame:3", "frame:5")  # past the flinch rule below it and the notice
-    after = model.compile(doc(trigger_workspace).manifest)
+    after = model.compile(doc(graphed_workspace).manifest)
     assert after[2] == rules[3] and after[3] == rules[2], "swapped with its own trigger's rule"
     assert after[:2] == rules[:2] and after[4:] == rules[4:], "no other trigger's rule moved"
     assert (
-        "only among its own trigger's rules" in trigger_workspace.message
-        and trigger_workspace.message.startswith("rule moved")
+        "only among its own trigger's rules" in graphed_workspace.message
+        and graphed_workspace.message.startswith("rule moved")
     )
 
 
 def test_a_drop_among_its_own_rules_says_nothing_of_triggers(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
     drag_frame(qtbot, panel, "frame:3", "frame:4")
     assert (
-        trigger_workspace.message.startswith("rule moved")
-        and "only among" not in trigger_workspace.message
+        graphed_workspace.message.startswith("rule moved")
+        and "only among" not in graphed_workspace.message
     )
 
 
@@ -1509,15 +1458,15 @@ def tip(panel: BehaviourPanel, node: str) -> str:
 
 
 def test_a_reference_lists_the_rules_that_play_the_move_and_the_sequence(
-    qtbot: Any, panel: BehaviourPanel, trigger_workspace: MonsterWorkspace
+    qtbot: Any, panel: BehaviourPanel, graphed_workspace: MonsterWorkspace
 ) -> None:
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: setattr(port_manifest.moves["stamp"], "after", "stamp_2")
     )
-    doc(trigger_workspace).edit(
+    doc(graphed_workspace).edit(
         lambda port_manifest: setattr(port_manifest.moves["stamp_2"], "after", "howl")
     )
-    trigger_workspace.refresh()
+    graphed_workspace.refresh()
     panel.sync()
     assert tip(panel, "ref:b2:stamp").splitlines() == [
         "stamp \u00b7 played by 3 rules",

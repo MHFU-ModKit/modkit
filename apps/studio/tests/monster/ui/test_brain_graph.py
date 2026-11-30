@@ -37,6 +37,7 @@ from mhfu_studio.monster.panels.node_graph import (
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import Studio
+from mhfu_studio.shell.testing import Clock
 from mhfu_studio.ui import kit, theme
 from NodeGraphQt.errors import PortError
 from PySide6.QtCore import QPoint, QPointF, Qt
@@ -44,9 +45,9 @@ from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
-from ..conftest import end, enter, header, ins, routine
-from ..test_workspace_brain import Clock, settle
-from .test_node_graph import drag, port_at, view_point
+from ..conftest import end, enter, header, ins, routine, warm_up
+from ..test_workspace_brain import settle
+from .conftest import drag, port_at, view_point
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 ROW = 75
@@ -1086,9 +1087,7 @@ def em75(
         clock = Clock()
         workspace.clock = clock
         pac = shipped.path(files.monster_pac(75))
-        warm = workspace.warmup(pac)
-        assert warm is not None and warm.done is not None
-        warm.done(warm.run())
+        warm_up(workspace, pac)
         workspace.open(pac)
         settle(workspace, clock)
         yield workspace, clock

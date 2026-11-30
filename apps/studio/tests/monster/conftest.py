@@ -3,44 +3,47 @@
 """Synthetic manifests, intel documents and PACs, and the real games and builds."""
 
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from mhfu import files, inject
 from mhfu import fixtures as mhfu_fixtures
 from mhfu.em import intel
 from mhfu.em.intel import HostSummary, SpeciesIntel
 from mhfu.files import Extracted
-from mhfu_ai_script import ir
+from mhfu.testing import write_game
+from mhfu_ai_script import edit, ir
 from mhfu_ai_script.opcodes import BY_NAME
+from mhfu_ai_script.testing import shared_list_program
+from mhfu_live.brain import UNLIMITED, Slot
 from mhfu_port import behaviour, build, manifest
 from mhfu_port import fixtures as port_fixtures
 from mhfu_port.data import Data
 from mhfu_port.manifest import Manifest
-from mhfu_port.testing import model_pac
+from mhfu_port.testing import manifest_head, model_pac
+from mhfu_studio.monster import rule_game
 from mhfu_studio.monster.core.scene import Scene
 from mhfu_studio.monster.document import PortDocument
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.shell.testing import Clock
 from mhp_formats import Channel, Clip, Keyframe, Track
 
 shipped = mhfu_fixtures.game
 games = port_fixtures.data
 
-BASE = """
-[port]
-name = "t"
-host_species = 75
-pac = "t.bin"
-
-[source]
-model = 5248
-em_id = 58
+#: the `[port]` and `[source]` tables every synthetic port starts with
+HEAD = manifest_head(name="t", model=5248)
+BASE = (
+    HEAD
+    + """em_id = 58
 
 [build]
 source_skeleton = true
 skin = "source"
 """
+)
 
 
 @pytest.fixture
@@ -101,6 +104,12 @@ def species() -> Callable[..., SpeciesIntel]:
 
 
 @pytest.fixture
+def clock() -> Clock:
+    """The debounce's clock: a test moves it."""
+    return Clock()
+
+
+@pytest.fixture
 def make_pair() -> Callable[..., dict[str, Any]]:
     return pair
 
@@ -149,17 +158,39 @@ def em75(shipped: Extracted) -> SpeciesIntel:
     return SpeciesIntel(intel.build(intel.Game(shipped), 75))
 
 
+#: a port with a clip, a move chain and a behaviour graph of one block, for the behaviour tests
+BODY = """
+[clips.walk]
+slot = 1
+frames = 10
+[parts.head]
+index = 1
+[moves.charge]
+main = 1
+sub = 4
+clip = "walk"
+[moves.stamp]
+clip = "walk"
+after = "stamp_2"
+[moves.stamp_2]
+clip = "walk"
+[moves.flinch_head]
+clip = "walk"
+[behaviour.blocks.b1]
+kind = "played_for"
+at = [260.0, 0.0]
+frames = 20
+play = ["stamp"]
+[behaviour.moves.charge]
+at = [0.0, 0.0]
+during = ["b1"]
+"""
+
 # ---- a synthetic port: every panel branch without game data ----
 
-PORT = """
-[port]
-name = "t"
-host_species = 75
-pac = "t.bin"
-
-[source]
-model = 5248
-
+PORT = (
+    HEAD
+    + """
 [clips.walk]
 slot = 1
 frames = 10
@@ -199,6 +230,27 @@ frame = 3
 id = 5
 bone = 2
 """
+)
+
+
+def rule_slots(
+    rules: Sequence[behaviour.Rule], fired: Sequence[int], cooldown_shift: int = 0
+) -> tuple[Slot, ...]:
+    """The slots a game that runs `rules` shows, each fired `fired[index]` times."""
+    return tuple(
+        Slot(
+            index,
+            rule_game.kind(rule.event),
+            -1 if rule.signal is None else rule.signal,
+            bool(rule.play),
+            rule.min_frames,
+            rule.cooldown + cooldown_shift,
+            count,
+            UNLIMITED,
+            0,
+        )
+        for index, (rule, count) in enumerate(zip(rules, fired, strict=True))
+    )
 
 
 def chain_pairs(pair: Callable[..., dict[str, Any]]) -> list[dict[str, Any]]:
@@ -232,21 +284,21 @@ def sphere(
     return {"bone": bone, "part": part, "hitzone_row": row, "radius": radius, **kwargs}
 
 
+def hurtbox_set(address: str, species: list[int], spheres: list[dict[str, Any]]) -> dict[str, Any]:
+    """An intel document's hurtbox set."""
+    return {"va": address, "kind": "hurtbox", "species": species, "spheres": spheres}
+
+
 PARTS = {
     "present": True,
     "active_set": "0x1000",
     "sets": [
-        {
-            "va": "0x1000",
-            "kind": "hurtbox",
-            "species": [75],
-            "spheres": [
-                sphere(1, 1, 1),
-                sphere(2, 2, 2, shape="capsule", b=[0, 0, 30]),
-                sphere(125),
-            ],
-        },
-        {"va": "0x2000", "kind": "hurtbox", "species": [76], "spheres": [sphere(1, 3, 3)]},
+        hurtbox_set(
+            "0x1000",
+            [75],
+            [sphere(1, 1, 1), sphere(2, 2, 2, shape="capsule", b=[0, 0, 30]), sphere(125)],
+        ),
+        hurtbox_set("0x2000", [76], [sphere(1, 3, 3)]),
     ],
     "grid": {
         "present": True,
@@ -335,6 +387,27 @@ def workspace(
     """The workspace on a viewport, the port loaded, the host em75 its intel and its own PAC
     the synthetic one; no game data is looked for."""
     yield from _workspace(gl_context, port_doc, synthetic_pac, intel75, monkeypatch, tmp_path)
+
+
+def warm_up(workspace: MonsterWorkspace, path: Path) -> None:
+    """Runs the warmup of `path` to its end, as its worker would, and hands it to the workspace."""
+    warm = workspace.warmup(path)
+    assert warm is not None and warm.done is not None
+    warm.done(warm.run())
+
+
+@pytest.fixture
+def loaded_workspace(
+    port_doc: PortDocument, synthetic_pac: bytes, intel75: SpeciesIntel, tmp_path: Path
+) -> MonsterWorkspace:
+    """The workspace with the port loaded and no viewport."""
+    monster_workspace = MonsterWorkspace()
+    monster_workspace.intel_cache[75] = intel75
+    scene = Scene.from_bytes(
+        synthetic_pac, "t", manifest=port_doc.manifest, path=tmp_path / "t.bin"
+    )
+    monster_workspace.load(scene, port_doc)
+    return monster_workspace
 
 
 @pytest.fixture
@@ -498,6 +571,60 @@ def program() -> ir.Program:
     for index, node in enumerate(brain_program.nodes()):
         node.id, node.pc = f"n{index}", 0x1000 + 4 * index
     return brain_program
+
+
+def world(row: int = 1) -> ir.Program:
+    """Routines of every shape of node, two headers that share their lists."""
+    top = edit.if_(
+        "if_latch", then=[enter(0, 1), enter(0, 2)], else_=[edit.insn("wait", 3), enter(0, 3)]
+    )
+    pick = edit.random([(16, [enter(1, 0)]), (8, [enter(1, 1), enter(1, 2)])])
+    switch = edit.switch(
+        "switch_hp", cases=[(1, [enter(2, 0)]), (2, [enter(2, 1)])], default=[enter(2, 2)]
+    )
+    deep = edit.if_("if_aware", then=[edit.random([(20, [enter(4, 0)]), (12, [enter(4, 1)])])])
+    return shared_list_program(
+        row,
+        [
+            ir.Routine("base_0", [top, pick, edit.insn("call", 0), edit.insn("end", 0)]),
+            ir.Routine("base_1", [enter(5, 0), enter(5, 1), enter(5, 2), edit.insn("goto", 0)]),
+            ir.Routine(
+                "call_0", [switch, deep, edit.repeat(3, [enter(3, 0)]), edit.insn("end", 1)]
+            ),
+            ir.Routine(
+                "call_1",
+                [
+                    enter(6, 0),
+                    enter(6, 1),
+                    enter(6, 2),
+                    edit.switch("switch_range", cases=[([enter(6, 3)],), ([enter(6, 4)],)]),
+                    edit.insn("end", 1),
+                ],
+            ),
+        ],
+    )
+
+
+@pytest.fixture
+def pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
+    """An extraction with Tigrex's and its sibling's model PAC; no stick, a cache of its own."""
+    write_game(tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76)})
+    monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "no-stick"),))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return Extracted(tmp_path)
+
+
+@pytest.fixture
+def edit_ws(pak: Extracted, intel75: SpeciesIntel, clock: Clock) -> Iterator[MonsterWorkspace]:
+    """The Tigrex open on an empty brain file, over a fake decode of `world`."""
+    workspace = MonsterWorkspace(Data(pak, pak))
+    workspace.intel_cache[75] = intel75
+    workspace.decode_brain = lambda game, row: world(row)
+    workspace.scan_brain = lambda game: {75: 75, 76: 75}
+    workspace.clock = clock
+    workspace.open(pak.path(files.monster_pac(75)))
+    yield workspace
+    workspace.close()
 
 
 @pytest.fixture

@@ -420,9 +420,9 @@ class GraphPane(QWidget):
         if box.compact:
             self._open(box)
             return
-        for link in box.links:
-            if link.target is not None:
-                self.link_followed.emit(link.target)
+        for badge in box.links:
+            if badge.link.target is not None:
+                self.link_followed.emit(badge.link.target)
                 return
         if box.links:
             self.status.setText(box.links[0].text)
@@ -623,9 +623,10 @@ class GraphPane(QWidget):
         if isinstance(found, Stmt) and (var := var_of(found.opcode, found.args)) is not None:
             asks.append((f"Name variable {var}…", brain_names.VARS, var))
         box = self._box(node)
-        for link in () if box is None else box.links:
-            if link.target is not None and link.target != routine_graph.name:
-                asks.append((f"Rename {link.target}…", brain_names.ROUTINE, link.target))
+        for badge in () if box is None else box.links:
+            target = badge.link.target
+            if target is not None and target != routine_graph.name:
+                asks.append((f"Rename {target}…", brain_names.ROUTINE, target))
         for title, table, key in dict.fromkeys(asks):
             action = menu.addAction(title)
             action.setToolTip("A name shown wherever the script names it; the brain file keeps it")
@@ -636,13 +637,13 @@ class GraphPane(QWidget):
             )
 
     def _links_menu(self, menu: QMenu, box: model.Box) -> None:
-        for link in box.links:
-            if link.target is None:
+        for badge in box.links:
+            if badge.link.target is None:
                 continue
-            action = menu.addAction(f"Follow: {link.text}")
+            action = menu.addAction(f"Follow: {badge.text}")
             action.setToolTip("Goes to that routine; Back in the code returns")
             action.triggered.connect(
-                lambda _=False, target=link.target: self.link_followed.emit(target)
+                lambda _=False, target=badge.link.target: self.link_followed.emit(target)
             )
 
     def _statement_menu(self, menu: QMenu, node: str, stmt: Stmt) -> None:
@@ -839,10 +840,10 @@ class _Look:
 
     def _tip(self, box: model.Box, ran: int | None, never: bool) -> str:
         lines = [box.tip]
-        lines += [link.text for link in box.links]
+        lines += [badge.text for badge in box.links]
         if box.compact:
             lines.append("Double-click to open its branches")
-        elif any(link.target for link in box.links):
+        elif any(badge.link.target for badge in box.links):
             lines.append("Double-click or Return follows the link")
         if note := self.notes.get(box.id):
             lines.append(f"Note: {note}")

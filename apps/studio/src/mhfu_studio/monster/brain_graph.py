@@ -37,6 +37,7 @@ from mhfu_ai_script.graph import (
     EdgeKind,
     Entry,
     Join,
+    Link,
     ListSlot,
     ListView,
     Overview,
@@ -115,14 +116,8 @@ class Open:
 class LinkBadge:
     """Where a call, goto or walk leads, as a badge on its node."""
 
-    kind: str
-    role: str
-    list: str
-    index: int | None
-    target: str | None
-    """The routine; None for an empty slot or one outside the program."""
+    link: Link
     text: str
-    headers: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -321,7 +316,10 @@ def _brief(title: str, summary: str) -> str:
 
 def _badge(links: Sequence[LinkBadge], labels: Mapping[str, str]) -> str:
     """A node's links on its title bar: `→ call_3, Charge combo +2`."""
-    targets = [(labels.get(link.target) or link.target) if link.target else "?" for link in links]
+    targets = [
+        (labels.get(badge.link.target) or badge.link.target) if badge.link.target else "?"
+        for badge in links
+    ]
     return (
         "→ " + ", ".join(targets[:2]) + (f" +{len(targets) - 2}" if len(targets) > 2 else "")
         if targets
@@ -344,9 +342,7 @@ def _links(
             if link.target
             else f"{way} to {location}: nothing"
         )
-        out.append(
-            LinkBadge(link.kind, link.role, link.list, link.index, link.target, text, link.headers)
-        )
+        out.append(LinkBadge(link, text))
     return tuple(out)
 
 

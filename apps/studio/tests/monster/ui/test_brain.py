@@ -8,16 +8,13 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import Future
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 import pytest
 from mhfu import files, inject
-from mhfu.em.intel import SpeciesIntel
 from mhfu.files import Extracted
-from mhfu.testing import write_game
 from mhfu.writes import Plan, Pushed
 from mhfu_ai_script import ir, source
 from mhfu_live.script import Step, Trace
@@ -41,6 +38,7 @@ from mhfu_studio.monster.panels.brain_code import (
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import Studio
+from mhfu_studio.shell.testing import Clock, Inline
 from mhfu_studio.shell.workspace import Dock
 from mhfu_studio.ui import kit, theme
 from mhfu_studio.ui.testing import FakeWorkspace
@@ -51,7 +49,6 @@ from PySide6.QtWidgets import QTreeWidgetItem, QWidget
 
 from ..conftest import program
 from ..test_brain import em_file
-from ..test_brain_edit import world
 from ..test_brain_game import H0, H1, state
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
@@ -684,21 +681,6 @@ def test_tips(panel: BrainPanel) -> None:
 # ---- follow the game --------------------------------------------------------------------------- #
 
 
-class Inline:
-    """An executor that runs a call as it is asked, so a poll's read is done at once."""
-
-    def submit(self, func: Callable[..., Any], *args: Any) -> Future[Any]:
-        done: Future[Any] = Future()
-        try:
-            done.set_result(func(*args))
-        except Exception as error:
-            done.set_exception(error)
-        return done
-
-    def shutdown(self, *_: Any, **_kwargs: Any) -> None:
-        pass
-
-
 class Running:
     """A game for Follow to read: `monsters` is what each read finds, `time` the clock (seconds)."""
 
@@ -1017,52 +999,6 @@ def test_window(
 
 
 # ---- the editor over a brain file ------------------------------------------------------------- #
-
-
-class Clock:
-    """The debounce's clock: a test moves it."""
-
-    def __init__(self) -> None:
-        self.time = 0.0
-
-    def __call__(self) -> float:
-        return self.time
-
-
-def new_pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
-    """An extraction with Tigrex's and its sibling's model PAC; no stick, a cache of its own."""
-    write_game(tmp_path, {files.monster_pac(species_id): synthetic_pac for species_id in (75, 76)})
-    monkeypatch.setattr(inject, "MEMSTICK_ROOTS", (str(tmp_path / "no-stick"),))
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    return Extracted(tmp_path)
-
-
-def new_editor_ws(pak: Extracted, intel75: SpeciesIntel, clock: Clock) -> MonsterWorkspace:
-    """The Tigrex open on an empty brain file, over a fake decode of `world`."""
-    workspace = MonsterWorkspace(Data(pak, pak))
-    workspace.intel_cache[75] = intel75
-    workspace.decode_brain = lambda game, row: world(row)
-    workspace.scan_brain = lambda game: {75: 75, 76: 75}
-    workspace.clock = clock
-    workspace.open(pak.path(files.monster_pac(75)))
-    return workspace
-
-
-@pytest.fixture
-def clock() -> Clock:
-    return Clock()
-
-
-@pytest.fixture
-def pak(tmp_path: Path, synthetic_pac: bytes, monkeypatch: pytest.MonkeyPatch) -> Extracted:
-    return new_pak(tmp_path, synthetic_pac, monkeypatch)
-
-
-@pytest.fixture
-def edit_ws(pak: Extracted, intel75: SpeciesIntel, clock: Clock) -> Iterator[MonsterWorkspace]:
-    workspace = new_editor_ws(pak, intel75, clock)
-    yield workspace
-    workspace.close()
 
 
 def settle(brain_panel: BrainPanel, clock: Clock) -> None:

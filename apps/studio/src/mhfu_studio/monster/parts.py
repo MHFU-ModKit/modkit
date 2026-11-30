@@ -17,7 +17,16 @@ from typing import Any, Protocol
 
 from mhfu import hitzone
 from mhfu.em.intel import HitSphere
-from mhfu_port.manifest import ROWS, SHAPES, HitzoneState, Hurtbox, Manifest, ManifestError, Part
+from mhfu_port.manifest import (
+    ROWS,
+    SHAPES,
+    Hitbox,
+    HitzoneState,
+    Hurtbox,
+    Manifest,
+    ManifestError,
+    Part,
+)
 
 from mhfu_studio.monster.clips import check_name
 from mhfu_studio.monster.document import PortDocument
@@ -98,19 +107,30 @@ def volume_fields(cur: Any, fields: dict[str, Any], allowed: Iterable[str]) -> d
     return out
 
 
-def hurtbox_of(sphere: HitSphere, label: str = "") -> Hurtbox:
+def _sphere_fields(sphere: HitSphere, label: str) -> dict[str, Any]:
+    """The fields a hitbox and a hurtbox both copy from a host sphere."""
     capsule = sphere.is_capsule and sphere.far is not None
+    return {
+        "bone": sphere.bone,
+        "radius": sphere.radius,
+        "shape": "capsule" if capsule else "sphere",
+        "offset": list(sphere.offset),
+        "far": list(sphere.far) if capsule and sphere.far is not None else None,
+        "flags": sphere.flags,
+        "label": label,
+    }
+
+
+def hurtbox_of(sphere: HitSphere, label: str = "") -> Hurtbox:
     return Hurtbox(
-        bone=sphere.bone,
-        radius=sphere.radius,
         part=sphere.part & hitzone.PART_MASK,
         hitzone_row=sphere.hitzone_row,
-        shape="capsule" if capsule else "sphere",
-        offset=list(sphere.offset),
-        far=list(sphere.far) if capsule and sphere.far is not None else None,
-        flags=sphere.flags,
-        label=label,
+        **_sphere_fields(sphere, label),
     )
+
+
+def hitbox_of(sphere: HitSphere, set_index: int, label: str = "") -> Hitbox:
+    return Hitbox(set=set_index, **_sphere_fields(sphere, label))
 
 
 class PartSession:
@@ -293,7 +313,7 @@ class PartSession:
         """Append the host's volumes (optionally only `parts`), labelled by part name."""
         keep = None if parts is None else {part & hitzone.PART_MASK for part in parts}
         new = [
-            hurtbox_of(sphere, self.name_of(sphere.part & hitzone.PART_MASK))
+            hurtbox_of(sphere, label=self.name_of(sphere.part & hitzone.PART_MASK))
             for sphere in spheres
             if keep is None or sphere.part & hitzone.PART_MASK in keep
         ]

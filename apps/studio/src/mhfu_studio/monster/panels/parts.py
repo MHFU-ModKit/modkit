@@ -22,15 +22,13 @@ from mhfu_studio.ui import findings, kit
 
 from .push import PushRow
 from .widgets import (
-    NoScene,
     SendRow,
     VolumeForm,
+    VolumePanel,
     base_name,
     export_button,
     place,
-    see_through,
     shared_note,
-    source_switch,
     sync_see_through,
     sync_source,
     tiles,
@@ -64,33 +62,19 @@ def _row(volume: Vol) -> int:
     return volume.hitzone_row or 0
 
 
-class PartsPanel(kit.Panel):
+class PartsPanel(VolumePanel):
     """Where the monster can be hit: show, copy the base monster's, pick, change, send."""
 
     def __init__(self, workspace: MonsterWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-
-        show = kit.Section("Show", tip="Whose tables, and whether the view draws them")
-        self.source = source_switch(
-            workspace,
-            "hurtboxes and damage grid",
-            lambda source: self._act("parts", lambda: self._source(source)),
+        super().__init__(workspace, studio)
+        lay = self.lay
+        self.add_show_section(
+            tip="Whose tables, and whether the view draws them",
+            what="hurtboxes and damage grid",
+            on_source=lambda source: self._act("parts", lambda: self._source(source)),
+            draw_tip="Draws the hurtboxes on the monster, coloured by breakable part",
+            on_draw=lambda enabled: self._act("show parts", lambda: self._show(enabled)),
         )
-        self.draw = kit.check(
-            "Show in view",
-            tip="Draws the hurtboxes on the monster, coloured by breakable part",
-            on=lambda enabled: self._act("show parts", lambda: self._show(enabled)),
-        )
-        self.xray = see_through(workspace, studio)
-        self.no_intel = kit.Alert(level="info")
-        for widget in (self.source, kit.row(self.draw, self.xray, stretch=True), self.no_intel):
-            show.body.addWidget(widget)
-        lay.addWidget(show)
 
         start = kit.Section(
             "Start from the base monster", tip="Copy the base monster's tables into yours"
@@ -297,27 +281,21 @@ class PartsPanel(kit.Panel):
         self.more.body.addWidget(tiles(self.keep, self.max_row, columns=1))
         self.more.body.addLayout(self.again)
         self.more.body.addWidget(self.grid_text)
-        self.more.body.addWidget(kit.row(self.export, stretch=True))
-        lay.addWidget(self.more)
-
-        self.pages = kit.Pages(page, NoScene(studio))
-        self.body.addWidget(self.pages)
-        self.body.addStretch(1)
-        #: where a finding lands (`validate.FOCUS`)
-        self.lands = {
-            validate.PART_NAME: self.part_name,
-            validate.HURT_PART: self.part_box,
-            validate.HURT_JOINT: self.form.bone,
-            validate.HURT_RADIUS: self.form.radius,
-            validate.HURT_END: self.form.far,
-            validate.HURTBOXES: self.vols,
-            validate.GRID: self.grid,
-        }
+        self.finish(
+            self.more,
+            self.export,
+            {
+                validate.PART_NAME: self.part_name,
+                validate.HURT_PART: self.part_box,
+                validate.HURT_JOINT: self.form.bone,
+                validate.HURT_RADIUS: self.form.radius,
+                validate.HURT_END: self.form.far,
+                validate.HURTBOXES: self.vols,
+                validate.GRID: self.grid,
+            },
+        )
 
     # ---- actions --------------------------------------------------------------------- #
-
-    def _act(self, label: str, action: Callable[[], object]) -> None:
-        self.studio.act(label, action)()
 
     def _act_slot(self, label: str, action: Callable[[], object]) -> Callable[..., None]:
         return self.studio.act(label, action)

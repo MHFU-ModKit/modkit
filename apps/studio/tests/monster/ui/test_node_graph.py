@@ -29,6 +29,8 @@ from PySide6.QtGui import (
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolTip
 
+from .conftest import drag, port_at, title_at, view_point
+
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 
 
@@ -90,33 +92,6 @@ def make(
 
 def pipes(view: GraphView) -> set[LinkSpec]:
     return set(view._pipes())
-
-
-def view_point(view: GraphView, scene: QPointF) -> QPoint:
-    return view.viewer.mapFromScene(scene)
-
-
-def port_at(view: GraphView, node: str, port: str) -> QPoint:
-    shown_node = view._shown[node]
-    item = (
-        (shown_node.outs | shown_node.ins)[port]
-        if port in shown_node.outs
-        else shown_node.ins[port]
-    )
-    return view_point(view, item.mapToScene(item.boundingRect().center()))
-
-
-def title_at(view: GraphView, node: str) -> QPoint:
-    item = view._shown[node].view
-    return view_point(view, item.mapToScene(QPointF(item.boundingRect().width() / 2, 8)))
-
-
-def drag(view: GraphView, start: QPoint, end: QPoint) -> None:
-    viewport = view.viewer.viewport()
-    QTest.mousePress(viewport, LEFT, NONE, start)
-    for index in range(1, 6):
-        QTest.mouseMove(viewport, start + (end - start) * (index / 5))
-    QTest.mouseRelease(viewport, LEFT, NONE, end)
 
 
 # ---- show ---------------------------------------------------------------------------------- #

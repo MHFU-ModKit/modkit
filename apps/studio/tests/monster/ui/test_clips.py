@@ -9,33 +9,25 @@ from mhfu_live.clips import Played
 from mhfu_studio.monster import clip_game, clips
 from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit, theme
 
-
-def build(workspace: MonsterWorkspace, qtbot: Any) -> ClipsPanel:
-    studio = Studio([workspace])
-    panel = ClipsPanel(workspace, studio)
-    qtbot.addWidget(panel)
-    studio.listen(panel.sync)
-    panel.sync()
-    return panel
+from .conftest import show_panel
 
 
 def test_empty(qtbot: Any) -> None:
-    panel = build(MonsterWorkspace(), qtbot)
+    panel = show_panel(qtbot, MonsterWorkspace(), ClipsPanel)
     assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
 
 
 def test_loaded(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, ClipsPanel)
     assert panel.pages.currentWidget() is panel.pages.page and kit.missing_tips(panel) == []
     assert panel.table.rowCount() == 2 and panel.count.text() == "2 clips, 1 looping"
     assert not panel.kind_row.isVisibleTo(panel) and panel.notes.isVisibleTo(panel)
 
 
 def test_travel_fits_a_dock(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, ClipsPanel)
     panel.resize(317, 700)
     panel.show()
     table, header = panel.table, panel.table.horizontalHeader()
@@ -46,7 +38,7 @@ def test_travel_fits_a_dock(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_pick_name_save(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, ClipsPanel)
     assert (
         monster_workspace.doc is not None
         and monster_workspace.scene is not None
@@ -69,14 +61,14 @@ def test_pick_name_save(workspace: MonsterWorkspace, qtbot: Any) -> None:
 
 
 def test_outside_pick_shows(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    monster_workspace, panel = workspace, build(workspace, qtbot)
+    monster_workspace, panel = workspace, show_panel(qtbot, workspace, ClipsPanel)
     monster_workspace.play_slot(1)
     panel.sync()
     assert panel.table.currentRow() == 0 and panel.name.text() == "walk"
 
 
 def test_filter(workspace: MonsterWorkspace, qtbot: Any) -> None:
-    panel = build(workspace, qtbot)
+    panel = show_panel(qtbot, workspace, ClipsPanel)
     panel.filter.setText("walk")
     assert workspace.clip_filter == "walk" and panel.table.rowCount() == 1
 
@@ -87,7 +79,7 @@ def test_filler_is_loud(workspace: MonsterWorkspace, qtbot: Any) -> None:
     cov.slots[1] = clips.SlotCoverage(1, clips.CARRIED, 10, True)
     cov.slots[2] = clips.SlotCoverage(2, clips.FILLER, 6, False)
     monster_workspace._coverage, monster_workspace._vocab = (cov, []), None
-    panel = build(monster_workspace, qtbot)
+    panel = show_panel(qtbot, monster_workspace, ClipsPanel)
     assert panel.filler.isVisibleTo(panel) and "idle copies" in panel.filler.text()
     assert panel.kinds[clips.FILLER][1].text() == "1 idle copy"
     assert not panel.kinds[clips.HOST][1].isVisibleTo(panel), "a kind nobody has is not listed"
@@ -110,7 +102,7 @@ def zinogre(games: Any, qtbot: Any, zinogre_toml: Path) -> ClipsPanel:
     workspace = MonsterWorkspace(games)
     workspace.intel_cache[75] = None
     workspace.open(path)
-    return build(workspace, qtbot)
+    return show_panel(qtbot, workspace, ClipsPanel)
 
 
 def ids(panel: ClipsPanel) -> list[str]:
@@ -180,7 +172,7 @@ def test_play_in_game(zinogre: ClipsPanel, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_turn_and_new_move(carried: MonsterWorkspace, qtbot: Any) -> None:
-    workspace, panel = carried, build(carried, qtbot)
+    workspace, panel = carried, show_panel(qtbot, carried, ClipsPanel)
     panel.table.cellClicked.emit(0, 0)
     assert panel.turn_label.text() == "Turn (own)" and panel.turn.value() == 0.0
     assert not panel.own_turn.isEnabled() and kit.missing_tips(panel) == []

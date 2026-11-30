@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,13 +22,14 @@ from mhfu_studio.monster.panels.node_graph import DIM, FADED, GraphView, LinkSpe
 from mhfu_studio.monster.panels.properties import PropertyBar
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.overlay import Ink
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.workspace import Dock
 from mhfu_studio.ui import kit, theme
 from mhfu_studio.ui.testing import FakeWorkspace
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QDockWidget, QToolButton
+
+from .conftest import drag, port_at, show_panel, title_at, view_point
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 STAMP, FLINCH, STEP = (
@@ -59,18 +61,7 @@ def canvas_workspace(workspace: MonsterWorkspace) -> MonsterWorkspace:
     return workspace
 
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> BehaviourPanel:
-    """Shown, and synced on every change as the window would."""
-    studio = Studio([workspace])
-    panel = BehaviourPanel(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(1000, 560)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    qtbot.wait(20)
-    return panel
+make = partial(show_panel, cls=BehaviourPanel, size=(1000, 560), settle_ms=20)
 
 
 @pytest.fixture
@@ -102,29 +93,6 @@ def stored(workspace: MonsterWorkspace) -> tuple[set[str], set[LinkSpec]]:
 
 def in_step(panel: BehaviourPanel, workspace: MonsterWorkspace) -> bool:
     return drawn(panel) == stored(workspace)
-
-
-def view_point(view: GraphView, scene: QPointF) -> QPoint:
-    return view.viewer.mapFromScene(scene)
-
-
-def port_at(view: GraphView, node: str, port: str) -> QPoint:
-    shown_node = view._shown[node]
-    item = shown_node.outs[port] if port in shown_node.outs else shown_node.ins[port]
-    return view_point(view, item.mapToScene(item.boundingRect().center()))
-
-
-def title_at(view: GraphView, node: str) -> QPoint:
-    item = view._shown[node].view
-    return view_point(view, item.mapToScene(QPointF(item.boundingRect().width() / 2, 8)))
-
-
-def drag(view: GraphView, start: QPoint, end: QPoint) -> None:
-    viewport = view.viewer.viewport()
-    QTest.mousePress(viewport, LEFT, NONE, start)
-    for index in range(1, 6):
-        QTest.mouseMove(viewport, start + (end - start) * (index / 5))
-    QTest.mouseRelease(viewport, LEFT, NONE, end)
 
 
 def wire(

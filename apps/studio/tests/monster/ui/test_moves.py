@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+from functools import partial
 from typing import Any
 
 import pytest
@@ -7,21 +8,11 @@ from mhfu_port.behaviour import KINDS
 from mhfu_port.manifest import Steer
 from mhfu_studio.monster.panels.moves import MovesPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
 
+from .conftest import show_panel
 
-def make(qtbot: Any, workspace: MonsterWorkspace) -> MovesPanel:
-    """Shown, and synced on every change as the window would."""
-    studio = Studio([workspace])
-    panel = MovesPanel(workspace, studio)
-    studio.listen(panel.sync)
-    qtbot.addWidget(panel)
-    panel.resize(460, 900)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    return panel
+make = partial(show_panel, cls=MovesPanel, size=(460, 900))
 
 
 @pytest.fixture

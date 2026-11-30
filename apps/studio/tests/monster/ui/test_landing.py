@@ -11,17 +11,8 @@ from mhfu_studio.monster.panels.clips import ClipsPanel
 from mhfu_studio.monster.panels.hitboxes import HitboxesPanel
 from mhfu_studio.monster.panels.parts import PartsPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.studio import Studio
 
-
-def shown(cls: Any, workspace: MonsterWorkspace, qtbot: Any) -> Any:
-    panel = cls(workspace, Studio([workspace]))
-    qtbot.addWidget(panel)
-    panel.resize(320, 260)
-    panel.show()
-    qtbot.waitExposed(panel)
-    panel.sync()
-    return panel
+from .conftest import show_panel
 
 
 def finding(workspace: MonsterWorkspace, code: str) -> Finding:
@@ -33,7 +24,7 @@ def test_an_unnamed_part_lands_on_its_name(workspace: MonsterWorkspace, qtbot: A
     monster_workspace = workspace
     found_finding = finding(monster_workspace, "HURTBOX_PART_UNNAMED")
     assert found_finding.target == ("hurtbox", 1) and found_finding.focus == validate.PART_NAME
-    panel = shown(PartsPanel, monster_workspace, qtbot)
+    panel = show_panel(qtbot, monster_workspace, PartsPanel, (320, 260))
     monster_workspace.reveal(found_finding.target, found_finding.focus)
     assert monster_workspace.take_focus() == "Parts" and monster_workspace.selected_part == 2
     panel.sync()
@@ -51,7 +42,7 @@ def test_a_part_0_hurtbox_lands_on_part_0(workspace: MonsterWorkspace, qtbot: An
         if finding.target == ("hurtbox", index)
     )
     assert finding.code == "HURTBOX_PART_UNNAMED"
-    shown(PartsPanel, monster_workspace, qtbot)
+    show_panel(qtbot, monster_workspace, PartsPanel, (320, 260))
     monster_workspace.reveal(finding.target, finding.focus)
     assert monster_workspace.take_focus() == "Parts" and monster_workspace.selected_part == 0
 
@@ -64,7 +55,7 @@ def test_a_group_over_capacity_lands_on_its_row(workspace: MonsterWorkspace, qtb
         sess.add_volume(Hitbox(bone=1, radius=5.0, set=2))
     found_finding = finding(monster_workspace, "HITBOX_OVER_CAPACITY")
     assert found_finding.target == ("set", 2) and found_finding.focus == validate.HIT_GROUP
-    panel = shown(HitboxesPanel, monster_workspace, qtbot)
+    panel = show_panel(qtbot, monster_workspace, HitboxesPanel, (320, 260))
     monster_workspace.reveal(found_finding.target, found_finding.focus)
     assert monster_workspace.selected_set == 2 and monster_workspace.attacks_source == "port"
     panel.sync()
@@ -78,7 +69,7 @@ def test_an_empty_attack_opens_more(workspace: MonsterWorkspace, qtbot: Any) -> 
     assert monster_workspace.attack_session is not None
     monster_workspace.attack_session.set_attack(7, power=None)
     found_finding = finding(monster_workspace, "ATTACK_EMPTY")
-    panel = shown(HitboxesPanel, monster_workspace, qtbot)
+    panel = show_panel(qtbot, monster_workspace, HitboxesPanel, (320, 260))
     monster_workspace.reveal(found_finding.target, found_finding.focus)
     assert monster_workspace.selected_set == 3, "the base monster's group for attack 7"
     panel.sync()
@@ -89,7 +80,7 @@ def test_an_empty_attack_opens_more(workspace: MonsterWorkspace, qtbot: Any) -> 
 def test_a_joint_off_the_rig_lands_on_the_joint(workspace: MonsterWorkspace, qtbot: Any) -> None:
     monster_workspace = workspace
     found_finding = finding(monster_workspace, "HURTBOX_BONE_RANGE")
-    panel = shown(PartsPanel, monster_workspace, qtbot)
+    panel = show_panel(qtbot, monster_workspace, PartsPanel, (320, 260))
     monster_workspace.reveal(found_finding.target, found_finding.focus)
     panel.sync()
     assert panel.form_box.isVisibleTo(panel)
@@ -98,7 +89,7 @@ def test_a_joint_off_the_rig_lands_on_the_joint(workspace: MonsterWorkspace, qtb
 
 def test_a_clip_finding_lands_on_its_name(workspace: MonsterWorkspace, qtbot: Any) -> None:
     monster_workspace = workspace
-    panel = shown(ClipsPanel, monster_workspace, qtbot)
+    panel = show_panel(qtbot, monster_workspace, ClipsPanel, (320, 260))
     monster_workspace.reveal(("clips", "walk"), validate.CLIP_NAME)
     assert monster_workspace.take_focus() == "Clips" and monster_workspace.edit_slot == 1
     panel.sync()

@@ -15,30 +15,22 @@ from mhfu_port.data import Data
 from mhfu_port.manifest import Steer
 from mhfu_studio.monster.turn import heading
 from mhfu_studio.monster.workspace import MonsterWorkspace
-from mhfu_studio.shell.input import Button, Key, Mod, Pointer
+from mhfu_studio.shell.input import Key, Mod
 from mhfu_studio.shell.overlay import Recorder
+from mhfu_studio.shell.testing import VIEW_SIZE, ScreenPoint, pointer_event
 from mhfu_studio.shell.workspace import Gesture
-
-VIEW = (320, 240)
-ScreenPoint = tuple[float, float]
-
-
-def pointer_event(kind: str, position: ScreenPoint, mods: Mod = Mod.NONE) -> Pointer:
-    held = Button.LEFT if kind in ("press", "move") else Button.NONE
-    changed = Button.NONE if kind == "move" else Button.LEFT
-    return Pointer(kind, position[0], position[1], VIEW, button=changed, buttons=held, mods=mods)  # type: ignore[arg-type]
 
 
 def ring(workspace: MonsterWorkspace, deg: float) -> ScreenPoint:
     """The point of the ring `deg` degrees round, on screen."""
     assert workspace.viewport is not None
     point = heading(deg) * workspace.turn._radius()
-    x, y, _ = workspace.viewport.camera.project(point, VIEW)[0]
+    x, y, _ = workspace.viewport.camera.project(point, VIEW_SIZE)[0]
     return float(x), float(y)
 
 
 def drag_to(workspace: MonsterWorkspace, deg: float, mods: Mod = Mod.NONE) -> list[Gesture]:
-    handle = workspace.turn.handle(VIEW)
+    handle = workspace.turn.handle(VIEW_SIZE)
     assert handle is not None
     got = [workspace.pointer(pointer_event("press", handle, mods))]
     got.append(workspace.pointer(pointer_event("move", ring(workspace, deg / 2), mods)))
@@ -84,11 +76,11 @@ def test_drag_to_90_sets_the_clip_turn(carried: MonsterWorkspace) -> None:
 def test_the_handle_shows_its_number(carried: MonsterWorkspace) -> None:
     workspace = carried
     workspace.play_slot(1)
-    handle = workspace.turn.handle(VIEW)
+    handle = workspace.turn.handle(VIEW_SIZE)
     assert handle is not None
     workspace.pointer(pointer_event("press", handle))
     workspace.pointer(pointer_event("move", ring(workspace, -45.0)))
-    rec = Recorder(VIEW)
+    rec = Recorder(VIEW_SIZE)
     workspace.paint(rec)
     assert "-45°" in rec.texts(), "the number follows the drag"
     assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn is None, (
@@ -102,7 +94,7 @@ def test_the_handle_shows_its_number(carried: MonsterWorkspace) -> None:
 def test_shift_snaps_and_past_half_a_turn(carried: MonsterWorkspace) -> None:
     workspace = carried
     workspace.play_slot(1)
-    handle = workspace.turn.handle(VIEW)
+    handle = workspace.turn.handle(VIEW_SIZE)
     assert handle is not None
     workspace.pointer(pointer_event("press", handle, Mod.SHIFT))
     for deg in (60.0, 120.0, 170.0, 230.0):
@@ -150,7 +142,7 @@ def test_other_steers_show_and_refuse(
     assert (
         target is not None and target.end == end and target.writes is None and text in target.text
     )
-    rec = Recorder(VIEW)
+    rec = Recorder(VIEW_SIZE)
     workspace.paint(rec)
     assert any(text in line_text for line_text in rec.texts())
     if end is not None:
@@ -175,7 +167,7 @@ def test_t_hides_it(carried: MonsterWorkspace) -> None:
     workspace.play_slot(1)
     assert workspace.turn.target() is not None and "set the turn" in workspace.hint()
     assert workspace.key(Key("T")) and workspace.turn.target() is None
-    rec = Recorder(VIEW)
+    rec = Recorder(VIEW_SIZE)
     workspace.paint(rec)
     assert not rec.calls
     assert workspace.key(Key("T")) and workspace.turn.target() is not None

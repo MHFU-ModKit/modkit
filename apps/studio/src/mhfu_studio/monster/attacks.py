@@ -18,23 +18,9 @@ from mhfu.em.intel import HitSphere
 from mhfu_port.manifest import BYTE, Attack, Hitbox, Manifest, ManifestError
 
 from mhfu_studio.monster.document import PortDocument
-from mhfu_studio.monster.parts import VolumeAdoption, volume_fields
+from mhfu_studio.monster.parts import VolumeAdoption, hitbox_of, volume_fields
 
 LEVERS = ("power", "element", "volume")
-
-
-def hitbox_of(sphere: HitSphere, set_index: int, label: str = "") -> Hitbox:
-    capsule = sphere.is_capsule and sphere.far is not None
-    return Hitbox(
-        bone=sphere.bone,
-        radius=sphere.radius,
-        set=set_index,
-        shape="capsule" if capsule else "sphere",
-        offset=list(sphere.offset),
-        far=list(sphere.far) if capsule and sphere.far is not None else None,
-        flags=sphere.flags,
-        label=label,
-    )
 
 
 class AttackSession:
