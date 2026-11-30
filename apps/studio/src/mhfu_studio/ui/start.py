@@ -98,6 +98,7 @@ class StartPage(QScrollArea):
         self.busy.setRange(0, 0)  # no end known: Qt animates it
         self.busy.setTextVisible(False)
         self.busy.setFixedHeight(6)
+        self._park()
 
     def model(self) -> Model:
         """Everything the page shows, to compare between syncs."""
@@ -149,8 +150,14 @@ class StartPage(QScrollArea):
             lay.addWidget(self._recent(recent))
         lay.addStretch(1)
 
+    def _park(self) -> None:
+        """The busy bar out of the page, hidden; the page owns it, as Python's collector must not
+        free a widget (it is made once)."""
+        self.busy.setParent(self)
+        self.busy.hide()
+
     def _clear(self) -> None:
-        self.busy.setParent(None)  # kept: it is made once
+        self._park()
         while (item := self.lay.takeAt(0)) is not None:
             widget = item.widget()
             if widget is not None:
