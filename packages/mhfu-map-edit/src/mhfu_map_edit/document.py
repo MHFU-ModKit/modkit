@@ -44,6 +44,13 @@ from mhfu_map_edit.file import StageFile
 if TYPE_CHECKING:
     from mhfu_map_edit.edit import EditSession
 
+__all__ = [
+    "DocumentError",
+    "MANIFEST",
+    "MapDocument",
+    "check_file",
+]
+
 MANIFEST = "map.toml"
 SCHEMA = 1
 """The version of `export.json`."""

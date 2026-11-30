@@ -16,6 +16,16 @@ import numpy as np
 
 from mhfu_map_edit.scene import Array, Key, MapScene, Point
 
+__all__ = [
+    "SHAPES",
+    "box",
+    "from_group",
+    "make",
+    "next_asset_name",
+    "triangle_count",
+    "write_obj",
+]
+
 Mesh = tuple[Array, Array, Array]
 SHAPES = ("box", "plane", "ramp", "cylinder", "sphere")
 

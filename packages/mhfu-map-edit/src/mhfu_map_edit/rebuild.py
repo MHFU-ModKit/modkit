@@ -16,6 +16,11 @@ from mhp_formats.psp.vtype import BITS8, BITS16, quantize
 from mhfu_map_edit.file import TERRAIN, StageFile
 from mhfu_map_edit.obj import ObjMesh
 
+__all__ = [
+    "grow",
+    "rebuild",
+]
+
 Vec3 = tuple[float, float, float]
 
 

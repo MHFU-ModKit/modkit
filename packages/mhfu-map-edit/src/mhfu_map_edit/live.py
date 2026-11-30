@@ -36,6 +36,29 @@ from mhfu_map_edit.file import PROPS, TERRAIN, TEXTURES, StageFile
 from mhfu_map_edit.mesh import MeshEdit, diff_runs, edits
 from mhfu_map_edit.textures import TextureEdit, build
 
+__all__ = [
+    "CLIMB",
+    "IDENT_AT",
+    "IDENT_SIZE",
+    "NotThisStage",
+    "Push",
+    "QUEST_CATCH",
+    "ScratchError",
+    "catch",
+    "climbs",
+    "connect",
+    "default_catch",
+    "describe",
+    "hold",
+    "pac_address",
+    "prepare",
+    "restore",
+    "run",
+    "shadowed",
+    "undo",
+    "undo_path",
+]
+
 Log = Callable[[str], None]
 
 IDENT_AT, IDENT_SIZE = 0x80, 32

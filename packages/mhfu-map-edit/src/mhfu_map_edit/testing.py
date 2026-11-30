@@ -43,6 +43,23 @@ from mhfu_map_edit import collision
 from mhfu_map_edit.file import StageFile
 from mhfu_map_edit.scene import ExitRecord, MapScene, Sphere, build
 
+__all__ = [
+    "OPS",
+    "PAC",
+    "SECTION_OTHER_STAGE",
+    "SECTION_STAGE",
+    "load",
+    "offline",
+    "running_game",
+    "section_namespace",
+    "section_scene",
+    "section_stage_bytes",
+    "small_stage_bytes",
+    "walk",
+    "write_extraction",
+    "write_obj_assets",
+]
+
 Vec3 = tuple[float, float, float]
 Segment = tuple[Prim, list[int], int | None]
 """A primitive run: its kind, its vertex indices, and the face flag set before it or None."""

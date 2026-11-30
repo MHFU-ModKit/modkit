@@ -17,6 +17,11 @@ from mhfu_map_edit.mesh import edits
 from mhfu_map_edit.ops import EDIT, EditOperation
 from mhfu_map_edit.textures import build
 
+__all__ = [
+    "check",
+    "evidence",
+]
+
 
 def check(
     edit_list: Sequence[EditOperation],

@@ -27,6 +27,32 @@ from mhfu_map_edit.collision import Plan
 from mhfu_map_edit.file import MESHES, TEXTURES, StageFile
 from mhfu_map_edit.textures import UNTEXTURED
 
+__all__ = [
+    "Array",
+    "CLASSES",
+    "CLASS_NAMES",
+    "CLIMB",
+    "CLIMB_MATERIALS",
+    "CollisionChunk",
+    "ExitRecord",
+    "FLOOR",
+    "Key",
+    "MapScene",
+    "MeshGroup",
+    "Point",
+    "SINK",
+    "SceneError",
+    "Sphere",
+    "TURN",
+    "WADE",
+    "WALL",
+    "build",
+    "faces",
+    "group_name",
+    "open_stage",
+    "weld_components",
+]
+
 Array = npt.NDArray[Any]
 Point = Sequence[float] | Array
 """A position: three numbers, or an array of them."""
