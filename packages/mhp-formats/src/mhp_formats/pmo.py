@@ -42,7 +42,6 @@ __all__ = [
     "Mesh",
     "Pmo",
     "Triangle",
-    "Vec3",
     "block_commands",
 ]
 

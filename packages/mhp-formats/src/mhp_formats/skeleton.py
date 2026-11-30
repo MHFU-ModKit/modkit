@@ -15,7 +15,7 @@ from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_co
 
 from ._base import FormatError, Vec3
 
-__all__ = ["BONE_TAG", "Bone", "FU_MAGIC", "P3RD_MAGIC", "Skeleton", "Vec3"]
+__all__ = ["BONE_TAG", "Bone", "FU_MAGIC", "P3RD_MAGIC", "Skeleton"]
 
 FU_MAGIC = 0xC0000000
 P3RD_MAGIC = 0x80000000
