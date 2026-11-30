@@ -12,6 +12,8 @@ from elftools.elf.elffile import ELFFile
 
 from .memory import Image
 
+__all__ = ["Eboot"]
+
 
 class Eboot(Image):
     """The loaded segment, mapped at its address; `sections` names the ranges the ELF lists."""

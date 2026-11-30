@@ -33,6 +33,24 @@ from pathlib import Path
 from struct import calcsize
 from typing import Any
 
+__all__ = [
+    "Address",
+    "BASE_TYPE_FORMATS",
+    "Field",
+    "GAME_ID",
+    "RAM",
+    "REGION",
+    "RENDER",
+    "Struct",
+    "Table",
+    "load",
+    "parse",
+    "render_c",
+    "render_c_table",
+    "render_lua",
+    "table",
+]
+
 GAME_ID = "ULES01213"
 REGION = "eu"
 RAM = range(0x0800_0000, 0x0C00_0000)  # noaddr: user RAM and the extra-RAM window

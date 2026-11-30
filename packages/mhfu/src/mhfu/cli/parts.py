@@ -16,6 +16,8 @@ from ..memory import Image, Space
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("hitzones", help="a big monster's hit volumes and hitzone grids")

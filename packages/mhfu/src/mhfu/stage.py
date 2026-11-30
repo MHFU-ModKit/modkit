@@ -23,6 +23,47 @@ from .mips import Code, Gpr
 from .overlay import Overlay
 from .views import View, f32, ptr, ptrs, u8, u16, u16s, u32, u32s, vec3
 
+__all__ = [
+    "COLLISION_ENTRY",
+    "Exit",
+    "FLOOR_CHUNK",
+    "FREE_FILE",
+    "Floor",
+    "HITS_BASE",
+    "HITS_GRID_AT",
+    "HITS_TAG",
+    "LIST_END",
+    "LOADED",
+    "MAP_ROWS",
+    "NO_ENTITY",
+    "NO_HP",
+    "NO_SLOT",
+    "NotLoaded",
+    "Registry",
+    "SPOT_END_X",
+    "STAGE_NAMES",
+    "SURFACE_IDS",
+    "StageOverlay",
+    "StageParams",
+    "Triangle",
+    "WALL_CHUNK",
+    "exit_fault",
+    "find_spawns",
+    "find_spots",
+    "fix_up",
+    "map_manager",
+    "map_table",
+    "maps_of",
+    "read_map_table",
+    "resident_files",
+    "row_name",
+    "snapshot",
+    "stage_id",
+    "stage_name",
+    "stage_title",
+    "variant_name",
+]
+
 R = TypeVar("R", bound=View)
 
 MAP_ROWS = 32

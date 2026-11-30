@@ -23,6 +23,8 @@ from ..memory import Unmapped
 from ..mips import Code, is_prologue
 from ..overlay import Overlay
 
+__all__ = ["ENTITY_SLOTS", "Engine", "offset"]
+
 ENTITY_SLOTS = 61
 """Virtual functions of the big-monster entity class."""
 MIN_SLOTS = 8

@@ -30,6 +30,32 @@ from rabbitizer import InstrId, Instruction, OperandType, RegistersTracker
 
 from .memory import Memory, Unmapped
 
+__all__ = [
+    "CALL_CLOBBERS",
+    "Call",
+    "Code",
+    "EQUALITY_BRANCHES",
+    "Fpr",
+    "Gpr",
+    "IMMEDIATE_OPS",
+    "Pair",
+    "REGISTER_OPS",
+    "Register",
+    "SHIFT_OPS",
+    "SIGN_BRANCHES",
+    "Switch",
+    "WORD_MASK",
+    "ZERO_BRANCHES",
+    "decode",
+    "float_of",
+    "instructions",
+    "is_prologue",
+    "move_source",
+    "signed",
+    "word_of",
+    "writes",
+]
+
 ALLEGREX = rabbitizer.InstrCategory.R4000ALLEGREX
 Gpr = rabbitizer.RegGprO32
 Fpr = rabbitizer.RegCop1O32

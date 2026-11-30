@@ -26,6 +26,8 @@ from . import files
 from .files import Extracted
 from .stage import StageOverlay
 
+__all__ = ["Point", "PointError", "Vec3", "dump", "find", "frame", "load", "on_stage", "parse"]
+
 MANIFEST = "map.toml"
 KINDS = ("point", "waypoint", "climb")
 """A destination; a stop on the way; a stop at the foot of a ledge, climbed facing `heading`."""

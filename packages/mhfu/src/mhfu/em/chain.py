@@ -29,6 +29,8 @@ from .. import addresses
 from ..mips import Gpr, Switch
 from .moveset import Facts, Moveset, Site, Walker, known, pair_facts, seed_of
 
+__all__ = ["Chain", "Edge", "Pair", "simplify"]
+
 ENTER_SLOT = 0x88
 """Vtable offset of the species' enter-action(entity, main, id, mode)."""
 ACT_SETS = frozenset([addresses.ACT_SET, addresses.SET_AI_STATE, addresses.SET_AI_STATE_ALERT])

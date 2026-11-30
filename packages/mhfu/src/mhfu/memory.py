@@ -17,6 +17,8 @@ from typing import Any
 
 from ppsspp_debug import Client, DebuggerError
 
+__all__ = ["Image", "Live", "Memory", "Space", "Unmapped"]
+
 _U8, _U16, _U32 = struct.Struct("<B"), struct.Struct("<H"), struct.Struct("<I")
 _S8, _S16, _S32 = struct.Struct("<b"), struct.Struct("<h"), struct.Struct("<i")
 _F32, _VEC3 = struct.Struct("<f"), struct.Struct("<3f")

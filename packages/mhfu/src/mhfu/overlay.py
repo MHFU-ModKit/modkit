@@ -10,6 +10,8 @@ from pathlib import Path
 
 from .memory import Image
 
+__all__ = ["HEADER", "MAGIC", "Overlay", "TEXT"]
+
 HEADER = struct.Struct("<4sIIIIIII")
 """magic, id, load, text size, data size, bss size, ctor start, ctor end; the name follows at 32."""
 MAGIC = b"MWo3"

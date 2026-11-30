@@ -46,6 +46,21 @@ from ..mips import (
 )
 from ..overlay import Overlay
 
+__all__ = [
+    "Cell",
+    "Decide",
+    "Facts",
+    "Main",
+    "Moveset",
+    "Pair",
+    "Site",
+    "Walker",
+    "known",
+    "loads",
+    "pair_facts",
+    "seed_of",
+]
+
 CASE_SETUP = 4
 """Instructions from a case label to the call it makes."""
 ARGS = ("a1", "a2", "a3", "t0")

@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 
 from mhfu.memory import Memory, Unmapped
 
+__all__ = ["Plan", "Pushed", "Refused", "STALE", "Write", "apply", "failing"]
+
 STALE = "the game does not hold what this plan was built against ({why})"
 """The refusal's text; `{why}` is the first failing guard. A caller passes its own."""
 

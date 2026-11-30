@@ -7,6 +7,15 @@ Standard library only, so the Blender add-on, which bundles no native wheels, ca
 
 from __future__ import annotations
 
+__all__ = [
+    "ACTION_INPUT_BASE",
+    "ACTION_INPUT_STEP",
+    "ENTRY_BANK",
+    "PART_STREAMS",
+    "entry_clip",
+    "input_action",
+]
+
 ENTRY_BANK = 100
 """Slots per animation stream, and executor entries per bank."""
 PART_STREAMS = 2

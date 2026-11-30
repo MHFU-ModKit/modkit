@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+__all__ = ["demangle"]
+
 _BUILTIN = {
     "v": "void",
     "b": "bool",

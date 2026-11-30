@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from .mips import Code, decode
 from .overlay import Overlay
 
+__all__ = ["footprint", "relocate", "sites"]
+
 ALIGN = 0x10000
 """A delta must be a multiple of this: every %lo then stays as it is and only the luis change."""
 

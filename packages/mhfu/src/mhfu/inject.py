@@ -20,6 +20,34 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from ppsspp_debug import Lane
 
+__all__ = [
+    "BRAIN_SUBDIR",
+    "INJECT_SUBDIR",
+    "LANE_ENV",
+    "LIB",
+    "MEMSTICK_ENV",
+    "MEMSTICK_ROOTS",
+    "MODS_SUBDIR",
+    "ORIG",
+    "brain_filename",
+    "brain_module",
+    "brain_path",
+    "default_brain_dir",
+    "default_inject_dir",
+    "default_mods_dir",
+    "detect",
+    "file_id_from_name",
+    "inject_filename",
+    "lane",
+    "memstick",
+    "orig_filename",
+    "port_module",
+    "relocate_filename",
+    "write_file",
+    "write_inject_bytes",
+    "write_relocate_bytes",
+]
+
 MEMSTICK_ROOTS = (
     "~/.config/ppsspp/PSP",
     "~/Documents/PPSSPP/PSP",
