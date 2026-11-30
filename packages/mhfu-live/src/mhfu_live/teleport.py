@@ -4,14 +4,13 @@
 
 from __future__ import annotations
 
+from mhfu.points import Vec3
 from mhfu.stage import Floor, map_manager
 from mhfu.structs import Player
 
 from mhfu_live.session import Session
 
-__all__ = ["OffFloor", "Vec3", "floor", "loaded_player", "teleport"]
-
-Vec3 = tuple[float, float, float]
+__all__ = ["OffFloor", "floor", "loaded_player", "teleport"]
 
 
 class OffFloor(ValueError):
