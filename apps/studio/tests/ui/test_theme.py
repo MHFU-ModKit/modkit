@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QApplication, QStyle
 
 SRC = Path(theme.__file__).parents[1]
 COLOUR = re.compile(r"#[0-9a-fA-F]{6}\b|QColor\(|fromRgbF?\(|rgba?\(")
+RULE = re.compile(r"[^{}]+\{([^{}]*)\}")
+DECLARATION = re.compile(r"[\w-]+\s*:\s*\S.*", re.DOTALL)
 
 
 @pytest.mark.parametrize("family", theme.FAMILIES)
@@ -19,6 +21,15 @@ def test_every_theme_is_whole(family: str, dark: bool) -> None:
     current_theme = theme.theme(family, dark)
     assert set(current_theme.ink) == set(Ink)
     assert current_theme.accent in theme.qss(current_theme)
+
+
+@pytest.mark.parametrize("family", theme.FAMILIES)
+@pytest.mark.parametrize("dark", [True, False])
+def test_every_rule_is_whole(family: str, dark: bool) -> None:
+    stylesheet = theme.qss(theme.theme(family, dark))
+    assert not RULE.sub("", stylesheet).strip()
+    declarations = [part.strip() for body in RULE.findall(stylesheet) for part in body.split(";")]
+    assert all(DECLARATION.fullmatch(part) for part in declarations if part)
 
 
 def test_apply_reaches_bound_icons(qapp: object) -> None:
