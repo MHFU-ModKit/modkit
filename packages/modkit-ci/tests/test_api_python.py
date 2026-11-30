@@ -143,6 +143,46 @@ def test_alias_not_public(tmp_path: Path) -> None:
     assert run(tmp_path, base, head) == []
 
 
+TWO = 'def f():\n    """D."""\n\n\nclass C:\n    """D."""\n\n    def m(self):\n        """D."""\n'
+
+
+def test_left_all_breaks(tmp_path: Path) -> None:
+    found = run(tmp_path, pkg(TWO), pkg('__all__ = ["f"]\n\n' + TWO))
+    assert kinds(found) == [("break", "p.C")]  # its method is not named again
+    assert "private" in found[0].message
+    assert (found[0].path, found[0].line) == ("pkg/src/p/__init__.py", 7)
+
+
+def test_reexport_left_all(tmp_path: Path) -> None:
+    sub = {"p/m.py": '"""M."""\n\ndef f():\n    """D."""\n'}
+    base = {**pkg('"""P."""\n\n__all__ = ["f"]\n\nfrom p.m import f\n'), **sub}
+    head = {**pkg('"""P."""\n\n__all__ = ["K"]\n\nfrom p.m import f\n\nK = 1\n'), **sub}
+    found = run(tmp_path, base, head)
+    assert kinds(found) == [("break", "p.f")]
+    assert (found[0].path, found[0].line) == ("pkg/src/p/__init__.py", 5)
+
+
+def test_unpacked_removal_breaks(tmp_path: Path) -> None:
+    assert kinds(run(tmp_path, pkg("A, B = 1, 2\n"), pkg("A = 1\n"))) == [("break", "p.B")]
+
+
+def test_unpacked_left_all(tmp_path: Path) -> None:
+    found = run(tmp_path, pkg("A, B = 1, 2\n"), pkg('__all__ = ["A"]\n\nA, B = 1, 2\n'))
+    assert kinds(found) == [("break", "p.B")]
+    assert found[0].line == 3
+
+
+def test_unpacked_class(tmp_path: Path) -> None:
+    old = pkg('class C:\n    """D."""\n\n    x, y = 1, 2\n')
+    new = pkg('class C:\n    """D."""\n\n    x = 1\n')
+    assert kinds(run(tmp_path, old, new)) == [("break", "p.C.y")]
+
+
+def test_unpacked_names_only(tmp_path: Path) -> None:
+    old = pkg('D = {}\nD["k"], (E, *F) = 1, (2, 3)\n')
+    assert kinds(run(tmp_path, old, pkg("D = {}\n"))) == [("break", "p.E"), ("break", "p.F")]
+
+
 def test_public_objects(tmp_path: Path) -> None:
     body = (
         '"""P."""\n\nK = 1\n\ndef f():\n    """D."""\n\ndef g():\n    pass\n\ndef _h():\n    pass\n'
@@ -200,3 +240,9 @@ def test_moved_new_undocumented(git_repo: GitRepo) -> None:
     found = moved(git_repo, MOVED_BODY + "\n\ndef g():\n    pass\n")
     assert kinds(found) == [("doc", "newpkg.mod.g")]
     assert found[0].path == f"{NEW_SRC}/mod.py"
+
+
+def test_moved_left_all(git_repo: GitRepo) -> None:
+    head = MOVED_BODY.replace('"""M."""\n', '"""M."""\n\n__all__ = ["g"]\n')
+    found = moved(git_repo, head + '\n\ndef g():\n    """D."""\n')
+    assert kinds(found) == [("break", "newpkg.mod.f")]
