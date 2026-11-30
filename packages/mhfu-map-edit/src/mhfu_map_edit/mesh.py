@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from mhfu.findings import Finding, Level
+from mhp_formats import Vec3
 from mhp_formats.pmo import Block, Pmo
 from mhp_formats.psp.vtype import quantize
 
@@ -34,8 +35,6 @@ __all__ = [
     "select",
     "transform_matrix",
 ]
-
-Vec3 = tuple[float, float, float]
 
 
 @dataclass

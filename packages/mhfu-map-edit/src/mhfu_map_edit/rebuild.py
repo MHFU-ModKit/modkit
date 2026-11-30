@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 import numpy as np
+from mhp_formats import Vec3
 from mhp_formats.fu.stage import Stage, Tri, build_hits
 from mhp_formats.psp.ge import Command, Opcode, Prim
 from mhp_formats.psp.strip import Stripper
@@ -20,8 +21,6 @@ __all__ = [
     "grow",
     "rebuild",
 ]
-
-Vec3 = tuple[float, float, float]
 
 
 def rebuild(
