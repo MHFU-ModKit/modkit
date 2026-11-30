@@ -162,6 +162,27 @@ def test_reexport_left_all(tmp_path: Path) -> None:
     assert (found[0].path, found[0].line) == ("pkg/src/p/__init__.py", 5)
 
 
+def test_unpacked_removal_breaks(tmp_path: Path) -> None:
+    assert kinds(run(tmp_path, pkg("A, B = 1, 2\n"), pkg("A = 1\n"))) == [("break", "p.B")]
+
+
+def test_unpacked_left_all(tmp_path: Path) -> None:
+    found = run(tmp_path, pkg("A, B = 1, 2\n"), pkg('__all__ = ["A"]\n\nA, B = 1, 2\n'))
+    assert kinds(found) == [("break", "p.B")]
+    assert found[0].line == 3
+
+
+def test_unpacked_class(tmp_path: Path) -> None:
+    old = pkg('class C:\n    """D."""\n\n    x, y = 1, 2\n')
+    new = pkg('class C:\n    """D."""\n\n    x = 1\n')
+    assert kinds(run(tmp_path, old, new)) == [("break", "p.C.y")]
+
+
+def test_unpacked_names_only(tmp_path: Path) -> None:
+    old = pkg('D = {}\nD["k"], (E, *F) = 1, (2, 3)\n')
+    assert kinds(run(tmp_path, old, pkg("D = {}\n"))) == [("break", "p.E"), ("break", "p.F")]
+
+
 def test_public_objects(tmp_path: Path) -> None:
     body = (
         '"""P."""\n\nK = 1\n\ndef f():\n    """D."""\n\ndef g():\n    pass\n\ndef _h():\n    pass\n'

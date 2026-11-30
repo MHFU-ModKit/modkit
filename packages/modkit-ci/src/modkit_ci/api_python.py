@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import griffe
 
@@ -14,10 +16,56 @@ from modkit_ci.findings import Finding
 from modkit_ci.registry import Module
 
 
-def _load(root: Path, module: Module, package: str) -> griffe.Module:
-    loaded = griffe.load(package, search_paths=[root / module.path / "src"], allow_inspection=False)
+def _unpacked(body: list[ast.stmt]) -> Iterator[tuple[str, ast.Assign]]:
+    """(name, statement) for each name a tuple assignment in `body` binds."""
+    for stmt in body:
+        if not isinstance(stmt, ast.Assign):
+            continue
+        targets = [target for target in stmt.targets if isinstance(target, (ast.Tuple, ast.List))]
+        for name in (node for target in targets for node in ast.walk(target)):
+            if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                yield name.id, stmt
+
+
+def _bind_unpacked(node: ast.AST | griffe.ObjectNode, owner: griffe.Module | griffe.Class) -> None:
+    if not isinstance(node, (ast.Module, ast.ClassDef)):
+        return
+    for name, stmt in _unpacked(node.body):
+        if name not in owner.members:
+            attribute = griffe.Attribute(name, lineno=stmt.lineno, endlineno=stmt.end_lineno)
+            owner.set_member(name, attribute)
+
+
+class _Unpacked(griffe.Extension):
+    """Names a tuple assignment binds (`A, B = 1, 2`), which griffe leaves out, as attributes."""
+
+    def on_module_members(
+        self, *, node: ast.AST | griffe.ObjectNode, mod: griffe.Module, **kwargs: Any
+    ) -> None:
+        """Bind a module's unpacked names."""
+        _bind_unpacked(node, mod)
+
+    def on_class_members(
+        self, *, node: ast.AST | griffe.ObjectNode, cls: griffe.Class, **kwargs: Any
+    ) -> None:
+        """Bind a class's unpacked names."""
+        _bind_unpacked(node, cls)
+
+
+def _load_package(package: str, src: Path) -> griffe.Module:
+    """`package` from the `src` directory, read statically."""
+    loaded = griffe.load(
+        package,
+        search_paths=[src],
+        allow_inspection=False,
+        extensions=griffe.load_extensions(_Unpacked()),
+    )
     assert isinstance(loaded, griffe.Module)
     return loaded
+
+
+def _load(root: Path, module: Module, package: str) -> griffe.Module:
+    return _load_package(package, root / module.path / "src")
 
 
 def _try_load(root: Path, module: Module, package: str) -> griffe.Module | None:
@@ -168,9 +216,7 @@ def _moved(
         src, dotted = origin
         package = dotted.split(".")[0]
         if (src, package) not in loaded:
-            found = griffe.load(package, search_paths=[base_root / src], allow_inspection=False)
-            assert isinstance(found, griffe.Module)
-            loaded[src, package] = found
+            loaded[src, package] = _load_package(package, base_root / src)
         old = (
             loaded[src, package][dotted.removeprefix(package).lstrip(".")]
             if "." in dotted
