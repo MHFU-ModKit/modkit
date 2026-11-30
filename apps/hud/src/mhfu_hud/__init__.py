@@ -5,4 +5,5 @@ and draws it with pygame. QUEST_PREP's staged edits write game memory; the rest 
 
 from importlib import metadata
 
+__all__: list[str] = []
 __version__ = metadata.version("mhfu-hud")
