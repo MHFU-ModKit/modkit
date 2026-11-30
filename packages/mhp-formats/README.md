@@ -7,8 +7,8 @@ described in [`docs/formats`](../../docs/formats/README.md).
 
 ## Install
 
-In a clone of modkit, `uv sync` installs it with the `[iso]` extra that `extract` needs. Elsewhere,
-build the wheels (`uv build --all-packages --wheel`) and:
+In a clone of modkit, `uv sync` installs it with the `[iso]` extra that `extract` needs. For a
+wheel, see the root README's [Wheels](../../README.md#wheels), then:
 
 ```bash
 pip install --find-links dist 'mhp-formats[iso]'
