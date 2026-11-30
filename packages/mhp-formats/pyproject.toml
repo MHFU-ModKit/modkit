@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "mhp-formats"
-version = "0.2.0"
+version = "0.3.0"
 description = "Monster Hunter Portable (PSP) file formats: archives, models, textures, skeletons, animations, stages."
 readme = "README.md"
 requires-python = ">=3.11"
