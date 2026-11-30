@@ -201,6 +201,7 @@ _bound: weakref.WeakKeyDictionary[QAbstractButton | QAction, tuple[str, bool]] =
     weakref.WeakKeyDictionary()
 )
 _listeners: list[Callable[[Theme], None]] = []
+_shown: weakref.WeakKeyDictionary[QApplication, Theme] = weakref.WeakKeyDictionary()
 
 
 class Style(QProxyStyle):
@@ -227,13 +228,17 @@ def current() -> Theme:
 
 
 def apply(theme: Theme) -> None:
-    """Makes `theme` current: the stylesheet, the palette, the native appearance, bound icons."""
+    """Makes `theme` current: the stylesheet, the palette, the native appearance, bound icons.
+    The theme the application already shows changes nothing, so no widget is restyled."""
     global _current
-    _current = theme
     app = QApplication.instance()
+    if isinstance(app, QApplication) and _shown.get(app) == theme:
+        return
+    _current = theme
     if isinstance(app, QApplication):
-        if not isinstance(app.style(), Style):
+        if app not in _shown:  # a stylesheet wraps the style, so app.style() is never a Style
             app.setStyle(Style())
+        _shown[app] = theme
         app.setPalette(palette(theme))
         app.setStyleSheet(qss(theme))
         QGuiApplication.styleHints().setColorScheme(
@@ -392,8 +397,9 @@ QProgressBar::chunk {{ background: {theme.accent}; border-radius: 3px; }}
 #Body, QScrollArea {{ background: transparent; border: none; }}
 #Seg {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 7px; }}
 #Seg QToolButton {{ border: none; border-radius: 5px; padding: 3px 10px; color: {theme.muted}; }}
-#Seg QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600;
-}} #Seg QToolButton:hover:!checked {{ color: {theme.text}; background: {theme.soft}; }}
+#Seg QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent};
+    font-weight: 600; }}
+#Seg QToolButton:hover:!checked {{ color: {theme.text}; background: {theme.soft}; }}
 QToolBar {{ background: transparent; border: none; spacing: 3px; padding: 0 8px 4px 8px; }}
 QToolBar::separator {{ width: 1px; background: {theme.line}; margin: 7px 8px; }}
 QToolButton {{ background: transparent; border: none; border-radius: 6px; padding: 4px 8px;
@@ -406,8 +412,9 @@ QToolButton#More:hover, QToolButton#More:focus {{ background: transparent; color
 QToolButton[toggle="true"] {{ border: 1px solid {theme.line}; padding: 3px 9px; }}
 QToolButton[toggle="true"]:checked {{ background: {theme.soft}; color: {theme.accent};
     border-color: {theme.accent}; font-weight: normal; }}
-#Send {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600; padding: 4px 12px;
-}} #Send:hover {{ background: {theme.accent_hover}; }}
+#Send {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600;
+    padding: 4px 12px; }}
+#Send:hover {{ background: {theme.accent_hover}; }}
 #Send:disabled {{ background: {theme.soft}; color: {theme.muted}; }}
 #Send[busy="true"] {{ background: {theme.soft}; color: {theme.text}; }}
 QPushButton {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 6px;
@@ -478,8 +485,8 @@ QMenu::item {{ padding: 5px 22px 5px 12px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {theme.soft}; }}
 QMenu::item:disabled {{ color: {theme.muted}; }}
 QMenu::separator {{ height: 1px; background: {theme.line}; margin: 5px 8px; }}
-QToolTip {{ background: {theme.menu}; color: {theme.text}; border: 1px solid {theme.line}; padding:
-#MovePreview {{ background: {theme.menu}; border: 1px solid {theme.line}; border-radius: 8px;
-6px 8px; }} QFrame
-}}
+QToolTip {{ background: {theme.menu}; color: {theme.text}; border: 1px solid {theme.line};
+    padding: 6px 8px; }}
+QFrame#MovePreview {{ background: {theme.menu}; border: 1px solid {theme.line};
+    border-radius: 8px; }}
 """
