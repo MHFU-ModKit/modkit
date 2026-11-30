@@ -63,6 +63,14 @@ enable = [
     "variadic-argument-name",
 ]
 
+[tool.pylint.similarities]
+# `modkit-ci duplicates`: four equal lines are a copy (five and six missed conftest copies)
+min-similarity-lines = 4
+ignore-imports = true
+ignore-docstrings = true
+ignore-comments = true
+ignore-signatures = true
+
 [tool.pylint.basic]
 # Names say what they hold. Variables, arguments, attributes and constants: three characters or
 # more and no one-letter word but x, y, z, u, v or a. Functions, methods and classes: three

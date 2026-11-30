@@ -18,7 +18,8 @@ class GitError(RuntimeError):
     """A git command failed."""
 
 
-def _root() -> Path:
+def root() -> Path:
+    """The registry root, or the cwd when no registry is above it."""
     try:
         return registry.find_root()
     except registry.RegistryError:
@@ -26,7 +27,7 @@ def _root() -> Path:
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[bytes]:
-    proc = subprocess.run(["git", *args], cwd=_root(), capture_output=True, check=False)
+    proc = subprocess.run(["git", *args], cwd=root(), capture_output=True, check=False)
     if proc.returncode != 0:
         raise GitError(proc.stderr.decode("utf-8", "replace").strip())
     return proc
@@ -34,6 +35,11 @@ def _run(*args: str) -> subprocess.CompletedProcess[bytes]:
 
 def _out(*args: str) -> str:
     return _run(*args).stdout.decode("utf-8")
+
+
+def tracked(pattern: str) -> list[str]:
+    """The tracked files matching `pattern`, relative to `root`."""
+    return _out("ls-files", "--", pattern).splitlines()
 
 
 def merge_base(ref: str, other: str = "HEAD") -> str:

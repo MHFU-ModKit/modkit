@@ -63,6 +63,12 @@ repos:
         entry: uv run --frozen pylint --score=n
         types: [python]
         require_serial: true
+      - id: duplicates
+        name: no copied code (pylint duplicate-code)
+        language: system
+        entry: uv run --frozen modkit-ci duplicates
+        types: [python]
+        pass_filenames: false
       - id: conventional-commit
         name: commit message is type(scope), summary, with a registry scope
         language: system
