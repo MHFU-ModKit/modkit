@@ -13,6 +13,21 @@ extract`), from `--data` or `MHFU_DATA`.
 
 ## Example
 
+```python
+from mhfu import addresses
+from mhfu.files import Extracted
+from mhfu.memory import Image, Live
+from mhfu.structs import Entity
+
+game = Extracted.find("workspace/extracted")  # the output of `mhp-formats extract`
+em75 = game.em(75)  # the Tigrex overlay, mapped where the game loads it
+em75.u32(em75.text.start)
+
+addresses.SCREEN_STATE  # <SCREEN_STATE 0x08A8CA48 u8>, usable as an int
+Entity(Image(dump, base), address).hp  # from a RAM dump
+Entity(Live(client), address).hp = 1  # in the running game, via ppsspp_debug.Client
+```
+
 ```bash
 uv run mhfu addresses c -o addresses.gen.h   # the framework's C header, from addresses.toml
 uv run mhfu dis ADDR 20                      # twenty instructions of BOOT.BIN
@@ -50,19 +65,6 @@ one. For a value that only looks like an address, such as a MIPS jump opcode, en
 a `noaddr` comment.
 
 ## Memory and typed views
-
-```python
-from mhfu.files import Extracted
-from mhfu.memory import Image, Live
-from mhfu.structs import Entity
-
-game = Extracted.find("workspace/extracted")  # the output of `mhp-formats extract`
-em75 = game.em(75)  # the Tigrex overlay, mapped where the game loads it
-em75.u32(em75.text.start)
-
-Entity(Image(dump, base), address).hp  # from a RAM dump
-Entity(Live(client), address).hp = 1  # in the running game, via ppsspp_debug.Client
-```
 
 A view's fields take their offset and type from `addresses.toml`; one that disagrees fails at
 import.
