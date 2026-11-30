@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 from mhfu_studio.shell.overlay import Ink
 from mhfu_studio.ui import theme
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QStyle
+from PySide6.QtWidgets import QApplication, QStyle, QWidget
+from pytestqt.qtbot import QtBot
 
 SRC = Path(theme.__file__).parents[1]
 COLOUR = re.compile(r"#[0-9a-fA-F]{6}\b|QColor\(|fromRgbF?\(|rgba?\(")
@@ -71,3 +73,44 @@ def test_item_views_match_the_controls() -> None:
 def test_no_mnemonic_underlines(qapp: QApplication) -> None:
     theme.apply(theme.theme("Moss", False))
     assert qapp.style().styleHint(QStyle.StyleHint.SH_UnderlineShortcut) == 0
+
+
+class _StyleChanges(QObject):
+    """Counts the style changes its parent widget receives."""
+
+    def __init__(self, widget: QWidget) -> None:
+        super().__init__(widget)
+        self.count = 0
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.StyleChange:
+            self.count += 1
+        return False
+
+
+def test_a_theme_shown_again_restyles_nothing(qapp: QApplication, qtbot: QtBot) -> None:
+    theme.apply(theme.theme("Ember", True))
+    widget = QWidget()
+    qtbot.addWidget(widget)
+    widget.ensurePolished()
+    changes = _StyleChanges(widget)
+    theme.apply(theme.theme("Ember", True))
+    assert changes.count == 0
+    theme.apply(theme.theme("Moss", False))
+    assert changes.count > 0
+
+
+def test_the_style_is_installed_once(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> None:
+    theme.apply(theme.theme("Ember", True))
+    made: list[theme.Style] = []
+
+    class Counted(theme.Style):
+        def __init__(self) -> None:
+            super().__init__()
+            made.append(self)
+
+    monkeypatch.setattr(theme, "Style", Counted)
+    theme.apply(theme.theme("Moss", False))
+    theme.apply(theme.theme("Ember", True))
+    assert not made

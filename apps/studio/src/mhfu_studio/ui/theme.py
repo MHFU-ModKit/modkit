@@ -201,6 +201,7 @@ _bound: weakref.WeakKeyDictionary[QAbstractButton | QAction, tuple[str, bool]] =
     weakref.WeakKeyDictionary()
 )
 _listeners: list[Callable[[Theme], None]] = []
+_shown: weakref.WeakKeyDictionary[QApplication, Theme] = weakref.WeakKeyDictionary()
 
 
 class Style(QProxyStyle):
@@ -227,13 +228,17 @@ def current() -> Theme:
 
 
 def apply(theme: Theme) -> None:
-    """Makes `theme` current: the stylesheet, the palette, the native appearance, bound icons."""
+    """Makes `theme` current: the stylesheet, the palette, the native appearance, bound icons.
+    The theme the application already shows changes nothing, so no widget is restyled."""
     global _current
-    _current = theme
     app = QApplication.instance()
+    if isinstance(app, QApplication) and _shown.get(app) == theme:
+        return
+    _current = theme
     if isinstance(app, QApplication):
-        if not isinstance(app.style(), Style):
+        if app not in _shown:  # a stylesheet wraps the style, so app.style() is never a Style
             app.setStyle(Style())
+        _shown[app] = theme
         app.setPalette(palette(theme))
         app.setStyleSheet(qss(theme))
         QGuiApplication.styleHints().setColorScheme(
