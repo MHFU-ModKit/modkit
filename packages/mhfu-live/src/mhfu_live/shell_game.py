@@ -17,6 +17,8 @@ from mhfu_live.shell_base import SCENES, CommandError, Monster, Poller, integer,
 if TYPE_CHECKING:
     from mhfu_live.shell import Shell
 
+__all__ = ["register"]
+
 QUEST_FPS = 30
 """QUEST.TIMER counts frames at this rate."""
 PAINT = 0xFF

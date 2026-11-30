@@ -27,6 +27,8 @@ from mhfu_live.session import Session
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["register"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser(

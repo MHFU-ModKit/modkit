@@ -45,6 +45,23 @@ from mhfu_live import navigation as nav
 from mhfu_live.navigation import GroundPoint
 from mhfu_live.session import Session
 
+__all__ = [
+    "Climb",
+    "Drop",
+    "Gate",
+    "Map",
+    "NavGrid",
+    "NoPath",
+    "change_area",
+    "faces",
+    "goto",
+    "ledges",
+    "plan_walk",
+    "terrain",
+    "walk",
+    "wall_climbs",
+]
+
 Vec3 = tuple[float, float, float]
 Log = Callable[[str], None]
 

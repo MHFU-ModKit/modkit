@@ -26,6 +26,27 @@ from mhfu.views import View, vec3
 from mhfu_live import dialog
 from mhfu_live.session import Session
 
+__all__ = [
+    "Camera",
+    "DETOUR_DISTANCE",
+    "GroundPoint",
+    "Pose",
+    "Stick",
+    "Walk",
+    "climb",
+    "creep_to",
+    "distance",
+    "face",
+    "pose",
+    "push",
+    "stick_for",
+    "wait_for_room",
+    "walk_path",
+    "walk_to",
+    "where",
+    "world_angle",
+]
+
 GroundPoint = tuple[float, float]
 
 PROGRESS = 4.0  # units of closing distance that count as progress

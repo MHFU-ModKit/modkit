@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     from mhfu_live.session import Session
     from mhfu_live.shell import Shell
 
+__all__ = ["Bridge", "MAGIC", "Opcode", "STALLED", "register"]
+
 MAGIC = 0x4D484252
 """CLI_BRIDGE.MAGIC once a command is written ("MHBR")."""
 PROBE_MARK = 0xC0FFEE01

@@ -27,6 +27,8 @@ from mhfu_live.rig import Rig
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["register"]
+
 HEALTH = 1000
 """The hunter's pool by default: a hit of 126 must not cart a 100-HP one mid-window."""
 

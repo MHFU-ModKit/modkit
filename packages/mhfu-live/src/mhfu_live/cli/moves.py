@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 
     from mhfu_live.session import Session
 
+__all__ = ["register", "report"]
+
 LOG = "PLUGINS/mhfu_framework/framework.log"
 
 
