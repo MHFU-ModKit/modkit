@@ -3,7 +3,12 @@
 Drive a running MHFU in PPSSPP: sessions and lanes, automation from memory reads,
 observation of what the game does, and pushes of edited AI scripts.
 
-## Use
+## Install
+
+In a clone of modkit, `uv sync`. For a wheel, see the root README's
+[Wheels](../../README.md#wheels).
+
+## Example
 
 `mhfu_live` drives the game in PPSSPP through its debugger (`ppsspp-debug`): boot, walk, talk,
 take a quest. Every step waits on what memory says, never on a count of button presses, since
