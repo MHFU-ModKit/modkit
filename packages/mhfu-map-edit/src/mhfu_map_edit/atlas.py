@@ -20,6 +20,13 @@ from mhfu.stage import row_name, stage_name, stage_title
 
 from mhfu_map_edit.file import COLLISION, StageFile
 
+__all__ = [
+    "Atlas",
+    "MapRow",
+    "ORPHAN_STAGES",
+    "Section",
+]
+
 PLACEHOLDER = 2048
 """A stub stage is this many bytes or fewer."""
 

@@ -18,6 +18,20 @@ from mhfu_map_edit.atlas import Atlas
 from mhfu_map_edit.file import StageFile
 from mhfu_map_edit.scene import MapScene, open_stage
 
+__all__ = [
+    "assets",
+    "atlas",
+    "bare",
+    "camp",
+    "game",
+    "isolated_state_home",
+    "ppsspp",
+    "scene",
+    "small_game",
+    "stage_file",
+    "synth",
+]
+
 
 @pytest.fixture(autouse=True)
 def isolated_state_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

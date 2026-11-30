@@ -7,6 +7,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+__all__ = [
+    "ObjMesh",
+    "read_obj",
+]
+
 Vec3 = tuple[float, float, float]
 Triangle = tuple[int, int, int]
 

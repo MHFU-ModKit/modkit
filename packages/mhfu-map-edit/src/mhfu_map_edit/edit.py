@@ -33,6 +33,26 @@ from mhfu_map_edit.scene import (
     group_name,
 )
 
+__all__ = [
+    "COLLISION",
+    "CollisionSelection",
+    "EditError",
+    "EditOperation",
+    "EditSession",
+    "FACE",
+    "GROUP",
+    "KINDS",
+    "OBJECT",
+    "Selection",
+    "apply",
+    "compose",
+    "count",
+    "decompose",
+    "describe_op",
+    "transform_op",
+    "triangle_name",
+]
+
 GROUP, OBJECT, FACE, COLLISION = "group", "object", "face", "collision"
 KINDS = (GROUP, OBJECT, FACE, COLLISION)
 EditOperation = dict[str, Any]
