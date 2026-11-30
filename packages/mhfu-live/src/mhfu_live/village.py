@@ -25,6 +25,21 @@ from mhfu_live import navigation as nav
 from mhfu_live.navigation import GroundPoint
 from mhfu_live.session import Session
 
+__all__ = [
+    "ELDER",
+    "EXIT_ROUTE",
+    "EXIT_XZ",
+    "TOOK_WINDOW",
+    "can_talk",
+    "depart",
+    "move_npc",
+    "nearest_npc",
+    "npc_present",
+    "open_npc_menu",
+    "scan_npcs",
+    "talk_to",
+]
+
 ELDER = addresses.NPC_ELDER
 NPC_SPAN = 0x20_0000  # bytes of NPC_HEAP that hold NPCs
 SCAN_CHUNK = 0x8_0000

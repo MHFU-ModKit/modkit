@@ -27,6 +27,8 @@ from mhfu_live.shell_base import CommandError, Monster, integer, table, vec
 if TYPE_CHECKING:
     from mhfu_live.shell import Shell
 
+__all__ = ["register"]
+
 SHAPES = {hitzone.SPHERE: "sphere", hitzone.CAPSULE: "capsule"}
 ATTACK_FIELDS = sorted(
     name for name, field in vars(Attack).items() if isinstance(field, Value) and name != "lead"

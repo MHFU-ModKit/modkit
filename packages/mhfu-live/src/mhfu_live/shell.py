@@ -31,6 +31,8 @@ from mhfu_live import shell_anim, shell_game, shell_hit
 from mhfu_live.session import Session
 from mhfu_live.shell_base import CommandError, Monster
 
+__all__ = ["Shell"]
+
 try:
     import readline
 except ImportError:  # no line editing on this platform

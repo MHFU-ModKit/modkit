@@ -18,6 +18,8 @@ from mhfu_live.session import Launcher, Session
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["RIG_ERRORS", "fail", "launcher", "launcher_args", "register", "timed_log"]
+
 RIG_ERRORS = (ConnectionError, DebuggerError, LookupError, RuntimeError, TimeoutError)
 """What a command that drives a running rig turns into a failure line."""
 

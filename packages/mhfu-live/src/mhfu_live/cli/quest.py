@@ -24,6 +24,8 @@ from mhfu_live.cli.live import launcher, launcher_args
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["register"]
+
 UNTIL = ("village", "board", "accepted", "quest")
 
 

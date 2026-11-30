@@ -20,6 +20,8 @@ from mhfu_live import navigation as nav
 from mhfu_live.navigation import GroundPoint
 from mhfu_live.session import Session
 
+__all__ = ["SNOWY_MOUNTAINS", "is_open", "open_box", "take_map"]
+
 SETTLE = 0.7  # seconds for the player to stop after the shove
 GRID_WINDOW = 1.5
 TAKE_WINDOW = 1.6  # nothing in memory shows the take, so give it this long

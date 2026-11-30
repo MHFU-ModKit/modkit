@@ -15,6 +15,21 @@ from ppsspp_debug import Button
 
 from mhfu_live.session import POLL, Session
 
+__all__ = [
+    "FREE",
+    "WALKING",
+    "dismiss",
+    "has_control",
+    "in_prompt_zone",
+    "modal_is_up",
+    "one_of",
+    "press_until_scene",
+    "prompt_showing",
+    "scene_name",
+    "settled_control",
+    "wait_for_scene",
+]
+
 WALKING: frozenset[int] = addresses.FREE_ROAM_SCENES
 """Free roam with nothing on screen."""
 

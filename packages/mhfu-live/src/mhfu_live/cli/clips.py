@@ -28,6 +28,8 @@ from mhfu_live.rig import Rig
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["FIELDS", "entries", "register"]
+
 FIELDS = (
     "entry",
     "part",

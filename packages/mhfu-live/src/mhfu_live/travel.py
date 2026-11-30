@@ -19,6 +19,8 @@ from mhfu_live import navigation as nav
 from mhfu_live.menus import TRAVEL_MENU
 from mhfu_live.session import Session
 
+__all__ = ["DESTINATIONS", "DestinationUnavailable", "travel_from_zone", "travel_to"]
+
 DESTINATIONS = TRAVEL_MENU.rows
 MENU_WINDOW = 1.5  # seconds for the list to open or close after a press
 CURSOR_WINDOW = 0.45

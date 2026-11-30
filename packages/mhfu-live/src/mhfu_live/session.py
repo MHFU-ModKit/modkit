@@ -36,6 +36,8 @@ from ppsspp_debug import (
     find_debuggers,
 )
 
+__all__ = ["LAUNCHER_ENV", "Launcher", "POLL", "Session"]
+
 T = TypeVar("T")
 Emulator = LocalEmulator | AppEmulator | DockerEmulator
 

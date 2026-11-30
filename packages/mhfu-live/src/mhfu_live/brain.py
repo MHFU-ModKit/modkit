@@ -17,6 +17,23 @@ from typing import Protocol
 from mhfu import addresses
 from mhfu.memory import Memory, Unmapped
 
+__all__ = [
+    "Brain",
+    "CANARY",
+    "CHUNK",
+    "NO_PLAY",
+    "RAGE_OFF",
+    "RAGE_ON",
+    "Reader",
+    "Slot",
+    "UNLIMITED",
+    "WINDOW",
+    "fire_signal",
+    "locate",
+    "read",
+    "set_rage",
+]
+
 CANARY = 0x5645484B
 """`EM_CFG.CANARY`'s value: 'VEHK' (em_vhook.cpp CFG_CANARY_VAL)."""
 UNLIMITED = 0xFFFFFFFF

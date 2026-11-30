@@ -31,6 +31,20 @@ from ppsspp_debug import Hit
 from mhfu_live.observe import DRAIN, WRAP
 from mhfu_live.session import Session
 
+__all__ = [
+    "CONTEXTS",
+    "DISPATCH_FORMAT",
+    "INTERRUPT_STARTS",
+    "RETURN_WORDS",
+    "ScriptState",
+    "Step",
+    "Trace",
+    "monsters",
+    "read",
+    "slot",
+    "trace",
+]
+
 CONTEXTS = (0x00, 0x20, 0x10, 0x01)
 """`ENTITY.SCRIPT_CONTEXT` bits in the order of `ENTITY.SCRIPT_PCS`: the base routine, then the
 interrupts that own a resume address, in the order the game tests them (`slot`)."""

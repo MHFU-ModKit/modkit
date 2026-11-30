@@ -15,6 +15,8 @@ from mhfu_live.shell import Shell
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["register"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("shell", help="interactive debug shell on the running game")

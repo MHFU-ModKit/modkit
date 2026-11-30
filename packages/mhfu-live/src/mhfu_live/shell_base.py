@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable, Sequence
 from mhfu import addresses
 from mhfu.structs import Entity
 
+__all__ = ["CommandError", "FREEZE_BITS", "Monster", "Poller", "SCENES", "integer", "table", "vec"]
+
 FREEZE_BITS = 0x10100
 """ENTITY.FREEZE_GATE bits that halt the AI tick."""
 

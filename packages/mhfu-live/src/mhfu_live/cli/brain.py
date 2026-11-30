@@ -48,6 +48,8 @@ from mhfu_live.session import Session
 if TYPE_CHECKING:
     from mhfu.cli import Subparsers
 
+__all__ = ["lines", "register", "spans"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("brain", help="push an AI script into the running game, and back")
