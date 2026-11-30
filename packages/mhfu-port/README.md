@@ -5,6 +5,10 @@ rides an MHFU monster, the host: it keeps the host's AI and replaces its model P
 donor's own skeleton, skinned model, textures and moveset. The framework injects that PAC into
 the running game.
 
+Builds donors whose animation-record offset is pinned in `records.OFFSET`: the Brute Tigrex and
+the Zinogre, both on the Tigrex. A port's animations come across; its AI is the host's, and the
+studio edits its hit volumes and attacks.
+
 ## Install
 
 In a clone of modkit, `uv sync`, then `uv run mhfu-port --help`. For a wheel, see the root
@@ -13,7 +17,7 @@ README's [Wheels](../../README.md#wheels). Building reads both extracted games
 
 ## Example
 
-A manifest in `ports/` names the donor's files, the host and the build settings (see
+Each submodule's `__all__` is its public API. A manifest in `ports/` names the donor's files, the host and the build settings (see
 [`ports/`](../../ports)), and is the only input:
 
 ```bash
@@ -80,12 +84,6 @@ donor routine maps onto the host's brain is in the
 [format notes](../../docs/formats/p3rd_ai_script.md#onto-an-mhfu-brain),
 [fatigue](../../docs/formats/p3rd_ai_script.md#fatigue) and
 [charge](../../docs/formats/p3rd_ai_script.md#charge).
-
-## Status
-
-Builds donors whose animation-record offset is pinned in `records.OFFSET`: the Brute Tigrex and
-the Zinogre, both on the Tigrex. A port's animations come across; its AI is the host's, and the
-studio edits its hit volumes and attacks.
 
 ## Licence
 
