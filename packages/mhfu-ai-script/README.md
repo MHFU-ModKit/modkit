@@ -1,7 +1,27 @@
 # mhfu-ai-script
 
-MHFU's big-monster AI scripts offline: disassemble a species' script, lift it to text
-and a routine graph, edit it, check it and assemble it again, with no emulator.
+MHFU's big-monster AI scripts offline: disassemble a species' script, lift it to text and a
+routine graph, edit it, check it and assemble it again, with no emulator. It adds the
+`mhfu script` command to the `mhfu` CLI.
+
+## Install
+
+In a clone of modkit, `uv sync`, then `uv run mhfu script --help`. For a wheel, see the root
+README's [Wheels](../../README.md#wheels). The commands need an extracted game (`mhp-formats
+extract`), from `--data` or `MHFU_DATA`.
+
+## Example
+
+```python
+from mhfu_ai_script import Budget, Scripts, asm, lift, parse, source
+
+scripts = Scripts(game, 75)  # game: the extracted game; 75 is the Tigrex's em id
+program = lift.lift(scripts, 75)  # one species row as a Program
+image = asm.assemble(program)  # its bytes, identical to the game's
+text = "\n".join(line.text for line in source.render(program))  # the source, to edit
+program = parse.parse(text, like=program)  # an edited text as a program again
+print(Budget(program).worst)  # the most instructions a run dispatches, of 999
+```
 
 ## Commands
 
