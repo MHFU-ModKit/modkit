@@ -11,24 +11,12 @@ from mhfu_studio.map.tools import POINT
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import button, show_panel
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QPushButton
 
 
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> PointsPanel:
-    points_panel = PointsPanel(workspace, studio)
-    qtbot.addWidget(points_panel)
-    studio.listen(points_panel.sync)
-    points_panel.sync()
-    return points_panel
-
-
-def button(points_panel: PointsPanel, text: str) -> QPushButton:
-    return next(
-        push_button
-        for push_button in points_panel.findChildren(QPushButton)
-        if push_button.text() == text
-    )
+    return show_panel(qtbot, workspace, PointsPanel, studio=studio)
 
 
 def test_set_name_and_save(

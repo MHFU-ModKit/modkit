@@ -15,14 +15,12 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QTreeWidget,
     QTreeWidgetItem,
-    QVBoxLayout,
-    QWidget,
 )
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit, theme
 
-from .common import Gate, fit
+from .common import MapPanel, column, fit
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -55,10 +53,9 @@ def section_tip(section: Section, row: str) -> str:
     )
 
 
-class BrowserPanel(kit.Panel):
+class BrowserPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__(scroll=False)
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio, scroll=False)
         self.error = kit.Alert(level="error")
         self.tree = QTreeWidget()
         self.tree.setToolTip(TREE_TIP)
@@ -84,14 +81,11 @@ class BrowserPanel(kit.Panel):
         self.arrivals = kit.label(role="muted")
         for widget in (self.title, self.exits, self.arrivals):
             self.here.body.addWidget(widget)
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        page, lay = column()
         lay.addWidget(self.error)
         lay.addWidget(self.tree, 1)
         lay.addWidget(self.here)
-        self.gate = Gate(page, "")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "")
         self._items: dict[tuple[int, int], QTreeWidgetItem] = {}
         self._shown: tuple[int, int] | None = None
         self._arrived: dict[int, str] = {}

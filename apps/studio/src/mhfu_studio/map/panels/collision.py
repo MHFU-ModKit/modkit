@@ -18,7 +18,7 @@ from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
 from ..render.overlays import CLASS_COLORS
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -63,14 +63,10 @@ def _flag_form(boxes: list[QSpinBox]) -> kit.Form:
     return form
 
 
-class CollisionPanel(kit.Panel):
+class CollisionPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        super().__init__(workspace, studio)
+        page, lay = column(8)
 
         shown = kit.Section(
             "What is shown",
@@ -257,8 +253,7 @@ class CollisionPanel(kit.Panel):
             more.body.addWidget(part)
         lay.addWidget(more)
         lay.addStretch(1)
-        self.gate = Gate(page, "see and edit its collision")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "see and edit its collision")
         self._scene: MapScene | None = None
         self._seed: tuple[object, ...] | None = None
 

@@ -8,15 +8,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QWidget
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
 from ..adding import COPY, KINDS, PLACES
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
+    from mhfu_map_edit.edit import EditSession
+    from mhfu_map_edit.scene import MapScene
+
     from mhfu_studio.shell.studio import Studio
 
     from ..workspace import MapWorkspace
@@ -43,15 +46,11 @@ ROOM_TIP = (
 )
 
 
-class AddPanel(kit.Panel):
+class AddPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         add_form = workspace.add
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        page, lay = column(8)
 
         what = kit.Section("What", tip="The shape to add, and its size")
         self.what = kit.Form()
@@ -207,8 +206,7 @@ class AddPanel(kit.Panel):
         more.body.addWidget(self.replace)
         lay.addWidget(more)
         lay.addStretch(1)
-        self.gate = Gate(page, "add shapes to it")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "add shapes to it")
 
     def _set(
         self, name: str, convert: Callable[[object], object] | None = None
@@ -224,12 +222,8 @@ class AddPanel(kit.Panel):
     def _add(self) -> None:
         self.workspace.add.add()
 
-    def sync(self) -> None:
+    def sync_area(self, scene: MapScene, sess: EditSession) -> None:
         workspace = self.workspace
-        if not self.gate.check(workspace):
-            return
-        scene = workspace.scene
-        assert scene is not None
         add_form = workspace.add
         kind = add_form.kind
         kit.refill(self.shape, list(SHAPES.items()), kind)

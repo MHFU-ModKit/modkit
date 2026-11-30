@@ -20,12 +20,11 @@ from mhfu_studio.monster.panels.timeline import TimelinePanel
 from mhfu_studio.monster.render.playback import pose_at
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import show_panel
 from mhp_formats.anim import Channel, Keyframe, Track, quantize
 from mhp_formats.anim import Clip as AnimClip
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-
-from .conftest import show_panel
 
 
 @pytest.fixture

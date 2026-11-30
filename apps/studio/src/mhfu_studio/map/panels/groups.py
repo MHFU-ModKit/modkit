@@ -10,12 +10,12 @@ from typing import TYPE_CHECKING
 from mhfu_map_edit.edit import GROUP, Selection, count
 from mhfu_map_edit.scene import Key, MeshGroup, group_name
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHeaderView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHeaderView
 
 from mhfu_studio.shell.camera import Bounds
 from mhfu_studio.ui import kit
 
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -34,15 +34,11 @@ def rgba_of(word: int) -> list[int]:
     return list(word.to_bytes(4, "little"))
 
 
-class GroupsPanel(kit.Panel):
+class GroupsPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         self.show_backdrop = True
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        page, lay = column(8)
         self.summary = kit.label(role="muted")
         self.summary.setToolTip(BUDGET_TIP)
         self.backdrop = kit.check(
@@ -124,8 +120,7 @@ class GroupsPanel(kit.Panel):
             more.body.addWidget(widget)
         lay.addWidget(more)
         lay.addStretch(1)
-        self.gate = Gate(page, "see its groups")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "see its groups")
         #: the material fields were filled from (group, texture, colour word)
         self._seed: tuple[Key, int | None, int] | None = None
 

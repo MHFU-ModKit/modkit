@@ -8,8 +8,6 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu.cli import arguments
-
 from mhfu_studio.cli import Groups
 from mhfu_studio.harness import flags
 from mhfu_studio.map import stage_commands
@@ -19,7 +17,6 @@ if TYPE_CHECKING:
     from mhfu_map_edit.scene import MapScene
 
 VIEWS = ("iso", "top", "front", "back", "side", "low", "hunter")
-HALVES = ("mesh", "collision", "textures")
 
 
 def register(groups: Groups) -> None:
@@ -30,23 +27,7 @@ def register(groups: Groups) -> None:
     parser.add_argument("document", type=Path, help="the document's folder, or its map.toml")
     parser.add_argument("--stage", type=int, help="one stage of the document (default: every one)")
     parser.add_argument("--data", type=Path, help="extracted game (default: $MHFU_DATA)")
-    parser.add_argument("--port", type=int, help="debugger port (default: PPSSPP's own)")
-    for half in HALVES:
-        parser.add_argument(
-            f"--{half}", action="store_true", help=f"push the {half} (default: all)"
-        )
-    parser.add_argument("--restore", action="store_true", help="put the file's bytes back instead")
-    parser.add_argument(
-        "--catch",
-        type=float,
-        help="seconds to watch for the area reload and re-apply the mesh on it (default: none"
-        " in the village, 120 in a quest area); the game runs slower meanwhile",
-    )
-    parser.add_argument(
-        "--hold", type=float, default=0.0, help="seconds to re-apply what an area load undoes"
-    )
-    parser.add_argument("--scratch", type=arguments.address, help="free RAM for added collision")
-    parser.add_argument("--dry", action="store_true", help="plan it offline; touch no emulator")
+    stage_commands.add_push_options(parser)
     parser.set_defaults(run=inject)
 
     render_parser = groups.render.add_parser(
@@ -105,7 +86,7 @@ def inject(args: argparse.Namespace) -> int:
         if entry is None:
             raise ValueError(f"the document has no stage st{args.stage:03d}")
         entries = [entry]
-    halves = {half: getattr(args, half) for half in HALVES}
+    halves = {half: getattr(args, half) for half in stage_commands.HALVES}
     if not any(halves.values()):
         halves = dict.fromkeys(halves, True)
     game = _game(args)

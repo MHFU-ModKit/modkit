@@ -8,13 +8,17 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import QListWidget, QWidget
+from PySide6.QtWidgets import QListWidget, QVBoxLayout, QWidget
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
 if TYPE_CHECKING:
+    from mhfu_map_edit.edit import EditSession
+    from mhfu_map_edit.scene import MapScene
     from mhp_formats.tmh import TextureImage
+
+    from mhfu_studio.shell.studio import Studio
 
     from ..workspace import MapWorkspace
 
@@ -55,6 +59,50 @@ class Gate(kit.Pages):
     def ready(self) -> bool:
         self.show_page(True)
         return True
+
+    def open(self, workspace: MapWorkspace) -> tuple[MapScene, EditSession] | None:
+        """The loaded area and its edit session when `check` passes, else None."""
+        if not self.check(workspace):
+            return None
+        scene, session = workspace.scene, workspace.session
+        assert scene is not None and session is not None
+        return scene, session
+
+
+class MapPanel(kit.Panel):
+    """A map panel: the workspace and studio it reads, and the `Gate` in front of its page."""
+
+    gate: Gate
+
+    def __init__(self, workspace: MapWorkspace, studio: Studio, *, scroll: bool = True) -> None:
+        super().__init__(scroll=scroll)
+        self.workspace, self.studio = workspace, studio
+
+    def sync(self) -> None:
+        """`sync_area` once the gate opens; panels that gate by hand override this."""
+        opened = self.gate.open(self.workspace)
+        if opened is not None:
+            self.sync_area(*opened)
+
+    def sync_area(self, scene: MapScene, session: EditSession) -> None:
+        """Re-reads the loaded area; the gate is open."""
+        raise NotImplementedError
+
+    def gated(self, page: QWidget, what: str) -> Gate:
+        """A `Gate` over `page` (see `Gate`), added to the body."""
+        gate = Gate(page, what)
+        self.body.addWidget(gate)
+        return gate
+
+
+def column(spacing: int | None = None) -> tuple[QWidget, QVBoxLayout]:
+    """A margin-less vertical page and its layout; `spacing` when given."""
+    page = QWidget()
+    lay = QVBoxLayout(page)
+    lay.setContentsMargins(0, 0, 0, 0)
+    if spacing is not None:
+        lay.setSpacing(spacing)
+    return page, lay
 
 
 def fit(view: QListWidget, most: int = 5) -> None:

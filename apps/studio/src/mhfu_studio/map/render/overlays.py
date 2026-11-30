@@ -30,9 +30,7 @@ from mhfu_map_edit.scene import (
 
 from mhfu_studio.shell.camera import Mat, gl_bytes
 from mhfu_studio.shell.lines import Geometry, Lines, circle_geometry, tinted
-from mhfu_studio.shell.shaders import uniform
-
-from .shaders import flat_program
+from mhfu_studio.shell.shaders import line_program, uniform
 
 Pair = tuple[int, int]
 RGBA = tuple[float, float, float, float]
@@ -60,7 +58,7 @@ class CollisionOverlay:
     def __init__(self, ctx: moderngl.Context, scene: MapScene) -> None:
         self.ctx = ctx
         self.scene = scene
-        self.prog = flat_program(ctx)
+        self.prog = line_program(ctx)
         self.fill_alpha = 0.28
         self.edge_alpha = 0.55
         self.show_chunk = {chunk.index: True for chunk in scene.collision}

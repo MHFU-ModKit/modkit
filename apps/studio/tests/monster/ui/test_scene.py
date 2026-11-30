@@ -7,10 +7,9 @@ from mhfu_studio.monster.panels.scene import JointsPanel, ScenePanel, ViewPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
-
-from .conftest import show_panel
 
 
 @pytest.mark.parametrize("cls", [ScenePanel, ViewPanel, JointsPanel])

@@ -1,30 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Test doubles for the Qt window: a workspace on the Qt hooks, a GL check, screenshots."""
+"""Test doubles for the Qt window: a workspace on the Qt hooks, a GL check, screenshots, a
+shown panel and its buttons."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from mhfu_studio.harness.selftest import Selftest
 from mhfu_studio.shell import testing
 from mhfu_studio.shell.input import Key, Pointer
 from mhfu_studio.shell.overlay import Ink, Overlay
-from mhfu_studio.shell.workspace import Dock, Gesture, Shortcut, Tool, ToolGroup
+from mhfu_studio.shell.studio import Studio
+from mhfu_studio.shell.workspace import Dock, Gesture, Shortcut, Tool, ToolGroup, Workspace
 from mhfu_studio.ui import kit
 
 if TYPE_CHECKING:
     import moderngl
 
-    from mhfu_studio.shell.studio import Studio
     from mhfu_studio.shell.viewport import Viewport
 
 TOOLS = ToolGroup(
@@ -233,3 +234,45 @@ def shot(widget: QWidget, path: Path | str) -> Path:
     if not img.save(str(path)):
         raise OSError(f"could not write {path}")
     return path
+
+
+Panel = TypeVar("Panel", bound=kit.Panel)
+Space = TypeVar("Space", bound=Workspace)
+
+
+def show_panel(
+    qtbot: Any,
+    workspace: Space,
+    cls: Callable[[Space, Studio], Panel],
+    size: tuple[int, int] | None = None,
+    *,
+    studio: Studio | None = None,
+    settle_ms: int = 0,
+) -> Panel:
+    """A `cls` panel synced on every change as the window would; shown at `size` when given."""
+    studio = studio or Studio([workspace])
+    panel = cls(workspace, studio)
+    studio.listen(panel.sync)
+    qtbot.addWidget(panel)
+    if size is not None:
+        panel.resize(*size)
+        panel.show()
+        qtbot.waitExposed(panel)
+    panel.sync()
+    if settle_ms:
+        qtbot.wait(settle_ms)
+    return panel
+
+
+def button(widget: QWidget, text: str) -> QPushButton:
+    """`widget`'s button labelled `text`."""
+    return next(found for found in widget.findChildren(QPushButton) if found.text() == text)
+
+
+def click_button(panel: kit.Panel, text: str) -> None:
+    """Clicks the button `text` as the window would: synced before and after."""
+    panel.sync()
+    found = button(panel, text)
+    assert found.isEnabled(), text
+    found.click()
+    panel.sync()

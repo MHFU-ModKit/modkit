@@ -10,13 +10,13 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QCheckBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox
 
 from mhfu_studio.ui import kit
 
 from ..render.stage_mesh import MODES
 from ..render.viewport import LENS
-from .common import Gate
+from .common import MapPanel, column
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -47,10 +47,9 @@ def modes() -> list[tuple[str, str]]:
     return [(str(index), MODE_NAMES[mode]) for index, mode in enumerate(MODES)]
 
 
-class ViewPanel(kit.Panel):
+class ViewPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         self._toggles: list[tuple[QCheckBox, Owner, str]] = []
 
         def mesh() -> object | None:
@@ -192,14 +191,11 @@ class ViewPanel(kit.Panel):
         ):
             more.body.addWidget(self._toggle(text, tip, owner, attr))
 
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        page, lay = column()
         for section in (draw, layers, camera, more):
             lay.addWidget(section)
         lay.addStretch(1)
-        self.gate = Gate(page, "")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "")
 
     def _toggle(self, text: str, tip: str, owner: Owner, attr: str) -> QCheckBox:
         """A checkbox showing `owner().attr`."""

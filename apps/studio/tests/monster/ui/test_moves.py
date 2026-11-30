@@ -9,8 +9,7 @@ from mhfu_port.manifest import Steer
 from mhfu_studio.monster.panels.moves import MovesPanel
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import kit
-
-from .conftest import show_panel
+from mhfu_studio.ui.testing import show_panel
 
 make = partial(show_panel, cls=MovesPanel, size=(460, 900))
 

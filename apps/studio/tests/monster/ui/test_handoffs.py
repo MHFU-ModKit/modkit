@@ -9,12 +9,13 @@ from mhfu_studio.monster.panels.handoffs import HandOffs
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from .conftest import drag_widget, show_panel
+from .conftest import drag_widget
 
 LEFT = Qt.MouseButton.LeftButton
 

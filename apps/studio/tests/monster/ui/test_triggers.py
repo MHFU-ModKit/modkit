@@ -28,12 +28,13 @@ from mhfu_studio.monster.panels.behaviour import (
 )
 from mhfu_studio.monster.panels.node_graph import NodeSpec
 from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.ui.testing import show_panel
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QAction, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
-from .conftest import drag, port_at, rules_graph, scope, show_panel, titles
+from .conftest import drag, port_at, rules_graph, scope, titles
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
 

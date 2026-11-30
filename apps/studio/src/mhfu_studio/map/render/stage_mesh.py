@@ -18,6 +18,7 @@ import numpy as np
 from mhfu_map_edit.scene import Array, Key, MapScene
 
 from mhfu_studio.shell.camera import Bounds, Mat, gl_bytes
+from mhfu_studio.shell.gpu import upload_texture
 from mhfu_studio.shell.shaders import uniform
 
 from .shaders import mesh_program
@@ -289,15 +290,7 @@ class StageMesh:
 def _upload(ctx: moderngl.Context, scene: MapScene) -> dict[int, moderngl.Texture]:
     out = {}
     for texture in scene.textures:
-        tex = ctx.texture(
-            (texture.width, texture.height),
-            4,
-            texture.rgba,
-        )
-        tex.build_mipmaps()
-        tex.repeat_x = tex.repeat_y = True
-        tex.anisotropy = 4.0
-        out[texture.index] = tex
+        out[texture.index] = upload_texture(ctx, texture)
     return out
 
 

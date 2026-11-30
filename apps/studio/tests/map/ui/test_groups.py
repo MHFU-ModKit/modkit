@@ -10,25 +10,12 @@ from mhfu_studio.map.panels.groups import GroupsPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QPushButton
+from mhfu_studio.ui.testing import click_button, show_panel
 
 
 @pytest.fixture
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> GroupsPanel:
-    groups_panel = GroupsPanel(workspace, studio)
-    qtbot.addWidget(groups_panel)
-    groups_panel.sync()
-    return groups_panel
-
-
-def press(panel: GroupsPanel, text: str) -> None:
-    panel.sync()
-    push_button = next(
-        push_button for push_button in panel.findChildren(QPushButton) if push_button.text() == text
-    )
-    assert push_button.isEnabled(), text
-    push_button.click()
-    panel.sync()
+    return show_panel(qtbot, workspace, GroupsPanel, studio=studio)
 
 
 def row_of(panel: GroupsPanel, label: str) -> int:
@@ -70,7 +57,7 @@ def test_pick_and_frame(panel: GroupsPanel, workspace: MapWorkspace) -> None:
     assert workspace.selected_group == (0, 1) and "group 1: material 1" in panel.details.text()
     assert panel.hint.isHidden() and not panel.material.isHidden()
     target = workspace.viewport.camera.target.copy()
-    press(panel, "Frame")
+    click_button(panel, "Frame")
     assert (workspace.viewport.camera.target != target).any()
     panel.table.cellClicked.emit(row_of(panel, "group 1"), 0)
     panel.sync()
@@ -83,10 +70,10 @@ def test_pick_and_frame(panel: GroupsPanel, workspace: MapWorkspace) -> None:
 def test_hide_and_show(panel: GroupsPanel, workspace: MapWorkspace) -> None:
     assert workspace.viewport is not None and workspace.viewport.mesh is not None
     workspace.select_group((0, 1))
-    press(panel, "Hide")
+    click_button(panel, "Hide")
     assert workspace.viewport.mesh.is_hidden((0, 1)) and panel.hide_button.text() == "Show"
     assert panel.table.item(row_of(panel, "group 1 (hidden)"), 0) is not None
-    press(panel, "Show all")
+    click_button(panel, "Show all")
     assert not workspace.viewport.mesh.is_hidden((0, 1)) and not panel.show_all.isEnabled()
 
 
@@ -98,7 +85,7 @@ def test_material(panel: GroupsPanel, workspace: MapWorkspace) -> None:
     assert panel.slot.currentData() == "1" and panel.rgba[3].value() == 255
     panel.slot.setCurrentIndex(panel.slot.findData("0"))
     panel.rgba[0].setValue(10)
-    press(panel, "Apply material")
+    click_button(panel, "Apply material")
     operation = workspace.session.ops[-1]
     assert (
         operation["op"] == "material" and operation["texture"] == 0 and operation["rgba"][0] == 10

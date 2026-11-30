@@ -15,12 +15,12 @@ from mhfu.stage import stage_title
 from mhfu_map_edit.document import MapDocument
 from mhfu_map_edit.edit import count
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog
 
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import kit
 
-from .common import DATA_HINT, NO_DATA, fit
+from .common import DATA_HINT, NO_DATA, MapPanel, column, fit
 
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
@@ -53,10 +53,9 @@ def summary(manifest: dict[str, object]) -> str:
     return "\n".join(parts) or "nothing to export"
 
 
-class DocumentPanel(kit.Panel):
+class DocumentPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__()
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio)
         self.name = kit.text_field(
             tip="The map mod's name, saved in map.toml. A new document takes its folder's"
             " name until you change it here.",
@@ -96,9 +95,7 @@ class DocumentPanel(kit.Panel):
         more.body.addWidget(self.note)
 
         self.nodata = kit.Alert(f"{NO_DATA}: no area can load. {DATA_HINT}")
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        page, lay = column()
         self.intro = kit.label(
             "Your edits, area by area. File > Save writes them into a folder you pick.",
             role="muted",

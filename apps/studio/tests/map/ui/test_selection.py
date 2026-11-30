@@ -11,15 +11,12 @@ from mhfu_studio.map.panels.selection import SelectionPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QPushButton
+from mhfu_studio.ui.testing import click_button, show_panel
 
 
 @pytest.fixture
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> SelectionPanel:
-    selection_panel = SelectionPanel(workspace, studio)
-    qtbot.addWidget(selection_panel)
-    selection_panel.sync()
-    return selection_panel
+    return show_panel(qtbot, workspace, SelectionPanel, studio=studio)
 
 
 def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,14 +53,14 @@ def test_transform(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     assert "group 1: texture slot" in panel.groups.text() and panel.remove.isEnabled()
     panel.shift.boxes[0].setValue(100.0)
     panel.factor.boxes[1].setValue(2.0)
-    press(panel, "Apply")
+    click_button(panel, "Apply")
     operation = workspace.session.ops[0]
     assert operation["by"][0] == pytest.approx(100.0) and operation["scale"][1] == pytest.approx(
         2.0
     )
     assert panel.count.text() == "1 edit"
     assert panel.ops.item(0).text() == "1. group 1: moved by 100, 0, 0; scaled \u00d71, 2, 1"
-    press(panel, "Reset fields")
+    click_button(panel, "Reset fields")
     assert panel.shift.value() == [0.0, 0.0, 0.0] and panel.factor.value() == [1.0, 1.0, 1.0]
 
 
@@ -90,15 +87,15 @@ def test_frame_clear_remove(panel: SelectionPanel, workspace: MapWorkspace) -> N
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 1))
     panel.sync()
     target = workspace.viewport.camera.target.copy()
-    press(panel, "Frame")
+    click_button(panel, "Frame")
     assert (workspace.viewport.camera.target != target).any()
-    press(panel, "Remove")
+    click_button(panel, "Remove")
     assert workspace.session.ops[-1]["op"] == "clear" and workspace.selection.empty
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 0))
-    press(panel, "Remove + collision")
+    click_button(panel, "Remove + collision")
     assert workspace.session.ops[-1]["op"] == "clear" and workspace.session.ops[-1].get("solid")
     workspace.tools.select(Selection.object(workspace.scene, (0, 1), 0))
-    press(panel, "Clear")
+    click_button(panel, "Clear")
     assert workspace.selection.empty
 
 
@@ -110,16 +107,5 @@ def test_collision_kind(panel: SelectionPanel, workspace: MapWorkspace) -> None:
     assert panel.what.text() == "1 collision triangle" and "Collision panel" in panel.stats.text()
     assert not panel.remove.isEnabled() and panel.transform.isEnabled()
     panel.shift.boxes[2].setValue(30.0)
-    press(panel, "Apply")
+    click_button(panel, "Apply")
     assert workspace.session.ops[-1]["op"] == "collision" and "verts" in workspace.session.ops[-1]
-
-
-def press(panel: SelectionPanel, text: str) -> None:
-    """Clicks the button `text` as the window would: synced before and after."""
-    panel.sync()
-    push_button = next(
-        push_button for push_button in panel.findChildren(QPushButton) if push_button.text() == text
-    )
-    assert push_button.isEnabled(), text
-    push_button.click()
-    panel.sync()

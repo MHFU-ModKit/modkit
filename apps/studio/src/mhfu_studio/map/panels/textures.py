@@ -29,9 +29,10 @@ from PySide6.QtWidgets import (
 
 from mhfu_studio.ui import kit, theme
 
-from .common import Gate, thumbnail
+from .common import MapPanel, thumbnail
 
 if TYPE_CHECKING:
+    from mhfu_map_edit.edit import EditSession
     from mhfu_map_edit.scene import MapScene
     from mhp_formats.tmh import TextureImage
 
@@ -66,10 +67,9 @@ def describe(texture: TextureImage) -> str:
     return f"{texture.width} x {texture.height}, {colours}"
 
 
-class TexturesPanel(kit.Panel):
+class TexturesPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
-        super().__init__(scroll=False)
-        self.workspace, self.studio = workspace, studio
+        super().__init__(workspace, studio, scroll=False)
         self.rgb = (128, 128, 128)
         self._worn: tuple[object, dict[int, list[str]]] | None = None
         self._iconed: tuple[object, int] | None = None
@@ -161,8 +161,7 @@ class TexturesPanel(kit.Panel):
         self.split.setContentsMargins(0, 0, 0, 0)
         self.split.addWidget(self.side)
         self.split.addWidget(self.grid, 1)
-        self.gate = Gate(page, "see its textures")
-        self.body.addWidget(self.gate)
+        self.gate = self.gated(page, "see its textures")
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -238,12 +237,8 @@ class TexturesPanel(kit.Panel):
 
     # ---- sync ------------------------------------------------------------------------- #
 
-    def sync(self) -> None:
+    def sync_area(self, scene: MapScene, sess: EditSession) -> None:
         workspace = self.workspace
-        if not self.gate.check(workspace):
-            return
-        scene, sess = workspace.scene, workspace.session
-        assert scene is not None and sess is not None
         if scene.stage != self._stage:  # a section loaded: copy from it unless told otherwise
             self._stage = scene.stage
             with QSignalBlocker(self.from_stage):

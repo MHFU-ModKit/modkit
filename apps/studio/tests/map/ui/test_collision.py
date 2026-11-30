@@ -11,25 +11,12 @@ from mhfu_studio.map.panels.common import NO_AREA, NO_DATA
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.ui import kit
-from PySide6.QtWidgets import QPushButton
+from mhfu_studio.ui.testing import click_button, show_panel
 
 
 @pytest.fixture
 def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> CollisionPanel:
-    collision_panel = CollisionPanel(workspace, studio)
-    qtbot.addWidget(collision_panel)
-    collision_panel.sync()
-    return collision_panel
-
-
-def press(panel: CollisionPanel, text: str) -> None:
-    panel.sync()
-    push_button = next(
-        push_button for push_button in panel.findChildren(QPushButton) if push_button.text() == text
-    )
-    assert push_button.isEnabled(), text
-    push_button.click()
-    panel.sync()
+    return show_panel(qtbot, workspace, CollisionPanel, studio=studio)
 
 
 def pick(workspace: MapWorkspace, *tris: tuple[int, int]) -> None:
@@ -85,9 +72,9 @@ def test_shows(panel: CollisionPanel, workspace: MapWorkspace) -> None:
 def test_climbable(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     assert workspace.viewport is not None
     target = workspace.viewport.camera.target.copy()
-    press(panel, "Frame them")
+    click_button(panel, "Frame them")
     assert (workspace.viewport.camera.target != target).any()
-    press(panel, "Select them")
+    click_button(panel, "Select them")
     assert workspace.tools.kind == COLLISION and workspace.col_sel.tris == [(0, 0)]
 
 
@@ -101,17 +88,17 @@ def test_one_triangle(panel: CollisionPanel, workspace: MapWorkspace) -> None:
         and panel.what.text() == "1 collision triangle: wall"
     )
     assert panel.verts[0].value() == pytest.approx([1500.0, 0.0, 300.0])
-    press(panel, "Climbable")
+    click_button(panel, "Climbable")
     assert (0, 1) in workspace.scene.climbable() and panel.flags[1].value() == 10
-    press(panel, "Not climbable")
+    click_button(panel, "Not climbable")
     assert (0, 1) not in workspace.scene.climbable()
     panel.verts[1].boxes[1].setValue(900.0)
-    press(panel, "Apply corners")
+    click_button(panel, "Apply corners")
     assert workspace.scene.chunk(0).verts[1][1][1] == pytest.approx(900.0)
     normal = workspace.scene.chunk(0).normals[1].copy()
-    press(panel, "Flip")
+    click_button(panel, "Flip")
     assert workspace.scene.chunk(0).normals[1] == pytest.approx(-normal, abs=1e-4)
-    press(panel, "Delete")
+    click_button(panel, "Delete")
     assert not workspace.scene.chunk(0).alive[1]
 
 
@@ -122,9 +109,9 @@ def test_flags_on_many(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     assert panel.one.isHidden() and "2 triangles; materials [3]" in panel.info.text()
     assert "too flat to climb" in panel.warn.text()
     panel.flags[1].setValue(7)
-    press(panel, "Apply flags")
+    click_button(panel, "Apply flags")
     assert workspace.scene.chunk(1).material[0] == 7 and workspace.scene.chunk(1).material[1] == 7
-    press(panel, "Rock wall")
+    click_button(panel, "Rock wall")
     assert "too flat to climb" in workspace.message
 
 
@@ -133,7 +120,7 @@ def test_new_collision(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     assert not panel.box.isEnabled()
     workspace.tools.select(Selection.face(workspace.scene, (0, 1), 0))
     panel.add_flags[1].setValue(10)
-    press(panel, "Turn 1 selected face into collision")
+    click_button(panel, "Turn 1 selected face into collision")
     operation = workspace.session.ops[-1]
     assert (
         operation["op"] == "collision"
@@ -142,6 +129,6 @@ def test_new_collision(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     )
     panel.add_chunk.setCurrentIndex(panel.add_chunk.findData("1"))
     panel.inflate.setValue(20.0)
-    press(panel, "Box collider")
+    click_button(panel, "Box collider")
     operation = workspace.session.ops[-1]
     assert operation["chunk"] == 1 and operation["inflate"] == 20.0 and "solid_box" in operation
