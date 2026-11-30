@@ -18,6 +18,26 @@ from numpy.typing import NDArray
 
 from .rig import OFFSET_TOL, Tip
 
+__all__ = [
+    "COLOR",
+    "LIGHTING",
+    "NO_NORMAL",
+    "PALETTE",
+    "Part",
+    "SHADOW",
+    "Skinned",
+    "build",
+    "cut_parts",
+    "donor",
+    "drop",
+    "group",
+    "overflow",
+    "palette",
+    "parts",
+    "split",
+    "tip_parts",
+]
+
 TextureUv = tuple[float, float]
 
 PALETTE = 8

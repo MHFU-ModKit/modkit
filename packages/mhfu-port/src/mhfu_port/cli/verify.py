@@ -17,6 +17,8 @@ from ..motion import frames
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("verify", help="the structural audit of a built port")

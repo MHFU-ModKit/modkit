@@ -29,6 +29,19 @@ from .model import ANIMATION, MODEL, SKELETON
 from .motion import frames
 from .rig import OFFSET_TOL, Tip, tip_of
 
+__all__ = [
+    "Port",
+    "Stretch",
+    "TEAR_LIMIT",
+    "audit",
+    "branches",
+    "correspondence",
+    "faces",
+    "tear",
+    "tip_check",
+    "worst",
+]
+
 TEAR_LIMIT = 120.0
 """Units an edge across the body fork may grow before the port counts as torn."""
 FRACTIONS = (0.25, 0.5, 0.75)

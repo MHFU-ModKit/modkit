@@ -38,6 +38,22 @@ from numpy.typing import ArrayLike
 from . import fk, motion
 from .motion import s16, slope_at, value_at
 
+__all__ = [
+    "KEY_STEP",
+    "SPEED",
+    "TURN",
+    "Travel",
+    "Turn",
+    "body_turn",
+    "carry",
+    "measure",
+    "path",
+    "raised",
+    "root",
+    "turn_of",
+    "turns",
+]
+
 AI_HZ = 30
 """AI frames a second."""
 SPEED = 2.0

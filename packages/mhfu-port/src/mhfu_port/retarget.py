@@ -12,6 +12,8 @@ from mhp_formats.skeleton import Skeleton
 from .fk import bind_world
 from .rig import lead_origin
 
+__all__ = ["depth_of", "match"]
+
 DEPTH_PENALTY = 50.0
 """Bind distance a pair pays per level of tree depth the two joints differ by."""
 

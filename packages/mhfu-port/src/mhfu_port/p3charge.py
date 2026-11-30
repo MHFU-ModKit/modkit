@@ -33,6 +33,8 @@ from mhfu.mips import Code
 from . import p3hits, p3moveset
 from .p3hits import Walk
 
+__all__ = ["Chip", "Donor", "Gains", "read"]
+
 Pair = tuple[int, int]
 Gains = tuple[int, int, int, int]
 """The gauge a charge-up gives at HP of at least 95 %, 75 %, 40 % of the maximum, and below."""

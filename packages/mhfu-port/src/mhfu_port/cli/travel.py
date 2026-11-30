@@ -22,6 +22,8 @@ from ..model import ANIMATION, SKELETON
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register"]
+
 MOVES = 50.0
 """Units under which an entry counts as standing, without --all."""
 TURNS = 20.0

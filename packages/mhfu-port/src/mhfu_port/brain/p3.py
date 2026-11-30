@@ -32,6 +32,32 @@ from mhfu_ai_script import ir
 from ..p3species import IDS, Species
 from .p3ops import CASE, CLOSE, ENDS, LISTS, OPEN, OPS, P3Op
 
+__all__ = [
+    "Arm",
+    "Block",
+    "Brain",
+    "CUT",
+    "Insn",
+    "KNOWN",
+    "Leave",
+    "List",
+    "Located",
+    "NESTING",
+    "Node",
+    "Report",
+    "Routine",
+    "Totals",
+    "UNKNOWN",
+    "check",
+    "count",
+    "decode",
+    "encode",
+    "encode_nodes",
+    "lift",
+    "render",
+    "walk",
+]
+
 DESCRIPTOR_WORDS = 24
 """Words of a descriptor read for pointers into the script data."""
 TABLE_AT = 0x14

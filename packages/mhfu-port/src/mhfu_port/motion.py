@@ -20,6 +20,24 @@ from mhp_formats.skeleton import Skeleton
 
 from .fk import entry_of, entry_slot, part_clip, part_joints, rig_clip, spline
 
+__all__ = [
+    "SOURCE_BANK",
+    "build",
+    "clip_id",
+    "cut",
+    "filled",
+    "frames",
+    "lift",
+    "moveset",
+    "pelvis",
+    "put",
+    "rest",
+    "s16",
+    "slope_at",
+    "split",
+    "value_at",
+]
+
 _BIT = {kind: bit for bit, kind in CHANNEL_BITS.items()}
 _ROTATION = tuple(_BIT["rot", axis] for axis in range(3))
 _LOC_Y = _BIT["loc", 1]

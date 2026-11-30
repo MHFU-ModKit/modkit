@@ -23,6 +23,8 @@ from ..brain import charge, fatigue, own, p3, splice
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register", "routines", "summary"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser(

@@ -24,6 +24,23 @@ from .fk import entry_of
 from .layout import Layout, LayoutError, played
 from .motion import frames
 
+__all__ = [
+    "CATALOG",
+    "anim_of",
+    "catalog",
+    "correspondence",
+    "driven",
+    "fingerprint",
+    "read_labels",
+    "shared",
+    "slot_count",
+    "slot_prints",
+    "streams_of",
+    "verdicts",
+    "write_catalog",
+    "write_verdicts",
+]
+
 Pair = tuple[int, int]
 """(main, sub): what act_set takes."""
 Match = Literal["same", "fill", "unknown"]

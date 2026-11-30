@@ -15,6 +15,8 @@ from mhp_formats.skeleton import Skeleton
 from . import fk
 from .verify import Port, correspondence
 
+__all__ = ["TOLERANCE", "compare", "rest_floor"]
+
 TOLERANCE = 1.0
 """Units a joint may sit from the donor's and still play the donor's motion."""
 LINED_UP = 0.8

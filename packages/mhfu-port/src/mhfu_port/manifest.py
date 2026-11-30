@@ -32,6 +32,53 @@ from .records import ANIM, GEO
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
+__all__ = [
+    "Attack",
+    "AttackWindow",
+    "BYTE",
+    "Brain",
+    "Build",
+    "Claim",
+    "Clip",
+    "DERIVED_TURNS",
+    "EVENTS",
+    "Effect",
+    "Hitbox",
+    "HitzoneState",
+    "Hurtbox",
+    "MOVE_ATTACKS",
+    "Manifest",
+    "ManifestError",
+    "Move",
+    "NODE_CAPSULE",
+    "NODE_SPHERE",
+    "OWN",
+    "OWN_MOVES",
+    "PART_EVENTS",
+    "Pair",
+    "Part",
+    "Plays",
+    "ROWS",
+    "SEAM_RULES",
+    "SHAPES",
+    "Skin",
+    "Source",
+    "Steer",
+    "TURNS",
+    "Target",
+    "Turn",
+    "UNLIMITED_DIST",
+    "check",
+    "discover",
+    "dumps",
+    "load",
+    "loads",
+    "own_name",
+    "pair_of",
+    "save",
+    "span_problems",
+]
+
 SCHEMA = 2
 LEGACY_SCHEMA = 1
 """Read as well: its behaviour is a `[[rule]]` list."""

@@ -33,6 +33,32 @@ from .model import clip_key
 from .motion import cut, filled
 from .travel import KEY_STEP, Turn
 
+__all__ = [
+    "ENTRIES",
+    "LIB",
+    "Layout",
+    "LayoutError",
+    "capacity",
+    "clips",
+    "for_manifest",
+    "holder",
+    "lua",
+    "module_name",
+    "moved",
+    "name_clip",
+    "names",
+    "partial",
+    "pin",
+    "pinned",
+    "place",
+    "plan",
+    "played",
+    "spare",
+    "turns_lua",
+    "turns_module_name",
+    "where",
+]
+
 ENTRIES = {75: 123}
 """Executor entries per host species: the rows of its overlay's descriptor table (em75: dumped
 live). An unknown host gets one bank, or up to the last entry its own pack fills."""

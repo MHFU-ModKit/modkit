@@ -15,6 +15,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 
+__all__ = [
+    "BASE",
+    "BY_NAME",
+    "CALL",
+    "CASE",
+    "CLOSE",
+    "ELSE",
+    "ENDS",
+    "Flow",
+    "Kind",
+    "LENGTH_TABLE",
+    "LISTS",
+    "NUM_OPS",
+    "OPEN",
+    "OPS",
+    "P3Op",
+    "length",
+]
+
 LENGTH_TABLE = 0x09D76E70  # noaddr: MHP3rd game_task; the game's per-opcode byte table
 """Where the game keeps the lengths this table is checked against (tests only: the code does
 not read it). Entry < 0x80: that many operand bytes. Entry >= 0x80: a block, whose opener has

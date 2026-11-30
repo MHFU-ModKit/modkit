@@ -41,6 +41,24 @@ from mhfu.mips import (
 from mhfu.overlay import Overlay
 from rabbitizer import InstrId, Instruction
 
+__all__ = [
+    "ACT_SET",
+    "ATTACK",
+    "ATTACK0",
+    "Attack",
+    "END",
+    "ENTER",
+    "EXECUTOR",
+    "MAIN",
+    "Moveset",
+    "PLAYERS",
+    "Pair",
+    "Pairs",
+    "REACTIONS",
+    "RECORDS",
+    "SUB",
+]
+
 MAIN = 0x18C
 """ENTITY.main: the action's main state; ACT_SET alone writes it."""
 SUB = 0x18D

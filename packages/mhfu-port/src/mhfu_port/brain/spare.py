@@ -26,6 +26,18 @@ from numpy.typing import NDArray
 from ..manifest import Attack, Hitbox, Manifest
 from ..p3hits import Hits, Record, Volume
 
+__all__ = [
+    "HOST_NO_DAMAGE",
+    "MAX_ACTIVE",
+    "NO_DAMAGE",
+    "POWER_SCALE",
+    "RULED",
+    "Spare",
+    "Spares",
+    "WEAK",
+    "family",
+]
+
 Floats = NDArray[np.float64]
 Family = Literal["hit", "weak", "roar"]
 

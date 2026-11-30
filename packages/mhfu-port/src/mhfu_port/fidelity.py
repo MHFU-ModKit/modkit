@@ -16,6 +16,8 @@ from .data import Data
 from .fk import WEIGHT_EPS
 from .manifest import Manifest, Skin
 
+__all__ = ["Fidelity", "WEIGHT_STEP", "Weights", "compare", "expected", "normalised", "of_build"]
+
 WEIGHT_STEP = 1 / 128
 """One step of the port's u8 weights."""
 

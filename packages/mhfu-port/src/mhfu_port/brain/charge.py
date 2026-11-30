@@ -32,6 +32,8 @@ from . import fatigue
 from ._report import hand_over
 from .own import Report
 
+__all__ = ["Charge", "KNOCKOUT", "PAIRS", "UPS", "derive", "expanded", "table"]
+
 Pair = tuple[int, int]
 Gains = p3charge.Gains
 

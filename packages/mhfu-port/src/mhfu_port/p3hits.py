@@ -58,6 +58,39 @@ from .p3moveset import Moveset, Pair, Pairs
 from .p3species import GLOBAL_540, Species
 from .travel import KEY_STEP
 
+__all__ = [
+    "ANGLE",
+    "Arm",
+    "BLEND_IN",
+    "CARRY",
+    "CLIP_ENDED",
+    "CURSOR_GATES",
+    "DESCRIPTOR_HITS",
+    "FLAG_JOINS",
+    "FLAG_OPENS",
+    "FLAG_REFRESH",
+    "HIT_SETS",
+    "Hit",
+    "Hits",
+    "Length",
+    "Note",
+    "PHASE",
+    "Plan",
+    "RECORD_SET",
+    "RECORD_TAG",
+    "Record",
+    "SIDE",
+    "STEP_FRAMES",
+    "STORES",
+    "Step",
+    "TURN",
+    "Turn",
+    "VOLUME_SIZE",
+    "Volume",
+    "Walk",
+    "window",
+]
+
 DESCRIPTOR_HITS = 0xA4
 """A species descriptor's pointer to its hit block."""
 HIT_SETS, HIT_RECORDS = 0x5C, 0x60

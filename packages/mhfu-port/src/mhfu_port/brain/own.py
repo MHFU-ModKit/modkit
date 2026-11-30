@@ -67,6 +67,20 @@ from ..travel import KEY_STEP
 from ._report import hand_over
 from .spare import HOST_NO_DAMAGE, NO_DAMAGE, POWER_SCALE, Spare, Spares
 
+__all__ = [
+    "Derivation",
+    "Match",
+    "Matcher",
+    "Prim",
+    "Report",
+    "anchored",
+    "expand",
+    "expanded",
+    "overlap",
+    "pairs",
+    "share",
+]
+
 Pair = tuple[int, int]
 Floats = NDArray[np.float64]
 Prim = tuple[Floats, Floats, float]

@@ -30,6 +30,27 @@ from .mesh import Part, Skinned
 from .model import ANIMATION, MODEL, SKELETON, TEXTURES
 from .rig import Rig, Tip
 
+__all__ = [
+    "Binding",
+    "Built",
+    "Donor",
+    "Host",
+    "Mode",
+    "animated",
+    "animation",
+    "authored",
+    "binding",
+    "build",
+    "donor",
+    "em_of",
+    "host",
+    "layout",
+    "pac",
+    "parts",
+    "record_map",
+    "skin",
+]
+
 Mode = Literal["source_skeleton", "retarget"]
 
 

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 from mhfu.files import ENGINE_SKEW, Extracted
 
+__all__ = ["GAME_TASK", "GLOBAL_540", "IDS", "Species"]
+
 GAME_TASK = 99
 """MHP3rd's game_task.ovl, by extracted file id: the species table, and the lengths."""
 SPECIES_TABLE = 0x09D78C04  # noaddr: MHP3rd game_task

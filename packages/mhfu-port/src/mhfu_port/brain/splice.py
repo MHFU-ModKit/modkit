@@ -55,6 +55,24 @@ from .. import manifest
 from ..p3species import GLOBAL_540
 from . import p3, p3ops
 
+__all__ = [
+    "ARMS",
+    "BUCKETS",
+    "GROUP",
+    "HOST_OPS",
+    "MODES",
+    "OPS",
+    "QUERIES",
+    "Spliced",
+    "TOTAL",
+    "TRANSFERS",
+    "Translator",
+    "WHEN",
+    "layout",
+    "shares",
+    "splice",
+]
+
 Pair = manifest.Pair
 TOTAL = 32
 """What an MHFU random's weights add up to; MHP3rd's add up to 100."""

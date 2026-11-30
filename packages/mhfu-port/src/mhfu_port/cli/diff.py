@@ -14,6 +14,8 @@ from ..diff import diff
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("diff", help="compare two monster PACs structurally")
