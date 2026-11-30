@@ -14,6 +14,8 @@ from construct import Array, Int32ul
 
 from ._base import FormatError
 
+__all__ = ["BLOCK", "DataBin", "Game", "decrypt", "encrypt"]
+
 BLOCK = 2048
 
 

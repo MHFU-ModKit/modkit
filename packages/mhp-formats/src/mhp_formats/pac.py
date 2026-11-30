@@ -11,6 +11,8 @@ from construct import Array, Int32ul, Struct, this
 
 from ._base import FormatError
 
+__all__ = ["Pac", "walk"]
+
 _HEADER = Struct("count" / Int32ul, "table" / Array(this.count, Array(2, Int32ul)))
 _ALIGNS = (16, 8, 4)
 _MAX_ENTRIES = 256

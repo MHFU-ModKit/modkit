@@ -12,6 +12,8 @@ import struct
 from .._base import FormatError
 from ..anim import AnimPack, sniff_pack
 
+__all__ = ["Anim", "CHANNEL_TAG", "CLIP_TAG", "TRACK_TAG"]
+
 CLIP_TAG = 0x80000002
 TRACK_TAG = 0x80000000
 CHANNEL_TAG = 0x80120000

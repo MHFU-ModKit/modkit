@@ -34,6 +34,8 @@ from ._base import FormatError
 from .psp.color import Color, Rgba, from_rgba, to_rgba
 from .psp.swizzle import BLOCK_ROWS, swizzle, unswizzle
 
+__all__ = ["Clut", "MAGIC", "TextureImage", "Tmh", "TmhImage", "quantize"]
+
 MAGIC = b".TMH0.14"
 
 

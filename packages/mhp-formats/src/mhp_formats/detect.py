@@ -13,6 +13,8 @@ from .pmo import Pmo
 from .skeleton import Skeleton
 from .tmh import Tmh
 
+__all__ = ["detect"]
+
 # a stage is also a PAC; an MHFU clip tag also passes the looser MHP3rd check
 _ORDER: tuple[type[Format], ...] = (
     Stage,

@@ -10,6 +10,8 @@ from pathlib import Path
 from . import iso
 from ._base import FormatError
 
+__all__ = ["main"]
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mhp-formats", description=__doc__)
