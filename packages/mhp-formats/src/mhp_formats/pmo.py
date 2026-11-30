@@ -26,7 +26,7 @@ from construct_typed import (
     csfield_default,
 )
 
-from ._base import FormatError
+from ._base import FormatError, Vec3
 from .psp.color import Color, pack
 from .psp.ge import Command, DisplayList, Opcode, Prim, origins
 from .psp.strip import Stripper
@@ -46,7 +46,6 @@ __all__ = [
     "block_commands",
 ]
 
-Vec3 = tuple[float, float, float]
 Triangle = tuple[int, int, int]
 Influence = tuple[int, float]
 """(skeleton bone, weight)."""
