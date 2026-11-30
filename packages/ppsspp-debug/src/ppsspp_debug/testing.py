@@ -32,6 +32,8 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request
 
+__all__ = ["FakePPSSPP", "ThreadedFake"]
+
 Handler = Callable[[ServerConnection, dict[str, Any]], Awaitable[None]]
 
 # one transparent pixel, enough to stand in for a frame
