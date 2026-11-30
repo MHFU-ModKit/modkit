@@ -12,20 +12,31 @@ monster-editor, hud, blender-addon, formats), which are archived.
 
 ## Layout
 
+| Module | Contents | Licence |
+|---|---|---|
+| [`mhp-formats`](packages/mhp-formats) | The games' file formats, and extracting a game from its ISO | GPL-3.0-or-later |
+| [`mhfu`](packages/mhfu) | The game: its address map (every language's is generated from it), structs, code analysis | MIT |
+| [`mhfu-live`](packages/mhfu-live) | The running game in PPSSPP: sessions and lanes, automation, observation, script pushes | MIT |
+| [`mhfu-ai-script`](packages/mhfu-ai-script) | Big-monster AI scripts offline: lift, edit, check and assemble them | MIT |
+| [`mhfu-port`](packages/mhfu-port) | The porter: MHP3rd monsters into MHFU | GPL-3.0-or-later |
+| [`mhfu-map-edit`](packages/mhfu-map-edit) | Stage edits: mesh, collision and textures as op lists, pushed into the game | GPL-3.0-or-later |
+| [`ppsspp-debug`](packages/ppsspp-debug) | A client for PPSSPP's debugger | MIT |
+| [`framework`](framework) | The PRX plugin that runs mods in the game, its Lua host, and example mods in `framework/lua/examples/` | MIT |
+| [`monster-ai`](framework/modules/monster-ai) | The framework's big-monster runtime: brain rules, moves, fatigue, charge, monster events | MIT |
+| [`village-npc`](framework/modules/village-npc) | The framework's village NPCs of our own | MIT |
+| [`port-runtime`](framework/modules/port-runtime) | `mhfu_port.lua`, the Lua runtime for ported monsters | MIT |
+| [`studio`](apps/studio) | The studio: ported monsters and map edits | GPL-3.0-or-later |
+| [`hud`](apps/hud) | A live HUD next to PPSSPP | MIT |
+| [`blender`](apps/blender) | The Blender extension for monster models | GPL-3.0-or-later |
+| [`ppsspp`](ppsspp) | PPSSPP patched for automation, its build, and a headless container to run it in | GPL-2.0-or-later patches, MIT rest |
+
+Also here:
+
 | Path | Contents |
 |---|---|
-| [`packages/mhp-formats`](packages/mhp-formats) | The games' file formats, and extracting a game from its ISO |
-| [`packages/mhfu`](packages/mhfu) | The game: its address map (every language's is generated from it), live structs, automation, code analysis |
-| [`packages/mhfu-port`](packages/mhfu-port) | The porter: MHP3rd monsters into MHFU |
-| [`packages/ppsspp-debug`](packages/ppsspp-debug) | A client for PPSSPP's debugger |
 | [`packages/modkit-testing`](packages/modkit-testing) | The pytest fixtures the packages share |
-| [`framework`](framework) | The PRX plugin that runs mods in the game, its Lua host, and example mods in `framework/lua/examples/` |
-| [`apps/studio`](apps/studio) | The studio: ported monsters and map edits |
-| [`apps/hud`](apps/hud) | A live HUD next to PPSSPP |
-| [`apps/blender`](apps/blender) | The Blender extension for monster models |
 | [`ports`](ports) | Manifests of the monsters ported from MHP3rd: the Brute Tigrex and the Zinogre |
 | [`brains`](brains) | Edits to native monsters' brains, one file per species, built against the game's own script |
-| [`ppsspp`](ppsspp) | PPSSPP patched for automation, its build, and a headless container to run it in |
 | [`docs/formats`](docs/formats/README.md) | The file-format references |
 
 ## Getting started
