@@ -3,7 +3,7 @@
 A Blender 4.2+ extension for MHFU monster models: import a PAC, edit it, export it as a PAC and
 push it into the running game. It reads and writes through `mhp-formats` and `mhfu-port`.
 
-## Build
+## Install
 
 From a clone of modkit:
 

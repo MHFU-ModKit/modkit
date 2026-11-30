@@ -47,7 +47,7 @@ porting, goes to `workspace/extracted_mhp3` with `MHP3RD_DATA` (see
 [`mhp-formats`](packages/mhp-formats/README.md#extracting-a-game)). Then:
 
 - the PRX plugin and how to install it: [`framework`](framework/README.md#build)
-- the Blender extension: [`apps/blender`](apps/blender/README.md#build)
+- the Blender extension: [`apps/blender`](apps/blender/README.md#install)
 - PPSSPP with the debugger patches, or in Docker: [`ppsspp`](ppsspp/README.md#build)
 
 Each package's own README has its commands. `uv sync --no-group qt` leaves out the Qt test

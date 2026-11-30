@@ -8,6 +8,8 @@ import anywhere.
 
 from typing import Any
 
+__all__: list[str] = []
+
 
 def classes() -> tuple[type, ...]:
     """Operators and panels, registered in this order; bl_idname and prefs keyed on __package__."""
