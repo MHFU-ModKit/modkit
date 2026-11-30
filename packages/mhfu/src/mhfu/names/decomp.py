@@ -17,6 +17,8 @@ from pathlib import Path
 
 from ..overlay import Overlay
 
+__all__ = ["Decomp", "SHARED", "placeholder", "reach"]
+
 _LINE = re.compile(r"^\s*(\S+?)\s*=\s*(0x[0-9A-Fa-f]+)\s*;")
 _PLACEHOLDER = re.compile(r"^(?:func|D|jtbl|ptmf|lbl)_\w+_[0-9A-F]{8}$|^\.")
 SHARED = ("eboot", "game_task", "game_sub")

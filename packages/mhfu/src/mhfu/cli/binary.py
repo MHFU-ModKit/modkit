@@ -17,6 +17,8 @@ from . import arguments
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register"]
+
 _NOT_DATA = {".text", ".sceStub.text", ".bss"}
 
 

@@ -15,6 +15,31 @@ from . import addresses
 from .eboot import Eboot
 from .overlay import Overlay
 
+__all__ = [
+    "EM_SPECIES",
+    "ENGINE_SKEW",
+    "EU_RELEASE",
+    "Extracted",
+    "GAME_SUB",
+    "GAME_TASK",
+    "JP_RELEASE",
+    "LOBBY_TASK",
+    "MONSTER_PAC",
+    "SPECIES_ROWS",
+    "STAGES",
+    "STAGE_PACS",
+    "STAGE_VARIANT",
+    "STAGE_VARIANTS",
+    "em_label",
+    "em_overlay",
+    "engine_id",
+    "monster_pac",
+    "pac_species",
+    "stage_overlay",
+    "stage_pac",
+    "stage_variant_pac",
+]
+
 ENGINE_SKEW = 1
 """Engine file id minus extracted file id."""
 

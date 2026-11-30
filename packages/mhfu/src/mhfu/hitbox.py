@@ -26,6 +26,17 @@ from .mips import Code, Gpr
 from .overlay import Overlay
 from .views import View, u8, u16, u32
 
+__all__ = [
+    "Attack",
+    "AttackTable",
+    "ID_OFFSETS",
+    "RECORD",
+    "id_offset",
+    "primary_table",
+    "setter_calls",
+    "tables",
+]
+
 RECORD: int = addresses.ATTACK_RECORD.step
 MAX_SET = 64
 """A longer walk ran off its set."""

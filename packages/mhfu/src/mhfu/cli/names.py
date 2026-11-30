@@ -19,6 +19,8 @@ from . import arguments
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["Decomp", "Extracted", "names", "register"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser("names", help="names for EU's code from the MHP2G decomp")

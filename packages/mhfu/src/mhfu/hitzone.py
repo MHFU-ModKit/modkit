@@ -22,6 +22,40 @@ from .overlay import Overlay
 from .structs import Species
 from .views import View, f32, u8s, u16, u32, vec3
 
+__all__ = [
+    "CAPSULE",
+    "COLUMNS",
+    "COLUMN_PROVENANCE",
+    "ELEMENT_BITS",
+    "GRID_COLS",
+    "GRID_ROWS",
+    "HURTBOX",
+    "HitVolume",
+    "HitzoneGrid",
+    "Hitzones",
+    "MARKER_BONES",
+    "MAX_ROW",
+    "MAX_WALK",
+    "PART_MASK",
+    "SENTINEL",
+    "SENTINEL_BONE",
+    "SPHERE",
+    "STRIDE",
+    "UNKNOWN",
+    "VOLUME",
+    "VolumeSet",
+    "all_hitzones",
+    "find_sets",
+    "own_set",
+    "owner",
+    "pack",
+    "space",
+    "species_hitzones",
+    "species_sets",
+    "walk_set",
+    "within_bounds",
+]
+
 SPECIES_IDS = range(0x100)
 
 SENTINEL_BONE = 0xFFFF

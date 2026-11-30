@@ -10,6 +10,8 @@ from .files import Extracted
 from .memory import Image
 from .testing import RAM_BASE, RAM_SIZE
 
+__all__ = ["game", "ram"]
+
 
 @pytest.fixture(scope="session")
 def game(mhfu_data: Path) -> Extracted:

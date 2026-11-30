@@ -15,6 +15,25 @@ from .files import em_label
 from .memory import Memory
 from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u16, u16s, u32, vec3
 
+__all__ = [
+    "AreaChange",
+    "BigMonster",
+    "ClipBlock",
+    "DRAW_GATE",
+    "Entity",
+    "Game",
+    "Hunter",
+    "Player",
+    "Quest",
+    "QuestTarget",
+    "SKIP_DRAW",
+    "SPECIES_IDS",
+    "SPECIES_NAMES",
+    "Screen",
+    "Species",
+    "TARGET_GROUPS",
+]
+
 assert addresses.QUEST.TARGETS.count  # an array
 TARGET_GROUPS = addresses.QUEST.TARGETS.count  # the engine's cap
 EM_ID_SPECIES = 0xFF

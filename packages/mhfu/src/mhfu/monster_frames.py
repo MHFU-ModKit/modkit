@@ -10,6 +10,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+__all__ = ["Frame", "Leg", "legs", "read_frames", "write_frames"]
+
 FRAME_FIELDS: tuple[str, ...] = ("t", "main", "sub", "x", "y", "z", "yaw", "walls", "stuck")
 FRAME_FIELDS += ("clip", "speed", "entry", "scale")
 _FRAME_ATTRIBUTES = {"t": "time"}

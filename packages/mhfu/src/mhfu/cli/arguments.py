@@ -9,6 +9,8 @@ import argparse
 from .. import addresses
 from ..files import EM_SPECIES
 
+__all__ = ["address", "species"]
+
 
 def address(text: str) -> int:
     """A number, or a name from the address table."""

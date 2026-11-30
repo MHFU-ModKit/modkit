@@ -32,6 +32,8 @@ from . import abi
 from . import attacks as atk
 from .moveset import Site, Walker, known
 
+__all__ = ["Entry", "Gate", "SLOT", "Spawn", "branches", "document", "links", "read", "table"]
+
 SLOT = (int(addresses.MONSTER_VTABLE.ANIM_EVENTS) - abi.offset(0)) // 4
 """The entity vtable slot of the events."""
 CROSSES, REACHED = "crosses", "reached"

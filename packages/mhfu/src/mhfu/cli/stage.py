@@ -21,6 +21,8 @@ from ..structs import Entity
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register"]
+
 TURN = 0x10000
 
 

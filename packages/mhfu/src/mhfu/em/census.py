@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+__all__ = ["Census", "Pair", "load", "measured", "parse", "verdict"]
+
 Pair = tuple[int, int]
 
 STATE = re.compile(r"\[state\] main=(\d+) sub=(\d+) \(a1=(\d+)\) t=(\d+)(.*)")

@@ -19,6 +19,8 @@ from rabbitizer import InstrId, Instruction, OperandType
 from ..memory import Memory
 from ..mips import Code, Pair
 
+__all__ = ["MIN_RATIO", "Match", "Side", "align", "similarity"]
+
 MIN_RATIO = 0.5
 """Two functions in the same place of a changed stretch, or called from the same site, are
 taken for one above this similarity."""

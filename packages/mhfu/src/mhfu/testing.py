@@ -22,6 +22,21 @@ from .overlay import HEADER, MAGIC, TEXT, Overlay
 from .points import Vec3
 from .stage import Exit
 
+__all__ = [
+    "CENSUS_LOG",
+    "LOAD",
+    "RAM_BASE",
+    "RAM_SIZE",
+    "bare_overlay",
+    "em_files",
+    "overlay_image",
+    "run_command",
+    "stage_exit",
+    "struct_type",
+    "words_text",
+    "write_game",
+]
+
 RAM_BASE = addresses.RAM.start + 0x80_0000
 """Start of user memory; the kernel partition below it is never read."""
 RAM_SIZE = 0x180_0000

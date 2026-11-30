@@ -26,6 +26,8 @@ from .. import addresses
 from ..mips import Code, Fpr, float_of
 from .moveset import Walker
 
+__all__ = ["Gates", "budget_seeds", "gates"]
+
 _HALF_OR_WORD = frozenset([InstrId.cpu_lh, InstrId.cpu_lhu, InstrId.cpu_lw])
 _PREDICATES = (addresses.CLIP_CURSOR_REACHED, addresses.CLIP_CURSOR_CROSSES)
 _WALKERS: weakref.WeakKeyDictionary[Code, Walker] = weakref.WeakKeyDictionary()
