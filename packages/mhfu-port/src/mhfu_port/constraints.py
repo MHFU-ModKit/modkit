@@ -21,6 +21,8 @@ from mhp_formats import fu, pmo
 from mhp_formats.anim import CHANNEL_BITS
 from mhp_formats.skeleton import Skeleton
 
+__all__ = ["ConstraintError", "RULES", "Result", "animated", "check", "runs", "validate"]
+
 Level = Literal["error", "warn"]
 
 RULES: dict[str, tuple[Level, str, str]] = {

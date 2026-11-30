@@ -25,6 +25,8 @@ from .data import Data
 from .manifest import Manifest
 from .motion import SOURCE_BANK
 
+__all__ = ["Ends", "GOOD", "donor_ends", "ends", "fits_after", "neighbours", "word"]
+
 GOOD, FAIR = 10.0, 20.0
 """Degrees. An eighth to a fifth of a donor's clip pairs lie within GOOD (clips that start and
 end on the same stance); the Zinogre's backflip parts meet at 14 to 15; past FAIR the poses do

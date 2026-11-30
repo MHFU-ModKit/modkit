@@ -16,6 +16,8 @@ from mhp_formats.pmo import Influence, Vec3
 
 from .mesh import PALETTE, Part, Skinned
 
+__all__ = ["auto", "source", "transfer", "weld"]
+
 Array = npt.NDArray[np.float64]
 Rows = list[list[Influence]]
 Corners = tuple[list[Influence], list[Influence], list[Influence]]

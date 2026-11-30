@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from .manifest import Manifest, ManifestError
 
+__all__ = ["chain", "groups", "head_of", "heads", "loops", "step_name"]
+
 
 def chain(port_manifest: Manifest, head: str) -> list[str]:
     """`head` and the moves it hands to in turn, up to the first repeat."""

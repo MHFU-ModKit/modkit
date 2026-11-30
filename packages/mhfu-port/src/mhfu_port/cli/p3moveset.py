@@ -21,6 +21,8 @@ from ..p3species import Species
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["COLUMNS", "register"]
+
 COLUMNS = ("main", "sub", "kind", "handler", "clips", "computed", "next", "attacks", "rewrites")
 
 

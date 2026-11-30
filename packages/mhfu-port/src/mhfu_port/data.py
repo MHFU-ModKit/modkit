@@ -10,6 +10,8 @@ from pathlib import Path
 
 from mhfu.files import Extracted
 
+__all__ = ["Data", "add_arguments", "from_arguments"]
+
 
 @dataclass(frozen=True)
 class Data:

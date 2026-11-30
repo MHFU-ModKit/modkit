@@ -23,6 +23,26 @@ from mhp_formats.anim import AnimPack, Clip, Track, channel_kind, dequantize
 from mhp_formats.skeleton import Skeleton, Vec3
 from numpy.typing import ArrayLike, NDArray
 
+__all__ = [
+    "Curves",
+    "Floats",
+    "Rig",
+    "Skin",
+    "WEIGHT_EPS",
+    "attach",
+    "bind_world",
+    "deform_matrices",
+    "effective_parents",
+    "entry_of",
+    "entry_slot",
+    "euler_xyz",
+    "part_clip",
+    "part_joints",
+    "rig_clip",
+    "spline",
+    "world_matrices",
+]
+
 Floats = NDArray[np.float64]
 
 WEIGHT_EPS = 1e-4

@@ -29,6 +29,8 @@ from numpy.typing import NDArray
 
 from .model import ANIMATION, MODEL, SKELETON, TEXTURES
 
+__all__ = ["diff"]
+
 KINDS = (
     "pac.entries",
     "pac.align",

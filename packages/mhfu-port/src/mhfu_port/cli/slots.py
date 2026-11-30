@@ -20,6 +20,8 @@ from .. import data, layout, manifest, motion, slots
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["register", "run_labels", "run_slots"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser(

@@ -41,6 +41,25 @@ from ..p3species import GAME_TASK, Species
 from ._report import hand_over
 from .own import Report
 
+__all__ = [
+    "CLASSES",
+    "Donor",
+    "Fatigue",
+    "POOL",
+    "REACT_MAIN",
+    "STAMINA_ADD",
+    "carriers",
+    "classify",
+    "derive",
+    "entered",
+    "expanded",
+    "host_reactions",
+    "reaction_costs",
+    "read",
+    "stamina_max",
+    "table",
+]
+
 Pair = tuple[int, int]
 Entered = Mapping[int, frozenset[Pair]]
 

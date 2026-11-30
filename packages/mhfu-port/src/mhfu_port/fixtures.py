@@ -9,6 +9,8 @@ from mhfu.files import Extracted
 
 from .data import Data
 
+__all__ = ["data", "p3rd"]
+
 
 @pytest.fixture(scope="session")
 def data(mhfu_data: Path, mhp3rd_data: Path) -> Data:

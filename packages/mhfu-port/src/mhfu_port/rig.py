@@ -22,6 +22,18 @@ from mhp_formats.skeleton import FU_MAGIC, Bone, Skeleton, Vec3
 
 from .fk import bind_world
 
+__all__ = [
+    "OFFSET_TOL",
+    "Rig",
+    "Tip",
+    "from_donor",
+    "from_host",
+    "lead_origin",
+    "partition",
+    "reorder",
+    "tip_of",
+]
+
 APPENDAGE_SHARE = 0.4
 """The largest share of the animated joints a head or tail stream may take."""
 

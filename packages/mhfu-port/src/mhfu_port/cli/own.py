@@ -18,6 +18,8 @@ from ..brain import own
 if TYPE_CHECKING:
     from . import Subparsers
 
+__all__ = ["describe", "register", "say"]
+
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser(

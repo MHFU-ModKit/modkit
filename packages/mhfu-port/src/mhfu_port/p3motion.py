@@ -27,6 +27,43 @@ from typing import NamedTuple
 from mhfu.memory import Memory
 from mhfu.mips import Fpr, Gpr, float_of, signed
 
+__all__ = [
+    "A1",
+    "ACCELERATION",
+    "ARGS",
+    "CLIP_END",
+    "CURSOR",
+    "CURVE_DELTA",
+    "CURVE_MOVE",
+    "CURVE_MOVE_INIT",
+    "Curve",
+    "F12",
+    "F13",
+    "LIFT",
+    "LUNGE",
+    "Lunge",
+    "MAX_KEYS",
+    "Motion",
+    "Pose",
+    "REST",
+    "ROT_Y",
+    "SCALE",
+    "SPEED",
+    "Spread",
+    "TARGETS",
+    "TURN",
+    "VELOCITY",
+    "VEL_ACC",
+    "VEL_ACC_ZERO",
+    "VEL_APPLY",
+    "VEL_WORLD",
+    "VEL_ZERO",
+    "X",
+    "Y",
+    "YAW_SPREAD",
+    "Z",
+]
+
 ARGS = (
     Gpr.a1,
     Gpr.a2,
