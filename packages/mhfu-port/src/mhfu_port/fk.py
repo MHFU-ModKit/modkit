@@ -19,8 +19,9 @@ from collections.abc import Iterable, Mapping, Sequence
 
 import numpy as np
 from mhfu.entries import ENTRY_BANK, PART_STREAMS, entry_clip
+from mhp_formats import Vec3
 from mhp_formats.anim import AnimPack, Clip, Track, channel_kind, dequantize
-from mhp_formats.skeleton import Skeleton, Vec3
+from mhp_formats.skeleton import Skeleton
 from numpy.typing import ArrayLike, NDArray
 
 __all__ = [

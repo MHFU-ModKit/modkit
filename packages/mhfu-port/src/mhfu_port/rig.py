@@ -18,7 +18,8 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from mhp_formats.skeleton import FU_MAGIC, Bone, Skeleton, Vec3
+from mhp_formats import Vec3
+from mhp_formats.skeleton import FU_MAGIC, Bone, Skeleton
 
 from .fk import bind_world
 
