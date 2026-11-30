@@ -26,16 +26,20 @@ def _try_load(root: Path, module: Module, package: str) -> griffe.Module | None:
     return _load(root, module, package)
 
 
-def _walk(obj: griffe.Object) -> Iterator[griffe.Object]:
-    """Public members below `obj`, depth first; private containers are not entered."""
+def _public(obj: griffe.Object) -> Iterator[griffe.Object | griffe.Alias]:
+    """Public members below `obj`, depth first, re-exports too; aliases and private containers
+    are not entered."""
     for name, member in sorted(obj.members.items()):
-        if member.is_alias or (name.startswith("__") and name.endswith("__")):
+        if (name.startswith("__") and name.endswith("__")) or not member.is_public:
             continue
-        if not member.is_public:
-            continue
-        assert isinstance(member, griffe.Object)
         yield member
-        yield from _walk(member)
+        if isinstance(member, griffe.Object):
+            yield from _public(member)
+
+
+def _walk(obj: griffe.Object) -> Iterator[griffe.Object]:
+    """Public objects below `obj`, re-exports left out."""
+    return (member for member in _public(obj) if isinstance(member, griffe.Object))
 
 
 def _has_docstring(obj: griffe.Object) -> bool:
@@ -56,17 +60,52 @@ def public_objects(root: Path, module: Module) -> Iterator[tuple[str, griffe.Obj
         yield from _objects(_load(root, module, package))
 
 
-def _where(obj: griffe.Object, head_root: Path) -> tuple[str | None, int | None]:
-    """The object's place in the head tree; none for an object that only the base has."""
-    path = obj.filepath if isinstance(obj.filepath, Path) else None
-    if path is None or not path.resolve().is_relative_to(head_root.resolve()):
+def _file(obj: griffe.Object | griffe.Alias) -> Path | None:
+    """The file that binds `obj`'s name; an alias's is its importer's."""
+    owner = obj.parent if isinstance(obj, griffe.Alias) else obj
+    path = owner.filepath if owner is not None else None
+    return path if isinstance(path, Path) else None
+
+
+def _where(obj: griffe.Object | griffe.Alias, head_root: Path) -> tuple[str | None, int | None]:
+    """The name's place in the head tree; none for an object that only the base has."""
+    path = _relative(obj, head_root)
+    if path is None:
         return None, None
-    return path.resolve().relative_to(head_root.resolve()).as_posix(), obj.lineno
+    return path, obj.alias_lineno if isinstance(obj, griffe.Alias) else obj.lineno
 
 
 def _describe(breakage: griffe.Breakage) -> str:
     details = f" ({breakage.details})" if breakage.details else ""
     return f"{breakage.obj.path}: {breakage.kind.value}{details}"
+
+
+def _turned_private(
+    old: griffe.Module, new: griffe.Module
+) -> Iterator[griffe.Object | griffe.Alias]:
+    """Names `old` has public and `new` keeps private, the outermost of each (griffe reports
+    only removals)."""
+    before, after = (
+        {member.path[len(top.path) + 1 :] for member in _public(top)} for top in (old, new)
+    )
+    gone = before - after
+    for name in sorted(gone):
+        if name.rpartition(".")[0] in gone:
+            continue
+        try:
+            yield new[name]
+        except KeyError:
+            continue  # removed, which griffe reports
+
+
+def _breaks(
+    old: griffe.Module, new: griffe.Module
+) -> Iterator[tuple[griffe.Object | griffe.Alias, str]]:
+    """Each break as (the head object, its message)."""
+    for breakage in griffe.find_breaking_changes(old, new):
+        yield breakage.obj, _describe(breakage)
+    for obj in _turned_private(old, new):
+        yield obj, f"{obj.path}: Public object became private"
 
 
 def _dotted(path: str) -> tuple[str, str] | None:
@@ -89,8 +128,8 @@ def _modules(top: griffe.Module) -> Iterator[griffe.Module]:
             yield from _modules(member)
 
 
-def _relative(obj: griffe.Object, root: Path) -> str | None:
-    path = obj.filepath if isinstance(obj.filepath, Path) else None
+def _relative(obj: griffe.Object | griffe.Alias, root: Path) -> str | None:
+    path = _file(obj)
     if path is None or not path.resolve().is_relative_to(root.resolve()):
         return None
     return path.resolve().relative_to(root.resolve()).as_posix()
@@ -103,9 +142,9 @@ class _Moved:
     old: griffe.Module
     new: griffe.Module
 
-    def contains(self, obj: griffe.Object) -> bool:
-        """Whether `obj` is defined in the moved file (on either side)."""
-        return obj.filepath in (self.old.filepath, self.new.filepath)
+    def contains(self, obj: griffe.Object | griffe.Alias) -> bool:
+        """Whether `obj`'s name is bound in the moved file (on either side)."""
+        return _file(obj) in (self.old.filepath, self.new.filepath)
 
     def before(self) -> dict[str, bool]:
         """The old file's objects by their new path, with their doc state."""
@@ -156,16 +195,13 @@ def check(
             out.append(Finding(module.name, "break", f"package {package} was removed"))
             continue
         before = {obj_path: documented for obj_path, _, documented in _objects(old)} if old else {}
-        if old:
-            for breakage in griffe.find_breaking_changes(old, new):
-                path, line = _where(breakage.obj, head_root)
-                out.append(Finding(module.name, "break", _describe(breakage), path, line))
+        breaks = list(_breaks(old, new)) if old else []
         for moved in _moved(new, base_root, head_root, renames or {}):
             before.update(moved.before())
-            for breakage in griffe.find_breaking_changes(moved.old, moved.new):
-                if moved.contains(breakage.obj):
-                    path, line = _where(breakage.obj, head_root)
-                    out.append(Finding(module.name, "break", _describe(breakage), path, line))
+            breaks += [pair for pair in _breaks(moved.old, moved.new) if moved.contains(pair[0])]
+        for obj, message in breaks:
+            path, line = _where(obj, head_root)
+            out.append(Finding(module.name, "break", message, path, line))
         for obj_path, obj, documented in _objects(new):
             if documented:
                 continue
