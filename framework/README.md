@@ -44,6 +44,16 @@ roams Pokke village; menus, dialogue, prompt zones and loads pause it.
 the ported Brute Tigrex and Zinogre, and a small Zinogre that follows the hunter around the
 village (`village_follower.lua`, on the village NPC calls `mhfu.npc_*`).
 
+## Modules
+
+The plugin carries three modules, each with its own README:
+
+| Module | |
+|---|---|
+| [monster-ai](modules/monster-ai/README.md) | the big-monster runtime: brain rules, move player, fatigue, charge, monster events, AI scripts from the stick |
+| [village-npc](modules/village-npc/README.md) | village NPCs of our own, from Lua |
+| [port-runtime](modules/port-runtime/README.md) | `mhfu_port.lua`, the Lua runtime for ported monsters |
+
 ## Memory stick
 
 ```
