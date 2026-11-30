@@ -45,6 +45,31 @@ from mhfu_ai_script.opcodes import (
     slot,
 )
 
+__all__ = [
+    "SCAN_LIMIT",
+    "SENTINEL",
+    "VARIANTS",
+    "BadScript",
+    "Header",
+    "Insn",
+    "Listing",
+    "Problem",
+    "Reader",
+    "Routine",
+    "Scan",
+    "Scripts",
+    "Source",
+    "Stats",
+    "decode",
+    "disassemble",
+    "fetch",
+    "length",
+    "markers",
+    "merge",
+    "op_at",
+    "sweep",
+]
+
 Reader = Callable[[int], int]
 """The byte at an address."""
 

@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from mhfu_ai_script import ir
 from mhfu_ai_script.opcodes import BLOCKS, END_KINDS, Flow, Opcode, operands, slot
 
+__all__ = ["Line", "entry_text", "ranges", "render", "render_nodes"]
+
 _INDENT = "  "
 _ROW = 16
 """Bytes per row of data."""

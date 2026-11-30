@@ -39,6 +39,39 @@ from mhfu_ai_script.opcodes import (
     slot,
 )
 
+__all__ = [
+    "EditError",
+    "add",
+    "add_arm",
+    "add_deep",
+    "build",
+    "clone",
+    "copy",
+    "copy_arm",
+    "delete_arm",
+    "everything",
+    "fork_table",
+    "ids_by_offset",
+    "if_",
+    "insert",
+    "insert_arm",
+    "insn",
+    "modify",
+    "move",
+    "put",
+    "put_in",
+    "random",
+    "remove",
+    "reorder_arms",
+    "repeat",
+    "replace",
+    "resolve",
+    "set_slot",
+    "switch",
+    "taken",
+    "unwrap",
+]
+
 _RANDOM_TOTAL = 32
 _RANDOM_BRANCHES = 13
 _T = TypeVar("_T", bound=ir.Item)

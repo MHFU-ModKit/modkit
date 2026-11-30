@@ -26,6 +26,31 @@ from typing import Any
 
 from mhfu_ai_script.opcodes import Opcode, Ref, derived_count, operands, slot
 
+__all__ = [
+    "MAX_LIST",
+    "Arm",
+    "Blob",
+    "Block",
+    "Data",
+    "Entry",
+    "External",
+    "Header",
+    "Index",
+    "Insn",
+    "Item",
+    "Located",
+    "Node",
+    "Program",
+    "Routine",
+    "Sym",
+    "Table",
+    "Value",
+    "labels",
+    "refs",
+    "walk",
+    "walk_tree",
+]
+
 _NEW = re.compile(r"n(\d+)")
 MAX_LIST = 256
 """Entries a header list holds: its index operand is a byte."""

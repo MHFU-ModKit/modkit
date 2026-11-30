@@ -15,6 +15,30 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import cache
 
+__all__ = [
+    "BLOCKS",
+    "BY_NAME",
+    "CLOSE",
+    "COUNT",
+    "COUNTED",
+    "END_KINDS",
+    "FIRST_DEEP",
+    "LISTS",
+    "NUMBERED",
+    "OPCODES",
+    "SLOTS",
+    "Flow",
+    "Opcode",
+    "Operand",
+    "Ref",
+    "Shape",
+    "Slot",
+    "derived_count",
+    "marker_sub",
+    "operands",
+    "slot",
+]
+
 
 class Shape(Enum):
     """How the byte after an opcode, its sub-code, structures the stream. 0 always opens a

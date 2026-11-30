@@ -31,7 +31,7 @@ from mhfu_ai_script.disasm import SENTINEL, Reader
 from mhfu_ai_script.lift import LiftError, routine
 from mhfu_ai_script.opcodes import END_KINDS, OPCODES, Flow, Shape, slot
 
-__all__ = ["check", "decoded", "finding_at", "node_of"]
+__all__ = ["check", "decoded", "finding_at", "is_terminal", "node_of"]
 
 _TOTAL = 32
 """What a random's weights add up to."""

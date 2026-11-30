@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from mhfu_ai_script import ir
 from mhfu_ai_script.opcodes import CLOSE, COUNT, COUNTED, derived_count, marker_sub, operands
 
+__all__ = ["AssembleError", "Image", "assemble"]
+
 _ALIGN = 8
 
 
