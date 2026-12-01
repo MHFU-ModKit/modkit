@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "ppsspp-debug"
-version = "0.1.0"
+version = "0.2.0"
 description = "A typed client for PPSSPP's WebSocket debugger, blocking and asyncio."
 readme = "README.md"
 requires-python = ">=3.11"
