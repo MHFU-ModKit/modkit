@@ -3,7 +3,8 @@
 from pathlib import Path
 
 import pytest
-from mhfu_sim import sandbox
+from mhfu_sim import files, sandbox
+from mhfu_sim.world import World
 
 TEXT = 'libs = ["_G", "table"]\nremoved = ["load", "rawget"]\n'
 
@@ -30,3 +31,29 @@ def test_parse_keeps_the_order(tmp_path: Path) -> None:
 def test_parse_rejects(text: str, error: str) -> None:
     with pytest.raises(ValueError, match=error):
         sandbox.parse(text)
+
+
+def lua_type(world: World, expression: str) -> str:
+    return str(world.lua.eval(f"type({expression})"))
+
+
+def test_the_world_has_the_hosts_sandbox(world: World) -> None:
+    box = sandbox.load(files.sandbox())
+    assert box.closed == ("coroutine", "io", "os", "utf8", "debug")
+    for name in (*box.closed, *box.removed, "python"):
+        assert lua_type(world, name) == "nil", name
+        assert lua_type(world, f"package.loaded['{name}']") == "nil", name
+    for name in box.libs:
+        assert lua_type(world, name) == "table", name
+    for field in ("loadlib", "searchpath", "path", "cpath"):
+        assert lua_type(world, f"package.{field}") == "nil"
+    assert lua_type(world, "require") == "function"
+    assert world.lua.eval("#package.searchers") == 2
+
+
+def test_the_mhfu_table(world: World) -> None:
+    assert world.lua.eval("mhfu.api_version") >= 11
+    assert world.lua.eval("mhfu.MON_TIGREX") == 0x4B
+    assert world.lua.eval("mhfu.addr.ENTITY.HP") == 0x2E4
+    assert lua_type(world, "mhfu.world") == "table"  # the prelude ran
+    assert world.log == []
