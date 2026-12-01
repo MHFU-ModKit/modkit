@@ -10,6 +10,12 @@ repos:
     hooks:
       - id: check-added-large-files
         args: [--maxkb=512, --enforce-all]
+        exclude: ^uv\.lock$
+      # the lock is generated text that grows with every dependency: a bound of its own
+      - id: check-added-large-files
+        name: check for added large files (uv.lock)
+        args: [--maxkb=2048, --enforce-all]
+        files: ^uv\.lock$
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
