@@ -179,6 +179,15 @@
         ]
       }
     },
+    "packages/mhfu-sim": {
+      "component": "mhfu-sim",
+      "release-type": "python",
+      "x-modkit": {
+        "api": [
+          "python"
+        ]
+      }
+    },
     "apps/studio": {
       "component": "studio",
       "release-type": "python",
