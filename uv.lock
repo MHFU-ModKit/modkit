@@ -1119,7 +1119,7 @@ requires-dist = [
 
 [[package]]
 name = "mhfu-studio"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "apps/studio" }
 dependencies = [
     { name = "mhfu" },
