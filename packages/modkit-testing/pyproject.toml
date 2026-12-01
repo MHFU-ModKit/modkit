@@ -3,12 +3,12 @@
 [project]
 name = "modkit-testing"
 version = "0.1.0"
-description = "Pytest fixtures shared by the modkit packages: paths to extracted game data."
+description = "Pytest fixtures shared by the modkit packages: game data paths, hypothesis profiles."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["pytest>=8", "mhfu"]
+dependencies = ["pytest>=8", "mhfu", "hypothesis>=6.100"]
 classifiers = ["Private :: Do Not Upload"]
 
 [project.entry-points.pytest11]

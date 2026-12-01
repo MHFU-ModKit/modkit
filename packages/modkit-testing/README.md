@@ -22,13 +22,16 @@ def test_tigrex(mhfu_data):  # skips unless MHFU_DATA is set
 Each variable names the `data_files` directory `mhp-formats extract` writes. Both fixtures are
 session-scoped; an unset variable skips the test, one that names no directory fails it.
 
+It registers three hypothesis profiles and loads the one `HYPOTHESIS_PROFILE` names, `dev` by
+default: `ci` (50 examples, no example database), `dev` (100) and `deep` (2000, no deadline).
+
 `modkit_testing.mips` encodes MIPS instructions for test code (`lui`, `lw`, `jal`, `beq`, ...,
 with `hi`/`lo` for address halves), so a test can build the code it analyses.
 
 ## Status
 
-The two game-data fixtures and the MIPS encoders; the packages' own fixtures live in their
-`conftest.py`.
+The two game-data fixtures, the hypothesis profiles and the MIPS encoders; the packages' own
+fixtures live in their `conftest.py`.
 
 ## Licence
 

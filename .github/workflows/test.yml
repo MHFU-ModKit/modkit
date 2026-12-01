@@ -48,6 +48,7 @@ jobs:
         env:
           UNITS: ${{ steps.affected.outputs.units }}
           COV: ${{ matrix.python == '3.11' && '--cov' || '' }}
+          HYPOTHESIS_PROFILE: ci
         run: |
           # shellcheck disable=SC2046,SC2086
           uv run modkit-ci test $(jq -r 'join(" ")' <<<"$UNITS") $COV --no-qt

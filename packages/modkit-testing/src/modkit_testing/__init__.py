@@ -6,6 +6,21 @@ import os
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
+
+PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
+DEFAULT_PROFILE = "dev"
+
+# ci: few examples and no database; dev: local runs; deep: before a release
+settings.register_profile("ci", max_examples=50, deadline=500, database=None)
+settings.register_profile("dev", max_examples=100, deadline=500)
+settings.register_profile("deep", max_examples=2000, deadline=None)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Loads the profile HYPOTHESIS_PROFILE names, unless `--hypothesis-profile` gave one."""
+    if config.getoption("hypothesis_profile", None) is None:
+        settings.load_profile(os.environ.get(PROFILE_VARIABLE, DEFAULT_PROFILE))
 
 
 def _game_data(var: str) -> Path:
