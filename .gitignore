@@ -22,3 +22,6 @@ workspace/
 .DS_Store
 .idea/
 .vscode/
+
+# mutmut working copies (modkit-ci mutate)
+mutants/
