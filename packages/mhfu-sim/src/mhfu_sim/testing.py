@@ -19,6 +19,7 @@ mhfu.CTRL_UP = 0x0010 -- PSP_CTRL_UP
 """
 
 MODULE_DECLARATION = """---Plays a move.
+---@param entity integer
 function mhfu.em_play(entity) end
 
 ---Rows at once.
