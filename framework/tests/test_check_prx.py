@@ -1,18 +1,15 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import importlib.util
 import struct
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from modkit_testing import scripts
 
 TOOL = Path(__file__).parents[1] / "tools" / "check_prx.py"
-_spec = importlib.util.spec_from_file_location("check_prx", TOOL)
-assert _spec and _spec.loader
-tool = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(tool)
+tool = scripts.load(TOOL)
 
 START, INFO = tool.NID_MODULE_START, tool.NID_MODULE_INFO
 BASE = 0x1000
