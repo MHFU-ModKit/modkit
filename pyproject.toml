@@ -19,6 +19,7 @@ dev = [
     "pylint>=4.1",
     "clang-tidy>=23.1",
     "import-linter>=2.17",
+    "mutmut>=3",
 ]
 # the studio's Qt tests; CI leaves it out (no display, no Qt system libraries there)
 qt = ["pytest-qt>=4.5"]
@@ -39,6 +40,7 @@ mhfu-studio = { workspace = true }
 mhfu-ai-script = { workspace = true }
 mhfu-live = { workspace = true }
 mhfu-map-edit = { workspace = true }
+mhfu-sim = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -115,7 +117,8 @@ ignore_missing_imports = true
 [tool.importlinter]
 root_packages = [
     "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
-    "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender", "modkit_ci", "modkit_testing",
+    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender", "modkit_ci",
+    "modkit_testing",
 ]
 exclude_type_checking_imports = true
 
@@ -124,7 +127,7 @@ name = "modules import only lower layers"
 type = "layers"
 layers = [
     "mhfu_studio | mhfu_hud | mhfu_blender",
-    "mhfu_live | mhfu_port | mhfu_map_edit",
+    "mhfu_live | mhfu_port | mhfu_map_edit | mhfu_sim",
     "mhfu_ai_script",
     "mhfu",
     "ppsspp_debug | mhp_formats",
@@ -133,7 +136,9 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "MIT code never imports GPL code"
 type = "forbidden"
-source_modules = ["ppsspp_debug", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_hud", "modkit_testing"]
+source_modules = [
+    "ppsspp_debug", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_sim", "mhfu_hud", "modkit_testing",
+]
 forbidden_modules = ["mhp_formats", "mhfu_port", "mhfu_map_edit", "mhfu_studio", "mhfu_blender"]
 
 [[tool.importlinter.contracts]]
@@ -141,7 +146,7 @@ name = "shipped code never imports repo tooling"
 type = "forbidden"
 source_modules = [
     "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
-    "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender",
+    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender",
 ]
 forbidden_modules = ["modkit_ci", "modkit_testing"]
 
@@ -150,5 +155,5 @@ name = "no import cycles inside a module"
 type = "acyclic_siblings"
 ancestors = [
     "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
-    "mhfu_map_edit", "mhfu_studio", "mhfu_hud", "mhfu_blender",
+    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender",
 ]

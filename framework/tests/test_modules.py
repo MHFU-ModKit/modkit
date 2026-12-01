@@ -2,20 +2,15 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """tools/modules.py: the module table and the link-group name check."""
 
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 from modkit_ci import registry
 from modkit_ci.registry import CONFIG, MANIFEST, Registry
+from modkit_testing import scripts
 
-_spec = importlib.util.spec_from_file_location(
-    "modules", Path(__file__).parents[1] / "tools" / "modules.py"
-)
-assert _spec and _spec.loader
-tool = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(tool)
+tool = scripts.load(Path(__file__).parents[1] / "tools" / "modules.py")
 
 # registry order, not name order; one module outside the family
 PACKAGES = {

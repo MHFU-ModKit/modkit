@@ -12,7 +12,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from modkit_ci import api_lua, docs, lua_tool, luals, registry
+from mhfu_sim.declarations import parse
+from modkit_ci import api_lua, docs, luals, registry
 from modkit_ci.api_lua import Func, LuaApi
 
 EXTERNAL = re.compile(r"""<(?:script|link)\b[^>]*\b(?:src|href)=["'](?:https?:)?//[^"']+""")
@@ -167,7 +168,7 @@ def _fake_model(root: Path, dirs: list[str]) -> LuaApi:
         Func(f"mhfu.{name}", (), (), "d", (), path.relative_to(root).as_posix(), 1)
         for directory in dirs
         for path in sorted((root / directory).glob("*.d.lua"))
-        for name in lua_tool.load().parse(path.read_text(encoding="utf-8")).funcs
+        for name in parse(path.read_text(encoding="utf-8")).funcs
     ]
     return LuaApi(tuple(funcs), (), ())
 

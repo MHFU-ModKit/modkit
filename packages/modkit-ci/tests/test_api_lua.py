@@ -11,15 +11,14 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from modkit_ci import api_lua, lua_tool, luals, registry
+from mhfu_sim.declarations import block_fences, examples, parse
+from modkit_ci import api_lua, luals, registry
 from modkit_ci.api_lua import Alias, Class, Const, Field, Func, LuaApi, Param
 
 FIXTURE = Path(__file__).parent / "fixtures" / "lua"
 FAMILY = Path(__file__).parent / "fixtures" / "family"
 REPO = Path(__file__).resolve().parents[3]
 DIRS = ["meta", "lib"]
-
-lua_api = lua_tool.load()
 
 
 def _fixture_api(dirs: list[str] = DIRS) -> LuaApi:
@@ -63,7 +62,7 @@ def test_example_split_from_desc() -> None:
 def test_example_blank_lines_and_two_fences() -> None:
     block = ["---Does it.", "---```lua", "---local a = 1", "---", "---use(a)", "---```"]
     block += ["---```lua", "---b()", "---```", "---@return true"]
-    assert tuple(lua_api.block_fences(block)) == ("local a = 1\n\nuse(a)", "b()")
+    assert tuple(block_fences(block)) == ("local a = 1\n\nuse(a)", "b()")
 
 
 def test_type_block_is_prose_not_example() -> None:
@@ -74,7 +73,7 @@ def test_type_block_is_prose_not_example() -> None:
 @pytest.mark.parametrize("block", [["---```lua", "---x"], ["---```"]])
 def test_unbalanced_fence_raises(block: list[str]) -> None:
     with pytest.raises(ValueError, match="fence|closed"):
-        lua_api.block_fences(block)
+        block_fences(block)
 
 
 def test_examples_come_from_source(tmp_path: Path) -> None:
@@ -426,7 +425,7 @@ def _fake_load(root: Path, dirs: Sequence[str]) -> LuaApi:
         for path in sorted((root / directory).glob("*.d.lua")):
             text = path.read_text(encoding="utf-8")
             rel = path.relative_to(root).as_posix()
-            parsed, found = lua_api.parse(text), lua_api.examples(text)
+            parsed, found = parse(text), examples(text)
             for name in parsed.funcs:
                 args = re.search(rf"function mhfu\.{name}\((.*)\) end", text)
                 params = tuple(
@@ -563,7 +562,7 @@ def test_real_doc_matches_fixture() -> None:
 def test_real_load_covers_registration_parser() -> None:
     _need_luals()
     text = (REPO / "framework/lua/meta/mhfu.d.lua").read_text(encoding="utf-8")
-    parsed = lua_api.parse(text)
+    parsed = parse(text)
     api = api_lua.load(REPO, ["framework/lua/meta", "framework/lua/lib"])
     funcs = {func.name for func in api.funcs}
     consts = {const.name for const in api.consts}
@@ -581,7 +580,7 @@ def test_real_check_against_itself() -> None:
 def test_real_examples_match_lua_api() -> None:
     _need_luals()
     text = (REPO / "framework/lua/meta/mhfu.d.lua").read_text(encoding="utf-8")
-    want = {f"mhfu.{name}": len(found) for name, found in lua_api.examples(text).items()}
+    want = {f"mhfu.{name}": len(found) for name, found in examples(text).items()}
     api = api_lua.load(REPO, ["framework/lua/meta", "framework/lua/lib"])
     got = {func.name: len(func.examples) for func in api.funcs if func.examples}
     assert {name: count for name, count in got.items() if name.startswith("mhfu.")} == want

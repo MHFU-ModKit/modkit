@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, TypeVar
 
+from mhfu_sim.declarations import block_fences
+
 from modkit_ci import lua_tool, luals, registry
 from modkit_ci.findings import Finding
 from modkit_ci.registry import Module, Registry
@@ -112,7 +114,7 @@ def _examples(root: Path, file: str, line: int, cache: dict[str, list[str]]) -> 
     top = line - 1
     while top > 0 and lines[top - 1].lstrip().startswith("---"):
         top -= 1
-    return tuple(lua_tool.load().block_fences(lines[top : line - 1]))
+    return tuple(block_fences(lines[top : line - 1]))
 
 
 def _param(arg: Mapping[str, Any]) -> Param:

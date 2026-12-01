@@ -78,6 +78,7 @@ def test_real_repo_loads() -> None:
         "mhp-formats",
         "ppsspp-debug",
         "mhfu-map-edit",
+        "mhfu-sim",
         "studio",
         "hud",
         "blender",
