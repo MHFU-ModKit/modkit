@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "mhfu-blender"
-version = "0.1.0"
+version = "0.1.1"
 description = "Blender extension: import MHFU monster PACs, edit them, export them and push them into the running game."
 readme = "README.md"
 requires-python = ">=3.11"
