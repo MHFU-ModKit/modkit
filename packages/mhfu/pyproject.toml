@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "mhfu"
-version = "0.1.0"
+version = "0.2.0"
 description = "Monster Hunter Freedom Unite (PSP) addresses, game structs and overlay analysis."
 readme = "README.md"
 requires-python = ">=3.11"
