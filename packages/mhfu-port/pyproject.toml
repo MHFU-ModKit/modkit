@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "mhfu-port"
-version = "0.1.0"
+version = "0.2.0"
 description = "Port Monster Hunter Portable 3rd monsters into Monster Hunter Freedom Unite."
 readme = "README.md"
 requires-python = ">=3.11"
