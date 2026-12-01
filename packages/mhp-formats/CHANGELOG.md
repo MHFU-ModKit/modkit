@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/MHFU-ModKit/modkit/compare/mhp-formats-v0.2.0...mhp-formats-v0.3.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **mhp-formats:** mhp_formats.pmo.Vec3 and mhp_formats.skeleton.Vec3 -> mhp_formats.Vec3.
+* **mhp-formats:** names left out of a submodule's __all__ are private; modkit-ci api lists them.
+
+### Documentation
+
+* **mhp-formats:** README at the module template ([946d356](https://github.com/MHFU-ModKit/modkit/commit/946d35640c14821ad2292ff330c6a3614dfa27e6))
+
+
+### Code Refactoring
+
+* **mhp-formats:** each submodule declares __all__ ([a208965](https://github.com/MHFU-ModKit/modkit/commit/a2089654c84a5e43d578666e8af84b24819af4c0))
+* **mhp-formats:** pmo and skeleton no longer export Vec3 ([14446f7](https://github.com/MHFU-ModKit/modkit/commit/14446f74bbb3648d2a20ddb32d165b1981e4c0de))
+
 ## [0.2.0](https://github.com/MHFU-ModKit/modkit/compare/mhp-formats-v0.1.0...mhp-formats-v0.2.0) (2026-11-29)
 
 
