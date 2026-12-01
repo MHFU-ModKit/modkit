@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 [project]
 name = "mhfu-ai-script"
-version = "0.1.0"
+version = "0.2.0"
 description = "MHFU's big-monster AI scripts offline: lift, edit, check and assemble them."
 readme = "README.md"
 requires-python = ">=3.11"
