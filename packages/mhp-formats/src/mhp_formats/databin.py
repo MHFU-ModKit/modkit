@@ -132,7 +132,8 @@ def _blocks(size: int) -> int:
 
 
 def _in_last_block(size: int, blocks: int) -> bool:
-    return (blocks - 1) * BLOCK < size <= blocks * BLOCK
+    """A size of 0 is none: an empty file's record would read like the table's zero fill."""
+    return size > 0 and (blocks - 1) * BLOCK < size <= blocks * BLOCK
 
 
 def _words(toc: bytes) -> list[int]:
