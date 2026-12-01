@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+name: Mutate
+
+# On demand only: mutmut over the synthetic tests of each unit with [tool.mutmut]
+on:
+  workflow_dispatch:
+    inputs:
+      units:
+        description: "Units, space separated (empty: every unit with a mutmut table)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  units:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      units: ${{ steps.pick.outputs.units }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - id: pick
+        env:
+          REQUESTED: ${{ inputs.units }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            units=$(jq -cn --arg names "$REQUESTED" '$names | split(" ") | map(select(. != ""))')
+          else
+            units=$(uv run modkit-ci mutate --list)
+          fi
+          echo "units=$units" >> "$GITHUB_OUTPUT"
+
+  mutate:
+    name: mutate (${{ matrix.unit }})
+    needs: units
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        unit: ${{ fromJSON(needs.units.outputs.units) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          sync-args: --no-group qt
+      - name: mutate
+        env:
+          HYPOTHESIS_PROFILE: ci
+          UNIT: ${{ matrix.unit }}
+        run: uv run modkit-ci mutate "$UNIT" --max-children 4 --out build/mutants
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: survivors-${{ matrix.unit }}
+          path: build/mutants/survivors-${{ matrix.unit }}.json
+          if-no-files-found: warn
