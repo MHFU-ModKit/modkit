@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/MHFU-ModKit/modkit/compare/framework-v0.1.1...framework-v0.1.2) (2026-12-01)
+
+
+### Features
+
+* **framework:** the PRX logs the module versions it carries ([06a4e78](https://github.com/MHFU-ModKit/modkit/commit/06a4e787ae52a43ed4ee9bd7b31bd69231d5c2ec))
+
 ## [0.1.1](https://github.com/MHFU-ModKit/modkit/compare/framework-v0.1.0...framework-v0.1.1) (2026-11-29)
 
 
