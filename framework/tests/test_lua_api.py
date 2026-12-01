@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from mhfu import addresses
+from mhfu_sim import files, sandbox
 from mhfu_sim.declarations import parse
 from mhfu_sim.testing import DECLARATION, MODULE_DECLARATION
 from modkit_ci import lua_tool
@@ -27,10 +28,27 @@ def test_main_renders_every_file(tmp_path: Path) -> None:
     (tmp_path / "a.d.lua").write_text(MODULE_DECLARATION, encoding="utf-8")
     (tmp_path / "b.d.lua").write_text(DECLARATION, encoding="utf-8")
     decls = [str(tmp_path / "a.d.lua"), str(tmp_path / "b.d.lua")]
-    assert tool.main([*decls, "-o", str(tmp_path)]) == 0
+    assert tool.main([*decls, "--sandbox", str(files.sandbox()), "-o", str(tmp_path)]) == 0
     tables = (tmp_path / "lua_api.gen.inc").read_text(encoding="utf-8")
     assert tables.index('"em_play"') < tables.index('"read_u8"')
     assert "declared as mhfu.EM_MAX = 8" in tables
+    assert "k_sandbox_removed[]" in tables
+
+
+def test_the_sandbox_renders_as_init_cpp_had_it() -> None:
+    """The lists init.cpp held before sandbox.toml, entry for entry."""
+    rendered = tool.render_sandbox(sandbox.load(files.sandbox()))
+    libs = re.findall(r'\{ "(\w+)", (\w+) \},', rendered)
+    assert libs == [
+        ("_G", "luaopen_base"),
+        ("table", "luaopen_table"),
+        ("string", "luaopen_string"),
+        ("math", "luaopen_math"),
+    ]
+    removed = re.findall(r'^    "(\w+)",$', rendered, re.M)
+    assert removed == (
+        "dofile loadfile load loadstring collectgarbage rawget rawset rawequal rawlen".split()
+    )
 
 
 def test_the_family_merges() -> None:

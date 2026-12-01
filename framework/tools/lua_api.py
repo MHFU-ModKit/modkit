@@ -1,18 +1,23 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Render the C side of the Lua API from the framework's declaration files (`*.d.lua`), as
-`mhfu_sim.declarations` reads them, so completion and the registered table cannot disagree.
+`mhfu_sim.declarations` reads them, so completion and the registered table cannot disagree; and
+the mods' sandbox from lua/sandbox.toml, as `mhfu_sim.sandbox` reads it for the simulator.
 
-    python tools/lua_api.py lua/meta/mhfu.d.lua [more.d.lua ...] -o build/gen
+    python tools/lua_api.py lua/meta/mhfu.d.lua [more.d.lua ...] --sandbox lua/sandbox.toml \
+        -o build/gen
 
 writes lua_api.gen.h (the lb_<name> prototypes and MHFU_LUA_API_VERSION) and lua_api.gen.inc
-(the function and constant tables, sorted by name, for the one file that registers them).
+(the function and constant tables, sorted by name, and the sandbox's lists, for the one file
+that registers them).
 """
 
 import argparse
 from pathlib import Path
 
+from mhfu_sim import sandbox
 from mhfu_sim.declarations import Api, merge, parse
+from mhfu_sim.sandbox import Sandbox
 
 
 def render_header(api: Api) -> str:
@@ -55,9 +60,28 @@ def render_tables(api: Api) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_sandbox(box: Sandbox) -> str:
+    """The libraries lua_host opens, in order, and the globals it then removes."""
+    lines = [
+        "/* The mods' sandbox, generated from lua/sandbox.toml by tools/lua_api.py: the standard",
+        " * libraries lua_host opens, in order, then the base library's globals it removes. */",
+        "static const luaL_Reg k_sandbox_libs[] = {",
+        *(f'    {{ "{lib}", luaopen_{"base" if lib == "_G" else lib} }},' for lib in box.libs),
+        "    { 0, 0 },",
+        "};",
+        "",
+        "static const char *const k_sandbox_removed[] = {",
+        *(f'    "{name}",' for name in box.removed),
+        "    0,",
+        "};",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("decls", type=Path, nargs="+", metavar="decl")
+    parser.add_argument("--sandbox", type=Path, required=True, help="lua/sandbox.toml")
     parser.add_argument("-o", "--out", type=Path, required=True, help="output directory")
     args = parser.parse_args(argv)
     apis = []
@@ -69,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     api = merge(apis)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "lua_api.gen.h").write_text(render_header(api), encoding="utf-8")
-    (args.out / "lua_api.gen.inc").write_text(render_tables(api), encoding="utf-8")
+    tables = render_tables(api) + "\n" + render_sandbox(sandbox.load(args.sandbox))
+    (args.out / "lua_api.gen.inc").write_text(tables, encoding="utf-8")
     return 0
 
 
