@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from mhfu_sim.declarations import parse
+
 from modkit_ci import api_lua, api_python, lua_tool, registry
 from modkit_ci.archive import write_zip
 from modkit_ci.lua_md import anchor, render
@@ -186,7 +188,6 @@ def config(site: Site, docs_dir: str, site_dir: str) -> dict[str, Any]:
 
 def _declared(root: Path, module: Module) -> list[str]:
     """Function names the module's `*.d.lua` files register, via the framework's own parser."""
-    parse = lua_tool.load().parse
     files = sorted(
         path for folder in module.lua for path in (root / folder).glob(lua_tool.DECLARATION_GLOB)
     )

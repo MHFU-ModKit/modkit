@@ -7,14 +7,13 @@ import re
 from typing import Any
 
 import pytest
+from mhfu_sim.declarations import FUNC, examples
 from modkit_ci import lua_tool
-
-tool = lua_tool.load()
 
 DECLS = [path.read_text(encoding="utf-8") for path in lua_tool.declarations()]
 SECTION = re.compile(r"^-- .+ \(.+\) -+$")
 EXAMPLES = [
-    (name, code) for decl in DECLS for name, codes in tool.examples(decl).items() for code in codes
+    (name, code) for decl in DECLS for name, codes in examples(decl).items() for code in codes
 ]
 
 # The fake's stubs return 0; these return what the example indexes.
@@ -36,7 +35,7 @@ def sections() -> dict[str, set[str]]:
             if SECTION.match(line):
                 here = line
                 found[here] = set()
-            elif match := tool.FUNC.match(line):
+            elif match := FUNC.match(line):
                 found[here].add(match[1])
     return found
 

@@ -48,7 +48,7 @@ $(GEN)/modules.mk: ../release-please-config.json ../.release-please-manifest.jso
 	uv run python tools/modules.py -o $(GEN)
 
 # the Lua API's registration table and prototypes (lua_api.gen.inc comes with the header)
-$(GEN)/lua_api.gen.h: $(DECLARATIONS) tools/lua_api.py
+$(GEN)/lua_api.gen.h: $(DECLARATIONS) tools/lua_api.py ../packages/mhfu-sim/src/mhfu_sim/declarations.py
 	uv run python tools/lua_api.py $(DECLARATIONS) -o $(GEN)
 
 # the prelude the PRX embeds, annotations blanked so line numbers in its errors still hold

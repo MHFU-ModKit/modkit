@@ -3,41 +3,17 @@
 import re
 from pathlib import Path
 
-import pytest
 from mhfu import addresses
+from mhfu_sim.declarations import parse
+from mhfu_sim.testing import DECLARATION, MODULE_DECLARATION
 from modkit_ci import lua_tool
+from modkit_testing import scripts
 
-tool = lua_tool.load()
-
-DECL = """---@meta
----@class mhfu
-mhfu = {}
-
----The version.
-mhfu.api_version = 3
-
----Reads a byte.
----@param addr integer
----@return integer
-function mhfu.read_u8(addr) end
-
----The up bit.
-mhfu.CTRL_UP = 0x0010 -- PSP_CTRL_UP
-"""
-
-
-def test_parses_functions_and_constants() -> None:
-    api = tool.parse(DECL)
-    assert api.version == 3
-    assert api.funcs == ("read_u8",)
-    assert [(constant.name, constant.value, constant.symbol) for constant in api.consts] == [
-        ("api_version", 3, None),
-        ("CTRL_UP", 0x10, "PSP_CTRL_UP"),
-    ]
+tool = scripts.load(Path(__file__).parents[1] / "tools" / "lua_api.py")
 
 
 def test_renders_prototypes_and_tables() -> None:
-    api = tool.parse(DECL)
+    api = parse(DECLARATION)
     assert "int lb_read_u8(lua_State *L);" in tool.render_header(api)
     assert "#define MHFU_LUA_API_VERSION 3" in tool.render_header(api)
     tables = tool.render_tables(api)
@@ -47,50 +23,9 @@ def test_renders_prototypes_and_tables() -> None:
     assert "static_assert((int32_t)(PSP_CTRL_UP) == (int32_t)(0x0010)" in tables
 
 
-@pytest.mark.parametrize(
-    ("decl", "error"),
-    [
-        (DECL.replace("---Reads a byte.\n", ""), "no doc line"),
-        (DECL + "\n---Again.\nfunction mhfu.read_u8(addr) end\n", "declared twice"),
-    ],
-)
-def test_rejects(decl: str, error: str) -> None:
-    with pytest.raises(ValueError, match=error):
-        tool.parse(decl)
-
-
-MODULE = """---Plays a move.
-function mhfu.em_play(entity) end
-
----Rows at once.
-mhfu.EM_MAX = 8 -- MHFU_EM_MAX
-"""
-VERSIONED = MODULE.replace("EM_MAX = 8 -- MHFU_EM_MAX", "api_version = 4")
-
-
-def test_merge_sorts_by_name() -> None:
-    api = tool.merge([tool.parse(DECL), tool.parse(MODULE)])
-    assert tool.parse(MODULE).version is None
-    assert (api.version, api.funcs) == (3, ("em_play", "read_u8"))
-    assert [constant.name for constant in api.consts] == ["CTRL_UP", "EM_MAX", "api_version"]
-
-
-@pytest.mark.parametrize(
-    ("decls", "error"),
-    [
-        ([DECL, DECL.replace("mhfu.api_version = 3", "mhfu.other = 3")], "read_u8 is declared"),
-        ([DECL, VERSIONED], "api_version is declared"),
-        ([MODULE], "api_version is not declared"),
-    ],
-)
-def test_merge_rejects(decls: list[str], error: str) -> None:
-    with pytest.raises(ValueError, match=error):
-        tool.merge([tool.parse(decl) for decl in decls])
-
-
 def test_main_renders_every_file(tmp_path: Path) -> None:
-    (tmp_path / "a.d.lua").write_text(MODULE, encoding="utf-8")
-    (tmp_path / "b.d.lua").write_text(DECL, encoding="utf-8")
+    (tmp_path / "a.d.lua").write_text(MODULE_DECLARATION, encoding="utf-8")
+    (tmp_path / "b.d.lua").write_text(DECLARATION, encoding="utf-8")
     decls = [str(tmp_path / "a.d.lua"), str(tmp_path / "b.d.lua")]
     assert tool.main([*decls, "-o", str(tmp_path)]) == 0
     tables = (tmp_path / "lua_api.gen.inc").read_text(encoding="utf-8")
@@ -117,40 +52,3 @@ def test_the_name_lists_follow_the_addresses() -> None:
     assert names("mhfu.EmCond") == addresses.EM_COND.names
     assert names("mhfu.EmEffect") == addresses.EM_EFFECT.names
     assert names("mhfu.MonsterEventKind") == addresses.MONSTER_EVENT_KIND.names
-
-
-EXAMPLE = """---Reads a byte.
----
----```lua
----local x = mhfu.read_u8(0)
----
----if x then mhfu.log("x") end
----```
----@param addr integer
-function mhfu.read_u8(addr) end
-"""
-
-
-def test_examples_by_function() -> None:
-    twice = EXAMPLE.replace("---@param", "---```lua\n---mhfu.read_u8(1)\n---```\n---@param")
-    assert tool.examples(EXAMPLE) == {
-        "read_u8": ['local x = mhfu.read_u8(0)\n\nif x then mhfu.log("x") end']
-    }
-    assert [example.strip() for example in tool.examples(twice)["read_u8"]][1] == "mhfu.read_u8(1)"
-    assert tool.examples(DECL) == {}
-
-
-@pytest.mark.parametrize(
-    ("text", "error"),
-    [
-        (EXAMPLE.replace("---```\n", "\n", 1), "not closed"),
-        (EXAMPLE.rsplit("---@param", 1)[0].replace("---```\n", ""), "not closed"),
-        (EXAMPLE.replace("function mhfu.read_u8(addr) end", "mhfu.X = 1"), "not a function"),
-        (EXAMPLE.replace("---@param addr integer\n", "\n"), "not a function"),
-        (EXAMPLE + "---```\n", "without an opening"),
-        (EXAMPLE + "---```lua\n---x\n---```\n", "no function"),
-    ],
-)
-def test_examples_reject(text: str, error: str) -> None:
-    with pytest.raises(ValueError, match=error):
-        tool.examples(text)

@@ -8,7 +8,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["griffelib>=2.4.1", "conventional-pre-commit>=4.5.0"]
+dependencies = ["griffelib>=2.4.1", "conventional-pre-commit>=4.5.0", "mhfu-sim"]
 classifiers = ["Private :: Do Not Upload", "Typing :: Typed"]
 
 [project.scripts]

@@ -1498,12 +1498,14 @@ source = { editable = "packages/modkit-ci" }
 dependencies = [
     { name = "conventional-pre-commit" },
     { name = "griffelib" },
+    { name = "mhfu-sim" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "conventional-pre-commit", specifier = ">=4.5.0" },
     { name = "griffelib", specifier = ">=2.4.1" },
+    { name = "mhfu-sim", editable = "packages/mhfu-sim" },
 ]
 
 [[package]]

@@ -11,6 +11,9 @@ license-files = ["LICENSE"]
 dependencies = []
 classifiers = ["Typing :: Typed"]
 
+[tool.coverage.report]
+fail_under = 90
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"

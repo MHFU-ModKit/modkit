@@ -1,35 +1,21 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The framework family's Lua files (the framework and the modules it carries), and the one
-loader of framework/tools/lua_api.py, a script and not a package."""
+"""The framework family's Lua files: the framework and the modules it carries."""
 
 from __future__ import annotations
 
-import importlib.util
-from functools import cache
 from pathlib import Path
-from types import ModuleType
-from typing import Any, Final
+from typing import Final
+
+from mhfu_sim.declarations import Api, merge, parse
 
 from modkit_ci import registry
 from modkit_ci.registry import Registry
 
-# modkit-ci is never installed away from the checkout, so the script sits at a fixed distance
+# modkit-ci is never installed away from the checkout, so the root sits at a fixed distance
 ROOT: Final = Path(__file__).resolve().parents[4]
-SCRIPT: Final = ROOT / "framework" / "tools" / "lua_api.py"
 FAMILY: Final = "framework"
 DECLARATION_GLOB: Final = "*.d.lua"
-
-
-@cache
-def load() -> ModuleType:
-    """The `lua_api` module: `parse`, `merge`, `examples`, `block_fences`."""
-    spec = importlib.util.spec_from_file_location("lua_api", SCRIPT)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {SCRIPT}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _lua_dirs(reg: Registry | None) -> list[Path]:
@@ -54,9 +40,6 @@ def library_path(reg: Registry | None = None) -> str:
     return ";".join(str(lua_dir / "?.lua") for lua_dir in libraries)
 
 
-def family_api(reg: Registry | None = None) -> Any:
-    """The merged `lua_api.Api` of `declarations()`."""
-    lua_api = load()
-    return lua_api.merge(
-        [lua_api.parse(path.read_text(encoding="utf-8")) for path in declarations(reg)]
-    )
+def family_api(reg: Registry | None = None) -> Api:
+    """The merged `Api` of `declarations()`."""
+    return merge([parse(path.read_text(encoding="utf-8")) for path in declarations(reg)])
