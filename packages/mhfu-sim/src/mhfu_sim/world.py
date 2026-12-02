@@ -291,6 +291,26 @@ class World:
         self._host.flush_held()
         return bool(outcome[0])
 
+    def reload(self, name: str) -> bool:
+        """Re-run a required library's file in place, as the host's hot reload does
+        (scripts.cpp rerun_library): its result replaces the loaded one. False when the library
+        is not required yet, or does not compile or run (with why in the log)."""
+        loaded = self.lua.globals().package.loaded
+        if loaded[name] is None:
+            return False
+        chunk, path = self._find(name)
+        if not callable(chunk):
+            return False
+        outcome = self._call(chunk, name.encode(), path)
+        if not outcome[0]:
+            self._host.write_log(
+                f"[lua_host] run FAILED lib/{name}.lua: {self._message(outcome[1])}"
+            )
+            return False
+        if len(outcome) > 1 and outcome[1] is not None:
+            loaded[name] = outcome[1]
+        return True
+
     def _compile(self, source: bytes, name: str) -> Any:
         """scripts.cpp compile_script: the chunk, or None with the failure logged."""
         chunk_name = ("@" + name).encode()[:NAME_CAP]
