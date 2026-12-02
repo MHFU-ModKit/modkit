@@ -4,7 +4,7 @@
 # renders it into hooks.gen.h (the ids) and hooks.gen.inc (the rows hooks.cpp reads); a site
 # installs a row with mhfu_hook_install(MHFU_HOOK_<NAME>, &target) (mhfu/hooks.h), and the row,
 # not the site, decides how and when its words are written. tests/test_hook_rules.py holds the
-# rules a row must keep.
+# rules a row must keep, tests/test_hook_contracts.py the contract its stub must keep.
 #
 #   [hook.NAME]
 #   site = "KEY"            addresses.toml key, or a struct field (ENTITY.VTABLE): its value,

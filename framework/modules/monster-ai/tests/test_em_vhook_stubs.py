@@ -49,6 +49,11 @@ int cfg_own_enters(void) { return CFG_OWN_ENTERS; }
 int cfg_own_last(void) { return CFG_OWN_LAST; }
 int cfg_ring(void) { return CFG_RING; }
 int cfg_ring_idx(void) { return CFG_RING_IDX; }
+int cfg_want(void) { return CFG_WANT_MAIN; }
+int cfg_patch(void) { return CFG_PATCH_OFF; }
+int cfg_sink(void) { return CFG_SINK; }
+int sub_any(void) { return SUB_ANY; }
+int ret_stub(uint32_t *o) { return emv_build_ret_stub(o); }
 }
 """
 
@@ -59,6 +64,8 @@ class Stubs:
     ) -> None:
         self.lib, self.ai_words, self.act, self.qry = lib, ai_words, act, qry
         self.cfg_size, self.act_frame = lib.cfg_size(), lib.act_frame()
+        out = (ctypes.c_uint32 * 4)()
+        self.return_stub = list(out[: lib.ret_stub(out)])  # the stub the others return by
 
 
 @pytest.fixture(scope="module")
@@ -133,7 +140,7 @@ def _run_ai(stubs: Stubs, mips: Any, step: int | None, request: bool = False) ->
     player = int(addresses.PLAYER_ENTITY) & ~0xFFF
     machine.unicorn.mem_map(player, 0x1000)
     machine.write(STUB, list(out[:word_count]))
-    machine.write(RUN_RET, [asm.jr("ra"), asm.NOP])
+    machine.write(RUN_RET, stubs.return_stub)
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
     machine.write(  # the brain: remember a0, count the calls, clobber the argument registers
         BRAIN,
@@ -233,7 +240,7 @@ def _run_events(stubs: Stubs, mips: Any, muted: int) -> tuple[Any, int]:
     assert not any(instruction.isBranch() for instruction in _ins(words)) and _sp_uses(words) == []
     machine = mips()
     machine.write(STUB, words)
-    machine.write(RUN_RET, [asm.jr("ra"), asm.NOP])
+    machine.write(RUN_RET, stubs.return_stub)
     machine.write(RUN_CFG, [0] * (stubs.cfg_size // 4))
     machine.write(RUN_CFG + stubs.lib.cfg_mute(), [muted])
     machine.set_reg("a0", ENTITY)
@@ -262,10 +269,17 @@ def test_events_stub_runs_any_other(stubs: Stubs, mips: Any) -> None:
 
 
 def _run_act(
-    stubs: Stubs, mips: Any, sub: int, gate: int, table: bool = False, parts: int = 0xFF
+    stubs: Stubs,
+    mips: Any,
+    sub: int,
+    gate: int,
+    table: bool = False,
+    parts: int = 0xFF,
+    budget: tuple[int, int] = (0xFF, 0xFF),
 ) -> tuple[Any, list[int]]:
     """Runs the slot-32 stub on an enter-action (ENTITY, 4, sub, 2) with the reaction entry armed
-    for ENTITY's flinch of `parts`; returns the machine and the (main, sub) the original got."""
+    for ENTITY's flinch of `parts` and BUDGET_VALUE stored for an entered pair `budget`; returns
+    the machine and the (main, sub) the original got."""
     out, overflow = (ctypes.c_uint32 * 1024)(), ctypes.c_int(0)
     word_count = stubs.lib.act(out, RUN_CFG, RUN_ORIG, MOVES, ctypes.byref(overflow))
     machine = mips()
@@ -279,6 +293,8 @@ def _run_act(
     machine.unicorn.mem_write(ENTITY + gate_off, bytes([gate]))
     if table:  # a standing substitution of main 4, any sub, to (1, 3)
         machine.write(RUN_CFG + stubs.lib.cfg_sub(), [0x0301FE10, 0xFFFFFFFF])
+    machine.unicorn.mem_write(RUN_CFG + stubs.lib.cfg_want(), bytes(budget))
+    machine.write(RUN_CFG + stubs.lib.cfg_patch(), [BUDGET | 0x801, BUDGET_VALUE])  # bounded
     got: list[int] = []
     machine.on_address(RUN_ORIG, lambda machine: got.extend([machine.reg("a1"), machine.reg("a2")]))
     for reg, value in (("a0", ENTITY), ("a1", 4), ("a2", sub), ("a3", 2), ("ra", CALLER)):
@@ -302,6 +318,28 @@ def test_act_stub_leaves_the_rest(stubs: Stubs, mips: Any) -> None:
     ):
         machine, got = _run_act(stubs, mips, sub, gate, table)
         assert got == want and machine.read(RUN_CFG + stubs.lib.cfg_react() + 0x10) == [0]
+
+
+BUDGET, BUDGET_VALUE = int(addresses.ENTITY.ACTION_BUDGET), 30
+
+
+@pytest.mark.parametrize(
+    ("sub", "gate", "want", "stored"),
+    [
+        (1, 0, (4, 1), True),
+        (1, 0, (4, "any"), True),
+        (1, 0, (4, 2), False),
+        (1, 1, (0, 2), True),  # the pair entered: the flinch's replacement
+        (1, 1, (4, 1), False),
+    ],
+)
+def test_act_stub_stores_the_budget_for_the_pair_entered(
+    stubs: Stubs, mips: Any, sub: int, gate: int, want: tuple[int, Any], stored: bool
+) -> None:
+    budget = (want[0], stubs.lib.sub_any() if want[1] == "any" else want[1])
+    machine, _ = _run_act(stubs, mips, sub, gate, budget=budget)
+    entity, sink = machine.read(ENTITY + BUDGET)[0], machine.read(RUN_CFG + stubs.lib.cfg_sink())[0]
+    assert (entity == BUDGET_VALUE, sink == BUDGET_VALUE) == (stored, not stored)
 
 
 def test_act_stub_takes_only_its_parts(stubs: Stubs, mips: Any) -> None:
@@ -443,7 +481,7 @@ def test_a_second_own_enter_replaces_the_play(stubs: Stubs, mips: Any) -> None:
 
 # --- the species' query, MONSTER_VTABLE.QUERY, answered for the charge block's monster
 
-QRY_RET = 0x13000  # the ret stub: jr ra
+QRY_RET = 0x13000  # the ret stub
 CHG_AT = 0x70000  # the charge block in the machine
 OWNER = ENTITY + 0x1000
 SAVED = (
@@ -482,7 +520,7 @@ def _run_query(
     assert not overflow.value
     machine = mips()
     machine.write(STUB, list(out[:word_count]))
-    machine.write(QRY_RET, [asm.jr("ra"), asm.NOP])
+    machine.write(QRY_RET, stubs.return_stub)
     machine.write(CHG_AT + int(addresses.CHARGE.ANSWERS), [*answers, *[0] * (8 - len(answers))])
     machine.write(CHG_AT + int(addresses.CHARGE.ENTITY), [owner])
     touched: list[int] = []
