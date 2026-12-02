@@ -1192,13 +1192,20 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.optional-dependencies]
+strategies = [
+    { name = "hypothesis" },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "hypothesis", marker = "extra == 'strategies'", specifier = ">=6.100" },
     { name = "lark", specifier = ">=1.2" },
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "rabbitizer", specifier = ">=1.16" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+provides-extras = ["strategies"]
 
 [[package]]
 name = "mhfu-blender"

@@ -19,6 +19,10 @@ classifiers = ["Typing :: Typed"]
 [project.entry-points."mhfu.commands"]
 script = "mhfu_ai_script.cli"
 
+[project.optional-dependencies]
+# the strategies module: hypothesis strategies that build valid models
+strategies = ["hypothesis>=6.100"]
+
 [tool.coverage.report]
 fail_under = 95
 
