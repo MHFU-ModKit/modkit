@@ -63,13 +63,13 @@ SHARPNESS = { eu = 0x090B4532, type = "u16", doc = "current weapon sharpness uni
 PLAYER_STRUCT = { eu = 0x090BB4C0, type = "bytes", doc = "player character struct (struct PLAYER); holds no stats and nothing useful in the village" }
 
 # --- camera ---
-CAM_VIEW_DIR = { eu = 0x08815D84, type = "fn", doc = "camera view-direction builder; reads the look target, runs in village and quest (freecam hook)" }
-CAM_VIEW_DIR_RESUME = { eu = 0x08815D8C, type = "code", doc = "CAM_VIEW_DIR past its two displaced prologue words; the freecam detour resumes here" }
+CAM_VIEW_DIR = { eu = 0x08815D84, type = "fn", doc = "camera view-direction builder; reads the look target, runs in village and quest" }
+CAM_VIEW_DIR_RESUME = { eu = 0x08815D8C, type = "code", doc = "CAM_VIEW_DIR past its two prologue words, where a detour over them resumes" }
 CAM_ORBIT_UPDATE = { eu = 0x08886B68, type = "fn", doc = "quest orbit-camera builder (struct CAM_ORBIT): eye = pivot + rotation * offset; does not run in the village" }
-CAM_ORBIT_INPUTS = { eu = 0x088878BC, type = "code", doc = "quest orbit-camera builder after pivot and angles are set, before use (freecam hook)" }
-CAM_ORBIT_INPUTS_RESUME = { eu = 0x088878C4, type = "code", doc = "CAM_ORBIT_INPUTS past its two displaced words; the freecam detour resumes here" }
-CAM_EYE_Y_STORE = { eu = 0x088879A0, type = "code", doc = "quest orbit camera's store of the computed eye y (freecam hook)" }
-CAM_EYE_Y_STORE_RESUME = { eu = 0x088879A8, type = "code", doc = "CAM_EYE_Y_STORE past its two displaced words; the freecam detour resumes here" }
+CAM_ORBIT_INPUTS = { eu = 0x088878BC, type = "code", doc = "quest orbit-camera builder after pivot and angles are set, before use" }
+CAM_ORBIT_INPUTS_RESUME = { eu = 0x088878C4, type = "code", doc = "CAM_ORBIT_INPUTS past two words, where a detour over them resumes" }
+CAM_EYE_Y_STORE = { eu = 0x088879A0, type = "code", doc = "quest orbit camera's store of the computed eye y" }
+CAM_EYE_Y_STORE_RESUME = { eu = 0x088879A8, type = "code", doc = "CAM_EYE_Y_STORE past two words, where a detour over them resumes" }
 CAM_LOOK_AT = { eu = 0x09998D60, type = "vec3", doc = "camera look-at: x/z equal the player's world x/z, y about 170 above the player" }
 CAM_OFFSET = { eu = 0x09998E10, type = "vec3", doc = "camera view vector (look-at minus eye); all zero in the village, a quest-vs-village check" }
 CAM_EYE = { eu = 0x09998EC0, type = "vec3", doc = "quest orbit-camera eye (orbit struct +0x40); the village never writes it" }

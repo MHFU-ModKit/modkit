@@ -8,7 +8,6 @@
 #include "mhfu/log.h"
 #include "mhfu/world.h"        /* ms0 gate, screen state, area index */
 #include "mhfu/mips.h"
-#include "mhfu/hooks.h"        /* mhfu_hook_word */
 #include "internal.h"
 #include "addresses.gen.h"
 
@@ -140,6 +139,7 @@ extern "C" void mhfu_vol_install(void)
     if (g_vol_installed) return;
     if (!mhfu_xram_mode) mhfu_xram_init();
     if (mhfu_xram_mode != XRAM_VOLATILE) return;
+    /* direct until checked on a real PSP; rows volatile_lock and volatile_unlock (hooks.toml) */
     mhfu_hook_word(MHFU_VOLATILE_LOCK   + 4, MIPS_NOP, k_owner);
     mhfu_hook_word(MHFU_VOLATILE_LOCK,       mips_j((uint32_t)(uintptr_t)&mhfu_vol_lock),   k_owner);
     mhfu_hook_word(MHFU_VOLATILE_UNLOCK + 4, MIPS_NOP, k_owner);

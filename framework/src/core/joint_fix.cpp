@@ -53,6 +53,7 @@ extern "C" int mhfu_joint_fix_emit(uint32_t *out, int cap, uint32_t skel_word)
 #include "mhfu/hooks.h"
 #include "mhfu/log.h"
 #include "mhfu/memory.h"
+#include "hooks.gen.h"
 
 static uint32_t g_stub[STUB_INSNS] __attribute__((aligned(64)));
 static volatile uint32_t g_skel;   /* the stub loads it on every call */
@@ -73,10 +74,8 @@ extern "C" void mhfu_joint_fix_init(void)
     for (int index = word_count; index < STUB_INSNS; index++) g_stub[index] = MIPS_NOP;
     mhfu_hook_flush_caches();
 
-    /* EBOOT code: queued for the JIT-cold title/menu window */
-    mhfu_hook_rc_t status = mhfu_hook_word_when_quiet(
-        MHFU_JOINT_BUILDER_HOOK, mips_move(MIPS_REG_S2, MIPS_REG_A2),
-        mips_j((uint32_t)(uintptr_t)g_stub), OWNER);
+    const mhfu_hook_target_t target = {.owner = OWNER, .stub = (uint32_t)(uintptr_t)g_stub};
+    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_JOINT_FIX, &target);
     mhfu_log("[joint] fix %s @0x%08X -> stub 0x%08X (rc=%d)",
              status == MHFU_HOOK_OK ? "queued" : "FAILED", MHFU_JOINT_BUILDER_HOOK,
              (unsigned)(uintptr_t)g_stub, (int)status);

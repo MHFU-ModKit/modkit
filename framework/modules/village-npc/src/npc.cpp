@@ -20,6 +20,7 @@
 #include "mhfu/log.h"
 #include "mhfu/memory.h"
 #include "addresses.gen.h"
+#include "hooks.gen.h"
 #include "internal.h"
 #include "npc_logic.h"
 #include "xram.h"
@@ -306,7 +307,7 @@ static int hooks_init(void)
 {
     static int s_done;
     if (s_done) return 0;
-    const uint32_t slot = MHFU_NPC_VTABLE + MHFU_OBJ_VTABLE_BRAIN;
+    const uint32_t slot = mhfu_hook_address(MHFU_HOOK_NPC_BRAIN, 0);
     if (rd32(slot) != MHFU_NPC_BRAIN) {
         mhfu_log("[%s] NPC_VTABLE's brain is 0x%08X, not NPC_BRAIN - refusing", OWNER,
                  (unsigned)rd32(slot));
@@ -322,7 +323,8 @@ static int hooks_init(void)
         mhfu_log("[%s] no room for the brain wrapper", OWNER);
         return -1;
     }
-    mhfu_hook_rc_t status = mhfu_hook_vtable(slot, wrapper, OWNER);
+    const mhfu_hook_target_t target = {.owner = OWNER, .stub = wrapper};
+    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_NPC_BRAIN, &target);
     if (status != MHFU_HOOK_OK) {
         mhfu_log("[%s] brain swap rc=%d", OWNER, (int)status);
         return -1;

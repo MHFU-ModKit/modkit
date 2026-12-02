@@ -1,19 +1,61 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Hook arbitration (hooks.cpp) on the host: owners, the when-quiet queue, detours."""
+"""Hook arbitration (hooks.cpp) on the host, over a table of its own: owners, the when-quiet
+queue, detours written at once, and targets that do not fit their row."""
 
 import ctypes
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
+from mhfu import addresses
 from modkit_testing import mips as asm
+from modkit_testing import scripts
 
-OK, CONFLICT, NOSPACE, BADARG = 0, -1, -2, -3
-PRE = ctypes.c_void_p(0x4000)  # any non-null helper; the host build never calls it
-X, Y, D, S = 0x100, 0x200, 0x300, 0x400
+tool = scripts.load(Path(__file__).parents[1] / "tools" / "hooks.py")
+
+OK, CONFLICT, BADARG = 0, -1, -3
+PRE = 0x4000  # any non-null helper; the host build never calls it
+X, Y, D, S, B, SLOT, CALLEE = 0x100, 0x200, 0x300, 0x400, 0x500, 0x8, 0x1000
 SW_RA = 0xAFBF001C  # sw ra, 0x1c(sp)
 ADDIU_SP = 0x27BDFFE0  # addiu sp, sp, -0x20
+DEFINES = {"X": X, "W": X - 4, "Y": Y, "D": D, "S": S, "CALLEE": CALLEE, "SLOT": SLOT, "NONE": 0}
+
+
+def _row(site: str, kind: str, when: str, **fields: Any) -> dict[str, Any]:
+    code = "data" if kind == "vtable" else "eboot"
+    row = {"site": site, "kind": kind, "when": when, "code": code, "thread": "game"}
+    return {**row, "stub": "function", "args": 0, "module": "framework", **fields}
+
+
+DETOUR = {"stub": "wrap.pre_detour", "displaced": [ADDIU_SP, SW_RA]}
+TABLE = tool.parse(
+    {
+        "hook": {
+            "word_quiet": _row("TEST_X", "word", "quiet", displaced=[1]),
+            "word_now": _row("TEST_Y", "word", "now", displaced=[2]),
+            "over_x": _row("TEST_W", "detour", "now", **DETOUR),
+            "vtable_x": _row("TEST_X", "vtable", "now", slot="TEST.NONE"),
+            "vtable_y": _row("TEST_Y", "vtable", "now", slot="TEST.NONE"),
+            "field": _row("TEST.BASE", "vtable", "now", slot="TEST.SLOT"),
+            "detour_quiet": _row("TEST_D", "detour", "quiet", **DETOUR),
+            "detour_now": _row("TEST_D", "detour", "overlay_load", **DETOUR),
+            "call": _row("TEST_S", "call", "quiet", callee="TEST_CALLEE", stub="wrap.pre_call"),
+        }
+    }
+)
+ID = {hook.name: index for index, hook in enumerate(TABLE)}
+
+
+class Target(ctypes.Structure):
+    _fields_ = [
+        ("owner", ctypes.c_char_p),
+        ("stub", ctypes.c_uint32),
+        ("pre", ctypes.c_void_p),
+        ("post", ctypes.c_void_p),
+        ("base", ctypes.c_uint32),
+    ]
 
 
 class Hooks:
@@ -25,8 +67,14 @@ class Hooks:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.lib, name)
 
-    def peek(self, addr: int) -> int:
-        return int(self.lib.host_peek(addr))
+    def install(self, row: str, owner: bytes | None, **target: Any) -> int:
+        return int(self.lib.mhfu_hook_install(ID[row], ctypes.byref(Target(owner, **target))))
+
+    def pristine(self, row: str) -> int:
+        return int(self.lib.mhfu_hook_pristine(ID[row], 0))
+
+    def peek(self, addr: int, count: int = 1) -> list[int]:
+        return [int(self.lib.host_peek(addr + 4 * index)) for index in range(count)]
 
     def poke(self, addr: int, *words: int) -> None:
         for index, word in enumerate(words):
@@ -37,21 +85,29 @@ class Hooks:
 
 
 @pytest.fixture(scope="module")
-def lib(host_lib: Callable[..., ctypes.CDLL]) -> ctypes.CDLL:
-    lib = host_lib("src/core/hooks.cpp", "tests/hooks_host.cpp")
-    u32, own = ctypes.c_uint32, ctypes.c_char_p
+def lib(host_compile: Callable[..., None], tmp_path_factory: pytest.TempPathFactory) -> ctypes.CDLL:
+    gen = tmp_path_factory.mktemp("hooks")
+    (gen / "hooks.gen.h").write_text(tool.render_ids(TABLE), encoding="utf-8")
+    (gen / "hooks.gen.inc").write_text(tool.render_rows(TABLE), encoding="utf-8")
+    header = addresses.RENDER["c"](addresses.table()) + "".join(
+        f"#define MHFU_TEST_{name} {value:#x}u\n" for name, value in DEFINES.items()
+    )
+    out = gen / "lib.so"
+    framework = Path(__file__).parents[1]
+    sources = [framework / "src/core/hooks.cpp", framework / "tests/hooks_host.cpp"]
+    host_compile(sources, "-shared", "-fPIC", "-O1", f"-I{gen}", "-o", str(out), header=header)
+    lib = ctypes.CDLL(str(out))
+    u32 = ctypes.c_uint32
     lib.host_peek.restype = u32
     lib.host_peek.argtypes = [u32]
     lib.host_poke.argtypes = [u32, u32]
     lib.host_last_wrapper.restype = u32
-    lib.host_log_drain.argtypes = [own]
-    lib.mhfu_hook_word.argtypes = [u32, u32, own]
-    lib.mhfu_hook_vtable.argtypes = [u32, u32, own]
-    lib.mhfu_hook_word_when_quiet.argtypes = [u32, u32, u32, own]
-    lib.mhfu_hook_call.argtypes = [u32, u32, ctypes.c_void_p, ctypes.c_void_p, own]
-    lib.mhfu_hook_detour.argtypes = [u32, u32, u32, ctypes.c_void_p, own]
-    lib.mhfu_hook_detour_now.argtypes = [u32, u32, u32, ctypes.c_void_p, own]
-    lib.mhfu_hook_release.argtypes = [own]
+    lib.host_log_drain.argtypes = [ctypes.c_char_p]
+    lib.mhfu_hook_install.argtypes = [ctypes.c_int, ctypes.POINTER(Target)]
+    lib.mhfu_hook_address.restype = u32
+    lib.mhfu_hook_address.argtypes = [ctypes.c_int, u32]
+    lib.mhfu_hook_pristine.argtypes = [ctypes.c_int, u32]
+    lib.mhfu_hook_release.argtypes = [ctypes.c_char_p]
     return lib
 
 
@@ -62,109 +118,132 @@ def hooks(lib: ctypes.CDLL) -> Hooks:
 
 def test_a_second_owner_conflicts_when_queueing(hooks: Hooks) -> None:
     hooks.poke(X, 1)
-    assert hooks.mhfu_hook_word_when_quiet(X, 1, 0xA, b"a") == OK
-    assert hooks.mhfu_hook_word_when_quiet(X, 1, 0xB, b"b") == CONFLICT
-    assert hooks.mhfu_hook_word(X, 0xB, b"b") == CONFLICT
-    assert hooks.mhfu_hook_detour_now(X - 4, 0, 1, PRE, b"b") == CONFLICT
-    assert hooks.mhfu_hook_word_when_quiet(X, 1, 0xA2, b"a") == OK  # the owner's update
+    assert hooks.install("word_quiet", b"a", stub=0xA0) == OK
+    assert hooks.install("word_quiet", b"b", stub=0xB0) == CONFLICT
+    assert hooks.install("over_x", b"b", pre=PRE) == CONFLICT
+    assert hooks.install("word_quiet", b"a", stub=0xA4) == OK  # the owner's update
     hooks.mhfu_hook_land_queued()
-    assert hooks.peek(X) == 0xA2
+    assert hooks.peek(X) == [asm.j(0xA4)]
 
 
 def test_a_mismatch_waits_and_logs_once(hooks: Hooks) -> None:
     hooks.poke(X, 7)
-    assert hooks.mhfu_hook_word_when_quiet(X, 1, 0xA, b"a") == OK
+    assert hooks.install("word_quiet", b"a", stub=0xA0) == OK
     hooks.logged("")
     for _ in range(3):
         hooks.mhfu_hook_land_queued()
-    assert (hooks.peek(X), hooks.logged("waits")) == (7, 1)
+    assert (hooks.peek(X), hooks.logged("waits")) == ([7], 1)
     hooks.poke(X, 1)
     hooks.mhfu_hook_land_queued()
-    assert hooks.peek(X) == 0xA
+    assert hooks.peek(X) == [asm.j(0xA0)]
 
 
 def test_a_conflict_on_landing_drops_the_entry(hooks: Hooks) -> None:
-    # the only way left to meet one: the owner took the address in another shape meanwhile
-    assert hooks.mhfu_hook_word_when_quiet(X, 5, 0xA, b"a") == OK
-    assert hooks.mhfu_hook_vtable(X, 5, b"a") == OK
+    # the owner took the address in another shape meanwhile, leaving the expected word
+    hooks.poke(X, 1)
+    assert hooks.install("word_quiet", b"a", stub=0xA0) == OK
+    assert hooks.install("vtable_x", b"a", stub=1) == OK
     hooks.logged("")
     hooks.mhfu_hook_land_queued()
     hooks.mhfu_hook_land_queued()
-    assert (hooks.logged("dropped"), hooks.peek(X)) == (1, 5)
+    assert (hooks.logged("dropped"), hooks.peek(X)) == (1, [1])
 
 
 def test_release_restores_and_unqueues(hooks: Hooks) -> None:
     hooks.poke(X, 1)
     hooks.poke(Y, 2)
-    assert hooks.mhfu_hook_word(X, 0xA, b"a") == OK
-    assert hooks.mhfu_hook_word_when_quiet(Y, 2, 0xA, b"a") == OK
+    assert hooks.install("word_now", b"a", stub=0xA0) == OK
+    assert hooks.peek(Y) == [asm.j(0xA0)]
+    assert hooks.install("word_quiet", b"a", stub=0xA0) == OK
     hooks.mhfu_hook_release(b"a")
     hooks.mhfu_hook_land_queued()
-    assert (hooks.peek(X), hooks.peek(Y)) == (1, 2)
-    assert hooks.mhfu_hook_word(X, 0xB, b"b") == OK
+    assert hooks.peek(X) + hooks.peek(Y) == [1, 2]
+    assert hooks.install("word_now", b"b", stub=0xB0) == OK
 
 
-def test_detour_now_reuses_its_wrapper(hooks: Hooks) -> None:
+def test_a_detour_written_at_once_reuses_its_wrapper(hooks: Hooks) -> None:
     hooks.poke(D, ADDIU_SP, SW_RA)
-    assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
+    assert hooks.pristine("detour_now") == 1
+    assert hooks.install("detour_now", b"a", pre=PRE) == OK
     wrapper = hooks.host_last_wrapper()
     patched = [asm.j(wrapper), 0]
-    assert [hooks.peek(D), hooks.peek(D + 4)] == patched
-    assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
+    assert (hooks.peek(D, 2), hooks.pristine("detour_now")) == (patched, 0)
+    hooks.poke(D, 0x68000001)  # a JIT marker over our J
+    assert hooks.install("detour_now", b"a", pre=PRE) == OK
     hooks.poke(D, ADDIU_SP, SW_RA)  # the overlay reloaded
-    assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
-    assert [hooks.peek(D), hooks.peek(D + 4)] == patched
-    assert hooks.host_last_wrapper() == wrapper
-    assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"b") == CONFLICT
-    hooks.poke(D, 0x68000001, SW_RA)  # neither ours nor the expected words
+    assert hooks.install("detour_now", b"a", pre=PRE) == OK
+    assert (hooks.peek(D, 2), hooks.host_last_wrapper()) == (patched, wrapper)
+    assert hooks.install("detour_now", b"b", pre=PRE) == CONFLICT
+
+
+def test_a_detour_over_other_words_is_refused_and_logged_once(hooks: Hooks) -> None:
+    hooks.poke(D, 0x68000001, SW_RA)
     hooks.logged("")
-    assert all(
-        hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"a") == BADARG for _ in range(3)
-    )
-    assert hooks.logged("detour") == 1
+    assert [hooks.install("detour_now", b"a", pre=PRE) for _ in range(3)] == [BADARG] * 3
+    assert (hooks.logged("expected"), hooks.peek(D)) == (1, [0x68000001])
 
 
-def test_detour_refuses_displacing_a_branch(hooks: Hooks) -> None:
-    beq, jal, jr_ra = 0x10400003, asm.jal(0x1000), asm.jr("ra")
-    for word in (beq, jal, jr_ra):
-        assert hooks.mhfu_hook_detour(D, word, SW_RA, PRE, b"a") == BADARG
-        assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, word, PRE, b"a") == BADARG
-
-
-def test_queued_detour_lands_both_words(hooks: Hooks) -> None:
+def test_a_queued_detour_lands_both_words(hooks: Hooks) -> None:
     hooks.poke(D, ADDIU_SP, SW_RA)
-    assert hooks.mhfu_hook_detour(D, ADDIU_SP, SW_RA, PRE, b"a") == OK
+    assert hooks.install("detour_quiet", b"a", pre=PRE) == OK
     hooks.mhfu_hook_land_queued()
-    assert [hooks.peek(D), hooks.peek(D + 4)] == [asm.j(hooks.host_last_wrapper()), 0]
+    assert hooks.peek(D, 2) == [asm.j(hooks.host_last_wrapper()), 0]
     hooks.mhfu_hook_release(b"a")
-    assert [hooks.peek(D), hooks.peek(D + 4)] == [ADDIU_SP, SW_RA]
+    assert hooks.peek(D, 2) == [ADDIU_SP, SW_RA]
 
 
-def test_call_hook_lands_once(hooks: Hooks) -> None:
-    target = 0x1000
-    hooks.poke(S, asm.jal(target))
-    assert hooks.mhfu_hook_call(S, target, PRE, None, b"a") == OK
+def test_a_call_lands_once(hooks: Hooks) -> None:
+    hooks.poke(S, asm.jal(CALLEE))
+    assert hooks.pristine("call") == 1
+    assert hooks.install("call", b"a", pre=PRE) == OK
     hooks.mhfu_hook_land_queued()
     wrapper = hooks.host_last_wrapper()
-    assert hooks.peek(S) == asm.jal(wrapper)
-    assert hooks.mhfu_hook_call(S, target, PRE, None, b"a") == OK  # again, same helper
+    assert hooks.peek(S) == [asm.jal(wrapper)]
+    assert hooks.install("call", b"a", pre=PRE) == OK  # again, same helper
     hooks.logged("")
     hooks.mhfu_hook_land_queued()
-    assert (hooks.peek(S), hooks.host_last_wrapper()) == (asm.jal(wrapper), wrapper)
+    assert (hooks.peek(S), hooks.host_last_wrapper()) == ([asm.jal(wrapper)], wrapper)
     assert hooks.logged("waits") == 0
+
+
+def test_a_field_row_patches_its_base_plus_the_slot(hooks: Hooks) -> None:
+    assert hooks.mhfu_hook_address(ID["field"], B) == B + SLOT
+    assert hooks.install("field", b"a", stub=0xA0, base=B) == OK
+    assert hooks.peek(B + SLOT) == [0xA0]
 
 
 def test_release_all_restores_every_owner(hooks: Hooks) -> None:
     hooks.poke(X, 1)
     hooks.poke(Y, 2)
     hooks.poke(D, ADDIU_SP, SW_RA)
-    assert hooks.mhfu_hook_word(X, 0xA, b"a") == OK
-    assert hooks.mhfu_hook_vtable(Y, 0xB, b"b") == OK
-    assert hooks.mhfu_hook_detour_now(D, ADDIU_SP, SW_RA, PRE, b"mhfu_events") == OK
+    assert hooks.install("vtable_x", b"a", stub=0xA0) == OK
+    assert hooks.install("vtable_y", b"b", stub=0xB0) == OK
+    assert hooks.install("detour_now", b"mhfu_events", pre=PRE) == OK
     hooks.mhfu_hook_release_all()
-    assert [hooks.peek(X), hooks.peek(Y), hooks.peek(D), hooks.peek(D + 4)] == [
-        1,
-        2,
-        ADDIU_SP,
-        SW_RA,
-    ]
+    assert hooks.peek(X) + hooks.peek(Y) + hooks.peek(D, 2) == [1, 2, ADDIU_SP, SW_RA]
+
+
+@pytest.mark.parametrize(
+    ("row", "owner", "target"),
+    [
+        ("word_now", None, {"stub": 0xA0}),
+        ("word_now", b"a", {}),
+        ("word_now", b"a", {"stub": 0xA0, "pre": PRE}),
+        ("vtable_x", b"a", {"stub": 0xA0, "base": B}),
+        ("field", b"a", {"stub": 0xA0}),
+        ("detour_now", b"a", {}),
+        ("detour_now", b"a", {"pre": PRE, "stub": 0xA0}),
+        ("call", b"a", {"pre": PRE, "post": PRE}),
+    ],
+)
+def test_a_target_that_does_not_fit_its_row_is_refused(
+    hooks: Hooks, row: str, owner: bytes | None, target: dict[str, int]
+) -> None:
+    assert hooks.install(row, owner, **target) == BADARG
+
+
+@pytest.mark.parametrize("row_id", [-1, len(TABLE)])
+def test_no_row_is_refused(hooks: Hooks, row_id: int) -> None:
+    target = Target(b"a", 0xA0)
+    assert hooks.mhfu_hook_install(row_id, ctypes.byref(target)) == BADARG
+    assert hooks.mhfu_hook_address(row_id, 0) == 0

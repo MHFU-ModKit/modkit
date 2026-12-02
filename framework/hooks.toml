@@ -1,0 +1,344 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+# Every hook the framework, its modules and its C mods install: one row each. tools/hooks.py
+# renders it into hooks.gen.h (the ids) and hooks.gen.inc (the rows hooks.cpp reads); a site
+# installs a row with mhfu_hook_install(MHFU_HOOK_<NAME>, &target) (mhfu/hooks.h), and the row,
+# not the site, decides how and when its words are written. tests/test_hook_rules.py holds the
+# rules a row must keep.
+#
+#   [hook.NAME]
+#   site = "KEY"            addresses.toml key, or a struct field (ENTITY.VTABLE): its value,
+#                           which the site hands over as target.base
+#   slot = "STRUCT.FIELD"   vtable rows: the word swapped, at site + slot
+#   callee = "KEY"          call rows: the function the site's jal calls; it takes register
+#                           arguments only, as stack ones would be read from the wrapper's frame
+#   displaced = [words]     word and detour rows: what the patch overwrites (a detour's wrapper
+#                           runs them); call rows displace `jal callee`
+#   kind                    vtable: a data word swapped; word: `j stub` over the displaced words,
+#                           then NOPs; call: the jal repointed at a wrapper; detour: `j wrapper; nop`
+#   when                    now: written at the install; quiet: queued for the next title or menu
+#                           screen, where the JIT is cold; overlay_load: written at once from the
+#                           overlay loader's postfix, while the copy is cold
+#   code                    what is patched: data, eboot code or overlay code
+#   thread                  where the stub runs: game, ai (the game thread inside the AI tick),
+#                           construction (the big-monster construction thread) or boot
+#   stub                    its builder: wrap.<shape> (wrap.h), joint_fix, em_vhook.<slot>, or
+#                           function (a C function with the hooked one's ABI)
+#   args                    argument registers the hooked function or the stub receives
+#   module                  who installs it: framework, monster-ai, village-npc or mods/<name>
+#   jit_cold = "why"        a code row written now: why the JIT has not translated it yet
+#   direct = "file"         still installed by that file's direct call, until checked on a real PSP
+
+# --- quest events (src/core/anchors.cpp) ---
+
+[hook.quest_beginning]
+site = "QUEST_TIMER_INIT"
+displaced = [0xF8800000, 0xF8810010]
+kind = "detour"
+when = "now"
+code = "eboot"
+thread = "game"
+stub = "wrap.pre_detour"
+args = 0
+module = "framework"
+jit_cold = "re-patched every 500 ms while the displaced words are back"
+
+[hook.quest_entered]
+site = "AREA_INDEX_STORE"
+displaced = [0xF8800000, 0xF8810010]
+kind = "detour"
+when = "now"
+code = "eboot"
+thread = "game"
+stub = "wrap.pre_detour"
+args = 0
+module = "framework"
+jit_cold = "re-patched every 500 ms while the displaced words are back"
+
+# --- big-monster AI events (src/core/ai.cpp) ---
+
+[hook.overlay_loaded]
+site = "OVERLAY_LOAD_CALL"
+callee = "OVERLAY_SEGMENT_LOAD"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "wrap.call_post"
+args = 3
+module = "framework"
+
+[hook.slot_picked]
+site = "SLOT_LOOP"
+displaced = [0x00111180, 0x02421021]
+kind = "detour"
+when = "quiet"
+code = "eboot"
+thread = "ai"
+stub = "wrap.pre_detour"
+args = 0
+module = "framework"
+
+[hook.bigmonster_slot_picked]
+site = "BIGMON_SLOT_LOOP"
+displaced = [0x8EA30640, 0x24040002]
+kind = "detour"
+when = "overlay_load"
+code = "overlay"
+thread = "ai"
+stub = "wrap.pre_detour"
+args = 0
+module = "framework"
+
+[hook.action]
+site = "ACTION_EXECUTOR"
+displaced = [0x27BDFFC0, 0xAFBF002C]
+kind = "detour"
+when = "overlay_load"
+code = "overlay"
+thread = "ai"
+stub = "wrap.pre_detour"
+args = 4
+module = "framework"
+
+[hook.ai_step]
+site = "AI_TICK"
+displaced = [0x27BDFFE0, 0xAFBF000C]
+kind = "detour"
+when = "quiet"
+code = "eboot"
+thread = "ai"
+stub = "wrap.pre_detour"
+args = 1
+module = "framework"
+
+[hook.popo_pick_action]
+site = "POPO_VTABLE"
+slot = "MONSTER_VTABLE.PICK_ACTION"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.pre_call_post"
+args = 2
+module = "framework"
+
+[hook.anteka_pick_action]
+site = "ANTEKA_VTABLE"
+slot = "MONSTER_VTABLE.PICK_ACTION"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.pre_call_post"
+args = 2
+module = "framework"
+
+[hook.tigrex_pick_action]
+site = "TIGREX_VTABLE"
+slot = "MONSTER_VTABLE.PICK_ACTION"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.pre_call_post"
+args = 2
+module = "framework"
+
+[hook.giadrome_pick_action]
+site = "GIADROME_VTABLE"
+slot = "MONSTER_VTABLE.PICK_ACTION"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.pre_call_post"
+args = 2
+module = "framework"
+
+# --- quest targets (src/core/quest.cpp) ---
+
+[hook.build_targets]
+site = "BUILD_TARGETS_CALL"
+callee = "BUILD_TARGETS"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "wrap.pre_call_post"
+args = 2
+module = "framework"
+
+# --- model injection (src/core/inject.cpp) ---
+
+[hook.get_subresource]
+site = "GET_SUBRESOURCE"
+displaced = [0x27BDFFF0, 0xAFBF000C]
+kind = "detour"
+when = "now"
+code = "eboot"
+thread = "game"
+stub = "wrap.pre_detour"
+args = 2
+module = "framework"
+jit_cold = "patched as a mod registers an edit, which mods do as they load at boot, before the first model load"
+
+[hook.model_setup]
+site = "MODEL_SETUP"
+displaced = [0x27BDFFE0, 0xAFBF001C]
+kind = "detour"
+when = "overlay_load"
+code = "overlay"
+thread = "game"
+stub = "wrap.pre_detour"
+args = 1
+module = "framework"
+
+# --- joint fix (src/core/joint_fix.cpp) ---
+
+[hook.joint_fix]
+site = "JOINT_BUILDER_HOOK"
+displaced = [0x00C09021]
+kind = "word"
+when = "quiet"
+code = "eboot"
+thread = "construction"
+stub = "joint_fix"
+args = 3
+module = "framework"
+
+# --- real-PSP volatile interposer (src/core/volatile_interposer.cpp) ---
+# import stubs: the loader resolves the second word to a syscall
+
+[hook.volatile_lock]
+site = "VOLATILE_LOCK"
+displaced = [0x03E00008, 0x00000000]
+kind = "word"
+when = "now"
+code = "eboot"
+thread = "game"
+stub = "function"
+args = 3
+module = "framework"
+jit_cold = "real PSP only, where nothing is translated"
+direct = "src/core/volatile_interposer.cpp"
+
+[hook.volatile_unlock]
+site = "VOLATILE_UNLOCK"
+displaced = [0x03E00008, 0x00000000]
+kind = "word"
+when = "now"
+code = "eboot"
+thread = "game"
+stub = "function"
+args = 1
+module = "framework"
+jit_cold = "real PSP only, where nothing is translated"
+direct = "src/core/volatile_interposer.cpp"
+
+# --- lua_host (mods/lua_host/combat.cpp) ---
+
+[hook.combat_processor]
+site = "MONSTER_MANAGER_SINGLETON"
+slot = "MONSTER_MANAGER.PROCESSOR"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "game"
+stub = "wrap.call_post"
+args = 1
+module = "mods/lua_host"
+
+# --- monster_nameplates (mods/monster_nameplates/mod.cpp) ---
+
+[hook.nameplates_hud]
+site = "HUD_DRAW_CALL"
+callee = "HUD_DRAW"
+kind = "call"
+when = "quiet"
+code = "eboot"
+thread = "game"
+stub = "wrap.call_post"
+args = 1
+module = "mods/monster_nameplates"
+
+# --- village-npc (modules/village-npc/src/npc.cpp) ---
+
+[hook.npc_brain]
+site = "NPC_VTABLE"
+slot = "OBJ_VTABLE.BRAIN"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.pre_call_post"
+args = 1
+module = "village-npc"
+
+# --- monster-ai: the latched species' vtable (modules/monster-ai/src/em_vhook.cpp) ---
+
+[hook.em_ai_step]
+site = "ENTITY.VTABLE"
+slot = "MONSTER_VTABLE.AI_STEP"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "em_vhook.ai"
+args = 1
+module = "monster-ai"
+
+[hook.em_enter_action]
+site = "ENTITY.VTABLE"
+slot = "MONSTER_VTABLE.ENTER_ACTION"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "em_vhook.act"
+args = 4
+module = "monster-ai"
+
+[hook.em_anim_events]
+site = "ENTITY.VTABLE"
+slot = "MONSTER_VTABLE.ANIM_EVENTS"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "em_vhook.events"
+args = 1
+module = "monster-ai"
+
+[hook.em_brain]
+site = "ENTITY.VTABLE"
+slot = "OBJ_VTABLE.BRAIN"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.call_post"
+args = 1
+module = "monster-ai"
+
+[hook.em_query]
+site = "ENTITY.VTABLE"
+slot = "MONSTER_VTABLE.QUERY"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "em_vhook.query"
+args = 2
+module = "monster-ai"
+
+[hook.em_cut_gate]
+site = "ENTITY.VTABLE"
+slot = "OBJ_VTABLE.CUT_GATE"
+kind = "vtable"
+when = "now"
+code = "data"
+thread = "ai"
+stub = "wrap.call_only"
+args = 1
+module = "monster-ai"

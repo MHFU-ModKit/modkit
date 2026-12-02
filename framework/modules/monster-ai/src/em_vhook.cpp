@@ -121,6 +121,7 @@
 
 #ifndef MHFU_HOST
 #include <pspsysmem.h>
+#include "hooks.gen.h"
 #endif
 
 #define OWNER "mhfu_em"
@@ -2023,12 +2024,25 @@ extern "C" uint32_t mhfu_em_react_hits(uint32_t *last)
 /* ------------------------------------------------------------ latch */
 #ifndef MHFU_HOST
 
+/* Row id's slot of the latched vtable, pointed at stub. */
+static mhfu_hook_rc_t claim_slot(mhfu_hook_id_t id, uint32_t vtable, const uint32_t *stub)
+{
+    const mhfu_hook_target_t target = {
+        .owner = OWNER, .stub = (uint32_t)(uintptr_t)stub, .base = vtable};
+    return mhfu_hook_install(id, &target);
+}
+
+/* What row id's slot of vtable holds. */
+static uint32_t slot_value(mhfu_hook_id_t id, uint32_t vtable)
+{
+    return mhfu_mem_read_u32(mhfu_hook_address(id, vtable));
+}
+
 /* The tip's seam, rebuilt in place for this species' brain; without it em_vhook runs on and
  * mhfu_em_tip refuses. */
 static void wrap_brain(uint32_t vtable)
 {
-    const uint32_t slot = vtable + MHFU_OBJ_VTABLE_BRAIN;
-    const uint32_t orig = mhfu_mem_read_u32(slot);
+    const uint32_t orig = slot_value(MHFU_HOOK_EM_BRAIN, vtable);
     mhfu_wrap_t wrapper = {};
     wrapper.call = orig;
     wrapper.post = tip_post;
@@ -2039,8 +2053,7 @@ static void wrap_brain(uint32_t vtable)
         mhfu_log("[%s] brain 0x%08X: no wrapper, no tail tip", OWNER, (unsigned)orig);
         return;
     }
-    mhfu_hook_rc_t hook_result = mhfu_hook_vtable(slot, (uint32_t)(uintptr_t)g_stub_brain, OWNER);
-    g_tip_wrapped = hook_result == MHFU_HOOK_OK;
+    g_tip_wrapped = claim_slot(MHFU_HOOK_EM_BRAIN, vtable, g_stub_brain) == MHFU_HOOK_OK;
     mhfu_log("[%s] brain 0x%08X -> 0x%08X%s", OWNER, (unsigned)orig,
              (unsigned)(uintptr_t)g_stub_brain, g_tip_wrapped ? "" : ": claim failed, no tail tip");
 }
@@ -2051,15 +2064,13 @@ static int g_gate_wrapped;
  * is not needed for the rest, so a failure is logged and mhfu_em_charge refuses. */
 static void wrap_query(uint32_t vtable)
 {
-    const uint32_t slot = vtable + MHFU_MONSTER_VTABLE_QUERY;
-    g_original_query = mhfu_mem_read_u32(slot);
+    g_original_query = slot_value(MHFU_HOOK_EM_QUERY, vtable);
     if (!g_original_query || !build_query_stub(g_original_query)) {
         mhfu_log("[%s] query 0x%08X: no wrapper, no charge", OWNER, (unsigned)g_original_query);
         return;
     }
     mhfu_hook_flush_caches();
-    mhfu_hook_rc_t hook_result = mhfu_hook_vtable(slot, (uint32_t)(uintptr_t)g_stub_query, OWNER);
-    g_query_wrapped = hook_result == MHFU_HOOK_OK;
+    g_query_wrapped = claim_slot(MHFU_HOOK_EM_QUERY, vtable, g_stub_query) == MHFU_HOOK_OK;
     mhfu_log("[%s] query 0x%08X -> 0x%08X%s", OWNER, (unsigned)g_original_query,
              (unsigned)(uintptr_t)g_stub_query, g_query_wrapped ? "" : ": claim failed, no charge");
 }
@@ -2069,8 +2080,7 @@ static void wrap_query(uint32_t vtable)
 static int wrap_gate(void)
 {
     if (g_gate_wrapped) return 1;
-    const uint32_t slot = g_vtable + MHFU_OBJ_VTABLE_CUT_GATE;
-    const uint32_t orig = mhfu_mem_read_u32(slot);
+    const uint32_t orig = slot_value(MHFU_HOOK_EM_CUT_GATE, g_vtable);
     mhfu_wrap_t wrapper = {};
     wrapper.call = (uint32_t)(uintptr_t)gate_call;
     wrapper.pc = orig;
@@ -2079,8 +2089,7 @@ static int wrap_gate(void)
         mhfu_log("[%s] cut gate 0x%08X: no wrapper, no sever gate", OWNER, (unsigned)orig);
         return 0;
     }
-    mhfu_hook_rc_t hook_result = mhfu_hook_vtable(slot, (uint32_t)(uintptr_t)g_stub_gate, OWNER);
-    g_gate_wrapped = hook_result == MHFU_HOOK_OK;
+    g_gate_wrapped = claim_slot(MHFU_HOOK_EM_CUT_GATE, g_vtable, g_stub_gate) == MHFU_HOOK_OK;
     mhfu_log("[%s] cut gate 0x%08X -> 0x%08X%s", OWNER, (unsigned)orig,
              (unsigned)(uintptr_t)g_stub_gate, g_gate_wrapped ? "" : ": claim failed, no sever gate");
     return g_gate_wrapped;
@@ -2105,9 +2114,9 @@ static void install_for(uint32_t entity)
         return;
     }
     g_vtable  = vtable;
-    g_original_ai  = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_AI_STEP);
-    g_original_act = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_ENTER_ACTION);
-    g_original_event = mhfu_mem_read_u32(vtable + MHFU_MONSTER_VTABLE_ANIM_EVENTS);
+    g_original_ai    = slot_value(MHFU_HOOK_EM_AI_STEP, vtable);
+    g_original_act   = slot_value(MHFU_HOOK_EM_ENTER_ACTION, vtable);
+    g_original_event = slot_value(MHFU_HOOK_EM_ANIM_EVENTS, vtable);
 
     cfg_reset_live();
     emv_build_ret_stub(g_stub_return);
@@ -2118,14 +2127,11 @@ static void install_for(uint32_t entity)
     mhfu_hook_flush_caches();
 
     /* data writes, not code patches: they take outside the JIT-cold window */
-    mhfu_hook_rc_t hook_result = mhfu_hook_vtable(vtable + MHFU_MONSTER_VTABLE_AI_STEP,
-                                         (uint32_t)(uintptr_t)g_stub_ai, OWNER);
+    mhfu_hook_rc_t hook_result = claim_slot(MHFU_HOOK_EM_AI_STEP, vtable, g_stub_ai);
     if (hook_result == MHFU_HOOK_OK)
-        hook_result = mhfu_hook_vtable(vtable + MHFU_MONSTER_VTABLE_ENTER_ACTION,
-                              (uint32_t)(uintptr_t)g_stub_act, OWNER);
+        hook_result = claim_slot(MHFU_HOOK_EM_ENTER_ACTION, vtable, g_stub_act);
     if (hook_result == MHFU_HOOK_OK)
-        hook_result = mhfu_hook_vtable(vtable + MHFU_MONSTER_VTABLE_ANIM_EVENTS,
-                              (uint32_t)(uintptr_t)g_stub_event, OWNER);
+        hook_result = claim_slot(MHFU_HOOK_EM_ANIM_EVENTS, vtable, g_stub_event);
     if (hook_result != MHFU_HOOK_OK) {
         mhfu_hook_release(OWNER);
         mhfu_log("[%s] vtable 0x%08X: slot claim failed (rc=%d), not installed",

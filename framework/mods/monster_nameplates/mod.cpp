@@ -4,6 +4,7 @@
  * double tap of SELECT. The example C mod: a post helper on the HUD master-draw call. */
 #include "mhfu/mhfu.h"
 #include "addresses.gen.h"
+#include "hooks.gen.h"
 #include <pspctrl.h>
 
 #define MOD_ID "monster_nameplates"
@@ -136,7 +137,8 @@ static void hud_post(mhfu_regs_t *regs)
 
 static int nameplates_init(void)
 {
-    mhfu_hook_rc_t result = mhfu_hook_call(MHFU_HUD_DRAW_CALL, MHFU_HUD_DRAW, 0, hud_post, MOD_ID);
+    const mhfu_hook_target_t target = {.owner = MOD_ID, .post = hud_post};
+    mhfu_hook_rc_t result = mhfu_hook_install(MHFU_HOOK_NAMEPLATES_HUD, &target);
     if (result != MHFU_HOOK_OK) {
         mhfu_log("[nameplates] install failed rc=%d", (int)result);
         return -1;

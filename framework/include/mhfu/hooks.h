@@ -34,38 +34,37 @@ typedef struct {
 
 typedef void (*mhfu_wrap_fn)(mhfu_regs_t *regs);
 
-/* A code patch takes only while the JIT has not translated the target, so the calls marked
- * Queued land at the next title or menu screen; a vtable swap is a data write and takes at
- * any time. */
+/* A row of the hook table, framework/hooks.toml: MHFU_HOOK_<NAME>, from hooks.gen.h. The row
+ * decides how and when its words are written. */
+typedef int mhfu_hook_id_t;
 
-mhfu_hook_rc_t mhfu_hook_vtable(uint32_t slot_addr, uint32_t wrapper_address,
-                                const char *owner);
-/* Patches now: only for code the JIT has not translated yet. */
-mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner);
+/* What a site hands mhfu_hook_install. A vtable or word row takes the stub its slot or its J
+ * points at; a call or detour row takes the helpers its wrap shape names and builds the wrapper
+ * (pre runs before the call or the displaced words and may edit any register it gets, post
+ * runs after the call and may edit v0/v1); base is a struct-field site's value. */
+typedef struct {
+    const char  *owner;
+    uint32_t     stub;
+    mhfu_wrap_fn pre;
+    mhfu_wrap_fn post;
+    uint32_t     base;
+} mhfu_hook_target_t;
 
-/* A word patch that lands only while addr still holds expect. Queued. */
-mhfu_hook_rc_t mhfu_hook_word_when_quiet(uint32_t addr, uint32_t expect,
-                                         uint32_t word, const char *owner);
+/* Installs row id for target->owner: now, queued for the next title or menu screen (where the
+ * JIT is cold), or now while the site still holds the row's displaced words, as the row says.
+ * OK also when the owner already holds it; BADARG when target does not fit the row, or when a
+ * code row written at once finds other words there and no patch of the owner's (logged once). */
+mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *target);
 
-/* Wrap the call site `jal orig_target`: pre runs before the call and may edit any register
- * it gets, post runs after it and may edit v0/v1; either may be NULL. orig_target may take
- * only register arguments (a0-a3, t0-t3, f12-f19): stack arguments would be read from the
- * wrapper's frame. Queued. */
-mhfu_hook_rc_t mhfu_hook_call(uint32_t call_site, uint32_t orig_target,
-                              mhfu_wrap_fn pre, mhfu_wrap_fn post, const char *owner);
-
-/* Detour addr through pre: `J wrapper; NOP` over the two words expect0 and expect1, which the
- * wrapper runs after pre and then resumes at addr + 8. Neither may be a branch or a jump.
- * Queued. */
-mhfu_hook_rc_t mhfu_hook_detour(uint32_t addr, uint32_t expect0, uint32_t expect1,
-                                mhfu_wrap_fn pre, const char *owner);
+/* The address row id patches, base being a struct-field site's value (else 0); 0 for no row. */
+uint32_t mhfu_hook_address(mhfu_hook_id_t id, uint32_t base);
 
 /* Restore every patch owner holds and drop the ones it has queued; the framework calls it on
  * mod shutdown. */
 void mhfu_hook_release(const char *owner);
 
 /* Write back the data cache, then drop the instruction cache: call after writing a stub.
- * The patch calls above already flush what they patch. */
+ * mhfu_hook_install already flushes what it patches. */
 void mhfu_hook_flush_caches(void);
 
 #ifdef __cplusplus

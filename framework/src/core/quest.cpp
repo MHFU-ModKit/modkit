@@ -10,6 +10,7 @@
 #include "mhfu/log.h"
 #include "addresses.gen.h"
 #include "internal.h"
+#include "hooks.gen.h"
 
 #define OWNER "mhfu_quest"
 
@@ -230,8 +231,8 @@ static void targets_post(mhfu_regs_t *regs)
  * is EBOOT code, so the wrapper is queued for the JIT-cold title/menu window. */
 extern "C" int mhfu_quest_install_targets(void)
 {
-    mhfu_hook_rc_t status = mhfu_hook_call(MHFU_BUILD_TARGETS_CALL, MHFU_BUILD_TARGETS,
-                                       targets_pre, targets_post, OWNER);
+    const mhfu_hook_target_t target = {.owner = OWNER, .pre = targets_pre, .post = targets_post};
+    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_BUILD_TARGETS, &target);
     mhfu_log("[quest] buildTargets wrapper %s (rc=%d)",
              status == MHFU_HOOK_OK ? "queued" : "FAILED", (int)status);
     return status;

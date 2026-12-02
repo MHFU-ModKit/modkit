@@ -40,11 +40,10 @@ uint32_t *mhfu_cave_alloc(int insn_count);   /* bump allocator; 0 if exhausted *
 
 /* --- hook arbitration (hooks.cpp, install.cpp, anchors.cpp) --- */
 void mhfu_hook_init(void);
-/* mhfu_hook_detour patched now, for overlay code that has just loaded and is still JIT-cold.
- * One wrapper per addr, reused by every re-patch; OK when addr already holds our J, BADARG
- * (logged once per addr) when it holds neither that nor the expected words. */
-mhfu_hook_rc_t mhfu_hook_detour_now(uint32_t addr, uint32_t expect0, uint32_t expect1,
-                                    mhfu_wrap_fn pre, const char *owner);
+/* 1 while code row id's site holds what the row displaces (a call row: `jal callee`). */
+int  mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t base);
+/* One word written now, for the direct sites hooks.toml names. */
+mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner);
 /* Every owner's patches, on module stop. */
 void mhfu_hook_release_all(void);
 /* Lands the queued patches whose words match; call only on a JIT-cold screen. */

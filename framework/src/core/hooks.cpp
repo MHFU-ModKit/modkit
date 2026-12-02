@@ -1,14 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* Hook arbitration (hooks.h): every patched word or vtable slot has one owner and keeps its
- * original value for the release. Code patches that wait for a JIT-cold screen queue here and
- * the deferred thread lands them; detour and call wrappers are built once per address. */
+ * original value for the release, and the row of hooks.toml it belongs to says how and when it
+ * is written. Code patches that wait for a JIT-cold screen queue here and the deferred thread
+ * lands them; detour and call wrappers are built once per address. */
 #include <string.h>
 
 #include "mhfu/hooks.h"
 #include "mhfu/mips.h"
 #include "mhfu/log.h"
 #include "internal.h"
+#include "addresses.gen.h"
+#include "hooks.gen.h"
 
 #ifndef MHFU_HOST
 #include <pspsdk.h>
@@ -53,7 +56,7 @@ typedef struct {
 static hook_record_t g_hooks[MAX_HOOKS];
 static queued_t      g_queue[MAX_QUEUED];
 static wrapper_rec_t g_wrappers[MAX_WRAPPERS];
-static uint32_t      g_mismatch_logged[MAX_WRAPPERS];   /* detour_now: addrs logged once */
+static uint32_t      g_mismatch_logged[MAX_WRAPPERS];   /* write_at_once: addrs logged once */
 static const char   *g_holder;                          /* who a CONFLICT met, under the lock */
 
 /* --- platform: the lock and the cache-coherent code write ------------------------------ */
@@ -102,7 +105,26 @@ extern "C" void mhfu_hook_init(void)
 #endif
 }
 
-/* --- the table ------------------------------------------------------------------------ */
+/* --- the rows (hooks.toml, rendered by tools/hooks.py) ---------------------------------- */
+
+enum { ROW_VTABLE, ROW_WORD, ROW_CALL, ROW_DETOUR };
+enum { WHEN_NOW, WHEN_QUIET, WHEN_OVERLAY_LOAD };
+enum { ROW_PRE = 1, ROW_POST = 2, ROW_BASE = 4 };   /* the helpers a target hands over; base */
+
+typedef struct {
+    uint8_t  kind, when, word_count, flags;
+    uint32_t site;           /* 0 for a struct-field site: the target's base */
+    uint32_t slot;           /* vtable rows */
+    uint32_t callee;         /* call rows */
+    uint32_t displaced[2];
+} hook_row_t;
+
+static const hook_row_t k_rows[] = {
+#include "hooks.gen.inc"
+};
+static_assert(sizeof(k_rows) / sizeof(k_rows[0]) == MHFU_HOOK_COUNT, "hooks.gen.h and .inc differ");
+
+/* --- the records ---------------------------------------------------------------------- */
 
 static int overlaps(uint32_t left_addr, int left_count, uint32_t right_addr, int right_count)
 {
@@ -134,19 +156,19 @@ static const char *other_owner(uint32_t addr, int word_count, const char *owner)
     return 0;
 }
 
-/* rc, logging a CONFLICT with the holder the check met */
-/* 1 when owner's record covers exactly [addr, word_count) */
+/* 1 when owner's code record covers exactly [addr, word_count) */
 static int holds(uint32_t addr, int word_count, const char *owner)
 {
     for (int hook_index = 0; hook_index < MAX_HOOKS; hook_index++) {
         const hook_record_t *record = &g_hooks[hook_index];
-        if (record->kind != HK_FREE && record->addr == addr && record->word_count == word_count
+        if (record->kind == HK_CODE && record->addr == addr && record->word_count == word_count
             && strncmp(record->owner, owner, OWNER_LEN - 1) == 0)
             return 1;
     }
     return 0;
 }
 
+/* status, logging a CONFLICT with the holder the check met */
 static mhfu_hook_rc_t logged(mhfu_hook_rc_t status, uint32_t addr, const char *owner)
 {
     if (status == MHFU_HOOK_CONFLICT)
@@ -276,29 +298,12 @@ static uint32_t wrapper_for(uint32_t addr, const mhfu_wrap_t *wrap)
     return wrapper;
 }
 
-/* A word the wrapper cannot run displaced: any branch or jump, whose target or delay slot
- * would move. */
-static int is_control(uint32_t word)
+/* 1 while [addr, word_count) holds words. */
+static int words_are(uint32_t addr, const uint32_t *words, int word_count)
 {
-    uint32_t opcode = word >> 26, rs = (word >> 21) & 0x1F;
-    if (opcode == 0x00) return (word & 0x3E) == 0x08;             /* jr, jalr */
-    if (opcode == 0x01) return 1;                                 /* REGIMM branches */
-    if (opcode >= 0x02 && opcode <= 0x07) return 1;                   /* j, jal, beq..bgtz */
-    if (opcode >= 0x14 && opcode <= 0x17) return 1;                   /* branch-likely */
-    if ((opcode == 0x11 || opcode == 0x12) && rs == 0x08) return 1;   /* bc1x, VFPU bvf/bvt */
-    return 0;
-}
-
-static void detour_wrap(mhfu_wrap_t *wrap, uint32_t addr, uint32_t expect0, uint32_t expect1,
-                        mhfu_wrap_fn pre)
-{
-    memset(wrap, 0, sizeof(*wrap));
-    wrap->pre     = pre;
-    wrap->pc      = addr;
-    wrap->tail[0] = expect0;
-    wrap->tail[1] = expect1;
-    wrap->tail_count  = 2;
-    wrap->resume  = addr + 8;
+    for (int word_index = 0; word_index < word_count; word_index++)
+        if (WORD(addr + 4u * word_index) != words[word_index]) return 0;
+    return 1;
 }
 
 /* --- the queue ------------------------------------------------------------------------ */
@@ -335,17 +340,7 @@ extern "C" void mhfu_hook_land_queued(void)
     for (int queue_index = 0; queue_index < MAX_QUEUED; queue_index++) {
         queued_t *queued = &g_queue[queue_index];
         if (!queued->pending) continue;
-        int match = 1, placed = 1;
-        for (int word_index = 0; word_index < queued->word_count; word_index++) {
-            match  &= WORD(queued->addr + 4u * word_index) == queued->expect[word_index];
-            placed &= WORD(queued->addr + 4u * word_index) == queued->word[word_index];
-        }
-        /* re-queued, landed */
-        if (placed && !match && holds(queued->addr, queued->word_count, queued->owner)) {
-            queued->pending = 0;
-            continue;
-        }
-        if (!match) {
+        if (!words_are(queued->addr, queued->expect, queued->word_count)) {
             if (!queued->warned)
                 mhfu_log("[hook] '%s' @0x%08lx waits: 0x%08lx is not the expected 0x%08lx",
                          queued->owner, (unsigned long)queued->addr,
@@ -355,7 +350,8 @@ extern "C" void mhfu_hook_land_queued(void)
         }
         queued->pending = 0;
         hook_record_t *record;
-        mhfu_hook_rc_t status = claim(HK_CODE, queued->addr, queued->word_count, queued->owner, &record);
+        mhfu_hook_rc_t status =
+            claim(HK_CODE, queued->addr, queued->word_count, queued->owner, &record);
         if (status != MHFU_HOOK_OK) {
             mhfu_log("[hook] dropped '%s' @0x%08lx: rc %d, held by '%s'", queued->owner,
                      (unsigned long)queued->addr, status,
@@ -368,78 +364,116 @@ extern "C" void mhfu_hook_land_queued(void)
     unlock();
 }
 
-/* --- hooks.h -------------------------------------------------------------------------- */
+/* --- install ------------------------------------------------------------------------- */
 
-extern "C" mhfu_hook_rc_t mhfu_hook_vtable(uint32_t slot_addr, uint32_t wrapper_address,
-                                          const char *owner)
+/* What a code row displaces: its words, or a call row's `jal callee`. */
+static void expected(const hook_row_t *row, uint32_t *expect)
 {
-    if (!owner || (slot_addr & 3)) return MHFU_HOOK_BADARG;
-    lock();
-    hook_record_t *record;
-    mhfu_hook_rc_t status =
-        logged(claim(HK_VTABLE, slot_addr, 1, owner, &record), slot_addr, owner);
-    if (status == MHFU_HOOK_OK) data_write(slot_addr, wrapper_address);
-    unlock();
-    return status;
+    expect[0] = row->kind == ROW_CALL ? mips_jal(row->callee) : row->displaced[0];
+    expect[1] = row->displaced[1];
 }
 
-extern "C" mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner)
+static int fits(const hook_row_t *row, const mhfu_hook_target_t *target)
 {
-    if (!owner || (addr & 3)) return MHFU_HOOK_BADARG;
-    lock();
-    mhfu_hook_rc_t status = logged(patch_now(addr, &word, 1, owner), addr, owner);
-    unlock();
-    return status;
+    int takes_stub = row->kind == ROW_VTABLE || row->kind == ROW_WORD;
+    return target->owner && takes_stub == (target->stub != 0)
+           && !(row->flags & ROW_PRE) == !target->pre && !(row->flags & ROW_POST) == !target->post
+           && !(row->flags & ROW_BASE) == !target->base;
 }
 
-extern "C" mhfu_hook_rc_t mhfu_hook_word_when_quiet(uint32_t addr, uint32_t expect,
-                                                     uint32_t word, const char *owner)
+/* A detour's or a call's wrapper; 0 when a table or the cave is full. */
+static uint32_t row_wrapper(const hook_row_t *row, uint32_t addr, const mhfu_hook_target_t *target)
 {
-    if (!owner || (addr & 3)) return MHFU_HOOK_BADARG;
-    lock();
-    mhfu_hook_rc_t status = logged(check_free(addr, 1, owner), addr, owner);
-    if (status == MHFU_HOOK_OK) status = queue(addr, 1, &expect, &word, owner);
-    unlock();
-    return status;
-}
-
-extern "C" mhfu_hook_rc_t mhfu_hook_call(uint32_t call_site, uint32_t orig_target,
-                                         mhfu_wrap_fn pre, mhfu_wrap_fn post,
-                                         const char *owner)
-{
-    if (!owner || (!pre && !post) || (call_site & 3) || !orig_target || (orig_target & 3))
-        return MHFU_HOOK_BADARG;
-    lock();
-    mhfu_hook_rc_t status = logged(check_free(call_site, 1, owner), call_site, owner);
-    if (status == MHFU_HOOK_OK) {
-        mhfu_wrap_t wrap;
-        memset(&wrap, 0, sizeof(wrap));
-        wrap.pre  = pre;
-        wrap.call = orig_target;
-        wrap.post = post;
-        wrap.pc   = call_site;
-        uint32_t wrapper = wrapper_for(call_site, &wrap);
-        uint32_t expect = mips_jal(orig_target), word = mips_jal(wrapper);
-        status = wrapper ? queue(call_site, 1, &expect, &word, owner) : MHFU_HOOK_NOSPACE;
+    mhfu_wrap_t wrap;
+    memset(&wrap, 0, sizeof(wrap));
+    wrap.pre  = target->pre;
+    wrap.post = target->post;
+    wrap.pc   = addr;
+    if (row->kind == ROW_CALL) {
+        wrap.call = row->callee;
+    } else {
+        wrap.tail[0]    = row->displaced[0];
+        wrap.tail[1]    = row->displaced[1];
+        wrap.tail_count = 2;
+        wrap.resume     = addr + 8;
     }
-    unlock();
-    return status;
+    return wrapper_for(addr, &wrap);
 }
 
-extern "C" mhfu_hook_rc_t mhfu_hook_detour(uint32_t addr, uint32_t expect0, uint32_t expect1,
-                                           mhfu_wrap_fn pre, const char *owner)
+/* 1 the first time addr is met here, so a mismatch is logged once per address. */
+static int first_mismatch(uint32_t addr)
 {
-    if (!owner || !pre || (addr & 3) || is_control(expect0) || is_control(expect1))
-        return MHFU_HOOK_BADARG;
-    lock();
-    mhfu_hook_rc_t status = logged(check_free(addr, 2, owner), addr, owner);
-    if (status == MHFU_HOOK_OK) {
-        mhfu_wrap_t wrap;
-        detour_wrap(&wrap, addr, expect0, expect1, pre);
-        uint32_t wrapper = wrapper_for(addr, &wrap);
-        const uint32_t expect[2] = {expect0, expect1}, word[2] = {mips_j(wrapper), MIPS_NOP};
-        status = wrapper ? queue(addr, 2, expect, word, owner) : MHFU_HOOK_NOSPACE;
+    int slot = -1;
+    for (int index = 0; index < MAX_WRAPPERS; index++) {
+        if (g_mismatch_logged[index] == addr) return 0;
+        if (!g_mismatch_logged[index] && slot < 0) slot = index;
     }
+    if (slot >= 0) g_mismatch_logged[slot] = addr;
+    return 1;
+}
+
+/* A call or detour row written now: over the displaced words, OK while the owner holds it. */
+static mhfu_hook_rc_t write_at_once(const hook_row_t *row, uint32_t addr, const uint32_t *words,
+                                    const char *owner)
+{
+    uint32_t expect[2];
+    expected(row, expect);
+    if (words_are(addr, expect, row->word_count))
+        return patch_now(addr, words, row->word_count, owner);
+    if (holds(addr, row->word_count, owner)) return MHFU_HOOK_OK;
+    if (first_mismatch(addr))
+        mhfu_log("[hook] '%s' @0x%08lx: found 0x%08lx, expected 0x%08lx", owner,
+                 (unsigned long)addr, (unsigned long)WORD(addr), (unsigned long)expect[0]);
+    return MHFU_HOOK_BADARG;
+}
+
+static mhfu_hook_rc_t install_code(const hook_row_t *row, uint32_t addr,
+                                   const mhfu_hook_target_t *target)
+{
+    const char *owner = target->owner;
+    if (row->when == WHEN_QUIET && holds(addr, row->word_count, owner)) return MHFU_HOOK_OK;
+    mhfu_hook_rc_t status = check_free(addr, row->word_count, owner);
+    if (status != MHFU_HOOK_OK) return status;
+    uint32_t words[2] = {0, MIPS_NOP};
+    if (row->kind == ROW_WORD) {
+        words[0] = mips_j(target->stub);
+    } else {
+        uint32_t wrapper = row_wrapper(row, addr, target);
+        if (!wrapper) return MHFU_HOOK_NOSPACE;
+        words[0] = row->kind == ROW_CALL ? mips_jal(wrapper) : mips_j(wrapper);
+    }
+    if (row->when == WHEN_QUIET) {
+        uint32_t expect[2];
+        expected(row, expect);
+        return queue(addr, row->word_count, expect, words, owner);
+    }
+    if (row->kind == ROW_WORD) return patch_now(addr, words, row->word_count, owner);
+    return write_at_once(row, addr, words, owner);
+}
+
+extern "C" uint32_t mhfu_hook_address(mhfu_hook_id_t id, uint32_t base)
+{
+    if (id < 0 || id >= MHFU_HOOK_COUNT) return 0;
+    return k_rows[id].site + base + k_rows[id].slot;
+}
+
+extern "C" mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *target)
+{
+    if (id < 0 || id >= MHFU_HOOK_COUNT || !target || !fits(&k_rows[id], target))
+        return MHFU_HOOK_BADARG;
+    const hook_row_t *row = &k_rows[id];
+    uint32_t addr = mhfu_hook_address(id, target->base);
+    if (addr & 3) return MHFU_HOOK_BADARG;
+    lock();
+    mhfu_hook_rc_t status;
+    if (row->kind == ROW_VTABLE) {
+        hook_record_t *record;
+        status = claim(HK_VTABLE, addr, 1, target->owner, &record);
+        if (status == MHFU_HOOK_OK) data_write(addr, target->stub);
+    } else {
+        status = install_code(row, addr, target);
+    }
+    status = logged(status, addr, target->owner);
     unlock();
     return status;
 }
@@ -460,41 +494,19 @@ extern "C" void mhfu_hook_release(const char *owner)
 
 /* --- internal.h ----------------------------------------------------------------------- */
 
-extern "C" mhfu_hook_rc_t mhfu_hook_detour_now(uint32_t addr, uint32_t expect0,
-                                               uint32_t expect1, mhfu_wrap_fn pre,
-                                               const char *owner)
+extern "C" int mhfu_hook_pristine(mhfu_hook_id_t id, uint32_t base)
 {
-    if (!owner || !pre || (addr & 3) || is_control(expect0) || is_control(expect1))
-        return MHFU_HOOK_BADARG;
+    if (id < 0 || id >= MHFU_HOOK_COUNT || k_rows[id].kind == ROW_VTABLE) return 0;
+    uint32_t expect[2];
+    expected(&k_rows[id], expect);
+    return words_are(mhfu_hook_address(id, base), expect, k_rows[id].word_count);
+}
+
+extern "C" mhfu_hook_rc_t mhfu_hook_word(uint32_t addr, uint32_t word, const char *owner)
+{
+    if (!owner || (addr & 3)) return MHFU_HOOK_BADARG;
     lock();
-    mhfu_hook_rc_t status = logged(check_free(addr, 2, owner), addr, owner);
-    if (status == MHFU_HOOK_OK) {
-        mhfu_wrap_t wrap;
-        detour_wrap(&wrap, addr, expect0, expect1, pre);
-        uint32_t built = wrapper_find(addr, &wrap);
-        uint32_t word0 = WORD(addr), word1 = WORD(addr + 4);
-        if (built && word0 == mips_j(built)) {
-            status = MHFU_HOOK_OK;                                    /* still ours */
-        } else if (word0 == expect0 && word1 == expect1) {
-            uint32_t wrapper = wrapper_for(addr, &wrap);
-            const uint32_t word[2] = {mips_j(wrapper), MIPS_NOP};
-            status = wrapper ? logged(patch_now(addr, word, 2, owner), addr, owner)
-                             : MHFU_HOOK_NOSPACE;
-        } else {
-            status = MHFU_HOOK_BADARG;
-            int seen = 0, slot = -1;
-            for (int wrapper_index = 0; wrapper_index < MAX_WRAPPERS; wrapper_index++) {
-                if (g_mismatch_logged[wrapper_index] == addr) seen = 1;
-                if (!g_mismatch_logged[wrapper_index] && slot < 0) slot = wrapper_index;
-            }
-            if (!seen) {
-                mhfu_log("[hook] '%s' detour @0x%08lx: found 0x%08lx 0x%08lx, expected "
-                         "0x%08lx 0x%08lx", owner, (unsigned long)addr, (unsigned long)word0,
-                         (unsigned long)word1, (unsigned long)expect0, (unsigned long)expect1);
-                if (slot >= 0) g_mismatch_logged[slot] = addr;
-            }
-        }
-    }
+    mhfu_hook_rc_t status = logged(patch_now(addr, &word, 1, owner), addr, owner);
     unlock();
     return status;
 }
