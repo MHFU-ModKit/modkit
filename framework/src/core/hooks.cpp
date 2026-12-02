@@ -2,8 +2,8 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* Hook arbitration (hooks.h): every patched word or vtable slot has one owner and keeps its
  * original value for the release, and the row of hooks.toml it belongs to says how and when it
- * is written. Code patches that wait for a JIT-cold screen queue here and the deferred thread
- * lands them; detour and call wrappers are built once per address. */
+ * is written and builds its stub. Code patches that wait for a JIT-cold screen queue here and the
+ * deferred thread lands them; a wrapper in the code cave is built once per shape. */
 #include <string.h>
 
 #include "mhfu/hooks.h"
@@ -48,9 +48,8 @@ typedef struct {
 } queued_t;
 
 typedef struct {
-    uint32_t    addr;          /* 0: free */
     mhfu_wrap_t wrap;
-    uint32_t    wrapper;
+    uint32_t    wrapper;       /* 0: free */
 } wrapper_rec_t;
 
 static hook_record_t g_hooks[MAX_HOOKS];
@@ -109,7 +108,8 @@ extern "C" void mhfu_hook_init(void)
 
 enum { ROW_VTABLE, ROW_WORD, ROW_CALL, ROW_DETOUR };
 enum { WHEN_NOW, WHEN_QUIET, WHEN_OVERLAY_LOAD };
-enum { ROW_PRE = 1, ROW_POST = 2, ROW_BASE = 4 };   /* the helpers a target hands over; base */
+/* the helpers a target hands over (tools/hooks.py Hook.helpers) */
+enum { ROW_PRE = 1, ROW_POST = 2, ROW_BASE = 4, ROW_FUNC = 8, ROW_AT = 16 };
 
 typedef struct {
     uint8_t  kind, when, word_count, flags;
@@ -117,6 +117,7 @@ typedef struct {
     uint32_t slot;           /* vtable rows */
     uint32_t callee;         /* call rows */
     uint32_t displaced[2];
+    mhfu_hook_build_fn *build;   /* 0: a wrap shape, built here */
 } hook_row_t;
 
 static const hook_row_t k_rows[] = {
@@ -268,31 +269,31 @@ static int same_wrap(const mhfu_wrap_t *left, const mhfu_wrap_t *right)
     return 1;
 }
 
-/* The wrapper already built for addr from w, or 0. */
-static uint32_t wrapper_find(uint32_t addr, const mhfu_wrap_t *wrap)
+/* The cave's wrapper built from wrap, or 0. Its words are wrap's alone, so rows of one shape share
+ * it (the four picker slots). */
+static uint32_t wrapper_find(const mhfu_wrap_t *wrap)
 {
     for (int wrapper_index = 0; wrapper_index < MAX_WRAPPERS; wrapper_index++) {
         const wrapper_rec_t *record = &g_wrappers[wrapper_index];
-        if (record->addr == addr && same_wrap(&record->wrap, wrap)) return record->wrapper;
+        if (record->wrapper && same_wrap(&record->wrap, wrap)) return record->wrapper;
     }
     return 0;
 }
 
-/* The wrapper for addr built from w, reusing an identical one; 0 when full. */
+/* The cave's wrapper for addr built from wrap, reusing an identical one; 0 when full. */
 static uint32_t wrapper_for(uint32_t addr, const mhfu_wrap_t *wrap)
 {
-    uint32_t wrapper = wrapper_find(addr, wrap);
+    uint32_t wrapper = wrapper_find(wrap);
     if (wrapper) return wrapper;
     wrapper_rec_t *free_rec = 0;
     for (int wrapper_index = 0; wrapper_index < MAX_WRAPPERS && !free_rec; wrapper_index++)
-        if (!g_wrappers[wrapper_index].addr) free_rec = &g_wrappers[wrapper_index];
+        if (!g_wrappers[wrapper_index].wrapper) free_rec = &g_wrappers[wrapper_index];
     if (!free_rec) {
         mhfu_log("[hook] wrapper table full @0x%08lx", (unsigned long)addr);
         return 0;
     }
     wrapper = mhfu_wrap_build(wrap);
     if (!wrapper) { mhfu_log("[hook] code cave full @0x%08lx", (unsigned long)addr); return 0; }
-    free_rec->addr = addr;
     free_rec->wrap = *wrap;
     free_rec->wrapper = wrapper;
     return wrapper;
@@ -373,30 +374,52 @@ static void expected(const hook_row_t *row, uint32_t *expect)
     expect[1] = row->displaced[1];
 }
 
+/* 1 when target hands over the helpers row names and no other; `at` is a builder's, or a slot
+ * wrapper's that is not to live in the code cave. */
 static int fits(const hook_row_t *row, const mhfu_hook_target_t *target)
 {
-    int takes_stub = row->kind == ROW_VTABLE || row->kind == ROW_WORD;
-    return target->owner && takes_stub == (target->stub != 0)
-           && !(row->flags & ROW_PRE) == !target->pre && !(row->flags & ROW_POST) == !target->post
-           && !(row->flags & ROW_BASE) == !target->base;
+    const int flags = row->flags;
+    if (!target->owner || !(flags & ROW_PRE) != !target->pre || !(flags & ROW_POST) != !target->post
+        || !(flags & ROW_FUNC) != !target->call || !(flags & ROW_BASE) != !target->base
+        || !(flags & ROW_AT) != !target->inputs)
+        return 0;
+    if (flags & ROW_AT) return target->at && target->cap > 0;
+    return !target->at || (!row->build && row->kind == ROW_VTABLE && target->cap >= MHFU_WRAP_WORDS);
 }
 
-/* A detour's or a call's wrapper; 0 when a table or the cave is full. */
-static uint32_t row_wrapper(const hook_row_t *row, uint32_t addr, const mhfu_hook_target_t *target)
+/* A wrap row's wrapper: around what a slot held (pc = it) or a call's callee, or over a detour's
+ * displaced words; call_only calls the target's function instead. */
+static void row_wrap(const hook_row_t *row, uint32_t addr, uint32_t original,
+                     const mhfu_hook_target_t *target, mhfu_wrap_t *wrap)
 {
-    mhfu_wrap_t wrap;
-    memset(&wrap, 0, sizeof(wrap));
-    wrap.pre  = target->pre;
-    wrap.post = target->post;
-    wrap.pc   = addr;
-    if (row->kind == ROW_CALL) {
-        wrap.call = row->callee;
+    memset(wrap, 0, sizeof(*wrap));
+    wrap->pre  = target->pre;
+    wrap->post = target->post;
+    wrap->pc   = row->kind == ROW_VTABLE ? original : addr;
+    if (row->kind == ROW_DETOUR) {
+        wrap->tail[0]    = row->displaced[0];
+        wrap->tail[1]    = row->displaced[1];
+        wrap->tail_count = 2;
+        wrap->resume     = addr + 8;
     } else {
-        wrap.tail[0]    = row->displaced[0];
-        wrap.tail[1]    = row->displaced[1];
-        wrap.tail_count = 2;
-        wrap.resume     = addr + 8;
+        wrap->call = (row->flags & ROW_FUNC) ? target->call : original;
     }
+}
+
+/* The stub row's patch at addr points at, standing in for original: a wrap row's wrapper (at
+ * target->at, else in the cave) or what its builder builds; 0 when it does not fit. */
+static uint32_t row_stub(const hook_row_t *row, uint32_t addr, uint32_t original,
+                         const mhfu_hook_target_t *target)
+{
+    if (row->build) {
+        uint32_t stub = row->build(original, target);
+        mhfu_hook_flush_caches();
+        return stub;
+    }
+    mhfu_wrap_t wrap;
+    row_wrap(row, addr, original, target, &wrap);
+    if (target->at)
+        return mhfu_wrap_build_at(target->at, &wrap) ? (uint32_t)(uintptr_t)target->at : 0;
     return wrapper_for(addr, &wrap);
 }
 
@@ -434,14 +457,9 @@ static mhfu_hook_rc_t install_code(const hook_row_t *row, uint32_t addr,
     if (row->when == WHEN_QUIET && holds(addr, row->word_count, owner)) return MHFU_HOOK_OK;
     mhfu_hook_rc_t status = check_free(addr, row->word_count, owner);
     if (status != MHFU_HOOK_OK) return status;
-    uint32_t words[2] = {0, MIPS_NOP};
-    if (row->kind == ROW_WORD) {
-        words[0] = mips_j(target->stub);
-    } else {
-        uint32_t wrapper = row_wrapper(row, addr, target);
-        if (!wrapper) return MHFU_HOOK_NOSPACE;
-        words[0] = row->kind == ROW_CALL ? mips_jal(wrapper) : mips_j(wrapper);
-    }
+    uint32_t stub = row_stub(row, addr, row->kind == ROW_CALL ? row->callee : addr, target);
+    if (!stub) return MHFU_HOOK_NOSPACE;
+    uint32_t words[2] = {row->kind == ROW_CALL ? mips_jal(stub) : mips_j(stub), MIPS_NOP};
     if (row->when == WHEN_QUIET) {
         uint32_t expect[2];
         expected(row, expect);
@@ -449,6 +467,38 @@ static mhfu_hook_rc_t install_code(const hook_row_t *row, uint32_t addr,
     }
     if (row->kind == ROW_WORD) return patch_now(addr, words, row->word_count, owner);
     return write_at_once(row, addr, words, owner);
+}
+
+/* What a slot stands for: what it held when owner claimed it, else what it holds. */
+static uint32_t slot_original(uint32_t addr, const char *owner)
+{
+    for (int hook_index = 0; hook_index < MAX_HOOKS; hook_index++) {
+        const hook_record_t *record = &g_hooks[hook_index];
+        if (record->kind == HK_VTABLE && record->addr == addr
+            && strncmp(record->owner, owner, OWNER_LEN - 1) == 0)
+            return record->original[0];
+    }
+    return WORD(addr);
+}
+
+/* A slot pointed at its row's stub, built around what the slot stands for. */
+static mhfu_hook_rc_t install_slot(const hook_row_t *row, uint32_t addr,
+                                   const mhfu_hook_target_t *target)
+{
+    mhfu_hook_rc_t status = check_free(addr, 1, target->owner);
+    if (status != MHFU_HOOK_OK) return status;
+    uint32_t stub = row_stub(row, addr, slot_original(addr, target->owner), target);
+    if (!stub) return MHFU_HOOK_NOSPACE;
+    hook_record_t *record;
+    status = claim(HK_VTABLE, addr, 1, target->owner, &record);
+    if (status == MHFU_HOOK_OK) data_write(addr, stub);
+    return status;
+}
+
+extern "C" uint32_t mhfu_hook_function(uint32_t original, const mhfu_hook_target_t *target)
+{
+    (void)original;
+    return target->call;
 }
 
 extern "C" uint32_t mhfu_hook_address(mhfu_hook_id_t id, uint32_t base)
@@ -465,14 +515,8 @@ extern "C" mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_t
     uint32_t addr = mhfu_hook_address(id, target->base);
     if (addr & 3) return MHFU_HOOK_BADARG;
     lock();
-    mhfu_hook_rc_t status;
-    if (row->kind == ROW_VTABLE) {
-        hook_record_t *record;
-        status = claim(HK_VTABLE, addr, 1, target->owner, &record);
-        if (status == MHFU_HOOK_OK) data_write(addr, target->stub);
-    } else {
-        status = install_code(row, addr, target);
-    }
+    mhfu_hook_rc_t status = row->kind == ROW_VTABLE ? install_slot(row, addr, target)
+                                                    : install_code(row, addr, target);
     status = logged(status, addr, target->owner);
     unlock();
     return status;

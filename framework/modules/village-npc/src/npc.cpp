@@ -313,17 +313,7 @@ static int hooks_init(void)
                  (unsigned)rd32(slot));
         return -1;
     }
-    mhfu_wrap_t wrap_spec = {};
-    wrap_spec.pre = brain_pre;
-    wrap_spec.call = MHFU_NPC_BRAIN;
-    wrap_spec.post = brain_post;
-    wrap_spec.pc = MHFU_NPC_BRAIN;
-    uint32_t wrapper = mhfu_wrap_build(&wrap_spec);
-    if (!wrapper) {
-        mhfu_log("[%s] no room for the brain wrapper", OWNER);
-        return -1;
-    }
-    const mhfu_hook_target_t target = {.owner = OWNER, .stub = wrapper};
+    const mhfu_hook_target_t target = {.owner = OWNER, .pre = brain_pre, .post = brain_post};
     mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_NPC_BRAIN, &target);
     if (status != MHFU_HOOK_OK) {
         mhfu_log("[%s] brain swap rc=%d", OWNER, (int)status);

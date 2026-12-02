@@ -22,8 +22,11 @@
 #   code                    what is patched: data, eboot code or overlay code
 #   thread                  where the stub runs: game, ai (the game thread inside the AI tick),
 #                           construction (the big-monster construction thread) or boot
-#   stub                    its builder: wrap.<shape> (wrap.h), joint_fix, em_vhook.<slot>, or
-#                           function (a C function with the hooked one's ABI)
+#   stub                    the stub's shape, which hooks.cpp builds from the site's helpers:
+#                           wrap.<shape> (wrap.h; a slot's wrapper calls what the slot held,
+#                           call_only the site's function instead), or a builder that
+#                           tools/hooks.py maps to its C function: joint_fix, em_vhook.<slot>, or
+#                           function (the site's C function, with the hooked one's ABI)
 #   args                    argument registers the hooked function or the stub receives
 #   module                  who installs it: framework, monster-ai, village-npc or mods/<name>
 #   jit_cold = "why"        a code row written now: why the JIT has not translated it yet

@@ -310,20 +310,11 @@ extern "C" int mhfu_ai_install_slot_picked(void)
     return mhfu_ai_install_overlay_loaded();
 }
 
-/* A vtable swap is a data write, so the JIT cannot miss it. */
+/* A vtable swap is a data write, so the JIT cannot miss it. The slots hold ACTION_PICKER, so
+ * the rows share one wrapper. */
 extern "C" int mhfu_ai_install_picker(void)
 {
-    static uint32_t s_wrapper = 0;
-    if (!s_wrapper) {
-        mhfu_wrap_t wrap_spec = {};
-        wrap_spec.pre  = picker_pre;
-        wrap_spec.call = MHFU_ACTION_PICKER;
-        wrap_spec.post = picker_post;
-        wrap_spec.pc   = MHFU_ACTION_PICKER;
-        s_wrapper = mhfu_wrap_build(&wrap_spec);
-        if (!s_wrapper) return failed("picker wrapper", MHFU_HOOK_NOSPACE);
-    }
-    const mhfu_hook_target_t target = {.owner = OWNER, .stub = s_wrapper};
+    const mhfu_hook_target_t target = {.owner = OWNER, .pre = picker_pre, .post = picker_post};
     int hooked = 0;
     for (const auto &picker_row : k_picker_rows) {
         mhfu_hook_rc_t status = mhfu_hook_install(picker_row.id, &target);

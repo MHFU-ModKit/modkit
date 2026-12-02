@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Render the hook table, hooks.toml, for hooks.cpp: hooks.gen.h names each row's id
-(MHFU_HOOK_<NAME>) and hooks.gen.inc holds the rows in that order.
+(MHFU_HOOK_<NAME>) and declares the builders the rows name, and hooks.gen.inc holds the rows in
+that order.
 
     python tools/hooks.py hooks.toml -o build/gen
 """
@@ -39,6 +40,15 @@ WRAPS = {
     "wrap.call_only": Wrap(pre=False, post=False, call=True),
     "wrap.pre_detour": Wrap(pre=True, post=False, call=False),
 }
+# the stubs that are no wrap shape: the C builder (mhfu_hook_build_fn) hooks.cpp calls for each
+BUILDERS = {
+    "function": "mhfu_hook_function",
+    "joint_fix": "mhfu_joint_fix_build",
+    "em_vhook.ai": "mhfu_em_build_ai",
+    "em_vhook.act": "mhfu_em_build_act",
+    "em_vhook.events": "mhfu_em_build_events",
+    "em_vhook.query": "mhfu_em_build_query",
+}
 
 
 @dataclass(frozen=True)
@@ -74,6 +84,21 @@ class Hook:
         """Words the patch writes."""
         return len(self.displaced) or 1
 
+    @property
+    def helpers(self) -> frozenset[str]:
+        """The mhfu_hook_target_t fields a site hands over for this row: pre, post, call (a
+        function run in the hooked one's place), base, and at (with cap and inputs, for a
+        builder that builds in place)."""
+        shape = WRAPS.get(self.stub)
+        wanted = {
+            "pre": bool(shape and shape.pre),
+            "post": bool(shape and shape.post),
+            "call": self.stub in ("wrap.call_only", "function"),
+            "base": self.field_site,
+            "at": self.stub in BUILDERS and self.stub != "function",
+        }
+        return frozenset(name for name, wants in wanted.items() if wants)
+
 
 _FIELDS = frozenset(field.name for field in fields(Hook)) - {"name"}
 _REQUIRED = _FIELDS - {"slot", "callee", "displaced", "jit_cold", "direct"}
@@ -94,10 +119,14 @@ def _check(hook: Hook) -> None:
         raise ValueError("a slot belongs to vtable rows, and only to them")
     if (hook.callee is None) == (hook.kind == "call"):
         raise ValueError("a callee belongs to call rows, and only to them")
+    shape = WRAPS.get(hook.stub)
+    if shape is None and hook.stub not in BUILDERS:
+        raise ValueError(f"stub {hook.stub!r} is no wrap shape and no builder")
     if hook.kind in ("call", "detour"):
-        shape = WRAPS.get(hook.stub)
         if shape is None or shape.call != (hook.kind == "call"):
             raise ValueError(f"a {hook.kind} row's stub is a wrap shape that fits it")
+    elif shape is not None and (hook.kind == "word" or not shape.call):
+        raise ValueError(f"a {hook.kind} row's stub is a builder or a wrap shape that calls")
     if hook.name.upper() in RESERVED or not hook.name.isidentifier() or not hook.name.islower():
         raise ValueError(f"a row name is a lower-case C identifier and not one of {RESERVED}")
 
@@ -131,34 +160,52 @@ def _symbol(key: str) -> str:
     return "MHFU_" + key.replace(".", "_")
 
 
+def builder(hook: Hook) -> str:
+    """The C function that builds the row's stub, or "0" for a wrap shape, which hooks.cpp
+    builds itself."""
+    return BUILDERS.get(hook.stub, "0")
+
+
 def render_ids(hooks: list[Hook]) -> str:
+    builders = sorted({builder(hook) for hook in hooks} - {"0"})
     lines = [
-        "/* The hook table's ids, rendered from hooks.toml by tools/hooks.py. */",
+        "/* The hook table's ids and the builders its rows name, rendered from hooks.toml by",
+        " * tools/hooks.py. */",
         "#ifndef MHFU_HOOKS_GEN_H",
         "#define MHFU_HOOKS_GEN_H",
+        "",
+        '#include "mhfu/hooks.h"',
         "",
         "enum {",
         *(f"    {hook.symbol}," for hook in hooks),
         "    MHFU_HOOK_COUNT",
         "};",
         "",
+        "#ifdef __cplusplus",
+        'extern "C" {',
+        "#endif",
+        *(f"mhfu_hook_build_fn {name};" for name in builders),
+        "#ifdef __cplusplus",
+        "}",
+        "#endif",
+        "",
         "#endif",
     ]
     return "\n".join(lines) + "\n"
 
 
+# a row's helpers as hooks.cpp's flags
+FLAGS = {
+    "pre": "ROW_PRE",
+    "post": "ROW_POST",
+    "call": "ROW_FUNC",
+    "base": "ROW_BASE",
+    "at": "ROW_AT",
+}
+
+
 def _flags(hook: Hook) -> str:
-    shape = WRAPS[hook.stub] if hook.kind in ("call", "detour") else Wrap(False, False, False)
-    flags = [
-        flag
-        for flag, wanted in (
-            ("ROW_PRE", shape.pre),
-            ("ROW_POST", shape.post),
-            ("ROW_BASE", hook.field_site),
-        )
-        if wanted
-    ]
-    return " | ".join(flags) or "0"
+    return " | ".join(flag for field, flag in FLAGS.items() if field in hook.helpers) or "0"
 
 
 def render_rows(hooks: list[Hook]) -> str:
@@ -172,7 +219,7 @@ def render_rows(hooks: list[Hook]) -> str:
         lines += [
             f"/* {hook.name} */",
             f"{{ ROW_{hook.kind.upper()}, WHEN_{hook.when.upper()}, {hook.word_count}, "
-            f"{_flags(hook)}, {site}, {slot}, {callee}, {{ {words} }} }},",
+            f"{_flags(hook)}, {site}, {slot}, {callee}, {{ {words} }}, {builder(hook)} }},",
         ]
     return "\n".join(lines) + "\n"
 

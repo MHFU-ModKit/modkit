@@ -11,9 +11,15 @@
  * the prologue (the entry's delay slot would run `sw ra` on an unadjusted sp); there s4 = a1
  * and a2 is live, and the next word runs as our J's delay slot, as it would unpatched.
  */
+#include "mhfu/hooks.h"
 #include "mhfu/mips.h"
 #include "addresses.gen.h"
 #include "internal.h"
+#ifndef MHFU_HOST
+#include "mhfu/log.h"
+#include "mhfu/memory.h"
+#include "hooks.gen.h"
+#endif
 
 #define OWNER       "mhfu_joint"
 #define STUB_INSNS  16
@@ -49,12 +55,19 @@ extern "C" int mhfu_joint_fix_emit(uint32_t *out, int cap, uint32_t skel_word)
     return word_count;
 }
 
-#ifndef MHFU_HOST
-#include "mhfu/hooks.h"
-#include "mhfu/log.h"
-#include "mhfu/memory.h"
-#include "hooks.gen.h"
+/* The joint_fix row's builder: the stub at target->at, NOP-padded to the cap, loading the
+ * skeleton from the word at target->inputs. */
+extern "C" uint32_t mhfu_joint_fix_build(uint32_t original, const mhfu_hook_target_t *target)
+{
+    (void)original;
+    int word_count = mhfu_joint_fix_emit(target->at, target->cap,
+                                         (uint32_t)(uintptr_t)target->inputs);
+    if (!word_count) return 0;
+    for (int index = word_count; index < target->cap; index++) target->at[index] = MIPS_NOP;
+    return (uint32_t)(uintptr_t)target->at;
+}
 
+#ifndef MHFU_HOST
 static uint32_t g_stub[STUB_INSNS] __attribute__((aligned(64)));
 static volatile uint32_t g_skel;   /* the stub loads it on every call */
 
@@ -70,11 +83,8 @@ extern "C" void mhfu_joint_fix_skeleton(uint32_t skel)
 
 extern "C" void mhfu_joint_fix_init(void)
 {
-    int word_count = mhfu_joint_fix_emit(g_stub, STUB_INSNS, (uint32_t)(uintptr_t)&g_skel);
-    for (int index = word_count; index < STUB_INSNS; index++) g_stub[index] = MIPS_NOP;
-    mhfu_hook_flush_caches();
-
-    const mhfu_hook_target_t target = {.owner = OWNER, .stub = (uint32_t)(uintptr_t)g_stub};
+    const mhfu_hook_target_t target = {.owner = OWNER, .at = g_stub, .cap = STUB_INSNS,
+                                       .inputs = (const void *)(uintptr_t)&g_skel};
     mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_JOINT_FIX, &target);
     mhfu_log("[joint] fix %s @0x%08X -> stub 0x%08X (rc=%d)",
              status == MHFU_HOOK_OK ? "queued" : "FAILED", MHFU_JOINT_BUILDER_HOOK,
