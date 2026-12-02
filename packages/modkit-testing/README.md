@@ -25,12 +25,16 @@ session-scoped; an unset variable skips the test, one that names no directory fa
 It registers three hypothesis profiles and loads the one `HYPOTHESIS_PROFILE` names, `dev` by
 default: `ci` (50 examples, no example database), `dev` (100) and `deep` (2000, no deadline).
 
+`modkit_testing.mutations.byte_mutations(data)` is a hypothesis strategy that edits a valid
+file's bytes (a bit flip, a cut, an extension, a word overwritten), for a reader's
+malformed-input property.
+
 `modkit_testing.mips` encodes MIPS instructions for test code (`lui`, `lw`, `jal`, `beq`, ...,
 with `hi`/`lo` for address halves), so a test can build the code it analyses.
 
 ## Status
 
-The two game-data fixtures, the hypothesis profiles and the MIPS encoders; the packages' own
+The two game-data fixtures, the hypothesis profiles, the byte mutations and the MIPS encoders; the packages' own
 fixtures live in their `conftest.py`.
 
 ## Licence

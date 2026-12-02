@@ -17,6 +17,8 @@ iso = [
     "pycdlib>=1.14",
     "mhef @ git+https://github.com/MHFU-ModKit/mhef@0d0ba4802d4dfcf4f4960a8ebb7c69a8bf48780f",
 ]
+# the strategies module: hypothesis strategies that build every format's models
+strategies = ["hypothesis>=6.100"]
 
 [project.scripts]
 mhp-formats = "mhp_formats.cli:main"

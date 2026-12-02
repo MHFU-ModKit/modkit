@@ -1362,15 +1362,19 @@ iso = [
     { name = "mhef" },
     { name = "pycdlib" },
 ]
+strategies = [
+    { name = "hypothesis" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "construct", specifier = ">=2.10.70" },
     { name = "construct-typing", specifier = ">=0.8" },
+    { name = "hypothesis", marker = "extra == 'strategies'", specifier = ">=6.100" },
     { name = "mhef", marker = "extra == 'iso'", git = "https://github.com/MHFU-ModKit/mhef?rev=0d0ba4802d4dfcf4f4960a8ebb7c69a8bf48780f" },
     { name = "pycdlib", marker = "extra == 'iso'", specifier = ">=1.14" },
 ]
-provides-extras = ["iso"]
+provides-extras = ["iso", "strategies"]
 
 [[package]]
 name = "mkdocs"
