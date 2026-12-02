@@ -61,7 +61,8 @@ Modelled after the C host's source:
 - the tick: `mhfu_tick` at 2 Hz, in an area or the village, or after three passes of village
   roam.
 - the sandbox and the host's constants (`framework/lua/host.toml`), the prelude, and `require`
-  over the mod's own `lib/` and the bundled libraries.
+  over the mod's own `lib/` and the bundled libraries. `mhfu_sim.hostconfig` reads `host.toml`:
+  the log cap, the worker's timing and the other values come from there, as the PRX's do.
 
 Any other function records its call (`calls`) and answers the zero of its declared return
 types; `stub` answers otherwise. A call with the wrong arity or an integer outside 32 bits raises
