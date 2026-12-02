@@ -128,8 +128,6 @@ static int lua_host_init(void)
 
     if (lua_host_setup() != 0) return -1;
 
-    /* freecam is not installed (freecam.cpp) */
-
     /* Only now may the event trampolines enter the VM: setup may already have
      * installed framework hooks. */
     mhfu_lua_ready = 1;
