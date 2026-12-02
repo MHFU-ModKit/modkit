@@ -11,11 +11,14 @@ from mhfu import addresses
 from mhfu.memory import Memory
 from mhfu.structs import DRAW_GATE, Entity, Game, Screen
 
-LOG_LINE = 255  # src/core/log.cpp mhfu_log: vsnprintf into char[256]
-HELD_CAP = 4096  # src/core/log.cpp EARLY_CAP
+from mhfu_sim import hostconfig
+
+CONFIG = hostconfig.current()
+LOG_LINE = CONFIG.log.line  # src/core/log.cpp mhfu_log: vsnprintf into char[line + 1]
+HELD_CAP = CONFIG.log.held  # src/core/log.cpp EARLY_CAP
 HELD = "--- held until ms0 was safe ---"
 SLOTS = addresses.ENTITY_REGISTRY.count or 0
-LISTED = 16  # mods/lua_host/bind_entity.cpp lb_entities_of_type
+LISTED = CONFIG.bindings.entities_listed  # mods/lua_host/bind_entity.cpp lb_entities_of_type
 F32_MAX = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
 WORD = 0xFFFFFFFF
 

@@ -19,7 +19,7 @@ from mhfu.memory import Image, Space, Unmapped
 from mhfu.structs import SPECIES_IDS, SPECIES_NAMES, Entity
 from mhfu.views import View
 
-from mhfu_sim import files, sandbox
+from mhfu_sim import files, hostconfig
 from mhfu_sim._host import MODELS, Host
 from mhfu_sim.declarations import alternatives, fun_params, merge, merge_types, parse, types
 
@@ -47,12 +47,13 @@ return kernel
 """
 """Captured before the sandbox closes: the loader, pcall and the binding and require glue."""
 
-MODS = "ms0:/PSP/PLUGINS/mhfu_framework/mods"  # mods/lua_host/scripts.cpp LUA_MODS_DIR
-NAME_CAP = 64  # mods/lua_host/scripts.cpp NAME_CAP
-PACKAGE_DROPPED = ("loadlib", "searchpath", "path", "cpath")  # scripts.cpp install_require
+CONFIG = hostconfig.current()
+MODS = CONFIG.scripts.mods_dir  # mods/lua_host/scripts.cpp LUA_MODS_DIR
+NAME_CAP = CONFIG.scripts.name_cap  # mods/lua_host/scripts.cpp NAME_CAP
 LIBRARY = re.compile(r"[A-Za-z0-9_]*\Z")
-PASS_MS, TICK_PASSES, ROAM_SETTLED = 100, 5, 3  # mods/lua_host/init.cpp worker and call_tick
-DOC_LINE = re.compile(r"^[ \t]*---.*$", re.M)  # the Makefile blanks these in the embedded prelude
+PASS_MS = CONFIG.worker.pass_ms  # mods/lua_host/init.cpp worker and call_tick
+TICK_PASSES = CONFIG.worker.tick_passes
+ROAM_SETTLED = CONFIG.worker.roam_settled
 ENTITY_SPAN = -(-(max(addresses.ENTITY.fields.values()) + 0x100) // 0x100) * 0x100
 """Heap bytes per spawned entity: past its last field, whose type is narrower than 0x100."""
 INT32 = range(-(2**31), 2**32)
@@ -165,14 +166,14 @@ class World:
 
     def _setup(self) -> None:
         """mods/lua_host/init.cpp lua_host_setup: the sandbox, the mhfu table, the prelude."""
-        box = sandbox.load(files.sandbox())
+        box = CONFIG.sandbox
         lua_globals = self.lua.globals()
         package = lua_globals.package
         for name in (*box.closed, "python"):
             lua_globals[name] = package.loaded[name] = None
         package.searchers[2] = self._kernel.searcher(self._find)
         package.searchers[4] = package.searchers[3] = None
-        for field in PACKAGE_DROPPED:
+        for field in box.package_removed:
             package[field] = None
         for name in box.removed:
             lua_globals[name] = None
@@ -183,7 +184,7 @@ class World:
             mhfu[const.name] = _s32(const.value)
         mhfu.addr = self._run(addresses.render_lua(addresses.table()), "=addr")
         lua_globals.mhfu = mhfu
-        prelude = DOC_LINE.sub("", files.prelude().read_text(encoding="utf-8"))
+        prelude = files.embedded_prelude()
         self._run(prelude, prelude)
 
     def _run(self, source: str, name: str) -> Any:

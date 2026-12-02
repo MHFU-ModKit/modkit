@@ -60,8 +60,8 @@ Modelled after the C host's source:
   callback type and its class.
 - the tick: `mhfu_tick` at 2 Hz, in an area or the village, or after three passes of village
   roam.
-- the sandbox (`framework/lua/sandbox.toml`), the prelude, and `require` over the mod's own
-  `lib/` and the bundled libraries.
+- the sandbox and the host's constants (`framework/lua/host.toml`), the prelude, and `require`
+  over the mod's own `lib/` and the bundled libraries.
 
 Any other function records its call (`calls`) and answers the zero of its declared return
 types; `stub` answers otherwise. A call with the wrong arity or an integer outside 32 bits raises

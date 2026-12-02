@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+# What lua_host and the log fix for mods, one source: tools/lua_api.py renders it into the PRX
+# (lua_api.gen.inc and host.gen.h) and mhfu-sim reads this file. Where a value is used is named
+# per table.
+
+# mods/lua_host/init.cpp: the standard libraries it opens, in order, then the base library's
+# globals it removes; scripts.cpp install_require then drops the package fields.
+[sandbox]
+libs = ["_G", "table", "string", "math"]
+removed = [
+    "dofile", "loadfile", "load", "loadstring", "collectgarbage", "rawget", "rawset", "rawequal",
+    "rawlen",
+]
+package_removed = ["loadlib", "searchpath", "path", "cpath"]
+
+# src/core/log.cpp: a line is cut at `line` bytes; lines held while ms0 is not safe fit in `held`.
+[log]
+line = 255
+held = 4096
+
+# mods/lua_host/scripts.cpp: where mods live and the longest name a script or library has.
+[scripts]
+mods_dir = "ms0:/PSP/PLUGINS/mhfu_framework/mods"
+name_cap = 64
+
+# mods/lua_host/init.cpp worker: a pass every `pass_ms`, mhfu_tick every `tick_passes` passes, and
+# village roam counts once it has held for `roam_settled` passes.
+[worker]
+pass_ms = 100
+tick_passes = 5
+roam_settled = 3
+
+# mods/lua_host/bind_entity.cpp: entities mhfu.entities_of_type lists.
+[bindings]
+entities_listed = 16
