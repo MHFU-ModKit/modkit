@@ -24,6 +24,11 @@ mhp-formats = "mhp_formats.cli:main"
 [tool.coverage.report]
 fail_under = 98
 
+# `modkit-ci mutate mhp-formats`; the only list of what is mutated and which tests kill it
+[tool.mutmut]
+source_paths = ["src/mhp_formats"]
+pytest_add_cli_args_test_selection = ["tests"]
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"

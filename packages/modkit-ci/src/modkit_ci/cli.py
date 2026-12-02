@@ -17,6 +17,7 @@ from modkit_ci import (
     docs,
     duplicates,
     luals,
+    mutate,
     registry,
     release,
     testrun,
@@ -34,6 +35,7 @@ _MODULES = (
     bundle,
     release,
     duplicates,
+    mutate,
 )
 
 
