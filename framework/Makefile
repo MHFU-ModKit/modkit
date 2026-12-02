@@ -48,10 +48,10 @@ $(GEN)/modules.mk: ../release-please-config.json ../.release-please-manifest.jso
 	@mkdir -p $(@D)
 	uv run python tools/modules.py -o $(GEN)
 
-# the Lua API's registration table and prototypes (lua_api.gen.inc comes with the header)
-$(GEN)/lua_api.gen.h: $(DECLARATIONS) lua/sandbox.toml tools/lua_api.py \
-		../packages/mhfu-sim/src/mhfu_sim/declarations.py ../packages/mhfu-sim/src/mhfu_sim/sandbox.py
-	uv run python tools/lua_api.py $(DECLARATIONS) --sandbox lua/sandbox.toml -o $(GEN)
+# the Lua API's registration table and prototypes (lua_api.gen.inc and host.gen.h come with the header)
+$(GEN)/lua_api.gen.h: $(DECLARATIONS) lua/host.toml tools/lua_api.py \
+		../packages/mhfu-sim/src/mhfu_sim/declarations.py ../packages/mhfu-sim/src/mhfu_sim/hostconfig.py
+	uv run python tools/lua_api.py $(DECLARATIONS) --host lua/host.toml -o $(GEN)
 
 # the hook table's rows (hooks.gen.h, their ids, comes with them)
 $(GEN)/hooks.gen.inc: hooks.toml tools/hooks.py
@@ -59,9 +59,8 @@ $(GEN)/hooks.gen.inc: hooks.toml tools/hooks.py
 	uv run python tools/hooks.py hooks.toml -o $(GEN)
 
 # the prelude the PRX embeds, annotations blanked so line numbers in its errors still hold
-$(GEN)/prelude.lua: lua/lib/_prelude.lua
-	@mkdir -p $(@D)
-	sed 's/^[[:space:]]*---.*$$//' $< > $@
+$(GEN)/prelude.lua: lua/lib/_prelude.lua tools/lua_api.py ../packages/mhfu-sim/src/mhfu_sim/files.py
+	uv run python tools/lua_api.py --prelude $< -o $(GEN)
 
 # short names (.clang-tidy), parsed against the image's headers
 SYSROOT  = build/sysroot

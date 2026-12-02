@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Host builds of framework sources, for tests that call them through ctypes; the fake `mhfu` Lua
-runtime and a MIPS machine. Covers framework/tests and each carried module's tests."""
+"""Host builds of framework sources, for tests that call them through ctypes; the simulator's
+world and a MIPS machine. Covers framework/tests and each carried module's tests."""
 
 import ctypes
 import shutil
@@ -9,12 +9,12 @@ import struct
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
-from lupa.lua54 import LuaRuntime
 from mhfu import addresses
 from mhfu.fixtures import game as game
+from mhfu.structs import Screen
+from mhfu_sim.world import World
 from modkit_ci import lua_tool, registry
 from modkit_testing import mips as asm
 from unicorn import (
@@ -138,27 +138,7 @@ def mips() -> type[Mips]:
 
 
 @pytest.fixture
-def lua() -> Any:
-    """A Lua 5.4 runtime set up like lua_host: `require` finds the family's libraries, and the
-    global `mhfu` holds every function the declaration files declare as a stub returning 0, every
-    constant, `addr`, and the lists `calls` ({name, args...}) and `logs`. Tests replace fields."""
-    api = lua_tool.family_api()
-    lua_runtime = LuaRuntime()
-    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
-    build = lua_runtime.eval(
-        """function(funcs, consts, addr)
-          local m = { calls = {}, logs = {}, addr = addr }
-          for _, name in ipairs(funcs) do
-            m[name] = function(...) m.calls[#m.calls + 1] = { name, ... }; return 0 end
-          end
-          for name, value in pairs(consts) do m[name] = value end
-          m.log = function(s) m.logs[#m.logs + 1] = s end
-          mhfu = m
-        end"""
-    )
-    build(
-        lua_runtime.table_from(list(api.funcs)),
-        lua_runtime.table_from({constant.name: constant.value for constant in api.consts}),
-        lua_runtime.execute(addresses.render_lua(addresses.table())),
-    )
-    return lua_runtime
+def world(mhfu_world: World) -> World:
+    """The simulator's world, in an area: the log is written and ticks run."""
+    mhfu_world.screen = Screen.IN_AREA
+    return mhfu_world

@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The prelude against the declared API, in lupa."""
+"""The prelude against the declared API, on the simulator."""
 
-from pathlib import Path
-from typing import Any
-
-PRELUDE = Path(__file__).parents[1] / "lua" / "lib" / "_prelude.lua"
+from mhfu_sim.world import World
 
 
-def test_runs_against_the_declared_api(lua: Any) -> None:
-    lua.execute(PRELUDE.read_text(encoding="utf-8"))
-    assert lua.eval("mhfu.world.player() ~= nil and mhfu.MON.TIGREX == mhfu.MON_TIGREX")
-    assert any("[prelude]" in line for line in lua.eval("mhfu.logs").values())
+def test_runs_against_the_declared_api(world: World) -> None:
+    assert world.lua.eval("mhfu.world.player() ~= nil and mhfu.MON.TIGREX == mhfu.MON_TIGREX")
+    assert any("[prelude]" in line for (line,) in world.calls("log"))

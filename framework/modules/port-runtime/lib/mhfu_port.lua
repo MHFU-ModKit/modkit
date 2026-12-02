@@ -904,8 +904,7 @@ end
 
 --- The u32 at byte `offset` of `bin`, as read_u32 returns it.
 local function word(bin, offset)
-  local byte_0, byte_1, byte_2, byte_3 = bin:byte(offset, offset + 3)
-  return byte_0 | byte_1 << 8 | byte_2 << 16 | byte_3 << 24
+  return (string.unpack("<i4", bin, offset))   -- signed, as mhfu.read_u32 answers on any integer width
 end
 
 --- The live bytes at `address` are `bin`: a word at a time where aligned.

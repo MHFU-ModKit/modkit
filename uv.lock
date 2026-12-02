@@ -1192,6 +1192,11 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "mhfu-sim" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "lark", specifier = ">=1.2" },
@@ -1199,6 +1204,9 @@ requires-dist = [
     { name = "rabbitizer", specifier = ">=1.16" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "mhfu-sim", editable = "packages/mhfu-sim" }]
 
 [[package]]
 name = "mhfu-blender"
@@ -1339,6 +1347,11 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "mhfu-sim" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "mhfu", editable = "packages/mhfu" },
@@ -1357,6 +1370,9 @@ requires-dist = [
     { name = "setuptools", marker = "python_full_version >= '3.12'", specifier = ">=70" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "mhfu-sim", editable = "packages/mhfu-sim" }]
 
 [[package]]
 name = "mhp-formats"

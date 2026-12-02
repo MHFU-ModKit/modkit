@@ -19,7 +19,7 @@ from mhfu.memory import Image, Space, Unmapped
 from mhfu.structs import SPECIES_IDS, SPECIES_NAMES, Entity
 from mhfu.views import View
 
-from mhfu_sim import files, sandbox
+from mhfu_sim import files, hostconfig
 from mhfu_sim._host import MODELS, Host
 from mhfu_sim.declarations import alternatives, fun_params, merge, merge_types, parse, types
 
@@ -47,12 +47,13 @@ return kernel
 """
 """Captured before the sandbox closes: the loader, pcall and the binding and require glue."""
 
-MODS = "ms0:/PSP/PLUGINS/mhfu_framework/mods"  # mods/lua_host/scripts.cpp LUA_MODS_DIR
-NAME_CAP = 64  # mods/lua_host/scripts.cpp NAME_CAP
-PACKAGE_DROPPED = ("loadlib", "searchpath", "path", "cpath")  # scripts.cpp install_require
+CONFIG = hostconfig.current()
+MODS = CONFIG.scripts.mods_dir  # mods/lua_host/scripts.cpp LUA_MODS_DIR
+NAME_CAP = CONFIG.scripts.name_cap  # mods/lua_host/scripts.cpp NAME_CAP
 LIBRARY = re.compile(r"[A-Za-z0-9_]*\Z")
-PASS_MS, TICK_PASSES, ROAM_SETTLED = 100, 5, 3  # mods/lua_host/init.cpp worker and call_tick
-DOC_LINE = re.compile(r"^[ \t]*---.*$", re.M)  # the Makefile blanks these in the embedded prelude
+PASS_MS = CONFIG.worker.pass_ms  # mods/lua_host/init.cpp worker and call_tick
+TICK_PASSES = CONFIG.worker.tick_passes
+ROAM_SETTLED = CONFIG.worker.roam_settled
 ENTITY_SPAN = -(-(max(addresses.ENTITY.fields.values()) + 0x100) // 0x100) * 0x100
 """Heap bytes per spawned entity: past its last field, whose type is narrower than 0x100."""
 INT32 = range(-(2**31), 2**32)
@@ -125,16 +126,16 @@ def _fits(value: object) -> None:
 
 
 class World:
-    """User RAM, zeroed, with the Lua VM lua_host builds over it.
+    """User RAM, zeroed, with the Lua VM lua_host builds over it; `extra_ram` maps the emulator's
+    extra-RAM window too (PPSSPP memory=64), where the framework keeps its command block.
 
     `memory` is that RAM and `lua` the runtime, for what the rest does not reach: a SimError or
     SimCrash that a pcall there caught surfaces at the next `load`, `advance` or `fire`.
     """
 
-    def __init__(self) -> None:
-        self.memory = Space(
-            [Image(bytes(addresses.USER_RAM_END - addresses.MAIN_RAM), addresses.MAIN_RAM)]
-        )
+    def __init__(self, *, extra_ram: bool = False) -> None:
+        end = addresses.EXTRA_RAM_END if extra_ram else addresses.USER_RAM_END
+        self.memory = Space([Image(bytes(end - addresses.MAIN_RAM), addresses.MAIN_RAM)])
         self.lua = lua54.LuaRuntime(
             register_eval=False,
             register_builtins=False,
@@ -165,14 +166,14 @@ class World:
 
     def _setup(self) -> None:
         """mods/lua_host/init.cpp lua_host_setup: the sandbox, the mhfu table, the prelude."""
-        box = sandbox.load(files.sandbox())
+        box = CONFIG.sandbox
         lua_globals = self.lua.globals()
         package = lua_globals.package
         for name in (*box.closed, "python"):
             lua_globals[name] = package.loaded[name] = None
         package.searchers[2] = self._kernel.searcher(self._find)
         package.searchers[4] = package.searchers[3] = None
-        for field in PACKAGE_DROPPED:
+        for field in box.package_removed:
             package[field] = None
         for name in box.removed:
             lua_globals[name] = None
@@ -183,7 +184,7 @@ class World:
             mhfu[const.name] = _s32(const.value)
         mhfu.addr = self._run(addresses.render_lua(addresses.table()), "=addr")
         lua_globals.mhfu = mhfu
-        prelude = DOC_LINE.sub("", files.prelude().read_text(encoding="utf-8"))
+        prelude = files.embedded_prelude()
         self._run(prelude, prelude)
 
     def _run(self, source: str, name: str) -> Any:
@@ -199,6 +200,11 @@ class World:
     def log(self) -> list[str]:
         """The framework log's lines so far, held ones once they are written."""
         return list(self._host.log)
+
+    @property
+    def events(self) -> tuple[str, ...]:
+        """The events `fire` takes, by name."""
+        return tuple(sorted(self._events))
 
     @property
     def screen(self) -> int:
@@ -243,8 +249,9 @@ class World:
         return self.memory.u32(addresses.ENTITY_REGISTRY + slot * 4)
 
     def stub(self, name: str, answer: Callable[..., Any]) -> None:
-        """Answer `mhfu.<name>` with `answer(*args)` from now on, ahead of any model; a tuple is
-        several results."""
+        """Answer `mhfu.<name>` with `answer(*args)` from now on, ahead of any model; the arguments
+        are the ones the mod passed, a tuple is several results, and a stub that raises fails the
+        test at the next `load`, `advance` or `fire`."""
         self._declared(name)
         self._stubs[name] = answer
 
@@ -284,6 +291,26 @@ class World:
         self._host.flush_held()
         return bool(outcome[0])
 
+    def reload(self, name: str) -> bool:
+        """Re-run a required library's file in place, as the host's hot reload does
+        (scripts.cpp rerun_library): its result replaces the loaded one. False when the library
+        is not required yet, or does not compile or run (with why in the log)."""
+        loaded = self.lua.globals().package.loaded
+        if loaded[name] is None:
+            return False
+        chunk, path = self._find(name)
+        if not callable(chunk):
+            return False
+        outcome = self._call(chunk, name.encode(), path)
+        if not outcome[0]:
+            self._host.write_log(
+                f"[lua_host] run FAILED lib/{name}.lua: {self._message(outcome[1])}"
+            )
+            return False
+        if len(outcome) > 1 and outcome[1] is not None:
+            loaded[name] = outcome[1]
+        return True
+
     def _compile(self, source: bytes, name: str) -> Any:
         """scripts.cpp compile_script: the chunk, or None with the failure logged."""
         chunk_name = ("@" + name).encode()[:NAME_CAP]
@@ -321,8 +348,8 @@ class World:
         return tuple(self._lua(value) for value in found)
 
     def advance(self, seconds: float) -> None:
-        """Run the host's worker for `seconds`: a pass every 100 ms and `mhfu_tick` every fifth,
-        run only while ms0 is safe or after three passes of village roam (init.cpp)."""
+        """Run the host's worker for `seconds`: a pass every `pass_ms`, `mhfu_tick` every
+        `tick_passes`-th, run only while ms0 is safe or once village roam has settled (init.cpp)."""
         if seconds < 0:
             raise ValueError("time runs forward")
         self._clock += round(seconds * 1000)
@@ -401,7 +428,7 @@ class World:
         """Every binding's body: (True, results...), or (False, the bad argument's error)."""
         try:
             return self._answer(name, list(args))
-        except (SimError, SimCrash) as fault:
+        except Exception as fault:  # a SimError, SimCrash or a stub's own failure
             self._fault = self._fault or fault
             raise
 
@@ -428,7 +455,7 @@ class World:
             _fits(value)
         self._recorded.setdefault(name, []).append(tuple(values[:passed]))
         if name in self._stubs:
-            result = self._stubs[name](*values)
+            result = self._stubs[name](*values[:passed])
         elif name in self._events:
             self._handlers[name] = args[0]
             result = None

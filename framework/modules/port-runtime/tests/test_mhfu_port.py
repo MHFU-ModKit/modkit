@@ -1,29 +1,26 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""mhfu_port as a library, against the declared API."""
+"""mhfu_port as a library, on the simulator."""
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 from lupa.lua54 import LuaError
+from mhfu import addresses
+from mhfu_port import layout, manifest, moves, travel
+from mhfu_sim.world import World
 
-LIB = Path(__file__).parents[1] / "lib" / "mhfu_port.lua"
-
-# re-runs the library in place, as lua_host does when a required library changes
-RELOAD = f"""
-local f = assert(loadfile({str(LIB)!r}))
-package.loaded.mhfu_port = f("mhfu_port") or package.loaded.mhfu_port
-"""
+ENT = int(addresses.NPC_HEAP)
+LIBRARY = "mhfu_port"
 
 
-def test_require(lua: Any) -> None:
-    assert lua.eval('require("mhfu_port") == package.loaded.mhfu_port')
-    assert lua.eval('type(mhfu_tick) == "function" and mhfu.port == nil')
+def test_require(world: World) -> None:
+    assert world.lua.eval('require("mhfu_port") == package.loaded.mhfu_port')
+    assert world.lua.eval('type(mhfu_tick) == "function" and mhfu.port == nil')
 
 
-def test_mod_replaces(lua: Any) -> None:
-    lua.execute(
+def test_mod_replaces(world: World) -> None:
+    world.lua.execute(
         """
         local port = require("mhfu_port")
         runs = { a = 0, b = 0 }
@@ -35,73 +32,73 @@ def test_mod_replaces(lua: Any) -> None:
           runs.b = runs.b + 1; port.define{ name = "x", species = 75 }
         end)
         """
-        + RELOAD
     )
-    assert lua.eval("first") == 1
-    assert (lua.eval("runs.a"), lua.eval("runs.b")) == (1, 2)
+    assert world.reload(LIBRARY)
+    assert world.lua.eval("first") == 1
+    assert (world.lua.eval("runs.a"), world.lua.eval("runs.b")) == (1, 2)
 
 
-def test_hot_reload(lua: Any) -> None:
-    lua.execute(
+def test_hot_reload(world: World) -> None:
+    world.lua.execute(
         """
         port = require("mhfu_port")
         port.mod("m", function(port) port.define{ name = "x", species = 75 } end)
         before = port.ports.x
         """
-        + RELOAD
     )
-    assert lua.eval('require("mhfu_port") == port')
-    assert lua.eval("port.ports.x ~= nil and port.ports.x ~= before")
+    assert world.reload(LIBRARY)
+    assert world.lua.eval('require("mhfu_port") == port')
+    assert world.lua.eval("port.ports.x ~= nil and port.ports.x ~= before")
 
 
-def test_log_survives_reload(lua: Any) -> None:
-    lua.execute('port = require("mhfu_port"); old_log = port.log' + RELOAD)
-    lua.execute('old_log("from a handler of the first load"); mhfu_tick()')
-    assert "from a handler of the first load" in lua.eval("mhfu.logs").values()
+def test_log_survives_reload(world: World) -> None:
+    world.lua.execute('port = require("mhfu_port"); old_log = port.log')
+    assert world.reload(LIBRARY)
+    world.lua.execute('old_log("from a handler of the first load"); mhfu_tick()')
+    assert "from a handler of the first load" in world.log
 
 
-def test_play_fallback(lua: Any) -> None:
-    lua.execute(
+def test_play_fallback(world: World) -> None:
+    world.stub("em_installed", lambda: False)
+    world.stub("entities_of_type", lambda _species: [ENT])
+    world.stub("entity_alive", lambda ent: ent != 0)
+    world.lua.execute(
         """
         port = require("mhfu_port")
-        mhfu.em_installed = function() return false end
-        mhfu.entities_of_type = function() return { 0x100000 } end
         port.mod("m", function(port)
           port.define{ name = "x", species = 75, clips = { run = 61 },
                     moves = { charge = { main = 2, sub = 8, clip = "run" } } }
             :brain(function(s) if not s.move then s.port:play("charge") end end)
         end)
-        mhfu.calls = {}
         mhfu_tick()
-        function wrote(off, v)
-          for _, c in ipairs(mhfu.calls) do
-            if c[1] == "write_u8" and c[2] == 0x100000 + off and c[3] == v then return true end
-          end
-          return false
-        end
         """
     )
-    assert lua.eval(
-        "wrote(mhfu.addr.ENTITY.MAIN_STATE, 2) and wrote(mhfu.addr.ENTITY.SUB_STATE, 8)"
-    )
-    assert lua.eval("port.ports.x.clip") == 61
+    assert world.memory.u8(ENT + addresses.ENTITY.MAIN_STATE) == 2
+    assert world.memory.u8(ENT + addresses.ENTITY.SUB_STATE) == 8
+    assert world.lua.eval("port.ports.x.clip") == 61
 
 
-def test_layout_module(lua: Any, tmp_path: Path) -> None:
+def mods_lib(world: World, tmp_path: Path) -> Path:
+    """The `lib/` of a mod loaded from `tmp_path`, which `require` searches first."""
+    mod = tmp_path / "mods" / "probe.lua"
+    mod.parent.mkdir(parents=True, exist_ok=True)
+    mod.write_text("", encoding="utf-8")
+    assert world.load(mod)
+    (tmp_path / "mods" / "lib").mkdir(exist_ok=True)
+    return tmp_path / "mods" / "lib"
+
+
+def test_layout_module(world: World, tmp_path: Path) -> None:
     """port.define takes its clips from the module mhfu-port generates, unless given its own."""
-    from mhfu_port import layout, manifest
-
     port_manifest = manifest.loads(
         '[port]\nname = "z"\nhost_species = 75\npac = "z.bin"\n[source]\nmodel = 5339\n'
         "[clips.howl]\nslot = 2\n"
     )
-    (tmp_path / layout.module_name(port_manifest)).write_text(
+    (mods_lib(world, tmp_path) / layout.module_name(port_manifest)).write_text(
         layout.lua(port_manifest, layout.Layout({2: 2, 100: 205}))
     )
-    lua.execute(f"package.path = package.path .. ';' .. {str(tmp_path / '?.lua')!r}")
-    lua.execute(
+    world.lua.execute(
         """
-        mhfu.entities_of_type = function() return {} end
         local port = require("mhfu_port")
         z = port.define{ name = "z", species = 75 }
         x = port.define{ name = "x", species = 75, clips = { a = 1 } }
@@ -110,64 +107,52 @@ def test_layout_module(lua: Any, tmp_path: Path) -> None:
         mhfu_tick()
         """
     )
-    assert dict(lua.eval("z.clips").items()) == {"howl": 2, "clip_100": 100}
-    assert dict(lua.eval("x.clips").items()) == {"a": 1}
-    assert dict(lua.eval("y.clips").items()) == {}
-    missing = [line for line in lua.eval("mhfu.logs").values() if "no clip layout" in line]
+    assert dict(world.lua.eval("z.clips").items()) == {"howl": 2, "clip_100": 100}
+    assert dict(world.lua.eval("x.clips").items()) == {"a": 1}
+    assert dict(world.lua.eval("y.clips").items()) == {}
+    missing = [line for line in world.log if "no clip layout" in line]
     assert len(missing) == 1 and "y_clips.lua" in missing[0]
 
 
-def test_api_version(lua: Any) -> None:
-    lua.execute("mhfu.api_version = 0")
+def test_api_version(world: World) -> None:
+    world.lua.execute("mhfu.api_version = 0")
     with pytest.raises(LuaError, match=r"api_version >= 1"):
-        lua.execute('require("mhfu_port")')
+        world.lua.execute('require("mhfu_port")')
 
 
-# a byte map under the stubs, for tests that read back what the library writes
-def memory(lua: Any) -> None:
-    from mhfu.addresses import RAM
+HELPERS = """
+ENT = mhfu.addr.NPC_HEAP
+local E = mhfu.addr.ENTITY
+local MAIN, SUB = ENT + E.MAIN_STATE, ENT + E.SUB_STATE
+function pair() return mhfu.read_u8(MAIN), mhfu.read_u8(SUB) end
+function set_pair(m, s) mhfu.write_u8(MAIN, m); mhfu.write_u8(SUB, s) end
+function set_phase(p) mhfu.write_u8(ENT + E.PHASE, p) end
+function count(pat, from)
+  local n = 0
+  local lines = logs()
+  for i = from or 1, #lines do if lines[i]:find(pat) then n = n + 1 end end
+  return n
+end
+function ticks(n) for _ = 1, n do mhfu_tick() end end
+"""
 
-    lua.execute(
-        f"""
-        mem = {{}}
-        local function rd(x) return mem[x] or 0 end
-        local function wr(x, b) mem[x] = b & 0xFF end
-        mhfu.read_u8, mhfu.write_u8 = rd, wr
-        mhfu.read_u16 = function(x) return rd(x) | rd(x + 1) << 8 end
-        mhfu.write_u16 = function(x, v) wr(x, v); wr(x + 1, v >> 8) end
-        mhfu.read_u32 = function(x) return mhfu.read_u16(x) | mhfu.read_u16(x + 2) << 16 end
-        mhfu.write_u32 = function(x, v) mhfu.write_u16(x, v); mhfu.write_u16(x + 2, v >> 16) end
-        mhfu.read_f32 = function(x)
-          return (string.unpack("<f", string.pack("<I4", mhfu.read_u32(x))))
-        end
-        mhfu.write_f32 = function(x, v)
-          mhfu.write_u32(x, (string.unpack("<I4", string.pack("<f", v))))
-        end
-        mhfu.mem_valid = function(x) return x >= {RAM.start} and x < {RAM.stop} end
-        mhfu.get_screen_state = function() return 17 end
-        mhfu.get_area_index = function() return 99 end
-        mhfu.entity_alive = function(e) return e ~= 0 end
-        mhfu.entities_of_type = function() return {{}} end
-        mhfu.em_playing = function() return -1 end
-        ENT = mhfu.addr.NPC_HEAP
-        local E = mhfu.addr.ENTITY
-        local MAIN, SUB = ENT + E.MAIN_STATE, ENT + E.SUB_STATE
-        function pair() return mhfu.read_u8(MAIN), mhfu.read_u8(SUB) end
-        function set_pair(m, s) mhfu.write_u8(MAIN, m); mhfu.write_u8(SUB, s) end
-        function set_phase(p) mhfu.write_u8(ENT + E.PHASE, p) end
-        function count(pat, from)
-          local n = 0
-          for i = from or 1, #mhfu.logs do if mhfu.logs[i]:find(pat) then n = n + 1 end end
-          return n
-        end
-        function ticks(n) for _ = 1, n do mhfu_tick() end end
-        """
+
+def prepare(world: World) -> None:
+    """The world a script runs in: the entity heap, `logs()`, and `HOOK` and `QUEST`, which fire
+    the executor and quest events as the host does."""
+    world.memory.write_u16(addresses.AREA_INDEX, 99)
+    world.stub("entity_alive", lambda ent: ent != 0)
+    world.stub("em_playing", lambda: -1)
+    lua_globals = world.lua.globals()
+    lua_globals.logs = lambda: world.lua.table_from([line.encode() for line in world.log])
+    lua_globals.HOOK = lambda ctx: world.fire(
+        "on_bigmonster_action", entity=ctx["entity"], action_id=ctx["action_id"]
     )
+    lua_globals.QUEST = lambda quest: world.fire("on_quest_targets_building", quest=quest)
+    world.lua.execute(HELPERS)
 
 
 CHAIN = """
-local HOOK
-mhfu.on_bigmonster_action = function(fn) HOOK = fn end
 local port = require("mhfu_port")
 local zin = port.define{
   name = "zinogre", species = 75, replace = {77},
@@ -179,7 +164,6 @@ local zin = port.define{
   },
 }
 zin.ent = ENT
-assert(HOOK, "the executor hook was not registered")
 ticks(1)
 
 -- a re-entry of the running pair is refused, once in the log; forced it goes through
@@ -241,9 +225,10 @@ assert(zin.scripted == "lunge_stop" and count("the engine is already in %(1,3%),
 """
 
 
-def test_move_chain(lua: Any) -> None:
-    memory(lua)
-    lua.execute(CHAIN)
+def test_move_chain(world: World) -> None:
+    prepare(world)
+    world.lua.execute(CHAIN)
+    assert world.calls("on_bigmonster_action")  # the executor hook was registered
 
 
 NATIVE = """
@@ -277,8 +262,6 @@ function mhfu.em_status()
   return { installed = SEAM.installed, req_done = SEAM.req_done, req_main = r[1], req_sub = r[2],
            ring = ring, sub_hits = 0, sub_landed = 0, brain_fires = 0 }
 end
-local HOOK
-mhfu.on_bigmonster_action = function(fn) HOOK = fn end
 
 local port = require("mhfu_port")
 local function define()
@@ -324,7 +307,7 @@ assert(count("claim: host enter%-actions with main in 0x02 %-> 'lunge'") == 1)
 assert(count("rule 1: 'lunge' >=15 frames d%[250,inf%) receding %-> 'lunge_stop'") == 1)
 
 -- play() requests through the seam and is confirmed by the cells; `after` is adopted
-local t2 = #mhfu.logs
+local t2 = #logs()
 assert(zin:play("lunge"))
 assert(SEAM.req[1] == 1 and SEAM.req[2] == 4 and SEAM.req[3] == 0 and zin.clip == 6)
 ticks(1)
@@ -339,7 +322,7 @@ set_pair(0, 1); ticks(2)
 SEAM.land_as = { 2, 4 }
 assert(zin:play("lunge"))
 ticks(1)
-assert(count("entered natively as %(2,4%) — the translator's main for id 4") == 1)
+assert(count("entered natively as %(2,4%) .*the translator's main for id 4") == 1)
 ticks(3)
 assert(zin.scripted == "lunge" and zin._entered[1] == 2)
 set_pair(0, 3); ticks(1)
@@ -349,7 +332,7 @@ set_pair(0, 1); ticks(3)
 assert(zin.scripted == nil)
 
 -- landed and over within the tick: not a decline, `after` adopted where he stands
-local t3 = #mhfu.logs
+local t3 = #logs()
 assert(zin:play("lunge"))
 set_pair(0, 3)
 ticks(1)
@@ -361,7 +344,7 @@ set_pair(0, 1); ticks(3)
 
 -- a declined request is reported with the ring and walks no `after`
 SEAM.land = false
-local t4 = #mhfu.logs
+local t4 = #logs()
 assert(zin:play("lunge"))
 ticks(2)
 assert(count("was requested and issued but the cells read %(0,1%)", t4) == 1)
@@ -389,14 +372,12 @@ assert(HOOK({ entity = ENT, action_id = 17 }) == 6, "a claimed pair the engine e
 """
 
 
-def test_native_seam(lua: Any) -> None:
-    memory(lua)
-    lua.execute(NATIVE)
+def test_native_seam(world: World) -> None:
+    prepare(world)
+    world.lua.execute(NATIVE)
 
 
 HIT_RELOAD = """
-local QUEST
-mhfu.on_quest_targets_building = function(fn) QUEST = fn end
 local port = require("mhfu_port")
 -- a table at SET whose pointer at PTR is the guard, as the studio's plan has them
 local SET, PTR = ENT + 0x4000, ENT + 0x5000
@@ -445,9 +426,9 @@ assert(at() == 5 and count("NOT written: hurtboxes: 0x%x+ reads 00000000") == 1)
 """
 
 
-def test_hit_reload(lua: Any) -> None:
-    memory(lua)
-    lua.execute(HIT_RELOAD)
+def test_hit_reload(world: World) -> None:
+    prepare(world)
+    world.lua.execute(HIT_RELOAD)
 
 
 OWN = """
@@ -461,8 +442,6 @@ function mhfu.em_play(ent, slot, force)
 end
 function mhfu.em_playing() return SEAM.playing end
 function mhfu.em_rule(slot, r) SEAM.rules[slot] = r; return true end
-local HOOK
-mhfu.on_bigmonster_action = function(fn) HOOK = fn end
 local port = require("mhfu_port")
 local z = port.define{ name = "z", species = 75 }
 z.ent = ENT
@@ -509,10 +488,8 @@ assert(z.own == nil and z.scripted == "lunge" and count("own move ended into aft
 """
 
 
-def test_own_moves(lua: Any, tmp_path: Path) -> None:
+def test_own_moves(world: World, tmp_path: Path) -> None:
     """A port's own moves and rules from the module mhfu-port generates, into the seam."""
-    from mhfu_port import layout, manifest, moves, travel
-
     port_manifest = manifest.loads(
         '[port]\nname = "z"\nhost_species = 75\npac = "z.bin"\n[source]\nmodel = 5339\n'
         "[clips.stamp]\nsource = 200\n[clips.dash]\nslot = 20\n"
@@ -528,11 +505,11 @@ def test_own_moves(lua: Any, tmp_path: Path) -> None:
     )
     turn = travel.Turn(4, (0, 0x2000, 0x4000), 0x4000, None)
     lay = layout.Layout({20: 20, 46: 200, 9: 9}, turns={46: turn})
-    (tmp_path / moves.module_name(port_manifest)).write_text(moves.lua(port_manifest, lay))
-    (tmp_path / layout.module_name(port_manifest)).write_text(layout.lua(port_manifest, lay))
-    lua.execute(f"package.path = package.path .. ';' .. {str(tmp_path / '?.lua')!r}")
-    memory(lua)
-    lua.execute(OWN)
+    lib = mods_lib(world, tmp_path)
+    (lib / moves.module_name(port_manifest)).write_text(moves.lua(port_manifest, lay))
+    (lib / layout.module_name(port_manifest)).write_text(layout.lua(port_manifest, lay))
+    prepare(world)
+    world.lua.execute(OWN)
 
 
 SLOTS = """
@@ -590,9 +567,9 @@ assert(count("own move 'c' ignored: no free slot " .. MAX) == 1)
 """
 
 
-def test_own_move_slots(lua: Any) -> None:
-    memory(lua)
-    lua.execute(SLOTS)
+def test_own_move_slots(world: World) -> None:
+    prepare(world)
+    world.lua.execute(SLOTS)
 
 
 STEER_WINDOW = """
@@ -619,9 +596,9 @@ assert(SEAM.moves[1].steer.window == nil)
 """
 
 
-def test_steer_window_reaches_the_registry(lua: Any) -> None:
-    memory(lua)
-    lua.execute(STEER_WINDOW)
+def test_steer_window_reaches_the_registry(world: World) -> None:
+    prepare(world)
+    world.lua.execute(STEER_WINDOW)
 
 
 STEER_TRAVEL = """
@@ -651,9 +628,9 @@ assert(s.lunge.window[2] == 32 and s.lunge.near == 400 and s.lunge.base == -700)
 """
 
 
-def test_steer_travel_reaches_the_registry(lua: Any) -> None:
-    memory(lua)
-    lua.execute(STEER_TRAVEL)
+def test_steer_travel_reaches_the_registry(world: World) -> None:
+    prepare(world)
+    world.lua.execute(STEER_TRAVEL)
 
 
 STEER_AIM = """
@@ -679,9 +656,9 @@ assert(w.aim_out == 6 and w.steer.turn == "aim" and w.steer.code_turn == "00000b
 """
 
 
-def test_code_turn_and_aim_reach_the_registry(lua: Any) -> None:
-    memory(lua)
-    lua.execute(STEER_AIM)
+def test_code_turn_and_aim_reach_the_registry(world: World) -> None:
+    prepare(world)
+    world.lua.execute(STEER_AIM)
 
 
 COMBOS = """
@@ -736,9 +713,9 @@ assert(next(SEAM.combos) == nil)
 """
 
 
-def test_combos_are_registered_after_the_moves(lua: Any) -> None:
-    memory(lua)
-    lua.execute(COMBOS)
+def test_combos_are_registered_after_the_moves(world: World) -> None:
+    prepare(world)
+    world.lua.execute(COMBOS)
 
 
 FATIGUE = """
@@ -785,9 +762,9 @@ assert(count("fatigue cost of 'ghost' dropped") == 1, "said once")
 """
 
 
-def test_fatigue_is_armed_with_the_port(lua: Any) -> None:
-    memory(lua)
-    lua.execute(FATIGUE)
+def test_fatigue_is_armed_with_the_port(world: World) -> None:
+    prepare(world)
+    world.lua.execute(FATIGUE)
 
 
 FATIGUE_SPEC = """
@@ -808,9 +785,9 @@ assert(count("fatigue: refused") == 1)
 """
 
 
-def test_fatigue_of_a_hand_written_port(lua: Any) -> None:
-    memory(lua)
-    lua.execute(FATIGUE_SPEC)
+def test_fatigue_of_a_hand_written_port(world: World) -> None:
+    prepare(world)
+    world.lua.execute(FATIGUE_SPEC)
 
 
 CHARGE = """
@@ -868,9 +845,9 @@ assert(count("charge: armed") == 2, "the two armings before it, none after")
 """
 
 
-def test_charge_is_armed_with_the_port(lua: Any) -> None:
-    memory(lua)
-    lua.execute(CHARGE)
+def test_charge_is_armed_with_the_port(world: World) -> None:
+    prepare(world)
+    world.lua.execute(CHARGE)
 
 
 CHARGE_SPEC = """
@@ -899,9 +876,9 @@ assert(SEAM.charge.transform == 1 and SEAM.charge.ups[0][4] == 4)
 """
 
 
-def test_charge_of_a_hand_written_port(lua: Any) -> None:
-    memory(lua)
-    lua.execute(CHARGE_SPEC)
+def test_charge_of_a_hand_written_port(world: World) -> None:
+    prepare(world)
+    world.lua.execute(CHARGE_SPEC)
 
 
 RELINK = """
@@ -932,9 +909,9 @@ assert(count("moves module changed") == 1, "once per new module")
 """
 
 
-def test_a_new_moves_module_relinks_the_port(lua: Any) -> None:
-    memory(lua)
-    lua.execute(RELINK)
+def test_a_new_moves_module_relinks_the_port(world: World) -> None:
+    prepare(world)
+    world.lua.execute(RELINK)
 
 
 TIP = """
@@ -961,9 +938,9 @@ assert(count("no mhfu.em_tip") == 1)
 """
 
 
-def test_tip_on_latch(lua: Any) -> None:
-    memory(lua)
-    lua.execute(TIP)
+def test_tip_on_latch(world: World) -> None:
+    prepare(world)
+    world.lua.execute(TIP)
 
 
 CONDITIONS = """
@@ -1035,9 +1012,9 @@ assert(SEAM.rules[0].signal == 7 and SEAM.rules[0].no_play)
 """
 
 
-def test_rule_conditions_and_the_board(lua: Any) -> None:
-    memory(lua)
-    lua.execute(CONDITIONS)
+def test_rule_conditions_and_the_board(world: World) -> None:
+    prepare(world)
+    world.lua.execute(CONDITIONS)
 
 
 RAGE = """
@@ -1084,6 +1061,6 @@ ticks(1)
 """
 
 
-def test_rage_and_the_cut_gate(lua: Any) -> None:
-    memory(lua)
-    lua.execute(RAGE)
+def test_rage_and_the_cut_gate(world: World) -> None:
+    prepare(world)
+    world.lua.execute(RAGE)

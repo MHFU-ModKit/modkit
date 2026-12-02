@@ -78,3 +78,24 @@ def test_require_outside_the_load_waits_for_ms0(world: World, load: Callable[...
         "module 'x' not found:\n\tno field package.preload['x']\n\tmods/lib/x.lua not read: no"
         " Memory Stick access now"
     )
+
+
+def test_reload_runs_a_required_library_again(
+    world: World, load: Callable[..., bool], tmp_path: Path
+) -> None:
+    lib = tmp_path / "mods" / "lib" / "helper.lua"
+    lib.parent.mkdir(parents=True)
+    lib.write_text("runs = (runs or 0) + 1; return { runs = runs }", encoding="utf-8")
+    assert not world.reload("helper")  # not required yet
+    assert load('helper = require("helper")')
+    assert world.reload("helper")
+    assert world.lua.eval('require("helper").runs') == 2
+    lib.write_text("x = = 1", encoding="utf-8")
+    assert not world.reload("helper")
+    assert "[lua_host] compile FAILED lib/helper.lua" in world.log[-1]
+    lib.write_text("error('boom')", encoding="utf-8")
+    assert not world.reload("helper")
+    assert world.log[-1].startswith("[lua_host] run FAILED lib/helper.lua: ")
+    lib.write_text("runs = runs + 1", encoding="utf-8")  # no result: the loaded one stays
+    assert world.reload("helper")
+    assert world.lua.eval('require("helper").runs') == 2

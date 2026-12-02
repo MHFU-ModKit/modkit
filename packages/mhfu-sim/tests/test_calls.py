@@ -142,3 +142,19 @@ def test_unmapped_memory_crashes(world: World, load: Callable[..., bool], code: 
         False,
         True,
     )
+
+
+def test_a_stub_gets_the_arguments_passed(world: World, load: Callable[..., bool]) -> None:
+    seen: list[tuple[Any, ...]] = []
+    world.stub("move_play", lambda *args: seen.append(args))
+    assert load("mhfu.move_play(1, 2)")
+    assert seen == [(1, 2)]
+
+
+def test_a_stub_that_raises_fails_the_test(world: World, load: Callable[..., bool]) -> None:
+    def broken(_address: int) -> int:
+        raise ZeroDivisionError("stub")
+
+    world.stub("read_u8", broken)
+    with pytest.raises(ZeroDivisionError):
+        load("pcall(mhfu.read_u8, 0)")

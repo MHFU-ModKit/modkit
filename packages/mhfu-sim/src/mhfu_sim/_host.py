@@ -11,12 +11,14 @@ from mhfu import addresses
 from mhfu.memory import Memory
 from mhfu.structs import DRAW_GATE, Entity, Game, Screen
 
-LOG_LINE = 255  # src/core/log.cpp mhfu_log: vsnprintf into char[256]
-HELD_CAP = 4096  # src/core/log.cpp EARLY_CAP
+from mhfu_sim import hostconfig
+
+CONFIG = hostconfig.current()
+LOG_LINE = CONFIG.log.line  # src/core/log.cpp mhfu_log: vsnprintf into char[line + 1]
+HELD_CAP = CONFIG.log.held  # src/core/log.cpp EARLY_CAP
 HELD = "--- held until ms0 was safe ---"
-SCREEN_VILLAGE = 22  # include/mhfu/world.h MHFU_WORLD_SCREEN_VILLAGE
 SLOTS = addresses.ENTITY_REGISTRY.count or 0
-LISTED = 16  # mods/lua_host/bind_entity.cpp lb_entities_of_type
+LISTED = CONFIG.bindings.entities_listed  # mods/lua_host/bind_entity.cpp lb_entities_of_type
 F32_MAX = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
 WORD = 0xFFFFFFFF
 
@@ -37,7 +39,7 @@ class Host:
 
     def ms0_io_safe(self) -> bool:
         """src/core/memory.cpp mhfu_world_ms0_io_safe: in an area or the village."""
-        return self.memory.u8(addresses.SCREEN_STATE) in (Screen.IN_AREA, SCREEN_VILLAGE)
+        return self.memory.u8(addresses.SCREEN_STATE) in (Screen.IN_AREA, Screen.VILLAGE)
 
     def village_roam(self) -> bool:
         """src/core/memory.cpp mhfu_world_village_roam: the hunter roams, nothing on screen."""
@@ -48,7 +50,7 @@ class Host:
         )
 
     def write_log(self, message: str) -> None:
-        """src/core/log.cpp mhfu_log: one line, cut at a NUL and at 255 bytes, held while ms0 is
+        """src/core/log.cpp mhfu_log: one line, cut at a NUL and at the line cap, held while ms0 is
         not safe."""
         data = message.split("\0", 1)[0].encode()[:LOG_LINE]
         if not data:
@@ -260,13 +262,13 @@ def entity_set_ai_state(host: Host, ent: int, state: int) -> None:  # src/core/e
 @_binds
 def entity_engaged(host: Host, ent: int) -> bool:  # src/core/entity.cpp mhfu_entity_engaged
     view = _entity(host, ent)
-    return view is not None and view.engage >= 0.5
+    return view is not None and view.engage >= CONFIG.entity.engaged_threshold
 
 
 @_binds
 def entity_set_engaged(host: Host, ent: int, engaged: object) -> None:  # src/core/entity.cpp
     if view := _entity(host, ent):
-        view.engage = 1.0 if _truthy(engaged) else 0.0
+        view.engage = CONFIG.entity.engaged_value if _truthy(engaged) else 0.0
 
 
 @_binds
@@ -295,6 +297,7 @@ def entity_force_aggro(host: Host, ent: int, x: float, y: float, z: float) -> No
         target = (_f32(x), _f32(y), _f32(z))
         pursuit = [_f32(aim - at) for aim, at in zip(target, view.position, strict=True)]
         host.memory.write(view.base + addresses.ENTITY.PURSUIT, struct.pack("<3f", *pursuit))
-        view.engage = 1.0
-        host.memory.write_u8(view.base + addresses.ENTITY.ANIM_SPEED, 2)
-        host.memory.write_u8(view.base + addresses.ENTITY.TARGET_ACQUIRED, 1)
+        view.engage = CONFIG.entity.engaged_value
+        host.memory.write_u8(view.base + addresses.ENTITY.ANIM_SPEED, CONFIG.entity.aggro_ai_state)
+        acquired = CONFIG.entity.aggro_target_acquired
+        host.memory.write_u8(view.base + addresses.ENTITY.TARGET_ACQUIRED, acquired)

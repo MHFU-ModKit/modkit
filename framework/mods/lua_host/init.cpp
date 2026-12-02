@@ -14,6 +14,7 @@
 #include "mhfu/ids.h"
 #include "mhfu/npc.h"
 #include "lua_host.h"
+#include "host.gen.h"
 #include "lua_api.gen.inc"        /* k_mhfu_funcs, k_mhfu_consts, k_sandbox_libs, k_sandbox_removed */
 
 /* embed.S: a NUL-terminated copy of lua/lib/_prelude.lua */
@@ -39,7 +40,7 @@ static void remove_unsafe_globals(lua_State *L)
     }
 }
 
-/* Only lua/sandbox.toml's libraries and a require limited to mods/lib are opened; io, os and
+/* Only lua/host.toml's libraries and a require limited to mods/lib are opened; io, os and
  * debug are not linked. */
 static int lua_host_setup(void)
 {
@@ -82,7 +83,7 @@ static int lua_host_setup(void)
 
 /* Worker passes the hunter has roamed the village for; menus and dialogue page breaks flick the
  * scene to free roam for a frame. */
-#define ROAM_SETTLED 3
+#define ROAM_SETTLED MHFU_HOST_ROAM_SETTLED
 static int g_roamed;
 
 static void call_tick(void)
@@ -108,11 +109,11 @@ static int worker(SceSize args, void *argp)
     sceKernelDelayThread(3 * 1000 * 1000);   /* let game + framework settle */
     int sub = 0;
     for (;;) {
-        sceKernelDelayThread(100 * 1000);    /* 10 Hz base */
+        sceKernelDelayThread(MHFU_HOST_PASS_MS * 1000);    /* 10 Hz base */
         if (!mhfu_world_village_roam()) g_roamed = 0;
         else if (g_roamed < ROAM_SETTLED) g_roamed++;
         mhfu_inject_tick();
-        if (++sub >= 5) {
+        if (++sub >= MHFU_HOST_TICK_PASSES) {
             sub = 0;
             if (mhfu_world_ms0_io_safe()) mhfu_log_flush_held();   /* lines held through a load */
             call_tick();
