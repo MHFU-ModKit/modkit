@@ -30,6 +30,8 @@ fail_under = 98
 [tool.mutmut]
 source_paths = ["src/mhp_formats"]
 pytest_add_cli_args_test_selection = ["tests"]
+# test support shipped in the wheel, not behaviour under test
+do_not_mutate = ["*/testing.py", "*/fixtures.py", "*/strategies.py"]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
