@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """Each row of hooks.toml installed on the host as the PRX installs it, its stub run in unicorn
-against the code it hooks (modkit_testing.hooks), the builder its rendered row names, and the
-rules R2 and R3 over the words it built. Synthetic rows give each wrap shape a row of every kind
-it fits."""
+against the code it hooks (harness.py), the builder its rendered row names, and the rules R2 and
+R3 over the words it built. Synthetic rows give each wrap shape a row of every kind it fits."""
 
 import ctypes
 import re
@@ -15,12 +14,13 @@ from typing import Any
 import pytest
 from mhfu import addresses
 from mhfu.mips import Gpr, decode, writes
-from modkit_testing import hooks, scripts
 from modkit_testing import mips as asm
+from modkit_testing import scripts
 from rabbitizer import InstrId, Instruction
 
 FRAMEWORK = Path(__file__).parents[1]
 tool = scripts.load(FRAMEWORK / "tools" / "hooks.py")
+harness = scripts.load(FRAMEWORK / "tests" / "harness.py")
 OK, NOSPACE = 0, -2
 WRAP_WORDS = 32  # MHFU_WRAP_WORDS
 CAP = 1024  # a builder's place where the PRX's size is not exported
@@ -257,14 +257,14 @@ def _ret(lib: ctypes.CDLL) -> list[int]:
     return list(out[: lib.contract_ret_stub(out)])
 
 
-def _contract(lib: ctypes.CDLL, hook: Any, built: Built, brain: bool = True) -> hooks.Contract:
+def _contract(lib: ctypes.CDLL, hook: Any, built: Built, brain: bool = True) -> harness.Contract:
     """The row's stub against what it stands for: what a slot held (for call_only: the target's
     function), a call's callee, a detour's or word's displaced words, or for a function row the
     target's function called at the site; `brain` when an em ai stub calls the brain."""
-    traps = [hooks.Trap(ORIGINAL, 0x12345678), hooks.Trap(CALL, 0x2468ACE0), hooks.Trap(BRAIN)]
-    traps += [hooks.Trap(PRE, regs=True), hooks.Trap(POST, regs=True)]
+    traps = [harness.Trap(ORIGINAL, 0x12345678), harness.Trap(CALL, 0x2468ACE0)]
+    traps += [harness.Trap(BRAIN), harness.Trap(PRE, regs=True), harness.Trap(POST, regs=True)]
     patched: dict[int, list[int]] = {**built.code, RET: _ret(lib)}
-    keeps: tuple[str, ...] = hooks.KEPT + hooks.RESULTS
+    keeps: tuple[str, ...] = harness.KEPT + harness.RESULTS
     if hook.kind == "vtable":
         caller = [asm.lui("t9", asm.hi(built.site)), asm.lw("t9", asm.lo(built.site), "t9")]
         caller += [asm.jalr("t9"), asm.NOP]
@@ -281,14 +281,14 @@ def _contract(lib: ctypes.CDLL, hook: Any, built: Built, brain: bool = True) -> 
         entry, end, pc = built.site, built.site + 8, built.site
         if hook.kind == "call":
             callee = _address(hook.callee)
-            traps.append(hooks.Trap(callee, 0x13579BDF))
+            traps.append(harness.Trap(callee, 0x13579BDF))
             if "call" in hook.helpers:
                 words = [asm.jal(CALL), asm.NOP]
         else:
-            keeps = hooks.EVERY
+            keeps = harness.EVERY
         if hook.stub == "joint_fix":
             end = int(addresses.JOINT_BUILDER_RESUME)
-            keeps = tuple(reg for reg in hooks.EVERY if reg not in JOINT_SCRATCH)
+            keeps = tuple(reg for reg in harness.EVERY if reg not in JOINT_SCRATCH)
         unpatched = {built.site: words}
         patched |= {built.site: built.patch + words[len(built.patch) :]}
     helpers: dict[int, int | None] = {
@@ -296,7 +296,7 @@ def _contract(lib: ctypes.CDLL, hook: Any, built: Built, brain: bool = True) -> 
     }
     if hook.stub == "em_vhook.ai" and brain:
         helpers[BRAIN] = None
-    return hooks.Contract(
+    return harness.Contract(
         entry=entry,
         end=end,
         args=hook.args,
@@ -335,7 +335,7 @@ def _branches(words: list[int]) -> list[str]:
 def test_a_rows_stub_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook)
     assert built.status == OK
-    result = hooks.run(_contract(lib, hook, built))
+    result = harness.check(_contract(lib, hook, built))
     assert result.problems == []
     assert built.stub in result.reached or hook.stub == "function"
 
@@ -347,7 +347,7 @@ SLOT_SHAPES = [hook for hook in TABLE if hook.kind == "vtable" and hook.stub in 
 def test_a_slot_wrapper_built_in_place_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook, place=True)
     assert (built.status, built.stub) == (OK, PLACE)
-    assert hooks.run(_contract(lib, hook, built)).problems == []
+    assert harness.check(_contract(lib, hook, built)).problems == []
 
 
 @pytest.mark.parametrize("stub", EM_FALLBACK)
@@ -357,7 +357,7 @@ def test_an_em_stub_that_outgrows_its_place_falls_back_to_the_original(
     hook = next(hook for hook in TABLE if hook.stub == stub)
     built = _build(lib, hook, cap=2)
     assert (built.status, built.code[PLACE]) == (OK, [asm.j(ORIGINAL), asm.NOP])
-    assert hooks.run(_contract(lib, hook, built, brain=False)).problems == []
+    assert harness.check(_contract(lib, hook, built, brain=False)).problems == []
 
 
 def test_an_em_query_that_outgrows_its_place_is_refused(lib: ctypes.CDLL) -> None:

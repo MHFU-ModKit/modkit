@@ -1,48 +1,111 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Hook contracts: code with a hook in and without it, run in unicorn from the same registers,
-and what the hook must keep: its helpers get the arguments, the hooked function gets the same
-calls, the registers and the caller's frame survive, and control comes back where it does
-without the hook, with the displaced words' stores made."""
-
-from __future__ import annotations
+"""The tests' MIPS machine (unicorn), and hook contracts run on it: code with a hook in and
+without it, run from the same registers, and what the hook must keep: its helpers get the
+arguments, the hooked function gets the same calls, the registers and the caller's frame survive,
+and control comes back where it does without the hook, with the displaced words' stores made.
+Tests load it with modkit_testing.scripts.load; conftest's `mips` fixture hands out Mips."""
 
 import struct
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
 
+from modkit_testing import mips as asm
 from unicorn import (
     UC_ARCH_MIPS,
     UC_HOOK_CODE,
     UC_HOOK_MEM_WRITE,
     UC_MODE_LITTLE_ENDIAN,
     UC_MODE_MIPS32,
+    Uc,
+    UcError,
     mips_const,
 )
-from unicorn.unicorn_py3 import unicorn as binding
 
-from modkit_testing import mips as asm
-
-__all__ = ["EVERY", "KEPT", "REGS", "RESULTS", "Contract", "Result", "Trap", "run"]
-
+PAGE = 0x1000
+REGS = (
+    "at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 s0 s1 s2 s3 s4 s5 s6 s7 hi lo ra sp pc"
+).split()
+"""mhfu_regs_t (mhfu/hooks.h) in field order: what a wrap helper's a0 points at."""
 KEPT = ("s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "gp", "sp", "fp")
 """What a call keeps: o32's callee-saved registers."""
 RESULTS = ("v0", "v1")
 EVERY = tuple(reg for reg in asm.GPRS if reg not in ("zero", "k0", "k1"))
 """What the rest of a function gets from a detour: every register the displaced words left."""
-REGS = (
-    "at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 s0 s1 s2 s3 s4 s5 s6 s7 hi lo ra sp pc"
-).split()
-"""mhfu_regs_t (mhfu/hooks.h) in field order: what a wrap helper's a0 points at."""
 ARGS = ("a0", "a1", "a2", "a3")
 VFPU = frozenset({0x18, 0x19, 0x1B, 0x32, 0x34, 0x35, 0x36, 0x37, 0x3A, 0x3C, 0x3E, 0x3F})
 """The VFPU's opcodes, which unicorn's MIPS32 does not run: a NOP stands in for each."""
-PAGE = 0x1000
 STACK_SPAN = 0x4000
-"""Mapped below and above the entry sp."""
-Unicorn: Any = binding.Uc
-"""unicorn's binding carries no annotations: its machine is typed Any here."""
+"""A contract maps this much below and above the entry sp."""
+
+
+class Mips:
+    """A little-endian MIPS32 machine with an FPU over [0, size), more with map(), for running
+    generated words. Registers are names ("a0") or numbers; the words come from
+    `modkit_testing.mips`."""
+
+    def __init__(self, size: int = 0x400000) -> None:
+        self.unicorn = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
+        self.mapped: set[int] = set()
+        """Pages map() mapped."""
+        if size:
+            self.map(0, size)
+        self.steps = 0
+        self.unicorn.hook_add(UC_HOOK_CODE, self._step)
+
+    def _step(self, _emulator: Uc, _addr: int, _size: int, _data: object) -> None:
+        self.steps += 1
+
+    def map(self, start: int, size: int) -> None:
+        """Maps the pages [start, start + size) touches that map() has not."""
+        first, last = start // PAGE, (start + max(size, 1) - 1) // PAGE
+        page = first
+        while page <= last:
+            if page in self.mapped:
+                page += 1
+                continue
+            run_end = page
+            while run_end + 1 <= last and run_end + 1 not in self.mapped:
+                run_end += 1
+            self.unicorn.mem_map(page * PAGE, (run_end - page + 1) * PAGE)
+            self.mapped.update(range(page, run_end + 1))
+            page = run_end + 1
+
+    def write(self, addr: int, words: Sequence[int]) -> None:
+        self.unicorn.mem_write(addr, struct.pack(f"<{len(words)}I", *words))
+
+    def read(self, addr: int, count: int = 1) -> list[int]:
+        return list(struct.unpack(f"<{count}I", self.unicorn.mem_read(addr, 4 * count)))
+
+    def reg(self, reg: asm.Reg) -> int:
+        return int(self.unicorn.reg_read(_uid(reg)))
+
+    def set_reg(self, reg: asm.Reg, value: int) -> None:
+        self.unicorn.reg_write(_uid(reg), value & 0xFFFFFFFF)
+
+    def on_address(self, addr: int, callback: Callable[["Mips"], None]) -> None:
+        """Calls callback(self) each time execution reaches addr, before that instruction runs."""
+        self.unicorn.hook_add(
+            UC_HOOK_CODE,
+            lambda _unicorn, _address, _size, _user_data: callback(self),
+            begin=addr,
+            end=addr,
+        )
+
+    def run(self, start: int, until: int, count: int = 100_000) -> None:
+        """Runs from start until execution reaches until (which does not run); raises when
+        that takes count instructions. Unicorn's pc after a stop is not reliable."""
+        self.steps = 0
+        self.unicorn.emu_start(start, until, count=count)
+        if self.steps >= count:
+            raise AssertionError(f"{until:#x} not reached in {count} instructions")
+
+
+def _uid(reg: asm.Reg) -> int:
+    uid = {"hi": mips_const.UC_MIPS_REG_HI, "lo": mips_const.UC_MIPS_REG_LO}.get(str(reg))
+    if uid is None:
+        uid = getattr(mips_const, f"UC_MIPS_REG_{asm.gpr(reg)}")
+    return int(uid)
 
 
 @dataclass(frozen=True)
@@ -112,25 +175,6 @@ class Result:
     """Code addresses the patched run executed."""
 
 
-def _uid(reg: str) -> int:
-    return int(getattr(mips_const, f"UC_MIPS_REG_{asm.gpr(reg)}"))
-
-
-def _map(machine: Any, mapped: set[int], start: int, size: int) -> None:
-    first, last = start // PAGE, (start + max(size, 1) - 1) // PAGE
-    page = first
-    while page <= last:
-        if page in mapped:
-            page += 1
-            continue
-        run_end = page
-        while run_end + 1 <= last and run_end + 1 not in mapped:
-            run_end += 1
-        machine.mem_map(page * PAGE, (run_end - page + 1) * PAGE)
-        mapped.update(range(page, run_end + 1))
-        page = run_end + 1
-
-
 def _code(contract: Contract, memory: Mapping[int, Sequence[int]]) -> dict[int, Sequence[int]]:
     """The traps' words and `memory`; ValueError when two of them overlap."""
     spans = [(trap.address, trap.words()) for trap in contract.traps] + list(memory.items())
@@ -143,54 +187,45 @@ def _code(contract: Contract, memory: Mapping[int, Sequence[int]]) -> dict[int, 
 
 def _execute(contract: Contract, memory: Mapping[int, Sequence[int]]) -> _Run:
     """Runs `memory` from the contract's entry state until its end."""
-    machine = Unicorn(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
-    mapped: set[int] = set()
+    machine = Mips(size=0)
     sp = contract.registers.get("sp", 0)
     for start, size in (*contract.memory, (sp - STACK_SPAN, 2 * STACK_SPAN), (contract.end, 4)):
-        _map(machine, mapped, start, size)
-    code = _code(contract, memory)
+        machine.map(start, size)
     result = _Run()
-    for address, words in code.items():
-        _map(machine, mapped, address, 4 * len(words))
+    for address, words in _code(contract, memory).items():
+        machine.map(address, 4 * len(words))
         for index, word in enumerate(words):
-            at = address + 4 * index
             if word >> 26 in VFPU:
-                machine.hook_add(
-                    UC_HOOK_CODE,
-                    lambda *_, stood=word: result.stood_in.append(stood),
-                    begin=at,
-                    end=at,
+                machine.on_address(
+                    address + 4 * index, lambda _machine, stood=word: result.stood_in.append(stood)
                 )
-                word = asm.NOP
-            machine.mem_write(at, struct.pack("<I", word))
+        machine.write(address, [asm.NOP if word >> 26 in VFPU else word for word in words])
     for trap in contract.traps:
-        machine.hook_add(UC_HOOK_CODE, _noter(result, trap), begin=trap.address, end=trap.address)
-    machine.hook_add(UC_HOOK_CODE, lambda _machine, address, *_: result.reached.add(address))
-    machine.hook_add(
-        UC_HOOK_CODE, lambda running, *_: running.emu_stop(), begin=contract.end, end=contract.end
+        machine.on_address(trap.address, _noter(result, trap))
+    machine.unicorn.hook_add(
+        UC_HOOK_CODE, lambda _unicorn, address, *_: result.reached.add(address)
     )
-    machine.hook_add(UC_HOOK_MEM_WRITE, _writer(result))
+    machine.unicorn.hook_add(UC_HOOK_MEM_WRITE, _writer(result))
     for reg, value in contract.registers.items():
-        machine.reg_write(_uid(reg), value & 0xFFFFFFFF)
+        machine.set_reg(reg, value)
     try:
-        machine.emu_start(contract.entry, 0, count=contract.limit)  # the end's hook stops it
-    except binding.UcError as error:
-        pc = machine.reg_read(mips_const.UC_MIPS_REG_PC)
-        result.error = f"{error} at {pc:#010x}"
-    if not result.error and contract.end not in result.reached:
-        result.error = f"{contract.end:#010x} not reached in {contract.limit} instructions"
+        machine.run(contract.entry, contract.end, count=contract.limit)
+    except UcError as error:
+        result.error = f"{error} at {machine.unicorn.reg_read(mips_const.UC_MIPS_REG_PC):#010x}"
+    except AssertionError as error:  # run()'s: the end not reached
+        result.error = str(error)
     for address in result.writes:
-        result.writes[address] = machine.mem_read(address, 1)[0]
-    result.registers = {reg: int(machine.reg_read(_uid(reg))) for reg in EVERY}
+        result.writes[address] = machine.unicorn.mem_read(address, 1)[0]
+    result.registers = {reg: machine.reg(reg) for reg in EVERY}
     return result
 
 
-def _noter(result: _Run, trap: Trap) -> Callable[..., None]:
-    def note(machine: Any, *_: object) -> None:
-        args = tuple(int(machine.reg_read(_uid(reg))) for reg in ARGS)
+def _noter(result: _Run, trap: Trap) -> Callable[[Mips], None]:
+    def note(machine: Mips) -> None:
+        args = tuple(machine.reg(reg) for reg in ARGS)
         pc = None
         if trap.regs:
-            saved = struct.unpack(f"<{len(REGS)}I", machine.mem_read(args[0], 4 * len(REGS)))
+            saved = machine.read(args[0], len(REGS))
             args = tuple(saved[REGS.index(reg)] for reg in ARGS)
             pc = saved[REGS.index("pc")]
         result.hits.append(_Hit(trap.address, args, pc))
@@ -199,14 +234,14 @@ def _noter(result: _Run, trap: Trap) -> Callable[..., None]:
 
 
 def _writer(result: _Run) -> Callable[..., None]:
-    def write(_machine: Any, _access: int, address: int, size: int, *_: object) -> None:
+    def write(_unicorn: Uc, _access: int, address: int, size: int, *_: object) -> None:
         for offset in range(size):
             result.writes.setdefault(address + offset, 0)
 
     return write
 
 
-def run(contract: Contract) -> Result:
+def check(contract: Contract) -> Result:
     """Runs the contract's code without and with the hook; the problems the hook brings."""
     before, after = _execute(contract, contract.unpatched), _execute(contract, contract.patched)
     problems = [f"without the hook: {before.error}"] if before.error else []

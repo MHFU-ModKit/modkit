@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The hook contract runner over hand-assembled stubs: what it passes and what it catches."""
+"""The hook contract runner (harness.py) over hand-assembled stubs: what it passes and what it
+catches."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
-from modkit_testing import hooks
 from modkit_testing import mips as asm
+from modkit_testing import scripts
+
+harness = scripts.load(Path(__file__).parent / "harness.py")
 
 ORIGINAL, HELPER, STUB, CALLER, SLOT, SITE = 0x20000, 0x21000, 0x30000, 0x40000, 0x50000, 0x60000
 STACK, PC = 0x80000, 0x12345678
@@ -19,41 +23,45 @@ CALL_SLOT = [asm.lui("t9", asm.hi(SLOT)), asm.lw("t9", asm.lo(SLOT), "t9"), asm.
 DISPLACED = [asm.addiu("sp", "sp", -0x20), asm.sw("ra", 0x1C, "sp")]
 
 
-def _slot(stub: list[int], **fields: Any) -> hooks.Result:
+def _slot(stub: list[int], **fields: Any) -> harness.Result:
     """A vtable slot that held ORIGINAL, pointed at `stub`, called with two arguments."""
-    contract = hooks.Contract(
+    contract = harness.Contract(
         entry=CALLER,
         end=CALLER + 16,
         args=2,
         registers=REGISTERS,
         unpatched={CALLER: CALL_SLOT, SLOT: [ORIGINAL]},
         patched={CALLER: CALL_SLOT, SLOT: [STUB], STUB: stub},
-        traps=[hooks.Trap(ORIGINAL, returns=0xBEEF), hooks.Trap(HELPER), hooks.Trap(PC, regs=True)],
+        traps=[
+            harness.Trap(ORIGINAL, returns=0xBEEF),
+            harness.Trap(HELPER),
+            harness.Trap(PC, regs=True),
+        ],
         **fields,
     )
-    return hooks.run(contract)
+    return harness.check(contract)
 
 
-def _detour(stub: list[int], displaced: list[int] = DISPLACED) -> hooks.Result:
+def _detour(stub: list[int], displaced: list[int] = DISPLACED) -> harness.Result:
     """A detour over `displaced` at SITE, resuming at SITE + 8."""
-    contract = hooks.Contract(
+    contract = harness.Contract(
         entry=SITE,
         end=SITE + 8,
         args=0,
         registers=REGISTERS,
         unpatched={SITE: displaced},
         patched={SITE: [asm.j(STUB), asm.NOP], STUB: stub},
-        keeps=hooks.EVERY,
+        keeps=harness.EVERY,
         memory=[(REGISTERS["a0"], 0x100)],
     )
-    return hooks.run(contract)
+    return harness.check(contract)
 
 
 def _calling_helper(regs: bool) -> list[int]:
     """A stub that calls HELPER, directly or with an mhfu_regs_t holding a0..a3 and PC, then
     tail-calls ORIGINAL."""
-    frame = 4 * len(hooks.REGS) + 8
-    offset = {reg: 4 * hooks.REGS.index(reg) for reg in hooks.REGS}
+    frame = 4 * len(harness.REGS) + 8
+    offset = {reg: 4 * harness.REGS.index(reg) for reg in harness.REGS}
     saves = [asm.sw(reg, offset[reg], "sp") for reg in ("a0", "a1", "a2", "a3", "ra")]
     point = [*asm.load_word("t0", PC), asm.sw("t0", offset["pc"], "sp")] if regs else []
     argument = asm.addu("a0", "sp", "zero") if regs else asm.NOP
@@ -104,8 +112,8 @@ def test_a_missing_helper_is_caught() -> None:
 
 def test_a_regs_helper_reads_its_arguments_and_pc_from_the_frame() -> None:
     stub = _calling_helper(regs=True)
-    contract_traps = [hooks.Trap(ORIGINAL, returns=0xBEEF), hooks.Trap(HELPER, regs=True)]
-    contract = hooks.Contract(
+    contract_traps = [harness.Trap(ORIGINAL, returns=0xBEEF), harness.Trap(HELPER, regs=True)]
+    contract = harness.Contract(
         entry=CALLER,
         end=CALLER + 16,
         args=4,
@@ -115,9 +123,9 @@ def test_a_regs_helper_reads_its_arguments_and_pc_from_the_frame() -> None:
         traps=contract_traps,
         helpers={HELPER: PC},
     )
-    assert hooks.run(contract).problems == []
-    wrong = hooks.Contract(**{**contract.__dict__, "helpers": {HELPER: PC + 4}})
-    (problem,) = hooks.run(wrong).problems
+    assert harness.check(contract).problems == []
+    wrong = harness.Contract(**{**contract.__dict__, "helpers": {HELPER: PC + 4}})
+    (problem,) = harness.check(wrong).problems
     assert problem.startswith(f"helper {HELPER:#010x} gets") and problem.endswith(f"pc {PC}")
 
 
@@ -159,22 +167,22 @@ def test_a_write_to_the_callers_frame_is_caught() -> None:
 
 def test_overlapping_code_is_refused() -> None:
     words = [asm.j(SITE + 8), asm.NOP]
-    contract = hooks.Contract(
+    contract = harness.Contract(
         entry=SITE,
         end=SITE + 8,
         args=0,
         registers=REGISTERS,
         unpatched={SITE: words},
         patched={SITE: words},
-        traps=[hooks.Trap(SITE + 4)],
+        traps=[harness.Trap(SITE + 4)],
     )
     with pytest.raises(ValueError, match="overlap"):
-        hooks.run(contract)
+        harness.check(contract)
 
 
 def test_a_contract_whose_unpatched_code_fails_says_so() -> None:
     words = [asm.j(SITE), asm.NOP]
-    contract = hooks.Contract(
+    contract = harness.Contract(
         entry=SITE,
         end=SITE + 8,
         args=0,
@@ -183,4 +191,4 @@ def test_a_contract_whose_unpatched_code_fails_says_so() -> None:
         patched={SITE: words},
         limit=100,
     )
-    assert hooks.run(contract).problems[0].startswith("without the hook")
+    assert harness.check(contract).problems[0].startswith("without the hook")

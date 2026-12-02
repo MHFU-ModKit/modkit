@@ -4,17 +4,15 @@
 
 import ctypes
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 from modkit_testing import mips as asm
+from modkit_testing import scripts
 
-Mips = Any  # the conftest's Mips class, handed in by the mips fixture
-
-# mhfu_regs_t, in field order
-REGS = (
-    "at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 s0 s1 s2 s3 s4 s5 s6 s7 hi lo ra sp pc"
-).split()
+harness = scripts.load(Path(__file__).parent / "harness.py")
+Mips = Any  # harness.Mips, handed in by the mips fixture
 # what a C helper or callee may change
 SCRATCH = "at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 t8 t9".split()
 KEPT = SCRATCH + "s0 s1 s2 s3 s4 s5 s6 s7 hi lo".split()
@@ -152,9 +150,10 @@ class Rig:
     def _helper(self, name: str) -> Callable[[Any], None]:
         def hook(machine: Any) -> None:
             regs = machine.reg("a0")
-            self.seen[name] = dict(zip(REGS, machine.read(regs, len(REGS)), strict=True))
+            saved = machine.read(regs, len(harness.REGS))
+            self.seen[name] = dict(zip(harness.REGS, saved, strict=True))
             for field, value in self.edits.get(name, {}).items():
-                machine.write(regs + 4 * REGS.index(field), [value])
+                machine.write(regs + 4 * harness.REGS.index(field), [value])
 
         return hook
 
