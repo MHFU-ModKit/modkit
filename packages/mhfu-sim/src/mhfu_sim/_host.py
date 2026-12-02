@@ -262,13 +262,13 @@ def entity_set_ai_state(host: Host, ent: int, state: int) -> None:  # src/core/e
 @_binds
 def entity_engaged(host: Host, ent: int) -> bool:  # src/core/entity.cpp mhfu_entity_engaged
     view = _entity(host, ent)
-    return view is not None and view.engage >= 0.5
+    return view is not None and view.engage >= CONFIG.entity.engaged_threshold
 
 
 @_binds
 def entity_set_engaged(host: Host, ent: int, engaged: object) -> None:  # src/core/entity.cpp
     if view := _entity(host, ent):
-        view.engage = 1.0 if _truthy(engaged) else 0.0
+        view.engage = CONFIG.entity.engaged_value if _truthy(engaged) else 0.0
 
 
 @_binds
@@ -297,6 +297,7 @@ def entity_force_aggro(host: Host, ent: int, x: float, y: float, z: float) -> No
         target = (_f32(x), _f32(y), _f32(z))
         pursuit = [_f32(aim - at) for aim, at in zip(target, view.position, strict=True)]
         host.memory.write(view.base + addresses.ENTITY.PURSUIT, struct.pack("<3f", *pursuit))
-        view.engage = 1.0
-        host.memory.write_u8(view.base + addresses.ENTITY.ANIM_SPEED, 2)
-        host.memory.write_u8(view.base + addresses.ENTITY.TARGET_ACQUIRED, 1)
+        view.engage = CONFIG.entity.engaged_value
+        host.memory.write_u8(view.base + addresses.ENTITY.ANIM_SPEED, CONFIG.entity.aggro_ai_state)
+        acquired = CONFIG.entity.aggro_target_acquired
+        host.memory.write_u8(view.base + addresses.ENTITY.TARGET_ACQUIRED, acquired)

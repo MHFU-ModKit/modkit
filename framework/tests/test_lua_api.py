@@ -51,6 +51,10 @@ def test_the_defines_follow_host_toml() -> None:
         "MHFU_HOST_ROAM_SETTLED": str(config.worker.roam_settled),
         "MHFU_HOST_ENTITIES_LISTED": str(config.bindings.entities_listed),
         "MHFU_HOST_PACKAGE_REMOVED": '"loadlib", "searchpath", "path", "cpath"',
+        "MHFU_HOST_ENGAGED_THRESHOLD": f"{config.entity.engaged_threshold!r}f",
+        "MHFU_HOST_ENGAGED_VALUE": f"{config.entity.engaged_value!r}f",
+        "MHFU_HOST_AGGRO_AI_STATE": str(config.entity.aggro_ai_state),
+        "MHFU_HOST_AGGRO_TARGET_ACQUIRED": str(config.entity.aggro_target_acquired),
     }
 
 

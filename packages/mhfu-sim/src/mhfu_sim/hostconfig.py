@@ -65,6 +65,16 @@ class Bindings:
 
 
 @dataclass(frozen=True)
+class Entity:
+    """src/core/entity.cpp: the engage threshold and value, and force_aggro's two byte writes."""
+
+    engaged_threshold: float
+    engaged_value: float
+    aggro_ai_state: int
+    aggro_target_acquired: int
+
+
+@dataclass(frozen=True)
 class HostConfig:
     """Every table of host.toml."""
 
@@ -73,6 +83,7 @@ class HostConfig:
     scripts: Scripts
     worker: Worker
     bindings: Bindings
+    entity: Entity
 
 
 def _names(where: str, value: Any) -> tuple[str, ...]:
@@ -101,6 +112,9 @@ def _table(cls: type, where: str, data: Any) -> Any:
         elif field.type is str:
             if not isinstance(value, str) or not value:
                 raise ValueError(f"{label} is not a string")
+        elif field.type is float:
+            if isinstance(value, bool) or not isinstance(value, float) or value <= 0:
+                raise ValueError(f"{label} is not a positive float")
         elif not isinstance(value, int) or isinstance(value, bool) or value <= 0:
             raise ValueError(f"{label} is not a positive integer")
         values[field.name] = value

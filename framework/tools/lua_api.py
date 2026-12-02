@@ -97,6 +97,10 @@ def render_defines(config: HostConfig) -> str:
         f"#define MHFU_HOST_ROAM_SETTLED {config.worker.roam_settled}",
         f"#define MHFU_HOST_ENTITIES_LISTED {config.bindings.entities_listed}",
         f"#define MHFU_HOST_PACKAGE_REMOVED {dropped}",
+        f"#define MHFU_HOST_ENGAGED_THRESHOLD {config.entity.engaged_threshold!r}f",
+        f"#define MHFU_HOST_ENGAGED_VALUE {config.entity.engaged_value!r}f",
+        f"#define MHFU_HOST_AGGRO_AI_STATE {config.entity.aggro_ai_state}",
+        f"#define MHFU_HOST_AGGRO_TARGET_ACQUIRED {config.entity.aggro_target_acquired}",
         "",
         "#endif",
     ]

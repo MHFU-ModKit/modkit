@@ -5,6 +5,7 @@
 #include "mhfu/memory.h"
 #include "mhfu/log.h"
 #include "addresses.gen.h"
+#include "host.gen.h"
 #include <pspsysmem.h>
 
 static const uint32_t SIZE_MIRRORS[5] = {
@@ -111,11 +112,11 @@ void mhfu_entity_set_ai_state(uint32_t ent, uint8_t state)
 
 int mhfu_entity_engaged(uint32_t ent)
 {
-    return in_ram(ent) && mhfu_mem_read_f32(ent + MHFU_ENTITY_ENGAGE) >= 0.5f;
+    return in_ram(ent) && mhfu_mem_read_f32(ent + MHFU_ENTITY_ENGAGE) >= MHFU_HOST_ENGAGED_THRESHOLD;
 }
 void mhfu_entity_set_engaged(uint32_t ent, int engaged)
 {
-    if (in_ram(ent)) mhfu_mem_write_f32(ent + MHFU_ENTITY_ENGAGE, engaged ? 1.0f : 0.0f);
+    if (in_ram(ent)) mhfu_mem_write_f32(ent + MHFU_ENTITY_ENGAGE, engaged ? MHFU_HOST_ENGAGED_VALUE : 0.0f);
 }
 
 uint16_t mhfu_entity_section(uint32_t ent)
@@ -143,9 +144,9 @@ void mhfu_entity_force_aggro(uint32_t ent, mhfu_vec3_t target)
     mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 0, target.x - position.x);
     mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 4, target.y - position.y);
     mhfu_mem_write_f32(ent + MHFU_ENTITY_PURSUIT + 8, target.z - position.z);
-    mhfu_mem_write_f32(ent + MHFU_ENTITY_ENGAGE, 1.0f);
-    *(volatile uint8_t *)(ent + MHFU_ENTITY_ANIM_SPEED)   = 2;
-    *(volatile uint8_t *)(ent + MHFU_ENTITY_TARGET_ACQUIRED) = 1;
+    mhfu_mem_write_f32(ent + MHFU_ENTITY_ENGAGE, MHFU_HOST_ENGAGED_VALUE);
+    *(volatile uint8_t *)(ent + MHFU_ENTITY_ANIM_SPEED)   = MHFU_HOST_AGGRO_AI_STATE;
+    *(volatile uint8_t *)(ent + MHFU_ENTITY_TARGET_ACQUIRED) = MHFU_HOST_AGGRO_TARGET_ACQUIRED;
 }
 
 /* ---------------------------------------------------------------- cloning */
