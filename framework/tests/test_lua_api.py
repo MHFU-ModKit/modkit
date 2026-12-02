@@ -3,8 +3,9 @@
 import re
 from pathlib import Path
 
+import pytest
 from mhfu import addresses
-from mhfu_sim import files, sandbox
+from mhfu_sim import files, hostconfig
 from mhfu_sim.declarations import parse
 from mhfu_sim.testing import DECLARATION, MODULE_DECLARATION
 from modkit_ci import lua_tool
@@ -28,16 +29,56 @@ def test_main_renders_every_file(tmp_path: Path) -> None:
     (tmp_path / "a.d.lua").write_text(MODULE_DECLARATION, encoding="utf-8")
     (tmp_path / "b.d.lua").write_text(DECLARATION, encoding="utf-8")
     decls = [str(tmp_path / "a.d.lua"), str(tmp_path / "b.d.lua")]
-    assert tool.main([*decls, "--sandbox", str(files.sandbox()), "-o", str(tmp_path)]) == 0
+    assert tool.main([*decls, "--host", str(files.host()), "-o", str(tmp_path)]) == 0
     tables = (tmp_path / "lua_api.gen.inc").read_text(encoding="utf-8")
     assert tables.index('"em_play"') < tables.index('"read_u8"')
     assert "declared as mhfu.EM_MAX = 8" in tables
     assert "k_sandbox_removed[]" in tables
+    defines = (tmp_path / "host.gen.h").read_text(encoding="utf-8")
+    assert "#define MHFU_HOST_LOG_LINE 255\n" in defines
+
+
+def test_the_defines_follow_host_toml() -> None:
+    config = hostconfig.load(files.host())
+    defines = dict(re.findall(r"^#define (MHFU_HOST_\w+) (.+)$", tool.render_defines(config), re.M))
+    assert defines == {
+        "MHFU_HOST_LOG_LINE": str(config.log.line),
+        "MHFU_HOST_LOG_HELD": str(config.log.held),
+        "MHFU_HOST_MODS_DIR": f'"{config.scripts.mods_dir}"',
+        "MHFU_HOST_NAME_CAP": str(config.scripts.name_cap),
+        "MHFU_HOST_PASS_MS": str(config.worker.pass_ms),
+        "MHFU_HOST_TICK_PASSES": str(config.worker.tick_passes),
+        "MHFU_HOST_ROAM_SETTLED": str(config.worker.roam_settled),
+        "MHFU_HOST_ENTITIES_LISTED": str(config.bindings.entities_listed),
+        "MHFU_HOST_PACKAGE_REMOVED": '"loadlib", "searchpath", "path", "cpath"',
+        "MHFU_HOST_ENGAGED_THRESHOLD": f"{config.entity.engaged_threshold!r}f",
+        "MHFU_HOST_ENGAGED_VALUE": f"{config.entity.engaged_value!r}f",
+        "MHFU_HOST_AGGRO_AI_STATE": str(config.entity.aggro_ai_state),
+        "MHFU_HOST_AGGRO_TARGET_ACQUIRED": str(config.entity.aggro_target_acquired),
+    }
+
+
+def test_the_prelude_is_blanked_as_the_makefile_did(tmp_path: Path) -> None:
+    """sed 's/^[[:space:]]*---.*$//' over the prelude, byte for byte."""
+    assert tool.main(["--prelude", str(files.prelude()), "-o", str(tmp_path)]) == 0
+    source = files.prelude().read_text(encoding="utf-8")
+    expected = "".join(
+        "\n" if line.lstrip().startswith("---") else line for line in source.splitlines(True)
+    )
+    assert (tmp_path / "prelude.lua").read_text(encoding="utf-8") == expected
+    assert expected.count("\n") == source.count("\n")
+
+
+def test_main_wants_something_to_render(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        tool.main(["-o", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        tool.main([str(tmp_path / "a.d.lua"), "-o", str(tmp_path)])
 
 
 def test_the_sandbox_renders_as_init_cpp_had_it() -> None:
-    """The lists init.cpp held before sandbox.toml, entry for entry."""
-    rendered = tool.render_sandbox(sandbox.load(files.sandbox()))
+    """The lists init.cpp held before host.toml, entry for entry."""
+    rendered = tool.render_sandbox(hostconfig.load(files.host()).sandbox)
     libs = re.findall(r'\{ "(\w+)", (\w+) \},', rendered)
     assert libs == [
         ("_G", "luaopen_base"),

@@ -30,7 +30,7 @@ packages = ["src/mhfu_sim"]
 [tool.hatch.build.targets.wheel.force-include]
 "../../framework/lua/meta" = "mhfu_sim/framework/lua/meta"
 "../../framework/lua/lib" = "mhfu_sim/framework/lua/lib"
-"../../framework/lua/sandbox.toml" = "mhfu_sim/framework/lua/sandbox.toml"
+"../../framework/lua/host.toml" = "mhfu_sim/framework/lua/host.toml"
 "../../framework/modules/monster-ai/meta" = "mhfu_sim/framework/modules/monster-ai/meta"
 "../../framework/modules/village-npc/meta" = "mhfu_sim/framework/modules/village-npc/meta"
 "../../framework/modules/port-runtime/lib" = "mhfu_sim/framework/modules/port-runtime/lib"

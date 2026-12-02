@@ -19,7 +19,7 @@ def test_a_checkout_reads_in_place() -> None:
     ]
     assert files.libraries()[0] == files.CHECKOUT / "lua" / "lib"
     assert files.prelude().is_file()
-    assert files.sandbox().is_file()
+    assert files.host().is_file()
 
 
 def test_a_wheel_reads_its_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,7 +40,7 @@ def test_the_wheel_carries_every_file_the_sim_reads() -> None:
             for path in files.CHECKOUT.glob(pattern)
         ),
         *files.libraries(),
-        files.sandbox(),
+        files.host(),
     ]
     expected = {
         f"../../{path.relative_to(root)}": f"mhfu_sim/{path.relative_to(root)}" for path in read

@@ -6,16 +6,18 @@
 
 #include <stdint.h>
 #include "types.h"
+#include "addresses.gen.h"   /* MHFU_SCREEN_* */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* MHFU_SCREEN_STATE values. Code patches take only in MENU and TITLE, while the JIT is cold. */
-#define MHFU_WORLD_SCREEN_MENU    1
-#define MHFU_WORLD_SCREEN_TITLE   4
-#define MHFU_WORLD_SCREEN_IN_AREA 17
-#define MHFU_WORLD_SCREEN_VILLAGE 22   /* boot loads near the save read; village is 0 or 113 */
+/* MHFU_SCREEN_STATE values (addresses.toml SCREEN_*). Code patches take only in MENU and TITLE,
+ * while the JIT is cold. */
+#define MHFU_WORLD_SCREEN_MENU    MHFU_SCREEN_MENU
+#define MHFU_WORLD_SCREEN_TITLE   MHFU_SCREEN_TITLE
+#define MHFU_WORLD_SCREEN_IN_AREA MHFU_SCREEN_IN_AREA
+#define MHFU_WORLD_SCREEN_VILLAGE MHFU_SCREEN_VILLAGE
 
 uint8_t     mhfu_world_screen_state(void);
 uint16_t    mhfu_world_area_index(void);      /* the visible section; ENTITY.SECTION's encoding */

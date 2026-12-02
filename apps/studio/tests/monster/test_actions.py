@@ -4,14 +4,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mhfu import addresses
 from mhfu.em.intel import SpeciesIntel
+from mhfu.structs import Screen
 from mhfu_port import manifest
 from mhfu_port.manifest import Claim, Manifest, Move
 from mhfu_port.testing import table_text
+from mhfu_sim.world import World
 from mhfu_studio.monster import actions, clips
 from mhfu_studio.monster.document import PortDocument
-from modkit_ci import lua_tool
 
 #: slot 1 the original's own clip, 2 an idle copy
 COV = clips.Coverage(
@@ -143,21 +143,13 @@ def lua_fields(move: Move) -> tuple[object, ...]:
     return move.main, move.sub, move.clip, move.anim, move.latch, move.after, move.hold_max, claim
 
 
-def define(snippet: str) -> Any:
-    """`snippet` through the framework's own `port.define`, `mhfu` stubbed."""
-    lua54 = pytest.importorskip("lupa.lua54")
-    lua_runtime = lua54.LuaRuntime()
-    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
-    lua_runtime.eval(
-        """function(addr)
-          mhfu = setmetatable({ api_version = 1, addr = addr },
-                              { __index = function() return function() return 0 end end })
-        end"""
-    )(lua_runtime.execute(addresses.render_lua(addresses.table())))
-    lua_runtime.execute(
+def define(world: World, snippet: str) -> Any:
+    """`snippet` through the framework's own `port.define`, on the simulator."""
+    world.screen = Screen.IN_AREA  # `require` reads the stick only in an area
+    world.lua.execute(
         f'port = require("mhfu_port").define{{ name = "t", species = 75,\n{snippet}\n}}'
     )
-    return lua_runtime.globals().port
+    return world.lua.globals().port
 
 
 def back(port: Any) -> tuple[dict[str, int], dict[str, tuple[object, ...]]]:
@@ -184,12 +176,12 @@ def back(port: Any) -> tuple[dict[str, int], dict[str, tuple[object, ...]]]:
     return dict(port.clips.items()), out
 
 
-def test_lua_round_trips(make: Any) -> None:
+def test_lua_round_trips(make: Any, mhfu_world: World) -> None:
     port_manifest = make(LUA)
     text = actions.lua_moves(port_manifest)
     assert 'halt = { main = 0, sub = 3, clip = "stop", claim = { main = { 3 } } },' in text
     assert "claim = { main = { 0, 1 }, sub = 7 }" in text and "label" not in text
-    clips, moves = back(define(text))
+    clips, moves = back(define(mhfu_world, text))
     assert clips == {} and "clips =" not in text, "the clips come from the layout module"
     assert moves == {
         name: lua_fields(move) for name, move in port_manifest.moves.items() if not move.own
@@ -197,19 +189,19 @@ def test_lua_round_trips(make: Any) -> None:
     assert actions.lua_moves(make("")) == ""
 
 
-def test_lua_keyword_names(make: Any) -> None:
+def test_lua_keyword_names(make: Any, mhfu_world: World) -> None:
     text = actions.lua_moves(
         make(LUA.replace('"halt"', '"end"').replace("moves.halt", "moves.end"))
     )
     assert '["end"] = ' in text
-    assert "end" in back(define(text))[1]
+    assert "end" in back(define(mhfu_world, text))[1]
 
 
-def test_lua_of_the_zinogre(ports: Path) -> None:
+def test_lua_of_the_zinogre(ports: Path, mhfu_world: World) -> None:
     port_manifest = manifest.load(ports / "zinogre.toml")
     text = actions.lua_moves(port_manifest)
     assert text.startswith("-- from zinogre.toml") and "are in zinogre_clips.lua" in text
-    clips, moves = back(define(text))
+    clips, moves = back(define(mhfu_world, text))
     assert clips == {}
     assert moves == {
         name: lua_fields(move) for name, move in port_manifest.moves.items() if not move.own

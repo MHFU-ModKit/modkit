@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The examples in the declaration files run against the fake `mhfu` and call the function they
-document."""
+"""The examples in the declaration files run on the simulator, fire the events they register and
+call the function they document."""
 
 import re
-from typing import Any
+from pathlib import Path
 
 import pytest
 from mhfu_sim.declarations import FUNC, examples
+from mhfu_sim.world import World
 from modkit_ci import lua_tool
 
 DECLS = [path.read_text(encoding="utf-8") for path in lua_tool.declarations()]
@@ -16,14 +17,16 @@ EXAMPLES = [
     (name, code) for decl in DECLS for name, codes in examples(decl).items() for code in codes
 ]
 
-# The fake's stubs return 0; these return what the example indexes.
-RETURNS = {
-    "entities_of_type": "{}",
-    "em_status": "{ brain_fires = 0, last_main = 0, last_sub = 0 }",
-    "monster_state": "{ combat = false }",
+# What an example needs that a function without a model does not give: the declared zero is false,
+# nil or an empty table.
+ANSWERS = {
+    "em_installed": lambda: True,
+    "em_status": lambda: {"brain_fires": 0, "last_main": 0, "last_sub": 0},
+    "monster_state": lambda _ent: {"combat": False},
+    "quest_has": lambda _quest, _species: True,
+    "brain_install": lambda _path: 1,
+    "npc_add": lambda _pac, _opts=None: 0,
 }
-# Events whose handler the example registers and the test calls, to reach what it documents.
-HANDLERS = {"on_quest_targets_building": (0,)}
 
 
 def sections() -> dict[str, set[str]]:
@@ -40,29 +43,27 @@ def sections() -> dict[str, set[str]]:
     return found
 
 
-def run(lua: Any, code: str) -> Any:
-    stub = "".join(
-        f"do local original = mhfu.{func_name}; "
-        f"mhfu.{func_name} = function(...) original(...); return {value} end end\n"
-        for func_name, value in RETURNS.items()
-    )
-    lua.execute(stub + code)
-    api = lua.globals().mhfu
-    for call in list(api.calls.values()):
-        if call[1] in HANDLERS:
-            call[2](*HANDLERS[call[1]])
-    return api
+def run(world: World, tmp_path: Path, name: str, code: str) -> None:
+    """Loads the example as a mod, ticks it, and fires each event it registered."""
+    world.spawn("Tigrex")  # the examples read slot 1
+    for function, answer in ANSWERS.items():
+        world.stub(function, answer)
+    mod = tmp_path / "example.lua"
+    mod.write_text(code, encoding="utf-8")
+    assert world.load(mod), world.log
+    world.advance(1.0)
+    for event in sorted(world.events):
+        if world.calls(event):
+            world.fire(event)
+    assert not [line for line in world.log if line.startswith("[lua_host]")], name
 
 
 @pytest.mark.parametrize(
     ("name", "code"), EXAMPLES, ids=[f"{name}-{index}" for index, (name, _) in enumerate(EXAMPLES)]
 )
-def test_example_calls_its_function(lua: Any, name: str, code: str) -> None:
-    api = run(lua, code)
-    called = [call[1] for call in api.calls.values()]
-    if name == "log":  # the fake keeps log lines apart from calls
-        called += ["log"] * len(api.logs)
-    assert name in called
+def test_example_calls_its_function(world: World, tmp_path: Path, name: str, code: str) -> None:
+    run(world, tmp_path, name, code)
+    assert world.calls(name)
 
 
 def test_every_section_has_an_example() -> None:

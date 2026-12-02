@@ -4,6 +4,7 @@
 #include "mhfu/entity.h"
 #include "mhfu/ids.h"
 #include "mhfu/types.h"
+#include "host.gen.h"
 #include "lua_host.h"
 
 int lb_entity_at(lua_State *L){ lua_pushinteger(L, (lua_Integer)mhfu_entity_at((int)luaL_checkinteger(L,1))); return 1; }
@@ -51,8 +52,8 @@ int lb_entity_force_aggro(lua_State *L)
 int lb_entities_of_type(lua_State *L)
 {
     int type = (int)luaL_checkinteger(L, 1);
-    uint32_t entities[16];
-    int count = mhfu_entity_list((mhfu_monster_type_t)type, entities, 16);
+    uint32_t entities[MHFU_HOST_ENTITIES_LISTED];
+    int count = mhfu_entity_list((mhfu_monster_type_t)type, entities, MHFU_HOST_ENTITIES_LISTED);
     lua_createtable(L, count, 0);
     for (int index = 0; index < count; index++) {
         lua_pushinteger(L, (lua_Integer)entities[index]);

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "host.gen.h"
 #include "mhfu/log.h"
 #include "mhfu/world.h"
 
@@ -13,7 +14,7 @@ static SceUID g_log_file = -1;
 
 /* Lines logged while ms0 is not safe are held here and flushed on the next safe write or
  * mhfu_log_flush_held; overflow is counted. */
-#define EARLY_CAP 4096
+#define EARLY_CAP MHFU_HOST_LOG_HELD
 static char     g_early[EARLY_CAP];
 static unsigned g_early_length;
 static unsigned g_early_dropped;
@@ -55,7 +56,7 @@ static int open_log(void)
 
 extern "C" void mhfu_log(const char *fmt, ...)
 {
-    char line[256];
+    char line[MHFU_HOST_LOG_LINE + 1];
     va_list args;
     va_start(args, fmt);
     int length = vsnprintf(line, sizeof(line), fmt, args);

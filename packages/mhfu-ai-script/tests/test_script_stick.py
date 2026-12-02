@@ -5,13 +5,14 @@
 from pathlib import Path
 
 import pytest
-from lupa.lua54 import LuaRuntime
 from mhfu import inject as sticks
+from mhfu.structs import Screen
 from mhfu_ai_script import build, edit, stick
 from mhfu_ai_script.container import Container, Head, container
 from mhfu_ai_script.editset import Anchor, EditSet, Insert
 from mhfu_ai_script.testing import TWO_HEADER_ROW as ROW
 from mhfu_ai_script.testing import two_header_program as program
+from mhfu_sim.world import World
 
 ID = 0xA1B2C3D4
 
@@ -45,29 +46,31 @@ def test_the_paths():
     assert sticks.brain_module(ROW) == "brain_row_42.lua"
 
 
-def run(text, *installed, live=ID):
-    """The mod's text on a Lua with the framework's calls, `mhfu.brain_install` returning
-    `installed` and the row's live container having id `live`: the paths it was asked for, and
-    the log."""
-    lua = LuaRuntime(unpack_returned_tuples=True)
-    asked, logs = [], []
+@pytest.fixture
+def run(mhfu_world: World, tmp_path):
+    """run(text, *installed, live=ID) loads the mod's text on the simulator with
+    `mhfu.brain_install` returning `installed` and the row's live container having id `live`:
+    the paths it was asked for, and the log."""
+    mhfu_world.screen = Screen.IN_AREA
 
-    def brain_install(path):
-        asked.append(path)
-        return installed
+    def run_mod(text, *installed, live=ID):
+        asked = []
 
-    lua.globals().mhfu = lua.table_from(
-        {
-            "brain_install": brain_install,
-            "brain_status": lambda row: lua.table_from({"id": live}),
-            "log": logs.append,
-        }
-    )
-    lua.execute(text)
-    return asked, logs
+        def brain_install(path):
+            asked.append(path)
+            return installed
+
+        mhfu_world.stub("brain_install", brain_install)
+        mhfu_world.stub("brain_status", lambda _row: {"id": live})
+        mod = tmp_path / sticks.brain_module(ROW)
+        mod.write_text(text, encoding="utf-8")
+        assert mhfu_world.load(mod), mhfu_world.log
+        return asked, mhfu_world.log
+
+    return run_mod
 
 
-def test_the_mod_installs_the_path():
+def test_the_mod_installs_the_path(run):
     path = sticks.brain_path(ROW)
     text = stick.lua_module(ROW, path, ID)
     assert path in text
@@ -75,7 +78,7 @@ def test_the_mod_installs_the_path():
     assert asked == [path] and logs == [f"[brain] row {ROW} installed, id A1B2C3D4"]
 
 
-def test_the_mod_reads_an_id_from_0x80000000_up():
+def test_the_mod_reads_an_id_from_0x80000000_up(run):
     text = stick.lua_module(ROW, sticks.brain_path(ROW), ID)
     _, logs = run(text, ROW, live=ID - (1 << 32))  # the framework returns a u32 as signed
     assert logs == [f"[brain] row {ROW} installed, id A1B2C3D4"]
@@ -89,22 +92,22 @@ def test_the_mod_carries_the_id():
     assert stick.lua_module(ROW, path, ID) == text
 
 
-def test_the_mod_says_when_the_container_is_another_build():
+def test_the_mod_says_when_the_container_is_another_build(run):
     _, logs = run(stick.lua_module(ROW, "ms0:/x.mhai", ID), ROW, live=0x11223344)
     assert logs == [f"[brain] row {ROW}: the container is 11223344, not A1B2C3D4"]
 
 
-def test_the_mod_logs_what_went_wrong():
+def test_the_mod_logs_what_went_wrong(run):
     _, logs = run(stick.lua_module(ROW, "ms0:/x.mhai", ID), None, "brain_install ms0:/x.mhai: no")
     assert logs == ["[brain] row 42: brain_install ms0:/x.mhai: no"]
 
 
-def test_the_mod_says_when_the_container_is_another_row():
+def test_the_mod_says_when_the_container_is_another_row(run):
     _, logs = run(stick.lua_module(ROW, "ms0:/x.mhai", ID), 7)
     assert logs == ["[brain] row 42: the container is row 7's"]
 
 
-def test_a_path_is_quoted():
+def test_a_path_is_quoted(run):
     asked, _ = run(stick.lua_module(ROW, 'ms0:/a"b\\c.mhai', ID), ROW)
     assert asked == ['ms0:/a"b\\c.mhai']
 

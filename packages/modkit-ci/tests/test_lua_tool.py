@@ -53,16 +53,8 @@ def test_declarations_of_the_family(family: Registry) -> None:
     ]
 
 
-def test_library_path_skips_declaration_dirs(family: Registry) -> None:
-    assert lua_tool.library_path(family).split(";") == [
-        str(family.root / "framework/lua/lib/?.lua"),
-        str(family.root / "framework/modules/port-runtime/lib/?.lua"),
-    ]
-
-
 def test_defaults_to_the_checkout() -> None:
     assert lua_tool.ROOT / "framework/lua/meta/mhfu.d.lua" in lua_tool.declarations()
-    assert str(lua_tool.ROOT / "framework/lua/lib/?.lua") in lua_tool.library_path().split(";")
 
 
 def test_family_api_merges_every_declaration(family: Registry) -> None:
