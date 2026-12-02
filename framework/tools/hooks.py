@@ -13,6 +13,8 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from mhfu import addresses
+
 KINDS = ("vtable", "word", "call", "detour")
 WHENS = ("now", "quiet", "overlay_load")
 CODES = ("data", "eboot", "overlay")
@@ -65,6 +67,7 @@ class Hook:
     args: int
     module: str
     slot: str | None = None
+    original: str | None = None
     callee: str | None = None
     displaced: tuple[int, ...] = ()
     jit_cold: str | None = None
@@ -101,7 +104,7 @@ class Hook:
 
 
 _FIELDS = frozenset(field.name for field in fields(Hook)) - {"name"}
-_REQUIRED = _FIELDS - {"slot", "callee", "displaced", "jit_cold", "direct"}
+_REQUIRED = _FIELDS - {"slot", "original", "callee", "displaced", "jit_cold", "direct"}
 
 
 def _check(hook: Hook) -> None:
@@ -119,6 +122,11 @@ def _check(hook: Hook) -> None:
         raise ValueError("a slot belongs to vtable rows, and only to them")
     if (hook.callee is None) == (hook.kind == "call"):
         raise ValueError("a callee belongs to call rows, and only to them")
+    if hook.original is not None:
+        if hook.kind != "vtable":
+            raise ValueError("an original belongs to vtable rows only")
+        if hook.original not in addresses.table().addresses:
+            raise ValueError(f"original {hook.original!r} is no addresses.toml key")
     shape = WRAPS.get(hook.stub)
     if shape is None and hook.stub not in BUILDERS:
         raise ValueError(f"stub {hook.stub!r} is no wrap shape and no builder")

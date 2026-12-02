@@ -59,6 +59,9 @@ def _parse(**rows: dict[str, Any]) -> list[Any]:
         ({**DETOUR, "stub": "wrap.magic"}, "no wrap shape and no builder"),
         ({**VTABLE, "stub": "wrap.pre_detour"}, "a builder or a wrap shape that calls"),
         ({**WORD, "stub": "wrap.pre_call"}, "a builder or a wrap shape that calls"),
+        ({**DETOUR, "original": "AI_TICK"}, "an original belongs to vtable rows"),
+        ({**VTABLE, "original": "NO_SUCH_KEY"}, "is no addresses.toml key"),
+        ({**VTABLE, "original": "OBJ_VTABLE.BRAIN"}, "is no addresses.toml key"),
     ],
 )
 def test_a_malformed_row_is_named(row: dict[str, Any], message: str) -> None:
@@ -117,6 +120,12 @@ def test_a_row_renders_its_kind_timing_helpers_and_builder() -> None:
         "{ ROW_VTABLE, WHEN_NOW, 1, ROW_BASE | ROW_AT, 0, MHFU_OBJ_VTABLE_BRAIN, 0, { 0 }, "
         "mhfu_em_build_query },"
     )
+
+
+def test_an_original_is_kept_but_not_rendered() -> None:
+    (named,) = _parse(em_brain={**VTABLE, "original": "NPC_BRAIN"})
+    assert named.original == "NPC_BRAIN"
+    assert tool.render_rows([named]) == tool.render_rows(_parse(em_brain=VTABLE))
 
 
 def test_the_ids_declare_the_builders_the_rows_name() -> None:

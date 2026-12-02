@@ -10,6 +10,9 @@
 #   site = "KEY"            addresses.toml key, or a struct field (ENTITY.VTABLE): its value,
 #                           which the site hands over as target.base
 #   slot = "STRUCT.FIELD"   vtable rows: the word swapped, at site + slot
+#   original = "KEY"        vtable rows: what the slot holds before any install; given where
+#                           BOOT.BIN or a statically loaded overlay holds the slot, which the
+#                           site check reads
 #   callee = "KEY"          call rows: the function the site's jal calls; it takes register
 #                           arguments only, as stack ones would be read from the wrapper's frame
 #   displaced = [words]     word and detour rows: what the patch overwrites (a detour's wrapper
@@ -118,6 +121,7 @@ module = "framework"
 [hook.popo_pick_action]
 site = "POPO_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -129,6 +133,7 @@ module = "framework"
 [hook.anteka_pick_action]
 site = "ANTEKA_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -140,6 +145,7 @@ module = "framework"
 [hook.tigrex_pick_action]
 site = "TIGREX_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -151,6 +157,7 @@ module = "framework"
 [hook.giadrome_pick_action]
 site = "GIADROME_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -270,6 +277,7 @@ module = "mods/monster_nameplates"
 [hook.npc_brain]
 site = "NPC_VTABLE"
 slot = "OBJ_VTABLE.BRAIN"
+original = "NPC_BRAIN"
 kind = "vtable"
 when = "now"
 code = "data"

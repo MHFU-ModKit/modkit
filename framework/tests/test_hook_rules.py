@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The hook table's rules (hooks.toml) over its rows, that every install goes through a row,
-and, with MHFU_DATA, that each code row's site holds what it displaces; the rules over the words
-the rows build are in test_hook_contracts.py."""
+and, with MHFU_DATA, that each code row's site holds what it displaces and each slot the game
+binary holds its original; the rules over the words the rows build are in
+test_hook_contracts.py."""
 
 import re
 from pathlib import Path
@@ -79,13 +80,13 @@ def test_r4_a_slot_swap_is_data_and_a_patch_is_code(hook: tool.Hook) -> None:
         assert site_type not in CODE_TYPES and _value(hook.slot).type == "ptr"
     else:
         assert hook.code != "data" and site_type in CODE_TYPES
-    if hook.callee:
-        assert _value(hook.callee).type == "fn"
+    for key in filter(None, (hook.callee, hook.original)):
+        assert _value(key).type == "fn"
 
 
 @pytest.mark.parametrize("hook", _rows(), ids=_ids)
 def test_r5_every_key_exists(hook: tool.Hook) -> None:
-    for key in filter(None, (hook.site, hook.slot, hook.callee)):
+    for key in filter(None, (hook.site, hook.slot, hook.callee, hook.original)):
         _value(key)
 
 
@@ -159,3 +160,18 @@ def test_a_rows_site_holds_what_it_displaces(hook: tool.Hook, code: dict[str, Im
         assert call.getInstrIndexAsVram() == int(_value(hook.callee))
     else:
         assert words == list(hook.displaced), [ins.disassemble() for ins in found]
+
+
+@pytest.mark.parametrize("hook", _rows("vtable"), ids=_ids)
+def test_a_slot_the_game_binary_holds_names_its_original(
+    hook: tool.Hook, code: dict[str, Image]
+) -> None:
+    if hook.field_site:
+        pytest.skip("the slot is in a struct the game allocates")
+    slot = _site(hook) + int(_value(hook.slot))
+    images = [image for image in code.values() if slot in image]
+    if not images:
+        pytest.skip("no binary mhfu loads statically holds the slot")
+    (image,) = images
+    assert hook.original, f"the slot holds {image.u32(slot):#010x}: name it as original"
+    assert image.u32(slot) == int(_value(hook.original))
