@@ -18,6 +18,10 @@ dependencies = [
 ]
 classifiers = ["Typing :: Typed"]
 
+[project.optional-dependencies]
+# the strategies module: hypothesis strategies that build valid models
+strategies = ["hypothesis>=6.100"]
+
 [tool.coverage.report]
 fail_under = 83
 
