@@ -26,7 +26,6 @@ from mhp_formats.psp.vtype import VertexType, Vertices
 from mhp_formats.strategies import (
     anims,
     blocks,
-    byte_mutations,
     collisions,
     colors,
     databins,
@@ -41,6 +40,7 @@ from mhp_formats.strategies import (
     vertex_buffers,
     vtypes,
 )
+from modkit_testing.mutations import byte_mutations
 
 
 def _inline(model: P3rdPmo) -> P3rdPmo:
