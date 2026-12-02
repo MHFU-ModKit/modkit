@@ -1305,6 +1305,16 @@ requires-dist = [
 name = "mhfu-sim"
 version = "0.1.0"
 source = { editable = "packages/mhfu-sim" }
+dependencies = [
+    { name = "lupa" },
+    { name = "mhfu" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "lupa", specifier = ">=2" },
+    { name = "mhfu", editable = "packages/mhfu" },
+]
 
 [[package]]
 name = "mhfu-studio"

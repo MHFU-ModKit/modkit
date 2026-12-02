@@ -89,6 +89,7 @@ def test_real_repo_loads() -> None:
         "monster-ai",
         "village-npc",
         "port-runtime",
+        "mhfu-sim",
     )
     assert [module.name for module in reg.carried("framework")] == [
         "monster-ai",

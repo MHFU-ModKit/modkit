@@ -8,12 +8,33 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = []
-classifiers = ["Typing :: Typed"]
+dependencies = [
+    "mhfu",
+    "lupa>=2",
+]
+classifiers = ["Typing :: Typed", "Framework :: Pytest"]
+
+[project.scripts]
+mhfu-sim = "mhfu_sim.cli:main"
+
+[project.entry-points.pytest11]
+mhfu_sim = "mhfu_sim.plugin"
 
 [tool.coverage.report]
 fail_under = 90
 
+# the framework's Lua files ride in the wheel, laid out as in the checkout (mhfu_sim.files)
+[tool.hatch.build.targets.wheel]
+packages = ["src/mhfu_sim"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../../framework/lua/meta" = "mhfu_sim/framework/lua/meta"
+"../../framework/lua/lib" = "mhfu_sim/framework/lua/lib"
+"../../framework/lua/sandbox.toml" = "mhfu_sim/framework/lua/sandbox.toml"
+"../../framework/modules/monster-ai/meta" = "mhfu_sim/framework/modules/monster-ai/meta"
+"../../framework/modules/village-npc/meta" = "mhfu_sim/framework/modules/village-npc/meta"
+"../../framework/modules/port-runtime/lib" = "mhfu_sim/framework/modules/port-runtime/lib"
+
 [build-system]
-requires = ["uv_build>=0.11,<0.12"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

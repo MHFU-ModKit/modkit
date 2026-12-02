@@ -61,7 +61,17 @@ def test_mhp_formats_dependents() -> None:
         "village-npc",
         "port-runtime",
         "mhfu-live",
+        "mhfu-sim",
     }
+
+
+def test_the_sim_and_the_framework_affect_each_other() -> None:
+    reg = registry.load(ROOT)
+    lock = ROOT / "uv.lock"
+    lua = affected.compute(reg, ["framework/lua/meta/mhfu.d.lua"], lock)
+    sim = affected.compute(reg, ["packages/mhfu-sim/src/mhfu_sim/declarations.py"], lock)
+    assert {"framework", "mhfu-sim"} <= lua.modules
+    assert {"framework", "mhfu-sim"} <= sim.modules
 
 
 def test_carried_module_affects_its_carrier() -> None:

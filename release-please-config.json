@@ -23,7 +23,8 @@
           "mhfu",
           "monster-ai",
           "village-npc",
-          "port-runtime"
+          "port-runtime",
+          "mhfu-sim"
         ]
       }
     },
@@ -185,6 +186,9 @@
       "x-modkit": {
         "api": [
           "python"
+        ],
+        "depends": [
+          "framework"
         ]
       }
     },

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+# The sandbox lua_host builds for mods (mods/lua_host/init.cpp): the standard libraries it opens,
+# in order, then the base library's globals it removes. tools/lua_api.py renders both for the PRX
+# and mhfu-sim reads this file. require comes from mods/lua_host/scripts.cpp.
+libs = ["_G", "table", "string", "math"]
+removed = [
+    "dofile", "loadfile", "load", "loadstring", "collectgarbage", "rawget", "rawset", "rawequal",
+    "rawlen",
+]

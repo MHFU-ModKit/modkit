@@ -14,7 +14,7 @@
 #include "mhfu/ids.h"
 #include "mhfu/npc.h"
 #include "lua_host.h"
-#include "lua_api.gen.inc"        /* k_mhfu_funcs, k_mhfu_consts */
+#include "lua_api.gen.inc"        /* k_mhfu_funcs, k_mhfu_consts, k_sandbox_libs, k_sandbox_removed */
 
 /* embed.S: a NUL-terminated copy of lua/lib/_prelude.lua */
 extern "C" const char mhfu_lua_prelude[];
@@ -33,27 +33,23 @@ static void register_mhfu_api(lua_State *L)
 
 static void remove_unsafe_globals(lua_State *L)
 {
-    static const char *unsafe[] = {
-        "dofile", "loadfile", "load", "loadstring",
-        "collectgarbage", "rawget", "rawset", "rawequal", "rawlen", 0
-    };
-    for (int position = 0; unsafe[position]; position++) {
+    for (int position = 0; k_sandbox_removed[position]; position++) {
         lua_pushnil(L);
-        lua_setglobal(L, unsafe[position]);
+        lua_setglobal(L, k_sandbox_removed[position]);
     }
 }
 
-/* Only base, table, string, math and a require limited to mods/lib are opened; io, os and
+/* Only lua/sandbox.toml's libraries and a require limited to mods/lib are opened; io, os and
  * debug are not linked. */
 static int lua_host_setup(void)
 {
     if (mhfu_lua_vm_open() != 0) return -1;
     lua_State *L = mhfu_lua_vm;
 
-    luaL_requiref(L, "_G",     luaopen_base,   1); lua_pop(L, 1);
-    luaL_requiref(L, "table",  luaopen_table,  1); lua_pop(L, 1);
-    luaL_requiref(L, "string", luaopen_string, 1); lua_pop(L, 1);
-    luaL_requiref(L, "math",   luaopen_math,   1); lua_pop(L, 1);
+    for (const luaL_Reg *lib = k_sandbox_libs; lib->name; lib++) {
+        luaL_requiref(L, lib->name, lib->func, 1);
+        lua_pop(L, 1);
+    }
     mhfu_lua_install_require(L);
     remove_unsafe_globals(L);
     register_mhfu_api(L);
