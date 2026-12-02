@@ -293,6 +293,8 @@ def load(path: str | Path) -> BrainFile:
     file_path = Path(path)
     try:
         return loads(file_path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise BrainFileError(f"{file_path}: not UTF-8 text") from None
     except BrainFileError as error:
         raise BrainFileError(f"{file_path}: {error}") from None
 
