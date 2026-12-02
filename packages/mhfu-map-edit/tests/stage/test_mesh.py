@@ -269,3 +269,53 @@ def test_rebuild(stage_file: StageFile):
     with pytest.raises(ValueError):
         rebuild.rebuild(stage_file.stage, chunks=[4])
     assert math.isclose(stage.verify().frac, 1.0)
+
+
+def test_pack_range_is_prims(stage_file: StageFile, assets: Path):
+    last = len(stage_file.pmo(0).groups()[0].block.spans()) - 1
+    assert last >= 1
+
+    def packed(**selection) -> bytes:
+        operation = {"op": "pack", "group": 0, "obj": "pair.obj", **selection}
+        return mesh.edit(stage_file, 0, [operation], assets).data
+
+    assert packed(first=last, count=1) == packed(prims=[last])
+    assert packed(first=0, count=1) == packed(prims=[0])
+    assert packed(count=1) == packed(prims=[0])
+    assert packed(first=last) == packed(prims=[last])
+    assert packed(first=0, count=last + 1) == packed(prims=list(range(last + 1)))
+    assert packed(first=last, count=99) == packed(prims=[last])
+    assert packed(first=0, count=1) != packed(first=last, count=1)
+
+
+def test_planar_pack_uvs(stage_file: StageFile, assets: Path):
+    operation = {"op": "pack", "group": 0, "obj": "quad.obj", "uv": "planar"}
+    pmo = _pmo(mesh.edit(stage_file, 0, [operation], assets))
+    block = pmo.groups()[0].block
+    shipped = np.asarray(stage_file.pmo(0).groups()[0].block.vertices.uvs())
+    low, high = shipped.min(0), shipped.max(0)
+    used = sorted(
+        {index for triangle in pmo.triangles(0) if len(set(triangle)) == 3 for index in triangle}
+    )
+    got = {tuple(np.round(block.vertices.uvs()[index], 2)) for index in used}
+    # the quad lies flat: its x runs along u and its z along v, corner to corner
+    want = {
+        (low[0], low[1]),
+        (high[0], low[1]),
+        (high[0], high[1]),
+        (low[0], high[1]),
+    }
+    tolerance = 0.02 * float(np.abs(high - low).max())
+    assert len(got) == 4
+    assert all(any(np.allclose(pair, corner, atol=tolerance) for corner in want) for pair in got)
+    assert all(any(np.allclose(pair, corner, atol=tolerance) for pair in got) for corner in want)
+
+
+def test_obj_without_uvs_warns(stage_file: StageFile, assets: Path):
+    operation = {"op": "pack", "group": 0, "obj": "tetra.obj", "uv": "obj"}
+    mesh_edit = mesh.edit(stage_file, 0, [operation], assets)
+    assert [(item.level, item.code, item.message) for item in mesh_edit.findings] == [
+        ("warning", "no-uv", "tetra.obj has no UVs; the slots keep theirs")
+    ]
+    kept = mesh.edit(stage_file, 0, [{**operation, "uv": "keep"}], assets)
+    assert kept.data == mesh_edit.data and not kept.findings
