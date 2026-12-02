@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import struct
 from pathlib import Path
 
 import pytest
@@ -71,3 +72,71 @@ def test_round_trip_mhfu(mhfu_data):
 
 def test_round_trip_mhp3rd(mhp3rd_data):
     assert _round_trip(mhp3rd_data) > 1000
+
+
+def parses(data):
+    try:
+        Pac.from_bytes(data)
+    except FormatError:
+        return False
+    return True
+
+
+def test_empty_table_no_sniff():
+    data = _raw([(0, 0), (0, 0)], 20)
+    assert parses(data) and not Pac.sniff(data)
+    assert Pac.sniff(_raw([(20, 1)], 21))
+
+
+def _raw(entries, size, cursor_pad=b""):
+    """A table of (offset, size) as the file holds it, then `size` bytes in all."""
+    head = struct.pack("<I", len(entries)) + b"".join(
+        struct.pack("<2I", *entry) for entry in entries
+    )
+    return (head + cursor_pad).ljust(size, b"\0")
+
+
+def test_pac_sniff():
+    good = Pac([b"abc", b"", b"defgh"]).to_bytes()
+    assert parses(good)
+    assert parses(_raw([(12, 1)], 13)) and not parses(_raw([(12, 1)], 12))  # one byte of file
+    assert parses(_raw([(0, 0)], 12))  # the shortest table that fits
+    assert not parses(good[:11])
+
+
+def test_pac_entry_count():
+    def table(count):
+        head = struct.pack("<I", count) + bytes(8 * count)
+        return head.ljust(len(head) + 32, b"\0")
+
+    assert parses(table(1)) and parses(table(256))
+    assert not parses(table(0)) and not parses(table(257))
+
+
+def test_pac_table_fits():
+    assert parses(struct.pack("<I", 1) + bytes(8))  # a table and nothing after it
+    assert not parses(struct.pack("<I", 2) + bytes(8))
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [(16, 4), (0, 1)],  # an empty entry with an offset
+        [(20, 4), (16, 4)],  # out of order
+        [(16, 99)],  # past the end
+        [(32, 4)],  # a gap of 16 or more before the data
+        [(1, 1)],  # inside the table
+    ],
+)
+def test_pac_bad_entry(entries):
+    assert not parses(_raw(entries, 64))
+
+
+def test_pac_gap():
+    assert Pac.sniff(_raw([(12 + 15, 4)], 64))
+    assert not Pac.sniff(_raw([(12 + 16, 4)], 64))
+    padded = bytearray(_raw([(12 + 4, 4)], 64))
+    padded[12] = 1  # a byte in the gap
+    assert not Pac.sniff(bytes(padded))
+    assert Pac.sniff(_raw([(12, 52)], 64))  # data to the very end
+    assert not Pac.sniff(_raw([(12, 53)], 64))

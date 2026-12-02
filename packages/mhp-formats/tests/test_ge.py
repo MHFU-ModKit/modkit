@@ -145,27 +145,53 @@ def test_addressing():
 
 
 @pytest.mark.parametrize(
-    "cmds",
+    ("cmds", "message"),
     [
-        [Command.prim(STRIP, 3), Command(Opcode.RET)],
-        [_vtype(), Command.prim(STRIP, 3), Command(Opcode.RET)],
-        [Command(Opcode.VADDR), _vtype(BITS8), Command.prim(STRIP, 3), Command(Opcode.RET)],
-        [
-            Command(Opcode.VADDR),
-            Command(Opcode.IADDR, 0x1000),
-            _vtype(BITS8),
-            Command.prim(STRIP, 3),
-            Command(Opcode.RET),
-        ],
-        [Command(Opcode.CALL, 0x100), Command(Opcode.RET)],
-        [Command(Opcode.JUMP, 0x100), Command(Opcode.RET)],
-        [Command(Opcode.BEZIER, 0x0202), Command(Opcode.RET)],
+        ([Command.prim(STRIP, 3), Command(Opcode.RET)], "PRIM at command 0 before VTYPE and VADDR"),
+        (
+            [Command(Opcode.NOP), _vtype(), Command.prim(STRIP, 3), Command(Opcode.RET)],
+            "PRIM at command 2 before VTYPE and VADDR",
+        ),
+        (
+            [Command(Opcode.VADDR), Command.prim(STRIP, 3), Command(Opcode.RET)],
+            "PRIM at command 1 before VTYPE and VADDR",
+        ),
+        (
+            [Command(Opcode.VADDR), _vtype(BITS8), Command.prim(STRIP, 3), Command(Opcode.RET)],
+            "indexed PRIM at command 2 before IADDR",
+        ),
+        (
+            [
+                Command(Opcode.VADDR),
+                Command(Opcode.IADDR, 0x1000),
+                _vtype(BITS8),
+                Command.prim(STRIP, 3),
+                Command(Opcode.RET),
+            ],
+            "3 indices at 0x1000 run past 0x14",
+        ),
+        ([Command(Opcode.CALL, 0x100), Command(Opcode.RET)], "command 0 is CALL, which the walker"),
+        ([Command(Opcode.NOP), Command(Opcode.JUMP), Command(Opcode.RET)], "command 1 is JUMP"),
+        ([Command(Opcode.BJUMP), Command(Opcode.RET)], "command 0 is BJUMP"),
+        ([Command(Opcode.SPLINE), Command(Opcode.RET)], "command 0 is SPLINE"),
+        ([Command(Opcode.BEZIER), Command(Opcode.RET)], "command 0 is BEZIER"),
     ],
 )
-def test_draws_refuse(cmds):
+def test_draws_refuse(cmds, message):
     data, _ = _mem(cmds, address=0)
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match=message):
         list(DisplayList.from_bytes(data).draws(data, 0))
+
+
+def test_draw_fields():
+    cmds = [Command(Opcode.NOP), Command(Opcode.VADDR, 0x80), _vtype(), Command.prim(LIST, 6)]
+    cmds += [Command(Opcode.FFACE, 1), Command.prim(LIST, 3), Command(Opcode.RET)]
+    data, _ = _mem(cmds, address=0)
+    first, second = DisplayList.from_bytes(data).draws(data, 0)
+    assert (first.command, first.face_order, second.command, second.face_order) == (3, 0, 5, 1)
+    assert first.vtype == second.vtype == VertexType(texture=BITS16, position=BITS16)
+    assert first.vertex_addr == 0x80 and second.vertex_addr == 0x80 + 6 * first.vtype.stride
+    assert first.prim == LIST and first.count == 6 and first.index_addr is None
 
 
 def test_triangles():
