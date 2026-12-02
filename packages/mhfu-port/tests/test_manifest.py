@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import typing
-from pathlib import Path
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, checkout
 from mhfu_port import behaviour, manifest
 from mhfu_port.manifest import ManifestError
 from mhfu_port.testing import manifest_head
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 
 MINIMAL = manifest_head(name="x", model=100)
 
@@ -553,20 +552,23 @@ def test_cuts_share_a_source():
 @pytest.mark.parametrize(
     ("extra", "why"),
     [
-        ("[moves.m]\nmain = 1\nsub = 4\n", "needs clip or anim"),
-        ("[moves.m]\nmain = 1\nsub = 4\nclip = 'nope'\n", "not in clips"),
-        (MOVE + "after = 'nope'\n", "not in moves"),
-        (MOVE + "after = 'm'\n", "itself"),
-        (MOVE + "hold_max = 0\n", "hold_max"),
-        (MOVE + "claim = 8\n", "not a main state"),
-        (MOVE + "claim = 1\n[moves.n]\nmain = 1\nsub = 5\nanim = 1\nclaim = 1\n", "claims"),
-        ("[clips.a]\nslot = 1\n[clips.b]\nslot = 1\n", "slot 1"),
-        ("[clips.a]\nslot = 1\nstart = 0\n", "start needs slot and frames"),
-        ("[clips.a]\nsource = 1\nstart = 0\nframes = 2\n", "start needs slot and frames"),
-        ("[clips.a]\nslot = 1\nstart = -1\nframes = 2\n", "start is 0 or more"),
-        ("[clips.a]\nslot = 1\nstart = 0\nframes = 0\n", "frames is at least 1"),
-        (CUT + "[clips.c]\nsource = 7\n", "clip 7 is placed by clips.b too"),
-        ("[clips.c]\nsource = 7\n" + CUT, "clip 7 is placed by clips.c too"),
+        ("[moves.m]\nmain = 1\nsub = 4\n", "moves.m: needs clip or anim"),
+        ("[moves.m]\nmain = 1\nsub = 4\nclip = 'nope'\n", "moves.m: clip 'nope' is not in clips"),
+        (MOVE + "after = 'nope'\n", "moves.m: after 'nope' is not in moves"),
+        (MOVE + "after = 'm'\n", "moves.m: after names the move itself"),
+        (MOVE + "hold_max = 0\n", "moves.m: hold_max is at least 1 tick"),
+        (MOVE + "claim = 8\n", "moves.m: claim main 8 is not a main state"),
+        (
+            MOVE + "claim = 1\n[moves.n]\nmain = 1\nsub = 5\nanim = 1\nclaim = 1\n",
+            "moves.n: claims main 1 as moves.m does",
+        ),
+        ("[clips.a]\nslot = 1\n[clips.b]\nslot = 1\n", "clips.b: slot 1 is clips.a"),
+        ("[clips.a]\nslot = 1\nstart = 0\n", "clips.a: start needs slot and frames"),
+        ("[clips.a]\nsource = 1\nstart = 0\nframes = 2\n", "clips.a: start needs slot and frames"),
+        ("[clips.a]\nslot = 1\nstart = -1\nframes = 2\n", "clips.a: start is 0 or more"),
+        ("[clips.a]\nslot = 1\nstart = 0\nframes = 0\n", "clips.a: frames is at least 1"),
+        (CUT + "[clips.c]\nsource = 7\n", "clips.c: clip 7 is placed by clips.b too"),
+        ("[clips.c]\nsource = 7\n" + CUT, "clips.a: clip 7 is placed by clips.c too"),
         ("[parts.p]\nindex = 8\n", "not a part"),
         ("[parts.p]\nindex = 3\nsever_below = 50\n", "sever_below goes with severable"),
         ("[parts.p]\nindex = 3\nsever_bellow = 5\n", "unknown key"),
@@ -586,9 +588,12 @@ def test_cuts_share_a_source():
         ("[[attack]]\nid = 1\nkind = 256\n", "byte"),
         ("[[attack]]\nid = 1\nactive = -1\n", "byte"),
         ("[[attack]]\nid = 1\n[[attack]]\nid = 1\n", "twice"),
-        ("[[effect]]\nmove = 'm'\nframe = 1\nid = 1\nbone = 1\n", "not in moves"),
-        ("[moves.m]\nmain = 1\nanim = 1\n", "both main and sub"),
-        (MOVE + "length = 9\n", "for an own move"),
+        (
+            "[[effect]]\nmove = 'm'\nframe = 1\nid = 1\nbone = 1\n",
+            r"effect\[0\]: move 'm' is not in moves",
+        ),
+        ("[moves.m]\nmain = 1\nanim = 1\n", "moves.m: needs both main and sub, or neither"),
+        (MOVE + "length = 9\n", "moves.m: attack, steer, length, start, stop, travel"),
         (MOVE + "start = 9\n", "for an own move"),
         (MOVE + "stop = 9\n", "for an own move"),
         (MOVE + "[[moves.m.attack]]\nid = 6\nframe = 1\n", "for an own move"),
@@ -786,14 +791,17 @@ def test_a_lifted_copy_sits_beside_its_source_and_round_trips():
 @pytest.mark.parametrize(
     ("extra", "why"),
     [
-        ("[clips.air]\nslot = 60\nsource = 2\nlift = [0.0]\n", "lift goes with start"),
+        (
+            "[clips.air]\nslot = 60\nsource = 2\nlift = [0.0]\n",
+            "clips.air: lift goes with start: it is a copy of a cut",
+        ),
         (
             "[clips.air]\nslot = 60\nsource = 2\nstart = 0\nframes = 2\nlift = [0.0, 1.0]\n",
-            "one value per clip frame",
+            "clips.air: lift has one value per clip frame, 0 to frames",
         ),
         (
             "[clips.air]\nslot = 60\nsource = 2\nstart = 0\nframes = 1\nlift = [0.0, 9999.0]\n",
-            "within 2048",
+            "clips.air: lift is within 2048 units",
         ),
     ],
 )
@@ -900,3 +908,20 @@ def test_a_host_pair_move_has_no_pick():
         manifest.loads(
             MINIMAL + PICKED + '[moves.p]\nmain = 1\nsub = 2\nanim = 4\npick = [[0, 255, "left"]]\n'
         )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "[clips.a]\nslot = 1\nstart = 0\nframes = 2\nlift = [0, 2047, -2047]\n",
+        "[clips.a]\nslot = 1\nstart = 0\nframes = 4\n"
+        "[clips.b]\nslot = 2\nsource = 1\nstart = 4\nframes = 4\n",
+        MOVE + "hold_max = 1\n",
+        MOVE + "claim = { main = [0, 7], sub = 1 }\n",
+        MOVE + "claim = { main = [1], sub = 1 }\n"
+        "[moves.n]\nmain = 2\nsub = 1\nanim = 5\nclaim = { main = [1], sub = 2 }\n",
+        MOVE + "after = 'n'\n[moves.n]\nmain = 2\nsub = 1\nanim = 5\n",
+    ],
+)
+def test_bounds_pass(extra):
+    manifest.loads(_with(extra))
