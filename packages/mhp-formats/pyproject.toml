@@ -17,12 +17,19 @@ iso = [
     "pycdlib>=1.14",
     "mhef @ git+https://github.com/MHFU-ModKit/mhef@0d0ba4802d4dfcf4f4960a8ebb7c69a8bf48780f",
 ]
+# the strategies module: hypothesis strategies that build every format's models
+strategies = ["hypothesis>=6.100"]
 
 [project.scripts]
 mhp-formats = "mhp_formats.cli:main"
 
 [tool.coverage.report]
 fail_under = 98
+
+# `modkit-ci mutate mhp-formats`; the only list of what is mutated and which tests kill it
+[tool.mutmut]
+source_paths = ["src/mhp_formats"]
+pytest_add_cli_args_test_selection = ["tests"]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]

@@ -127,3 +127,12 @@ def test_without_iso_extra(monkeypatch):
     monkeypatch.setitem(sys.modules, "mhef.psp", None)
     with pytest.raises(ImportError, match=r"mhp-formats\[iso\]"):
         decrypt(DataBin().to_bytes(), Game.MHFU)
+
+
+def test_empty_first_file_has_no_size_record():
+    """Zero fill after the table is (id 0, size 0): it must not read as a record."""
+    data_bin = DataBin([b"", bytes(BLOCK)], toc_fill=bytes(BLOCK - 12))
+    raw = data_bin.to_bytes()
+    assert DataBin.from_bytes(raw) == data_bin
+    with pytest.raises(ValueError, match="not in its last block"):
+        DataBin([b"", bytes(BLOCK)], {0: 0}).to_bytes()
