@@ -401,6 +401,52 @@ def test_disassemble():
     assert json.dumps(listing.to_dict())
 
 
+def test_listing_as_data():
+    ovl, addresses = synthetic()
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    data = listing.to_dict()
+    assert set(data) == {"header", "interrupts", "routines", "stats"}
+    assert data["header"] == addresses["header"] and data["interrupts"] == {
+        "0x10": addresses["int10"]
+    }
+    assert data["stats"] == listing.stats().as_dict()
+    first = data["routines"][0]
+    assert [routine["entry"] for routine in data["routines"]] == sorted(listing.routines)
+    assert set(first) == {"entry", "sources", "clean", "problems", "insns"}
+    assert (first["entry"], first["sources"], first["clean"], first["problems"]) == (
+        addresses["base"],
+        ["base[0]"],
+        True,
+        [],
+    )
+    assert first["insns"][0] == {
+        "pc": addresses["base"],
+        "op": 0x81,
+        "name": "call",
+        "sub": None,
+        "raw": "8100",
+        "args": {"routine": 0},
+        "length": 2,
+        "kind": "flow",
+        "depth": 0,
+        "succ": [addresses["base"] + 2],
+        "refs": [{"kind": "call", "field": 1, "index": 0, "target": addresses["call"]}],
+    }
+    assert first["insns"][1]["refs"][0]["target"] is None
+    only = listing.to_dict([addresses["call"]])
+    assert [routine["entry"] for routine in only["routines"]] == [addresses["call"]]
+    assert only["routines"][0]["sources"] == ["call[0]"]
+    assert only["stats"] == listing.stats([addresses["call"]]).as_dict()
+
+
+def test_problem_as_data():
+    ovl, addresses = synthetic()
+    ovl.write(addresses["call"] - 2, bytes([0x10, 0x10]))
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    (problem,) = listing.to_dict()["routines"][0]["problems"]
+    assert problem["kind"] == "overlap" and not listing.to_dict()["routines"][0]["clean"]
+
+
 def test_overlap():
     ovl, addresses = synthetic()
     ovl.write(addresses["call"] - 2, bytes([0x10, 0x10]))  # base no longer ends: it runs into call

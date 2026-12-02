@@ -18,6 +18,12 @@ SB, SH, SW, LBU = 0x28, 0x29, 0x2B, 0x24
 OFFSET = {1: 0x4B6, 2: 0x52B, 3: 0x4B4, 4: 0x52E}
 
 
+@pytest.fixture(autouse=True)
+def cold_scan():
+    """No test sees a scan another test (or the parent of a mutation run) kept."""
+    vars._SCANNED.clear()
+
+
 def program(*body: ir.Node) -> ir.Program:
     items: list[ir.Item] = [
         ir.Header("h0", ["base_l"], (0,)),

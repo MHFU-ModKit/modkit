@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import hashlib
+import re
 import time
 from functools import partial
 
@@ -14,6 +15,7 @@ from mhfu_ai_script.editset import (
     EditSet,
     Insert,
     ListEdit,
+    NodeEdit,
     apply,
     equal,
     revert_insert,
@@ -982,6 +984,87 @@ def test_bad_edits_are_findings_not_errors():
     assert {finding.code for finding in got.findings} == {"DOC_CONFLICT", "DOC_ANCHOR"}
 
 
+def said(got):
+    return sorted(
+        (item.level, item.code, item.where, item.message, item.target) for item in got.findings
+    )
+
+
+def test_misplaced_edit_findings():
+    program = world()
+    top, call, _ = program.item("base_0").body
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", "1:DEADBEEF"), [enter(7, 0)])
+    edit_set.inserts["u2"] = Insert(Anchor("into", "base_0"), [enter(7, 0)], ir.Arm(1, {}, []))
+    edit_set.node(top.head[0].id).move = Anchor("into", top.id, 3)
+    edit_set.node(call.id).move = Anchor("after", "nowhere")
+    assert said(apply(program, edit_set)) == [
+        ("error", "DOC_ANCHOR", "", "u1: no node 1:DEADBEEF", ("node", "u1")),
+        (
+            "error",
+            "DOC_ANCHOR",
+            "base_0",
+            f"{call.id}: no node nowhere",
+            ("node", call.id),
+        ),
+        (
+            "error",
+            "DOC_CONFLICT",
+            "",
+            f"{top.head[0].id}: a move goes to the start or the end",
+            ("node", top.head[0].id),
+        ),
+        ("error", "DOC_CONFLICT", "", "u2 is an arm and nodes both", ("node", "u2")),
+    ]
+
+
+def test_list_edit_findings():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h9.call"] = ListEdit({0: "call_0"})
+    edit_set.lists["h0.walk"] = ListEdit({0: "call_0"})
+    edit_set.lists["h0.call_x"] = ListEdit({0: "call_0"})
+    edit_set.lists["h0.base"] = ListEdit({5: "base_0"})
+    assert said(apply(program, edit_set)) == [
+        ("error", "DOC_ANCHOR", where, message, ("routine", where))
+        for where, message in [
+            ("h0.call_x", "list 'h0.call_x' is no header.list"),
+            ("h0.walk", "h0.walk: the header has no such list"),
+            ("h9.call", "h9.call: the header has no such list"),
+        ]
+    ] + [
+        (
+            "error",
+            "DOC_CONFLICT",
+            "base_l",
+            "h0.base: base_l has 2 entries; slot 5 would leave a gap",
+            ("routine", "base_l"),
+        ),
+        (
+            "info",
+            "SHARED_LIST",
+            "base_l",
+            "h0.base: base_l is also the list of h1",
+            ("routine", "base_l"),
+        ),
+    ]
+
+
+def test_shared_list_finding():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.call"] = ListEdit({0: "base_0"})
+    assert said(apply(program, edit_set)) == [
+        (
+            "info",
+            "SHARED_LIST",
+            "call_l",
+            "h0.call: call_l is also the list of h1",
+            ("routine", "call_l"),
+        )
+    ]
+
+
 def test_unknown_label():
     program = world()
     edit_set = EditSet.from_lift(program)
@@ -1116,29 +1199,151 @@ ONE = {"op": "enter", "args": {"main": 0, "sub": 0, "gate": 0}}
 
 
 @pytest.mark.parametrize(
-    ("data", "match"),
+    ("data", "message"),
     [
-        ({"nodes": {}}, "no nodes"),
-        ({"node": {"a": {"delet": True}}}, "no delet"),
-        ({"node": {"a": {"args": {"x": 1.5}}}}, "no number"),
-        ({"node": {"a": {"args": {"x": "y"}}}}, "no operand"),
-        ({"node": {"a": {"move": {"before": "x", "after": "y"}}}}, "one of before"),
-        ({"node": {"a": {"move": {"into": "x", "at": -1}}}}, "from 0"),
-        ({"node": {"a": {"delete": 1}}}, "yes or no"),
-        ({"insert": {"x1": {"before": "a"}}}, "u<k>"),
-        ({"insert": {"u1": {"before": "a", "code": [{"op": "enter"}]}}}, "takes"),
-        ({"insert": {"u1": {"before": "a", "code": [{"op": "nope"}]}}}, "no opcode"),
-        ({"insert": {"u1": {"before": "a", "code": [{**ONE, "head": [ONE]}]}}}, "no block"),
-        ({"routine": {"1a": []}}, "no routine name"),
-        ({"list": {"h0.nope": {}}}, "header.list"),
-        ({"list": {"h0.call": {"set": {"x": "a"}}}}, "no number"),
-        ({"list": {"h0.call": {"append": ["extern zz"]}}}, "no address"),
-        ({"build": 5}, "no text"),
+        ({"nodes": {}}, "the edit set has no nodes"),
+        ({"node": {"a": {"delet": True}}}, "node a has no delet"),
+        ({"node": {"a": {"args": {"x": 1.5}}}}, "node a x is no number"),
+        ({"node": {"a": {"args": {"x": "y"}}}}, "node a x: 'y' is no operand"),
+        (
+            {"node": {"a": {"move": {"before": "x", "after": "y"}}}},
+            "node a move needs one of before, after, into",
+        ),
+        (
+            {"node": {"a": {"move": {"into": "x", "at": -1}}}},
+            "node a move: only into takes a position, from 0",
+        ),
+        ({"node": {"a": {"delete": 1}}}, "node a delete is no yes or no"),
+        ({"insert": {"x1": {"before": "a"}}}, "an insert is called u<k>, not 'x1'"),
+        (
+            {"insert": {"u1": {"before": "a", "code": [{"op": "enter"}]}}},
+            "enter takes ['main', 'sub', 'gate'], not []",
+        ),
+        ({"insert": {"u1": {"before": "a", "code": [{"op": "nope"}]}}}, "nope is no opcode"),
+        (
+            {"insert": {"u1": {"before": "a", "code": [{**ONE, "head": [ONE]}]}}},
+            "enter is no block",
+        ),
+        ({"routine": {"1a": []}}, "'1a' is no routine name"),
+        ({"list": {"h0.nope": {}}}, "list 'h0.nope' is no header.list"),
+        (
+            {"list": {"h0.call": {"set": {"x": "a"}}}},
+            "list h0.call set names a slot that is no number",
+        ),
+        (
+            {"list": {"h0.call": {"append": ["extern zz"]}}},
+            "list h0.call append: 'extern zz' is no address",
+        ),
+        ({"build": 5}, "build is no text"),
+        ([], "the edit set is no table"),
+        ({"x": 1}, "the edit set has no x"),
+        ({"also": "a"}, "also is no list"),
+        ({"also": [True]}, "also is no number"),
+        ({"node": []}, "node is no table"),
+        ({"node": {"a": {"zz": 1}}}, "node a has no zz"),
+        ({"node": {"a": {"bypass": 3}}}, "node a bypass is no text"),
+        ({"node": {"a": {"arms": "x"}}}, "node a arms is no list"),
+        ({"node": {"a": {"arms": ["x", 3]}}}, "node a arms is no text"),
+        ({"node": {"a": {"args": {"x": "bad"}}}}, "node a x: 'bad' is no operand"),
+        ({"node": {"a": {"args": {"x": "@"}}}}, "node a x: '@' is no operand"),
+        ({"node": {"a": {"move": {"into": "b", "at": "0"}}}}, "node a move at is no number"),
+        ({"node": {"a": {"move": {"into": 4}}}}, "node a move into is no text"),
+        ({"insert": {"k": {}}}, "an insert is called u<k>, not 'k'"),
+        ({"insert": {"u1": {"nope": 1}}}, "insert u1 has no nope"),
+        (
+            {"insert": {"u1": {"into": "a", "code": "text"}}},
+            "insert u1 code is code text, and nothing reads it",
+        ),
+        ({"insert": {"u1": {"into": "a", "code": {}}}}, "insert u1 code is no list"),
+        ({"insert": {"u1": {"into": "a", "code": [{"op": 3}]}}}, "a node's op is no text"),
+        ({"insert": {"u1": {"into": "a", "code": [{"op": "end", "x": 1}]}}}, "a node has no x"),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "end", "arms": {}}]}}},
+            "end arms is no list",
+        ),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "end", "head": 1}]}}},
+            "end head is no list",
+        ),
+        (
+            {
+                "insert": {
+                    "u1": {"into": "a", "code": [{"op": "end", "args": {"kind": 0}, "origin": 1}]}
+                }
+            },
+            "end origin is no text",
+        ),
+        ({"insert": {"u1": {"into": "a", "arm": {"sub": "x"}}}}, "an arm's sub is no number"),
+        ({"insert": {"u1": {"into": "a", "arm": {"x": 1}}}}, "insert u1 arm has no x"),
+        ({"routine": {"Bad Name": []}}, "'Bad Name' is no routine name"),
+        ({"routine": {"base_0": "x"}}, "routine base_0 is code text, and nothing reads it"),
+        ({"routine": {"base_0": {}}}, "routine base_0 is no list"),
+        ({"list": {"nolist": {}}}, "list 'nolist' is no header.list"),
+        ({"list": {"h0.nothing": {}}}, "list 'h0.nothing' is no header.list"),
+        ({"list": {"h0.call": {"x": 1}}}, "list h0.call has no x"),
+        ({"list": {"h0.call": {"fork": 1}}}, "list h0.call fork is no yes or no"),
+        ({"list": {"h0.call": {"append": "x"}}}, "append is no list"),
+        ({"name": {"a": 1}}, "name a is no text"),
+        ({"note": {"a": 1}}, "note a is no text"),
+        ({"note": []}, "note is no table"),
     ],
 )
-def test_data_errors(data, match):
-    with pytest.raises(DocError, match=match):
-        EditSet.from_data(1, {"build": "x", **data})
+def test_data_errors(data, message):
+    with pytest.raises(DocError, match=re.escape(message)):
+        EditSet.from_data(1, data if isinstance(data, list) else {"build": "x", **data})
+
+
+def test_data_fields():
+    doc = {
+        "build": "ab" * 20,
+        "also": [2, 3],
+        "node": {
+            "1:a": {
+                "op": "if_aware",
+                "args": {"gate": 4, "to": "@lbl"},
+                "delete": True,
+                "bypass": "1:b",
+                "move": {"into": "1:c", "at": 2},
+                "arms": ["1:x", "1:y"],
+            }
+        },
+        "insert": {
+            "u3": {"before": "1:a", "code": [{"op": "end", "args": {"kind": 1}, "origin": "o"}]},
+            "u1": {"into": "1:b", "at": 0, "arm": {"sub": 2, "origin": "p"}, "code": []},
+        },
+        "routine": {"base_5": [{"op": "end", "args": {"kind": 0}}]},
+        "list": {
+            "h0.call": {"fork": True, "set": {"1": "base_5", "0": "-"}, "append": ["extern 0x10"]}
+        },
+        "name": {"base_5": "named"},
+        "note": {"base_5": "noted"},
+    }
+    got = EditSet.from_data(1, doc)
+    assert (got.build, got.also, got.names, got.notes) == (
+        "ab" * 20,
+        [2, 3],
+        {"base_5": "named"},
+        {"base_5": "noted"},
+    )
+    node = got.nodes["1:a"]
+    assert (node.opcode, node.delete, node.bypass, node.move, node.arms) == (
+        "if_aware",
+        True,
+        "1:b",
+        Anchor("into", "1:c", 2),
+        ["1:x", "1:y"],
+    )
+    assert node.args == {"gate": 4, "to": ir.Sym("lbl")}
+    assert isinstance(got.nodes["1:a"], NodeEdit)
+    assert list(got.inserts) == ["u3", "u1"] and isinstance(got.inserts["u1"], Insert)
+    assert got.inserts["u1"].arm is not None
+    assert (got.inserts["u1"].arm.sub, got.inserts["u1"].arm.origin) == (2, "p")
+    assert got.inserts["u1"].anchor == Anchor("into", "1:b", 0)
+    inserted = got.inserts["u3"].nodes[0]
+    assert (inserted.opcode.name, inserted.args, inserted.origin) == ("end", {"kind": 1}, "o")
+    assert set(got.routines) == {"base_5"}
+    assert got.lists["h0.call"] == ListEdit({1: "base_5", 0: None}, [ir.External(0x10)], True)
+    assert EditSet.from_data(1, got.to_data()) == got
 
 
 # ---- gestures
