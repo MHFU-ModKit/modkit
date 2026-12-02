@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The hook table's rules (hooks.toml) over its rows, and that every install goes through a row;
-the rules over the words the rows build are in test_hook_contracts.py."""
+"""The hook table's rules (hooks.toml) over its rows, that every install goes through a row,
+and, with MHFU_DATA, that each code row's site holds what it displaces; the rules over the words
+the rows build are in test_hook_contracts.py."""
 
 import re
 from pathlib import Path
 
 import pytest
 from mhfu import addresses
+from mhfu.files import Extracted
+from mhfu.memory import Image
 from mhfu.mips import decode
 from modkit_testing import scripts
 
@@ -130,3 +133,29 @@ def test_no_two_rows_patch_one_word() -> None:
     )
     for (start, count, name), (following, _, other) in zip(spans, spans[1:], strict=False):
         assert start + 4 * count <= following, f"{name} and {other} overlap"
+
+
+@pytest.fixture(scope="module")
+def code(game: Extracted) -> dict[str, Image]:
+    return dict(game.code())
+
+
+@pytest.mark.parametrize("hook", _rows("word", "call", "detour"), ids=_ids)
+def test_a_rows_site_holds_what_it_displaces(hook: tool.Hook, code: dict[str, Image]) -> None:
+    site = _site(hook)
+    images = [
+        image
+        for name, image in code.items()
+        if site in image and (name == "eboot") == (hook.code == "eboot")
+    ]
+    if hook.code == "overlay" and not images:
+        pytest.skip("mhfu does not load this overlay statically")
+    (image,) = images
+    words = [image.u32(site + 4 * index) for index in range(hook.word_count)]
+    found = [decode(word, site + 4 * index) for index, word in enumerate(words)]
+    if hook.kind == "call":
+        (call,) = found
+        assert call.isJumpWithAddress() and call.doesLink(), call.disassemble()
+        assert call.getInstrIndexAsVram() == int(_value(hook.callee))
+    else:
+        assert words == list(hook.displaced), [ins.disassemble() for ins in found]
