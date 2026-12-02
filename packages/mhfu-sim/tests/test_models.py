@@ -4,6 +4,7 @@ import math
 
 import pytest
 from mhfu import addresses
+from mhfu.memory import Unmapped
 from mhfu.structs import DRAW_GATE, Game
 from mhfu_sim.world import World
 
@@ -109,3 +110,10 @@ def test_floats_round_as_f32(world: World) -> None:
     assert world.lua.eval(f"mhfu.read_f32({cell})") == pytest.approx(0.1, abs=1e-8)
     assert world.lua.eval(f"mhfu.read_f32({cell})") != 0.1
     assert world.lua.eval(f"mhfu.read_f32({cell + 4})") == -math.inf
+
+
+def test_the_extra_ram_window_is_mapped_on_request() -> None:
+    block = addresses.CLI_BRIDGE_BLOCK
+    World(extra_ram=True).memory.write_u32(block, 7)
+    with pytest.raises(Unmapped):
+        World().memory.write_u32(block, 7)

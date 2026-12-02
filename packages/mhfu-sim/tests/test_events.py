@@ -77,3 +77,8 @@ def test_a_handler_must_be_a_function(world: World, load: Callable[..., bool]) -
     line = world.log[0]
     assert line.startswith("[lua_host] run FAILED test_mod.lua: bad argument")
     assert line.endswith("to 'on_bigmonster_action' (function expected, got number)")
+
+
+def test_the_world_lists_its_events(world: World) -> None:
+    assert "on_bigmonster_action" in world.events
+    assert list(world.events) == sorted(world.events)

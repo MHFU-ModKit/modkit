@@ -20,6 +20,7 @@ make -C framework clean
 | `build/*.elf` | the same with symbols and relocations |
 | `build/gen/addresses.gen.h`, `addresses_table.gen.inc` | the address map, rendered from `packages/mhfu`; Lua reads it as `mhfu.addr`, an entry built when first read |
 | `build/gen/lua_api.gen.h`, `.inc` | the `mhfu` table's C side, rendered from the declaration files of the framework and its modules |
+| `build/gen/host.gen.h` | the host's constants (log limits, mods dir, worker timing, entity values), rendered from `lua/host.toml`, which mhfu-sim reads too |
 
 The image budget is `FRAMEWORK_BUDGET` in `Makefile`, raised in a reviewed change.
 

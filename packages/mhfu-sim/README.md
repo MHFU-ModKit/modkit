@@ -60,13 +60,14 @@ Modelled after the C host's source:
   callback type and its class.
 - the tick: `mhfu_tick` at 2 Hz, in an area or the village, or after three passes of village
   roam.
-- the sandbox (`framework/lua/sandbox.toml`), the prelude, and `require` over the mod's own
-  `lib/` and the bundled libraries.
+- the sandbox and the host's constants (`framework/lua/host.toml`), the prelude, and `require`
+  over the mod's own `lib/` and the bundled libraries. `mhfu_sim.hostconfig` reads `host.toml`:
+  the log cap, the worker's timing and the other values come from there, as the PRX's do.
 
 Any other function records its call (`calls`) and answers the zero of its declared return
 types; `stub` answers otherwise. A call with the wrong arity or an integer outside 32 bits raises
 `SimError`, also inside a mod's `pcall`. Not modelled: the 5 Hz registry poll (spawn, death and
-damage come only from `fire`), hot reload, and the extra-RAM window.
+damage come only from `fire`), and the hot-reload scan (`reload` runs one required library again). `World(extra_ram=True)` maps the extra-RAM window.
 
 Lua here has 64-bit integers where the PSP's has 32-bit ones: values past 32 bits stop at the
 API, but arithmetic that overflows inside a mod (`0x7FFFFFFF + 1`) gives another result than in

@@ -16,6 +16,10 @@ dependencies = [
 ]
 classifiers = ["Typing :: Typed"]
 
+[dependency-groups]
+# its tests run on the simulator
+dev = ["mhfu-sim"]
+
 [project.entry-points."mhfu.commands"]
 script = "mhfu_ai_script.cli"
 

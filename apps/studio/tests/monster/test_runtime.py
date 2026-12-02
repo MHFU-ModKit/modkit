@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import copy
-import struct
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,11 +9,12 @@ import pytest
 from mhfu import addresses, files, hitzone
 from mhfu.hitzone import HitVolume
 from mhfu.memory import Image, Space
+from mhfu.structs import Screen
 from mhfu.writes import Refused, Write, apply
 from mhfu_port import manifest
 from mhfu_port.manifest import Attack, Hitbox, HitzoneState, Hurtbox, ManifestError
+from mhfu_sim.world import World
 from mhfu_studio.monster import runtime
-from modkit_ci import lua_tool
 
 FRAMEWORK = Path(__file__).parents[4] / "framework"
 ROW = [100, 75, 65, 40, 0, 15, 5, 30, 20, 110]
@@ -250,81 +251,24 @@ def test_host(intel75):
 
 
 @pytest.fixture
-def lua() -> Any:
-    """A Lua runtime like lua_host's, `mhfu` stubbed from its declaration, its memory a byte
-    map `mem` that tests seed with real bytes."""
-    lua54 = pytest.importorskip("lupa.lua54")
-    api = lua_tool.family_api()
-    lua_runtime = lua54.LuaRuntime()
-    lua_runtime.execute(f"package.path = {lua_tool.library_path()!r}")
-    lua_runtime.eval(
-        """function(funcs, consts, addr, lo, hi)
-          local m = { logs = {}, addr = addr }
-          for _, name in ipairs(funcs) do m[name] = function() return 0 end end
-          for name, value in pairs(consts) do m[name] = value end
-          mem = {}
-          local function rd(x) return mem[x] or 0 end
-          local function wr(x, b) mem[x] = b & 0xFF end
-          m.read_u8 = rd
-          m.read_u16 = function(x) return rd(x) | rd(x + 1) << 8 end
-          m.read_u32 = function(x) return m.read_u16(x) | m.read_u16(x + 2) << 16 end
-          m.write_u8 = wr
-          m.write_u16 = function(x, v) wr(x, v); wr(x + 1, v >> 8) end
-          m.write_u32 = function(x, v) m.write_u16(x, v); m.write_u16(x + 2, v >> 16) end
-          m.read_f32 = function(x)
-            return (string.unpack("<f", string.char(rd(x), rd(x+1), rd(x+2), rd(x+3))))
-          end
-          m.write_f32 = function(x, v)
-            local s = string.pack("<f", v)
-            for i = 1, 4 do wr(x + i - 1, s:byte(i)) end
-          end
-          m.mem_valid = function(x) return x >= lo and x < hi end
-          m.log = function(s) m.logs[#m.logs + 1] = s end
-          m.get_screen_state = function() return 17 end
-          m.entity_alive = function(e) return e ~= 0 end
-          m.entities_of_type = function() return {} end
-          mhfu = m
-        end"""
-    )(
-        lua_runtime.table_from(list(api.funcs)),
-        lua_runtime.table_from({const.name: const.value for const in api.consts}),
-        lua_runtime.execute(addresses.render_lua(addresses.table())),
-        addresses.RAM.start,
-        addresses.RAM.stop,
-    )
-    return lua_runtime
-
-
-class Mem:
-    def __init__(self, lua: Any) -> None:
-        self.mem = lua.globals().mem
-
-    def load(self, address: int, blob: bytes) -> None:
-        for index, byte in enumerate(blob):
-            self.mem[address + index] = byte
-
-    def read(self, address: int, size: int) -> bytes:
-        return bytes(self.mem[address + index] or 0 for index in range(size))
-
-    def u8(self, address: int) -> int:
-        return self.read(address, 1)[0]
-
-    def u16(self, address: int) -> int:
-        return int.from_bytes(self.read(address, 2), "little")
-
-    def f32(self, address: int) -> float:
-        return float(struct.unpack("<f", self.read(address, 4))[0])
+def world(mhfu_world: World) -> World:
+    """The simulator's world in an area, for tests that seed real bytes into its memory."""
+    mhfu_world.screen = Screen.IN_AREA
+    mhfu_world.stub("entity_alive", lambda ent: ent != 0)
+    return mhfu_world
 
 
 AY, BZ = HV.OFFSET_A + 4, HV.OFFSET_B + 8
 
 
-def run(lua: Any, text: str) -> list[str]:
-    lua.execute(text)
-    lua.execute('port = require("mhfu_port").define{ name = "t", species = 75, replace = {77} }')
-    lua.globals().port.ent = addresses.NPC_HEAP
-    lua.execute("mhfu_tick(); mhfu_tick()")
-    return list(lua.eval("mhfu.logs").values())
+def run(world: World, text: str) -> list[str]:
+    world.lua.execute(text)
+    world.lua.execute(
+        'port = require("mhfu_port").define{ name = "t", species = 75, replace = {77} }'
+    )
+    world.lua.globals().port.ent = addresses.NPC_HEAP
+    world.lua.execute("mhfu_tick(); mhfu_tick()")
+    return world.log
 
 
 def applied(logs: list[str]) -> list[str]:
@@ -337,12 +281,12 @@ def game(games: Any) -> Any:
     return Space([Image(bytes(overlay.data), overlay.base) for overlay in ovls])
 
 
-def seed(mem: Mem, space: Any, writes: tuple[Write, ...]) -> None:
-    """The game's bytes under every write and guard into the Lua byte map."""
+def seed(memory: Space, space: Any, writes: tuple[Write, ...]) -> None:
+    """The game's bytes under every write and guard into the world's memory."""
     for write in writes:
-        mem.load(write.address, space.read(write.address, len(write.data)))
+        memory.write(write.address, space.read(write.address, len(write.data)))
         for address, byte in write.guards:
-            mem.load(address, space.read(address, len(byte)))
+            memory.write(address, space.read(address, len(byte)))
 
 
 def full(make):
@@ -356,65 +300,65 @@ def full(make):
     return port_manifest
 
 
-def test_both_routes_write_the_same_bytes(lua, make, games, em75):
+def test_both_routes_write_the_same_bytes(world, make, games, em75):
     """The stick's module under mhfu_port.lua and the debugger push leave the game alike."""
     port_manifest, host = full(make), runtime.host(em75)
     plan = runtime.plan(port_manifest, host)
     space = game(games)
-    mem = Mem(lua)
-    seed(mem, space, plan.writes)
+    memory = world.memory
+    seed(memory, space, plan.writes)
     done = apply(space, plan)
     assert not done.mismatched and not plan.notes
-    (line,) = applied(run(lua, runtime.lua_hit_module(port_manifest, host)))
+    (line,) = applied(run(world, runtime.lua_hit_module(port_manifest, host)))
     assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
     for write in plan.writes:
         assert (
-            mem.read(write.address, len(write.data))
+            memory.read(write.address, len(write.data))
             == space.read(write.address, len(write.data))
             == write.data
         ), write.what
     assert space.read(host.hurtboxes + 2 * REC, REC) == hitzone.SENTINEL
     assert space.u16(host.hurtboxes + host.capacity * REC) == hitzone.SENTINEL_BONE
-    lua.eval("mhfu.write_f32")(host.hurtboxes + HV.RADIUS, 97.0)
-    lua.execute("mhfu_tick()")
-    logs = list(lua.eval("mhfu.logs").values())
-    assert "live table changed under us" in applied(logs)[-1]
-    assert mem.f32(host.hurtboxes + HV.RADIUS) == pytest.approx(600.0)
+    memory.write_f32(host.hurtboxes + HV.RADIUS, 97.0)
+    world.lua.execute("mhfu_tick()")
+    assert "live table changed under us" in applied(world.log)[-1]
+    assert memory.f32(host.hurtboxes + HV.RADIUS) == pytest.approx(600.0)
 
 
-def test_a_failing_guard_writes_nothing(lua, make, games, em75):
+def test_a_failing_guard_writes_nothing(world, make, games, em75):
     port_manifest, host = full(make), runtime.host(em75)
     assert host is not None and host.attacks is not None
     plan = runtime.plan(port_manifest, host)
     space = game(games)
-    mem = Mem(lua)
-    seed(mem, space, plan.writes)
+    memory = world.memory
+    seed(memory, space, plan.writes)
     moved = host.attacks.volumes_va + 4 * 2  # set 2's pointer, as a relocated overlay has it
     elsewhere = (addresses.RAM.start + 0x2000000).to_bytes(4, "little")
-    mem.load(moved, elsewhere)
+    memory.write(moved, elsewhere)
     space.write(moved, elsewhere)
     before = [space.read(write.address, len(write.data)) for write in plan.writes]
     with pytest.raises(Refused, match="attack set 2: .* reads 0000000A"):
         apply(space, plan)
-    logs = run(lua, runtime.lua_hit_module(port_manifest, host))
+    logs = run(world, runtime.lua_hit_module(port_manifest, host))
     assert not applied(logs) and any("NOT written: attack set 2" in x for x in logs), logs
     for write, byte in zip(plan.writes, before, strict=True):
         assert (
-            mem.read(write.address, len(write.data))
+            memory.read(write.address, len(write.data))
             == space.read(write.address, len(write.data))
             == byte
         ), write.what
 
 
-def test_old_export_is_ignored(lua):
-    lua.execute('require("mhfu_port").hit("t", { species = 75, volumes = {} }); mhfu_tick()')
-    assert any("re-export" in x for x in lua.eval("mhfu.logs").values())
+def test_old_export_is_ignored(world):
+    world.lua.execute('require("mhfu_port").hit("t", { species = 75, volumes = {} }); mhfu_tick()')
+    assert any("re-export" in x for x in world.log)
 
 
-def test_notes_reach_the_log(lua, make):
+def test_notes_reach_the_log(world, make):
     port_manifest = hurt(make())
     port_manifest.hurtboxes *= 2
-    logs = run(lua, runtime.lua_hit_module(port_manifest, HOST))
+    mapped = replace(HOST, hurtboxes=addresses.RAM.start + 0x1000)  # inside the world's RAM
+    logs = run(world, runtime.lua_hit_module(port_manifest, mapped))
     assert any("hit tables: hurtboxes: 4 volume(s), the host's set holds 3" in x for x in logs)
     assert any("NOT written: hurtboxes: 0x" in x for x in logs), "the empty game fails a guard"
 
@@ -472,20 +416,20 @@ def test_the_spare_record_lands_in_the_game(brute, games, em75):
     assert cap >= 2 and volumes[2].bone == hitzone.SENTINEL_BONE
 
 
-def test_the_stick_writes_the_spare_record_as_the_push_does(lua, brute, games, em75):
+def test_the_stick_writes_the_spare_record_as_the_push_does(world, brute, games, em75):
     port_manifest, source = copy.deepcopy(brute[0]), brute[1]
     port_manifest.port.name = "t"  # the port `run` defines
     host = runtime.host(em75)
     plan = runtime.plan(port_manifest, host, source)
     space = game(games)
-    mem = Mem(lua)
-    seed(mem, space, plan.writes)
+    memory = world.memory
+    seed(memory, space, plan.writes)
     assert not apply(space, plan).mismatched
-    (line,) = applied(run(lua, runtime.lua_hit_module(port_manifest, host, source)))
+    (line,) = applied(run(world, runtime.lua_hit_module(port_manifest, host, source)))
     assert f"{len(plan.writes)} write(s), {plan.size} byte(s)" in line
     for write in plan.writes:
         assert (
-            mem.read(write.address, len(write.data))
+            memory.read(write.address, len(write.data))
             == space.read(write.address, len(write.data))
             == write.data
         ), write.what

@@ -1197,6 +1197,11 @@ strategies = [
     { name = "hypothesis" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "mhfu-sim" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "hypothesis", marker = "extra == 'strategies'", specifier = ">=6.100" },
@@ -1206,6 +1211,9 @@ requires-dist = [
     { name = "tomli-w", specifier = ">=1.2" },
 ]
 provides-extras = ["strategies"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "mhfu-sim", editable = "packages/mhfu-sim" }]
 
 [[package]]
 name = "mhfu-blender"
@@ -1360,6 +1368,11 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "mhfu-sim" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "mhfu", editable = "packages/mhfu" },
@@ -1378,6 +1391,9 @@ requires-dist = [
     { name = "setuptools", marker = "python_full_version >= '3.12'", specifier = ">=70" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "mhfu-sim", editable = "packages/mhfu-sim" }]
 
 [[package]]
 name = "mhp-formats"

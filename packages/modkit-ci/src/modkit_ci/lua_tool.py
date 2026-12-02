@@ -30,16 +30,6 @@ def declarations(reg: Registry | None = None) -> list[Path]:
     return sorted(path for lua_dir in _lua_dirs(reg) for path in lua_dir.glob(DECLARATION_GLOB))
 
 
-def library_path(reg: Registry | None = None) -> str:
-    """Lua `package.path` over the family's lua dirs that hold a `*.lua` other than `*.d.lua`."""
-    libraries = [
-        lua_dir
-        for lua_dir in _lua_dirs(reg)
-        if any(not path.match(DECLARATION_GLOB) for path in lua_dir.glob("*.lua"))
-    ]
-    return ";".join(str(lua_dir / "?.lua") for lua_dir in libraries)
-
-
 def family_api(reg: Registry | None = None) -> Api:
     """The merged `Api` of `declarations()`."""
     return merge([parse(path.read_text(encoding="utf-8")) for path in declarations(reg)])

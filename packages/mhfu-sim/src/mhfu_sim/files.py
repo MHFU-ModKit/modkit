@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The framework files the simulator reads: the declarations, the Lua libraries, the prelude and
-the sandbox list. A wheel carries a copy of them; a checkout reads them in place."""
+host.toml. A wheel carries a copy of them; a checkout reads them in place."""
 
+import re
 from pathlib import Path
 
 PACKAGED = Path(__file__).parent / "framework"
@@ -11,7 +12,8 @@ CHECKOUT = Path(__file__).resolve().parents[4] / "framework"
 DECLARATIONS = ("lua/meta/*.d.lua", "modules/*/meta/*.d.lua")
 LIBRARIES = ("lua/lib", "modules/*/lib")
 PRELUDE = "lua/lib/_prelude.lua"
-SANDBOX = "lua/sandbox.toml"
+DOC_LINE = re.compile(r"^[ \t]*---.*$", re.M)
+HOST = "lua/host.toml"
 
 
 def framework() -> Path:
@@ -36,6 +38,13 @@ def prelude() -> Path:
     return framework() / PRELUDE
 
 
-def sandbox() -> Path:
-    """lua/sandbox.toml."""
-    return framework() / SANDBOX
+def host() -> Path:
+    """lua/host.toml."""
+    return framework() / HOST
+
+
+def embedded_prelude(path: Path | None = None) -> str:
+    """The prelude as the PRX embeds it and the simulator runs it: the `---` annotation lines
+    blanked, so line numbers in its errors still hold."""
+    source = (path or prelude()).read_bytes().decode("utf-8")
+    return DOC_LINE.sub("", source)

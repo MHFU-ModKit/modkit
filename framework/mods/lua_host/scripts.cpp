@@ -8,16 +8,17 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "host.gen.h"
 #include "mhfu/log.h"
 #include "mhfu/world.h"
 #include "lua_host.h"
 
-#define LUA_MODS_DIR "ms0:/PSP/PLUGINS/mhfu_framework/mods"
+#define LUA_MODS_DIR MHFU_HOST_MODS_DIR
 #define LIB_PREFIX   "lib/"
 /* Hot reload tracks MAX_TRACKED scripts and libraries with names (lib/ included) under NAME_CAP
  * bytes; any other script never runs, since an untracked one would re-run on every scan. */
 #define MAX_TRACKED 16
-#define NAME_CAP    64
+#define NAME_CAP    MHFU_HOST_NAME_CAP
 
 typedef char script_path_t[sizeof(LUA_MODS_DIR) + NAME_CAP];
 
@@ -225,7 +226,7 @@ void mhfu_lua_install_require(lua_State *L)
     lua_pushnil(L); lua_rawseti(L, -2, 3);
     lua_pop(L, 1);
     /* the rest of package reads files or loads C */
-    static const char *const drop[] = { "loadlib", "searchpath", "path", "cpath", 0 };
+    static const char *const drop[] = { MHFU_HOST_PACKAGE_REMOVED, 0 };
     for (int position = 0; drop[position]; position++) { lua_pushnil(L); lua_setfield(L, -2, drop[position]); }
     lua_pop(L, 1);
 }
