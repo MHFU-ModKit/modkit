@@ -1106,7 +1106,11 @@ def loads(text: str, path: str | Path | None = None) -> Manifest:
 
 
 def load(path: str | Path) -> Manifest:
-    return loads(Path(path).read_text(encoding="utf-8"), path)
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ManifestError(f"{path}: not UTF-8 text") from None
+    return loads(text, path)
 
 
 # writing

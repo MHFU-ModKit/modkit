@@ -218,7 +218,7 @@ class MapDocument:
             raise DocumentError(f"no {MANIFEST} at {manifest_path}")
         try:
             data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        except tomllib.TOMLDecodeError as error:
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise DocumentError(f"{manifest_path}: {error}") from None
         section = data.get("map")
         if not isinstance(section, dict) or "name" not in section:

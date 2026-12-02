@@ -136,6 +136,17 @@ PROGRAM_BASE = 0x0010_0000
 """Where `native` puts a hand-built program."""
 
 
+def _free_run(data: bytes, wanted: bytes, taken: list[tuple[int, int]]) -> int:
+    """Where `wanted` is in `data` outside every `(offset, size)` of `taken`: a blob that
+    looks like padding must not be taken for an item's bytes."""
+    start = data.find(wanted)
+    while start >= 0:
+        if all(start + len(wanted) <= off or off + size <= start for off, size in taken):
+            return start
+        start = data.find(wanted, start + 1)
+    raise ValueError("the blob is in no free run of the image")
+
+
 def native(
     program: ir.Program, *, tails: bool = False, pc_ids: bool = False, sha1: bool = False
 ) -> ir.Program:
@@ -152,9 +163,12 @@ def native(
             following = next((start for start, _ in order if start > offset), len(img.data))
             routine.tail += bytes(following - offset - size)
         img = asm.assemble(program)
+    taken = list(img.items.values())
     for item in program.items:
         if isinstance(item, ir.Blob):
-            item.address = PROGRAM_BASE + img.data.index(item.data)
+            start = _free_run(img.data, item.data, taken)
+            taken.append((start, len(item.data)))
+            item.address = PROGRAM_BASE + start
         else:
             item.address = PROGRAM_BASE + img.items[item.name][0]
     for node in program.nodes():

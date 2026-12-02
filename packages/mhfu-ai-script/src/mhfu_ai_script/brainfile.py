@@ -168,8 +168,19 @@ def new(overlay: int, label: str = "") -> BrainFile:
     return brain_file
 
 
+def _has_crlf(value: Any) -> bool:
+    """Whether a string in the plain tables holds a CRLF, which a TOML multiline string reads
+    back as LF."""
+    if isinstance(value, str):
+        return "\r\n" in value
+    values = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return any(_has_crlf(item) for item in values)
+
+
 def dumps(brain_file: BrainFile) -> str:
-    return tomli_w.dumps(brain_file.to_data(), multiline_strings=True)
+    """The file as TOML in normal form; code is multiline text unless a CRLF would be lost."""
+    data = brain_file.to_data()
+    return tomli_w.dumps(data, multiline_strings=not _has_crlf(data))
 
 
 def save(brain_file: BrainFile, path: str | Path) -> Path:
@@ -282,6 +293,8 @@ def load(path: str | Path) -> BrainFile:
     file_path = Path(path)
     try:
         return loads(file_path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise BrainFileError(f"{file_path}: not UTF-8 text") from None
     except BrainFileError as error:
         raise BrainFileError(f"{file_path}: {error}") from None
 

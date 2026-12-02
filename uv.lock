@@ -1192,6 +1192,11 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.optional-dependencies]
+strategies = [
+    { name = "hypothesis" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "mhfu-sim" },
@@ -1199,11 +1204,13 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "hypothesis", marker = "extra == 'strategies'", specifier = ">=6.100" },
     { name = "lark", specifier = ">=1.2" },
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "rabbitizer", specifier = ">=1.16" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+provides-extras = ["strategies"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "mhfu-sim", editable = "packages/mhfu-sim" }]
@@ -1277,8 +1284,14 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.optional-dependencies]
+strategies = [
+    { name = "hypothesis" },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "hypothesis", marker = "extra == 'strategies'", specifier = ">=6.100" },
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "mhp-formats", editable = "packages/mhp-formats" },
     { name = "numpy", specifier = ">=2" },
@@ -1286,6 +1299,7 @@ requires-dist = [
     { name = "ppsspp-debug", editable = "packages/ppsspp-debug" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+provides-extras = ["strategies"]
 
 [[package]]
 name = "mhfu-port"
@@ -1300,14 +1314,21 @@ dependencies = [
     { name = "tomli-w" },
 ]
 
+[package.optional-dependencies]
+strategies = [
+    { name = "hypothesis" },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "hypothesis", marker = "extra == 'strategies'", specifier = ">=6.100" },
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "mhfu-ai-script", editable = "packages/mhfu-ai-script" },
     { name = "mhp-formats", editable = "packages/mhp-formats" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "tomli-w", specifier = ">=1.2" },
 ]
+provides-extras = ["strategies"]
 
 [[package]]
 name = "mhfu-sim"
