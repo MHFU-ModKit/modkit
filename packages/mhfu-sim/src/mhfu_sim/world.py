@@ -126,16 +126,16 @@ def _fits(value: object) -> None:
 
 
 class World:
-    """User RAM, zeroed, with the Lua VM lua_host builds over it.
+    """User RAM, zeroed, with the Lua VM lua_host builds over it; `extra_ram` maps the emulator's
+    extra-RAM window too (PPSSPP memory=64), where the framework keeps its command block.
 
     `memory` is that RAM and `lua` the runtime, for what the rest does not reach: a SimError or
     SimCrash that a pcall there caught surfaces at the next `load`, `advance` or `fire`.
     """
 
-    def __init__(self) -> None:
-        self.memory = Space(
-            [Image(bytes(addresses.USER_RAM_END - addresses.MAIN_RAM), addresses.MAIN_RAM)]
-        )
+    def __init__(self, *, extra_ram: bool = False) -> None:
+        end = addresses.EXTRA_RAM_END if extra_ram else addresses.USER_RAM_END
+        self.memory = Space([Image(bytes(end - addresses.MAIN_RAM), addresses.MAIN_RAM)])
         self.lua = lua54.LuaRuntime(
             register_eval=False,
             register_builtins=False,
@@ -202,6 +202,11 @@ class World:
         return list(self._host.log)
 
     @property
+    def events(self) -> tuple[str, ...]:
+        """The events `fire` takes, by name."""
+        return tuple(sorted(self._events))
+
+    @property
     def screen(self) -> int:
         """SCREEN_STATE; a `mhfu.structs.Screen` sets it."""
         return self.memory.u8(addresses.SCREEN_STATE)
@@ -244,8 +249,9 @@ class World:
         return self.memory.u32(addresses.ENTITY_REGISTRY + slot * 4)
 
     def stub(self, name: str, answer: Callable[..., Any]) -> None:
-        """Answer `mhfu.<name>` with `answer(*args)` from now on, ahead of any model; a tuple is
-        several results."""
+        """Answer `mhfu.<name>` with `answer(*args)` from now on, ahead of any model; the arguments
+        are the ones the mod passed, a tuple is several results, and a stub that raises fails the
+        test at the next `load`, `advance` or `fire`."""
         self._declared(name)
         self._stubs[name] = answer
 
@@ -402,7 +408,7 @@ class World:
         """Every binding's body: (True, results...), or (False, the bad argument's error)."""
         try:
             return self._answer(name, list(args))
-        except (SimError, SimCrash) as fault:
+        except Exception as fault:  # a SimError, SimCrash or a stub's own failure
             self._fault = self._fault or fault
             raise
 
@@ -429,7 +435,7 @@ class World:
             _fits(value)
         self._recorded.setdefault(name, []).append(tuple(values[:passed]))
         if name in self._stubs:
-            result = self._stubs[name](*values)
+            result = self._stubs[name](*values[:passed])
         elif name in self._events:
             self._handlers[name] = args[0]
             result = None
