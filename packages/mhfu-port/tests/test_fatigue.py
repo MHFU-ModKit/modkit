@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
-from pathlib import Path
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, checkout
 from mhfu.memory import Image
 from mhfu.mips import Code
 from mhfu_port import manifest, moves
@@ -12,7 +11,7 @@ from mhfu_port.brain import fatigue
 from mhfu_port.cli import main
 from mhfu_port.testing import FATIGUE_BASE, brain_text, manifest_head, table_text
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 CLASSES = {"flinch": 15, "fall": 50, "knockout": 200}
 DONOR = fatigue.Donor(
     max=1000,

@@ -2,14 +2,13 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The tail tip of the shipped ports: mesh record 1, its map, and the weld the map makes."""
 
-from pathlib import Path
-
 import numpy as np
 import pytest
+from mhfu import checkout
 from mhfu_port import build, fk, manifest, motion, verify
 from mhfu_port.build import Built
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 WANT = {  # the map, the tip's first group, its cut face's group, seam vertices
     "zinogre": (((46, 42), (47, 42), (48, 43), (49, 44), (50, 45)), 175, 180, 33),
     "brute_tigrex": (((44, 42), (45, 42), (46, 43)), 86, 87, 18),

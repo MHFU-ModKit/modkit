@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
-from pathlib import Path
 
 import pytest
+from mhfu import checkout
 from mhfu_port import continuity, fk, manifest
 from mhfu_port.data import Data
 from mhfu_port.testing import skeleton
 from mhp_formats.anim import Channel, Clip, Keyframe, Track, quantize
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 ROT = (0x008, 0x010, 0x020)
 
 

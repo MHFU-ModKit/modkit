@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from mhfu import checkout
 from mhfu.files import Extracted
 from mhfu_ai_script import asm, brainfile, container, edit, editset, ir, lift, parse, source
 from mhfu_ai_script.brainfile import BrainFileError
@@ -99,7 +100,7 @@ def test_malformed_brain_file_reads_or_raises(data: st.DataObject) -> None:
 
 # shipped brain files and, with the game, a real row: the same mutations of what exists
 
-BRAINS = sorted((Path(__file__).parents[3] / "brains").glob("em*.toml"))
+BRAINS = sorted(checkout.path("brains").glob("em*.toml"))
 REAL_EM = 75
 
 

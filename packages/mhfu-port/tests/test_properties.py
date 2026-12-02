@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from mhfu import checkout
 from mhfu.files import Extracted
 from mhfu_port import fixtures, manifest
 from mhfu_port.brain import p3
@@ -87,7 +88,7 @@ def test_p3_brain_routines_round_trip(brain: p3.Brain) -> None:
 
 # shipped manifests and, with the game, real routines: the same mutations of what exists
 
-PORTS = sorted((Path(__file__).parents[3] / "ports").glob("*.toml"))
+PORTS = sorted(checkout.ports().glob("*.toml"))
 SAMPLE_IDS = (23, 40, 62)
 
 

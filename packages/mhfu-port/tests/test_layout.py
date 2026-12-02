@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from pathlib import Path
 
 import pytest
+from mhfu import checkout
 from mhfu_port import build, layout, manifest, travel
 from mhfu_port.manifest import Clip as Named
 from mhfu_port.motion import frames
 from mhp_formats import fu
 from mhp_formats.anim import Channel, Clip, Keyframe, Track
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 TIGREX = 75
 
 
