@@ -12,12 +12,12 @@
 #include "mhfu/inject.h"
 #include "mhfu/log.h"
 #include "mhfu/world.h"        /* mhfu_world_ms0_io_safe */
-#include "mhfu/mips.h"
 #include "mhfu/ai.h"           /* mhfu_on_ai_overlay_loaded */
 #include "mhfu/events.h"
 #include "internal.h"
 #include "xram.h"
 #include "addresses.gen.h"
+#include "hooks.gen.h"
 
 #include <pspiofilemgr.h>
 #include <psputils.h>          /* sceKernelDcacheWritebackRange */
@@ -27,13 +27,6 @@
 static const char k_owner[] = "mhfu_inject";
 
 #define DESCR_MAX      0x200u        /* resource-table rows the engine scans */
-
-/* The prologue words each detour displaces; the detour refuses an address that holds
- * anything else. */
-#define GETSUB_DISP0          mips_addiu(MIPS_REG_SP, MIPS_REG_SP, -0x10)
-#define GETSUB_DISP1          mips_sw(MIPS_REG_RA, 0x0C, MIPS_REG_SP)
-#define MODEL_SETUP_DISP0     mips_addiu(MIPS_REG_SP, MIPS_REG_SP, -0x20)
-#define MODEL_SETUP_DISP1     mips_sw(MIPS_REG_RA, 0x1C, MIPS_REG_SP)
 
 inject_entry_t  mhfu_inject_tab[MHFU_INJECT_MAX];
 static int      g_getsub_hooked;
@@ -270,8 +263,8 @@ static void subresource_pre(mhfu_regs_t *regs)
 static void install_getsub_hook(void)
 {
     if (g_getsub_hooked) return;
-    mhfu_hook_rc_t status = mhfu_hook_detour_now(MHFU_GET_SUBRESOURCE, GETSUB_DISP0, GETSUB_DISP1,
-                                             subresource_pre, k_owner);
+    const mhfu_hook_target_t target = {.owner = k_owner, .pre = subresource_pre};
+    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_GET_SUBRESOURCE, &target);
     g_getsub_hooked = (status == MHFU_HOOK_OK);
     mhfu_log("[inject] get_subresource detour @0x%08X rc=%d", MHFU_GET_SUBRESOURCE, (int)status);
 }
@@ -313,8 +306,8 @@ static void install_model_setup_hook(void)
         }
     if (!any) return;
     static int s_last_status = 1;               /* log each change, not every section */
-    mhfu_hook_rc_t status = mhfu_hook_detour_now(MHFU_MODEL_SETUP, MODEL_SETUP_DISP0,
-                                             MODEL_SETUP_DISP1, model_setup_pre, k_owner);
+    const mhfu_hook_target_t target = {.owner = k_owner, .pre = model_setup_pre};
+    mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_MODEL_SETUP, &target);
     if ((int)status != s_last_status)
         mhfu_log("[inject] model-setup detour @0x%08X rc=%d", MHFU_MODEL_SETUP, (int)status);
     s_last_status = (int)status;

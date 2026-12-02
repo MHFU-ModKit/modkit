@@ -12,6 +12,7 @@
 #include "mhfu/memory.h"
 #include "mhfu/types.h"
 #include "addresses.gen.h"
+#include "hooks.gen.h"
 #include "wrap.h"
 #include "lua_host.h"
 
@@ -162,7 +163,7 @@ int lb_clones_set(lua_State *L)
 static volatile int g_combat_nodes = 0;
 
 /* the fn-ptr the per-frame drive calls, and the processor it normally holds */
-#define MGR_PROC_SLOT (MHFU_MONSTER_MANAGER_SINGLETON + MHFU_MONSTER_MANAGER_PROCESSOR)
+#define MGR_PROC_SLOT mhfu_hook_address(MHFU_HOOK_COMBAT_PROCESSOR, 0)
 #define MGR_PROC_ORIG MHFU_MONSTER_PROCESSOR
 static uint32_t g_combat_stub = 0;
 
@@ -247,7 +248,8 @@ int lb_combat_swap(lua_State *L)
         if (!g_combat_stub) { mhfu_log("[combatnode] cave exhausted"); return 0; }
     }
     if (mhfu_mem_read_u32(MGR_PROC_SLOT) != MGR_PROC_ORIG) return 0;
-    mhfu_hook_rc_t result = mhfu_hook_vtable(MGR_PROC_SLOT, g_combat_stub, MHFU_LUA_HOST_ID);
+    const mhfu_hook_target_t target = {.owner = MHFU_LUA_HOST_ID, .stub = g_combat_stub};
+    mhfu_hook_rc_t result = mhfu_hook_install(MHFU_HOOK_COMBAT_PROCESSOR, &target);
     mhfu_log("[combatnode] field swap @0x%08X -> 0x%08X: rc=%d",
              (unsigned)MGR_PROC_SLOT, (unsigned)g_combat_stub, (int)result);
     return 0;

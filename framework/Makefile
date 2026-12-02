@@ -21,7 +21,8 @@ include $(GEN)/modules.mk
 endif
 
 # psp-prxgen copies EF_MIPS_ABI_EABI32 into the PRX, which old firmware rejects (0x800200D9)
-all: $(GEN)/addresses.gen.h $(GEN)/addresses.gen.lua $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(GEN)/prelude.lua
+all: $(GEN)/addresses.gen.h $(GEN)/addresses.gen.lua $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(GEN)/prelude.lua \
+     $(GEN)/hooks.gen.inc
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR)":/work -w /work \
 	    $(IMAGE) make -f Makefile.psp $(if $(findstring k,$(firstword -$(MAKEFLAGS))),-k)
 	uv run python tools/patch_prx_eflags.py $(PRXS)
@@ -52,6 +53,11 @@ $(GEN)/lua_api.gen.h: $(DECLARATIONS) lua/sandbox.toml tools/lua_api.py \
 		../packages/mhfu-sim/src/mhfu_sim/declarations.py ../packages/mhfu-sim/src/mhfu_sim/sandbox.py
 	uv run python tools/lua_api.py $(DECLARATIONS) --sandbox lua/sandbox.toml -o $(GEN)
 
+# the hook table's rows (hooks.gen.h, their ids, comes with them)
+$(GEN)/hooks.gen.inc: hooks.toml tools/hooks.py
+	@mkdir -p $(@D)
+	uv run python tools/hooks.py hooks.toml -o $(GEN)
+
 # the prelude the PRX embeds, annotations blanked so line numbers in its errors still hold
 $(GEN)/prelude.lua: lua/lib/_prelude.lua
 	@mkdir -p $(@D)
@@ -67,7 +73,8 @@ TIDY_SYS = --target=mipsel-unknown-elf -nostdinc -Iinclude -Isrc/core -I$(GEN) -
            $(wildcard $(SYSROOT)/psp/include/c++/*/psp) $(wildcard $(SYSROOT)/lib/gcc/psp/*/include) \
            $(SYSROOT)/psp/include $(SYSROOT)/psp/sdk/include)
 
-tidy: $(GEN)/addresses.gen.h $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(SYSROOT)/.extracted
+tidy: $(GEN)/addresses.gen.h $(GEN)/addresses_table.gen.inc $(GEN)/lua_api.gen.h $(GEN)/hooks.gen.inc \
+      $(SYSROOT)/.extracted
 	$(MAKE) tidy-run  # again: TIDY_SYS globs the sysroot, which only exists now
 
 tidy-run:
