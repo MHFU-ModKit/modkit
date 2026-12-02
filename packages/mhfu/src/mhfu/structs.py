@@ -104,16 +104,18 @@ SPECIES_IDS = {
 
 
 class Screen(IntEnum):
-    """SCREEN_STATE values; the village reads BOOT too, so tell them apart by SCENE_OBJECT."""
+    """SCREEN_STATE values (addresses.toml `SCREEN_*`); the village reads BOOT too (or CONTRACT),
+    so tell them apart by SCENE_OBJECT."""
 
-    BOOT = 0  # logos, language menu, village
-    MENU = 1  # main menu, character select, a zone load
-    INTRO = 2  # attract movie the title cycles into
-    TITLE = 4
-    CART = 5  # the player fainted
-    CUTSCENE = 6
-    IN_AREA = 17
-    CONTRACT = 113  # the village with a quest under contract; steady while the scene flickers
+    BOOT = addresses.SCREEN_BOOT
+    MENU = addresses.SCREEN_MENU
+    INTRO = addresses.SCREEN_INTRO
+    TITLE = addresses.SCREEN_TITLE
+    CART = addresses.SCREEN_CART
+    CUTSCENE = addresses.SCREEN_CUTSCENE
+    IN_AREA = addresses.SCREEN_IN_AREA
+    VILLAGE = addresses.SCREEN_VILLAGE
+    CONTRACT = addresses.SCREEN_CONTRACT
 
 
 class Species(View):

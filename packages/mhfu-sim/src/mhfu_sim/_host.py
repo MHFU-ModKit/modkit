@@ -14,7 +14,6 @@ from mhfu.structs import DRAW_GATE, Entity, Game, Screen
 LOG_LINE = 255  # src/core/log.cpp mhfu_log: vsnprintf into char[256]
 HELD_CAP = 4096  # src/core/log.cpp EARLY_CAP
 HELD = "--- held until ms0 was safe ---"
-SCREEN_VILLAGE = 22  # include/mhfu/world.h MHFU_WORLD_SCREEN_VILLAGE
 SLOTS = addresses.ENTITY_REGISTRY.count or 0
 LISTED = 16  # mods/lua_host/bind_entity.cpp lb_entities_of_type
 F32_MAX = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
@@ -37,7 +36,7 @@ class Host:
 
     def ms0_io_safe(self) -> bool:
         """src/core/memory.cpp mhfu_world_ms0_io_safe: in an area or the village."""
-        return self.memory.u8(addresses.SCREEN_STATE) in (Screen.IN_AREA, SCREEN_VILLAGE)
+        return self.memory.u8(addresses.SCREEN_STATE) in (Screen.IN_AREA, Screen.VILLAGE)
 
     def village_roam(self) -> bool:
         """src/core/memory.cpp mhfu_world_village_roam: the hunter roams, nothing on screen."""
