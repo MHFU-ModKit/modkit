@@ -260,25 +260,55 @@ def entry_field(offset=0):
     return {"offset": offset, "type": "u8", "doc": "d"}
 
 
+def struct_of(fields, **extra):
+    return {"doc": "s", "fields": fields, **extra}
+
+
+CONST_RANGE = "const.K: value is an integer from 0 to 0xFFFFFFFF"
+CONST_CLASH = "A: is a const and an address, struct, enum or set"
+STRUCT_SHAPE = "struct.S: expects doc, fields and an optional size or stride"
+
+
 @pytest.mark.parametrize(
     ("data", "problem"),
     [
-        ({"address": {"lower": entry()}}, "UPPER_SNAKE_CASE"),
-        ({"address": {"A": entry(0x10)}}, "outside"),
-        ({"address": {"A": entry(addresses.RAM.stop + 1)}}, "outside"),
-        ({"address": {"A": entry(), "B": entry()}}, "is already A"),
-        ({"address": {"A": entry(type="int")}}, "unknown type"),
-        ({"address": {"A": entry(type="NO_SUCH_STRUCT[2]")}}, "unknown type"),
-        ({"address": {"A": entry(type="u8[0]")}}, "unknown type"),
-        ({"address": {"A": entry(type="u8[2]"), "A_COUNT": entry(BASE + 4)}}, "clashes"),
-        ({"address": {"A": entry(doc="two\nlines")}}, "one line"),
-        ({"address": {"A": entry(doc="ends */ early")}}, "one line"),
-        ({"address": {"A": {"eu": BASE, "type": "u8"}}}, "expects exactly"),
-        ({"address": {"A": entry() | {"na": BASE}}}, "expects exactly"),
-        ({"struct": {"S": {"doc": "d", "fields": {}}}}, "has no fields"),
+        ({"address": {"lower": entry()}}, ["address.lower: names are UPPER_SNAKE_CASE"]),
+        ({"address": {"A": entry(0x10)}}, ["address.A: 0x10 is outside 0x8000000-0xC000000"]),
+        (
+            {"address": {"A": entry(addresses.RAM.stop + 1)}},
+            ["address.A: 0xC000001 is outside 0x8000000-0xC000000"],
+        ),
+        ({"address": {"A": entry(), "B": entry()}}, [f"address.B: 0x{BASE:08X} is already A"]),
+        ({"address": {"A": entry(type="int")}}, ["address.A: unknown type 'int'"]),
+        (
+            {"address": {"A": entry(type="NO_SUCH_STRUCT[2]")}},
+            ["address.A: unknown type 'NO_SUCH_STRUCT[2]'"],
+        ),
+        ({"address": {"A": entry(type="u8[0]")}}, ["address.A: unknown type 'u8[0]'"]),
+        (
+            {"address": {"A": entry(type="u8[2]"), "A_COUNT": entry(BASE + 4)}},
+            ["address.A_COUNT: MHFU_A_COUNT clashes with address.A_COUNT"],
+        ),
+        (
+            {"address": {"A": entry(doc="two\nlines")}},
+            ["address.A: doc must be one line without */"],
+        ),
+        (
+            {"address": {"A": entry(doc="ends */ early")}},
+            ["address.A: doc must be one line without */"],
+        ),
+        (
+            {"address": {"A": {"eu": BASE, "type": "u8"}}},
+            ["address.A: expects exactly eu, type and doc"],
+        ),
+        (
+            {"address": {"A": entry() | {"na": BASE}}},
+            ["address.A: expects exactly eu, type and doc"],
+        ),
+        ({"struct": {"S": {"doc": "d", "fields": {}}}}, ["struct.S: has no fields"]),
         (
             {"struct": {"S": {"doc": "d", "stride": 0, "fields": {"F": entry_field()}}}},
-            "stride must be",
+            ["struct.S: stride must be a positive integer"],
         ),
         (
             {
@@ -290,7 +320,7 @@ def entry_field(offset=0):
                     }
                 }
             },
-            "outside the struct",
+            ["struct.S.F: offset 0x8 is outside the struct"],
         ),
         (
             {
@@ -304,7 +334,7 @@ def entry_field(offset=0):
                     }
                 }
             },
-            "is already F",
+            ["struct.S.G: +0x0 is already F"],
         ),
         (
             {
@@ -313,37 +343,164 @@ def entry_field(offset=0):
                     "S": {"doc": "d", "fields": {"F": {"offset": 0, "type": "u8", "doc": "d"}}}
                 },
             },
-            "clashes",
+            ["struct.S.F: MHFU_S_F clashes with address.S_F"],
         ),
-        ({"regions": {}}, "unknown top-level"),
-        ({"address": {"A": entry()}, "set": {"S": {"of": ["A", "B"], "doc": "d"}}}, "B is not"),
-        ({"address": {"A": entry()}, "set": {"S": {"of": [], "doc": "d"}}}, "distinct address"),
-        ({"address": {"A": entry()}, "set": {"S": {"of": ["A", "A"], "doc": "d"}}}, "distinct"),
-        ({"address": {"A": entry()}, "set": {"S": {"of": [1], "doc": "d"}}}, "distinct"),
-        ({"address": {"A": entry()}, "set": {"S": {"of": ["A"]}}}, "expects exactly of"),
-        ({"address": {"A": entry()}, "set": {"s": {"of": ["A"], "doc": "d"}}}, "UPPER_SNAKE"),
-        ({"address": {"A": entry()}, "set": {"A": {"of": ["A"], "doc": "d"}}}, "is a set and"),
+        ({"regions": {}}, ["unknown top-level tables: ['regions']"]),
+        (
+            {"address": {"A": entry()}, "set": {"S": {"of": ["A", "B"], "doc": "d"}}},
+            ["set.S: B is not an address"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"S": {"of": [], "doc": "d"}}},
+            ["set.S: of is a list of distinct address names"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"S": {"of": ["A", "A"], "doc": "d"}}},
+            ["set.S: of is a list of distinct address names"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"S": {"of": [1], "doc": "d"}}},
+            ["set.S: of is a list of distinct address names"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"S": {"of": ["A"]}}},
+            ["set.S: expects exactly of and doc"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"s": {"of": ["A"], "doc": "d"}}},
+            ["set.s: names are UPPER_SNAKE_CASE"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"A": {"of": ["A"], "doc": "d"}}},
+            ["A: is a set and an address, struct or enum", "set.A: MHFU_A clashes with address.A"],
+        ),
         (
             {
                 "address": {"A": entry(), "S_COUNT": entry(BASE + 4)},
                 "set": {"S": {"of": ["A"], "doc": "d"}},
             },
-            "clashes",
+            ["set.S_COUNT: MHFU_S_COUNT clashes with address.S_COUNT"],
         ),
-        ({"enum": {"K": {"doc": "d", "names": ["A"]}}}, "lower_snake_case"),
-        ({"enum": {"K": {"doc": "d", "names": ["a", "a"]}}}, "distinct"),
-        ({"enum": {"K": {"doc": "d", "names": []}}}, "distinct"),
-        ({"enum": {"K": {"names": ["a"]}}}, "expects exactly"),
-        ({"address": {"K": entry()}, "enum": {"K": {"doc": "d", "names": ["a"]}}}, "an enum and"),
+        (
+            {"enum": {"K": {"doc": "d", "names": ["A"]}}},
+            ["enum.K: names are distinct lower_snake_case strings"],
+        ),
+        (
+            {"enum": {"K": {"doc": "d", "names": ["a", "a"]}}},
+            ["enum.K: names are distinct lower_snake_case strings"],
+        ),
+        (
+            {"enum": {"K": {"doc": "d", "names": []}}},
+            ["enum.K: names are distinct lower_snake_case strings"],
+        ),
+        ({"enum": {"K": {"names": ["a"]}}}, ["enum.K: expects exactly names and doc"]),
+        (
+            {"address": {"K": entry()}, "enum": {"K": {"doc": "d", "names": ["a"]}}},
+            ["K: is an enum and an address or struct"],
+        ),
         (
             {"address": {"K_A": entry()}, "enum": {"K": {"doc": "d", "names": ["a"]}}},
-            "clashes",
+            ["enum.K.A: MHFU_K_A clashes with address.K_A"],
+        ),
+        ({"const": {"low": {"value": 1, "doc": "d"}}}, ["const.low: names are UPPER_SNAKE_CASE"]),
+        (
+            {"const": {"low": {"value": 1, "doc": "d"}}, "nonsense": {}},
+            ["unknown top-level tables: ['nonsense']", "const.low: names are UPPER_SNAKE_CASE"],
+        ),
+        ({"const": {"K": {"value": 1}}}, ["const.K: expects exactly value and doc"]),
+        ({"const": {"K": 5}}, ["const.K: expects exactly value and doc"]),
+        ({"const": {"K": {"value": -1, "doc": "d"}}}, [CONST_RANGE]),
+        ({"const": {"K": {"value": 0x1_0000_0000, "doc": "d"}}}, [CONST_RANGE]),
+        ({"const": {"K": {"value": True, "doc": "d"}}}, [CONST_RANGE]),
+        ({"const": {"K": {"value": 1, "doc": ""}}}, ["const.K: doc is missing"]),
+        (
+            {"const": {"K": {"value": 1, "doc": "a\nb"}}},
+            ["const.K: doc must be one line without */"],
+        ),
+        ({"address": {"A": entry("x")}}, ["address.A: eu must be an integer"]),
+        ({"address": {"A": entry(type="nope!")}}, ["address.A: unknown type 'nope!'"]),
+        (
+            {"struct": {"s": struct_of({"X": entry_field()})}},
+            ["struct.s: names are UPPER_SNAKE_CASE"],
+        ),
+        ({"struct": {"S": 4}}, [STRUCT_SHAPE]),
+        ({"struct": {"S": struct_of({"X": entry_field()}, extra=1)}}, [STRUCT_SHAPE]),
+        (
+            {"struct": {"S": struct_of({"X": entry_field()}, size=0)}},
+            ['struct.S: size must be a positive integer or "auto"'],
+        ),
+        ({"struct": {"S": {"fields": {"X": entry_field()}}}}, ["struct.S: doc is missing"]),
+        (
+            {"struct": {"S": struct_of({"X": entry_field() | {"type": "widget"}})}},
+            ["struct.S.X: unknown type 'widget'", "struct.S: has no fields"],
+        ),
+        (
+            {"address": {"S": entry()}, "struct": {"S": struct_of({"X": entry_field()})}},
+            ["S: is both an address and a struct"],
+        ),
+        ({"enum": {"k": {"doc": "d", "names": ["a"]}}}, ["enum.k: names are UPPER_SNAKE_CASE"]),
+        ({"enum": {"K": {"doc": "", "names": ["a"]}}}, ["enum.K: doc is missing"]),
+        (
+            {"set": {"s": {"of": ["A"], "doc": "d"}}},
+            ["set.s: names are UPPER_SNAKE_CASE", "set.s: A is not an address"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"S": {"of": ["A"], "doc": ""}}},
+            ["set.S: doc is missing"],
+        ),
+        (
+            {"address": {"A": entry()}, "const": {"A": {"value": 1, "doc": "d"}}},
+            [CONST_CLASH, "const.A: MHFU_A clashes with address.A"],
+        ),
+        (
+            {"enum": {"A": {"doc": "d", "names": ["a"]}}, "const": {"A": {"value": 1, "doc": "d"}}},
+            [CONST_CLASH],
+        ),
+        (
+            {
+                "set": {"A": {"of": ["B"], "doc": "d"}},
+                "address": {"B": entry()},
+                "const": {"A": {"value": 1, "doc": "d"}},
+            },
+            [CONST_CLASH, "const.A: MHFU_A clashes with set.A"],
         ),
     ],
 )
 def test_parse_rejects(data, problem):
-    with pytest.raises(ValueError, match=problem):
+    with pytest.raises(ValueError, match="addresses.toml") as bad:
         addresses.parse(data)
+    head, *lines = str(bad.value).split("\n  ")
+    assert head == "addresses.toml:" and sorted(lines) == sorted(problem)
+
+
+def test_parse_keeps_docs():
+    table = addresses.parse(
+        {
+            "const": {"N": {"value": 0xFFFF_FFFF, "doc": "the count"}},
+            "address": {"A": entry(type="u16"), "END": entry(addresses.RAM.stop)},
+            "struct": {
+                "S": struct_of(
+                    {"X": {"offset": 0, "type": "u8", "doc": "x doc"}}, size=1, stride=16
+                ),
+                "T": struct_of({"Y": entry_field()}, size=2),
+                "U": struct_of({"Y": entry_field()}, stride=1),
+            },
+            "enum": {"K": {"doc": "kind", "names": ["a_b", "c"]}},
+        }
+    )
+    assert int(table.consts["N"]) == 0xFFFF_FFFF and table.consts["N"].doc == "the count"
+    assert table.consts["N"].type == "u32"
+    assert table.addresses["A"].type == "u16" and table.addresses["A"].doc == "A doc."
+    assert table.addresses["END"] == addresses.RAM.stop
+    assert (table.structs["S"].doc, table.structs["S"].size, table.structs["S"].stride) == (
+        "s",
+        1,
+        16,
+    )
+    assert table.structs["S"].fields["X"].doc == "x doc"
+    assert (table.structs["T"].size, table.structs["T"].stride) == (2, None)
+    assert table.structs["U"].stride == 1
+    assert table.enums["K"].doc == "kind" and table.enums["K"].names == ("a_b", "c")
 
 
 def test_parse_end_bound():
