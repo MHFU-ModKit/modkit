@@ -348,8 +348,8 @@ class World:
         return tuple(self._lua(value) for value in found)
 
     def advance(self, seconds: float) -> None:
-        """Run the host's worker for `seconds`: a pass every 100 ms and `mhfu_tick` every fifth,
-        run only while ms0 is safe or after three passes of village roam (init.cpp)."""
+        """Run the host's worker for `seconds`: a pass every `pass_ms`, `mhfu_tick` every
+        `tick_passes`-th, run only while ms0 is safe or once village roam has settled (init.cpp)."""
         if seconds < 0:
             raise ValueError("time runs forward")
         self._clock += round(seconds * 1000)

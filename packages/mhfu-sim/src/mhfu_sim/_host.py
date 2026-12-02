@@ -50,7 +50,7 @@ class Host:
         )
 
     def write_log(self, message: str) -> None:
-        """src/core/log.cpp mhfu_log: one line, cut at a NUL and at 255 bytes, held while ms0 is
+        """src/core/log.cpp mhfu_log: one line, cut at a NUL and at the line cap, held while ms0 is
         not safe."""
         data = message.split("\0", 1)[0].encode()[:LOG_LINE]
         if not data:
