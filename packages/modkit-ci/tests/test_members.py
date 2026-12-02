@@ -60,6 +60,7 @@ def test_mhp_formats_dependents() -> None:
         "monster-ai",
         "village-npc",
         "port-runtime",
+        "mhfu-ai-script",
         "mhfu-live",
         "mhfu-sim",
     }
