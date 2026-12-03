@@ -34,6 +34,9 @@ def _game_iso(path, code=b"ULES-01213", game=Game.MHFU):
         {
             "/UMD_DATA.BIN": code + _UMD_DATA,
             "/PSP_GAME/SYSDIR/BOOT.BIN": b"\x7fELF",
+            "/PSP_GAME/SYSDIR/EBOOT.BIN": b"~ELF",
+            "/XRAY.TXT": b"x",
+            "/BOX/IN.TXT": b"in",
             f"/{DATA_BIN}": data,
         },
     )
@@ -54,7 +57,14 @@ def test_extract(tmp_path, game):
     ]
     assert (out / "data_files/file_00000.tmh").read_bytes() == _FILES[1] + bytes(BLOCK - 11)
     assert (out / "data_files/file_00002.bin").read_bytes() == b""
-    assert "PSP_GAME/SYSDIR/BOOT.BIN" in steps
+    assert {"PSP_GAME/SYSDIR/EBOOT.BIN", "XRAY.TXT", "BOX/IN.TXT"} <= set(steps)
+    assert (out / "XRAY.TXT").read_bytes() == b"x" and (out / "BOX/IN.TXT").read_bytes() == b"in"
+    assert steps[-2:] == [
+        f"decrypting {DATA_BIN} of {game.name} ({game.value})",
+        "writing 6 files to data_files/",
+    ]
+    extract(tmp_path / "game.iso", out)  # into what is already there
+    assert (out / "PSP_GAME/SYSDIR/BOOT.BIN").read_bytes() == b"\x7fELF"
 
 
 @pytest.mark.parametrize(
@@ -73,8 +83,11 @@ def test_data_file_name(data, name):
 
 
 def test_rejects(tmp_path):
-    with pytest.raises(FormatError, match="ULUS-10391"):
+    known = r"known are ULES-01213 \(MHFU\), ULJM-05500 \(MHP2G\), ULJM-05800 \(MHP3RD\)"
+    with pytest.raises(FormatError, match=f"ULUS-10391: {known}"):
         extract(_game_iso(tmp_path / "na.iso", b"ULUS-10391"), tmp_path / "out")
+    with pytest.raises(FormatError, match="unsupported game .*: known are"):  # not ASCII
+        extract(_game_iso(tmp_path / "bin.iso", b"\xffLES-01213"), tmp_path / "out")
     with pytest.raises(FormatError, match="UMD_DATA"):
         extract(_iso(tmp_path / "bare.iso", {"/README.TXT": b"hi"}), tmp_path / "out")
     with pytest.raises(FormatError, match="DATA.BIN"):

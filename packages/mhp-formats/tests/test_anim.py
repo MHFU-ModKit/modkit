@@ -146,20 +146,33 @@ def _pack(*words):
 def test_rejects_header(data):
     assert not FuAnim.sniff(data)
     assert not P3rdAnim.sniff(data)
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^not an animation pack: the header does not describe"):
         _Word.from_bytes(data)
 
 
+def test_header_only():
+    # 16 bytes are the shortest header: one stream of no clips
+    data = _pack(0, 0x10, 0, 0x10)
+    assert _Word.from_bytes(data).streams == [[]]
+    assert FuAnim.sniff(data) and P3rdAnim.sniff(data)
+
+
 @pytest.mark.parametrize(
-    "data",
+    ("data", "match"),
     [
-        _pack(1, 0x10, 0, 0x14, 0x18, 5, 6),  # a gap before the clip
-        _pack(2, 0x10, 0, 0x18, 0x1C, 0x18, 5, 6),  # clips out of slot order
-        _pack(1, 0x10, 0, 0x14, 0x40, 5),  # pointer past the data
+        (
+            _pack(1, 0x10, 0, 0x14, 0x18, 5, 6),
+            "^clip at 0x18, expected the next one at 0x14$",
+        ),  # gap
+        (
+            _pack(2, 0x10, 0, 0x18, 0x1C, 0x18, 5, 6),
+            "^clip at 0x1c, expected the next one at 0x18$",
+        ),
+        (_pack(1, 0x10, 0, 0x14, 0x40, 5), "^clip at 0x40, expected the next one at 0x14$"),
     ],
 )
-def test_rejects_placement(data):
-    with pytest.raises(FormatError):
+def test_rejects_placement(data, match):
+    with pytest.raises(FormatError, match=match):
         _Word.from_bytes(data)
 
 
@@ -278,27 +291,39 @@ def _poke(data, fmt, offset, *values):
 
 
 @pytest.mark.parametrize(
-    ("anim_type", "data"),
+    ("anim_type", "data", "match"),
     [
-        (FuAnim, _poke(FU_PACK, "<I", 0x14, 0x80000001)),  # clip tag
-        (FuAnim, _poke(FU_PACK, "<I", 0x1C, 0x80)),  # clip size short of its tracks
-        (FuAnim, _poke(FU_PACK, "<I", 0x1C, 0x1000)),  # clip size past the data
-        (FuAnim, _poke(FU_PACK, "<I", 0x34, TRACK_TAG | 0x30)),  # tag disagrees with channels
-        (FuAnim, _poke(FU_PACK, "<I", 0x3C, 0x10)),  # track size cuts its first channel
-        (FuAnim, _poke(FU_PACK, "<I", 0x40, 0x80130008)),  # channel tag
-        (FuAnim, _poke(FU_PACK, "<I", 0x48, 36)),  # channel size disagrees with its keyframes
-        (FuAnim, _poke(FU_PACK, "<I", 0x18, 9)),  # more tracks than the clip holds
-        (FuAnim, FU_PACK[:0x90]),  # truncated
-        (P3rdAnim, _poke(P3RD_PACK, "<I", 0x14, 0xFFFFFFFF)),  # garbage track count: stops at end
-        (P3rdAnim, _poke(P3RD_PACK, "<I", 0x18, 0x1000)),  # clip size past the data
-        (P3rdAnim, _poke(P3RD_PACK, "<H", 0x26, 0)),  # a track that would not advance
-        (P3rdAnim, _poke(P3RD_PACK, "<H", 0x2A, 0x10)),  # track size cuts its channel
-        (P3rdAnim, _poke(P3RD_PACK, "<I", 0x30, 16)),  # channel size disagrees with its keyframes
-        (P3rdAnim, P3RD_PACK[:0x40]),  # truncated
+        (FuAnim, _poke(FU_PACK, "<I", 0x14, 0x80000001), "^clip: tag 0x80000001$"),
+        (FuAnim, _poke(FU_PACK, "<I", 0x1C, 0x80), "^track at 0x94 runs past its clip$"),
+        (
+            FuAnim,
+            _poke(FU_PACK, "<I", 0x1C, 0x1000),
+            "^clip at 0x14: size 0x1000 runs past the data$",
+        ),
+        (
+            FuAnim,
+            _poke(FU_PACK, "<I", 0x34, TRACK_TAG | 0x30),
+            "^track ending at 0x94, not 0x94, or bad tag$",
+        ),
+        (FuAnim, _poke(FU_PACK, "<I", 0x3C, 0x10), "^channel at 0x40: size 0x1c$"),  # track cuts it
+        (FuAnim, _poke(FU_PACK, "<I", 0x40, 0x80130008), "^channel: tag 0x80130008$"),
+        (
+            FuAnim,
+            _poke(FU_PACK, "<I", 0x48, 36),
+            "^channel at 0x40: size 0x24$",
+        ),  # not its keyframes
+        (FuAnim, _poke(FU_PACK, "<I", 0x18, 9), "^clip at 0x14 runs past the data$"),  # 9 tracks
+        (FuAnim, FU_PACK[:0x90], "^clip at 0x14: size 0xac runs past the data$"),  # truncated
+        (P3rdAnim, _poke(P3RD_PACK, "<I", 0x14, 0xFFFFFFFF), "^clip at 0x14 runs past the data$"),
+        (P3rdAnim, _poke(P3RD_PACK, "<I", 0x18, 0x1000), "^clip at 0x14: size 0x1000 runs past"),
+        (P3rdAnim, _poke(P3RD_PACK, "<H", 0x26, 0), "^track ending at 0x28, not 0x24, or bad tag$"),
+        (P3rdAnim, _poke(P3RD_PACK, "<H", 0x2A, 0x10), "^channel at 0x2c: size 0x18$"),
+        (P3rdAnim, _poke(P3RD_PACK, "<I", 0x30, 16), "^channel at 0x2c: size 0x10$"),
+        (P3rdAnim, P3RD_PACK[:0x40], "^clip at 0x14: size 0x54 runs past the data$"),
     ],
 )
-def test_rejects(anim_type, data):
-    with pytest.raises(FormatError):
+def test_rejects(anim_type, data, match):
+    with pytest.raises(FormatError, match=match):
         anim_type.from_bytes(data)
 
 
@@ -315,6 +340,28 @@ def test_rejects(anim_type, data):
 def test_unwritable(anim_type, clip):
     with pytest.raises(ValueError):
         anim_type([[clip]]).to_bytes()
+
+
+def test_unwritable_bit():
+    with pytest.raises(ValueError, match="^channel bit 0x1000 does not fit 12 bits$"):
+        FuAnim([[Clip([Track([Channel(0x1000)])])]]).to_bytes()
+    with pytest.raises(ValueError, match="^an animation pack has at least one stream$"):
+        FuAnim([]).to_bytes()
+    with pytest.raises(ValueError, match="^a keyframe does not fit s16: "):
+        write_keyframes([Keyframe(0x8000, 0)])
+    with pytest.raises(ValueError, match="^a section header does not fit its fields: "):
+        FuAnim([[Clip([Track([Channel(8, [Keyframe(0, 0)])])], loop=1 << 40)]]).to_bytes()
+
+
+def test_sniff_needs_a_first_clip():
+    data = _pack(1, 0x10, 0, 0x14, 0x14)  # the header, and no clip where the table points
+    assert not FuAnim.sniff(data) and not P3rdAnim.sniff(data)
+
+
+def test_p3rd_sniff_first_clip():
+    # the first clip's first word is its track count: under 0x10000
+    assert P3rdAnim.sniff(_pack(1, 0x10, 0, 0x14, 0x14, 0xFFFF))
+    assert not P3rdAnim.sniff(_pack(1, 0x10, 0, 0x14, 0x14, 0x10000))
 
 
 def _blobs(data_dir: Path):

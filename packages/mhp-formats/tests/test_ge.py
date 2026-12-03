@@ -4,7 +4,7 @@ import struct
 
 import pytest
 from mhp_formats import FormatError
-from mhp_formats.psp.ge import Command, DisplayList, Opcode, Prim, triangles
+from mhp_formats.psp.ge import Command, DisplayList, Opcode, Prim, origins, triangles
 from mhp_formats.psp.vtype import BITS8, BITS16, FLOAT, NONE, VertexType
 
 STRIP, LIST, FAN = Prim.TRIANGLE_STRIP, Prim.TRIANGLES, Prim.TRIANGLE_FAN
@@ -60,13 +60,15 @@ def test_end_terminates():
 
 @pytest.mark.parametrize("data", [b"", bytes(8), b"\0\0\0\x0b"[:3], bytes(4) + b"\0\0\0"])
 def test_no_terminator(data):
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^the display list at 0x0 has no RET or END$"):
         DisplayList.from_bytes(data)
 
 
 def test_bad_offset():
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^no display list at 0xc in 0x8 bytes$"):
         DisplayList.from_bytes(bytes(8), 12)
+    with pytest.raises(FormatError, match="^the display list at 0x8 has no RET or END$"):
+        DisplayList.from_bytes(bytes(8), 8)  # the end of the data is a place, with nothing there
 
 
 @pytest.mark.parametrize(("index", "code"), [(BITS8, "B"), (BITS16, "H"), (FLOAT, "I")])
@@ -98,6 +100,9 @@ def test_indexed(index, code):
     assert [draw.index_addr for draw in draws] == [0x140, 0x140 + 4 * size]
     assert [draw.indices for draw in draws] == [(0, 1, 2, 3), (3, 2, 4)]
     assert [draw.vertex_count for draw in draws] == [4, 5]
+    assert all(
+        draw.vtype == VertexType(texture=BITS16, position=BITS16, index=index) for draw in draws
+    )
     assert draws[1].triangles() == [(2, 3, 4)]
 
 
@@ -127,6 +132,7 @@ def test_addressing():
     ]
     cmds += [Command(Opcode.OFFSETADDR, 0x12), Command(Opcode.VADDR, 0x10), Command.prim(STRIP, 3)]
     cmds += [Command(Opcode.BASE, 0x050000), Command(Opcode.VADDR, 0x10), Command.prim(STRIP, 3)]
+    cmds += [Command(Opcode.BASE, 0x050001), Command(Opcode.VADDR, 0x10), Command.prim(STRIP, 3)]
     cmds += [
         Command(Opcode.OFFSETADDR, 0xFFFFFF),
         Command(Opcode.BASE, 0x0F0000),
@@ -140,6 +146,7 @@ def test_addressing():
         0x40 + 4 * 4 + 0x10,
         0x1210,
         0x1210 + 0x05000000,
+        0x1210 + 0x05000000,  # the low bit of a BASE is no address bit
         (0xFFFFFF00 + 0x0FFFFFFF) & 0x0FFFFFFF,
     ]
 
@@ -194,6 +201,15 @@ def test_draw_fields():
     assert first.prim == LIST and first.count == 6 and first.index_addr is None
 
 
+def test_origins():
+    # an ORIGIN counts from its own command; a BASE with address bits makes later ones absolute
+    nop, origin = Command(Opcode.NOP), Command(Opcode.ORIGIN)
+    assert origins([nop, origin, nop]) == [None, 4, 4]
+    assert origins([origin, Command(Opcode.BASE, 1), nop]) == [0, 0, 0]
+    assert origins([origin, Command(Opcode.BASE, 0x010000), nop]) == [0, None, None]
+    assert origins([origin, Command(Opcode.OFFSETADDR), nop]) == [0, None, None]
+
+
 def test_triangles():
     five = [10, 11, 12, 13, 14]
     assert triangles(STRIP, five) == [(10, 11, 12), (12, 11, 13), (12, 13, 14)]
@@ -207,7 +223,7 @@ def test_triangles():
     for prim in (Prim.POINTS, Prim.LINES, Prim.LINE_STRIP, Prim.RECTANGLES):
         assert triangles(prim, five) == []
     assert triangles(STRIP, [1, 2]) == triangles(LIST, [1, 2]) == []
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^no primitive type 7$"):
         triangles(7, five)
 
 

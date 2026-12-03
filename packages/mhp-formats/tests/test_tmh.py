@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -48,7 +49,7 @@ def _palette(clut_mode: int, colour_count: int) -> tuple[Clut, list[Rgba]]:
     """n distinct colours in a CLUT format, and what each decodes to."""
     if clut_mode == 3:
         rgba = [
-            (index & 255, index * 7 & 255, index * 13 & 255, 255 - index)
+            (index & 255, index >> 8, index * 13 & 255, 255 - index % 256)
             for index in range(colour_count)
         ]
         return Clut(3, b"".join(bytes(colour) for colour in rgba)), rgba
@@ -59,6 +60,12 @@ def _palette(clut_mode: int, colour_count: int) -> tuple[Clut, list[Rgba]]:
 
 def _pattern(width: int, height: int, colour_count: int) -> list[int]:
     return [(pixel * 5 + pixel // width) % colour_count for pixel in range(width * height)]
+
+
+def test_layout_without_clut():
+    data = Tmh([TmhImage(3, 2, 1, bytes(8))]).to_bytes()
+    assert struct.unpack_from("<4I", data, 16) == (32 + 8, 0, 1, 0)
+    assert Tmh.from_bytes(data).images[0].clut is None
 
 
 def test_layout():
@@ -110,7 +117,7 @@ def _valid() -> bytearray:
 def test_rejects(offset, value):
     data = _valid()
     struct.pack_into("<I", data, offset, value)
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^not a TMH bank: "):
         Tmh.from_bytes(bytes(data))
 
 
@@ -120,7 +127,7 @@ def test_rejects_short():
         Tmh.from_bytes(bytes(_valid()[:-1]))
     with pytest.raises(FormatError):
         Tmh.from_bytes(bytes(_valid()[:100]))
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^not a TMH bank: "):
         Tmh([TmhImage(12, 1, 1, b"")]).to_bytes()
 
 
@@ -158,10 +165,14 @@ def test_palettes():
     img = TmhImage(4, 32, 8, _stored(4, 32, 8, _pattern(32, 8, 16)), clut)
     assert img.palette_colours(2) == colours[32:]
     assert img.decode(1) == b"".join(bytes(colours[16 + index]) for index in _pattern(32, 8, 16))
-    with pytest.raises(ValueError):
-        img.decode(3)
-    with pytest.raises(ValueError):
-        img.palette_colours(-1)
+    for palette in (3, 4, -1):
+        with pytest.raises(ValueError, match=f"no palette {palette}") as raised:
+            img.decode(palette)
+        assert not isinstance(raised.value, FormatError)
+    # an 8-bit index image holds palettes of 256
+    clut, colours = _palette(3, 512)
+    wide = TmhImage(5, 16, 8, bytes(128), clut)
+    assert wide.palette_colours(1) == colours[256:]
 
 
 def test_short_band():
@@ -236,7 +247,7 @@ def test_dxt1_ends_and_blends(first_end, second_end, colours):
 
 @pytest.mark.parametrize("mode", [9, 10])
 def test_dxt3_dxt5_not_decoded(mode):
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(NotImplementedError, match="DXT3 and DXT5 are not decoded"):
         TmhImage(mode, 4, 4, bytes(16)).decode()
 
 
@@ -253,40 +264,92 @@ def test_textures_skip_what_does_not_decode():
     assert [note.split(" does")[0] for note in notes] == ["texture 1", "texture 2"]
 
 
-def test_decode_rejects():
-    with pytest.raises(FormatError):
-        TmhImage(5, 16, 8, bytes(127), Clut(3, bytes(1024))).decode()
-    with pytest.raises(FormatError):
-        TmhImage(5, 16, 8, b"\x10" * 128, Clut(3, bytes(64))).decode()
-    with pytest.raises(FormatError):
-        TmhImage(4, 32, 8, bytes(128)).decode()
-    with pytest.raises(FormatError):
-        TmhImage(11, 4, 4, bytes(64)).decode()
+@pytest.mark.parametrize(
+    ("img", "match"),
+    [
+        (
+            TmhImage(5, 16, 8, bytes(127), Clut(3, bytes(1024))),
+            "127 pixel bytes, the image needs 128",
+        ),
+        (TmhImage(5, 16, 8, b"\x10" * 128, Clut(3, bytes(64))), "colour 16 of 16$"),
+        (TmhImage(4, 32, 8, bytes(128)), "has no CLUT"),
+        (TmhImage(11, 4, 4, bytes(64)), "format 11 is not a GE format"),
+        # DXT1 stores whole 4x4 blocks of 8 bytes, however small the image
+        (TmhImage(8, 20, 4, bytes(39)), "needs 40"),
+        (TmhImage(8, 4, 20, bytes(39)), "needs 40"),
+        (TmhImage(8, 5, 5, bytes(31)), "needs 32"),
+    ],
+)
+def test_decode_rejects(img, match):
+    with pytest.raises(FormatError, match=match):
+        img.decode()
 
 
-def test_encode_quantises():
+def test_decode_dxt1_blocks():
+    # 5 x 2 blocks, every block alternating its two ends (red, green, blue, white, by block)
+    ends = [0xF800, 0x07E0, 0x001F, 0xFFFF]
+    shades = [(248, 0, 0, 255), (0, 252, 0, 255), (0, 0, 248, 255), (248, 252, 248, 255)]
+    lines = bytes((0b01000100,) * 4)
+    blocks = [(index % 4, (index + 1) % 4) for index in range(10)]
+    pixels = b"".join(_dxt1_block(lines, ends[first], ends[second]) for first, second in blocks)
+    rows = [
+        b"".join(bytes(shades[end]) for pair in blocks[5 * band :][:5] for end in pair * 2)
+        for band in (0, 1)
+    ]
+    want = rows[0] * 4 + rows[1] * 4
+    assert TmhImage(8, 20, 8, pixels).decode() == want
+    # a cut-off image reads the same blocks
+    assert TmhImage(8, 18, 6, pixels).decode() == b"".join(
+        want[y * 80 : y * 80 + 72] for y in range(6)
+    )
+
+
+@pytest.mark.parametrize("palette", [0, 1])
+def test_encode_quantises(palette):
     width, height = 64, 8
-    rgba = b"".join(bytes((x * 4, y * 32, (x + y) & 255, 255)) for y in range(8) for x in range(64))
+    used = [(index * 16, 255 - index * 16, index, 255) for index in range(16)]
+    rgba = b"".join(bytes(used[(x // 4 + y) % 16]) for y in range(height) for x in range(width))
     clut, colours = _palette(3, 32)
     img = TmhImage(4, width, height, bytes(256), clut)
-    out = img.encode(rgba, palette=1)
+    out = img.encode(rgba, palette=palette)
+    assert out.pixels != img.pixels and out.clut != clut
     assert len(out.pixels) == len(img.pixels) and len(out.clut.data) == len(clut.data)
-    assert out.palette_colours(0) == colours[:16]
-    got = out.decode(1)
-    assert len({got[offset : offset + 4] for offset in range(0, len(got), 4)}) <= 16
+    assert out.decode(palette) == rgba  # at most 16 colours: nothing is lost
+    other = 1 - palette
+    assert out.palette_colours(other) == colours[16 * other :][:16]
     assert len(Tmh([out]).to_bytes()) == len(Tmh([img]).to_bytes())
+
+
+def test_wide_index():
+    # index 39999 needs all of mode 6's 16 bits, little-endian
+    clut, colours = _palette(3, 40000)
+    img = TmhImage(6, 1, 1, bytes(2), clut)
+    wide = img.encode(bytes(colours[39999]), colours=colours)
+    assert wide.pixels == (39999).to_bytes(2, "little")
+    assert wide.decode() == bytes(colours[39999])
+
+
+def test_big_endian_host(monkeypatch):
+    clut, colours = _palette(3, 2)
+    img = TmhImage(6, 1, 1, b"\x00\x01", clut)
+    with pytest.raises(FormatError, match="colour 256 of 2$"):
+        img.decode()
+    monkeypatch.setattr(sys, "byteorder", "big")  # index words are stored little-endian either way
+    assert img.decode() == bytes(colours[1])
 
 
 def test_encode_rejects():
     img = TmhImage(4, 32, 8, bytes(128), _palette(3, 16)[0])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="32x8 takes 1024 B"):
         img.encode(bytes(4 * 255))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no palette 1"):
         img.encode(bytes(4 * 256), palette=1)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="17 colours, the mode holds 16"):
         img.encode(bytes(4 * 256), colours=[(0, 0, 0, 0)] * 17)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="DXT is not encoded"):
         TmhImage(8, 4, 4, bytes(8)).encode(bytes(64))
+    with pytest.raises(FormatError, match="format 5 has no CLUT"):
+        TmhImage(5, 4, 4, bytes(16)).encode(bytes(64))
 
 
 def test_quantize():
@@ -355,6 +418,32 @@ def test_cut_few_colours():
     green_wide = [(200, 0, 0, 255), (10, 90, 0, 255)]
     indices, palette = quantize(_pixels((green_wide[0], 1), (green_wide[1], 1)), 2)
     assert palette == [(10, 90, 0, 255), (200, 0, 0, 255)] and indices == [1, 0]
+    # exactly as many colours as the mode holds: sorted as colours, whatever the widest channel
+    unsorted = _pixels(((6, 0, 0, 255), 1), ((5, 200, 0, 255), 1))
+    assert quantize(unsorted, 2)[1] == [(5, 200, 0, 255), (6, 0, 0, 255)]
+
+
+def test_cut_widest_box():
+    # [a b] spans 100 in red and [c d] 10 in alpha: the wider box is the one cut again
+    pixels = _pixels(
+        *[((red, 0, 0, alpha), 1) for red, alpha in [(0, 0), (100, 0), (200, 0), (200, 10)]]
+    )
+    assert sorted(quantize(pixels, 3)[1]) == [(0, 0, 0, 0), (100, 0, 0, 0), (200, 0, 0, 5)]
+    # a channel is wide by its range, not by how high it sits
+    high = _pixels(((250, 0, 0, 0), 1), ((251, 100, 0, 0), 1), ((252, 50, 0, 0), 1))
+    assert sorted(quantize(high, 2)[1]) == [(251, 25, 0, 0), (251, 100, 0, 0)]
+
+
+def test_cut_keeps_every_box():
+    pixels = _pixels(*[((value, 0, 0, 255), 1) for value in (0, 10, 20, 30)])
+    palette = quantize(pixels, 3)[1]
+    assert sorted(palette) == [(0, 0, 0, 255), (10, 0, 0, 255), (25, 0, 0, 255)]
+
+
+def test_cut_skips_one_colour_boxes():
+    # [heavy] and [b c d]: the lone colour is never cut again, even beside a spread of 1
+    pixels = _pixels(((0, 0, 0, 0), 100), ((1, 0, 0, 0), 1), ((1, 1, 0, 0), 1), ((1, 1, 1, 0), 1))
+    assert quantize(pixels, 3)[1] == [(0, 0, 0, 0), (1, 0, 0, 0), (1, 1, 1, 0)]
 
 
 def test_cut_splits_at_half():
@@ -395,7 +484,7 @@ def test_cut_alpha():
 def test_quantize_colour_limit():
     with pytest.raises(ValueError, match="3 colours, the mode holds 2"):
         quantize(bytes(4), 2, [(1, 1, 1, 1), (2, 2, 2, 2), (3, 3, 3, 3)])
-    with pytest.raises(ValueError, match="4-byte pixels"):
+    with pytest.raises(ValueError, match="^RGBA8 comes in 4-byte pixels$"):
         quantize(bytes(5), 2)
 
 

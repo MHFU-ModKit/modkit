@@ -63,6 +63,7 @@ def test_round_trip():
     data = stage.to_bytes()
     assert Stage.sniff(data)
     assert Stage.from_bytes(data) == stage
+    assert stage.verify() == PlaneCheck(5, 0)
     assert Pac.from_bytes(data).entries[5] == stage.collision.to_bytes()
     assert data.endswith(b"\x7f" * 5)
 
@@ -91,6 +92,20 @@ def test_placeholder():
     assert stage.collision is None and stage.environment is None and not stage.terrain
     assert stage.verify() == PlaneCheck(0, 0) and stage.verify().frac == 0.0
     assert stage.to_bytes() == data
+    # slack past the table is the disc's, however long and whatever it holds
+    slack = (6).to_bytes(4, "little") + bytes(48) + b"\x7f" * 100
+    assert Stage.sniff(slack) and Stage.from_bytes(slack).to_bytes() == slack
+
+
+@pytest.mark.parametrize(
+    ("count", "placeholder"), [(5, False), (6, True), (256, True), (257, False)]
+)
+def test_placeholder_count(count, placeholder):
+    assert Stage.sniff(count.to_bytes(4, "little") + bytes(8 * count)) == placeholder
+
+
+def test_placeholder_needs_a_zero_table():
+    assert not Stage.sniff((6).to_bytes(4, "little") + b"\x01" + bytes(47))
 
 
 @pytest.mark.parametrize(
@@ -107,8 +122,15 @@ def test_sniff_rejects(data):
     assert not Stage.sniff(data)
 
 
+def test_sniff_entry_count():
+    coll = Collision([Hits()]).to_bytes()
+    entries = [b"pmo\0", b"", b"", b"", b"", coll]
+    assert Stage.sniff(Pac(entries + [b""] * 250).to_bytes())  # 256 entries, a short file
+    assert not Stage.sniff(Pac(entries + [b""] * 251).to_bytes())
+
+
 def test_too_few_entries():
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^a stage has at least 6 entries, not 3$"):
         Stage.from_bytes(Pac([b"pmo\0", b"a", b"b"]).to_bytes())
 
 
@@ -117,8 +139,8 @@ def test_environment():
     data = env.to_bytes()
     assert data[:6] == b"\x02\x00\x01\x02\x03\x04" and len(data) == 16
     assert Environment.sniff(data) and Environment.from_bytes(data) == env
-    assert not Environment.sniff(data[:13])
-    with pytest.raises(FormatError):
+    assert Environment.sniff(data[:14]) and not Environment.sniff(data[:13])
+    with pytest.raises(FormatError, match="^environment block shorter than its known fields$"):
         Environment.from_bytes(data[:13])
 
 
@@ -158,37 +180,43 @@ def _corrupt(data: bytes, off: int, word: int) -> bytes:
     return bytes(out)
 
 
-def _malformed() -> list[bytes]:
+def _malformed() -> list[tuple[bytes, str]]:
     data = build_hits(_floor()).to_bytes()
     tri_at = 8 + struct.unpack_from("<I", data, 0x24)[0]
     lists_at = 0x28 + 4 * 6
     gap = data[:tri_at] + bytes(56) + data[tri_at:]
     return [
-        b"HIT",
-        b"NOPE" + data[4:],
-        _corrupt(data, 4, len(data) + 1),
-        _corrupt(data, 0x20, 0x24),
-        _corrupt(data, 0x24, len(data)),
-        _corrupt(data, 0x28, 0x20 + 4 * 6 + 4),
-        _corrupt(data, tri_at - 4, 0),
-        _corrupt(data, lists_at, 57),
-        _corrupt(data, lists_at, 56 * 5),
-        _corrupt(_corrupt(gap, 0x24, tri_at - 8 + 56), 4, len(gap)),
-        _corrupt(data, 4, len(data) + 4) + bytes(4),
+        (b"HIT", "^not a HITS chunk$"),
+        (b"NOPE" + data[4:], "^not a HITS chunk$"),
+        (_corrupt(data, 4, len(data) + 1), "^HITS header does not describe the chunk$"),
+        (_corrupt(data, 0x20, 0x24), "^HITS header does not describe the chunk$"),
+        (_corrupt(data, 0x24, len(data)), "^HITS header does not describe the chunk$"),
+        (_corrupt(data, 0x28, 0x20 + 4 * 6 + 4), "^HITS cell lists are not packed in cell order$"),
+        (_corrupt(data, tri_at - 4, 0), "^HITS cell list has no terminator$"),
+        (_corrupt(data, lists_at, 57), "^HITS cell list names no triangle$"),
+        (_corrupt(data, lists_at, 56 * 5), "^HITS cell list names no triangle$"),
+        (
+            _corrupt(_corrupt(gap, 0x24, tri_at - 8 + 56), 4, len(gap)),
+            "^HITS cell lists do not end at the triangle array$",
+        ),
+        (
+            _corrupt(data, 4, len(data) + 4) + bytes(4),
+            "^HITS triangle array is not whole 56-byte records$",
+        ),
     ]
 
 
-@pytest.mark.parametrize("data", _malformed())
-def test_hits_rejects(data):
-    with pytest.raises(FormatError):
+@pytest.mark.parametrize(("data", "match"), _malformed())
+def test_hits_rejects(data, match):
+    with pytest.raises(FormatError, match=match):
         Hits.from_bytes(data)
 
 
 def test_hits_unbuildable():
     hits = build_hits(_floor())
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="5 cell lists for a 3x2 grid"):
         replace(hits, cells=hits.cells[1:]).to_bytes()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^a cell list names a triangle the chunk does not have$"):
         replace(hits, cells=[[5], *hits.cells[1:]]).to_bytes()
 
 
@@ -198,8 +226,24 @@ def test_tri():
     slanted = Tri.from_verts((0.1, 0.2, 0.3), (1.1, 0.2, 0.3), (0.1, 1.2, 0.3))
     assert slanted.first_vertex == struct.unpack("<3f", struct.pack("<3f", 0.1, 0.2, 0.3))
     assert _floor()[-1].vertical()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="degenerate triangle"):
         Tri.from_verts((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (2.0, 2.0, 2.0))
+
+
+def test_tri_plane():
+    # edges (1, 2, 3) and (4, 5, 7) cross to (-1, 5, -3), through a point off the origin
+    tri = Tri.from_verts((1.0, 1.0, 1.0), (2.0, 3.0, 4.0), (5.0, 6.0, 8.0))
+    length = 35**0.5
+    assert tri.normal == pytest.approx((-1 / length, 5 / length, -3 / length))
+    assert tri.plane_offset == pytest.approx(-1 / length)
+
+
+def test_tri_vertical_off_origin():
+    # one line in xz, away from the origin; the same corners shifted in one axis are a face
+    flat = Tri.from_verts((1.0, 0.0, 1.0), (2.0, 5.0, 2.0), (3.0, 0.0, 3.0))
+    assert flat.vertical()
+    assert not Tri.from_verts((1.0, 0.0, 1.0), (2.0, 5.0, 2.0), (3.0, 0.0, 4.0)).vertical()
+    assert not Tri.from_verts((1.0, 0.0, 1.0), (2.0, 5.0, 3.0), (3.0, 0.0, 3.0)).vertical()
 
 
 def test_tri_flags():
@@ -226,6 +270,7 @@ def test_verify():
     assert check(drift=0.019, at=(0.5, 0.5, 0.5)).ok == 1  # small coordinates count as 1
     assert check(drift=0.021, at=(0.5, 0.5, 0.5)).ok == 0
     assert check(drift=-0.19).ok == 1 and check(drift=-0.21).ok == 0
+    assert check(drift=0.25, at=(12.5, 12.5, 12.5)).ok == 0  # exactly 2%: not within
 
 
 def test_grid_check():
@@ -236,6 +281,29 @@ def test_grid_check():
     hits.cells[0].append(3)
     check = hits.grid_check()
     assert (check.missing, check.missing_vertical, check.extra, check.unlisted) == (2, 2, 1, 1)
+
+
+def test_grid_check_origin():
+    tris = _floor()
+    hits = build_hits(tris, grid=(2, 2), origin=(600, 0))
+    assert hits.origin == (600, 0)
+    assert hits.grid_check() == (sum(map(len, hits.cells)), 0, 0, 0, 0)
+
+
+def test_build_hits_options():
+    tris = _floor()
+    assert build_hits(tris, origin=(600, 0)).grid == (2, 2)
+    assert sum(map(len, build_hits(tris, pad=300.0).cells)) > sum(map(len, build_hits(tris).cells))
+    # a triangle ending 1 short of a cell border stays in its own cell unless the cells widen
+    near = Tri.from_verts((499.0, 0.0, 10.0), (500.0, 0.0, 10.0), (499.0, 0.0, 20.0))
+    assert cell_map([near], (4, 4), (501, 501))[4] == set()
+    assert build_hits([near], grid=(4, 4)).cells[4:8] == [[], [], [], []]
+
+
+def test_grid_check_cell_count():
+    hits = build_hits(_floor())
+    with pytest.raises(ValueError):
+        replace(hits, cells=hits.cells[1:]).grid_check()
 
 
 def test_cells_for_tri():
@@ -266,12 +334,26 @@ def test_fit_grid():
     assert fit_grid(tris) == (3, 2)
     assert fit_grid(tris, cell=(100, 100), cap=10) == (10, 10)
     assert fit_grid(tris, origin=(600, 0)) == (2, 2)
+    assert fit_grid(tris, origin=(0, 300)) == (3, 2)
+    assert fit_grid(tris, cell=(100, 400), cap=100) == (15, 3)  # each axis has its own cell
+    far = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 0.0, 200000.0), (200000.0, 0.0, 0.0))
+    assert fit_grid([far]) == (256, 256)  # the default cap
 
 
 def test_collision_sniff():
     data = Collision([build_hits(_floor())]).to_bytes()
     assert Collision.sniff(data) and Collision.from_bytes(data).to_bytes() == data
     assert not Collision.sniff(Pac([b"HITX"]).to_bytes()) and not Collision.sniff(b"")
+
+
+@pytest.mark.parametrize(
+    ("count", "data_size", "sniffs"),
+    [(0, 16, False), (1, 12, True), (256, 16, True), (257, 16, False)],
+)
+def test_collision_sniff_table(count, data_size, sniffs):
+    # a count, the offset of the chunk, then the chunk magic where the offset points
+    data = struct.pack("<2I", count, 8) + b"HITS" + bytes(data_size - 12)
+    assert Collision.sniff(data) == sniffs
 
 
 def test_round_trip_mhfu(mhfu_data: Path):
@@ -350,6 +432,28 @@ def test_cells_match_oracle(tri, cell, origin, pad):
     assert sorted(cells_for_tri(tri, grid, cell, origin, pad)) == _overlaps(
         tri, grid, cell, origin, pad
     )
+
+
+# (corners, origin): each one has a cell the triangle's edges alone do not rule out, outside
+# its bounding box; the grid is 6 x 5 cells of 100
+_SKEW = [
+    (((160.5, 57.5), (380.5, 240.5), (252.5, 194.5)), (0, 0)),
+    (((221.5, 208.5), (286.5, 93.5), (398.5, 81.5)), (0, 0)),
+    (((73.5, 71.5), (455.5, 64.5), (135.5, 0.5)), (0, 0)),
+    (((5.5, 107.5), (220.5, 491.5), (169.5, 446.5)), (0, 0)),
+    (((209.5, 93.5), (201.5, 494.5), (392.5, 152.5)), (0, 0)),
+    (((-83.5, 292.5), (-59.5, 286.5), (-11.5, 92.5)), (0, 0)),  # left of the grid
+    (((316.5, -72.5), (254.5, -11.5), (272.5, -44.5)), (0, 0)),  # above it
+    (((450.5, 10.5), (550.5, 10.5), (450.5, 90.5)), (200, 0)),  # the origin differs per axis
+    (((0.0, 0.0), (100.0, 0.0), (0.0, 100.0)), (0, 0)),  # corners on the borders of cells
+]
+
+
+@pytest.mark.parametrize(("corners", "origin"), _SKEW)
+def test_cells_beyond_the_box(corners, origin):
+    tri = Tri.from_verts(*((x, 0.0, z) for x, z in corners))
+    grid, cell = (6, 5), (100, 100)
+    assert sorted(cells_for_tri(tri, grid, cell, origin)) == _overlaps(tri, grid, cell, origin, 0.0)
 
 
 def test_stage_sniff_table():

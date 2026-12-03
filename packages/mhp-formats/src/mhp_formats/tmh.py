@@ -350,13 +350,16 @@ def _median_cut(weighted: list[tuple[Rgba, int]], colour_count: int) -> list[Rgb
         return sorted(colour for colour, _ in weighted)
     boxes = [weighted]
     while len(boxes) < colour_count:
-        spreads = [_spread(box) if len(box) > 1 else (-1, 0) for box in boxes]
+        # equivalent mutants: a one-colour box never wins, its spread is not compared
+        spreads = [_spread(box) if len(box) > 1 else (-1, 0) for box in boxes]  # pragma: no mutate
         widest = max(range(len(boxes)), key=lambda index: spreads[index][0])
-        if spreads[widest][0] < 0:
-            break
+        # equivalent mutants: unreachable, there are more colours than boxes
+        if spreads[widest][0] < 0:  # pragma: no mutate
+            break  # pragma: no mutate
         channel = spreads[widest][1]
         box = sorted(boxes.pop(widest), key=lambda entry: entry[0][channel])
-        total, acc, cut = sum(count for _, count in box), 0, 1
+        # equivalent mutants: the loop always cuts
+        total, acc, cut = sum(count for _, count in box), 0, 1  # pragma: no mutate
         for index, (_, count) in enumerate(box):
             acc += count
             if acc * 2 >= total:
@@ -436,7 +439,8 @@ def _pack_indices(mode: int, indices: list[int]) -> bytes:
 
 def _lookup(indices: bytes | array[int], palette: bytes) -> bytes:
     """Palette indices -> RGBA8, `palette` being RGBA8 too."""
-    if indices and max(indices) >= len(palette) // 4:
+    # equivalent mutants: whole RGBA8 pixels
+    if indices and max(indices) >= len(palette) // 4:  # pragma: no mutate
         raise FormatError(f"a pixel indexes colour {max(indices)} of {len(palette) // 4}")
     if isinstance(indices, bytes):
         out = bytearray(4 * len(indices))

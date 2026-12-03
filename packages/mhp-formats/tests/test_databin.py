@@ -44,6 +44,17 @@ def test_toc_grows():
     assert DataBin.from_bytes(data).to_bytes() == data
 
 
+@pytest.mark.parametrize(("files", "fill"), [(301, b""), (300, b"\x01\0\0\0")])
+def test_toc_fills_its_block(files, fill):
+    # the size records run to the table's last word, or to one short of it
+    sizes = {file_id: 1 for file_id in range(105)}
+    data = DataBin([b"x"] * files, sizes, toc_fill=fill).to_bytes()
+    assert struct.unpack("<I", data[:4]) == (1,) and data[BLOCK : BLOCK + 1] == b"x"
+    back = DataBin.from_bytes(data)
+    assert back.sizes == sizes and back.toc_fill == fill
+    assert back.to_bytes() == data
+
+
 def test_replace():
     data_bin = DataBin([b"a" * BLOCK, b"b" * 5, b"c" * BLOCK], {1: 5})
     data_bin.replace(1, b"B" * (BLOCK + 1))
@@ -57,9 +68,10 @@ def test_replace():
 @pytest.mark.parametrize(
     ("data_bin", "match"),
     [
-        (DataBin([b"a", b""]), "empty file"),
+        (DataBin([b"a", b""]), "^DATA.BIN cannot end on an empty file: its table would lose it$"),
         (DataBin([b"a"], {0: BLOCK + 1}), "last block"),
         (DataBin([b"a" * 3000], {0: 100}), "last block"),
+        (DataBin([b"a" * 3000], {0: BLOCK}), "last block"),  # the first block's end
         (DataBin([b"a"], {1: 1}), "does not exist"),
     ],
 )
@@ -68,7 +80,9 @@ def test_rejects_write(data_bin, match):
         data_bin.to_bytes()
 
 
-@pytest.mark.parametrize(("words", "sizes"), [([0, 5000], {}), ([1, 5, 0, 5], {1: 5})])
+@pytest.mark.parametrize(
+    ("words", "sizes"), [([0, 5000], {}), ([1, 5, 0, 5], {1: 5}), ([0, 1, 0, 1], {0: 1})]
+)
 def test_records_end(words, sizes):
     # the size records have no count: they stop at one that does not fit, the rest is fill
     data = _raw([1, 2, 3, *words], 1) + b"f" * 2 * BLOCK
@@ -92,7 +106,9 @@ def test_records_end(words, sizes):
 )
 def test_rejects(data):
     assert not DataBin.sniff(data)
-    with pytest.raises(FormatError):
+    with pytest.raises(
+        FormatError, match="^not a decrypted DATA.BIN: its table does not describe the file$"
+    ):
         DataBin.from_bytes(data)
 
 
@@ -116,9 +132,11 @@ def test_cipher(game, plain, secret):
 
 def test_cipher_rejects():
     for data in (b"", bytes(BLOCK + 4), bytes(BLOCK)):
-        with pytest.raises(FormatError):
+        with pytest.raises(
+            FormatError, match="^not a DATA.BIN: its table does not describe the file$"
+        ):
             encrypt(data, Game.MHFU)
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="not a DATA.BIN"):
         decrypt(encrypt(_raw([1], 1), Game.MHFU)[:BLOCK] + bytes(BLOCK), Game.MHFU)
 
 
