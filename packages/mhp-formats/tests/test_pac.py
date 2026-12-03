@@ -46,7 +46,25 @@ def test_walk_leaf():
 @pytest.mark.parametrize("data", [b"", b"\xff" * 16])
 def test_rejects(data):
     assert not Pac.sniff(data)
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^not a PAC: the table does not describe the file$"):
+        Pac.from_bytes(data)
+
+
+def test_rejects_past_an_empty_entry():
+    # an empty entry does not end the check: the one after it runs past the data
+    data = struct.pack("<5I", 2, 0, 0, 100, 50)
+    assert not Pac.sniff(data)
+    with pytest.raises(FormatError, match="^not a PAC: the table does not describe the file$"):
+        Pac.from_bytes(data + bytes(20))
+
+
+def test_rejects_alignment():
+    # entries start 3 and 4 bytes past where any of the games' alignments puts them
+    data = struct.pack("<5I", 2, 23, 3, 30, 2) + bytes(3) + b"abc" + bytes(4) + b"de"
+    assert Pac.sniff(data)
+    with pytest.raises(
+        FormatError, match="^PAC entries are not laid out at any alignment the games use$"
+    ):
         Pac.from_bytes(data)
 
 

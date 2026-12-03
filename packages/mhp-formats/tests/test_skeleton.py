@@ -87,33 +87,42 @@ def _poke(fmt, offset, *values):
 )
 def test_not_a_skeleton(data):
     assert not Skeleton.sniff(data)
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^not a skeleton$"):
         Skeleton.from_bytes(data)
 
 
 @pytest.mark.parametrize(
-    "data",
+    ("data", "match"),
     [
-        _poke("<I", 0x1C, 0x20000001),  # bone tag
-        _poke("<I", 0x1C + 4, 2),  # bone count word
-        _poke("<I", 0x1C + 0xC, 1),  # index
-        _poke("<I", 0x1C + 8, 0x100),  # a section size neither game uses
-        _poke("<f", 0x1C + 0x28, 0.0),  # w
-        _poke("<B", 0x1C + 0x60, 1),  # MHFU's section does not end in zeros
-        _poke("<I", 20, 0x16),  # parameter section size
-        _poke("<I", 8, 0x1C + 3 * 0x10C),  # header size short of the bones
-        _poke("<I", 4, 9),  # more bones than the file holds
-        bytes(_data()[:0x100]),  # truncated
+        (_poke("<I", 0x1C, 0x20000001), "^bone 0: tag 0x20000001, index 0, size 0x10c$"),
+        (_poke("<I", 0x1C + 4, 2), "^skeleton: .*count"),
+        (_poke("<I", 0x1C + 0xC, 1), "^bone 0: tag 0x40000001, index 1, size 0x10c$"),
+        (_poke("<I", 0x1C + 8, 0x100), "^bone 0: a 0x100-byte section$"),  # a size no game uses
+        (_poke("<I", 0x1C + 8, 0x20), "^bone 0: tag .* size 0x20$"),  # under the record
+        (_poke("<I", 0x1C + 8, 0x54), "^bone 0: a 0x54-byte section$"),  # just the record
+        (_poke("<f", 0x1C + 0x28, 0.0), "^bone 0: w is not 1$"),
+        (_poke("<B", 0x1C + 0x60, 1), "^bone 0: a 0x10c-byte section$"),  # MHFU's has no name
+        (_poke("<I", 20, 0x16), "^parameter section of 0x16 bytes$"),
+        (_poke("<I", 20, 8), "^parameter section of 0x8 bytes$"),
+        (_poke("<I", 8, 0x1C + 3 * 0x10C), "^bones end at 0x44c, the header says 0x340$"),
+        (_poke("<I", 4, 9), "^skeleton: .*tag"),  # more bones than the file holds
+        (bytes(_data()[:0x100]), "^not a skeleton$"),  # truncated
     ],
 )
-def test_rejects(data):
-    with pytest.raises(FormatError):
+def test_rejects(data, match):
+    with pytest.raises(FormatError, match=match):
         Skeleton.from_bytes(data)
 
 
-@pytest.mark.parametrize("bone", [Bone(name=b"short"), Bone(kind=0x10000)])
-def test_unwritable(bone):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("bone", "match"),
+    [
+        (Bone(name=b"short"), "^bone 0: the name field is 8 bytes$"),
+        (Bone(kind=0x10000), "^bone 0: kind 0x10000 does not fit 16 bits$"),
+    ],
+)
+def test_unwritable(bone, match):
+    with pytest.raises(ValueError, match=match):
         Skeleton([bone]).to_bytes()
 
 
