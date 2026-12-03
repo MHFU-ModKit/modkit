@@ -7,28 +7,27 @@
     raise SystemExit(summary.exit_code)
 
 A file lists the suites it is in (`smoke`); `full` is every file, the smoke ones three times, a
-lockstep one twice with equal metrics. Each lane runs one scenario at a time, the files of one
-start together so its cold boot happens once per lane, and an `invalid` run is retried once from
-a cold boot. The suite holds the heavy lock (`HEAVY_LOCK`) and every lane's lock while it runs.
+lockstep one twice with equal sample series. Each lane runs one scenario at a time, the files of
+one start together so its cold boot happens once per lane, and an `invalid` run is retried once
+from a cold boot. The suite holds the heavy lock (`HEAVY_LOCK`) and every lane's lock while it
+runs. Lane `None` is the docker emulator, never the local one.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import fcntl
-import json
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 from mhfu import codec
 from mhfu.scenario import Result, Scenario, load
-from ppsspp_debug import Lane
+from ppsspp_debug import Lane, hold_lock
 
 from mhfu_live.scenario import run
 from mhfu_live.session import Launcher
@@ -41,7 +40,6 @@ __all__ = [
     "Outcome",
     "SuiteBusy",
     "Summary",
-    "heavy_lock",
     "lane_stick",
     "members",
     "plan",
@@ -55,7 +53,7 @@ FULL_REPEAT: Final = 3
 HEAVY_LOCK: Final = Path("~/.cache/modkit/heavy.lock")
 """The file every heavy job (pytest, mutmut, a PRX build, a suite) holds `flock` on."""
 RUN_FILE = Callable[..., Result]
-CACHE_KEY = Callable[[Scenario, Path], str]
+CACHE_KEY = Callable[..., str]
 
 
 class SuiteBusy(RuntimeError):
@@ -70,7 +68,7 @@ class Job:
     scenario: Scenario
     repeat: int = 1
     again: bool = False
-    """A lockstep file in `full`: run twice, the metrics of both must be equal."""
+    """A lockstep file in `full`: run twice, the sample series of both must be equal."""
     key: str = ""
 
     @property
@@ -122,28 +120,12 @@ class Summary:
 
     def dumps(self) -> str:
         """The `summary.json` text."""
-        return json.dumps(codec.encode(self, defaults=True), indent=2) + "\n"
+        return codec.to_json(self)
 
 
-@contextmanager
-def heavy_lock(path: Path = HEAVY_LOCK) -> Iterator[None]:
-    """Hold the heavy lock for the block; SuiteBusy while another heavy job has it."""
-    lock = path.expanduser()
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("w") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise SuiteBusy(f"another heavy job holds {lock}") from error
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def lane_stick(lane: int | None) -> Path:
-    """The memory stick lane `lane` runs on; `None` is the launcher's own (docker)."""
-    return dataclasses.replace(Launcher.from_env(), lane=lane).stick()
+def lane_stick(launcher: Launcher, lane: int | None) -> Path:
+    """The memory stick lane `lane` of `launcher` runs on; `None` is the launcher's own (docker)."""
+    return dataclasses.replace(launcher, lane=lane).stick()
 
 
 def lock_lane(lane: int) -> AbstractContextManager[None]:
@@ -175,15 +157,16 @@ def plan(
     chosen: Sequence[tuple[Path, Scenario]],
     stick: Path,
     cache_key: CACHE_KEY = run.cache_key,
+    launcher: Launcher | None = None,
 ) -> list[Job]:
-    """The jobs of `chosen`, each with its cache key, in key order (then by name)."""
+    """The jobs of `chosen`, each with its cache key on `launcher`, in key order (then by name)."""
     jobs = [
         Job(
             path,
             scenario,
             repeat=FULL_REPEAT if suite == "full" and "smoke" in scenario.suites else 1,
             again=suite == "full" and scenario.run.lockstep,
-            key=cache_key(scenario, stick),
+            key=cache_key(scenario, stick, launcher=launcher),
         )
         for path, scenario in chosen
     ]
@@ -214,26 +197,27 @@ def _why(result: Result) -> str:
     return "; ".join(reasons[:3])
 
 
-def _differs(first: Result, second: Result) -> list[str]:
-    """The metrics and counts that two runs of a lockstep file report differently."""
-    keys = set(first.metrics) | set(second.metrics)
-    named = [("metric", key, first.metrics, second.metrics) for key in sorted(keys)]
-    named += [
-        ("count", key, first.counts, second.counts)
-        for key in sorted(set(first.counts) | set(second.counts))
-    ]
-    return [f"{kind} {key}" for kind, key, one, two in named if one.get(key) != two.get(key)]
+def _hold(held: ExitStack, lock: AbstractContextManager[None], busy: str) -> None:
+    try:
+        held.enter_context(lock)
+    except BlockingIOError as error:
+        raise SuiteBusy(busy) from error
 
 
 class _Runner:
     """Runs the jobs of one lane, carrying out the suite's rules about retries and repeats."""
 
-    def __init__(self, run_file: RUN_FILE, out: Path, lane: int | None) -> None:
-        self.run_file, self.out, self.lane = run_file, out, lane
+    def __init__(self, run_file: RUN_FILE, out: Path, lane: int | None, launcher: Launcher) -> None:
+        self.run_file, self.out, self.lane, self.launcher = run_file, out, lane, launcher
 
     def _once(self, job: Job, folder: str, *, cold: bool) -> Result:
         return self.run_file(
-            job.path, lane=self.lane, out=self.out / folder, cold=cold, repeat=job.repeat
+            job.path,
+            lane=self.lane,
+            out=self.out / folder,
+            cold=cold,
+            repeat=job.repeat,
+            launcher=self.launcher,
         )
 
     def _attempt(self, job: Job, folder: str) -> tuple[Result, int]:
@@ -253,8 +237,8 @@ class _Runner:
                 again, more = self._attempt(job, f"{name}.again")
                 attempts += more
                 verdict, note = again.verdict, _why(again)
-                if verdict == "pass" and (found := _differs(result, again)):
-                    verdict, note = "fail", f"lockstep runs differ: {', '.join(found[:3])}"
+                if verdict == "pass" and again.series_sha256 != result.series_sha256:
+                    verdict, note = "fail", "lockstep runs differ: sample series"
         except Exception as error:  # noqa: BLE001 - one broken scenario must not stop the suite
             verdict, note = "error", f"{type(error).__name__}: {error}"
         return Outcome(name, self.lane, verdict, attempts, time.monotonic() - started, note)
@@ -270,32 +254,34 @@ def run_suite(
     lanes: Sequence[int | None],
     out: Path,
     only: str | None = None,
+    launcher: Launcher | None = None,
     run_file: RUN_FILE = run.run_file,
     cache_key: CACHE_KEY = run.cache_key,
-    stick_of: Callable[[int | None], Path] = lane_stick,
+    stick_of: Callable[[Launcher, int | None], Path] = lane_stick,
     lock_of: Callable[[int], AbstractContextManager[None]] = lock_lane,
     heavy: Path = HEAVY_LOCK,
 ) -> Summary:
-    """Run `suite` over `lanes` (`[None]` for docker) and write `summary.json` into `out`.
+    """Run `suite` over `lanes` of `launcher` (default: from the environment; `[None]` for its
+    docker emulator) and write `summary.json` into `out`.
 
     Raises SuiteBusy when the heavy lock or a lane is held, before anything runs.
     """
+    base = launcher or Launcher.from_env()
     if not lanes:
         raise ValueError("a suite needs a lane (None for docker)")
+    if None in lanes and not base.docker:
+        raise ValueError("lane None is the docker emulator; a suite never runs the local PPSSPP")
     chosen = members(suite, directory, only)
     with ExitStack() as held:
-        held.enter_context(heavy_lock(heavy))
+        _hold(held, hold_lock(heavy.expanduser()), f"another heavy job holds {heavy}")
         for lane in lanes:
             if lane is not None:
-                try:
-                    held.enter_context(lock_of(lane))
-                except BlockingIOError as error:
-                    raise SuiteBusy(f"lane {lane} is in use") from error
-        jobs = plan(suite, chosen, stick_of(lanes[0]), cache_key)
+                _hold(held, lock_of(lane), f"lane {lane} is in use")
+        jobs = plan(suite, chosen, stick_of(base, lanes[0]), cache_key, base)
         by_lane = schedule(jobs, lanes)
         with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
             futures = [
-                pool.submit(_Runner(run_file, out, lane).jobs, lane_jobs)
+                pool.submit(_Runner(run_file, out, lane, base).jobs, lane_jobs)
                 for lane, lane_jobs in by_lane.items()
             ]
             outcomes = [outcome for future in futures for outcome in future.result()]

@@ -19,7 +19,8 @@ from mhfu.scenario.result import (
 )
 from mhfu.scenario.verdict import CheckResult, Evidence
 from mhfu_live.scenario import suite
-from ppsspp_debug import Lane
+from mhfu_live.session import Launcher
+from ppsspp_debug import Lane, hold_lock
 
 TEMPLATE = """
 schema = 1
@@ -79,7 +80,7 @@ class Fake:
             queue = self.script.get(name)
             return queue.pop(0) if queue else result()
 
-    def cache_key(self, scenario: Any, stick: Path) -> str:
+    def cache_key(self, scenario: Any, stick: Path, **kwargs: Any) -> str:
         return self.keys.get(scenario.name, "key")
 
     def names(self, lane: int | None) -> list[str]:
@@ -127,7 +128,7 @@ def run(
             out=out,
             run_file=fake.run_file,
             cache_key=fake.cache_key,
-            stick_of=lambda lane: tmp_path,
+            stick_of=lambda launcher, lane: tmp_path,
             lock_of=lambda lane: Lane(lane, root=lane_root).lock(),
             heavy=heavy,
             **extra,
@@ -280,9 +281,18 @@ class TestRun:
         self, folder: Path, fake: Fake, run: Callable[..., suite.Summary], lane_root: Path
     ) -> None:
         write(folder, "alpha")
-        summary = run(lanes=(None,))
+        summary = run(lanes=(None,), launcher=Launcher(docker=True))
         assert fake.names(None) == ["alpha"] and summary.outcomes[0].lane is None
+        assert fake.calls[0]["launcher"].docker
         assert not lane_root.exists()
+
+    def test_no_lane_without_docker_is_refused(
+        self, folder: Path, fake: Fake, run: Callable[..., suite.Summary]
+    ) -> None:
+        write(folder, "alpha")
+        with pytest.raises(ValueError, match="local PPSSPP"):
+            run(lanes=(None,), launcher=Launcher(docker=False))
+        assert fake.calls == []
 
     def test_no_lane_is_refused(self, folder: Path, run: Callable[..., suite.Summary]) -> None:
         write(folder, "alpha")
@@ -356,33 +366,23 @@ class TestVerdicts:
 
 
 class TestLockstep:
-    def test_a_lockstep_file_runs_twice_in_full_and_equal_metrics_pass(
+    def test_a_lockstep_file_runs_twice_in_full_and_equal_series_pass(
         self, folder: Path, fake: Fake, run: Callable[..., suite.Summary], out: Path
     ) -> None:
         write(folder, "alpha", smoke=False, lockstep=True)
-        fake.script["alpha"] = [result(metrics={"x": 1.5}), result(metrics={"x": 1.5})]
+        fake.script["alpha"] = [result(series_sha256="a"), result(series_sha256="a")]
         summary = run("full")
         assert [call["out"] for call in fake.calls] == [out / "alpha", out / "alpha.again"]
         assert (summary.exit_code, summary.outcomes[0].attempts) == (0, 2)
 
-    def test_different_metrics_fail(
+    def test_different_series_fail(
         self, folder: Path, fake: Fake, run: Callable[..., suite.Summary]
     ) -> None:
         write(folder, "alpha", smoke=False, lockstep=True)
-        fake.script["alpha"] = [
-            result(metrics={"x": 1.5, "y": 2.0}),
-            result(metrics={"x": 1.5, "y": 2.5}),
-        ]
+        fake.script["alpha"] = [result(series_sha256="a"), result(series_sha256="b")]
         summary = run("full")
         assert (summary.exit_code, summary.outcomes[0].verdict) == (1, "fail")
-        assert summary.outcomes[0].note == "lockstep runs differ: metric y"
-
-    def test_different_counts_fail(
-        self, folder: Path, fake: Fake, run: Callable[..., suite.Summary]
-    ) -> None:
-        write(folder, "alpha", smoke=False, lockstep=True)
-        fake.script["alpha"] = [result(counts={"log:a": 1}), result(counts={"log:a": 2})]
-        assert run("full").outcomes[0].note == "lockstep runs differ: count log:a"
+        assert summary.outcomes[0].note == "lockstep runs differ: sample series"
 
     def test_a_failed_first_run_is_not_run_again(
         self, folder: Path, fake: Fake, run: Callable[..., suite.Summary]
@@ -455,8 +455,8 @@ class TestLocks:
         busy: list[bool] = []
 
         def watch(path: Path, **kwargs: Any) -> Result:
-            with pytest.raises(suite.SuiteBusy):
-                with suite.heavy_lock(heavy):
+            with pytest.raises(BlockingIOError):
+                with hold_lock(heavy):
                     pass
             busy.append(True)
             return result()
@@ -483,4 +483,4 @@ class TestSummary:
 
 
 def test_a_lane_runs_on_its_own_stick() -> None:
-    assert suite.lane_stick(4) == Lane(4).stick
+    assert suite.lane_stick(Launcher(), 4) == Lane(4).stick
