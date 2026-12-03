@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from mhfu import addresses, hitzone
-from mhfu.codec import key_of, keyed
+from mhfu.codec import decode, key_of, keyed
 
 if TYPE_CHECKING:
     from .manifest import Manifest
@@ -1195,19 +1195,15 @@ _SINCE_V1 = frozenset({"conds", "effects", "signal"})
 
 
 def _legacy(raw: dict[str, Any], where: str) -> Rule:
-    fields = (
-        schema_field
-        for schema_field in dataclasses.fields(Rule)
-        if schema_field.name not in _SINCE_V1
+    """A schema 1 rule: `Rule` without the `_SINCE_V1` keys, whose `play` is required."""
+    since = {key_of(item) for item in dataclasses.fields(Rule) if item.name in _SINCE_V1}
+    problems = [f"{where}: unknown key {key!r}" for key in sorted(set(raw) & since)]
+    rule = decode(
+        Rule, {key: value for key, value in raw.items() if key not in since}, where, problems
     )
-    names = {key_of(schema_field): schema_field.name for schema_field in fields}
-    unknown = sorted(set(raw) - set(names))
-    need(not unknown, where, f"unknown key(s) {', '.join(unknown)}")
-    need("play" in raw, where, "play: missing")
-    kwargs = {names[key]: value for key, value in raw.items()}
-    if "dist" in kwargs:
-        kwargs["dist"] = tuple(kwargs["dist"])
-    return Rule(**kwargs)
+    if rule is None or problems:
+        raise ManifestError("; ".join(problems))
+    return rule
 
 
 def _chain(rule: Rule, where: str) -> list[tuple[str, dict[str, Any]]]:
