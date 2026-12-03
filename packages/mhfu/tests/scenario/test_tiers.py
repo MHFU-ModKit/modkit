@@ -65,4 +65,4 @@ def test_supported_steps_and_sources_pass(make):
 
 def test_the_example_names_why_not():
     reasons = sim_problems(load(EXAMPLE))
-    assert [reason.split(":")[0] for reason in reasons] == ["step[0].rig = 'aim'", "framework"]
+    assert [reason.split(":")[0] for reason in reasons] == ["framework"]

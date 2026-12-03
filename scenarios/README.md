@@ -2,11 +2,11 @@
 
 One TOML file per in-game experiment: what goes on the stick, how the run starts, what is set up,
 what is sampled and what must hold. A file holds numbers, names and expressions, never game data.
-The format is read and checked by `mhfu.scenario`; `example.toml` is a complete one.
+The format is read and checked by `mhfu.scenario`; `example.toml` is a short one.
 
 | File | Checks |
 |---|---|
-| [`example.toml`](example.toml) | a Tigrex notices a pinned hunter; the framework ticks at about 2 Hz |
+| [`example.toml`](example.toml) | a Giadrome notices a pinned hunter; the framework ticks at about 2 Hz |
 | `boot_core` | the PRX loads, every thread beats, `TICKS` at 2 Hz, the quest anchors fired |
 | `events_reach_lua` | area changes count `MAP_SECTION_ENTERED`; section and big-monster events reach Lua |
 | `em_vhook_rule` | `brains/em75.toml` deployed and a brain rule fires within 60 s |

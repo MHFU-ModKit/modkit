@@ -1,20 +1,28 @@
 schema = 1
 name = "example"
-doc = "A Tigrex notices the pinned hunter within 30 s and the framework ticks at about 2 Hz."
+doc = "A Giadrome notices the pinned hunter within 30 s and the framework ticks at about 2 Hz."
 suites = [
     "smoke",
 ]
 monster = [
-    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+    { label = "giadrome", species = "Giadrome", summon = { distance = 600.0 } },
 ]
 metric = [
     { name = "ticks", value = "framework.ticks" },
-    { name = "notice_after", first_true = "tigrex.engage > 0" },
+    { name = "notice_after", first_true = "giadrome.engage > 0" },
 ]
 expect = [
     { name = "ticks at 2 Hz", at_end = "108 <= metric.ticks.delta <= 132" },
-    { name = "notices the hunter", eventually = "tigrex.engage > 0", within = 30.0 },
-    { name = "close in", holds = "dist(player, tigrex) < 1500", for = 5.0 },
+    { name = "notices the hunter", eventually = "giadrome.engage > 0", within = 30.0 },
+    { name = "probe heartbeat logs", count = { log = "\\[probe_core\\] tick" }, min = 25 },
+]
+
+[build]
+mods = [
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
 ]
 
 [start]
@@ -34,11 +42,3 @@ position = [
 ]
 facing = 90.0
 weapon = "sheathed"
-
-[[step]]
-at = 10.0
-rig = "aim"
-args = [
-    44,
-    "tigrex",
-]
