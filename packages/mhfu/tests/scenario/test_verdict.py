@@ -16,8 +16,8 @@ from mhfu.scenario import (
     evaluate,
     run_verdict,
 )
-from mhfu.scenario.model import Expect
-from mhfu.scenario.verdict import changes
+from mhfu.scenario.model import Expect, Source
+from mhfu.scenario.verdict import changes, count_log
 
 EXPRESSION = "player.health > 1"
 
@@ -251,3 +251,8 @@ def test_holds_matches_a_plain_scan(flags, needed):
 
 def test_changes_counts_differences_from_the_one_before():
     assert (changes([]), changes([1]), changes([1, 1, 2, 2, 1])) == (0, 0, 2)
+
+
+def test_count_log_matches_the_regex():
+    source = Source(log=r"tick \d")
+    assert count_log(source, ["tick 1", "tock", "tick x", "a tick 2"]) == 2

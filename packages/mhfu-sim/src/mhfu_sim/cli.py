@@ -7,7 +7,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from mhfu.scenario import ScenarioError, dumps_result
+from mhfu.scenario import EXIT_CODES, ScenarioError, dumps_result
 from mhfu.structs import Screen
 
 from mhfu_sim.scenario import SimRefused, run_file
@@ -57,7 +57,7 @@ def _scenario(path: Path, root: Path | None, json_path: Path | None) -> int:
         return EXIT_REFUSED
     except (ScenarioError, OSError) as error:
         print(error, file=sys.stderr)
-        return 3
+        return EXIT_CODES["error"]
     print(f"{result.scenario.name}: {result.verdict}")
     for guard in result.guards:
         print(f"  guard {guard.guard}: {guard.reason}")
