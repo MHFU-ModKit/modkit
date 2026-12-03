@@ -22,8 +22,8 @@ from typing import Any, Literal
 
 import tomli_w
 
-from mhfu import addresses
-from mhfu.scenario import codec, expr, names
+from mhfu import addresses, codec
+from mhfu.scenario import expr, names
 
 __all__ = [
     "SCHEMA",

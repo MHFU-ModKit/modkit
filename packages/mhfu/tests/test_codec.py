@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from hypothesis import given
 from hypothesis import strategies as st
-from mhfu.scenario.codec import decode, encode
+from mhfu.codec import decode, encode
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,11 @@ class Outer:
     class_: str = field(default="", metadata={"key": "class"})
 
 
+@dataclass(frozen=True, kw_only=True)
+class Late(Inner):
+    need: int
+
+
 def read(data: object) -> tuple[Outer | None, list[str]]:
     problems: list[str] = []
     return decode(Outer, data, "x", problems), problems
@@ -41,6 +46,10 @@ def test_round_trip():
 def test_defaults_left_out():
     assert encode(Outer("n")) == {"name": "n"}
     assert encode(Outer("n"), defaults=True)["count"] == 1
+
+
+def test_keys_keep_declaration_order():
+    assert list(encode(Late(size=2.0, need=1))) == ["size", "need"]
 
 
 def test_int_reads_as_float():
@@ -76,7 +85,16 @@ def test_each_misfit_is_a_problem():
 
 
 def test_missing_required_key():
-    assert read({})[1] == ["x: missing key 'name'"]
+    assert read({})[1] == ["x.name: missing key"]
+
+
+def test_path_names_the_key():
+    assert read({"name": "n", "class": 3})[1] == ["x.class: expected str, got int 3"]
+    assert read({"name": "n", "class_": ""})[1] == ["x: unknown key 'class_'"]
+
+
+def test_bool_is_no_int():
+    assert read({"name": "n", "pick": True})[1] == ["x.pick: True fits none of int, 'max'"]
 
 
 def test_list_item_and_table_shape():

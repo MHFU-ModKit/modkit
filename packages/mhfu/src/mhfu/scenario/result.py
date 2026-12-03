@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from mhfu.scenario import codec
+from mhfu import codec
 from mhfu.scenario.verdict import EXIT_CODES, CheckResult, RunVerdict
 
 __all__ = [
