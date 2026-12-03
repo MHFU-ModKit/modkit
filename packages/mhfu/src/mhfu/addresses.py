@@ -12,7 +12,8 @@
 
 A struct's `size` may be "auto" and a field's `offset` "next": the file then says the layout the
 way C lays it out (each field aligned to its type, the size rounded to the largest alignment), and
-an array's `[n]` may name a `[const]`, so a table's capacity is one number.
+an array's `[n]` may name a `[const]`, or an `[enum]` for one entry per name, so a table's
+capacity is one number.
 
 The C header, the Lua table and the C data lua_host builds mhfu.addr from are generated from
 the same file:
@@ -218,6 +219,29 @@ def parse(data: dict[str, Any]) -> Table:
         elif _doc_ok(where, entry["doc"], problems):
             consts[name] = Const(value, name, "u32", entry["doc"])
 
+    enums: dict[str, Enum] = {}
+    for name, entry in data.get("enum", {}).items():
+        where = f"enum.{name}"
+        if not _NAME.match(name):
+            problems.append(f"{where}: names are UPPER_SNAKE_CASE")
+        if not isinstance(entry, dict) or set(entry) != {"names", "doc"}:
+            problems.append(f"{where}: expects exactly names and doc")
+            continue
+        names = entry["names"]
+        if (
+            not isinstance(names, list)
+            or not names
+            or not all(isinstance(name, str) and _LOWER.match(name) for name in names)
+            or len(set(names)) != len(names)
+        ):
+            problems.append(f"{where}: names are distinct lower_snake_case strings")
+            continue
+        if _doc_ok(where, entry["doc"], problems):
+            enums[name] = Enum(name, entry["doc"], tuple(names))
+
+    capacities = {name: int(const) for name, const in consts.items()}
+    capacities |= {name: len(enum.names) for name, enum in enums.items()}
+
     addresses: dict[str, Address] = {}
     by_value: dict[int, str] = {}
     for name, entry in data.get("address", {}).items():
@@ -229,7 +253,7 @@ def parse(data: dict[str, Any]) -> Table:
             elif value in by_value:
                 problems.append(f"{where}: 0x{value:08X} is already {by_value[value]}")
             by_value.setdefault(value, name)
-            type_ = _counted(where, entry["type"], consts, problems)
+            type_ = _counted(where, entry["type"], capacities, problems)
             addresses[name] = Address(value, name, type_, entry["doc"])
 
     raw: dict[str, dict[str, Any]] = {}
@@ -254,7 +278,7 @@ def parse(data: dict[str, Any]) -> Table:
         for fname, fentry in entry.get("fields", {}).items():
             fwhere = f"{where}.{fname}"
             if _entry_ok(fwhere, fname, fentry, "offset", problems, NEXT):
-                type_ = _counted(fwhere, fentry["type"], consts, problems)
+                type_ = _counted(fwhere, fentry["type"], capacities, problems)
                 raw_fields[name][fname] = {**fentry, "type": type_}
 
     layout = _Layout(raw, raw_fields, problems)
@@ -291,26 +315,6 @@ def parse(data: dict[str, Any]) -> Table:
         match = _TYPE.match(named.type)
         if match and match[1] not in _BASE_TYPES and match[1] not in structs:
             problems.append(f"{where}: unknown type {named.type!r}")
-
-    enums: dict[str, Enum] = {}
-    for name, entry in data.get("enum", {}).items():
-        where = f"enum.{name}"
-        if not _NAME.match(name):
-            problems.append(f"{where}: names are UPPER_SNAKE_CASE")
-        if not isinstance(entry, dict) or set(entry) != {"names", "doc"}:
-            problems.append(f"{where}: expects exactly names and doc")
-            continue
-        names = entry["names"]
-        if (
-            not isinstance(names, list)
-            or not names
-            or not all(isinstance(name, str) and _LOWER.match(name) for name in names)
-            or len(set(names)) != len(names)
-        ):
-            problems.append(f"{where}: names are distinct lower_snake_case strings")
-            continue
-        if _doc_ok(where, entry["doc"], problems):
-            enums[name] = Enum(name, entry["doc"], tuple(names))
 
     sets: dict[str, AddressSet] = {}
     for name, entry in data.get("set", {}).items():
@@ -412,15 +416,15 @@ def _entry_ok(
     return _doc_ok(where, entry["doc"], problems)
 
 
-def _counted(where: str, type_: str, consts: dict[str, Const], problems: list[str]) -> str:
-    """`type_` with a const's name in its `[n]` replaced by the number."""
+def _counted(where: str, type_: str, capacities: dict[str, int], problems: list[str]) -> str:
+    """`type_` with a const's or an enum's name in its `[n]` replaced by its number."""
     match = _TYPE.match(type_)
     if not match or not match[2] or match[2].isdigit():
         return type_
-    if not consts.get(match[2]):
-        problems.append(f"{where}: [{match[2]}] is not a const above zero")
+    if not capacities.get(match[2]):
+        problems.append(f"{where}: [{match[2]}] is not a const above zero or an enum")
         return type_
-    return f"{match[1]}[{int(consts[match[2]])}]"
+    return f"{match[1]}[{capacities[match[2]]}]"
 
 
 class _Layout:

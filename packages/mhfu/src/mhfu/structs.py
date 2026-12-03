@@ -13,7 +13,7 @@ from .addresses import Struct
 from .entries import input_action
 from .files import em_label
 from .memory import Memory
-from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u16, u16s, u32, vec3
+from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u16, u16s, u32, u32s, vec3
 
 __all__ = [
     "AreaChange",
@@ -21,6 +21,7 @@ __all__ = [
     "ClipBlock",
     "DRAW_GATE",
     "Entity",
+    "FrameworkStatus",
     "Game",
     "Hunter",
     "Player",
@@ -341,6 +342,39 @@ class NpcMenu(View):
     partner = ptr(addresses.NPC_MENU.PARTNER)
     cursor = u8(addresses.NPC_MENU.CURSOR)
     row_count = u8(addresses.NPC_MENU.ROW_COUNT)
+
+
+class FrameworkStatus(View):
+    """The framework's status block, FW_STATUS: found by its canary, it moves with the build."""
+
+    struct = addresses.FW_STATUS
+
+    canary = u32(addresses.FW_STATUS.CANARY)
+    layout = u32(addresses.FW_STATUS.LAYOUT)
+    ticks = u32(addresses.FW_STATUS.TICKS)
+    tick_skips = u32(addresses.FW_STATUS.TICK_SKIPS)
+    tick_errors = u32(addresses.FW_STATUS.TICK_ERRORS)
+    reloads = u32(addresses.FW_STATUS.RELOADS)
+    reload_fails = u32(addresses.FW_STATUS.RELOAD_FAILS)
+    hooks_ok = u32(addresses.FW_STATUS.HOOKS_OK)
+    hooks_failed = u32(addresses.FW_STATUS.HOOKS_FAILED)
+    beat_counts = u32s(addresses.FW_STATUS.BEATS)
+    event_counts = u32s(addresses.FW_STATUS.EVENTS)
+
+    @property
+    def current(self) -> bool:
+        """The canary is there and a build of this layout wrote the block."""
+        return (self.canary, self.layout) == (addresses.FW_CANARY, addresses.FW_LAYOUT)
+
+    @property
+    def beats(self) -> dict[str, int]:
+        """Passes per thread, keyed by FW_THREAD name."""
+        return dict(zip(addresses.FW_THREAD.names, self.beat_counts, strict=True))
+
+    @property
+    def events(self) -> dict[str, int]:
+        """Fires per event, keyed by FW_EVENT name."""
+        return dict(zip(addresses.FW_EVENT.names, self.event_counts, strict=True))
 
 
 class Game(View):

@@ -6,7 +6,7 @@ import pytest
 from mhfu import addresses
 from mhfu.files import em_label
 from mhfu.memory import Image
-from mhfu.structs import Entity, Game
+from mhfu.structs import Entity, FrameworkStatus, Game
 
 MONSTER = addresses.RAM.start + 0x90_0000  # a heap address inside the `ram` fixture
 
@@ -19,6 +19,20 @@ def test_entity(ram):
     entity.rotation = tuple(rotation)
     assert (entity.health, entity.position, entity.species) == (900, (1.0, 2.0, 3.0), 0x4B)
     assert math.degrees(entity.facing) == pytest.approx(45)
+
+
+def test_framework_status(ram):
+    status = FrameworkStatus(ram, MONSTER)
+    status.canary = addresses.FW_CANARY
+    assert not status.current  # another layout
+    status.layout = addresses.FW_LAYOUT
+    event = addresses.FW_EVENT.number("map_section_entered") - 1
+    thread = addresses.FW_THREAD.number("lua_exec") - 1
+    ram.write_u32(MONSTER + addresses.FW_STATUS.EVENTS + 4 * event, 3)
+    ram.write_u32(MONSTER + addresses.FW_STATUS.BEATS + 4 * thread, 7)
+    assert status.current
+    assert status.events["map_section_entered"] == sum(status.events.values()) == 3
+    assert status.beats["lua_exec"] == sum(status.beats.values()) == 7
 
 
 def test_slot_actions(ram):
