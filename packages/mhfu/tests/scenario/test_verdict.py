@@ -17,6 +17,7 @@ from mhfu.scenario import (
     run_verdict,
 )
 from mhfu.scenario.model import Expect
+from mhfu.scenario.verdict import changes
 
 EXPRESSION = "player.health > 1"
 
@@ -246,3 +247,7 @@ def test_holds_matches_a_plain_scan(flags, needed):
     )
     (result,) = evaluate(scenario, samples, {}, {})
     assert (result.verdict == "pass") == any(span >= needed for span in spans)
+
+
+def test_changes_counts_differences_from_the_one_before():
+    assert (changes([]), changes([1]), changes([1, 1, 2, 2, 1])) == (0, 0, 2)

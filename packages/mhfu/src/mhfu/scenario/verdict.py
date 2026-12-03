@@ -30,6 +30,7 @@ __all__ = [
     "GuardTrip",
     "Sample",
     "aggregate",
+    "changes",
     "compute_metrics",
     "evaluate",
     "run_verdict",
@@ -121,6 +122,11 @@ def _window(
     ]
 
 
+def changes(values: Sequence[Any]) -> int:
+    """How many values differ from the one before."""
+    return sum(old != new for old, new in zip(values, values[1:], strict=False))
+
+
 def _stats(values: list[Any]) -> dict[str, Any]:
     numbers = [value for value in values if isinstance(value, int | float)]
     numeric = len(numbers) == len(values) and bool(values)
@@ -131,7 +137,7 @@ def _stats(values: list[Any]) -> dict[str, Any]:
         "min": min(numbers) if numeric else None,
         "max": max(numbers) if numeric else None,
         "mean": sum(numbers) / len(numbers) if numeric else None,
-        "changes": sum(old != new for old, new in zip(values, values[1:], strict=False)),
+        "changes": changes(values),
         "n": len(values),
     }
 
