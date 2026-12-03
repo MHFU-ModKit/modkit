@@ -27,6 +27,7 @@ __all__ = [
     "isolated_state_home",
     "ppsspp",
     "scene",
+    "section_file",
     "small_game",
     "stage_file",
     "synth",
@@ -46,6 +47,12 @@ def game(tmp_path: Path) -> Extracted:
     return testing.write_extraction(
         tmp_path, {testing.SECTION_STAGE: section, testing.SECTION_OTHER_STAGE: section}
     )
+
+
+@pytest.fixture
+def section_file(game: Extracted) -> StageFile:
+    """The synthetic section, st139, as a file."""
+    return StageFile.read(game, testing.SECTION_STAGE)
 
 
 @pytest.fixture
