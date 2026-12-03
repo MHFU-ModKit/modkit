@@ -2,12 +2,11 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import dataclasses
 from collections.abc import Sequence
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from mhfu import hitbox, steering
+from mhfu import checkout, hitbox, steering
 from mhfu.files import em_overlay
 from mhfu_port import manifest, moves, p3hits, p3motion, sequence
 from mhfu_port.behaviour import Block, MoveNode
@@ -16,7 +15,7 @@ from mhfu_port.manifest import AttackWindow, Effect, Steer
 from mhfu_port.p3hits import Hit, Length, Note, Plan, Step, Turn
 from mhfu_port.testing import brain_text, manifest_head, table_text
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 Pair = tuple[int, int]
 TEXT = (
     manifest_head(model=5248, schema=2)

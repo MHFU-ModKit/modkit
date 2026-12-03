@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from pathlib import Path
 
 import pytest
+from mhfu import checkout
 from mhfu.files import monster_pac
 from mhfu_port import build, layout, manifest, mesh, motion, pose, verify
 from mhfu_port.cli import main
@@ -11,7 +11,7 @@ from mhp_formats import Channel, Clip, Keyframe, Pac, Track, fu
 from mhp_formats.anim import quantize
 from mhp_formats.skeleton import Bone, Skeleton
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 TIGREX = 75
 ROT_Z, LOC_Y = 0x020, 0x080
 FRAMES = 8

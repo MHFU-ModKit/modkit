@@ -173,15 +173,64 @@ def test_quantize_vertices():
         VertexType(position=FLOAT), [(1.0, 2.0, 3.0)], (2.0, 4.0, 1.0)
     )
     assert float_vertices.positions((2.0, 4.0, 1.0)) == [(1.0, 2.0, 3.0)]
-    for kwargs in ({}, {"uvs": [(0.0, 0.0)], "colors": [(0, 0, 0, 0)], "normals": [(0, 0, 1)]}):
-        with pytest.raises(ValueError):
-            quantize_vertices(STAGE, [(0.0, 0.0, 0.0)], **kwargs)  # type: ignore[arg-type]
-    with pytest.raises(ValueError):
-        quantize_vertices(STAGE, [(0.0, 0.0, 0.0)], uvs=[], colors=[(0, 0, 0, 0)])
-    with pytest.raises(ValueError):
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({}, "the vertex type needs textures"),
+        ({"uvs": [(0, 0)]}, "the vertex type needs colors"),
+        (
+            {"uvs": [(0, 0)], "colors": [(0, 0, 0, 0)], "normals": [(0, 0, 1)]},
+            "the vertex type lacks normals",
+        ),
+        (
+            {"uvs": [(0, 0)], "colors": [(0, 0, 0, 0)], "weights": [(1,)]},
+            "the vertex type lacks weights",
+        ),
+        ({"uvs": [], "colors": [(0, 0, 0, 0)]}, "0 textures for 1 vertices"),
+        ({"uvs": [(0, 0)], "colors": [(0, 0, 0, 0)] * 2}, "2 colors for 1 vertices"),
+    ],
+)
+def test_quantize_refuses(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        quantize_vertices(STAGE, [(0.0, 0.0, 0.0)], **kwargs)  # type: ignore[arg-type]
+
+
+def test_quantize_refuses_weights():
+    with pytest.raises(ValueError, match="every vertex takes 2 weights"):
         quantize_vertices(SKINNED, QUAD[:1], normals=[(0, 0, 1)], uvs=[(0, 0)], weights=[(1,)])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="only transformed vertices without morphing"):
         quantize_vertices(VertexType(position=BITS16, morph_count=2), QUAD)
+    with pytest.raises(ValueError, match="only transformed vertices without morphing"):
+        quantize_vertices(VertexType(position=BITS16, through=True), QUAD)
+
+
+def test_quantize_attributes():
+    vertices = quantize_vertices(
+        SKINNED,
+        [(1.0, -1.0, 0.5)],
+        (2.0, 2.0, 2.0),
+        normals=[(0, 0, 1.0)],
+        uvs=[(0.25, 1.0)],
+        weights=[(0.3, 0.7)],
+    )
+    assert vertices.position == [(16384, -16384, 8192)]  # over the scale
+    assert vertices.normal == [(0, 0, 127)]  # the unit, clamped to the signed byte
+    assert vertices.texture == [(8192, 32768)]  # not over the scale
+    assert vertices.weight == [(38, 90)]  # 38.4 and 89.6 keep the total of 128
+    other = quantize_vertices(
+        SKINNED, [(0, 0, 0)], normals=[(-1.0, 0.5, 2.0)], uvs=[(-1, 0.5)], weights=[(1 / 3, 2 / 3)]
+    )
+    assert other.normal == [(-128, 64, 127)] and other.texture == [(0, 16384)]
+    assert other.weight == [(43, 85)]
+    floats = quantize_vertices(
+        VertexType(position=BITS16, color=COLOR_5650, weight=FLOAT, weight_count=1),
+        [(0, 0, 0)],
+        colors=[(255, 255, 255, 255)],
+        weights=[(0.25,)],
+    )
+    assert floats.weight == [(0.25,)] and floats.color == [65535]
 
 
 def test_clear():

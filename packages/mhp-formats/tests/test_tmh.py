@@ -208,6 +208,32 @@ def test_decode_dxt1():
     assert cropped.decode() == b"".join(bytes(colour) for row in want[:3] for colour in row[:6])
 
 
+@pytest.mark.parametrize(
+    ("first_end", "second_end", "colours"),
+    [
+        (
+            0xABCD,
+            0x1234,
+            [(168, 120, 104, 255), (16, 68, 160, 255), (117, 102, 122, 255), (66, 85, 141, 255)],
+        ),
+        (
+            0x1234,
+            0xABCD,
+            [(16, 68, 160, 255), (168, 120, 104, 255), (92, 94, 132, 255), (0, 0, 0, 0)],
+        ),
+        (
+            0x1234,
+            0x1234,
+            [(16, 68, 160, 255), (16, 68, 160, 255), (16, 68, 160, 255), (0, 0, 0, 0)],
+        ),
+    ],
+)
+def test_dxt1_ends_and_blends(first_end, second_end, colours):
+    lines = bytes((0b11100100,) * 4)  # every row picks colours 0, 1, 2, 3
+    img = TmhImage(8, 4, 4, _dxt1_block(lines, first_end, second_end))
+    assert img.decode() == b"".join(bytes(colour) for colour in colours) * 4
+
+
 @pytest.mark.parametrize("mode", [9, 10])
 def test_dxt3_dxt5_not_decoded(mode):
     with pytest.raises(NotImplementedError):
@@ -319,3 +345,61 @@ def test_round_trip_mhfu(mhfu_data):
 def test_round_trip_mhp3rd(mhp3rd_data):
     banks, images = _check(mhp3rd_data)
     assert banks > 2000 and images > 9000
+
+
+def _pixels(*colours_and_counts):
+    return b"".join(bytes(colour) * count for colour, count in colours_and_counts)
+
+
+def test_cut_few_colours():
+    green_wide = [(200, 0, 0, 255), (10, 90, 0, 255)]
+    indices, palette = quantize(_pixels((green_wide[0], 1), (green_wide[1], 1)), 2)
+    assert palette == [(10, 90, 0, 255), (200, 0, 0, 255)] and indices == [1, 0]
+
+
+def test_cut_splits_at_half():
+    ramp = [((value, 0, 0, 255), 1) for value in (0, 10, 20, 30)] + [((40, 0, 0, 255), 100)]
+    indices, palette = quantize(_pixels(*ramp), 2)
+    assert palette == [(15, 0, 0, 255), (40, 0, 0, 255)]
+    assert indices == [0, 0, 0, 1] + [1] * 100  # 30 is nearer 40 than 15
+
+
+def test_cut_weighted_mean():
+    ramp = [
+        ((0, 0, 0, 255), 3),
+        ((100, 0, 0, 255), 1),
+        ((200, 0, 0, 255), 1),
+        ((250, 0, 0, 255), 1),
+    ]
+    _, palette = quantize(_pixels(*ramp), 2)
+    assert palette == [(0, 0, 0, 255), (183, 0, 0, 255)]
+
+
+@pytest.mark.parametrize("channel", [0, 1, 2, 3])
+def test_cut_widest_channel(channel):
+    low, high = [9, 9, 9, 9], [9, 9, 9, 9]
+    low[channel], high[channel] = 0, 200
+    near = [9, 9, 9, 9]
+    near[(channel + 1) % 4] = 20
+    _, palette = quantize(_pixels((low, 1), (high, 1), (near, 1)), 2)
+    merged = [9, 9, 9, 9]
+    merged[channel], merged[(channel + 1) % 4] = 4, 14  # (0 + 9) / 2 and (9 + 20) / 2, rounded
+    assert palette == [tuple(merged), tuple(high)]
+
+
+def test_cut_alpha():
+    pixels = _pixels(((1, 2, 3, 0), 1), ((1, 2, 3, 100), 1), ((1, 2, 3, 255), 1))
+    assert quantize(pixels, 2)[1] == [(1, 2, 3, 50), (1, 2, 3, 255)]
+
+
+def test_quantize_colour_limit():
+    with pytest.raises(ValueError, match="3 colours, the mode holds 2"):
+        quantize(bytes(4), 2, [(1, 1, 1, 1), (2, 2, 2, 2), (3, 3, 3, 3)])
+    with pytest.raises(ValueError, match="4-byte pixels"):
+        quantize(bytes(5), 2)
+
+
+def test_nearest_colour_all_channels():
+    palette = [(0, 0, 0, 0), (100, 100, 100, 255)]
+    indices, _ = quantize(_pixels(((0, 0, 0, 200), 1), ((90, 90, 90, 10), 1)), 2, palette)
+    assert indices == [1, 0]  # alpha counts: 200 is nearer 255, 10 nearer 0

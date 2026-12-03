@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mhfu import checkout
 from mhfu_port import manifest, moves, p3charge
 from mhfu_port.brain import charge, fatigue, own
 from mhfu_port.brain.splice import Spliced
@@ -18,7 +18,7 @@ from mhfu_port.testing import (
     table_text,
 )
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 
 DONOR = p3charge.Donor(
     ups={(1, 6): (10, 15, 15, 20), (1, 15): (25, 35, 40, 55), (1, 16): (40, 55, 65, 100)},

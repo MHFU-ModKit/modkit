@@ -6,11 +6,10 @@ and moves module that go with it. Needs both games' files."""
 import copy
 from collections import Counter
 from collections.abc import Sequence
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses, steering
+from mhfu import addresses, checkout, steering
 from mhfu_ai_script import brainfile, build, draw, edit, ir
 from mhfu_ai_script import vars as script_vars
 from mhfu_ai_script.budget import LIMIT
@@ -28,7 +27,7 @@ from mhp_formats import fu
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 
-PORT = Path(__file__).parents[3] / "ports" / "zinogre.toml"
+PORT = checkout.ports() / "zinogre.toml"
 OWN = addresses.OWN_MOVE_MAIN
 KEPT = {f"b{index}" for index in [*range(1, 7), *range(12, 22), 36]}
 """The hand-built rules that stay: the lunge's skids, the notice, the combat flag, the part breaks

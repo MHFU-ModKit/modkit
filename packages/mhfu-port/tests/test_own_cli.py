@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from pathlib import Path
 from types import SimpleNamespace
 
-from mhfu import steering
+from mhfu import checkout, steering
 from mhfu_port import layout, manifest, motion, moves, slots
 from mhfu_port.brain.splice import Spliced
 from mhfu_port.cli import main
@@ -11,7 +10,7 @@ from mhfu_port.cli.own import describe
 from mhfu_port.cli.splice import summary
 from mhfu_port.lua_modules import write
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 TEXT = """
 schema = 2
 [port]

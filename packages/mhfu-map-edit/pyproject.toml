@@ -25,6 +25,12 @@ strategies = ["hypothesis>=6.100"]
 [tool.coverage.report]
 fail_under = 83
 
+[tool.mutmut]
+source_paths = ["src/mhfu_map_edit"]
+pytest_add_cli_args_test_selection = ["tests"]
+# test support shipped in the wheel, not behaviour under test
+do_not_mutate = ["*/testing.py", "*/fixtures.py", "*/strategies.py"]
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"

@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import csv
 import io
-from pathlib import Path
 
 import pytest
+from mhfu import checkout
 from mhfu.em.moveset import Moveset
 from mhfu.files import monster_pac
 from mhfu_port import manifest, motion, slots
@@ -16,7 +16,7 @@ from mhp_formats import Channel, Clip, Keyframe, Pac, Track, fu, p3rd
 ROT_X = 0x008
 BRUTE_MOVESET = 5250
 TIGREX = 75
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 
 
 def clip(length, loop=0):

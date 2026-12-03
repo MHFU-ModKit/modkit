@@ -4,16 +4,15 @@
 
 import re
 import tomllib
-from pathlib import Path
 
 import mhfu_ai_script as script
 import pytest
+from mhfu import checkout
 from mhfu.files import EM_SPECIES
 from mhfu_ai_script import brainfile, build, edit, editset, ir, parse
 from mhfu_ai_script.brainfile import BrainFileError
 from mhfu_ai_script.editset import Anchor, EditSet, Insert, ListEdit
 
-REPO = Path(__file__).parents[3]
 SHA = "ab" * 20
 
 
@@ -114,7 +113,7 @@ def test_code_is_text():
 
 
 def test_the_repo_file_is_in_normal_form():
-    path = REPO / "brains" / "em75.toml"
+    path = checkout.path("brains") / "em75.toml"
     brain_file = brainfile.load(path)
     assert (brain_file.overlay, brain_file.label, brain_file.rows) == (75, "Tigrex", {})
     assert brain_file.pairs[(0, 2)] == "alert hub"
@@ -122,7 +121,7 @@ def test_the_repo_file_is_in_normal_form():
 
 
 def test_every_brain_file_in_the_repo_is_named_for_its_overlay():
-    for path in sorted((REPO / "brains").glob("em*.toml")):
+    for path in sorted((checkout.path("brains")).glob("em*.toml")):
         brain_file = brainfile.load(path)
         assert path.name == brainfile.filename(brain_file.overlay)
         assert brainfile.dumps(brain_file) == path.read_text()

@@ -17,9 +17,12 @@ from mhfu_map_edit.edit import (
     Selection,
     apply,
     compose,
+    count,
     decompose,
     describe_op,
+    op_key,
     transform_op,
+    triangle_name,
 )
 from mhfu_map_edit.pick import in_rect, pick, pick_collision, ray_faces
 from mhfu_map_edit.scene import CLIMB, MapScene, open_stage
@@ -303,3 +306,102 @@ def test_pick_camp(camp: MapScene):
     assert below is not None and below.key != (0, 11) and below.distance > hit.distance
     col = pick_collision(camp, origin, direction, chunks=[1])
     assert col is not None and col[0] == 1
+
+
+DEGREE, TIMES = "\N{DEGREE SIGN}", "\N{MULTIPLICATION SIGN}"
+
+CASES = [
+    ({"op": "transform", "group": 8, "by": (0, 100, 0)}, "group 8: moved by 0, 100, 0"),
+    ({"op": "move", "group": 8, "by": (0.4, 0.4, 0.4)}, "group 8: no change"),
+    ({"op": "move", "group": 8, "by": (0, 0, 1)}, "group 8: moved by 0, 0, 1"),
+    ({"op": "transform", "group": 3, "rotate": (0, 45, 0)}, f"group 3: turned 0, 45, 0{DEGREE}"),
+    ({"op": "transform", "group": 3, "rotate": (0, 0.4, 0)}, "group 3: no change"),
+    ({"op": "transform", "group": 3, "scale": (2, 1, 1)}, f"group 3: scaled {TIMES}2, 1, 1"),
+    ({"op": "transform", "group": 3, "scale": (1.004, 1, 1)}, "group 3: no change"),
+    (
+        {"op": "transform", "group": 3, "by": (5, 0, 0), "rotate": (0, 9, 0), "scale": (1, 1, 3)},
+        f"group 3: moved by 5, 0, 0; turned 0, 9, 0{DEGREE}; scaled {TIMES}1, 1, 3",
+    ),
+    (
+        {"op": "move", "group": 4, "sub": 2, "by": (7, 0, 0)},
+        "group 4 (second model): moved by 7, 0, 0",
+    ),
+    ({"op": "move", "group": None, "by": (7, 0, 0)}, "collision: moved by 7, 0, 0"),
+    ({"op": "pack", "group": 2, "obj": "/some/dir/rock.obj"}, "added rock.obj into group 2"),
+    (
+        {"op": "pack", "group": 2, "obj": "rock.obj", "solid": True},
+        "added rock.obj into group 2, solid",
+    ),
+    ({"op": "pack", "group": 2}, "added ? into group 2"),
+    ({"op": "clear", "group": 5}, "removed group 5"),
+    ({"op": "clear", "group": 5, "prims": [1]}, "removed from group 5 (1 drawing slot)"),
+    ({"op": "clear", "group": 5, "prims": [1, 2]}, "removed from group 5 (2 drawing slots)"),
+    ({"op": "material", "group": 1}, "group 1: material"),
+    ({"op": "material", "group": 1, "texture": 4}, "group 1: texture slot 4"),
+    ({"op": "material", "group": 1, "rgba": (1, 2, 3, 4)}, "group 1: colour 1, 2, 3, 4"),
+    (
+        {"op": "material", "group": 1, "texture": 0, "rgba": (9, 8, 7, 6)},
+        "group 1: texture slot 0, colour 9, 8, 7, 6",
+    ),
+    ({"op": "texture", "slot": 3, "png": "/x/y/wall.png"}, "texture slot 3: wall.png"),
+    (
+        {"op": "texture", "slot": 3, "from": {"slot": 7, "stage": 98}},
+        "texture slot 3: slot 7 of st098",
+    ),
+    ({"op": "texture", "slot": 3, "rgb": (10, 20, 30)}, "texture slot 3: flat colour 10, 20, 30"),
+    ({"op": "texture", "slot": 3}, "texture slot 3: flat colour "),
+    ({"op": "collision", "group": None, "solid_box": [0, 1]}, "added a box collider"),
+    ({"op": "collision", "group": None, "add": [1]}, "added 1 collision triangle"),
+    ({"op": "collision", "group": None, "add": [1, 2]}, "added 2 collision triangles"),
+    (
+        {"op": "collision", "group": None, "add": [1], "flags": {"material": 9}},
+        "added 1 collision triangle: climbable",
+    ),
+    ({"op": "collision", "group": None, "chunk": 0, "tri": 4}, "changed 1 wall triangle"),
+    ({"op": "collision", "group": None, "tri": 4}, "changed 1 floor triangle"),
+    ({"op": "collision", "group": None, "chunk": 7, "tri": 4}, "changed 1 collision triangle"),
+    (
+        {"op": "collision", "group": None, "chunk": 0, "tris": [1, 2], "tri": 9},
+        "changed 3 wall triangles",
+    ),
+    (
+        {"op": "collision", "group": None, "tris": [1, 2], "delete": True},
+        "deleted 2 floor triangles",
+    ),
+    ({"op": "collision", "group": None, "tri": 1, "verts": [[0, 0, 0]]}, "moved 1 floor triangle"),
+    (
+        {"op": "collision", "group": None, "tri": 1, "flags": {"material": 0}},
+        "changed 1 floor triangle: not climbable",
+    ),
+    (
+        {"op": "collision", "group": None, "tri": 1, "flags": {"material": 10}},
+        "changed 1 floor triangle: climbable",
+    ),
+    (
+        {"op": "collision", "group": None, "tri": 1, "flags": {"material": 5}},
+        "changed 1 floor triangle: material 5",
+    ),
+    (
+        {"op": "collision", "group": None, "tri": 1, "flags": {"material": 0, "slope": 2}},
+        "changed 1 floor triangle: material 0, slope 2",
+    ),
+    ({"op": "collision", "group": None, "tri": 1, "flags": {}}, "changed 1 floor triangle"),
+    ({"op": "weird", "group": 6}, "weird group 6"),
+    ({"op": "weird", "group": None}, "weird collision"),
+]
+
+
+@pytest.mark.parametrize(("operation", "said"), CASES, ids=[said for _, said in CASES])
+def test_describe_op(operation, said):
+    assert describe_op(operation) == said
+
+
+def test_op_key():
+    assert op_key({"group": 8}) == (0, 8) and op_key({"group": 8, "sub": 2}) == (2, 8)
+    assert op_key({}) == (0, 0) and op_key({"group": None}) is None
+
+
+def test_count_and_triangle_name():
+    assert (count(1, "x"), count(0, "x"), count(2, "x")) == ("1 x", "0 xs", "2 xs")
+    assert triangle_name(0, 3) == "wall triangle 3" and triangle_name(1, 3) == "floor triangle 3"
+    assert triangle_name(5, 3) == "chunk 5 triangle 3"

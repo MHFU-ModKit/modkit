@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
-from mhfu import monster_frames
+from mhfu import checkout, monster_frames
 from mhfu_port import build, fk, manifest, motion, travel
 from mhfu_port.cli import main
 from mhfu_port.model import ANIMATION, SKELETON
@@ -16,7 +15,7 @@ from mhp_formats.anim import Channel, Clip, Keyframe, Track
 from mhp_formats.pac import Pac
 from mhp_formats.skeleton import Skeleton
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 LOC = (0x040, 0x080, 0x100)
 ROT = (0x008, 0x010, 0x020)
 UNIT = 16

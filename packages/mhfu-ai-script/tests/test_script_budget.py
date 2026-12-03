@@ -625,3 +625,97 @@ def test_game_edits_on_em75(rows):
         "RESTART_LOOP",
         "DEAD_CODE",
     }
+
+
+def said(program, code):
+    return [
+        (finding.level, finding.where, finding.message, finding.target)
+        for finding in findings(program, code)
+    ]
+
+
+def test_enter_finding_text():
+    program = world()
+    edit.put(program, "base_0", [edit.insn("enter", 3, 0, 1)])
+    assert said(program, "GATE_NONZERO") == [
+        (
+            "error",
+            "base_0",
+            "enter: gate 1 lands in the freeze gate; natively it is 0",
+            ("node", "n10"),
+        )
+    ]
+    program = world()
+    edit.put(program, "base_0", [edit.insn("enter", 8, 0, 0)])
+    assert said(program, "PAIR_RANGE") == [
+        ("error", "base_0", "enter: main 8 is outside 0..7", ("node", "n10"))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [
+        (0xFC, "end notice belongs to int_0x20; base_0 runs as base"),
+        (2, "end return2 belongs to deep; base_0 runs as base"),
+        (7, "end 7: the game acts on no such kind"),
+    ],
+)
+def test_end_finding_text(kind, message):
+    program = world()
+    edit.put(program, "base_0", [edit.insn("end", kind)])
+    assert said(program, "END_KIND_CONTEXT") == [("error", "base_0", message, ("node", "n10"))]
+
+
+def test_restart_finding_text():
+    forced = world()
+    edit.put(forced, "base_0", [nop(), edit.insn("end", 0)])
+    assert said(forced, "RESTART_LOOP") == [
+        (
+            "error",
+            "",
+            "base[0] restarts with no yield: nothing on the path decides, so it spins to the run "
+            "limit every time",
+            ("node", "n11"),
+        )
+    ]
+    cond = world()
+    edit.put(cond, "base_0", [edit.if_("if_enraged", then=[edit.insn("end", 0)])])
+    assert said(cond, "RESTART_LOOP") == [
+        (
+            "warning",
+            "",
+            "base[0] restarts with no yield when the conditions on the path hold",
+            ("node", "n11"),
+        )
+    ]
+
+
+def test_correlated_finding_text():
+    program = world()
+    edit.insert(program, "n2", [edit.random([(16, [enter(2, 0)]), (16, [])])], after=True)
+    assert said(program, "CORRELATED_DRAW") == [
+        (
+            "warning",
+            "base_0",
+            "this random follows another draw in the run; the draw is a counter that a step "
+            "adds 1 to, so its branch follows the earlier draw's, steps or not",
+            ("node", "n10"),
+        )
+    ]
+
+
+@pytest.mark.parametrize(("passes", "want"), [(0, 5), (1, 5), (2, 8), (3, 11), (255, 767)])
+def test_repeat_passes(passes, want):
+    # opener, (two nops and the loop end) per pass, and the enter; a count under 1 is one pass
+    assert count({"base_0": [edit.repeat(passes, nops(2)), enter()]}) == want
+
+
+def test_repeat_falls_through():
+    body = [edit.repeat(2, nops(1)), nop(), enter()]
+    assert count({"base_0": body}) == 1 + 2 * 2 + 1 + 1
+
+
+def test_weight_zero_never_runs():
+    never = count({"base_0": [edit.random([(0, nops(9)), (16, nops(1))]), enter()]})
+    only = count({"base_0": [edit.random([(16, nops(1))]), enter()]})
+    assert never == only < count({"base_0": [edit.random([(1, nops(9)), (16, nops(1))]), enter()]})

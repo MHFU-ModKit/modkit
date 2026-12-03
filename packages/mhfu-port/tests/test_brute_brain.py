@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 from collections import Counter
-from pathlib import Path
 
-from mhfu import addresses
+from mhfu import addresses, checkout
 from mhfu_ai_script import build, ir
 from mhfu_ai_script import vars as script_vars
 from mhfu_port import layout, manifest, motion, moves, slots
 from mhfu_port.brain import own, p3, splice
 
-PORT = Path(__file__).parents[3] / "ports" / "brute_tigrex.toml"
+PORT = checkout.ports() / "brute_tigrex.toml"
 
 
 def test_loads():

@@ -191,3 +191,68 @@ def test_native_restrip(game):
     report = diff(raw, pac.to_bytes())
     assert report
     assert all(finding.layout for finding in report.findings)
+
+
+def _with_clip(clip: Clip) -> bytes:
+    """The standard build with its first clip replaced."""
+    pac = Pac.from_bytes(build())
+    anim = fu.Anim.from_bytes(pac.entries[3])
+    anim.streams[0][0] = clip
+    pac.entries[3] = anim.to_bytes()
+    return pac.to_bytes()
+
+
+def _track(*channels: tuple[int, int]) -> Track:
+    """A track of channels `(bit, last value)`, each with two keyframes."""
+    return Track([Channel(bit, [Keyframe(0, 0), Keyframe(value, 10)]) for bit, value in channels])
+
+
+def _findings(old: Clip, new: Clip) -> list[tuple]:
+    found = diff(_with_clip(old), _with_clip(new)).findings
+    return [(item.kind, item.where, item.count, item.detail, item.layout) for item in found]
+
+
+def test_clip_tracks():
+    old = Clip([_track((8, 100))], 1, 0.0)
+    new = Clip([_track((8, 100)), _track((8, 100)), _track((8, 100))], 1, 0.0)
+    assert _findings(old, new) == [("anim.tracks", (0, 0), 2, "1 -> 3", False)]
+    assert _findings(new, old) == [("anim.tracks", (0, 0), 2, "3 -> 1", False)]
+
+
+def test_clip_loop():
+    old = Clip([_track((8, 100))], 1, 0.0)
+    assert _findings(old, Clip(old.tracks, 0, 0.0)) == [("anim.loop", (0, 0), 1, "1 -> 0", False)]
+    assert _findings(old, Clip(old.tracks, 1, 4.0)) == [
+        ("anim.loop_start", (0, 0), 1, "0.0 -> 4.0", False)
+    ]
+
+
+def test_clip_channels_keys():
+    old = Clip([_track((8, 100)), _track((8, 100)), _track((8, 100)), _track((8, 100))], 1, 0.0)
+    moved = Clip(
+        [_track((8, 100)), _track((8, 90)), _track((8, 80)), _track((8, 100), (16, 5))], 1, 0.0
+    )
+    assert _findings(old, moved) == [
+        ("anim.channels", (0, 0), 1, "tracks 3", False),
+        ("anim.keyframes", (0, 0), 2, "tracks 1-2, max value change 20", False),
+    ]
+    spread = Clip([_track((8, 99)), _track((8, 100)), _track((8, 98)), _track((8, 97))], 1, 0.0)
+    assert _findings(old, spread) == [
+        ("anim.keyframes", (0, 0), 3, "tracks 0,2-3, max value change 3", False)
+    ]
+
+
+def test_clip_channel_order():
+    old = Clip([_track((8, 100), (16, 5))], 1, 0.0)
+    new = Clip([_track((16, 5), (8, 100))], 1, 0.0)
+    assert _findings(old, new) == [("anim.layout", (0, 0), 1, "channel order", True)]
+
+
+def test_clip_longer_keys():
+    old = Clip([_track((8, 100))], 1, 0.0)
+    longer = Clip(
+        [Track([Channel(8, [Keyframe(0, 0), Keyframe(100, 10), Keyframe(7, 20)])])], 1, 0.0
+    )
+    assert _findings(old, longer) == [
+        ("anim.keyframes", (0, 0), 1, "tracks 0, max value change 0", False)
+    ]

@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import dataclasses
-from pathlib import Path
 
 import pytest
+from mhfu import checkout
 from mhfu_port import behaviour, build, layout, manifest, moves, travel
 from mhfu_port.manifest import ManifestError
 from mhfu_port.rig import Tip
 from mhfu_port.testing import CHARGE_TIMING, FATIGUE_BASE, manifest_head, table_text
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 
 HEAD = (
     manifest_head(schema=1)

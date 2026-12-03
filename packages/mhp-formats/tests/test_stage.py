@@ -5,6 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 from mhp_formats import FormatError
 from mhp_formats.fu.stage import (
     BASE,
@@ -213,6 +215,18 @@ def test_verify():
     assert hits.verify() == PlaneCheck(3, 2)
     assert Collision([hits, build_hits(_floor())]).verify() == PlaneCheck(8, 2)
 
+    def check(length=1.0, drift=0.0, at=(10.0, 10.0, 10.0)):
+        tri = Tri(TriFlags(), at, at, at, (0.0, length, 0.0), -length * at[1] - drift)
+        return Hits((1, 1), (1, 1), (0, 0), [[0]], [tri]).verify()
+
+    assert check() == PlaneCheck(1, 0)
+    assert check(length=1.019).ok == 1 and check(length=0.981).ok == 1
+    assert check(length=1.021).ok == 0 and check(length=0.979).ok == 0
+    assert check(drift=0.19).ok == 1 and check(drift=0.21).ok == 0  # 2% of the 10 units
+    assert check(drift=0.019, at=(0.5, 0.5, 0.5)).ok == 1  # small coordinates count as 1
+    assert check(drift=0.021, at=(0.5, 0.5, 0.5)).ok == 0
+    assert check(drift=-0.19).ok == 1 and check(drift=-0.21).ok == 0
+
 
 def test_grid_check():
     hits = build_hits(_floor())
@@ -238,6 +252,13 @@ def test_cell_of():
     hits = build_hits(_floor())
     assert hits.cell_of(1300.0, 600.0) == 2 * 2 + 1
     assert hits.cell_of(-1.0, 0.0) is None and hits.cell_of(0.0, 1100.0) is None
+    hits = build_hits(_floor())
+    hits.grid, hits.cell, hits.origin = (3, 2), (100, 200), (50, 70)
+    assert hits.cell_of(50.0, 70.0) == 0 and hits.cell_of(149.9, 269.9) == 0
+    assert hits.cell_of(150.0, 70.0) == 2 and hits.cell_of(50.0, 270.0) == 1
+    assert hits.cell_of(349.9, 469.9) == 2 * 2 + 1
+    assert hits.cell_of(350.0, 70.0) is None and hits.cell_of(50.0, 470.0) is None
+    assert hits.cell_of(49.9, 70.0) is None and hits.cell_of(50.0, 69.9) is None
 
 
 def test_fit_grid():
@@ -271,3 +292,76 @@ def test_round_trip_mhfu(mhfu_data: Path):
             assert hits.to_bytes() == raw, path.name
         passing += stage.verify().frac > 0.99
     assert (stages, placeholders, passing) == (282, 20, 245)
+
+
+def _overlaps(tri, grid, cell, origin, pad):
+    """The cells a triangle's xz shadow touches, by the separating-axis test on every axis."""
+    points = [
+        (vert[0], vert[2]) for vert in (tri.first_vertex, tri.second_vertex, tri.third_vertex)
+    ]
+    found = []
+    for column in range(grid[0]):
+        for row in range(grid[1]):
+            x_min, z_min = origin[0] + column * cell[0] - pad, origin[1] + row * cell[1] - pad
+            rect = [
+                (x_min, z_min),
+                (x_min + cell[0] + 2 * pad, z_min),
+                (x_min + cell[0] + 2 * pad, z_min + cell[1] + 2 * pad),
+                (x_min, z_min + cell[1] + 2 * pad),
+            ]
+            axes = [(1.0, 0.0), (0.0, 1.0)]
+            for index, start in enumerate(points):
+                end = points[(index + 1) % 3]
+                axes.append((end[1] - start[1], start[0] - end[0]))
+            apart = False
+            for axis in axes:
+                tri_span = [axis[0] * x + axis[1] * z for x, z in points]
+                rect_span = [axis[0] * x + axis[1] * z for x, z in rect]
+                if max(tri_span) < min(rect_span) or max(rect_span) < min(tri_span):
+                    apart = True
+                    break
+            if not apart:
+                found.append(column * grid[1] + row)
+    return found
+
+
+@st.composite
+def _shadow(draw):
+    """Corners on half-integers, so no edge ever lies exactly on a cell border."""
+    corner = st.integers(-300, 1500).map(lambda value: value + 0.5)
+    verts = [(draw(corner), draw(st.integers(0, 50)), draw(corner)) for _ in range(3)]
+    first, second, third = verts
+    area = (second[0] - first[0]) * (third[2] - first[2]) - (third[0] - first[0]) * (
+        second[2] - first[2]
+    )
+    assume(abs(area) >= 1.0)
+    return Tri.from_verts(*verts)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    tri=_shadow(),
+    cell=st.tuples(st.integers(50, 400), st.integers(50, 400)),
+    origin=st.tuples(st.integers(-200, 200), st.integers(-200, 200)),
+    pad=st.sampled_from([0.0, 10.0, 60.0]),
+)
+def test_cells_match_oracle(tri, cell, origin, pad):
+    grid = (6, 5)
+    assert sorted(cells_for_tri(tri, grid, cell, origin, pad)) == _overlaps(
+        tri, grid, cell, origin, pad
+    )
+
+
+def test_stage_sniff_table():
+    data = _stage().to_bytes()
+    assert Stage.sniff(data)
+    count = int.from_bytes(data[:4], "little")
+    assert count >= 6
+    assert not Stage.sniff(data[: 3 + 8 * count])
+    assert not Stage.sniff((5).to_bytes(4, "little") + data[4:])
+    assert not Stage.sniff((257).to_bytes(4, "little") + data[4:])
+    assert not Stage.sniff((0).to_bytes(4, "little") + data[4:])
+    roles = replace(_stage(), extra=[]).to_bytes()
+    assert int.from_bytes(roles[:4], "little") == 6 and Stage.sniff(roles)
+    terrain = int.from_bytes(data[4:8], "little")
+    assert not Stage.sniff(data[:terrain] + b"xxxx" + data[terrain + 4 :])

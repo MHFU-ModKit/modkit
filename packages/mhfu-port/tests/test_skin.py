@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import numpy as np
 import pytest
 from mhfu_port import mesh, skin
 from mhfu_port.data import Data
@@ -109,3 +110,42 @@ def test_game(data: Data, model: int):
         for part in moved
         for row in part.influences
     )
+
+
+CORNER = [np.array([[0.0, 0.0, 0.0]]), np.array([[4.0, 0.0, 0.0]]), np.array([[0.0, 4.0, 0.0]])]
+
+
+@pytest.mark.parametrize(
+    ("point", "want"),
+    [
+        ((1.0, 1.0, 5.0), (0.5, 0.25, 0.25)),  # above the inside
+        ((-1.0, -1.0, 0.0), (1, 0, 0)),
+        ((5.0, -1.0, 0.0), (0, 1, 0)),
+        ((-1.0, 5.0, 0.0), (0, 0, 1)),
+        ((2.0, -3.0, 0.0), (0.5, 0.5, 0)),  # beside the first edge
+        ((3.0, 3.0, 0.0), (0, 0.5, 0.5)),  # beside the far edge
+        ((-2.0, 2.0, 0.0), (0.5, 0, 0.5)),  # beside the third edge
+        ((4.0, 0.0, 0.0), (0, 1, 0)),
+    ],
+)
+def test_closest_bary(point, want):
+    got = skin._closest_bary(np.array([point]), *CORNER)
+    assert got.shape == (1, 1, 3)
+    assert np.allclose(got[0, 0], want)
+
+
+def test_closest_bary_is_minimal():
+    rng = np.random.default_rng(7)
+    triangles = rng.uniform(-5, 5, (6, 3, 3))
+    points = rng.uniform(-8, 8, (40, 3))
+    got = skin._closest_bary(points, triangles[:, 0], triangles[:, 1], triangles[:, 2])
+    assert got.shape == (40, 6, 3)
+    assert np.allclose(got.sum(-1), 1.0) and (got >= -1e-9).all()
+    steps = np.linspace(0, 1, 21)
+    grid = np.array(
+        [(left, mid, 1 - left - mid) for left in steps for mid in steps if left + mid <= 1 + 1e-9]
+    )
+    for triangle_index, corners in enumerate(triangles):
+        nearest = np.linalg.norm(points[:, None] - grid @ corners, axis=-1).min(1)
+        found = np.linalg.norm(points - got[:, triangle_index] @ corners, axis=-1)
+        assert (found <= nearest + 1e-9).all()

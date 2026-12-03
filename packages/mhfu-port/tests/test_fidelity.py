@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from pathlib import Path
 
 import pytest
+from mhfu import checkout
 from mhfu_port import fidelity, manifest
 from mhfu_port.cli import main
 
-PORTS = Path(__file__).parents[3] / "ports"
+PORTS = checkout.ports()
 
 
 def test_normalised():
