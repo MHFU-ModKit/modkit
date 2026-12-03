@@ -207,11 +207,12 @@ def test_morph():
 
 
 def test_signalling_nan():
-    """Kept where the platform keeps its bits (x86), refused where a float conversion quiets it."""
+    """Kept where a float keeps its bits (Python 3.14), refused where a conversion quiets it."""
     data = struct.pack("<3I", 0x7F800001, 0, 0)
     try:
         vertices = Vertices.from_bytes(data, VertexType(position=FLOAT), 1)
-    except FormatError:
+    except FormatError as error:
+        assert str(error) == "a float component is a signalling NaN, which Python cannot keep"
         return
     assert vertices.to_bytes() == data
 
@@ -223,9 +224,6 @@ def test_rejects():
     for count, offset in ((-1, 0), (1, -6)):
         with pytest.raises(FormatError, match="run past"):
             Vertices.from_bytes(bytes(12), VertexType(position=BITS16), count, offset)
-    nan = struct.pack("<3I", 0x7F800001, 0, 0)  # a signalling NaN does not survive a float
-    with pytest.raises(FormatError, match="^a float component is a signalling NaN, which Python"):
-        Vertices.from_bytes(nan, VertexType(position=FLOAT), 1)
     vertices = Vertices(VertexType(position=BITS16, normal=BITS8), position=[(0, 0, 0)])
     with pytest.raises(ValueError, match="^every attribute of the vertex type needs one row"):
         vertices.to_bytes()
