@@ -243,14 +243,15 @@ def render_rows(hooks: list[Hook]) -> str:
     lines = ["/* The hook table's rows, rendered from hooks.toml by tools/hooks.py. */"]
     for hook in hooks:
         site = "0" if hook.field_site else _symbol(hook.site)
-        slot = _symbol(hook.slot) if hook.slot else "0"
-        callee = _symbol(hook.callee) if hook.callee else "0"
+        slot, original, callee = (
+            _symbol(key) if key else "0" for key in (hook.slot, hook.original, hook.callee)
+        )
         words = ", ".join(f"0x{word:08X}u" for word in hook.displaced) or "0"
-        lines += [
-            f"/* {hook.name} */",
-            f"{{ ROW_{hook.kind.upper()}, WHEN_{hook.when.upper()}, {hook.word_count}, "
-            f"{_flags(hook)}, {site}, {slot}, {callee}, {{ {words} }}, {builder(hook)} }},",
-        ]
+        lines.append(
+            f'{{ "{hook.name}", ROW_{hook.kind.upper()}, WHEN_{hook.when.upper()}, '
+            f"{hook.word_count}, {_flags(hook)}, {site}, {slot}, {original}, {callee}, "
+            f"{{ {words} }}, {builder(hook)} }},"
+        )
     return "\n".join(lines) + "\n"
 
 

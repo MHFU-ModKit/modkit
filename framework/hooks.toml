@@ -10,9 +10,10 @@
 #   site = "KEY"            addresses.toml key, or a struct field (ENTITY.VTABLE): its value,
 #                           which the site hands over as target.base
 #   slot = "STRUCT.FIELD"   vtable rows: the word swapped, at site + slot
-#   original = "KEY"        vtable rows: what the slot holds before any install; given where
-#                           BOOT.BIN or a statically loaded overlay holds the slot, which the
-#                           site check reads
+#   original = "KEY"        vtable rows: what the slot holds before any install; the install
+#                           refuses a slot that holds anything else but the row's stub
+#                           (MHFU_HOOK_NOT_ORIGINAL), and where BOOT.BIN or a statically loaded
+#                           overlay holds the slot, the site check reads it there
 #   callee = "KEY"          call rows: the function the site's jal calls; it takes register
 #                           arguments only, as stack ones would be read from the wrapper's frame
 #   displaced = [words]     word and detour rows: what the patch overwrites (a detour's wrapper
@@ -251,6 +252,7 @@ direct = "src/core/volatile_interposer.cpp"
 [hook.combat_processor]
 site = "MONSTER_MANAGER_SINGLETON"
 slot = "MONSTER_MANAGER.PROCESSOR"
+original = "MONSTER_PROCESSOR"
 kind = "vtable"
 when = "now"
 code = "data"

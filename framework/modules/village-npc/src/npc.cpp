@@ -302,17 +302,12 @@ static int block_init(void)
     return 0;
 }
 
-/* The brain wrapper on NPC_VTABLE (a data write: any time) and the chunk listener, once. */
+/* The brain wrapper on NPC_VTABLE (a data write: any time; the row refuses a slot that does not
+ * hold NPC_BRAIN) and the chunk listener, once. */
 static int hooks_init(void)
 {
     static int s_done;
     if (s_done) return 0;
-    const uint32_t slot = mhfu_hook_address(MHFU_HOOK_NPC_BRAIN, 0);
-    if (rd32(slot) != MHFU_NPC_BRAIN) {
-        mhfu_log("[%s] NPC_VTABLE's brain is 0x%08X, not NPC_BRAIN - refusing", OWNER,
-                 (unsigned)rd32(slot));
-        return -1;
-    }
     const mhfu_hook_target_t target = {.owner = OWNER, .pre = brain_pre, .post = brain_post};
     mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_NPC_BRAIN, &target);
     if (status != MHFU_HOOK_OK) {

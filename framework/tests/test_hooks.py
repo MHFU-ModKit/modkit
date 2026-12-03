@@ -19,6 +19,7 @@ Status = tool.Status
 PRE, POST = 0x4000, 0x4400  # helpers by address; the host build never calls them
 X, Y, D, S, B, SLOT, CALLEE = 0x100, 0x200, 0x300, 0x400, 0x500, 0x8, 0x1000
 P, Q, J, ORIGINAL, SKEL = 0x600, 0x700, 0x800, 0x2000, 0x3000
+PICKER = int(addresses.ACTION_PICKER)  # the original of the "picker" row
 SW_RA = 0xAFBF001C  # sw ra, 0x1c(sp)
 ADDIU_SP = 0x27BDFFE0  # addiu sp, sp, -0x20
 DEFINES = {
@@ -50,6 +51,7 @@ def _row(site: str, kind: str, when: str, **fields: Any) -> dict[str, Any]:
 
 DETOUR = {"stub": "wrap.pre_detour", "displaced": [ADDIU_SP, SW_RA]}
 PRE_CALL_POST = "wrap.pre_call_post"
+PLAIN_SLOT = _row("TEST_P", "vtable", "now", slot="TEST.NONE", stub=PRE_CALL_POST)
 TABLE = tool.parse(
     {
         "hook": {
@@ -62,8 +64,9 @@ TABLE = tool.parse(
             "detour_quiet": _row("TEST_D", "detour", "quiet", **DETOUR),
             "detour_now": _row("TEST_D", "detour", "overlay_load", **DETOUR),
             "call": _row("TEST_S", "call", "quiet", callee="TEST_CALLEE", stub="wrap.pre_call"),
-            "slot_p": _row("TEST_P", "vtable", "now", slot="TEST.NONE", stub=PRE_CALL_POST),
+            "slot_p": PLAIN_SLOT,
             "slot_q": _row("TEST_Q", "vtable", "now", slot="TEST.NONE", stub=PRE_CALL_POST),
+            "picker": {**PLAIN_SLOT, "original": "ACTION_PICKER"},
             "joint": _row("TEST_J", "word", "now", displaced=[3], stub="joint_fix"),
         }
     }
@@ -284,6 +287,35 @@ def test_a_reverted_slot_gets_its_wrapper_back(hooks: Hooks) -> None:
     assert hooks.install("slot_p", b"a", pre=PRE, post=POST) == Status.OK
     assert (hooks.peek(P), hooks.host_last_wrapper()) == ([wrapper], wrapper)
     hooks.mhfu_hook_release(b"a")
+    assert hooks.peek(P) == [ORIGINAL]
+
+
+def test_a_slot_holding_its_original_is_taken(hooks: Hooks) -> None:
+    hooks.poke(P, PICKER)
+    assert hooks.install("picker", b"a", pre=PRE, post=POST) == Status.OK
+    wrapper = hooks.host_last_wrapper()
+    assert hooks.peek(P) == [wrapper] and asm.jal(PICKER) in hooks.cave(wrapper, WRAP_WORDS)
+
+
+def test_a_slot_holding_another_word_is_refused_and_logged_once(hooks: Hooks) -> None:
+    hooks.poke(P, ORIGINAL)
+    hooks.logged("")
+    refused = [hooks.install("picker", b"a", pre=PRE, post=POST) for _ in range(3)]
+    line = f"picker @0x{P:08x}: found 0x{ORIGINAL:08x}, expected the original 0x{PICKER:08x}"
+    assert refused == [Status.NOT_ORIGINAL] * 3
+    assert (hooks.logged(line), hooks.peek(P), hooks.host_cave_used()) == (1, [ORIGINAL], 0)
+
+
+def test_a_reinstall_holds_to_the_original(hooks: Hooks) -> None:
+    hooks.poke(P, PICKER)
+    assert hooks.install("picker", b"a", pre=PRE, post=POST) == Status.OK
+    wrapper = hooks.host_last_wrapper()
+    assert hooks.install("picker", b"a", pre=PRE, post=POST) == Status.OK  # over its own stub
+    hooks.poke(P, PICKER)  # the game wrote the slot back
+    assert hooks.install("picker", b"a", pre=PRE, post=POST) == Status.OK
+    assert hooks.peek(P) == [wrapper]
+    hooks.poke(P, ORIGINAL)  # another function took the slot
+    assert hooks.install("picker", b"a", pre=PRE, post=POST) == Status.NOT_ORIGINAL
     assert hooks.peek(P) == [ORIGINAL]
 
 
