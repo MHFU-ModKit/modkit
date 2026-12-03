@@ -1190,8 +1190,9 @@ def _graph_of(rules):
             r"rule\[1\]: from 'm' alone",
         ),
         ([{"play": "m"}], r"rule\[0\]: needs from, from_main or on"),
-        ([{"play": "m", "on": "noticed", "typo": 1}], r"rule\[0\]: unknown key\(s\) typo"),
-        ([{"on": "noticed"}], r"rule\[0\]: play: missing"),
+        ([{"play": "m", "on": "noticed", "typo": 1}], r"rule\[0\]: unknown key 'typo'"),
+        ([{"on": "noticed"}], r"rule\[0\].play: missing key"),
+        ([{"play": "m", "on": "noticed", "cooldown": "x"}], r"rule\[0\].cooldown: expected int"),
     ],
 )
 def test_migrate_refuses_what_it_cannot_carry(rules, why):
@@ -1202,7 +1203,7 @@ def test_migrate_refuses_what_it_cannot_carry(rules, why):
 def test_migrate_has_no_conds_effects_or_signal():
     for key, value in (("conds", [["chance", 0, 5]]), ("effects", []), ("signal", 0)):
         rule = {"play": "m", "on": "noticed", key: value}
-        with pytest.raises(ManifestError, match=rf"rule\[0\]: unknown key\(s\) {key}"):
+        with pytest.raises(ManifestError, match=rf"rule\[0\]: unknown key '{key}'"):
             port_behaviour.migrate([rule])
 
 
