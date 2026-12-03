@@ -353,9 +353,6 @@ def _median_cut(weighted: list[tuple[Rgba, int]], colour_count: int) -> list[Rgb
         # equivalent mutants: a one-colour box never wins, its spread is not compared
         spreads = [_spread(box) if len(box) > 1 else (-1, 0) for box in boxes]  # pragma: no mutate
         widest = max(range(len(boxes)), key=lambda index: spreads[index][0])
-        # equivalent mutants: unreachable, there are more colours than boxes
-        if spreads[widest][0] < 0:  # pragma: no mutate
-            break  # pragma: no mutate
         channel = spreads[widest][1]
         box = sorted(boxes.pop(widest), key=lambda entry: entry[0][channel])
         # equivalent mutants: the loop always cuts
