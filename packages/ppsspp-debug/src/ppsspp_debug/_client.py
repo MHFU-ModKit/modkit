@@ -894,6 +894,18 @@ class AsyncClient:
             raise ValueError(f"analog position ({x}, {y}) is outside -1..1")
         await self._call("input.analog.send", {"x": x, "y": y, "stick": stick})
 
+    # kernel
+
+    async def threads(self) -> list[_types.Thread]:
+        """Every kernel thread, the game's and the plugins'; none before the game boots."""
+        reply = await self._call("hle.thread.list", {})
+        return [_types.thread(data) for data in reply["threads"]]
+
+    async def modules(self) -> list[_types.Module]:
+        """Every loaded module with its image; raises DebuggerError before the game boots."""
+        reply = await self._call("hle.module.list", {})
+        return [_types.module(data) for data in reply["modules"]]
+
     # game
 
     async def game(self) -> _types.GameInfo | None:
