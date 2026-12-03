@@ -413,12 +413,16 @@ def run(
     catch_for: float = 0.0,
     hold_for: float = 0.0,
     undo_file: Path | None = None,
+    keep_undo: bool = False,
     log: Log = print,
 ) -> None:
     """Write the push in the order the game needs: the mesh (caught on the next reload when
     `catch_for` seconds), then collision and textures, which that reload would have undone;
-    `hold_for` seconds re-applies all three across further loads."""
+    `hold_for` seconds re-applies all three across further loads. `keep_undo` takes the stage's
+    last push back out of `undo_path` and leaves this one's there."""
     stage = push.stage
+    if keep_undo:
+        undo_file = undo_path(stage.number)
     here = mhfu_stage.map_manager(mem).stage
     if here != stage.number:
         log(f"[!] the game shows st{here:03d}; walk to {stage.label} first")

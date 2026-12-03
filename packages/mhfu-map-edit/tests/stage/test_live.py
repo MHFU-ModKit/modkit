@@ -106,13 +106,12 @@ def test_scratch_of_another_owner_is_refused(mem: Space, stage_file: StageFile, 
 
 def test_a_repush_takes_its_own_records(mem: Space, stage_file: StageFile, assets: Path):
     load(mem, stage_file)
-    undo = assets / "undo.json"
-    live.run(None, mem, live.prepare(stage_file, OPS, assets), undo_file=undo, log=lambda _: None)
+    live.run(None, mem, live.prepare(stage_file, OPS, assets), keep_undo=True, log=lambda _: None)
     fresh = live.prepare(stage_file, OPS[2:3], assets)  # another list: only the box collider
     with pytest.raises(live.ScratchError):
         live.run(None, mem, live.prepare(stage_file, OPS[2:3], assets), log=lambda _: None)
     lines: list[str] = []
-    live.run(None, mem, fresh, undo_file=undo, log=lines.append)
+    live.run(None, mem, fresh, keep_undo=True, log=lines.append)
     assert any("took the last push's" in line for line in lines)
     assert walk(mem, stage_file) == offline(fresh.collision.plan)
     used = fresh.collision.scratch_used
