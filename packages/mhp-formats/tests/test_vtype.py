@@ -115,16 +115,23 @@ def test_word_round_trip():
 
 @pytest.mark.parametrize("word", [-1, 1 << 24])
 def test_word_rejects(word):
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^a VTYPE argument has 24 bits, not "):
         VertexType.from_word(word)
 
 
 @pytest.mark.parametrize(
-    "kwargs",
-    [{"texture": 4}, {"color": 8}, {"weight_count": 0}, {"morph_count": 9}, {"spare": 1}],
+    ("kwargs", "match"),
+    [
+        ({"texture": 4}, "^vertex type field out of range: "),
+        ({"color": 8}, "^vertex type field out of range: "),
+        ({"weight_count": 0}, "^weight and morph counts are 1..8: "),
+        ({"weight_count": 9}, "^weight and morph counts are 1..8: "),
+        ({"morph_count": 9}, "^weight and morph counts are 1..8: "),
+        ({"spare": 1}, "^spare bits overlap a field: 0x1$"),
+    ],
 )
-def test_field_rejects(kwargs):
-    with pytest.raises(ValueError):
+def test_field_rejects(kwargs, match):
+    with pytest.raises(ValueError, match=match):
         VertexType(**kwargs)
 
 
@@ -186,7 +193,7 @@ def test_padding():
     assert vertices.padding == b"\x07\x07"
     assert vertices.to_bytes() == dirty
     vertices.padding = b"\x07"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^padding is 1 bytes a row, not 1/2$"):
         vertices.to_bytes()
 
 
@@ -210,13 +217,20 @@ def test_signalling_nan():
 
 
 def test_rejects():
-    with pytest.raises(FormatError):
+    short = r"^2 vertices at 0x0 run past 0xb$"
+    with pytest.raises(FormatError, match=short):
         Vertices.from_bytes(bytes(11), VertexType(position=BITS16), 2)
+    for count, offset in ((-1, 0), (1, -6)):
+        with pytest.raises(FormatError, match="run past"):
+            Vertices.from_bytes(bytes(12), VertexType(position=BITS16), count, offset)
+    nan = struct.pack("<3I", 0x7F800001, 0, 0)  # a signalling NaN does not survive a float
+    with pytest.raises(FormatError, match="^a float component is a signalling NaN, which Python"):
+        Vertices.from_bytes(nan, VertexType(position=FLOAT), 1)
     vertices = Vertices(VertexType(position=BITS16, normal=BITS8), position=[(0, 0, 0)])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^every attribute of the vertex type needs one row"):
         vertices.to_bytes()
     vertices = Vertices(VertexType(position=BITS8), position=[(0, 0, 999)])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^a row does not fit the vertex type: "):
         vertices.to_bytes()
 
 
@@ -249,7 +263,7 @@ def test_views():
         [(0, 1, 0)],
     )
     assert Vertices(VertexType(position=BITS16)).normals() == []
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^the vertex type has no position$"):
         Vertices(VertexType(position=NONE), position=[(0, 0, 0)]).positions()
 
 
@@ -267,6 +281,7 @@ def test_through_views():
         VertexType(position=FLOAT, through=True), position=[(1.5, 2.0, -3.0), (0, 0, 7e4)]
     )
     assert vertices_through.positions() == [(1.5, 2.0, 0.0), (0, 0, 65535.0)]
+    assert vertices_through.positions((2.0, 3.0, 4.0)) == [(3.0, 6.0, 0.0), (0, 0, 4 * 65535.0)]
 
 
 def test_colors_view():
@@ -274,6 +289,10 @@ def test_colors_view():
         VertexType(color=COLOR_4444, position=BITS8), color=[0xF00F], position=[(0, 0, 0)]
     )
     assert vertices.colors() == [(255, 0, 0, 255)]
+    wide = Vertices(
+        VertexType(color=COLOR_5650, position=BITS8), color=[0x07E0], position=[(0, 0, 0)]
+    )
+    assert wide.colors() == [(0, 255, 0, 255)]
 
 
 def test_weights_keep_their_total():
