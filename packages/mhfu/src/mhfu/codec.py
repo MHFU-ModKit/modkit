@@ -151,7 +151,7 @@ def _literal(hint: Any, _converter: cattrs.BaseConverter) -> Structure:
 def _form(hint: Any) -> str:
     if typing.get_origin(hint) is Literal:
         return " or ".join(map(repr, typing.get_args(hint)))
-    return str(getattr(hint, "__name__", hint))
+    return str(hint if typing.get_args(hint) else getattr(hint, "__name__", hint))
 
 
 def _union(hint: Any, converter: cattrs.BaseConverter) -> Structure:

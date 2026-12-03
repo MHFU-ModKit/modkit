@@ -159,3 +159,13 @@ def test_hooks_reshape_the_data_either_way():
     assert codec.encode(Inner(3.0), defaults=True) == {"size": 3.0, "kind": "inner"}
     assert decode(Inner, 3, "x", problems) is None
     assert problems == ["x: expected a table, got int"]
+
+
+def test_a_union_names_generic_members_whole():
+    @dataclass
+    class Either:
+        value: tuple[int, int] | list[str]
+
+    problems: list[str] = []
+    decode(Either, {"value": 3}, "x", problems)
+    assert problems == ["x.value: 3 fits none of tuple[int, int], list[str]"]
