@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from mhfu.scenario.model import Expect, Metric, Scenario
+from mhfu.scenario.model import Expect, Metric, Scenario, Source
 
 __all__ = [
     "EXIT_CODES",
@@ -32,6 +32,7 @@ __all__ = [
     "aggregate",
     "changes",
     "compute_metrics",
+    "count_log",
     "evaluate",
     "run_verdict",
 ]
@@ -125,6 +126,11 @@ def _window(
 def changes(values: Sequence[Any]) -> int:
     """How many values differ from the one before."""
     return sum(old != new for old, new in zip(values, values[1:], strict=False))
+
+
+def count_log(source: Source, lines: Sequence[str]) -> int:
+    """How many of `lines` a `log` source's regex matches."""
+    return sum(re.search(source.log or "", line) is not None for line in lines)
 
 
 def _stats(values: list[Any]) -> dict[str, Any]:
