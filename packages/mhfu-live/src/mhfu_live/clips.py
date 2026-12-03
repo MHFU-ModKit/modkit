@@ -25,7 +25,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from mhfu import addresses, checkout, files, inject
 from mhfu.entries import ACTION_INPUT_STEP, ENTRY_BANK, entry_clip, input_action
@@ -33,6 +33,7 @@ from mhfu.memory import Memory
 from mhfu.structs import BigMonster, ClipBlock
 from ppsspp_debug import Lane
 
+from mhfu_live import stick as stick_module
 from mhfu_live.quests import Log
 from mhfu_live.rig import Rig, big_monsters
 from mhfu_live.session import Launcher, Session
@@ -416,23 +417,23 @@ def deploy(
         if not need.is_file():
             raise FileNotFoundError(f"no {need}: run `mhfu-port inject ports/{name}.toml` first")
     bridge, runtime = checkout.cli_bridge(), checkout.port_runtime()
-    out = {
-        mods / bridge.name: bridge.read_text(encoding="utf-8"),
-        mods / LIB / runtime.name: runtime.read_text(encoding="utf-8"),
-        mods / f"{name}{RIDER}": rider(name, pac, host, replace, brain),
+    mods_dir = PurePosixPath(inject.MODS_SUBDIR).relative_to(stick_module.FRAMEWORK_DIR)
+    files = {
+        str(mods_dir / bridge.name): bridge.read_bytes(),
+        str(mods_dir / LIB / runtime.name): runtime.read_bytes(),
+        str(mods_dir / f"{name}{RIDER}"): rider(name, pac, host, replace, brain).encode(),
     }
-    for old in mods.glob(f"*{RIDER}"):
-        if old not in out and GENERATED in old.read_text(encoding="utf-8", errors="replace"):
-            old.unlink()  # one port rides at a time
-    for path, text in out.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    wrote = list(out)
     if prx is not None:
-        destination = mods.parent / checkout.PRX_NAME
-        destination.write_bytes(prx.read_bytes())
-        wrote.append(destination)
-    return wrote
+        files[checkout.PRX_NAME] = prx.read_bytes()
+    old_riders = [
+        f"{mods_dir}/{old.name}"
+        for old in mods.glob(f"*{RIDER}")
+        if f"{mods_dir}/{old.name}" not in files
+        and GENERATED in old.read_text(encoding="utf-8", errors="replace")
+    ]
+    stick_module.retire(root, old_riders)  # one port rides at a time
+    stick_module.install(root, files, exclusive=False)
+    return [stick_module.framework_dir(root) / relative for relative in files]
 
 
 def ride(

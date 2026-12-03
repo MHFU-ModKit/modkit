@@ -16,6 +16,7 @@ import os
 import shutil
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -36,12 +37,14 @@ from ppsspp_debug import (
     find_debuggers,
 )
 
-__all__ = ["LAUNCHER_ENV", "Launcher", "POLL", "Session", "USEC_WRAP"]
+__all__ = ["DOCKER_STICK", "LAUNCHER_ENV", "Launcher", "POLL", "Session", "USEC_WRAP"]
 
 T = TypeVar("T")
 Emulator = LocalEmulator | AppEmulator | DockerEmulator
 
 POLL = 0.1  # seconds between reads; every read stops the CPU, so faster polling stalls the game
+DOCKER_STICK = "/config/ppsspp/PSP"
+"""Where the container sees the memory stick the host reaches as `Launcher.stick()`."""
 USEC_WRAP = 1 << 32
 """PPSSPP's `usec`, the emulated clock in microseconds, wraps at 32 bits (about 71.6 min)."""
 
@@ -102,6 +105,18 @@ class Launcher:
             if found:
                 return found
         raise FileNotFoundError(f"no PPSSPP binary at {self.ppsspp or BINARIES}; set {_PPSSPP_ENV}")
+
+    def stick(self) -> Path:
+        """The memory stick (the PSP folder) this launcher's emulator uses, as this process sees
+        it: the lane's, else `inject.memstick()`."""
+        return Lane(self.lane).stick if self.lane is not None else inject.memstick()
+
+    def seen(self, path: str | os.PathLike[str]) -> Path:
+        """`path` as the emulator sees it: under the stick, in the container's mount for docker."""
+        if self.docker:
+            with suppress(ValueError):
+                return Path(DOCKER_STICK) / Path(path).relative_to(self.stick())
+        return Path(path)
 
     def docker_emulator(self, state: str | os.PathLike[str] | None = None) -> DockerEmulator:
         path = os.fspath(state) if state is not None else None

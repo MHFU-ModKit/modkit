@@ -26,8 +26,6 @@ if TYPE_CHECKING:
 
 __all__ = ["register"]
 
-UNTIL = ("village", "board", "accepted", "quest")
-
 
 def register(sub: Subparsers) -> None:
     parser = sub.add_parser(
@@ -53,7 +51,9 @@ def register(sub: Subparsers) -> None:
     parser.add_argument("--slot", type=int, default=0, help="character slot; only 0 can be chosen")
     parser.add_argument("--language", choices=boot.LANGUAGES, default="english")
     parser.add_argument("--list", action="store_true", help="print the rank's quests and stop")
-    parser.add_argument("--until", choices=UNTIL, default="quest", help="stop once this is reached")
+    parser.add_argument(
+        "--until", choices=quests.UNTIL, default="quest", help="stop once this is reached"
+    )
     parser.add_argument("--no-depart", action="store_true", help="the same as --until accepted")
     parser.add_argument("--stop", action="store_true", help="stop the emulator at the end")
     parser.add_argument(
@@ -89,31 +89,18 @@ def run(args: argparse.Namespace) -> int:
 
 def run_flow(session: Session, args: argparse.Namespace, until: str, log: quests.Log) -> int:
     """Runs the flow from boot up to the step `until`; the exit code."""
-    boot.to_village(session, args.language)
-    log("village")
-    if until == "village":
-        return 0
-    if args.board == "hall":
-        if not hall.in_hall(session) and not hall.enter(session):
-            raise RuntimeError("could not get into the gathering hall")
-        log("gathering hall")
-    rank = quests.RANKS[args.rank]
+    quests.go_on_quest(
+        session,
+        until="board" if args.list else until,
+        board=args.board,
+        counter=args.counter,
+        rank=args.rank,
+        quest=args.quest,
+        language=args.language,
+        log=log,
+    )
     if args.list or until == "board":
-        quests.open_board(session, args.rank, board=args.board, counter=args.counter)
-        log(f"{args.board} board, rank {rank}")
         for card in quests.list_quests(session):
             print(f"  {card.index:2d}  {card.name}")
             print(f"      {card.objective}  [{'/'.join(card.monsters)}]")
-        return 0
-    taken = quests.take(
-        session,
-        args.rank,
-        args.quest,
-        board=args.board,
-        counter=args.counter,
-        leave=until == "quest",
-        log=log,
-    )
-    if taken.area is not None:
-        log(f"in the quest, area index {taken.area}")
     return 0
