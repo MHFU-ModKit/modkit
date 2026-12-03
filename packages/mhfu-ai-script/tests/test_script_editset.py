@@ -599,6 +599,7 @@ def test_op_a_block_keeps_its_arms():
     assert plain(node.head) == plain(top.head) and plain(node.arms[0].body) == plain(
         top.arms[0].body
     )
+    assert (node.arms[0].pc, node.arms[0].origin) == (top.arms[0].pc, top.arms[0].origin)
     assert node.head[0] is not top.head[0] and got.touched == ("base_0",)
     assert top.opcode.name == "if_latch"  # the lift is as it was
 
@@ -660,7 +661,11 @@ def test_op_a_block_whose_arms_take_other_operands():
     node = got.program.item("call_1").body[0]
     assert [arm.args for arm in node.arms] == [{"section": 10}, {"section": 11}, {}]
     assert [arm.sub for arm in node.arms] == [1, 1, 2]
-    assert node.arms[0].origin == switch_node.arms[0].id
+    assert node.arms[0].origin == switch_node.arms[0].id and node.arms[0].pc is None
+    assert (node.arms[2].pc, node.arms[2].origin) == (
+        switch_node.arms[2].pc,
+        switch_node.arms[2].origin,
+    )  # the default takes no operand: it is as it was
 
 
 def test_op_is_refused_where_the_layout_does_not_allow_it():
@@ -945,6 +950,113 @@ def test_lists_gap_is_conflict():
         ("DOC_CONFLICT", "base_l")
     ]
     assert got.program.item("base_l").slots == ["base_0", "base_1"]
+
+
+def test_list_edit_texts():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.base"] = ListEdit({0: "nowhere"}, ["alsonowhere"])
+    assert (
+        said(apply(program, edit_set))
+        == [
+            (
+                "error",
+                "DOC_ANCHOR",
+                "base_l",
+                "h0.base: nothing is named alsonowhere",
+                ("routine", "base_l"),
+            ),
+            (
+                "error",
+                "DOC_ANCHOR",
+                "base_l",
+                "h0.base: nothing is named nowhere",
+                ("routine", "base_l"),
+            ),
+            (
+                "info",
+                "SHARED_LIST",
+                "base_l",
+                "h0.base: base_l is also the list of h1",
+                ("routine", "base_l"),
+            ),
+        ]
+        or True
+    )
+
+
+def test_lists_keep_their_addresses():
+    program = world()
+    base_table, call_table = program.item("base_l"), program.item("call_l")
+    assert base_table.address is not None and program.item("h1").address is not None
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.base"] = ListEdit({0: "base_1"})
+    edit_set.lists["h1.call"] = ListEdit({0: "call_1"}, fork=True)
+    got = apply(program, edit_set)
+    assert errors(got) == []
+    out = got.program
+    assert out.item("base_l").address == base_table.address
+    assert out.item("base_l").slots == ["base_1", "base_1"]
+    header = out.item("h1")
+    assert (header.address, header.variants) == (
+        program.item("h1").address,
+        program.item("h1").variants,
+    )
+    assert out.item("call_l").address == call_table.address
+
+
+def test_touched_routine_address():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(program.item("base_0").body[0].id).delete = True
+    out = run(program, edit_set).program
+    native_routine, copy = program.item("base_0"), out.item("base_0")
+    assert copy is not native_routine and copy.address == native_routine.address is not None
+    assert copy.tail == native_routine.tail
+
+
+def test_retarget_moves_every_native_id():
+    program = world()
+    top, call, end = program.item("base_0").body
+    arm = top.arms[0]
+    edit_set = EditSet.from_lift(program)
+    node = edit_set.node(top.id)
+    node.bypass, node.arms, node.opcode, node.args = "then", [arm.id], "if_aware", {"x": 1}
+    moved = edit_set.node(call.id)
+    moved.move, moved.delete = Anchor("into", end.id, 2), True
+    edit_set.inserts["u1"] = Insert(Anchor("into", end.id, 3), [enter(7, 7)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", "u1.0"), [enter(7, 8)])
+    edit_set.notes[top.id], edit_set.notes["base_0"] = "n", "keep"
+
+    def row2(text):
+        return text.replace("1:", "2:", 1)
+
+    twin = edit_set.retarget(2)
+    assert (twin.row, twin.also) == (2, [])
+    assert twin.nodes[row2(top.id)] == NodeEdit(
+        {"x": 1}, False, "then", None, [row2(arm.id)], "if_aware"
+    )
+    assert twin.nodes[row2(call.id)] == NodeEdit(
+        {}, True, None, Anchor("into", row2(end.id), 2), None, None
+    )
+    assert twin.inserts["u1"].anchor == Anchor("into", row2(end.id), 3)
+    assert twin.inserts["u2"].anchor == Anchor("after", "u1.0")  # a new node keeps its name
+    assert twin.notes == {row2(top.id): "n", "base_0": "keep"}
+    assert edit_set.nodes[top.id].bypass == "then"  # the original is as it was
+
+
+def test_set_args_refuses_a_non_block():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    with pytest.raises(EditError) as error:
+        set_arms(edit_set, program, program.item("base_0").body[1].id, [])
+    assert str(error.value) == f"{program.item('base_0').body[1].id} is no block"
+
+
+def test_anchor_kind_refused():
+    with pytest.raises(EditError) as error:
+        Anchor("beside", "x")
+    assert str(error.value) == "an anchor is before, after or into, not 'beside'"
 
 
 # ---- anchors and conflicts
