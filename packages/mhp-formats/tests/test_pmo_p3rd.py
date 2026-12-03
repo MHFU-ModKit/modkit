@@ -94,7 +94,9 @@ def test_external():
     assert offset == len(data) and size == len(data) + len(geometry) - 5
     assert Pmo.needs_geometry(data)
     assert Pmo.from_bytes(data, geometry) == pmo
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^size 0x.* runs past the 0x.* bytes$"):
+        Pmo.from_bytes(data[:-4], geometry)  # not where the geometry would start
+    with pytest.raises(FormatError, match="^the PMO's geometry is in a companion file, which was"):
         Pmo.from_bytes(data)
 
 
@@ -103,20 +105,20 @@ def test_inplace():
     original = pmo.to_bytes()
     assert pmo.to_bytes_inplace(original) == (original, [])
     external = _model(external=True)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="geometry in a companion file"):
         external.to_bytes_inplace(external.to_bytes())
 
 
 def test_unwritable():
     pmo = _model()
     pmo.meshes[1].materials = [2, 1]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^without a remap table every mesh's materials run in"):
         pmo.to_bytes()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^the geometry is inline$"):
         _model().geometry_bytes()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^a PMO with external geometry ends where the geometry"):
         _model(external=True, tail=b"x").to_bytes()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^an MHP3rd PMO takes p3rd.pmo.Mesh meshes$"):
         Pmo([fu_pmo.Mesh([Group(_quad(1.0))], [0])], [Material()]).to_bytes()
 
 

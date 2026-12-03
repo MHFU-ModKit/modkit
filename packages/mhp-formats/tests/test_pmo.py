@@ -126,8 +126,43 @@ def test_views():
     pmo.meshes[0].groups[0].material = 7
     pmo.meshes[1].materials = [9]
     assert pmo.material(0) is None and pmo.material(2) is None
-    with pytest.raises(IndexError):
+    pmo.meshes[1].materials = [2]  # one past the material table, as 2 is past the remap [1, 0]
+    pmo.meshes[0].groups[1].material = 2
+    assert pmo.material(2) is None and pmo.material(1) is None
+    with pytest.raises(IndexError, match="^no group 3$"):
         pmo.mesh_of(3)
+
+
+def test_palette_gaps():
+    # slot 1 is never set: it stays -1, and a vertex weighted onto it or past the palette too
+    pmo = Pmo(
+        [
+            Mesh([Group(_quad(), 0, [BoneSlot(0, 3), BoneSlot(2, 5)])], [0]),
+            Mesh([Group(_quad())], [0]),
+        ],
+        [Material()],
+    )
+    assert pmo.palette(0) == [3, -1, 5] and pmo.palette(1) == [3, -1, 5]
+    bare = Pmo([Mesh([Group(_quad())], [0])], [Material()])
+    assert bare.palette(0) == []
+    assert bare.influences(0)[1] == [(-1, 0.5), (-1, 0.5)]  # the weights name slots 0 and 1
+    assert pmo.influences(0)[1] == [(3, 0.5), (-1, 0.5)]
+
+
+def test_build_keeps_padding():
+    vertices = _quad().vertices
+    vertices.padding = b"\x07" * 4  # the 1-byte gap before each position
+    assert Block.build(vertices, QUAD_TRIS).vertices.padding == b"\x07" * 4
+
+
+def test_vertex_limit():
+    wide = Vertices(VertexType(position=BITS16), position=[(0, 0, 0)] * 0x10000)
+    assert len(Block.build(wide, [(0, 1, 0xFFFF)]).vertices) == 0x10000
+    wide.position.append((0, 0, 0))
+    with pytest.raises(ValueError, match="^65537 vertices do not fit 16-bit indices$"):
+        Block.build(wide, [])
+    with pytest.raises(ValueError, match="^a triangle indexes past the 4 vertices$"):
+        Block.build(_quad().vertices, [(0, 1, 4)])
 
 
 def test_rigid_influences():
@@ -193,7 +228,7 @@ def test_quantize_vertices():
     ],
 )
 def test_quantize_refuses(kwargs, message):
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=f"^{message}$"):
         quantize_vertices(STAGE, [(0.0, 0.0, 0.0)], **kwargs)  # type: ignore[arg-type]
 
 
@@ -271,8 +306,12 @@ def test_budget():
     assert block.budget([1]) == (1, 8, 6, 0)
     assert block.budget([0, 3]).vertices == 4
     assert _quads().budget() == (5, 16, 6, 14)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^the block draws without indices$"):
         Block([], Vertices(VertexType(position=BITS16))).budget()
+    # a list of 7 slots holds 2 triangles
+    odd = _quads()
+    odd.commands[10] = Command.prim(Prim.TRIANGLES, 7)
+    assert odd.budget([3]).triangles == 2
 
 
 def test_pack():
@@ -318,6 +357,62 @@ def test_pack_positions_only():
     positions = block.vertices.positions((8.0, 8.0, 8.0))
     assert positions[:4] == QUAD and positions[4:8] == [QUAD[0]] * 4
     assert positions[8:] == _quads().vertices.positions((8.0, 8.0, 8.0))[8:]
+
+
+def test_pack_short_list():
+    # one triangle in a list of 6 slots: it takes the first free slots, the rest repeat its last
+    block = _quads()
+    packed = block.pack(QUAD, [(0, 1, 2)], (8.0, 8.0, 8.0), [3])
+    assert packed.triangles == 1 and len(block.indices) == len(_quads().indices)
+    assert block.indices[8:14] == [8, 9, 10, 10, 10, 10]
+    assert block.vertices.color == _quads().vertices.color  # no colour given: none written
+
+
+def test_pack_collapses_to_vertex_0():
+    block = _grid()
+    packed = block.pack(QUAD, [(0, 1, 2)], (8.0, 8.0, 8.0), [2, 3])
+    assert (packed.used, packed.triangles) == (2, 1)
+    spans = block.spans()
+    first, count = spans[3]
+    assert len(block.indices) == len(_grid().indices)
+    assert block.indices[first : first + count] == [block.indices[spans[2][0]]] * count
+
+
+def test_pack_after_a_short_prim():
+    # a primitive too short to rewrite (prim 0 holds no index) does not end the pass
+    for reindex in (True, False):
+        block, alone = _quads(), _quads()
+        packed = block.pack(QUAD, QUAD_TRIS, (8.0, 8.0, 8.0), [0, 3], reindex=reindex)
+        assert packed._replace(prims=1) == alone.pack(
+            QUAD, QUAD_TRIS, (8.0, 8.0, 8.0), [3], reindex=reindex
+        )
+        assert packed.used == 1, reindex
+
+
+def test_pack_collapses_what_is_left():
+    # the first strip takes the triangle; the three after it share vertices only among themselves
+    packed = _chain().pack(QUAD, [(0, 1, 2)], (8.0, 8.0, 8.0), reindex=False)
+    assert (packed.used, packed.triangles) == (4, 1)
+
+
+def test_pack_widens_its_keep():
+    # the 2-slot strip keeps vertices 12 and 13, so six source vertices do not fit the list
+    block = _quads()
+    corners = [*QUAD, (0.0, 1.0, 0.0), (1.0, 1.0, 0.0)]
+    packed = block.pack(corners, [(0, 1, 2), (3, 4, 5)], (8.0, 8.0, 8.0), [3, 4])
+    assert packed.ran_out
+    assert (
+        block.vertices.positions((8.0, 8.0, 8.0))[12:]
+        == _quads().vertices.positions((8.0, 8.0, 8.0))[12:]
+    )
+
+
+def test_pack_leaves_shared_prims_whole():
+    # prim 0 is private, prim 2 shares vertices with prims 1 and 3 that were not chosen
+    block = _chain()
+    packed = block.pack(QUAD, [], (8.0, 8.0, 8.0), [0, 2], reindex=False)
+    assert packed.used == 1
+    assert block.vertices.position[7] == _chain().vertices.position[7]
 
 
 def test_pack_list():
@@ -373,7 +468,7 @@ def test_pack_skips_shared():
         len({block.vertices.position[vertex_index] for vertex_index in triangle}) == 1
         for triangle in block.triangles()
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^a primitive number is outside 0..3$"):
         block.pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0), [9])
 
 
@@ -422,16 +517,16 @@ def test_pack_no_collapse():
 
 def test_pack_rejects():
     block = _grid()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^the vertex type has no colour$"):
         _quad().pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0), color=(0, 0, 0, 0))
     unindexed = Block([Command(Opcode.PRIM, 3)], Vertices(VertexType(texture=BITS16)))
     with pytest.raises(ValueError):
         unindexed.pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0))
     block.vertices.vtype = VertexType(color=COLOR_5650, position=BITS16, index=BITS8)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^the vertex type has no texture coordinates$"):
         block.pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0), uvs=[(0, 0)] * 4)
     block.vertices.vtype = VertexType(position=BITS16, index=BITS8, through=True)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^pack needs transformed vertices$"):
         block.pack(QUAD, QUAD_TRIS, (1.0, 1.0, 1.0))
 
 
@@ -473,47 +568,113 @@ def test_inplace_leaves_old_bytes():
     assert len(changed) == 2
 
 
-def test_inplace_rejects():
-    original = _model().to_bytes()
-    pmo = _model()
-    pmo.groups()[2].block = Block.build(_grid(8).vertices, [(0, 1, 2)] * 60)
-    with pytest.raises(ValueError):
-        pmo.to_bytes_inplace(original)
-    pmo = _model()
-    pmo.materials.append(Material())
-    with pytest.raises(ValueError):
-        pmo.to_bytes_inplace(original)
-    with pytest.raises(ValueError):
-        Pmo([Mesh([Group(_quad())], [0])], [Material()]).to_bytes_inplace(original)
-    with pytest.raises(ValueError):
-        pmo.to_bytes_inplace(b"not a pmo")
+def _shared_split() -> tuple[Pmo, bytes]:
     block = _quad()
     shared = Pmo([Mesh([Group(block), Group(block)], [0])], [Material()])
     original = shared.to_bytes()
     shared.groups()[1].block = _quad()
-    with pytest.raises(ValueError):
-        shared.to_bytes_inplace(original)
+    return shared, original
 
 
-def test_unwritable():
-    too_many = Pmo([Mesh([Group(_quad())], list(range(256)))], [Material()])
-    with pytest.raises(ValueError):
-        too_many.to_bytes()
-    bad = Pmo([Mesh([Group(_quad(), 300)], [0])], [Material()])
-    with pytest.raises(ValueError):
-        bad.to_bytes()
-    block = _quad()
-    block.indices[0] = 300
-    with pytest.raises(ValueError):
-        Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
+def _bigger_block() -> Pmo:
+    pmo = _model()
+    pmo.groups()[2].block = Block.build(_grid(8).vertices, [(0, 1, 2)] * 60)
+    return pmo
+
+
+def _more_materials() -> Pmo:
+    pmo = _model()
+    pmo.materials.append(Material())
+    return pmo
+
+
+@pytest.mark.parametrize(
+    ("pmo", "original", "match"),
+    [
+        (
+            _bigger_block(),
+            _model().to_bytes(),
+            "^a grown block fits no hole; clear another group to make one$",
+        ),
+        (
+            _more_materials(),
+            _model().to_bytes(),
+            "^an in-place layout needs tables of the original's size$",
+        ),
+        (
+            Pmo([Mesh([Group(_quad())], [0])], [Material()]),
+            _model().to_bytes(),
+            "^an in-place layout needs the original's groups and blocks$",
+        ),
+        (_model(), b"not a pmo", "^the original is not this kind of PMO$"),
+        (*_shared_split(), "^an in-place layout needs the original's groups and blocks$"),
+        (
+            _resident(),
+            _resident().to_bytes()[:176],
+            "^the original keeps its geometry in a companion file$",
+        ),
+    ],
+)
+def test_inplace_rejects(pmo, original, match):
+    with pytest.raises(ValueError, match=match):
+        pmo.to_bytes_inplace(original)
+
+
+def test_inplace_two_grown():
+    # both grown blocks go into the one hole the cleared group leaves, one after the other
+    pmo = _resident()
+    original = pmo.to_bytes()
+    big, quad, other = pmo.groups()
+    big.block.clear()
+    steps = [(index, index + 1, index + 4) for index in range(10)]
+    quad.block = Block.build(_grid(4).vertices, steps)
+    other.block = Block.build(_grid(4).vertices, steps[::-1])
+    data, moved = pmo.to_bytes_inplace(original)
+    back = Pmo.from_bytes(data).groups()
+    assert moved == [1, 2] and len(data) == len(original)
+    # only the vertices a draw reaches come back
+    assert back[1].block.triangles() == quad.block.triangles()
+    assert back[2].block.triangles() == other.block.triangles()
+
+
+def _one_group(block: Block, material: int = 0) -> Pmo:
+    return Pmo([Mesh([Group(block, material)], [0])], [Material()])
+
+
+def _skinned_block() -> Block:
     block = _quad()
     block.vertices.vtype = SKINNED
-    with pytest.raises(ValueError):
-        Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
+    return block
+
+
+def _wide_index() -> Block:
+    block = _quad()
+    block.indices[0] = 300
+    return block
+
+
+def _no_origin() -> Block:
     block = _quad()
     del block.commands[0]
-    with pytest.raises(ValueError):
-        Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
+    return block
+
+
+@pytest.mark.parametrize(
+    ("pmo", "match"),
+    [
+        (
+            Pmo([Mesh([Group(_quad())], list(range(256)))], [Material()]),
+            "^a PMO table value does not fit: .*material_count",
+        ),
+        (_one_group(_quad(), 300), "does not fit: .* material"),
+        (_one_group(_wide_index()), "^an index does not fit B: "),
+        (_one_group(_skinned_block()), "^indices on a vertex type without an index format$"),
+        (_one_group(_no_origin()), "^VADDR and IADDR need an ORIGIN before them$"),
+    ],
+)
+def test_unwritable(pmo, match):
+    with pytest.raises(ValueError, match=match):
+        pmo.to_bytes()
 
 
 def _patched(data: bytes, offset: int, fmt: str, *values: int) -> bytes:
@@ -536,26 +697,48 @@ def test_rejects():
         data, lists[0], "<4I", 0, base, index_op | lists[0] + iaddr, vertex_op | lists[0] + vaddr
     )
     bad = [
-        b"",
-        data[:4] + b"102\0" + data[8:],
-        data[:0x50],
-        _patched(data, 8, "<I", len(data) + 16),
-        _patched(data, 40, "<I", 0),
-        _patched(data, 40, "<I", len(data)),
-        _patched(data, 0x40 + 0x18 + 0x12, "<H", 1),
-        _patched(data, groups + 16 + 2, "<H", 0),
-        _patched(data, lists[0], "<I", 0),
-        _patched(data, lists[0], "<I", Opcode.VTYPE << 24),
-        _patched(data, lists[0] + 8, "<I", Opcode.IADDR << 24 | 1),
-        _patched(data, lists[0] + 12, "<I", Opcode.VADDR << 24 | 0x401),
-        _patched(data, groups + 8, "<I", 0x1000),
-        _patched(data, 0x1C, "<H", 0xFFFF),
-        absolute,
+        (b"", r"^not a PMO b'1\.0\\x00'$"),
+        (data[:4] + b"102\0" + data[8:], r"^not a PMO b'1\.0\\x00'$"),
+        (data[:0x50], "runs past the 0x50 bytes"),
+        (_patched(data, 8, "<I", len(data) + 16), "runs past the"),
+        (
+            _patched(data, 40, "<I", 0),
+            "^a 1.0 PMO without a remap table or with external geometry$",
+        ),
+        (
+            _patched(data, 40, "<I", len(data)),
+            "^the remap table or the bone palette runs past the data$",
+        ),
+        (_patched(data, 44, "<I", len(data) - 1), "^the remap table or the bone palette runs past"),
+        (_patched(data, 0x40 + 0x18 + 0x12, "<H", 1), "mesh 1 does not start where"),
+        (_patched(data, groups + 16 + 2, "<H", 0), "bones start at 0, not 2"),
+        (_patched(data, lists[0], "<I", 0), "misses its vertices"),
+        (_patched(data, lists[0], "<I", Opcode.VTYPE << 24), "sets 2 vertex types"),
+        (_patched(data, lists[0] + 8, "<I", Opcode.IADDR << 24 | 1), "outside its buffers"),
+        (_patched(data, lists[0] + 12, "<I", Opcode.VADDR << 24 | 0x401), "misses its vertices"),
+        (_patched(data, groups + 8, "<I", 0x1000), "misses its vertices"),
+        (_patched(data, 0x1C, "<H", 0xFFFF), "PMO tables: "),
+        (absolute, "^the list at 0x0 addresses without ORIGIN$"),
     ]
-    assert not Pmo.sniff(bad[0]) and not Pmo.sniff(bad[1])
-    for blob in bad:
-        with pytest.raises(FormatError):
+    assert not Pmo.sniff(bad[0][0]) and not Pmo.sniff(bad[1][0])
+    for blob, match in bad:
+        with pytest.raises(FormatError, match=match):
             Pmo.from_bytes(blob)
+
+
+def test_origin_not_first():
+    # VADDR and IADDR count from the last ORIGIN, here the second command
+    vtype = VertexType(position=BITS16, index=BITS8)
+    vertices = quantize_vertices(VertexType(position=BITS16), QUAD, (2.0, 2.0, 2.0))
+    vertices.vtype = vtype
+    commands = block_commands(vtype, [Command.prim(Prim.TRIANGLES, 3)])
+    commands.insert(0, Command(Opcode.NOP))
+    for command_index, command in enumerate(commands):
+        if command.opcode in (Opcode.VADDR, Opcode.IADDR):
+            commands[command_index] = Command(command.opcode, 1)
+    block = Block(commands, vertices, [9, 0, 1, 2])  # the draw starts at index 1 of vertex 1
+    back = Pmo.from_bytes(_one_group(block).to_bytes()).groups()[0].block
+    assert back.commands == commands and back.vertices == vertices and back.indices == [0, 1, 2]
 
 
 def test_unindexed_iaddr():
@@ -573,13 +756,13 @@ def test_unindexed_iaddr():
     data = Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
     assert Pmo.from_bytes(data).groups()[0].block == block
     block.commands.insert(1, Command(Opcode.IADDR))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^IADDR on a vertex type without an index format$"):
         Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
     geometry = struct.unpack_from("<I", data, 52)[0]
-    with pytest.raises(FormatError):
+    with pytest.raises(FormatError, match="^the list at 0x0 sets IADDR, draws unindexed$"):
         Pmo.from_bytes(_patched(data, geometry + 12, "<I", Opcode.IADDR << 24))
     block.indices = [0]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^indices on a vertex type without an index format$"):
         Pmo([Mesh([Group(block)], [0])], [Material()]).to_bytes()
 
 
