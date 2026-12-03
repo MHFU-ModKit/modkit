@@ -85,6 +85,27 @@
       "x-modkit": {
         "api": [
           "python"
+        ],
+        "paths": [
+          "scenarios"
+        ],
+        "schemas": [
+          {
+            "name": "scenario",
+            "load": "mhfu.scenario:load",
+            "dump": "mhfu.scenario:dumps",
+            "corpus": [
+              "scenarios/*.toml"
+            ]
+          },
+          {
+            "name": "scenario-result",
+            "load": "mhfu.scenario:load_result",
+            "dump": "mhfu.scenario:dumps_result",
+            "corpus": [
+              "packages/mhfu/tests/scenario/results/*.json"
+            ]
+          }
         ]
       }
     },
