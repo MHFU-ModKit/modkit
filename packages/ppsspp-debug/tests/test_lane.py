@@ -5,7 +5,7 @@ import sys
 import time
 
 import pytest
-from ppsspp_debug import Lane, _lane, emulators
+from ppsspp_debug import Lane, _lane, emulators, hold_lock
 from ppsspp_debug._lane import settings
 
 
@@ -108,4 +108,13 @@ def test_lock_is_released_when_the_block_raises(tmp_path):
     with pytest.raises(ValueError), lane.lock():
         raise ValueError
     with lane.lock():
+        pass
+
+
+def test_hold_lock_makes_its_folder_and_refuses_a_second_holder(tmp_path):
+    path = tmp_path / "deep/er/heavy.lock"
+    with hold_lock(path):
+        with pytest.raises(BlockingIOError), hold_lock(path):
+            pytest.fail("a held lock was taken")
+    with hold_lock(path):
         pass
