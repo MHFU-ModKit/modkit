@@ -22,12 +22,14 @@ __all__ = [
     "BUTTONS",
     "CHECK_KINDS",
     "EXPRESSION_NAMES",
+    "FAULT_LINES",
     "FUNCTIONS",
     "MAX_WRITE_SOURCES",
     "MONSTER_VIEW",
     "READ_FUNCTIONS",
     "SOURCE_KINDS",
     "STATS",
+    "SUMMON_DISTANCE",
     "SUITES",
     "VIEWS",
     "ActionSpec",
@@ -47,6 +49,10 @@ SOURCE_KINDS: Final = ("log", "executes", "writes", "monster_events", "hits", "c
 """The event sources of a count."""
 MAX_WRITE_SOURCES: Final = 2
 """A `writes` source slows the whole game while armed."""
+FAULT_LINES: Final = ("compile FAILED", "exec entry not original")
+"""Log lines that make a run an `error` (guard G4)."""
+SUMMON_DISTANCE: Final = 600.0
+"""The rig's default summon distance."""
 READ_FUNCTIONS: Final = ("u8", "u16", "u32", "s16", "s32", "f32")
 FUNCTIONS: Final = ("dist", "abs", "min", "max", *READ_FUNCTIONS)
 

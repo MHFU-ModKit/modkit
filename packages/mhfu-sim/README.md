@@ -73,6 +73,16 @@ Lua here has 64-bit integers where the PSP's has 32-bit ones: values past 32 bit
 API, but arithmetic that overflows inside a mod (`0x7FFFFFFF + 1`) gives another result than in
 the game.
 
+## Scenarios
+
+`mhfu-sim scenario FILE [--root DIR] [--json PATH]` runs a scenario file (`scenarios/*.toml`) in a
+`World`: its mods and libraries (paths against `--root`, default the working directory), spawned
+monsters, the player's cells, steps and checks, judged by `mhfu.scenario`. `--json` writes the
+result. The simulated hunter has 100 health (`health = "max"`).
+
+Exit codes: 0 pass, 1 fail, 2 invalid, 3 error, 4 the file needs a game (`sim_problems` in
+`mhfu.scenario.tiers` lists why: a port, a brain, the framework's status block, a press, a savestate).
+
 ## Licence
 
 MIT.

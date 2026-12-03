@@ -3,7 +3,7 @@
 import pytest
 from mhfu import addresses
 from mhfu.scenario import ScenarioError, dumps, load, loads, problems
-from mhfu.scenario.model import Expect, Source
+from mhfu.scenario.model import SAMPLE, STEP, Expect, Source
 
 
 def test_minimal(make):
@@ -211,3 +211,25 @@ def test_source_and_expect_kinds():
 
 def test_problems_of_a_built_scenario(make):
     assert problems(make()) == []
+
+
+def test_step_times(make):
+    scenario = make(
+        run={"seconds": 10.0},
+        step=[
+            {"at": 2.5, "rig": "hold"},
+            {"every": 4.0, "until": 9.0, "rig": "hold"},
+            {"every": 5.0, "rig": "hold"},
+        ],
+    )
+    assert [step.times(10.0) for step in scenario.step] == [[2.5], [4.0, 8.0], [5.0, 10.0]]
+
+
+def test_timeline_puts_steps_before_the_sample_of_the_same_instant(make):
+    scenario = make(run={"seconds": 1.0, "sample_hz": 2.0}, step=[{"at": 0.5, "rig": "hold"}])
+    assert scenario.timeline() == [
+        (0.0, SAMPLE, 0),
+        (0.5, STEP, 0),
+        (0.5, SAMPLE, 1),
+        (1.0, SAMPLE, 2),
+    ]
