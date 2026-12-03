@@ -468,10 +468,13 @@ STRUCT_SHAPE = "struct.S: expects doc, fields and an optional size or stride"
             {"const": {"A": {"value": 1}, "B": {"doc": "d"}}},
             [f"const.{name}: expects exactly value and doc" for name in "AB"],
         ),
-        ({"address": {"A": entry(type="u8[N]")}}, ["address.A: [N] is not a const above zero"]),
+        (
+            {"address": {"A": entry(type="u8[N]")}},
+            ["address.A: [N] is not a const above zero or an enum"],
+        ),
         (
             {"struct": {"S": struct_of({"X": entry_field(type="u8[N]")})}},
-            ["struct.S.X: [N] is not a const above zero"],
+            ["struct.S.X: [N] is not a const above zero or an enum"],
         ),
         (
             {"struct": {"S": struct_of({}, bogus=1), "T": struct_of({}, bogus=1)}},
@@ -640,6 +643,16 @@ def test_a_const_sizes_an_array_in_every_language(tmp_path):
     assert table.structs["HOLDER"].HALVES.count == 3
     for found in (in_c(table, tmp_path), in_c_table(table, tmp_path), in_lua(table)):
         assert found["HOLDER_HALVES_COUNT"] == 3 and found["HOLDER_ROWS_COUNT"] == 3
+
+
+def test_an_enum_sizes_an_array():
+    data = {
+        "enum": {"E": {"names": ["one", "two"], "doc": "d"}},
+        "struct": {"S": {"doc": "d", "size": "auto", "fields": {"F": field("u32[E]", 0)}}},
+    }
+    data["struct"]["S"]["fields"]["G"] = field("u8")
+    struct = addresses.parse(data).structs["S"]
+    assert (struct.F.type, struct.G, struct.size) == ("u32[2]", 8, 12)
 
 
 def test_a_const_changes_every_offset_after_it():

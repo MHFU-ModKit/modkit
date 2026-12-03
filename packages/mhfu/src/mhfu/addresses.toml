@@ -18,8 +18,9 @@
 #   NAME = { of = ["<address name>", ...], doc = "<one line>" }
 #
 # Types: u8 u16 u32 s8 s16 s32 f32 vec3 ptr vtable fn code bytes, or a struct's name, each
-# optionally followed by [count] for an array, which also generates NAME_COUNT. fn is a function
-# entry, code any other instruction address.
+# optionally followed by [count] for an array (a number, a const, or an enum for one entry per
+# name), which also generates NAME_COUNT. fn is a function entry, code any other instruction
+# address.
 # A set is a frozenset in Python, an initializer and NAME_COUNT in C, and member = address in Lua.
 # Names are UPPER_SNAKE_CASE; an address and a value appear once.
 
@@ -1230,6 +1231,30 @@ names = ["noticed", "combat_entered", "combat_left", "flinch", "part_broken", "t
 doc = "MOVE_STATE.END, why the move player's move ended: its clip ended (the carrier handed off); the clip or LENGTH ended and the back pair was entered; the pair changed under it; stopped; replaced; the enter-action did not land the carrier; another dispatch replaced the clip; a wall ahead; a class-2 wall (the stuck pair entered); a reaction mhfu_move_react replaces started its move"
 names = ["clip", "back", "pair", "stopped", "replaced", "refused", "lost", "wall", "stuck", "reaction"]
 
+[enum.FW_THREAD]
+doc = "a framework thread, FW_STATUS.BEATS[n - 1]: the anchor watcher (mhfu_framework), the spawn poll, the deferred queue, the Lua host worker and the Lua exec thread, whose beat is a request served"
+names = ["framework", "spawn_poll", "deferred", "lua_host", "lua_exec"]
+
+[enum.FW_EVENT]
+doc = "a framework event, events.h mhfu_event_id_t + 1 and FW_STATUS.EVENTS[n - 1]; Lua subscribes with mhfu.on_<name>"
+names = ["quest_beginning", "quest_entered", "map_section_entered", "monster_spawned", "quest_targets_building", "ai_overlay_loaded", "bigmonster_slot_picked", "bigmonster_action_input", "bigmonster_action_decided", "bigmonster_ai_step", "bigmonster_action", "bigmonster_spawn", "bigmonster_death", "bigmonster_damaged", "bigmonster_noticed", "bigmonster_combat_entered", "bigmonster_combat_left", "bigmonster_flinch", "bigmonster_part_broken", "bigmonster_tail_cut", "bigmonster_enraged", "bigmonster_calmed"]
+
+[struct.FW_STATUS]
+doc = "the framework's status block in its data (status.cpp): heartbeats and counters that tell a live framework from a dead one; the block moves with the PRX build, a debugger finds it by CANARY"
+size = "auto"
+[struct.FW_STATUS.fields]
+CANARY = { offset = 0x00, type = "u32", doc = "FW_CANARY, written once at boot" }
+LAYOUT = { offset = "next", type = "u32", doc = "FW_LAYOUT of the build that wrote the block; a reader of another layout refuses it" }
+TICKS = { offset = "next", type = "u32", doc = "mhfu_tick passes run" }
+TICK_SKIPS = { offset = "next", type = "u32", doc = "mhfu_tick passes due that lua_host's gate held back (ms0 not safe, the roam not settled)" }
+TICK_ERRORS = { offset = "next", type = "u32", doc = "mhfu_tick passes that raised a Lua error" }
+RELOADS = { offset = "next", type = "u32", doc = "hot reloads that compiled" }
+RELOAD_FAILS = { offset = "next", type = "u32", doc = "hot reloads that did not compile" }
+HOOKS_OK = { offset = "next", type = "u32", doc = "hook installs that took" }
+HOOKS_FAILED = { offset = "next", type = "u32", doc = "hook installs refused or failed" }
+BEATS = { offset = "next", type = "u32[FW_THREAD]", doc = "passes per framework thread" }
+EVENTS = { offset = "next", type = "u32[FW_EVENT]", doc = "fires per framework event" }
+
 [const]
 SCREEN_BOOT = { value = 0, doc = "SCREEN_STATE: the logos, the language menu and the village, which read alike: tell them apart by SCENE_OBJECT" }
 SCREEN_MENU = { value = 1, doc = "SCREEN_STATE: the main menu, character select and a zone load; code patches take here, the JIT is cold" }
@@ -1253,3 +1278,5 @@ STEER_KEY_STEP = { value = 2, doc = "clip frames between a move's turn keys and 
 STEER_TURNS = { value = 132, doc = "code-turn values one move holds (STEER_SPEC.TURNS): one every STEER_KEY_STEP clip frames, as STEER_SAMPLES" }
 STEER_SAMPLES = { value = 132, doc = "travel samples one move holds (STEER_SPEC.SAMPLES): 2 clip frames each, so a clip of 262 frames; the Brute's longest walk has 130" }
 STEER_TRAVEL_SCALE = { value = 4, doc = "a travel sample's units to a world unit: its x and z are 16-bit multiples of 1/STEER_TRAVEL_SCALE" }
+FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
+FW_LAYOUT = { value = 1, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }
