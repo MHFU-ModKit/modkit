@@ -1303,6 +1303,226 @@ def test_ordered():
     assert switch(5, 3, name="switch_hp") == []  # only some switches stop at the first case above
 
 
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda: edit.insn("enter", 1), "enter takes ['main', 'sub', 'gate'], not 1 operand(s)"),
+        (lambda: edit.insn("enter", 1, 2, 300), "enter: gate 300 does not fit 1 byte(s)"),
+        (lambda: edit.if_("if_latch", 1, then=[]), "if_latch takes [], not 1 operand(s)"),
+        (
+            lambda: edit.if_("if_dist_flat", then=[]),
+            "if_dist_flat takes ['dist'], not 0 operand(s)",
+        ),
+        (
+            lambda: edit.switch("switch_species", 1, cases=[]),
+            "switch_species takes [], not 1 operand(s)",
+        ),
+        (
+            lambda: edit.random([(8, [])], shift=999),
+            "random_shifted: shift 999 does not fit 1 byte(s)",
+        ),
+        (lambda: edit.repeat(999, []), "repeat: count 999 does not fit 1 byte(s)"),
+        (lambda: edit.repeat(-1, []), "repeat: count -1 does not fit 1 byte(s)"),
+        (
+            lambda: edit.build("enter", {"main": 1}),
+            "enter takes ['main', 'sub', 'gate'], not ['main']",
+        ),
+        (
+            lambda: edit.build("if_dist_flat", {"dist": 1}, arms=[ir.Arm(1, {"x": 1}, [])]),
+            "if_dist_flat arm takes [], not ['x']",
+        ),
+        (
+            lambda: edit.build("random", {}, arms=[ir.Arm(1, {}, [])]),
+            "random arm takes ['weight'], not []",
+        ),
+    ],
+    ids=[
+        "insn_count",
+        "insn_width",
+        "if_count",
+        "if_missing",
+        "switch_count",
+        "shift_width",
+        "repeat_wide",
+        "repeat_negative",
+        "build_names",
+        "arm_extra",
+        "arm_missing",
+    ],
+)
+def test_builder_errors(make, message):
+    with pytest.raises(EditError) as error:
+        make()
+    assert str(error.value) == message
+
+
+def said(program):
+    """The findings of the resolved program as (level, code, where, message, node)."""
+    return [
+        (item.level, item.code, item.where, item.message, node_of(item))
+        for item in check.check(edit.resolve(program))
+    ]
+
+
+FOLLOWS = (
+    "this random follows another draw in the run; the draw is a counter that a step adds 1 to, "
+    "so its branch follows the earlier draw's, steps or not"
+)
+SCAN = "the game's scan finds markers elsewhere than the tree has"
+
+
+def finding_texts():
+    inner = edit.random([(8, [])], shift=3)
+    short = "switch_enemy_var: the game steps its opener onto the first case value"
+    return {
+        "nested": (
+            [edit.random([(16, [inner])])],
+            [
+                (
+                    "error",
+                    "RANDOM_NESTED",
+                    "random_shifted inside random: its markers are the outer block's",
+                    "n13",
+                ),
+                ("error", "SKIP_DISAGREES", f"random: {SCAN}", "n11"),
+                ("warning", "CORRELATED_DRAW", FOLLOWS, "n13"),
+            ],
+        ),
+        "weights": (
+            [blk("random", arms=[arm(1, weight=10), arm(1, weight=10)])],
+            [("error", "RANDOM_WEIGHTS", "random weights add up to 20, not 32", "n11")],
+        ),
+        "short": (
+            [edit.switch("switch_enemy_var", cases=[(4, [])])],
+            [
+                ("error", "SKIP_SHORT", short, "n11"),
+                ("error", "SKIP_DISAGREES", f"switch_enemy_var: {SCAN}", "n11"),
+            ],
+        ),
+        "stall": (
+            [edit.switch("switch_enemy_var", cases=[(0, [])])],
+            [
+                ("error", "SKIP_SHORT", short, "n11"),
+                (
+                    "error",
+                    "SKIP_STALL",
+                    "switch_enemy_var: the game's scan stops at a stall",
+                    "n11",
+                ),
+            ],
+        ),
+        "sentinel": (
+            [edit.switch("switch_enemy_var", cases=[(0x95, [])])],
+            [
+                ("error", "SKIP_SHORT", short, "n11"),
+                (
+                    "error",
+                    "SKIP_SENTINEL",
+                    "switch_enemy_var: the game's scan stops at a sentinel",
+                    "n11",
+                ),
+            ],
+        ),
+        "guard": (
+            [edit.if_("if_latch", then=[edit.insn("nop")] * 1000)],
+            [
+                ("error", "SKIP_GUARD", "if_latch: the game's scan stops at a guard", "n11"),
+                (
+                    "error",
+                    "OPS_PER_RUN",
+                    "a run from after n1 can dispatch 1010; the game stops a run at 999",
+                    "n11",
+                ),
+            ],
+        ),
+        "repeat0": (
+            [edit.repeat(0, [edit.insn("wait", 1)])],
+            [("error", "REPEAT_COUNT", "repeat runs 0 times", "n11")],
+        ),
+        "repeat nested": (
+            [edit.repeat(2, [edit.repeat(2, [])])],
+            [
+                (
+                    "error",
+                    "REPEAT_NESTED",
+                    "repeat inside repeat: a repeat keeps one loop return",
+                    "n12",
+                )
+            ],
+        ),
+        "ordered": (
+            [edit.switch("switch_species", cases=[(5, []), (3, [])])],
+            [
+                (
+                    "error",
+                    "ORDERED",
+                    "switch_species: case 3 follows case 5; cases must ascend",
+                    "n13",
+                )
+            ],
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", list(finding_texts()))
+def test_finding_texts(name):
+    body, want = finding_texts()[name]
+    program = world()
+    edit.put(program, "base_0", body)
+    assert [(*item[:2], "base_0", *item[2:]) for item in want] == said(program)
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        (
+            [edit.insn("call", 1), edit.insn("end", 0)],
+            [("warning", "EMPTY_SLOT", "call call[1] under h0: the slot is empty", "n11")],
+        ),
+        (
+            [edit.insn("call", 2), edit.insn("end", 0)],
+            [("error", "INDEX_PAST_LIST", "call call[2] under h0: the list has 2 entries", "n11")],
+        ),
+        (
+            [edit.insn("end", 1)],
+            [
+                (
+                    "error",
+                    "END_KIND_CONTEXT",
+                    "end return belongs to call; base_0 runs as base",
+                    "n11",
+                )
+            ],
+        ),
+        (
+            [edit.insn("end", 0)],
+            [("warning", "DEAD_CODE", "if_latch follows an end or goto and never runs", "n0")],
+        ),
+    ],
+    ids=["empty_slot", "past_list", "end_context", "dead_code"],
+)
+def test_more_finding_texts(body, want):
+    program = world()
+    edit.put(program, "base_0", body)
+    wanted = {item[1] for item in want}
+    got = [item for item in said(program) if item[1] in wanted]
+    assert [(*item[:2], "base_0", *item[2:]) for item in want] == got
+
+
+def test_a_routine_that_falls_off():
+    program = world()
+    edit.add(program, ir.Routine("loose", [edit.insn("wait", 1)]))
+    edit.set_slot(program, "call_l", 2, "loose")
+    got = {item[1]: item for item in said(program)}
+    assert got["FALLS_OFF"] == (
+        "error",
+        "FALLS_OFF",
+        "loose",
+        "loose can run off its end: finish it with end or goto",
+        "n11",
+    )
+
+
 def test_native_equal_cases_stay():
     switch_node = blk("switch_species", arms=[arm(1, case=6), arm(1, case=6)])
     program = native(ir.Program(1, BASE, [ir.Routine("r", [switch_node, ins("end", kind=0)])]))
