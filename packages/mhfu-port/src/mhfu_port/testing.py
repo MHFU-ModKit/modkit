@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import tomli_w
+from mhfu.findings import Finding
+from mhfu_ai_script.check import finding_at
 from mhp_formats import Channel, Clip, Keyframe, Pac, Tmh, TmhImage, Track, fu
 from mhp_formats.anim import quantize
 from mhp_formats.skeleton import Bone, Skeleton
@@ -23,6 +25,8 @@ from .mesh import Part, Skinned
 
 __all__ = [
     "CHARGE_TIMING",
+    "DeriveSpy",
+    "FakeData",
     "FATIGUE_BASE",
     "ZINOGRE_UPS",
     "assert_zinogre_charge_timing",
@@ -59,6 +63,34 @@ ZINOGRE_UPS = {
     "p3_1_17": (55, 75, 100, 100),
 }
 """The Zinogre charge-up ladders every derivation names."""
+
+
+class DeriveSpy:
+    """A stand-in for a `derive`: keeps what it was called with, answers `("table", [MORE])`."""
+
+    MORE: Finding = finding_at("info", "X", "more")
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def __call__(self, *args: Any) -> tuple[str, list[Finding]]:
+        self.calls.append(args)
+        return "table", [self.MORE]
+
+
+class FakeData:
+    """The two games a table reads, as markers: `p3rd.read(file)` answers `("p3rd", file)`."""
+
+    class _Game:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def read(self, file: int) -> tuple[str, int]:
+            return self.name, file
+
+    def __init__(self) -> None:
+        self.p3rd = self._Game("p3rd")
+        self.mhfu = self._Game("mhfu")
 
 
 def assert_zinogre_charge_timing(charge: Charge) -> None:

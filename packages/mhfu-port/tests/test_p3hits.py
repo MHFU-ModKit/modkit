@@ -149,7 +149,7 @@ HITS = Hits(RECORDS, ())
 LENGTHS = {61: Length(100.0)}
 
 
-def walk(code: Code, lengths=LENGTHS, **options) -> Walk:
+def walk(code: Code, lengths=LENGTHS, table_ids=None, **options) -> Walk:
     tick = BASE
     moveset = SimpleNamespace(
         code=code,
@@ -157,7 +157,7 @@ def walk(code: Code, lengths=LENGTHS, **options) -> Walk:
         vtable=None,
         tick_entry=tick,
         translator={},
-        table_ids=lambda site, entry: None,
+        table_ids=table_ids or (lambda site, entry: None),
     )
     return Walk(moveset, HITS, lengths, **options)  # type: ignore[arg-type]
 
@@ -314,6 +314,202 @@ def test_a_clip_the_donor_lacks_ends_the_walk():
 
 
 COUNTER, GAUGE = 0xF64, 0xFF4
+
+
+def kill(assembler: Asm, slot: int) -> None:
+    assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", slot))
+    assembler.call(p3hits.KILL)
+
+
+def enter(assembler: Asm, main: int, sub: int) -> None:
+    assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", main), asm.li("a2", sub))
+    assembler.call(p3moveset.ACT_SET)
+
+
+def carry(assembler: Asm, main: int, sub: int, blend: int) -> None:
+    assembler(
+        asm.addu("a0", "s0", "zero"), asm.li("a1", main), asm.li("a2", sub), asm.li("a3", blend)
+    )
+    assembler.call(p3hits.CARRY)
+
+
+def spawn_with(assembler: Asm, slot: int, record: int, helper: int, flags: int | None) -> None:
+    assembler(asm.addu("a0", "s0", "zero"), asm.li("a1", slot), asm.li("a2", record))
+    if flags is not None:
+        assembler(asm.li("a3", flags))
+    assembler.call(helper)
+
+
+def leave(assembler: Asm) -> None:
+    assembler.call(LEAVE)
+
+
+def at_frame_40(then: Callable[[Asm], None]) -> Callable[[Asm], None]:
+    """A tick that does `then` once the cursor crosses frame 40, then leaves."""
+
+    def tick(assembler: Asm) -> None:
+        gate(assembler, 0, F40)
+        assembler.branch("beq", "v0", "zero", "done")
+        then(assembler)
+        leave(assembler)
+
+    return tick
+
+
+LEFT = ((0, 9),)
+PLAYED_61 = dict(clip=61, blend=4, start=0.0, ended="pair")
+
+
+def one_step(plan: p3hits.Plan) -> p3hits.Step:
+    (step,) = plan.steps
+    return step
+
+
+def plan_of_ticks(phase_zero, phase_one, lengths=LENGTHS) -> p3hits.Plan:
+    return walk(species(phase_one, phase_zero), lengths).plan(pair())
+
+
+def spawner(helper: int, flags: int | None) -> Callable[[Asm], None]:
+    def first(assembler: Asm) -> None:
+        play(assembler, 61)
+        spawn_with(assembler, 0, 5, helper, flags)
+
+    return first
+
+
+def killed_at_40(assembler: Asm) -> None:
+    at_frame_40(lambda tick: kill(tick, 0))(assembler)
+
+
+REFRESH = p3hits.FLAG_REFRESH
+SPAWNED = {
+    "kill ends the node": (first_phase, killed_at_40, 20, (Hit(0, 5, 0, 20.0, 40.0),)),
+    "refreshed until killed": (
+        spawner(p3moveset.ATTACK, REFRESH),
+        killed_at_40,
+        20,
+        (Hit(0, 5, REFRESH, 20.0, 40.0),),
+    ),
+    "refreshed and left": (
+        spawner(p3moveset.ATTACK, REFRESH),
+        leave,
+        1,
+        (Hit(0, 5, REFRESH, 20.0, None),),
+    ),
+    "no flags": (spawner(p3moveset.ATTACK0, None), leave, 1, (Hit(0, 5, 0, 20.0, 50.0),)),
+}
+
+
+@pytest.mark.parametrize("case", SPAWNED)
+def test_spawned_hits(case):
+    first, tick, ticks, hits = SPAWNED[case]
+    step = one_step(plan_of_ticks(first, tick))
+    assert (step.ticks, step.hits) == (ticks, hits)
+
+
+def test_node_outlives_clip():
+    def outlives(assembler: Asm) -> None:
+        play(assembler, 61)
+        spawn_with(assembler, 0, 5, p3moveset.ATTACK, p3hits.FLAG_OUTLIVES)
+
+    plan = plan_of_ticks(
+        outlives,
+        at_frame_40(lambda assembler: play(assembler, 62)),
+        {61: Length(100.0), 62: Length(40.0)},
+    )
+    first, second = plan.steps
+    assert first.hits == (Hit(0, 5, p3hits.FLAG_OUTLIVES, 20.0, 50.0),) and first.stop == 40.0
+    assert second.hits == (Hit(0, 5, p3hits.FLAG_OUTLIVES, 0.0, 12.0, True),)
+
+
+def test_hand_over_and_carry():
+    plan = plan_of_ticks(first_phase, lambda assembler: enter(assembler, 7, 13))
+    assert (plan.leaves, plan.complete, one_step(plan).hand) == (((7, 13),), True, None)
+    plan = plan_of_ticks(first_phase, lambda assembler: carry(assembler, 7, 13, 6))
+    assert (plan.leaves, one_step(plan).hand) == (((7, 13),), 6)
+    plan = plan_of_ticks(first_phase, lambda assembler: assembler.call(next(iter(p3moveset.END))))
+    assert plan.leaves == LEFT and one_step(plan).hand is None
+
+
+def test_motion_noted_once():
+    def moves(assembler: Asm) -> None:
+        for _ in range(2):
+            assembler(asm.addu("a0", "s0", "zero"))
+            assembler.call(p3hits.MOTION[0])
+        leave(assembler)
+
+    note = p3hits.Note("motion", "the handler moves the monster by code")
+    assert plan_of_ticks(first_phase, moves).notes == (note,)
+
+
+@pytest.mark.parametrize(
+    ("first", "note"),
+    [
+        (lambda assembler: spawn(assembler, 0, 99), "attack record 99 is not in the hit block"),
+        (lambda assembler: spawn(assembler, 0, 7), "attack record 7 is not in the hit block"),
+    ],
+)
+def test_spawn_bad_record(first, note):
+    plan = plan_of_ticks(lambda assembler: (play(assembler, 61), first(assembler)), leave)
+    assert plan.notes == (p3hits.Note("unresolved", note),) and one_step(plan).hits == ()
+
+
+def test_spawn_before_clip():
+    plan = plan_of_ticks(lambda assembler: (spawn(assembler, 0, 5), play(assembler, 61)), leave)
+    assert plan.notes[0].code == "unresolved" and "is computed" in plan.notes[0].text
+    assert one_step(plan).hits == ()
+
+
+def play_loaded(assembler: Asm, blend: int = 4, start: int = 0) -> None:
+    """A play of the clip id a byte of the entity holds."""
+    assembler(
+        asm.addu("a0", "s0", "zero"),
+        asm.lbu("a1", 0x10, "s0"),
+        asm.li("a2", blend),
+        asm.li("a3", start),
+    )
+    assembler.call(p3moveset.EXECUTOR)
+
+
+def test_table_clip_by_phase():
+    asked = []
+
+    def table(site: int, entry) -> list[int]:
+        asked.append((site, entry))
+        return [0, 61, 62]
+
+    lengths = {61: Length(100.0), 62: Length(40.0)}
+    plan = walk(species(leave, play_loaded), lengths, table).plan(pair())
+    assert (plan.steps[0].clip, plan.complete) == (61, True) and len(asked) == 1
+    assert asked[0][1] == pair().entry
+
+    def then_leave(assembler: Asm) -> None:
+        play_loaded(assembler)
+        leave(assembler)
+
+    later = walk(species(then_leave, first_phase), lengths, table).plan(pair())
+    assert [step.clip for step in later.steps] == [61, 62]
+    short = walk(species(then_leave, first_phase), lengths, lambda site, entry: [0, 61])
+    assert [step.clip for step in short.plan(pair()).steps] == [61, 61]
+
+
+def test_computed_clip_ends_walk():
+    plan = walk(species(leave, play_loaded)).plan(pair())
+    assert not plan.complete and plan.steps == ()
+    (note,) = plan.notes
+    assert note.code == "unresolved" and note.text.startswith("the clip played at 0x001")
+    assert note.text.endswith(" is computed")
+    empty = walk(species(leave, play_loaded), table_ids=lambda site, entry: [0, 0]).plan(pair())
+    assert not empty.complete and len(empty.notes) == 1
+
+
+def test_play_blend_and_start():
+    def played(assembler: Asm) -> None:
+        play_loaded(assembler, 7, 20)
+
+    plan = walk(species(leave, played), table_ids=lambda site, entry: [61]).plan(pair())
+    (step,) = plan.steps
+    assert (step.clip, step.blend, step.start) == (61, 7, 20.0)
 
 
 def counts_down(assembler: Asm) -> None:
@@ -904,3 +1100,147 @@ def test_zinogre_blends_in_for_the_frames_it_plays_a_clip_with(plans):
             (1092, (0, 24)),
             (455, (26, 38)),
         ]
+
+
+@pytest.mark.parametrize(("bucket", "bearing"), [(0, 1), (127, 32513), (128, -32767), (255, -255)])
+def test_bearing_of_bucket(bucket, bearing):
+    assert p3hits._bearing_of(bucket) == bearing
+
+
+@pytest.mark.parametrize(
+    ("span", "angle"),
+    [((0, 10), 2816), ((0, 126), 127 * 256), ((200, 255), 14336), ((100, 200), 0x8000)]
+    + [((0, 127), 0x8000), ((127, 128), 0x8000), ((128, 200), 0x8000), ((255, 255), 256)],
+)
+def test_outer_angle(span, angle):
+    assert p3hits._outer(span) == angle
+
+
+@pytest.mark.parametrize(
+    ("value", "target", "near"),
+    [(100, 100, True), (164, 100, True), (168, 100, False), (36, 100, True), (-100, 100, False)]
+    + [(-3000, -3000, True), (-3000 + 64 + 93, -3000, True), (-3000 + 64 + 94, -3000, False)],
+)
+def test_near(value, target, near):
+    assert p3hits._near(value, target) is near
+
+
+@pytest.mark.parametrize(
+    ("raw", "signed"),
+    [(0, 0), (0x7FFF, 32767), (0x8000, -32768), (0xFFFF, -1), (0x10001, 1), (-1, -1)],
+)
+def test_signed16(raw, signed):
+    assert p3hits._signed16(raw) == signed
+
+
+@pytest.mark.parametrize(
+    ("frame", "value"),
+    [(-5, 0), (0, 0), (5, 50), (10, 100), (15, 200), (20, 300), (25, 300)],
+)
+def test_interp(frame, value):
+    assert p3hits._interp([0, 10, 20], {0: 0, 10: 100, 20: 300}, frame) == value
+
+
+def test_code_turn_series():
+    assert p3hits._code({}) == ()
+    assert p3hits._code({0.0: 0, 10.0: 100}) == (0, 20, 40, 60, 80, 100)
+    assert p3hits._code({0.0: 0, 4.0: 40000}) == (0, 20000, 32767)
+    assert p3hits._code({0.0: 0, 4.0: -40000}) == (0, -20000, -32767)
+    assert p3hits._code({0.0: 0, 10.0: p3hits.MIN_CODE - 1}) == ()
+    assert p3hits._code({0.0: 0, 2.0: p3hits.MIN_CODE})[-1] == p3hits.MIN_CODE
+
+
+def test_trace_path():
+    trace = {0.0: p3motion.Pose(0.0, 0.0, 0.0), 10.0: p3motion.Pose(10.0, 5.0, 20.0)}
+    assert p3hits._path(trace) == tuple((float(2 * index), float(4 * index)) for index in range(6))
+    assert p3hits._path({}) == ()
+    still = {0.0: p3motion.Pose(0.0, 0.0, 0.0), 10.0: p3motion.Pose(0.2, 0.0, 0.3)}
+    assert p3hits._path(still) == ()
+    nudge = {0.0: p3motion.Pose(0.0, 0.0, 0.0), 2.0: p3motion.Pose(0.0, 0.0, p3hits.MIN_TRAVEL)}
+    assert p3hits._path(nudge) == ((0.0, 0.0), (0.0, 0.5))
+
+
+def test_trace_height():
+    rise = {0.0: p3motion.Pose(0.0, 0.0, 0.0), 10.0: p3motion.Pose(0.0, 20.0, 0.0)}
+    assert p3hits._height(rise, 10) == tuple(float(2 * index) for index in range(11))
+    assert p3hits._height(rise, 12)[-1] == 20.0
+    assert p3hits._height({}, 10) == ()
+    flat = {0.0: p3motion.Pose(0.0, 0.0, 0.0), 10.0: p3motion.Pose(0.0, 0.9, 0.0)}
+    assert p3hits._height(flat, 10) == ()
+    step = {0.0: p3motion.Pose(0.0, 0.0, 0.0), 10.0: p3motion.Pose(0.0, p3hits.MIN_LIFT, 0.0)}
+    assert p3hits._height(step, 10)[-1] == p3hits.MIN_LIFT
+
+
+def turns_while_it_plays(window: bool) -> Callable[[Asm], None]:
+    """A tick that turns, in the window of frames 0 to 40 or at every tick, until the clip ends."""
+
+    def tick(assembler: Asm) -> None:
+        if window:
+            gate(assembler, 3, F0, F40)
+            assembler.branch("beq", "v0", "zero", "check")
+        assembler(asm.li("a1", 100), asm.addu("a0", "s0", "zero"))
+        assembler.call(p3hits.TURN)
+        assembler.label("check")
+        assembler(asm.addu("a0", "s0", "zero"))
+        assembler.call(p3hits.CLIP_ENDED)
+        assembler.branch("beq", "v0", "zero", "done")
+        leave(assembler)
+
+    return tick
+
+
+@pytest.mark.parametrize(("window", "span"), [(False, (0.0, 100.0)), (True, (0.0, 40.0))])
+def test_same_ticks_one_turn(window, span):
+    plan = walk(species(turns_while_it_plays(window), first_clip)).plan(pair())
+    (step,) = plan.steps
+    assert (step.ended, step.ticks, step.turns) == ("clip", 50, (p3hits.Turn(100, span),))
+
+
+def first_clip(assembler: Asm) -> None:
+    play(assembler, 61)
+
+
+GATE_ANSWERS = [
+    # (mode, low, high, cursor, answer): the cursor moves 2 frames an AI frame
+    (0, 10, 0, 8.0, True),
+    (0, 10, 0, 10.0, False),
+    (0, 10, 0, 6.0, False),
+    (1, 10, 0, 8.0, True),
+    (1, 10, 0, 7.9, False),
+    (2, 10, 0, 7.9, True),
+    (2, 10, 0, 8.0, False),
+    (3, 10, 20, 8.0, True),
+    (3, 10, 20, 18.0, True),
+    (3, 10, 20, 7.9, False),
+    (3, 10, 20, 18.1, False),
+    (4, 10, 20, 8.0, False),
+    (4, 10, 20, 8.1, True),
+    (4, 10, 20, 18.0, True),
+    (4, 10, 20, 18.1, False),
+    (5, 10, 20, 8.0, True),
+    (5, 10, 20, 17.9, True),
+    (5, 10, 20, 18.0, False),
+    (5, 10, 20, 7.9, False),
+    (6, 10, 0, 10.0, True),
+    (6, 10, 0, 9.9, False),
+    (7, 10, 20, 10.0, True),
+    (7, 10, 20, 20.0, True),
+    (7, 10, 20, 9.9, False),
+    (7, 10, 20, 20.1, False),
+    (1, 100, 0, 99.0, True),  # the cursor stops at the clip's end
+    (3, 100, 100, 99.0, True),
+    (None, 0, 0, 98.0, True),  # the clip ends within the frame
+    (None, 0, 0, 97.9, False),
+]
+
+
+@pytest.mark.parametrize(("mode", "low", "high", "cursor", "answer"), GATE_ANSWERS)
+def test_gate_answer(mode, low, high, cursor, answer):
+    asked = p3hits._Query(mode, float(low), float(high))
+    assert walk(species(leave, leave))._answer(asked, 61, cursor) is answer
+
+
+def test_gate_unknown_clip():
+    asked = p3hits._Query(1, 10.0, 0.0)
+    assert walk(species(leave, leave))._answer(asked, 99, 8.0) is None
+    assert walk(species(leave, leave))._answer(asked, None, 8.0) is None

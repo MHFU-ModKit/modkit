@@ -178,3 +178,32 @@ def test_host(data):
         (47, 44),
     )  # em75's ATTACH
     assert built_rig.skeleton.to_bytes() == host.to_bytes()
+
+
+# 0 root, 1 hip; 2 has two leaves (3, 4); 5 is a bare leaf at the extreme; 6 a pair at the other
+APPENDAGES = [-1, 0, 1, 2, 2, 1, 1, 6]
+HEIGHTS = [0.0, 0.0, 10.0, 20.0, 30.0, 99.0, -50.0, -99.0]
+BIND = [(0.0, 0.0, z) for z in HEIGHTS]
+
+
+def pick_appendage(head: bool, limit: int = 3, taken=(), ceiling: int = len(APPENDAGES)):
+    kids = rig._children(APPENDAGES)
+    return rig._pick_appendage(APPENDAGES, kids, BIND, limit, set(taken), ceiling, head)
+
+
+@pytest.mark.parametrize(
+    ("head", "limit", "taken", "ceiling", "want"),
+    [
+        (True, 3, (), 8, {2, 3, 4}),  # the extreme joint 5 is a leaf: the highest pair of subtrees
+        (False, 3, (), 8, {6, 7}),  # the extreme joint 7 is a leaf of the subtree above it
+        (True, 3, (2,), 8, {6, 7}),  # a taken subtree is passed over
+        (True, 3, (2, 6), 8, {5}),  # nothing else fits: the leaf stands
+        (True, 2, (), 8, {6, 7}),  # the pair is the only subtree of two
+        (True, 3, (), 5, {2, 3, 4}),
+        (True, 3, (), 4, {3}),  # every subtree of two reaches the ceiling: the leaf stands
+        (True, 1, (), 8, {5}),
+        (True, 3, tuple(range(8)), 8, set()),
+    ],
+)
+def test_pick_appendage(head, limit, taken, ceiling, want):
+    assert pick_appendage(head, limit, taken, ceiling) == want

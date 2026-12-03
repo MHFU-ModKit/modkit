@@ -4,13 +4,15 @@ import csv
 import io
 
 import pytest
-from mhfu import checkout
+from mhfu import checkout, files
 from mhfu.em.moveset import Moveset
 from mhfu.files import monster_pac
 from mhfu_port import manifest, motion, slots
 from mhfu_port.cli import main, parser
+from mhfu_port.cli import slots as slots_cli
 from mhfu_port.cli.slots import run_labels, run_slots
 from mhfu_port.layout import Layout
+from mhfu_port.testing import manifest_head, model_pac, table_text
 from mhp_formats import Channel, Clip, Keyframe, Pac, Track, fu, p3rd
 
 ROT_X = 0x008
@@ -185,3 +187,132 @@ def test_cli(data, tmp_path, capsys):
     }
     got = {row["clip"]: row["slot"] for row in csv.DictReader(named.open()) if row["clip"]}
     assert got == pinned | {"charge": "101"}
+
+
+DRIVEN = {1: ((7, 13),), 2: ((7, 1), (7, 14)), 3: ((2, 2),), 9: ((2, 3),), 5000: ((2, 9),)}
+
+
+@pytest.fixture
+def games(tmp_path, donor, monkeypatch):
+    """Two extracted roots with a host PAC (entries 1 to 3 filled, 5 long) and the donor's
+    moveset; no overlay, the pairs that drive the entries are `DRIVEN`."""
+    for root in ("fu", "p3"):
+        (tmp_path / root / "data_files").mkdir(parents=True)
+    host = Pac.from_bytes(model_pac())
+    host.entries[3] = build(donor, [{1, 2, 3}, set(), set()], 5).to_bytes()
+    (tmp_path / "fu" / "data_files" / f"file_{monster_pac(TIGREX):05d}.bin").write_bytes(
+        host.to_bytes()
+    )
+    anim = p3rd.Anim([[None, clip(10), clip(20), clip(30, 1), clip(40)], [clip(5)], []])
+    (tmp_path / "p3" / "data_files" / f"file_{BRUTE_MOVESET:05d}.bin").write_bytes(anim.to_bytes())
+    monkeypatch.setattr(files.Extracted, "species_overlay", lambda self, species: None)
+    monkeypatch.setattr(slots_cli, "Moveset", lambda overlay: None)
+    monkeypatch.setattr(slots, "driven", lambda moveset: DRIVEN)
+    return [
+        "--host",
+        str(TIGREX),
+        "--donor",
+        str(BRUTE_MOVESET),
+        "--data",
+        str(tmp_path / "fu"),
+        "--p3rd-data",
+        str(tmp_path / "p3"),
+    ]
+
+
+def test_slots_listing(games, capsys):
+    assert main(["slots", *games]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "slot,driven_by,pairs,host_streams,port_streams,host_frames,port_frames,shared,source,clip",
+        '1,"(7,13)",1,0,,10,,,,',
+        '2,"(7,1) (7,14)",2,0,,20,,,,',
+        '3,"(2,2)",1,0,,30,,,,',
+        '9,"(2,3)",1,,,,,,,',
+    ]
+    assert captured.err.splitlines() == [
+        "4 slots, 4 driven by a (main, sub) pair",
+        "  1 driven slots have no host clip, so their pairs cannot animate:",
+        "    9",
+        "  1 driven ids name no slot of the 105: 5000",
+    ]
+
+
+def test_slots_with_a_port(games, tmp_path, capsys, donor):
+    host = Pac.from_bytes(model_pac())
+    host.entries[3] = build(donor, [{1, 2, 3, 4}, set(), set()], 5).to_bytes()
+    port = tmp_path / "port.bin"
+    port.write_bytes(host.to_bytes())
+    out = tmp_path / "slots.csv"
+    assert main(["slots", str(port), *games, "-o", str(out)]) == 0
+    assert out.read_text().splitlines() == [
+        "slot,driven_by,pairs,host_streams,port_streams,host_frames,port_frames,shared,source,clip",
+        '1,"(7,13)",1,0,0,10,10,1,same 1,',
+        '2,"(7,1) (7,14)",2,0,0,20,20,1,same 2,',
+        '3,"(2,2)",1,0,0,30,30,1,same 3,',
+        "4,,0,,0,,40,1,same 4,",
+        '9,"(2,3)",1,,,,,,,',
+    ]
+    assert capsys.readouterr().err.splitlines() == [
+        "5 slots, 4 driven by a (main, sub) pair",
+        "  1 driven slots have no host clip, so their pairs cannot animate:",
+        "    9",
+        "  1 driven ids name no slot of the 105: 5000",
+        "  0 port slots share their clip (at most 1)",
+        "  port: 4 own donor clip, 0 the fill, 0 unknown",
+    ]
+
+
+def test_slots_needs_host(games, capsys):
+    assert main(["slots", *games[2:]]) == 1
+    assert capsys.readouterr().err == "mhfu-port slots: give --host or --manifest\n"
+
+
+def test_labels_per_build(games, tmp_path, capsys, donor):
+    labels = tmp_path / "labels.txt"
+    labels.write_text("1 -> seen\n2 -> other\n")
+    builds = []
+    for name, used in (("old", {1}), ("new", {1, 2})):
+        host = Pac.from_bytes(model_pac())
+        host.entries[3] = build(donor, [used, set(), set()], 5).to_bytes()
+        builds.append(tmp_path / f"{name}.bin")
+        builds[-1].write_bytes(host.to_bytes())
+    out = tmp_path / "labels.csv"
+    assert main(["labels", str(labels), *map(str, builds), *games, "-o", str(out)]) == 0
+    assert out.read_text().splitlines() == [
+        "slot,label,driven_by,old,new,transfers",
+        '1,seen,"(7,13)",same 1,same 1,old new',
+        '2,other,"(7,1) (7,14)",empty,same 2,new',
+    ]
+    assert capsys.readouterr().err.splitlines() == [
+        "2 labels over 2 builds",
+        "  old: 1 hold their own donor clip",
+        "  new: 2 hold their own donor clip",
+        "  1 under every build",
+    ]
+    twice = [builds[0], tmp_path / "sub" / "old.bin"]
+    (tmp_path / "sub").mkdir()
+    twice[1].write_bytes(builds[0].read_bytes())
+    assert main(["labels", str(labels), *map(str, twice), *games]) == 1
+    assert capsys.readouterr().err == "mhfu-port labels: two builds named old\n"
+
+
+def test_slots_from_manifest(games, tmp_path, capsys):
+    path = tmp_path / "port.toml"
+    path.write_text(manifest_head(model=5248, species=TIGREX) + table_text("clips.walk", source=1))
+    roots = games[4:]
+    assert main(["slots", "--manifest", str(path), *roots]) == 0
+    from_manifest = capsys.readouterr()
+    assert main(["slots", *games]) == 0
+    explicit = capsys.readouterr()
+    assert from_manifest.out.splitlines()[0] == explicit.out.splitlines()[0]
+    assert [row.split(",")[-1] for row in from_manifest.out.splitlines()[1:]] == [
+        "walk",
+        "",
+        "",
+        "",
+    ]
+    assert from_manifest.err.splitlines()[0] == explicit.err.splitlines()[0]
+    other = ["--manifest", str(path), "--host", "0", *roots]
+    assert main(["slots", *other]) == 1
+    assert capsys.readouterr().err.startswith("mhfu-port slots: ")

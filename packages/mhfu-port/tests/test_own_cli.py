@@ -2,8 +2,13 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 from types import SimpleNamespace
 
+import pytest
 from mhfu import checkout, steering
+from mhfu.findings import Finding
+from mhfu_ai_script.budget import LIMIT
+from mhfu_port import data as game_data
 from mhfu_port import layout, manifest, motion, moves, slots
+from mhfu_port.brain import fatigue, own
 from mhfu_port.brain.splice import Spliced
 from mhfu_port.cli import main
 from mhfu_port.cli.own import describe
@@ -66,6 +71,105 @@ def test_the_list_shows_the_motion_a_move_makes_by_code():
     assert "lunges -3 to 2" in line and "rises" not in line
     port_manifest.clips["charge"].lift = [0.0, 3.0, -9.0]
     assert "rises -9" in describe(port_manifest, "p3_7_13", 3)
+
+
+HEAD = "  p3_7_13 (slot 3)  clip 61 charge"
+DESCRIBED = [
+    ({}, HEAD),
+    ({"anim": 5, "clip": None}, "  p3_7_13 (slot 3)  clip 5 None"),
+    ({"steer": manifest.Steer(turn="hunter")}, HEAD + "  turns to the target at the host charge"),
+    (
+        {"steer": manifest.Steer(turn="hunter", rate=546, window=(10, 40))},
+        HEAD + "  turns to the target at 546 in frames 10-40",
+    ),
+    ({"steer": manifest.Steer(turn="fixed", angle=-90.0)}, HEAD + "  turns -90 degrees"),
+    (
+        {"steer": manifest.Steer(turn="fixed", angle=45.5, window=(2, 8))},
+        HEAD + "  turns 45.5 degrees in frames (2, 8)",
+    ),
+    (
+        {"steer": manifest.Steer(turn="aim"), "code_turn": [100, 16384]},
+        HEAD + "  turns to the target along its code turn  code turn +90 degrees",
+    ),
+    ({"aim_out": 12}, HEAD + "  slides the rest of the angle over 12 AI frames after"),
+    ({"travel": [(0.0, 0.0), (2.0, -5.5), (3.0, 4.0)]}, HEAD + "  travels 3, 4 over 3 samples"),
+    ({"length": 90}, HEAD + "  90 AI frames"),
+    ({"stop": 80}, HEAD + "  frames 0-80"),
+]
+
+
+@pytest.mark.parametrize(("fields", "want"), DESCRIBED)
+def test_describe_move(fields, want):
+    port_manifest = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\n")
+    for key, value in fields.items():
+        setattr(port_manifest.moves["p3_7_13"], key, value)
+    assert describe(port_manifest, "p3_7_13", 3) == want
+
+
+PAIRS = '"7,13" = "own"\n"7,12" = "own"\n"2,19" = "own"\n"7,0" = "own"'
+DERIVED = """
+[moves.p3_7_13]
+clip = 'charge'
+after = 'p3_7_13_2'
+[moves.p3_7_13_2]
+clip = 'charge'
+[moves.p3_7_12]
+clip = 'charge'
+after = 'p3_7_13_2'
+[moves.p3_2_19]
+pick = [[0, 127, 'p3_2_19_a0'], [128, 255, 'p3_2_19_a1']]
+[moves.p3_2_19_a0]
+clip = 'charge'
+after = 'p3_7_13_2'
+[moves.p3_2_19_a1]
+clip = 'charge'
+[moves.p3_7_0]
+clip = 'charge'
+"""
+
+
+def test_own_listing(tmp_path, capsys, monkeypatch):
+    pairs = TEXT.replace('"7,13" = "own"', PAIRS)
+    path = tmp_path / "x.toml"
+    path.write_text(pairs + "[moves.p3_7_0]\nclip = 'charge'\n")
+    found = [Finding("warning", "W1", "careful"), Finding("error", "E1", "bad")]
+    expanded = manifest.loads(pairs + DERIVED)
+    monkeypatch.setattr(own, "expand", lambda port, games: (expanded, found))
+    monkeypatch.setattr(game_data, "from_arguments", lambda args: None)
+    assert main(["own", str(path)]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"own z: MHP3rd 23, 4 pairs, 6 own moves of {manifest.OWN_MOVES}",
+        "2,19  p3_2_19: picks by the target's bearing, in 256ths of a turn: "
+        "0-127 p3_2_19_a0, 128-255 p3_2_19_a1",
+        "  p3_2_19_a0 (slot 0)  clip 61 charge",
+        "  p3_7_13_2 (slot 5)  clip 61 charge",
+        "  p3_2_19_a1 (slot 1)  clip 61 charge",
+        "7,0  p3_7_0: the manifest's own move",
+        "7,12  p3_7_12 + 1 more",
+        "  p3_7_12 (slot 3)  clip 61 charge",
+        "  p3_7_13_2 (slot 5)  clip 61 charge  shared with p3_2_19",
+        "7,13  p3_7_13 + 1 more",
+        "  p3_7_13 (slot 4)  clip 61 charge",
+        "  p3_7_13_2 (slot 5)  clip 61 charge  shared with p3_2_19",
+        "warning careful [W1]",
+        "error bad [E1]",
+    ]
+    assert main(["own", str(path)]) == 1
+    capsys.readouterr()
+    monkeypatch.setattr(own, "expand", lambda port, games: (expanded, found[:1]))
+    assert main(["own", str(path)]) == 0
+
+
+def test_describe_spare_and_no_slot():
+    port_manifest = manifest.loads(TEXT + "[moves.p3_7_13]\nclip = 'charge'\n")
+    move = port_manifest.moves["p3_7_13"]
+    move.attacks = [manifest.AttackWindow(6, 56, 80, "a"), manifest.AttackWindow(34, 10, 12, "b")]
+    port_manifest.attacks = [manifest.Attack(34)]
+    assert describe(port_manifest, "p3_7_13", None).splitlines() == [
+        "  p3_7_13 (slot None)  clip 61 charge",
+        "      a -> host record 6, frames 56-80",
+        "      b -> host record 34 (spare), frames 10-12",
+    ]
 
 
 def test_the_list_names_the_pair_and_the_chain_a_step_is_shared_with():
@@ -156,3 +260,33 @@ def test_the_summary_sorts_a_pair_that_turns_then_plays_a_move():
         "  pair 7,23 -> 1,2  x3",
         "  pair 7,23 -> own p3_7_0 (slot 5)  x3",
     ]
+
+
+def test_splice_summary():
+    spliced = Spliced(None, [], {"r1": "a", "r2": "b"}, {((7, 1), (2, 3)): 5}, {})  # type: ignore[arg-type]
+    worst = SimpleNamespace(count=42)
+    built = SimpleNamespace(
+        image=SimpleNamespace(data=bytes(120)),
+        budget=SimpleNamespace(worst=worst),
+        lift=SimpleNamespace(base=0x100, end=0x100 + 100),
+    )
+    found = [Finding("warning", "B", "x"), Finding("info", "A", "y"), Finding("warning", "B", "z")]
+    assert summary(spliced, built, found).splitlines() == [  # type: ignore[arg-type]
+        f"  2 routines added, +20 bytes, worst run 42 of {LIMIT}",
+        "  pair 7,1 -> 2,3  x5",
+        "  findings: A 1, B 2",
+    ]
+    bare = SimpleNamespace(image=None)
+    assert summary(spliced, bare, []).splitlines()[0] == "  2 routines added"  # type: ignore[arg-type]
+    assert summary(spliced, bare, []).splitlines()[-1] == "  findings: none"  # type: ignore[arg-type]
+    quiet = SimpleNamespace(image=SimpleNamespace(), budget=SimpleNamespace(worst=None))
+    assert summary(spliced, quiet, []).splitlines()[0] == "  2 routines added"  # type: ignore[arg-type]
+
+
+def test_summary_fatigue():
+    stamina = fatigue.Fatigue(1000, (400, 600), 2250, 500, 15, True, {(1, 5): 15}, {"slam": 20})
+    spliced = Spliced(None, [], {}, {}, {})  # type: ignore[arg-type]
+    lines = summary(spliced, SimpleNamespace(image=None), [], stamina).splitlines()  # type: ignore[arg-type]
+    assert lines[-2] == (
+        "  fatigue: 1 pair costs, 1 own moves; stamina 400 or 600 of 1000, tired 2250 frames"
+    )

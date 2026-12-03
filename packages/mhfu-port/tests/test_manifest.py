@@ -531,6 +531,177 @@ def test_own_move():
     assert "steer" not in text and "start" not in text and "stop" not in text
 
 
+def _attacks(count: int, **fields: int) -> str:
+    row = "[[moves.o.attack]]\n" + "".join(f"{key} = {value}\n" for key, value in fields.items())
+    return row * count
+
+
+def _steer(**fields: str) -> str:
+    return "[moves.o.steer]\n" + "".join(f"{key} = {value}\n" for key, value in fields.items())
+
+
+FIXED = {"turn": "'fixed'", "angle": "5", "frames": "4"}
+OWN_REFUSED = [
+    ("hold_max = 5\n", "moves.o: an own move has no claim or hold_max"),
+    (_attacks(5, id=1, frame=1), "moves.o: the move player holds 4 attacks"),
+    (_attacks(1, id=-1, frame=0), "moves.o.attack[0]: id and frame are 0 or more"),
+    (_attacks(1, id=0, frame=-1), "moves.o.attack[0]: id and frame are 0 or more"),
+    (_attacks(1, id=0, frame=3, end=3), "moves.o.attack[0]: end is after frame"),
+    ("length = 0\n", "moves.o: length is at least 1 AI frame"),
+    ("start = 5\nstop = 5\n", "moves.o: stop 5 is not after start 5"),
+    ("start = 70000\n", "moves.o: start and stop are clip frames, 0 to 65535"),
+    ("carrier = [8, 0]\n", "moves.o: carrier main is a main state"),
+    (_steer(angle="5"), "moves.o.steer: angle goes with turn = fixed"),
+    (_steer(turn="'fixed'", frames="4"), "moves.o.steer: angle goes with turn = fixed"),
+    (_steer(frames="4"), "moves.o.steer: frames goes with turn = fixed"),
+    (
+        _steer(**FIXED, window="[1, 2]"),
+        "moves.o.steer: turn = fixed takes frames or window",
+    ),
+    (_steer(turn="'fixed'", angle="5"), "moves.o.steer: turn = fixed takes frames or window"),
+    (_steer(**{**FIXED, "frames": "0"}), "moves.o.steer: frames is 1..32767"),
+    (_steer(**{**FIXED, "frames": "32768"}), "moves.o.steer: frames is 1..32767"),
+    (_steer(**{**FIXED, "angle": "360"}), "moves.o.steer: angle is under one turn"),
+    (_steer(**{**FIXED, "angle": "-360"}), "moves.o.steer: angle is under one turn"),
+    (_steer(rate="0"), "moves.o.steer: rate is 1..65535"),
+    (_steer(rate="65536"), "moves.o.steer: rate is 1..65535"),
+    (_steer(turn="'aim'"), "moves.o.steer: turn = aim needs a code_turn"),
+    ("code_turn = [-32769]\n", "moves.o: code_turn values are signed 16 bits"),
+    ("code_turn = [32768]\n", "moves.o: code_turn values are signed 16 bits"),
+    ("aim_out = 256\n", "moves.o: aim_out is 0 to 255 AI frames"),
+    ("aim_out = -1\n", "moves.o: aim_out is 0 to 255 AI frames"),
+    (
+        "code_turn = [1]\n" + _steer(turn="'aim'", window="[1, 2]"),
+        "moves.o.steer: window goes with turn = hunter, away or fixed",
+    ),
+    (_steer(window="[1, 2]"), "moves.o.steer: window goes with turn = hunter, away or fixed"),
+    (
+        _steer(turn="'hunter'", window="[3, 3]"),
+        "moves.o.steer: window is 0 <= from < to",
+    ),
+]
+OWN_ACCEPTED = [
+    _attacks(4, id=1, frame=1),
+    _attacks(1, id=0, frame=0),
+    _attacks(1, id=0, frame=3, end=4),
+    "length = 1\n",
+    "carrier = [7, 0]\n",
+    _steer(**{**FIXED, "frames": "1"}),
+    _steer(**{**FIXED, "frames": "32767"}),
+    _steer(**{**FIXED, "angle": "359.5"}),
+    _steer(**{**FIXED, "angle": "-359.5"}),
+    _steer(rate="1"),
+    _steer(rate="65535"),
+    "code_turn = [1]\n" + _steer(turn="'aim'"),
+    "code_turn = [-32768, 32767]\n",
+    "aim_out = 0\n",
+    "aim_out = 255\n",
+    _steer(turn="'hunter'", window="[0, 3]"),
+    _steer(turn="'away'", window="[0, 3]"),
+]
+
+
+@pytest.mark.parametrize(("extra", "message"), OWN_REFUSED)
+def test_own_move_refused(extra, message):
+    with pytest.raises(ManifestError) as refused:
+        manifest.loads(_with(OWN + extra))
+    assert str(refused.value) == message
+
+
+@pytest.mark.parametrize("extra", OWN_ACCEPTED)
+def test_own_move_limits(extra):
+    assert manifest.loads(_with(OWN + extra)).moves["o"].own
+
+
+HURT = "[[hurtbox]]\nbone = 1\nradius = 1.0\n"
+HITZONE = "[[hitzone]]\nstate = 's'\n"
+ZERO_ROW = [0] * 10
+BYTE_ROWS = [ZERO_ROW] * 6 + [[0] * 9 + [255]]
+PART_REFUSED = [
+    ("[parts.p]\nindex = 8\n", "parts.p: index 8 is not a part"),
+    ("[parts.p]\nindex = 3\nhitzone_row = 7\n", "parts.p: hitzone_row is not a row"),
+    ("[parts.p]\nindex = 3\nsever_below = 50\n", "parts.p: sever_below goes with severable"),
+    (SEVER + "sever_below = 0\n", "parts.p: sever_below is an HP percent, 1..100"),
+    (SEVER + "sever_below = 101\n", "parts.p: sever_below is an HP percent, 1..100"),
+    (
+        SEVER + "sever_below = 5\n" + SEVER.replace("p]", "q]") + "sever_below = 6\n",
+        "parts: p, q all set sever_below; the gate holds one",
+    ),
+    (HURT + "part = 8\n", "hurtbox[0]: part 8 is not a part"),
+    (HURT + "hitzone_row = 7\n", "hurtbox[0]: hitzone_row 7 is not a row"),
+    (HURT + "offset = [0, 0]\n", "hurtbox[0].offset: needs x, y, z"),
+    (HURT + "to = [0, 0]\n", "hurtbox[0].to: needs x, y, z"),
+    (HITZONE + "rows = [[0]]\n", "hitzone[0]: needs 7 rows"),
+    (
+        HITZONE + f"rows = {[ZERO_ROW] * 7}\n" + HITZONE + "rows = [[0]]\n",
+        "hitzone[1]: needs 7 rows",
+    ),
+    (
+        HITZONE + f"rows = {[ZERO_ROW] * 2 + [[0] * 9] + [ZERO_ROW] * 4}\n",
+        "hitzone[0].rows[2]: raw, cut, impact, shot, fire, water, dragon, thunder, ice, ko",
+    ),
+    (
+        HITZONE + f"rows = {[ZERO_ROW] * 6 + [[0] * 9 + [256]]}\n",
+        "hitzone[0].rows[6]: a percentage is 0..255",
+    ),
+    (
+        HITZONE + f"rows = {[ZERO_ROW] * 6 + [[0] * 9 + [-1]]}\n",
+        "hitzone[0].rows[6]: a percentage is 0..255",
+    ),
+    (
+        "[[hitbox]]\nset = 1\nbone = 1\nradius = 1.0\n"
+        "[[hitbox]]\nbone = 1\nradius = 1.0\nset = -1\n",
+        "hitbox[1]: set is 0 or more",
+    ),
+    (
+        "[[hitbox]]\nset = 1\nbone = 1\nradius = 1.0\noffset = [1]\n",
+        "hitbox[0].offset: needs x, y, z",
+    ),
+    ("[[hitbox]]\nset = 1\nbone = 1\nradius = 1.0\nto = [1]\n", "hitbox[0].to: needs x, y, z"),
+    ("[[attack]]\nid = -1\n", "attack[0]: id is 0 or more"),
+    ("[[attack]]\nid = 1\n[[attack]]\nid = 1\n", "attack[1]: record 1 is declared twice"),
+    ("[[attack]]\nid = 1\npower = 256\n", "attack[0]: 256 is not a byte"),
+    ("[[attack]]\nid = 1\nelement = -1\n", "attack[0]: -1 is not a byte"),
+    ("[[attack]]\nid = 1\nvolume = 256\n", "attack[0]: 256 is not a byte"),
+    ("[[attack]]\nid = 1\nkind = 256\n", "attack[0]: 256 is not a byte"),
+    ("[[attack]]\nid = 1\nactive = 256\n", "attack[0]: 256 is not a byte"),
+    (
+        MOVE + "[[effect]]\nmove = 'm'\nframe = 1\nid = 1\nbone = 1\n"
+        "[[effect]]\nmove = 'x'\nframe = 1\nid = 1\nbone = 1\n",
+        "effect[1]: move 'x' is not in moves",
+    ),
+    (
+        "[moves.pk]\nmain = 1\nsub = 2\npick = [[0, 255, 'm']]\n",
+        "moves.pk: a picker is an own move",
+    ),
+    (
+        "".join(f"[moves.o{index}]\nanim = 1\n" for index in range(manifest.OWN_MOVES + 1)),
+        f"moves: {manifest.OWN_MOVES + 1} own moves, the framework holds {manifest.OWN_MOVES}",
+    ),
+]
+PART_ACCEPTED = [
+    "[parts.p]\nindex = 0\n",
+    "[parts.p]\nindex = 3\nhitzone_row = 6\n",
+    SEVER + "sever_below = 1\n",
+    SEVER + "sever_below = 100\n",
+    HITZONE + f"rows = {BYTE_ROWS}\n",
+    "[[attack]]\nid = 0\npower = 255\nelement = 0\nvolume = 255\nkind = 255\nactive = 255\n",
+    "".join(f"[moves.o{index}]\nanim = 1\n" for index in range(manifest.OWN_MOVES)),
+]
+
+
+@pytest.mark.parametrize(("extra", "message"), PART_REFUSED)
+def test_manifest_refused(extra, message):
+    with pytest.raises(ManifestError) as refused:
+        manifest.loads(_with(extra))
+    assert str(refused.value) == message
+
+
+@pytest.mark.parametrize("extra", PART_ACCEPTED)
+def test_manifest_limits(extra):
+    manifest.loads(_with(extra))
+
+
 CUT = (
     "[clips.a]\nslot = 65\nsource = 7\nstart = 0\nframes = 2\n"
     "[clips.b]\nslot = 83\nsource = 7\nstart = 2\nframes = 9\n"

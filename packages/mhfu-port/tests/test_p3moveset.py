@@ -5,6 +5,7 @@ import io
 import struct
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from mhfu.memory import Image
@@ -300,6 +301,27 @@ def test_sites(species):
     assert moveset.pairs[1, 3].sites <= moveset.sites and len(moveset.pairs[1, 3].sites) == 1
 
 
+def test_pair_sites(species):
+    moveset, address_of = species
+    after = {"h00": "h01", "h01": "h02", "h02": "d1", "d1_0": "d1_1", "d1_1": "d1_2"}
+    after |= {"d1_2": "d1_3", "d1_3": "d1_4"}
+    for pair, label in {
+        (0, 0): "h00",
+        (0, 1): "h01",
+        (0, 2): "h02",
+        (1, 0): "d1_0",
+        (1, 1): "d1_1",
+        (1, 2): "d1_2",
+        (1, 3): "d1_3",
+        (1, 7): "d1_0",
+    }.items():
+        inside = {
+            site for site in moveset.sites if address_of[label] <= site < address_of[after[label]]
+        }
+        assert len(inside) == 1 and moveset.pairs[pair].sites == inside, pair
+    assert moveset.pairs[1, 4].sites == frozenset()
+
+
 def test_translator(species):
     moveset, _ = species
     assert moveset.translator == {(0, 2): frozenset([(0, 1)]), (1, 7): frozenset([(1, 0)])}
@@ -495,3 +517,105 @@ def test_translator_evaluates_nor():
         asm.NOP,
     )
     assert run(3, 9) == {(3, 0xF4)}
+
+
+class Table:
+    """The overlay's memory as `table_ids` reads it: the table at one address."""
+
+    def __init__(self, address: int, ids: list[int]) -> None:
+        self.address, self.ids, self.asked = address, ids, []
+
+    def read(self, address: int, count: int) -> bytes:
+        self.asked.append((address, count))
+        return bytes(self.ids) if address == self.address else bytes(count)
+
+
+def table_ids(*body: int, entry=(), spill: int | None = 0, ids=(11, 12, 13, 21, 22, 23)):
+    """`Moveset.table_ids` over a handler that copies the table at 0x200040 to its stack (the
+    word `spill` bytes up) and plays a byte of it; `body` replaces the load of a1."""
+    words = [
+        asm.PROLOGUE,
+        asm.lui("v0", 0x20),
+        asm.lw("v1", 0x40, "v0"),
+        *([] if spill is None else [asm.sw("v1", spill, "sp")]),
+        *body,
+        asm.jal(p3moveset.EXECUTOR),
+        asm.NOP,
+        *asm.EPILOGUE,
+    ]
+    blob = struct.pack(f"<{len(words)}I", *words)
+    site = BASE + 4 * (len(words) - 4)
+    memory = Table(0x200040, list(ids))
+    code = Code(Image(blob, BASE), range(BASE, BASE + len(blob)))
+    moveset = SimpleNamespace(code=code, ovl=memory)
+    return Moveset.table_ids(moveset, site, entry), memory.asked  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("entry", "want"),
+    [
+        ((), [11, 12, 13, 21, 22, 23]),
+        ((None, 3), [11, 12, 13, 21, 22, 23]),
+        ((0,), [11, 12, 13]),
+        ((1,), [21, 22, 23]),
+        ((2,), [11, 12, 13, 21, 22, 23]),
+    ],
+)
+def test_table_ids_by_variant(entry, want):
+    got, asked = table_ids(asm.lbu("a1", 4, "sp"), entry=entry)
+    assert got == want and asked == [(0x200040, p3moveset.VARIANTS * p3moveset.PHASES)]
+
+
+def test_table_ids_needs_a_copy():
+    assert table_ids(asm.li("a1", 5))[0] is None
+    assert table_ids(asm.lbu("a1", 4, "sp"), spill=4)[0] is None
+    assert table_ids(asm.lbu("a1", 4, "sp"), spill=None)[0] is None
+
+
+def alias_pair(handler=0x100, clips=(), kind="move", entry=(1,), **fields):
+    values = {
+        "main": 0,
+        "sub": 0,
+        "handler": handler,
+        "clips": clips,
+        "computed": False,
+        "kind": kind,
+        "attacks": (),
+        "next": (),
+        "sites": frozenset(),
+        "entry": entry,
+    }
+    return p3moveset.Pair(**{**values, **fields})
+
+
+def test_alias_merges_pairs():
+    first = alias_pair(
+        clips=(7, 5), attacks=(Attack(1, 2, 0),), next=((3, 1),), sites=frozenset([0x10])
+    )
+    second = alias_pair(
+        clips=(5, 9),
+        computed=True,
+        kind="reaction",
+        attacks=(Attack(1, 2, 0), Attack(2, 3, 1)),
+        next=((1, 1),),
+        sites=frozenset([0x20]),
+    )
+    got = p3moveset._alias((4, 8), [first, second])
+    assert got == p3moveset.Pair(
+        4,
+        8,
+        0x100,
+        (5, 7, 9),
+        True,
+        "reaction",
+        (Attack(1, 2, 0), Attack(2, 3, 1)),
+        ((1, 1), (3, 1)),
+        frozenset([0x10, 0x20]),
+        (1,),
+    )
+    assert p3moveset._alias((4, 8), [first]).kind == "move"
+
+
+def test_alias_differing_pairs():
+    got = p3moveset._alias((4, 8), [alias_pair(0x100, entry=(1,)), alias_pair(0x200, entry=(2,))])
+    assert (got.handler, got.entry) == (None, ())
