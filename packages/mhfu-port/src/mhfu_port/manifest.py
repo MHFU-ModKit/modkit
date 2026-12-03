@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import tomli_w
 from mhfu import addresses, files, hitzone, inject, steering
+from mhfu.codec import key_of, keyed
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
@@ -103,7 +104,6 @@ PARTS = behaviour.PARTS
 SEAM_RULES = behaviour.SEAM_RULES
 UNLIMITED_DIST = behaviour.UNLIMITED_DIST
 _need = behaviour.need
-_toml = behaviour.toml
 
 MOVE_ATTACKS: int = addresses.MOVE.ATTACKS.count or 0
 """Attacks the move player holds per move."""
@@ -157,8 +157,8 @@ class Source:
     em_id: int | None = None
     """Donor species, for a donor the builder's tables do not know; picks the anim
     record-to-bone map. Negative builds unmapped."""
-    geo_override: int | None = field(default=None, metadata=_toml("geo"))
-    anim_override: int | None = field(default=None, metadata=_toml("anim"))
+    geo_override: int | None = field(default=None, metadata=keyed("geo"))
+    anim_override: int | None = field(default=None, metadata=keyed("anim"))
 
     @property
     def geo(self) -> int:
@@ -187,7 +187,7 @@ class Build:
     skip_bones: list[int] | None = None
     """Overrides the donor species' skipped bones."""
     drop_joints: list[int] | None = None
-    blend_count: int = field(default=3, metadata=_toml("nb"))
+    blend_count: int = field(default=3, metadata=keyed("nb"))
     """Joints a guessed skin blends per vertex."""
 
 
@@ -239,7 +239,7 @@ class Clip:
 class Claim:
     """The host enter-actions a move takes over: any main in `mains`, every sub or only `sub`."""
 
-    mains: list[int] = field(metadata=_toml("main"))
+    mains: list[int] = field(metadata=keyed("main"))
     sub: int | None = None
 
     def __post_init__(self) -> None:
@@ -312,7 +312,7 @@ class Move:
     after: str | None = None
     hold_max: int | None = None
     claim: Claim | None = None
-    attacks: list[AttackWindow] = field(default_factory=list, metadata=_toml("attack"))
+    attacks: list[AttackWindow] = field(default_factory=list, metadata=keyed("attack"))
     steer: Steer = field(default_factory=Steer)
     length: int | None = None
     """AI frames from the clip's dispatch, the blend's among them; None: until the clip ends."""
@@ -379,7 +379,7 @@ class Hurtbox:
     hitzone_row: int | None = None
     shape: Shape = "sphere"
     offset: list[float] | None = None
-    far: list[float] | None = field(default=None, metadata=_toml("to"))
+    far: list[float] | None = field(default=None, metadata=keyed("to"))
     flags: int = 0
     label: str = ""
 
@@ -410,7 +410,7 @@ class HitzoneState:
     """One damage grid: rows of `hitzone.COLUMNS` percentages. The grid is species data the
     port inherits from its host."""
 
-    name: str = field(metadata=_toml("state"))
+    name: str = field(metadata=keyed("state"))
     rows: list[list[int]] = field(default_factory=list)
     label: str = ""
 
@@ -427,7 +427,7 @@ class Hitbox:
     set: int
     shape: Shape = "sphere"
     offset: list[float] | None = None
-    far: list[float] | None = field(default=None, metadata=_toml("to"))
+    far: list[float] | None = field(default=None, metadata=keyed("to"))
     flags: int = 0
     label: str = ""
 
@@ -612,14 +612,14 @@ class Manifest:
     clips: dict[str, Clip] = field(default_factory=dict)
     moves: dict[str, Move] = field(default_factory=dict)
     parts: dict[str, Part] = field(default_factory=dict)
-    hurtboxes: list[Hurtbox] = field(default_factory=list, metadata=_toml("hurtbox"))
-    hitzones: list[HitzoneState] = field(default_factory=list, metadata=_toml("hitzone"))
-    hitboxes: list[Hitbox] = field(default_factory=list, metadata=_toml("hitbox"))
-    attacks: list[Attack] = field(default_factory=list, metadata=_toml("attack"))
-    effects: list[Effect] = field(default_factory=list, metadata=_toml("effect"))
+    hurtboxes: list[Hurtbox] = field(default_factory=list, metadata=keyed("hurtbox"))
+    hitzones: list[HitzoneState] = field(default_factory=list, metadata=keyed("hitzone"))
+    hitboxes: list[Hitbox] = field(default_factory=list, metadata=keyed("hitbox"))
+    attacks: list[Attack] = field(default_factory=list, metadata=keyed("attack"))
+    effects: list[Effect] = field(default_factory=list, metadata=keyed("effect"))
     behaviour: Behaviour = field(default_factory=Behaviour)
     brain: Brain | None = None
-    path: Path | None = field(default=None, compare=False, repr=False, metadata=_toml(""))
+    path: Path | None = field(default=None, compare=False, repr=False, metadata=keyed(""))
     """Where it was loaded from; not part of its identity."""
 
     def rename_clip(self, old: str, new: str) -> None:
@@ -642,8 +642,7 @@ T = TypeVar("T", bound="DataclassInstance")
 
 def _key(schema_field: dataclasses.Field[Any]) -> str:
     """The field's TOML key; empty for a field that is not stored."""
-    key: str = schema_field.metadata.get("toml", schema_field.name)
-    return key
+    return key_of(schema_field)
 
 
 @functools.cache

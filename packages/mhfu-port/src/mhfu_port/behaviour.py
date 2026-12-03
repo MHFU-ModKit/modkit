@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from mhfu import addresses, hitzone
+from mhfu.codec import key_of, keyed
 
 if TYPE_CHECKING:
     from .manifest import Manifest
@@ -94,8 +95,8 @@ def need(ok: bool, where: str, why: str) -> None:
 
 
 def toml(key: str) -> dict[str, str]:
-    """Field metadata: the TOML key the field is stored under; empty for none."""
-    return {"toml": key}
+    """Field metadata: the TOML key the field is stored under."""
+    return keyed(key)
 
 
 Event = str
@@ -1199,10 +1200,7 @@ def _legacy(raw: dict[str, Any], where: str) -> Rule:
         for schema_field in dataclasses.fields(Rule)
         if schema_field.name not in _SINCE_V1
     )
-    names = {
-        schema_field.metadata.get("toml", schema_field.name): schema_field.name
-        for schema_field in fields
-    }
+    names = {key_of(schema_field): schema_field.name for schema_field in fields}
     unknown = sorted(set(raw) - set(names))
     need(not unknown, where, f"unknown key(s) {', '.join(unknown)}")
     need("play" in raw, where, "play: missing")
