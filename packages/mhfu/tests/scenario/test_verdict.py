@@ -17,7 +17,7 @@ from mhfu.scenario import (
     run_verdict,
 )
 from mhfu.scenario.model import Expect, Source
-from mhfu.scenario.verdict import changes, count_log
+from mhfu.scenario.verdict import changes, count_log, series_sha256
 
 EXPRESSION = "player.health > 1"
 
@@ -256,3 +256,10 @@ def test_changes_counts_differences_from_the_one_before():
 def test_count_log_matches_the_regex():
     source = Source(log=r"tick \d")
     assert count_log(source, ["tick 1", "tock", "tick x", "a tick 2"]) == 2
+
+
+def test_series_hash_follows_the_samples():
+    first = [Sample(0.0, {"a": 1}), Sample(0.2, {"a": None})]
+    assert series_sha256(first) == series_sha256([Sample(0.0, {"a": 1}), Sample(0.2, {"a": None})])
+    assert series_sha256(first) != series_sha256([Sample(0.0, {"a": 1}), Sample(0.2, {"a": 2})])
+    assert series_sha256(first) != series_sha256(first[:1])

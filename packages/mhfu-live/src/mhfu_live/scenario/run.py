@@ -18,20 +18,20 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import importlib.metadata
+import json
 import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from mhfu import addresses, checkout, inject, points
+from mhfu import addresses, checkout, codec, inject, points
 from mhfu.files import Extracted
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
@@ -51,10 +51,9 @@ from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
 from ppsspp_debug import DebuggerError, Disconnected, Unsupported
 
-from mhfu_live import boot, quests, route, timecontrol
+from mhfu_live import boot, clips, quests, route, timecontrol
 from mhfu_live import framework as framework_status
 from mhfu_live import stick as stick_module
-from mhfu_live.clips import rider
 from mhfu_live.rig import Rig, big_monsters
 from mhfu_live.scenario import cache
 from mhfu_live.scenario.sources import Sources
@@ -125,6 +124,15 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
             for path in paths
             if not resolve(path, root).is_file()
         ]
+    staged = {Path(name).name for name in build_spec.mods}
+    for index, step in enumerate(scenario.step):
+        if step.rig == "rewrite_mod" and len(step.args) == 2:
+            if Path(str(step.args[0])).name not in staged:
+                found.append(f"step[{index}]: {step.args[0]} is not a mod of build.mods")
+            if not resolve(str(step.args[1]), root).is_file():
+                found.append(f"step[{index}]: no replacement {step.args[1]} under {root}")
+        if step.rig == "push_brain" and not resolve(str(step.args[0]), root).is_file():
+            found.append(f"step[{index}]: no brain file {step.args[0]} under {root}")
     if scenario.player.map_dir is not None and not resolve(scenario.player.map_dir, root).exists():
         found.append(f"player.map {scenario.player.map_dir}: no such folder")
     return found
@@ -156,13 +164,14 @@ def ensure_out_dir(out: Path) -> Path:
 # --- build ---
 
 
-def _port_table(manifest: Path) -> dict[str, Any]:
-    port = tomllib.loads(manifest.read_text(encoding="utf-8")).get("port", {})
-    return dict(port) if isinstance(port, dict) else {}
+PORT_REPORT = "port.json"
+"""The facts `mhfu-port inject --report` writes beside a built port's directories."""
+INJECT_DIR = inject.INJECT_SUBDIR.rpartition("/")[2]
 
 
-def _inject_port(manifest: Path, top: Path) -> None:
-    """`mhfu-port inject` into `top`, in a subprocess: the runner is MIT, the port builder GPL."""
+def _run_inject(manifest: Path, built: Path) -> None:
+    """`mhfu-port inject` into `built` (`inject/`, `mods/lib/`, the report), in a subprocess: the
+    runner is MIT, the port builder GPL."""
     code = "import sys; from mhfu_port.cli import main; sys.exit(main(sys.argv[1:]))"
     command = [
         sys.executable,
@@ -171,15 +180,57 @@ def _inject_port(manifest: Path, top: Path) -> None:
         "inject",
         str(manifest),
         "--dir",
-        str(top / inject.INJECT_SUBDIR.rpartition("/")[2]),
+        str(built / INJECT_DIR),
         "--lib",
-        str(top / stick_module.MODS_DIR / inject.LIB),
+        str(built / stick_module.MODS_DIR / inject.LIB),
+        "--report",
+        str(built / PORT_REPORT),
     ]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
         raise RunError(
             f"mhfu-port inject {manifest}: {(done.stderr or done.stdout).strip()[-400:]}"
         )
+
+
+def _builder_versions() -> str:
+    return " ".join(f"{name} {_modules().get(name, '')}" for name in ("mhfu", "mhfu-port"))
+
+
+def _built_port(manifest: Path) -> Path:
+    """A port built once per manifest: its `inject/`, `mods/lib/` and report, in the cache.
+
+    The key is the manifest's bytes and the builder's versions, not the game data or the builder's
+    code: delete `<cache>/ports` after changing either.
+    """
+    key = _sha256(manifest.read_bytes() + _builder_versions().encode())
+    built = cache.cache_root() / "ports" / key
+    if not built.is_dir():
+        partial = built.with_name(f"{key}.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        (partial / INJECT_DIR).mkdir(parents=True)
+        (partial / stick_module.MODS_DIR / inject.LIB).mkdir(parents=True)
+        _run_inject(manifest, partial)
+        partial.rename(built)
+    return built
+
+
+def _stage_port(manifest: Path, top: Path) -> dict[str, bytes]:
+    """Put a built port into the staged `top`; the bridge, runtime and rider that ride it."""
+    built = _built_port(manifest)
+    shutil.copytree(built / INJECT_DIR, top / INJECT_DIR, dirs_exist_ok=True)
+    lib = Path(stick_module.MODS_DIR) / inject.LIB
+    shutil.copytree(built / lib, top / lib, dirs_exist_ok=True)
+    problems: list[str] = []
+    facts = codec.decode(
+        inject.PortFacts,
+        json.loads((built / PORT_REPORT).read_text(encoding="utf-8")),
+        "port report",
+        problems,
+    )
+    if facts is None:
+        raise RunError(f"{manifest}: {'; '.join(problems)}")
+    return clips.port_files(facts.name, facts.pac, facts.host_species, facts.replace, facts.moves)
 
 
 def _ship_brain(path: Path, stick_root: Path) -> None:
@@ -224,36 +275,15 @@ def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
             tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
         for name in spec.libs:
             tree[str(mods / inject.LIB / Path(name).name)] = resolve(name, root).read_bytes()
-        if spec.bridge or spec.ports:
-            tree[str(mods / checkout.cli_bridge().name)] = checkout.cli_bridge().read_bytes()
+        if spec.bridge:
+            tree |= clips.bridge_file()
         for manifest in map(lambda name: resolve(name, root), spec.ports):
-            _inject_port(manifest, top)
-            tree.update(_rider_files(manifest, top))
+            tree.update(_stage_port(manifest, top))
         for name in spec.brains:
             _ship_brain(resolve(name, root), stick_root)
     except FileNotFoundError as error:
         raise RunError(f"build: {error}") from error
     return tree | stick_module.read_tree(top)
-
-
-def _rider_files(manifest: Path, top: Path) -> dict[str, bytes]:
-    """A port's rider mod and the runtime it requires."""
-    table = _port_table(manifest)
-    name = str(table.get("name", manifest.stem))
-    moves = top / stick_module.MODS_DIR / inject.LIB / inject.port_module(name, "moves")
-    text = rider(
-        name,
-        str(table.get("pac", f"{name}.bin")),
-        int(table.get("host_species", 75)),
-        [int(species) for species in table.get("replace", [])],
-        brain=moves.is_file(),
-    )
-    mods = PurePosixPath(stick_module.MODS_DIR)
-    runtime = checkout.port_runtime()
-    return {
-        str(mods / f"{name}_rig.lua"): text.encode(),
-        str(mods / inject.LIB / runtime.name): runtime.read_bytes(),
-    }
 
 
 def work_dir(scenario: model.Scenario) -> Path:
@@ -524,6 +554,8 @@ ACTIONS: dict[str, Callable[[World, list[Any]], object]] = {
     "aim": lambda world, args: world.rig.aim(args[0], _monster_or_none(world, args, 1)),
     "goto": lambda world, args: world.rig.goto(world.point(args[0]), world.plan()),
     "speed": _percent,
+    "rewrite_mod": lambda world, args: world.rig.rewrite_mod(args[0], resolve(args[1], world.root)),
+    "push_brain": lambda world, args: world.rig.push_brain(resolve(args[0], world.root)),
 }
 """Each `names.ACTIONS` step action: what the runner calls on the `Rig`."""
 
@@ -779,6 +811,7 @@ class Outcome:
     log: list[str] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
     emulated: float = 0.0
+    series_sha256: str = ""
     error: bool = False
     """The run raised before it could judge: the verdict is `error`."""
 
@@ -823,6 +856,7 @@ def _execute(
     outcome.trips = list(execution.trips)
     outcome.last, outcome.emulated = execution.final_status, execution.emulated
     outcome.artifacts = _relative(execution.shots, out)
+    outcome.series_sha256 = verdict.series_sha256(execution.samples)
 
 
 @dataclass(frozen=True)
@@ -918,6 +952,7 @@ def _result(context: Context, outcome: Outcome, notes: list[str]) -> Result:
         framework=FrameworkRef(status_fields(outcome.first), status_fields(outcome.last)),
         log=[*notes, *outcome.log],
         artifacts=outcome.artifacts,
+        series_sha256=outcome.series_sha256,
     )
 
 

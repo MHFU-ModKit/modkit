@@ -25,14 +25,18 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from mhfu import addresses
+from mhfu.files import Extracted
 from mhfu.memory import Unmapped
 from mhfu.points import Vec3
 from mhfu.scenario.names import SUMMON_DISTANCE
 from mhfu.structs import DRAW_GATE, BigMonster
+from mhfu.writes import Pushed
+from mhfu_ai_script import brainfile, build
 from PIL import Image, ImageDraw, ImageFont
 from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
 
-from mhfu_live import boot, quests, route, survival
+from mhfu_live import boot, quests, route, script_push, survival
+from mhfu_live import stick as stick_module
 from mhfu_live.session import Launcher, Session
 from mhfu_live.teleport import OffFloor, floor, loaded_player, teleport
 
@@ -400,6 +404,23 @@ class Rig:
         )
         self.guards.append(guard)
         return guard
+
+    def rewrite_mod(self, name: str, replacement: str | Path) -> Path:
+        """Copy the file `replacement` over the mod `name` (relative to the mods directory) on
+        this launcher's stick: new content and its own modification time, so the framework's
+        hot reload picks it up."""
+        relative = f"{stick_module.MODS_DIR}/{name}"
+        data = Path(replacement).read_bytes()
+        stick_module.install(self.launcher.stick(), {relative: data}, exclusive=False)
+        return stick_module.framework_dir(self.launcher.stick()) / relative
+
+    def push_brain(self, brain_file: str | Path, *, timeout: float = script_push.TIMEOUT) -> Pushed:
+        """`mhfu brain push --doc`: the brain file's row built and put into the running game."""
+        document = brainfile.load(Path(brain_file))
+        built = build.compile(document, Extracted.find(None), document.overlay)
+        if built.image is None:
+            raise ValueError(f"{brain_file}: the build has errors, so there is nothing to push")
+        return script_push.push(self.session, built.program, built.image, timeout=timeout)
 
     def close(self) -> None:
         for guard in self.guards:

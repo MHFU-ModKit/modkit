@@ -82,8 +82,12 @@ ACTIONS: Final = {
     "aim": ActionSpec(1, 2, monster_at=1),
     "goto": ActionSpec(1, 1),
     "speed": ActionSpec(0, 1),
+    "rewrite_mod": ActionSpec(2, 2),
+    "push_brain": ActionSpec(1, 1),
 }
-"""Each `rig` step action: a `Rig` method (`goto` takes a point name of the player's `map`)."""
+"""Each `rig` step action: a `Rig` method (`goto` takes a point name of the player's `map`;
+`rewrite_mod` the staged mod's file name and a replacement path under the root; `push_brain` a
+brain file under the root)."""
 
 
 def attributes(view: type[View]) -> frozenset[str]:

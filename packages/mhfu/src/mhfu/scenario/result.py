@@ -110,6 +110,8 @@ class Result:
     artifacts: list[str] = field(default_factory=list)
     """Paths relative to the out directory."""
     version: int = RESULT_VERSION
+    series_sha256: str = ""
+    """`verdict.series_sha256` of the run's samples; empty for a result without one."""
 
     @property
     def exit_code(self) -> int:

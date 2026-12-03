@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -95,16 +95,9 @@ class Lane:
         env = {"HOME": os.fspath(self.home)}
         return LocalEmulator(binary, self.game, state=state, args=args, env=env)
 
-    @contextmanager
-    def lock(self) -> Iterator[None]:
+    def lock(self) -> AbstractContextManager[None]:
         """Hold this lane for the block, across processes; BlockingIOError if another holds it."""
-        self.home.mkdir(parents=True, exist_ok=True)
-        with (self.home / LOCK_NAME).open("w") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+        return hold_lock(self.home / LOCK_NAME)
 
     def processes(self) -> list[psutil.Process]:
         """The processes booting this lane's game image."""
@@ -222,6 +215,20 @@ def settings(ini: str, values: Mapping[str, str]) -> str:
             lines[:0], position = ["[General]"], 1
         lines[position:position] = [f"{name} = {value}" for name, value in missing.items()]
     return "\n".join(lines) + "\n"
+
+
+@contextmanager
+def hold_lock(path: StrPath) -> Iterator[None]:
+    """Hold the exclusive lock on the file `path` (made, with its folder, if need be) for the
+    block, across processes; BlockingIOError at once if another holds it."""
+    lock_path = Path(path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _empty(path: Path) -> bool:
