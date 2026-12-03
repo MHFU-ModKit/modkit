@@ -40,7 +40,7 @@ from mhfu.monster_frames import Frame, Leg
 from mhfu.views import layout
 from ppsspp_debug import Disconnected, FrameStats, Hit, SyncStream
 
-from mhfu_live.session import Session
+from mhfu_live.session import USEC_WRAP, Session
 
 __all__ = [
     "Call",
@@ -73,8 +73,8 @@ __all__ = [
 
 SNAPSHOT_SIZE = 0x800
 """Bytes of a big-monster entity one snapshot holds."""
-WRAP = 1 << 32
-"""PPSSPP's `usec` is the emulated clock in microseconds, cut to 32 bits."""
+WRAP = USEC_WRAP
+"""PPSSPP's `usec` wrap; the one value is `session.USEC_WRAP`."""
 DRAIN = 0.3
 """Seconds the log of a call takes to arrive, with room to spare."""
 

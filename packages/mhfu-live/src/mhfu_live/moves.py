@@ -28,7 +28,7 @@ from mhfu.mips import float_of
 from mhfu.views import View, f32, f32s, ptr, ptrs, s16, u8, u8s, u16, u32, u32s
 
 from mhfu_live.clips import Pack, bridge, monster
-from mhfu_live.session import Session
+from mhfu_live.session import USEC_WRAP, Session
 from mhfu_live.shell_anim import STALLED, Bridge, Opcode
 
 __all__ = [
@@ -82,8 +82,6 @@ POLL = 0.2
 OWN, FORCE = 1, 2
 """CLI_BRIDGE.ARG bits with CMD 4: play the riding port's own move CLI_BRIDGE.NAME instead of
 MOVE, past the monster's notice."""
-WRAP = 1 << 32
-"""The emulated clock a log line carries is cut to 32 bits."""
 
 Pair = tuple[int, int]
 
@@ -449,7 +447,7 @@ def _parse(message: str | None, start: int, part: int = 0) -> HpWrite | None:
         return None
     cursor = float_of(phase)
     # the logged pair is the u16 at MAIN_STATE: main in the low byte
-    seconds = ((usec - start) % WRAP) / 1e6
+    seconds = ((usec - start) % USEC_WRAP) / 1e6
     return HpWrite(seconds, pc, ra, health, cursor, (pair & 0xFF, pair >> 8), frame)
 
 
@@ -585,7 +583,7 @@ def watch(
             now = _usec(session)
             pair = (big_monster.main_state, big_monster.sub_state)
             if not pairs or pairs[-1][1] != pair:
-                pairs.append((((now - start_time) % WRAP) / 1e6, pair))
+                pairs.append((((now - start_time) % USEC_WRAP) / 1e6, pair))
             return now
 
         note()
@@ -601,7 +599,7 @@ def watch(
         while state.state != DONE and session.now() < deadline:
             note()
             session.sleep(POLL)
-        end_time = ((note() - start_time) % WRAP) / 1e6
+        end_time = ((note() - start_time) % USEC_WRAP) / 1e6
         stop_at = session.now() + after
         while session.now() < stop_at:
             note()
