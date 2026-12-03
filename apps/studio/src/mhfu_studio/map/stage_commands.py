@@ -383,8 +383,7 @@ def push(args: argparse.Namespace) -> int:
     if args.dry:
         return 0
     with live.connect(args.port) as client:
-        undo = live.undo_path(stage_file.number)
         live.run(
-            client, Live(client), prepared, catch_for=catch, hold_for=args.hold, undo_file=undo
+            client, Live(client), prepared, catch_for=catch, hold_for=args.hold, keep_undo=True
         )
     return 0

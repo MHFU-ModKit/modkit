@@ -88,7 +88,7 @@ def test_inject_live(game: Extracted, doc: Path, monkeypatch: pytest.MonkeyPatch
                 push_plan.stage.number,
                 kwargs["catch_for"],
                 kwargs["hold_for"],
-                kwargs["undo_file"],
+                kwargs["keep_undo"],
             )
         )
 
@@ -98,7 +98,7 @@ def test_inject_live(game: Extracted, doc: Path, monkeypatch: pytest.MonkeyPatch
     )
     data = str(game.root)
     assert run("map", "inject", str(doc), "--data", data, "--catch", "5", "--port", "9") == 0
-    assert calls == [("connect", 9), ("run", 139, 5.0, 0.0, live.undo_path(139))]
+    assert calls == [("connect", 9), ("run", 139, 5.0, 0.0, True)]
     calls.clear()
     assert run("map", "inject", str(doc), "--stage", "98", "--data", data, "--hold", "3") == 0
     assert calls[1][:4] == ("run", 98, 0.0, 3.0)  # no mesh edit: no catch

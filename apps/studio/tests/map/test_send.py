@@ -115,10 +115,10 @@ def test_every_route_shares_the_undo(
     def connect(port: int | None = None) -> Iterator[str]:
         yield "client"
 
-    undos: list[Path] = []
+    undos: list[bool] = []
 
     def run(client: str, mem: str, push_plan: live.Push, **kwargs: Any) -> None:
-        undos.append(kwargs["undo_file"])
+        undos.append(kwargs["keep_undo"])
 
     monkeypatch.setattr(Client, "connect", staticmethod(connect))
     monkeypatch.setattr(memory, "Live", lambda client: "mem")
@@ -139,8 +139,7 @@ def test_every_route_shares_the_undo(
     ops.parent.mkdir()
     ops.write_text(json.dumps([MOVE]))
     assert main(["map", "push", "--stage", "139", "--ops", str(ops), *data]) == 0
-    assert undos == [live.undo_path(139)] * 3
-    assert undos[0].is_relative_to(tmp_path / "state")
+    assert undos == [True] * 3
 
 
 def test_no_ppsspp_is_a_plain_refusal(
