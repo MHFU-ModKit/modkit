@@ -24,6 +24,11 @@ def decode(word, opcode, address=BASE_ADDRESS, **regs):
         (asm.li("v1", 81), Id.cpu_addiu, {"rs": Gpr.zero, "rt": Gpr.v1}, 81),
         (asm.ori("v0", "a0", 0x8234), Id.cpu_ori, {"rs": Gpr.a0, "rt": Gpr.v0}, 0x8234),
         (asm.sltiu("at", "v0", 3), Id.cpu_sltiu, {"rs": Gpr.v0, "rt": Gpr.at}, 3),
+        (asm.slti("at", "v0", -3), Id.cpu_slti, {"rs": Gpr.v0, "rt": Gpr.at}, -3),
+        (asm.andi("a1", "v0", 0x8003), Id.cpu_andi, {"rs": Gpr.v0, "rt": Gpr.a1}, 0x8003),
+        (asm.xori("a1", "v0", 3), Id.cpu_xori, {"rs": Gpr.v0, "rt": Gpr.a1}, 3),
+        (asm.lb("v0", -4, "a0"), Id.cpu_lb, {"rs": Gpr.a0, "rt": Gpr.v0}, -4),
+        (asm.lh("v0", 0x40, "a0"), Id.cpu_lh, {"rs": Gpr.a0, "rt": Gpr.v0}, 0x40),
         (asm.lw("t9", 0x88, "a0"), Id.cpu_lw, {"rs": Gpr.a0, "rt": Gpr.t9}, 0x88),
         (asm.lbu("v0", 0x298, "a0"), Id.cpu_lbu, {"rs": Gpr.a0, "rt": Gpr.v0}, 0x298),
         (asm.lhu("v0", 0xBC, "a0"), Id.cpu_lhu, {"rs": Gpr.a0, "rt": Gpr.v0}, 0xBC),
@@ -52,6 +57,21 @@ def test_branch(encode, opcode, target):
     assert ins.getBranchVramGeneric() == target
 
 
+@pytest.mark.parametrize(
+    ("encode", "opcode"),
+    [
+        (asm.blez, Id.cpu_blez),
+        (asm.bgtz, Id.cpu_bgtz),
+        (asm.bltz, Id.cpu_bltz),
+        (asm.bgez, Id.cpu_bgez),
+    ],
+)
+def test_sign_branch(encode, opcode):
+    address, target = BASE_ADDRESS + 8, BASE_ADDRESS - 0x40
+    ins = decode(encode("a0", target, address), opcode, address, rs=Gpr.a0)
+    assert ins.getBranchVramGeneric() == target
+
+
 @pytest.mark.parametrize(("encode", "opcode"), [(asm.j, Id.cpu_j), (asm.jal, Id.cpu_jal)])
 def test_jump(encode, opcode):
     assert decode(encode(BASE_ADDRESS + 0x40), opcode).getInstrIndexAsVram() == BASE_ADDRESS + 0x40
@@ -62,6 +82,21 @@ def test_jump(encode, opcode):
     [
         (asm.addu("v1", "v0", "a1"), Id.cpu_addu, {"rd": Gpr.v1, "rs": Gpr.v0, "rt": Gpr.a1}),
         (asm.or_("a0", "s0", "v0"), Id.cpu_or, {"rd": Gpr.a0, "rs": Gpr.s0, "rt": Gpr.v0}),
+        (asm.subu("a0", "s0", "v0"), Id.cpu_subu, {"rd": Gpr.a0, "rs": Gpr.s0, "rt": Gpr.v0}),
+        (asm.negu("a0", "v0"), Id.cpu_negu, {"rd": Gpr.a0, "rt": Gpr.v0}),
+        (asm.and_("a0", "s0", "v0"), Id.cpu_and, {"rd": Gpr.a0, "rs": Gpr.s0, "rt": Gpr.v0}),
+        (
+            asm.max_("a0", "s0", "v0"),
+            Id.r4000allegrex_max,
+            {"rd": Gpr.a0, "rs": Gpr.s0, "rt": Gpr.v0},
+        ),
+        (
+            asm.min_("a0", "s0", "v0"),
+            Id.r4000allegrex_min,
+            {"rd": Gpr.a0, "rs": Gpr.s0, "rt": Gpr.v0},
+        ),
+        (asm.seb("a1", "v0"), Id.r4000allegrex_seb, {"rd": Gpr.a1, "rt": Gpr.v0}),
+        (asm.seh("a1", "v0"), Id.r4000allegrex_seh, {"rd": Gpr.a1, "rt": Gpr.v0}),
         (asm.jr("t9"), Id.cpu_jr, {"rs": Gpr.t9}),
         (asm.RET, Id.cpu_jr, {"rs": Gpr.ra}),
         (asm.jalr("t9"), Id.cpu_jalr, {"rd": Gpr.ra, "rs": Gpr.t9}),
@@ -100,6 +135,8 @@ def test_float_compare_and_branch():
 def test_shift_cop1_nop():
     assert decode(asm.sll("v1", "v0", 2), Id.cpu_sll, rd=Gpr.v1, rt=Gpr.v0).sa == 2
     assert decode(asm.mtc1("at", 12), Id.cpu_mtc1, rt=Gpr.at).fs.value == 12
+    convert = decode(asm.cvt_s_w(2, 1), Id.cpu_cvt_s_w)
+    assert (convert.fd.value, convert.fs.value) == (2, 1)
     decode(asm.NOP, Id.cpu_nop)
 
 
