@@ -553,7 +553,7 @@ class Block:
     kind: str
     position: tuple[float, float] = field(metadata=toml("at"))
     """Canvas x, y."""
-    params: dict[str, Any] = field(default_factory=dict, metadata={"flat": True})
+    params: dict[str, Any] = field(default_factory=dict)
     next: list[str] = field(default_factory=list)
     """Block ids fed next."""
     play: list[str] = field(default_factory=list)

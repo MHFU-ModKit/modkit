@@ -12,26 +12,21 @@ files carry no comments: an editor changes the dataclasses and writes the whole 
 from __future__ import annotations
 
 import dataclasses
-import functools
 import re
 import tomllib
-import types
 import typing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import Any, Literal
 
 import tomli_w
 from mhfu import addresses, files, hitzone, inject, steering
-from mhfu.codec import key_of, keyed
+from mhfu.codec import Codec, key_of, keyed
 from mhfu_ai_script import vars as script_vars
 
 from . import behaviour
-from .behaviour import Behaviour, Rule, migrate, validate
+from .behaviour import Behaviour, Block, Rule, migrate, validate
 from .records import ANIM, GEO
-
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
 
 __all__ = [
     "Attack",
@@ -619,7 +614,7 @@ class Manifest:
     effects: list[Effect] = field(default_factory=list, metadata=keyed("effect"))
     behaviour: Behaviour = field(default_factory=Behaviour)
     brain: Brain | None = None
-    path: Path | None = field(default=None, compare=False, repr=False, metadata=keyed(""))
+    path: Path | None = field(default=None, compare=False, repr=False, metadata={"stored": False})
     """Where it was loaded from; not part of its identity."""
 
     def rename_clip(self, old: str, new: str) -> None:
@@ -637,21 +632,7 @@ class Manifest:
 # reading
 
 
-T = TypeVar("T", bound="DataclassInstance")
-
-
-def _key(schema_field: dataclasses.Field[Any]) -> str:
-    """The field's TOML key; empty for a field that is not stored."""
-    return key_of(schema_field)
-
-
-@functools.cache
-def _hints(cls: type) -> dict[str, Any]:
-    return typing.get_type_hints(cls)
-
-
-def _fail(where: str, want: str, value: object) -> ManifestError:
-    return ManifestError(f"{where}: expected {want}, got {value!r}")
+_PARAMS = "params"
 
 
 def _claim_shorthand(value: object) -> object:
@@ -667,90 +648,29 @@ def _claim_shorthand(value: object) -> object:
     return value
 
 
-def _value(hint: Any, value: object, where: str) -> Any:
-    origin = typing.get_origin(hint)
-    args = typing.get_args(hint)
-    if origin in (typing.Union, types.UnionType):
-        opts = [option for option in args if option is not type(None)]
-        if len(opts) > 1 and str in opts:
-            opts = (
-                [str]
-                if isinstance(value, str)
-                else [option for option in opts if option is not str]
-            )
-        for option in opts[:-1]:  # the first type that reads it, a tuple before a list
-            try:
-                return _value(option, value, where)
-            except ManifestError:
-                pass
-        return _value(opts[-1], value, where)
-    if hint is Claim:
-        value = _claim_shorthand(value)
-    if isinstance(hint, type) and dataclasses.is_dataclass(hint):
-        return _read(hint, value, where)
-    if origin is Literal:
-        if value not in args:
-            raise _fail(where, "one of " + ", ".join(map(repr, args)), value)
+def _flatten(value: object) -> object:
+    """A block's params sit flat beside its own keys: gather them under `params`."""
+    if not isinstance(value, dict):
         return value
-    if origin is list:
-        if not isinstance(value, list):
-            raise _fail(where, "a list", value)
-        return [_value(args[0], item, f"{where}[{index}]") for index, item in enumerate(value)]
-    if origin is tuple:
-        if not isinstance(value, list) or len(value) != len(args):
-            raise _fail(where, f"{len(args)} values", value)
-        pairs = enumerate(zip(args, value, strict=True))
-        return tuple(_value(option, item, f"{where}[{index}]") for index, (option, item) in pairs)
-    if origin is dict:
-        if not isinstance(value, dict):
-            raise _fail(where, "a table", value)
-        return {key: _value(args[1], item, f"{where}.{key}") for key, item in value.items()}
-    if hint is float and isinstance(value, int | float) and not isinstance(value, bool):
-        return float(value)
-    if hint is int and isinstance(value, bool):
-        raise _fail(where, "an integer", value)
-    if not isinstance(value, hint):
-        raise _fail(where, {int: "an integer", float: "a number"}.get(hint, hint.__name__), value)
-    return value
-
-
-def _is_flat(schema_field: dataclasses.Field[Any]) -> bool:
-    """Whether the dict field's keys sit flat beside the other fields' (`Block.params`)."""
-    return bool(schema_field.metadata.get("flat"))
-
-
-def _flat(cls: type) -> dataclasses.Field[Any] | None:
-    return next(
-        (schema_field for schema_field in dataclasses.fields(cls) if _is_flat(schema_field)), None
-    )
-
-
-def _read(cls: type[T], raw: object, where: str) -> T:
-    if not isinstance(raw, dict):
-        raise _fail(where, "a table", raw)
-    flat = _flat(cls)
-    known = {
-        _key(schema_field): schema_field
-        for schema_field in dataclasses.fields(cls)
-        if _key(schema_field) and schema_field is not flat
+    own = {key_of(item) for item in dataclasses.fields(Block) if item.name != _PARAMS}
+    return {
+        **{key: item for key, item in value.items() if key in own},
+        _PARAMS: {key: item for key, item in value.items() if key not in own},
     }
-    unknown = sorted(set(raw) - set(known))
-    if unknown and flat is None:
-        raise ManifestError(f"{where}: unknown key(s) {', '.join(unknown)}")
-    kwargs = {}
-    if flat is not None:
-        kwargs[flat.name] = {key: value for key, value in raw.items() if key not in known}
-    hints = _hints(cls)
-    for key, schema_field in known.items():
-        sub = f"{where}.{key}" if where else key
-        if key in raw:
-            kwargs[schema_field.name] = _value(hints[schema_field.name], raw[key], sub)
-        elif (
-            schema_field.default is dataclasses.MISSING
-            and schema_field.default_factory is dataclasses.MISSING
-        ):
-            raise ManifestError(f"{sub}: missing")
-    return cls(**kwargs)
+
+
+def _unflatten(table: dict[str, Any]) -> dict[str, Any]:
+    """A block's `params` back beside its own keys, where `params` stood."""
+    flat: dict[str, Any] = {}
+    for key, item in table.items():
+        if key == _PARAMS:
+            flat |= item
+        else:
+            flat[key] = item
+    return flat
+
+
+_CODEC = Codec(read={Claim: _claim_shorthand, Block: _flatten}, write={Block: _unflatten})
 
 
 def _vec3(vector: list[float] | None, where: str) -> None:
@@ -1089,12 +1009,13 @@ def loads(text: str, path: str | Path | None = None) -> Manifest:
         _need(old or schema == SCHEMA, "schema", f"{schema!r} is not {LEGACY_SCHEMA} or {SCHEMA}")
         legacy = raw.pop("rule", []) if old else []
         _need(not old or "behaviour" not in raw, "behaviour", f"is for schema {SCHEMA}")
-        port_manifest = _read(Manifest, raw, "")
+        problems: list[str] = []
+        port_manifest = _CODEC.decode(Manifest, raw, "", problems)
+        rules = _CODEC.decode(list[Rule], legacy, "rule", problems) if old else []
+        if port_manifest is None or problems:
+            raise ManifestError("; ".join(problems))
         if old:
-            rules = _value(list[Rule], legacy, "rule")
-            port_manifest.behaviour = migrate(
-                [typing.cast(dict[str, Any], _plain(rule)) for rule in rules]
-            )
+            port_manifest.behaviour = migrate([_CODEC.encode(rule) for rule in rules or []])
         _validate(port_manifest)
     except tomllib.TOMLDecodeError as error:
         raise ManifestError(f"{path or '<string>'}: {error}") from error
@@ -1115,35 +1036,9 @@ def load(path: str | Path) -> Manifest:
 # writing
 
 
-def _is_default(schema_field: dataclasses.Field[Any], value: object) -> bool:
-    if schema_field.default is not dataclasses.MISSING:
-        return bool(value == schema_field.default)
-    if schema_field.default_factory is not dataclasses.MISSING:
-        return bool(value == schema_field.default_factory())
-    return False
-
-
-def _plain(value: object) -> object:
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        out: dict[str, Any] = {}
-        for schema_field in dataclasses.fields(value):
-            item = getattr(value, schema_field.name)
-            if _is_flat(schema_field):
-                out |= typing.cast(dict[str, Any], _plain(item))
-            elif _key(schema_field) and not _is_default(schema_field, item):
-                out[_key(schema_field)] = _plain(item)
-        return out
-    if isinstance(value, dict):
-        return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [_plain(item) for item in value]
-    return value
-
-
 def dumps(port_manifest: Manifest) -> str:
     """The manifest as TOML, defaults left out."""
-    body = typing.cast(dict[str, Any], _plain(port_manifest))
-    return tomli_w.dumps({"schema": SCHEMA, **body})
+    return tomli_w.dumps({"schema": SCHEMA, **_CODEC.encode(port_manifest)})
 
 
 def check(port_manifest: Manifest) -> None:
