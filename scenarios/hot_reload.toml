@@ -35,3 +35,11 @@ cull_small = true
 
 [run]
 seconds = 30.0
+
+[[step]]
+at = 10.0
+rig = "rewrite_mod"
+args = [
+    "probe_hot.lua",
+    "scenarios/mods/rewrites/probe_hot.lua",
+]

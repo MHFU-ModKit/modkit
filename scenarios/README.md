@@ -12,7 +12,7 @@ The format is read and checked by `mhfu.scenario`; `example.toml` is a complete 
 | `em_vhook_rule` | `brains/em75.toml` deployed and a brain rule fires within 60 s |
 | `port_rides` | the Brute port is drawn, enters moves and hits the hunter |
 | `hot_reload` | a rewritten mod is reloaded: `RELOADS` counts and the new line appears |
-| `goto_points`, `lockstep_series` | `rig.goto` over three points; a lockstep run twice with equal metrics |
+| `goto_points`, `lockstep_series` | `rig.goto` over three points; a lockstep run twice with equal sample series |
 | `port_*_fights`, `example_*`, `soak` | each port for 5 minutes, each Lua example for 60 s, every probe for 15 minutes |
 
 `example` and the five from `boot_core` to `hot_reload` are the `smoke` suite; every file is in

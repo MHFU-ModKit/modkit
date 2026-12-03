@@ -52,6 +52,20 @@ def test_every_probe_mod_is_in_a_build() -> None:
     } <= (built("libs"))
 
 
+def test_every_rewrite_is_written_by_a_step() -> None:
+    rewrites = {
+        f"scenarios/mods/rewrites/{path.name}"
+        for path in (SCENARIOS / "mods/rewrites").glob("*.lua")
+    }
+    written = {
+        str(step.args[1])
+        for scenario in SCENARIO_BY_NAME.values()
+        for step in scenario.step
+        if step.rig == "rewrite_mod"
+    }
+    assert rewrites and rewrites <= written
+
+
 def test_every_example_runs_in_a_scenario() -> None:
     examples = {
         f"framework/lua/examples/{path.name}"

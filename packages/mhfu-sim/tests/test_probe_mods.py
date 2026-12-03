@@ -33,3 +33,13 @@ def test_the_probes_share_one_tick(world: World) -> None:
     world.advance(10.0)
     heartbeats = {line.split("]")[0] for line in world.log if " tick " in line or " v1 " in line}
     assert heartbeats == {"[probe_core", "[probe_hot", "[probe_rule"}
+
+
+def test_the_rewrite_replaces_the_heartbeat(world: World) -> None:
+    assert world.load(MODS / "probe_hot.lua"), world.log
+    world.advance(4.0)
+    assert world.load(MODS / "rewrites" / "probe_hot.lua"), world.log
+    world.advance(4.0)
+    after = world.log[world.log.index("[probe_hot] v2 loaded") :]
+    assert [line for line in after if line.startswith("[probe_hot] v2 ")]
+    assert not [line for line in after if line.startswith("[probe_hot] v1 ")]
