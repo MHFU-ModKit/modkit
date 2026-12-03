@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 from hypothesis import given
 from hypothesis import strategies as st
-from mhfu.codec import decode, encode
+from mhfu.codec import Codec, decode, encode, key_of, keyed
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,10 @@ class Outer:
     inner: Inner | None = None
     extra: dict[str, int] = field(default_factory=dict)
     anything: Any = None
-    class_: str = field(default="", metadata={"key": "class"})
+    class_: str = field(default="", metadata=keyed("class"))
+    pair: tuple[int, int] | None = None
+    names: tuple[str, ...] = ()
+    cache: int = field(default=0, metadata={"stored": False})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -112,3 +115,47 @@ def test_list_item_and_table_shape():
 def test_round_trip_property(name, count, mode, tags):
     outer = Outer(name, count, mode, None, tags)
     assert read(encode(outer)) == (outer, [])
+
+
+def test_keyed_is_the_key_of_the_field():
+    assert [key_of(item) for item in fields(Outer) if item.name == "class_"] == ["class"]
+
+
+def test_tuples_are_lists_of_their_length():
+    outer = Outer("n", pair=(1, 2), names=("a", "b"))
+    data = encode(outer)
+    assert data == {"name": "n", "pair": [1, 2], "names": ["a", "b"]}
+    assert read(data) == (outer, [])
+
+
+def test_tuple_misfits_name_the_position():
+    assert read({"name": "n", "pair": [1]})[1] == ["x.pair: expected 2 values, got [1]"]
+    assert "x.pair[1]: expected int" in "\n".join(read({"name": "n", "pair": [1, "s"]})[1])
+    assert "x.names[0]: expected str" in "\n".join(read({"name": "n", "names": [3]})[1])
+    assert read({"name": "n", "names": "ab"})[1] == ["x.names: expected a list, got str"]
+
+
+def test_an_unstored_field_is_not_data():
+    assert encode(Outer("n", cache=4)) == {"name": "n"}
+    assert read({"name": "n", "cache": 1})[1] == ["x: unknown key 'cache'"]
+
+
+def test_no_path_for_the_root_reads_by_key():
+    problems: list[str] = []
+    decode(Outer, {}, "", problems)
+    assert problems == ["name: missing key"]
+
+
+def test_hooks_reshape_the_data_either_way():
+    def shorthand(value):
+        return {"size": value} if isinstance(value, int) else value
+
+    def flat(table):
+        return {"size": table["size"], "kind": "inner"}
+
+    codec = Codec(read={Inner: shorthand}, write={Inner: flat})
+    problems: list[str] = []
+    assert codec.decode(Inner, 3, "x", problems) == Inner(3.0)
+    assert codec.encode(Inner(3.0), defaults=True) == {"size": 3.0, "kind": "inner"}
+    assert decode(Inner, 3, "x", problems) is None
+    assert problems == ["x: expected a table, got int"]
