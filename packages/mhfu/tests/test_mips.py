@@ -308,3 +308,11 @@ def test_alu_tables():
     assert EQUALITY_BRANCHES[InstrId.cpu_beqz] and not EQUALITY_BRANCHES[InstrId.cpu_bnez]
     taken, when, otherwise = SIGN_BRANCHES[InstrId.cpu_bltz]
     assert taken(-1) and not taken(0) and (when, otherwise) == ("<0", ">=0")
+
+
+@pytest.mark.parametrize(
+    ("encode", "result"), [(asm.sll, 0xFFFFFF00), (asm.srl, 0x0FFFFFFF), (asm.sra, 0xFFFFFFFF)]
+)
+def test_decoded_shifts(encode, result):
+    shift = decode(encode("a1", "v0", 4), BASE)
+    assert SHIFT_OPS[shift.uniqueId](-16, shift.sa) & WORD_MASK == result

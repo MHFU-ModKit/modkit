@@ -133,9 +133,16 @@ REGISTER_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_sltu: _set_less_unsigned,
 }
 """What an R-type ALU instruction computes from rs and rt; the caller masks the result."""
+
+
+def _shift_right(x: int, amount: int) -> int:
+    return (x & WORD_MASK) >> amount
+
+
 SHIFT_OPS: dict[rabbitizer.Enum, Callable[[int, int], int]] = {
     InstrId.cpu_sll: lambda x, amount: x << amount,
-    InstrId.cpu_srl: lambda x, amount: (x & WORD_MASK) >> amount,
+    InstrId.cpu_srl: _shift_right,
+    InstrId.r4000allegrex_srl: _shift_right,  # srl as `decode` names it (rotr shares its encoding)
     InstrId.cpu_sra: lambda x, amount: signed(x) >> amount,
 }
 """What a shift computes from rt and its amount; the caller masks the result."""
