@@ -21,6 +21,7 @@ shorthand), and a `write` hook that turns the encoded table into the file's shap
 from __future__ import annotations
 
 import dataclasses
+import json
 import types
 import typing
 from collections.abc import Callable, Iterator, Mapping
@@ -31,7 +32,7 @@ from cattrs.cols import list_structure_factory, mapping_structure_factory
 from cattrs.errors import IterableValidationNote
 from cattrs.gen import make_dict_structure_fn, make_dict_unstructure_fn, override
 
-__all__ = ["Codec", "decode", "encode", "key_of", "keyed"]
+__all__ = ["Codec", "decode", "encode", "from_json", "key_of", "keyed", "to_json"]
 
 T = TypeVar("T")
 Structure = Callable[[Any, Any], Any]
@@ -293,3 +294,18 @@ def decode(cls: type[T], data: object, where: str, problems: list[str]) -> T | N
 def encode(value: object, *, defaults: bool = False) -> Any:
     """Plain data of `value`: a dataclass as a dict that leaves out what equals its default."""
     return _DEFAULT.encode(value, defaults=defaults)
+
+
+def to_json(value: object) -> str:
+    """The JSON text of `value` (`encode` with every field): two-space indent, a final newline."""
+    return json.dumps(encode(value, defaults=True), indent=2) + "\n"
+
+
+def from_json(cls: type[T], text: str, where: str, problems: list[str]) -> T | None:
+    """`cls` from JSON `text`; None, with problems recorded, if it is no JSON or does not fit."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        problems.append(f"{where}: not JSON: {error}")
+        return None
+    return decode(cls, data, where, problems)

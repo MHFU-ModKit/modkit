@@ -18,7 +18,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import importlib.metadata
-import json
+import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -193,17 +194,30 @@ def _run_inject(manifest: Path, built: Path) -> None:
         )
 
 
-def _builder_versions() -> str:
-    return " ".join(f"{name} {_modules().get(name, '')}" for name in ("mhfu", "mhfu-port"))
+BUILDER_PACKAGES = ("mhfu", "mhfu_port", "mhfu_ai_script", "mhp_formats")
+"""The packages a built port depends on; their sources are part of its cache key."""
+DATA_ENV = ("MHFU_DATA", "MHP3RD_DATA")
+
+
+def _builder_digest() -> str:
+    """sha256 over the builder's sources and the game-data roots, so a port is rebuilt when either
+    changes. The sources are found and read, never imported (mhfu_port is GPL)."""
+    digest = hashlib.sha256()
+    for package in BUILDER_PACKAGES:
+        spec = importlib.util.find_spec(package)
+        for folder in sorted(spec.submodule_search_locations or ()) if spec else ():
+            for path in sorted(Path(folder).rglob("*.py")):
+                digest.update(path.relative_to(folder).as_posix().encode())
+                digest.update(path.read_bytes())
+    for variable in DATA_ENV:
+        digest.update(str(Path(os.environ.get(variable, "")).expanduser().resolve()).encode())
+    return digest.hexdigest()
 
 
 def _built_port(manifest: Path) -> Path:
-    """A port built once per manifest: its `inject/`, `mods/lib/` and report, in the cache.
-
-    The key is the manifest's bytes and the builder's versions, not the game data or the builder's
-    code: delete `<cache>/ports` after changing either.
-    """
-    key = _sha256(manifest.read_bytes() + _builder_versions().encode())
+    """A port built once per manifest, builder and game data: its `inject/`, `mods/lib/` and
+    report, in the cache."""
+    key = _sha256(manifest.read_bytes() + _builder_digest().encode())
     built = cache.cache_root() / "ports" / key
     if not built.is_dir():
         partial = built.with_name(f"{key}.partial")
@@ -222,11 +236,8 @@ def _stage_port(manifest: Path, top: Path) -> dict[str, bytes]:
     lib = Path(stick_module.MODS_DIR) / inject.LIB
     shutil.copytree(built / lib, top / lib, dirs_exist_ok=True)
     problems: list[str] = []
-    facts = codec.decode(
-        inject.PortFacts,
-        json.loads((built / PORT_REPORT).read_text(encoding="utf-8")),
-        "port report",
-        problems,
+    facts = codec.from_json(
+        inject.PortFacts, (built / PORT_REPORT).read_text(encoding="utf-8"), "port report", problems
     )
     if facts is None:
         raise RunError(f"{manifest}: {'; '.join(problems)}")

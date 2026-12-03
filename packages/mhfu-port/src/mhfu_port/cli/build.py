@@ -6,7 +6,6 @@ modules, to files or to the game."""
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -77,7 +76,7 @@ def run_inject(args: argparse.Namespace) -> int:
             list(port.replace),
             (lib / inject.port_module(port.name, "moves")).is_file(),
         )
-        args.report.write_text(json.dumps(codec.encode(facts, defaults=True), indent=2) + "\n")
+        args.report.write_text(codec.to_json(facts), encoding="utf-8")
     print(f"wrote {path}, {_listed(written)}\n{built.summary.text()}")
     return 0
 

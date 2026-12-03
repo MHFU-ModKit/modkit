@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import dataclasses
+import importlib.util
 import json
 import subprocess
 import sys
@@ -155,6 +156,30 @@ def test_a_built_port_is_cached_by_its_manifest(root, tmp_path, ports):
     ports.manifest.write_text("schema = 2\n# changed\n")
     run.stage(scenario, root, tmp_path / "work")
     assert ports.calls == ["zin.toml", "zin.toml"]
+
+
+def test_an_edited_builder_or_other_game_data_is_a_new_key(root, tmp_path, ports, monkeypatch):
+    scenario = model.loads(PORT_BUILD)
+    package = tmp_path / "fakebuilder"
+    package.mkdir()
+    (package / "builder.py").write_text("one = 1\n")
+    monkeypatch.setattr(run, "BUILDER_PACKAGES", ("fakebuilder",))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("MHFU_DATA", str(tmp_path / "data_a"))
+    run.stage(scenario, root, tmp_path / "work")
+    run.stage(scenario, root, tmp_path / "work")
+    assert ports.calls == ["zin.toml"]
+    (package / "builder.py").write_text("one = 2\n")
+    run.stage(scenario, root, tmp_path / "work")
+    assert len(ports.calls) == 2
+    monkeypatch.setenv("MHFU_DATA", str(tmp_path / "data_b"))
+    run.stage(scenario, root, tmp_path / "work")
+    assert len(ports.calls) == 3
+
+
+def test_the_real_builder_packages_are_found_without_importing_them():
+    assert all(importlib.util.find_spec(name) for name in run.BUILDER_PACKAGES)
+    assert len(run._builder_digest()) == 64
 
 
 def test_a_malformed_report_is_a_run_error(root, tmp_path, ports):
