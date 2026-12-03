@@ -74,11 +74,14 @@ def test_scan_guard():
     assert walk.GUARD == 1000
     assert (scan(999).stop, scan(999).steps) == (None, 1000)
     assert (scan(1000).stop, scan(1000).markers) == ("guard", [])
+    assert scan(1000).steps == 1000
 
 
 def test_scan_stall_and_sentinel():
-    assert walk.scan(reader(hexed("3900", "00", "3902")), BASE).stop == "stall"
-    assert walk.scan(reader(hexed("3900", "05000100")), BASE).stop == "sentinel"
+    stall = walk.scan(reader(hexed("3900", "00", "3902")), BASE)
+    assert (stall.stop, stall.steps) == ("stall", 1)
+    sentinel = walk.scan(reader(hexed("3900", "05000100")), BASE)
+    assert (sentinel.stop, sentinel.steps) == ("sentinel", 2)
     assert walk.scan(reader(hexed("3900", "3901", "95", "3902")), BASE).markers == [BASE + 2]
 
 

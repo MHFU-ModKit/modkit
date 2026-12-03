@@ -294,11 +294,41 @@ def test_runs_off_the_end():
     assert [problem.kind for problem in routine.problems] == ["unmapped"] and len(
         routine.insns
     ) == 1
+    (problem,) = routine.problems
+    assert (problem.pc, problem.text) == (BASE + 4, f"0x{BASE + 6:08X}")  # where it read, and what
 
 
 def test_sentinel_stops_scan():
     with pytest.raises(BadScript, match="no end"):
         script.markers(reader("3900", "95", "3902"), BASE)
+
+
+def problem_of(raw, call):
+    with pytest.raises(BadScript) as error:
+        call(reader(*raw), BASE)
+    problem = error.value.problem
+    return problem.kind, problem.pc - BASE, problem.text.replace(f"{BASE:08X}", "BASE")
+
+
+@pytest.mark.parametrize(
+    ("raw", "call", "want"),
+    [
+        (("3900", "95"), script.markers, ("structure", 0, "no end for the block at 0xBASE")),
+        (
+            ("1c09", "0000"),
+            script.fetch,
+            ("sub-code", 0, "switch_hp at 0xBASE has no sub-code 0x09"),
+        ),
+        (
+            ("ff07", "00"),
+            script.fetch,
+            ("end", 0, "end 0x07 at 0xBASE is no kind the game acts on"),
+        ),
+    ],
+    ids=["no_end", "sub_code", "end_kind"],
+)
+def test_bad_script_problems(raw, call, want):
+    assert problem_of(raw, call) == want
 
 
 def test_stats():
