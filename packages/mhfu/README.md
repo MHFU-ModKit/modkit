@@ -91,6 +91,20 @@ and constants; the commands below are built on it.
 | `mhfu inject FILE_ID FILE` | Places a finished file for the framework's live injection |
 | `mhfu names build\|show\|coverage` | Names for EU code, matched from the MHP2G decomp's JP symbols (needs the JP disc, for research) |
 
+## Scenarios
+
+`mhfu.scenario` reads the TOML files in [`scenarios/`](../../scenarios/README.md): what an
+in-game experiment builds, starts, samples and expects, and the JSON a run leaves. It checks every
+name offline and judges samples and counts; the live runner is in `mhfu-live`.
+
+```python
+from mhfu import scenario
+
+run = scenario.load("scenarios/example.toml")
+checks = scenario.evaluate(run, samples, counts, final)  # pass, fail or inconclusive each
+scenario.run_verdict(checks, trips)  # pass, fail, invalid or error
+```
+
 ## Status
 
 Addresses and analysis cover MHFU EU only.

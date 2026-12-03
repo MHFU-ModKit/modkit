@@ -1,0 +1,89 @@
+{
+  "scenario": {
+    "path": "scenarios/example.toml",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "name": "example"
+  },
+  "build": {
+    "manifest": {
+      "PLUGINS/mhfu_framework/mhfu_framework.prx": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "prx_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "modules": {
+      "mhfu": "0.2.0"
+    }
+  },
+  "emulator": {
+    "launcher": "lane",
+    "lane": 4,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "patch_stamp": "bbbbbbbbbbbb"
+  },
+  "save_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "start": {
+    "mode": "state",
+    "key": "kkkkkkkkkkkkkkkk",
+    "ready_seconds": 4.5,
+    "fallback": null
+  },
+  "clock": {
+    "emulated": 60.0,
+    "wall": 31.2,
+    "speed": "fast"
+  },
+  "verdict": "pass",
+  "guards": [],
+  "checks": [
+    {
+      "name": "notices",
+      "kind": "eventually",
+      "verdict": "pass",
+      "evidence": {
+        "time": 12.4,
+        "value": true,
+        "expected": "tigrex.engage > 0"
+      }
+    },
+    {
+      "name": "quiet",
+      "kind": "count",
+      "verdict": "pass",
+      "evidence": {
+        "time": null,
+        "value": 0,
+        "expected": "log:compile FAILED in [-inf, 0]"
+      }
+    }
+  ],
+  "metrics": {
+    "ticks": {
+      "first": 3,
+      "last": 123,
+      "delta": 120,
+      "n": 300
+    },
+    "notice_after": 12.4
+  },
+  "counts": {
+    "log:compile FAILED": 0,
+    "log:VM ready": 1
+  },
+  "framework": {
+    "start": {
+      "ticks": 3,
+      "beats": {
+        "lua_host": 1
+      }
+    },
+    "end": {
+      "ticks": 123
+    }
+  },
+  "log": [
+    "[lua_host] VM ready"
+  ],
+  "artifacts": [
+    "result.json"
+  ],
+  "version": 1
+}

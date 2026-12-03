@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""The names a scenario may use: one table each for expression names, statistics, step actions,
+event sources and check kinds, and what each view offers. Nothing here imports another scenario
+module.
+"""
+
+from __future__ import annotations
+
+import keyword
+from dataclasses import dataclass
+from typing import Final
+
+from ppsspp_debug import BUTTONS
+
+from mhfu import addresses
+from mhfu.structs import SPECIES_IDS, BigMonster, FrameworkStatus, Game, Player, Quest
+from mhfu.views import Value, View
+
+__all__ = [
+    "ACTIONS",
+    "BUTTONS",
+    "CHECK_KINDS",
+    "EXPRESSION_NAMES",
+    "FUNCTIONS",
+    "MAX_WRITE_SOURCES",
+    "MONSTER_VIEW",
+    "READ_FUNCTIONS",
+    "SOURCE_KINDS",
+    "STATS",
+    "SUITES",
+    "VIEWS",
+    "ActionSpec",
+    "address_keys",
+    "attributes",
+    "is_label",
+    "species_names",
+    "writable",
+]
+
+SUITES: Final = ("smoke",)
+"""The suites a file may name; every file is in `full`."""
+STATS: Final = ("first", "last", "delta", "min", "max", "mean", "changes", "n")
+"""What a `value` metric reports."""
+CHECK_KINDS: Final = ("always", "never", "eventually", "holds", "at_end", "count")
+SOURCE_KINDS: Final = ("log", "executes", "writes", "monster_events", "hits", "changes")
+"""The event sources of a count."""
+MAX_WRITE_SOURCES: Final = 2
+"""A `writes` source slows the whole game while armed."""
+READ_FUNCTIONS: Final = ("u8", "u16", "u32", "s16", "s32", "f32")
+FUNCTIONS: Final = ("dist", "abs", "min", "max", *READ_FUNCTIONS)
+
+VIEWS: Final[dict[str, type[View]]] = {
+    "player": Player,
+    "game": Game,
+    "quest": Quest,
+    "framework": FrameworkStatus,
+}
+"""Expression names bound to a view; a `[[monster]]` label is a BigMonster."""
+EXPRESSION_NAMES: Final = ("t", "metric", *VIEWS)
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    """A step's `rig` action: its positional argument count and which one names a monster."""
+
+    least: int
+    most: int
+    monster_at: int | None = None
+
+
+ACTIONS: Final = {
+    "teleport": ActionSpec(2, 3),
+    "summon": ActionSpec(0, 1, monster_at=0),
+    "hold": ActionSpec(0, 1, monster_at=0),
+    "aim": ActionSpec(1, 2, monster_at=1),
+    "goto": ActionSpec(1, 1),
+    "speed": ActionSpec(0, 1),
+}
+"""Each `rig` step action: a `Rig` method (`goto` takes a point name of the player's `map`)."""
+
+
+def attributes(view: type[View]) -> frozenset[str]:
+    """The fields and properties a view offers an expression: not its plumbing."""
+    return frozenset(
+        name
+        for name in dir(view)
+        if not name.startswith("_")
+        and name not in dir(View)
+        and isinstance(getattr(view, name, None), Value | property)
+    )
+
+
+def writable(view: type[View]) -> frozenset[str]:
+    """The fields of a view a step may write."""
+    return frozenset(name for name in attributes(view) if isinstance(getattr(view, name), Value))
+
+
+def address_keys() -> frozenset[str]:
+    """The `addresses.toml` keys `u8(...)` and friends read."""
+    return frozenset(addresses.table().addresses)
+
+
+def species_names() -> frozenset[str]:
+    """The names a `[[monster]]` species may take."""
+    return frozenset(SPECIES_IDS.values())
+
+
+def is_label(text: str) -> bool:
+    """Whether `text` can name a monster in an expression."""
+    return (
+        text.isidentifier()
+        and text.isascii()
+        and not text.startswith("_")
+        and not keyword.iskeyword(text)
+        and text not in (*EXPRESSION_NAMES, *FUNCTIONS)
+    )
+
+
+MONSTER_VIEW: Final = BigMonster
+"""What a label's expression and write targets are checked against."""

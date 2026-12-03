@@ -12,6 +12,9 @@ dependencies = [
     "ppsspp-debug",
     "rabbitizer>=1.16",
     "pyelftools>=0.31",
+    "simpleeval>=1.0.8",
+    "tomli-w>=1.2",
+    "cattrs>=26.2.1",
 ]
 classifiers = ["Typing :: Typed"]
 
