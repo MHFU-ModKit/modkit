@@ -376,6 +376,232 @@ def test_a_fixed_turn_is_the_steps_and_beats_a_turn_toward_the_hunter():
     )
 
 
+def fresh(**kwargs):
+    """A derivation over a fake walk, and the findings it will say as (level, code, message)."""
+    found: list = []
+    fake = Fake(plan(step(61)), **kwargs)
+    derivation = own.Derivation(
+        manifest.loads(TEXT), fake, lambda: fake, found.append, spare=lambda: []
+    )  # type: ignore[arg-type]
+    return derivation, lambda: [(item.level, item.code, item.message) for item in found]
+
+
+def steered(step_: Step, walls: bool = True, off: int = 0):
+    """`Derivation._steer` of one step: the steer and the findings."""
+    derivation, said = fresh()
+    return derivation._steer(step_, walls, off), said()
+
+
+def turning(*turns: Turn, aim: bool = False) -> Step:
+    return dataclasses.replace(step(61, turns=turns), aim=aim)
+
+
+def test_aim_and_still_steer():
+    assert steered(turning(aim=True), walls=False) == (Steer(turn="aim", walls=False), [])
+    assert steered(turning(), walls=False) == (Steer(walls=False), [])
+
+
+def test_longest_turn_rate():
+    steer, found = steered(turning(Turn(100, (0.0, 5.0)), Turn(200, (10.0, 40.0))), walls=False)
+    assert steer == Steer(turn="hunter", rate=200, walls=False, window=(10, 40))
+    assert found == [("info", "P3_OWN_MOTION", "2 turn rates on one clip: kept the longest")]
+    steer, found = steered(turning(Turn(200, (10.0, 40.0)), Turn(100, (0.0, 5.0))))
+    assert steer.rate == 200 and len(found) == 1
+    assert steered(turning(Turn(100, (0.0, 5.0))))[1] == []
+
+
+@pytest.mark.parametrize(
+    ("rate", "kept", "said"),
+    [
+        (1, 1, None),
+        (own.MAX_RATE, own.MAX_RATE, None),
+        (0, None, "turn rate 0 is out of range: the host's"),
+        (own.MAX_RATE + 1, None, f"turn rate {own.MAX_RATE + 1} is out of range: the host's"),
+        (None, None, "its turn rate is not known: the host's"),
+    ],
+)
+def test_turn_rate_range(rate, kept, said):
+    steer, found = steered(turning(Turn(rate, (10.0, 40.0))))
+    assert steer.rate == kept
+    assert found == ([] if said is None else [("info", "P3_OWN_MOTION", said)])
+
+
+@pytest.mark.parametrize(
+    ("window", "off", "want"),
+    [
+        ((10.0, 40.0), 0, (10, 40)),
+        ((10.4, 40.4), 4, (6, 36)),
+        ((10.0, 40.0), 12, (0, 28)),
+        ((10.0, 10.0), 0, (10, 11)),
+        ((10.0, 12.0), 12, (0, 1)),
+    ],
+)
+def test_turn_window_offset(window, off, want):
+    assert steered(turning(Turn(100, window)), off=off)[0].window == want
+
+
+@pytest.mark.parametrize(
+    ("window", "off", "played", "want", "said"),
+    [
+        ((10.0, 40.0), 0, (0, 100), (10, 40, 1.0), None),
+        ((10.0, 40.0), 4, (0, 100), (6, 36, 1.0), None),
+        (
+            (10.0, 40.0),
+            0,
+            (20, 100),
+            (20, 40, 2 / 3),
+            "a lunge is cut to the frames it plays (67%)",
+        ),
+        ((10.0, 40.0), 0, (0, 25), (10, 25, 0.5), "a lunge is cut to the frames it plays (50%)"),
+        ((10.0, 40.0), 0, (40, 100), None, "a lunge falls outside the frames it plays: left out"),
+        ((10.0, 40.0), 0, (0, 10), None, "a lunge falls outside the frames it plays: left out"),
+        (
+            (10.0, 40.0),
+            0,
+            (39, 100),
+            (39, 40, 1 / 30),
+            "a lunge is cut to the frames it plays (3%)",
+        ),
+        ((10.0, 10.0), 0, (0, 100), None, "a lunge falls outside the frames it plays: left out"),
+        ((10.0, 9.0), 0, (0, 100), None, "a lunge falls outside the frames it plays: left out"),
+    ],
+)
+def test_window_cut_to_played(window, off, played, want, said):
+    derivation, found = fresh()
+    got = derivation._inside("a lunge", window, off, played)
+    assert got == pytest.approx(want) if want else got is None
+    assert found() == ([] if said is None else [("info", "P3_OWN_MOTION", said)])
+
+
+def move_of(step_: Step):
+    port_manifest, _ = derive(plan(step_))
+    return port_manifest.moves["p3_7_13"]
+
+
+def test_loop_length_and_stop():
+    looped = move_of(step(59, ticks=72, ended="pair"))
+    assert (looped.length, looped.start, looped.stop, looped.label) == (72, 0, 0, "MHP3rd 7,13")
+    assert move_of(step(59, ticks=0, ended="pair")).length == 1
+    assert move_of(step(59, ticks=72, ended="cursor", stop=60.0)).length is None
+    cut = move_of(step(61, ended="cursor", ticks=20, start=10.4, stop=60.0))
+    assert (cut.length, cut.start, cut.stop) == (None, 10, 60)
+    assert move_of(step(61, ticks=72)).length is None
+
+
+def test_aim_needs_a_code_turn():
+    aiming = dataclasses.replace(step(61), aim=True)
+    assert move_of(aiming).steer.turn == "clip" and move_of(aiming).code_turn is None
+    coded = move_of(dataclasses.replace(aiming, code=(0, 100, 200)))
+    assert (coded.steer.turn, coded.code_turn) == ("aim", [0, 100, 200])
+    assert move_of(dataclasses.replace(step(61), code=(0, 100, 200))).code_turn == [0, 100, 200]
+
+
+def motion_findings(found) -> list[tuple[str, str]]:
+    return [(item.level, item.message) for item in found if item.code == "P3_OWN_MOTION"]
+
+
+def test_longest_fixed_turn():
+    short, long = p3motion.Spread(0x2666, (60.0, 70.0)), p3motion.Spread(0x4000, (60.0, 98.0))
+    port_manifest, found = derive(plan(moving(ticks=60, spreads=(short, long))))
+    steer = port_manifest.moves["p3_7_13"].steer
+    assert (steer.turn, steer.window, steer.angle) == ("fixed", (60, 98), 90.0)
+    assert motion_findings(found) == [("info", "2 fixed turns: kept the longest")]
+    port_manifest, found = derive(plan(moving(ticks=60, spreads=(long, short))))
+    assert port_manifest.moves["p3_7_13"].steer.window == (60, 98)
+    hunter = (Turn(546, (10.0, 40.0)),)
+    _, found = derive(plan(moving(ticks=60, spreads=(long,), turns=hunter)))
+    assert motion_findings(found) == [
+        ("info", "a fixed turn and a turn toward the hunter: kept the fixed")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("total", "kept"),
+    [(0xFFFF, True), (-0xFFFF, True), (0x10000, False), (-0x10000, False), (0x20000, False)],
+)
+def test_whole_fixed_turn_left_out(total, kept):
+    spreads = (p3motion.Spread(total, (0.0, 10.0)),)
+    port_manifest, found = derive(plan(moving(ticks=60, spreads=spreads)))
+    steer = port_manifest.moves["p3_7_13"].steer
+    assert (steer.turn == "fixed") is kept
+    left_out = [] if kept else [("info", f"a turn of {total} units is left out")]
+    assert motion_findings(found) == left_out
+
+
+def attacked(hits, start=0, until=200, off=0, active=10):
+    """`Derivation._attacks` over `hits`: the windows and the findings."""
+    derivation, said = fresh(active=active)
+    windows = derivation._attacks(step(61, hits), start, until, off)
+    return windows, said()
+
+
+def test_attack_order_and_offset():
+    hits = [Hit(1, 28, 0, 90.4, 95.0), Hit(0, 21, 0, 40.0, 45.0)]
+    windows, found = attacked(hits, start=0, until=100, off=30)
+    assert windows == [AttackWindow(7, 10, 15, "donor 21"), AttackWindow(8, 60, 65, "donor 28")]
+    assert found == []
+
+
+def test_attack_cut_to_played():
+    windows, _ = attacked([Hit(0, 21, 0, 10.0, 80.0)], start=20, until=50)
+    assert windows == [AttackWindow(7, 20, 50, "donor 21")]
+    assert attacked([Hit(0, 21, 0, 10.0, None)], start=20, until=50)[0][0].end == 50
+    assert attacked([Hit(0, 21, 0, 50.0, 60.0)], start=20, until=50)[0] == []
+    assert attacked([Hit(0, 21, 0, 40.0, 40.0)])[0] == []
+    assert len(attacked([Hit(0, 21, 0, 40.0, 41.0)])[0]) == 1
+
+
+def _active(frames, active):
+    note = f"record 21 is active {frames} frames, host record 7 {active}"
+    return [Hit(0, 21, 0, 40.0, 40.0 + frames)], active, [("info", "P3_OWN_ACTIVE", note)]
+
+
+def _group(flags, records):
+    hits = [Hit(0, 21, flags[0], 10.0, 15.0), Hit(1, 28, flags[1], 20.0, 25.0)]
+    group = ("info", "P3_OWN_GROUP", f"records {records} land one hit between them in the donor")
+    return hits, 10, [group] if records else []
+
+
+OPENS, JOINS = p3hits.FLAG_OPENS, p3hits.FLAG_JOINS
+ATTACK_FINDINGS = {
+    "carried": (
+        [Hit(0, 21, 0, 0.0, 5.0, carried=True)],
+        10,
+        [("info", "P3_OWN_SPLIT", "record 21 spans clips: split per clip")],
+    ),
+    "active 10 of 10": (*_active(10, 10)[:2], []),
+    "active 11 of 10": _active(11, 10),
+    "active 50 of 0": (*_active(50, 0)[:2], []),
+    "active 1 of 1": (*_active(1, 1)[:2], []),
+    "active 2 of 1": _active(2, 1),
+    "opens and joins": _group((OPENS, JOINS), "21, 28"),
+    "two opens": _group((OPENS, OPENS), None),
+    "only a join": _group((JOINS, 0), None),
+    "one opens and joins": _group((OPENS | JOINS, 0), "21, 21"),
+    "no group": _group((0, 0), None),
+}
+
+
+@pytest.mark.parametrize("case", ATTACK_FINDINGS)
+def test_attack_findings(case):
+    hits, active, want = ATTACK_FINDINGS[case]
+    assert attacked(hits, active=active)[1] == want
+
+
+def test_attack_limit():
+    hits = [Hit(slot, 21, 0, 10.0 * slot, 10.0 * slot + 5) for slot in range(5)]
+    assert len(attacked(hits[:4])[0]) == 4 and attacked(hits[:4])[1] == []
+    windows, found = attacked(hits)
+    assert [window.frame for window in windows] == [0, 10, 20, 30]
+    assert found == [
+        (
+            "warning",
+            "P3_OWN_ATTACK",
+            "5 attacks on one clip, the move player holds 4: the last 1 are left out",
+        )
+    ]
+
+
 def test_a_window_past_the_hosts_active_frames():
     _, found = derive(plan(step(61, [Hit(0, 21, 0, 100.0, 140.0)])), active=10)
     assert "P3_OWN_ACTIVE" in codes(found)
@@ -399,6 +625,23 @@ def test_notes_become_findings():
     ]
     _, found = derive(Plan((7, 13), (step(61),), ((2, 5),), True))
     assert codes(found) == ["P3_OWN_NEXT"]
+
+
+def test_note_findings():
+    notes = tuple(
+        Note(code, f"text {code}") for code in ("branch", "record", "limit", "motion", "unresolved")
+    )
+    plan = Plan((7, 13), (step(61),), ((2, 5),), False, notes, ((59, 60), (), (61,)))
+    _, found = derive(plan)
+    assert [(item.level, item.code, item.message) for item in found] == [
+        ("info", "P3_OWN_BRANCH", "text branch"),
+        ("info", "P3_OWN_BRANCH", "text record"),
+        ("info", "P3_OWN_BRANCH", "text limit"),
+        ("info", "P3_OWN_MOTION", "text motion"),
+        ("warning", "P3_OWN_PARTIAL", "text unresolved"),
+        ("info", "P3_OWN_BRANCH", "other paths through its branches play clips 59 60; none; 61"),
+        ("warning", "P3_OWN_PARTIAL", "the walk gave up before the handler ended"),
+    ]
 
 
 def test_a_pair_with_no_clips_is_an_error():
