@@ -78,6 +78,8 @@ BIND_TIMEOUT = 30.0
 """Wall seconds a labelled monster has to be in the registry after the start."""
 FRAMES_PER_SECOND = 60
 FILM_FPS = 4.0
+FILM_DIR = "film"
+SHOTS_DIR = "shots"
 WALL_PER_EMULATED = 2.0
 """A run ends at `seconds * WALL_PER_EMULATED + WALL_SLACK` wall seconds whatever the clock says."""
 WALL_SLACK = 60.0
@@ -829,7 +831,7 @@ class Execution:
         return 8.0 if speed == "fast" else max(int(speed), 1) / 100.0
 
     def shoot(self, moment: float) -> None:
-        path = self.out / "shots" / f"{len(self.shots):04d}-{moment:.1f}s.png"
+        path = self.out / SHOTS_DIR / f"{len(self.shots):04d}-{moment:.1f}s.png"
         self.shots.append(self.world.rig.shot(path))
         while len(self.shots) > self.world.scenario.record.shots_keep:
             self.shots.pop(0).unlink(missing_ok=True)
@@ -838,7 +840,7 @@ class Execution:
         for index, (first, last) in enumerate(self.world.scenario.record.film):
             if index not in started and moment >= first:
                 started.add(index)
-                folder = self.out / "film" / f"{index:02d}"
+                folder = self.out / FILM_DIR / f"{index:02d}"
                 worker = threading.Thread(
                     target=self.world.rig.film,
                     args=(folder, last - first, FILM_FPS),
@@ -883,6 +885,8 @@ class Outcome:
     counts: dict[str, int | None] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
+    shots: list[str] = field(default_factory=list)
+    """Screenshots of the run; kept only when it does not pass."""
     emulated: float = 0.0
     series_sha256: str = ""
     error: bool = False
@@ -928,7 +932,8 @@ def _execute(
     outcome.checks = verdict.evaluate(scenario, execution.samples, outcome.counts, final)
     outcome.trips = list(execution.trips)
     outcome.last, outcome.emulated = execution.final_status, execution.emulated
-    outcome.artifacts = _relative(execution.shots, out)
+    outcome.shots = _relative(execution.shots, out)
+    outcome.artifacts = _relative(sorted((out / FILM_DIR).glob("*")), out)
     outcome.series_sha256 = verdict.series_sha256(execution.samples)
 
 
@@ -985,7 +990,10 @@ def _one_run(
     finally:
         if outcome.started is not None:
             outcome.started.rig.close()
-    return _result(context, outcome, notes)
+    result = _result(context, outcome, notes)
+    if result.verdict == "pass":
+        shutil.rmtree(out / SHOTS_DIR, ignore_errors=True)  # kept for a run that does not pass
+    return result
 
 
 def _result(context: Context, outcome: Outcome, notes: list[str]) -> Result:
@@ -1018,7 +1026,7 @@ def _result(context: Context, outcome: Outcome, notes: list[str]) -> Result:
         counts=outcome.counts,
         framework=FrameworkRef(status_fields(outcome.first), status_fields(outcome.last)),
         log=[*notes, *outcome.log],
-        artifacts=outcome.artifacts,
+        artifacts=outcome.artifacts + ([] if run_verdict == "pass" else outcome.shots),
         series_sha256=outcome.series_sha256,
     )
 
