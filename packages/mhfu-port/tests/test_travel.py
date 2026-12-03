@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from mhfu import checkout, monster_frames
 from mhfu_port import build, fk, manifest, motion, travel
 from mhfu_port.cli import main
+from mhfu_port.cli import travel as travel_cli
 from mhfu_port.model import ANIMATION, SKELETON
 from mhfu_port.rig import tip_of
 from mhfu_port.testing import skeleton as rig
@@ -376,3 +378,133 @@ def test_against_a_game_trace(tmp_path, capsys):
     monster_frames.write_frames(frames, csv)
     assert main(["travel", str(path), "--against", str(csv)]) == 0
     assert " 1.000 " in capsys.readouterr().out
+
+
+TRAVEL_HEAD = [
+    "entry clip                               frames loop      x      z   dist drawn x drawn z"
+    "  body  data given   yaw     s"
+]
+LOST = (
+    "1 entries keep travel on joint 0, which the engine draws and drops: "
+    "rebuild with the travel carried (--carry previews it)"
+)
+
+
+def travel_output(tmp_path, capsys, *args: str) -> list[str]:
+    anim = pack(
+        dash([loc(2, (0, 0), (40, 1000))], [HIP]),
+        dash([loc(2, (0, 0), (40, 10))], [HIP]),
+        dash([], [HIP], turn=90.0),
+    )
+    assert main(["travel", str(pac(tmp_path, anim)), *args]) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("args", "rows"),
+    [
+        (
+            ["--scale", "0.5"],
+            [
+                "    0                                        40 no        0      0      0"
+                "       0     500     0     0     -     0  0.67",
+                "    2                                        40 no        0      0      0"
+                "       0       0    90     0     -     0  0.67",
+                LOST,
+            ],
+        ),
+        (
+            ["--all"],
+            [
+                "    0                                        40 no        0      0      0"
+                "       0    1000     0     0     -     0  0.67",
+                "    1                                        40 no        0      0      0"
+                "       0      10     0     0     -     0  0.67",
+                "    2                                        40 no        0      0      0"
+                "       0       0    90     0     -     0  0.67",
+                LOST,
+            ],
+        ),
+        (
+            ["--carry"],
+            [
+                "    0                                        40 no        0   1000   1000"
+                "       0       0     0     0     -     0  0.67",
+                "    2                                        40 no        0      0      0"
+                "       0       0     0    90     -    90  0.67",
+            ],
+        ),
+        (
+            ["1", "--speed", "2"],
+            [
+                "    1                                        40 no        0      0      0"
+                "       0      10     0     0     -     0  0.67",
+            ],
+        ),
+    ],
+)
+def test_moving_entries_table(tmp_path, capsys, args, rows):
+    lines = travel_output(tmp_path, capsys, *args)
+    scale = args[1] if args[:1] == ["--scale"] else "1"
+    assert lines[0] == (
+        f"root joint 1; units x{scale}, z forward; seconds at 2; degrees: the body's turn left in "
+        "the clip, the turn carried out of it, the manifest's, what YAW turns"
+    )
+    assert lines[1:2] == TRAVEL_HEAD and lines[2:] == rows
+
+
+def test_unknown_clip_refused(tmp_path, capsys):
+    anim = pack(dash([], [HIP]))
+    assert main(["travel", str(pac(tmp_path, anim)), "walk"]) == 1
+    assert capsys.readouterr().err == "mhfu-port travel: no clip named walk\n"
+
+
+def test_trace_legs_to_wall(tmp_path, capsys):
+    anim = pack(dash([], [loc(2, (0, 0), (40, 1000))]), dash([], [HIP]))
+    root_z = travel.path(anim, rig(), 0, [clip - 2 for clip in range(2, 22, 2)])[:, 1]
+
+    def frame(index, entry, clip, z=0.0, walls=0, stuck=0):
+        return monster_frames.Frame(
+            index / 30, 1, 4, 0.0, 0.0, z, 0, walls, stuck, clip, 2.0, entry, 0.5
+        )
+
+    frames = [frame(0, 0, 2.0)]  # one frame is no leg
+    frames += [frame(1, 9, 2.0), frame(2, 9, 4.0)]  # an entry the port does not fill
+    frames += [frame(3 + step, 1, 2.0 + 2 * step) for step in range(3)]  # standing
+    frames += [
+        frame(6 + step, 0, clip, 0.5 * z, walls=0x10 * (step == 7), stuck=int(step == 7))
+        for step, (clip, z) in enumerate(zip(range(2, 22, 2), root_z, strict=True))
+    ]
+    frames += [frame(30, 0, 2.0), frame(31, 0, 4.0, walls=0x8)]  # a wall at once
+    csv = tmp_path / "game.csv"
+    monster_frames.write_frames(frames, csv)
+    assert main(["travel", str(pac(tmp_path, anim)), "--against", str(csv)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "entry clip                                 from     to   game expect ratio  wall",
+        "    1                                       2.0    6.0      0      0     -  -",
+        "    0                                       2.0   14.0    108    108 1.000  "
+        "0x00000010 class 2 at 16",
+    ]
+
+
+def moved_row(distance=0.0, drawn=(0.0, 0.0), turn=0.0):
+    return SimpleNamespace(distance=distance, drawn=drawn, turn=turn)
+
+
+@pytest.mark.parametrize(
+    ("row", "total", "moves"),
+    [
+        (moved_row(), None, False),
+        (moved_row(distance=49.9), None, False),
+        (moved_row(distance=50.0), None, True),
+        (moved_row(drawn=(-50.0, 0.0)), None, True),
+        (moved_row(drawn=(0.0, 50.0)), None, True),
+        (moved_row(drawn=(49.0, 49.0)), None, False),
+        (moved_row(turn=travel.TURN * 19.9 / 360), None, False),
+        (moved_row(turn=-travel.TURN * 20.0 / 360), None, True),
+        (moved_row(), SimpleNamespace(total=travel.TURN * 19.9 / 360), False),
+        (moved_row(), SimpleNamespace(total=-travel.TURN * 20.0 / 360), True),
+    ],
+)
+def test_entry_moves(row, total, moves):
+    assert travel_cli._moves(row, total) is moves

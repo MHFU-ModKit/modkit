@@ -212,3 +212,180 @@ def test_ports(data, tmp_path, name):
     pac.write_bytes(build.build(port_manifest, data).pac)
     games = ["--data", str(data.mhfu.root), "--p3rd-data", str(data.p3rd.root)]
     assert main(["verify", str(pac), "--manifest", str(PORTS / f"{name}.toml"), *games]) == 0
+
+
+def written(tmp_path, name, *clips):
+    path = tmp_path / name
+    path.write_bytes(pac(*clips))
+    return str(path)
+
+
+def printed(capsys, *argv: str) -> tuple[int, list[str]]:
+    code = main(list(argv))
+    return code, capsys.readouterr().out.splitlines()
+
+
+def test_verify_listing(tmp_path, capsys):
+    torn = written(tmp_path, "torn.bin", rest(), lifted(3, 400.0))
+    code, lines = printed(capsys, "verify", torn)
+    assert code == 1 and len(lines) == 19 and lines[-1] == "17 checks, 1 failed"
+    assert lines[0].rstrip() == "PASS  every parent precedes its child"
+    assert lines[-3] == (
+        "FAIL  clips do not tear the mesh across the body fork"
+        "          252 units (slot 1 frame 6, group 0, joints 2-3)"
+    )
+    code, lines = printed(capsys, "verify", written(tmp_path, "ok.bin", rest()))
+    assert code == 0 and lines[-1] == "17 checks, 0 failed"
+
+
+WORST = [
+    "6 clip samples, worst 268 units",
+    "  +    268  slot   1 frame   6  group   0  joints 1-3",
+]
+STRETCH = {
+    "worst": ([], 7, [*WORST, "  +    133  slot   1 frame   4  group   0  joints 1-3"]),
+    "top 1": (["--top", "1"], 2, WORST),
+    "slot": (
+        ["--slot", "1"],
+        3,
+        [
+            "slot 1 frame 4: 1 triangles grow",
+            "grown >50: 1, >150: 0",
+            "  +    133    3.5x  group   0  joints 1-3",
+        ],
+    ),
+    "slot frame top 0": (
+        ["--slot", "1", "--frame", "3", "--top", "0"],
+        2,
+        ["slot 1 frame 3: 1 triangles grow", "grown >50: 1, >150: 0"],
+    ),
+    "slot none grows": (
+        ["--slot", "0"],
+        2,
+        ["slot 0 frame 4: 0 triangles grow", "grown >50: 0, >150: 0"],
+    ),
+    "fork": (
+        ["--fork"],
+        2,
+        ["worst tear 252 units (slot 1 frame 6, group 0, joints 2-3)", "gate: 120 units"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", STRETCH)
+def test_stretch(tmp_path, capsys, case):
+    args, count, want = STRETCH[case]
+    torn = written(tmp_path, "torn.bin", rest(), lifted(3, 400.0))
+    code, lines = printed(capsys, "stretch", torn, *args)
+    assert code == 0 and len(lines) == count and lines[: len(want)] == want
+
+
+def test_stretch_edges(tmp_path, capsys):
+    assert printed(capsys, "stretch", written(tmp_path, "none.bin"))[1] == ["no clips"]
+    torn = written(tmp_path, "torn.bin", rest(), lifted(3, 400.0))
+    assert main(["stretch", torn, "--slot", "5"]) == 1
+    assert capsys.readouterr().err == "mhfu-port stretch: slot 5 is empty in this port\n"
+
+
+def test_floor_listing(tmp_path, capsys):
+    plain = written(tmp_path, "plain.bin", rest(), rest())
+    raised = lifted(0, 0.0)
+    root = raised.tracks[0].channels[-1]
+    root.keyframes[:] = [
+        keyframe._replace(value=quantize("loc", 30.0)) for keyframe in root.keyframes
+    ]
+    assert printed(capsys, "floor", plain, written(tmp_path, "raised.bin", rest(), raised))[1] == [
+        "              floor  vertex  joint",
+        "plain.bin       0.0       3  4",
+        "raised.bin     30.0       3  4",
+        "",
+        "raised.bin stands +30.0 units against plain.bin",
+    ]
+    assert printed(capsys, "floor", plain)[1] == [
+        "             floor  vertex  joint",
+        "plain.bin      0.0       3  4",
+    ]
+    assert main(["floor"]) == 1
+    assert capsys.readouterr().err == "mhfu-port floor: give PACs to measure, or --host\n"
+
+
+def rows(found):
+    return [(check.name, bool(check.ok), check.detail) for check in found]
+
+
+def test_audit_details():
+    assert rows(verify.audit(port(rest()))) == [
+        ("every parent precedes its child", True, ""),
+        ("the skeleton's animated count fits it", True, ""),
+        ("the animated joints' streams form contiguous runs", True, ""),
+        ("each stream past the first is one subtree", True, ""),
+        ("each animation stream carries its part's joints", True, ""),
+        ("every clip has tracks", True, ""),
+        ("no scale channels", True, ""),
+        ("no channel twice in a track", True, ""),
+        ("keyframes at frame 0 or later", True, ""),
+        ("keyframes in frame order", True, ""),
+        ("no channel without keyframes", True, ""),
+        ("every skinned joint exists", True, ""),
+        ("no group without vertices", True, ""),
+        ("animation partition vs FK walk (report)", True, "partition 5, walk 5"),
+        ("location channels vs the body fork (report)", True, "fork 1, location on 0"),
+        (
+            "little geometry on a joint the animation does not reach",
+            True,
+            "0 of 4 vertices ride none",
+        ),
+        (
+            "clips do not tear the mesh across the body fork",
+            True,
+            "0 units (slot 0 frame 2, group 0, joints 2-3)",
+        ),
+    ]
+
+
+def test_audit_unreached():
+    short = Skeleton(skeleton().bones, [0, 3])
+    assert rows(verify.audit(port(rest(), skel=short)))[13:] == [
+        (
+            "animation partition vs FK walk (report)",
+            True,
+            "partition 3, walk 5: joints 3..4 get no bone section",
+        ),
+        ("location channels vs the body fork (report)", True, "fork 1, location on 0"),
+        (
+            "little geometry on a joint the animation does not reach",
+            False,
+            "2 of 4 vertices ride 3 4",
+        ),
+        (
+            "clips do not tear the mesh across the body fork",
+            True,
+            "0 units (slot 0 frame 2, group 0, joints 2-3)",
+        ),
+    ]
+
+
+def test_audit_against_donor():
+    parts = [Part(VERTICES, [], [], [], TRIANGLES, [[(joint, 1.0)] for joint in JOINT], 0)]
+    tail = [
+        ("every donor bone survives in the port's rig", True, "pad 0, re-parented none"),
+        ("vertex count kept", True, "4, donor 4"),
+        ("every vertex keeps the donor's joints", True, "0 differ"),
+        ("weights within one u8 step", True, "worst 0.000000"),
+    ]
+    assert rows(verify.audit(port(rest()), skeleton(), parts))[17:] == tail
+    moved = rows(verify.audit(port(rest(), pmo=model([2, 3, 1, 2])), skeleton(), parts))[17:]
+    assert moved == [
+        *tail[:2],
+        ("every vertex keeps the donor's joints", False, "1 differ"),
+        tail[3],
+    ]
+    assert rows(verify.audit(port(rest()), skeleton(), [*parts, parts[0]]))[17:] == [
+        tail[0],
+        ("vertex count kept", False, "4, donor 8"),
+    ]
+    donor = skeleton()
+    donor.bones.append(Bone(parent=4, position=(0.0, 1.0, 0.0)))
+    assert rows(verify.audit(port(rest()), donor))[17:] == [
+        ("every donor bone survives in the port's rig", False, "missing 5")
+    ]
