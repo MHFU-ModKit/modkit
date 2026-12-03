@@ -69,6 +69,30 @@ def test_find_sets():
     )
 
 
+def three_records(first_bone: int) -> bytes:
+    return b"".join(
+        record(bone, row=index + 1, part=index + 1)
+        for index, bone in enumerate(range(first_bone, first_bone + hitzone.MIN_SET))
+    )
+
+
+def test_find_sets_back_to_back():
+    blob = three_records(1) + SENTINEL + three_records(4) + SENTINEL
+    ovl = species_overlay(bytes(0x28) + blob + bytes(0x28))
+    first, second = hitzone.find_sets(ovl)
+    assert first.address == DATA + 0x28 and second.address == first.address + 4 * hitzone.STRIDE
+    assert (first.bones, second.bones) == ([1, 2, 3], [4, 5, 6])
+    assert len(first.volumes) == len(second.volumes) == hitzone.MIN_SET
+
+
+def test_find_sets_min_run():
+    too_short = record(1, row=1, part=1) + record(2, row=2, part=2) + SENTINEL
+    assert hitzone.find_sets(species_overlay(bytes(0x28) + too_short + bytes(0x28))) == []
+    exact = three_records(1) + SENTINEL
+    (found,) = hitzone.find_sets(species_overlay(bytes(0x28) + exact + bytes(0x28)))
+    assert len(found.volumes) == hitzone.MIN_SET and found.address == DATA + 0x28
+
+
 def test_own_set_and_grids():
     ovl = species_overlay(bytes(0x28) + HURTBOX)
     mem = Space([game_task(DATA + 0x28), ovl])

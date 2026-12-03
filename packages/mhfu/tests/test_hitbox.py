@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import pytest
 from mhfu import files, hitbox
 from mhfu.cli import main
 from mhfu.mips import Code, Gpr
 from mhfu.overlay import TEXT
 from mhfu.testing import LOAD
-from modkit_testing.attack_tables import SET_OFFSETS, SETTER_WORDS, attack_table_overlay
+from modkit_testing.attack_tables import SET_OFFSETS, SETTER_WORDS, TABLE_AT, attack_table_overlay
 
 DATA = LOAD + TEXT + 4 * SETTER_WORDS
+SECOND_RUN = 0x1D8
 
 
 def test_tables_from_the_setter_call():
@@ -27,6 +29,31 @@ def test_structural_fallback():
     ovl = attack_table_overlay(store=False, pointers=SET_OFFSETS * 2)
     (table,) = hitbox.tables(ovl)
     assert table.volume_table == DATA + 0x80 and len(table.volumes) == 4
+
+
+def pointer_runs(first: int, second: int):
+    """The overlay with a run of `first` set pointers at TABLE_AT and one of `second` further on."""
+    ovl = attack_table_overlay(store=False, pointers=(SET_OFFSETS * 4)[:first])
+    for index in range(second):
+        ovl.write_u32(DATA + SECOND_RUN + 4 * index, DATA + SET_OFFSETS[index % 2])
+    return ovl
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "table"),
+    [
+        (3, 3, None),
+        (4, 0, TABLE_AT),
+        (4, 3, TABLE_AT),
+        (3, 4, SECOND_RUN),
+        (4, 5, SECOND_RUN),
+        (6, 5, TABLE_AT),
+        (5, 5, TABLE_AT),
+    ],
+)
+def test_longest_pointer_run(first, second, table):
+    found = hitbox.find_volume_table(pointer_runs(first, second))
+    assert found == (None if table is None else DATA + table)
 
 
 def test_no_setter_call():

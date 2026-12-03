@@ -61,17 +61,38 @@ def test_show(table, capsys):
 
 
 def test_coverage(table, capsys, monkeypatch):
-    monkeypatch.setattr(
-        cli.Extracted, "find", lambda path: SimpleNamespace(species_overlay=lambda species: species)
-    )
+    seen = []
+
+    def find(path):
+        seen.append(path)
+        return SimpleNamespace(species_overlay=lambda species: species)
+
+    monkeypatch.setattr(cli.Extracted, "find", find)
     monkeypatch.setattr(
         cli.names, "outbound", lambda _: Counter({FUNCTION_ADDRESS: 3, addresses.ACT_SET: 1, 4: 1})
     )
-    out = run(capsys, "names", "coverage")
-    assert "eboot            3       2        2      1       1" in out
-    assert "em75 outbound: 3 targets, 5 call sites" in out
-    assert "names table        1 targets  60.0% of sites" in out
-    assert "matched to JP      2 targets  80.0% of sites" in out
+    out = run(capsys, "names", "coverage", "--data", "somewhere")
+    assert [str(path) for path in seen] == ["somewhere"]
+    assert out.splitlines() == [
+        "module      JP fns  EU fns  matched  named  mapped",
+        "eboot            3       2        2      1       1",
+        "call sites of same-code pairs: 5 agree",
+        "em75 outbound: 3 targets, 5 call sites",
+        "  addresses.toml     1 targets  20.0% of sites",
+        "  names table        1 targets  60.0% of sites",
+        "  either             2 targets  80.0% of sites",
+        "  matched to JP      2 targets  80.0% of sites",
+    ]
+
+
+def test_coverage_no_calls(table, capsys, monkeypatch):
+    monkeypatch.setattr(
+        cli.Extracted, "find", lambda path: SimpleNamespace(species_overlay=lambda species: species)
+    )
+    monkeypatch.setattr(cli.names, "outbound", lambda overlay: Counter())
+    out = run(capsys, "names", "coverage", "--em", "33")
+    assert "em33 outbound: 0 targets, 0 call sites" in out
+    assert "  matched to JP      0 targets   0.0% of sites" in out
 
 
 def test_build(tmp_path, monkeypatch, capsys):

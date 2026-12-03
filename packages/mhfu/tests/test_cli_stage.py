@@ -52,19 +52,43 @@ def live(monkeypatch) -> Iterator[ThreadedFake]:
 def test_spots(live, capsys):
     assert main(["stage", "spots", "--port", str(live.fake.port)]) == 0
     out = capsys.readouterr().out
-    assert "stage st098 (row 11)" in out
-    assert f"{files.stage_pac(98)}@{HEAP + 0x8000:08X}" in out
-    assert f"at 0x{HEAP + 0x8000:08X}" in out
-    assert f"8 slots at 0x{SPOTS:08X}" in out
-    assert f"{SPOTS + 0x18:08X}   1" in out and "the hunter is here" in out
+    pac = f"{files.stage_pac(98)}@{HEAP + 0x8000:08X}"
+    assert out.splitlines() == [
+        "stage st098 (row 11), hunter (1000, 0, 2000)",
+        "",
+        f"resident files (1): {pac}",
+        f"  this stage's PAC is at 0x{HEAP + 0x8000:08X}",
+        "",
+        f"gathering spots: 8 slots at 0x{SPOTS:08X}, 4 per area",
+        "  addr       id  area   tool uses             x        y         z  radius",
+        *[
+            f"  {SPOTS + 0x18 * slot + (0x18 if slot > 3 else 0):08X} {slot:3d}  "
+            f"grp {slot // 4}     3  6/2        {1000 + slot + (1 if slot > 3 else 0):4d}"
+            f"        0      2000     200  d={slot + (1 if slot > 3 else 0)}"
+            + ("   <- the hunter is here" if slot == 1 else "")
+            for slot in range(8)
+        ],
+    ]
+
+
+def test_spots_no_pac(live, capsys):
+    live.put(HEAP + 0x1000, bytes(12))
+    assert main(["stage", "spots", "--port", str(live.fake.port)]) == 0
+    out = capsys.readouterr().out
+    assert "resident files (0): \n" in out and "this stage's PAC is NOT resident" in out
 
 
 def test_spawns(live, capsys):
     assert main(["stage", "spawns", "--port", str(live.fake.port)]) == 0
-    out = capsys.readouterr().out
-    assert f"2 records from 0x{SPAWNS:08X}" in out
-    assert f"popo       {POPO:08X}" in out and "hp=54" in out
-    assert "1 records belong to other areas" in out
+    assert capsys.readouterr().out.splitlines() == [
+        "stage st098 (row 11), hunter (1000, 0, 2000)",
+        f"small-monster spawns: 2 records from 0x{SPAWNS:08X}",
+        "  idx  addr      seed              x        y         z    hp  ent  live entity",
+        f"    0 {SPAWNS:08X}  00000007       5000       50      7000    54    2  "
+        f"popo       {POPO:08X} (0 0 0) hp=54",
+        "",
+        "1 records belong to other areas",
+    ]
 
 
 def test_ids(game, capsys):

@@ -202,9 +202,59 @@ def test_find_spots():
     )
 
 
-def spawn(health: int, entity: int, x: float = 5000.0) -> bytes:
-    body = struct.pack("<I3f6H", 0xABCD, x, 50.0, 7000.0, 3, 2, 100, health, entity, 0)
+def spawn(
+    health: int,
+    entity: int,
+    x: float = 5000.0,
+    y: float = 50.0,
+    z: float = 7000.0,
+    index: int = 3,
+    seed: int = 0xABCD,
+) -> bytes:
+    body = struct.pack("<I3f6H", seed, x, y, z, index, 2, 100, health, entity, 0)
     return body.ljust(addresses.SMALL_SPAWN.size or 0, b"\0")
+
+
+def spawn_valid(**fields) -> bool:
+    record = spawn(fields.pop("health", 54), fields.pop("entity", 2), **fields)
+    base = addresses.USER_RAM
+    return mhfu_stage.SmallSpawn(Image(record, base), base).valid()
+
+
+@pytest.mark.parametrize(
+    ("fields", "valid"),
+    [
+        ({}, True),
+        ({"index": mhfu_stage.MAX_SPAWN_INDEX}, True),
+        ({"index": mhfu_stage.MAX_SPAWN_INDEX + 1}, False),
+        ({"seed": 0}, False),
+        ({"seed": 1}, True),
+        ({"x": 1.0}, False),
+        ({"x": 1.5}, True),
+        ({"x": -1.5}, True),
+        ({"z": 1.0}, False),
+        ({"z": -1.0}, False),
+        ({"z": 1.5}, True),
+        ({"health": mhfu_stage.MAX_SPAWN_HP}, False),
+        ({"health": mhfu_stage.MAX_SPAWN_HP - 1}, True),
+        ({"health": mhfu_stage.NO_HP}, True),
+        ({"x": mhfu_stage.WORLD[1]}, False),
+        ({"x": mhfu_stage.WORLD[1] - 1}, True),
+        ({"x": mhfu_stage.WORLD[0]}, False),
+        ({"x": mhfu_stage.WORLD[0] + 1}, True),
+        ({"z": mhfu_stage.WORLD[1]}, False),
+        ({"z": mhfu_stage.WORLD[0]}, False),
+        ({"y": mhfu_stage.SPAWN_HEIGHT[0]}, False),
+        ({"y": mhfu_stage.SPAWN_HEIGHT[0] + 1}, True),
+        ({"y": mhfu_stage.SPAWN_HEIGHT[1]}, False),
+        ({"y": mhfu_stage.SPAWN_HEIGHT[1] - 1}, True),
+        ({"x": float("inf")}, False),
+        ({"y": float("nan")}, False),
+        ({"z": 1e31}, False),
+    ],
+)
+def test_spawn_bounds(fields, valid):
+    assert spawn_valid(**fields) is valid
 
 
 def test_find_spawns():
@@ -271,11 +321,18 @@ def tri(*verts: tuple[float, float, float]) -> bytes:
     return struct.pack("<I13f", 0, *verts[0], *verts[1], *verts[2], *normal, plane_offset)
 
 
-def resident_stage(stage: int, fixed: bool = True) -> Space:
-    """A resident stage PAC whose floor chunk is a 2x2 grid of 500-unit cells: cell (0, 0)
-    lists a level floor at 100, a ramp y = x / 5 and a wall, every other cell nothing."""
+def resident_stage(
+    stage: int,
+    fixed: bool = True,
+    cell: tuple[int, int] = (500, 500),
+    listed: int = 0,
+    level: tuple[tuple[float, float, float], ...] = ((0, 100, 0), (0, 100, 400), (400, 100, 0)),
+) -> Space:
+    """A resident stage PAC whose floor chunk is a 2x2 grid of `cell`-sized cells: the cell with
+    index `listed` (column * 2 + row) lists a level floor `level` (default 100), a ramp
+    y = x / 5 and a wall, every other cell nothing."""
     tris = [
-        tri((0, 100, 0), (0, 100, 400), (400, 100, 0)),
+        tri(*level),
         tri((0, 0, 0), (0, 0, 500), (500, 100, 0)),
         tri((0, 0, 0), (0, 500, 0), (0, 0, 500)),
     ]
@@ -289,11 +346,12 @@ def resident_stage(stage: int, fixed: bool = True) -> Space:
     struct.pack_into("<II", pac, 4 + 8 * mhfu_stage.COLLISION_ENTRY, coll, chunk - coll + size)
     struct.pack_into("<I4I", pac, coll, 2, 0, 0, chunk - coll, size)
     grid_word = PAC_AT + grid if fixed else mhfu_stage.HITS_GRID_AT - 8
-    head = (mhfu_stage.HITS_TAG, size, 500, 500, 2, 2, 0, 0, grid_word, PAC_AT + tri_at)
+    head = (mhfu_stage.HITS_TAG, size, *cell, 2, 2, 0, 0, grid_word, PAC_AT + tri_at)
     pac[chunk:grid] = struct.pack("<4sIIIIIiiII", *head)
     first = [PAC_AT + tri_at + 56 * index for index in range(len(tris))] + [mhfu_stage.LIST_END]
     rest = lists + 4 * len(first)
-    struct.pack_into("<4I", pac, grid, PAC_AT + lists, PAC_AT + rest, PAC_AT + rest, PAC_AT + rest)
+    cells = [PAC_AT + (lists if index == listed else rest) for index in range(4)]
+    struct.pack_into("<4I", pac, grid, *cells)
     struct.pack_into(f"<{len(first)}I", pac, lists, *first)
     struct.pack_into("<I", pac, rest, mhfu_stage.LIST_END)
     pac[tri_at:] = b"".join(tris)
@@ -314,6 +372,61 @@ def test_floor():
     assert floor.height(100, 100, near=30) == pytest.approx(20)
     assert floor.heights(600, 100) == [] and floor.height(-1, 100) is None
     assert floor.heights(0, 0) == pytest.approx([100, 0])
+
+
+def test_floor_cells():
+    level = ((410, 70, 10), (410, 70, 290), (790, 70, 10))
+    floor = mhfu_stage.Floor.read(resident_stage(98, cell=(400, 300), listed=2, level=level), 98)
+    assert floor.cell == (400, 300) and floor.grid == (2, 2)
+    assert floor.heights(500, 50) == pytest.approx([70])
+    assert floor.heights(700, 50) == pytest.approx([70])  # the second term of the cell width
+    assert floor.heights(50, 500) == [] and floor.heights(500, 350) == []
+    assert floor.heights(900, 50) == [] and floor.heights(500, -1) == []
+    assert floor.heights(500, 600) == []  # a row past the grid
+
+
+def test_floor_before_origin():
+    level = ((-300, 70, 0), (-300, 70, 300), (300, 70, 0))
+    floor = mhfu_stage.Floor.read(resident_stage(98, level=level), 98)
+    assert floor.heights(-100, 100) == []
+    assert floor.heights(100, 100) == pytest.approx([70, 20])
+    assert floor.heights(100, -100) == []
+
+
+def test_floor_walls():
+    floor = mhfu_stage.Floor.read(resident_stage(98), 98)
+    assert floor.heights(0, 450) == pytest.approx([0.0]) and floor.heights(450, 450) == []
+    assert floor.heights(300, 100) == pytest.approx([100, 60])
+
+
+@pytest.mark.parametrize(
+    ("point", "inside"),
+    [
+        ((1.0, 1.0), True),
+        ((0.0, 0.0), True),
+        ((4.0, 0.0), True),
+        ((2.0, 2.0), True),
+        ((0.0, 4.0), True),
+        ((3.0, 3.0), False),
+        ((-0.01, 1.0), False),
+        ((1.0, -0.01), False),
+        ((5.0, 0.0), False),
+        ((0.0, 5.0), False),
+        ((2.001, 2.001), False),
+    ],
+)
+def test_inside_winding(point, inside):
+    corners = ((0.0, 0.0), (4.0, 0.0), (0.0, 4.0))
+    assert mhfu_stage._inside(point, *corners) is inside
+    assert mhfu_stage._inside(point, *reversed(corners)) is inside
+    assert mhfu_stage._inside(point, corners[1], corners[2], corners[0]) is inside
+
+
+def test_inside_slack():
+    corners = ((0.0, 0.0), (4.0, 0.0), (0.0, 4.0))
+    assert mhfu_stage._inside((2.0, 2.0 + 1e-4), *corners)
+    assert mhfu_stage._inside((2.0, 2.0 + 1e-4), *reversed(corners))
+    assert not mhfu_stage._inside((2.0, 2.0 + 1e-2), *corners)
 
 
 def test_floor_not_loaded():

@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 from mhfu import addresses, files, names, symbols
 from mhfu.files import Extracted
+from mhfu.memory import Image
 from mhfu.names import Module
 from mhfu.names.decomp import Decomp, placeholder, reach
 from mhfu.names.demangle import demangle
+from mhfu.names.match import Side
 from mhfu.overlay import TEXT
 from mhfu.testing import overlay_image, words_text
 from modkit_testing import mips as asm
@@ -39,6 +41,26 @@ JP_DATA, EU_DATA = 0x0020_0000, 0x0020_4F30
         ("memset", "memset"),
         ("__sinit_stage266.cpp", "__sinit_stage266.cpp"),
         ("objectPtr__16Singleton<5Shift>", "objectPtr__16Singleton<5Shift>"),  # a bad length
+        ("f__FVc", "f(volatile char)"),
+        ("f__FVPc", "f(char* volatile)"),
+        ("f__FCPc", "f(char* const)"),
+        ("f__FPVc", "f(volatile char*)"),
+        ("f__FCi", "f(const int)"),
+        ("f__FRPCc", "f(const char*&)"),
+        ("f__FUi", "f(unsigned int)"),
+        ("f__FSi", "f(signed int)"),
+        ("f__FPFii_v", "f(void (int, int)*)"),
+        ("f__FPFv_i", "f(int ()*)"),
+        ("f__FM7ObjBasei", "f(int ObjBase::*)"),
+        ("f__FMQ23std9exceptionFi_v", "f(void (int) std::exception::*)"),
+        ("f__FA4_i", "f(int[4])"),
+        ("f__FA4i", "f__FA4i"),  # an array without its underscore
+        ("f__FA_i", "f__FA_i"),  # an array without its length
+        ("f__FZ", "f__FZ"),  # no such type
+        ("f__FPFi", "f__FPFi"),  # a function type without its return
+        ("f__FM", "f__FM"),
+        ("f__FQ", "f__FQ"),
+        ("f__FQ2", "f__FQ2"),
     ],
 )
 def test_demangle(symbol, cpp):
@@ -161,8 +183,10 @@ class FakeDecomp:
 class FakeGame:
     def __init__(self, overlays):
         self.overlays = overlays
+        self.releases = []
 
     def code(self, release):
+        self.releases.append(release)
         return dict(self.overlays)
 
 
@@ -181,7 +205,9 @@ def test_build_joins_the_decomp_names_to_eu(tmp_path):
         {jp_data: "objectPtr__24Singleton<11TaskManager>"},
     )
     steps = []
-    table = names.build(FakeGame(eu_sides), FakeGame(jp_sides), decomp, steps.append)
+    eu_game, jp_game = FakeGame(eu_sides), FakeGame(jp_sides)
+    table = names.build(eu_game, jp_game, decomp, steps.append)
+    assert (eu_game.releases, jp_game.releases) == ([files.EU_RELEASE], [files.JP_RELEASE])
     assert steps[0] == "matching eboot" and len(steps) == len(names.MODULES)
     assert [name for name, _ in decomp.checked] == list(names.MODULES)
     assert decomp.checked[0][1] == jp_sides["eboot"].file
@@ -199,8 +225,20 @@ def test_build_joins_the_decomp_names_to_eu(tmp_path):
             "module": "eboot",
         }
     }
-    assert table["functions"][caller_eu]["how"] == "exact"
-    assert table["functions"][f"0x{eu_addresses['grown']:08X}"]["how"] == "call"
+    last_module = list(names.MODULES)[-1]
+    assert table["functions"][caller_eu] == {
+        "jp": f"0x{jp_addresses['caller']:08X}",
+        "module": last_module,  # every module here has the same addresses
+        "how": "exact",
+        "ratio": 1.0,
+    }
+    assert table["functions"][f"0x{eu_addresses['grown']:08X}"] == {
+        "jp": f"0x{jp_addresses['grown']:08X}",
+        "module": last_module,
+        "how": "call",
+        "ratio": 0.833,
+    }
+    assert list(table["functions"]) == sorted(table["functions"])
     assert table["coverage"]["eboot"] == {
         "jp_functions": 6,  # the zero padding before the first function counts as one
         "eu_functions": 8,
@@ -223,6 +261,10 @@ def test_write_round_trips_the_table(tmp_path):
     table = {"names": {"0x00100000": {"name": "f"}}, "functions": {}}
     path = names.write(table, tmp_path / "deep" / "names.json")
     assert json.loads(path.read_text()) == table and path.read_text().endswith("}\n")
+    assert (
+        path.read_text()
+        == '{\n "names": {\n  "0x00100000": {\n   "name": "f"\n  }\n },\n "functions": {}\n}\n'
+    )
 
 
 def test_outbound_counts_calls_leaving_the_overlay():
@@ -315,3 +357,54 @@ def test_anchors(table):
     assert task["name"] == "Singleton<TaskManager>::objectPtr"
     assert int(task["jp"], 16) + 0x4F30 == 0x08A8B1E8  # noaddr
     assert table["coverage"]["calls"]["disagree"] < 10
+
+
+def masked_words(*body):
+    """The relocation-masked words of one function (a prologue, `body`, a return)."""
+    words = [asm.PROLOGUE, *body, asm.RET, asm.NOP]
+    load = EU_LOAD
+    side = Side(Image(words_text(words), load), range(load, load + 4 * len(words)))
+    return side.functions[0].words[1 : 1 + len(body)]
+
+
+def test_masked_call_and_lui():
+    assert masked_words(asm.jal(0x0010_0100)) == (asm.jal(0),)
+    assert masked_words(asm.jal(0x0010_0100)) == masked_words(asm.jal(0x0020_0200))
+    assert masked_words(asm.lui("t0", 0x1234)) == (asm.lui("t0", 0),)
+    assert masked_words(asm.lui("t0", 0x1234)) != masked_words(asm.lui("t1", 0x1234))
+    assert masked_words(asm.lw("v0", 0x10, "a0")) == (asm.lw("v0", 0x10, "a0"),)
+
+
+def test_masked_inner_jump():
+    def jump_to(target):
+        branch = asm.beq("a0", "zero", EU_LOAD + 20, EU_LOAD + 4)  # makes word 5 a label
+        return masked_words(branch, asm.NOP, asm.j(target), asm.NOP)
+
+    inside = jump_to(EU_LOAD + 20)
+    assert inside[2] == asm.j(20)  # five words past the function's own start
+    assert inside[2] != jump_to(EU_LOAD + 24)[2]
+    outside = jump_to(0x0030_0000)
+    assert outside[2] == asm.j(0) | 0x03FF_FFFF
+    assert outside == jump_to(0x0040_0000)
+
+
+def test_masked_lui_registers():
+    base = (asm.lui("t0", 0x12), asm.lw("v0", 0x10, "t0"))
+    assert masked_words(*base)[1] == asm.lw("v0", 0, "t0")
+    summed = (asm.lui("t0", 0x12), asm.addu("t1", "t0", "a1"), asm.lw("v0", 0x10, "t1"))
+    assert masked_words(*summed)[2] == asm.lw("v0", 0, "t1")
+    reversed_sum = (asm.lui("t0", 0x12), asm.addu("t1", "a1", "t0"), asm.lw("v0", 0x10, "t1"))
+    assert masked_words(*reversed_sum)[2] == asm.lw("v0", 0, "t1")
+    unrelated = (asm.lui("t0", 0x12), asm.addu("t1", "a0", "a1"), asm.lw("v0", 0x10, "t1"))
+    assert masked_words(*unrelated)[2] == asm.lw("v0", 0x10, "t1")
+    overwritten = (asm.lui("t0", 0x12), asm.addiu("t0", "a0", 5), asm.lw("v0", 0x10, "t0"))
+    assert masked_words(*overwritten)[1:] == (
+        asm.addiu("t0", "a0", 5),
+        asm.lw("v0", 0x10, "t0"),
+    )
+    reused = (asm.lui("t1", 0x12), asm.lui("t0", 0x13), asm.addiu("t0", "t0", 8))
+    assert masked_words(*reused)[2] == asm.addiu("t0", "t0", 0)
+    stale = (asm.lui("t1", 0x12), asm.addu("t1", "a0", "a1"), asm.addiu("a2", "t1", 8))
+    assert masked_words(*stale)[2] == asm.addiu("a2", "t1", 8)
+    store = (asm.lui("t0", 0x12), asm.sw("v0", 0x10, "t0"))
+    assert masked_words(*store)[1] == asm.sw("v0", 0, "t0")
