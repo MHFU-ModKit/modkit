@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 
+import pytest
 from mhfu import addresses, files
 from mhfu.em.moveset import Moveset, Walker, known
 from mhfu.memory import Image
@@ -375,8 +376,12 @@ def test_a_branch_on_the_compare_not_holding():
     assert [site.args[0] for site in walker.run(BASE, cells={0x84: 20.0})] == [2]
 
 
-def register_word(funct, rd, rs, rt):
-    return asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | funct
+def register_word(funct, rd, rs, rt, shift=0):
+    return asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | shift << 6 | funct
+
+
+def immediate_word(opcode, rt, rs, imm):
+    return opcode << 26 | asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | imm & 0xFFFF
 
 
 def negu(rd, rt):
@@ -490,3 +495,248 @@ def test_game(game):
     assert moveset.animations(moveset.pairs[0, 5]).ids == (46, 54)
     assert moveset.animations(moveset.pairs[0, 8]).ids == (24,)  # the case passes a1 = 0
     assert moveset.pairs[0, 9].args == {"a1": 1}
+
+
+EXEC = addresses.ACTION_EXECUTOR
+SECTION = addresses.ENTITY.SECTION
+
+
+def a1_after(*words):
+    """The a1 the executor call after `words` sees on each path."""
+    program = code(*words, asm.jal(EXEC), asm.NOP, asm.RET, asm.NOP)
+    return sorted(site.args[0] for site in Walker(program, {EXEC: "anim"}).run(BASE))
+
+
+def stored(width_store, value, load, offset=0x40):
+    """Store `value` into the entity with `width_store`, then load it back with `load`."""
+    return [asm.li("v0", value), width_store("v0", offset, "a0"), load("a1", offset, "a0")]
+
+
+def load_byte(rt, offset, base):
+    return immediate_word(0x20, rt, base, offset)
+
+
+def load_half(rt, offset, base):
+    return immediate_word(0x21, rt, base, offset)
+
+
+def seb(rd, rt):
+    return 0x1F << 26 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | 0x10 << 6 | 0x20
+
+
+def seh(rd, rt):
+    return 0x1F << 26 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | 0x18 << 6 | 0x20
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        (stored(asm.sb, 0xFF, asm.lbu), 0xFF),
+        (stored(asm.sb, 0xFF, load_byte), 0xFFFF_FFFF),
+        (stored(asm.sb, 0x7F, load_byte), 0x7F),
+        (stored(asm.sh, -2, asm.lhu), 0xFFFE),
+        (stored(asm.sh, -2, load_half), 0xFFFF_FFFE),
+        (stored(asm.sw, -2, asm.lw), 0xFFFF_FFFE),
+        (stored(asm.sb, 0x1FF, asm.lbu), 0xFF),
+        (
+            [
+                asm.lui("v0", 1),
+                asm.ori("v0", "v0", 0x7FFF),
+                asm.sh("v0", 0x40, "a0"),
+                asm.lhu("a1", 0x40, "a0"),
+            ],
+            0x7FFF,
+        ),
+        ([asm.li("v0", 5), asm.sll("a1", "v0", 3)], 40),
+        ([asm.li("v0", -16), register_word(0x03, "a1", 0, "v0", 4)], 0xFFFF_FFFF),
+        ([asm.li("v0", 0x80), seb("a1", "v0")], 0xFFFF_FF80),
+        ([asm.li("v0", 0x70), seb("a1", "v0")], 0x70),
+        ([asm.ori("v0", "zero", 0x8000), seh("a1", "v0")], 0xFFFF_8000),
+        ([asm.li("v0", 0x1234), seh("a1", "v0")], 0x1234),
+        ([asm.li("v0", 9), register_word(0x23, "a1", "zero", "v0")], 0xFFFF_FFF7),
+        ([asm.li("v0", 6), asm.li("v1", 3), register_word(0x23, "a1", "v0", "v1")], 3),
+        ([asm.li("v0", 6), asm.li("v1", 3), register_word(0x24, "a1", "v0", "v1")], 2),
+        ([asm.li("v0", 6), asm.li("v1", 3), register_word(0x25, "a1", "v0", "v1")], 7),
+        ([asm.li("v0", 6), immediate_word(0x0C, "a1", "v0", 3)], 2),
+        ([asm.li("v0", 6), immediate_word(0x0E, "a1", "v0", 3)], 5),
+        ([asm.li("v0", -1), asm.sltiu("a1", "v0", 5)], 0),
+        ([asm.li("v0", 1), asm.sltiu("a1", "v0", 5)], 1),
+        ([asm.li("v0", 5), asm.addu("a1", "v0", "zero")], 5),
+        ([asm.li("v0", 5), asm.addu("a1", "zero", "v0")], 5),
+        ([asm.li("v0", 5), asm.or_("a1", "v0", "zero")], 5),
+        ([asm.li("v0", 5), register_word(0x25, "a1", "zero", "v0")], 5),
+        ([asm.li("v0", 5), asm.addiu("a1", "v0", -7)], 0xFFFF_FFFE),
+        ([asm.lbu("v0", SECTION, "a0"), asm.addiu("a1", "v0", 1)], None),
+        ([asm.lbu("v0", SECTION, "a0"), asm.li("v1", 1), asm.addu("a1", "v0", "v1")], None),
+        ([asm.lbu("v0", SECTION, "a0"), asm.sll("a1", "v0", 1)], None),
+        ([asm.lbu("v0", SECTION, "a0"), seb("a1", "v0")], None),
+        ([asm.lbu("v0", SECTION, "a0"), negu("a1", "v0")], None),
+        ([asm.lbu("v0", SECTION, "a0"), max_("a1", "v0", "v0")], None),
+        ([asm.li("v0", 1), asm.lbu("v1", SECTION, "a0"), max_("a1", "v0", "v1")], None),
+        ([asm.lbu("v0", SECTION, "a0"), asm.mtc1("v0", 1), asm.mfc1("a1", 1)], None),
+        ([asm.li("v0", 3), asm.mtc1("v0", 1), asm.mfc1("a1", 1)], 3),
+        ([asm.li("v0", 3), asm.mtc1("v0", 1), asm.mov_s(2, 1), asm.mfc1("a1", 2)], 3),
+        (
+            [asm.lui("v0", 0x3F80), asm.mtc1("v0", 1), asm.div_s(2, 1, 1), asm.mfc1("a1", 2)],
+            0x3F80_0000,
+        ),
+        ([asm.mtc1("zero", 3), asm.mtc1("zero", 1), asm.div_s(2, 1, 3), asm.mfc1("a1", 2)], None),
+    ],
+)
+def test_walker_evaluates(words, expected):
+    assert a1_after(*words) == [expected]
+
+
+def test_masked_cell():
+    def guards_after(mask):
+        program = code(
+            asm.lbu("v0", SECTION, "a0"),
+            immediate_word(0x0C, "v1", "v0", mask),
+            asm.beq("v1", "zero", word_address(8), word_address(2)),
+            asm.NOP,
+            asm.li("a1", 1),
+            asm.jal(EXEC),
+            asm.NOP,
+            asm.RET,
+            asm.NOP,
+        )
+        return sorted(site.guards for site in Walker(program, {EXEC: "anim"}).run(BASE))
+
+    assert guards_after(0xFF) == [("section!=0",)]
+    assert guards_after(0xFFFF) == [("section!=0",)]
+    assert guards_after(0xFE) == [()]
+    assert guards_after(0x100) == [()]
+
+
+def bound_pair(*body):
+    """The stores `persist` reports for code that ends in a return."""
+    program = code(asm.addu("s0", "a0", "zero"), *body, asm.RET, asm.NOP)
+    return [site.args for site in Walker(program, {}).run(BASE, persist=True)]
+
+
+def test_persist_masks():
+    assert bound_pair(asm.li("v0", 0x1FF), asm.sb("v0", 0x40, "s0")) == [(0x40, 1, 0xFF)]
+    assert bound_pair(asm.li("v0", -1), asm.sh("v0", 0x40, "s0")) == [(0x40, 2, 0xFFFF)]
+    assert bound_pair(asm.li("v0", -1), asm.sw("v0", 0x40, "s0")) == [(0x40, 4, 0xFFFF_FFFF)]
+
+
+def facts_after(*stores):
+    program = code(asm.addu("s0", "a0", "zero"), *stores, asm.jal(EXEC), asm.NOP, asm.RET, asm.NOP)
+    (site,) = Walker(program, {EXEC: "anim"}).run(BASE)
+    return dict(site.facts)
+
+
+def test_store_overlap():
+    one, two = asm.li("v0", 1), asm.li("v1", 2)
+    assert facts_after(one, asm.sb("v0", 0x40, "s0"), two, asm.sb("v1", 0x41, "s0")) == {
+        (0x40, 1): 1,
+        (0x41, 1): 2,
+    }
+    assert facts_after(one, asm.sb("v0", 0x42, "s0"), two, asm.sh("v1", 0x40, "s0")) == {
+        (0x40, 2): 2,
+        (0x42, 1): 1,
+    }
+    assert facts_after(one, asm.sb("v0", 0x41, "s0"), two, asm.sh("v1", 0x40, "s0")) == {
+        (0x40, 2): 2
+    }
+    assert facts_after(one, asm.sh("v0", 0x40, "s0"), two, asm.sb("v1", 0x41, "s0")) == {
+        (0x41, 1): 2
+    }
+    assert facts_after(one, asm.sw("v0", 0x40, "s0"), two, asm.sb("v1", 0x44, "s0")) == {
+        (0x40, 4): 1,
+        (0x44, 1): 2,
+    }
+    assert facts_after(one, asm.sb("v0", 0x43, "s0"), two, asm.sw("v1", 0x40, "s0")) == {
+        (0x40, 4): 2
+    }
+    assert facts_after(one, asm.sb("v0", 0x40, "s0"), two, asm.sb("v1", 0x40, "s0")) == {
+        (0x40, 1): 2
+    }
+
+
+def test_float_store_cells():
+    three = [asm.lui("v0", 0x4040), asm.sw("v0", 0xB0, "a0")]
+    program = code(*three, asm.RET, asm.NOP)
+    walker = Walker(program, {})
+    cells = {0xB0: 1.0, 0xB4: 2.0}
+    walker.run(BASE, cells=cells)
+    assert cells == {0xB0: 3.0, 0xB4: 2.0}
+    unknown = code(asm.lbu("v0", 0xC0, "a0"), asm.sw("v0", 0xB0, "a0"), asm.RET, asm.NOP)
+    cells = {0xB0: 1.0, 0xB4: 2.0}
+    Walker(unknown, {}).run(BASE, cells=cells)
+    assert cells == {0xB4: 2.0}
+    half = code(asm.lui("v0", 0x4040), asm.sh("v0", 0xB0, "a0"), asm.RET, asm.NOP)
+    cells = {0xB0: 1.0}
+    Walker(half, {}).run(BASE, cells=cells)
+    assert cells == {0xB0: 1.0}
+    cells = {}
+    swc = code(asm.swc1(5, 0xB0, "a0"), asm.RET, asm.NOP)
+    Walker(swc, {}).run(BASE, cells=cells)
+    assert cells == {}
+    held = {0xB0: 4.0}
+    Walker(swc, {}).run(BASE, cells=held)
+    assert held == {}
+
+
+def sign_branch(opcode, rt, register, target, at):
+    return immediate_word(opcode, rt, register, (target - at - 4) >> 2)
+
+
+BRANCHES = {
+    "blez": (6, 0, "<=0", ">0", lambda value: value <= 0),
+    "bgtz": (7, 0, ">0", "<=0", lambda value: value > 0),
+    "bltz": (1, 0, "<0", ">=0", lambda value: value < 0),
+    "bgez": (1, 1, ">=0", "<0", lambda value: value >= 0),
+}
+
+
+def sign_program(name, setup):
+    opcode, rt, *_ = BRANCHES[name]
+    return code(
+        *setup,
+        sign_branch(opcode, rt, "v0", word_address(len(setup) + 8), word_address(len(setup) + 1)),
+        asm.NOP,
+        asm.li("a1", 1),  # fell through
+        asm.jal(EXEC),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+        asm.li("a1", 2),  # taken
+        asm.jal(EXEC),
+        asm.NOP,
+        asm.RET,
+        asm.NOP,
+    )
+
+
+@pytest.mark.parametrize("name", sorted(BRANCHES))
+@pytest.mark.parametrize("value", [-5, 0, 5])
+def test_known_sign_branch(name, value):
+    program = sign_program(name, [asm.li("v0", value)])
+    sites = Walker(program, {EXEC: "anim"}).run(BASE)
+    taken = BRANCHES[name][4](value)
+    assert [(site.args[0], site.guards) for site in sites] == [(2 if taken else 1, ())]
+
+
+@pytest.mark.parametrize("name", sorted(BRANCHES))
+def test_unknown_sign_fork(name):
+    _, _, when, otherwise, _ = BRANCHES[name]
+    program = sign_program(name, [asm.lbu("v0", SECTION, "a0")])
+    sites = Walker(program, {EXEC: "anim"}).run(BASE)
+    assert sorted((site.args[0], site.guards) for site in sites) == [
+        (1, (f"section{otherwise}",)),
+        (2, (f"section{when}",)),
+    ]
+    quiet = Walker(program, {EXEC: "anim"}, guards=False).run(BASE)
+    assert sorted((site.args[0], site.guards) for site in quiet) == [(1, ()), (2, ())]
+    unnamed = sign_program(name, [asm.lw("v0", 0x10, "a1")])
+    assert sorted(site.guards for site in Walker(unnamed, {EXEC: "anim"}).run(BASE)) == [(), ()]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="SHIFT_OPS is keyed on the plain MIPS srl, and Allegrex code decodes to its own",
+)
+def test_srl_of_known():
+    words = [asm.li("v0", -16), register_word(0x02, "a1", 0, "v0", 4)]
+    assert a1_after(*words) == [0x0FFF_FFFF]
