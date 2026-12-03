@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from mhfu import checkout
+from mhfu_ai_script.check import finding_at
 from mhfu_port import manifest, moves, p3charge
 from mhfu_port.brain import charge, fatigue, own
 from mhfu_port.brain.splice import Spliced
@@ -12,6 +13,8 @@ from mhfu_port.p3charge import Chip
 from mhfu_port.testing import (
     CHARGE_TIMING,
     ZINOGRE_UPS,
+    DeriveSpy,
+    FakeData,
     assert_zinogre_charge_timing,
     brain_text,
     manifest_head,
@@ -213,6 +216,66 @@ def test_a_port_without_the_flag_has_no_table():
     port_manifest = manifest.loads(TEXT)
     assert charge.table(port_manifest, None) == (None, [])  # type: ignore[arg-type]  # nothing read
     assert charge.expanded(port_manifest, None) is None  # type: ignore[arg-type]
+
+
+FLAGGED = TEXT.replace('entry = "base_3"', 'entry = "base_3"\ncharge = true')
+
+
+def flagged(monkeypatch, **replaced):
+    """The flagged manifest and its fake games; the module's names replaced by each keyword."""
+    for name, value in replaced.items():
+        monkeypatch.setattr(charge if name == "derive" else p3charge, name, value)
+    return manifest.loads(FLAGGED), FakeData()
+
+
+def test_table_wiring(monkeypatch):
+    spy = DeriveSpy()
+    port_manifest, data = flagged(
+        monkeypatch,
+        read=lambda game, anim, species, slot: ("donor", game.name, anim, species, slot),
+        derive=spy,
+    )
+    monkeypatch.setattr(
+        fatigue, "host_reactions", lambda game, species: {(game.name, species): "x"}
+    )
+    port_manifest.moves["slam"] = manifest.Move(main=1, sub=2)
+    port_manifest.moves["own"] = manifest.Move(clip="charge")
+    charging, found = charge.table(port_manifest, data)
+    assert (charging, found) == ("table", [DeriveSpy.MORE])
+    [(donor, hosts, port_brain, played)] = spy.calls
+    assert donor == ("donor", "p3rd", ("p3rd", port_manifest.source.anim), 40, 0)
+    assert hosts == {("mhfu", 75): "x"}
+    assert port_brain is port_manifest.brain
+    assert played == {name: move.played for name, move in port_manifest.moves.items()}
+    assert played == {"slam": False, "own": True}
+
+
+def test_no_reactions_warns(monkeypatch):
+    port_manifest, data = flagged(monkeypatch, read=lambda *_: DONOR, derive=lambda *_: (None, []))
+    monkeypatch.setattr(fatigue, "host_reactions", lambda *_: {})
+    assert charge.table(port_manifest, data) == (
+        None,
+        [
+            finding_at(
+                "warning",
+                "P3_CHARGE_REACTIONS",
+                "no reaction table is known for host species 75: a knockout does not discharge",
+                None,
+                "charge",
+            )
+        ],
+    )
+
+
+def test_missing_donor_errors(monkeypatch):
+    def refuse(*_):
+        raise ValueError("no such species")
+
+    port_manifest, data = flagged(monkeypatch, read=refuse)
+    assert charge.table(port_manifest, data) == (
+        None,
+        [finding_at("error", "P3_CHARGE_DONOR", "no such species", None, "charge")],
+    )
 
 
 def test_the_flag_round_trips():

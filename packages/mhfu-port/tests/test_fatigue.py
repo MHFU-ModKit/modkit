@@ -6,10 +6,18 @@ import pytest
 from mhfu import addresses, checkout
 from mhfu.memory import Image
 from mhfu.mips import Code
+from mhfu_ai_script.check import finding_at
 from mhfu_port import manifest, moves
 from mhfu_port.brain import fatigue
 from mhfu_port.cli import main
-from mhfu_port.testing import FATIGUE_BASE, brain_text, manifest_head, table_text
+from mhfu_port.testing import (
+    FATIGUE_BASE,
+    DeriveSpy,
+    FakeData,
+    brain_text,
+    manifest_head,
+    table_text,
+)
 
 PORTS = checkout.ports()
 CLASSES = {"flinch": 15, "fall": 50, "knockout": 200}
@@ -228,6 +236,65 @@ def test_a_port_without_the_flag_has_no_table():
     port_manifest = manifest.loads(TEXT)
     assert fatigue.table(port_manifest, None) == (None, [])  # type: ignore[arg-type]  # nothing read
     assert fatigue.expanded(port_manifest, None) is None  # type: ignore[arg-type]
+
+
+FLAGGED = TEXT.replace('entry = "base_12"', 'entry = "base_12"\nfatigue = true')
+
+
+def flagged(monkeypatch, **replaced):
+    """The flagged manifest and its fake games; `fatigue.<name>` replaced by each keyword."""
+    for name, value in replaced.items():
+        monkeypatch.setattr(fatigue, name, value)
+    return manifest.loads(FLAGGED), FakeData()
+
+
+def test_table_wiring(monkeypatch):
+    spy = DeriveSpy()
+    port_manifest, data = flagged(
+        monkeypatch,
+        read=lambda game, species, slot: ("donor", game.name, species, slot),
+        host_reactions=lambda game, species: {"hosts": (game.name, species)},
+        derive=spy,
+    )
+    port_manifest.moves["pick"] = manifest.Move(pick=[(0, 127, "a"), (128, 255, "b")])
+    port_manifest.moves["plain"] = manifest.Move(main=1, sub=2)
+    fat, found = fatigue.table(port_manifest, data)
+    assert (fat, found) == ("table", [DeriveSpy.MORE])
+    [(donor, hosts, port_brain, carried, picks)] = spy.calls
+    assert donor == ("donor", "p3rd", 23, port_manifest.brain.slot)
+    assert hosts == {"hosts": ("mhfu", 75)}
+    assert (port_brain, carried) == (port_manifest.brain, {(0, 2)})
+    assert picks == {"pick": {"a", "b"}}
+
+
+def test_no_reactions_warns(monkeypatch):
+    port_manifest, data = flagged(
+        monkeypatch,
+        read=lambda *_: DONOR,
+        host_reactions=lambda *_: {},
+        derive=lambda *_: ("table", [DeriveSpy.MORE]),
+    )
+    assert fatigue.table(port_manifest, data)[1] == [
+        finding_at(
+            "warning",
+            "P3_FATIGUE_REACTIONS",
+            "no reaction table is known for host species 75: hits cost nothing",
+            None,
+            "fatigue",
+        ),
+        DeriveSpy.MORE,
+    ]
+
+
+def test_missing_donor_errors(monkeypatch):
+    def refuse(*_):
+        raise ValueError("no such species")
+
+    port_manifest, data = flagged(monkeypatch, read=refuse)
+    assert fatigue.table(port_manifest, data) == (
+        None,
+        [finding_at("error", "P3_FATIGUE_DONOR", "no such species", None, "fatigue")],
+    )
 
 
 def test_the_flag_round_trips():
