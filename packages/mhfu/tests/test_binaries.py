@@ -5,7 +5,7 @@ import struct
 import pytest
 from mhfu import files, mips
 from mhfu.overlay import TEXT, Overlay
-from mhfu.testing import overlay_image
+from mhfu.testing import bare_overlay, em_files, overlay_image, write_game
 
 
 def test_overlay_maps_at_its_load_address():
@@ -51,3 +51,75 @@ def test_extracted_game(game):
     assert eboot.entry in eboot.text
     first = next(mips.instructions(eboot, eboot.text.start, eboot.text.start + 4))
     assert first.isValid()
+
+
+def test_find_root(tmp_path):
+    (tmp_path / "data_files").mkdir()
+    assert files.Extracted.find(tmp_path).root == tmp_path
+    assert files.Extracted.find(tmp_path / "data_files").root == tmp_path
+    assert files.Extracted.find(str(tmp_path)).root == tmp_path
+    with pytest.raises(FileNotFoundError, match="has no data_files"):
+        files.Extracted.find(tmp_path.parent)
+
+
+def test_find_reads_the_named_variable(tmp_path, monkeypatch):
+    (tmp_path / "data_files").mkdir()
+    monkeypatch.delenv("MHFU_DATA", raising=False)
+    monkeypatch.setenv("OTHER_DATA", str(tmp_path))
+    assert files.Extracted.find(env="OTHER_DATA").root == tmp_path
+    with pytest.raises(FileNotFoundError, match="set MHFU_DATA"):
+        files.Extracted.find()
+    monkeypatch.setenv("MHFU_DATA", str(tmp_path))
+    assert files.Extracted.find().root == tmp_path
+    monkeypatch.setenv("MHFU_DATA", "")
+    with pytest.raises(FileNotFoundError, match="no extracted game"):
+        files.Extracted.find()
+
+
+def test_code_names_every_module(tmp_path, monkeypatch):
+    monkeypatch.setattr(files.Extracted, "eboot", lambda self: "the eboot")
+    built = {
+        files.GAME_TASK: bare_overlay("game_task.ovl"),
+        files.GAME_SUB: bare_overlay("game_sub.ovl"),
+    }
+    for species in files.EM_SPECIES:
+        built |= em_files(bare_overlay(f"em{species:02d}.ovl"), [species])
+    root = write_game(tmp_path, built)
+    boot = tmp_path / "PSP_GAME" / "SYSDIR" / "BOOT.BIN"
+    boot.parent.mkdir(parents=True)
+    boot.write_bytes(b"\x7fELF")
+    game = files.Extracted.find(root)
+    modules = game.code()
+    assert list(modules) == [
+        "eboot",
+        "game_task",
+        "game_sub",
+        *map(files.em_label, files.EM_SPECIES),
+    ]
+    assert modules["eboot"] == "the eboot"
+    assert modules["game_task"].file == built[files.GAME_TASK].file
+    assert modules["game_sub"].file == built[files.GAME_SUB].file
+    assert all(
+        modules[files.em_label(species)].file == built[files.em_overlay(species)].file
+        for species in files.EM_SPECIES
+    )
+    boot.write_bytes(b"\x7felf")
+    with pytest.raises(FileNotFoundError, match="is not an ELF.*pspdecrypt"):
+        game.code()
+    boot.write_bytes(b"\x7fELF")
+
+
+def test_code_release(tmp_path, monkeypatch):
+    monkeypatch.setattr(files.Extracted, "eboot", lambda self: "the eboot")
+    release = files.Release(game_task=1, game_sub=2, em_first=100)
+    built = {1: bare_overlay("game_task.ovl"), 2: bare_overlay("game_sub.ovl")}
+    built |= {
+        release.species_file(species): bare_overlay(f"em{species:02d}.ovl")
+        for species in files.EM_SPECIES
+    }
+    root = write_game(tmp_path, built)
+    (tmp_path / "PSP_GAME" / "SYSDIR").mkdir(parents=True)
+    (tmp_path / "PSP_GAME" / "SYSDIR" / "BOOT.BIN").write_bytes(b"\x7fELF")
+    modules = files.Extracted.find(root).code(release)
+    assert modules["game_task"].name == "game_task.ovl" and modules["em75"].name == "em75.ovl"
+    assert modules["game_sub"].name == "game_sub.ovl" and modules["em01"].name == "em01.ovl"

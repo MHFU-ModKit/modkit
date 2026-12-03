@@ -256,8 +256,8 @@ def entry(value=BASE, type="u32", doc="A doc."):
     return {"eu": value, "type": type, "doc": doc}
 
 
-def entry_field(offset=0):
-    return {"offset": offset, "type": "u8", "doc": "d"}
+def entry_field(offset=0, type="u8"):
+    return {"offset": offset, "type": type, "doc": "d"}
 
 
 def struct_of(fields, **extra):
@@ -463,6 +463,63 @@ STRUCT_SHAPE = "struct.S: expects doc, fields and an optional size or stride"
                 "const": {"A": {"value": 1, "doc": "d"}},
             },
             [CONST_CLASH, "const.A: MHFU_A clashes with set.A"],
+        ),
+        (
+            {"const": {"A": {"value": 1}, "B": {"doc": "d"}}},
+            [f"const.{name}: expects exactly value and doc" for name in "AB"],
+        ),
+        ({"address": {"A": entry(type="u8[N]")}}, ["address.A: [N] is not a const above zero"]),
+        (
+            {"struct": {"S": struct_of({"X": entry_field(type="u8[N]")})}},
+            ["struct.S.X: [N] is not a const above zero"],
+        ),
+        (
+            {"struct": {"S": struct_of({}, bogus=1), "T": struct_of({}, bogus=1)}},
+            [f"struct.{name}: expects doc, fields and an optional size or stride" for name in "ST"],
+        ),
+        (
+            {"enum": {"A": {"names": ["a"]}, "B": {"doc": "d"}}},
+            [f"enum.{name}: expects exactly names and doc" for name in "AB"],
+        ),
+        (
+            {"enum": {"A": {"doc": "d", "names": []}, "B": {"doc": "d", "names": ["X"]}}},
+            [f"enum.{name}: names are distinct lower_snake_case strings" for name in "AB"],
+        ),
+        (
+            {"set": {"A": {"of": ["X"]}, "B": {"doc": "d"}}},
+            [f"set.{name}: expects exactly of and doc" for name in "AB"],
+        ),
+        (
+            {"set": {"A": {"of": [], "doc": "d"}, "B": {"of": "x", "doc": "d"}}},
+            [f"set.{name}: of is a list of distinct address names" for name in "AB"],
+        ),
+        (
+            {"struct": {"S": struct_of({"SIZE": entry_field()}, size=1)}},
+            ["struct.S.SIZE: MHFU_S_SIZE clashes with struct.S.SIZE"],
+        ),
+        (
+            {"struct": {"S": struct_of({"STRIDE": entry_field()}, stride=1)}},
+            ["struct.S.STRIDE: MHFU_S_STRIDE clashes with struct.S.STRIDE"],
+        ),
+        (
+            {"enum": {"K": {"doc": "d", "names": ["count"]}}},
+            ["enum.K.COUNT: MHFU_K_COUNT clashes with enum.K.COUNT"],
+        ),
+        (
+            {"enum": {"K": {"doc": "d", "names": ["names"]}}},
+            ["enum.K.NAMES: MHFU_K_NAMES clashes with enum.K.NAMES"],
+        ),
+        (
+            {"address": {"A": entry()}, "set": {"A": {"of": ["A"], "doc": "d"}}},
+            ["A: is a set and an address, struct or enum", "set.A: MHFU_A clashes with address.A"],
+        ),
+        (
+            {
+                "struct": {"A": struct_of({"X": entry_field()})},
+                "set": {"A": {"of": ["B"], "doc": "d"}},
+                "address": {"B": entry()},
+            },
+            ["A: is a set and an address, struct or enum"],
         ),
     ],
 )

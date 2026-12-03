@@ -126,6 +126,81 @@ def test_pairs():
     }
 
 
+def pairs_of(*words):
+    code = build(*words)
+    return sorted((pair.lui_address, pair.low_address, pair.value) for pair in code.pairs)
+
+
+def test_pair_through_branch():
+    found = pairs_of(
+        asm.lui("t0", 0x0012),
+        asm.beq("a0", "zero", word_address(6), word_address(1)),
+        asm.NOP,
+        asm.lw("a1", 0x20, "t0"),
+        asm.RET,
+        asm.NOP,
+        asm.lw("a2", 0x24, "t0"),  # 6 the branch target, after the return
+        asm.RET,
+        asm.NOP,
+    )
+    assert found == [
+        (word_address(0), word_address(3), 0x0012_0020),
+        (word_address(0), word_address(6), 0x0012_0024),
+    ]
+
+
+def test_call_clobbers():
+    def after_a_call(register):
+        return pairs_of(
+            asm.lui(register, 0x0012),
+            asm.jal(word_address(8)),
+            asm.NOP,
+            asm.lw("a1", 0x20, register),
+            asm.RET,
+            asm.NOP,
+        )
+
+    assert after_a_call("t0") == []
+    assert after_a_call("s0") == [(word_address(0), word_address(3), 0x0012_0020)]
+
+
+def test_tail_jump_resets():
+    found = pairs_of(
+        asm.lui("s0", 0x0012),
+        asm.j(word_address(40)),
+        asm.NOP,
+        asm.lw("a1", 0x20, "s0"),
+        asm.RET,
+        asm.NOP,
+    )
+    assert found == []
+
+
+def test_a_return_forgets_the_registers():
+    found = pairs_of(
+        asm.lui("s0", 0x0012),
+        asm.RET,
+        asm.NOP,
+        asm.lw("a1", 0x20, "s0"),
+        asm.RET,
+        asm.NOP,
+    )
+    assert found == []
+
+
+def test_branch_before_start():
+    found = pairs_of(
+        PROLOGUE,
+        asm.lui("t0", 0x0012),
+        asm.beq("a0", "zero", word_address(0) - 8, word_address(2)),
+        asm.NOP,
+        asm.lw("a1", 0x20, "t0"),
+        asm.RET,
+        asm.NOP,
+    )
+    assert found == [(word_address(1), word_address(4), 0x0012_0020)]
+
+
 def switch_code(bias):
     table = word_address(16)
     words = [

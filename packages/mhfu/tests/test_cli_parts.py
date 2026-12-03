@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 from mhfu import addresses, files, hitzone, inject
 from mhfu.cli import main
+from mhfu.em import intel
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import (
     LOAD,
@@ -52,8 +54,11 @@ def hitzone_overlay() -> Overlay:
     return overlay(bytes(data))
 
 
-def game_task(rows: tuple[int, ...], broken_grid: bool = False) -> Overlay:
-    """A species table in which each of `rows` points at em75's hurtbox set and at grids."""
+def game_task(
+    rows: tuple[int, ...], broken_grid: bool = False, set_at: Mapping[int, int] | None = None
+) -> Overlay:
+    """A species table in which each of `rows` points at em75's hurtbox set (or at the data
+    offset `set_at` gives it) and at grids."""
     table = addresses.SPECIES_TABLE
     size = 0x90 * 0x1D0
     data = bytearray(size)
@@ -61,7 +66,8 @@ def game_task(rows: tuple[int, ...], broken_grid: bool = False) -> Overlay:
         row = species * addresses.SPECIES.stride
         grids = 0x60 * 0x1D0 + species * 0x100
         states = grids + GRIDS * 0x48
-        struct.pack_into("<I", data, row + addresses.SPECIES.HURTBOX_SET, DATA + HURTBOX_AT)
+        own = (set_at or {}).get(species, HURTBOX_AT)
+        struct.pack_into("<I", data, row + addresses.SPECIES.HURTBOX_SET, DATA + own)
         struct.pack_into("<I", data, row + addresses.SPECIES.HITZONE_STATES, table + states)
         for grid in range(GRIDS):
             percent = bytes(
@@ -253,3 +259,138 @@ def test_inject_reads_the_original_from_the_game(capsys, tmp_path):
     argv = ["inject", "6185", str(pac), "--dir", str(out_dir), "--data", game]
     assert main(argv) == 0
     assert (out_dir / (inject.inject_filename(6185) + inject.ORIG)).read_bytes() == b"pristine"
+
+
+# --- the parts block of the species document ---
+
+SET_BONES_AT, SET_ROW_ONLY_AT = 0x28, 0x400
+SET_UNKNOWN_AT = SET_BONES_AT + 6 * hitzone.STRIDE
+SET_VOLUME_AT = SET_UNKNOWN_AT + 4 * hitzone.STRIDE
+CAPSULE_FLAGS = 0x101
+
+
+def parts_overlay() -> Overlay:
+    """Back to back: a hurtbox set with a capsule, a set no hit could use and an attack volume
+    set; then, apart, a two-record set only a species row names."""
+    hurtbox = (
+        record(1, row=1, part=1)
+        + record(2, row=2, part=2, shape=hitzone.CAPSULE, radius=65.5, at=2.5, flags=CAPSULE_FLAGS)
+        + b"".join(record(bone, row=bone % 7, part=bone % 8) for bone in (3, 4, 5))
+        + hitzone.SENTINEL
+    )
+    unknown = record(5, row=1, part=1) * 3 + hitzone.SENTINEL
+    volume = b"".join(record(bone, at=0.0) for bone in (4, 9, 12)) + hitzone.SENTINEL
+    row_only = record(6, row=1, part=1) + record(7, row=2, part=0x0B) + hitzone.SENTINEL
+    data = bytearray(0x500)
+    for at, blob in (
+        (SET_BONES_AT, hurtbox + unknown + volume),
+        (SET_ROW_ONLY_AT, row_only),
+    ):
+        data[at : at + len(blob)] = blob
+    return overlay(bytes(data))
+
+
+def parts_doc(species_rows: Mapping[int, int], species: int = 75) -> dict:
+    task = game_task(tuple(species_rows), set_at=species_rows)
+    return intel.parts(task, parts_overlay(), species, "game_task.ovl")
+
+
+def test_parts_sets():
+    doc = parts_doc({75: SET_ROW_ONLY_AT, 76: SET_BONES_AT})
+    assert doc["present"] is True and doc["source"] == "mhfu.hitzone"
+    assert [(row["va"], row["kind"], row["count"]) for row in doc["sets"]] == [
+        (f"0x{DATA + SET_BONES_AT:08X}", "hurtbox", 5),
+        (f"0x{DATA + SET_VOLUME_AT:08X}", "volume", 3),
+        (f"0x{DATA + SET_ROW_ONLY_AT:08X}", "hurtbox", 2),
+    ]
+    bones_set, volume_set, row_only_set = doc["sets"]
+    assert (bones_set["bones"], bones_set["parts"], bones_set["rows"]) == ([1, 2, 3, 4, 5],) * 3
+    assert bones_set["species"] == [76] and volume_set["species"] == []
+    assert row_only_set["species"] == [75] and row_only_set["bones"] == [6, 7]
+    assert row_only_set["parts"] == [1, 3]  # the damage deposit keeps the low three bits
+    assert [sphere["part"] for sphere in row_only_set["spheres"]] == [1, 3]
+    assert volume_set["bones"] == [4, 9, 12] and volume_set["parts"] == [0]
+    assert doc["unclassified_runs"] == 1
+
+
+def test_parts_spheres():
+    doc = parts_doc({75: SET_ROW_ONLY_AT})
+    plain, capsule = doc["sets"][0]["spheres"][:2]
+    assert plain == {
+        "bone": 1,
+        "shape": "sphere",
+        "hitzone_row": 1,
+        "part": 1,
+        "radius": 90.0,
+        "a": [1.0, 1.0, 1.0],
+    }
+    assert capsule == {
+        "bone": 2,
+        "shape": "capsule",
+        "hitzone_row": 2,
+        "part": 2,
+        "radius": 65.5,
+        "a": [2.5, 2.5, 2.5],
+        "b": [4.0, 5.0, 6.0],
+        "flags": "0x101",
+    }
+    assert [set_doc["spheres"][0]["bone"] for set_doc in doc["sets"]] == [1, 4, 6]
+
+
+def test_parts_active_set():
+    doc = parts_doc({75: SET_ROW_ONLY_AT})
+    assert doc["active_set"] == f"0x{DATA + SET_ROW_ONLY_AT:08X}" and doc["active_capacity"] == 2
+    field = addresses.SPECIES_TABLE + 75 * addresses.SPECIES.stride + addresses.SPECIES.HURTBOX_SET
+    assert doc["sphere_table_field"] == f"0x{field:08X}"
+    other = parts_doc({75: SET_BONES_AT, 76: SET_ROW_ONLY_AT}, species=76)
+    assert other["active_set"] == f"0x{DATA + SET_ROW_ONLY_AT:08X}"
+    assert other["sphere_table_field"] == f"0x{field + addresses.SPECIES.stride:08X}"
+    assert other["sets"][-1]["species"] == [76]
+    assert len([row for row in other["sets"] if row["kind"] == "hurtbox"]) == 2
+
+
+def test_parts_row_only_set():
+    doc = parts_doc({75: SET_BONES_AT})
+    assert [row["va"] for row in doc["sets"]].count(f"0x{DATA + SET_BONES_AT:08X}") == 1
+    assert doc["active_capacity"] == 5 and doc["sets"][0]["species"] == [75]
+
+
+def test_parts_without_a_set_of_its_own():
+    task = game_task((75,), set_at={75: 0x10})
+    doc = intel.parts(task, parts_overlay(), 75, "game_task.ovl")
+    assert doc["active_set"] is None and doc["active_capacity"] is None
+    assert len(doc["sets"]) == 2 and doc["sets"][0]["species"] == []
+
+
+def test_parts_grid():
+    grid = parts_doc({75: SET_BONES_AT})["grid"]
+    row_address = addresses.SPECIES_TABLE + 75 * addresses.SPECIES.stride
+    assert grid["present"] is True and grid["file"] == "game_task.ovl"
+    assert grid["species_row"] == f"0x{row_address:08X}" and grid["state_table"].startswith("0x")
+    assert grid["columns"] == list(hitzone.COLUMNS)
+    assert grid["column_provenance"] == hitzone.COLUMN_PROVENANCE
+    assert grid["element_bits"] == {
+        "fire": "0x10",
+        "water": "0x20",
+        "dragon": "0x80",
+        "thunder": "0x40",
+        "ice": "0x100",
+    }
+    assert len(grid["states"]) == GRIDS and "SHARED" in grid["note"]
+    assert grid["states"][0]["rows"][2] == [20 + column for column in range(10)]
+    assert grid["states"][1]["rows"][0] == [1 + column for column in range(10)]
+    assert grid["states"][0]["va"] != grid["states"][1]["va"]
+
+
+def test_parts_without_a_grid():
+    task = game_task((75,), set_at={75: SET_BONES_AT})
+    states_at = TEXT + 0x10 + 75 * addresses.SPECIES.stride + addresses.SPECIES.HITZONE_STATES
+    cut = bytearray(task.file)
+    cut[states_at : states_at + 4] = bytes(4)
+    states_field = addresses.SPECIES.HITZONE_STATES
+    doc = intel.parts(Overlay(bytes(cut)), parts_overlay(), 75, "game_task.ovl")
+    assert doc["grid"] == {
+        "present": False,
+        "reason": f"species 75 has no hitzone state table at row+0x{states_field:X}",
+    }
+    assert doc["present"] is True and doc["sets"]

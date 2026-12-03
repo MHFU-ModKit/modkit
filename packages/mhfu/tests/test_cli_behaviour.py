@@ -2,12 +2,17 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import struct
 from collections import defaultdict
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from mhfu import addresses
+from mhfu import addresses, files
 from mhfu.cli import main
+from mhfu.em import census as em_census
+from mhfu.em import events, intel
 from mhfu.em.chain import Chain
-from mhfu.em.moveset import Moveset
+from mhfu.em.moveset import Moveset, Walker, known
+from mhfu.files import Extracted
 from mhfu.overlay import TEXT
 from mhfu.testing import LOAD, em_files, overlay_image, run_command, write_game
 from modkit_testing import mips as asm
@@ -313,3 +318,306 @@ def test_chain_as_another_species(layout):
         (1, 1): [(0, 2)],
         (0, 0): [(1, 0)],
     }
+
+
+# --- the species document of the same overlay ---
+
+
+def hexa(address):
+    return f"0x{address:08X}"
+
+
+@pytest.fixture
+def species_game(tmp_path, layout, monkeypatch):
+    """The layout as species 75 with a one-function game_task and no entity vtable."""
+    task_text = struct.pack("<2I", PROLOGUE, asm.RET)
+    task = overlay_image("game_task.ovl", task_text, load=addresses.EFFECT_SPAWN - TEXT)
+    root = write_game(tmp_path, em_files(layout.overlay(), [75]) | {files.GAME_TASK: task})
+    monkeypatch.setattr(intel.Game, "engine", SimpleNamespace(owners={}))
+    return intel.Game(Extracted(Path(root)))
+
+
+@pytest.fixture
+def species_doc(species_game):
+    return intel.build(species_game, 75)
+
+
+def pair_rows(doc):
+    return {(row["main"], row["sub"]): row for row in doc["pairs"]}
+
+
+def test_build_header(species_doc, layout):
+    at = layout.at
+    assert species_doc["schema"] == intel.SCHEMA and species_doc["host_species"] == 75
+    assert species_doc["generated_by"] == "mhfu intel"
+    assert species_doc["generated_at"].endswith("Z") and len(species_doc["generated_at"]) == 20
+    overlay = species_doc["overlay"]
+    assert (
+        overlay["name"] == "em75.ovl" and overlay["file"] == f"file_{files.em_overlay(75):05d}.bin"
+    )
+    assert overlay["load"] == hexa(LOAD) and overlay["text"] == [
+        hexa(at["tick"]),
+        overlay["text"][1],
+    ]
+    assert len(overlay["sha1"]) == 40 and overlay["effect_id_bias"] == 0
+    assert overlay["region"] == f"MHFU {addresses.REGION.upper()} ({addresses.GAME_ID})"
+    assert species_doc["action_tick"] == hexa(at["tick"])
+    assert species_doc["static"] == {
+        "present": True,
+        "source": "overlay disassembly",
+        "tools": ["mhfu.em.moveset", "mhfu.em.phases", "mhfu.em.effects"],
+        "note": species_doc["static"]["note"],
+        "effect_call_depth": intel.EFFECT_CALL_DEPTH,
+        "effect_sites": 0,
+        "effect_sites_computed": 0,
+    }
+    assert species_doc["unattributed_effects"] == []
+
+
+def test_build_main_states(species_doc, layout):
+    at = layout.at
+    assert species_doc["main_states"] == [
+        {
+            "main": number,
+            "dispatcher": hexa(at[f"main{number}"]),
+            "sub_states": 3,
+            "enumerated": True,
+            "first_sub": 0,
+            "note": "",
+        }
+        for number in (0, 1)
+    ]
+
+
+def test_build_handled_pairs(species_doc, layout):
+    at = layout.at
+    rows = pair_rows(species_doc)
+    assert list(rows) == [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+    clip = rows[0, 0]
+    assert clip["handler"] == hexa(at["h00"]) and clip["a1"] == [10] and not clip["a1_computed"]
+    assert (clip["ends_on"], clip["clip_done_reads"], clip["budget_reads"]) == ("clip", 1, 0)
+    assert clip["budget"] == {"gated": False, "phase0_seeds": [], "post_hook_owns": None}
+    assert clip["next"] == [] and clip["prev"] == [[1, 0]] and clip["measured"] is None
+    assert (clip["event_frames"], clip["window_frames"], clip["windows"]) == ([], [], 0)
+    assert (clip["effects"], clip["attack_ids"], clip["attack_sites"]) == ([], [], 0)
+    assert clip["attack_sites_computed"] == 0
+    seeded = rows[0, 1]
+    assert seeded["a1"] == [11] and seeded["ends_on"] == "budget" and seeded["budget_reads"] == 1
+    assert seeded["budget"] == {"gated": True, "phase0_seeds": [90], "post_hook_owns": False}
+    assert seeded["prev"] == []
+    cursor = rows[1, 0]
+    assert cursor["ends_on"] == "cursor" and cursor["event_frames"] == [None]
+    assert cursor["prev"] == [[0, 1]] and cursor["a1"] == []
+    owned = rows[1, 1]
+    assert owned["budget"] == {"gated": True, "phase0_seeds": [], "post_hook_owns": True}
+    assert rows[0, 2]["ends_on"] == "unknown" and rows[0, 2]["budget"]["post_hook_owns"] is None
+
+
+def test_build_hand_offs(species_doc, layout):
+    at = layout.at
+    rows = pair_rows(species_doc)
+    (act_set,) = rows[0, 1]["next"]
+    assert act_set == {
+        "site": hexa(at["h01"] + 0x34),
+        "kind": "act_set",
+        "main": 1,
+        "id": 0,
+        "mode": None,
+        "via": [],
+        "guards": [],
+        "to": [[1, 0]],
+        "computed": False,
+        "alts": [],
+    }
+    (enter,) = rows[0, 2]["next"]
+    assert enter["kind"] == "enter" and enter["to"] == [[1, 1]] and enter["id"] == 1
+    assert enter["via"] == [hexa(at["helper"])] and enter["site"] == hexa(at["helper"] + 0xC)
+    assert rows[1, 0]["next"][0]["guards"] == ["cursor reached ?"]
+    (computed,) = rows[1, 1]["next"]
+    assert computed["computed"] is True and computed["id"] is None and computed["to"] == []
+
+
+def test_build_inline_pair(species_doc):
+    inline = pair_rows(species_doc)[1, 2]
+    assert inline["handler"] is None and "runs inline" in inline["note"]
+    assert inline["provenance"] == {
+        "handler": intel.STATIC,
+        "entered": intel.ABSENT,
+        "dwell_ticks": intel.ABSENT,
+        "move_per_tick": intel.ABSENT,
+    }
+    assert "next" not in inline and inline["measured"] is None
+
+
+def test_build_provenance(species_doc):
+    handled_provenance = pair_rows(species_doc)[0, 0]["provenance"]
+    static_keys = "handler a1 ends_on event_frames window_frames effects budget next prev".split()
+    assert handled_provenance == {
+        **dict.fromkeys(static_keys, intel.STATIC),
+        **dict.fromkeys(("entered", "dwell_ticks", "move_per_tick"), intel.ABSENT),
+    }
+
+
+def test_build_chain(species_doc, layout):
+    at = layout.at
+    chain = species_doc["chain"]
+    assert chain["source"] == "mhfu.em.chain" and chain["enter_action"] == hexa(at["enter"])
+    assert chain["species_byte"] == 75 and chain["hubs"] == []
+    assert set(chain["brain"]) == {hexa(at["helper"]), hexa(at["brain"])}
+    assert [edge["to"] for edge in chain["brain"][hexa(at["brain"])]] == [[[1, 0]]]
+    assert chain["translators"] == {
+        "0": {"0": [[0, 1]], "1": [[0, 2]]},
+        "1": {"0": [[1, 0]], "1": [[1, 1]]},
+    }
+
+
+def test_build_blocks_without_data(species_doc):
+    assert species_doc["parts"]["present"] is True and species_doc["parts"]["sets"] == []
+    assert species_doc["parts"]["grid"]["present"] is False
+    assert species_doc["attacks"]["present"] is False and species_doc["attacks"]["spawner"] is None
+    assert species_doc["events"] == {"present": False, "function": None, "entries": []}
+    assert species_doc["census"]["present"] is False
+
+
+def test_build_summary(species_doc):
+    lines = intel.summarise(species_doc).splitlines()
+    assert lines[:5] == [
+        "em75.ovl  species 75  6 pair(s), 5 with a handler",
+        "  ends on: budget=2, clip=1, cursor=1, unknown=1",
+        "  hands off: 4 pair(s), 3 to a resolved pair; hubs -",
+        "  0 pair(s) carry effects (0 site(s) unattributed in 0 function(s))",
+        "  2 budget-gated, 1 of them ownable by a slot-32 post-hook",
+    ]
+    assert lines[5].startswith(
+        "  parts: 0 hurtbox set(s), 0 sphere(s); grid ABSENT (species 75 has no"
+    )
+    assert lines[6].startswith("  attacks: ABSENT (this overlay never calls the table setter")
+    assert lines[7] == "  census: ABSENT (no census supplied)"
+
+
+def test_build_hubs(species_game):
+    chain = Chain(Moveset(species_game.game.species_overlay(75)))
+    assert intel.hubs(chain, least=1) == [[0, 0], [1, 0], [1, 1]]
+    assert intel.hubs(chain, least=2) == []
+    assert intel.hubs(chain) == []
+
+
+def test_build_census(species_game, tmp_path):
+    log = tmp_path / "framework.log"
+    log.write_text(
+        "[state] main=0 sub=0 (a1=10) t=1 d=1\n[state] main=0 sub=1 (a1=11) t=4 d=2\n"
+        "[state] main=9 sub=9 (a1=3) t=9 d=3\n[state] main=0 sub=0 (a1=10) t=12 d=4\n"
+    )
+    tally, _ = em_census.load(log)
+    doc = intel.build(species_game, 75, intel.Measured(tally, log, since=7), "ignored")
+    block = doc["census"]
+    assert block["present"] is True and block["log"] == str(log) and block["since"] == 7
+    assert block["log_bytes"] == log.stat().st_size and block["log_mtime"] == int(
+        log.stat().st_mtime
+    )
+    assert (block["transitions"], block["forced_skipped"], block["observed_pairs"]) == (4, 0, 3)
+    assert "reason" not in block and block["attributed_by"].startswith("--census-species")
+    rows = pair_rows(doc)
+    assert rows[0, 0]["measured"]["entered"] == 1 and rows[0, 0]["measured"]["a1"] == [10]
+    assert rows[0, 2]["measured"]["entered"] == 0 and rows[1, 2]["measured"]["entered"] == 0
+    assert rows[9, 9]["handler"] is None and "not in the overlay" in rows[9, 9]["note"]
+    assert rows[9, 9]["provenance"] == dict.fromkeys(
+        ("entered", "dwell_ticks", "move_per_tick", "measured_a1"), intel.MEASURED
+    )
+    assert rows[0, 0]["provenance"] == {
+        **dict.fromkeys(
+            "handler a1 ends_on event_frames window_frames effects budget next prev".split(),
+            intel.STATIC,
+        ),
+        **dict.fromkeys(("entered", "dwell_ticks", "move_per_tick", "measured_a1"), intel.MEASURED),
+    }
+    assert "measured_a1" not in rows[0, 2]["provenance"]
+    assert intel.summarise(doc).splitlines()[-1] == (
+        "  census: 4 transitions (0 forced, skipped), 3 pair(s) observed"
+    )
+
+
+def test_build_census_reason(species_game):
+    assert intel.build(species_game, 75, reason="because")["census"]["reason"] == "because"
+
+
+def test_build_events_fn(species_game, layout, monkeypatch):
+    slots = [0] * (events.SLOT + 1)
+    slots[events.SLOT] = layout.at["h00"]
+    owner = SimpleNamespace(vtable=SimpleNamespace(slots=slots))
+    monkeypatch.setattr(intel.Game, "engine", SimpleNamespace(owners={75: owner}))
+    assert intel.build(species_game, 75)["events"] == {
+        "present": False,
+        "function": hexa(layout.at["h00"]),
+        "entries": [],
+    }
+    monkeypatch.setattr(intel.Game, "engine", SimpleNamespace(owners={76: owner}))
+    assert intel.build(species_game, 75)["events"]["function"] is None
+
+
+# --- the walker through a jump table ---
+
+EXECUTOR = addresses.ACTION_EXECUTOR
+
+
+def plays(clip):
+    return [asm.li("a1", clip), asm.jal(EXECUTOR), asm.NOP]
+
+
+def played(walker, entry, **kwargs):
+    """(guards, clip) of every executor call the walk from `entry` reaches, in a stable order."""
+    sites = walker.run(entry, **kwargs)
+    return sorted((site.guards, site.args[0]) for site in sites)
+
+
+def walker_over(layout, **kwargs):
+    code = Moveset(layout.overlay()).code
+    return Walker(code, {EXECUTOR: "anim"}, **kwargs)
+
+
+def test_unknown_switch(layout):
+    walker = walker_over(layout)
+    assert played(walker, layout.at["main0"]) == [
+        (("sub_state==0",), 10),
+        (("sub_state==1",), 11),
+    ]
+    assert played(walker_over(layout, guards=False), layout.at["main0"]) == [((), 10), ((), 11)]
+
+
+def test_known_index(layout):
+    walker = walker_over(layout)
+    for sub, clip in ((0, 10), (1, 11)):
+        sites = walker.run(layout.at["main0"], facts=known({addresses.ENTITY.SUB_STATE: sub}))
+        assert [(site.guards, site.args[0]) for site in sites] == [((), clip)]
+    outside = walker.run(layout.at["main0"], facts=known({addresses.ENTITY.SUB_STATE: 3}))
+    assert outside == []  # past the table, the bound check leaves for the default
+
+
+def test_shared_label():
+    def build(at):
+        words, targets = switch(
+            at,
+            "shared",
+            asm.lbu("v0", SUB, "a0"),
+            [plays(20), plays(21), plays(99), plays(23)],
+        )
+        targets[2] = targets[1]  # values 1 and 2 reach the same code
+        return words, targets
+
+    walker = walker_over(Layout({"shared": build}))
+    at = Layout({"shared": build}).at["shared"]
+    assert played(walker, at) == [
+        (("sub_state in {1, 2}",), 21),
+        (("sub_state==0",), 20),
+        (("sub_state==3",), 23),
+    ]
+    only = walker.run(at, facts=known({SUB: 2}))
+    assert [(site.guards, site.args[0]) for site in only] == [((), 21)]
+
+
+def test_unnamed_switch():
+    def build(at):
+        return switch(at, "bare", asm.NOP, [plays(30), plays(31)], register="a1")
+
+    layout = Layout({"bare": build})
+    assert played(walker_over(layout), layout.at["bare"]) == [((), 30), ((), 31)]

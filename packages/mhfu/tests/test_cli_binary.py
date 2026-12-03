@@ -53,6 +53,49 @@ def test_xref(tmp_path, capsys):
     assert pair.split()[:3] == ["hi/lo", f"0x{CODE:08X}", f"0x{CODE + 8:08X}"]
 
 
+REFS_CALLEE = CODE + 4 * 16
+
+
+def references_overlay():
+    """A function that calls, hi/lo-loads, calls through a register and jumps to REFS_CALLEE,
+    with the callee's address twice in the data."""
+    words = [
+        asm.addiu("sp", "sp", -16),
+        asm.jal(REFS_CALLEE),
+        asm.NOP,
+        asm.lui("t9", asm.hi(REFS_CALLEE)),
+        asm.addiu("t9", "t9", asm.lo(REFS_CALLEE)),
+        asm.jalr("t9"),
+        asm.NOP,
+        asm.j(REFS_CALLEE),
+        asm.NOP,
+        *asm.LEAF,
+    ]
+    words = asm.pad_to(words, 16) + list(asm.LEAF)
+    data = struct.pack("<3I", 5, REFS_CALLEE, REFS_CALLEE)
+    return overlay_image("", words_text(words, lead=0x40), data, load=LOAD)
+
+
+def test_xref_kinds(tmp_path, capsys):
+    ovl = references_overlay()
+    root = write_game(tmp_path, {files.em_overlay(75): ovl})
+    lines = run(capsys, "xref", hex(REFS_CALLEE), "--overlay", "em75", "--data", root)
+    start = f"0x{CODE:08X}"
+    data = ovl.initialised.start
+    assert lines == [
+        f"call   0x{CODE + 4:08X}  in {start}",
+        f"jump   0x{CODE + 28:08X}  in {start}",
+        f"call   0x{CODE + 20:08X}  in {start}  through a register",
+        f"hi/lo  0x{CODE + 12:08X} 0x{CODE + 16:08X}  in {start}",
+        f"data   0x{data + 4:08X}",
+        f"data   0x{data + 8:08X}",
+    ]
+    last = run(capsys, "xref", hex(5), "--overlay", "em75", "--data", root)
+    assert last == [f"data   0x{data:08X}"]
+    unknown = run(capsys, "xref", "0x1234", "--overlay", "em75", "--data", root)
+    assert unknown == ["no references to 0x00001234"]
+
+
 def test_reloc(tmp_path, capsys):
     source, ovl = extracted(tmp_path)
     out = tmp_path / "moved.bin"
