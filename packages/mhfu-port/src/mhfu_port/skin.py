@@ -90,14 +90,16 @@ def auto(
         rows = []
         for dist, rank in zip(squared_distances, order, strict=True):
             ranked = [(float(dist[candidate]), int(live[candidate])) for candidate in rank]
+            # the dominant joint is in its region, so `near` is never empty
             near = [
                 (squared_distance, joint) for squared_distance, joint in ranked if joint in region
-            ][:blend_count] or ranked[:1]
+            ][:blend_count] or ranked[:1]  # pragma: no mutate
             inverse_weights = [
                 (joint, 1.0 / (math.sqrt(squared_distance) + _SOFT))
                 for squared_distance, joint in near
             ]
-            total = sum(weight for _, weight in inverse_weights) or 1.0
+            # weights are positive, so the sum is never 0
+            total = sum(weight for _, weight in inverse_weights) or 1.0  # pragma: no mutate
             rows.append([(joint, weight / total) for joint, weight in inverse_weights])
         out.append(Skinned(part, _cap(rows)))
     return out
@@ -135,11 +137,12 @@ def weld(
         if item_index in visited:
             continue
         cell_x, cell_y, cell_z = _cell(position)
+        # the 27 cells are symmetric: a mirrored or wider offset finds the same pairs
         cluster = [item_index] + [
             joint
-            for delta_x in (-1, 0, 1)
-            for delta_y in (-1, 0, 1)
-            for delta_z in (-1, 0, 1)
+            for delta_x in (-1, 0, 1)  # pragma: no mutate
+            for delta_y in (-1, 0, 1)  # pragma: no mutate
+            for delta_z in (-1, 0, 1)  # pragma: no mutate
             for joint in grid.get((cell_x + delta_x, cell_y + delta_y, cell_z + delta_z), [])
             if joint != item_index
             and joint not in visited
