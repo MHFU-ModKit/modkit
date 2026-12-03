@@ -9,7 +9,7 @@ from mhfu.files import EM_SPECIES
 from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script import edit, ir, lift
 from mhfu_ai_script.check import is_terminal
-from mhfu_ai_script.editset import EditSet, apply
+from mhfu_ai_script.editset import Anchor, EditSet, Insert, apply
 from mhfu_ai_script.graph import (
     ENTRY,
     LINKS,
@@ -687,6 +687,64 @@ def test_nodes_carry_their_source():
     )
     assert graph.nodes[ENTRY].falls_off is False
     assert Projection(program).routine("empty").nodes[ENTRY].falls_off is True
+
+
+def test_stmt_and_port_fields():
+    pick = edit.random([(8, [nop()]), (24, [nop(), nop()])])
+    pick.origin, pick.arms[1].origin = "o1", "o2"
+    plain = nop()
+    program = build({"base_0": [pick, plain, end(0)]})
+    graph = Projection(program).routine("base_0")
+    stmt, plain_stmt = graph.nodes[pick.id], graph.nodes[plain.id]
+    assert (stmt.origin, stmt.size, stmt.chance) == ("o1", 4, cat.chance(pick))
+    assert [(port.weight, port.share, port.size, port.origin) for port in stmt.ports] == [
+        (8, 8, 1, None),
+        (24, 24, 2, "o2"),
+    ]
+    assert (plain_stmt.ports, plain_stmt.chance, plain_stmt.origin) == ((), None, None)
+    assert graph.nodes[ENTRY].routine == "base_0" and graph.nodes[ENTRY].falls_off is False
+    assert Projection(build({"empty": []})).routine("empty").nodes[ENTRY].routine == "empty"
+
+
+def test_implicit_port_fields():
+    top = edit.if_("if_latch", then=[nop()])
+    program = build({"base_0": [top, end(0)]})
+    stmt = Projection(program).routine("base_0").nodes[top.id]
+    port = stmt.ports[1]
+    assert (port.name, port.scope, port.head, port.arm, port.sub) == ("else", None, False, "", None)
+    assert (port.args, port.weight, port.share, port.size) == ({}, None, None, 0)
+    assert (port.falls, port.pc, port.origin, port.edited) == (True, None, None, False)
+
+
+def test_overview_fields():
+    program = build(
+        {"base_0": [edit.insn("call", 0), end(0)], "call_0": [end(1)]},
+        {"h0": {"base": ["base_0"], "call": ["call_0"]}},
+    )
+    overview = Projection(program).overview()
+    assert overview.row == program.row
+    view = overview.header("h0").groups[0].lists[0]
+    assert (view.field, view.table) == (LISTS["base"], "h0_base_l")
+    assert overview.routines["base_0"].hint == "Call call[0]"
+    assert overview.routines["base_0"].entries == ("Top",)
+    assert overview.routines["call_0"].entries == ()
+
+
+def test_projection_of_an_applied_set():
+    program = build({"base_0": [nop(), end(0)]})
+    edit_set = EditSet.from_lift(program)
+    edit_set.inserts["u1"] = Insert(Anchor("after", program.item("base_0").body[0].id), [nop()])
+    applied = apply(program, edit_set)
+    proj = Projection(applied)
+    assert proj.program is applied.program and proj.touched == frozenset(applied.touched)
+    assert proj.routine("base_0").edited and Projection(applied.program).touched == frozenset()
+
+
+def test_unknown_scope_has_no_crumbs():
+    program = build({"base_0": [end(0)]})
+    graph = Projection(program).routine("base_0")
+    with pytest.raises(KeyError, match="nowhere"):
+        graph.crumbs("nowhere")
 
 
 def test_overview_marks():
