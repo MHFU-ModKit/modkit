@@ -5,9 +5,10 @@ import struct
 from pathlib import Path
 
 import pytest
-from mhfu import addresses, files
+from mhfu import addresses, files, hitzone
 from mhfu.cli import main
-from mhfu.em import events
+from mhfu.em import events, intel
+from mhfu.mips import Code
 from mhfu.overlay import TEXT, Overlay
 from mhfu.testing import (
     CENSUS_LOG,
@@ -316,3 +317,191 @@ def test_intel_without_a_census_names_the_reason(whole, tmp_path, capsys):
         capsys, "intel", "75", "--stdout", "--log", str(tmp_path / "none.log"), "--data", whole
     )
     assert "no log at" in json.loads(out[1])["census"]["reason"]
+
+
+# --- the attacks block of the species document ---
+
+RECORD_VALUES = {
+    "UNKNOWN_01": 9,
+    "POWER": 60,
+    "KIND": 3,
+    "FAMILY": 0x10,
+    "ANGLE": 200,
+    "TAG": 0x27,
+    "ELEMENT": 0x21,
+    "VOLUME_SET": 1,
+}
+FIRST_RECORD_AT = 0x28
+
+
+def attacks_doc(record_values=None, volumes=None, extra_code=None):
+    """`intel.attacks` of the shared overlay with record 1's fields and volume records set.
+
+    `volumes` maps a data offset to a volume record's bytes."""
+    ovl = attack_table_overlay(extra_code=species_code() if extra_code is None else extra_code)
+    data_at = TEXT + len(ovl.text)
+    image = bytearray(ovl.file)
+    for name, value in (record_values or {}).items():
+        image[data_at + FIRST_RECORD_AT + getattr(addresses.ATTACK_RECORD, name)] = value
+    if record_values:
+        half = data_at + FIRST_RECORD_AT + addresses.ATTACK_RECORD.HALF_0C
+        image[half : half + 2] = struct.pack("<H", 0x1234)
+        word = data_at + FIRST_RECORD_AT + addresses.ATTACK_RECORD.VALUE_14
+        image[word : word + 4] = struct.pack("<I", 25)
+    for at, blob in (volumes or {}).items():
+        image[data_at + at : data_at + at + len(blob)] = blob
+    patched = Overlay(bytes(image), ovl.name)
+    code = Code(patched, patched.text)
+    return intel.attacks(patched, code, 75, intel.Credit.from_code(code))
+
+
+def test_attacks_header():
+    doc = attacks_doc()
+    assert doc["present"] is True and doc["source"] == "mhfu.hitbox + mhfu.em.attacks"
+    assert doc["setter"] == f"0x{addresses.ATTACK_TABLE_SETTER:08X}"
+    assert doc["spawner"] == f"0x{SPAWN:08X}"
+    assert (doc["spawner_sites"], doc["spawner_literal_sites"]) == (3, 3)
+    assert doc["join"] == "consistent" and doc["join_provenance"].startswith("inferred:")
+    assert doc["extra_spawners"] == []
+    assert doc["id_offsets"] == {"75": 0, "76": 33, "88": 70}
+    assert doc["field_provenance"] == {
+        name: field.doc for name, field in intel.RECORD_FIELDS.items()
+    }
+    assert set(intel.RECORD_FIELDS) == set(doc["field_provenance"])
+    assert (doc["attack_sites"], doc["attack_sites_uncredited"]) == (3, 3)
+    assert len(doc["tables"]) == 1
+
+
+def test_attacks_other_species():
+    ovl = species_overlay()
+    code = Code(ovl, ovl.text)
+    other = intel.attacks(ovl, code, 76, intel.Credit.from_code(code))
+    assert other["id_offsets"] == {"76": 0}
+    handler = FIRST_HANDLER
+    credit = intel.Credit.from_code(code)
+    assert credit.attacks_of(handler) == ([0, 1, 2], 3, 0) and credit.attacks_credited
+
+
+def test_attacks_table_block():
+    (table,) = attacks_doc()["tables"]
+    data_at = LOAD + TEXT + 4 * (SETTER_WORDS + len(species_code()))
+    assert table["handle"] == f"0x{data_at:08X}" and table["records"] == f"0x{data_at + 0x10:08X}"
+    assert table["volume_table"] == f"0x{data_at + 0x80:08X}"
+    assert (table["n_records"], table["n_sets"], table["primary"], table["rigged"]) == (
+        3,
+        2,
+        True,
+        True,
+    )
+    first, second = table["sets"]
+    assert (first["index"], first["va"], first["count"]) == (0, f"0x{data_at + 0x100:08X}", 2)
+    assert first["bones"] == [3, 5] and first["rigged"] is True
+    assert (second["index"], second["count"], second["bones"], second["rigged"]) == (
+        1,
+        1,
+        [],
+        False,
+    )
+    assert [record["id"] for record in table["attacks"]] == [0, 1, 2]
+
+
+def test_attacks_record_fields():
+    (table,) = attacks_doc(RECORD_VALUES)["tables"]
+    record = table["attacks"][0]
+    assert record["id"] == 0 and record["va"] == table["records"]
+    # record 0 is the lead row at the table start; record 1 holds the patched values
+    patched = table["attacks"][1]
+    assert patched == {
+        "id": 1,
+        "va": f"0x{int(table['records'], 16) + 0x18:08X}",
+        "power": 60,
+        "element": "0x21",
+        "volume": 1,
+        "kind": 3,
+        "flags": "0x10",
+        "angle": 200,
+        "tag": "0x27",
+        "u16_0c": 0x1234,
+        "value_14": 25,
+        "raw": patched["raw"],
+    }
+    assert len(patched["raw"]) == 2 * 0x18 and patched["raw"][4:6] == "3c"
+
+
+def test_attack_volume_fields():
+    volumes = {
+        0x100: hitzone.pack(3, hitzone.SPHERE, 0, 0, 0x12, 55.5, (1.5, 2.5, 3.5)),
+        0x128: hitzone.pack(5, hitzone.SPHERE, 2, 4, 0, 90.0, (0.0, 0.0, 0.0)),
+        0x180: hitzone.pack(0x7E, hitzone.CAPSULE, 1, 0, 0, 90.0, (1.0, 2.0, 3.0), (4.0, 5.0, 6.0)),
+    }
+    first, second = attacks_doc(volumes=volumes)["tables"][0]["sets"]
+    assert first["spheres"][0] == {
+        "bone": 3,
+        "shape": "sphere",
+        "radius": 55.5,
+        "a": [1.5, 2.5, 3.5],
+        "flags": "0x12",
+    }
+    assert first["spheres"][1] == {
+        "bone": 5,
+        "shape": "sphere",
+        "radius": 90.0,
+        "a": [0.0, 0.0, 0.0],
+        "row_part": [2, 4],
+    }
+    assert second["spheres"] == [
+        {
+            "bone": 0x7E,
+            "shape": "capsule",
+            "radius": 90.0,
+            "a": [1.0, 2.0, 3.0],
+            "b": [4.0, 5.0, 6.0],
+            "row_part": [1, 0],
+        }
+    ]
+    assert not any("hitzone_row" in sphere or "part" in sphere for sphere in first["spheres"])
+
+
+def test_attacks_rounds_to_four_digits():
+    volumes = {
+        0x100: hitzone.pack(3, hitzone.SPHERE, 0, 0, 0, 1.23456789, (0.00004, 0.0, 3000.12345))
+    }
+    sphere = attacks_doc(volumes=volumes)["tables"][0]["sets"][0]["spheres"][0]
+    assert sphere["radius"] == 1.2346 and sphere["a"] == [0.0, 0.0, 3000.1235]
+
+
+def test_attacks_without_a_setter_call():
+    ovl = attack_table_overlay(setter=False, extra_code=species_code())
+    code = Code(ovl, ovl.text)
+    doc = intel.attacks(ovl, code, 75, intel.Credit.from_code(code))
+    assert doc["present"] is False and doc["spawner"] == f"0x{SPAWN:08X}"
+    assert doc["reason"].startswith("this overlay never calls the table setter 0x")
+    bare = bare_overlay("em75.ovl")
+    doc = intel.attacks(
+        bare, Code(bare, bare.text), 75, intel.Credit.from_code(Code(bare, bare.text))
+    )
+    assert doc["spawner"] is None and doc["present"] is False
+
+
+def test_attacks_uncredited_sites():
+    ovl = species_overlay()
+    code = Code(ovl, ovl.text)
+    credit = intel.Credit.from_code(code)
+    credit.attacks_credited.add(credit.attacks[0].site)
+    doc = intel.attacks(ovl, code, 75, credit)
+    assert doc["attack_sites"] == 3 and doc["attack_sites_uncredited"] == 2
+
+
+def spawn_calls(target, ids):
+    """A function calling the attack spawner `target` once per literal id."""
+    calls = [word for attack_id in ids for word in (asm.jal(target), asm.li("a2", attack_id))]
+    return [PROLOGUE, *calls, asm.RET, asm.NOP]
+
+
+def test_traced_spawner():
+    code = spawn_calls(addresses.TIGREX_ATTACK_SPAWN, [0, 1, 2]) + spawn_calls(SPAWN, [7])
+    doc = attacks_doc(extra_code=code)
+    assert doc["spawner"] == f"0x{addresses.TIGREX_ATTACK_SPAWN:08X}" and doc["join"] == "measured"
+    assert doc["join_provenance"].startswith("measured: traced in the running game")
+    assert doc["extra_spawners"] == [{"fn": f"0x{SPAWN:08X}", "sites": 1, "ids": [7]}]
+    assert (doc["spawner_sites"], doc["spawner_literal_sites"]) == (3, 3)
