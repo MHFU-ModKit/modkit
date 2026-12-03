@@ -298,3 +298,26 @@ def test_the_lane_argument_picks_the_lane(filed, monkeypatch):
     monkeypatch.setattr(Launcher, "stick", lambda self: filed.tmp / "stick")
     run.run_file(filed.path, lane=4, out=filed.tmp / "lane", launcher=Launcher())
     assert seen == [4]
+
+
+def test_screenshots_are_kept_for_a_run_that_does_not_pass(filed):
+    def with_shot(outcome, verdict_name):
+        (filed.tmp / "out" / "shots").mkdir(parents=True, exist_ok=True)
+        (filed.tmp / "out/shots/0000.png").write_bytes(b"png")
+        outcome.shots = ["shots/0000.png"]
+        passing(outcome)
+        if verdict_name == "fail":
+            outcome.checks = [verdict.CheckResult("always", "always", "fail", verdict.Evidence())]
+
+    run._execute = lambda world, launcher, out, seed, outcome: with_shot(outcome, "pass")
+    result = run.run_file(
+        filed.path, lane=None, out=filed.tmp / "out", launcher=Launcher(docker=True)
+    )
+    assert result.verdict == "pass" and result.artifacts == []
+    assert not (filed.tmp / "out/shots").exists()
+    run._execute = lambda world, launcher, out, seed, outcome: with_shot(outcome, "fail")
+    result = run.run_file(
+        filed.path, lane=None, out=filed.tmp / "out", launcher=Launcher(docker=True)
+    )
+    assert result.verdict == "fail" and result.artifacts == ["shots/0000.png"]
+    assert (filed.tmp / "out/shots/0000.png").exists()

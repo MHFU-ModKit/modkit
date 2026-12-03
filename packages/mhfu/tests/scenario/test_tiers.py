@@ -29,6 +29,7 @@ def test_the_tiers_name_real_things():
         ({"build": {"bridge": True}}, "build.bridge"),
         ({"build": {"prx": "none"}, "start": {"state": "s.ppst"}}, "start.state"),
         ({"player": {"point": "gate", "map": "maps/a"}}, "player.point"),
+        ({"start": {"quest": "x", "point": "gate"}, "player": {"map": "maps/a"}}, "start.point"),
         ({"rng": {"seed": 7}}, "rng"),
         ({"step": [{"at": 1.0, "press": "triangle", "frames": 5}]}, "step[0].press"),
         ({"step": [{"at": 1.0, "rig": "aim", "args": [44]}]}, "step[0].rig = 'aim'"),

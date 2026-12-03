@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from mhfu import addresses, codec
+from mhfu.points import Point
 from mhfu.scenario.model import Start
 
 from mhfu_live.session import Launcher
@@ -133,8 +134,9 @@ def key(
     save_sha256: str,
     emulator: tuple[str, str],
     launcher_kind: str,
+    point: Point | None = None,
 ) -> str:
-    """The sha256 a start is cached under."""
+    """The sha256 a start is cached under; `point` is the one the start takes the hunter to."""
     document = {
         "manifest": dict(sorted(manifest.items())),
         "start": codec.encode(start, defaults=True),
@@ -142,6 +144,7 @@ def key(
         "emulator": list(emulator),
         "launcher": launcher_kind,
         "game": addresses.GAME_ID,
+        "point": None if point is None else [point.stage, list(point.position)],
     }
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
 
