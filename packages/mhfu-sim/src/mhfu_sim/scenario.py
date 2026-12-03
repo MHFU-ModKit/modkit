@@ -34,6 +34,7 @@ from mhfu.scenario import (
     evaluate,
     load,
     metric_scope,
+    names,
     run_verdict,
 )
 from mhfu.scenario.model import Step
@@ -46,16 +47,13 @@ from mhfu.scenario.result import (
     StartRef,
 )
 from mhfu.scenario.tiers import sim_problems
+from mhfu.scenario.verdict import changes
 from mhfu.structs import BigMonster, Entity, Game, Player, Screen
 
 from mhfu_sim.world import SimCrash, SimError, World
 
 PLAYER_HEALTH = 100
 """The simulated hunter's health, and what `player.health = "max"` sets."""
-SUMMON_DISTANCE = 600.0
-"""Where a `summon` step puts a monster: the live rig's default."""
-FAULTS = ("exec entry not original", "compile FAILED")
-"""Log lines that make a run an `error` (guard G4)."""
 UNREADABLE = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 """What reading an expression raises when a value is not there; the sample holds None."""
 SCREENS = {"village": Screen.VILLAGE, "quest": Screen.IN_AREA}
@@ -108,7 +106,7 @@ def _bearing(player: Player, bearing: float | None) -> float:
 def _summon(run: _Run, label: str, distance: float | None, bearing: float | None) -> None:
     player_east, _, player_north = run.player.position
     angle = _bearing(run.player, bearing)
-    reach = SUMMON_DISTANCE if distance is None else distance
+    reach = names.SUMMON_DISTANCE if distance is None else distance
     _place(
         run.monsters[label],
         player_east + reach * math.sin(angle),
@@ -219,8 +217,9 @@ def _sample(run: _Run, expressions: Mapping[str, Expression], now: float) -> Sam
 
 
 def _changes(samples: list[Sample], text: str) -> int:
-    values = [sample.values[text] for sample in samples if sample.values.get(text) is not None]
-    return sum(old != new for old, new in zip(values, values[1:], strict=False))
+    return changes(
+        [sample.values[text] for sample in samples if sample.values.get(text) is not None]
+    )
 
 
 def _counts(scenario: Scenario, log: list[str], samples: list[Sample]) -> dict[str, int | None]:
@@ -309,7 +308,7 @@ def run_file(path: str | Path, *, root: Path | None = None) -> Result:
     final = {text: _read(expression, scope) for text, expression in expressions.items()}
     checks = evaluate(scenario, samples, counts, final)
     for line in log:
-        if any(fault in line for fault in FAULTS):
+        if any(fault in line for fault in names.FAULT_LINES):
             run.trip("G4", line)
     return Result(
         scenario=ScenarioRef(str(path), _file_hash(path), scenario.name),
