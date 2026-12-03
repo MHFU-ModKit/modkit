@@ -1558,6 +1558,8 @@ def test_list_too_long():
     program.item("call_l").slots += ["call_0"] * 255
     (finding,) = check.check(program)
     assert (finding.level, finding.code, finding.where) == ("error", "LIST_TOO_LONG", "call_l")
+    assert finding.message == "call_l holds 257 entries, and an index is a byte"
+    assert finding.target == ("routine", "call_l")
     program.item("call_l").slots.pop()
     assert check.check(program) == []
 
@@ -1754,3 +1756,54 @@ def test_game_check_time(rows):
     start = time.perf_counter()
     assert check.check(program) == []
     assert time.perf_counter() - start < 30
+
+
+def decode_findings(body):
+    """The DECODE findings of base_0 holding `body`, checked against the image of `world`."""
+    img = asm.assemble(world())
+    program = world()
+    program.item("base_0").body[:] = body
+    for index, node in enumerate(ir.walk_tree(body)):
+        node.id = f"x{index}"
+    return [
+        (item.message, node_of(item)) for item in check.check(program, img) if item.code == "DECODE"
+    ]
+
+
+def with_tail(*tail):
+    top = blk("if_latch", [enter(0, 1)], [arm(1, enter(0, 2))])
+    return [top, *tail]
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        (
+            [ins("wait", frames=1), ins("call", routine=0), ins("end", kind=0)],
+            ("base_0 decodes to if_latch, not wait 1", "x0"),
+        ),
+        (
+            [blk("if_latch", [enter(0, 1)], []), ins("call", routine=0), ins("end", kind=0)],
+            ("base_0 decodes to arm 1, not the end of a block", "x0"),
+        ),
+        (
+            with_tail(ins("call", routine=0)),
+            ("base_0 decodes to end 0, not nothing", "x4"),
+        ),
+        (
+            with_tail(ins("call", routine=0), ins("end", kind=0), ins("wait", frames=1)),
+            ("base_0 decodes to nothing, not wait 1", "x6"),
+        ),
+        (
+            [
+                blk("if_latch", [enter(0, 1)], [arm(1, enter(0, 2)), arm(1)]),
+                ins("call", routine=0),
+                ins("end", kind=0),
+            ],
+            ("base_0 decodes to the end of a block, not arm 1", "x4"),
+        ),
+    ],
+    ids=["insn", "arm", "end_of_run", "extra", "block_end"],
+)
+def test_decode_texts(body, want):
+    assert decode_findings(body) == [want]
