@@ -135,6 +135,14 @@ def sll(rd: Reg, rt: Reg, shift_amount: int) -> int:
     return _encode_register(0x00, rd, rt=rt, shift_amount=shift_amount)
 
 
+def srl(rd: Reg, rt: Reg, shift_amount: int) -> int:
+    return _encode_register(0x02, rd, rt=rt, shift_amount=shift_amount)
+
+
+def sra(rd: Reg, rt: Reg, shift_amount: int) -> int:
+    return _encode_register(0x03, rd, rt=rt, shift_amount=shift_amount)
+
+
 def mfhi(rd: Reg) -> int:
     return _encode_register(0x10, rd)
 
