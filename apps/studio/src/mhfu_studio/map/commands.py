@@ -123,8 +123,7 @@ def inject(args: argparse.Namespace) -> int:
             elif args.restore:
                 live.restore(mem, prepared.stage)
             else:
-                undo = live.undo_path(prepared.stage.number)
-                live.run(client, mem, prepared, catch_for=catch, hold_for=args.hold, undo_file=undo)
+                live.run(client, mem, prepared, catch_for=catch, hold_for=args.hold, keep_undo=True)
     return 0
 
 
