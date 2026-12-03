@@ -869,3 +869,52 @@ def test_weight_zero_never_runs():
     never = count({"base_0": [edit.random([(0, nops(9)), (16, nops(1))]), enter()]})
     only = count({"base_0": [edit.random([(16, nops(1))]), enter()]})
     assert never == only < count({"base_0": [edit.random([(1, nops(9)), (16, nops(1))]), enter()]})
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner", "message"),
+    [
+        ([16, 16], [16, 16], "random: only draws 0 to 15 reach it, none this branch"),
+        ([4, 4, 24], [1, 31], "random: only draws 4 to 7 reach it, none this branch"),
+    ],
+)
+def test_arm_unreachable_text(outer, inner, message):
+    program = nested_pick(outer, inner, len(outer) - 2 if len(outer) == 3 else 0)
+    assert said(program, "ARM_UNREACHABLE") == [("warning", "call_0", message, ("node", "n14"))]
+
+
+def test_ops_texts():
+    program = world()
+    edit.add(program, ir.Routine("spin", [edit.insn("goto", 1)]))
+    edit.set_slot(program, "base_l", 1, "spin")
+    edit.put(program, "base_0", [edit.insn("goto", 1)])
+    assert said(program, "OPS_PER_RUN") == [
+        (
+            "error",
+            "spin",
+            "a run from base_0 can go round without yielding; the game stops a run at 999",
+            ("node", "n10"),
+        )
+    ]
+    assert only_ops(4, 255)[1] == [("error", "n1", "base_0")]
+
+
+def test_unresolved_and_bare_list_texts():
+    program = world()
+    edit.put(program, "base_0", [edit.insn("call", ir.Sym("nowhere"))])
+    assert [
+        (item.level, item.where, item.message, item.target) for item in check.check(program)
+    ] == [
+        (
+            "error",
+            "base_0",
+            "call: routine is the label 'nowhere'; resolve it first",
+            ("node", "n10"),
+        )
+    ]
+    bare = world()
+    bare.item("h0").fields[1] = None
+    edit.put(bare, "base_0", [edit.insn("call", 0)])
+    assert said(bare, "INDEX_PAST_LIST") == [
+        ("error", "base_0", "call call[0] under h0: no call list", ("node", "n10"))
+    ]
