@@ -25,6 +25,7 @@ LAYOUT = [
     "LICENSES/MIT.txt",
     "PSP/PLUGINS/mhfu_framework/mhfu_boot.prx",
     "PSP/PLUGINS/mhfu_framework/mhfu_framework.prx",
+    "PSP/PLUGINS/mhfu_framework/plugin.ini",
     "PSP/PLUGINS/mhfu_framework/mods/lib/mhfu_port.lua",
     "sdk/examples/a.lua",
     "sdk/examples/b.lua",
@@ -54,6 +55,7 @@ def _fake_framework(root: Path) -> Path:
     config = json.loads((root / CONFIG).read_text(encoding="utf-8"))
     config["packages"]["framework"]["x-modkit"]["lua"] = ["framework/lua/meta", "framework/lua/lib"]
     (root / CONFIG).write_text(json.dumps(config), encoding="utf-8")
+    (root / "framework" / "plugin.ini").write_text("[games]\n", encoding="utf-8")
     lua = root / "framework" / "lua"
     for rel in ("lib/_prelude.lua", "lib/mhfu_port.lua", "meta/mhfu.d.lua", "meta/notes.txt"):
         (lua / rel).parent.mkdir(parents=True, exist_ok=True)

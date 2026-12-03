@@ -69,20 +69,10 @@ PSP/PLUGINS/mhfu_framework/
     framework.log       written at run time
 ```
 
-`plugin.ini` for PPSSPP (it ignores a file without both sections; the addresses are EU only).
-`memory = 64` gives the emulated PSP the extra RAM that model injection, entity clones, relocated
-overlays and the debug shell's bridge live in:
-
-```ini
-[games]
-ULES01213 = true
-[options]
-type = prx
-filename = mhfu_framework.prx
-name = MHFU Framework
-version = 1
-memory = 64
-```
+`plugin.ini` for PPSSPP is [`plugin.ini`](plugin.ini), the one copy; the release bundle and
+`mhfu scenario run` ship it. PPSSPP ignores a file without both sections (the addresses are EU
+only). Its `memory = 64` gives the emulated PSP the extra RAM that model injection, entity clones,
+relocated overlays and the debug shell's bridge live in.
 
 On a real PSP under PRO CFW, `seplugins/game.txt` names `mhfu_boot.prx` instead:
 
