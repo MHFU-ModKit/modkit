@@ -340,58 +340,79 @@ def test_like_must_be_the_row():
 # ---- errors
 
 ERRORS = [
-    ("routine r\n  frob 1", 3, "frob is no instruction"),
-    ("routine r\n  enter 0 1", 3, r"enter takes 3 operand\(s\) \(main sub gate\), not 2"),
-    ("routine r\n  nop 1", 3, "nop takes 0 operand"),
-    ("routine r\n  enter 0 1 x", 3, "gate is 'x', not a number"),
-    ("routine r\n  enter 0 256 0", 3, "sub 256 does not fit 1 byte"),
-    ("routine r\n  if_pursuit_off_facing -129", 3, "deg -129 does not fit"),
-    ("routine r\n  end nonsense", 3, "kind is 'nonsense'"),
-    ("routine r\n  enter @a 0 0", 3, "main is no list index"),
-    ("routine r\n  call @nowhere", 3, "nothing is named nowhere"),
-    ("routine r\n  if_latch\n  case 3", 4, "if_latch takes no case"),
-    ("routine r\n  else", 3, "else belongs to no block"),
-    ("routine r\n  wait 1\n  else", 4, "else belongs to no block"),
-    ("routine r\n  repeat 2\n  else", 4, "repeat takes no else \\(its arms: none\\)"),
-    ("routine r\n  if_latch\n  else\n  else", 5, "else is out of order in if_latch"),
-    ("routine r\n  switch_area\n  default\n  case 1", 5, "case is out of order"),
-    ("routine r\n  switch_area\n  default\n  default", 5, "default is out of order"),
-    ("routine r\n  switch_section\n  case", 4, r"case takes 1 operand\(s\) \(section\)"),
-    ("routine r\n  random\n" + "  branch 1\n" * 14, 17, "random has at most 13 arms"),
-    ("routine r\n  wait 1\n    wait 2", 4, "wait is an instruction: nothing goes under it"),
-    ("routine r\n  : 00", 3, "unexpected `:`"),
-    ("routine r\n  wait: 1", 3, "unexpected `:`"),
-    ("routine r\n  end 1\n  tail 00 0", 4, "'0' is no byte"),
-    ("routine r\n  end 1\n  tail 00\n  end 1", 5, "only `: 00 01` rows follow the tail"),
-    ("routine r\n    wait 1\n  wait 2", 4, "indentation matches no enclosing level"),
-    ("routine r\nroutine r", 3, "r is named already, on line 2"),
-    ("routine r\ntable r:", 3, "r is named already"),
-    ("routine 1r", 2, "no name"),
-    ("routine extern", 2, "no name"),
-    ("routine", 2, "a routine is `routine NAME`"),
-    ("table t: x", 2, "nothing is named x"),
-    ("table t: extern", 2, "extern takes an address"),
-    ("table t extern", 2, "a list is `table NAME: entries`"),
-    ("table t:\n  wait 1", 2, "a list is `table NAME: entries`"),
-    ("data d\n  d: 00\n  d: 01", 4, "d is named already, on line 2"),
-    ("data d\n  e: 00\n  d: 01", 4, "d is named already"),
-    ("data d\n  00", 3, "a row of bytes"),
-    ("blob\n  x: 00", 3, "a row of bytes"),
-    ("blob\n  : zz", 3, "'zz' is no byte"),
-    ("header h variants 0-x", 2, "no list of map types"),
-    ("header h\n  base -\n  walk -", 4, "field 1 is call, not walk"),
-    ("header h\n  base - -", 3, "base takes one entry"),
-    ("header h\n  base nowhere", 3, "nothing is named nowhere"),
-    ("header h variants 3-1", 2, "no list of map types"),
-    ("wait 1", 2, "wait starts no item"),
+    ("routine r\n  frob 1", 3, 3, "frob is no instruction"),
+    ("routine r\n  enter 0 1", 3, 3, "enter takes 3 operand(s) (main sub gate), not 2"),
+    ("routine r\n  nop 1", 3, 3, "nop takes 0 operand(s), not 1"),
+    ("routine r\n  enter 0 1 x", 3, 13, "gate is 'x', not a number"),
+    ("routine r\n  enter 0 256 0", 3, 11, "sub 256 does not fit 1 byte(s)"),
+    ("routine r\n  if_pursuit_off_facing -129", 3, 25, "deg -129 does not fit 1 byte(s)"),
+    ("routine r\n  end nonsense", 3, 7, "kind is 'nonsense', not a number"),
+    ("routine r\n  enter @a 0 0", 3, 9, "main is no list index: it takes a number, not @a"),
+    ("routine r\n  call @nowhere", 3, 9, "nothing is named nowhere"),
+    ("routine r\n  if_latch\n  case 3", 4, 3, "if_latch takes no case (its arms: else)"),
+    ("routine r\n  else", 3, 3, "else belongs to no block here"),
+    ("routine r\n  wait 1\n  else", 4, 3, "else belongs to no block here"),
+    ("routine r\n  repeat 2\n  else", 4, 3, "repeat takes no else (its arms: none)"),
+    ("routine r\n  if_latch\n  else\n  else", 5, 3, "else is out of order in if_latch"),
+    ("routine r\n  switch_area\n  default\n  case 1", 5, 3, "case is out of order in switch_area"),
+    (
+        "routine r\n  switch_area\n  default\n  default",
+        5,
+        3,
+        "default is out of order in switch_area",
+    ),
+    ("routine r\n  switch_section\n  case", 4, 3, "case takes 1 operand(s) (section), not 0"),
+    ("routine r\n  random\n" + "  branch 1\n" * 14, 17, 3, "random has at most 13 arms"),
+    ("routine r\n  wait 1\n    wait 2", 4, 5, "wait is an instruction: nothing goes under it"),
+    ("routine r\n  : 00", 3, 3, "unexpected `:`"),
+    ("routine r\n  wait: 1", 3, 7, "unexpected `:`"),
+    ("routine r\n  end 1\n  tail 00 0", 4, 11, "'0' is no byte: two hex digits"),
+    ("routine r\n  end 1\n  tail 00\n  end 1", 5, 3, "only `: 00 01` rows follow the tail"),
+    ("routine r\n    wait 1\n  wait 2", 4, 1, "indentation matches no enclosing level"),
+    ("routine r\nroutine r", 3, 9, "r is named already, on line 2"),
+    ("routine r\ntable r:", 3, 7, "r is named already, on line 2"),
+    ("routine 1r", 2, 9, "'1r' is no name: letters, digits and _, not starting with a digit"),
+    (
+        "routine extern",
+        2,
+        9,
+        "'extern' is no name: letters, digits and _, not starting with a digit",
+    ),
+    ("routine", 2, 1, "a routine is `routine NAME`"),
+    ("table t: x", 2, 10, "nothing is named x"),
+    ("table t: extern", 2, 10, "extern takes an address"),
+    ("table t extern", 2, 1, "a list is `table NAME: entries`"),
+    ("table t:\n  wait 1", 2, 1, "a list is `table NAME: entries`"),
+    ("data d\n  d: 00\n  d: 01", 4, 3, "d is named already, on line 2"),
+    ("data d\n  e: 00\n  d: 01", 4, 3, "d is named already, on line 2"),
+    ("data d\n  00", 3, 3, "a row of bytes is `label: 00 01` or `: 00 01`"),
+    ("blob\n  x: 00", 3, 3, "a row of bytes is `label: 00 01` or `: 00 01`"),
+    ("blob\n  : zz", 3, 5, "'zz' is no byte: two hex digits"),
+    ("header h variants 0-x", 2, 19, "'0-x' is no list of map types: `0-4,6`"),
+    ("header h\n  base -\n  walk -", 4, 3, "field 1 is call, not walk"),
+    ("header h\n  base - -", 3, 3, "base takes one entry: a name, `-` or `extern ADDR`"),
+    ("header h\n  base nowhere", 3, 8, "nothing is named nowhere"),
+    ("header h variants 3-1", 2, 19, "'3-1' is no list of map types: `0-4,6`"),
+    ("wait 1", 2, 1, "wait starts no item: routine, table, data, blob or header"),
+    ("routine r\n  wait $", 3, 8, "frames is '$', not a number"),
+    ("header h variants 0-4,x", 2, 19, "'0-4,x' is no list of map types: `0-4,6`"),
+    ("header h\n  base extern", 3, 8, "extern takes an address"),
+    ("header h\n  base extern zz", 3, 15, "the address is 'zz', not a number"),
+    ("blob\nblob x", 3, 1, "a blob is `blob`, then rows of bytes"),
+    ("data", 2, 1, "a data run is `data NAME`"),
+    ("data a b", 2, 1, "a data run is `data NAME`"),
+    ("routine r\n  end 1\n  tail:", 4, 3, "tail takes bytes: `tail 00 01`"),
+    ("routine r\n  wait 1\n  case 1", 4, 3, "case belongs to no block here"),
+    ("table t extern x:", 2, 1, "a list is `table NAME: entries`"),
 ]
 
 
-@pytest.mark.parametrize(("body", "line", "what"), ERRORS)
-def test_errors(body, line, what):
-    with pytest.raises(ParseError, match=rf"^line {line}: .*{what}") as error:
+@pytest.mark.parametrize(("body", "line", "column", "what"), ERRORS)
+def test_errors(body, line, column, what):
+    with pytest.raises(ParseError) as error:
         parse(HEAD + body)
-    assert error.value.line == line and error.value.column >= 1
+    assert str(error.value) == f"line {line}: {what}"
+    assert (error.value.line, error.value.column) == (line, column)
 
 
 def test_error_columns():
@@ -401,21 +422,28 @@ def test_error_columns():
 
 
 @pytest.mark.parametrize(
-    ("text", "line", "what"),
+    ("text", "line", "column", "what"),
     [
-        ("", 1, "the text is empty"),
-        ("# nothing but a comment\n", 1, "the text is empty"),
-        ("routine r", 1, "the first line is `row N at ADDR"),
-        ("row 1", 1, "the first line is `row N at ADDR"),
-        ("row 1 at 0x10 end 0x20", 1, "the first line is `row N at ADDR"),
-        ("row x at 0x10", 1, "the row is 'x', not a number"),
-        ("\n  row 1 at 0x10", 2, "unexpected indent"),
-        ("row 1 at 0x10\n  routine r", 1, "the first line is `row N at ADDR"),
+        ("", 1, 1, "the text is empty: the first line is `row N at ADDR`"),
+        ("# nothing but a comment\n", 1, 1, "the text is empty: the first line is `row N at ADDR`"),
+        ("routine r", 1, 1, "the first line is `row N at ADDR [end ADDR sha1 HEX]`"),
+        ("row 1", 1, 1, "the first line is `row N at ADDR [end ADDR sha1 HEX]`"),
+        ("row 1 at 0x10 end 0x20", 1, 1, "the first line is `row N at ADDR [end ADDR sha1 HEX]`"),
+        ("row x at 0x10", 1, 5, "the row is 'x', not a number"),
+        ("\n  row 1 at 0x10", 2, 1, "unexpected indent"),
+        (
+            "row 1 at 0x10\n  routine r",
+            1,
+            1,
+            "the first line is `row N at ADDR [end ADDR sha1 HEX]`",
+        ),
     ],
 )
-def test_region_errors(text, line, what):
-    with pytest.raises(ParseError, match=rf"^line {line}: .*{what}"):
+def test_region_errors(text, line, column, what):
+    with pytest.raises(ParseError) as error:
         parse(text)
+    assert str(error.value) == f"line {line}: {what}"
+    assert (error.value.line, error.value.column) == (line, column)
 
 
 def test_region_line_forms():
