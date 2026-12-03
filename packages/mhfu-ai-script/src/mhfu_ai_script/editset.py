@@ -662,14 +662,13 @@ def _from_data(row: int, data: Any, parse: Parse | None) -> EditSet:
         fork = value.get("fork", False)
         if not isinstance(fork, bool):
             raise DocError(f"list {key} fork is no yes or no")
-        slots = _only(f"list {key} set", value.get("set", {}))
-        try:
-            numbered = {
-                int(slot_index): _entry(f"list {key} slot {slot_index}", entry)
-                for slot_index, entry in slots.items()
-            }
-        except ValueError:
-            raise DocError(f"list {key} set names a slot that is no number") from None
+        numbered: dict[int, ir.Entry] = {}
+        for slot_index, entry in _only(f"list {key} set", value.get("set", {})).items():
+            try:
+                slot = int(slot_index)
+            except ValueError:
+                raise DocError(f"list {key} set names a slot that is no number") from None
+            numbered[slot] = _entry(f"list {key} slot {slot_index}", entry)
         appended = [
             _entry(f"list {key} append", entry)
             for entry in _list("append", value.get("append", []))
