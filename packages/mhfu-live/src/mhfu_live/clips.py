@@ -48,9 +48,11 @@ __all__ = [
     "Played",
     "TIGREX",
     "bridge",
+    "bridge_file",
     "deploy",
     "monster",
     "play",
+    "port_files",
     "read_expect",
     "release",
     "ride",
@@ -394,6 +396,25 @@ def rider(
     )
 
 
+def bridge_file() -> dict[str, bytes]:
+    """The debug bridge as a stick tree (`mhfu_live.stick`): `mods/cli_bridge.lua`."""
+    bridge = checkout.cli_bridge()
+    return {f"{stick_module.MODS_DIR}/{bridge.name}": bridge.read_bytes()}
+
+
+def port_files(
+    name: str, pac: str, host: int, replace: Iterable[int], brain: bool
+) -> dict[str, bytes]:
+    """What riding port `name` puts on the stick besides the port itself: the bridge, the port
+    runtime and a rider mod (see `rider`), as a stick tree."""
+    mods_dir = PurePosixPath(stick_module.MODS_DIR)
+    runtime = checkout.port_runtime()
+    return bridge_file() | {
+        str(mods_dir / LIB / runtime.name): runtime.read_bytes(),
+        str(mods_dir / f"{name}{RIDER}"): rider(name, pac, host, replace, brain).encode(),
+    }
+
+
 def deploy(
     name: str,
     pac: str | None = None,
@@ -416,13 +437,8 @@ def deploy(
     for need in needed:
         if not need.is_file():
             raise FileNotFoundError(f"no {need}: run `mhfu-port inject ports/{name}.toml` first")
-    bridge, runtime = checkout.cli_bridge(), checkout.port_runtime()
+    files = port_files(name, pac, host, replace, brain)
     mods_dir = PurePosixPath(stick_module.MODS_DIR)
-    files = {
-        str(mods_dir / bridge.name): bridge.read_bytes(),
-        str(mods_dir / LIB / runtime.name): runtime.read_bytes(),
-        str(mods_dir / f"{name}{RIDER}"): rider(name, pac, host, replace, brain).encode(),
-    }
     if prx is not None:
         files[checkout.PRX_NAME] = prx.read_bytes()
     old_riders = [

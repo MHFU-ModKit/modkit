@@ -51,10 +51,9 @@ from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
 from ppsspp_debug import DebuggerError, Disconnected, Unsupported
 
-from mhfu_live import boot, quests, route, timecontrol
+from mhfu_live import boot, clips, quests, route, timecontrol
 from mhfu_live import framework as framework_status
 from mhfu_live import stick as stick_module
-from mhfu_live.clips import rider
 from mhfu_live.rig import Rig, big_monsters
 from mhfu_live.scenario import cache
 from mhfu_live.scenario.sources import Sources
@@ -233,8 +232,8 @@ def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
             tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
         for name in spec.libs:
             tree[str(mods / inject.LIB / Path(name).name)] = resolve(name, root).read_bytes()
-        if spec.bridge or spec.ports:
-            tree[str(mods / checkout.cli_bridge().name)] = checkout.cli_bridge().read_bytes()
+        if spec.bridge:
+            tree |= clips.bridge_file()
         for manifest in map(lambda name: resolve(name, root), spec.ports):
             _inject_port(manifest, top)
             tree.update(_rider_files(manifest, top))
@@ -246,23 +245,17 @@ def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
 
 
 def _rider_files(manifest: Path, top: Path) -> dict[str, bytes]:
-    """A port's rider mod and the runtime it requires."""
+    """The bridge, runtime and rider of a port built into `top` (see `clips.port_files`)."""
     table = _port_table(manifest)
     name = str(table.get("name", manifest.stem))
     moves = top / stick_module.MODS_DIR / inject.LIB / inject.port_module(name, "moves")
-    text = rider(
+    return clips.port_files(
         name,
         str(table.get("pac", f"{name}.bin")),
         int(table.get("host_species", 75)),
         [int(species) for species in table.get("replace", [])],
-        brain=moves.is_file(),
+        moves.is_file(),
     )
-    mods = PurePosixPath(stick_module.MODS_DIR)
-    runtime = checkout.port_runtime()
-    return {
-        str(mods / f"{name}_rig.lua"): text.encode(),
-        str(mods / inject.LIB / runtime.name): runtime.read_bytes(),
-    }
 
 
 def work_dir(scenario: model.Scenario) -> Path:
