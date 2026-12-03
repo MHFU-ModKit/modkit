@@ -376,41 +376,17 @@ def test_a_branch_on_the_compare_not_holding():
     assert [site.args[0] for site in walker.run(BASE, cells={0x84: 20.0})] == [2]
 
 
-def register_word(funct, rd, rs, rt, shift=0):
-    return asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | shift << 6 | funct
-
-
-def immediate_word(opcode, rt, rs, imm):
-    return opcode << 26 | asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | imm & 0xFFFF
-
-
-def negu(rd, rt):
-    return register_word(0x23, rd, 0, rt)
-
-
-def max_(rd, rs, rt):
-    return register_word(0x2C, rd, rs, rt)
-
-
-def min_(rd, rs, rt):
-    return register_word(0x2D, rd, rs, rt)
-
-
-def cvt_s_w(float_dest, float_source):
-    return 0x11 << 26 | 0x14 << 21 | float_source << 11 | float_dest << 6 | 0x20
-
-
 def test_negate_maximum_and_minimum_of_known_values():
     thing = addresses.ACTION_EXECUTOR
     code_image = code(
         asm.li("v0", -5),
-        negu("v1", "v0"),  # 5
-        max_("a1", "v0", "v1"),
+        asm.negu("v1", "v0"),  # 5
+        asm.max_("a1", "v0", "v1"),
         asm.jal(thing),
         asm.NOP,
         asm.li("v0", -5),
-        negu("v1", "v0"),
-        min_("a1", "v0", "v1"),
+        asm.negu("v1", "v0"),
+        asm.min_("a1", "v0", "v1"),
         asm.jal(thing),
         asm.NOP,
         asm.RET,
@@ -425,7 +401,7 @@ def test_an_integer_converts_to_a_float():
     code_image = code(
         asm.li("v0", 3),
         asm.mtc1("v0", 1),
-        cvt_s_w(2, 1),
+        asm.cvt_s_w(2, 1),
         asm.add_s(2, 2, 2),
         asm.trunc_w_s(0, 2),
         asm.mfc1("a1", 0),
@@ -512,30 +488,14 @@ def stored(width_store, value, load, offset=0x40):
     return [asm.li("v0", value), width_store("v0", offset, "a0"), load("a1", offset, "a0")]
 
 
-def load_byte(rt, offset, base):
-    return immediate_word(0x20, rt, base, offset)
-
-
-def load_half(rt, offset, base):
-    return immediate_word(0x21, rt, base, offset)
-
-
-def seb(rd, rt):
-    return 0x1F << 26 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | 0x10 << 6 | 0x20
-
-
-def seh(rd, rt):
-    return 0x1F << 26 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | 0x18 << 6 | 0x20
-
-
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
         (stored(asm.sb, 0xFF, asm.lbu), 0xFF),
-        (stored(asm.sb, 0xFF, load_byte), 0xFFFF_FFFF),
-        (stored(asm.sb, 0x7F, load_byte), 0x7F),
+        (stored(asm.sb, 0xFF, asm.lb), 0xFFFF_FFFF),
+        (stored(asm.sb, 0x7F, asm.lb), 0x7F),
         (stored(asm.sh, -2, asm.lhu), 0xFFFE),
-        (stored(asm.sh, -2, load_half), 0xFFFF_FFFE),
+        (stored(asm.sh, -2, asm.lh), 0xFFFF_FFFE),
         (stored(asm.sw, -2, asm.lw), 0xFFFF_FFFE),
         (stored(asm.sb, 0x1FF, asm.lbu), 0xFF),
         (
@@ -550,30 +510,30 @@ def seh(rd, rt):
         ([asm.li("v0", 5), asm.sll("a1", "v0", 3)], 40),
         ([asm.li("v0", -16), asm.srl("a1", "v0", 4)], 0x0FFF_FFFF),
         ([asm.li("v0", -16), asm.sra("a1", "v0", 4)], 0xFFFF_FFFF),
-        ([asm.li("v0", 0x80), seb("a1", "v0")], 0xFFFF_FF80),
-        ([asm.li("v0", 0x70), seb("a1", "v0")], 0x70),
-        ([asm.ori("v0", "zero", 0x8000), seh("a1", "v0")], 0xFFFF_8000),
-        ([asm.li("v0", 0x1234), seh("a1", "v0")], 0x1234),
-        ([asm.li("v0", 9), register_word(0x23, "a1", "zero", "v0")], 0xFFFF_FFF7),
-        ([asm.li("v0", 6), asm.li("v1", 3), register_word(0x23, "a1", "v0", "v1")], 3),
-        ([asm.li("v0", 6), asm.li("v1", 3), register_word(0x24, "a1", "v0", "v1")], 2),
-        ([asm.li("v0", 6), asm.li("v1", 3), register_word(0x25, "a1", "v0", "v1")], 7),
-        ([asm.li("v0", 6), immediate_word(0x0C, "a1", "v0", 3)], 2),
-        ([asm.li("v0", 6), immediate_word(0x0E, "a1", "v0", 3)], 5),
+        ([asm.li("v0", 0x80), asm.seb("a1", "v0")], 0xFFFF_FF80),
+        ([asm.li("v0", 0x70), asm.seb("a1", "v0")], 0x70),
+        ([asm.ori("v0", "zero", 0x8000), asm.seh("a1", "v0")], 0xFFFF_8000),
+        ([asm.li("v0", 0x1234), asm.seh("a1", "v0")], 0x1234),
+        ([asm.li("v0", 9), asm.negu("a1", "v0")], 0xFFFF_FFF7),
+        ([asm.li("v0", 6), asm.li("v1", 3), asm.subu("a1", "v0", "v1")], 3),
+        ([asm.li("v0", 6), asm.li("v1", 3), asm.and_("a1", "v0", "v1")], 2),
+        ([asm.li("v0", 6), asm.li("v1", 3), asm.or_("a1", "v0", "v1")], 7),
+        ([asm.li("v0", 6), asm.andi("a1", "v0", 3)], 2),
+        ([asm.li("v0", 6), asm.xori("a1", "v0", 3)], 5),
         ([asm.li("v0", -1), asm.sltiu("a1", "v0", 5)], 0),
         ([asm.li("v0", 1), asm.sltiu("a1", "v0", 5)], 1),
         ([asm.li("v0", 5), asm.addu("a1", "v0", "zero")], 5),
         ([asm.li("v0", 5), asm.addu("a1", "zero", "v0")], 5),
         ([asm.li("v0", 5), asm.or_("a1", "v0", "zero")], 5),
-        ([asm.li("v0", 5), register_word(0x25, "a1", "zero", "v0")], 5),
+        ([asm.li("v0", 5), asm.or_("a1", "zero", "v0")], 5),
         ([asm.li("v0", 5), asm.addiu("a1", "v0", -7)], 0xFFFF_FFFE),
         ([asm.lbu("v0", SECTION, "a0"), asm.addiu("a1", "v0", 1)], None),
         ([asm.lbu("v0", SECTION, "a0"), asm.li("v1", 1), asm.addu("a1", "v0", "v1")], None),
         ([asm.lbu("v0", SECTION, "a0"), asm.sll("a1", "v0", 1)], None),
-        ([asm.lbu("v0", SECTION, "a0"), seb("a1", "v0")], None),
-        ([asm.lbu("v0", SECTION, "a0"), negu("a1", "v0")], None),
-        ([asm.lbu("v0", SECTION, "a0"), max_("a1", "v0", "v0")], None),
-        ([asm.li("v0", 1), asm.lbu("v1", SECTION, "a0"), max_("a1", "v0", "v1")], None),
+        ([asm.lbu("v0", SECTION, "a0"), asm.seb("a1", "v0")], None),
+        ([asm.lbu("v0", SECTION, "a0"), asm.negu("a1", "v0")], None),
+        ([asm.lbu("v0", SECTION, "a0"), asm.max_("a1", "v0", "v0")], None),
+        ([asm.li("v0", 1), asm.lbu("v1", SECTION, "a0"), asm.max_("a1", "v0", "v1")], None),
         ([asm.lbu("v0", SECTION, "a0"), asm.mtc1("v0", 1), asm.mfc1("a1", 1)], None),
         ([asm.li("v0", 3), asm.mtc1("v0", 1), asm.mfc1("a1", 1)], 3),
         ([asm.li("v0", 3), asm.mtc1("v0", 1), asm.mov_s(2, 1), asm.mfc1("a1", 2)], 3),
@@ -592,7 +552,7 @@ def test_masked_cell():
     def guards_after(mask):
         program = code(
             asm.lbu("v0", SECTION, "a0"),
-            immediate_word(0x0C, "v1", "v0", mask),
+            asm.andi("v1", "v0", mask),
             asm.beq("v1", "zero", word_address(8), word_address(2)),
             asm.NOP,
             asm.li("a1", 1),
@@ -679,23 +639,19 @@ def test_float_store_cells():
     assert held == {}
 
 
-def sign_branch(opcode, rt, register, target, at):
-    return immediate_word(opcode, rt, register, (target - at - 4) >> 2)
-
-
 BRANCHES = {
-    "blez": (6, 0, "<=0", ">0", lambda value: value <= 0),
-    "bgtz": (7, 0, ">0", "<=0", lambda value: value > 0),
-    "bltz": (1, 0, "<0", ">=0", lambda value: value < 0),
-    "bgez": (1, 1, ">=0", "<0", lambda value: value >= 0),
+    "blez": (asm.blez, "<=0", ">0", lambda value: value <= 0),
+    "bgtz": (asm.bgtz, ">0", "<=0", lambda value: value > 0),
+    "bltz": (asm.bltz, "<0", ">=0", lambda value: value < 0),
+    "bgez": (asm.bgez, ">=0", "<0", lambda value: value >= 0),
 }
 
 
 def sign_program(name, setup):
-    opcode, rt, *_ = BRANCHES[name]
+    branch, *_ = BRANCHES[name]
     return code(
         *setup,
-        sign_branch(opcode, rt, "v0", word_address(len(setup) + 8), word_address(len(setup) + 1)),
+        branch("v0", word_address(len(setup) + 8), word_address(len(setup) + 1)),
         asm.NOP,
         asm.li("a1", 1),  # fell through
         asm.jal(EXEC),
@@ -715,13 +671,13 @@ def sign_program(name, setup):
 def test_known_sign_branch(name, value):
     program = sign_program(name, [asm.li("v0", value)])
     sites = Walker(program, {EXEC: "anim"}).run(BASE)
-    taken = BRANCHES[name][4](value)
+    taken = BRANCHES[name][3](value)
     assert [(site.args[0], site.guards) for site in sites] == [(2 if taken else 1, ())]
 
 
 @pytest.mark.parametrize("name", sorted(BRANCHES))
 def test_unknown_sign_fork(name):
-    _, _, when, otherwise, _ = BRANCHES[name]
+    _, when, otherwise, _ = BRANCHES[name]
     program = sign_program(name, [asm.lbu("v0", SECTION, "a0")])
     sites = Walker(program, {EXEC: "anim"}).run(BASE)
     assert sorted((site.args[0], site.guards) for site in sites) == [

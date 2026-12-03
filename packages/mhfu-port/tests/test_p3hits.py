@@ -657,34 +657,6 @@ def test_a_jump_starts_from_the_rest_height_it_is_given():
     assert first.ticks > 7  # the landing test reads the height over the floor: a longer fall
 
 
-def _encode_register_type(funct: int, rd: str, rs: str, rt: str) -> int:
-    return asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | funct
-
-
-def subu(rd: str, rs: str, rt: str) -> int:
-    return _encode_register_type(0x23, rd, rs, rt)
-
-
-def negu(rd: str, rt: str) -> int:
-    return _encode_register_type(0x23, rd, "zero", rt)
-
-
-def max_(rd: str, rs: str, rt: str) -> int:
-    return _encode_register_type(0x2C, rd, rs, rt)
-
-
-def seh(rd: str, rt: str) -> int:
-    return 0x1F << 26 | asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | 0x18 << 6 | 0x20
-
-
-def sra(rd: str, rt: str, shift: int) -> int:
-    return asm.gpr(rt) << 16 | asm.gpr(rd) << 11 | shift << 6 | 0x03
-
-
-def slti(rt: str, rs: str, imm: int) -> int:
-    return 0x0A << 26 | asm.gpr(rs) << 21 | asm.gpr(rt) << 16 | imm & 0xFFFF
-
-
 SIDES = {61: Length(100.0), 62: Length(100.0)}
 """Two clips of 100 frames: fifty AI frames."""
 EIGHT = {61: Length(16.0), 62: Length(16.0)}
@@ -715,8 +687,8 @@ def bearing_off(assembler: Asm) -> None:
     """The angle of the target off the yaw, a half turn either way, in v1, and its size in v0."""
     assembler(asm.addu("a0", "zero", "zero"), asm.addu("a1", "zero", "zero"))
     assembler.call(p3hits.ANGLE)
-    assembler(asm.lw("v1", 0x74, "s0"), subu("v1", "v0", "v1"), seh("v1", "v1"))
-    assembler(negu("v0", "v1"), max_("v0", "v1", "v0"), seh("v0", "v0"))
+    assembler(asm.lw("v1", 0x74, "s0"), asm.subu("v1", "v0", "v1"), asm.seh("v1", "v1"))
+    assembler(asm.negu("v0", "v1"), asm.max_("v0", "v1", "v0"), asm.seh("v0", "v0"))
 
 
 def test_a_handler_that_asks_for_no_bearing_has_one_arm_and_its_plain_plan():
@@ -738,7 +710,7 @@ def test_the_side_rule_gives_a_clip_to_each_half_turn():
 def test_a_compare_on_the_angle_splits_where_it_is_made_to_a_256th_of_a_turn():
     def quarter(assembler: Asm) -> None:
         bearing_off(assembler)
-        assembler(slti("v1", "v0", 0x4000))
+        assembler(asm.slti("v1", "v0", 0x4000))
         assembler.branch("beq", "v1", "zero", "far")
         play(assembler, 61)
         assembler.jump("played")
@@ -769,7 +741,7 @@ def adds_to_the_yaw(assembler: Asm, shift: int | None) -> None:
     if shift is None:
         assembler(asm.li("v0", 100))
     else:
-        assembler(asm.lw("v0", 0xF40, "s0"), sra("v0", "v0", shift))
+        assembler(asm.lw("v0", 0xF40, "s0"), asm.sra("v0", "v0", shift))
     assembler(asm.lw("v1", 0x74, "s0"), asm.addu("v1", "v1", "v0"), asm.sw("v1", 0x74, "s0"))
     wait_for_the_clip(assembler)
 

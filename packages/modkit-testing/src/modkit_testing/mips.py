@@ -74,6 +74,18 @@ def sltiu(rt: Reg, rs: Reg, imm: int) -> int:
     return _encode_immediate(0x0B, rs, rt, imm)
 
 
+def slti(rt: Reg, rs: Reg, imm: int) -> int:
+    return _encode_immediate(0x0A, rs, rt, imm)
+
+
+def andi(rt: Reg, rs: Reg, imm: int) -> int:
+    return _encode_immediate(0x0C, rs, rt, imm)
+
+
+def xori(rt: Reg, rs: Reg, imm: int) -> int:
+    return _encode_immediate(0x0E, rs, rt, imm)
+
+
 def lw(rt: Reg, offset: int, base: Reg) -> int:
     return _encode_immediate(0x23, base, rt, offset)
 
@@ -84,6 +96,14 @@ def lbu(rt: Reg, offset: int, base: Reg) -> int:
 
 def lhu(rt: Reg, offset: int, base: Reg) -> int:
     return _encode_immediate(0x25, base, rt, offset)
+
+
+def lb(rt: Reg, offset: int, base: Reg) -> int:
+    return _encode_immediate(0x20, base, rt, offset)
+
+
+def lh(rt: Reg, offset: int, base: Reg) -> int:
+    return _encode_immediate(0x21, base, rt, offset)
 
 
 def sw(rt: Reg, offset: int, base: Reg) -> int:
@@ -104,6 +124,22 @@ def beq(rs: Reg, rt: Reg, target: int, address: int, likely: bool = False) -> in
 
 def bne(rs: Reg, rt: Reg, target: int, address: int, likely: bool = False) -> int:
     return _branch(0x15 if likely else 0x05, rs, rt, target, address)
+
+
+def blez(rs: Reg, target: int, address: int) -> int:
+    return _branch(0x06, rs, 0, target, address)
+
+
+def bgtz(rs: Reg, target: int, address: int) -> int:
+    return _branch(0x07, rs, 0, target, address)
+
+
+def bltz(rs: Reg, target: int, address: int) -> int:
+    return _branch(0x01, rs, 0, target, address)
+
+
+def bgez(rs: Reg, target: int, address: int) -> int:
+    return _branch(0x01, rs, 1, target, address)
 
 
 def j(target: int) -> int:
@@ -129,6 +165,43 @@ def addu(rd: Reg, rs: Reg, rt: Reg) -> int:
 
 def or_(rd: Reg, rs: Reg, rt: Reg) -> int:
     return _encode_register(0x25, rd, rs, rt)
+
+
+def subu(rd: Reg, rs: Reg, rt: Reg) -> int:
+    return _encode_register(0x23, rd, rs, rt)
+
+
+def negu(rd: Reg, rt: Reg) -> int:
+    """`subu rd, zero, rt`."""
+    return subu(rd, 0, rt)
+
+
+def and_(rd: Reg, rs: Reg, rt: Reg) -> int:
+    return _encode_register(0x24, rd, rs, rt)
+
+
+def max_(rd: Reg, rs: Reg, rt: Reg) -> int:
+    """Allegrex `max`."""
+    return _encode_register(0x2C, rd, rs, rt)
+
+
+def min_(rd: Reg, rs: Reg, rt: Reg) -> int:
+    """Allegrex `min`."""
+    return _encode_register(0x2D, rd, rs, rt)
+
+
+def _sign_extend(selector: int, rd: Reg, rt: Reg) -> int:
+    return 0x1F << 26 | gpr(rt) << 16 | gpr(rd) << 11 | selector << 6 | 0x20
+
+
+def seb(rd: Reg, rt: Reg) -> int:
+    """Allegrex `seb`: the low byte of rt, sign-extended."""
+    return _sign_extend(0x10, rd, rt)
+
+
+def seh(rd: Reg, rt: Reg) -> int:
+    """Allegrex `seh`: the low half of rt, sign-extended."""
+    return _sign_extend(0x18, rd, rt)
 
 
 def sll(rd: Reg, rt: Reg, shift_amount: int) -> int:
@@ -193,10 +266,16 @@ def swc1(float_target: int, offset: int, base: Reg) -> int:
     return _encode_immediate(0x39, base, float_target, offset)
 
 
-def _single(funct: int, float_dest: int, float_source: int, float_target: int = 0) -> int:
+_SINGLE, _WORD = 0x10, 0x14
+"""The cop1 formats `.s` and `.w`."""
+
+
+def _float_op(
+    funct: int, float_dest: int, float_source: int, float_target: int = 0, fmt: int = _SINGLE
+) -> int:
     return (
         0x11 << 26
-        | 0x10 << 21
+        | fmt << 21
         | (float_target & 0x1F) << 16
         | (float_source & 0x1F) << 11
         | (float_dest & 0x1F) << 6
@@ -205,42 +284,47 @@ def _single(funct: int, float_dest: int, float_source: int, float_target: int = 
 
 
 def add_s(float_dest: int, float_source: int, float_target: int) -> int:
-    return _single(0x00, float_dest, float_source, float_target)
+    return _float_op(0x00, float_dest, float_source, float_target)
 
 
 def sub_s(float_dest: int, float_source: int, float_target: int) -> int:
-    return _single(0x01, float_dest, float_source, float_target)
+    return _float_op(0x01, float_dest, float_source, float_target)
 
 
 def mov_s(float_dest: int, float_source: int) -> int:
-    return _single(0x06, float_dest, float_source)
+    return _float_op(0x06, float_dest, float_source)
 
 
 def mul_s(float_dest: int, float_source: int, float_target: int) -> int:
-    return _single(0x02, float_dest, float_source, float_target)
+    return _float_op(0x02, float_dest, float_source, float_target)
 
 
 def div_s(float_dest: int, float_source: int, float_target: int) -> int:
-    return _single(0x03, float_dest, float_source, float_target)
+    return _float_op(0x03, float_dest, float_source, float_target)
 
 
 def trunc_w_s(float_dest: int, float_source: int) -> int:
-    return _single(0x0D, float_dest, float_source)
+    return _float_op(0x0D, float_dest, float_source)
+
+
+def cvt_s_w(float_dest: int, float_source: int) -> int:
+    """`cvt.s.w`: the word in $f<fs> as a single."""
+    return _float_op(0x20, float_dest, float_source, fmt=_WORD)
 
 
 def c_lt_s(float_source: int, float_target: int) -> int:
     """`c.lt.s $f<fs>, $f<ft>`."""
-    return _single(0x3C, 0, float_source, float_target)
+    return _float_op(0x3C, 0, float_source, float_target)
 
 
 def c_le_s(float_source: int, float_target: int) -> int:
     """`c.le.s $f<fs>, $f<ft>`."""
-    return _single(0x3E, 0, float_source, float_target)
+    return _float_op(0x3E, 0, float_source, float_target)
 
 
 def c_eq_s(float_source: int, float_target: int) -> int:
     """`c.eq.s $f<fs>, $f<ft>`."""
-    return _single(0x32, 0, float_source, float_target)
+    return _float_op(0x32, 0, float_source, float_target)
 
 
 def bc1t(target: int, address: int) -> int:
