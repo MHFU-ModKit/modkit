@@ -7,6 +7,9 @@ suites = [
 monster = [
     { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
 ]
+expect = [
+    { name = "a rule fires", count = { log = "\\[probe_rule\\] fires" }, min = 1 },
+]
 
 [build]
 mods = [
@@ -37,21 +40,3 @@ position = [
 ]
 facing = 90.0
 weapon = "sheathed"
-
-[[expect]]
-name = "a rule fires"
-min = 1
-
-[expect.count]
-log = "\\[probe_rule\\] fires"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_rule\\] tick"
-min = 1

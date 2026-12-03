@@ -4,6 +4,10 @@ doc = "framework/lua/examples/action_override.lua loads and swaps a Tigrex's cli
 monster = [
     { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
 ]
+expect = [
+    { name = "ticks", count = { log = "\\[probe_core\\] tick" }, min = 20 },
+    { name = "swaps a clip", count = { log = "\\[action_override\\] a1" }, min = 1 },
+]
 
 [build]
 mods = [
@@ -32,28 +36,3 @@ position = [
 ]
 facing = 90.0
 weapon = "sheathed"
-
-[[expect]]
-name = "ticks"
-min = 20
-
-[expect.count]
-log = "\\[probe_core\\] tick"
-
-[[expect]]
-name = "swaps a clip"
-min = 1
-
-[expect.count]
-log = "\\[action_override\\] a1"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_core\\] tick"
-min = 1

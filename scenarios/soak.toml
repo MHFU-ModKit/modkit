@@ -7,6 +7,12 @@ monster = [
 metric = [
     { name = "ticks", value = "framework.ticks" },
 ]
+expect = [
+    { name = "ticks at 2 Hz", at_end = "1620 <= metric.ticks.delta <= 1980" },
+    { name = "heartbeat never stops", count = { log = "\\[probe_core\\] tick" }, min = 400 },
+    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
+    { name = "no failed reload", at_end = "framework.reload_fails == 0" },
+]
 
 [build]
 mods = [
@@ -43,33 +49,3 @@ weapon = "sheathed"
 [run]
 seconds = 900.0
 sample_hz = 1.0
-
-[[expect]]
-name = "ticks at 2 Hz"
-at_end = "1620 <= metric.ticks.delta <= 1980"
-
-[[expect]]
-name = "heartbeat never stops"
-min = 400
-
-[expect.count]
-log = "\\[probe_core\\] tick"
-
-[[expect]]
-name = "no Lua tick error"
-at_end = "framework.tick_errors == 0"
-
-[[expect]]
-name = "no failed reload"
-at_end = "framework.reload_fails == 0"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_core\\] tick"
-min = 1

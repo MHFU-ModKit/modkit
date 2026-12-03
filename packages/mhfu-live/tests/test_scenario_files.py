@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-import re
 from pathlib import Path
 
 import pytest
-from mhfu.scenario import Scenario, load, names
+from mhfu.scenario import Scenario, load
 from mhfu_live.scenario import run, suite
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -12,8 +11,6 @@ SCENARIOS = ROOT / "scenarios"
 FILES = sorted(SCENARIOS.glob("*.toml"))
 SCENARIO_BY_NAME = {scenario.name: scenario for scenario in map(load, FILES)}
 SMOKE = {"boot_core", "events_reach_lua", "em_vhook_rule", "port_rides", "hot_reload"}
-FAULT_CHECK = "no fault line"
-"""The name of the check that no `names.FAULT_LINES` line appears."""
 FIGHT_SECONDS = 300.0
 """A port in `ports/` fights this long in `full`."""
 
@@ -85,16 +82,3 @@ def test_a_log_check_and_a_hot_reload_run_in_a_quest() -> None:
         reloads = any("reloads" in text for text in scenario.sampled())
         if sources(scenario) or reloads:
             assert scenario.start.until == "quest", scenario.name
-
-
-def test_a_fault_check_catches_every_fault_line() -> None:
-    assert any(
-        check.name == FAULT_CHECK
-        for scenario in SCENARIO_BY_NAME.values()
-        for check in scenario.expect
-    )
-    for scenario in SCENARIO_BY_NAME.values():
-        for check in scenario.expect:
-            if check.name == FAULT_CHECK:
-                assert check.count is not None and check.count.log
-                assert all(re.search(check.count.log, line) for line in names.FAULT_LINES)

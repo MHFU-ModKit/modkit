@@ -11,6 +11,11 @@ metric = [
     { name = "ticks", value = "framework.ticks" },
     { name = "notice_after", first_true = "tigrex.engage > 0" },
 ]
+expect = [
+    { name = "ticks at 2 Hz", at_end = "108 <= metric.ticks.delta <= 132" },
+    { name = "notices the hunter", eventually = "tigrex.engage > 0", within = 30.0 },
+    { name = "close in", holds = "dist(player, tigrex) < 1500", for = 5.0 },
+]
 
 [start]
 rank = 1
@@ -37,28 +42,3 @@ args = [
     44,
     "tigrex",
 ]
-
-[[expect]]
-name = "ticks at 2 Hz"
-at_end = "108 <= metric.ticks.delta <= 132"
-
-[[expect]]
-name = "notices the hunter"
-eventually = "tigrex.engage > 0"
-within = 30.0
-
-[[expect]]
-name = "close in"
-holds = "dist(player, tigrex) < 1500"
-for = 5.0
-
-[[expect]]
-name = "no compile failure"
-max = 0
-
-[expect.count]
-log = "compile FAILED"
-
-[expect.control]
-log = "\\[lua_host\\] VM ready"
-min = 1

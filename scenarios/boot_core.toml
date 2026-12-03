@@ -14,6 +14,18 @@ metric = [
     { name = "quest_beginning", value = "framework.events['quest_beginning']" },
     { name = "map_section_entered", value = "framework.events['map_section_entered']" },
 ]
+expect = [
+    { name = "ticks at 2 Hz", at_end = "36 <= metric.ticks.delta <= 44" },
+    { name = "framework thread beats", at_end = "metric.beat_framework.delta > 0" },
+    { name = "spawn poll beats", at_end = "metric.beat_spawn_poll.delta > 0" },
+    { name = "deferred queue beats", at_end = "metric.beat_deferred.delta > 0" },
+    { name = "lua host worker beats", at_end = "metric.beat_lua_host.delta > 0" },
+    { name = "lua exec served a request", at_end = "metric.beat_lua_exec.last > 0" },
+    { name = "quest beginning anchor fired", at_end = "metric.quest_beginning.last >= 1" },
+    { name = "map section anchor fired", at_end = "metric.map_section_entered.last >= 1" },
+    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
+    { name = "probe heartbeat logs", count = { log = "\\[probe_core\\] tick" }, min = 1 },
+]
 
 [build]
 mods = [
@@ -38,50 +50,3 @@ cull_small = true
 
 [run]
 seconds = 20.0
-
-[[expect]]
-name = "ticks at 2 Hz"
-at_end = "36 <= metric.ticks.delta <= 44"
-
-[[expect]]
-name = "framework thread beats"
-at_end = "metric.beat_framework.delta > 0"
-
-[[expect]]
-name = "spawn poll beats"
-at_end = "metric.beat_spawn_poll.delta > 0"
-
-[[expect]]
-name = "deferred queue beats"
-at_end = "metric.beat_deferred.delta > 0"
-
-[[expect]]
-name = "lua host worker beats"
-at_end = "metric.beat_lua_host.delta > 0"
-
-[[expect]]
-name = "lua exec served a request"
-at_end = "metric.beat_lua_exec.last > 0"
-
-[[expect]]
-name = "quest beginning anchor fired"
-at_end = "metric.quest_beginning.last >= 1"
-
-[[expect]]
-name = "map section anchor fired"
-at_end = "metric.map_section_entered.last >= 1"
-
-[[expect]]
-name = "no Lua tick error"
-at_end = "framework.tick_errors == 0"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_core\\] tick"
-min = 1

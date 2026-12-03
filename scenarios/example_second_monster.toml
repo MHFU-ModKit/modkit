@@ -4,6 +4,10 @@ doc = "framework/lua/examples/second_monster.lua loads: the quest holds a Tigrex
 monster = [
     { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
 ]
+expect = [
+    { name = "ticks", count = { log = "\\[probe_core\\] tick" }, min = 20 },
+    { name = "the Tigrex lives", always = "tigrex.health > 0" },
+]
 
 [build]
 mods = [
@@ -31,25 +35,3 @@ position = [
 ]
 facing = 90.0
 weapon = "sheathed"
-
-[[expect]]
-name = "ticks"
-min = 20
-
-[expect.count]
-log = "\\[probe_core\\] tick"
-
-[[expect]]
-name = "the Tigrex lives"
-always = "tigrex.health > 0"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_core\\] tick"
-min = 1

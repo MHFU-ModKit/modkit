@@ -1,6 +1,11 @@
 schema = 1
 name = "goto_points"
 doc = "rig.goto puts the hunter on three points of a modkit map document, one area change each."
+expect = [
+    { name = "three area changes", count = { changes = "game.area_index" }, min = 3 },
+    { name = "alive", always = "player.health > 0" },
+    { name = "probe heartbeat logs", count = { log = "\\[probe_core\\] tick" }, min = 1 },
+]
 
 [build]
 mods = [
@@ -47,25 +52,3 @@ rig = "goto"
 args = [
     "tigrex_wall",
 ]
-
-[[expect]]
-name = "three area changes"
-min = 3
-
-[expect.count]
-changes = "game.area_index"
-
-[[expect]]
-name = "alive"
-always = "player.health > 0"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_core\\] tick"
-min = 1

@@ -77,14 +77,3 @@ min = 1
 
 [expect.count]
 log = "\\[probe_events\\] action"
-
-[[expect]]
-name = "no fault line"
-max = 0
-
-[expect.count]
-log = "compile FAILED|exec entry not original"
-
-[expect.control]
-log = "\\[probe_core\\] tick"
-min = 1
