@@ -17,7 +17,7 @@ Every write to a monster here is one-shot: a big monster maintained per tick sto
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 from mhfu import addresses
 from mhfu.memory import Unmapped
 from mhfu.points import Vec3
+from mhfu.scenario.names import SUMMON_DISTANCE
 from mhfu.structs import DRAW_GATE, BigMonster
 from PIL import Image, ImageDraw, ImageFont
 from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
@@ -62,8 +63,6 @@ GAME_VERSION = "1.01"
 """The disc version PPSSPP puts in a savestate's name, after GAME_ID."""
 TURN = 0x10000
 """ENTITY.YAW units in a full turn."""
-SUMMON_DISTANCE = 600.0
-"""Inside a Tigrex's charge reach (645), outside its body."""
 AIM_DISTANCE = 170.0
 """From the player to the bone `aim` puts ahead: a weapon's first swing reaches it."""
 HOLD = 0x7FFF
@@ -377,6 +376,28 @@ class Rig:
     ) -> survival.Guard:
         """`pin_hp`, stopped with the rig if it is still running."""
         guard = pin_hp(self.session, health, tick=tick, cull=cull)
+        self.guards.append(guard)
+        return guard
+
+    def pin(
+        self,
+        what: Collection[str] = ("health", "clock"),
+        *,
+        cull: bool = False,
+        tick: float = 0.5,
+    ) -> survival.Guard:
+        """A Guard to enter, holding `what` ("health" at the maximum, "clock", "sharpness") and
+        with `cull` no small monster; stopped with the rig."""
+        held = set(what)
+        guard = survival.Guard(
+            self.session,
+            health=loaded_player(self.session).max_hp if "health" in held else None,
+            timer="clock" in held,
+            sharpness="sharpness" in held,
+            calm_monsters=False,
+            cull_small=cull,
+            tick=tick,
+        )
         self.guards.append(guard)
         return guard
 

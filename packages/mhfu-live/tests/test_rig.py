@@ -117,6 +117,19 @@ def test_pin_hp(live_session, game):
     assert rig.pin_hp(live_session, cull=True).cull_small
 
 
+def test_pin_holds_what_it_is_asked_to(live_session, game):
+    with rig.Rig(live_session, rig.Launcher()) as stand:
+        guard = stand.pin(("health", "sharpness"), cull=True, tick=0.01)
+        assert (guard.health, guard.timer, guard.sharpness, guard.cull_small) == (
+            150,
+            False,
+            True,
+            True,
+        )
+        assert stand.pin(("clock",)).health is None and stand.guards[-1].timer
+        assert stand.pin().health == 150 and stand.guards[-1].timer
+
+
 def test_hold(live_session, game):
     assert rig.hold(live_session).base == TIGREX
     assert game.peek("h", TIGREX + addresses.ENTITY.SCRIPT_WAIT) == (rig.HOLD,)

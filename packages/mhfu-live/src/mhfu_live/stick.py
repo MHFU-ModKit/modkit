@@ -27,6 +27,7 @@ from mhfu import checkout, inject
 __all__ = [
     "FRAMEWORK_DIR",
     "MANAGED_DIRS",
+    "MODS_DIR",
     "OFF_DIR",
     "PLUGIN_INI",
     "framework_dir",
@@ -41,6 +42,8 @@ __all__ = [
 FRAMEWORK_DIR: Final = str(PurePosixPath(inject.MODS_SUBDIR).parent)
 """The plugin's directory on the stick, `PLUGINS/mhfu_framework`."""
 PLUGIN_INI: Final = "plugin.ini"
+MODS_DIR: Final = PurePosixPath(inject.MODS_SUBDIR).name
+"""The Lua mods' directory; its `inject.LIB` holds the libraries."""
 MANAGED_DIRS: Final = tuple(
     PurePosixPath(subdir).name
     for subdir in (inject.MODS_SUBDIR, inject.BRAIN_SUBDIR, inject.INJECT_SUBDIR)

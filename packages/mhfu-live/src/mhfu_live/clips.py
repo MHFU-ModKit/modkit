@@ -417,7 +417,7 @@ def deploy(
         if not need.is_file():
             raise FileNotFoundError(f"no {need}: run `mhfu-port inject ports/{name}.toml` first")
     bridge, runtime = checkout.cli_bridge(), checkout.port_runtime()
-    mods_dir = PurePosixPath(inject.MODS_SUBDIR).relative_to(stick_module.FRAMEWORK_DIR)
+    mods_dir = PurePosixPath(stick_module.MODS_DIR)
     files = {
         str(mods_dir / bridge.name): bridge.read_bytes(),
         str(mods_dir / LIB / runtime.name): runtime.read_bytes(),

@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+import subprocess
+import sys
+import textwrap
+
+import pytest
+from mhfu import checkout, inject
+from mhfu.scenario import model
+from mhfu_live import stick
+from mhfu_live.scenario import cache, run
+
+SCENARIO = textwrap.dedent(
+    """
+    schema = 1
+    name = "staged"
+    [build]
+    mods = ["mods/probe.lua"]
+    libs = ["libs/helper.lua"]
+    [start]
+    rank = 1
+    quest = "Giadrome"
+    [[expect]]
+    name = "always"
+    always = "t >= 0"
+    """
+)
+
+
+@pytest.fixture
+def root(tmp_path):
+    (tmp_path / "mods").mkdir()
+    (tmp_path / "mods/probe.lua").write_text("probe")
+    (tmp_path / "libs").mkdir()
+    (tmp_path / "libs/helper.lua").write_text("helper")
+    (tmp_path / "framework/build").mkdir(parents=True)
+    (tmp_path / "framework/build" / checkout.PRX_NAME).write_bytes(b"prx")
+    (tmp_path / "framework/plugin.ini").write_text("[games]\n")
+    return tmp_path
+
+
+def scenario(text=SCENARIO, **replace):
+    for old, new in replace.items():
+        text = text.replace(old, new)
+    return model.loads(text)
+
+
+def test_stage_holds_the_build_and_nothing_else(root, tmp_path):
+    tree = run.stage(scenario(), root, tmp_path / "work")
+    assert tree == {
+        checkout.PRX_NAME: b"prx",
+        "plugin.ini": b"[games]\n",
+        "mods/probe.lua": b"probe",
+        "mods/lib/helper.lua": b"helper",
+    }
+
+
+def test_the_game_alone_has_no_prx_or_ini(root, tmp_path):
+    alone = scenario(**{"[build]": '[build]\nprx = "none"'})
+    tree = run.stage(alone, root, tmp_path / "work")
+    assert set(tree) == {"mods/probe.lua", "mods/lib/helper.lua"}
+
+
+def test_stage_is_rebuilt_from_scratch(root, tmp_path):
+    work = tmp_path / "work"
+    run.stage(scenario(), root, work)
+    (root / "mods/probe.lua").write_text("changed")
+    assert run.stage(scenario(), root, work)["mods/probe.lua"] == b"changed"
+
+
+def test_a_missing_file_is_a_run_error(root, tmp_path):
+    (root / "mods/probe.lua").unlink()
+    with pytest.raises(run.RunError, match="probe.lua"):
+        run.stage(scenario(), root, tmp_path / "work")
+
+
+def test_cache_key_follows_the_deployed_bytes(root, tmp_path, monkeypatch):
+    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv("MHFU_PPSSPP", sys.executable)
+    launcher = run.Launcher(docker=True)
+    (tmp_path / "stick").mkdir()
+    args = (scenario(), tmp_path / "stick")
+    first = run.cache_key(*args, launcher=launcher, root=root)
+    assert first == run.cache_key(*args, launcher=launcher, root=root)
+    (root / "mods/probe.lua").write_text("changed")
+    assert run.cache_key(*args, launcher=launcher, root=root) != first
+
+
+def test_check_names_what_the_model_cannot(root):
+    assert run.check(scenario(), root) == []
+    bad = scenario(
+        **{
+            "mods/probe.lua": "mods/none.lua",
+            "rank = 1": "rank = 99",
+            "[start]": '[start]\nlanguage = "klingon"',
+        }
+    )
+    found = run.check(bad, root)
+    assert any("start.rank" in problem for problem in found)
+    assert any("start.language" in problem for problem in found)
+    assert any("build.mods" in problem and "none.lua" in problem for problem in found)
+
+
+def test_ports_are_built_by_a_subprocess_and_ride(root, tmp_path, monkeypatch):
+    (root / "ports").mkdir()
+    (root / "ports/zin.toml").write_text(
+        '[port]\nname = "zin"\nhost_species = 75\npac = "zin.bin"\nreplace = [77]\n'
+    )
+    seen = []
+
+    def fake_inject(manifest, top):
+        seen.append(manifest.name)
+        (top / "inject").mkdir(exist_ok=True)
+        (top / "inject/zin.bin").write_bytes(b"pac")
+        (top / "mods/lib/zin_moves.lua").write_text("return {}")
+
+    monkeypatch.setattr(run, "_inject_port", fake_inject)
+    text = SCENARIO.replace("[build]", '[build]\nports = ["ports/zin.toml"]')
+    tree = run.stage(model.loads(text), root, tmp_path / "work")
+    assert seen == ["zin.toml"]
+    assert tree["inject/zin.bin"] == b"pac"
+    rider = tree["mods/zin_rig.lua"].decode()
+    assert "species = 75" in rider and "replace = { 77 }" in rider and "moves = {}" not in rider
+    assert {"mods/cli_bridge.lua", "mods/lib/mhfu_port.lua"} <= set(tree)
+
+
+def test_inject_port_failure_names_the_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 2, "", "no game data"),
+    )
+    with pytest.raises(run.RunError, match="no game data"):
+        run._inject_port(tmp_path / "p.toml", tmp_path)
+
+
+def test_install_of_a_stage_is_idempotent(root, tmp_path):
+    tree = run.stage(scenario(), root, tmp_path / "work")
+    first = stick.install(tmp_path / "psp", tree)
+    target = stick.framework_dir(tmp_path / "psp") / "mods/probe.lua"
+    mtime = target.stat().st_mtime_ns
+    assert stick.install(tmp_path / "psp", tree) == first
+    assert target.stat().st_mtime_ns == mtime
+    assert inject.MODS_SUBDIR.endswith(stick.MODS_DIR)
+
+
+def test_out_dir_refused_in_an_unignored_work_tree(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".gitignore").write_text("kept/\n")
+    with pytest.raises(ValueError, match="does not ignore"):
+        run.ensure_out_dir(repo / "runs/one")
+    assert not (repo / "runs").exists()
+    assert run.ensure_out_dir(repo / "kept/one").is_dir()
+    assert run.ensure_out_dir(tmp_path / "outside/one").is_dir()
