@@ -3,7 +3,7 @@
 """Synthetic stages and a fake running game for tests: no game data, no pytest."""
 
 import struct
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +47,7 @@ from mhfu_map_edit.scene import ExitRecord, MapScene, Sphere, build
 __all__ = [
     "OPS",
     "PAC",
+    "SECTION_EXITS_RAW",
     "SECTION_OTHER_STAGE",
     "SECTION_STAGE",
     "load",
@@ -56,6 +57,8 @@ __all__ = [
     "section_scene",
     "section_stage_bytes",
     "small_stage_bytes",
+    "small_stage_file",
+    "with_terrain",
     "walk",
     "write_extraction",
     "write_obj_assets",
@@ -75,15 +78,10 @@ SECTION_OTHER_STAGE = 98
 SECTION_SURFACES = [0, 0x20]
 """Surface id 1 is a sink surface."""
 SECTION_FOG = [0x40, 0x60, 0x80, 0xFF]
-SECTION_EXITS = [
-    ExitRecord(
-        0,
-        "st098",
-        stage_exit(
-            SECTION_OTHER_STAGE, (1800.0, 0.0, 1800.0), 200.0, 300.0, (10.0, 0.0, 10.0), 0x4000
-        ),
-    )
+SECTION_EXITS_RAW = [
+    stage_exit(SECTION_OTHER_STAGE, (1800.0, 0.0, 1800.0), 200.0, 300.0, (10.0, 0.0, 10.0), 0x4000)
 ]
+SECTION_EXITS = [ExitRecord(0, "st098", SECTION_EXITS_RAW[0])]
 SECTION_SPHERES = [Sphere(24, (600.0, 100.0, 600.0), 150.0)]
 
 # --- the shared pieces of a synthetic stage ---
@@ -300,6 +298,33 @@ def small_stage_bytes(shade: int = 0) -> bytes:
 
 
 # --- the section: a floor grid, two crates, a backdrop, a plane, a floor, two walls ---
+
+
+def small_stage_file(walls: Sequence[Tri] = (), floors: Sequence[Tri] = ()) -> StageFile:
+    """The small stage's meshes over chosen collision: `walls` in chunk 0, `floors` in chunk 1."""
+    return StageFile(
+        1,
+        assemble_stage(
+            terrain=small_terrain(),
+            textures=small_bank(),
+            props=small_props(),
+            fog=[0xAA, 0xCC, 0xFF, 0xFF],
+            walls=list(walls),
+            floors=list(floors),
+            grid_cells=(3, 2),
+        ),
+    )
+
+
+def with_terrain(
+    stage_file: StageFile, change: Callable[[Pmo], None], number: int | None = None
+) -> StageFile:
+    """The stage with `change(terrain PMO)` applied and written back, as a file."""
+    stage = Stage.from_bytes(stage_file.data)
+    pmo = Pmo.from_bytes(stage.terrain)
+    change(pmo)
+    stage.terrain = pmo.to_bytes()
+    return StageFile(number or stage_file.number, stage.to_bytes())
 
 
 def section_block(

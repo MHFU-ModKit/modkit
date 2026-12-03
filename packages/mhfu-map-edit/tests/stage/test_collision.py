@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from mhfu_map_edit import collision
 from mhfu_map_edit.file import StageFile
-from mhp_formats.fu.stage import Collision, TriFlags, cell_map, cells_for_tri
+from mhp_formats.fu.stage import Collision, Tri, TriFlags, cell_map, cells_for_tri
 
 
 def _complete(plan: collision.Plan) -> Collision:
@@ -168,6 +168,243 @@ def test_serialise(stage_file: StageFile, assets: Path):
     data = json.loads(json.dumps(collision.serialise(collision.plan(stage_file, ops, assets))))
     assert data["added"][0]["chunk"] == 1 and data["moved"] == []
     assert [1, 0] in data["cells"]["1"]["0"]
+
+
+def record(flags: int, *corners, normal, plane_d=0.0) -> dict:
+    return {
+        "flags": flags,
+        "v0": corners[0],
+        "v1": corners[1],
+        "v2": corners[2],
+        "normal": normal,
+        "plane_d": plane_d,
+    }
+
+
+def test_serialise_shape(stage_file: StageFile, assets: Path):
+    ops = [
+        {"op": "collision", "add": [[[0, 0, 0], [0, 0, 9], [9, 0, 0]]], "flags": {"material": 3}},
+        {"op": "collision", "chunk": 1, "tri": 2, "verts": [[0, 0, 0], [9, 0, 0], [0, 0, 9]]},
+        {"op": "collision", "chunk": 0, "tri": 1, "delete": True},
+    ]
+    data = collision.serialise(collision.plan(stage_file, ops, assets))
+    upward, down = [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]
+    assert data["added"] == [
+        {"chunk": 1, "record": record(768, [0, 0, 0], [0, 0, 9], [9, 0, 0], normal=upward)}
+    ]
+    assert data["moved"] == [
+        {
+            "chunk": 1,
+            "tri": 2,
+            "record": record(0x10301, [0, 0, 0], [9, 0, 0], [0, 0, 9], normal=down),
+        }
+    ]
+    assert data["deleted"] == [{"chunk": 0, "tri": 1}]
+    assert data["cells"] == {
+        "0": {"4": [[0, 0]], "5": [[0, 0]]},
+        "1": {
+            "0": [[0, 0], [0, 1], [1, 0], [0, 2]],
+            "2": [[0, 1], [0, 3]],
+            "3": [[0, 0], [0, 1]],
+            "4": [[0, 3]],
+            "5": [[0, 3]],
+        },
+    }
+
+
+def test_log_lines(stage_file: StageFile, assets: Path):
+    ops = [
+        {"op": "collision", "solid_box": [100, 0, 100, 300, 200, 300]},
+        {"op": "collision", "add": [[[0, 0, 0], [0, 0, 9], [9, 0, 0]]] * 2},
+        {"op": "collision", "chunk": 1, "tris": [0, 1], "delete": True},
+        {"op": "collision", "chunk": 1, "tri": 2, "flags": {"material": 1}},
+        {"op": "move", "group": None, "box": [9000, 9000, 9000, 9001, 9001, 9001], "by": [0, 7, 0]},
+        {"op": "pack", "group": 0, "obj": "quad.obj", "collision_obj": "slab.obj", "solid": True},
+        {"op": "clear", "group": None, "solid": True, "box": [1100, -1, 200, 1300, 900, 800]},
+    ]
+    plan = collision.plan(stage_file, ops, assets)
+    assert plan.log == [
+        "st001, edit 1: collision box 200 x 200 x 200",
+        "st001, edit 1: collision 0 set, 0 deleted, 12 added",
+        "st001, edit 2: collision 0 set, 0 deleted, 2 added",
+        "st001, edit 3: collision 0 set, 2 deleted, 0 added",
+        "st001, edit 4: collision 1 set, 0 deleted, 0 added",
+        "st001, edit 5: collision move 0 triangles by [0, 7, 0], 0 straddling (left alone)",
+        "st001, edit 6: collision +2 triangles from slab.obj",
+        "st001, edit 7: collision clear 2 triangles unlinked",
+    ]
+
+
+def test_findings(stage_file: StageFile, assets: Path):
+    degenerate = [[0, 0, 0], [1, 0, 0], [2, 0, 0]]
+    ops = [
+        {"op": "move", "group": None, "box": [0] * 6},
+        {"op": "collision", "chunk": 1, "tri": 9},
+        {"op": "collision", "chunk": 3, "tri": 0, "delete": True},
+        {"op": "collision", "add": [degenerate]},
+        {"op": "pack", "group": 0, "obj": "missing.obj", "solid": True},
+    ]
+    found = collision.plan(stage_file, ops, assets).findings
+    assert [(item.level, item.code, item.where, item.target) for item in found] == [
+        ("error", "refused", "st001, edit 1", (1, 0)),
+        ("error", "no-triangle", "st001, edit 2", (1, 1)),
+        ("error", "no-triangle", "st001, edit 3", (1, 2)),
+        ("warning", "degenerate", "st001, edit 4", (1, 3)),
+        ("error", "refused", "st001, edit 5", (1, 4)),
+    ]
+    assert found[0].message == "move: move needs `by`"
+    assert found[1].message == "chunk 1 has no triangle 9"
+    assert found[2].message == "chunk 3 has no triangle 0"
+    assert found[3].message.startswith("degenerate triangle:")
+    assert found[4].message.startswith("pack: ") and "missing.obj" in found[4].message
+
+
+def test_long_cell_list(stage_file: StageFile, assets: Path):
+    corner = [[1, 0, 1], [1, 0, 5], [5, 0, 1]]
+    room = 124 - len(stage_file.chunks[1].cells[0])
+    plan = collision.plan(stage_file, [{"op": "collision", "add": [corner] * room}], assets)
+    assert plan.findings == []
+    plan = collision.plan(stage_file, [{"op": "collision", "add": [corner] * (room + 1)}], assets)
+    (finding,) = plan.findings
+    assert (finding.level, finding.code) == ("warning", "long-cell-list")
+    assert finding.message == "1 cell lists pass the retail 124 entries: [(1, 0, 125)]"
+
+
+def test_added_tris_pick_chunk(stage_file: StageFile, assets: Path):
+    tilted = Tri.from_verts((0, 0, 0), (0, 0, 10), (10, -17.320508, 0))
+    assert abs(tilted.normal[1]) == 0.5  # not steeper than 0.5: a wall
+    flat, wall = [[0, 0, 0], [0, 0, 9], [9, 0, 0]], [[0, 0, 0], [0, 9, 0], [9, 0, 0]]
+
+    def chunks(**operation) -> list[int]:
+        ops = [{"op": "collision", "add": [flat, wall, tilted_corners], **operation}]
+        return [chunk for chunk, _ in collision.plan(stage_file, ops, assets).added]
+
+    tilted_corners = [tilted.first_vertex, tilted.second_vertex, tilted.third_vertex]
+    assert chunks() == [1, 0, 0]
+    assert chunks(chunk=1) == [1, 1, 1] and chunks(chunk=0) == [0, 0, 0]
+    assert chunks(chunk=2) == [0, 0, 0] and chunks(chunk=7) == [0, 0, 0]
+
+
+def test_tri_defaults_to_floor(stage_file: StageFile, assets: Path):
+    ops = [{"op": "collision", "tri": 1, "flags": {"material": 5}}]
+    plan = collision.plan(stage_file, ops, assets)
+    assert [(chunk, number) for chunk, number, _ in plan.moved] == [(1, 1)]
+    assert plan.moved[0][2].flags.material == 5
+    assert plan.moved[0][2].flags.surface_id == stage_file.chunks[1].tris[1].flags.surface_id
+
+
+def test_volume_chunks(stage_file: StageFile, assets: Path):
+    box = [-1, -1, -1, 1501, 901, 1001]
+
+    def moved(**selection) -> list[tuple[int, int]]:
+        operation = {"op": "move", "group": None, "box": box, "by": [0, 1, 0], **selection}
+        plan = collision.plan(stage_file, [operation], assets)
+        return sorted((chunk, number) for chunk, number, _ in plan.moved)
+
+    both = [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (1, 3)]
+    assert moved() == both
+    assert moved(chunks=[1]) == [(1, 0), (1, 1), (1, 2), (1, 3)]
+    assert moved(collision={"chunks": [0]}) == [(0, 0), (0, 1)]
+    assert moved(chunks=[0], collision={"chunks": [1]}) == [(1, 0), (1, 1), (1, 2), (1, 3)]
+    assert moved(collision={"box": [1100, -1, 0, 1300, 901, 1000]}, box=box) == [(0, 0), (0, 1)]
+
+
+def test_straddling_counts_every_chunk(stage_file: StageFile, assets: Path):
+    operation = {"op": "move", "group": None, "box": [700, -1, -1, 1300, 1, 1001], "by": [0, 1, 0]}
+    plan = collision.plan(stage_file, [operation], assets)
+    assert plan.log[0].endswith("move 0 triangles by [0, 1, 0], 6 straddling (left alone)")
+
+
+def inside(kind, volume, *points) -> list[int]:
+    corners = np.array([points], np.float64)  # one triangle
+    return collision._corners_inside(corners, kind, volume).tolist()
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_sphere_edge(axis: int, sign: int):
+    centre = np.array([1.0, 2.0, 3.0])
+    volume = [*centre, 5.0]
+
+    def at(distance: float):
+        point = centre.copy()
+        point[axis] += sign * distance
+        return point
+
+    assert inside("sphere", volume, at(5.0), at(4.9), at(5.1)) == [2]
+    assert inside("sphere", volume, centre, at(3.0), at(6.0)) == [2]
+
+
+def test_sphere_needs_all_axes():
+    assert inside("sphere", [0, 0, 0, 5], (3, 4, 0), (0, 3, 4), (3, 0, 4)) == [3]
+    assert inside("sphere", [0, 0, 0, 5], (3, 4, 1), (4, 4, 3), (2, 2, 2)) == [1]
+
+
+@pytest.mark.parametrize("bound", range(6))
+def test_box_edge(bound: int):
+    box = [0, 1, 2, 10, 11, 12]
+    inner, other = np.array([5.0, 6.0, 7.0]), np.array([5.0, 6.0, 7.0])
+    axis = bound % 3
+    on_edge, past = inner.copy(), other.copy()
+    on_edge[axis] = box[bound]
+    past[axis] = box[bound] + (-1 if bound < 3 else 1)
+    assert inside("box", box, inner, on_edge, past) == [2]
+
+
+def test_transform_moves_enclosed(stage_file: StageFile, assets: Path):
+    near = [[10, 0, 0], [20, 0, 0], [10, 0, 1]]
+    ops = [
+        {"op": "collision", "add": [near], "chunk": 0},
+        {"op": "transform", "group": 0, "box": [-1, -1, -1, 501, 1, 1], "by": [0, 30, 0]},
+    ]
+    plan = collision.plan(stage_file, ops, assets)
+    moved = plan.added[0][1]
+    assert [moved.first_vertex, moved.second_vertex, moved.third_vertex] == [
+        (10.0, 30.0, 0.0),
+        (20.0, 30.0, 0.0),
+        (10.0, 30.0, 1.0),
+    ]
+    assert (
+        plan.log[-1] == "st001, edit 2: collision transform 1 triangles, 2 straddling (left alone)"
+    )
+
+
+@pytest.mark.parametrize(("margin", "moves"), [(None, 0), (2.0, 0), (3.5, 1), (4.0, 1)])
+def test_transform_margin(stage_file: StageFile, assets: Path, margin, moves: int):
+    far = [[10, 0, 3], [20, 0, 3], [10, 0, 3.5]]  # just past the default margin of 2
+    transform = {"op": "transform", "group": 0, "box": [-1, -1, -1, 501, 1, 1], "by": [0, 30, 0]}
+    if margin is not None:
+        transform["margin"] = margin
+    ops = [{"op": "collision", "add": [far], "chunk": 0}, transform]
+    plan = collision.plan(stage_file, ops, assets)
+    assert plan.log[-1].startswith(f"st001, edit 2: collision transform {moves} triangles")
+    assert (plan.added[0][1].first_vertex[1] == 30.0) == bool(moves)
+
+
+def test_transform_rotates_pivot(stage_file: StageFile, assets: Path):
+    near = [[10, 0, 0], [20, 0, 0], [10, 0, 1]]
+    transform = {
+        "op": "transform",
+        "group": 0,
+        "box": [-1, -1, -1, 501, 1, 101],
+        "pivot": [0, 0, 0],
+        "rotate": [0, 90, 0],
+        "solid": True,
+    }
+    plan = collision.plan(
+        stage_file, [{"op": "collision", "add": [near], "chunk": 0}, transform], assets
+    )
+    turned = plan.added[0][1]
+    assert np.allclose(turned.first_vertex, (0, 0, -10), atol=1e-4)
+    assert np.allclose(turned.second_vertex, (0, 0, -20), atol=1e-4)
+    corners = [
+        vertex
+        for _, tri in plan.added[1:]
+        for vertex in (tri.first_vertex, tri.second_vertex, tri.third_vertex)
+    ]
+    assert len(plan.added) == 1 + 4  # the box is flat: only its top and bottom have area
+    assert np.min(corners, axis=0).tolist() == [0.0, 0.0, -500.0]
+    assert np.max(corners, axis=0).tolist() == pytest.approx([100.0, 0.0, 0.0], abs=0.1)
 
 
 def test_no_collision(bare: StageFile, assets: Path):

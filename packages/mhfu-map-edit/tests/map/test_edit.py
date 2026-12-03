@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 from mhfu.files import Extracted
-from mhfu_map_edit import mesh, shapes
+from mhfu_map_edit import mesh, shapes, testing
 from mhfu_map_edit.edit import (
     FACE,
     GROUP,
@@ -25,8 +26,10 @@ from mhfu_map_edit.edit import (
     triangle_name,
 )
 from mhfu_map_edit.pick import in_rect, pick, pick_collision, ray_faces
-from mhfu_map_edit.scene import CLIMB, MapScene, open_stage
+from mhfu_map_edit.scene import CLIMB, MapScene, build, open_stage
+from mhp_formats.fu.stage import Tri
 from mhp_formats.pmo import Pmo
+from PIL import Image
 
 QUANTUM = 30000.0 / 32768.0
 """One step of the synthetic stage's positions."""
@@ -391,7 +394,12 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize(("operation", "said"), CASES, ids=[said for _, said in CASES])
+# ASCII ids: pytest escapes a non-ASCII id again on every run after the first in one process
+# (mutmut's workers), so the nodeids it recorded would not be found
+IDS = [said.encode("ascii", "replace").decode() for _, said in CASES]
+
+
+@pytest.mark.parametrize(("operation", "said"), CASES, ids=IDS)
 def test_describe_op(operation, said):
     assert describe_op(operation) == said
 
@@ -405,3 +413,632 @@ def test_count_and_triangle_name():
     assert (count(1, "x"), count(0, "x"), count(2, "x")) == ("1 x", "0 xs", "2 xs")
     assert triangle_name(0, 3) == "wall triangle 3" and triangle_name(1, 3) == "floor triangle 3"
     assert triangle_name(5, 3) == "chunk 5 triangle 3"
+
+
+def test_transform_op_record():
+    matrix = compose(pivot=(1.23456, 2, 3), by=(4.56789, 5, 6), rotate=(10.123456, 20, 30))
+    operation = transform_op((2, 7), np.array([4, 5]), matrix, (1.23456, 2, 3), FACE, [3, 9])
+    decomposed = decompose(matrix, (1.23456, 2, 3))
+    assert operation == {
+        "op": "transform",
+        "sub": 2,
+        "group": 7,
+        "vertices": [4, 5],
+        "pivot": [1.235, 2.0, 3.0],
+        "by": [round(value, 3) for value in decomposed["by"]],
+        "rotate": [round(value, 4) for value in decomposed["rotate"]],
+        "scale": [1.0, 1.0, 1.0],
+        "matrix": [[round(float(value), 8) for value in row] for row in matrix],
+        "selection": {"kind": "face", "parts": [3, 9]},
+    }
+    assert operation["by"] == [4.568, 5.0, 6.0] and operation["rotate"] == [10.1235, 20.0, 30.0]
+    assert len({len(str(value)) for value in operation["matrix"][0]}) > 1
+    assert transform_op((0, 1), [0], matrix, (0, 0, 0))["selection"] == {
+        "kind": "object",
+        "parts": [],
+    }
+
+
+def test_decompose_edge_cases():
+    flat = decompose(compose(rotate=(0, 90, 0)), (0, 0, 0))
+    assert flat["rotate"] == pytest.approx((0, 90, 0)) and flat["scale"] == pytest.approx((1, 1, 1))
+    mirrored = decompose(compose(scale=(-2, 1, 1)), (0, 0, 0))
+    assert mirrored["scale"] == pytest.approx((-2, 1, 1)) and mirrored["rotate"] == pytest.approx(
+        (0, 0, 0)
+    )
+    zero = decompose(np.diag([0.0, 1.0, 1.0, 1.0]), (0, 0, 0))
+    assert zero["scale"] == (0.0, 1.0, 1.0)
+    shifted = decompose(compose(pivot=(5, 0, 0), by=(1, 2, 3), scale=(2, 2, 2)), (5, 0, 0))
+    assert shifted["by"] == pytest.approx((1, 2, 3))
+    assert compose(by=(1, 2, 3))[:3, 3].tolist() == [1, 2, 3]
+    assert compose(scale=(2, 3, 4)).diagonal().tolist() == [2, 3, 4, 1]
+    points = apply(compose(by=(1, 2, 3)), [[0, 0, 0], [1, 1, 1]])
+    assert points.dtype == np.float32 and points.tolist() == [[1, 2, 3], [2, 3, 4]]
+
+
+def test_selection_kinds_and_ids(scene: MapScene):
+    group = Selection.group(scene, (0, 1))
+    assert (group.kind, group.vertices[(0, 1)].dtype, group.parts) == (
+        GROUP,
+        np.int64,
+        {(0, 1): [0]},
+    )
+    assert group.vertices[(0, 1)].tolist() == list(range(98))
+    crate = Selection.object(scene, (0, 1), 1)
+    assert crate.kind == OBJECT and crate.vertices[(0, 1)].dtype == np.int64
+    assert crate.parts == {(0, 1): [1]} and crate.vertices[(0, 1)].tolist() == list(range(49, 98))
+    face = Selection.face(scene, (0, 1), 0)
+    assert face.kind == FACE and face.parts == {(0, 1): [0]} and face.vertex_count == 3
+    assert face.vertices[(0, 1)].tolist() == sorted(scene.group(0, 1).triangles[0].tolist())
+    assert Selection().kind == OBJECT and Selection().vertices == {} and Selection().parts == {}
+    assert Selection.from_pick(scene, GROUP, (0, 1), 5).kind == GROUP
+    assert Selection.from_pick(scene, FACE, (0, 1), 5).parts == {(0, 1): [5]}
+    assert Selection.from_pick(scene, OBJECT, (0, 1), 5).parts == {(0, 1): [0]}
+    assert Selection.from_pick(scene, "anything", (0, 1), 100).parts == {(0, 1): [1]}
+
+
+def test_selection_add_keeps_both(scene: MapScene):
+    first, second = Selection.object(scene, (0, 1), 0), Selection.object(scene, (0, 1), 1)
+    merged = first.add(second).add(first)
+    assert merged.parts == {(0, 1): [0, 1]} and merged.vertices[(0, 1)].tolist() == list(range(98))
+    assert first.parts == {(0, 1): [0]} and first.vertex_count == 49  # the operands stay whole
+    other_group = first.add(Selection.object(scene, (0, 0), 0))
+    assert set(other_group.vertices) == {(0, 1), (0, 0)} and other_group.vertex_count == 49 + 81
+    assert Selection().add(first).same(first) and other_group.kind == OBJECT
+    assert not first.same(second) and not first.same(other_group)
+    assert first.same(Selection.object(scene, (0, 1), 0)) and not Selection().same(first)
+    assert first.add(second).describe() == "2 objects in group 1"
+    assert other_group.describe() == "2 objects in 2 groups"
+
+
+def test_selection_toggle_and_remove(scene: MapScene):
+    first, second = Selection.object(scene, (0, 1), 0), Selection.object(scene, (0, 1), 1)
+    both = first.add(second)
+    assert both.toggle(scene, first).parts == {(0, 1): [1]}
+    assert first.toggle(scene, second).parts == {(0, 1): [0, 1]}
+    assert both.remove(scene, (0, 1), 7) is not both and both.remove(scene, (0, 1), 7).same(both)
+    assert both.remove(scene, (0, 5), 0).same(both) and both.parts == {(0, 1): [0, 1]}
+    group = Selection.group(scene, (0, 1))
+    assert group.remove(scene, (0, 1), 0).empty and group.vertex_count == 98
+    kept = Selection.face(scene, (0, 0), 0).add(Selection.face(scene, (0, 0), 1))
+    shared = set(scene.group(0, 0).triangles[0]) & set(scene.group(0, 0).triangles[1])
+    assert shared
+    only_first = kept.remove(scene, (0, 0), 1)
+    assert only_first.vertices[(0, 0)].tolist() == sorted(scene.group(0, 0).triangles[0].tolist())
+    assert only_first.parts == {(0, 0): [0]}
+    first_face = Selection.face(scene, (0, 0), 0)
+    shared_vertices = kept.remove(scene, (0, 0), 0).vertices[(0, 0)].tolist()
+    assert shared_vertices == sorted(scene.group(0, 0).triangles[1].tolist())
+    assert set(kept.vertices[(0, 0)].tolist()) >= shared and first_face.kind == FACE
+
+
+def test_selection_measures(scene: MapScene):
+    crate = Selection.object(scene, (0, 1), 1)
+    group = scene.group(0, 1)
+    assert crate.faces(scene)[(0, 1)].tolist() == group.component_faces(1).tolist()
+    assert crate.face_count(scene) == 72 and crate.straddling(scene) == 0
+    face = Selection.face(scene, (0, 1), 0)
+    assert face.face_count(scene) >= 1 and face.straddling(scene) > 0
+    assert crate.positions(scene).shape == (49, 3) and crate.positions(scene).dtype == np.float32
+    assert Selection().positions(scene).shape == (0, 3)
+    low, high = crate.bounds(scene)
+    assert low.tolist() == group.positions[49:].min(0).tolist()
+    assert high.tolist() == group.positions[49:].max(0).tolist()
+    assert crate.centroid(scene).dtype == np.float64
+    assert crate.centroid(scene).tolist() == ((low.astype(np.float64) + high) / 2).tolist()
+    empty_low, empty_high = Selection().bounds(scene)
+    assert empty_low.tolist() == empty_high.tolist() == [0, 0, 0] and empty_low.dtype == np.float32
+    assert Selection().centroid(scene).tolist() == [0, 0, 0] and Selection().empty
+
+
+def test_selection_refresh(scene: MapScene):
+    crate = Selection.object(scene, (0, 1), 1)
+    again = crate.refresh(scene)
+    assert again.kind == OBJECT and again.vertices[(0, 1)].tolist() == list(range(49, 98))
+    assert again.parts == {(0, 1): [1]}
+    stale = Selection(OBJECT, {(0, 1): np.array([3, 500, 60]), (7, 7): np.array([1])}, {})
+    fresh = stale.refresh(scene)
+    assert fresh.vertices[(0, 1)].tolist() == [3, 60] and (7, 7) not in fresh.vertices
+    assert fresh.parts == {(0, 1): [0, 1]}
+    lonely = scene.group(0, 1)
+    lonely.triangles = lonely.triangles[lonely.triangles.max(1) < 49]
+    lonely.components = lonely.components.copy()
+    assert Selection(OBJECT, {(0, 1): np.array([60])}).refresh(scene).empty
+    face = Selection.face(scene, (0, 0), 0)
+    refreshed = face.refresh(scene)
+    assert refreshed.kind == FACE and refreshed.parts[(0, 0)] == [0]
+    assert refreshed.vertices[(0, 0)].tolist() == face.vertices[(0, 0)].tolist()
+    whole = Selection(GROUP, {(0, 0): np.array([1]), (3, 3): np.array([1])}).refresh(scene)
+    assert whole.vertices[(0, 0)].tolist() == list(range(81)) and whole.parts == {(0, 0): [0]}
+    assert (3, 3) not in whole.vertices and whole.vertices[(0, 0)].dtype == np.int64
+
+
+def test_selection_words(scene: MapScene):
+    one = Selection.object(scene, (0, 1), 0)
+    assert one.describe() == "1 object in group 1" and Selection().describe() == "nothing selected"
+    props = Selection(OBJECT, {(2, 0): np.array([0])}, {(2, 0): [0]})
+    assert props.describe() == "1 object in group 0 (second model)"
+    faces = Selection.face(scene, (0, 1), 0).add(Selection.face(scene, (0, 1), 1))
+    assert faces.describe() == "2 triangles in group 1"
+    assert Selection.face(scene, (0, 1), 0).describe() == "1 triangle in group 1"
+    assert Selection.group(scene, (0, 0)).add(Selection.group(scene, (0, 1))).describe() == (
+        "2 groups"
+    )
+    assert Selection(GROUP, {(0, 0): np.array([0])}, {(0, 0): [0]}).describe() == "group 0"
+    assert count(1, "x") == "1 x" and triangle_name(7, 2) == "chunk 7 triangle 2"
+
+
+def test_session_starts_clean(scene: MapScene):
+    sess = EditSession(scene)
+    assert (sess.ops, sess.dirty, sess.rebuilt, sess.findings, sess.log) == (
+        [],
+        set(),
+        set(),
+        [],
+        [],
+    )
+    assert not (sess.textures_changed or sess.collision_changed or sess.collision_preview)
+    assert sess.revision == 0 and sess.step_count == 0 and not sess.previewing
+    assert (
+        not sess.can_undo() and not sess.can_redo() and sess.undo() is None and sess.redo() is None
+    )
+    assert sess.base_dir is None and sess.commit(np.eye(4)) == [] and sess.warnings() == []
+    ops = [{"op": "transform", "sub": 0, "group": 1, "vertices": [0], "by": [0, 50, 0]}]
+    replayed = EditSession(scene, ops)
+    assert replayed.revision == 1 and replayed.rebuilt == {0} and not replayed.can_undo()
+    assert replayed.dirty == {(0, 0), (0, 1), (0, 2), (0, 3)}
+
+
+def test_preview_cancel_and_dirty(scene: MapScene):
+    sess = EditSession(scene)
+    sel = Selection.object(scene, (0, 1), 0).add(Selection.object(scene, (0, 0), 0))
+    before = {key: scene.group(*key).positions[ids].copy() for key, ids in sel.vertices.items()}
+    sess.begin(sel)
+    assert sess.previewing and not sess.dirty
+    sess.preview(compose(by=(0, 10, 0)))
+    assert sess.dirty == {(0, 0), (0, 1)}
+    for key, ids in sel.vertices.items():
+        assert np.allclose(scene.group(*key).positions[ids], before[key] + (0, 10, 0))
+    sess.dirty.clear()
+    sess.cancel()
+    assert sess.dirty == {(0, 0), (0, 1)} and not sess.previewing
+    for key, ids in sel.vertices.items():
+        assert np.array_equal(scene.group(*key).positions[ids], before[key])
+    sess.preview(compose(by=(0, 10, 0)))
+    assert sess.dirty == {(0, 0), (0, 1)} and not sess.collision_preview
+
+
+def test_commit_pivot_and_records(scene: MapScene):
+    sess = EditSession(scene)
+    sel = Selection.object(scene, (0, 1), 1)
+    sess.begin(sel)
+    sess.preview(compose(pivot=(5, 5, 5), rotate=(0, 90, 0)))
+    (operation,) = sess.commit(compose(pivot=(5, 5, 5), rotate=(0, 90, 0)), pivot=(5, 5, 5))
+    assert operation["pivot"] == [5.0, 5.0, 5.0] and operation["selection"] == {
+        "kind": "object",
+        "parts": [1],
+    }
+    assert operation["vertices"] == list(range(49, 98)) and operation["sub"] == 0
+    assert operation["rotate"][1] == pytest.approx(90) and sess.revision == 1
+    assert sess.step_count == 1 and sess.ops == [operation]
+    refreshed = sel.refresh(scene)
+    centroid = [round(float(value), 3) for value in refreshed.centroid(scene)]
+    sess.begin(refreshed)
+    (operation,) = sess.commit(compose(by=(1, 0, 0)))
+    assert operation["pivot"] == centroid
+    sess.begin(sel.refresh(scene).add(Selection.object(scene, (0, 0), 0)))
+    assert [item["group"] for item in sess.commit(compose(by=(1, 0, 0)))] == [1, 0]
+    assert sess.step_count == 3
+
+
+def test_push_refusals_and_redo_reset(scene: MapScene, tmp_path: Path):
+    sess = EditSession(scene, base_dir=tmp_path)
+    with pytest.raises(EditError, match="`warp` is not an op"):
+        sess.push([{"op": "warp"}])
+    move = {"op": "transform", "sub": 0, "group": 1, "vertices": [0], "by": [0, 5, 0]}
+    (first,) = sess.push([move])
+    assert first == move and first is not move
+    sess.undo()
+    assert sess.can_redo()
+    sess.push([move, {**move, "vertices": [1]}])
+    assert not sess.can_redo() and sess.step_count == 1 and len(sess.ops) == 2
+    assert sess.undo() == sess.redo() and len(sess.ops) == 2 and sess.step_count == 1
+    bad = {"op": "transform", "sub": 0, "group": 9, "vertices": [0], "by": [1, 0, 0]}
+    revision = sess.revision
+    with pytest.raises(EditError, match="group 9"):
+        sess.push([bad])
+    assert len(sess.ops) == 2 and sess.step_count == 1 and sess.revision == revision + 2
+    assert sess.warnings() == [] or all(": " in line for line in sess.warnings())
+
+
+def test_partial_packs_stay(scene: MapScene, tmp_path: Path):
+    sess = EditSession(scene, base_dir=tmp_path)
+    (tmp_path / "tri.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n")
+    sess.push([{"op": "sculpt", "group": 0, "obj": "tri.obj", "first": 99}])
+    assert [finding.code for finding in sess.findings] == ["did-not-fit"] and sess.ops
+    assert sess.warnings()[0].startswith("st139, edit 1: ")
+
+
+def test_add_mesh_records_the_op(scene: MapScene, tmp_path: Path):
+    sess = EditSession(scene, base_dir=tmp_path)
+    sel = Selection.object(scene, (0, 1), 1)
+    name = shapes.next_asset_name(tmp_path, "box")
+    centroid = sel.centroid(scene)
+    shapes.write_obj(tmp_path / name, *shapes.box(size=(150, 150, 150), position=tuple(centroid)))
+    with pytest.raises(EditError, match="group 1 has no free primitive: select an object in it"):
+        sess.add_mesh((0, 1), name, 12)
+    with pytest.raises(EditError) as refused:
+        sess.add_mesh((0, 1), "assets/big.obj", 80, sacrifice=sel)
+    assert str(refused.value) == (
+        "big.obj needs 80 triangles; group 1 can draw 72 in those primitives: select more "
+        "objects to replace, or a simpler shape"
+    )
+    assert not sess.ops
+    new = sess.add_mesh((0, 1), name, 12, sacrifice=sel, uv="obj", colour=[1, 2, 3], solid="box")
+    assert sess.ops == [
+        {
+            "op": "pack",
+            "sub": 0,
+            "group": 1,
+            "obj": name,
+            "prims": [6, 7, 8, 9, 10, 11],
+            "uv": "obj",
+            "collapse": True,
+            "reindex": True,
+            "colour": [1, 2, 3],
+            "solid": "box",
+        }
+    ]
+    assert new.kind == OBJECT and new.vertices[(0, 1)].dtype == np.int64
+    assert new.parts == {(0, 1): [1]} and new.describe() == "1 object in group 1"
+    sess.undo()
+    plain = sess.add_mesh((0, 1), name, 12, sacrifice=sel)
+    assert sess.ops[0] == {
+        "op": "pack",
+        "sub": 0,
+        "group": 1,
+        "obj": name,
+        "prims": [6, 7, 8, 9, 10, 11],
+        "uv": "planar",
+        "collapse": True,
+        "reindex": True,
+    }
+    assert plain.vertex_count == 24
+    assert sess.capacity((0, 1), sel) == 72 and sess.candidate_prims((0, 1)).tolist() == []
+    assert sess.candidate_prims((0, 1), sel).tolist() == [6, 7, 8, 9, 10, 11]
+    assert sess.candidate_prims((0, 1), Selection.object(scene, (0, 0), 0)).tolist() == []
+
+
+def test_remove_records_the_op(scene: MapScene):
+    sess = EditSession(scene)
+    crate = Selection.object(scene, (0, 1), 1)
+    (operation,) = sess.remove(crate, solid=True)
+    low, high = scene.group(0, 1).positions[49:98].min(0), scene.group(0, 1).positions[49:98].max(0)
+    assert operation["prims"] == [6, 7, 8, 9, 10, 11] and operation["solid"] is True
+    assert operation["op"] == "clear" and (operation["sub"], operation["group"]) == (0, 1)
+    assert len(operation["box"]) == 6 and operation["box"][0] <= low[0] - 0.9
+    assert operation["box"][3] >= high[0] + 0.9
+    sess.undo()
+    (plain,) = sess.remove(crate)
+    assert plain == {"op": "clear", "sub": 0, "group": 1, "prims": [6, 7, 8, 9, 10, 11]}
+    sess.undo()
+    mixed = Selection.face(scene, (0, 0), 0).add(crate)
+    assert [item["group"] for item in sess.remove(mixed)] == [1]
+    with pytest.raises(EditError, match="holds no whole primitive to clear"):
+        EditSession(scene).remove(Selection())
+
+
+def test_material_ops(scene: MapScene):
+    sess = EditSession(scene)
+    (operation,) = sess.set_material((0, 1), texture=0, rgba=(1, 2, 3, 4), ambient=(5, 6))
+    assert operation == {
+        "op": "material",
+        "sub": 0,
+        "group": 1,
+        "mat": 1,
+        "texture": 0,
+        "rgba": [1, 2, 3, 4],
+        "ambient": [5, 6, 0, 0],
+    }
+    assert sess.set_material((0, 0), rgba=[9, 9, 9, 9])[0]["rgba"] == [9, 9, 9, 9]
+    assert "texture" not in sess.ops[-1] and "ambient" not in sess.ops[-1]
+    scene.group(0, 1).material = None
+    with pytest.raises(EditError, match="group 1's material record cannot be resolved"):
+        sess.set_material((0, 1), texture=0)
+    with pytest.raises(EditError, match="^nothing to change$"):
+        sess.set_material((0, 0))
+    assert sess.material_sharers((0, 1)) == [] or (0, 1) not in sess.material_sharers((0, 1))
+
+
+def test_texture_ops(scene: MapScene, tmp_path: Path):
+    sess = EditSession(scene, base_dir=tmp_path)
+    Image.new("RGBA", (16, 16), (9, 9, 9, 255)).save(tmp_path / "wall.png")
+    assert sess.import_texture(0, png="wall.png", keep_palette=True) == [
+        {"op": "texture", "slot": 0, "png": "wall.png", "keep_palette": True}
+    ]
+    assert sess.import_texture(1, from_=(98, 0)) == [
+        {"op": "texture", "slot": 1, "from": {"stage": 98, "slot": 0}}
+    ]
+    assert sess.import_texture(1, rgb=(1, 2, 3)) == [{"op": "texture", "slot": 1, "rgb": [1, 2, 3]}]
+    assert sess.import_texture(0, rgb=(1, 2, 3), keep_palette=False)[0] == {
+        "op": "texture",
+        "slot": 0,
+        "rgb": [1, 2, 3],
+    }
+    with pytest.raises(EditError, match="^a texture op needs a png, a source slot or a colour$"):
+        sess.import_texture(0)
+    with pytest.raises(EditError, match="^no document folder to hold the image: save the document"):
+        EditSession(scene).import_texture(0, png="wall.png")
+    assert sess.textures_changed and sess.step_count == 4
+
+
+def test_collision_op_records(scene: MapScene):
+    sess = EditSession(scene)
+    wall = [[100.123, 0, 1000], [100, 500.456, 1000], [600, 500, 1000.789]]
+    assert sess.collision_add([wall], flags={"material": 10}, chunk=0) == [
+        {
+            "op": "collision",
+            "group": None,
+            "chunk": 0,
+            "add": [[[100.12, 0.0, 1000.0], [100.0, 500.46, 1000.0], [600.0, 500.0, 1000.79]]],
+            "flags": {"material": 10},
+        }
+    ]
+    assert sess.collision_add([wall])[0]["chunk"] is None
+    assert "flags" not in sess.ops[-1]
+    assert sess.collision_box((100.04, 0, 100), (300, 200.06, 300)) == [
+        {
+            "op": "collision",
+            "group": None,
+            "chunk": None,
+            "solid_box": [100.0, 0.0, 100.0, 300.0, 200.1, 300.0],
+        }
+    ]
+    assert sess.collision_box((0, 0, 0), (9, 9, 9), flags={"surface": 2}, chunk=1, inflate=3)[
+        0
+    ] == {
+        "op": "collision",
+        "group": None,
+        "chunk": 1,
+        "solid_box": [0.0, 0.0, 0.0, 9.0, 9.0, 9.0],
+        "flags": {"surface": 2},
+        "inflate": 3.0,
+    }
+    assert "inflate" not in sess.collision_box((0, 0, 0), (9, 9, 9), inflate=0)[0]
+    assert sess.collision_set(1, [2], flags={"material": 4}) == [
+        {"op": "collision", "group": None, "chunk": 1, "tri": 2, "flags": {"material": 4}}
+    ]
+    assert sess.collision_set(1, [2, 3], flags={"surface": 1})[0]["tris"] == [2, 3]
+    only_verts = sess.collision_set(1, [0], verts=[[0, 1.234, 2], [3, 4, 5.678], [6, 7, 8]])
+    assert only_verts[0]["verts"] == [[0.0, 1.23, 2.0], [3.0, 4.0, 5.68], [6.0, 7.0, 8.0]]
+    assert "flags" not in only_verts[0] and "tri" in only_verts[0] and "tris" not in only_verts[0]
+    with pytest.raises(EditError, match="^no collision triangle selected$"):
+        sess.collision_set(1, [], flags={"material": 1})
+    with pytest.raises(EditError, match="^vertices can be set on one triangle at a time$"):
+        sess.collision_set(1, [1, 2], verts=wall)
+    with pytest.raises(EditError, match="^nothing to change$"):
+        sess.collision_set(1, [1])
+    with pytest.raises(EditError, match="^no triangles to add$"):
+        sess.collision_add([])
+    with pytest.raises(EditError, match="^no collision triangle selected$"):
+        sess.collision_delete([])
+    assert sess.collision_delete([(1, 3), (0, 1), (1, 1)]) == [
+        {"op": "collision", "group": None, "chunk": 0, "tris": [1], "delete": True},
+        {"op": "collision", "group": None, "chunk": 1, "tris": [3, 1], "delete": True},
+    ]
+
+
+def test_climbable_ops(scene: MapScene):
+    sess = EditSession(scene)
+    assert sess.set_climbable([(0, 1)]) == [
+        {"op": "collision", "group": None, "chunk": 0, "tri": 1, "flags": {"material": 10}}
+    ]
+    assert sess.set_climbable([(0, 0), (0, 1)], material=9)[0] == {
+        "op": "collision",
+        "group": None,
+        "chunk": 0,
+        "tris": [0, 1],
+        "flags": {"material": 9},
+    }
+    off = sess.set_climbable([(0, 0), (1, 2)], enabled=False)
+    assert [(item["chunk"], item["flags"]) for item in off] == [
+        (0, {"material": 0}),
+        (1, {"material": 0}),
+    ]
+    assert "tris" not in off[0] and off[1]["tri"] == 2
+    with pytest.raises(EditError, match="^no collision triangle selected$"):
+        sess.set_climbable([])
+
+
+def test_climb_warnings_say_why(scene: MapScene):
+    sess = EditSession(scene)
+    assert sess.climb_warnings([(0, 0)]) == []
+    assert sess.climb_warnings([]) == []
+    assert sess.climb_warnings([(1, 0)]) == [
+        "floor triangle 0 is too flat to climb",
+        "floor triangle 0 is only 0 units tall: too short to climb",
+    ]
+    wall = scene.chunk(0)
+    wall.verts[1][:, 1] = [0, 99, 50]
+    assert sess.climb_warnings([(0, 1)]) == [
+        "wall triangle 1 is only 99 units tall: too short to climb",
+    ]
+    wall.verts[1][:, 1] = [0, 100, 50]
+    assert sess.climb_warnings([(0, 1)]) == []
+    assert sess.climb_warnings([(0, 0), (0, 1)]) == ["the selected triangles mix materials [0, 10]"]
+    assert sess.climb_warnings([(0, 1), (0, 1)]) == []
+
+
+def test_collision_commit_records(scene: MapScene):
+    sess = EditSession(scene)
+    sess.begin_collision(CollisionSelection([(0, 1)]))
+    sess.preview(compose(by=(0, 0.004, 0)))
+    ops = sess.commit(compose(by=(0, 0.004, 0)))
+    assert not sess.collision_preview or sess.collision_changed
+    (operation,) = ops
+    assert operation["op"] == "collision" and operation["group"] is None
+    assert (operation["chunk"], operation["tri"]) == (0, 1)
+    assert operation["verts"][0][1] == 0.0 and len(operation["verts"]) == 3
+    assert all(
+        len(str(value).split(".")[-1]) <= 2 for corner in operation["verts"] for value in corner
+    )
+    assert sess.collision_changed and not sess.previewing
+    sess.begin_collision(CollisionSelection([(0, 1)]))
+    assert sess.commit(np.eye(4)) == [] and sess.collision_changed
+    sess.begin_collision(CollisionSelection([(0, 0), (0, 1)]))
+    assert [item["tri"] for item in sess.commit(compose(by=(5, 0, 0)))] == [0, 1]
+
+
+def test_range_check_counts(scene: MapScene):
+    sess = EditSession(scene)
+    limit = 30000.0 * 1.0001
+    group = scene.group(0, 0)
+    group.positions[0] = (limit - 0.5, 0, 0)
+    group.positions[1] = (0, -(limit - 0.5), 0)
+    assert sess.range_check() == {}
+    group.positions[2] = (0, 0, limit + 0.5)
+    group.positions[3] = (-(limit + 0.5), 0, 0)
+    group.positions[4] = (0, -(limit + 0.5), limit + 0.5)
+    assert sess.range_check() == {(0, 0): 3}
+    scene.group(0, 1).positions[0] = (limit + 1, 0, 0)
+    assert sess.range_check() == {(0, 0): 3, (0, 1): 1}
+    assert sess.range_check((0, 1)) == {(0, 1): 1} and sess.range_check((0, 3)) == {}
+    scene.group(2, 0).positions[0] = (-(limit + 1), 0, 0)
+    assert sess.range_check((2, 0)) == {(2, 0): 1}
+    scene.pmo_scale[2] = (10.0, 10.0, 10.0)
+    assert sess.range_check((2, 0)) == {(2, 0): scene.group(2, 0).vertex_count}
+
+
+def test_budget_lists_every_group(scene: MapScene):
+    sess = EditSession(scene)
+    budget = sess.budget()
+    assert set(budget["per_group"]) == {group.key for group in scene.groups}
+    crates = budget["per_group"][(0, 1)]
+    group = scene.group(0, 1)
+    assert crates == {
+        "strip": group.budget.triangles,
+        "drawn": group.face_count,
+        "free": 0,
+        "slots": group.budget.slots,
+    }
+    for stat in ("strip", "drawn", "free", "slots"):
+        assert budget[stat] == sum(entry[stat] for entry in budget["per_group"].values())
+    assert budget["total"] == budget["strip"] and budget["spent"] == 0
+    sess.ops.append({"op": "pack"})
+    sess.ops.append({"op": "move"})
+    assert sess.budget()["spent"] == 1
+
+
+TRIANGLE_VERTS = np.array([[0, 0, 0], [10, 0, 0], [0, 0, 10]], np.float32)
+TRIANGLE_FACES = np.array([[0, 1, 2]], np.int32)
+
+
+@pytest.mark.parametrize(
+    ("x", "z", "height", "hit"),
+    [
+        (0.0, 0.0, 5.0, True),  # a corner
+        (5.0, 0.0, 5.0, True),  # on an edge
+        (0.0, 5.0, 5.0, True),
+        (5.0, 5.0, 5.0, True),  # on the long edge
+        (-5e-6, 0.0, 5.0, True),  # within the tolerance
+        (0.0, -5e-6, 5.0, True),
+        (-2e-5, 5.0, 5.0, False),
+        (5.0, -2e-5, 5.0, False),
+        (5.0, 5.0001, 5.0, False),
+        (9.0, 9.0, 5.0, False),
+        (3.0, 3.0, 0.5, True),
+        (3.0, 3.0, 0.0, False),  # a ray starting on the face
+        (3.0, 3.0, -5.0, True),  # (upwards, below it)
+    ],
+)
+def test_ray_hits_the_edges(x: float, z: float, height: float, hit: bool):
+    direction = (0, 1, 0) if height < 0 else (0, -1, 0)
+    _, found = ray_faces((x, height, z), direction, TRIANGLE_VERTS, TRIANGLE_FACES)
+    assert found.tolist() == [hit]
+
+
+def test_ray_distance_and_small_faces():
+    distances, _ = ray_faces((3.0, 0.5, 3.0), (0, -1, 0), TRIANGLE_VERTS, TRIANGLE_FACES)
+    assert distances.tolist() == pytest.approx([0.5])
+    tiny = (TRIANGLE_VERTS * 1e-3).astype(np.float64)
+    _, found = ray_faces((3e-3, 5.0, 3e-3), (0, -1, 0), tiny, TRIANGLE_FACES)
+    assert found.tolist() == [True]
+    parallel = ray_faces((3.0, 5.0, 3.0), (1, 0, 0), TRIANGLE_VERTS, TRIANGLE_FACES)
+    assert parallel[1].tolist() == [False] and np.isinf(parallel[0]).all()
+    behind = ray_faces((3.0, -5.0, 3.0), (0, -1, 0), TRIANGLE_VERTS, TRIANGLE_FACES)
+    assert behind[1].tolist() == [False]
+
+
+def test_pick_filters_and_ties(scene: MapScene):
+    down, origin = (0, -1, 0), (400.0, 5000.0, 400.0)
+    first = pick(scene, origin, down)
+    assert first is not None and first.key == (0, 1) and isinstance(first.face, int)
+    assert np.allclose(first.point, np.add(origin, np.multiply(down, first.distance)))
+    assert first.face == int(
+        np.argmin(
+            ray_faces(origin, down, scene.group(0, 1).positions, scene.group(0, 1).triangles)[0]
+        )
+    )
+    assert pick(scene, origin, down, keys=[(0, 0)]).key == (0, 0)
+    assert pick(scene, origin, down, keys=iter([(0, 0), (0, 1)])).key == (0, 1)
+    assert pick(scene, origin, down, keys=[]) is None
+    assert pick(scene, origin, down, hidden=[(0, 1), (0, 0)]) is None
+    scene.group(0, 0).triangles = np.zeros((0, 3), np.int32)
+    assert pick(scene, origin, down).key == (0, 1)  # an empty group before it is skipped
+    assert pick(scene, origin, down, hidden=[(0, 1)]) is None
+    twin = replace(scene.group(0, 1), vg_rec=9)
+    scene.groups.insert(0, twin)
+    assert pick(scene, origin, down).key == (0, 9)  # a tie keeps the first
+    scene.group(0, 2).backdrop = False
+    assert pick(scene, (-8000.0, 5000.0, -8000.0), down) is not None
+
+
+def test_pick_collision_filters(scene: MapScene):
+    down = (0, -1, 0)
+    wall_and_floor = pick_collision(scene, (1500.0, 100.0, 500.0), (0, -1, 0))
+    assert wall_and_floor is not None and wall_and_floor[0] == 1
+    assert pick_collision(scene, (500.0, 100.0, 500.0), down, chunks=[1]) == (
+        1,
+        1,
+        pytest.approx(100.0),
+    )
+    scene.chunk(1).alive[1] = False
+    assert pick_collision(scene, (500.0, 100.0, 500.0), down) is None
+    scene.chunk(1).alive[:] = False
+    assert pick_collision(scene, (500.0, 100.0, 500.0), down) is None
+    sideways = pick_collision(scene, (1000.0, 400.0, 500.0), (1, 0, 0))
+    assert sideways is not None and sideways[0] == 0 and sideways[2] == pytest.approx(500.0)
+    scene.collision = [chunk for chunk in scene.collision if chunk.index == 1]
+    assert pick_collision(scene, (1000.0, 400.0, 500.0), (1, 0, 0)) is None
+
+
+def test_pick_collision_empty_chunk():
+    tri = Tri.from_verts((0.0, 0.0, 0.0), (0.0, 0.0, 100.0), (100.0, 0.0, 0.0))
+    scene = build(testing.small_stage_file(floors=[tri]))
+    assert scene.chunk(0).triangle_count == 0
+    assert pick_collision(scene, (10.0, 50.0, 10.0), (0, -1, 0)) == (1, 0, pytest.approx(50.0))
+
+
+def test_in_rect_closed_box():
+    points = np.array(
+        [
+            [10, 20, 0.5],
+            [0, 20, 0.5],
+            [40, 20, 0.5],
+            [10, 0, 0.5],
+            [10, 40, 0.5],
+            [10, 20, 0.0],
+            [10, 20, 1.0],
+            [10, 20, -0.1],
+            [10, 20, 1.1],
+            [-1, 20, 0.5],
+            [41, 20, 0.5],
+            [10, -1, 0.5],
+            [10, 41, 0.5],
+        ]
+    )
+    expected = [True] * 7 + [False] * 6
+    assert in_rect(points, 0, 0, 40, 40).tolist() == expected
+    assert in_rect(points, 40, 40, 0, 0).tolist() == expected
+    assert in_rect(points, 0, 40, 40, 0).tolist() == expected
+    assert in_rect(points, 40, 0, 0, 40).tolist() == expected
