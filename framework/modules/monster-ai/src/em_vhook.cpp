@@ -93,7 +93,7 @@
  * step's arguments spilled to config words. The C it calls (the brain, the step) has
  * frames, which the engine's AI thread takes fine; a C frame on the construction
  * thread is what broke. The slot-32 stub keeps a 16-byte hand-written frame (see
- * build_act_stub).
+ * emv_build_act_stub).
  *
  * A slot's code is valid only while that species' overlay is resident, so we latch
  * onto the vtable of a big monster of the quest the engine spawned (latches()) and restore
@@ -124,7 +124,7 @@
 #include "hooks.gen.h"
 #endif
 
-#define OWNER "mhfu_em"
+#define OWNER EMV_OWNER
 
 /* The config block, field for field the layout em_vhook_stubs.h indexes by offset. */
 typedef struct {
@@ -440,9 +440,6 @@ static int alloc_moves(void)
 
 #ifndef MHFU_HOST
 static uint32_t g_vtable;            /* the species vtable we latched onto */
-static uint32_t g_original_ai;
-static uint32_t g_original_act;
-static uint32_t g_original_event;
 static uint32_t g_original_gate;         /* the species' own CUT_GATE */
 static uint32_t g_original_query;          /* the species' own QUERY */
 #endif
@@ -1338,116 +1335,6 @@ static void tip(uint32_t ent)
 static void tip_post(mhfu_regs_t *regs) { tip(regs->a0); }
 #endif
 
-#ifndef MHFU_HOST
-/* --- slot 29: count, the brain (the request first), the C step, one-shot budget, tail-call. ---
- *
- * A slot-32 post-hook owns ENTITY.ACTION_BUDGET for 15 of the 27 timer-gated
- * actions; the other 12 re-seed it in their handler's phase-0 block, on the first
- * slot-29 tick, one frame after any slot-32 hook can write.
- *
- * The write is a one-shot, on the action's second tick: re-asserting the budget
- * every frame would freeze it (the handler decrements, we restore, the action
- * never ends). Tick 1 is phase 0, where the handler seeds its own value after
- * this pre-hook; tick 2 only decrements, so ours lands and counts down.
- *
- *      write  iff  matched  &&  prev == cur  &&  prev2 != cur
- *
- * The request and the brain run first, so a pair they enter gets its phase-0 tick
- * in the step that follows and the one-shot lands like an engine entry's.
- *
- * Frame-free because it runs at ~30 Hz inside the engine's stacks: its jalrs
- * spill ra and the step's arguments to config words. Not reentrant, and need not
- * be: the step is dispatched once per frame from one site.
- */
-static void build_ai_stub(uint32_t original)
-{
-    uint32_t config = (uint32_t)(uintptr_t)g_config;
-    uint32_t return_stub = (uint32_t)(uintptr_t)g_stub_return;
-    int overflow = 0;
-    uint32_t brain_address = (uint32_t)(uintptr_t)brain;
-    int insn_count = emv_build_ai_stub(g_stub_ai, STUB_AI_INSNS, config, original, return_stub, brain_address, &overflow);
-    if (overflow) {
-        mhfu_log("[%s] ai stub is %d insns > STUB_AI_INSNS %d - installing a plain "
-                 "trampoline instead", OWNER, insn_count, STUB_AI_INSNS);
-        g_stub_ai[0] = mips_j(original);
-        g_stub_ai[1] = MIPS_NOP;
-        return;
-    }
-    for (int index = insn_count; index < STUB_AI_INSNS; index++) g_stub_ai[index] = MIPS_NOP;
-    mhfu_log("[%s] ai stub: request + brain + C step + one-shot budget, %d insns, "
-             "frame-free", OWNER, insn_count);
-}
-
-/* --- slot 32: substitution pre part, the original, the budget post part. ---
- *
- * The budget store runs after the original: stored before a tail-call, the
- * species code overwrote it (1 of 85 samples read it back). After it, the action
- * clock is ours: a forced 30 ends the action in 0.55 s.
- *
- * This stub has a 16-byte stack frame, which the frame-free rule otherwise
- * forbids: it is 16 bytes of hand-written asm, not a C frame; the wrapped
- * function allocates 0x20 itself and calls deeper; and the stubs do not live in
- * the image. Slot 32 can be re-entered from a handler (the (2,9) handler calls
- * vt+0x88), so its ra goes on the stack, not in a config word.
- *
- * The budget match keys on the pair actually entered (after substitution), off
- * the frame: act_set runs inside the original, so before the call the state
- * cells still hold the previous action.
- *
- * Branchless: both candidates are computed and MOVN picks. On a miss the
- * substitution leaves a1/a2 alone and the budget store lands in cfg.sink, so
- * armed and unarmed runs execute the same instruction stream.
- */
-static void build_act_stub(uint32_t original)
-{
-    uint32_t config = (uint32_t)(uintptr_t)g_config;
-    int overflow = 0;
-    int insn_count = emv_build_act_stub(g_stub_act, STUB_ACT_INSNS, config, original,
-                               (uint32_t)(uintptr_t)g_moves, &overflow);
-    if (overflow) {
-        mhfu_log("[%s] act stub is %d insns > STUB_ACT_INSNS %d - installing a plain "
-                 "trampoline instead", OWNER, insn_count, STUB_ACT_INSNS);
-        g_stub_act[0] = mips_j(original);
-        g_stub_act[1] = MIPS_NOP;
-        return;
-    }
-    for (int index = insn_count; index < STUB_ACT_INSNS; index++) g_stub_act[index] = MIPS_NOP;
-    mhfu_log("[%s] act stub: %d-entry substitution PRE, own-move enter, original, budget POST; "
-             "%d insns, frame 0x%X", OWNER, MHFU_EM_SUBS, insn_count, ACT_FRAME);
-}
-
-/* --- slot 30: skipped for the muted entity. --- */
-static void build_events_stub(uint32_t original)
-{
-    int overflow = 0;
-    int insn_count = emv_build_events_stub(g_stub_event, STUB_EVT_INSNS, (uint32_t)(uintptr_t)g_config,
-                                  original, (uint32_t)(uintptr_t)g_stub_return, &overflow);
-    if (overflow) {
-        g_stub_event[0] = mips_j(original);
-        g_stub_event[1] = MIPS_NOP;
-        return;
-    }
-    for (int index = insn_count; index < STUB_EVT_INSNS; index++) g_stub_event[index] = MIPS_NOP;
-}
-
-/* --- MONSTER_VTABLE.QUERY: the charge block's monster answered from its table, any other
- * entity by the species' own query. Frame-free and branchless (emv_build_query_stub). 0 when the
- * stub does not fit. --- */
-static int build_query_stub(uint32_t original)
-{
-    int overflow = 0;
-    int insn_count = emv_build_query_stub(g_stub_query, STUB_QRY_INSNS, (uint32_t)(uintptr_t)g_charge, original,
-                                 (uint32_t)(uintptr_t)g_stub_return, &overflow);
-    if (overflow) {
-        mhfu_log("[%s] query stub is %d insns > STUB_QRY_INSNS %d - no charge", OWNER, insn_count,
-                 STUB_QRY_INSNS);
-        return 0;
-    }
-    for (int index = insn_count; index < STUB_QRY_INSNS; index++) g_stub_query[index] = MIPS_NOP;
-    return 1;
-}
-#endif
-
 /* ------------------------------------------------------------ public API */
 
 extern "C" int mhfu_em_installed(void) { return g_installed; }
@@ -2024,11 +1911,13 @@ extern "C" uint32_t mhfu_em_react_hits(uint32_t *last)
 /* ------------------------------------------------------------ latch */
 #ifndef MHFU_HOST
 
-/* Row id's slot of the latched vtable, pointed at stub. */
-static mhfu_hook_rc_t claim_slot(mhfu_hook_id_t id, uint32_t vtable, const uint32_t *stub)
+static emv_inputs_t g_inputs;   /* what the rows' builders read (em_vhook_stubs.cpp) */
+
+/* Row id's slot of the latched vtable, pointed at the stub its builder builds at `at`. */
+static mhfu_hook_rc_t claim_slot(mhfu_hook_id_t id, uint32_t vtable, uint32_t *at, int cap)
 {
-    const mhfu_hook_target_t target = {
-        .owner = OWNER, .stub = (uint32_t)(uintptr_t)stub, .base = vtable};
+    const mhfu_hook_target_t target = {.owner = OWNER, .base = vtable, .at = at, .cap = cap,
+                                       .inputs = &g_inputs};
     return mhfu_hook_install(id, &target);
 }
 
@@ -2043,19 +1932,14 @@ static uint32_t slot_value(mhfu_hook_id_t id, uint32_t vtable)
 static void wrap_brain(uint32_t vtable)
 {
     const uint32_t orig = slot_value(MHFU_HOOK_EM_BRAIN, vtable);
-    mhfu_wrap_t wrapper = {};
-    wrapper.call = orig;
-    wrapper.post = tip_post;
-    wrapper.pc = orig;
     g_tail->count = 0;
     g_tail->vtable = vtable;
-    if (!mhfu_wrap_build_at(g_stub_brain, &wrapper)) {
-        mhfu_log("[%s] brain 0x%08X: no wrapper, no tail tip", OWNER, (unsigned)orig);
-        return;
-    }
-    g_tip_wrapped = claim_slot(MHFU_HOOK_EM_BRAIN, vtable, g_stub_brain) == MHFU_HOOK_OK;
-    mhfu_log("[%s] brain 0x%08X -> 0x%08X%s", OWNER, (unsigned)orig,
-             (unsigned)(uintptr_t)g_stub_brain, g_tip_wrapped ? "" : ": claim failed, no tail tip");
+    const mhfu_hook_target_t target = {.owner = OWNER, .post = tip_post, .base = vtable,
+                                       .at = g_stub_brain, .cap = MHFU_WRAP_WORDS};
+    const mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_EM_BRAIN, &target);
+    g_tip_wrapped = status == MHFU_HOOK_OK;
+    mhfu_log("[%s] brain 0x%08X -> 0x%08X: rc=%d%s", OWNER, (unsigned)orig,
+             (unsigned)(uintptr_t)g_stub_brain, (int)status, g_tip_wrapped ? "" : ", no tail tip");
 }
 
 static int g_gate_wrapped;
@@ -2065,14 +1949,14 @@ static int g_gate_wrapped;
 static void wrap_query(uint32_t vtable)
 {
     g_original_query = slot_value(MHFU_HOOK_EM_QUERY, vtable);
-    if (!g_original_query || !build_query_stub(g_original_query)) {
-        mhfu_log("[%s] query 0x%08X: no wrapper, no charge", OWNER, (unsigned)g_original_query);
+    if (!g_original_query) {
+        mhfu_log("[%s] query slot empty, no charge", OWNER);
         return;
     }
-    mhfu_hook_flush_caches();
-    g_query_wrapped = claim_slot(MHFU_HOOK_EM_QUERY, vtable, g_stub_query) == MHFU_HOOK_OK;
-    mhfu_log("[%s] query 0x%08X -> 0x%08X%s", OWNER, (unsigned)g_original_query,
-             (unsigned)(uintptr_t)g_stub_query, g_query_wrapped ? "" : ": claim failed, no charge");
+    const mhfu_hook_rc_t status = claim_slot(MHFU_HOOK_EM_QUERY, vtable, g_stub_query, STUB_QRY_INSNS);
+    g_query_wrapped = status == MHFU_HOOK_OK;
+    mhfu_log("[%s] query 0x%08X -> 0x%08X: rc=%d%s", OWNER, (unsigned)g_original_query,
+             (unsigned)(uintptr_t)g_stub_query, (int)status, g_query_wrapped ? "" : ", no charge");
 }
 
 /* The cut's gate of this species, wrapped on the first percent; a vtable swap, claimed with the
@@ -2081,17 +1965,18 @@ static int wrap_gate(void)
 {
     if (g_gate_wrapped) return 1;
     const uint32_t orig = slot_value(MHFU_HOOK_EM_CUT_GATE, g_vtable);
-    mhfu_wrap_t wrapper = {};
-    wrapper.call = (uint32_t)(uintptr_t)gate_call;
-    wrapper.pc = orig;
     g_original_gate = orig;
-    if (!orig || !mhfu_wrap_build_at(g_stub_gate, &wrapper)) {
-        mhfu_log("[%s] cut gate 0x%08X: no wrapper, no sever gate", OWNER, (unsigned)orig);
+    if (!orig) {
+        mhfu_log("[%s] cut gate slot empty, no sever gate", OWNER);
         return 0;
     }
-    g_gate_wrapped = claim_slot(MHFU_HOOK_EM_CUT_GATE, g_vtable, g_stub_gate) == MHFU_HOOK_OK;
-    mhfu_log("[%s] cut gate 0x%08X -> 0x%08X%s", OWNER, (unsigned)orig,
-             (unsigned)(uintptr_t)g_stub_gate, g_gate_wrapped ? "" : ": claim failed, no sever gate");
+    const mhfu_hook_target_t target = {.owner = OWNER, .call = (uint32_t)(uintptr_t)gate_call,
+                                       .base = g_vtable, .at = g_stub_gate,
+                                       .cap = MHFU_WRAP_WORDS};
+    const mhfu_hook_rc_t status = mhfu_hook_install(MHFU_HOOK_EM_CUT_GATE, &target);
+    g_gate_wrapped = status == MHFU_HOOK_OK;
+    mhfu_log("[%s] cut gate 0x%08X -> 0x%08X: rc=%d%s", OWNER, (unsigned)orig,
+             (unsigned)(uintptr_t)g_stub_gate, (int)status, g_gate_wrapped ? "" : ", no sever gate");
     return g_gate_wrapped;
 }
 
@@ -2114,24 +1999,25 @@ static void install_for(uint32_t entity)
         return;
     }
     g_vtable  = vtable;
-    g_original_ai    = slot_value(MHFU_HOOK_EM_AI_STEP, vtable);
-    g_original_act   = slot_value(MHFU_HOOK_EM_ENTER_ACTION, vtable);
-    g_original_event = slot_value(MHFU_HOOK_EM_ANIM_EVENTS, vtable);
+    const uint32_t original_ai    = slot_value(MHFU_HOOK_EM_AI_STEP, vtable);
+    const uint32_t original_act   = slot_value(MHFU_HOOK_EM_ENTER_ACTION, vtable);
+    const uint32_t original_event = slot_value(MHFU_HOOK_EM_ANIM_EVENTS, vtable);
 
     cfg_reset_live();
-    emv_build_ret_stub(g_stub_return);
+    emv_build_ret_stub(g_stub_return);   /* the stubs' shared no-op callee; the builds flush it */
     g_stub_return[2] = MIPS_NOP; g_stub_return[3] = MIPS_NOP;
-    build_ai_stub(g_original_ai);
-    build_act_stub(g_original_act);
-    build_events_stub(g_original_event);
-    mhfu_hook_flush_caches();
+    g_inputs.config = (uint32_t)(uintptr_t)g_config;
+    g_inputs.return_stub = (uint32_t)(uintptr_t)g_stub_return;
+    g_inputs.brain = (uint32_t)(uintptr_t)brain;
+    g_inputs.moves = (uint32_t)(uintptr_t)g_moves;
+    g_inputs.charge = (uint32_t)(uintptr_t)g_charge;
 
     /* data writes, not code patches: they take outside the JIT-cold window */
-    mhfu_hook_rc_t hook_result = claim_slot(MHFU_HOOK_EM_AI_STEP, vtable, g_stub_ai);
+    mhfu_hook_rc_t hook_result = claim_slot(MHFU_HOOK_EM_AI_STEP, vtable, g_stub_ai, STUB_AI_INSNS);
     if (hook_result == MHFU_HOOK_OK)
-        hook_result = claim_slot(MHFU_HOOK_EM_ENTER_ACTION, vtable, g_stub_act);
+        hook_result = claim_slot(MHFU_HOOK_EM_ENTER_ACTION, vtable, g_stub_act, STUB_ACT_INSNS);
     if (hook_result == MHFU_HOOK_OK)
-        hook_result = claim_slot(MHFU_HOOK_EM_ANIM_EVENTS, vtable, g_stub_event);
+        hook_result = claim_slot(MHFU_HOOK_EM_ANIM_EVENTS, vtable, g_stub_event, STUB_EVT_INSNS);
     if (hook_result != MHFU_HOOK_OK) {
         mhfu_hook_release(OWNER);
         mhfu_log("[%s] vtable 0x%08X: slot claim failed (rc=%d), not installed",
@@ -2141,9 +2027,9 @@ static void install_for(uint32_t entity)
     g_installed = 1;
 
     mhfu_log("[%s] vtable 0x%08X: slot29 0x%08X -> 0x%08X, slot32 0x%08X -> 0x%08X, "
-             "slot30 0x%08X -> 0x%08X", OWNER, (unsigned)vtable, (unsigned)g_original_ai,
-             (unsigned)(uintptr_t)g_stub_ai, (unsigned)g_original_act,
-             (unsigned)(uintptr_t)g_stub_act, (unsigned)g_original_event,
+             "slot30 0x%08X -> 0x%08X", OWNER, (unsigned)vtable, (unsigned)original_ai,
+             (unsigned)(uintptr_t)g_stub_ai, (unsigned)original_act,
+             (unsigned)(uintptr_t)g_stub_act, (unsigned)original_event,
              (unsigned)(uintptr_t)g_stub_event);
     wrap_brain(vtable);
     wrap_query(vtable);

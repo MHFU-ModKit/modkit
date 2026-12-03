@@ -30,6 +30,14 @@ VTABLE = {
     "code": "data",
     "stub": "wrap.call_post",
 }
+WORD = {**DETOUR, "kind": "word", "displaced": [0x27BDFFE0], "stub": "joint_fix"}
+CALL = {
+    **{key: DETOUR[key] for key in ("when", "code", "thread", "args", "module")},
+    "site": "OVERLAY_LOAD_CALL",
+    "callee": "AI_TICK",
+    "kind": "call",
+    "stub": "wrap.pre_call_post",
+}
 
 
 def _parse(**rows: dict[str, Any]) -> list[Any]:
@@ -48,6 +56,12 @@ def _parse(**rows: dict[str, Any]) -> list[Any]:
         ({**DETOUR, "callee": "AI_TICK"}, "callee"),
         ({**DETOUR, "stub": "wrap.call_post"}, "wrap shape"),
         ({**DETOUR, "stub": "joint_fix"}, "wrap shape"),
+        ({**DETOUR, "stub": "wrap.magic"}, "no wrap shape and no builder"),
+        ({**VTABLE, "stub": "wrap.pre_detour"}, "a builder or a wrap shape that calls"),
+        ({**WORD, "stub": "wrap.pre_call"}, "a builder or a wrap shape that calls"),
+        ({**DETOUR, "original": "AI_TICK"}, "an original belongs to vtable rows"),
+        ({**VTABLE, "original": "NO_SUCH_KEY"}, "is no addresses.toml key"),
+        ({**VTABLE, "original": "OBJ_VTABLE.BRAIN"}, "is no addresses.toml key"),
     ],
 )
 def test_a_malformed_row_is_named(row: dict[str, Any], message: str) -> None:
@@ -72,12 +86,52 @@ def test_the_ids_follow_the_rows() -> None:
     assert "MHFU_HOOK_AI_STEP,\n    MHFU_HOOK_EM_BRAIN,\n    MHFU_HOOK_COUNT" in ids
 
 
-def test_a_row_renders_its_kind_timing_and_helpers() -> None:
-    rows = tool.render_rows(_parse(ai_step=DETOUR, em_brain=VTABLE)).splitlines()
+@pytest.mark.parametrize(
+    ("row", "helpers"),
+    [
+        (DETOUR, {"pre"}),
+        (CALL, {"pre", "post"}),
+        (VTABLE, {"post", "base"}),
+        ({**VTABLE, "stub": "wrap.call_only"}, {"call", "base"}),
+        ({**VTABLE, "stub": "em_vhook.query"}, {"base", "at"}),
+        (WORD, {"at"}),
+        ({**WORD, "stub": "function"}, {"call"}),
+    ],
+)
+def test_a_row_names_the_helpers_its_site_hands_over(
+    row: dict[str, Any], helpers: set[str]
+) -> None:
+    (hook,) = _parse(ai_step=row)
+    assert hook.helpers == helpers
+
+
+def test_a_row_renders_its_kind_timing_helpers_and_builder() -> None:
+    rows = tool.render_rows(
+        _parse(ai_step=DETOUR, em_brain=VTABLE, em_query={**VTABLE, "stub": "em_vhook.query"})
+    ).splitlines()
     assert rows[2] == (
-        "{ ROW_DETOUR, WHEN_QUIET, 2, ROW_PRE, MHFU_AI_TICK, 0, 0, { 0x27BDFFE0u, 0xAFBF000Cu } },"
+        "{ ROW_DETOUR, WHEN_QUIET, 2, ROW_PRE, MHFU_AI_TICK, 0, 0, "
+        "{ 0x27BDFFE0u, 0xAFBF000Cu }, 0 },"
     )
-    assert rows[4] == "{ ROW_VTABLE, WHEN_NOW, 1, ROW_BASE, 0, MHFU_OBJ_VTABLE_BRAIN, 0, { 0 } },"
+    assert rows[4] == (
+        "{ ROW_VTABLE, WHEN_NOW, 1, ROW_POST | ROW_BASE, 0, MHFU_OBJ_VTABLE_BRAIN, 0, { 0 }, 0 },"
+    )
+    assert rows[6] == (
+        "{ ROW_VTABLE, WHEN_NOW, 1, ROW_BASE | ROW_AT, 0, MHFU_OBJ_VTABLE_BRAIN, 0, { 0 }, "
+        "mhfu_em_build_query },"
+    )
+
+
+def test_an_original_is_kept_but_not_rendered() -> None:
+    (named,) = _parse(em_brain={**VTABLE, "original": "NPC_BRAIN"})
+    assert named.original == "NPC_BRAIN"
+    assert tool.render_rows([named]) == tool.render_rows(_parse(em_brain=VTABLE))
+
+
+def test_the_ids_declare_the_builders_the_rows_name() -> None:
+    ids = tool.render_ids(_parse(ai_step=WORD, em_brain=VTABLE, joint=WORD))
+    assert ids.count("mhfu_hook_build_fn") == 1
+    assert "mhfu_hook_build_fn mhfu_joint_fix_build;" in ids
 
 
 def test_main_writes_both_files(tmp_path: Path) -> None:

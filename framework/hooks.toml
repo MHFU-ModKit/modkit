@@ -4,12 +4,15 @@
 # renders it into hooks.gen.h (the ids) and hooks.gen.inc (the rows hooks.cpp reads); a site
 # installs a row with mhfu_hook_install(MHFU_HOOK_<NAME>, &target) (mhfu/hooks.h), and the row,
 # not the site, decides how and when its words are written. tests/test_hook_rules.py holds the
-# rules a row must keep.
+# rules a row must keep, tests/test_hook_contracts.py the contract its stub must keep.
 #
 #   [hook.NAME]
 #   site = "KEY"            addresses.toml key, or a struct field (ENTITY.VTABLE): its value,
 #                           which the site hands over as target.base
 #   slot = "STRUCT.FIELD"   vtable rows: the word swapped, at site + slot
+#   original = "KEY"        vtable rows: what the slot holds before any install; given where
+#                           BOOT.BIN or a statically loaded overlay holds the slot, which the
+#                           site check reads
 #   callee = "KEY"          call rows: the function the site's jal calls; it takes register
 #                           arguments only, as stack ones would be read from the wrapper's frame
 #   displaced = [words]     word and detour rows: what the patch overwrites (a detour's wrapper
@@ -22,8 +25,11 @@
 #   code                    what is patched: data, eboot code or overlay code
 #   thread                  where the stub runs: game, ai (the game thread inside the AI tick),
 #                           construction (the big-monster construction thread) or boot
-#   stub                    its builder: wrap.<shape> (wrap.h), joint_fix, em_vhook.<slot>, or
-#                           function (a C function with the hooked one's ABI)
+#   stub                    the stub's shape, which hooks.cpp builds from the site's helpers:
+#                           wrap.<shape> (wrap.h; a slot's wrapper calls what the slot held,
+#                           call_only the site's function instead), or a builder that
+#                           tools/hooks.py maps to its C function: joint_fix, em_vhook.<slot>, or
+#                           function (the site's C function, with the hooked one's ABI)
 #   args                    argument registers the hooked function or the stub receives
 #   module                  who installs it: framework, monster-ai, village-npc or mods/<name>
 #   jit_cold = "why"        a code row written now: why the JIT has not translated it yet
@@ -115,6 +121,7 @@ module = "framework"
 [hook.popo_pick_action]
 site = "POPO_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -126,6 +133,7 @@ module = "framework"
 [hook.anteka_pick_action]
 site = "ANTEKA_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -137,6 +145,7 @@ module = "framework"
 [hook.tigrex_pick_action]
 site = "TIGREX_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -148,6 +157,7 @@ module = "framework"
 [hook.giadrome_pick_action]
 site = "GIADROME_VTABLE"
 slot = "MONSTER_VTABLE.PICK_ACTION"
+original = "ACTION_PICKER"
 kind = "vtable"
 when = "now"
 code = "data"
@@ -267,6 +277,7 @@ module = "mods/monster_nameplates"
 [hook.npc_brain]
 site = "NPC_VTABLE"
 slot = "OBJ_VTABLE.BRAIN"
+original = "NPC_BRAIN"
 kind = "vtable"
 when = "now"
 code = "data"

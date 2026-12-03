@@ -38,17 +38,27 @@ typedef void (*mhfu_wrap_fn)(mhfu_regs_t *regs);
  * decides how and when its words are written. */
 typedef int mhfu_hook_id_t;
 
-/* What a site hands mhfu_hook_install. A vtable or word row takes the stub its slot or its J
- * points at; a call or detour row takes the helpers its wrap shape names and builds the wrapper
- * (pre runs before the call or the displaced words and may edit any register it gets, post
- * runs after the call and may edit v0/v1); base is a struct-field site's value. */
+/* What a site hands mhfu_hook_install: the helpers its row names, never a built stub. The row
+ * builds the stub: a wrap shape's wrapper (pre runs before the call or the displaced words and
+ * may edit any register it gets, post runs after the call and may edit v0/v1), or what its
+ * builder builds. */
 typedef struct {
     const char  *owner;
-    uint32_t     stub;
     mhfu_wrap_fn pre;
     mhfu_wrap_fn post;
-    uint32_t     base;
+    uint32_t     call;     /* call_only and function rows: runs in the hooked function's place,
+                            * with its ABI */
+    uint32_t     base;     /* a struct-field site's value */
+    uint32_t    *at;       /* where the stub is built, again on each install (cap words); builder
+                            * rows need it, a wrap row without it gets the code cave's */
+    int          cap;
+    const void  *inputs;   /* builder rows: what the builder reads */
 } mhfu_hook_target_t;
+
+/* A row's builder (hooks.toml `stub`, named in hooks.gen.inc): the address of the stub that
+ * stands in for original (the slot's old value, else the patched address), built from target;
+ * 0 when it does not fit. */
+typedef uint32_t mhfu_hook_build_fn(uint32_t original, const mhfu_hook_target_t *target);
 
 /* Installs row id for target->owner: now, queued for the next title or menu screen (where the
  * JIT is cold), or now while the site still holds the row's displaced words, as the row says.

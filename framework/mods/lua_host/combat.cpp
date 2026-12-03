@@ -13,7 +13,6 @@
 #include "mhfu/types.h"
 #include "addresses.gen.h"
 #include "hooks.gen.h"
-#include "wrap.h"
 #include "lua_host.h"
 
 int lb_resolve_attack(lua_State *L)
@@ -165,7 +164,6 @@ static volatile int g_combat_nodes = 0;
 /* the fn-ptr the per-frame drive calls, and the processor it normally holds */
 #define MGR_PROC_SLOT mhfu_hook_address(MHFU_HOOK_COMBAT_PROCESSOR, 0)
 #define MGR_PROC_ORIG MHFU_MONSTER_PROCESSOR
-static uint32_t g_combat_stub = 0;
 
 /* incremented once per drive (frame) */
 #define MGR_FRAME_CTR (MHFU_MONSTER_MANAGER_SINGLETON + MHFU_MONSTER_MANAGER_FRAME_COUNTER)
@@ -233,25 +231,17 @@ static void combat_node_post(mhfu_regs_t *regs)
     }
 }
 
-/* Builds the wrapper once and re-points the field whenever it holds the original (a
- * quest reload reverts it). */
+/* Re-points the field at its wrapper whenever it holds the original (a quest reload reverts
+ * it). */
 int lb_combat_swap(lua_State *L)
 {
     (void)L;
     if (!g_combat_nodes) return 0;
-    if (!g_combat_stub) {
-        mhfu_wrap_t wrapper = {};
-        wrapper.call = MGR_PROC_ORIG;
-        wrapper.post = combat_node_post;
-        wrapper.pc   = MGR_PROC_ORIG;
-        g_combat_stub = mhfu_wrap_build(&wrapper);
-        if (!g_combat_stub) { mhfu_log("[combatnode] cave exhausted"); return 0; }
-    }
     if (mhfu_mem_read_u32(MGR_PROC_SLOT) != MGR_PROC_ORIG) return 0;
-    const mhfu_hook_target_t target = {.owner = MHFU_LUA_HOST_ID, .stub = g_combat_stub};
+    const mhfu_hook_target_t target = {.owner = MHFU_LUA_HOST_ID, .post = combat_node_post};
     mhfu_hook_rc_t result = mhfu_hook_install(MHFU_HOOK_COMBAT_PROCESSOR, &target);
     mhfu_log("[combatnode] field swap @0x%08X -> 0x%08X: rc=%d",
-             (unsigned)MGR_PROC_SLOT, (unsigned)g_combat_stub, (int)result);
+             (unsigned)MGR_PROC_SLOT, (unsigned)mhfu_mem_read_u32(MGR_PROC_SLOT), (int)result);
     return 0;
 }
 

@@ -9,7 +9,7 @@
  *   - the slot-29 stub never touches $sp: ra and the step's arguments are spilled
  *     to config words for its calls (the brain, the C step), and it ends in
  *     one jr: the original, or a return when the C step took the frame;
- *   - the slot-32 stub's only stack use is its 16-byte frame (see build_act_stub);
+ *   - the slot-32 stub's only stack use is its 16-byte frame (emv_build_act_stub);
  *   - each fits its slot (STUB_AI_INSNS / STUB_ACT_INSNS).
  *
  * The stubs index the config block by byte offset; em_vhook.cpp's em_vhook_cfg_t
@@ -161,7 +161,26 @@ static inline void emv_pair_match(emv_asm_t *assembler, int off_mask, int off_su
     E(mips_and(R_T2, R_T2, R_T4));
 }
 
-/* --- slot 29: the per-frame pre-hook. ------------------------------------- */
+/* --- slot 29: count, the brain (the request first), the C step, one-shot budget, tail-call. ---
+ *
+ * A slot-32 post-hook owns ENTITY.ACTION_BUDGET for 15 of the 27 timer-gated
+ * actions; the other 12 re-seed it in their handler's phase-0 block, on the first
+ * slot-29 tick, one frame after any slot-32 hook can write.
+ *
+ * The write is a one-shot, on the action's second tick: re-asserting the budget
+ * every frame would freeze it (the handler decrements, we restore, the action
+ * never ends). Tick 1 is phase 0, where the handler seeds its own value after
+ * this pre-hook; tick 2 only decrements, so ours lands and counts down.
+ *
+ *      write  iff  matched  &&  prev == cur  &&  prev2 != cur
+ *
+ * The request and the brain run first, so a pair they enter gets its phase-0 tick
+ * in the step that follows and the one-shot lands like an engine entry's.
+ *
+ * Frame-free because it runs at ~30 Hz inside the engine's stacks: its jalrs
+ * spill ra and the step's arguments to config words. Not reentrant, and need not
+ * be: the step is dispatched once per frame from one site.
+ */
 static inline int emv_build_ai_stub(uint32_t *out, int cap, uint32_t config,
                                     uint32_t original, uint32_t return_stub, uint32_t brain,
                                     int *overflow)
@@ -385,7 +404,26 @@ static inline void emv_own_move(emv_asm_t *assembler, uint32_t moves)
     }
 }
 
-/* --- slot 32: substitution pre part, the original, the budget post part. --- */
+/* --- slot 32: substitution pre part, the original, the budget post part. ---
+ *
+ * The budget store runs after the original: stored before a tail-call, the
+ * species code overwrote it (1 of 85 samples read it back). After it, the action
+ * clock is ours: a forced 30 ends the action in 0.55 s.
+ *
+ * This stub has a 16-byte stack frame, which the frame-free rule otherwise
+ * forbids: it is 16 bytes of hand-written asm, not a C frame; the wrapped
+ * function allocates 0x20 itself and calls deeper; and the stubs do not live in
+ * the image. Slot 32 can be re-entered from a handler (the (2,9) handler calls
+ * vt+0x88), so its ra goes on the stack, not in a config word.
+ *
+ * The budget match keys on the pair actually entered (after substitution), off
+ * the frame: act_set runs inside the original, so before the call the state
+ * cells still hold the previous action.
+ *
+ * Branchless: both candidates are computed and MOVN picks. On a miss the
+ * substitution leaves a1/a2 alone and the budget store lands in cfg.sink, so
+ * armed and unarmed runs execute the same instruction stream.
+ */
 #define ACT_FRAME   0x10
 #define ACT_SP_ENT  0x00
 #define ACT_SP_MAIN 0x04
@@ -593,6 +631,14 @@ static inline int emv_build_query_stub(uint32_t *out, int cap, uint32_t charge, 
     if (overflow) *overflow = asm_state.overflow;
     return asm_state.count;
 }
+
+/* What em_vhook's builders read (mhfu_hook_target_t.inputs, em_vhook_stubs.cpp): the block's
+ * addresses, and the brain the slot-29 stub calls. */
+typedef struct {
+    uint32_t config, return_stub, brain, moves, charge;
+} emv_inputs_t;
+
+#define EMV_OWNER "mhfu_em"
 
 /* the no-op callee the conditional call lands on when it does not fire */
 static inline int emv_build_ret_stub(uint32_t *out)
