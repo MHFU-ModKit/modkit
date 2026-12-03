@@ -31,6 +31,7 @@ brains = [
 [start]
 rank = 1
 quest = "Giadrome"
+point = "sec1_inland"
 
 [player]
 health = "max"
@@ -39,10 +40,7 @@ pin = [
     "clock",
 ]
 cull_small = true
-position = [
-    6400.0,
-    7800.0,
-]
+map = "scenarios/maps/snow_points"
 facing = 90.0
 weapon = "sheathed"
 

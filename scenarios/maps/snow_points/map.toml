@@ -20,3 +20,9 @@ name = "sec7_landing"
 stage = 96
 at = [10500.0, 0.0, 15500.0]
 note = "section 7, where section 2's high exit lands"
+
+[[point]]
+name = "sec1_inland"
+stage = 99
+at = [16000.0, 0.0, 10600.0]
+note = "section 1, about 3900 from its nearest exit: a start a knockback cannot push out"
