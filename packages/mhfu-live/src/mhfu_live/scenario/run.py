@@ -1031,6 +1031,15 @@ def _result(context: Context, outcome: Outcome, notes: list[str]) -> Result:
     )
 
 
+def routes_over_exits(scenario: model.Scenario) -> bool:
+    """A start point, a player point or a `goto` step: routes read from the extracted game."""
+    return (
+        scenario.start.point is not None
+        or scenario.player.point is not None
+        or any(step.rig == "goto" for step in scenario.step)
+    )
+
+
 def run_file(
     path: str | Path,
     *,
@@ -1056,6 +1065,8 @@ def run_file(
         raise model.ScenarioError("\n".join(found))
     base = launcher or Launcher.from_env()
     launcher = dataclasses.replace(base, lane=lane) if lane is not None else base
+    if routes_over_exits(scenario):
+        Extracted.find(None)  # a missing extracted game fails here, not a minute into a boot
     if launcher.docker and scenario.record.checkpoints:
         raise ValueError(
             "checkpoints need a directory the emulator and this process share: not docker"

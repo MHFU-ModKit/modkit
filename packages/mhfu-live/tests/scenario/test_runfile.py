@@ -267,6 +267,28 @@ def test_a_file_that_does_not_check_is_refused(filed):
         run.run_file(filed.path, lane=None, out=filed.tmp / "o", launcher=Launcher(docker=True))
 
 
+def test_a_route_without_the_extracted_game_fails_before_a_boot(filed, monkeypatch):
+    (filed.tmp / "points").mkdir()
+    (filed.tmp / "points" / "map.toml").write_text(
+        '[map]\nname = "p"\nrow = 11\n[[point]]\nname = "here"\nstage = 99\nat = [1.0, 0.0, 2.0]\n'
+    )
+    filed.path.write_text(
+        TEXT.replace("position = [10.0, 20.0]", 'map = "points"\npoint = "here"').replace(
+            "[rng]", '[build]\nprx = "none"\n[rng]'
+        )
+    )
+    monkeypatch.delenv("MHFU_DATA", raising=False)
+    monkeypatch.setattr(run, "start", lambda *args, **kwargs: pytest.fail("booted"))
+    with pytest.raises(FileNotFoundError, match="MHFU_DATA"):
+        run.run_file(
+            filed.path,
+            lane=None,
+            out=filed.tmp / "o",
+            launcher=Launcher(docker=True),
+            root=filed.tmp,
+        )
+
+
 def test_checkpoints_are_refused_with_docker(filed):
     filed.path.write_text(TEXT.replace("[rng]", "[record]\ncheckpoints = 5.0\n[rng]"))
     with pytest.raises(ValueError, match="docker"):
