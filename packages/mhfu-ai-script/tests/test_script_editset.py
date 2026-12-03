@@ -1231,6 +1231,10 @@ ONE = {"op": "enter", "args": {"main": 0, "sub": 0, "gate": 0}}
             "list h0.call set names a slot that is no number",
         ),
         (
+            {"list": {"h0.call": {"set": {"3": "extern zz"}}}},
+            "list h0.call slot 3: 'extern zz' is no address",
+        ),
+        (
             {"list": {"h0.call": {"append": ["extern zz"]}}},
             "list h0.call append: 'extern zz' is no address",
         ),
