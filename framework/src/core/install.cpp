@@ -14,6 +14,7 @@ extern "C" int mhfu_hook_deferred_thread(SceSize args, void *argp)
     uint8_t previous_screen = 0xFF;
     for (;;) {
         sceKernelDelayThread(100 * 1000);   /* 10 Hz */
+        mhfu_status_beat(MHFU_FW_THREAD_DEFERRED);
         uint8_t screen = mhfu_world_screen_state();
 
         /* Volatile-memory work waits for the first village visit: the savedata utility

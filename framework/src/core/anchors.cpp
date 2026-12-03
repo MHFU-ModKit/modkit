@@ -51,6 +51,7 @@ extern "C" int mhfu_event_install_thread(SceSize args, void *argp)
             mhfu_log("[events] anchors never became resident; quest events are off");
             return 0;
         }
+        mhfu_status_beat(MHFU_FW_THREAD_FRAMEWORK);
         if (resident()) {
             sceKernelDelayThread(500 * 1000);
             if (resident()) break;
@@ -60,6 +61,7 @@ extern "C" int mhfu_event_install_thread(SceSize args, void *argp)
     for (int index = 0; index < N_ANCHORS; index++) patch(&g_anchors[index]);
     for (;;) {
         sceKernelDelayThread(500 * 1000);
+        mhfu_status_beat(MHFU_FW_THREAD_FRAMEWORK);
         for (int index = 0; index < N_ANCHORS; index++)
             if (mhfu_hook_pristine(g_anchors[index].id, 0)) patch(&g_anchors[index]);
     }

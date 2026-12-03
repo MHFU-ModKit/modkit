@@ -12,6 +12,7 @@
 #include "mhfu/log.h"
 #include "mhfu/world.h"
 #include "lua_host.h"
+#include "internal.h"
 
 #define LUA_MODS_DIR MHFU_HOST_MODS_DIR
 #define LIB_PREFIX   "lib/"
@@ -296,6 +297,14 @@ static void after_reload(lua_State *L)
     lua_gc(L, LUA_GCCOLLECT, 0);
 }
 
+/* Counts one hot reload, and settles the VM after one that ran; 1 when it ran. */
+static int reload_done(int ran)
+{
+    mhfu_status_add(ran ? MHFU_FW_STATUS_RELOADS : MHFU_FW_STATUS_RELOAD_FAILS);
+    if (ran) after_reload(mhfu_lua_vm);
+    return ran;
+}
+
 /* Worker thread. The stat is recorded before the reload, so a script that fails
  * to compile is not retried every poll. A new script is loaded while there is room. */
 void mhfu_lua_hot_reload_scan(void)
@@ -323,10 +332,7 @@ void mhfu_lua_hot_reload_scan(void)
 
         if (!mhfu_lua_enter()) break;          /* VM busy/dead — try later */
         mhfu_log("[lua_host] hot-reload %s ...", dir_entry.d_name);
-        if (load_lua_file(mhfu_lua_vm, dir_entry.d_name) == 0) {
-            after_reload(mhfu_lua_vm);
-            reloaded++;
-        }
+        reloaded += reload_done(load_lua_file(mhfu_lua_vm, dir_entry.d_name) == 0);
         mhfu_lua_leave();
     }
     sceIoDclose(dir);
@@ -337,10 +343,7 @@ void mhfu_lua_hot_reload_scan(void)
         if (restat(tracked) != 1) continue;
         if (!mhfu_lua_enter()) break;
         mhfu_log("[lua_host] hot-reload %s ...", tracked->name);
-        if (rerun_library(mhfu_lua_vm, tracked->name) == 0) {
-            after_reload(mhfu_lua_vm);
-            reloaded++;
-        }
+        reloaded += reload_done(rerun_library(mhfu_lua_vm, tracked->name) == 0);
         mhfu_lua_leave();
     }
     if (reloaded)

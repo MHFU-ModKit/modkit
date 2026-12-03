@@ -14,6 +14,7 @@
 #include "mhfu/ids.h"
 #include "mhfu/npc.h"
 #include "lua_host.h"
+#include "internal.h"
 #include "host.gen.h"
 #include "lua_api.gen.inc"        /* k_mhfu_funcs, k_mhfu_consts, k_sandbox_libs, k_sandbox_removed */
 
@@ -91,10 +92,14 @@ static void call_tick(void)
     if (!mhfu_lua_have_tick) return;
     /* mod ticks touch game memory: running one while the savedata utility loads
      * the save froze it, so only during gameplay */
-    if (!mhfu_world_ms0_io_safe() && g_roamed < ROAM_SETTLED) return;
-    if (!mhfu_lua_enter()) return;
+    if ((!mhfu_world_ms0_io_safe() && g_roamed < ROAM_SETTLED) || !mhfu_lua_enter()) {
+        mhfu_status_add(MHFU_FW_STATUS_TICK_SKIPS);
+        return;
+    }
     lua_getglobal(mhfu_lua_vm, "mhfu_tick");
+    mhfu_status_add(MHFU_FW_STATUS_TICKS);
     if (lua_pcall(mhfu_lua_vm, 0, 0, 0) != LUA_OK) {
+        mhfu_status_add(MHFU_FW_STATUS_TICK_ERRORS);
         mhfu_log("[lua_host] mhfu_tick error: %s", lua_tostring(mhfu_lua_vm, -1));
         lua_pop(mhfu_lua_vm, 1);
     }
@@ -110,6 +115,7 @@ static int worker(SceSize args, void *argp)
     int sub = 0;
     for (;;) {
         sceKernelDelayThread(MHFU_HOST_PASS_MS * 1000);    /* 10 Hz base */
+        mhfu_status_beat(MHFU_FW_THREAD_LUA_HOST);
         if (!mhfu_world_village_roam()) g_roamed = 0;
         else if (g_roamed < ROAM_SETTLED) g_roamed++;
         mhfu_inject_tick();
