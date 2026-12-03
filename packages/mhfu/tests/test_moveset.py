@@ -548,7 +548,8 @@ def seh(rd, rt):
             0x7FFF,
         ),
         ([asm.li("v0", 5), asm.sll("a1", "v0", 3)], 40),
-        ([asm.li("v0", -16), register_word(0x03, "a1", 0, "v0", 4)], 0xFFFF_FFFF),
+        ([asm.li("v0", -16), asm.srl("a1", "v0", 4)], 0x0FFF_FFFF),
+        ([asm.li("v0", -16), asm.sra("a1", "v0", 4)], 0xFFFF_FFFF),
         ([asm.li("v0", 0x80), seb("a1", "v0")], 0xFFFF_FF80),
         ([asm.li("v0", 0x70), seb("a1", "v0")], 0x70),
         ([asm.ori("v0", "zero", 0x8000), seh("a1", "v0")], 0xFFFF_8000),
@@ -731,12 +732,3 @@ def test_unknown_sign_fork(name):
     assert sorted((site.args[0], site.guards) for site in quiet) == [(1, ()), (2, ())]
     unnamed = sign_program(name, [asm.lw("v0", 0x10, "a1")])
     assert sorted(site.guards for site in Walker(unnamed, {EXEC: "anim"}).run(BASE)) == [(), ()]
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="SHIFT_OPS is keyed on the plain MIPS srl, and Allegrex code decodes to its own",
-)
-def test_srl_of_known():
-    words = [asm.li("v0", -16), register_word(0x02, "a1", 0, "v0", 4)]
-    assert a1_after(*words) == [0x0FFF_FFFF]
