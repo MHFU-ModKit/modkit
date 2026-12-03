@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import dataclasses
+import json
 import subprocess
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import pytest
-from mhfu import checkout, inject
+from mhfu import checkout, codec, inject
 from mhfu.scenario import model
 from mhfu_live import stick
 from mhfu_live.scenario import cache, run
@@ -101,27 +104,63 @@ def test_check_names_what_the_model_cannot(root):
     assert any("build.mods" in problem and "none.lua" in problem for problem in found)
 
 
-def test_ports_are_built_by_a_subprocess_and_ride(root, tmp_path, monkeypatch):
+@pytest.fixture
+def ports(root, tmp_path, monkeypatch):
+    """A port manifest and a builder that records its calls and reports `facts`."""
+    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
     (root / "ports").mkdir()
-    (root / "ports/zin.toml").write_text(
-        '[port]\nname = "zin"\nhost_species = 75\npac = "zin.bin"\nreplace = [77]\n'
+    manifest = root / "ports/zin.toml"
+    manifest.write_text("schema = 2\n")
+    state = SimpleNamespace(
+        calls=[],
+        raw="",
+        manifest=manifest,
+        facts=inject.PortFacts("zin", "zin.bin", 75, [77], moves=True),
     )
-    seen = []
 
-    def fake_inject(manifest, top):
-        seen.append(manifest.name)
-        (top / "inject").mkdir(exist_ok=True)
-        (top / "inject/zin.bin").write_bytes(b"pac")
-        (top / "mods/lib/zin_moves.lua").write_text("return {}")
+    def fake_run_inject(path, built):
+        state.calls.append(path.name)
+        (built / "inject/zin.bin").write_bytes(b"pac")
+        (built / "mods/lib/zin_moves.lua").write_text("return {}")
+        report = state.raw or json.dumps(codec.encode(state.facts, defaults=True))
+        (built / run.PORT_REPORT).write_text(report)
 
-    monkeypatch.setattr(run, "_inject_port", fake_inject)
-    text = SCENARIO.replace("[build]", '[build]\nports = ["ports/zin.toml"]')
-    tree = run.stage(model.loads(text), root, tmp_path / "work")
-    assert seen == ["zin.toml"]
-    assert tree["inject/zin.bin"] == b"pac"
+    monkeypatch.setattr(run, "_run_inject", fake_run_inject)
+    return state
+
+
+PORT_BUILD = SCENARIO.replace("[build]", '[build]\nports = ["ports/zin.toml"]')
+
+
+def test_a_port_rides_on_the_facts_the_builder_reports(root, tmp_path, ports):
+    tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
+    assert ports.calls == ["zin.toml"]
+    assert tree["inject/zin.bin"] == b"pac" and tree["mods/lib/zin_moves.lua"] == b"return {}"
     rider = tree["mods/zin_rig.lua"].decode()
     assert "species = 75" in rider and "replace = { 77 }" in rider and "moves = {}" not in rider
     assert {"mods/cli_bridge.lua", "mods/lib/mhfu_port.lua"} <= set(tree)
+
+
+def test_a_port_without_moves_rides_brainless(root, tmp_path, ports):
+    ports.facts = dataclasses.replace(ports.facts, moves=False)
+    tree = run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
+    assert "moves = {}" in tree["mods/zin_rig.lua"].decode()
+
+
+def test_a_built_port_is_cached_by_its_manifest(root, tmp_path, ports):
+    scenario = model.loads(PORT_BUILD)
+    run.stage(scenario, root, tmp_path / "work")
+    run.stage(scenario, root, tmp_path / "work")
+    assert ports.calls == ["zin.toml"]
+    ports.manifest.write_text("schema = 2\n# changed\n")
+    run.stage(scenario, root, tmp_path / "work")
+    assert ports.calls == ["zin.toml", "zin.toml"]
+
+
+def test_a_malformed_report_is_a_run_error(root, tmp_path, ports):
+    ports.raw = '{"name": 1, "extra": true}'
+    with pytest.raises(run.RunError, match="port report"):
+        run.stage(model.loads(PORT_BUILD), root, tmp_path / "work")
 
 
 def test_inject_port_failure_names_the_manifest(tmp_path, monkeypatch):
@@ -131,7 +170,7 @@ def test_inject_port_failure_names_the_manifest(tmp_path, monkeypatch):
         lambda *args, **kwargs: subprocess.CompletedProcess(args, 2, "", "no game data"),
     )
     with pytest.raises(run.RunError, match="no game data"):
-        run._inject_port(tmp_path / "p.toml", tmp_path)
+        run._run_inject(tmp_path / "p.toml", tmp_path)
 
 
 def test_install_of_a_stage_is_idempotent(root, tmp_path):

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,7 @@ __all__ = [
     "MEMSTICK_ROOTS",
     "MODS_SUBDIR",
     "ORIG",
+    "PortFacts",
     "brain_filename",
     "brain_module",
     "brain_path",
@@ -70,6 +72,20 @@ LIB = "lib"
 ORIG = ".orig"
 
 _NAME = re.compile(r"file_(\d{4,6})\b")
+
+
+@dataclass(frozen=True)
+class PortFacts:
+    """What a port manifest says that riding it needs: `mhfu-port inject --report` writes it
+    (through `mhfu.codec`) and the scenario runner reads it back."""
+
+    name: str
+    pac: str
+    """The built model PAC's file name in the inject directory."""
+    host_species: int
+    replace: list[int] = field(default_factory=list)
+    moves: bool = False
+    """The port has a moves module (`port_module(name, "moves")`): the rider keeps its brain."""
 
 
 def port_module(port: str, kind: str) -> str:

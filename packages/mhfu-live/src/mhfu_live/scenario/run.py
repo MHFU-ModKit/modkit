@@ -18,20 +18,20 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import importlib.metadata
+import json
 import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from mhfu import addresses, checkout, inject, points
+from mhfu import addresses, checkout, codec, inject, points
 from mhfu.files import Extracted
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
@@ -164,13 +164,14 @@ def ensure_out_dir(out: Path) -> Path:
 # --- build ---
 
 
-def _port_table(manifest: Path) -> dict[str, Any]:
-    port = tomllib.loads(manifest.read_text(encoding="utf-8")).get("port", {})
-    return dict(port) if isinstance(port, dict) else {}
+PORT_REPORT = "port.json"
+"""The facts `mhfu-port inject --report` writes beside a built port's directories."""
+INJECT_DIR = inject.INJECT_SUBDIR.rpartition("/")[2]
 
 
-def _inject_port(manifest: Path, top: Path) -> None:
-    """`mhfu-port inject` into `top`, in a subprocess: the runner is MIT, the port builder GPL."""
+def _run_inject(manifest: Path, built: Path) -> None:
+    """`mhfu-port inject` into `built` (`inject/`, `mods/lib/`, the report), in a subprocess: the
+    runner is MIT, the port builder GPL."""
     code = "import sys; from mhfu_port.cli import main; sys.exit(main(sys.argv[1:]))"
     command = [
         sys.executable,
@@ -179,15 +180,57 @@ def _inject_port(manifest: Path, top: Path) -> None:
         "inject",
         str(manifest),
         "--dir",
-        str(top / inject.INJECT_SUBDIR.rpartition("/")[2]),
+        str(built / INJECT_DIR),
         "--lib",
-        str(top / stick_module.MODS_DIR / inject.LIB),
+        str(built / stick_module.MODS_DIR / inject.LIB),
+        "--report",
+        str(built / PORT_REPORT),
     ]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
         raise RunError(
             f"mhfu-port inject {manifest}: {(done.stderr or done.stdout).strip()[-400:]}"
         )
+
+
+def _builder_versions() -> str:
+    return " ".join(f"{name} {_modules().get(name, '')}" for name in ("mhfu", "mhfu-port"))
+
+
+def _built_port(manifest: Path) -> Path:
+    """A port built once per manifest: its `inject/`, `mods/lib/` and report, in the cache.
+
+    The key is the manifest's bytes and the builder's versions, not the game data or the builder's
+    code: delete `<cache>/ports` after changing either.
+    """
+    key = _sha256(manifest.read_bytes() + _builder_versions().encode())
+    built = cache.cache_root() / "ports" / key
+    if not built.is_dir():
+        partial = built.with_name(f"{key}.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        (partial / INJECT_DIR).mkdir(parents=True)
+        (partial / stick_module.MODS_DIR / inject.LIB).mkdir(parents=True)
+        _run_inject(manifest, partial)
+        partial.rename(built)
+    return built
+
+
+def _stage_port(manifest: Path, top: Path) -> dict[str, bytes]:
+    """Put a built port into the staged `top`; the bridge, runtime and rider that ride it."""
+    built = _built_port(manifest)
+    shutil.copytree(built / INJECT_DIR, top / INJECT_DIR, dirs_exist_ok=True)
+    lib = Path(stick_module.MODS_DIR) / inject.LIB
+    shutil.copytree(built / lib, top / lib, dirs_exist_ok=True)
+    problems: list[str] = []
+    facts = codec.decode(
+        inject.PortFacts,
+        json.loads((built / PORT_REPORT).read_text(encoding="utf-8")),
+        "port report",
+        problems,
+    )
+    if facts is None:
+        raise RunError(f"{manifest}: {'; '.join(problems)}")
+    return clips.port_files(facts.name, facts.pac, facts.host_species, facts.replace, facts.moves)
 
 
 def _ship_brain(path: Path, stick_root: Path) -> None:
@@ -235,27 +278,12 @@ def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
         if spec.bridge:
             tree |= clips.bridge_file()
         for manifest in map(lambda name: resolve(name, root), spec.ports):
-            _inject_port(manifest, top)
-            tree.update(_rider_files(manifest, top))
+            tree.update(_stage_port(manifest, top))
         for name in spec.brains:
             _ship_brain(resolve(name, root), stick_root)
     except FileNotFoundError as error:
         raise RunError(f"build: {error}") from error
     return tree | stick_module.read_tree(top)
-
-
-def _rider_files(manifest: Path, top: Path) -> dict[str, bytes]:
-    """The bridge, runtime and rider of a port built into `top` (see `clips.port_files`)."""
-    table = _port_table(manifest)
-    name = str(table.get("name", manifest.stem))
-    moves = top / stick_module.MODS_DIR / inject.LIB / inject.port_module(name, "moves")
-    return clips.port_files(
-        name,
-        str(table.get("pac", f"{name}.bin")),
-        int(table.get("host_species", 75)),
-        [int(species) for species in table.get("replace", [])],
-        moves.is_file(),
-    )
 
 
 def work_dir(scenario: model.Scenario) -> Path:
