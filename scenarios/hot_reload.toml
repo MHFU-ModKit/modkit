@@ -1,0 +1,37 @@
+schema = 1
+name = "hot_reload"
+doc = "A rewritten probe mod is reloaded in a quest: RELOADS counts and the new log line appears."
+suites = [
+    "smoke",
+]
+metric = [
+    { name = "reloads", value = "framework.reloads" },
+]
+expect = [
+    { name = "reload counted", at_end = "metric.reloads.delta >= 1" },
+    { name = "no failed reload", at_end = "framework.reload_fails == 0" },
+    { name = "new version logs", count = { log = "\\[probe_hot\\] v2" }, min = 1 },
+]
+
+[build]
+mods = [
+    "scenarios/mods/probe_hot.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+
+[run]
+seconds = 30.0

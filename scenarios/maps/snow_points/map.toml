@@ -1,0 +1,22 @@
+# Three points of the Snowy Mountains for the `rig.goto` scenarios: stage, then x, floor y, z.
+[map]
+name = "snow_points"
+row = 11
+
+[[point]]
+name = "tigrex_wall"
+stage = 97
+at = [10900.0, 325.0, 9200.0]
+note = "north face of the section-8 wall a Tigrex sticks to"
+
+[[point]]
+name = "sec3_root"
+stage = 94
+at = [11000.0, 0.0, 11200.0]
+note = "section 3, at the foot of its climbable wall"
+
+[[point]]
+name = "sec7_landing"
+stage = 96
+at = [10500.0, 0.0, 15500.0]
+note = "section 7, where section 2's high exit lands"

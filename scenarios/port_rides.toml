@@ -1,0 +1,42 @@
+schema = 1
+name = "port_rides"
+doc = "The Brute port spawns and is drawn, enters moves, hits a pinned hunter and the Lua tick stays clean."
+suites = [
+    "smoke",
+]
+monster = [
+    { label = "brute", species = "Tigrex", summon = { distance = 600.0 } },
+]
+metric = [
+    { name = "moves", count = { changes = "brute.slot_actions" } },
+    { name = "hits", count = { hits = "hunter" } },
+]
+expect = [
+    { name = "drawn", eventually = "brute.drawn", within = 20.0 },
+    { name = "enters at least 3 moves", count = { changes = "brute.slot_actions" }, min = 3 },
+    { name = "hits the hunter", count = { hits = "hunter" }, min = 1 },
+    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
+]
+
+[build]
+ports = [
+    "ports/brute_tigrex.toml",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+position = [
+    6400.0,
+    7800.0,
+]
+facing = 90.0
+weapon = "sheathed"

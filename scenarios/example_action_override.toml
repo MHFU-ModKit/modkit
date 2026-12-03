@@ -1,0 +1,59 @@
+schema = 1
+name = "example_action_override"
+doc = "framework/lua/examples/action_override.lua loads and swaps a Tigrex's clip within 60 s."
+monster = [
+    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/action_override.lua",
+    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/probe_core.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+position = [
+    6400.0,
+    7800.0,
+]
+facing = 90.0
+weapon = "sheathed"
+
+[[expect]]
+name = "ticks"
+min = 20
+
+[expect.count]
+log = "\\[probe_core\\] tick"
+
+[[expect]]
+name = "swaps a clip"
+min = 1
+
+[expect.count]
+log = "\\[action_override\\] a1"
+
+[[expect]]
+name = "no fault line"
+max = 0
+
+[expect.count]
+log = "compile FAILED|exec entry not original"
+
+[expect.control]
+log = "\\[probe_core\\] tick"
+min = 1

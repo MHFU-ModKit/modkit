@@ -1,0 +1,75 @@
+schema = 1
+name = "soak"
+doc = "Every probe for 15 minutes: no crash, no fault line, the tick runs clean and the heartbeat never stops."
+monster = [
+    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+]
+metric = [
+    { name = "ticks", value = "framework.ticks" },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/probe_core.lua",
+    "scenarios/mods/probe_events.lua",
+    "scenarios/mods/probe_rule.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+brains = [
+    "brains/em75.toml",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+position = [
+    6400.0,
+    7800.0,
+]
+facing = 90.0
+weapon = "sheathed"
+
+[run]
+seconds = 900.0
+sample_hz = 1.0
+
+[[expect]]
+name = "ticks at 2 Hz"
+at_end = "1620 <= metric.ticks.delta <= 1980"
+
+[[expect]]
+name = "heartbeat never stops"
+min = 400
+
+[expect.count]
+log = "\\[probe_core\\] tick"
+
+[[expect]]
+name = "no Lua tick error"
+at_end = "framework.tick_errors == 0"
+
+[[expect]]
+name = "no failed reload"
+at_end = "framework.reload_fails == 0"
+
+[[expect]]
+name = "no fault line"
+max = 0
+
+[expect.count]
+log = "compile FAILED|exec entry not original"
+
+[expect.control]
+log = "\\[probe_core\\] tick"
+min = 1

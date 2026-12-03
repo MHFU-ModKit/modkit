@@ -1,0 +1,40 @@
+schema = 1
+name = "example_ported_brute"
+doc = "framework/lua/examples/ported_brute.lua loads next to its port: the tick runs at 2 Hz and its brain reports the Brute."
+monster = [
+    { label = "brute", species = "Tigrex", summon = { distance = 600.0 } },
+]
+metric = [
+    { name = "ticks", value = "framework.ticks" },
+]
+expect = [
+    { name = "ticks at 2 Hz", at_end = "108 <= metric.ticks.delta <= 132" },
+    { name = "the brain reports", count = { log = "\\[ported_brute\\] in your section" }, min = 1 },
+    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/ported_brute.lua",
+]
+ports = [
+    "ports/brute_tigrex.toml",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+position = [
+    6400.0,
+    7800.0,
+]
+facing = 90.0
+weapon = "sheathed"

@@ -1,0 +1,57 @@
+schema = 1
+name = "em_vhook_rule"
+doc = "The Tigrex brain of brains/em75.toml is deployed and a brain rule fires within 60 s."
+suites = [
+    "smoke",
+]
+monster = [
+    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+]
+
+[build]
+mods = [
+    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/probe_rule.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+brains = [
+    "brains/em75.toml",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+position = [
+    6400.0,
+    7800.0,
+]
+facing = 90.0
+weapon = "sheathed"
+
+[[expect]]
+name = "a rule fires"
+min = 1
+
+[expect.count]
+log = "\\[probe_rule\\] fires"
+
+[[expect]]
+name = "no fault line"
+max = 0
+
+[expect.count]
+log = "compile FAILED|exec entry not original"
+
+[expect.control]
+log = "\\[probe_rule\\] tick"
+min = 1

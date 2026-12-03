@@ -1,0 +1,90 @@
+schema = 1
+name = "events_reach_lua"
+doc = "Two area changes: MAP_SECTION_ENTERED counts, the probe logs each section; a summoned Giadrome's actions reach Lua."
+suites = [
+    "smoke",
+]
+monster = [
+    { label = "giadrome", species = "Giadrome" },
+]
+metric = [
+    { name = "sections", value = "framework.events['map_section_entered']" },
+    { name = "spawn_lines", count = { log = "\\[probe_events\\] spawn" } },
+]
+
+[build]
+mods = [
+    "scenarios/mods/probe_core.lua",
+    "scenarios/mods/probe_events.lua",
+]
+libs = [
+    "scenarios/mods/lib/probe.lua",
+]
+
+[start]
+rank = 1
+quest = "Giadrome"
+
+[player]
+health = "max"
+pin = [
+    "health",
+    "clock",
+]
+cull_small = true
+point = "tigrex_wall"
+map = "scenarios/maps/snow_points"
+
+[run]
+seconds = 40.0
+
+[[step]]
+at = 10.0
+rig = "goto"
+args = [
+    "sec3_root",
+]
+
+[[step]]
+at = 20.0
+rig = "goto"
+args = [
+    "sec7_landing",
+]
+
+[[step]]
+at = 28.0
+rig = "summon"
+args = [
+    "giadrome",
+]
+
+[[expect]]
+name = "section events counted"
+at_end = "metric.sections.delta >= 2"
+
+[[expect]]
+name = "probe logs the sections"
+min = 2
+
+[expect.count]
+log = "\\[probe_core\\] section"
+
+[[expect]]
+name = "actions reach Lua"
+after = 28.0
+min = 1
+
+[expect.count]
+log = "\\[probe_events\\] action"
+
+[[expect]]
+name = "no fault line"
+max = 0
+
+[expect.count]
+log = "compile FAILED|exec entry not original"
+
+[expect.control]
+log = "\\[probe_core\\] tick"
+min = 1
