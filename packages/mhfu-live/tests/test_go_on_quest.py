@@ -90,3 +90,18 @@ def test_a_failure_is_one_line(run, monkeypatch, capsys):
     code, _, _ = run("--quest", "velo")
     assert code == 1
     assert capsys.readouterr().err == "mhfu go-on-quest: no contract for 'velo' in 3 attempts\n"
+
+
+def test_go_on_quest_stops_where_it_is_told(run, fake):
+    seen = []
+    session = Session.attach(fake.port, timeout=5)
+    quests_calls = []
+    for until in ("village", "board", "accepted"):
+        quests_calls.append(
+            quests.go_on_quest(session, until=until, quest="velo", rank=1, log=seen.append)
+        )
+    assert quests_calls[:2] == [None, None] and quests_calls[2].area is None
+    assert "village" in seen
+    with pytest.raises(ValueError, match="needs a quest name"):
+        quests.go_on_quest(session, until="quest")
+    session.close()

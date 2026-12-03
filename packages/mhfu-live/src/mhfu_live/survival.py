@@ -12,6 +12,7 @@ shove a hunter standing still, so a test culls them.
 
 from __future__ import annotations
 
+import struct
 import threading
 from collections.abc import Callable, Collection, Iterable
 from types import TracebackType
@@ -32,6 +33,7 @@ __all__ = [
     "hold_timer",
     "is_big",
     "top_up_hp",
+    "top_up_sharpness",
 ]
 
 FULL_TIMER = 90000  # quest frames at 30 Hz, 50 minutes, what a new quest starts with
@@ -62,6 +64,12 @@ def hold_timer(session: Session, frames: int = FULL_TIMER) -> None:
     """Set the quest clock; both cells, or the second one runs on."""
     session.game.quest.timer = frames
     session.game.quest_timer_mirror = frames
+
+
+def top_up_sharpness(session: Session) -> None:
+    """Set the weapon's current sharpness to its ceiling."""
+    mem = session.mem
+    mem.write(addresses.SHARPNESS, struct.pack("<H", mem.u16(addresses.SHARPNESS_MAX)))
 
 
 def top_up_hp(session: Session, health: int = 100) -> None:
@@ -103,6 +111,7 @@ class Guard:
         rescan: float = 4.0,
         timer_every: float = 15.0,
         timer_frames: int = FULL_TIMER,
+        sharpness: bool = False,
         log: Callable[[str], None] | None = None,
     ) -> None:
         self.session = session
@@ -114,6 +123,7 @@ class Guard:
         self.rescan = rescan
         self.timer_every = timer_every
         self.timer_frames = timer_frames
+        self.sharpness = sharpness
         self.log = log or (lambda _: None)
         self.monsters: list[Entity] = []
         self.hp_writes = 0
@@ -157,6 +167,8 @@ class Guard:
                     calm(self.session, self.monsters)
                 if self.cull_small:
                     self.culled += cull(self.session)
+                if self.sharpness:
+                    top_up_sharpness(self.session)
                 if self.health is not None:
                     top_up_hp(self.session, self.health)
                     self.hp_writes += 1
@@ -172,6 +184,8 @@ class Guard:
             held.append(f"hp pinned at {self.health} ({self.hp_writes} writes)")
         if self.timer:
             held.append("clock held")
+        if self.sharpness:
+            held.append("sharpness held")
         if self.calm_monsters:
             held.append(f"{len(self.monsters)} big monster(s) calmed")
         if self.cull_small:

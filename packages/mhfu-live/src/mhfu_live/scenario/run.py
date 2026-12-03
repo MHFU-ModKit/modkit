@@ -1,0 +1,983 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""Run a scenario file in a lane: build, key, start, setup, sample, verdict.
+
+    result = run_file("scenarios/example.toml", lane=2, out=Path("runs/example"))
+    key = cache_key(scenario, stick)          # what the start's cached state is filed under
+    sys.exit(result.exit_code)
+
+One function per phase. `stage` makes the build's tree and `mhfu_live.stick.install` writes it;
+`start` decides between a cached state and a cold boot from the evidence of each load; `setup`
+puts the player and the monsters where the file says; `Execution` samples once per timeline
+sample, in one pause, fires the steps at their emulated times and watches the guards. A run
+that measured nothing is `invalid`, never `pass` or `fail`.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import importlib.metadata
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal
+
+from mhfu import addresses, checkout, inject, points
+from mhfu.files import Extracted
+from mhfu.scenario import model, names, verdict
+from mhfu.scenario.expr import Expression, Scope, metric_scope
+from mhfu.scenario.result import (
+    BuildRef,
+    ClockRef,
+    EmulatorRef,
+    FrameworkRef,
+    GuardReport,
+    Result,
+    ScenarioRef,
+    StartRef,
+    dumps_result,
+)
+from mhfu.structs import SPECIES_IDS, BigMonster, FrameworkStatus, Player, Screen
+from mhfu_ai_script import brainfile, build
+from mhfu_ai_script import stick as brain_stick
+from ppsspp_debug import DebuggerError, Disconnected, Unsupported
+
+from mhfu_live import boot, quests, route, timecontrol
+from mhfu_live import framework as framework_status
+from mhfu_live import stick as stick_module
+from mhfu_live.clips import rider
+from mhfu_live.rig import Rig, big_monsters
+from mhfu_live.scenario import cache
+from mhfu_live.scenario.sources import Sources
+from mhfu_live.session import Launcher, Session
+
+__all__ = [
+    "RunError",
+    "cache_key",
+    "check",
+    "ensure_out_dir",
+    "run_file",
+    "stage",
+]
+
+ALIVE_WAIT = 1.0
+"""Wall seconds between the two framework readings that tell a live framework from a dead one."""
+MIN_BEAT_SPAN = 2.0
+"""Emulated seconds a framework thread may stand still before guard G3 trips."""
+BIND_TIMEOUT = 30.0
+"""Wall seconds a labelled monster has to be in the registry after the start."""
+FRAMES_PER_SECOND = 60
+FILM_FPS = 4.0
+WALL_PER_EMULATED = 2.0
+"""A run ends at `seconds * WALL_PER_EMULATED + WALL_SLACK` wall seconds whatever the clock says."""
+WALL_SLACK = 60.0
+SETUP_TICK = 0.5
+PERIODIC = tuple(name for name in addresses.FW_THREAD.names if name != "lua_exec")
+"""The framework threads that beat on a timer; `lua_exec` beats per request served."""
+
+
+class RunError(RuntimeError):
+    """A run that could not be set up or carried on: the verdict is `error`."""
+
+
+# --- offline ---
+
+
+def resolve(name: str, root: Path) -> Path:
+    """A path of the scenario file: absolute, or under `root` (the modkit checkout)."""
+    path = Path(name).expanduser()
+    return path if path.is_absolute() else root / path
+
+
+def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
+    """What the model leaves to the runner: the start's rank and language, and every build path
+    exists. Empty when the runner can carry the file out."""
+    root = Path.cwd() if root is None else root
+    found: list[str] = []
+    start = scenario.start
+    if start.state is None and not 0 <= start.rank < len(quests.RANKS):
+        found.append(f"start.rank {start.rank}: 0 to {len(quests.RANKS) - 1}")
+    if start.language not in boot.LANGUAGES:
+        found.append(f"start.language {start.language!r}: one of {', '.join(boot.LANGUAGES)}")
+    if start.state is not None and not resolve(start.state, root).is_file():
+        found.append(f"start.state {start.state}: no such file")
+    build_spec = scenario.build
+    wanted = {
+        "mods": build_spec.mods,
+        "libs": build_spec.libs,
+        "ports": build_spec.ports,
+        "brains": build_spec.brains,
+    }
+    if build_spec.prx not in ("checkout", "none"):
+        wanted["prx"] = [build_spec.prx]
+    for kind, paths in wanted.items():
+        found += [
+            f"build.{kind}: no file {path} under {root}"
+            for path in paths
+            if not resolve(path, root).is_file()
+        ]
+    if scenario.player.map_dir is not None and not resolve(scenario.player.map_dir, root).exists():
+        found.append(f"player.map {scenario.player.map_dir}: no such folder")
+    return found
+
+
+def ensure_out_dir(out: Path) -> Path:
+    """`out`, refused when it lies in a git work tree that does not ignore it, so no screenshot or
+    state lands in a repository by accident."""
+    out = out.expanduser().resolve()
+    anchor = next(parent for parent in [out, *out.parents] if parent.is_dir())
+    inside = subprocess.run(
+        ["git", "-C", str(anchor), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if inside.returncode == 0 and inside.stdout.strip() == "true":
+        ignored = subprocess.run(
+            ["git", "-C", str(anchor), "check-ignore", "-q", str(out / "result.json")],
+            capture_output=True,
+            check=False,
+        )
+        if ignored.returncode != 0:
+            raise ValueError(f"{out} is inside a git work tree that does not ignore it")
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+# --- build ---
+
+
+def _port_table(manifest: Path) -> dict[str, Any]:
+    port = tomllib.loads(manifest.read_text(encoding="utf-8")).get("port", {})
+    return dict(port) if isinstance(port, dict) else {}
+
+
+def _inject_port(manifest: Path, top: Path) -> None:
+    """`mhfu-port inject` into `top`, in a subprocess: the runner is MIT, the port builder GPL."""
+    code = "import sys; from mhfu_port.cli import main; sys.exit(main(sys.argv[1:]))"
+    command = [
+        sys.executable,
+        "-c",
+        code,
+        "inject",
+        str(manifest),
+        "--dir",
+        str(top / inject.INJECT_SUBDIR.rpartition("/")[2]),
+        "--lib",
+        str(top / stick_module.MODS_DIR / inject.LIB),
+    ]
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise RunError(
+            f"mhfu-port inject {manifest}: {(done.stderr or done.stdout).strip()[-400:]}"
+        )
+
+
+def _ship_brain(path: Path, stick_root: Path) -> None:
+    """A brain file built as `mhfu brain deploy --doc` does, onto the staging stick."""
+    try:
+        brain_file = brainfile.load(path)
+        built = build.compile(brain_file, Extracted.find(None), brain_file.overlay)
+    except (FileNotFoundError, ValueError) as error:
+        raise RunError(f"brain {path}: {error}") from error
+    if built.container is None:
+        raise RunError(f"brain {path}: the build has errors, so there is no container")
+    brain_stick.ship(built, stick_root)
+
+
+def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
+    """The tree the build puts on the stick, as `mhfu_live.stick.install` takes it.
+
+    Ports and brains are built into `work` (rebuilt each time); every other file is read from
+    `root`, the modkit checkout.
+    """
+    spec = scenario.build
+    shutil.rmtree(work, ignore_errors=True)
+    stick_root = work / "PSP"
+    top = stick_module.framework_dir(stick_root)
+    for directory in stick_module.MANAGED_DIRS:
+        (top / directory).mkdir(parents=True)
+    (top / stick_module.MODS_DIR / inject.LIB).mkdir(parents=True, exist_ok=True)
+    tree: dict[str, bytes] = {}
+    mods = PurePosixPath(stick_module.MODS_DIR)
+    try:
+        if spec.prx != "none":
+            prx = (
+                root / "framework/build" / checkout.PRX_NAME
+                if spec.prx == "checkout"
+                else resolve(spec.prx, root)
+            )
+            tree[checkout.PRX_NAME] = prx.read_bytes()
+            tree[stick_module.PLUGIN_INI] = (
+                root / "framework" / stick_module.PLUGIN_INI
+            ).read_bytes()
+        for name in spec.mods:
+            tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
+        for name in spec.libs:
+            tree[str(mods / inject.LIB / Path(name).name)] = resolve(name, root).read_bytes()
+        if spec.bridge or spec.ports:
+            tree[str(mods / checkout.cli_bridge().name)] = checkout.cli_bridge().read_bytes()
+        for manifest in map(lambda name: resolve(name, root), spec.ports):
+            _inject_port(manifest, top)
+            tree.update(_rider_files(manifest, top))
+        for name in spec.brains:
+            _ship_brain(resolve(name, root), stick_root)
+    except FileNotFoundError as error:
+        raise RunError(f"build: {error}") from error
+    return tree | stick_module.read_tree(top)
+
+
+def _rider_files(manifest: Path, top: Path) -> dict[str, bytes]:
+    """A port's rider mod and the runtime it requires."""
+    table = _port_table(manifest)
+    name = str(table.get("name", manifest.stem))
+    moves = top / stick_module.MODS_DIR / inject.LIB / inject.port_module(name, "moves")
+    text = rider(
+        name,
+        str(table.get("pac", f"{name}.bin")),
+        int(table.get("host_species", 75)),
+        [int(species) for species in table.get("replace", [])],
+        brain=moves.is_file(),
+    )
+    mods = PurePosixPath(stick_module.MODS_DIR)
+    runtime = checkout.port_runtime()
+    return {
+        str(mods / f"{name}_rig.lua"): text.encode(),
+        str(mods / inject.LIB / runtime.name): runtime.read_bytes(),
+    }
+
+
+def work_dir(scenario: model.Scenario) -> Path:
+    """Where the scenario's build is staged."""
+    return cache.cache_root() / "build" / scenario.name
+
+
+def cache_key(
+    scenario: model.Scenario,
+    stick: Path,
+    *,
+    launcher: Launcher | None = None,
+    root: Path | None = None,
+) -> str:
+    """What the scenario's start is filed under: the staged tree, the start, `stick`'s save, the
+    emulator build and the launcher kind (see `cache.key`)."""
+    launcher = launcher or Launcher.from_env()
+    tree = stage(scenario, Path.cwd() if root is None else root, work_dir(scenario))
+    return cache.key(
+        stick_module.manifest(tree),
+        scenario.start,
+        cache.save_digest(stick),
+        cache.emulator_identity(launcher),
+        "docker" if launcher.docker else "local",
+    )
+
+
+# --- start ---
+
+
+@dataclass
+class Started:
+    """A game at the start's prefix."""
+
+    rig: Rig
+    mode: Literal["state", "cold"]
+    key: str
+    ready_seconds: float
+    fallback: str | None = None
+
+
+def alive(session: Session) -> tuple[bool, str]:
+    """Whether the framework's beats advance over ALIVE_WAIT seconds (guard G3, at the start):
+    every periodic thread must; `lua_exec` beats per request, so it may stand still."""
+    first = framework_status.status(session.mem)
+    if first is None:
+        return False, "no framework status block"
+    session.sleep(ALIVE_WAIT)
+    second = framework_status.status(session.mem)
+    if second is None or not second.current:
+        return False, "the status block went away or is of another layout"
+    stuck = [name for name in framework_status.stalled(first, second) if name in PERIODIC]
+    return (False, f"beats stand still: {', '.join(stuck)}") if stuck else (True, "")
+
+
+def _cold(
+    scenario: model.Scenario,
+    launcher: Launcher,
+    name: str,
+    prx_sha256: str | None,
+    log: Callable[[str], None],
+) -> tuple[Rig, float]:
+    began = time.monotonic()
+    session = Session.launch(launcher, cold=True, stop_on_exit=False)
+    rig = Rig(session, launcher)
+    try:
+        spec = scenario.start
+        with boot.fast_forward(session, True):
+            quests.go_on_quest(
+                session,
+                until=spec.until,
+                board=spec.board,
+                rank=spec.rank,
+                quest=spec.quest or None,
+                language=spec.language,
+                log=log,
+            )
+        if scenario.has_framework:
+            ok, reason = alive(session)
+            if not ok:
+                raise RunError(f"the framework is dead after a cold boot: {reason}")
+    except BaseException:
+        rig.close()
+        raise
+    ready = time.monotonic() - began
+    directory = cache.state_dir(launcher)
+    directory.mkdir(parents=True, exist_ok=True)
+    rig.save(launcher.seen(cache.state_path(directory, name)))
+    cache.write_sidecar(
+        directory,
+        cache.Sidecar(
+            name,
+            scenario.name,
+            prx_sha256,
+            "alive" if scenario.has_framework else "none",
+            ready_seconds=ready,
+        ),
+    )
+    cache.prune(directory)
+    return rig, ready
+
+
+def start(
+    scenario: model.Scenario,
+    launcher: Launcher,
+    name: str,
+    prx_sha256: str | None,
+    *,
+    cold: bool,
+    root: Path,
+    log: Callable[[str], None] = lambda _: None,
+) -> Started:
+    """The game at the start's prefix: a state the file names, the cached state of key `name`, or
+    a cold boot that saves one. A cached state is used only when its sidecar agrees with the
+    deployed PRX and the framework is alive after loading it; else the run falls back to cold,
+    and a state whose framework died is marked so."""
+    began = time.monotonic()
+    if scenario.start.state is not None:
+        rig = Rig.open(launcher, state=launcher.seen(resolve(scenario.start.state, root)))
+        return Started(rig, "state", name, time.monotonic() - began)
+    directory = cache.state_dir(launcher)
+    sidecar = cache.read_sidecar(directory, name)
+    path = cache.state_path(directory, name)
+    fallback: str | None = "forced cold boot" if cold else None
+    if fallback is None and not path.is_file():
+        fallback = "no cached state"
+    elif fallback is None and sidecar is None:
+        fallback = "the cached state has no sidecar"
+    elif fallback is None and sidecar is not None and sidecar.framework == "dead":
+        fallback = f"framework does not survive a load: {sidecar.reason}"
+    elif fallback is None and sidecar is not None and sidecar.prx_sha256 != prx_sha256:
+        fallback = "the state was saved with another PRX build"
+    if fallback is None:
+        rig = Rig.open(launcher, state=launcher.seen(path))
+        if not scenario.has_framework:
+            cache.touch(directory, name)
+            return Started(rig, "state", name, time.monotonic() - began)
+        ok, reason = alive(rig.session)
+        if ok:
+            cache.touch(directory, name)
+            return Started(rig, "state", name, time.monotonic() - began)
+        rig.close()
+        assert sidecar is not None
+        cache.write_sidecar(
+            directory, dataclasses.replace(sidecar, framework="dead", reason=reason)
+        )
+        fallback = f"framework does not survive a load: {reason}"
+    rig, ready = _cold(scenario, launcher, name, prx_sha256, log)
+    return Started(rig, "cold", name, ready, fallback)
+
+
+# --- setup and steps ---
+
+
+@dataclass
+class World:
+    """What a run's steps and samples act on."""
+
+    rig: Rig
+    scenario: model.Scenario
+    root: Path
+    monsters: dict[str, BigMonster] = field(default_factory=dict)
+    _plan: route.Map | None = None
+    _points: dict[str, points.Point] | None = None
+
+    @property
+    def session(self) -> Session:
+        return self.rig.session
+
+    def monster(self, label: str) -> BigMonster:
+        return self.monsters[label]
+
+    def point(self, name: str) -> points.Point:
+        if self._points is None:
+            folder = resolve(self.scenario.player.map_dir or "", self.root)
+            self._points = {point.name: point for point in points.load(folder)}
+        if name not in self._points:
+            raise RunError(f"no point {name!r} in the player's map")
+        return self._points[name]
+
+    def plan(self) -> route.Map:
+        if self._plan is None:
+            self._plan = route.Map.live(self.session, Extracted.find(None))
+        return self._plan
+
+
+def _bind(world: World) -> None:
+    """Bind each `[[monster]]` label to the big monster of its species, waiting for a port's."""
+    ids = {name: number for number, name in SPECIES_IDS.items()}
+    for monster in world.scenario.monster:
+        species = ids[monster.species]
+
+        def found(species: int = species) -> BigMonster | None:
+            taken = {bound.base for bound in world.monsters.values()}
+            return next(
+                (
+                    candidate
+                    for candidate in big_monsters(world.session)
+                    if candidate.species == species and candidate.base not in taken
+                ),
+                None,
+            )
+
+        try:
+            bound = world.session.wait(
+                found, BIND_TIMEOUT, f"a {monster.species} for {monster.label!r}"
+            )
+        except TimeoutError as error:
+            raise RunError(str(error)) from error
+        if bound is not None:
+            world.monsters[monster.label] = bound
+
+
+def setup(world: World, seed: int | None) -> None:
+    """`[player]`, `[[monster]]` and `[rng]` of the file, applied to the started game."""
+    rig, scenario = world.rig, world.scenario
+    spec = scenario.player
+    player = world.session.game.player
+    if spec.position is not None:
+        rig.teleport(*spec.position)
+    elif spec.point is not None:
+        rig.goto(world.point(spec.point), world.plan())
+    if spec.facing is not None:
+        player.yaw = round(spec.facing / 360.0 * 0x10000) % 0x10000
+    if spec.weapon is not None:
+        world.session.game.weapon_drawn = int(spec.weapon == "drawn")
+    if spec.health is not None:
+        player.health = player.max_hp if spec.health == "max" else spec.health
+    _bind(world)
+    for monster in scenario.monster:
+        bound = world.monster(monster.label)
+        if monster.summon is not None:
+            rig.summon(
+                bound,
+                distance=monster.summon.distance or names.SUMMON_DISTANCE,
+                bearing=monster.summon.bearing,
+            )
+        if monster.hold:
+            rig.hold(bound)
+    chosen = seed if seed is not None else (scenario.rng.seed if scenario.rng else None)
+    if chosen is not None:
+        timecontrol.pin_rng(world.session, chosen)
+    speed = scenario.run.speed
+    if speed == "fast":
+        rig.speed(fast=True)
+    else:
+        with suppress(Unsupported):  # stock PPSSPP runs at its own rate
+            world.session.client.set_speed(int(speed))
+
+
+def _percent(world: World, args: list[Any]) -> None:
+    if not args:
+        world.rig.speed(fast=False)
+    elif args[0] == "fast":
+        world.rig.speed(fast=True)
+    else:
+        world.session.client.set_speed(int(args[0]))
+
+
+def _monster_or_none(world: World, args: list[Any], index: int) -> BigMonster | None:
+    return world.monster(args[index]) if len(args) > index else None
+
+
+ACTIONS: dict[str, Callable[[World, list[Any]], object]] = {
+    "teleport": lambda world, args: world.rig.teleport(*args),
+    "summon": lambda world, args: world.rig.summon(_monster_or_none(world, args, 0)),
+    "hold": lambda world, args: world.rig.hold(_monster_or_none(world, args, 0)),
+    "aim": lambda world, args: world.rig.aim(args[0], _monster_or_none(world, args, 1)),
+    "goto": lambda world, args: world.rig.goto(world.point(args[0]), world.plan()),
+    "speed": _percent,
+}
+"""Each `names.ACTIONS` step action: what the runner calls on the `Rig`."""
+
+
+def _write(world: World, target: str, value: float) -> None:
+    root, _, name = target.partition(".")
+    view: Any = (
+        Player(world.session.mem, world.session.game.player.base)
+        if root == "player"
+        else world.monster(root)
+    )
+    setattr(view, name, value)
+
+
+def fire(world: World, step: model.Step, lockstep: timecontrol.Frames | None) -> bool:
+    """Carry out one step; True when it may have moved the area (`goto`)."""
+    if step.rig is not None:
+        ACTIONS[step.rig](world, list(step.args))
+        return step.rig == "goto"
+    if step.write is not None:
+        _write(world, step.write, step.value or 0)
+        return False
+    button, frames = step.press or "", step.frames or 1
+    if lockstep is not None:
+        world.session.client.hold(button)  # type: ignore[arg-type]
+        lockstep.step(frames)
+        world.session.client.release(button)  # type: ignore[arg-type]
+    else:
+        with boot.own_speed(world.session):
+            world.session.press(button, frames)  # type: ignore[arg-type]
+    return False
+
+
+# --- the run ---
+
+
+def status_fields(status: FrameworkStatus | None) -> dict[str, Any] | None:
+    """A status block as plain data, for the result."""
+    if status is None:
+        return None
+    return {name: getattr(status, name) for name in sorted(names.attributes(FrameworkStatus))}
+
+
+@dataclass
+class Execution:
+    """The run phase: the timeline of samples and steps, and the guards."""
+
+    world: World
+    sources: Sources
+    out: Path
+    status_at: int | None
+    samples: list[verdict.Sample] = field(default_factory=list)
+    trips: list[verdict.GuardTrip] = field(default_factory=list)
+    shots: list[Path] = field(default_factory=list)
+    films: list[threading.Thread] = field(default_factory=list)
+    final_status: FrameworkStatus | None = None
+    final_values: dict[str, Any] = field(default_factory=dict)
+    emulated: float = 0.0
+
+    def __post_init__(self) -> None:
+        scenario = self.world.scenario
+        context = scenario.context()
+        self.expressions = {text: Expression(text, context) for text in scenario.sampled()}
+        self.start_area = self.world.session.game.area_index
+        self.area = self.start_area
+        self.gone: set[str] = set()
+        self.reference: tuple[float, FrameworkStatus] | None = None
+
+    def trip(self, guard: str, reason: str) -> None:
+        if all(known.guard != guard for known in self.trips):
+            self.trips.append(verdict.GuardTrip(guard, reason))
+
+    @property
+    def stopped(self) -> bool:
+        """A tripped guard that makes the run something other than a measurement."""
+        return any(verdict.GUARDS[trip.guard].verdict != "inconclusive" for trip in self.trips)
+
+    def scope(self, time_now: float, status: FrameworkStatus | None, extra: object = None) -> Scope:
+        return Scope(self.world.session.mem, time_now, self.world.monsters, status, extra)
+
+    def read_status(self) -> FrameworkStatus | None:
+        if self.status_at is None:
+            return None
+        return framework_status.read(self.world.session.mem, self.status_at)
+
+    def sample(self, moment: float) -> None:
+        """One sample at emulated `moment`: every expression, the guards, the sources."""
+        game = self.world.session.game
+        status = self.read_status()
+        scope = self.scope(moment, status)
+        registry = set(game.registry)
+        for label, monster in self.world.monsters.items():
+            if monster.base not in registry and label not in self.gone:
+                self.gone.add(label)
+                self.trip("G6", f"{label} left the registry at {moment:.1f} s")
+        values: dict[str, Any] = {}
+        for text, expression in self.expressions.items():
+            if any(re.search(rf"\b{re.escape(label)}\b", text) for label in self.gone):
+                values[text] = None
+                continue
+            try:
+                values[text] = expression.evaluate(scope)
+            except (DebuggerError, Disconnected, TimeoutError):
+                raise
+            except Exception:  # noqa: BLE001 - what an expression reads that is gone is no sample
+                values[text] = None
+        self.samples.append(verdict.Sample(moment, values))
+        self.sources.observe(values)
+        self.guards(moment, status)
+        self.final_status = status
+
+    def guards(self, moment: float, status: FrameworkStatus | None) -> None:
+        run, game = self.world.scenario.run, self.world.session.game
+        if run.death != "allowed" and (game.player.health == 0 or game.screen_state == Screen.CART):
+            self.trip("G1", f"the hunter died at {moment:.1f} s")
+        if run.area != "free" and game.area_index != self.area:
+            self.trip("G2", f"area {self.area} became {game.area_index} at {moment:.1f} s")
+        if status is not None:
+            self.beats(moment, status)
+
+    def beats(self, moment: float, status: FrameworkStatus) -> None:
+        if not status.current:
+            self.trip("G3", "the status block is of another layout")
+            return
+        if self.reference is None:
+            self.reference = (moment, status)
+        span = moment - self.reference[0]
+        if span >= MIN_BEAT_SPAN:
+            stuck = [
+                name
+                for name in framework_status.stalled(self.reference[1], status)
+                if name in PERIODIC
+            ]
+            if stuck:
+                self.trip("G3", f"no beat of {', '.join(stuck)} in {span:.1f} s")
+            self.reference = (moment, status)
+
+    def poll_sources(self) -> None:
+        self.sources.poll()
+        for line in self.sources.log_lines:
+            if any(marker in line for marker in names.FAULT_LINES):
+                self.trip("G4", line.strip())
+
+    def run(self, frames: timecontrol.Frames | None) -> float:
+        """Drive the timeline; the emulated seconds it covered."""
+        scenario, session = self.world.scenario, self.world.session
+        origin = session.emulated()
+        deadline = time.monotonic() + scenario.run.seconds * WALL_PER_EMULATED + WALL_SLACK
+        record, checkpoints = scenario.record, self.checkpoints(origin)
+        next_shot = record.shots_every
+        started: set[int] = set()
+        moment = 0.0
+        for moment, kind, index in scenario.timeline():
+            self.advance(origin, moment, frames, deadline)
+            if kind == model.STEP:
+                if fire(self.world, scenario.step[index], frames):
+                    self.area = session.game.area_index
+            else:
+                if frames is None:
+                    with session.client.paused():
+                        self.sample(moment)
+                else:
+                    self.sample(moment)
+                self.poll_sources()
+                if checkpoints is not None:
+                    checkpoints.tick()
+            if moment >= next_shot and record.shots_keep:
+                self.shoot(moment)
+                next_shot = moment + record.shots_every
+            self.film(moment, started)
+            if self.stopped:
+                break
+        self.emulated = session.emulated() - origin
+        return max(moment, self.emulated)
+
+    def checkpoints(self, origin: float) -> timecontrol.Checkpoints | None:
+        every = self.world.scenario.record.checkpoints
+        if not every:
+            return None
+        return timecontrol.Checkpoints(self.world.session, self.out / "checkpoints", every=every)
+
+    def advance(
+        self, origin: float, moment: float, frames: timecontrol.Frames | None, deadline: float
+    ) -> None:
+        """Let the game run until `moment` emulated seconds after `origin`."""
+        session = self.world.session
+        while (now := session.emulated() - origin) < moment - 1e-6:
+            if time.monotonic() > deadline:
+                raise RunError(f"the run took longer than the wall limit at {now:.1f} s")
+            if frames is not None:
+                frames.step(max(1, round((moment - now) * FRAMES_PER_SECOND)))
+                continue
+            rate = self.rate()
+            session.sleep(max(0.01, 0.8 * (moment - now) / rate))
+
+    def rate(self) -> float:
+        speed = self.world.scenario.run.speed
+        return 8.0 if speed == "fast" else max(int(speed), 1) / 100.0
+
+    def shoot(self, moment: float) -> None:
+        path = self.out / "shots" / f"{len(self.shots):04d}-{moment:.1f}s.png"
+        self.shots.append(self.world.rig.shot(path))
+        while len(self.shots) > self.world.scenario.record.shots_keep:
+            self.shots.pop(0).unlink(missing_ok=True)
+
+    def film(self, moment: float, started: set[int]) -> None:
+        for index, (first, last) in enumerate(self.world.scenario.record.film):
+            if index not in started and moment >= first:
+                started.add(index)
+                folder = self.out / "film" / f"{index:02d}"
+                worker = threading.Thread(
+                    target=self.world.rig.film,
+                    args=(folder, last - first, FILM_FPS),
+                    name="mhfu-film",
+                    daemon=True,
+                )
+                worker.start()
+                self.films.append(worker)
+
+
+# --- one run, and the file ---
+
+
+def _modules() -> dict[str, str]:
+    found = {}
+    for name in ("mhfu", "mhfu-live", "ppsspp-debug"):
+        try:
+            found[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return found
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _relative(paths: Sequence[Path], out: Path) -> list[str]:
+    return [path.relative_to(out).as_posix() for path in paths if path.exists()]
+
+
+@dataclass
+class Outcome:
+    """What a run found, as far as it got."""
+
+    started: Started | None = None
+    first: FrameworkStatus | None = None
+    last: FrameworkStatus | None = None
+    trips: list[verdict.GuardTrip] = field(default_factory=list)
+    checks: list[verdict.CheckResult] = field(default_factory=list)
+    metrics: dict[str, Any] = field(default_factory=dict)
+    counts: dict[str, int | None] = field(default_factory=dict)
+    log: list[str] = field(default_factory=list)
+    artifacts: list[str] = field(default_factory=list)
+    emulated: float = 0.0
+    error: bool = False
+    """The run raised before it could judge: the verdict is `error`."""
+
+
+def _execute(
+    world: World, launcher: Launcher, out: Path, seed: int | None, outcome: Outcome
+) -> None:
+    """Setup, then the run phase, then the verdicts, into `outcome`."""
+    scenario, session = world.scenario, world.session
+    address = framework_status.locate(session.mem) if scenario.has_framework else None
+    if scenario.has_framework and address is None:
+        raise RunError("no framework status block after the start")
+    setup(world, seed)
+    if address is not None:
+        outcome.first = framework_status.read(session.mem, address)
+    spec = scenario.player
+    if spec.pin or spec.cull_small:
+        world.rig.pin(spec.pin, cull=spec.cull_small)
+    log_file = stick_module.framework_dir(launcher.stick()) / "framework.log"
+    with Sources(session, scenario, log_file, world.monsters) as sources, ExitStack() as stack:
+        execution = Execution(world, sources, out, address)
+        for guard in world.rig.guards:
+            stack.enter_context(guard)
+        if scenario.run.lockstep:
+            frames = stack.enter_context(timecontrol.Frames(session))
+            stack.callback(session.client.resume)
+        else:
+            frames = None
+        execution.run(frames)
+        sources.poll()
+        outcome.counts, outcome.log = sources.counts(), sources.log_lines
+    metrics = verdict.compute_metrics(scenario, execution.samples, outcome.counts)
+    scope = execution.scope(execution.emulated, execution.final_status, metric_scope(metrics))
+    final = {
+        text: Expression(text, scenario.context(at_end=True)).evaluate(scope)
+        for text in scenario.at_end()
+    }
+    for thread in execution.films:
+        thread.join()
+    outcome.metrics = metrics
+    outcome.checks = verdict.evaluate(scenario, execution.samples, outcome.counts, final)
+    outcome.trips = list(execution.trips)
+    outcome.last, outcome.emulated = execution.final_status, execution.emulated
+    outcome.artifacts = _relative(execution.shots, out)
+
+
+@dataclass(frozen=True)
+class Context:
+    """What a run's result records about the run's inputs."""
+
+    scenario: model.Scenario
+    source: Path
+    launcher: Launcher
+    name: str
+    manifest: Mapping[str, str]
+    emulator: tuple[str, str]
+    began: float
+
+
+def _one_run(
+    scenario: model.Scenario,
+    source: Path,
+    launcher: Launcher,
+    root: Path,
+    out: Path,
+    *,
+    cold: bool,
+    seed: int | None,
+) -> Result:
+    """One run of the scenario; a failure to measure is in the result, never raised."""
+    began = time.monotonic()
+    stick_path = launcher.stick()
+    notes: list[str] = []
+    manifest = stick_module.install(stick_path, stage(scenario, root, work_dir(scenario)))
+    emulator = cache.emulator_identity(launcher)
+    name = cache.key(
+        manifest,
+        scenario.start,
+        cache.save_digest(stick_path),
+        emulator,
+        "docker" if launcher.docker else "local",
+    )
+    context = Context(scenario, source, launcher, name, manifest, emulator, began)
+    outcome = Outcome()
+    try:
+        outcome.started = start(
+            scenario,
+            launcher,
+            name,
+            manifest.get(checkout.PRX_NAME),
+            cold=cold,
+            root=root,
+            log=notes.append,
+        )
+        _execute(World(outcome.started.rig, scenario, root), launcher, out, seed, outcome)
+    except (DebuggerError, Disconnected, TimeoutError) as error:
+        notes.append(f"debugger: {error}")
+        outcome.trips = [verdict.GuardTrip("G5", str(error))]
+        launcher.stop()  # the lane restarts before its next run
+    except (RunError, LookupError, RuntimeError, ValueError, OSError) as error:
+        notes.append(f"{type(error).__name__}: {error}")
+        outcome.error = True
+    finally:
+        if outcome.started is not None:
+            outcome.started.rig.close()
+    return _result(context, outcome, notes)
+
+
+def _result(context: Context, outcome: Outcome, notes: list[str]) -> Result:
+    """The Result of a run: `error` for one that raised, else the verdict of checks and guards."""
+    scenario, launcher, started = context.scenario, context.launcher, outcome.started
+    run_verdict = "error" if outcome.error else verdict.run_verdict(outcome.checks, outcome.trips)
+    return Result(
+        scenario=ScenarioRef(
+            str(context.source), _sha256(context.source.read_bytes()), scenario.name
+        ),
+        build=BuildRef(dict(context.manifest), context.manifest.get(checkout.PRX_NAME), _modules()),
+        emulator=EmulatorRef(
+            "docker" if launcher.docker else "local",
+            launcher.lane,
+            context.emulator[0],
+            context.emulator[1],
+        ),
+        save_sha256=cache.save_digest(launcher.stick()),
+        start=StartRef(
+            started.mode if started else "cold",
+            context.name,
+            started.ready_seconds if started else 0.0,
+            started.fallback if started else None,
+        ),
+        clock=ClockRef(outcome.emulated, time.monotonic() - context.began, scenario.run.speed),
+        verdict=run_verdict,
+        guards=[GuardReport(trip.guard, trip.reason) for trip in outcome.trips],
+        checks=outcome.checks,
+        metrics=outcome.metrics,
+        counts=outcome.counts,
+        framework=FrameworkRef(status_fields(outcome.first), status_fields(outcome.last)),
+        log=[*notes, *outcome.log],
+        artifacts=outcome.artifacts,
+    )
+
+
+def run_file(
+    path: str | Path,
+    *,
+    lane: int | None,
+    out: Path,
+    cold: bool = False,
+    repeat: int = 1,
+    seed: int | None = None,
+    launcher: Launcher | None = None,
+    root: Path | None = None,
+) -> Result:
+    """Run the scenario at `path` in `lane` (or `launcher`'s emulator), writing `result.json` to
+    `out`; with more than one run, each run's to `out/run-N/` and the verdict is the file's
+    `pass` rule over them, the metrics staying per run.
+
+    `repeat` is a minimum: a file's own `repeat` applies too. `cold` and the file's `cold` force a
+    cold boot. Raises `model.ScenarioError` for a file that does not check; the offline checks the
+    model leaves to the runner are `check`.
+    """
+    root = Path.cwd() if root is None else root
+    scenario = model.load(path)
+    if found := check(scenario, root):
+        raise model.ScenarioError("\n".join(found))
+    base = launcher or Launcher.from_env()
+    launcher = dataclasses.replace(base, lane=lane) if lane is not None else base
+    if launcher.docker and scenario.record.checkpoints:
+        raise ValueError(
+            "checkpoints need a directory the emulator and this process share: not docker"
+        )
+    out = ensure_out_dir(out)
+    runs = max(repeat, scenario.run.repeat)
+    source = Path(path)
+    results: list[Result] = []
+    for number in range(1, runs + 1):
+        run_out = out if runs == 1 else out / f"run-{number}"
+        run_out.mkdir(parents=True, exist_ok=True)
+        result = _one_run(
+            scenario,
+            source,
+            launcher,
+            root,
+            run_out,
+            cold=cold or scenario.run.cold,
+            seed=seed,
+        )
+        (run_out / "result.json").write_text(dumps_result(result), encoding="utf-8")
+        results.append(result)
+        if result.verdict == "error":
+            break
+    final = results[-1]
+    if runs > 1:
+        final = dataclasses.replace(
+            final,
+            verdict=verdict.aggregate([each.verdict for each in results], scenario.run.pass_rule),
+            artifacts=[f"run-{index}/result.json" for index in range(1, len(results) + 1)],
+        )
+        (out / "result.json").write_text(dumps_result(final), encoding="utf-8")
+    if final.verdict == "pass" and scenario.record.checkpoints:
+        shutil.rmtree(out / "checkpoints", ignore_errors=True)
+    return final

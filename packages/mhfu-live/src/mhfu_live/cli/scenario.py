@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+"""`mhfu scenario`: carry a scenario file out in a lane, check it offline, tend its cached states.
+
+    mhfu scenario check scenarios/*.toml
+    mhfu scenario run scenarios/example.toml --lane 2 --out runs/example
+    mhfu scenario states --list
+    mhfu scenario states --prune
+
+`run` exits 0 for a pass, 1 a fail, 2 an invalid run (it measured nothing) and 3 an error; every
+run's evidence (result.json, screenshots of a failure) is in `--out`, which may not lie in a git
+work tree that does not ignore it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from mhfu.scenario import ScenarioError, load
+from ppsspp_debug import Lane
+
+from mhfu_live.cli.live import launcher, launcher_args
+from mhfu_live.scenario import cache, run
+
+if TYPE_CHECKING:
+    from mhfu.cli import Subparsers
+
+__all__ = ["register"]
+
+ERROR_EXIT = 3
+
+
+def register(sub: Subparsers) -> None:
+    """Add `mhfu scenario`."""
+    parser = sub.add_parser("scenario", help="run, check and tend in-game scenario files")
+    modes = parser.add_subparsers(dest="mode", required=True, metavar="MODE")
+
+    command = modes.add_parser("check", help="offline: the schema, every name, the build paths")
+    command.add_argument("files", nargs="+", type=Path)
+    command.add_argument("--root", type=Path, help="the modkit checkout (default: here)")
+    command.set_defaults(run=check)
+
+    command = modes.add_parser("run", help="run one file in a lane")
+    command.add_argument("file", type=Path)
+    command.add_argument("--out", type=Path, help="default: ~/.cache/modkit/scenarios/runs/...")
+    command.add_argument("--root", type=Path, help="the modkit checkout (default: here)")
+    command.add_argument("--cold", action="store_true", help="a cold boot over a cached state")
+    command.add_argument("--repeat", type=int, default=1, help="at least this many runs")
+    command.add_argument("--seed", type=int, help="pin the game's random streams to this seed")
+    launcher_args(command)
+    command.set_defaults(run=run_command)
+
+    command = modes.add_parser("states", help="the cached start states")
+    command.add_argument("--list", action="store_true", help="list them (the default)")
+    command.add_argument("--prune", action="store_true", help="delete the least recently used")
+    launcher_args(command, paths=False)
+    command.set_defaults(run=states)
+
+
+def check(args: argparse.Namespace) -> int:
+    bad = 0
+    for path in args.files:
+        try:
+            problems = run.check(load(path), args.root)
+        except ScenarioError as error:
+            problems = [str(error)]
+        for problem in problems:
+            print(f"{path}: {problem}", file=sys.stderr)
+        bad += bool(problems)
+    return int(bad > 0)
+
+
+def default_out(path: Path) -> Path:
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    return cache.cache_root() / "runs" / path.stem / stamp
+
+
+def run_command(args: argparse.Namespace) -> int:
+    chosen = launcher(args)
+    out = args.out or default_out(args.file)
+    try:
+        if chosen.lane is None:
+            return _run(args, out)
+        with Lane(chosen.lane).lock():
+            return _run(args, out)
+    except BlockingIOError:
+        print(f"mhfu scenario: lane {chosen.lane} is in use", file=sys.stderr)
+    except (ScenarioError, ValueError, ConnectionError, RuntimeError, OSError) as error:
+        print(f"mhfu scenario: {error}", file=sys.stderr)
+    return ERROR_EXIT
+
+
+def _run(args: argparse.Namespace, out: Path) -> int:
+    result = run.run_file(
+        args.file,
+        lane=args.lane,
+        out=out,
+        cold=args.cold,
+        repeat=args.repeat,
+        seed=args.seed,
+        launcher=launcher(args),
+        root=args.root,
+    )
+    guards = "".join(f"\n  {guard.guard}: {guard.reason}" for guard in result.guards)
+    print(f"{result.scenario.name}: {result.verdict} ({result.start.mode} start){guards}")
+    for check_result in result.checks:
+        print(f"  {check_result.verdict:12} {check_result.name}")
+    print(f"result: {out / 'result.json'}")
+    return result.exit_code
+
+
+def states(args: argparse.Namespace) -> int:
+    directory = cache.state_dir(launcher(args))
+    if args.prune:
+        for entry in cache.prune(directory, cache.CAP_BYTES):
+            print(f"pruned {entry.key}")
+    for entry in cache.entries(directory):
+        sidecar = cache.read_sidecar(directory, entry.key)
+        what = f"{sidecar.scenario} framework {sidecar.framework}" if sidecar else "no sidecar"
+        print(f"{entry.key[:16]}  {entry.size / 1e6:6.1f} MB  {what}")
+    return 0

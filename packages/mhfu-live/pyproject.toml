@@ -27,6 +27,7 @@ moves = "mhfu_live.cli.moves"
 observe = "mhfu_live.cli.observe"
 quest = "mhfu_live.cli.quest"
 rig = "mhfu_live.cli.rig"
+scenario = "mhfu_live.cli.scenario"
 shell = "mhfu_live.cli.shell"
 
 [tool.coverage.report]
