@@ -145,6 +145,7 @@ void mhfu_event_release(const char *owner)
 int mhfu_event_handlers(mhfu_event_id_t id, mhfu_handler_t *out)
 {
     if (!valid(id)) return 0;
+    mhfu_status_event(id);   /* every dispatch starts here */
     const event_t *event = &g_events[id];
     for (;;) {
         uint32_t seq = event->seq;

@@ -277,6 +277,9 @@ class Client:
     release = _blocking(AsyncClient.release)
     analog = _blocking(AsyncClient.analog)
 
+    threads = _blocking(AsyncClient.threads)
+    modules = _blocking(AsyncClient.modules)
+
     game = _blocking(AsyncClient.game)
     wait_for_game = _blocking(AsyncClient.wait_for_game)
     reset = _blocking(AsyncClient.reset)

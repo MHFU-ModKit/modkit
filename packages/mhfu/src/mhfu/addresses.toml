@@ -1244,20 +1244,20 @@ doc = "a framework event, events.h mhfu_event_id_t + 1 and FW_STATUS.EVENTS[n - 
 names = ["quest_beginning", "quest_entered", "map_section_entered", "monster_spawned", "quest_targets_building", "ai_overlay_loaded", "bigmonster_slot_picked", "bigmonster_action_input", "bigmonster_action_decided", "bigmonster_ai_step", "bigmonster_action", "bigmonster_spawn", "bigmonster_death", "bigmonster_damaged", "bigmonster_noticed", "bigmonster_combat_entered", "bigmonster_combat_left", "bigmonster_flinch", "bigmonster_part_broken", "bigmonster_tail_cut", "bigmonster_enraged", "bigmonster_calmed"]
 
 [struct.FW_STATUS]
-doc = "the framework's status block in its data (status.cpp): heartbeats and counters that tell a live framework from a dead one; the block moves with the PRX build, a debugger finds it by CANARY"
+doc = "the framework's status block in its data (internal.h mhfu_status_block): heartbeats and counters that tell a live framework from a dead one; the block moves with the PRX build, a debugger finds it by CANARY"
 size = "auto"
 [struct.FW_STATUS.fields]
-CANARY = { offset = 0x00, type = "u32", doc = "FW_CANARY, written once at boot" }
+CANARY = { offset = 0x00, type = "u32", doc = "FW_CANARY, in the PRX's data from its load" }
 LAYOUT = { offset = "next", type = "u32", doc = "FW_LAYOUT of the build that wrote the block; a reader of another layout refuses it" }
 TICKS = { offset = "next", type = "u32", doc = "mhfu_tick passes run" }
-TICK_SKIPS = { offset = "next", type = "u32", doc = "mhfu_tick passes due that lua_host's gate held back (ms0 not safe, the roam not settled)" }
-TICK_ERRORS = { offset = "next", type = "u32", doc = "mhfu_tick passes that raised a Lua error" }
-RELOADS = { offset = "next", type = "u32", doc = "hot reloads that compiled" }
-RELOAD_FAILS = { offset = "next", type = "u32", doc = "hot reloads that did not compile" }
-HOOKS_OK = { offset = "next", type = "u32", doc = "hook installs that took" }
-HOOKS_FAILED = { offset = "next", type = "u32", doc = "hook installs refused or failed" }
+TICK_SKIPS = { offset = "next", type = "u32", doc = "mhfu_tick passes due that lua_host held back: ms0 not safe and the roam not settled, or the VM held" }
+TICK_ERRORS = { offset = "next", type = "u32", doc = "mhfu_tick passes that raised a Lua error, counted in TICKS too" }
+RELOADS = { offset = "next", type = "u32", doc = "hot reloads that compiled and ran" }
+RELOAD_FAILS = { offset = "next", type = "u32", doc = "hot reloads that did not compile or run" }
+HOOKS_OK = { offset = "next", type = "u32", doc = "hook patches written: a code word now or at a quiet screen, a vtable slot" }
+HOOKS_FAILED = { offset = "next", type = "u32", doc = "hook installs refused, and queued patches dropped" }
 BEATS = { offset = "next", type = "u32[FW_THREAD]", doc = "passes per framework thread" }
-EVENTS = { offset = "next", type = "u32[FW_EVENT]", doc = "fires per framework event" }
+EVENTS = { offset = "next", type = "u32[FW_EVENT]", doc = "dispatches per framework event; one that skips an event nobody subscribes to does not count it" }
 
 [const]
 SCREEN_BOOT = { value = 0, doc = "SCREEN_STATE: the logos, the language menu and the village, which read alike: tell them apart by SCENE_OBJECT" }

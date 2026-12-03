@@ -2,20 +2,22 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The framework's brain rules, read from game memory: how often each rule has fired.
 
-`locate` finds em_vhook's config block by its `EM_CFG.CANARY` word (the block moves with the PRX
-build), `read` takes the rules in one request. Slot k is `mhfu_port.behaviour.compile(manifest)[k]`;
-counters restart with each quest. Read about once a second: a request stops the emulator for ms.
+`locate` finds em_vhook's config block by its `EM_CFG.CANARY` word (`blocks`: the block moves with
+the PRX build), `read` takes the rules in one request. Slot k is
+`mhfu_port.behaviour.compile(manifest)[k]`; counters restart with each quest. Read about once a
+second: a request stops the emulator for ms.
 """
 
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
 from mhfu import addresses
-from mhfu.memory import Memory, Unmapped
+from mhfu.memory import Memory
+
+from mhfu_live import blocks
 
 __all__ = [
     "Brain",
@@ -42,7 +44,7 @@ NO_PLAY = 0x04
 """`EM_RULE.FLAGS` bit: the rule plays nothing and only applies its effects."""
 RAGE_ON, RAGE_OFF = 1, 2
 """`EM_BOARD.RAGE`: a request for the brain's next AI frame, which clears it."""
-CHUNK = 0x40000
+CHUNK = blocks.CHUNK
 """Bytes per request while scanning."""
 WINDOW = 0x200000
 """The scan's first window above `FRAMEWORK_PRX`, where the block sits."""
@@ -81,21 +83,6 @@ class Brain:
     slots: tuple[Slot, ...]
 
 
-def _scan(mem: Memory, low: int, high: int) -> Iterator[int]:
-    """Blocks with the canary in [lo, hi); the word is aligned, so no chunk splits it."""
-    word = struct.pack("<I", CANARY)
-    for address in range(low, high, CHUNK):
-        try:
-            raw = mem.read(address, min(CHUNK, high - address))
-        except Unmapped:
-            continue
-        position = raw.find(word)
-        while position >= 0:
-            if (address + position) % 4 == 0:
-                yield address + position - addresses.EM_CFG.CANARY
-            position = raw.find(word, position + 1)
-
-
 def _live(mem: Memory, entity: int) -> bool:
     """A monster in the entity registry (past slot 0)."""
     registry = addresses.ENTITY_REGISTRY
@@ -122,18 +109,10 @@ def locate(reader: Reader) -> int | None:
     Scans the window above the PRX, then user RAM (~1 s): cache the answer."""
     mem = reader.mem
     first = int(addresses.FRAMEWORK_PRX)
-    seen = False
-    for low, high in (
-        (first, first + WINDOW),
-        (int(addresses.USER_RAM), int(addresses.USER_RAM_END)),
-    ):
-        for config_address in _scan(mem, low, high):
-            seen = True
-            if _owned(mem, config_address):
-                return config_address
-        if seen:  # the block is there: a scan of the rest would find no other
-            return None
-    return None
+    windows = [(first, first + WINDOW), (int(addresses.USER_RAM), int(addresses.USER_RAM_END))]
+    return blocks.locate(
+        mem, CANARY, addresses.EM_CFG.CANARY, windows, lambda address: _owned(mem, address)
+    )
 
 
 def read(reader: Reader, config_address: int) -> Brain:

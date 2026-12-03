@@ -32,7 +32,7 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request
 
-__all__ = ["FakePPSSPP", "ThreadedFake"]
+__all__ = ["FakePPSSPP", "ThreadedFake", "thread"]
 
 Handler = Callable[[ServerConnection, dict[str, Any]], Awaitable[None]]
 
@@ -79,6 +79,10 @@ class FakePPSSPP:
         self.percent: int | None = None
         self.fast_forward = False
         self.states: dict[str, bytes] = {}
+        self.threads: list[dict[str, Any]] = []
+        """hle.thread.list's entries, as PPSSPP sends them (`thread()` makes one)."""
+        self.modules: list[dict[str, Any]] = []
+        """hle.module.list's entries, as PPSSPP sends them."""
         self.received: list[dict[str, Any]] = []
         self.port = 0
         self.connections: list[ServerConnection] = []
@@ -303,6 +307,8 @@ class FakePPSSPP:
             "input.buttons.press": self._press,
             "input.analog.send": self._ok,
             "game.status": self._game_status,
+            "hle.thread.list": self._thread_list,
+            "hle.module.list": self._module_list,
             "game.reset": self._ok,
             "gpu.stats.get": self._stats,
             "gpu.buffer.screenshot": self._screenshot,
@@ -482,6 +488,14 @@ class FakePPSSPP:
 
         asyncio.get_running_loop().create_task(release())
 
+    async def _thread_list(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        await self._reply(websocket, msg, threads=self.threads if self.game else [])
+
+    async def _module_list(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
+        if self.game is None:
+            return await self._fail(websocket, msg, "CPU not active")
+        await self._reply(websocket, msg, modules=self.modules)
+
     async def _game_status(self, websocket: ServerConnection, msg: dict[str, Any]) -> None:
         await self._reply(websocket, msg, game=self.game, paused=False)
 
@@ -519,6 +533,26 @@ class FakePPSSPP:
         limit = 0 if self.fast_forward else self.speed
         state = {"fastForward": self.fast_forward, "percent": self.percent, "limitFps": limit}
         await self._reply(websocket, msg, **state)
+
+
+def thread(
+    name: str, *, tid: int = 1, wait_type: int = 0, pc: int = 0, status: int = 4
+) -> dict[str, Any]:
+    """An hle.thread.list entry: a thread waiting (status 4) on `wait_type`, PPSSPP's number."""
+    names = ("running", "ready", "wait", "suspend", "dormant", "dead")
+    return {
+        "id": tid,
+        "name": name,
+        "status": status,
+        "statuses": [label for bit, label in enumerate(names) if status & (1 << bit)],
+        "pc": pc,
+        "entry": pc,
+        "initialStackSize": 0x1000,
+        "currentStackSize": 0x1000,
+        "priority": 0x18,
+        "waitType": wait_type,
+        "isCurrent": False,
+    }
 
 
 def _poll(test: Callable[[], bool], timeout: float) -> bool:

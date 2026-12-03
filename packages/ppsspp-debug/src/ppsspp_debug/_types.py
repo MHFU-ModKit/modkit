@@ -146,6 +146,72 @@ class Hit:
     start: int | None = None
 
 
+WAIT_TYPES = (
+    "none",
+    "sleep",
+    "delay",
+    "sema",
+    "eventflag",
+    "mbx",
+    "vpl",
+    "fpl",
+    "msgpipe",
+    "threadend",
+    "audiochannel",
+    "umd",
+    "vblank",
+    "mutex",
+    "lwmutex",
+    "ctrl",
+    "io",
+    "gedrawsync",
+    "gelistsync",
+    "module",
+    "hledelay",
+    "tlspl",
+    "vmem",
+    "asyncio",
+    "micinput",
+    "net",
+    "usb",
+    "plugin",
+)
+"""PPSSPP's `WaitType` names, by number (`Core/HLE/sceKernelThread.h`)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Thread:
+    """A kernel thread (hle.thread.list). `statuses` name the bits of `status`, such as "wait";
+    `wait_type` is what it waits on while waiting, as a number, and `wait` as a name."""
+
+    id: int
+    name: str
+    status: int
+    statuses: tuple[str, ...]
+    pc: int
+    entry: int
+    priority: int
+    wait_type: int
+    stack_size: int
+    current: bool
+
+    @property
+    def wait(self) -> str:
+        """`wait_type`'s name: "none" while not waiting, "delay" in sceKernelDelayThread."""
+        known = 0 <= self.wait_type < len(WAIT_TYPES)
+        return WAIT_TYPES[self.wait_type] if known else str(self.wait_type)
+
+
+@dataclass(frozen=True, slots=True)
+class Module:
+    """A loaded module (hle.module.list): where its image sits and how big it is."""
+
+    name: str
+    address: int
+    size: int
+    active: bool
+
+
 # Broadcasts
 
 
@@ -327,6 +393,25 @@ def instruction(line: dict[str, Any]) -> Instruction:
     return Instruction(
         line["address"], line["addressSize"], line["encoding"], line["name"], line["params"]
     )
+
+
+def thread(data: dict[str, Any]) -> Thread:
+    return Thread(
+        data["id"],
+        data["name"],
+        data["status"],
+        tuple(data["statuses"]),
+        data["pc"],
+        data["entry"],
+        data["priority"],
+        data["waitType"],
+        data["currentStackSize"],
+        data["isCurrent"],
+    )
+
+
+def module(data: dict[str, Any]) -> Module:
+    return Module(data["name"], data["address"], data["size"], data["isActive"])
 
 
 def frame_stats(msg: dict[str, Any]) -> FrameStats:

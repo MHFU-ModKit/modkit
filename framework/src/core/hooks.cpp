@@ -171,9 +171,10 @@ static int holds(uint32_t addr, int word_count, const char *owner)
     return 0;
 }
 
-/* status, logging a CONFLICT with the holder the check met */
+/* status, counted when it failed and logged with the holder a CONFLICT met */
 static mhfu_hook_rc_t logged(mhfu_hook_rc_t status, uint32_t addr, const char *owner)
 {
+    if (status != MHFU_HOOK_OK) mhfu_status_add(MHFU_FW_STATUS_HOOKS_FAILED);
     if (status == MHFU_HOOK_CONFLICT)
         mhfu_log("[hook] CONFLICT @0x%08lx: '%s' wants it, held by '%s'",
                  (unsigned long)addr, owner, g_holder);
@@ -255,6 +256,7 @@ static mhfu_hook_rc_t patch_now(uint32_t addr, const uint32_t *words, int word_c
     if (status != MHFU_HOOK_OK) return status;
     unqueue(addr, owner);
     write_code(addr, words, word_count);
+    mhfu_status_add(MHFU_FW_STATUS_HOOKS_OK);
     return MHFU_HOOK_OK;
 }
 
@@ -356,12 +358,14 @@ extern "C" void mhfu_hook_land_queued(void)
         mhfu_hook_rc_t status =
             claim(HK_CODE, queued->addr, queued->word_count, queued->owner, &record);
         if (status != MHFU_HOOK_OK) {
+            mhfu_status_add(MHFU_FW_STATUS_HOOKS_FAILED);
             mhfu_log("[hook] dropped '%s' @0x%08lx: rc %d, held by '%s'", queued->owner,
                      (unsigned long)queued->addr, status,
                      status == MHFU_HOOK_CONFLICT ? g_holder : "-");
             continue;
         }
         write_code(queued->addr, queued->word, queued->word_count);
+        mhfu_status_add(MHFU_FW_STATUS_HOOKS_OK);
         mhfu_log("[hook] quiet-patched '%s' @0x%08lx", queued->owner, (unsigned long)queued->addr);
     }
     unlock();
@@ -507,7 +511,9 @@ static mhfu_hook_rc_t install_slot(const hook_row_t *row, uint32_t addr,
     if (row->original && found != original && found != stub) return not_original(row, addr, found);
     hook_record_t *record;
     status = claim(HK_VTABLE, addr, 1, target->owner, &record);
-    if (status == MHFU_HOOK_OK) data_write(addr, stub);
+    if (status != MHFU_HOOK_OK) return status;
+    data_write(addr, stub);
+    mhfu_status_add(MHFU_FW_STATUS_HOOKS_OK);
     return status;
 }
 

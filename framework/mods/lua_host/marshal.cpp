@@ -2,6 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 sp00ktober */
 /* The exec thread and the hand-over to it (marshal.h). */
 #include "mhfu/log.h"
+#include "internal.h"
 #include "marshal.h"
 
 #ifndef MHFU_HOST
@@ -38,7 +39,10 @@ static int exec_thread(SceSize args, void *argp)
     for (;;) {
         sceKernelWaitSema(g_request_sema, 1, 0);
         mhfu_lua_req_t *request = g_pending;
-        if (request) g_serve(request);
+        if (request) {
+            g_serve(request);
+            mhfu_status_beat(MHFU_FW_THREAD_LUA_EXEC);
+        }
         sceKernelSignalSema(g_response_sema, 1);
     }
     return 0;

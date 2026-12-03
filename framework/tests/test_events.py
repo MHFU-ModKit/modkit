@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from mhfu import addresses
 from modkit_testing import scripts
 
 FRAMEWORK = Path(__file__).parents[1]
@@ -31,14 +32,6 @@ int mhfu_ai_install_action(void)         { return inst(%(BIGMONSTER_ACTION)d); }
 """
 
 
-def _event_ids() -> dict[str, int]:
-    text = (FRAMEWORK / "include/mhfu/events.h").read_text()
-    body = re.search(r"typedef enum \{(.*?)\} mhfu_event_id_t;", text, re.S)
-    assert body
-    names = re.findall(r"^\s*MHFU_EVENT_(\w+?),", body.group(1), re.M)
-    return {name: index for index, name in enumerate(names)}
-
-
 def _max_handlers() -> int:
     text = (FRAMEWORK / "src/core/internal.h").read_text()
     match = re.search(r"#define MHFU_EVENT_MAX_HANDLERS (\d+)", text)
@@ -46,7 +39,8 @@ def _max_handlers() -> int:
     return int(match.group(1))
 
 
-EV = _event_ids()
+EV = {name.upper(): addresses.FW_EVENT.number(name) - 1 for name in addresses.FW_EVENT.names}
+"""Event ids as events.h takes them: enum FW_EVENT's numbers - 1."""
 MAX = _max_handlers()
 Status = tool.Status
 
@@ -71,6 +65,7 @@ class Registry:
         lib.mhfu_event_fire.argtypes = [ctypes.c_int, ctypes.c_void_p]
         self.return_codes = (ctypes.c_int * 64).in_dll(lib, "g_install_rc")
         self.calls = (ctypes.c_int * 64).in_dll(lib, "g_install_calls")
+        lib.host_status.restype = ctypes.c_void_p
         self.keep: list[object] = []
 
     def new_func(self) -> int:
@@ -83,6 +78,11 @@ class Registry:
     ) -> int:
         return int(self.lib.mhfu_event_on(EV[event], func, prio, owner))
 
+    def dispatches(self, event: str) -> int:
+        """FW_STATUS.EVENTS[event] in the status block events.cpp counts into."""
+        field = self.lib.host_status() + addresses.FW_STATUS.EVENTS + 4 * EV[event]
+        return ctypes.c_uint32.from_address(field).value
+
     def handlers(self, event: str) -> list[tuple[int, int, bytes]]:
         out = (Handler * MAX)()
         count = self.lib.mhfu_event_handlers(EV[event], out)
@@ -93,7 +93,7 @@ class Registry:
 def reg(host_lib: Callable[..., ctypes.CDLL], tmp_path: Path) -> Iterator[Registry]:
     stubs = tmp_path / "stubs.cpp"
     stubs.write_text(STUBS % EV)
-    yield Registry(host_lib("src/core/events.cpp", str(stubs)))
+    yield Registry(host_lib("src/core/events.cpp", "tests/status_host.cpp", str(stubs)))
 
 
 def test_priority_order_ties_in_registration_order(reg: Registry) -> None:
@@ -156,3 +156,13 @@ def test_fire_calls_each_with_ctx(reg: Registry) -> None:
         reg.register("MONSTER_SPAWNED", ctypes.cast(callback, ctypes.c_void_p).value, prio)
     reg.lib.mhfu_event_fire(EV["MONSTER_SPAWNED"], 0x1234)
     assert seen == [("b", 0x1234), ("a", 0x1234)]
+
+
+def test_dispatch_counts_with_or_without_handlers(reg: Registry) -> None:
+    before = (reg.dispatches("MAP_SECTION_ENTERED"), reg.dispatches("QUEST_ENTERED"))
+    reg.lib.mhfu_event_fire(EV["MAP_SECTION_ENTERED"], None)
+    reg.register("MAP_SECTION_ENTERED", reg.new_func())
+    reg.lib.mhfu_event_fire(EV["MAP_SECTION_ENTERED"], None)
+    reg.lib.mhfu_event_fire(len(EV), None)
+    after = (reg.dispatches("MAP_SECTION_ENTERED"), reg.dispatches("QUEST_ENTERED"))
+    assert (after[0] - before[0], after[1] - before[1]) == (2, 0)  # shared block: test_status

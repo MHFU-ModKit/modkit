@@ -93,6 +93,7 @@ extern "C" int mhfu_event_spawn_poll_thread(SceSize args, void *argp)
     (void)args; (void)argp;
     for (;;) {
         sceKernelDelayThread(200 * 1000);   /* 5 Hz */
+        mhfu_status_beat(MHFU_FW_THREAD_SPAWN_POLL);
         watch_begin(&g_watch);
         /* reading game memory while the savedata utility starts froze the save load */
         if (!mhfu_world_ms0_io_safe()) continue;

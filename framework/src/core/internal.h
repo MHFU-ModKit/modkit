@@ -10,6 +10,7 @@
 #else
 typedef unsigned int SceSize;   /* host tests compile the core's pure parts */
 #endif
+#include "addresses.gen.h"
 #include "mhfu/events.h"
 #include "wrap.h"
 
@@ -114,6 +115,33 @@ void mhfu_capture_configure(int scale, int interval_ms, const char *path);
 
 #ifdef __cplusplus
 } /* extern "C" */
+
+/* --- the status block, struct FW_STATUS (addresses.toml) ---
+ * Heartbeats and counters a debugger reads to tell a live framework from a dead one; it finds
+ * the block by CANARY. Data only. One block in the PRX's data for every unit that counts, host
+ * tests included. */
+inline volatile uint32_t mhfu_status_block[MHFU_FW_STATUS_SIZE / 4] = {MHFU_FW_CANARY,
+                                                                      MHFU_FW_LAYOUT};
+
+/* One more in the u32 field at offset, an MHFU_FW_STATUS_* counter. */
+static inline void mhfu_status_add(uint32_t offset)
+{
+    volatile uint32_t *field = &mhfu_status_block[offset / 4];
+    *field = *field + 1;
+}
+
+/* One pass of thread, an MHFU_FW_THREAD_* number. */
+static inline void mhfu_status_beat(int thread)
+{
+    mhfu_status_add(MHFU_FW_STATUS_BEATS + 4u * (uint32_t)(thread - 1));
+}
+
+/* One dispatch of event id. */
+static inline void mhfu_status_event(mhfu_event_id_t id)
+{
+    if ((unsigned)id < MHFU_FW_STATUS_EVENTS_COUNT)
+        mhfu_status_add(MHFU_FW_STATUS_EVENTS + 4u * (uint32_t)id);
+}
 #endif
 
 #endif /* MHFU_CORE_INTERNAL_H */
