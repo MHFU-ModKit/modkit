@@ -36,12 +36,14 @@ from ppsspp_debug import (
     find_debuggers,
 )
 
-__all__ = ["LAUNCHER_ENV", "Launcher", "POLL", "Session"]
+__all__ = ["LAUNCHER_ENV", "Launcher", "POLL", "Session", "USEC_WRAP"]
 
 T = TypeVar("T")
 Emulator = LocalEmulator | AppEmulator | DockerEmulator
 
 POLL = 0.1  # seconds between reads; every read stops the CPU, so faster polling stalls the game
+USEC_WRAP = 1 << 32
+"""PPSSPP's `usec`, the emulated clock in microseconds, wraps at 32 bits (about 71.6 min)."""
 
 # PPSSPP binaries tried, in order, when MHFU_PPSSPP is unset
 BINARIES = (
@@ -164,6 +166,8 @@ class Session:
         self.stop_on_exit = stop_on_exit
         self.mem = Live(client)
         self.game = Game(self.mem)
+        self._clock: int | None = None
+        self._clock_read = 0
 
     @classmethod
     def attach(
@@ -256,6 +260,21 @@ class Session:
     def press(self, button: Button, frames: int = 5) -> None:
         """Hold `button` for `frames` emulated frames; returns once it is released."""
         self.client.press(button, frames)
+
+    def emulated(self) -> float:
+        """Emulated seconds, continuous within this session across `usec` wraps and loads.
+
+        Each reading is taken as the one nearest the last, so read at least every 35 emulated
+        minutes; a state loaded from less than that back reads as time going back.
+        """
+        reading = self.client.evaluate("usec")
+        if self._clock is None:
+            self._clock = reading
+        else:
+            half = USEC_WRAP // 2
+            self._clock += (reading - self._clock_read + half) % USEC_WRAP - half
+        self._clock_read = reading
+        return self._clock / 1e6
 
     @staticmethod
     def now() -> float:
