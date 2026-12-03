@@ -80,6 +80,23 @@ def test_differs():
     assert not report.ok and report.worst > pose.TOLERANCE
 
 
+def test_compare_slots():
+    report = pose.compare(
+        ported(None, swing(), swing(turn=2048)), DONOR, {1: swing(), 2: swing()}, RECORD_OF
+    )
+    wrong = pytest.approx(76.53668647301795)
+    assert report.slots == [
+        pose.SlotPose(1, FRAMES, 2, 0.0, 0.0, 0.0, 0.0),
+        pose.SlotPose(2, FRAMES, 2, wrong, wrong, wrong, 0.0),
+    ]
+    assert (report.unmatched, report.absent, report.partial) == ([], [], [])
+    assert (report.matched, report.bones, report.worst) == (3, 3, wrong) and not report.ok
+
+
+def test_no_slot_not_ok():
+    assert not pose.compare(ported(None, swing()), DONOR, {}, RECORD_OF).ok
+
+
 def test_absent_and_partial():
     port = ported(None, swing(), swing())
     port.anim.streams[0][2] = Clip([])  # a slot the host fills in some other part only
@@ -90,7 +107,10 @@ def test_absent_and_partial():
 def test_refuses_another_rig():
     stranger = Skeleton([Bone(), Bone(parent=0, position=(7.0, 7.0, 7.0))])
     stranger.bones += [Bone(parent=1, position=(3.0, 0.0, 0.0)), Bone(parent=1)]
-    with pytest.raises(ValueError, match="1 of 4 donor bones"):
+    with pytest.raises(
+        ValueError,
+        match="only 1 of 4 donor bones line up with the port's rig: is this the donor the port was",
+    ):
         pose.compare(ported(None, swing()), stranger, {1: swing()}, RECORD_OF)
 
 
