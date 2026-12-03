@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The status block (src/core/internal.h) built on the host, read through FrameworkStatus."""
+"""The status block (src/core/internal.h) built on the host, read through FrameworkStatus.
+
+On Linux every host library in the process shares one block (an inline variable is GNU-unique),
+so a test compares the counts before and after its own writes.
+"""
 
 import ctypes
 from collections.abc import Callable
@@ -28,27 +32,36 @@ def status(lib: ctypes.CDLL) -> FrameworkStatus:
     return FrameworkStatus(Image(raw, BASE), BASE)
 
 
+def moved(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
+    return {name: after[name] - before[name] for name in after}
+
+
 def test_layout_matches(lib: ctypes.CDLL) -> None:
-    block = status(lib)
     assert lib.host_status_size() == addresses.FW_STATUS.size
-    assert block.current
-    assert (block.ticks, sum(block.beats.values()), sum(block.events.values())) == (0, 0, 0)
+    assert status(lib).current
 
 
 def test_counters_move(lib: ctypes.CDLL) -> None:
+    before = status(lib)
     lib.host_status_add(addresses.FW_STATUS.TICKS)
     lib.host_status_add(addresses.FW_STATUS.HOOKS_FAILED)
     lib.host_status_beat(addresses.FW_THREAD.number("lua_exec"))
     lib.host_status_beat(addresses.FW_THREAD.number("lua_exec"))
     lib.host_status_event(addresses.FW_EVENT.number(LAST_EVENT) - 1)
-    block = status(lib)
-    assert (block.ticks, block.hooks_failed, block.hooks_ok) == (1, 1, 0)
-    assert block.beats == {name: 2 * (name == "lua_exec") for name in addresses.FW_THREAD.names}
-    assert block.events == {name: int(name == LAST_EVENT) for name in addresses.FW_EVENT.names}
+    after = status(lib)
+    assert after.ticks - before.ticks == 1
+    assert (after.hooks_failed - before.hooks_failed, after.hooks_ok - before.hooks_ok) == (1, 0)
+    assert moved(before.beats, after.beats) == {
+        name: 2 * (name == "lua_exec") for name in addresses.FW_THREAD.names
+    }
+    assert moved(before.events, after.events) == {
+        name: int(name == LAST_EVENT) for name in addresses.FW_EVENT.names
+    }
 
 
 def test_unknown_event_counts_nothing(lib: ctypes.CDLL) -> None:
+    before = status(lib)
     lib.host_status_event(len(addresses.FW_EVENT.names))
     lib.host_status_event(-1)
-    block = status(lib)
-    assert sum(block.beats.values()) + sum(block.events.values()) == 0
+    after = status(lib)
+    assert (after.beats, after.events) == (before.beats, before.events)

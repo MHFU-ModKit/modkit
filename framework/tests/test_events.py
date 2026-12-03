@@ -159,8 +159,10 @@ def test_fire_calls_each_with_ctx(reg: Registry) -> None:
 
 
 def test_dispatch_counts_with_or_without_handlers(reg: Registry) -> None:
+    before = (reg.dispatches("MAP_SECTION_ENTERED"), reg.dispatches("QUEST_ENTERED"))
     reg.lib.mhfu_event_fire(EV["MAP_SECTION_ENTERED"], None)
     reg.register("MAP_SECTION_ENTERED", reg.new_func())
     reg.lib.mhfu_event_fire(EV["MAP_SECTION_ENTERED"], None)
     reg.lib.mhfu_event_fire(len(EV), None)
-    assert (reg.dispatches("MAP_SECTION_ENTERED"), reg.dispatches("QUEST_ENTERED")) == (2, 0)
+    after = (reg.dispatches("MAP_SECTION_ENTERED"), reg.dispatches("QUEST_ENTERED"))
+    assert (after[0] - before[0], after[1] - before[1]) == (2, 0)  # shared block: test_status
