@@ -43,6 +43,14 @@ def test_usage(argv, code):
     assert raised.value.code == code
 
 
+def test_help(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = capsys.readouterr().out
+    assert out.startswith("usage: mhp-formats [-h] COMMAND ...")
+    assert "`mhp-formats`, the command line." in out and "extract" in out
+
+
 def test_without_iso_extra(tmp_path):
     # the command line and the modules load without the extra; the command says what is missing
     code = (
