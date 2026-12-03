@@ -70,10 +70,20 @@ def test_a_malformed_row_is_named(row: dict[str, Any], message: str) -> None:
         _parse(ai_step=row)
 
 
-@pytest.mark.parametrize("name", ["count", "AiStep", "ai-step"])
+@pytest.mark.parametrize("name", [*(name.lower() for name in tool.RESERVED), "AiStep", "ai-step"])
 def test_a_row_name_is_a_lower_case_identifier_and_not_reserved(name: str) -> None:
     with pytest.raises(ValueError, match="lower-case"):
         _parse(**{name: DETOUR})
+
+
+@pytest.mark.parametrize("member", ["MHFU_HOOK_LATE", "MHFU_HOOK_LATE = 0x5", "LATE = 5"])
+def test_a_status_without_its_decimal_value_is_refused(tmp_path: Path, member: str) -> None:
+    header = tmp_path / "hooks.h"
+    header.write_text(
+        f"typedef enum {{\n    MHFU_HOOK_OK = 0, /* fine */\n    {member},\n}} mhfu_hook_rc_t;"
+    )
+    with pytest.raises(ValueError, match=f"'{member}' is no MHFU_HOOK_<NAME> = <decimal>"):
+        tool.statuses(header)
 
 
 def test_an_unknown_table_is_refused() -> None:

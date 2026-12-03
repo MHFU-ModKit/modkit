@@ -21,7 +21,7 @@ from rabbitizer import InstrId, Instruction
 FRAMEWORK = Path(__file__).parents[1]
 tool = scripts.load(FRAMEWORK / "tools" / "hooks.py")
 harness = scripts.load(FRAMEWORK / "tests" / "harness.py")
-OK, NOSPACE = 0, -2
+Status = tool.Status
 WRAP_WORDS = 32  # MHFU_WRAP_WORDS
 CAP = 1024  # a builder's place where the PRX's size is not exported
 
@@ -334,7 +334,7 @@ def _branches(words: list[int]) -> list[str]:
 @pytest.mark.parametrize("hook", TABLE, ids=_ids)
 def test_a_rows_stub_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook)
-    assert built.status == OK
+    assert built.status == Status.OK
     result = harness.check(_contract(lib, hook, built))
     assert result.problems == []
     assert built.stub in result.reached or hook.stub == "function"
@@ -346,7 +346,7 @@ SLOT_SHAPES = [hook for hook in TABLE if hook.kind == "vtable" and hook.stub in 
 @pytest.mark.parametrize("hook", SLOT_SHAPES, ids=_ids)
 def test_a_slot_wrapper_built_in_place_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook, place=True)
-    assert (built.status, built.stub) == (OK, PLACE)
+    assert (built.status, built.stub) == (Status.OK, PLACE)
     assert harness.check(_contract(lib, hook, built)).problems == []
 
 
@@ -356,14 +356,14 @@ def test_an_em_stub_that_outgrows_its_place_falls_back_to_the_original(
 ) -> None:
     hook = next(hook for hook in TABLE if hook.stub == stub)
     built = _build(lib, hook, cap=2)
-    assert (built.status, built.code[PLACE]) == (OK, [asm.j(ORIGINAL), asm.NOP])
+    assert (built.status, built.code[PLACE]) == (Status.OK, [asm.j(ORIGINAL), asm.NOP])
     assert harness.check(_contract(lib, hook, built, brain=False)).problems == []
 
 
 def test_an_em_query_that_outgrows_its_place_is_refused(lib: ctypes.CDLL) -> None:
     hook = next(hook for hook in TABLE if hook.stub == "em_vhook.query")
     built = _build(lib, hook, cap=2)
-    assert (built.status, built.patch) == (NOSPACE, [ORIGINAL])
+    assert (built.status, built.patch) == (Status.NOSPACE, [ORIGINAL])
 
 
 def _builder_named(hook: Any) -> str:

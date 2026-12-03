@@ -8,8 +8,10 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from modkit_testing import scripts
 
 FRAMEWORK = Path(__file__).parents[1]
+tool = scripts.load(FRAMEWORK / "tools" / "hooks.py")
 
 # the registry's collaborators: a log that drops its line and installers whose result and
 # call count the test controls, indexed by the event that installs them
@@ -46,7 +48,7 @@ def _max_handlers() -> int:
 
 EV = _event_ids()
 MAX = _max_handlers()
-OK, CONFLICT, NOSPACE, BADARG = 0, -1, -2, -3
+Status = tool.Status
 
 Fn = ctypes.CFUNCTYPE(None)
 Notify = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
@@ -97,7 +99,7 @@ def reg(host_lib: Callable[..., ctypes.CDLL], tmp_path: Path) -> Iterator[Regist
 def test_priority_order_ties_in_registration_order(reg: Registry) -> None:
     first, second, third, fourth = reg.new_func(), reg.new_func(), reg.new_func(), reg.new_func()
     for func, prio in ((first, 0), (second, 10), (third, -5), (fourth, 10)):
-        assert reg.register("MONSTER_SPAWNED", func, prio) == OK
+        assert reg.register("MONSTER_SPAWNED", func, prio) == Status.OK
     assert [handler[0] for handler in reg.handlers("MONSTER_SPAWNED")] == [
         second,
         fourth,
@@ -108,10 +110,10 @@ def test_priority_order_ties_in_registration_order(reg: Registry) -> None:
 
 def test_same_fn_twice(reg: Registry) -> None:
     first = reg.new_func()
-    assert reg.register("QUEST_BEGINNING", first, 1) == OK
-    assert reg.register("QUEST_BEGINNING", first, 7) == OK
+    assert reg.register("QUEST_BEGINNING", first, 1) == Status.OK
+    assert reg.register("QUEST_BEGINNING", first, 7) == Status.OK
     assert reg.handlers("QUEST_BEGINNING") == [(first, 1, b"m")]
-    assert reg.register("QUEST_BEGINNING", first, 0, b"other") == OK
+    assert reg.register("QUEST_BEGINNING", first, 0, b"other") == Status.OK
     assert len(reg.handlers("QUEST_BEGINNING")) == 2
 
 
@@ -128,23 +130,23 @@ def test_release_drops_only_that_owner(reg: Registry) -> None:
 def test_installer_once_and_failure_is_conflict(reg: Registry) -> None:
     event = "BIGMONSTER_ACTION"
     reg.return_codes[EV[event]] = -1
-    assert reg.register(event, reg.new_func()) == CONFLICT
+    assert reg.register(event, reg.new_func()) == Status.CONFLICT
     assert reg.lib.mhfu_event_count(EV[event]) == 0
     reg.return_codes[EV[event]] = 0
-    assert reg.register(event, reg.new_func()) == OK
-    assert reg.register(event, reg.new_func(), 0, b"x") == OK
+    assert reg.register(event, reg.new_func()) == Status.OK
+    assert reg.register(event, reg.new_func(), 0, b"x") == Status.OK
     assert reg.calls[EV[event]] == 2
     assert reg.lib.mhfu_event_count(EV[event]) == 2
 
 
 def test_bad_arguments_and_full(reg: Registry) -> None:
-    assert reg.register("QUEST_BEGINNING", None) == BADARG
-    assert reg.register("QUEST_BEGINNING", reg.new_func(), 0, None) == BADARG
-    assert reg.register("QUEST_BEGINNING", reg.new_func(), 0, b"") == BADARG
-    assert reg.lib.mhfu_event_on(len(EV), reg.new_func(), 0, b"m") == BADARG
+    assert reg.register("QUEST_BEGINNING", None) == Status.BADARG
+    assert reg.register("QUEST_BEGINNING", reg.new_func(), 0, None) == Status.BADARG
+    assert reg.register("QUEST_BEGINNING", reg.new_func(), 0, b"") == Status.BADARG
+    assert reg.lib.mhfu_event_on(len(EV), reg.new_func(), 0, b"m") == Status.BADARG
     for _ in range(MAX):
-        assert reg.register("QUEST_BEGINNING", reg.new_func()) == OK
-    assert reg.register("QUEST_BEGINNING", reg.new_func()) == NOSPACE
+        assert reg.register("QUEST_BEGINNING", reg.new_func()) == Status.OK
+    assert reg.register("QUEST_BEGINNING", reg.new_func()) == Status.NOSPACE
 
 
 def test_fire_calls_each_with_ctx(reg: Registry) -> None:
