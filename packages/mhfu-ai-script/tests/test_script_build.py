@@ -86,10 +86,15 @@ def test_a_build_that_is_not_the_lifts_is_refused():
 
 def test_a_label_nothing_names_stops_at_apply_and_assemble():
     ir_program = program()
-    built = Built.from_lift(
-        ir_program, after_first(ir_program, edit.insn("call", ir.Sym("nowhere")))
-    )
+    edit_set = after_first(ir_program, edit.insn("call", ir.Sym("nowhere")))
+    built = Built.from_lift(ir_program, edit_set)
     assert codes(built, "error") == ["DOC_ANCHOR", "ASSEMBLE"]
+    assert (built.row, built.lift, built.edits) == (ir_program.row, ir_program, edit_set)
+    assert built.runs is None
+    assert (
+        built.findings[-1].message
+        == "call: routine is the label 'nowhere'; call edit.resolve first"
+    )
     assert built.image is None and built.container is None and built.id is None
 
 
@@ -146,12 +151,16 @@ def pair_findings(species_intel, *pairs):
 def test_a_pair_the_census_never_saw_warns():
     got = pair_findings(intel((3, 1, 0), census=True), (3, 1))
     assert [(code, level) for code, level, _ in got] == [("PAIR_UNKNOWN", "warning")]
-    assert "enter (3, 1)" in got[0][2] and "never enter" in got[0][2]
+    assert got[0][2] == (
+        "enter (3, 1): the census saw the engine never enter it, and a forced pair bounces back"
+    )
 
 
 def test_a_pair_nothing_names_warns():
     got = pair_findings(intel((3, 1, 5)), (3, 9))
-    assert [code for code, _, _ in got] == ["PAIR_UNKNOWN"] and "neither the overlay" in got[0][2]
+    assert [(code, message) for code, _, message in got] == [
+        ("PAIR_UNKNOWN", "enter (3, 9): neither the overlay's tables nor the census have it")
+    ]
 
 
 def test_a_known_or_unmeasured_pair_says_nothing():
@@ -184,17 +193,17 @@ def test_only_new_and_edited_enters_are_looked_at():
 
 def test_compile_refuses_a_lift_of_another_row():
     ir_program = program()
-    with pytest.raises(ValueError, match="the lift is row 42's, not row 7's"):
+    with pytest.raises(ValueError, match="^the lift is row 42's, not row 7's$"):
         build.compile(brainfile.new(75), None, 7, lift=ir_program)
 
 
 def test_compile_refuses_another_species_intel():
-    with pytest.raises(ValueError, match="the intel is em75's, the file em01's"):
+    with pytest.raises(ValueError, match="^the intel is em75's, the file em01's$"):
         build.compile(brainfile.new(1), None, 1, lift=program(), intel=intel())
 
 
 def test_compile_needs_the_game_or_a_lift():
-    with pytest.raises(ValueError, match="name the game, or give the row's lift"):
+    with pytest.raises(ValueError, match="^name the game, or give the row's lift$"):
         build.compile(brainfile.new(75), None, 75)
 
 
