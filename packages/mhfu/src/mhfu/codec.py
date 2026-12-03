@@ -283,5 +283,13 @@ def _converter(
 
 
 _DEFAULT = Codec()
-decode = _DEFAULT.decode
-encode = _DEFAULT.encode
+
+
+def decode(cls: type[T], data: object, where: str, problems: list[str]) -> T | None:
+    """`cls` from `data`; None, with problems recorded, if it does not fit."""
+    return _DEFAULT.decode(cls, data, where, problems)
+
+
+def encode(value: object, *, defaults: bool = False) -> Any:
+    """Plain data of `value`: a dataclass as a dict that leaves out what equals its default."""
+    return _DEFAULT.encode(value, defaults=defaults)
