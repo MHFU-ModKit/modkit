@@ -649,6 +649,46 @@ def test_overview():
     assert not any(routine_info.edited or routine_info.new for routine_info in info.values())
 
 
+def test_list_slot_kinds():
+    program = build(
+        {"base_0": [end(0)]},
+        {"h0": {"base": ["base_0", None, ir.External(0x10), "blob"]}},
+        data=("blob",),
+    )
+    group = Projection(program).overview().header("h0").groups[0]
+    assert [(slot.index, slot.name, slot.kind) for slot in group.lists[0].slots] == [
+        (0, "base_0", "routine"),
+        (1, None, "empty"),
+        (2, None, "extern"),
+        (3, "blob", "data"),
+    ]
+    assert group.routines == ("base_0",)  # data and empty slots are no routine
+
+
+def test_nodes_carry_their_source():
+    top = edit.if_("if_latch", then=[nop()], else_=[nop()])
+    program = build({"base_0": [top, nop(), end(0)], "empty": []}, {"h0": {"base": ["base_0"]}})
+    graph = Projection(program).routine("base_0")
+    block = program.item("base_0").body[0]
+    stmt = graph.nodes[block.id]
+    assert (stmt.pc, stmt.origin, stmt.close) == (block.pc, block.origin, block.close)
+    assert stmt.close is not None and stmt.pc is not None
+    assert [(port.pc, port.origin, port.arm) for port in stmt.ports[1:]] == [
+        (block.arms[0].pc, block.arms[0].origin, block.arms[0].id)
+    ]
+    assert (stmt.ports[0].pc, stmt.ports[0].origin, stmt.ports[0].arm) == (None, None, "")
+    join = graph.nodes[join_id(block.id)]
+    assert (join.owner, join.scope, join.depth, join.dead, join.falls_off) == (
+        block.id,
+        "",
+        0,
+        False,
+        False,
+    )
+    assert graph.nodes[ENTRY].falls_off is False
+    assert Projection(program).routine("empty").nodes[ENTRY].falls_off is True
+
+
 def test_overview_marks():
     prog = small()
     edited_node = prog.item("call_0").body[0]
