@@ -12,7 +12,6 @@ exact and the run is deterministic, so `repeat` runs once.
 
 import hashlib
 import math
-import re
 import shutil
 import tempfile
 import time
@@ -37,7 +36,7 @@ from mhfu.scenario import (
     names,
     run_verdict,
 )
-from mhfu.scenario.model import Step
+from mhfu.scenario.model import STEP, Step
 from mhfu.scenario.result import (
     BuildRef,
     ClockRef,
@@ -47,7 +46,7 @@ from mhfu.scenario.result import (
     StartRef,
 )
 from mhfu.scenario.tiers import sim_problems
-from mhfu.scenario.verdict import changes
+from mhfu.scenario.verdict import changes, count_log
 from mhfu.structs import BigMonster, Entity, Game, Player, Screen
 
 from mhfu_sim.world import SimCrash, SimError, World
@@ -175,28 +174,6 @@ def _play(run: _Run, step: Step) -> None:
     setattr(run.player if target == "player" else run.monsters[target], name, step.value)
 
 
-def _step_times(step: Step, seconds: float) -> list[float]:
-    if step.at is not None:
-        return [step.at]
-    every = step.every or seconds
-    last = seconds if step.until is None else step.until
-    return [round(every * index, 9) for index in range(1, int(last / every + 1e-9) + 1)]
-
-
-def _timeline(scenario: Scenario) -> list[tuple[float, int, int]]:
-    """(time, 0 for a step or 1 for a sample, index) in the order they happen."""
-    seconds, rate = scenario.run.seconds, scenario.run.sample_hz
-    events = [
-        (moment, 1, index)
-        for index, moment in enumerate(
-            round(count / rate, 9) for count in range(int(seconds * rate + 1e-9) + 1)
-        )
-    ]
-    for index, step in enumerate(scenario.step):
-        events += [(moment, 0, index) for moment in _step_times(step, seconds)]
-    return sorted(events)
-
-
 def _read(expression: Expression, scope: Scope) -> Any:
     try:
         return expression.evaluate(scope)
@@ -225,7 +202,7 @@ def _changes(samples: list[Sample], text: str) -> int:
 def _counts(scenario: Scenario, log: list[str], samples: list[Sample]) -> dict[str, int | None]:
     return {
         source.key: (
-            sum(re.search(source.log or "", line) is not None for line in log)
+            count_log(source, log)
             if source.kind == "log"
             else _changes(samples, source.changes or "")
         )
@@ -239,11 +216,11 @@ def _drive(run: _Run) -> list[Sample]:
     expressions = {text: Expression(text, scenario.context()) for text in scenario.sampled()}
     start_area, samples, elapsed = run.game.area_index, [], 0
     try:
-        for moment, kind, index in _timeline(scenario):
+        for moment, kind, index in scenario.timeline():
             target = round(moment * 1000)
             run.world.advance((target - elapsed) / 1000)
             elapsed = target
-            if kind == 0:
+            if kind == STEP:
                 _play(run, scenario.step[index])
             else:
                 samples.append(_sample(run, expressions, moment))
