@@ -439,6 +439,75 @@ def test_listing_as_data():
     assert only["stats"] == listing.stats([addresses["call"]]).as_dict()
 
 
+def test_listing_text():
+    ovl, addresses = synthetic()
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    base, call, step, arrive, int10, array = (
+        addresses[key] for key in ("base", "call", "step", "arrive", "int10", "array")
+    )
+    assert listing.text() == "\n".join(
+        [
+            f"; routine 0x{base:08X}  base[0]",
+            f"{base:08X}  81 00                 call routine=0  ; call -> {call:08X}",
+            f"{base + 2:08X}  81 05                 call routine=5  ; call -> ?",
+            f"{base + 4:08X}  0f 01 02 01 00 02     walk mode=1 limit=2 stages=1 step=0 arrive=2"
+            f"  ; stages -> {array:08X}  ; walk -> {step:08X}  ; walk -> {arrive:08X}",
+            f"{base + 10:08X}  07 00                 goto routine=0  ; goto -> {base:08X}",
+            "",
+            f"; routine 0x{call:08X}  call[0]",
+            f"{call:08X}  ff 01                 end.return",
+            "",
+            f"; routine 0x{step:08X}  walk[0]",
+            f"{step:08X}  10                    walk_next",
+            f"{step + 1:08X}  ff fe                 end.walk_step",
+            "",
+            f"; routine 0x{arrive:08X}  walk[2]",
+            f"{arrive:08X}  ff ff                 end.walk_loop",
+            "",
+            f"; routine 0x{int10:08X}  int_0x10[0]",
+            f"{int10:08X}  ff fd                 end.int_0x10",
+            "",
+        ]
+    )
+
+
+def test_unclean_text():
+    ovl, addresses = synthetic()
+    ovl.write(addresses["call"] - 2, bytes([0x10, 0x10]))
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    base, call = addresses["base"], addresses["call"]
+    lines = listing.text([base]).splitlines()
+    assert lines[0] == f"; routine 0x{base:08X}  base[0]  UNCLEAN"
+    assert lines[-1] == f"; overlap: runs into the routine at 0x{call:08X}"
+    (problem,) = listing.to_dict()["routines"][0]["problems"]
+    assert problem == {
+        "kind": "overlap",
+        "pc": base,
+        "text": f"runs into the routine at 0x{call:08X}",
+    }
+
+
+def test_stats_as_data():
+    ovl, addresses = synthetic()
+    listing = script.disassemble(ovl.u8, Header.read(ovl, addresses["header"]))
+    assert listing.stats().as_dict() == {
+        "routines": 5,
+        "instructions": 9,
+        "unknown": 0,
+        "unterminated": 0,
+        "by_kind": {"flow": 8, "state": 1},
+        "by_op": {
+            "0x07": {"name": "goto", "count": 1},
+            "0x0F": {"name": "walk", "count": 1},
+            "0x10": {"name": "walk_next", "count": 1},
+            "0x81": {"name": "call", "count": 2},
+            "0xFF": {"name": "end", "count": 4},
+        },
+        "enters": {},
+        "conditions": {},
+    }
+
+
 def test_problem_as_data():
     ovl, addresses = synthetic()
     ovl.write(addresses["call"] - 2, bytes([0x10, 0x10]))
