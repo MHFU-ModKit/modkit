@@ -4,6 +4,7 @@ import os
 import time
 
 import pytest
+from mhfu.points import Point
 from mhfu.scenario.model import Start
 from mhfu_live.scenario import cache
 from mhfu_live.session import DOCKER_STICK, Launcher
@@ -27,6 +28,13 @@ def test_key_is_stable_and_ignores_manifest_order():
     assert make_key() == make_key(manifest=dict(reversed(MANIFEST.items())))
 
 
+def test_key_covers_the_points_stage_and_coordinates():
+    here = Point("a", 99, (1.0, 2.0, 3.0))
+    assert make_key(point=here) == make_key(point=Point("renamed", 99, (1.0, 2.0, 3.0)))
+    assert make_key(point=here) != make_key(point=Point("a", 98, (1.0, 2.0, 3.0)))
+    assert make_key(point=here) != make_key(point=Point("a", 99, (1.0, 2.5, 3.0)))
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -37,6 +45,7 @@ def test_key_is_stable_and_ignores_manifest_order():
         {"save_sha256": "other save"},
         {"emulator": ("commit", "other patches")},
         {"launcher_kind": "docker"},
+        {"point": Point("a", 99, (1.0, 2.0, 3.0))},
     ],
 )
 def test_key_covers_every_input(change):

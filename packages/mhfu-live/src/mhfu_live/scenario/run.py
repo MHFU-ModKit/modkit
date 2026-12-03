@@ -47,6 +47,7 @@ from mhfu.scenario.result import (
     StartRef,
     dumps_result,
 )
+from mhfu.stage import map_manager
 from mhfu.structs import SPECIES_IDS, BigMonster, FrameworkStatus, Player, Screen
 from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
@@ -134,8 +135,18 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
                 found.append(f"step[{index}]: no replacement {step.args[1]} under {root}")
         if step.rig == "push_brain" and not resolve(str(step.args[0]), root).is_file():
             found.append(f"step[{index}]: no brain file {step.args[0]} under {root}")
-    if scenario.player.map_dir is not None and not resolve(scenario.player.map_dir, root).exists():
-        found.append(f"player.map {scenario.player.map_dir}: no such folder")
+    if scenario.player.map_dir is not None:
+        try:
+            known = points_of(scenario, root)
+        except RunError as error:
+            found.append(str(error))
+        else:
+            for kind, name in (
+                ("player.point", scenario.player.point),
+                ("start.point", start.point),
+            ):
+                if name is not None and name not in known:
+                    found.append(f"{kind} {name!r}: no such point in {scenario.player.map_dir}")
     return found
 
 
@@ -302,6 +313,45 @@ def work_dir(scenario: model.Scenario) -> Path:
     return cache.cache_root() / "build" / scenario.name
 
 
+def points_of(scenario: model.Scenario, root: Path) -> dict[str, points.Point]:
+    """The points of the document `[player] map` names, by name; empty without one."""
+    if scenario.player.map_dir is None:
+        return {}
+    try:
+        found = points.load(resolve(scenario.player.map_dir, root))
+    except (OSError, points.PointError) as error:
+        raise RunError(f"player.map {scenario.player.map_dir}: {error}") from error
+    return {point.name: point for point in found}
+
+
+def start_point(scenario: model.Scenario, root: Path) -> points.Point | None:
+    """The point the start takes the hunter to (`start.point`), if any."""
+    name = scenario.start.point
+    if name is None:
+        return None
+    try:
+        return points_of(scenario, root)[name]
+    except KeyError:
+        raise RunError(f"start.point {name!r} is no point of player.map") from None
+
+
+def _key_of(
+    scenario: model.Scenario,
+    manifest: Mapping[str, str],
+    stick: Path,
+    launcher: Launcher,
+    root: Path,
+) -> str:
+    return cache.key(
+        manifest,
+        scenario.start,
+        cache.save_digest(stick),
+        cache.emulator_identity(launcher),
+        "docker" if launcher.docker else "local",
+        start_point(scenario, root),
+    )
+
+
 def cache_key(
     scenario: model.Scenario,
     stick: Path,
@@ -309,16 +359,12 @@ def cache_key(
     launcher: Launcher | None = None,
     root: Path | None = None,
 ) -> str:
-    """What the scenario's start is filed under: the staged tree, the start, `stick`'s save, the
-    emulator build and the launcher kind (see `cache.key`)."""
-    launcher = launcher or Launcher.from_env()
-    tree = stage(scenario, Path.cwd() if root is None else root, work_dir(scenario))
-    return cache.key(
-        stick_module.manifest(tree),
-        scenario.start,
-        cache.save_digest(stick),
-        cache.emulator_identity(launcher),
-        "docker" if launcher.docker else "local",
+    """What the scenario's start is filed under: the staged tree, the start (with the point it
+    goes to), `stick`'s save, the emulator build and the launcher kind (see `cache.key`)."""
+    root = Path.cwd() if root is None else root
+    tree = stage(scenario, root, work_dir(scenario))
+    return _key_of(
+        scenario, stick_module.manifest(tree), stick, launcher or Launcher.from_env(), root
     )
 
 
@@ -350,12 +396,26 @@ def alive(session: Session) -> tuple[bool, str]:
     return (False, f"beats stand still: {', '.join(stuck)}") if stuck else (True, "")
 
 
+def _take_to(rig: Rig, target: points.Point) -> None:
+    """Take the hunter from the camp to `target` by the engine's own area change (`route.goto`,
+    or `route.walk` when more than one change away); RunError unless the area is then its stage."""
+    plan = route.Map.live(rig.session, Extracted.find(None))
+    stage = plan.local(target.stage)
+    if len(plan.path(map_manager(rig.session.mem).stage, stage)) > 1:
+        rig.walk(target, plan)
+    else:
+        rig.goto(target, plan)
+    if (area := rig.session.game.area_index) != stage:
+        raise RunError(f"start.point {target.name!r}: area {area}, not st{stage:03d}")
+
+
 def _cold(
     scenario: model.Scenario,
     launcher: Launcher,
     name: str,
     prx_sha256: str | None,
     log: Callable[[str], None],
+    root: Path,
 ) -> tuple[Rig, float]:
     began = time.monotonic()
     session = Session.launch(launcher, cold=True, stop_on_exit=False)
@@ -372,6 +432,9 @@ def _cold(
                 language=spec.language,
                 log=log,
             )
+        if (target := start_point(scenario, root)) is not None:
+            _take_to(rig, target)
+            log(f"at {target.name}, area {session.game.area_index}")
         if scenario.has_framework:
             ok, reason = alive(session)
             if not ok:
@@ -442,7 +505,7 @@ def start(
             directory, dataclasses.replace(sidecar, framework="dead", reason=reason)
         )
         fallback = f"framework does not survive a load: {reason}"
-    rig, ready = _cold(scenario, launcher, name, prx_sha256, log)
+    rig, ready = _cold(scenario, launcher, name, prx_sha256, log, root)
     return Started(rig, "cold", name, ready, fallback)
 
 
@@ -469,8 +532,7 @@ class World:
 
     def point(self, name: str) -> points.Point:
         if self._points is None:
-            folder = resolve(self.scenario.player.map_dir or "", self.root)
-            self._points = {point.name: point for point in points.load(folder)}
+            self._points = points_of(self.scenario, self.root)
         if name not in self._points:
             raise RunError(f"no point {name!r} in the player's map")
         return self._points[name]
@@ -899,13 +961,7 @@ def _one_run(
     notes: list[str] = []
     manifest = stick_module.install(stick_path, stage(scenario, root, work_dir(scenario)))
     emulator = cache.emulator_identity(launcher)
-    name = cache.key(
-        manifest,
-        scenario.start,
-        cache.save_digest(stick_path),
-        emulator,
-        "docker" if launcher.docker else "local",
-    )
+    name = _key_of(scenario, manifest, stick_path, launcher, root)
     context = Context(scenario, source, launcher, name, manifest, emulator, began)
     outcome = Outcome()
     try:

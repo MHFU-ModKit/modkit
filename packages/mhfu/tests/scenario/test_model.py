@@ -37,6 +37,11 @@ def test_load_names_the_file(tmp_path):
         ({"start": {"rank": -1, "quest": "x"}}, "rank"),
         ({"start": {}}, "start.quest"),
         ({"start": {"state": "s.ppst"}}, "framework-free"),
+        ({"start": {"quest": "x", "point": "p"}}, "set player.map"),
+        (
+            {"start": {"until": "village", "point": "p"}, "player": {"map": "m"}},
+            "goes with until",
+        ),
         ({"player": {"position": [1.0]}}, "[x, z]"),
         ({"player": {"position": [1.0, 2.0], "point": "p", "map": "m"}}, "two ways"),
         ({"player": {"point": "p"}}, "go together"),

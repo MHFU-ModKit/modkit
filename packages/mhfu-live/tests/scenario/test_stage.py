@@ -245,3 +245,42 @@ args = ["brains/em75.toml"]
     assert any(
         "not a mod of build.mods" in problem for problem in run.check(model.loads(other), root)
     )
+
+
+POINTED = SCENARIO.replace("[start]", '[player]\nmap = "snow"\n[start]\npoint = "landing"')
+
+
+def write_points(root, stage=99):
+    (root / "snow").mkdir(exist_ok=True)
+    (root / "snow/map.toml").write_text(
+        f'[map]\nname = "snow"\nrow = 11\n[[point]]\nname = "landing"\nstage = {stage}\n'
+        "at = [1.0, 2.0, 3.0]\n"
+    )
+
+
+def test_check_wants_the_start_point_in_the_points_document(root):
+    scenario = model.loads(POINTED)
+    assert any(
+        "no such folder" in problem or "player.map" in problem
+        for problem in run.check(scenario, root)
+    )
+    write_points(root)
+    assert run.check(scenario, root) == []
+    other = model.loads(POINTED.replace('"landing"', '"missing"'))
+    assert any("start.point 'missing'" in problem for problem in run.check(other, root))
+
+
+def test_editing_the_points_document_gives_a_new_cache_key(root, tmp_path, monkeypatch):
+    monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setenv("MHFU_PPSSPP", sys.executable)
+    (tmp_path / "stick").mkdir()
+    scenario = model.loads(POINTED)
+    write_points(root)
+    args = (scenario, tmp_path / "stick")
+    launcher = run.Launcher(docker=True)
+    first = run.cache_key(*args, launcher=launcher, root=root)
+    assert first == run.cache_key(*args, launcher=launcher, root=root)
+    write_points(root, stage=98)
+    assert run.cache_key(*args, launcher=launcher, root=root) != first
+    plain = run.cache_key(model.loads(SCENARIO), tmp_path / "stick", launcher=launcher, root=root)
+    assert plain != first

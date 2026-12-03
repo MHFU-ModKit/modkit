@@ -85,6 +85,9 @@ class Start:
     language: str = "english"
     state: str | None = None
     """An existing state instead of the keys above; `prx = "none"` only."""
+    point: str | None = None
+    """A point of the document `[player] map` names: once the quest is reached, the hunter is taken
+    there and the start is cached from it."""
 
 
 @dataclass(frozen=True)
@@ -362,6 +365,11 @@ def _start(scenario: Scenario, found: list[str]) -> None:
         found.append("start.rank is not negative")
     if start.state is not None and scenario.has_framework:
         found.append('start.state is a framework-free state: it needs build.prx = "none"')
+    if start.point is not None:
+        if scenario.player.map_dir is None:
+            found.append("start.point names a point of a map document: set player.map")
+        if start.until != "quest" or start.state is not None:
+            found.append('start.point goes with until = "quest" and no start.state')
     if start.state is None and start.until == "quest" and not start.quest:
         found.append('start.quest names the quest (until = "quest")')
 
@@ -372,8 +380,10 @@ def _setup(scenario: Scenario, found: list[str]) -> None:
         found.append("player.position is [x, z]")
     if player.position is not None and player.point is not None:
         found.append("player.position and player.point are two ways to say one thing")
-    if (player.point is None) != (player.map_dir is None):
+    if player.point is not None and player.map_dir is None:
         found.append("player.point and player.map go together")
+    if player.map_dir is not None and player.point is None and scenario.start.point is None:
+        found.append("player.map goes with player.point or start.point")
     if isinstance(player.health, int) and player.health <= 0:
         found.append('player.health is a positive number or "max"')
     labels: set[str] = set()
