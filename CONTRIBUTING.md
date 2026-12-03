@@ -37,6 +37,8 @@ The hooks run ruff (lint and format), `mypy --strict` over every package, shellc
 | The framework's host builds | a `c++` on `PATH` |
 | The studio's Qt tests | the `qt` group and a Qt that loads; `MHFU_UI_DISPLAY=1` for the GL window ones |
 
+A branch that changes the PRX, a Lua library, a port manifest or a brain file passes `uv run mhfu scenario suite smoke` (a game image and two lanes) before its PR; CI runs only `mhfu scenario check scenarios/*.toml`.
+
 The workflows in `.github/workflows/` are the CI: `lint`, `commits`, `api`, `docs`, `test`, `lua`,
 `prx` and `qt`; the test jobs run the modules a change affects (`uv run modkit-ci affected`).
 Locally, `uv run modkit-ci test <module> --cov` runs one unit, and `uv run

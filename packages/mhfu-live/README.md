@@ -68,6 +68,33 @@ PPSSPP must open its debugger at startup (`RemoteDebuggerOnStartup = True` in `p
 `--lane N` (`MHFU_LANE`) runs a hidden PPSSPP of its own, so several run side by side
 ([`ppsspp/README.md`](../../ppsspp/README.md)).
 
+## Scenarios
+
+A scenario file ([`scenarios/`](../../scenarios/README.md)) is one in-game experiment: what goes on
+the stick, how the run starts, what is sampled and what must hold. `mhfu scenario run FILE` plays
+one in a lane, `mhfu scenario suite smoke|full --lanes 4,5` plays a suite.
+
+- `smoke` is the files that list it: the PRX boots, events reach Lua, a brain rule fires, a port
+  fights, a mod hot-reloads. About 5 minutes on two lanes from cached starts. Run it before the PR
+  of a branch that changes the PRX, a Lua library, a port manifest or a brain file.
+- `full` is every file, a smoke file three times, a lockstep file twice with equal metrics, plus
+  each port for 5 minutes, each Lua example, a village NPC, `rig.goto` over three points and a
+  15-minute soak. About 40 minutes on two lanes.
+
+```python
+from pathlib import Path
+from mhfu_live.scenario import suite
+
+out = Path("~/.cache/modkit/scenarios/suites/smoke").expanduser()
+summary = suite.run_suite("smoke", directory=Path("scenarios"), lanes=[4, 5], out=out)
+print(summary.table())  # one line per scenario; summary.exit_code is 0 when all passed
+```
+
+The suite orders files by the cache key of their start, so one cold boot serves every file of a
+key on a lane, retries a run that is `invalid` once from a cold boot, and writes `summary.json`.
+It holds `~/.cache/modkit/heavy.lock` and each lane's lock, and refuses to start while another
+process has one. The probe mods the files load are in `scenarios/mods/`.
+
 ## Hit census
 
 `mhfu hits` attaches to a game already in a quest (`--lane N` or `MHFU_LANE`; it never starts
