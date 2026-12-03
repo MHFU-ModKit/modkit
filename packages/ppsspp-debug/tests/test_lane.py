@@ -89,3 +89,23 @@ def test_lane_processes_are_not_free_emulators(monkeypatch, tmp_path):
 def test_hide_without_osascript(monkeypatch):
     monkeypatch.setenv("PATH", "")
     assert _lane.hide(1) is False
+
+
+def test_lock_refuses_a_second_holder_until_released(tmp_path):
+    lane = Lane(2, tmp_path / "lanes")
+    with lane.lock():
+        with pytest.raises(BlockingIOError):
+            with Lane(2, tmp_path / "lanes").lock():
+                pytest.fail("a held lane was taken")
+        with Lane(3, tmp_path / "lanes").lock():
+            pass  # another lane is free
+    with lane.lock():
+        pass
+
+
+def test_lock_is_released_when_the_block_raises(tmp_path):
+    lane = Lane(2, tmp_path / "lanes")
+    with pytest.raises(ValueError), lane.lock():
+        raise ValueError
+    with lane.lock():
+        pass

@@ -12,12 +12,14 @@ game image.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -30,6 +32,8 @@ PORT = 45100
 """Lane n listens on PORT + n."""
 STICK = Path("~/.config/ppsspp/PSP").expanduser()
 """The memory stick a lane is cloned from."""
+LOCK_NAME = "lane.lock"
+"""The file in a lane's home that `Lane.lock` takes."""
 CLONED = ("SAVEDATA", "PLUGINS", "PPSSPP_STATE")
 SETTINGS = {
     "RemoteDebuggerOnStartup": "True",
@@ -90,6 +94,17 @@ class Lane:
             return AppEmulator(binary, self.game, home=self.home, state=state, args=args)
         env = {"HOME": os.fspath(self.home)}
         return LocalEmulator(binary, self.game, state=state, args=args, env=env)
+
+    @contextmanager
+    def lock(self) -> Iterator[None]:
+        """Hold this lane for the block, across processes; BlockingIOError if another holds it."""
+        self.home.mkdir(parents=True, exist_ok=True)
+        with (self.home / LOCK_NAME).open("w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
     def processes(self) -> list[psutil.Process]:
         """The processes booting this lane's game image."""
