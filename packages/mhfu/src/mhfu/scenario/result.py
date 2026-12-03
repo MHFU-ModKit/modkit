@@ -109,6 +109,8 @@ class Result:
     log: list[str] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
     """Paths relative to the out directory."""
+    series_sha256: str = ""
+    """`verdict.series_sha256` of the run's samples; empty for a result without one."""
     version: int = RESULT_VERSION
 
     @property

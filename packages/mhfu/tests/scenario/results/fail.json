@@ -85,5 +85,6 @@
   "artifacts": [
     "result.json"
   ],
+  "series_sha256": "",
   "version": 1
 }

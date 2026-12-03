@@ -121,6 +121,8 @@ CALL_SHAPE = {
     "aim": (0, None),
     "goto": (1, None),
     "speed": (0, "fast"),
+    "rewrite_mod": (0, None),
+    "push_brain": (0, None),
 }
 
 

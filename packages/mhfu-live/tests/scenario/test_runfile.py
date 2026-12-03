@@ -174,6 +174,7 @@ def restore_execute():
 
 
 def passing(outcome):
+    outcome.series_sha256 = "abc"
     outcome.checks = [verdict.CheckResult("always", "always", "pass", verdict.Evidence())]
     outcome.emulated = 30.0
 
@@ -181,9 +182,11 @@ def passing(outcome):
 def test_a_run_writes_its_result_and_closes_the_rig(filed):
     result = run_once(filed, passing)
     assert result.verdict == "pass" and result.start.mode == "state" and filed.rig.closed
-    assert result.clock.emulated == 30.0 and result.build.manifest == {
-        "mods/a.lua": run.hashlib.sha256(b"a").hexdigest()
-    }
+    assert (
+        result.series_sha256 == "abc"
+        and result.clock.emulated == 30.0
+        and result.build.manifest == {"mods/a.lua": run.hashlib.sha256(b"a").hexdigest()}
+    )
     assert load_result(filed.tmp / "out/result.json") == result
     assert result.scenario.name == "filed" and result.exit_code == 0
 

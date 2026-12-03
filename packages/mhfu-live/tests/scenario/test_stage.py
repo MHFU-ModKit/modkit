@@ -154,3 +154,30 @@ def test_out_dir_refused_in_an_unignored_work_tree(tmp_path):
     assert not (repo / "runs").exists()
     assert run.ensure_out_dir(repo / "kept/one").is_dir()
     assert run.ensure_out_dir(tmp_path / "outside/one").is_dir()
+
+
+def test_check_finds_the_files_a_step_names(root):
+    text = (
+        SCENARIO
+        + """
+[[step]]
+at = 1.0
+rig = "rewrite_mod"
+args = ["probe.lua", "mods/v2.lua"]
+[[step]]
+at = 2.0
+rig = "push_brain"
+args = ["brains/em75.toml"]
+"""
+    )
+    found = run.check(model.loads(text), root)
+    assert any("v2.lua" in problem for problem in found)
+    assert any("brains/em75.toml" in problem for problem in found)
+    (root / "mods/v2.lua").write_text("v2")
+    (root / "brains").mkdir()
+    (root / "brains/em75.toml").write_text("")
+    assert run.check(model.loads(text), root) == []
+    other = text.replace('"probe.lua"', '"other.lua"')
+    assert any(
+        "not a mod of build.mods" in problem for problem in run.check(model.loads(other), root)
+    )

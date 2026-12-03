@@ -125,6 +125,15 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
             for path in paths
             if not resolve(path, root).is_file()
         ]
+    staged = {Path(name).name for name in build_spec.mods}
+    for index, step in enumerate(scenario.step):
+        if step.rig == "rewrite_mod" and len(step.args) == 2:
+            if Path(str(step.args[0])).name not in staged:
+                found.append(f"step[{index}]: {step.args[0]} is not a mod of build.mods")
+            if not resolve(str(step.args[1]), root).is_file():
+                found.append(f"step[{index}]: no replacement {step.args[1]} under {root}")
+        if step.rig == "push_brain" and not resolve(str(step.args[0]), root).is_file():
+            found.append(f"step[{index}]: no brain file {step.args[0]} under {root}")
     if scenario.player.map_dir is not None and not resolve(scenario.player.map_dir, root).exists():
         found.append(f"player.map {scenario.player.map_dir}: no such folder")
     return found
@@ -524,6 +533,8 @@ ACTIONS: dict[str, Callable[[World, list[Any]], object]] = {
     "aim": lambda world, args: world.rig.aim(args[0], _monster_or_none(world, args, 1)),
     "goto": lambda world, args: world.rig.goto(world.point(args[0]), world.plan()),
     "speed": _percent,
+    "rewrite_mod": lambda world, args: world.rig.rewrite_mod(args[0], resolve(args[1], world.root)),
+    "push_brain": lambda world, args: world.rig.push_brain(resolve(args[0], world.root)),
 }
 """Each `names.ACTIONS` step action: what the runner calls on the `Rig`."""
 
@@ -779,6 +790,7 @@ class Outcome:
     log: list[str] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
     emulated: float = 0.0
+    series_sha256: str = ""
     error: bool = False
     """The run raised before it could judge: the verdict is `error`."""
 
@@ -823,6 +835,7 @@ def _execute(
     outcome.trips = list(execution.trips)
     outcome.last, outcome.emulated = execution.final_status, execution.emulated
     outcome.artifacts = _relative(execution.shots, out)
+    outcome.series_sha256 = verdict.series_sha256(execution.samples)
 
 
 @dataclass(frozen=True)
@@ -918,6 +931,7 @@ def _result(context: Context, outcome: Outcome, notes: list[str]) -> Result:
         framework=FrameworkRef(status_fields(outcome.first), status_fields(outcome.last)),
         log=[*notes, *outcome.log],
         artifacts=outcome.artifacts,
+        series_sha256=outcome.series_sha256,
     )
 
 
