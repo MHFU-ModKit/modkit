@@ -7,7 +7,8 @@ import tomllib
 from dataclasses import dataclass, fields
 from functools import cache
 from pathlib import Path
-from typing import Any, get_origin, get_type_hints
+
+from mhfu import codec
 
 from mhfu_sim import files
 from mhfu_sim.declarations import NAME
@@ -86,53 +87,44 @@ class HostConfig:
     entity: Entity
 
 
-def _names(where: str, value: Any) -> tuple[str, ...]:
-    if not isinstance(value, list) or not all(
-        isinstance(name, str) and NAME.match(name) for name in value
-    ):
-        raise ValueError(f"{where} is not a list of names")
-    if len(set(value)) != len(value):
-        raise ValueError(f"{where} names one twice")
-    return tuple(value)
-
-
-def _table(cls: type, where: str, data: Any) -> Any:
-    """`cls` from the table `where`: exactly its fields, a list of names, a string or a positive
-    integer by the field's type."""
-    if not isinstance(data, dict):
-        raise ValueError(f"[{where}] is not a table")
-    wanted = [field.name for field in fields(cls)]
-    if sorted(data) != sorted(wanted):
-        raise ValueError(f"the keys of [{where}] are {wanted}, not {sorted(data)}")
-    values = {}
-    for field in fields(cls):
-        value, label = data[field.name], f"{where}.{field.name}"
-        if get_origin(field.type) is tuple:
-            value = _names(label, value)
-        elif field.type is str:
-            if not isinstance(value, str) or not value:
-                raise ValueError(f"{label} is not a string")
-        elif field.type is float:
-            if isinstance(value, bool) or not isinstance(value, float) or value <= 0:
-                raise ValueError(f"{label} is not a positive float")
-        elif not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-            raise ValueError(f"{label} is not a positive integer")
-        values[field.name] = value
-    return cls(**values)
+def _problems(config: HostConfig) -> list[str]:
+    """What host.toml's values must be beyond their types: names are unique, strings are not
+    empty, numbers are positive."""
+    problems = []
+    for table in fields(HostConfig):
+        row = getattr(config, table.name)
+        for item in fields(row):
+            value, where = getattr(row, item.name), f"{table.name}.{item.name}"
+            if isinstance(value, tuple):
+                problems += [
+                    f"{where}: {name!r} is not a name" for name in value if not NAME.match(name)
+                ]
+                problems += [
+                    f"{where}: names {name!r} twice" for name in set(value) if value.count(name) > 1
+                ]
+            elif isinstance(value, str) and not value:
+                problems.append(f"{where}: is empty")
+            elif not isinstance(value, str) and value <= 0:
+                problems.append(f"{where}: {value} is not positive")
+    return problems
 
 
 def parse(text: str) -> HostConfig:
     """A host.toml; a table, key, library or value it should not hold raises ValueError."""
-    data = tomllib.loads(text)
-    tables = get_type_hints(HostConfig)
-    if sorted(data) != sorted(tables):
-        raise ValueError(f"the tables are {list(tables)}, not {sorted(data)}")
-    config = HostConfig(**{name: _table(cls, name, data[name]) for name, cls in tables.items()})
-    libs = config.sandbox.libs
-    if unknown := [lib for lib in libs if lib not in STANDARD or lib == REQUIRE]:
-        raise ValueError(f"{unknown[0]} is not a standard library the sandbox opens itself")
-    if "_G" not in libs:
-        raise ValueError("the base library, _G, is not opened")
+    problems: list[str] = []
+    config = codec.decode(HostConfig, tomllib.loads(text), "", problems)
+    if config is not None:
+        problems += _problems(config)
+        libs = config.sandbox.libs
+        problems += [
+            f"{lib} is not a standard library the sandbox opens itself"
+            for lib in libs
+            if lib not in STANDARD or lib == REQUIRE
+        ]
+        if "_G" not in libs:
+            problems.append("the base library, _G, is not opened")
+    if config is None or problems:
+        raise ValueError("; ".join(problems))
     return config
 
 

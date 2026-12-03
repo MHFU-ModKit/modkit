@@ -52,26 +52,35 @@ def test_parse_keeps_the_order(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("old", "new", "error"),
     [
-        ("[bindings]", "[extra]\nx = 1\n[bindings]", "the tables are"),
-        ("[bindings]\nentities_listed = 16", "[bindings]\nentities_listed = 16\nmore = 1", "keys"),
-        ("[bindings]\nentities_listed = 16", "[bindings]", "keys of \\[bindings\\]"),
-        ('removed = ["load", "rawget"]', 'removed = [1, "rawget"]', "removed is not a list"),
-        ('["load", "rawget"]', '["lo ad"]', "removed is not a list of names"),
-        ('["load", "rawget"]', '["load", "load"]', "removed names one twice"),
-        ('["_G", "table"]', '["_G", "_G"]', "libs names one twice"),
+        ("[bindings]", "[extra]\nx = 1\n[bindings]", "unknown key 'extra'"),
+        (
+            "[bindings]\nentities_listed = 16",
+            "[bindings]\nentities_listed = 16\nmore = 1",
+            "bindings: unknown key 'more'",
+        ),
+        ("[bindings]\nentities_listed = 16", "[bindings]", "bindings.entities_listed: missing key"),
+        (
+            'removed = ["load", "rawget"]',
+            'removed = [1, "rawget"]',
+            "sandbox.removed\\[0\\]: expected str",
+        ),
+        ('["load", "rawget"]', '["lo ad"]', "sandbox.removed: 'lo ad' is not a name"),
+        ('["load", "rawget"]', '["load", "load"]', "sandbox.removed: names 'load' twice"),
+        ('["_G", "table"]', '["_G", "_G"]', "sandbox.libs: names '_G' twice"),
         ('["_G", "table"]', '["_G", "package"]', "package is not"),
         ('["_G", "table"]', '["_G", "socket"]', "socket is not"),
         ('["_G", "table"]', '["table"]', "_G, is not opened"),
-        ("line = 255", "line = 0", "log.line is not a positive integer"),
-        ("line = 255", "line = true", "log.line is not a positive integer"),
+        ("line = 255", "line = 0", "log.line: 0 is not positive"),
+        ("line = 255", "line = true", "log.line: expected int"),
+        ("engaged_value = 1.0", "engaged_value = 0.0", "entity.engaged_value: 0.0 is not positive"),
+        ('mods_dir = "ms0:/mods"', 'mods_dir = ""', "scripts.mods_dir: is empty"),
         (
             "engaged_threshold = 0.5",
-            "engaged_threshold = 1",
-            "engaged_threshold is not a positive float",
+            "engaged_threshold = true",
+            "engaged_threshold: expected float",
         ),
-        ("engaged_value = 1.0", "engaged_value = 0.0", "engaged_value is not a positive float"),
-        ("aggro_ai_state = 2", "aggro_ai_state = 2.5", "aggro_ai_state is not a positive integer"),
-        ('mods_dir = "ms0:/mods"', "mods_dir = 3", "scripts.mods_dir is not a string"),
+        ("aggro_ai_state = 2", "aggro_ai_state = 2.5", "entity.aggro_ai_state: expected int"),
+        ('mods_dir = "ms0:/mods"', "mods_dir = 3", "scripts.mods_dir: expected str"),
     ],
 )
 def test_parse_rejects(old: str, new: str, error: str) -> None:
@@ -79,9 +88,14 @@ def test_parse_rejects(old: str, new: str, error: str) -> None:
         hostconfig.parse(TEXT.replace(old, new))
 
 
+def test_an_integer_reads_as_a_float() -> None:
+    config = hostconfig.parse(TEXT.replace("engaged_threshold = 0.5", "engaged_threshold = 1"))
+    assert config.entity.engaged_threshold == 1.0
+
+
 def test_a_table_is_a_table() -> None:
     text = TEXT.replace("[bindings]\nentities_listed = 16", "")
-    with pytest.raises(ValueError, match="bindings] is not a table"):
+    with pytest.raises(ValueError, match="bindings: expected a table"):
         hostconfig.parse("bindings = 1\n" + text)
 
 

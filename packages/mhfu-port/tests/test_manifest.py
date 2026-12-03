@@ -308,7 +308,7 @@ def test_a_name_no_pair_derives_is_no_own_move():
         ("[]", "needs a target"),
         ("[[1, 2], 'bite']", "no own move"),
         ("[[8, 2], 'own']", "a host pair"),
-        ("[[1, 2], [3]]", "2 values"),
+        ("[[1, 2], [3]]", "fits none of"),
     ],
 )
 def test_brain_pair_lists_are_checked(pairs, why):
@@ -420,13 +420,23 @@ def test_derived_key_refused(key):
     ],
 )
 def test_bad_type(extra):
-    with pytest.raises(ManifestError, match="expected"):
+    with pytest.raises(ManifestError, match="expected|is none of"):
         manifest.loads(_with(MOVE + extra))
 
 
 def test_bad_v1_type():
     with pytest.raises(ManifestError, match=r"rule\[0\].dist: expected 2 values"):
         manifest.loads(_schema_1_with("[[rule]]\nfrom_main = [1]\nplay = 'm'\ndist = [1]\n"))
+
+
+def test_every_problem_names_its_key_path():
+    with pytest.raises(ManifestError) as refused:
+        manifest.loads(_with("[build]\nnb = 'x'\nhops = 1\n[clips.a]\nslot = '1'\n"))
+    assert str(refused.value).split("; ") == [
+        "build.nb: expected int, got str 'x'",
+        "build: unknown key 'hops'",
+        "clips.a.slot: expected int, got str '1'",
+    ]
 
 
 def test_bad_section():
@@ -745,7 +755,7 @@ def test_cuts_share_a_source():
         ("[parts.p]\nindex = 3\nsever_bellow = 5\n", "unknown key"),
         (SEVER + "sever_below = 0\n", "sever_below is an HP percent, 1..100"),
         (SEVER + "sever_below = 101\n", "sever_below is an HP percent, 1..100"),
-        (SEVER + "sever_below = 5.5\n", "expected an integer"),
+        (SEVER + "sever_below = 5.5\n", "sever_below: expected int"),
         (
             SEVER + "sever_below = 5\n" + SEVER.replace("p]", "q]") + "sever_below = 6\n",
             "p, q all set sever_below; the gate holds one",
@@ -793,7 +803,7 @@ def test_cuts_share_a_source():
         (BRAIN + "history = 5\n", "script variable"),
         (BRAIN + "[brain.pairs]\n'2-3' = [1, 2]\n", "is main,sub"),
         (BRAIN + "[brain.pairs]\n'2,3' = [8, 2]\n", "a host pair"),
-        (BRAIN + "[brain.pairs]\n'2,3' = [1]\n", "2 values"),
+        (BRAIN + "[brain.pairs]\n'2,3' = [1]\n", "fits none of"),
         (BRAIN + "[brain.when]\nif_tired = 1\n", "expected bool"),
     ],
 )
@@ -890,7 +900,7 @@ def test_check():
         manifest.check(port_manifest)
     port_manifest = manifest.loads(FULL)
     port_manifest.build.blend_count = 3.5
-    with pytest.raises(ManifestError, match="expected an integer"):
+    with pytest.raises(ManifestError, match="build.nb: expected int"):
         manifest.check(port_manifest)
 
 
