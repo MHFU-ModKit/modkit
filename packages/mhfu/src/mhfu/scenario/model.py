@@ -26,7 +26,9 @@ from mhfu import addresses, codec
 from mhfu.scenario import expr, names
 
 __all__ = [
+    "SAMPLE",
     "SCHEMA",
+    "STEP",
     "Build",
     "Control",
     "Expect",
@@ -49,6 +51,8 @@ __all__ = [
 ]
 
 SCHEMA = 1
+STEP, SAMPLE = 0, 1
+"""The kinds of a timeline entry; at one instant the steps come before the sample."""
 _NAME = re.compile(r"[a-z0-9][a-z0-9_]*\Z")
 _PASS = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)\Z")
 
@@ -167,6 +171,14 @@ class Step:
     write: str | None = None
     value: int | float | None = None
 
+    def times(self, seconds: float) -> list[float]:
+        """The emulated seconds this step fires at in a run of `seconds`."""
+        if self.at is not None:
+            return [self.at]
+        every = self.every or seconds
+        last = seconds if self.until is None else self.until
+        return [round(every * index, 9) for index in range(1, int(last / every + 1e-9) + 1)]
+
 
 @dataclass(frozen=True)
 class Source:
@@ -284,6 +296,15 @@ class Scenario:
         """The names an expression of this scenario may use."""
         metrics = tuple((item.name, item.kind) for item in self.metric) if at_end else None
         return expr.Context(self.labels, self.has_framework, metrics)
+
+    def timeline(self) -> list[tuple[float, int, int]]:
+        """(time, STEP or SAMPLE, index of the step or sample) in the order they happen."""
+        seconds, rate = self.run.seconds, self.run.sample_hz
+        samples = (round(count / rate, 9) for count in range(int(seconds * rate + 1e-9) + 1))
+        events = [(moment, SAMPLE, index) for index, moment in enumerate(samples)]
+        for index, step in enumerate(self.step):
+            events += [(moment, STEP, index) for moment in step.times(seconds)]
+        return sorted(events)
 
     def sampled(self) -> list[str]:
         """Every expression text the sampler evaluates each sample, once, in file order.
