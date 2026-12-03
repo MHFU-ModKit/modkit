@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""Check a built PRX: footprint under a budget, and the two firmware-only rejections.
+"""Check a built PRX: footprint under a budget, its module name, and the two firmware-only
+rejections.
 
 Real firmware (PRO CFW) rejects a PRX without the PSPSDK syslib export, and a user-mode
 `ModuleMgrForUser` import in the kernel bootstrap; PPSSPP loads both. The memory footprint is the
-PT_LOAD `p_memsz`, which shares the user partition with the game.
+PT_LOAD `p_memsz`, which shares the user partition with the game. The module name, which a
+debugger's module list shows, is the file's stem.
 """
 
 import argparse
@@ -25,6 +27,8 @@ KERNEL_MODMGR = "ModuleMgrForKernel"
 # name, version, attr, entry length in words, variable count, function count, then two pointers
 _ENT = struct.Struct("<IHHBBH")
 _STUB = struct.Struct("<IHHBBHII")
+# attributes, version, name: the head of SceModuleInfo
+INFO_HEAD = struct.Struct("<HH28s")
 
 
 def _bytes_at(elf: ELFFile, addr: int, size: int) -> bytes:
@@ -79,6 +83,15 @@ def syslib_problems(elf: ELFFile) -> list[str]:
     return problems
 
 
+def module_name(elf: ELFFile) -> str:
+    """The name in `module_info`, the syslib export's variable (its address is the table's 4th
+    word: two NIDs, then the function's and the variable's addresses)."""
+    (table,) = struct.unpack_from("<I", _section_data(elf, ".lib.ent"), 12)
+    (info,) = struct.unpack("<I", _bytes_at(elf, table + 12, 4) or bytes(4))
+    raw = _bytes_at(elf, info, INFO_HEAD.size) or bytes(INFO_HEAD.size)
+    return INFO_HEAD.unpack(raw)[2].split(b"\0")[0].decode("ascii", "replace")
+
+
 def imports(elf: ELFFile) -> list[str]:
     """Names of the imported libraries."""
     data = _section_data(elf, ".lib.stub")
@@ -107,7 +120,10 @@ def check(path: Path, budget: int, *, kernel: bool = False) -> list[str]:
         elf = ELFFile(file)
         size = memsz(elf)
         problems = [f"memsz {size} over budget {budget}"] if size > budget else []
-        problems += syslib_problems(elf)
+        syslib = syslib_problems(elf)
+        problems += syslib
+        if not syslib and (name := module_name(elf)) != path.stem:
+            problems.append(f"module name {name!r}, want {path.stem!r}")
         if kernel:
             problems += kernel_problems(elf)
     return problems

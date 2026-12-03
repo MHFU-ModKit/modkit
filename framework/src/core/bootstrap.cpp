@@ -14,7 +14,10 @@
 #include "addresses.gen.h"
 #include "modules.gen.inc"   /* k_mhfu_modules */
 
-#define MOD_NAME "mhfu_framework"
+#define MOD_NAME mhfu_framework   /* a bare token: C++'s PSP_MODULE_INFO stringifies its name */
+#define TEXT_OF(token) #token
+#define NAME_TEXT(token) TEXT_OF(token)
+#define MODULE_INFO(name, ...) PSP_MODULE_INFO(name, __VA_ARGS__)   /* expands MOD_NAME first */
 
 /* Linker bounds of this module's loaded image: load base and first byte past .bss. */
 extern "C" char _ftext[];
@@ -70,7 +73,7 @@ static void log_modules(void)
         mhfu_log("[framework] module %s %s", module.id, module.version);
 }
 
-PSP_MODULE_INFO(MOD_NAME, 0, 1, 1);
+MODULE_INFO(MOD_NAME, 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(0);
 /* Caps the newlib heap for incidental malloc; Lua runs on its own slab. */
 PSP_HEAP_SIZE_KB(256);
@@ -93,7 +96,7 @@ static void start_thread(const char *name, int (*entry)(SceSize, void *))
 static int framework_main(SceSize args, void *argp)
 {
     (void)args; (void)argp;
-    mhfu_log("[framework] %s starting", MOD_NAME);
+    mhfu_log("[framework] %s starting", NAME_TEXT(MOD_NAME));
 
     /* first, before the game can place a thread stack inside our image */
     reserve_self_memory();

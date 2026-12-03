@@ -25,10 +25,14 @@ def _prx(
     nids: tuple[int, ...] = (START, INFO),
     memsz: int = MEMSZ,
     stub_words: int = 5,
+    module: str = "t",
 ) -> Path:
-    """A 32-bit MIPS ELF with PT_LOAD, `.lib.ent`, `.rodata.sceResident` and `.lib.stub`."""
+    """A 32-bit MIPS ELF `t.prx` with PT_LOAD, `.lib.ent`, `.rodata.sceResident` (the export
+    table, then module_info named `module`) and `.lib.stub`."""
     names = b"".join(name.encode() + b"\0" for name in imports)
-    resident = struct.pack(f"<{len(nids)}I", *nids)
+    info_at = BASE + 4 * len(nids) + 8
+    resident = struct.pack(f"<{len(nids)}I2I", *nids, 0, info_at)
+    resident += tool.INFO_HEAD.pack(0, 0x0101, module.encode())
     stub_at = BASE + len(resident)
     ent_at = stub_at + len(names)
     stubs = b""
@@ -107,6 +111,11 @@ def test_named_export(tmp_path: Path) -> None:
 @pytest.mark.parametrize("nids", [(START, 0), (0, INFO), (INFO, START)])
 def test_wrong_nid(tmp_path: Path, nids: tuple[int, int]) -> None:
     assert any("NIDs" in problem for problem in _problems(_prx(tmp_path, nids=nids)))
+
+
+def test_module_name(tmp_path: Path) -> None:
+    problems = _problems(_prx(tmp_path, module="MOD_NAME"))
+    assert problems == ["module name 'MOD_NAME', want 't'"]
 
 
 def test_kernel_ok(tmp_path: Path) -> None:
