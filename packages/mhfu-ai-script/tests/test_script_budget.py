@@ -135,6 +135,44 @@ def test_unbounded():
     assert (run.unbounded, run.ends, run.count) == (True, "unbounded", budget.LIMIT + 1)
 
 
+def test_unbounded_run_in_full():
+    spin = {"base_0": [enter()], "base_1": [edit.insn("goto", 1)]}
+    program = build(spin, {"base": ["base_0", "base_1"]})
+    run = Budget(program).runs["base_1"]
+    assert run == budget.Run(
+        "base_1",
+        "h0",
+        budget.LIMIT + 1,
+        budget.LIMIT + 1,
+        (program.item("base_1").body[0].id,),
+        "unbounded",
+        False,
+        True,
+    )
+    assert Budget(program).new == {}  # nothing new in it
+
+
+def test_new_unbounded_run_is_new():
+    spin = {"base_0": [enter()], "base_1": [nop(), edit.insn("end", 0)]}
+    program = build(spin, {"base": ["base_0", "base_1"]})
+    edit.put(program, "base_1", [edit.insn("goto", 1)])
+    run = Budget(program).new["base_1"]
+    assert (run.new, run.unbounded, run.ends, run.count) == (True, True, "unbounded", 1000)
+
+
+def test_interrupt_run_through_new_code():
+    routines = {
+        "base_0": [enter(), nop(), enter()],
+        "int_0": [edit.insn("end", 0xFC)],
+    }
+    program = build(routines, {"base": ["base_0"], "int_0x20": ["int_0"]})
+    edit.put(program, "int_0", [nop(), nop()])
+    program_budget = Budget(program)
+    run = program_budget.new["int_0"]
+    assert (run.own, run.count, run.ends, run.new) == (3, 4, "int", True)
+    assert program_budget.runs["int_0"].count == 4
+
+
 def test_restart_once():
     body = [edit.if_("if_latch", then=[nop(), nop(), enter()]), nop(), edit.insn("end", 0)]
     program_budget = Budget(build({"base_0": body}))

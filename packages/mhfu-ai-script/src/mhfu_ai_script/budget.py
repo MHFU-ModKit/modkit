@@ -309,7 +309,8 @@ class _Walk:
     def _goto(self, state: _State, insn: ir.Insn) -> _Step:
         refs = ir.refs(insn)
         if not refs:
-            return _Step("reset", ())
+            # a goto always names a routine, so this is never taken
+            return _Step("reset", ())  # pragma: no mutate
         if refs[0].index == 0:
             return self._restart(state)
         name = self.graph.program.entry(self.header, refs[0], self.tables)
