@@ -70,10 +70,20 @@ def test_a_malformed_row_is_named(row: dict[str, Any], message: str) -> None:
         _parse(ai_step=row)
 
 
-@pytest.mark.parametrize("name", ["count", "AiStep", "ai-step"])
+@pytest.mark.parametrize("name", [*(name.lower() for name in tool.RESERVED), "AiStep", "ai-step"])
 def test_a_row_name_is_a_lower_case_identifier_and_not_reserved(name: str) -> None:
     with pytest.raises(ValueError, match="lower-case"):
         _parse(**{name: DETOUR})
+
+
+@pytest.mark.parametrize("member", ["MHFU_HOOK_LATE", "MHFU_HOOK_LATE = 0x5", "LATE = 5"])
+def test_a_status_without_its_decimal_value_is_refused(tmp_path: Path, member: str) -> None:
+    header = tmp_path / "hooks.h"
+    header.write_text(
+        f"typedef enum {{\n    MHFU_HOOK_OK = 0, /* fine */\n    {member},\n}} mhfu_hook_rc_t;"
+    )
+    with pytest.raises(ValueError, match=f"'{member}' is no MHFU_HOOK_<NAME> = <decimal>"):
+        tool.statuses(header)
 
 
 def test_an_unknown_table_is_refused() -> None:
@@ -109,23 +119,19 @@ def test_a_row_renders_its_kind_timing_helpers_and_builder() -> None:
     rows = tool.render_rows(
         _parse(ai_step=DETOUR, em_brain=VTABLE, em_query={**VTABLE, "stub": "em_vhook.query"})
     ).splitlines()
-    assert rows[2] == (
-        "{ ROW_DETOUR, WHEN_QUIET, 2, ROW_PRE, MHFU_AI_TICK, 0, 0, "
-        "{ 0x27BDFFE0u, 0xAFBF000Cu }, 0 },"
-    )
-    assert rows[4] == (
-        "{ ROW_VTABLE, WHEN_NOW, 1, ROW_POST | ROW_BASE, 0, MHFU_OBJ_VTABLE_BRAIN, 0, { 0 }, 0 },"
-    )
-    assert rows[6] == (
-        "{ ROW_VTABLE, WHEN_NOW, 1, ROW_BASE | ROW_AT, 0, MHFU_OBJ_VTABLE_BRAIN, 0, { 0 }, "
-        "mhfu_em_build_query },"
-    )
+    assert rows[1:] == [
+        '{ "ai_step", ROW_DETOUR, WHEN_QUIET, 2, ROW_PRE, MHFU_AI_TICK, 0, 0, 0, '
+        "{ 0x27BDFFE0u, 0xAFBF000Cu }, 0 },",
+        '{ "em_brain", ROW_VTABLE, WHEN_NOW, 1, ROW_POST | ROW_BASE, 0, MHFU_OBJ_VTABLE_BRAIN, 0, '
+        "0, { 0 }, 0 },",
+        '{ "em_query", ROW_VTABLE, WHEN_NOW, 1, ROW_BASE | ROW_AT, 0, MHFU_OBJ_VTABLE_BRAIN, 0, '
+        "0, { 0 }, mhfu_em_build_query },",
+    ]
 
 
-def test_an_original_is_kept_but_not_rendered() -> None:
+def test_an_original_is_rendered() -> None:
     (named,) = _parse(em_brain={**VTABLE, "original": "NPC_BRAIN"})
-    assert named.original == "NPC_BRAIN"
-    assert tool.render_rows([named]) == tool.render_rows(_parse(em_brain=VTABLE))
+    assert ", MHFU_OBJ_VTABLE_BRAIN, MHFU_NPC_BRAIN, 0, " in tool.render_rows([named])
 
 
 def test_the_ids_declare_the_builders_the_rows_name() -> None:
@@ -138,5 +144,5 @@ def test_main_writes_both_files(tmp_path: Path) -> None:
     table = Path(__file__).parents[1] / "hooks.toml"
     assert tool.main([str(table), "-o", str(tmp_path)]) == 0
     count = len(tool.load(table))
-    assert (tmp_path / "hooks.gen.inc").read_text().count("\n{ ROW_") == count
+    assert (tmp_path / "hooks.gen.inc").read_text().count('\n{ "') == count
     assert "MHFU_HOOK_COUNT" in (tmp_path / "hooks.gen.h").read_text()

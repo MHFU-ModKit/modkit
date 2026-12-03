@@ -55,7 +55,7 @@ typedef struct {
 static hook_record_t g_hooks[MAX_HOOKS];
 static queued_t      g_queue[MAX_QUEUED];
 static wrapper_rec_t g_wrappers[MAX_WRAPPERS];
-static uint32_t      g_mismatch_logged[MAX_WRAPPERS];   /* write_at_once: addrs logged once */
+static uint32_t      g_mismatch_logged[MAX_WRAPPERS];   /* first_mismatch: addrs logged once */
 static const char   *g_holder;                          /* who a CONFLICT met, under the lock */
 
 /* --- platform: the lock and the cache-coherent code write ------------------------------ */
@@ -112,9 +112,11 @@ enum { WHEN_NOW, WHEN_QUIET, WHEN_OVERLAY_LOAD };
 enum { ROW_PRE = 1, ROW_POST = 2, ROW_BASE = 4, ROW_FUNC = 8, ROW_AT = 16 };
 
 typedef struct {
+    const char *name;
     uint8_t  kind, when, word_count, flags;
     uint32_t site;           /* 0 for a struct-field site: the target's base */
     uint32_t slot;           /* vtable rows */
+    uint32_t original;       /* vtable rows: what the slot holds before any install; 0 unchecked */
     uint32_t callee;         /* call rows */
     uint32_t displaced[2];
     mhfu_hook_build_fn *build;   /* 0: a wrap shape, built here */
@@ -481,14 +483,28 @@ static uint32_t slot_original(uint32_t addr, const char *owner)
     return WORD(addr);
 }
 
-/* A slot pointed at its row's stub, built around what the slot stands for. */
+/* NOT_ORIGINAL for row's slot at addr, which holds found; logged once per slot. */
+static mhfu_hook_rc_t not_original(const hook_row_t *row, uint32_t addr, uint32_t found)
+{
+    if (first_mismatch(addr))
+        mhfu_log("[hook] %s @0x%08lx: found 0x%08lx, expected the original 0x%08lx", row->name,
+                 (unsigned long)addr, (unsigned long)found, (unsigned long)row->original);
+    return MHFU_HOOK_NOT_ORIGINAL;
+}
+
+/* A slot pointed at its row's stub, built around what the slot stands for. A row that names its
+ * original takes the slot only while it stands for that original and holds it or the stub. */
 static mhfu_hook_rc_t install_slot(const hook_row_t *row, uint32_t addr,
                                    const mhfu_hook_target_t *target)
 {
     mhfu_hook_rc_t status = check_free(addr, 1, target->owner);
     if (status != MHFU_HOOK_OK) return status;
-    uint32_t stub = row_stub(row, addr, slot_original(addr, target->owner), target);
+    const uint32_t original = slot_original(addr, target->owner);
+    if (row->original && original != row->original) return not_original(row, addr, original);
+    uint32_t stub = row_stub(row, addr, original, target);
     if (!stub) return MHFU_HOOK_NOSPACE;
+    const uint32_t found = WORD(addr);
+    if (row->original && found != original && found != stub) return not_original(row, addr, found);
     hook_record_t *record;
     status = claim(HK_VTABLE, addr, 1, target->owner, &record);
     if (status == MHFU_HOOK_OK) data_write(addr, stub);

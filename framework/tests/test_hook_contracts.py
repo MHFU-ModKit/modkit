@@ -21,7 +21,7 @@ from rabbitizer import InstrId, Instruction
 FRAMEWORK = Path(__file__).parents[1]
 tool = scripts.load(FRAMEWORK / "tools" / "hooks.py")
 harness = scripts.load(FRAMEWORK / "tests" / "harness.py")
-OK, NOSPACE = 0, -2
+Status = tool.Status
 WRAP_WORDS = 32  # MHFU_WRAP_WORDS
 CAP = 1024  # a builder's place where the PRX's size is not exported
 
@@ -187,6 +187,11 @@ def _address(key: str) -> int:
     return int(table.structs[struct].fields[name] if name else table.addresses[key])
 
 
+def _original(hook: Any) -> int:
+    """What a slot holds before any install: the row's original, else the test's."""
+    return _address(hook.original) if hook.original else ORIGINAL
+
+
 def _site_words(hook: Any) -> list[int]:
     """The two words at a code row's site the row expects."""
     if hook.kind == "call":
@@ -218,12 +223,12 @@ def _cap(lib: ctypes.CDLL, hook: Any) -> int:
 
 
 def _build(lib: ctypes.CDLL, hook: Any, cap: int | None = None, place: bool = False) -> Built:
-    """Installs `hook` alone, its site holding what the row expects (a slot: ORIGINAL), and maps
+    """Installs `hook` alone, its site holding what the row expects (a slot: _original), and maps
     the stub into the machine; `place` builds a slot wrapper in place, `cap` sizes the place."""
     lib.mhfu_hook_init()
     lib.host_reset()
     site = int(lib.mhfu_hook_address(ID[hook.name], VTABLE if hook.field_site else 0))
-    expected = [ORIGINAL] if hook.kind == "vtable" else _site_words(hook)
+    expected = [_original(hook)] if hook.kind == "vtable" else _site_words(hook)
     for index, word in enumerate(expected):
         lib.host_poke(site + 4 * index, word)
     in_place = "at" in hook.helpers or place
@@ -261,15 +266,16 @@ def _contract(lib: ctypes.CDLL, hook: Any, built: Built, brain: bool = True) -> 
     """The row's stub against what it stands for: what a slot held (for call_only: the target's
     function), a call's callee, a detour's or word's displaced words, or for a function row the
     target's function called at the site; `brain` when an em ai stub calls the brain."""
-    traps = [harness.Trap(ORIGINAL, 0x12345678), harness.Trap(CALL, 0x2468ACE0)]
+    original = _original(hook)
+    traps = [harness.Trap(original, 0x12345678), harness.Trap(CALL, 0x2468ACE0)]
     traps += [harness.Trap(BRAIN), harness.Trap(PRE, regs=True), harness.Trap(POST, regs=True)]
     patched: dict[int, list[int]] = {**built.code, RET: _ret(lib)}
     keeps: tuple[str, ...] = harness.KEPT + harness.RESULTS
     if hook.kind == "vtable":
         caller = [asm.lui("t9", asm.hi(built.site)), asm.lw("t9", asm.lo(built.site), "t9")]
         caller += [asm.jalr("t9"), asm.NOP]
-        entry, end, pc = CALLER, CALLER + 16, ORIGINAL
-        stands_for = CALL if "call" in hook.helpers else ORIGINAL
+        entry, end, pc = CALLER, CALLER + 16, original
+        stands_for = CALL if "call" in hook.helpers else original
         unpatched = {CALLER: caller, built.site: [stands_for]}
         patched |= {CALLER: caller, built.site: built.patch}
     elif hook.stub == "function":
@@ -334,7 +340,7 @@ def _branches(words: list[int]) -> list[str]:
 @pytest.mark.parametrize("hook", TABLE, ids=_ids)
 def test_a_rows_stub_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook)
-    assert built.status == OK
+    assert built.status == Status.OK
     result = harness.check(_contract(lib, hook, built))
     assert result.problems == []
     assert built.stub in result.reached or hook.stub == "function"
@@ -346,7 +352,7 @@ SLOT_SHAPES = [hook for hook in TABLE if hook.kind == "vtable" and hook.stub in 
 @pytest.mark.parametrize("hook", SLOT_SHAPES, ids=_ids)
 def test_a_slot_wrapper_built_in_place_keeps_the_contract(lib: ctypes.CDLL, hook: Any) -> None:
     built = _build(lib, hook, place=True)
-    assert (built.status, built.stub) == (OK, PLACE)
+    assert (built.status, built.stub) == (Status.OK, PLACE)
     assert harness.check(_contract(lib, hook, built)).problems == []
 
 
@@ -356,20 +362,20 @@ def test_an_em_stub_that_outgrows_its_place_falls_back_to_the_original(
 ) -> None:
     hook = next(hook for hook in TABLE if hook.stub == stub)
     built = _build(lib, hook, cap=2)
-    assert (built.status, built.code[PLACE]) == (OK, [asm.j(ORIGINAL), asm.NOP])
+    assert (built.status, built.code[PLACE]) == (Status.OK, [asm.j(ORIGINAL), asm.NOP])
     assert harness.check(_contract(lib, hook, built, brain=False)).problems == []
 
 
 def test_an_em_query_that_outgrows_its_place_is_refused(lib: ctypes.CDLL) -> None:
     hook = next(hook for hook in TABLE if hook.stub == "em_vhook.query")
     built = _build(lib, hook, cap=2)
-    assert (built.status, built.patch) == (NOSPACE, [ORIGINAL])
+    assert (built.status, built.patch) == (Status.NOSPACE, [ORIGINAL])
 
 
 def _builder_named(hook: Any) -> str:
     """The builder the rendered row hands hooks.cpp, "0" for none."""
     lines = ROWS.splitlines()
-    row = lines[lines.index(f"/* {hook.name} */") + 1]
+    (row,) = [line for line in lines if line.startswith(f'{{ "{hook.name}", ')]
     match = re.search(r", (\w+) },$", row)
     assert match, row
     return match.group(1)

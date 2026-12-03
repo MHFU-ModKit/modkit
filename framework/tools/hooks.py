@@ -8,8 +8,10 @@ that order.
 """
 
 import argparse
+import re
 import tomllib
 from dataclasses import dataclass, fields
+from enum import IntEnum
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +21,28 @@ KINDS = ("vtable", "word", "call", "detour")
 WHENS = ("now", "quiet", "overlay_load")
 CODES = ("data", "eboot", "overlay")
 THREADS = ("game", "ai", "construction", "boot")
-# what mhfu/hooks.h already calls MHFU_HOOK_<NAME>
-RESERVED = ("OK", "CONFLICT", "NOSPACE", "BADARG", "COUNT")
+HEADER = Path(__file__).parents[1] / "include" / "mhfu" / "hooks.h"
+
+
+def statuses(header: Path) -> dict[str, int]:
+    """mhfu_hook_rc_t's members by name, MHFU_HOOK_ cut, each with the value header gives it;
+    ValueError names a member without a decimal value."""
+    enum = re.search(r"typedef enum \{(.*?)\} mhfu_hook_rc_t;", header.read_text("utf-8"), re.S)
+    if enum is None:
+        raise ValueError(f"{header} declares no mhfu_hook_rc_t")
+    values = {}
+    members = re.sub(r"/\*.*?\*/", "", enum.group(1), flags=re.S).split(",")
+    for member in filter(str.strip, members):
+        match = re.fullmatch(r"\s*MHFU_HOOK_(\w+)\s*=\s*(-?\d+)\s*", member)
+        if match is None:
+            raise ValueError(f"{header}: {member.strip()!r} is no MHFU_HOOK_<NAME> = <decimal>")
+        values[match.group(1)] = int(match.group(2))
+    return values
+
+
+# what mhfu_hook_install returns (mhfu/hooks.h); a row's id is named apart from them and the count
+Status = IntEnum("Status", statuses(HEADER))
+RESERVED = (*Status.__members__, "COUNT")
 # words a row of each kind displaces
 DISPLACED = {"vtable": (0,), "call": (0,), "word": (1, 2), "detour": (2,)}
 
@@ -221,14 +243,15 @@ def render_rows(hooks: list[Hook]) -> str:
     lines = ["/* The hook table's rows, rendered from hooks.toml by tools/hooks.py. */"]
     for hook in hooks:
         site = "0" if hook.field_site else _symbol(hook.site)
-        slot = _symbol(hook.slot) if hook.slot else "0"
-        callee = _symbol(hook.callee) if hook.callee else "0"
+        slot, original, callee = (
+            _symbol(key) if key else "0" for key in (hook.slot, hook.original, hook.callee)
+        )
         words = ", ".join(f"0x{word:08X}u" for word in hook.displaced) or "0"
-        lines += [
-            f"/* {hook.name} */",
-            f"{{ ROW_{hook.kind.upper()}, WHEN_{hook.when.upper()}, {hook.word_count}, "
-            f"{_flags(hook)}, {site}, {slot}, {callee}, {{ {words} }}, {builder(hook)} }},",
-        ]
+        lines.append(
+            f'{{ "{hook.name}", ROW_{hook.kind.upper()}, WHEN_{hook.when.upper()}, '
+            f"{hook.word_count}, {_flags(hook)}, {site}, {slot}, {original}, {callee}, "
+            f"{{ {words} }}, {builder(hook)} }},"
+        )
     return "\n".join(lines) + "\n"
 
 

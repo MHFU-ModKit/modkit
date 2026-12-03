@@ -13,10 +13,11 @@ extern "C" {
 #endif
 
 typedef enum {
-    MHFU_HOOK_OK       =  0,
-    MHFU_HOOK_CONFLICT = -1,   /* another owner holds or has queued the target */
-    MHFU_HOOK_NOSPACE  = -2,   /* a table or the code cave is full */
-    MHFU_HOOK_BADARG   = -3,
+    MHFU_HOOK_OK           =  0,
+    MHFU_HOOK_CONFLICT     = -1,   /* another owner holds or has queued the target */
+    MHFU_HOOK_NOSPACE      = -2,   /* a table or the code cave is full */
+    MHFU_HOOK_BADARG       = -3,
+    MHFU_HOOK_NOT_ORIGINAL = -4,   /* a slot holds neither its row's original nor the row's stub */
 } mhfu_hook_rc_t;
 
 /* The registers a wrapper saved; its helper may edit any of them, and the wrapper restores
@@ -63,7 +64,9 @@ typedef uint32_t mhfu_hook_build_fn(uint32_t original, const mhfu_hook_target_t 
 /* Installs row id for target->owner: now, queued for the next title or menu screen (where the
  * JIT is cold), or now while the site still holds the row's displaced words, as the row says.
  * OK also when the owner already holds it; BADARG when target does not fit the row, or when a
- * code row written at once finds other words there and no patch of the owner's (logged once). */
+ * code row written at once finds other words there and no patch of the owner's (logged once);
+ * NOT_ORIGINAL when a row that names its original finds the slot holding something else (logged
+ * once). */
 mhfu_hook_rc_t mhfu_hook_install(mhfu_hook_id_t id, const mhfu_hook_target_t *target);
 
 /* The address row id patches, base being a struct-field site's value (else 0); 0 for no row. */

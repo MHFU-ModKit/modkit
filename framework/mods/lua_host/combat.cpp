@@ -161,10 +161,6 @@ int lb_clones_set(lua_State *L)
 #define COMBAT_IDX 0x0Eu            /* the idx the native's own call passes */
 static volatile int g_combat_nodes = 0;
 
-/* the fn-ptr the per-frame drive calls, and the processor it normally holds */
-#define MGR_PROC_SLOT mhfu_hook_address(MHFU_HOOK_COMBAT_PROCESSOR, 0)
-#define MGR_PROC_ORIG MHFU_MONSTER_PROCESSOR
-
 /* incremented once per drive (frame) */
 #define MGR_FRAME_CTR (MHFU_MONSTER_MANAGER_SINGLETON + MHFU_MONSTER_MANAGER_FRAME_COUNTER)
 /* The engine never removes a node we add, so a clone gets one only while it has
@@ -231,17 +227,20 @@ static void combat_node_post(mhfu_regs_t *regs)
     }
 }
 
-/* Re-points the field at its wrapper whenever it holds the original (a quest reload reverts
- * it). */
+/* Re-points the field at its wrapper whenever a quest reload reverts it; the row refuses a field
+ * that holds another processor. Logs each swap. */
 int lb_combat_swap(lua_State *L)
 {
     (void)L;
     if (!g_combat_nodes) return 0;
-    if (mhfu_mem_read_u32(MGR_PROC_SLOT) != MGR_PROC_ORIG) return 0;
+    const uint32_t field = mhfu_hook_address(MHFU_HOOK_COMBAT_PROCESSOR, 0);
+    const uint32_t before = mhfu_mem_read_u32(field);
     const mhfu_hook_target_t target = {.owner = MHFU_LUA_HOST_ID, .post = combat_node_post};
     mhfu_hook_rc_t result = mhfu_hook_install(MHFU_HOOK_COMBAT_PROCESSOR, &target);
-    mhfu_log("[combatnode] field swap @0x%08X -> 0x%08X: rc=%d",
-             (unsigned)MGR_PROC_SLOT, (unsigned)mhfu_mem_read_u32(MGR_PROC_SLOT), (int)result);
+    const uint32_t after = mhfu_mem_read_u32(field);
+    if (after != before)
+        mhfu_log("[combatnode] field swap @0x%08X -> 0x%08X: rc=%d", (unsigned)field,
+                 (unsigned)after, (int)result);
     return 0;
 }
 
