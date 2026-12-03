@@ -28,6 +28,7 @@ __all__ = [
 
 Mesh = tuple[Array, Array, Array]
 SHAPES = ("box", "plane", "ramp", "cylinder", "sphere")
+_QUAD_UVS = [(0, 1), (1, 1), (1, 0), (0, 0)]
 
 
 def _finish(verts: Any, tris: Any, uvs: Any, position: Point, rotate_y: float = 0.0) -> Mesh:
@@ -47,13 +48,21 @@ def _finish(verts: Any, tris: Any, uvs: Any, position: Point, rotate_y: float = 
     )
 
 
+def _add_quad(verts: list[Any], uvs: list[Any], tris: list[Any], corners: list[Any]) -> None:
+    """Corners clockwise seen from outside -> two triangles wound outward, as retail collision."""
+    base = len(verts)
+    verts.extend(corners)
+    uvs.extend(_QUAD_UVS)
+    tris.extend([(base, base + 2, base + 1), (base, base + 3, base + 2)])
+
+
 def box(
     size: Point = (400.0, 300.0, 400.0), position: Point = (0, 0, 0), rotate_y: float = 0.0
 ) -> Mesh:
     """A closed box standing on `position`, 24 vertices so every face has its own UVs."""
     half_x, half_y, half_z = (float(size_value) / 2.0 for size_value in size)
     height = 2 * half_y
-    quads: list[list[tuple[float, float, float]]] = [  # corners counter-clockwise from outside
+    quads: list[list[tuple[float, float, float]]] = [
         [
             (half_x, 0, -half_z),
             (half_x, 0, half_z),
@@ -90,10 +99,7 @@ def box(
     tris: list[tuple[int, int, int]] = []
     uvs: list[tuple[int, int]] = []
     for quad in quads:
-        base = len(verts)
-        verts += quad
-        uvs += [(0, 1), (1, 1), (1, 0), (0, 0)]
-        tris += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
+        _add_quad(verts, uvs, tris, quad)
     return _finish(verts, tris, uvs, position, rotate_y)
 
 
@@ -139,16 +145,13 @@ def ramp(
     uvs: list[tuple[float, float]] = []
 
     def quad(first: int, second: int, third: int, fourth: int) -> None:
-        base = len(verts)
-        verts.extend([corners[first], corners[second], corners[third], corners[fourth]])
-        uvs.extend([(0, 1), (1, 1), (1, 0), (0, 0)])
-        tris.extend([(base, base + 1, base + 2), (base, base + 2, base + 3)])
+        _add_quad(verts, uvs, tris, [corners[index] for index in (first, second, third, fourth)])
 
     def tri(first: int, second: int, third: int) -> None:
         base = len(verts)
         verts.extend([corners[first], corners[second], corners[third]])
         uvs.extend([(0, 1), (1, 1), (0.5, 0)])
-        tris.append((base, base + 1, base + 2))
+        tris.append((base, base + 2, base + 1))
 
     quad(0, 1, 4, 5)  # the slope
     quad(3, 2, 1, 0)  # the underside
@@ -175,7 +178,7 @@ def cylinder(
         uvs += [(segment / segment_count, 1.0), (segment / segment_count, 0.0)]
     for segment in range(segment_count):
         base = 2 * segment
-        tris += [(base, base + 2, base + 3), (base, base + 3, base + 1)]
+        tris += [(base, base + 3, base + 2), (base, base + 1, base + 3)]
     if closed:
         top, bot = len(verts), len(verts) + 1
         verts += [(0.0, height, 0.0), (0.0, 0.0, 0.0)]

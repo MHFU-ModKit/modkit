@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The Add panel's shapes: their size, place, winding and the OBJ they are written as."""
 
+from collections import Counter
+
 import numpy as np
 import pytest
 from mhfu_map_edit import shapes
@@ -17,12 +19,34 @@ KINDS = [
     ("sphere", {}),
     ("sphere", {"rings": 3, "segments": 4}),
 ]
+SOLIDS = [("box", {}), ("ramp", {}), ("cylinder", {"segments": 4}), ("sphere", {})]
 
 
 def normals(mesh):
     verts, tris, _ = mesh
     corner = verts[tris].astype(np.float64)
     return np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), corner.mean(1)
+
+
+def inside_volume(mesh):
+    """The volume a closed mesh encloses, signed by its winding (negative: faces point in)."""
+    verts, tris, _ = mesh
+    corner = verts[tris].astype(np.float64)
+    return float(
+        np.einsum("ij,ij->i", corner[:, 0], np.cross(corner[:, 1], corner[:, 2])).sum() / 6
+    )
+
+
+def unpaired_edges(mesh):
+    """Directed edges (by position) whose reverse is not drawn as often: none on a closed mesh."""
+    verts, tris, _ = mesh
+    corner = np.round(verts[tris].astype(np.float64), 2)
+    edges = Counter(
+        (tuple(face[first]), tuple(face[second]))
+        for face in corner
+        for first, second in ((0, 1), (1, 2), (2, 0))
+    )
+    return [edge for edge, count in edges.items() if edges[edge[::-1]] != count]
 
 
 @pytest.mark.parametrize(
@@ -46,12 +70,10 @@ def test_box_position():
     assert verts.min(0).tolist() == [-190, 20, -70] and verts.max(0).tolist() == [210, 320, 130]
 
 
-def test_box_winding():
-    centre = np.array([0.0, 150.0, 0.0])
-    normal, middle = normals(shapes.box())
-    assert (
-        np.einsum("ij,ij->i", normal, middle - centre) < 0
-    ).all()  # the winding the engine culls
+@pytest.mark.parametrize(("kind", "kwargs"), SOLIDS, ids=[kind for kind, _ in SOLIDS])
+def test_solid_winds_outward(kind, kwargs):
+    mesh = shapes.make(kind, **kwargs)
+    assert unpaired_edges(mesh) == [] and inside_volume(mesh) > 0  # as retail collision winds
 
 
 def test_box_rotates():
@@ -92,10 +114,6 @@ def test_cylinder_closed():
 def test_sphere_shell():
     verts, _, _ = shapes.sphere(150.0, (10, 20, 30), rings=5, segments=7)
     assert np.allclose(np.linalg.norm(verts - [10, 20, 30], axis=1), 150.0, atol=1e-3)
-    mesh = shapes.sphere(150.0, (0, 0, 0))
-    normal, middle = normals(mesh)
-    facing = np.sign(np.einsum("ij,ij->i", normal, middle))
-    assert len(set(facing[np.abs(np.einsum("ij,ij->i", normal, middle)) > 1e-6])) == 1
 
 
 def test_write_obj(tmp_path):
