@@ -150,7 +150,7 @@ def write_sidecar(directory: Path, sidecar: Sidecar) -> Path:
     """Write `sidecar` next to its state; its path."""
     directory.mkdir(parents=True, exist_ok=True)
     path = sidecar_path(directory, sidecar.key)
-    path.write_text(json.dumps(codec.encode(sidecar, defaults=True), indent=2) + "\n")
+    path.write_text(codec.to_json(sidecar), encoding="utf-8")
     return path
 
 
@@ -159,12 +159,8 @@ def read_sidecar(directory: Path, name: str) -> Sidecar | None:
     path = sidecar_path(directory, name)
     if not path.is_file():
         return None
-    try:
-        data = json.loads(path.read_text())
-    except json.JSONDecodeError:
-        return None
     found: list[str] = []
-    sidecar = codec.decode(Sidecar, data, "sidecar", found)
+    sidecar = codec.from_json(Sidecar, path.read_text(encoding="utf-8"), "sidecar", found)
     return None if found else sidecar
 
 
