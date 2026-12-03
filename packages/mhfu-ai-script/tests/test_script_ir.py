@@ -633,18 +633,24 @@ def test_nested_random():
 
 
 @pytest.mark.parametrize(
-    "code",
+    ("code", "offset"),
     [
-        hexed("3900", "05000100", "ff00"),  # an if that is never closed
-        hexed("3901", "ff00"),  # a marker of no block
-        hexed("3900", "800001", "3902", "ff00"),  # markers that cross
+        (hexed("3900", "05000100", "ff00"), 0x0B),  # an if that is never closed
+        (hexed("3901", "ff00"), 0x04),  # a marker of no block
+        (hexed("3900", "800001", "3902", "ff00"), 0x09),  # markers that cross
     ],
 )
-def test_lift_refuses_unbalanced(code):
+def test_lift_refuses_unbalanced(code, offset):
     synth = Synth().add("main", code).add("base_l", ["main"]).add("header", header(base="base_l"))
     ovl, addresses = synth.build()
-    with pytest.raises(ValueError):
+    start = addresses["main"]
+    want = (
+        f"row 1: the routine at 0x{start:08X} does not decode: 0x00 at 0x{start + offset:08X}"
+        " has no case in the dispatch"
+    )
+    with pytest.raises(lift.LiftError) as error:
         lift.lift(Fake(ovl, {1: addresses["header"]}))
+    assert str(error.value) == want
 
 
 def test_lift_count_mismatch():

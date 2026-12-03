@@ -74,11 +74,14 @@ def test_scan_guard():
     assert walk.GUARD == 1000
     assert (scan(999).stop, scan(999).steps) == (None, 1000)
     assert (scan(1000).stop, scan(1000).markers) == ("guard", [])
+    assert scan(1000).steps == 1000
 
 
 def test_scan_stall_and_sentinel():
-    assert walk.scan(reader(hexed("3900", "00", "3902")), BASE).stop == "stall"
-    assert walk.scan(reader(hexed("3900", "05000100")), BASE).stop == "sentinel"
+    stall = walk.scan(reader(hexed("3900", "00", "3902")), BASE)
+    assert (stall.stop, stall.steps) == ("stall", 1)
+    sentinel = walk.scan(reader(hexed("3900", "05000100")), BASE)
+    assert (sentinel.stop, sentinel.steps) == ("sentinel", 2)
     assert walk.scan(reader(hexed("3900", "3901", "95", "3902")), BASE).markers == [BASE + 2]
 
 
@@ -1303,6 +1306,226 @@ def test_ordered():
     assert switch(5, 3, name="switch_hp") == []  # only some switches stop at the first case above
 
 
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda: edit.insn("enter", 1), "enter takes ['main', 'sub', 'gate'], not 1 operand(s)"),
+        (lambda: edit.insn("enter", 1, 2, 300), "enter: gate 300 does not fit 1 byte(s)"),
+        (lambda: edit.if_("if_latch", 1, then=[]), "if_latch takes [], not 1 operand(s)"),
+        (
+            lambda: edit.if_("if_dist_flat", then=[]),
+            "if_dist_flat takes ['dist'], not 0 operand(s)",
+        ),
+        (
+            lambda: edit.switch("switch_species", 1, cases=[]),
+            "switch_species takes [], not 1 operand(s)",
+        ),
+        (
+            lambda: edit.random([(8, [])], shift=999),
+            "random_shifted: shift 999 does not fit 1 byte(s)",
+        ),
+        (lambda: edit.repeat(999, []), "repeat: count 999 does not fit 1 byte(s)"),
+        (lambda: edit.repeat(-1, []), "repeat: count -1 does not fit 1 byte(s)"),
+        (
+            lambda: edit.build("enter", {"main": 1}),
+            "enter takes ['main', 'sub', 'gate'], not ['main']",
+        ),
+        (
+            lambda: edit.build("if_dist_flat", {"dist": 1}, arms=[ir.Arm(1, {"x": 1}, [])]),
+            "if_dist_flat arm takes [], not ['x']",
+        ),
+        (
+            lambda: edit.build("random", {}, arms=[ir.Arm(1, {}, [])]),
+            "random arm takes ['weight'], not []",
+        ),
+    ],
+    ids=[
+        "insn_count",
+        "insn_width",
+        "if_count",
+        "if_missing",
+        "switch_count",
+        "shift_width",
+        "repeat_wide",
+        "repeat_negative",
+        "build_names",
+        "arm_extra",
+        "arm_missing",
+    ],
+)
+def test_builder_errors(make, message):
+    with pytest.raises(EditError) as error:
+        make()
+    assert str(error.value) == message
+
+
+def said(program):
+    """The findings of the resolved program as (level, code, where, message, node)."""
+    return [
+        (item.level, item.code, item.where, item.message, node_of(item))
+        for item in check.check(edit.resolve(program))
+    ]
+
+
+FOLLOWS = (
+    "this random follows another draw in the run; the draw is a counter that a step adds 1 to, "
+    "so its branch follows the earlier draw's, steps or not"
+)
+SCAN = "the game's scan finds markers elsewhere than the tree has"
+
+
+def finding_texts():
+    inner = edit.random([(8, [])], shift=3)
+    short = "switch_enemy_var: the game steps its opener onto the first case value"
+    return {
+        "nested": (
+            [edit.random([(16, [inner])])],
+            [
+                (
+                    "error",
+                    "RANDOM_NESTED",
+                    "random_shifted inside random: its markers are the outer block's",
+                    "n13",
+                ),
+                ("error", "SKIP_DISAGREES", f"random: {SCAN}", "n11"),
+                ("warning", "CORRELATED_DRAW", FOLLOWS, "n13"),
+            ],
+        ),
+        "weights": (
+            [blk("random", arms=[arm(1, weight=10), arm(1, weight=10)])],
+            [("error", "RANDOM_WEIGHTS", "random weights add up to 20, not 32", "n11")],
+        ),
+        "short": (
+            [edit.switch("switch_enemy_var", cases=[(4, [])])],
+            [
+                ("error", "SKIP_SHORT", short, "n11"),
+                ("error", "SKIP_DISAGREES", f"switch_enemy_var: {SCAN}", "n11"),
+            ],
+        ),
+        "stall": (
+            [edit.switch("switch_enemy_var", cases=[(0, [])])],
+            [
+                ("error", "SKIP_SHORT", short, "n11"),
+                (
+                    "error",
+                    "SKIP_STALL",
+                    "switch_enemy_var: the game's scan stops at a stall",
+                    "n11",
+                ),
+            ],
+        ),
+        "sentinel": (
+            [edit.switch("switch_enemy_var", cases=[(0x95, [])])],
+            [
+                ("error", "SKIP_SHORT", short, "n11"),
+                (
+                    "error",
+                    "SKIP_SENTINEL",
+                    "switch_enemy_var: the game's scan stops at a sentinel",
+                    "n11",
+                ),
+            ],
+        ),
+        "guard": (
+            [edit.if_("if_latch", then=[edit.insn("nop")] * 1000)],
+            [
+                ("error", "SKIP_GUARD", "if_latch: the game's scan stops at a guard", "n11"),
+                (
+                    "error",
+                    "OPS_PER_RUN",
+                    "a run from after n1 can dispatch 1010; the game stops a run at 999",
+                    "n11",
+                ),
+            ],
+        ),
+        "repeat0": (
+            [edit.repeat(0, [edit.insn("wait", 1)])],
+            [("error", "REPEAT_COUNT", "repeat runs 0 times", "n11")],
+        ),
+        "repeat nested": (
+            [edit.repeat(2, [edit.repeat(2, [])])],
+            [
+                (
+                    "error",
+                    "REPEAT_NESTED",
+                    "repeat inside repeat: a repeat keeps one loop return",
+                    "n12",
+                )
+            ],
+        ),
+        "ordered": (
+            [edit.switch("switch_species", cases=[(5, []), (3, [])])],
+            [
+                (
+                    "error",
+                    "ORDERED",
+                    "switch_species: case 3 follows case 5; cases must ascend",
+                    "n13",
+                )
+            ],
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", list(finding_texts()))
+def test_finding_texts(name):
+    body, want = finding_texts()[name]
+    program = world()
+    edit.put(program, "base_0", body)
+    assert [(*item[:2], "base_0", *item[2:]) for item in want] == said(program)
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        (
+            [edit.insn("call", 1), edit.insn("end", 0)],
+            [("warning", "EMPTY_SLOT", "call call[1] under h0: the slot is empty", "n11")],
+        ),
+        (
+            [edit.insn("call", 2), edit.insn("end", 0)],
+            [("error", "INDEX_PAST_LIST", "call call[2] under h0: the list has 2 entries", "n11")],
+        ),
+        (
+            [edit.insn("end", 1)],
+            [
+                (
+                    "error",
+                    "END_KIND_CONTEXT",
+                    "end return belongs to call; base_0 runs as base",
+                    "n11",
+                )
+            ],
+        ),
+        (
+            [edit.insn("end", 0)],
+            [("warning", "DEAD_CODE", "if_latch follows an end or goto and never runs", "n0")],
+        ),
+    ],
+    ids=["empty_slot", "past_list", "end_context", "dead_code"],
+)
+def test_more_finding_texts(body, want):
+    program = world()
+    edit.put(program, "base_0", body)
+    wanted = {item[1] for item in want}
+    got = [item for item in said(program) if item[1] in wanted]
+    assert [(*item[:2], "base_0", *item[2:]) for item in want] == got
+
+
+def test_a_routine_that_falls_off():
+    program = world()
+    edit.add(program, ir.Routine("loose", [edit.insn("wait", 1)]))
+    edit.set_slot(program, "call_l", 2, "loose")
+    got = {item[1]: item for item in said(program)}
+    assert got["FALLS_OFF"] == (
+        "error",
+        "FALLS_OFF",
+        "loose",
+        "loose can run off its end: finish it with end or goto",
+        "n11",
+    )
+
+
 def test_native_equal_cases_stay():
     switch_node = blk("switch_species", arms=[arm(1, case=6), arm(1, case=6)])
     program = native(ir.Program(1, BASE, [ir.Routine("r", [switch_node, ins("end", kind=0)])]))
@@ -1338,6 +1561,8 @@ def test_list_too_long():
     program.item("call_l").slots += ["call_0"] * 255
     (finding,) = check.check(program)
     assert (finding.level, finding.code, finding.where) == ("error", "LIST_TOO_LONG", "call_l")
+    assert finding.message == "call_l holds 257 entries, and an index is a byte"
+    assert finding.target == ("routine", "call_l")
     program.item("call_l").slots.pop()
     assert check.check(program) == []
 
@@ -1534,3 +1759,54 @@ def test_game_check_time(rows):
     start = time.perf_counter()
     assert check.check(program) == []
     assert time.perf_counter() - start < 30
+
+
+def decode_findings(body):
+    """The DECODE findings of base_0 holding `body`, checked against the image of `world`."""
+    img = asm.assemble(world())
+    program = world()
+    program.item("base_0").body[:] = body
+    for index, node in enumerate(ir.walk_tree(body)):
+        node.id = f"x{index}"
+    return [
+        (item.message, node_of(item)) for item in check.check(program, img) if item.code == "DECODE"
+    ]
+
+
+def with_tail(*tail):
+    top = blk("if_latch", [enter(0, 1)], [arm(1, enter(0, 2))])
+    return [top, *tail]
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        (
+            [ins("wait", frames=1), ins("call", routine=0), ins("end", kind=0)],
+            ("base_0 decodes to if_latch, not wait 1", "x0"),
+        ),
+        (
+            [blk("if_latch", [enter(0, 1)], []), ins("call", routine=0), ins("end", kind=0)],
+            ("base_0 decodes to arm 1, not the end of a block", "x0"),
+        ),
+        (
+            with_tail(ins("call", routine=0)),
+            ("base_0 decodes to end 0, not nothing", "x4"),
+        ),
+        (
+            with_tail(ins("call", routine=0), ins("end", kind=0), ins("wait", frames=1)),
+            ("base_0 decodes to nothing, not wait 1", "x6"),
+        ),
+        (
+            [
+                blk("if_latch", [enter(0, 1)], [arm(1, enter(0, 2)), arm(1)]),
+                ins("call", routine=0),
+                ins("end", kind=0),
+            ],
+            ("base_0 decodes to the end of a block, not arm 1", "x4"),
+        ),
+    ],
+    ids=["insn", "arm", "end_of_run", "extra", "block_end"],
+)
+def test_decode_texts(body, want):
+    assert decode_findings(body) == [want]

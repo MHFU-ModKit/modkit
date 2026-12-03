@@ -203,6 +203,42 @@ def test_values():
     assert text(insn("pick_target_role", 0x30), "mask") == "0x30"
 
 
+def test_value_says():
+    def said(node, name):
+        field = next(field for field in cat.operands(node) if field.name == name)
+        return field.text, field.says
+
+    assert said(edit.if_("if_dist_flat", 5, then=[]), "dist") == ("500 units", True)
+    assert said(insn("face", 64), "yaw") == ("90 deg (64/256)", True)
+    assert said(insn("call_spot", 40, 10), "radius") == ("100 units", True)
+    assert said(insn("call_spot", 0xFFFF, 10), "section") == ("any area", True)
+    assert said(insn("set_target", 3, 0, 99), "section") == ("Snowy area 1", True)
+    assert said(insn("set_target", 3, 0, 112), "kind") == ("3 (area)", True)
+    assert said(insn("set_target", 6, 0, 1), "kind") == ("6", False)
+    assert said(insn("pick_target_role", 0x30), "mask") == ("0x30", False)
+    assert said(insn("refill_gauge_a", 0), "apply") == ("apply", True)
+    assert said(insn("refill_gauge_a", 1), "apply") == ("no-op", True)
+    assert said(edit.if_("if_off_facing", 30, then=[]), "deg") == ("30 deg", True)
+    assert said(insn("end", 0xFC), "kind") == ("Notice done", True)
+    assert said(insn("end", 0x77), "kind") == ("Ignored (119)", True)
+    assert said(insn("call", ir.Sym("spin")), "routine") == ("@spin", False)
+    assert said(insn("call", 2), "routine") == ("call[2]", False)
+    assert said(insn("set_var", 10, 1), "var")[1] is True
+    assert said(insn("set_var", 0, 1), "var")[1] is True
+    assert said(insn("set_var", 1, 1), "var")[1] is False
+    assert said(insn("set_var", 11, 1), "var")[1] is False
+
+
+@pytest.mark.parametrize(
+    ("weight", "text"), [(0, "never"), (16, "16/32"), (254, "254/32"), (255, "always")]
+)
+def test_weight_text(weight, text):
+    block = edit.random([(16, []), (16, [])])
+    block.arms[0].args["weight"] = weight
+    (field,) = cat.arm_operands(block, block.arms[0])
+    assert (field.text, field.says) == (text, True)
+
+
 def test_summary():
     pairs = cat.Words({(3, 27): "Roar"})
     assert cat.summary(insn("enter", 3, 27, 0)) == "Move (3, 27)"
@@ -521,3 +557,11 @@ def test_hint():
     assert cat.hint(routine(pick)) == "picks 1 of 2 · plays (0, 1), (0, 2)"
     walk = insn("walk", 1, 3, 5, 0, 1)
     assert cat.hint(routine(walk, insn("end", 2))) == "walks a route"
+    latch = edit.if_("if_latch", then=[insn("enter", 0, 1, 0)])
+    assert cat.hint(routine(latch)) == "if Latch set · plays (0, 1)"
+    assert cat.hint(routine(*[insn("enter", 0, sub, 0) for sub in (1, 2, 3)])) == "plays 3 moves"
+    assert cat.hint(routine(edit.repeat(3, [insn("wait", 1)]))) == "repeat 3 times"
+    assert cat.hint(routine(insn("nop"), insn("nop2"), insn("end", 1))) == "does nothing"
+    assert cat.hint(routine(insn("nop"), insn("wait", 30))) == "Wait 30"  # no block, no move
+    assert cat.hint(routine(edit.switch("switch_species", cases=[(1, [])]))) == "by species"
+    assert cat.hint(routine(insn("walk", 1, 3, 5, 0, 1), insn("enter", 0, 1, 0))) == "plays (0, 1)"

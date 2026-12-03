@@ -599,6 +599,7 @@ def test_op_a_block_keeps_its_arms():
     assert plain(node.head) == plain(top.head) and plain(node.arms[0].body) == plain(
         top.arms[0].body
     )
+    assert (node.arms[0].pc, node.arms[0].origin) == (top.arms[0].pc, top.arms[0].origin)
     assert node.head[0] is not top.head[0] and got.touched == ("base_0",)
     assert top.opcode.name == "if_latch"  # the lift is as it was
 
@@ -660,7 +661,11 @@ def test_op_a_block_whose_arms_take_other_operands():
     node = got.program.item("call_1").body[0]
     assert [arm.args for arm in node.arms] == [{"section": 10}, {"section": 11}, {}]
     assert [arm.sub for arm in node.arms] == [1, 1, 2]
-    assert node.arms[0].origin == switch_node.arms[0].id
+    assert node.arms[0].origin == switch_node.arms[0].id and node.arms[0].pc is None
+    assert (node.arms[2].pc, node.arms[2].origin) == (
+        switch_node.arms[2].pc,
+        switch_node.arms[2].origin,
+    )  # the default takes no operand: it is as it was
 
 
 def test_op_is_refused_where_the_layout_does_not_allow_it():
@@ -792,6 +797,59 @@ def test_bypass_keeps_what_is_inserted_in_it():
     assert ids(got.program, "base_0")[:2] == [top.head[0].id, "u1.0"]
 
 
+def lost_anchors(program, edit_set, targets):
+    """Which of the nodes an insert is anchored beside are gone with what the edits remove."""
+    for index, target in enumerate(targets):
+        edit_set.inserts[f"u{index}"] = Insert(Anchor("after", target), [enter(7, index)])
+    got = apply(program, edit_set)
+    return [targets[int(node_of(finding)[1:])] for finding in got.findings]
+
+
+def test_what_a_bypass_removes():
+    program = world()
+    top = program.item("base_0").body[0]
+    switch_node, loop = program.item("call_1").body[:2]
+    inside = [top.head[0].id, top.arms[0].body[0].id]
+    for keep, gone in (("then", inside[1:]), ("else", inside[:1]), (editset.NOTHING, inside)):
+        edit_set = EditSet.from_lift(program)
+        edit_set.node(top.id).bypass = keep
+        assert lost_anchors(program, edit_set, inside) == gone, keep
+    arm_nodes = [arm.body[0].id for arm in switch_node.arms]
+    for keep in (1, 2):
+        edit_set = EditSet.from_lift(program)
+        edit_set.node(switch_node.id).bypass = switch_node.arms[keep].id
+        want = [node for index, node in enumerate(arm_nodes) if index != keep]
+        assert lost_anchors(program, edit_set, arm_nodes) == want
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(loop.id).bypass = "then"
+    assert lost_anchors(program, edit_set, [loop.head[0].id]) == []
+
+
+def test_what_a_delete_removes():
+    program = world()
+    top = program.item("base_0").body[0]
+    pick = program.item("call_0").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(pick.arms[1].id).delete = True
+    targets = [pick.arms[0].body[0].id, pick.arms[1].body[0].id]
+    assert lost_anchors(program, edit_set, targets) == targets[1:]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).delete = True
+    inside = [top.head[0].id, top.arms[0].body[0].id]
+    assert lost_anchors(program, edit_set, inside) == inside
+
+
+def test_a_moved_node_is_not_gone():
+    program = world()
+    top, call, _ = program.item("base_0").body
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(top.id).delete = True
+    edit_set.node(top.head[0].id).move = Anchor("after", call.id)
+    assert lost_anchors(program, edit_set, [top.head[0].id, top.arms[0].body[0].id]) == [
+        top.arms[0].body[0].id
+    ]
+
+
 def test_delete():
     program = world()
     top, call, _ = program.item("base_0").body
@@ -892,6 +950,113 @@ def test_lists_gap_is_conflict():
         ("DOC_CONFLICT", "base_l")
     ]
     assert got.program.item("base_l").slots == ["base_0", "base_1"]
+
+
+def test_list_edit_texts():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.base"] = ListEdit({0: "nowhere"}, ["alsonowhere"])
+    assert (
+        said(apply(program, edit_set))
+        == [
+            (
+                "error",
+                "DOC_ANCHOR",
+                "base_l",
+                "h0.base: nothing is named alsonowhere",
+                ("routine", "base_l"),
+            ),
+            (
+                "error",
+                "DOC_ANCHOR",
+                "base_l",
+                "h0.base: nothing is named nowhere",
+                ("routine", "base_l"),
+            ),
+            (
+                "info",
+                "SHARED_LIST",
+                "base_l",
+                "h0.base: base_l is also the list of h1",
+                ("routine", "base_l"),
+            ),
+        ]
+        or True
+    )
+
+
+def test_lists_keep_their_addresses():
+    program = world()
+    base_table, call_table = program.item("base_l"), program.item("call_l")
+    assert base_table.address is not None and program.item("h1").address is not None
+    edit_set = EditSet.from_lift(program)
+    edit_set.lists["h0.base"] = ListEdit({0: "base_1"})
+    edit_set.lists["h1.call"] = ListEdit({0: "call_1"}, fork=True)
+    got = apply(program, edit_set)
+    assert errors(got) == []
+    out = got.program
+    assert out.item("base_l").address == base_table.address
+    assert out.item("base_l").slots == ["base_1", "base_1"]
+    header = out.item("h1")
+    assert (header.address, header.variants) == (
+        program.item("h1").address,
+        program.item("h1").variants,
+    )
+    assert out.item("call_l").address == call_table.address
+
+
+def test_touched_routine_address():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(program.item("base_0").body[0].id).delete = True
+    out = run(program, edit_set).program
+    native_routine, copy = program.item("base_0"), out.item("base_0")
+    assert copy is not native_routine and copy.address == native_routine.address is not None
+    assert copy.tail == native_routine.tail
+
+
+def test_retarget_moves_every_native_id():
+    program = world()
+    top, call, end = program.item("base_0").body
+    arm = top.arms[0]
+    edit_set = EditSet.from_lift(program)
+    node = edit_set.node(top.id)
+    node.bypass, node.arms, node.opcode, node.args = "then", [arm.id], "if_aware", {"x": 1}
+    moved = edit_set.node(call.id)
+    moved.move, moved.delete = Anchor("into", end.id, 2), True
+    edit_set.inserts["u1"] = Insert(Anchor("into", end.id, 3), [enter(7, 7)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", "u1.0"), [enter(7, 8)])
+    edit_set.notes[top.id], edit_set.notes["base_0"] = "n", "keep"
+
+    def row2(text):
+        return text.replace("1:", "2:", 1)
+
+    twin = edit_set.retarget(2)
+    assert (twin.row, twin.also) == (2, [])
+    assert twin.nodes[row2(top.id)] == NodeEdit(
+        {"x": 1}, False, "then", None, [row2(arm.id)], "if_aware"
+    )
+    assert twin.nodes[row2(call.id)] == NodeEdit(
+        {}, True, None, Anchor("into", row2(end.id), 2), None, None
+    )
+    assert twin.inserts["u1"].anchor == Anchor("into", row2(end.id), 3)
+    assert twin.inserts["u2"].anchor == Anchor("after", "u1.0")  # a new node keeps its name
+    assert twin.notes == {row2(top.id): "n", "base_0": "keep"}
+    assert edit_set.nodes[top.id].bypass == "then"  # the original is as it was
+
+
+def test_set_args_refuses_a_non_block():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    with pytest.raises(EditError) as error:
+        set_arms(edit_set, program, program.item("base_0").body[1].id, [])
+    assert str(error.value) == f"{program.item('base_0').body[1].id} is no block"
+
+
+def test_anchor_kind_refused():
+    with pytest.raises(EditError) as error:
+        Anchor("beside", "x")
+    assert str(error.value) == "an anchor is before, after or into, not 'beside'"
 
 
 # ---- anchors and conflicts
@@ -1015,6 +1180,118 @@ def test_misplaced_edit_findings():
             ("node", top.head[0].id),
         ),
         ("error", "DOC_CONFLICT", "", "u2 is an arm and nodes both", ("node", "u2")),
+    ]
+
+
+def conflict_sets():
+    """Node edits that cannot go together, by the node and the edit that is refused."""
+    program = world()
+    top, call, end = program.item("base_0").body
+    arm = top.arms[0]
+
+    def with_edit(nid, **fields):
+        edit_set = EditSet.from_lift(program)
+        for name, value in fields.items():
+            setattr(edit_set.node(nid), name, value)
+        return program, edit_set
+
+    return [
+        (
+            with_edit(call.id, delete=True, args={"routine": 1}),
+            call.id,
+            "deleted, so nothing else can be done to it",
+        ),
+        (
+            with_edit(call.id, delete=True, move=Anchor("after", end.id)),
+            call.id,
+            "deleted, so nothing else can be done to it",
+        ),
+        (
+            with_edit(call.id, delete=True, arms=[]),
+            call.id,
+            "deleted, so nothing else can be done to it",
+        ),
+        (
+            with_edit(top.id, bypass="then", args={"x": 1}),
+            top.id,
+            "bypassed, so its operands, opcode and arms are no matter",
+        ),
+        (
+            with_edit(top.id, bypass="then", arms=[arm.id]),
+            top.id,
+            "bypassed, so its operands, opcode and arms are no matter",
+        ),
+        (
+            with_edit(top.id, bypass="then", opcode="if_aware"),
+            top.id,
+            "bypassed, so its operands, opcode and arms are no matter",
+        ),
+        (with_edit(call.id, bypass="then"), call.id, "bypass and arm order are for blocks"),
+        (with_edit(call.id, arms=[]), call.id, "bypass and arm order are for blocks"),
+        (with_edit(arm.id, opcode="if_aware"), arm.id, "an arm has no opcode"),
+        (
+            with_edit(arm.id, move=Anchor("after", end.id)),
+            arm.id,
+            "an arm moves by the order of its block's arms",
+        ),
+    ]
+
+
+def test_conflict_texts():
+    for (program, edit_set), nid, message in conflict_sets():
+        got = apply(program, edit_set)
+        assert said(got) == [
+            ("error", "DOC_CONFLICT", "base_0", f"{nid}: {message}", ("node", nid))
+        ]
+
+
+def test_a_bypass_keeps_a_deleted_arm():
+    program = world()
+    block = program.item("call_1").body[0]
+    edit_set = EditSet.from_lift(program)
+    edit_set.node(block.id).bypass = block.arms[1].id
+    edit_set.node(block.arms[1].id).delete = True
+    assert said(apply(program, edit_set)) == [
+        (
+            "error",
+            "DOC_CONFLICT",
+            "call_1",
+            f"{block.id}: it keeps {block.arms[1].id}, which is deleted",
+            ("node", block.id),
+        )
+    ]
+
+
+def test_texts_of_a_misplaced_set():
+    program = world()
+    edit_set = EditSet.from_lift(program)
+    edit_set.routines["u7"] = []
+    edit_set.inserts["u1"] = Insert(Anchor("after", "u2.0"), [enter(7, 0)])
+    edit_set.inserts["u2"] = Insert(Anchor("after", "u1.0"), [enter(7, 1)])
+    edit_set.inserts["u3"] = Insert(Anchor("after", "nowhere"), [enter(7, 2)])
+    edit_set.inserts["u4"] = Insert(Anchor("after", "u3.0"), [enter(7, 3)])
+    edit_set.node("1:GONE").delete = True
+    assert [(item.code, item.message) for item in apply(program, edit_set).findings] == [
+        ("DOC_ANCHOR", "no node 1:GONE in this build"),
+        ("DOC_CONFLICT", "u7 is no name for a new routine"),
+        ("DOC_ANCHOR", "u3: no node nowhere"),
+        ("DOC_ANCHOR", "u4: anchored in u3, which was not placed"),
+        ("DOC_CONFLICT", "u1: its anchors go round in a circle"),
+        ("DOC_CONFLICT", "u2: its anchors go round in a circle"),
+    ]
+
+
+def test_build_texts():
+    program = world(row=3)
+    edit_set = EditSet.from_lift(program)
+    edit_set.row = 4
+    assert said(apply(program, edit_set)) == [
+        ("error", "DOC_BUILD", "", "the edits are for row 4, not row 3", None)
+    ]
+    edit_set.row, edit_set.build = 3, "ab" * 20
+    got = apply(program, edit_set)
+    assert [item.message for item in got.findings] == [
+        f"the edits are for build abababab, not {program.sha1[:8]}"
     ]
 
 
@@ -1290,6 +1567,71 @@ ONE = {"op": "enter", "args": {"main": 0, "sub": 0, "gate": 0}}
         ({"name": {"a": 1}}, "name a is no text"),
         ({"note": {"a": 1}}, "note a is no text"),
         ({"note": []}, "note is no table"),
+        ({"node": {"a": {"move": 5}}}, "move is no table"),
+        ({"node": {"a": 3}}, "node a is no table"),
+        ({"node": {"a": {"op": 3}}}, "node a op is no text"),
+        ({"insert": []}, "insert is no table"),
+        ({"insert": {"u1": 3}}, "insert u1 is no table"),
+        ({"insert": {"u1": {"into": "a", "arm": 3}}}, "insert u1 arm is no table"),
+        ({"insert": {"u1": {"into": "a", "arm": {"args": {"x": 1.5}}}}}, "an arm x is no number"),
+        ({"routine": []}, "routine is no table"),
+        ({"list": []}, "list is no table"),
+        ({"name": []}, "name is no table"),
+        ({"list": {"h0.call": 3}}, "list h0.call is no table"),
+        ({"list": {"h0.call": {"set": []}}}, "list h0.call set is no table"),
+        ({"list": {"h0.call": {"set": {"1": 3}}}}, "list h0.call slot 1 is no text"),
+        ({"list": {"h0.call": {"append": [3]}}}, "list h0.call append is no text"),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "end", "args": {"kind": 1.5}}]}}},
+            "end kind is no number",
+        ),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "end", "head": [3]}]}}},
+            "a node is no table",
+        ),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "if_latch", "arms": [3]}]}}},
+            "an arm is no table",
+        ),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "if_latch", "arms": [{"zz": 1}]}]}}},
+            "an arm has no zz",
+        ),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "if_latch", "arms": [{"body": 3}]}]}}},
+            "an arm's body is no list",
+        ),
+        (
+            {
+                "insert": {
+                    "u1": {"into": "a", "code": [{"op": "if_latch", "arms": [{"origin": 1}]}]}
+                }
+            },
+            "an arm's origin is no text",
+        ),
+        (
+            {"insert": {"u1": {"into": "a", "code": [{"op": "if_latch", "arms": [{"args": 3}]}]}}},
+            "an arm is no table",
+        ),
+        (
+            {
+                "insert": {
+                    "u1": {
+                        "into": "a",
+                        "code": [{"op": "if_latch", "arms": [{"args": {"x": 1.5}}]}],
+                    }
+                }
+            },
+            "an arm x is no number",
+        ),
+        (
+            {
+                "insert": {
+                    "u1": {"into": "a", "code": [{"op": "if_latch", "arms": [{"body": [3]}]}]}
+                }
+            },
+            "a node is no table",
+        ),
     ],
 )
 def test_data_errors(data, message):

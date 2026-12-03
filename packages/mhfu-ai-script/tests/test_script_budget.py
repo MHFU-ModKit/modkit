@@ -135,6 +135,44 @@ def test_unbounded():
     assert (run.unbounded, run.ends, run.count) == (True, "unbounded", budget.LIMIT + 1)
 
 
+def test_unbounded_run_in_full():
+    spin = {"base_0": [enter()], "base_1": [edit.insn("goto", 1)]}
+    program = build(spin, {"base": ["base_0", "base_1"]})
+    run = Budget(program).runs["base_1"]
+    assert run == budget.Run(
+        "base_1",
+        "h0",
+        budget.LIMIT + 1,
+        budget.LIMIT + 1,
+        (program.item("base_1").body[0].id,),
+        "unbounded",
+        False,
+        True,
+    )
+    assert Budget(program).new == {}  # nothing new in it
+
+
+def test_new_unbounded_run_is_new():
+    spin = {"base_0": [enter()], "base_1": [nop(), edit.insn("end", 0)]}
+    program = build(spin, {"base": ["base_0", "base_1"]})
+    edit.put(program, "base_1", [edit.insn("goto", 1)])
+    run = Budget(program).new["base_1"]
+    assert (run.new, run.unbounded, run.ends, run.count) == (True, True, "unbounded", 1000)
+
+
+def test_interrupt_run_through_new_code():
+    routines = {
+        "base_0": [enter(), nop(), enter()],
+        "int_0": [edit.insn("end", 0xFC)],
+    }
+    program = build(routines, {"base": ["base_0"], "int_0x20": ["int_0"]})
+    edit.put(program, "int_0", [nop(), nop()])
+    program_budget = Budget(program)
+    run = program_budget.new["int_0"]
+    assert (run.own, run.count, run.ends, run.new) == (3, 4, "int", True)
+    assert program_budget.runs["int_0"].count == 4
+
+
 def test_restart_once():
     body = [edit.if_("if_latch", then=[nop(), nop(), enter()]), nop(), edit.insn("end", 0)]
     program_budget = Budget(build({"base_0": body}))
@@ -184,6 +222,121 @@ def test_route_ops_may_be_unarmed():
     assert count(routines, {"base": ["base_0"], "loop": ["loop_0"]}) == 4
 
 
+def test_walk_runs_its_routines():
+    routines = {
+        "base_0": [edit.insn("walk", 0, 0, 0, 0, 1), enter()],
+        "w0": [nop(), edit.insn("end", 0xFE)],
+        "w1": [nop(), nop(), edit.insn("end", 0xFF)],
+    }
+    lists = {"base": ["base_0"], "walk": ["w0", "w1"]}
+    assert count(routines, lists) == 5  # walk, w1's two nops and end, enter
+
+
+def test_nested_call_keeps_the_return():
+    routines = {
+        "base_0": [edit.insn("call", 0), nop(), enter()],
+        "call_0": [edit.insn("call", 1), nop(), nop(), edit.insn("end", 1)],
+        "call_1": [edit.insn("end", 1)],
+    }
+    lists = {"base": ["base_0"], "call": ["call_0", "call_1"]}
+    assert count(routines, lists) == 5  # the inner return goes to base_0
+
+
+def test_return2_depth():
+    routines = {
+        "base_0": [edit.insn("call", 0), nop(), enter()],
+        "call_0": [edit.insn("call_deep", 0, 0), nop(), edit.insn("end", 1)],
+        "deep0_0": [edit.insn("call_deep", 0, 1), nop(), edit.insn("end", 2)],
+        "deep0_1": [edit.insn("end", 2)],
+    }
+    lists = {"base": ["base_0"], "call": ["call_0"], "deep0": ["deep0_0", "deep0_1"]}
+    # the inner call_deep saves nothing: its return2 goes back to call_0, past deep0_0's nop
+    assert count(routines, lists) == 8
+
+
+def test_return_frees_the_slot():
+    routines = {"base_0": [edit.insn("call", 0), edit.insn("call", 0), nop(), enter()]}
+    routines["call_0"] = [edit.insn("end", 1)]
+    assert count(routines, _lists("call")) == 6  # both calls come back
+
+
+def test_return2_frees_the_deep_slot():
+    routines = {
+        "base_0": [edit.insn("call", 0), nop(), enter()],
+        "call_0": [edit.insn("call_deep", 0, 0)] * 2 + [nop(), edit.insn("end", 1)],
+        "deep0_0": [edit.insn("end", 2)],
+    }
+    lists = {"base": ["base_0"], "call": ["call_0"], "deep0": ["deep0_0"]}
+    assert count(routines, lists) == 9
+
+
+def test_return_ret_keeps_the_depth():
+    routines = {
+        "base_0": [edit.insn("call", 0), nop(), enter()],
+        "call_0": [
+            edit.insn("call_ret", 0),
+            edit.insn("call", 1),
+            nop(),
+            nop(),
+            edit.insn("end", 1),
+        ],
+        "call_1": [edit.insn("end", 1)],
+        "ret_0": [edit.insn("end", 3)],
+    }
+    lists = {"base": ["base_0"], "call": ["call_0", "call_1"], "ret": ["ret_0"]}
+    assert count(routines, lists) == 7  # the inner call still returns to base_0
+
+
+@pytest.mark.parametrize("kind", [4, 5, 0xFB, 0xFE, 0xFF])
+def test_route_ends_return(kind):
+    routines = {
+        "base_0": [edit.insn("route_run"), enter()],
+        "loop_0": [nop(), edit.insn("end", kind)],
+    }
+    assert count(routines, {"base": ["base_0"], "loop": ["loop_0"]}) == 4
+
+
+def test_ignored_end_ends_the_run():
+    run = Budget(build({"base_0": [edit.insn("end", 7)]})).runs["base_0"]
+    assert (run.count, run.ends) == (1, "end")
+
+
+def test_call_to_an_empty_slot_resets():
+    program = build(
+        {"base_0": [edit.insn("call", 1), enter()], "call_0": [enter()]}, _lists("call")
+    )
+    run = Budget(program).runs["base_0"]
+    assert (run.count, run.ends) == (1, "reset")
+
+
+def test_return_with_no_caller():
+    run = Budget(build({"base_0": [edit.insn("end", 1)]})).runs["base_0"]
+    assert (run.count, run.ends) == (1, "end")
+
+
+def test_goto_stays_inside_a_list():
+    lone = build({"base_0": [edit.insn("goto", 5), enter()]})
+    run = Budget(lone).runs["base_0"]
+    assert (run.count, run.ends) == (1, "reset")  # no such entry
+
+
+def test_goto_base_is_a_restart():
+    routines = {"base_0": [enter()], "base_1": [edit.insn("goto", 0)]}
+    run = Budget(build(routines, {"base": ["base_0", "base_1"]})).runs["base_1"]
+    assert (run.count, run.ends) == (2, "enter")  # goto, then base[0] yields
+
+
+def test_restart_without_a_base_list():
+    program = build({"loop": [edit.insn("end", 0)]}, {"loop": ["loop"]})
+    assert Budget(program).runs == {}
+
+
+def test_a_second_restart_ends_the_run():
+    program = build({"base_0": [edit.insn("goto", 0)]})
+    run = Budget(program).runs["base_0"]
+    assert (run.ends, run.count) == ("loop", 2)
+
+
 # ---- new code
 
 
@@ -218,6 +371,41 @@ def test_contexts():
     assert got["call_0"] == {"base", "call"}  # a call's return label stays with the callee
     assert got["deep0_0"] == {"base", "deep"}
     assert got["int_0"] == {"int_0x20"} and got["orphan"] == set()
+
+
+def test_contexts_of_routes():
+    routines = {
+        "base_0": [edit.insn("route_run"), edit.insn("call_spot", 1, 2), edit.insn("goto", 1)],
+        "base_1": [edit.insn("walk", 0, 1, 0, 0, 1), edit.insn("end", 0)],
+        "step": [edit.insn("end", 0xFE)],
+        "arrive": [edit.insn("end", 0xFF)],
+        "loop_0": [edit.insn("end", 0xFB)],
+        "node_0": [edit.insn("end", 4)],
+        "int_0": [edit.insn("call", 0), edit.insn("end", 0xFC)],
+        "callee": [edit.insn("end", 1)],
+    }
+    lists = {
+        "base": ["base_0", "base_1"],
+        "walk": ["step", "arrive"],
+        "loop": ["loop_0"],
+        "node": ["node_0"],
+        "call": ["callee"],
+        "int_0x20": ["int_0"],
+    }
+    got = budget.contexts(build(routines, lists))
+    assert got["base_1"] == {"base"}  # a goto gives what the caller has
+    assert got["step"] == got["arrive"] == {"base", "walk"}
+    assert got["loop_0"] == {"base", "loop"} and got["node_0"] == {"base", "node"}
+    assert got["callee"] == {"int_0x20", "call"}  # the interrupt's own label goes on
+
+
+def test_contexts_short_header():
+    items = [
+        ir.Routine("base_0", [edit.insn("route_run"), edit.insn("end", 0)]),
+        ir.Table("base_l", ["base_0"]),
+        ir.Header("h0", ["base_l"], tuple(range(17))),
+    ]
+    assert budget.contexts(native(ir.Program(1, BASE, items))) == {"base_0": {"base"}}
 
 
 def test_needs():
@@ -719,3 +907,52 @@ def test_weight_zero_never_runs():
     never = count({"base_0": [edit.random([(0, nops(9)), (16, nops(1))]), enter()]})
     only = count({"base_0": [edit.random([(16, nops(1))]), enter()]})
     assert never == only < count({"base_0": [edit.random([(1, nops(9)), (16, nops(1))]), enter()]})
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner", "message"),
+    [
+        ([16, 16], [16, 16], "random: only draws 0 to 15 reach it, none this branch"),
+        ([4, 4, 24], [1, 31], "random: only draws 4 to 7 reach it, none this branch"),
+    ],
+)
+def test_arm_unreachable_text(outer, inner, message):
+    program = nested_pick(outer, inner, len(outer) - 2 if len(outer) == 3 else 0)
+    assert said(program, "ARM_UNREACHABLE") == [("warning", "call_0", message, ("node", "n14"))]
+
+
+def test_ops_texts():
+    program = world()
+    edit.add(program, ir.Routine("spin", [edit.insn("goto", 1)]))
+    edit.set_slot(program, "base_l", 1, "spin")
+    edit.put(program, "base_0", [edit.insn("goto", 1)])
+    assert said(program, "OPS_PER_RUN") == [
+        (
+            "error",
+            "spin",
+            "a run from base_0 can go round without yielding; the game stops a run at 999",
+            ("node", "n10"),
+        )
+    ]
+    assert only_ops(4, 255)[1] == [("error", "n1", "base_0")]
+
+
+def test_unresolved_and_bare_list_texts():
+    program = world()
+    edit.put(program, "base_0", [edit.insn("call", ir.Sym("nowhere"))])
+    assert [
+        (item.level, item.where, item.message, item.target) for item in check.check(program)
+    ] == [
+        (
+            "error",
+            "base_0",
+            "call: routine is the label 'nowhere'; resolve it first",
+            ("node", "n10"),
+        )
+    ]
+    bare = world()
+    bare.item("h0").fields[1] = None
+    edit.put(bare, "base_0", [edit.insn("call", 0)])
+    assert said(bare, "INDEX_PAST_LIST") == [
+        ("error", "base_0", "call call[0] under h0: no call list", ("node", "n10"))
+    ]
