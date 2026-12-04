@@ -10,7 +10,7 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import FakeDocument
 from mhfu_studio.shell.workspace import Dock
 from mhfu_studio.ui import about, chrome, dialogs, kit, theme
-from mhfu_studio.ui.testing import FakeWorkspace, elsewhere, gl_or_skip
+from mhfu_studio.ui.testing import FakeWorkspace, elsewhere, gl_or_skip, qt_gl_or_skip
 from mhfu_studio.ui.window import HOME, STATE_VERSION, DockTitle, Window
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence, QOpenGLContext
@@ -859,7 +859,7 @@ def test_view_follows_resize(make_window: Make, qtbot: Any) -> None:
 
 def test_actions_run_in_the_view_context(make_window: Make, qtbot: Any) -> None:
     """Whatever context a click left current, an action's GL objects are the view's."""
-    gl_or_skip()
+    qt_gl_or_skip()
     window = make_window()
     workspace = window.studio.active
     qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
