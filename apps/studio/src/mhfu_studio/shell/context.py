@@ -30,15 +30,21 @@ class ContextError(RuntimeError):
     """No GL context could be made; the message says what to install or where to run."""
 
 
-def headless(version: int = GL_VERSION) -> moderngl.Context:
-    """A standalone context; on Linux without a display it goes through EGL (Mesa llvmpipe)."""
+def headless(version: int = GL_VERSION, *, remember: bool = True) -> moderngl.Context:
+    """A standalone context; on Linux without a display it goes through EGL (Mesa llvmpipe).
+
+    `remember=False` for one that is entered only with `with ctx:`, as a toolkit's is: `borrowed`
+    never hands it back.
+    """
     errors: list[str] = []
     for backend in _backends():
         settings: dict[str, Any] = {} if backend is None else {"backend": backend}
         try:
-            return _remember(moderngl.create_standalone_context(require=version, **settings))
+            ctx = moderngl.create_standalone_context(require=version, **settings)
         except Exception as error:
             errors.append(f"{backend or 'default'}: {error}")
+        else:
+            return _remember(ctx) if remember else ctx
     raise ContextError(_diagnose("; ".join(errors), version))
 
 

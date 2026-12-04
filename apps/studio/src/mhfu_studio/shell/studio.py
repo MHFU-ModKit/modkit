@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from mhfu.findings import Finding
 
 from mhfu_studio.shell import places, settings
-from mhfu_studio.shell.context import ContextError, attached, describe
+from mhfu_studio.shell.context import ContextError, attached, borrowed, describe, headless
 from mhfu_studio.shell.workers import Task, Workers
 from mhfu_studio.shell.workspace import Choice, Job, Warmup, Workspace, pick
 
@@ -603,6 +603,17 @@ class Studio:
         except ContextError as error:
             self.error = str(error)
             return None
+
+    def standalone_gl(self) -> moderngl.Context | None:
+        """The context a view draws on where the window toolkit has no GL: a standalone one, made
+        once and current only inside `with ctx:`; None, the reason in `error`, without GL."""
+        if self.ctx is None and not self.error:
+            try:
+                with borrowed():  # making one makes it current: the one before comes back
+                    self.ctx = headless(remember=False)
+            except ContextError as error:
+                self.error = str(error)
+        return self.ctx
 
     def close(self) -> None:
         """Releases every workspace's GL objects while the context still exists; once."""
