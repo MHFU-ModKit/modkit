@@ -12,10 +12,10 @@ from mhfu_ai_script import catalogue as cat
 from mhfu_ai_script.vars import BYTE, MEANING, Kind, Var
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QKeyEvent
-from PySide6.QtWidgets import QHeaderView, QInputDialog, QTreeWidget, QTreeWidgetItem, QWidget
+from PySide6.QtWidgets import QHeaderView, QTreeWidget, QTreeWidgetItem, QWidget
 
 from mhfu_studio.monster import brain, brain_edit
-from mhfu_studio.ui import theme
+from mhfu_studio.ui import dialogs, theme
 
 if TYPE_CHECKING:
     from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -28,10 +28,9 @@ ROUTINE, VARS, RANGES = "routine", "vars", "ranges"
 def ask_name(parent: QWidget, what: str, current: str) -> str | None:
     """The name the user types for `what` (blank takes it away); None for Cancel. The seam the
     tests replace."""
-    got, ok = QInputDialog.getText(
-        parent, "Name", f"A name for {what} (blank takes it away):", text=current
+    return dialogs.ask_text(
+        parent, "name", "Name", f"A name for {what} (blank takes it away):", current
     )
-    return got if ok else None
 
 
 def what_of(table: str, key: str | int) -> str:

@@ -18,8 +18,6 @@ from PySide6.QtCore import QSignalBlocker, QSize
 from PySide6.QtGui import QIcon, QResizeEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
-    QColorDialog,
-    QFileDialog,
     QFrame,
     QListView,
     QScrollArea,
@@ -27,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mhfu_studio.ui import kit, theme
+from mhfu_studio.ui import dialogs, kit, theme
 
 from .common import MapPanel, thumbnail
 
@@ -199,11 +197,9 @@ class TexturesPanel(MapPanel):
         )
 
     def _png(self) -> None:
-        got, _ = QFileDialog.getOpenFileName(
-            self, f"A PNG for slot {self.workspace.tex_target}", "", "PNG images (*.png)"
-        )
-        if got:
-            self.studio.act("import picture", lambda: self.png(Path(got)))()
+        got = dialogs.ask_picture(self, f"A PNG for slot {self.workspace.tex_target}")
+        if got is not None:
+            self.studio.act("import picture", lambda: self.png(got))()
 
     def copy_slot(self) -> None:
         workspace, sess = self.workspace, self.workspace.session
@@ -226,12 +222,13 @@ class TexturesPanel(MapPanel):
 
     def _flat(self) -> None:
         red, green, blue = self.rgb
-        got = QColorDialog.getColor(
-            theme.color((red / 255, green / 255, blue / 255, 1.0)),
+        got = dialogs.ask_colour(
             self,
+            "flat_colour",
             f"A flat colour for slot {self.workspace.tex_target}",
+            theme.color((red / 255, green / 255, blue / 255, 1.0)),
         )
-        if got.isValid():
+        if got is not None and got.isValid():
             rgb = (got.red(), got.green(), got.blue())
             self.studio.act("flat colour", lambda: self.fill(rgb))()
 

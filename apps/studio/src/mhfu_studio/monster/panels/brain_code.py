@@ -41,7 +41,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QHeaderView,
-    QInputDialog,
     QMenu,
     QStyle,
     QStyledItemDelegate,
@@ -54,7 +53,7 @@ from mhfu_studio.monster import brain_edit
 from mhfu_studio.monster.brain import BrainView, var_of
 from mhfu_studio.monster.brain_game import Mark, Marks
 from mhfu_studio.monster.panels import brain_names
-from mhfu_studio.ui import theme
+from mhfu_studio.ui import dialogs, theme
 
 if TYPE_CHECKING:
     from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -408,8 +407,7 @@ class Spot:
 
 def ask_note(parent: QWidget, what: str, text: str) -> str | None:
     """The new text of a note (blank takes it away); None for Cancel."""
-    got, ok = QInputDialog.getText(parent, "Note", f"A note on {what}:", text=text)
-    return got if ok else None
+    return dialogs.ask_text(parent, "note", "Note", f"A note on {what}:", text)
 
 
 class Code(QTreeView):

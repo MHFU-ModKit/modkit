@@ -22,7 +22,6 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QInputDialog,
     QMenu,
     QToolButton,
     QVBoxLayout,
@@ -37,7 +36,7 @@ from mhfu_studio.monster.panels import brain_names
 from mhfu_studio.monster.panels.move_preview import MovePopup
 from mhfu_studio.monster.panels.node_graph import FrameSpec, GraphView, LinkSpec, NodeSpec
 from mhfu_studio.shell.overlay import RGBA
-from mhfu_studio.ui import kit, theme
+from mhfu_studio.ui import dialogs, kit, theme
 
 if TYPE_CHECKING:
     from mhfu_studio.monster.workspace import MonsterWorkspace
@@ -114,10 +113,9 @@ def split_palette() -> list[tuple[str, list[tuple[str, tuple[PaletteEntry, ...]]
 
 def ask_note(parent: QWidget, current: str) -> str | None:
     """The note the user types for a node; None when they cancel. The seam tests replace."""
-    text, ok = QInputDialog.getMultiLineText(
-        parent, "Note", "A note on this node (blank takes it away):", current
+    return dialogs.ask_text(
+        parent, "note", "Note", "A note on this node (blank takes it away):", current, lines=True
     )
-    return text if ok else None
 
 
 class GraphPane(QWidget):

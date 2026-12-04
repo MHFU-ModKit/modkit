@@ -15,10 +15,9 @@ from mhfu.stage import stage_title
 from mhfu_map_edit.document import MapDocument
 from mhfu_map_edit.edit import count
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QFileDialog
 
 from mhfu_studio.shell.text import plain
-from mhfu_studio.ui import kit
+from mhfu_studio.ui import dialogs, kit
 
 from .common import DATA_HINT, NO_DATA, MapPanel, column, fit
 
@@ -128,9 +127,9 @@ class DocumentPanel(MapPanel):
     def _new(self) -> None:
         if not self.studio.discard_ok(self.workspace):
             return
-        got = QFileDialog.getExistingDirectory(self, "A folder for the new map document")
+        got = dialogs.ask_directory(self, "new_folder", "A folder for the new map document")
         if got:
-            self.studio.act("new document", lambda: self.new(Path(got)))()
+            self.studio.act("new document", lambda: self.new(got))()
 
     def _rename(self, name: str) -> None:
         doc = self.workspace.doc
@@ -157,9 +156,9 @@ class DocumentPanel(MapPanel):
         return f"Exported to {plain(str(out))}:\n{summary(manifest)}"
 
     def _export(self) -> None:
-        got = QFileDialog.getExistingDirectory(self, "A folder for the exported bytes")
+        got = dialogs.ask_directory(self, "export_folder", "A folder for the exported bytes")
         if got:
-            self.studio.act("export", lambda: self.note.setText(self.export(Path(got))))()
+            self.studio.act("export", lambda: self.note.setText(self.export(got)))()
 
     # ---- sync ------------------------------------------------------------------------- #
 

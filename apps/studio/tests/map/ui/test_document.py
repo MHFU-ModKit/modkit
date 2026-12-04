@@ -12,7 +12,7 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import dialogs, kit
 from mhfu_studio.ui.testing import button, show_panel
-from PySide6.QtWidgets import QFileDialog, QPushButton
+from PySide6.QtWidgets import QPushButton
 
 TEXTURE = {"op": "texture", "slot": 1, "rgb": [9, 9, 9]}
 
@@ -22,7 +22,7 @@ def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio | None = None) -> 
 
 
 def folder(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(path))
+    monkeypatch.setattr(dialogs, "ask_directory", lambda *args: path)
 
 
 def test_no_data(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
