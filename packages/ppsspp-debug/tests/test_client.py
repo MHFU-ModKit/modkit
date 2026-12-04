@@ -10,6 +10,7 @@ from ppsspp_debug import (
     Disconnected,
     Hit,
     LogLine,
+    NotStarted,
     Speed,
     Stepping,
     Unsupported,
@@ -306,11 +307,16 @@ async def test_input(client, fake):
 
 
 async def test_game(client, fake):
-    fake.game = None
-    asyncio.get_running_loop().call_later(
-        0.3, setattr, fake, "game", {"id": "TEST00001", "version": "1.01", "title": "Later"}
+    fake.game, fake.cpu_started = None, False
+    with pytest.raises(NotStarted):
+        await client.read_u32(BASE)
+    loop = asyncio.get_running_loop()
+    loop.call_later(
+        0.2, setattr, fake, "game", {"id": "TEST00001", "version": "1.01", "title": "Later"}
     )
+    loop.call_later(0.5, setattr, fake, "cpu_started", True)
     assert (await client.wait_for_game(2)).id == "TEST00001"
+    assert fake.cpu_started  # booted is not enough: memory answers only once the CPU runs
     fake.speed = 120
     assert (await client.frame_stats()).speed == pytest.approx(2)
     assert (await client.screenshot()).png.startswith(b"\x89PNG")

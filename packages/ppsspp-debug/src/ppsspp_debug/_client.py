@@ -22,7 +22,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage
 from websockets.typing import Subprotocol
 
 from . import _types
-from ._errors import DebuggerError, Disconnected, Unsupported
+from ._errors import DebuggerError, Disconnected, NotStarted, Unsupported
 from ._launch import find_debuggers
 
 log = logging.getLogger("ppsspp_debug")
@@ -359,9 +359,9 @@ class AsyncClient:
     def _check(event: str, msg: dict[str, Any]) -> dict[str, Any]:
         if msg.get("event") == "error":
             message = str(msg.get("message", ""))
-            raise (Unsupported if message.endswith("unknown event") else DebuggerError)(
-                event, message
-            )
+            if message.endswith("unknown event"):
+                raise Unsupported(event, message)
+            raise (NotStarted if message == NotStarted.MESSAGE else DebuggerError)(event, message)
         return msg
 
     async def _call(
@@ -936,11 +936,20 @@ class AsyncClient:
         return _types.game_info((await self._call("game.status", {})).get("game"))
 
     async def wait_for_game(self, timeout: float = 60.0) -> _types.GameInfo:
-        """Wait until a game has booted; the debugger answers well before that."""
+        """Wait until a game has booted and its CPU takes requests; the debugger answers well
+        before that."""
         async with asyncio.timeout(timeout):
-            while (game := await self.game()) is None:
+            while (game := await self.game()) is None or not await self._cpu_started():
                 await asyncio.sleep(0.2)
         return game
+
+    async def _cpu_started(self) -> bool:
+        """A request gated on the CPU, as every memory read is, gets an answer."""
+        try:
+            await self.evaluate("0")
+        except NotStarted:
+            return False
+        return True
 
     async def reset(self, *, stop: bool = False) -> None:
         """Restart the game; with `stop`, the CPU waits at the first instruction."""

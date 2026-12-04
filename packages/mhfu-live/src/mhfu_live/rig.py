@@ -33,7 +33,7 @@ from mhfu.structs import DRAW_GATE, BigMonster
 from mhfu.writes import Pushed
 from mhfu_ai_script import brainfile, build
 from PIL import Image, ImageDraw, ImageFont
-from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
+from ppsspp_debug import DebuggerError, Disconnected, Lane, NotStarted, find_debuggers
 
 from mhfu_live import boot, quests, route, script_push, survival
 from mhfu_live import stick as stick_module
@@ -233,9 +233,7 @@ def _paused(session: Session) -> bool:
     """Stopped the CPU; False while PPSSPP says it has not started."""
     try:
         session.client.pause()
-    except DebuggerError as error:
-        if error.message != "CPU not started":
-            raise
+    except NotStarted:
         return False
     return True
 

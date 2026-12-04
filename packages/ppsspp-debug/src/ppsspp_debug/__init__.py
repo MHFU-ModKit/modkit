@@ -13,7 +13,7 @@ with Client.connect() as ppsspp:
 """
 
 from ._client import AsyncClient, Stream
-from ._errors import DebuggerError, Disconnected, Unsupported
+from ._errors import DebuggerError, Disconnected, NotStarted, Unsupported
 from ._lane import AppEmulator, Lane, hold_lock
 from ._launch import DockerEmulator, LocalEmulator, emulators, find_debuggers
 from ._sync import Client, SyncStream
@@ -61,6 +61,7 @@ __all__ = [
     "LocalEmulator",
     "LogLine",
     "Module",
+    "NotStarted",
     "RawEvent",
     "Resumed",
     "Screenshot",

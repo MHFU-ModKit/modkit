@@ -9,7 +9,7 @@ from mhfu.cli import main
 from mhfu.structs import DRAW_GATE, SKIP_DRAW
 from mhfu_live import Launcher, Session, rig, teleport
 from PIL import Image
-from ppsspp_debug import DebuggerError, Lane
+from ppsspp_debug import Lane, NotStarted
 
 TIGREX, MAP_MANAGER = (
     addresses.RAM.start + 0x90_0000,
@@ -243,7 +243,7 @@ def test_open_launches_a_state_and_reads_it_stopped(fake, game, clock, monkeypat
         attached_session = Session.attach(fake.port, timeout=5)
         pause, refusals = (
             attached_session.client.pause,
-            [DebuggerError("cpu.stepping", "CPU not started")],
+            [NotStarted("cpu.stepping", NotStarted.MESSAGE)],
         )
 
         def refused_once():
