@@ -46,6 +46,7 @@ def test_tree_all_and_root(driver: LocalDriver) -> None:
         "plain/menu_file/save",
         "plain/menu_file/menu_recent/first",
         "plain/panel/canvas/search_menu/search",  # a closed context menu's own control
+        "plain/notes/close",  # a dialog's path goes on through its window
     } <= everything
     root = driver.call("tree", root="plain/menu_file", all=True, depth=1).result[0]
     assert [child["text"] for child in root["children"]] == ["Save", "Recent"]

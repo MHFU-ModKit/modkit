@@ -195,21 +195,22 @@ def own_name(obj: Any) -> str | None:
 
 
 def boundary(widget: QWidget) -> bool:
-    """A window ends a path, a menu does not (its path goes on through its parent)."""
+    """A window: a root of its own in the walk, so no part of a control. A menu is none."""
     return widget.isWindow() and not isinstance(widget, QMenu)
 
 
 def path_of(widget: QWidget) -> str | None:
-    """The object names of `widget`'s named ancestors and its own, None when it has none."""
+    """The object names of `widget`'s named ancestors and its own, None when it has none. A
+    dialog's path goes on through the window that owns it, as a menu's does."""
     name = own_name(widget)
     if name is None:
         return None
     names = [name]
-    node: QWidget | None = widget
-    while node is not None and not boundary(node):
-        node = node.parentWidget()
-        if node is not None and (parent_name := own_name(node)) is not None:
+    node = widget.parentWidget()
+    while node is not None:
+        if (parent_name := own_name(node)) is not None:
             names.append(parent_name)
+        node = node.parentWidget()
     return "/".join(reversed(names))
 
 

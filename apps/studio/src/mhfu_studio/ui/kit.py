@@ -30,7 +30,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
-    QAbstractSpinBox,
     QApplication,
     QButtonGroup,
     QCheckBox,
@@ -46,6 +45,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenuBar,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -61,6 +61,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from ui_driver.qt.tree import CHROME
+from ui_driver.qt.tree import INTERACTIVE as QT_CONTROLS
+from ui_driver.qt.tree import path_of as driver_path
 
 from mhfu_studio.ui import theme
 
@@ -999,9 +1002,12 @@ class Canvas:
     knows it as none: the 3D view, Qt's GL widget or a plain one where Qt has no GL."""
 
 
-INTERACTIVE = (QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QSlider, QAbstractItemView)
 #: controls made of controls: the group is addressed, its parts are not
 GROUPS = (Segmented, Vec3, Slider)
+#: what a person uses: Qt's controls as `ui-driver` walks them, our groups and canvases
+INTERACTIVE = (*QT_CONTROLS, *GROUPS, Canvas)
+#: controls whose tip is what they show: a tab's label, a canvas, a text
+UNTIPPED = (QTabBar, QGraphicsView, Canvas, QPlainTextEdit, QTextEdit)
 GapKind = Literal["tip", "name", "accessible_name", "duplicate_path"]
 
 
@@ -1017,16 +1023,15 @@ class Gap:
         return f"{self.kind}: {type(self.widget).__name__} {self.path}"
 
 
-def path_of(widget: QObject) -> str:
-    """The object names of `widget` and of its named ancestors, outermost first, joined by `/`."""
-    names: list[str] = []
-    node: QObject | None = widget
-    while node is not None:
-        name = node.objectName()
-        if name and not name.startswith("qt_"):
-            names.append(name)
-        node = node.parent()
-    return "/".join(reversed(names)) or f"<{type(widget).__name__}>"
+def path_of(widget: QWidget) -> str:
+    """`widget`'s path as `ui-driver` resolves it; an unnamed one is `<Class>` under its
+    parent's."""
+    path = driver_path(widget)
+    if path is not None:
+        return path
+    parent = widget.parentWidget()
+    own = f"<{type(widget).__name__}>"
+    return own if parent is None else f"{path_of(parent)}/{own}"
 
 
 def accessible_name(widget: QWidget) -> str:
@@ -1035,23 +1040,19 @@ def accessible_name(widget: QWidget) -> str:
     return "" if iface is None else iface.text(QAccessible.Text.Name).strip()
 
 
-def _is_editable_text(widget: QWidget) -> bool:
-    return isinstance(widget, QPlainTextEdit | QTextEdit) and not widget.isReadOnly()
-
-
 def _is_control(widget: QWidget, root: QWidget) -> bool:
     """Interactive, and not a part of another control or a piece of Qt's own chrome."""
-    if _is_chrome(widget):
-        return False
+    if _is_chrome(widget) or isinstance(widget, QMenuBar):
+        return False  # a menu bar's menus and actions carry the names
     if isinstance(widget, QTabBar):
         return not isinstance(widget.parentWidget(), QMainWindow)  # a dock's tab bar is Qt's
-    if not isinstance(widget, (*INTERACTIVE, *GROUPS, QGraphicsView, Canvas)) and not (
-        _is_editable_text(widget)
-    ):
+    if not isinstance(widget, INTERACTIVE):
         return False
+    if isinstance(widget, QPlainTextEdit | QTextEdit) and widget.isReadOnly():
+        return False  # text to read
     parent = widget.parentWidget()
     while parent is not None and parent is not root.parentWidget():
-        if isinstance(parent, (*INTERACTIVE, *GROUPS, QTabBar)) or _is_bar(parent):
+        if isinstance(parent, (*INTERACTIVE, *CHROME)):
             return False
         parent = parent.parentWidget()
     return True
@@ -1071,7 +1072,7 @@ def audit(root: QWidget) -> list[Gap]:
     paths: dict[str, QWidget] = {}
     for widget in controls(root):
         path = path_of(widget)
-        if isinstance(widget, (*INTERACTIVE, *GROUPS)) and not widget.toolTip().strip():
+        if not isinstance(widget, UNTIPPED) and not widget.toolTip().strip():
             gaps.append(Gap(widget, "tip", path))
         if NAME.fullmatch(widget.objectName()) is None and not isinstance(widget, QTabBar):
             gaps.append(Gap(widget, "name", path))
@@ -1088,10 +1089,6 @@ def orphans() -> list[QWidget]:
     return [top for top in QApplication.topLevelWidgets() if isinstance(top, INTERACTIVE)]
 
 
-def _is_bar(widget: QWidget) -> bool:
-    return type(widget).__name__ in {"QScrollBar", "QHeaderView"}
-
-
 def _is_chrome(widget: QWidget) -> bool:
     """Scroll bars, header sections and the like: parts of a container, not controls."""
-    return _is_bar(widget) or widget.objectName().startswith("qt_")
+    return isinstance(widget, CHROME) or widget.objectName().startswith("qt_")

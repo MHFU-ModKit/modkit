@@ -17,10 +17,13 @@ from mhfu_map_edit.fixtures import atlas, game
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.ui import dialogs, kit
+from mhfu_studio.ui.agent import StudioApp, start_args
 from mhfu_studio.ui.window import Window
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QApplication, QDockWidget, QFileDialog, QMenu, QWidget
+from ui_driver.qt.local import LocalDriver
+from ui_driver.qt.tree import address
 
 from ..monster.conftest import (
     intel75,
@@ -153,3 +156,23 @@ def test_names_match_the_golden(
         GOLDEN.write_text(got, encoding="utf-8")
     assert got == GOLDEN.read_text(encoding="utf-8")
     assert QApplication.instance() is not None
+
+
+def test_the_driver_reaches_every_control_by_its_path(
+    make_window: Make,
+    game: Extracted,
+    atlas: Atlas,
+    loaded_workspace: MonsterWorkspace,
+    tmp_path: Path,
+) -> None:
+    window = build(make_window, game, atlas, loaded_workspace)
+    show_everything(window)
+    with LocalDriver(StudioApp(lambda start: window, start_args([])), tmp_path) as driver:
+        walked = {address(node.obj): node.path for node in driver.backend.walk().nodes}
+    controls = [widget for top in top_levels(window) for widget in kit.controls(top)]
+    assert len(controls) > 300
+    assert [
+        kit.path_of(widget)
+        for widget in controls
+        if walked.get(address(widget), "") != kit.path_of(widget)
+    ] == []
