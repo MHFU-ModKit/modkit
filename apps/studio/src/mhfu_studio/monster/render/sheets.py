@@ -20,8 +20,8 @@ from pathlib import Path
 import moderngl
 import numpy as np
 import numpy.typing as npt
+from mhfu.checkout import outside_repos
 from mhfu.codec import from_json, to_json
-from mhfu_live.scenario.run import ensure_out_dir
 from mhfu_port import travel
 from mhfu_port.layout import Layout
 from mhfu_port.model import Clip
@@ -148,7 +148,7 @@ def write_sheets(
 
 def folder(out: Path) -> Path:
     """`out`'s `FOLDER`, made; ValueError when a git work tree does not ignore it."""
-    return ensure_out_dir(out / FOLDER)
+    return outside_repos(out / FOLDER)
 
 
 def read_index(out: Path) -> Index:
