@@ -22,6 +22,15 @@ def rule_of(rubric, part, name):
     return rubric.rule(part, name)
 
 
+def unweighted(rubric, name):
+    """`rubric` with criterion `name` weighted 0."""
+    criteria = [
+        dataclasses.replace(criterion, weight=0.0) if criterion.id == name else criterion
+        for criterion in rubric.render.criteria
+    ]
+    return dataclasses.replace(rubric, render=dataclasses.replace(rubric.render, criteria=criteria))
+
+
 @pytest.mark.parametrize(
     ("name", "value", "verdict"),
     [
@@ -162,8 +171,10 @@ def test_unknown_metrics_and_the_render_part_are_refused(rubric, synthetic):
 
 def test_clip_score_is_the_weighted_mean_of_the_judged_criteria(rubric):
     scores = {"deformation": 5, "ground": 3, "tail": None, "silhouette": 1, "surface": 4}
-    assert clip_score(rubric, scores) == pytest.approx((0.3 * 5 + 0.2 * 3 + 0.1 * 4) / 0.6)
-    assert clip_score(rubric, {"silhouette": 2}) is None
+    assert clip_score(rubric, scores) == pytest.approx(
+        (0.3 * 5 + 0.2 * 3 + 0.2 * 1 + 0.1 * 4) / 0.8
+    )
+    assert clip_score(unweighted(rubric, "silhouette"), {"silhouette": 2}) is None
     with pytest.raises(RatingError, match="outside 1-5"):
         clip_score(rubric, {"tail": 6})
 
@@ -217,9 +228,9 @@ def test_a_low_iou_warns_a_clean_part(rubric, synthetic):
     assert iou.detail == "1 of 2 clips below 0.95"
 
 
-def test_the_silhouette_criterion_is_reported_but_not_scored(rubric, synthetic):
+def test_a_criterion_weighted_0_is_reported_but_not_scored(rubric, synthetic):
     scores = {**synthetic.uniform(5), "silhouette": 1}
-    part = render_part(rubric, [synthetic.clip("a", scores)])
+    part = render_part(unweighted(rubric, "silhouette"), [synthetic.clip("a", scores)])
     assert (part.verdict, part.score) == ("pass", 100.0)
     silhouette = next(metric for metric in part.metrics if metric.id == "silhouette")
     assert silhouette.verdict == "n/a"

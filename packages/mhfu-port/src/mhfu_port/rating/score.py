@@ -217,7 +217,7 @@ def clip_score(rubric: Rubric, scores: Mapping[str, int | None]) -> float | None
             raise RatingError(f"{criterion.id}: score {score} is outside {SCALE_MIN}-{SCALE_MAX}")
         pairs.append((criterion.weight, score))
     weight = sum(weight for weight, _ in pairs)
-    return sum(weight * score for weight, score in pairs) / weight if weight else None
+    return round(sum(weight * score for weight, score in pairs) / weight, 4) if weight else None
 
 
 def render_part(rubric: Rubric, clips: Sequence[ClipScore]) -> Part:

@@ -190,7 +190,7 @@ weight = 0.20
 [[render.criteria]]
 id = "silhouette"
 judged = "port row against donor row: pose, proportions, facing"
-weight = 0.0
+weight = 0.20
 
 [[render.criteria]]
 id = "surface"
