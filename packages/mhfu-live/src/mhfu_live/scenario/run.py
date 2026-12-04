@@ -35,7 +35,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from mhfu import addresses, checkout, codec, inject, points
-from mhfu.checkout import outside_repos as ensure_out_dir
 from mhfu.files import Extracted
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
@@ -80,7 +79,6 @@ __all__ = [
     "builder_digest",
     "cache_key",
     "check",
-    "ensure_out_dir",
     "port_facts",
     "run_file",
     "stage",
@@ -1220,7 +1218,7 @@ def run_file(
         raise ValueError(
             "checkpoints need a directory the emulator and this process share: not docker"
         )
-    out = ensure_out_dir(out)
+    out = checkout.outside_repos(out)
     runs = max(repeat, scenario.run.repeat)
     source = Path(path)
     results: list[Result] = []
