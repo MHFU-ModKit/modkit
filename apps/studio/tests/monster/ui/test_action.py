@@ -55,11 +55,11 @@ def cells(table: kit.Table, row: int) -> list[str]:
 
 def test_empty(qtbot: Any) -> None:
     panel = make(qtbot, MonsterWorkspace())
-    assert panel.pages.currentWidget() is panel.no_scene and kit.missing_tips(panel) == []
+    assert panel.pages.currentWidget() is panel.no_scene and kit.audit(panel) == []
 
 
 def test_rows(panel: ActionsPanel) -> None:
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert panel.table.rowCount() == 5 and panel.count.text() == "5 of 5"
     assert cells(panel.table, 0) == ["charge (1,4)", "walk", "group 2", "clip too short"]
     assert cells(panel.table, 1)[:3] == ["(3,9) +1", "anim 14 · missing", "group 3"]

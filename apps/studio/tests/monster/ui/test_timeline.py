@@ -27,7 +27,7 @@ def panel(qtbot: Any, workspace: MonsterWorkspace) -> TimelinePanel:
 
 def test_empty(qtbot: Any, workspace: MonsterWorkspace) -> None:
     panel = make(qtbot, MonsterWorkspace())
-    assert panel.empty.currentWidget() is panel.no_scene and kit.missing_tips(panel) == []
+    assert panel.empty.currentWidget() is panel.no_scene and kit.audit(panel) == []
     assert workspace.viewport is not None
     workspace.viewport.play_clip(None)
     panel = make(qtbot, workspace)
@@ -37,13 +37,13 @@ def test_empty(qtbot: Any, workspace: MonsterWorkspace) -> None:
 
 
 def test_loaded(panel: TimelinePanel) -> None:
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert panel.pages.currentWidget() is not panel.empty
     assert panel.frame.text() == "frame 0.0 / 10" and panel.loop.isChecked()
     assert panel.hint.isVisible() and not panel.strip.markers
     assert "impact" in panel.impact_note.text() and not panel.speed.isVisibleTo(panel)
     panel.more.set_open(True)
-    assert panel.speed.isVisibleTo(panel) and kit.missing_tips(panel) == []
+    assert panel.speed.isVisibleTo(panel) and kit.audit(panel) == []
 
 
 def test_transport(panel: TimelinePanel, workspace: MonsterWorkspace) -> None:
@@ -173,7 +173,7 @@ def test_no_lanes_without_an_own_move(panel: TimelinePanel) -> None:
 
 
 def test_lanes_for_an_own_move(own: TimelinePanel) -> None:
-    assert own.lanes.isVisible() and own.attack_row.isVisible() and kit.missing_tips(own) == []
+    assert own.lanes.isVisible() and own.attack_row.isVisible() and kit.audit(own) == []
     assert own.lanes.height() == int(LANE_HEIGHT) + 2, "the lane to add on"
 
 

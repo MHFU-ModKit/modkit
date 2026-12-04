@@ -29,12 +29,12 @@ def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.Mo
             selection_panel.gate.currentWidget() is selection_panel.gate.empty
             and selection_panel.gate.empty.title.text() == title
         )
-        assert kit.missing_tips(selection_panel) == []
+        assert kit.audit(selection_panel) == []
 
 
 def test_tips(panel: SelectionPanel) -> None:
     assert panel.gate.currentWidget() is panel.gate.page
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
 
 
 def test_nothing_selected(panel: SelectionPanel) -> None:

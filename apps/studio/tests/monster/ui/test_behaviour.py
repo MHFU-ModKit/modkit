@@ -164,7 +164,7 @@ def test_the_window_opens_the_dock(
         "3D view",
         "Behaviour",
     ]
-    assert kit.missing_tips(panel) == [] and strip.isVisible()
+    assert kit.audit(panel) == [] and strip.isVisible()
     host.focus = "Behaviour"  # what the Moves dock's button asks for
     window.studio.changed()
     window.sync()
@@ -289,7 +289,7 @@ def test_every_block_and_move_is_a_node(
     ]
     assert "plays walk" in shown_nodes[behaviour.move_id("charge")].view.toolTip()
     assert shown_nodes["b1"].view.toolTip() == KINDS["played_for"].tip
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
 
 
 def test_a_block_without_a_path_is_dimmed_and_a_path_has_its_place(panel: BehaviourPanel) -> None:
@@ -765,7 +765,7 @@ def test_every_bar_editor_has_its_tip(
         for param in KINDS[blk.kind].params:
             assert control(panel, param.name).toolTip() == param.tip, (blk.kind, param.name)
         assert panel.bar.note is not None and panel.bar.note.ctl.toolTip()
-        assert kit.missing_tips(panel.bar) == [], blk.kind
+        assert kit.audit(panel.bar) == [], blk.kind
 
 
 def test_a_drag_moves_a_node_and_a_group_drag_is_one_step(

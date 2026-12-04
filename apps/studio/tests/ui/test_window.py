@@ -303,7 +303,7 @@ def test_centre_tabs_have_tips_and_the_steps_stay_with_the_view(make_window: Mak
         "Canvas",
     ]
     assert all(window.tabs.tabToolTip(index) for index in range(window.tabs.count()))
-    assert kit.missing_tips(window) == [] and window.centre.widget(0).isAncestorOf(window.steps)
+    assert kit.audit(window) == [] and window.centre.widget(0).isAncestorOf(window.steps)
     window.show_tab("Canvas")
     assert (
         canvas(window).isVisible() and not window.steps.isVisible() and not window.stage.isVisible()
@@ -526,7 +526,7 @@ def test_tab_menu(make_window: Make, qtbot: Any) -> None:
     menu.actions()[1].trigger()
     menu.close()
     qtbot.waitUntil(lambda: isinstance(notes.titleBarWidget(), DockTitle))
-    assert notes.isFloating() and kit.missing_tips(window) == []
+    assert notes.isFloating() and kit.audit(window) == []
     qtbot.mouseDClick(notes.titleBarWidget(), Qt.MouseButton.LeftButton)
     assert not notes.isFloating()
 
@@ -720,7 +720,7 @@ def test_help(make_window: Make) -> None:
     box = window.show_about()
     assert "0 items" in [label.text() for label in box.findChildren(QLabel)]
     for dialog in (box, table.window()):
-        assert kit.missing_tips(dialog) == []
+        assert kit.audit(dialog) == []
         dialog.close()
 
 
@@ -812,7 +812,7 @@ def menu_actions(actions: list[QAction]) -> list[QAction]:
 
 def test_tips(make_window: Make, qtbot: Any) -> None:
     window = make_window()
-    assert kit.missing_tips(window) == []
+    assert kit.audit(window) == []
     menus = menu_actions(window.bar.menus.actions())
     assert [action.text() for action in menus if action.toolTip() == action.text()] == []
     assert [action.text() for action in menus if action.statusTip()] == []
@@ -823,7 +823,7 @@ def test_tips(make_window: Make, qtbot: Any) -> None:
     host = QMainWindow()
     qtbot.addWidget(host)
     bar = chrome.TitleBar(host, Studio([FakeWorkspace()]), native=False)
-    assert len(bar.buttons) == 3 and kit.missing_tips(bar) == []
+    assert len(bar.buttons) == 3 and kit.audit(bar) == []
 
 
 def test_draws(make_window: Make, qtbot: Any) -> None:

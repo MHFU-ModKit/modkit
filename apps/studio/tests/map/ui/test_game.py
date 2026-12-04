@@ -45,16 +45,14 @@ def edited(game: Extracted, atlas: Atlas) -> MapWorkspace:
 
 def test_nothing_loaded(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     game_panel, _, _ = panel(qtbot, MapWorkspace(game, atlas))
-    assert (
-        "Pick an area" in game_panel.gate.empty.hint.text() and kit.missing_tips(game_panel) == []
-    )
+    assert "Pick an area" in game_panel.gate.empty.hint.text() and kit.audit(game_panel) == []
 
 
 def test_no_edits(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     workspace = MapWorkspace(game, atlas)
     workspace.load_stage(139, row=0)
     game_panel, _, _ = panel(qtbot, workspace)
-    assert kit.missing_tips(game_panel) == [] and not any(
+    assert kit.audit(game_panel) == [] and not any(
         push_button.isEnabled() for push_button in game_panel.pushes
     )
     assert (

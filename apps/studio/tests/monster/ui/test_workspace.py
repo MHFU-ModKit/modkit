@@ -270,7 +270,7 @@ def test_window_builds_the_docks(
     for label, cls in (("Timeline", TimelinePanel), ("Actions", ActionsPanel)):
         dock = monster_workspace.findChild(QDockWidget, f"monster/{label}")
         assert dock is not None and isinstance(dock.widget(), cls)
-        assert kit.missing_tips(dock.widget()) == []
+        assert kit.audit(dock.widget()) == []
     actions = monster_workspace.findChild(QDockWidget, "monster/Actions")
     assert actions is not None and actions.isVisible(), "in front of Clips"
     clips = monster_workspace.findChild(QDockWidget, "monster/Clips")

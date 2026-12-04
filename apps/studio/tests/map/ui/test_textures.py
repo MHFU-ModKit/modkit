@@ -32,14 +32,14 @@ def test_nothing_loaded(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     textures_panel = panel(qtbot, MapWorkspace(game, atlas))
     assert (
         textures_panel.gate.currentWidget() is textures_panel.gate.empty
-        and kit.missing_tips(textures_panel) == []
+        and kit.audit(textures_panel) == []
     )
 
 
 def test_grid_picks_the_target(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     workspace = loaded(game, atlas)
     textures_panel = panel(qtbot, workspace)
-    assert kit.missing_tips(textures_panel) == [] and textures_panel.grid.count() == 2
+    assert kit.audit(textures_panel) == [] and textures_panel.grid.count() == 2
     assert (
         not textures_panel.grid.item(1).icon().isNull()
         and textures_panel.grid.item(0).text() == "0\n1 group"

@@ -30,14 +30,12 @@ def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.Mo
         groups_panel = GroupsPanel(map_workspace, Studio([map_workspace]))
         qtbot.addWidget(groups_panel)
         groups_panel.sync()
-        assert (
-            groups_panel.gate.empty.title.text() == title and kit.missing_tips(groups_panel) == []
-        )
+        assert groups_panel.gate.empty.title.text() == title and kit.audit(groups_panel) == []
 
 
 def test_lists_groups(panel: GroupsPanel, workspace: MapWorkspace) -> None:
     assert workspace.scene is not None
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert panel.table.rowCount() == len(workspace.scene.groups)
     assert panel.summary.text().startswith("Model: 4 groups")
     more = panel.findChild(kit.More)

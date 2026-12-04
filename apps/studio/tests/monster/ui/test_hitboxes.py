@@ -23,16 +23,16 @@ def on_port(workspace: MonsterWorkspace, qtbot: Any, set_index: int = 2) -> Hitb
 
 def test_empty(qtbot: Any) -> None:
     panel = show_panel(qtbot, MonsterWorkspace(), HitboxesPanel)
-    assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
+    assert panel.pages.currentWidget() is panel.pages.empty and kit.audit(panel) == []
 
 
 def test_host_sets(workspace: MonsterWorkspace, qtbot: Any) -> None:
     panel = show_panel(qtbot, workspace, HitboxesPanel)
-    assert kit.missing_tips(panel) == [] and panel.sets.rowCount() == 4
+    assert kit.audit(panel) == [] and panel.sets.rowCount() == 4
     assert panel.to_port.isVisibleTo(panel) and not panel.edit_box.isVisibleTo(panel)
     assert "measured" in panel.join.text() and not panel.join.isVisibleTo(panel)
     panel.more.set_open(True)
-    assert panel.join.isVisibleTo(panel) and kit.missing_tips(panel) == []
+    assert panel.join.isVisibleTo(panel) and kit.audit(panel) == []
 
 
 def test_edit_hitbox_and_undo(workspace: MonsterWorkspace, qtbot: Any) -> None:

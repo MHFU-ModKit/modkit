@@ -32,7 +32,7 @@ def test_nothing_is_marked_until_the_toggle_is_on(panel: BehaviourPanel, game: F
     assert all("×" not in title for title in titles(panel))
     assert panel.outline.width() == triggers.WIDTH and game.calls == []
     assert panel.fit.width() <= panel.fit.sizeHint().width() + 4, "the buttons keep their size"
-    assert panel.watch.toolTip() and kit.missing_tips(panel) == []
+    assert panel.watch.toolTip() and kit.audit(panel) == []
 
 
 def test_the_toggle_starts_a_poll_once_a_second_while_the_tab_is_shown(

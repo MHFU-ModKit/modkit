@@ -38,14 +38,14 @@ def test_nothing_loaded(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     assets_panel = panel(qtbot, MapWorkspace(game, atlas))
     assert (
         assets_panel.gate.currentWidget() is assets_panel.gate.empty
-        and kit.missing_tips(assets_panel) == []
+        and kit.audit(assets_panel) == []
     )
 
 
 def test_lists(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     workspace = loaded(game, atlas)
     assets_panel = panel(qtbot, workspace)
-    assert kit.missing_tips(assets_panel) == [] and assets_panel.section.count() == 2
+    assert kit.audit(assets_panel) == [] and assets_panel.section.count() == 2
     assert assets_panel.section.itemText(0) == "Pokke village (st139)  (this one)"
     pick(assets_panel.section, "98")
     assert (

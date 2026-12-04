@@ -19,15 +19,15 @@ def on_port(workspace: MonsterWorkspace, qtbot: Any) -> PartsPanel:
 
 def test_empty(qtbot: Any) -> None:
     panel = show_panel(qtbot, MonsterWorkspace(), PartsPanel)
-    assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
+    assert panel.pages.currentWidget() is panel.pages.empty and kit.audit(panel) == []
 
 
 def test_host_tables(workspace: MonsterWorkspace, qtbot: Any) -> None:
     panel = show_panel(qtbot, workspace, PartsPanel)
-    assert kit.missing_tips(panel) == [] and panel.parts.rowCount() == 8
+    assert kit.audit(panel) == [] and panel.parts.rowCount() == 8
     assert not panel.provenance.isVisibleTo(panel) and panel.to_port.isVisibleTo(panel)
     panel.more.set_open(True)
-    assert panel.provenance.isVisibleTo(panel) and kit.missing_tips(panel) == []
+    assert panel.provenance.isVisibleTo(panel) and kit.audit(panel) == []
     assert "base monster's, read only" in panel.grid_head.text() and not panel.form_box.isVisibleTo(
         panel
     )
@@ -145,11 +145,7 @@ def test_the_sever_box_is_on_a_severable_part(workspace: MonsterWorkspace, qtbot
         assert (
             monster_workspace.selected_part == part and panel.sever_form.isVisibleTo(panel) == shown
         )
-    assert (
-        panel.sever.minimum() == 0
-        and panel.sever.maximum() == 100
-        and kit.missing_tips(panel) == []
-    )
+    assert panel.sever.minimum() == 0 and panel.sever.maximum() == 100 and kit.audit(panel) == []
 
 
 def test_sever_below_is_one_undo_step(workspace: MonsterWorkspace, qtbot: Any) -> None:

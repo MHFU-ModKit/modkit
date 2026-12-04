@@ -670,11 +670,11 @@ def test_sync_is_cheap(panel: BrainPanel, monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_tips(panel: BrainPanel) -> None:
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     panel.more.set_open(True)
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     panel.pages.show_page(False)
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert panel.studio.errors == []
 
 
@@ -951,7 +951,7 @@ def test_a_step_with_nowhere_to_go_keeps_follow(panel: BrainPanel, run: Running)
 
 def test_follow_has_tips(panel: BrainPanel, run: Running) -> None:
     follow(panel, run)
-    assert kit.missing_tips(panel) == [] and panel.following.toolTip()
+    assert kit.audit(panel) == [] and panel.following.toolTip()
     assert panel.studio.errors == []
 
 
@@ -986,7 +986,7 @@ def test_window(
         "3D view",
         "Brain",
     ]
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     [opener] = [action for action in window.panels_menu.actions() if action.text() == "Brain"]
     opener.trigger()
     window.sync()
@@ -1047,7 +1047,7 @@ def test_a_species_file_makes_the_tab_the_editor(editor: BrainPanel) -> None:
         budget is not None
         and brain_panel.status.text() == f"longest run {brain.budget_text(budget)} instructions"
     )
-    assert kit.missing_tips(brain_panel) == [] and brain_panel.studio.errors == []
+    assert kit.audit(brain_panel) == [] and brain_panel.studio.errors == []
 
 
 def test_another_overlays_species_opens_that_monster(
@@ -1638,7 +1638,7 @@ def test_window_editor(
     opener.trigger()
     workspace.sync()
     qtbot.waitUntil(lambda: panel._editing and panel.model.view is not None)
-    assert panel.isVisible() and kit.missing_tips(panel) == []
+    assert panel.isVisible() and kit.audit(panel) == []
     qtbot.waitUntil(lambda: bool(panel.status.text()) and not panel.poll.isActive())
     panel.tree.setCurrentIndex(panel.model.index_of(row_of(panel, "routine base_1"), TEXT))
     assert edit_ws.brain_routine == "base_1" and panel.outline.routine() == "base_1"
@@ -1839,7 +1839,7 @@ def test_the_names_mark_the_free_variables(editor: BrainPanel) -> None:
     assert "safe to use" in free.toolTip(1) and "MONSTER_STEP" in engine.toolTip(1)
     assert "not safe" in engine.toolTip(3) and "not safe" in code.toolTip(0)
     assert all(not row.text(2) for row in rows)  # the fake script names none
-    assert kit.missing_tips(editor) == []
+    assert kit.audit(editor) == []
 
 
 def test_the_names_scan_the_species_overlay(
