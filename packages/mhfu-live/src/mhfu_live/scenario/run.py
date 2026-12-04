@@ -35,6 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from mhfu import addresses, checkout, codec, inject, points
+from mhfu.checkout import outside_repos as ensure_out_dir
 from mhfu.files import Extracted
 from mhfu.scenario import model, names, verdict
 from mhfu.scenario.expr import Expression, Scope, metric_scope
@@ -171,29 +172,6 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
                 if name is not None and name not in known:
                     found.append(f"{kind} {name!r}: no such point in {scenario.player.map_dir}")
     return found
-
-
-def ensure_out_dir(out: Path) -> Path:
-    """`out`, refused when it lies in a git work tree that does not ignore it, so no screenshot or
-    state lands in a repository by accident."""
-    out = out.expanduser().resolve()
-    anchor = next(parent for parent in [out, *out.parents] if parent.is_dir())
-    inside = subprocess.run(
-        ["git", "-C", str(anchor), "rev-parse", "--is-inside-work-tree"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if inside.returncode == 0 and inside.stdout.strip() == "true":
-        ignored = subprocess.run(
-            ["git", "-C", str(anchor), "check-ignore", "-q", str(out / "result.json")],
-            capture_output=True,
-            check=False,
-        )
-        if ignored.returncode != 0:
-            raise ValueError(f"{out} is inside a git work tree that does not ignore it")
-    out.mkdir(parents=True, exist_ok=True)
-    return out
 
 
 # --- build ---

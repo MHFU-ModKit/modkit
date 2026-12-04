@@ -789,10 +789,15 @@ def test_title_bar_switches(make_window: Make, qtbot: Any) -> None:
     ]
 
 
-@pytest.mark.parametrize("native", [True, False])
-def test_window_title(make_window: Make, monkeypatch: Any, qtlog: Any, native: bool) -> None:
-    monkeypatch.setattr(chrome, "MAC", native)
+def test_offscreen_draws_our_own_chrome(make_window: Make) -> None:
     window = make_window()
+    assert not chrome.native() and not window.native and len(window.bar.buttons) == 3
+    assert window.bar.menus.isVisible() and window.windowTitle().endswith("- MHFU Studio")
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_window_title(make_window: Make, qtlog: Any, native: bool) -> None:
+    window = make_window(native=native)
     window.studio.active.add_item()
     window.sync()
     assert window.windowTitle() == ("" if native else "untitled map[*] - MHFU Studio")

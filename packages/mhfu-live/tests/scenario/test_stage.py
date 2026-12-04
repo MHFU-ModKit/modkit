@@ -215,18 +215,6 @@ def test_install_of_a_stage_is_idempotent(root, tmp_path):
     assert inject.MODS_SUBDIR.endswith(stick.MODS_DIR)
 
 
-def test_out_dir_refused_in_an_unignored_work_tree(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / ".gitignore").write_text("kept/\n")
-    with pytest.raises(ValueError, match="does not ignore"):
-        run.ensure_out_dir(repo / "runs/one")
-    assert not (repo / "runs").exists()
-    assert run.ensure_out_dir(repo / "kept/one").is_dir()
-    assert run.ensure_out_dir(tmp_path / "outside/one").is_dir()
-
-
 def test_check_finds_the_files_a_step_names(root):
     text = (
         SCENARIO

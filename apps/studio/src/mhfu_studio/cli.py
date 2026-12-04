@@ -8,6 +8,7 @@ import argparse
 import sys
 from dataclasses import dataclass
 from importlib import import_module
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
@@ -30,6 +31,9 @@ def parser() -> argparse.ArgumentParser:
     arg_parser = argparse.ArgumentParser(
         prog="studio", description="Author MHFU mods offline. With no command, opens the window."
     )
+    arg_parser.add_argument(
+        "--agent", type=Path, metavar="DIR", dest="agent_session", help="studio open --agent DIR"
+    )
     top = arg_parser.add_subparsers(dest="command", metavar="COMMAND")
 
     def group(name: str, help: str) -> Subparsers:
@@ -51,8 +55,13 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     arg_parser = parser()
     args = arg_parser.parse_args(argv)
+    session = args.agent_session
     if args.command is None:
         args = arg_parser.parse_args(["open"])
+    if session is not None:
+        if args.command != "open":
+            arg_parser.error("--agent opens the window: studio --agent DIR [open ...]")
+        args.agent = session
     try:
         return int(args.run(args) or 0)
     except (FileNotFoundError, ValueError) as error:

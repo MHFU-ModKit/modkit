@@ -1395,6 +1395,7 @@ dependencies = [
     { name = "qtawesome" },
     { name = "setuptools", marker = "python_full_version >= '3.12'" },
     { name = "tomli-w" },
+    { name = "ui-driver", extra = ["qt"] },
 ]
 
 [package.dev-dependencies]
@@ -1419,6 +1420,7 @@ requires-dist = [
     { name = "qtawesome", specifier = ">=1.4" },
     { name = "setuptools", marker = "python_full_version >= '3.12'", specifier = ">=70" },
     { name = "tomli-w", specifier = ">=1.2" },
+    { name = "ui-driver", extras = ["qt"], editable = "packages/ui-driver" },
 ]
 
 [package.metadata.requires-dev]
