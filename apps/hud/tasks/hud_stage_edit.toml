@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+schema = 1
+name = "hud_stage_edit"
+app = "hud"
+goal = "In QUEST_PREP, stage a size edit for the Tigrex and make sure writing is on."
+needs = []
+budget = { actions = 12, minutes = 5 }
+
+[start]
+args = ["--port", "{port}"]          # the fake's port, as `serve` prints it
+
+[game]
+prepare = ["uv run --project modkit python -m mhfu_hud.testing serve"]
+
+[[success]]
+command = "uv run --project modkit python -m mhfu_hud.testing check --port {port} --size 1.05"
+
+[[step]]                              # LIVE to QUEST_PREP
+method = "key"
+params = { keys = "Tab" }
+
+[[step]]                              # the picker shows 23 rows: three pages down reaches the Tigrex
+method = "key"
+params = { keys = "PgDn PgDn PgDn" }
+
+[[step]]
+method = "click"
+params = { target = "quest_prep/picker/species.75" }
+
+[[step]]                              # stage a size edit for it
+method = "key"
+params = { keys = "Return" }
+
+[[step]]                              # one step up: 1.05
+method = "key"
+params = { keys = "=" }
+
+[[step]]
+method = "wait"
+params = { for = { target = "quest_prep/header/writing", state = { on = true } }, timeout = 5 }
+
+[[step]]                              # the writer has written it to the Tigrex
+method = "wait"
+params = { for = { target = "quest_prep/edits/edit.0", state = { applied = 1 } }, timeout = 10 }

@@ -1269,6 +1269,7 @@ dependencies = [
     { name = "mhfu" },
     { name = "ppsspp-debug" },
     { name = "pygame-ce" },
+    { name = "ui-driver" },
 ]
 
 [package.metadata]
@@ -1276,6 +1277,7 @@ requires-dist = [
     { name = "mhfu", editable = "packages/mhfu" },
     { name = "ppsspp-debug", editable = "packages/ppsspp-debug" },
     { name = "pygame-ce", specifier = ">=2.5" },
+    { name = "ui-driver", editable = "packages/ui-driver" },
 ]
 
 [[package]]
