@@ -146,7 +146,11 @@ def filed(tmp_path, monkeypatch):
     monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
     path = tmp_path / "filed.toml"
     path.write_text(TEXT.replace("[rng]", '[build]\nprx = "none"\n[rng]'))
-    rig = RecordingRig(None)
+    client = SimpleNamespace(
+        status=lambda: SimpleNamespace(stepping=False, pc=0x8800000),
+        breakpoints=lambda: [SimpleNamespace(address=0x8801000)],
+    )
+    rig = RecordingRig(SimpleNamespace(client=client))
     started = run.Started(rig, "state", "key", 1.5)
     outcome = run.Outcome()
     stopped = []
@@ -199,6 +203,7 @@ def test_a_debugger_timeout_is_g5_and_restarts_the_lane(filed):
     assert result.verdict == "error" and [guard.guard for guard in result.guards] == ["G5"]
     assert len(filed.stopped) == 1 and filed.rig.closed
     assert any("no answer" in line for line in result.log)
+    assert "debugger state: stepping False, pc 0x8800000, breakpoints ['0x8801000']" in result.log
 
 
 def test_a_debugger_error_is_g5_too(filed):
@@ -265,6 +270,28 @@ def test_a_file_that_does_not_check_is_refused(filed):
     filed.path.write_text(TEXT.replace("rank = 1", "rank = 99"))
     with pytest.raises(ScenarioError, match="start.rank"):
         run.run_file(filed.path, lane=None, out=filed.tmp / "o", launcher=Launcher(docker=True))
+
+
+def test_a_route_without_the_extracted_game_fails_before_a_boot(filed, monkeypatch):
+    (filed.tmp / "points").mkdir()
+    (filed.tmp / "points" / "map.toml").write_text(
+        '[map]\nname = "p"\nrow = 11\n[[point]]\nname = "here"\nstage = 99\nat = [1.0, 0.0, 2.0]\n'
+    )
+    filed.path.write_text(
+        TEXT.replace("position = [10.0, 20.0]", 'map = "points"\npoint = "here"').replace(
+            "[rng]", '[build]\nprx = "none"\n[rng]'
+        )
+    )
+    monkeypatch.delenv("MHFU_DATA", raising=False)
+    monkeypatch.setattr(run, "start", lambda *args, **kwargs: pytest.fail("booted"))
+    with pytest.raises(FileNotFoundError, match="MHFU_DATA"):
+        run.run_file(
+            filed.path,
+            lane=None,
+            out=filed.tmp / "o",
+            launcher=Launcher(docker=True),
+            root=filed.tmp,
+        )
 
 
 def test_checkpoints_are_refused_with_docker(filed):
