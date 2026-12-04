@@ -12,7 +12,7 @@ from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.text import plain
 from mhfu_studio.ui import dialogs, kit
 from mhfu_studio.ui.testing import button, show_panel
-from PySide6.QtWidgets import QFileDialog, QPushButton
+from PySide6.QtWidgets import QPushButton
 
 TEXTURE = {"op": "texture", "slot": 1, "rgb": [9, 9, 9]}
 
@@ -22,13 +22,13 @@ def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio | None = None) -> 
 
 
 def folder(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(path))
+    monkeypatch.setattr(dialogs, "ask_directory", lambda *args: path)
 
 
 def test_no_data(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MHFU_DATA", raising=False)
     document_panel = panel(qtbot, MapWorkspace())
-    assert not document_panel.nodata.isHidden() and kit.missing_tips(document_panel) == []
+    assert not document_panel.nodata.isHidden() and kit.audit(document_panel) == []
 
 
 def test_new_and_save(
@@ -37,7 +37,7 @@ def test_new_and_save(
     workspace = MapWorkspace(game, atlas)
     workspace.load_stage(139, row=0)
     document_panel = panel(qtbot, workspace)
-    assert kit.missing_tips(document_panel) == [] and document_panel.where.text() == "not saved yet"
+    assert kit.audit(document_panel) == [] and document_panel.where.text() == "not saved yet"
     folder(monkeypatch, doc_dir)
     button(document_panel, "New…").click()
     assert (

@@ -48,9 +48,12 @@ class ItemsPanel(kit.Panel):
         super().__init__()
         self.workspace = workspace
         self.syncs = 0
-        self.list = kit.Items(tip="The document's items", empty="No items")
+        self.list = kit.Items(tip="The document's items", empty="No items", name="items")
         self.add = kit.button(
-            "Add", tip="Adds an item to the document", on=studio.act("add item", workspace.add_item)
+            "Add",
+            tip="Adds an item to the document",
+            on=studio.act("add item", workspace.add_item),
+            name="add",
         )
         self.body.addWidget(self.list)
         self.body.addWidget(self.add)
@@ -69,8 +72,8 @@ class NotesPanel(kit.Panel):
     def __init__(self) -> None:
         super().__init__()
         self.syncs = 0
-        self.field = kit.text_field(tip="Type a note")
-        self.number = kit.number(tip="Type a number")
+        self.field = kit.text_field(tip="Type a note", name="field")
+        self.number = kit.number(tip="Type a number", name="number")
         self.body.addWidget(self.field)
         self.body.addWidget(self.number)
         self.body.addStretch(1)

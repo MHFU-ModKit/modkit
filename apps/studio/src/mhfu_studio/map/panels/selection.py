@@ -52,12 +52,14 @@ class SelectionPanel(MapPanel):
             tip="Points the camera at the selection (F in the view)",
             on=studio.act("frame", workspace.frame_selection),
             icon="ph.frame-corners",
+            name="frame_selection",
         )
         self.clear = kit.button(
             "Clear",
             tip="Selects nothing (Esc in the view)",
             on=studio.act("clear selection", workspace.tools.clear),
             icon="ph.selection-slash",
+            name="clear_selection",
         )
         for widget in (self.what, self.hint):
             lay.addWidget(widget)
@@ -68,13 +70,18 @@ class SelectionPanel(MapPanel):
             tip="Typed amounts about the selection's centre, applied as one edit",
         )
         form = kit.Form()
-        self.shift = kit.Vec3(tip="How far to move the selection, in map units", step=10.0)
-        self.turn = kit.Vec3(tip="Degrees to turn the selection about its centre", step=5.0)
+        self.shift = kit.Vec3(
+            tip="How far to move the selection, in map units", step=10.0, name="shift"
+        )
+        self.turn = kit.Vec3(
+            tip="Degrees to turn the selection about its centre", step=5.0, name="turn_degrees"
+        )
         self.factor = kit.Vec3(
             (1.0, 1.0, 1.0),
             tip="Size factor about the centre; 1 keeps the size, 2 doubles it",
             step=0.05,
             decimals=3,
+            name="factor",
         )
         form.row("Move by", self.shift)
         form.row("Rotate", self.turn)
@@ -84,8 +91,11 @@ class SelectionPanel(MapPanel):
             tip="Moves, turns and scales the selection by these amounts as one edit",
             on=studio.act("transform", self._apply),
             role="primary",
+            name="apply",
         )
-        reset = kit.button("Reset fields", tip="Puts the fields back to no change", on=self._reset)
+        reset = kit.button(
+            "Reset fields", tip="Puts the fields back to no change", on=self._reset, name="reset"
+        )
         self.transform.body.addWidget(form)
         self.transform.body.addWidget(kit.row(apply, reset, stretch=True))
         lay.addWidget(self.transform)
@@ -96,6 +106,7 @@ class SelectionPanel(MapPanel):
             on=studio.act("remove", lambda: workspace.remove_selected(solid=False)),
             role="danger",
             icon="ph.trash",
+            name="remove",
         )
         self.remove_solid = kit.button(
             "Remove + collision",
@@ -103,6 +114,7 @@ class SelectionPanel(MapPanel):
             " hunter can walk where they stood.",
             on=studio.act("remove with collision", lambda: workspace.remove_selected(solid=True)),
             role="danger",
+            name="remove_solid",
         )
         lay.addWidget(kit.row(self.remove, self.remove_solid, stretch=True))
         self.range = kit.Alert()
@@ -115,6 +127,7 @@ class SelectionPanel(MapPanel):
         self.ops = kit.Items(
             tip="Every edit to this area, newest first; Undo takes back the top one",
             empty="No edits to this area yet",
+            name="ops",
         )
         self.ops.setMinimumHeight(140)
         self.warnings = kit.Alert()
@@ -122,7 +135,9 @@ class SelectionPanel(MapPanel):
             edits.body.addWidget(part)
         lay.addWidget(edits)
 
-        more = kit.More(tip="The selection's size and groups, and the area's space left to draw")
+        more = kit.More(
+            tip="The selection's size and groups, and the area's space left to draw", name="more"
+        )
         self.stats = kit.label(role="muted", selectable=True)
         self.groups = kit.label(role="muted", selectable=True)
         self.budget = kit.label(role="muted")

@@ -96,15 +96,22 @@ class DockTitle(QWidget):
         lay.addWidget(kit.label(name, role="dock", wrap=False))
         lay.addStretch(1)
         self.hide_button = kit.icon_button(
-            "ph.x", tip=f"Hides {name}; View > Panels > {name} brings it back", on=dock.close
+            "ph.x",
+            tip=f"Hides {name}; View > Panels > {name} brings it back",
+            on=dock.close,
+            name="hide",
         )
         self.hide_button.setIconSize(QSize(12, 12))
         lay.addWidget(self.hide_button)
 
 
 class Window(QMainWindow):
-    def __init__(self, studio: Studio, settings: QSettings | None = None) -> None:
+    def __init__(
+        self, studio: Studio, settings: QSettings | None = None, native: bool | None = None
+    ) -> None:
+        """`native`: macOS chrome or our own title bar; None is this platform's."""
         super().__init__()
+        self.setObjectName("studio")
         self.studio = studio
         self.settings = settings if settings is not None else QSettings()
         saved.install(self.settings)
@@ -117,8 +124,7 @@ class Window(QMainWindow):
         self._retitling.setSingleShot(True)
         self._retitling.setInterval(0)
         self._retitling.timeout.connect(self._retitle)
-        #: read here, so a test can draw the other platforms' chrome
-        self.native = native = chrome.MAC
+        self.native = native = chrome.MAC if native is None else native
         chrome.frame(self, native)
         self.setDockOptions(
             QMainWindow.DockOption.AnimatedDocks
@@ -130,6 +136,7 @@ class Window(QMainWindow):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
 
         self.view = GLView(studio)
+        kit.named(self.view, "view").setAccessibleName("3D view")
         studio.gl_current = self.view.current
         #: in the view's place while there is nothing to show (`Studio.on_start`)
         self.start_page = StartPage(studio)
@@ -149,6 +156,7 @@ class Window(QMainWindow):
         self._home = home
         #: one tab for the 3D view and one per `centre` dock of the shown workspace
         self.tabs = QTabBar()
+        self.tabs.setObjectName("tabs")
         self.tabs.setDrawBase(False)
         self.tabs.setExpanding(False)
         self.tabs.hide()
@@ -164,7 +172,7 @@ class Window(QMainWindow):
         self.setMenuWidget(self.bar)
 
         self.tools = QToolBar("Tools")
-        self.tools.setObjectName("Tools")
+        self.tools.setObjectName("tools")
         self.tools.setMovable(False)
         self.addToolBar(self.tools)
         #: one row of tools per workspace; a hidden row's keys do nothing
@@ -194,20 +202,22 @@ class Window(QMainWindow):
         self._menus()
         self.bar.send.setDefaultAction(self.send_action)
         status = self.statusBar()
+        status.setObjectName("status")
         status.setSizeGripEnabled(False)
         #: what is selected and the keys that act on it; clipped, not wrapped, when long
         self.hint = kit.label(wrap=False)
-        self.hint.setObjectName("Hint")
+        kit.mark(self.hint, "hint")
         self.hint.setMinimumWidth(1)
         self.log_button = kit.icon_button(
             "ph.terminal-window",
             tip="Shows what Send to game printed, with Stop and Copy",
             on=self.show_log,
+            name="show_log",
         )
         self.message = kit.label(wrap=False)
         self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.problems = kit.button("", tip=PROBLEMS_TIP, on=self.show_findings)
-        self.problems.setObjectName("Problems")
+        self.problems = kit.button("", tip=PROBLEMS_TIP, on=self.show_findings, name="problems")
+        kit.mark(self.problems, "problems")
         self.problems.hide()
         status.addWidget(self.hint)
         status.addWidget(self.log_button)
@@ -265,6 +275,7 @@ class Window(QMainWindow):
         self._titles[dock] = (title, blank)
         dock.setTitleBarWidget(title)
         opener = dock.toggleViewAction()
+        opener.setObjectName(f"panel.{kit.slug(label)}")
         opener.setToolTip(tip)
         opener.triggered.connect(lambda checked: self._opened(dock, checked))
         dock.visibilityChanged.connect(partial(self._dock_shown, dock))
@@ -319,7 +330,7 @@ class Window(QMainWindow):
             widget = self._panel(spec)
             if spec.area == "centre":
                 self._centres.setdefault(workspace.name, {})[spec.label] = self._centre(
-                    spec, widget
+                    workspace.name, spec, widget
                 )
                 continue
             dock = self._dock(f"{workspace.name}/{spec.label}", spec.label, widget, spec.tip)
@@ -328,10 +339,12 @@ class Window(QMainWindow):
             out.append(dock)
         return out
 
-    def _centre(self, spec: Dock, widget: QWidget) -> _Centre:
+    def _centre(self, workspace: str, spec: Dock, widget: QWidget) -> _Centre:
         """A `centre` dock's panel into the centre's stack, with its View > Panels entry."""
         self.centre.addWidget(widget)
+        widget.setObjectName(f"{workspace}/{spec.label}")
         opener = QAction(spec.label, self)
+        opener.setObjectName(f"panel.{kit.slug(spec.label)}")
         opener.setCheckable(True)
         opener.setToolTip(spec.tip)
         opener.triggered.connect(lambda checked: self.show_tab(spec.label if checked else HOME))
@@ -575,6 +588,7 @@ class Window(QMainWindow):
         """A row of `workspace`'s tool groups: one-of tools as a segmented group under their name,
         on/off toggles as outlined buttons."""
         row = QWidget()
+        row.setObjectName(workspace.name)
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -587,12 +601,13 @@ class Window(QMainWindow):
             exclusive = None if group.toggles else QActionGroup(self)
             if exclusive is not None:
                 lay.addWidget(kit.label(group.label, role="caps", wrap=False))
-                box.setObjectName("Seg")
+                kit.mark(box, "seg")
                 box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             inner.setContentsMargins(*((0, 0, 0, 0) if group.toggles else (2, 2, 2, 2)))
             inner.setSpacing(6 if group.toggles else 2)
             for tool in group.tools:
                 action = QAction(tool.label, self)
+                action.setObjectName(f"{group.id}.{kit.slug(tool.id)}")
                 action.setCheckable(True)
                 theme.bind(action, tool.icon, outlined=group.toggles)
                 if tool.key:
@@ -602,15 +617,18 @@ class Window(QMainWindow):
                 action.triggered.connect(self.studio.act(f"tool {tool.label}", slot))
                 if exclusive is not None:
                     exclusive.addAction(action)
-                inner.addWidget(self._tool_button(action, group.toggles))
+                inner.addWidget(
+                    self._tool_button(action, group.toggles, f"{group.id}.{kit.slug(tool.id)}")
+                )
                 tools.append((group.id, tool.id, action))
             lay.addWidget(box)
         lay.addStretch(1)
         return row, tools
 
     @staticmethod
-    def _tool_button(action: QAction, toggle: bool) -> QToolButton:
+    def _tool_button(action: QAction, toggle: bool, name: str) -> QToolButton:
         tool_button = QToolButton() if toggle else kit.Segment()
+        tool_button.setObjectName(name)
         tool_button.setDefaultAction(action)  # the action's keys work while the button shows
         tool_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         tool_button.setIconSize(QSize(16, 16))
@@ -631,60 +649,76 @@ class Window(QMainWindow):
         tip: str,
         slot: Callable[[], object],
         key: QKeySequence.StandardKey | QKeySequence | None = None,
+        *,
+        name: str,
     ) -> QAction:
         action = QAction(text, self)
+        action.setObjectName(name)
         action.setToolTip(tip)  # menus show it; no status tip, which would say it twice
         if key is not None:
             action.setShortcut(QKeySequence(key))
         action.triggered.connect(self.studio.act(text.rstrip("…").lower(), slot))
         return action
 
-    def _menu(self, title: str) -> QMenu:
+    def _menu(self, title: str, name: str) -> QMenu:
         menu = self.bar.menus.addMenu(title)
+        menu.setObjectName(name)
         menu.setToolTipsVisible(True)
         return menu
 
     def _menus(self) -> None:
         standard_keys, studio = QKeySequence.StandardKey, self.studio
-        file_menu = self._menu("&File")
+        file_menu = self._menu("&File", "menu_file")
         self.open_action = self._action(
             "Open…",
             "Opens a document; the workspace that reads it comes up",
             self.ask_open,
             standard_keys.Open,
+            name="open",
         )
         self.save_action = self._action(
             "Save",
             "Writes the document back to its file; asks for one the first time",
             studio.save,
             standard_keys.Save,
+            name="save",
         )
         self.save_as_action = self._action(
             "Save As…",
             "Writes the document to a new file and goes on with that one",
             self.save_as,
             standard_keys.SaveAs,
+            name="save_as",
         )
         self.revert_action = self._action(
             "Revert",
             "Drops the unsaved edits and goes back to the saved file; asks first",
             studio.revert,
+            name="revert",
         )
         quit_ = self._action(
             "Quit",
             "Closes the studio; it asks first about unsaved edits",
             self.close,
             standard_keys.Quit,
+            name="quit",
         )
         # tips and states follow the studio (`_sync_send`); Ctrl is Cmd on macOS
         self.send_action = self._action(
-            "Send to game", chrome.SEND_TIP, studio.send, QKeySequence(SEND_KEY)
+            "Send to game",
+            chrome.SEND_TIP,
+            studio.send,
+            QKeySequence(SEND_KEY),
+            name="send_to_game",
         )
-        self.stop_action = self._action("Stop", STOP_TIP, studio.stop, QKeySequence("Ctrl+."))
+        self.stop_action = self._action(
+            "Stop", STOP_TIP, studio.stop, QKeySequence("Ctrl+."), name="stop"
+        )
         self.start_action = self._action(
             "Start page",
             "Shows the start page: setup, what to open, and the recent documents",
             lambda: studio.show_start(True),
+            name="start_page",
         )
         file_menu.addActions([self.start_action, self.open_action])
         file_menu.addSeparator()
@@ -694,62 +728,71 @@ class Window(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(quit_)
 
-        edit_menu = self._menu("&Edit")
+        edit_menu = self._menu("&Edit", "menu_edit")
         self.undo_action = self._action(
-            "Undo", "Takes back the last edit", studio.undo, standard_keys.Undo
+            "Undo", "Takes back the last edit", studio.undo, standard_keys.Undo, name="undo"
         )
         self.redo_action = self._action(
-            "Redo", "Puts back what Undo took back", studio.redo, standard_keys.Redo
+            "Redo", "Puts back what Undo took back", studio.redo, standard_keys.Redo, name="redo"
         )
         edit_menu.addActions([self.undo_action, self.redo_action])
 
-        self.view_menu = self._menu("&View")
+        self.view_menu = self._menu("&View", "menu_view")
         self.panels_menu = QMenu("Panels", self)
+        self.panels_menu.setObjectName("menu_panels")
         self.panels_menu.setToolTipsVisible(True)
         self.camera_action = self._action(
             "Show camera readout",
             "Writes the camera's turn, tilt and distance in the view's corner",
             self._show_camera,
+            name="show_camera",
         )
         self.camera_action.setCheckable(True)
         self.steps_action = self._action(
             "Next steps",
             "Shows the steps of the task at hand over the view, each ticked once done",
             lambda: steps.hide(studio.active, not self.steps_action.isChecked()),
+            name="next_steps",
         )
         self.steps_action.setCheckable(True)
         self.reset_action = self._action(
             "Reset layout",
             "Puts this workspace's panels back where they started, on every tab",
             self.reset_layout,
+            name="reset_layout",
         )
         self.theme_menu = QMenu("Theme", self)
+        self.theme_menu.setObjectName("menu_theme")
         self.theme_menu.setToolTipsVisible(True)
         self.family_actions = self._radio(
             self.theme_menu,
+            "family",
             [(name, name, tip) for name, tip in FAMILIES.items()],
             lambda name: self.set_theme(family=name),
         )
         self.theme_menu.addSeparator()
         self.mode_actions = self._radio(
             self.theme_menu,
+            "mode",
             [(mode, label, tip) for mode, (label, tip) in MODES.items()],
             lambda mode: self.set_theme(mode=mode),
         )
 
-        workspace_menu = self._menu("&Workspace")
+        workspace_menu = self._menu("&Workspace", "menu_workspace")
         self.workspace_actions = self._radio(
             workspace_menu,
+            "workspace",
             [(name, name.capitalize(), chrome.switch_tip(name)) for name in studio.names],
             studio.switch,
         )
 
-        help_menu = self._menu("&Help")
+        help_menu = self._menu("&Help", "menu_help")
         help_menu.addAction(
             self._action(
                 "Keyboard shortcuts",
                 "Every key and mouse gesture the studio knows, in one table",
                 self.show_shortcuts,
+                name="keyboard_shortcuts",
             )
         )
         help_menu.addAction(
@@ -757,17 +800,23 @@ class Window(QMainWindow):
                 "About MHFU Studio",
                 "What the studio is, its versions, what is open and what draws the 3D view",
                 self.show_about,
+                name="about",
             )
         )
 
     def _radio(
-        self, menu: QMenu, items: list[tuple[str, str, str]], pick: Callable[[str], object]
+        self,
+        menu: QMenu,
+        role: str,
+        items: list[tuple[str, str, str]],
+        pick: Callable[[str], object],
     ) -> list[QAction]:
-        """Checkable actions, one of them on; `pick(id)` on a choice."""
+        """Checkable actions named `role.id`, one of them on; `pick(id)` on a choice."""
         group = QActionGroup(self)
         out = []
         for cid, text, tip in items:
             action = QAction(text, self)
+            action.setObjectName(f"{role}.{kit.slug(cid)}")
             action.setCheckable(True)
             action.setData(cid)
             action.setToolTip(tip)

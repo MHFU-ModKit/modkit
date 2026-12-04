@@ -103,6 +103,7 @@ class FindingsPanel(kit.Panel):
             tip="Runs every check on the document now, without waiting for the next pass",
             on=studio.act("check", studio.findings.stale),
             icon="ph.check-circle",
+            name="check",
         )
         self.auto = kit.check(
             "Re-check while editing",
@@ -110,11 +111,13 @@ class FindingsPanel(kit.Panel):
             " large document feels slow; Check still runs them on demand.",
             on=self._auto,
             checked=studio.findings.auto,
+            name="auto",
         )
         self.pills = {level: kit.pill(level) for level in LEVELS}
         self.list = kit.Items(
             tip="What the checks found. Click one that names a place to jump to it.",
             empty="Nothing to report.",
+            name="problems_list",
         )
         self.list.picked.connect(self._reveal)
         page = QWidget()
@@ -125,7 +128,12 @@ class FindingsPanel(kit.Panel):
         self.empty = kit.Empty(
             "No document open",
             OPEN_HINT,
-            ("Open…", "Choose a document; the workspace that reads it comes up with it", ask_open),
+            (
+                "open",
+                "Open…",
+                "Choose a document; the workspace that reads it comes up with it",
+                ask_open,
+            ),
         )
         self.stack = QStackedWidget()
         self.stack.addWidget(page)

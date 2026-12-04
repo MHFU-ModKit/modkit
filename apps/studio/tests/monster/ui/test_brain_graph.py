@@ -297,7 +297,7 @@ def test_an_empty_pane_says_why(rig: Rig) -> None:
 
 def test_every_control_has_a_tip(rig: Rig) -> None:
     rig.show()
-    assert kit.missing_tips(rig.pane) == []
+    assert kit.audit(rig.pane) == []
 
 
 # ---- moving about -------------------------------------------------------------------------- #

@@ -25,7 +25,7 @@ def test_no_data(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     browser_panel = panel(qtbot, MapWorkspace())
     assert (
         browser_panel.gate.currentWidget() is browser_panel.gate.empty
-        and kit.missing_tips(browser_panel) == []
+        and kit.audit(browser_panel) == []
     )
 
 
@@ -36,7 +36,7 @@ def test_unnamed_section() -> None:
 def test_click_loads(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     workspace = MapWorkspace(game, atlas)
     browser_panel = panel(qtbot, workspace)
-    assert kit.missing_tips(browser_panel) == [] and browser_panel.tree.topLevelItemCount() == 1
+    assert kit.audit(browser_panel) == [] and browser_panel.tree.topLevelItemCount() == 1
     assert browser_panel.here.isHidden()
     browser_panel.tree.itemClicked.emit(browser_panel._items[(0, 98)], 0)
     assert workspace.scene is not None and (workspace.scene.stage, workspace.row) == (98, 0)

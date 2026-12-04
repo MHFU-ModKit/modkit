@@ -53,7 +53,7 @@ def wheel(widget: Any, pos: QPoint, notches: int) -> None:
 
 
 def test_loaded(panel: HandOffs) -> None:
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert panel.pages.currentWidget() is panel.canvas
     assert {(1, 4), (0, 3), (0, 1)} <= set(panel.canvas.nodes)
     assert "(1,4)" in panel.walk.text() or "brain picks" in panel.walk.text()

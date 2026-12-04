@@ -24,7 +24,7 @@ def test_set_name_and_save(
 ) -> None:
     workspace.load_stage(SECTION_STAGE, row=0)
     points_panel = panel(qtbot, workspace, studio)
-    assert kit.missing_tips(points_panel) == [] and points_panel.form.isHidden()
+    assert kit.audit(points_panel) == [] and points_panel.form.isHidden()
     button(points_panel, "Set a point").click()
     assert workspace.tools.tool == POINT
     studio.act("place", lambda: workspace.place_point((1200.0, 0.0, 1500.0)))()

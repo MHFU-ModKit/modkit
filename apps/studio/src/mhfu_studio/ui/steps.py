@@ -40,8 +40,8 @@ class Steps(QWidget):
 
     def __init__(self, studio: Studio) -> None:
         super().__init__()
+        self.setObjectName("steps")
         self.studio = studio
-        self.setObjectName("Steps")
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(8, 0, 4, 4)
         self.lay.setSpacing(10)
@@ -53,7 +53,7 @@ class Steps(QWidget):
         self.items.setSpacing(14)
         self.lay.addWidget(self.row)
         self.lay.addStretch(1)
-        self.close_button = kit.icon_button("ph.x", tip=HIDE_TIP, on=self._hide)
+        self.close_button = kit.icon_button("ph.x", tip=HIDE_TIP, on=self._hide, name="hide_steps")
         self.lay.addWidget(self.close_button)
         self._shown: tuple[Step, ...] | None = None
         self.labels: list[QLabel] = []

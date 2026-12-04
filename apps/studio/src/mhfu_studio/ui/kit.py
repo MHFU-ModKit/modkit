@@ -1,45 +1,63 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The controls every panel is made of. Each one that does something takes `tip=`: what it
-does, in words someone new understands; `missing_tips` finds the ones that slipped. A tip is
-set once: a label, a part or a menu entry does not repeat its control's.
+does, in words someone new understands, and a `name=`: its object name, which addresses it;
+`audit` finds the ones that slipped. A tip is set once: a label, a part or a menu entry does
+not repeat its control's.
 
 Panels use these instead of raw Qt widgets so they look alike and the theme reaches them.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypeVar
 
 from mhfu.findings import Level
-from PySide6.QtCore import QEvent, QObject, QSignalBlocker, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QIcon, QPainter, QPaintEvent, QPalette, QPixmap
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QAccessible,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPixmap,
+)
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
     QAbstractSpinBox,
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
+    QGraphicsView,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMainWindow,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QSlider,
     QSpinBox,
     QStackedWidget,
+    QTabBar,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -54,6 +72,32 @@ MIN_FIELD = 56
 SWATCH = 12
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 Slot = Callable[..., object]
+WidgetT = TypeVar("WidgetT", bound=QWidget)
+
+
+#: an object name: lower case, digits and `_`; a repeated control is `role.key`
+NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)?")
+
+
+def spoken(name: str) -> str:
+    """The accessible name a control gets from its object name: `show_log` is "show log"."""
+    return name.replace("_", " ").replace(".", " ")
+
+
+def slug(text: str) -> str:
+    """`text` as a name key: lower case, runs of other characters one `_`."""
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def named(widget: WidgetT, name: str) -> WidgetT:
+    """Names `widget` for addressing; with no text of its own it is spoken from the name."""
+    if NAME.fullmatch(name) is None:
+        raise ValueError(f"{type(widget).__name__}: {name!r} is not a lower_case name")
+    widget.setObjectName(name)
+    own_text = isinstance(widget, QAbstractButton) and widget.text().strip()
+    if not own_text:
+        widget.setAccessibleName(spoken(name))
+    return widget
 
 
 def _tip(widget: QWidget, tip: str) -> None:
@@ -62,6 +106,11 @@ def _tip(widget: QWidget, tip: str) -> None:
             f"{type(widget).__name__} {widget.objectName() or ''}: a control needs a tip"
         )
     widget.setToolTip(tip)
+
+
+def mark(widget: QWidget, kind: str) -> None:
+    """What the theme styles `widget` as: a `kind` property, never an object name."""
+    widget.setProperty("kind", kind)
 
 
 def _call(slot: Slot) -> Callable[..., None]:
@@ -75,10 +124,11 @@ def _call(slot: Slot) -> Callable[..., None]:
 
 
 def button(
-    text: str, *, tip: str, on: Slot, role: Role = "normal", icon: str | None = None
+    text: str, *, name: str, tip: str, on: Slot, role: Role = "normal", icon: str | None = None
 ) -> QPushButton:
     """`on` takes no arguments; wrap it in `studio.act` when it changes the document."""
     widget = QPushButton(text)
+    named(widget, name)
     _tip(widget, tip)
     if role != "normal":
         widget.setProperty("role", role)
@@ -89,8 +139,11 @@ def button(
     return widget
 
 
-def icon_button(icon: str, *, tip: str, on: Slot, checkable: bool = False) -> QToolButton:
+def icon_button(
+    icon: str, *, name: str, tip: str, on: Slot, checkable: bool = False
+) -> QToolButton:
     widget = QToolButton()
+    named(widget, name)
     _tip(widget, tip)
     theme.bind(widget, icon)
     widget.setCheckable(checkable)
@@ -99,8 +152,11 @@ def icon_button(icon: str, *, tip: str, on: Slot, checkable: bool = False) -> QT
     return widget
 
 
-def check(text: str, *, tip: str, on: Callable[[bool], object], checked: bool = False) -> QCheckBox:
+def check(
+    text: str, *, name: str, tip: str, on: Callable[[bool], object], checked: bool = False
+) -> QCheckBox:
     checkbox = QCheckBox(text)
+    named(checkbox, name)
     _tip(checkbox, tip)
     checkbox.setChecked(checked)
     checkbox.toggled.connect(on)
@@ -127,13 +183,15 @@ class Segmented(QWidget):
         self,
         choices: Sequence[tuple[str, str]],
         *,
+        name: str,
         tip: str,
         on: Callable[[str], object],
         current: str | None = None,
         tips: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__()
-        self.setObjectName("Seg")
+        named(self, name)
+        mark(self, "seg")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         _tip(self, tip)
         lay = QHBoxLayout(self)
@@ -145,6 +203,7 @@ class Segmented(QWidget):
         for index, (cid, label) in enumerate(choices):
             segment = Segment()
             segment.setText(label)
+            segment.setObjectName(f"choice.{cid}")
             segment.setCheckable(True)
             segment.setToolTip((tips or {}).get(cid, ""))  # else the row's
             segment.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -183,6 +242,7 @@ def _wheel_needs_focus(widget: QWidget) -> None:
 
 def number(
     *,
+    name: str,
     tip: str,
     value: float = 0.0,
     step: float = 1.0,
@@ -194,6 +254,7 @@ def number(
 ) -> QDoubleSpinBox:
     """`on` fires when an edit is done (Return, focus out, a step), not on every keystroke."""
     spin = _double(value=value, step=step, decimals=decimals, low=low, high=high, suffix=suffix)
+    named(spin, name)
     _tip(spin, tip)
     if on is not None:
         spin.valueChanged.connect(on)
@@ -224,6 +285,7 @@ def _double(
 
 def integer(
     *,
+    name: str,
     tip: str,
     value: int = 0,
     low: int = -(2**31),
@@ -232,6 +294,7 @@ def integer(
     on: Callable[[int], object] | None = None,
 ) -> QSpinBox:
     spin = QSpinBox()
+    named(spin, name)
     _tip(spin, tip)
     spin.setRange(low, high)
     spin.setSingleStep(step)
@@ -251,12 +314,14 @@ class Vec3(QWidget):
         self,
         value: Sequence[float] = (0.0, 0.0, 0.0),
         *,
+        name: str,
         tip: str,
         step: float = 1.0,
         decimals: int = 1,
         on: Callable[[list[float]], object] | None = None,
     ) -> None:
         super().__init__()
+        named(self, name)
         _tip(self, tip)  # a field without its own shows this one
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -266,6 +331,8 @@ class Vec3(QWidget):
         for axis, component in zip("xyz", self.default, strict=True):
             spin = _double(value=component, step=step, decimals=decimals)
             spin.setPrefix(f"{axis}  ")
+            spin.setObjectName(axis)
+            spin.setAccessibleName(f"{spoken(name)} {axis}")
             if on is not None:
                 spin.valueChanged.connect(lambda _: on(self.value()))
             lay.addWidget(spin, 1)
@@ -293,6 +360,7 @@ class Slider(QWidget):
         high: float,
         value: float,
         *,
+        name: str,
         tip: str,
         decimals: int = 2,
         on: Callable[[float], object] | None = None,
@@ -301,8 +369,11 @@ class Slider(QWidget):
         self.low, self.high, self.decimals = low, high, decimals
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
+        named(self, name)
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        _tip(self.slider, tip)
+        self.slider.setObjectName("slider")
+        self.slider.setAccessibleName(spoken(name))
+        _tip(self, tip)  # the slider shows its parent's
         _wheel_needs_focus(self.slider)
         self.slider.setRange(0, 1000)
         self.label = label("", role="muted")
@@ -333,12 +404,14 @@ class Slider(QWidget):
 def choice(
     items: Sequence[tuple[str, str]],
     *,
+    name: str,
     tip: str,
     on: Callable[[str], object],
     current: str | None = None,
 ) -> QComboBox:
     """(id, label) pairs; `on(id)` fires on a user's pick."""
     box = QComboBox()
+    named(box, name)
     _tip(box, tip)
     _wheel_needs_focus(box)
     for cid, text in items:
@@ -368,6 +441,7 @@ def refill(box: QComboBox, items: Sequence[tuple[str, str]], current: str | None
 
 def text_field(
     *,
+    name: str,
     tip: str,
     text: str = "",
     placeholder: str = "",
@@ -375,6 +449,7 @@ def text_field(
 ) -> QLineEdit:
     """`on(text)` fires when editing is done."""
     line_edit = QLineEdit(text)
+    named(line_edit, name)
     _tip(line_edit, tip)
     line_edit.setPlaceholderText(placeholder)
     if on is not None:
@@ -544,7 +619,6 @@ class Section(QFrame):
 
     def __init__(self, title: str, *, tip: str = "") -> None:
         super().__init__()
-        self.setObjectName("Section")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 4)
         lay.setSpacing(6)
@@ -560,14 +634,14 @@ class Section(QFrame):
 class More(QFrame):
     """A collapsed group for the expert controls of a panel; add to `body`."""
 
-    def __init__(self, title: str = "More", *, tip: str) -> None:
+    def __init__(self, title: str = "More", *, name: str, tip: str) -> None:
         super().__init__()
-        self.setObjectName("Section")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 4)
         lay.setSpacing(6)
         self.toggle = QToolButton()
-        self.toggle.setObjectName("More")  # the theme draws it as a quiet disclosure
+        self.toggle.setObjectName(name)
+        mark(self.toggle, "more")  # the theme draws it as a quiet disclosure
         self.toggle.setText(title)
         self.toggle.setCheckable(True)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -609,9 +683,12 @@ class Pages(QStackedWidget):
 
 
 class Empty(QWidget):
-    """What a panel shows when it has nothing: what is missing and the way to get it."""
+    """What a panel shows when it has nothing: what is missing and the way to get it, as an
+    action (button name, text, tip, slot)."""
 
-    def __init__(self, title: str, hint: str, action: tuple[str, str, Slot] | None = None) -> None:
+    def __init__(
+        self, title: str, hint: str, action: tuple[str, str, str, Slot] | None = None
+    ) -> None:
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 18, 12, 18)
@@ -623,8 +700,8 @@ class Empty(QWidget):
             widget.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             lay.addWidget(widget)
         if action is not None:
-            text, tip, callback = action
-            action_button = button(text, tip=tip, on=callback, role="primary")
+            name, text, tip, callback = action
+            action_button = button(text, name=name, tip=tip, on=callback, role="primary")
             lay.addWidget(action_button, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addStretch(2)
 
@@ -649,8 +726,9 @@ class Items(QListWidget):
 
     picked = Signal(object)
 
-    def __init__(self, *, tip: str, empty: str = "") -> None:
+    def __init__(self, *, name: str, tip: str, empty: str = "") -> None:
         super().__init__()
+        named(self, name)
         _tip(self, tip)
         self.empty = empty
         self._shown: list[Item] | None = None
@@ -713,8 +791,11 @@ class Table(QTableWidget):
 
     picked = Signal(object)
 
-    def __init__(self, headers: Sequence[str], *, tip: str, swatch_column: int = 0) -> None:
+    def __init__(
+        self, headers: Sequence[str], *, name: str, tip: str, swatch_column: int = 0
+    ) -> None:
         super().__init__(0, len(headers))
+        named(self, name)
         _tip(self, tip)
         self.swatch_column = swatch_column
         self.setHorizontalHeaderLabels(list(headers))
@@ -812,12 +893,14 @@ class Grid(QTableWidget):
         self,
         columns: Sequence[str],
         *,
+        name: str,
         tip: str,
         low: int = 0,
         high: int = 255,
         rows: Sequence[str] = (),
     ) -> None:
         super().__init__(len(rows), len(columns))
+        named(self, name)
         _tip(self, tip)
         self.low, self.high = low, high
         self.setHorizontalHeaderLabels(list(columns))
@@ -887,12 +970,12 @@ class Panel(QWidget):
 
     def __init__(self, *, scroll: bool = True) -> None:
         super().__init__()
-        self.setObjectName("Card")
+        mark(self, "card")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
-        inner.setObjectName("Body")
+        mark(inner, "body")
         self.body = QVBoxLayout(inner)
         self.body.setContentsMargins(10, 8, 10, 8)
         self.body.setSpacing(12)
@@ -909,30 +992,101 @@ class Panel(QWidget):
         """Re-reads what the panel shows; cheap and idempotent, called after every change."""
 
 
-# ---- every control explains itself ------------------------------------------------------ #
+# ---- every control is named and explains itself ---------------------------------------- #
 
 INTERACTIVE = (QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QSlider, QAbstractItemView)
+#: controls made of controls: the group is addressed, its parts are not
+GROUPS = (Segmented, Vec3, Slider)
+GapKind = Literal["tip", "name", "accessible_name", "duplicate_path"]
 
 
-def missing_tips(root: QWidget) -> list[QWidget]:
-    """Controls under `root` (itself included) without a tooltip; a control's own parts
-    (a spin box's line edit, a `Vec3`'s fields, a tab bar's scroll arrows) do not count."""
-    out: list[QWidget] = []
-    for widget in [root, *root.findChildren(QWidget)]:
-        if not isinstance(widget, INTERACTIVE) or widget.toolTip().strip():
-            continue
-        parent, inside = widget.parentWidget(), False
-        while parent is not None and parent is not root.parentWidget():
-            if isinstance(parent, (*INTERACTIVE, Segmented, Vec3)) or _is_chrome(parent):
-                inside = True
-                break
-            parent = parent.parentWidget()
-        if not inside and not _is_chrome(widget):
-            out.append(widget)
-    return out
+@dataclass(frozen=True)
+class Gap:
+    """A control that fails the rules: what is missing, where."""
+
+    widget: QWidget
+    kind: GapKind
+    path: str
+
+    def __str__(self) -> str:
+        return f"{self.kind}: {type(self.widget).__name__} {self.path}"
+
+
+def path_of(widget: QObject) -> str:
+    """The object names of `widget` and of its named ancestors, outermost first, joined by `/`."""
+    names: list[str] = []
+    node: QObject | None = widget
+    while node is not None:
+        name = node.objectName()
+        if name and not name.startswith("qt_"):
+            names.append(name)
+        node = node.parent()
+    return "/".join(reversed(names)) or f"<{type(widget).__name__}>"
+
+
+def accessible_name(widget: QWidget) -> str:
+    """The name Qt's accessibility reports for `widget`."""
+    iface = QAccessible.queryAccessibleInterface(widget)
+    return "" if iface is None else iface.text(QAccessible.Text.Name).strip()
+
+
+def _is_editable_text(widget: QWidget) -> bool:
+    return isinstance(widget, QPlainTextEdit | QTextEdit) and not widget.isReadOnly()
+
+
+def _is_control(widget: QWidget, root: QWidget) -> bool:
+    """Interactive, and not a part of another control or a piece of Qt's own chrome."""
+    if _is_chrome(widget):
+        return False
+    if isinstance(widget, QTabBar):
+        return not isinstance(widget.parentWidget(), QMainWindow)  # a dock's tab bar is Qt's
+    if not isinstance(widget, (*INTERACTIVE, *GROUPS, QGraphicsView, QOpenGLWidget)) and not (
+        _is_editable_text(widget)
+    ):
+        return False
+    parent = widget.parentWidget()
+    while parent is not None and parent is not root.parentWidget():
+        if isinstance(parent, (*INTERACTIVE, *GROUPS, QTabBar)) or _is_bar(parent):
+            return False
+        parent = parent.parentWidget()
+    return True
+
+
+def controls(root: QWidget) -> list[QWidget]:
+    """The controls under `root` (itself included): the ones a person or a driver addresses."""
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # a rebuilt page's old one
+    return [child for child in [root, *root.findChildren(QWidget)] if _is_control(child, root)]
+
+
+def audit(root: QWidget) -> list[Gap]:
+    """What is missing under `root`: a tip, an object name, an accessible name, or a path shared
+    by two controls. A control's own parts (a spin box's line edit, a `Vec3`'s fields, a tab bar's
+    scroll arrows) do not count. Empty when all is well."""
+    gaps: list[Gap] = []
+    paths: dict[str, QWidget] = {}
+    for widget in controls(root):
+        path = path_of(widget)
+        if isinstance(widget, (*INTERACTIVE, *GROUPS)) and not widget.toolTip().strip():
+            gaps.append(Gap(widget, "tip", path))
+        if NAME.fullmatch(widget.objectName()) is None and not isinstance(widget, QTabBar):
+            gaps.append(Gap(widget, "name", path))
+        if not accessible_name(widget):
+            gaps.append(Gap(widget, "accessible_name", path))
+        if path in paths:
+            gaps.append(Gap(widget, "duplicate_path", path))
+        paths[path] = widget
+    return gaps
+
+
+def orphans() -> list[QWidget]:
+    """Controls nothing owns: top-level widgets that are controls, which only Python holds."""
+    return [top for top in QApplication.topLevelWidgets() if isinstance(top, INTERACTIVE)]
+
+
+def _is_bar(widget: QWidget) -> bool:
+    return type(widget).__name__ in {"QScrollBar", "QHeaderView"}
 
 
 def _is_chrome(widget: QWidget) -> bool:
     """Scroll bars, header sections and the like: parts of a container, not controls."""
-    name = type(widget).__name__
-    return name in {"QScrollBar", "QHeaderView", "QTabBar"} or widget.objectName().startswith("qt_")
+    return _is_bar(widget) or widget.objectName().startswith("qt_")

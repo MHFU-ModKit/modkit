@@ -96,7 +96,9 @@ class HitboxesPanel(VolumePanel):
             " spawns, to move onto the right joints of your skeleton. " + HOST_BONES,
             on=self._adopt_pair,
             icon="ph.copy",
+            name="adopt_pair",
         )
+        self.adopt_pair.setParent(self)  # until `place` lays it out: every widget needs a parent
         start.body.addWidget(self.start_hint)
         self.start_box, self.start_lay = start, start.body
         lay.addWidget(start)
@@ -106,6 +108,7 @@ class HitboxesPanel(VolumePanel):
             "Only this action's hit groups",
             tip="Lists and draws only the hit groups the action picked in Actions uses",
             on=lambda enabled: self._act("action's groups", lambda: self._move_only(enabled)),
+            name="move_only",
         )
         self.no_attack = kit.label(role="muted")
         self.orphans = kit.Alert(level="error")
@@ -114,6 +117,7 @@ class HitboxesPanel(VolumePanel):
             ["Group", "Hitboxes", "Used by", "Attacks"],
             tip="The hit groups; pick one to light it in the view. Hitboxes reads yours/fit: how"
             " many you have, how many fit.",
+            name="sets",
         )
         self.sets.picked.connect(self._pick_set)
         widget: QWidget
@@ -130,6 +134,7 @@ class HitboxesPanel(VolumePanel):
             tip="Switches to your port's hitboxes, the ones you can change",
             on=lambda: self._act("hitboxes", lambda: self._source(PORT)),
             role="primary",
+            name="to_port",
         )
         self.set_hint = kit.label(role="muted")
         self.adopt_set = kit.button(
@@ -138,12 +143,14 @@ class HitboxesPanel(VolumePanel):
             + HOST_BONES,
             on=self._adopt_set,
             icon="ph.copy",
+            name="adopt_set",
         )
         self.add = kit.button(
             "Add a sphere",
             tip="Adds one sphere on joint 1 to the picked hit group, to move where you want it",
             on=self._add,
             icon="ph.plus",
+            name="add_hitbox",
         )
         self.vols_head = kit.label(role="muted")
         self.over = kit.Alert(level="error")
@@ -152,6 +159,7 @@ class HitboxesPanel(VolumePanel):
             tip="Your hitboxes, the picked group's or all; * marks one changed since the last"
             " save. Click one to change it and light it in the view.",
             swatch_column=1,
+            name="hitboxes_table",
         )
         self.vols.picked.connect(self._pick_volume)
         self.pick_hint = kit.label(
@@ -180,10 +188,13 @@ class HitboxesPanel(VolumePanel):
             low=0,
             high=0,
             on=lambda volume: self._stage(set=volume),
+            name="set_box",
         )
         self.set_swatch = kit.Swatch(tip="The hit group's colour in the view")
         self.label = kit.text_field(
-            tip="Your note for this hitbox: 'tail tip', 'left claw'", placeholder="what it is"
+            tip="Your note for this hitbox: 'tail tip', 'left claw'",
+            placeholder="what it is",
+            name="hitbox_label",
         )
         self.label.editingFinished.connect(self._label)
         self.form = VolumeForm(
@@ -197,16 +208,26 @@ class HitboxesPanel(VolumePanel):
             ],
         )
         self.copy = kit.button(
-            "Duplicate", tip="Adds a copy of this hitbox to move", on=self._copy, icon="ph.copy"
+            "Duplicate",
+            tip="Adds a copy of this hitbox to move",
+            on=self._copy,
+            icon="ph.copy",
+            name="copy_hitbox",
         )
         self.look = kit.button(
             "Frame it",
             tip="Points the camera at this hitbox",
             on=self.studio.act("frame hitbox", self._look),
             icon="ph.crosshair",
+            name="look_at_hitbox",
         )
         self.delete = kit.button(
-            "Delete", tip="Removes this hitbox", on=self._delete, role="danger", icon="ph.trash"
+            "Delete",
+            tip="Removes this hitbox",
+            on=self._delete,
+            role="danger",
+            icon="ph.trash",
+            name="delete_hitbox",
         )
         self.shared = kit.Alert()
         edit.body.addWidget(self.form)
@@ -232,7 +253,8 @@ class HitboxesPanel(VolumePanel):
 
         self.more = kit.More(
             tip="Attack stats, where the attack table was found, test tools, copying again and"
-            " export"
+            " export",
+            name="more",
         )
         self.join = kit.Alert(level=None, role="muted")
         self.offset_note = kit.Alert(level=None, role="muted")
@@ -242,6 +264,7 @@ class HitboxesPanel(VolumePanel):
             tip="The attacks on the picked hit group or action. On yours, double-click power,"
             " element (0x hex is fine) or group to change it; a value equal to the base"
             " monster's changes nothing.",
+            name="records",
         )
         self.records.edited.connect(self._lever)
         self.to_host = kit.button(
@@ -249,12 +272,14 @@ class HitboxesPanel(VolumePanel):
             tip="Drops your changes to the picked attack: the base monster's stands",
             on=self._clear_record,
             icon="ph.arrow-counter-clockwise",
+            name="to_host",
         )
         self.keep = kit.button(
             "Keep only the picked hitbox",
             tip="Drops the other hitboxes of its group, so where the blow lands is the whole"
             " answer. A test tool; the other groups stay.",
             on=self._keep,
+            name="keep_only_hitbox",
         )
         self.again = QVBoxLayout()
         self.export = export_button(workspace, studio)

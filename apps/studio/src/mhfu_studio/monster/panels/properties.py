@@ -53,7 +53,7 @@ class ParamControl(QObject):
         self._vals: list[object] = []
         self._opts: list[Option] = []
         self._built = False
-        self.ctl = self._make(param)
+        self.ctl = kit.named(self._make(param), kit.slug(param.name) if param else "note")
         if param is not None:
             self.ctl.setToolTip(param.tip)
         self.set_options(options)
@@ -385,6 +385,7 @@ class PropertyBar(QWidget):
                 else f"Plays {move} in the running game, as Play in game does in Moves",
                 on=lambda: self.play_requested.emit(move),
                 icon="ph.play",
+                name="play",
             )
             self.play.setEnabled(not off)
             self._add(self.play)

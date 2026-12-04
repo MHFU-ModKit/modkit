@@ -30,17 +30,17 @@ def rows(panel: MovesPanel) -> list[list[str]]:
 
 def test_empty(qtbot: Any) -> None:
     panel = make(qtbot, MonsterWorkspace())
-    assert panel.pages.currentWidget() is panel.no_scene and kit.missing_tips(panel) == []
+    assert panel.pages.currentWidget() is panel.no_scene and kit.audit(panel) == []
 
 
 def test_new_from_the_clip_on_screen(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
     assert rows(panel) == [["charge", "(1,4)", "walk", "the action's"]]
-    assert not panel.editor.isVisible() and kit.missing_tips(panel) == []
+    assert not panel.editor.isVisible() and kit.audit(panel) == []
     panel.new.click()
     assert workspace.move == "walk" and rows(panel)[1] == ["walk", "own move", "walk", "·"]
     assert panel.editor.isVisible() and panel.own_body.isVisible()
     assert panel.title.text() == "walk · own move" and not panel.play_clip.isVisible()
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
 
 
 def test_fields(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
@@ -106,7 +106,7 @@ def test_an_aim_move_shows_and_round_trips(panel: MovesPanel, workspace: Monster
         None,
         turn,
     )
-    assert panel.turn.value == "aim" and kit.missing_tips(panel) == []
+    assert panel.turn.value == "aim" and kit.audit(panel) == []
 
 
 def test_rename_and_delete(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
@@ -145,7 +145,7 @@ def test_a_pair_move_points_to_actions(panel: MovesPanel, workspace: MonsterWork
 
 def test_the_behaviour_button_opens_the_tab(panel: MovesPanel, workspace: MonsterWorkspace) -> None:
     panel.behaviour.click()
-    assert workspace.take_focus() == "Behaviour" and kit.missing_tips(panel) == []
+    assert workspace.take_focus() == "Behaviour" and kit.audit(panel) == []
 
 
 def test_force_says_what_the_block_says(panel: MovesPanel) -> None:

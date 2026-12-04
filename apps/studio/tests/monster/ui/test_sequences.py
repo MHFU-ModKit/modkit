@@ -74,7 +74,7 @@ def test_the_table_groups_a_sequence(moves: MovesPanel) -> None:
     assert names(moves) == ["charge", "a · 3 steps", "   └ a_2", "   └ a_3"]
     assert moves.table.item(1, 0).data(Qt.ItemDataRole.UserRole) == "a"
     assert moves.table.currentRow() == 3, "the picked step"
-    assert kit.missing_tips(moves) == []
+    assert kit.audit(moves) == []
 
 
 def test_the_strip_shows_the_chain(moves: MovesPanel, sequence_workspace: MonsterWorkspace) -> None:
@@ -94,7 +94,7 @@ def test_the_strip_shows_the_chain(moves: MovesPanel, sequence_workspace: Monste
     )  # type: ignore[union-attr]
     moves.table.picked.emit("a")
     assert chips.value == "a"
-    assert kit.missing_tips(moves) == []
+    assert kit.audit(moves) == []
 
 
 def test_the_strip_of_a_pair_move_is_read_only(
@@ -241,7 +241,7 @@ def test_the_bar_shows_the_steps(
     QTest.mouseClick(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x, 5))
     assert sequence_workspace.move == "a_2" and bar.picked == "a_2"
     bar.grab()  # paints
-    assert kit.missing_tips(timeline) == []
+    assert kit.audit(timeline) == []
 
 
 def test_the_bar_hides_for_one_move(
@@ -437,7 +437,7 @@ def test_the_clips_sort_by_fit(clips: ClipsPanel, sequence_workspace: MonsterWor
     assert "from the end of the clip on screen" in panel.table.item(0, 0).toolTip()
     panel.order.buttons["id"].click()
     assert ids(panel) == ["5", "7", "9"]
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
 
 
 def test_the_sort_says_why_it_cannot(

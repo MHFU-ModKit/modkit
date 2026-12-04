@@ -15,12 +15,12 @@ from mhfu_studio.ui.testing import show_panel
 
 def test_empty(qtbot: Any) -> None:
     panel = show_panel(qtbot, MonsterWorkspace(), ClipsPanel)
-    assert panel.pages.currentWidget() is panel.pages.empty and kit.missing_tips(panel) == []
+    assert panel.pages.currentWidget() is panel.pages.empty and kit.audit(panel) == []
 
 
 def test_loaded(workspace: MonsterWorkspace, qtbot: Any) -> None:
     panel = show_panel(qtbot, workspace, ClipsPanel)
-    assert panel.pages.currentWidget() is panel.pages.page and kit.missing_tips(panel) == []
+    assert panel.pages.currentWidget() is panel.pages.page and kit.audit(panel) == []
     assert panel.table.rowCount() == 2 and panel.count.text() == "2 clips, 1 looping"
     assert not panel.kind_row.isVisibleTo(panel) and panel.notes.isVisibleTo(panel)
 
@@ -113,7 +113,7 @@ def test_every_clip(zinogre: ClipsPanel) -> None:
     assert panel.table.rowCount() == 102 and not panel.table.isColumnHidden(0)
     named = len(panel.workspace.doc.manifest.clips)
     assert panel.count.text() == f"102 clips in 3 streams, {named} named"
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert ids(panel)[:3] == ["1", "2", "4"] and panel.table.item(101, 1).text() == "56"
     panel.filter.setText("stream 2")
     assert panel.table.rowCount() == 39
@@ -174,7 +174,7 @@ def test_turn_and_new_move(carried: MonsterWorkspace, qtbot: Any) -> None:
     workspace, panel = carried, show_panel(qtbot, carried, ClipsPanel)
     panel.table.cellClicked.emit(0, 0)
     assert panel.turn_label.text() == "Turn (own)" and panel.turn.value() == 0.0
-    assert not panel.own_turn.isEnabled() and kit.missing_tips(panel) == []
+    assert not panel.own_turn.isEnabled() and kit.audit(panel) == []
     panel.turn.setValue(-90.0)
     assert workspace.manifest is not None and workspace.manifest.clips["walk"].turn == -90.0
     assert panel.turn_label.text() == "Turn" and panel.own_turn.isEnabled()

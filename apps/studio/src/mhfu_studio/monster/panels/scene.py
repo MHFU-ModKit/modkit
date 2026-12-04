@@ -94,7 +94,7 @@ class ScenePanel(kit.Panel):
         self.notes_box = kit.Section("Notes", tip="What the loader noticed reading the file")
         self.notes = kit.label(role="muted", selectable=True)
         self.notes_box.body.addWidget(self.notes)
-        self.more = kit.More(tip="The mesh's counts")
+        self.more = kit.More(tip="The mesh's counts", name="more")
         self.more.body.addWidget(detail)
         for widget in (self.name, self.game, form, self.notes_box, self.more):
             lay.addWidget(widget)
@@ -142,6 +142,7 @@ class ViewPanel(kit.Panel):
                 text,
                 tip=f"Looks at the monster from the {text.lower()} view",
                 on=self._vp_act(f"look {key}", _look(key)),
+                name=f"look.{key}",
             )
             grid.addWidget(button, index // 3, index % 3)
         frame = kit.button(
@@ -149,6 +150,7 @@ class ViewPanel(kit.Panel):
             tip="Fits the camera to what is on screen, the base monster beside included",
             on=self._vp_act("frame", lambda viewport: viewport.camera.frame(viewport.bounds())),
             icon="ph.frame-corners",
+            name="frame_camera",
         )
         grid.addWidget(frame, 2, 0, 1, 3)
         cam.body.addLayout(grid)
@@ -161,6 +163,7 @@ class ViewPanel(kit.Panel):
             on=lambda value: self._vp_act(
                 "field of view", lambda viewport: setattr(viewport.camera, "fov", value)
             )(),
+            name="fov",
         )
         fov = kit.Form()
         fov.row("Field of view", self.fov)
@@ -173,6 +176,7 @@ class ViewPanel(kit.Panel):
             on=lambda mode: self._vp_act(
                 "shading", lambda viewport: setattr(viewport.mesh, "mode", MODES.index(mode))
             )(),
+            name="shading",
         )
         self.mesh = self._toggle("Mesh", "show_mesh", "Draws the model; off leaves the bones")
         self.wire = self._toggle(
@@ -196,6 +200,7 @@ class ViewPanel(kit.Panel):
             on=lambda checked: studio.act(
                 "joint numbers", lambda: setattr(workspace, "show_joint_ids", checked)
             )(),
+            name="ids",
         )
         bones.body.addWidget(kit.row(self.bones, self.xray, stretch=True))
         bones.body.addWidget(self.ids)
@@ -206,6 +211,7 @@ class ViewPanel(kit.Panel):
             tip="Loads the base monster's own model and stands it beside yours, playing the clip"
             " it plays for the picked action: what the action really looks like",
             on=lambda checked: studio.act("base monster beside", lambda: self._host(checked))(),
+            name="host",
         )
         self.ground = self._toggle("Ground", "show_ground", "Draws a floor grid under the feet")
         self.axes = self._toggle("Axes", "show_axes", "Draws the X, Y and Z axes at the origin")
@@ -217,7 +223,7 @@ class ViewPanel(kit.Panel):
         )
         around.body.addWidget(self.host)
         around.body.addWidget(self.ground)
-        self.more = kit.More(tip="The lens, and helpers for checking the model")
+        self.more = kit.More(tip="The lens, and helpers for checking the model", name="more")
         self.more.body.addWidget(fov)
         self.more.body.addWidget(kit.row(self.axes, self.box, self.points, stretch=True))
 
@@ -240,6 +246,7 @@ class ViewPanel(kit.Panel):
     def _toggle(self, text: str, attr: str, tip: str) -> QCheckBox:
         return kit.check(
             text,
+            name=attr,
             tip=tip,
             on=lambda checked: self._vp_act(
                 text, lambda viewport: setattr(viewport, attr, checked)
@@ -300,11 +307,13 @@ class JointsPanel(kit.Panel):
             tip="Which geometry the view draws, by the tagged joints",
             tips={key: tip for key, _, tip in ISOLATE},
             on=lambda key: self._mesh_act("isolate", [index for index, *_ in ISOLATE].index(key)),
+            name="isolate",
         )
         clear = kit.button(
             "Clear tags",
             tip="Untags every joint",
             on=self._vp_act("clear tags", lambda viewport: viewport.tag_joints(())),
+            name="untag_joints",
         )
         lead = kit.button(
             "Tag the lead chain",
@@ -315,19 +324,23 @@ class JointsPanel(kit.Panel):
                     viewport.skeleton.lead if viewport.skeleton else ()
                 ),
             ),
+            name="lead",
         )
         self.table = kit.Table(
             ["Tag", "Joint", "Vertices"],
             tip="Every joint. Click one to pick it (red in the view); click its Tag box to paint"
             " the geometry it carries red, then show or hide it above.",
             swatch_column=1,
+            name="joints_table",
         )
         self.table.cellClicked.connect(self._clicked)
         self._tags: tuple[object, frozenset[int]] | None = None
         for widget in (self.undriven, self.isolate, kit.row(clear, stretch=True)):
             lay.addWidget(widget)
         lay.addWidget(self.table, 1)
-        self.more = kit.More(tip="The fork and the lead chain: where a clip's travel may ride")
+        self.more = kit.More(
+            tip="The fork and the lead chain: where a clip's travel may ride", name="more"
+        )
         self.more.body.addWidget(self.head)
         self.more.body.addWidget(kit.row(lead, stretch=True))
         lay.addWidget(self.more)

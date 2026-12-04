@@ -133,10 +133,10 @@ def make_window(qtbot: Any, tmp_path: Path) -> Callable[..., Any]:
     from mhfu_studio.ui.window import Window
     from PySide6.QtCore import QSettings
 
-    def make(*workspaces: Any, show: bool = True) -> Window:
+    def make(*workspaces: Any, show: bool = True, native: bool | None = None) -> Window:
         found = list(workspaces) or [FakeWorkspace("map", ".toml"), FakeWorkspace("monster")]
         settings = QSettings(str(tmp_path / "studio.ini"), QSettings.Format.IniFormat)
-        window = Window(Studio(found), settings)
+        window = Window(Studio(found), settings, native=native)
         qtbot.addWidget(window)
         if show:
             window.resize(1000, 700)

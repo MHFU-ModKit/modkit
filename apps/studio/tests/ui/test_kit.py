@@ -19,29 +19,47 @@ from PySide6.QtWidgets import (
 
 def test_a_control_needs_a_tip(qapp: object) -> None:
     with pytest.raises(ValueError, match="tip"):
-        kit.button("Go", tip=" ", on=lambda: None)
+        kit.button("Go", name="go", tip=" ", on=lambda: None)
 
 
-def test_missing_tips_names_bare_controls(qapp: object) -> None:
+def test_audit_names_the_gaps(qapp: object) -> None:
     root = QWidget()
+    root.setObjectName("root")
     lay = QVBoxLayout(root)
     bare = QPushButton("bare")
     for widget in (
         bare,
-        kit.number(tip="how far"),
-        kit.choice([("a", "A")], tip="which", on=print),
+        kit.number(tip="how far", name="far"),
+        kit.choice([("a", "A")], tip="which", on=print, name="which"),
+        kit.number(tip="again", name="far"),
     ):
         lay.addWidget(widget)
-    lay.addWidget(kit.Vec3(tip="by"))
-    lay.addWidget(kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=print))
-    assert kit.missing_tips(root) == [bare]
+    lay.addWidget(kit.Vec3(tip="by", name="by"))
+    lay.addWidget(kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=print, name="mode"))
+    assert sorted((gap.kind, gap.widget is bare) for gap in kit.audit(root)) == [
+        ("duplicate_path", False),
+        ("name", True),
+        ("tip", True),
+    ]
+
+
+def test_a_name_is_lower_case(qapp: object) -> None:
+    for bad in ("Go", "go now", "9go", "go.", ""):
+        with pytest.raises(ValueError, match="lower_case"):
+            kit.button("Go", name=bad, tip="go", on=print)
+    assert kit.button("Go", name="tile.zinogre", tip="go", on=print).accessibleName() == ""
+    assert kit.icon_button("ph.x", name="show_log", tip="log", on=print).accessibleName() == (
+        "show log"
+    )
 
 
 def test_a_tip_is_said_once(qapp: object) -> None:
     form = kit.Form()
-    name = form.row("Far", kit.number(tip="how far"))
-    vec3 = kit.Vec3(tip="by")
-    seg = kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=print, tips={"b": "only b"})
+    name = form.row("Far", kit.number(tip="how far", name="far"))
+    vec3 = kit.Vec3(tip="by", name="vec3")
+    seg = kit.Segmented(
+        [("a", "A"), ("b", "B")], tip="mode", on=print, tips={"b": "only b"}, name="seg"
+    )
     assert name.toolTip() == "" and vec3.toolTip() == "by"
     assert [box.toolTip() for box in vec3.boxes] == ["", "", ""]
     assert [button.toolTip() for button in seg.buttons.values()] == ["", "only b"]
@@ -49,7 +67,7 @@ def test_a_tip_is_said_once(qapp: object) -> None:
 
 def test_segmented_reports_clicks_not_sets(qtbot: Any) -> None:
     got: list[str] = []
-    seg = kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=got.append)
+    seg = kit.Segmented([("a", "A"), ("b", "B")], tip="mode", on=got.append, name="seg")
     qtbot.addWidget(seg)
     seg.set("b")
     assert seg.value == "b" and not got
@@ -59,7 +77,9 @@ def test_segmented_reports_clicks_not_sets(qtbot: Any) -> None:
 
 def test_segments_fit_bold(qtbot: Any) -> None:
     theme.apply(theme.theme("Ember", True))
-    seg = kit.Segmented([("a", "Base monster (read only)"), ("b", "Yours")], tip="m", on=print)
+    seg = kit.Segmented(
+        [("a", "Base monster (read only)"), ("b", "Yours")], tip="m", on=print, name="seg"
+    )
     qtbot.addWidget(seg)
     seg.show()
     for button in seg.buttons.values():
@@ -75,7 +95,7 @@ def test_segments_fit_bold(qtbot: Any) -> None:
 
 
 def test_items_rebuild_on_change_only(qtbot: Any) -> None:
-    items = kit.Items(tip="things", empty="none")
+    items = kit.Items(tip="things", empty="none", name="items")
     qtbot.addWidget(items)
     assert items.set_items([]) and items.count() == 1
     rows = [kit.Item("one", 1), kit.Item("two", 2, level="error")]
@@ -87,7 +107,7 @@ def test_items_rebuild_on_change_only(qtbot: Any) -> None:
 
 
 def test_vec3_resets(qtbot: Any) -> None:
-    vec3 = kit.Vec3((1.0, 2.0, 3.0), tip="by")
+    vec3 = kit.Vec3((1.0, 2.0, 3.0), tip="by", name="vec3")
     qtbot.addWidget(vec3)
     vec3.set([4, 5, 6])
     assert vec3.value() == [4.0, 5.0, 6.0]
@@ -96,7 +116,7 @@ def test_vec3_resets(qtbot: Any) -> None:
 
 
 def test_table_picks_row_data(qtbot: Any) -> None:
-    table = kit.Table(["name", "size"], tip="rows")
+    table = kit.Table(["name", "size"], tip="rows", name="table")
     qtbot.addWidget(table)
     table.set_rows([("a", "1"), ("b", "2")], data=["A", "B"])
     got: list[object] = []
@@ -107,7 +127,7 @@ def test_table_picks_row_data(qtbot: Any) -> None:
 
 def test_refill_rebuilds_on_change_only(qtbot: Any) -> None:
     got: list[str] = []
-    box = kit.choice([("a", "A")], tip="which", on=got.append)
+    box = kit.choice([("a", "A")], tip="which", on=got.append, name="box")
     qtbot.addWidget(box)
     assert kit.refill(box, [("a", "A"), ("b", "B")], current="b")
     assert not kit.refill(box, [("a", "A"), ("b", "B")]) and box.currentData() == "b" and not got
@@ -116,12 +136,12 @@ def test_refill_rebuilds_on_change_only(qtbot: Any) -> None:
 def test_put_is_quiet(qtbot: Any) -> None:
     got: list[object] = []
     boxes = [
-        kit.number(tip="n", decimals=1, on=got.append),
-        kit.integer(tip="i", on=got.append),
-        kit.check("c", tip="c", on=got.append),
-        kit.choice([("a", "A"), ("b", "B")], tip="ch", on=got.append),
-        kit.Segmented([("a", "A"), ("b", "B")], tip="s", on=got.append),
-        kit.Vec3(tip="v", on=got.append),
+        kit.number(tip="n", decimals=1, on=got.append, name="n"),
+        kit.integer(tip="i", on=got.append, name="i_box"),
+        kit.check("c", tip="c", on=got.append, name="c_box"),
+        kit.choice([("a", "A"), ("b", "B")], tip="ch", on=got.append, name="ch"),
+        kit.Segmented([("a", "A"), ("b", "B")], tip="s", on=got.append, name="s_row"),
+        kit.Vec3(tip="v", on=got.append, name="v_box"),
     ]
     for widget, value in zip(boxes, (2.5, 3, True, "b", "b", (1, 2, 3)), strict=True):
         qtbot.addWidget(widget)
@@ -131,13 +151,13 @@ def test_put_is_quiet(qtbot: Any) -> None:
 
 
 def test_vec3_fits_a_dock(qtbot: Any) -> None:
-    vec3 = kit.Vec3(tip="by", decimals=1)
+    vec3 = kit.Vec3(tip="by", decimals=1, name="vec3")
     qtbot.addWidget(vec3)
     assert vec3.minimumSizeHint().width() <= 3 * kit.MIN_FIELD + 16
 
 
 def test_table_carries_swatch_tip_level(qtbot: Any) -> None:
-    table = kit.Table(["slot", "name"], tip="rows", swatch_column=1)
+    table = kit.Table(["slot", "name"], tip="rows", swatch_column=1, name="table")
     qtbot.addWidget(table)
     table.set_rows(
         [("1", "walk"), ("2", "run")],
@@ -159,7 +179,7 @@ def test_table_carries_swatch_tip_level(qtbot: Any) -> None:
 
 def test_table_levels_follow_the_theme(qtbot: Any) -> None:
     theme.apply(theme.theme("Ember", True))
-    table = kit.Table(["a"], tip="rows")
+    table = kit.Table(["a"], tip="rows", name="table")
     qtbot.addWidget(table)
     table.set_rows([("x",)], levels=["warning"])
     theme.apply(theme.theme("Moss", False))
@@ -168,13 +188,13 @@ def test_table_levels_follow_the_theme(qtbot: Any) -> None:
 
 
 def test_table_header_aligns_left(qtbot: Any) -> None:
-    table = kit.Table(["a"], tip="rows")
+    table = kit.Table(["a"], tip="rows", name="table")
     qtbot.addWidget(table)
     assert table.horizontalHeader().defaultAlignment() & Qt.AlignmentFlag.AlignLeft
 
 
 def test_fit_caps_rows(qtbot: Any) -> None:
-    table = kit.Table(["a"], tip="rows")
+    table = kit.Table(["a"], tip="rows", name="table")
     qtbot.addWidget(table)
     table.set_rows([(str(row),) for row in range(20)])
     table.fit(3)
@@ -187,7 +207,7 @@ def test_fit_caps_rows(qtbot: Any) -> None:
 
 
 def test_grid_edits(qtbot: Any) -> None:
-    grid = kit.Grid(["a", "b"], tip="values", high=100)
+    grid = kit.Grid(["a", "b"], tip="values", high=100, name="grid")
     qtbot.addWidget(grid)
     got: list[tuple[int, int, int]] = []
     grid.edited.connect(lambda row, column, value: got.append((row, column, value)))
@@ -244,7 +264,7 @@ def test_hidden_page_takes_no_height(qtbot: Any) -> None:
 
 
 def test_numbers_use_a_point(qtbot: Any) -> None:
-    number_box = kit.number(tip="n", value=9.0, decimals=1)
+    number_box = kit.number(tip="n", value=9.0, decimals=1, name="number_box")
     qtbot.addWidget(number_box)
     assert number_box.text() == "9.0"
 
@@ -267,7 +287,10 @@ def test_alert_recolours(qtbot: Any) -> None:
 
 def test_elided_takes_the_spare_room_and_never_widens_its_row(qtbot: Any) -> None:
     long = "the game runs another build of these rules: Play in game sends them " * 3
-    label, button = kit.Elided(long, None, role="muted"), kit.button("Go", tip="go", on=print)
+    label, button = (
+        kit.Elided(long, None, role="muted"),
+        kit.button("Go", name="go", tip="go", on=print),
+    )
     row = kit.row(button, label, grow=label)
     qtbot.addWidget(row)
     row.resize(500, 30)
@@ -282,9 +305,14 @@ def test_elided_takes_the_spare_room_and_never_widens_its_row(qtbot: Any) -> Non
 
 def test_wheel_needs_focus(qtbot: Any) -> None:
     panel = kit.Panel()
-    slider = kit.Slider(0.0, 1.0, 0.5, tip="s")
-    choice = kit.choice([("a", "A"), ("b", "B")], tip="c", on=print)
-    for widget in (kit.number(tip="n"), kit.integer(tip="i"), choice, slider):
+    slider = kit.Slider(0.0, 1.0, 0.5, tip="s", name="slider")
+    choice = kit.choice([("a", "A"), ("b", "B")], tip="c", on=print, name="choice")
+    for widget in (
+        kit.number(tip="n", name="n"),
+        kit.integer(tip="i", name="i_box"),
+        choice,
+        slider,
+    ):
         panel.body.addWidget(widget)
     qtbot.addWidget(panel)
     panel.show()
@@ -319,18 +347,18 @@ def test_wheel_needs_focus(qtbot: Any) -> None:
 
 
 def test_more_opens(qtbot: Any) -> None:
-    more = kit.More(tip="expert controls")
+    more = kit.More(tip="expert controls", name="more")
     qtbot.addWidget(more)
-    more.body.addWidget(kit.button("x", tip="x", on=lambda: None))
+    more.body.addWidget(kit.button("x", name="x", tip="x", on=lambda: None))
     more.show()
-    assert not more.inner.isVisible() and not kit.missing_tips(more)
+    assert not more.inner.isVisible() and kit.audit(more) == []
     qtbot.mouseClick(more.toggle, Qt.MouseButton.LeftButton)
     assert more.inner.isVisible()
 
 
 def test_open_more_is_not_filled(qtbot: Any) -> None:
     theme.apply(theme.theme("Ember", True))
-    more = kit.More(tip="expert controls")
+    more = kit.More(tip="expert controls", name="more")
     qtbot.addWidget(more)
     more.show()
     more.set_open(True)

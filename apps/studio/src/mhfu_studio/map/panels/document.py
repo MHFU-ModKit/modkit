@@ -15,10 +15,9 @@ from mhfu.stage import stage_title
 from mhfu_map_edit.document import MapDocument
 from mhfu_map_edit.edit import count
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QFileDialog
 
 from mhfu_studio.shell.text import plain
-from mhfu_studio.ui import kit
+from mhfu_studio.ui import dialogs, kit
 
 from .common import DATA_HINT, NO_DATA, MapPanel, column, fit
 
@@ -60,6 +59,7 @@ class DocumentPanel(MapPanel):
             tip="The map mod's name, saved in map.toml. A new document takes its folder's"
             " name until you change it here.",
             on=self._rename,
+            name="map_name",
         )
         self.dirty = kit.label("unsaved", role="chip", wrap=False)
         self.dirty.setToolTip("The document has edits that are not saved yet (File > Save)")
@@ -72,6 +72,7 @@ class DocumentPanel(MapPanel):
             tip="The areas the document changes and how many edits each holds. Click one to"
             " load it.",
             empty="No area yet: edit one and it joins.",
+            name="stages",
         )
         self.stages.picked.connect(self._load)
         new = kit.button(
@@ -80,15 +81,17 @@ class DocumentPanel(MapPanel):
             " The old document's other areas are left behind, so save it first.",
             on=self._new,
             icon="ph.file-plus",
+            name="new_document",
         )
 
-        more = kit.More(tip="Export: the bytes a release of this map mod ships")
+        more = kit.More(tip="Export: the bytes a release of this map mod ships", name="more")
         export = kit.button(
             "Export…",
             tip="Writes, into a folder you pick, the changed bytes of every area and an"
             " export.json describing them. A model that would not fit is left out.",
             on=self._export,
             icon="ph.export",
+            name="export",
         )
         more.body.addWidget(kit.row(export, stretch=True))
         self.note = kit.label(role="muted", selectable=True)
@@ -128,9 +131,9 @@ class DocumentPanel(MapPanel):
     def _new(self) -> None:
         if not self.studio.discard_ok(self.workspace):
             return
-        got = QFileDialog.getExistingDirectory(self, "A folder for the new map document")
+        got = dialogs.ask_directory(self, "new_folder", "A folder for the new map document")
         if got:
-            self.studio.act("new document", lambda: self.new(Path(got)))()
+            self.studio.act("new document", lambda: self.new(got))()
 
     def _rename(self, name: str) -> None:
         doc = self.workspace.doc
@@ -157,9 +160,9 @@ class DocumentPanel(MapPanel):
         return f"Exported to {plain(str(out))}:\n{summary(manifest)}"
 
     def _export(self) -> None:
-        got = QFileDialog.getExistingDirectory(self, "A folder for the exported bytes")
+        got = dialogs.ask_directory(self, "export_folder", "A folder for the exported bytes")
         if got:
-            self.studio.act("export", lambda: self.note.setText(self.export(Path(got))))()
+            self.studio.act("export", lambda: self.note.setText(self.export(got)))()
 
     # ---- sync ------------------------------------------------------------------------- #
 

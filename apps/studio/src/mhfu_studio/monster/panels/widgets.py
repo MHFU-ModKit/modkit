@@ -64,6 +64,7 @@ def source_switch(
     """Base monster (read only) | Yours, for `what` ("hitboxes")."""
     return kit.Segmented(
         SOURCES,
+        name="source",
         tip=f"Whose {what} to show",
         tips={
             HOST: f"The base monster's own {what}, as the game has them: read only",
@@ -120,6 +121,7 @@ def see_through(workspace: MonsterWorkspace, studio: Studio) -> QCheckBox:
 
     return kit.check(
         "See through the body",
+        name="see_through",
         tip="Draws hitboxes and hurtboxes over the model, even where the body hides them."
         " One switch for both panels.",
         on=lambda checked: studio.act("see through", lambda: run(checked))(),
@@ -157,7 +159,7 @@ class VolumePanel(kit.Panel):
         """The Show section: whose volumes, whether the view draws them, the see-through switch."""
         show = kit.Section("Show", tip=tip)
         self.source = source_switch(self.workspace, what, on_source)
-        self.draw = kit.check("Show in view", tip=draw_tip, on=on_draw)
+        self.draw = kit.check("Show in view", tip=draw_tip, on=on_draw, name="draw")
         self.xray = see_through(self.workspace, self.studio)
         self.no_intel = kit.Alert(level="info")
         for widget in (self.source, kit.row(self.draw, self.xray, stretch=True), self.no_intel):
@@ -188,6 +190,7 @@ class SendRow(QWidget):
             " not; a running game reloads them. The title bar's button (⌘↩) does the same.",
             on=studio.act("send", studio.send),
             icon="ph.paper-plane-tilt",
+            name="send",
         )
         self.hint = kit.label(role="muted")
         lay = QVBoxLayout(self)
@@ -211,6 +214,7 @@ def export_button(workspace: MonsterWorkspace, studio: Studio) -> QPushButton:
     """Writes the module to a file without sending it; for a panel's More."""
     return kit.button(
         "Export to a file",
+        name="export",
         tip="Writes <name>_hit.lua into the folder the studio was started from, without"
         " sending it: to copy by hand or to read.",
         on=studio.act("export", workspace.export_hit),
@@ -243,13 +247,14 @@ class VolumeForm(QWidget):
         lay.addWidget(kit.label("Or drag it in the view: W moves it, R resizes it.", role="muted"))
         form = kit.Form()
         self.bone = kit.integer(
-            tip=bone_tip, low=0, high=0xFFFF, on=lambda volume: stage(bone=volume)
+            tip=bone_tip, low=0, high=0xFFFF, on=lambda volume: stage(bone=volume), name="bone"
         )
         self.joint = kit.button(
             "Picked joint",
             tip="Moves it onto the joint picked in the view or the Joints panel",
             on=self._to_joint,
             icon="ph.crosshair",
+            name="joint",
         )
         form.row("Joint", kit.row(self.bone, self.joint, stretch=True))
         for text, widget in extra:
@@ -259,6 +264,7 @@ class VolumeForm(QWidget):
             tip="A sphere, or a capsule from the offset to its far end",
             tips={key: tip for key, _, tip in SHAPES},
             on=self._shape,
+            name="shape",
         )
         form.row("Shape", self.shape)
         self.radius = kit.number(
@@ -268,26 +274,34 @@ class VolumeForm(QWidget):
             step=5.0,
             decimals=1,
             on=lambda volume: stage(radius=volume),
+            name="radius",
         )
         scale = [
             kit.button(
                 text,
+                name=f"scale.{key}",
                 tip=f"Multiplies the radius by {factor:g}: a change big enough to see in a test",
                 on=lambda factor=factor: self._scale(factor),
             )
-            for text, factor in (("×½", 0.5), ("×2", 2.0), ("×3", 3.0))
+            for text, factor, key in (
+                ("×½", 0.5, "half"),
+                ("×2", 2.0, "double"),
+                ("×3", 3.0, "triple"),
+            )
         ]
         form.row("Radius", kit.row(self.radius, *scale, spacing=4))
         self.offset = kit.Vec3(
             tip="Where its centre sits, from the joint, in the joint's own axes",
             step=5.0,
             on=lambda volume: stage(offset=volume),
+            name="offset",
         )
         form.row("Offset", self.offset)
         self.far = kit.Vec3(
             tip="The capsule's far end, from the joint",
             step=5.0,
             on=lambda volume: stage(far=volume),
+            name="far",
         )
         self.far_label = form.row("Far end", self.far)
         for box in (*self.offset.boxes, *self.far.boxes):

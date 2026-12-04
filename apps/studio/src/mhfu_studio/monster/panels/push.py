@@ -28,6 +28,7 @@ class PushRow(QWidget):
             " Nothing goes on the memory stick; the next quest puts the game's own back.",
             on=studio.act("push", workspace.push),
             icon="ph.lightning",
+            name="push",
         )
         self.hint = kit.label(role="muted")
         lay = QVBoxLayout(self)

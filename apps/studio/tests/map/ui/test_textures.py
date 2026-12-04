@@ -9,9 +9,8 @@ from mhfu_map_edit.atlas import Atlas
 from mhfu_studio.map.panels.textures import TexturesPanel
 from mhfu_studio.map.workspace import MapWorkspace
 from mhfu_studio.shell.studio import Studio
-from mhfu_studio.ui import kit
+from mhfu_studio.ui import dialogs, kit
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QColorDialog, QFileDialog
 
 
 def panel(qtbot: Any, workspace: MapWorkspace) -> TexturesPanel:
@@ -33,14 +32,14 @@ def test_nothing_loaded(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     textures_panel = panel(qtbot, MapWorkspace(game, atlas))
     assert (
         textures_panel.gate.currentWidget() is textures_panel.gate.empty
-        and kit.missing_tips(textures_panel) == []
+        and kit.audit(textures_panel) == []
     )
 
 
 def test_grid_picks_the_target(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     workspace = loaded(game, atlas)
     textures_panel = panel(qtbot, workspace)
-    assert kit.missing_tips(textures_panel) == [] and textures_panel.grid.count() == 2
+    assert kit.audit(textures_panel) == [] and textures_panel.grid.count() == 2
     assert (
         not textures_panel.grid.item(1).icon().isNull()
         and textures_panel.grid.item(0).text() == "0\n1 group"
@@ -79,7 +78,7 @@ def test_imports(
         and not textures_panel.unsaved.isHidden()
     )
     workspace.tex_target = 1
-    monkeypatch.setattr(QColorDialog, "getColor", lambda *args: QColor(10, 20, 30))
+    monkeypatch.setattr(dialogs, "ask_colour", lambda *args: QColor(10, 20, 30))
     textures_panel.flat.click()
     assert sess.ops[-1] == {"op": "texture", "slot": 1, "rgb": [10, 20, 30]}
     before = workspace.scene.textures if workspace.scene else None
@@ -98,7 +97,7 @@ def test_imports(
     img = QImage(8, 8, QImage.Format.Format_RGBA8888)
     img.fill(QColor(200, 0, 0))
     assert img.save(str(png))
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(png), ""))
+    monkeypatch.setattr(dialogs, "ask_picture", lambda *args: png)
     textures_panel.picture.click()
     operation = sess.ops[-1]
     assert operation["slot"] == 1 and (doc_dir / operation["png"]).is_file()

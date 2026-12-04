@@ -57,7 +57,7 @@ class BrowserPanel(MapPanel):
     def __init__(self, workspace: MapWorkspace, studio: Studio) -> None:
         super().__init__(workspace, studio, scroll=False)
         self.error = kit.Alert(level="error")
-        self.tree = QTreeWidget()
+        self.tree = kit.named(QTreeWidget(), "areas")
         self.tree.setToolTip(TREE_TIP)
         self.tree.setColumnCount(2)
         self.tree.setHeaderHidden(True)
@@ -76,6 +76,7 @@ class BrowserPanel(MapPanel):
         self.exits = kit.Items(
             tip="Where each exit of this area leads. Click one to load that area, the way the"
             " player would walk through it.",
+            name="exits",
         )
         self.exits.picked.connect(self._exit)
         self.arrivals = kit.label(role="muted")

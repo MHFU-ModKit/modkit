@@ -388,7 +388,7 @@ def test_every_control_has_a_tip(bench: Bench) -> None:
     ):
         bench.show(ref)
         assert bench.bar.fields
-        assert kit.missing_tips(bench.bar) == [], ref
+        assert kit.audit(bench.bar) == [], ref
 
 
 # ---- the weights a pick keeps ---------------------------------------------------------------- #

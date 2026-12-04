@@ -59,7 +59,7 @@ from mhfu_studio.monster.node_size import (
     SUMMARY_X,
 )
 from mhfu_studio.shell.overlay import Color, Ink
-from mhfu_studio.ui import theme
+from mhfu_studio.ui import kit, theme
 
 Point = tuple[float, float]
 #: a palette group: its title, and its kinds as (kind, title, tip)
@@ -553,7 +553,7 @@ class GraphView(QWidget):
         self._faded: Collection[LinkSpec] = frozenset()
         self._framed = False  # the first non-empty `show` frames its nodes
 
-        viewer = self._graph.viewer()
+        viewer = kit.named(self._graph.viewer(), "canvas")
         if tree:
             self._graph.set_pipe_style(PipeLayoutEnum.ANGLE.value)
             # the viewer's direction only draws the wires; `_Item` lays its own ports out

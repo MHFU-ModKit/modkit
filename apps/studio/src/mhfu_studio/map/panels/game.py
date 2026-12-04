@@ -58,6 +58,7 @@ class GamePanel(MapPanel):
             "Restore",
             tip="Puts the game's own bytes for this area back, undoing every send",
             on=self._push("Restore", (), restore=True),
+            name="restore",
         )
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -65,9 +66,12 @@ class GamePanel(MapPanel):
         self.log.setToolTip("What the last send printed: what it planned, wrote and how it ended")
         self.log.setPlaceholderText("Nothing sent yet. What a send prints shows here.")
 
-        more = kit.More(tip="Sending one part alone, and how long a send waits for a reload")
+        more = kit.More(
+            tip="Sending one part alone, and how long a send waits for a reload", name="more"
+        )
         self.pushes: list[QPushButton] = [
-            kit.button(label, tip=tip, on=self._push(label, (part,))) for label, part, tip in PARTS
+            kit.button(label, name=f"push.{part}", tip=tip, on=self._push(label, (part,)))
+            for label, part, tip in PARTS
         ]
         self.catch = kit.number(
             tip=CATCH_TIP,
@@ -76,6 +80,7 @@ class GamePanel(MapPanel):
             high=600,
             suffix=" s",
             on=studio.act("catch", self._set_catch),
+            name="catch",
         )
         form = kit.Form()
         form.row("Send only", kit.row(*self.pushes, stretch=True))
@@ -85,6 +90,7 @@ class GamePanel(MapPanel):
             "Clear log",
             tip="Empties the log",
             on=studio.act("clear log", lambda: studio.log.clear()),
+            name="clear_log",
         )
         for widget in (form, self.village, kit.row(self.clear, stretch=True)):
             more.body.addWidget(widget)

@@ -97,7 +97,7 @@ def test_opens_on_the_village(make_window: Callable[..., Window], workspace: Map
         dock_panel = panel(window, label)
         dock_panel.sync()
         assert dock_panel.gate.currentWidget() is dock_panel.gate.page, label
-        assert kit.missing_tips(dock_panel) == [], label
+        assert kit.audit(dock_panel) == [], label
     assert isinstance(panel(window, "Selection"), SelectionPanel)
 
 

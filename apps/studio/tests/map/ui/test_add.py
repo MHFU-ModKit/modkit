@@ -27,12 +27,12 @@ def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.Mo
         add_panel = AddPanel(map_workspace, Studio([map_workspace]))
         qtbot.addWidget(add_panel)
         add_panel.sync()
-        assert add_panel.gate.empty.title.text() == title and kit.missing_tips(add_panel) == []
+        assert add_panel.gate.empty.title.text() == title and kit.audit(add_panel) == []
 
 
 def test_tips(panel: AddPanel) -> None:
     assert panel.gate.currentWidget() is panel.gate.page
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     more = panel.findChild(kit.More)
     assert more is not None and more.isAncestorOf(panel.group) and more.isAncestorOf(panel.replace)
     assert "room for" in panel.fits.text() and not more.isAncestorOf(panel.fits)

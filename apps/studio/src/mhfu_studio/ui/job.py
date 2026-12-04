@@ -94,17 +94,23 @@ class JobLog(QDialog):
     def __init__(self, studio: Studio, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.studio = studio
+        self.setObjectName("job_log")
         self.setWindowTitle("Game jobs")
         self.state = kit.label(role="muted", wrap=False)
-        self.text = QPlainTextEdit()
+        self.text = kit.named(QPlainTextEdit(), "log")
         self.text.setReadOnly(True)
         self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.stop = kit.button(
-            "Stop", tip="Stops the running job", on=studio.act("stop the job", studio.stop)
+            "Stop",
+            tip="Stops the running job",
+            on=studio.act("stop the job", studio.stop),
+            name="stop",
         )
-        self.copy = kit.button("Copy", tip="Copies the whole log", on=self._copy)
-        close = kit.button("Close", tip="Closes this window; a running job goes on", on=self.close)
+        self.copy = kit.button("Copy", tip="Copies the whole log", on=self._copy, name="copy")
+        close = kit.button(
+            "Close", tip="Closes this window; a running job goes on", on=self.close, name="close"
+        )
         buttons = QHBoxLayout()
         buttons.addWidget(self.state, 1)
         for button in (self.stop, self.copy, close):

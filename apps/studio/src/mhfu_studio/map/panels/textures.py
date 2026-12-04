@@ -18,8 +18,6 @@ from PySide6.QtCore import QSignalBlocker, QSize
 from PySide6.QtGui import QIcon, QResizeEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
-    QColorDialog,
-    QFileDialog,
     QFrame,
     QListView,
     QScrollArea,
@@ -27,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mhfu_studio.ui import kit, theme
+from mhfu_studio.ui import dialogs, kit, theme
 
 from .common import MapPanel, thumbnail
 
@@ -83,6 +81,7 @@ class TexturesPanel(MapPanel):
             " a copy goes into the document's assets/ folder",
             on=self._png,
             icon="ph.image",
+            name="picture",
         )
         self.flat = kit.button(
             "Flat colour…",
@@ -90,6 +89,7 @@ class TexturesPanel(MapPanel):
             " colour, tinted by its lighting",
             on=self._flat,
             icon="ph.paint-bucket",
+            name="flat",
         )
         self.keep = kit.check(
             "Keep palette",
@@ -98,18 +98,23 @@ class TexturesPanel(MapPanel):
             on=lambda checked: studio.act(
                 "keep palette", lambda: setattr(workspace, "tex_keep", checked)
             )(),
+            name="keep_palette",
         )
         self.from_stage = kit.integer(
             tip="The area, by its stNNN number, to take a slot from. The Assets panel shows the"
             " map's areas and their slots as pictures.",
             low=min(files.STAGES),
             high=max(files.STAGES),
+            name="from_stage",
         )
-        self.from_slot = kit.integer(tip="The slot of that area to copy", low=0, high=255)
+        self.from_slot = kit.integer(
+            tip="The slot of that area to copy", low=0, high=255, name="from_slot"
+        )
         self.copy = kit.button(
             "Copy that slot here",
             tip="Replaces the slot with that area's slot",
             on=studio.act("copy slot", self.copy_slot),
+            name="copy",
         )
         self.unsaved = kit.Alert(
             "Save the document first (File > Save) to import a picture: it is copied into its"
@@ -121,6 +126,7 @@ class TexturesPanel(MapPanel):
             tip="How big the thumbnails are",
             decimals=0,
             on=lambda _: self._icons(force=True),
+            name="zoom",
         )
         for box in (self.from_stage, self.from_slot):
             box.setMinimumWidth(SPIN)
@@ -129,7 +135,9 @@ class TexturesPanel(MapPanel):
         form.row("From area", kit.row(self.from_stage, slot, self.from_slot, stretch=True))
         form.row("", self.copy)
         form.row("Thumbnails", self.zoom)
-        more = kit.More(tip="The palette, copying a slot by number, the thumbnails' size")
+        more = kit.More(
+            tip="The palette, copying a slot by number, the thumbnails' size", name="more"
+        )
         for widget in (self.keep, form, self.info):
             more.body.addWidget(widget)
         side = QWidget()
@@ -148,7 +156,7 @@ class TexturesPanel(MapPanel):
         self.side.setMinimumWidth(SIDE)
         self.side.setMaximumWidth(SIDE + 60)
 
-        self.grid = kit.Items(tip=GRID_TIP, empty="This area has no textures.")
+        self.grid = kit.Items(tip=GRID_TIP, empty="This area has no textures.", name="texture_grid")
         self.grid.setViewMode(QListView.ViewMode.IconMode)
         self.grid.setResizeMode(QListView.ResizeMode.Adjust)
         self.grid.setMovement(QListView.Movement.Static)
@@ -199,11 +207,9 @@ class TexturesPanel(MapPanel):
         )
 
     def _png(self) -> None:
-        got, _ = QFileDialog.getOpenFileName(
-            self, f"A PNG for slot {self.workspace.tex_target}", "", "PNG images (*.png)"
-        )
-        if got:
-            self.studio.act("import picture", lambda: self.png(Path(got)))()
+        got = dialogs.ask_picture(self, f"A PNG for slot {self.workspace.tex_target}")
+        if got is not None:
+            self.studio.act("import picture", lambda: self.png(got))()
 
     def copy_slot(self) -> None:
         workspace, sess = self.workspace, self.workspace.session
@@ -226,12 +232,13 @@ class TexturesPanel(MapPanel):
 
     def _flat(self) -> None:
         red, green, blue = self.rgb
-        got = QColorDialog.getColor(
-            theme.color((red / 255, green / 255, blue / 255, 1.0)),
+        got = dialogs.ask_colour(
             self,
+            "flat_colour",
             f"A flat colour for slot {self.workspace.tex_target}",
+            theme.color((red / 255, green / 255, blue / 255, 1.0)),
         )
-        if got.isValid():
+        if got is not None and got.isValid():
             rgb = (got.red(), got.green(), got.blue())
             self.studio.act("flat colour", lambda: self.fill(rgb))()
 

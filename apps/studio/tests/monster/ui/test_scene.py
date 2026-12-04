@@ -16,14 +16,14 @@ from PySide6.QtWidgets import QPushButton
 def test_empty(cls: Any, qtbot: Any) -> None:
     panel = show_panel(qtbot, MonsterWorkspace(), cls)
     assert panel.pages.currentWidget() is panel.pages.empty
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
 
 
 @pytest.mark.parametrize("cls", [ScenePanel, ViewPanel, JointsPanel])
 def test_loaded(cls: Any, workspace: MonsterWorkspace, qtbot: Any) -> None:
     panel = show_panel(qtbot, workspace, cls)
     assert panel.pages.currentWidget() is panel.pages.page
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
 
 
 def test_scene_counts(workspace: MonsterWorkspace, qtbot: Any) -> None:

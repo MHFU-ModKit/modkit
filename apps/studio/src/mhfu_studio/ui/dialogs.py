@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 sp00ktober
-"""The window's questions: native file dialogs and message boxes. Tests replace these."""
+"""The window's questions: file, text and colour dialogs and message boxes. Each is a named box
+built by a function, so tests, bug hunting and the driver meet one seam; tests replace the `ask_*`
+functions."""
 
 from __future__ import annotations
 
@@ -8,7 +10,15 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QColorDialog,
+    QDialog,
+    QFileDialog,
+    QInputDialog,
+    QMessageBox,
+    QWidget,
+)
 
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import doc_name
@@ -40,15 +50,47 @@ def _folder(studio: Studio) -> str:
     return str(path.parent if path is not None else Path.cwd())
 
 
+def _run(box: QDialog) -> bool:
+    accepted = bool(box.exec())
+    box.deleteLater()
+    return accepted
+
+
+def file_box(
+    parent: QWidget,
+    name: str,
+    title: str,
+    start: str = "",
+    *,
+    name_filter: str = ALL,
+    mode: QFileDialog.FileMode = QFileDialog.FileMode.ExistingFile,
+    save: bool = False,
+) -> QFileDialog:
+    """A file or folder dialog named `name`; `start` is a folder, or a file to preselect."""
+    box = QFileDialog(parent, title, start)
+    box.setObjectName(name)
+    box.setFileMode(mode)
+    box.setNameFilter(name_filter)
+    if save:
+        box.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+    return box
+
+
+def _chosen(box: QFileDialog) -> Path | None:
+    return Path(box.selectedFiles()[0]) if _run(box) and box.selectedFiles() else None
+
+
 def ask_open(parent: QWidget, studio: Studio) -> Path | None:
     """Any workspace's document; the active workspace's kind is offered first."""
-    got, _ = QFileDialog.getOpenFileName(
-        parent,
-        "Open a document",
-        _folder(studio),
-        filters([studio.active, *studio.workspaces]),
+    return _chosen(
+        file_box(
+            parent,
+            "open_document",
+            "Open a document",
+            _folder(studio),
+            name_filter=filters([studio.active, *studio.workspaces]),
+        )
     )
-    return Path(got) if got else None
 
 
 def open_document(parent: QWidget, studio: Studio) -> None:
@@ -63,31 +105,96 @@ def open_document(parent: QWidget, studio: Studio) -> None:
 def ask_folder(parent: QWidget, place: places.Place) -> Path | None:
     """A folder for `place`, the dialog starting where it is now."""
     now = places.find(place).path
-    got = QFileDialog.getExistingDirectory(
-        parent, f"Choose the {place.name}", str(now if now is not None else Path.home())
+    return ask_directory(
+        parent,
+        "choose_place",
+        f"Choose the {place.name}",
+        str(now if now is not None else Path.home()),
     )
-    return Path(got) if got else None
+
+
+def ask_directory(parent: QWidget, name: str, title: str, start: str = "") -> Path | None:
+    """A folder; None for Cancel."""
+    return _chosen(file_box(parent, name, title, start, mode=QFileDialog.FileMode.Directory))
+
+
+def ask_picture(parent: QWidget, title: str) -> Path | None:
+    """A PNG; None for Cancel."""
+    return _chosen(file_box(parent, "choose_picture", title, name_filter="PNG images (*.png)"))
 
 
 def ask_save_as(parent: QWidget, workspace: Workspace) -> Path | None:
     doc = workspace.document
     start = str(doc.path if doc is not None and doc.path is not None else Path.cwd())
-    got, _ = QFileDialog.getSaveFileName(
-        parent, f"Save {doc_name(workspace)} as", start, filters([workspace])
+    return _chosen(
+        file_box(
+            parent,
+            "save_document",
+            f"Save {doc_name(workspace)} as",
+            start,
+            name_filter=filters([workspace]),
+            mode=QFileDialog.FileMode.AnyFile,
+            save=True,
+        )
     )
-    return Path(got) if got else None
 
 
-def confirm_unsaved(parent: QWidget, names: Sequence[str]) -> Answer:
-    """Save, discard or cancel for every document in `names` at once."""
+def text_box(
+    parent: QWidget, name: str, title: str, label: str, text: str = "", *, lines: bool = False
+) -> QInputDialog:
+    """A one-line (or, with `lines`, multi-line) text question named `name`."""
+    box = QInputDialog(parent)
+    box.setObjectName(name)
+    box.setWindowTitle(title)
+    box.setLabelText(label)
+    box.setTextValue(text)
+    if lines:
+        box.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+    return box
+
+
+def ask_text(
+    parent: QWidget, name: str, title: str, label: str, text: str = "", *, lines: bool = False
+) -> str | None:
+    """What the user typed; None for Cancel."""
+    box = text_box(parent, name, title, label, text, lines=lines)
+    return box.textValue() if _run(box) else None
+
+
+def colour_box(parent: QWidget, name: str, title: str, start: QColor) -> QColorDialog:
+    box = QColorDialog(start, parent)
+    box.setObjectName(name)
+    box.setWindowTitle(title)
+    return box
+
+
+def ask_colour(parent: QWidget, name: str, title: str, start: QColor) -> QColor | None:
+    """A colour; None for Cancel."""
+    box = colour_box(parent, name, title, start)
+    return box.currentColor() if _run(box) else None
+
+
+def unsaved_box(parent: QWidget, names: Sequence[str]) -> QMessageBox:
+    """Save, Discard or Cancel for every document in `names` at once."""
     buttons = QMessageBox.StandardButton
-    got = QMessageBox.question(
-        parent,
+    box = QMessageBox(
+        QMessageBox.Icon.Question,
         "Unsaved edits",
         f"Save the edits to {', '.join(names)} first? Edits you don't save are lost.",
         buttons.Save | buttons.Discard | buttons.Cancel,
-        buttons.Save,
+        parent,
     )
+    box.setObjectName("unsaved")
+    box.setDefaultButton(buttons.Save)
+    return box
+
+
+def confirm_unsaved(parent: QWidget, names: Sequence[str]) -> Answer:
+    box = unsaved_box(parent, names)
+    box.exec()
+    got = box.standardButton(box.clickedButton()) if box.clickedButton() else None
+    box.deleteLater()
+    buttons = QMessageBox.StandardButton
     return "save" if got == buttons.Save else "discard" if got == buttons.Discard else "cancel"
 
 
@@ -101,6 +208,7 @@ def revert_box(parent: QWidget, name: str) -> QMessageBox:
         buttons.Cancel,
         parent,
     )
+    box.setObjectName("revert")
     box.addButton("Revert", QMessageBox.ButtonRole.DestructiveRole)
     box.setDefaultButton(buttons.Cancel)
     box.setEscapeButton(buttons.Cancel)
@@ -115,5 +223,13 @@ def confirm_revert(parent: QWidget, name: str) -> bool:
     return got is not None and box.buttonRole(got) == QMessageBox.ButtonRole.DestructiveRole
 
 
+def warn_box(parent: QWidget, title: str, text: str) -> QMessageBox:
+    box = QMessageBox(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok, parent)
+    box.setObjectName("warning")
+    return box
+
+
 def warn(parent: QWidget, title: str, text: str) -> None:
-    QMessageBox.warning(parent, title, text)
+    box = warn_box(parent, title, text)
+    box.exec()
+    box.deleteLater()

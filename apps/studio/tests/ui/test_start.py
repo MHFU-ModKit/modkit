@@ -74,7 +74,7 @@ def test_places_are_saved_settings(
 def test_shows_in_the_views_place(make_window: Make, none: None) -> None:
     window = make_window(Fresh(), FakeWorkspace("monster"))
     start_page = page(window)
-    assert kit.missing_tips(start_page) == [] and set(start_page.choose) == {
+    assert kit.audit(start_page) == [] and set(start_page.choose) == {
         "mhfu",
         "mhp3rd",
         "memstick",
@@ -154,7 +154,7 @@ def test_next_steps(make_window: Make, none: None, qtbot: Any) -> None:
     assert not window.steps.isVisibleTo(window)
     window.studio.choose(Choice("A", "", key="a"))
     window.sync()
-    assert window.steps.isVisibleTo(window) and kit.missing_tips(window.steps) == []
+    assert window.steps.isVisibleTo(window) and kit.audit(window.steps) == []
     texts = [label.text() for label in window.steps.labels]
     assert texts[0] == "1 Pick it" and texts[1].startswith("2 Send (")
     assert window.steps.labels[0].property("role") == "next"

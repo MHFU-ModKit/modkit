@@ -24,8 +24,8 @@ def test_land_opens_scrolls_and_focuses(qtbot: Any) -> None:
     panel = kit.Panel()
     filler = QWidget()
     filler.setFixedHeight(900)
-    more = kit.More(tip="hidden things")
-    field = kit.text_field(tip="a name")
+    more = kit.More(tip="hidden things", name="more")
+    field = kit.text_field(tip="a name", name="field")
     more.body.addWidget(field)
     for widget in (filler, more):
         panel.body.addWidget(widget)

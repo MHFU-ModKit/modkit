@@ -231,6 +231,7 @@ class OperandBar(QWidget):
             " its numbers",
             on=lambda cid: self._set_pair(bar.pairs[int(cid)]),
             current="0",
+            name="pair",
         )
         if self._at is not None:
             pairs = [pair.value if isinstance(pair.value, tuple) else None for pair in bar.pairs]
@@ -255,6 +256,7 @@ class OperandBar(QWidget):
     def _spin(self, control: Control, callback: Callable[[int], object]) -> QSpinBox:
         value = control.value if isinstance(control.value, int) else 0
         return kit.integer(
+            name=f"operand.{control.name}",
             tip=f"{control.meaning}\nNow: {control.text}",
             value=max(control.low, min(control.high, value)),
             low=control.low,
@@ -275,6 +277,7 @@ class OperandBar(QWidget):
             current=str(
                 next(index for index, choice in enumerate(listed) if choice.value == control.value)
             ),
+            name=f"operand.{control.name}",
         )
         box.setEditable(True)
         box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -305,6 +308,7 @@ class OperandBar(QWidget):
             tip="Makes this node another opcode, keeping every operand",
             on=lambda name: self._apply(bar.swap(name)) if name else None,
             current="",
+            name="swap",
         )
         for index, swap in enumerate(bar.swaps, 1):
             box.setItemData(index, swap.meaning, Qt.ItemDataRole.ToolTipRole)
@@ -322,6 +326,7 @@ class OperandBar(QWidget):
                 low=0,
                 high=cat.DRAW,
                 on=partial(self._set_weight, pick, index),
+                name=f"weight.{index}",
             )
             self.weights.append(spin)
             self.fields[f"weight {index + 1}"] = spin
@@ -331,7 +336,10 @@ class OperandBar(QWidget):
         self.total.setToolTip("The draw is split into this many steps; the weights must fill it")
         self._total([weight for _, weight in pick.arms])
         even = kit.button(
-            "Even", tip="Gives every branch of this pick the same weight", on=self._even
+            "Even",
+            tip="Gives every branch of this pick the same weight",
+            on=self._even,
+            name="even",
         )
         self.fields["total"], self.fields["even"] = self.total, even
         self.body.addWidget(self.total)

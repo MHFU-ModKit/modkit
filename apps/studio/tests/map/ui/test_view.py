@@ -19,15 +19,14 @@ def panel(qtbot: Any, workspace: MapWorkspace, studio: Studio | None = None) -> 
 def test_before_the_view(qtbot: Any, game: Extracted, atlas: Atlas) -> None:
     view_panel = panel(qtbot, MapWorkspace(game, atlas))
     assert (
-        view_panel.gate.empty.title.text() == "The view is starting"
-        and kit.missing_tips(view_panel) == []
+        view_panel.gate.empty.title.text() == "The view is starting" and kit.audit(view_panel) == []
     )
 
 
 def test_toggles_and_modes(qtbot: Any, workspace: MapWorkspace, studio: Studio) -> None:
     view_panel = panel(qtbot, workspace, studio)
     viewport = workspace.viewport
-    assert viewport is not None and viewport.mesh is not None and kit.missing_tips(view_panel) == []
+    assert viewport is not None and viewport.mesh is not None and kit.audit(view_panel) == []
     assert "show_collision" not in [attr for _, _, attr in view_panel._toggles]  # the toolbar's
     more = view_panel.findChild(kit.More)
     lattice = next(

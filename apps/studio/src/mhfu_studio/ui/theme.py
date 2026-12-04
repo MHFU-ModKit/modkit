@@ -370,7 +370,8 @@ def qss(theme: Theme) -> str:
     first_stop, second_stop, third_stop = theme.stops
     mono = ", ".join([*(f'"{family}"' for family in MONO), "monospace"])
     levels = "\n".join(
-        f'QLabel[level="{level_name}"], #Problems[level="{level_name}"] {{ color: '
+        f'QLabel[level="{level_name}"], '
+        f'QPushButton[kind="problems"][level="{level_name}"] {{ color: '
         f"{_level(theme, level_name)}; }}"
         for level_name in LEVELS
     )
@@ -388,35 +389,38 @@ QLabel[role="caps"] {{ color: {theme.muted}; font-size: 11px; font-weight: 600; 
 QLabel[role="chip"] {{ color: {theme.second}; }}
 QLabel[role="mono"] {{ font-family: {mono}; }}
 {levels}
-#Card {{ background: {theme.card}; border: none; border-radius: 8px; }}
-#Start {{ background: transparent; }}
-QPushButton#Tile {{ padding: 0; }}
-QPushButton#Tile:disabled QLabel {{ color: {theme.muted}; }}
+[kind="card"] {{ background: {theme.card}; border: none; border-radius: 8px; }}
+[kind="start"] {{ background: transparent; }}
+QPushButton[kind="tile"] {{ padding: 0; }}
+QPushButton[kind="tile"]:disabled QLabel {{ color: {theme.muted}; }}
 QProgressBar {{ background: {theme.entry}; border: none; border-radius: 3px; }}
 QProgressBar::chunk {{ background: {theme.accent}; border-radius: 3px; }}
-#Body, QScrollArea {{ background: transparent; border: none; }}
-#Seg {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 7px; }}
-#Seg QToolButton {{ border: none; border-radius: 5px; padding: 3px 10px; color: {theme.muted}; }}
-#Seg QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent};
+[kind="body"], QScrollArea {{ background: transparent; border: none; }}
+[kind="seg"] {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 7px; }}
+[kind="seg"] QToolButton {{ border: none; border-radius: 5px; padding: 3px 10px;
+    color: {theme.muted}; }}
+[kind="seg"] QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent};
     font-weight: 600; }}
-#Seg QToolButton:hover:!checked {{ color: {theme.text}; background: {theme.soft}; }}
+[kind="seg"] QToolButton:hover:!checked {{ color: {theme.text}; background: {theme.soft}; }}
 QToolBar {{ background: transparent; border: none; spacing: 3px; padding: 0 8px 4px 8px; }}
 QToolBar::separator {{ width: 1px; background: {theme.line}; margin: 7px 8px; }}
 QToolButton {{ background: transparent; border: none; border-radius: 6px; padding: 4px 8px;
     color: {theme.muted}; }}
 QToolButton:hover {{ background: {theme.soft}; color: {theme.text}; }}
 QToolButton:checked {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600; }}
-QToolButton#More {{ padding: 2px 0; }}
-QToolButton#More:checked {{ background: transparent; color: {theme.text}; font-weight: normal; }}
-QToolButton#More:hover, QToolButton#More:focus {{ background: transparent; color: {theme.accent}; }}
+QToolButton[kind="more"] {{ padding: 2px 0; }}
+QToolButton[kind="more"]:checked {{ background: transparent; color: {theme.text};
+    font-weight: normal; }}
+QToolButton[kind="more"]:hover, QToolButton[kind="more"]:focus {{ background: transparent;
+    color: {theme.accent}; }}
 QToolButton[toggle="true"] {{ border: 1px solid {theme.line}; padding: 3px 9px; }}
 QToolButton[toggle="true"]:checked {{ background: {theme.soft}; color: {theme.accent};
     border-color: {theme.accent}; font-weight: normal; }}
-#Send {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600;
+[kind="send"] {{ background: {theme.accent}; color: {theme.on_accent}; font-weight: 600;
     padding: 4px 12px; }}
-#Send:hover {{ background: {theme.accent_hover}; }}
-#Send:disabled {{ background: {theme.soft}; color: {theme.muted}; }}
-#Send[busy="true"] {{ background: {theme.soft}; color: {theme.text}; }}
+[kind="send"]:hover {{ background: {theme.accent_hover}; }}
+[kind="send"]:disabled {{ background: {theme.soft}; color: {theme.muted}; }}
+[kind="send"][busy="true"] {{ background: {theme.soft}; color: {theme.text}; }}
 QPushButton {{ background: {theme.entry}; border: 1px solid {theme.line}; border-radius: 6px;
     padding: 4px 10px; }}
 QPushButton:hover {{ border-color: {theme.accent}; }}
@@ -473,10 +477,10 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QStatusBar {{ background: transparent; color: {theme.muted}; }}
 QStatusBar QLabel {{ color: {theme.muted}; padding: 0 6px; }}
 QStatusBar::item {{ border: none; }}
-QStatusBar QLabel#Hint {{ color: {theme.text}; }}
-QPushButton#Problems {{ background: transparent; border: none; padding: 1px 8px;
+QStatusBar QLabel[kind="hint"] {{ color: {theme.text}; }}
+QPushButton[kind="problems"] {{ background: transparent; border: none; padding: 1px 8px;
     font-weight: 600; }}
-QPushButton#Problems:hover {{ background: {theme.soft}; }}
+QPushButton[kind="problems"]:hover {{ background: {theme.soft}; }}
 QMenuBar {{ background: transparent; }}
 QMenuBar::item {{ background: transparent; padding: 4px 9px; border-radius: 6px; }}
 QMenuBar::item:selected {{ background: {theme.soft}; }}
@@ -487,6 +491,6 @@ QMenu::item:disabled {{ color: {theme.muted}; }}
 QMenu::separator {{ height: 1px; background: {theme.line}; margin: 5px 8px; }}
 QToolTip {{ background: {theme.menu}; color: {theme.text}; border: 1px solid {theme.line};
     padding: 6px 8px; }}
-QFrame#MovePreview {{ background: {theme.menu}; border: 1px solid {theme.line};
+QFrame[kind="move_preview"] {{ background: {theme.menu}; border: 1px solid {theme.line};
     border-radius: 8px; }}
 """

@@ -70,7 +70,6 @@ class TitleBar(QWidget):
         self.studio = studio
         self.native = native
         self._watching = False
-        self.setObjectName("TitleBar")
         self.setFixedHeight(MAC_HEIGHT if native else HEIGHT)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(MAC_INSET if native else 14, 0, 12 if native else 6, 0)
@@ -81,6 +80,7 @@ class TitleBar(QWidget):
             tip=SWITCH_TIP,
             on=self._switch,
             current=studio.active.name,
+            name="switcher",
         )
         lay.addWidget(self.switcher)
         #: native on macOS (the global bar while this window is active), inline elsewhere
@@ -96,19 +96,30 @@ class TitleBar(QWidget):
         lay.addStretch(1)
         #: the window gives it its action (`setDefaultAction`)
         self.send = QToolButton()
-        self.send.setObjectName("Send")
+        kit.named(self.send, "send")
+        kit.mark(self.send, "send")
         self.send.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.send.setToolTip(SEND_TIP)
         self.send.setCursor(Qt.CursorShape.PointingHandCursor)
         lay.addWidget(self.send)
         self.buttons: list[QToolButton] = []
         if not native:
-            for icon, tip, callback in (
-                ("ph.minus", "Minimises the window", win.showMinimized),
-                ("ph.square", "Maximises the window, or gives it back its size", self._zoom),
-                ("ph.x", "Closes the studio; it asks first about unsaved edits", win.close),
+            for icon, key, tip, callback in (
+                ("ph.minus", "minimise", "Minimises the window", win.showMinimized),
+                (
+                    "ph.square",
+                    "maximise",
+                    "Maximises the window, or gives it back its size",
+                    self._zoom,
+                ),
+                (
+                    "ph.x",
+                    "close",
+                    "Closes the studio; it asks first about unsaved edits",
+                    win.close,
+                ),
             ):
-                button = kit.icon_button(icon, tip=tip, on=callback)
+                button = kit.icon_button(icon, tip=tip, on=callback, name=f"window.{key}")
                 lay.addWidget(button)
                 self.buttons.append(button)
 

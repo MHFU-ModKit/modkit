@@ -30,15 +30,12 @@ def test_empty(qtbot: Any, game: Extracted, atlas: Atlas, monkeypatch: pytest.Mo
         collision_panel = CollisionPanel(map_workspace, Studio([map_workspace]))
         qtbot.addWidget(collision_panel)
         collision_panel.sync()
-        assert (
-            collision_panel.gate.empty.title.text() == title
-            and kit.missing_tips(collision_panel) == []
-        )
+        assert collision_panel.gate.empty.title.text() == title and kit.audit(collision_panel) == []
 
 
 def test_shows(panel: CollisionPanel, workspace: MapWorkspace) -> None:
     assert workspace.viewport is not None and workspace.viewport.collision is not None
-    assert kit.missing_tips(panel) == []
+    assert kit.audit(panel) == []
     assert sorted(panel.chunk_checks) == [0, 1] and "4 triangles" in panel.chunk_checks[1].text()
     assert "grid of 5 x 5 cells" in panel.chunk_checks[1].toolTip()
     assert (

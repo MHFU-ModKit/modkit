@@ -56,7 +56,7 @@ def test_toolbar(window: Window) -> None:
             [
                 widget
                 for widget in window.tools.findChildren(QWidget)
-                if widget.objectName() == "Seg"
+                if widget.property("kind") == "seg"
             ]
         )
         == 2
