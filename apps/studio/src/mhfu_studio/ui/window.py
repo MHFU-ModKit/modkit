@@ -106,7 +106,10 @@ class DockTitle(QWidget):
 
 
 class Window(QMainWindow):
-    def __init__(self, studio: Studio, settings: QSettings | None = None) -> None:
+    def __init__(
+        self, studio: Studio, settings: QSettings | None = None, native: bool | None = None
+    ) -> None:
+        """`native`: macOS chrome or our own title bar; None is this platform's."""
         super().__init__()
         self.setObjectName("studio")
         self.studio = studio
@@ -121,8 +124,7 @@ class Window(QMainWindow):
         self._retitling.setSingleShot(True)
         self._retitling.setInterval(0)
         self._retitling.timeout.connect(self._retitle)
-        #: read here, so a test can draw the other platforms' chrome
-        self.native = native = chrome.MAC
+        self.native = native = chrome.MAC if native is None else native
         chrome.frame(self, native)
         self.setDockOptions(
             QMainWindow.DockOption.AnimatedDocks

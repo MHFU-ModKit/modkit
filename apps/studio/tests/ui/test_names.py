@@ -112,14 +112,13 @@ def paths(window: Window) -> list[str]:
     out = {kit.path_of(widget) for top in top_levels(window) for widget in kit.controls(top)}
     for menu, action in menu_actions(window):
         out.add(f"{kit.path_of(menu)}/{action.objectName()}")
-    folded = {re.sub(r"\.[a-z0-9_]+$", ".*", path) for path in out}
-    return sorted(path for path in folded if not path.endswith("/window.*"))  # not on macOS
+    return sorted({re.sub(r"\.[a-z0-9_]+$", ".*", path) for path in out})
 
 
 def build(make_window: Make, game: Extracted, atlas: Atlas, loaded: MonsterWorkspace) -> Window:
     maps = MapWorkspace(game, atlas)
     maps.load_stage(139, row=0)
-    return make_window(maps, loaded)
+    return make_window(maps, loaded, native=False)
 
 
 def test_every_control_is_named(
@@ -138,7 +137,7 @@ def test_every_control_is_named(
 
 
 def test_an_empty_window_is_named_too(make_window: Make) -> None:
-    window = make_window(MapWorkspace(), MonsterWorkspace())
+    window = make_window(MapWorkspace(), MonsterWorkspace(), native=False)
     show_everything(window)
     assert [str(gap) for top in top_levels(window) for gap in kit.audit(top)] == []
 
