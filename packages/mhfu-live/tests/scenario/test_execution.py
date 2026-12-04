@@ -121,6 +121,18 @@ def test_a_standing_beat_is_g3_only_after_two_seconds(execution, monkeypatch, st
     assert trip.guard == "G3" and "lua_host" in trip.reason and "lua_exec" not in trip.reason
 
 
+def test_samples_that_catch_up_are_judged_by_measured_time(execution, monkeypatch, status):
+    readings = iter([status(ALL), status(ALL), status(ALL)])
+    monkeypatch.setattr(framework_status, "read", lambda mem, address: next(readings))
+    execution.status_at = 0x1000
+    execution.sample(20.0, 23.6)  # a goto that overran: the next samples come at once
+    execution.sample(22.5, 23.7)
+    assert execution.trips == []
+    execution.sample(26.0, 26.1)
+    assert [trip.guard for trip in execution.trips] == ["G3"]
+    assert "in 2.5 s" in execution.trips[0].reason
+
+
 def test_moving_beats_and_a_quiet_lua_exec_are_fine(execution, monkeypatch, status):
     moving = {name: 1 for name in addresses.FW_THREAD.names}
     later = {name: 9 for name in addresses.FW_THREAD.names if name != "lua_exec"} | {"lua_exec": 1}
