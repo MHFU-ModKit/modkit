@@ -99,7 +99,8 @@ class ClipsPanel(kit.Panel):
         self.notes = kit.label(role="muted")
         self.health = kit.Alert()
         self.suspect = kit.Items(
-            tip="Names that stopped meaning what they say in this build; hover one for why"
+            tip="Names that stopped meaning what they say in this build; hover one for why",
+            name="suspect",
         )
         self.suspect.setMaximumHeight(110)
         for widget in (self.filler, self.dropped, self.notes, self.health, self.suspect):
@@ -109,6 +110,7 @@ class ClipsPanel(kit.Panel):
             tip="Shows only the clips whose id, stream, anim #, name, kind or label contains this"
             " text ('stream 2', 'unnamed')",
             placeholder="Filter: id, stream 2, anim #, name, kind, label",
+            name="filter_clips",
         )
         self.filter.textChanged.connect(self._filter)
         lay.addWidget(self.filter)
@@ -121,6 +123,7 @@ class ClipsPanel(kit.Panel):
                 "order clips", lambda: setattr(self.workspace, "clip_order", value)
             )(),
             current=workspace.clip_order,
+            name="clip_order",
         )
         self.order_note = kit.label(role="muted")
         lay.addWidget(kit.row(self.order, stretch=True))
@@ -134,6 +137,7 @@ class ClipsPanel(kit.Panel):
             " angle between the clip on screen's last pose and this clip's first; Used in names"
             " the moves that play it.",
             swatch_column=1,
+            name="clips_table",
         )
         self.table.picked.connect(self._clicked)
         self.table.currentCellChanged.connect(self._stepped)
@@ -153,11 +157,13 @@ class ClipsPanel(kit.Panel):
             tip="The clip's key in the manifest (letters, digits, - and _). Moves name their clip"
             " by it; renaming follows them. Naming moves no clip. Return goes on to Shows.",
             placeholder="clip_07",
+            name="clip_name",
         )
         self.label = kit.text_field(
             tip="What the clip shows, in your words: 'tail sweep', 'roar'. Return applies and"
             " plays the next clip.",
             placeholder="tail sweep",
+            name="clip_label",
         )
         self.name.returnPressed.connect(self.label.setFocus)
         self.label.returnPressed.connect(self._apply_next)
@@ -168,12 +174,14 @@ class ClipsPanel(kit.Panel):
             " pinned there swaps into this one's anim, any other takes the anim this frees.",
             low=0,
             high=0,
+            name="anim",
         )
         self.place = kit.button(
             "Place",
             tip="Moves the clip to the anim beside; the port is built again. Undo takes it back.",
             on=self._place,
             icon="ph.swap",
+            name="move_clip",
         )
         form.row("Anim", kit.row(self.anim, self.place, stretch=True))
         self.turn = kit.number(
@@ -186,18 +194,21 @@ class ClipsPanel(kit.Panel):
             on=lambda value: self.studio.act(
                 "clip turn", lambda: self.workspace.set_clip_turn(value)
             )(),
+            name="turn_degrees",
         )
         self.own_turn = kit.button(
             "Its own",
             tip="Drops the turn set here: the clip turns as its own body does",
             on=self.studio.act("clip turn", lambda: self.workspace.set_clip_turn(None)),
             icon="ph.arrow-counter-clockwise",
+            name="own_turn",
         )
         self.gizmo = kit.check(
             "Ring",
             tip="Shows the turn gizmo on the floor of the view (T)",
             on=lambda checked: self.studio.act("turn gizmo", lambda: self._gizmo(checked))(),
             checked=True,
+            name="gizmo",
         )
         self.turn_label = form.row("Turn", kit.row(self.turn, self.own_turn, self.gizmo))
         self.editor.body.addWidget(form)
@@ -206,6 +217,7 @@ class ClipsPanel(kit.Panel):
             tip="Writes the name and label into the manifest, keyed to this build",
             on=self._apply,
             icon="ph.check",
+            name="apply",
         )
         self.in_game = kit.button(
             "Play in game",
@@ -213,12 +225,14 @@ class ClipsPanel(kit.Panel):
             " framework's cli_bridge.lua (MHFU_LANE's PPSSPP, else the one running)",
             on=self.studio.act("play in game", self.workspace.play_in_game),
             icon="ph.play",
+            name="in_game",
         )
         self.release = kit.button(
             "Release",
             tip="Lets the big monster's own brain pick its moves again",
             on=self.studio.act("release", self.workspace.release_in_game),
             icon="ph.square",
+            name="release",
         )
         self.new_move = kit.button(
             "New move",
@@ -226,6 +240,7 @@ class ClipsPanel(kit.Panel):
             " follows it",
             on=self.studio.act("new move", self._new_move),
             icon="ph.plus",
+            name="new_move",
         )
         self.editor.body.addWidget(
             kit.row(self.apply, self.in_game, self.release, self.new_move, stretch=True)
@@ -234,7 +249,7 @@ class ClipsPanel(kit.Panel):
         self.editor.body.addWidget(self.edit_hint)
         lay.addWidget(self.editor)
 
-        self.more = kit.More(tip="Which build the names are keyed to")
+        self.more = kit.More(tip="Which build the names are keyed to", name="more")
         self.build = kit.label(role="mono", selectable=True)
         self.build.setToolTip(BUILD_TIP)
         self.more.body.addWidget(self.build)

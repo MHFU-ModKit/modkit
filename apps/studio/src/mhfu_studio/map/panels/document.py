@@ -59,6 +59,7 @@ class DocumentPanel(MapPanel):
             tip="The map mod's name, saved in map.toml. A new document takes its folder's"
             " name until you change it here.",
             on=self._rename,
+            name="map_name",
         )
         self.dirty = kit.label("unsaved", role="chip", wrap=False)
         self.dirty.setToolTip("The document has edits that are not saved yet (File > Save)")
@@ -71,6 +72,7 @@ class DocumentPanel(MapPanel):
             tip="The areas the document changes and how many edits each holds. Click one to"
             " load it.",
             empty="No area yet: edit one and it joins.",
+            name="stages",
         )
         self.stages.picked.connect(self._load)
         new = kit.button(
@@ -79,15 +81,17 @@ class DocumentPanel(MapPanel):
             " The old document's other areas are left behind, so save it first.",
             on=self._new,
             icon="ph.file-plus",
+            name="new_document",
         )
 
-        more = kit.More(tip="Export: the bytes a release of this map mod ships")
+        more = kit.More(tip="Export: the bytes a release of this map mod ships", name="more")
         export = kit.button(
             "Export…",
             tip="Writes, into a folder you pick, the changed bytes of every area and an"
             " export.json describing them. A model that would not fit is left out.",
             on=self._export,
             icon="ph.export",
+            name="export",
         )
         more.body.addWidget(kit.row(export, stretch=True))
         self.note = kit.label(role="muted", selectable=True)

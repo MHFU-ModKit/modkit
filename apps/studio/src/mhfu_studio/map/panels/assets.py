@@ -78,6 +78,7 @@ class AssetsPanel(MapPanel):
             [],
             tip="The area to copy from: any area of the loaded one's map, itself too",
             on=lambda value: self._pick("src", int(value)),
+            name="section",
         )
         head = kit.Form()
         head.row("From", self.section)
@@ -90,12 +91,14 @@ class AssetsPanel(MapPanel):
             tip="The group to take an object from: a group draws all its triangles with one"
             " texture",
             on=lambda value: self._pick("gid", value),
+            name="source_group",
         )
         self.object = kit.choice(
             [],
             tip="An object of that group: one connected piece of mesh, largest first, with its"
             " triangles and size",
             on=lambda value: self._pick("obj", value),
+            name="object",
         )
         form = kit.Form()
         form.row("Group", self.group)
@@ -115,6 +118,7 @@ class AssetsPanel(MapPanel):
             " rotation. The copy is saved as an OBJ file in the document's assets/ folder.",
             on=studio.act("copy object", self.copy),
             role="primary",
+            name="copy_button",
         )
         parts: tuple[QWidget, ...] = (form, self.need, self.mismatch, self.where, self.unsaved)
         for widget in (*parts, self.copy_button):
@@ -127,6 +131,7 @@ class AssetsPanel(MapPanel):
             [],
             tip="A slot of that area's textures: one numbered picture, with its size",
             on=lambda value: self._pick("slot", value),
+            name="slot_box",
         )
         self.thumb = QLabel()
         self.thumb.setToolTip("The picture in that slot")
@@ -136,18 +141,22 @@ class AssetsPanel(MapPanel):
             tip="Replaces a slot of this area with that picture: everything here wearing the"
             " slot wears the new one. Send to game shows it in the running game.",
             on=studio.act("copy texture", self.copy_texture),
+            name="copy_tex",
         )
         slots = kit.Form()
         slots.row("Slot", self.slot_box)
         for widget in (slots, self.thumb, self.goes, self.copy_tex):
             tex.body.addWidget(widget)
 
-        more = kit.More(tip="The group here that draws a copied object, and what the area holds")
+        more = kit.More(
+            tip="The group here that draws a copied object, and what the area holds", name="more"
+        )
         self.target = kit.choice(
             [],
             tip="The group here that draws the copy, in its free drawing slots or those of its"
             " objects you select. Picking something in the view picks its group.",
             on=lambda value: self._pick("into", value),
+            name="target",
         )
         into = kit.Form()
         into.row("Into group", self.target)

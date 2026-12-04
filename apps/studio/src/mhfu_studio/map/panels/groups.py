@@ -47,11 +47,13 @@ class GroupsPanel(MapPanel):
             " playable area",
             on=studio.act("list backdrop", self._toggle_backdrop),
             checked=True,
+            name="backdrop",
         )
         self.table = kit.Table(
             COLUMNS,
             tip="Every group: click one to select it in the view, click it again to let go,"
             " double-click to point the camera at it.",
+            name="groups_table",
         )
         self.table.setMinimumHeight(220)
         head = self.table.horizontalHeader()  # the name gives way, the numbers stay whole
@@ -64,6 +66,7 @@ class GroupsPanel(MapPanel):
             tip="Points the camera at the picked group",
             on=studio.act("frame group", self._frame),
             icon="ph.frame-corners",
+            name="frame_group",
         )
         self.hide_button = kit.button(
             "Hide",
@@ -71,12 +74,14 @@ class GroupsPanel(MapPanel):
             " it; the map itself does not change",
             on=studio.act("hide group", self._hide),
             icon="ph.eye-slash",
+            name="hide_button",
         )
         self.show_all = kit.button(
             "Show all",
             tip="Shows every group you hid",
             on=studio.act("show all groups", self._show_all),
             icon="ph.eye",
+            name="show_all",
         )
         self.hint = kit.label(role="muted")
         lay.addWidget(self.table)
@@ -89,12 +94,12 @@ class GroupsPanel(MapPanel):
         )
         form = kit.Form()
         self.slot = kit.choice(
-            [],
-            tip="The texture slot the group draws with",
-            on=lambda _: None,
+            [], tip="The texture slot the group draws with", on=lambda _: None, name="slot"
         )
         self.rgba = [
-            kit.integer(tip=f"The colour's {name}, 0 to 255", low=0, high=255)
+            kit.integer(
+                tip=f"The colour's {name}, 0 to 255", low=0, high=255, name=f"channel.{name}"
+            )
             for name in ("red", "green", "blue", "alpha")
         ]
         form.row("Texture", self.slot)
@@ -105,6 +110,7 @@ class GroupsPanel(MapPanel):
             tip="Writes the texture slot and colour into the group's material as one edit",
             on=studio.act("material", self._apply),
             role="primary",
+            name="apply",
         )
         self.unresolved = kit.label(
             "This group's material cannot be found in the model, so it cannot be edited.",
@@ -114,7 +120,9 @@ class GroupsPanel(MapPanel):
             self.material.body.addWidget(part)
         lay.addWidget(self.material)
 
-        more = kit.More(tip="The area's totals, the backdrop's groups and the picked one's place")
+        more = kit.More(
+            tip="The area's totals, the backdrop's groups and the picked one's place", name="more"
+        )
         self.details = kit.label(role="muted", selectable=True)
         for widget in (self.summary, self.backdrop, self.details):
             more.body.addWidget(widget)

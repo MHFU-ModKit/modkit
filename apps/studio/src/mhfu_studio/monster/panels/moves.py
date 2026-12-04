@@ -70,6 +70,7 @@ class MovesPanel(kit.Panel):
             tip="Your moves: on one of the base monster's actions, or your own, which the move"
             " player plays whole. The moves that follow one another are grouped under the first."
             " Click one to watch it.",
+            name="moves_table",
         )
         self.table.picked.connect(
             lambda name: (
@@ -82,12 +83,14 @@ class MovesPanel(kit.Panel):
             on=act("new move", workspace.new_move),
             role="primary",
             icon="ph.plus",
+            name="new_move",
         )
         self.delete = kit.button(
             "Delete",
             tip="Deletes the picked move; refused while another move, a block or an effect uses it",
             on=act("delete move", workspace.delete_move),
             icon="ph.trash",
+            name="delete_move",
         )
 
         self.editor = kit.Section("This move", tip="The picked own move: what the game plays")
@@ -99,6 +102,7 @@ class MovesPanel(kit.Panel):
             tip="Puts the move's clip back on screen, turning as the move steers",
             on=act("play move", lambda: workspace.select_move(workspace.move or "")),
             icon="ph.play",
+            name="play_clip",
         )
         self.in_game = kit.button(
             "Play in game",
@@ -108,19 +112,22 @@ class MovesPanel(kit.Panel):
                 "play move in game", lambda: workspace.play_move_in_game(self.force.isChecked())
             ),
             icon="ph.game-controller",
+            name="in_game",
         )
-        self.force = kit.check("Force", tip=KINDS["force"].tip, on=lambda _: None)
+        self.force = kit.check("Force", tip=KINDS["force"].tip, on=lambda _: None, name="force")
         self.game_hint = kit.label(role="muted")
         self.pair_note = kit.label(role="muted")
         form = kit.Form()
         self.name = kit.text_field(
             tip="The move's name: a mod or a block plays it by this name; renaming follows them",
             placeholder="move name",
+            name="move_name",
         )
         self.name.editingFinished.connect(self._rename)
         form.row("Name", self.name)
         self.length = special(
             kit.integer(
+                name="length",
                 tip="AI frames from the clip's start to the move's end; the lowest is until the"
                 " clip ends",
                 low=0,
@@ -138,18 +145,21 @@ class MovesPanel(kit.Panel):
             on=lambda checked: act(
                 "carrier", lambda: self._carrier(None if checked else self._a_hub())
             )(),
+            name="hub",
         )
         self.main = kit.integer(
             tip="The carrier's main state: the base monster's action the move rides",
             low=0,
             high=7,
             on=lambda _: act("carrier", lambda: self._carrier(self._typed()))(),
+            name="main",
         )
         self.sub = kit.integer(
             tip="The carrier's sub state",
             low=0,
             high=255,
             on=lambda _: act("carrier", lambda: self._carrier(self._typed()))(),
+            name="sub_state",
         )
         form.row("Carrier", kit.row(self.hub, self.main, self.sub, stretch=True))
         self.host_attacks = kit.check(
@@ -159,12 +169,14 @@ class MovesPanel(kit.Panel):
             on=lambda checked: act(
                 "host attacks", lambda: workspace.set_move(host_attacks=checked)
             )(),
+            name="host_attacks",
         )
         form.row("Base attacks", self.host_attacks)
         self.after = kit.choice(
             [],
             tip="The move played when this one ends; none: the base monster's brain picks",
             on=lambda name: act("after", lambda: workspace.set_move(after=name or None))(),
+            name="after",
         )
         form.row("Then", self.after)
 
@@ -174,10 +186,12 @@ class MovesPanel(kit.Panel):
             tip="How the move turns the monster",
             tips={turn: TURN_WORDS[turn][1] for turn in SHOWN},
             on=lambda turn: act("turn", lambda: workspace.set_steer(turn=turn))(),
+            name="turn_mode",
         )
         steer.row("Turn", self.turn)
         self.rate = special(
             kit.integer(
+                name="turn_rate",
                 tip="Most YAW units a frame it turns (65536 a full turn); the lowest is the base"
                 " monster's charge's",
                 low=0,
@@ -194,6 +208,7 @@ class MovesPanel(kit.Panel):
             high=359,
             suffix="°",
             on=lambda value: act("angle", lambda: workspace.set_steer(angle=value))(),
+            name="angle",
         )
         self.angle_label = steer.row("Angle", self.angle)
         self.frames = kit.integer(
@@ -201,12 +216,14 @@ class MovesPanel(kit.Panel):
             low=1,
             high=0x7FFF,
             on=lambda value: act("frames", lambda: workspace.set_steer(frames=value))(),
+            name="frames",
         )
         self.frames_label = steer.row("Over", self.frames)
         self.walls = kit.check(
             "A wall ahead ends it",
             tip="Ends the move when the monster runs into a wall in the way it travels",
             on=lambda checked: act("walls", lambda: workspace.set_steer(walls=checked))(),
+            name="walls",
         )
         steer.row("Walls", self.walls)
         self.dir = kit.number(
@@ -215,6 +232,7 @@ class MovesPanel(kit.Panel):
             high=180,
             suffix="°",
             on=lambda value: act("travel", lambda: workspace.set_steer(dir=value))(),
+            name="dir",
         )
         steer.row("Travels", self.dir)
 
@@ -222,6 +240,7 @@ class MovesPanel(kit.Panel):
             tip="The move's attacks: each spawns when the clip reaches its first frame and ends"
             " at its last. Click one to pick it on the Timeline.",
             empty="No attacks yet: drag on the Timeline's attack lanes to add one",
+            name="attacks",
         )
         self.attacks.setMaximumHeight(110)
         self.attacks.picked.connect(
@@ -268,6 +287,7 @@ class MovesPanel(kit.Panel):
             tip="Opens the Behaviour tab: the events, states and conditions that play your moves",
             on=act("open behaviour", lambda: workspace.focus("Behaviour")),
             icon="ph.tree-structure",
+            name="behaviour",
         )
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -312,6 +332,7 @@ class MovesPanel(kit.Panel):
             " in a new own move that follows this one",
             on=lambda: self._open("add"),
             icon="ph.plus",
+            name="add_step",
         )
         self.change_clip = kit.button(
             "Change clip",
@@ -319,6 +340,7 @@ class MovesPanel(kit.Panel):
             " click in this step",
             on=lambda: self._open("change"),
             icon="ph.swap",
+            name="change_clip",
         )
         self.remove_step = kit.button(
             "Remove step",
@@ -326,24 +348,28 @@ class MovesPanel(kit.Panel):
             " a block or an effect names it.",
             on=act("remove step", workspace.remove_step),
             icon="ph.trash",
+            name="remove_step",
         )
         self.earlier = kit.button(
             "Earlier",
             tip="Swaps this step with the one before it",
             on=act("earlier", lambda: workspace.move_step(-1)),
             icon="ph.arrow-left",
+            name="earlier",
         )
         self.later = kit.button(
             "Later",
             tip="Swaps this step with the one after it",
             on=act("later", lambda: workspace.move_step(1)),
             icon="ph.arrow-right",
+            name="later",
         )
         self.split = kit.button(
             "Split here",
             tip="Ends the sequence before this step, which starts one of its own",
             on=act("split sequence", workspace.split_step),
             icon="ph.link-break",
+            name="split",
         )
         self.play_seq = kit.button(
             "Play sequence",
@@ -351,6 +377,7 @@ class MovesPanel(kit.Panel):
             " speed, each turning as its move steers",
             on=act("play sequence", workspace.play_sequence),
             icon="ph.play",
+            name="play_seq",
         )
         self.picker = ClipPicker(workspace, self.studio)
         self.picker.picked.connect(self._picked)

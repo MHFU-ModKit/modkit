@@ -321,6 +321,7 @@ class GraphView(QGraphicsView):
     def __init__(self, panel: HandOffs) -> None:
         super().__init__()
         self.panel = panel
+        kit.named(self, "canvas")
         self.setScene(QGraphicsScene(self))
         self.setToolTip(CANVAS_TIP)
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
@@ -562,14 +563,19 @@ class HandOffs(QWidget):
             tip="Which actions the graph starts from",
             tips=SCOPE_TIPS,
             on=lambda scope: act("graph scope", lambda: workspace.graph.set_scope(scope))(),
+            name="scope",
         )
         self.fit = kit.icon_button(
-            "ph.arrows-in", tip="Fits the whole graph in view", on=lambda: self.canvas.fit()
+            "ph.arrows-in",
+            tip="Fits the whole graph in view",
+            on=lambda: self.canvas.fit(),
+            name="fit_graph",
         )
         self.relayout = kit.icon_button(
             "ph.arrows-clockwise",
             tip="Puts every node back where the layout places it, undoing your drags",
             on=act("re-layout", lambda: workspace.graph.relayout()),
+            name="relayout",
         )
         self.walk = kit.label(role="muted")
         self.walk.setToolTip(WALK_TIP)

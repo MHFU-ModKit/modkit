@@ -153,6 +153,12 @@ def tip_of(row: brain_graph.OutlineRow) -> str:
     return "\n".join(lines)
 
 
+FIND_TIP = (
+    "Finds a line holding the text, or the line at an address (0x...). Return goes to the next"
+    " match, Shift+Return to the one before."
+)
+
+
 class _Find(QLineEdit):
     """The find field: Return steps to the next match, Shift+Return to the one before."""
 
@@ -474,16 +480,18 @@ class BrainPanel(kit.Panel):
             " With a monster's brain file open, one whose script another overlay holds opens"
             " that monster and its brain file",
             on=self._pick_species,
+            name="species",
         )
         self.species.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.variant = kit.choice(
             [],
             tip="Which version of the script to read: each runs on the map types it names",
             on=self._pick_variant,
+            name="variant",
         )
-        self.query = _Find(
-            "Finds a line holding the text, or the line at an address (0x...). Return goes to the"
-            " next match, Shift+Return to the one before."
+        self.query = kit.named(
+            _Find(FIND_TIP),
+            "find",
         )
         self.query.textChanged.connect(self._rematch)
         self.query.step.connect(self._find)
@@ -492,17 +500,20 @@ class BrainPanel(kit.Panel):
             "ph.arrow-left",
             tip="Back to the line you came from (Alt+Left)",
             on=lambda: self._step(True),
+            name="back",
         )
         self.forward = kit.icon_button(
             "ph.arrow-right",
             tip="Forward again, after going back (Alt+Right)",
             on=lambda: self._step(False),
+            name="forward",
         )
         self.copy = kit.button(
             "Copy",
             tip="Copies the lines selected; with one selected, the whole routine it is in",
             on=self._copy,
             icon="ph.copy",
+            name="copy",
         )
         self.following = kit.check(
             "Follow the game",
@@ -511,6 +522,7 @@ class BrainPanel(kit.Panel):
             " once a second while this tab is open; going anywhere yourself ends it",
             on=lambda checked: studio.act("follow the game", lambda: self._following(checked))(),
             checked=workspace.follow.enabled,
+            name="following",
         )
         self.live = kit.Elided("", None, role="muted")
         self.live.setVisible(False)
@@ -527,15 +539,15 @@ class BrainPanel(kit.Panel):
         )
 
         self.counting = kit.button(
-            f"Count {brain_game.SECONDS:g} s", tip=COUNT_TIP, on=self._start_count
+            f"Count {brain_game.SECONDS:g} s", tip=COUNT_TIP, on=self._start_count, name="counting"
         )
-        self.send = kit.button("Send brain", tip=SEND_TIP, on=self._send)
-        self.push = kit.button("Push brain", tip=PUSH_TIP, on=self._push)
+        self.send = kit.button("Send brain", tip=SEND_TIP, on=self._send, name="send")
+        self.push = kit.button("Push brain", tip=PUSH_TIP, on=self._push, name="push")
         self.status = kit.Elided("", None, role="muted")
         self.tools = kit.row(self.counting, self.send, self.push, self.status, grow=self.status)
 
         self.model = BrainModel()
-        self.tree = Code(workspace, studio, self.model)
+        self.tree = kit.named(Code(workspace, studio, self.model), "code")
         self.tree.setToolTip(
             "The AI script as code. Double-click or Return on an underlined call, goto or walk"
             " to follow it. Routines start folded. With a brain file open, the context menu"
@@ -550,16 +562,16 @@ class BrainPanel(kit.Panel):
         selection = self.tree.selectionModel()
         selection.currentChanged.connect(lambda *_: self._moved())
 
-        self.lists = Lists()
+        self.lists = kit.named(Lists(), "lists")
         self.lists.jumped.connect(self.goto)
-        self.outline = Routines()
+        self.outline = kit.named(Routines(), "routines")
         self.outline.picked.connect(lambda routine: self._show_node(None, routine, own=False))
         self.outline.reached.connect(self._reached)
         self.outline.renamed.connect(lambda routine: self._rename(brain_names.ROUTINE, routine))
         self.left = QStackedWidget()
         self.left.addWidget(self.lists)
         self.left.addWidget(self.outline)
-        self.names = brain_names.Names()
+        self.names = kit.named(brain_names.Names(), "names")
         self.names.named.connect(self._rename)
         self.side = QSplitter(Qt.Orientation.Vertical)
         self.side.setChildrenCollapsible(False)
@@ -596,8 +608,9 @@ class BrainPanel(kit.Panel):
             "Show addresses",
             tip="A column with the address in the game's memory that each line stands for",
             on=self._addresses,
+            name="addresses",
         )
-        self.more = kit.More(tip="Controls you will rarely need")
+        self.more = kit.More(tip="Controls you will rarely need", name="more")
         self.more.body.addWidget(self.addresses)
         self._gutter()
 

@@ -45,8 +45,11 @@ INTRO = {
 class Tile(QPushButton):
     """An entry: its label, and after it small its detail."""
 
-    def __init__(self, label: str, detail: str, *, tip: str, on: Callable[[], object]) -> None:
+    def __init__(
+        self, label: str, detail: str, *, name: str, tip: str, on: Callable[[], object]
+    ) -> None:
         super().__init__()
+        kit.named(self, name).setAccessibleName(f"{label} {detail}".strip())
         kit.mark(self, "tile")
         self.setToolTip(tip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -135,6 +138,7 @@ class StartPage(QScrollArea):
                     tip="Leaves the start page for the document you had open",
                     on=self.studio.act("back", lambda: self.studio.show_start(False)),
                     icon="ph.arrow-left",
+                    name="back",
                 )
             )
         lay.addWidget(kit.row(*top, stretch=True, spacing=16))
@@ -192,6 +196,7 @@ class StartPage(QScrollArea):
                 "Choose…",
                 tip=f"Pick it in a folder dialog; the studio remembers it. {place.what}.",
                 on=lambda place=place: self._pick(place),
+                name=f"choose.{place.key}",
             )
             self.choose[place.key] = place_button
             grid.addWidget(mark, 2 * index, 0, Qt.AlignmentFlag.AlignTop)
@@ -225,7 +230,7 @@ class StartPage(QScrollArea):
                     sec.body.addWidget(kit.label(group, role="muted", wrap=False))
                 grid = self._grid()
                 sec.body.addLayout(grid)
-            tile = self._tile(choice)
+            tile = self._tile(choice, "tile")
             tile.setEnabled(not missing)
             grid.addWidget(tile, count // COLUMNS, count % COLUMNS)
             count += 1
@@ -233,7 +238,13 @@ class StartPage(QScrollArea):
             sec.body.addWidget(kit.label(shelf.note, role="muted"))
         if shelf.browse is not None:
             text, tip = shelf.browse
-            browse_button = kit.button(text, tip=tip, on=self._browse, icon="ph.folder-open")
+            browse_button = kit.button(
+                text,
+                tip=tip,
+                on=self._browse,
+                icon="ph.folder-open",
+                name=f"browse.{kit.slug(shelf.title)}",
+            )
             sec.body.addWidget(kit.row(browse_button, stretch=True))
         return sec
 
@@ -247,7 +258,7 @@ class StartPage(QScrollArea):
                 path=path,
                 detail=plain(str(path.parent.parent)),
             )
-            grid.addWidget(self._tile(choice), index // COLUMNS, index % COLUMNS)
+            grid.addWidget(self._tile(choice, "recent"), index // COLUMNS, index % COLUMNS)
         sec.body.addLayout(grid)
         return sec
 
@@ -259,8 +270,17 @@ class StartPage(QScrollArea):
             grid.setColumnStretch(col, 1)
         return grid
 
-    def _tile(self, choice: Choice) -> Tile:
-        tile = Tile(choice.label, choice.detail, tip=choice.tip, on=lambda: self._choose(choice))
+    def _tile(self, choice: Choice, role: str) -> Tile:
+        """A tile named `role.key`, the key from the choice's id or its file's name."""
+        key = kit.slug(choice.key or (choice.path.stem if choice.path else choice.label))
+        taken = {tile.objectName() for tile in self.tiles}
+        name, suffix = f"{role}.{key}", 1
+        while name in taken:
+            suffix += 1
+            name = f"{role}.{key}_{suffix}"
+        tile = Tile(
+            choice.label, choice.detail, name=name, tip=choice.tip, on=lambda: self._choose(choice)
+        )
         self.tiles.append(tile)
         return tile
 

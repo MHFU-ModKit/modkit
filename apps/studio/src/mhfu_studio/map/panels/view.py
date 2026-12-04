@@ -67,6 +67,7 @@ class ViewPanel(MapPanel):
             tip="What colours the surfaces: as the game draws them, the lighting or the textures"
             " alone, a colour per group, or one flat colour",
             on=lambda mode: self._set(mesh, "mode", int(mode)),
+            name="mode",
         )
         form = kit.Form()
         form.row("Colours", self.mode)
@@ -115,6 +116,7 @@ class ViewPanel(MapPanel):
                             name.capitalize(),
                             tip=VIEW_TIPS.get(name, f"The {name} view"),
                             on=self._look(name),
+                            name=f"look.{name}",
                         )
                         for name in part
                     ),
@@ -127,12 +129,14 @@ class ViewPanel(MapPanel):
                     "Frame area",
                     tip="Fits the whole area into the view (F in the view)",
                     on=self._camera("frame area", lambda viewport: viewport.frame_all()),
+                    name="frame_area",
                 ),
                 kit.button(
                     "Hunter's eye",
                     tip="Stands the camera where the player arrives, at eye height (which way"
                     " it faces is a guess)",
                     on=self._camera("hunter's eye", lambda viewport: viewport.stand_at_entry()),
+                    name="hunters_eye",
                 ),
                 stretch=True,
             )
@@ -144,12 +148,15 @@ class ViewPanel(MapPanel):
             tip="Field of view in degrees: wider shows more, narrower looks like a telephoto",
             decimals=0,
             on=lambda value: self._set(lens, "fov", value),
+            name="fov",
         )
         fov = kit.Form()
         fov.row("Field of view", self.fov)
         camera.body.addWidget(fov)
 
-        more = kit.More(tip="Brightness, and the layers for checking the game's own data")
+        more = kit.More(
+            tip="Brightness, and the layers for checking the game's own data", name="more"
+        )
         self.gain = kit.Slider(
             0.5,
             2.5,
@@ -157,6 +164,7 @@ class ViewPanel(MapPanel):
             tip="Texture times vertex colour times this; 1.0 is a plain multiply. Not yet"
             " checked against the game.",
             on=lambda value: self._set(mesh, "gain", value),
+            name="gain",
         )
         gain = kit.Form()
         gain.row("Brightness", self.gain)
@@ -199,7 +207,9 @@ class ViewPanel(MapPanel):
 
     def _toggle(self, text: str, tip: str, owner: Owner, attr: str) -> QCheckBox:
         """A checkbox showing `owner().attr`."""
-        checkbox = kit.check(text, tip=tip, on=lambda value: self._set(owner, attr, value))
+        checkbox = kit.check(
+            text, tip=tip, on=lambda value: self._set(owner, attr, value), name=attr
+        )
         self._toggles.append((checkbox, owner, attr))
         return checkbox
 

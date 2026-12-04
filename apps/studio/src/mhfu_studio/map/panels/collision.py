@@ -34,6 +34,7 @@ CLASS_TIPS = {
     "wade": "Ground the hunter wades through, such as shallow water",
 }
 CHUNKS = (("auto", "By slope"), ("0", "Walls (chunk 0)"), ("1", "Floor (chunk 1)"))
+FLAG_FIELDS = ("surface", "material", "exclude")
 FLAG_TIPS = (
     "Surface: which row of the area's surface table applies (sinking, sliding and the like)",
     "Material: the footstep sound and effects; 9 or 10 on a steep triangle makes it climbable",
@@ -47,12 +48,14 @@ NEW_TIP = (
 
 
 def flags_of(fields: list[int]) -> dict[str, int]:
-    return {"surface": fields[0], "material": fields[1], "exclude": fields[2]}
+    return dict(zip(FLAG_FIELDS, fields, strict=True))
 
 
-def _flag_boxes() -> list[QSpinBox]:
+def _flag_boxes(group: str) -> list[QSpinBox]:
+    """The surface, material and exclude fields, named `group.field`."""
     return [
-        kit.integer(tip=tip, low=0, high=high) for tip, high in zip(FLAG_TIPS, FLAG_HI, strict=True)
+        kit.integer(tip=tip, low=0, high=high, name=f"{group}.{field}")
+        for field, tip, high in zip(FLAG_FIELDS, FLAG_TIPS, FLAG_HI, strict=True)
     ]
 
 
@@ -74,7 +77,10 @@ class CollisionPanel(MapPanel):
         )
         self.classes = {
             kind: kit.check(
-                CLASS_NAMES[kind], tip=CLASS_TIPS[kind], on=self._view(self._class_setter(kind))
+                CLASS_NAMES[kind],
+                name=f"show.{kind}",
+                tip=CLASS_TIPS[kind],
+                on=self._view(self._class_setter(kind)),
             )
             for kind in CLASSES
         }
@@ -84,6 +90,7 @@ class CollisionPanel(MapPanel):
             "X-ray",
             tip="Shows the collision through the scenery, so walls behind a hill show too",
             on=self._view(lambda viewport, checked: setattr(viewport, "collision_xray", checked)),
+            name="xray",
         )
         for box in (*self.classes.values(), self.xray):
             shown.body.addWidget(box)
@@ -93,11 +100,13 @@ class CollisionPanel(MapPanel):
             tip="Points the camera at every climbable wall of the area",
             on=studio.act("frame climbable", self._frame_climb),
             icon="ph.frame-corners",
+            name="frame_climb",
         )
         self.select_climb = kit.button(
             "Select them",
             tip="Selects every climbable triangle, to inspect or change them below",
             on=studio.act("select climbable", self._select_climb),
+            name="select_climb",
         )
         shown.body.addWidget(self.climb_text)
         shown.body.addWidget(kit.row(self.frame_climb, self.select_climb, stretch=True))
@@ -113,16 +122,19 @@ class CollisionPanel(MapPanel):
             "Climbable",
             tip="Makes the selected walls climbable like vines and ivy",
             on=studio.act("climbable", lambda: self.climb(True, 10)),
+            name="climb10",
         )
         self.climb9 = kit.button(
             "Rock wall",
             tip="Makes the selected walls climbable like a rock face",
             on=studio.act("rock wall", lambda: self.climb(True, 9)),
+            name="climb9",
         )
         self.unclimb = kit.button(
             "Not climbable",
             tip="Makes the selected triangles plain again",
             on=studio.act("not climbable", lambda: self.climb(False)),
+            name="unclimb",
         )
         self.delete = kit.button(
             "Delete",
@@ -130,6 +142,7 @@ class CollisionPanel(MapPanel):
             on=studio.act("delete collision", self._delete),
             role="danger",
             icon="ph.trash",
+            name="delete_triangles",
         )
         self.warn = kit.Alert()
         self.edit = QWidget()
@@ -149,21 +162,28 @@ class CollisionPanel(MapPanel):
             " through it",
             on=studio.act("box collider", self._box),
             icon="ph.bounding-box",
+            name="add_box",
         )
         self.inflate = kit.number(
-            tip="Grows the box by this much on every side, in map units", low=0.0, step=10.0
+            tip="Grows the box by this much on every side, in map units",
+            low=0.0,
+            step=10.0,
+            name="inflate",
         )
         self.from_faces = kit.button(
             "Faces to collision",
             tip="Every face selected in the view (pick Faces, 3) becomes a collision triangle."
             " To make a rock face climbable: select its faces, then Climbable.",
             on=studio.act("faces to collision", self._from_faces),
+            name="from_faces",
         )
         new.body.addWidget(kit.row(self.box, kit.label("grown by", role="muted"), self.inflate))
         new.body.addWidget(kit.row(self.from_faces, stretch=True))
         lay.addWidget(new)
 
-        more = kit.More(tip="How collision draws, the selection's exact values, new collision's")
+        more = kit.More(
+            tip="How collision draws, the selection's exact values, new collision's", name="more"
+        )
         draws = kit.Section("How it draws", tip="Changes nothing in the map")
         self.chunk_box = QWidget()
         self.chunk_lay = QVBoxLayout(self.chunk_box)
@@ -175,6 +195,7 @@ class CollisionPanel(MapPanel):
             0.28,
             tip="How solid the collision's faces look",
             on=self._view(lambda viewport, value: setattr(viewport.collision, "fill_alpha", value)),
+            name="fill",
         )
         self.edge = kit.Slider(
             0.0,
@@ -182,16 +203,19 @@ class CollisionPanel(MapPanel):
             0.55,
             tip="How solid the collision's edges look",
             on=self._view(lambda viewport, value: setattr(viewport.collision, "edge_alpha", value)),
+            name="edge",
         )
         self.fill_on = kit.check(
             "Faces",
             tip="Draws the collision triangles filled",
             on=self._view(lambda viewport, checked: setattr(viewport, "collision_fill", checked)),
+            name="fill_on",
         )
         self.edge_on = kit.check(
             "Edges",
             tip="Draws the collision triangles' edges",
             on=self._view(lambda viewport, checked: setattr(viewport, "collision_edges", checked)),
+            name="edge_on",
         )
         looks = kit.Form()
         looks.layout_.addRow(self.fill_on, self.fill)
@@ -206,7 +230,11 @@ class CollisionPanel(MapPanel):
         self.info = kit.label(role="muted", selectable=True)
         self.corners = kit.Form()
         self.verts = [
-            kit.Vec3(tip=f"Corner {index} of the triangle, in map units", step=10.0)
+            kit.Vec3(
+                tip=f"Corner {index} of the triangle, in map units",
+                step=10.0,
+                name=f"corner.{index}",
+            )
             for index in range(3)
         ]
         for index, corner_input in enumerate(self.verts):
@@ -215,6 +243,7 @@ class CollisionPanel(MapPanel):
             "Apply corners",
             tip="Moves the triangle's corners to these positions as one edit",
             on=studio.act("collision corners", self._apply_verts),
+            name="apply_verts",
         )
         self.flip = kit.button(
             "Flip",
@@ -222,17 +251,19 @@ class CollisionPanel(MapPanel):
             " from walls by which side faces up",
             on=studio.act("flip collision", self._flip),
             icon="ph.swap",
+            name="flip",
         )
         self.one = QWidget()
         one = QVBoxLayout(self.one)
         one.setContentsMargins(0, 0, 0, 0)
         one.addWidget(self.corners)
         one.addWidget(kit.row(self.apply_verts, self.flip, stretch=True))
-        self.flags = _flag_boxes()
+        self.flags = _flag_boxes("selection")
         self.apply_flags = kit.button(
             "Apply flags",
             tip="Gives every selected triangle these surface, material and exclude values",
             on=studio.act("collision flags", self._apply_flags),
+            name="apply_flags",
         )
         for widget in (self.info, self.one, _flag_form(self.flags), kit.row(self.apply_flags)):
             self.exact.body.addWidget(widget)
@@ -243,8 +274,9 @@ class CollisionPanel(MapPanel):
             tip="Where new triangles go: the floor chunk (what the hunter stands on), the wall"
             " chunk (what he walks into), or sorted by their slope",
             on=lambda _: None,
+            name="add_chunk",
         )
-        self.add_flags = _flag_boxes()
+        self.add_flags = _flag_boxes("new")
         chunk = kit.Form()
         chunk.row("Chunk", self.add_chunk)
         for widget in (chunk, _flag_form(self.add_flags)):
@@ -470,6 +502,7 @@ class CollisionPanel(MapPanel):
                 f" looks its triangles up in a grid of {chunk.grid[0]} x {chunk.grid[1]} cells,"
                 f" {chunk.cell[0]} units wide.",
                 on=self._chunk(chunk.index),
+                name=f"chunk.{chunk.index}",
             )
             self.chunk_checks[chunk.index] = box
             self.chunk_lay.addWidget(box)

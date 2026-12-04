@@ -58,6 +58,7 @@ class AddPanel(MapPanel):
             list(SHAPES.items()),
             tip="A simple shape to build, or a copy of what is selected in the view",
             on=self._set("shape", lambda kind: KINDS.index(kind)),
+            name="shape",
         )
         self.dims = kit.Vec3(
             add_form.size,
@@ -65,6 +66,7 @@ class AddPanel(MapPanel):
             step=50.0,
             decimals=0,
             on=self._set("size"),
+            name="dims",
         )
         self.divisions = kit.integer(
             tip="How many rows and columns of squares the plane is cut into; more bend better"
@@ -72,24 +74,35 @@ class AddPanel(MapPanel):
             low=1,
             high=8,
             on=self._set("divisions"),
+            name="divisions",
         )
         self.radius = kit.number(
-            tip="The shape's radius in map units", low=1.0, step=25.0, on=self._set("radius")
+            tip="The shape's radius in map units",
+            low=1.0,
+            step=25.0,
+            on=self._set("radius"),
+            name="radius",
         )
         self.tall = kit.number(
-            tip="The cylinder's height in map units", low=1.0, step=25.0, on=self._set("height")
+            tip="The cylinder's height in map units",
+            low=1.0,
+            step=25.0,
+            on=self._set("height"),
+            name="height",
         )
         self.rings = kit.integer(
             tip="Bands from pole to pole; more look rounder but cost more triangles",
             low=2,
             high=16,
             on=self._set("rings"),
+            name="rings",
         )
         self.segments = kit.integer(
             tip="Sides around the shape; more look rounder but cost more triangles",
             low=3,
             high=24,
             on=self._set("segments"),
+            name="segments",
         )
         self.copy_scale = kit.number(
             tip="Size of the copy against the original; 1 keeps it",
@@ -97,6 +110,7 @@ class AddPanel(MapPanel):
             step=0.1,
             decimals=2,
             on=self._set("copy_scale"),
+            name="copy_scale",
         )
         self.rotate = kit.Slider(
             -180.0,
@@ -105,6 +119,7 @@ class AddPanel(MapPanel):
             tip="Turns the shape about the vertical axis, in degrees",
             decimals=0,
             on=self._set("rotate"),
+            name="rotate",
         )
         self.what.row("Shape", self.shape)
         self.size_label = self.what.row("Size", self.dims)
@@ -127,12 +142,14 @@ class AddPanel(MapPanel):
             list(WHERE.items()),
             tip="Where the shape's bottom centre goes",
             on=self._set("at_mode", lambda place: PLACES.index(place)),
+            name="placement",
         )
         self.position = kit.Vec3(
             add_form.position,
             tip="The position to add at, in map units",
             decimals=0,
             on=self._set("position"),
+            name="add_position",
         )
         self.at_shown = kit.label(role="muted")
         self.where.row("Place at", self.place)
@@ -148,12 +165,14 @@ class AddPanel(MapPanel):
             tip="How the texture lies on the shape: projected flat from above, the old"
             " triangles' coordinates, or the shape's own",
             on=self._set("uv_mode", lambda mode: int(str(mode))),
+            name="uv_mode",
         )
         self.solid = kit.choice(
             [(str(index), label) for index, label in enumerate(SOLIDS)],
             tip="Invisible collision for the new shape, so the hunter bumps into it or stands"
             " on it: none, one box around it, or every triangle of it",
             on=self._set("solid", lambda solid: int(str(solid))),
+            name="solid",
         )
         form.row("Texture", self.uv_mode)
         form.row("Collision", self.solid)
@@ -162,6 +181,7 @@ class AddPanel(MapPanel):
             tip="Gives the shape the selection's average vertex colour (the baked lighting),"
             " so it is not lit brighter than its neighbours; else it is white",
             on=self._set("colour"),
+            name="colour",
         )
         self.add = kit.button(
             "Add",
@@ -170,12 +190,14 @@ class AddPanel(MapPanel):
             on=studio.act("add", self._add),
             role="primary",
             icon="ph.plus",
+            name="add",
         )
         self.remove = kit.button(
             "Remove the selection",
             tip="Clears the selected objects so their drawing slots are free for what you add",
             on=studio.act("remove", lambda: workspace.remove_selected(solid=False)),
             role="danger",
+            name="remove",
         )
         self.fits = kit.Alert(level="info")
         self.fits.setToolTip(ROOM_TIP)
@@ -187,18 +209,22 @@ class AddPanel(MapPanel):
         how.body.addWidget(self.message)
         lay.addWidget(how)
 
-        more = kit.More(tip="Which group draws the shape, and giving it the selection's room")
+        more = kit.More(
+            tip="Which group draws the shape, and giving it the selection's room", name="more"
+        )
         self.group = kit.choice(
             [],
             tip="The group that draws the shape: it takes that group's texture and colour, and"
             " its drawing slots. Picking something in the view picks its group.",
             on=self._set("group", lambda group: int(str(group))),
+            name="draw_group",
         )
         self.replace = kit.check(
             "Replace the selected objects",
             tip="Lets the shape take the drawing slots of the objects selected in its group;"
             " they stop drawing and the shape draws in their place",
             on=self._set("replace"),
+            name="replace",
         )
         into = kit.Form()
         into.row("Into group", self.group)

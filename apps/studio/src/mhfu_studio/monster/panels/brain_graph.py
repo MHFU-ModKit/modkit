@@ -167,6 +167,7 @@ class GraphPane(QWidget):
             tip="Frames the whole scope",
             on=lambda: self.view.fit(),
             icon="ph.arrows-out",
+            name="fit_scope",
         )
         bar = QWidget()
         head = QHBoxLayout(bar)
@@ -326,6 +327,7 @@ class GraphPane(QWidget):
                     continue
                 button = QToolButton()
                 button.setText(crumb.label)
+                kit.named(button, f"crumb.{index}")
                 button.setAutoRaise(True)
                 button.setToolTip(
                     f"Opens {crumb.label}" + (" and selects its block" if crumb.node else "")

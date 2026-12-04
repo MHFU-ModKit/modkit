@@ -85,13 +85,17 @@ class PartsPanel(VolumePanel):
             " your port takes the base monster's anyway.",
             on=self._adopt_grid,
             icon="ph.copy",
+            name="adopt_grid",
         )
+        self.adopt_grid.setParent(self)  # until `place` lays it out: every widget needs a parent
         self.adopt_vols = kit.button(
             "Copy the base monster's hurtboxes",
             tip="Copies the base monster's hurtboxes into yours. " + HOST_BONES,
             on=self._adopt_volumes,
             icon="ph.copy",
+            name="adopt_vols",
         )
+        self.adopt_vols.setParent(self)
         self.vols_top, self.grid_top = QVBoxLayout(), QVBoxLayout()
         start.body.addLayout(self.vols_top)
         start.body.addLayout(self.grid_top)
@@ -105,16 +109,21 @@ class PartsPanel(VolumePanel):
             ["Part", "Name", "Hurtboxes", "Damage row"],
             tip="The eight breakable parts and the hurtboxes that feed each. Click one to light"
             " only its hurtboxes in the view.",
+            name="parts",
         )
         self.parts.picked.connect(self._pick_part)
         self.part_name = kit.text_field(
             tip="A name for the picked part, written into the manifest's [parts]",
             placeholder="head",
+            name="part_name",
         )
         self.part_name.returnPressed.connect(self._name_part)
         self.part_name.textEdited.connect(lambda text: setattr(workspace, "part_name_buf", text))
         self.name_button = kit.button(
-            "Name", tip="Names the picked part in your manifest", on=self._name_part
+            "Name",
+            tip="Names the picked part in your manifest",
+            on=self._name_part,
+            name="name_button",
         )
         self.name_row = kit.row(self.part_name, self.name_button)
         self.sever = kit.integer(
@@ -123,6 +132,7 @@ class PartsPanel(VolumePanel):
             low=0,
             high=100,
             on=self._sever_below,
+            name="sever",
         )
         self.sever_form = kit.Form()
         self.sever_form.row("Severable below HP %", self.sever)
@@ -137,12 +147,14 @@ class PartsPanel(VolumePanel):
             tip="Switches to your port's hurtboxes, the ones you can change",
             on=lambda: self._act("parts", lambda: self._source(PORT)),
             role="primary",
+            name="to_port",
         )
         self.add = kit.button(
             "Add a sphere",
             tip="Adds one sphere on joint 1 to your hurtboxes, to move where you want it",
             on=self._add,
             icon="ph.plus",
+            name="add_hurtbox",
         )
         self.vols_head = kit.label(role="muted")
         self.over = kit.Alert(level="error")
@@ -152,12 +164,14 @@ class PartsPanel(VolumePanel):
             on=lambda enabled: self._act(
                 "only part", lambda: setattr(workspace, "only_selected_part", enabled)
             ),
+            name="only",
         )
         self.vols = kit.Table(
             ["#", "Joint", "Radius", "Part", "Damage row"],
             tip="Your hurtboxes, one per row; * marks one changed since the last save. Click"
             " one to change it and light it in the view.",
             swatch_column=3,
+            name="hurtboxes_table",
         )
         self.vols.picked.connect(self._pick_volume)
         self.pick_hint = kit.label(
@@ -169,12 +183,14 @@ class PartsPanel(VolumePanel):
             low=0,
             high=hitzone.PART_MASK,
             on=lambda value: self._stage(part=value),
+            name="part_box",
         )
         self.row_box = kit.integer(
             tip="Which damage row's percentages this hurtbox takes (0 to 6). Not the part.",
             low=0,
             high=hitzone.MAX_ROW,
             on=lambda value: self._stage(hitzone_row=value),
+            name="row_box",
         )
         self.form = VolumeForm(
             self._stage,
@@ -183,16 +199,26 @@ class PartsPanel(VolumePanel):
             extra=[("Part", self.part_box), ("Damage row", self.row_box)],
         )
         self.copy = kit.button(
-            "Duplicate", tip="Adds a copy of this hurtbox to move", on=self._copy, icon="ph.copy"
+            "Duplicate",
+            tip="Adds a copy of this hurtbox to move",
+            on=self._copy,
+            icon="ph.copy",
+            name="copy_hurtbox",
         )
         self.look = kit.button(
             "Frame it",
             tip="Points the camera at this hurtbox",
             on=self._act_slot("frame hurtbox", self._look),
             icon="ph.crosshair",
+            name="look_at_hurtbox",
         )
         self.delete = kit.button(
-            "Delete", tip="Removes this hurtbox", on=self._delete, role="danger", icon="ph.trash"
+            "Delete",
+            tip="Removes this hurtbox",
+            on=self._delete,
+            role="danger",
+            icon="ph.trash",
+            name="delete_hurtbox",
         )
         self.form_box = QWidget()
         form_layout = QVBoxLayout(self.form_box)
@@ -225,6 +251,7 @@ class PartsPanel(VolumePanel):
             on=lambda state: self._act(
                 "grid state", lambda: setattr(workspace, "grid_state", int(state))
             ),
+            name="damage_states",
         )
         self.state_row = QWidget()
         self.state_lay = QVBoxLayout(self.state_row)
@@ -238,6 +265,7 @@ class PartsPanel(VolumePanel):
             " double-click a cell to type once you have a grid of your own. A * marks a"
             " column whose name is a guess.",
             rows=[str(row) for row in range(hitzone.MAX_ROW + 1)],
+            name="damage_grid",
         )
         self.grid.edited.connect(self._grid_edit)
         for column_index, col in enumerate(hitzone.COLUMNS):
@@ -259,7 +287,8 @@ class PartsPanel(VolumePanel):
         lay.addWidget(self.no_manifest)
 
         self.more = kit.More(
-            tip="The base monster's table address, test tools, copying again and export"
+            tip="The base monster's table address, test tools, copying again and export",
+            name="more",
         )
         self.provenance = kit.label(role="muted", selectable=True)
         self.keep = kit.button(
@@ -267,12 +296,14 @@ class PartsPanel(VolumePanel):
             tip="Drops every other hurtbox: with one left, where a hit lands is the whole answer."
             " A test tool.",
             on=self._keep,
+            name="keep_only_hurtbox",
         )
         self.max_row = kit.button(
             "Max the picked damage row",
             tip="Cut, impact and shot to 255% on the grid row picked: every weapon does the most"
             " the grid can say there. A quick way to prove which row a spot uses.",
             on=self._max_row,
+            name="max_row",
         )
         self.again = QVBoxLayout()
         self.grid_text = kit.label(GRID_NOTE, role="muted")
@@ -700,6 +731,7 @@ class PartsPanel(VolumePanel):
                     on=lambda state: self._act(
                         "grid state", lambda: setattr(workspace, "grid_state", int(state))
                     ),
+                    name="damage_states",
                 )
                 self.state_lay.addWidget(self.states)
             state = min(max(workspace.grid_state, 0), len(states) - 1)

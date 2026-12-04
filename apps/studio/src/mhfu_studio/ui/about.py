@@ -62,8 +62,9 @@ def rows(studio: Studio, menus: Iterable[QAction]) -> list[Row]:
     return [row for row in out if row[1]]
 
 
-def _dialog(title: str, parent: QWidget) -> tuple[QDialog, QVBoxLayout]:
+def _dialog(name: str, title: str, parent: QWidget) -> tuple[QDialog, QVBoxLayout]:
     dialog = QDialog(parent)
+    dialog.setObjectName(name)
     dialog.setWindowTitle(title)
     lay = QVBoxLayout(dialog)
     lay.setContentsMargins(16, 14, 16, 14)
@@ -74,7 +75,7 @@ def _dialog(title: str, parent: QWidget) -> tuple[QDialog, QVBoxLayout]:
 def _close(dialog: QDialog, lay: QVBoxLayout) -> None:
     row = QHBoxLayout()
     row.addStretch(1)
-    row.addWidget(kit.button("Close", tip=CLOSE_TIP, on=dialog.close))
+    row.addWidget(kit.button("Close", name="close", tip=CLOSE_TIP, on=dialog.close))
     lay.addLayout(row)
 
 
@@ -82,11 +83,12 @@ class Shortcuts:
     """Help > Keyboard shortcuts: one table."""
 
     def __init__(self, studio: Studio, menus: Iterable[QAction], parent: QWidget) -> None:
-        self.dialog, lay = _dialog("Keyboard shortcuts", parent)
+        self.dialog, lay = _dialog("shortcuts", "Keyboard shortcuts", parent)
         self.table = kit.Table(
             ["Where", "Keys", "What they do"],
             tip="Every key and mouse gesture the studio knows; a tool's key works while its"
             " workspace is open",
+            name="shortcuts_table",
         )
         self.table.set_rows(rows(studio, menus))
         lay.addWidget(self.table, 1)
@@ -100,7 +102,7 @@ class About:
 
     def __init__(self, studio: Studio, parent: QWidget) -> None:
         self.studio = studio
-        self.dialog, lay = _dialog("About MHFU Studio", parent)
+        self.dialog, lay = _dialog("about", "About MHFU Studio", parent)
         lay.addWidget(kit.label("MHFU Studio", role="title"))
         lay.addWidget(
             kit.label(

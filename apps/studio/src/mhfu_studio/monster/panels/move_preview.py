@@ -40,6 +40,7 @@ class MovePopup(QFrame):
         self, workspace: MonsterWorkspace, studio: Studio, parent: QWidget | None = None
     ) -> None:
         super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("move_preview")
         kit.mark(self, "move_preview")  # the theme's frame
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

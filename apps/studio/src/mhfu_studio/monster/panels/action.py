@@ -139,6 +139,7 @@ class ActionsPanel(kit.Panel):
             on=lambda checked: act(
                 "base monster beside", lambda: workspace.set_show_host(checked)
             )(),
+            name="beside",
         )
         self.no_intel = kit.Alert()
 
@@ -147,11 +148,15 @@ class ActionsPanel(kit.Panel):
             tip="Shows only the rows with this text: a move or clip name, an anim like 'anim 17',"
             " an action like (1,4), or a kind like 'idle'",
             placeholder="Filter: name, anim, (1,4) or kind",
+            name="filter_actions",
         )
         self.filter.textChanged.connect(lambda _: self.sync())
         self.count = kit.label(role="muted", wrap=False)
         self.table = kit.Table(
-            ["Action", "Plays now", "Hits", "Timing"], tip=ROWS_TIP, swatch_column=1
+            ["Action", "Plays now", "Hits", "Timing"],
+            tip=ROWS_TIP,
+            swatch_column=1,
+            name="actions_table",
         )
         stretch(self.table, 1)
         self.table.picked.connect(self._pick)
@@ -166,6 +171,7 @@ class ActionsPanel(kit.Panel):
             tip="Lists your clips: click one to watch it on this action, then use it",
             on=lambda: self._open_picker(not self.picker.isVisible()),
             icon="ph.film-strip",
+            name="change",
         )
         self.unbind = kit.button(
             "Remove the move",
@@ -173,10 +179,12 @@ class ActionsPanel(kit.Panel):
             " in your port again",
             on=act("remove move", workspace.unbind),
             icon="ph.link-break",
+            name="unbind",
         )
         self.name = kit.text_field(
             tip="The move's name: your mod's Lua plays it by this name (m:play(\"lunge\"))",
             placeholder="move name",
+            name="move_name",
         )
         self.name.editingFinished.connect(self._rename)
         self.name_form = kit.Form()
@@ -186,12 +194,14 @@ class ActionsPanel(kit.Panel):
         self.clip_filter = kit.text_field(
             tip="Shows only the clips whose anim #, name, kind or label has this text",
             placeholder="Filter clips",
+            name="clip_filter",
         )
         self.clip_filter.textChanged.connect(lambda _: self.sync())
         self.clips = kit.Table(
             ["Anim", "Clip", "Kind", "Frames"],
             tip="Your clips; click one to watch it on this action from its first frame",
             swatch_column=2,
+            name="clips",
         )
         stretch(self.clips, 1)
         self.clips.picked.connect(self._preview)
@@ -202,11 +212,13 @@ class ActionsPanel(kit.Panel):
             on=self._use,
             role="primary",
             icon="ph.link",
+            name="use_clip",
         )
         self.cancel = kit.button(
             "Close",
             tip="Closes the list; the clip stays as it is in the manifest",
             on=lambda: self._open_picker(False),
+            name="cancel",
         )
         self.picker = QWidget()
         lay = QVBoxLayout(self.picker)
@@ -247,6 +259,7 @@ class ActionsPanel(kit.Panel):
             " port.define{...}, to paste over the old ones",
             on=act("copy lua", self._copy),
             icon="ph.copy",
+            name="copy",
         )
         self.lua = kit.label(role="mono", selectable=True)
         self.lua.setToolTip("What Copy Lua copies: paste it into your mod's port.define{...}")
@@ -259,7 +272,8 @@ class ActionsPanel(kit.Panel):
         # expert: every action, the hand-off graph, the code, another monster's actions
         self.more = kit.More(
             tip="Every action of the base monster as a graph and a table, the code behind the"
-            " picked one, and another monster's actions to compare"
+            " picked one, and another monster's actions to compare",
+            name="more",
         )
         self.more.toggle.toggled.connect(lambda _: self.sync())
         self._build_more()
@@ -300,6 +314,7 @@ class ActionsPanel(kit.Panel):
             on=lambda species_id: act(
                 "browse", lambda: workspace.browse_species(int(species_id))
             )(),
+            name="species",
         )
         self._species_key: object = None
         self._choices = species_choices(workspace)
@@ -309,6 +324,7 @@ class ActionsPanel(kit.Panel):
             tip="Every MHFU monster's actions side by side: which base monster gives your port"
             " the most to work with",
             on=lambda _: self.sync(),
+            name="compare",
         )
         self.hosts_wait = kit.label(
             "Reading every monster's actions (once, then kept)…", role="muted"
@@ -317,6 +333,7 @@ class ActionsPanel(kit.Panel):
             ["Monster", "Actions", "Timed", "Timer", "Effects", "Hidden"],
             tip="Click a monster to read its actions. Timed actions wait for clip frames; timer"
             " ones end on a countdown. Hidden: groups whose actions the studio cannot list.",
+            name="hosts",
         )
         self.hosts.picked.connect(
             lambda species_id: act("browse", lambda: workspace.browse_species(species_id))()
@@ -326,6 +343,7 @@ class ActionsPanel(kit.Panel):
             tip="Shows only the actions whose row has this text: an action like 1,4, a frame,"
             " where it goes, or 'timer'",
             placeholder="filter actions",
+            name="pairs_filter",
         )
         self.pairs_filter.textChanged.connect(lambda _: self.sync())
         self.pairs_count = kit.label(role="muted", wrap=False)
@@ -333,6 +351,7 @@ class ActionsPanel(kit.Panel):
             ["Action", "Ends", "Checks", "Effects", "Then"],
             tip="Every action the base monster's code runs; click one to pick it. Ends: what"
             " finishes it; Checks: frames its code waits for; Then: where it goes next.",
+            name="pairs",
         )
         self._pairs_key: object = None
         self.pairs.picked.connect(
@@ -346,6 +365,7 @@ class ActionsPanel(kit.Panel):
             "Every finding",
             tip="Every check on the picked action against its clip, with what it means",
             on=lambda _: self.sync(),
+            name="show_findings",
         )
         self.findings = QWidget()
         self.findings_lay = QVBoxLayout(self.findings)
@@ -356,9 +376,12 @@ class ActionsPanel(kit.Panel):
             tip="The base monster's timed effects that no action is known to fire; joints are"
             " the base monster's",
             on=lambda _: self.sync(),
+            name="show_effects",
         )
         self.effects = kit.Table(
-            ["Effect", "Joint", "Frame"], tip="Hover a row: what that joint is on your skeleton"
+            ["Effect", "Joint", "Frame"],
+            tip="Hover a row: what that joint is on your skeleton",
+            name="effects",
         )
         browse = kit.Form()
         browse.row("Actions of", self.species)
@@ -627,6 +650,7 @@ class ActionsPanel(kit.Panel):
                     " base monster's to copy",
                     on=act("edit set", partial(workspace.edit_set, volume_set)),
                     icon="ph.arrow-square-out",
+                    name=f"edit_set.{volume_set}",
                 )
                 for volume_set in sets
             ],
@@ -779,7 +803,7 @@ class ActionsPanel(kit.Panel):
 
         def build() -> list[QWidget]:
             out: list[QWidget] = [kit.label("When it ends, the game goes to", role="muted")]
-            for entry in nxt:
+            for index, entry in enumerate(nxt):
                 tgt = "/".join(f"({main},{sub})" for main, sub in entry.targets) or "?"
                 button = kit.button(
                     tgt,
@@ -790,6 +814,7 @@ class ActionsPanel(kit.Panel):
                         if entry.targets
                         else lambda: None,
                     ),
+                    name=f"then.{index}",
                 )
                 why = kit.label(f"when {entry.reason}" if entry.reason else "always", role="muted")
                 out.append(kit.row(button, why, stretch=True))

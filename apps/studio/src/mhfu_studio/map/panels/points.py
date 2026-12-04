@@ -47,6 +47,7 @@ class PointsPanel(MapPanel):
             tip="The document's named points; this area's first. Click one to edit it (and"
             " load its area).",
             empty="No point yet: pick the Point tool (P) and click the ground.",
+            name="items",
         )
         self.items.picked.connect(self._pick)
         add = kit.button(
@@ -54,21 +55,24 @@ class PointsPanel(MapPanel):
             tip="Turns on the Point tool: the next click on the ground sets a point there",
             on=studio.act("point tool", lambda: workspace.set_tool(TOOL, POINT)),
             icon="ph.map-pin",
+            name="add",
         )
         self.name = kit.text_field(
             tip="The point's name, what `mhfu rig goto` takes; unique in the document",
             on=self._rename,
+            name="point_name",
         )
         self.kind = kit.choice(
             KINDS,
             tip="A point is somewhere to go; a waypoint a stop on the way; a climb the foot of"
             " a ledge, which a walk may climb",
             on=lambda kind: self._edit("kind", kind=kind),
+            name="kind",
         )
         self.heading = kit.number(
             tip=CLIMB_TIP, low=-180, high=360, step=5, suffix=" deg",
             on=lambda heading: self._edit("heading", heading=float(heading)),
-        )  # fmt: skip
+        name="heading")  # fmt: skip
         self.position = kit.Vec3(
             tip="Where the point is, in the area's world units; y is the ground",
             decimals=0,
@@ -76,10 +80,12 @@ class PointsPanel(MapPanel):
             on=lambda position: self._edit(
                 "place", position=(position[0], position[1], position[2])
             ),
+            name="point_position",
         )
         self.note = kit.text_field(
             tip="Anything to remember about the point",
             on=lambda text: self._edit("note", note=text),
+            name="note",
         )
         self.where = kit.label(role="muted", selectable=True)
         copy = kit.button(
@@ -87,12 +93,14 @@ class PointsPanel(MapPanel):
             tip="Copies the command that takes the hunter here in the running game",
             on=self._copy,
             icon="ph.copy",
+            name="copy",
         )
         remove = kit.button(
             "Remove",
             tip="Takes the point out of the document",
             on=self._remove,
             icon="ph.trash",
+            name="remove",
         )
         form = kit.Form()
         form.row("Name", self.name)

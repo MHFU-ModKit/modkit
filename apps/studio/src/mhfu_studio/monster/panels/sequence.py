@@ -67,6 +67,7 @@ class StepChips(QScrollArea):
                 tip="The steps of this sequence, in the order they play: click one to pick it",
                 on=self.picked.emit,
                 tips={step.name: step_tip(step) for step in steps},
+                name="chips",
             )
             self.setWidget(self.chips)
             self.setFixedHeight(
@@ -99,18 +100,21 @@ class ClipPicker(QWidget):
                 "order clips", lambda: setattr(workspace, "pick_by", value)
             )(),
             current=workspace.pick_by,
+            name="fit_order",
         )
         self.cancel = kit.button(
             "Cancel",
             tip="Closes the list without changing the sequence",
             on=self.cancelled.emit,
             icon="ph.x",
+            name="cancel",
         )
         self.note = kit.label(role="muted")
         self.table = kit.Table(
             list(self.COLUMNS),
             tip="Click a clip to use it. Fit is the mean angle between the two poses where the"
             " clips meet: the lower, the smoother the join. Used in names the moves playing it.",
+            name="clips_table",
         )
         self.table.picked.connect(lambda name: self.picked.emit(str(name)))
         for widget in (

@@ -106,18 +106,21 @@ class BehaviourPanel(kit.Panel):
             tip="Frames every node",
             on=lambda: self.view.fit(),
             icon="ph.arrows-out",
+            name="fit_graph",
         )
         self.add_rule = kit.button(
             "+ Rule",
             tip="Adds a rule for this trigger. It is checked after every other rule: drag its"
             " frame up to raise it",
             on=self._add_rule,
+            name="add_rule",
         )
         self.fire = kit.button(
             "Fire",
             tip=FIRE_TIP,
             on=studio.act("fire in the game", self._fire),
             icon="ph.lightning",
+            name="fire",
         )
         self.mode = kit.Segmented(
             [(ORDER, "In order"), (CANVAS, "Canvas")],
@@ -129,6 +132,7 @@ class BehaviourPanel(kit.Panel):
                 ORDER: "Every rule as a row, first checked first; edit them here as in a trigger",
                 CANVAS: "The canvas as stored: free blocks, free wires, and how every path crosses",
             },
+            name="mode",
         )
         self.spread = kit.button(
             "Spread out",
@@ -136,12 +140,14 @@ class BehaviourPanel(kit.Panel):
             " block is higher stays so, and so does every path's priority",
             on=studio.act("spread nodes", lambda: workspace.edit("", self._spread)),
             icon="ph.arrows-out-simple",
+            name="spread",
         )
         self.rage = kit.check(
             "Natural rage",
             tip="On: the monster rages as the game has it, when its anger builds. Off: only an"
             " Enrage block or a script rages it.",
             on=self._natural_rage,
+            name="rage",
         )
         self.watch = kit.check(
             "Watch the game",
@@ -150,6 +156,7 @@ class BehaviourPanel(kit.Panel):
             " sends them",
             on=lambda checked: studio.act("watch the game", lambda: self._watching(checked))(),
             checked=workspace.watch.enabled,
+            name="watch",
         )
         self.live = kit.Elided("", None, role="muted")
         self.ticker = QTimer(self)
@@ -177,7 +184,7 @@ class BehaviourPanel(kit.Panel):
         self.bar.plays_changed.connect(self._plays)
         self.bar.play_requested.connect(self._play)
 
-        self.outline = triggers.Outline()
+        self.outline = kit.named(triggers.Outline(), "triggers")
         self.outline.picked.connect(self._scoped)
         page = QWidget()
         side = QHBoxLayout(page)

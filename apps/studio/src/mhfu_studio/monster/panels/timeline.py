@@ -336,21 +336,25 @@ class TimelinePanel(kit.Panel):
             "ph.skip-back",
             tip="Back to the clip's first frame (Home)",
             on=act("rewind", workspace.rewind),
+            name="rewind",
         )
         self.back = kit.icon_button(
             "ph.caret-left",
             tip="One game frame back; the cursor moves by the speed (Left arrow)",
             on=act("step back", lambda: workspace.step(-1)),
+            name="back",
         )
         self.play = kit.icon_button(
             "ph.play",
             tip="Plays the clip at the game's own 30 frames a second, or pauses it (Space)",
             on=act("play", workspace.play_pause),
+            name="play",
         )
         self.fwd = kit.icon_button(
             "ph.caret-right",
             tip="One game frame on; the cursor moves by the speed (Right arrow)",
             on=act("step", lambda: workspace.step(1)),
+            name="fwd",
         )
         self.frame = kit.label(role="mono", wrap=False)
         self.frame.setMinimumWidth(self.frame.fontMetrics().horizontalAdvance("frame 000.0 / 000"))
@@ -358,12 +362,14 @@ class TimelinePanel(kit.Panel):
             "Loop",
             tip="Starts over at the end instead of stopping, as the engine runs a looping clip",
             on=lambda checked: act("loop", lambda: self._set("loop", checked))(),
+            name="loop",
         )
         self.in_place = kit.check(
             "In place",
             tip="Holds the body where the clip starts, so one that travels (a charge, a leap)"
             " plays on the spot. Changes only the view, not the port.",
             on=lambda checked: act("in place", lambda: self._in_place(checked))(),
+            name="in_place",
         )
         self.speed = kit.number(
             tip="Clip frames played per game frame. The action sets it, not the clip: one"
@@ -375,10 +381,12 @@ class TimelinePanel(kit.Panel):
             high=4.0,
             suffix=" f/frame",
             on=lambda value: act("speed", lambda: self._set("speed", value))(),
+            name="speed",
         )
         presets = [
             kit.button(
                 f"{speed:.1f}",
+                name="preset." + f"{speed:.1f}".replace(".", "_"),
                 tip=f"Speed {speed:g}, a rate the game plays actions at",
                 on=act("speed", partial(self._set, "speed", speed)),
             )
@@ -391,6 +399,7 @@ class TimelinePanel(kit.Panel):
             low=0,
             high=0xFFFF,
             on=lambda value: act("attack id", lambda: self._set_id(value))(),
+            name="attack_id",
         )
         self.attack_what = kit.label(role="muted", wrap=False)
         self.attack_live = kit.label(role="mono", wrap=False)
@@ -399,6 +408,7 @@ class TimelinePanel(kit.Panel):
             tip="Removes the picked attack from the move (Delete on the lanes)",
             on=act("remove attack", workspace.remove_window),
             icon="ph.trash",
+            name="remove",
         )
         self.hint = kit.label(
             "No marks yet: pick an action in Actions to see the base monster's frames here.",
@@ -417,6 +427,7 @@ class TimelinePanel(kit.Panel):
             " its hit lands. Actions checks it against the base monster's hit checks.",
             on=act("set impact", workspace.set_impact_here),
             icon="ph.target",
+            name="impact",
         )
         self.impact_note = kit.label(role="muted", wrap=False)
 
@@ -445,7 +456,9 @@ class TimelinePanel(kit.Panel):
         lay.addWidget(self.hint)
         self.impact_row = kit.row(self.impact, self.impact_note, stretch=True)
         lay.addWidget(self.impact_row)
-        self.more = kit.More(tip="The playback speed, how long the clip runs and how far it goes")
+        self.more = kit.More(
+            tip="The playback speed, how long the clip runs and how far it goes", name="more"
+        )
         self.more.body.addWidget(
             kit.row(kit.label("Speed", role="muted"), self.speed, *presets, stretch=True)
         )
