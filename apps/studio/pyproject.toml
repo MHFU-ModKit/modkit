@@ -15,6 +15,7 @@ dependencies = [
     "mhfu-ai-script",
     "mhfu-live",
     "mhfu-map-edit",
+    "ui-driver[qt]",
     "numpy>=2",
     "moderngl>=5.12",
     "pyside6-essentials>=6.11",

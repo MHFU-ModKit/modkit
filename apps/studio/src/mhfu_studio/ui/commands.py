@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from mhfu_studio.cli import Groups
@@ -19,15 +21,29 @@ def register(groups: Groups) -> None:
     open_parser.add_argument(
         "--size", type=size, metavar="WxH", help="default: the size it was closed at"
     )
+    open_parser.add_argument(
+        "--agent",
+        type=Path,
+        metavar="DIR",
+        help="offscreen, driven by `ui-driver` through session directory DIR (outside any repo)",
+    )
     open_parser.set_defaults(run=_run)
 
 
 def _run(args: argparse.Namespace) -> int:
-    try:
-        from mhfu_studio.ui.app import main
+    start: Callable[[], int]
+    try:  # each through sys.modules, which the tests' stubs replace
+        if args.agent is not None:
+            from mhfu_studio.ui.agent import main as serve
+
+            start = partial(serve, args.agent, args)
+        else:
+            from mhfu_studio.ui.app import main
+
+            start = partial(main, path=args.path, workspace=args.workspace, size=args.size)
     except ImportError as error:
         raise ValueError(
             f"the window cannot load ({error}). It needs PySide6 and, on Linux, Qt's system"
             " libraries (libxkbcommon, libEGL, fontconfig)."
         ) from None
-    return main(path=args.path, workspace=args.workspace, size=args.size)
+    return start()
