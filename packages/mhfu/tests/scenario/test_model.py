@@ -57,6 +57,10 @@ def test_load_names_the_file(tmp_path):
         ({"run": {"seconds": 0.0}}, "run: seconds"),
         ({"run": {"speed": 0}}, "run.speed"),
         ({"run": {"pass": "2/3"}}, "run.pass"),
+        (
+            {"run": {"lockstep": True}, "player": {"point": "p", "map": "m"}},
+            "run.lockstep sets up",
+        ),
         ({"record": {"shots_every": 0.0}}, "record:"),
         ({"record": {"film": [[5.0, 1.0]]}}, "record.film"),
         ({"metric": [{"name": "A"}]}, "lower case"),

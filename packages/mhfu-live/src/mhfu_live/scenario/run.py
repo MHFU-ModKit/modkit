@@ -53,7 +53,7 @@ from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
 from ppsspp_debug import DebuggerError, Disconnected, Unsupported
 
-from mhfu_live import boot, clips, quests, route, timecontrol
+from mhfu_live import boot, clips, quests, route, survival, timecontrol
 from mhfu_live import framework as framework_status
 from mhfu_live import stick as stick_module
 from mhfu_live.rig import Rig, big_monsters
@@ -387,6 +387,8 @@ class Started:
     mode: Literal["state", "cold"]
     key: str
     ready_seconds: float
+    state: Path
+    """The state the game is at, as the emulator sees it: loaded, or saved by the cold boot."""
     fallback: str | None = None
 
 
@@ -484,11 +486,13 @@ def start(
     and a state whose framework died is marked so."""
     began = time.monotonic()
     if scenario.start.state is not None:
-        rig = Rig.open(launcher, state=launcher.seen(resolve(scenario.start.state, root)))
-        return Started(rig, "state", name, time.monotonic() - began)
+        given = launcher.seen(resolve(scenario.start.state, root))
+        rig = Rig.open(launcher, state=given)
+        return Started(rig, "state", name, time.monotonic() - began, given)
     directory = cache.state_dir(launcher)
     sidecar = cache.read_sidecar(directory, name)
     path = cache.state_path(directory, name)
+    seen = launcher.seen(path)
     fallback: str | None = "forced cold boot" if cold else None
     if fallback is None and not path.is_file():
         fallback = "no cached state"
@@ -499,14 +503,14 @@ def start(
     elif fallback is None and sidecar is not None and sidecar.prx_sha256 != prx_sha256:
         fallback = "the state was saved with another PRX build"
     if fallback is None:
-        rig = Rig.open(launcher, state=launcher.seen(path))
+        rig = Rig.open(launcher, state=seen)
         if not scenario.has_framework:
             cache.touch(directory, name)
-            return Started(rig, "state", name, time.monotonic() - began)
+            return Started(rig, "state", name, time.monotonic() - began, seen)
         ok, reason = alive(rig.session)
         if ok:
             cache.touch(directory, name)
-            return Started(rig, "state", name, time.monotonic() - began)
+            return Started(rig, "state", name, time.monotonic() - began, seen)
         rig.close()
         assert sidecar is not None
         cache.write_sidecar(
@@ -514,7 +518,7 @@ def start(
         )
         fallback = f"framework does not survive a load: {reason}"
     rig, ready = _cold(scenario, launcher, name, prx_sha256, log, root)
-    return Started(rig, "cold", name, ready, fallback)
+    return Started(rig, "cold", name, ready, seen, fallback)
 
 
 # --- setup and steps ---
@@ -701,6 +705,8 @@ class Execution:
     final_status: FrameworkStatus | None = None
     final_values: dict[str, Any] = field(default_factory=dict)
     emulated: float = 0.0
+    held: list[survival.Guard] = field(default_factory=list)
+    """Guards whose writes the run makes at each frame-seam stop, a lockstep run's."""
 
     def __post_init__(self) -> None:
         scenario = self.world.scenario
@@ -837,6 +843,8 @@ class Execution:
             if time.monotonic() > deadline:
                 raise RunError(f"the run took longer than the wall limit at {now:.1f} s")
             if frames is not None:
+                for guard in self.held:
+                    guard.once(now)
                 frames.step(max(1, round((moment - now) * FRAMES_PER_SECOND)))
                 continue
             rate = self.rate()
@@ -910,6 +918,17 @@ class Outcome:
     """The run raised before it could judge: the verdict is `error`."""
 
 
+def _lockstep(world: World, started: Started | None, stack: ExitStack) -> timecontrol.Frames:
+    """The CPU stopped on the start's state loaded again, so setup, the file's acts and the
+    guards' writes land before the first frame the run steps, alike in every run."""
+    if started is None:
+        raise RunError("a lockstep run needs the state it started from")
+    stack.callback(world.session.client.resume)  # after the seam's breakpoint is gone
+    frames = stack.enter_context(timecontrol.Frames(world.session))
+    world.rig.load(started.state)
+    return frames
+
+
 def _execute(
     world: World, launcher: Launcher, out: Path, seed: int | None, outcome: Outcome
 ) -> None:
@@ -918,30 +937,29 @@ def _execute(
     address = framework_status.locate(session.mem) if scenario.has_framework else None
     if scenario.has_framework and address is None:
         raise RunError("no framework status block after the start")
-    setup(world)
-    if address is not None:
-        outcome.first = framework_status.read(session.mem, address)
-    spec = scenario.player
-    if spec.pin or spec.cull_small:
-        world.rig.pin(spec.pin, cull=spec.cull_small)
     log_file = stick_module.framework_dir(launcher.stick()) / "framework.log"
-    with Sources(session, scenario, log_file, world.monsters) as sources, ExitStack() as stack:
-        execution = Execution(world, sources, out, address)
-        for guard in world.rig.guards:
-            stack.enter_context(guard)
-        if scenario.run.lockstep:
-            frames = stack.enter_context(timecontrol.Frames(session))
-            stack.callback(session.client.resume)
-        else:
-            frames = None
-        begin(world, seed)
-        try:
-            execution.run(frames)
-        finally:  # a debugger failure mid-run still reports how far it got
-            outcome.emulated = execution.samples[-1].time if execution.samples else 0.0
-            outcome.shots = _relative(execution.shots, out)
-        sources.poll()
-        outcome.counts, outcome.log = sources.counts(), sources.log_lines
+    with ExitStack() as stepped:
+        frames = _lockstep(world, outcome.started, stepped) if scenario.run.lockstep else None
+        setup(world)
+        if address is not None:
+            outcome.first = framework_status.read(session.mem, address)
+        spec = scenario.player
+        if spec.pin or spec.cull_small:
+            world.rig.pin(spec.pin, cull=spec.cull_small)
+        held = world.rig.guards if frames is not None else []
+        with Sources(session, scenario, log_file, world.monsters) as sources, ExitStack() as stack:
+            execution = Execution(world, sources, out, address, held=held)
+            if frames is None:
+                for guard in world.rig.guards:
+                    stack.enter_context(guard)
+            begin(world, seed)
+            try:
+                execution.run(frames)
+            finally:  # a debugger failure mid-run still reports how far it got
+                outcome.emulated = execution.samples[-1].time if execution.samples else 0.0
+                outcome.shots = _relative(execution.shots, out)
+            sources.poll()
+            outcome.counts, outcome.log = sources.counts(), sources.log_lines
     metrics = verdict.compute_metrics(scenario, execution.samples, outcome.counts)
     scope = execution.scope(execution.emulated, execution.final_status, metric_scope(metrics))
     final = {

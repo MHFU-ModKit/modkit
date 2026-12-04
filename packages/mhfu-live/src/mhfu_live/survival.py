@@ -12,6 +12,7 @@ shove a hunter standing still, so a test culls them.
 
 from __future__ import annotations
 
+import math
 import struct
 import threading
 from collections.abc import Callable, Collection, Iterable
@@ -97,6 +98,8 @@ class Guard:
     `health=None` leaves HP alone, the honest setting when the question is whether a hunter
     survives.
     The writes are blind: reading first only delays the one write that must not be late.
+    Without the thread, `once` makes one pass at a moment of the caller's (a lockstep run's
+    frame-seam stops).
     """
 
     def __init__(
@@ -128,10 +131,12 @@ class Guard:
         self.monsters: list[Entity] = []
         self.hp_writes = 0
         self.culled = 0
+        self._next_timer = self._next_rescan = -math.inf
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def __enter__(self) -> Guard:
+        self._next_timer = self._next_rescan = -math.inf
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="mhfu-guard", daemon=True)
         self._thread.start()
@@ -147,31 +152,32 @@ class Guard:
         if self._thread is not None:
             self._thread.join()
 
+    def once(self, now: float) -> None:
+        """One pass of the writes at `now`, seconds on the caller's clock, which spaces the
+        clock hold and the monster rescan."""
+        if self.timer and now >= self._next_timer:
+            hold_timer(self.session, self.timer_frames)
+            self._next_timer = now + self.timer_every
+        if self.calm_monsters and now >= self._next_rescan:
+            found = big_monsters(self.session)
+            if [monster.base for monster in found] != [monster.base for monster in self.monsters]:
+                self.log(f"guard: big monsters {[hex(monster.base) for monster in found]}")
+                self.monsters = found
+            self._next_rescan = now + self.rescan
+        if self.calm_monsters:
+            calm(self.session, self.monsters)
+        if self.cull_small:
+            self.culled += cull(self.session)
+        if self.sharpness:
+            top_up_sharpness(self.session)
+        if self.health is not None:
+            top_up_hp(self.session, self.health)
+            self.hp_writes += 1
+
     def _run(self) -> None:
-        next_timer = next_rescan = self.session.now()
         while not self._stop.is_set():
-            now = self.session.now()
             try:
-                if self.timer and now >= next_timer:
-                    hold_timer(self.session, self.timer_frames)
-                    next_timer = now + self.timer_every
-                if self.calm_monsters and now >= next_rescan:
-                    found = big_monsters(self.session)
-                    if [monster.base for monster in found] != [
-                        monster.base for monster in self.monsters
-                    ]:
-                        self.log(f"guard: big monsters {[hex(monster.base) for monster in found]}")
-                        self.monsters = found
-                    next_rescan = now + self.rescan
-                if self.calm_monsters:
-                    calm(self.session, self.monsters)
-                if self.cull_small:
-                    self.culled += cull(self.session)
-                if self.sharpness:
-                    top_up_sharpness(self.session)
-                if self.health is not None:
-                    top_up_hp(self.session, self.health)
-                    self.hp_writes += 1
+                self.once(self.session.now())
             except Disconnected:
                 return
             except (DebuggerError, TimeoutError) as error:

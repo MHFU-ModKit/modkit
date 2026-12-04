@@ -145,6 +145,8 @@ class Run:
     """Percent of real time."""
     sample_hz: float = 5.0
     lockstep: bool = False
+    """Frame by frame from the start's state loaded with the CPU stopped, setup included, so two
+    runs sample alike; no `player.point` or `goto` step, which run the game themselves."""
     repeat: int = 1
     pass_rule: str = field(default="all", metadata={"key": "pass"})
     """"all", or "k/n" with n equal to `repeat`."""
@@ -418,6 +420,11 @@ def _run(scenario: Scenario, found: list[str]) -> None:
         match and int(match[2]) == run.repeat and int(match[1]) <= run.repeat
     ):
         found.append(f'run.pass {run.pass_rule!r}: "all" or "k/n" with n equal to repeat')
+    walks = scenario.player.point is not None or any(step.rig == "goto" for step in scenario.step)
+    if run.lockstep and walks:
+        found.append(
+            "run.lockstep sets up with the CPU stopped: player.point and goto run the game"
+        )
     if record.shots_every <= 0 or record.shots_keep < 0 or record.checkpoints < 0:
         found.append("record: shots_every is positive, shots_keep and checkpoints not negative")
     for window in record.film:
