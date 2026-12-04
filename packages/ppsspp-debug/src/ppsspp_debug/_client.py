@@ -28,6 +28,7 @@ from ._launch import find_debuggers
 log = logging.getLogger("ppsspp_debug")
 
 SUBPROTOCOL = Subprotocol("debugger.ppsspp.org")  # optional for PPSSPP, harmless to offer
+PAUSE_SLICE = 1.0  # seconds `pause` waits for a stop before it looks again
 QUEUE_LIMIT = 10_000  # events kept per stream before the oldest are dropped
 _VERSION = version("ppsspp-debug")
 
@@ -383,12 +384,16 @@ class AsyncClient:
         event: str,
         ack: str | tuple[str, ...],
         sub: _Subscription | None = None,
+        *,
+        wait: float | None = None,
         **params: Any,
     ) -> dict[str, Any]:
-        """Send an event PPSSPP answers with an `ack` broadcast rather than a reply.
+        """Send an event PPSSPP answers with an `ack` broadcast rather than a reply, waiting `wait`
+        seconds (the client's timeout by default).
 
         The ticket still matters: PPSSPP sends errors back ticketed.
         """
+        wait = self.timeout if wait is None else wait
         acks = {ack} if isinstance(ack, str) else set(ack)
         async with AsyncExitStack() as stack:
             if sub is None:
@@ -400,14 +405,14 @@ class AsyncClient:
             try:
                 await self._send({"event": event, "ticket": ticket, **params})
                 try:
-                    async with asyncio.timeout(self.timeout):
+                    async with asyncio.timeout(wait):
                         await asyncio.wait({reply, broadcast}, return_when=asyncio.FIRST_COMPLETED)
                         if reply.done():
                             self._check(event, reply.result())
                         return await broadcast
                 except TimeoutError:
                     expected = " or ".join(sorted(acks))
-                    raise TimeoutError(f"{event}: no {expected} within {self.timeout:g}s") from None
+                    raise TimeoutError(f"{event}: no {expected} within {wait:g}s") from None
             except BaseException:
                 if stops and not broadcast.done():
                     self._requested_stops = max(0, self._requested_stops - 1)
@@ -546,12 +551,30 @@ class AsyncClient:
         return _types.cpu_status(await self._call("cpu.status", {}))
 
     async def pause(self) -> _types.Stepping:
-        """Stop the CPU and return where it stopped; a stopped CPU is fine."""
+        """Stop the CPU and return where it stopped; a stopped CPU is fine.
+
+        PPSSPP answers cpu.stepping on a CPU that is already stopped with nothing, and it stops the
+        CPU for every memory request: a request on another thread landing between the status read
+        and this command swallows the stop. So the command is sent again, after a look at the
+        status, every PAUSE_SLICE seconds until the client's timeout.
+        """
         async with self._subscribed({"cpu.stepping"}) as sub:
-            status = await self.status()
-            if status.stepping:
-                return _types.Stepping(status.pc, status.ticks, None, None, requested=True)
-            return _types.stepping(await self._command("cpu.stepping", "cpu.stepping", sub))
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.timeout
+            while True:
+                status = await self.status()
+                if status.stepping:
+                    return _types.Stepping(status.pc, status.ticks, None, None, requested=True)
+                wait = min(PAUSE_SLICE, max(deadline - loop.time(), 0.0))
+                try:
+                    return _types.stepping(
+                        await self._command("cpu.stepping", "cpu.stepping", sub, wait=wait)
+                    )
+                except TimeoutError:
+                    if loop.time() >= deadline:
+                        raise TimeoutError(
+                            f"cpu.stepping: no cpu.stepping within {self.timeout:g}s"
+                        ) from None
 
     @asynccontextmanager
     async def paused(self) -> AsyncIterator[_types.Stepping]:

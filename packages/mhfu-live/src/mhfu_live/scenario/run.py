@@ -917,7 +917,11 @@ def _execute(
             stack.callback(session.client.resume)
         else:
             frames = None
-        execution.run(frames)
+        try:
+            execution.run(frames)
+        finally:  # a debugger failure mid-run still reports how far it got
+            outcome.emulated = execution.samples[-1].time if execution.samples else 0.0
+            outcome.shots = _relative(execution.shots, out)
         sources.poll()
         outcome.counts, outcome.log = sources.counts(), sources.log_lines
     metrics = verdict.compute_metrics(scenario, execution.samples, outcome.counts)
@@ -935,6 +939,21 @@ def _execute(
     outcome.shots = _relative(execution.shots, out)
     outcome.artifacts = _relative(sorted((out / FILM_DIR).glob("*")), out)
     outcome.series_sha256 = verdict.series_sha256(execution.samples)
+
+
+def _debugger_state(started: Started | None) -> str:
+    """Where the CPU stands after a debugger failure, for the log: stepping, pc, breakpoints."""
+    if started is None:
+        return "debugger state: no session"
+    try:
+        client = started.rig.session.client
+        status = client.status()
+        stops = [hex(stop.address) for stop in client.breakpoints()]
+    except (DebuggerError, Disconnected, TimeoutError) as error:
+        return f"debugger state: unreadable ({error})"
+    return (
+        f"debugger state: stepping {status.stepping}, pc {status.pc or 0:#x}, breakpoints {stops}"
+    )
 
 
 @dataclass(frozen=True)
@@ -982,6 +1001,7 @@ def _one_run(
         _execute(World(outcome.started.rig, scenario, root), launcher, out, seed, outcome)
     except (DebuggerError, Disconnected, TimeoutError) as error:
         notes.append(f"debugger: {error}")
+        notes.append(_debugger_state(outcome.started))
         outcome.trips = [verdict.GuardTrip("G5", str(error))]
         launcher.stop()  # the lane restarts before its next run
     except (RunError, LookupError, RuntimeError, ValueError, OSError) as error:
