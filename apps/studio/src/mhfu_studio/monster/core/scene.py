@@ -12,6 +12,7 @@ from typing import Any, Self
 
 from mhfu_port import build, fk, layout, mesh, rig
 from mhfu_port.data import Data
+from mhfu_port.manifest import Clip as ManifestClip
 from mhfu_port.manifest import Manifest
 from mhfu_port.model import MHP3RD, Clip, Model
 
@@ -97,7 +98,7 @@ class Scene(Model):
         self.manifest = manifest
         by_slot: dict[int, list[str]] = {}
         for name, clip in manifest.clips.items():
-            slot = clip.id if self.game == MHP3RD else layout.where(clip, self.placed)
+            slot = self._slot_of(clip)
             if slot is not None:
                 by_slot.setdefault(slot, []).append(name)
         self.rename(by_slot)
@@ -153,13 +154,16 @@ class Scene(Model):
     # reporting
 
     def clip_mismatches(self) -> list[str]:
-        """Where the manifest's clip fingerprints disagree with this PAC."""
+        """Where the manifest's clip fingerprints disagree with this PAC; on a donor a cut's
+        fingerprint is its entry's, so only that the clip is there counts."""
         out: list[str] = []
         for name, clip in sorted((self.manifest.clips if self.manifest else {}).items()):
-            slot = layout.where(clip, self.placed)
+            slot = self._slot_of(clip)
             got = None if slot is None else self._by_slot.get(slot)
             if got is None:
                 out.append(f"clips.{name}: clip {clip.id} is in no anim of this PAC")
+                continue
+            if self.game == MHP3RD and clip.cut is not None:
                 continue
             if clip.frames is not None and clip.frames != got.frames:
                 out.append(
@@ -168,6 +172,10 @@ class Scene(Model):
             if clip.loop is not None and clip.loop != got.loop:
                 out.append(f"clips.{name}: manifest says loop={clip.loop}, the PAC has {got.loop}")
         return out
+
+    def _slot_of(self, clip: ManifestClip) -> int | None:
+        """`clip`'s slot here: its MHP3rd clip id on a donor, its executor entry on a port."""
+        return clip.id if self.game == MHP3RD else layout.where(clip, self.placed)
 
     def summary(self) -> str:
         partial = [clip.slot for clip in self.clips if not clip.whole_rig]
