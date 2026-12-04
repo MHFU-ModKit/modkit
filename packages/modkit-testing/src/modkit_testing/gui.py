@@ -321,6 +321,20 @@ def replay(driver: Driver, profile: Profile, steps: Iterable[Mapping[str, Any]])
     return hunt
 
 
+ROLL_MAX = 2**16
+"""A roll is a number below this; picks and positions are rolls scaled to what is there."""
+ROLL = st.integers(0, ROLL_MAX - 1)
+ROLLS = st.tuples(ROLL, ROLL, ROLL, ROLL, ROLL, ROLL)
+"""Every rule draws the same six rolls whatever the app shows, so what hypothesis replays never
+depends on the app's state (a draw that comes and goes with a list's length makes a flaky
+strategy the moment a timer or a worker changes the list)."""
+
+
+def pick(roll: int, count: int) -> int:
+    """`roll` as an index below `count`."""
+    return roll * count // ROLL_MAX
+
+
 class GuiMachine(RuleBasedStateMachine):
     """Random user steps from the live tree; subclass through `machine`."""
 
@@ -332,62 +346,60 @@ class GuiMachine(RuleBasedStateMachine):
         self.hunt = Hunt(self.driver, self.profile)
         self.hunt.start()
 
-    @rule(data=st.data())
-    def press(self, data: st.DataObject) -> None:
+    @rule(rolls=ROLLS)
+    def press(self, rolls: tuple[int, ...]) -> None:
         """Click a button, a check box, a menu or a tab."""
         found = self.hunt.acts(PRESS | frozenset({"tab"}))
         if found:
-            self.hunt.step("click", target=data.draw(st.sampled_from(found))["path"])
+            self.hunt.step("click", target=found[pick(rolls[0], len(found))]["path"])
 
-    @rule(data=st.data())
-    def edit(self, data: st.DataObject) -> None:
+    @rule(rolls=ROLLS, data=st.data())
+    def edit(self, rolls: tuple[int, ...], data: st.DataObject) -> None:
         """Type a text into a field, or a number (a little out of range too) into a spin box."""
+        text = data.draw(self.texts())
         found = self.hunt.acts(TYPE)
         if not found:
             return
-        node = data.draw(st.sampled_from(found))
+        node = found[pick(rolls[0], len(found))]
         state = node.get("state") or {}
         if node["role"] == "number" and state.get("range"):
             low, high = state["range"]
             if isinstance(low, float) or isinstance(high, float):
-                number = st.floats(low - 1, high + 1, allow_nan=False, allow_infinity=False)
-                text = f"{data.draw(number):.3f}"
+                text = f"{low - 1 + rolls[1] / ROLL_MAX * (high - low + 2):.3f}"
             else:
-                text = str(data.draw(st.integers(low - 1, high + 1)))
-        else:
-            text = data.draw(self.texts())
+                text = str(low - 1 + pick(rolls[1], high - low + 3))
         self.hunt.step(
             "type",
             target=node["path"],
             text=text,
-            replace=data.draw(st.booleans()),
-            submit=data.draw(st.booleans()),
+            replace=rolls[2] % 2 == 0,
+            submit=rolls[3] % 2 == 0,
         )
 
-    @rule(data=st.data())
-    def choose(self, data: st.DataObject) -> None:
+    @rule(rolls=ROLLS)
+    def choose(self, rolls: tuple[int, ...]) -> None:
         """Pick an item of a combo, list, table or tree."""
         found = self.hunt.acts(CHOOSE)
         if not found:
             return
-        node = data.draw(st.sampled_from(found))
+        node = found[pick(rolls[0], len(found))]
         count = self.hunt.count_of(node)
         if count:
-            self.hunt.step("select", target=node["path"], item=data.draw(st.integers(0, count - 1)))
+            self.hunt.step("select", target=node["path"], item=pick(rolls[1], count))
 
-    @rule(data=st.data())
-    def menu(self, data: st.DataObject) -> None:
+    @rule(rolls=ROLLS)
+    def menu(self, rolls: tuple[int, ...]) -> None:
         """Trigger a menu action."""
         found = self.hunt.menu_actions()
         if found:
-            self.hunt.step("click", target=data.draw(st.sampled_from(found))["path"])
+            self.hunt.step("click", target=found[pick(rolls[0], len(found))]["path"])
 
-    @rule(data=st.data())
-    def shortcut(self, data: st.DataObject) -> None:
+    @rule(rolls=ROLLS)
+    def shortcut(self, rolls: tuple[int, ...]) -> None:
         """Send a shortcut the app lists."""
         keys = [*self.hunt.shortcuts, *self.profile.keys]
         if keys:
-            self.hunt.step("key", keys=data.draw(st.sampled_from(keys)))
+            self.hunt.step("key", keys=keys[pick(rolls[0], len(keys))])
 
     @rule()
     def escape(self) -> None:
@@ -406,31 +418,24 @@ class GuiMachine(RuleBasedStateMachine):
         if self.profile.redo:
             self.hunt.step("key", keys=self.profile.redo)
 
-    @rule(data=st.data())
-    def canvas(self, data: st.DataObject) -> None:
+    @rule(rolls=ROLLS)
+    def canvas(self, rolls: tuple[int, ...]) -> None:
         """Drag, click or scroll inside a canvas or the 3D view."""
         found = [node for node in self.hunt.acts(DRAW) if node.get("geometry")]
         if not found:
             return
-        node = data.draw(st.sampled_from(found))
+        node = found[pick(rolls[0], len(found))]
         width, height = node["geometry"][2:4]
-        point = st.tuples(st.integers(0, max(width - 1, 0)), st.integers(0, max(height - 1, 0)))
-        kind = data.draw(st.sampled_from(("drag", "click", "scroll")))
+        start = [pick(rolls[2], max(width, 1)), pick(rolls[3], max(height, 1))]
+        end = [pick(rolls[4], max(width, 1)), pick(rolls[5], max(height, 1))]
+        kind = ("drag", "click", "scroll")[pick(rolls[1], 3)]
         if kind == "drag":
-            self.hunt.step(
-                "drag",
-                target=node["path"],
-                **{"from": list(data.draw(point)), "to": list(data.draw(point))},
-                steps=4,
-            )
+            self.hunt.step("drag", target=node["path"], **{"from": start, "to": end}, steps=4)
         elif kind == "click":
-            self.hunt.step("click", target=node["path"], at=list(data.draw(point)))
+            self.hunt.step("click", target=node["path"], at=start)
         else:
-            self.hunt.step(
-                "scroll",
-                target=node["path"],
-                delta=data.draw(st.sampled_from((-240, -120, 120, 240))),
-            )
+            delta = (-240, -120, 120, 240)[pick(rolls[2], 4)]
+            self.hunt.step("scroll", target=node["path"], delta=delta)
 
     def texts(self) -> st.SearchStrategy[str]:
         """Printable ASCII up to `TEXT_SIZE` characters, and the profile's samples."""

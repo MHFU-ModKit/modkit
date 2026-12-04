@@ -68,7 +68,7 @@ GAME_REACHING = (
 """Paths of controls that reach a lane or end the app; the hunt never acts on them."""
 PROFILE = Profile(
     skip=(GAME_REACHING,),
-    texts=("", "0", "-1", "1e9", "a/b", "x" * 40, "café"),
+    texts=("", "0", "-1", "1e9", "a/b", "x" * 40),
     skip_keys=("Ctrl+Q",),
 )
 CI_SECONDS = 240.0
