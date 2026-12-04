@@ -333,7 +333,7 @@ class Rig:
         return state_file(int(state), launcher.lane)
 
     def load(self, state: int | str | Path) -> None:
-        """Load a savestate into the running game; a framework plugin stops until a cold boot."""
+        """Load a savestate into the running game; a plugin runs on if the state carries it."""
         self.session.client.load_state(self.state_path(self.launcher, state))
         self.session.wait(
             lambda: self.session.game.player.loaded, 10.0, "the player after the load"

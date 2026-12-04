@@ -7,8 +7,9 @@
     mhfu go-on-quest --rank 1 --quest Velocidrome
     mhfu go-on-quest --board hall --rank 0 --quest gather --until accepted
 
-It always cold boots, since plugins load on a cold boot only, and leaves the emulator running
-where it stopped unless --stop. It fast-forwards until it stops, unless --no-fast.
+It always cold boots, so the plugins load and the result can be saved as a state that carries
+them; it leaves the emulator running where it stopped unless --stop. It fast-forwards until it
+stops, unless --no-fast.
 """
 
 from __future__ import annotations

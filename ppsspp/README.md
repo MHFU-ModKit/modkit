@@ -76,7 +76,8 @@ with DockerEmulator(game="/iso/game.iso") as emu, Client.connect(port=emu.port()
 `ppsspp-ctl` starts, stops and restarts PPSSPP inside the container, shows its log and captures
 its display (`docker compose exec -T ppsspp ppsspp-ctl screenshot > shot.png`). Paths given to it,
 or to `save_state()`, are the container's: `/iso` holds the images and `/config/ppsspp/PSP` is the
-memory stick. A `--state` launch skips the cold boot, so PRX plugins do not load.
+memory stick. A `--state` launch skips the cold boot: a PRX plugin runs only if the state was
+saved with it running, and then in the build it was saved with.
 
 On Linux, `setup.sh` hands the container the GPU's render node for Vulkan; without one, as under
 Docker Desktop, PPSSPP renders in software.
