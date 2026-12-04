@@ -4,6 +4,7 @@
 #include <pspthreadman.h>
 #include <pspsysmem.h>
 
+#include "internal.h"
 #include "mhfu/log.h"
 #include "lua_host.h"
 #include "tlsf.h"
@@ -19,7 +20,8 @@
 
 static tlsf_t    g_tlsf;
 static SceUID    g_slab_uid = -1;
-static unsigned  g_live;           /* bytes in Lua's blocks */
+/* bytes in Lua's blocks, kept in the status block for a debugger */
+static volatile uint32_t &g_live = mhfu_status_block[MHFU_FW_STATUS_SLAB_USED / 4];
 unsigned         mhfu_lua_slab_peak;
 
 unsigned mhfu_lua_slab_live(void) { return g_live; }

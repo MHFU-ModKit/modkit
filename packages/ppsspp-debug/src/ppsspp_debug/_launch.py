@@ -77,7 +77,8 @@ class LocalEmulator:
     """PPSSPP as a child process of this one.
 
     PPSSPP opens the debugger at startup only with `RemoteDebuggerOnStartup = True` in its
-    ppsspp.ini. A `state` launch skips the cold boot, so PRX plugins do not load.
+    ppsspp.ini. A `state` launch skips the cold boot: a PRX plugin runs only if the state was
+    saved with it running.
     """
 
     host = "127.0.0.1"

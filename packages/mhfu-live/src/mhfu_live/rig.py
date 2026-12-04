@@ -33,7 +33,7 @@ from mhfu.structs import DRAW_GATE, BigMonster
 from mhfu.writes import Pushed
 from mhfu_ai_script import brainfile, build
 from PIL import Image, ImageDraw, ImageFont
-from ppsspp_debug import DebuggerError, Disconnected, Lane, find_debuggers
+from ppsspp_debug import DebuggerError, Disconnected, Lane, NotStarted, find_debuggers
 
 from mhfu_live import boot, quests, route, script_push, survival
 from mhfu_live import stick as stick_module
@@ -233,9 +233,7 @@ def _paused(session: Session) -> bool:
     """Stopped the CPU; False while PPSSPP says it has not started."""
     try:
         session.client.pause()
-    except DebuggerError as error:
-        if error.message != "CPU not started":
-            raise
+    except NotStarted:
         return False
     return True
 
@@ -333,7 +331,7 @@ class Rig:
         return state_file(int(state), launcher.lane)
 
     def load(self, state: int | str | Path) -> None:
-        """Load a savestate into the running game; a framework plugin stops until a cold boot."""
+        """Load a savestate into the running game; a plugin runs on if the state carries it."""
         self.session.client.load_state(self.state_path(self.launcher, state))
         self.session.wait(
             lambda: self.session.game.player.loaded, 10.0, "the player after the load"

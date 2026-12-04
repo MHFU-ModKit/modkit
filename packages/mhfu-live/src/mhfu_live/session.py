@@ -216,9 +216,9 @@ class Session:
     ) -> Session:
         """Start the game, or attach to the one running.
 
-        `cold` restarts a running emulator, since plugins load on a cold boot only. A `state`
-        launch always restarts, because PPSSPP reads it at startup only; it skips the cold boot,
-        so plugins do not load.
+        `cold` restarts a running emulator, since plugins load on a cold boot. A `state` launch
+        always restarts, because PPSSPP reads it at startup only; it skips the cold boot, so a
+        plugin runs only if the state was saved with it running.
         """
         launcher = launcher or Launcher.from_env()
         fresh = cold or state is not None

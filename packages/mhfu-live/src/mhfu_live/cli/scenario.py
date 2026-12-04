@@ -9,6 +9,7 @@ cached states.
     mhfu scenario states --list
     mhfu scenario states --prune
 
+`check` names each good file's tiers: A when `mhfu-sim scenario` can run it too, B in a lane.
 `run` exits 0 for a pass, 1 a fail, 2 an invalid run (it measured nothing) and 3 an error; `suite`
 0 when every file passed, 1 otherwise, 3 when it could not start. Every run's evidence
 (result.json, screenshots of a failure) is in `--out`, which may not lie in a git work tree that
@@ -24,7 +25,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mhfu.scenario import ScenarioError, load
+from mhfu.scenario import Scenario, ScenarioError, load, tiers
 from ppsspp_debug import Lane
 
 from mhfu_live.cli.live import launcher, launcher_args
@@ -85,13 +86,27 @@ def check(args: argparse.Namespace) -> int:
     bad = 0
     for path in args.files:
         try:
-            problems = run.check(load(path), args.root)
+            scenario = load(path)
         except ScenarioError as error:
             problems = [str(error)]
+        else:
+            problems = run.check(scenario, args.root)
+            if not problems:
+                print(f"{path}: {tier(scenario)}")
         for problem in problems:
             print(f"{path}: {problem}", file=sys.stderr)
         bad += bool(problems)
     return int(bad > 0)
+
+
+def tier(scenario: Scenario) -> str:
+    """Which tiers can run `scenario`, with what keeps it out of the simulator."""
+    reasons = tiers.sim_problems(scenario)
+    if not reasons:
+        return "tiers A and B"
+    return "tier B; not in the simulator: " + ", ".join(
+        dict.fromkeys(reason.split(":", 1)[0] for reason in reasons)
+    )
 
 
 def default_out(kind: str, name: str) -> Path:

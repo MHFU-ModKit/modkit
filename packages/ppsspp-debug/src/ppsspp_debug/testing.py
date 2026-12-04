@@ -32,6 +32,8 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request
 
+from ._errors import NotStarted
+
 __all__ = ["FakePPSSPP", "ThreadedFake", "thread"]
 
 Handler = Callable[[ServerConnection, dict[str, Any]], Awaitable[None]]
@@ -72,6 +74,8 @@ class FakePPSSPP:
         self.ticks = 0
         self.regs: dict[str, int] = {"zero": 0, "a0": 0, "a1": 0, "ra": 0, "sp": 0}
         self.game: dict[str, str] | None = {"id": "TEST00000", "version": "1.00", "title": "Test"}
+        self.cpu_started = True
+        """False: requests that need the CPU (memory, evaluate, stepping) answer NotStarted."""
         self.breakpoints: dict[int, dict[str, Any]] = {}
         self.watchpoints: dict[tuple[int, int], dict[str, Any]] = {}
         self.speed = 60
@@ -132,6 +136,8 @@ class FakePPSSPP:
                 handler = self._table.get(msg["event"])
                 if handler is None:
                     await self._fail(websocket, msg, "Bad message: unknown event")
+                elif not self.cpu_started and _needs_cpu(msg["event"]):
+                    await self._fail(websocket, msg, NotStarted.MESSAGE)
                 else:
                     await handler(websocket, msg)
         except ConnectionClosed:
@@ -533,6 +539,11 @@ class FakePPSSPP:
         limit = 0 if self.fast_forward else self.speed
         state = {"fastForward": self.fast_forward, "percent": self.percent, "limitFps": limit}
         await self._reply(websocket, msg, **state)
+
+
+def _needs_cpu(event: str) -> bool:
+    """PPSSPP answers this event only once the CPU runs."""
+    return event.startswith("memory.") or event in ("cpu.evaluate", "cpu.stepping", "cpu.resume")
 
 
 def thread(

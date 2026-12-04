@@ -572,8 +572,8 @@ def _bind(world: World) -> None:
             world.monsters[monster.label] = bound
 
 
-def setup(world: World, seed: int | None) -> None:
-    """`[player]`, `[[monster]]` and `[rng]` of the file, applied to the started game."""
+def setup(world: World) -> None:
+    """`[player]` of the file applied to the started game, and its monsters bound."""
     rig, scenario = world.rig, world.scenario
     spec = scenario.player
     player = world.session.game.player
@@ -588,6 +588,12 @@ def setup(world: World, seed: int | None) -> None:
     if spec.health is not None:
         player.health = player.max_hp if spec.health == "max" else spec.health
     _bind(world)
+
+
+def begin(world: World, seed: int | None) -> None:
+    """The file's own acts at t = 0, `[[monster]]` summons and holds, `[rng]` and `[run] speed`:
+    the sources are armed by then, so they count what the acts cause."""
+    rig, scenario = world.rig, world.scenario
     for monster in scenario.monster:
         bound = world.monster(monster.label)
         if monster.summon is not None:
@@ -716,8 +722,10 @@ class Execution:
             return None
         return framework_status.read(self.world.session.mem, self.status_at)
 
-    def sample(self, moment: float) -> None:
-        """One sample at emulated `moment`: every expression, the guards, the sources."""
+    def sample(self, moment: float, now: float | None = None) -> None:
+        """One sample at emulated `moment`: every expression, the guards, the sources. `now` is
+        the emulated time measured, later than `moment` while the timeline catches up after a
+        step that overran."""
         game = self.world.session.game
         status = self.read_status()
         scope = self.scope(moment, status)
@@ -739,25 +747,26 @@ class Execution:
                 values[text] = None
         self.samples.append(verdict.Sample(moment, values))
         self.sources.observe(values)
-        self.guards(moment, status)
+        self.guards(moment, status, moment if now is None else now)
         self.final_status = status
 
-    def guards(self, moment: float, status: FrameworkStatus | None) -> None:
+    def guards(self, moment: float, status: FrameworkStatus | None, now: float) -> None:
         run, game = self.world.scenario.run, self.world.session.game
         if run.death != "allowed" and (game.player.health == 0 or game.screen_state == Screen.CART):
             self.trip("G1", f"the hunter died at {moment:.1f} s")
         if run.area != "free" and game.area_index != self.area:
             self.trip("G2", f"area {self.area} became {game.area_index} at {moment:.1f} s")
         if status is not None:
-            self.beats(moment, status)
+            self.beats(now, status)
 
-    def beats(self, moment: float, status: FrameworkStatus) -> None:
+    def beats(self, now: float, status: FrameworkStatus) -> None:
+        """G3 over measured time: samples that catch up after a long step lie close together."""
         if not status.current:
             self.trip("G3", "the status block is of another layout")
             return
         if self.reference is None:
-            self.reference = (moment, status)
-        span = moment - self.reference[0]
+            self.reference = (now, status)
+        span = now - self.reference[0]
         if span >= MIN_BEAT_SPAN:
             stuck = [
                 name
@@ -766,7 +775,7 @@ class Execution:
             ]
             if stuck:
                 self.trip("G3", f"no beat of {', '.join(stuck)} in {span:.1f} s")
-            self.reference = (moment, status)
+            self.reference = (now, status)
 
     def poll_sources(self) -> None:
         self.sources.poll()
@@ -784,16 +793,16 @@ class Execution:
         started: set[int] = set()
         moment = 0.0
         for moment, kind, index in scenario.timeline():
-            self.advance(origin, moment, frames, deadline)
+            now = self.advance(origin, moment, frames, deadline)
             if kind == model.STEP:
                 if fire(self.world, scenario.step[index], frames):
                     self.area = session.game.area_index
             else:
                 if frames is None:
                     with session.client.paused():
-                        self.sample(moment)
+                        self.sample(moment, now)
                 else:
-                    self.sample(moment)
+                    self.sample(moment, now)
                 self.poll_sources()
                 if checkpoints is not None:
                     checkpoints.tick()
@@ -814,8 +823,9 @@ class Execution:
 
     def advance(
         self, origin: float, moment: float, frames: timecontrol.Frames | None, deadline: float
-    ) -> None:
-        """Let the game run until `moment` emulated seconds after `origin`."""
+    ) -> float:
+        """Let the game run until `moment` emulated seconds after `origin`; the seconds since
+        `origin` it then measures, past `moment` after a step that overran."""
         session = self.world.session
         while (now := session.emulated() - origin) < moment - 1e-6:
             if time.monotonic() > deadline:
@@ -825,6 +835,7 @@ class Execution:
                 continue
             rate = self.rate()
             session.sleep(max(0.01, 0.8 * (moment - now) / rate))
+        return now
 
     def rate(self) -> float:
         speed = self.world.scenario.run.speed
@@ -901,7 +912,7 @@ def _execute(
     address = framework_status.locate(session.mem) if scenario.has_framework else None
     if scenario.has_framework and address is None:
         raise RunError("no framework status block after the start")
-    setup(world, seed)
+    setup(world)
     if address is not None:
         outcome.first = framework_status.read(session.mem, address)
     spec = scenario.player
@@ -917,6 +928,7 @@ def _execute(
             stack.callback(session.client.resume)
         else:
             frames = None
+        begin(world, seed)
         try:
             execution.run(frames)
         finally:  # a debugger failure mid-run still reports how far it got

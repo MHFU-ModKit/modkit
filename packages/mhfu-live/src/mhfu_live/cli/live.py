@@ -32,7 +32,7 @@ def register(sub: Subparsers) -> None:
     parser.add_argument(
         "--state",
         help="savestate to load at launch, as the emulator sees it; skips the cold boot, "
-        "so plugins do not load",
+        "so a plugin runs only if the state was saved with it running",
     )
     parser.add_argument("--cold", action="store_true", help="restart an emulator already running")
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for the game")

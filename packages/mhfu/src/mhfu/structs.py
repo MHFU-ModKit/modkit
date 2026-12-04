@@ -358,6 +358,7 @@ class FrameworkStatus(View):
     reload_fails = u32(addresses.FW_STATUS.RELOAD_FAILS)
     hooks_ok = u32(addresses.FW_STATUS.HOOKS_OK)
     hooks_failed = u32(addresses.FW_STATUS.HOOKS_FAILED)
+    slab_used = u32(addresses.FW_STATUS.SLAB_USED)
     beat_counts = u32s(addresses.FW_STATUS.BEATS)
     event_counts = u32s(addresses.FW_STATUS.EVENTS)
 

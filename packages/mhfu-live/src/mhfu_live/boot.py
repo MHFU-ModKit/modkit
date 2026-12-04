@@ -120,12 +120,17 @@ def to_village(session: Session, language: str = "english", timeout: float = 60.
     Cross from the main menu until the village: the menu opens on Continue when a save exists,
     and the screens between (character list, load question, messages) take cross. Their scene
     ids and the menu's highlight move with the language, so none is steered or checked. The
-    character list has no known cursor cell, so other slots cannot be chosen closed-loop.
+    character list has no known cursor cell, so other slots cannot be chosen closed-loop. The
+    character list flashes the free-roam scene over the save's area, so the player must be loaded.
     """
     boot_to_main_menu(session, language)
     window = 1.0
     session.press_until(
-        lambda: dialog.has_control(session) and session.game.map_subsection == VILLAGE,
+        lambda: (
+            dialog.has_control(session)
+            and session.game.map_subsection == VILLAGE
+            and session.game.player.loaded
+        ),
         "village",
         frames=4,
         attempts=max(1, round(timeout / window)),

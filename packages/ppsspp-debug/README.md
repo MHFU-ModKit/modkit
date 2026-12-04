@@ -72,7 +72,7 @@ with LocalEmulator("/path/to/PPSSPPSDL", "/path/to/game.iso") as emu:
 `DockerEmulator()` drives PPSSPP in the modkit's headless container
 ([`ppsspp/`](../../ppsspp)) through its `ppsspp-ctl`, relaunches it when it dies right after
 reporting ready, and captures its display with `screenshot()`. A `state=` launch skips the cold
-boot, so PRX plugins do not load.
+boot: a PRX plugin runs only if the state was saved with it running.
 
 `Lane(n).prepare(game).emulator(binary)` is a PPSSPP of its own: its own HOME (memory stick),
 game image and debugger port 45100 + n, hidden on macOS, so several run side by side.

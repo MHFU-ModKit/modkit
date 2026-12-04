@@ -30,7 +30,8 @@ def test_framework_status(ram):
     thread = addresses.FW_THREAD.number("lua_exec") - 1
     ram.write_u32(MONSTER + addresses.FW_STATUS.EVENTS + 4 * event, 3)
     ram.write_u32(MONSTER + addresses.FW_STATUS.BEATS + 4 * thread, 7)
-    assert status.current
+    ram.write_u32(MONSTER + addresses.FW_STATUS.SLAB_USED, 4096)
+    assert status.current and status.slab_used == 4096
     assert status.events["map_section_entered"] == sum(status.events.values()) == 3
     assert status.beats["lua_exec"] == sum(status.beats.values()) == 7
 

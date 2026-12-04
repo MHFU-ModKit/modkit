@@ -48,7 +48,8 @@ class Game(FakePPSSPP):
         await self.execute(addresses.FRAME_SEAM)
 
     async def _evaluate(self, websocket, msg):
-        assert msg["expression"] == "usec"
+        if msg["expression"] != "usec":  # wait_for_game's probe
+            return await super()._evaluate(websocket, msg)
         await self._reply(websocket, msg, uintValue=self.usec % USEC_WRAP, floatValue="0")
 
     async def _save_state(self, websocket, msg):

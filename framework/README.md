@@ -80,7 +80,9 @@ On a real PSP under PRO CFW, `seplugins/game.txt` names `mhfu_boot.prx` instead:
 ms0:/PSP/PLUGINS/mhfu_framework/mhfu_boot.prx 1
 ```
 
-The plugin loads on a cold boot only; after loading a PPSSPP savestate it no longer runs.
+The plugin loads on a cold boot. A PPSSPP savestate saved with it running carries it, its threads
+and its build: loaded or launched with `--state`, that build runs on. A state saved without it
+has none until the next cold boot.
 
 ## Lua mods
 

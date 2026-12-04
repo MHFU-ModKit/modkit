@@ -5,8 +5,8 @@
 #   ppsspp-ctl start [--iso PATH] [--state PATH] [--backend vulkan|opengl|software]
 #   ppsspp-ctl stop | restart | status | log [-f] | config
 #   ppsspp-ctl screenshot > shot.png
-# `start` returns once this PPSSPP owns the debugger port. A --state launch skips the cold boot,
-# so PRX plugins do not load.
+# `start` returns once this PPSSPP owns the debugger port. A --state launch skips the cold boot:
+# a PRX plugin runs only if the state was saved with it running.
 set -uo pipefail
 
 BIN="${PPSSPP_BIN:-/opt/ppsspp/PPSSPPSDL}"
