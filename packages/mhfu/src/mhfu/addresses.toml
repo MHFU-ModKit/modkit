@@ -1287,4 +1287,5 @@ STEER_TRAVEL_SCALE = { value = 4, doc = "a travel sample's units to a world unit
 FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
 MOVE_STATE_CANARY = { value = 0x4D4F5650, doc = "MOVE_STATE.MAGIC: 'MOVP'" }
 EM_MOVES_CANARY = { value = 0x564F4D45, doc = "EM_MOVES.MAGIC: 'EMOV'" }
+NO_FLOOR_Y = { value = 1000, doc = "ENTITY.GROUND_Y of a big monster GROUND_QUERY found no floor under (measured live: out of the player's section, not drawn; real floors read 0 to 50 on the snowy mountains)" }
 FW_LAYOUT = { value = 2, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }

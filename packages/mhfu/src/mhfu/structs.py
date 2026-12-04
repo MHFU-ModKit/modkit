@@ -531,10 +531,12 @@ class BigMonster(Entity):
         return min(count, chain)
 
     @property
-    def clearance(self) -> float:
+    def clearance(self) -> float | None:
         """The lowest posed joint's height over GROUND_Y (`posed_joints`), one read of the joint
-        array."""
+        array; None while GROUND_Y is NO_FLOOR_Y, the monster over no floor."""
         count, joints, ground = self.posed_joints, self.joints, self.ground_y
+        if ground == addresses.NO_FLOOR_Y:
+            return None
         assert addresses.JOINT.size
         raw = self.mem.read(joints, self.joint_count * addresses.JOINT.size)
         height = addresses.JOINT.POSITION + 4  # y of the world position

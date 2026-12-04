@@ -167,6 +167,13 @@ def test_clearance_is_the_lowest_joint_over_the_ground(ram):
     assert pose_joints(ram, [-30.0, 20.0], ground=0.0).clearance == pytest.approx(-30.0)
 
 
+def test_clearance_is_none_over_no_floor(ram):
+    monster = pose_joints(ram, [1000.0, 1010.0], ground=float(addresses.NO_FLOOR_Y))
+    assert monster.clearance is None
+    monster.ground_y = addresses.NO_FLOOR_Y + 0.5
+    assert monster.clearance == pytest.approx(-0.5 + 1000.0 - 1000.0)
+
+
 def test_the_tail_tips_chain_is_not_a_posed_joint(ram):
     """ATTACH writes the chain's POSE only: its world position stays at the entity's origin."""
     monster = pose_joints(ram, [140.0, 95.5, 40.0, 3.0, 2.0], ground=0.0)
