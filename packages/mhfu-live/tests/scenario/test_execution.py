@@ -194,7 +194,7 @@ def test_a_debugger_error_is_not_swallowed(execution):
 
 SERIES = TEXT.replace(
     "[start]",
-    '[record]\nseries = ["giadrome.clip[1]", "moves.started", "own.plays"]\n[start]',
+    '[record]\nseries = ["giadrome.clip_player[1]", "moves.started", "own.plays"]\n[start]',
 )
 
 
@@ -218,7 +218,7 @@ def test_a_sample_reads_the_move_player_and_the_own_registry(series_execution):
     series_execution.sample(0.5)
     [sample] = series_execution.samples
     assert (sample.values["moves.started"], sample.values["own.plays"]) == (7, 3)
-    assert sample.values["giadrome.clip[1]"] == 0.0
+    assert sample.values["giadrome.clip_player[1]"] == 0.0
 
 
 def test_a_view_the_expressions_do_not_read_is_not_looked_for(execution, monkeypatch):
@@ -242,14 +242,21 @@ def test_a_move_player_published_late_is_found_by_a_later_sample(series_executio
 def test_the_series_and_the_census_are_written_beside_the_result(tmp_path):
     scenario = model.loads(SERIES.replace("series =", 'census = "giadrome"\nseries ='))
     samples = [
-        verdict.Sample(0.0, {"giadrome.clip[1]": 1.5, "moves.started": None, "own.plays": 3}),
-        verdict.Sample(0.2, {"giadrome.clip[1]": 2.5, "moves.started": 4, "own.plays": 3}),
+        verdict.Sample(
+            0.0, {"giadrome.clip_player[1]": 1.5, "moves.started": None, "own.plays": 3}
+        ),
+        verdict.Sample(0.2, {"giadrome.clip_player[1]": 2.5, "moves.started": 4, "own.plays": 3}),
     ]
     census = hits.census([], 10.0)
     written = run._write_records(scenario, samples, census, tmp_path)
     assert written == [run.SERIES_FILE, run.CENSUS_FILE]
     rows = [json.loads(line) for line in (tmp_path / run.SERIES_FILE).read_text().splitlines()]
-    assert rows[0] == {"t": 0.0, "giadrome.clip[1]": 1.5, "moves.started": None, "own.plays": 3}
+    assert rows[0] == {
+        "t": 0.0,
+        "giadrome.clip_player[1]": 1.5,
+        "moves.started": None,
+        "own.plays": 3,
+    }
     assert [row["t"] for row in rows] == [0.0, 0.2]
     document = json.loads((tmp_path / run.CENSUS_FILE).read_text())
     assert document["label"] == "giadrome" and document["seconds"] == 10.0

@@ -193,7 +193,7 @@ def test_clip_is_part_zeros_player(ram):
     ram.write(block + addresses.CLIP_BLOCK.PHASE, struct.pack("<f", 12.5))
     ram.write(block + addresses.CLIP_BLOCK.END, struct.pack("<f", 90.0))
     ram.write(block + addresses.CLIP_BLOCK.SPEED, struct.pack("<f", 2.0))
-    assert monster.clip == (node, 12.5, 90.0, 2.0)
+    assert monster.clip_player == (node, 12.5, 90.0, 2.0)
 
 
 def test_sever_state_and_the_cut_counter(ram):

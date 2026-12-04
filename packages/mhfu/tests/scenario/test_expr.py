@@ -26,7 +26,7 @@ PLAYER = addresses.PLAYER_ENTITY
         "1 if quest.timer else 2",
         "-t < 0",
         "metric.ticks.delta > 3 and metric.notice < 4",
-        "tigrex.clearance < 10 and tigrex.clip[1] >= 0 and tigrex.mesh_mask[1] == 0",
+        "tigrex.clearance < 10 and tigrex.clip_player[1] >= 0 and tigrex.mesh_mask[1] == 0",
         "tigrex.flags & 0x4000 != 0 and tigrex.severed",
         "moves.end_counts['clip'] + moves.started + own.plays > own.tag_slot",
     ],

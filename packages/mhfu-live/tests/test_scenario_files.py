@@ -99,7 +99,7 @@ def test_a_port_file_takes_its_port_from_the_command_line() -> None:
 def test_the_recorded_series_and_census_name_the_port() -> None:
     fights = SCENARIO_BY_NAME["port_fights"]
     assert fights.record.census == fights.port_label
-    assert {"port.clearance", "port.clip", "moves.end_counts", "own.tag_slot"} <= set(
+    assert {"port.clearance", "port.clip_player", "moves.end_counts", "own.tag_slot"} <= set(
         fights.record.series
     )
 

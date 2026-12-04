@@ -548,7 +548,7 @@ class BigMonster(Entity):
         return float(lowest - ground)
 
     @property
-    def clip(self) -> tuple[int, float, float, float]:  # type: ignore[override]
+    def clip_player(self) -> tuple[int, float, float, float]:
         """Part 0's clip player as (node, phase, end, speed), read in one request."""
         assert addresses.CLIP_BLOCK.size
         at = self.base + addresses.ENTITY.CLIP_BLOCKS

@@ -44,7 +44,7 @@ which `build.native_mods` puts where the port would ride: the baseline of the po
 a monster whose hit census is written to `census.json` (per move pair: entries and each entry's
 duration, spawns, hits, damage) and feeds a `hits` count. `moves` (the move player's block, with
 `end_counts` by end reason) and `own` (the own-move registry) are read like `framework`; a big
-monster offers `clearance`, `clip`, `severed`, `mesh_mask` and a writable `cut_counter`.
+monster offers `clearance`, `clip_player`, `severed`, `mesh_mask` and a writable `cut_counter`.
 
 From Python, `mhfu_live.scenario.suite.run_seeds(path, seeds, lanes, out, port=...)` runs the file
 once per seed, the seeds dealt over the lanes under the suite's locks.

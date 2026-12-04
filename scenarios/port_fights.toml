@@ -43,7 +43,7 @@ area = "free"
 [record]
 series = [
     "port.clearance",
-    "port.clip",
+    "port.clip_player",
     "port.slot_actions",
     "port.drawn",
     "moves.started",
