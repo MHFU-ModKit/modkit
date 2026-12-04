@@ -6,33 +6,22 @@ Qt tests live in directories named `ui/` and are not collected where Qt cannot l
 neither a display nor Qt's system libraries) or pytest-qt is not installed (`--no-group qt`).
 """
 
-import importlib.util
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ui_driver.qt import loads, offscreen
 
 PORTS = Path(__file__).parents[3] / "ports"
 
 
-def _qt_loads() -> bool:
-    if importlib.util.find_spec("pytestqt") is None:
-        return False
-    try:
-        import PySide6.QtWidgets  # noqa: F401
-    except ImportError:
-        return False
-    return True
-
-
-if _qt_loads():
+if loads(need_pytest_qt=True):
     # no windows on screen unless asked: offscreen draws every widget, but has no GL, so the
     # few tests of a real GL window skip; MHFU_UI_DISPLAY=1 runs them on the display
     if not os.environ.get("MHFU_UI_DISPLAY"):
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        os.environ.setdefault("QT_QPA_OFFSCREEN_NO_GLX", "1")  # else it takes GLX from $DISPLAY
+        offscreen(force=False)
     from mhfu_studio.ui.app import prepare
 
     prepare()  # GL 3.3 core for every QOpenGLWidget: before pytest-qt makes the QApplication
