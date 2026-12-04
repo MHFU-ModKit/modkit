@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -267,7 +268,7 @@ def filed(tmp_path, monkeypatch):
     outcome = run.Outcome()
     stopped = []
     monkeypatch.setattr(Launcher, "stop", lambda self: stopped.append(self) or 0)
-    monkeypatch.setattr(run, "stage", lambda scenario, root, work: {"mods/a.lua": b"a"})
+    monkeypatch.setattr(run, "stage", lambda scenario, root, work, port=None: {"mods/a.lua": b"a"})
     monkeypatch.setattr(run, "start", lambda *args, **kwargs: started)
     return SimpleNamespace(path=path, rig=rig, stopped=stopped, tmp=tmp_path, outcome=outcome)
 
@@ -460,3 +461,69 @@ def test_screenshots_are_kept_for_a_run_that_does_not_pass(filed):
     )
     assert result.verdict == "fail" and result.artifacts == ["shots/0000.png"]
     assert (filed.tmp / "out/shots/0000.png").exists()
+
+
+PORTED = TEXT.replace("hold = true }", "hold = true, port = true }")
+
+
+def test_a_port_reaches_the_stage_and_the_world(filed, monkeypatch):
+    (filed.tmp / "ports").mkdir()
+    (filed.tmp / "ports/p.toml").write_text("")
+    filed.path.write_text(PORTED.replace("[rng]", '[build]\nprx = "none"\n[rng]'))
+    staged, worlds = [], []
+    monkeypatch.setattr(
+        run, "stage", lambda scenario, root, work, port=None: staged.append((work.name, port)) or {}
+    )
+    monkeypatch.setattr(run, "port_facts", lambda manifest: SimpleNamespace(host_species=0x4B))
+    run._execute = lambda world, launcher, out, seed, outcome: (
+        worlds.append(world.port_species) or passing(outcome)
+    )
+    result = run.run_file(
+        filed.path,
+        lane=None,
+        out=filed.tmp / "out",
+        launcher=Launcher(docker=True),
+        root=filed.tmp,
+        port=Path("ports/p.toml"),
+    )
+    assert result.verdict == "pass" and worlds == [0x4B]
+    assert staged == [("filed.p", Path("ports/p.toml"))]
+
+
+def test_without_a_port_the_native_host_runs(filed, monkeypatch):
+    filed.path.write_text(PORTED.replace("[rng]", '[build]\nprx = "none"\n[rng]'))
+    worlds = []
+    run._execute = lambda world, launcher, out, seed, outcome: (
+        worlds.append(world.port_species) or passing(outcome)
+    )
+    run.run_file(filed.path, lane=None, out=filed.tmp / "out", launcher=Launcher(docker=True))
+    assert worlds == [None]
+
+
+def test_a_port_needs_a_port_monster_and_a_manifest(filed):
+    with pytest.raises(ScenarioError, match="port = true"):
+        run.run_file(
+            filed.path,
+            lane=None,
+            out=filed.tmp / "o",
+            launcher=Launcher(docker=True),
+            port=Path("p.toml"),
+        )
+    filed.path.write_text(PORTED.replace("[rng]", '[build]\nprx = "none"\n[rng]'))
+    with pytest.raises(ScenarioError, match="no such manifest"):
+        run.run_file(
+            filed.path,
+            lane=None,
+            out=filed.tmp / "o",
+            launcher=Launcher(docker=True),
+            root=filed.tmp,
+            port=Path("none.toml"),
+        )
+
+
+@pytest.mark.parametrize("fake", [True], indirect=True)
+def test_a_port_monster_binds_the_ports_host_species(game, live_session, tmp_path):
+    scenario = model.loads(PORTED.replace('species = "Tigrex"', 'species = "Giadrome"'))
+    world = run.World(RecordingRig(live_session), scenario, tmp_path, port_species=0x4B)
+    run.setup(world)
+    assert world.monsters["tigrex"].base == TIGREX

@@ -5,6 +5,7 @@ cached states.
 
     mhfu scenario check scenarios/*.toml
     mhfu scenario run scenarios/example.toml --lane 2 --out runs/example
+    mhfu scenario run scenarios/port_fights.toml --port ports/zinogre.toml --lane 2 --seed 3
     mhfu scenario suite smoke --lanes 4,5
     mhfu scenario states --list
     mhfu scenario states --prune
@@ -57,6 +58,11 @@ def register(sub: Subparsers) -> None:
     command.add_argument("--cold", action="store_true", help="a cold boot over a cached state")
     command.add_argument("--repeat", type=int, default=1, help="at least this many runs")
     command.add_argument("--seed", type=int, help="pin the game's random streams to this seed")
+    command.add_argument(
+        "--port",
+        type=Path,
+        help="a port manifest: the file's port = true monster is that port (else the native host)",
+    )
     launcher_args(command)
     command.set_defaults(run=run_command)
 
@@ -147,6 +153,7 @@ def _run(args: argparse.Namespace, out: Path) -> int:
         seed=args.seed,
         launcher=launcher(args),
         root=args.root,
+        port=args.port,
     )
     guards = "".join(f"\n  {guard.guard}: {guard.reason}" for guard in result.guards)
     print(f"{result.scenario.name}: {result.verdict} ({result.start.mode} start){guards}")

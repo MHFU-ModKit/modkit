@@ -10,7 +10,8 @@ One function per phase. `stage` makes the build's tree and `mhfu_live.stick.inst
 `start` decides between a cached state and a cold boot from the evidence of each load; `setup`
 puts the player and the monsters where the file says; `Execution` samples once per timeline
 sample, in one pause, fires the steps at their emulated times and watches the guards. A run
-that measured nothing is `invalid`, never `pass` or `fail`.
+that measured nothing is `invalid`, never `pass` or `fail`. A file with a `port = true` monster
+runs the port `--port` names (`run_file(..., port=...)`), else the native host in its place.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import dataclasses
 import hashlib
 import importlib.metadata
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -48,12 +50,20 @@ from mhfu.scenario.result import (
     dumps_result,
 )
 from mhfu.stage import map_manager
-from mhfu.structs import SPECIES_IDS, BigMonster, FrameworkStatus, Player, Screen
+from mhfu.structs import (
+    SPECIES_IDS,
+    BigMonster,
+    EmMoves,
+    FrameworkStatus,
+    MoveState,
+    Player,
+    Screen,
+)
 from mhfu_ai_script import brainfile, build
 from mhfu_ai_script import stick as brain_stick
 from ppsspp_debug import DebuggerError, Disconnected, Unsupported
 
-from mhfu_live import boot, clips, quests, route, survival, timecontrol
+from mhfu_live import boot, clips, hits, moves, quests, route, survival, timecontrol
 from mhfu_live import framework as framework_status
 from mhfu_live import stick as stick_module
 from mhfu_live.rig import Rig, big_monsters
@@ -62,10 +72,15 @@ from mhfu_live.scenario.sources import Sources
 from mhfu_live.session import Launcher, Session
 
 __all__ = [
+    "CENSUS_FILE",
+    "SERIES_FILE",
     "RunError",
+    "built_port",
+    "builder_digest",
     "cache_key",
     "check",
     "ensure_out_dir",
+    "port_facts",
     "run_file",
     "stage",
 ]
@@ -80,6 +95,10 @@ FRAMES_PER_SECOND = 60
 FILM_FPS = 4.0
 FILM_DIR = "film"
 SHOTS_DIR = "shots"
+SERIES_FILE = "series.jsonl"
+"""One JSON line per sample: the time and the `[record] series` expressions' values."""
+CENSUS_FILE = "census.json"
+"""The `[record] census` monster's hit census (`hits.Census.to_json`)."""
 WALL_PER_EMULATED = 2.0
 """A run ends at `seconds * WALL_PER_EMULATED + WALL_SLACK` wall seconds whatever the clock says."""
 WALL_SLACK = 60.0
@@ -120,6 +139,7 @@ def check(scenario: model.Scenario, root: Path | None = None) -> list[str]:
         "ports": build_spec.ports,
         "port_assets": build_spec.port_assets,
         "brains": build_spec.brains,
+        "native_mods": build_spec.native_mods,
     }
     if build_spec.prx not in ("checkout", "none"):
         wanted["prx"] = [build_spec.prx]
@@ -213,7 +233,7 @@ BUILDER_PACKAGES = ("mhfu", "mhfu_port", "mhfu_ai_script", "mhp_formats")
 DATA_ENV = ("MHFU_DATA", "MHP3RD_DATA")
 
 
-def _builder_digest() -> str:
+def builder_digest() -> str:
     """sha256 over the builder's sources and the game-data roots, so a port is rebuilt when either
     changes. The sources are found and read, never imported (mhfu_port is GPL)."""
     digest = hashlib.sha256()
@@ -228,10 +248,10 @@ def _builder_digest() -> str:
     return digest.hexdigest()
 
 
-def _built_port(manifest: Path) -> Path:
+def built_port(manifest: Path) -> Path:
     """A port built once per manifest, builder and game data: its `inject/`, `mods/lib/` and
     report, in the cache."""
-    key = _sha256(manifest.read_bytes() + _builder_digest().encode())
+    key = _sha256(manifest.read_bytes() + builder_digest().encode())
     built = cache.cache_root() / "ports" / key
     if not built.is_dir():
         partial = built.with_name(f"{key}.partial")
@@ -243,21 +263,28 @@ def _built_port(manifest: Path) -> Path:
     return built
 
 
+def port_facts(manifest: Path) -> inject.PortFacts:
+    """What riding the built port of `manifest` needs: its name, PAC and host species."""
+    problems: list[str] = []
+    report = built_port(manifest) / PORT_REPORT
+    facts = codec.from_json(
+        inject.PortFacts, report.read_text(encoding="utf-8"), "port report", problems
+    )
+    if facts is None:
+        raise RunError(f"{manifest}: {'; '.join(problems)}")
+    return facts
+
+
 def _stage_port(manifest: Path, top: Path, *, rider: bool) -> dict[str, bytes]:
     """Put a built port into the staged `top`; the bridge, runtime and rider that ride it, or
     without `rider` the runtime alone."""
-    built = _built_port(manifest)
+    built = built_port(manifest)
     shutil.copytree(built / INJECT_DIR, top / INJECT_DIR, dirs_exist_ok=True)
     lib = Path(stick_module.MODS_DIR) / inject.LIB
     shutil.copytree(built / lib, top / lib, dirs_exist_ok=True)
     if not rider:
         return clips.runtime_file()
-    problems: list[str] = []
-    facts = codec.from_json(
-        inject.PortFacts, (built / PORT_REPORT).read_text(encoding="utf-8"), "port report", problems
-    )
-    if facts is None:
-        raise RunError(f"{manifest}: {'; '.join(problems)}")
+    facts = port_facts(manifest)
     return clips.port_files(facts.name, facts.pac, facts.host_species, facts.replace, facts.moves)
 
 
@@ -273,11 +300,14 @@ def _ship_brain(path: Path, stick_root: Path) -> None:
     brain_stick.ship(built, stick_root)
 
 
-def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
+def stage(
+    scenario: model.Scenario, root: Path, work: Path, port: Path | None = None
+) -> dict[str, bytes]:
     """The tree the build puts on the stick, as `mhfu_live.stick.install` takes it.
 
     Ports and brains are built into `work` (rebuilt each time); every other file is read from
-    `root`, the modkit checkout.
+    `root`, the modkit checkout. A `port = true` monster rides `port` (a manifest path), or
+    without one the build's `native_mods` stand in for it.
     """
     spec = scenario.build
     shutil.rmtree(work, ignore_errors=True)
@@ -311,14 +341,25 @@ def stage(scenario: model.Scenario, root: Path, work: Path) -> dict[str, bytes]:
             tree.update(_stage_port(manifest, top, rider=False))
         for name in spec.brains:
             _ship_brain(resolve(name, root), stick_root)
+        if port is not None:
+            tree.update(_stage_port(resolve(str(port), root), top, rider=True))
+        else:
+            for name in spec.native_mods:
+                tree[str(mods / Path(name).name)] = resolve(name, root).read_bytes()
     except FileNotFoundError as error:
         raise RunError(f"build: {error}") from error
     return tree | stick_module.read_tree(top)
 
 
-def work_dir(scenario: model.Scenario) -> Path:
-    """Where the scenario's build is staged."""
-    return cache.cache_root() / "build" / scenario.name
+def work_dir(scenario: model.Scenario, port: Path | None = None, lane: int | None = None) -> Path:
+    """Where the scenario's build is staged: one directory per port and lane, so runs of one file
+    on two lanes do not stage over each other."""
+    parts = [
+        scenario.name,
+        *([port.stem] if port else []),
+        *([f"lane{lane}"] if lane is not None else []),
+    ]
+    return cache.cache_root() / "build" / ".".join(parts)
 
 
 def points_of(scenario: model.Scenario, root: Path) -> dict[str, points.Point]:
@@ -366,14 +407,15 @@ def cache_key(
     *,
     launcher: Launcher | None = None,
     root: Path | None = None,
+    port: Path | None = None,
 ) -> str:
-    """What the scenario's start is filed under: the staged tree, the start (with the point it
-    goes to), `stick`'s save, the emulator build and the launcher kind (see `cache.key`)."""
+    """What the scenario's start is filed under: the staged tree (with `port` riding), the start
+    (with the point it goes to), `stick`'s save, the emulator build and the launcher kind (see
+    `cache.key`)."""
     root = Path.cwd() if root is None else root
-    tree = stage(scenario, root, work_dir(scenario))
-    return _key_of(
-        scenario, stick_module.manifest(tree), stick, launcher or Launcher.from_env(), root
-    )
+    launcher = launcher or Launcher.from_env()
+    tree = stage(scenario, root, work_dir(scenario, port, launcher.lane), port)
+    return _key_of(scenario, stick_module.manifest(tree), stick, launcher, root)
 
 
 # --- start ---
@@ -534,6 +576,8 @@ class World:
     monsters: dict[str, BigMonster] = field(default_factory=dict)
     _plan: route.Map | None = None
     _points: dict[str, points.Point] | None = None
+    port_species: int | None = None
+    """The host species of the port a run rides, which its `port = true` monster binds to."""
 
     @property
     def session(self) -> Session:
@@ -560,6 +604,8 @@ def _bind(world: World) -> None:
     ids = {name: number for number, name in SPECIES_IDS.items()}
     for monster in world.scenario.monster:
         species = ids[monster.species]
+        if monster.port and world.port_species is not None:
+            species = world.port_species
 
         def found(species: int = species) -> BigMonster | None:
             taken = {bound.base for bound in world.monsters.values()}
@@ -716,6 +762,15 @@ class Execution:
         self.area = self.start_area
         self.gone: set[str] = set()
         self.reference: tuple[float, FrameworkStatus] | None = None
+        self.moves: MoveState | None = None
+        self.own: EmMoves | None = None
+        self._reads = {
+            name: any(
+                re.search(rf"\b{name}\b", text) for text in [*self.expressions, *scenario.at_end()]
+            )
+            for name in ("moves", "own")
+        }
+        self.bind_views()
 
     def trip(self, guard: str, reason: str) -> None:
         if all(known.guard != guard for known in self.trips):
@@ -726,8 +781,25 @@ class Execution:
         """A tripped guard that makes the run something other than a measurement."""
         return any(verdict.GUARDS[trip.guard].verdict != "inconclusive" for trip in self.trips)
 
+    def bind_views(self) -> None:
+        """The framework blocks the file's expressions read, once found: the move player's through
+        the bridge, em_vhook's by its magic. A sample that comes first finds them later."""
+        session = self.world.session
+        if self._reads["moves"] and self.moves is None:
+            self.moves = moves.published(session)
+        if self._reads["own"] and self.own is None:
+            self.own = moves.own_registry(session.mem)
+
     def scope(self, time_now: float, status: FrameworkStatus | None, extra: object = None) -> Scope:
-        return Scope(self.world.session.mem, time_now, self.world.monsters, status, extra)
+        return Scope(
+            self.world.session.mem,
+            time_now,
+            self.world.monsters,
+            status,
+            extra,
+            self.moves,
+            self.own,
+        )
 
     def read_status(self) -> FrameworkStatus | None:
         if self.status_at is None:
@@ -740,6 +812,8 @@ class Execution:
         step that overran."""
         game = self.world.session.game
         status = self.read_status()
+        if self._reads["moves"] and self.moves is None:
+            self.moves = moves.published(self.world.session)
         scope = self.scope(moment, status)
         registry = set(game.registry)
         for label, monster in self.world.monsters.items():
@@ -914,6 +988,7 @@ class Outcome:
     """Screenshots of the run; kept only when it does not pass."""
     emulated: float = 0.0
     series_sha256: str = ""
+    census: hits.Census | None = None
     error: bool = False
     """The run raised before it could judge: the verdict is `error`."""
 
@@ -960,6 +1035,8 @@ def _execute(
                 outcome.shots = _relative(execution.shots, out)
             sources.poll()
             outcome.counts, outcome.log = sources.counts(), sources.log_lines
+            outcome.census = sources.census()
+            outcome.log += [f"census: {warning}" for warning in sources.census_warnings]
     metrics = verdict.compute_metrics(scenario, execution.samples, outcome.counts)
     scope = execution.scope(execution.emulated, execution.final_status, metric_scope(metrics))
     final = {
@@ -974,7 +1051,32 @@ def _execute(
     outcome.last, outcome.emulated = execution.final_status, execution.emulated
     outcome.shots = _relative(execution.shots, out)
     outcome.artifacts = _relative(sorted((out / FILM_DIR).glob("*")), out)
+    outcome.artifacts += _write_records(scenario, execution.samples, outcome.census, out)
     outcome.series_sha256 = verdict.series_sha256(execution.samples)
+
+
+def _write_records(
+    scenario: model.Scenario,
+    samples: Sequence[verdict.Sample],
+    census: hits.Census | None,
+    out: Path,
+) -> list[str]:
+    """`series.jsonl` (a line per sample) and `census.json` of the `[record]` table, into `out`;
+    the file names written."""
+    written = []
+    if scenario.record.series:
+        rows = (
+            {"t": sample.time, **{text: sample.values.get(text) for text in scenario.record.series}}
+            for sample in samples
+        )
+        lines = (json.dumps(row, default=repr) for row in rows)
+        (out / SERIES_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        written.append(SERIES_FILE)
+    if census is not None:
+        document = {"label": scenario.record.census, **census.to_json()}
+        (out / CENSUS_FILE).write_text(json.dumps(document), encoding="utf-8")
+        written.append(CENSUS_FILE)
+    return written
 
 
 def _debugger_state(started: Started | None) -> str:
@@ -1014,12 +1116,14 @@ def _one_run(
     *,
     cold: bool,
     seed: int | None,
+    port: Path | None,
 ) -> Result:
     """One run of the scenario; a failure to measure is in the result, never raised."""
     began = time.monotonic()
     stick_path = launcher.stick()
     notes: list[str] = []
-    manifest = stick_module.install(stick_path, stage(scenario, root, work_dir(scenario)))
+    work = work_dir(scenario, port, launcher.lane)
+    manifest = stick_module.install(stick_path, stage(scenario, root, work, port))
     emulator = cache.emulator_identity(launcher)
     name = _key_of(scenario, manifest, stick_path, launcher, root)
     context = Context(scenario, source, launcher, name, manifest, emulator, began)
@@ -1034,7 +1138,10 @@ def _one_run(
             root=root,
             log=notes.append,
         )
-        _execute(World(outcome.started.rig, scenario, root), launcher, out, seed, outcome)
+        world = World(outcome.started.rig, scenario, root)
+        if port is not None:
+            world.port_species = port_facts(resolve(str(port), root)).host_species
+        _execute(world, launcher, out, seed, outcome)
     except (DebuggerError, Disconnected, TimeoutError) as error:
         notes.append(f"debugger: {error}")
         notes.append(_debugger_state(outcome.started))
@@ -1106,10 +1213,14 @@ def run_file(
     seed: int | None = None,
     launcher: Launcher | None = None,
     root: Path | None = None,
+    port: Path | None = None,
 ) -> Result:
     """Run the scenario at `path` in `lane` (or `launcher`'s emulator), writing `result.json` to
     `out`; with more than one run, each run's to `out/run-N/` and the verdict is the file's
     `pass` rule over them, the metrics staying per run.
+
+    `port` is a port manifest: the file's `port = true` monster is that port, built once and
+    ridden; without it the file runs the native host. A file with no such monster takes no port.
 
     `repeat` is a minimum: a file's own `repeat` applies too. `cold` and the file's `cold` force a
     cold boot. Raises `model.ScenarioError` for a file that does not check; the offline checks the
@@ -1119,6 +1230,10 @@ def run_file(
     scenario = model.load(path)
     if found := check(scenario, root):
         raise model.ScenarioError("\n".join(found))
+    if port is not None and scenario.port_label is None:
+        raise model.ScenarioError(f"{path}: --port needs a [[monster]] with port = true")
+    if port is not None and not resolve(str(port), root).is_file():
+        raise model.ScenarioError(f"port {port}: no such manifest under {root}")
     base = launcher or Launcher.from_env()
     launcher = dataclasses.replace(base, lane=lane) if lane is not None else base
     if routes_over_exits(scenario):
@@ -1142,6 +1257,7 @@ def run_file(
             run_out,
             cold=cold or scenario.run.cold,
             seed=seed,
+            port=port,
         )
         (run_out / "result.json").write_text(dumps_result(result), encoding="utf-8")
         results.append(result)

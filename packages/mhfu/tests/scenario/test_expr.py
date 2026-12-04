@@ -4,8 +4,8 @@ import pytest
 from mhfu import addresses
 from mhfu.scenario import Context, Expression, ExpressionError, Scope, metric_scope
 from mhfu.scenario.expr import problems
-from mhfu.structs import BigMonster, FrameworkStatus
-from simpleeval import NameNotDefined
+from mhfu.structs import BigMonster, EmMoves, FrameworkStatus, MoveState
+from simpleeval import AttributeDoesNotExist, NameNotDefined
 
 CONTEXT = Context(frozenset({"tigrex"}), True, (("ticks", "value"), ("notice", "number")))
 MONSTER = addresses.RAM.start + 0x90_0000
@@ -26,6 +26,9 @@ PLAYER = addresses.PLAYER_ENTITY
         "1 if quest.timer else 2",
         "-t < 0",
         "metric.ticks.delta > 3 and metric.notice < 4",
+        "tigrex.clearance < 10 and tigrex.clip_player[1] >= 0 and tigrex.mesh_mask[1] == 0",
+        "tigrex.flags & 0x4000 != 0 and tigrex.severed",
+        "moves.end_counts['clip'] + moves.started + own.plays > own.tag_slot",
     ],
 )
 def test_accepts(text):
@@ -65,6 +68,7 @@ def test_rejects(text, part):
 
 def test_context_limits_names():
     assert problems("framework.ticks > 0", Context(framework=False))
+    assert all(problems(f"{name}.magic", Context(framework=False)) for name in ("moves", "own"))
     assert "only an at_end" in problems("metric.x.n", Context())[0]
 
 
@@ -106,3 +110,12 @@ def test_a_gone_monster_raises(ram):
 
 def test_repr():
     assert repr(Expression("t > 1", CONTEXT)) == "Expression('t > 1')"
+
+
+def test_the_move_and_own_views_are_bound_when_the_scope_has_them(ram):
+    moves, own = MoveState(ram, MONSTER + 0x2000), EmMoves(ram, MONSTER + 0x3000)
+    moves.started, own.tag_slot = 4, 7
+    values = Scope(ram, moves=moves, own=own)
+    assert Expression("moves.started * 10 + own.tag_slot", CONTEXT).evaluate(values) == 47
+    with pytest.raises(AttributeDoesNotExist):  # a block the bridge has not published
+        Expression("moves.started", CONTEXT).evaluate(Scope(ram))

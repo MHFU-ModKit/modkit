@@ -54,6 +54,20 @@ def test_load_names_the_file(tmp_path):
             "used twice",
         ),
         ({"rng": {"seed": -1}}, "rng.seed"),
+        (
+            {"monster": [{"label": "a", "species": "Tigrex", "port": True}] * 2},
+            "at most one port",
+        ),
+        (
+            {
+                "monster": [{"label": "a", "species": "Tigrex", "port": True}],
+                "build": {"ports": ["ports/p.toml"]},
+            },
+            "build.ports stays empty",
+        ),
+        ({"build": {"native_mods": ["m.lua"]}}, "native_mods goes with"),
+        ({"record": {"census": "ghost"}}, "not a monster label"),
+        ({"record": {"series": ["boss.health"]}}, "record.series: unknown name"),
         ({"run": {"seconds": 0.0}}, "run: seconds"),
         ({"run": {"speed": 0}}, "run.speed"),
         ({"run": {"pass": "2/3"}}, "run.pass"),
@@ -126,6 +140,8 @@ def test_pass_rule_k_of_n(make):
         ({"at": 1.0, "write": "ghost.health", "value": 1}, "names no monster"),
         ({"at": 1.0, "write": "tigrex.nothing", "value": 1}, "not a writable field"),
         ({"at": 1.0, "write": "player.loaded", "value": 1}, "not a writable field"),
+        ({"at": 1.0, "write": "tigrex.cut_counter", "value": 1}, None),
+        ({"at": 1.0, "write": "tigrex.severed", "value": 1}, "not a writable field"),
         ({"every": 1.0, "write": "tigrex.health", "value": 1}, "written once"),
         ({"every": 1.0, "write": "player.health", "value": 1}, None),
         ({"at": 1.0, "rig": "hold", "value": 3}, "value goes with write"),
@@ -243,3 +259,18 @@ def test_timeline_puts_steps_before_the_sample_of_the_same_instant(make):
         (0.5, SAMPLE, 1),
         (1.0, SAMPLE, 2),
     ]
+
+
+def test_record_series_and_census_and_the_port_monster(make):
+    scenario = make(
+        monster=[{"label": "tigrex", "species": "Tigrex", "port": True}],
+        record={
+            "series": ["tigrex.clearance", "moves.end_counts", "own.tag_slot"],
+            "census": "tigrex",
+        },
+        build={"native_mods": ["scenarios/mods/native_host.lua"], "bridge": True},
+    )
+    assert scenario.port_label == "tigrex"
+    assert scenario.sampled()[-3:] == ["tigrex.clearance", "moves.end_counts", "own.tag_slot"]
+    assert dumps(loads(dumps(scenario))) == dumps(scenario)
+    assert make().port_label is None

@@ -10,6 +10,8 @@
 `log` reads the new lines of the stick's framework.log on the host; `executes` and `writes` are
 one log-only trace (`Client.trace`); `monster_events` reads the framework's ring; `hits` counts the
 hunter's HP drops through the hit census's own line format; `changes` counts sampled changes.
+`[record] census` arms the hit census of one monster beside them (`sources.census()` is its
+accounting) and then also counts the `hits` from it: one trace, not two.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from ppsspp_debug import Hit, SyncStream
 
 from mhfu_live import hits, monster_events
 from mhfu_live.session import Session
+
+WRAP = hits.WRAP
 
 __all__ = ["LogTail", "Sources"]
 
@@ -89,11 +93,19 @@ class Sources:
         self._series: dict[str, list[Any]] = {}
         self._hit_start = 0
         self._hit_entity = int(addresses.PLAYER_ENTITY)
+        self._census_label = scenario.record.census
+        self._census_target: hits.Target | None = None
+        self._census_stream: SyncStream[Hit] | None = None
+        self._census_events: list[hits.Event] = []
+        self._census_skipped = 0
+        self.census_warnings: list[str] = []
+        """Why the census is absent or short: an unarmed breakpoint, a species it cannot read."""
 
     def __enter__(self) -> Sources:
         for source in self.sources:
             self._counts[source.key] = 0 if source.kind != "monster_events" else None
         self._arm_trace()
+        self._arm_census()
         self._arm_hits()
         self._find_ring()
         return self
@@ -127,8 +139,34 @@ class Sources:
                 self.session.client.trace(list(self._exec), writes=spans)
             )
 
+    def _arm_census(self) -> None:
+        """The census trace of the `[record] census` monster: the four breakpoints in one."""
+        if self._census_label is None:
+            return
+        monster = self.monsters[self._census_label]
+        try:
+            aim = hits.target(monster.vtable)
+        except hits.NoSpawner as error:
+            self.census_warnings.append(str(error))
+            return
+        client = self.session.client
+        self._hit_start = client.evaluate("usec")
+        self._hit_entity = monster.base
+        player = int(addresses.PLAYER_ENTITY)
+        condition = f"a0 == {monster.base:#x} || a1 == {monster.base:#x} || a0 == {player:#x}"
+        self._census_stream = self._stack.enter_context(
+            client.trace(aim.kinds, condition=condition, log_format=hits.log_format(monster.base))
+        )
+        self._census_target = aim
+        missing = set(aim.kinds) - {armed.address for armed in client.breakpoints()}
+        if missing:
+            where = ", ".join(f"{address:#x}" for address in sorted(missing))
+            self.census_warnings.append(f"breakpoints not armed: {where}")
+
     def _arm_hits(self) -> None:
-        if not any(source.kind == "hits" for source in self.sources):
+        if self._census_stream is not None or not any(
+            source.kind == "hits" for source in self.sources
+        ):
             return
         entity = next(iter(self.monsters.values()), None)
         base = entity.base if entity is not None else int(addresses.PLAYER_ENTITY)
@@ -158,6 +196,7 @@ class Sources:
     def poll(self) -> None:
         """Take what the instruments hold now."""
         self._drain_trace()
+        self._drain_census()
         self._drain_hits()
         self._read_log()
         self._read_ring()
@@ -187,9 +226,25 @@ class Sources:
         for hit in self._drain(self._hit_stream):
             event = hits.parse(hit, self._hit_start, self._hit_entity, kinds)
             if event is not None and (event.delta or 0) < 0:
-                for source in self.sources:
-                    if source.kind == "hits":
-                        self._add(source.key)
+                self._count_hits()
+
+    def _drain_census(self) -> None:
+        target = self._census_target
+        if target is None:
+            return
+        for hit in self._drain(self._census_stream):
+            event = hits.parse(hit, self._hit_start, self._hit_entity, target.kinds)
+            if event is None:
+                self._census_skipped += 1
+                continue
+            self._census_events.append(event)
+            if event.kind == hits.HP and (event.delta or 0) < 0:
+                self._count_hits()
+
+    def _count_hits(self) -> None:
+        for source in self.sources:
+            if source.kind == "hits":
+                self._add(source.key)
 
     def _read_log(self) -> None:
         lines = self._tail.read()
@@ -231,3 +286,14 @@ class Sources:
             if source.kind == "changes":
                 counts[source.key] = verdict.changes(self._series.get(source.changes or "", []))
         return counts
+
+    def census(self) -> hits.Census | None:
+        """The accounting of the census monster over the block so far; None when it is not armed
+        (no census asked, or `census_warnings` says why not)."""
+        if self._census_target is None:
+            return None
+        used = ((self.session.client.evaluate("usec") - self._hit_start) % WRAP) / 1e6
+        found = hits.census(self._census_events, used, hits.REACH, self._census_target.tag)
+        found.skipped = self._census_skipped
+        found.dropped = self._census_stream.dropped if self._census_stream is not None else 0
+        return found

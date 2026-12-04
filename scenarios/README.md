@@ -11,12 +11,15 @@ The format is read and checked by `mhfu.scenario`; `example.toml` is a short one
 | `events_reach_lua` | area changes count `MAP_SECTION_ENTERED`; section and big-monster events reach Lua |
 | `em_vhook_rule` | two Tigrexes run `brains/em75.toml` and a brain rule fires within 60 s |
 | `port_rides` | the Brute port is drawn, enters moves and hits the hunter |
+| `port_fights` | a port (`--port`) or the native Tigrex fights a pinned hunter for 5 minutes; the series and the hit census are recorded |
+| `port_sever` | the tail is hit until it is cut, the tip drops and is counted, the run goes on |
 | `hot_reload` | a rewritten mod is reloaded: `RELOADS` counts and the new line appears |
 | `goto_points`, `lockstep_series` | `rig.goto` over three points; a lockstep run twice with equal sample series |
-| `port_*_fights`, `example_*`, `soak` | each port for 5 minutes, each Lua example for 60 s, every probe for 15 minutes |
+| `example_*`, `soak` | each Lua example for 60 s, every probe for 15 minutes |
 
 `example` and the five from `boot_core` to `hot_reload` are the `smoke` suite; every file is in
-`full`. The probe mods the files load are in [`mods/`](mods), the points of the `rig.goto` files
+`full`, where a file with a `port = true` monster (`port_fights`, `port_sever`) runs once per
+manifest in `ports/`. The probe mods the files load are in [`mods/`](mods), the points of the `rig.goto` files
 in [`maps/`](maps).
 
 ```python
@@ -29,3 +32,19 @@ run.sampled()  # the expressions a runner evaluates each sample
 Every name resolves offline: expression names against the structs, species against `SPECIES_IDS`,
 keys against `addresses.toml`. A file is in normal form (`scenario.dumps`), so a format change
 shows as a diff.
+
+## Ports
+
+A `[[monster]]` with `port = true` is the port the run is given: `mhfu scenario run
+scenarios/port_fights.toml --port ports/zinogre.toml --lane 2 --seed 3` builds the port once (cached by
+its manifest and the builder) and rides it. Without `--port` the same file runs the native host,
+which `build.native_mods` puts where the port would ride: the baseline of the port's numbers.
+
+`[record] series` lists expressions written to `series.jsonl`, one line per sample; `census` names
+a monster whose hit census is written to `census.json` (per move pair: entries and each entry's
+duration, spawns, hits, damage) and feeds a `hits` count. `moves` (the move player's block, with
+`end_counts` by end reason) and `own` (the own-move registry) are read like `framework`; a big
+monster offers `clearance`, `clip_player`, `severed`, `mesh_mask` and a writable `cut_counter`.
+
+From Python, `mhfu_live.scenario.suite.run_seeds(path, seeds, lanes, out, port=...)` runs the file
+once per seed, the seeds dealt over the lanes under the suite's locks.

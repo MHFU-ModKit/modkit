@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from mhfu import addresses
 from mhfu.scenario import model, names, verdict
 from mhfu.structs import BigMonster, Screen
 from mhfu_live import framework as framework_status
+from mhfu_live import hits, moves
 from mhfu_live.scenario import run
 
 TEXT = """
@@ -188,3 +190,78 @@ def test_a_debugger_error_is_not_swallowed(execution):
     execution.expressions["player.health"].evaluate = boom
     with pytest.raises(TimeoutError):
         execution.sample(1.0)
+
+
+SERIES = TEXT.replace(
+    "[start]",
+    '[record]\nseries = ["giadrome.clip_player[1]", "moves.started", "own.plays"]\n[start]',
+)
+
+
+@pytest.fixture
+def series_execution(live_session, fake, clock, tmp_path, monkeypatch):
+    fake.poke("21I", addresses.ENTITY_REGISTRY, *([0] * 9 + [MONSTER] + [0] * 11))
+    fake.poke("H", PLAYER_HP, 100)
+    fake.poke("H", addresses.AREA_INDEX, 98)
+    block, registry = MONSTER + 0x1000, MONSTER + 0x2000
+    fake.poke("I", block + addresses.MOVE_STATE.STARTED, 7)
+    fake.poke("I", registry + addresses.EM_MOVES.PLAYS, 3)
+    state = moves.MoveState(live_session.mem, block)
+    monkeypatch.setattr(moves, "published", lambda session: state)
+    monkeypatch.setattr(moves, "own_registry", lambda mem: moves.EmMoves(mem, registry))
+    world = run.World(SimpleNamespace(session=live_session), model.loads(SERIES), tmp_path)
+    world.monsters["giadrome"] = BigMonster(live_session.mem, MONSTER)
+    return run.Execution(world, Sources(), tmp_path, None)
+
+
+def test_a_sample_reads_the_move_player_and_the_own_registry(series_execution):
+    series_execution.sample(0.5)
+    [sample] = series_execution.samples
+    assert (sample.values["moves.started"], sample.values["own.plays"]) == (7, 3)
+    assert sample.values["giadrome.clip_player[1]"] == 0.0
+
+
+def test_a_view_the_expressions_do_not_read_is_not_looked_for(execution, monkeypatch):
+    monkeypatch.setattr(moves, "published", lambda session: pytest.fail("looked for moves"))
+    monkeypatch.setattr(moves, "own_registry", lambda mem: pytest.fail("scanned for own"))
+    execution.bind_views()
+    execution.sample(0.5)
+    assert execution.moves is None and execution.own is None
+
+
+def test_a_move_player_published_late_is_found_by_a_later_sample(series_execution, monkeypatch):
+    series_execution.moves = None
+    asked = iter([None, moves.MoveState(series_execution.world.session.mem, MONSTER + 0x1000)])
+    monkeypatch.setattr(moves, "published", lambda session: next(asked))
+    series_execution.sample(0.5)
+    series_execution.sample(1.0)
+    values = [sample.values["moves.started"] for sample in series_execution.samples]
+    assert values == [None, 7]
+
+
+def test_the_series_and_the_census_are_written_beside_the_result(tmp_path):
+    scenario = model.loads(SERIES.replace("series =", 'census = "giadrome"\nseries ='))
+    samples = [
+        verdict.Sample(
+            0.0, {"giadrome.clip_player[1]": 1.5, "moves.started": None, "own.plays": 3}
+        ),
+        verdict.Sample(0.2, {"giadrome.clip_player[1]": 2.5, "moves.started": 4, "own.plays": 3}),
+    ]
+    census = hits.census([], 10.0)
+    written = run._write_records(scenario, samples, census, tmp_path)
+    assert written == [run.SERIES_FILE, run.CENSUS_FILE]
+    rows = [json.loads(line) for line in (tmp_path / run.SERIES_FILE).read_text().splitlines()]
+    assert rows[0] == {
+        "t": 0.0,
+        "giadrome.clip_player[1]": 1.5,
+        "moves.started": None,
+        "own.plays": 3,
+    }
+    assert [row["t"] for row in rows] == [0.0, 0.2]
+    document = json.loads((tmp_path / run.CENSUS_FILE).read_text())
+    assert document["label"] == "giadrome" and document["seconds"] == 10.0
+
+
+def test_nothing_is_written_for_a_record_that_asks_for_nothing(tmp_path):
+    assert run._write_records(model.loads(TEXT), [], None, tmp_path) == []
+    assert list(tmp_path.iterdir()) == []

@@ -139,6 +139,8 @@ def test_census_accounts_per_pair():
     assert (
         census.pairs[0, 2].dwell_seconds == 1.0 and census.pairs[0, 2].entries == 0
     )  # held from the start
+    assert (charge.durations, wait.durations, census.pairs[0, 2].durations) == ([2.0], [7.0], [])
+    assert census.to_json()["pairs"]["0,3"]["durations_s"] == [7.0]
     assert dict(census.trips) == {(0, 3): 1}
     assert [(event.time, event.delta) for event in census.loose] == [(9.0, -40)]
     assert dict(census.fired) == {"state": 2, "spawn": 2, "node": 3, "hp": 4}
