@@ -198,7 +198,7 @@ def test_clip_is_part_zeros_player(ram):
 
 def test_sever_state_and_the_cut_counter(ram):
     monster = BigMonster(ram, MONSTER)
-    assert (monster.severed, monster.sever_count, monster.mesh_mask) == (False, 0, (0,) * 8)
+    assert (monster.severed, monster.sever_count, monster.mesh_mask) == (False, 0, (0,) * 16)
     ram.write(MONSTER + addresses.ENTITY.SEVERED, bytes([1]))
     ram.write(MONSTER + addresses.ENTITY.SEVER_COUNT, struct.pack("<b", 1))
     ram.write(MONSTER + addresses.ENTITY.MESH_MASK, bytes([1, 0, 1]))

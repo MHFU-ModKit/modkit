@@ -372,7 +372,7 @@ HP = { offset = 0x2E4, type = "u16", doc = "current HP" }
 COMBAT_NODE = { offset = 0x2EC, type = "ptr", doc = "this entity's collision node (struct COLLISION_NODE); 0 means it cannot deal damage" }
 TARGET = { offset = 0x2F4, type = "ptr", doc = "big monsters: resolved combat target (player or Felyne); flickers, so sample a histogram" }
 TALKABLE = { offset = 0x2FE, type = "u8", doc = "village NPCs: 1 while this NPC shows the talk icon" }
-MESH_MASK = { offset = 0x2FF, type = "bytes", doc = "big monsters: a u8 per PMO mesh, the draw skips mesh k while +k is 0; TAIL_DROP zeroes mesh 1's" }
+MESH_MASK = { offset = 0x2FF, type = "u8[16]", doc = "big monsters: a u8 per PMO mesh (16 read; the field has room for 35), the draw skips mesh k while +k is 0; TAIL_DROP zeroes mesh 1's" }
 STIMULUS_TAG = { offset = 0x322, type = "u16", doc = "stimulus type written by the damage handler; picks alert or flee responses" }
 ANIM_INPUT = { offset = 0x324, type = "u16[3]", doc = "per-body-part animation input = executor action id + 0x3E8 + slot*0xC8" }
 ANIM_MODE = { offset = 0x32C, type = "u16[3]", doc = "per body part, the clip start frame of its last executor dispatch (a3, CLIP_SET's start; 0 = the row's), not a mode" }

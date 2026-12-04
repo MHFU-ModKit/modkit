@@ -497,10 +497,6 @@ DRAW_GATE = 0x8000
 """ENTITY.FLAGS bit a big monster needs, besides ENTITY.SECTION == AREA_INDEX, to be drawn."""
 
 
-MESH_MASK_MESHES = 8
-"""Meshes of a big monster's model MESH_MASK reads; the draw has room for no more."""
-
-
 class BigMonster(Entity):
     """A big monster: the two words VISIBILITY_GATE reads and writes, its AI script's wait, its
     posed joints, its clip player and the tail-cut state."""
@@ -513,6 +509,7 @@ class BigMonster(Entity):
     slot_roots = ptrs(addresses.ENTITY.SLOT_ROOTS)
     ground_y = f32(addresses.ENTITY.GROUND_Y)
     sever_count = s8(addresses.ENTITY.SEVER_COUNT)
+    mesh_mask = u8s(addresses.ENTITY.MESH_MASK)
 
     @property
     def drawn(self) -> bool:
@@ -559,11 +556,6 @@ class BigMonster(Entity):
     def severed(self) -> bool:
         """The tail is cut (SEVERED bit 0, which em75's tail-cut reaction sets)."""
         return bool(self.mem.u8(self.base + addresses.ENTITY.SEVERED) & 1)
-
-    @property
-    def mesh_mask(self) -> tuple[int, ...]:
-        """The draw's per-mesh switch: 0 hides mesh k, TAIL_DROP zeroes the tail's."""
-        return tuple(self.mem.read(self.base + addresses.ENTITY.MESH_MASK, MESH_MASK_MESHES))
 
     @property
     def _cut_counter_at(self) -> int:
