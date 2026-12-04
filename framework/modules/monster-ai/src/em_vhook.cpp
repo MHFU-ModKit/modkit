@@ -307,11 +307,12 @@ static volatile mhfu_em_moves_t *g_moves;   /* the own-move registry */
 /* A monster's dwell and distance, which the rules gate on; one per monster the registry holds */
 typedef struct {
     uint32_t entity, seen;                  /* seen: AI_TICKS at its last AI frame */
-    uint32_t pair, frames;                  /* its pair then, and the AI frames that pair stood */
+    uint32_t pair, frames;                  /* the pair its last AI frame ended in, and the frames it stood */
     uint32_t distance_squared, previous_distance_squared;   /* to its target, f32 bits */
 } dwell_t;
 static dwell_t g_dwells[MHFU_ENTITY_REGISTRY_COUNT];
 static dwell_t *g_dwell_last;               /* the last one dwell_find answered */
+static uint32_t g_dwell_ran;                /* the monster of the last AI frame, whose end pair is CFG_PREV */
 
 /* ent's entry, 0 for none; the status asks from another thread, so the cache is read once */
 static dwell_t *dwell_find(uint32_t ent)
@@ -386,6 +387,7 @@ static void cfg_reset_live(void)
     g_config->prev_pair = g_config->prev2_pair = 0xFFFFFFFFu;
     for (unsigned index = 0; index < MHFU_ENTITY_REGISTRY_COUNT; index++) g_dwells[index] = dwell_t{};
     g_dwell_last = 0;
+    g_dwell_ran = 0;
     g_config->sub_pending = g_config->sub_to_pending = 0;
     g_config->skip = 0;
     g_config->mute_ent = 0;
@@ -1315,10 +1317,12 @@ static uint32_t brain(uint32_t ent)
     if (waits) g_tail->waits++;
     else request(ent);
     uint32_t pair = pair_of(ent);
+    /* the stub kept the pair the last AI frame ended in, its rules and step done: its monster's */
+    if (dwell_t *last = dwell_find(g_dwell_ran)) last->pair = g_config->prev_pair;
+    g_dwell_ran = ent;
     dwell_t *own = dwell_of(ent);
     own->seen = g_config->ai_ticks;
     own->frames = pair == own->pair ? own->frames + 1 : 0;
-    own->pair = pair;
     const uint32_t address = mhfu_move_target_pos(ent);
     float delta_x = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION) - mhfu_mem_read_f32(address);
     float delta_z = mhfu_mem_read_f32(ent + MHFU_ENTITY_POSITION + 8) - mhfu_mem_read_f32(address + 8);

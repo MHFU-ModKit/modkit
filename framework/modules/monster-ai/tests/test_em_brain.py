@@ -739,6 +739,14 @@ def test_rule_enters_a_pair(game: Game) -> None:
     assert game.entered() == []  # its one fire is spent
 
 
+def test_a_pair_a_rule_entered_has_stood_a_frame_at_the_next(game: Game) -> None:
+    """The dwell counts from the pair the AI frame ended in, rules done, as the stub keeps it."""
+    game.rule(0, from_mask=1 << 1, from_sub=3, to_main=3, to_sub=6, count=1)
+    game.rule(1, from_mask=1 << 3, from_sub=6, min_frames=1, to_main=2, to_sub=9, count=1)
+    game.frames(2)
+    assert game.entered() == [(3, 6), (2, 9)]
+
+
 def test_one_fire_a_frame(game: Game) -> None:
     game.rule(0, from_mask=1 << 1, to_main=3, to_sub=6)
     game.rule(1, from_mask=1 << 1, to_main=2, to_sub=9)
