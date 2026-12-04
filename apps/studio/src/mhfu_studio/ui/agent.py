@@ -186,6 +186,14 @@ def _graph_of(widget: QWidget) -> NodeCanvas | None:
     return None
 
 
+def confine(root: Path) -> None:
+    """Places from the environment only, no guess finding the user's; the brains folder, unless
+    the environment names one, in session directory `root`, so a save never lands in the
+    checkout."""
+    places.GUESS_FROM = root
+    os.environ.setdefault(places.BRAINS.env, str(root / "brains"))
+
+
 def main(root: Path, start: argparse.Namespace) -> int:
     """Serves the window `studio open` would show on session directory `root`, offscreen
     whatever the environment says, until it closes."""
@@ -195,7 +203,7 @@ def main(root: Path, start: argparse.Namespace) -> int:
     log = session.stderr.open("a", encoding="utf-8", buffering=1)
     os.dup2(log.fileno(), sys.stderr.fileno())  # Qt's and GL's own lines too
     sys.stderr = log
-    places.GUESS_FROM = root  # places from the environment only: no guess finds the user's
+    confine(root)
     app = application()
     settings = QSettings(str(session.settings), QSettings.Format.IniFormat)
     studio_app = StudioApp(opener(settings), start)

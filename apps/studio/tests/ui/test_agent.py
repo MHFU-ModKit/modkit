@@ -24,7 +24,7 @@ from mhfu_studio.shell import places, testing
 from mhfu_studio.shell.text import keys
 from mhfu_studio.shell.workspace import Choice, Shelf, Warmup
 from mhfu_studio.ui import dialogs
-from mhfu_studio.ui.agent import StudioApp, opener, start_args
+from mhfu_studio.ui.agent import StudioApp, confine, opener, start_args
 from mhfu_studio.ui.testing import FakeWorkspace, gl_or_skip
 from mhfu_studio.ui.view import HeadlessView
 from mhfu_studio.ui.window import Window
@@ -217,6 +217,15 @@ def test_reset_builds_the_window_anew_on_cleared_settings(
         adapter.reset(["--nope"])
 
 
+def test_the_agent_keeps_brain_files_in_its_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(places.BRAINS.env)
+    confine(tmp_path / "session")
+    assert places.path(places.BRAINS) == tmp_path / "session" / "brains"
+    assert places.GUESS_FROM == tmp_path / "session"
+
+
 def test_open_agent_runs_the_agent_not_the_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -244,11 +253,10 @@ def agent_dir() -> Iterator[Path]:
     shutil.rmtree(root, ignore_errors=True)
 
 
-def environment(home: Path) -> dict[str, str]:
+def environment() -> dict[str, str]:
     """The test's environment without a place, memory stick or lane of the user's."""
-    hidden = {place.env for place in places.PLACES} | {inject.MEMSTICK_ENV, inject.LANE_ENV}
+    hidden = {place.env for place in (*places.PLACES, places.BRAINS)} | {inject.LANE_ENV}
     env = {key: value for key, value in os.environ.items() if key not in hidden}
-    env[places.BRAINS.env] = str(home / "brains")
     env["QT_QPA_PLATFORM"] = "xcb"  # --agent goes offscreen whatever this says
     return env
 
@@ -257,7 +265,7 @@ def test_studio_open_agent_serves_its_window(agent_dir: Path) -> None:
     command = [sys.executable, "-c", "from mhfu_studio.cli import main; raise SystemExit(main())"]
     process = subprocess.Popen(
         [*command, "open", "--agent", str(agent_dir), "--size", "1200x800"],
-        env=environment(agent_dir.parent),
+        env=environment(),
         stdout=subprocess.DEVNULL,
     )
     try:

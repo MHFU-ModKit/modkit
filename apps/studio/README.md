@@ -147,8 +147,9 @@ through the source text (`mhfu script`, `mhfu brain`).
 `studio open --agent DIR [PATH] [--workspace W] [--size WxH]` (or `studio --agent DIR`) runs the
 window offscreen, whatever the environment says, and serves it to `ui-driver` on a socket in
 the session directory `DIR` (outside any repository, e.g. `~/.cache/modkit/agent/NAME`).
-Settings start empty in `DIR/settings.ini`, places come from the environment only, and every
-request and reply lands in `DIR/transcript.jsonl`:
+Settings start empty in `DIR/settings.ini`, places come from the environment only, brain files
+go to `DIR/brains` unless `MHFU_BRAINS` names a folder, and every request and reply lands in
+`DIR/transcript.jsonl`:
 
 ```bash
 studio --agent ~/.cache/modkit/agent/one &
