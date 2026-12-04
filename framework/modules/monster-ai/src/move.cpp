@@ -42,7 +42,6 @@
 #endif
 
 #define OWNER "mhfu_move"
-#define MAGIC 0x4D4F5650u   /* 'MOVP' */
 #define NEVER 0xFFFFFFFFu
 #define STOP  2u            /* PENDING: end the running move */
 #define REACT_MAIN 4        /* em75's reactions */
@@ -653,7 +652,7 @@ extern "C" int mhfu_move_init(void)
     volatile uint8_t *bytes = (volatile uint8_t *)g_state;
     for (unsigned byte_index = 0; byte_index < sizeof(mhfu_move_state_t); byte_index++)
         bytes[byte_index] = 0;
-    g_state->magic = MAGIC;
+    g_state->magic = MHFU_MOVE_STATE_CANARY;
     mhfu_steer_init_spec((mhfu_steer_spec_t *)&g_state->steer.next);
     if (mhfu_on_quest_beginning(on_quest, 0, OWNER) != MHFU_HOOK_OK
         || mhfu_on_monster_spawned(on_spawn, 0, OWNER) != MHFU_HOOK_OK)
@@ -671,7 +670,7 @@ extern "C" int mhfu_move_init(void)
     volatile uint8_t *bytes = (volatile uint8_t *)g_state;
     for (unsigned byte_index = 0; byte_index < sizeof(mhfu_move_state_t); byte_index++)
         bytes[byte_index] = 0;
-    g_state->magic = MAGIC;
+    g_state->magic = MHFU_MOVE_STATE_CANARY;
     mhfu_steer_init_spec((mhfu_steer_spec_t *)&g_state->steer.next);
     return mhfu_monster_events_init();
 }

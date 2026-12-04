@@ -80,9 +80,9 @@ def framework_memory(*cells: tuple[int, int]) -> Image:
 
 def test_the_own_registry_is_found_by_its_magic() -> None:
     block = int(addresses.FRAMEWORK_PRX) + 0x4_0000
-    mem = framework_memory((block + addresses.EM_MOVES.MAGIC, moves.EM_MOVES_MAGIC))
+    mem = framework_memory((block + addresses.EM_MOVES.MAGIC, addresses.EM_MOVES_CANARY))
     found = moves.own_registry(mem)
-    assert found is not None and found.base == block and found.magic == moves.EM_MOVES_MAGIC
+    assert found is not None and found.base == block and found.magic == addresses.EM_MOVES_CANARY
     assert moves.own_registry(framework_memory()) is None
 
 
@@ -90,7 +90,7 @@ def test_a_magic_that_is_no_registry_is_refused() -> None:
     """The word in a table of constants, with a TAG_SLOT no slot or NO_OWN_MOVE can be."""
     block = int(addresses.FRAMEWORK_PRX) + 0x100
     mem = framework_memory(
-        (block + addresses.EM_MOVES.MAGIC, moves.EM_MOVES_MAGIC),
+        (block + addresses.EM_MOVES.MAGIC, addresses.EM_MOVES_CANARY),
         (block + addresses.EM_MOVES.TAG_SLOT, 0x1234),
     )
     assert moves.own_registry(mem) is None

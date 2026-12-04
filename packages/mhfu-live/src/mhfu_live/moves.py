@@ -448,17 +448,13 @@ def published(session: Session) -> MoveState | None:
         return None
 
 
-EM_MOVES_MAGIC = 0x564F4D45
-"""EM_MOVES.MAGIC, 'EMOV'."""
-
-
 def own_registry(mem: Memory) -> EmMoves | None:
     """em_vhook's own-move registry, found by its magic among the framework's partition blocks
     (nothing publishes its address); None when no framework is loaded."""
     low = int(addresses.FRAMEWORK_PRX)
     address = blocks.locate(
         mem,
-        EM_MOVES_MAGIC,
+        addresses.EM_MOVES_CANARY,
         addresses.EM_MOVES.MAGIC,
         [(low, low + framework.WINDOW)],
         lambda found: mem.u32(found + addresses.EM_MOVES.TAG_SLOT) <= NO_OWN_MOVE,

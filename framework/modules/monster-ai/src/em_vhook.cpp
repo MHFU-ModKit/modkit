@@ -338,7 +338,6 @@ static dwell_t *dwell_of(uint32_t ent)
     return g_dwell_last = pick;
 }
 
-#define MOVES_MAGIC 0x564F4D45u        /* 'EMOV' */
 
 static_assert(sizeof(mhfu_em_own_t) == MHFU_EM_OWN_SIZE, "EM_OWN layout");
 static_assert(offsetof(mhfu_em_own_t, steer) == MHFU_EM_OWN_STEER, "EM_OWN layout");
@@ -422,7 +421,7 @@ static void place_moves(void *address)
     g_moves->tag_slot = g_moves->tag_then = MHFU_EM_NO_MOVE;
     for (unsigned combo_id = 0; combo_id < MHFU_EM_COMBO_IDS; combo_id++)
         g_moves->combos[combo_id].first = g_moves->combos[combo_id].then = MHFU_EM_NO_MOVE;
-    g_moves->magic = MOVES_MAGIC;
+    g_moves->magic = MHFU_EM_MOVES_CANARY;
 }
 
 #ifndef MHFU_HOST
