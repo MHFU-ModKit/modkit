@@ -45,9 +45,15 @@ class Game(HostEntity):
 
     def state(self, field: str, fmt: str = "I") -> tuple[float, ...]:
         base = int(self.lib.mhfu_move_state())
+        size = struct.calcsize("<" + fmt)
         return struct.unpack_from(
-            "<" + fmt, ctypes.string_at(base + getattr(addresses.MOVE_STATE, field), 32)
+            "<" + fmt, ctypes.string_at(base + getattr(addresses.MOVE_STATE, field), size)
         )
+
+    def end_counts(self) -> dict[int, int]:
+        """END_COUNTS by reason: the nonzero ones."""
+        counts = self.state("END_COUNTS", "I" * len(addresses.MOVE_END.names))
+        return {reason + 1: int(count) for reason, count in enumerate(counts) if count}
 
     def steer_state(self, field: str, fmt: str = "f") -> tuple[float, ...]:
         base = int(self.lib.mhfu_move_state()) + addresses.MOVE_STATE.STEER
@@ -130,6 +136,9 @@ def test_clip_end_hands_off_and_reads_the_successor(game: Game) -> None:
     game.frame()
     assert game.state("STATE", "B") == (DONE,) and game.state("END", "B") == (CLIP,)
     assert game.state("END_PAIR", "H") == (0x0202,)
+    assert game.end_counts() == {CLIP: 1}
+    game.frame()
+    assert game.end_counts() == {CLIP: 1}  # the hand-off is counted once
     assert game.state("PEAK", "fff") == (CLIP_END,) * 3
     assert game.lib.host_has_step()  # it stays, for the monster events
 
@@ -152,6 +161,7 @@ def test_a_reaction_ends_the_move(game: Game) -> None:
     game.pair = (4, 1)
     game.frame()
     assert game.state("END", "B") == (PAIR,) and game.state("END_PAIR", "H") == (0x0401,)
+    assert game.end_counts() == {PAIR: 1}
 
 
 def test_skip_takes_the_frame_except_on_a_hit(game: Game) -> None:
@@ -184,6 +194,7 @@ def test_length_enters_the_back_pair(game: Game) -> None:
         game.frame()
     assert ("E", ENT, 0, 2, 0) in game.calls()
     assert game.state("END", "B") == (BACK,) and game.state("END_FRAME") == (10,)
+    assert game.end_counts() == {BACK: 1}
 
 
 def test_start_is_the_executors_a3(game: Game) -> None:
@@ -239,6 +250,7 @@ def test_carrier_that_does_not_land_is_refused(game: Game) -> None:
     game.play(46)
     game.frame()
     assert game.state("END", "B") == (REFUSED,) and game.state("END_PAIR", "H") == (0x0103,)
+    assert game.end_counts() == {REFUSED: 1}
 
 
 def test_a_lost_clip_ends_the_move(game: Game) -> None:
@@ -247,7 +259,7 @@ def test_a_lost_clip_ends_the_move(game: Game) -> None:
         game.frame()
     game.poke(game.block(0) + addresses.CLIP_BLOCK.NODE, "I", 0x5001)
     game.frame()
-    assert game.state("END", "B") == (LOST,)
+    assert game.state("END", "B") == (LOST,) and game.end_counts() == {LOST: 1}
 
 
 def test_stop_and_replace(game: Game) -> None:
@@ -257,9 +269,23 @@ def test_stop_and_replace(game: Game) -> None:
     game.play(53)
     game.frame()
     assert game.state("END", "B") == (0,) and game.state("STARTED") == (2,)
+    assert game.end_counts() == {REPLACED: 1}
     game.lib.mhfu_move_stop()
     game.frame()
     assert game.state("END", "B") == (STOPPED,)
+    assert game.end_counts() == {REPLACED: 1, STOPPED: 1}
+
+
+def test_counts_sum_to_the_moves_started_less_the_one_running(game: Game) -> None:
+    for entry in (46, 53, 59):
+        game.play(entry)
+        for _ in range(8):
+            game.frame()
+    assert game.state("STARTED") == (3,) and game.state("STATE", "B") == (2,)
+    assert sum(game.end_counts().values()) == 2
+    for _ in range(int(CLIP_END / SPEED) + 2):
+        game.frame()
+    assert sum(game.end_counts().values()) == 3
 
 
 def test_window_ends_the_node_at_its_end_frame(game: Game) -> None:
@@ -411,6 +437,7 @@ def test_a_wall_ahead_ends_the_move(game: Game) -> None:
     game.frame()
     game.frame()
     assert game.state("END", "B") == (WALL,) and game.state("STATE", "B") == (DONE,)
+    assert game.end_counts() == {WALL: 1}
 
 
 def test_a_class_2_wall_enters_the_stuck_pair_and_quiets_the_script(game: Game) -> None:
@@ -427,6 +454,7 @@ def test_a_class_2_wall_enters_the_stuck_pair_and_quiets_the_script(game: Game) 
     assert game.state("END", "B") == (STUCK,) and game.peek(addresses.ENTITY.SCRIPT_WAKE, "B") == (
         0,
     )
+    assert game.end_counts() == {STUCK: 1}
 
 
 def test_walls_off_or_beside_do_not_end_it(game: Game) -> None:
@@ -543,6 +571,7 @@ def test_a_reaction_ends_the_move_it_replaces(game: Game) -> None:
     game.poke(addresses.ENTITY.PHASE, "B", 0)  # the carrier's phase 0 still to run
     game.frame()
     assert game.state("STATE", "B") == (1,) and game.state("STARTED") == (2,)
+    assert game.end_counts() == {REACTION: 1}
     game.frame()
     assert ("X", ENT, 59, 0, 0) in game.calls() and game.state("STATE", "B") == (2,)
 

@@ -264,11 +264,18 @@ static void end_attacks(uint32_t ent)
         if (g_state->move.attacks[attack_index].end) end_attack(attack_index, ent);
 }
 
+/* the one writer of MOVE_STATE.END: 0 clears it, a reason is counted once per move ended */
+static void set_end(int why)
+{
+    g_state->end = (uint8_t)why;
+    if (why >= 1 && why <= MHFU_MOVE_END_COUNT) g_state->end_counts[why - 1]++;
+}
+
 static void finish(int why, uint32_t pair)
 {
     end_attacks(g_state->entity);
     mhfu_em_mute_events(0);
-    g_state->end = (uint8_t)why;
+    set_end(why);
     g_state->end_pair = (uint16_t)pair;
     g_state->end_frame = g_state->frames;
     g_state->skipping = 0;
@@ -292,7 +299,8 @@ static int begin(uint32_t ent)
     g_state->entity = ent;
     g_state->started++;
     g_state->frames = g_state->skipped = g_state->end_frame = 0;
-    g_state->end = g_state->skipping = 0;
+    set_end(0);
+    g_state->skipping = 0;
     g_state->end_pair = 0;
     g_state->steer.keep = 0;
     g_state->steer.out_frames = 0;
@@ -474,7 +482,7 @@ static uint32_t play(uint32_t ent)
         /* the host step runs the carrier's last phase now; AFTER reads what it picked */
         end_attacks(ent);
         mhfu_em_mute_events(0);
-        g_state->end = wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_CLIP;
+        set_end(wall ? MHFU_MOVE_END_WALL : MHFU_MOVE_END_CLIP);
         g_state->end_frame = g_state->frames;
         g_state->skipping = 0;
         g_state->state = MHFU_MOVE_AFTER;
