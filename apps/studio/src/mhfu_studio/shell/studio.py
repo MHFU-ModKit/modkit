@@ -138,6 +138,8 @@ class Studio:
         self._messages = {workspace.name: "" for workspace in self.workspaces}
         #: the first exception each action raised this run (label, traceback); the window goes on
         self.errors: list[tuple[str, str]] = []
+        #: every exception a guarded action raised this run, repeats of a label included
+        self.failures = 0
         self.findings = Findings()
         #: "save", "discard" or "cancel" for the named documents' unsaved edits
         self.ask_discard: Callable[[list[str]], str] | None = None
@@ -211,6 +213,7 @@ class Studio:
                 with self.gl_current():
                     callback()
             except Exception as error:
+                self.failures += 1
                 self.message = f"{label}: {type(error).__name__}: {error}"
                 if not any(
                     known_label == label for known_label, _ in self.errors
@@ -309,6 +312,15 @@ class Studio:
         if self.opening is not None:
             wait_for([self.opening.future], timeout)
         self.poll()
+
+    def busy(self) -> list[str]:
+        """Why the studio is not idle yet: a document warming up, a running job."""
+        reasons = []
+        if self.opening is not None:
+            reasons.append(f"opening {self.opening.path.name}")
+        if self.job is not None:
+            reasons.append(f"job {self.job.title}")
+        return reasons
 
     # ---- the start page ----------------------------------------------------------- #
     def on_start(self) -> bool:

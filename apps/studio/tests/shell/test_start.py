@@ -115,6 +115,14 @@ def test_open_after_the_warmup(studio: Studio, tmp_path: Path) -> None:
     assert studio.open_later(doc(tmp_path, "c.toml"))  # no warm-up: at once
 
 
+def test_busy_while_warming(studio: Studio, tmp_path: Path) -> None:
+    studio.open_later(doc(tmp_path, "m.slow"))
+    assert studio.busy() == ["opening m.slow"]
+    studio.workspace("monster").gate.set()  # type: ignore[attr-defined]
+    studio.wait()
+    assert studio.busy() == []
+
+
 def test_missing_place_opens_the_start_page(
     studio: Studio, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
