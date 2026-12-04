@@ -25,7 +25,7 @@ from mhfu_studio.shell.text import keys
 from mhfu_studio.shell.workspace import Choice, Shelf, Warmup
 from mhfu_studio.ui import dialogs
 from mhfu_studio.ui.agent import StudioApp, confine, opener, start_args
-from mhfu_studio.ui.testing import FakeWorkspace, gl_or_skip
+from mhfu_studio.ui.testing import FakeWorkspace, gl_or_skip, no_gl_or_skip
 from mhfu_studio.ui.view import HeadlessView
 from mhfu_studio.ui.window import Window
 from PySide6.QtCore import QSettings
@@ -193,6 +193,7 @@ def test_a_shot_of_the_port_on_the_headless_view_is_drawn(
     port: MonsterWorkspace,
     qtbot: Any,
 ) -> None:
+    no_gl_or_skip()  # agent mode is offscreen
     gl_or_skip()
     window = make_window(port, FakeWorkspace("map", ".toml"))
     assert isinstance(window.view, HeadlessView)
