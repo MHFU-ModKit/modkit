@@ -14,7 +14,16 @@ from typing import Final
 from ppsspp_debug import BUTTONS
 
 from mhfu import addresses
-from mhfu.structs import SPECIES_IDS, BigMonster, FrameworkStatus, Game, Player, Quest
+from mhfu.structs import (
+    SPECIES_IDS,
+    BigMonster,
+    EmMoves,
+    FrameworkStatus,
+    Game,
+    MoveState,
+    Player,
+    Quest,
+)
 from mhfu.views import Value, View
 
 __all__ = [
@@ -23,6 +32,7 @@ __all__ = [
     "CHECK_KINDS",
     "EXPRESSION_NAMES",
     "FAULT_LINES",
+    "FRAMEWORK_VIEWS",
     "FUNCTIONS",
     "MAX_WRITE_SOURCES",
     "MONSTER_VIEW",
@@ -61,8 +71,12 @@ VIEWS: Final[dict[str, type[View]]] = {
     "game": Game,
     "quest": Quest,
     "framework": FrameworkStatus,
+    "moves": MoveState,
+    "own": EmMoves,
 }
 """Expression names bound to a view; a `[[monster]]` label is a BigMonster."""
+FRAMEWORK_VIEWS: Final = ("framework", "moves", "own")
+"""The views that are the framework's blocks: there are none with `prx = "none"`."""
 EXPRESSION_NAMES: Final = ("t", "metric", *VIEWS)
 
 
@@ -102,8 +116,13 @@ def attributes(view: type[View]) -> frozenset[str]:
 
 
 def writable(view: type[View]) -> frozenset[str]:
-    """The fields of a view a step may write."""
-    return frozenset(name for name in attributes(view) if isinstance(getattr(view, name), Value))
+    """The fields of a view a step may write: its values and its properties with a setter."""
+    return frozenset(
+        name
+        for name in attributes(view)
+        if isinstance(attribute := getattr(view, name), Value)
+        or (isinstance(attribute, property) and attribute.fset is not None)
+    )
 
 
 def address_keys() -> frozenset[str]:

@@ -77,6 +77,9 @@ class Build:
     port_assets: list[str] = field(default_factory=list)
     """Port manifests built and placed with the runtime alone, for a mod of `mods` that defines
     the port itself: a rider would replace its `port.define`."""
+    native_mods: list[str] = field(default_factory=list)
+    """Mods staged only when the run has no `--port`: what puts the native host where a port would
+    ride (a `[[monster]]` with `port = true`)."""
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,9 @@ class Monster:
     species: str
     summon: Summon | None = None
     hold: bool = False
+    port: bool = False
+    """The port the run is given (`--port`) rides this one, on its host species; without a port
+    `species` is the native host that stands in for it. At most one."""
 
 
 @dataclass(frozen=True)
@@ -165,6 +171,11 @@ class Record:
     """`[t0, t1]` windows filmed every run."""
     checkpoints: float = 0.0
     """Seconds between rewind checkpoints; 0 is off."""
+    series: list[str] = field(default_factory=list)
+    """Expressions written to `series.jsonl` at every sample."""
+    census: str | None = None
+    """A monster label: its hit census (`mhfu_live.hits`) is written to `census.json`, and its
+    hits on the hunter count for a `hits` source."""
 
 
 @dataclass(frozen=True)
@@ -302,6 +313,11 @@ class Scenario:
     def has_framework(self) -> bool:
         return self.build.prx != "none"
 
+    @property
+    def port_label(self) -> str | None:
+        """The label of the `port = true` monster, if any."""
+        return next((monster.label for monster in self.monster if monster.port), None)
+
     def context(self, *, at_end: bool = False) -> expr.Context:
         """The names an expression of this scenario may use."""
         metrics = tuple((item.name, item.kind) for item in self.metric) if at_end else None
@@ -326,6 +342,7 @@ class Scenario:
             *(item.first_true for item in self.metric),
             *(item.expression for item in self.expect if item.kind != "at_end"),
             *(source.changes for source in self.sources()),
+            *self.record.series,
         ]
         return list(dict.fromkeys(text for text in texts if text is not None))
 
@@ -348,6 +365,7 @@ def problems(scenario: Scenario) -> list[str]:
     _start(scenario, found)
     _setup(scenario, found)
     _run(scenario, found)
+    _record(scenario, found)
     _steps(scenario, found)
     _metrics(scenario, found)
     _expects(scenario, found)
@@ -407,6 +425,12 @@ def _setup(scenario: Scenario, found: list[str]) -> None:
             found.append(f"{where}: species {monster.species!r} is not in SPECIES_IDS")
     if scenario.rng is not None and scenario.rng.seed < 0:
         found.append("rng.seed is not negative")
+    if sum(monster.port for monster in scenario.monster) > 1:
+        found.append("monster: at most one port = true")
+    if scenario.port_label is not None and (scenario.build.ports or scenario.build.port_assets):
+        found.append("monster port = true takes its port from --port: build.ports stays empty")
+    if scenario.build.native_mods and scenario.port_label is None:
+        found.append("build.native_mods goes with a monster that has port = true")
 
 
 def _run(scenario: Scenario, found: list[str]) -> None:
@@ -430,6 +454,13 @@ def _run(scenario: Scenario, found: list[str]) -> None:
     for window in record.film:
         if len(window) != 2 or not 0 <= window[0] < window[1] <= run.seconds:
             found.append(f"record.film {window}: [t0, t1] inside the run")
+
+
+def _record(scenario: Scenario, found: list[str]) -> None:
+    for text in scenario.record.series:
+        _expression(text, scenario.context(), "record.series", found)
+    if scenario.record.census is not None and scenario.record.census not in scenario.labels:
+        found.append(f"record.census {scenario.record.census!r} is not a monster label")
 
 
 def _steps(scenario: Scenario, found: list[str]) -> None:

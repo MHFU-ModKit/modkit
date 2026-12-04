@@ -25,7 +25,7 @@ from simpleeval import EvalWithCompoundTypes  # type: ignore[import-untyped]  # 
 from mhfu import addresses
 from mhfu.memory import Memory
 from mhfu.scenario import names
-from mhfu.structs import BigMonster, FrameworkStatus, Game, Player, Quest
+from mhfu.structs import BigMonster, EmMoves, FrameworkStatus, Game, MoveState, Player, Quest
 
 __all__ = ["Context", "Expression", "ExpressionError", "Scope", "metric_scope", "problems"]
 
@@ -101,8 +101,8 @@ def _name(node: ast.Name, context: Context, found: list[str]) -> None:
     name = node.id
     if name in context.labels or name == "t":
         return
-    if name == "framework" and not context.framework:
-        found.append("framework: there is no framework with prx = none")
+    if name in names.FRAMEWORK_VIEWS and not context.framework:
+        found.append(f"{name}: there is no framework with prx = none")
     elif name == "metric" and context.metrics is None:
         found.append("metric: only an at_end check may read metrics")
     elif name not in names.VIEWS and name != "metric":
@@ -194,6 +194,8 @@ class Scope:
     monsters: Mapping[str, BigMonster] = field(default_factory=dict)
     framework: FrameworkStatus | None = None
     metric: object = None
+    moves: MoveState | None = None
+    own: EmMoves | None = None
 
     @property
     def game(self) -> Game:
@@ -259,6 +261,8 @@ class Expression:
             "quest": scope.quest,
             "framework": scope.framework,
             "metric": scope.metric,
+            "moves": scope.moves,
+            "own": scope.own,
         }
         return bound | dict(scope.monsters)
 
