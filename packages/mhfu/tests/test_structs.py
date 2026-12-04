@@ -167,6 +167,16 @@ def test_clearance_is_the_lowest_joint_over_the_ground(ram):
     assert pose_joints(ram, [-30.0, 20.0], ground=0.0).clearance == pytest.approx(-30.0)
 
 
+def test_the_tail_tips_chain_is_not_a_posed_joint(ram):
+    """ATTACH writes the chain's POSE only: its world position stays at the entity's origin."""
+    monster = pose_joints(ram, [140.0, 95.5, 40.0, 3.0, 2.0], ground=0.0)
+    assert monster.posed_joints == 5 and monster.clearance == pytest.approx(2.0)
+    monster.slot_roots = (JOINTS + 3 * addresses.JOINT.size, 0)  # the chain starts at joint 3
+    assert monster.posed_joints == 3 and monster.clearance == pytest.approx(40.0)
+    monster.slot_roots = (JOINTS - addresses.JOINT.size, 0)  # a root that is no joint of it
+    assert monster.posed_joints == 5
+
+
 def test_clearance_reads_the_joint_array_in_one_request(ram, monkeypatch):
     monster = pose_joints(ram, [1.0] * 60, ground=0.0)
     sizes, read = [], ram.read

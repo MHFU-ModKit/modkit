@@ -510,6 +510,7 @@ class BigMonster(Entity):
     script_wait = s16(addresses.ENTITY.SCRIPT_WAIT)
     joints = ptr(addresses.ENTITY.JOINTS)
     joint_count = u16(addresses.ENTITY.JOINT_COUNT)
+    slot_roots = ptrs(addresses.ENTITY.SLOT_ROOTS)
     ground_y = f32(addresses.ENTITY.GROUND_Y)
     sever_count = s8(addresses.ENTITY.SEVER_COUNT)
 
@@ -523,11 +524,22 @@ class BigMonster(Entity):
         return Joint(self.mem, self.joints + bone * addresses.JOINT.size).position
 
     @property
-    def clearance(self) -> float:
-        """The lowest posed joint's height over GROUND_Y: one read of the whole joint array."""
-        count, joints, ground = self.joint_count, self.joints, self.ground_y
+    def posed_joints(self) -> int:
+        """The joints whose world position the engine poses: those before the tail tip's chain,
+        whose root is SLOT_ROOTS[0]. ATTACH writes the chain's POSE only, so its POSITION stays
+        at the entity's origin plus the bind."""
         assert addresses.JOINT.size
-        raw = self.mem.read(joints, count * addresses.JOINT.size)
+        count, root = self.joint_count, self.slot_roots[0]
+        chain = (root - self.joints) // addresses.JOINT.size if root > self.joints else count
+        return min(count, chain)
+
+    @property
+    def clearance(self) -> float:
+        """The lowest posed joint's height over GROUND_Y (`posed_joints`), one read of the joint
+        array."""
+        count, joints, ground = self.posed_joints, self.joints, self.ground_y
+        assert addresses.JOINT.size
+        raw = self.mem.read(joints, self.joint_count * addresses.JOINT.size)
         height = addresses.JOINT.POSITION + 4  # y of the world position
         lowest = min(
             struct.unpack_from("<f", raw, bone * addresses.JOINT.size + height)[0]
