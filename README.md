@@ -21,6 +21,7 @@ monster-editor, hud, blender-addon, formats), which are archived.
 | [`mhfu-port`](packages/mhfu-port) | The porter: MHP3rd monsters into MHFU | GPL-3.0-or-later |
 | [`mhfu-map-edit`](packages/mhfu-map-edit) | Stage edits: mesh, collision and textures as op lists, pushed into the game | GPL-3.0-or-later |
 | [`mhfu-sim`](packages/mhfu-sim) | The game as Lua mods see it, simulated offline: test a mod without PPSSPP | MIT |
+| [`ui-driver`](packages/ui-driver) | Drive the studio and the HUD offscreen over JSON lines: widget tree, input, screenshots | MIT |
 | [`ppsspp-debug`](packages/ppsspp-debug) | A client for PPSSPP's debugger | MIT |
 | [`framework`](framework) | The PRX plugin that runs mods in the game, its Lua host, and example mods in `framework/lua/examples/` | MIT |
 | [`monster-ai`](framework/modules/monster-ai) | The framework's big-monster runtime: brain rules, moves, fatigue, charge, monster events | MIT |

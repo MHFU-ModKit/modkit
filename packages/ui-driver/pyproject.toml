@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sp00ktober
+[project]
+name = "ui-driver"
+version = "0.1.0"
+description = "Drive the studio and the HUD offscreen over JSON lines: widget tree, input, screenshots."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+classifiers = ["Typing :: Typed"]
+
+[project.optional-dependencies]
+qt = ["pyside6-essentials>=6.11"]
+
+[tool.coverage.report]
+fail_under = 90
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ui_driver"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

@@ -41,6 +41,7 @@ mhfu-ai-script = { workspace = true }
 mhfu-live = { workspace = true }
 mhfu-map-edit = { workspace = true }
 mhfu-sim = { workspace = true }
+ui-driver = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -117,8 +118,8 @@ ignore_missing_imports = true
 [tool.importlinter]
 root_packages = [
     "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
-    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender", "modkit_ci",
-    "modkit_testing",
+    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender", "ui_driver",
+    "modkit_ci", "modkit_testing",
 ]
 exclude_type_checking_imports = true
 
@@ -130,14 +131,15 @@ layers = [
     "mhfu_live | mhfu_port | mhfu_map_edit | mhfu_sim",
     "mhfu_ai_script",
     "mhfu",
-    "ppsspp_debug | mhp_formats",
+    "ppsspp_debug | mhp_formats | ui_driver",
 ]
 
 [[tool.importlinter.contracts]]
 name = "MIT code never imports GPL code"
 type = "forbidden"
 source_modules = [
-    "ppsspp_debug", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_sim", "mhfu_hud", "modkit_testing",
+    "ppsspp_debug", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_sim", "mhfu_hud", "ui_driver",
+    "modkit_testing",
 ]
 forbidden_modules = ["mhp_formats", "mhfu_port", "mhfu_map_edit", "mhfu_studio", "mhfu_blender"]
 
@@ -146,7 +148,7 @@ name = "shipped code never imports repo tooling"
 type = "forbidden"
 source_modules = [
     "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
-    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender",
+    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender", "ui_driver",
 ]
 forbidden_modules = ["modkit_ci", "modkit_testing"]
 
@@ -155,5 +157,5 @@ name = "no import cycles inside a module"
 type = "acyclic_siblings"
 ancestors = [
     "ppsspp_debug", "mhp_formats", "mhfu", "mhfu_ai_script", "mhfu_live", "mhfu_port",
-    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender",
+    "mhfu_map_edit", "mhfu_sim", "mhfu_studio", "mhfu_hud", "mhfu_blender", "ui_driver",
 ]
