@@ -70,7 +70,6 @@ class TitleBar(QWidget):
         self.studio = studio
         self.native = native
         self._watching = False
-        self.setObjectName("TitleBar")
         self.setFixedHeight(MAC_HEIGHT if native else HEIGHT)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(MAC_INSET if native else 14, 0, 12 if native else 6, 0)
@@ -96,7 +95,7 @@ class TitleBar(QWidget):
         lay.addStretch(1)
         #: the window gives it its action (`setDefaultAction`)
         self.send = QToolButton()
-        self.send.setObjectName("Send")
+        kit.mark(self.send, "send")
         self.send.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.send.setToolTip(SEND_TIP)
         self.send.setCursor(Qt.CursorShape.PointingHandCursor)

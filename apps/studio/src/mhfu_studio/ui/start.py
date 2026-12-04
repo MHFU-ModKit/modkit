@@ -47,7 +47,7 @@ class Tile(QPushButton):
 
     def __init__(self, label: str, detail: str, *, tip: str, on: Callable[[], object]) -> None:
         super().__init__()
-        self.setObjectName("Tile")
+        kit.mark(self, "tile")
         self.setToolTip(tip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clicked.connect(lambda *_: on())
@@ -75,11 +75,11 @@ class StartPage(QScrollArea):
     def __init__(self, studio: Studio) -> None:
         super().__init__()
         self.studio = studio
-        self.setObjectName("Start")
+        kit.mark(self, "start")
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         outer = QWidget()
-        outer.setObjectName("Card")
+        kit.mark(outer, "card")
         outer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         row = QHBoxLayout(outer)
         row.setContentsMargins(24, 20, 24, 20)

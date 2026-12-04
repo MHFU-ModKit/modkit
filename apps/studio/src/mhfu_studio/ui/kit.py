@@ -64,6 +64,11 @@ def _tip(widget: QWidget, tip: str) -> None:
     widget.setToolTip(tip)
 
 
+def mark(widget: QWidget, kind: str) -> None:
+    """What the theme styles `widget` as: a `kind` property, never an object name."""
+    widget.setProperty("kind", kind)
+
+
 def _call(slot: Slot) -> Callable[..., None]:
     def run(*_: object) -> None:
         slot()
@@ -133,7 +138,7 @@ class Segmented(QWidget):
         tips: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__()
-        self.setObjectName("Seg")
+        mark(self, "seg")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         _tip(self, tip)
         lay = QHBoxLayout(self)
@@ -544,7 +549,6 @@ class Section(QFrame):
 
     def __init__(self, title: str, *, tip: str = "") -> None:
         super().__init__()
-        self.setObjectName("Section")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 4)
         lay.setSpacing(6)
@@ -562,12 +566,11 @@ class More(QFrame):
 
     def __init__(self, title: str = "More", *, tip: str) -> None:
         super().__init__()
-        self.setObjectName("Section")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 4)
         lay.setSpacing(6)
         self.toggle = QToolButton()
-        self.toggle.setObjectName("More")  # the theme draws it as a quiet disclosure
+        mark(self.toggle, "more")  # the theme draws it as a quiet disclosure
         self.toggle.setText(title)
         self.toggle.setCheckable(True)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -887,12 +890,12 @@ class Panel(QWidget):
 
     def __init__(self, *, scroll: bool = True) -> None:
         super().__init__()
-        self.setObjectName("Card")
+        mark(self, "card")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
-        inner.setObjectName("Body")
+        mark(inner, "body")
         self.body = QVBoxLayout(inner)
         self.body.setContentsMargins(10, 8, 10, 8)
         self.body.setSpacing(12)

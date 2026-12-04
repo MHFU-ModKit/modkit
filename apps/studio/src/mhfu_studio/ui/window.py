@@ -197,7 +197,7 @@ class Window(QMainWindow):
         status.setSizeGripEnabled(False)
         #: what is selected and the keys that act on it; clipped, not wrapped, when long
         self.hint = kit.label(wrap=False)
-        self.hint.setObjectName("Hint")
+        kit.mark(self.hint, "hint")
         self.hint.setMinimumWidth(1)
         self.log_button = kit.icon_button(
             "ph.terminal-window",
@@ -207,7 +207,7 @@ class Window(QMainWindow):
         self.message = kit.label(wrap=False)
         self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.problems = kit.button("", tip=PROBLEMS_TIP, on=self.show_findings)
-        self.problems.setObjectName("Problems")
+        kit.mark(self.problems, "problems")
         self.problems.hide()
         status.addWidget(self.hint)
         status.addWidget(self.log_button)
@@ -587,7 +587,7 @@ class Window(QMainWindow):
             exclusive = None if group.toggles else QActionGroup(self)
             if exclusive is not None:
                 lay.addWidget(kit.label(group.label, role="caps", wrap=False))
-                box.setObjectName("Seg")
+                kit.mark(box, "seg")
                 box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             inner.setContentsMargins(*((0, 0, 0, 0) if group.toggles else (2, 2, 2, 2)))
             inner.setSpacing(6 if group.toggles else 2)

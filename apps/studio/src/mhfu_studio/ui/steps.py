@@ -41,7 +41,6 @@ class Steps(QWidget):
     def __init__(self, studio: Studio) -> None:
         super().__init__()
         self.studio = studio
-        self.setObjectName("Steps")
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(8, 0, 4, 4)
         self.lay.setSpacing(10)
