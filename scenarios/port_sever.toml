@@ -8,14 +8,6 @@ metric = [
     { name = "cut_at", first_true = "port.severed" },
     { name = "dropped_at", first_true = "port.flags & 0x4000 != 0 and port.mesh_mask[1] == 0" },
 ]
-expect = [
-    { name = "drawn", eventually = "port.drawn", within = 20.0 },
-    { name = "the tail is cut", count = { changes = "port.severed" }, min = 1, control = { changes = "port.cut_counter", min = 2 } },
-    { name = "the cut is counted", count = { monster_events = "tail_cut", label = "port" }, min = 1, control = { changes = "port.cut_counter", min = 2 } },
-    { name = "the tip drops within 5 s", at_end = "metric.cut_at is None or (metric.dropped_at is not None and metric.dropped_at - metric.cut_at <= 5.0)" },
-    { name = "30 s on without a crash", at_end = "metric.dropped_at is None or t - metric.dropped_at >= 30.0" },
-    { name = "no Lua tick error", at_end = "framework.tick_errors == 0" },
-]
 
 [build]
 bridge = true
@@ -39,6 +31,9 @@ map = "scenarios/maps/snow_points"
 facing = 90.0
 weapon = "drawn"
 
+[run]
+area = "free"
+
 [record]
 series = [
     "port.severed",
@@ -49,10 +44,6 @@ series = [
     "port.mesh_mask",
     "port.clearance",
 ]
-
-[run]
-seconds = 60.0
-area = "free"
 
 [[step]]
 at = 1.0
@@ -68,10 +59,53 @@ value = 1
 every = 2.0
 until = 24.0
 rig = "aim"
-args = [44, "port"]
+args = [
+    44,
+    "port",
+]
 
 [[step]]
 every = 2.0
 until = 24.0
 press = "triangle"
 frames = 10
+
+[[expect]]
+name = "drawn"
+eventually = "port.drawn"
+within = 20.0
+
+[[expect]]
+name = "the tail is cut"
+min = 1
+
+[expect.count]
+changes = "port.severed"
+
+[expect.control]
+changes = "port.cut_counter"
+min = 2
+
+[[expect]]
+name = "the cut is counted"
+min = 1
+
+[expect.count]
+monster_events = "tail_cut"
+label = "port"
+
+[expect.control]
+changes = "port.cut_counter"
+min = 2
+
+[[expect]]
+name = "the tip drops within 5 s"
+at_end = "metric.cut_at is None or (metric.dropped_at is not None and metric.dropped_at - metric.cut_at <= 5.0)"
+
+[[expect]]
+name = "30 s on without a crash"
+at_end = "metric.dropped_at is None or t - metric.dropped_at >= 30.0"
+
+[[expect]]
+name = "no Lua tick error"
+at_end = "framework.tick_errors == 0"

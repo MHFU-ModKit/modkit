@@ -36,6 +36,10 @@ map = "scenarios/maps/snow_points"
 facing = 90.0
 weapon = "sheathed"
 
+[run]
+seconds = 300.0
+area = "free"
+
 [record]
 series = [
     "port.clearance",
@@ -49,7 +53,3 @@ series = [
     "player.health",
 ]
 census = "port"
-
-[run]
-seconds = 300.0
-area = "free"
