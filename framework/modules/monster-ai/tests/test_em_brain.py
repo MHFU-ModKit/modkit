@@ -739,6 +739,14 @@ def test_rule_enters_a_pair(game: Game) -> None:
     assert game.entered() == []  # its one fire is spent
 
 
+def test_a_pair_a_rule_entered_has_stood_a_frame_at_the_next(game: Game) -> None:
+    """The dwell counts from the pair the AI frame ended in, rules done, as the stub keeps it."""
+    game.rule(0, from_mask=1 << 1, from_sub=3, to_main=3, to_sub=6, count=1)
+    game.rule(1, from_mask=1 << 3, from_sub=6, min_frames=1, to_main=2, to_sub=9, count=1)
+    game.frames(2)
+    assert game.entered() == [(3, 6), (2, 9)]
+
+
 def test_one_fire_a_frame(game: Game) -> None:
     game.rule(0, from_mask=1 << 1, to_main=3, to_sub=6)
     game.rule(1, from_mask=1 << 1, to_main=2, to_sub=9)
@@ -1797,6 +1805,19 @@ def test_the_board_belongs_to_one_monster(game: Game) -> None:
     game.lib.mhfu_em_host_spawn(ENT2)  # a new monster starts it afresh
     assert (game.var(3), game.board("SIGNALS", offset=5), game.board("BROKEN")) == (0, 0, 0)
     assert game.board("ENTITY", "I") == ENT2 and game.board("RNG", "I") != 0
+
+
+def test_each_monster_of_the_species_keeps_its_own_dwell(game: Game) -> None:
+    """Two monsters in different pairs, their AI frames taking turns; the status shows the
+    board's."""
+    game.rule(0, from_mask=1 << 1, min_frames=3, to_main=3, to_sub=6, count=1)
+    struct.pack_into("<BB", game.mem, ENT2 - BASE + addresses.ENTITY.MAIN_STATE, 2, 0)
+    for _ in range(3):
+        game.frame()
+        game.lib.mhfu_em_host_frame(ENT2)
+    assert game.entered() == [] and game.status().frames == 2
+    game.frame()
+    assert game.entered() == [(3, 6)]
 
 
 def test_the_first_monster_seen_owns_an_unclaimed_board(game: Game) -> None:

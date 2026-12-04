@@ -39,7 +39,7 @@ def _build(scenario: Scenario, found: list[str]) -> None:
     build = scenario.build
     if build.prx != "checkout":
         found.append(f"build.prx = {build.prx!r}: the simulator is the checkout's Lua host")
-    for key in ("ports", "brains"):
+    for key in ("ports", "port_assets", "brains"):
         if getattr(build, key):
             found.append(f"build.{key}: the simulator has no monster AI or port runtime")
     if build.bridge:

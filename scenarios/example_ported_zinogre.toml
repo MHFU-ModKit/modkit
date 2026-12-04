@@ -17,7 +17,7 @@ expect = [
 mods = [
     "framework/lua/examples/ported_zinogre.lua",
 ]
-ports = [
+port_assets = [
     "ports/zinogre.toml",
 ]
 

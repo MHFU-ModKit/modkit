@@ -38,3 +38,4 @@ weapon = "sheathed"
 
 [run]
 seconds = 300.0
+area = "free"

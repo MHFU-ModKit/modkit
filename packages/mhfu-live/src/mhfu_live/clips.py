@@ -402,17 +402,23 @@ def bridge_file() -> dict[str, bytes]:
     return {f"{stick_module.MODS_DIR}/{bridge.name}": bridge.read_bytes()}
 
 
+def runtime_file() -> dict[str, bytes]:
+    """The port runtime as a stick tree: `mods/lib/mhfu_port.lua`."""
+    runtime = checkout.port_runtime()
+    return {f"{stick_module.MODS_DIR}/{LIB}/{runtime.name}": runtime.read_bytes()}
+
+
 def port_files(
     name: str, pac: str, host: int, replace: Iterable[int], brain: bool
 ) -> dict[str, bytes]:
     """What riding port `name` puts on the stick besides the port itself: the bridge, the port
     runtime and a rider mod (see `rider`), as a stick tree."""
-    mods_dir = PurePosixPath(stick_module.MODS_DIR)
-    runtime = checkout.port_runtime()
-    return bridge_file() | {
-        str(mods_dir / LIB / runtime.name): runtime.read_bytes(),
-        str(mods_dir / f"{name}{RIDER}"): rider(name, pac, host, replace, brain).encode(),
-    }
+    rider_path = f"{stick_module.MODS_DIR}/{name}{RIDER}"
+    return (
+        bridge_file()
+        | runtime_file()
+        | {rider_path: rider(name, pac, host, replace, brain).encode()}
+    )
 
 
 def deploy(

@@ -42,8 +42,8 @@ function mhfu.em_request(main, sub, mode) end
 function mhfu.em_substitute(slot, from_mask, from_sub, to_main, to_sub, count) end
 
 ---Rule slot 0..mhfu.addr.EM_CFG.RULES_COUNT-1: a brain rule the AI step checks every frame (30 Hz),
----with no Lua in the loop. A rule that cannot hold (no trigger, an op or a board index it does not
----know) is cleared and logged.
+---with no Lua in the loop, for each monster of the species on its own dwell and distance. A rule
+---that cannot hold (no trigger, an op or a board index it does not know) is cleared and logged.
 ---
 ---```lua
 ----- far from the hunter for 2 s of AI frames: roar, at most once every 30 s
@@ -89,7 +89,7 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---@field to_main? integer default 0
 ---@field to_sub? integer default 0
 ---@field mode? integer default 0
----@field min_frames? integer frames the pair must have stood, default 0
+---@field min_frames? integer AI frames the monster's pair must have stood, default 0
 ---@field dist_lo? number default 0
 ---@field dist_hi? number default 1e9
 ---@field receding? boolean only while the distance grows
@@ -106,8 +106,8 @@ mhfu.EM_UNLIMITED = -1 -- MHFU_EM_UNLIMITED
 ---@field act_enters integer enter-actions seen
 ---@field last_main integer the last pair entered
 ---@field last_sub integer
----@field frames integer frames the current pair has stood
----@field dist number the hunter's XZ distance at the last measurement
+---@field frames integer AI frames the board's monster's pair has stood
+---@field dist number the board's monster's XZ distance to its target
 ---@field sub_hits integer substitutions made
 ---@field sub_landed integer substitutions whose pair reached the state cells
 ---@field sub_last_main integer the last substituted enter-action, before the rewrite

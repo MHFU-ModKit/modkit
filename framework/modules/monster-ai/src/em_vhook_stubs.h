@@ -37,14 +37,11 @@
 #define CFG_CANARY      0x1C   /* u32                                            */
 #define CFG_PREV        0x20   /* u32  pair at the previous slot-29 tick        */
 #define CFG_PREV2       0x24   /* u32  ... and the one before                   */
-#define CFG_FRAMES      0x28   /* u32  ticks the live pair has stood (0 = first); the brain's */
 #define CFG_RA_SPILL    0x2C   /* u32  slot-29 stub's ra across its call         */
 #define CFG_A0_SPILL    0x30   /* u32  the step's a0..a3 across the call         */
 #define CFG_A1_SPILL    0x34
 #define CFG_A2_SPILL    0x38
 #define CFG_A3_SPILL    0x3C
-#define CFG_D2          0x40   /* f32 bits  player<->monster XZ distance^2; the brain's */
-#define CFG_D2_PREV     0x44   /* f32 bits  ... at the previous tick            */
 #define CFG_BRAIN_FIRES 0x48   /* u32  rule fires, total                        */
 #define CFG_OWN_ENTERS  0x4C   /* u32  slot-32 enters of main MHFU_OWN_MOVE_MAIN */
 /* request slot: the C brain's (mhfu_em_request) */

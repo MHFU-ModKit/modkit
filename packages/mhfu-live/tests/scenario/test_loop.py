@@ -71,6 +71,21 @@ def test_the_timeline_fires_steps_and_samples_in_order(loop, fake):
     assert loop.rig.teleports == [(5.0, 6.0)]
 
 
+def test_a_lockstep_run_makes_the_guards_writes_at_each_stop(loop, clock):
+    order = []
+
+    class Frames:
+        def step(self, frames):
+            order.append(("step", frames))
+            clock.now += frames / run.FRAMES_PER_SECOND
+
+    loop.execution.held = [SimpleNamespace(once=lambda now: order.append(("guard", now)))]
+    loop.execution.run(Frames())
+    kinds = [kind for kind, _ in order]
+    assert kinds == ["guard", "step"] * 3
+    assert [value for kind, value in order if kind == "guard"] == pytest.approx([0.0, 1.0, 2.0])
+
+
 def test_shots_are_a_ring_and_a_film_window_starts_once(loop):
     loop.execution.run(None)
     assert (

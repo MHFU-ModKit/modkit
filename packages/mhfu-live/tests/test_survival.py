@@ -99,3 +99,16 @@ def test_sharpness_is_topped_up_to_its_ceiling(live_session, fake):
             time.sleep(0.01)
     assert fake.peek("H", addresses.SHARPNESS) == (400,)
     assert "sharpness held" in guard.report()
+
+
+def test_once_is_one_pass_on_the_callers_clock(live_session, fake):
+    spawn(fake)
+    timer = addresses.QUEST_SINGLETON + addresses.QUEST.TIMER
+    guard = survival.Guard(live_session, calm_monsters=False)
+    guard.once(0.0)
+    assert fake.peek("I", timer) == (survival.FULL_TIMER,) and guard.hp_writes == 1
+    fake.poke("I", timer, 5)
+    guard.once(guard.timer_every - 1)
+    assert fake.peek("I", timer) == (5,) and guard.hp_writes == 2
+    guard.once(guard.timer_every)
+    assert fake.peek("I", timer) == (survival.FULL_TIMER,)

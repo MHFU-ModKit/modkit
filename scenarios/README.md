@@ -9,7 +9,7 @@ The format is read and checked by `mhfu.scenario`; `example.toml` is a short one
 | [`example.toml`](example.toml) | a Giadrome notices a pinned hunter; the framework ticks at about 2 Hz |
 | `boot_core` | the PRX loads, every thread beats, `TICKS` at 2 Hz, the quest anchors fired |
 | `events_reach_lua` | area changes count `MAP_SECTION_ENTERED`; section and big-monster events reach Lua |
-| `em_vhook_rule` | `brains/em75.toml` deployed and a brain rule fires within 60 s |
+| `em_vhook_rule` | two Tigrexes run `brains/em75.toml` and a brain rule fires within 60 s |
 | `port_rides` | the Brute port is drawn, enters moves and hits the hunter |
 | `hot_reload` | a rewritten mod is reloaded: `RELOADS` counts and the new line appears |
 | `goto_points`, `lockstep_series` | `rig.goto` over three points; a lockstep run twice with equal sample series |

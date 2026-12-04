@@ -56,6 +56,10 @@ class RecordingRig:
 
     def pin(self, what, *, cull):
         self.calls.append(("pin", tuple(what), cull))
+        self.guards.append(Threaded(self.calls))
+
+    def load(self, state):
+        self.calls.append(("load", state))
 
     def close(self):
         self.closed = True
@@ -120,12 +124,24 @@ class Stop(Exception):
     pass
 
 
-@pytest.mark.parametrize("fake", [True], indirect=True)
-def test_the_files_acts_come_after_the_sources_arm(game, live_session, monkeypatch, tmp_path):
-    rig = RecordingRig(live_session)
-    world = run.World(
-        rig, model.loads(TEXT.replace("[rng]", '[build]\nprx = "none"\n[rng]')), tmp_path
-    )
+class Threaded:
+    """A guard whose thread start is recorded."""
+
+    def __init__(self, calls):
+        self.calls = calls
+
+    def __enter__(self):
+        self.calls.append(("thread",))
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+
+def halt(monkeypatch, rig):
+    """`_execute` up to its run: the sources arming in `rig.calls`, and the guards the run makes
+    the writes of in the list returned."""
+    held = []
 
     class Armed:
         log_lines: list[str] = []
@@ -144,8 +160,8 @@ def test_the_files_acts_come_after_the_sources_arm(game, live_session, monkeypat
         samples: list = []
         shots: list = []
 
-        def __init__(self, *args):
-            pass
+        def __init__(self, *args, **kwargs):
+            held.extend(kwargs.get("held", []))
 
         def run(self, frames):
             raise Stop
@@ -153,10 +169,61 @@ def test_the_files_acts_come_after_the_sources_arm(game, live_session, monkeypat
     monkeypatch.setattr(run, "Sources", Armed)
     monkeypatch.setattr(run, "Execution", Halted)
     monkeypatch.setattr(run.timecontrol, "pin_rng", lambda session, seed: None)
+    return held
+
+
+NO_PRX = TEXT.replace("[rng]", '[build]\nprx = "none"\n[rng]')
+
+
+@pytest.mark.parametrize("fake", [True], indirect=True)
+def test_the_files_acts_come_after_the_sources_arm(game, live_session, monkeypatch, tmp_path):
+    rig = RecordingRig(live_session)
+    halt(monkeypatch, rig)
     launcher = SimpleNamespace(stick=lambda: tmp_path)
     with pytest.raises(Stop):
-        run._execute(world, launcher, tmp_path, None, run.Outcome())
+        run._execute(
+            run.World(rig, model.loads(NO_PRX), tmp_path), launcher, tmp_path, None, run.Outcome()
+        )
     assert [call[0] for call in rig.calls] == ["teleport", "sources", "summon", "hold"]
+
+
+@pytest.mark.parametrize("fake", [True], indirect=True)
+def test_a_lockstep_file_sets_up_stopped_on_its_state_again(
+    game, live_session, monkeypatch, tmp_path
+):
+    rig = RecordingRig(live_session)
+    held = halt(monkeypatch, rig)
+
+    class Stepped:
+        def __init__(self, session):
+            pass
+
+        def __enter__(self):
+            rig.calls.append(("frames",))
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(run.timecontrol, "Frames", Stepped)
+    text = NO_PRX.replace("[run]", "[run]\nlockstep = true").replace(
+        "weapon", 'pin = ["health"]\nweapon'
+    )
+    state = tmp_path / "start.ppst"
+    outcome = run.Outcome(started=run.Started(rig, "state", "key", 1.0, state))
+    launcher = SimpleNamespace(stick=lambda: tmp_path)
+    with pytest.raises(Stop):
+        run._execute(run.World(rig, model.loads(text), tmp_path), launcher, tmp_path, None, outcome)
+    assert [call[0] for call in rig.calls] == [
+        "frames",
+        "load",
+        "teleport",
+        "pin",
+        "sources",
+        "summon",
+        "hold",
+    ]
+    assert rig.calls[1] == ("load", state) and held == rig.guards
 
 
 def test_alive_needs_every_periodic_beat_to_advance(live_session, clock, monkeypatch, status):
@@ -196,7 +263,7 @@ def filed(tmp_path, monkeypatch):
         breakpoints=lambda: [SimpleNamespace(address=0x8801000)],
     )
     rig = RecordingRig(SimpleNamespace(client=client))
-    started = run.Started(rig, "state", "key", 1.5)
+    started = run.Started(rig, "state", "key", 1.5, tmp_path / "key.ppst")
     outcome = run.Outcome()
     stopped = []
     monkeypatch.setattr(Launcher, "stop", lambda self: stopped.append(self) or 0)

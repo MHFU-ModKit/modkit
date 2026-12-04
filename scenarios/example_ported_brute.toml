@@ -17,7 +17,7 @@ expect = [
 mods = [
     "framework/lua/examples/ported_brute.lua",
 ]
-ports = [
+port_assets = [
     "ports/brute_tigrex.toml",
 ]
 
