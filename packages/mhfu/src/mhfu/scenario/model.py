@@ -72,11 +72,11 @@ class Build:
     ports: list[str] = field(default_factory=list)
     """Port manifests, each built and placed with the port runtime, the bridge and a rider mod
     that defines the port."""
+    brains: list[str] = field(default_factory=list)
+    bridge: bool = False
     port_assets: list[str] = field(default_factory=list)
     """Port manifests built and placed with the runtime alone, for a mod of `mods` that defines
     the port itself: a rider would replace its `port.define`."""
-    brains: list[str] = field(default_factory=list)
-    bridge: bool = False
 
 
 @dataclass(frozen=True)
