@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -22,6 +21,8 @@ from mhfu_port import behaviour
 from mhfu_port.behaviour import Trigger
 from mhfu_port.manifest import Manifest, ManifestError
 from ppsspp_debug import DebuggerError
+
+from mhfu_studio.shell.workers import Task
 
 if TYPE_CHECKING:
     from mhfu_live.session import Session
@@ -123,7 +124,7 @@ class Watch:
         self.status = ""
         self._flash: dict[int, float] = {}
         self._config: int | None = None
-        self._job: Future[Read] | None = None
+        self._job: Task[Read] | None = None
         self._asked = self._lost = float("-inf")
         self._since: int | None = None
 
@@ -151,6 +152,8 @@ class Watch:
 
     def reset(self) -> None:
         """Forgets what was read: a new document, or the toggle changed."""
+        if self._job is not None:
+            self._job.drop()  # the read in flight is nobody's
         self.fires, self._config, self._job, self._since = None, None, None, None
         self.status = READING if self.enabled else ""
         self._flash = {}
@@ -166,7 +169,7 @@ class Watch:
         self,
         manifest: Manifest | None,
         running: bool,
-        ask: Callable[[int | None], Future[Read]],
+        ask: Callable[[int | None], Task[Read]],
     ) -> bool:
         """Takes a finished read, and asks for the next when `PERIOD` has passed (`ask` runs it
         on a worker, told where the brain was last found). True when what the marks show
@@ -190,7 +193,7 @@ class Watch:
             self._job = ask(self._config)
         return before != (self.fires, self.status, self.lit())
 
-    def _took(self, manifest: Manifest, job: Future[Read]) -> None:
+    def _took(self, manifest: Manifest, job: Task[Read]) -> None:
         now = self.clock()
         try:
             got = job.result()

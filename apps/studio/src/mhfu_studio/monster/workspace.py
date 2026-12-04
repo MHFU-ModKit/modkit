@@ -19,7 +19,6 @@ import dataclasses
 import time
 import tomllib
 from collections.abc import Callable, Hashable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -94,6 +93,7 @@ from mhfu_studio.shell import places
 from mhfu_studio.shell.input import Key, Mod, Pointer
 from mhfu_studio.shell.overlay import Overlay
 from mhfu_studio.shell.text import keys
+from mhfu_studio.shell.workers import Task, Workers
 from mhfu_studio.shell.workspace import (
     SEND_KEY,
     Choice,
@@ -137,6 +137,9 @@ SEND_HITBOXES, SEND_BRAIN = "Send hitboxes to game", "Send brain to game"
 SENT = "The monster in the quest keeps the script it started with; yours runs from the next quest."
 PUSHED = "The running monster runs it now, until the next quest load. Send keeps it."
 DEBOUNCE = 0.15
+#: the pools: the host survey and the game reads (Follow, Watch, Count) share one; decodes, scans
+#: and builds have their own, so a decode never queues behind the survey
+READS, BRAIN = "reads", "brain"
 """Seconds after the last change before the script builds again."""
 BRAIN_HINT = (
     "Edit the script in the Brain tab: pick a node, then change it in the bar or the palette"
@@ -276,7 +279,7 @@ class _Shown:
     index: ir.Index | None = None
     routines: dict[str, str] | None = None
     """The routine of each node, by id."""
-    budget: Future[Budget] | None = None
+    budget: Task[Budget] | None = None
 
     def has(self, view: BrainView | None) -> bool:
         return view is not None and any(candidate is view for candidate in self.views.values())
@@ -333,8 +336,9 @@ class MonsterWorkspace(Workspace):
         self._seen: Manifest | None = None
         #: every overlay summarised, once surveyed
         self.hosts: list[HostSummary] | None = None
-        self._survey: Future[list[HostSummary]] | None = None
-        self._pool: ThreadPoolExecutor | None = None
+        self._survey: Task[list[HostSummary]] | None = None
+        #: its own until a studio hands it the studio's
+        self.workers = Workers()
         #: the running game, for Play in game
         self.game_session: Callable[[], AbstractContextManager[Session]] = clip_game.attached
         #: asks the running port for an own move (Play in game in Moves)
@@ -369,15 +373,13 @@ class MonsterWorkspace(Workspace):
         self.scan_brain: Callable[[Extracted], dict[int, int]] = brain.rows
         #: why there is no game to read the AI scripts from
         self.brain_note = ""
-        #: the brain worker: a decode never queues behind the host survey on `_pool`
-        self._brain_pool: ThreadPoolExecutor | None = None
         #: by game root and species row, then the header asked for
         self._programs: dict[tuple[Path, int], ir.Program] = {}
         self._brain_views: dict[tuple[Path, int, str | None], BrainView] = {}
-        self._brain_jobs: dict[tuple[Path, int, str | None], Future[_Brain]] = {}
+        self._brain_jobs: dict[tuple[Path, int, str | None], Task[_Brain]] = {}
         self._brain_errors: dict[tuple[Path, int], str] = {}
         self._brain_rows: dict[Path, dict[int, int]] = {}
-        self._brain_scans: dict[Path, Future[dict[int, int]]] = {}
+        self._brain_scans: dict[Path, Task[dict[int, int]]] = {}
         self._reset()
 
     def _reset(self) -> None:
@@ -461,6 +463,15 @@ class MonsterWorkspace(Workspace):
         self._built_for: Scene | None = None
         self._built: dict[int, int] = {}
 
+    def _drop_builds(self) -> None:
+        """Nobody takes the builds under way or a shown build's budget: their file or game is
+        going."""
+        for _, job in self._making.values():
+            job.cancel()
+        for held in self._shown.values():
+            if held.budget is not None:
+                held.budget.drop()
+
     def _reset_brain(self) -> None:
         """The brain editor's state, for the document just loaded."""
         doc = self.species_doc
@@ -469,7 +480,7 @@ class MonsterWorkspace(Workspace):
         #: the document version it was asked at), the version a build failed at and why
         self._shown: dict[int, _Shown] = {}
         self._past: dict[int, _Shown] = {}
-        self._making: dict[int, tuple[int, Future[_Shown]]] = {}
+        self._making: dict[int, tuple[int, Task[_Shown]]] = {}
         self._failed: dict[int, int] = {}
         self._build_errors: dict[int, str] = {}
         #: one per row and header, so a view draws only the routines an edit changed
@@ -578,6 +589,7 @@ class MonsterWorkspace(Workspace):
         if brain is not None:
             brain.extra = self._brain_findings
         self.send_label = SEND_BRAIN if doc is None and brain is not None else SEND_HITBOXES
+        self._drop_builds()
         self._reset()
         self._sent = None
         self.undriven = undriven_geometry(scene)
@@ -966,12 +978,7 @@ class MonsterWorkspace(Workspace):
         if self._viewport is not None:
             self._viewport.release()
             self._viewport = None
-        if self._pool is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)
-            self._pool = None
-        if self._brain_pool is not None:
-            self._brain_pool.shutdown(wait=False, cancel_futures=True)
-            self._brain_pool = None
+        self.workers.shutdown(READS, BRAIN)
 
     # what the document says
 
@@ -1185,11 +1192,14 @@ class MonsterWorkspace(Workspace):
         if self._handed or found == self._found:
             return
         self._found, self._data = found, None
+        self._drop_builds()
         for held in (self._shown, self._past, self._making, self._failed, self._build_errors):
             held.clear()
         self.intel_cache.clear()
         self.intel_errors.clear()
         self.host_scenes.clear()
+        if self._survey is not None:
+            self._survey.cancel()
         self.hosts, self._survey = None, None
         self._coverage = self._vocab = self._ends = None
         if self.doc is not None:
@@ -1292,8 +1302,9 @@ class MonsterWorkspace(Workspace):
                 self.message = f"could not compare the monsters: {error.words}"
                 self.hosts = []
                 return self.hosts
-            self._pool = self._pool or ThreadPoolExecutor(1)
-            self._survey = self._pool.submit(species.survey, self.intel_root, root)
+            self._survey = self.workers.submit(
+                READS, "survey the monsters", species.survey, self.intel_root, root
+            )
         if not self._survey.done():
             return None
         try:
@@ -1341,10 +1352,6 @@ class MonsterWorkspace(Workspace):
         self.brain_note = ""
         return game
 
-    def _brain_worker(self) -> ThreadPoolExecutor:
-        self._brain_pool = self._brain_pool or ThreadPoolExecutor(1)
-        return self._brain_pool
-
     def brain_rows(self) -> dict[int, int] | None:
         """The script rows the overlays serve, each with its overlay's species: what the choice
         of species lists. The first call starts the scan (seconds, on the brain worker, behind
@@ -1356,7 +1363,9 @@ class MonsterWorkspace(Workspace):
         if root not in self._brain_rows:
             scan = self._brain_scans.get(root)
             if scan is None:
-                self._brain_scans[root] = self._brain_worker().submit(self.scan_brain, game)
+                self._brain_scans[root] = self.workers.submit(
+                    BRAIN, "list the AI scripts", self.scan_brain, game
+                )
                 return None
             if not scan.done():
                 return None
@@ -1400,8 +1409,8 @@ class MonsterWorkspace(Workspace):
         job = self._brain_jobs.get(asked)
         if job is None:
             known = frozenset(self.intel_cache)
-            self._brain_jobs[asked] = self._brain_worker().submit(
-                self._make_brain, game, row, header, known
+            self._brain_jobs[asked] = self.workers.submit(
+                BRAIN, f"decode {species.label(row)}", self._make_brain, game, row, header, known
             )
             return None
         if not job.done():
@@ -1461,9 +1470,17 @@ class MonsterWorkspace(Workspace):
         heads = [] if view is None else self.brain_headers(view.row)
         return self.follow.place(view, heads, self._followed(view))
 
-    def _ask_follow(self, row: int, known: Container | None) -> Future[brain_game.Read]:
-        self._pool = self._pool or ThreadPoolExecutor(1)
-        return self._pool.submit(self.read_follow, self.game_session, row, known, self.follow.seen)
+    def _ask_follow(self, row: int, known: Container | None) -> Task[brain_game.Read]:
+        return self.workers.submit(
+            READS,
+            "follow the game",
+            self.read_follow,
+            self.game_session,
+            row,
+            known,
+            self.follow.seen,
+            periodic=True,
+        )
 
     def _followed(self, view: BrainView | None) -> Built | None:
         """The build `view` shows when that is an edited one: Follow and Count read the monster
@@ -1496,9 +1513,8 @@ class MonsterWorkspace(Workspace):
         held = None if row is None else self._shown.get(row)
         return None if held is None or held.built.edits.is_empty() else held.built
 
-    def _run_trace(self, entity: int, seconds: float) -> Future[Trace]:
-        self._pool = self._pool or ThreadPoolExecutor(1)
-        return self._pool.submit(self._trace, entity, seconds)
+    def _run_trace(self, entity: int, seconds: float) -> Task[Trace]:
+        return self.workers.submit(READS, f"count {seconds:g} s", self._trace, entity, seconds)
 
     def _trace(self, entity: int, seconds: float) -> Trace:
         with self.game_session() as session:
@@ -1730,7 +1746,7 @@ class MonsterWorkspace(Workspace):
             return None
         if held.budget is None:
             built = held.built
-            held.budget = self._brain_worker().submit(lambda: built.budget)
+            held.budget = self.workers.submit(BRAIN, "work out the budget", lambda: built.budget)
         if not held.budget.done():
             return None
         try:
@@ -1761,7 +1777,9 @@ class MonsterWorkspace(Workspace):
         stale = held is None or builds.current(row) is not held.built
         if making is None and stale and self._failed.get(row) != doc.version:
             if held is None or now >= self._due:
-                job = self._brain_worker().submit(
+                job = self.workers.submit(
+                    BRAIN,
+                    f"build {species.label(row)}",
                     self._make_build,
                     builds,
                     row,
@@ -1772,7 +1790,7 @@ class MonsterWorkspace(Workspace):
                 self._making[row] = (doc.version, job)
         return held
 
-    def _took(self, row: int, version: int, job: Future[_Shown]) -> None:
+    def _took(self, row: int, version: int, job: Task[_Shown]) -> None:
         try:
             got = job.result()
         except (LookupError, ValueError, OSError) as error:
@@ -1783,6 +1801,9 @@ class MonsterWorkspace(Workspace):
         self._failed.pop(row, None)
         if row in self._shown:
             self._past[row] = self._shown[row]
+            budget = self._past[row].budget
+            if budget is not None:
+                budget.drop()  # `brain_budget` asks only for the build shown
         self._shown[row] = got
 
     @staticmethod
@@ -3197,9 +3218,10 @@ class MonsterWorkspace(Workspace):
         except (LookupError, OSError, ValueError, DebuggerError) as error:
             self.message = f"not fired: {error}"
 
-    def _ask_brain(self, config: int | None) -> Future[rule_game.Read]:
-        self._pool = self._pool or ThreadPoolExecutor(1)
-        return self._pool.submit(self.read_brain, self.game_session, config)
+    def _ask_brain(self, config: int | None) -> Task[rule_game.Read]:
+        return self.workers.submit(
+            READS, "watch the game", self.read_brain, self.game_session, config, periodic=True
+        )
 
     # Play in game for an own move (the Moves panel)
 

@@ -15,7 +15,6 @@ import sys
 import time
 import traceback
 from collections.abc import Callable, Hashable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_for
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
@@ -26,6 +25,7 @@ from mhfu.findings import Finding
 
 from mhfu_studio.shell import places, settings
 from mhfu_studio.shell.context import ContextError, attached, describe
+from mhfu_studio.shell.workers import Task, Workers
 from mhfu_studio.shell.workspace import Choice, Job, Warmup, Workspace, pick
 
 if TYPE_CHECKING:
@@ -80,6 +80,8 @@ MAIN = "import sys; from mhfu_studio.cli import main; sys.exit(main())"
 LOG_LINES = 2000
 #: recent documents kept per workspace
 RECENT = 8
+#: the pool a document's warm-up runs on
+WARMUP = "warmup"
 
 
 def said(error: Exception) -> str:
@@ -94,7 +96,7 @@ class Opening:
     workspace: Workspace
     path: Path
     warmup: Warmup
-    future: Future[object]
+    task: Task[object]
 
 
 def command(job: Job) -> list[str]:
@@ -169,7 +171,10 @@ class Studio:
         self._resumed: set[str] = set()
         #: a document waiting for its warm-up
         self.opening: Opening | None = None
-        self._pool: ThreadPoolExecutor | None = None
+        #: every background task, the workspaces' too: what `busy` names
+        self.workers = Workers()
+        for workspace in self.workspaces:
+            workspace.workers = self.workers
 
     @property
     def message(self) -> str:
@@ -283,8 +288,8 @@ class Studio:
         warm = None if workspace is None else workspace.warmup(path)
         if workspace is None or warm is None:
             return self.open(path)
-        self._pool = self._pool or ThreadPoolExecutor(1, thread_name_prefix="warmup")
-        self.opening = Opening(workspace, path, warm, self._pool.submit(warm.run))
+        task = self.workers.submit(WARMUP, f"opening {path.name}", warm.run)
+        self.opening = Opening(workspace, path, warm, task)
         self._messages[workspace.name] = f"{warm.what}\u2026"
         self._heard[workspace.name] = workspace.said
         self.switch(workspace.name)
@@ -293,11 +298,11 @@ class Studio:
     def poll(self) -> None:
         """Opens the document `open_later` waits for, once its warm-up is done."""
         job = self.opening
-        if job is None or not job.future.done():
+        if job is None or not job.task.done():
             return
         self.opening = None
         try:
-            got = job.future.result()
+            got = job.task.result()
         except Exception as error:
             self._messages[job.workspace.name] = f"could not open {job.path.name}: {said(error)}"
             self.changed()
@@ -310,16 +315,20 @@ class Studio:
     def wait(self, timeout: float = 120.0) -> None:
         """Blocks until the warm-up `opening` waits for is done, then `poll`s."""
         if self.opening is not None:
-            wait_for([self.opening.future], timeout)
+            wait_for([self.opening.task.future], timeout)
         self.poll()
 
     def busy(self) -> list[str]:
-        """Why the studio is not idle yet: a document warming up, a running job."""
+        """Why the studio is not idle yet: a document warming up, a running job, the background
+        tasks nobody took yet (`Workers.pending`)."""
         reasons = []
+        warming = None if self.opening is None else self.opening.task
         if self.opening is not None:
             reasons.append(f"opening {self.opening.path.name}")
         if self.job is not None:
             reasons.append(f"job {self.job.title}")
+        now = self.workers.clock()
+        reasons += [task.says(now) for task in self.workers.pending() if task is not warming]
         return reasons
 
     # ---- the start page ----------------------------------------------------------- #
@@ -600,8 +609,7 @@ class Studio:
         if self._closed:
             return
         self._closed = True
-        if self._pool is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)
         for workspace in self.workspaces:
             workspace.close()
+        self.workers.shutdown()
         self.ctx = None

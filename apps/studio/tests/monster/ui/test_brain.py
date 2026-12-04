@@ -35,7 +35,7 @@ from mhfu_studio.monster.panels.brain_code import (
     TEXT,
     address,
 )
-from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.monster.workspace import BRAIN, READS, MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.studio import Studio
 from mhfu_studio.shell.testing import Clock, Inline
@@ -621,7 +621,7 @@ def test_no_game(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         workspace.brain_note in brain_panel.gate.hint.text()
         and "Setup" in brain_panel.gate.hint.text()
     )
-    assert not brain_panel.poll.isActive() and workspace._brain_pool is None  # nothing was started
+    assert not brain_panel.poll.isActive() and BRAIN not in workspace.workers.pools  # none ran
     workspace.close()
 
 
@@ -690,7 +690,7 @@ class Running:
         self.monsters: dict[int, Any] = {2: state(0x1008)}
         self.running = True
         self.asked: list[int] = []
-        workspace._pool = Inline()  # type: ignore[assignment]
+        workspace.workers.pools[READS] = Inline()
         workspace.read_follow = self.read
         workspace.game_running = lambda: self.running
         workspace.follow.clock = lambda: self.time[0]

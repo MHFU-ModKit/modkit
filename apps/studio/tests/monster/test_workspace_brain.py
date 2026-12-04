@@ -30,7 +30,7 @@ from mhfu_studio.monster import brain_edit, brain_game, brain_graph
 from mhfu_studio.monster import workspace as monster_workspace
 from mhfu_studio.monster.brain import BrainView
 from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.workspace import MonsterWorkspace
+from mhfu_studio.monster.workspace import READS, MonsterWorkspace
 from mhfu_studio.shell import places
 from mhfu_studio.shell.document import Document
 from mhfu_studio.shell.studio import Studio
@@ -738,7 +738,7 @@ def test_follow_reads_through_seen_and_marks_the_edited_build(
         asked.append((row, known, seen))
         return brain_game.Read(row, {}, None)
 
-    brain_workspace._pool = Inline()
+    brain_workspace.workers.pools[READS] = Inline()
     brain_workspace.read_follow = read
     brain_workspace.game_running = lambda: True
     brain_workspace.follow.clock = clock

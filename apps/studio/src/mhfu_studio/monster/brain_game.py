@@ -8,9 +8,9 @@ turns what it got into marks on the rows of the view shown, the game's own scrip
 build (`built`). `Count` is a timed per-node execution count from a debugger trace; Follow waits
 while it runs. No toolkit.
 
-    follow.poll(view, heads, running, ask, built)   # ask(row, known) -> Future[Read], on a worker
+    follow.poll(view, heads, running, ask, built)   # ask(row, known) -> Task[Read], on a worker
     count = Count(follow)
-    count.start(built, run)                         # run(entity, seconds) -> Future[Trace]
+    count.start(built, run)                         # run(entity, seconds) -> Task[Trace]
     count.poll(built)                               # counts.nodes, .taken, .routines, .never
 """
 
@@ -19,7 +19,6 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
@@ -35,6 +34,7 @@ from ppsspp_debug import DebuggerError
 
 from mhfu_studio.monster import species
 from mhfu_studio.monster.brain import BrainView, Variant
+from mhfu_studio.shell.workers import Task
 
 if TYPE_CHECKING:
     from mhfu_live.session import Session
@@ -296,7 +296,7 @@ class Follow:
         self.seen: Seen = {}  # for `fetch`, which runs on a worker; cleared with the rest
         self._read: Read | None = None
         self._why = ""
-        self._job: Future[Read] | None = None
+        self._job: Task[Read] | None = None
         self._asked = self._lost = float("-inf")
         self._held: tuple[int, bool] | None = None
         """The build the view shows that a monster ran, and whether it was pushed."""
@@ -308,7 +308,8 @@ class Follow:
 
     def reset(self) -> None:
         """Forgets what was read: another script, or the toggle changed."""
-        self._read, self._job, self._why = None, None, ""
+        self._drop()
+        self._read, self._why = None, ""
         self.marks, self.header, self.next_row, self.next_node = {}, None, None, None
         self.target, self._held, self._layout = None, None, None
         self.seen.clear()
@@ -322,15 +323,21 @@ class Follow:
             return
         self.paused = enabled
         if not enabled:
-            self._job = None
+            self._drop()
             self._asked = self._lost = float("-inf")
+
+    def _drop(self) -> None:
+        """The read in flight, if any, is nobody's."""
+        if self._job is not None:
+            self._job.drop()
+            self._job = None
 
     def poll(
         self,
         view: BrainView | None,
         heads: Sequence[Variant],
         running: bool,
-        ask: Callable[[int, Container | None], Future[Read]],
+        ask: Callable[[int, Container | None], Task[Read]],
         built: Built | None = None,
     ) -> bool:
         """Takes a finished read, and asks for the next when `PERIOD` has passed (`ask` runs it
@@ -370,7 +377,7 @@ class Follow:
     def _shown(self) -> tuple[object, ...]:
         return self.marks, self.status, self.header, self.next_row, self.next_node
 
-    def _took(self, job: Future[Read]) -> None:
+    def _took(self, job: Task[Read]) -> None:
         try:
             got = job.result()
         except (LookupError, OSError, ValueError, DebuggerError) as error:
@@ -507,7 +514,7 @@ class Follow:
 # ---- Count
 
 
-Runner = Callable[[int, float], Future[Trace]]
+Runner = Callable[[int, float], Task[Trace]]
 """Runs `script.trace(session, entity, seconds)` on a worker."""
 IMPLICIT = "{}#implicit"
 """The key of a block's implicit port (an if's missing else, a switch's missing default), by the
@@ -675,7 +682,7 @@ class Count:
         self.follow = follow
         self.result: Counted | None = None
         self._note = ""
-        self._job: Future[Trace] | None = None
+        self._job: Task[Trace] | None = None
         self._basis: Basis | None = None
         self._dropped = False
         self._now: int | None = None
@@ -734,6 +741,7 @@ class Count:
             self.follow.hold(False)
             if self._dropped:
                 self._dropped = False
+                job.drop()
             else:
                 self._took(job)
         return before != (self._note, self.result, self.stale)
@@ -743,7 +751,7 @@ class Count:
         self.result, self._note, self._basis = None, "", None
         self._dropped = self._job is not None
 
-    def _took(self, job: Future[Trace]) -> None:
+    def _took(self, job: Task[Trace]) -> None:
         basis, self._basis = self._basis, None
         try:
             got = job.result()
