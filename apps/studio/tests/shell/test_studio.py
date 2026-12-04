@@ -212,6 +212,25 @@ def test_send_job_runs_through_the_runner() -> None:
     assert studio.job is None and studio.message == "push st139: done" and "ok" in studio.log
 
 
+def test_busy_while_a_job_runs() -> None:
+    studio = Studio([Sender(Job("push st139", ("map", "push")))])
+    studio.runner = Runner()
+    assert studio.busy() == []
+    studio.send()
+    assert studio.busy() == ["job push st139"]
+    studio.ended(0)
+    assert studio.busy() == []
+
+
+def test_guard_counts_every_failure(studio: Studio) -> None:
+    def fail() -> None:
+        raise ValueError("bad")
+
+    studio.guard("load", fail)()
+    studio.guard("load", fail)()
+    assert studio.failures == 2 and [label for label, _ in studio.errors] == ["load"]
+
+
 def test_send_job_inline() -> None:
     studio = Studio([Sender(Job("help", ("--help",)))])
     studio.send()

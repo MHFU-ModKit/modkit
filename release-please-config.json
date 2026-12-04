@@ -237,6 +237,16 @@
         ]
       }
     },
+    "packages/ui-driver": {
+      "component": "ui-driver",
+      "release-type": "python",
+      "x-modkit": {
+        "api": [
+          "python"
+        ],
+        "qt": true
+      }
+    },
     "apps/studio": {
       "component": "studio",
       "release-type": "python",

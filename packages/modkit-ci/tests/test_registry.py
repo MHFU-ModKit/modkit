@@ -79,6 +79,7 @@ def test_real_repo_loads() -> None:
         "ppsspp-debug",
         "mhfu-map-edit",
         "mhfu-sim",
+        "ui-driver",
         "studio",
         "hud",
         "blender",
