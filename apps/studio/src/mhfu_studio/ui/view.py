@@ -453,6 +453,7 @@ class HeadlessView(ViewBase, QWidget):
         self._set_up(studio)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self._released = False
+        self._inside = False
         self._frames = QTimer(self)  # repeating: an idle wait never counts it
         self._frames.setInterval(HEADLESS_FRAME_MS)
         self._frames.timeout.connect(self.update)
@@ -469,14 +470,28 @@ class HeadlessView(ViewBase, QWidget):
 
     @contextmanager
     def current(self) -> Iterator[None]:
-        """The active workspace's context current inside (`Studio.gl_current`), the one before
-        after; nothing to do before the first frame."""
+        """The active workspace's context current inside (`Studio.gl_current`); nothing to do
+        before the first frame."""
         ctx = self._context(make=False)
         if ctx is None:
             yield
             return
-        with ctx:
+        with self._entered(ctx):
             yield
+
+    @contextmanager
+    def _entered(self, ctx: moderngl.Context) -> Iterator[None]:
+        """`ctx` current inside, the newest standalone one after (`borrowed`): leaving `with ctx:`
+        gives back the one before on CGL but none on EGL. Inside already (a paint), nothing."""
+        if self._inside:
+            yield
+            return
+        self._inside = True
+        try:
+            with borrowed(), ctx:
+                yield
+        finally:
+            self._inside = False
 
     def release(self) -> None:
         """The workspaces' GL objects inside their context, then the studio's standalone one;
@@ -500,7 +515,7 @@ class HeadlessView(ViewBase, QWidget):
         if ctx is None:
             self._paint_error()
             return
-        with ctx:
+        with self._entered(ctx):
             viewport = self._frame()
             if viewport is None:
                 return

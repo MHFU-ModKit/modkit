@@ -179,6 +179,16 @@ def joints(workspace: MonsterWorkspace) -> list[tuple[int, int, int]]:
     ]
 
 
+def assert_drawn(img: QImage, workspace: MonsterWorkspace) -> None:
+    """Every joint on screen has a pixel near it that is not the background."""
+    background = img.pixel(SIZE[0] // 2, 2)
+    found = joints(workspace)
+    assert found
+    for index, x, y in found:
+        near = {img.pixel(x + step_x, y + step_y) for step_x in (-1, 0, 1) for step_y in (-1, 0, 1)}
+        assert near != {background}, f"joint {index} at {x},{y} is not drawn"
+
+
 def test_offscreen_takes_the_headless_view(qtbot: Any) -> None:
     shown = view.make_view(Studio([FakeWorkspace()]))
     qtbot.addWidget(shown)
@@ -194,12 +204,23 @@ def test_the_headless_view_draws_the_synthetic_port(
     studio = shown.studio
     assert studio.errors == [] and studio.error is None and "|" in studio.renderer
     assert port.viewport is not None and port.viewport.background == theme.current().view
-    background = img.pixel(SIZE[0] // 2, 2)
-    found = joints(port)
-    assert found
-    for index, x, y in found:
-        near = {img.pixel(x + step_x, y + step_y) for step_x in (-1, 0, 1) for step_y in (-1, 0, 1)}
-        assert near != {background}, f"joint {index} at {x},{y} is not drawn"
+    assert_drawn(img, port)
+
+
+def test_an_action_inside_a_frame_leaves_the_frame_its_context(
+    headless: Headless, port: MonsterWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown = headless(port)
+    frame = port.frame
+
+    def frame_then_act(seconds: float) -> None:
+        frame(seconds)
+        shown.studio.act("inside", lambda: None)()
+
+    monkeypatch.setattr(port, "frame", frame_then_act)
+    img = shown.grabFramebuffer()
+    assert shown.studio.errors == []
+    assert_drawn(img, port)
 
 
 def test_a_click_on_the_headless_view_picks_a_joint(
