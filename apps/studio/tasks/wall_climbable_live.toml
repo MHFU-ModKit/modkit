@@ -22,7 +22,7 @@ file = "{session}/st098.json"
 holds = "any([op for op in doc if op['op'] == 'collision' and op['flags']['material'] in (9, 10)])"
 
 [[success]]
-command = "uv run python apps/studio/tasks/readback_collision.py 98"
+command = "uv run python apps/studio/tasks/readback_collision.py 98 {lane}"
 
 [[step]]
 method = "click"
