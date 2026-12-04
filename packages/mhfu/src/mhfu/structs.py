@@ -1,29 +1,35 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The game's live structs as typed views: `Game` for the fixed addresses, `Entity` for monsters,
-the player's combat entity and village NPCs, and the quest, its card and the NPC option menu."""
+the player's combat entity and village NPCs, and the quest, its card and the NPC option menu; the
+framework's blocks (`FrameworkStatus`, the move player's `MoveState`, the own-move registry
+`EmMoves`)."""
 
 from __future__ import annotations
 
 import math
+import struct
 from enum import IntEnum
 
 from . import addresses
 from .addresses import Struct
 from .entries import input_action
 from .files import em_label
-from .memory import Memory
-from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u16, u16s, u32, u32s, vec3
+from .memory import Image, Memory
+from .views import View, f32, f32s, ptr, ptrs, s8, s16, u8, u8s, u16, u16s, u32, u32s, vec3
 
 __all__ = [
     "AreaChange",
     "BigMonster",
     "ClipBlock",
     "DRAW_GATE",
+    "EmMoves",
     "Entity",
     "FrameworkStatus",
     "Game",
     "Hunter",
+    "MoveState",
+    "NO_OWN_MOVE",
     "Player",
     "Quest",
     "QuestTarget",
@@ -378,6 +384,53 @@ class FrameworkStatus(View):
         return dict(zip(addresses.FW_EVENT.names, self.event_counts, strict=True))
 
 
+class MoveState(View):
+    """The move player's block (struct MOVE_STATE), published by cli_bridge.lua."""
+
+    struct = addresses.MOVE_STATE
+    magic = u32(addresses.MOVE_STATE.MAGIC)
+    started = u32(addresses.MOVE_STATE.STARTED)
+    pending = u32(addresses.MOVE_STATE.PENDING)
+    state = u8(addresses.MOVE_STATE.STATE)
+    end = u8(addresses.MOVE_STATE.END)
+    entity = ptr(addresses.MOVE_STATE.ENTITY)
+    frames = u32(addresses.MOVE_STATE.FRAMES)
+    skipped = u32(addresses.MOVE_STATE.SKIPPED)
+    end_pair = u16(addresses.MOVE_STATE.END_PAIR)
+    end_frame = u32(addresses.MOVE_STATE.END_FRAME)
+    node = ptrs(addresses.MOVE_STATE.NODE)
+    clip_end = f32s(addresses.MOVE_STATE.CLIP_END)
+    peak = f32s(addresses.MOVE_STATE.PEAK)
+    spawn_frame = u32s(addresses.MOVE_STATE.SPAWN_FRAME)
+    spawn_cursor = f32s(addresses.MOVE_STATE.SPAWN_CURSOR)
+    spawn_node = ptrs(addresses.MOVE_STATE.SPAWN_NODE)
+    ended_frame = u32s(addresses.MOVE_STATE.ENDED_FRAME)
+    ended_state = u8s(addresses.MOVE_STATE.ENDED_STATE)
+    end_totals = u32s(addresses.MOVE_STATE.END_COUNTS)
+
+    @property
+    def end_counts(self) -> dict[str, int]:
+        """Moves ended since boot, keyed by MOVE_END name; zero throughout on a PRX that does not
+        count them."""
+        return dict(zip(addresses.MOVE_END.names, self.end_totals, strict=True))
+
+
+NO_OWN_MOVE = 0xFF
+"""EM_MOVES.TAG_SLOT while the move player's move is not an own move's."""
+
+
+class EmMoves(View):
+    """em_vhook's own-move registry (struct EM_MOVES): which own move the move player runs."""
+
+    struct = addresses.EM_MOVES
+    magic = u32(addresses.EM_MOVES.MAGIC)
+    tag_slot = u32(addresses.EM_MOVES.TAG_SLOT)
+    tag_started = u32(addresses.EM_MOVES.TAG_STARTED)
+    plays = u32(addresses.EM_MOVES.PLAYS)
+    chained = u32(addresses.EM_MOVES.CHAINED)
+    tag_then = u32(addresses.EM_MOVES.TAG_THEN)
+
+
 class Game(View):
     """Fixed addresses: screens, areas, menu cursors, dialogue, player stats, the registry."""
 
@@ -444,14 +497,21 @@ DRAW_GATE = 0x8000
 """ENTITY.FLAGS bit a big monster needs, besides ENTITY.SECTION == AREA_INDEX, to be drawn."""
 
 
+MESH_MASK_MESHES = 8
+"""Meshes of a big monster's model MESH_MASK reads; the draw has room for no more."""
+
+
 class BigMonster(Entity):
     """A big monster: the two words VISIBILITY_GATE reads and writes, its AI script's wait, its
-    posed joints."""
+    posed joints, its clip player and the tail-cut state."""
 
     render_flags = u32(addresses.ENTITY.RENDER_FLAGS)
     flags = u32(addresses.ENTITY.FLAGS)
     script_wait = s16(addresses.ENTITY.SCRIPT_WAIT)
     joints = ptr(addresses.ENTITY.JOINTS)
+    joint_count = u16(addresses.ENTITY.JOINT_COUNT)
+    ground_y = f32(addresses.ENTITY.GROUND_Y)
+    sever_count = s8(addresses.ENTITY.SEVER_COUNT)
 
     @property
     def drawn(self) -> bool:
@@ -461,6 +521,54 @@ class BigMonster(Entity):
     def joint(self, bone: int) -> tuple[float, float, float]:
         """Where the engine posed `bone`, in world space."""
         return Joint(self.mem, self.joints + bone * addresses.JOINT.size).position
+
+    @property
+    def clearance(self) -> float:
+        """The lowest posed joint's height over GROUND_Y: one read of the whole joint array."""
+        count, joints, ground = self.joint_count, self.joints, self.ground_y
+        assert addresses.JOINT.size
+        raw = self.mem.read(joints, count * addresses.JOINT.size)
+        height = addresses.JOINT.POSITION + 4  # y of the world position
+        lowest = min(
+            struct.unpack_from("<f", raw, bone * addresses.JOINT.size + height)[0]
+            for bone in range(count)
+        )
+        return float(lowest - ground)
+
+    @property
+    def clip(self) -> tuple[int, float, float, float]:  # type: ignore[override]
+        """Part 0's clip player as (node, phase, end, speed), read in one request."""
+        assert addresses.CLIP_BLOCK.size
+        at = self.base + addresses.ENTITY.CLIP_BLOCKS
+        block = ClipBlock(Image(self.mem.read(at, addresses.CLIP_BLOCK.size), at), at)
+        return block.node, block.phase, block.end, block.speed
+
+    @property
+    def severed(self) -> bool:
+        """The tail is cut (SEVERED bit 0, which em75's tail-cut reaction sets)."""
+        return bool(self.mem.u8(self.base + addresses.ENTITY.SEVERED) & 1)
+
+    @property
+    def mesh_mask(self) -> tuple[int, ...]:
+        """The draw's per-mesh switch: 0 hides mesh k, TAIL_DROP zeroes the tail's."""
+        return tuple(self.mem.read(self.base + addresses.ENTITY.MESH_MASK, MESH_MASK_MESHES))
+
+    @property
+    def _cut_counter_at(self) -> int:
+        assert addresses.FLINCH_PART.size
+        part = addresses.ENTITY.FLINCH_PARTS.count - 1  # the last row counts the cut
+        row = int(addresses.ENTITY.FLINCH_PARTS) + part * addresses.FLINCH_PART.size
+        return int(self.base + row + int(addresses.FLINCH_PART.COUNTER))
+
+    @property
+    def cut_counter(self) -> int:
+        """Cut damage left before the tail cuts (FLINCH_PARTS' last row); written to 1, the next
+        hit on the severable part cuts."""
+        return self.mem.s16(self._cut_counter_at)
+
+    @cut_counter.setter
+    def cut_counter(self, value: int) -> None:
+        self.mem.write(self._cut_counter_at, struct.pack("<h", value))
 
 
 class Joint(View):

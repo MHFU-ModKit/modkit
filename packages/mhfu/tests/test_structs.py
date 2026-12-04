@@ -1,12 +1,21 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sp00ktober
 import math
+import struct
 
 import pytest
 from mhfu import addresses
 from mhfu.files import em_label
 from mhfu.memory import Image
-from mhfu.structs import Entity, FrameworkStatus, Game
+from mhfu.structs import (
+    NO_OWN_MOVE,
+    BigMonster,
+    EmMoves,
+    Entity,
+    FrameworkStatus,
+    Game,
+    MoveState,
+)
 
 MONSTER = addresses.RAM.start + 0x90_0000  # a heap address inside the `ram` fixture
 
@@ -137,3 +146,73 @@ def test_npc_menu(ram):
 
 def test_species_label_pads_to_the_overlay_stem():
     assert (em_label(7), em_label(75)) == ("em07", "em75")
+
+
+JOINTS = addresses.RAM.start + 0x91_0000
+
+
+def pose_joints(ram, heights, ground):
+    """A monster at MONSTER whose joints stand at `heights` over a floor at `ground`."""
+    monster = BigMonster(ram, MONSTER)
+    monster.joints, monster.joint_count, monster.ground_y = JOINTS, len(heights), ground
+    for bone, height in enumerate(heights):
+        at = JOINTS + bone * addresses.JOINT.size + addresses.JOINT.POSITION
+        ram.write(at, struct.pack("<3f", 10.0 * bone, height, 0.0))
+    return monster
+
+
+def test_clearance_is_the_lowest_joint_over_the_ground(ram):
+    monster = pose_joints(ram, [140.0, 95.5, 12.25, 60.0], ground=-5.0)
+    assert monster.clearance == pytest.approx(17.25)
+    assert pose_joints(ram, [-30.0, 20.0], ground=0.0).clearance == pytest.approx(-30.0)
+
+
+def test_clearance_reads_the_joint_array_in_one_request(ram, monkeypatch):
+    monster = pose_joints(ram, [1.0] * 60, ground=0.0)
+    sizes, read = [], ram.read
+    monkeypatch.setattr(ram, "read", lambda at, size: sizes.append(size) or read(at, size))
+    assert monster.clearance == 1.0
+    assert [size for size in sizes if size > 8] == [60 * addresses.JOINT.size]
+
+
+def test_clip_is_part_zeros_player(ram):
+    monster = BigMonster(ram, MONSTER)
+    block = MONSTER + addresses.ENTITY.CLIP_BLOCKS
+    node = addresses.INJECT_XRAM + 0x1234
+    ram.write_u32(block + addresses.CLIP_BLOCK.NODE, node)
+    ram.write(block + addresses.CLIP_BLOCK.PHASE, struct.pack("<f", 12.5))
+    ram.write(block + addresses.CLIP_BLOCK.END, struct.pack("<f", 90.0))
+    ram.write(block + addresses.CLIP_BLOCK.SPEED, struct.pack("<f", 2.0))
+    assert monster.clip == (node, 12.5, 90.0, 2.0)
+
+
+def test_sever_state_and_the_cut_counter(ram):
+    monster = BigMonster(ram, MONSTER)
+    assert (monster.severed, monster.sever_count, monster.mesh_mask) == (False, 0, (0,) * 8)
+    ram.write(MONSTER + addresses.ENTITY.SEVERED, bytes([1]))
+    ram.write(MONSTER + addresses.ENTITY.SEVER_COUNT, struct.pack("<b", 1))
+    ram.write(MONSTER + addresses.ENTITY.MESH_MASK, bytes([1, 0, 1]))
+    assert (monster.severed, monster.sever_count, monster.mesh_mask[:3]) == (True, 1, (1, 0, 1))
+    row = addresses.ENTITY.FLINCH_PARTS + 8 * addresses.FLINCH_PART.size
+    monster.cut_counter = 340
+    assert struct.unpack("<h", ram.read(MONSTER + row + addresses.FLINCH_PART.COUNTER, 2)) == (340,)
+    monster.cut_counter = -3
+    assert monster.cut_counter == -3
+    assert monster.base + row - 8 + addresses.FLINCH_PART.COUNTER != monster._cut_counter_at
+
+
+def test_move_state_counts_ends_by_name(ram):
+    state = MoveState(ram, MONSTER)
+    assert set(state.end_counts) == set(addresses.MOVE_END.names)
+    assert not any(state.end_counts.values())
+    ram.write(
+        MONSTER + addresses.MOVE_STATE.END_COUNTS,
+        struct.pack(f"<{len(addresses.MOVE_END.names)}I", *range(1, 11)),
+    )
+    assert state.end_counts["clip"] == 1 and state.end_counts["reaction"] == 10
+
+
+def test_own_moves_tag_the_move_the_player_runs(ram):
+    own = EmMoves(ram, MONSTER)
+    own.tag_slot, own.plays, own.chained = NO_OWN_MOVE, 5, 2
+    assert (own.tag_slot, own.plays, own.chained) == (0xFF, 5, 2)

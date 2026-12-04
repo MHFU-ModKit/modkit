@@ -25,7 +25,8 @@ from dataclasses import dataclass, replace
 from mhfu import addresses, steering
 from mhfu.entries import entry_clip
 from mhfu.mips import float_of
-from mhfu.views import View, f32, f32s, ptr, ptrs, s16, u8, u8s, u16, u32, u32s
+from mhfu.structs import MoveState
+from mhfu.views import View, f32, s16, u8, u16
 
 from mhfu_live.clips import Pack, bridge, monster
 from mhfu_live.session import USEC_WRAP, Session
@@ -313,30 +314,6 @@ class SteerState(View):
     turn_scale = f32(addresses.STEER_STATE.TURN_SCALE)
     out_total = s16(addresses.STEER_STATE.OUT_TOTAL)
     out_frames = u16(addresses.STEER_STATE.OUT_FRAMES)
-
-
-class MoveState(View):
-    """The move player's block (struct MOVE_STATE)."""
-
-    struct = addresses.MOVE_STATE
-    magic = u32(addresses.MOVE_STATE.MAGIC)
-    started = u32(addresses.MOVE_STATE.STARTED)
-    pending = u32(addresses.MOVE_STATE.PENDING)
-    state = u8(addresses.MOVE_STATE.STATE)
-    end = u8(addresses.MOVE_STATE.END)
-    entity = ptr(addresses.MOVE_STATE.ENTITY)
-    frames = u32(addresses.MOVE_STATE.FRAMES)
-    skipped = u32(addresses.MOVE_STATE.SKIPPED)
-    end_pair = u16(addresses.MOVE_STATE.END_PAIR)
-    end_frame = u32(addresses.MOVE_STATE.END_FRAME)
-    node = ptrs(addresses.MOVE_STATE.NODE)
-    clip_end = f32s(addresses.MOVE_STATE.CLIP_END)
-    peak = f32s(addresses.MOVE_STATE.PEAK)
-    spawn_frame = u32s(addresses.MOVE_STATE.SPAWN_FRAME)
-    spawn_cursor = f32s(addresses.MOVE_STATE.SPAWN_CURSOR)
-    spawn_node = ptrs(addresses.MOVE_STATE.SPAWN_NODE)
-    ended_frame = u32s(addresses.MOVE_STATE.ENDED_FRAME)
-    ended_state = u8s(addresses.MOVE_STATE.ENDED_STATE)
 
 
 @dataclass(frozen=True)
