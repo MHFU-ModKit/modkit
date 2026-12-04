@@ -124,7 +124,7 @@ class Window(QMainWindow):
         self._retitling.setSingleShot(True)
         self._retitling.setInterval(0)
         self._retitling.timeout.connect(self._retitle)
-        self.native = native = chrome.MAC if native is None else native
+        self.native = native = chrome.native() if native is None else native
         chrome.frame(self, native)
         self.setDockOptions(
             QMainWindow.DockOption.AnimatedDocks

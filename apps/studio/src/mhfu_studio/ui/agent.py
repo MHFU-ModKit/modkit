@@ -24,7 +24,7 @@ from mhfu_studio.cli import parser
 from mhfu_studio.shell import places
 from mhfu_studio.shell.overlay import Recorder
 from mhfu_studio.shell.studio import doc_name
-from mhfu_studio.ui import about, chrome
+from mhfu_studio.ui import about
 from mhfu_studio.ui.app import application, build
 from mhfu_studio.ui.window import Window
 
@@ -196,7 +196,6 @@ def main(root: Path, start: argparse.Namespace) -> int:
     os.dup2(log.fileno(), sys.stderr.fileno())  # Qt's and GL's own lines too
     sys.stderr = log
     places.GUESS_FROM = root  # places from the environment only: no guess finds the user's
-    chrome.MAC = False  # offscreen has no global menu bar: the menus sit in the title bar
     app = application()
     settings = QSettings(str(session.settings), QSettings.Format.IniFormat)
     studio_app = StudioApp(opener(settings), start)

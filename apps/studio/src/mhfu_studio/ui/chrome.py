@@ -2,18 +2,18 @@
 # SPDX-FileCopyrightText: 2026 sp00ktober
 """The seamless title bar on the window gradient, and the window flags it needs.
 
-macOS keeps its native traffic lights and the global menu bar. Linux and Windows get a
-frameless window: our own window buttons, the menus inline, resizing from a thin border.
+macOS keeps its native traffic lights and the global menu bar (`native`). Linux, Windows and
+offscreen get a frameless window: our own window buttons, the menus inline, resizing from a thin
+border.
 """
 
 from __future__ import annotations
 
-import sys
 import warnings
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QMouseEvent, QShowEvent
+from PySide6.QtGui import QGuiApplication, QMouseEvent, QShowEvent
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMenuBar, QToolButton, QWidget
 
 from mhfu_studio.shell.studio import doc_name
@@ -22,7 +22,6 @@ from mhfu_studio.ui import kit
 if TYPE_CHECKING:
     from mhfu_studio.shell.studio import Studio
 
-MAC = sys.platform == "darwin"
 #: the traffic lights span 9 to 69 points from the left and sit centred in the title area,
 #: whose height is the window's top safe-area margin (32 points on macOS 26)
 MAC_INSET, MAC_HEIGHT = 84, 32
@@ -37,11 +36,17 @@ SWITCH_TIP = (
 )
 
 
+def native() -> bool:
+    """Whether the window system draws the frame and a global menu bar: on macOS's own platform
+    only, so offscreen gets our title bar on every system."""
+    return QGuiApplication.platformName() == "cocoa"
+
+
 def switch_tip(name: str) -> str:
     return f"Switch to the {name} workspace. {SWITCH_TIP}"
 
 
-def frame(win: QMainWindow, native: bool = MAC) -> None:
+def frame(win: QMainWindow, native: bool) -> None:
     """The window flags for `TitleBar`; before the window is first shown."""
     if native:
         with warnings.catch_warnings():  # PySide6 resolves it to a deprecated alias and warns
@@ -55,7 +60,7 @@ def frame(win: QMainWindow, native: bool = MAC) -> None:
         Grips(win)
 
 
-def title(doc: str, app: str, native: bool = MAC) -> str:
+def title(doc: str, app: str, native: bool) -> str:
     """The window system's title: none on macOS, where AppKit draws it over `TitleBar`, which
     names the document already."""
     return "" if native else f"{doc}[*] - {app}"
@@ -65,7 +70,7 @@ class TitleBar(QWidget):
     """The app's name, the workspace switcher, the document and its unsaved chip, Send to game;
     the menus and window buttons too where the platform does not draw them."""
 
-    def __init__(self, win: QMainWindow, studio: Studio, native: bool = MAC) -> None:
+    def __init__(self, win: QMainWindow, studio: Studio, native: bool) -> None:
         super().__init__(win)
         self.studio = studio
         self.native = native
