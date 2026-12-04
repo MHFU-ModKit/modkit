@@ -365,12 +365,13 @@ def run_align(args: argparse.Namespace) -> int:
     if not manifest.moves:
         print(f"{args.manifest} declares no moves yet; try --pair M,S --slot N")
         return 0
-    for name in [args.move] if args.move else sorted(manifest.moves):
-        clip = manifest.clips.get(manifest.moves[name].clip or "")
-        slot = None if clip is None else clips.anim_of(clip, sources)
-        end = None if ends is None or slot is None else ends.get(slot)
-        ids = {cid: slot for slot, cid in sources.items()}
-        print(align.align(manifest, name, intel, end, ids=ids).report() + "\n")
+    ids = {cid: slot for slot, cid in sources.items()}
+    moves = [args.move] if args.move else None
+    for alignment in align.align_all(manifest, intel, ends, ids=ids, moves=moves):
+        print(alignment.report() + "\n")
+    own = [name for name in align.own_moves(manifest) if args.move in (None, name)]
+    if own:
+        print(f"not aligned, own moves ride no host action: {', '.join(own)}")
     return 0
 
 

@@ -234,13 +234,16 @@ def test_without_intel(make, species):
 
 
 def test_align_all(make, species, make_pair):
-    port_manifest = make(MOVE)
-    out = align.align_all(
-        port_manifest, species([make_pair(1, 4, event_frames=[90.0])]), clip_frames={6: 80}
-    )
+    port_manifest = make(MOVE + '\n[moves.howl]\nclip = "lunge"\n')
+    intel = species([make_pair(1, 4, event_frames=[90.0])])
+    out = align.align_all(port_manifest, intel, clip_frames={6: 80})
     assert (
         [alignment.move for alignment in out] == ["lunge"] and out[0].frames == 80 and out[0].errors
     )
+    assert align.own_moves(port_manifest) == ["howl"]
+    assert not align.align_all(port_manifest, intel, moves=["howl"])
+    with pytest.raises(KeyError, match="own move"):
+        align.align(port_manifest, "howl")
     with pytest.raises(KeyError, match="no move named"):
         align.align(port_manifest, "bite")
     assert "lunge -> (1,4)  clip lunge" in out[0].report()

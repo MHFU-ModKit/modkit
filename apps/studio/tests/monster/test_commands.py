@@ -22,6 +22,9 @@ main = 0
 sub = 1
 clip = "idle"
 
+[moves.howl]
+clip = "idle"
+
 [[hurtbox]]
 bone = 1
 radius = 9.0
@@ -59,7 +62,10 @@ def test_check(offline, synthetic_pac, capsys):
 
 def test_align(offline, capsys):
     assert main(["port", "align", str(offline)]) == 0
-    assert "INTEL_ABSENT" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "INTEL_ABSENT" in out and out.endswith("own moves ride no host action: howl\n")
+    assert main(["port", "align", str(offline), "--move", "howl"]) == 0
+    assert "INTEL_ABSENT" not in capsys.readouterr().out
     assert main(["port", "align", str(offline), "--pair", "1,4", "--slot", "1"]) == 0
     assert "(1,4) -> (1,4)  clip idle" in capsys.readouterr().out
 
