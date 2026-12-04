@@ -1256,6 +1256,7 @@ RELOADS = { offset = "next", type = "u32", doc = "hot reloads that compiled and 
 RELOAD_FAILS = { offset = "next", type = "u32", doc = "hot reloads that did not compile or run" }
 HOOKS_OK = { offset = "next", type = "u32", doc = "hook patches written: a code word now or at a quiet screen, a vtable slot" }
 HOOKS_FAILED = { offset = "next", type = "u32", doc = "hook installs refused, and queued patches dropped" }
+SLAB_USED = { offset = "next", type = "u32", doc = "bytes in the Lua VM's slab blocks, garbage not yet collected included: lua_host's allocator keeps its count here" }
 BEATS = { offset = "next", type = "u32[FW_THREAD]", doc = "passes per framework thread" }
 EVENTS = { offset = "next", type = "u32[FW_EVENT]", doc = "dispatches per framework event; one that skips an event nobody subscribes to does not count it" }
 
@@ -1283,4 +1284,4 @@ STEER_TURNS = { value = 132, doc = "code-turn values one move holds (STEER_SPEC.
 STEER_SAMPLES = { value = 132, doc = "travel samples one move holds (STEER_SPEC.SAMPLES): 2 clip frames each, so a clip of 262 frames; the Brute's longest walk has 130" }
 STEER_TRAVEL_SCALE = { value = 4, doc = "a travel sample's units to a world unit: its x and z are 16-bit multiples of 1/STEER_TRAVEL_SCALE" }
 FW_CANARY = { value = 0x46575354, doc = "FW_STATUS.CANARY: 'FWST'" }
-FW_LAYOUT = { value = 1, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }
+FW_LAYOUT = { value = 2, doc = "FW_STATUS.LAYOUT: raised with every change to the block's fields" }
