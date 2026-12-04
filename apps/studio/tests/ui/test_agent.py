@@ -19,12 +19,14 @@ from mhfu_studio import cli
 from mhfu_studio.monster.panels import handoffs, node_graph
 from mhfu_studio.monster.panels.graph import Layout, Node
 from mhfu_studio.monster.panels.node_graph import NodeSpec
+from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell import places, testing
 from mhfu_studio.shell.text import keys
 from mhfu_studio.shell.workspace import Choice, Shelf, Warmup
 from mhfu_studio.ui import dialogs
 from mhfu_studio.ui.agent import StudioApp, opener, start_args
-from mhfu_studio.ui.testing import FakeWorkspace
+from mhfu_studio.ui.testing import FakeWorkspace, gl_or_skip
+from mhfu_studio.ui.view import HeadlessView
 from mhfu_studio.ui.window import Window
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QImage
@@ -35,6 +37,8 @@ from ui_driver.protocol import PROTOCOL
 from ui_driver.qt.serve import Driven
 from ui_driver.qt.testing import off_thread
 from ui_driver.transport import Session
+
+from .conftest import assert_drawn
 
 REAL_CONFIRM_REVERT = dialogs.confirm_revert
 """The revert question itself: the `asked` fixture answers it, one test needs the box."""
@@ -149,16 +153,14 @@ def test_state_says_the_studio(
 ) -> None:
     window = make_window()
     client = serve_window(window)
-    state = off_thread(lambda: client.call("state").result)
+    state = off_thread(lambda: (client.call("wait"), client.call("state").result)[1])
     assert state["workspace"] == "map" and state["busy"] == [] and state["modal"] is None
     assert state["hint"] == "select: Delete removes"
     delete = {"where": "Map view", "keys": keys(("Delete",)), "does": "Removes the picked item"}
     assert delete in state["shortcuts"]
 
 
-def test_canvas_nodes_and_view_labels_are_items(
-    make_window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch, qtbot: Any
-) -> None:
+def test_canvas_nodes_are_items(make_window: Callable[..., Window], qtbot: Any) -> None:
     window = make_window()
     adapter = StudioApp(lambda start: window, start_args([]))
     graph = node_graph.GraphView()
@@ -172,10 +174,32 @@ def test_canvas_nodes_and_view_labels_are_items(
     canvas.show_layout(Layout({(1, 2): Node((1, 2), ["bite"])}, width=100, height=50), fit=False)
     assert [(item.name, item.text) for item in adapter.items(canvas)] == [("1.2", "bite")]
     assert adapter.items(QWidget()) is None
-    monkeypatch.setattr(FakeWorkspace, "viewport", property(lambda self: object()))
+
+
+def test_view_labels_are_items(make_window: Callable[..., Window], qtbot: Any) -> None:
+    gl_or_skip()
+    window = make_window()
+    workspace = window.studio.active
+    qtbot.waitUntil(lambda: workspace.viewport is not None, timeout=5000)
+    adapter = StudioApp(lambda start: window, start_args([]))
     labels = adapter.items(window.view)
     assert adapter.role(window.view) == "view" and [item.text for item in labels] == ["map overlay"]
     assert labels[0].rect.center().toTuple() == (20, 100)
+
+
+def test_a_shot_of_the_port_on_the_headless_view_is_drawn(
+    make_window: Callable[..., Window],
+    serve_window: Callable[[Window], Client],
+    port: MonsterWorkspace,
+    qtbot: Any,
+) -> None:
+    gl_or_skip()
+    window = make_window(port, FakeWorkspace("map", ".toml"))
+    assert isinstance(window.view, HeadlessView)
+    qtbot.waitUntil(lambda: port.viewport is not None, timeout=5000)
+    client = serve_window(window)
+    shot = Path(off_thread(lambda: client.call("shot", target="studio/view").result))
+    assert_drawn(QImage(str(shot)), port)
 
 
 def test_reset_builds_the_window_anew_on_cleared_settings(
@@ -256,19 +280,18 @@ def drive(client: Client, agent_dir: Path) -> None:
     assert window_size(client) == [1200, 800]
     roles = {node["role"] for node in walk(client.call("tree", all=True).result)}
     assert {"window", "menu", "action", "button", "view", "dock"} <= roles
-    client.call("click", target={"role": "button", "text": "Monster"})
+    client.call("click", target="studio/switcher/choice.monster")
     assert client.call("state").result["workspace"] == "monster"
-    client.call("click", target={"role": "button", "text": "Map"})
-    for panel in ("Document", "View"):  # View > Panels: a menu action in a submenu
-        shown = client.call("click", target={"role": "action", "text": panel})
-        assert f"map/{panel}" in shown.events["changed"]
-    field = {"within": "map/Document", "role": "field"}
-    client.call("type", target=field, text="abc", replace=True)
-    assert client.call("find", within="map/Document", text="abc").result
-    tabs = client.call("find", role="tab", text="View").result[0]["ref"]  # View's dock tabs
+    client.call("click", target="studio/switcher/choice.map")
+    for panel in ("document", "view"):  # View > Panels: a menu action in a submenu
+        shown = client.call("click", target=f"studio/menu_panels/panel.{panel}")
+        assert f"studio/map/{panel.capitalize()}" in shown.events["changed"]
+    client.call("type", target="studio/map/Document/map_name", text="abc", replace=True)
+    assert client.call("find", within="studio/map/Document", text="abc").result
+    tabs = client.call("find", role="tab", text="View").result[0]["ref"]  # Qt's dock tabs
     client.call("select", target=tabs, item=0)
     assert client.call("items", target=tabs).result["current"] != "View"
-    listed = {"within": "map/Document", "role": "list"}
+    listed = "studio/map/Document/stages"
     assert client.call("drag", target=listed, **{"from": [5, 5], "to": [30, 20]}).idle["ok"]
     shot = Path(client.call("shot", target="window").result)
     assert shot.parent == agent_dir.resolve() / "shots"

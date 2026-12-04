@@ -4,11 +4,7 @@ from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
 import pytest
-from mhfu_port.testing import model_pac
-from mhfu_studio.monster.core.scene import Scene
-from mhfu_studio.monster.render.skeleton import project
 from mhfu_studio.monster.workspace import MonsterWorkspace
 from mhfu_studio.shell.camera import OrbitCamera
 from mhfu_studio.shell.input import Button, Key, Mod, Pointer
@@ -28,6 +24,8 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtTest import QTest
+
+from .conftest import assert_drawn, joints
 
 T, B, M = QEvent.Type, Qt.MouseButton, Qt.KeyboardModifier
 #: both views take the same input (`ViewBase`)
@@ -140,14 +138,6 @@ def test_overlay_paints(qapp: object) -> None:
 
 
 @pytest.fixture
-def port() -> MonsterWorkspace:
-    """The synthetic port, no viewport yet."""
-    workspace = MonsterWorkspace()
-    workspace.load(Scene.from_bytes(model_pac(), "t"))
-    return workspace
-
-
-@pytest.fixture
 def headless(qtbot: Any, gl_context: Any) -> Iterator[Headless]:
     """`headless(workspace)`: a shown headless view over it, released at the end."""
     made: list[view.HeadlessView] = []
@@ -166,27 +156,6 @@ def headless(qtbot: Any, gl_context: Any) -> Iterator[Headless]:
     yield make
     for shown in made:
         shown.release()
-
-
-def joints(workspace: MonsterWorkspace) -> list[tuple[int, int, int]]:
-    """Each joint on screen: its index and pixel."""
-    viewport = workspace.viewport
-    assert viewport is not None and viewport.skeleton is not None
-    points, ok = project(viewport.camera, viewport.skeleton.positions, SIZE)
-    return [
-        (int(index), round(points[index][0]), round(points[index][1]))
-        for index in np.flatnonzero(ok)
-    ]
-
-
-def assert_drawn(img: QImage, workspace: MonsterWorkspace) -> None:
-    """Every joint on screen has a pixel near it that is not the background."""
-    background = img.pixel(SIZE[0] // 2, 2)
-    found = joints(workspace)
-    assert found
-    for index, x, y in found:
-        near = {img.pixel(x + step_x, y + step_y) for step_x in (-1, 0, 1) for step_y in (-1, 0, 1)}
-        assert near != {background}, f"joint {index} at {x},{y} is not drawn"
 
 
 def test_offscreen_takes_the_headless_view(qtbot: Any) -> None:
@@ -228,7 +197,7 @@ def test_a_click_on_the_headless_view_picks_a_joint(
 ) -> None:
     shown = headless(port)
     shown.grabFramebuffer()
-    index, x, y = joints(port)[-1]
+    index, x, y = joints(port, SIZE)[-1]
     QTest.mouseClick(shown, Qt.MouseButton.LeftButton, pos=QPoint(x, y))
     assert port.viewport is not None and port.viewport.selected_joint == index
 
