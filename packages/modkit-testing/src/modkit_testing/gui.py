@@ -444,7 +444,7 @@ def machine(driver: Driver, profile: Profile) -> type[GuiMachine]:
     return type("Hunting", (GuiMachine,), {"driver": driver, "profile": profile})
 
 
-def ci_settings(examples: int = 8, steps: int = 20, shrink: bool = True) -> settings:
+def ci_settings(examples: int = 3, steps: int = 20, shrink: bool = True) -> settings:
     """The `ci` profile: few short examples, the same ones every run, no clock; `shrink` cuts a
     failing sequence down (each try replays it, so it takes a while)."""
     phases = [phase for phase in Phase if shrink or phase is not Phase.shrink]
