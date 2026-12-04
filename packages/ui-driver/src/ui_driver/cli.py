@@ -11,9 +11,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from ui_driver import report, runner, tasks
 from ui_driver.client import Client
 from ui_driver.outline import outline
-from ui_driver.protocol import METHODS, DriverError
+from ui_driver.protocol import METHODS, DriverError, load_transcript
 
 WAIT = 30.0
 """Seconds a command waits for an app that is still starting."""
@@ -58,7 +59,29 @@ def parser() -> argparse.ArgumentParser:
     tree.add_argument("--all", action="store_true", help="hidden controls too")
     tree.add_argument("--outline", action="store_true", help="one line per control, indented")
     tree.set_defaults(run=_tree)
+    _task_commands(commands)
     return top
+
+
+def _task_commands(commands: Any) -> None:
+    check = commands.add_parser("check", help="task files: schema, requests, paths in the names")
+    check.add_argument("files", nargs="+", type=Path, help="task files")
+    check.add_argument("--names", type=Path, help="a names golden (default: the app's own)")
+    check.set_defaults(run=_check)
+    run = commands.add_parser("run", help="start a task's app, then replay its steps")
+    run.add_argument("task", type=Path)
+    run.add_argument("--session", type=Path, required=True, help="the session directory to make")
+    run.add_argument("--no-steps", action="store_true", help="start the app and leave it up")
+    run.add_argument("--lane", type=int, help="the lane of a live task")
+    run.add_argument("--root", type=Path, help="the modkit checkout (default: found from here)")
+    run.set_defaults(run=_run)
+    done = commands.add_parser("report", help="metrics and success checks of a finished run")
+    done.add_argument("session", type=Path, help="the app's session directory")
+    done.add_argument("--task", type=Path, required=True)
+    done.add_argument("--out", type=Path, required=True, help="where the report and evidence go")
+    done.add_argument("--lane", type=int, help="the lane of a live task")
+    done.add_argument("--root", type=Path, help="the modkit checkout (default: found from here)")
+    done.set_defaults(run=_report)
 
 
 def _wait_option(command: argparse.ArgumentParser) -> None:
@@ -108,6 +131,73 @@ def _tree(args: argparse.Namespace) -> int:
             return _print_error(error)
     print(outline(nodes) if args.outline else json.dumps(nodes, indent=1, ensure_ascii=False))
     return 0
+
+
+def _root(args: argparse.Namespace) -> Path:
+    """The modkit checkout: `--root`, else the nearest folder up from here with the registry."""
+    if args.root is not None:
+        return Path(args.root).resolve()
+    here = Path.cwd().resolve()
+    return next(
+        (each for each in (here, *here.parents) if (each / "release-please-config.json").is_file()),
+        here,
+    )
+
+
+def _check(args: argparse.Namespace) -> int:
+    bad = 0
+    for path in args.files:
+        try:
+            task = tasks.load(path)
+            golden = args.names or tasks.golden_of(path)
+            names = tasks.load_names(golden) if golden else None
+            found = tasks.problems(task, names)
+        except tasks.TaskError as error:
+            found = [str(error)]
+        for problem in found:
+            print(f"{path}: {problem}", file=sys.stderr)
+        if not found:
+            print(
+                f"{path}: ok ({len(task.step)} steps" + ("" if names else ", paths unchecked") + ")"
+            )
+        bad += bool(found)
+    return int(bad > 0)
+
+
+def _run(args: argparse.Namespace) -> int:
+    root = _root(args)
+    task = tasks.load(args.task)
+    golden = tasks.golden_of(args.task)
+    if found := tasks.problems(task, tasks.load_names(golden) if golden else None):
+        raise ValueError("; ".join(found))
+    try:
+        run = runner.start(task, args.session, root=root, lane=args.lane)
+    except runner.RunError as error:
+        raise ValueError(str(error)) from None
+    if args.no_steps:
+        print(f"{task.name}: serving {args.session} (pid {run.process.pid})")
+        return 0
+    try:
+        outcome = runner.replay(task, args.session, root=root, lane=args.lane)
+        numbers = report.metrics(load_transcript(args.session / "transcript.jsonl"))
+    finally:
+        run.stop()  # after the count: the quit is no part of the path
+    print(
+        f"{task.name}: {outcome.sent} of {len(task.step)} steps sent; {numbers.actions} actions, "
+        f"{numbers.lookups} lookups, {numbers.seconds:.0f} s"
+    )
+    if outcome.failed:
+        print(f"  failed: {outcome.failed}")
+    for check in outcome.checks:
+        print(f"  {'ok  ' if check.ok else 'FAIL'} {check.label} {check.detail}".rstrip())
+    return 0 if outcome.ok else 1
+
+
+def _report(args: argparse.Namespace) -> int:
+    task = tasks.load(args.task)
+    got = report.report(args.session, task, args.out, root=_root(args), lane=args.lane)
+    print(got.json(), end="")
+    return 0 if got.passed else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
