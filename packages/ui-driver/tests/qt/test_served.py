@@ -88,6 +88,21 @@ def test_on_the_gui_thread_it_answers_in_place(driven: Driven) -> None:
     assert '"ok":true' in line
 
 
+def test_a_request_from_the_client_thread_is_quick(driven: Driven) -> None:
+    def script() -> float:
+        client, start = Client(driven.handle), time.monotonic()
+        for _ in range(20):
+            client.call("state")
+        return time.monotonic() - start
+
+    assert off_thread(script) < 1.0  # ~5 ms; polling the loop with qWait took 2.4 s
+
+
+def test_a_client_past_its_time_is_an_error() -> None:
+    with pytest.raises(TimeoutError, match="still runs"):
+        off_thread(lambda: time.sleep(1.0), timeout=0.1)
+
+
 def test_a_stopped_app_is_gone(driven: Driven) -> None:
     driven.pump.stop()
     reply = off_thread(lambda: Client(driven.handle).raw("state"))
