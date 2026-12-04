@@ -5,7 +5,7 @@ suites = [
     "smoke",
 ]
 monster = [
-    { label = "tigrex", species = "Tigrex", summon = { distance = 600.0 } },
+    { label = "tigrex", species = "Tigrex" },
 ]
 expect = [
     { name = "a rule fires", count = { log = "\\[probe_rule\\] fires" }, min = 1 },
@@ -13,7 +13,7 @@ expect = [
 
 [build]
 mods = [
-    "framework/lua/examples/second_monster.lua",
+    "scenarios/mods/tigrex_quest.lua",
     "scenarios/mods/probe_rule.lua",
 ]
 libs = [
