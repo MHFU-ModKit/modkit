@@ -146,7 +146,11 @@ def filed(tmp_path, monkeypatch):
     monkeypatch.setenv(cache.CACHE_ENV, str(tmp_path / "cache"))
     path = tmp_path / "filed.toml"
     path.write_text(TEXT.replace("[rng]", '[build]\nprx = "none"\n[rng]'))
-    rig = RecordingRig(None)
+    client = SimpleNamespace(
+        status=lambda: SimpleNamespace(stepping=False, pc=0x8800000),
+        breakpoints=lambda: [SimpleNamespace(address=0x8801000)],
+    )
+    rig = RecordingRig(SimpleNamespace(client=client))
     started = run.Started(rig, "state", "key", 1.5)
     outcome = run.Outcome()
     stopped = []
@@ -199,6 +203,7 @@ def test_a_debugger_timeout_is_g5_and_restarts_the_lane(filed):
     assert result.verdict == "error" and [guard.guard for guard in result.guards] == ["G5"]
     assert len(filed.stopped) == 1 and filed.rig.closed
     assert any("no answer" in line for line in result.log)
+    assert "debugger state: stepping False, pc 0x8800000, breakpoints ['0x8801000']" in result.log
 
 
 def test_a_debugger_error_is_g5_too(filed):
