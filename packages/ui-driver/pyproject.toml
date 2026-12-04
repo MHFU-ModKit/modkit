@@ -14,6 +14,9 @@ classifiers = ["Typing :: Typed"]
 [project.optional-dependencies]
 qt = ["pyside6-essentials>=6.11"]
 
+[project.scripts]
+ui-driver = "ui_driver.cli:main"
+
 [tool.coverage.report]
 fail_under = 90
 

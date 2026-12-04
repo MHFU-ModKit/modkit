@@ -220,7 +220,16 @@
         "api": [
           "python"
         ],
-        "qt": true
+        "qt": true,
+        "schemas": [
+          {
+            "name": "driver-transcript",
+            "load": "ui_driver.protocol:load_transcript",
+            "corpus": [
+              "packages/ui-driver/tests/transcripts/*.jsonl"
+            ]
+          }
+        ]
       }
     },
     "apps/studio": {

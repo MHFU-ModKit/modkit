@@ -1,0 +1,16 @@
+{"at":1796400487.486,"request":{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1}}}
+{"at":1796400487.487,"reply":{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"platform":"offscreen","app":"plain","version":"0","gl":null,"methods":["hello","state","tree","find","items","click","type","key","select","drag","scroll","shot","wait","reset","quit"]}}}
+{"at":1796400487.487,"request":{"jsonrpc":"2.0","id":2,"method":"find","params":{"name":"apply"}}}
+{"at":1796400487.49,"reply":{"jsonrpc":"2.0","id":2,"result":[{"path":"plain/panel/apply","ref":"w3","name":"apply","role":"button","class":"QPushButton","text":"Apply","accessible_name":"Apply","tip":"Applies","state":{"enabled":true,"visible":true,"focused":true},"geometry":[18,38,484,25]}]}}
+{"at":1796400487.49,"request":{"jsonrpc":"2.0","id":3,"method":"click","params":{"target":"plain/panel/apply"}}}
+{"at":1796400487.54,"reply":{"jsonrpc":"2.0","id":3,"result":{"target":{"path":"plain/panel/apply","ref":"w3","role":"button","text":"Apply"}},"idle":{"ok":true,"ms":48,"busy":[]},"events":{"errors":[],"warnings":[],"modal":null,"popup":null,"message":null,"changed":[]}}}
+{"at":1796400487.54,"request":{"jsonrpc":"2.0","id":4,"method":"type","params":{"target":"plain/panel/note","text":"hello","submit":true}}}
+{"at":1796400487.588,"reply":{"jsonrpc":"2.0","id":4,"result":{"target":{"path":"plain/panel/note","ref":"w13","role":"field","text":null}},"idle":{"ok":true,"ms":46,"busy":[]},"events":{"errors":[],"warnings":[],"modal":null,"popup":null,"message":null,"changed":["plain/panel/apply","plain/panel/note"]}}}
+{"at":1796400487.588,"request":{"jsonrpc":"2.0","id":5,"method":"select","params":{"target":"plain/panel/kind","item":"beta"}}}
+{"at":1796400487.636,"reply":{"jsonrpc":"2.0","id":5,"result":{"target":{"path":"plain/panel/kind","ref":"w15","role":"choice","text":"alpha"}},"idle":{"ok":true,"ms":46,"busy":[]},"events":{"errors":[],"warnings":[],"modal":null,"popup":null,"message":null,"changed":["plain/panel/kind","plain/panel/note"]}}}
+{"at":1796400487.636,"request":{"jsonrpc":"2.0","id":6,"method":"click","params":{"target":"plain/panel/off"}}}
+{"at":1796400487.637,"reply":{"jsonrpc":"2.0","id":6,"error":{"code":"disabled","message":"plain/panel/off is disabled","data":{"path":"plain/panel/off","ref":"w4","role":"button","text":"Off"}}}}
+{"at":1796400487.637,"request":{"jsonrpc":"2.0","id":7,"method":"click","params":{"target":"plain/panel/twin"}}}
+{"at":1796400487.638,"reply":{"jsonrpc":"2.0","id":7,"error":{"code":"ambiguous","message":"2 controls match","data":[{"path":"plain/panel/twin","ref":"w10","role":"button","text":"Twin"},{"path":"plain/panel/twin","ref":"w11","role":"button","text":"Twin"}]}}}
+{"at":1796400487.638,"request":{"jsonrpc":"2.0","id":8,"method":"wait","params":{}}}
+{"at":1796400487.661,"reply":{"jsonrpc":"2.0","id":8,"result":{"idle":{"ok":true,"ms":22,"busy":[]}}}}
