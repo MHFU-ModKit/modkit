@@ -70,6 +70,7 @@ PROFILE = Profile(
     skip=(GAME_REACHING,),
     texts=("", "0", "-1", "1e9", "a/b", "x" * 40),
     skip_keys=("Ctrl+Q",),
+    slow=r"/tile\.",  # a start page tile opens a document
 )
 CI_SECONDS = 240.0
 """Bound of one in-process hunt; a hang ends there, not in a CI timeout."""
